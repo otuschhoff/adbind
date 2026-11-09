@@ -6,6 +6,11 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+- Reserve a randomized loopback port usable by both UDP and TCP before running
+  the native DNS fallback fixture. Retry bounded, logged reservation failures
+  instead of assuming Windows permits UDP on a TCP-selected ephemeral port;
+  DNS fallback assertions and production transports are unchanged.
+
 ## 0.8.5 - 2026-11-09
 
 Tags: `v0.8.5` (application) and `ad/v0.8.5` (SDK).

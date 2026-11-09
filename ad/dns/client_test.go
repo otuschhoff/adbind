@@ -2,10 +2,12 @@ package dns_test
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/netip"
 	"reflect"
@@ -1471,16 +1473,33 @@ func TestCloseExpiredContextThenRetryUncooperativeBorrowedConnection(t *testing.
 }
 
 func TestNativeLoopbackUDPAndTCPFallback(t *testing.T) {
-	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
+	var tcp net.Listener
+	var udp net.PacketConn
+	var err error
+	for range 64 {
+		number, randomErr := rand.Int(rand.Reader, big.NewInt(40000))
+		if randomErr != nil {
+			t.Fatal(randomErr)
+		}
+		address := fmt.Sprintf("127.0.0.1:%d", 20000+number.Int64())
+		udp, err = net.ListenPacket("udp4", address)
+		if err != nil {
+			t.Logf("retrying paired fixture UDP reservation: %v", err)
+			continue
+		}
+		tcp, err = net.Listen("tcp4", address)
+		if err == nil {
+			break
+		}
+		if cleanupErr := udp.Close(); cleanupErr != nil {
+			t.Fatal(cleanupErr)
+		}
+		t.Logf("retrying paired fixture TCP reservation: %v", err)
+	}
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("no common loopback TCP/UDP port after 64 randomized attempts: %v", err)
 	}
 	endpoint := netip.MustParseAddrPort(tcp.Addr().String())
-	udp, err := net.ListenPacket("udp4", endpoint.String())
-	if err != nil {
-		_ = tcp.Close()
-		t.Fatal(err)
-	}
 	var workers sync.WaitGroup
 	var acceptedMu sync.Mutex
 	var accepted net.Conn
