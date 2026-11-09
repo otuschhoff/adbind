@@ -18,6 +18,10 @@ pre-v1; review migration notes when updating a minor version.
   setup, packaging, native tests and all repeated race/shuffle passes. Individual
   test alarms, repeat counts, both Windows platforms and all Linux gates remain
   unchanged.
+- Enforce absolute read-race deadlines even if the context cancellation callback
+  has not run yet. Reject late admission, retry, hedge and winner publication;
+  retain loser cancellation, joining and result disposal. This fixes a native
+  Windows LDAP deadline regression without loosening its assertions.
 
 ## 0.8.5 - 2026-11-09
 
