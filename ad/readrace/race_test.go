@@ -5,8 +5,61 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+type delayedDeadlineContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (ctx delayedDeadlineContext) Deadline() (time.Time, bool) { return ctx.deadline, true }
+
+func TestDeadlineDoesNotDependOnCancellationCallback(t *testing.T) {
+	for _, mode := range []string{"admission", "slow admission", "winner", "retry", "hedge"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				delay := 30 * time.Millisecond
+				if mode == "admission" {
+					delay = -time.Second
+				}
+				ctx := delayedDeadlineContext{Context: context.Background(), deadline: time.Now().Add(delay)}
+				var admitted, calls, discarded atomic.Int32
+				result, err := Hedge(ctx, func() (func(context.Context) (int, error), bool) {
+					admitted.Add(1)
+					if mode == "slow admission" {
+						time.Sleep(50 * time.Millisecond)
+					}
+					return func(ctx context.Context) (int, error) {
+						calls.Add(1)
+						if mode == "hedge" {
+							<-ctx.Done()
+							return 1, ctx.Err()
+						}
+						time.Sleep(50 * time.Millisecond)
+						if mode == "retry" {
+							return 1, errors.New("retryable fixture failure")
+						}
+						return 1, nil
+					}, true
+				}, 100*time.Millisecond, func(error) bool { return true }, func(int) { discarded.Add(1) })
+				want := int32(1)
+				if mode == "admission" || mode == "slow admission" {
+					want = 0
+				}
+				wantAdmission := want
+				if mode == "slow admission" {
+					wantAdmission = 1
+				}
+				if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) || result.Value != 0 ||
+					result.Attempts != int(want) || admitted.Load() != wantAdmission || calls.Load() != want || discarded.Load() != want {
+					t.Fatal("deadline admitted or published a late result", mode, result, err, admitted.Load(), calls.Load(), discarded.Load())
+				}
+			})
+		})
+	}
+}
 
 func TestImmediateStartsCancelsJoinsAndDiscards(t *testing.T) {
 	started := make(chan int, 3)

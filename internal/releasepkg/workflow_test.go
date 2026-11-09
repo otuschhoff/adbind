@@ -145,7 +145,7 @@ func TestWindowsRepeatedRaceBudgetPerIteration(t *testing.T) {
 	if err := yaml.Unmarshal(body, &workflow); err != nil {
 		t.Fatal(err)
 	}
-	if workflow.Jobs["windows-offline"].TimeoutMinutes != 40 || workflow.Jobs["check"].TimeoutMinutes != 40 {
+	if workflow.Jobs["windows-offline"].TimeoutMinutes != 60 || workflow.Jobs["check"].TimeoutMinutes != 40 {
 		t.Fatal("complete Linux/native qualification job budgets lost")
 	}
 	checked := 0

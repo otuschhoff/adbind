@@ -22,10 +22,22 @@ type Result[T any] struct {
 	Attempts int
 }
 
+func contextError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Deadline callbacks may not have run when a competing timer becomes ready.
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
 // Immediate starts all supplied attempts without a scheduling delay, selects
 // the first successful complete value, cancels losers and joins all workers.
 // A successful empty value is still a success. Errors are joined if none wins.
-// Attempt functions must honor cancellation. Discard owns every nonwinner,
+// Absolute deadlines guard admission and publication even before cancellation
+// callbacks run. Attempt functions must honor cancellation. Discard owns every nonwinner,
 // including values returned with an error; the caller owns the winning value.
 func Immediate[T any](ctx context.Context, attempts []func(context.Context) (T, error), discard func(T)) (Result[T], error) {
 	if len(attempts) > MaxAttempts {
@@ -63,7 +75,7 @@ func run[T any](ctx context.Context, next func() (func(context.Context) (T, erro
 	if ctx == nil || next == nil {
 		return Result[T]{}, ErrInvalidOptions
 	}
-	if err := ctx.Err(); err != nil {
+	if err := contextError(ctx); err != nil {
 		return Result[T]{}, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -85,11 +97,11 @@ func run[T any](ctx context.Context, next func() (func(context.Context) (T, erro
 		}
 	}()
 	launch := func() bool {
-		if launched == limit || ctx.Err() != nil {
+		if launched == limit || contextError(ctx) != nil {
 			return false
 		}
 		fn, ok := next()
-		if !ok {
+		if !ok || contextError(ctx) != nil {
 			return false
 		}
 		if fn == nil {
@@ -121,6 +133,9 @@ func run[T any](ctx context.Context, next func() (func(context.Context) (T, erro
 	}
 	var failures []error
 	for active > 0 {
+		if err := contextError(ctx); err != nil {
+			return Result[T]{Attempts: launched}, err
+		}
 		select {
 		case <-ctx.Done():
 			return Result[T]{Attempts: launched}, ctx.Err()
@@ -129,7 +144,7 @@ func run[T any](ctx context.Context, next func() (func(context.Context) (T, erro
 			launch()
 		case result := <-results:
 			active--
-			if result.err == nil && ctx.Err() == nil {
+			if result.err == nil && contextError(ctx) == nil {
 				return Result[T]{Value: result.value, Attempts: launched}, nil
 			}
 			failures = append(failures, result.err)
@@ -141,7 +156,7 @@ func run[T any](ctx context.Context, next func() (func(context.Context) (T, erro
 			}
 		}
 	}
-	if err := ctx.Err(); err != nil {
+	if err := contextError(ctx); err != nil {
 		return Result[T]{Attempts: launched}, err
 	}
 	if len(failures) == 0 {
