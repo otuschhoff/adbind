@@ -297,7 +297,22 @@ func TestSDKArchivePrerequisites(t *testing.T) {
 	if os.Getenv("ADBIND_LIBRARY_ARCHIVE_PREPARE") != "1" {
 		t.Skip("explicit network prerequisite preparation; does not qualify archives")
 	}
-	archivePrerequisites(t, libraryRoot(t), false)
+	root := libraryRoot(t)
+	archivePrerequisites(t, root, false)
+	// Cold cross-compilers belong to preparation, not the bounded consumer probes.
+	for _, platform := range []string{"linux", "windows"} {
+		for _, leaf := range []string{"discovery", "kerberos", "ldap", "combined", "dns", "ad-dns"} {
+			command := exec.CommandContext(t.Context(), "go", "list", "-mod=readonly", "-trimpath", "-export", "-deps", "./...")
+			command.Dir = filepath.Join(root, "integration", "library-consumers", leaf)
+			command.Env = libraryEnvironment(map[string]string{
+				"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off",
+				"GOOS": platform, "GOARCH": runtime.GOARCH, "CGO_ENABLED": "0",
+			})
+			if output, err := command.CombinedOutput(); err != nil {
+				t.Fatalf("prepare %s/%s consumer compiler cache: %v\n%s", leaf, platform, err, output)
+			}
+		}
+	}
 }
 
 func archiveCombinedRuntime(t *testing.T, proxy archiveProxy, directory string) {
