@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/dns"
@@ -1578,37 +1579,39 @@ func TestNativeLoopbackUDPAndTCPFallback(t *testing.T) {
 }
 
 func TestAttemptTimeoutRetainsCauseAndIsHealthEvidence(t *testing.T) {
-	f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
-		if request.Server == serverOne {
-			return negative(t, request, dnsmessage.RCodeNameError, true), nil
+	synctest.Test(t, func(t *testing.T) {
+		f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
+			if request.Server == serverOne {
+				return negative(t, request, dnsmessage.RCodeNameError, true), nil
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		client := fixtureClient(t, f, func(o *dns.Options) {
+			o.Servers = []netip.AddrPort{serverOne, serverTwo}
+			o.AttemptTimeout = 100 * time.Millisecond
+			o.Timeout = time.Second
+		})
+		result, err := client.Query(t.Context(), "timeout.test", dnsmessage.TypeA)
+		requireError(t, err, dns.ErrUnavailable)
+		requireError(t, err, context.DeadlineExceeded)
+		if result.Message != nil {
+			t.Fatal("one timeout and one negative yielded absence")
 		}
-		<-ctx.Done()
-		return nil, ctx.Err()
+		var failure *dns.Failure
+		if !errors.As(err, &failure) || failure.Stage == "" || !failure.Server.IsValid() {
+			t.Fatalf("aggregate lost structured per-server causes: %v", err)
+		}
+		for _, endpoint := range client.Snapshot().Servers {
+			if endpoint.Server == serverOne && endpoint.Failures != 0 {
+				t.Fatal("definitive negative penalized healthy service")
+			}
+			if endpoint.Server == serverTwo && endpoint.Failures == 0 {
+				t.Fatal("actual attempt deadline omitted health evidence")
+			}
+		}
+		requireDrained(t, client)
 	})
-	client := fixtureClient(t, f, func(o *dns.Options) {
-		o.Servers = []netip.AddrPort{serverOne, serverTwo}
-		o.AttemptTimeout = 100 * time.Millisecond
-		o.Timeout = time.Second
-	})
-	result, err := client.Query(t.Context(), "timeout.test", dnsmessage.TypeA)
-	requireError(t, err, dns.ErrUnavailable)
-	requireError(t, err, context.DeadlineExceeded)
-	if result.Message != nil {
-		t.Fatal("one timeout and one negative yielded absence")
-	}
-	var failure *dns.Failure
-	if !errors.As(err, &failure) || failure.Stage == "" || !failure.Server.IsValid() {
-		t.Fatalf("aggregate lost structured per-server causes: %v", err)
-	}
-	for _, endpoint := range client.Snapshot().Servers {
-		if endpoint.Server == serverOne && endpoint.Failures != 0 {
-			t.Fatal("definitive negative penalized healthy service")
-		}
-		if endpoint.Server == serverTwo && endpoint.Failures == 0 {
-			t.Fatal("actual attempt deadline omitted health evidence")
-		}
-	}
-	requireDrained(t, client)
 }
 
 func TestNegativeResponsesAreAlsoFreshPerInvocation(t *testing.T) {
@@ -1750,34 +1753,36 @@ func requireNoAbsenceSentinel(t *testing.T, err error) {
 func TestNegativeReassessmentHostProvisionalNODATAAndFailedServer(t *testing.T) {
 	for _, failure := range []string{"SERVFAIL", "timeout"} {
 		t.Run(failure, func(t *testing.T) {
-			f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
-				if request.Message.Questions[0].Type == dnsmessage.TypeAAAA {
-					return positive(t, request), nil
+			synctest.Test(t, func(t *testing.T) {
+				f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
+					if request.Message.Questions[0].Type == dnsmessage.TypeAAAA {
+						return positive(t, request), nil
+					}
+					if request.Server == serverOne {
+						return negative(t, request, dnsmessage.RCodeSuccess, true), nil
+					}
+					if failure == "timeout" {
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					return negative(t, request, dnsmessage.RCodeServerFailure, false), nil
+				})
+				client := fixtureClient(t, f, func(o *dns.Options) {
+					o.Servers = []netip.AddrPort{serverOne, serverTwo}
+					o.AttemptTimeout = 100 * time.Millisecond
+					o.Timeout = time.Second
+				})
+				result, err := client.LookupHost(t.Context(), "incomplete.test")
+				if err != nil {
+					t.Errorf("A provisional NODATA plus %s and AAAA positive: want success, got %v; addresses=%v",
+						failure, err, result.Addresses)
 				}
-				if request.Server == serverOne {
-					return negative(t, request, dnsmessage.RCodeSuccess, true), nil
+				if len(result.Addresses) != 1 || !result.Addresses[0].Is6() || len(result.Issues) == 0 {
+					t.Errorf("lost IPv6 addresses or failed A evidence: %+v err=%v", result, err)
 				}
-				if failure == "timeout" {
-					<-ctx.Done()
-					return nil, ctx.Err()
-				}
-				return negative(t, request, dnsmessage.RCodeServerFailure, false), nil
+				requireNoAbsenceSentinel(t, err)
+				requireDrained(t, client)
 			})
-			client := fixtureClient(t, f, func(o *dns.Options) {
-				o.Servers = []netip.AddrPort{serverOne, serverTwo}
-				o.AttemptTimeout = 100 * time.Millisecond
-				o.Timeout = time.Second
-			})
-			result, err := client.LookupHost(t.Context(), "incomplete.test")
-			if err != nil {
-				t.Errorf("A provisional NODATA plus %s and AAAA positive: want success, got %v; addresses=%v",
-					failure, err, result.Addresses)
-			}
-			if len(result.Addresses) != 1 || !result.Addresses[0].Is6() || len(result.Issues) == 0 {
-				t.Errorf("lost IPv6 addresses or failed A evidence: %+v err=%v", result, err)
-			}
-			requireNoAbsenceSentinel(t, err)
-			requireDrained(t, client)
 		})
 	}
 }
@@ -2146,52 +2151,54 @@ func TestHostAliasBudgetIsSharedAcrossFamilies(t *testing.T) {
 func TestOldHealthCompletionCannotOverwriteNewerPositiveEvidence(t *testing.T) {
 	for _, failure := range []string{"transport", "protocol", "timeout"} {
 		t.Run(failure, func(t *testing.T) {
-			oldStarted := make(chan struct{})
-			releaseOld := make(chan struct{})
-			var releaseOnce sync.Once
-			t.Cleanup(func() { releaseOnce.Do(func() { close(releaseOld) }) })
-			f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
-				if request.Message.Questions[0].Name.String() != "older.test." {
-					return positive(t, request), nil
+			synctest.Test(t, func(t *testing.T) {
+				oldStarted := make(chan struct{})
+				releaseOld := make(chan struct{})
+				var releaseOnce sync.Once
+				t.Cleanup(func() { releaseOnce.Do(func() { close(releaseOld) }) })
+				f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
+					if request.Message.Questions[0].Name.String() != "older.test." {
+						return positive(t, request), nil
+					}
+					close(oldStarted)
+					select {
+					case <-releaseOld:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+					if failure == "transport" {
+						return nil, io.ErrUnexpectedEOF
+					}
+					if failure == "timeout" {
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					message := reply(request)
+					message.ID++
+					return pack(t, message), nil
+				})
+				client := fixtureClient(t, f, func(o *dns.Options) {
+					if failure == "timeout" {
+						o.AttemptTimeout = 100 * time.Millisecond
+					}
+				})
+				old := startQuery(client, t.Context(), "older.test", dnsmessage.TypeA)
+				waitSignal(t, oldStarted, "older health-producing attempt")
+				newer, err := client.Query(t.Context(), "newer.test", dnsmessage.TypeA)
+				requirePositive(t, queryOutcome{newer, err})
+				requireHealthy(t, client)
+				releaseOnce.Do(func() { close(releaseOld) })
+				outcome := finishQuery(t, old)
+				requireError(t, outcome.err, dns.ErrUnavailable)
+				if outcome.result.Message != nil {
+					t.Fatal("older failing operation returned payload")
 				}
-				close(oldStarted)
-				select {
-				case <-releaseOld:
-				case <-ctx.Done():
-					return nil, ctx.Err()
+				requireHealthy(t, client)
+				if f.calls.Load() != 2 {
+					t.Errorf("health ordering fixture did not perform independent operations: calls=%d", f.calls.Load())
 				}
-				if failure == "transport" {
-					return nil, io.ErrUnexpectedEOF
-				}
-				if failure == "timeout" {
-					<-ctx.Done()
-					return nil, ctx.Err()
-				}
-				message := reply(request)
-				message.ID++
-				return pack(t, message), nil
+				requireDrained(t, client)
 			})
-			client := fixtureClient(t, f, func(o *dns.Options) {
-				if failure == "timeout" {
-					o.AttemptTimeout = 100 * time.Millisecond
-				}
-			})
-			old := startQuery(client, t.Context(), "older.test", dnsmessage.TypeA)
-			waitSignal(t, oldStarted, "older health-producing attempt")
-			newer, err := client.Query(t.Context(), "newer.test", dnsmessage.TypeA)
-			requirePositive(t, queryOutcome{newer, err})
-			requireHealthy(t, client)
-			releaseOnce.Do(func() { close(releaseOld) })
-			outcome := finishQuery(t, old)
-			requireError(t, outcome.err, dns.ErrUnavailable)
-			if outcome.result.Message != nil {
-				t.Fatal("older failing operation returned payload")
-			}
-			requireHealthy(t, client)
-			if f.calls.Load() != 2 {
-				t.Errorf("health ordering fixture did not perform independent operations: calls=%d", f.calls.Load())
-			}
-			requireDrained(t, client)
 		})
 	}
 }

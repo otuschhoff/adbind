@@ -14,6 +14,9 @@ pre-v1; review migration notes when updating a minor version.
   the 50 ms attempt budget and every failure-category assertion while preventing
   Windows race-detector scheduling delays from turning valid in-memory replies
   into unrelated attempt timeouts.
+  Apply the same clock isolation to the 100 ms provisional-negative and endpoint
+  health fixtures, preserving timeout causes, independently valid answers and
+  older-versus-newer health completion ownership.
 - Allow the complete Windows CI job 60 minutes instead of 40 for prerequisite
   setup, packaging, native tests and all repeated race/shuffle passes. Individual
   test alarms, repeat counts, both Windows platforms and all Linux gates remain
