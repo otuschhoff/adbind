@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.8.1**, tagged **ad/v0.8.1**. Consumers can pin:
+Release: **v0.8.2**, tagged **ad/v0.8.2**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.8.1
+require github.com/otuschhoff/adbind/ad v0.8.2
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -118,12 +118,85 @@ A provisional negative cannot beat a valid positive. `errors.Is(ErrNotFound)`
 and `errors.Is(ErrNoData)` establish only consistent SOA-backed negatives from
 the selected plan, not a partial/mixed failure; `ErrUnavailable` retains bounded
 causes without falsely matching absence. Typed CNAME-only replies are valid
-Query results, not complete address results. Host lookup never returns a partial
-family success; SRV preserves advertised fields and does not resolve targets.
+Query results, not complete address results. Host lookup accepts validated
+addresses from either family when the other returns malformed responses
+(including empty replies without SOA proof), SERVFAIL, attempt timeout, transport
+failure, NODATA and even contradictory NXDOMAIN evidence. DNS validation is not
+relaxed; failed-family evidence remains in `Metadata.Issues` and per-question
+observations, not the successful host operation's error. A failure in the first
+family does not prevent trying the second against the same resolver, and
+working endpoints remain usable for subsequent DC/KDC queries. Existing
+backoff from other operations is still enforced. No usable addresses means
+failure; mixed negative/failure evidence is not definitive absence.
+Cancellation/total deadline, closure, retired contributors, namespace policy
+and resource limits still reject the whole result; conflicting successful
+canonical names remain inconsistent. SRV preserves advertised fields and does
+not resolve targets.
 `Metadata.Answers` records contributing question endpoints, including proven
 negative family evidence; `Issues` distinguishes provisional negative evidence
-from transport failures. Messages, records, metadata and snapshots are copied
+from transport failures; `partial_family` issues retain aggregate family errors
+including alias-processing failures. Messages, records, metadata and snapshots are copied
 per operation, not shared with an answer cache.
+
+### Per-phase DNS host policies
+
+`dns.Options.HostPolicies` configures independent value-copied `HostPolicy`
+settings for `Application`, `Discovery`, `Bootstrap`, `Qualification`,
+`Recursion` and `Diagnostic`, using the existing DNS observation purposes.
+All zero values preserve liberal partial success with **IPv4 first**.
+Set these options directly on `dns.New`, or through `addns.Options.DNS` /
+`adclient.ADOptions.DNS.DNS` for the shared AD composition:
+
+```go
+policies := dns.HostPolicies{
+    Bootstrap: dns.HostPolicy{}, // liberal; prefer IPv4
+    Discovery: dns.HostPolicy{
+        OnMalformed: dns.RejectPartial,
+        OnTimeout:   dns.AllowPartial,
+        Preference:  dns.PreferIPv6,
+    },
+    Application: dns.HostPolicy{
+        OnFailure:   dns.RejectPartial,
+        OnTimeout:   dns.RejectPartial,
+        OnMalformed: dns.RejectPartial,
+        OnNXDOMAIN:  dns.RejectPartial,
+    },
+}
+options := dns.Options{Servers: servers, HostPolicies: policies}
+```
+
+`OnFailure` covers service failures such as SERVFAIL/REFUSED and transport
+errors. `OnTimeout` covers **family attempt** timeouts; `OnMalformed` covers
+malformed responses and inconsistent family/alias data; `OnNXDOMAIN` controls
+contradictory name-absence evidence. Each accepts `AllowPartial` (the default)
+or `RejectPartial`. Categories are independent: mixed endpoint failures reject
+partial success if any actual failure's category rejects it. Provisional
+negative evidence is not an extra service failure. Valid NODATA always allows
+the other family; definitive host absence still requires consistent negatives
+from both. Rejecting contradictory NXDOMAIN returns inconsistency, not false
+definitive absence.
+
+`Preference` accepts `PreferIPv4` (default) or `PreferIPv6`. It determines both
+the first family queried and address order, without excluding the other family
+or changing order within a family. Both lookups still share the alias budget
+and total deadline. Preference survives the discovery adapter and its optional
+question cache. Bootstrap preference also orders candidate addresses before
+bounded DNS-server qualification. Recursion and diagnostic preference selects
+the corresponding probe's A/AAAA question.
+
+AD bootstrap and discovery set their purposes internally. Direct operations
+default to Application; `dns.WithPurpose(ctx, dns.PurposeDiscovery)` explicitly
+selects a purpose for direct DNS/facade work. Unknown purposes or policy enum
+values fail with `ErrInvalidOptions` rather than silently selecting a fallback.
+Policies are routing choices, not authorization or authentication evidence.
+
+Failure handling governs **host-family partial results only**. Raw `Query`,
+SRV results, namespace SOA qualification and recursive-capability proofs are
+never made successful without valid evidence. Qualification remains strict
+even with liberal policies. No setting permits malformed records, overrides
+namespace scope, bypasses cancellation/closure/topology or resource guards, or
+extends the total operation deadline. Timeout durations remain controlled by
+the existing `Timeout`, `AttemptTimeout` and caller deadline options.
 
 `SetServers` retains tokens/health for unchanged endpoints and retires removed
 ones; reintroduction gets a new identity. A retired contributor cannot publish

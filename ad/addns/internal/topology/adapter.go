@@ -45,7 +45,7 @@ func (resolver *resolver) control(ctx context.Context) context.Context {
 	resolver.mu.Lock()
 	hints := resolver.hints
 	resolver.mu.Unlock()
-	return dnswire.WithControl(ctx, resolver.budget, hints)
+	return dns.WithPurpose(dnswire.WithControl(ctx, resolver.budget, hints), dns.PurposeBootstrap)
 }
 
 // Invalidate has no work because this adapter never stores reusable answers.

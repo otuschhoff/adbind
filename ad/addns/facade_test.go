@@ -230,8 +230,10 @@ func TestD3HostCompletenessAndAliases(t *testing.T) {
 		{"both-positive", "positive", "positive", nil, 2},
 		{"v4-only", "positive", "nodata", nil, 1}, {"v6-only", "nodata", "positive", nil, 1},
 		{"nodata", "nodata", "nodata", ErrNoData, 0}, {"nxdomain", "nx", "nx", ErrNotFound, 0},
-		{"positive-nx", "positive", "nx", ErrInconsistent, 0}, {"mixed-negatives", "nx", "nodata", ErrInconsistent, 0},
-		{"incomplete-family", "positive", "fail", ErrUnavailable, 0},
+		{"positive-nx", "positive", "nx", nil, 1}, {"mixed-negatives", "nx", "nodata", ErrInconsistent, 0},
+		{"incomplete-family", "positive", "fail", nil, 1},
+		{"nx-positive", "nx", "positive", nil, 1},
+		{"failed-A", "fail", "positive", nil, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := d3NewFixture(t)
@@ -266,8 +268,15 @@ func TestD3HostCompletenessAndAliases(t *testing.T) {
 			if err != nil && (r.Canonical != "" || len(r.Answers) != 0) {
 				t.Fatal("partial host published")
 			}
-			if tc.want == nil && (r.Canonical != "host.external.example." || len(r.Answers) != 2) {
+			answers := 2
+			if tc.aaaa == "fail" || tc.a == "fail" {
+				answers = 1
+			}
+			if tc.want == nil && (r.Canonical != "host.external.example." || len(r.Answers) != answers) {
 				t.Fatalf("missing per-family metadata: %+v", r)
+			}
+			if tc.want == nil && (tc.aaaa != "positive" || tc.a != "positive") && len(r.Issues) == 0 {
+				t.Fatal("lost partial-family evidence")
 			}
 		})
 	}

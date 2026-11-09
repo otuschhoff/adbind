@@ -28,6 +28,7 @@ func absent(err error) bool {
 }
 
 func (owner *Owner) discover(ctx context.Context, hints *dnswire.TTLHints) (map[string]host, bool, []Issue, error) {
+	ctx = dns.WithPurpose(ctx, dns.PurposeBootstrap)
 	found := make(map[string]host)
 	var issues []Issue
 	now := owner.options.Now()

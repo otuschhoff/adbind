@@ -21,6 +21,7 @@ var _ interface {
 } = (*dns.Client)(nil)
 
 var _ func(dns.Options) (*dns.Client, error) = dns.New
+var _ func(context.Context, dns.SummaryPurpose) context.Context = dns.WithPurpose
 var _ error = (*dns.Failure)(nil)
 
 func TestFrozenDNSDeclarations(t *testing.T) {
@@ -29,7 +30,9 @@ func TestFrozenDNSDeclarations(t *testing.T) {
 		fields []string
 	}{
 		{dns.Options{}, []string{"Servers", "Timeout", "AttemptTimeout", "MaxOperations", "MaxAttempts",
-			"ConcurrentServers", "MaxServers", "MaxAliases", "MaxRecords", "MaxAddresses", "MaxMessageBytes", "DialContext", "Observe", "Hooks", "Summary"}},
+			"ConcurrentServers", "MaxServers", "MaxAliases", "MaxRecords", "MaxAddresses", "MaxMessageBytes", "DialContext", "Observe", "Hooks", "Summary", "HostPolicies"}},
+		{dns.HostPolicy{}, []string{"OnFailure", "OnTimeout", "OnMalformed", "OnNXDOMAIN", "Preference"}},
+		{dns.HostPolicies{}, []string{"Application", "Discovery", "Bootstrap", "Qualification", "Recursion", "Diagnostic"}},
 		{dns.SummaryEvent{}, []string{"Scope", "LookupID", "QuestionID", "Operation", "Purpose", "Name", "Type", "Duration",
 			"Outcome", "Winner", "Responses", "ServersQueried", "Attempts"}},
 		{dns.SummaryResponse{}, []string{"Server", "Address", "Transport", "RCode"}},

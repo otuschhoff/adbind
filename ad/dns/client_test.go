@@ -753,10 +753,12 @@ func TestCompleteHostFamilyOutcomeMatrix(t *testing.T) {
 		{"A NODATA and AAAA", "nodata", "positive", nil, 1},
 		{"both NODATA", "nodata", "nodata", dns.ErrNoData, 0},
 		{"both NXDOMAIN", "nxdomain", "nxdomain", dns.ErrNotFound, 0},
-		{"positive and NXDOMAIN", "positive", "nxdomain", dns.ErrInconsistent, 0},
-		{"NXDOMAIN and positive", "nxdomain", "positive", dns.ErrInconsistent, 0},
-		{"positive and failure", "positive", "failure", dns.ErrUnavailable, 0},
-		{"failure and positive", "failure", "positive", dns.ErrUnavailable, 0},
+		{"positive and NXDOMAIN", "positive", "nxdomain", nil, 1},
+		{"NXDOMAIN and positive", "nxdomain", "positive", nil, 1},
+		{"positive and failure", "positive", "failure", nil, 1},
+		{"both failures", "failure", "failure", dns.ErrUnavailable, 0},
+		{"no usable addresses", "nodata", "failure", dns.ErrUnavailable, 0},
+		{"failure and positive", "failure", "positive", nil, 1},
 		{"different negatives", "nxdomain", "nodata", dns.ErrInconsistent, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -786,7 +788,10 @@ func TestCompleteHostFamilyOutcomeMatrix(t *testing.T) {
 			if len(result.Addresses) != test.count {
 				t.Fatalf("family completeness: got %+v err=%v, want %d addresses", result, err, test.count)
 			}
-			if f.calls.Load() != 2 && test.a != "failure" {
+			if test.a == "nodata" && test.aaaa == "positive" && !result.Addresses[0].Is6() {
+				t.Fatal("IPv6-only behavior changed", result)
+			}
+			if f.calls.Load() != 2 {
 				t.Fatalf("host lookup did not obtain both family outcomes: %d", f.calls.Load())
 			}
 			requireDrained(t, client)
@@ -1745,12 +1750,12 @@ func TestNegativeReassessmentHostProvisionalNODATAAndFailedServer(t *testing.T) 
 				o.Timeout = time.Second
 			})
 			result, err := client.LookupHost(t.Context(), "incomplete.test")
-			if !errors.Is(err, dns.ErrUnavailable) {
-				t.Errorf("A provisional NODATA plus %s and AAAA positive: want ErrUnavailable, got %v; addresses=%v",
+			if err != nil {
+				t.Errorf("A provisional NODATA plus %s and AAAA positive: want success, got %v; addresses=%v",
 					failure, err, result.Addresses)
 			}
-			if len(result.Addresses) != 0 {
-				t.Errorf("failed A outcome yielded partial AAAA success: addresses=%v err=%v", result.Addresses, err)
+			if len(result.Addresses) != 1 || !result.Addresses[0].Is6() || len(result.Issues) == 0 {
+				t.Errorf("lost IPv6 addresses or failed A evidence: %+v err=%v", result, err)
 			}
 			requireNoAbsenceSentinel(t, err)
 			requireDrained(t, client)
@@ -1804,7 +1809,7 @@ func TestNegativeReassessmentQueryMixedFailureHasNoAbsenceSentinel(t *testing.T)
 	}
 }
 
-func TestNegativeReassessmentInconsistentFamiliesDoNotMatchNXDOMAIN(t *testing.T) {
+func TestIPv4FirstConflictingAAAANXDOMAINRemainsDiagnostic(t *testing.T) {
 	f := newWireFixture(t, func(_ context.Context, request wireRequest) ([]byte, error) {
 		if request.Message.Questions[0].Type == dnsmessage.TypeAAAA {
 			return negative(t, request, dnsmessage.RCodeNameError, true), nil
@@ -1813,12 +1818,12 @@ func TestNegativeReassessmentInconsistentFamiliesDoNotMatchNXDOMAIN(t *testing.T
 	})
 	client := fixtureClient(t, f, nil)
 	result, err := client.LookupHost(t.Context(), "conflicting.test")
-	if !errors.Is(err, dns.ErrInconsistent) {
-		t.Errorf("A-positive/AAAA-NXDOMAIN: want ErrInconsistent, got %v", err)
+	if err != nil {
+		t.Errorf("A-positive/AAAA-NXDOMAIN: want IPv4-first success, got %v", err)
 	}
 	requireNoAbsenceSentinel(t, err)
-	if len(result.Addresses) != 0 {
-		t.Errorf("inconsistent host yielded addresses: %v", result.Addresses)
+	if len(result.Addresses) != 1 || !result.Addresses[0].Is4() || len(result.Issues) == 0 {
+		t.Errorf("lost IPv4 result or conflicting negative evidence: %+v", result)
 	}
 	requireDrained(t, client)
 }

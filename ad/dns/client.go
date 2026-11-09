@@ -39,13 +39,17 @@ type endpoint struct {
 }
 
 type operation struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	plan     []*endpoint
-	used     map[*endpoint]struct{}
-	meta     Metadata
-	lookupID uint64
-	stage    string
+	ctx          context.Context
+	cancel       context.CancelFunc
+	plan         []*endpoint
+	used         map[*endpoint]struct{}
+	meta         Metadata
+	lookupID     uint64
+	stage        string
+	hostPolicy   HostPolicy
+	hostKind     dnsmessage.Type
+	hostAnswers  map[netip.AddrPort]bool
+	hostFailures map[*endpoint]uint64
 }
 
 type Client struct {
@@ -64,6 +68,9 @@ type Client struct {
 }
 
 func normalizeOptions(options Options) (Options, error) {
+	if err := options.HostPolicies.Validate(); err != nil {
+		return Options{}, err
+	}
 	if err := dnswire.ValidateClientLimits(options.MaxOperations, options.MaxAttempts, options.ConcurrentServers,
 		options.MaxServers, options.MaxAliases, options.MaxRecords, options.MaxAddresses, options.MaxMessageBytes,
 		options.Timeout, options.AttemptTimeout); err != nil {
@@ -189,6 +196,10 @@ func (client *Client) begin(ctx context.Context) (*operation, error) {
 	if err := contextFailure(ctx); err != nil {
 		return nil, err
 	}
+	policy, err := client.options.HostPolicies.ForPurpose(summaryPurpose(ctx))
+	if err != nil {
+		return nil, err
+	}
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	if client.closed {
@@ -199,7 +210,7 @@ func (client *Client) begin(ctx context.Context) (*operation, error) {
 	}
 	work, cancel := context.WithTimeout(ctx, client.options.Timeout)
 	current := &operation{ctx: work, cancel: cancel, plan: slices.Clone(client.order),
-		used: make(map[*endpoint]struct{}), meta: Metadata{Generation: client.generation}}
+		used: make(map[*endpoint]struct{}), meta: Metadata{Generation: client.generation}, hostPolicy: policy}
 	if policy, ok := dnswire.Policy(ctx); ok {
 		current.plan = nil
 		if policy.InventoryGeneration >= client.ownedGeneration {
@@ -387,9 +398,11 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 	defer release()
 	client.mu.Lock()
 	policy, owned := dnswire.Policy(ctx)
+	retryFamily := query.Type != current.hostKind && current.hostFailures[target] != 0 &&
+		current.hostFailures[target] == target.finished
 	if !owned && client.endpoints[target.server] != target {
 		result.err = ErrTopologyChanged
-	} else if target.next.After(client.now()) {
+	} else if target.next.After(client.now()) && !retryFamily {
 		result.err = fmt.Errorf("%w: endpoint in backoff", ErrUnavailable)
 	}
 	if result.err == nil && owned {
@@ -438,10 +451,17 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 		target.finished = token
 		if result.err == nil || errors.Is(result.err, ErrNoData) || errors.Is(result.err, ErrNotFound) {
 			target.failures, target.next = 0, time.Time{}
-		} else {
+		} else if !retryFamily && (query.Type == current.hostKind || !current.hostAnswers[target.server]) {
+			// A resolver serving this lookup's validated addresses must remain
+			// usable even if its other address family is broken.
 			target.failures = min(target.failures+1, 16)
 			delay := min(maxBackoff, initialBackoff<<min(target.failures-1, 5))
 			target.next = client.now().Add(delay)
+			if query.Type == current.hostKind && current.hostFailures != nil {
+				// This lookup may still try the other family after its own failure.
+				// A newer completion must retain authority over backoff.
+				current.hostFailures[target] = token
+			}
 		}
 	}
 	client.mu.Unlock()
