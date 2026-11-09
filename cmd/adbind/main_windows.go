@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var version = "v0.8.3+dev"
+var version = "v0.8.4+dev"
 
 func main() {
 	cmd := newWindowsCommand()

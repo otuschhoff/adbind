@@ -127,37 +127,92 @@ func TestWindowsDNSDefaultsDoNotPoisonIPv4OnlyHostLookup(t *testing.T) {
 		netip.MustParseAddrPort("192.0.2.2:53"),
 		netip.MustParseAddrPort("192.0.2.3:53"),
 	}
-	for _, filtered := range []bool{false, true} {
-		var servers []netip.AddrPort
-		for _, server := range input {
-			if !filtered || !isWindowsDNSPlaceholder(server.Addr()) {
-				servers = append(servers, server)
-			}
-		}
-		client, err := dns.New(dns.Options{Servers: servers,
-			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-				server, err := netip.ParseAddrPort(address)
-				if err != nil {
-					return nil, err
+	unreachable := errors.New("synthetic unreachable Windows IPv6 DNS default")
+	for _, test := range []struct {
+		name     string
+		filtered bool
+		handling dns.FamilyFailureHandling
+	}{
+		{name: "unfiltered liberal"},
+		{name: "unfiltered strict", handling: dns.RejectPartial},
+		{name: "filtered liberal", filtered: true},
+		{name: "filtered strict", filtered: true, handling: dns.RejectPartial},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var servers []netip.AddrPort
+			for _, server := range input {
+				if !test.filtered || !isWindowsDNSPlaceholder(server.Addr()) {
+					servers = append(servers, server)
 				}
-				if isWindowsDNSPlaceholder(server.Addr()) {
-					return nil, errors.New("synthetic unreachable Windows IPv6 DNS default")
-				}
-				return (&net.Dialer{}).DialContext(ctx, network, socket.LocalAddr().String())
-			}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		result, err := client.LookupHost(t.Context(), "dc.example.test")
-		if cleanup := client.Close(t.Context()); cleanup != nil {
-			t.Fatal(cleanup)
-		}
-		if !filtered {
-			if !errors.Is(err, dns.ErrUnavailable) || len(result.Addresses) != 0 {
-				t.Fatal("unfiltered Windows defaults did not reproduce the failure", result, err)
 			}
-		} else if err != nil || !reflect.DeepEqual(result.Addresses, []netip.Addr{netip.MustParseAddr("192.0.2.10")}) {
-			t.Fatal("filtered Windows defaults prevented complete IPv4-only lookup", result, err)
-		}
+			client, err := dns.New(dns.Options{Servers: servers,
+				HostPolicies: dns.HostPolicies{Application: dns.HostPolicy{OnFailure: test.handling}},
+				DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+					server, err := netip.ParseAddrPort(address)
+					if err != nil {
+						return nil, err
+					}
+					if isWindowsDNSPlaceholder(server.Addr()) {
+						return nil, unreachable
+					}
+					return (&net.Dialer{}).DialContext(ctx, network, socket.LocalAddr().String())
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := client.LookupHost(t.Context(), "dc.example.test")
+			if cleanup := client.Close(t.Context()); cleanup != nil {
+				t.Fatal(cleanup)
+			}
+			if !test.filtered && test.handling == dns.RejectPartial {
+				if !errors.Is(err, dns.ErrUnavailable) || len(result.Addresses) != 0 {
+					t.Fatal("strict policy accepted incomplete host resolution", result, err)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(result.Addresses, []netip.Addr{netip.MustParseAddr("192.0.2.10")}) ||
+				result.Canonical != "dc.example.test." || len(result.Answers) == 0 || result.Answers[0].Kind != dnsmessage.TypeA ||
+				isWindowsDNSPlaceholder(result.Answers[0].Server.Addr()) {
+				t.Fatal("working IPv4 result or its validated provenance lost", result, err)
+			}
+			if test.filtered {
+				var negatives, summaries int
+				for _, issue := range result.Issues {
+					if issue.Kind != dnsmessage.TypeAAAA || issue.Cause == nil ||
+						errors.Is(issue.Cause, unreachable) || errors.Is(issue.Cause, dns.ErrUnavailable) {
+						t.Fatal("filtered Windows defaults left lookup failures", result.Issues)
+					}
+					switch issue.Stage {
+					case "negative_evidence":
+						if !issue.Server.IsValid() || isWindowsDNSPlaceholder(issue.Server.Addr()) {
+							t.Fatal("NODATA evidence has invalid provenance", issue)
+						}
+						negatives++
+					case "partial_family":
+						summaries++
+					default:
+						t.Fatal("unexpected filtered lookup diagnostic", issue)
+					}
+				}
+				if negatives != len(servers) || summaries != 1 || len(result.Answers) != 1+len(servers) {
+					t.Fatal("filtered lookup lost validated NODATA evidence", result)
+				}
+				return
+			}
+			var placeholderFailure, partialFamily bool
+			for _, issue := range result.Issues {
+				if issue.Stage == "query" && issue.Kind == dnsmessage.TypeAAAA &&
+					isWindowsDNSPlaceholder(issue.Server.Addr()) && errors.Is(issue.Cause, unreachable) {
+					placeholderFailure = true
+				}
+				if issue.Stage == "partial_family" && issue.Kind == dnsmessage.TypeAAAA &&
+					errors.Is(issue.Cause, dns.ErrUnavailable) && errors.Is(issue.Cause, unreachable) {
+					partialFamily = true
+				}
+			}
+			if !placeholderFailure || !partialFamily {
+				t.Fatal("unfiltered Windows default failure diagnostics lost", result.Issues)
+			}
+		})
 	}
 }
