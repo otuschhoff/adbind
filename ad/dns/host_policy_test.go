@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/netip"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/dns"
@@ -82,64 +83,66 @@ func TestHostPolicyFailureCategoriesAndBothPreferences(t *testing.T) {
 			for _, mode := range []string{"SERVFAIL", "transport", "timeout", "malformed", "inconsistent", "NXDOMAIN", "NODATA"} {
 				for _, reject := range []bool{false, true} {
 					t.Run(fmt.Sprintf("preference=%d/failed=%s/%s/reject=%t", preference, failedKind, mode, reject), func(t *testing.T) {
-						f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
-							if request.Message.Questions[0].Type != failedKind {
-								return positive(t, request), nil
+						synctest.Test(t, func(t *testing.T) {
+							f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
+								if request.Message.Questions[0].Type != failedKind {
+									return positive(t, request), nil
+								}
+								switch mode {
+								case "SERVFAIL":
+									return negative(t, request, dnsmessage.RCodeServerFailure, false), nil
+								case "transport":
+									return nil, io.ErrUnexpectedEOF
+								case "timeout":
+									<-ctx.Done()
+									return nil, ctx.Err()
+								case "inconsistent":
+									message := reply(request)
+									message.Answers = []dnsmessage.Resource{resource("host.test.", dnsmessage.TypeCNAME,
+										&dnsmessage.CNAMEResource{CNAME: name("host.test.")})}
+									return pack(t, message), nil
+								case "NXDOMAIN":
+									return negative(t, request, dnsmessage.RCodeNameError, true), nil
+								case "NODATA":
+									return negative(t, request, dnsmessage.RCodeSuccess, true), nil
+								default:
+									return negative(t, request, dnsmessage.RCodeSuccess, false), nil
+								}
+							})
+							policy := dns.HostPolicy{Preference: preference}
+							handling := dns.RejectPartial
+							if !reject {
+								// Reject all other categories to prove the rules are independent.
+								policy.OnFailure, policy.OnTimeout, policy.OnMalformed, policy.OnNXDOMAIN =
+									dns.RejectPartial, dns.RejectPartial, dns.RejectPartial, dns.RejectPartial
+								handling = dns.AllowPartial
 							}
 							switch mode {
-							case "SERVFAIL":
-								return negative(t, request, dnsmessage.RCodeServerFailure, false), nil
-							case "transport":
-								return nil, io.ErrUnexpectedEOF
+							case "SERVFAIL", "transport":
+								policy.OnFailure = handling
 							case "timeout":
-								<-ctx.Done()
-								return nil, ctx.Err()
-							case "inconsistent":
-								message := reply(request)
-								message.Answers = []dnsmessage.Resource{resource("host.test.", dnsmessage.TypeCNAME,
-									&dnsmessage.CNAMEResource{CNAME: name("host.test.")})}
-								return pack(t, message), nil
+								policy.OnTimeout = handling
+							case "malformed", "inconsistent":
+								policy.OnMalformed = handling
 							case "NXDOMAIN":
-								return negative(t, request, dnsmessage.RCodeNameError, true), nil
-							case "NODATA":
-								return negative(t, request, dnsmessage.RCodeSuccess, true), nil
-							default:
-								return negative(t, request, dnsmessage.RCodeSuccess, false), nil
+								policy.OnNXDOMAIN = handling
 							}
-						})
-						policy := dns.HostPolicy{Preference: preference}
-						handling := dns.RejectPartial
-						if !reject {
-							// Reject all other categories to prove the rules are independent.
-							policy.OnFailure, policy.OnTimeout, policy.OnMalformed, policy.OnNXDOMAIN =
-								dns.RejectPartial, dns.RejectPartial, dns.RejectPartial, dns.RejectPartial
-							handling = dns.AllowPartial
-						}
-						switch mode {
-						case "SERVFAIL", "transport":
-							policy.OnFailure = handling
-						case "timeout":
-							policy.OnTimeout = handling
-						case "malformed", "inconsistent":
-							policy.OnMalformed = handling
-						case "NXDOMAIN":
-							policy.OnNXDOMAIN = handling
-						}
-						client := fixtureClient(t, f, func(options *dns.Options) {
-							options.AttemptTimeout = 50 * time.Millisecond
-							options.HostPolicies.Application = policy
-						})
-						result, err := client.LookupHost(t.Context(), "host.test")
-						if reject && mode != "NODATA" {
-							if err == nil || len(result.Addresses) != 0 {
-								t.Fatal("rejected family error returned partial success", result, err)
+							client := fixtureClient(t, f, func(options *dns.Options) {
+								options.AttemptTimeout = 50 * time.Millisecond
+								options.HostPolicies.Application = policy
+							})
+							result, err := client.LookupHost(t.Context(), "host.test")
+							if reject && mode != "NODATA" {
+								if err == nil || len(result.Addresses) != 0 {
+									t.Fatal("rejected family error returned partial success", result, err)
+								}
+								requireNoAbsenceSentinel(t, err)
+							} else if err != nil || len(result.Addresses) != 1 || len(result.Issues) == 0 ||
+								result.Addresses[0].Is4() != (failedKind == dnsmessage.TypeAAAA) {
+								t.Fatal("allowed family error discarded validated addresses", result, err)
 							}
-							requireNoAbsenceSentinel(t, err)
-						} else if err != nil || len(result.Addresses) != 1 || len(result.Issues) == 0 ||
-							result.Addresses[0].Is4() != (failedKind == dnsmessage.TypeAAAA) {
-							t.Fatal("allowed family error discarded validated addresses", result, err)
-						}
-						requireDrained(t, client)
+							requireDrained(t, client)
+						})
 					})
 				}
 			}

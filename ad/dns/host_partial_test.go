@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/netip"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/dns"
@@ -41,70 +42,72 @@ func testHostSurvivesFamilyFailure(t *testing.T, failedKind dnsmessage.Type) {
 		{"conflicting NXDOMAIN", nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
-				if request.Message.Questions[0].Type != failedKind {
-					return positive(t, request), nil
+			synctest.Test(t, func(t *testing.T) {
+				f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
+					if request.Message.Questions[0].Type != failedKind {
+						return positive(t, request), nil
+					}
+					switch test.name {
+					case "malformed packet":
+						return []byte{0}, nil
+					case "SERVFAIL":
+						return negative(t, request, dnsmessage.RCodeServerFailure, false), nil
+					case "timeout":
+						<-ctx.Done()
+						return nil, ctx.Err()
+					case "transport":
+						return nil, io.ErrUnexpectedEOF
+					case "NODATA":
+						return negative(t, request, dnsmessage.RCodeSuccess, true), nil
+					case "conflicting NXDOMAIN":
+						return negative(t, request, dnsmessage.RCodeNameError, true), nil
+					case "NXDOMAIN without SOA":
+						return negative(t, request, dnsmessage.RCodeNameError, false), nil
+					default:
+						return negative(t, request, dnsmessage.RCodeSuccess, false), nil
+					}
+				})
+				client := fixtureClient(t, f, func(o *dns.Options) { o.AttemptTimeout = 50 * time.Millisecond })
+				result, err := client.LookupHost(t.Context(), "host.test")
+				if err != nil || len(result.Addresses) != 1 || result.Addresses[0] != address ||
+					result.Canonical != "host.test." {
+					t.Fatalf("lost independently validated %s result: %+v %v", goodKind, result, err)
 				}
-				switch test.name {
-				case "malformed packet":
-					return []byte{0}, nil
-				case "SERVFAIL":
-					return negative(t, request, dnsmessage.RCodeServerFailure, false), nil
-				case "timeout":
-					<-ctx.Done()
-					return nil, ctx.Err()
-				case "transport":
-					return nil, io.ErrUnexpectedEOF
-				case "NODATA":
-					return negative(t, request, dnsmessage.RCodeSuccess, true), nil
-				case "conflicting NXDOMAIN":
-					return negative(t, request, dnsmessage.RCodeNameError, true), nil
-				case "NXDOMAIN without SOA":
-					return negative(t, request, dnsmessage.RCodeNameError, false), nil
-				default:
-					return negative(t, request, dnsmessage.RCodeSuccess, false), nil
+				foundAnswer := false
+				for _, answer := range result.Answers {
+					if answer.Kind == goodKind && answer.Server == serverOne {
+						foundAnswer = true
+					}
 				}
+				if !foundAnswer {
+					t.Fatalf("lost %s provenance: %+v", goodKind, result.Metadata)
+				}
+				found := false
+				for _, issue := range result.Issues {
+					if issue.Kind == failedKind && issue.Server == serverOne && (test.want == nil || errors.Is(&issue, test.want)) {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("lost %s diagnostic evidence (%v): %+v", failedKind, test.want, result.Issues)
+				}
+				// NXDOMAIN is contradictory diagnostic evidence, not an operation-wide
+				// absence: independently validated addresses win by explicit policy.
+				requireNoAbsenceSentinel(t, err)
+				requireHealthy(t, client)
+				if _, err := client.LookupSRV(t.Context(), "_kerberos._tcp.test"); err != nil {
+					t.Fatal("family failure poisoned subsequent KDC discovery", err)
+				}
+				if test.want != nil {
+					// The host's partial-success policy must not relax raw DNS
+					// validation or turn a failed family into cached negative data.
+					_, err := client.Query(t.Context(), "host.test", failedKind)
+					if !errors.Is(err, test.want) {
+						t.Fatalf("raw %s failure changed: want %v, got %v", failedKind, test.want, err)
+					}
+				}
+				requireDrained(t, client)
 			})
-			client := fixtureClient(t, f, func(o *dns.Options) { o.AttemptTimeout = 50 * time.Millisecond })
-			result, err := client.LookupHost(t.Context(), "host.test")
-			if err != nil || len(result.Addresses) != 1 || result.Addresses[0] != address ||
-				result.Canonical != "host.test." {
-				t.Fatalf("lost independently validated %s result: %+v %v", goodKind, result, err)
-			}
-			foundAnswer := false
-			for _, answer := range result.Answers {
-				if answer.Kind == goodKind && answer.Server == serverOne {
-					foundAnswer = true
-				}
-			}
-			if !foundAnswer {
-				t.Fatalf("lost %s provenance: %+v", goodKind, result.Metadata)
-			}
-			found := false
-			for _, issue := range result.Issues {
-				if issue.Kind == failedKind && issue.Server == serverOne && (test.want == nil || errors.Is(&issue, test.want)) {
-					found = true
-				}
-			}
-			if !found {
-				t.Fatalf("lost %s diagnostic evidence (%v): %+v", failedKind, test.want, result.Issues)
-			}
-			// NXDOMAIN is contradictory diagnostic evidence, not an operation-wide
-			// absence: independently validated addresses win by explicit policy.
-			requireNoAbsenceSentinel(t, err)
-			requireHealthy(t, client)
-			if _, err := client.LookupSRV(t.Context(), "_kerberos._tcp.test"); err != nil {
-				t.Fatal("family failure poisoned subsequent KDC discovery", err)
-			}
-			if test.want != nil {
-				// The host's partial-success policy must not relax raw DNS
-				// validation or turn a failed family into cached negative data.
-				_, err := client.Query(t.Context(), "host.test", failedKind)
-				if !errors.Is(err, test.want) {
-					t.Fatalf("raw %s failure changed: want %v, got %v", failedKind, test.want, err)
-				}
-			}
-			requireDrained(t, client)
 		})
 	}
 }
