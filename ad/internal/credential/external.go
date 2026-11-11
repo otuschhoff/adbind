@@ -56,11 +56,30 @@ func CacheExpiry(snapshot *credentials.CCache, now time.Time) (time.Time, error)
 // Unlike keytab login, this performs no AS exchange and starts no renewal work.
 func FromExternal(snapshot *credentials.CCache, config *krbconfig.Config, transport KDCTransport) (*client.Client, *Control, error) {
 	defer transport.ClearContext()
-	expiry, err := CacheExpiry(snapshot, time.Now())
+	offset, _ := snapshot.KDCTimeOffset()
+	expiry, err := CacheExpiry(snapshot, time.Now().Add(offset))
 	if err != nil {
 		return nil, nil, err
 	}
 	recorded := &recordedTransport{KDCTransport: transport}
+	// Vendor session timers use the local clock, while ccache timestamps use
+	// the KDC clock. Only the client's TGT timer copy needs translation.
+	for _, entry := range snapshot.GetEntries() {
+		if entry.Server.PrincipalName.PrincipalNameString() == "krbtgt/"+snapshot.GetClientRealm() &&
+			entry.Server.Realm == snapshot.GetClientRealm() {
+			original := entry.StartTime
+			originalEnd := entry.EndTime
+			originalRenew := entry.RenewTill
+			entry.StartTime = entry.StartTime.Add(-offset)
+			entry.EndTime = entry.EndTime.Add(-offset)
+			if !entry.RenewTill.IsZero() {
+				entry.RenewTill = entry.RenewTill.Add(-offset)
+			}
+			defer func() {
+				entry.StartTime, entry.EndTime, entry.RenewTill = original, originalEnd, originalRenew
+			}()
+		}
+	}
 	value, err := client.NewFromCCache(snapshot, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
 	if err != nil {
 		if value != nil {
@@ -68,5 +87,5 @@ func FromExternal(snapshot *credentials.CCache, config *krbconfig.Config, transp
 		}
 		return nil, nil, fmt.Errorf("external Kerberos snapshot invalid: %w", err)
 	}
-	return value, &Control{Transport: recorded, Snapshot: snapshot, Expires: expiry}, nil
+	return value, &Control{Transport: recorded, Snapshot: snapshot, Expires: expiry.Add(-offset)}, nil
 }

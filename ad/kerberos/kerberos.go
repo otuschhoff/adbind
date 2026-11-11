@@ -159,6 +159,10 @@ func New(options Options) (*Credentials, error) {
 			return nil, err
 		}
 	}
+	return newOwner(options, username, realm)
+}
+
+func newOwner(options Options, username, realm string) (*Credentials, error) {
 	cache, err := credential.NewMemoryClientCacheWithOptions(credential.ClientCacheOptions{MaxClients: options.MaxClients, TTL: options.TTL})
 	if err != nil {
 		return nil, err

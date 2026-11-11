@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
@@ -53,7 +54,25 @@ func serviceTicket(ctx context.Context, lease *Lease, spn string, observeCache f
 				value.Config.DomainRealm[strings.ToLower(parts[1])] = routingRealm
 			}
 		}
-		ticket, key, cached = value.GetCachedTicket(request)
+		// External cache validity follows its KDC clock, not the vendor cache's
+		// wall-clock test (which may otherwise renew a still-valid ticket).
+		if control := lease.entry.control; control != nil && control.Snapshot != nil {
+			now := time.Now().Add(value.KDCTimeOffset())
+			for _, entry := range control.Snapshot.GetEntries() {
+				if entry.Server.PrincipalName.PrincipalNameString() == request &&
+					strings.EqualFold(entry.Server.Realm, routingRealm) &&
+					!now.Before(entry.StartTime) && now.Before(entry.EndTime) {
+					if err := ticket.Unmarshal(entry.Ticket); err != nil {
+						return fmt.Errorf("invalid external service ticket")
+					}
+					key, cached = entry.Key, true
+					break
+				}
+			}
+		}
+		if !cached {
+			ticket, key, cached = value.GetCachedTicket(request)
+		}
 		if cached && explicitRealm != "" && !strings.EqualFold(ticket.Realm, explicitRealm) {
 			return fmt.Errorf("cached Kerberos ticket realm mismatch")
 		}

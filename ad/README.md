@@ -1121,8 +1121,39 @@ Returned security contexts transfer to the session and must independently
 retain material until `DeleteSecContext`; a successful bound session outlives
 the operation's lease and request context. Do not tie an established context
 to the short-lived request context. No raw Kerberos client/key or temporary
-secret file is needed. Phase 1 deliberately selects the opaque-context
-alternative; it does not add an in-memory ccache importer.
+secret file is needed.
+
+An application that already owns an admitted in-memory ccache can implement
+its factory with `kerberos.NewBorrowedSecurityContext`:
+
+```go
+security, err := kerberos.NewBorrowedSecurityContext(ctx, kerberos.BorrowedOptions{
+    Cache: admittedCache,
+    Principal: "collector@CORP.EXAMPLE",
+    Realm: "CORP.EXAMPLE",
+    ClockOffset: applicationKDCOffset,
+    KDCProvider: explicitKDCProvider,
+    DialContext: contextAwareDialer,
+}, service, verifiedTLSState)
+```
+
+The factory requires one explicit cache or `Native: true` source and an exact
+fully qualified identity. It never consults credential environment variables,
+files, passwords or keytabs, creates secret files, persists/renews the caller's
+cache, or falls back to another source. Software snapshots are copied (at most
+16 MiB encoded) and privately owned until deletion. Cached-ticket validity and
+AP-REQ timestamps honor the supplied KDC offset; the native path uses the OS
+clock and rejects a nonzero software offset. Uncached software tickets use only
+the explicit KDC provider/dialer under the operation budget/cancellation.
+The caller still owns registration, renewal, persistence, generation contexts,
+admission and publication fencing. Do not mutate the input during construction.
+Later input mutation, operation release or request cancellation cannot destroy
+the independently retained context. `DeleteSecContext` closes its private
+credential owner, supports repeated deletion and surfaces cleanup errors.
+`SecurityContextTicketMetadata` preserves the retained diagnostic snapshot.
+The returned Kerberos context supplies the GSSAPI methods; the broker's
+`ldap.SecurityContext` wrapper must also implement `ConfirmBind` by checking
+its independently retained generation validity.
 
 **Authorization and revocation contract:**
 
