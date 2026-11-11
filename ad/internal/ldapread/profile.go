@@ -8,6 +8,7 @@ import (
 )
 
 var ErrInvalidProfile = errors.New("invalid LDAP read profile")
+var ErrPermissionRejected = errors.New("complete LDAP permission rejection on retained session")
 
 type PagingPolicy uint8
 
@@ -33,6 +34,10 @@ type Profile struct {
 	// their URLs. Final LDAP result errors (including referrals) still fail.
 	// False retains strict rejection; true is an explicit legacy-read policy.
 	IgnoreSearchReferences bool
+	// KeepPermissionRejectedSession permits an explicit ACL fallback after a
+	// complete insufficient-access reply on a healthy protected connection.
+	// It never replays requests; all other failed reads discard the session.
+	KeepPermissionRejectedSession bool
 }
 
 func DefaultProfile() Profile {

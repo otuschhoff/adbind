@@ -1394,6 +1394,7 @@ explicitly restarts a sequence; profiles grant no authorization.
 | `MaxFrameBytes` | 1 MiB | 1 KiB-64 MiB per decrypted LDAP message, before BER decoding |
 | `OperationTimeout` | 5 seconds | Positive, at most 5 minutes, for the complete facade operation |
 | `IgnoreSearchReferences` | false | Explicitly discard search-reference messages without following their URLs; final LDAP result errors still fail |
+| `KeepPermissionRejectedSession` | false | Retain a healthy protected connection after a complete insufficient-access reply for caller-owned ACL fallback; never replay the rejected request |
 
 Numeric zero selects a finite default, never unlimited work. An explicitly
 supplied automatic `PageSize` larger than `MaxEntries` is an error, not silently
@@ -1427,6 +1428,14 @@ capacity/protocol errors clear results; no successful first-N inventory exists.
 A smaller request `SizeLimit` still applies.
 
 Search-reference messages are rejected by default. From SDK `ad/v0.8.8`,
+`KeepPermissionRejectedSession: true` supports explicit SACL-to-DACL fallback
+within a pinned controller sequence. `ErrPermissionRejected` marks only a
+complete LDAP insufficient-access response on a retained healthy connection;
+the original typed LDAP error is preserved and partial rows are discarded.
+Each subsequent read still requires fresh broker admission. Cancellation,
+authentication invalidation, malformed/incomplete responses and other LDAP
+errors remain terminal. The default continues to discard failed sessions.
+
 `IgnoreSearchReferences: true` explicitly preserves legacy consumers that read
 one naming context and discard references to other naming contexts. This never
 follows a referral, discovers another endpoint, replays a request or suppresses
