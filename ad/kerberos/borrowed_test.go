@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,9 +136,29 @@ func TestBorrowedClockAdjustedTGTTimers(t *testing.T) {
 	}
 }
 
+type borrowedCloseConn struct {
+	net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (connection *borrowedCloseConn) Close() error {
+	err := connection.Conn.Close()
+	connection.once.Do(func() { close(connection.closed) })
+	return err
+}
+
 func TestBorrowedContextJoinsCanceledTGS(t *testing.T) {
 	options, peer, snapshot := externalFixture(t)
 	entered, finished := make(chan struct{}), make(chan struct{})
+	closed := make(chan struct{})
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		connection, err := peer.dial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return &borrowedCloseConn{Conn: connection, closed: closed}, nil
+	}
 	peer.before = func(ctx context.Context, _ []byte) {
 		close(entered)
 		<-ctx.Done()
@@ -148,7 +170,7 @@ func TestBorrowedContextJoinsCanceledTGS(t *testing.T) {
 	go func() {
 		_, err := NewBorrowedSecurityContext(ctx, BorrowedOptions{
 			Cache: snapshot, Principal: "MACHINE$@EXAMPLE.TEST", Realm: "EXAMPLE.TEST",
-			KDCProvider: options.KDCProvider, DialContext: peer.dial,
+			KDCProvider: options.KDCProvider, DialContext: dial,
 		}, "ldap/other.example.test@EXAMPLE.TEST", nil)
 		done <- err
 	}()
@@ -165,9 +187,15 @@ func TestBorrowedContextJoinsCanceledTGS(t *testing.T) {
 			t.Fatal(err)
 		}
 		select {
-		case <-finished:
+		case <-closed:
 		default:
-			t.Fatal("returned before canceled exchange drained")
+			t.Fatal("returned before canceled client connection closed")
+		}
+		// The simulated remote server is fixture-owned, not joined by a client.
+		select {
+		case <-finished:
+		case <-time.After(2 * time.Second):
+			t.Fatal("synthetic KDC ignored cancellation")
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("factory did not join canceled exchange")
