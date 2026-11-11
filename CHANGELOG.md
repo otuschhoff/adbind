@@ -26,6 +26,20 @@ pre-v1; review migration notes when updating a minor version.
   retain loser cancellation, joining and result disposal. This fixes a native
   Windows LDAP deadline regression without loosening its assertions.
 
+## SDK 0.8.8 - 2026-11-11
+
+Tag: `ad/v0.8.8` (SDK only).
+
+- Add explicit `ReadProfile.IgnoreSearchReferences` compatibility for consumers
+  that discard search-reference messages without following their URLs. Strict
+  rejection remains the default; final LDAP referral and permission errors
+  still discard all rows. Reference-message counts are bounded by `MaxEntries`
+  per response/page, and frame, byte, entry and deadline limits remain active.
+- Preserve request filters, scopes, attributes and controls. This addresses
+  ordinary AD naming-context searches that return subordinate-NC references;
+  no automatic domain-scope control, cross-controller fallback or referral
+  chasing is introduced.
+
 ## 0.8.5 - 2026-11-09
 
 Tags: `v0.8.5` (application) and `ad/v0.8.5` (SDK).
