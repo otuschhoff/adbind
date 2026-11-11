@@ -61,3 +61,81 @@ func TestBoundedSearchCanceledContextNeverReturnsEmptySuccess(t *testing.T) {
 		t.Fatal("cancellation looked like empty success", result, err)
 	}
 }
+
+type referenceResponse struct {
+	index     int
+	count     int
+	final     error
+	alternate bool
+}
+
+func (response *referenceResponse) Next() bool {
+	response.index++
+	return response.index <= response.count
+}
+func (response *referenceResponse) Entry() *ldap.Entry {
+	if response.alternate && response.index == 2 {
+		return ldap.NewEntry("CN=local,DC=example", map[string][]string{"cn": {"local"}})
+	}
+	return nil
+}
+func (response *referenceResponse) Referral() string {
+	if response.Entry() != nil {
+		return ""
+	}
+	return "ldap://other.invalid/DC=other"
+}
+func (response *referenceResponse) Controls() []ldap.Control { return nil }
+func (response *referenceResponse) Err() error               { return response.final }
+
+type referenceSearcher struct{ response *referenceResponse }
+
+func (searcher referenceSearcher) SearchAsync(context.Context, *ldap.SearchRequest, int) ldap.Response {
+	return searcher.response
+}
+
+func TestBoundedSearchReferencesRequireExplicitNoFollowPolicy(t *testing.T) {
+	request := ldap.NewSearchRequest("DC=example", 2, 0, 0, 0, false, "(cn=*)", []string{"cn"}, nil)
+	for _, ignore := range []bool{false, true} {
+		profile := DefaultProfile()
+		profile.IgnoreSearchReferences = ignore
+		response := &referenceResponse{count: 3, alternate: true}
+		rows, err := SearchBoundedWithProfileObserved(context.Background(), referenceSearcher{response}, request, profile, nil, nil)
+		if ignore {
+			if err != nil || len(rows.Entries) != 1 || len(rows.Referrals) != 0 {
+				t.Fatal("explicit no-follow policy lost local rows or retained referral URLs", rows, err)
+			}
+		} else if !errors.Is(err, ErrReferralRejected) || rows != nil {
+			t.Fatal("default profile stopped rejecting references", rows, err)
+		}
+		if response.index <= response.count {
+			t.Fatal("search response producer was not drained")
+		}
+	}
+}
+
+func TestBoundedSearchNoFollowStillRejectsFinalErrorsAndReferenceFloods(t *testing.T) {
+	request := ldap.NewSearchRequest("DC=example", 2, 0, 0, 0, false, "(cn=*)", []string{"cn"}, nil)
+	for _, code := range []uint16{ldap.LDAPResultReferral, ldap.LDAPResultInsufficientAccessRights} {
+		profile := DefaultProfile()
+		profile.IgnoreSearchReferences = true
+		response := &referenceResponse{count: 3, alternate: true, final: ldap.NewError(code, errors.New("final server error"))}
+		rows, err := SearchBoundedWithProfileObserved(context.Background(), referenceSearcher{response}, request, profile, nil, nil)
+		if rows != nil || !ldap.IsErrorWithCode(err, code) {
+			t.Fatal("no-follow policy hid a final server error", rows, err)
+		}
+	}
+	profile := DefaultProfile()
+	profile.IgnoreSearchReferences, profile.MaxEntries = true, 2
+	for _, count := range []int{2, 3} {
+		response := &referenceResponse{count: count}
+		rows, err := SearchBoundedWithProfileObserved(context.Background(), referenceSearcher{response}, request, profile, nil, nil)
+		if count == 2 {
+			if err != nil || len(rows.Entries) != 0 {
+				t.Fatal("reference threshold is off by one", rows, err)
+			}
+		} else if rows != nil || !ldap.IsErrorWithCode(err, ldap.LDAPResultAdminLimitExceeded) {
+			t.Fatal("unbounded references or partial result", rows, err)
+		}
+	}
+}

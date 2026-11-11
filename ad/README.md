@@ -1393,6 +1393,7 @@ explicitly restarts a sequence; profiles grant no authorization.
 | `MaxValues` | 8192 | 1-1048576 across entries/attributes in one LDAP response/page |
 | `MaxFrameBytes` | 1 MiB | 1 KiB-64 MiB per decrypted LDAP message, before BER decoding |
 | `OperationTimeout` | 5 seconds | Positive, at most 5 minutes, for the complete facade operation |
+| `IgnoreSearchReferences` | false | Explicitly discard search-reference messages without following their URLs; final LDAP result errors still fail |
 
 Numeric zero selects a finite default, never unlimited work. An explicitly
 supplied automatic `PageSize` larger than `MaxEntries` is an error, not silently
@@ -1421,9 +1422,18 @@ rejected before LDAP connection work rather than stripped. Nonpaging request
 controls, including Microsoft SD Flags and Show Deleted, are copied/preserved.
 Unsupported response controls fail explicitly and match
 `ldap.ErrUnsupportedResponseControl` / `adclient.ErrUnsupportedResponseControl`.
-Missing/duplicate/repeated/stalled receipts, oversized pages, referrals and
+Missing/duplicate/repeated/stalled receipts, oversized pages, final referral results and
 capacity/protocol errors clear results; no successful first-N inventory exists.
 A smaller request `SizeLimit` still applies.
+
+Search-reference messages are rejected by default. From SDK `ad/v0.8.8`,
+`IgnoreSearchReferences: true` explicitly preserves legacy consumers that read
+one naming context and discard references to other naming contexts. This never
+follows a referral, discovers another endpoint, replays a request or suppresses
+a final server error. References are discarded, not retained or returned;
+at most `MaxEntries` reference messages are accepted per response/page.
+This opt-in does not claim forest-wide completeness. Frame and operation
+budgets still apply. The selected policy is immutable and lane/profile scoped.
 
 **Timing and ownership:** the facade budget starts before queue admission and
 covers discovery, broker authorization, connection, credential/service-ticket

@@ -29,6 +29,10 @@ type Profile struct {
 	MaxFrameBytes    int
 	OperationTimeout time.Duration
 	Paging           PagingPolicy
+	// IgnoreSearchReferences discards search-reference messages without chasing
+	// their URLs. Final LDAP result errors (including referrals) still fail.
+	// False retains strict rejection; true is an explicit legacy-read policy.
+	IgnoreSearchReferences bool
 }
 
 func DefaultProfile() Profile {

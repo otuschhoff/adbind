@@ -45,7 +45,7 @@ func searchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.Search
 		}
 	}()
 	result := &ldap.SearchResult{}
-	bytes, values := 0, 0
+	bytes, values, references := 0, 0, 0
 	maxAttributes, maxValues := 128, 8192
 	if profile != nil {
 		maxAttributes, maxValues = profile.MaxAttributes, profile.MaxValues
@@ -88,7 +88,13 @@ func searchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.Search
 			result.Entries = append(result.Entries, entry)
 		}
 		if response.Referral() != "" {
-			return nil, ldap.NewError(ldap.LDAPResultUnwillingToPerform, ErrReferralRejected)
+			if profile == nil || !profile.IgnoreSearchReferences {
+				return nil, ldap.NewError(ldap.LDAPResultUnwillingToPerform, ErrReferralRejected)
+			}
+			references++
+			if references > profile.MaxEntries {
+				return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("bounded LDAP search-reference budget exceeded"))
+			}
 		}
 		for _, control := range response.Controls() {
 			page, ok := control.(*ldap.ControlPaging)
