@@ -26,6 +26,22 @@ pre-v1; review migration notes when updating a minor version.
   retain loser cancellation, joining and result disposal. This fixes a native
   Windows LDAP deadline regression without loosening its assertions.
 
+## SDK 0.8.9 - 2026-11-11
+
+Tag: `ad/v0.8.9` (SDK only).
+
+- Add immutable `ReadProfile.KeepPermissionRejectedSession` for explicit
+  same-controller SACL-to-DACL fallback. A completely received insufficient-
+  access reply can retain its healthy protected connection, preserving the
+  original typed error and discarding partial rows. `ErrPermissionRejected`
+  identifies this narrow outcome; strict session disposal remains the default.
+- Keep other LDAP failures, incomplete/malformed pages, cancellation and
+  authentication invalidation terminal. Never replay a rejected request or
+  reconnect a failed pinned sequence. Subsequent reads reauthorize normally.
+- Qualify the explicit policy over verified TLS and GSS confidentiality,
+  including strict defaults, terminal referral/size/time-limit failures,
+  connection identity and repeated admission.
+
 ## SDK 0.8.8 - 2026-11-11
 
 Tag: `ad/v0.8.8` (SDK only).

@@ -240,6 +240,7 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 	size := min(client.options.PageSize, limit)
 	profile := client.options.ReadProfile
 	profile.MaxEntries = limit
+	permissionRejected := false
 	rows, err := ldapread.Paging(ctx, func(ctx context.Context, query *ldapwire.SearchRequest) (*ldapwire.SearchResult, error) {
 		// The finite operation context owns expiry and response-producer drain.
 		// A second dependency timer can win the deadline race and erase its cause.
@@ -248,18 +249,20 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 		event := client.exchangeEvent("search")
 		finish := func(string, bool, error) {}
 		response := false
-		var startedHook, repliedHook func()
+		var startedHook func()
 		if client.options.Hooks.Trace != nil && !client.session.IsClosing() {
 			startedHook = func() {
 				_, finish = client.options.Hooks.StartAttempt(ctx, observe.ExchangeTrace, event)
 			}
-			repliedHook = func() { response = true }
 		}
 		result, err := ldapread.SearchBoundedWithProfileObserved(ctx, client.session, query, profile,
-			startedHook, repliedHook)
+			startedHook, func() { response = true })
 		if err != nil && client.readError != nil {
 			if recorded := client.readError.Load(); recorded != nil {
 				err = errors.Join(err, *recorded)
+			}
+			if reply, ok := err.(*ldapwire.Error); ok && response && reply.ResultCode == ldapwire.LDAPResultInsufficientAccessRights {
+				permissionRejected = true
 			}
 		}
 		finish(event.Address, response, err)
@@ -268,6 +271,10 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 	}, request, ldapread.PagingOptions{PageSize: size, MaxEntries: limit, MaxBytes: client.options.MaxBytes, Strict: true,
 		Unpaged: profile.Paging == PagingUnpaged, RejectPagingControls: true, CountControlBytes: true})
 	if err != nil {
+		if profile.KeepPermissionRejectedSession && permissionRejected && ctx.Err() == nil && !client.session.IsClosing() {
+			keep = true
+			return nil, errors.Join(ldapread.ErrPermissionRejected, err)
+		}
 		if ldapwire.IsErrorWithCode(err, ldapwire.LDAPResultAdminLimitExceeded) {
 			err = errors.Join(ErrCapacity, err)
 		}

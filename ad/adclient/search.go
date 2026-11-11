@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/ad/directory"
+	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
@@ -16,6 +17,9 @@ var (
 	ErrSearchPolicy               = errors.New("invalid AD search policy")
 	ErrReferralRejected           = adldap.ErrReferralRejected
 	ErrUnsupportedResponseControl = adldap.ErrUnsupportedResponseControl
+	// ErrPermissionRejected reports a complete LDAP insufficient-access reply
+	// whose protected session was explicitly retained for caller-owned fallback.
+	ErrPermissionRejected = ldapread.ErrPermissionRejected
 )
 
 const domainScopeOID = "1.2.840.113556.1.4.1339"

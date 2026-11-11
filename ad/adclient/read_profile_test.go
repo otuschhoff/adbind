@@ -129,7 +129,7 @@ func TestReadProfileValidatesFiniteFieldsAndFrozenAPI(t *testing.T) {
 		t.Fatal("construction did work or mutated the ordinary profile")
 	}
 	actual := reflect.TypeFor[adclient.ReadProfile]()
-	names := []string{"PageSize", "MaxEntries", "MaxBytes", "MaxAttributes", "MaxValues", "MaxFrameBytes", "OperationTimeout", "Paging", "IgnoreSearchReferences"}
+	names := []string{"PageSize", "MaxEntries", "MaxBytes", "MaxAttributes", "MaxValues", "MaxFrameBytes", "OperationTimeout", "Paging", "IgnoreSearchReferences", "KeepPermissionRejectedSession"}
 	if actual.NumField() != len(names) {
 		t.Fatal("profile field inventory changed")
 	}

@@ -287,6 +287,10 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(error) e
 			resultErr = errors.Join(resultErr, work.Err(), client.lifecycle.Err())
 			if work.Err() != nil || auth != nil && auth.err() != nil || client.lifecycle.Err() != nil {
 				resultErr = errors.Join(resultErr, client.dropSession(work))
+				if client.options.Endpoint != nil && client.options.ReadProfile.KeepPermissionRejectedSession && client.connectionID != 0 {
+					client.pinnedFailure = errors.Join(ErrPinnedFailed, resultErr)
+					resultErr = client.pinnedFailure
+				}
 			}
 			if client.pinnedFailure != nil {
 				// Later terminal returns must retain final authorization/cleanup causes.
@@ -452,7 +456,7 @@ func (client *Client) read(ctx context.Context, defaultBase bool, provenance *En
 	defer func() {
 		*provenance = client.provenance(selected)
 		if client.options.Endpoint != nil {
-			if search.err != nil {
+			if search.err != nil && !(client.options.ReadProfile.KeepPermissionRejectedSession && errors.Is(search.err, ldapread.ErrPermissionRejected)) {
 				client.pinnedFailure = errors.Join(ErrPinnedFailed, search.err)
 				resultErr = errors.Join(resultErr, client.pinnedFailure)
 			}
