@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/otuschhoff/gokrb5/v8/client"
 	"github.com/otuschhoff/gokrb5/v8/crypto"
@@ -72,6 +73,20 @@ func (c *gssapiClient) InitSecContextWithOptions(target string, input []byte, op
 		token, err := spnego.NewKRB5TokenAPREQ(c.krbClient, c.ticket, c.ekey, contextFlags, options)
 		if err != nil {
 			return fail("AP-REQ construction failed")
+		}
+		// The vendor SPNEGO constructor does not apply the client's KDC offset.
+		if offset := c.krbClient.KDCTimeOffset(); offset != 0 {
+			auth := token.APReq.Authenticator
+			adjusted := auth.CTime.Add(time.Duration(auth.Cusec)*time.Microsecond + offset)
+			auth.CTime = adjusted.Truncate(time.Second)
+			auth.Cusec = adjusted.Nanosecond() / 1000
+			request, err := messages.NewAPReq(c.ticket, c.ekey, auth)
+			if err != nil {
+				return fail("clock-adjusted AP-REQ construction failed")
+			}
+			request.APOptions = token.APReq.APOptions
+			request.Authenticator = auth
+			token.APReq = request
 		}
 		c.auth = token.APReq.Authenticator
 		c.sender = uint64(c.auth.SeqNumber)
