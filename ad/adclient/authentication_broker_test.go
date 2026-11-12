@@ -235,6 +235,7 @@ type brokerPeer struct {
 	tls           *tls.Config
 	trust         *adclient.Trust
 	protection    string
+	tcp           bool
 	dials         atomic.Int32
 	searches      atomic.Int32
 	mutations     atomic.Int32
@@ -343,7 +344,16 @@ func (peer *brokerPeer) dial(ctx context.Context, network, address string) (net.
 		return nil, fmt.Errorf("unexpected endpoint %s %s", network, address)
 	}
 	peer.dials.Add(1)
-	left, right := net.Pipe()
+	var left, right net.Conn
+	if peer.tcp {
+		var err error
+		left, right, err = brokerTCPPair(ctx)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		left, right = net.Pipe()
+	}
 	peer.mu.Lock()
 	peer.connections[right] = true
 	peer.workers.Add(1)
@@ -359,6 +369,34 @@ func (peer *brokerPeer) dial(ctx context.Context, network, address string) (net.
 		peer.serve(right)
 	}()
 	return left, nil
+}
+
+// TLS certificate rejection can write an alert before reading the entire server
+// flight. TCP buffers those simultaneous writes; net.Pipe deadlocks until expiry.
+func brokerTCPPair(ctx context.Context) (net.Conn, net.Conn, error) {
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		return nil, nil, err
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	if limit, ok := ctx.Deadline(); ok {
+		deadline = limit
+	}
+	if err := listener.SetDeadline(deadline); err != nil {
+		return nil, nil, errors.Join(err, listener.Close())
+	}
+	left, err := (&net.Dialer{}).DialContext(ctx, "tcp", listener.Addr().String())
+	if err != nil {
+		return nil, nil, errors.Join(err, listener.Close())
+	}
+	right, err := listener.Accept()
+	if err != nil {
+		return nil, nil, errors.Join(err, left.Close(), listener.Close())
+	}
+	if err := listener.Close(); err != nil {
+		return nil, nil, errors.Join(err, left.Close(), right.Close())
+	}
+	return left, right, nil
 }
 
 func (peer *brokerPeer) serve(raw net.Conn) {
