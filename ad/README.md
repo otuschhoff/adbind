@@ -1,7 +1,7 @@
 # AD SDK
 
 Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
-qualification is pinned to Go 1.26.10. The SDK and application use the
+current-source qualification is pinned to Go 1.26.11. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
 Release: **v0.9.0**, tagged **ad/v0.9.0**. Consumers can pin:
@@ -12,6 +12,10 @@ require github.com/otuschhoff/adbind/ad v0.9.0
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
 Repository access remains private; a version tag does not grant download access.
+
+Build published v0.9.0 with `GOTOOLCHAIN=go1.26.11` or newer to avoid
+[GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859). Its immutable tag retains
+the original Go 1.26.10 toolchain directive and qualification record.
 
 ## Choose a leaf
 

@@ -6,6 +6,12 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+- Advance all active build, CI and consumer toolchain pins to Go 1.26.11 to
+  fix reachable standard-library vulnerability GO-2026-6859, which caused the
+  latest Linux vulnerability gates to fail. Keep the Go 1.26.0 language minimum,
+  existing security gates and immutable published SDK tags unchanged. Consumers
+  building SDK v0.9.0 should explicitly select the patched toolchain.
+
 - Reserve a randomized loopback port usable by both UDP and TCP before running
   the native DNS fallback fixture. Retry bounded, logged reservation failures
   instead of assuming Windows permits UDP on a TCP-selected ephemeral port;
