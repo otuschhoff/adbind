@@ -6,6 +6,13 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+- Isolate the native Windows certificate-chain handle probe in its own copy of
+  the race-instrumented test binary with one scheduler processor for its
+  already-sequential workload. Preserve all trust/revocation checks, ten
+  warmups, fifty success/failure cycles and the original two-handle tolerance;
+  unrelated transport/runtime handles must not contaminate the process-wide
+  count. Repeat the isolated probe ten times early in both Windows CI jobs.
+
 - Use loopback TCP buffering for synthetic broker TLS certificate-rejection
   fixtures. Unbuffered `net.Pipe` can deadlock simultaneous server-flight and
   client-alert writes until the operation expires, consuming repeated SDK race

@@ -1,11 +1,15 @@
 package ldaptransport
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -20,6 +24,27 @@ func processHandles() (result struct{ Handles uint32 }, err error) {
 }
 
 func TestNativeMachineChainAndStrictRevocation(t *testing.T) {
+	if os.Getenv("ADBIND_NATIVE_CHAIN_HANDLE_PROBE") != "1" {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		// Isolate the sequential probe from other tests and lazy scheduler-thread
+		// handles; the child retains this binary's race instrumentation.
+		command := exec.CommandContext(ctx, executable, "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v=true", "-test.timeout=30s")
+		command.Env = append(os.Environ(), "ADBIND_NATIVE_CHAIN_HANDLE_PROBE=1", "GOMAXPROCS=1")
+		output, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("isolated native chain handle probe: %v\n%s", err, output)
+		}
+		if !strings.Contains(string(output), "Native certificate-chain handles before/after 50 success/failure cycles:") {
+			t.Fatalf("native chain handle probe did not run its measured cycles:\n%s", output)
+		}
+		t.Logf("%s", output)
+		return
+	}
 	authority := newTestAuthority(t, nil)
 	certificate := authority.Server(t, "dc.example.test", nil)
 	state := tls.ConnectionState{PeerCertificates: []*x509.Certificate{certificate.Leaf, authority.Certificate}, VerifiedChains: [][]*x509.Certificate{{certificate.Leaf, authority.Certificate}}}
