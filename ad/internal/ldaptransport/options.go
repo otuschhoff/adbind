@@ -22,6 +22,7 @@ type Options struct {
 	MaxFrameBytes    int
 	MaxBERNodes      int
 	FrameError       func(error)
+	Mutation         *MutationTracker
 }
 
 type optionsKey struct{}

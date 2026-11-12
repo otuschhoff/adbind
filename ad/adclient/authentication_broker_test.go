@@ -231,21 +231,23 @@ func (*brokerResolver) LookupHost(ctx context.Context, _ string) ([]string, erro
 func (*brokerResolver) Invalidate(string) {}
 
 type brokerPeer struct {
-	t           *testing.T
-	tls         *tls.Config
-	trust       *adclient.Trust
-	protection  string
-	dials       atomic.Int32
-	searches    atomic.Int32
-	mu          sync.Mutex
-	connections map[net.Conn]bool
-	workers     sync.WaitGroup
-	stop        chan struct{}
-	beforeReply func()
-	address     string
-	certificate []byte
-	entryReply  func(int64, *ber.Packet) []byte
-	searchReply func(int64, *ber.Packet) []byte
+	t             *testing.T
+	tls           *tls.Config
+	trust         *adclient.Trust
+	protection    string
+	dials         atomic.Int32
+	searches      atomic.Int32
+	mutations     atomic.Int32
+	mu            sync.Mutex
+	connections   map[net.Conn]bool
+	workers       sync.WaitGroup
+	stop          chan struct{}
+	beforeReply   func()
+	address       string
+	certificate   []byte
+	entryReply    func(int64, *ber.Packet) []byte
+	searchReply   func(int64, *ber.Packet) []byte
+	mutationReply func(int64, *ber.Packet) []byte
 }
 
 func newBrokerPeer(t *testing.T, protection string) *brokerPeer {
@@ -422,6 +424,28 @@ func (peer *brokerPeer) serve(raw net.Conn) {
 		if err != nil || len(request.Children) < 2 || request.Children[1].Tag == 2 {
 			return
 		}
+		switch request.Children[1].Tag {
+		case ldap.ApplicationAddRequest, ldap.ApplicationModifyRequest, ldap.ApplicationDelRequest:
+			peer.mutations.Add(1)
+			peer.mu.Lock()
+			reply, hook := peer.mutationReply, peer.beforeReply
+			peer.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
+			if reply == nil {
+				peer.t.Error("unexpected mutation")
+				return
+			}
+			body := reply(request.Children[0].Value.(int64), request)
+			if len(body) == 0 {
+				return
+			}
+			if err := peer.writeReply(stream, body); err != nil {
+				return
+			}
+			continue
+		}
 		if request.Children[1].Tag != 3 {
 			peer.t.Error("expected bounded LDAP search")
 			return
@@ -455,23 +479,28 @@ func (peer *brokerPeer) serve(raw net.Conn) {
 		if searchReply != nil {
 			body = searchReply(id, request)
 		}
-		if peer.protection == "gss_seal" {
-			var records []byte
-			for len(body) != 0 {
-				size := min(len(body), 32768)
-				record := make([]byte, 5+size)
-				binary.BigEndian.PutUint32(record, uint32(1+size))
-				record[4] = 0xa5
-				copy(record[5:], body[:size])
-				records = append(records, record...)
-				body = body[size:]
-			}
-			body = records
-		}
-		if _, err := stream.Write(body); err != nil {
+		if err := peer.writeReply(stream, body); err != nil {
 			return
 		}
 	}
+}
+
+func (peer *brokerPeer) writeReply(stream net.Conn, body []byte) error {
+	if peer.protection == "gss_seal" {
+		var records []byte
+		for len(body) != 0 {
+			size := min(len(body), 32768)
+			record := make([]byte, 5+size)
+			binary.BigEndian.PutUint32(record, uint32(1+size))
+			record[4] = 0xa5
+			copy(record[5:], body[:size])
+			records = append(records, record...)
+			body = body[size:]
+		}
+		body = records
+	}
+	_, err := stream.Write(body)
+	return err
 }
 
 func brokerClient(t *testing.T, b *broker, peer *brokerPeer, edit func(*adclient.Options)) (*adclient.Client, *discovery.Locator) {

@@ -28,14 +28,22 @@ type boundedLDAPConn struct {
 	maxFrameBytes  int
 	maxNodes       int
 	frameError     func(error)
+	mutation       *MutationTracker
 }
 
 // ProxyFrames bounds and validates decrypted LDAP before the dependency's BER
 // decoder can allocate from peer-supplied lengths or recurse into nested values.
 func ProxyFrames(conn net.Conn) net.Conn { return &boundedLDAPConn{Conn: conn} }
 
-func profileFrames(conn net.Conn, maxFrameBytes, maxNodes int, frameError func(error)) net.Conn {
-	return &boundedLDAPConn{Conn: conn, maxFrameBytes: maxFrameBytes, maxNodes: maxNodes, frameError: frameError}
+func profileFrames(conn net.Conn, maxFrameBytes, maxNodes int, frameError func(error), mutation *MutationTracker) net.Conn {
+	return &boundedLDAPConn{Conn: conn, maxFrameBytes: maxFrameBytes, maxNodes: maxNodes, frameError: frameError, mutation: mutation}
+}
+
+func (c *boundedLDAPConn) Write(body []byte) (int, error) {
+	if c.mutation != nil {
+		return c.mutation.write(c.Conn, body)
+	}
+	return c.Conn.Write(body)
 }
 
 // AdministrativeFrames retains proxy BER bounds but permits only the host
@@ -46,6 +54,9 @@ func AdministrativeFrames(conn net.Conn) net.Conn {
 
 func (c *boundedLDAPConn) Read(output []byte) (n int, err error) {
 	defer func() {
+		if c.mutation != nil {
+			c.mutation.RecordError(err)
+		}
 		if err != nil && c.frameError != nil {
 			c.frameError(err)
 		}
@@ -65,11 +76,23 @@ func (c *boundedLDAPConn) Read(output []byte) (n int, err error) {
 		if err != nil {
 			return 0, err
 		}
+		if c.mutation != nil {
+			nodes = c.mutation.responseNodes(nodes)
+		}
 		if err := berwire.BoundedWithLimit(frame[header:], nodes); err != nil {
 			return 0, fmt.Errorf("%w: %w", ErrProxyProtocol, err)
 		}
-		if err := boundedResponseShape(frame, c.administrative); err != nil {
-			return 0, fmt.Errorf("%w: %w", ErrProxyProtocol, err)
+		mutation := false
+		if c.mutation != nil {
+			mutation, err = c.mutation.responseShape(frame)
+			if err != nil {
+				return 0, fmt.Errorf("%w: %w", ErrProxyProtocol, err)
+			}
+		}
+		if !mutation {
+			if err := boundedResponseShape(frame, c.administrative); err != nil {
+				return 0, fmt.Errorf("%w: %w", ErrProxyProtocol, err)
+			}
 		}
 		c.frame = frame
 	}

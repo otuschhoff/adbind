@@ -70,6 +70,9 @@ type Options struct {
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	Hooks       observe.Hooks
 	ReadProfile ReadProfile
+	// EnableMutations requires Endpoint and Authentication; it never enables
+	// discovery routing, credential fallback or replay for writes.
+	EnableMutations bool
 }
 
 // KeytabOptions creates and owns its locator and credential owner. DNS must
@@ -120,6 +123,9 @@ func New(options Options) (*Client, error) {
 		return nil, err
 	}
 	options.ReadProfile = profile
+	if options.EnableMutations && (options.Endpoint == nil || options.Authentication == nil) {
+		return nil, fmt.Errorf("AD mutations require an explicit endpoint and authentication broker")
+	}
 	if (options.Locator == nil && options.Endpoint == nil) || (options.Credentials == nil) == (options.Authentication == nil) {
 		return nil, fmt.Errorf("explicit locator or endpoint and exactly one credential owner or authentication broker required")
 	}
@@ -287,7 +293,8 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(error) e
 			resultErr = errors.Join(resultErr, work.Err(), client.lifecycle.Err())
 			if work.Err() != nil || auth != nil && auth.err() != nil || client.lifecycle.Err() != nil {
 				resultErr = errors.Join(resultErr, client.dropSession(work))
-				if client.options.Endpoint != nil && client.options.ReadProfile.KeepPermissionRejectedSession && client.connectionID != 0 {
+				mutation, _ := work.Value(mutationKey{}).(bool)
+				if client.options.Endpoint != nil && (client.options.ReadProfile.KeepPermissionRejectedSession || mutation) && client.connectionID != 0 {
 					client.pinnedFailure = errors.Join(ErrPinnedFailed, resultErr)
 					resultErr = client.pinnedFailure
 				}
@@ -516,6 +523,7 @@ func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endp
 	client.dialAddress, client.peer, client.connectionID = "", "", 0
 	session, err := adldap.New(adldap.Options{Endpoint: "ldap://" + endpoint.Address(), Trust: client.options.Trust,
 		Protection: client.options.Protection, Binder: client.binder, Hooks: client.options.Hooks, ReadProfile: client.options.ReadProfile,
+		EnableMutations: client.options.EnableMutations,
 		Dialer: addressDialer{addresses: addresses, dial: client.options.DialContext, singleUse: singleUse, connected: func(address, peer string) {
 			client.dialAddress, client.peer = address, peer
 			client.connectionID = client.connectionNumber()

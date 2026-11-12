@@ -171,6 +171,9 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 	}
 	stop := transportconn.CloseOnCancel(ctx, raw)
 	defer stop()
+	if options.Mutation != nil {
+		raw = &mutationPhysicalConn{Conn: raw, tracker: options.Mutation}
+	}
 	var bounded net.Conn
 	if options.WrapWrite != nil {
 		bounded = options.WrapWrite(raw)
@@ -248,7 +251,7 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 		if administrative {
 			bounded = AdministrativeFrames(bounded)
 		} else {
-			bounded = profileFrames(bounded, options.MaxFrameBytes, options.MaxBERNodes, options.FrameError)
+			bounded = profileFrames(bounded, options.MaxFrameBytes, options.MaxBERNodes, options.FrameError, options.Mutation)
 		}
 	}
 	conn := ldap.NewConn(bounded, useTLS)

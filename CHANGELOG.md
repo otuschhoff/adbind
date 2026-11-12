@@ -26,6 +26,29 @@ pre-v1; review migration notes when updating a minor version.
   retain loser cancellation, joining and result disposal. This fixes a native
   Windows LDAP deadline regression without loosening its assertions.
 
+## SDK 0.9.0 - 2026-11-12
+
+Tag: `ad/v0.9.0` (SDK only; Phase 6a mutation prerequisite).
+
+- Add explicitly enabled bounded Add/Modify/Delete APIs to the fixed-endpoint
+  LDAP owner and the pinned broker-backed AD facade. Copy binary values and
+  controls before I/O, preserve critical controls, and enforce finite operation
+  deadlines and attribute/value/conservative-frame capacities.
+- Track physical transmission below TLS/GSS sealing and join pending writes
+  before distinguishing not-sent, confirmed applied, confirmed rejected and
+  possibly-applied outcomes. Preserve correlated result codes despite later
+  cancellation, revocation, malformed extensions, duplicates or cleanup errors;
+  retain typed transport/protection/protocol/authentication causes.
+- Never replay unknown outcomes, follow referrals, fail over after dispatch,
+  expose pooled handles, synthesize credentials or perform dual/shadow writes.
+  Failed dispatched facade mutations terminate their pinned lane; receipts
+  preserve actual endpoint/socket provenance.
+- Qualify protected synthetic wire ownership, exact bounds, failures, broker
+  admission/generation/drain and no-replay behavior. Existing reads remain
+  unchanged. No live AD writes, DNS/user-creation migration or opsctl membership
+  integration is included. See the SDK README for public usage, outcome-driven
+  handling, rollback and interoperability limitations.
+
 ## SDK 0.8.9 - 2026-11-11
 
 Tag: `ad/v0.8.9` (SDK only).

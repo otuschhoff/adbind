@@ -1,0 +1,354 @@
+package ldap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	ldapwire "github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/internal/conn"
+	transport "github.com/otuschhoff/adbind/ad/internal/ldaptransport"
+	"github.com/otuschhoff/adbind/ad/observe"
+)
+
+var (
+	ErrMutationDisabled       = errors.New("LDAP mutations require explicit enablement")
+	ErrInvalidMutation        = errors.New("invalid bounded LDAP mutation")
+	ErrMutationCapacity       = errors.New("LDAP mutation request capacity exceeded")
+	ErrMutationOutcomeUnknown = transport.ErrMutationOutcomeUnknown
+	ErrMutationReferral       = transport.ErrMutationReferral
+)
+
+type MutationOperation uint8
+
+const (
+	MutationAdd MutationOperation = iota + 1
+	MutationModify
+	MutationDelete
+)
+
+type MutationChangeOperation uint8
+
+const (
+	MutationAddValues MutationChangeOperation = iota
+	MutationDeleteValues
+	MutationReplaceValues
+)
+
+type MutationOutcome string
+
+const (
+	MutationNotSent  MutationOutcome = "not_sent"
+	MutationApplied  MutationOutcome = "applied"
+	MutationRejected MutationOutcome = "rejected"
+	MutationUnknown  MutationOutcome = "possibly_applied"
+)
+
+// MutationControl preserves binary values. Nil means absent; a non-nil empty
+// value means an explicitly present zero-length control value.
+type MutationControl struct {
+	OID      string
+	Critical bool
+	Value    []byte
+}
+
+type MutationChange struct {
+	Operation MutationChangeOperation
+	Attribute Attribute
+}
+
+// MutationRequest supplies exactly one operation. Add uses Attributes, Modify
+// uses Changes, and Delete uses neither. Input is copied before network I/O.
+type MutationRequest struct {
+	Operation  MutationOperation
+	DN         string
+	Attributes []Attribute
+	Changes    []MutationChange
+	Controls   []MutationControl
+}
+
+// Snapshot validates and copies a request without I/O. Zero profile fields use
+// finite defaults. Callers must not mutate input concurrently with this call.
+// MaxAttributes independently caps add attributes, modify changes and controls;
+// MaxValues caps total attribute values. MaxFrameBytes caps a conservative
+// encoding budget: DN+64, each name+32, each value+16, each control OID+32,
+// plus every value/control byte. Equality is accepted.
+func (request MutationRequest) Snapshot(profile ReadProfile) (MutationRequest, error) {
+	profile, err := ValidateReadProfile(profile)
+	if err != nil {
+		return MutationRequest{}, err
+	}
+	if _, err := prepareMutation(request, profile); err != nil {
+		return MutationRequest{}, err
+	}
+	request.Attributes = slices.Clone(request.Attributes)
+	for index := range request.Attributes {
+		request.Attributes[index].Values = cloneMutationValues(request.Attributes[index].Values)
+	}
+	request.Changes = slices.Clone(request.Changes)
+	for index := range request.Changes {
+		request.Changes[index].Attribute.Values = cloneMutationValues(request.Changes[index].Attribute.Values)
+	}
+	request.Controls = slices.Clone(request.Controls)
+	for index := range request.Controls {
+		request.Controls[index].Value = slices.Clone(request.Controls[index].Value)
+	}
+	return request, nil
+}
+
+func cloneMutationValues(input [][]byte) [][]byte {
+	if input == nil {
+		return nil
+	}
+	output := make([][]byte, len(input))
+	for index := range input {
+		output[index] = slices.Clone(input[index])
+	}
+	return output
+}
+
+// MutationResult remains authoritative even if cancellation, revocation or
+// cleanup subsequently returns an error. Never replay a possibly-applied write.
+type MutationResult struct {
+	Outcome    MutationOutcome
+	ResultCode uint16
+}
+
+var mutationAttributeName = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9-]*|(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))+)(;[A-Za-z0-9-]+)*$`)
+var mutationOID = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))+$`)
+
+type mutationBudget struct {
+	bytes, values int
+}
+
+func (budget *mutationBudget) take(n int) error {
+	if n < 0 || n > budget.bytes {
+		return ErrMutationCapacity
+	}
+	budget.bytes -= n
+	return nil
+}
+
+func (budget *mutationBudget) attribute(attribute Attribute, requireValues bool) ([]string, error) {
+	if len(attribute.Name) > 256 || !mutationAttributeName.MatchString(attribute.Name) || requireValues && len(attribute.Values) == 0 {
+		return nil, ErrInvalidMutation
+	}
+	if err := budget.take(len(attribute.Name) + 32); err != nil {
+		return nil, err
+	}
+	if len(attribute.Values) > budget.values {
+		return nil, ErrMutationCapacity
+	}
+	budget.values -= len(attribute.Values)
+	values := make([]string, len(attribute.Values))
+	for index, value := range attribute.Values {
+		if err := budget.take(16); err != nil {
+			return nil, err
+		}
+		if err := budget.take(len(value)); err != nil {
+			return nil, err
+		}
+		values[index] = string(value)
+	}
+	return values, nil
+}
+
+type ownedMutationControl struct{ value MutationControl }
+
+func (control ownedMutationControl) GetControlType() string { return control.value.OID }
+func (control ownedMutationControl) String() string         { return "bounded mutation control" }
+func (control ownedMutationControl) Encode() *ber.Packet {
+	packet := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "control")
+	packet.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, control.value.OID, "OID"))
+	if control.value.Critical {
+		packet.AppendChild(ber.NewBoolean(ber.ClassUniversal, ber.TypePrimitive, ber.TagBoolean, true, "critical"))
+	}
+	if control.value.Value != nil {
+		packet.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, string(control.value.Value), "value"))
+	}
+	return packet
+}
+
+type preparedMutation struct {
+	run               func(*ldapwire.Conn) error
+	request, response ber.Tag
+	name              string
+	controls          map[string]struct{}
+}
+
+func prepareMutation(input MutationRequest, profile ReadProfile) (preparedMutation, error) {
+	var prepared preparedMutation
+	if len(input.DN) == 0 || len(input.DN) > 4096 || !utf8.ValidString(input.DN) || strings.ContainsRune(input.DN, 0) {
+		return prepared, ErrInvalidMutation
+	}
+	dn, err := ldapwire.ParseDN(input.DN)
+	if err != nil || len(dn.RDNs) == 0 {
+		return prepared, errors.Join(ErrInvalidMutation, err)
+	}
+	if len(input.Controls) > profile.MaxAttributes || len(input.Attributes) > profile.MaxAttributes || len(input.Changes) > profile.MaxAttributes {
+		return prepared, ErrMutationCapacity
+	}
+	budget := mutationBudget{bytes: profile.MaxFrameBytes, values: profile.MaxValues}
+	if err := budget.take(len(input.DN) + 64); err != nil {
+		return prepared, err
+	}
+	controls := make([]ldapwire.Control, len(input.Controls))
+	prepared.controls = make(map[string]struct{}, len(input.Controls))
+	for index, control := range input.Controls {
+		if len(control.OID) > 128 || !mutationOID.MatchString(control.OID) || control.OID == ldapwire.ControlTypePaging {
+			return prepared, ErrInvalidMutation
+		}
+		if _, duplicate := prepared.controls[control.OID]; duplicate {
+			return prepared, ErrInvalidMutation
+		}
+		if err := budget.take(len(control.OID) + 32); err != nil {
+			return prepared, err
+		}
+		if err := budget.take(len(control.Value)); err != nil {
+			return prepared, err
+		}
+		prepared.controls[control.OID] = struct{}{}
+		control.Value = slices.Clone(control.Value)
+		controls[index] = ownedMutationControl{value: control}
+	}
+	switch input.Operation {
+	case MutationAdd:
+		if len(input.Attributes) == 0 || len(input.Changes) != 0 {
+			return prepared, ErrInvalidMutation
+		}
+		request := ldapwire.NewAddRequest(input.DN, controls)
+		seen := make(map[string]struct{}, len(input.Attributes))
+		for _, attribute := range input.Attributes {
+			name := strings.ToLower(attribute.Name)
+			if _, duplicate := seen[name]; duplicate {
+				return prepared, ErrInvalidMutation
+			}
+			seen[name] = struct{}{}
+			values, err := budget.attribute(attribute, true)
+			if err != nil {
+				return prepared, err
+			}
+			request.Attribute(attribute.Name, values)
+		}
+		prepared.request, prepared.response, prepared.name = ldapwire.ApplicationAddRequest, ldapwire.ApplicationAddResponse, "add"
+		prepared.run = func(connection *ldapwire.Conn) error { return connection.Add(request) }
+	case MutationModify:
+		if len(input.Attributes) != 0 || len(input.Changes) == 0 {
+			return prepared, ErrInvalidMutation
+		}
+		request := ldapwire.NewModifyRequest(input.DN, controls)
+		for _, change := range input.Changes {
+			if change.Operation > MutationReplaceValues {
+				return prepared, ErrInvalidMutation
+			}
+			values, err := budget.attribute(change.Attribute, change.Operation == MutationAddValues)
+			if err != nil {
+				return prepared, err
+			}
+			request.Changes = append(request.Changes, ldapwire.Change{Operation: uint(change.Operation), Modification: ldapwire.PartialAttribute{Type: change.Attribute.Name, Vals: values}})
+		}
+		prepared.request, prepared.response, prepared.name = ldapwire.ApplicationModifyRequest, ldapwire.ApplicationModifyResponse, "modify"
+		prepared.run = func(connection *ldapwire.Conn) error { return connection.Modify(request) }
+	case MutationDelete:
+		if len(input.Attributes) != 0 || len(input.Changes) != 0 {
+			return prepared, ErrInvalidMutation
+		}
+		request := ldapwire.NewDelRequest(input.DN, controls)
+		prepared.request, prepared.response, prepared.name = ldapwire.ApplicationDelRequest, ldapwire.ApplicationDelResponse, "delete"
+		prepared.run = func(connection *ldapwire.Conn) error { return connection.Del(request) }
+	default:
+		return prepared, ErrInvalidMutation
+	}
+	return prepared, nil
+}
+
+// Mutate executes one explicitly enabled fixed-endpoint operation, never a
+// replay or referral chase. The read profile also bounds mutation attributes,
+// values, frames and total operation time. An error alone is not an outcome.
+func (client *Client) Mutate(ctx context.Context, request MutationRequest) (result MutationResult, resultErr error) {
+	result.Outcome = MutationNotSent
+	if !client.options.EnableMutations {
+		return result, ErrMutationDisabled
+	}
+	if ctx == nil {
+		return result, fmt.Errorf("LDAP operation context is nil")
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, client.options.ReadProfile.OperationTimeout)
+	defer cancel()
+	prepared, err := prepareMutation(request, client.options.ReadProfile)
+	if err != nil {
+		return result, err
+	}
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "ldap_"+prepared.name)
+	defer func() { observed(resultErr) }()
+	ctx, finish, err := client.begin(ctx)
+	if err != nil {
+		return result, err
+	}
+	defer finish()
+	started := time.Now()
+	defer func() { client.options.Hooks.Completed(ctx, "ldap_"+prepared.name, started, resultErr) }()
+	if err := client.connect(ctx); err != nil {
+		return result, err
+	}
+	client.mutation.Begin(prepared.request, prepared.response, prepared.controls)
+	stop := conn.CloseOnCancel(ctx, client.raw)
+	client.session.SetTimeout(0)
+	event := client.exchangeEvent(prepared.name)
+	work, trace := client.options.Hooks.StartAttempt(ctx, observe.ExchangeTrace, event)
+	resultErr = prepared.run(client.session)
+	stop()
+	if client.readError != nil {
+		if recorded := client.readError.Load(); recorded != nil {
+			resultErr = errors.Join(resultErr, *recorded)
+		}
+	}
+	resultErr = errors.Join(resultErr, work.Err())
+	if resultErr != nil {
+		// Close the physical socket before joining the dependency producer: a
+		// received protocol error can race a still-blocked protected Write.
+		if client.raw != nil {
+			resultErr = errors.Join(resultErr, client.raw.Close())
+		}
+		resultErr = errors.Join(resultErr, client.disconnect())
+	}
+	sent, replied, code, cause := client.mutation.Finish()
+	resultErr = errors.Join(resultErr, cause)
+	if cause != nil {
+		if client.raw != nil {
+			resultErr = errors.Join(resultErr, client.raw.Close())
+		}
+		resultErr = errors.Join(resultErr, client.disconnect())
+	}
+	if errors.Is(resultErr, ErrMutationReferral) {
+		resultErr = errors.Join(resultErr, ErrReferralRejected)
+	}
+	switch {
+	case replied:
+		result.ResultCode = code
+		if code == 0 {
+			result.Outcome = MutationApplied
+		} else {
+			result.Outcome = MutationRejected
+		}
+	case sent:
+		result.Outcome = MutationUnknown
+		resultErr = errors.Join(resultErr, ErrMutationOutcomeUnknown, client.disconnect())
+	default:
+		if resultErr == nil {
+			resultErr = errors.Join(transport.ErrProxyProtocol, client.disconnect())
+		}
+	}
+	trace(event.Address, replied, resultErr)
+	client.options.Hooks.Exchanged(ctx, event, started, resultErr)
+	return result, resultErr
+}
