@@ -6,6 +6,12 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+- Use loopback TCP buffering for synthetic broker TLS certificate-rejection
+  fixtures. Unbuffered `net.Pipe` can deadlock simultaneous server-flight and
+  client-alert writes until the operation expires, consuming repeated SDK race
+  budgets. Require the actual typed certificate/hostname errors, retaining
+  original operation deadlines, suite timeouts and repetition counts.
+
 - Advance all active build, CI and consumer toolchain pins to Go 1.26.11 to
   fix reachable standard-library vulnerability GO-2026-6859, which caused the
   latest Linux vulnerability gates to fail. Keep the Go 1.26.0 language minimum,

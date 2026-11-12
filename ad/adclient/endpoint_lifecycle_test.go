@@ -2,6 +2,7 @@ package adclient_test
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/netip"
@@ -79,11 +80,13 @@ func TestPinnedAddressElectionIsFixedAcrossReadsAndGenerationChanges(t *testing.
 func TestPinnedTLSMismatchFailsBeforeContextFactoryAndIsTerminal(t *testing.T) {
 	t.Parallel()
 	b, a, _, parent := pinnedPeers(t, "tls")
+	a.tcp = true
 	options := pinA()
 	options.Endpoint.Hostname = "dc-b.example.test"
 	client := pinClient(t, parent, options)
 	rows, receipt, err := client.SearchWithProvenance(t.Context(), brokerSearch(), adclient.SearchOptions{})
-	if err == nil || !errors.Is(err, adclient.ErrPinnedFailed) || rows != nil ||
+	var mismatch x509.HostnameError
+	if !errors.As(err, &mismatch) || !errors.Is(err, adclient.ErrPinnedFailed) || rows != nil ||
 		b.contexts.Load() != 0 || a.searches.Load() != 0 || receipt.Endpoint.Hostname != "dc-b.example.test" ||
 		receipt.DialAddress != a.address {
 		t.Fatal("numeric route replaced logical TLS identity", rows, receipt, err)

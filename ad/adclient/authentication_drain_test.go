@@ -2,6 +2,7 @@ package adclient_test
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"sync"
 	"testing"
@@ -84,9 +85,11 @@ func TestBrokerLateCloseCannotPublishSuccessfulRead(t *testing.T) {
 func TestBrokerTLSVerificationFailureNeverCreatesSecurityContext(t *testing.T) {
 	t.Parallel()
 	b, peer := newBroker(t), newBrokerPeer(t, "tls")
+	peer.tcp = true
 	other := newBrokerPeer(t, "tls")
 	owner, _ := brokerClient(t, b, peer, func(options *adclient.Options) { options.Trust = other.trust })
-	if rows, err := owner.Search(t.Context(), brokerSearch()); err == nil || rows != nil ||
+	var authority x509.UnknownAuthorityError
+	if rows, err := owner.Search(t.Context(), brokerSearch()); !errors.As(err, &authority) || rows != nil ||
 		b.contexts.Load() != 0 || b.acquired.Load() != b.released.Load() || peer.searches.Load() != 0 {
 		t.Fatal("TLS verification failure reached authentication/search", rows, err)
 	}
