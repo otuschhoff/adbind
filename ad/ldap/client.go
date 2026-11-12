@@ -1,4 +1,5 @@
-// Package ldap owns fixed-endpoint protected LDAP sessions and bounded reads.
+// Package ldap owns fixed-endpoint protected LDAP sessions, bounded reads and
+// explicitly enabled bounded mutations.
 // It does not import discovery, Kerberos, POSIX mapping or application state.
 package ldap
 
@@ -72,6 +73,8 @@ type Options struct {
 	PageSize, MaxEntries, MaxBytes int
 	Hooks                          observe.Hooks
 	ReadProfile                    ReadProfile
+	// EnableMutations opts into bounded writes on this fixed endpoint.
+	EnableMutations bool
 }
 
 // Client serializes operations on one lazily connected session. Cancellation
@@ -91,6 +94,7 @@ type Client struct {
 	session   *ldapwire.Conn
 	raw       net.Conn
 	readError *atomic.Pointer[error]
+	mutation  *transport.MutationTracker
 }
 
 type Attribute struct {
@@ -154,8 +158,12 @@ func New(options Options) (*Client, error) {
 			port = "636"
 		}
 	}
-	return &Client{options: options, host: endpoint.Hostname(), server: net.JoinHostPort(endpoint.Hostname(), port),
-		ctx: ctx, cancel: cancel, gate: make(chan struct{}, 1), changed: make(chan struct{})}, nil
+	client := &Client{options: options, host: endpoint.Hostname(), server: net.JoinHostPort(endpoint.Hostname(), port),
+		ctx: ctx, cancel: cancel, gate: make(chan struct{}, 1), changed: make(chan struct{})}
+	if options.EnableMutations {
+		client.mutation = new(transport.MutationTracker)
+	}
+	return client, nil
 }
 
 func (client *Client) begin(ctx context.Context) (context.Context, func(), error) {
@@ -327,6 +335,7 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 	readError := new(atomic.Pointer[error])
 	client.readError = readError
 	ctx = transport.WithOptions(ctx, transport.Options{ProxyFrames: true, Hooks: client.options.Hooks,
+		Mutation:         client.mutation,
 		OperationTimeout: profile.OperationTimeout, MaxFrameBytes: profile.MaxFrameBytes,
 		MaxBERNodes: 8 + profile.MaxAttributes*3 + profile.MaxValues,
 		// The wire dependency flattens decoder errors; retain their typed cause.

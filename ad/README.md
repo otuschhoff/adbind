@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.8.5**, tagged **ad/v0.8.5**. Consumers can pin:
+Release: **v0.9.0**, tagged **ad/v0.9.0**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.8.5
+require github.com/otuschhoff/adbind/ad v0.9.0
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -17,10 +17,10 @@ Repository access remains private; a version tag does not grant download access.
 
 | Package | Contract |
 |---|---|
-| [adclient](adclient) | Combined AD application client: shared AD DNS, discovery, credentials and protected raw/typed LDAP reads |
+| [adclient](adclient) | Combined AD application client: shared AD DNS, discovery, credentials, protected reads and explicitly enabled pinned broker mutations |
 | [addns](addns) | AD-aware DNS client: qualified AD servers and cache-free all-name queries; no LDAP/Kerberos |
 | [dns](dns) | Generic DNS client: explicit servers, cache-free typed queries; no AD discovery |
-| [ldap](ldap) | Fixed-endpoint protected LDAP with explicit trust; no Kerberos/discovery dependency |
+| [ldap](ldap) | Fixed-endpoint protected LDAP with explicit trust, bounded reads and opt-in mutations; no Kerberos/discovery dependency |
 | [directory](directory) | Validated SAM/principal selectors, schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
 | [kerberos](kerberos) | Password, keytab, borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
 | [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
@@ -1212,7 +1212,127 @@ imports, credential files, raw clients or keys. They validate protocol and
 lifecycle contracts, not real broker Kerberos cryptography or native SSPI.
 Existing SDK credential/protected-wire regressions remain the cryptographic
 synthetic coverage. Endpoint pinning and configurable read profiles are described
-below; mutation support remains outside these phases.
+below. The separately enabled mutation prerequisite follows.
+
+### Opt-in pinned mutations (SDK 0.9.0 / Phase 6a prerequisite)
+
+This release supplies the SDK prerequisite only. It does not migrate opsctl
+membership, DNS or user creation, and does not authorize live directory writes.
+Existing reads, read-race borrowers and SDK-owned credential constructors do
+not silently enable mutations.
+
+Construct a dedicated, explicitly pinned broker-backed lane using public APIs:
+
+```go
+writer, err := adclient.New(adclient.Options{
+    Endpoint: &adclient.Endpoint{
+        Hostname: "dc01.corp.example", Port: 389,
+        Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.20")},
+    },
+    Authentication: broker, Realm: "CORP.EXAMPLE",
+    Trust: trust, Protection: "tls", EnableMutations: true,
+    ReadProfile: adclient.ReadProfile{OperationTimeout: 5 * time.Second},
+})
+// Check err. Close writer with an independent cleanup context.
+// Only invoke after the operator has separately authorized the live change.
+request := adclient.MutationRequest{
+    Operation: adclient.MutationModify,
+    DN: "CN=group,DC=corp,DC=example",
+    Changes: []adclient.MutationChange{{
+        Operation: adclient.MutationAddValues,
+        Attribute: adclient.MutationAttribute{
+            Name: "member", Values: [][]byte{[]byte("CN=member,DC=corp,DC=example")},
+        },
+    }},
+}
+result, receipt, err := writer.Mutate(ctx, request)
+// Persist result + receipt + err together; do not infer outcome from err alone.
+```
+
+`Options.EnableMutations` defaults to false. The AD facade rejects enabled
+configuration without both `Endpoint` and `Authentication`; it never synthesizes
+credentials or performs discovery failover. Each admitted operation acquires and
+releases one broker lease, including warm sessions. Generation changes retire
+the old security context before rebinding. The fixed-endpoint `ldap.Client`
+also exposes `Mutate`, with explicit TLS trust or a GSS confidentiality binder.
+No pooled handle, raw credential client or private API is needed by consumers.
+
+The public request/result/control/change/operation/outcome types are exported by
+both packages; the facade additionally aliases `MutationAttribute` to
+`ldap.Attribute`. Add uses nonempty `Attributes`, Modify uses nonempty ordered
+`Changes` (add/delete/replace values), and Delete uses neither. Invalid operation
+combinations, empty/invalid DN, malformed attribute descriptions/OIDs, duplicate
+add attributes/control OIDs and paging controls are refused before dispatch.
+All value and control bytes are copied, including NUL and non-UTF-8 values.
+Nil control values omit the value; non-nil empty values encode an explicit empty
+octet string. Critical controls are never downgraded or retried without controls.
+Inputs must not be mutated concurrently during copying. `request.Snapshot(profile)`
+provides the same validated ownership boundary without I/O; the facade snapshots
+before broker admission/resolution and the leaf copies before connection work.
+
+Mutation limits reuse the immutable normalized `ReadProfile`. `MaxAttributes`
+independently bounds add attributes, modify changes and controls; `MaxValues`
+bounds all attribute values in one request. `MaxFrameBytes` bounds replies and a
+conservative request encoding budget: DN bytes + 64, attribute-name bytes + 32
+per attribute/change, value bytes + 16 per value, and OID bytes + 32 plus value
+bytes per control. Equality is accepted; this can refuse a request whose actual
+BER encoding is smaller than the limit. DN/name/OID lengths are separately capped
+at 4096/256/128 bytes. Default attribute/value/frame limits are 128/8192/1 MiB;
+the total operation deadline defaults to five seconds, with finite overrides
+up to five minutes and earlier caller/generation cancellation remaining binding.
+Read-only paging/reference/permission-retention flags do not relax mutations.
+
+| Outcome | Meaning and consumer action |
+|---|---|
+| `MutationNotSent` (`not_sent`) | No mutation bytes were physically transmitted on the selected socket. Validation, admission, setup or pre-send failure may still have performed non-mutation work. Fix the cause and obtain fresh authorization before an explicit new attempt. |
+| `MutationApplied` (`applied`) | A correlated protected LDAPResult confirmed success. Retain it even if cancellation, revocation, extensions or cleanup subsequently return an error. |
+| `MutationRejected` (`rejected`) | A correlated protected nonzero LDAPResult confirmed rejection. `ResultCode` is authoritative, including referral/permission rejection; no referral URL is followed. |
+| `MutationUnknown` (`possibly_applied`) | Physical transmission occurred without a valid correlated result. The error matches `ErrMutationOutcomeUnknown`; reconcile against the same directory controller before deciding on any new write. Never automatically replay. |
+
+`ResultCode` is meaningful only for applied/rejected outcomes. Unknown outcomes
+do not mean rejection, and a non-nil error does not negate confirmed application.
+Tracking is below TLS/GSS sealing: zero plaintext bytes returned by a protected
+Write do not establish not-sent. Pending writes and cancellation callbacks join
+before classification; malformed/wrong-ID responses cannot authorize success.
+Duplicate replies cannot overwrite a known result. Known LDAPResult codes remain
+authoritative if later response extensions fail. Typed transport/protection,
+protocol, cancellation, broker-revocation and referral causes are retained
+(`errors.Is` / `errors.As`), even when the wire dependency flattens errors.
+
+The routing receipt retains the logical endpoint, numeric dial target, observed
+peer and per-client connection ID, including failed operations. It is evidence
+of the selected socket, not proof of physical controller identity; applications
+must retain/revalidate directory invocation-ID/USN checkpoints themselves.
+Any failed dispatched facade mutation makes that pinned lane terminal
+(`ErrPinnedFailed`); later calls cannot reauthorize, redial or replay it.
+Pre-dispatch validation/admission failures have `not_sent`. No automatic replay,
+referrals, post-dispatch failover, dual writes or shadow writes exist.
+
+**Rollback:** disable mutation enablement or pin the read-only SDK `v0.8.9`.
+Downgrading software cannot undo an applied or unknown directory change.
+Reconcile unknown outcomes manually; any compensating write needs independent
+authorization and controller-specific evidence. Never substitute another DC,
+legacy dual-write path, local module replacement or private SDK API.
+
+Qualification uses synthetic verified TLS and toy GSS wire contexts, normal and
+race tests, consumer archives and cross-builds. It is not live AD interoperability,
+real application-broker Kerberos or native Windows SSPI mutation certification.
+There is no transaction/exactly-once protocol, result-control payload API,
+automatic reconciliation, schema policy or application-level membership plan.
+
+Release qualification on Go 1.26.10 / Linux amd64 passed:
+
+- Focused protected mutation normal/race matrices with repeated failure cases,
+  plus the original full `make sdk-check`: formatting, tidy, pinned Staticcheck
+  and golangci-lint (zero findings), build, normal tests, vet and seven shuffled
+  race repetitions (two fixed seeds twice and a random seed three times).
+- Full SDK boundary/external-consumer contract tests normally and under race;
+  combined and AD-DNS consumer quality/vet/three-repeat race gates, including
+  public mutation request/result method and snapshot ownership checks.
+- Fresh replacement-free candidate archives for all six consumers on Linux
+  and Windows amd64, archived SDK tests, and rejection controls for private
+  internal imports, corrupted module cache and missing candidate archives.
+- CGO-free SDK cross-builds for Windows amd64/arm64 and Linux arm64.
 
 ### Explicit endpoints and pinned DC sequences (Phase 2)
 
