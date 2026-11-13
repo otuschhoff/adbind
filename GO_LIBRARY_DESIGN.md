@@ -150,19 +150,43 @@ See [metadata API and migration](ad/README.md#read-only-service-ticket-metadata)
 ### opsctl AD migration readiness (2026-11-13)
 
 **Decision: the required SDK read capabilities and Phase 6a mutation API
-prerequisite are implemented and published. This is GO for opsctl integration
-and qualification, not a claim that the entire migration or live-write rollout
-is complete.** The earlier "mutations not implemented" proposal is superseded
-by SDK v0.9.0.
+prerequisite are implemented, published and qualified for offline opsctl
+integration. No known Phase 6a SDK implementation or publication blocker
+remains in adbind; no additional SDK release is required for this scope.
+The entire migration and live-write rollout are not complete.** The earlier
+"mutations not implemented" proposal is superseded by SDK v0.9.0.
 
 This assessment compares the public SDK and its protected-wire tests with
 opsctl's [migration requirements](https://github.com/otuschhoff/opsctl/blob/06911efc/doc/DESIGN_ADCLIENT_MIGRATION.md)
 and [Phase 5 evidence](https://github.com/otuschhoff/opsctl/blob/06911efc/doc/ADCLIENT_PHASE5.md).
 Those documents retain historical v0.5.1 gaps; their phase records establish
-the later read cutover. The inspected committed opsctl baseline is `06911efc`,
-with SDK v0.8.9. Its working tree contains a v0.9.0 dependency change and
-membership implementation draft; neither is treated as committed or qualified
-adoption here. This assessment does not modify opsctl or authorize AD writes.
+the later read cutover. At the initial inspection, committed opsctl baseline
+`06911efc` used SDK v0.8.9 and its working tree contained an unfinished v0.9.0
+membership draft. The subsequent execution below supersedes that draft's
+unqualified status, not the historical baseline. This assessment records that
+work; it does not authorize AD writes.
+
+**Subsequent authorized downstream execution (2026-11-13):** opsctl's Phase 6a
+membership draft has now been completed and qualified in offline worktree scope.
+The focused repeated-race/action/ownership gate, all shipped v0.9.0 normal/race
+tests with its selected graph, vet, fresh retrieval and Linux/Windows builds
+pass on Go 1.26.11. Membership and schema/precondition reads migrate together
+behind an explicit legacy-default setting. Persisted plans fence credential
+generation and service/authority epochs; read-only reconciliation can freshly
+authorize the original controller checkpoints without replay. The implementation
+is not yet a committed consumer release or a live/native rollout approval.
+The downstream Phase 6a receipt records broader GUI/MCP and intermittent
+read-deadline failures reproduced on untouched opsctl `2074227f`; no full-suite
+green claim or waiver is made.
+
+The downstream action ledger now preserves result, provenance and error
+together; later errors cannot relabel confirmed application as rejection.
+Unknown executions are not replayed or sent through a legacy fallback.
+Reconciliation reads the original controller/checkpoints and preserves the
+apply receipts. A read-verified ambiguous dispatch remains
+`partial` / `maintenance_required_after_reconciliation`: maintenance is not
+automatically rerun. These behaviors are implemented and tested offline;
+operational maintenance handling and rollout remain consumer responsibilities.
 
 #### SDK requirement checklist
 
@@ -177,7 +201,7 @@ adoption here. This assessment does not modify opsctl or authorize AD writes.
 | Owned binary values, critical controls and finite write bounds | Met | `MutationRequest.Snapshot` validates/copies before admission/I/O. Ordered changes, exact bytes and absent-versus-empty controls survive encoding. Independent attribute/change/control counts, aggregate values, conservative request bytes, response frames and total deadlines are bounded. Criticality is never downgraded. AD-specific control selection is caller policy. |
 | Truthful write outcomes, typed causes and cancellation/revocation | Met | `not_sent`, `applied`, `rejected`, `possibly_applied`; physical tracking below TLS/GSS, joined pending writes and correlated LDAPResult evidence. Known replies survive later errors. Typed protocol/transport/protection/authentication causes and socket provenance are retained. |
 | No ambiguous replay, referrals or hidden alternate writes | Met | No automatic replay, referral following, post-dispatch failover, dual/shadow writes or synthesized credentials. A failed dispatched facade mutation leaves its pinned lane terminal. Tests assert exact request/admission/dial counts and no subsequent replay. |
-| Published prerequisite consumable through public imports | Met within release qualification | Immutable `ad/v0.9.0`, fresh module retrieval and public consumer qualification; no local SDK replacement/internal import is needed. opsctl must separately qualify its selected LDAP-fork/Kerberos graph. |
+| Published prerequisite consumable through public imports | Met within release and downstream offline qualification | Immutable `ad/v0.9.0`, fresh module retrieval and public consumer qualification; no local SDK replacement/internal import is needed. Subsequent opsctl offline qualification passed with its selected LDAP-fork/Kerberos graph. |
 
 The mutation contract is implemented in the [facade](ad/adclient/mutation.go),
 [LDAP owner](ad/ldap/mutation.go) and private
@@ -203,51 +227,53 @@ checks method signatures and snapshot ownership without SDK internals.
   Active toolchains are Go 1.26.11; reachable vulnerability gates pass.
   The public production SDK code is unchanged from v0.9.0. Test-fixture,
   documentation and toolchain corrections on main are not retroactively
-  included in the immutable tag, and that CI result is not a claim of rerunning
-  the tag's unchanged tests under opsctl's dependency graph.
+  included in the immutable tag. That CI result is separate from the subsequent
+  downstream normal/race run of all shipped SDK packages under opsctl's graph.
 - Build published v0.9.0 with `GOTOOLCHAIN=go1.26.11` or newer for
   GO-2026-6859. The tag retains Go 1.26.10 as its toolchain hint; the language
-  minimum remains 1.26.0. opsctl's inspected qualification manifest still pins
-  1.26.10, so its qualification/build configuration must select a patched Go.
+  minimum remains 1.26.0. The downstream work updated opsctl's application and
+  qualification toolchain hints to 1.26.11 and used that patched Go for its
+  offline tests/builds.
 - Synthetic protected-wire tests and native SDK trust/lifecycle checks do not
-  certify live AD mutations, the real opsctl broker or native SSPI mutation
-  cancellation. They do not supersede opsctl's explicitly deferred native
-  Windows qualification.
+  certify live AD mutations, production-deployment broker interoperability or
+  native SSPI mutation cancellation. The offline downstream tests exercise
+  opsctl's central broker with synthetic protected peers, not a domain-joined
+  deployment. They do not supersede opsctl's explicitly deferred native Windows
+  qualification.
 
-#### Still outstanding
+#### Remaining consumer and rollout work, not SDK blockers
 
-1. **Phase 6a membership integration and qualification (opsctl).** Finish and
-   review the adapter/action-plan path against the published module, then
-   qualify the exact selected dependency graph. The inspected LDAP replacement
-   is `github.com/otuschhoff/ldap/v3 v3.0.0-20261111190322-c43b4b2bc628`, and
+1. **Phase 6a membership release and remaining qualification (opsctl).** The
+   authorized offline implementation and exact selected-graph gate now pass
+   as recorded above. Broader baseline-suite failures, live/native evidence
+   and operational maintenance/rollout disposition remain open. The LDAP
+   replacement is
+   `github.com/otuschhoff/ldap/v3 v3.0.0-20261111190322-c43b4b2bc628`, and
    opsctl selects a newer gokrb5 than the SDK manifest. Keep the independently
    qualified fork; do not confuse it with a prohibited local SDK replacement.
-   Prove stale-plan/generation fencing, binary parity, one intended write,
-   exact authorization/dial counts, bounded drain, endpoint-specific
-   verification and replication-pending/error distinctions through the shared
-   CLI/GUI/MCP action path. Published primitives alone do not establish these
-   application gates.
-2. **Outcome presentation and reconciliation (opsctl).** Persist result,
-   provenance and error together. A non-nil error cannot relabel a confirmed
-   application as rejection. Unknown outcomes require reconciliation against
-   the original controller/checkpoint before any separately authorized new
-   write; never automatically replay or select the legacy backend on failure.
-   SDK receipts are not durable action IDs or proof of physical DC identity.
-3. **Phase 6b DNS and Phase 6c netgroup/automount/user creation (opsctl).**
+   Offline tests now prove stale-plan/generation/owner-epoch fencing, binary
+   parity, one intended write, exact authorization/dial counts, bounded drain,
+   endpoint-specific verification and replication-pending/error distinctions
+   through the shared CLI/GUI/MCP action path. Keep that evidence distinct from a committed
+   application release and the remaining live/native gates.
+   Read-reconciled ambiguous dispatches still require deliberate maintenance
+   handling. SDK receipts are not durable action IDs or proof of physical DC
+   identity; any new write needs separate authorization after reconciliation.
+2. **Phase 6b DNS and Phase 6c netgroup/automount/user creation (opsctl).**
    Migrate each family separately with its existing codecs, schema rules,
    idempotency, plans and verification. `addns`/`dns` remain query APIs, not
    DNS-record write helpers. Generic LDAP mutations can carry binary values
    but do not implement AD DNS codecs, password/account policy, ranged
    membership completion or multi-object transactions. Forward/PTR and
    user-plus-group changes are not atomic.
-4. **Authorized interoperability and rollout evidence.** The mutation-phase
+3. **Authorized interoperability and rollout evidence.** The mutation-phase
    gate requires separately approved disposable-lab writes, production-broker
    protection/control parity and platform-specific evidence where required.
    No live writes are authorized by this SDK task or this assessment. Keep
    the approved read cutover and its native-Windows deferral distinct from
    mutation certification. Performance optimization remains the recorded
    opsctl follow-up, not a new SDK SLO promise.
-5. **Phase 7 (optional) and Phase 8 cleanup.** Kerberos-mechanics consolidation
+4. **Phase 7 (optional) and Phase 8 cleanup.** Kerberos-mechanics consolidation
    for HTTP Negotiate, CIFS, WinRM, renewal/persistence and native identities is
    independent of Phase 6 and is not proven by the LDAP broker seam. Retain
    those providers until separately qualified. Retire duplicate paths and
