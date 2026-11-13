@@ -2,9 +2,11 @@
 
 **Status:** L0-L7 complete within their offline qualification scope, including
 replacement-free candidate archive consumption and release-readiness contracts.
-Current application/SDK release: **v0.8.1**, tagged `v0.8.1` / `ad/v0.8.1`.
+Current SDK release: **v0.9.0**, immutable tag `ad/v0.9.0`; application releases
+are independently versioned in the [changelog](CHANGELOG.md).
 Repository access remains private; retained qualification receipts below are
-historical/synthetic evidence, not live AD or native Windows verification.
+historical/synthetic evidence, not live AD or production-broker/native SSPI
+mutation verification.
 **DNS track:** D0/D1 complete in explicit-server, source-bootstrap scope;
 D2's private topology owner and D3's public facade are implemented and qualified
 in offline private-fixture, source-bootstrap scope. D4's compatible adoption is
@@ -13,7 +15,8 @@ qualified in replacement-free offline candidate/native private-fixture scope,
 including the full maintained gate and controlled measurements below. The
 approved DNS client serves all names through qualified AD DNS servers, refreshes
 on demand, and provides typed queries plus host/SRV lookups without answer caching.
-**Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
+**Historical L0-L7 source assessment:** `8cb881ebb71555e8111aac325906393ed235ccef`,
+2026-10-28. The current opsctl capability assessment is recorded below.
 **L0 baseline:** `b6361f3b0d93fe6fa9b19e20b35fb09c22512ce4`, 2026-10-28.
 **Objective:** let another Go application reuse AD discovery, Kerberos and
 protected LDAP queries without constructing the adbind daemon or importing
@@ -144,59 +147,126 @@ Normalized KDC start-field presence and native ticket attributes have explicit
 limitations. SSPI `Ticket.Expires` no longer mislabels context expiry.
 See [metadata API and migration](ad/README.md#read-only-service-ticket-metadata).
 
-### Deferred mutation proposal (not implemented)
+### opsctl AD migration readiness (2026-11-13)
 
-Read adoption is qualified, but public add/modify/delete remains a separate
-design/implementation gate. Start with `Client.Add`/`Modify`/`Delete`-style
-methods restricted to an explicit pinned endpoint, borrowing the same
-per-operation broker admission and opaque protected session infrastructure.
-Use SDK-owned bounded request types (binary `[][]byte` attributes, typed change
-operations and explicit controls), not raw pooled connections. Validate names,
-DNs, encoded request bytes, operations/values/controls, frame sizes and one
-finite deadline before dispatch. No referral, endpoint switch or write replay.
-Names/signatures are proposed only, not a promised exported API.
+**Decision: the required SDK read capabilities and Phase 6a mutation API
+prerequisite are implemented and published. This is GO for opsctl integration
+and qualification, not a claim that the entire migration or live-write rollout
+is complete.** The earlier "mutations not implemented" proposal is superseded
+by SDK v0.9.0.
 
-Return a typed receipt alongside the original error with at least:
+This assessment compares the public SDK and its protected-wire tests with
+opsctl's [migration requirements](https://github.com/otuschhoff/opsctl/blob/06911efc/doc/DESIGN_ADCLIENT_MIGRATION.md)
+and [Phase 5 evidence](https://github.com/otuschhoff/opsctl/blob/06911efc/doc/ADCLIENT_PHASE5.md).
+Those documents retain historical v0.5.1 gaps; their phase records establish
+the later read cutover. The inspected committed opsctl baseline is `06911efc`,
+with SDK v0.8.9. Its working tree contains a v0.9.0 dependency change and
+membership implementation draft; neither is treated as committed or qualified
+adoption here. This assessment does not modify opsctl or authorize AD writes.
 
-- **Not sent:** local validation/admission/cancellation failed before dispatch;
-  no application effect is claimed.
-- **Confirmed applied:** one complete authenticated success response belongs
-  to that request.
-- **Confirmed rejected:** one complete authenticated non-success result
-  rejects that request; distinguish server refusal from pre-wire denial.
-- **Possibly applied / outcome unknown:** dispatch may have occurred but
-  cancellation, revocation, timeout, transport/protection failure or incomplete/
-  unsupported response evidence prevents a confirmed conclusion.
+#### SDK requirement checklist
 
-A timeout/Close/revocation must never turn a possibly applied operation into
-confirmed rejection. Conversely, post-response cancellation must not erase
-already confirmed wire evidence; retaining the result and reporting the
-operation error are separate decisions. Receipts identify application operation,
-logical/numeric target and connection, never sensitive payloads. A batch is not
-atomic across operations; no rollback or successful partial batch is implied.
-The application owns approvals, stale-plan/USN checks, idempotency and
-reconciliation on unknown outcomes. It alone decides whether a new operation
-is authorized after uncertainty.
+| Requirement | Status in published SDK v0.9.0 | Contract / evidence |
+|---|---|---|
+| Application-owned credentials and per-operation authorization | Met | Public `Authenticator` / `AuthenticationLease`, opaque protected contexts, generation revocation, exactly-once lease release and bounded drain; warm sessions still reauthorize. Optional `kerberos.NewBorrowedSecurityContext` accepts explicit in-memory material without secret files or hidden source selection. |
+| Explicit controller affinity and provenance | Met | `Options.Endpoint`, `Client.Pin` and copied `EndpointProvenance` retain logical identity, numeric dial, peer and connection ID. Pinned failures cannot silently reconnect or change DC. Invocation-ID/USN validation remains application-owned. |
+| Configurable complete bulk reads and independent workload lanes | Met | Validated `ReadProfile`, `WithReadProfile`, explicit paging/unpaged policy, aggregate entry/retained-byte limits, attribute/value/frame limits and one finite operation deadline. No successful partial inventory; separate lanes borrow shared owners. |
+| Exact read compatibility | Met within documented policy | Raw binary attributes, options, filters/scopes and nonpaging request controls are preserved. `IgnoreSearchReferences` and `KeepPermissionRejectedSession` are explicit compatibility policies, not referral following or general error fallback. Range completion, ACL interpretation and snapshot publication remain opsctl-owned. |
+| Bounded discovery/session reuse and opt-in safe read racing | Met | Shared topology/session ownership, revocation and lifecycle tests, public `WithRacing` and a bounded read scheduler. Read racing does not enable write replay or apply to pinned sequences. Application retry/SLO policy remains separate. |
+| Explicitly enabled public add/modify/delete | Met | `Client.Mutate` and typed `MutationRequest` / `MutationResult` in `adclient` and `ldap`. The AD facade requires both a pinned endpoint and broker; disabled is the default. No raw pooled handle or private API bridge. |
+| Owned binary values, critical controls and finite write bounds | Met | `MutationRequest.Snapshot` validates/copies before admission/I/O. Ordered changes, exact bytes and absent-versus-empty controls survive encoding. Independent attribute/change/control counts, aggregate values, conservative request bytes, response frames and total deadlines are bounded. Criticality is never downgraded. AD-specific control selection is caller policy. |
+| Truthful write outcomes, typed causes and cancellation/revocation | Met | `not_sent`, `applied`, `rejected`, `possibly_applied`; physical tracking below TLS/GSS, joined pending writes and correlated LDAPResult evidence. Known replies survive later errors. Typed protocol/transport/protection/authentication causes and socket provenance are retained. |
+| No ambiguous replay, referrals or hidden alternate writes | Met | No automatic replay, referral following, post-dispatch failover, dual/shadow writes or synthesized credentials. A failed dispatched facade mutation leaves its pinned lane terminal. Tests assert exact request/admission/dial counts and no subsequent replay. |
+| Published prerequisite consumable through public imports | Met within release qualification | Immutable `ad/v0.9.0`, fresh module retrieval and public consumer qualification; no local SDK replacement/internal import is needed. opsctl must separately qualify its selected LDAP-fork/Kerberos graph. |
 
-Remaining blockers:
+The mutation contract is implemented in the [facade](ad/adclient/mutation.go),
+[LDAP owner](ad/ldap/mutation.go) and private
+[physical/reply tracker](ad/internal/ldaptransport/mutation.go). The
+[LDAP wire matrix](ad/ldap/mutation_test.go),
+[TLS/GSS tracking matrix](ad/internal/ldaptransport/mutation_test.go) and
+[broker facade matrix](ad/adclient/mutation_test.go) cover all operations,
+binary/control ownership, exact thresholds, invalid input, denial, cancellation,
+generation changes, pre/partial/post-send failures, post-application loss,
+malformed/wrong-ID/duplicate replies, referrals and no replay. A
+[public external consumer](integration/library-consumers/combined/mutation_api_test.go)
+checks method signatures and snapshot ownership without SDK internals.
 
-1. Finalize typed binary request/control validation and conservative finite
-   limits, with AD-specific critical-control allowlists/receipts.
-2. Extend the SDK's bounded protected decoder beyond read responses, including
-   delete and explicit mutation result/control handling. Host administrative
-   helpers are not a reusable public mutation contract.
-3. Define dispatch/response/publication evidence under cancellation, generation
-   invalidation and cleanup; read-style result clearing cannot be copied into
-   ambiguous write handling.
-4. Qualify exactly-once dispatch/no replay using synthetic failures before
-   write, during write, after server application and around response receipt.
-   Include all outcomes, binary values, controls, errors/observations and
-   borrowed lifecycle over TLS/sealed traffic.
-5. Independently qualify live AD/production broker and native SSPI behavior
-   where required. Cross-compilation is not that evidence.
+#### Qualification and publication boundary
 
-No mutation methods, approvals, automatic cache invalidation or consumer write
-adoption are implemented or authorized by completing Phase 4.
+- Immutable [ad/v0.9.0](https://github.com/otuschhoff/adbind/releases/tag/ad/v0.9.0)
+  resolves to `d5e9d1520778fe610dba664516a0b79f951df3b9`. Release qualification
+  includes focused/full SDK normal/race tests, vet/lint, replacement-free
+  consumers/archives, fresh module retrieval and cross-builds; see the
+  [release record](ad/README.md#opt-in-pinned-mutations-sdk-090--phase-6a-prerequisite).
+- Subsequent source `ce9c8dc0674004b8cd44a570a264fcb7b41f0f0c` passed
+  [Linux and native Windows 2022/2025 CI](https://github.com/otuschhoff/adbind/actions/runs/43251780674).
+  Active toolchains are Go 1.26.11; reachable vulnerability gates pass.
+  The public production SDK code is unchanged from v0.9.0. Test-fixture,
+  documentation and toolchain corrections on main are not retroactively
+  included in the immutable tag, and that CI result is not a claim of rerunning
+  the tag's unchanged tests under opsctl's dependency graph.
+- Build published v0.9.0 with `GOTOOLCHAIN=go1.26.11` or newer for
+  GO-2026-6859. The tag retains Go 1.26.10 as its toolchain hint; the language
+  minimum remains 1.26.0. opsctl's inspected qualification manifest still pins
+  1.26.10, so its qualification/build configuration must select a patched Go.
+- Synthetic protected-wire tests and native SDK trust/lifecycle checks do not
+  certify live AD mutations, the real opsctl broker or native SSPI mutation
+  cancellation. They do not supersede opsctl's explicitly deferred native
+  Windows qualification.
+
+#### Still outstanding
+
+1. **Phase 6a membership integration and qualification (opsctl).** Finish and
+   review the adapter/action-plan path against the published module, then
+   qualify the exact selected dependency graph. The inspected LDAP replacement
+   is `github.com/otuschhoff/ldap/v3 v3.0.0-20261111190322-c43b4b2bc628`, and
+   opsctl selects a newer gokrb5 than the SDK manifest. Keep the independently
+   qualified fork; do not confuse it with a prohibited local SDK replacement.
+   Prove stale-plan/generation fencing, binary parity, one intended write,
+   exact authorization/dial counts, bounded drain, endpoint-specific
+   verification and replication-pending/error distinctions through the shared
+   CLI/GUI/MCP action path. Published primitives alone do not establish these
+   application gates.
+2. **Outcome presentation and reconciliation (opsctl).** Persist result,
+   provenance and error together. A non-nil error cannot relabel a confirmed
+   application as rejection. Unknown outcomes require reconciliation against
+   the original controller/checkpoint before any separately authorized new
+   write; never automatically replay or select the legacy backend on failure.
+   SDK receipts are not durable action IDs or proof of physical DC identity.
+3. **Phase 6b DNS and Phase 6c netgroup/automount/user creation (opsctl).**
+   Migrate each family separately with its existing codecs, schema rules,
+   idempotency, plans and verification. `addns`/`dns` remain query APIs, not
+   DNS-record write helpers. Generic LDAP mutations can carry binary values
+   but do not implement AD DNS codecs, password/account policy, ranged
+   membership completion or multi-object transactions. Forward/PTR and
+   user-plus-group changes are not atomic.
+4. **Authorized interoperability and rollout evidence.** The mutation-phase
+   gate requires separately approved disposable-lab writes, production-broker
+   protection/control parity and platform-specific evidence where required.
+   No live writes are authorized by this SDK task or this assessment. Keep
+   the approved read cutover and its native-Windows deferral distinct from
+   mutation certification. Performance optimization remains the recorded
+   opsctl follow-up, not a new SDK SLO promise.
+5. **Phase 7 (optional) and Phase 8 cleanup.** Kerberos-mechanics consolidation
+   for HTTP Negotiate, CIFS, WinRM, renewal/persistence and native identities is
+   independent of Phase 6 and is not proven by the LDAP broker seam. Retain
+   those providers until separately qualified. Retire duplicate paths and
+   rollout switches only after the appropriate phase gates and representative
+   release cycle; no dependency/fork removal follows automatically.
+
+**Conditional SDK extensions, not current Phase 6a prerequisites:** there is
+no mutation result-control payload API, ModifyDN/extended-operation API,
+transaction/exactly-once protocol, automatic reconciliation or application
+schema policy. Requested response-control shapes are bounded/validated, but
+their payloads are not exported. If a later family requires result payloads or
+another operation, qualify an explicit public extension before migrating it;
+do not export a raw connection or silently discard required evidence.
+
+**Rollback:** disable SDK mutation enablement and drain active owners.
+Route only newly authorized actions to a previously qualified writer after
+reconciling in-flight/unknown outcomes; never dual-write. Pinning read-only
+v0.8.9 is a software rollback, not reversal of directory changes. Preserve
+read snapshots/checkpoints and independently authorize any compensating write.
 
 ### Module separation baseline
 

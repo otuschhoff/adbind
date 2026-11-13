@@ -1218,6 +1218,42 @@ Existing SDK credential/protected-wire regressions remain the cryptographic
 synthetic coverage. Endpoint pinning and configurable read profiles are described
 below. The separately enabled mutation prerequisite follows.
 
+### opsctl migration readiness (2026-11-13)
+
+**The SDK prerequisites are met; the full opsctl migration is not complete.**
+Published v0.9.0 supplies the public broker, pinning, bounded-read and bounded
+mutation primitives required to continue the approved migration. The
+[requirement checklist and evidence](../GO_LIBRARY_DESIGN.md#opsctl-ad-migration-readiness-2026-11-13)
+separate SDK completion from application integration and rollout gates.
+
+| Migration surface | SDK readiness | Still outstanding outside this SDK release |
+|---|---|---|
+| Phases 0-5: ordinary/pinned reads | Public broker admission, generation/drain, endpoint provenance, finite profiles, exact binary/control reads and isolated workload lanes are implemented. opsctl records its approved read cutover. | Preserve the existing application compatibility/publication policies; native opsctl Windows qualification and performance optimization remain its explicit follow-ups. |
+| Phase 6a: membership | Opt-in pinned broker `Mutate` supports bounded add/modify/delete, exact owned inputs, four outcomes and no automatic replay. The immutable module was retrieved and qualified through public imports. | Finalize/review the opsctl draft; qualify v0.9.0 with its actual LDAP-fork/Kerberos graph, action plans, counts, outcome presentation, reconciliation and replication verification. |
+| Phase 6b: DNS; Phase 6c: netgroup/automount/user creation | Generic LDAP mutations can carry binary attributes and critical request controls. | Migrate each family separately with application codecs/schema/idempotency and per-endpoint verification. DNS leaves are query APIs; multi-object writes are not transactions. |
+| Optional Phase 7; Phase 8 cleanup | The LDAP broker seam need not replace other credential/protocol owners. | Independently qualify any HTTP/CIFS/WinRM/Kerberos consolidation; retire duplicate paths only after their migration gates and release-cycle evidence. |
+
+At the inspected committed opsctl baseline `06911efc`, the dependency is still
+v0.8.9; its local v0.9.0/membership edits are unfinished evidence, not a completed
+cutover. The qualification runner also retains a Go 1.26.10 hint: select
+`GOTOOLCHAIN=go1.26.11` or newer for application qualification/builds. No local
+SDK replacement or private import is needed; keep and requalify the application's
+independently published LDAP fork rather than removing it opportunistically.
+
+[Current SDK CI](https://github.com/otuschhoff/adbind/actions/runs/43251780674)
+passes on Linux and native Windows 2022/2025 at
+`ce9c8dc0674004b8cd44a570a264fcb7b41f0f0c`, including the reachable vulnerability
+gate. Production SDK code is unchanged from v0.9.0; main-only toolchain and test
+fixture corrections do not alter its immutable archive. This is not evidence
+of live AD writes, real opsctl-broker or native SSPI mutation certification.
+Mutation rollout requires its separately approved disposable-lab/platform gates;
+this assessment authorizes no live changes.
+
+Result-control payloads, ModifyDN/extended operations, transactions, automatic
+reconciliation and AD schema/action policy are not public SDK features. These
+are not current Phase 6a API blockers; a later family needing them must obtain
+an explicit qualified extension, not bypass the SDK through a raw connection.
+
 ### Opt-in pinned mutations (SDK 0.9.0 / Phase 6a prerequisite)
 
 This release supplies the SDK prerequisite only. It does not migrate opsctl
