@@ -9,8 +9,150 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 )
+
+func TestNativePipeOwnerConcurrentShutdownReleasesResources(t *testing.T) {
+	for _, connected := range []bool{false, true} {
+		name := "pending-accept"
+		if connected {
+			name = "connected-idle-client"
+		}
+		t.Run(name, func(t *testing.T) {
+			opts := Options{
+				Name:           fmt.Sprintf("adbind-close-%d-%d", os.Getpid(), time.Now().UnixNano()),
+				StateDirectory: filepath.Join(t.TempDir(), "state"),
+			}
+			r := &runtimeOwner{opts: opts, cancel: func() {}}
+			resources, err := openPlatform(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner := resources.(*pipeOwner)
+			defer owner.Close()
+
+			if connected {
+				path, err := PipeName(opts.Name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				client, err := winio.DialPipeAccessImpLevel(ctx, path,
+					windows.FILE_GENERIC_READ|windows.FILE_WRITE_DATA, winio.PipeImpLevelIdentification)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer client.Close()
+				tick := time.NewTicker(time.Millisecond)
+				defer tick.Stop()
+				for {
+					owner.mu.Lock()
+					active := len(owner.active)
+					owner.mu.Unlock()
+					if active == 1 {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatal("idle connection was not admitted", ctx.Err())
+					case <-tick.C:
+					}
+				}
+			}
+
+			const callers = 8
+			start := make(chan struct{})
+			results := make(chan error, callers)
+			for range callers {
+				go func() {
+					<-start
+					results <- owner.Close()
+				}()
+			}
+			close(start)
+			drain, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			for range callers {
+				select {
+				case err := <-results:
+					if err != nil {
+						t.Error(err)
+					}
+				case <-drain.Done():
+					t.Fatal("concurrent pipe shutdown did not join all callers", drain.Err())
+				}
+			}
+			owner.mu.Lock()
+			active := len(owner.active)
+			owner.mu.Unlock()
+			if active != 0 {
+				t.Fatalf("shutdown retained %d connections", active)
+			}
+			select {
+			case <-owner.done:
+			default:
+				t.Fatal("shutdown returned before publishing resource release")
+			}
+			reopened, err := openPlatform(r)
+			if err != nil {
+				t.Fatal("shutdown retained pipe or state ownership", err)
+			}
+			if err := reopened.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestNativeForegroundFactoryFailureReleasesResources(t *testing.T) {
+	failure := errors.New("synthetic factory failure")
+	for _, engineReturned := range []bool{false, true} {
+		name := "before-engine"
+		if engineReturned {
+			name = "with-engine"
+		}
+		t.Run(name, func(t *testing.T) {
+			opts := Options{
+				Name:           fmt.Sprintf("adbind-fail-%d-%d", os.Getpid(), time.Now().UnixNano()),
+				StateDirectory: filepath.Join(t.TempDir(), "state"),
+			}
+			closeCalls := 0
+			engine := &testEngine{done: make(chan error), close: func(context.Context) error {
+				closeCalls++
+				return nil
+			}}
+			done := make(chan error, 1)
+			go func() {
+				done <- RunForeground(t.Context(), opts, func(context.Context) (Engine, error) {
+					if engineReturned {
+						return engine, failure
+					}
+					return nil, failure
+				})
+			}()
+			select {
+			case err := <-done:
+				if !errors.Is(err, failure) {
+					t.Fatal("startup failure lost its cause", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("failed startup did not release resources")
+			}
+			if engineReturned && closeCalls != 1 {
+				t.Fatal("failed startup did not join its engine", closeCalls)
+			}
+			reopened, err := openPlatform(&runtimeOwner{opts: opts, cancel: func() {}})
+			if err != nil {
+				t.Fatal("failed startup retained pipe or state ownership", err)
+			}
+			if err := reopened.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestNativeForegroundPipeIdentityAuthorizationAndDuplicateOwners(t *testing.T) {
 	root := t.TempDir()

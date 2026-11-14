@@ -118,6 +118,15 @@ without raw listener errors. Local named-pipe readers need explicit SID access;
 mutation requires an enabled administrator token. Clients verify a separately
 trusted server PID. See the [consolidated review and qualification gates](REFACTORING.md#f6--p1-offline-checks-do-not-close-release-qualification).
 
+Named-pipe transport uses published go-winio v0.6.3, which fixes a lost shutdown
+signal when a pending connect races listener close
+([upstream fix](https://github.com/microsoft/go-winio/pull/388)).
+Shutdown still joins listener I/O, active requests and state ownership; no
+timeout bypass or detached cleanup is used. Native Server 2022/2025 CI runs
+repeated owner/startup-failure regressions and the upstream pipe-close matrix
+in addition to the existing full normal/race/shuffle gates. This dependency
+change does not alter immutable SDK releases or authorize live AD writes.
+
 Explicit `--service --platform-check` now supports lifecycle qualification under
 an already installed SCM instance; outside SCM it errors. `--name adbind-test`
 selects a separate qualification/control instance (also use a separate
