@@ -103,6 +103,15 @@ jobs:
           Get-ChildItem Env:ADBIND_* | Remove-Item
           go -C ad test -race -short -shuffle=1789043125432650147 -count=10 -timeout=120s ./internal/ldaptransport -run '^TestNativeMachineChainAndStrictRevocation$'
           exit $LASTEXITCODE
+      - name: Native named-pipe shutdown regressions
+        run: |
+          Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
+          Get-ChildItem Env:ADBIND_* | Remove-Item
+          $env:GOPROXY = "off"
+          go test -mod=readonly -race -short -shuffle=1789043125467111301 -count=10 -timeout=120s ./pkg/windowsservice ./cmd/adbind -run '^(TestNativePipeOwnerConcurrentShutdownReleasesResources|TestNativeForegroundFactoryFailureReleasesResources|TestForegroundFailureAndCancellationReleaseResources)$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -mod=readonly -race -shuffle=on -count=1 -timeout=120s github.com/Microsoft/go-winio -run '^(TestCloseRace|TestListenerCloseRacesPendingConnect|TestListenerConcurrentClose)$'
+          exit $LASTEXITCODE
       - name: Native formatter, tidy, and high-signal lint (offline)
         run: |
           Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
