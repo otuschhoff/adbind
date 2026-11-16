@@ -11,11 +11,16 @@ STATICCHECK := $(TOOLS_DIR)/staticcheck
 STATICCHECK_VERSION := staticcheck 2026.2.2 (0.8.2)
 GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
 GOLANGCI_LINT_VERSION := 2.15.0
+GOLANGCI_REPORT := $(TOOLS_DIR)/golangci-lint-report
+GOLANGCI_REPORT_VERSION := v2.15.0-custom-gcl-7vhtuVVIxvxUNrZA1Pg5wgaJ2bZLaolk3TiBJoWQ
+LINT_REPORT_DIR ?= lint-reports
+LINT_REPORT_GOOS ?= $(shell $(GO) env GOOS)
 
 .PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment identity-availability release release-windows release-linux sdk-check sdk-quality sdk-format sdk-tidy sdk-lint sdk-golangci sdk-build sdk-test sdk-vet sdk-race sdk-shuffle
 .PHONY: sdk-archive-prerequisites sdk-archive-check sdk-dns-consumer-check sdk-combined-consumer-check
+.PHONY: lint-report lint-report-tool-check root-lint-report sdk-lint-report lint-report-tools
 
-check: quality resources query-support build test vet race shuffle sdk-check sdk-dns-consumer-check sdk-combined-consumer-check
+check: quality resources query-support build test vet race shuffle sdk-check sdk-dns-consumer-check sdk-combined-consumer-check lint-report
 
 quality: format tidy lint golangci sdk-quality
 
@@ -39,6 +44,33 @@ golangci:
 lint-tools:
 	GOBIN="$(TOOLS_DIR)" $(GO) install honnef.co/go/tools/cmd/staticcheck@v0.8.2
 	GOBIN="$(TOOLS_DIR)" $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_LINT_VERSION)
+	$(MAKE) lint-report-tools
+
+lint-report-tools:
+	@test -x "$(GOLANGCI_LINT)" || { echo "Missing pinned golangci-lint builder; run make lint-tools (network installation)."; exit 1; }
+	@version="$$("$(GOLANGCI_LINT)" version --short)" && test "$$version" = "$(GOLANGCI_LINT_VERSION)" || { echo "Wrong golangci-lint builder version or failed version check; run make lint-tools."; exit 1; }
+	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(GOLANGCI_LINT)" custom --destination "$(abspath $(TOOLS_DIR))"
+
+lint-report-tool-check:
+	@test -x "$(GOLANGCI_REPORT)" || { echo "Missing pinned golangci-lint report binary; run make lint-report-tools (network installation)."; exit 1; }
+	@version="$$("$(GOLANGCI_REPORT)" version --short)" && test "$$version" = "$(GOLANGCI_REPORT_VERSION)" || { echo "Wrong golangci-lint report/plugin version or failed version check; run make lint-report-tools."; exit 1; }
+	"$(GOLANGCI_REPORT)" config verify --config=.golangci-report.yml
+	@mkdir -p "$(LINT_REPORT_DIR)"
+	"$(GOLANGCI_REPORT)" linters --config=.golangci-report.yml --json > "$(LINT_REPORT_DIR)/enabled.json"
+
+lint-report: root-lint-report sdk-lint-report
+
+root-lint-report: lint-report-tool-check
+	@echo "Full root analyzer report ($(LINT_REPORT_GOOS)); findings are non-blocking, tool failures are fatal."
+	rm -f -- "$(abspath $(LINT_REPORT_DIR))/root-$(LINT_REPORT_GOOS).json" "$(abspath $(LINT_REPORT_DIR))/root-$(LINT_REPORT_GOOS).txt"
+	env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off GOOS="$(LINT_REPORT_GOOS)" GOARCH=amd64 CGO_ENABLED=0 "$(GOLANGCI_REPORT)" run --config=.golangci-report.yml --issues-exit-code=0 --output.json.path="$(abspath $(LINT_REPORT_DIR))/root-$(LINT_REPORT_GOOS).json" --output.text.path="$(abspath $(LINT_REPORT_DIR))/root-$(LINT_REPORT_GOOS).txt" $(PACKAGES)
+	GOWORK=off GOPROXY=off $(GO) run ./cmd/lint-report -config .golangci-report.yml -report "$(abspath $(LINT_REPORT_DIR))/root-$(LINT_REPORT_GOOS).json"
+
+sdk-lint-report: lint-report-tool-check
+	@echo "Full SDK analyzer report ($(LINT_REPORT_GOOS)); findings are non-blocking, tool failures are fatal."
+	rm -f -- "$(abspath $(LINT_REPORT_DIR))/sdk-$(LINT_REPORT_GOOS).json" "$(abspath $(LINT_REPORT_DIR))/sdk-$(LINT_REPORT_GOOS).txt"
+	cd ad && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off GOOS="$(LINT_REPORT_GOOS)" GOARCH=amd64 CGO_ENABLED=0 "$(GOLANGCI_REPORT)" run --config=../.golangci-report.yml --issues-exit-code=0 --output.json.path="$(abspath $(LINT_REPORT_DIR))/sdk-$(LINT_REPORT_GOOS).json" --output.text.path="$(abspath $(LINT_REPORT_DIR))/sdk-$(LINT_REPORT_GOOS).txt" ./...
+	GOWORK=off GOPROXY=off $(GO) run ./cmd/lint-report -config .golangci-report.yml -report "$(abspath $(LINT_REPORT_DIR))/sdk-$(LINT_REPORT_GOOS).json"
 
 resources:
 	$(GO) run ./cmd/eventlog-resource -check
@@ -68,7 +100,7 @@ race:
 shuffle:
 	$(call race_pass,on,3)
 
-sdk-check: sdk-quality sdk-build sdk-test sdk-vet sdk-race sdk-shuffle
+sdk-check: sdk-quality sdk-build sdk-test sdk-vet sdk-race sdk-shuffle sdk-lint-report
 
 sdk-quality: sdk-format sdk-tidy sdk-lint sdk-golangci
 

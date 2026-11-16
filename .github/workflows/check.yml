@@ -8,6 +8,39 @@ permissions:
   contents: read
 
 jobs:
+  analyzer-report:
+    name: Full analyzer report (${{ matrix.goos }}/amd64)
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, windows]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.11'
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            ad/go.sum
+            .custom-gcl.yml
+      - name: Prepare dependencies and pinned module-plugin binary (network)
+        run: |
+          go mod download
+          go -C ad mod download
+          make lint-tools
+      - name: All requested analyzers, root and SDK (offline, report-only findings)
+        run: make lint-report LINT_REPORT_GOOS=${{ matrix.goos }}
+      - name: Preserve complete diagnostics and enabled-analyzer manifest
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: analyzer-report-${{ matrix.goos }}-amd64
+          path: lint-reports/
+          if-no-files-found: error
+
   check:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
