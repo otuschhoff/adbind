@@ -8,11 +8,14 @@ on:
     paths:
       - 'ad/**'
       - 'internal/librarycontract/**'
+      - 'cmd/lint-report/**'
       - 'integration/library-consumers/**'
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
       - '.golangci.yml'
+      - '.golangci-report.yml'
+      - '.custom-gcl.yml'
       - '.github/workflows/sdk.yml'
       - 'test/go.mod'
       - 'LICENSE'
@@ -20,11 +23,14 @@ on:
     paths:
       - 'ad/**'
       - 'internal/librarycontract/**'
+      - 'cmd/lint-report/**'
       - 'integration/library-consumers/**'
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
       - '.golangci.yml'
+      - '.golangci-report.yml'
+      - '.custom-gcl.yml'
       - '.github/workflows/sdk.yml'
       - 'test/go.mod'
       - 'LICENSE'
@@ -59,6 +65,13 @@ jobs:
           make lint-tools sdk-archive-prerequisites
       - name: SDK quality and original repeated gates (offline)
         run: GOPROXY=off make sdk-check sdk-dns-consumer-check sdk-combined-consumer-check
+      - name: Preserve SDK analyzer report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-analyzer-report
+          path: lint-reports/
+          if-no-files-found: warn
       - name: Fresh-cache replacement-free archive consumers (offline)
         env:
           ADBIND_DNS_QUALIFICATION_OUTPUT: ${{ runner.temp }}/adbind-dns-qualification.json

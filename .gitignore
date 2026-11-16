@@ -27,6 +27,7 @@ coverage.html
 /query-bench.txt
 /query-deployment.json
 /identity-availability.json
+/lint-reports/
 
 # Go workspace file
 go.work

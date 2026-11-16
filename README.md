@@ -1014,13 +1014,46 @@ or temporary diagnostic baseline.
 adds the ten explicit correctness analyzers in [.golangci.yml](.golangci.yml),
 including tests, all maintained packages and both Linux/Windows build selections.
 It requires explained, linter-specific suppressions. `make lint-tools` installs
-both pinned tools; a wrong version or failed version command fails the gate.
+the pinned tools, including the separate module-plugin report binary described
+below; a wrong version or failed version command fails the gate.
 This is an agreed high-signal policy, not a default-linter-clean claim. The
 current inventory and phased remediation are maintained in the
 [consolidated review](REFACTORING.md#r4--p2-the-broader-lint-backlog-needs-contract-based-ownership),
 not duplicated here.
 Linux CI installs prerequisites before the offline gate; Windows 2022/2025 CI
 runs equivalent native checks without removing build/test/race coverage.
+
+The broader requested analyzer set is enabled in
+[.golangci-report.yml](.golangci-report.yml), including `exhaustive`,
+`gochecksumtype`, `exhaustruct_v5`, NilAway and the complexity, error, security,
+modernization, allocation and logging analyzers. The official NilAway module
+adapter is pinned in [.custom-gcl.yml](.custom-gcl.yml); it is compiled into
+`golangci-lint-report`, not loaded as a platform-specific `.so`. The application
+and SDK dependency manifests do not acquire lint dependencies.
+
+```bash
+make lint-tools                       # online: standard tools + pinned plugin build
+make lint-report                      # offline: root + SDK, native GOOS/amd64
+make lint-report LINT_REPORT_GOOS=windows  # Windows/amd64 analysis, not native execution
+make sdk-lint-report                  # offline: SDK only
+```
+
+`make check` automatically includes root/SDK reports; `make sdk-check`
+includes the SDK report. The independent push/PR analyzer-report CI matrix
+also runs Linux and Windows selections even if another check fails, uploading
+the complete JSON/text diagnostics and enabled-analyzer manifest from
+`lint-reports/`. `LINT_REPORT_DIR` changes that ignored output directory.
+Per the adoption policy, findings are **report-only**, not a passing
+zero-findings claim: only diagnostic exit status is made non-blocking.
+Wrong/missing binaries or plugin versions, invalid config, loading/analyzer
+errors and timeouts still fail. A JSON validator also rejects typecheck issues,
+NilAway internal errors/recovered panics, incomplete results and tool warnings;
+golangci-lint's report-only exit flag alone does not distinguish these failures.
+Existing correctness gates remain blocking.
+No new-code baseline, diagnostic truncation or duplicate-by-line filtering
+is used; tests/generated sources are included, and NilAway analyzes this
+repository's package prefix. Experimental NilAway struct/closure modes are
+not enabled. Defaults and measured counts belong in the consolidated review.
 
 Ordinary tests and all non-automount race packages keep a 120-second
 per-package timeout. Isolated SDK consumer/composed qualification fixtures use
