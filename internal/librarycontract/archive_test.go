@@ -15,20 +15,34 @@ import (
 
 func archiveConsumer(t *testing.T, proxy archiveProxy, leaf string) string {
 	t.Helper()
+	directory := archiveConsumerSource(t, proxy.root, leaf)
+	archiveCommand(t, directory, proxy.environment(runtime.GOOS), "mod", "tidy")
+	return directory
+}
+
+func archiveConsumerSource(t *testing.T, root, leaf string) string {
+	t.Helper()
 	directory := t.TempDir()
-	if err := os.CopyFS(directory, os.DirFS(filepath.Join(proxy.root, "integration", "library-consumers", leaf))); err != nil {
-		t.Fatal(err)
-	}
-	// No inherited sums, source replacements, workspace or vendor tree.
-	if err := os.Remove(filepath.Join(directory, "go.mod")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(directory, "go.sum")); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
+	module, version := sdkModule, candidateSDKVersion
+	if leaf == "application" {
+		module, version = appModule, candidateAppVersion
+		writeArchiveFile(t, filepath.Join(directory, "main.go"), []byte(
+			"package main\nimport \"github.com/otuschhoff/adbind/pkg/domain\"\n"+
+				"var _ = (*domain.Domain).VerifyMachineCredentials\nfunc main() {}\n"))
+	} else {
+		if err := os.CopyFS(directory, os.DirFS(filepath.Join(root, "integration", "library-consumers", leaf))); err != nil {
+			t.Fatal(err)
+		}
+		// No inherited sums, source replacements, workspace or vendor tree.
+		if err := os.Remove(filepath.Join(directory, "go.mod")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(directory, "go.sum")); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 	}
 	writeArchiveFile(t, filepath.Join(directory, "go.mod"), []byte(
-		"module example.test/archive-"+leaf+"\n\ngo 1.26.0\n\nrequire "+sdkModule+" "+candidateSDKVersion+"\n"))
-	archiveCommand(t, directory, proxy.environment(runtime.GOOS), "mod", "tidy")
+		"module example.test/archive-"+leaf+"\n\ngo 1.26.0\n\nrequire "+module+" "+version+"\n"))
 	return directory
 }
 
@@ -124,6 +138,8 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 		})
 	}
 	t.Run("sdk-source-module", func(t *testing.T) {
+		proxy := proxy
+		proxy.cache = filepath.Join(t.TempDir(), "empty-module-cache")
 		directory := t.TempDir()
 		writeArchiveFile(t, filepath.Join(directory, "go.mod"), []byte(
 			"module example.test/archive-sdk-tests\n\ngo 1.26.0\n\nrequire "+sdkModule+" "+candidateSDKVersion+"\n"))
@@ -159,11 +175,9 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 		}
 	})
 	t.Run("application", func(t *testing.T) {
-		directory := t.TempDir()
-		writeArchiveFile(t, filepath.Join(directory, "go.mod"), []byte(
-			"module example.test/archive-application\n\ngo 1.26.0\n\nrequire "+appModule+" "+candidateAppVersion+"\n"))
-		writeArchiveFile(t, filepath.Join(directory, "main.go"), []byte(
-			"package main\nimport \"github.com/otuschhoff/adbind/pkg/domain\"\nvar _ = (*domain.Domain).VerifyMachineCredentials\nfunc main() {}\n"))
+		proxy := proxy
+		proxy.cache = filepath.Join(t.TempDir(), "empty-module-cache")
+		directory := archiveConsumerSource(t, proxy.root, "application")
 		archiveCommand(t, directory, proxy.environment(runtime.GOOS), "mod", "tidy")
 		checkArchiveModules(t, proxy, directory, true)
 		for _, platform := range []string{"linux", "windows"} {

@@ -2,8 +2,8 @@
 
 **Reassessed:** 2026-11-16, source `23f522d35ad5d1f5c1d2fa8b30620e13b2cf7b4c`.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
-**Status:** assessment plus automated analyzer reporting; product findings
-below remain unimplemented.
+**Status:** assessment plus automated analyzer reporting; delivery closure R20
+implemented and qualified below. Other product findings remain unimplemented.
 
 This is the single prioritized engineering backlog. Completed work retains
 its original scope; a green selected gate does not certify every legacy path.
@@ -22,15 +22,15 @@ Fresh normal tests, configured correctness lint and vet pass in both modules.
 Nevertheless, source review identifies cancellation/drain gaps, a software
 credential budget inconsistency, endpoint-validation ordering, wrapped LDAP
 error handling and diagnostic false success. The replacement-free archive
-gate also fails in its application subtest after prerequisite restoration.
+gate's application failure at the review baseline is now fixed by R20 below.
 These are distinct from optional analyzer suggestions and external rollout
 qualification.
 
 | Area | Assessment / next action |
 |---|---|
 | Correctness and lifecycle | Fix R11-R19 using owner-local failure controls; preserve existing identity, wire and mutation guarantees |
-| Delivery reproducibility | R20: repair the candidate proxy's dependency-version closure before claiming the aggregate archive gate passes |
-| Error handling / lint | R4 remains open: baseline default inventory **1,123**; requested full reports now produce **22,401 Linux** and **18,764 Windows** diagnostic occurrences, not demonstrated bug counts |
+| Delivery reproducibility | R20 complete: exact downstream versions staged; full fresh-cache offline archive gate and rejection controls pass |
+| Error handling / lint | R4 remains open: baseline default inventory **1,123**; requested full reports now produce **22,410 Linux** and **18,773 Windows** diagnostic occurrences, not demonstrated bug counts |
 | Maintainability | R5: extract only proven common mechanics after parity tests; preserve compatibility-specific behavior |
 | Coverage | Linux owner-local statements: root **68.73%**, SDK **74.92%**; R7 tracks meaningful failure coverage, not an arbitrary target |
 | Capacity | R8 retains the measured default/enlarged envelope; 100K full refresh is not qualified within five seconds |
@@ -146,7 +146,8 @@ The old root 1,158 / SDK zero default-debt statements are superseded.
 
 ### Automatic requested-analyzer reports
 
-**2026-11-16 follow-up, working tree based on `23f522d`.** All **23** requested
+**Integrated 2026-11-16; inventory refreshed 2026-11-17 for R20 on `b168d9d`
+plus this change.** All **23** requested
 analyzers are enabled in [.golangci-report.yml](.golangci-report.yml).
 Twenty-two are built into pinned golangci-lint v2.15.0, including the exact
 `exhaustruct_v5` name; NilAway uses its official `cmd/gclplugin` module adapter.
@@ -180,17 +181,17 @@ experimental modes or dependency implementation correctness.
 |---|---:|---:|---:|---:|
 | exhaustive | 29 | 21 | 27 | 21 |
 | gochecksumtype | 0 | 0 | 0 | 0 |
-| exhaustruct_v5 | 3,913 | 1,197 | 3,330 | 1,237 |
+| exhaustruct_v5 | 3,914 | 1,197 | 3,331 | 1,237 |
 | nilaway | 489 | 81 | 384 | 100 |
-| cyclop | 1,402 | 431 | 1,113 | 439 |
+| cyclop | 1,404 | 431 | 1,115 | 439 |
 | errcheck | 914 | 11 | 688 | 14 |
 | funlen | 535 | 138 | 410 | 144 |
 | funcorder | 190 | 82 | 171 | 83 |
 | exptostd | 0 | 0 | 0 | 0 |
-| goconst | 3,556 | 511 | 2,593 | 513 |
-| gocognit | 427 | 133 | 301 | 136 |
-| gosec | 1,368 | 59 | 857 | 130 |
-| lll | 3,106 | 769 | 2,366 | 786 |
+| goconst | 3,565 | 511 | 2,602 | 513 |
+| gocognit | 428 | 133 | 302 | 136 |
+| gosec | 1,366 | 59 | 855 | 130 |
+| lll | 3,104 | 769 | 2,364 | 786 |
 | mnd | 1,511 | 170 | 1,440 | 194 |
 | modernize | 361 | 53 | 328 | 58 |
 | nilnil | 48 | 15 | 43 | 15 |
@@ -201,8 +202,8 @@ experimental modes or dependency implementation correctness.
 | usestdlibvars | 0 | 0 | 0 | 0 |
 | sloglint | 0 | 0 | 0 | 0 |
 | interfacebloat | 3 | 0 | 3 | 0 |
-| **Total** | **18,557** | **3,844** | **14,719** | **4,045** |
-| Of total: test files | 12,026 | 2,485 | 8,499 | 2,539 |
+| **Total** | **18,566** | **3,844** | **14,728** | **4,045** |
+| Of total: test files | 12,035 | 2,485 | 8,508 | 2,539 |
 | Of total: other Go | 6,531 | 1,359 | 6,220 | 1,506 |
 
 These are platform/configuration occurrences, **not additive unique defects**:
@@ -210,6 +211,9 @@ Linux/Windows overlap, analyzers overlap, and “other” includes fixture helpe
 Do not add this table to the separate default/supplemental inventories.
 Zero means enabled with no findings, not skipped. Each JSON report independently
 records every requested analyzer as enabled and has no tool warnings/errors.
+R20's root test-helper changes add a net nine occurrences on each platform;
+SDK inventories and non-test totals are unchanged. This is report-only debt,
+not nine newly demonstrated runtime defects.
 
 The [report validator](cmd/lint-report/main.go) is necessary: a real private
 undefined-identifier control showed that `--issues-exit-code=0` alone also
@@ -470,23 +474,62 @@ No live directory run is required or authorized.
 
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
-**Reproduced after successful explicit prerequisite preparation.**
-[Archive prerequisite selection](internal/librarycontract/archive_proxy_test.go):277-304
-copies the current root/SDK `go mod download all` selections into a private
-proxy, plus a special LDAP test dependency.
-[The ordinary application consumer](internal/librarycontract/archive_test.go):161-167
-then tidies against an empty cache. It selects `golang.org/x/sync@v0.10.0`
-through bbolt's test graph, but that archive is not staged; root currently
-selects **v0.23.0** after the go-winio update.
+**Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
+preparation: the ordinary application consumer needed
+`golang.org/x/sync@v0.10.0` through bbolt's tests, while the root selected
+**v0.23.0**. Selected-root downloads plus a special LDAP test version were not
+the downstream closure. Passing six SDK leaves did not make that failure a pass.
+The baseline receipt above remains historical.
 
-**Fix/exit:** derive/prepare every intended downstream tidy/test graph's exact
-upstream closure, including alternative selected versions. Keep execution
-offline, replacement-free and fresh-cache. Add a regression for the differing
-root/consumer version; rerun the complete aggregate archive gate.
-Do not weaken the gate by enabling internet fallback, adding a source replace,
-trusting a warm cache or skipping application qualification. The passing six
-SDK leaves do not make this aggregate failure a pass or invalidate immutable
-`ad/v0.9.0` retrieval evidence.
+[Prerequisite discovery](internal/librarycontract/archive_proxy_test.go)
+now evaluates temporary root/SDK manifests and all six SDK plus the application
+consumer's tidy/test graphs. Exact graph endpoints include alternative versions;
+consumer-specific selection loads older versions' transitive requirements.
+There is no hardcoded supplemental dependency version. The
+[consumer source templates](internal/librarycontract/archive_test.go) are shared
+between discovery and actual archive qualification.
+
+Missing test imports also require version-list lookup: an initial offline
+re-evaluation exposed `github.com/kr/text` discovery failing with `GOPROXY=off`
+despite prepared archives. A bootstrap file proxy derived from the root/SDK
+graphs now bounds those queries rather than trusting unrelated cached versions.
+Only explicit online preparation has configured upstream fallback. Offline
+discovery and every qualification consumer remain file-only, with sumdb and
+private/direct-proxy bypass disabled. Source replacements are confined to
+prerequisite discovery; candidate manifests and qualification consumers retain
+no replacements. Complete upstream `.mod`/`.info`/`.zip` sets are required;
+optional files are no longer copied opportunistically from checksum/cache
+inventory. Duplicate archive bytes must agree.
+
+SDK source and application checks now receive independent empty module caches,
+as the six SDK leaves already did. The
+[closure regressions](internal/librarycontract/archive_closure_test.go) prove
+root/new versus consumer/old selection, older transitive requirements absent
+from the root graph alone, complete staging of both versions, bounded
+missing-import discovery despite a newer unrelated warm archive, malformed
+graph rejection, and missing-archive failure from an independently empty cache
+despite two other warm caches.
+
+**2026-11-17 qualification on `b168d9d` plus this change (pre-commit evidence):**
+explicit preparation passes; full `make sdk-archive-check` passes all six SDK
+leaves, native private-peer scenarios, SDK source tests, Linux/Windows builds,
+ordinary application consumer/source checks and all three existing rejection
+controls. A second run starts explicit online preparation with an entirely empty
+upstream module cache (**10.77 s**) and passes the complete offline archive
+matrix using only that prepared inventory (**87.08 s**), ruling out accidental
+global-cache prerequisites. Focused closure races pass count2, and two full
+archive iterations under `-race -count=2 -timeout=300s` pass (**208.38 s**).
+The changed contract test binary cross-compiles for Windows/amd64; Windows code
+is not natively executed here. The aggregate retains its original 300-second
+limit and existing selectors. Unchanged offline `make check` passes all quality,
+build, normal, vet, fixed/random repeated race and public-consumer gates,
+including complete root/SDK Linux analyzer reports. The separately refreshed
+Windows-selected reports also validate; their exact counts are recorded above.
+An initial full-gate attempt stopped on shared golangci-lint lock contention,
+not a code finding; it was rerun after contention cleared without weakening
+gates or terminating another process. Final planning-link tests pass.
+This does not change SDK APIs,
+immutable `ad/v0.9.0`, opsctl, daemon behavior or live-directory authorization.
 
 ### R4 / P2: The broader lint backlog needs contract-based ownership
 
@@ -673,7 +716,7 @@ Phase 20 remains the independent external qualification phase.
 
 | Batch | Findings / prerequisite | Exit |
 |---|---|---|
-| Delivery closure | R20; prepared upstream archives | Exact downstream dependency versions staged; full fresh-cache offline archive gate passes, including negative controls |
+| Delivery closure — complete | R20; prepared upstream archives | Exact downstream dependency versions staged; full fresh-cache offline archive gate and negative controls pass |
 | Platform retirement | R17 then R18 where teardown overlaps | Blocked old closer cannot hold reload admission; final disposal retains diagnostic ownership and retirement accounting |
 | Legacy drain | R15; identify all child owners | First close failure retains errors/handles; later close joins; credential ordering/concurrent-close behavior explicit |
 | SDK budgets and endpoints | R12 and R13 are independently testable | Long software acquisition works under longer profile without short-waiter interference; invalid normalized targets never dial |

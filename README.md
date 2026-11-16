@@ -911,9 +911,17 @@ The network `tidy -diff` passes populate dependency-test imports needed by the
 later offline tidy checks, without rewriting module files. Plain `mod download`
 does not fetch that complete tidy closure. Avoid `mod download all` as a
 substitute: it adds unrelated checksums that the tidy gate would remove.
-The archive prerequisite target prepares isolated manifests, including the
-older test dependency selected by the LDAP-only consumer, without changing the
-application's manifests. Repository attributes keep text checkouts LF on all
+The archive prerequisite target prepares isolated root/SDK manifests and all
+six SDK plus the application consumer's tidy/test graphs. It downloads exact
+graph versions, including older transitive versions selected downstream, without
+changing the application's manifests. Missing test imports resolve against a
+bounded manifest-derived file proxy, with configured upstream fallback only
+during explicit online preparation. Offline archive qualification has no network
+fallback, stages complete `.mod`/`.info`/`.zip` sets rather than incidental warm
+cache files, and uses independent empty caches for SDK and application consumers
+and SDK source checks. Source replacements used to discover prerequisites are
+never passed to those qualification consumers.
+Repository attributes keep text checkouts LF on all
 platforms so Windows checkout conversion cannot invalidate tidy comparisons or
 frozen fixture digests; native provider resource objects remain binary.
 Native Windows CI invokes the same archive preparation before going offline.
