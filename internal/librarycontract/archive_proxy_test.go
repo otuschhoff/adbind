@@ -40,16 +40,20 @@ func archiveCommand(t *testing.T, directory string, environment map[string]strin
 }
 
 func (proxy archiveProxy) environment(platform string) map[string]string {
-	path := filepath.ToSlash(proxy.proxy)
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
 	return map[string]string{
-		"GOWORK": "off", "GOTOOLCHAIN": "local", "GOENV": "off", "GOPROXY": (&url.URL{Scheme: "file", Path: path}).String(),
+		"GOWORK": "off", "GOTOOLCHAIN": "local", "GOENV": "off", "GOPROXY": archiveProxyURL(proxy.proxy),
 		"GOSUMDB": "off", "GONOSUMDB": "*", "GONOPROXY": "none", "GOPRIVATE": "",
 		"GOMODCACHE": proxy.cache, "GOPATH": filepath.Join(filepath.Dir(proxy.cache), "gopath"),
 		"GOOS": platform, "GOARCH": "amd64", "CGO_ENABLED": "0", "GOFLAGS": "-modcacherw",
 	}
+}
+
+func archiveProxyURL(directory string) string {
+	path := filepath.ToSlash(directory)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
 }
 
 func writeArchiveFile(t *testing.T, name string, body []byte) {
@@ -156,97 +160,7 @@ func prepareArchiveProxy(t *testing.T) archiveProxy {
 	if err := os.MkdirAll(proxy.proxy, 0700); err != nil {
 		t.Fatal(err)
 	}
-	// Only upstream dependency archives are seeded. Neither candidate is copied
-	// into the consumer cache; Go must fetch and validate both from the proxy.
-	for _, output := range archivePrerequisites(t, root, true) {
-		decoder := json.NewDecoder(bytes.NewReader(output))
-		for {
-			var module struct {
-				Path, Version, Info, GoMod, Zip string
-				Error                           string
-			}
-			if err := decoder.Decode(&module); err == io.EOF {
-				break
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			if module.Path == sdkModule && module.Error == "" {
-				continue
-			}
-			if module.Error != "" {
-				t.Fatal("unexpected bootstrap/download selection", module)
-			}
-			for suffix, source := range map[string]string{".info": module.Info, ".mod": module.GoMod, ".zip": module.Zip} {
-				if source == "" {
-					t.Fatal("prepare exact upstream archives before offline qualification", module.Path, suffix)
-				}
-				download := strings.LastIndex(filepath.ToSlash(source), "/cache/download/")
-				if download < 0 {
-					t.Fatal("unexpected module cache archive path", source)
-				}
-				destination := filepath.Join(proxy.proxy, filepath.FromSlash(filepath.ToSlash(source)[download+len("/cache/download/"):]))
-				body, err := os.ReadFile(source)
-				if err != nil {
-					t.Fatal(err)
-				}
-				existing, err := os.ReadFile(destination)
-				if err == nil {
-					if !bytes.Equal(existing, body) {
-						t.Fatal("conflicting prerequisite archive", destination)
-					}
-					continue
-				}
-				if !os.IsNotExist(err) {
-					t.Fatal(err)
-				}
-				writeArchiveFile(t, destination, body)
-			}
-		}
-	}
-	cache := strings.TrimSpace(string(archiveCommand(t, root,
-		map[string]string{"GOWORK": "off", "GOTOOLCHAIN": "local"}, "env", "GOMODCACHE")))
-	lists := make(map[string][]string)
-	for _, cwd := range []string{root, filepath.Join(root, "ad")} {
-		sums, err := os.ReadFile(filepath.Join(cwd, "go.sum"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, line := range strings.Split(string(sums), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) == 0 {
-				continue
-			}
-			if len(fields) != 3 {
-				t.Fatal("invalid prerequisite checksum line", line)
-			}
-			module := escapeModule(fields[0])
-			version := escapeModule(strings.TrimSuffix(fields[1], "/go.mod"))
-			for _, suffix := range []string{".mod", ".info", ".zip"} {
-				relative := filepath.Join(filepath.FromSlash(module), "@v", version+suffix)
-				body, err := os.ReadFile(filepath.Join(cache, "cache", "download", relative))
-				if os.IsNotExist(err) && suffix != ".mod" {
-					continue
-				}
-				if err != nil {
-					t.Fatal("missing exact checksum prerequisite", relative, err)
-				}
-				destination := filepath.Join(proxy.proxy, relative)
-				if _, err := os.Stat(destination); os.IsNotExist(err) {
-					writeArchiveFile(t, destination, body)
-				} else if err != nil {
-					t.Fatal(err)
-				}
-				if suffix == ".info" && !slices.Contains(lists[module], version) {
-					lists[module] = append(lists[module], version)
-				}
-			}
-		}
-	}
-	for module, versions := range lists {
-		slices.Sort(versions)
-		writeArchiveFile(t, filepath.Join(proxy.proxy, filepath.FromSlash(module), "@v", "list"),
-			[]byte(strings.Join(versions, "\n")+"\n"))
-	}
+	seedArchiveProxy(t, proxy.proxy, archivePrerequisites(t, root, true))
 	createCandidateArchive(t, proxy.proxy, sdkModule, candidateSDKVersion, candidateSources(t, root, true))
 	app := candidateSources(t, root, false)
 	manifest := filepath.Join(directory, "app-manifest")
@@ -274,11 +188,78 @@ func prepareArchiveProxy(t *testing.T) archiveProxy {
 	return proxy
 }
 
+func seedArchiveProxy(t *testing.T, directory string, outputs [][]byte) {
+	t.Helper()
+	// Only upstream dependency archives are seeded. Neither candidate is copied
+	// into the consumer cache; Go must fetch and validate both from the proxy.
+	lists := make(map[string][]string)
+	for _, output := range outputs {
+		decoder := json.NewDecoder(bytes.NewReader(output))
+		for {
+			var module struct {
+				Path, Version, Info, GoMod, Zip string
+				Error                           string
+			}
+			if err := decoder.Decode(&module); err == io.EOF {
+				break
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if (module.Path == sdkModule || module.Path == appModule) && module.Error == "" {
+				continue
+			}
+			if module.Error != "" {
+				t.Fatal("unexpected bootstrap/download selection", module)
+			}
+			modulePath := escapeModule(module.Path)
+			if !slices.Contains(lists[modulePath], module.Version) {
+				lists[modulePath] = append(lists[modulePath], module.Version)
+			}
+			for suffix, source := range map[string]string{".info": module.Info, ".mod": module.GoMod, ".zip": module.Zip} {
+				if source == "" {
+					t.Fatal("prepare exact upstream archives before offline qualification", module.Path, suffix)
+				}
+				download := strings.LastIndex(filepath.ToSlash(source), "/cache/download/")
+				if download < 0 {
+					t.Fatal("unexpected module cache archive path", source)
+				}
+				destination := filepath.Join(directory, filepath.FromSlash(filepath.ToSlash(source)[download+len("/cache/download/"):]))
+				body, err := os.ReadFile(source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				existing, err := os.ReadFile(destination)
+				if err == nil {
+					if !bytes.Equal(existing, body) {
+						t.Fatal("conflicting prerequisite archive", destination)
+					}
+					continue
+				}
+				if !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				writeArchiveFile(t, destination, body)
+			}
+		}
+	}
+	for module, versions := range lists {
+		slices.Sort(versions)
+		writeArchiveFile(t, filepath.Join(directory, filepath.FromSlash(module), "@v", "list"),
+			[]byte(strings.Join(versions, "\n")+"\n"))
+	}
+}
+
 func archivePrerequisites(t *testing.T, root string, offline bool) [][]byte {
 	t.Helper()
-	environment := map[string]string{"GOWORK": "off", "GOTOOLCHAIN": "local"}
+	environment := map[string]string{
+		"GOWORK": "off", "GOTOOLCHAIN": "local", "GOENV": "off", "GOFLAGS": "",
+	}
 	if offline {
 		environment["GOPROXY"] = "off"
+		environment["GOSUMDB"] = "off"
+		environment["GONOSUMDB"] = "*"
+		environment["GONOPROXY"] = "none"
+		environment["GOPRIVATE"] = ""
 	}
 	var outputs [][]byte
 	for _, cwd := range []string{root, filepath.Join(root, "ad")} {
@@ -291,18 +272,80 @@ func archivePrerequisites(t *testing.T, root string, offline bool) [][]byte {
 			writeArchiveFile(t, filepath.Join(manifest, name), body)
 		}
 		if cwd == root {
-			archiveCommand(t, manifest, map[string]string{"GOWORK": "off", "GOTOOLCHAIN": "local"},
+			archiveCommand(t, manifest, environment,
 				"mod", "edit", "-replace="+sdkModule+"="+filepath.ToSlash(filepath.Join(root, "ad")))
 		}
-		output := archiveCommand(t, manifest, environment,
-			"mod", "download", "-json", "all")
-		// LDAP-only tidy selects this upstream test dependency independently
-		// of the newer version selected by the combined/application graphs.
-		output = append(output, archiveCommand(t, manifest, environment,
-			"mod", "download", "-json", "github.com/stretchr/testify@v1.8.1")...)
-		outputs = append(outputs, output)
+		outputs = append(outputs, archiveGraphPrerequisites(t, manifest, environment))
+	}
+	bootstrap := t.TempDir()
+	seedArchiveProxy(t, bootstrap, outputs)
+	// A missing test import can require a version-list query even with warm
+	// archives. Bound that discovery to the manifests, not unrelated cache files.
+	lookupProxy := archiveProxyURL(bootstrap)
+	if !offline {
+		upstream := strings.TrimSpace(string(archiveCommand(t, root, environment, "env", "GOPROXY")))
+		lookupProxy += "," + upstream
+	}
+	environment["GOPROXY"] = lookupProxy
+	for _, leaf := range []string{"discovery", "kerberos", "ldap", "combined", "dns", "ad-dns", "application"} {
+		manifest := archiveConsumerSource(t, root, leaf)
+		// Source replacements discover upstream prerequisites only; qualification
+		// consumers independently require archives from a private file proxy.
+		args := []string{"mod", "edit", "-replace=" + sdkModule + "=" + filepath.ToSlash(filepath.Join(root, "ad"))}
+		if leaf == "application" {
+			args = append(args, "-replace="+appModule+"="+filepath.ToSlash(root))
+		}
+		archiveCommand(t, manifest, environment, args...)
+		archiveCommand(t, manifest, environment, "mod", "tidy")
+		outputs = append(outputs, archiveGraphPrerequisites(t, manifest, environment))
 	}
 	return outputs
+}
+
+func archiveGraphPrerequisites(t *testing.T, directory string, environment map[string]string) []byte {
+	t.Helper()
+	output := archiveCommand(t, directory, environment, "mod", "download", "-json", "all")
+	graph := archiveCommand(t, directory, environment, "mod", "graph")
+	modules, err := archiveGraphModules(graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(modules) != 0 {
+		args := append([]string{"mod", "download", "-json"}, modules...)
+		output = append(output, archiveCommand(t, directory, environment, args...)...)
+	}
+	return output
+}
+
+func archiveGraphModules(graph []byte) ([]string, error) {
+	modules := make(map[string]bool)
+	for _, line := range strings.Split(strings.TrimSpace(string(graph)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		edge := strings.Fields(line)
+		if len(edge) != 2 {
+			return nil, fmt.Errorf("invalid prerequisite graph edge %q", line)
+		}
+		for position, node := range edge {
+			name, version, versioned := strings.Cut(node, "@")
+			if !versioned && position == 0 {
+				continue
+			}
+			if !versioned || name == "" || version == "" || strings.Contains(version, "@") {
+				return nil, fmt.Errorf("invalid prerequisite graph module %q", node)
+			}
+			if name != appModule && name != sdkModule && name != "go" && name != "toolchain" {
+				modules[node] = true
+			}
+		}
+	}
+	result := make([]string, 0, len(modules))
+	for module := range modules {
+		result = append(result, module)
+	}
+	slices.Sort(result)
+	return result, nil
 }
 
 func escapeModule(value string) string {

@@ -1602,7 +1602,8 @@ historical seeds/repetition counts and package-specific deadlines.
 **Complete within replacement-free offline candidate scope.** The
 [archive gate](internal/librarycontract/archive_test.go) generates private file
 proxy candidates using valid module zip prefixes, deterministic metadata and
-the exact source tree. Four independent consumers start with ordinary SDK
+the exact source tree. Six maintained consumers, including the later DNS leaves,
+start with ordinary SDK
 `require`, no inherited sum file, an empty per-consumer module cache,
 `GOWORK=off`, explicit file-only proxy and no replacement. Go itself extracts
 and verifies the archives. A separate root consumer requires the application
@@ -1628,8 +1629,16 @@ application package selection. No trace fixtures or existing test behavior
 were deleted. Prerequisites are prepared in temporary manifests, never by
 changing the root/SDK manifests or sums. Exact upstream `.mod`/`.info`/`.zip`
 files are seeded from verified module downloads, including pruned and
-dependency-test metadata. Qualification uses only a private file proxy; it
-cannot fall back to public network lookup or a sibling checkout.
+dependency-test metadata. Prerequisite discovery evaluates all six SDK consumer
+graphs and the ordinary application consumer, not just the root/SDK selected
+versions. Graph endpoints retain alternate versions, and consumer-specific tidy
+loads older versions' transitive requirements. A manifest-derived bootstrap
+proxy bounds missing-import version discovery; only explicit online preparation
+may fall back upstream. Source replacements serve prerequisite discovery only.
+Seeding requires complete exact archive sets and does not copy optional files
+merely because they happen to be cached. SDK source and application checks also
+start with their own empty module caches. Qualification uses only a private file
+proxy; it cannot fall back to public network lookup or a sibling checkout.
 
 Module metadata is measured separately from production package closures:
 downstream tidy can add YAML and other upstream dependency-test modules even
