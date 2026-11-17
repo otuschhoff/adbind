@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"sync"
@@ -102,6 +103,7 @@ type domainState struct {
 	dcClients              map[string]*ldapclient.ADClient // fqdn(lower) -> client
 	ldapBorrowers          map[*ldapclient.ADClient]int
 	ldapRetired            map[*ldapclient.ADClient]bool
+	ldapDrainChanged       chan struct{}
 	ldapConnecting         map[string]chan struct{}
 	ldapGeneration         map[string]uint64
 	ldapEndpoints          map[string]string
@@ -135,6 +137,7 @@ type domainState struct {
 	targetWaiters     map[Target][]chan struct{}
 
 	stopOnce sync.Once
+	closeMu  sync.Mutex
 	stopCh   chan struct{}
 	wg       sync.WaitGroup
 
@@ -144,8 +147,8 @@ type domainState struct {
 	unsubTopology func()
 	poolWake      chan struct{}
 
-	dnsResolverSvc *dns.ResolverService
-	krbProxySvc    *krb5.ProxyService
+	dnsResolverSvc io.Closer
+	krbProxySvc    io.Closer
 	joinedWarmup   sync.Once
 	dnsOptimize    sync.Once
 	trustScanOnce  sync.Once
@@ -413,8 +416,7 @@ func (d *Domain) EnsureDNS(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
-	if err := d.startDNSInfrastructure(d.cfg); err != nil {
+	if err := d.startDNSInfrastructureLocked(d.cfg); err != nil {
 		return err
 	}
 	if !d.DNSOnline() {
@@ -445,8 +447,7 @@ func (d *Domain) EnsureKRB(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
-	if err := d.startKRBInfrastructure(d.cfg); err != nil {
+	if err := d.startKRBInfrastructureLocked(d.cfg); err != nil {
 		return err
 	}
 	if !d.KRBOnline() {
@@ -456,6 +457,12 @@ func (d *Domain) EnsureKRB(ctx context.Context) error {
 }
 
 func (d *Domain) startDNSInfrastructure(cfg Config) error {
+	d.dnsEnsureMu.Lock()
+	defer d.dnsEnsureMu.Unlock()
+	return d.startDNSInfrastructureLocked(cfg)
+}
+
+func (d *Domain) startDNSInfrastructureLocked(cfg Config) error {
 	select {
 	case <-d.stopCh:
 		return ErrStopped
@@ -490,6 +497,12 @@ func (d *Domain) startDNSInfrastructure(cfg Config) error {
 }
 
 func (d *Domain) startKRBInfrastructure(cfg Config) error {
+	d.krbEnsureMu.Lock()
+	defer d.krbEnsureMu.Unlock()
+	return d.startKRBInfrastructureLocked(cfg)
+}
+
+func (d *Domain) startKRBInfrastructureLocked(cfg Config) error {
 	select {
 	case <-d.stopCh:
 		return ErrStopped
@@ -600,6 +613,9 @@ func (d *Domain) startCacheRefresh(interval time.Duration) error {
 	return nil
 }
 
+// Close stops admission and joins owned work. Failed child drains remain owned
+// for a later Close; credentials are released only after all dependents drain.
+// Callers must release LDAP leases and must not call Close from owned work.
 func (d *Domain) Close() error {
 	d.stopOnce.Do(func() {
 		d.setState(StateStopped)
@@ -622,31 +638,82 @@ func (d *Domain) Close() error {
 			d.unsubTopology()
 		}
 	})
+	d.closeMu.Lock()
+	defer d.closeMu.Unlock()
+
 	d.wg.Wait()
 
-	d.mu.Lock()
-	if d.dnsResolverSvc != nil {
-		_ = d.dnsResolverSvc.Close()
-		d.dnsResolverSvc = nil
-	}
-	if d.krbProxySvc != nil {
-		_ = d.krbProxySvc.Close()
-		d.krbProxySvc = nil
-	}
-	var clients []*ldapclient.ADClient
-	for fqdn, client := range d.dcClients {
-		clients = append(clients, client)
-		delete(d.dcClients, fqdn)
-	}
-	d.mu.Unlock()
-	for _, client := range clients {
-		d.retireLDAPClient(client)
+	err := errors.Join(
+		closeDomainService("dns", &d.dnsEnsureMu, &d.dnsResolverSvc),
+		closeDomainService("kerberos", &d.krbEnsureMu, &d.krbProxySvc),
+		d.drainLDAPClients(),
+	)
+	if err != nil {
+		return err
 	}
 	if d.ownsMachineService {
 		cleanup, cancel := context.WithTimeout(context.Background(), ldaputil.OperationTimeout)
 		defer cancel()
-		return d.machineService.Shutdown(cleanup)
+		if err := d.machineService.Shutdown(cleanup); err != nil {
+			return fmt.Errorf("domain machine credential shutdown: %w", err)
+		}
 	}
+	return nil
+}
+
+func (d *Domain) drainLDAPClients() error {
+	d.mu.Lock()
+	var clients []*ldapclient.ADClient
+	for fqdn, client := range d.dcClients {
+		if d.retireLDAPClientLocked(client) {
+			clients = append(clients, client)
+		}
+		delete(d.dcClients, fqdn)
+	}
+	d.mu.Unlock()
+	for _, client := range clients {
+		d.closeRetiredLDAPClient(client)
+	}
+	cleanup, cancel := context.WithTimeout(context.Background(), d.cfg.ServiceLimits.WithDefaults().ShutdownTimeout)
+	defer cancel()
+	for {
+		d.mu.Lock()
+		borrowed, retired := len(d.ldapBorrowers), len(d.ldapRetired)
+		if borrowed == 0 && retired == 0 {
+			d.mu.Unlock()
+			return nil
+		}
+		if err := cleanup.Err(); err != nil {
+			d.mu.Unlock()
+			return fmt.Errorf("domain LDAP drain pending: %d borrowed clients, %d retired transports: %w", borrowed, retired, err)
+		}
+		if d.ldapDrainChanged == nil {
+			d.ldapDrainChanged = make(chan struct{})
+		}
+		changed := d.ldapDrainChanged
+		d.mu.Unlock()
+		select {
+		case <-changed:
+		case <-cleanup.Done():
+		}
+	}
+}
+
+// Close attempts are serialized and startup is fenced by stopCh. Do not hold
+// the startup or domain locks across callbacks that may need either lock.
+func closeDomainService(name string, mu *sync.Mutex, owner *io.Closer) error {
+	mu.Lock()
+	service := *owner
+	mu.Unlock()
+	if service == nil {
+		return nil
+	}
+	if err := service.Close(); err != nil {
+		return fmt.Errorf("domain %s shutdown: %w", name, err)
+	}
+	mu.Lock()
+	*owner = nil
+	mu.Unlock()
 	return nil
 }
 
@@ -789,8 +856,8 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	default:
 	}
 	if existing := d.dcClients[fqdn]; existing != previous || stopped || ctx.Err() != nil || generation != d.ldapGeneration[fqdn] {
-		client.Close()
 		d.mu.Unlock()
+		client.Close()
 		d.router.FinishAttempt(attempt, context.Canceled)
 		return
 	}
@@ -799,9 +866,10 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		d.ldapEndpoints = make(map[string]string)
 	}
 	d.ldapEndpoints[fqdn] = endpointSignature(dc)
+	closePrevious := previous != client && d.retireLDAPClientLocked(previous)
 	d.mu.Unlock()
-	if previous != nil && previous != client {
-		d.retireLDAPClient(previous)
+	if closePrevious {
+		d.closeRetiredLDAPClient(previous)
 	}
 	d.router.FinishAttempt(attempt, nil)
 
