@@ -195,107 +195,110 @@ func parseConfigPlan(data []byte, discoverDomain, resolveIdentity bool) (*Config
 	if err := validateHostProfile(config.Profile()); err != nil {
 		return nil, err
 	}
-
-	// Set defaults
-	config.CacheLimits = config.CacheLimits.withDefaults()
-	if config.SocketPath == "" && config.WinbindEnabled() {
-		config.SocketPath = "/run/samba/winbindd/pipe"
+	if err := config.applyPlanDefaults(discoverDomain, resolveIdentity); err != nil {
+		return nil, err
 	}
-
-	// Set default protocol version (33 = Samba 4.17+)
-	if config.ProtocolVersion == 0 && (config.WinbindEnabled() || config.IsProxyProfile()) {
-		config.ProtocolVersion = 33
-	}
-
-	// Default negative DNS cache TTL (60 minutes)
-	if config.DNSCache.NegativeTTLMins <= 0 {
-		config.DNSCache.NegativeTTLMins = 60
-	}
-	// Default DNS fallback wait before querying all DCs (20ms)
-	if config.DNSCache.DNSFallbackWaitMS <= 0 {
-		config.DNSCache.DNSFallbackWaitMS = 20
-	}
-
-	// Auto-detect DNS domain if not specified
-	if config.Domain.DNSDomain == "" && !config.IsProxyProfile() && !config.HasLinuxRuntimeOptions() && discoverDomain {
-		config.Domain.DNSDomain = detectDNSDomain()
-	}
-	if config.IsProxyProfile() || config.HasLinuxRuntimeOptions() {
-		domain, err := dnsDomain(config.Domain.DNSDomain)
-		if err != nil {
-			return nil, err
-		}
-		config.Domain.DNSDomain = domain
-	}
-
-	// Auto-generate domain name from DNS domain if not set
-	nameAuto := config.Domain.Name == ""
-	if config.Domain.Name == "" && config.Domain.DNSDomain != "" {
-		config.Domain.Name = strings.ToUpper(strings.Split(config.Domain.DNSDomain, ".")[0])
-	}
-	config.Domain.NameAuto = nameAuto
-
-	// Auto-generate base DN from DNS domain if not set
-	if config.LDAP.BaseDN == "" && config.Domain.DNSDomain != "" {
-		config.LDAP.BaseDN = domainToBaseDN(config.Domain.DNSDomain)
-	}
-
-	// Default page size for LDAP paging
-	if config.LDAP.PageSize == 0 {
-		config.LDAP.PageSize = 1000
-		config.ldapPageSizeDefaulted = true
-	}
-
-	// Default and normalize fallback home directory base path
-	if config.WinbindEnabled() || config.ReadOnlyQueriesEnabled() {
-		config.LDAP.HomeDirBase = normalizeHomeDirBasePath(config.LDAP.HomeDirBase)
-	}
-
-	// Default Kerberos settings when Kerberos is requested, or when no LDAP bind
-	// credentials are provided (Kerberos becomes the implicit auth path).
-	hasBindCreds := strings.TrimSpace(config.LDAP.BindDN) != "" && strings.TrimSpace(config.LDAP.BindPassword) != ""
-	if config.Kerberos != nil || !hasBindCreds || config.IsProxyProfile() {
-		if config.Kerberos == nil {
-			config.Kerberos = &KerberosConfig{}
-		}
-		if config.IsProxyProfile() && config.Kerberos.CredentialBackend == "" {
-			config.Kerberos.CredentialBackend = "keytab"
-		}
-		if strings.TrimSpace(config.Kerberos.Keytab) == "" && config.Profile() != WindowsProxyProfile {
-			config.Kerberos.Keytab = defaultKerberosKeytabPath
-		}
-		if resolveIdentity {
-			if err := config.resolveJoinIdentity(); err != nil {
-				return nil, err
-			}
-		}
-		if strings.TrimSpace(config.Kerberos.Principal) == "" && config.Profile() != WindowsProxyProfile {
-			config.Kerberos.Principal = defaultMachinePrincipal(config.Domain.DNSDomain, config.Domain.Name)
-			config.principalSelection = keytabutil.Selection{Principal: config.Kerberos.Principal, Source: "hostname"}
-		}
-	}
-
-	// Default trust domain rescan interval (60 minutes)
-	if config.Domain.TrustDomainRescanMins == 0 {
-		config.Domain.TrustDomainRescanMins = 60
-	}
-
-	// Default DC DNS re-lookup interval (60 minutes)
-	if config.Domain.DCRescanMins == 0 {
-		config.Domain.DCRescanMins = 60
-	}
-
-	// Default site refresh interval (24 hours)
-	if config.Domain.SiteRescanMins == 0 {
-		config.Domain.SiteRescanMins = 24 * 60
-	}
-
 	if config.IsProxyProfile() || config.HasLinuxRuntimeOptions() {
 		if err := config.ValidatePlan(); err != nil {
 			return nil, err
 		}
 	}
 	return &config, nil
+}
+
+func (c *Config) applyPlanDefaults(discoverDomain, resolveIdentity bool) error {
+	c.applyCommonDefaults()
+	if err := c.applyDomainDefaults(discoverDomain); err != nil {
+		return err
+	}
+	if c.LDAP.PageSize == 0 {
+		c.LDAP.PageSize = 1000
+		c.ldapPageSizeDefaulted = true
+	}
+	if c.WinbindEnabled() || c.ReadOnlyQueriesEnabled() {
+		c.LDAP.HomeDirBase = normalizeHomeDirBasePath(c.LDAP.HomeDirBase)
+	}
+	if err := c.applyKerberosDefaults(resolveIdentity); err != nil {
+		return err
+	}
+	c.applyRescanDefaults()
+	return nil
+}
+
+func (c *Config) applyCommonDefaults() {
+	c.CacheLimits = c.CacheLimits.withDefaults()
+	if c.SocketPath == "" && c.WinbindEnabled() {
+		c.SocketPath = "/run/samba/winbindd/pipe"
+	}
+	if c.ProtocolVersion == 0 && (c.WinbindEnabled() || c.IsProxyProfile()) {
+		c.ProtocolVersion = 33
+	}
+	if c.DNSCache.NegativeTTLMins <= 0 {
+		c.DNSCache.NegativeTTLMins = 60
+	}
+	if c.DNSCache.DNSFallbackWaitMS <= 0 {
+		c.DNSCache.DNSFallbackWaitMS = 20
+	}
+}
+
+func (c *Config) applyDomainDefaults(discoverDomain bool) error {
+	if c.Domain.DNSDomain == "" && !c.IsProxyProfile() && !c.HasLinuxRuntimeOptions() && discoverDomain {
+		c.Domain.DNSDomain = detectDNSDomain()
+	}
+	if c.IsProxyProfile() || c.HasLinuxRuntimeOptions() {
+		domain, err := dnsDomain(c.Domain.DNSDomain)
+		if err != nil {
+			return err
+		}
+		c.Domain.DNSDomain = domain
+	}
+	nameAuto := c.Domain.Name == ""
+	if c.Domain.Name == "" && c.Domain.DNSDomain != "" {
+		c.Domain.Name = strings.ToUpper(strings.Split(c.Domain.DNSDomain, ".")[0])
+	}
+	c.Domain.NameAuto = nameAuto
+	if c.LDAP.BaseDN == "" && c.Domain.DNSDomain != "" {
+		c.LDAP.BaseDN = domainToBaseDN(c.Domain.DNSDomain)
+	}
+	return nil
+}
+
+func (c *Config) applyKerberosDefaults(resolveIdentity bool) error {
+	hasBindCreds := strings.TrimSpace(c.LDAP.BindDN) != "" && strings.TrimSpace(c.LDAP.BindPassword) != ""
+	if c.Kerberos == nil && hasBindCreds && !c.IsProxyProfile() {
+		return nil
+	}
+	if c.Kerberos == nil {
+		c.Kerberos = &KerberosConfig{}
+	}
+	if c.IsProxyProfile() && c.Kerberos.CredentialBackend == "" {
+		c.Kerberos.CredentialBackend = "keytab"
+	}
+	if strings.TrimSpace(c.Kerberos.Keytab) == "" && c.Profile() != WindowsProxyProfile {
+		c.Kerberos.Keytab = defaultKerberosKeytabPath
+	}
+	if resolveIdentity {
+		if err := c.resolveJoinIdentity(); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(c.Kerberos.Principal) == "" && c.Profile() != WindowsProxyProfile {
+		c.Kerberos.Principal = defaultMachinePrincipal(c.Domain.DNSDomain, c.Domain.Name)
+		c.principalSelection = keytabutil.Selection{Principal: c.Kerberos.Principal, Source: "hostname"}
+	}
+	return nil
+}
+
+func (c *Config) applyRescanDefaults() {
+	if c.Domain.TrustDomainRescanMins == 0 {
+		c.Domain.TrustDomainRescanMins = 60
+	}
+	if c.Domain.DCRescanMins == 0 {
+		c.Domain.DCRescanMins = 60
+	}
+	if c.Domain.SiteRescanMins == 0 {
+		c.Domain.SiteRescanMins = 24 * 60
+	}
 }
 
 // Validate checks if the configuration contains all required fields.
@@ -317,6 +320,25 @@ func (c *Config) validate(checkFiles bool) error {
 	if err := c.validateProfile(); err != nil {
 		return err
 	}
+	if err := c.validateRuntimeTrust(checkFiles); err != nil {
+		return err
+	}
+	if err := c.validateRuntimeSettings(checkFiles); err != nil {
+		return err
+	}
+	if err := c.validateCommonPolicy(); err != nil {
+		return err
+	}
+	if err := c.validateAuthentication(checkFiles); err != nil {
+		return err
+	}
+	if (c.WinbindEnabled() || c.IsProxyProfile()) && (c.ProtocolVersion < 31 || c.ProtocolVersion > 33) {
+		return fmt.Errorf("protocol_version must be between 31 and 33 (got %d)", c.ProtocolVersion)
+	}
+	return nil
+}
+
+func (c *Config) validateRuntimeTrust(checkFiles bool) error {
 	if checkFiles {
 		if err := c.RequireCredentialBackend(); err != nil {
 			return err
@@ -325,55 +347,74 @@ func (c *Config) validate(checkFiles bool) error {
 	if err := c.validateTLSRevocation(); err != nil {
 		return err
 	}
-	if checkFiles {
-		policy := ldaptransport.Policy{Protection: c.LDAP.Protection, CAFile: c.LDAP.TLSCAFile, Revocation: c.LDAP.TLSRevocation}
-		if c.ldapTrust != nil {
-			if !c.ldapTrust.Matches(policy) {
-				return fmt.Errorf("LDAP trust snapshot does not match configuration policy")
-			}
-		} else {
-			trust, err := ldaptransport.NewTrust(policy)
-			if err != nil {
-				return err
-			}
-			c.ldapTrust = trust
-		}
+	if !checkFiles {
+		return nil
 	}
-	if c.IsProxyProfile() || c.HasLinuxRuntimeOptions() {
-		var err error
-		if c.IsProxyProfile() {
-			_, err = c.EffectiveWindowsSettings()
-		} else {
-			_, err = c.EffectiveLinuxSettings()
+	policy := ldaptransport.Policy{Protection: c.LDAP.Protection, CAFile: c.LDAP.TLSCAFile, Revocation: c.LDAP.TLSRevocation}
+	if c.ldapTrust != nil {
+		if !c.ldapTrust.Matches(policy) {
+			return fmt.Errorf("LDAP trust snapshot does not match configuration policy")
 		}
+		return nil
+	}
+	trust, err := ldaptransport.NewTrust(policy)
+	if err != nil {
+		return err
+	}
+	c.ldapTrust = trust
+	return nil
+}
+
+func (c *Config) validateRuntimeSettings(checkFiles bool) error {
+	if !c.IsProxyProfile() && !c.HasLinuxRuntimeOptions() {
+		return nil
+	}
+	var err error
+	if c.IsProxyProfile() {
+		_, err = c.EffectiveWindowsSettings()
+	} else {
+		_, err = c.EffectiveLinuxSettings()
+	}
+	if err != nil {
+		return err
+	}
+	if checkFiles && (c.IsProxyProfile() || c.LinuxLDAPProxyEnabled() || c.AutomountSyncEnabled() || c.ReadOnlyQueriesEnabled()) && (c.Kerberos == nil || strings.TrimSpace(c.Kerberos.Keytab) == "") {
+		return fmt.Errorf("%s runtime validation requires a provisioned keytab path", c.Profile())
+	}
+	return nil
+}
+
+func (c *Config) validateKDCOverrides() error {
+	if c.Kerberos == nil {
+		return nil
+	}
+	for _, raw := range []string{c.Kerberos.KDCOverride, c.Kerberos.KrbtgtKDCOverride} {
+		if raw == "" {
+			continue
+		}
+		address := raw
+		if !strings.Contains(address, "://") {
+			address = "udp://" + address
+		}
+		endpoint, err := url.Parse(address)
 		if err != nil {
-			return err
+			continue
 		}
-		if checkFiles && (c.IsProxyProfile() || c.LinuxLDAPProxyEnabled() || c.AutomountSyncEnabled() || c.ReadOnlyQueriesEnabled()) && (c.Kerberos == nil || strings.TrimSpace(c.Kerberos.Keytab) == "") {
-			return fmt.Errorf("%s runtime validation requires a provisioned keytab path", c.Profile())
+		host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
+		ip := net.ParseIP(host)
+		if (host == "localhost" || (ip != nil && ip.IsLoopback())) && (endpoint.Port() == "" || endpoint.Port() == "88") {
+			return fmt.Errorf("Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle")
 		}
 	}
+	return nil
+}
+
+func (c *Config) validateCommonPolicy() error {
 	if c.LDAP.PageSize < 0 || c.LDAP.PageSize > 10000 {
 		return fmt.Errorf("ldap.page_size must be between 1 and 10000; zero selects the default")
 	}
-	if c.Kerberos != nil {
-		for _, raw := range []string{c.Kerberos.KDCOverride, c.Kerberos.KrbtgtKDCOverride} {
-			if raw == "" {
-				continue
-			}
-			address := raw
-			if !strings.Contains(address, "://") {
-				address = "udp://" + address
-			}
-			endpoint, err := url.Parse(address)
-			if err == nil {
-				host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
-				ip := net.ParseIP(host)
-				if (host == "localhost" || (ip != nil && ip.IsLoopback())) && (endpoint.Port() == "" || endpoint.Port() == "88") {
-					return fmt.Errorf("Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle")
-				}
-			}
-		}
+	if err := c.validateKDCOverrides(); err != nil {
+		return err
 	}
 	if err := c.HostIntegration.Validate(); err != nil {
 		return err
@@ -389,7 +430,10 @@ func (c *Config) validate(checkFiles bool) error {
 		return fmt.Errorf("domain dns_domain is required")
 	}
 
-	// Check authentication: either bind credentials or Kerberos
+	return nil
+}
+
+func (c *Config) validateAuthentication(checkFiles bool) error {
 	hasBindCreds := c.LDAP.BindDN != "" && c.LDAP.BindPassword != ""
 	hasKerberos := c.Kerberos != nil && ((c.Kerberos.Keytab != "" && (c.Kerberos.Principal != "" || c.IsProxyProfile())) || (!checkFiles && c.IsProxyProfile()))
 
@@ -398,16 +442,11 @@ func (c *Config) validate(checkFiles bool) error {
 	}
 
 	if checkFiles && hasKerberos {
-		// Validate keytab file exists
 		if _, err := os.Stat(c.Kerberos.Keytab); err != nil {
 			return fmt.Errorf("keytab file not found: %w", err)
 		}
 	}
 
-	// Validate protocol version range (31-33)
-	if (c.WinbindEnabled() || c.IsProxyProfile()) && (c.ProtocolVersion < 31 || c.ProtocolVersion > 33) {
-		return fmt.Errorf("protocol_version must be between 31 and 33 (got %d)", c.ProtocolVersion)
-	}
 	return nil
 }
 
