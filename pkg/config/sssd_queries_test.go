@@ -27,8 +27,8 @@ func TestSSSDQueryPolicyRequiresExactQualifiedTuple(t *testing.T) {
 		}
 		missing := snapshotForTest(t, cfg)
 		missing.Kerberos = nil
-		if err := missing.Validate(); err == nil || !strings.Contains(err.Error(), "provisioned keytab") {
-			t.Fatal("SSSD accepted absent generation owner", err)
+		if validationErr := missing.Validate(); validationErr == nil || !strings.Contains(validationErr.Error(), "provisioned keytab") {
+			t.Fatal("SSSD accepted absent generation owner", validationErr)
 		}
 		cfg.IdentityQueries.Endpoints[0].Profile = "sssd-auto"
 		endpoints, err = cfg.EffectiveQueryEndpoints()

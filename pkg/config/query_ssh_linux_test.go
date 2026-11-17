@@ -40,9 +40,9 @@ func TestSSHExplicitIndependentSourceAndExactAdmission(t *testing.T) {
 			settings.AutomountSync != nil || cfg.WinbindEnabled() || cfg.LinuxLDAPProxyEnabled() {
 			t.Fatal(settings, err)
 		}
-		copy := snapshotForTest(t, cfg)
-		copy.IdentityQueries.SSH.Users.BaseDN = "OU=Other,DC=example,DC=test"
-		if err := cfg.ValidateReload(copy); err == nil || !strings.Contains(err.Error(), "restart required") {
+		snapshot := snapshotForTest(t, cfg)
+		snapshot.IdentityQueries.SSH.Users.BaseDN = "OU=Other,DC=example,DC=test"
+		if err := cfg.ValidateReload(snapshot); err == nil || !strings.Contains(err.Error(), "restart required") {
 			t.Fatal("SSH policy live reload", err)
 		}
 		cfg.IdentityQueries.Endpoints[0].Enabled = false

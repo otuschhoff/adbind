@@ -461,23 +461,23 @@ func (c *Config) Snapshot() *Config {
 
 // snapshotRequired clones policy for callers that already require a nonnil configuration.
 func (c *Config) snapshotRequired() *Config {
-	copy := *c
+	snapshot := *c
 	if c.Kerberos != nil {
 		kerberos := *c.Kerberos
 		if kerberos.JoinIdentity != nil {
 			identity := *kerberos.JoinIdentity
 			kerberos.JoinIdentity = &identity
 		}
-		copy.Kerberos = &kerberos
+		snapshot.Kerberos = &kerberos
 	}
-	copy.Winbind = cloneValue(c.Winbind)
-	copy.cloneIdentityQueries()
-	if copy.Winbind != nil {
-		copy.Winbind.Enabled = cloneValue(c.Winbind.Enabled)
+	snapshot.Winbind = cloneValue(c.Winbind)
+	snapshot.cloneIdentityQueries()
+	if snapshot.Winbind != nil {
+		snapshot.Winbind.Enabled = cloneValue(c.Winbind.Enabled)
 	}
-	copy.cloneWindows()
-	copy.cloneAutomount()
-	return &copy
+	snapshot.cloneWindows()
+	snapshot.cloneAutomount()
+	return &snapshot
 }
 
 // ValidateReload rejects restart-only changes before validating next. It does

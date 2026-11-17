@@ -347,13 +347,13 @@ func (c *Config) cloneIdentityQueries() {
 	if c.IdentityQueries == nil {
 		return
 	}
-	copy := *c.IdentityQueries
-	copy.Access = copy.Access.clone()
-	copy.WINS.AllowedReverseNetworks = append([]string(nil), copy.WINS.AllowedReverseNetworks...)
-	copy.Endpoints = append([]QueryEndpointConfig(nil), copy.Endpoints...)
-	for index := range copy.Endpoints {
-		copy.Endpoints[index].UID = cloneValue(copy.Endpoints[index].UID)
-		copy.Endpoints[index].GID = cloneValue(copy.Endpoints[index].GID)
+	cloned := *c.IdentityQueries
+	cloned.Access = cloned.Access.clone()
+	cloned.WINS.AllowedReverseNetworks = append([]string(nil), cloned.WINS.AllowedReverseNetworks...)
+	cloned.Endpoints = append([]QueryEndpointConfig(nil), cloned.Endpoints...)
+	for index := range cloned.Endpoints {
+		cloned.Endpoints[index].UID = cloneValue(cloned.Endpoints[index].UID)
+		cloned.Endpoints[index].GID = cloneValue(cloned.Endpoints[index].GID)
 	}
-	c.IdentityQueries = &copy
+	c.IdentityQueries = &cloned
 }

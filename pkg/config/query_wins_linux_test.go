@@ -42,8 +42,8 @@ func TestWINSExplicitLiteralSourceAndReverseAuthority(t *testing.T) {
 		}
 		plan := snapshotForTest(t, cfg)
 		plan.IdentityQueries.WINS.Server = "192.0.2.2:137"
-		if err := cfg.ValidateReload(plan); err == nil || !strings.Contains(err.Error(), "restart required") {
-			t.Fatal("live network authority change", err)
+		if reloadErr := cfg.ValidateReload(plan); reloadErr == nil || !strings.Contains(reloadErr.Error(), "restart required") {
+			t.Fatal("live network authority change", reloadErr)
 		}
 		plan.IdentityQueries.WINS.AllowedReverseNetworks[0] = "198.51.100.0/24"
 		if cfg.IdentityQueries.WINS.AllowedReverseNetworks[0] != "192.0.2.0/24" {

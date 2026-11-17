@@ -41,11 +41,11 @@ func TestSubIDsExplicitPolicyProfileAndAdmission(t *testing.T) {
 		}
 		next := snapshotForTest(t, cfg)
 		next.IdentityQueries.SubIDs.BaseDN = "OU=Other,DC=example,DC=test"
-		if err := cfg.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart required") {
-			t.Fatal("source live reload", err)
+		if reloadErr := cfg.ValidateReload(next); reloadErr == nil || !strings.Contains(reloadErr.Error(), "restart required") {
+			t.Fatal("source live reload", reloadErr)
 		}
 		cfg.IdentityQueries.Endpoints[0].Profile = "ubuntu2204-amd64"
-		if _, err := cfg.EffectiveQueryEndpoints(); err == nil {
+		if _, endpointsErr := cfg.EffectiveQueryEndpoints(); endpointsErr == nil {
 			t.Fatal("unqualified frozen client enabled")
 		}
 		cfg.IdentityQueries.Endpoints[0].Enabled = false

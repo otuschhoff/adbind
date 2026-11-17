@@ -356,13 +356,13 @@ func TestLinuxProxyValidationAndSnapshotIsolation(t *testing.T) {
 	if !reflect.DeepEqual(cfg, before) {
 		t.Fatal("effective settings alias configuration")
 	}
-	copy := snapshotForTest(t, cfg)
-	*copy.Winbind.Enabled = false
-	*copy.Listeners.DNS.Port = 1054
-	copy.Listeners.DNS.Transports[0] = "changed"
-	copy.LDAPProxy.AllowedAttributes[0] = "changed"
-	*copy.LDAPProxy.Auth.MaxDCs = 4
-	*copy.Logging.File.MaxSizeMiB = 20
+	snapshot := snapshotForTest(t, cfg)
+	*snapshot.Winbind.Enabled = false
+	*snapshot.Listeners.DNS.Port = 1054
+	snapshot.Listeners.DNS.Transports[0] = "changed"
+	snapshot.LDAPProxy.AllowedAttributes[0] = "changed"
+	*snapshot.LDAPProxy.Auth.MaxDCs = 4
+	*snapshot.Logging.File.MaxSizeMiB = 20
 	if !reflect.DeepEqual(cfg, before) {
 		t.Fatal("proxy snapshot aliases configuration")
 	}
@@ -439,8 +439,8 @@ func TestLinuxLegacyConfigurationAndAuthenticationDefaultsUnchanged(t *testing.T
 		!implicit.LDAP.UseTLS || implicit.LDAPProxy != nil || implicit.Listeners != nil || implicit.Logging != nil {
 		t.Fatal("omitted profile changed legacy Linux behavior")
 	}
-	if err := implicit.RequireSupportedRuntime(); err != nil {
-		t.Fatal("legacy runtime gated", err)
+	if runtimeErr := implicit.RequireSupportedRuntime(); runtimeErr != nil {
+		t.Fatal("legacy runtime gated", runtimeErr)
 	}
 	settings, err := implicit.EffectiveLinuxSettings()
 	if err != nil || !settings.WinbindEnabled || settings.Proxy.LDAP.Enabled {

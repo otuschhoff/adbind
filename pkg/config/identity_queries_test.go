@@ -65,8 +65,8 @@ func TestNativeQueryPolicyRequiresExactQualifiedTuple(t *testing.T) {
 		}
 		missingOwner := snapshotForTest(t, cfg)
 		missingOwner.Kerberos = nil
-		if err := missingOwner.Validate(); err == nil || !strings.Contains(err.Error(), "provisioned keytab") {
-			t.Fatal("native runtime accepted an absent machine generation owner", err)
+		if validationErr := missingOwner.Validate(); validationErr == nil || !strings.Contains(validationErr.Error(), "provisioned keytab") {
+			t.Fatal("native runtime accepted an absent machine generation owner", validationErr)
 		}
 		cfg.IdentityQueries.Endpoints[0].Profile = "interface-32-auto"
 		endpoints, err = cfg.EffectiveQueryEndpoints()

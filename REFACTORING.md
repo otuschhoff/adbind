@@ -12,7 +12,7 @@ join-identity fixtures, and diagnostic LDAP close-error/local-variable handling
 committed in `cd652ef`; ordered SPN cause-preservation, LDAP preparation and
 diagnostic declaration/discovery-signature/input-preparation/LDAP-phase
 follow-ups are described below. Latest selected owner totals are
-**63 Linux / 51 Windows**, with zero diagnostic-owner occurrences on either
+**40 Linux / 38 Windows**, with zero diagnostic-owner occurrences on either
 platform. R11 pre-cancellation admission, KDC/LDAP SRV cancellation, protected
 LDAP dial/bind socket cancellation and service-ticket boundary guards are also
 qualified below, followed by both Login and all TGS acquisition/reporting
@@ -33,6 +33,8 @@ The approved parser/defaults/validation phase then closes **six more selected
 occurrences per platform**, preserving exact defaults, rejection order and
 trust/credential side effects through private stages. This closes the tagged
 owner's parser/validator complexity contract, not all configuration lint debt.
+The following local-shadowing phase closes 23 Linux occurrences and 13 Windows
+occurrences without changing configuration or test behavior.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -1615,6 +1617,37 @@ unrelated daemon owners are unchanged. No full `make check`, native Windows
 execution, live AD/KDC service, external-DNS qualification, SDK publication or
 push is claimed.
 
+### Configuration local identifier shadowing
+
+**Complete.** At baseline `32ef4116a50bc7b7e81b1f92b68903ff74126a47`,
+all configuration `govet` reports were local error-variable shadowing, and
+the only `revive` built-in redefinitions were local variables named `copy`.
+The approved R4 batch renames those bindings in production and tests. It
+leaves exported names, type and field declarations, tags, error text,
+control flow, and test assertions unchanged.
+
+Before each rename, `gopls` resolved the declaration and references within
+the owning file. The resulting diff changes only those identifier
+occurrences: 138 across 12 Go files. No workaround or suppression was added.
+
+| Configuration-owned diagnostics | Before | After | Error shadowing removed | Built-in shadowing removed | New |
+|---|---:|---:|---:|---:|---:|
+| Linux/amd64 | 63 | 40 | 13 | 10 | 0 |
+| Windows/amd64 | 51 | 38 | 6 | 7 | 0 |
+
+The uncapped, duplicate-preserving inventories retain all 40 enabled
+manifest entries on both platforms, with no typecheck or tool errors.
+The separate root `go.mod` diagnostic is unchanged and not counted here.
+There are no remaining configuration diagnostics in either scoped category.
+Other `revive` naming findings and the broader blocking lint backlog remain open.
+
+Qualification passed: full maintained short normal suite (85 packages),
+configuration normal tests and three shuffled race runs, Linux and Windows
+configuration vet/build, Windows configuration-test compilation, `gopls`
+diagnostics, configured formatting, documentation links and whitespace checks.
+No native Windows execution, full blocking lint pass, or live AD qualification
+is claimed.
+
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
 **Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
@@ -2813,6 +2846,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | Configuration / required production snapshots | All six remaining selected NilAway occurrences closed per platform; optional public nil contract and exact clone body preserved, 21 new parity controls, all six affected functions at 100% statement coverage; 75→69 Linux / 63→57 Windows, no new identities; independent old-policy test remains red |
 | Expanded lint policy / contract reconciliation | Exact approved 37-analyzer policy fixture plus 93 mutation/equivalence controls; old ten-analyzer blocker closed and complete maintained normal suite passes; live policy and 40-entry manifests unchanged, actual blocking diagnostics remain |
 | Configuration / ordered parser and validator stages | All six approved complexity/nesting findings closed per platform; 83 permanent characterizations and 766 baseline differential cases, no public/default/error/side-effect changes; 69→63 Linux / 57→51 Windows, zero new identities; remaining configuration lint debt stays open |
+| Configuration / local identifier shadowing | All scoped error and built-in shadowing closed by semantic renames only; 63→40 Linux / 51→38 Windows, zero new identities |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |
