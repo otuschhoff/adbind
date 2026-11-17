@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/netutil"
 	"gopkg.in/yaml.v3"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 func TestMandatoryLDAPTLSDefaultsAndMigration(t *testing.T) {
@@ -29,24 +30,34 @@ func TestMandatoryLDAPTLSDefaultsAndMigration(t *testing.T) {
 		{"  tls_revocation: best-effort\n", false},
 	} {
 		body := "domain:\n  dns_domain: example.test\nldap:\n  bind_dn: synthetic\n  bind_password: synthetic\n" + test.option
-		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		cfg, err := LoadConfig(path)
 		if err == nil {
+			if cfg == nil {
+				t.Fatal("configuration load succeeded without a configuration")
+			}
 			err = cfg.Validate()
 		}
 		if (err == nil) != test.valid {
 			t.Fatalf("TLS migration setting %q: %v", test.option, err)
 		}
-		if test.valid && (!cfg.LDAP.UseTLS || cfg.LDAPTrust() == nil) {
+		if !test.valid {
+			continue
+		}
+		if cfg == nil {
+			t.Fatal("valid TLS migration returned no configuration")
+		}
+		if !cfg.LDAP.UseTLS || cfg.LDAPTrust() == nil {
 			t.Fatal("secure default did not produce immutable trust")
 		}
 	}
 }
+
 func TestCacheLimitsDefaultsAndValidation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("domain:\n  dns_domain: example.test\nldap:\n  bind_dn: synthetic\n  bind_password: synthetic\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("domain:\n  dns_domain: example.test\nldap:\n  bind_dn: synthetic\n  bind_password: synthetic\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	config, err := LoadConfig(path)
@@ -79,14 +90,17 @@ func TestCacheLimitsDefaultsAndValidation(t *testing.T) {
 
 func TestImmutableSnapshotsAndRestartPolicy(t *testing.T) {
 	config := &Config{SocketPath: "/tmp/pipe", ProtocolVersion: 33, Domain: DomainConfig{DNSDomain: "example.test"}, LDAP: LDAPConfig{UseTLS: true, BindDN: "synthetic", BindPassword: "synthetic"}, Kerberos: &KerberosConfig{Principal: "old"}}
-	copy := config.Snapshot()
-	copy.Kerberos.Principal = "new"
+	snapshot := config.Snapshot()
+	if snapshot == nil || snapshot.Kerberos == nil {
+		t.Fatal("snapshot lost the configuration or Kerberos policy")
+	}
+	snapshot.Kerberos.Principal = "new"
 	if config.Kerberos.Principal != "old" {
 		t.Fatal("snapshot aliases credential policy")
 	}
-	copy.Kerberos = nil
-	copy.LDAP.BindPassword = "replacement"
-	if err := config.ValidateReload(copy); err != nil {
+	snapshot.Kerberos = nil
+	snapshot.LDAP.BindPassword = "replacement"
+	if err := config.ValidateReload(snapshot); err != nil {
 		t.Fatal(err)
 	}
 	for _, mutate := range []func(*Config){
@@ -98,7 +112,10 @@ func TestImmutableSnapshotsAndRestartPolicy(t *testing.T) {
 		func(next *Config) { next.DNSCache.DNSFallback = "192.0.2.53" },
 		func(next *Config) { next.HostIntegration.SSH = true },
 	} {
-		next := copy.Snapshot()
+		next := snapshot.Snapshot()
+		if next == nil {
+			t.Fatal("snapshot lost the configuration")
+		}
 		mutate(next)
 		if err := config.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart required") {
 			t.Fatalf("restart-only setting accepted: %v", err)
@@ -109,7 +126,7 @@ func TestImmutableSnapshotsAndRestartPolicy(t *testing.T) {
 func TestReloadInputsAreStrictBoundedAndNonblocking(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	for _, body := range []string{"unknown_option: true\n", "domain:\n  dns_domain: example.test\n---\nsecond: document\n", strings.Repeat("#", (1<<20)+1)} {
-		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := LoadConfig(path); err == nil {
@@ -119,7 +136,7 @@ func TestReloadInputsAreStrictBoundedAndNonblocking(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Mkfifo(path, 0600); err != nil {
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadConfig(path); err == nil {
@@ -336,7 +353,7 @@ domain:
 				// Create temporary config file
 				tmpDir := t.TempDir()
 				configPath = filepath.Join(tmpDir, "config.yaml")
-				err := os.WriteFile(configPath, []byte(tt.yamlContent), 0644)
+				err := os.WriteFile(configPath, []byte(tt.yamlContent), 0o600)
 				if err != nil {
 					t.Fatalf("Failed to create test config file: %v", err)
 				}
@@ -380,13 +397,10 @@ func TestOfflineKerberosDefaults(t *testing.T) {
 
 // TestValidate tests configuration validation
 func TestValidate(t *testing.T) {
-	// Create temporary keytab file for Kerberos tests
-	tmpKeytab, err := os.CreateTemp("", "test-*.keytab")
-	if err != nil {
+	keytabPath := filepath.Join(t.TempDir(), "test.keytab")
+	if err := os.WriteFile(keytabPath, nil, 0o600); err != nil {
 		t.Fatalf("Failed to create temp keytab: %v", err)
 	}
-	defer os.Remove(tmpKeytab.Name())
-	tmpKeytab.Close()
 
 	tests := []struct {
 		name    string
@@ -460,7 +474,7 @@ func TestValidate(t *testing.T) {
 					DNSDomain: "example.com",
 				},
 				Kerberos: &KerberosConfig{
-					Keytab:    tmpKeytab.Name(),
+					Keytab:    keytabPath,
 					Principal: "host/server@EXAMPLE.COM",
 				},
 			},
@@ -537,7 +551,7 @@ domain:
   dns_domain: test.local
 `
 
-	err := os.WriteFile(configPath, []byte(yamlContent), 0644)
+	err := os.WriteFile(configPath, []byte(yamlContent), 0o600)
 	if err != nil {
 		t.Fatalf("Failed to create test config file: %v", err)
 	}

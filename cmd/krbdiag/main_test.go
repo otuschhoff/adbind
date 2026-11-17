@@ -95,6 +95,155 @@ func TestDiagnosticConfigurationFailures(t *testing.T) {
 	}
 }
 
+type diagnosticCloseFunc func() error
+
+func (closeConnection diagnosticCloseFunc) Close() error { return closeConnection() }
+
+func TestFinishLDAPDiagnostic(t *testing.T) {
+	t.Parallel()
+	bindErr := errors.New("synthetic bind failure")
+	closeErr := &net.OpError{
+		Op:   "close",
+		Net:  "tcp",
+		Addr: &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 636},
+		Err:  io.ErrUnexpectedEOF,
+	}
+	cleanupErr := &os.PathError{Op: "remove", Path: "synthetic-krb5.conf", Err: os.ErrPermission}
+	for _, test := range []struct {
+		name         string
+		operationErr error
+		closeErr     error
+		cleanupErr   error
+	}{
+		{name: "success"},
+		{name: "operation-failure", operationErr: bindErr},
+		{name: "close-failure", closeErr: closeErr},
+		{name: "operation-and-close-failures", operationErr: bindErr, closeErr: closeErr},
+		{name: "wrapped-close-failure", closeErr: fmt.Errorf("transport: %w", closeErr)},
+		{
+			name:         "operation-close-and-temporary-cleanup-failures",
+			operationErr: bindErr,
+			closeErr:     closeErr,
+			cleanupErr:   cleanupErr,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var events []string
+			closeCalls := 0
+			conn := diagnosticCloseFunc(func() error {
+				closeCalls++
+				events = append(events, "ldap-close")
+				return test.closeErr
+			})
+			result := func() (resultErr error) {
+				defer func() {
+					events = append(events, "temporary-cleanup")
+					resultErr = errors.Join(resultErr, test.cleanupErr)
+				}()
+				defer func() { resultErr = finishLDAPDiagnostic(conn, resultErr) }()
+				events = append(events, "operation")
+				return test.operationErr
+			}()
+			if closeCalls != 1 || !slices.Equal(events, []string{"operation", "ldap-close", "temporary-cleanup"}) {
+				t.Fatalf("diagnostic cleanup retried or ran out of order: closes=%d events=%v", closeCalls, events)
+			}
+			wantFailure := test.operationErr != nil || test.closeErr != nil || test.cleanupErr != nil
+			if (result != nil) != wantFailure {
+				t.Fatalf("wrong diagnostic outcome: %v", result)
+			}
+			for _, cause := range []error{test.operationErr, test.closeErr, test.cleanupErr} {
+				if cause != nil && !errors.Is(result, cause) {
+					t.Fatalf("diagnostic lost cause %v: %v", cause, result)
+				}
+			}
+			if test.closeErr != nil {
+				cause, ok := errors.AsType[*net.OpError](result)
+				if !ok || cause == nil || cause != closeErr || !errors.Is(result, io.ErrUnexpectedEOF) {
+					t.Fatalf("diagnostic lost typed socket-close provenance: %v", result)
+				}
+				if want := "close protected LDAP diagnostic connection: " + test.closeErr.Error(); !strings.Contains(result.Error(), want) {
+					t.Fatalf("diagnostic close failure lacks context: %v", result)
+				}
+			}
+			if test.cleanupErr != nil {
+				cause, ok := errors.AsType[*os.PathError](result)
+				if !ok || cause == nil || cause != cleanupErr || !errors.Is(result, os.ErrPermission) {
+					t.Fatalf("later temporary cleanup lost its typed cause: %v", result)
+				}
+			}
+		})
+	}
+}
+
+func TestSplitPrincipal(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name          string
+		principal     string
+		fallbackRealm string
+		wantUsername  string
+		wantRealm     string
+	}{
+		{name: "empty"},
+		{name: "empty-with-fallback", fallbackRealm: "FALLBACK", wantRealm: "FALLBACK"},
+		{name: "bare", principal: "machine$", fallbackRealm: "FALLBACK", wantUsername: "machine$", wantRealm: "FALLBACK"},
+		{name: "explicit", principal: "machine$@EXAMPLE.TEST", wantUsername: "machine$", wantRealm: "EXAMPLE.TEST"},
+		{
+			name: "explicit-overrides-fallback", principal: "machine$@EXPLICIT", fallbackRealm: "FALLBACK",
+			wantUsername: "machine$", wantRealm: "EXPLICIT",
+		},
+		{name: "empty-realm", principal: "machine$@", fallbackRealm: "FALLBACK", wantUsername: "machine$", wantRealm: "FALLBACK"},
+		{name: "empty-name", principal: "@REALM", fallbackRealm: "FALLBACK", wantRealm: "REALM"},
+		{name: "delimiter-only", principal: "@", fallbackRealm: "FALLBACK", wantRealm: "FALLBACK"},
+		{name: "first-delimiter", principal: "user@REALM@TAIL", wantUsername: "user", wantRealm: "REALM@TAIL"},
+		{name: "instance", principal: "host/server@REALM", wantUsername: "host/server", wantRealm: "REALM"},
+		{name: "case-and-space", principal: " User @Realm ", wantUsername: " User ", wantRealm: "Realm "},
+		{name: "exact-bytes", principal: "u\x00\xff@r\x00\xfe", wantUsername: "u\x00\xff", wantRealm: "r\x00\xfe"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			username, realm := splitPrincipal(test.principal, test.fallbackRealm)
+			if username != test.wantUsername || realm != test.wantRealm {
+				t.Fatalf(
+					"splitPrincipal(%q, %q) = (%q, %q), want (%q, %q)",
+					test.principal,
+					test.fallbackRealm,
+					username,
+					realm,
+					test.wantUsername,
+					test.wantRealm,
+				)
+			}
+		})
+	}
+}
+
+func TestStripSPNRealm(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name string
+		spn  string
+		want string
+	}{
+		{name: "empty"},
+		{name: "bare", spn: "ldap/dc.example.test", want: "ldap/dc.example.test"},
+		{name: "explicit", spn: "ldap/dc@REALM", want: "ldap/dc"},
+		{name: "instance", spn: "ldap/dc/instance@REALM", want: "ldap/dc/instance"},
+		{name: "last-delimiter", spn: "ldap/dc@INNER@OUTER", want: "ldap/dc@INNER"},
+		{name: "empty-realm", spn: "ldap/dc@", want: "ldap/dc"},
+		{name: "empty-service", spn: "@REALM"},
+		{name: "exact-bytes", spn: "ldap/\x00\xff@r\xfe", want: "ldap/\x00\xff"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			if got := stripSPNRealm(test.spn); got != test.want {
+				t.Fatalf("stripSPNRealm(%q) = %q, want %q", test.spn, got, test.want)
+			}
+		})
+	}
+}
+
 func TestDiscoverKDC(t *testing.T) {
 	t.Parallel()
 	const domain = "example.test"
