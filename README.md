@@ -893,6 +893,19 @@ Every two seconds the daemon checks semantic config, keytab and CA contents, DC 
 
 LDAP settings other than `base_dn`, and Kerberos credentials/SPN/KDC settings, are reloadable. `ldap.tls_ca_file` selects a PEM trust bundle; without it, Linux reloads `/etc/ssl/certs/ca-certificates.crt` when available. Verification is never disabled. Domain/discovery settings, LDAP naming context, socket/protocol, service/cache limits, DNS policy and host-integration policy require restart. A rejected restart-only change is reported without changing the active generation.
 
+[Configuration planning](pkg/config/config.go) keeps parsing, defaults and
+validation ordered. `ParseOfflineConfigPlan` neither discovers a missing domain
+nor resolves credential metadata; `ParseRuntimeConfigPlan` may read the controlled
+join binding but does not discover a domain. The compatibility
+`ParseConfigPlan` path still defers general validation for plain legacy Linux
+plans, while proxy/explicit-runtime plans validate during parsing. Do not treat
+a parse-only legacy result as runtime admission.
+`ValidatePlan` does not construct/match cached LDAP trust or stat the machine
+keytab. Runtime `Validate` retains backend, trust, runtime-policy, common-policy,
+authentication and protocol error precedence, including filesystem causes.
+It may cache trust before a later rejection; only install a candidate after
+validation and generation preparation succeed.
+
 Host integration is **disabled by default**, including SSH. Explicit `host_integration` policy uses a private `0700` state directory, exclusive process lock and durable `0600` ownership journal. Existing administrator content, mode, UID and GID are preserved and restored exactly; newly owned includes are removed. Failed writes or validation restore the previous managed generation. Restart recovers interrupted transactions before applying a new plan. External edits are never overwritten: conflicts leave the journal for administrator resolution. Keep the journal private and do not delete it to suppress a conflict.
 
 Kerberos and SSH use exclusive owned includes. Administrators must first enable their directories in the existing parent files; SSH declarations must precede any `Host`/`Match` block. Parent files are not rewritten. SSH additionally requires working `sshd -t` and `systemctl reload ssh.service`; failure triggers file rollback and a bounded reload of restored state. Verify include precedence and effective SSH policy on the designated deployment host. A pre-existing unowned include is refused.

@@ -12,7 +12,7 @@ join-identity fixtures, and diagnostic LDAP close-error/local-variable handling
 committed in `cd652ef`; ordered SPN cause-preservation, LDAP preparation and
 diagnostic declaration/discovery-signature/input-preparation/LDAP-phase
 follow-ups are described below. Latest selected owner totals are
-**69 Linux / 57 Windows**, with zero diagnostic-owner occurrences on either
+**63 Linux / 51 Windows**, with zero diagnostic-owner occurrences on either
 platform. R11 pre-cancellation admission, KDC/LDAP SRV cancellation, protected
 LDAP dial/bind socket cancellation and service-ticket boundary guards are also
 qualified below, followed by both Login and all TGS acquisition/reporting
@@ -29,6 +29,10 @@ zero selected nilability reports, as qualified below.
 The subsequent lint-policy contract phase preserves the expanded configuration
 and clears the maintained normal-suite blocker; actual blocking lint still
 reports existing debt.
+The approved parser/defaults/validation phase then closes **six more selected
+occurrences per platform**, preserving exact defaults, rejection order and
+trust/credential side effects through private stages. This closes the tagged
+owner's parser/validator complexity contract, not all configuration lint debt.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -1526,6 +1530,91 @@ debt and actual blocking-lint qualification remain open. No full `make check`,
 native Windows runtime, live AD/KDC service, external-DNS qualification, SDK
 publication or push is claimed.
 
+### Configuration planning and validation: ordered stages
+
+**Complete: the approved parser/defaults/validation complexity phase closes all
+six selected occurrences on each platform without changing runtime behavior.**
+The operator selected configuration cleanup and approved this bounded contract
+at `d8e5ab066979042407f38e4dac1be21767bb2f63`, rather than authorizing changes to
+all remaining configuration diagnostics.
+
+The [configuration owner](pkg/config/config.go) now separates ordered common,
+domain, Kerberos and rescan defaults from runtime-trust, runtime-settings,
+bootstrap-route, common-policy and authentication checks. Only the two existing
+`parseConfigPlan` and `validate` bodies change; a Go AST/source comparison proves
+the other **25 existing declarations** unchanged, including public wrappers,
+snapshot/reload behavior and discovery helpers. Ten added methods are private.
+No field/tag/API, error string, error wrapping, default, backend selection,
+credential-read boundary or cached-trust ownership is intentionally changed.
+
+**Characterization and re-evaluation:** 83 permanent named leaf controls pass
+against both the exact original production source (an isolated Go overlay) and
+the refactor. They cover all three public planning modes, caller-owned bytes,
+exact one-MiB admission and one-byte-over rejection, malformed/unknown/trailing
+YAML, optional/default/provenance shape, LDAP page boundaries, nil admission,
+first-error ordering, backend/filesystem causes, trust installation before
+later failures, cached-pointer retention and file-free plan validation.
+Both KDC override fields retain their existing loopback/default-port guard.
+Malformed legacy routing still reaches the same later policy rejection;
+this is not new routing validation or an SDK endpoint fix.
+
+An independent temporary overlay extracts the exact baseline parser and
+validator, redirecting its internal final-validation call to the baseline
+validator rather than the refactor. **766 differential cases pass**:
+382 parser and 384 validator combinations spanning legacy, explicit Linux,
+Windows and invalid profiles, three parsing flags/validation modes and 32
+policy variants. Error-chain types/messages, nil results, complete policy and
+principal/default provenance, trust presence/matching and input ownership agree.
+No missing-domain case enters host/network autodiscovery during these checks.
+Temporary comparison source is not part of the production tree.
+
+**Exact uncapped diagnostic delta:** both platform reports use the unchanged
+approved custom analyzer configuration, explicit report-only exit behavior,
+unlimited issue/message counts and duplicate-preserving output.
+
+| Platform | Before | After | Removed | New identities |
+|---|---:|---:|---:|---:|
+| Linux | 69 | **63** | **6** | **0** |
+| Windows | 57 | **51** | **6** | **0** |
+
+The removals are exactly the two cognitive-complexity reports (53 and 69 at
+baseline, limit 15) and four nested-block reports (7, 6, 4 and 5, threshold 4).
+All original and extracted production stages now satisfy both configured
+thresholds. No selected NilAway reports reappear, and the new test file has
+zero configured findings. Counts exclude the separately reported unchanged
+root `go.mod` local-replacement diagnostic. Both analyzer manifests retain all
+40 enabled entries, without typecheck findings or tool warnings/errors.
+Receipts are `config-flow-{before,after}-{linux,windows}.{json,txt,log}` and
+`config-flow-lint-comparison.json` in the session workspace; these are selected
+owner inventories, not a successful full blocking lint gate.
+
+**Qualification:** complete maintained normal tests, owner vet and three
+shuffled owner race iterations pass. Maintained vet and Linux/Windows builds
+pass; Windows compilation includes the new test file, without claiming native
+Windows execution. Owner statement coverage is **93.2%** versus 92.6% initially;
+all public planning wrappers, `validate` and all five extracted validation
+stages reach 100%. The unchanged host autodiscovery and Linux-unreachable
+Windows host-rejection branches are not claimed as exercised.
+
+A default-parallel full maintained race attempt, run alongside other
+qualification commands, hit the unchanged one-second
+`TestADClientSetupCancellation/bind` phase-start deadline. Its test-inclusive
+dependency graph does not include `pkg/config`; ten isolated race repetitions
+pass. The original failure is retained, not rewritten as a green default-parallel
+receipt, and no unrelated test timeout is changed.
+The complete maintained race command subsequently passes with serialized
+package scheduling:
+`go test -race -short -p=1 -count=1 -timeout=180s ./pkg/... ./cmd/... ./internal/...`.
+This is the qualified full-race receipt, not a claim that the initial
+default-parallel attempt passed.
+
+Re-evaluation leaves naming, error-context/capitalization, generic-return and
+other-owner complexity debt explicitly open. Live/report lint policy,
+thresholds/exclusions, custom tool/pin, Make/CI wiring, SDK, dependencies and
+unrelated daemon owners are unchanged. No full `make check`, native Windows
+execution, live AD/KDC service, external-DNS qualification, SDK publication or
+push is claimed.
+
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
 **Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
@@ -2723,6 +2812,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | Configuration / third 50-occurrence target | Required snapshot fixture assertion at 34 call sites, explicit resolved-result guard and public nil-receiver test; 56 NilAway occurrences closed, 131→75 Linux / 77→63 Windows, no new selected identities; production source unchanged |
 | Configuration / required production snapshots | All six remaining selected NilAway occurrences closed per platform; optional public nil contract and exact clone body preserved, 21 new parity controls, all six affected functions at 100% statement coverage; 75→69 Linux / 63→57 Windows, no new identities; independent old-policy test remains red |
 | Expanded lint policy / contract reconciliation | Exact approved 37-analyzer policy fixture plus 93 mutation/equivalence controls; old ten-analyzer blocker closed and complete maintained normal suite passes; live policy and 40-entry manifests unchanged, actual blocking diagnostics remain |
+| Configuration / ordered parser and validator stages | All six approved complexity/nesting findings closed per platform; 83 permanent characterizations and 766 baseline differential cases, no public/default/error/side-effect changes; 69→63 Linux / 57→51 Windows, zero new identities; remaining configuration lint debt stays open |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |
