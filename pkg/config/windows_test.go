@@ -370,18 +370,18 @@ logging:
 	}
 	cfg.Kerberos.Keytab = key
 	before := snapshotForTest(t, cfg)
-	copy := snapshotForTest(t, cfg)
-	*copy.Listeners.DNS.Enabled, *copy.Listeners.DNS.Port = false, 53
-	copy.Listeners.DNS.Transports[0], copy.Listeners.DNS.AllowedClients[0] = "udp", "::1/128"
-	*copy.Listeners.LDAP.TrustedLocal = false
-	*copy.LDAPProxy.CacheEnabled, *copy.LDAPProxy.NegativeTTL = false, 0
-	copy.LDAPProxy.SearchBases[0], copy.LDAPProxy.AllowedAttributes[0] = "DC=other,DC=test", "name"
-	a := &copy.LDAPProxy.Auth
+	snapshot := snapshotForTest(t, cfg)
+	*snapshot.Listeners.DNS.Enabled, *snapshot.Listeners.DNS.Port = false, 53
+	snapshot.Listeners.DNS.Transports[0], snapshot.Listeners.DNS.AllowedClients[0] = "udp", "::1/128"
+	*snapshot.Listeners.LDAP.TrustedLocal = false
+	*snapshot.LDAPProxy.CacheEnabled, *snapshot.LDAPProxy.NegativeTTL = false, 0
+	snapshot.LDAPProxy.SearchBases[0], snapshot.LDAPProxy.AllowedAttributes[0] = "DC=other,DC=test", "name"
+	a := &snapshot.LDAPProxy.Auth
 	*a.Deadline, *a.MaxDCs, *a.MaxConcurrent = time.Second, 1, 1
 	*a.CallerRatePerSecond, *a.AccountRatePerSecond = 1, 2
 	*a.PasswordCache.Enabled, *a.PasswordCache.FreshTTL, *a.PasswordCache.AbsoluteTTL = true, 0, time.Second
 	*a.PasswordCache.MaxEntries, *a.PasswordCache.MaxBytes = 1, 1024
-	l := copy.Logging
+	l := snapshot.Logging
 	*l.EventLog.Enabled, *l.Syslog.Enabled, *l.File.Enabled = false, false, true
 	*l.File.MaxSizeMiB, *l.File.MaxRetainedFiles, *l.File.Compress = 1, 1, false
 	*l.MaxQueueEvents, *l.MaxQueueBytes = 1, 65536

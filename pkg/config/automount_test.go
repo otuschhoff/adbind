@@ -126,27 +126,27 @@ func TestAutomountWindowsPolicyAndDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, block := range []string{"{}", "{enabled: false}", "{enabled: false, schema: sun, idle_timeout: 0}"} {
-		cfg, err := ParseOfflineConfigPlan([]byte(base + "automount_sync: " + block + "\n"))
-		if err != nil {
-			t.Fatal(err)
+		cfg, parseErr := ParseOfflineConfigPlan([]byte(base + "automount_sync: " + block + "\n"))
+		if parseErr != nil {
+			t.Fatal(parseErr)
 		}
-		got, err := cfg.EffectiveWindowsSettings()
-		if err != nil || !reflect.DeepEqual(got, want) || cfg.AutomountSyncEnabled() {
-			t.Fatal("disabled automount policy changed Windows behavior", err)
+		got, parseErr := cfg.EffectiveWindowsSettings()
+		if parseErr != nil || !reflect.DeepEqual(got, want) || cfg.AutomountSyncEnabled() {
+			t.Fatal("disabled automount policy changed Windows behavior", parseErr)
 		}
 	}
 	for _, block := range []string{
 		"{enabled: true, base_dn: 'OU=Maps,DC=example,DC=test', allowed_mount_roots: [/home]}",
 		"{enabled: true}", "{schema: auto}", "{allowed_mount_roots: []}", "{idle_timeout: -1s}", "{unexpected: true}",
 	} {
-		if cfg, err := ParseOfflineConfigPlan([]byte(base + "automount_sync: " + block + "\n")); cfg != nil || err == nil {
-			t.Fatal("enabled or invalid automount Windows policy accepted", block, err)
+		if cfg, parseErr := ParseOfflineConfigPlan([]byte(base + "automount_sync: " + block + "\n")); cfg != nil || parseErr == nil {
+			t.Fatal("enabled or invalid automount Windows policy accepted", block, parseErr)
 		}
 	}
 	programmatic := snapshotForTest(t, original)
 	programmatic.AutomountSync = &AutomountSyncConfig{Enabled: true}
-	if _, err := programmatic.EffectiveWindowsSettings(); err == nil || !strings.Contains(err.Error(), "automount_sync.enabled") {
-		t.Fatal("programmatic enabled Windows policy accepted", err)
+	if _, settingsErr := programmatic.EffectiveWindowsSettings(); settingsErr == nil || !strings.Contains(settingsErr.Error(), "automount_sync.enabled") {
+		t.Fatal("programmatic enabled Windows policy accepted", settingsErr)
 	}
 	encoded, err := json.Marshal(want)
 	if err != nil || strings.Contains(string(encoded), "automount") {

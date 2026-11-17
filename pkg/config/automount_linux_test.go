@@ -125,8 +125,8 @@ func TestAutomountLegacySelectionAndEffectiveJSONUnchanged(t *testing.T) {
 			if err != nil || cfg.HasLinuxRuntimeOptions() || cfg.AutomountSyncEnabled() {
 				t.Fatal("omitted/disabled policy changed runtime selection", block, err)
 			}
-			if err := cfg.RequireLegacyRuntime(); err != nil {
-				t.Fatal("omitted/disabled policy blocked legacy runtime", err)
+			if runtimeErr := cfg.RequireLegacyRuntime(); runtimeErr != nil {
+				t.Fatal("omitted/disabled policy blocked legacy runtime", runtimeErr)
 			}
 			got, err := cfg.EffectiveLinuxSettings()
 			if err != nil || !reflect.DeepEqual(got, want) {
@@ -237,16 +237,16 @@ func TestAutomountYAMLValidationAndBounds(t *testing.T) {
 func TestAutomountSnapshotAndEffectiveSettingsIsolation(t *testing.T) {
 	cfg := automountPlan(t, "  refresh_interval: 30s\n  idle_timeout: 0\n  mount_timeout: 1s\n  allowed_fstypes: [nfs, ext4]\n")
 	before := snapshotForTest(t, cfg)
-	copy := snapshotForTest(t, cfg)
-	copy.AutomountSync.Enabled = false
-	copy.AutomountSync.BaseDN = "OU=Other,DC=example,DC=test"
-	copy.AutomountSync.Schema = "sun"
-	copy.AutomountSync.MasterMap = "other"
-	*copy.AutomountSync.RefreshInterval = AutomountDuration(time.Minute)
-	*copy.AutomountSync.IdleTimeout = AutomountDuration(time.Minute)
-	*copy.AutomountSync.MountTimeout = AutomountDuration(time.Minute)
-	copy.AutomountSync.AllowedMountRoots[0] = "/other"
-	copy.AutomountSync.AllowedFSTypes[0] = "xfs"
+	snapshot := snapshotForTest(t, cfg)
+	snapshot.AutomountSync.Enabled = false
+	snapshot.AutomountSync.BaseDN = "OU=Other,DC=example,DC=test"
+	snapshot.AutomountSync.Schema = "sun"
+	snapshot.AutomountSync.MasterMap = "other"
+	*snapshot.AutomountSync.RefreshInterval = AutomountDuration(time.Minute)
+	*snapshot.AutomountSync.IdleTimeout = AutomountDuration(time.Minute)
+	*snapshot.AutomountSync.MountTimeout = AutomountDuration(time.Minute)
+	snapshot.AutomountSync.AllowedMountRoots[0] = "/other"
+	snapshot.AutomountSync.AllowedFSTypes[0] = "xfs"
 	got, err := cfg.EffectiveLinuxSettings()
 	if err != nil {
 		t.Fatal(err)

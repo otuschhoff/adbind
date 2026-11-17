@@ -379,8 +379,8 @@ func (c *Config) EffectiveProxySettings() (ProxySettings, error) {
 			return WindowsSettings{}, err
 		}
 	}
-	if err := listenerConflicts(settings.DNS, settings.Kerberos, settings.LDAP); err != nil {
-		return WindowsSettings{}, err
+	if conflictErr := listenerConflicts(settings.DNS, settings.Kerberos, settings.LDAP); conflictErr != nil {
+		return WindowsSettings{}, conflictErr
 	}
 	proxy := LDAPProxyConfig{}
 	if c.LDAPProxy != nil {
@@ -400,8 +400,8 @@ func (c *Config) EffectiveProxySettings() (ProxySettings, error) {
 				return ProxySettings{}, fmt.Errorf("ldap_proxy.machine_protection: gss_seal requires an enabled LDAP proxy")
 			}
 			if c.LDAP.Server != "" {
-				endpoint, err := ldaptransport.Endpoint(c.LDAP.Server)
-				if err != nil || endpoint.Scheme != "ldap" {
+				endpoint, endpointErr := ldaptransport.Endpoint(c.LDAP.Server)
+				if endpointErr != nil || endpoint.Scheme != "ldap" {
 					return ProxySettings{}, fmt.Errorf("proxy machine sealing requires ldap.server: ldap://; winbind and user Bind still require verified StartTLS")
 				}
 			}
@@ -429,8 +429,8 @@ func (c *Config) EffectiveProxySettings() (ProxySettings, error) {
 	if settings.LDAPProxy.AllowedAttributes == nil {
 		settings.LDAPProxy.AllowedAttributes = []string{"objectClass", "objectGUID", "objectSid", "distinguishedName", "cn", "name", "sAMAccountName", "userPrincipalName", "member", "memberOf", "primaryGroupID"}
 	}
-	if err := validateLDAPProxy(c, settings.LDAPProxy, domain); err != nil {
-		return WindowsSettings{}, err
+	if policyErr := validateLDAPProxy(c, settings.LDAPProxy, domain); policyErr != nil {
+		return WindowsSettings{}, policyErr
 	}
 	settings.Logging, err = effectiveProxyLogging(c.Logging, domain, c.Profile())
 	if err != nil {
@@ -877,17 +877,17 @@ func cloneValue[T any](value *T) *T {
 	if value == nil {
 		return nil
 	}
-	copy := *value
-	return &copy
+	cloned := *value
+	return &cloned
 }
 
 func cloneListener(value *ListenerConfig) *ListenerConfig {
-	copy := cloneValue(value)
-	if copy != nil {
-		copy.Enabled, copy.Port, copy.TrustedLocal = cloneValue(value.Enabled), cloneValue(value.Port), cloneValue(value.TrustedLocal)
-		copy.Transports, copy.AllowedClients = slices.Clone(value.Transports), slices.Clone(value.AllowedClients)
+	cloned := cloneValue(value)
+	if cloned != nil {
+		cloned.Enabled, cloned.Port, cloned.TrustedLocal = cloneValue(value.Enabled), cloneValue(value.Port), cloneValue(value.TrustedLocal)
+		cloned.Transports, cloned.AllowedClients = slices.Clone(value.Transports), slices.Clone(value.AllowedClients)
 	}
-	return copy
+	return cloned
 }
 
 func (c *Config) cloneWindows() {
@@ -895,24 +895,24 @@ func (c *Config) cloneWindows() {
 		c.Listeners = &ListenersConfig{cloneListener(c.Listeners.DNS), cloneListener(c.Listeners.Kerberos), cloneListener(c.Listeners.LDAP)}
 	}
 	if c.LDAPProxy != nil {
-		copy := *c.LDAPProxy
-		copy.CacheEnabled, copy.NegativeTTL = cloneValue(copy.CacheEnabled), cloneValue(copy.NegativeTTL)
-		copy.SearchBases, copy.AllowedAttributes = slices.Clone(copy.SearchBases), slices.Clone(copy.AllowedAttributes)
-		a := &copy.Auth
+		proxy := *c.LDAPProxy
+		proxy.CacheEnabled, proxy.NegativeTTL = cloneValue(proxy.CacheEnabled), cloneValue(proxy.NegativeTTL)
+		proxy.SearchBases, proxy.AllowedAttributes = slices.Clone(proxy.SearchBases), slices.Clone(proxy.AllowedAttributes)
+		a := &proxy.Auth
 		a.Deadline, a.MaxDCs, a.MaxConcurrent = cloneValue(a.Deadline), cloneValue(a.MaxDCs), cloneValue(a.MaxConcurrent)
 		a.CallerRatePerSecond, a.AccountRatePerSecond = cloneValue(a.CallerRatePerSecond), cloneValue(a.AccountRatePerSecond)
 		cache := &a.PasswordCache
 		cache.Enabled, cache.FreshTTL, cache.AbsoluteTTL = cloneValue(cache.Enabled), cloneValue(cache.FreshTTL), cloneValue(cache.AbsoluteTTL)
 		cache.VerifierTTL = cloneValue(cache.VerifierTTL)
 		cache.MaxEntries, cache.MaxBytes = cloneValue(cache.MaxEntries), cloneValue(cache.MaxBytes)
-		c.LDAPProxy = &copy
+		c.LDAPProxy = &proxy
 	}
 	if c.Logging != nil {
-		copy := *c.Logging
-		copy.EventLog.Enabled, copy.Syslog.Enabled, copy.File.Enabled = cloneValue(copy.EventLog.Enabled), cloneValue(copy.Syslog.Enabled), cloneValue(copy.File.Enabled)
-		copy.File.MaxSizeMiB, copy.File.MaxRetainedFiles, copy.File.Compress = cloneValue(copy.File.MaxSizeMiB), cloneValue(copy.File.MaxRetainedFiles), cloneValue(copy.File.Compress)
-		copy.MaxQueueEvents, copy.MaxQueueBytes = cloneValue(copy.MaxQueueEvents), cloneValue(copy.MaxQueueBytes)
-		c.Logging = &copy
+		logging := *c.Logging
+		logging.EventLog.Enabled, logging.Syslog.Enabled, logging.File.Enabled = cloneValue(logging.EventLog.Enabled), cloneValue(logging.Syslog.Enabled), cloneValue(logging.File.Enabled)
+		logging.File.MaxSizeMiB, logging.File.MaxRetainedFiles, logging.File.Compress = cloneValue(logging.File.MaxSizeMiB), cloneValue(logging.File.MaxRetainedFiles), cloneValue(logging.File.Compress)
+		logging.MaxQueueEvents, logging.MaxQueueBytes = cloneValue(logging.MaxQueueEvents), cloneValue(logging.MaxQueueBytes)
+		c.Logging = &logging
 	}
 }
 
