@@ -14,29 +14,19 @@ import (
 
 // NewLogger is an explicit library owner, not a runtime bootstrap.
 func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logger, error) {
-	if !settings.NativeLocalEnabled && !settings.FileEnabled && !settings.EventLogEnabled {
-		return nil, errors.New("configured logging requires a local bounded file or Event Log sink")
+	if err := settings.validateLoggerOptions(opts); err != nil {
+		return nil, err
 	}
-	if settings.MaxSizeMiB < 1 || settings.MaxSizeMiB > 1024 || settings.MaxRetainedFiles < 1 || settings.MaxRetainedFiles > 1000 ||
-		settings.MaxQueueEvents < 1 || settings.MaxQueueEvents > 65536 || settings.MaxQueueBytes < logging.MaxEventBytes || settings.MaxQueueBytes > 64<<20 {
-		return nil, errors.New("configured logging limits exceed supported ranges")
-	}
-	nativeMirror := settings.NativeLocalEnabled && settings.FileEnabled && opts.MirrorFilePath == settings.FilePath
-	if opts.File != nil || opts.MirrorFilePath != "" && !nativeMirror || opts.Syslog != nil || opts.EventLog != nil && !settings.EventLogEnabled {
-		return nil, errors.New("configured logger options must not override configured sink bounds")
-	}
-	policy := logging.DispatcherOptions{}
-	if opts.Structured != nil {
-		policy = *opts.Structured
-		if policy.MaxQueueEvents != 0 && policy.MaxQueueEvents != settings.MaxQueueEvents ||
-			policy.MaxQueueBytes != 0 && policy.MaxQueueBytes != settings.MaxQueueBytes {
-			return nil, errors.New("configured logger options must not override configured queue bounds")
-		}
+	policy, err := settings.dispatcherOptions(opts.Structured)
+	if err != nil {
+		return nil, err
 	}
 	if settings.FileEnabled {
-		opts.File = &logging.FileOptions{Path: settings.FilePath, MaxBytes: int64(settings.MaxSizeMiB) << 20,
-			MaxRetainedFiles: settings.MaxRetainedFiles, Compress: &settings.Compress}
-		if nativeMirror && opts.AutoSuffixFile {
+		opts.File = &logging.FileOptions{
+			Path: settings.FilePath, MaxBytes: int64(settings.MaxSizeMiB) << 20,
+			MaxRetainedFiles: settings.MaxRetainedFiles, Compress: &settings.Compress,
+		}
+		if settings.isNativeMirror(opts.MirrorFilePath) && opts.AutoSuffixFile {
 			opts.File.FamilyPath = settings.FilePath
 			opts.File.Path = logging.TimestampedPath(settings.FilePath, time.Now())
 		}
@@ -46,13 +36,11 @@ func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logge
 		opts.EventLog = &logging.EventLogOptions{}
 	}
 	if settings.SyslogEnabled {
-		var err error
 		opts.Syslog, err = settings.syslogOptions()
 		if err != nil {
 			return nil, fmt.Errorf("configure syslog: %w", err)
 		}
 	}
-	policy.MaxQueueEvents, policy.MaxQueueBytes, policy.RequireLocal = settings.MaxQueueEvents, settings.MaxQueueBytes, true
 	opts.NativeLocal = settings.NativeLocalEnabled
 	opts.Structured = &policy
 	logger, err := logging.NewLoggerWithOptions(opts)
@@ -60,6 +48,44 @@ func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logge
 		return nil, fmt.Errorf("create configured logger: %w", err)
 	}
 	return logger, nil
+}
+
+func (settings EffectiveLogging) validateLoggerOptions(opts logging.Options) error {
+	hasLocalSink := settings.NativeLocalEnabled || settings.FileEnabled || settings.EventLogEnabled
+	if !hasLocalSink {
+		return errors.New("configured logging requires a local bounded file or Event Log sink")
+	}
+	validFileSize := settings.MaxSizeMiB >= 1 && settings.MaxSizeMiB <= 1024
+	validRetention := settings.MaxRetainedFiles >= 1 && settings.MaxRetainedFiles <= 1000
+	validQueueEvents := settings.MaxQueueEvents >= 1 && settings.MaxQueueEvents <= 65536
+	validQueueBytes := settings.MaxQueueBytes >= logging.MaxEventBytes && settings.MaxQueueBytes <= 64<<20
+	if !validFileSize || !validRetention || !validQueueEvents || !validQueueBytes {
+		return errors.New("configured logging limits exceed supported ranges")
+	}
+	overridesMirror := opts.MirrorFilePath != "" && !settings.isNativeMirror(opts.MirrorFilePath)
+	overridesEventLog := opts.EventLog != nil && !settings.EventLogEnabled
+	if opts.File != nil || opts.Syslog != nil || overridesMirror || overridesEventLog {
+		return errors.New("configured logger options must not override configured sink bounds")
+	}
+	return nil
+}
+
+func (settings EffectiveLogging) dispatcherOptions(source *logging.DispatcherOptions) (logging.DispatcherOptions, error) {
+	policy := logging.DispatcherOptions{}
+	if source != nil {
+		policy = *source
+		overridesEvents := policy.MaxQueueEvents != 0 && policy.MaxQueueEvents != settings.MaxQueueEvents
+		overridesBytes := policy.MaxQueueBytes != 0 && policy.MaxQueueBytes != settings.MaxQueueBytes
+		if overridesEvents || overridesBytes {
+			return logging.DispatcherOptions{}, errors.New("configured logger options must not override configured queue bounds")
+		}
+	}
+	policy.MaxQueueEvents, policy.MaxQueueBytes, policy.RequireLocal = settings.MaxQueueEvents, settings.MaxQueueBytes, true
+	return policy, nil
+}
+
+func (settings EffectiveLogging) isNativeMirror(path string) bool {
+	return settings.NativeLocalEnabled && settings.FileEnabled && path == settings.FilePath
 }
 
 func (settings EffectiveLogging) syslogOptions() (*logging.SyslogOptions, error) {
