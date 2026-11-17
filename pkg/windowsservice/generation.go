@@ -112,17 +112,18 @@ func (e *generationEngine) Done() <-chan error                { return e.done }
 func (e *generationEngine) DiagnosticLogger() *logging.Logger { return e.logger }
 
 func (e *generationEngine) Close(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("shutdown context is required")
+	}
 	e.once.Do(func() {
 		e.cancel()
+		// The caller bounds its wait, not the lifetime of retained owners.
+		drain := context.WithoutCancel(ctx)
 		go func() {
 			e.closeErr = e.service.Close()
-			e.closeErr = errors.Join(e.closeErr, e.manager.Close(ctx))
-			select {
-			case <-e.watching:
-			case <-ctx.Done():
-				e.closeErr = errors.Join(e.closeErr, ctx.Err())
-			}
-			e.closeErr = errors.Join(e.closeErr, e.restore(), e.logger.CloseContext(ctx))
+			e.closeErr = errors.Join(e.closeErr, e.manager.Close(drain))
+			<-e.watching
+			e.closeErr = errors.Join(e.closeErr, e.restore(), e.logger.CloseContext(drain))
 			close(e.closed)
 		}()
 	})

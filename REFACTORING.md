@@ -3,7 +3,8 @@
 **Reassessed:** 2026-11-16, source `23f522d35ad5d1f5c1d2fa8b30620e13b2cf7b4c`.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20
-implemented and qualified below. Other product findings remain unimplemented.
+and platform retirement R17/R18 implemented and qualified below. Other product
+findings remain unimplemented.
 
 This is the single prioritized engineering backlog. Completed work retains
 its original scope; a green selected gate does not certify every legacy path.
@@ -28,11 +29,11 @@ qualification.
 
 | Area | Assessment / next action |
 |---|---|
-| Correctness and lifecycle | Fix R11-R19 using owner-local failure controls; preserve existing identity, wire and mutation guarantees |
+| Correctness and lifecycle | Platform retirement R17/R18 complete; fix remaining R11-R16/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
 | Delivery reproducibility | R20 complete: exact downstream versions staged; full fresh-cache offline archive gate and rejection controls pass |
-| Error handling / lint | R4 remains open: baseline default inventory **1,123**; requested full reports now produce **22,410 Linux** and **18,773 Windows** diagnostic occurrences, not demonstrated bug counts |
+| Error handling / lint | R4 remains open: baseline default inventory **1,123**; requested full reports now produce **22,447 Linux** and **18,810 Windows** diagnostic occurrences, not demonstrated bug counts |
 | Maintainability | R5: extract only proven common mechanics after parity tests; preserve compatibility-specific behavior |
-| Coverage | Linux owner-local statements: root **68.73%**, SDK **74.92%**; R7 tracks meaningful failure coverage, not an arbitrary target |
+| Coverage | Review-baseline Linux owner-local statements: root **68.73%**, SDK **74.92%**; R7 tracks meaningful failure coverage, not an arbitrary target |
 | Capacity | R8 retains the measured default/enlarged envelope; 100K full refresh is not qualified within five seconds |
 | SDK / consumer status | Immutable `ad/v0.9.0` and offline opsctl membership qualification are complete for their documented scope; new review findings do not retroactively alter that tag |
 | Native CI | The go-winio close race is fixed; hosted Linux, Windows 2022 and Windows 2025 passed at this source |
@@ -146,8 +147,8 @@ The old root 1,158 / SDK zero default-debt statements are superseded.
 
 ### Automatic requested-analyzer reports
 
-**Integrated 2026-11-16; inventory refreshed 2026-11-17 for R20 on `b168d9d`
-plus this change.** All **23** requested
+**Integrated 2026-11-16; inventory refreshed 2026-11-17 for platform retirement
+on `af8177e` plus this change.** All **23** requested
 analyzers are enabled in [.golangci-report.yml](.golangci-report.yml).
 Twenty-two are built into pinned golangci-lint v2.15.0, including the exact
 `exhaustruct_v5` name; NilAway uses its official `cmd/gclplugin` module adapter.
@@ -181,29 +182,29 @@ experimental modes or dependency implementation correctness.
 |---|---:|---:|---:|---:|
 | exhaustive | 29 | 21 | 27 | 21 |
 | gochecksumtype | 0 | 0 | 0 | 0 |
-| exhaustruct_v5 | 3,914 | 1,197 | 3,331 | 1,237 |
+| exhaustruct_v5 | 3,936 | 1,197 | 3,353 | 1,237 |
 | nilaway | 489 | 81 | 384 | 100 |
-| cyclop | 1,404 | 431 | 1,115 | 439 |
+| cyclop | 1,407 | 431 | 1,118 | 439 |
 | errcheck | 914 | 11 | 688 | 14 |
-| funlen | 535 | 138 | 410 | 144 |
+| funlen | 538 | 138 | 413 | 144 |
 | funcorder | 190 | 82 | 171 | 83 |
 | exptostd | 0 | 0 | 0 | 0 |
-| goconst | 3,565 | 511 | 2,602 | 513 |
-| gocognit | 428 | 133 | 302 | 136 |
-| gosec | 1,366 | 59 | 855 | 130 |
+| goconst | 3,567 | 511 | 2,604 | 513 |
+| gocognit | 430 | 133 | 304 | 136 |
+| gosec | 1,370 | 59 | 859 | 130 |
 | lll | 3,104 | 769 | 2,364 | 786 |
 | mnd | 1,511 | 170 | 1,440 | 194 |
 | modernize | 361 | 53 | 328 | 58 |
 | nilnil | 48 | 15 | 43 | 15 |
 | perfsprint | 560 | 155 | 525 | 155 |
 | prealloc | 46 | 12 | 40 | 12 |
-| unparam | 51 | 5 | 46 | 6 |
+| unparam | 52 | 5 | 47 | 6 |
 | unused | 48 | 1 | 54 | 2 |
 | usestdlibvars | 0 | 0 | 0 | 0 |
 | sloglint | 0 | 0 | 0 | 0 |
 | interfacebloat | 3 | 0 | 3 | 0 |
-| **Total** | **18,566** | **3,844** | **14,728** | **4,045** |
-| Of total: test files | 12,035 | 2,485 | 8,508 | 2,539 |
+| **Total** | **18,603** | **3,844** | **14,765** | **4,045** |
+| Of total: test files | 12,072 | 2,485 | 8,545 | 2,539 |
 | Of total: other Go | 6,531 | 1,359 | 6,220 | 1,506 |
 
 These are platform/configuration occurrences, **not additive unique defects**:
@@ -211,9 +212,10 @@ Linux/Windows overlap, analyzers overlap, and “other” includes fixture helpe
 Do not add this table to the separate default/supplemental inventories.
 Zero means enabled with no findings, not skipped. Each JSON report independently
 records every requested analyzer as enabled and has no tool warnings/errors.
-R20's root test-helper changes add a net nine occurrences on each platform;
+Relative to R20's root totals of 18,566 Linux / 14,728 Windows, platform
+retirement controls add a net 37 test-file occurrences on each platform.
 SDK inventories and non-test totals are unchanged. This is report-only debt,
-not nine newly demonstrated runtime defects.
+not 37 newly demonstrated runtime defects.
 
 The [report validator](cmd/lint-report/main.go) is necessary: a real private
 undefined-identifier control showed that `--issues-exit-code=0` alone also
@@ -308,21 +310,27 @@ references use line numbers at the reviewed source, not moving branch claims.
 
 ### R17 / P2: Proxy-generation retirement can block reload indefinitely
 
-**Confirmed source trace and isolated reproduction; platform lifecycle.**
-[Reconciler](pkg/reconfigure/reconciler.go):344-354 retires a zero-reference
-old candidate synchronously when `NewProxy` leaves `linux=false`.
-A blocked old `Candidate.Close` therefore holds the reload gate even after
-the caller deadline; the new generation can already be published. Later
-reload/shutdown admission is affected. Existing blocked-destructor tests
-cover bounded `Close`, not this reload path.
-The overlay published generation 2 but reload remained blocked 100 ms beyond
-its deadline, then returned nil only after the old closer was released.
+**Complete: protected platform lifecycle; legacy behavior preserved.**
+The review baseline synchronously retired zero-reference proxy generations
+because `NewProxy` leaves `linux=false`. Its overlay published generation 2
+but reload stayed blocked 100 ms beyond its deadline and returned nil only
+after the old closer was released. Persistent regressions reproduced both
+reload-gate blocking and last-borrower release blocking on `af8177e`.
 
-**Fix/exit:** use tracked asynchronous retirement for proxy generations,
-deliberately preserving legacy behavior. Block old-generation cleanup:
-new reload returns boundedly, the new generation serves, shutdown respects
-its deadline, and the old owner remains counted against retirement capacity
-until actual disposal. Do not simply abandon the closer goroutine.
+The [reconciler](pkg/reconfigure/reconciler.go) now uses its existing tracked
+asynchronous disposer for all proxy managers, including `NewLinux`, rather
+than only Linux managers. The compatibility `New` manager deliberately retains
+its synchronous retirement semantics. Publication/cancellation fences,
+borrower references and exactly-once disposal are unchanged.
+
+[Deterministic proxy controls](pkg/reconfigure/proxy_test.go) cover both
+zero-reference retirement and last-borrower release. New generations serve while
+old destructors remain blocked; two blocked owners reject further preparation
+with `ErrCapacity`. Releasing one owner restores capacity. Shutdown returns at
+its exact synthetic deadline without forgetting the other owner; a later join
+returns both typed cleanup causes, and each generation retires/closes once.
+The existing connection-drain control now waits for completed retirement,
+not the earlier callback counter increment. Qualification is recorded at R18.
 
 ### R15 / P2: Legacy Domain.Close loses child drain errors and retry ownership
 
@@ -382,17 +390,50 @@ must not start, canceled results must not publish, and scanner close must join.
 
 ### R18 / P2: Timed-out Windows shutdown releases diagnostics before its owners
 
-**Confirmed source trace; diagnostic lifetime, not instance-lock release.**
-[Generation engine](pkg/windowsservice/generation.go):119-125 restores the
-default binding and closes the logger even when manager disposal or watcher
-join timed out. A returning watcher can still call its logger at :63-70;
-surviving owners lose the generation's diagnostic destination.
+**Complete: diagnostic lifetime; duplicate-instance policy unchanged.**
+The [generation engine](pkg/windowsservice/generation.go) previously restored
+the default binding and closed logging after the first caller's manager/watcher
+deadline, even while those owners could still log. Persistent synthetic-time
+controls reproduced early restoration, early logger closure and lost late
+watcher diagnostics on `af8177e`.
 
-**Fix/exit:** separate caller timeout from final cleanup completion. Retain
-binding/logger until both manager disposal and watcher completion, then
-release exactly once. Hold cleanup beyond deadline, prove prompt caller return
-without early diagnostic teardown, then release and assert ordered final drain.
-Do not “fix” this by prematurely releasing duplicate-instance protection.
+Each caller now bounds only its own wait. The single process-owned finalizer
+uses `context.WithoutCancel` to join listeners, manager disposal and the
+watcher, then restores the binding and drains logging exactly once. Nil input
+is rejected without changing ownership. Pre-cancellation still initiates
+shutdown, returns cancellation promptly and permits a later independent join.
+Only actual cleanup errors are retained; an earlier waiter's deadline does not
+become the final disposal result.
+
+[Generation controls](pkg/windowsservice/generation_test.go) release the
+manager and watcher in either order, retain diagnostics between releases,
+test concurrent/repeated close, and preserve typed generation/binding errors.
+Late owner and watcher records must reach the private file before logging
+finishes. A second control runs the actual `watch`/`Manager.Run` callback
+through the service lifecycle with a blocked reload source: caller timeout
+does not release duplicate-instance protection, and both runtime timeout and
+late reload diagnostics reach the owned destination after cancellation.
+The generic service runner's conservative failed-drain ownership policy is
+unchanged; this does not add in-process restart or release a failed instance.
+
+**2026-11-17 qualification, `af8177e` plus this change (pre-commit):**
+focused owner/logging/listener race suites pass fixed shuffle count3;
+the new deterministic controls pass random shuffle race count10. Changed
+reconfigure/windowsservice test binaries and shipped `adbind`/`adctl` commands
+cross-build for Windows/amd64; Windows-selected vet also passes for both changed
+owners. The full unchanged offline `make check` passes root/SDK quality,
+builds, normal tests, vet, both fixed-seed count2 race matrices and random count3
+races, public DNS/combined consumers and validated Linux reports.
+Windows-selected blocking Staticcheck/golangci checks pass in both modules, and
+all four complete 23-analyzer reports validate with the refreshed counts above.
+The full replacement-free `make sdk-archive-check` also passes (**148.66 s**),
+including all six SDK leaves, source tests, application consumption, Linux/
+Windows builds, native private-peer scenarios and existing rejection controls.
+Final planning-link/stable-anchor tests and whitespace checks pass.
+These are local Linux/private-fixture and Windows
+cross-build results, not native SCM, live directory, booted-host or soak
+receipts. R15 child-drain ownership and R9/F6 external qualification remain
+separate open work.
 
 ### R19 / P2: Wrapped LDAP errors break already-absent SPN deletion
 
@@ -524,7 +565,8 @@ is not natively executed here. The aggregate retains its original 300-second
 limit and existing selectors. Unchanged offline `make check` passes all quality,
 build, normal, vet, fixed/random repeated race and public-consumer gates,
 including complete root/SDK Linux analyzer reports. The separately refreshed
-Windows-selected reports also validate; their exact counts are recorded above.
+Windows-selected reports also validate; R20 totals were **22,410 Linux** and
+**18,773 Windows** occurrences. The inventory above reflects later phases.
 An initial full-gate attempt stopped on shared golangci-lint lock contention,
 not a code finding; it was rerun after contention cleared without weakening
 gates or terminating another process. Final planning-link tests pass.
@@ -717,7 +759,7 @@ Phase 20 remains the independent external qualification phase.
 | Batch | Findings / prerequisite | Exit |
 |---|---|---|
 | Delivery closure — complete | R20; prepared upstream archives | Exact downstream dependency versions staged; full fresh-cache offline archive gate and negative controls pass |
-| Platform retirement | R17 then R18 where teardown overlaps | Blocked old closer cannot hold reload admission; final disposal retains diagnostic ownership and retirement accounting |
+| Platform retirement — complete | R17/R18; protected generation ownership | Blocked destructors do not hold reload/release; final drain retains diagnostics and retirement accounting until completion |
 | Legacy drain | R15; identify all child owners | First close failure retains errors/handles; later close joins; credential ordering/concurrent-close behavior explicit |
 | SDK budgets and endpoints | R12 and R13 are independently testable | Long software acquisition works under longer profile without short-waiter interference; invalid normalized targets never dial |
 | Discovery/search | R14 and compatibility-only R16 | One total cancellation budget, no queued starts/publication after cancel, owned search timeout without damaging unrelated sessions |

@@ -348,7 +348,7 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 }
 
 func (manager *Manager) retire(entry *generation) {
-	if manager.linux && entry.candidate.Close != nil {
+	if manager.proxy && entry.candidate.Close != nil {
 		go manager.dispose(entry)
 	} else {
 		manager.dispose(entry)
