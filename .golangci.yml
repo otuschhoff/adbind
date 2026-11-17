@@ -3,30 +3,133 @@ version: "2"
 run:
   timeout: 5m
   modules-download-mode: readonly
-  tests: true
+
+formatters:
+  enable:
+    - gofumpt # Stricter formatting than gofmt
+    - gci     # Deterministic import grouping (stdlib, 3rd-party, local)
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/otuschhoff)
 
 linters:
-  default: none
+  default: none # Explicit allowlist prevents surprise breakage on upgrades
   enable:
-    - bidichk
-    - bodyclose
-    - copyloopvar
-    - durationcheck
+    # Correctness, Errors & Type Safety
     - govet
-    - ineffassign
+    - staticcheck
+    - errcheck
+    - errorlint
+    - wrapcheck
+    - exhaustive
+    - gochecksumtype
+    - exhaustruct_v5
     - nilerr
     - nilnesserr
-    - nolintlint
-    - staticcheck
-  settings:
-    staticcheck:
-      checks: ["SA*"]
-    nolintlint:
-      require-explanation: true
-      require-specific: true
-  exclusions:
-    presets: []
+    - forcetypeassert
+    - bodyclose
+    - rowserrcheck
+    - sqlclosecheck
+    - copyloopvar
+    - durationcheck
+    - nilaway
 
-issues:
-  max-issues-per-linter: 0
-  max-same-issues: 0
+    # Readability, Simplicity & Local Reasoning
+    - gocognit
+    - nestif
+    - gochecknoglobals
+    - gochecknoinits
+    - nonamedreturns
+    - nakedret
+    - interfacebloat
+    - ireturn
+    - revive
+    - gocritic
+
+    # Architecture, Security & Hygiene
+    - depguard
+    - gomodguard_v2
+    - gomoddirectives
+    - forbidigo
+    - gosec
+    - unused
+    - ineffassign
+    - unparam
+    - unconvert
+    - nolintlint
+
+  settings:
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # Avoid premature struct-layout micro-optimization
+
+    gocognit:
+      min-complexity: 15 # Keeps functions easy to read in a single screen
+
+    nestif:
+      min-complexity: 4  # Encourages early-return guard clauses
+
+    interfacebloat:
+      max: 5 # Enforces small, focused interfaces
+
+    exhaustive:
+      default-signifies-exhaustive: false # Forces every enum case to be listed
+
+    gochecksumtype:
+      default-signifies-exhaustive: false
+
+    exhaustruct_v5:
+      explicit-mode: true # Only enforces structs annotated with //exhaustruct:enforce
+
+    nolintlint:
+      require-explanation: true # Forces a reason on every //nolint comment
+      require-specific: true    # Bans blanket //nolint without a linter name
+
+    forbidigo:
+      forbid:
+        - pattern: '^fmt\.Print.*$'
+          msg: "Use structured logging (log/slog) instead of fmt.Print"
+        - pattern: '^http\.DefaultClient$'
+          msg: "Construct an http.Client with explicit timeouts"
+
+    depguard:
+      rules:
+        main:
+          deny:
+            - pkg: "io/ioutil"
+              desc: "Deprecated; use io and os packages"
+            - pkg: "math/rand$"
+              desc: "Use math/rand/v2 or crypto/rand"
+        domain_isolation:
+          files:
+            - "**/internal/domain/**"
+          deny:
+            - pkg: "net/http"
+              desc: "Domain layer must remain independent of HTTP transport"
+            - pkg: "database/sql"
+              desc: "Domain layer must remain independent of SQL drivers"
+
+    custom:
+      nilaway:
+        type: module
+        description: Interprocedural nil-panic static analyzer
+        settings:
+          include-pkgs: github.com/otuschhoff/adbind
+          pretty-print: "false"
+          group-error-messages: "false"
+          exclude-test-files: "false"
+
+  exclusions:
+    rules:
+      # Relax complexity, global-table, and error-wrapping rules in test files
+      - path: _test\.go
+        linters:
+          - gocognit
+          - gochecknoglobals
+          - wrapcheck
+          - exhaustruct_v5
+          - forbidigo

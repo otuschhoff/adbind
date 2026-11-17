@@ -1058,13 +1058,16 @@ Line-local directives preserve intentional nil-context rejection tests
 and the legacy temporary-Accept retry contract; there is no broad suppression
 or temporary diagnostic baseline.
 [golangci-lint v2.15.0](https://github.com/golangci/golangci-lint/releases/tag/v2.15.0)
-adds the ten explicit correctness analyzers in [.golangci.yml](.golangci.yml),
-including tests, all maintained packages and both Linux/Windows build selections.
-It requires explained, linter-specific suppressions. `make lint-tools` installs
-the pinned tools, including the separate module-plugin report binary described
-below; a wrong version or failed version command fails the gate.
-This is an agreed high-signal policy, not a default-linter-clean claim. The
-current inventory and phased remediation are maintained in the
+runs the explicit blocking policy in [.golangci.yml](.golangci.yml).
+Root, SDK and consumer Make targets and native Windows CI use the pinned
+`golangci-lint-report` module-plugin binary because this profile enables
+NilAway; the stock binary is retained as its builder. NilAway analyzes
+`github.com/otuschhoff/adbind`, including tests, with ungrouped diagnostics.
+`make lint-tools` installs both binaries; a missing plugin binary, wrong
+fingerprint or failed version command fails the gate before analysis.
+The expanded blocking policy still has diagnostic debt and an outstanding
+policy-contract test mismatch; fixing plugin loading does not make it green.
+The current inventory and phased remediation are maintained in the
 [consolidated review](REFACTORING.md#r4--p2-the-broader-lint-backlog-needs-contract-based-ownership),
 not duplicated here.
 Linux CI installs prerequisites before the offline gate; Windows 2022/2025 CI
@@ -1080,6 +1083,7 @@ and SDK dependency manifests do not acquire lint dependencies.
 
 ```bash
 make lint-tools                       # online: standard tools + pinned plugin build
+make golangci sdk-golangci            # offline: blocking profile, with NilAway
 make lint-report                      # offline: root + SDK, native GOOS/amd64
 make lint-report LINT_REPORT_GOOS=windows  # Windows/amd64 analysis, not native execution
 make sdk-lint-report                  # offline: SDK only

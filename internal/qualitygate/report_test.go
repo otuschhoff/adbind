@@ -28,7 +28,7 @@ func TestRequestedAnalyzerConfiguration(t *testing.T) {
 		}
 		return body
 	}
-	var report struct {
+	type analyzerConfiguration struct {
 		Version string
 		Run     struct {
 			Tests   bool
@@ -56,6 +56,7 @@ func TestRequestedAnalyzerConfiguration(t *testing.T) {
 			Unique    bool `yaml:"uniq-by-line"`
 		}
 	}
+	var report analyzerConfiguration
 	if err := yaml.Unmarshal(read(".golangci-report.yml"), &report); err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +81,18 @@ func TestRequestedAnalyzerConfiguration(t *testing.T) {
 		nilaway.Settings["exclude-test-files"] != "false" ||
 		nilaway.Settings["group-error-messages"] != "false" {
 		t.Fatal("official NilAway module analysis scope or diagnostic grouping changed")
+	}
+	var blocking analyzerConfiguration
+	if err := yaml.Unmarshal(read(".golangci.yml"), &blocking); err != nil {
+		t.Fatal(err)
+	}
+	blockingNilaway := blocking.Linters.Settings.Custom["nilaway"]
+	if !slices.Contains(blocking.Linters.Enable, "nilaway") ||
+		blockingNilaway.Type != "module" ||
+		blockingNilaway.Settings["include-pkgs"] != nilaway.Settings["include-pkgs"] ||
+		blockingNilaway.Settings["exclude-test-files"] != "false" ||
+		blockingNilaway.Settings["group-error-messages"] != "false" {
+		t.Fatal("blocking NilAway must analyze owned packages and tests using the official module adapter")
 	}
 	var build struct {
 		Version, Name string
@@ -108,6 +121,9 @@ func TestRequestedAnalyzerConfiguration(t *testing.T) {
 	makefile := string(read("Makefile"))
 	for _, required := range []string{
 		"GOLANGCI_REPORT_VERSION := " + version,
+		"golangci: lint-plugin-tool-check",
+		"sdk-golangci: lint-plugin-tool-check",
+		"lint-report-tool-check: lint-plugin-tool-check",
 		"check: quality resources query-support build test vet race shuffle " +
 			"sdk-check sdk-dns-consumer-check sdk-combined-consumer-check lint-report",
 		"sdk-check: sdk-quality sdk-build sdk-test sdk-vet sdk-race sdk-shuffle sdk-lint-report",
@@ -119,8 +135,15 @@ func TestRequestedAnalyzerConfiguration(t *testing.T) {
 		}
 	}
 	workflow := string(read(".github/workflows/check.yml"))
+	var workflowConfiguration map[string]any
+	if err := yaml.Unmarshal([]byte(workflow), &workflowConfiguration); err != nil {
+		t.Fatal(err)
+	}
 	for _, required := range []string{"goos: [linux, windows]", "make lint-report LINT_REPORT_GOOS=${{ matrix.goos }}",
-		"if: always()", "path: lint-reports/"} {
+		"if: always()", "path: lint-reports/",
+		"& $golangciBuilder custom --destination",
+		`"bin/golangci-lint-report.exe"`,
+		`$version -ne "` + version + `"`} {
 		if !strings.Contains(workflow, required) {
 			t.Fatalf("missing independent platform report/upload wiring: %s", required)
 		}
