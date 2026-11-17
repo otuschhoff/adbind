@@ -13,25 +13,36 @@ import (
 )
 
 func TestConfiguredBoundedLoggingOwnerAndSinkBounds(t *testing.T) {
-	settings, err := effectiveLogging(&LoggingConfig{EventLog: EventLogConfig{Enabled: new(false)},
-		File: FileLogConfig{Enabled: new(true), Path: filepath.Join(t.TempDir(), "private", "adbind.jsonl")}}, "example.test")
+	settings, err := effectiveLogging(&LoggingConfig{
+		EventLog: EventLogConfig{Enabled: new(false)},
+		File:     FileLogConfig{Enabled: new(true), Path: filepath.Join(t.TempDir(), "private", "adbind.jsonl")},
+	}, "example.test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	logger, err := settings.NewLogger(logging.Options{Debug: true, DisableConsole: true,
-		Structured: &logging.DispatcherOptions{Generation: 11, Instance: "qualification"}})
+	logger, err := settings.NewLogger(logging.Options{
+		Debug: true, DisableConsole: true,
+		Structured: &logging.DispatcherOptions{Generation: 11, Instance: "qualification"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if closeErr := logger.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	logger.Info("compatible info")
 	logger.Warnf("compatible %s", "warning")
 	logger.Debugf("password=%s", "never-write-this")
-	if err := logger.Emit(logging.Event{ID: logging.EventListener, Severity: logging.SevError, Component: "listener",
-		CorrelationID: "request-1", Endpoint: "127.0.0.1:389", Outcome: "failed", ErrorCode: "bind_failed"}); err != nil {
-		t.Fatal(err)
+	if emitErr := logger.Emit(logging.Event{
+		ID: logging.EventListener, Severity: logging.SevError, Component: "listener",
+		CorrelationID: "request-1", Endpoint: "127.0.0.1:389", Outcome: "failed", ErrorCode: "bind_failed",
+	}); emitErr != nil {
+		t.Fatal(emitErr)
 	}
-	if err := logger.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := logger.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	data, err := os.ReadFile(settings.FilePath)
 	if err != nil || strings.Contains(string(data), "never-write-this") {
@@ -42,9 +53,9 @@ func TestConfiguredBoundedLoggingOwnerAndSinkBounds(t *testing.T) {
 		t.Fatal("close did not flush bounded queue", len(lines))
 	}
 	var event logging.Event
-	if err := json.Unmarshal([]byte(lines[3]), &event); err != nil || event.ID != logging.EventListener || event.CorrelationID != "request-1" ||
+	if decodeErr := json.Unmarshal([]byte(lines[3]), &event); decodeErr != nil || event.ID != logging.EventListener || event.CorrelationID != "request-1" ||
 		event.Instance != "qualification" || event.Generation != 11 {
-		t.Fatal("shared event identity lost", event, err)
+		t.Fatal("shared event identity lost", event, decodeErr)
 	}
 	health := logger.Health()
 	found := false
@@ -64,12 +75,16 @@ func TestConfiguredBoundedLoggingOwnerAndSinkBounds(t *testing.T) {
 	} {
 		invalid := settings
 		change(&invalid)
-		if owner, err := invalid.NewLogger(logging.Options{DisableConsole: true}); err == nil {
-			owner.Close()
+		owner, ownerErr := invalid.NewLogger(logging.Options{DisableConsole: true})
+		if owner != nil {
+			if closeErr := owner.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		}
+		if ownerErr == nil || owner != nil {
 			t.Fatal("unimplemented/misconfigured sink silently accepted", invalid)
 		}
 	}
-
 }
 
 func TestConfiguredLoggingLimitBoundaries(t *testing.T) {

@@ -6,8 +6,10 @@ plugin loading and scope are fixed. The expanded blocking gate still fails
 on diagnostics and its independent old-policy contract, as detailed below.
 **Latest owner batches:** configuration filesystem and Kerberos diagnostic
 causes, followed by temporary-file ownership and logging-configuration context
-and constructor policy separation on `04ac34f` plus the R4 changes below; these
-selected reports do not replace the full inventory.
+and constructor/fixture ownership follow-ups, Unix configuration and Linux
+join-identity fixtures, and diagnostic LDAP close-error/local-variable handling
+on `37ada1e` plus the R4 changes below; these selected reports do not replace
+the full inventory.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -1157,6 +1159,363 @@ other configuration boundaries; diagnostic lifecycle/output work; and the
 expanded gate's old-policy contract. This closes the constructor-complexity
 follow-up, not those separate contracts.
 
+#### Logging owner test cleanup
+
+**Source:** `37ada1e` plus this follow-up. The bounded owner control in
+[logging tests](pkg/config/logging_test.go) now registers checked cleanup
+immediately after logger construction, so an earlier assertion failure cannot
+skip draining the owned dispatcher. The explicit checked close still precedes
+file readback and the four-event flush/identity/queue assertions. The subsequent
+cleanup uses the logger's existing idempotent close contract.
+
+Invalid-configuration cases close every unexpected returned owner, check close
+errors and require both a nil owner and a non-nil rejection error. Emit/close/
+decode error names no longer shadow the file/configuration error, and JSON
+failure reporting now uses the actual decode error instead of the earlier
+file-read error. Configured formatting is applied to the test file. Production
+behavior, public APIs and lint policy are unchanged.
+
+| Selected owner occurrences | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| errcheck | 12 | 11 | 10 | 9 |
+| gosec | 10 | 9 | 3 | 2 |
+| govet | 31 | 29 | 24 | 22 |
+| gofumpt | 27 | 26 | 14 | 13 |
+| **All analyzer families** | **311** | **306** | **226** | **221** |
+
+These are five diagnostic occurrences per selection, not five independent
+production defects: `errcheck` and `gosec` both reported the same unchecked
+test close. Other family counts are unchanged. Both
+[production logging configuration](pkg/config/logging.go) and its primary
+[test file](pkg/config/logging_test.go) now have zero configured findings.
+All **40 enabled entries** remain unchanged; typecheck and `errorlint` remain
+zero. Receipts: `lint-reports/r4-logging-test-after-{linux,windows}.{json,txt}`,
+compared with `r4-logger-prepare-after`.
+
+**Qualification:** complete configuration/logging and application-command/
+Windows-service consumer normal tests, ten shuffled race iterations of
+configured-owner controls, configuration vet and Windows/amd64 configuration
+test cross-compilation pass. The original flush, redaction, event identity,
+sink bounds and constructor characterization assertions remain active.
+Native Windows execution and a clean whole-product gate are not claimed.
+
+**Remaining:** cleanup findings in separate syslog/certificate fixtures,
+other configuration boundaries, diagnostic lifecycle/output work and the
+expanded gate's old-policy contract. This closes only the primary logging
+owner test's cleanup/shadow/formatting debt.
+
+#### Private certificate fixture ownership
+
+**Source:** `37ada1e` plus the preceding logging-owner control and
+this follow-up. The [certificate identity fixture](pkg/config/syslog_certificate_test.go)
+now closes its private file before evaluating the write result and joins write
+and close errors, instead of discarding a close failure on the write-error
+path. Error names and configured formatting remove its shadow/style findings.
+All five existing invalid-identity cases remain active.
+
+The [Unix private-file helper](pkg/config/syslog_private_unix_test.go) now opens
+the fixture's parent with `os.OpenRoot` and creates only its basename through
+that root, rather than suppressing `gosec` or relying on lexical path cleaning.
+It retains exclusive creation and private directory/file modes. The root is
+closed before returning the independent file owner; open/root-close failures
+are joined, with any created file handle closed before returning an error.
+This is test-fixture ownership, not a new production file API or an assertion
+about arbitrary untrusted parent paths.
+
+Three new Unix cases pass against both the preceding helper and the rooted
+implementation. The successful-ownership case verifies that the returned
+handle remains writable and privately readable, and that duplicate creation
+preserves the existing bytes and `os.ErrExist`. The parent-file and symlink
+subtests each require filesystem provenance, no returned owner and unchanged
+target bytes. Windows keeps its existing ACL-aware creation helper.
+
+| Selected owner occurrences | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| errcheck | 11 | 10 | 9 | 8 |
+| gofumpt | 26 | 24 | 13 | 12 |
+| gosec | 9 | 7 | 2 | 1 |
+| govet | 29 | 28 | 22 | 21 |
+| **All analyzer families** | **306** | **300** | **221** | **217** |
+
+Other family counts are unchanged. The two fixture files have zero configured
+findings where built, and the previously cleaned primary logging production/
+test files remain clean. All **40 enabled entries** remain unchanged; typecheck
+and `errorlint` remain zero. These are diagnostic occurrences, not independent
+defect counts; Unix-only analysis accounts for the different platform deltas.
+Receipts: `lint-reports/r4-cert-fixture-after-{linux,windows}.{json,txt}`,
+compared with `r4-logging-test-after`.
+
+**Qualification:** complete configuration/logging normal tests, three shuffled
+full configuration race iterations, ten additional shuffled race iterations
+of private-file, invalid-identity, bounded-input and mTLS controls, configuration
+vet and Windows/amd64 configuration-test cross-compilation pass. Fixtures use
+private temporary paths and the existing loopback mTLS peer, not live AD/KDC
+or production collectors. No production source, lint policy or dependency was
+changed; native Windows execution is not claimed.
+
+**Remaining:** the network syslog fixture's listener/connection/sink cleanup,
+deadline/error reporting and goroutine lifecycle; other configuration
+boundaries; diagnostic output/lifecycle work; and the broader red gate.
+The networking fixture is intentionally not mixed into this file-ownership
+batch.
+
+#### Network syslog fixture lifecycle
+
+**Source:** `37ada1e` plus the preceding owner/certificate fixture batches and
+this follow-up. The [network syslog fixtures](pkg/config/syslog_test.go) now
+share a single-connection collector owner with finite wait and I/O deadlines.
+Waiting on cancellation closes the listener and any accepted connection, joins
+the worker, and only then returns the joined context/operation/cleanup failures.
+Cleanup also joins the worker on earlier test failure and reports unobserved errors.
+Memoized close/wait operations prevent duplicate physical closes or replay.
+
+The recovery fixture still requires a loss summary before the normal event
+and checks the surviving local diagnostics. The mTLS fixture still verifies
+host/additional CA trust and the client certificate. Listener reservation,
+logger, connection, listener and sink closes are now checked; private-key
+fixture writes join close errors; deadline setup and address parsing no longer
+discard errors. JSON/numeric/read failures retain their actual causes rather
+than becoming generic unexpected-EOF results. No production logger/transport
+implementation or policy is changed.
+
+Six lifecycle cases cover cancellation during accept/read, an already-expired
+parent deadline, receive failure, deadline-setup failure and successful receipt.
+They check joined callbacks, exact accept/physical-close counts, original typed
+network-error identity, context causes and repeated waiting without replay.
+The successful result remains successful after later cancellation and waiting.
+Ten frame cases cover inclusive minimum/maximum payloads, exact binary bytes,
+empty/incomplete input, malformed numeric lengths, zero/oversized lengths,
+truncated bodies and bounded prefix buffering. Parser/EOF causes remain typed.
+
+| Selected owner occurrences | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| errcheck | 10 | 3 | 8 | 1 |
+| gofumpt | 24 | 23 | 12 | 11 |
+| gosec | 7 | 6 | 1 | 0 |
+| govet | 28 | 19 | 21 | 12 |
+| **All analyzer families** | **300** | **282** | **217** | **199** |
+
+Other family counts are unchanged. The network fixture now has zero configured
+findings, as do the previously cleaned primary logging and certificate/Unix
+helper files where built. All **40 enabled entries** remain unchanged;
+`errorlint` and typecheck remain zero. These are selected diagnostic occurrences,
+not independent defects or whole-project security/quality certification.
+Receipts: `lint-reports/r4-syslog-network-after-{linux,windows}.{json,txt}`,
+compared with `r4-cert-fixture-after`.
+
+**Qualification:** complete configuration/logging normal tests, twenty shuffled
+race iterations of lifecycle/framing/recovery/mTLS controls, three shuffled
+full configuration race iterations, configuration vet and Windows/amd64 test
+cross-compilation pass. Fixtures use private loopback peers and temporary
+files; there are no live AD/KDC or production collector exchanges. Native
+Windows execution and a clean full product gate are not claimed.
+
+**Remaining:** other configuration/test owners, the legacy diagnostic's LDAP
+close/output/per-candidate cause handling, separate R19 lifecycle work and the
+expanded gate's old-policy contract. This closes the scoped logging/syslog
+fixture findings without changing the broader backlog's status.
+
+#### Unix configuration fixture ownership and result assertions
+
+**Source:** `37ada1e` plus the preceding owner/fixture batches and this follow-up.
+The [Unix configuration tests](pkg/config/config_test.go) now create the empty
+validation keytab inside `t.TempDir()` with `0o600` permissions, using a checked
+`os.WriteFile` instead of retaining a manually closed/unlinked global temporary
+file. The test framework owns directory removal and reports cleanup failures.
+Synthetic configuration files containing bind credentials also use `0o600`.
+The existing successful Kerberos validation and missing-keytab cause controls
+remain intact; these fixtures are not real credentials or parsed keytabs.
+
+TLS migration checks now explicitly reject a nil successful load before
+validation/trust access. Snapshot controls assert a non-nil snapshot and the
+expected Kerberos policy before mutation, including each restart-policy clone.
+The snapshot variable no longer shadows the built-in `copy`. Existing isolation,
+reload rejection, TLS migration and exact validation-error assertions remain.
+These are strengthened test-result assertions, not a production nil fallback.
+
+| Selected owner occurrences | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| errcheck | 3 | 1 | 1 | 1 |
+| gci | 5 | 4 | 5 | 5 |
+| gofumpt | 23 | 22 | 11 | 11 |
+| gosec | 6 | 3 | 0 | 0 |
+| nilaway | 70 | 65 | 20 | 20 |
+| revive | 107 | 106 | 103 | 103 |
+| **All analyzer families** | **282** | **269** | **199** | **199** |
+
+Other family counts and all **40 enabled entries** are unchanged; `errorlint`
+and typecheck remain zero. The configuration fixture is now clean, as are the
+five previously cleaned logging/syslog files where built. One removed NilAway
+occurrence was reported in the production trust accessor but originated from
+the test's unchecked load result; no production file changed. No diagnostics
+were added anywhere in the selected reports. Windows counts are unchanged
+because this file is excluded there. These are diagnostic occurrences, not
+independent defects or a whole-product clean-gate claim.
+Receipts: `lint-reports/r4-config-fixture-after-{linux,windows}.{json,txt}`,
+compared with `r4-syslog-network-after`.
+
+**Qualification:** full configuration/logging normal tests, twenty shuffled
+focused configuration race iterations, three shuffled full configuration race
+iterations, configuration vet, Windows/amd64 test cross-compilation, planning
+links/anchors and whitespace checks pass. No dependencies, production source
+or lint policy changed. No live AD/KDC operations or native Windows execution
+are claimed.
+
+**Remaining:** Linux join-identity fixture permissions/result assertions, the
+legacy diagnostic's LDAP close/output/per-candidate cause handling, other
+configuration findings, separate R19 lifecycle work and the broader red gate.
+
+#### Linux join-identity fixture ownership and result assertions
+
+**Source:** `37ada1e` plus the preceding owner/fixture batches and this follow-up.
+The [Linux join-identity fixtures](pkg/config/join_identity_linux_test.go) now
+create pending markers and identity metadata privately with `0o600` permissions.
+`t.TempDir()` already provides a private directory, so the redundant directory
+chmod is removed. Identity marshaling and file writing are checked separately:
+a write failure now reports the actual write error instead of a stale nil
+marshal error. Production ownership/permission rules are unchanged; the
+lower-level [identity tests](pkg/keytabutil/join_identity_test.go) retain their
+existing root-owned `0644` metadata contract.
+
+Named plan/runtime pending-marker controls now require a nil configuration and
+a pending-ownership error, not merely any failure. Offline planning must still
+succeed without reading the marker. Explicit-path rejection controls likewise
+require no configuration on failure. Load and snapshot results are checked
+before dereference; the same-account KVNO control additionally proves snapshot
+mutation does not alter the original metadata. Existing different-account
+restart, root-controlled handoff, principal-conflict and matching-principal
+assertions remain, with explicit non-nil success checks.
+
+| Selected owner occurrences | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| gofumpt | 22 | 21 | 11 | 11 |
+| gosec | 3 | 0 | 0 | 0 |
+| nilaway | 65 | 62 | 20 | 20 |
+| **All analyzer families** | **269** | **262** | **199** | **199** |
+
+Other family counts and all **40 enabled entries** are unchanged; `errorlint`
+and typecheck remain zero. The join-identity fixture and six previously cleaned
+configuration/logging/syslog files have zero configured findings where built.
+No diagnostics were added in either selected report. An initially introduced
+write-error shadow warning was corrected and the final code requalified.
+Windows counts are unchanged because the fixture is Linux-only. These are
+selected diagnostic occurrences, not a clean whole-product gate or a
+whole-product security certification.
+Receipts: `lint-reports/r4-join-fixture-after-{linux,windows}.{json,txt}`,
+compared with `r4-config-fixture-after`.
+
+**Qualification:** complete configuration/keytabutil normal tests, twenty
+shuffled focused join/identity race iterations, three shuffled full
+configuration/keytabutil race iterations, vet for both packages,
+Windows/amd64 configuration test cross-compilation, planning links/anchors and
+whitespace checks pass. Execution used UID 1000: pending-marker refusal,
+runtime-owned metadata rejection, offline planning and reload/snapshot controls
+ran; root-success handoff/conflict/decoding branches were compiled but not
+executed. Native Windows execution, live AD/KDC operations and new root-owned
+publication qualification are not claimed. No production source, dependency,
+lint policy or SDK publication changed.
+
+**Remaining:** the legacy diagnostic's LDAP close/output/per-candidate cause
+handling, other configuration findings, separate R19 lifecycle work and the
+expanded gate's old-policy contract.
+
+#### Diagnostic LDAP close-error ownership
+
+**Source:** `37ada1e` plus the preceding owner/fixture batches and this follow-up.
+The [legacy diagnostic](cmd/krbdiag/main.go) now checks the protected LDAP
+connection's deferred close through a private finalizer. A close failure gains
+connection/diagnostic context and is joined with the already-known operation
+result; a successful close preserves that result. The earlier temporary
+Kerberos configuration cleanup still runs afterward and joins its own cause.
+A successful bind followed by a failed close now returns a command error
+instead of silent success, without claiming the bind itself failed.
+
+Six [offline controls](cmd/krbdiag/main_test.go) cover success, operation
+failure, close failure, both failures, a wrapped close failure, and combined
+operation/close/temporary-cleanup failures. They require exactly one close
+invocation, operation-before-close-before-temporary-cleanup ordering, original
+typed socket/filesystem provenance, nested EOF/permission causes and contextual
+close text. There is no cleanup retry, new bind attempt or discovery replay.
+The finalizer operates only on the already-owned connection; it does not
+change dialing, TLS/GSSAPI authentication, deadlines or credential sources.
+
+| Selected owner occurrences | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| errcheck | 1 | 0 | 1 | 0 |
+| gci | 4 | 3 | 5 | 4 |
+| **All analyzer families** | **262** | **260** | **199** | **197** |
+
+Other family counts and all **40 enabled entries** are unchanged; `errorlint`
+and typecheck remain zero. Configured formatting also resolves the command's
+import-group finding. The finalizer adds no complexity/other findings; the
+complete diagnostic test file and the seven previously cleaned configuration
+files remain lint-clean where built. There are no added owner diagnostic
+identities (ignoring line-number shifts in existing shadow messages).
+Module-file diagnostics remain excluded from owner counts: this rerun reports
+the same pre-existing local-replacement policy message twice instead of once.
+These are selected occurrences, not a green expanded/full-product lint gate.
+Receipts: `lint-reports/r4-diagnostic-close-after-{linux,windows}.{json,txt}`,
+compared with `r4-join-fixture-after`.
+
+**Qualification:** complete diagnostic/configuration/logging normal tests,
+twenty shuffled complete diagnostic race iterations, diagnostic vet,
+Linux and Windows/amd64 command builds, Windows/amd64 diagnostic test
+cross-compilation, planning links/anchors and whitespace checks pass. The
+new controls use injected closers/errors and require no live AD/KDC service;
+they do not qualify a real authenticated LDAP session or a new connection
+drain/deadline contract. Native Windows execution is not claimed. No SDK,
+dependency, lint policy or unrelated daemon code changed.
+
+**Remaining:** diagnostic output failures, per-candidate cause aggregation,
+LDAP preparation context and existing command complexity/shadow findings;
+other configuration debt, separate R19 lifecycle work and the broader red gate.
+
+#### Diagnostic local error/result clarity and principal parsing
+
+**Source:** `37ada1e` plus the preceding owner/fixture batches and this follow-up.
+The [diagnostic command](cmd/krbdiag/main.go) now uses purpose-specific
+validation/login/ticket/bind error variables rather than shadowing earlier
+operation errors. TGT, cross-realm TGT and service-ticket expiries have distinct
+names; the service expiry still supplies both final ticket-expiry messages.
+Calls, ordering, error wrapping, log text, ticket selection, temporary-file
+cleanup and LDAP close ownership are unchanged.
+
+The principal splitter uses `strings.Cut` instead of index/slicing logic, while
+retaining its first-`@` split and empty/missing-realm fallback. The separate SPN
+realm stripper deliberately retains last-`@` semantics. Twelve principal and
+eight SPN [characterization cases](cmd/krbdiag/main_test.go) passed before and
+after the production edit. They cover empty components, explicit/fallback
+realms, multiple delimiters, service instances, case/whitespace preservation
+and exact binary string bytes. These helpers remain splitters, not validators;
+the controls do not authorize malformed principals for authentication.
+
+| Selected owner occurrences | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| gocritic | 1 | 0 | 1 | 0 |
+| govet | 19 | 13 | 12 | 6 |
+| **All analyzer families** | **260** | **253** | **197** | **190** |
+
+Other family counts and all **40 enabled entries** are unchanged; `errcheck`,
+`errorlint` and typecheck remain zero. The diagnostic production file now has
+zero configured shadow findings, and the complete diagnostic test file remains
+clean, as do the seven previously cleaned configuration files where built.
+No owner diagnostic identities were added. These are selected diagnostic
+occurrences, not independent defect counts or a green whole-product gate.
+Receipts: `lint-reports/r4-diagnostic-locals-after-{linux,windows}.{json,txt}`,
+compared with `r4-diagnostic-close-after`.
+
+**Qualification:** complete diagnostic/configuration/logging normal tests,
+twenty shuffled complete diagnostic race iterations, diagnostic vet,
+Linux and Windows/amd64 command builds, Windows/amd64 diagnostic test
+cross-compilation, planning links/anchors and whitespace checks pass. No
+dependencies, lint policy, SDK or unrelated daemon source changed. No live
+AD/KDC authentication, native Windows execution or broader lifecycle
+qualification is claimed.
+
+**Remaining:** diagnostic output failures, per-candidate cause aggregation,
+LDAP preparation context and existing command complexity; other configuration
+debt, separate R19 lifecycle work and the expanded gate's old-policy contract.
+
 ### R5 / P2: Repeated transport and compatibility paths amplify change cost
 
 **Selected DNS/Kerberos shutdown extraction complete; broader structural risk.**
@@ -1276,6 +1635,13 @@ NSCD remains deferred pending a complete host aggregation contract.
 | R4 / temporary-file ownership | Shared Kerberos configuration writer, checked single close, joined cleanup failures and offline fault controls; selected total 327 to 319 Linux / 242 to 234 Windows, not whole-project closure |
 | R4 / logging error boundaries | Six contextual external boundaries preserve typed causes and sanitized identity failures; nine offline controls, selected totals 319 to 313 Linux / 234 to 228 Windows |
 | R4 / logging constructor separation | Private preparation helpers meet the configured complexity maximum; 29 characterization cases preserve bounds, validation order and caller ownership; selected totals 313 to 311 Linux / 228 to 226 Windows |
+| R4 / logging owner test cleanup | Checked failure-safe cleanup, unchanged flush assertions and accurate decode-error reporting; both primary logging files lint-clean, selected totals 311 to 306 Linux / 226 to 221 Windows |
+| R4 / private certificate fixtures | Joined write/close failures and root-confined exclusive Unix creation, three ownership cases; selected totals 306 to 300 Linux / 221 to 217 Windows |
+| R4 / network syslog fixtures | Joined bounded collector ownership, checked cleanup and sixteen lifecycle/framing controls preserve recovery/mTLS; selected totals 300 to 282 Linux / 217 to 199 Windows |
+| R4 / Unix configuration fixtures | Test-directory-owned private keytab/config files and explicit load/snapshot assertions; selected totals 282 to 269 Linux / 199 unchanged Windows; fixture lint-clean |
+| R4 / Linux join-identity fixtures | Private metadata fixtures, actual write failures and explicit pending/load/snapshot assertions; selected totals 269 to 262 Linux / 199 unchanged Windows; non-root execution limits recorded |
+| R4 / diagnostic LDAP close | Contextual close failures join known operation and later temporary cleanup causes; six offline controls, selected totals 262 to 260 Linux / 199 to 197 Windows; selected errcheck zero |
+| R4 / diagnostic locals and parsing | Six shadow findings and redundant splitting logic removed; twenty before/after parsing controls, selected totals 260 to 253 Linux / 197 to 190 Windows |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |

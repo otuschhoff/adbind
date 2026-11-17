@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -48,21 +49,18 @@ func TestSyslogClientCertificateRejectsInvalidIdentity(t *testing.T) {
 			}
 			root := t.TempDir()
 			publicPath, privatePath := filepath.Join(root, "client.pem"), filepath.Join(root, "private", "client.key")
-			if err := os.WriteFile(publicPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Certificate[0]}), 0600); err != nil {
-				t.Fatal(err)
+			if writeErr := os.WriteFile(publicPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Certificate[0]}), 0o600); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 			file, err := openSyslogTestPrivate(privatePath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := file.Write(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})); err != nil {
-				file.Close()
-				t.Fatal(err)
+			_, writeErr := file.Write(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+			if ioErr := errors.Join(writeErr, file.Close()); ioErr != nil {
+				t.Fatal(ioErr)
 			}
-			if err := file.Close(); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := syslogClientCertificate(publicPath, privatePath); err == nil {
+			if _, identityErr := syslogClientCertificate(publicPath, privatePath); identityErr == nil {
 				t.Fatal("invalid client credential accepted")
 			}
 		})

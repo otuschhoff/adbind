@@ -11,13 +11,14 @@ import (
 	"os"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	appconfig "github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/spf13/cobra"
 )
 
 func main() {
@@ -68,8 +69,8 @@ func runLegacyDiscovery(configPath string, debug bool) (resultErr error) {
 	if err != nil {
 		return fmt.Errorf("failed to load configuration: %w", err)
 	}
-	if err := cfg.Validate(); err != nil {
-		return fmt.Errorf("invalid LDAP diagnostic configuration: %w", err)
+	if validateErr := cfg.Validate(); validateErr != nil {
+		return fmt.Errorf("invalid LDAP diagnostic configuration: %w", validateErr)
 	}
 
 	if cfg.Kerberos == nil || cfg.Kerberos.Keytab == "" || cfg.Kerberos.Principal == "" {
@@ -114,15 +115,15 @@ func runLegacyDiscovery(configPath string, debug bool) (resultErr error) {
 	krb5.NewConfigBuilder().EnsureTGSOptions(krbClient.Config)
 
 	log.Println("[STEP 1] gokrb5 Login + GetServiceTicket")
-	if err := krbClient.Login(); err != nil {
-		return fmt.Errorf("login failed: %w", err)
+	if loginErr := krbClient.Login(); loginErr != nil {
+		return fmt.Errorf("login failed: %w", loginErr)
 	}
 	var ticketOK bool
 	for _, spn := range spnCandidates {
 		ticketSPN := stripSPNRealm(spn)
 		log.Printf("Attempting GetServiceTicket for %s", ticketSPN)
-		if _, _, err := krbClient.GetServiceTicket(ticketSPN); err != nil {
-			log.Printf("GetServiceTicket failed for %s: %v", ticketSPN, err)
+		if _, _, ticketErr := krbClient.GetServiceTicket(ticketSPN); ticketErr != nil {
+			log.Printf("GetServiceTicket failed for %s: %v", ticketSPN, ticketErr)
 			continue
 		}
 		log.Printf("GetServiceTicket succeeded for %s", ticketSPN)
@@ -157,7 +158,7 @@ func runLegacyDiscovery(configPath string, debug bool) (resultErr error) {
 	if err != nil {
 		return fmt.Errorf("failed to connect to protected LDAP: %w", err)
 	}
-	defer conn.Close()
+	defer func() { resultErr = finishLDAPDiagnostic(conn, resultErr) }()
 
 	if debug {
 		log.Println("LDAP packet dumps disabled to protect authentication tokens")
@@ -166,14 +167,14 @@ func runLegacyDiscovery(configPath string, debug bool) (resultErr error) {
 	var bindOK bool
 	for _, spn := range spnCandidates {
 		log.Printf("Attempting GSSAPI bind for %s", spn)
-		ticket, sessionKey, err := krbClient.GetServiceTicket(stripSPNRealm(spn))
-		if err != nil {
-			log.Printf("GetServiceTicket failed for %s: %v", spn, err)
+		ticket, sessionKey, ticketErr := krbClient.GetServiceTicket(stripSPNRealm(spn))
+		if ticketErr != nil {
+			log.Printf("GetServiceTicket failed for %s: %v", spn, ticketErr)
 			continue
 		}
 		gssClient := krb5.NewGSSAPIClient(krbClient, ticket, sessionKey, debug)
-		if err := conn.GSSAPIBind(gssClient, spn, ""); err != nil {
-			log.Printf("GSSAPI bind failed for %s: %v", spn, err)
+		if bindErr := conn.GSSAPIBind(gssClient, spn, ""); bindErr != nil {
+			log.Printf("GSSAPI bind failed for %s: %v", spn, bindErr)
 			continue
 		}
 		log.Printf("GSSAPI bind succeeded for %s", spn)
@@ -185,6 +186,13 @@ func runLegacyDiscovery(configPath string, debug bool) (resultErr error) {
 	}
 	log.Println("GSSAPI bind: OK")
 	return nil
+}
+
+func finishLDAPDiagnostic(conn io.Closer, operationErr error) error {
+	if closeErr := conn.Close(); closeErr != nil {
+		return errors.Join(operationErr, fmt.Errorf("close protected LDAP diagnostic connection: %w", closeErr))
+	}
+	return operationErr
 }
 
 func runTGS(configPath string, spn string) (resultErr error) {
@@ -283,11 +291,16 @@ func runTGS(configPath string, spn string) (resultErr error) {
 	// Step 1: Get TGT for joined realm
 	log.Println("[STEP 1] Getting TGT for joined realm")
 	log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Kerberos.Principal, principalRealm, kdcJoined)
-	if err := krbClient.Login(); err != nil {
-		return fmt.Errorf("login failed: %w", err)
+	if loginErr := krbClient.Login(); loginErr != nil {
+		return fmt.Errorf("login failed: %w", loginErr)
 	}
-	expiry, _ := ticketCache.GetTGTExpiry(krbClient, principalRealm)
-	log.Printf("[KRB5] AS-REP principal=%s realm=%s (expires: %s)", cfg.Kerberos.Principal, principalRealm, ticketCache.FormatExpiry(expiry))
+	tgtExpiry, _ := ticketCache.GetTGTExpiry(krbClient, principalRealm)
+	log.Printf(
+		"[KRB5] AS-REP principal=%s realm=%s (expires: %s)",
+		cfg.Kerberos.Principal,
+		principalRealm,
+		ticketCache.FormatExpiry(tgtExpiry),
+	)
 
 	// Step 2: If cross-realm, get cross-realm TGT
 	if isCrossRealm {
@@ -295,11 +308,16 @@ func runTGS(configPath string, spn string) (resultErr error) {
 		crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", spnRealm, principalRealm)
 		crossRealmSPN := stripSPNRealm(crossRealmTGT)
 		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined)
-		if _, _, err := krbClient.GetServiceTicket(crossRealmSPN); err != nil {
-			return fmt.Errorf("failed to get cross-realm TGT %s: %w", crossRealmTGT, err)
+		if _, _, ticketErr := krbClient.GetServiceTicket(crossRealmSPN); ticketErr != nil {
+			return fmt.Errorf("failed to get cross-realm TGT %s: %w", crossRealmTGT, ticketErr)
 		}
-		expiry, _ := ticketCache.GetTicketExpiry(krbClient, crossRealmSPN)
-		log.Printf("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmSPN, principalRealm, ticketCache.FormatExpiry(expiry))
+		crossRealmExpiry, _ := ticketCache.GetTicketExpiry(krbClient, crossRealmSPN)
+		log.Printf(
+			"[KRB5] TGS-REP spn=%s realm=%s (expires: %s)",
+			crossRealmSPN,
+			principalRealm,
+			ticketCache.FormatExpiry(crossRealmExpiry),
+		)
 
 		// Step 3: Get TGS ticket from target realm KDC
 		log.Println("[STEP 3] Getting TGS ticket from target realm")
@@ -316,8 +334,15 @@ func runTGS(configPath string, spn string) (resultErr error) {
 		return fmt.Errorf("failed to get service ticket for %s: %w", ticketSPN, err)
 	}
 
-	expiry, _ = ticketCache.GetTicketExpiry(krbClient, ticketSPN)
-	log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, ticketCache.FormatExpiry(expiry))
+	serviceExpiry, _ := ticketCache.GetTicketExpiry(krbClient, ticketSPN)
+	log.Printf(
+		"[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)",
+		ticketSPN,
+		ticket.Realm,
+		ticket.EncPart.EType,
+		ticket.EncPart.KVNO,
+		ticketCache.FormatExpiry(serviceExpiry),
+	)
 
 	log.Println("")
 	log.Println("[SUCCESS] TGS ticket acquired successfully")
@@ -325,7 +350,7 @@ func runTGS(configPath string, spn string) (resultErr error) {
 	log.Printf("Realm: %s", ticket.Realm)
 	log.Printf("Encryption type: %d", ticket.EncPart.EType)
 	log.Printf("Key version number: %d", ticket.EncPart.KVNO)
-	log.Printf("Expires: %s", ticketCache.FormatExpiry(expiry))
+	log.Printf("Expires: %s", ticketCache.FormatExpiry(serviceExpiry))
 	log.Printf("Encrypted part length: %d bytes", len(ticket.EncPart.Cipher))
 	log.Printf("Session key type: %d", etype.KeyType)
 
@@ -333,12 +358,7 @@ func runTGS(configPath string, spn string) (resultErr error) {
 }
 
 func splitPrincipal(principal, fallbackRealm string) (string, string) {
-	username := principal
-	realm := ""
-	if idx := strings.Index(principal, "@"); idx != -1 {
-		username = principal[:idx]
-		realm = principal[idx+1:]
-	}
+	username, realm, _ := strings.Cut(principal, "@")
 	if realm == "" {
 		realm = fallbackRealm
 	}
