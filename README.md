@@ -121,8 +121,15 @@ trusted server PID. See the [consolidated review and qualification gates](REFACT
 Named-pipe transport uses published go-winio v0.6.3, which fixes a lost shutdown
 signal when a pending connect races listener close
 ([upstream fix](https://github.com/microsoft/go-winio/pull/388)).
-Shutdown still joins listener I/O, active requests and state ownership; no
-timeout bypass or detached cleanup is used. Native Server 2022/2025 CI runs
+Shutdown still joins listener I/O, active requests and state ownership.
+Caller waits remain bounded: a timeout is not a successful drain. The
+generation engine retains its process-owned finalizer, diagnostic binding and
+logger until manager disposal and the reload watcher have both completed;
+only then does it restore the binding and drain logging, exactly once.
+Later close callers can rejoin with their own contexts and receive final
+cleanup errors rather than a latched earlier caller timeout. Duplicate-instance
+protection is not released on an incomplete or failed drain.
+Native Server 2022/2025 CI runs
 repeated owner/startup-failure regressions and the upstream pipe-close matrix
 in addition to the existing full normal/race/shuffle gates. This dependency
 change does not alter immutable SDK releases or authorize live AD writes.
@@ -158,6 +165,11 @@ before publication. Failed replacements retain the current generation and emit
 diagnostics. Listener/logging/domain/limit changes require restart. Publication
 disconnects old LDAP sessions, cancels their operations and drains borrowed
 generations before disposing authorization/cache/domain owners; clients reconnect.
+Proxy generation disposal is tracked asynchronously, including when its last
+borrower releases. A blocked destructor neither holds reload admission nor
+delays that request's return. It still consumes retirement capacity until
+disposal actually returns; new reloads fail at the existing two-generation
+retirement limit rather than abandoning owners.
 No winbind handler is constructed. Live status includes effective non-secret
 policy, policy revision, reload-failure/preparation state and retired-generation
 count in addition to listener/DC/log/cache/auth counters.
@@ -848,7 +860,7 @@ for explicit rejection, not reported as working AD double-layer protection.
 
 ### Runtime Reload and Host Ownership (R6)
 
-One reconciler owns the active NSS/LDAP, DNS and Kerberos generation. Every request borrows its generation until completion. Replacement LDAP/GSSAPI resources are built and RootDSE-probed before publication; DNS routes, KDC IPs and Domain router policy are copied rather than following mutable desired topology. Preparation has a 20-second budget and a final input fingerprint fence. Failed preparation or host commit keeps the previous generation selected. At most two borrowed retired generations remain alongside the current generation and one preparation; capacity exhaustion fails rather than destroying active borrowers.
+One reconciler owns the active NSS/LDAP, DNS and Kerberos generation. Every request borrows its generation until completion. Replacement LDAP/GSSAPI resources are built and RootDSE-probed before publication; DNS routes, KDC IPs and Domain router policy are copied rather than following mutable desired topology. Preparation has a 20-second budget and a final input fingerprint fence. Failed preparation or host commit keeps the previous generation selected. At most two retiring generations remain alongside the current generation and one preparation; both borrowed owners and blocked destructors consume that capacity. Protected proxy/native runtimes dispose asynchronously, while the compatibility manager retains its synchronous retirement behavior. Capacity exhaustion fails rather than destroying active borrowers.
 
 Every two seconds the daemon checks semantic config, keytab and CA contents, DC IP/SRV/site/trust state and local interface addresses. Formatting-only YAML edits do not reload. `SIGHUP` forces a retry; transient failures back off from 30 seconds to five minutes. Host-commit and credential/authorization failures wait for changed inputs or explicit reload. CLI SPN overrides remain applied after reload. Unknown YAML keys, multiple documents, oversized/nonregular inputs and recursive localhost KDC overrides are rejected.
 

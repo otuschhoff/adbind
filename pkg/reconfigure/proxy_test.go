@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
@@ -141,7 +143,7 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 		t.Fatal("retired LDAP connection retained old authorization")
 	}
 	deadline := time.Now().Add(time.Second)
-	for closed.Load() != 1 && time.Now().Before(deadline) {
+	for manager.Status().Retired != 0 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
 	if closed.Load() != 1 || manager.Status().Generation != 2 || manager.Status().Retired != 0 {
@@ -203,5 +205,142 @@ func TestProxyPreparationFailureAndInputChangeRetainGeneration(t *testing.T) {
 	response, err := manager.ForwardDNS(t.Context(), nil)
 	if err != nil || string(response) != "active" || manager.Status().Generation != 1 || discarded.Load() != 2 {
 		t.Fatal("rejected candidates broke or leaked the active generation", err, discarded.Load(), manager.Status())
+	}
+}
+
+func TestProxyRetirementIsTrackedWithoutBlockingReloadOrRelease(t *testing.T) {
+	cfg := proxyPlan(t)
+	for _, scenario := range []string{"unborrowed", "last-borrower-release"} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var version, prepared atomic.Uint32
+				var closes, retires [5]atomic.Int32
+				blocked := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+				var unblock [2]sync.Once
+				releaseOwner := func(index int) { unblock[index].Do(func() { close(blocked[index]) }) }
+				borrowed, releaseBorrow := make(chan struct{}), make(chan struct{})
+				var releaseOnce sync.Once
+				failure := [2]error{errors.New("first retired cleanup"), errors.New("second retired cleanup")}
+				manager := NewProxy(func(context.Context, *config.Config) (Candidate, error) {
+					index := prepared.Add(1) - 1
+					return Candidate{
+						LDAP:        &ldapproxy.Server{},
+						ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
+						Retire:      func() { retires[index].Add(1) },
+						ForwardDNS:  func(context.Context, []byte) ([]byte, error) { return []byte{byte(index + 1)}, nil },
+						ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) {
+							return nil, "", "", nil
+						},
+						Close: func() error {
+							closes[index].Add(1)
+							if index < 2 {
+								<-blocked[index]
+								return failure[index]
+							}
+							return nil
+						},
+					}, nil
+				})
+				defer func() {
+					releaseOnce.Do(func() { close(releaseBorrow) })
+					releaseOwner(0)
+					releaseOwner(1)
+					if err := manager.Close(context.Background()); err != nil &&
+						!errors.Is(err, failure[0]) && !errors.Is(err, failure[1]) {
+						t.Error("unexpected final cleanup error", err)
+					}
+				}()
+				source := func(context.Context) (Snapshot, error) {
+					return Snapshot{Config: cfg, Fingerprint: [32]byte{byte(version.Load())}}, nil
+				}
+				reload := func(next uint32) error {
+					t.Helper()
+					version.Store(next)
+					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+					defer cancel()
+					done := make(chan error, 1)
+					go func() { done <- manager.Reload(ctx, source, true) }()
+					synctest.Wait()
+					select {
+					case err := <-done:
+						return err
+					default:
+						t.Fatal("reload retained its gate while an old destructor was blocked")
+						return nil
+					}
+				}
+				if err := reload(1); err != nil {
+					t.Fatal(err)
+				}
+				borrowDone := make(chan error, 1)
+				if scenario == "last-borrower-release" {
+					go func() {
+						borrowDone <- manager.InspectProxy(t.Context(), func(_ *config.Config, _ Candidate, _ uint64) {
+							close(borrowed)
+							<-releaseBorrow
+						})
+					}()
+					<-borrowed
+				}
+				if err := reload(2); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "last-borrower-release" {
+					if closes[0].Load() != 0 {
+						t.Fatal("destructor started while the old generation was borrowed")
+					}
+					releaseOnce.Do(func() { close(releaseBorrow) })
+					synctest.Wait()
+					select {
+					case err := <-borrowDone:
+						if err != nil {
+							t.Fatal(err)
+						}
+					default:
+						t.Fatal("last borrower retained its request while the destructor was blocked")
+					}
+				}
+				if closes[0].Load() != 1 || manager.Status().Retired != 1 {
+					t.Fatal("blocked disposal lost retirement ownership", manager.Status())
+				}
+				if err := reload(3); err != nil {
+					t.Fatal(err)
+				}
+				if err := reload(4); !errors.Is(err, ErrCapacity) || prepared.Load() != 3 {
+					t.Fatal("blocked destructors did not consume retirement capacity", err, prepared.Load())
+				}
+				response, err := manager.ForwardDNS(t.Context(), nil)
+				if err != nil || len(response) != 1 || response[0] != 3 {
+					t.Fatal("published generation stopped serving", response, err)
+				}
+				releaseOwner(0)
+				synctest.Wait()
+				if manager.Status().Retired != 1 {
+					t.Fatal("completed disposal did not release its capacity", manager.Status())
+				}
+				if err := reload(4); err != nil || prepared.Load() != 4 {
+					t.Fatal("reload gate/capacity did not recover", err)
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				started := time.Now()
+				if err := manager.Close(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(started) != time.Second {
+					t.Fatal("shutdown exceeded its exact caller budget", err, time.Since(started))
+				}
+				if !manager.Status().Closed || manager.Status().Retired != 1 {
+					t.Fatal("shutdown forgot the remaining blocked owner", manager.Status())
+				}
+				releaseOwner(1)
+				err = manager.Close(t.Context())
+				if !errors.Is(err, failure[0]) || !errors.Is(err, failure[1]) || manager.Status().Retired != 0 {
+					t.Fatal("final drain lost typed cleanup failures or ownership", err, manager.Status())
+				}
+				for index := range 4 {
+					if closes[index].Load() != 1 || retires[index].Load() != 1 {
+						t.Fatalf("generation %d: closes=%d retires=%d", index+1, closes[index].Load(), retires[index].Load())
+					}
+				}
+			})
+		})
 	}
 }
