@@ -1,6 +1,9 @@
 # Consolidated Code Review and Refactoring Plan
 
 **Reassessed:** 2026-11-16, source `23f522d35ad5d1f5c1d2fa8b30620e13b2cf7b4c`.
+**Latest lint rerun:** 2026-11-17, `d3f5f9d` plus configuration/NilAway repairs;
+plugin loading and scope are fixed. The expanded blocking gate still fails
+on diagnostics and its independent old-policy contract, as detailed below.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -19,8 +22,13 @@ Semantic query services, generation fences, protected transport owners,
 transactional host changes and explicit privilege/live gates remain valuable.
 No evidence justifies a wholesale rewrite or generalized lifecycle framework.
 
-Fresh normal tests, configured correctness lint and vet pass in both modules.
-Nevertheless, source review identifies cancellation/drain gaps, a software
+Normal tests, configured correctness lint and vet passed at the previously
+qualified sources. The expanded blocking configuration is not green:
+NilAway now runs on owned packages, but promoted diagnostics remain and the
+old ten-analyzer policy contract still fails. NilAway-specific normal/race
+controls and vet pass. Separate diagnostic inventories and the earlier
+23-analyzer report receipts are not a successful full-gate receipt.
+Source review identifies cancellation/drain gaps, a software
 credential budget inconsistency, endpoint-validation ordering, wrapped LDAP
 error handling and diagnostic false success. The replacement-free archive
 gate's application failure at the review baseline is now fixed by R20 below.
@@ -31,7 +39,8 @@ qualification.
 |---|---|
 | Correctness and lifecycle | Platform retirement R17/R18 and legacy drain R15 complete; fix remaining R11-R14/R16/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
 | Delivery reproducibility | R20 complete: exact downstream versions staged; full fresh-cache offline archive gate and rejection controls pass |
-| Error handling / lint | R4 remains open: baseline default inventory **1,123**; requested full reports now produce **22,477 Linux** and **18,837 Windows** diagnostic occurrences, not demonstrated bug counts |
+| Error handling / lint | R4 remains open: baseline default inventory **1,123**; last separate 23-analyzer reports produce **22,477 Linux** and **18,837 Windows** diagnostic occurrences, not demonstrated bug counts |
+| Updated lint configuration | NilAway scope/pin/tool wiring repaired; blocking root/SDK lint reaches diagnostics on both platforms. Post-fix diagnostic inventories: **11,778 Linux / 10,419 Windows** occurrences; expanded policy/test reconciliation remains open |
 | Maintainability | R5: extract only proven common mechanics after parity tests; preserve compatibility-specific behavior |
 | Coverage | Review-baseline Linux owner-local statements: root **68.73%**, SDK **74.92%**; R7 tracks meaningful failure coverage, not an arbitrary target |
 | Capacity | R8 retains the measured default/enlarged envelope; 100K full refresh is not qualified within five seconds |
@@ -147,19 +156,25 @@ The old root 1,158 / SDK zero default-debt statements are superseded.
 
 ### Automatic requested-analyzer reports
 
-**Integrated 2026-11-16; inventory refreshed 2026-11-17 for legacy drain
-on `7b5ae09` plus this change.** All **23** requested
+**Integrated 2026-11-16; inventory rerun 2026-11-17 on `d3f5f9d` plus the
+staged lint configuration changes.** This report profile is unchanged.
+All **23** requested
 analyzers are enabled in [.golangci-report.yml](.golangci-report.yml).
 Twenty-two are built into pinned golangci-lint v2.15.0, including the exact
 `exhaustruct_v5` name; NilAway uses its official `cmd/gclplugin` module adapter.
-[.custom-gcl.yml](.custom-gcl.yml) pins
-`go.uber.org/nilaway@v0.0.0-20261112030514-ccd005690d1e`.
-The custom binary's complete version/plugin fingerprint is checked, not just
-the base golangci version. Application/SDK manifests are unchanged.
+The installed report binary still embeds the previously pinned
+`go.uber.org/nilaway@v0.0.0-20261112030514-ccd005690d1e`, confirmed with
+`go version -m`. Its complete version/plugin fingerprint is checked, not just
+the base golangci version. The initial rerun found a moving `latest` request;
+the NilAway repair below restores this qualified immutable pin in
+[.custom-gcl.yml](.custom-gcl.yml), matching the installed binary.
+Application/SDK manifests are unchanged.
 
 **Operator-selected policy: automatic full reports, non-blocking findings;
-existing correctness gates remain blocking.** `make lint-tools` prepares the
-standard tools and custom `golangci-lint-report` binary online.
+existing correctness gates remain blocking.** The updated blocking allowlist
+is a separate, currently failing policy change. `make lint-tools` prepares the
+standard tools and custom `golangci-lint-report` binary online. Both blocking
+and report targets now require the same verified plugin-enabled binary.
 `make lint-report` runs root and SDK offline; `LINT_REPORT_GOOS=windows`
 selects Windows/amd64 analysis, not native execution.
 `make check` includes both reports, and `make sdk-check` includes the SDK report.
@@ -233,10 +248,12 @@ Tool-lock contention on the first Windows attempt is retained as a failed
 attempt; serial-runner mode was enabled and the complete Windows run then
 passed validation, without enabling concurrent analyzers or suppressing errors.
 
-**Follow-up checks:** the documented custom-builder target passes; all four
-full reports pass completeness validation; existing `make quality vet sdk-vet`
-passes unchanged. Targeted validator/automation normal and race tests pass,
-and validator tests cross-compile for Windows. Configuration and fake-tool
+**Historical integration follow-up:** the documented custom-builder target
+passed; all four full reports passed completeness validation; the then-current
+`make quality vet sdk-vet` passed unchanged. Targeted validator/automation
+normal and race tests passed, and validator tests cross-compiled for Windows.
+These are not current green receipts for the newly staged configuration.
+Configuration and fake-tool
 controls cover exact pins/automatic wiring, missing/wrong tools, failed version
 checks, plugin/config/loading/analyzer failures, findings versus typechecking
 and incomplete results. A private valid-source fixture produced one diagnostic
@@ -247,6 +264,172 @@ incorrect toolchain PATH and config-relative output placement; corrected
 toolchain selection/absolute paths were used, not counted as analyzer defects.
 No new full race matrix, native Windows execution or live qualification is
 claimed from this tooling follow-up.
+
+### Updated blocking configuration rerun (2026-11-17)
+
+**Historical pre-fix receipt.** The subsequent NilAway repair and current
+results are recorded in the next subsection; the failures and inventory here
+describe the earlier configuration, not the repaired source.
+
+**Source:** `d3f5f9d` with the user's staged [.golangci.yml](.golangci.yml) and
+[.custom-gcl.yml](.custom-gcl.yml); those edits were left intact. No application
+or SDK Go source was changed, no analyzer auto-fix was applied, and no new
+`latest` plugin was installed. The updated blocking configuration passes schema
+validation with both installed binaries; schema validity alone does not
+establish executable wiring or correct scope.
+
+| Actual rerun | Result / boundary |
+|---|---|
+| `GOPROXY=off make -k golangci sdk-golangci` | Both modules fail before analysis: `plugin "nilaway" not found`; each linter process exits 3, make exits 2 |
+| Same targets with `GOOS=windows GOARCH=amd64 CGO_ENABLED=0` | Same pre-analysis failure in both modules; not native Windows execution |
+| Updated config run directly with the installed plugin-enabled `golangci-lint-report` | Root/SDK Linux/Windows diagnostic inventories complete; issue exit status and issue limits are overridden only for inventory collection, not a blocking pass |
+| `go test ./internal/qualitygate -count=1 -timeout=90s` | Fails `TestMaintainedGolangciConfiguration` and `TestRequestedAnalyzerConfiguration`; existing gate/pin contracts were not weakened to accept the edits |
+| `GOPROXY=off make lint-report`, then `LINT_REPORT_GOOS=windows` | All four unchanged 23-analyzer reports pass completeness validation with the installed old-pinned binary; totals in the preceding table are unchanged |
+
+The updated blocking profile enables **37 linters and two formatters**;
+reports also list the internal `typecheck` analyzer. These are separate
+diagnostic-only runs, not replacements for the preceding 23-analyzer inventory.
+They use the checked-in updated settings/exclusions with
+`--issues-exit-code=0 --max-issues-per-linter=0 --max-same-issues=0
+--uniq-by-line=false`, covering root `./pkg/... ./cmd/... ./internal/...`
+and SDK `./...`, on Linux and Windows/amd64. All four emitted complete JSON
+envelopes with no typecheck issues or tool warnings/errors; the command's zero
+status is deliberately not treated as a lint pass.
+
+| Diagnostic source | Root Linux | SDK Linux | Root Windows | SDK Windows |
+|---|---:|---:|---:|---:|
+| errcheck | 912 | 11 | 686 | 14 |
+| errorlint | 72 | 14 | 63 | 14 |
+| exhaustive | 29 | 21 | 27 | 21 |
+| forbidigo | 225 | 0 | 225 | 0 |
+| forcetypeassert | 155 | 19 | 97 | 19 |
+| gci | 26 | 9 | 29 | 10 |
+| gochecknoglobals | 125 | 32 | 137 | 48 |
+| gochecknoinits | 1 | 0 | 1 | 0 |
+| gocognit | 445 | 97 | 416 | 104 |
+| gocritic | 38 | 14 | 38 | 14 |
+| gofumpt | 417 | 121 | 323 | 122 |
+| gomoddirectives | 1 | 0 | 1 | 0 |
+| gosec | 1,368 | 59 | 857 | 130 |
+| govet | 1,218 | 204 | 873 | 225 |
+| interfacebloat | 11 | 4 | 11 | 4 |
+| ireturn | 55 | 20 | 54 | 20 |
+| nakedret | 2 | 2 | 2 | 2 |
+| nestif | 232 | 72 | 184 | 72 |
+| nonamedreturns | 128 | 105 | 115 | 110 |
+| revive | 1,658 | 650 | 1,606 | 667 |
+| staticcheck | 132 | 17 | 129 | 26 |
+| unconvert | 3 | 2 | 3 | 2 |
+| unparam | 52 | 5 | 47 | 6 |
+| unused | 48 | 1 | 54 | 2 |
+| wrapcheck | 1,730 | 303 | 1,666 | 335 |
+| **Total** | **9,083** | **1,782** | **7,644** | **1,967** |
+| Of total: test files | 3,333 | 372 | 2,131 | 397 |
+| Of total: other Go | 5,750 | 1,410 | 5,513 | 1,570 |
+
+Other enabled checks report zero: bodyclose, copyloopvar, depguard,
+durationcheck, exhaustruct_v5, gochecksumtype, gomodguard_v2, ineffassign,
+nilaway, nilerr, nilnesserr, nolintlint, rowserrcheck and sqlclosecheck.
+**NilAway's pre-fix zero is not a clean analysis of this repository:** that
+configuration used `include-pkgs: github.com/your-org/your-repo`.
+`exhaustruct_v5` now uses annotated-only `explicit-mode`, not the complete
+struct-initialization policy in the separate report profile. Test exclusions,
+generated/default exclusions, thresholds and enabled checks also differ.
+Do not compare the lower totals as a debt reduction or add the two inventories.
+The raw rerun files are ignored
+`lint-reports/updated-{root,sdk}-{linux,windows}.{json,txt}`.
+
+For the tagged [recovery owner](pkg/domain/recovery.go), the updated Linux
+profile reports six occurrences: cognitive complexity **38** in
+`recoverLDAPContext` and **20** in `reconcileLDAPSnapshot` against threshold
+15; one nested-block complexity **9**; and three `wrapcheck` returns from
+`DialContext`, `SplitHostPort` and `ctx.Err`. These are scoped follow-up
+candidates, not evidence that R15's drain/retirement behavior regressed.
+
+**Reconciliation identified by that rerun:**
+
+1. Make root/SDK blocking targets use a plugin-capable binary and verify its
+   exact version/fingerprint. Merely declaring NilAway in YAML does not load it
+   into the stock binary. **Resolved by the repair below.**
+2. Resolve the intended NilAway version to an immutable pin, rebuild/verify
+   that binary and reconcile the manifest, expected fingerprint and automation
+   tests. Leaving `latest` fails the existing reproducibility guard.
+   **Resolved by restoring and verifying the qualified immutable pin.**
+3. Replace the repository placeholders. **NilAway is now correctly scoped to
+   `github.com/otuschhoff/adbind`.** The user's subsequently selected GCI prefix,
+   `github.com/otuschhoff`, is preserved; it intentionally also treats other
+   account-owned modules as local. The narrower repository prefix would group
+   application/SDK imports without those other modules.
+   The `domain_isolation` selector currently names `internal/domain`, whereas
+   the application owner is under `pkg/domain`; confirm the intended boundary
+   before changing that architecture rule.
+4. Explicitly reconcile the promoted blocking policy with its tests and
+   baseline: the old ten-analyzer allowlist included `bidichk`, explicit test
+   coverage, `SA*`, no preset exclusions and untruncated issue reporting.
+   The new selection/settings are intentionally different in several respects;
+   the current contract test cannot pass as written. Do not silently relax the
+   test or claim missing explicit settings mean tests were actually skipped
+   (the diagnostic inventories above do include tests).
+5. Triage/fix or explicitly baseline the promoted diagnostics under an agreed
+   policy, then rerun the real blocking invocation and contract tests. No
+   full `make check`, new race matrix or native Windows run was performed for
+   this configuration-only rerun; prior R15 receipts remain source-bound.
+
+### NilAway configuration repair and verification (2026-11-17)
+
+The blocking profile now uses the official module adapter for the real
+`github.com/otuschhoff/adbind` package prefix, explicitly including tests,
+with ungrouped, non-pretty-printed diagnostics. The custom manifest again
+pins `v0.0.0-20261112030514-ccd005690d1e`; installed module metadata and the
+complete custom version fingerprint match. No new plugin revision was
+downloaded or substituted.
+
+A shared Make prerequisite verifies that plugin binary for blocking root/SDK
+lint and report generation. Both public consumer targets also invoke it.
+Native Windows CI builds the same pinned adapter online, then checks the
+custom fingerprint before offline root/SDK lint; the stock binary remains
+the builder only. The broader enabled-linter policy, exclusions and the user's
+account-wide GCI prefix were not narrowed to make the gate pass.
+
+Verification:
+
+- Real `make -k golangci sdk-golangci` runs on Linux and with Windows/amd64
+  selection now execute analysis. Each linter exits **1 for diagnostics**,
+  rather than the previous plugin-loading exit **3**; each make exits **2**.
+- Four complete post-fix blocking-profile inventories use the same explicit
+  issue-exit/status and truncation overrides as the earlier inventories.
+  Each lists **40 enabled entries** (37 linters, two formatters and internal
+  typecheck), with no typecheck findings or tool warnings/errors.
+- The NilAway scope/pin/automatic-wiring guard, root/SDK/consumer tool-failure
+  controls and report-failure controls pass normally and under `-race`.
+  Missing/wrong tools, failed version checks and analyzer exits remain fatal;
+  clean controls work without a stock analyzer executable.
+- `go vet ./internal/qualitygate` passes. The full qualitygate suite now has
+  only the pre-existing `TestMaintainedGolangciConfiguration` failure: its old
+  exact ten-analyzer policy does not match the user's expanded profile.
+  That independent policy guard was not weakened.
+
+| Post-fix inventory | Root Linux | SDK Linux | Root Windows | SDK Windows |
+|---|---:|---:|---:|---:|
+| All diagnostic occurrences | 9,844 | 1,934 | 8,282 | 2,137 |
+| Of total: test files | 3,761 | 458 | 2,416 | 487 |
+| Of total: other Go | 6,083 | 1,476 | 5,866 | 1,650 |
+| NilAway occurrences | 492 | 81 | 387 | 100 |
+| Of NilAway: test files | 267 | 39 | 148 | 43 |
+| Of NilAway: other Go | 225 | 42 | 239 | 57 |
+
+These are diagnostic occurrences, not confirmed panics. The change from the
+earlier totals includes both repaired NilAway scope and the user's intervening
+GCI prefix change; it is not a NilAway-only delta. Complete ignored outputs:
+`lint-reports/nilaway-fixed-{root,sdk}-{linux,windows}.{json,txt}`.
+The separate 23-analyzer report profile was not changed or reinventoried by
+this repair; its preceding receipts retain their original source scope.
+
+**Still outstanding:** agree and encode the expanded blocking policy, triage
+its promoted diagnostics and pass the actual gate. No production Go changes,
+analyzer auto-fixes, full `make check`, new product race matrix, native Windows
+execution, live AD writes or SDK publication were performed for this
+tooling-only repair.
 
 ## As-built structure and decisions
 
@@ -837,6 +1020,7 @@ Phase 20 remains the independent external qualification phase.
 | Delivery closure — complete | R20; prepared upstream archives | Exact downstream dependency versions staged; full fresh-cache offline archive gate and negative controls pass |
 | Platform retirement — complete | R17/R18; protected generation ownership | Blocked destructors do not hold reload/release; final drain retains diagnostics and retirement accounting until completion |
 | Legacy drain — complete | R15; child and LDAP ownership traced | First close failure retains errors/handles; later close joins; credential ordering/concurrent-close behavior explicit |
+| Lint configuration reconciliation — partial | R4; expanded blocking policy versus old gate contract | NilAway project scope, immutable pin and root/SDK/consumer/native-CI wiring repaired; agree blocking policy, triage its inventory and pass actual gate/remaining contract test |
 | SDK budgets and endpoints | R12 and R13 are independently testable | Long software acquisition works under longer profile without short-waiter interference; invalid normalized targets never dial |
 | Discovery/search | R14 and compatibility-only R16 | One total cancellation budget, no queued starts/publication after cancel, owned search timeout without damaging unrelated sessions |
 | SPN error classification | R19; existing mutation/readback policy | Actual wrapper-path already-absent control plus cancellation/unrelated errors, no live mutation/replay |

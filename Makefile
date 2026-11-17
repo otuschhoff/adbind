@@ -18,7 +18,7 @@ LINT_REPORT_GOOS ?= $(shell $(GO) env GOOS)
 
 .PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment identity-availability release release-windows release-linux sdk-check sdk-quality sdk-format sdk-tidy sdk-lint sdk-golangci sdk-build sdk-test sdk-vet sdk-race sdk-shuffle
 .PHONY: sdk-archive-prerequisites sdk-archive-check sdk-dns-consumer-check sdk-combined-consumer-check
-.PHONY: lint-report lint-report-tool-check root-lint-report sdk-lint-report lint-report-tools
+.PHONY: lint-report lint-plugin-tool-check lint-report-tool-check root-lint-report sdk-lint-report lint-report-tools
 
 check: quality resources query-support build test vet race shuffle sdk-check sdk-dns-consumer-check sdk-combined-consumer-check lint-report
 
@@ -36,10 +36,8 @@ lint:
 	@version="$$("$(STATICCHECK)" -version)" && test "$$version" = "$(STATICCHECK_VERSION)" || { echo "Wrong Staticcheck version or failed version check; run make lint-tools."; exit 1; }
 	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' $(PACKAGES)
 
-golangci:
-	@test -x "$(GOLANGCI_LINT)" || { echo "Missing pinned golangci-lint; run make lint-tools (network installation)."; exit 1; }
-	@version="$$("$(GOLANGCI_LINT)" version --short)" && test "$$version" = "$(GOLANGCI_LINT_VERSION)" || { echo "Wrong golangci-lint version or failed version check; run make lint-tools."; exit 1; }
-	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_LINT)" run --config=.golangci.yml $(PACKAGES)
+golangci: lint-plugin-tool-check
+	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_REPORT)" run --config=.golangci.yml $(PACKAGES)
 
 lint-tools:
 	GOBIN="$(TOOLS_DIR)" $(GO) install honnef.co/go/tools/cmd/staticcheck@v0.8.2
@@ -51,9 +49,11 @@ lint-report-tools:
 	@version="$$("$(GOLANGCI_LINT)" version --short)" && test "$$version" = "$(GOLANGCI_LINT_VERSION)" || { echo "Wrong golangci-lint builder version or failed version check; run make lint-tools."; exit 1; }
 	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(GOLANGCI_LINT)" custom --destination "$(abspath $(TOOLS_DIR))"
 
-lint-report-tool-check:
+lint-plugin-tool-check:
 	@test -x "$(GOLANGCI_REPORT)" || { echo "Missing pinned golangci-lint report binary; run make lint-report-tools (network installation)."; exit 1; }
 	@version="$$("$(GOLANGCI_REPORT)" version --short)" && test "$$version" = "$(GOLANGCI_REPORT_VERSION)" || { echo "Wrong golangci-lint report/plugin version or failed version check; run make lint-report-tools."; exit 1; }
+
+lint-report-tool-check: lint-plugin-tool-check
 	"$(GOLANGCI_REPORT)" config verify --config=.golangci-report.yml
 	@mkdir -p "$(LINT_REPORT_DIR)"
 	"$(GOLANGCI_REPORT)" linters --config=.golangci-report.yml --json > "$(LINT_REPORT_DIR)/enabled.json"
@@ -116,10 +116,8 @@ sdk-lint:
 	@version="$$("$(STATICCHECK)" -version)" && test "$$version" = "$(STATICCHECK_VERSION)" || { echo "Wrong Staticcheck version or failed version check; run make lint-tools."; exit 1; }
 	cd ad && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' ./...
 
-sdk-golangci:
-	@test -x "$(GOLANGCI_LINT)" || { echo "Missing pinned golangci-lint; run make lint-tools (network installation)."; exit 1; }
-	@version="$$("$(GOLANGCI_LINT)" version --short)" && test "$$version" = "$(GOLANGCI_LINT_VERSION)" || { echo "Wrong golangci-lint version or failed version check; run make lint-tools."; exit 1; }
-	cd ad && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_LINT)" run --config=../.golangci.yml ./...
+sdk-golangci: lint-plugin-tool-check
+	cd ad && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_REPORT)" run --config=../.golangci.yml ./...
 
 sdk-build:
 	$(SDK_GO) build ./...
@@ -150,7 +148,7 @@ sdk-dns-consumer-check: sdk-quality
 	GOPROXY=off $(DNS_CONSUMER_GO) mod tidy -diff
 	$(DNS_CONSUMER_GO) vet ./...
 	cd integration/library-consumers/ad-dns && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' ./...
-	cd integration/library-consumers/ad-dns && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_LINT)" run --config=../../../.golangci.yml ./...
+	cd integration/library-consumers/ad-dns && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_REPORT)" run --config=../../../.golangci.yml ./...
 	$(DNS_CONSUMER_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...
 
 sdk-combined-consumer-check: sdk-quality
@@ -159,7 +157,7 @@ sdk-combined-consumer-check: sdk-quality
 	GOWORK=off GOPROXY=off $(GO) -C integration/library-consumers/combined mod tidy -diff
 	GOWORK=off $(GO) -C integration/library-consumers/combined vet ./...
 	cd integration/library-consumers/combined && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' ./...
-	cd integration/library-consumers/combined && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_LINT)" run --config=../../../.golangci.yml ./...
+	cd integration/library-consumers/combined && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_REPORT)" run --config=../../../.golangci.yml ./...
 	GOWORK=off $(GO) -C integration/library-consumers/combined test -race -short -shuffle=on -count=3 -timeout=120s ./...
 
 tools: lint-tools

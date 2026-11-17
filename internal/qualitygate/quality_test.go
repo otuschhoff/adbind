@@ -89,8 +89,8 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 		{"version-status", "lint", "Wrong Staticcheck version"},
 		{"lint", "lint", "synthetic analyzer failure"},
 		{"golangci-missing", "golangci", "Missing pinned golangci-lint"},
-		{"golangci-version", "golangci", "Wrong golangci-lint version"},
-		{"golangci-version-status", "golangci", "Wrong golangci-lint version"},
+		{"golangci-version", "golangci", "Wrong golangci-lint report/plugin version"},
+		{"golangci-version-status", "golangci", "Wrong golangci-lint report/plugin version"},
 		{"golangci-failure", "golangci", "synthetic golangci failure"},
 		{"sdk-format", "sdk-format", "Unformatted SDK Go files"},
 		{"sdk-format-syntax", "sdk-format", "expected"},
@@ -101,9 +101,10 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 		{"sdk-version", "sdk-lint", "Wrong Staticcheck version"},
 		{"sdk-version-status", "sdk-lint", "Wrong Staticcheck version"},
 		{"sdk-golangci-missing", "sdk-golangci", "Missing pinned golangci-lint"},
-		{"sdk-golangci-version", "sdk-golangci", "Wrong golangci-lint version"},
-		{"sdk-golangci-version-status", "sdk-golangci", "Wrong golangci-lint version"},
+		{"sdk-golangci-version", "sdk-golangci", "Wrong golangci-lint report/plugin version"},
+		{"sdk-golangci-version-status", "sdk-golangci", "Wrong golangci-lint report/plugin version"},
 		{"dns-consumer-clean", "sdk-dns-consumer-check", ""},
+		{"combined-consumer-clean", "sdk-combined-consumer-check", ""},
 		{"dns-consumer-format", "sdk-dns-consumer-check", "Unformatted DNS consumer Go files"},
 		{"dns-consumer-format-syntax", "sdk-dns-consumer-check", "expected"},
 	} {
@@ -160,6 +161,8 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 			}
 			write("integration/library-consumers/ad-dns/go.mod", "module example.test/dnsconsumerfixture\n\ngo 1.26.0\n", 0600)
 			write("integration/library-consumers/ad-dns/fixture.go", consumerBody, 0600)
+			write("integration/library-consumers/combined/go.mod", "module example.test/combinedfixture\n\ngo 1.26.0\n", 0600)
+			write("integration/library-consumers/combined/fixture.go", "package combinedfixture\n", 0600)
 			windows := "//go:build windows\n\npackage fixture\n"
 			if test.name == "format" {
 				windows += "\nfunc example(){println(\"drift\")}\n"
@@ -193,7 +196,7 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 				write("tools/staticcheck", script, 0700)
 			}
 			if test.name != "golangci-missing" && test.name != "sdk-golangci-missing" {
-				version, status := "2.15.0", "0"
+				version, status := "v2.15.0-custom-gcl-7vhtuVVIxvxUNrZA1Pg5wgaJ2bZLaolk3TiBJoWQ", "0"
 				if test.name == "golangci-version" || test.name == "sdk-golangci-version" {
 					version = "unpinned"
 				}
@@ -206,7 +209,7 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 				if test.name == "golangci-failure" || test.name == "sdk-golangci" {
 					script += "echo 'synthetic golangci failure' >&2\nexit 7\n"
 				}
-				write("tools/golangci-lint", script, 0700)
+				write("tools/golangci-lint-report", script, 0700)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()

@@ -123,12 +123,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go build ./cmd/...
           exit $LASTEXITCODE
-      - name: Install pinned Staticcheck and golangci-lint (network)
+      - name: Install pinned Staticcheck and plugin-enabled golangci-lint (network)
         run: |
           Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $golangciBuilder = Join-Path (go env GOPATH) "bin/golangci-lint.exe"
+          $version = & $golangciBuilder version --short
+          if ($LASTEXITCODE -ne 0 -or $version -ne "2.15.0") { throw "Wrong golangci-lint builder version or failed version check" }
+          & $golangciBuilder custom --destination (Join-Path (go env GOPATH) "bin")
           exit $LASTEXITCODE
       - name: Isolated native certificate handle regression
         run: |
@@ -164,9 +169,9 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $version -ne "staticcheck.exe 2026.2.2 (0.8.2)") { throw "Wrong Staticcheck version '$version' or failed version check (exit $LASTEXITCODE)" }
           & $staticcheck '-checks=SA*' ./pkg/... ./cmd/... ./internal/...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $golangci = Join-Path (go env GOPATH) "bin/golangci-lint.exe"
+          $golangci = Join-Path (go env GOPATH) "bin/golangci-lint-report.exe"
           $version = & $golangci version --short
-          if ($LASTEXITCODE -ne 0 -or $version -ne "2.15.0") { throw "Wrong golangci-lint version or failed version check" }
+          if ($LASTEXITCODE -ne 0 -or $version -ne "v2.15.0-custom-gcl-7vhtuVVIxvxUNrZA1Pg5wgaJ2bZLaolk3TiBJoWQ") { throw "Wrong golangci-lint report/plugin version or failed version check" }
           & $golangci run --config=.golangci.yml ./pkg/... ./cmd/... ./internal/...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location ad
