@@ -15,6 +15,8 @@ type QueryAutomountConfig struct {
 	MasterMap string `yaml:"master_map" json:"master_map"`
 }
 
+// EffectiveQueryAutomount validates read-only map policy and explicit enabled
+// settings without enabling synchronization or installing mount units.
 func (c *Config) EffectiveQueryAutomount() (QueryAutomountConfig, error) {
 	var policy QueryAutomountConfig
 	if c.IdentityQueries != nil {
@@ -41,4 +43,6 @@ func (c *Config) EffectiveQueryAutomount() (QueryAutomountConfig, error) {
 	return policy, nil
 }
 
+// SSSDAutofsEnabled reports a configured autofs endpoint in Linux policy, not
+// query-family enablement, runtime availability or mount synchronization.
 func (c *Config) SSSDAutofsEnabled() bool { return c.queryKindEnabled("sssd-autofs") }

@@ -6,11 +6,15 @@ import (
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )
 
+// QuerySSHConfig keeps authorized-user keys and known-host keys independently
+// opt-in; caller access and provider enablement are separate policies.
 type QuerySSHConfig struct {
 	Users QueryDatabaseConfig `yaml:"users" json:"users"`
 	Hosts QueryDatabaseConfig `yaml:"hosts" json:"hosts"`
 }
 
+// EffectiveQuerySSH validates openssh-lpk-ad policy for users and hosts,
+// requiring explicit schema and domain-owned base DNs when enabled.
 func (c *Config) EffectiveQuerySSH() (QuerySSHConfig, error) {
 	var policies QuerySSHConfig
 	if c.IdentityQueries != nil {
@@ -36,4 +40,6 @@ func (c *Config) EffectiveQuerySSH() (QuerySSHConfig, error) {
 	return policies, nil
 }
 
+// SSSDSSHEnabled reports an enabled SSH endpoint in Linux policy, not user/host
+// key enablement, caller authorization or runtime availability.
 func (c *Config) SSSDSSHEnabled() bool { return c.queryKindEnabled("sssd-ssh") }

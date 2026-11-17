@@ -6,6 +6,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )
 
+// EffectiveQueryCertificates requires explicit enabled schema/base-DN policy
+// for exact AD userCertificate lookup; it does not establish certificate trust.
 func (c *Config) EffectiveQueryCertificates() (QueryDatabaseConfig, error) {
 	var policy QueryDatabaseConfig
 	if c.IdentityQueries != nil {

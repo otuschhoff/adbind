@@ -7,12 +7,16 @@ import (
 	"github.com/otuschhoff/adbind/pkg/wins"
 )
 
+// QueryWINSConfig scopes opt-in NBNS queries to one explicit server and
+// reverse-lookup networks, independently of AD database query policy.
 type QueryWINSConfig struct {
 	Enabled                bool     `yaml:"enabled" json:"enabled"`
 	Server                 string   `yaml:"server" json:"server"`
 	AllowedReverseNetworks []string `yaml:"allowed_reverse_networks" json:"allowed_reverse_networks"`
 }
 
+// EffectiveQueryWINS validates any supplied server/network policy and returns a
+// copied network list, without sending NBNS queries or normalizing the strings.
 func (c *Config) EffectiveQueryWINS() (QueryWINSConfig, error) {
 	var policy QueryWINSConfig
 	if c.IdentityQueries != nil {

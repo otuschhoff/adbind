@@ -6,14 +6,19 @@ import (
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )
 
+// QueryDatabaseConfig reuses the opt-in schema/base-DN shape; each query family
+// validates its own schema rather than inheriting netgroup schema rules.
 type QueryDatabaseConfig = QueryNetgroupsConfig
 
+// QueryDatabasesConfig keeps services, hosts and networks independently opt-in.
 type QueryDatabasesConfig struct {
 	Services QueryDatabaseConfig `json:"services"`
 	Hosts    QueryDatabaseConfig `json:"hosts"`
 	Networks QueryDatabaseConfig `json:"networks"`
 }
 
+// EffectiveQueryDatabases validates rfc2307-ad schemas and domain-owned bases,
+// requiring both explicitly before enabling a database. It performs no queries.
 func (c *Config) EffectiveQueryDatabases() (QueryDatabasesConfig, error) {
 	var result QueryDatabasesConfig
 	if c.IdentityQueries != nil {
@@ -41,6 +46,8 @@ func (c *Config) EffectiveQueryDatabases() (QueryDatabasesConfig, error) {
 	return result, nil
 }
 
+// QueryDirectoryReadsEnabled detects opt-in AD-backed query families paired
+// with compatible providers, not basic identity lookup activity or validity.
 func (c *Config) QueryDirectoryReadsEnabled() bool {
 	if c != nil && c.SSSDSudoEnabled() && c.IdentityQueries != nil && c.IdentityQueries.Sudo.Enabled {
 		return true

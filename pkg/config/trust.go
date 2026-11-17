@@ -6,8 +6,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
 
+// LDAPTrust returns the cached trust pointer, which may be nil; it does not
+// construct trust or read CA files. The receiver must be nonnil.
 func (c *Config) LDAPTrust() *ldaptransport.Trust { return c.ldapTrust }
 
+// WithLDAPTrust returns a configuration snapshot sharing the supplied trust
+// pointer rather than cloning it. The receiver must be nonnil.
 func (c *Config) WithLDAPTrust(trust *ldaptransport.Trust) *Config {
 	snapshot := c.Snapshot()
 	snapshot.ldapTrust = trust

@@ -7,16 +7,22 @@ import (
 	"github.com/otuschhoff/adbind/pkg/queryaccess"
 )
 
+// QueryFamilyAccessConfig lists allowed local UIDs for a sensitive query family;
+// an empty list authorizes nobody, including root.
 type QueryFamilyAccessConfig struct {
 	AllowedUIDs []uint32 `yaml:"allowed_uids" json:"allowed_uids"`
 }
 
+// QueryAccessConfig keeps SSH, sudo and InfoPipe allowlists independent of each
+// other and of public provider enablement.
 type QueryAccessConfig struct {
 	SSH      QueryFamilyAccessConfig `yaml:"ssh" json:"ssh"`
 	Sudo     QueryFamilyAccessConfig `yaml:"sudo" json:"sudo"`
 	InfoPipe QueryFamilyAccessConfig `yaml:"infopipe" json:"infopipe"`
 }
 
+// Policy constructs an immutable sensitive-family policy from copied UID data.
+// Public or unknown families are rejected rather than implicitly authorized.
 func (c QueryAccessConfig) Policy(family queryaccess.Family) (queryaccess.Policy, error) {
 	switch family {
 	case queryaccess.SSH:
@@ -37,6 +43,8 @@ func (c QueryAccessConfig) clone() QueryAccessConfig {
 	return c
 }
 
+// EffectiveQueryAccess requires Linux policy and validates all sensitive-family
+// allowlists, returning slices detached from the source configuration.
 func (c *Config) EffectiveQueryAccess() (QueryAccessConfig, error) {
 	if c.Profile() != LinuxWinbindProfile {
 		return QueryAccessConfig{}, fmt.Errorf("identity query access requires linux_winbind")

@@ -20,6 +20,8 @@ import (
 // interpreting an integer as nanoseconds.
 type AutomountDuration time.Duration
 
+// UnmarshalYAML accepts a scalar duration string or bare integer zero, leaving
+// the receiver unchanged when parsing fails.
 func (d *AutomountDuration) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind != yaml.ScalarNode || (node.Tag != "!!str" && !(node.Tag == "!!int" && node.Value == "0")) {
 		return errors.New("automount duration requires a duration string or zero")
@@ -32,10 +34,13 @@ func (d *AutomountDuration) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
+// MarshalYAML emits a Go duration string, including "0s" for zero.
 func (d AutomountDuration) MarshalYAML() (any, error) {
 	return time.Duration(d).String(), nil
 }
 
+// AutomountSyncConfig opts into mount synchronization; nil duration overrides
+// select defaults rather than explicit zero durations.
 type AutomountSyncConfig struct {
 	Enabled           bool               `yaml:"enabled"`
 	BaseDN            string             `yaml:"base_dn"`
@@ -48,6 +53,8 @@ type AutomountSyncConfig struct {
 	AllowedFSTypes    []string           `yaml:"allowed_fstypes"`
 }
 
+// AutomountRequirements describes required privileges and host paths, not the
+// results of inspecting the current host.
 type AutomountRequirements struct {
 	RootRequired    bool   `json:"root_required"`
 	SystemdRequired bool   `json:"systemd_required"`
@@ -55,6 +62,8 @@ type AutomountRequirements struct {
 	StateDirectory  string `json:"state_directory"`
 }
 
+// EffectiveAutomountSync contains resolved synchronization policy with copied
+// mount-root and filesystem allowlists; it does not represent installed units.
 type EffectiveAutomountSync struct {
 	Enabled           bool                  `json:"enabled"`
 	BaseDN            string                `json:"base_dn"`
@@ -69,6 +78,8 @@ type EffectiveAutomountSync struct {
 	Requirements      AutomountRequirements `json:"requirements"`
 }
 
+// AutomountSyncEnabled requires an explicit enablement in Linux profile policy;
+// it does not check the current OS, privileges or systemd availability.
 func (c *Config) AutomountSyncEnabled() bool {
 	return c != nil && c.Profile() == LinuxWinbindProfile && c.AutomountSync != nil && c.AutomountSync.Enabled
 }
@@ -173,6 +184,8 @@ func automountDuration(raw *AutomountDuration, fallback time.Duration) time.Dura
 	return time.Duration(*raw)
 }
 
+// AutomountPageSize uses 500 for an unset LDAP page size or the loader's default
+// of 1000, and caps larger sizes at 1000. Lower explicit values are not validated here.
 func (c *Config) AutomountPageSize() int {
 	if c.LDAP.PageSize == 0 || c.ldapPageSizeDefaulted && c.LDAP.PageSize == 1000 {
 		return 500

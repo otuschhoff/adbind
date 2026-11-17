@@ -5,6 +5,8 @@ import (
 	"time"
 )
 
+// ValidatePasswordCache checks concrete retention/capacity bounds even when the
+// cache is disabled; callers must resolve omitted defaults before validation.
 func ValidatePasswordCache(cache EffectivePasswordCache) error {
 	if cache.FreshTTL < 0 || cache.FreshTTL > 300*time.Second ||
 		cache.AbsoluteTTL < time.Second || cache.AbsoluteTTL > 24*time.Hour || cache.FreshTTL > cache.AbsoluteTTL ||
