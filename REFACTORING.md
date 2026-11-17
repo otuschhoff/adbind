@@ -8,8 +8,18 @@ on diagnostics and its independent old-policy contract, as detailed below.
 causes, followed by temporary-file ownership and logging-configuration context
 and constructor/fixture ownership follow-ups, Unix configuration and Linux
 join-identity fixtures, and diagnostic LDAP close-error/local-variable handling
-on `37ada1e` plus the R4 changes below; these selected reports do not replace
-the full inventory.
+committed in `cd652ef`; ordered SPN cause-preservation, LDAP preparation and
+diagnostic declaration/discovery-signature/input-preparation/LDAP-phase
+follow-ups are described below. Latest selected owner totals are
+**190 Linux / 136 Windows**, with zero diagnostic-owner occurrences on either
+platform. R11 pre-cancellation admission, KDC/LDAP SRV cancellation, protected
+LDAP dial/bind socket cancellation and service-ticket boundary guards are also
+qualified below, followed by both Login and all TGS acquisition/reporting
+boundaries; in-flight Kerberos ticket transport remains open. These selected
+reports do not replace the full inventory.
+The approved 50-occurrence configuration batch removes **54 Linux-baseline
+occurrences** without counting duplicate Windows reports; its independent Windows
+reduction is **45 occurrences**, as qualified below.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -109,7 +119,7 @@ Pinned golangci-lint **v2.15.0** and Staticcheck **2026.2.2 / v0.8.2**.
 | Focused command/release/quality race tests | Pass: decoder, adbench, adctl, releasepkg, qualitygate; fixed seed `1789043125467111301`, count3 |
 | `make sdk-dns-consumer-check sdk-combined-consumer-check` | Pass: public-consumer quality/tidy/vet and random count3 races |
 | `make security` | Pass: no reachable vulnerabilities reported in either module; non-reachable package/module advisories remain in tool output |
-| Diagnostic failure-presence overlays | Pass: pre-canceled DNS command still accesses configuration; missing-config Kerberos errors do not retain `os.ErrNotExist`. These demonstrate baseline defects, not fixes |
+| Diagnostic failure-presence overlays | Historical baseline: pre-canceled DNS command accessed configuration; missing-config Kerberos errors lost `os.ErrNotExist`. Kerberos cause preservation and pre-cancel admission are now fixed below; the DNS cancellation defect remains open |
 | Owner failure-presence overlays | Pass: mapped-unspecified endpoint acceptance, synthetic-time credential/lease five-second cutoff, blocked retirement after reload deadline, joined LDAP error misclassification, lost Domain child-drain error and ignored compatibility search timeout |
 | `make sdk-archive-check`, first attempt | Fails before consumer checks: local archive prerequisite `golang.org/x/tools@v0.50.0` absent with `GOPROXY=off` |
 | `make sdk-archive-prerequisites` then `make sdk-archive-check` | Preparation passes; six SDK consumer leaves, SDK source tests/builds and negative controls pass, but **application** tidy fails on missing private-proxy `golang.org/x/sync@v0.10.0` archive (R20) |
@@ -764,11 +774,22 @@ completion and nil. Query work starts fresh background budgets.
 The missing-OS-server path also substitutes public Google DNS; any change
 needs an explicit diagnostic target-policy decision, not an SDK routing change.
 
-[Kerberos diagnostic](cmd/krbdiag/main.go):38-49 does not propagate command
-context through discovery/LDAP/KDC work; :416,433 use context-free SRV lookup.
-Missing-config probes confirm lost `os.ErrNotExist` identity; the
-[config loader](pkg/config/config.go):133 already stringifies its read cause,
-so do not attribute the entire chain loss solely to CLI wrappers.
+[Kerberos diagnostic](cmd/krbdiag/main.go) now passes Cobra's command context
+into both handlers and rejects pre-canceled/expired admission before loading
+configuration, as qualified below. All three KDC SRV lookup sites and LDAP-server
+discovery now propagate that context through an operation-owned Go resolver.
+Protected LDAP connect/StartTLS/LDAPS setup now receives the same context and
+preserves caller cancellation/custom causes alongside known transport failures.
+LDAP bind socket I/O now aborts on cancellation through a stopped/joined physical
+socket owner, and service-ticket boundaries and SPN attempts observe cancellation.
+Both handlers' Login calls and every diagnostic TGS acquisition now have pre/post
+cancellation guards; the final TGS report has its own admission/return checks.
+An already-running Kerberos ticket call and local GSSAPI computation are not
+preemptible; signal-context wiring remains intentionally absent.
+Missing-configuration
+`os.ErrNotExist`/typed filesystem causes are already preserved by the
+[config loader](pkg/config/config.go) and diagnostic load boundary; the original
+cause-loss finding is historical, not remaining debt.
 
 **Fix/exit:** command/signal context through all stages, cancellation before
 input, cancelable timers and joined workers, returned stage/query failures,
@@ -776,6 +797,435 @@ truthful final status and preserved typed causes. Use private resolvers/peers
 and failed-output controls; prove no lookup after pre-cancel, no post-return
 worker activity, and nonzero command status for actual diagnostic failure.
 No live directory run is required or authorized.
+
+#### Kerberos diagnostic pre-cancellation admission
+
+**Source:** `cd652ef` plus the preceding uncommitted diagnostic follow-ups.
+After explicit approval, the command tree moved into a private
+[constructor](cmd/krbdiag/main.go), with seven help/argument/error controls.
+Complete diagnostic normal/race tests and vet passed for that structural step
+before adding cancellation behavior. Command registration, local flags and
+defaults, argument validation, usage/error silencing and main's exit behavior
+remain unchanged.
+
+Both handlers now receive `cmd.Context()` and enter a shared admission/config
+load boundary. Already-canceled or expired contexts return before the loading
+log or configuration access. The error preserves `context.Canceled` or
+`context.DeadlineExceeded` together with the original custom cause, including
+typed provenance; causes already wrapping the sentinel are not duplicated.
+Live contexts retain the existing loader, log/error text, full-versus-partial
+validation distinction and subsequent command behavior.
+
+Twenty cancellation controls exercise both handlers directly and through fresh
+Cobra commands under ordinary cancellation, typed custom cancellation,
+sentinel-wrapping cancellation, expired deadline and custom deadline cause.
+They check rejection before missing-configuration errors, exact error prefix,
+single sentinel text, no configuration pathname in admission errors and
+original typed cause identity. A canceled-handler probe first reproduced
+configuration access before the fix. Existing ten configuration failure
+controls remain green with live contexts. One successful load fixture uses an
+explicit private scratch keytab pathname/principal, avoiding dependence on
+host join-identity metadata; it creates no credential file or runtime session.
+
+The first guard placement raised TGS complexity to 16. Grouping admission
+with the already-duplicated configuration-loading sequence removed that new
+finding without weakening the configured maximum 15. Final full-profile
+receipts `lint-reports/r11-admission-after-{linux,windows}.{json,txt}` compare
+identically with `r4-ldap-phase-after`: **244 Linux / 181 Windows**, zero
+diagnostic-owner occurrences, no new identities and all **40 enabled entries**
+unchanged. This remains a selected inventory, not a green whole-product gate.
+
+**Qualification:** complete diagnostic/configuration/logging normal tests,
+twenty shuffled complete diagnostic race iterations, diagnostic vet, semantic
+diagnostics, Linux/Windows command builds, Windows diagnostic test
+cross-compilation, planning links/anchors and whitespace checks pass. Both
+admission and configuration-load helpers have **100% statement coverage** in
+the focused cancellation/configuration controls (10.9% of the command in that
+run). Scratch executables were removed.
+
+**Explicitly partial R11:** no signal interception, goroutine, in-flight
+DNS/KDC/LDAP cancellation or joined network drain is added. Main retains its
+existing OS signal behavior; this step consumes contexts supplied to the
+command/handler, not a new signal-derived context. Cancellation racing after
+the admission check can still proceed into configuration and later work.
+DNS diagnostic cancellation, truthful output-failure handling and successful
+authenticated integration remain open. No live DNS/AD/KDC or native Windows
+execution is claimed. All pending edits remain uncommitted/unpushed.
+
+#### Kerberos diagnostic KDC SRV cancellation and socket ownership
+
+**Source:** `cd652ef` plus the preceding uncommitted diagnostic follow-ups.
+After explicit approval, [KDC discovery](cmd/krbdiag/main.go) now receives the
+handler context at the legacy, joined-realm and cross-realm lookup sites.
+Shared cancellation-cause extraction was qualified before changing discovery.
+Pre-canceled/expired discovery performs zero lookup calls; after dispatch,
+the lookup must finish before classification. Cancellation observed at that
+boundary wins over records, but known resolver errors and original typed custom
+causes remain in the returned chain. Existing non-canceled selection, query,
+endpoint formatting and injected resolver-error text controls remain green.
+
+The initial context-aware default-resolver substitution failed the real stalled
+UDP test's five-second cancellation bound. A separately approved policy change
+now uses an **operation-owned Go resolver**, with DNS servers selected from
+system configuration rather than a new server list. Native OS resolver
+selection and a customized global default resolver are not used by this KDC
+path. No new default operation timeout is imposed. Go resolver DNS retries and
+transport fallback remain standard resolver behavior, not wrapper-level replay.
+
+Each operation owns sockets returned by its context-aware dialer. Cancellation
+atomically takes the registered sockets and closes them outside the registry
+lock. A socket completing its dial after cancellation is closed rather than
+admitted. The operation stops or joins its cancellation callback, drains
+remaining sockets and retains close failures before discovery classifies the
+result. Native connection types are returned unchanged, preserving UDP packet
+versus TCP stream handling. Expected `net.ErrClosed` shutdown results are benign;
+other close errors retain their typed causes. The existing generic
+`netutil.CloseOnCancel` does not expose callback close errors, so this bounded
+owner keeps its own joined error result rather than weakening that contract.
+
+Fourteen new [controls](cmd/krbdiag/main_test.go) cover six injected cancellation
+cases, a stalled private UDP resolver, one successful private UDP SRV reply and
+six socket-close cases. They assert zero pre-cancel dispatch, exactly one
+logical lookup after admission, unchanged caller context/query, callback
+completion, no endpoint after canceled replies, resolver/custom cause identity,
+typed close failures and one close per socket in the close-helper controls.
+The real stalled query must complete within **five seconds after cancellation**;
+its completion timestamp is checked, and both test workers are joined.
+The success case checks canonical query, target, port, priority and weight.
+Logical lookup counts are not physical DNS packet counts, and the close-helper
+counts are not a claim that the standard resolver never closes the same socket.
+
+**Qualification:** complete diagnostic/configuration/logging normal tests,
+twenty shuffled complete diagnostic race iterations, diagnostic vet, semantic
+diagnostics, Linux/Windows command builds, Windows diagnostic test
+cross-compilation, planning links/anchors and whitespace checks pass.
+Full-profile receipts `lint-reports/r11-kdc-after-{linux,windows}.{json,txt}`
+are unchanged from `r11-admission-after`: **244 Linux / 181 Windows**, zero
+diagnostic-owner occurrences, no new identities and all **40 enabled entries**
+unchanged. These are selected receipts, not a green whole-product gate.
+
+Focused controls cover KDC selection, shared cancellation causes and the socket
+close helper at **100% statement coverage**, and the owned resolver/dial boundary
+at **94.4%** (25.9% of the command in that run). The system-server forwarding
+wrappers are deliberately unexecuted (0%). Late-dial cancellation registration
+and dial-failure branches are not forced by these controls; TCP fallback,
+native Windows behavior and real system DNS server selection are not
+integration-qualified. No external DNS, live AD/KDC service or authenticated
+session was contacted; scratch executables were removed.
+
+**Still partial R11:** LDAP-server discovery was open at this receipt and is
+covered by the next follow-up. Kerberos ticket transport, protected LDAP bind
+cancellation, signal-context wiring and output-failure handling remain open.
+No SDK API, dependency manifest, lint policy or unrelated daemon source changed.
+All pending edits remain uncommitted/unpushed.
+
+#### Kerberos diagnostic LDAP-server discovery cancellation
+
+**Source:** `cd652ef` plus the preceding uncommitted diagnostic follow-ups.
+After explicit approval, [LDAP-server discovery](cmd/krbdiag/main.go) now uses
+the same operation-owned Go resolver and handler context as KDC discovery.
+The KDC pre/post-lookup checks and wrapping first moved into a private shared
+SRV boundary; complete diagnostic normal/race tests and vet passed before
+changing LDAP discovery policy. Native/global-default resolver selection is
+now bypassed on this LDAP discovery path too, using system DNS settings and
+the already-qualified socket cancellation/drain owner.
+
+Ordinary resolver failures and empty results retain the existing domain
+fallback, including first-record/port selection and the legacy `ldap://`
+scheme when `UseTLS` selects port 636. **Observed caller cancellation and
+owned socket-close failures now return errors rather than fallback.** A private
+cancellation marker distinguishes caller cancellation from an ordinary resolver
+error merely wrapping a context sentinel. Close failures carry a private
+classification sentinel while retaining their displayed context and typed
+original cause. The private `discoverDC` error result is therefore meaningful
+again, unlike the always-nil historical signature removed in the R4 batch.
+The LDAP phase receives and forwards context and propagates discovery errors
+before TLS preparation, credential attempts or dial.
+
+A regression first demonstrated the old failure mode: zero lookup calls for
+pre-canceled discovery still produced a success-shaped domain fallback.
+The fix retains empty output, cancellation/deadline/custom causes, known DNS
+rejections and close failures, after synchronous lookup completion. No
+wrapper-level retry, alternate endpoint selection or new default timeout is
+added. Pinned URL behavior is unchanged; context is used only if this phase
+needs server discovery, not yet for its protected dial/bind.
+
+Twenty-one additional [controls](cmd/krbdiag/main_test.go) comprise fifteen
+additional shared-cancellation cases (seven KDC cases plus fourteen LDAP cases,
+against six prior KDC cases), four LDAP failure-classification cases and two
+actual LDAP-phase cancellation cases. Both TLS flag values are covered.
+Assertions include exact context/query and zero/one logical calls, no endpoint
+on cancellation even with records, preserved resolver/custom/close causes,
+ordinary independently canceled-resolver fallback and phase error propagation
+without a Kerberos client. The original twenty-six LDAP routing/record-ownership
+controls remain green, including non-caller DNS timeout fallback. TLS flags here
+exercise port selection, not TLS handshakes or authenticated LDAP sessions.
+
+**Qualification:** complete diagnostic/configuration/logging normal tests,
+twenty shuffled complete diagnostic race iterations, diagnostic vet, semantic
+diagnostics, Linux/Windows command builds, Windows diagnostic test
+cross-compilation, planning links/anchors and whitespace checks pass. The
+shared SRV boundary, cancellation unwrapping, KDC/LDAP selection and socket-close
+helpers have **100% statement coverage** in focused controls (25.4% of the
+command in that run). The forwarding `discoverDC` statement is covered by
+pre-cancel phase tests; this is not system-server routing qualification.
+The existing stalled/successful loopback UDP resolver controls are rerun.
+
+Full-profile receipts
+`lint-reports/r11-ldap-discovery-after-{linux,windows}.{json,txt}` compare
+identically with `r11-kdc-after`: **244 Linux / 181 Windows**, zero diagnostic
+occurrences, no new identities and all **40 enabled entries** unchanged.
+This is selected-owner qualification, not a green whole-product gate.
+Scratch executables were removed; no external DNS or live AD/KDC service
+was contacted and no native Windows execution is claimed.
+
+**Remaining at this receipt:** Kerberos ticket transport, protected LDAP dial/bind cancellation,
+signal-context wiring and output-failure handling. System DNS routing,
+TCP fallback, late-dial ownership branches and successful authenticated
+integration retain the preceding receipt's qualification limits. No SDK API,
+dependency manifest, lint policy or unrelated daemon source changed.
+All pending edits remain uncommitted/unpushed.
+
+#### Kerberos diagnostic protected LDAP dial cancellation
+
+**Complete for connection/protection setup only; R11 remains partial.**
+The approved diagnostic-only follow-up replaces the background context at the
+protected dial with the handler context. A private `dialDiagnosticLDAP` boundary
+rejects an already canceled/expired caller before invoking the transport and
+preserves the original `failed to connect to protected LDAP` prefix. In-flight
+failures retain the transport error together with the caller's context sentinel
+and custom cause. Successful verified connections still transfer to the existing
+LDAP phase and its checked close owner.
+
+The existing shared transport continues to own the socket, two-second setup
+budget and cancellation callback/drain. No resolver, transport, SDK API or
+published tag changes were needed. Passing a context into this dial does not
+make subsequent service-ticket acquisition or GSSAPI bind cancelable.
+
+**Nine offline controls:** pre-canceled/pre-expired zero-dial admission; connect
+cancellation/deadline with exact one-dial counts and a simultaneous typed
+transport failure; ordinary typed connection rejection without false caller
+cancellation; a pinned-endpoint phase canceled before ticket/bind work; stalled
+StartTLS and LDAPS setup with a private pipe peer; and successful certificate-
+verified LDAPS setup/close. Synthetic time proves stalled setup returns without
+waiting for the transport's two-second deadline. Every fixture worker is joined;
+the success fixture uses an ephemeral self-signed certificate trusted only by
+its own client. No authentication or application LDAP request is sent.
+
+**Qualification:** complete diagnostic/transport/configuration/logging normal
+tests, twenty shuffled complete diagnostic race iterations, diagnostic vet and
+semantic diagnostics, Linux/Windows command builds, Windows diagnostic test
+cross-compilation, planning links/anchors and whitespace checks pass. The new
+dial boundary has **100% statement coverage** in focused controls (6.9% of the
+command in that narrow run). Initial controls were corrected to join the
+synthetic deadline callback and generate certificate validity inside the
+synthetic clock; no production timeout was lengthened. Nil-safe fixture checks
+and local naming corrections resolve the new analyzer findings without
+suppressions or unrelated source changes.
+
+Full-profile receipts
+`lint-reports/r11-ldap-dial-after-{linux,windows}.{json,txt}` compare identically
+with `r11-ldap-discovery-after`: **244 Linux / 181 Windows**, zero diagnostic
+occurrences and all **40 enabled entries** unchanged. These are selected-owner
+inventories, not a green whole-product blocking gate. Scratch executables were
+removed; no external DNS or live AD/KDC service was contacted, and Windows is
+cross-build/test-compilation qualification rather than native execution.
+
+**Remaining at this receipt:** Kerberos ticket transport, GSSAPI bind cancellation, signal-context
+wiring and output-failure handling. Cancellation after dial handoff is not
+claimed to interrupt bind; signal interception remains intentionally unwired.
+The preceding discovery receipt's system DNS/TCP/late-dial and authenticated
+integration limitations remain. All pending edits remain uncommitted/unpushed;
+no dependency manifest, lint policy or unrelated daemon source changed.
+
+#### Kerberos diagnostic LDAP bind socket cancellation and ticket boundaries
+
+**Complete for the approved LDAP bind I/O/boundary batch; R11 remains partial.**
+The diagnostic retains the physical socket from protected dial through the bind
+phase. Its operation-owned cancellation callback closes that socket before
+ordinary LDAP cleanup: the resolved LDAP client's `Close` can otherwise wait
+behind a blocked bind write before reaching the network connection. The owner
+stops or joins the callback before LDAP cleanup and outcome classification,
+preserving operation, physical-abort and LDAP-close errors together with caller
+cancellation/custom causes. Each owner action runs once; LDAP cleanup may itself
+close the already-aborted underlying socket, whose errors remain visible.
+No callback can continue closing resources after the session returns.
+
+The shared SPN selector now observes context before and after each attempt,
+returns no selected SPN after observed cancellation, retains preceding quoted
+per-candidate failures, and never starts another candidate after observing
+cancellation. Live-context order, duplicate candidates, first-success selection
+and failure prefixes remain unchanged. Both legacy service-ticket sites use a
+typed pre/post boundary: pre-canceled calls do not enter acquisition, and
+cancellation during acquisition preserves any simultaneous ticket error and
+prevents subsequent bind work. The bind-phase final `OK` message now follows
+joined ownership cleanup, so cancellation or close failure cannot produce it.
+
+**Thirty-one additional offline controls:** seven canceled SPN selection cases;
+seven service-ticket admission/return cases; nine session result/close/abort
+cases; a blocked-abort join control; a pending-ticket ownership control; and six
+actual LDAP-client stalled-read/stalled-write/deadline cases. Three wire controls
+run beneath certificate-verified TLS and three use a bare private pipe to isolate
+the LDAP client's own behavior. They use a synthetic GSSAPI client and
+noncredential tokens, assert one attempted candidate/init/context-deletion and
+synthetic completion at cancellation or the one-second caller deadline rather
+than the existing two-second LDAP timeout, and join fixture workers.
+The existing verified TLS fixture also checks the returned physical socket's
+identity. No live credentials or authenticated-directory behavior is claimed.
+
+The pending-ticket control proves an important limit: cancellation promptly
+aborts the owned LDAP socket, but a synchronous in-flight ticket acquisition must
+return before the diagnostic finishes. No ticket worker is detached, and no bind
+or second candidate starts afterward. These guards are not Kerberos transport
+cancellation; `Login`, the separate TGS handler's ticket path, and local GSSAPI
+computation remained outside this batch's cancellation qualification. The next
+receipt covers Login/TGS stage boundaries, not in-flight transport cancellation.
+
+**Qualification:** structural seams passed diagnostic normal/race/vet and semantic
+checks before the behavior change; the new SPN/ticket controls then reproduced
+the canceled-attempt/false-success failures. Final complete diagnostic,
+transport, configuration and logging normal tests, twenty shuffled complete
+diagnostic race iterations, diagnostic vet/semantic checks, Linux/Windows command
+builds, Windows diagnostic test cross-compilation, planning links/anchors and
+whitespace checks pass. The session owner, typed ticket boundary, SPN selector and
+protected dial helper each have **100% statement coverage** in focused controls
+(12.7% of the command in that narrow run). The required service-ticket/GSSAPI
+integration with a real Kerberos client is still not exercised.
+
+Full-profile receipts
+`lint-reports/r11-ldap-bind-after-{linux,windows}.{json,txt}` compare identically
+with `r11-ldap-dial-after`: **244 Linux / 181 Windows**, zero diagnostic
+occurrences and all **40 enabled entries** unchanged. A redundant conditional
+inside the extracted phase callback and test-local declaration/condition style
+were corrected without changing analyzer policy. These are selected-owner
+inventories, not a green whole-product blocking gate.
+
+**Remaining:** operation-owned Kerberos ticket transport cancellation, local
+GSSAPI computation boundaries, signal-context wiring and output-failure handling.
+The preceding DNS/system-routing/TCP/late-dial and authenticated-integration
+limits remain. Scratch executables were removed; no external DNS or live AD/KDC
+service was contacted, no native Windows execution is claimed, and no SDK API,
+tag, dependency manifest, lint policy or unrelated daemon source changed.
+All pending edits remain uncommitted/unpushed.
+
+#### Kerberos diagnostic Login and TGS cancellation boundaries
+
+**Complete for the approved synchronous stage-boundary batch; R11 remains
+partial.** Both legacy and TGS handlers now use a shared `diagnosticLogin`
+pre/post guard. Already canceled/expired callers make no Login call; cancellation
+during Login is returned with any known typed Login failure rather than
+advancing to ticket work. The TGS handler's cross-realm TGT and final service-
+ticket acquisitions now use the same typed boundary already qualified at the
+two legacy sites. All four diagnostic service-ticket acquisition sites therefore
+observe cancellation before entry and after synchronous return.
+
+A private reporting gate rejects observed cancellation before the final
+TGS-REP/success report and rechecks context after reporting. Live-context report
+text/order, error prefixes, realm/SPN selection, ticket/cache handling and native
+Kerberos UDP/TCP routing remain unchanged. Extracting this gate keeps the added
+check from reopening the TGS handler's complexity finding; no analyzer threshold
+or suppression was changed.
+
+**Twelve additional offline controls:** seven Login admission/return cases,
+including custom cancellation causes, expired deadlines, simultaneous typed
+transport failure and live success/rejection; one blocked Login control proving
+the synchronous call is joined before returning and no ticket stage starts;
+and four final-report cases proving zero report calls after pre-cancel/expiry,
+one live call, and a cancellation error when cancellation occurs during reporting.
+The existing seven typed service-ticket controls and complete diagnostic controls
+remain green. The new helpers have **100% statement coverage** in focused
+controls (4.6% of the command in that narrow run); this is boundary qualification,
+not authenticated execution of either complete handler.
+
+**Qualification:** diagnostic/transport/configuration/logging normal tests,
+twenty shuffled complete diagnostic race iterations, diagnostic vet and semantic
+diagnostics, Linux/Windows command builds, Windows diagnostic test
+cross-compilation, planning links/anchors and whitespace checks pass.
+Full-profile receipts
+`lint-reports/r11-login-tgs-after-{linux,windows}.{json,txt}` compare identically
+with `r11-ldap-bind-after`: **244 Linux / 181 Windows**, zero diagnostic
+occurrences and all **40 enabled entries** unchanged. These selected inventories
+do not replace or turn green the broader blocking gate.
+
+**Still not transport/output closure:** an in-flight Login or service-ticket call
+must return before its post-check; no worker is detached and no KDC routing,
+HTTP-adapter policy, transport timeout or SDK interface was changed. A report
+already in progress cannot be retracted or interrupted by these guards, standard
+logger write errors are not yet returned, and the final TGS report still precedes
+temporary-configuration cleanup. Operation-owned ticket transport, local GSSAPI
+computation boundaries, signal wiring and output/final-status handling remain
+separate work. Existing DNS/system-routing/TCP/late-dial and authenticated-session
+qualification limits remain. Scratch executables were removed; no external DNS
+or live AD/KDC service was contacted, no native Windows execution is claimed, and
+no SDK API/tag, dependency manifest, lint policy or unrelated daemon source
+changed. All pending edits remain uncommitted/unpushed.
+
+### Configuration formatting and exported-contract closure: 50-occurrence target
+
+**Complete: 54 net Linux-baseline lint occurrences closed, with no Windows
+regressions.** The explicitly approved counting rule uses the preceding
+`r11-login-tgs-after` selected inventory as its frozen baseline, not a sum of
+Linux and Windows reports. Changes are confined to behavior-preserving
+configuration formatting and exported-contract documentation; the existing
+uncommitted diagnostic work is retained.
+
+| Selected inventory | Baseline | After | Net reduction |
+|---|---:|---:|---:|
+| Linux | 244 | **190** | **54** |
+| Windows | 181 | **136** | **45** |
+
+The Linux reduction consists of **21 gofumpt**, **3 GCI** and **30 revive exported-
+contract** occurrences. Windows independently removes **11 gofumpt**, **4 GCI**
+and the same **30 revive** occurrences; these are not added to the Linux total.
+Twenty-seven documented contracts cover the shared profile/listener/proxy/logging
+owner in [windows.go](pkg/config/windows.go), including nil/default semantics,
+copied effective-policy slices, separate host/risk checks and principal-selection
+provenance. Three document the reserved legacy endpoint/profile and explicit-
+endpoint cap in [identity_queries.go](pkg/config/identity_queries.go). This avoids
+claiming missing-comment closures merely because the formatter grouped their
+previously separate declarations.
+
+The existing configured formatters were applied only to `pkg/config`, changing
+24 configuration source/test files in total. No executable logic, public names,
+field tags, defaults, error text, authentication/routing policy or dependency
+manifest was intentionally changed. A temporary standard-library AST fingerprint
+check compared all **55 configuration Go files** with the clean configuration
+baseline. All fingerprints match after ignoring comments/source positions,
+sorting imports, normalizing equivalent literal spellings, and flattening
+equivalent explicit-value declaration groups while preserving iota/implicit
+constant groups. The first strict comparison exposed only the formatter's
+constant/variable grouping in the query owner; that specific diff was inspected
+before the safe normalization was applied.
+
+**Qualification:** complete configuration/diagnostic normal tests, three shuffled
+complete configuration/diagnostic race iterations, both owners' vet checks,
+Linux-selected semantic checks and Windows-only formatted-test semantic checks,
+Linux and Windows builds of all production `./cmd/... ./pkg/...` packages,
+Windows configuration-test cross-compilation, planning links/anchors and
+whitespace checks pass. Semantic checks retain two pre-existing modernization
+suggestions in the unchanged Linux join-identity fixture; no new semantic errors
+were reported.
+
+Full-profile receipts
+`lint-reports/fifty-config-after-{linux,windows}.{json,txt}` preserve every
+remaining selected diagnostic identity, with duplicate counts retained and only
+source-location references normalized (`file.go:line:column` and shadow-report
+`at line N`). Both platforms have **zero new selected identities**, zero
+diagnostic-command occurrences and unchanged **40 enabled entries**. No lint
+policy, exclusion, suppression or baseline file was weakened.
+
+**Explicit broader-build limit:** `go build ./...` still stops at the tracked,
+unchanged standalone [test_wbinfo_server.go](test_wbinfo_server.go):34 probe:
+`undefined: server.NewServer`. That root-only probe was not repaired or excluded;
+the production command/package builds above pass. This is not a claim that the
+whole-product build or broader blocking lint gate is green, nor that 54 runtime
+correctness bugs were fixed. Existing NilAway, complexity and error-handling debt
+remains.
+
+The temporary AST checker and scratch executables were removed. No native Windows
+runtime execution, live AD/KDC service or external DNS qualification is claimed.
+No SDK API/tag, daemon runtime logic or published artifact changed. All pending
+edits remain uncommitted/unpushed.
 
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
@@ -933,7 +1383,7 @@ admission, without changing checks or terminating that runner.
 are addressed by the follow-up below. Output errors, other analyzer families
 and expanded-policy contract reconciliation remain open.
 This is not a full `make check`, new SDK qualification, whole-project
-lint pass or R19 diagnostic-lifecycle closure. No SDK API/tag, daemon runtime
+lint pass or R11 diagnostic-lifecycle closure. No SDK API/tag, daemon runtime
 policy, host configuration, live-directory state or lint baseline was changed.
 
 #### Kerberos diagnostic returned causes (2026-11-17)
@@ -988,7 +1438,7 @@ automatic replay, full product gate or SDK publication was used.
 
 **Remaining:** unchecked cleanup/output, the legacy all-candidates-failed
 summaries that discard per-attempt causes, other lint families and the separate
-R19 diagnostic-lifecycle work. Closing these 16 analyzer occurrences does not
+R11 diagnostic-lifecycle work. Closing these 16 analyzer occurrences does not
 claim those unreported contracts are fixed or the expanded lint gate is green.
 
 #### Kerberos temporary-file ownership
@@ -1043,7 +1493,7 @@ application and DNS diagnostic commands, and diagnostic test cross-compilation
 pass. No live DNS/KDC/AD activity or native Windows execution was performed.
 
 **Remaining:** the LDAP connection's unchecked close, diagnostic output failures,
-discarded per-candidate causes, other lint families and R19 lifecycle work.
+discarded per-candidate causes, other lint families and R11 lifecycle work.
 The expanded blocking gate and its old-policy contract remain unresolved.
 
 #### Logging-configuration error boundaries
@@ -1311,7 +1761,7 @@ files; there are no live AD/KDC or production collector exchanges. Native
 Windows execution and a clean full product gate are not claimed.
 
 **Remaining:** other configuration/test owners, the legacy diagnostic's LDAP
-close/output/per-candidate cause handling, separate R19 lifecycle work and the
+close/output/per-candidate cause handling, separate R11 lifecycle work and the
 expanded gate's old-policy contract. This closes the scoped logging/syslog
 fixture findings without changing the broader backlog's status.
 
@@ -1363,7 +1813,7 @@ are claimed.
 
 **Remaining:** Linux join-identity fixture permissions/result assertions, the
 legacy diagnostic's LDAP close/output/per-candidate cause handling, other
-configuration findings, separate R19 lifecycle work and the broader red gate.
+configuration findings, separate R11 lifecycle work and the broader red gate.
 
 #### Linux join-identity fixture ownership and result assertions
 
@@ -1416,7 +1866,7 @@ publication qualification are not claimed. No production source, dependency,
 lint policy or SDK publication changed.
 
 **Remaining:** the legacy diagnostic's LDAP close/output/per-candidate cause
-handling, other configuration findings, separate R19 lifecycle work and the
+handling, other configuration findings, separate R11 lifecycle work and the
 expanded gate's old-policy contract.
 
 #### Diagnostic LDAP close-error ownership
@@ -1468,7 +1918,7 @@ dependency, lint policy or unrelated daemon code changed.
 
 **Remaining:** diagnostic output failures, per-candidate cause aggregation,
 LDAP preparation context and existing command complexity/shadow findings;
-other configuration debt, separate R19 lifecycle work and the broader red gate.
+other configuration debt, separate R11 lifecycle work and the broader red gate.
 
 #### Diagnostic local error/result clarity and principal parsing
 
@@ -1514,7 +1964,322 @@ qualification is claimed.
 
 **Remaining:** diagnostic output failures, per-candidate cause aggregation,
 LDAP preparation context and existing command complexity; other configuration
-debt, separate R19 lifecycle work and the expanded gate's old-policy contract.
+debt, separate R11 lifecycle work and the expanded gate's old-policy contract.
+
+#### Diagnostic ordered SPN attempts and per-candidate causes
+
+**Source:** `cd652ef` plus this follow-up. After explicit approval, the two
+[legacy diagnostic](cmd/krbdiag/main.go) SPN loops were wired through one private
+ordered-attempt helper. A separately tested structural step retained the exact
+old failure text and first-success selection before changing error semantics.
+The behavioral follow-up then reproduced the lost typed-cause failure with
+an offline regression control and repaired it.
+
+On exhaustion, the returned error now keeps the existing phase prefix and
+joins each failed candidate's original cause with quoted SPN context in attempt
+order. Ticket retrieval and GSSAPI bind failures have explicit stage context,
+including ticket retrieval during the bind phase. `errors.Is` and typed
+inspection work through both the candidate aggregate and later LDAP/file
+cleanup errors. Empty candidate lists still return the original phase failure
+without calling the attempt function. A later successful candidate still
+returns success, not an earlier candidate's error.
+
+There are no new attempts or authentication fallbacks: candidate order,
+duplicate candidates, stop-on-first-success, selection of only the successful
+ticket SPN for the bind phase, and the existing second ticket retrieval before
+bind are preserved. No replay, candidate deduplication, credential-source change,
+TLS policy change or LDAP ownership change was introduced. Existing progress
+logs remain; the final all-failed error intentionally carries additional detail.
+
+Eighteen [ordered-attempt controls](cmd/krbdiag/main_test.go) cover nine cases
+under both phase prefixes: nil/empty lists, one failure, first/later/last
+success, all failed, duplicate candidates and an empty successful candidate.
+They assert exact callback sequences, no attempts after success or exhaustion,
+unchanged inputs and exact failure text/order. A nineteenth control preserves
+wrapped network timeouts, LDAP rejection types, duplicate candidates/causes,
+quoted unusual SPNs and all original causes after connection/file cleanup;
+cleanup must close once without replaying any candidate.
+
+| Selected qualification measure | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| All analyzer occurrences | 253 | 253 | 190 | 190 |
+| Legacy discovery cognitive complexity | 27 | 25 | 27 | 25 |
+
+All family counts and **40 enabled entries** are unchanged; `errcheck`,
+`errorlint` and typecheck remain zero. The new helper and complete diagnostic
+test file add no configured findings, and the seven previously cleaned
+configuration files remain clean where built. An initially exposed unwrapped
+ticket callback return was contextualized and the final code requalified.
+The complexity reduction does **not** close the legacy command's finding:
+25 remains above the configured maximum 15; `runTGS` remains 19.
+Receipts: `lint-reports/r4-spn-after-{linux,windows}.{json,txt}`,
+compared with `r4-diagnostic-locals-after`. These selected diagnostic counts
+are not a green expanded/full-product lint gate.
+
+**Qualification:** complete diagnostic/configuration/logging normal tests,
+twenty shuffled complete diagnostic race iterations on the structural step
+and again on the final behavioral code, diagnostic vet, Linux and
+Windows/amd64 command builds, Windows/amd64 diagnostic test cross-compilation,
+planning links/anchors and whitespace checks pass. The focused ordered-attempt
+controls cover **100% of the helper's statements**, not the whole command
+(that focused run covers 4.0% of command statements). Authentication and bind
+callbacks are not exercised against live AD/KDC services; these tests prove
+ordered helper invocations and error/cleanup composition, not live wire counts
+or a new cancellation/drain guarantee. Native Windows execution is not claimed.
+No SDK, dependency, lint policy or unrelated daemon source changed.
+
+**Remaining:** diagnostic output failures, LDAP preparation context and existing
+command complexity; other configuration debt, separate R11 lifecycle work and
+the expanded gate's old-policy contract.
+
+#### Diagnostic LDAP endpoint/TLS preparation context
+
+**Source:** `cd652ef` plus the preceding SPN follow-up and this explicitly
+approved extraction/fix. The [legacy diagnostic](cmd/krbdiag/main.go) now prepares
+endpoint/TLS configuration through a private helper before the unchanged
+protected dial call. It validates the endpoint first, then invokes the existing
+immutable trust owner's TLS builder for exactly that hostname. No trust
+construction, credentials, discovery, network fallback or SDK API is added.
+
+Endpoint and TLS-builder failures now identify their diagnostic preparation
+stage using `%w`, preserving the error supplied by the existing owner. Endpoint
+rejections do not echo the rejected URL into the new context. Failed TLS
+preparation never exposes a partial configuration; successful preparation
+returns the builder's exact configuration without cloning or overriding it.
+The real nil-trust builder remains fail-closed rather than creating default
+trust. The offline missing-trust regression reproduced the absent context
+before the wrapping fix.
+
+Twenty [offline controls](cmd/krbdiag/main_test.go) cover sixteen endpoint cases,
+three injected TLS-builder failure cases and the real nil-trust method.
+Endpoint cases include StartTLS/LDAPS, IPv6, trailing-dot hostnames, the allowed
+root path, inclusive port 1/65535, invalid 0/65536, malformed input, unsupported
+schemes and rejected userinfo/query/fragment/path data. They assert zero builder
+calls for rejected endpoints, exactly one call with the original hostname on
+success, exact returned configuration identity, original endpoint-error
+unwrapping and no rejected sensitive URL data in errors. Typed/wrapped
+filesystem fault injection and a partial-result-plus-error case preserve
+`errors.Is`/typed provenance without claiming the real TLS builder performs
+that injected I/O.
+
+| Selected qualification measure | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| wrapcheck | 14 | 12 | 13 | 11 |
+| All analyzer occurrences | 253 | 251 | 190 | 188 |
+| Legacy discovery cognitive complexity | 25 | 24 | 25 | 24 |
+
+Other family counts and all **40 enabled entries** are unchanged; `errcheck`,
+`errorlint`, gosec and typecheck remain zero. Both diagnostic `wrapcheck`
+findings are closed. The new helper and diagnostic tests add no configured
+findings, and the seven previously cleaned configuration files remain clean
+where built. An initial synthetic password-URL fixture triggered G101; the
+userinfo-rejection control now uses password-free userinfo, with no suppression
+or policy weakening. Legacy discovery complexity 24 and TGS complexity 19
+remain above the configured maximum 15.
+Receipts: `lint-reports/r4-ldap-prepare-after-{linux,windows}.{json,txt}`,
+compared with `r4-spn-after`. These are selected occurrences, not a green
+whole-product gate.
+
+**Qualification:** complete diagnostic/configuration/logging normal tests,
+twenty shuffled complete diagnostic race iterations, diagnostic vet, Linux
+and Windows/amd64 command builds, Windows/amd64 diagnostic test cross-compilation,
+planning links/anchors and whitespace checks pass. The preparation helper has
+**100% statement coverage** in its focused controls (2.5% for the whole command
+in that focused run). These controls do not dial or authenticate; no live AD/KDC
+exchange, real TLS handshake or native Windows execution is claimed. The
+preceding SPN changes remain qualified and uncommitted. No dependency, SDK,
+lint policy or unrelated daemon source changed.
+
+**Remaining:** diagnostic output failures and existing command complexity;
+other configuration debt, separate R11 lifecycle work and the expanded gate's
+old-policy contract.
+
+#### Diagnostic command declaration hygiene
+
+**Source:** `cd652ef` plus the preceding SPN/LDAP preparation follow-ups.
+The [diagnostic command](cmd/krbdiag/main.go) now has its missing command package
+comment, and three unused Cobra callback parameters are explicitly `_`.
+Callback types, command registration, arguments, flags, defaults and execution
+bodies are unchanged. No argument validator, context propagation, output
+handling or discovery policy is changed in this declaration-only batch.
+
+Selected full-profile receipts
+`lint-reports/r4-cli-hygiene-after-{linux,windows}.{json,txt}` compared with
+`r4-ldap-prepare-after` remove exactly four revive occurrences per platform:
+**251 to 247 Linux / 188 to 184 Windows**. There are no added diagnostic
+identities; all other family counts and all **40 enabled entries** are
+unchanged. The diagnostic has three remaining configured findings on each
+platform: legacy discovery complexity 24, TGS complexity 19 (maximum 15),
+and discovery's always-nil error result. The selected inventory is not a
+green whole-product lint gate.
+
+**Qualification:** complete diagnostic normal tests, twenty shuffled complete
+diagnostic race iterations, diagnostic vet, Linux/Windows command builds,
+Windows diagnostic test cross-compilation, planning links/anchors and
+whitespace checks pass. Nine Linux executable controls cover root/subcommand
+help, missing/extra TGS arguments, unknown command/flag and missing-config
+failures in both handlers. They check expected exit status/output, errors on
+stderr without usage output, and stop before discovery/authentication. These
+are qualification probes, not new persistent regression tests. No live AD/KDC
+or native Windows execution is claimed. Scratch executables were removed.
+All pending SPN/preparation edits remain intact; nothing is committed or pushed.
+
+#### Diagnostic discovery result signature
+
+**Source:** `cd652ef` plus the preceding uncommitted diagnostic follow-ups.
+After explicit approval, semantic references identified one caller of
+[discoverDC](cmd/krbdiag/main.go). A private injectable SRV lookup boundary
+first characterized the unchanged discovery flow with its original
+`(string, error)` result. Complete diagnostic normal/race tests and vet passed
+before the always-nil error result and unreachable caller error branch were
+removed. This is signature cleanup, not a discovery-policy correction.
+
+Twenty-six [offline controls](cmd/krbdiag/main_test.go) cover thirteen resolver
+cases under both values of `UseTLS`. They assert the exact SRV query and one
+lookup, DNS-error/empty-result fallback, rejection of records accompanied by an
+error, first-record selection without reordering, ignored canonical names,
+default and explicit ports including 1/65535, removal of only one trailing dot,
+unchanged empty-target output, and preservation of record pointer order/values.
+Each subtest owns its copied resolver records. Plain and wrapped typed resolver
+timeouts deliberately exercise the existing fallback; no preservation of those
+discarded causes is claimed.
+
+| Selected qualification measure | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| unparam | 1 | 0 | 1 | 0 |
+| All analyzer occurrences | 247 | 246 | 184 | 183 |
+| Legacy discovery cognitive complexity | 24 | 22 | 24 | 22 |
+
+Receipts: `lint-reports/r4-dc-discovery-after-{linux,windows}.{json,txt}`,
+compared with `r4-cli-hygiene-after`. All other family counts and all
+**40 enabled entries** are unchanged; there are no new diagnostic identities,
+and diagnostic tests and the seven previously cleaned configuration files
+remain clean where built. Only two diagnostic findings remain on either
+platform: legacy discovery complexity 22 and TGS complexity 19, above maximum
+15. The broader product gate remains red.
+
+**Qualification:** complete diagnostic/configuration/logging normal tests,
+twenty shuffled complete diagnostic race iterations, diagnostic vet, semantic
+diagnostics, Linux/Windows command builds, Windows diagnostic test
+cross-compilation, planning links/anchors and whitespace checks pass.
+The injected lookup helper has **100% statement coverage** in focused controls;
+the real-resolver forwarding wrapper is intentionally unexecuted (0%), and
+focused whole-command coverage is 5.1%. No live DNS/AD/KDC or native Windows
+execution is claimed; scratch executables were removed.
+
+**Remaining policy:** resolver errors still fall back silently to the domain,
+and the legacy `UseTLS` default still returns `ldap://` with port 636 rather
+than changing the scheme. No endpoint validation, alternate-record retry,
+priority/weight selection, timeout or cancellation policy is added here.
+Those concerns, diagnostic output failures, existing command complexity and
+R11 cancellation/lifecycle work remain separate behavioral tasks. All pending
+edits remain uncommitted and unpushed.
+
+#### Diagnostic required identity and target-realm preparation
+
+**Source:** `cd652ef` plus the preceding uncommitted diagnostic follow-ups.
+After explicit approval, semantic references identified the two command
+handlers' Cobra and configuration-failure-test callers. The duplicated
+keytab/principal/domain checks and TGS target-realm parser were first copied
+into private helpers with offline controls; complete diagnostic normal/race
+tests and vet passed before either handler was rewired.
+
+The [shared required-identity check](cmd/krbdiag/main.go) preserves the exact
+error strings and Kerberos-before-domain rejection precedence. Legacy
+discovery still runs its full `cfg.Validate()` first, while TGS gains no full
+configuration validation. The target-realm helper preserves last-`@`
+selection, uppercase conversion and fallback to the configured DNS domain
+when the selected realm is empty. Principal parsing, cross-realm comparison,
+logs, DNS/KDC calls, credential loading, TLS and cleanup order are unchanged.
+
+Twenty-four [offline controls](cmd/krbdiag/main_test.go) cover ten identity
+cases and fourteen realm cases. Identity cases include nil/empty Kerberos
+configuration, each missing credential field, missing domain, error precedence,
+successful input and unchanged treatment of whitespace/binary bytes; successful
+and failed checks must not mutate the supplied configuration. Realm cases
+include absent/empty realm and fallback, multiple delimiters, empty service,
+instances, casing, preserved whitespace, Unicode uppercase and the existing
+invalid-UTF-8 conversion behavior. These are narrow helper contracts, not
+claims that full legacy configuration validation accepts those unusual inputs.
+
+| Selected qualification measure | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| gocognit occurrences | 14 | 13 | 14 | 13 |
+| All analyzer occurrences | 246 | 245 | 183 | 182 |
+| Legacy discovery cognitive complexity | 22 | 20 | 22 | 20 |
+| TGS complexity finding | 19 | None (at most 15) | 19 | None (at most 15) |
+
+Receipts: `lint-reports/r4-diagnostic-input-after-{linux,windows}.{json,txt}`,
+compared with `r4-dc-discovery-after`. The measured legacy reduction is smaller
+than the initial estimate because the extracted check still needs a caller
+error guard; the TGS finding nevertheless closes under the unchanged maximum
+15. No new diagnostic identity is added; all other family counts and all
+**40 enabled entries** remain unchanged. The new helpers, diagnostic tests
+and seven previously cleaned configuration files remain clean where built.
+Only legacy discovery complexity 20 remains as a configured diagnostic finding.
+
+**Qualification:** complete diagnostic/configuration/logging normal tests,
+twenty shuffled complete diagnostic race iterations, diagnostic vet, semantic
+diagnostics, Linux/Windows command builds, Windows diagnostic test
+cross-compilation, planning links/anchors and whitespace checks pass. Both
+input helpers have **100% statement coverage** in their focused controls
+(3.9% for the whole command in that run). No live DNS/AD/KDC or native Windows
+execution is claimed; scratch executables were removed.
+
+**Remaining:** legacy command complexity, existing discovery/output policy,
+separate R11 cancellation/lifecycle work, broader configuration debt and the
+expanded gate's old-policy contract. No dependency, SDK API, lint policy or
+unrelated daemon source changed. All pending edits remain uncommitted/unpushed.
+
+#### Diagnostic LDAP phase ownership
+
+**Source:** `cd652ef` plus the preceding uncommitted diagnostic follow-ups.
+After explicit approval, the existing LDAP preparation/dial/bind/close body
+moved into a private [LDAP phase owner](cmd/krbdiag/main.go). The caller retains
+configuration validation, Kerberos client construction/login, initial ticket
+selection and the step-two announcement, then returns the phase result.
+The phase owns the unchanged deferred checked LDAP close; the caller still
+destroys its Kerberos client before removing its temporary configuration.
+Thus LDAP-close, client-destroy and temporary-file-cleanup ordering remains
+source-preserved without introducing lifecycle hooks or transport abstractions.
+Endpoint selection, TLS preparation, dial, candidate attempts, credentials,
+messages and wrapped/joined causes are unchanged.
+
+Four new [offline phase controls](cmd/krbdiag/main_test.go) cover unsupported
+schemes, malformed endpoint escapes, rejected userinfo and missing immutable
+trust. They assert exact preparation failure context, nonnil unwrapping,
+endpoint/trust immutability and rejection-data privacy. A nil Kerberos client
+ensures these failure paths do not attempt ticket/bind work; the debug flag
+does not bypass missing-trust rejection. Existing ordered-attempt, typed-cause
+and checked-close controls continue to run in the full diagnostic suite.
+
+Full-profile receipts
+`lint-reports/r4-ldap-phase-after-{linux,windows}.{json,txt}` compared with
+`r4-diagnostic-input-after` remove the final diagnostic complexity finding:
+**245 to 244 Linux / 182 to 181 Windows** selected owner occurrences.
+Both legacy discovery and the extracted phase now meet the unchanged maximum
+complexity 15. There are **zero configured occurrences under `cmd/krbdiag/`**
+on either platform, no added diagnostic identities, and all other family
+counts and all **40 enabled entries** remain unchanged. Previously cleaned
+configuration files remain clean where built. This is diagnostic-owner closure,
+not closure of broader configuration/R11 debt or a green whole-product gate.
+
+**Qualification:** complete diagnostic/configuration/logging normal tests,
+twenty shuffled complete diagnostic race iterations, diagnostic vet, semantic
+diagnostics, Linux/Windows command builds, Windows diagnostic test
+cross-compilation, planning links/anchors and whitespace checks pass. The new
+preparation-failure controls cover **17.2% of the extracted phase's statements**
+(3.9% of the command in that focused run); they do not execute its successful
+protected dial, authenticated bind or production connection-close path.
+Existing close/cause controls are not substitutes for that authenticated
+integration qualification. No live DNS/AD/KDC or native Windows execution
+is claimed; scratch executables were removed.
+
+**Remaining:** successful authenticated phase integration, existing
+discovery/output policy, separate R11 cancellation/lifecycle work, broader
+configuration debt and the expanded gate's old-policy contract. No dependency,
+SDK API, lint policy or unrelated daemon source changed. All pending edits
+remain uncommitted/unpushed.
 
 ### R5 / P2: Repeated transport and compatibility paths amplify change cost
 
@@ -1642,6 +2407,19 @@ NSCD remains deferred pending a complete host aggregation contract.
 | R4 / Linux join-identity fixtures | Private metadata fixtures, actual write failures and explicit pending/load/snapshot assertions; selected totals 269 to 262 Linux / 199 unchanged Windows; non-root execution limits recorded |
 | R4 / diagnostic LDAP close | Contextual close failures join known operation and later temporary cleanup causes; six offline controls, selected totals 262 to 260 Linux / 199 to 197 Windows; selected errcheck zero |
 | R4 / diagnostic locals and parsing | Six shadow findings and redundant splitting logic removed; twenty before/after parsing controls, selected totals 260 to 253 Linux / 197 to 190 Windows |
+| R4 / diagnostic SPN causes | Ordered first-success attempts preserve every exhausted candidate cause through cleanup; nineteen offline controls and helper statement coverage 100%; selected totals unchanged 253 Linux / 190 Windows |
+| R4 / diagnostic LDAP preparation | Endpoint/TLS context preserves causes and rejection order; twenty offline controls, helper statement coverage 100%, diagnostic wrapcheck zero; selected totals 253 to 251 Linux / 190 to 188 Windows |
+| R4 / diagnostic declarations | Command package comment and three explicit unused callback parameters; four revive findings removed, nine offline executable probes; selected totals 251 to 247 Linux / 188 to 184 Windows |
+| R4 / diagnostic discovery signature | Twenty-six offline routing/ownership controls precede removal of always-nil error result and unreachable branch; legacy fallback preserved, selected totals 247 to 246 Linux / 184 to 183 Windows |
+| R4 / diagnostic input preparation | Shared required-identity checks and target-realm parser with twenty-four offline controls; TGS complexity finding closed, selected totals 246 to 245 Linux / 183 to 182 Windows |
+| R4 / diagnostic LDAP phase | Extracted LDAP phase owns checked connection close without changing parent cleanup order; four offline preparation-failure controls, zero diagnostic-owner findings; selected totals 245 to 244 Linux / 182 to 181 Windows |
+| R11 / diagnostic admission | Testable command constructor, twenty pre-cancel/expired-context controls and shared checked configuration loading; original cancellation/custom causes preserved; selected totals unchanged 244 Linux / 181 Windows, active-operation cancellation still open |
+| R11 / KDC SRV cancellation | Caller context at all three KDC lookup sites; approved operation-owned Go resolver, joined socket cancellation, fourteen new offline/private-DNS controls; selected totals unchanged 244 Linux / 181 Windows |
+| R11 / LDAP SRV cancellation | Shared guarded SRV owner, meaningful discovery errors for caller cancellation/socket-close failure, ordinary fallback preserved; twenty-one additional controls, selected totals unchanged 244 Linux / 181 Windows |
+| R11 / protected LDAP dial cancellation | Handler context through connect/StartTLS/LDAPS setup, preserved cancellation/custom/transport causes, nine offline controls including verified TLS success; selected totals unchanged 244 Linux / 181 Windows |
+| R11 / LDAP bind socket cancellation | Joined physical-socket abort and LDAP cleanup, cancellation-aware SPN selection and service-ticket boundaries; thirty-one additional controls, selected totals unchanged 244 Linux / 181 Windows; in-flight ticket calls remain synchronous |
+| R11 / Login and TGS boundaries | Both Login and all four service-ticket sites guarded before/after synchronous calls, final TGS reporting gate; twelve additional controls, selected totals unchanged 244 Linux / 181 Windows; transport/output ownership still open |
+| Configuration / 50-occurrence target | Configured formatting plus 30 exported contracts; 54 net Linux-baseline occurrences closed, 244→190 Linux / 181→136 Windows, no new selected identities; no executable config AST changes after safe normalization |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |

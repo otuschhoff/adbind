@@ -17,8 +17,10 @@ func sudoPlan(policy string) string {
 const sudoPolicy = "{enabled: true, schema: sudo-ldap-ad, base_dn: 'OU=Sudo,DC=example,DC=test'}"
 
 func TestSudoExplicitIndependentPolicyAndExactAdmission(t *testing.T) {
-	for _, policy := range []string{"null", "[]", "{}", "{enabled: true}", "{schema: guessed}", "{schema: 123}", "{base_dn: 123}", "{enabled: 'true'}",
-		"{base_dn: 'OU=Sudo,DC=child,DC=example,DC=test'}", "{private_attribute: secret}"} {
+	for _, policy := range []string{
+		"null", "[]", "{}", "{enabled: true}", "{schema: guessed}", "{schema: 123}", "{base_dn: 123}", "{enabled: 'true'}",
+		"{base_dn: 'OU=Sudo,DC=child,DC=example,DC=test'}", "{private_attribute: secret}",
+	} {
 		if _, err := ParseOfflineConfigPlan([]byte(sudoPlan(policy))); err == nil {
 			t.Fatal("invalid source policy", policy)
 		}

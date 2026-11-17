@@ -9,8 +9,10 @@ func TestAutomountPageSizeDefaultsAndSnapshots(t *testing.T) {
 		fields            string
 		legacy, automount int
 	}{
-		{"", 1000, 500}, {"ldap: {page_size: 0}\n", 1000, 500},
-		{"ldap: {page_size: 1000}\n", 1000, 1000}, {"ldap: {page_size: 5000}\n", 5000, 1000},
+		{"", 1000, 500},
+		{"ldap: {page_size: 0}\n", 1000, 500},
+		{"ldap: {page_size: 1000}\n", 1000, 1000},
+		{"ldap: {page_size: 5000}\n", 5000, 1000},
 		{"ldap: {page_size: 123}\n", 123, 123},
 	} {
 		cfg := automountPlan(t, test.fields)

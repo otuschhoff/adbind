@@ -17,9 +17,11 @@ func sshPlan(policy string) string {
 const sshPolicy = "{users: {enabled: true, schema: openssh-lpk-ad, base_dn: 'OU=SSH,DC=example,DC=test'}}"
 
 func TestSSHExplicitIndependentSourceAndExactAdmission(t *testing.T) {
-	for _, policy := range []string{"null", "[]", "{}", "{users: null}", "{hosts: []}", "{users: {enabled: true}}",
+	for _, policy := range []string{
+		"null", "[]", "{}", "{users: null}", "{hosts: []}", "{users: {enabled: true}}",
 		"{users: {schema: guessed}}", "{users: {schema: 123}}", "{users: {base_dn: 123}}", "{users: {enabled: 'true'}}",
-		"{users: {base_dn: 'OU=SSH,DC=child,DC=example,DC=test'}}", "{users: {private_attribute: secret}}", "{arbitrary: true}"} {
+		"{users: {base_dn: 'OU=SSH,DC=child,DC=example,DC=test'}}", "{users: {private_attribute: secret}}", "{arbitrary: true}",
+	} {
 		if _, err := ParseOfflineConfigPlan([]byte(sshPlan(policy))); err == nil {
 			t.Fatal("invalid SSH policy accepted", policy)
 		}

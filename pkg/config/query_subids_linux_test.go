@@ -17,8 +17,10 @@ func subidPlan(policy string) string {
 const subidPolicy = "{enabled: true, schema: ipa-subid-ad, base_dn: 'OU=SubIDs,DC=example,DC=test'}"
 
 func TestSubIDsExplicitPolicyProfileAndAdmission(t *testing.T) {
-	for _, policy := range []string{"null", "[]", "{enabled: true}", "{schema: guessed}", "{schema: 123}", "{base_dn: 123}", "{enabled: 'true'}",
-		"{base_dn: 'OU=SubIDs,DC=child,DC=example,DC=test'}", "{ranges: [1, 2]}", "{enabled: true, schema: ipa-subid-ad}"} {
+	for _, policy := range []string{
+		"null", "[]", "{enabled: true}", "{schema: guessed}", "{schema: 123}", "{base_dn: 123}", "{enabled: 'true'}",
+		"{base_dn: 'OU=SubIDs,DC=child,DC=example,DC=test'}", "{ranges: [1, 2]}", "{enabled: true, schema: ipa-subid-ad}",
+	} {
 		if _, err := ParseOfflineConfigPlan([]byte(subidPlan(policy))); err == nil {
 			t.Fatal("invalid source policy", policy)
 		}

@@ -12,8 +12,10 @@ import (
 
 func TestDatabasePoliciesAndExactAdditiveAdmission(t *testing.T) {
 	for _, family := range []string{"services", "hosts", "networks"} {
-		for _, policy := range []string{"null", "[]", "{enabled: 'true'}", "{enabled: true}", "{schema: rfc2307}", "{schema: 1234}", "{base_dn: 1234}",
-			"{enabled: true, schema: rfc2307-ad, base_dn: 'OU=DB,DC=child,DC=example,DC=test'}", "{schema: rfc2307-ad, custom: guessed}"} {
+		for _, policy := range []string{
+			"null", "[]", "{enabled: 'true'}", "{enabled: true}", "{schema: rfc2307}", "{schema: 1234}", "{base_dn: 1234}",
+			"{enabled: true, schema: rfc2307-ad, base_dn: 'OU=DB,DC=child,DC=example,DC=test'}", "{schema: rfc2307-ad, custom: guessed}",
+		} {
 			body := strings.Replace(netgroupPlan("{}"), "  netgroups: {}", "  "+family+": "+policy, 1)
 			if _, err := ParseOfflineConfigPlan([]byte(body)); err == nil {
 				t.Fatal("invalid database source accepted", family, policy)

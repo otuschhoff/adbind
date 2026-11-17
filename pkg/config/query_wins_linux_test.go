@@ -18,9 +18,11 @@ func winsPlan(policy string) string {
 const winsPolicy = "{enabled: true, server: '192.0.2.1:137', allowed_reverse_networks: ['192.0.2.0/24']}"
 
 func TestWINSExplicitLiteralSourceAndReverseAuthority(t *testing.T) {
-	for _, policy := range []string{"null", "[]", "{enabled: true}", "{server: 123}", "{server: 'wins.example.test:137', allowed_reverse_networks: ['192.0.2.0/24']}",
+	for _, policy := range []string{
+		"null", "[]", "{enabled: true}", "{server: 123}", "{server: 'wins.example.test:137', allowed_reverse_networks: ['192.0.2.0/24']}",
 		"{server: '192.0.2.1:137'}", "{server: '192.0.2.1:137', allowed_reverse_networks: []}", "{allowed_reverse_networks: '192.0.2.0/24'}",
-		"{enabled: 'true'}", "{broadcast: true}", "{allowed_reverse_networks: [123]}"} {
+		"{enabled: 'true'}", "{broadcast: true}", "{allowed_reverse_networks: [123]}",
+	} {
 		if _, err := ParseOfflineConfigPlan([]byte(winsPlan(policy))); err == nil {
 			t.Fatal("invalid WINS policy", policy)
 		}

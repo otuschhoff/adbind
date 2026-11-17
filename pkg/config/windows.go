@@ -12,31 +12,39 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"gopkg.in/yaml.v3"
+
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldappolicy"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
-	"gopkg.in/yaml.v3"
 )
 
+// Runtime profiles select configuration policy; host support is checked separately.
 const (
 	LinuxWinbindProfile = "linux_winbind"
 	WindowsProxyProfile = "windows_proxy"
 )
 
+// ErrRuntimeUnsupported identifies Windows proxy policy without its native runtime.
 var ErrRuntimeUnsupported = errors.New("windows_proxy requires the Windows proxy runtime")
+
+// ErrLinuxProxyRuntimeUnavailable prevents optional Linux policy from using the legacy owner.
 var ErrLinuxProxyRuntimeUnavailable = errors.New("optional Linux listener policy requires the shared Linux runtime, not the legacy fixed-port owner")
 
+// RuntimeConfig leaves an omitted profile at the Linux compatibility default.
 type RuntimeConfig struct {
 	Profile string `yaml:"profile"`
 }
 
+// ListenersConfig uses nil entries to retain each profile's listener defaults.
 type ListenersConfig struct {
 	DNS      *ListenerConfig `yaml:"dns"`
 	Kerberos *ListenerConfig `yaml:"kerberos"`
 	LDAP     *ListenerConfig `yaml:"ldap"`
 }
 
+// ListenerConfig preserves omitted overrides separately from explicit false or zero values.
 type ListenerConfig struct {
 	Enabled        *bool    `yaml:"enabled"`
 	Address        string   `yaml:"address"`
@@ -48,6 +56,8 @@ type ListenerConfig struct {
 	TLSPrivateKey  string   `yaml:"tls_private_key"`
 }
 
+// LDAPProxyConfig restricts exposed searches and machine protection independently
+// of the caller authentication policy.
 type LDAPProxyConfig struct {
 	MachineProtection string         `yaml:"machine_protection"`
 	CacheEnabled      *bool          `yaml:"cache_enabled"`
@@ -57,6 +67,7 @@ type LDAPProxyConfig struct {
 	Auth              LDAPAuthConfig `yaml:"auth"`
 }
 
+// LDAPAuthConfig bounds caller authentication; racing requires a separate risk acknowledgment.
 type LDAPAuthConfig struct {
 	Mode                 string              `yaml:"mode"`
 	Deadline             *time.Duration      `yaml:"deadline"`
@@ -67,6 +78,7 @@ type LDAPAuthConfig struct {
 	PasswordCache        PasswordCacheConfig `yaml:"password_cache"`
 }
 
+// PasswordCacheConfig makes verifier caching opt-in with age and capacity bounds.
 type PasswordCacheConfig struct {
 	Enabled     *bool          `yaml:"enabled"`
 	FreshTTL    *time.Duration `yaml:"fresh_ttl"`
@@ -76,6 +88,7 @@ type PasswordCacheConfig struct {
 	MaxBytes    *int64         `yaml:"max_bytes"`
 }
 
+// LoggingConfig leaves nil sink and queue overrides to profile-specific defaults.
 type LoggingConfig struct {
 	EventLog       EventLogConfig `yaml:"eventlog"`
 	Syslog         SyslogConfig   `yaml:"syslog"`
@@ -84,10 +97,12 @@ type LoggingConfig struct {
 	MaxQueueBytes  *int64         `yaml:"max_queue_bytes"`
 }
 
+// EventLogConfig distinguishes default Windows event logging from explicit disablement.
 type EventLogConfig struct {
 	Enabled *bool `yaml:"enabled"`
 }
 
+// SyslogConfig permits TCP or TLS delivery; TLS client credentials must be paired.
 type SyslogConfig struct {
 	Enabled        *bool  `yaml:"enabled"`
 	Transport      string `yaml:"transport"`
@@ -97,6 +112,7 @@ type SyslogConfig struct {
 	TLSPrivateKey  string `yaml:"tls_private_key"`
 }
 
+// FileLogConfig bounds file rotation and retention independently of sink enablement.
 type FileLogConfig struct {
 	Enabled          *bool  `yaml:"enabled"`
 	Path             string `yaml:"path"`
@@ -105,6 +121,8 @@ type FileLogConfig struct {
 	Compress         *bool  `yaml:"compress"`
 }
 
+// EffectiveListener contains resolved defaults and normalized, copied transport
+// and client-network lists rather than pointers into the source configuration.
 type EffectiveListener struct {
 	Enabled        bool     `json:"enabled"`
 	Address        string   `json:"address"`
@@ -116,6 +134,7 @@ type EffectiveListener struct {
 	TLSPrivateKey  string   `json:"tls_private_key,omitempty"`
 }
 
+// EffectivePasswordCache contains concrete verifier-cache limits even when caching is disabled.
 type EffectivePasswordCache struct {
 	Enabled     bool          `json:"enabled"`
 	FreshTTL    time.Duration `json:"fresh_ttl"`
@@ -125,6 +144,7 @@ type EffectivePasswordCache struct {
 	MaxBytes    int64         `json:"max_bytes"`
 }
 
+// EffectiveAuth separates concrete caller-authentication limits from machine-query protection.
 type EffectiveAuth struct {
 	Mode                 string                 `json:"mode"`
 	Deadline             time.Duration          `json:"deadline"`
@@ -135,6 +155,8 @@ type EffectiveAuth struct {
 	PasswordCache        EffectivePasswordCache `json:"password_cache"`
 }
 
+// EffectiveLDAPProxy carries resolved search exposure, cache and authentication
+// policy without retaining the source search-base or attribute slices.
 type EffectiveLDAPProxy struct {
 	CacheEnabled      bool          `json:"cache_enabled"`
 	NegativeTTL       time.Duration `json:"negative_ttl"`
@@ -144,6 +166,8 @@ type EffectiveLDAPProxy struct {
 	Protection        string        `json:"protection"`
 }
 
+// EffectiveLogging resolves sink defaults and queue bounds without opening sinks
+// or reading the configured certificate, key or log paths.
 type EffectiveLogging struct {
 	NativeLocalEnabled bool   `json:"native_local_enabled,omitempty"`
 	EventLogEnabled    bool   `json:"eventlog_enabled"`
@@ -177,12 +201,15 @@ type ProxySettings struct {
 	JoinIdentityFile  string                 `json:"join_identity_file,omitempty"`
 }
 
+// WindowsSettings retains the Windows-facing name for shared proxy policy metadata.
 type WindowsSettings = ProxySettings
 
+// IsProxyProfile reports Windows proxy policy and treats a nil configuration as false.
 func (c *Config) IsProxyProfile() bool {
 	return c != nil && c.Profile() == WindowsProxyProfile
 }
 
+// Profile applies the Linux default without validating host support; c must be nonnil.
 func (c *Config) Profile() string {
 	if c.Runtime.Profile == "" {
 		return LinuxWinbindProfile
@@ -254,6 +281,8 @@ func (c *Config) validateProfile() error {
 	return nil
 }
 
+// RequireSupportedRuntime validates profile, credential-backend and host support
+// without opening listeners or authenticating to the domain.
 func (c *Config) RequireSupportedRuntime() error {
 	if err := c.validateProfile(); err != nil {
 		return err
@@ -285,6 +314,8 @@ func (c *Config) RequireLegacyRuntime() error {
 	return nil
 }
 
+// CheckRiskAcknowledgments requires explicit consent for enabled authentication
+// racing and password caching; it does not change either setting.
 func (s ProxySettings) CheckRiskAcknowledgments(authRace, passwordCache bool) error {
 	if s.LDAPProxy.Auth.Mode == "race" && !authRace {
 		return errors.New("auth racing requires --acknowledge-auth-race-risk")
@@ -309,6 +340,8 @@ func defaultString(value, fallback string) string {
 	return value
 }
 
+// EffectiveWindowsSettings requires Windows proxy policy, not a Windows host;
+// runtime availability is checked separately by RequireSupportedRuntime.
 func (c *Config) EffectiveWindowsSettings() (WindowsSettings, error) {
 	if c == nil || c.Profile() != WindowsProxyProfile {
 		return WindowsSettings{}, fmt.Errorf("Windows settings require runtime.profile: windows_proxy")
@@ -316,6 +349,8 @@ func (c *Config) EffectiveWindowsSettings() (WindowsSettings, error) {
 	return c.EffectiveProxySettings()
 }
 
+// EffectiveProxySettings validates and resolves proxy policy for either profile
+// without opening listeners, reading credential files or contacting the domain.
 func (c *Config) EffectiveProxySettings() (ProxySettings, error) {
 	if err := c.validateProfile(); err != nil {
 		return WindowsSettings{}, err
@@ -419,10 +454,14 @@ func (c *Config) EffectiveProxySettings() (ProxySettings, error) {
 		}
 	}
 	for _, file := range []struct{ name, path string }{
-		{"kerberos.keytab", settings.KeytabPath}, {"ldap.tls_ca_file", c.LDAP.TLSCAFile},
-		{"listeners.ldap.tls_certificate", settings.LDAP.TLSCertificate}, {"listeners.ldap.tls_private_key", settings.LDAP.TLSPrivateKey},
-		{"logging.syslog.tls_ca_file", settings.Logging.SyslogCAFile}, {"logging.syslog.tls_certificate", settings.Logging.SyslogCertFile},
-		{"logging.syslog.tls_private_key", settings.Logging.SyslogKeyFile}, {"logging.file.path", settings.Logging.FilePath},
+		{"kerberos.keytab", settings.KeytabPath},
+		{"ldap.tls_ca_file", c.LDAP.TLSCAFile},
+		{"listeners.ldap.tls_certificate", settings.LDAP.TLSCertificate},
+		{"listeners.ldap.tls_private_key", settings.LDAP.TLSPrivateKey},
+		{"logging.syslog.tls_ca_file", settings.Logging.SyslogCAFile},
+		{"logging.syslog.tls_certificate", settings.Logging.SyslogCertFile},
+		{"logging.syslog.tls_private_key", settings.Logging.SyslogKeyFile},
+		{"logging.file.path", settings.Logging.FilePath},
 	} {
 		if strings.ContainsAny(file.path, "\x00\r\n") || (file.path != "" && strings.TrimSpace(file.path) == "") {
 			return WindowsSettings{}, fmt.Errorf("%s must be a valid file path", file.name)
@@ -877,6 +916,8 @@ func (c *Config) cloneWindows() {
 	}
 }
 
+// ResolveWindowsPrincipal requires Windows proxy policy before resolving
+// principal metadata through the shared proxy selector.
 func (c *Config) ResolveWindowsPrincipal(shortName string, entries []keytabutil.EntryMetadata) (*Config, keytabutil.Selection, error) {
 	if _, err := c.EffectiveWindowsSettings(); err != nil {
 		return nil, keytabutil.Selection{}, err
@@ -884,6 +925,8 @@ func (c *Config) ResolveWindowsPrincipal(shortName string, entries []keytabutil.
 	return c.ResolveProxyPrincipal(shortName, entries)
 }
 
+// ResolveProxyPrincipal selects from supplied keytab metadata and returns a
+// configuration snapshot, preserving hostname or join-metadata provenance.
 func (c *Config) ResolveProxyPrincipal(shortName string, entries []keytabutil.EntryMetadata) (*Config, keytabutil.Selection, error) {
 	if err := c.RequireCredentialBackend(); err != nil {
 		return nil, keytabutil.Selection{}, err

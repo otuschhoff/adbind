@@ -13,6 +13,7 @@ import (
 func infoPipePlan(policy string) string {
 	return "domain: {dns_domain: example.test}\nwinbind: {enabled: false}\nlisteners: {dns: {enabled: false}, kerberos: {enabled: false}}\nidentity_queries:\n  infopipe: " + policy + "\n"
 }
+
 func TestInfoPipeIndependentPolicyAndAdmission(t *testing.T) {
 	for _, policy := range []string{"null", "[]", "{enabled: true}", "{profile: 123}", "{profile: guessed}", "{enabled: 'true'}", "{socket: /tmp/bus}", "{name: org.evil.Name}", "{limits: {max_connections: 1}}"} {
 		if _, err := ParseOfflineConfigPlan([]byte(infoPipePlan(policy))); err == nil {

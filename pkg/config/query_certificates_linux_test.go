@@ -17,8 +17,10 @@ func certificatePlan(policy string) string {
 const certificatePolicy = "{enabled: true, schema: ad-usercertificate-exact, base_dn: 'OU=CertificateUsers,DC=example,DC=test'}"
 
 func TestCertificatesExplicitExactPolicyAndAdmission(t *testing.T) {
-	for _, policy := range []string{"null", "[]", "{enabled: true}", "{schema: guessed}", "{schema: 123}", "{base_dn: 123}", "{enabled: 'true'}",
-		"{base_dn: 'OU=Users,DC=child,DC=example,DC=test'}", "{subject_mapping: guessed}"} {
+	for _, policy := range []string{
+		"null", "[]", "{enabled: true}", "{schema: guessed}", "{schema: 123}", "{base_dn: 123}", "{enabled: 'true'}",
+		"{base_dn: 'OU=Users,DC=child,DC=example,DC=test'}", "{subject_mapping: guessed}",
+	} {
 		if _, err := ParseOfflineConfigPlan([]byte(certificatePlan(policy))); err == nil {
 			t.Fatal("invalid certificate policy", policy)
 		}

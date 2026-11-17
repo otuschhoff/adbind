@@ -17,12 +17,14 @@ func autofsPlan(policy string) string {
 const autofsPolicy = "{enabled: true, schema: rfc2307bis, base_dn: 'OU=Maps,DC=example,DC=test', master_map: auto.master}"
 
 func TestAutofsRequiresIndependentExplicitPolicyAndExactReservation(t *testing.T) {
-	for _, policy := range []string{"null", "[]", "{}", "{enabled: true}", "{enabled: 'true'}",
+	for _, policy := range []string{
+		"null", "[]", "{}", "{enabled: true}", "{enabled: 'true'}",
 		"{enabled: true, schema: nis, base_dn: 'OU=Maps,DC=example,DC=test'}",
 		"{schema: guessed}", "{schema: 123}", "{master_map: 123}", "{base_dn: 123}",
 		"{master_map: auto/master}", "{master_map: 'auto.master@example.test'}",
 		"{base_dn: 'OU=Maps,DC=child,DC=example,DC=test'}", "{base_dn: 'CN=Maps,DC=example,DC=test'}",
-		"{master_map: 'bad\nname'}", "{enabled: false, arbitrary: true}"} {
+		"{master_map: 'bad\nname'}", "{enabled: false, arbitrary: true}",
+	} {
 		if _, err := ParseOfflineConfigPlan([]byte(autofsPlan(policy))); err == nil {
 			t.Fatal("invalid autofs source accepted", policy)
 		}

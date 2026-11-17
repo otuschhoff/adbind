@@ -11,8 +11,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/pkg/ldappolicy"
 	"gopkg.in/yaml.v3"
+
+	"github.com/otuschhoff/adbind/pkg/ldappolicy"
 )
 
 // AutomountDuration accepts Go duration strings and bare YAML zero, never
@@ -92,8 +93,10 @@ func (c *Config) EffectiveAutomountSync() (EffectiveAutomountSync, error) {
 		MountTimeout:      automountDuration(raw.MountTimeout, 90*time.Second),
 		PageSize:          c.AutomountPageSize(),
 		AllowedMountRoots: slices.Clone(raw.AllowedMountRoots), AllowedFSTypes: slices.Clone(raw.AllowedFSTypes),
-		Requirements: AutomountRequirements{RootRequired: true, SystemdRequired: true,
-			UnitDirectory: "/etc/systemd/system", StateDirectory: "/var/lib/adbind/automount-sync"},
+		Requirements: AutomountRequirements{
+			RootRequired: true, SystemdRequired: true,
+			UnitDirectory: "/etc/systemd/system", StateDirectory: "/var/lib/adbind/automount-sync",
+		},
 	}
 	if settings.AllowedFSTypes == nil {
 		settings.AllowedFSTypes = []string{"nfs", "nfs4", "cifs"}

@@ -86,8 +86,13 @@ func TestAutomountDurationYAMLRoundTrip(t *testing.T) {
 		input string
 		want  time.Duration
 	}{
-		{"0", 0}, {"'0'", 0}, {"0s", 0}, {"1s", time.Second},
-		{"5m", 5 * time.Minute}, {"24h", 24 * time.Hour}, {"1.5s", 1500 * time.Millisecond},
+		{"0", 0},
+		{"'0'", 0},
+		{"0s", 0},
+		{"1s", time.Second},
+		{"5m", 5 * time.Minute},
+		{"24h", 24 * time.Hour},
+		{"1.5s", 1500 * time.Millisecond},
 	} {
 		var duration AutomountDuration
 		if err := yaml.Unmarshal([]byte(test.input), &duration); err != nil || time.Duration(duration) != test.want {
