@@ -125,8 +125,11 @@ func (d *Domain) retireLDAPCandidate(candidate ldapClientCandidate) {
 		d.ldapGeneration = make(map[string]uint64)
 	}
 	d.ldapGeneration[candidate.fqdn]++
+	closeClient := d.retireLDAPClientLocked(client)
 	d.mu.Unlock()
-	d.retireLDAPClient(client)
+	if closeClient {
+		d.closeRetiredLDAPClient(client)
+	}
 }
 
 func (d *Domain) borrowLDAPClient(candidate ldapClientCandidate) (func(), bool) {
@@ -153,32 +156,40 @@ func (d *Domain) borrowLDAPClient(candidate ldapClientCandidate) (func(), bool) 
 			if d.ldapBorrowers[candidate.client] == 0 {
 				delete(d.ldapBorrowers, candidate.client)
 			}
-			if closeClient {
-				delete(d.ldapRetired, candidate.client)
-			}
+			d.notifyLDAPDrainLocked()
 			d.mu.Unlock()
 			if closeClient {
-				candidate.client.Close()
+				d.closeRetiredLDAPClient(candidate.client)
 			}
 		})
 	}, true
 }
 
-func (d *Domain) retireLDAPClient(client *ldapclient.ADClient) {
-	if client == nil {
-		return
+// The caller holds d.mu while removing/replacing the current client, so Close
+// cannot miss an in-flight retirement between the current and retired maps.
+func (d *Domain) retireLDAPClientLocked(client *ldapclient.ADClient) bool {
+	if client == nil || d.ldapRetired[client] {
+		return false
 	}
+	if d.ldapRetired == nil {
+		d.ldapRetired = make(map[*ldapclient.ADClient]bool)
+	}
+	d.ldapRetired[client] = true
+	return d.ldapBorrowers[client] == 0
+}
+
+func (d *Domain) closeRetiredLDAPClient(client *ldapclient.ADClient) {
+	client.Close()
 	d.mu.Lock()
-	borrowed := d.ldapBorrowers[client] > 0
-	if borrowed {
-		if d.ldapRetired == nil {
-			d.ldapRetired = make(map[*ldapclient.ADClient]bool)
-		}
-		d.ldapRetired[client] = true
-	}
+	delete(d.ldapRetired, client)
+	d.notifyLDAPDrainLocked()
 	d.mu.Unlock()
-	if !borrowed {
-		client.Close()
+}
+
+func (d *Domain) notifyLDAPDrainLocked() {
+	if d.ldapDrainChanged != nil {
+		close(d.ldapDrainChanged)
+		d.ldapDrainChanged = nil
 	}
 }
 
@@ -224,7 +235,7 @@ func (d *Domain) reconcileLDAPSnapshot(snapshot dcrouter.TopologySnapshot) {
 			delete(d.lastUSN, host)
 			delete(d.ldapEndpoints, host)
 			d.ldapGeneration[host]++
-			if client != nil {
+			if d.retireLDAPClientLocked(client) {
 				retired = append(retired, client)
 			}
 		}
@@ -236,7 +247,7 @@ func (d *Domain) reconcileLDAPSnapshot(snapshot dcrouter.TopologySnapshot) {
 	}
 	d.mu.Unlock()
 	for _, client := range retired {
-		d.retireLDAPClient(client)
+		d.closeRetiredLDAPClient(client)
 	}
 }
 

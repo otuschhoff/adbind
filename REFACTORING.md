@@ -2,9 +2,9 @@
 
 **Reassessed:** 2026-11-16, source `23f522d35ad5d1f5c1d2fa8b30620e13b2cf7b4c`.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
-**Status:** assessment plus automated analyzer reporting; delivery closure R20
-and platform retirement R17/R18 implemented and qualified below. Other product
-findings remain unimplemented.
+**Status:** assessment plus automated analyzer reporting; delivery closure R20,
+platform retirement R17/R18 and legacy drain R15 implemented and qualified
+below. Other product findings remain unimplemented.
 
 This is the single prioritized engineering backlog. Completed work retains
 its original scope; a green selected gate does not certify every legacy path.
@@ -29,9 +29,9 @@ qualification.
 
 | Area | Assessment / next action |
 |---|---|
-| Correctness and lifecycle | Platform retirement R17/R18 complete; fix remaining R11-R16/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
+| Correctness and lifecycle | Platform retirement R17/R18 and legacy drain R15 complete; fix remaining R11-R14/R16/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
 | Delivery reproducibility | R20 complete: exact downstream versions staged; full fresh-cache offline archive gate and rejection controls pass |
-| Error handling / lint | R4 remains open: baseline default inventory **1,123**; requested full reports now produce **22,447 Linux** and **18,810 Windows** diagnostic occurrences, not demonstrated bug counts |
+| Error handling / lint | R4 remains open: baseline default inventory **1,123**; requested full reports now produce **22,477 Linux** and **18,837 Windows** diagnostic occurrences, not demonstrated bug counts |
 | Maintainability | R5: extract only proven common mechanics after parity tests; preserve compatibility-specific behavior |
 | Coverage | Review-baseline Linux owner-local statements: root **68.73%**, SDK **74.92%**; R7 tracks meaningful failure coverage, not an arbitrary target |
 | Capacity | R8 retains the measured default/enlarged envelope; 100K full refresh is not qualified within five seconds |
@@ -147,8 +147,8 @@ The old root 1,158 / SDK zero default-debt statements are superseded.
 
 ### Automatic requested-analyzer reports
 
-**Integrated 2026-11-16; inventory refreshed 2026-11-17 for platform retirement
-on `af8177e` plus this change.** All **23** requested
+**Integrated 2026-11-16; inventory refreshed 2026-11-17 for legacy drain
+on `7b5ae09` plus this change.** All **23** requested
 analyzers are enabled in [.golangci-report.yml](.golangci-report.yml).
 Twenty-two are built into pinned golangci-lint v2.15.0, including the exact
 `exhaustruct_v5` name; NilAway uses its official `cmd/gclplugin` module adapter.
@@ -182,17 +182,17 @@ experimental modes or dependency implementation correctness.
 |---|---:|---:|---:|---:|
 | exhaustive | 29 | 21 | 27 | 21 |
 | gochecksumtype | 0 | 0 | 0 | 0 |
-| exhaustruct_v5 | 3,936 | 1,197 | 3,353 | 1,237 |
-| nilaway | 489 | 81 | 384 | 100 |
-| cyclop | 1,407 | 431 | 1,118 | 439 |
-| errcheck | 914 | 11 | 688 | 14 |
-| funlen | 538 | 138 | 413 | 144 |
-| funcorder | 190 | 82 | 171 | 83 |
+| exhaustruct_v5 | 3,945 | 1,197 | 3,362 | 1,237 |
+| nilaway | 492 | 81 | 387 | 100 |
+| cyclop | 1,412 | 431 | 1,123 | 439 |
+| errcheck | 912 | 11 | 686 | 14 |
+| funlen | 541 | 138 | 416 | 144 |
+| funcorder | 192 | 82 | 173 | 83 |
 | exptostd | 0 | 0 | 0 | 0 |
-| goconst | 3,567 | 511 | 2,604 | 513 |
-| gocognit | 430 | 133 | 304 | 136 |
-| gosec | 1,370 | 59 | 859 | 130 |
-| lll | 3,104 | 769 | 2,364 | 786 |
+| goconst | 3,575 | 511 | 2,609 | 513 |
+| gocognit | 432 | 133 | 306 | 136 |
+| gosec | 1,368 | 59 | 857 | 130 |
+| lll | 3,106 | 769 | 2,366 | 786 |
 | mnd | 1,511 | 170 | 1,440 | 194 |
 | modernize | 361 | 53 | 328 | 58 |
 | nilnil | 48 | 15 | 43 | 15 |
@@ -203,19 +203,24 @@ experimental modes or dependency implementation correctness.
 | usestdlibvars | 0 | 0 | 0 | 0 |
 | sloglint | 0 | 0 | 0 | 0 |
 | interfacebloat | 3 | 0 | 3 | 0 |
-| **Total** | **18,603** | **3,844** | **14,765** | **4,045** |
-| Of total: test files | 12,072 | 2,485 | 8,545 | 2,539 |
-| Of total: other Go | 6,531 | 1,359 | 6,220 | 1,506 |
+| **Total** | **18,633** | **3,844** | **14,792** | **4,045** |
+| Of total: test files | 12,103 | 2,485 | 8,573 | 2,539 |
+| Of total: other Go | 6,530 | 1,359 | 6,219 | 1,506 |
 
 These are platform/configuration occurrences, **not additive unique defects**:
 Linux/Windows overlap, analyzers overlap, and “other” includes fixture helpers.
 Do not add this table to the separate default/supplemental inventories.
 Zero means enabled with no findings, not skipped. Each JSON report independently
 records every requested analyzer as enabled and has no tool warnings/errors.
-Relative to R20's root totals of 18,566 Linux / 14,728 Windows, platform
-retirement controls add a net 37 test-file occurrences on each platform.
-SDK inventories and non-test totals are unchanged. This is report-only debt,
-not 37 newly demonstrated runtime defects.
+R20's root totals were 18,566 Linux / 14,728 Windows; platform retirement
+added 37 test-file occurrences on each platform (18,603 / 14,765).
+R15 adds a net 31 Linux / 28 Windows test-file occurrences and removes one
+non-test occurrence on each platform: net totals increase by 30 / 27.
+SDK inventories are unchanged. Changed-owner NilAway paths were triaged:
+existing tests discard domain-construction errors, and the paired-socket
+fixture's interface-dispatched fatal path is not recognized as non-returning.
+These diagnostics remain visible; they do not demonstrate another R15 drain
+defect. This is overlapping report-only debt, not a count of new runtime bugs.
 
 The [report validator](cmd/lint-report/main.go) is necessary: a real private
 undefined-identifier control showed that `--issues-exit-code=0` alone also
@@ -334,20 +339,89 @@ not the earlier callback counter increment. Qualification is recorded at R18.
 
 ### R15 / P2: Legacy Domain.Close loses child drain errors and retry ownership
 
-**Confirmed source trace and private blocked-callback reproduction; legacy
-composition, not protected generation shutdown.**
-[Domain](pkg/domain/domain.go):628-650 ignores DNS/Kerberos child-close errors,
-clears their references and returns machine-service status or nil.
-[ListenerDrain](pkg/netutil/listener_drain.go):18-39 deliberately supports
-timeout/error followed by a later rejoin. Domain can report successful
-shutdown without retaining the handle needed to join admitted child work.
-The child reported a 20 ms shutdown timeout while Domain returned nil and
-cleared the owner; probe cleanup subsequently released and joined the callback.
+**Implemented 2026-11-17 on `7b5ae09` plus this change; legacy composition,
+not a new protected-generation shutdown architecture.**
+The baseline [Domain](pkg/domain/domain.go) ignored DNS/Kerberos close errors
+and cleared their handles although [ListenerDrain](pkg/netutil/listener_drain.go)
+deliberately permits a timeout followed by a later rejoin. Persistent private
+DNS/Kerberos probes reproduced false success, lost owners and early owned
+credential shutdown on legacy, managed UDP and managed TCP paths.
 
-**Fix/exit:** aggregate primary/cleanup causes, retain failed child ownership
-and specify credential-release order. Hold a private DNS/Kerberos callback
-past the first close budget; require error plus retained ownership, then
-successful join after release. Preserve idempotence/concurrent-close rules.
+**Ownership correction:**
+
+- Close attempts serialize in the shared `domainState`, including `WithContext`
+  views. Admission/cancellation/unsubscription remain one-shot; drain attempts
+  remain retryable. Both infrastructure children are attempted outside the
+  domain/startup locks. Errors identify the child, preserve typed causes with
+  `%w`/`errors.Join`, and retain only failed owners.
+- Infrastructure publication uses its existing per-service startup lock.
+  Close joins publication already in progress; stopped/canceled ensure waiters
+  cannot bind a replacement. Legacy `Start` context behavior is unchanged;
+  application bootstrap preserves primary and cleanup error causes rather
+  than discarding cleanup errors.
+- LDAP removal/replacement registers retirement under the same lock as the
+  current-pool change. Candidate removal, topology reconciliation and the last
+  borrower retain that registration through physical `ADClient.Close` return.
+  Transport close runs outside the domain mutex.
+- After fencing/retiring the pool, one configured shutdown budget waits for
+  outstanding LDAP borrowers/retirements. Release/completion wakes that wait;
+  partial progress does not reset its deadline. Timeout retains
+  `context.DeadlineExceeded` and ownership for the next close attempt.
+- Owned machine credentials shut down only after infrastructure and LDAP
+  dependents drain. Injected credentials remain borrowed. Successful child
+  drains are not repeated; a prior timeout does not poison a later clean join.
+  The credential owner itself remains available for a repeated shutdown call
+  if its existing cache drain returns an error.
+
+**Persistent controls:** [domain close tests](pkg/domain/domain_close_test.go)
+cover held private DNS/Kerberos callbacks past 20 ms, both errors and retained
+handles, selective retry, callbacks acquiring domain/startup locks, recursion
+exclusions through failed/clean drains, shared-view concurrent close, typed
+joined and persistent causes, owned/injected credential ordering, canceled
+ensure waiters, late publication, held LDAP leases and physically blocked
+candidate/topology/last-borrower retirement. Synthetic time proves no early
+return at budget-minus-one-nanosecond, exact deadline identity and no budget
+reset after partial release.
+
+**Re-evaluation corrections:** the first full targeted race run exposed that
+an immediate pending-lease error broke existing cooperative authentication
+cancellation. The bounded, notified LDAP drain replaced that shortcut; the
+unchanged authentication cancellation regression now passes. An initial
+synthetic-time concurrency fixture also exposed that `sync.Mutex` contention
+is not durably blocked for `synctest.Wait`; those ordering controls now use
+channel handshakes, while exact timer controls retain synthetic time.
+Blocking Staticcheck rejected empty test critical sections; callbacks now
+inspect actual domain admission state while holding the lock.
+Re-evaluation also removed unnecessary startup-context propagation: shared
+startup-lock wrappers preserve legacy partial-start behavior, while ensure
+waiters retain their original under-lock cancellation check. The in-progress
+full gate was stopped for this source correction and restarted afterward;
+it is not counted as a completed receipt.
+
+**2026-11-17 qualification, `7b5ae09` plus this change (pre-commit):**
+ten random-order race repetitions of the final controls pass, as do
+fixed-seed count2 owner/dependent races. The full unchanged offline
+`GOPROXY=off make check` passes formatting/tidy, both-module blocking
+Staticcheck/golangci, builds, normal tests, vet, fixed seeds
+`1789043125467111301` / `1789043125432650147` count2, random count3 races,
+public DNS/combined consumers and validated Linux reports. Domain races take
+43.450 / 38.884 / 62.205 s against the unchanged 120 s budget; automount
+158.202 / 159.541 / 238.020 s against its unchanged 300 s budget.
+Windows-selected blocking checks pass in both modules, owner vet and the
+domain test-binary/shipped `adbind`/`adctl` cross-builds pass, and all four
+complete 23-analyzer reports validate with the inventory above.
+The final replacement-free archive gate passes in **140.63 s**, original
+300 s package deadline, including all six SDK leaves, source/application
+consumption, Linux/Windows builds and existing negative controls.
+Canonical planning-link/stable-anchor tests and whitespace checks pass.
+
+**Boundary:** callers retain the domain until `Close` succeeds, release leases,
+finish `Start` before close, and do not close from work that close must join.
+There is no forced callback termination, automatic cleanup retry or new
+whole-domain deadline around background/socket/listener joins. Existing
+credential-cache shutdown budgets are unchanged. No native Windows run,
+live directory writes, host activation, SDK publication or opsctl change is
+claimed by this batch.
 
 ### R12 / P2: Software credential acquisition has hidden five-second ceilings
 
@@ -425,15 +499,16 @@ owners. The full unchanged offline `make check` passes root/SDK quality,
 builds, normal tests, vet, both fixed-seed count2 race matrices and random count3
 races, public DNS/combined consumers and validated Linux reports.
 Windows-selected blocking Staticcheck/golangci checks pass in both modules, and
-all four complete 23-analyzer reports validate with the refreshed counts above.
+all four complete 23-analyzer reports validate (root 18,603 Linux / 14,765
+Windows at that receipt; SDK 3,844 / 4,045).
 The full replacement-free `make sdk-archive-check` also passes (**148.66 s**),
 including all six SDK leaves, source tests, application consumption, Linux/
 Windows builds, native private-peer scenarios and existing rejection controls.
 Final planning-link/stable-anchor tests and whitespace checks pass.
 These are local Linux/private-fixture and Windows
 cross-build results, not native SCM, live directory, booted-host or soak
-receipts. R15 child-drain ownership and R9/F6 external qualification remain
-separate open work.
+receipts. R15 child-drain ownership was separate open work at that receipt
+and is now completed above; R9/F6 external qualification remains open.
 
 ### R19 / P2: Wrapped LDAP errors break already-absent SPN deletion
 
@@ -733,6 +808,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | SDK-side opsctl membership prerequisite | Documentation finalized in `b031841`; offline membership integration is consumer-owned, not an unfinished local migration |
 | Windows named-pipe shutdown | `23f522d`: go-winio v0.6.3 / x/sync v0.23.0; close/drain/reacquisition/failed-factory regressions; full hosted Linux + native 2022/2025 pass |
 | Requested analyzer automation | All 23 enabled, official NilAway module plugin pinned/built, both-module Linux/Windows reports and completeness/typecheck guards; findings remain report-only and R4 remains open |
+| Legacy drain R15 | Retained DNS/Kerberos failures/retry handles, tracked physical LDAP retirement and bounded lease drain, typed causes, shared-view serialization and credential-release ordering; no forced/background cleanup or global deadline |
 
 ### Suspicions explicitly rejected during this review
 
@@ -760,7 +836,7 @@ Phase 20 remains the independent external qualification phase.
 |---|---|---|
 | Delivery closure — complete | R20; prepared upstream archives | Exact downstream dependency versions staged; full fresh-cache offline archive gate and negative controls pass |
 | Platform retirement — complete | R17/R18; protected generation ownership | Blocked destructors do not hold reload/release; final drain retains diagnostics and retirement accounting until completion |
-| Legacy drain | R15; identify all child owners | First close failure retains errors/handles; later close joins; credential ordering/concurrent-close behavior explicit |
+| Legacy drain — complete | R15; child and LDAP ownership traced | First close failure retains errors/handles; later close joins; credential ordering/concurrent-close behavior explicit |
 | SDK budgets and endpoints | R12 and R13 are independently testable | Long software acquisition works under longer profile without short-waiter interference; invalid normalized targets never dial |
 | Discovery/search | R14 and compatibility-only R16 | One total cancellation budget, no queued starts/publication after cancel, owned search timeout without damaging unrelated sessions |
 | SPN error classification | R19; existing mutation/readback policy | Actual wrapper-path already-absent control plus cancellation/unrelated errors, no live mutation/replay |

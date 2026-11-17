@@ -118,8 +118,7 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 			return nil, err
 		}
 		if err := domain.Start(ctx, domainCfg); err != nil {
-			domain.Close()
-			return nil, err
+			return nil, errors.Join(err, domain.Close())
 		}
 		return domain, nil
 	}
@@ -170,8 +169,7 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 		return nil, err
 	}
 	if err := d.Start(ctx, domainCfg); err != nil {
-		_ = d.Close()
-		return nil, err
+		return nil, errors.Join(err, d.Close())
 	}
 	return d, nil
 }
@@ -313,8 +311,7 @@ func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts Boot
 		}
 	}
 	if err := current.Start(ctx, domainCfg); err != nil {
-		current.Close()
-		return nil, err
+		return nil, errors.Join(err, current.Close())
 	}
 	current.setState(StateLDAPOnline)
 	current.applyRuntimeHealth(current.stateGeneration, dcrouter.HealthSnapshot{Host: host, Role: dcrouter.DCRoleLDAP, Status: dcrouter.HealthHealthy})

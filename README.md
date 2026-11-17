@@ -738,6 +738,33 @@ session after a handler error; Kerberos closes it after a forwarding error.
 Native/SSSD framing, enumeration and streaming lifecycles are not generalized
 through this helper.
 
+Legacy [Domain.Close](pkg/domain/domain.go) preserves that retry contract:
+it stops domain admission/cancels owned work once, serializes close attempts
+across context-scoped views, and attempts both DNS and Kerberos drains without
+holding locks needed by their callbacks. Errors identify the failed children
+and preserve their underlying causes. A failed child remains owned until a
+later successful `Close`; retain the domain handle and retry after the work
+finishes. A stopped domain cannot be restarted.
+
+The LDAP pool is fenced and retired atomically. Borrowed clients and physical
+transport retirement remain tracked until their last release/close completes.
+The LDAP lease/retirement wait gets one `service_limits.shutdown_timeout`
+budget per close attempt (10 seconds by default); partial progress does not
+restart it, and timeout preserves `context.DeadlineExceeded`. Owned machine
+credentials shut down only after both infrastructure children and all LDAP
+dependents drain. Injected/shared credential owners are never shut down by
+the domain. Concurrent callers serialize retry attempts; a successful child
+is not closed again, and an earlier timeout is not latched after clean drain.
+
+Finish `Start` before calling `Close`. Infrastructure ensure/startup ownership
+is synchronized with close, including a start already in progress; canceled
+ensure waiters cannot start listeners after acquiring the startup lock.
+Release LDAP leases and honor cancellation; do not call `Close` from work
+that it must join. These worker/LDAP wait budgets are not a new whole-domain
+shutdown deadline: domain background joins, socket close and listener-loop
+joins retain their existing completion contracts. There is no forced goroutine
+termination or automatic background retry.
+
 Managed DNS/Kerberos listeners enforce `allowed_clients` immediately after
 successful TCP accepts and UDP reads, before connection/request admission,
 frame processing, per-request copying or dispatch. Denied TCP peers are closed
