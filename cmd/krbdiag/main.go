@@ -64,7 +64,7 @@ func runLegacyDiscovery(configPath string, debug bool) error {
 	log.Printf("Loading configuration from: %s", configPath)
 	cfg, err := appconfig.LoadConfig(configPath)
 	if err != nil {
-		return fmt.Errorf("failed to load configuration: %v", err)
+		return fmt.Errorf("failed to load configuration: %w", err)
 	}
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("invalid LDAP diagnostic configuration: %w", err)
@@ -81,13 +81,13 @@ func runLegacyDiscovery(configPath string, debug bool) error {
 	realm := strings.ToUpper(cfg.Domain.DNSDomain)
 	kdcAddr, err := discoverKDC(cfg.Domain.DNSDomain)
 	if err != nil {
-		return fmt.Errorf("failed to discover KDC: %v", err)
+		return fmt.Errorf("failed to discover KDC: %w", err)
 	}
 	log.Printf("KDC: %s", kdcAddr)
 
 	krb5confPath, cleanup, err := writeTempKrb5Conf(realm, kdcAddr)
 	if err != nil {
-		return fmt.Errorf("failed to create krb5.conf: %v", err)
+		return fmt.Errorf("failed to create krb5.conf: %w", err)
 	}
 	defer cleanup()
 
@@ -98,12 +98,12 @@ func runLegacyDiscovery(configPath string, debug bool) error {
 
 	kt, err := keytab.Load(cfg.Kerberos.Keytab)
 	if err != nil {
-		return fmt.Errorf("failed to load keytab: %v", err)
+		return fmt.Errorf("failed to load keytab: %w", err)
 	}
 
 	krb5conf, err := krbconfig.Load(krb5confPath)
 	if err != nil {
-		return fmt.Errorf("failed to load krb5.conf: %v", err)
+		return fmt.Errorf("failed to load krb5.conf: %w", err)
 	}
 
 	logger := log.New(os.Stderr, "KERBEROS-DIAG: ", log.LstdFlags)
@@ -113,7 +113,7 @@ func runLegacyDiscovery(configPath string, debug bool) error {
 
 	log.Println("[STEP 1] gokrb5 Login + GetServiceTicket")
 	if err := krbClient.Login(); err != nil {
-		return fmt.Errorf("login failed: %v", err)
+		return fmt.Errorf("login failed: %w", err)
 	}
 	var ticketOK bool
 	for _, spn := range spnCandidates {
@@ -139,7 +139,7 @@ func runLegacyDiscovery(configPath string, debug bool) error {
 	if ldapURL == "" {
 		ldapURL, err = discoverDC(cfg.Domain.DNSDomain, cfg.LDAP.UseTLS)
 		if err != nil {
-			return fmt.Errorf("failed to discover LDAP server: %v", err)
+			return fmt.Errorf("failed to discover LDAP server: %w", err)
 		}
 	}
 
@@ -189,7 +189,7 @@ func runTGS(configPath string, spn string) error {
 	log.Printf("Loading configuration from: %s", configPath)
 	cfg, err := appconfig.LoadConfig(configPath)
 	if err != nil {
-		return fmt.Errorf("failed to load configuration: %v", err)
+		return fmt.Errorf("failed to load configuration: %w", err)
 	}
 
 	if cfg.Kerberos == nil || cfg.Kerberos.Keytab == "" || cfg.Kerberos.Principal == "" {
@@ -225,7 +225,7 @@ func runTGS(configPath string, spn string) error {
 	// Discover KDCs
 	kdcJoined, err := discoverKDC(cfg.Domain.DNSDomain)
 	if err != nil {
-		return fmt.Errorf("failed to discover KDC for %s: %v", cfg.Domain.DNSDomain, err)
+		return fmt.Errorf("failed to discover KDC for %s: %w", cfg.Domain.DNSDomain, err)
 	}
 	log.Printf("KDC for %s: %s", cfg.Domain.DNSDomain, kdcJoined)
 
@@ -243,7 +243,7 @@ func runTGS(configPath string, spn string) error {
 	if isCrossRealm {
 		kdcTarget, err = discoverKDC(strings.ToLower(strings.TrimPrefix(spnRealm, ".")))
 		if err != nil {
-			return fmt.Errorf("failed to discover KDC for %s: %v", spnRealm, err)
+			return fmt.Errorf("failed to discover KDC for %s: %w", spnRealm, err)
 		}
 		log.Printf("KDC for %s: %s", spnRealm, kdcTarget)
 
@@ -256,25 +256,25 @@ func runTGS(configPath string, spn string) error {
 	// Write krb5.conf with both realms if cross-realm
 	tmpfile, err := os.CreateTemp("", "krb5-*.conf")
 	if err != nil {
-		return fmt.Errorf("failed to create temp krb5.conf: %v", err)
+		return fmt.Errorf("failed to create temp krb5.conf: %w", err)
 	}
 	defer os.Remove(tmpfile.Name())
 	defer tmpfile.Close()
 
 	if _, err := tmpfile.WriteString(krb5confContent); err != nil {
-		return fmt.Errorf("failed to write krb5.conf: %v", err)
+		return fmt.Errorf("failed to write krb5.conf: %w", err)
 	}
 	tmpfile.Close()
 
 	// Load keytab and config
 	kt, err := keytab.Load(cfg.Kerberos.Keytab)
 	if err != nil {
-		return fmt.Errorf("failed to load keytab: %v", err)
+		return fmt.Errorf("failed to load keytab: %w", err)
 	}
 
 	krb5conf, err := krbconfig.Load(tmpfile.Name())
 	if err != nil {
-		return fmt.Errorf("failed to load krb5.conf: %v", err)
+		return fmt.Errorf("failed to load krb5.conf: %w", err)
 	}
 
 	// Create Kerberos client
@@ -288,7 +288,7 @@ func runTGS(configPath string, spn string) error {
 	log.Println("[STEP 1] Getting TGT for joined realm")
 	log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Kerberos.Principal, principalRealm, kdcJoined)
 	if err := krbClient.Login(); err != nil {
-		return fmt.Errorf("login failed: %v", err)
+		return fmt.Errorf("login failed: %w", err)
 	}
 	expiry, _ := ticketCache.GetTGTExpiry(krbClient, principalRealm)
 	log.Printf("[KRB5] AS-REP principal=%s realm=%s (expires: %s)", cfg.Kerberos.Principal, principalRealm, ticketCache.FormatExpiry(expiry))
@@ -300,7 +300,7 @@ func runTGS(configPath string, spn string) error {
 		crossRealmSPN := stripSPNRealm(crossRealmTGT)
 		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined)
 		if _, _, err := krbClient.GetServiceTicket(crossRealmSPN); err != nil {
-			return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
+			return fmt.Errorf("failed to get cross-realm TGT %s: %w", crossRealmTGT, err)
 		}
 		expiry, _ := ticketCache.GetTicketExpiry(krbClient, crossRealmSPN)
 		log.Printf("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmSPN, principalRealm, ticketCache.FormatExpiry(expiry))
@@ -317,7 +317,7 @@ func runTGS(configPath string, spn string) error {
 	ticketSPN := stripSPNRealm(spn)
 	ticket, etype, err := krbClient.GetServiceTicket(ticketSPN)
 	if err != nil {
-		return fmt.Errorf("failed to get service ticket for %s: %v", ticketSPN, err)
+		return fmt.Errorf("failed to get service ticket for %s: %w", ticketSPN, err)
 	}
 
 	expiry, _ = ticketCache.GetTicketExpiry(krbClient, ticketSPN)
@@ -409,11 +409,21 @@ func extractHost(ldapURL string) string {
 }
 
 func discoverKDC(dnsDomain string) (string, error) {
+	return discoverKDCWithLookup(dnsDomain, net.LookupSRV)
+}
+
+func discoverKDCWithLookup(
+	dnsDomain string,
+	lookup func(string, string, string) (string, []*net.SRV, error),
+) (string, error) {
 	service := "_kerberos._tcp.dc._msdcs." + dnsDomain
 
-	_, addrs, err := net.LookupSRV("", "", service)
-	if err != nil || len(addrs) == 0 {
-		return "", fmt.Errorf("DNS SRV lookup failed for %s: %v", service, err)
+	_, addrs, err := lookup("", "", service)
+	if err != nil {
+		return "", fmt.Errorf("DNS SRV lookup failed for %s: %w", service, err)
+	}
+	if len(addrs) == 0 {
+		return "", fmt.Errorf("no KDC SRV records for %s", service)
 	}
 
 	kdc := addrs[0]
