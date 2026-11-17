@@ -6,8 +6,8 @@ plugin loading and scope are fixed. The expanded blocking gate still fails
 on diagnostics and its independent old-policy contract, as detailed below.
 **Latest owner batches:** configuration filesystem and Kerberos diagnostic
 causes, followed by temporary-file ownership and logging-configuration context
-on `83a073b` plus the R4 changes below; these selected reports do not replace
-the full inventory.
+and constructor policy separation on `04ac34f` plus the R4 changes below; these
+selected reports do not replace the full inventory.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -1099,6 +1099,64 @@ other configuration boundaries, diagnostic lifecycle/output work and the
 expanded gate's old-policy contract. Six contextual wrappers do not resolve
 those contracts or make the broader blocking gate green.
 
+#### Logging constructor policy separation
+
+**Source:** `04ac34f` plus this behavior-preserving follow-up. The public
+[logging constructor](pkg/config/logging.go) keeps its signature and ownership
+contract. Private helpers now validate configured sinks/limits, copy and prepare
+dispatcher policy, and share the native-mirror compatibility predicate between
+validation and file preparation. The constructor still owns sink mapping,
+syslog preparation and the checked logger factory call.
+
+The configured cognitive-complexity maximum is **15**. The constructor's prior
+**26** warning is gone, and neither it nor the extracted helpers exceeds the
+maximum; the complete configured profile reports no production findings in
+this file. Formatting the changed constructor also resolves its existing
+`gofumpt` occurrence. No threshold, exclusion or suppression was changed.
+
+Before extraction, 29 new public-constructor characterization cases passed
+against the committed implementation. They also pass afterward:
+
+- Sixteen limit cases exercise both inclusive endpoints and the immediately
+  adjacent invalid values for file size, retention, queue events and queue bytes.
+- Ten rejection cases preserve local-sink/limit/sink-override/queue-override
+  precedence, including rejection before invalid syslog preparation. File,
+  mirror, syslog and Event Log overrides remain bounded; a native mirror still
+  requires its configured file sink.
+- Three successful native-mirror cases cover nil/default/exact dispatcher
+  options, caller-owned policy/sink-option immutability, unchanged ordinary
+  paths and exactly one timestamp suffix when requested.
+
+Invalid cases retain no logger and create no local file. Existing generation,
+event identity, queue wiring, redaction, typed-error and syslog transport
+controls remain in the full suite. Configured dispatcher bounds and mandatory
+local-sink policy are still imposed on a value copy, not the caller's policy.
+
+| Selected owner occurrences | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| gocognit | 15 | 14 | 15 | 14 |
+| gofumpt | 28 | 27 | 15 | 14 |
+| **All analyzer families** | **313** | **311** | **228** | **226** |
+
+Other family counts are unchanged. All **40 enabled entries** remain active;
+typecheck and `errorlint` remain zero, and the added controls have no findings.
+Receipts: `lint-reports/r4-logger-prepare-after-{linux,windows}.{json,txt}`,
+compared with `r4-logging-context-after`. These selected counts do not replace
+the whole-project inventory or close the broader gate.
+
+**Qualification:** complete configuration, logging, Kerberos diagnostic,
+application-command and Windows-service package normal tests; three shuffled
+full configuration/logging race iterations; owner and direct-consumer vet;
+Windows/amd64 application/diagnostic builds and configuration-test
+cross-compilation pass. New controls use private temporary files, do not change
+global logging, and perform no DNS/collector/KDC/AD exchanges. Native Windows
+execution and full product qualification are not claimed.
+
+**Remaining:** older logging-test cleanup, shadow and formatting findings;
+other configuration boundaries; diagnostic lifecycle/output work; and the
+expanded gate's old-policy contract. This closes the constructor-complexity
+follow-up, not those separate contracts.
+
 ### R5 / P2: Repeated transport and compatibility paths amplify change cost
 
 **Selected DNS/Kerberos shutdown extraction complete; broader structural risk.**
@@ -1217,6 +1275,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | R4 / typed-cause follow-ups | Configuration filesystem and Kerberos returned-error causes; selected errorlint count 21 to 0 on Linux/Windows selections, with redaction, offline resolver and temporary-file controls |
 | R4 / temporary-file ownership | Shared Kerberos configuration writer, checked single close, joined cleanup failures and offline fault controls; selected total 327 to 319 Linux / 242 to 234 Windows, not whole-project closure |
 | R4 / logging error boundaries | Six contextual external boundaries preserve typed causes and sanitized identity failures; nine offline controls, selected totals 319 to 313 Linux / 234 to 228 Windows |
+| R4 / logging constructor separation | Private preparation helpers meet the configured complexity maximum; 29 characterization cases preserve bounds, validation order and caller ownership; selected totals 313 to 311 Linux / 228 to 226 Windows |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |
