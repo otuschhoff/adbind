@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -48,19 +49,23 @@ func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logge
 		var err error
 		opts.Syslog, err = settings.syslogOptions()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("configure syslog: %w", err)
 		}
 	}
 	policy.MaxQueueEvents, policy.MaxQueueBytes, policy.RequireLocal = settings.MaxQueueEvents, settings.MaxQueueBytes, true
 	opts.NativeLocal = settings.NativeLocalEnabled
 	opts.Structured = &policy
-	return logging.NewLoggerWithOptions(opts)
+	logger, err := logging.NewLoggerWithOptions(opts)
+	if err != nil {
+		return nil, fmt.Errorf("create configured logger: %w", err)
+	}
+	return logger, nil
 }
 
 func (settings EffectiveLogging) syslogOptions() (*logging.SyslogOptions, error) {
 	host, err := logging.ValidateSyslogAddress(settings.SyslogAddress)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate syslog destination: %w", err)
 	}
 	if settings.SyslogTransport != "tcp" && settings.SyslogTransport != "tls" {
 		return nil, errors.New("syslog transport must be tcp or tls")
@@ -74,11 +79,11 @@ func (settings EffectiveLogging) syslogOptions() (*logging.SyslogOptions, error)
 	}
 	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{Protection: "tls", CAFile: settings.SyslogCAFile})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure syslog TLS trust: %w", err)
 	}
 	opts.TLS, err = trust.TLSConfig(host)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure syslog TLS: %w", err)
 	}
 	if (settings.SyslogCertFile == "") != (settings.SyslogKeyFile == "") {
 		return nil, errors.New("syslog client TLS requires both certificate and private key")
@@ -96,11 +101,11 @@ func (settings EffectiveLogging) syslogOptions() (*logging.SyslogOptions, error)
 func syslogClientCertificate(publicPath, privatePath string) (tls.Certificate, error) {
 	public, err := netutil.ReadRegularFile(publicPath, 1<<20)
 	if err != nil {
-		return tls.Certificate{}, err
+		return tls.Certificate{}, fmt.Errorf("read syslog client certificate: %w", err)
 	}
 	private, err := netutil.ReadPrivateFile(privatePath, 1<<20)
 	if err != nil {
-		return tls.Certificate{}, err
+		return tls.Certificate{}, fmt.Errorf("read syslog client private key: %w", err)
 	}
 	defer clear(private)
 	certificate, err := tls.X509KeyPair(public, private)
