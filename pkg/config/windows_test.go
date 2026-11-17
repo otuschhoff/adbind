@@ -21,7 +21,7 @@ func windowsPlan(t *testing.T, fields string) *Config {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	body := "runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: EXAMPLE.TEST.\n" + fields
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadConfigPlan(path)
@@ -64,7 +64,7 @@ func TestWindowsPlanDefaultsAndRuntimeGate(t *testing.T) {
 		t.Fatal("incorrect native runtime gate", err)
 	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: example.test\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: example.test\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if loaded, err := LoadConfig(path); runtime.GOOS == "windows" && (loaded == nil || err != nil) ||
@@ -154,7 +154,7 @@ func TestWindowsPlanStrictYAML(t *testing.T) {
 	} {
 		t.Run(fields, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yaml")
-			if err := os.WriteFile(path, []byte(base+fields), 0600); err != nil {
+			if err := os.WriteFile(path, []byte(base+fields), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := LoadConfigPlan(path); err == nil {
@@ -169,7 +169,7 @@ func TestWindowsPlanStrictYAML(t *testing.T) {
 		"ldap_proxy: {}\n", "logging: {}\n", "ldap: {protection: gss_seal}\n",
 	} {
 		path := filepath.Join(t.TempDir(), "config.yaml")
-		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := LoadConfigPlan(path); err == nil {
@@ -350,7 +350,7 @@ logging:
   max_queue_bytes: 4194304
 `)
 	key := filepath.Join(t.TempDir(), "synthetic.keytab")
-	if err := os.WriteFile(key, []byte("metadata-only validation fixture"), 0600); err != nil {
+	if err := os.WriteFile(key, []byte("metadata-only validation fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Kerberos.Keytab = key

@@ -1,8 +1,9 @@
 package config
 
 import (
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"os"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 func openSyslogTestPrivate(path string) (*os.File, error) {

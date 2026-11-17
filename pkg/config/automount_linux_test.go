@@ -91,7 +91,7 @@ func TestAutomountEnabledDefaultsAndRuntimeGate(t *testing.T) {
 		t.Fatal("legacy runtime accepted automount sync", err)
 	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("domain: {dns_domain: example.test}\nkerberos: {keytab: '"+filepath.Join(filepath.Dir(path), "absent.keytab")+"'}\n"+automountPolicyYAML), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("domain: {dns_domain: example.test}\nkerberos: {keytab: '"+filepath.Join(filepath.Dir(path), "absent.keytab")+"'}\n"+automountPolicyYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if cfg, err := LoadConfigPlan(path); cfg == nil || err != nil {
@@ -117,8 +117,10 @@ func TestAutomountLegacySelectionAndEffectiveJSONUnchanged(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, block := range []string{"", "automount_sync: {}\n", "automount_sync: {enabled: false}\n",
-			"automount_sync: {enabled: false, schema: sun, allowed_mount_roots: [/srv], idle_timeout: 0}\n"} {
+		for _, block := range []string{
+			"", "automount_sync: {}\n", "automount_sync: {enabled: false}\n",
+			"automount_sync: {enabled: false, schema: sun, allowed_mount_roots: [/srv], idle_timeout: 0}\n",
+		} {
 			cfg, err := parse([]byte(base + block))
 			if err != nil || cfg.HasLinuxRuntimeOptions() || cfg.AutomountSyncEnabled() {
 				t.Fatal("omitted/disabled policy changed runtime selection", block, err)
@@ -188,10 +190,12 @@ func TestAutomountYAMLValidationAndBounds(t *testing.T) {
 			}
 		})
 	}
-	for _, dn := range []string{`OU=Linux\,East,OU=Automount,DC=example,DC=test`,
+	for _, dn := range []string{
+		`OU=Linux\,East,OU=Automount,DC=example,DC=test`,
 		`OU=Linux\+East+CN=Alias,OU=Automount,DC=example,DC=test`,
 		`ou=Linux,dc=example,dc=test`, `2.5.4.11=Linux,DC=example,DC=test`,
-		`OU=Linux,2.5.4.0=Parent,DC=example,DC=test`} {
+		`OU=Linux,2.5.4.0=Parent,DC=example,DC=test`,
+	} {
 		body := "domain: {dns_domain: example.test}\nautomount_sync: {enabled: true, base_dn: '" + dn + "', allowed_mount_roots: [/home]}\n"
 		cfg, err := ParseOfflineConfigPlan([]byte(body))
 		if err != nil || cfg.AutomountSync.BaseDN != dn {
@@ -302,7 +306,7 @@ func TestAutomountEveryPolicyChangeRequiresRestart(t *testing.T) {
 	}
 
 	keytab := filepath.Join(t.TempDir(), "synthetic.keytab")
-	if err := os.WriteFile(keytab, nil, 0600); err != nil {
+	if err := os.WriteFile(keytab, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Kerberos.Keytab = keytab

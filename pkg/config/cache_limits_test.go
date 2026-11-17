@@ -68,14 +68,28 @@ func TestCacheLimitsCrossOwnerDefaultsAndBoundaries(t *testing.T) {
 		}
 	}
 	for _, limits := range []CacheLimitsConfig{
-		{DNSMaxEntries: -1}, {DNSMaxBytes: -1}, {LDAPMaxEntries: -1}, {LDAPMaxBytes: -1},
-		{LDAPMaxRecordBytes: -1}, {LDAPTTLSeconds: -1}, {MaxWatchedDNs: -1},
-		{DNSMaxEntries: 1000001}, {DNSMaxBytes: 1<<30 + 1},
-		{LDAPMaxEntries: 1000001}, {LDAPMaxBytes: 1<<30 + 1}, {LDAPTTLSeconds: 86401}, {MaxWatchedDNs: 100001},
-		{DNSMaxBytes: 4095}, {LDAPMaxBytes: 4095, LDAPMaxRecordBytes: 1024}, {LDAPMaxRecordBytes: 1023},
-		{LDAPMaxBytes: 4096}, {LDAPMaxBytes: 4096, LDAPMaxRecordBytes: 4097},
-		{LDAPTTLSeconds: math.MaxInt}, {LDAPTTLSeconds: math.MinInt},
-		{LDAPMaxBytes: math.MaxInt}, {LDAPMaxRecordBytes: math.MaxInt},
+		{DNSMaxEntries: -1},
+		{DNSMaxBytes: -1},
+		{LDAPMaxEntries: -1},
+		{LDAPMaxBytes: -1},
+		{LDAPMaxRecordBytes: -1},
+		{LDAPTTLSeconds: -1},
+		{MaxWatchedDNs: -1},
+		{DNSMaxEntries: 1000001},
+		{DNSMaxBytes: 1<<30 + 1},
+		{LDAPMaxEntries: 1000001},
+		{LDAPMaxBytes: 1<<30 + 1},
+		{LDAPTTLSeconds: 86401},
+		{MaxWatchedDNs: 100001},
+		{DNSMaxBytes: 4095},
+		{LDAPMaxBytes: 4095, LDAPMaxRecordBytes: 1024},
+		{LDAPMaxRecordBytes: 1023},
+		{LDAPMaxBytes: 4096},
+		{LDAPMaxBytes: 4096, LDAPMaxRecordBytes: 4097},
+		{LDAPTTLSeconds: math.MaxInt},
+		{LDAPTTLSeconds: math.MinInt},
+		{LDAPMaxBytes: math.MaxInt},
+		{LDAPMaxRecordBytes: math.MaxInt},
 	} {
 		cfg.CacheLimits = limits
 		if err := cfg.ValidatePlan(); err == nil || !strings.Contains(err.Error(), "cache_limits") {
@@ -89,17 +103,25 @@ func TestCacheLimitsCrossOwnerDefaultsAndBoundaries(t *testing.T) {
 
 func TestCacheLimitsPartialDefaultsPreserveExplicitValues(t *testing.T) {
 	for _, limits := range []CacheLimitsConfig{
-		{DNSMaxEntries: 7}, {DNSMaxBytes: 8192}, {LDAPMaxEntries: 13},
-		{LDAPMaxBytes: 2 << 20}, {LDAPMaxRecordBytes: 2048}, {LDAPTTLSeconds: 19}, {MaxWatchedDNs: 23},
+		{DNSMaxEntries: 7},
+		{DNSMaxBytes: 8192},
+		{LDAPMaxEntries: 13},
+		{LDAPMaxBytes: 2 << 20},
+		{LDAPMaxRecordBytes: 2048},
+		{LDAPTTLSeconds: 19},
+		{MaxWatchedDNs: 23},
 	} {
 		defaulted := limits.withDefaults()
 		if defaulted != defaulted.withDefaults() {
 			t.Fatal("defaulting is not idempotent")
 		}
 		for _, field := range []struct{ before, after int }{
-			{limits.DNSMaxEntries, defaulted.DNSMaxEntries}, {limits.DNSMaxBytes, defaulted.DNSMaxBytes},
-			{limits.LDAPMaxEntries, defaulted.LDAPMaxEntries}, {limits.LDAPMaxBytes, defaulted.LDAPMaxBytes},
-			{limits.LDAPMaxRecordBytes, defaulted.LDAPMaxRecordBytes}, {limits.LDAPTTLSeconds, defaulted.LDAPTTLSeconds},
+			{limits.DNSMaxEntries, defaulted.DNSMaxEntries},
+			{limits.DNSMaxBytes, defaulted.DNSMaxBytes},
+			{limits.LDAPMaxEntries, defaulted.LDAPMaxEntries},
+			{limits.LDAPMaxBytes, defaulted.LDAPMaxBytes},
+			{limits.LDAPMaxRecordBytes, defaulted.LDAPMaxRecordBytes},
+			{limits.LDAPTTLSeconds, defaulted.LDAPTTLSeconds},
 			{limits.MaxWatchedDNs, defaulted.MaxWatchedDNs},
 		} {
 			if field.before != 0 && field.before != field.after {

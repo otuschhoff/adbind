@@ -87,7 +87,6 @@ func TestQueryAccessRejectsUnsafeYAMLAndProgrammaticPolicies(t *testing.T) {
 			if _, err := ParseOfflineConfigPlan([]byte(accessPlan(access))); err == nil {
 				t.Fatal("unsafe caller access accepted", access)
 			}
-
 		})
 	}
 	cfg, err := ParseOfflineConfigPlan([]byte(accessPlan("{}")))

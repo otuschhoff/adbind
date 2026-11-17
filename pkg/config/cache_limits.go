@@ -22,9 +22,12 @@ func (limits CacheLimitsConfig) withDefaults() CacheLimitsConfig {
 		value    *int
 		fallback int
 	}{
-		{&limits.DNSMaxEntries, dns.DefaultCacheMaxEntries}, {&limits.DNSMaxBytes, dns.DefaultCacheMaxBytes},
-		{&limits.LDAPMaxEntries, ldap.MaxEntries}, {&limits.LDAPMaxBytes, ldap.MaxBytes},
-		{&limits.LDAPMaxRecordBytes, ldap.MaxRecordBytes}, {&limits.LDAPTTLSeconds, int(ldap.TTL / time.Second)},
+		{&limits.DNSMaxEntries, dns.DefaultCacheMaxEntries},
+		{&limits.DNSMaxBytes, dns.DefaultCacheMaxBytes},
+		{&limits.LDAPMaxEntries, ldap.MaxEntries},
+		{&limits.LDAPMaxBytes, ldap.MaxBytes},
+		{&limits.LDAPMaxRecordBytes, ldap.MaxRecordBytes},
+		{&limits.LDAPTTLSeconds, int(ldap.TTL / time.Second)},
 		{&limits.MaxWatchedDNs, DefaultMaxWatchedDNs},
 	} {
 		if *setting.value == 0 {

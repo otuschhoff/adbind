@@ -11,12 +11,19 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
-const LegacyQueryEndpoint = "winbind-legacy"
-const LegacyQueryProfile = "adbind-existing"
-const MaxQueryEndpoints = 16
+const (
+	// LegacyQueryEndpoint reserves the endpoint supplied by socket_path/protocol_version.
+	LegacyQueryEndpoint = "winbind-legacy"
+	// LegacyQueryProfile reserves the legacy endpoint's compatibility profile.
+	LegacyQueryProfile = "adbind-existing"
+	// MaxQueryEndpoints excludes the automatically added legacy endpoint.
+	MaxQueryEndpoints = 16
+)
 
-var queryName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
-var queryProfile = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)
+var (
+	queryName    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
+	queryProfile = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)
+)
 
 type IdentityQueriesConfig struct {
 	Endpoints    []QueryEndpointConfig `yaml:"endpoints" json:"endpoints"`
@@ -247,10 +254,12 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			if endpoint.Enabled && limits.MaxBytes < reservation {
 				return nil, fmt.Errorf("identity_queries endpoint %q max_bytes must reserve at least %d bytes for its connection working set", endpoint.Name, reservation)
 			}
-			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, CodecAvailable: available,
+			result = append(result, EffectiveQueryEndpoint{
+				QueryEndpointConfig: endpoint, CodecAvailable: available,
 				Enumeration: enumeration, Netgroups: netgroupEndpoint,
 				Services: services, Hosts: hosts, Networks: networks, Automount: automountEndpoint,
-				SSHUsers: sshUsers, SSHHosts: sshHosts, Sudo: sudoEndpoint, SubIDs: subidEndpoint, Certificates: certificateEndpoint, WINS: winsEndpoint, RuntimeGate: gate})
+				SSHUsers: sshUsers, SSHHosts: sshHosts, Sudo: sudoEndpoint, SubIDs: subidEndpoint, Certificates: certificateEndpoint, WINS: winsEndpoint, RuntimeGate: gate,
+			})
 		}
 	}
 	names, paths, activation := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -263,7 +272,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 		}
 		mode, err := strconv.ParseUint(endpoint.Mode, 8, 12)
 		if err != nil || len(endpoint.Mode) != 4 || endpoint.Mode[0] != '0' ||
-			mode&^0666 != 0 || mode&0600 != 0600 {
+			mode&^0o666 != 0 || mode&0o600 != 0o600 {
 			return nil, fmt.Errorf("identity_queries endpoint %q mode must be a quoted octal read/write mode (0600 through 0666, no execute/special bits)", endpoint.Name)
 		}
 		for _, id := range []*int{endpoint.UID, endpoint.GID} {

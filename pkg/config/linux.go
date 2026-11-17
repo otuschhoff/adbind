@@ -140,16 +140,22 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 			}
 		}
 	}
-	result := LinuxSettings{WinbindEnabled: c.WinbindEnabled(), SocketPath: c.SocketPath,
+	result := LinuxSettings{
+		WinbindEnabled: c.WinbindEnabled(), SocketPath: c.SocketPath,
 		IdentityQueries: queries, QueryAccess: access, Netgroups: netgroups, Databases: databases,
 		ProtocolVersion: c.ProtocolVersion, Proxy: settings, Domain: c.Domain, DNSCache: c.DNSCache,
-		LDAP: LinuxLDAPSettings{Server: c.LDAP.Server, BaseDN: c.LDAP.BaseDN, HomeDirBase: c.LDAP.HomeDirBase,
+		LDAP: LinuxLDAPSettings{
+			Server: c.LDAP.Server, BaseDN: c.LDAP.BaseDN, HomeDirBase: c.LDAP.HomeDirBase,
 			UseTLS: c.LDAP.UseTLS, Protection: defaultString(c.LDAP.Protection, "tls"),
 			TLSCAFile: c.LDAP.TLSCAFile, TLSRevocation: defaultString(c.LDAP.TLSRevocation, "none"),
-			DisableReadHedge: c.LDAP.DisableReadHedge, PageSize: c.LDAP.PageSize}}
+			DisableReadHedge: c.LDAP.DisableReadHedge, PageSize: c.LDAP.PageSize,
+		},
+	}
 	if c.Kerberos != nil {
-		result.Kerberos = LinuxKerberosSettings{ServiceSPN: c.Kerberos.ServiceSPN,
-			KDCOverride: c.Kerberos.KDCOverride, KrbtgtKDCOverride: c.Kerberos.KrbtgtKDCOverride}
+		result.Kerberos = LinuxKerberosSettings{
+			ServiceSPN:  c.Kerberos.ServiceSPN,
+			KDCOverride: c.Kerberos.KDCOverride, KrbtgtKDCOverride: c.Kerberos.KrbtgtKDCOverride,
+		}
 	}
 	if automount.Enabled {
 		result.AutomountSync = &automount

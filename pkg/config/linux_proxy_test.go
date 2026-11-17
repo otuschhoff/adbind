@@ -101,11 +101,11 @@ func TestLinuxProxyPlanDefaultsAndSharedRuntime(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "proxy.yaml")
 	keyPath := filepath.Join(filepath.Dir(path), "synthetic.keytab")
-	if err := os.WriteFile(keyPath, nil, 0600); err != nil {
+	if err := os.WriteFile(keyPath, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	body := fmt.Sprintf("winbind: {enabled: true}\ndomain: {dns_domain: example.test}\nkerberos: {keytab: %q}\n", keyPath)
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if cfg, err := LoadConfig(path); cfg == nil || err != nil {
@@ -195,9 +195,11 @@ dns_cache: {negative_ttl_mins: 25, dns_fallback_wait_ms: 26, dns_fallback: 192.0
 		auth.PasswordCache != (EffectivePasswordCache{true, 0, time.Second, time.Hour, 2, 1024}) {
 		t.Fatalf("proxy options lost: %+v", s.LDAPProxy)
 	}
-	wantLogs := EffectiveLogging{NativeLocalEnabled: true, SyslogEnabled: true, SyslogTransport: "tls", SyslogAddress: "logs.example.test:6515",
+	wantLogs := EffectiveLogging{
+		NativeLocalEnabled: true, SyslogEnabled: true, SyslogTransport: "tls", SyslogAddress: "logs.example.test:6515",
 		SyslogCAFile: "/nonexistent/log-ca.pem", SyslogCertFile: "/nonexistent/log-client.pem", SyslogKeyFile: "/nonexistent/log-client-key.pem",
-		FileEnabled: true, FilePath: "/nonexistent/events.jsonl", MaxSizeMiB: 2, MaxRetainedFiles: 3, MaxQueueEvents: 4, MaxQueueBytes: 65536}
+		FileEnabled: true, FilePath: "/nonexistent/events.jsonl", MaxSizeMiB: 2, MaxRetainedFiles: 3, MaxQueueEvents: 4, MaxQueueBytes: 65536,
+	}
 	if s.Logging != wantLogs || s.KeytabPath != cfg.Kerberos.Keytab || s.Identity.Principal != cfg.Kerberos.Principal || s.Identity.Source != "explicit" {
 		t.Fatalf("logging or identity options lost: %+v", s)
 	}
