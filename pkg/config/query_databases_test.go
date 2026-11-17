@@ -35,7 +35,7 @@ func TestDatabasePoliciesAndExactAdditiveAdmission(t *testing.T) {
 			if err != nil || !cfg.QueryDirectoryReadsEnabled() || settings.IdentityQueries[0].Enumeration {
 				t.Fatal(settings, err)
 			}
-			next := cfg.Snapshot()
+			next := snapshotForTest(t, cfg)
 			next.IdentityQueries.Services.BaseDN = "OU=Changed,DC=example,DC=test"
 			if err := cfg.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart required") {
 				t.Fatal("source live-reloaded", err)

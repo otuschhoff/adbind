@@ -26,7 +26,7 @@ func TestNetgroupPolicyIsExplicitAndSeparateFromIdentityEnumeration(t *testing.T
 			settings.IdentityQueries[0].Enumeration || cfg.QueryNetgroupsEnabled() != enabled {
 			t.Fatal("effective provider flags changed independently opted-in identity enumeration", settings, err)
 		}
-		next := cfg.Snapshot()
+		next := snapshotForTest(t, cfg)
 		next.IdentityQueries.Netgroups.BaseDN = "OU=Other,DC=example,DC=test"
 		if err := cfg.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart required") {
 			t.Fatal("provider source changed in a live generation", err)

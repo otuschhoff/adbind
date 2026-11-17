@@ -17,6 +17,21 @@ import (
 
 func pointer[T any](value T) *T { return &value }
 
+func snapshotForTest(t *testing.T, cfg *Config) *Config {
+	t.Helper()
+	snapshot := cfg.Snapshot()
+	if snapshot == nil {
+		t.Fatal("snapshot lost the configuration")
+	}
+	return snapshot
+}
+
+func TestConfigSnapshotNilReceiver(t *testing.T) {
+	if snapshot := (*Config)(nil).Snapshot(); snapshot != nil {
+		t.Fatal("nil configuration produced a nonnil snapshot")
+	}
+}
+
 func windowsPlan(t *testing.T, fields string) *Config {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -277,7 +292,7 @@ func TestWindowsPolicyValidation(t *testing.T) {
 	base := windowsPlan(t, "listeners:\n  dns: {}\n  kerberos: {}\n  ldap: {}\nldap_proxy: {}\nlogging: {}\n")
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			cfg := base.Snapshot()
+			cfg := snapshotForTest(t, base)
 			test.mutate(cfg)
 			if _, err := cfg.EffectiveWindowsSettings(); err == nil {
 				t.Fatal("invalid policy accepted")
@@ -317,7 +332,7 @@ func TestWindowsPolicyValidation(t *testing.T) {
 			}
 		},
 	} {
-		cfg := base.Snapshot()
+		cfg := snapshotForTest(t, base)
 		mutate(cfg)
 		if _, err := cfg.EffectiveWindowsSettings(); err != nil {
 			t.Fatal("valid boundary policy rejected", err)
@@ -354,8 +369,8 @@ logging:
 		t.Fatal(err)
 	}
 	cfg.Kerberos.Keytab = key
-	before := cfg.Snapshot()
-	copy := cfg.Snapshot()
+	before := snapshotForTest(t, cfg)
+	copy := snapshotForTest(t, cfg)
 	*copy.Listeners.DNS.Enabled, *copy.Listeners.DNS.Port = false, 53
 	copy.Listeners.DNS.Transports[0], copy.Listeners.DNS.AllowedClients[0] = "udp", "::1/128"
 	*copy.Listeners.LDAP.TrustedLocal = false
@@ -378,7 +393,7 @@ logging:
 		func(c *Config) { *c.LDAPProxy.CacheEnabled = false },
 		func(c *Config) { c.LDAPProxy.AllowedAttributes = []string{"name"} },
 	} {
-		next := cfg.Snapshot()
+		next := snapshotForTest(t, cfg)
 		mutate(next)
 		if err := cfg.ValidateReload(next); err != nil {
 			t.Fatal("generation policy incorrectly requires restart", err)
@@ -394,13 +409,13 @@ logging:
 		func(c *Config) { *c.Listeners.DNS.Enabled = false },
 		func(c *Config) { c.Logging.Syslog.Address = "other.example.test:514" },
 	} {
-		next := cfg.Snapshot()
+		next := snapshotForTest(t, cfg)
 		mutate(next)
 		if err := cfg.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart required") {
 			t.Fatal("static policy reloaded", err)
 		}
 	}
-	invalid := cfg.Snapshot()
+	invalid := snapshotForTest(t, cfg)
 	*invalid.LDAPProxy.Auth.MaxDCs = 9
 	if err := cfg.ValidateReload(invalid); err == nil {
 		t.Fatal("invalid reloadable policy accepted")
@@ -419,7 +434,7 @@ logging:
 		t.Fatal("unsafe status shape", err)
 	}
 	resolved, selection, err := cfg.ResolveWindowsPrincipal("webhost", []keytabutil.EntryMetadata{{Realm: "EXAMPLE.TEST", Components: []string{"RENAMED$"}, Enctype: 18, KeyLength: 32}})
-	if err != nil || !selection.HostnameMismatch || cfg.Kerberos.Principal != "" || resolved.Kerberos.Principal != "RENAMED$@EXAMPLE.TEST" {
+	if err != nil || resolved == nil || !selection.HostnameMismatch || cfg.Kerberos.Principal != "" || resolved.Kerberos.Principal != "RENAMED$@EXAMPLE.TEST" {
 		t.Fatal("principal resolution mutated template or lost mismatch", selection, err)
 	}
 	view, err := resolved.EffectiveWindowsSettings()

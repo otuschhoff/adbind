@@ -25,7 +25,7 @@ func TestSSSDQueryPolicyRequiresExactQualifiedTuple(t *testing.T) {
 			endpoints[0].CodecAvailable != (runtime.GOARCH == "amd64") {
 			t.Fatal("SSSD-only exact profile/defaults are inconsistent", endpoints, err)
 		}
-		missing := cfg.Snapshot()
+		missing := snapshotForTest(t, cfg)
 		missing.Kerberos = nil
 		if err := missing.Validate(); err == nil || !strings.Contains(err.Error(), "provisioned keytab") {
 			t.Fatal("SSSD accepted absent generation owner", err)

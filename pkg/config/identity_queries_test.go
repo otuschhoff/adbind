@@ -63,7 +63,7 @@ func TestNativeQueryPolicyRequiresExactQualifiedTuple(t *testing.T) {
 			endpoints[0].CodecAvailable != (runtime.GOARCH == "amd64") {
 			t.Fatal("exact frozen native tuple not selected honestly", endpoints, err)
 		}
-		missingOwner := cfg.Snapshot()
+		missingOwner := snapshotForTest(t, cfg)
 		missingOwner.Kerberos = nil
 		if err := missingOwner.Validate(); err == nil || !strings.Contains(err.Error(), "provisioned keytab") {
 			t.Fatal("native runtime accepted an absent machine generation owner", err)
@@ -120,7 +120,7 @@ func TestQueryEndpointPolicyLegacyTranslationAndDisabledDefaults(t *testing.T) {
 	if *cfg.IdentityQueries.Endpoints[0].UID != 123 {
 		t.Fatal("effective policy aliases configuration")
 	}
-	snapshot := cfg.Snapshot()
+	snapshot := snapshotForTest(t, cfg)
 	snapshot.IdentityQueries.Endpoints[0].Path += "-changed"
 	*snapshot.IdentityQueries.Endpoints[0].GID = 999
 	if cfg.IdentityQueries.Endpoints[0].Path == snapshot.IdentityQueries.Endpoints[0].Path ||
@@ -191,7 +191,7 @@ func TestQueryEndpointPolicyRequiresRestartForEveryEndpointSurface(t *testing.T)
 		"limit":      func(e *QueryEndpointConfig) { e.Limits.MaxWorkers = 1 },
 	} {
 		t.Run(name, func(t *testing.T) {
-			next := current.Snapshot()
+			next := snapshotForTest(t, current)
 			mutate(&next.IdentityQueries.Endpoints[0])
 			if reflect.DeepEqual(current.IdentityQueries, next.IdentityQueries) {
 				t.Fatal("fixture did not change policy")
@@ -201,7 +201,7 @@ func TestQueryEndpointPolicyRequiresRestartForEveryEndpointSurface(t *testing.T)
 			}
 		})
 	}
-	next := current.Snapshot()
+	next := snapshotForTest(t, current)
 	next.IdentityQueries = nil
 	if err := current.ValidateReload(next); err == nil {
 		t.Fatal("section removal did not require restart")

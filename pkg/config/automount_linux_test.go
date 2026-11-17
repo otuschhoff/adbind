@@ -48,7 +48,7 @@ func TestAutomountPolicyExactResourceBounds(t *testing.T) {
 		"map-bytes":  func(c *Config) { c.AutomountSync.MasterMap += "a" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			next := cfg.Snapshot()
+			next := snapshotForTest(t, cfg)
 			mutate(next)
 			if _, err := next.EffectiveAutomountSync(); err == nil {
 				t.Fatal("policy bound plus one accepted")
@@ -236,8 +236,8 @@ func TestAutomountYAMLValidationAndBounds(t *testing.T) {
 
 func TestAutomountSnapshotAndEffectiveSettingsIsolation(t *testing.T) {
 	cfg := automountPlan(t, "  refresh_interval: 30s\n  idle_timeout: 0\n  mount_timeout: 1s\n  allowed_fstypes: [nfs, ext4]\n")
-	before := cfg.Snapshot()
-	copy := cfg.Snapshot()
+	before := snapshotForTest(t, cfg)
+	copy := snapshotForTest(t, cfg)
 	copy.AutomountSync.Enabled = false
 	copy.AutomountSync.BaseDN = "OU=Other,DC=example,DC=test"
 	copy.AutomountSync.Schema = "sun"
@@ -288,7 +288,7 @@ func TestAutomountEveryPolicyChangeRequiresRestart(t *testing.T) {
 		"default": func(c *Config) { c.AutomountSync.RefreshInterval = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
-			next := cfg.Snapshot()
+			next := snapshotForTest(t, cfg)
 			mutate(next)
 			for _, pair := range [][2]*Config{{cfg, next}, {next, cfg}} {
 				if err := pair[0].ValidateReload(pair[1]); err == nil || !strings.Contains(err.Error(), "restart required for automount_sync") {
@@ -297,9 +297,9 @@ func TestAutomountEveryPolicyChangeRequiresRestart(t *testing.T) {
 			}
 		})
 	}
-	legacy := cfg.Snapshot()
+	legacy := snapshotForTest(t, cfg)
 	legacy.AutomountSync = nil
-	disabled := legacy.Snapshot()
+	disabled := snapshotForTest(t, legacy)
 	disabled.AutomountSync = &AutomountSyncConfig{}
 	if err := legacy.ValidateReload(disabled); err == nil || !strings.Contains(err.Error(), "restart required for automount_sync") {
 		t.Fatal("adding disabled policy escaped restart classification", err)
@@ -310,7 +310,7 @@ func TestAutomountEveryPolicyChangeRequiresRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Kerberos.Keytab = keytab
-	next := cfg.Snapshot()
+	next := snapshotForTest(t, cfg)
 	next.Kerberos.ServiceSPN = "ldap/other.example.test@EXAMPLE.TEST"
 	next.Kerberos.KDCOverride = "dc2.example.test:88"
 	next.LDAP.DisableReadHedge = true

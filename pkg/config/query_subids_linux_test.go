@@ -39,7 +39,7 @@ func TestSubIDsExplicitPolicyProfileAndAdmission(t *testing.T) {
 			!cfg.QueryDirectoryReadsEnabled() || !cfg.ReadOnlyQueriesEnabled() || cfg.WinbindEnabled() || cfg.AutomountSyncEnabled() {
 			t.Fatal(settings, err)
 		}
-		next := cfg.Snapshot()
+		next := snapshotForTest(t, cfg)
 		next.IdentityQueries.SubIDs.BaseDN = "OU=Other,DC=example,DC=test"
 		if err := cfg.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart required") {
 			t.Fatal("source live reload", err)

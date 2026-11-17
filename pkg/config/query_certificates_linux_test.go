@@ -39,7 +39,7 @@ func TestCertificatesExplicitExactPolicyAndAdmission(t *testing.T) {
 			!cfg.QueryDirectoryReadsEnabled() || cfg.WinbindEnabled() || cfg.AutomountSyncEnabled() {
 			t.Fatal(settings, err)
 		}
-		next := cfg.Snapshot()
+		next := snapshotForTest(t, cfg)
 		next.IdentityQueries.Certificates.Enabled = false
 		if err := cfg.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart required") {
 			t.Fatal("live certificate policy change", err)

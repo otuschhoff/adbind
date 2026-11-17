@@ -345,7 +345,7 @@ func TestLinuxDNSAndKerberosEnablement(t *testing.T) {
 
 func TestLinuxProxyValidationAndSnapshotIsolation(t *testing.T) {
 	cfg := linuxPlan(t, "listeners: {dns: {port: 1053, transports: [tcp, udp], allowed_clients: ['127.0.0.1/8']}}\nldap_proxy: {allowed_attributes: [cn], auth: {max_dcs: 3}}\nlogging: {file: {max_size_mib: 10}}\n")
-	before := cfg.Snapshot()
+	before := snapshotForTest(t, cfg)
 	settings, err := cfg.EffectiveProxySettings()
 	if err != nil {
 		t.Fatal(err)
@@ -356,7 +356,7 @@ func TestLinuxProxyValidationAndSnapshotIsolation(t *testing.T) {
 	if !reflect.DeepEqual(cfg, before) {
 		t.Fatal("effective settings alias configuration")
 	}
-	copy := cfg.Snapshot()
+	copy := snapshotForTest(t, cfg)
 	*copy.Winbind.Enabled = false
 	*copy.Listeners.DNS.Port = 1054
 	copy.Listeners.DNS.Transports[0] = "changed"
@@ -380,7 +380,7 @@ func TestLinuxProxyValidationAndSnapshotIsolation(t *testing.T) {
 		func(c *Config) { c.Logging.Syslog.Transport = "udp" },
 		func(c *Config) { c.Logging.File.Path = "relative.jsonl" },
 	} {
-		next := cfg.Snapshot()
+		next := snapshotForTest(t, cfg)
 		mutate(next)
 		if err := next.ValidatePlan(); err == nil {
 			t.Fatal("invalid programmatic proxy policy accepted")

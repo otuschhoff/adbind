@@ -95,7 +95,7 @@ func TestQueryAccessRejectsUnsafeYAMLAndProgrammaticPolicies(t *testing.T) {
 	}
 	for _, family := range []queryaccess.Family{queryaccess.SSH, queryaccess.Sudo, queryaccess.InfoPipe} {
 		t.Run(string(family), func(t *testing.T) {
-			next := cfg.Snapshot()
+			next := snapshotForTest(t, cfg)
 			var target *QueryFamilyAccessConfig
 			switch family {
 			case queryaccess.SSH:
@@ -178,7 +178,7 @@ func TestQueryAccessPlanningSnapshotAndRestartIsolation(t *testing.T) {
 		func(a *QueryAccessConfig) { a.InfoPipe.AllowedUIDs[0]++ },
 		func(a *QueryAccessConfig) { a.SSH.AllowedUIDs = nil },
 	} {
-		next := cfg.Snapshot()
+		next := snapshotForTest(t, cfg)
 		mutate(&next.IdentityQueries.Access)
 		if reflect.DeepEqual(cfg.IdentityQueries.Access, next.IdentityQueries.Access) {
 			t.Fatal("snapshot aliased caller permissions")
