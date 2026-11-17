@@ -25,6 +25,8 @@ var (
 	queryProfile = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)
 )
 
+// IdentityQueriesConfig keeps provider enablement separate from query-family
+// policy, caller access and the enumeration opt-in.
 type IdentityQueriesConfig struct {
 	Endpoints    []QueryEndpointConfig `yaml:"endpoints" json:"endpoints"`
 	Access       QueryAccessConfig     `yaml:"access" json:"access"`
@@ -44,6 +46,8 @@ type IdentityQueriesConfig struct {
 	} `yaml:"enumeration" json:"enumeration"`
 }
 
+// QueryEndpointConfig describes a local provider endpoint and its limits; an
+// enabled endpoint still requires codec and runtime qualification.
 type QueryEndpointConfig struct {
 	Name           string         `yaml:"name" json:"name"`
 	Enabled        bool           `yaml:"enabled" json:"enabled"`
@@ -58,6 +62,8 @@ type QueryEndpointConfig struct {
 	Limits         netutil.Limits `yaml:"limits" json:"limits"`
 }
 
+// EffectiveQueryEndpoint records resolved policy and capability gates without
+// opening the socket or making a gated codec available.
 type EffectiveQueryEndpoint struct {
 	QueryEndpointConfig
 	Legacy         bool   `json:"legacy"`
@@ -295,22 +301,32 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 	return result, nil
 }
 
+// NativeWinbindEnabled reports an enabled native endpoint in Linux policy, not
+// the legacy socket or the native codec's runtime availability.
 func (c *Config) NativeWinbindEnabled() bool {
 	return c.queryKindEnabled("winbind")
 }
 
+// SSSDNSSEnabled reports an enabled NSS endpoint in Linux policy, independently
+// of database enablement or runtime codec availability.
 func (c *Config) SSSDNSSEnabled() bool {
 	return c.queryKindEnabled("sssd-nss")
 }
 
+// NSLCDEnabled reports an enabled nslcd endpoint in Linux policy without
+// asserting that its profile tuple is supported on this host.
 func (c *Config) NSLCDEnabled() bool {
 	return c.queryKindEnabled("nslcd")
 }
 
+// UserDBEnabled reports an enabled userdb endpoint in Linux policy without
+// validating its service name, profile tuple or runtime availability.
 func (c *Config) UserDBEnabled() bool {
 	return c.queryKindEnabled("userdb")
 }
 
+// ReadOnlyQueriesEnabled detects configured providers, not directory-read
+// demand or runtime availability; sensitive-family access is checked separately.
 func (c *Config) ReadOnlyQueriesEnabled() bool {
 	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled() || c.NSLCDEnabled() || c.UserDBEnabled() || c.SSSDAutofsEnabled() || c.SSSDSSHEnabled() || c.SSSDSudoEnabled() || c.InfoPipeEnabled()
 }

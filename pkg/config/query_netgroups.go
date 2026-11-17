@@ -6,17 +6,23 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netgroup"
 )
 
+// QueryNetgroupsConfig requires explicit schema and search scope before
+// enabling netgroup reads; provider enablement is configured separately.
 type QueryNetgroupsConfig struct {
 	Enabled bool   `yaml:"enabled" json:"enabled"`
 	Schema  string `yaml:"schema" json:"schema"`
 	BaseDN  string `yaml:"base_dn" json:"base_dn"`
 }
 
+// QueryNetgroupsEnabled requires both netgroup opt-in and an enabled NSS/nslcd
+// provider in Linux policy; it does not validate schema or runtime availability.
 func (c *Config) QueryNetgroupsEnabled() bool {
 	return c != nil && c.Profile() == LinuxWinbindProfile && c.IdentityQueries != nil &&
 		c.IdentityQueries.Netgroups.Enabled && (c.SSSDNSSEnabled() || c.NSLCDEnabled())
 }
 
+// EffectiveQueryNetgroups validates rfc2307 policy and a domain-owned base,
+// requiring both explicitly when enabled, without reading the directory.
 func (c *Config) EffectiveQueryNetgroups() (QueryNetgroupsConfig, error) {
 	var policy QueryNetgroupsConfig
 	if c.IdentityQueries != nil {

@@ -6,6 +6,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )
 
+// EffectiveQuerySudo validates sudo-ldap-ad policy and explicit enabled scope;
+// it neither authorizes a local caller nor installs sudo rules.
 func (c *Config) EffectiveQuerySudo() (QueryDatabaseConfig, error) {
 	var policy QueryDatabaseConfig
 	if c.IdentityQueries != nil {
@@ -24,4 +26,7 @@ func (c *Config) EffectiveQuerySudo() (QueryDatabaseConfig, error) {
 	}
 	return policy, nil
 }
+
+// SSSDSudoEnabled reports an enabled sudo endpoint in Linux policy, not rule
+// query enablement, caller authorization or runtime availability.
 func (c *Config) SSSDSudoEnabled() bool { return c.queryKindEnabled("sssd-sudo") }

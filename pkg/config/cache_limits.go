@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	// DefaultMaxWatchedDNs bounds watch registration when no limit is configured.
 	DefaultMaxWatchedDNs = 4096
 	maxWatchedDNs        = 100000
 	maxLDAPCacheEntries  = 1000000

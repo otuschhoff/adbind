@@ -65,6 +65,8 @@ type LDAPConfig struct {
 	PageSize         int    `yaml:"page_size"` // Optional: LDAP paging size (default 1000)
 }
 
+// CacheLimitsConfig bounds DNS/LDAP caches and watch registration; zero values
+// select defaults, while negative or unsupported limits fail validation.
 type CacheLimitsConfig struct {
 	DNSMaxEntries      int `yaml:"dns_max_entries"`
 	DNSMaxBytes        int `yaml:"dns_max_bytes"`
@@ -409,6 +411,8 @@ func (c *Config) validate(checkFiles bool) error {
 	return nil
 }
 
+// Snapshot clones Kerberos and optional runtime policy blocks while retaining
+// the cached LDAP trust pointer. A nil receiver returns nil.
 func (c *Config) Snapshot() *Config {
 	if c == nil {
 		return nil
@@ -432,6 +436,8 @@ func (c *Config) Snapshot() *Config {
 	return &copy
 }
 
+// ValidateReload rejects restart-only changes before validating next. It does
+// not install the candidate, though validation may populate its defaults.
 func (c *Config) ValidateReload(next *Config) error {
 	if c == nil || next == nil {
 		return fmt.Errorf("reload requires two configuration snapshots")

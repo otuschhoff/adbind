@@ -6,6 +6,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )
 
+// EffectiveQuerySubIDs validates ipa-subid-ad policy with an explicit enabled
+// schema and domain-owned base; it does not allocate subordinate IDs.
 func (c *Config) EffectiveQuerySubIDs() (QueryDatabaseConfig, error) {
 	var policy QueryDatabaseConfig
 	if c.IdentityQueries != nil {

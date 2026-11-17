@@ -11,15 +11,17 @@ join-identity fixtures, and diagnostic LDAP close-error/local-variable handling
 committed in `cd652ef`; ordered SPN cause-preservation, LDAP preparation and
 diagnostic declaration/discovery-signature/input-preparation/LDAP-phase
 follow-ups are described below. Latest selected owner totals are
-**190 Linux / 136 Windows**, with zero diagnostic-owner occurrences on either
+**131 Linux / 77 Windows**, with zero diagnostic-owner occurrences on either
 platform. R11 pre-cancellation admission, KDC/LDAP SRV cancellation, protected
 LDAP dial/bind socket cancellation and service-ticket boundary guards are also
 qualified below, followed by both Login and all TGS acquisition/reporting
 boundaries; in-flight Kerberos ticket transport remains open. These selected
 reports do not replace the full inventory.
-The approved 50-occurrence configuration batch removes **54 Linux-baseline
+The first approved 50-occurrence configuration batch closed **54 Linux-baseline
 occurrences** without counting duplicate Windows reports; its independent Windows
-reduction is **45 occurrences**, as qualified below.
+reduction was **45 occurrences**. The next documentation-only batch closes
+**59 more Linux-baseline occurrences**, independently removing 59 on Windows,
+as qualified below.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -1227,6 +1229,61 @@ runtime execution, live AD/KDC service or external DNS qualification is claimed.
 No SDK API/tag, daemon runtime logic or published artifact changed. All pending
 edits remain uncommitted/unpushed.
 
+### Configuration exported contracts: next 50-occurrence target
+
+**Complete: 59 additional net Linux-baseline lint occurrences closed, with no
+new selected identities on either platform.** The frozen baseline is committed
+`bd040874d4fd8ac31d815abdc802e3d94af91cc4` and its
+`fifty-config-after` selected inventory. Windows duplicates are not added to the
+requested Linux count.
+
+| Selected inventory | Baseline | After | Net reduction |
+|---|---:|---:|---:|
+| Linux | 190 | **131** | **59** |
+| Windows | 136 | **77** | **59** |
+
+All 59 closures are missing exported-contract comments reported by revive,
+across 18 configuration source files. The comments distinguish configured
+enablement from runtime readiness and caller authorization; document copied
+allowlists versus shared cached trust; and preserve explicit schema/base-DN,
+default, nil-receiver and validation boundaries. Sensitive-family empty UID
+allowlists authorize nobody, including root. No implementation, public name,
+field tag, default, error message or behavior changed, and no new tests or
+runtime functionality are claimed.
+
+A temporary standard-library Go scanner compared all **55 configuration Go
+files** against `HEAD`: non-comment token kinds/literals and compiler/build
+directives match exactly, with no import, literal or declaration normalization.
+The combined unchanged-token receipt is SHA-256
+`3478e6b328b86a5f7b1a2ad19c7ead4b606b59b26bf318ea6ca65d1b51a5d0ee`.
+The configured formatters remain at a fixed point.
+
+**Qualification:** complete configuration/diagnostic normal tests, three shuffled
+complete configuration/diagnostic race iterations, both owners' vet checks,
+semantic checks on all changed Go sources, Linux and Windows production builds
+of `./cmd/... ./pkg/...`, Windows configuration-test cross-compilation, planning
+links/anchors and whitespace checks pass.
+
+Full-profile receipts
+`lint-reports/next-fifty-config-after-{linux,windows}.{json,txt}` retain every
+remaining selected occurrence. Duplicate-preserving comparisons against the
+frozen baseline normalize only source references (`file.go:line:column` and
+shadow-report `at line N`): exactly **59 revive occurrences removed and zero
+added**, independently on each platform. Diagnostic-command findings remain
+zero. The existing **40 enabled entries**, NilAway scope, suppressions, exclusions
+and dependency manifests are unchanged.
+
+These are documentation findings, not 59 runtime bugs. Remaining selected
+NilAway, complexity, error-handling and other debt is still real; the expanded
+blocking gate is not green. The previously reproduced root-only
+`go build ./...` blocker in unchanged
+[test_wbinfo_server.go](test_wbinfo_server.go):34 (`undefined: server.NewServer`)
+remains outside this batch; the production package builds above do pass.
+No native Windows runtime, live AD/KDC or external-DNS qualification is claimed.
+The temporary scanner and scratch executable were removed. No SDK API/tag,
+daemon runtime source or published artifact changed. This batch remains
+uncommitted/unpushed.
+
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
 **Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
@@ -2420,6 +2477,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | R11 / LDAP bind socket cancellation | Joined physical-socket abort and LDAP cleanup, cancellation-aware SPN selection and service-ticket boundaries; thirty-one additional controls, selected totals unchanged 244 Linux / 181 Windows; in-flight ticket calls remain synchronous |
 | R11 / Login and TGS boundaries | Both Login and all four service-ticket sites guarded before/after synchronous calls, final TGS reporting gate; twelve additional controls, selected totals unchanged 244 Linux / 181 Windows; transport/output ownership still open |
 | Configuration / 50-occurrence target | Configured formatting plus 30 exported contracts; 54 net Linux-baseline occurrences closed, 244→190 Linux / 181→136 Windows, no new selected identities; no executable config AST changes after safe normalization |
+| Configuration / next 50-occurrence target | Documentation-only closure of all 59 remaining missing exported contracts; 190→131 Linux / 136→77 Windows, no new selected identities; exact non-comment token/directive equality across all 55 config Go files |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |

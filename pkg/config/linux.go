@@ -9,10 +9,13 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
 
+// WinbindConfig preserves the legacy default-on behavior when Enabled is nil.
 type WinbindConfig struct {
 	Enabled *bool `yaml:"enabled"`
 }
 
+// LinuxSettings is runtime planning metadata; nil optional query/synchronization
+// policies indicate disabled features rather than initialized workers.
 type LinuxSettings struct {
 	WinbindEnabled    bool                     `json:"winbind_enabled"`
 	SocketPath        string                   `json:"socket_path"`
@@ -36,6 +39,8 @@ type LinuxSettings struct {
 	InfoPipe          *QueryInfoPipeConfig     `json:"infopipe,omitempty"`
 }
 
+// LinuxLDAPSettings contains endpoint, paging and protection policy without
+// LDAP bind credentials or an authenticated connection.
 type LinuxLDAPSettings struct {
 	Server           string `json:"server"`
 	BaseDN           string `json:"base_dn"`
@@ -48,27 +53,36 @@ type LinuxLDAPSettings struct {
 	PageSize         int    `json:"page_size"`
 }
 
+// LinuxKerberosSettings carries ticket-target overrides, not keytab or session-key material.
 type LinuxKerberosSettings struct {
 	ServiceSPN        string `json:"service_spn"`
 	KDCOverride       string `json:"kdc_override"`
 	KrbtgtKDCOverride string `json:"krbtgt_kdc_override"`
 }
 
+// WinbindEnabled defaults to true only for nonnil Linux-profile configurations;
+// it does not check host runtime support.
 func (c *Config) WinbindEnabled() bool {
 	return c != nil && c.Profile() == LinuxWinbindProfile &&
 		(c.Winbind == nil || valueOr(c.Winbind.Enabled, true))
 }
 
+// LinuxLDAPProxyEnabled requires explicit LDAP listener enablement in Linux
+// policy; omitted listener settings do not opt into the proxy.
 func (c *Config) LinuxLDAPProxyEnabled() bool {
 	return c != nil && c.Profile() == LinuxWinbindProfile && c.Listeners != nil &&
 		c.Listeners.LDAP != nil && valueOr(c.Listeners.LDAP.Enabled, false)
 }
 
+// HasLinuxRuntimeOptions detects policy requiring the shared Linux owner.
+// Most optional blocks count by presence, even when their features are disabled.
 func (c *Config) HasLinuxRuntimeOptions() bool {
 	return c != nil && c.Profile() == LinuxWinbindProfile &&
 		(c.Winbind != nil || c.IdentityQueries != nil || c.Listeners != nil || c.LDAPProxy != nil || c.Logging != nil || c.AutomountSyncEnabled())
 }
 
+// EffectiveLinuxSettings validates and assembles Linux policy metadata without
+// starting listeners, installing host integration or contacting the directory.
 func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if c == nil || c.Profile() != LinuxWinbindProfile {
 		return LinuxSettings{}, fmt.Errorf("Linux settings require runtime.profile: linux_winbind (the Linux default)")

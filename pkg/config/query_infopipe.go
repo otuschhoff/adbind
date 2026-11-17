@@ -9,16 +9,22 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
+// QueryInfoPipeConfig binds opt-in bus queries to a frozen profile and request
+// limits; it does not own D-Bus client connections.
 type QueryInfoPipeConfig struct {
 	Enabled bool           `yaml:"enabled" json:"enabled"`
 	Profile string         `yaml:"profile" json:"profile"`
 	Limits  netutil.Limits `yaml:"limits" json:"limits"`
 }
 
+// InfoPipeEnabled reports the configured flag, not profile validity, caller
+// authorization or runtime availability; a nil receiver reports false.
 func (c *Config) InfoPipeEnabled() bool {
 	return c != nil && c.IdentityQueries != nil && c.IdentityQueries.InfoPipe.Enabled
 }
 
+// EffectiveQueryInfoPipe validates the frozen profile and resolves child request
+// limits, rejecting connection-count limits owned by the bus.
 func (c *Config) EffectiveQueryInfoPipe() (QueryInfoPipeConfig, error) {
 	var policy QueryInfoPipeConfig
 	if c.IdentityQueries != nil {
@@ -46,6 +52,8 @@ func (c *Config) EffectiveQueryInfoPipe() (QueryInfoPipeConfig, error) {
 	return policy, nil
 }
 
+// InfoPipeRuntimeAvailable reports the qualified Linux/amd64 platform tuple,
+// without checking bus connectivity, authorization or configured enablement.
 func InfoPipeRuntimeAvailable() bool {
 	return runtime.GOOS == "linux" && runtime.GOARCH == "amd64"
 }
