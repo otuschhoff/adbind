@@ -127,10 +127,11 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 // LoadConfigPlan parses configuration without activating or requiring its runtime.
+// Filesystem read errors retain their causes for [errors.Is] and [errors.As].
 func LoadConfigPlan(path string) (*Config, error) {
 	data, err := netutil.ReadRegularFile(path, 1<<20)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read config file: %v", err)
+		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 	defer clear(data)
 	return ParseConfigPlan(data)
@@ -179,7 +180,7 @@ func parseConfigPlan(data []byte, discoverDomain, resolveIdentity bool) (*Config
 		return nil, fmt.Errorf("failed to parse config file: invalid YAML or unknown fields")
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("config file must contain one YAML document")
 	}
 	if err := validatePlanYAML(data, &config); err != nil {
@@ -396,7 +397,7 @@ func (c *Config) validate(checkFiles bool) error {
 	if checkFiles && hasKerberos {
 		// Validate keytab file exists
 		if _, err := os.Stat(c.Kerberos.Keytab); err != nil {
-			return fmt.Errorf("keytab file not found: %v", err)
+			return fmt.Errorf("keytab file not found: %w", err)
 		}
 	}
 

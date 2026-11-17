@@ -1,9 +1,12 @@
 # Consolidated Code Review and Refactoring Plan
 
 **Reassessed:** 2026-11-16, source `23f522d35ad5d1f5c1d2fa8b30620e13b2cf7b4c`.
-**Latest lint rerun:** 2026-11-17, `d3f5f9d` plus configuration/NilAway repairs;
+**Latest full lint rerun:** 2026-11-17, `d3f5f9d` plus configuration/NilAway repairs;
 plugin loading and scope are fixed. The expanded blocking gate still fails
 on diagnostics and its independent old-policy contract, as detailed below.
+**Latest owner batches:** configuration filesystem and Kerberos diagnostic
+causes on `17ba0af` plus the R4 changes below; these selected reports do not
+replace the full inventory.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -833,7 +836,8 @@ immutable `ad/v0.9.0`, opsctl, daemon behavior or live-directory authorization.
 
 ### R4 / P2: The broader lint backlog needs contract-based ownership
 
-**Selected administrative-output batch complete; broader debt remains open.**
+**Selected administrative-output, configuration-cause and Kerberos returned-cause
+batches complete; broader debt remains open.**
 Use the separately labeled baseline and requested-analyzer tables above; do
 not carry historical totals forward or interpret successful reporting as clean.
 The inspected SDK default Staticcheck diagnostics are quick-fix suggestions,
@@ -850,7 +854,7 @@ not newly demonstrated runtime defects.
 | Command output | [Decoder renderer](cmd/strace-decode/main.go):172,297 and [packet rendering](cmd/strace-decode/packet_decode.go):1324,1329 ignore output failures; inspect returned status and add closed/short-writer controls. This does not reopen R1's completed replay safety contract |
 | Shutdown/publication errors | Prioritize real owner failure contracts; R15/R18/R19 now have distinct findings. Do not mechanically return every cleanup error |
 | Network deadlines/writes | Separate fallible setup/wire I/O from bounded in-memory parsing; preserve framing, cancellation and ownership |
-| Typed causes | Fix demonstrated chain loss at its origin, including diagnostic configuration; inspect recursive/multi-error classification before replacing it |
+| Typed causes | Configuration filesystem and diagnosed Kerberos returned-cause batches below complete. Continue with legacy per-candidate error aggregation and other origin owners; inspect recursive/multi-error classification before replacing it |
 | Test setup | Fail immediately on fallible file/socket/process/deadline setup; distinguish cleanup after an already-reported primary failure |
 | Staticcheck/unused | Check callers, exports and build tags before removal; stylistic quick-fixes are separate from semantic bugs |
 
@@ -866,6 +870,123 @@ new-code-only baseline, bulk analyzer enablement or unsupported default-clean
 claim. The approved expansion is automatic reporting, not blanket remediation
 or a weakening of the blocking policy. `makezero`'s initialized wire-header findings are not a mandate to
 change packet construction.
+
+#### Configuration filesystem causes (2026-11-17)
+
+**Source:** `17ba0af` plus this bounded batch. Filesystem failures were
+flattened twice on the Kerberos diagnostic load path: by
+[LoadConfigPlan](pkg/config/config.go), then by both
+[diagnostic entry points](cmd/krbdiag/main.go). Runtime keytab validation
+also discarded its `os.Stat` cause. The original error text still named the
+path, but `errors.Is(err, os.ErrNotExist)` and typed `*os.PathError`
+inspection could not classify it.
+
+The loader, keytab validator and two diagnostic load wrappers now preserve
+the original cause with `%w`, without changing displayed error text.
+The YAML document-boundary check uses `errors.Is` for EOF. Configuration
+discovery, runtime/plan distinctions, file-size limits and YAML redaction
+are unchanged; YAML decoder details are deliberately not exposed merely
+to make more errors unwrap.
+
+New controls reproduce cause loss before the fix and now verify missing
+file/keytab identity, typed operation/path provenance and unchanged error
+text. Both diagnostic entry points also reject malformed/type-invalid YAML,
+multiple documents and oversized files without reporting success or leaking
+the synthetic sensitive input. Planning still accepts an unprovisioned
+keytab, while runtime validation rejects it. No DNS, KDC or AD peer is
+needed for these controls.
+
+Complete selected-package reports use the current 37-linter/two-formatter
+profile, duplicate-preserving untruncated issue output, root package selectors
+`./pkg/config ./cmd/krbdiag`, Linux and Windows/amd64, and disabled diagnostic
+exit status for inventory collection only. Baselines include the new
+reproduction controls; the targeted production counts are:
+
+| errorlint source | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| Configuration owner | 3 | 0 | 3 | 0 |
+| Kerberos diagnostic command | 18 | 16 | 18 | 16 |
+| **Selected total** | **21** | **16** | **21** | **16** |
+
+These are five resolved analyzer occurrences on each platform, not ten
+independent defects. One reproduction-test nil-flow diagnostic was corrected
+with an explicit nil guard, and the new test file uses the configured
+formatter; neither is claimed as pre-existing production debt reduction.
+No new diagnostics remain in the added controls.
+Raw ignored receipts: `lint-reports/r4-config-{before,after}-{linux,windows}.{json,txt}`.
+The reports have no typecheck findings or tool warnings/errors.
+
+**Qualification:** complete configuration/diagnostic normal tests pass.
+Five shuffled race iterations pass for configuration, the diagnostic command,
+reconfiguration, Windows installation planning and proxy listeners; vet passes
+for all five packages. Final owner-only race iterations also pass after the
+test nil guards were tightened. Configuration-consuming `krbdiag`, `adbind`
+and `dnsdiag` commands and the new diagnostic tests cross-build for
+Windows/amd64; Windows code is not natively executed. An analyzer invocation
+initially encountered another runner's lock and was rerun with serialized
+admission, without changing checks or terminating that runner.
+
+**Remaining at this receipt:** the other 16 diagnostic `errorlint` occurrences
+are addressed by the follow-up below. Output errors, other analyzer families
+and expanded-policy contract reconciliation remain open.
+This is not a full `make check`, new SDK qualification, whole-project
+lint pass or R19 diagnostic-lifecycle closure. No SDK API/tag, daemon runtime
+policy, host configuration, live-directory state or lint baseline was changed.
+
+#### Kerberos diagnostic returned causes (2026-11-17)
+
+**Source:** preceding configuration batch plus this follow-up. All remaining
+`errorlint` occurrences in [krbdiag](cmd/krbdiag/main.go) now preserve returned
+DNS, temporary-file, keytab, Kerberos configuration, login and ticket-request
+errors with `%w`. Nonempty-error text is unchanged. The command preserves
+whatever typed cause the underlying dependency supplies; this does not add
+unwrapping support inside third-party Kerberos implementations.
+
+KDC discovery now separates a failed lookup from a successful response with
+no SRV records. Failed lookups retain their original `*net.DNSError`, resolver
+name/server metadata and nested deadline cause. Empty replies fail explicitly
+with `no KDC SRV records for <query>`, instead of a misleading `<nil>` cause;
+no `%w(nil)` formatting or endpoint success fallback is introduced.
+A narrow lookup-function seam keeps controls offline while production still
+uses the standard resolver. Logical lookup count, first-record selection,
+trailing-dot handling and default/explicit ports are preserved.
+
+New controls cover direct/wrapped resolver timeouts, an error returned alongside
+records, nil/empty answers and valid record selection, each with exactly one
+logical resolver call and the exact SRV query. Temporary-file controls verify
+byte-for-byte configuration output, successful cleanup, and a missing-directory
+`*os.PathError` without retained ownership. Fixture readback is confined with
+`os.OpenRoot`; it does not silence path-analysis warnings or depend on arbitrary
+filesystem input.
+
+The same complete, duplicate-preserving selected-package inventories as the
+preceding batch now report:
+
+| errorlint source | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| Configuration owner | 0 | 0 | 0 | 0 |
+| Kerberos diagnostic command | 16 | 0 | 16 | 0 |
+| **Selected total** | **16** | **0** | **16** | **0** |
+
+Across both batches the selected production count is **21 to 0** on each
+platform, not a whole-project clean claim or 42 independent defects.
+All configured checks remain enabled, and the added command controls have
+no findings. Other analyzer families still produce **327 Linux / 242 Windows**
+occurrences in these two owners; module-file diagnostics are outside those
+owner counts. Receipts:
+`lint-reports/r4-kerberos-after-{linux,windows}.{json,txt}`; the preceding
+`r4-config-after` files are this follow-up's before inventory.
+
+**Qualification:** owner normal tests, ten shuffled diagnostic race iterations,
+owner vet, Windows/amd64 command builds and the diagnostic test cross-build
+pass. Configuration redaction/validation controls from the preceding batch
+remain in the suite. No live DNS/KDC/AD peer, native Windows execution,
+automatic replay, full product gate or SDK publication was used.
+
+**Remaining:** unchecked cleanup/output, the legacy all-candidates-failed
+summaries that discard per-attempt causes, other lint families and the separate
+R19 diagnostic-lifecycle work. Closing these 16 analyzer occurrences does not
+claim those unreported contracts are fixed or the expanded lint gate is green.
 
 ### R5 / P2: Repeated transport and compatibility paths amplify change cost
 
@@ -982,6 +1103,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | R2 / Phase 13 | Retained optional CLDAP: actual LDAP ping/EX contract, truncation/fuzz/transport/fallback controls; no live interoperability claim |
 | R3 / Phase 14 | Truthful synchronous legacy log destination health/errors/recovery and bounded safe failure diagnostics |
 | R4 / Phase 15 selected batch | SPN result and offline host-preview output propagation; no automatic replay or rollback claim after completed mutation |
+| R4 / typed-cause follow-ups | Configuration filesystem and Kerberos returned-error causes; selected errorlint count 21 to 0 on Linux/Windows selections, with redaction, offline resolver and temporary-file controls |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |

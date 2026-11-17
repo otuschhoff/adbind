@@ -3,6 +3,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,6 +146,67 @@ func TestServiceLimitsYAMLAndValidation(t *testing.T) {
 	config.LDAP.UseTLS = true
 	if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "service_limits") {
 		t.Fatal("negative limits accepted", err)
+	}
+}
+
+func TestLoadConfigReadErrorCauses(t *testing.T) {
+	t.Parallel()
+	for _, loader := range []struct {
+		name string
+		load func(string) (*Config, error)
+	}{
+		{name: "runtime", load: LoadConfig},
+		{name: "plan", load: LoadConfigPlan},
+	} {
+		t.Run(loader.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "missing.yaml")
+			cfg, err := loader.load(path)
+			if cfg != nil || err == nil {
+				t.Fatalf("missing configuration: cfg=%v error=%v", cfg, err)
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("configuration error lost its missing-file cause: %v", err)
+			}
+			pathError, ok := errors.AsType[*os.PathError](err)
+			if !ok || pathError == nil {
+				t.Fatalf("configuration error lost its filesystem cause: %v", err)
+			}
+			if pathError.Path != path || pathError.Op != "open" {
+				t.Fatalf("wrong filesystem provenance: %+v", pathError)
+			}
+			if want := "failed to read config file: " + pathError.Error(); err.Error() != want {
+				t.Fatalf("configuration error text changed: got %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestValidateKeytabErrorCause(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "missing.keytab")
+	cfg := &Config{
+		ProtocolVersion: 33,
+		LDAP:            LDAPConfig{UseTLS: true},
+		Domain:          DomainConfig{DNSDomain: "example.test"},
+		Kerberos:        &KerberosConfig{Keytab: path, Principal: "host/server@EXAMPLE.TEST"},
+	}
+	if err := cfg.ValidatePlan(); err != nil {
+		t.Fatalf("offline planning unexpectedly requires a keytab: %v", err)
+	}
+	err := cfg.Validate()
+	if err == nil || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("runtime validation lost its missing-keytab cause: %v", err)
+	}
+	pathError, ok := errors.AsType[*os.PathError](err)
+	if !ok || pathError == nil {
+		t.Fatalf("keytab error lost its filesystem cause: %v", err)
+	}
+	if pathError.Path != path || pathError.Op != "stat" {
+		t.Fatalf("wrong keytab provenance: %+v", pathError)
+	}
+	if want := "keytab file not found: " + pathError.Error(); err.Error() != want {
+		t.Fatalf("keytab error text changed: got %q, want %q", err, want)
 	}
 }
 
