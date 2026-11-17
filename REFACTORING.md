@@ -5,8 +5,9 @@
 plugin loading and scope are fixed. The expanded blocking gate still fails
 on diagnostics and its independent old-policy contract, as detailed below.
 **Latest owner batches:** configuration filesystem and Kerberos diagnostic
-causes on `17ba0af` plus the R4 changes below; these selected reports do not
-replace the full inventory.
+causes, followed by temporary-file ownership and logging-configuration context
+on `83a073b` plus the R4 changes below; these selected reports do not replace
+the full inventory.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -988,6 +989,116 @@ summaries that discard per-attempt causes, other lint families and the separate
 R19 diagnostic-lifecycle work. Closing these 16 analyzer occurrences does not
 claim those unreported contracts are fixed or the expanded lint gate is green.
 
+#### Kerberos temporary-file ownership
+
+**Source:** `83a073b` plus this follow-up. Both diagnostic paths now use one
+private configuration writer in [krbdiag](cmd/krbdiag/main.go). It performs
+one write and one checked close before handing the path to the Kerberos loader.
+A nil-error short write becomes `io.ErrShortWrite`; a full-length write with an
+error still fails. Failed preparation attempts removal only after closing and
+joins write, close and removal causes without losing filesystem provenance.
+There is no write replay, double close or automatic cleanup retry.
+
+The returned cleanup function reports removal failures with the owned path;
+direct or wrapped `os.ErrNotExist` is harmless. Both callers join deferred
+cleanup failures with their primary returned error, so cleanup no longer
+silently discards a removal failure. An otherwise
+successful operation can now return a cleanup error. Removal failure can leave
+the private temporary file behind for operator cleanup; this is not a
+durability, rollback or guaranteed-erasure claim. Existing configuration bytes,
+private `os.CreateTemp` permissions and command selection are preserved.
+
+Offline controls exercise eleven preparation/cleanup cases: full, short and
+zero-byte writes; explicit write failure including a full byte count; close
+failure; combined write/close/removal failures; cleanup-only failure; and direct
+or wrapped already-removed results. They assert exact bytes, cause identity,
+path provenance, closed-before-handoff ownership and write/close/remove ordering
+and counts. A separate control proves that retrying cleanup is explicit and
+does not repeat preparation. Existing real-file content, idempotent cleanup and
+creation-failure controls still pass.
+
+Complete selected-package reports retain all **40 enabled entries** (37 linters,
+two formatters and typecheck), without policy changes or new suppressions:
+
+| Selected owner occurrences | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| errcheck | 15 | 12 | 13 | 10 |
+| wrapcheck | 23 | 20 | 22 | 19 |
+| gosec | 11 | 10 | 4 | 3 |
+| govet | 32 | 31 | 25 | 24 |
+| **All analyzer families** | **327** | **319** | **242** | **234** |
+
+Other family counts are unchanged. The new diagnostic controls have no findings;
+`errorlint` remains zero, with no typecheck or named-return findings. These are
+duplicate-preserving occurrence counts, not independent defect totals or a new
+whole-project baseline. Receipts:
+`lint-reports/r4-temp-after-{linux,windows}.{json,txt}`, compared with the
+preceding `r4-kerberos-after` inventories.
+
+**Qualification:** complete configuration/diagnostic normal tests, ten shuffled
+diagnostic race iterations, owner vet, Windows/amd64 builds of the diagnostic,
+application and DNS diagnostic commands, and diagnostic test cross-compilation
+pass. No live DNS/KDC/AD activity or native Windows execution was performed.
+
+**Remaining:** the LDAP connection's unchecked close, diagnostic output failures,
+discarded per-candidate causes, other lint families and R19 lifecycle work.
+The expanded blocking gate and its old-policy contract remain unresolved.
+
+#### Logging-configuration error boundaries
+
+**Source:** `83a073b` plus the preceding temporary-file batch and this follow-up.
+The six external error boundaries in [logging configuration](pkg/config/logging.go)
+now wrap logger construction, syslog destination validation, trust construction,
+TLS configuration, certificate reads and private-key reads with their operation
+context. The public logger constructor also identifies syslog preparation
+failures, so shared trust code's LDAP-oriented messages no longer obscure which
+configured sink failed. Underlying causes remain reachable with `errors.Is`
+and `errors.AsType`; no logger, sink or transport fallback is introduced.
+
+This intentionally adds context to returned error text, without changing
+configuration policy, queue/file limits, initialization order or successful
+logger behavior. Certificate parser/identity rejections retain their existing
+sanitized messages and do not expose crypto-parser causes or credential input.
+Private input clearing is unchanged.
+
+Nine offline cases cover constructor rejection, invalid syslog destinations,
+missing CA bundles, missing certificates/private keys, each identity input one
+byte over its 1 MiB limit, exact-limit inputs reaching the sanitized parser,
+and malformed identity data. Controls check the public constructor's operation
+prefixes, filesystem sentinel/type/path/operation provenance, no credential
+content leakage, no fabricated filesystem causes, no retained logger and no
+local log-file creation on rejection. No injection seam, global hook or policy
+exception was added.
+
+| Selected owner occurrences | Linux before | Linux after | Windows before | Windows after |
+|---|---:|---:|---:|---:|
+| wrapcheck | 20 | 14 | 19 | 13 |
+| **All analyzer families** | **319** | **313** | **234** | **228** |
+
+Other family occurrence counts are unchanged; all six `wrapcheck` occurrences
+in the production logging-configuration file are gone. The new controls have
+no configured findings, and `errorlint` and typecheck remain zero. These reports
+still include pre-existing findings in the edited files: constructor complexity
+is **25 to 26** because checking the factory return adds one branch; formatting
+and older test cleanup/shadow findings remain. This is not whole-owner closure.
+All **40 enabled entries** remain active, without suppressions or policy changes.
+Receipts: `lint-reports/r4-logging-context-after-{linux,windows}.{json,txt}`,
+compared with `r4-temp-after`.
+
+**Qualification:** complete configuration, diagnostic and logging tests;
+three shuffled full configuration/logging race iterations; ten additional
+shuffled race iterations of the new controls; owner/logging vet; configuration
+consumer tests for reconfiguration, Windows installation and proxy listeners;
+Windows/amd64 command builds and configuration-test cross-compilation pass.
+The new controls perform no DNS, collector, KDC or AD exchanges. Existing
+loopback logging fixtures remain in the full suites; native Windows execution,
+full product qualification and SDK publication are not claimed.
+
+**Remaining:** logging constructor complexity, older test cleanup/style debt,
+other configuration boundaries, diagnostic lifecycle/output work and the
+expanded gate's old-policy contract. Six contextual wrappers do not resolve
+those contracts or make the broader blocking gate green.
+
 ### R5 / P2: Repeated transport and compatibility paths amplify change cost
 
 **Selected DNS/Kerberos shutdown extraction complete; broader structural risk.**
@@ -1104,6 +1215,8 @@ NSCD remains deferred pending a complete host aggregation contract.
 | R3 / Phase 14 | Truthful synchronous legacy log destination health/errors/recovery and bounded safe failure diagnostics |
 | R4 / Phase 15 selected batch | SPN result and offline host-preview output propagation; no automatic replay or rollback claim after completed mutation |
 | R4 / typed-cause follow-ups | Configuration filesystem and Kerberos returned-error causes; selected errorlint count 21 to 0 on Linux/Windows selections, with redaction, offline resolver and temporary-file controls |
+| R4 / temporary-file ownership | Shared Kerberos configuration writer, checked single close, joined cleanup failures and offline fault controls; selected total 327 to 319 Linux / 242 to 234 Windows, not whole-project closure |
+| R4 / logging error boundaries | Six contextual external boundaries preserve typed causes and sanitized identity failures; nine offline controls, selected totals 319 to 313 Linux / 234 to 228 Windows |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |

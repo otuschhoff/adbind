@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -215,7 +217,11 @@ func TestWriteTempKrb5Conf(t *testing.T) {
 			}
 			path, cleanup, err := writeTempKrb5Conf("EXAMPLE.TEST", "kdc.example.test:88")
 			if cleanup != nil {
-				defer cleanup()
+				t.Cleanup(func() {
+					if cleanupErr := cleanup(); cleanupErr != nil {
+						t.Error(cleanupErr)
+					}
+				})
 			}
 			if test.missing {
 				retainedOwnership := path != "" || cleanup != nil
@@ -259,10 +265,177 @@ func TestWriteTempKrb5Conf(t *testing.T) {
 			if string(body) != want || filepath.Dir(path) != dir {
 				t.Fatalf("unexpected temporary configuration: path=%q body=%q", path, body)
 			}
-			cleanup()
+			if cleanupErr := cleanup(); cleanupErr != nil {
+				t.Fatal(cleanupErr)
+			}
 			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("temporary configuration retained after cleanup: %v", err)
 			}
 		})
+	}
+}
+
+type fakeKrb5ConfigFile struct {
+	events   []string
+	content  string
+	written  int
+	writeErr error
+	closeErr error
+}
+
+func (file *fakeKrb5ConfigFile) Write(body []byte) (int, error) {
+	file.events = append(file.events, "write")
+	file.content = string(body)
+	return file.written, file.writeErr
+}
+
+func (file *fakeKrb5ConfigFile) Close() error {
+	file.events = append(file.events, "close")
+	return file.closeErr
+}
+
+func (file *fakeKrb5ConfigFile) Name() string {
+	return "synthetic.krb5.conf"
+}
+
+func TestFinishKrb5Conf(t *testing.T) {
+	t.Parallel()
+	const content = "synthetic configuration\n"
+	writeFailure := errors.New("synthetic write failure")
+	closeFailure := errors.New("synthetic close failure")
+	removeFailure := &os.PathError{Op: "remove", Path: "synthetic.krb5.conf", Err: os.ErrPermission}
+	for _, test := range []struct {
+		name        string
+		written     int
+		writeErr    error
+		closeErr    error
+		removeErr   error
+		wantWrite   error
+		wantCleanup error
+	}{
+		{name: "complete", written: len(content)},
+		{name: "short", written: len(content) - 1, wantWrite: io.ErrShortWrite},
+		{name: "zero", wantWrite: io.ErrShortWrite},
+		{name: "write-failure", writeErr: writeFailure, wantWrite: writeFailure},
+		{name: "full-write-with-error", written: len(content), writeErr: writeFailure, wantWrite: writeFailure},
+		{name: "close-failure", written: len(content), closeErr: closeFailure},
+		{
+			name:        "joined-failures",
+			written:     len(content) - 1,
+			writeErr:    writeFailure,
+			closeErr:    closeFailure,
+			removeErr:   removeFailure,
+			wantWrite:   writeFailure,
+			wantCleanup: removeFailure,
+		},
+		{
+			name:        "joined-short-write-failures",
+			written:     len(content) - 1,
+			closeErr:    closeFailure,
+			removeErr:   removeFailure,
+			wantWrite:   io.ErrShortWrite,
+			wantCleanup: removeFailure,
+		},
+		{
+			name:        "cleanup-failure",
+			written:     len(content),
+			removeErr:   removeFailure,
+			wantCleanup: removeFailure,
+		},
+		{name: "already-removed", written: len(content), removeErr: os.ErrNotExist},
+		{
+			name:      "wrapped-already-removed",
+			written:   len(content),
+			removeErr: fmt.Errorf("remove: %w", os.ErrNotExist),
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			file := &fakeKrb5ConfigFile{
+				events:   []string{},
+				written:  test.written,
+				writeErr: test.writeErr,
+				closeErr: test.closeErr,
+			}
+			path, cleanup, err := finishKrb5Conf(file, content, func(path string) error {
+				if path != file.Name() {
+					t.Fatalf("removing an unowned path: %q", path)
+				}
+				file.events = append(file.events, "remove")
+				return test.removeErr
+			})
+			if file.content != content {
+				t.Fatalf("configuration bytes changed: %q", file.content)
+			}
+			preparationFailed := test.wantWrite != nil || test.closeErr != nil
+			outcome := err
+			if preparationFailed && (err == nil || path != "" || cleanup != nil) {
+				t.Fatalf("failed preparation retained ownership: path=%q error=%v", path, err)
+			}
+			if !preparationFailed {
+				if err != nil || cleanup == nil {
+					t.Fatalf("complete preparation failed: %v", err)
+				}
+				if path != file.Name() || !slices.Equal(file.events, []string{"write", "close"}) {
+					t.Fatalf("configuration was not closed before handoff: path=%q events=%v", path, file.events)
+				}
+				outcome = cleanup()
+			}
+			wantFailure := preparationFailed || test.wantCleanup != nil
+			if (outcome != nil) != wantFailure {
+				t.Fatalf("unexpected preparation/cleanup outcome: %v", outcome)
+			}
+			wantCauses := []error{test.wantWrite, test.closeErr, test.wantCleanup}
+			for _, cause := range []error{writeFailure, closeFailure, removeFailure, io.ErrShortWrite} {
+				if errors.Is(outcome, cause) != slices.Contains(wantCauses, cause) {
+					t.Fatalf("wrong joined causes: got %v, checking %v", outcome, cause)
+				}
+			}
+			if test.wantCleanup != nil {
+				pathError, ok := errors.AsType[*os.PathError](outcome)
+				if !ok || pathError != removeFailure {
+					t.Fatalf("cleanup lost filesystem provenance: %v", outcome)
+				}
+			}
+			if !slices.Equal(file.events, []string{"write", "close", "remove"}) {
+				t.Fatalf("unexpected I/O counts or order: %v", file.events)
+			}
+		})
+	}
+}
+
+func TestFinishKrb5ConfCleanupRetry(t *testing.T) {
+	t.Parallel()
+	const content = "synthetic configuration\n"
+	file := &fakeKrb5ConfigFile{events: []string{}, written: len(content)}
+	removeCalls := 0
+	path, cleanup, err := finishKrb5Conf(file, content, func(path string) error {
+		if path != file.Name() {
+			t.Fatalf("removing an unowned path: %q", path)
+		}
+		removeCalls++
+		file.events = append(file.events, "remove")
+		if removeCalls == 1 {
+			return os.ErrPermission
+		}
+		return nil
+	})
+	if err != nil || cleanup == nil {
+		t.Fatalf("complete preparation failed: %v", err)
+	}
+	if path != file.Name() || removeCalls != 0 {
+		t.Fatalf("premature removal: path=%q calls=%d", path, removeCalls)
+	}
+	if err := cleanup(); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("removal failure lost its cause: %v", err)
+	}
+	if removeCalls != 1 {
+		t.Fatalf("cleanup retried without permission: %d calls", removeCalls)
+	}
+	if err := cleanup(); err != nil {
+		t.Fatalf("explicit cleanup retry failed: %v", err)
+	}
+	if !slices.Equal(file.events, []string{"write", "close", "remove", "remove"}) {
+		t.Fatalf("cleanup replayed preparation or failed to retry: %v", file.events)
 	}
 }

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/url"
@@ -60,7 +62,7 @@ func main() {
 	}
 }
 
-func runLegacyDiscovery(configPath string, debug bool) error {
+func runLegacyDiscovery(configPath string, debug bool) (resultErr error) {
 	log.Printf("Loading configuration from: %s", configPath)
 	cfg, err := appconfig.LoadConfig(configPath)
 	if err != nil {
@@ -89,7 +91,7 @@ func runLegacyDiscovery(configPath string, debug bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to create krb5.conf: %w", err)
 	}
-	defer cleanup()
+	defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
 
 	username, principalRealm := splitPrincipal(cfg.Kerberos.Principal, realm)
 	spnCandidates := buildSPNCandidates(cfg, realm)
@@ -185,7 +187,7 @@ func runLegacyDiscovery(configPath string, debug bool) error {
 	return nil
 }
 
-func runTGS(configPath string, spn string) error {
+func runTGS(configPath string, spn string) (resultErr error) {
 	log.Printf("Loading configuration from: %s", configPath)
 	cfg, err := appconfig.LoadConfig(configPath)
 	if err != nil {
@@ -254,17 +256,11 @@ func runTGS(configPath string, spn string) error {
 	}
 
 	// Write krb5.conf with both realms if cross-realm
-	tmpfile, err := os.CreateTemp("", "krb5-*.conf")
+	krb5confPath, cleanup, err := writeKrb5Conf(krb5confContent)
 	if err != nil {
 		return fmt.Errorf("failed to create temp krb5.conf: %w", err)
 	}
-	defer os.Remove(tmpfile.Name())
-	defer tmpfile.Close()
-
-	if _, err := tmpfile.WriteString(krb5confContent); err != nil {
-		return fmt.Errorf("failed to write krb5.conf: %w", err)
-	}
-	tmpfile.Close()
+	defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
 
 	// Load keytab and config
 	kt, err := keytab.Load(cfg.Kerberos.Keytab)
@@ -272,7 +268,7 @@ func runTGS(configPath string, spn string) error {
 		return fmt.Errorf("failed to load keytab: %w", err)
 	}
 
-	krb5conf, err := krbconfig.Load(tmpfile.Name())
+	krb5conf, err := krbconfig.Load(krb5confPath)
 	if err != nil {
 		return fmt.Errorf("failed to load krb5.conf: %w", err)
 	}
@@ -460,7 +456,7 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 	return fmt.Sprintf("ldap://%s:%s", strings.TrimSuffix(dc.Target, "."), port), nil
 }
 
-func writeTempKrb5Conf(realm, kdcAddr string) (string, func(), error) {
+func writeTempKrb5Conf(realm, kdcAddr string) (string, func() error, error) {
 	krb5confContent := fmt.Sprintf(`[libdefaults]
     dns_lookup_kdc = false
     default_realm = %s
@@ -471,23 +467,45 @@ func writeTempKrb5Conf(realm, kdcAddr string) (string, func(), error) {
     }
 `, realm, realm, kdcAddr)
 
-	tmpfile, err := os.CreateTemp("", "krb5-*.conf")
+	return writeKrb5Conf(krb5confContent)
+}
+
+func writeKrb5Conf(content string) (string, func() error, error) {
+	file, err := os.CreateTemp("", "krb5-*.conf")
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("create temporary krb5.conf: %w", err)
 	}
-	cleanup := func() {
-		_ = os.Remove(tmpfile.Name())
-		_ = tmpfile.Close()
+	return finishKrb5Conf(file, content, os.Remove)
+}
+
+type krb5ConfigFile interface {
+	io.WriteCloser
+	Name() string
+}
+
+func finishKrb5Conf(file krb5ConfigFile, content string, remove func(string) error) (string, func() error, error) {
+	path := file.Name()
+	cleanup := func() error {
+		if err := remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove temporary krb5.conf %q: %w", path, err)
+		}
+		return nil
 	}
 
-	if _, err := tmpfile.WriteString(krb5confContent); err != nil {
-		cleanup()
-		return "", nil, err
+	written, writeErr := io.WriteString(file, content)
+	if writeErr == nil && written != len(content) {
+		writeErr = io.ErrShortWrite
 	}
-	if err := tmpfile.Close(); err != nil {
-		cleanup()
-		return "", nil, err
+	if writeErr != nil {
+		writeErr = fmt.Errorf("write temporary krb5.conf %q: %w", path, writeErr)
+	}
+	closeErr := file.Close()
+	if closeErr != nil {
+		closeErr = fmt.Errorf("close temporary krb5.conf %q: %w", path, closeErr)
+	}
+	if writeErr != nil || closeErr != nil {
+		return "", nil, errors.Join(writeErr, closeErr, cleanup())
 	}
 
-	return tmpfile.Name(), cleanup, nil
+	return path, cleanup, nil
 }
