@@ -1,9 +1,10 @@
 # Consolidated Code Review and Refactoring Plan
 
 **Reassessed:** 2026-11-16, source `23f522d35ad5d1f5c1d2fa8b30620e13b2cf7b4c`.
-**Latest full lint rerun:** 2026-11-17, `d3f5f9d` plus configuration/NilAway repairs;
+**Full lint inventory baseline:** 2026-11-17, `d3f5f9d` plus configuration/NilAway repairs;
 plugin loading and scope are fixed. The expanded blocking gate still fails
-on diagnostics and its independent old-policy contract, as detailed below.
+on diagnostics. Its independent old-policy contract is now reconciled with
+the approved expanded selection, as detailed below.
 **Latest owner batches:** configuration filesystem and Kerberos diagnostic
 causes, followed by temporary-file ownership and logging-configuration context
 and constructor/fixture ownership follow-ups, Unix configuration and Linux
@@ -25,6 +26,9 @@ followed by a test-fixture batch closing **56 more Linux-baseline occurrences**
 and independently 14 on Windows. The subsequent required-snapshot phase closes
 the remaining **six selected NilAway occurrences on each platform**, leaving
 zero selected nilability reports, as qualified below.
+The subsequent lint-policy contract phase preserves the expanded configuration
+and clears the maintained normal-suite blocker; actual blocking lint still
+reports existing debt.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -45,10 +49,12 @@ No evidence justifies a wholesale rewrite or generalized lifecycle framework.
 
 Normal tests, configured correctness lint and vet passed at the previously
 qualified sources. The expanded blocking configuration is not green:
-NilAway now runs on owned packages, but promoted diagnostics remain and the
-old ten-analyzer policy contract still fails. NilAway-specific normal/race
-controls and vet pass. Separate diagnostic inventories and the earlier
-23-analyzer report receipts are not a successful full-gate receipt.
+NilAway now runs on owned packages, but promoted diagnostics remain.
+The old ten-analyzer policy contract has been replaced by the explicitly approved
+37-analyzer contract and negative controls; the complete maintained normal suite
+passes. NilAway-specific normal/race controls and vet pass. Separate diagnostic
+inventories and the earlier 23-analyzer report receipts are not a successful
+full-gate receipt.
 Source review identifies cancellation/drain gaps, a software
 credential budget inconsistency, endpoint-validation ordering, wrapped LDAP
 error handling and diagnostic false success. The replacement-free archive
@@ -61,7 +67,7 @@ qualification.
 | Correctness and lifecycle | Platform retirement R17/R18 and legacy drain R15 complete; fix remaining R11-R14/R16/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
 | Delivery reproducibility | R20 complete: exact downstream versions staged; full fresh-cache offline archive gate and rejection controls pass |
 | Error handling / lint | R4 remains open: baseline default inventory **1,123**; last separate 23-analyzer reports produce **22,477 Linux** and **18,837 Windows** diagnostic occurrences, not demonstrated bug counts |
-| Updated lint configuration | NilAway scope/pin/tool wiring repaired; blocking root/SDK lint reaches diagnostics on both platforms. Post-fix diagnostic inventories: **11,778 Linux / 10,419 Windows** occurrences; expanded policy/test reconciliation remains open |
+| Updated lint configuration | NilAway scope/pin/tool wiring and expanded policy/test reconciliation complete; blocking root/SDK lint still reports debt. Earlier full post-fix inventories: **11,778 Linux / 10,419 Windows** occurrences; subsequent selected-owner deltas are recorded separately |
 | Maintainability | R5: extract only proven common mechanics after parity tests; preserve compatibility-specific behavior |
 | Coverage | Review-baseline Linux owner-local statements: root **68.73%**, SDK **74.92%**; R7 tracks meaningful failure coverage, not an arbitrary target |
 | Capacity | R8 retains the measured default/enlarged envelope; 100K full refresh is not qualified within five seconds |
@@ -1440,6 +1446,86 @@ execution, live AD/KDC service or external-DNS qualification changed or is
 claimed. The scratch executable was removed. Qualification is local; no push or
 publication is part of this phase.
 
+### Expanded blocking lint policy: contract reconciliation
+
+**Complete: the approved 37-analyzer policy is encoded without changing the live
+configuration, and the complete maintained normal test suite passes.** The
+operator selected this phase at
+`1c288bad142724bb31a8e1c25dc291072c7cc93d`, explicitly distinguishing policy-contract
+closure from eliminating promoted lint debt. The original
+`TestMaintainedGolangciConfiguration` failure was reproduced first.
+
+The independent
+[approved fixture](internal/qualitygate/testdata/blocking-policy.yml) pins every
+current configuration section: analyzer membership, both formatters and the
+account-wide GCI prefix, readonly modules and timeout, all analyzer thresholds
+and settings, dependency/forbidden-API rules, NilAway scope/rendering/test
+settings, and the exact existing test-only exclusion rule. Unknown fields,
+disabled-analyzer overrides, extra issue/baseline/exit overrides and altered
+settings cannot silently pass. The fixture is reviewed policy, not generated
+from the live configuration at test runtime.
+
+The decoder requires exactly one valid YAML mapping/document, rejects duplicate
+keys through yaml.v3, and normalizes only nonsemantic analyzer ordering and the
+pinned default `run.tests: true`. Explicitly disabling tests remains a failure.
+Full map comparison rejects additional or removed settings rather than ignoring
+unmodeled fields in a partial typed test struct.
+
+**The old contract and current policy intentionally differ:** the old exact
+ten-analyzer selection included `bidichk`, restricted integrated Staticcheck to
+`SA*`, prohibited preset/test exclusions and required explicit unlimited issue
+reporting. The approved expanded profile is preserved byte-for-byte, including
+its existing default-based settings and five test-only exclusions. It is not
+silently rewritten to the old profile or described as equivalent to it.
+Standalone Staticcheck remains separately pinned to `SA*`; the independent
+23-analyzer report policy still explicitly includes tests/generated files,
+uncapped diagnostics and duplicate-preserving output.
+
+The installed pinned CLI confirms that omitted `run.tests` still analyzes tests;
+the blocking output defaults remain 50 issues per linter, three identical
+messages and unique-by-line output, with diagnostic exit status 1. This phase
+does not claim those defaults provide a complete inventory. The report-only
+profile's existing completeness, duplicate, typecheck/plugin-error and tool
+failure controls remain intact.
+
+**Adversarial controls:** 93 new named subtests comprise removal of each of the
+37 analyzers, 40 setting/scope/exclusion/override mutations, 12 malformed,
+incomplete or multi-document inputs, and four equivalent-form controls. The
+live checked-in policy is validated separately. Comments, explicit/default
+test enablement and reordered analyzer lists pass without mutating input bytes;
+missing/duplicate/unknown analyzers, disabled tests, narrowed NilAway scope,
+altered limits and broader exclusions fail. Unknown/duplicate analyzer
+substitutions retain 37 entries, so a count-only check cannot pass those controls.
+Repeated decoding uses fresh maps so mutations do not leak between cases.
+
+**Qualification:** the complete qualitygate suite, including existing real
+Make/subprocess tool and report-failure controls, passes normally and for three
+shuffled race iterations. Maintained-package vet, changed-source semantic
+checks, Linux/Windows maintained-package builds, configured formatting, both
+live/fixture schema checks, planning links/anchors and whitespace checks pass.
+The unchanged complete maintained command
+`go test -short -count=1 -timeout=120s ./pkg/... ./cmd/... ./internal/...`
+now passes every package, including `internal/qualitygate`.
+
+**Actual blocking lint remains red, as expected:** root and SDK Linux/amd64
+analysis with CGO disabled and the unchanged blocking configuration each exit
+**1 for diagnostics**, with no report-only exit or issue-limit overrides.
+Their default-capped reports contain 705 and 478 occurrences respectively;
+these are not complete debt inventories or new closure counts. Both manifests
+retain all **40 enabled entries** (37 linters, two formatters and internal
+typecheck), without typecheck findings or tool warnings/errors. Ignored
+receipts are `lint-contract-blocking-{root,sdk}-linux.{json,txt,log}` in the
+session workspace.
+
+Re-evaluation confirms the live/report configurations, plugin manifest and pin,
+Makefile, CI workflow, application/SDK sources and dependency manifests are
+unchanged. No exclusion, suppression, analyzer or failing-lint exit was weakened.
+Only the old contract, its independent fixture/controls and directly related
+documentation changed. The chosen policy-contract phase is closed; broader R4
+debt and actual blocking-lint qualification remain open. No full `make check`,
+native Windows runtime, live AD/KDC service, external-DNS qualification, SDK
+publication or push is claimed.
+
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
 **Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
@@ -2636,6 +2722,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | Configuration / next 50-occurrence target | Documentation-only closure of all 59 remaining missing exported contracts; 190→131 Linux / 136→77 Windows, no new selected identities; exact non-comment token/directive equality across all 55 config Go files |
 | Configuration / third 50-occurrence target | Required snapshot fixture assertion at 34 call sites, explicit resolved-result guard and public nil-receiver test; 56 NilAway occurrences closed, 131→75 Linux / 77→63 Windows, no new selected identities; production source unchanged |
 | Configuration / required production snapshots | All six remaining selected NilAway occurrences closed per platform; optional public nil contract and exact clone body preserved, 21 new parity controls, all six affected functions at 100% statement coverage; 75→69 Linux / 63→57 Windows, no new identities; independent old-policy test remains red |
+| Expanded lint policy / contract reconciliation | Exact approved 37-analyzer policy fixture plus 93 mutation/equivalence controls; old ten-analyzer blocker closed and complete maintained normal suite passes; live policy and 40-entry manifests unchanged, actual blocking diagnostics remain |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |
@@ -2674,7 +2761,7 @@ Phase 20 remains the independent external qualification phase.
 | Delivery closure — complete | R20; prepared upstream archives | Exact downstream dependency versions staged; full fresh-cache offline archive gate and negative controls pass |
 | Platform retirement — complete | R17/R18; protected generation ownership | Blocked destructors do not hold reload/release; final drain retains diagnostics and retirement accounting until completion |
 | Legacy drain — complete | R15; child and LDAP ownership traced | First close failure retains errors/handles; later close joins; credential ordering/concurrent-close behavior explicit |
-| Lint configuration reconciliation — partial | R4; expanded blocking policy versus old gate contract | NilAway project scope, immutable pin and root/SDK/consumer/native-CI wiring repaired; agree blocking policy, triage its inventory and pass actual gate/remaining contract test |
+| Lint policy contract — complete; debt open | R4; approved expanded blocking policy | NilAway scope/pin/wiring and exact expanded-policy contract/negative controls pass; triage promoted debt and pass the actual blocking lint gate separately |
 | SDK budgets and endpoints | R12 and R13 are independently testable | Long software acquisition works under longer profile without short-waiter interference; invalid normalized targets never dial |
 | Discovery/search | R14 and compatibility-only R16 | One total cancellation budget, no queued starts/publication after cancel, owned search timeout without damaging unrelated sessions |
 | SPN error classification | R19; existing mutation/readback policy | Actual wrapper-path already-absent control plus cancellation/unrelated errors, no live mutation/replay |

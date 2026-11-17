@@ -1,0 +1,105 @@
+version: "2"
+
+run:
+  timeout: 5m
+  modules-download-mode: readonly
+
+formatters:
+  enable: [gofumpt, gci]
+  settings:
+    gci:
+      sections: [standard, default, prefix(github.com/otuschhoff)]
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - errorlint
+    - wrapcheck
+    - exhaustive
+    - gochecksumtype
+    - exhaustruct_v5
+    - nilerr
+    - nilnesserr
+    - forcetypeassert
+    - bodyclose
+    - rowserrcheck
+    - sqlclosecheck
+    - copyloopvar
+    - durationcheck
+    - nilaway
+    - gocognit
+    - nestif
+    - gochecknoglobals
+    - gochecknoinits
+    - nonamedreturns
+    - nakedret
+    - interfacebloat
+    - ireturn
+    - revive
+    - gocritic
+    - depguard
+    - gomodguard_v2
+    - gomoddirectives
+    - forbidigo
+    - gosec
+    - unused
+    - ineffassign
+    - unparam
+    - unconvert
+    - nolintlint
+  settings:
+    govet:
+      enable-all: true
+      disable: [fieldalignment]
+    gocognit:
+      min-complexity: 15
+    nestif:
+      min-complexity: 4
+    interfacebloat:
+      max: 5
+    exhaustive:
+      default-signifies-exhaustive: false
+    gochecksumtype:
+      default-signifies-exhaustive: false
+    exhaustruct_v5:
+      explicit-mode: true
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    forbidigo:
+      forbid:
+        - pattern: '^fmt\.Print.*$'
+          msg: "Use structured logging (log/slog) instead of fmt.Print"
+        - pattern: '^http\.DefaultClient$'
+          msg: "Construct an http.Client with explicit timeouts"
+    depguard:
+      rules:
+        main:
+          deny:
+            - pkg: "io/ioutil"
+              desc: "Deprecated; use io and os packages"
+            - pkg: "math/rand$"
+              desc: "Use math/rand/v2 or crypto/rand"
+        domain_isolation:
+          files: ["**/internal/domain/**"]
+          deny:
+            - pkg: "net/http"
+              desc: "Domain layer must remain independent of HTTP transport"
+            - pkg: "database/sql"
+              desc: "Domain layer must remain independent of SQL drivers"
+    custom:
+      nilaway:
+        type: module
+        description: Interprocedural nil-panic static analyzer
+        settings:
+          include-pkgs: github.com/otuschhoff/adbind
+          pretty-print: "false"
+          group-error-messages: "false"
+          exclude-test-files: "false"
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gocognit, gochecknoglobals, wrapcheck, exhaustruct_v5, forbidigo]

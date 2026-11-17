@@ -1065,8 +1065,18 @@ NilAway; the stock binary is retained as its builder. NilAway analyzes
 `github.com/otuschhoff/adbind`, including tests, with ungrouped diagnostics.
 `make lint-tools` installs both binaries; a missing plugin binary, wrong
 fingerprint or failed version command fails the gate before analysis.
-The expanded blocking policy still has diagnostic debt and an outstanding
-policy-contract test mismatch; fixing plugin loading does not make it green.
+The blocking-policy contract pins all 37 analyzers, formatter settings, scope,
+thresholds and permitted test exclusions against an independently reviewed
+[policy fixture](internal/qualitygate/testdata/blocking-policy.yml). It rejects
+analyzer removals and new policy overrides while allowing comments, analyzer
+ordering and explicit/default-enabled tests. Deliberate policy changes require
+reviewing that fixture and its negative controls, not regenerating it from the
+live configuration during tests.
+The expanded blocking policy still has diagnostic debt; reconciling its contract
+does not make the blocking lint gate green. Its existing pinned-tool output
+defaults are retained (50 issues per linter, three identical messages and
+unique-by-line output); use the separate full reports below for uncapped,
+duplicate-preserving inventories.
 The current inventory and phased remediation are maintained in the
 [consolidated review](REFACTORING.md#r4--p2-the-broader-lint-backlog-needs-contract-based-ownership),
 not duplicated here.
