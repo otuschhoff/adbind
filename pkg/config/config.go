@@ -417,6 +417,11 @@ func (c *Config) Snapshot() *Config {
 	if c == nil {
 		return nil
 	}
+	return c.snapshotRequired()
+}
+
+// snapshotRequired clones policy for callers that already require a nonnil configuration.
+func (c *Config) snapshotRequired() *Config {
 	copy := *c
 	if c.Kerberos != nil {
 		kerberos := *c.Kerberos
@@ -454,7 +459,7 @@ func (c *Config) ValidateReload(next *Config) error {
 	if c.Profile() == LinuxWinbindProfile && joinReloadIdentity(c) != joinReloadIdentity(next) {
 		return fmt.Errorf("restart required for joined machine ownership changes")
 	}
-	previousStatic, nextStatic := *c.Snapshot(), *next.Snapshot()
+	previousStatic, nextStatic := *c.snapshotRequired(), *next.snapshotRequired()
 	previousStatic.Kerberos, nextStatic.Kerberos = nil, nil
 	previousStatic.ldapTrust, nextStatic.ldapTrust = nil, nil
 	previousStatic.principalSelection, nextStatic.principalSelection = keytabutil.Selection{}, keytabutil.Selection{}

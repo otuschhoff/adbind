@@ -928,6 +928,9 @@ func (c *Config) ResolveWindowsPrincipal(shortName string, entries []keytabutil.
 // ResolveProxyPrincipal selects from supplied keytab metadata and returns a
 // configuration snapshot, preserving hostname or join-metadata provenance.
 func (c *Config) ResolveProxyPrincipal(shortName string, entries []keytabutil.EntryMetadata) (*Config, keytabutil.Selection, error) {
+	if c == nil {
+		return nil, keytabutil.Selection{}, fmt.Errorf("configuration is required")
+	}
 	if err := c.RequireCredentialBackend(); err != nil {
 		return nil, keytabutil.Selection{}, err
 	}
@@ -946,7 +949,7 @@ func (c *Config) ResolveProxyPrincipal(shortName string, entries []keytabutil.En
 	} else if c.principalSelection.Source == "join_metadata" {
 		selection.Source = "join_metadata"
 	}
-	resolved := c.Snapshot()
+	resolved := c.snapshotRequired()
 	resolved.Kerberos.Principal = selection.Principal
 	resolved.principalSelection = selection
 	return resolved, selection, nil

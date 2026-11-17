@@ -35,7 +35,7 @@ func (c *Config) EffectiveQueryAutomount() (QueryAutomountConfig, error) {
 			return policy, fmt.Errorf("identity_queries.automount: %w", err)
 		}
 	}
-	validation := c.Snapshot()
+	validation := c.snapshotRequired()
 	validation.AutomountSync = &AutomountSyncConfig{BaseDN: policy.BaseDN, Schema: policy.Schema, MasterMap: policy.MasterMap}
 	if _, err := validation.EffectiveAutomountSync(); err != nil {
 		return policy, fmt.Errorf("identity_queries.automount: %w", err)

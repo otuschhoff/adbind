@@ -11,7 +11,7 @@ join-identity fixtures, and diagnostic LDAP close-error/local-variable handling
 committed in `cd652ef`; ordered SPN cause-preservation, LDAP preparation and
 diagnostic declaration/discovery-signature/input-preparation/LDAP-phase
 follow-ups are described below. Latest selected owner totals are
-**75 Linux / 63 Windows**, with zero diagnostic-owner occurrences on either
+**69 Linux / 57 Windows**, with zero diagnostic-owner occurrences on either
 platform. R11 pre-cancellation admission, KDC/LDAP SRV cancellation, protected
 LDAP dial/bind socket cancellation and service-ticket boundary guards are also
 qualified below, followed by both Login and all TGS acquisition/reporting
@@ -22,7 +22,9 @@ occurrences** without counting duplicate Windows reports; its independent Window
 reduction was **45 occurrences**. The next documentation-only batch closes
 **59 more Linux-baseline occurrences**, independently removing 59 on Windows,
 followed by a test-fixture batch closing **56 more Linux-baseline occurrences**
-and independently 14 on Windows, as qualified below.
+and independently 14 on Windows. The subsequent required-snapshot phase closes
+the remaining **six selected NilAway occurrences on each platform**, leaving
+zero selected nilability reports, as qualified below.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -1352,6 +1354,92 @@ The temporary overlay/probe and scratch executable were removed. No SDK tag,
 daemon runtime source or published artifact changed. This batch remains
 uncommitted/unpushed.
 
+### Configuration required snapshots: production nilability phase
+
+**Complete: all six remaining selected production NilAway occurrences closed on
+both platforms, with zero new selected identities.** After committing the fixture
+batch as `4f29b0376d6fff27174bdcc5554ea966cc47750d`, the operator selected this
+bounded phase explicitly, rather than a blanket lint-policy or runtime rewrite.
+Its baseline is the `third-fifty-config-after` selected inventory.
+
+| Selected inventory | Baseline | After | Net reduction |
+|---|---:|---:|---:|
+| Linux | 75 | **69** | **6** |
+| Windows | 63 | **57** | **6** |
+| NilAway, independently on each platform | 6 | **0** | **6** |
+
+The public [Snapshot](pkg/config/config.go) retains its original nil-receiver
+guard and delegates nonnil inputs to private `snapshotRequired`. The existing
+clone body is unchanged, including optional-block presence, deep-copied mutable
+policy, shared cached trust, joined-identity metadata and default/provenance
+flags. Five required call sites in reload comparison, read-only automount
+validation, trust replacement and principal resolution use that private path.
+No new public API or synthetic replacement configuration was introduced.
+
+Principal resolution now rejects a nil receiver explicitly at its existing
+admission boundary, preserving the same `configuration is required` error and
+empty results. The Windows facade still rejects nil first with
+`Windows settings require runtime.profile: windows_proxy`. Initial parity tests
+caught that distinct precedence before production edits. A subsequent inventory
+exposed two additional analyzer paths through the deliberately nil-input
+controls; explicit local admission resolved them without weakening the tests or
+changing error text. Neither `WithLDAPTrust` nor read-only automount validation
+gains a nil-receiver fallback: their existing required-input contracts remain.
+
+**Parity and ownership:** 21 new named leaf controls cover zero, allocated-empty
+and explicit-zero optional policy; trust installation/removal/replacement and
+shared trust identity; detached credential/join/automount policy; successful and
+rejected read-only validation without changing the synchronization owner;
+all nil reload combinations and both principal facades; hostname/join-metadata
+provenance; and backend/listener/Kerberos/metadata rejection without publishing
+or mutating a configuration. Non-metadata rejection controls use otherwise valid
+keytab metadata so an unrelated selection failure cannot mask a broken guard.
+The existing public nil-receiver snapshot test
+remains. Initial controls passed against the original clone implementation
+before extraction; further principal controls were added during re-evaluation.
+
+A source comparison restores all four production files byte-for-byte after
+reversing only the extraction/delegation, five required call substitutions and
+explicit principal nil admission. The clone body itself and public nil guard
+match exactly. All six affected functions have **100% statement coverage**:
+`Snapshot`, `snapshotRequired`, `ValidateReload`, `EffectiveQueryAutomount`,
+`WithLDAPTrust` and `ResolveProxyPrincipal`. Complete configuration coverage is
+**92.6%**; these statement figures are not a claim of exhaustive state coverage.
+
+**Qualification:** complete configuration/diagnostic normal tests and three
+shuffled race iterations, maintained `./pkg/... ./cmd/... ./internal/...` vet,
+changed-source semantic checks, Linux and Windows maintained-package builds,
+Windows configuration-test cross-compilation, formatter fixed point, planning
+links/anchors and whitespace checks pass. An additional downstream short race
+pass with seed `1789043125467111301` covers the daemon command, reconfiguration,
+handlers, Windows service, domain and automount owners; automount retains its
+existing separate 300-second timeout, while the other packages retain 120 seconds.
+
+**Broader gate is still red:** the unchanged complete maintained normal test
+command (`go test -short -count=1 -timeout=120s ./pkg/... ./cmd/... ./internal/...`)
+passes every package except `internal/qualitygate`, where
+`TestMaintainedGolangciConfiguration` still expects the old exact ten-analyzer
+policy. Both that test and its `.golangci.yml` input were verified byte-identical
+to the committed baseline. This independent contract was not weakened or fixed
+under nilability authorization. No successful full `make check` is claimed.
+The previously recorded root-only standalone probe build failure also remains
+outside this phase.
+
+Repeated full-profile receipts
+`lint-reports/production-snapshot-after-{linux,windows}.{json,txt}` retain every
+remaining selected occurrence. Duplicate-preserving comparisons against the
+frozen baseline normalize only source references: exactly six NilAway reports
+removed on each platform, none added, zero selected NilAway reports and zero
+diagnostic-command findings. Other analyzer debt remains at **69 Linux /
+57 Windows**. All 40 enabled lint entries, NilAway scope, suppressions,
+exclusions and dependency manifests remain unchanged.
+
+The chosen phase is closed, not the broader backlog. No daemon lifecycle,
+SDK API/tag, routing/authentication behavior, published artifact, native Windows
+execution, live AD/KDC service or external-DNS qualification changed or is
+claimed. The scratch executable was removed. Qualification is local; no push or
+publication is part of this phase.
+
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
 **Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
@@ -2547,6 +2635,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | Configuration / 50-occurrence target | Configured formatting plus 30 exported contracts; 54 net Linux-baseline occurrences closed, 244→190 Linux / 181→136 Windows, no new selected identities; no executable config AST changes after safe normalization |
 | Configuration / next 50-occurrence target | Documentation-only closure of all 59 remaining missing exported contracts; 190→131 Linux / 136→77 Windows, no new selected identities; exact non-comment token/directive equality across all 55 config Go files |
 | Configuration / third 50-occurrence target | Required snapshot fixture assertion at 34 call sites, explicit resolved-result guard and public nil-receiver test; 56 NilAway occurrences closed, 131→75 Linux / 77→63 Windows, no new selected identities; production source unchanged |
+| Configuration / required production snapshots | All six remaining selected NilAway occurrences closed per platform; optional public nil contract and exact clone body preserved, 21 new parity controls, all six affected functions at 100% statement coverage; 75→69 Linux / 63→57 Windows, no new identities; independent old-policy test remains red |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |
