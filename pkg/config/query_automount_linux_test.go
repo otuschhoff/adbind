@@ -43,7 +43,7 @@ func TestAutofsRequiresIndependentExplicitPolicyAndExactReservation(t *testing.T
 			!cfg.QueryDirectoryReadsEnabled() || !cfg.ReadOnlyQueriesEnabled() || cfg.AutomountSyncEnabled() || cfg.WinbindEnabled() || cfg.LinuxLDAPProxyEnabled() {
 			t.Fatal("autofs coupled host effects/listeners", settings, err)
 		}
-		next := cfg.Snapshot()
+		next := snapshotForTest(t, cfg)
 		next.IdentityQueries.Automount.MasterMap = "auto.changed"
 		if err := cfg.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart required") {
 			t.Fatal("provider policy live-reloaded", err)

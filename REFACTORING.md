@@ -11,7 +11,7 @@ join-identity fixtures, and diagnostic LDAP close-error/local-variable handling
 committed in `cd652ef`; ordered SPN cause-preservation, LDAP preparation and
 diagnostic declaration/discovery-signature/input-preparation/LDAP-phase
 follow-ups are described below. Latest selected owner totals are
-**131 Linux / 77 Windows**, with zero diagnostic-owner occurrences on either
+**75 Linux / 63 Windows**, with zero diagnostic-owner occurrences on either
 platform. R11 pre-cancellation admission, KDC/LDAP SRV cancellation, protected
 LDAP dial/bind socket cancellation and service-ticket boundary guards are also
 qualified below, followed by both Login and all TGS acquisition/reporting
@@ -21,7 +21,8 @@ The first approved 50-occurrence configuration batch closed **54 Linux-baseline
 occurrences** without counting duplicate Windows reports; its independent Windows
 reduction was **45 occurrences**. The next documentation-only batch closes
 **59 more Linux-baseline occurrences**, independently removing 59 on Windows,
-as qualified below.
+followed by a test-fixture batch closing **56 more Linux-baseline occurrences**
+and independently 14 on Windows, as qualified below.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -1284,6 +1285,73 @@ The temporary scanner and scratch executable were removed. No SDK API/tag,
 daemon runtime source or published artifact changed. This batch remains
 uncommitted/unpushed.
 
+### Configuration snapshot-fixture boundaries: third 50-occurrence target
+
+**Complete: 56 additional net Linux-baseline lint occurrences closed, with no
+new selected identities on either platform.** The frozen baseline is committed
+`63678f109d2fa5e8537cd265a5477cdf7b9dbc71` and its
+`next-fifty-config-after` selected inventory. The target remains at least 50
+Linux-baseline occurrences, not a sum of platform reports.
+
+| Selected inventory | Baseline | After | Net reduction |
+|---|---:|---:|---:|
+| Linux | 131 | **75** | **56** |
+| Windows | 77 | **63** | **14** |
+
+All removed occurrences are NilAway reports in test fixtures, tracing the
+intentionally nullable public `Snapshot` result into assumed-present
+configuration fields. A shared
+[snapshotForTest](pkg/config/windows_test.go) helper invokes the actual public
+method and fails the calling test immediately if no configuration is returned;
+it never constructs a replacement snapshot or suppresses an analyzer report.
+The helper lives alongside the existing cross-platform fixture helpers.
+Thirty-four fixture calls across 16 affected test files use it, including
+non-`cfg` receiver names. The principal-resolution fixture separately asserts
+that a successful result is nonnil before dereferencing it.
+
+A new cross-platform nil-receiver test preserves the public `Snapshot(nil) ==
+nil` contract. An isolated temporary Go overlay exercised the helper's failure
+path: the probe must fail with `snapshot lost the configuration`, attributed to
+the probe's call site through `t.Helper`, without a panic or continuation past
+the helper. That expected failure was checked explicitly; it is not presented
+as an ordinary passing test run.
+
+**Exact source-scope proof:** all 55 tracked configuration Go files were compared
+against the committed baseline. Reversing only the 34 helper substitutions,
+one explicit result-nil guard and two added functions in memory restores every
+file byte-for-byte. Existing fixture inputs, mutations and assertions remain;
+no production source, public API, default, routing/authentication behavior or
+dependency changed.
+
+**Qualification:** complete configuration/diagnostic normal tests, three shuffled
+complete configuration/diagnostic race iterations, both owners' vet checks,
+semantic checks on all changed Go sources, Linux and Windows production builds
+of `./cmd/... ./pkg/...`, Windows configuration-test cross-compilation, configured
+formatter fixed point, planning links/anchors and whitespace checks pass.
+
+Full-profile receipts
+`lint-reports/third-fifty-config-after-{linux,windows}.{json,txt}` preserve every
+remaining selected occurrence. Duplicate-preserving comparisons against the
+frozen baseline normalize only source references (`file.go:line:column` and
+shadow-report `at line N`): Linux removes exactly **56 NilAway occurrences** and
+Windows independently removes **14**, with **zero new selected identities** on
+either platform. Diagnostic-command findings remain zero. All six remaining
+selected NilAway occurrences on each platform are in unchanged production
+consumers; their contracts are not altered to make this fixture batch pass.
+The existing 40 enabled lint entries, NilAway scope, suppressions and exclusions
+are unchanged.
+
+These are explicit test-fixture preconditions, not 56 repaired production nil
+panics. Broader analyzer debt and the independent old-policy contract remain;
+the expanded blocking gate is not green. The previously reproduced root-only
+`go build ./...` blocker in unchanged
+[test_wbinfo_server.go](test_wbinfo_server.go):34 (`undefined: server.NewServer`)
+remains outside this batch; production command/package builds do pass.
+No native Windows runtime, live AD/KDC or external-DNS qualification is claimed.
+The temporary overlay/probe and scratch executable were removed. No SDK tag,
+daemon runtime source or published artifact changed. This batch remains
+uncommitted/unpushed.
+
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
 **Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
@@ -2478,6 +2546,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | R11 / Login and TGS boundaries | Both Login and all four service-ticket sites guarded before/after synchronous calls, final TGS reporting gate; twelve additional controls, selected totals unchanged 244 Linux / 181 Windows; transport/output ownership still open |
 | Configuration / 50-occurrence target | Configured formatting plus 30 exported contracts; 54 net Linux-baseline occurrences closed, 244→190 Linux / 181→136 Windows, no new selected identities; no executable config AST changes after safe normalization |
 | Configuration / next 50-occurrence target | Documentation-only closure of all 59 remaining missing exported contracts; 190→131 Linux / 136→77 Windows, no new selected identities; exact non-comment token/directive equality across all 55 config Go files |
+| Configuration / third 50-occurrence target | Required snapshot fixture assertion at 34 call sites, explicit resolved-result guard and public nil-receiver test; 56 NilAway occurrences closed, 131→75 Linux / 77→63 Windows, no new selected identities; production source unchanged |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |

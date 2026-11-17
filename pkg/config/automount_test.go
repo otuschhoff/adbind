@@ -143,7 +143,7 @@ func TestAutomountWindowsPolicyAndDefaults(t *testing.T) {
 			t.Fatal("enabled or invalid automount Windows policy accepted", block, err)
 		}
 	}
-	programmatic := original.Snapshot()
+	programmatic := snapshotForTest(t, original)
 	programmatic.AutomountSync = &AutomountSyncConfig{Enabled: true}
 	if _, err := programmatic.EffectiveWindowsSettings(); err == nil || !strings.Contains(err.Error(), "automount_sync.enabled") {
 		t.Fatal("programmatic enabled Windows policy accepted", err)

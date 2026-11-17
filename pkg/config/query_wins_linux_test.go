@@ -40,7 +40,7 @@ func TestWINSExplicitLiteralSourceAndReverseAuthority(t *testing.T) {
 			cfg.QueryDirectoryReadsEnabled() || cfg.WinbindEnabled() || cfg.AutomountSyncEnabled() {
 			t.Fatal("WINS coupled LDAP source, legacy handler or host mutation", settings, err)
 		}
-		plan := cfg.Snapshot()
+		plan := snapshotForTest(t, cfg)
 		plan.IdentityQueries.WINS.Server = "192.0.2.2:137"
 		if err := cfg.ValidateReload(plan); err == nil || !strings.Contains(err.Error(), "restart required") {
 			t.Fatal("live network authority change", err)

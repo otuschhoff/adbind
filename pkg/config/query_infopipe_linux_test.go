@@ -32,7 +32,7 @@ func TestInfoPipeIndependentPolicyAndAdmission(t *testing.T) {
 		if err != nil || settings.InfoPipe == nil || !cfg.ReadOnlyQueriesEnabled() || len(settings.IdentityQueries) != 0 || cfg.QueryDirectoryReadsEnabled() || cfg.WinbindEnabled() || cfg.AutomountSyncEnabled() {
 			t.Fatal("InfoPipe activated unrelated owners", settings, err)
 		}
-		next := cfg.Snapshot()
+		next := snapshotForTest(t, cfg)
 		next.IdentityQueries.InfoPipe.Profile = "ubuntu2204-amd64"
 		if err := cfg.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart required") {
 			t.Fatal("InfoPipe hot reload", err)
