@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -15,13 +16,111 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
+const validDiagnosticConfig = "domain:\n  dns_domain: home.test\n"
+
 func testConfig(t *testing.T) string {
 	t.Helper()
+	return writeTestConfig(t, validDiagnosticConfig)
+}
+
+func writeTestConfig(t *testing.T, data string) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("domain:\n  dns_domain: home.test\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestCommandConfigRejection(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		path func(*testing.T) string
+		want string
+	}{
+		{name: "missing", path: func(t *testing.T) string {
+			return filepath.Join(t.TempDir(), "missing.yaml")
+		}, want: "read diagnostic configuration"},
+		{name: "directory", path: (*testing.T).TempDir, want: "read diagnostic configuration"},
+		{name: "oversized", path: func(t *testing.T) string {
+			return writeTestConfig(t, validDiagnosticConfig+strings.Repeat(" ", 1<<20+1-len(validDiagnosticConfig)))
+		}, want: "read diagnostic configuration"},
+		{name: "malformed YAML", path: func(t *testing.T) string {
+			return writeTestConfig(t, "domain: [PRIVATE_YAML_FIXTURE\n")
+		}, want: "invalid diagnostic configuration"},
+		{name: "invalid joined domain", path: func(t *testing.T) string {
+			return writeTestConfig(t, "domain:\n  dns_domain: bad..test\n")
+		}, want: "domain.dns_domain: invalid DNS domain"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			peer := listenUDP(t)
+			loads := 0
+			cmd := newDiagnosticCommand(func() []string {
+				loads++
+				return []string{peer.LocalAddr().String()}
+			})
+			cmd.SetArgs([]string{"live-test", "-c", tt.path(t), "--all-dc", peer.LocalAddr().String()})
+			var out, stderr bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&stderr)
+			code := diagnosticExitCode(t.Context(), cmd)
+			if code != 1 || loads != 0 || out.Len() != 0 {
+				t.Fatalf("exit=%d, OS DNS loads=%d, stdout=%q, stderr=%q", code, loads, &out, &stderr)
+			}
+			if !strings.HasPrefix(stderr.String(), tt.want) ||
+				strings.Contains(stderr.String(), "PRIVATE_YAML_FIXTURE") {
+				t.Fatalf("wrong or unsanitized diagnostic: %q", &stderr)
+			}
+			checkNoDNSDatagrams(t, peer)
+		})
+	}
+}
+
+func TestCommandSystemDNSRejection(t *testing.T) {
+	t.Parallel()
+
+	for _, canceled := range []bool{false, true} {
+		name, want := "too many endpoints", "too many system DNS servers"
+		if canceled {
+			name, want = "canceled during discovery", "DNS diagnostic canceled"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			peer := listenUDP(t)
+			servers := []string{peer.LocalAddr().String()}
+			if !canceled {
+				for range maxDiagnosticServers {
+					servers = append(servers, listenUDP(t).LocalAddr().String())
+				}
+			}
+			loads := 0
+			cmd := newDiagnosticCommand(func() []string {
+				loads++
+				if canceled {
+					cancel(errors.New("stop system DNS fixture"))
+					return []string{peer.LocalAddr().String()}
+				}
+				return servers
+			})
+			cmd.SetArgs([]string{"live-test", "-c", testConfig(t), "--all-dc", peer.LocalAddr().String()})
+			var out, stderr bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&stderr)
+			code := diagnosticExitCode(ctx, cmd)
+			if code != 1 || loads != 1 || out.Len() != 0 || !strings.HasPrefix(stderr.String(), want) {
+				t.Fatalf("exit=%d, OS DNS loads=%d, stdout=%q, stderr=%q", code, loads, &out, &stderr)
+			}
+			if canceled && !strings.Contains(stderr.String(), "stop system DNS fixture") {
+				t.Fatalf("lost cancellation cause: %q", &stderr)
+			}
+			checkNoDNSDatagrams(t, peer)
+		})
+	}
 }
 
 func TestCommandAdmission(t *testing.T) {
@@ -62,6 +161,154 @@ func TestCommandAdmission(t *testing.T) {
 				t.Fatalf("unexpected OS DNS discovery count: %d", loads)
 			}
 		})
+	}
+}
+
+type diagnosticProbe struct {
+	peer  *net.UDPConn
+	query string
+}
+
+func TestCommandStageFailures(t *testing.T) {
+	t.Parallel()
+
+	const unavailable = "no usable SRV records"
+	for _, tt := range []struct {
+		name       string
+		stage      int
+		want       string
+		unusable   bool
+		shortFinal bool
+	}{
+		{name: "bootstrap NXDOMAIN", stage: 1, want: "no such host"},
+		{name: "domain DC NXDOMAIN", stage: 2, want: "no such host"},
+		{name: "site SRV unavailable", stage: 3, want: unavailable, unusable: true},
+		{name: "trusted before discovery NXDOMAIN", stage: 4, want: "no such host"},
+		{name: "trusted DC NXDOMAIN", stage: 5, want: "no such host"},
+		{name: "short final report", shortFinal: true, want: "short write"},
+		{name: "system bootstrap and child trust success"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			bootstrap, domain, trust := listenUDP(t), listenUDP(t), listenUDP(t)
+			systemSuccess := tt.want == ""
+			trusted, beforeTrust := "other.test", bootstrap
+			if systemSuccess {
+				trusted, beforeTrust = "child.home.test", domain
+			}
+			probes := []diagnosticProbe{
+				{peer: bootstrap, query: srvName("_ldap", "home.test")},
+				{peer: domain, query: srvName("_ldap", "home.test")},
+				{peer: domain, query: srvName("_kerberos", "home.test")},
+				{peer: beforeTrust, query: srvName("_ldap", trusted)},
+				{peer: trust, query: srvName("_ldap", trusted)},
+			}
+			if tt.stage > 0 {
+				probes = probes[:tt.stage]
+			}
+
+			// A site endpoint is metadata only and must never receive a query.
+			site := listenUDP(t)
+			loads := 0
+			cmd := newDiagnosticCommand(func() []string {
+				loads++
+				return []string{"invalid", bootstrap.LocalAddr().String(), bootstrap.LocalAddr().String()}
+			})
+			configText := validDiagnosticConfig
+			if systemSuccess {
+				configText += strings.Repeat(" ", 1<<20-len(configText))
+			}
+			args := []string{
+				"live-test", "-c", writeTestConfig(t, configText), "--all-dc", domain.LocalAddr().String(),
+				"--pref-dc", site.LocalAddr().String(), "--trust-dom", trusted,
+				"--trust-dom-all-dc", trust.LocalAddr().String(),
+				"--dc-delay-ms=0", "--pref-dc-delay-ms=0", "--trust-dom-delay-ms=0",
+			}
+			if !systemSuccess {
+				args = append(args, "--bootstrap-dns", bootstrap.LocalAddr().String())
+			}
+			cmd.SetArgs(args)
+			var out, stderr bytes.Buffer
+			attempts := 0
+			cmd.SetOut(diagnosticWriter(func(data []byte) (int, error) {
+				if tt.shortFinal && string(data) == successReport {
+					attempts++
+					return 0, nil
+				}
+				return out.Write(data)
+			}))
+			cmd.SetErr(&stderr)
+			done := make(chan error, 1)
+			go func() {
+				done <- serveDiagnosticProbes(probes, tt.stage > 0, tt.unusable)
+			}()
+			code := diagnosticExitCode(t.Context(), cmd)
+			if err := <-done; err != nil {
+				t.Fatalf("private DNS peer: %v; status=%d stdout=%q stderr=%q", err, code, &out, &stderr)
+			}
+			checkDiagnosticOutcome(t, &out, &stderr, code, tt.stage, tt.want)
+			if tt.stage > 0 && !strings.Contains(stderr.String(), "lookup SRV "+probes[tt.stage-1].query+":") {
+				t.Fatalf("diagnostic lost the failing query: %q", &stderr)
+			}
+			if loads != intForBool(systemSuccess) || attempts != intForBool(tt.shortFinal) {
+				t.Fatalf("system DNS loads=%d, failed final writes=%d", loads, attempts)
+			}
+			for _, peer := range []*net.UDPConn{bootstrap, domain, trust, site} {
+				checkNoDNSDatagrams(t, peer)
+			}
+		})
+	}
+}
+
+func intForBool(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func serveDiagnosticProbes(probes []diagnosticProbe, fail, unusable bool) error {
+	for i, probe := range probes {
+		err := replySRV(probe.peer, probe.query, func(msg *dnsmessage.Message) {
+			switch {
+			case !fail || i+1 != len(probes):
+				setSRVAnswer(msg, "dc.home.test.")
+			case unusable:
+				setSRVAnswer(msg, ".")
+			default:
+				msg.RCode = dnsmessage.RCodeNameError
+			}
+		})
+		if err != nil {
+			return fmt.Errorf("probe %d (%s): %w", i+1, probe.query, err)
+		}
+	}
+	return nil
+}
+
+func checkDiagnosticOutcome(t *testing.T, out, stderr *bytes.Buffer, code, stage int, want string) {
+	t.Helper()
+	if want == "" {
+		if code != 0 || stderr.Len() != 0 ||
+			strings.Count(out.String(), "   SRV ") != 5 || !strings.HasSuffix(out.String(), successReport) {
+			t.Fatalf("expected success: status=%d stdout=%q stderr=%q", code, out, stderr)
+		}
+		return
+	}
+	if code != 1 || strings.Contains(out.String(), successReport) || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("expected %q failure: status=%d stdout=%q stderr=%q", want, code, out, stderr)
+	}
+	if stage == 0 {
+		if !strings.HasPrefix(stderr.String(), "write DNS diagnostic output:") ||
+			strings.Count(out.String(), "   SRV ") != 5 {
+			t.Fatalf("expected all five stages before output failure: stdout=%q stderr=%q", out, stderr)
+		}
+		return
+	}
+	if !strings.HasPrefix(stderr.String(), fmt.Sprintf("Stage %d:", stage)) ||
+		strings.Count(out.String(), "\nStage ") != stage ||
+		strings.Count(out.String(), "   SRV ") != stage-1 {
+		t.Fatalf("wrong stage or continued after failure: stdout=%q stderr=%q", out, stderr)
 	}
 }
 
@@ -139,6 +386,15 @@ func answerQueries(socket *net.UDPConn, names []string) error {
 }
 
 func answerQuery(socket *net.UDPConn, name string, truncate bool) error {
+	return replySRV(socket, name, func(msg *dnsmessage.Message) {
+		msg.Truncated = truncate
+		if !truncate {
+			setSRVAnswer(msg, "dc.home.test.")
+		}
+	})
+}
+
+func replySRV(socket *net.UDPConn, name string, reply func(*dnsmessage.Message)) error {
 	var b [4096]byte
 	n, peer, err := socket.ReadFromUDP(b[:])
 	if err != nil {
@@ -148,17 +404,13 @@ func answerQuery(socket *net.UDPConn, name string, truncate bool) error {
 	if decodeErr := msg.Unpack(b[:n]); decodeErr != nil {
 		return decodeErr
 	}
-	if len(msg.Questions) != 1 || msg.Questions[0].Name.String() != name || msg.Questions[0].Type != dnsmessage.TypeSRV {
-		return errors.New("unexpected DNS question")
+	want := dnsmessage.Question{Name: dnsmessage.MustNewName(name), Type: dnsmessage.TypeSRV, Class: dnsmessage.ClassINET}
+	if msg.Response || len(msg.Questions) != 1 || msg.Questions[0] != want {
+		return fmt.Errorf("expected SRV query for %s, got %v (response=%t)", name, msg.Questions, msg.Response)
 	}
-	msg.Response, msg.Truncated = true, truncate
+	msg.Response = true
 	msg.Additionals = nil
-	if !truncate {
-		msg.Answers = []dnsmessage.Resource{{
-			Header: dnsmessage.ResourceHeader{Name: msg.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 300},
-			Body:   &dnsmessage.SRVResource{Target: dnsmessage.MustNewName("dc.home.test."), Port: 389},
-		}}
-	}
+	reply(&msg)
 	packet, err := msg.Pack()
 	if err != nil {
 		return err
@@ -168,4 +420,22 @@ func answerQuery(socket *net.UDPConn, name string, truncate bool) error {
 		return io.ErrShortWrite
 	}
 	return err
+}
+
+func setSRVAnswer(msg *dnsmessage.Message, target string) {
+	msg.Answers = []dnsmessage.Resource{{
+		Header: dnsmessage.ResourceHeader{Name: msg.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 300},
+		Body:   &dnsmessage.SRVResource{Target: dnsmessage.MustNewName(target), Port: 389},
+	}}
+}
+
+func checkNoDNSDatagrams(t *testing.T, peer *net.UDPConn) {
+	t.Helper()
+	if err := peer.SetReadDeadline(time.Now().Add(25 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	if _, _, err := peer.ReadFromUDP(b[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("unexpected DNS traffic at %s or socket failure: %v", peer.LocalAddr(), err)
+	}
 }

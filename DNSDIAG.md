@@ -11,9 +11,10 @@ go build -o bin/dnsdiag ./cmd/dnsdiag
   --all-dc 192.0.2.10,192.0.2.11
 ```
 
-The shared YAML configuration must declare `domain.dns_domain`. The diagnostic
-reads and validates the file without auto-discovering the domain or loading
-runtime credentials.
+The shared YAML configuration must be a regular file no larger than 1 MiB
+and declare `domain.dns_domain`. The diagnostic validates it before loading
+the system DNS server list or sending any DNS queries, without
+auto-discovering the domain or loading runtime credentials.
 
 ## Options
 
@@ -70,3 +71,11 @@ Local file and OS configuration reads, and writes to other sinks (including
 terminals, named FIFOs, and non-Linux output), are not interrupted.
 Once cancellation has begun, prior signal handling is restored so a second
 signal can terminate a stuck command if the previous disposition allows it.
+
+## Offline regression tests
+
+Run `go test ./cmd/dnsdiag` without a directory or upstream DNS server. The
+command tests use temporary configuration files, an injected system DNS list,
+and private loopback peers. They check the exit code and output as well as which
+peers receive queries. These tests do not qualify live DNS routes or native
+system DNS discovery.
