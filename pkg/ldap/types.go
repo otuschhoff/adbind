@@ -10,13 +10,14 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
-// Searcher handles basic LDAP search operations with paging support.
+// Searcher handles basic LDAP search operations on a borrowed connection.
 type Searcher interface {
-	// Search executes an LDAP search request with automatic paging.
-	// Returns entries and error if search fails.
+	// Search executes a single search with a 30-second budget.
 	Search(req *ldap.SearchRequest) ([]*ldap.Entry, error)
 
-	// SearchWithContext executes search with timeout support.
+	// SearchWithContext sets the response wait budget for a single search.
+	// A nonpositive timeout expires before dispatch. The timeout does not
+	// change the borrowed connection's socket deadlines or abort its writes.
 	SearchWithContext(req *ldap.SearchRequest, timeout time.Duration) ([]*ldap.Entry, error)
 }
 
