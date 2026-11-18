@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
@@ -14,33 +15,108 @@ import (
 )
 
 func TestEnumerationPackingRejectsInvalidIdentities(t *testing.T) {
+	t.Parallel()
+
 	valid := &ldapattr.UserInfo{Username: "alice", UID: 65536, GID: 65537}
-	for _, users := range [][]*ldapattr.UserInfo{
-		{{UID: 1, GID: 1}},
-		{nil}, {{Username: "root", UID: 0, GID: 1}},
-		{{Username: "invalid", UID: ^uint32(0), GID: 1}},
-		{{Username: "invalid", UID: 1, GID: 0}},
-		{{Username: "invalid", UID: 1, GID: ^uint32(0)}}, {valid, valid},
+	for _, trial := range []struct {
+		name      string
+		user      *ldapattr.UserInfo
+		attribute string
+		kind      error
+	}{
+		{name: "nil record", attribute: "enumeration", kind: ldapattr.ErrInvalidMapping},
+		{
+			name: "name before numeric fields", user: &ldapattr.UserInfo{Username: " \t"},
+			attribute: "sAMAccountName", kind: ldapattr.ErrInvalidMapping,
+		},
+		{
+			name: "uid before gid", user: &ldapattr.UserInfo{Username: "root"},
+			attribute: "uidNumber", kind: ldapattr.ErrInvalidMapping,
+		},
+		{
+			name: "reserved uid", user: &ldapattr.UserInfo{Username: "invalid", UID: ^uint32(0), GID: 1},
+			attribute: "uidNumber", kind: ldapattr.ErrInvalidMapping,
+		},
+		{
+			name: "primary gid before duplicate uid", user: &ldapattr.UserInfo{Username: "other", UID: valid.UID},
+			attribute: "gidNumber", kind: ldapattr.ErrInvalidMapping,
+		},
+		{
+			name: "reserved primary gid", user: &ldapattr.UserInfo{Username: "invalid", UID: 1, GID: ^uint32(0)},
+			attribute: "gidNumber", kind: ldapattr.ErrInvalidMapping,
+		},
+		{
+			name: "duplicate uid", user: &ldapattr.UserInfo{Username: "other", UID: valid.UID, GID: 1},
+			attribute: "uidNumber", kind: ldapattr.ErrAmbiguousMapping,
+		},
 	} {
-		if resp, err := packUserEnumeration(users); err == nil || resp != nil {
-			t.Fatalf("invalid user enumeration serialized success: %+v %v", resp, err)
-		}
+		t.Run("user/"+trial.name, func(t *testing.T) {
+			resp, err := packUserEnumeration([]*ldapattr.UserInfo{valid, trial.user})
+			assertEnumerationMappingError(t, resp, err, trial.attribute, trial.kind)
+		})
 	}
 	group := &ldapattr.GroupInfo{Name: "devs", GID: 65536}
-	for _, groups := range [][]*ldapattr.GroupInfo{
-		{{GID: 1}},
-		{nil}, {{Name: "root", GID: 0}}, {{Name: "invalid", GID: ^uint32(0)}}, {group, group},
+	for _, trial := range []struct {
+		name      string
+		group     *ldapattr.GroupInfo
+		attribute string
+		kind      error
+	}{
+		{name: "nil record", attribute: "enumeration", kind: ldapattr.ErrInvalidMapping},
+		{
+			name: "name before gid", group: &ldapattr.GroupInfo{Name: " \t"},
+			attribute: "sAMAccountName", kind: ldapattr.ErrInvalidMapping,
+		},
+		{
+			name: "zero gid", group: &ldapattr.GroupInfo{Name: "root"},
+			attribute: "gidNumber", kind: ldapattr.ErrInvalidMapping,
+		},
+		{
+			name: "reserved gid", group: &ldapattr.GroupInfo{Name: "invalid", GID: ^uint32(0)},
+			attribute: "gidNumber", kind: ldapattr.ErrInvalidMapping,
+		},
+		{
+			name: "duplicate gid", group: &ldapattr.GroupInfo{Name: "other", GID: group.GID},
+			attribute: "gidNumber", kind: ldapattr.ErrAmbiguousMapping,
+		},
 	} {
-		if resp, err := packGroupEnumeration(groups); err == nil || resp != nil {
-			t.Fatalf("invalid group enumeration serialized success: %+v %v", resp, err)
-		}
+		t.Run("group/"+trial.name, func(t *testing.T) {
+			resp, err := packGroupEnumeration([]*ldapattr.GroupInfo{group, trial.group})
+			assertEnumerationMappingError(t, resp, err, trial.attribute, trial.kind)
+		})
+	}
+}
+
+func assertEnumerationMappingError(
+	t *testing.T,
+	resp *protocol.WinbinddResponse,
+	err error,
+	attribute string,
+	kind error,
+) {
+	t.Helper()
+
+	if resp != nil {
+		t.Fatal("invalid enumeration returned a reply after accepting the first record")
+	}
+	mapping, ok := errors.AsType[*ldapattr.MappingError](err)
+	if !ok || mapping.Attribute != attribute || !errors.Is(err, kind) {
+		t.Fatalf("enumeration error = %v; want MappingError for %s: %v", err, attribute, kind)
 	}
 }
 
 func TestEnumerationPackingRetainsFull32BitIDs(t *testing.T) {
-	resp, err := packUserEnumeration([]*ldapattr.UserInfo{{Username: "alice", UID: ldapattr.MaxPOSIXID, GID: 65536}})
+	t.Parallel()
+
+	resp, err := packUserEnumeration([]*ldapattr.UserInfo{
+		{Username: "alice", UID: ldapattr.MaxPOSIXID, GID: 65536},
+		{Username: "bob", UID: 1, GID: 65536},
+	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if count := binary.LittleEndian.Uint32(resp.Data[:4]); count != 2 {
+		t.Fatalf("users sharing a primary GID: record count = %d, want 2", count)
 	}
 	var passwd protocol.Winpasswd
 	if err := binary.Read(bytes.NewReader(resp.ExtraData), binary.LittleEndian, &passwd); err != nil {

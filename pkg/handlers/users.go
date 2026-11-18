@@ -210,8 +210,8 @@ func packUserEnumeration(users []*ldapclient.UserInfo) (*protocol.WinbinddRespon
 		if user == nil {
 			return nil, &ldapattr.MappingError{Attribute: "enumeration", Kind: ldapattr.ErrInvalidMapping}
 		}
-		if strings.TrimSpace(user.Username) == "" {
-			return nil, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		if err := validateEnumerationName(user.Username); err != nil {
+			return nil, err
 		}
 		if err := ldapattr.ValidatePOSIXID(user.UID, "uidNumber"); err != nil {
 			return nil, err
@@ -219,10 +219,9 @@ func packUserEnumeration(users []*ldapclient.UserInfo) (*protocol.WinbinddRespon
 		if err := ldapattr.ValidatePOSIXID(user.GID, "gidNumber"); err != nil {
 			return nil, err
 		}
-		if _, duplicate := seen[user.UID]; duplicate {
-			return nil, &ldapattr.MappingError{Attribute: "uidNumber", Kind: ldapattr.ErrAmbiguousMapping}
+		if err := claimEnumerationID(seen, user.UID, "uidNumber"); err != nil {
+			return nil, err
 		}
-		seen[user.UID] = struct{}{}
 		passwd := passwdRecord(user, "x")
 		if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
 			return nil, err
