@@ -84,8 +84,19 @@ func newDiagnosticCommand(
 	return rootCmd
 }
 
-//nolint:cyclop,funlen // Keep the ordered legacy stages and their cleanup in one flow.
+type kdcDiscovery func(context.Context, string) (string, error)
+
 func runLegacyDiscovery(
+	ctx context.Context,
+	progress *diagnosticProgress,
+	configPath string,
+	debug bool,
+) (string, error) {
+	return kdcDiscovery(discoverKDC).legacy(ctx, progress, configPath, debug)
+}
+
+//nolint:cyclop,funlen,gocognit // Keep the ordered legacy stages and their cleanup in one flow.
+func (discover kdcDiscovery) legacy(
 	ctx context.Context,
 	progress *diagnosticProgress,
 	configPath string,
@@ -104,7 +115,7 @@ func runLegacyDiscovery(
 	}
 
 	realm := strings.ToUpper(cfg.Domain.DNSDomain)
-	kdcAddr, err := discoverKDC(ctx, cfg.Domain.DNSDomain)
+	kdcAddr, err := discover(ctx, cfg.Domain.DNSDomain)
 	if err != nil {
 		return "", fmt.Errorf("failed to discover KDC: %w", err)
 	}
@@ -332,8 +343,17 @@ func finishLDAPDiagnostic(conn io.Closer, operationErr error) error {
 	return operationErr
 }
 
-//nolint:cyclop,funlen,gocognit // Keep the same- and cross-realm stages and their progress gates visible in order.
 func runTGS(
+	ctx context.Context,
+	progress *diagnosticProgress,
+	configPath string,
+	spn string,
+) (string, error) {
+	return kdcDiscovery(discoverKDC).tgs(ctx, progress, configPath, spn)
+}
+
+//nolint:cyclop,funlen,gocognit // Keep the same- and cross-realm stages and their progress gates visible in order.
+func (discover kdcDiscovery) tgs(
 	ctx context.Context,
 	progress *diagnosticProgress,
 	configPath string,
@@ -373,7 +393,7 @@ func runTGS(
 	}
 
 	// Discover KDCs
-	kdcJoined, err := discoverKDC(ctx, cfg.Domain.DNSDomain)
+	kdcJoined, err := discover(ctx, cfg.Domain.DNSDomain)
 	if err != nil {
 		return "", fmt.Errorf("failed to discover KDC for %s: %w", cfg.Domain.DNSDomain, err)
 	}
@@ -393,7 +413,7 @@ func runTGS(
 
 	var kdcTarget string
 	if isCrossRealm {
-		kdcTarget, err = discoverKDC(ctx, strings.ToLower(strings.TrimPrefix(spnRealm, ".")))
+		kdcTarget, err = discover(ctx, strings.ToLower(strings.TrimPrefix(spnRealm, ".")))
 		if err != nil {
 			return "", fmt.Errorf("failed to discover KDC for %s: %w", spnRealm, err)
 		}

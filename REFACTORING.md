@@ -3476,6 +3476,28 @@ status 1 with empty stdout, sanitized stderr and no private DNS traffic.
 Native platform discovery, live servers, and the broader R7 matrix remain
 outside this batch.
 
+**Kerberos diagnostic entrypoint failure coverage.** At `f53f715`, Linux
+owner-local `krbdiag` coverage was **65.5%**. The exit-code wrapper and
+lower-level failures already had tests, but coverage of the real command
+runners stopped mostly at the configuration loader. A private KDC-discovery
+function seam keeps the production resolver and ordering unchanged and lets
+the normal suite exercise both runners without DNS, a KDC, or LDAP.
+
+| Collaborator | Offline controls and observable result |
+|---|---|
+| Configuration and identity admission | Both commands reject missing or malformed configuration and missing Kerberos identity. Pre-cancellation preserves its cause without emitting configuration progress. None reach discovery. |
+| KDC discovery | Joined discovery failure names the failed stage; cross-realm TGS stops before target discovery on joined failure. Cancellation at target discovery retains the context and caller cause after exactly two ordered lookups. |
+| Local keytab loading and cleanup | Both commands reach local keytab loading after one successful discovery. Malformed synthetic keytabs fail before login and leave no temporary Kerberos configuration. |
+
+All new controls assert status 1, stderr diagnostics, empty stdout, and
+no success report. Existing report-write and signal tests remain in the
+normal suite. The Linux owner-local profile reached **75.0%**. Shuffled
+command and diagnostic-output tests, ten command race passes, scoped vet,
+changed-line lint, Linux command builds, and Windows amd64 compile-only
+tests passed. Six built Linux CLI cases matched baseline output and status
+after excluding log timestamps. The wider R7 matrix and live platform
+qualification remain open.
+
 Build an entrypoint -> collaborator -> failure matrix for R11-R20.
 Use selective `-coverpkg` for subprocess/caller attribution when needed;
 retain direct malformed/canceled/short-write/cleanup assertions and valid
