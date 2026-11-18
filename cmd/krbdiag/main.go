@@ -30,11 +30,11 @@ import (
 var errDiagnosticDNSSocketClose = errors.New("close diagnostic DNS socket")
 
 func main() {
-	os.Exit(diagnosticExitCode(newDiagnosticCommand(runLegacyDiscovery, runTGS)))
+	os.Exit(runSignalDiagnostic(newDiagnosticCommand(runLegacyDiscovery, runTGS)))
 }
 
-func diagnosticExitCode(cmd *cobra.Command) int {
-	if err := cmd.Execute(); err != nil {
+func diagnosticExitCode(ctx context.Context, cmd *cobra.Command) int {
+	if err := cmd.ExecuteContext(ctx); err != nil {
 		// Stderr can be the source of the failure; the exit code still reports it.
 		cmd.PrintErrln(err)
 		return 1

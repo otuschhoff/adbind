@@ -73,7 +73,8 @@ func testDiagnosticCommandReport(t *testing.T, args []string) {
 				return stderr.Write(p)
 			}))
 			command.SetArgs(args)
-			if status := diagnosticExitCode(command); status != test.wantStatus || reports != test.wantReports || stdout.Len() != 0 {
+			if status := diagnosticExitCode(t.Context(), command); status != test.wantStatus ||
+				reports != test.wantReports || stdout.Len() != 0 {
 				t.Fatalf("exit=%d report attempts=%d stdout=%q stderr=%q", status, reports, stdout.String(), stderr.String())
 			}
 			switch {
