@@ -827,8 +827,9 @@ socket owner, and service-ticket boundaries and SPN attempts observe cancellatio
 Both handlers' Login calls and every diagnostic TGS acquisition now have pre/post
 cancellation guards. Both final Kerberos reports are now checked stderr writes
 after operation cleanup; write failures return a nonzero command status.
-An already-running Kerberos ticket call and local GSSAPI computation are not
-preemptible; signal-context wiring remains intentionally absent.
+The `krbdiag` process now converts OS interrupts (and Unix `SIGTERM`) into
+command cancellation. An already-running Kerberos ticket call and local
+GSSAPI computation are still not preemptible.
 Missing-configuration
 `os.ErrNotExist`/typed filesystem causes are already preserved by the
 [config loader](pkg/config/config.go) and diagnostic load boundary; the original
@@ -1223,8 +1224,32 @@ Normal tests, 20 shuffled race runs, vet, Linux/Windows changed-line lint,
 and Linux/Windows builds with Windows test cross-compilation passed. The
 unfiltered lint profile still flags the existing root-module SDK replacement.
 Progress logs remain best-effort. Blocked writes are not interrupted, and
-DNS diagnostics, signal wiring, and in-flight Kerberos/GSSAPI cancellation
-were not changed. No live AD or KDC was contacted.
+DNS diagnostics and in-flight Kerberos/GSSAPI cancellation were not changed.
+Signal handling was added in the subsequent batch below. No live AD or KDC
+was contacted.
+
+#### Kerberos diagnostic OS signal handling
+
+**Complete for the `krbdiag` entrypoint; R11 remains partial.** Ctrl+C
+(`SIGINT` on Unix) and Unix `SIGTERM` now cancel the Cobra context for both
+diagnostic subcommands. The process stops intercepting signals before the
+command observes cancellation. After that point, another signal follows the
+prior OS disposition and can terminate an unresponsive command if that
+disposition is the default. Signals sent in quick succession before
+restoration can be coalesced. Normal command return also unregisters the
+signal handlers and joins the watcher before process exit.
+
+Native subprocess tests reproduced immediate termination on the baseline.
+They now prove graceful exit with status 1 and no final success report for
+both commands, termination by a second signal during a simulated cleanup
+stall, and restored signal handling after an ordinary return. Windows
+compiled with Ctrl+C handling but was not run natively. Normal diagnostic and
+LDAP transport tests, 20 shuffled diagnostic race runs, vet, Linux/Windows
+changed-line lint and command builds, and Windows test cross-compilation
+passed. This does not make
+in-flight Kerberos ticket calls, local GSSAPI work, or blocked output
+interruptible; a forced termination can skip cleanup. DNS diagnostic signal
+wiring remains open. No live AD or KDC was contacted.
 
 ### Configuration formatting and exported-contract closure: 50-occurrence target
 
@@ -3036,6 +3061,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | R11 / LDAP bind socket cancellation | Joined physical-socket abort and LDAP cleanup, cancellation-aware SPN selection and service-ticket boundaries; thirty-one additional controls, selected totals unchanged 244 Linux / 181 Windows; in-flight ticket calls remain synchronous |
 | R11 / Login and TGS boundaries | Both Login and all four service-ticket sites guarded before/after synchronous calls, final TGS reporting gate; twelve additional controls, selected totals unchanged 244 Linux / 181 Windows; transport/output ownership still open |
 | R11 / Kerberos final output | Both final reports follow cleanup and return output/cancellation failures to the command; offline stderr, report formatting and nonzero-status controls pass; progress logs remain best-effort |
+| R11 / Kerberos process signals | Unix interrupt and termination signals and Windows Ctrl+C reach the command context; restore signal handling before cancellation is visible and on ordinary return |
 | Configuration / 50-occurrence target | Configured formatting plus 30 exported contracts; 54 net Linux-baseline occurrences closed, 244→190 Linux / 181→136 Windows, no new selected identities; no executable config AST changes after safe normalization |
 | Configuration / next 50-occurrence target | Documentation-only closure of all 59 remaining missing exported contracts; 190→131 Linux / 136→77 Windows, no new selected identities; exact non-comment token/directive equality across all 55 config Go files |
 | Configuration / third 50-occurrence target | Required snapshot fixture assertion at 34 call sites, explicit resolved-result guard and public nil-receiver test; 56 NilAway occurrences closed, 131→75 Linux / 77→63 Windows, no new selected identities; production source unchanged |
