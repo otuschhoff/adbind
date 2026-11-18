@@ -1619,8 +1619,13 @@ caller deadline always wins. SDK LDAP response/handshake work uses the remaining
 finite context rather than a competing dependency timer, preserving
 `errors.Is` cancellation/deadline attribution. Shared default producers receive
 the profile budget without copying broker grants or arbitrary application
-context values; differing budgets cannot borrow a short producer. Last-waiter
-cancellation and joined Close remain intact.
+context values. The software Kerberos cache runs one acquisition per credential
+and generation. A longer-profile caller that joins a shorter producer can
+retry after that producer's own deadline, within the caller's original budget;
+provider rejections are not retried by the cache. Software service-ticket
+acquisition uses the same scoped budget while waiting for the lease and
+exchanging with the KDC. Last-waiter cancellation and joined Close remain
+intact.
 
 Independent attempt/policy limits remain: numeric connection attempts have a
 two-second cap; DNS attempts and topology refresh retain their configured

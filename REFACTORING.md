@@ -641,25 +641,31 @@ claimed by this batch.
 
 ### R12 / P2: Software credential acquisition has hidden five-second ceilings
 
-**Confirmed source trace and synthetic-time owner reproductions; longer SDK
-read profiles are not end-to-end.**
-[Credential cache](ad/internal/credential/cache.go):72,271 hardcodes five
-seconds for the shared acquisition producer and lease use. The facade/binder
-path reaches these owners even though `Credentials.begin` honors scoped
-operation budgets. A longer read profile therefore does not necessarily cover
-software AS/TGS acquisition as documented.
-With a live 30-second scoped parent, both actual cache production and lease-use
-transport contexts expired after five synthetic seconds; the producer's
-copied scoped budget was zero. Complete real AS/TGS exchange propagation
-remains source-traced, not live-tested.
+**Complete: software Kerberos credential budgets.**
+The [credential cache](ad/internal/credential/cache.go) now applies the scoped
+SDK budget to shared acquisition and serialized lease use. Without a scoped
+budget both retain the five-second default. The producer inherits cache
+generation cancellation, not the initiating caller's deadline or arbitrary
+context values. One producer per credential and generation remains the rule:
+a larger-profile waiter may retry after a smaller producer's own deadline,
+under the waiter's original deadline. Provider rejections do not trigger this
+retry. Cache clear still cancels producers; in-progress retained lease work
+keeps its existing lifetime, and owner close cancels and drains it.
 
-This is not a claim that cached credentials, broker-backed long LDAP reads
-or intentional two-second individual network attempts are broken.
-**Fix/exit:** propagate the private producer/lease budget without allowing a
-short caller to cancel longer coalesced work. Test a cancellation-aware
-software provider delayed beyond five seconds under a longer profile,
-short/long waiter isolation, owner close/revocation and complete join.
-Changing only the outer LDAP deadline is insufficient.
+The [private password KDC exchange test](ad/kerberos/password_test.go)
+completes AS preauthentication and an uncached TGS with cancellation-aware
+six-second synthetic delays under a 30-second scope. The original owner
+fails that AS regression with a deadline error. Cache controls verify waiter
+isolation, sequential retry, rejection, generation clear, close/drain, and
+the default and earlier caller deadlines. Individual network attempt limits
+and native credential backends were not changed. Qualification is offline,
+not evidence from a live domain.
+
+SDK normal tests and vet, the serialized race suite, eight focused race
+repetitions after the final waiter extraction, and Linux/Windows SDK builds
+passed. `make sdk-archive-check` passed on the final source, including all six
+replacement-free consumer leaves and the application consumer. Windows was
+cross-built, not run natively. The existing SDK lint backlog is separate.
 
 ### R14 / P2: Site discovery escapes domain cancellation
 
