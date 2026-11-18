@@ -3,12 +3,13 @@ package handlers
 import (
 	"bytes"
 	"encoding/binary"
+	"strings"
+	"time"
+
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
-	"strings"
-	"time"
 )
 
 // handleGetGrNam looks up group information by group name.
@@ -57,12 +58,9 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if h.queries == nil {
 		normalizedMembers = h.normalizeGroupMembers(groupInfo.Members)
 	}
-	group := protocol.Wingroup{GRGID: groupInfo.GID, NumGrMem: uint32(len(groupInfo.Members))}
 	memberDur := time.Since(memberStart)
 
-	protocol.SetString(group.GRName[:], groupInfo.Name)
-	protocol.SetString(group.GRPasswd[:], "x")
-
+	group := groupRecord(groupInfo)
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
@@ -121,19 +119,13 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 
-	group := protocol.Wingroup{
-		GRGID:    groupInfo.GID,
-		NumGrMem: uint32(len(groupInfo.Members)),
-	}
 	normalizedMembers := groupInfo.Members
 	if h.queries == nil {
 		normalizedMembers = h.normalizeGroupMembers(groupInfo.Members)
 		normalizedMembers = applyGetGrGidTraceCompatOrdering(groupInfo.Name, normalizedMembers)
 	}
 
-	protocol.SetString(group.GRName[:], groupInfo.Name)
-	protocol.SetString(group.GRPasswd[:], "x")
-
+	group := groupRecord(groupInfo)
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
@@ -356,10 +348,7 @@ func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddRes
 			return nil, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrAmbiguousMapping}
 		}
 		seen[group.GID] = struct{}{}
-		entry := protocol.Wingroup{GRGID: group.GID, NumGrMem: uint32(len(group.Members))}
-		protocol.SetString(entry.GRName[:], group.Name)
-		protocol.SetString(entry.GRPasswd[:], "x")
-		if err := binary.Write(buf, binary.LittleEndian, entry); err != nil {
+		if err := binary.Write(buf, binary.LittleEndian, groupRecord(group)); err != nil {
 			return nil, err
 		}
 	}
@@ -367,4 +356,14 @@ func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddRes
 	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: buf.Bytes()}
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(groups)))
 	return resp, nil
+}
+
+func groupRecord(info *ldapclient.GroupInfo) protocol.Wingroup {
+	record := protocol.Wingroup{
+		GRGID:    info.GID,
+		NumGrMem: uint32(len(info.Members)), //nolint:gosec // Preserve the existing 32-bit wire count in this refactor.
+	}
+	protocol.SetString(record.GRName[:], info.Name)
+	protocol.SetString(record.GRPasswd[:], "x")
+	return record
 }
