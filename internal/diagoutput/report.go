@@ -1,4 +1,4 @@
-// Package diagoutput owns final diagnostic output and its cancellation boundary.
+// Package diagoutput owns checked diagnostic output and its cancellation boundary.
 package diagoutput
 
 import (
@@ -30,7 +30,7 @@ func PrintError(ctx context.Context, stderr io.Writer, err error) {
 	if err == nil {
 		return
 	}
-	if _, final := errors.AsType[*reportError](err); final {
+	if _, outputFailed := errors.AsType[*reportError](err); outputFailed {
 		// Best effort: if an error message itself stalls on a supported pipe,
 		// the same command signal cancels it. Never fall back to another write.
 		_ = write(ctx, stderr, err.Error()+"\n") //nolint:errcheck // Exit status carries the failure.

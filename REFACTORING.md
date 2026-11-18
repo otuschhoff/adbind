@@ -1363,11 +1363,32 @@ writer, 100 shuffled race runs of the writer alone, and vet passed.
 Linux/Windows changed-line lint and command builds passed, and Windows test
 binaries cross-compiled. No live directory service was contacted.
 
-R11 remains partial outside this scope. DNS stage output, progress logs,
+At this checkpoint, DNS stage output, progress logs,
 regular files, terminals, named FIFOs, arbitrary writers, and non-Linux
 platforms do not get in-flight output cancellation from this change. Local
 library calls also remain cooperative rather than preemptible, and native
 Windows signal behavior has not been qualified.
+
+#### DNS diagnostic stage output on Linux pipes
+
+**Complete for `dnsdiag live-test` output on Linux anonymous byte-stream
+pipes.** Stage headings and formatted DNS answers now share the checked,
+cancelable writer used by the final report. A failed heading prevents its
+lookup; a failed answer prevents later stages and the final success report.
+The DNS query timeout is unchanged and does not govern output. A canceled
+output error is not printed back to stderr, which may alias stdout. No
+change was made to Kerberos progress logging or other sink types.
+
+Full-pipe controls cover bootstrap and domain headings, a bootstrap answer,
+and final success output. They assert lookup counts, typed cancellation
+causes, exact output through EOF, and no retry. Before the fix, the three
+stage-write controls had to wait for the fixture's independent writer
+deadline; the existing final-report control already passed. See
+[DNSDIAG.md](DNSDIAG.md) for user-facing behavior and limits.
+Normal tests, 20 shuffled race runs, and vet passed for both diagnostic
+commands and the shared output writer. Linux/Windows changed-line lint,
+command builds, and Windows test cross-compilation passed. No live DNS or
+directory service was used for this phase.
 
 ### Configuration formatting and exported-contract closure: 50-occurrence target
 

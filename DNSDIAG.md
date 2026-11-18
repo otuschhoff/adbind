@@ -57,7 +57,13 @@ has a 500 ms budget and uses a fresh resolver cache so an earlier answer cannot
 mask a route change. A plan mismatch, failed or empty lookup, cancellation, or
 failed output write ends the diagnostic with nonzero status. Success is
 reported on stdout only after every enabled stage completes. Ctrl+C (and
-SIGTERM on Unix) cancel waits and active DNS exchanges. Local file or OS
-configuration reads and an already-blocked output write are not interrupted.
+SIGTERM on Unix) cancel waits and active DNS exchanges. On Linux, they also
+interrupt stage headings, answer output, and the final report blocked on
+an anonymous byte-stream pipe. A canceled write can leave partial output;
+the command exits nonzero without retrying the write or printing the output
+cancellation back to stderr, which may be the same pipe. The pipe must be
+reopenable through `/proc/self/fd`; failure to reopen it is an output error.
+Local file and OS configuration reads, and writes to other sinks (including
+terminals, named FIFOs, and non-Linux output), are not interrupted.
 Once cancellation has begun, prior signal handling is restored so a second
 signal can terminate a stuck command if the previous disposition allows it.
