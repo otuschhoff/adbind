@@ -30,13 +30,22 @@ import (
 var errDiagnosticDNSSocketClose = errors.New("close diagnostic DNS socket")
 
 func main() {
-	if err := newDiagnosticCommand().Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	os.Exit(diagnosticExitCode(newDiagnosticCommand(runLegacyDiscovery, runTGS)))
 }
 
-func newDiagnosticCommand() *cobra.Command {
+func diagnosticExitCode(cmd *cobra.Command) int {
+	if err := cmd.Execute(); err != nil {
+		// Stderr can be the source of the failure; the exit code still reports it.
+		cmd.PrintErrln(err)
+		return 1
+	}
+	return 0
+}
+
+func newDiagnosticCommand(
+	legacy func(context.Context, string, bool) (string, error),
+	tgs func(context.Context, string, string) (string, error),
+) *cobra.Command {
 	var (
 		configPath string
 		debug      bool
@@ -53,7 +62,8 @@ func newDiagnosticCommand() *cobra.Command {
 		Use:   "legacy-discovery",
 		Short: "Run the legacy discovery flow",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runLegacyDiscovery(cmd.Context(), configPath, debug)
+			report, err := legacy(cmd.Context(), configPath, debug)
+			return finishDiagnosticCommand(cmd, report, err)
 		},
 	}
 	legacyCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
@@ -64,7 +74,8 @@ func newDiagnosticCommand() *cobra.Command {
 		Short: "Get a TGS ticket for the specified SPN",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runTGS(cmd.Context(), configPath, args[0])
+			report, err := tgs(cmd.Context(), configPath, args[0])
+			return finishDiagnosticCommand(cmd, report, err)
 		},
 	}
 	tgsCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
@@ -75,29 +86,29 @@ func newDiagnosticCommand() *cobra.Command {
 	return rootCmd
 }
 
-func runLegacyDiscovery(ctx context.Context, configPath string, debug bool) (resultErr error) {
+func runLegacyDiscovery(ctx context.Context, configPath string, debug bool) (_ string, resultErr error) {
 	cfg, err := loadDiagnosticConfiguration(ctx, configPath)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if validateErr := cfg.Validate(); validateErr != nil {
-		return fmt.Errorf("invalid LDAP diagnostic configuration: %w", validateErr)
+		return "", fmt.Errorf("invalid LDAP diagnostic configuration: %w", validateErr)
 	}
 
 	if identityErr := validateDiagnosticIdentity(cfg.Kerberos, cfg.Domain.DNSDomain); identityErr != nil {
-		return identityErr
+		return "", identityErr
 	}
 
 	realm := strings.ToUpper(cfg.Domain.DNSDomain)
 	kdcAddr, err := discoverKDC(ctx, cfg.Domain.DNSDomain)
 	if err != nil {
-		return fmt.Errorf("failed to discover KDC: %w", err)
+		return "", fmt.Errorf("failed to discover KDC: %w", err)
 	}
 	log.Printf("KDC: %s", kdcAddr)
 
 	krb5confPath, cleanup, err := writeTempKrb5Conf(realm, kdcAddr)
 	if err != nil {
-		return fmt.Errorf("failed to create krb5.conf: %w", err)
+		return "", fmt.Errorf("failed to create krb5.conf: %w", err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
 
@@ -108,12 +119,12 @@ func runLegacyDiscovery(ctx context.Context, configPath string, debug bool) (res
 
 	kt, err := keytab.Load(cfg.Kerberos.Keytab)
 	if err != nil {
-		return fmt.Errorf("failed to load keytab: %w", err)
+		return "", fmt.Errorf("failed to load keytab: %w", err)
 	}
 
 	krb5conf, err := krbconfig.Load(krb5confPath)
 	if err != nil {
-		return fmt.Errorf("failed to load krb5.conf: %w", err)
+		return "", fmt.Errorf("failed to load krb5.conf: %w", err)
 	}
 
 	logger := log.New(os.Stderr, "KERBEROS-DIAG: ", log.LstdFlags)
@@ -123,7 +134,7 @@ func runLegacyDiscovery(ctx context.Context, configPath string, debug bool) (res
 
 	log.Println("[STEP 1] gokrb5 Login + GetServiceTicket")
 	if loginErr := diagnosticLogin(ctx, krbClient.Login); loginErr != nil {
-		return fmt.Errorf("login failed: %w", loginErr)
+		return "", fmt.Errorf("login failed: %w", loginErr)
 	}
 	selectedSPN, err := trySPNCandidates(ctx, spnCandidates, "GetServiceTicket failed for all SPN candidates", func(spn string) error {
 		ticketSPN := stripSPNRealm(spn)
@@ -136,13 +147,16 @@ func runLegacyDiscovery(ctx context.Context, configPath string, debug bool) (res
 		return nil
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 	spnCandidates = []string{selectedSPN}
 	log.Println("gokrb5 ticket retrieval: OK")
 
 	log.Println("[STEP 2] LDAP GSSAPI bind")
-	return runLegacyLDAPBind(ctx, cfg, krbClient, spnCandidates, debug)
+	if bindErr := runLegacyLDAPBind(ctx, cfg, krbClient, spnCandidates, debug); bindErr != nil {
+		return "", bindErr
+	}
+	return formatDiagnosticReport("GSSAPI bind: OK"), nil
 }
 
 func runLegacyLDAPBind(
@@ -169,7 +183,7 @@ func runLegacyLDAPBind(
 	if err != nil {
 		return err
 	}
-	err = runDiagnosticLDAPSession(ctx, conn, socket, func() error {
+	return runDiagnosticLDAPSession(ctx, conn, socket, func() error {
 		if debug {
 			log.Println("LDAP packet dumps disabled to protect authentication tokens")
 		}
@@ -192,11 +206,6 @@ func runLegacyLDAPBind(
 		})
 		return bindErr
 	})
-	if err != nil {
-		return err
-	}
-	log.Println("GSSAPI bind: OK")
-	return nil
 }
 
 func runDiagnosticLDAPSession(ctx context.Context, conn, socket io.Closer, attempt func() error) (resultErr error) {
@@ -295,14 +304,14 @@ func finishLDAPDiagnostic(conn io.Closer, operationErr error) error {
 	return operationErr
 }
 
-func runTGS(ctx context.Context, configPath string, spn string) (resultErr error) {
+func runTGS(ctx context.Context, configPath string, spn string) (_ string, resultErr error) {
 	cfg, err := loadDiagnosticConfiguration(ctx, configPath)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	if identityErr := validateDiagnosticIdentity(cfg.Kerberos, cfg.Domain.DNSDomain); identityErr != nil {
-		return identityErr
+		return "", identityErr
 	}
 
 	log.Printf("Target SPN: %s", spn)
@@ -322,7 +331,7 @@ func runTGS(ctx context.Context, configPath string, spn string) (resultErr error
 	// Discover KDCs
 	kdcJoined, err := discoverKDC(ctx, cfg.Domain.DNSDomain)
 	if err != nil {
-		return fmt.Errorf("failed to discover KDC for %s: %w", cfg.Domain.DNSDomain, err)
+		return "", fmt.Errorf("failed to discover KDC for %s: %w", cfg.Domain.DNSDomain, err)
 	}
 	log.Printf("KDC for %s: %s", cfg.Domain.DNSDomain, kdcJoined)
 
@@ -340,7 +349,7 @@ func runTGS(ctx context.Context, configPath string, spn string) (resultErr error
 	if isCrossRealm {
 		kdcTarget, err = discoverKDC(ctx, strings.ToLower(strings.TrimPrefix(spnRealm, ".")))
 		if err != nil {
-			return fmt.Errorf("failed to discover KDC for %s: %w", spnRealm, err)
+			return "", fmt.Errorf("failed to discover KDC for %s: %w", spnRealm, err)
 		}
 		log.Printf("KDC for %s: %s", spnRealm, kdcTarget)
 
@@ -353,19 +362,19 @@ func runTGS(ctx context.Context, configPath string, spn string) (resultErr error
 	// Write krb5.conf with both realms if cross-realm
 	krb5confPath, cleanup, err := writeKrb5Conf(krb5confContent)
 	if err != nil {
-		return fmt.Errorf("failed to create temp krb5.conf: %w", err)
+		return "", fmt.Errorf("failed to create temp krb5.conf: %w", err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
 
 	// Load keytab and config
 	kt, err := keytab.Load(cfg.Kerberos.Keytab)
 	if err != nil {
-		return fmt.Errorf("failed to load keytab: %w", err)
+		return "", fmt.Errorf("failed to load keytab: %w", err)
 	}
 
 	krb5conf, err := krbconfig.Load(krb5confPath)
 	if err != nil {
-		return fmt.Errorf("failed to load krb5.conf: %w", err)
+		return "", fmt.Errorf("failed to load krb5.conf: %w", err)
 	}
 
 	// Create Kerberos client
@@ -379,7 +388,7 @@ func runTGS(ctx context.Context, configPath string, spn string) (resultErr error
 	log.Println("[STEP 1] Getting TGT for joined realm")
 	log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Kerberos.Principal, principalRealm, kdcJoined)
 	if loginErr := diagnosticLogin(ctx, krbClient.Login); loginErr != nil {
-		return fmt.Errorf("login failed: %w", loginErr)
+		return "", fmt.Errorf("login failed: %w", loginErr)
 	}
 	tgtExpiry, _ := ticketCache.GetTGTExpiry(krbClient, principalRealm)
 	log.Printf(
@@ -396,7 +405,7 @@ func runTGS(ctx context.Context, configPath string, spn string) (resultErr error
 		crossRealmSPN := stripSPNRealm(crossRealmTGT)
 		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined)
 		if _, _, ticketErr := diagnosticServiceTicket(ctx, crossRealmSPN, krbClient.GetServiceTicket); ticketErr != nil {
-			return fmt.Errorf("failed to get cross-realm TGT %s: %w", crossRealmTGT, ticketErr)
+			return "", fmt.Errorf("failed to get cross-realm TGT %s: %w", crossRealmTGT, ticketErr)
 		}
 		crossRealmExpiry, _ := ticketCache.GetTicketExpiry(krbClient, crossRealmSPN)
 		log.Printf(
@@ -418,38 +427,11 @@ func runTGS(ctx context.Context, configPath string, spn string) (resultErr error
 	ticketSPN := stripSPNRealm(spn)
 	ticket, etype, err := diagnosticServiceTicket(ctx, ticketSPN, krbClient.GetServiceTicket)
 	if err != nil {
-		return fmt.Errorf("failed to get service ticket for %s: %w", ticketSPN, err)
+		return "", fmt.Errorf("failed to get service ticket for %s: %w", ticketSPN, err)
 	}
 
 	serviceExpiry, _ := ticketCache.GetTicketExpiry(krbClient, ticketSPN)
-	return reportDiagnosticResult(ctx, func() {
-		log.Printf(
-			"[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)",
-			ticketSPN,
-			ticket.Realm,
-			ticket.EncPart.EType,
-			ticket.EncPart.KVNO,
-			ticketCache.FormatExpiry(serviceExpiry),
-		)
-
-		log.Println("")
-		log.Println("[SUCCESS] TGS ticket acquired successfully")
-		log.Printf("SPN: %s", spn)
-		log.Printf("Realm: %s", ticket.Realm)
-		log.Printf("Encryption type: %d", ticket.EncPart.EType)
-		log.Printf("Key version number: %d", ticket.EncPart.KVNO)
-		log.Printf("Expires: %s", ticketCache.FormatExpiry(serviceExpiry))
-		log.Printf("Encrypted part length: %d bytes", len(ticket.EncPart.Cipher))
-		log.Printf("Session key type: %d", etype.KeyType)
-	})
-}
-
-func reportDiagnosticResult(ctx context.Context, report func()) error {
-	if err := diagnosticContextError(ctx); err != nil {
-		return err
-	}
-	report()
-	return diagnosticContextError(ctx)
+	return formatTGSReport(spn, &ticket, etype.KeyType, ticketCache.FormatExpiry(serviceExpiry)), nil
 }
 
 func loadDiagnosticConfiguration(ctx context.Context, configPath string) (*appconfig.Config, error) {
