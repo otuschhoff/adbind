@@ -270,7 +270,9 @@ type record[T any] struct {
 }
 
 // Read certifies two equal complete inventories on one protected session.
-// The projector must detach and canonically order its public fields.
+// The projector must detach and canonically order its public fields and return
+// a JSON-serializable value. ErrUnstable means the scan limit was reached
+// without a match on a session that remained current at the scan boundaries.
 func Read[T any](ctx context.Context, session Session, baseDN string, profile Profile, project func(*ldap.Entry) (T, error)) (result []T, err error) {
 	defer func() {
 		if err != nil {
@@ -364,13 +366,13 @@ func Read[T any](ctx context.Context, session Session, baseDN string, profile Pr
 			return nil, err
 		}
 		hash := sha256.Sum256(body)
+		if err := ctx.Err(); err != nil {
+			return nil, err //nolint:wrapcheck // The census defer wraps this cause.
+		}
+		if !current() {
+			return nil, errors.New("directory query source retired during scan")
+		}
 		if scan > 0 && previous == hash {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if !current() {
-				return nil, errors.New("directory query source retired during scan")
-			}
 			result := make([]T, len(records))
 			for i := range records {
 				result[i] = records[i].Value

@@ -3614,6 +3614,30 @@ Windows amd64 compile-only tests, and Linux/Windows changed-line lint
 passed. No live directory, mutation, or typed responder behavior was
 exercised by the new tests.
 
+**Shared directory query census coverage.** At `effdc7c`, the shared
+reader's direct tests mainly checked source metadata. A scripted machine
+session now verifies schema and base probes, page controls, binary
+attribute projection, and bounded admission. It checks publication only
+after two consecutive complete inventories agree, even when row and page
+order differ. USN, GUID, and projected data changes require another scan;
+alternating results exhaust the four-scan limit.
+
+The controls cover missing paging receipts, repeated cookies, referrals,
+late denial or caller deadline, duplicate DNs and GUIDs, and projection
+errors. They verify the exact 512 KiB decoded-inventory boundary across
+pages and no partial result or further search on failure. Two controls
+reproduced cancellation and DC change during the fourth scan being
+reported as `ErrUnstable`. The reader now rechecks cancellation and
+session provenance after every completed scan, not just a matching scan.
+The scope is the shared reader and its request contract; this does not
+requalify each provider's live AD schema or protected transport.
+
+Linux owner-local coverage rose from **18.5%** to **91.0%**. Three
+shuffled normal runs of the reader and related callers, twenty shuffled
+reader race runs, related caller race tests (including the focused
+automount census tests), scoped vet, Linux command builds, Windows amd64
+compile-only tests, and Linux/Windows changed-line lint passed.
+
 Build an entrypoint -> collaborator -> failure matrix for R11-R20.
 Use selective `-coverpkg` for subprocess/caller attribution when needed;
 retain direct malformed/canceled/short-write/cleanup assertions and valid

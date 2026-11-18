@@ -87,3 +87,32 @@ func TestSchemaAndCensusRejectMissingOwners(t *testing.T) {
 		t.Fatal(records, err)
 	}
 }
+
+func TestValidateBase(t *testing.T) {
+	t.Parallel()
+
+	const domainRoot = "DC=example,DC=test"
+	const boundedPrefix = "OU="
+	const boundedSuffix = "," + domainRoot
+	bounded := boundedPrefix + strings.Repeat("x", MaxDNBytes-len(boundedPrefix)-len(boundedSuffix)) + boundedSuffix
+	for _, tc := range []struct {
+		name, base, domain string
+		valid              bool
+	}{
+		{name: "root", base: domainRoot, domain: " Example.Test. ", valid: true},
+		{name: "descendant", base: "OU=Services," + domainRoot, domain: "example.test", valid: true},
+		{name: "exact DN byte limit", base: bounded, domain: "example.test", valid: true},
+		{name: "beyond DN byte limit", base: "OU=y," + bounded, domain: "example.test"},
+		{name: "nested naming context", base: "DC=child," + domainRoot, domain: "example.test"},
+		{name: "different domain", base: domainRoot, domain: "example.invalid"},
+		{name: "invalid DNS labels", base: domainRoot, domain: "example..test"},
+		{name: "literal line break", base: "OU=bad\n," + domainRoot, domain: "example.test"},
+		{name: "empty base", domain: "example.test"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := ValidateBase(tc.base, tc.domain); (err == nil) != tc.valid {
+				t.Fatalf("ValidateBase error = %v; want valid = %t", err, tc.valid)
+			}
+		})
+	}
+}
