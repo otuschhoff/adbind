@@ -14,10 +14,11 @@ import (
 // decoderCommand owns one Cobra invocation and its output routing.
 type decoderCommand struct {
 	*cobra.Command
-	out io.Writer
+	out        io.Writer
+	completion bytes.Buffer
 }
 
-// SetOut overrides both help and usage destinations, as Cobra does.
+// SetOut overrides the output destination, including for usage, as Cobra does.
 func (c *decoderCommand) SetOut(out io.Writer) {
 	c.out = out
 	c.Command.SetOut(out)
@@ -32,10 +33,13 @@ func (c *decoderCommand) Execute() error {
 func (c *decoderCommand) ExecuteContext(ctx context.Context) error {
 	root := c.Command
 	stdout, usageOut := root.OutOrStdout(), root.OutOrStderr()
-	// Cobra's completion scripts capture stdout when the commands are created.
+	// Cobra's completion scripts capture their writer when the commands are
+	// created, so the buffer must stay with this command tree.
+	root.SetOut(&c.completion)
 	root.InitDefaultCompletionCmd()
+	defer c.completion.Reset()
 	// Cobra's help callback cannot return an error, and ExecuteContextC
-	// discards the write of rendered usage. Buffer just those texts.
+	// discards the write of rendered usage. Buffer both independently.
 	var help, usage bytes.Buffer
 	defaultHelp := root.HelpFunc()
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
@@ -51,7 +55,7 @@ func (c *decoderCommand) ExecuteContext(ctx context.Context) error {
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		// Hidden completion looks up stdout on the command being completed.
 		if cmd.Name() == cobra.ShellCompRequestCmd {
-			root.SetOut(stdout)
+			root.SetOut(&c.completion)
 		}
 	}
 	defer func() { root.PersistentPreRun = nil }()
@@ -62,6 +66,7 @@ func (c *decoderCommand) ExecuteContext(ctx context.Context) error {
 	outputErr := errors.Join(
 		flushCommandText(stdout, &help, "help"),
 		flushCommandText(usageOut, &usage, "usage"),
+		flushCommandText(stdout, &c.completion, "completion"),
 	)
 	diagnostics := root.ErrOrStderr()
 	if selected != nil {

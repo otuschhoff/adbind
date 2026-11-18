@@ -132,3 +132,63 @@ func TestGeneratedHelpWithUnavailableDiagnosticOutput(t *testing.T) {
 		t.Errorf("failed writes: help=%d diagnostics=%d", out.failures, diagnostics.failures)
 	}
 }
+
+func TestCompletionOutputFailure(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "bash", args: []string{"completion", "bash"}},
+		{name: "zsh", args: []string{"completion", "zsh"}},
+		{name: "fish", args: []string{"completion", "fish"}},
+		{name: "powershell", args: []string{"completion", "powershell"}},
+		{name: "query with descriptions", args: []string{"__complete", ""}},
+		{name: "query without descriptions", args: []string{"__completeNoDesc", ""}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, fault := range []struct {
+				name  string
+				write error
+				want  error
+			}{
+				{name: "write error", write: io.ErrClosedPipe, want: io.ErrClosedPipe},
+				{name: "short write", want: io.ErrShortWrite},
+			} {
+				t.Run(fault.name, func(t *testing.T) {
+					cmd := newCommand()
+					cmd.SetArgs(tc.args)
+					out := &reportFaultWriter{fail: fault.write}
+					var diagnostics bytes.Buffer
+					cmd.SetOut(out)
+					cmd.SetErr(&diagnostics)
+					if err := cmd.Execute(); !errors.Is(err, fault.want) {
+						t.Errorf("completion error = %v, want %v", err, fault.want)
+					}
+					if out.failures != 1 || strings.Count(diagnostics.String(), fault.want.Error()) != 1 ||
+						strings.Contains(diagnostics.String(), "Usage:") || strings.Contains(out.String(), "Usage:") {
+						t.Errorf("failed writes = %d, diagnostics = %q", out.failures, diagnostics.String())
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestCompletionDirectiveWriteFailure(t *testing.T) {
+	t.Parallel()
+
+	cmd := newCommand()
+	cmd.SetArgs([]string{"__complete", ""})
+	out := &reportFaultWriter{match: ":4\n", fail: io.ErrClosedPipe}
+	cmd.SetOut(out)
+	cmd.SetErr(io.Discard)
+	if err := cmd.Execute(); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("completion directive error = %v", err)
+	}
+	if out.failures != 1 || !strings.Contains(out.String(), "compare") {
+		t.Errorf("expected candidates before one failing directive write, got %q with %d failures", out.String(), out.failures)
+	}
+}
