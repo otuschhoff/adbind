@@ -129,10 +129,7 @@ func (p lifecycle) run(ctx context.Context, out io.Writer, newLookup func(dns.Se
 			start = time.Now()
 		}
 	}
-	if err := diagoutput.WriteReport(ctx, out, successReport); err != nil {
-		return fmt.Errorf("write DNS diagnostic output: %w", err)
-	}
-	return nil
+	return writeReport(ctx, out, successReport)
 }
 
 func (s liveStage) run(
@@ -236,15 +233,8 @@ func cancellation(ctx context.Context) error {
 }
 
 func writeReport(ctx context.Context, out io.Writer, report string) error {
-	if err := cancellation(ctx); err != nil {
-		return err
+	if err := diagoutput.WriteReport(ctx, out, report); err != nil {
+		return fmt.Errorf("write DNS diagnostic output: %w", err)
 	}
-	n, err := io.WriteString(out, report)
-	if err == nil && n != len(report) {
-		err = io.ErrShortWrite
-	}
-	if err != nil {
-		err = fmt.Errorf("write DNS diagnostic output: %w", err)
-	}
-	return errors.Join(err, cancellation(ctx))
+	return nil
 }
