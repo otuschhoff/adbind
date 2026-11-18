@@ -1637,6 +1637,16 @@ if report output fails. A failed report does not undo requests already sent.
 Generated help also exits nonzero if it cannot be written. If error usage
 cannot be written, the original command error still applies.
 Shell completion scripts and queries exit nonzero on incomplete output.
+
+All three commands accept trace lines up to **4,210,944 encoded bytes**
+each, excluding the LF or CRLF terminator. The last line can also end at
+EOF. The limit budgets four characters per byte for octal escapes in a
+maximum-size Winbind frame, plus syscall metadata. An oversized line
+reports the file and one-based line number without printing its contents.
+The decoder stops before producing a packet report or dialing for replay.
+This is a per-line input limit, not a file-size limit or a change to replay
+frame validation.
+
 Packet hexdumps are off by default. Pass `--dump-packet` to include them in
 decoded packet details; it does not override redaction.
 `compare` interprets each recording with its own invocation hints and
