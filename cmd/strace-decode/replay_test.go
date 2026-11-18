@@ -248,9 +248,13 @@ func TestReplayPrivacyShowCompareAndLive(t *testing.T) {
 
 func TestReplayPreflightAndDialCancellation(t *testing.T) {
 	path, _ := replayTrace(t, 13, "SyntheticPreflight", replayFrame(4008))
-	for _, filter := range []map[int]bool{nil, {1: true}, {2: true}, {99: true}} {
+	for _, spec := range []string{"", "1", "2", "99-2000000000"} {
+		filter, err := parsePacketFilter(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
 		calls := 0
-		_, err := captureReplayOutput(t, func() error {
+		_, err = captureReplayOutput(t, func() error {
 			return (&reportOutput{out: os.Stdout}).liveTestWithDial(context.Background(), replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: time.Second}, path, filter, nil, true, true, nil,
 				func(context.Context, string, string) (net.Conn, error) {
 					calls++
@@ -361,6 +365,10 @@ func TestReplayCLIUsesOnlyExplicitPrivateSocket(t *testing.T) {
 func testReplayLivePrivacy(t *testing.T, secret string, response []byte, path string, raw []byte) {
 	t.Helper()
 	socket := filepath.Join(t.TempDir(), "never-a-real-socket")
+	filter, err := parsePacketFilter("1-2000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, mismatch := range []bool{false, true} {
 		for _, ignored := range []bool{false, true} {
 			received := make(chan []byte, 1)
@@ -389,12 +397,19 @@ func testReplayLivePrivacy(t *testing.T, secret string, response []byte, path st
 				}()
 				return client, nil
 			}
-			ignore := map[uint32]bool{13: ignored}
+			var ignore rangeFilter[uint32]
+			if ignored {
+				var err error
+				ignore, err = parseIgnoreCmdMismatchFilter("12-4294967295")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			output, err := captureReplayOutput(t, func() error {
 				report := &reportOutput{out: os.Stdout, dumpPacketHex: true}
 				return report.liveTestWithDial(
 					context.Background(), replayOptions{socket: socket, timeout: time.Second, allowSensitive: true},
-					path, nil, nil, true, true, ignore, dial,
+					path, filter, nil, true, true, ignore, dial,
 				)
 			})
 			if (err != nil) != (mismatch && !ignored) {

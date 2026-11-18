@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -256,16 +257,10 @@ func TestParsePacketFilter(t *testing.T) {
 				return
 			}
 
-			// Verify expected numbers are present
-			for _, num := range tt.wantNums {
-				if !filter[num] {
-					t.Fatalf("expected packet %d to be included", num)
+			for num := range 12 {
+				if got, want := filter.contains(num), slices.Contains(tt.wantNums, num); got != want {
+					t.Fatalf("packet %d: included = %t, want %t", num, got, want)
 				}
-			}
-
-			// Verify no extra numbers
-			if len(filter) != len(tt.wantNums) {
-				t.Fatalf("expected %d packets, got %d", len(tt.wantNums), len(filter))
 			}
 		})
 	}
@@ -397,14 +392,10 @@ func TestParseIgnoreCmdMismatchFilter(t *testing.T) {
 				return
 			}
 
-			for _, cmd := range tt.wantCmds {
-				if !filter[cmd] {
-					t.Fatalf("expected cmd %d to be included", cmd)
+			for cmd := range uint32(105) {
+				if got, want := filter.contains(cmd), slices.Contains(tt.wantCmds, cmd); got != want {
+					t.Fatalf("command %d: included = %t, want %t", cmd, got, want)
 				}
-			}
-
-			if len(filter) != len(tt.wantCmds) {
-				t.Fatalf("expected %d commands, got %d", len(tt.wantCmds), len(filter))
 			}
 		})
 	}

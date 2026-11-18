@@ -17,7 +17,7 @@ import (
 
 const dcNameVariationLookupTimeout = 5 * time.Second
 
-func (r *reportOutput) compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
+func (r *reportOutput) compareStrace(refPath string, targetPath string, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
 	refArgs, refPackets, err := parseStrace(refPath)
 	if err != nil {
 		return err
@@ -71,11 +71,11 @@ func (r *reportOutput) compareStrace(refPath string, targetPath string, filter m
 }
 
 // liveTest sends requests from a strace to the live winbind pipe and compares responses
-func (r *reportOutput) liveTest(ctx context.Context, options replayOptions, refPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool, ignoreCmdMismatch map[uint32]bool) error {
+func (r *reportOutput) liveTest(ctx context.Context, options replayOptions, refPath string, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool, ignoreCmdMismatch rangeFilter[uint32]) error {
 	return r.liveTestWithDial(ctx, options, refPath, filter, cmdFilter, waitForFirstWrite, filterText, ignoreCmdMismatch, (&net.Dialer{}).DialContext)
 }
 
-func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptions, refPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool, ignoreCmdMismatch map[uint32]bool, dial func(context.Context, string, string) (net.Conn, error)) (resultErr error) {
+func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptions, refPath string, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool, ignoreCmdMismatch rangeFilter[uint32], dial func(context.Context, string, string) (net.Conn, error)) (resultErr error) {
 	defer func() {
 		if resultErr == nil && r.err != nil {
 			resultErr = ctx.Err()
@@ -203,7 +203,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 			r.printf("  live length: %d bytes\n", len(liveResponse))
 			if refPkt.redact || sensitiveCommand(meta, refPkt.cmd, refPkt.cmdName) {
 				r.println("  credential-bearing or ambiguous payloads redacted")
-				if ignoreCmdMismatch[refPkt.cmd] {
+				if ignoreCmdMismatch.contains(refPkt.cmd) {
 					r.printf("  MISMATCH IGNORED: cmd %d\n", refPkt.cmd)
 					ignored++
 					continue
@@ -266,7 +266,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 			r.printByteDiffView("Data", refData, liveData)
 			r.printByteDiffView("ExtraData", refExtra, liveExtra)
 
-			if ignoreCmdMismatch[refPkt.cmd] {
+			if ignoreCmdMismatch.contains(refPkt.cmd) {
 				r.printf("\n  %s\n", color.New(color.Bold, color.FgYellow).Sprint("MISMATCH IGNORED"))
 				r.printf("  reason: cmd %d is configured by --ignore-cmd-mismatch\n", refPkt.cmd)
 				ignored++
@@ -575,7 +575,7 @@ func parseGetDCNameExtra(extra []byte) (string, string) {
 	return name, ip
 }
 
-func collectComparablePackets(meta traceMetadata, packets []stracePacket, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) []comparePacket {
+func collectComparablePackets(meta traceMetadata, packets []stracePacket, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) []comparePacket {
 	var out []comparePacket
 	var lastWriteWasELF bool
 	var foundFirstWrite bool
@@ -658,7 +658,7 @@ func collectComparablePackets(meta traceMetadata, packets []stracePacket, filter
 		validPacketNum++
 
 		// Apply packet filter as the final gate
-		if len(filter) > 0 && !filter[validPacketNum] {
+		if !filter.allows(validPacketNum) {
 			continue
 		}
 

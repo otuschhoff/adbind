@@ -161,7 +161,7 @@ func newCommand() *decoderCommand {
 }
 
 // run loads the strace file and prints decoded packet details, optionally filtered.
-func (r *reportOutput) run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
+func (r *reportOutput) run(path string, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
 	args, packets, err := parseStrace(path)
 	if err != nil {
 		return err
@@ -285,7 +285,7 @@ func (r *reportOutput) run(path string, filter map[int]bool, cmdFilter map[uint3
 		validPacketNum++
 
 		// NOW apply packet filter after all other filtering
-		if len(filter) > 0 && !filter[validPacketNum] {
+		if !filter.allows(validPacketNum) {
 			continue
 		}
 
@@ -358,7 +358,7 @@ func (r *reportOutput) printPacketSummaryList(label string, packets []comparePac
 
 // countValidPackets counts how many packets will be displayed (not filtered out).
 // This is used to display the total count at the beginning and to number packets correctly.
-func countValidPackets(meta traceMetadata, packets []stracePacket, filter map[int]bool, waitForFirstWrite bool, filterText bool) int {
+func countValidPackets(meta traceMetadata, packets []stracePacket, filter rangeFilter[int], waitForFirstWrite bool, filterText bool) int {
 	count := 0
 	var lastWriteWasELF bool
 	var foundFirstWrite bool
@@ -434,7 +434,7 @@ func countValidPackets(meta traceMetadata, packets []stracePacket, filter map[in
 			validPacketNum++
 
 			// Apply packet filter as the final gate
-			if len(filter) > 0 && !filter[validPacketNum] {
+			if !filter.allows(validPacketNum) {
 				continue
 			}
 			count++
@@ -586,17 +586,9 @@ func (r *reportOutput) warnPacketAppendFailure(packetNum int, op string, expecte
 	r.printStyled(red, msg)
 }
 
-// parsePacketFilter parses a packet filter string like "1,3,6-9" into a map of packet numbers.
-// Returns an empty map if filter is empty (meaning all packets are accepted).
-func parsePacketFilter(filter string) (map[int]bool, error) {
-	if strings.TrimSpace(filter) == "" {
-		return make(map[int]bool), nil
-	}
-
-	result := make(map[int]bool)
-	parts := strings.Split(filter, ",")
-
-	for _, part := range parts {
+func parsePacketFilter(filter string) (rangeFilter[int], error) {
+	var result rangeFilter[int]
+	for part := range strings.SplitSeq(filter, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -627,9 +619,7 @@ func parsePacketFilter(filter string) (map[int]bool, error) {
 				return nil, fmt.Errorf("invalid range %d-%d: start > end", start, end)
 			}
 
-			for i := start; i <= end; i++ {
-				result[i] = true
-			}
+			result = append(result, filterInterval[int]{first: start, last: end})
 		} else {
 			// Parse single number
 			num, err := strconv.Atoi(part)
@@ -641,11 +631,11 @@ func parsePacketFilter(filter string) (map[int]bool, error) {
 				return nil, fmt.Errorf("packet numbers must be >= 1")
 			}
 
-			result[num] = true
+			result = append(result, filterInterval[int]{first: num, last: num})
 		}
 	}
 
-	return result, nil
+	return result.normalize(), nil
 }
 
 // parseCommandFilter parses a command filter string like "0,18" into a map of command numbers.
@@ -675,17 +665,9 @@ func parseCommandFilter(filter string) (map[uint32]bool, error) {
 	return result, nil
 }
 
-// parseIgnoreCmdMismatchFilter parses a command ID list with optional ranges,
-// such as "46,100-105", into a map keyed by cmd ID.
-func parseIgnoreCmdMismatchFilter(filter string) (map[uint32]bool, error) {
-	if strings.TrimSpace(filter) == "" {
-		return make(map[uint32]bool), nil
-	}
-
-	result := make(map[uint32]bool)
-	parts := strings.Split(filter, ",")
-
-	for _, part := range parts {
+func parseIgnoreCmdMismatchFilter(filter string) (rangeFilter[uint32], error) {
+	var result rangeFilter[uint32]
+	for part := range strings.SplitSeq(filter, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -711,9 +693,7 @@ func parseIgnoreCmdMismatchFilter(filter string) (map[uint32]bool, error) {
 				return nil, fmt.Errorf("invalid range %d-%d: start > end", start, end)
 			}
 
-			for i := start; i <= end; i++ {
-				result[uint32(i)] = true
-			}
+			result = append(result, filterInterval[uint32]{first: uint32(start), last: uint32(end)})
 			continue
 		}
 
@@ -721,8 +701,8 @@ func parseIgnoreCmdMismatchFilter(filter string) (map[uint32]bool, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid command number: %q", part)
 		}
-		result[uint32(num)] = true
+		result = append(result, filterInterval[uint32]{first: uint32(num), last: uint32(num)})
 	}
 
-	return result, nil
+	return result.normalize(), nil
 }
