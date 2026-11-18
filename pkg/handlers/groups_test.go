@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/binary"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
@@ -106,23 +107,34 @@ func TestGroupPointLookupWireLayout(t *testing.T) {
 func TestGroupEnumerationWireLayout(t *testing.T) {
 	t.Parallel()
 
-	groups := []*ldapclient.GroupInfo{
-		{Name: "primary", GID: 2001},
-		{Name: "extra", GID: 2002, Members: []string{"alice", "bob"}},
-	}
-	first := groupWireRecord("primary", 2001, 0)
-	second := groupWireRecord("extra", 2002, 2)
-	want := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
-		StructVersion: 2,
-		ExtraData:     append(first[:], second[:]...),
-	}
-	want.Data[0] = 2
+	t.Run("empty snapshot has no extra data", func(t *testing.T) {
+		want := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+		got, err := packGroupEnumeration(nil)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("empty group enumeration reply differs from wire contract: %v", err)
+		}
+	})
 
-	got, err := packGroupEnumeration(groups)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("group enumeration reply differs from wire contract: %v", err)
-	}
+	t.Run("adjacent records with full name and numeric fields", func(t *testing.T) {
+		fullName := strings.Repeat("a", 256)
+		groups := []*ldapclient.GroupInfo{
+			{Name: "primary", GID: 2001},
+			{Name: fullName + "suffix", GID: 0x81234567, Members: make([]string, 257)},
+		}
+		first := groupWireRecord("primary", 2001, 0)
+		second := groupWireRecord(fullName, 0x81234567, 257)
+		want := &protocol.WinbinddResponse{
+			Result:        protocol.WINBINDD_OK,
+			StructVersion: 2,
+			ExtraData:     append(first[:], second[:]...),
+		}
+		want.Data[0] = 2
+
+		got, err := packGroupEnumeration(groups)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("group enumeration reply differs from wire contract: %v", err)
+		}
+	})
 }
 
 func groupNameRequest(name string) protocol.WinbinddRequest {
