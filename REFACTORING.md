@@ -1677,6 +1677,29 @@ in the maintained normal suite, three shuffled configuration race runs,
 Linux and Windows configuration vet/build, Windows test compilation,
 `gopls` diagnostics, and configured formatting. Windows binaries were not run.
 
+### Configuration profile validation: ordered policy checks
+
+**Complete.** From `68f347204812aa8acac77deff2736319f6c4f268`, this R4
+batch separates join-identity path, credential backend, and Linux ownership
+checks from profile dispatch. It preserves first-error precedence and exact
+messages, including automount validation before the shared credential
+checks and Windows identity-query rejection before Winbind rejection. Profile
+validation still neither opens credential files nor implies that the
+configured backend is available at runtime.
+
+The uncapped comparison under the unchanged blocking policy removed the
+`validateProfile` cognitive-complexity finding on both platforms. Configuration
+totals fell from 33 to 32 on Linux/amd64 and from 31 to 30 on Windows/amd64,
+with no new diagnostic identities. The unchanged root `go.mod` finding is
+outside those totals. Other configuration findings, including YAML validation
+complexity, and the broader blocking lint backlog remain open.
+
+Twenty-one characterization cases passed on the exact baseline and the
+refactor. Qualification covered the 85-package maintained normal suite,
+shuffled configuration race runs, configuration vet/build on Linux and
+Windows, Windows test compilation, `gopls` diagnostics, and configured
+formatting. No native Windows execution or live AD qualification is claimed.
+
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
 **Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
@@ -2877,6 +2900,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | Configuration / ordered parser and validator stages | All six approved complexity/nesting findings closed per platform; 83 permanent characterizations and 766 baseline differential cases, no public/default/error/side-effect changes; 69→63 Linux / 57→51 Windows, zero new identities; remaining configuration lint debt stays open |
 | Configuration / local identifier shadowing | All scoped error and built-in shadowing closed by semantic renames only; 63→40 Linux / 51→38 Windows, zero new identities |
 | Configuration / proxy settings resolution | Five cognitive-complexity and two nesting findings closed per platform; 40→33 Linux / 38→31 Windows, zero new identities |
+| Configuration / profile validation | Profile cognitive-complexity finding closed on both platforms; 33→32 Linux / 31→30 Windows, zero new identities |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |

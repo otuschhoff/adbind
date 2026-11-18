@@ -224,50 +224,16 @@ func (c *Config) validateProfile() error {
 	if _, err := c.EffectiveAutomountSync(); err != nil {
 		return err
 	}
-	if c.Kerberos != nil && c.Kerberos.JoinIdentityFile != "" {
-		if c.Profile() != LinuxWinbindProfile {
-			return fmt.Errorf("kerberos.join_identity_file is supported only on Linux")
-		}
-		if !filepath.IsAbs(c.Kerberos.JoinIdentityFile) || strings.ContainsAny(c.Kerberos.JoinIdentityFile, "\x00\r\n") {
-			return fmt.Errorf("kerberos.join_identity_file must be an absolute valid path")
-		}
-	}
-	raw := ""
-	if c.Kerberos != nil {
-		raw = c.Kerberos.CredentialBackend
-	}
-	backend, err := credentialbackend.Parse(raw)
-	if err != nil {
+	profile := c.Profile()
+	if err := c.validateJoinIdentityPath(profile); err != nil {
 		return err
 	}
-	if backend == credentialbackend.SSPI {
-		if c.Profile() != WindowsProxyProfile {
-			return fmt.Errorf("SSPI credentials require runtime.profile: windows_proxy")
-		}
-		if c.Kerberos.Keytab != "" || c.Kerberos.Principal != "" {
-			return fmt.Errorf("SSPI credentials do not accept kerberos.keytab or kerberos.principal")
-		}
-		if c.LDAP.BindDN != "" || c.LDAP.BindPassword != "" {
-			return fmt.Errorf("SSPI credentials cannot fall back to LDAP simple-bind credentials")
-		}
+	if err := c.validateProfileCredentialPolicy(profile); err != nil {
+		return err
 	}
-	switch c.Profile() {
+	switch profile {
 	case LinuxWinbindProfile:
-		if c.Logging != nil && c.Logging.EventLog.Enabled != nil {
-			return fmt.Errorf("logging.eventlog is unsupported on Linux; use native journal/stdout, file or syslog logging")
-		}
-		if !c.LDAP.UseTLS {
-			return fmt.Errorf("ldap.use_tls: false is no longer supported; verified LDAP TLS is required")
-		}
-		if c.LDAP.Protection != "" && c.LDAP.Protection != "tls" {
-			return fmt.Errorf("linux_winbind currently supports only ldap.protection: tls")
-		}
-		if !c.WinbindEnabled() && (c.SocketPath != "" || c.ProtocolVersion != 0 || c.Domain.LocalSID != "") {
-			return fmt.Errorf("legacy winbind socket/protocol/local SID settings require winbind.enabled: true")
-		}
-		if !c.WinbindEnabled() && !c.ReadOnlyQueriesEnabled() && (c.LDAP.HomeDirBase != "" || c.Domain.NetbiosName != "") {
-			return fmt.Errorf("NSS home/domain settings require an enabled legacy or read-only identity query endpoint")
-		}
+		return c.validateLinuxProfile()
 	case WindowsProxyProfile:
 		if c.IdentityQueries != nil {
 			return fmt.Errorf("identity_queries is unsupported in windows_proxy")
@@ -277,6 +243,67 @@ func (c *Config) validateProfile() error {
 		}
 	default:
 		return fmt.Errorf("runtime.profile must be linux_winbind or windows_proxy; Linux enables LDAP with listeners.ldap.enabled")
+	}
+	return nil
+}
+
+func (c *Config) validateJoinIdentityPath(profile string) error {
+	if c.Kerberos == nil || c.Kerberos.JoinIdentityFile == "" {
+		return nil
+	}
+	if profile != LinuxWinbindProfile {
+		return fmt.Errorf("kerberos.join_identity_file is supported only on Linux")
+	}
+	path := c.Kerberos.JoinIdentityFile
+	if !filepath.IsAbs(path) || strings.ContainsAny(path, "\x00\r\n") {
+		return fmt.Errorf("kerberos.join_identity_file must be an absolute valid path")
+	}
+	return nil
+}
+
+func (c *Config) validateProfileCredentialPolicy(profile string) error {
+	kerberos := c.Kerberos
+	if kerberos == nil {
+		return nil
+	}
+	backend, err := credentialbackend.Parse(kerberos.CredentialBackend)
+	if err != nil {
+		return err
+	}
+	if backend != credentialbackend.SSPI {
+		return nil
+	}
+	if profile != WindowsProxyProfile {
+		return fmt.Errorf("SSPI credentials require runtime.profile: windows_proxy")
+	}
+	if kerberos.Keytab != "" || kerberos.Principal != "" {
+		return fmt.Errorf("SSPI credentials do not accept kerberos.keytab or kerberos.principal")
+	}
+	if c.LDAP.BindDN != "" || c.LDAP.BindPassword != "" {
+		return fmt.Errorf("SSPI credentials cannot fall back to LDAP simple-bind credentials")
+	}
+	return nil
+}
+
+func (c *Config) validateLinuxProfile() error {
+	if c.Logging != nil && c.Logging.EventLog.Enabled != nil {
+		return fmt.Errorf("logging.eventlog is unsupported on Linux; use native journal/stdout, file or syslog logging")
+	}
+	if !c.LDAP.UseTLS {
+		return fmt.Errorf("ldap.use_tls: false is no longer supported; verified LDAP TLS is required")
+	}
+	if c.LDAP.Protection != "" && c.LDAP.Protection != "tls" {
+		return fmt.Errorf("linux_winbind currently supports only ldap.protection: tls")
+	}
+	if c.WinbindEnabled() {
+		return nil
+	}
+	usesLegacySettings := c.SocketPath != "" || c.ProtocolVersion != 0 || c.Domain.LocalSID != ""
+	if usesLegacySettings {
+		return fmt.Errorf("legacy winbind socket/protocol/local SID settings require winbind.enabled: true")
+	}
+	if !c.ReadOnlyQueriesEnabled() && (c.LDAP.HomeDirBase != "" || c.Domain.NetbiosName != "") {
+		return fmt.Errorf("NSS home/domain settings require an enabled legacy or read-only identity query endpoint")
 	}
 	return nil
 }
