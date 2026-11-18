@@ -3227,6 +3227,15 @@ that share a valid primary GID. Three shuffled handler and caller runs,
 20 shuffled handler race runs, vet, changed-line lint, Linux command builds
 and Windows amd64 test cross-compilation passed.
 
+**Winbind group point-reply encoding consolidated.** `GETGRNAM` and
+`GETGRGID` share one [fixed-record and member-list encoder](pkg/handlers/groups.go).
+Lookup, normalization, legacy-only GID ordering and tail, and enumeration
+stay outside it. Before/after characterization checked complete replies
+on both routes for empty membership and a two-member group with a
+full-width GID. Shuffled handler and caller tests, handler race tests,
+vet, changed-line lint, Linux command builds, and Windows amd64 test
+cross-compilation passed.
+
 **Exit:** demonstrate the same mechanism, establish failure parity, extract
 one mechanic, then verify both adapters and wire/ABI fixtures. Do not build
 a second identity/admission framework or abstract dissimilar platform engines.

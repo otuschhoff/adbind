@@ -60,23 +60,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 	memberDur := time.Since(memberStart)
 
-	group := groupRecord(groupInfo)
-	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
-		StructVersion: 2,
-		ExtraData:     append([]byte(strings.Join(normalizedMembers, ",")), 0),
-	}
-
-	copy(resp.Data[:], group.GRName[:])
-	copy(resp.Data[256:], group.GRPasswd[:])
-	resp.Data[512] = byte(group.GRGID)
-	resp.Data[513] = byte(group.GRGID >> 8)
-	resp.Data[514] = byte(group.GRGID >> 16)
-	resp.Data[515] = byte(group.GRGID >> 24)
-	resp.Data[516] = byte(group.NumGrMem)
-	resp.Data[517] = byte(group.NumGrMem >> 8)
-	resp.Data[518] = byte(group.NumGrMem >> 16)
-	resp.Data[519] = byte(group.NumGrMem >> 24)
+	resp := groupPointReply(groupInfo, normalizedMembers)
 
 	logging.Infof("Group found: %s (GID: %d, members: %d)%s%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur), h.memberNormalizationSuffix(memberDur))
 
@@ -125,21 +109,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		normalizedMembers = applyGetGrGidTraceCompatOrdering(groupInfo.Name, normalizedMembers)
 	}
 
-	group := groupRecord(groupInfo)
-	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
-		StructVersion: 2,
-		ExtraData:     append([]byte(strings.Join(normalizedMembers, ",")), 0),
-	}
-
-	// Serialize Wingroup struct using binary.Write() like GETPWNAM
-	buf := new(bytes.Buffer)
-	if err := binary.Write(buf, binary.LittleEndian, group); err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
-	}
-
-	serialized := buf.Bytes()
-	copy(resp.Data[:], serialized)
+	resp := groupPointReply(groupInfo, normalizedMembers)
 	if h.queries == nil {
 		copy(resp.Data[3992:4000], getGrGidCompatDataTail[:])
 	}
@@ -147,6 +117,20 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	logging.Infof("Group found: %s (GID: %d, members: %d)%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
+}
+
+func groupPointReply(info *ldapclient.GroupInfo, members []string) *protocol.WinbinddResponse {
+	group := groupRecord(info)
+	resp := &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+		ExtraData:     append([]byte(strings.Join(members, ",")), 0),
+	}
+	copy(resp.Data[:256], group.GRName[:])
+	copy(resp.Data[256:512], group.GRPasswd[:])
+	binary.LittleEndian.PutUint32(resp.Data[512:516], group.GRGID)
+	binary.LittleEndian.PutUint32(resp.Data[516:520], group.NumGrMem)
+	return resp
 }
 
 func getGroupNotFoundResponse() *protocol.WinbinddResponse {
