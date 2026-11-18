@@ -48,6 +48,7 @@ func newCommand() *cobra.Command {
 	var ignoreCmdMismatchFilter string
 	var noWaitForWrite bool
 	var enableTextFilter bool
+	var dumpPacketHex bool
 	replay := replayOptions{timeout: defaultReplayTimeout}
 
 	rootCmd := &cobra.Command{
@@ -73,7 +74,7 @@ func newCommand() *cobra.Command {
 			if _, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter); err != nil {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
-			report := &reportOutput{out: cmd.OutOrStdout()}
+			report := &reportOutput{out: cmd.OutOrStdout(), dumpPacketHex: dumpPacketHex}
 			reportErr := report.run(filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
 			if report.err != nil {
 				cmd.SilenceUsage = true
@@ -103,7 +104,7 @@ func newCommand() *cobra.Command {
 			if _, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter); err != nil {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
-			report := &reportOutput{out: cmd.OutOrStdout()}
+			report := &reportOutput{out: cmd.OutOrStdout(), dumpPacketHex: dumpPacketHex}
 			reportErr := report.compareStrace(refFilePath, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
 			if report.err != nil {
 				cmd.SilenceUsage = true
@@ -133,7 +134,7 @@ func newCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
-			report := &reportOutput{out: cmd.OutOrStdout()}
+			report := &reportOutput{out: cmd.OutOrStdout(), dumpPacketHex: dumpPacketHex}
 			return report.liveTest(
 				cmd.Context(), replay, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter, ignoreCmdMismatches,
 			)
@@ -346,8 +347,6 @@ const (
 	// Some newer captures use raw cmd 47 for the same request.
 	compatWinbinddGetSidAliasesV2 uint32 = 47
 )
-
-var dumpPacketHex bool
 
 var currentWbinfoInvocation []string
 

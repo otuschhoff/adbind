@@ -2183,6 +2183,17 @@ to 4). The blocking changed-line run still reports seven existing
 high-complexity functions at their updated declarations and one existing
 unused parameter; retained parser and rendering debt was not suppressed.
 
+**Decoder dump flag ownership.** At `4ae2487`, creating a second command
+reset the first command's enabled `--dump-packet` setting, removing both
+request and response hexdumps. The flag now belongs to its Cobra command
+tree and is copied into that invocation's report renderer. Tests cover
+interleaved command construction, the default, explicit enabling and
+disabling, and existing redaction controls. Shuffled decoder and protocol
+tests, ten shuffled decoder race runs, scoped vet, changed-line blocking
+lint, Linux command builds, and Windows amd64 cross-compilation passed.
+This does not make the decoder's remaining trace metadata safe for
+concurrent execution.
+
 #### Configuration filesystem causes (2026-11-17)
 
 **Source:** `17ba0af` plus this bounded batch. Filesystem failures were

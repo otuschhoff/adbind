@@ -11,8 +11,9 @@ import (
 // reportOutput stops writing after the first failure. Renderers can emit
 // multiple fields without losing the underlying write error.
 type reportOutput struct {
-	out io.Writer
-	err error
+	out           io.Writer
+	err           error
+	dumpPacketHex bool
 }
 
 func (r *reportOutput) joinError(operationErr error) error {
