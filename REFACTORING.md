@@ -825,7 +825,8 @@ preserves caller cancellation/custom causes alongside known transport failures.
 LDAP bind socket I/O now aborts on cancellation through a stopped/joined physical
 socket owner, and service-ticket boundaries and SPN attempts observe cancellation.
 Both handlers' Login calls and every diagnostic TGS acquisition now have pre/post
-cancellation guards; the final TGS report has its own admission/return checks.
+cancellation guards. Both final Kerberos reports are now checked stderr writes
+after operation cleanup; write failures return a nonzero command status.
 An already-running Kerberos ticket call and local GSSAPI computation are not
 preemptible; signal-context wiring remains intentionally absent.
 Missing-configuration
@@ -1189,7 +1190,7 @@ with `r11-ldap-bind-after`: **244 Linux / 181 Windows**, zero diagnostic
 occurrences and all **40 enabled entries** unchanged. These selected inventories
 do not replace or turn green the broader blocking gate.
 
-**Still not transport/output closure:** an in-flight Login or service-ticket call
+**At this checkpoint:** an in-flight Login or service-ticket call
 must return before its post-check; no worker is detached and no KDC routing,
 HTTP-adapter policy, transport timeout or SDK interface was changed. A report
 already in progress cannot be retracted or interrupted by these guards, standard
@@ -1201,6 +1202,29 @@ qualification limits remain. Scratch executables were removed; no external DNS
 or live AD/KDC service was contacted, no native Windows execution is claimed, and
 no SDK API/tag, dependency manifest, lint policy or unrelated daemon source
 changed. All pending edits remain uncommitted/unpushed.
+
+#### Kerberos diagnostic final output and exit status
+
+**Complete for final `krbdiag` reports; R11 remains partial.** Both
+`legacy-discovery` and `tgs` return their report to the command only after
+the operation and its deferred cleanup complete. The command keeps the
+existing timestamped report text, field order and stderr routing. It
+attempts one report write and returns typed write errors and short writes
+as command failures. Cancellation before reporting suppresses the write;
+cancellation observed during it is returned alongside any write failure.
+An operation or cleanup error prevents the final report. There is no replay
+or stdout fallback, and a partial write cannot be retracted.
+
+The old report gate returned nil with a failing writer. Offline controls
+now exercise both Cobra paths and their exit-code mapping, including short
+writes, unavailable stderr, and cleanup failures. They also verify report
+format and that cancellation and typed write failures remain inspectable.
+Normal tests, 20 shuffled race runs, vet, Linux/Windows changed-line lint,
+and Linux/Windows builds with Windows test cross-compilation passed. The
+unfiltered lint profile still flags the existing root-module SDK replacement.
+Progress logs remain best-effort. Blocked writes are not interrupted, and
+DNS diagnostics, signal wiring, and in-flight Kerberos/GSSAPI cancellation
+were not changed. No live AD or KDC was contacted.
 
 ### Configuration formatting and exported-contract closure: 50-occurrence target
 
@@ -3011,6 +3035,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | R11 / protected LDAP dial cancellation | Handler context through connect/StartTLS/LDAPS setup, preserved cancellation/custom/transport causes, nine offline controls including verified TLS success; selected totals unchanged 244 Linux / 181 Windows |
 | R11 / LDAP bind socket cancellation | Joined physical-socket abort and LDAP cleanup, cancellation-aware SPN selection and service-ticket boundaries; thirty-one additional controls, selected totals unchanged 244 Linux / 181 Windows; in-flight ticket calls remain synchronous |
 | R11 / Login and TGS boundaries | Both Login and all four service-ticket sites guarded before/after synchronous calls, final TGS reporting gate; twelve additional controls, selected totals unchanged 244 Linux / 181 Windows; transport/output ownership still open |
+| R11 / Kerberos final output | Both final reports follow cleanup and return output/cancellation failures to the command; offline stderr, report formatting and nonzero-status controls pass; progress logs remain best-effort |
 | Configuration / 50-occurrence target | Configured formatting plus 30 exported contracts; 54 net Linux-baseline occurrences closed, 244→190 Linux / 181→136 Windows, no new selected identities; no executable config AST changes after safe normalization |
 | Configuration / next 50-occurrence target | Documentation-only closure of all 59 remaining missing exported contracts; 190→131 Linux / 136→77 Windows, no new selected identities; exact non-comment token/directive equality across all 55 config Go files |
 | Configuration / third 50-occurrence target | Required snapshot fixture assertion at 34 call sites, explicit resolved-result guard and public nil-receiver test; 56 NilAway occurrences closed, 131→75 Linux / 77→63 Windows, no new selected identities; production source unchanged |

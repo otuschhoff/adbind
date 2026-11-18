@@ -47,7 +47,7 @@ func TestDiagnosticCommand(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			command := newDiagnosticCommand()
+			command := newDiagnosticCommand(runLegacyDiscovery, runTGS)
 			var output bytes.Buffer
 			command.SetOut(&output)
 			command.SetErr(&output)
@@ -77,16 +77,22 @@ func TestDiagnosticCanceledAdmission(t *testing.T) {
 	}{
 		{
 			name: "legacy-handler",
-			run:  func(ctx context.Context, path string) error { return runLegacyDiscovery(ctx, path, false) },
+			run: func(ctx context.Context, path string) error {
+				_, err := runLegacyDiscovery(ctx, path, false)
+				return err
+			},
 		},
 		{
 			name: "tgs-handler",
-			run:  func(ctx context.Context, path string) error { return runTGS(ctx, path, "ldap/dc.example.test") },
+			run: func(ctx context.Context, path string) error {
+				_, err := runTGS(ctx, path, "ldap/dc.example.test")
+				return err
+			},
 		},
 		{
 			name: "legacy-command",
 			run: func(ctx context.Context, path string) error {
-				command := newDiagnosticCommand()
+				command := newDiagnosticCommand(runLegacyDiscovery, runTGS)
 				command.SetOut(io.Discard)
 				command.SetErr(io.Discard)
 				command.SetArgs([]string{"legacy-discovery", "--config", path})
@@ -96,7 +102,7 @@ func TestDiagnosticCanceledAdmission(t *testing.T) {
 		{
 			name: "tgs-command",
 			run: func(ctx context.Context, path string) error {
-				command := newDiagnosticCommand()
+				command := newDiagnosticCommand(runLegacyDiscovery, runTGS)
 				command.SetOut(io.Discard)
 				command.SetErr(io.Discard)
 				command.SetArgs([]string{"tgs", "ldap/dc.example.test", "--config", path})
@@ -206,11 +212,17 @@ func TestDiagnosticConfigurationFailures(t *testing.T) {
 	}{
 		{
 			name: "legacy-discovery",
-			run:  func(ctx context.Context, path string) error { return runLegacyDiscovery(ctx, path, false) },
+			run: func(ctx context.Context, path string) error {
+				_, err := runLegacyDiscovery(ctx, path, false)
+				return err
+			},
 		},
 		{
 			name: "tgs",
-			run:  func(ctx context.Context, path string) error { return runTGS(ctx, path, "ldap/dc.example.test") },
+			run: func(ctx context.Context, path string) error {
+				_, err := runTGS(ctx, path, "ldap/dc.example.test")
+				return err
+			},
 		},
 	} {
 		t.Run(command.name, func(t *testing.T) {
@@ -985,11 +997,16 @@ func TestReportDiagnosticResult(t *testing.T) {
 		before   bool
 		deadline bool
 		during   bool
+		failed   bool
+		short    bool
 	}{
 		{name: "pre-canceled", before: true},
 		{name: "pre-expired", before: true, deadline: true},
 		{name: "live-report"},
 		{name: "canceled-during-report", during: true},
+		{name: "failed-write", failed: true},
+		{name: "short-write", short: true},
+		{name: "canceled-and-failed-write", during: true, failed: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -1004,12 +1021,22 @@ func TestReportDiagnosticResult(t *testing.T) {
 				cancel(cause)
 			}
 			calls := 0
-			err := reportDiagnosticResult(ctx, func() {
+			writeFailure := &os.PathError{Op: "write", Path: "diagnostic-stderr", Err: io.ErrClosedPipe}
+			out := reportWriterFunc(func(p []byte) (int, error) {
 				calls++
 				if test.during {
 					cancel(cause)
 				}
+				switch {
+				case test.failed:
+					return 0, writeFailure
+				case test.short:
+					return len(p) - 1, nil
+				default:
+					return len(p), nil
+				}
 			})
+			err := reportDiagnosticResult(ctx, out, "fixture\n")
 			wantCalls := 1
 			if test.before {
 				wantCalls = 0
@@ -1025,7 +1052,13 @@ func TestReportDiagnosticResult(t *testing.T) {
 				if !errors.Is(err, sentinel) || !errors.Is(err, cause) {
 					t.Fatalf("report boundary lost caller cancellation: %v", err)
 				}
-			} else if err != nil {
+			}
+			switch {
+			case test.failed && !errors.Is(err, writeFailure):
+				t.Fatalf("report discarded the write failure: %v", err)
+			case test.short && !errors.Is(err, io.ErrShortWrite):
+				t.Fatalf("report accepted a short write: %v", err)
+			case !test.failed && !test.short && !test.before && !test.during && err != nil:
 				t.Fatalf("live report failed: %v", err)
 			}
 		})
