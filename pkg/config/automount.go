@@ -118,63 +118,90 @@ func (c *Config) EffectiveAutomountSync() (EffectiveAutomountSync, error) {
 	if !automountText(settings.MasterMap, 255) {
 		return EffectiveAutomountSync{}, errors.New("automount_sync.master_map must be a nonempty map name of at most 255 bytes without control characters")
 	}
-	if raw.BaseDN != "" {
-		if !automountText(raw.BaseDN, 4096) {
-			return EffectiveAutomountSync{}, errors.New("automount_sync.base_dn must be a valid OU DN of at most 4096 bytes")
+	if err := validateAutomountBaseDN(settings.BaseDN, settings.Enabled); err != nil {
+		return EffectiveAutomountSync{}, err
+	}
+	if err := validateAutomountIntervals(&settings); err != nil {
+		return EffectiveAutomountSync{}, err
+	}
+	if err := validateAutomountMountRoots(settings.AllowedMountRoots, settings.Enabled); err != nil {
+		return EffectiveAutomountSync{}, err
+	}
+	if err := validateAutomountFSTypes(settings.AllowedFSTypes); err != nil {
+		return EffectiveAutomountSync{}, err
+	}
+	return settings, nil
+}
+
+func validateAutomountBaseDN(base string, enabled bool) error {
+	if base == "" {
+		if enabled {
+			return errors.New("automount_sync.base_dn is required when enabled")
 		}
-		dn, err := ldap.ParseDN(raw.BaseDN)
-		if err != nil || len(dn.RDNs) == 0 {
-			return EffectiveAutomountSync{}, errors.New("automount_sync.base_dn must be a nonempty LDAP OU DN")
-		}
-		isOU := false
-		for index, rdn := range dn.RDNs {
-			for _, attribute := range rdn.Attributes {
-				if !ldappolicy.DNAttributeType(attribute.Type) || !automountText(attribute.Value, 4096) {
-					return EffectiveAutomountSync{}, errors.New("automount_sync.base_dn contains an invalid RDN")
-				}
-				if index == 0 && (strings.EqualFold(attribute.Type, "ou") || attribute.Type == "2.5.4.11") {
-					isOU = true
-				}
+		return nil
+	}
+	if !automountText(base, 4096) {
+		return errors.New("automount_sync.base_dn must be a valid OU DN of at most 4096 bytes")
+	}
+	dn, err := ldap.ParseDN(base)
+	if err != nil || len(dn.RDNs) == 0 {
+		return errors.New("automount_sync.base_dn must be a nonempty LDAP OU DN")
+	}
+	for _, rdn := range dn.RDNs {
+		for _, attribute := range rdn.Attributes {
+			if !ldappolicy.DNAttributeType(attribute.Type) || !automountText(attribute.Value, 4096) {
+				return errors.New("automount_sync.base_dn contains an invalid RDN")
 			}
 		}
-		if !isOU {
-			return EffectiveAutomountSync{}, errors.New("automount_sync.base_dn must identify an OU")
-		}
-	} else if raw.Enabled {
-		return EffectiveAutomountSync{}, errors.New("automount_sync.base_dn is required when enabled")
 	}
+	if !slices.ContainsFunc(dn.RDNs[0].Attributes, func(attribute *ldap.AttributeTypeAndValue) bool {
+		return strings.EqualFold(attribute.Type, "ou") || attribute.Type == "2.5.4.11"
+	}) {
+		return errors.New("automount_sync.base_dn must identify an OU")
+	}
+	return nil
+}
+
+func validateAutomountIntervals(settings *EffectiveAutomountSync) error {
 	if settings.RefreshInterval < 30*time.Second || settings.RefreshInterval > 24*time.Hour {
-		return EffectiveAutomountSync{}, errors.New("automount_sync.refresh_interval must be between 30s and 24h")
+		return errors.New("automount_sync.refresh_interval must be between 30s and 24h")
 	}
 	if settings.IdleTimeout != 0 && (settings.IdleTimeout < time.Second || settings.IdleTimeout > 24*time.Hour) {
-		return EffectiveAutomountSync{}, errors.New("automount_sync.idle_timeout must be zero or between 1s and 24h")
+		return errors.New("automount_sync.idle_timeout must be zero or between 1s and 24h")
 	}
 	if settings.MountTimeout < time.Second || settings.MountTimeout > time.Hour {
-		return EffectiveAutomountSync{}, errors.New("automount_sync.mount_timeout must be between 1s and 1h")
+		return errors.New("automount_sync.mount_timeout must be between 1s and 1h")
 	}
-	if len(raw.AllowedMountRoots) > 64 || (raw.AllowedMountRoots != nil && len(raw.AllowedMountRoots) == 0) ||
-		(raw.Enabled && len(raw.AllowedMountRoots) == 0) {
-		return EffectiveAutomountSync{}, errors.New("automount_sync.allowed_mount_roots requires 1-64 paths when supplied or enabled")
+	return nil
+}
+
+func validateAutomountMountRoots(roots []string, enabled bool) error {
+	if len(roots) > 64 || (len(roots) == 0 && (roots != nil || enabled)) {
+		return errors.New("automount_sync.allowed_mount_roots requires 1-64 paths when supplied or enabled")
 	}
 	seen := make(map[string]bool)
-	for _, root := range raw.AllowedMountRoots {
+	for _, root := range roots {
 		if !automountText(root, 4096) || !path.IsAbs(root) || path.Clean(root) != root || root == "/" || seen[root] {
-			return EffectiveAutomountSync{}, errors.New("automount_sync.allowed_mount_roots must contain unique canonical absolute paths other than /")
+			return errors.New("automount_sync.allowed_mount_roots must contain unique canonical absolute paths other than /")
 		}
 		seen[root] = true
 	}
+	return nil
+}
+
+func validateAutomountFSTypes(types []string) error {
 	supported := []string{"nfs", "nfs4", "cifs", "ext4", "xfs", "btrfs", "iso9660", "none"}
-	if len(settings.AllowedFSTypes) == 0 || len(settings.AllowedFSTypes) > len(supported) {
-		return EffectiveAutomountSync{}, errors.New("automount_sync.allowed_fstypes must be a nonempty subset of supported types")
+	if len(types) == 0 || len(types) > len(supported) {
+		return errors.New("automount_sync.allowed_fstypes must be a nonempty subset of supported types")
 	}
-	clear(seen)
-	for _, fstype := range settings.AllowedFSTypes {
+	seen := make(map[string]bool)
+	for _, fstype := range types {
 		if !slices.Contains(supported, fstype) || seen[fstype] {
-			return EffectiveAutomountSync{}, errors.New("automount_sync.allowed_fstypes contains an unsupported or duplicate type")
+			return errors.New("automount_sync.allowed_fstypes contains an unsupported or duplicate type")
 		}
 		seen[fstype] = true
 	}
-	return settings, nil
+	return nil
 }
 
 func automountDuration(raw *AutomountDuration, fallback time.Duration) time.Duration {

@@ -81,6 +81,110 @@ func TestAutomountDisabledPolicyDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+func TestEffectiveAutomountSyncErrorOrder(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		policy      AutomountSyncConfig
+		windows     bool
+		expectedErr string
+	}{
+		{
+			name:        "host gate precedes schema",
+			policy:      AutomountSyncConfig{Enabled: true, Schema: "invalid"},
+			windows:     true,
+			expectedErr: "automount_sync.enabled requires Linux and runtime.profile: linux_winbind",
+		},
+		{
+			name:        "schema precedes master map",
+			policy:      AutomountSyncConfig{Schema: "invalid", MasterMap: " "},
+			expectedErr: "automount_sync.schema must be rfc2307bis, nis or sun",
+		},
+		{
+			name:        "master map precedes dn",
+			policy:      AutomountSyncConfig{MasterMap: " ", BaseDN: "broken"},
+			expectedErr: "automount_sync.master_map must be a nonempty map name of at most 255 bytes without control characters",
+		},
+		{
+			name:        "invalid parent rdn precedes leaf ou requirement",
+			policy:      AutomountSyncConfig{BaseDN: "CN=leaf,OU=Parent,invalid!=ancestor"},
+			expectedErr: "automount_sync.base_dn contains an invalid RDN",
+		},
+		{
+			name:        "ancestor ou does not satisfy leaf requirement",
+			policy:      AutomountSyncConfig{BaseDN: "CN=leaf,OU=Parent", RefreshInterval: pointer(AutomountDuration(0))},
+			expectedErr: "automount_sync.base_dn must identify an OU",
+		},
+		{
+			name: "refresh precedes idle",
+			policy: AutomountSyncConfig{
+				RefreshInterval: pointer(AutomountDuration(0)), IdleTimeout: pointer(AutomountDuration(-time.Second)),
+			},
+			expectedErr: "automount_sync.refresh_interval must be between 30s and 24h",
+		},
+		{
+			name: "idle precedes mount timeout",
+			policy: AutomountSyncConfig{
+				IdleTimeout: pointer(AutomountDuration(-time.Second)), MountTimeout: pointer(AutomountDuration(0)),
+			},
+			expectedErr: "automount_sync.idle_timeout must be zero or between 1s and 24h",
+		},
+		{
+			name:        "mount timeout precedes roots",
+			policy:      AutomountSyncConfig{MountTimeout: pointer(AutomountDuration(0)), AllowedMountRoots: []string{}},
+			expectedErr: "automount_sync.mount_timeout must be between 1s and 1h",
+		},
+		{
+			name:        "invalid roots precede filesystem allowlist",
+			policy:      AutomountSyncConfig{AllowedMountRoots: []string{"/"}, AllowedFSTypes: []string{}},
+			expectedErr: "automount_sync.allowed_mount_roots must contain unique canonical absolute paths other than /",
+		},
+		{
+			name:        "supplied empty roots precede filesystem allowlist",
+			policy:      AutomountSyncConfig{AllowedMountRoots: []string{}, AllowedFSTypes: []string{"invalid"}},
+			expectedErr: "automount_sync.allowed_mount_roots requires 1-64 paths when supplied or enabled",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &Config{AutomountSync: &tt.policy}
+			if tt.windows {
+				cfg.Runtime.Profile = WindowsProxyProfile
+			}
+			got, err := cfg.EffectiveAutomountSync()
+			if err == nil || err.Error() != tt.expectedErr {
+				t.Fatalf("EffectiveAutomountSync() error = %v, want %q", err, tt.expectedErr)
+			}
+			if !reflect.DeepEqual(got, EffectiveAutomountSync{}) {
+				t.Fatalf("EffectiveAutomountSync() returned partial policy: %+v", got)
+			}
+		})
+	}
+}
+
+func TestEffectiveAutomountSyncLeafOUAndSliceOwnership(t *testing.T) {
+	for _, base := range []string{"CN=leaf+oU=Maps,DC=example", "CN=leaf+2.5.4.11=Maps,DC=example"} {
+		t.Run(base, func(t *testing.T) {
+			cfg := &Config{AutomountSync: &AutomountSyncConfig{
+				BaseDN: base, IdleTimeout: pointer(AutomountDuration(0)),
+				AllowedMountRoots: []string{"/zzz", "/aaa"},
+				AllowedFSTypes:    []string{"xfs", "nfs"},
+			}}
+			got, err := cfg.EffectiveAutomountSync()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.BaseDN != base || got.IdleTimeout != 0 ||
+				!reflect.DeepEqual(got.AllowedMountRoots, []string{"/zzz", "/aaa"}) ||
+				!reflect.DeepEqual(got.AllowedFSTypes, []string{"xfs", "nfs"}) {
+				t.Fatalf("returned policy lost input spelling, ordering or explicit zero: %+v", got)
+			}
+			got.AllowedMountRoots[0], got.AllowedFSTypes[0] = "/mutated", "none"
+			if cfg.AutomountSync.AllowedMountRoots[0] != "/zzz" || cfg.AutomountSync.AllowedFSTypes[0] != "xfs" {
+				t.Fatal("returned policy aliases the input slices")
+			}
+		})
+	}
+}
+
 func TestAutomountDurationYAMLRoundTrip(t *testing.T) {
 	for _, test := range []struct {
 		input string
