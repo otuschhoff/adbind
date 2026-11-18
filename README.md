@@ -1634,6 +1634,8 @@ go run ./cmd/strace-decode live-test --file recording.strace \
 Check the exit status before using a decoder report: a failed stdout write
 can leave a partial report. `live-test` stops before sending another request
 if report output fails. A failed report does not undo requests already sent.
+Generated help also exits nonzero if it cannot be written. If error usage
+cannot be written, the original command error still applies.
 Packet hexdumps are off by default. Pass `--dump-packet` to include them in
 decoded packet details; it does not override redaction.
 `compare` interprets each recording with its own invocation hints and

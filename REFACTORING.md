@@ -2136,7 +2136,7 @@ not newly demonstrated runtime defects.
 | gosec | Root Linux: 1,087 test / 281 other; SDK: 34 / 25. Prioritize reachable trust/input/file/crypto contracts with source/caller evidence. Scanner labels alone are not verified vulnerabilities or permission to change trust behavior |
 | Complexity / length / order / interfaces | Use cyclop, gocognit, funlen, lll, funcorder and interfacebloat as R5/R7 inspection signals; establish parity before splitting a semantic owner or frozen protocol declaration |
 | Constants / modernization / allocation / logging | Keep wire values, test thresholds and defaults distinct; preserve Go minimum, evaluation/error semantics and public API before acting on mnd/goconst/modernize/exptostd/perfsprint/prealloc/unparam/unused/usestdlibvars/sloglint |
-| Command output | `strace-decode` report output complete below; Cobra-generated help and usage are separate |
+| Command output | `strace-decode` report output and generated help/usage batches complete below; other commands and shell completion output are separate |
 | Shutdown/publication errors | Prioritize real owner failure contracts; R15/R18/R19 now have distinct findings. Do not mechanically return every cleanup error |
 | Network deadlines/writes | Separate fallible setup/wire I/O from bounded in-memory parsing; preserve framing, cancellation and ownership |
 | Typed causes | Configuration filesystem and diagnosed Kerberos returned-cause batches below complete. Continue with legacy per-candidate error aggregation and other origin owners; inspect recursive/multi-error classification before replacing it |
@@ -2210,6 +2210,23 @@ Linux command builds, and Windows amd64 compile-only tests passed. The
 changed-line lint profile still flags 17 inherited findings at touched
 declarations or call sites, checked against the baseline. This slice does
 not qualify live services or native Windows execution.
+
+**Decoder generated help and usage output.** At `7784d57`, Cobra v1.8.1
+returned success for `--help` and `help compare` with stdout on `/dev/full`,
+and discarded the write error when emitting usage after a command failure.
+The decoder now writes the unchanged generated text through a checked
+output boundary, retains an independent command error, and does not retry
+failed or short writes. Help still defaults to stdout, and error usage
+still defaults to stderr. Report streaming and replay policy are unchanged.
+
+Offline checks covered implicit and explicit help, error usage, short
+writes, unavailable diagnostics, and unknown help topics. Twenty-one
+built CLI invocations matched the baseline's healthy output bytes,
+streams and status, including completion scripts and completion queries;
+six `/dev/full` cases returned nonzero. Shuffled decoder/protocol tests,
+decoder race tests, scoped vet, Linux command builds and Windows amd64
+compile-only tests passed. Changed-line lint reports the inherited
+`newCommand` complexity finding at its changed signature.
 
 #### Configuration filesystem causes (2026-11-17)
 
