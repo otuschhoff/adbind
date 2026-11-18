@@ -152,7 +152,7 @@ func (racer *RaceClient) begin(ctx context.Context) (context.Context, func(error
 		return nil, nil, fmt.Errorf("AD racing operation context is nil")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, errors.Join(err, context.Cause(ctx))
 	}
 	racer.parent.mu.Lock()
 	racer.mu.Lock()
@@ -179,20 +179,25 @@ func (racer *RaceClient) begin(ctx context.Context) (context.Context, func(error
 	stopAuth := func() bool { return true }
 	authDone := make(chan struct{})
 	finish := func(err error) error {
+		if auth != nil {
+			auth.lease.Release()
+		}
 		if !stopAuth() {
 			<-authDone
 		}
 		if !stop() {
 			<-closed
 		}
-		err = errors.Join(err, work.Err(), racer.ctx.Err())
 		if auth != nil {
-			auth.lease.Release()
-			authErr := auth.err()
-			err = errors.Join(err, authErr)
-			if authErr != nil {
-				err = errors.Join(err, racer.retireAuthentication(work, auth.identity))
+			if authErr := auth.err(); authErr != nil {
+				err = errors.Join(err, authErr, racer.retireAuthentication(work, auth.identity))
 			}
+		}
+		// Release and retirement are synchronous and can overlap shutdown or
+		// caller cancellation. Sample both sources before publishing the read.
+		err = errors.Join(err, work.Err(), racer.ctx.Err())
+		if callerErr := ctx.Err(); callerErr != nil {
+			err = errors.Join(err, callerErr, context.Cause(ctx))
 		}
 		cancel()
 		racer.mu.Lock()
@@ -513,28 +518,28 @@ func (racer *RaceClient) attempt(ctx context.Context, lease *raceLease, read fun
 
 func (racer *RaceClient) release(ctx context.Context, lane *raceSession, discard bool) error {
 	racer.mu.Lock()
-	discard = discard || lane.retired || racer.closed
-	if discard {
-		lane.retired = true
-		key := raceEndpointKey(lane.endpoint)
-		if racer.sessions[key] == lane {
-			delete(racer.sessions, key)
-		}
+	if !discard && !lane.retired && !racer.closed {
+		// Reconciliation must either see this lane idle or leave its cleanup
+		// to the releasing operation. Decide and publish idleness together.
+		lane.busy = false
+		racer.mu.Unlock()
+		return nil
+	}
+	lane.retired = true
+	key := raceEndpointKey(lane.endpoint)
+	if racer.sessions[key] == lane {
+		delete(racer.sessions, key)
 	}
 	racer.mu.Unlock()
 	var result error
-	if discard && lane.client != nil {
+	if lane.client != nil {
 		result = lane.client.Close(ctx)
 	}
 	racer.mu.Lock()
 	defer racer.mu.Unlock()
 	lane.busy = false
-	if discard && result == nil {
+	if result == nil {
 		delete(racer.allocated, lane)
-		key := raceEndpointKey(lane.endpoint)
-		if racer.sessions[key] == lane {
-			delete(racer.sessions, key)
-		}
 	}
 	return result
 }

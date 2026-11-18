@@ -3120,6 +3120,26 @@ unfiltered blocking lint gate also fails on unchanged `4ac9531` (477 reported
 findings); that backlog was not part of this extraction. No live directory
 service or release publication was used.
 
+**LDAP racing lifecycle follow-up:** the parent already propagates shutdown to
+active racing candidates before waiting. A protected-wire regression showed
+that caller, view, or parent cancellation could still publish rows when it
+arrived during broker release. The racing facade now checks cancellation after
+release, callback drain and any generation retirement, retaining caller causes
+and elected connection provenance without publishing entries. A pooled lane
+also becomes idle atomically with the decision that it need not be retired,
+so topology reconciliation can either take ownership of an idle lane or leave
+cleanup to its releasing operation. StartTLS and GSS release-barrier tests
+check exact read/grant counts; a held socket close verifies that a timed-out
+parent Close leaves cancellation in force and a retry joins cleanup. First
+complete response election, directory-level negative results, serial reads
+and mutation behavior are unchanged. Offline qualification passed the full SDK
+build, normal tests, vet, both seeded race runs and the randomized race run,
+plus 20 shuffled runs of the focused lifecycle matrix under the race detector.
+Local DNS and combined consumer tests and the independent protected LDAP
+consumer passed. Windows amd64 and arm64 SDK and combined consumer tests
+cross-compiled. Changed-line lint was clean; the unfiltered lint gate still
+reported 477 findings.
+
 Further candidates are:
 
 - Request monitor/deadline/write/timing mechanics in
