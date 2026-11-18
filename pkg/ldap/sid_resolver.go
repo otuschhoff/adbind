@@ -40,7 +40,7 @@ func (s *sidResolver) LookupSID(sid string) (string, int, error) {
 
 	entries, err := s.searcher.Search(searchRequest)
 	if err != nil {
-		return "", 0, fmt.Errorf("search failed: %v", err)
+		return "", 0, fmt.Errorf("search failed: %w", err)
 	}
 
 	if len(entries) == 0 {
@@ -86,7 +86,7 @@ func (s *sidResolver) LookupName(name string) (string, int, error) {
 
 	entries, err := s.searcher.Search(searchRequest)
 	if err != nil {
-		return "", 0, fmt.Errorf("search failed: %v", err)
+		return "", 0, fmt.Errorf("search failed: %w", err)
 	}
 
 	if len(entries) == 0 {

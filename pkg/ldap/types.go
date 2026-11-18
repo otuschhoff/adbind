@@ -57,11 +57,11 @@ type GroupSearcher interface {
 // SIDResolver handles SID/UID/GID conversions and lookups.
 type SIDResolver interface {
 	// LookupSID finds the name and type of a SID.
-	// Returns (name, accountType, error).
+	// Returns (name, accountType, error). Search errors retain their causes.
 	LookupSID(sid string) (string, int, error)
 
 	// LookupName finds the SID and type of an object by name.
-	// Returns (sid, accountType, error).
+	// Returns (sid, accountType, error). Search errors retain their causes.
 	LookupName(name string) (string, int, error)
 
 	// SIDToUID converts a SID to a Unix UID.
