@@ -32,7 +32,9 @@ type UserSearcher interface {
 	// GetUserBySID finds a user by objectSid.
 	GetUserBySID(sid string) (*UserInfo, error)
 
-	// ListUsers retrieves all users from the domain.
+	// ListUsers returns POSIX users from a single unpaged search. Non-person
+	// entries and users without a primary GID are omitted. Success with no
+	// eligible rows returns a non-nil empty slice; failures return no partial list.
 	ListUsers() ([]*UserInfo, error)
 
 	// Authenticate verifies a user's credentials with a bind attempt.
@@ -47,7 +49,9 @@ type GroupSearcher interface {
 	// GetGroupByGID finds a group by gidNumber.
 	GetGroupByGID(gid uint32) (*GroupInfo, error)
 
-	// ListGroups retrieves all groups from the domain.
+	// ListGroups returns POSIX groups from a single unpaged search. An empty
+	// successful search returns a non-nil empty slice; failures, including
+	// incomplete ranged membership, return no partial list.
 	ListGroups() ([]*GroupInfo, error)
 
 	// GetUserGroups retrieves all groups a user is a member of.
