@@ -383,9 +383,89 @@ func TestPinnedResolverFailuresAreExplicitAndDoNotPoisonAdmission(t *testing.T) 
 			t.Fatal("malformed resolver answers were admitted", rows, err)
 		}
 	}
-	resolver.lookup = func(ctx context.Context, _ string) ([]string, error) { return []string{"192.0.2.11"}, ctx.Err() }
-	if _, err := client.Search(t.Context(), brokerSearch()); err != nil || b.acquired.Load() != b.released.Load() || a.dials.Load() != 1 {
-		t.Fatal("resolution failure poisoned future explicit work", err)
+	resolver.lookup = func(ctx context.Context, _ string) ([]string, error) {
+		return []string{"::ffff:192.0.2.11", "192.0.2.11"}, ctx.Err()
+	}
+	rows, receipt, err := client.SearchWithProvenance(t.Context(), brokerSearch(), adclient.SearchOptions{})
+	if err != nil || len(rows) == 0 || !slices.Equal(receipt.Endpoint.Addresses, pinA().Endpoint.Addresses) ||
+		receipt.DialAddress != a.address || b.acquired.Load() != b.released.Load() || a.dials.Load() != 1 {
+		t.Fatal("resolution did not recover with a normalized target", receipt, err)
+	}
+}
+
+func TestPinnedInvalidAddressesRejectedBeforeDial(t *testing.T) {
+	b, peer := newBroker(t), newBrokerPeer(t, "tls")
+	var dials atomic.Int32
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials.Add(1)
+		return peer.dial(ctx, network, address)
+	}
+	parent, locator := brokerClient(t, b, peer, func(options *adclient.Options) {
+		options.DialContext = dial
+	})
+	for _, address := range []string{
+		"0.0.0.0", "::", "::%test0", "::ffff:0.0.0.0", "::ffff:0.0.0.0%test0",
+		"224.0.0.1", "::ffff:224.0.0.1", "ff02::1%test0",
+	} {
+		t.Run(address, func(t *testing.T) {
+			// A valid first address must not make a mixed answer admissible.
+			pin := pinA()
+			pin.Endpoint.Addresses = append(pin.Endpoint.Addresses, netip.MustParseAddr(address))
+			options := adclient.Options{
+				Endpoint: &pin.Endpoint, Authentication: b, Realm: "EXAMPLE.TEST",
+				Trust: peer.trust, DialContext: dial,
+			}
+			acquired, dialed := b.acquired.Load(), dials.Load()
+			if owner, err := adclient.New(options); owner != nil || !errors.Is(err, adclient.ErrInvalidEndpoint) {
+				t.Errorf("New created client: %t, error: %v; want invalid endpoint", owner != nil, err)
+				if owner != nil {
+					if err := owner.Close(t.Context()); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			if owner, err := parent.Pin(pin); owner != nil || !errors.Is(err, adclient.ErrInvalidEndpoint) {
+				t.Errorf("Pin created client: %t, error: %v; want invalid endpoint", owner != nil, err)
+				if owner != nil {
+					if err := owner.Close(t.Context()); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			if b.acquired.Load() != acquired || dials.Load() != dialed {
+				t.Fatal("constructor performed admission or dialing")
+			}
+			resolver := &pinnedResolver{lookup: func(context.Context, string) ([]string, error) {
+				return []string{"192.0.2.11", address}, nil
+			}}
+			pin.Endpoint.Addresses, pin.Resolver = nil, resolver
+			owner := pinClient(t, parent, pin)
+			rows, receipt, err := owner.SearchWithProvenance(t.Context(), brokerSearch(), adclient.SearchOptions{})
+			if rows != nil || !errors.Is(err, adclient.ErrInvalidEndpoint) ||
+				receipt.Source != adclient.EndpointExplicit || receipt.Endpoint.Hostname != "dc-a.example.test" ||
+				receipt.ConnectionID != 0 || receipt.DialAddress != "" || receipt.Peer != "" {
+				t.Errorf("invalid answer yielded rows %v, receipt %+v, error %v", rows, receipt, err)
+			}
+			if resolver.calls.Load() != 1 || b.acquired.Load() != acquired+1 ||
+				b.released.Load() != acquired+1 || b.contexts.Load() != 0 || dials.Load() != dialed ||
+				locator.Inventory().LDAP.Discovered {
+				t.Fatal("invalid answer performed work beyond admission and resolution")
+			}
+		})
+	}
+}
+
+func TestPinnedAddressNormalizationPreservesScope(t *testing.T) {
+	_, _, _, parent := pinnedPeers(t, "tls")
+	pin := pinA()
+	linkLocal := netip.MustParseAddr("fe80::1%test0")
+	otherScope := linkLocal.WithZone("test1")
+	pin.Endpoint.Addresses = append(pin.Endpoint.Addresses, netip.MustParseAddr("::ffff:192.0.2.11"), linkLocal, otherScope, linkLocal)
+	owner := pinClient(t, parent, pin)
+	target, ok := owner.PinnedEndpoint()
+	want := []netip.Addr{netip.MustParseAddr("192.0.2.11"), linkLocal, otherScope}
+	if !ok || !slices.Equal(target.Addresses, want) {
+		t.Fatalf("pinned addresses = %v, want %v", target.Addresses, want)
 	}
 }
 
