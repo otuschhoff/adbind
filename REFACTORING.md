@@ -3236,6 +3236,15 @@ full-width GID. Shuffled handler and caller tests, handler race tests,
 vet, changed-line lint, Linux command builds, and Windows amd64 test
 cross-compilation passed.
 
+**Winbind fixed group record encoding consolidated.** Point replies and
+group enumeration now use one [520-byte encoder](pkg/handlers/groups.go).
+Before/after tests checked empty and adjacent enumeration records, name
+truncation, full-width GID and member count, and complete point replies on
+both production and legacy routes. Validation, record order, member sidebands
+and the legacy GID tail are unchanged. Three shuffled handler and caller
+runs, 20 shuffled handler race runs, vet, changed-line lint, Linux command
+builds, and Windows amd64 test cross-compilation passed.
+
 **Exit:** demonstrate the same mechanism, establish failure parity, extract
 one mechanic, then verify both adapters and wire/ABI fixtures. Do not build
 a second identity/admission framework or abstract dissimilar platform engines.

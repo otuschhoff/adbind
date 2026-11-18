@@ -65,8 +65,9 @@ password placeholder, then the little-endian 32-bit GID and member count.
 Extra data holds a comma-separated member list with a trailing NUL, even
 when the list is empty. The record counts the lookup result's members
 before any legacy normalization. `GETGRENT` puts the record count in fixed
-data and the concatenated `Wingroup` records in extra data, with no member
-strings. All three use `x` as the password placeholder.
+data and concatenates records of the same layout in extra data, with no
+member strings or inter-record padding. An empty enumeration has no extra
+data. All three use `x` as the password placeholder.
 
 `GETPWENT` and `GETGRENT` return an error rather than partial records on
 an invalid identity or a duplicate record ID. The unique IDs are user

@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bytes"
 	"encoding/binary"
 	"strings"
 	"time"
@@ -120,16 +119,13 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 }
 
 func groupPointReply(info *ldapclient.GroupInfo, members []string) *protocol.WinbinddResponse {
-	group := groupRecord(info)
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 		ExtraData:     append([]byte(strings.Join(members, ",")), 0),
 	}
-	copy(resp.Data[:256], group.GRName[:])
-	copy(resp.Data[256:512], group.GRPasswd[:])
-	binary.LittleEndian.PutUint32(resp.Data[512:516], group.GRGID)
-	binary.LittleEndian.PutUint32(resp.Data[516:520], group.NumGrMem)
+	record := encodeGroupRecord(info)
+	copy(resp.Data[:], record[:])
 	return resp
 }
 
@@ -316,7 +312,7 @@ func (h *Handler) enumerateGroups() ([]*ldapclient.GroupInfo, error) {
 }
 
 func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddResponse, error) {
-	buf := new(bytes.Buffer)
+	var records []byte // Preserve nil extra data for an empty snapshot.
 	seen := make(map[uint32]struct{}, len(groups))
 	for _, group := range groups {
 		if group == nil {
@@ -331,22 +327,21 @@ func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddRes
 		if err := claimEnumerationID(seen, group.GID, "gidNumber"); err != nil {
 			return nil, err
 		}
-		if err := binary.Write(buf, binary.LittleEndian, groupRecord(group)); err != nil {
-			return nil, err
-		}
+		record := encodeGroupRecord(group)
+		records = append(records, record[:]...)
 	}
 
-	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: buf.Bytes()}
+	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: records}
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(groups)))
 	return resp, nil
 }
 
-func groupRecord(info *ldapclient.GroupInfo) protocol.Wingroup {
-	record := protocol.Wingroup{
-		GRGID:    info.GID,
-		NumGrMem: uint32(len(info.Members)), //nolint:gosec // Preserve the existing 32-bit wire count in this refactor.
-	}
-	protocol.SetString(record.GRName[:], info.Name)
-	protocol.SetString(record.GRPasswd[:], "x")
+func encodeGroupRecord(info *ldapclient.GroupInfo) [520]byte {
+	var record [520]byte
+	protocol.SetString(record[:256], info.Name)
+	protocol.SetString(record[256:512], "x")
+	binary.LittleEndian.PutUint32(record[512:516], info.GID)
+	count := uint32(len(info.Members)) //nolint:gosec // Preserve the existing 32-bit wire count in this refactor.
+	binary.LittleEndian.PutUint32(record[516:520], count)
 	return record
 }
