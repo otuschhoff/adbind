@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/otuschhoff/adbind/internal/diagoutput"
 	"github.com/otuschhoff/adbind/internal/diagsignal"
 	"github.com/otuschhoff/adbind/pkg/dns"
 )
@@ -37,7 +38,7 @@ func runSignalDiagnostic(cmd *cobra.Command) int {
 
 func diagnosticExitCode(ctx context.Context, cmd *cobra.Command) int {
 	if err := cmd.ExecuteContext(ctx); err != nil {
-		cmd.PrintErrln(err)
+		diagoutput.PrintError(ctx, cmd.ErrOrStderr(), err)
 		return 1
 	}
 	return 0

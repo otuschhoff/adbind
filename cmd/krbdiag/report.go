@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/otuschhoff/adbind/internal/diagoutput"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
@@ -46,16 +46,8 @@ func formatDiagnosticReport(lines ...string) string {
 }
 
 func reportDiagnosticResult(ctx context.Context, out io.Writer, report string) error {
-	if err := diagnosticContextError(ctx); err != nil {
-		return err
+	if err := diagoutput.WriteReport(ctx, out, report); err != nil {
+		return fmt.Errorf("diagnostic completed, but result output failed: %w", err)
 	}
-
-	n, err := io.WriteString(out, report)
-	if err == nil && n != len(report) {
-		err = io.ErrShortWrite
-	}
-	if err != nil {
-		err = fmt.Errorf("diagnostic completed, but result output failed: %w", err)
-	}
-	return errors.Join(err, diagnosticContextError(ctx))
+	return nil
 }

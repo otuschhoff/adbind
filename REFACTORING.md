@@ -1339,6 +1339,36 @@ Cancellation does not interrupt an already-running library call, local file
 operation, metadata read, or cleanup. Already-blocked report writes and
 native Windows signal behavior were not qualified by this batch.
 
+#### Diagnostic final output on Linux pipes
+
+**Complete for final reports on Linux anonymous byte-stream pipes.** The
+`krbdiag` final stderr reports and the `dnsdiag live-test` final stdout report
+use a shared writer. It reopens a verified pipe through `/proc/self/fd` as a
+private nonblocking handle, without changing flags or closing the inherited
+stream. Cancellation closes only the private handle and waits for the write
+and close to finish before returning. It exits nonzero, does not replay the
+report, and does not print the cancellation error back to stderr, which may
+be the same pipe. A partial report can already have reached the reader.
+Failure to reopen a recognized pipe is an output error, not a fallback to an
+uninterruptible write.
+
+Offline controls use subprocesses with blocking stdout and stderr aliased to
+one pipe and send SIGTERM once report bytes have arrived. They require exit
+status 1 before draining, verify unchanged inherited flags and no replay or
+secondary error text, and exercise a full pipe with a deadline and EOF to
+check private handle cleanup. A synthetic DNS lifecycle fills its output
+pipe at the final report boundary and preserves exactly the earlier output.
+Normal tests, 20 shuffled race runs of both diagnostics and the shared
+writer, 100 shuffled race runs of the writer alone, and vet passed.
+Linux/Windows changed-line lint and command builds passed, and Windows test
+binaries cross-compiled. No live directory service was contacted.
+
+R11 remains partial outside this scope. DNS stage output, progress logs,
+regular files, terminals, named FIFOs, arbitrary writers, and non-Linux
+platforms do not get in-flight output cancellation from this change. Local
+library calls also remain cooperative rather than preemptible, and native
+Windows signal behavior has not been qualified.
+
 ### Configuration formatting and exported-contract closure: 50-occurrence target
 
 **Complete: 54 net Linux-baseline lint occurrences closed, with no Windows
