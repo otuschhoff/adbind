@@ -1,0 +1,57 @@
+package handlers
+
+import (
+	"encoding/binary"
+	"sync"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/protocol"
+)
+
+const legacyListCacheTTL = 30 * time.Second
+
+type listReplyCache struct {
+	mu        sync.Mutex
+	ttl       time.Duration
+	expiresAt time.Time
+	payload   []byte
+	count     uint32
+}
+
+func (c *listReplyCache) get() (*protocol.WinbinddResponse, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.ttl <= 0 {
+		return nil, false
+	}
+	if c.expiresAt.IsZero() || time.Now().After(c.expiresAt) {
+		c.payload = nil
+		c.count = 0
+		c.expiresAt = time.Time{}
+		return nil, false
+	}
+	if len(c.payload) == 0 {
+		return nil, false
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+		ExtraData:     append([]byte(nil), c.payload...),
+	}
+	binary.LittleEndian.PutUint32(resp.Data[:4], c.count)
+	return resp, true
+}
+
+func (c *listReplyCache) set(payload []byte, count uint32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.ttl <= 0 {
+		return
+	}
+	c.payload = append(c.payload[:0], payload...)
+	c.count = count
+	c.expiresAt = time.Now().Add(c.ttl)
+}

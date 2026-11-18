@@ -502,7 +502,7 @@ func TestHandleRequestInfo(t *testing.T) {
 
 func TestListUsersCacheGetSet(t *testing.T) {
 	h := newTestHandler("TESTDOMAIN", "testdomain.local")
-	h.listUsersCacheTTL = time.Minute
+	h.userListCache.ttl = time.Minute
 
 	h.listUsersCacheSet([]byte("alice,bob"), 2)
 	resp, ok := h.listUsersCacheGet()
@@ -519,12 +519,12 @@ func TestListUsersCacheGetSet(t *testing.T) {
 
 func TestListUsersCacheExpiry(t *testing.T) {
 	h := newTestHandler("TESTDOMAIN", "testdomain.local")
-	h.listUsersCacheTTL = 10 * time.Millisecond
+	h.userListCache.ttl = 10 * time.Millisecond
 
 	h.listUsersCacheSet([]byte("alice"), 1)
-	h.listUsersCacheMu.Lock()
-	h.listUsersCacheExpiresAt = time.Now().Add(-time.Second)
-	h.listUsersCacheMu.Unlock()
+	h.userListCache.mu.Lock()
+	h.userListCache.expiresAt = time.Now().Add(-time.Second)
+	h.userListCache.mu.Unlock()
 
 	if _, ok := h.listUsersCacheGet(); ok {
 		t.Fatal("listUsersCacheGet() hit after expiry, want miss")
@@ -533,7 +533,7 @@ func TestListUsersCacheExpiry(t *testing.T) {
 
 func TestListGroupsCacheGetSet(t *testing.T) {
 	h := newTestHandler("TESTDOMAIN", "testdomain.local")
-	h.listGroupsCacheTTL = time.Minute
+	h.groupListCache.ttl = time.Minute
 
 	h.listGroupsCacheSet([]byte("devs,ops"), 2)
 	resp, ok := h.listGroupsCacheGet()
@@ -550,12 +550,12 @@ func TestListGroupsCacheGetSet(t *testing.T) {
 
 func TestListGroupsCacheExpiry(t *testing.T) {
 	h := newTestHandler("TESTDOMAIN", "testdomain.local")
-	h.listGroupsCacheTTL = 10 * time.Millisecond
+	h.groupListCache.ttl = 10 * time.Millisecond
 
 	h.listGroupsCacheSet([]byte("devs"), 1)
-	h.listGroupsCacheMu.Lock()
-	h.listGroupsCacheExpiresAt = time.Now().Add(-time.Second)
-	h.listGroupsCacheMu.Unlock()
+	h.groupListCache.mu.Lock()
+	h.groupListCache.expiresAt = time.Now().Add(-time.Second)
+	h.groupListCache.mu.Unlock()
 
 	if _, ok := h.listGroupsCacheGet(); ok {
 		t.Fatal("listGroupsCacheGet() hit after expiry, want miss")

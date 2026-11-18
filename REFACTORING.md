@@ -3191,6 +3191,15 @@ group-ID replay tail. Authentication dispatch, enumeration/cache behavior and
 SID batching were not changed. Focused normal and repeated race tests, vet,
 changed-line lint, Linux build and Windows amd64 compile-only tests passed.
 
+**Legacy list reply cache consolidated.** User and group list commands share
+[one private cache implementation](pkg/handlers/list_cache.go), with separate
+entries and locks. The typed production path still bypasses both caches.
+The before/after characterization verifies complete reply fields, independent
+expiry at the 30-second boundary, empty-payload misses, and copies on both
+store and read. Enumeration and backend routing are unchanged. Shuffled
+handler and caller tests, 20 handler race runs, vet, changed-line lint, Linux
+command builds and Windows amd64 compile-only tests passed.
+
 **Exit:** demonstrate the same mechanism, establish failure parity, extract
 one mechanic, then verify both adapters and wire/ABI fixtures. Do not build
 a second identity/admission framework or abstract dissimilar platform engines.

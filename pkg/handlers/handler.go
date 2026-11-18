@@ -4,7 +4,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
 	"strings"
 	"sync"
@@ -56,17 +55,8 @@ type handlerState struct {
 	callStatsStartedAt time.Time
 	callStatsLastAt    time.Time
 
-	listUsersCacheMu        sync.Mutex
-	listUsersCacheTTL       time.Duration
-	listUsersCacheExpiresAt time.Time
-	listUsersCachePayload   []byte
-	listUsersCacheCount     uint32
-
-	listGroupsCacheMu        sync.Mutex
-	listGroupsCacheTTL       time.Duration
-	listGroupsCacheExpiresAt time.Time
-	listGroupsCachePayload   []byte
-	listGroupsCacheCount     uint32
+	userListCache  listReplyCache
+	groupListCache listReplyCache
 }
 
 func (h *Handler) SetDomainObject(d *domain.Domain) {
@@ -736,44 +726,14 @@ func (h *Handler) listUsersCacheGet() (*protocol.WinbinddResponse, bool) {
 	if h.queries != nil {
 		return nil, false
 	}
-	h.listUsersCacheMu.Lock()
-	defer h.listUsersCacheMu.Unlock()
-
-	if h.listUsersCacheTTL <= 0 {
-		return nil, false
-	}
-	if h.listUsersCacheExpiresAt.IsZero() || time.Now().After(h.listUsersCacheExpiresAt) {
-		h.listUsersCachePayload = nil
-		h.listUsersCacheCount = 0
-		h.listUsersCacheExpiresAt = time.Time{}
-		return nil, false
-	}
-	if len(h.listUsersCachePayload) == 0 {
-		return nil, false
-	}
-
-	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
-		StructVersion: 2,
-		ExtraData:     append([]byte(nil), h.listUsersCachePayload...),
-	}
-	binary.LittleEndian.PutUint32(resp.Data[0:4], h.listUsersCacheCount)
-	return resp, true
+	return h.userListCache.get()
 }
 
 func (h *Handler) listUsersCacheSet(payload []byte, count uint32) {
 	if h.queries != nil {
 		return
 	}
-	h.listUsersCacheMu.Lock()
-	defer h.listUsersCacheMu.Unlock()
-
-	if h.listUsersCacheTTL <= 0 {
-		return
-	}
-	h.listUsersCachePayload = append(h.listUsersCachePayload[:0], payload...)
-	h.listUsersCacheCount = count
-	h.listUsersCacheExpiresAt = time.Now().Add(h.listUsersCacheTTL)
+	h.userListCache.set(payload, count)
 }
 
 func (h *Handler) listGroups() ([]*ldapclient.GroupInfo, error) {
@@ -811,44 +771,14 @@ func (h *Handler) listGroupsCacheGet() (*protocol.WinbinddResponse, bool) {
 	if h.queries != nil {
 		return nil, false
 	}
-	h.listGroupsCacheMu.Lock()
-	defer h.listGroupsCacheMu.Unlock()
-
-	if h.listGroupsCacheTTL <= 0 {
-		return nil, false
-	}
-	if h.listGroupsCacheExpiresAt.IsZero() || time.Now().After(h.listGroupsCacheExpiresAt) {
-		h.listGroupsCachePayload = nil
-		h.listGroupsCacheCount = 0
-		h.listGroupsCacheExpiresAt = time.Time{}
-		return nil, false
-	}
-	if len(h.listGroupsCachePayload) == 0 {
-		return nil, false
-	}
-
-	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
-		StructVersion: 2,
-		ExtraData:     append([]byte(nil), h.listGroupsCachePayload...),
-	}
-	binary.LittleEndian.PutUint32(resp.Data[0:4], h.listGroupsCacheCount)
-	return resp, true
+	return h.groupListCache.get()
 }
 
 func (h *Handler) listGroupsCacheSet(payload []byte, count uint32) {
 	if h.queries != nil {
 		return
 	}
-	h.listGroupsCacheMu.Lock()
-	defer h.listGroupsCacheMu.Unlock()
-
-	if h.listGroupsCacheTTL <= 0 {
-		return
-	}
-	h.listGroupsCachePayload = append(h.listGroupsCachePayload[:0], payload...)
-	h.listGroupsCacheCount = count
-	h.listGroupsCacheExpiresAt = time.Now().Add(h.listGroupsCacheTTL)
+	h.groupListCache.set(payload, count)
 }
 
 func (h *Handler) getUserGroups(username string) ([]uint32, error) {
@@ -1050,12 +980,12 @@ func (h *Handler) gidToSID(gid uint32) (string, error) {
 // NewHandler is the legacy/replay constructor. Production uses NewDomainHandler.
 func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
 	h := &Handler{adClient: adClient, handlerState: &handlerState{
-		domain:             domain,
-		dnsDomain:          dnsDomain,
-		protocolVersion:    protocolVersion,
-		config:             cfg,
-		listUsersCacheTTL:  30 * time.Second,
-		listGroupsCacheTTL: 30 * time.Second,
+		domain:          domain,
+		dnsDomain:       dnsDomain,
+		protocolVersion: protocolVersion,
+		config:          cfg,
+		userListCache:   listReplyCache{ttl: legacyListCacheTTL},
+		groupListCache:  listReplyCache{ttl: legacyListCacheTTL},
 	}}
 	return h
 }
