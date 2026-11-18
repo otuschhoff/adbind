@@ -1566,6 +1566,12 @@ group:          files winbind
 shadow:         files winbind
 ```
 
+The native Winbind and SSSD NSS responders process requests sequentially on each
+connection. They apply a socket I/O timeout to each request read and reply write,
+and a separate request timeout to dispatch. On Linux, a full Unix peer disconnect
+cancels active work; a write-side half-close still allows the pending reply.
+Winbind requires interface negotiation before other commands; SSSD does not.
+
 ### PAM Configuration
 
 Configure PAM for authentication. Edit `/etc/pam.d/common-auth` (Debian/Ubuntu) or `/etc/pam.d/system-auth` (Red Hat/CentOS):

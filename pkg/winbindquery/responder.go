@@ -3,22 +3,18 @@
 package winbindquery
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
-	"io"
 	"net"
 	"strings"
-	"time"
 	"unicode/utf8"
 
+	"github.com/otuschhoff/adbind/internal/nsssession"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
-	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/wins"
 )
 
@@ -89,74 +85,36 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 	return &Responder{profile: profile, borrow: borrow, limits: limits}, nil
 }
 
-func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
+// Serve handles a public Winbind connection, requiring interface negotiation
+// before dispatching other commands.
+func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
 	if ctx == nil || conn == nil {
 		return errors.New("native winbind requires a lifecycle and connection")
 	}
-	ctx, stopMonitor, err := netutil.QueryConnectionContext(ctx, conn)
-	if err != nil {
-		return err
-	}
-	defer func() { serveErr = errors.Join(serveErr, stopMonitor()) }()
-	stop := netutil.CloseOnCancel(ctx, conn)
-	defer stop()
-	var enumeration identityquery.EnumerationSession
-	defer enumeration.Close()
 	negotiated := false
-	for {
-		if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-			if ctx.Err() != nil {
-				return nil
+	return nsssession.Serve(ctx, conn, r.limits, nsssession.Protocol[*protocol.NativeWinbindRequest]{ //nolint:wrapcheck // Keep the existing transport error surface.
+		Name: "native winbind",
+		Read: r.profile.ReadRequest,
+		Respond: func(ctx context.Context, request *protocol.NativeWinbindRequest, enumeration *identityquery.EnumerationSession) ([]byte, nsssession.Exit, error) {
+			var reply []byte
+			var err error
+			if !negotiated && request.Command != 0 {
+				reply, err = protocol.MarshalNativeWinbindResponse(false, nil, nil)
+				err = errors.Join(err, queryError(identityquery.InvalidRequest, "interface negotiation is required"))
+			} else {
+				reply, err = r.respond(ctx, request, enumeration)
 			}
-			return err
-		}
-		request, err := r.profile.ReadRequest(conn)
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, io.EOF) {
-				return nil
+			negotiated = negotiated || request.Command == 0 && err == nil
+			switch {
+			case reply == nil:
+				return nil, nsssession.StopUnlessCanceled, err
+			case !negotiated:
+				return reply, nsssession.Stop, err
+			default:
+				return reply, nsssession.Continue, err
 			}
-			return fmt.Errorf("native winbind framing: %w", err)
-		}
-		start := time.Now()
-		requestCtx, cancel := context.WithTimeout(ctx, r.limits.RequestTimeout)
-		var reply []byte
-		var queryErr error
-		if !negotiated && request.Command != 0 {
-			reply, err = protocol.MarshalNativeWinbindResponse(false, nil, nil)
-			queryErr = errors.Join(err, queryError(identityquery.InvalidRequest, "interface negotiation is required"))
-		} else {
-			reply, queryErr = r.respond(requestCtx, request, &enumeration)
-		}
-		negotiated = negotiated || request.Command == 0 && queryErr == nil
-		request.Clear()
-		cancel()
-		observedErr := queryErr
-		if identityquery.CodeOf(queryErr) == identityquery.EnumerationEnd {
-			observedErr = nil
-		}
-		stats.ObserveRequest("nss", time.Since(start), observedErr, observedErr != nil)
-		if reply == nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return queryErr
-		}
-		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
-		}
-		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return fmt.Errorf("native winbind response: %w", err)
-		}
-		if !negotiated {
-			return queryErr
-		}
-	}
+		},
+	})
 }
 
 func queryError(code identityquery.Code, message string) error {
