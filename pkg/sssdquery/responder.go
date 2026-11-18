@@ -7,18 +7,15 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
-	"io"
 	"net"
 	"net/netip"
 	"strings"
-	"time"
 	"unicode/utf8"
 
+	"github.com/otuschhoff/adbind/internal/nsssession"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
-	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 const (
@@ -120,67 +117,23 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 	return &Responder{profile: profile, borrow: borrow, limits: limits}, nil
 }
 
-func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
+// Serve handles an SSSD NSS connection without requiring version negotiation.
+func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
 	if ctx == nil || conn == nil {
 		return errors.New("SSSD NSS requires a lifecycle and connection")
 	}
-	ctx, stopMonitor, err := netutil.QueryConnectionContext(ctx, conn)
-	if err != nil {
-		return err
-	}
-	defer func() { serveErr = errors.Join(serveErr, stopMonitor()) }()
-	stop := netutil.CloseOnCancel(ctx, conn)
-	defer stop()
-	var enumeration identityquery.EnumerationSession
-	defer enumeration.Close()
-	for {
-		if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-			if ctx.Err() != nil {
-				return nil
+	return nsssession.Serve(ctx, conn, r.limits, nsssession.Protocol[*protocol.SSSDRequest]{ //nolint:wrapcheck // Keep the existing transport error surface.
+		Name: "SSSD NSS",
+		Read: r.profile.ReadRequest,
+		Respond: func(ctx context.Context, request *protocol.SSSDRequest, enumeration *identityquery.EnumerationSession) ([]byte, nsssession.Exit, error) {
+			reply, err := r.respond(ctx, request, enumeration)
+			command, _ := r.profile.Command(request.Command)
+			if reply != nil && snapshotFailed(command, err) {
+				return reply, nsssession.StopUnlessCanceled, err
 			}
-			return err
-		}
-		request, err := r.profile.ReadRequest(conn)
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, io.EOF) {
-				return nil
-			}
-			return fmt.Errorf("SSSD NSS framing: %w", err)
-		}
-		start := time.Now()
-		requestCtx, cancel := context.WithTimeout(ctx, r.limits.RequestTimeout)
-		reply, queryErr := r.respond(requestCtx, request, &enumeration)
-		command, _ := r.profile.Command(request.Command)
-		enumerationFailed := snapshotFailed(command, queryErr)
-		request.Clear()
-		cancel()
-		observedErr := queryErr
-		if identityquery.CodeOf(queryErr) == identityquery.EnumerationEnd {
-			observedErr = nil
-		}
-		stats.ObserveRequest("nss", time.Since(start), observedErr, observedErr != nil)
-		if reply == nil {
-			return queryErr
-		}
-		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
-		}
-		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return fmt.Errorf("SSSD NSS response: %w", err)
-		}
-		if enumerationFailed {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return queryErr
-		}
-	}
+			return reply, nsssession.Continue, err
+		},
+	})
 }
 
 func queryError(code identityquery.Code, text string) error {

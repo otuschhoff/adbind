@@ -1,0 +1,118 @@
+// Package nsssession runs the shared stream lifecycle of the native NSS responders.
+package nsssession
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/stats"
+)
+
+// Exit specifies the adapter's decision after any reply has been written.
+type Exit uint8
+
+const (
+	// Continue reads the next frame after a reply.
+	Continue Exit = iota
+	// Stop returns the dispatch error after a reply.
+	Stop
+	// StopUnlessCanceled returns the dispatch error only while the connection is live.
+	StopUnlessCanceled
+)
+
+// Protocol supplies framing and dispatch. A nil reply always ends the session.
+type Protocol[T interface{ Clear() }] struct {
+	Name    string
+	Read    func(io.Reader) (T, error)
+	Respond func(context.Context, T, *identityquery.EnumerationSession) ([]byte, Exit, error)
+}
+
+// Serve runs sequential exchanges on a borrowed connection. The caller still
+// owns the normal close; lifecycle cancellation interrupts the connection.
+func Serve[T interface{ Clear() }](
+	ctx context.Context,
+	conn net.Conn,
+	limits netutil.Limits,
+	protocol Protocol[T],
+) (serveErr error) {
+	ctx, stopMonitor, err := netutil.QueryConnectionContext(ctx, conn)
+	if err != nil {
+		return err //nolint:wrapcheck // Preserve the disconnect monitor's diagnostic.
+	}
+	defer func() { serveErr = errors.Join(serveErr, stopMonitor()) }()
+	stopClose := netutil.CloseOnCancel(ctx, conn)
+	defer stopClose()
+	var enumeration identityquery.EnumerationSession
+	defer enumeration.Close()
+	for {
+		if err := conn.SetReadDeadline(time.Now().Add(limits.IOTimeout)); err != nil {
+			return liveError(ctx, err)
+		}
+		request, err := protocol.Read(conn)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return liveError(ctx, fmt.Errorf("%s framing: %w", protocol.Name, err))
+		}
+		reply, exit, queryErr := protocol.respond(ctx, limits.RequestTimeout, request, &enumeration)
+		if err := writeReply(conn, limits.IOTimeout, protocol.Name, reply); err != nil {
+			return liveError(ctx, err)
+		}
+		if exit == StopUnlessCanceled {
+			return liveError(ctx, queryErr)
+		}
+		if reply == nil || exit == Stop {
+			return queryErr
+		}
+	}
+}
+
+func (p Protocol[T]) respond(
+	ctx context.Context,
+	timeout time.Duration,
+	request T,
+	enumeration *identityquery.EnumerationSession,
+) ([]byte, Exit, error) {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	reply, exit, err := p.Respond(ctx, request, enumeration)
+	request.Clear()
+	cancel()
+	observe(start, err)
+	return reply, exit, err
+}
+
+func writeReply(conn net.Conn, timeout time.Duration, name string, reply []byte) error {
+	if reply == nil {
+		return nil
+	}
+	if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		return err //nolint:wrapcheck // Deadline failures historically have no framing prefix.
+	}
+	if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
+		return fmt.Errorf("%s response: %w", name, err)
+	}
+	return nil
+}
+
+func liveError(ctx context.Context, err error) error {
+	if ctx.Err() == nil {
+		return err
+	}
+	return nil
+}
+
+func observe(start time.Time, err error) {
+	if identityquery.CodeOf(err) == identityquery.EnumerationEnd {
+		err = nil
+	}
+	stats.ObserveRequest("nss", time.Since(start), err, err != nil)
+}

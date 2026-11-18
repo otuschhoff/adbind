@@ -3140,14 +3140,28 @@ consumer passed. Windows amd64 and arm64 SDK and combined consumer tests
 cross-compiled. Changed-line lint was clean; the unfiltered lint gate still
 reported 477 findings.
 
-Further candidates are:
+**Native Winbind and SSSD stream lifecycle extraction complete.**
+[The internal NSS stream owner](internal/nsssession/session.go) runs the common
+disconnect monitor, socket deadlines, request budget, frame clearing, request
+accounting, and checked reply write. The existing query owner still controls
+admission and normal socket close. The responders retain framing, Winbind's
+negotiation gate, SSSD's optional version exchange, and protocol-specific
+enumeration failure handling. The transport characterization passed on both
+the original and refactored responders: clean EOF, back-to-back frames,
+truncation, deadline setter errors, short writes, and cancellation during
+write. Repeated focused race tests, root build and vet, changed-line lint,
+and Windows amd64 cross-compilation passed.
 
-- Request monitor/deadline/write/timing mechanics in
-  [native responders](pkg/winbindquery/responder.go):92-159 and
-  [SSSD responders](pkg/sssdquery/responder.go):123-183. Reuse existing work/query
-  owners, preserving negotiation and enumeration semantics.
-- Typed/legacy branches in [compatibility handlers](pkg/handlers/handler.go);
-  remove only after caller and parity evidence, not because files are large.
+The full normal suite remains blocked by five Linux process tests timing out
+before the initial metadata scans and by the DNS exported-surface fingerprint
+mismatch. The same six test failures reproduced on unchanged `e9e5445`.
+The first maintained race pass hit the same process and DNS failures, then
+reached the application package's 120-second timeout; later passes did not run.
+No live directory or hosted-client qualification was performed.
+
+The remaining R5 candidate is the typed/legacy branching in
+[compatibility handlers](pkg/handlers/handler.go). Remove it only after
+caller and parity evidence, not because files are large.
 
 **Exit:** demonstrate the same mechanism, establish failure parity, extract
 one mechanic, then verify both adapters and wire/ABI fixtures. Do not build
