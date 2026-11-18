@@ -2282,6 +2282,23 @@ Shuffled decoder/protocol tests, ten decoder race passes, scoped vet,
 Linux builds, and Windows amd64 compile-only tests passed. Changed-line
 lint reported six baseline complexity findings and no new findings.
 
+**Decoder show packet totals.** At `3bab47d`, `show` counted packets
+without applying `--cmd`; with both filters, it could print a nonzero
+total for an empty selection. Counting and streaming rendering now
+share the same packet walk. Numbering remains relative to the command
+selection, before applying `--packet`. The count pass skips warnings and
+display-only command names and does not buffer the rendered report.
+Comparison and replay are unchanged.
+
+The regression reproduced five erroneous totals on baseline. It now
+checks exact counts, packet numbers, trace line numbers, coalescing,
+early reads, text filtering, and incomplete-write warnings. Across 64
+built `show` combinations, 48 totals changed; every other output byte
+and exit status matched baseline. Built compare and help matched, and
+failed report writes still exited nonzero. Shuffled decoder/protocol
+tests, ten decoder race passes, scoped vet, changed-line lint, Linux
+command builds, and Windows amd64 compile-only tests passed.
+
 #### Configuration filesystem causes (2026-11-17)
 
 **Source:** `17ba0af` plus this bounded batch. Filesystem failures were

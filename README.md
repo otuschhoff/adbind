@@ -1654,6 +1654,11 @@ Large ranges are stored without expanding every number. An empty packet
 filter selects all packets; an empty mismatch list ignores no mismatches.
 `--cmd` still accepts individual command IDs only.
 
+In a completed `show` report, `packets:` counts the packet sections that
+follow after all filters. Packet numbers are assigned after command
+filtering and before `--packet` selection, so the numbers can have gaps.
+Warnings are not counted as packets.
+
 Packet hexdumps are off by default. Pass `--dump-packet` to include them in
 decoded packet details; it does not override redaction.
 `compare` interprets each recording with its own invocation hints and
