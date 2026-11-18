@@ -4,8 +4,18 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/protocol"
+)
+
+// Budget four text bytes per octal-escaped frame byte, including the decoder's
+// legacy fixed-frame allowance, plus room for strace's syscall metadata.
+const (
+	traceLineMetadataBytes = 256
+	maxTraceLineBytes      = 4*(protocol.WINBINDD_MAX_EXTRA_DATA+traceFrameAllowanceBytes) + traceLineMetadataBytes
 )
 
 // parseStrace extracts wbinfo execve args and fd=3 read/write packets.
@@ -16,10 +26,20 @@ func parseStrace(path string) ([]string, []stracePacket, error) {
 	}
 	defer file.Close()
 
+	return scanStrace(path, file)
+}
+
+func scanStrace(path string, input io.Reader) ([]string, []stracePacket, error) {
 	var wbinfoArgs []string
 	var packets []stracePacket
 
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(nil, maxTraceLineBytes+len("\r\n"))
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		// Scanner also sets atEOF on read failures. Only a real EOF can
+		// complete an unterminated line.
+		return scanTraceLine(data, atEOF && scanner.Err() == nil)
+	})
 	lineNum := 0
 	for scanner.Scan() {
 		lineNum++
@@ -41,10 +61,26 @@ func parseStrace(path string) ([]string, []stracePacket, error) {
 	}
 
 	if err := scanner.Err(); err != nil {
-		return wbinfoArgs, nil, err
+		if errors.Is(err, bufio.ErrTooLong) {
+			return wbinfoArgs, nil, fmt.Errorf("%s:%d: strace line exceeds %d bytes: %w", path, lineNum+1, maxTraceLineBytes, err)
+		}
+		return wbinfoArgs, nil, fmt.Errorf("%s:%d: read strace: %w", path, lineNum+1, err)
 	}
 
 	return wbinfoArgs, packets, nil
+}
+
+func scanTraceLine(data []byte, atEOF bool) (int, []byte, error) {
+	advance, line, _ := bufio.ScanLines(data, atEOF) // ScanLines never returns an error.
+	lineBytes := len(line)
+	if advance > 0 && data[advance-1] != '\n' {
+		// ScanLines strips a bare final CR; it is not a CRLF delimiter.
+		lineBytes = advance
+	}
+	if lineBytes > maxTraceLineBytes {
+		return 0, nil, bufio.ErrTooLong
+	}
+	return advance, line, nil
 }
 
 // parseExecveArgs returns wbinfo argv details from an execve strace line.

@@ -2243,6 +2243,26 @@ invocations matched baseline stdout, stderr and status with working writers.
 Shuffled decoder/protocol tests, ten decoder race passes, scoped vet,
 changed-line lint, Linux builds and Windows amd64 compile-only tests passed.
 
+**Decoder long trace lines.** At `3625a77`, the default 64 KiB scanner
+rejected a valid, fully octal-escaped Winbind response with maximum native
+sideband data. The shared parser now grows its scan buffer on demand and
+accepts up to 4,210,944 encoded bytes per physical line: four bytes for
+each byte of the 1 MiB sideband allowance and 4,096-byte trace frame
+allowance, plus 256 bytes of syscall metadata. LF and CRLF do not count
+toward that limit. Oversized lines report the path, one-based line number,
+and cap without trace contents. Read errors preserve their cause. Input
+failures return no partial packet report and cannot reach replay dialing;
+wire framing, replay admission, and request delivery are unchanged.
+
+Offline checks covered exact and one-byte-over limits with LF, CRLF, and
+EOF; byte-for-byte response decoding; malformed and failed reads; both
+comparison inputs; and zero replay dials on rejection. Built short-input
+`show`, `compare`, and help matched baseline stdout, stderr, and status.
+Built `show` and `compare` accepted the long recording; all three commands
+rejected oversized input with empty stdout. Shuffled decoder/protocol tests,
+ten decoder race passes, scoped vet, changed-line lint, Linux command builds,
+and Windows amd64 compile-only tests passed.
+
 #### Configuration filesystem causes (2026-11-17)
 
 **Source:** `17ba0af` plus this bounded batch. Filesystem failures were
