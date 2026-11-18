@@ -17,6 +17,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"github.com/spf13/cobra"
 
+	"github.com/otuschhoff/adbind/internal/diagoutput"
 	appconfig "github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -32,8 +33,7 @@ func main() {
 
 func diagnosticExitCode(ctx context.Context, cmd *cobra.Command) int {
 	if err := cmd.ExecuteContext(ctx); err != nil {
-		// Stderr can be the source of the failure; the exit code still reports it.
-		cmd.PrintErrln(err)
+		diagoutput.PrintError(ctx, cmd.ErrOrStderr(), err)
 		return 1
 	}
 	return 0

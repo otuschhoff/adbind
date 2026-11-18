@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/otuschhoff/adbind/internal/diagoutput"
 	"github.com/otuschhoff/adbind/pkg/dns"
 )
 
@@ -128,7 +129,10 @@ func (p lifecycle) run(ctx context.Context, out io.Writer, newLookup func(dns.Se
 			start = time.Now()
 		}
 	}
-	return writeReport(ctx, out, successReport)
+	if err := diagoutput.WriteReport(ctx, out, successReport); err != nil {
+		return fmt.Errorf("write DNS diagnostic output: %w", err)
+	}
+	return nil
 }
 
 func (s liveStage) run(
