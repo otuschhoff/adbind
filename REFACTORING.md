@@ -826,6 +826,8 @@ socket owner, and service-ticket boundaries and SPN attempts observe cancellatio
 Both handlers' Login calls and every diagnostic TGS acquisition now have pre/post
 cancellation guards. Both final Kerberos reports are now checked stderr writes
 after operation cleanup; write failures return a nonzero command status.
+Both handlers' diagnostic progress and injected Kerberos client logs now use
+the same cancelable Linux anonymous-pipe output path.
 The `krbdiag` process now converts OS interrupts (and Unix `SIGTERM`) into
 command cancellation. Active Kerberos UDP/TCP exchanges now abort and drain
 with their ticket call. Local Kerberos and GSSAPI stages now cooperate at
@@ -1389,6 +1391,36 @@ Normal tests, 20 shuffled race runs, and vet passed for both diagnostic
 commands and the shared output writer. Linux/Windows changed-line lint,
 command builds, and Windows test cross-compilation passed. No live DNS or
 directory service was used for this phase.
+
+#### Kerberos diagnostic progress output on Linux pipes
+
+**Complete for diagnostic-owned `krbdiag` progress.** Both handlers route
+progress and the injected Kerberos client logger through one command-owned
+stderr writer. It preserves the message order on synchronous paths and the
+client's prefix and timestamps. The first failed write stops later operation
+admission, including alternate SPN attempts. Client callbacks cannot return
+logger errors, so the owner records the failure and merges it with the
+operation and cleanup errors before the command can report success. Client
+destruction remains synchronous. The owner joins admitted output and prevents
+late renewal callbacks from reaching the sink; it does not change the pinned
+client's renewal lifecycle.
+
+Before the fix, Linux subprocesses with an undrained inherited pipe stalled
+until an independent watchdog killed them in both real CLI entry paths and
+in a callback through the pinned Kerberos client's logger. Those cases now
+exit with status 1 before the pipe is drained, preserve inherited descriptor
+flags, and leave only a partial progress line, without replay or a secondary
+write to aliased stderr. Offline controls also cover direct write failures,
+callback short writes, cancellation causes, SPN admission, cleanup-only
+failure, and healthy output order.
+
+Only Linux anonymous byte-stream pipes support in-flight write cancellation.
+Other sinks remain synchronous; ordinary errors and shared application
+logging (including optional LDAP trust warnings) retain their existing paths.
+Offline qualification passed normal tests, 20 shuffled race runs, and vet
+for the diagnostic packages; Linux and Windows changed-line lint and command
+builds passed, and the Windows tests cross-compiled. No live DNS, KDC, or
+directory service was used.
 
 ### Configuration formatting and exported-contract closure: 50-occurrence target
 
