@@ -534,6 +534,11 @@ func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV) {
 }
 
 func (r *Router) updateSiteSRV(site string, addrs []*net.SRV, resolve func(string) ([]string, error)) {
+	hosts := siteSRVHosts(addrs)
+	r.updateResolvedSite(site, hosts, resolveHostsParallel(hosts, resolve))
+}
+
+func siteSRVHosts(addrs []*net.SRV) []string {
 	ordered := orderSRV(addrs)
 	hosts := make([]string, 0, len(ordered))
 	for _, addr := range ordered {
@@ -543,11 +548,18 @@ func (r *Router) updateSiteSRV(site string, addrs []*net.SRV, resolve func(strin
 		}
 		hosts = append(hosts, host)
 	}
+	return hosts
+}
 
-	resolvedByHost := resolveHostsParallel(hosts, resolve)
+// UpdateResolvedSiteSRV applies site records without resolving any targets.
+// Addresses are keyed by lowercase host names without a trailing dot.
+func (r *Router) UpdateResolvedSiteSRV(site string, records []*net.SRV, addresses map[string][]string) {
+	r.updateResolvedSite(site, siteSRVHosts(records), addresses)
+}
+
+func (r *Router) updateResolvedSite(site string, hosts []string, addresses map[string][]string) {
 	for _, host := range hosts {
-		ips := resolvedByHost[strings.ToLower(host)]
-		r.upsertLocalSite(host, ips)
+		r.upsertLocalSite(host, addresses[strings.ToLower(host)])
 	}
 	r.SetLocalSite(site)
 	r.persist()

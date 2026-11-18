@@ -9,10 +9,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,8 +22,95 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 )
+
+func TestOptimizeSiteDNSPublishesOnlyLiveLookups(t *testing.T) {
+	for _, mode := range []string{"success", "canceled"} {
+		t.Run(mode, func(t *testing.T) {
+			tiers := dns.NewServerTierManager(0)
+			domain := mode + ".site-optimization.invalid"
+			const site = "Test, Site"
+			prior := []string{"192.0.2.1"}
+			tiers.SetSiteServers(domain, site, prior)
+			left, right := net.Pipe()
+			conn := ldap.NewConn(left, false)
+			conn.Start()
+			t.Cleanup(func() {
+				if err := right.Close(); err != nil {
+					t.Error(err)
+				}
+				if err := conn.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			deadline, _ := ctx.Deadline()
+			if err := right.SetDeadline(deadline); err != nil {
+				t.Fatal(err)
+			}
+			server := make(chan error, 1)
+			go func() { server <- replyToSiteServerSearch(right) }()
+			client := &ADClient{dnsDomain: domain, baseDN: "DC=example,DC=invalid", conn: conn}
+			calls := 0
+			err := client.optimizeSiteDNS(ctx, site, func(ctx context.Context, name string) ([]string, error) {
+				calls++
+				if got, _ := ctx.Deadline(); got != deadline || name != "dc1."+domain {
+					t.Errorf("target lookup deadline/name = %v/%q", got, name)
+				}
+				if mode == "canceled" {
+					cancel()
+				}
+				return []string{"192.0.2.2"}, nil
+			}, tiers)
+			if serverErr := <-server; serverErr != nil {
+				t.Fatal(serverErr)
+			}
+			if calls != 1 {
+				t.Fatalf("host lookup count = %d, want 1", calls)
+			}
+			want := []string{"192.0.2.2"}
+			if mode == "canceled" {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("optimization after cancellation = %v", err)
+				}
+				want = prior
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if got := tiers.SiteServers(domain, site); !slices.Equal(got, want) {
+				t.Fatalf("published site servers = %v, want %v", got, want)
+			}
+			if conn.IsClosing() {
+				t.Fatal("optimization closed the shared connection")
+			}
+		})
+	}
+}
+
+func replyToSiteServerSearch(peer net.Conn) error {
+	request, err := ber.ReadPacket(peer)
+	if err != nil {
+		return err
+	}
+	entryMessage := ber.NewSequence("message")
+	id, ok := request.Children[0].Value.(int64)
+	if !ok {
+		return errors.New("invalid request message id")
+	}
+	entryMessage.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, "id"))
+	entry := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchResultEntry, nil, "entry")
+	entry.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "CN=dc1,DC=example,DC=invalid", "dn"))
+	entry.AppendChild(ber.NewSequence("attributes"))
+	entryMessage.AppendChild(entry)
+	if _, err := peer.Write(entryMessage.Bytes()); err != nil {
+		return err
+	}
+	writeTestLDAPResult(peer, id, ldap.ApplicationSearchResultDone, 0)
+	return nil
+}
 
 func TestPasswordAuthenticationRequiresTLS(t *testing.T) {
 	config := ldapTLSConfig("dc.example.test.")
