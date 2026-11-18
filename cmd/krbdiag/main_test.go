@@ -1101,6 +1101,7 @@ func TestDiagnosticServiceTicketBoundaries(t *testing.T) {
 					cancel(cause)
 				}
 				calls := 0
+				keyBytes := []byte{0, 0xff}
 				ticket, key, err := diagnosticServiceTicket(ctx, "ldap/dc", func(spn string) (messages.Ticket, types.EncryptionKey, error) {
 					calls++
 					if spn != "ldap/dc" {
@@ -1118,7 +1119,9 @@ func TestDiagnosticServiceTicketBoundaries(t *testing.T) {
 					if test.fail {
 						acquireErr = ticketCause
 					}
-					return messages.Ticket{Realm: "TEST"}, types.EncryptionKey{KeyType: 18, KeyValue: []byte{0, 0xff}}, acquireErr
+					var ticket messages.Ticket
+					ticket.Realm = "TEST"
+					return ticket, types.EncryptionKey{KeyType: 18, KeyValue: keyBytes}, acquireErr
 				})
 				wantCalls := 1
 				if test.before {
@@ -1141,8 +1144,15 @@ func TestDiagnosticServiceTicketBoundaries(t *testing.T) {
 				if test.fail && !errors.Is(err, ticketCause) {
 					t.Fatalf("ticket boundary dropped transport failure: %v", err)
 				}
-				if calls == 1 && (ticket.Realm != "TEST" || key.KeyType != 18 || !bytes.Equal(key.KeyValue, []byte{0, 0xff})) {
+				if test.before || test.during {
+					if ticket.Realm != "" || key.KeyType != 0 || key.KeyValue != nil {
+						t.Fatal("canceled ticket boundary published acquired values")
+					}
+				} else if ticket.Realm != "TEST" || key.KeyType != 18 || !bytes.Equal(key.KeyValue, keyBytes) {
 					t.Fatal("ticket boundary changed acquired values")
+				}
+				if !bytes.Equal(keyBytes, []byte{0, 0xff}) {
+					t.Fatal("ticket boundary mutated the borrowed key")
 				}
 			})
 		})
@@ -1524,7 +1534,7 @@ func TestDiagnosticLDAPBindCancellation(t *testing.T) {
 					result <- runDiagnosticLDAPSession(ctx, conn, client, func() error {
 						_, err := trySPNCandidates(ctx, []string{"ldap/one", "ldap/must-not-attempt"}, "bind phase", func(spn string) error {
 							attemptCalls++
-							return conn.GSSAPIBind(gssClient, spn, "")
+							return bindDiagnosticGSS(ctx, conn, gssClient, spn)
 						})
 						return err
 					})
