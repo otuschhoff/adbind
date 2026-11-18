@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -39,32 +41,63 @@ func (d *Domain) StartDomainInfoScanner(opts DomainInfoScannerOptions) {
 	if d == nil {
 		return
 	}
-	interval := opts.SiteRefreshInterval
-	if interval <= 0 {
-		interval = 24 * time.Hour
+	d.startDomainInfoScanner(opts, d.refreshDomainInfo)
+}
+
+func (d *Domain) startDomainInfoScanner(opts DomainInfoScannerOptions, refresh func(context.Context, time.Duration, bool)) {
+	if opts.SiteRefreshInterval <= 0 {
+		opts.SiteRefreshInterval = 24 * time.Hour
 	}
 
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	select {
+	case <-d.stopCh:
+		return
+	default:
+	}
 	d.domainInfoScanOnce.Do(func() {
-		d.wg.Add(1)
-		go func() {
-			defer d.wg.Done()
-			logging.Infof("[DOMAIN] Starting domain info scanner (interval=%s)", interval)
-			d.refreshDomainInfo(interval, opts.EnableCLDAP)
-			logging.Infof("[DOMAIN] Initial domain info scan completed (domain=%s)", d.dnsDomain)
-
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					d.refreshDomainInfo(interval, opts.EnableCLDAP)
-				case <-d.stopCh:
-					logging.Infof("[DOMAIN] Stopping domain info scanner")
-					return
-				}
-			}
-		}()
+		d.wg.Go(func() { d.runDomainInfoScanner(opts, refresh) })
 	})
+}
+
+func (d *Domain) runDomainInfoScanner(opts DomainInfoScannerOptions, refresh func(context.Context, time.Duration, bool)) {
+	parent := d.lifecycleCtx
+	if d.requestCtx != nil || parent == nil {
+		parent = d.queryContext()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	if d.requestCtx != nil && d.lifecycleCtx != nil {
+		stop := context.AfterFunc(d.lifecycleCtx, cancel)
+		defer stop()
+		if d.lifecycleCtx.Err() != nil {
+			return
+		}
+	}
+	interval := opts.SiteRefreshInterval
+	if ctx.Err() != nil {
+		return
+	}
+	logging.Infof("[DOMAIN] Starting domain info scanner (interval=%s)", interval)
+	defer logging.Infof("[DOMAIN] Stopping domain info scanner")
+	refresh(ctx, interval, opts.EnableCLDAP)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for d.waitForDomainInfoScan(ctx, ticker.C) {
+		refresh(ctx, interval, opts.EnableCLDAP)
+	}
+}
+
+func (d *Domain) waitForDomainInfoScan(ctx context.Context, ticks <-chan time.Time) bool {
+	select {
+	case <-ticks:
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	case <-d.stopCh:
+		return false
+	}
 }
 
 // DomainInfoSnapshot returns cached metadata for a domain key.
@@ -107,19 +140,13 @@ func (d *Domain) UpsertDomainInfo(domain string, info DomainInfo) {
 	d.domainInfoCacheMu.Unlock()
 }
 
-func (d *Domain) refreshDomainInfo(siteInterval time.Duration, enableCLDAP bool) {
+func (d *Domain) refreshDomainInfo(ctx context.Context, siteInterval time.Duration, enableCLDAP bool) {
+	if ctx.Err() != nil {
+		return
+	}
 	client, release := d.pickClient()
 	defer release()
 	if client == nil {
-		return
-	}
-	ctx, cancel := context.WithCancel(d.queryContext())
-	defer cancel()
-	if d.lifecycleCtx != nil {
-		stop := context.AfterFunc(d.lifecycleCtx, cancel)
-		defer stop()
-	}
-	if ctx.Err() != nil {
 		return
 	}
 	client = client.WithContext(ctx)
@@ -160,7 +187,7 @@ func (d *Domain) refreshDomainInfoForDomain(ctx context.Context, client *ldapcli
 			guid, err = client.GetTrustedDomainGUID(target.domain)
 		}
 		if err == nil {
-			d.updateDomainInfo(key, func(info *DomainInfo) {
+			d.updateDomainInfo(ctx, key, func(info *DomainInfo) {
 				info.GUID = guid
 				info.GUIDFetched = true
 			})
@@ -183,7 +210,7 @@ func (d *Domain) refreshDomainInfoForDomain(ctx context.Context, client *ldapcli
 			}
 		}
 		if forest != "" {
-			d.updateDomainInfo(key, func(info *DomainInfo) {
+			d.updateDomainInfo(ctx, key, func(info *DomainInfo) {
 				info.Forest = forest
 				info.ForestFetched = true
 			})
@@ -242,15 +269,22 @@ func (d *Domain) refreshDomainInfoForDomain(ctx context.Context, client *ldapcli
 	}
 
 	if target.joined && clientSite != "" {
-		ldapclient.SetDomainSitePreferenceWithMatchedIP(target.domain, clientSite, matchedIP)
-		_ = client.OptimizeDNSServersForSite(clientSite)
+		siteCtx, cancel := context.WithTimeout(ctx, dns.LookupTimeout)
+		defer cancel()
+		if err := dcrouter.RefreshSitePreference(siteCtx, target.domain, clientSite, matchedIP); err != nil {
+			logging.Debugf("[DOMAIN] Site routing refresh for %s: %v", target.domain, err)
+		}
+		if err := client.OptimizeDNSServersForSiteContext(siteCtx, clientSite); err != nil {
+			logging.Debugf("[DOMAIN] Site DNS optimization for %s: %v", target.domain, err)
+		}
+		ctx = siteCtx
 	}
 
 	if ctx.Err() != nil {
 		return
 	}
 	updatedAt := time.Now().UTC()
-	d.updateDomainInfo(key, func(info *DomainInfo) {
+	d.updateDomainInfo(ctx, key, func(info *DomainInfo) {
 		info.Sites = sites
 		info.ClientSite = clientSite
 		info.SitesLastScan = updatedAt
@@ -284,10 +318,13 @@ func (d *Domain) getDomainsForInfoLookup() []domainInfoTarget {
 	return result
 }
 
-func (d *Domain) updateDomainInfo(domainKey string, update func(*DomainInfo)) {
+func (d *Domain) updateDomainInfo(ctx context.Context, domainKey string, update func(*DomainInfo)) {
 	d.domainInfoCacheMu.Lock()
 	defer d.domainInfoCacheMu.Unlock()
 
+	if ctx.Err() != nil {
+		return
+	}
 	info, ok := d.domainInfoCache[domainKey]
 	if !ok || info == nil {
 		info = &DomainInfo{}

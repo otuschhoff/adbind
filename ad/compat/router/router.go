@@ -1,6 +1,10 @@
 package router
 
-import "github.com/otuschhoff/adbind/ad/internal/route"
+import (
+	"context"
+
+	"github.com/otuschhoff/adbind/ad/internal/route"
+)
 
 type DCRole = route.DCRole
 type OnDcAdd = route.OnDcAdd
@@ -21,6 +25,14 @@ type FailureKind = route.FailureKind
 type Options = route.Options
 type State = route.State
 type SavedDC = route.SavedDC
+
+// HostResult holds the addresses or error for one resolved target.
+type HostResult = route.HostResult
+
+// ResolveHosts resolves targets with the router's bounded, joined worker pool.
+func ResolveHosts(ctx context.Context, hosts []string, lookup func(context.Context, string) ([]string, error)) map[string]HostResult {
+	return route.ResolveHosts(ctx, hosts, lookup)
+}
 
 const (
 	DCRoleLDAP           = route.DCRoleLDAP

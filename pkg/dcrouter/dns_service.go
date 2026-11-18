@@ -137,9 +137,12 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 		markRoleAfterTCPCheck(router, host, port, DCRoleLDAP, func(host string, port uint16) bool { return canDialTCPContext(ctx, host, port) })
 	}
 	if site := GetDomainSite(dnsDomain); site != "" {
-		_, siteRecords, siteErr := resolver.LookupSRV(ctx, fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain))
-		if siteErr == nil && len(siteRecords) > 0 {
-			router.UpdateSiteSRVWithResolver(site, siteRecords, resolve)
+		answer, siteErr := lookupSite(ctx, dnsDomain, site, resolver)
+		if err := ctx.Err(); err != nil {
+			return "", fmt.Errorf("discover ldap site: %w", err)
+		}
+		if siteErr == nil && len(answer.records) > 0 {
+			router.UpdateResolvedSiteSRV(site, answer.records, answer.addresses)
 		}
 	}
 

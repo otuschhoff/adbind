@@ -2,11 +2,15 @@ package dcrouter
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 
+	routeadapter "github.com/otuschhoff/adbind/ad/compat/router"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 var (
@@ -50,27 +54,56 @@ func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP 
 	if domain == "" || site == "" {
 		return
 	}
-	lowerDomain := storeDomainSitePreference(domain, site, matchedIP)
-	UpdateSiteDNSServersFromSRV(lowerDomain, site)
-	UpdateRouterSite(lowerDomain, GetDomainRouter(lowerDomain))
-	PersistStateToPersistStore()
+	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
+	defer cancel()
+	if err := RefreshSitePreference(ctx, domain, site, matchedIP); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil {
+			// The compatibility setter records local detection even if DNS times out.
+			siteMu.Lock()
+			storeDomainSitePreference(strings.ToLower(domain), site, matchedIP)
+			siteMu.Unlock()
+			PersistStateToPersistStore()
+		}
+		logging.Debugf("Site preference DNS refresh for %s: %v", domain, err)
+	}
 }
 
-func storeDomainSitePreference(domain string, site string, matchedIP string) string {
-	lowerDomain := strings.ToLower(domain)
-	if lowerDomain == "" || site == "" {
-		return ""
+// RefreshSitePreference uses the caller's budget for discovery and publishes
+// the detected preference only if that budget is still live.
+func RefreshSitePreference(ctx context.Context, domain, site, matchedIP string) error {
+	if domain == "" || site == "" {
+		return nil
 	}
+	return refreshSitePreference(ctx, domain, site, matchedIP, lookupGlobalSite)
+}
+
+func refreshSitePreference(ctx context.Context, domain, site, matchedIP string, lookup func(context.Context, string, string) (siteAnswer, error)) error {
+	key := strings.ToLower(domain)
+	answer, lookupErr := lookup(ctx, key, site)
 	siteMu.Lock()
-	domainSiteName[lowerDomain] = site
-	if matchedIP = strings.TrimSpace(matchedIP); matchedIP != "" {
-		domainSiteIP[lowerDomain] = matchedIP
-	} else {
-		delete(domainSiteIP, lowerDomain)
+	if err := ctx.Err(); err != nil {
+		siteMu.Unlock()
+		return fmt.Errorf("publish site preference: %w", err)
 	}
+	// A non-cancellation lookup error does not invalidate the locally detected site.
+	storeDomainSitePreference(key, site, matchedIP)
+	storeSiteAddresses(key, answer)
 	siteMu.Unlock()
+	if len(answer.records) > 0 {
+		GetDomainRouter(key).UpdateResolvedSiteSRV(site, answer.records, answer.addresses)
+	}
 	PersistStateToPersistStore()
-	return lowerDomain
+	return lookupErr
+}
+
+// Caller holds siteMu.
+func storeDomainSitePreference(key, site, matchedIP string) {
+	domainSiteName[key] = site
+	if matchedIP = strings.TrimSpace(matchedIP); matchedIP != "" {
+		domainSiteIP[key] = matchedIP
+	} else {
+		delete(domainSiteIP, key)
+	}
 }
 
 // UpdateSiteDNSServersFromSRV discovers DNS servers for a site and caches them.
@@ -79,86 +112,87 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 	if dnsDomain == "" || site == "" {
 		return
 	}
-	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
 	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
 	defer cancel()
-	if !dns.IsResolverInitialized() {
-		return
-	}
-	resolver := dns.GetResolver()
-	_, addrs, err := resolver.LookupSRV(ctx, service)
-	if err != nil || len(addrs) == 0 {
-		return
-	}
-
-	seenHost := make(map[string]struct{})
-	hosts := make([]string, 0, len(addrs))
-	for _, addr := range addrs {
-		host := strings.TrimSuffix(addr.Target, ".")
-		if host == "" {
-			continue
-		}
-		if _, ok := seenHost[host]; ok {
-			continue
-		}
-		seenHost[host] = struct{}{}
-		hosts = append(hosts, host)
-	}
-
-	type hostLookupResult struct {
-		host string
-		ips  []string
-		err  error
-	}
-
-	results := make(chan hostLookupResult, len(hosts))
-	var wg sync.WaitGroup
-	concurrency := 8
-	if len(hosts) < concurrency {
-		concurrency = len(hosts)
-	}
-	if concurrency < 1 {
-		concurrency = 1
-	}
-	sem := make(chan struct{}, concurrency)
-
-	for _, host := range hosts {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			sem <- struct{}{}
-			ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
-			ips, err := resolver.LookupHost(ctx, host)
-			cancel()
-			<-sem
-			results <- hostLookupResult{host: host, ips: ips, err: err}
-		}()
-	}
-
-	wg.Wait()
-	close(results)
-
-	ipByHost := make(map[string][]string, len(hosts))
-	for result := range results {
-		if result.err != nil {
-			continue
-		}
-		ipByHost[result.host] = result.ips
-	}
-
-	resolved := []string{}
-	for _, host := range hosts {
-		if ips, ok := ipByHost[host]; ok {
-			resolved = append(resolved, ips...)
-		}
-	}
-	if len(resolved) == 0 {
+	answer, err := lookupGlobalSite(ctx, dnsDomain, site)
+	if err != nil {
+		logging.Debugf("Site DNS refresh for %s: %v", dnsDomain, err)
 		return
 	}
 	siteMu.Lock()
-	siteDNSServers[strings.ToLower(dnsDomain)] = resolved
+	if ctx.Err() != nil {
+		siteMu.Unlock()
+		return
+	}
+	storeSiteAddresses(strings.ToLower(dnsDomain), answer)
 	siteMu.Unlock()
 	PersistStateToPersistStore()
+}
+
+type siteLookup interface {
+	LookupSRV(context.Context, string) (string, []*net.SRV, error)
+	LookupHost(context.Context, string) ([]string, error)
+}
+
+type siteAnswer struct {
+	records   []*net.SRV
+	addresses map[string][]string
+	ordered   []string
+}
+
+func lookupGlobalSite(ctx context.Context, domain, site string) (siteAnswer, error) {
+	var resolver siteLookup
+	if dns.IsResolverInitialized() {
+		resolver = dns.GetResolver()
+	}
+	return lookupSite(ctx, domain, site, resolver)
+}
+
+func lookupSite(ctx context.Context, domain, site string, resolver siteLookup) (siteAnswer, error) {
+	if err := ctx.Err(); err != nil {
+		return siteAnswer{}, fmt.Errorf("start site lookup: %w", err)
+	}
+	if resolver == nil {
+		return siteAnswer{}, nil
+	}
+	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, domain)
+	_, records, err := resolver.LookupSRV(ctx, service)
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return siteAnswer{}, fmt.Errorf("lookup site srv: %w", cancelErr)
+	}
+	if err != nil {
+		return siteAnswer{}, fmt.Errorf("lookup site srv: %w", err)
+	}
+	answer := siteAnswer{records: uniqueSRVRecords(records), addresses: make(map[string][]string)}
+	hosts := make([]string, 0, len(answer.records))
+	for _, record := range answer.records {
+		if host := strings.TrimSuffix(strings.ToLower(record.Target), "."); host != "" {
+			hosts = append(hosts, host)
+		}
+	}
+	results := routeadapter.ResolveHosts(ctx, hosts, resolver.LookupHost)
+	if err := ctx.Err(); err != nil {
+		return siteAnswer{}, fmt.Errorf("resolve site srv targets: %w", err)
+	}
+	for _, host := range hosts {
+		if _, seen := answer.addresses[host]; seen {
+			continue
+		}
+		result := results[host]
+		answer.addresses[host] = nil
+		if result.Err == nil {
+			answer.addresses[host] = result.Addresses
+			answer.ordered = append(answer.ordered, result.Addresses...)
+		}
+	}
+	return answer, nil
+}
+
+// Caller holds siteMu.
+func storeSiteAddresses(key string, answer siteAnswer) {
+	if len(answer.ordered) > 0 {
+		siteDNSServers[key] = answer.ordered
+	}
 }
 
 // GetSiteDNSServers returns the known DNS servers for a site.
@@ -209,16 +243,15 @@ func UpdateRouterSite(dnsDomain string, router *Router) {
 	if site == "" {
 		return
 	}
-	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
 	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
 	defer cancel()
-	if !dns.IsResolverInitialized() {
+	answer, err := lookupGlobalSite(ctx, dnsDomain, site)
+	if err != nil {
+		logging.Debugf("Site router refresh for %s: %v", dnsDomain, err)
 		return
 	}
-	resolver := dns.GetResolver()
-	_, addrs, err := resolver.LookupSRV(ctx, service)
-	if err != nil || len(addrs) == 0 {
+	if ctx.Err() != nil || len(answer.records) == 0 {
 		return
 	}
-	router.UpdateSiteSRV(site, addrs)
+	router.UpdateResolvedSiteSRV(site, answer.records, answer.addresses)
 }

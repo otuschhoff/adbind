@@ -541,6 +541,34 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 // OptimizeDNSServersForSite discovers site-local domain DCs and sets them as preferred DNS servers.
 // This should be called after site detection to optimize DNS lookups by using local DCs first.
 func (c *ADClient) OptimizeDNSServersForSite(siteName string) error {
+	parent := c.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, dns.LookupTimeout)
+	defer cancel()
+	return c.OptimizeDNSServersForSiteContext(ctx, siteName)
+}
+
+// OptimizeDNSServersForSiteContext uses the caller's budget for the LDAP
+// search, address lookups, and admission to DNS tier publication.
+func (c *ADClient) OptimizeDNSServersForSiteContext(ctx context.Context, siteName string) error {
+	var tiers dns.ServerTierManager
+	if dns.IsResolverInitialized() {
+		tiers = dns.GetResolver().GetServerTierManager()
+	}
+	return c.optimizeSiteDNS(ctx, siteName, net.DefaultResolver.LookupHost, tiers)
+}
+
+func (c *ADClient) optimizeSiteDNS(
+	ctx context.Context,
+	siteName string,
+	lookup func(context.Context, string) ([]string, error),
+	tiers dns.ServerTierManager,
+) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("start site dns optimization: %w", err)
+	}
 	if c.dnsDomain == "" {
 		return fmt.Errorf("domain DNS name is required for DNS optimization")
 	}
@@ -551,7 +579,7 @@ func (c *ADClient) OptimizeDNSServersForSite(siteName string) error {
 
 	// Query for servers in the specific site
 	// DN pattern: CN=Servers,CN=<SiteName>,CN=Sites,CN=Configuration,<BaseDN>
-	sitePath := fmt.Sprintf("CN=Servers,CN=%s,CN=Sites,CN=Configuration,%s", siteName, c.baseDN)
+	sitePath := fmt.Sprintf("CN=Servers,CN=%s,CN=Sites,CN=Configuration,%s", ldap.EscapeDN(siteName), c.baseDN)
 
 	searchRequest := &ldap.SearchRequest{
 		BaseDN:       sitePath,
@@ -564,50 +592,70 @@ func (c *ADClient) OptimizeDNSServersForSite(siteName string) error {
 		Attributes:   []string{"serverReferenceBL"},
 	}
 
-	logLDAPSearchRequest(c.debugLDAP, c.serverHost, searchRequest)
-	sr, err := c.Search(searchRequest)
+	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP)
+	searcher.noCacheWrites = true
+	sr, err := searcher.SearchContext(ctx, searchRequest)
 	if err != nil {
-		logging.Warnf("Failed to query site %s for DNS optimization: %v", siteName, err)
-		return err
+		return fmt.Errorf("query site %q for dns optimization: %w", siteName, err)
 	}
-	ldapcache.SaveEntries(c.serverHost, sr.Entries)
 
 	if len(sr.Entries) == 0 {
 		logging.Warnf("No servers found in site %s for DNS optimization", siteName)
 		return fmt.Errorf("no servers found in site %s", siteName)
 	}
 
-	// Extract DNS names from serverReferenceBL attributes
-	// and resolve them to IPs
-	availableServers := make(map[string]bool)
-	for _, entry := range sr.Entries {
-		// Get the server DN and extract the hostname
-		dn := entry.DN
-		if dn != "" {
-			// Parse CN=server-name from DN
-			parts := strings.Split(dn, ",")
-			if len(parts) > 0 {
-				cnPart := parts[0]
-				if strings.HasPrefix(cnPart, "CN=") {
-					serverName := strings.TrimPrefix(cnPart, "CN=")
-					availableServers[serverName] = true
-				}
-			}
-		}
-	}
-
+	availableServers := siteServerNames(sr.Entries)
 	if len(availableServers) == 0 {
 		logging.Warnf("Could not extract server names from site %s", siteName)
 		return fmt.Errorf("no server names found in site %s", siteName)
 	}
 
-	// Resolve hostnames to IPs
-	// For AD sites, we need to append the domain to the server name
+	resolvedIPs, err := resolveSiteDNS(ctx, c.dnsDomain, availableServers, lookup)
+	if err != nil {
+		return err
+	}
+	if tiers == nil {
+		return fmt.Errorf("dns resolver is not initialized")
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("publish site dns tiers: %w", err)
+	}
+	tiers.SetSiteServers(c.dnsDomain, siteName, resolvedIPs)
+	if err := tiers.SetSitePreference(c.dnsDomain, siteName); err != nil {
+		return fmt.Errorf("set site dns preference: %w", err)
+	}
+	ldapcache.SaveEntries(c.serverHost, sr.Entries)
+	logging.Infof("DNS optimization: Discovered %d site-local domain controllers for %s in site %s",
+		len(resolvedIPs), c.dnsDomain, siteName)
+	return nil
+}
+
+func siteServerNames(entries []*ldap.Entry) map[string]struct{} {
+	servers := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry == nil {
+			continue
+		}
+		first, _, _ := strings.Cut(entry.DN, ",")
+		if name, ok := strings.CutPrefix(first, "CN="); ok && name != "" {
+			servers[name] = struct{}{}
+		}
+	}
+	return servers
+}
+
+func resolveSiteDNS(ctx context.Context, domain string, servers map[string]struct{}, lookup func(context.Context, string) ([]string, error)) ([]string, error) {
 	resolvedIPs := make([]string, 0)
 	seen := make(map[string]bool)
-	for serverName := range availableServers {
-		hostname := serverName + "." + c.dnsDomain
-		addrs, err := net.LookupHost(hostname)
+	for serverName := range servers {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("resolve site server: %w", err)
+		}
+		hostname := serverName + "." + domain
+		addrs, err := lookup(ctx, hostname)
+		if cancelErr := ctx.Err(); cancelErr != nil {
+			return nil, fmt.Errorf("resolve site server: %w", cancelErr)
+		}
 		if err != nil {
 			logging.Debugf("Failed to resolve site server %s: %v", hostname, err)
 			continue
@@ -622,18 +670,9 @@ func (c *ADClient) OptimizeDNSServersForSite(siteName string) error {
 	}
 
 	if len(resolvedIPs) == 0 {
-		logging.Warnf("Could not resolve any site-local server hostnames")
-		return fmt.Errorf("could not resolve site-local server hostnames")
+		return nil, fmt.Errorf("could not resolve site-local server hostnames")
 	}
-
-	// Set discovered site-local DCs as the preferred DNS servers for the domain
-	tiers := dns.GetResolver().GetServerTierManager()
-	tiers.SetSiteServers(c.dnsDomain, siteName, resolvedIPs)
-	tiers.SetSitePreference(c.dnsDomain, siteName)
-	logging.Infof("DNS optimization: Discovered %d site-local domain controllers for %s in site %s",
-		len(resolvedIPs), c.dnsDomain, siteName)
-
-	return nil
+	return resolvedIPs, nil
 }
 
 // Close closes the LDAP connection and releases associated resources.

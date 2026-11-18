@@ -70,7 +70,7 @@ qualification.
 
 | Area | Assessment / next action |
 |---|---|
-| Correctness and lifecycle | Platform retirement R17/R18, legacy drain R15, and SDK R12/R13 complete; fix remaining R11/R14/R16/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
+| Correctness and lifecycle | Platform retirement R17/R18, legacy drain R15, and R12–R14 complete; fix remaining R11/R16/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
 | Delivery reproducibility | R20 complete: exact downstream versions staged; full fresh-cache offline archive gate and rejection controls pass |
 | Error handling / lint | R4 remains open: baseline default inventory **1,123**; last separate 23-analyzer reports produce **22,477 Linux** and **18,837 Windows** diagnostic occurrences, not demonstrated bug counts |
 | Updated lint configuration | NilAway scope/pin/tool wiring and expanded policy/test reconciliation complete; blocking root/SDK lint still reports debt. Earlier full post-fix inventories: **11,778 Linux / 10,419 Windows** occurrences; subsequent selected-owner deltas are recorded separately |
@@ -669,20 +669,26 @@ cross-built, not run natively. The existing SDK lint backlog is separate.
 
 ### R14 / P2: Site discovery escapes domain cancellation
 
-**Confirmed source trace.**
-[Scanner](pkg/domain/domain_info_scanner.go):245-246 calls context-free
-site refresh despite its lifecycle-linked context.
-[Site discovery](pkg/dcrouter/site_state.go):83,125-138 starts background SRV
-and host-lookup budgets; each host gets its budget after one of eight slots.
-[LDAP site optimization](pkg/ldapclient/ad_client.go):610 also uses
-context-free host lookup. Domain close cancels then joins the scanner, so
-shutdown can wait for work that did not inherit cancellation. Eight active
-slots do not bound total spawned goroutines or the complete operation.
+**Complete: domain-owned site discovery cancellation.** The
+[scanner](pkg/domain/domain_info_scanner.go) passes one DNS lookup budget
+through [site SRV discovery](pkg/dcrouter/site_state.go) and
+[LDAP site DNS optimization](pkg/ldapclient/ad_client.go). Neither SRV target
+queueing nor individual lookups restart the clock. The router and site DNS
+cache consume the same resolved SRV answer; the router does not resolve it
+again. The LDAP optimizer keeps the existing system resolver policy and uses
+its context-aware API. Existing context-free signatures remain available.
 
-**Fix/exit:** add internal context-bearing APIs with one total budget across
-SRV, queue admission, target lookup and publication; preserve exported
-compatibility wrappers. Stall more than eight targets and cancel: queued work
-must not start, canceled results must not publish, and scanner close must join.
+The scanner is admitted before shutdown can begin waiting, and close cancels
+and joins it. Each publication step checks cancellation before committing;
+already committed state is not rolled back. The legacy preference setter still
+records local site detection if DNS times out. Shutdown joins cooperative
+lookup calls; it cannot force an arbitrary blocked resolver to return.
+
+Offline tests stall twelve targets, verify that only eight start and that
+all eight exit before refresh returns, and reject late successful answers
+without changing prior site or router state. Additional controls cover shared
+deadlines, successful routing publication, LDAP DNS tier publication on a
+private pipe, and scanner cancellation and join through `Domain.Close`.
 
 ### R18 / P2: Timed-out Windows shutdown releases diagnostics before its owners
 
@@ -3053,7 +3059,7 @@ Phase 20 remains the independent external qualification phase.
 | Legacy drain — complete | R15; child and LDAP ownership traced | First close failure retains errors/handles; later close joins; credential ordering/concurrent-close behavior explicit |
 | Lint policy contract — complete; debt open | R4; approved expanded blocking policy | NilAway scope/pin/wiring and exact expanded-policy contract/negative controls pass; triage promoted debt and pass the actual blocking lint gate separately |
 | SDK budgets and endpoints | R12 and R13 are independently testable | Long software acquisition works under longer profile without short-waiter interference; invalid normalized targets never dial |
-| Discovery/search | R14 and compatibility-only R16 | One total cancellation budget, no queued starts/publication after cancel, owned search timeout without damaging unrelated sessions |
+| Discovery/search | R14 complete; compatibility-only R16 remains | Owned search timeout without damaging unrelated sessions |
 | SPN error classification | R19; existing mutation/readback policy | Actual wrapper-path already-absent control plus cancellation/unrelated errors, no live mutation/replay |
 | Diagnostic truthfulness | R11 and bounded R4 output work | Signal/context, input ordering, joined stages, typed causes, failed-output and truthful exit controls |
 | Evidence-driven cleanup | R4/R5/R7; parity before extraction | Exact diagnostic deltas and reachable failure coverage; no unrelated modernization or weakened gates |
