@@ -1647,6 +1647,13 @@ The decoder stops before producing a packet report or dialing for replay.
 This is a per-line input limit, not a file-size limit or a change to replay
 frame validation.
 
+`--packet` selects one-based packet numbers; `--ignore-cmd-mismatch`
+selects command IDs for `live-test` mismatch reporting. Both accept
+comma-separated numbers and inclusive ranges (for example `1,3,6-9`).
+Large ranges are stored without expanding every number. An empty packet
+filter selects all packets; an empty mismatch list ignores no mismatches.
+`--cmd` still accepts individual command IDs only.
+
 Packet hexdumps are off by default. Pass `--dump-packet` to include them in
 decoded packet details; it does not override redaction.
 `compare` interprets each recording with its own invocation hints and

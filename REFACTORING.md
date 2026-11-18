@@ -2263,6 +2263,25 @@ rejected oversized input with empty stdout. Shuffled decoder/protocol tests,
 ten decoder race passes, scoped vet, changed-line lint, Linux command builds,
 and Windows amd64 compile-only tests passed.
 
+**Decoder range filters.** At `1d6442b`, `--packet` and
+`--ignore-cmd-mismatch` allocated a map entry for every selected number.
+Each flag now stores sorted inclusive intervals, merges overlaps, and
+checks membership by binary search. Storage depends on the number of
+comma-separated terms, not the span they cover. No endpoint increment
+is needed at the platform's maximum `int` or at `MaxUint32`. Existing
+syntax, packet numbering, empty-filter behavior, and replay checks are
+unchanged. `--cmd` remains a list of individual command IDs.
+
+Offline checks covered numeric limits on amd64 and 386, overlaps,
+nested ranges, empty and malformed inputs, and a synthetic replay peer
+that verified one dial and unchanged request bytes with wide filters.
+Incomplete and empty packet selections still failed before dialing.
+Twenty built `show` and `compare` cases matched baseline stdout, stderr,
+and exit status; full-width ranges matched the unfiltered controls.
+Shuffled decoder/protocol tests, ten decoder race passes, scoped vet,
+Linux builds, and Windows amd64 compile-only tests passed. Changed-line
+lint reported six baseline complexity findings and no new findings.
+
 #### Configuration filesystem causes (2026-11-17)
 
 **Source:** `17ba0af` plus this bounded batch. Filesystem failures were
