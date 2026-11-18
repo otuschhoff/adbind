@@ -12,6 +12,24 @@ type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
+func TestPrintOrdinaryErrorOnSynchronousWriter(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	calls := 0
+	out := writerFunc(func(p []byte) (int, error) {
+		calls++
+		if string(p) != "diagnostic failed\n" {
+			t.Errorf("stderr write = %q", p)
+		}
+		return len(p), nil
+	})
+	PrintError(ctx, out, errors.New("diagnostic failed"))
+	if calls != 1 {
+		t.Fatalf("stderr write count = %d, want 1", calls)
+	}
+}
+
 func TestWriteReportCanceledBeforeAdmission(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancelCause(t.Context())

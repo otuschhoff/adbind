@@ -23,7 +23,7 @@ const (
 
 func TestInheritedPipeReportSignal(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"stdout", "stderr"} {
+	for _, mode := range []string{"stdout", "stderr", "error"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			testInheritedPipeSignal(t, mode)
@@ -104,6 +104,10 @@ func TestInheritedPipeReportChild(t *testing.T) {
 		out = os.Stderr
 	}
 	os.Exit(diagsignal.Run(func(ctx context.Context) int {
+		if mode == "error" {
+			PrintError(ctx, os.Stderr, errors.New(reportPrefix+strings.Repeat("x", 1<<20)))
+			return 1
+		}
 		err := WriteReport(ctx, out, reportPrefix+strings.Repeat("x", 1<<20))
 		if err == nil {
 			return 0
@@ -114,6 +118,65 @@ func TestInheritedPipeReportChild(t *testing.T) {
 		PrintError(ctx, os.Stderr, err)
 		return 1
 	}))
+}
+
+func TestCanceledErrorOnNativePipe(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		full bool
+	}{
+		{name: "writable"},
+		{name: "full", full: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r, w := testPipe(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			const message = "diagnostic canceled"
+			want := message + "\n"
+			if tc.full {
+				want = strings.Repeat("x", pipeControl(t, w, unix.F_GETPIPE_SZ))
+				if _, err := io.WriteString(w, want); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			// A watchdog drains the baseline's blocking write only if the
+			// printer fails to return with the pipe still undrained.
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				PrintError(ctx, w, errors.New(message))
+			}()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				if _, err := io.CopyN(io.Discard, r, int64(len(want))); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-done:
+				case <-time.After(time.Second):
+					t.Fatal("canceled error did not return after draining stderr")
+				}
+				t.Fatal("canceled error blocked on stderr")
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(r)
+			if err != nil || string(got) != want {
+				t.Fatalf("unexpected canceled error output: bytes=%d readErr=%v", len(got), err)
+			}
+		})
+	}
 }
 
 func TestNativePipeReaderGone(t *testing.T) {

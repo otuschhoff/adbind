@@ -11,7 +11,30 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func openPipe(out io.Writer) (io.WriteCloser, error) {
+type nativePipe struct{ *os.File }
+
+func (p nativePipe) writeAvailable(text string) error {
+	raw, err := p.SyscallConn()
+	if err != nil {
+		return fmt.Errorf("access diagnostic pipe: %w", err)
+	}
+	var writeErr error
+	// Bypass os.File.Write's poll wait on EAGAIN. This descriptor already
+	// has O_NONBLOCK and is private to the current write.
+	if err := raw.Control(func(fd uintptr) {
+		n, err := unix.Write(int(fd), []byte(text))
+		writeErr = err
+		if err == nil && n != len(text) {
+			writeErr = io.ErrShortWrite
+		}
+	}); err != nil {
+		return fmt.Errorf("access diagnostic pipe: %w", err)
+	}
+	return writeErr
+}
+
+//nolint:ireturn // Share the pipe lifecycle contract with the platform stub.
+func openPipe(out io.Writer) (diagnosticPipe, error) {
 	f, ok := out.(*os.File)
 	if !ok {
 		return nil, errUnsupportedPipe
@@ -28,7 +51,7 @@ func openPipe(out io.Writer) (io.WriteCloser, error) {
 	if pipe == nil {
 		return nil, openErr
 	}
-	return pipe, nil
+	return nativePipe{File: pipe}, nil
 }
 
 func reopenPipe(fd int) (*os.File, error) {

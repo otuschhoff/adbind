@@ -10,6 +10,11 @@ import (
 
 type reportError struct{ err error }
 
+type diagnosticPipe interface {
+	io.WriteCloser
+	writeAvailable(string) error
+}
+
 var errUnsupportedPipe = errors.New("not a supported diagnostic pipe")
 
 func (e *reportError) Error() string { return e.err.Error() }
@@ -24,19 +29,42 @@ func WriteReport(ctx context.Context, out io.Writer, text string) error {
 	return nil
 }
 
-// PrintError avoids a second potentially blocked write after report
-// cancellation, even when stderr is an alias of the report's stdout pipe.
+// PrintError makes one best-effort attempt to report an already-failed command.
+// On supported pipes, an ordinary error can be interrupted in flight. If
+// already canceled, it uses only immediately available pipe space. A failed
+// report does not get a second write after cancellation.
 func PrintError(ctx context.Context, stderr io.Writer, err error) {
 	if err == nil {
 		return
 	}
 	if _, outputFailed := errors.AsType[*reportError](err); outputFailed {
-		// Best effort: if an error message itself stalls on a supported pipe,
-		// the same command signal cancels it. Never fall back to another write.
 		_ = write(ctx, stderr, err.Error()+"\n") //nolint:errcheck // Exit status carries the failure.
 		return
 	}
-	_, _ = fmt.Fprintln(stderr, err) //nolint:errcheck // Exit status carries the failure.
+	_ = printOrdinaryError(ctx, stderr, err)
+}
+
+func printOrdinaryError(ctx context.Context, stderr io.Writer, failure error) error {
+	pipe, err := openPipe(stderr)
+	if errors.Is(err, errUnsupportedPipe) {
+		if _, writeErr := fmt.Fprintln(stderr, failure); writeErr != nil {
+			return fmt.Errorf("print diagnostic error: %w", writeErr)
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if pipe == nil {
+		return errors.New("missing diagnostic pipe handle")
+	}
+	text := fmt.Sprintln(failure)
+	if ctx.Err() != nil {
+		// Preserve signal diagnostics when space is available without waiting
+		// for a reader. Never retry a partial write on either descriptor.
+		return errors.Join(pipe.writeAvailable(text), pipe.Close())
+	}
+	return writePipe(ctx, pipe, text)
 }
 
 func write(ctx context.Context, out io.Writer, text string) error {

@@ -2057,11 +2057,13 @@ CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/krbdiag ./cmd/
 
 `krbdiag legacy-discovery` and `krbdiag tgs <spn>` send progress and final
 reports to stderr. On Linux, an interrupt or `SIGTERM` can cancel diagnostic
-progress (including the Kerberos client's log) or a report blocked on an
-anonymous byte-stream pipe. A partial line may already be visible; it is not
-retried, and the command exits nonzero. Terminals, named FIFOs, other writers
-and non-Linux sinks still write synchronously. Shared library warnings and
-ordinary error printing are not covered by this progress-output guarantee.
+progress (including the Kerberos client's log), final reports, and command
+errors blocked on an anonymous byte-stream pipe. If the command is already
+canceled when reporting an ordinary error, it makes one nonblocking write
+attempt. A partial line may be visible; it is not retried, and the command
+exits nonzero. This requires `/proc/self/fd`. Terminals, named FIFOs, other
+writers and non-Linux sinks still write synchronously. Shared library
+warnings and Cobra help output are unchanged.
 
 ## build-dnsdiag
 Build the DNS subsystem diagnostic helper without CGO.

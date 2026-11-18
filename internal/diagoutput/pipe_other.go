@@ -4,4 +4,5 @@ package diagoutput
 
 import "io"
 
-func openPipe(io.Writer) (io.WriteCloser, error) { return nil, errUnsupportedPipe }
+//nolint:ireturn // Match the native pipe contract without an implementation.
+func openPipe(io.Writer) (diagnosticPipe, error) { return nil, errUnsupportedPipe }
