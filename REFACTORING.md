@@ -3450,9 +3450,31 @@ This restores the local gates; it does not qualify hosted or live systems.
 Current Linux owner-local samples: directoryquery **18.5%**, legacy LDAP
 **32.2%**, ldapclient **50.9%**, Kerberos proxy **55.1%**, domain **58.6%**,
 DNS proxy **65.8%**, logging **84.9%**. SDK adclient **90.8%**, LDAP **86.8%**,
-DNS **77.4%**, Kerberos **76.2%**. DNS/Kerberos diagnostic commands both report
-**0%** in the normal profile. These direct attribution numbers guide probes,
-not “tested/untested owner” labels.
+DNS **77.4%**, Kerberos **76.2%**. The historical diagnostic samples of
+**0%** for both commands predate later command tests. These direct attribution
+numbers guide probes, not “tested/untested owner” labels.
+
+**DNS diagnostic entrypoint failure coverage.** At `ad5baf9`, Linux
+owner-local `dnsdiag` coverage was **88.3%**. Existing command tests checked
+admission, successful lifecycle routing, and signal cancellation; lookup
+and short-write failures otherwise relied on lower-level tests. The added
+controls use the real command exit-code path with these collaborators:
+
+| Collaborator | Offline controls and observable result |
+|---|---|
+| Configuration reader and parser | Missing, directory, 1 MiB + 1 byte, malformed YAML, and invalid domain: status 1, no report, no system DNS load, and no query to the private peer. Valid configuration at exactly 1 MiB succeeds. |
+| Injected OS DNS discovery | Too many endpoints and cancellation during discovery: one load, status 1, no report, and no query to the monitored peer. A success control filters and deduplicates entries and verifies child-domain routing before and after route installation. |
+| Resolver over private UDP | NXDOMAIN at stages 1, 2, 4, and 5, and an unavailable SRV record at stage 3: status 1, failing stage and query on stderr, no success report or extra datagrams to any configured peer. |
+| Final report writer | Zero-progress short write after five successful queries: status 1, one failed write attempt, no success report, and no extra datagrams. |
+
+No production behavior changed. The Linux owner-local profile reached
+**92.5%**, not a coverage target. Shuffled DNS diagnostic, resolver and output
+tests, ten shuffled DNS diagnostic race passes, scoped vet, changed-line
+lint, Linux command builds, and Windows amd64 compile-only tests passed.
+A built Linux CLI check confirmed help status 0 and malformed-config
+status 1 with empty stdout, sanitized stderr and no private DNS traffic.
+Native platform discovery, live servers, and the broader R7 matrix remain
+outside this batch.
 
 Build an entrypoint -> collaborator -> failure matrix for R11-R20.
 Use selective `-coverpkg` for subprocess/caller attribution when needed;
