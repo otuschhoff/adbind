@@ -1023,10 +1023,16 @@ multiply the aggregate entry/byte envelope by admitted candidates and concurrent
 operations. Topology changes retire removed address/port snapshots without
 resetting endpoint health. Revoked broker generations cannot publish results or
 reuse old authentication. One broker grant covers the entire race and is released
-only after candidate workers/hooks drain. `RaceClient.Close` cancels and joins
-owned work, honors the supplied cleanup context, and is concurrently repeatable;
-retry an incomplete Close. Parent Close drains racers before owned credentials.
-Neither borrower closes the shared broker/locator.
+only after candidate workers, route settlement, and completion hooks drain.
+Caller cancellation, deadline expiry, or closing either the view or its parent
+during release suppresses returned entries, even if a candidate already won.
+The read retains elected connection provenance for diagnostics and preserves a
+custom caller cancellation cause alongside the standard context error.
+`RaceClient.Close` cancels and joins owned work, honors the supplied cleanup
+context, and is concurrently repeatable. Parent Close also initiates candidate
+cancellation before waiting and drains racers before owned credentials. Retry
+an incomplete Close; it does not reopen admission. Neither borrower closes the
+shared broker/locator.
 
 `RaceClient` provides `Search`, `SearchWithOptions`, `SearchWithProvenance`,
 `FindUnique`, `FindUniqueWithProvenance`, `WithSearchOptions`, `Users`, `Groups`
