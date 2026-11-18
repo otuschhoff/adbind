@@ -193,6 +193,123 @@ func TestWindowsPlanStrictYAML(t *testing.T) {
 	}
 }
 
+func TestEffectiveProxySettingsErrorOrder(t *testing.T) {
+	base := windowsPlan(t, "listeners:\n  dns: {}\n  kerberos: {}\n  ldap: {}\nldap_proxy: {}\nlogging: {}\n")
+	tests := []struct {
+		name   string
+		mutate func(*Config)
+		want   string
+	}{
+		{"domain before listeners", func(c *Config) {
+			c.Domain.DNSDomain = "example..test"
+			c.Listeners.DNS.Port = pointer(0)
+		}, "domain.dns_domain has an invalid DNS label"},
+		{"dns before kerberos before ldap", func(c *Config) {
+			c.Listeners.DNS.Address = "localhost"
+			c.Listeners.Kerberos.Port = pointer(0)
+			c.Listeners.LDAP.Transports = []string{"udp"}
+		}, "listeners.dns.address must be an explicit unicast or wildcard IP without a zone"},
+		{"conflicts before machine policy", func(c *Config) {
+			c.Listeners.LDAP.Port = pointer(53)
+			c.LDAPProxy.MachineProtection = "invalid"
+		}, "listeners contain conflicting address/port/transport endpoints"},
+		{"machine profile before protection value", func(c *Config) {
+			c.LDAPProxy.MachineProtection = "invalid"
+			c.LDAPProxy.SearchBases = []string{}
+		}, "ldap_proxy.machine_protection is Linux proxy-only; Windows uses ldap.protection"},
+		{"search policy before auth and logging", func(c *Config) {
+			c.LDAPProxy.SearchBases = []string{"DC=foreign,DC=test"}
+			c.LDAPProxy.Auth.Mode = "invalid"
+			c.Logging.Syslog.Transport = "udp"
+		}, "ldap_proxy.search_bases must be within ldap.base_dn"},
+		{"disabled syslog still checked before host integration", func(c *Config) {
+			c.Logging.Syslog.Address = "logs.example.test:0"
+			c.HostIntegration.SSH = true
+		}, "logging.syslog.address requires a host and port 1-65535"},
+		{"host integration before paths", func(c *Config) {
+			c.SocketPath = "winbind"
+			c.Kerberos.Keytab = "broken\npath"
+		}, "windows_proxy does not support socket_path or Linux host integration"},
+		{"principal before paths", func(c *Config) {
+			c.Kerberos.Principal = "@"
+			c.Kerberos.Keytab = "broken\npath"
+		}, ""},
+		{"keytab before ca file", func(c *Config) {
+			c.Kerberos.Keytab = "broken\npath"
+			c.LDAP.TLSCAFile = "broken\npath"
+		}, "kerberos.keytab must be a valid file path"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := snapshotForTest(t, base)
+			tt.mutate(cfg)
+			want := tt.want
+			if want == "" {
+				_, principalErr := keytabutil.ParsePrincipal(cfg.Kerberos.Principal, "EXAMPLE.TEST")
+				if principalErr == nil {
+					t.Fatal("invalid principal fixture unexpectedly parsed")
+				}
+				want = principalErr.Error()
+			}
+			got, err := cfg.EffectiveProxySettings()
+			if err == nil || err.Error() != want {
+				t.Fatalf("EffectiveProxySettings error = %v, want %q", err, want)
+			}
+			if !reflect.DeepEqual(got, ProxySettings{}) {
+				t.Fatalf("EffectiveProxySettings returned partial settings on error: %+v", got)
+			}
+		})
+	}
+}
+
+func TestEffectiveProxySettingsListenerOverlap(t *testing.T) {
+	base := windowsPlan(t, "listeners:\n  dns: {}\n  kerberos: {}\n")
+	tests := []struct {
+		name        string
+		dnsAddress  string
+		krbAddress  string
+		krbProtocol string
+		disabled    bool
+		conflicts   bool
+	}{
+		{"same address and transport", "127.0.0.1", "127.0.0.1", "tcp", false, true},
+		{"same address disjoint transports", "127.0.0.1", "127.0.0.1", "udp", false, false},
+		{"distinct addresses", "127.0.0.1", "127.0.0.2", "tcp", false, false},
+		{"ipv4 wildcard", "0.0.0.0", "127.0.0.1", "tcp", false, true},
+		{"ipv6 wildcard", "::1", "::", "tcp", false, true},
+		{"cross-family wildcards", "0.0.0.0", "::", "tcp", false, false},
+		{"disabled peer", "127.0.0.1", "127.0.0.1", "tcp", true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := snapshotForTest(t, base)
+			dns, kerberos := cfg.Listeners.DNS, cfg.Listeners.Kerberos
+			dns.Address, kerberos.Address = tt.dnsAddress, tt.krbAddress
+			dns.Port, kerberos.Port = pointer(1053), pointer(1053)
+			dns.Transports, kerberos.Transports = []string{"tcp"}, []string{tt.krbProtocol}
+			dns.AllowedClients = []string{"192.0.2.23/24", "127.0.0.1/8"}
+			kerberos.AllowedClients = []string{"::1/128"}
+			kerberos.Enabled = pointer(!tt.disabled)
+			got, err := cfg.EffectiveProxySettings()
+			if tt.conflicts {
+				if err == nil || err.Error() != "listeners contain conflicting address/port/transport endpoints" {
+					t.Fatalf("EffectiveProxySettings error = %v, want listener conflict", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"127.0.0.0/8", "192.0.2.0/24"}; !reflect.DeepEqual(got.DNS.AllowedClients, want) {
+				t.Fatalf("allowed clients = %v, want %v", got.DNS.AllowedClients, want)
+			}
+			if dns.AllowedClients[0] != "192.0.2.23/24" || dns.AllowedClients[1] != "127.0.0.1/8" {
+				t.Fatalf("input allowed clients changed: %v", dns.AllowedClients)
+			}
+		})
+	}
+}
+
 func TestWindowsPolicyValidation(t *testing.T) {
 	tests := []struct {
 		name   string
