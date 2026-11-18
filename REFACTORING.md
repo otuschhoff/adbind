@@ -3542,6 +3542,29 @@ passed. This batch does not change lookup selection, retries, or the SDK,
 and does not qualify the other legacy LDAP methods or live directory
 behavior.
 
+**Legacy LDAP enumeration coverage.** At `871770f`, neither
+`ListUsers` nor `ListGroups` was covered through the legacy client.
+An in-memory peer now verifies the exact base, subtree scope, filters,
+and requested attributes. Both methods issue one unpaged search with
+no paging controls even when the connection provider supplies a page
+size. Successful results retain directory order, and zero entries
+produce a non-nil empty list. User enumeration omits computer accounts
+and entries missing a primary GID; an invalid GID is not skipped.
+
+Controls verify that an LDAP denial, server size limit, or deadline after
+a valid row retains its typed cause and returns no list. Invalid POSIX
+IDs or SIDs, duplicate IDs or SIDs, and ranged group membership likewise
+fail without returning a prefix of the list. The tests verify caller
+results, not whether raw entries may already have reached the object
+cache. No runtime behavior changed: the borrowed transport, existing
+budgets, and unpaged legacy policy remain unchanged. This batch does
+not qualify large live directories, typed responder enumeration, or
+user-to-group lookup.
+
+Linux owner-local coverage rose from **69.7%** to **74.2%**. Shuffled
+normal and race tests, scoped vet, Linux command builds, Windows amd64
+compile-only tests, and Linux/Windows changed-line lint passed.
+
 Build an entrypoint -> collaborator -> failure matrix for R11-R20.
 Use selective `-coverpkg` for subprocess/caller attribution when needed;
 retain direct malformed/canceled/short-write/cleanup assertions and valid

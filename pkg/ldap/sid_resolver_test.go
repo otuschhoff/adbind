@@ -55,7 +55,7 @@ func TestLegacyClientSIDLookup(t *testing.T) {
 							value, kind, err := lookup.call(client, lookup.input)
 							result <- lookupResult{value: value, kind: kind, err: err}
 						}()
-						id := readLookupRequest(t, peer, &ldap.SearchRequest{
+						id := expectUnpagedSearch(t, peer, &ldap.SearchRequest{
 							BaseDN: base, Filter: lookup.filter, Attributes: []string{lookup.attr, "objectClass"},
 						})
 						writeLookupReply(t, peer, id, tc, &ldap.EntryAttribute{Name: lookup.attr, Values: []string{lookup.value}})
@@ -64,7 +64,7 @@ func TestLegacyClientSIDLookup(t *testing.T) {
 							t.Errorf("lookup expired after %v, want 30s", elapsed)
 						}
 						tc.check(t, got, lookup.value, lookup.missing)
-						assertNoMoreLookupRequests(t, peer)
+						assertNoMoreSearchTraffic(t, peer)
 					})
 				})
 			}
@@ -113,7 +113,7 @@ func (r lookupReply) check(t *testing.T, got lookupResult, value, missing string
 	}
 }
 
-func readLookupRequest(t *testing.T, peer net.Conn, want *ldap.SearchRequest) int64 {
+func expectUnpagedSearch(t *testing.T, peer net.Conn, want *ldap.SearchRequest) int64 {
 	t.Helper()
 	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -153,10 +153,10 @@ func writeLookupReply(t *testing.T, peer net.Conn, id int64, reply lookupReply, 
 		t.Fatal(err)
 	}
 	if reply.class != "" {
-		writeSearchTestPacket(t, peer, id, lookupEntry("account", reply.class, attr))
+		writeSearchTestPacket(t, peer, id, searchResultEntry("account", reply.class, attr))
 	}
 	if reply.kind == 1 {
-		writeSearchTestPacket(t, peer, id, lookupEntry("other", "group", &ldap.EntryAttribute{
+		writeSearchTestPacket(t, peer, id, searchResultEntry("other", "group", &ldap.EntryAttribute{
 			Name: attr.Name, Values: []string{"other"},
 		}))
 	}
@@ -170,17 +170,17 @@ func writeLookupReply(t *testing.T, peer net.Conn, id int64, reply lookupReply, 
 	writeSearchTestDone(t, peer, id, code)
 }
 
-func lookupEntry(cn, class string, attr *ldap.EntryAttribute) *ber.Packet {
+func searchResultEntry(cn, class string, attributes ...*ldap.EntryAttribute) *ber.Packet {
 	entry := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchResultEntry, nil, "")
-	entry.AppendChild(lookupString("cn=" + cn + ",dc=example,dc=test"))
+	entry.AppendChild(searchTestString("cn=" + cn + ",dc=example,dc=test"))
 	attrs := ber.NewSequence("")
-	for _, attribute := range []*ldap.EntryAttribute{attr, {Name: "objectClass", Values: []string{"top", class}}} {
+	for _, attribute := range append(attributes, &ldap.EntryAttribute{Name: "objectClass", Values: []string{"top", class}}) {
 		values := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "")
 		for _, value := range attribute.Values {
-			values.AppendChild(lookupString(value))
+			values.AppendChild(searchTestString(value))
 		}
 		item := ber.NewSequence("")
-		item.AppendChild(lookupString(attribute.Name))
+		item.AppendChild(searchTestString(attribute.Name))
 		item.AppendChild(values)
 		attrs.AppendChild(item)
 	}
@@ -188,11 +188,11 @@ func lookupEntry(cn, class string, attr *ldap.EntryAttribute) *ber.Packet {
 	return entry
 }
 
-func lookupString(value string) *ber.Packet {
+func searchTestString(value string) *ber.Packet {
 	return ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, value, "")
 }
 
-func assertNoMoreLookupRequests(t *testing.T, peer net.Conn) {
+func assertNoMoreSearchTraffic(t *testing.T, peer net.Conn) {
 	t.Helper()
 	if err := peer.SetReadDeadline(time.Now().Add(time.Millisecond)); err != nil {
 		t.Fatal(err)
