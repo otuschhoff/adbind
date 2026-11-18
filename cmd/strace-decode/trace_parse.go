@@ -19,16 +19,26 @@ const (
 	maxTraceLineBytes      = 4*(protocol.WINBINDD_MAX_EXTRA_DATA+traceFrameAllowanceBytes) + traceLineMetadataBytes
 )
 
+var errNonRegularCapture = errors.New("capture must be a regular file")
+
 // parseStrace extracts wbinfo execve args and fd=3 read/write packets.
 func parseStrace(ctx context.Context, path string) ([]string, []stracePacket, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, fmt.Errorf("load trace %s: %w", path, err)
 	}
-	file, err := os.Open(path)
+	file, err := openCapture(path)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, nil, fmt.Errorf("inspect opened capture: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, &os.PathError{Op: "load trace", Path: path, Err: errNonRegularCapture}
+	}
 
 	return scanStrace(ctx, path, file)
 }
