@@ -943,6 +943,11 @@ The commands never replay an operation merely because its output failed.
 
 Production handler generations use Domain for reads and an explicit single-submission authentication backend. Native opcode mappings, unsupported operations, enumeration and machine-verification limits, replay exceptions, ABI measurements and fuzz/native-client evidence are documented in [PROTOCOL_COMMANDS.md](PROTOCOL_COMMANDS.md). Unsupported native commands return ERROR on the wire; internal replay aliases are not native opcodes. Complete Samba/AD parity is not implied.
 
+The production compatibility handler validates user and group name qualifiers
+through the typed identity service. Standalone legacy handlers retain their
+replay conventions, including the legacy group-ID response tail; production
+does not emit that tail.
+
 ### Offline Development Gate
 
 Use Go 1.26.11 and a C compiler for the race detector. Linux InfoPipe tests also

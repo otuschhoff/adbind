@@ -310,5 +310,13 @@ func (h *Handler) readContext() context.Context {
 
 func (h *Handler) timedQueryContext() (context.Context, *domain.CallDurations) {
 	durations := new(domain.CallDurations)
-	return context.WithValue(h.readContext(), queryDurationsKey{}, durations), durations
+	return h.queryContext(durations), durations
+}
+
+func (h *Handler) queryContext(durations *domain.CallDurations) context.Context {
+	ctx := h.readContext()
+	if durations == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, queryDurationsKey{}, durations)
 }

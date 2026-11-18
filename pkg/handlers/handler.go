@@ -522,11 +522,33 @@ func (h *Handler) getDomainSID() (string, error) {
 }
 
 func (h *Handler) getUserByName(username string) (*ldapclient.UserInfo, error) {
+	return h.lookupUserByName(username, nil)
+}
+
+func (h *Handler) getUserByNameTimed(username string) (*ldapclient.UserInfo, time.Duration, time.Duration, error) {
+	var dur domain.CallDurations
+	user, err := h.lookupUserByName(username, &dur)
+	return user, dur.Cache, dur.LDAP, err
+}
+
+func (h *Handler) lookupUserByName(username string, dur *domain.CallDurations) (*ldapclient.UserInfo, error) {
 	if h.queries != nil {
-		return h.queries.UserByName(h.readContext(), username)
+		return h.queries.UserByName(h.queryContext(dur), username) //nolint:wrapcheck // Preserve the typed lookup error unchanged.
 	}
 	if isExcludedUserName(username) {
 		return nil, excludedUserNotFoundError()
+	}
+	if dur != nil && h.domainObj != nil {
+		user, elapsed, err := h.domainObj.GetUserTimed(username)
+		*dur = elapsed
+		if err == nil && isExcludedUserInfo(user) {
+			return nil, excludedUserNotFoundError()
+		}
+		return user, err //nolint:wrapcheck // Preserve legacy lookup errors and partial results.
+	}
+	if dur != nil {
+		start := time.Now()
+		defer func() { dur.LDAP = time.Since(start) }()
 	}
 	b, err := h.backend()
 	if err != nil {
@@ -542,37 +564,7 @@ func (h *Handler) getUserByName(username string) (*ldapclient.UserInfo, error) {
 	return user, nil
 }
 
-func (h *Handler) getUserByNameTimed(username string) (*ldapclient.UserInfo, time.Duration, time.Duration, error) {
-	if h.queries != nil {
-		ctx, dur := h.timedQueryContext()
-		user, err := h.queries.UserByName(ctx, username)
-		return user, dur.Cache, dur.LDAP, err
-	}
-	if isExcludedUserName(username) {
-		return nil, 0, 0, excludedUserNotFoundError()
-	}
-	if h.domainObj != nil {
-		user, dur, err := h.domainObj.GetUserTimed(username)
-		if err == nil && isExcludedUserInfo(user) {
-			return nil, dur.Cache, dur.LDAP, excludedUserNotFoundError()
-		}
-		return user, dur.Cache, dur.LDAP, err
-	}
-	start := time.Now()
-	user, err := h.getUserByName(username)
-	return user, 0, time.Since(start), err
-}
-
-func (h *Handler) getUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
-	if h.queries != nil && uid != 0 {
-		return h.queries.UserByUID(h.readContext(), uid)
-	}
-	if uid == 0 {
-		return nil, excludedUserNotFoundError()
-	}
-	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
-		return nil, err
-	}
+func (h *Handler) legacyUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
@@ -607,16 +599,38 @@ func (h *Handler) getUserByUIDTimed(uid uint32) (*ldapclient.UserInfo, time.Dura
 		return user, dur.Cache, dur.LDAP, err
 	}
 	start := time.Now()
-	user, err := h.getUserByUID(uid)
+	user, err := h.legacyUserByUID(uid)
 	return user, 0, time.Since(start), err
 }
 
 func (h *Handler) getGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
+	return h.lookupGroupByName(groupname, nil)
+}
+
+func (h *Handler) getGroupByNameTimed(groupname string) (*ldapclient.GroupInfo, time.Duration, time.Duration, error) {
+	var dur domain.CallDurations
+	group, err := h.lookupGroupByName(groupname, &dur)
+	return group, dur.Cache, dur.LDAP, err
+}
+
+func (h *Handler) lookupGroupByName(groupname string, dur *domain.CallDurations) (*ldapclient.GroupInfo, error) {
 	if h.queries != nil {
-		return h.queries.GroupByName(h.readContext(), groupname)
+		return h.queries.GroupByName(h.queryContext(dur), groupname) //nolint:wrapcheck // Preserve the typed lookup error unchanged.
 	}
 	if isExcludedGroupName(groupname) {
 		return nil, excludedGroupNotFoundError()
+	}
+	if dur != nil && h.domainObj != nil {
+		group, elapsed, err := h.domainObj.GetGroupTimed(groupname)
+		*dur = elapsed
+		if err == nil && isExcludedGroupInfo(group) {
+			return nil, excludedGroupNotFoundError()
+		}
+		return group, err //nolint:wrapcheck // Preserve legacy lookup errors and partial results.
+	}
+	if dur != nil {
+		start := time.Now()
+		defer func() { dur.LDAP = time.Since(start) }()
 	}
 	b, err := h.backend()
 	if err != nil {
@@ -632,37 +646,7 @@ func (h *Handler) getGroupByName(groupname string) (*ldapclient.GroupInfo, error
 	return group, nil
 }
 
-func (h *Handler) getGroupByNameTimed(groupname string) (*ldapclient.GroupInfo, time.Duration, time.Duration, error) {
-	if h.queries != nil {
-		ctx, dur := h.timedQueryContext()
-		group, err := h.queries.GroupByName(ctx, groupname)
-		return group, dur.Cache, dur.LDAP, err
-	}
-	if isExcludedGroupName(groupname) {
-		return nil, 0, 0, excludedGroupNotFoundError()
-	}
-	if h.domainObj != nil {
-		grp, dur, err := h.domainObj.GetGroupTimed(groupname)
-		if err == nil && isExcludedGroupInfo(grp) {
-			return nil, dur.Cache, dur.LDAP, excludedGroupNotFoundError()
-		}
-		return grp, dur.Cache, dur.LDAP, err
-	}
-	start := time.Now()
-	grp, err := h.getGroupByName(groupname)
-	return grp, 0, time.Since(start), err
-}
-
-func (h *Handler) getGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
-	if h.queries != nil && gid != 0 {
-		return h.queries.GroupByGID(h.readContext(), gid)
-	}
-	if gid == 0 {
-		return nil, excludedGroupNotFoundError()
-	}
-	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
-		return nil, err
-	}
+func (h *Handler) legacyGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
@@ -697,7 +681,7 @@ func (h *Handler) getGroupByGIDTimed(gid uint32) (*ldapclient.GroupInfo, time.Du
 		return grp, dur.Cache, dur.LDAP, err
 	}
 	start := time.Now()
-	grp, err := h.getGroupByGID(gid)
+	grp, err := h.legacyGroupByGID(gid)
 	return grp, 0, time.Since(start), err
 }
 
