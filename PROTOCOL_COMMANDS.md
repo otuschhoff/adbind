@@ -54,6 +54,11 @@ Enumeration has no connection-scoped cursor/reset state and does not certify com
 
 The internal compatibility profile retains SID/UID/GID conversions and raw aliases, raw 23 MACHINE_METADATA (SID resolution only), raw 25 SID-to-UID sidebands, and payload-tagged raw 36/43 overrides. Raw 25 retains its historical OK plus newline/NUL no-ID payload when unresolved; invalid mappings never manufacture `U0` or `U10000`. Native numeric mapping failures retain ERROR and existing layouts. These discriminators cannot reinterpret native unsupported opcodes. Native raw 23 is LOOKUPRIDS, raw 29 verification is unsupported, and native raw 25 is not legacy SID-to-UID.
 
+`GETPWNAM`, `GETPWUID`, and `GETPWSID` place a `Winpasswd` record in the
+fixed response data. `GETPWENT` places those records in extra data and
+the record count in the fixed data. The password field is a placeholder:
+`GETPWSID` uses `*`; the other three commands use `x`.
+
 ## Replay Exceptions
 
 Generated goldens retain the eight-byte tails in `handler_requests.go`: lookupRIDs success/not-found, SID-to-UID success/not-found, user SIDs, domain-group SIDs, both alias variants, and group-by-GID. Pointer-like bytes characterize historical reference buffers, not protocol fields or valid current pointers. WireLengthOverride is replay-only and may describe a captured truncated read rather than actual byte count.
