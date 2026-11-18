@@ -44,6 +44,7 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 				t.Fatal("incomplete frozen DNS/discovery package inventory", len(packages))
 			}
 			surface := make(map[string][]string)
+			siteRefreshDeclarations := 0
 			for _, pkg := range packages {
 				key := pkg.ImportPath
 				if key == sdkModule+"/addns" {
@@ -56,6 +57,11 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 						t.Fatal(err)
 					}
 					for _, declaration := range source.API {
+						if pkg.ImportPath == "github.com/otuschhoff/adbind/pkg/dcrouter" &&
+							declaration == "func RefreshSitePreference(ctx context.Context, domain, site, matchedIP string) error" {
+							siteRefreshDeclarations++
+							continue
+						}
 						if pkg.ImportPath == sdkModule+"/dns" {
 							declaration, err = historicalDNSDeclaration(declaration)
 							if err != nil {
@@ -76,6 +82,9 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 					}
 				}
 				slices.Sort(surface[key])
+			}
+			if siteRefreshDeclarations != 1 {
+				t.Fatalf("expected one approved context-aware site refresh declaration, got %d", siteRefreshDeclarations)
 			}
 			body, err = json.Marshal(surface)
 			if err != nil {
