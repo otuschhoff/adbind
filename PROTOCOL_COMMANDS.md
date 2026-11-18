@@ -66,6 +66,11 @@ normalization. `GETGRENT` puts the record count in fixed data and the
 concatenated `Wingroup` records in extra data, with no member strings.
 All three use `x` as the password placeholder.
 
+`GETPWENT` and `GETGRENT` return an error rather than partial records on
+an invalid identity or a duplicate record ID. The unique IDs are user
+UIDs and group GIDs, respectively. Users may share a primary GID, but
+each primary GID must still be valid.
+
 ## Replay Exceptions
 
 Generated goldens retain the eight-byte tails in `handler_requests.go`: lookupRIDs success/not-found, SID-to-UID success/not-found, user SIDs, domain-group SIDs, both alias variants, and group-by-GID. Pointer-like bytes characterize historical reference buffers, not protocol fields or valid current pointers. WireLengthOverride is replay-only and may describe a captured truncated read rather than actual byte count.

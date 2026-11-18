@@ -3218,6 +3218,15 @@ the complete multi-record enumeration payload. Three shuffled runs of
 handler and caller tests, 20 shuffled handler race runs, vet, changed-line
 lint, Linux command builds and Windows amd64 test cross-compilation passed.
 
+**Winbind enumeration validation consolidated.** The passwd and group
+packers share [name and duplicate ID checks](pkg/handlers/enumeration.go).
+Each packer retains its validation order, record layout and backend routing.
+Before/after tests checked the typed cause and attribute of the first invalid
+record, the absence of partial replies, and the acceptance of distinct UIDs
+that share a valid primary GID. Three shuffled handler and caller runs,
+20 shuffled handler race runs, vet, changed-line lint, Linux command builds
+and Windows amd64 test cross-compilation passed.
+
 **Exit:** demonstrate the same mechanism, establish failure parity, extract
 one mechanic, then verify both adapters and wire/ABI fixtures. Do not build
 a second identity/admission framework or abstract dissimilar platform engines.

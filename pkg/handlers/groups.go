@@ -338,16 +338,15 @@ func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddRes
 		if group == nil {
 			return nil, &ldapattr.MappingError{Attribute: "enumeration", Kind: ldapattr.ErrInvalidMapping}
 		}
-		if strings.TrimSpace(group.Name) == "" {
-			return nil, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		if err := validateEnumerationName(group.Name); err != nil {
+			return nil, err
 		}
 		if err := ldapattr.ValidatePOSIXID(group.GID, "gidNumber"); err != nil {
 			return nil, err
 		}
-		if _, duplicate := seen[group.GID]; duplicate {
-			return nil, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrAmbiguousMapping}
+		if err := claimEnumerationID(seen, group.GID, "gidNumber"); err != nil {
+			return nil, err
 		}
-		seen[group.GID] = struct{}{}
 		if err := binary.Write(buf, binary.LittleEndian, groupRecord(group)); err != nil {
 			return nil, err
 		}
