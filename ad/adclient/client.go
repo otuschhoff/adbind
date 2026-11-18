@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -512,27 +511,24 @@ func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endp
 			return err
 		}
 	}
-	addresses := make([]string, len(endpoint.Addresses))
-	for index, address := range endpoint.Addresses {
-		addresses[index] = net.JoinHostPort(address.String(), strconv.Itoa(int(endpoint.Port)))
-	}
 	var singleUse *bool
 	if client.options.Endpoint != nil {
 		singleUse = new(bool)
 	}
 	client.dialAddress, client.peer, client.connectionID = "", "", 0
-	session, err := adldap.New(adldap.Options{Endpoint: "ldap://" + endpoint.Address(), Trust: client.options.Trust,
-		Protection: client.options.Protection, Binder: client.binder, Hooks: client.options.Hooks, ReadProfile: client.options.ReadProfile,
-		EnableMutations: client.options.EnableMutations,
-		Dialer: addressDialer{addresses: addresses, dial: client.options.DialContext, singleUse: singleUse, connected: func(address, peer string) {
-			client.dialAddress, client.peer = address, peer
-			client.connectionID = client.connectionNumber()
-			if client.options.Endpoint != nil {
-				target, _ := netip.ParseAddrPort(address)
-				client.pinnedAddresses = []netip.Addr{target.Addr()}
-				client.endpoint.Addresses = slices.Clone(client.pinnedAddresses)
-			}
-		}}})
+	connected := func(address, peer string) {
+		client.dialAddress, client.peer = address, peer
+		client.connectionID = client.connectionNumber()
+		if client.options.Endpoint != nil {
+			target, _ := netip.ParseAddrPort(address)
+			client.pinnedAddresses = []netip.Addr{target.Addr()}
+			client.endpoint.Addresses = slices.Clone(client.pinnedAddresses)
+		}
+	}
+	options := client.ldapSessionOptions(endpoint, singleUse, connected)
+	// Racing lanes never inherit mutation enablement.
+	options.EnableMutations = client.options.EnableMutations
+	session, err := adldap.New(options)
 	if err != nil {
 		return err
 	}

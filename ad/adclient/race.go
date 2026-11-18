@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -484,17 +483,12 @@ func (racer *RaceClient) attempt(ctx context.Context, lease *raceLease, read fun
 	}
 	if lane.client == nil {
 		var err error
-		addresses := make([]string, len(lane.endpoint.Addresses))
-		for index, address := range lane.endpoint.Addresses {
-			addresses[index] = net.JoinHostPort(address.String(), strconv.Itoa(int(lane.endpoint.Port)))
+		connected := func(address, peer string) {
+			lane.provenance.DialAddress, lane.provenance.Peer = address, peer
+			lane.provenance.ConnectionID = racer.parent.connectionNumber()
 		}
-		lane.client, err = adldap.New(adldap.Options{Endpoint: "ldap://" + lane.endpoint.Address(),
-			Trust: racer.parent.options.Trust, Protection: racer.parent.options.Protection,
-			Binder: racer.parent.binder, Hooks: racer.parent.options.Hooks, ReadProfile: racer.ReadProfile(),
-			Dialer: addressDialer{addresses: addresses, dial: racer.parent.options.DialContext, connected: func(address, peer string) {
-				lane.provenance.DialAddress, lane.provenance.Peer = address, peer
-				lane.provenance.ConnectionID = racer.parent.connectionNumber()
-			}}})
+		options := racer.parent.ldapSessionOptions(lane.endpoint, nil, connected)
+		lane.client, err = adldap.New(options)
 		if err != nil {
 			search.err = err
 			return raceRead{}, err
