@@ -55,9 +55,13 @@ Enumeration has no connection-scoped cursor/reset state and does not certify com
 The internal compatibility profile retains SID/UID/GID conversions and raw aliases, raw 23 MACHINE_METADATA (SID resolution only), raw 25 SID-to-UID sidebands, and payload-tagged raw 36/43 overrides. Raw 25 retains its historical OK plus newline/NUL no-ID payload when unresolved; invalid mappings never manufacture `U0` or `U10000`. Native numeric mapping failures retain ERROR and existing layouts. These discriminators cannot reinterpret native unsupported opcodes. Native raw 23 is LOOKUPRIDS, raw 29 verification is unsupported, and native raw 25 is not legacy SID-to-UID.
 
 `GETPWNAM`, `GETPWUID`, and `GETPWSID` place a `Winpasswd` record in the
-fixed response data. `GETPWENT` places those records in extra data and
-the record count in the fixed data. The password field is a placeholder:
-`GETPWSID` uses `*`; the other three commands use `x`.
+fixed response data. All four commands use the same 1,288-byte layout:
+256 bytes each for the name and password placeholder, little-endian 32-bit
+UID and GID, then 256 bytes each for GECOS, home directory, and shell.
+`GETPWSID` uses `*` as the password placeholder; the other three commands
+use `x`. `GETPWENT` writes the little-endian 32-bit count at the start of
+fixed data and concatenates records in extra data without padding between
+them. An empty snapshot has no extra data.
 
 `GETGRNAM` and `GETGRGID` use the same 520-byte `Wingroup` layout at the
 start of fixed response data: 256 bytes for the name, 256 for the

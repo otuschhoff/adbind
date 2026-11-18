@@ -1,15 +1,17 @@
 package handlers
 
 import (
-	"bytes"
 	"encoding/binary"
+	"strings"
+	"time"
+
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
-	"strings"
-	"time"
 )
+
+const passwdRecordSize = 1288
 
 // handleGetPwNam looks up user by name
 func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
@@ -48,27 +50,16 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}, err
 	}
 
-	passwd := passwdRecord(userInfo, "x")
-
-	// Serialize passwd to response data
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
-	// Use binary.Write to properly serialize the Winpasswd struct
-	buf := new(bytes.Buffer)
-	if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
-	}
-
-	serialized := buf.Bytes()
+	serialized := encodePasswdRecord(userInfo, 'x')
 	logging.Infof("DEBUG: Serialized passwd is %d bytes", len(serialized))
-	logging.Infof("DEBUG: passwd.PWUID=%d at bytes 512-515: %v", passwd.PWUID, serialized[512:516])
-	logging.Infof("DEBUG: passwd.PWGID=%d at bytes 516-519: %v", passwd.PWGID, serialized[516:520])
-
-	// Copy serialized data to response
-	copy(resp.Data[:], serialized)
+	logging.Infof("DEBUG: passwd.PWUID=%d at bytes 512-515: %v", userInfo.UID, serialized[512:516])
+	logging.Infof("DEBUG: passwd.PWGID=%d at bytes 516-519: %v", userInfo.GID, serialized[516:520])
+	copy(resp.Data[:], serialized[:])
 
 	logging.Infof("User found: %s (UID: %d, GID: %d)%s", userInfo.Username, userInfo.UID, userInfo.GID, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
@@ -109,20 +100,13 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}, err
 	}
 
-	passwd := passwdRecord(userInfo, "x")
-
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
-	// Serialize Winpasswd struct exactly like GETPWNAM to preserve wire layout.
-	buf := new(bytes.Buffer)
-	if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
-	}
-
-	copy(resp.Data[:], buf.Bytes())
+	record := encodePasswdRecord(userInfo, 'x')
+	copy(resp.Data[:], record[:])
 
 	logging.Infof("User found by UID: %s (UID: %d)%s", userInfo.Username, uid, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
@@ -204,7 +188,7 @@ func (h *Handler) enumerateUsers() ([]*ldapclient.UserInfo, error) {
 }
 
 func packUserEnumeration(users []*ldapclient.UserInfo) (*protocol.WinbinddResponse, error) {
-	buf := new(bytes.Buffer)
+	var extra []byte
 	seen := make(map[uint32]struct{}, len(users))
 	for _, user := range users {
 		if user == nil {
@@ -222,13 +206,11 @@ func packUserEnumeration(users []*ldapclient.UserInfo) (*protocol.WinbinddRespon
 		if err := claimEnumerationID(seen, user.UID, "uidNumber"); err != nil {
 			return nil, err
 		}
-		passwd := passwdRecord(user, "x")
-		if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
-			return nil, err
-		}
+		record := encodePasswdRecord(user, 'x')
+		extra = append(extra, record[:]...)
 	}
 
-	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: buf.Bytes()}
+	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: extra}
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(users)))
 	return resp, nil
 }
@@ -264,32 +246,27 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}, err
 	}
 
-	passwd := passwdRecord(userInfo, "*")
-
-	// Serialize passwd to response data
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
-	// Serialize Winpasswd struct in canonical wire layout.
-	buf := new(bytes.Buffer)
-	if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
-	}
-	copy(resp.Data[:], buf.Bytes())
+	record := encodePasswdRecord(userInfo, '*')
+	copy(resp.Data[:], record[:])
 
 	logging.Infof("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 
 	return resp, nil
 }
 
-func passwdRecord(user *ldapclient.UserInfo, passwordMarker string) protocol.Winpasswd {
-	record := protocol.Winpasswd{PWUID: user.UID, PWGID: user.GID}
-	protocol.SetString(record.PWName[:], user.Username)
-	protocol.SetString(record.PWPasswd[:], passwordMarker)
-	protocol.SetString(record.PWGecos[:], user.Gecos)
-	protocol.SetString(record.PWDir[:], user.HomeDirectory)
-	protocol.SetString(record.PWShell[:], user.Shell)
+func encodePasswdRecord(user *ldapclient.UserInfo, passwordMarker byte) [passwdRecordSize]byte {
+	var record [passwdRecordSize]byte
+	protocol.SetString(record[:256], user.Username)
+	record[256] = passwordMarker
+	binary.LittleEndian.PutUint32(record[512:516], user.UID)
+	binary.LittleEndian.PutUint32(record[516:520], user.GID)
+	protocol.SetString(record[520:776], user.Gecos)
+	protocol.SetString(record[776:1032], user.HomeDirectory)
+	protocol.SetString(record[1032:], user.Shell)
 	return record
 }

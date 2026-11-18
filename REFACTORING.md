@@ -3245,6 +3245,17 @@ and the legacy GID tail are unchanged. Three shuffled handler and caller
 runs, 20 shuffled handler race runs, vet, changed-line lint, Linux command
 builds, and Windows amd64 test cross-compilation passed.
 
+**Winbind fixed passwd record encoding consolidated.** `GETPWNAM`,
+`GETPWUID`, `GETPWSID`, and `GETPWENT` now use one
+[1,288-byte encoder](pkg/handlers/users.go). The SID-only `*` placeholder,
+point/enumeration placement, lookup routing, and enumeration validation
+order are unchanged. Complete replies matched the original serializer on
+typed and legacy routes. Enumeration tests matched empty and adjacent
+records, full-width IDs, and fixed-field boundaries before and after the
+change. Three shuffled handler and caller runs, 20 shuffled handler race
+runs, scoped vet, changed-line lint, Linux command builds, and Windows
+amd64 test cross-compilation passed.
+
 **Exit:** demonstrate the same mechanism, establish failure parity, extract
 one mechanic, then verify both adapters and wire/ABI fixtures. Do not build
 a second identity/admission framework or abstract dissimilar platform engines.

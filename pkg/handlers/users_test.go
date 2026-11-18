@@ -3,8 +3,10 @@ package handlers
 import (
 	"encoding/binary"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -62,4 +64,51 @@ func TestPasswdReplyWireLayout(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPasswdEnumerationWireLayout(t *testing.T) {
+	t.Parallel()
+
+	t.Run("empty snapshot", func(t *testing.T) {
+		t.Parallel()
+		want := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+		got, err := packUserEnumeration(nil)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("empty passwd enumeration differs from wire contract: %v", err)
+		}
+	})
+
+	t.Run("adjacent records", func(t *testing.T) {
+		t.Parallel()
+		users := []*ldapclient.UserInfo{
+			{
+				Username:      strings.Repeat("a", 256) + "discard",
+				UID:           0x81234567,
+				GID:           0x89abcdef,
+				Gecos:         "A\x00B",
+				HomeDirectory: strings.Repeat("h", 255),
+				Shell:         strings.Repeat("s", 256),
+			},
+			{Username: "bob", UID: 42, GID: 0x89abcdef, Shell: "/bin/sh"},
+		}
+		want := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+		want.Data[0] = 2
+		want.ExtraData = make([]byte, 2*1288)
+		first, second := want.ExtraData[:1288], want.ExtraData[1288:]
+		copy(first[:256], strings.Repeat("a", 256))
+		first[256] = 'x'
+		copy(first[512:520], "\x67\x45\x23\x81\xef\xcd\xab\x89")
+		copy(first[520:776], "A\x00B")
+		copy(first[776:1032], strings.Repeat("h", 255))
+		copy(first[1032:], strings.Repeat("s", 256))
+		copy(second[:256], "bob")
+		second[256] = 'x'
+		copy(second[512:520], "\x2a\x00\x00\x00\xef\xcd\xab\x89")
+		copy(second[1032:], "/bin/sh")
+
+		got, err := packUserEnumeration(users)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("multi-record passwd enumeration differs from wire contract: %v", err)
+		}
+	})
 }
