@@ -1769,6 +1769,31 @@ tests; three shuffled configuration race runs; Linux and Windows configuration
 vet/build; Windows test compilation; `gopls` diagnostics; and configured
 formatting. Windows tests were not run natively.
 
+### Configuration query endpoints: ordered resolution and topology
+
+**Complete.** From `88b5ad5b1bb6d26005bada446a02dd7bd15bb5e0`, this R4
+batch separates provider policy, endpoint resolution, admission reservations,
+and topology validation. All endpoints still resolve before topology checks
+begin, so a later resolution error can precede an earlier socket error.
+Failures return nil endpoints. Disabled endpoints still reserve names, paths,
+and activation names; they do not have to meet the minimum connection
+reservation. The legacy endpoint, frozen profile gates, service defaults,
+limits and ownership copies are unchanged.
+
+The uncapped comparison under the unchanged blocking policy removed one
+cognitive-complexity finding (score 165, limit 15) and one nesting finding
+per target, with no new diagnostic identities. Configuration totals fell
+from 27 to 25 on Linux/amd64 and from 25 to 23 on Windows/amd64, excluding
+the unchanged root `go.mod` finding. The endpoint owner has no remaining
+findings in these inventories; broader lint debt remains open.
+
+Eight error-order controls and fourteen known/unknown codec gate checks
+passed against the original owner and the refactor, alongside the existing
+configuration suite. Daemon and release packaging normal tests, three
+shuffled configuration race runs, Linux and Windows configuration vet/build,
+Windows test compilation, `gopls` diagnostics, and configured formatting
+passed. Windows tests were not run natively.
+
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
 **Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
@@ -2973,6 +2998,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | Configuration / YAML validation | YAML cognitive-complexity and nesting findings closed on both platforms; 32→30 Linux / 30→28 Windows, zero new identities |
 | Configuration / automount policy | Automount cognitive-complexity and nesting findings closed on both platforms; 30→28 Linux / 28→26 Windows, zero new identities |
 | Configuration / Linux settings assembly | Assembly cognitive-complexity finding closed on both platforms; 28→27 Linux / 26→25 Windows, zero new identities |
+| Configuration / query endpoints | Endpoint cognitive-complexity and nesting findings closed on both platforms; 27→25 Linux / 25→23 Windows, zero new identities |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |
