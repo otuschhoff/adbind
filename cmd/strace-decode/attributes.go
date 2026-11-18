@@ -12,7 +12,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
-func extractRequestAttributes(data []byte, showSensitive ...bool) map[string]string {
+func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...bool) map[string]string {
 	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
 	attrs := make(map[string]string)
 	if len(data) < 24 {
@@ -25,7 +25,7 @@ func extractRequestAttributes(data []byte, showSensitive ...bool) map[string]str
 		return attrs
 	}
 	attrs["length"] = fmt.Sprintf("%d", req.Length)
-	attrs["cmd"] = fmt.Sprintf("%d (%s)", req.Cmd, commandNameForRequest(req, data))
+	attrs["cmd"] = fmt.Sprintf("%d (%s)", req.Cmd, commandNameForRequest(meta, req, data))
 	attrs["orig_cmd"] = fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd))
 	attrs["pid"] = fmt.Sprintf("%d", req.Pid)
 	attrs["flags"] = fmt.Sprintf("0x%08x", req.Flags)
@@ -36,7 +36,7 @@ func extractRequestAttributes(data []byte, showSensitive ...bool) map[string]str
 	attrs["domain"] = formatString(protocol.ExtractString(req.Domain[:]))
 	attrs["agent"] = formatString(protocol.ExtractString(req.Agent[:]))
 	if req.Cmd != protocol.WINBINDD_LOOKUPSID && req.Cmd != compatWinbinddLookupSid {
-		if lookup := extractLookupNameFromAgentField(req); lookup != "" {
+		if lookup := extractLookupNameFromAgentField(meta, req); lookup != "" {
 			attrs["agent_lookup"] = formatString(lookup)
 		}
 	}
@@ -54,7 +54,7 @@ func extractRequestAttributes(data []byte, showSensitive ...bool) map[string]str
 
 	switch req.Cmd {
 	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
-		name := extractRequestTargetName(req)
+		name := extractRequestTargetName(meta, req)
 		if name != "" {
 			attrs["target_name"] = formatString(name)
 		}
@@ -69,7 +69,7 @@ func extractRequestAttributes(data []byte, showSensitive ...bool) map[string]str
 			attrs["target_sid"] = formatString(sid)
 		}
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
-		if isCompatCmd13PamAuthRequest(req) {
+		if isCompatCmd13PamAuthRequest(meta, req) {
 			if user := extractCompatCmd13AuthUsername(req); user != "" {
 				attrs["auth_username"] = formatString(user)
 			}
@@ -82,12 +82,12 @@ func extractRequestAttributes(data []byte, showSensitive ...bool) map[string]str
 			}
 			break
 		}
-		domain, name := extractLookupNameComponents(req)
+		domain, name := extractLookupNameComponents(meta, req)
 		if domain != "" {
 			attrs["lookup_domain"] = formatString(domain)
 		}
 		if name == "" {
-			name = extractRequestTargetName(req)
+			name = extractRequestTargetName(meta, req)
 		}
 		if name == "" {
 			name = protocol.ExtractString(req.Data[:])
@@ -117,7 +117,7 @@ func extractRequestAttributes(data []byte, showSensitive ...bool) map[string]str
 			attrs["lookup_sid"] = formatString(sid)
 		}
 	case protocol.WINBINDD_GETPWENT:
-		if isCompatGetDCNameRequest(req) {
+		if isCompatGetDCNameRequest(meta, req) {
 			domain := extractGetDCNameTargetDomain(req)
 			if domain != "" {
 				attrs["target_domain"] = formatString(domain)
@@ -165,17 +165,17 @@ func extractRequestAttributes(data []byte, showSensitive ...bool) map[string]str
 	return attrs
 }
 
-func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
-	return extractResponseAttributesForCmd(data, cmd, "")
+func extractResponseAttributes(meta traceMetadata, data []byte, cmd uint32) map[string]string {
+	return extractResponseAttributesForCmd(meta, data, cmd, "")
 }
 
-func extractResponseAttributesForCmd(data []byte, cmd uint32, cmdName string) map[string]string {
+func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32, cmdName string) map[string]string {
 	attrs := make(map[string]string)
 	if len(data) < 8 {
 		attrs["error"] = fmt.Sprintf("short response: %d bytes", len(data))
 		return attrs
 	}
-	effectiveCmd := resolveEffectiveResponseCmd(cmd, cmdName)
+	effectiveCmd := resolveEffectiveResponseCmd(meta, cmd, cmdName)
 	length := binary.LittleEndian.Uint32(data[0:4])
 	structVersion := binary.LittleEndian.Uint32(data[4:8])
 	attrs["length"] = fmt.Sprintf("%d", length)

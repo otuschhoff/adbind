@@ -14,17 +14,17 @@ import (
 )
 
 // decodeRequest prints a field-by-field request breakdown and returns cmd.
-func (r *reportOutput) decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo, showSensitive ...bool) (uint32, error) {
+func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, cmd uint32, commonIDs *uidGidInfo, showSensitive ...bool) (uint32, error) {
 	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
 	req, err := protocol.ParseRequest(data)
 	if err != nil {
 		return 0, err
 	}
 
-	cmdName := commandNameForRequest(req, data)
+	cmdName := commandNameForRequest(meta, req, data)
 	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
 	r.printf("  request: cmd=%d (%s)\n", req.Cmd, cmdNameStyled)
-	if sensitiveCommand(req.Cmd, cmdName) {
+	if sensitiveCommand(meta, req.Cmd, cmdName) {
 		r.printf("  credential-bearing or unclassified request: %d bytes [payload redacted]\n", len(data))
 		return req.Cmd, nil
 	}
@@ -67,8 +67,8 @@ func (r *reportOutput) decodeRequest(data []byte, cmd uint32, commonIDs *uidGidI
 		r.printFieldStyled(24+protocol.FSTRING_LEN, "Agent", "fstring[256]", 256, yellowValue, yellow)
 	}
 	if req.Cmd == protocol.WINBINDD_LOOKUPNAME || req.Cmd == compatWinbinddLookupName || req.Cmd == protocol.WINBINDD_PAM_AUTH {
-		domain, name := extractLookupNameComponents(req)
-		if isCompatCmd13PamAuthRequest(req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
+		domain, name := extractLookupNameComponents(meta, req)
+		if isCompatCmd13PamAuthRequest(meta, req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
 			if user := extractCompatCmd13AuthUsername(req); user != "" {
 				r.printSubField(24+protocol.FSTRING_LEN+40, "Username", "string", len(user)+1, formatString(user))
 			}
@@ -122,7 +122,7 @@ func (r *reportOutput) decodeRequest(data []byte, cmd uint32, commonIDs *uidGidI
 		if sid := extractGetPwSidTargetSID(req); sid != "" {
 			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
-	} else if lookup := extractLookupNameFromAgentField(req); lookup != "" {
+	} else if lookup := extractLookupNameFromAgentField(meta, req); lookup != "" {
 		r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:]", "string", len(lookup)+1, formatString(lookup))
 	}
 	if agentExtra == "" {
@@ -160,16 +160,16 @@ func (r *reportOutput) decodeRequest(data []byte, cmd uint32, commonIDs *uidGidI
 		r.printPacketHexDump("request", data)
 	}
 
-	r.printRequestDerived(req, data, showSensitiveOutput)
+	r.printRequestDerived(meta, req, data, showSensitiveOutput)
 
 	return req.Cmd, nil
 }
 
-func (r *reportOutput) printRequestDerived(req *protocol.WinbinddRequest, raw []byte, showSensitive ...bool) {
+func (r *reportOutput) printRequestDerived(meta traceMetadata, req *protocol.WinbinddRequest, raw []byte, showSensitive ...bool) {
 	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
 	switch req.Cmd {
 	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
-		name := extractRequestTargetName(req)
+		name := extractRequestTargetName(meta, req)
 		if name != "" {
 			r.printf("  derived: target_name=%s\n", formatString(name))
 		}
@@ -180,7 +180,7 @@ func (r *reportOutput) printRequestDerived(req *protocol.WinbinddRequest, raw []
 		}
 		r.printf("  derived: target_id=%d\n", uid)
 	case protocol.WINBINDD_DSGETDCNAME, protocol.WINBINDD_GETDCNAME, protocol.WINBINDD_GETPWENT:
-		if req.Cmd == protocol.WINBINDD_GETPWENT && !isCompatGetDCNameRequest(req) {
+		if req.Cmd == protocol.WINBINDD_GETPWENT && !isCompatGetDCNameRequest(meta, req) {
 			break
 		}
 		domain := extractGetDCNameTargetDomain(req)
@@ -188,7 +188,7 @@ func (r *reportOutput) printRequestDerived(req *protocol.WinbinddRequest, raw []
 			r.printf("  derived: target_domain=%s\n", formatString(domain))
 		}
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName, protocol.WINBINDD_PAM_AUTH:
-		if isCompatCmd13PamAuthRequest(req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
+		if isCompatCmd13PamAuthRequest(meta, req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
 			if user := extractCompatCmd13AuthUsername(req); user != "" {
 				r.printf("  derived: auth_username=%s\n", formatString(user))
 			}
@@ -201,9 +201,9 @@ func (r *reportOutput) printRequestDerived(req *protocol.WinbinddRequest, raw []
 			}
 			break
 		}
-		_, name := extractLookupNameComponents(req)
+		_, name := extractLookupNameComponents(meta, req)
 		if name == "" {
-			name = extractRequestTargetName(req)
+			name = extractRequestTargetName(meta, req)
 		}
 		if name == "" {
 			name = protocol.ExtractString(req.Data[:])
@@ -260,8 +260,8 @@ func (r *reportOutput) printRequestDerived(req *protocol.WinbinddRequest, raw []
 	}
 }
 
-func extractLookupNameFromAgentField(req *protocol.WinbinddRequest) string {
-	_, lookup := extractLookupNameComponents(req)
+func extractLookupNameFromAgentField(meta traceMetadata, req *protocol.WinbinddRequest) string {
+	_, lookup := extractLookupNameComponents(meta, req)
 	if lookup == "" || lookup == "wbinfo" {
 		return ""
 	}
@@ -285,8 +285,8 @@ func extractLookupNameFromAgentExtraField(req *protocol.WinbinddRequest) string 
 	return extractLookupFieldValue(req.AgentExtra[:])
 }
 
-func extractLookupNameComponents(req *protocol.WinbinddRequest) (string, string) {
-	if isCompatCmd13PamAuthRequest(req) {
+func extractLookupNameComponents(meta traceMetadata, req *protocol.WinbinddRequest) (string, string) {
+	if isCompatCmd13PamAuthRequest(meta, req) {
 		return "", extractCompatCmd13AuthUsername(req)
 	}
 
@@ -379,11 +379,11 @@ func parseXIDToken(token string) (byte, uint32, bool) {
 	return kind, uint32(v), true
 }
 
-func appendRequestSideband(packets []stracePacket, start int, data []byte, req *protocol.WinbinddRequest) ([]byte, int) {
+func appendRequestSideband(meta traceMetadata, packets []stracePacket, start int, data []byte, req *protocol.WinbinddRequest) ([]byte, int) {
 	if req == nil {
 		return data, start
 	}
-	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WINBINDD_CHECK_MACHACC && req.Cmd != protocol.WINBINDD_PING && !isCompatGetSidAliasesCmd(req.Cmd) && !isCompatCmd13PamAuthRequest(req) {
+	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WINBINDD_CHECK_MACHACC && req.Cmd != protocol.WINBINDD_PING && !isCompatGetSidAliasesCmd(req.Cmd) && !isCompatCmd13PamAuthRequest(meta, req) {
 		return data, start
 	}
 	if start+1 >= len(packets) || packets[start+1].op != "write" {
@@ -411,7 +411,7 @@ func appendRequestSideband(packets []stracePacket, start int, data []byte, req *
 	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		validSideband = isSIDSideband(next)
 	default:
-		if isCompatCmd13PamAuthRequest(req) {
+		if isCompatCmd13PamAuthRequest(meta, req) {
 			validSideband = strings.TrimSpace(strings.TrimRight(string(next), "\x00\r\n")) != ""
 		}
 	}
@@ -458,8 +458,8 @@ func parseRIDList(data []byte) []uint32 {
 	return out
 }
 
-func extractRequestTargetName(req *protocol.WinbinddRequest) string {
-	if lookup := extractLookupNameFromAgentField(req); lookup != "" {
+func extractRequestTargetName(meta traceMetadata, req *protocol.WinbinddRequest) string {
+	if lookup := extractLookupNameFromAgentField(meta, req); lookup != "" {
 		return lookup
 	}
 	if user40 := extractFieldValue(req.Agent[:], 40); user40 != "" && user40 != "wbinfo" {
@@ -485,7 +485,7 @@ func extractFieldValue(field []byte, offset int) string {
 }
 
 // decodeResponse prints a field-by-field response breakdown for a cmd.
-func (r *reportOutput) decodeResponse(data []byte, lastCmd uint32, cmdNameOverride string) error {
+func (r *reportOutput) decodeResponse(meta traceMetadata, data []byte, lastCmd uint32, cmdNameOverride string) error {
 	if len(data) < 8 {
 		return fmt.Errorf("response too short: %d bytes", len(data))
 	}
@@ -505,12 +505,12 @@ func (r *reportOutput) decodeResponse(data []byte, lastCmd uint32, cmdNameOverri
 
 	cmdName := cmdNameOverride
 	if cmdName == "" {
-		cmdName = commandNameForResponse(lastCmd, extra)
+		cmdName = commandNameForResponse(meta, lastCmd, extra)
 	}
-	effectiveCmd := resolveEffectiveResponseCmd(lastCmd, cmdName)
+	effectiveCmd := resolveEffectiveResponseCmd(meta, lastCmd, cmdName)
 	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
 	r.printf("  response: for_cmd=%d (%s)\n", lastCmd, cmdNameStyled)
-	if sensitiveCommand(lastCmd, cmdName) {
+	if sensitiveCommand(meta, lastCmd, cmdName) {
 		r.printf("  credential-bearing or unclassified response: %d bytes [payload redacted]\n", len(data))
 		return nil
 	}
@@ -573,12 +573,12 @@ func (r *reportOutput) decodeResponse(data []byte, lastCmd uint32, cmdNameOverri
 		r.printPacketHexDump("response", data)
 	}
 
-	r.printResponseSubstructure(effectiveCmd, payload, extra)
+	r.printResponseSubstructure(meta, effectiveCmd, payload, extra)
 
 	return nil
 }
 
-func (r *reportOutput) printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
+func (r *reportOutput) printResponseSubstructure(meta traceMetadata, cmd uint32, payload []byte, extra []byte) {
 	switch cmd {
 	case protocol.WINBINDD_INFO:
 		if len(payload) >= 1+protocol.FSTRING_LEN {
@@ -600,7 +600,7 @@ func (r *reportOutput) printResponseSubstructure(cmd uint32, payload []byte, ext
 			r.printf("  info: dc_info decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_GETPWENT:
-		if isGetDCNameCommand(cmd) {
+		if isGetDCNameCommand(meta, cmd) {
 			if err := r.decodeGetDCName(payload, extra); err != nil {
 				r.printf("  info: dc_info decode failed: %v\n", err)
 			}

@@ -220,10 +220,6 @@ func assertReplayPrivate(t *testing.T, output, secret string) {
 }
 
 func TestReplayPrivacyShowCompareAndLive(t *testing.T) {
-	oldArgs, oldVersion := currentWbinfoInvocation, currentTraceProtocolVersion
-	defer func() {
-		currentWbinfoInvocation, currentTraceProtocolVersion = oldArgs, oldVersion
-	}()
 	const secret = "Phase12SyntheticPassword"
 	response := replayFrame(4008 + len(secret))
 	copy(response[8:], secret)
@@ -251,8 +247,6 @@ func TestReplayPrivacyShowCompareAndLive(t *testing.T) {
 }
 
 func TestReplayPreflightAndDialCancellation(t *testing.T) {
-	oldArgs, oldVersion := currentWbinfoInvocation, currentTraceProtocolVersion
-	defer func() { currentWbinfoInvocation, currentTraceProtocolVersion = oldArgs, oldVersion }()
 	path, _ := replayTrace(t, 13, "SyntheticPreflight", replayFrame(4008))
 	for _, filter := range []map[int]bool{nil, {1: true}, {2: true}, {99: true}} {
 		calls := 0
@@ -302,10 +296,6 @@ func TestReplayCLIUsesOnlyExplicitPrivateSocket(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix replay integration runs on Unix; Windows remains cross-build only")
 	}
-	oldArgs, oldVersion := currentWbinfoInvocation, currentTraceProtocolVersion
-	defer func() {
-		currentWbinfoInvocation, currentTraceProtocolVersion = oldArgs, oldVersion
-	}()
 	const secret = "SyntheticCLIOnlySecret"
 	response := replayFrame(4008)
 	copy(response[8:], secret)
@@ -336,7 +326,7 @@ func TestReplayCLIUsesOnlyExplicitPrivateSocket(t *testing.T) {
 			done <- err
 			return
 		}
-		if !bytes.Equal(got, remapRequestForLiveCompat(request)) {
+		if !bytes.Equal(got, remapRequestForLiveCompat(traceMetadata{}, request)) {
 			done <- errors.New("CLI altered replay request")
 			return
 		}
@@ -411,7 +401,7 @@ func testReplayLivePrivacy(t *testing.T, secret string, response []byte, path st
 				t.Fatalf("mismatch=%v ignored=%v: %v", mismatch, ignored, err)
 			}
 			assertReplayPrivate(t, output, secret)
-			if dialCalls != 1 || !bytes.Equal(<-received, remapRequestForLiveCompat(raw)) {
+			if dialCalls != 1 || !bytes.Equal(<-received, remapRequestForLiveCompat(traceMetadata{}, raw)) {
 				t.Fatal("replay retried or changed private request bytes")
 			}
 			if mismatch && ignored && !strings.Contains(output, "0 request/response pairs matched") {
@@ -468,9 +458,6 @@ func TestReplayTargetsAndPreflightNeverDialOnError(t *testing.T) {
 }
 
 func TestReplayNativeCredentialCommandsAreRedacted(t *testing.T) {
-	oldArgs := currentWbinfoInvocation
-	defer func() { currentWbinfoInvocation = oldArgs }()
-	currentWbinfoInvocation = nil
 	for _, version := range []int{31, 32, 33} {
 		commands, err := protocol.NativeCommands(version)
 		if err != nil {
@@ -480,7 +467,7 @@ func TestReplayNativeCredentialCommandsAreRedacted(t *testing.T) {
 			if !sensitivePacket(command.Name) {
 				continue
 			}
-			if !sensitiveCommand(command.Wire, commandName(command.Wire)) {
+			if !sensitiveCommand(traceMetadata{}, command.Wire, commandName(command.Wire)) {
 				t.Fatalf("native%d %s misclassified as safe", version, command.Name)
 			}
 			for _, size := range []int{minReplayRequest, 2128, 2136} {
@@ -493,10 +480,10 @@ func TestReplayNativeCredentialCommandsAreRedacted(t *testing.T) {
 				response := replayFrame(4008)
 				copy(response[8:], secret)
 				output, err := captureReplayOutput(t, func() error {
-					if _, err := (&reportOutput{out: os.Stdout}).decodeRequest(request, command.Wire, nil); err != nil {
+					if _, err := (&reportOutput{out: os.Stdout}).decodeRequest(traceMetadata{}, request, command.Wire, nil); err != nil {
 						return err
 					}
-					return (&reportOutput{out: os.Stdout}).decodeResponse(response, command.Wire, commandName(command.Wire))
+					return (&reportOutput{out: os.Stdout}).decodeResponse(traceMetadata{}, response, command.Wire, commandName(command.Wire))
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -575,14 +562,9 @@ func TestReplayPreservesTransportErrors(t *testing.T) {
 }
 
 func TestReplayOrdinaryDecodeStillShowsFields(t *testing.T) {
-	oldArgs, oldVersion := currentWbinfoInvocation, currentTraceProtocolVersion
-	defer func() {
-		currentWbinfoInvocation, currentTraceProtocolVersion = oldArgs, oldVersion
-	}()
-	currentWbinfoInvocation, currentTraceProtocolVersion = nil, 0
 	raw := makeRequestWithCmdAndUser(protocol.WINBINDD_GETPWNAM, "ordinary-query")
 	output, err := captureReplayOutput(t, func() error {
-		_, err := (&reportOutput{out: os.Stdout, dumpPacketHex: true}).decodeRequest(raw, protocol.WINBINDD_GETPWNAM, nil)
+		_, err := (&reportOutput{out: os.Stdout, dumpPacketHex: true}).decodeRequest(traceMetadata{}, raw, protocol.WINBINDD_GETPWNAM, nil)
 		return err
 	})
 	if err != nil || !strings.Contains(output, "ordinary-query") || strings.Contains(output, "redacted") {
@@ -603,8 +585,6 @@ func TestReplayCLIPropagatesCanceledContext(t *testing.T) {
 }
 
 func TestReplayCompareRetainsEachInvocationPrivacy(t *testing.T) {
-	oldArgs, oldVersion := currentWbinfoInvocation, currentTraceProtocolVersion
-	defer func() { currentWbinfoInvocation, currentTraceProtocolVersion = oldArgs, oldVersion }()
 	const secret = "P12Z7x9Q4v2M8c6B0n3J5k1R"
 	response := replayFrame(4008)
 	copy(response[8:], secret)
@@ -630,8 +610,6 @@ func TestReplayCompareRetainsEachInvocationPrivacy(t *testing.T) {
 }
 
 func TestReplayMalformedReferenceResponsesNeverDial(t *testing.T) {
-	oldArgs, oldVersion := currentWbinfoInvocation, currentTraceProtocolVersion
-	defer func() { currentWbinfoInvocation, currentTraceProtocolVersion = oldArgs, oldVersion }()
 	for _, response := range [][]byte{replayFrame(8)[:7], make([]byte, 8), replayFrame(16)[:8], replayFrame(maxReplayResponse + 1)[:8]} {
 		path, _ := replayTrace(t, 13, "SyntheticInvalidReference", response)
 		calls := 0
@@ -650,8 +628,6 @@ func TestReplayMalformedReferenceResponsesNeverDial(t *testing.T) {
 }
 
 func TestReplayRedactionPreservesAllowedVariations(t *testing.T) {
-	oldArgs, oldVersion := currentWbinfoInvocation, currentTraceProtocolVersion
-	defer func() { currentWbinfoInvocation, currentTraceProtocolVersion = oldArgs, oldVersion }()
 	const secret = "P12V9a7B5c3D1e8F6g4H2j0K"
 	for _, command := range []uint32{13, 43} {
 		reference := replayFrame(4008)

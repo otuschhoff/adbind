@@ -38,12 +38,10 @@ func (r *reportOutput) compareStrace(refPath string, targetPath string, filter m
 		return r.err
 	}
 
-	currentWbinfoInvocation = append([]string(nil), refArgs...)
-	setCurrentTraceProtocolVersion(refPackets)
-	refComparable := collectComparablePackets(refPackets, filter, cmdFilter, waitForFirstWrite, filterText)
-	currentWbinfoInvocation = append([]string(nil), targetArgs...)
-	setCurrentTraceProtocolVersion(targetPackets)
-	targetComparable := collectComparablePackets(targetPackets, filter, cmdFilter, waitForFirstWrite, filterText)
+	refMeta := recordingMetadata(refArgs, refPackets)
+	targetMeta := recordingMetadata(targetArgs, targetPackets)
+	refComparable := collectComparablePackets(refMeta, refPackets, filter, cmdFilter, waitForFirstWrite, filterText)
+	targetComparable := collectComparablePackets(targetMeta, targetPackets, filter, cmdFilter, waitForFirstWrite, filterText)
 
 	r.printf("reference packets: %d\n", len(refComparable))
 	r.printf("target packets: %d\n", len(targetComparable))
@@ -95,8 +93,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 	if err != nil {
 		return err
 	}
-	currentWbinfoInvocation = append([]string(nil), refArgs...)
-	setCurrentTraceProtocolVersion(refPackets)
+	meta := recordingMetadata(refArgs, refPackets)
 
 	if len(refArgs) > 0 {
 		r.printInvocation("reference", refArgs)
@@ -105,7 +102,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 		return nil
 	}
 
-	refComparable := collectComparablePackets(refPackets, filter, cmdFilter, waitForFirstWrite, filterText)
+	refComparable := collectComparablePackets(meta, refPackets, filter, cmdFilter, waitForFirstWrite, filterText)
 	if len(refComparable) == 0 {
 		return fmt.Errorf("reference contains no replayable request/response pairs")
 	}
@@ -113,10 +110,10 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 		if refComparable[i].op != "write" || i+1 >= len(refComparable) || refComparable[i+1].op != "read" {
 			return fmt.Errorf("reference requires complete alternating request/response pairs")
 		}
-		if _, err := validateReplayRequest(remapRequestForLiveCompat(refComparable[i].data)); err != nil {
+		if _, err := validateReplayRequest(remapRequestForLiveCompat(meta, refComparable[i].data)); err != nil {
 			return err
 		}
-		if sensitiveCommand(refComparable[i].cmd, refComparable[i].cmdName) && !options.allowSensitive {
+		if sensitiveCommand(meta, refComparable[i].cmd, refComparable[i].cmdName) && !options.allowSensitive {
 			return fmt.Errorf("reference command %d may carry credentials; explicit --allow-sensitive-replay is required", refComparable[i].cmd)
 		}
 		response := refComparable[i+1].data
@@ -153,7 +150,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 
 		// Send request to live winbind
 		r.printf("\npacket %d: Sending %s request (cmd=%d)\n", packetNum, refPkt.op, refPkt.cmd)
-		if reqAttrs := extractRequestAttributes(refPkt.data, false); !sensitiveCommand(refPkt.cmd, refPkt.cmdName) && reqAttrs != nil {
+		if reqAttrs := extractRequestAttributes(meta, refPkt.data, false); !sensitiveCommand(meta, refPkt.cmd, refPkt.cmdName) && reqAttrs != nil {
 			if targetName, ok := reqAttrs["target_name"]; ok {
 				r.printf("  request target_name: %s\n", targetName)
 			} else if authUser, ok := reqAttrs["auth_username"]; ok {
@@ -170,7 +167,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 		if r.err != nil {
 			return nil
 		}
-		requestToSend := remapRequestForLiveCompat(refPkt.data)
+		requestToSend := remapRequestForLiveCompat(meta, refPkt.data)
 		liveResponse, err := replayExchange(ctx, conn, requestToSend, options.timeout)
 		if err != nil {
 			return fmt.Errorf("replay request %d failed: %w", refPkt.packetNum, err)
@@ -181,15 +178,15 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 			r.printf("  response matches reference ✓\n")
 		} else if ok, hint := allowWinbindGarbageDiff(refPkt.cmd, refResp.data, liveResponse); ok {
 			r.printf("  response matches reference ✓ (%s)\n", replayComparisonNote(refPkt, hint))
-		} else if ok, note := allowInfoVersionOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
+		} else if ok, note := allowInfoVersionOnlyVariation(meta, refPkt.cmd, refResp.data, liveResponse); ok {
 			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
-		} else if ok, note := allowInterfaceVersionOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
+		} else if ok, note := allowInterfaceVersionOnlyVariation(meta, refPkt.cmd, refResp.data, liveResponse); ok {
 			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
-		} else if ok, note := allowLookupNameNotFoundStructVersionVariation(refPkt.cmd, refResp.data, liveResponse); ok {
+		} else if ok, note := allowLookupNameNotFoundStructVersionVariation(meta, refPkt.cmd, refResp.data, liveResponse); ok {
 			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
-		} else if ok, note := allowCmd43ResponseMismatch(refPkt.cmd, refResp.data, liveResponse); ok {
+		} else if ok, note := allowCmd43ResponseMismatch(meta, refPkt.cmd, refResp.data, liveResponse); ok {
 			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
-		} else if ok, note := allowDomainInfoDNSCaseOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
+		} else if ok, note := allowDomainInfoDNSCaseOnlyVariation(meta, refPkt.cmd, refResp.data, liveResponse); ok {
 			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
 		} else if ok, note := allowGetDCNameVariation(ctx, options.timeout, refPkt, liveResponse); ok {
 			r.printf("  response VARIATION ~\n\n")
@@ -204,7 +201,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 			r.printf("  %s\n", color.New(color.Bold, color.FgRed).Sprint("RESPONSE MISMATCH"))
 			r.printf("  reference length: %d bytes\n", len(refResp.data))
 			r.printf("  live length: %d bytes\n", len(liveResponse))
-			if refPkt.redact || sensitiveCommand(refPkt.cmd, refPkt.cmdName) {
+			if refPkt.redact || sensitiveCommand(meta, refPkt.cmd, refPkt.cmdName) {
 				r.println("  credential-bearing or ambiguous payloads redacted")
 				if ignoreCmdMismatch[refPkt.cmd] {
 					r.printf("  MISMATCH IGNORED: cmd %d\n", refPkt.cmd)
@@ -215,21 +212,22 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 			}
 
 			r.printf("\n  reference request:\n")
-			if _, err := r.decodeRequest(refPkt.data, refPkt.cmd, nil); err != nil {
+			if _, err := r.decodeRequest(meta, refPkt.data, refPkt.cmd, nil); err != nil {
 				r.printf("    error decoding: %v\n", err)
 			}
 
 			// Decode both responses
+			// The live response is to the reference request, not a second recording.
 			r.printf("\n  reference response:\n")
-			if err := r.decodeResponse(refResp.data, refPkt.cmd, refResp.cmdName); err != nil {
+			if err := r.decodeResponse(meta, refResp.data, refPkt.cmd, refResp.cmdName); err != nil {
 				r.printf("    error decoding: %v\n", err)
 			}
 
 			r.printf("\n  live response:\n")
-			if err := r.decodeResponse(liveResponse, refPkt.cmd, refResp.cmdName); err != nil {
+			if err := r.decodeResponse(meta, liveResponse, refPkt.cmd, refResp.cmdName); err != nil {
 				r.printf("    error decoding: %v\n", err)
 			}
-			if resolveEffectiveResponseCmd(refPkt.cmd, refResp.cmdName) == protocol.WINBINDD_PAM_AUTH {
+			if resolveEffectiveResponseCmd(meta, refPkt.cmd, refResp.cmdName) == protocol.WINBINDD_PAM_AUTH {
 				r.printPamAuthExtraEntryDiff(refResp.data, liveResponse)
 			}
 
@@ -315,7 +313,7 @@ func allowWinbindGarbageDiff(cmd uint32, ref []byte, live []byte) (bool, string)
 }
 
 func allowGetDCNameVariation(parent context.Context, timeout time.Duration, refPkt comparePacket, liveResponse []byte) (bool, string) {
-	if !isGetDCNameCommand(refPkt.cmd) {
+	if !isGetDCNameCommand(refPkt.meta, refPkt.cmd) {
 		return false, ""
 	}
 	if refPkt.op != "write" {
@@ -380,13 +378,13 @@ func allowGetDCNameVariation(parent context.Context, timeout time.Duration, refP
 	return false, ""
 }
 
-func allowInterfaceVersionOnlyVariation(cmd uint32, ref []byte, live []byte) (bool, string) {
+func allowInterfaceVersionOnlyVariation(meta traceMetadata, cmd uint32, ref []byte, live []byte) (bool, string) {
 	if !isInterfaceVersionResponseCommand(cmd) {
 		return false, ""
 	}
 
-	refAttrs := extractResponseAttributesForCmd(ref, cmd, "")
-	liveAttrs := extractResponseAttributesForCmd(live, cmd, "")
+	refAttrs := extractResponseAttributesForCmd(meta, ref, cmd, "")
+	liveAttrs := extractResponseAttributesForCmd(meta, live, cmd, "")
 	refVersion, refOK := refAttrs["interface_version"]
 	liveVersion, liveOK := liveAttrs["interface_version"]
 	if !refOK || !liveOK || refVersion == "" || liveVersion == "" || refVersion == liveVersion {
@@ -409,13 +407,13 @@ func allowInterfaceVersionOnlyVariation(cmd uint32, ref []byte, live []byte) (bo
 	return true, fmt.Sprintf("interface_version differs (ref=%s live=%s), continuing", refVersion, liveVersion)
 }
 
-func allowInfoVersionOnlyVariation(cmd uint32, ref []byte, live []byte) (bool, string) {
+func allowInfoVersionOnlyVariation(meta traceMetadata, cmd uint32, ref []byte, live []byte) (bool, string) {
 	if cmd != protocol.WINBINDD_INFO {
 		return false, ""
 	}
 
-	refAttrs := extractResponseAttributesForCmd(ref, cmd, "")
-	liveAttrs := extractResponseAttributesForCmd(live, cmd, "")
+	refAttrs := extractResponseAttributesForCmd(meta, ref, cmd, "")
+	liveAttrs := extractResponseAttributesForCmd(meta, live, cmd, "")
 	refVersion, refOK := refAttrs["version"]
 	liveVersion, liveOK := liveAttrs["version"]
 	if !refOK || !liveOK || refVersion == "" || liveVersion == "" || refVersion == liveVersion {
@@ -438,7 +436,7 @@ func allowInfoVersionOnlyVariation(cmd uint32, ref []byte, live []byte) (bool, s
 	return true, fmt.Sprintf("cmd33 version differs (ref=%s live=%s), continuing", refVersion, liveVersion)
 }
 
-func allowLookupNameNotFoundStructVersionVariation(cmd uint32, ref []byte, live []byte) (bool, string) {
+func allowLookupNameNotFoundStructVersionVariation(meta traceMetadata, cmd uint32, ref []byte, live []byte) (bool, string) {
 	if cmd != protocol.WINBINDD_LOOKUPNAME && cmd != compatWinbinddLookupName {
 		return false, ""
 	}
@@ -446,8 +444,8 @@ func allowLookupNameNotFoundStructVersionVariation(cmd uint32, ref []byte, live 
 		return false, ""
 	}
 
-	refAttrs := extractResponseAttributesForCmd(ref, cmd, "")
-	liveAttrs := extractResponseAttributesForCmd(live, cmd, "")
+	refAttrs := extractResponseAttributesForCmd(meta, ref, cmd, "")
+	liveAttrs := extractResponseAttributesForCmd(meta, live, cmd, "")
 	if refAttrs["account_type"] != "0" || liveAttrs["account_type"] != "0" {
 		return false, ""
 	}
@@ -473,7 +471,7 @@ func allowLookupNameNotFoundStructVersionVariation(cmd uint32, ref []byte, live 
 	return true, fmt.Sprintf("cmd22 not-found struct_version differs (ref=%d live=%d), continuing", refStruct, liveStruct)
 }
 
-func allowCmd43ResponseMismatch(cmd uint32, ref []byte, live []byte) (bool, string) {
+func allowCmd43ResponseMismatch(meta traceMetadata, cmd uint32, ref []byte, live []byte) (bool, string) {
 	if cmd != protocol.WINBINDD_ALLOCATE_UID {
 		return false, ""
 	}
@@ -484,12 +482,12 @@ func allowCmd43ResponseMismatch(cmd uint32, ref []byte, live []byte) (bool, stri
 
 	refName := "<missing>"
 	liveName := "<missing>"
-	if attrs := extractResponseAttributesForCmd(ref, protocol.WINBINDD_NETBIOS_NAME, "WINBINDD_NETBIOS_NAME"); attrs != nil {
+	if attrs := extractResponseAttributesForCmd(meta, ref, protocol.WINBINDD_NETBIOS_NAME, "WINBINDD_NETBIOS_NAME"); attrs != nil {
 		if name, ok := attrs["name"]; ok {
 			refName = name
 		}
 	}
-	if attrs := extractResponseAttributesForCmd(live, protocol.WINBINDD_NETBIOS_NAME, "WINBINDD_NETBIOS_NAME"); attrs != nil {
+	if attrs := extractResponseAttributesForCmd(meta, live, protocol.WINBINDD_NETBIOS_NAME, "WINBINDD_NETBIOS_NAME"); attrs != nil {
 		if name, ok := attrs["name"]; ok {
 			liveName = name
 		}
@@ -498,7 +496,7 @@ func allowCmd43ResponseMismatch(cmd uint32, ref []byte, live []byte) (bool, stri
 	return true, fmt.Sprintf("cmd43 response differs (ref_netbios=%s live_netbios=%s), continuing", refName, liveName)
 }
 
-func allowDomainInfoDNSCaseOnlyVariation(cmd uint32, ref []byte, live []byte) (bool, string) {
+func allowDomainInfoDNSCaseOnlyVariation(meta traceMetadata, cmd uint32, ref []byte, live []byte) (bool, string) {
 	if cmd != protocol.WINBINDD_DOMAIN_INFO {
 		return false, ""
 	}
@@ -507,8 +505,8 @@ func allowDomainInfoDNSCaseOnlyVariation(cmd uint32, ref []byte, live []byte) (b
 		return false, ""
 	}
 
-	refAttrs := extractResponseAttributesForCmd(ref, cmd, "")
-	liveAttrs := extractResponseAttributesForCmd(live, cmd, "")
+	refAttrs := extractResponseAttributesForCmd(meta, ref, cmd, "")
+	liveAttrs := extractResponseAttributesForCmd(meta, live, cmd, "")
 	refDNS, refOK := refAttrs["dns_domain"]
 	liveDNS, liveOK := liveAttrs["dns_domain"]
 	if !refOK || !liveOK || refDNS == "" || liveDNS == "" || strings.EqualFold(refDNS, liveDNS) == false {
@@ -577,7 +575,7 @@ func parseGetDCNameExtra(extra []byte) (string, string) {
 	return name, ip
 }
 
-func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) []comparePacket {
+func collectComparablePackets(meta traceMetadata, packets []stracePacket, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) []comparePacket {
 	var out []comparePacket
 	var lastWriteWasELF bool
 	var foundFirstWrite bool
@@ -622,13 +620,13 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 				continue
 			}
 			if req, err := protocol.ParseRequest(data); err == nil {
-				if merged, sidebandUntil := appendRequestSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+				if merged, sidebandUntil := appendRequestSideband(meta, packets, i, data, req); sidebandUntil > consumedUntil {
 					data = merged
 					consumedUntil = sidebandUntil
 				}
 				currentCmd = req.Cmd
 				lastCmd = currentCmd
-				lastCmdName = commandNameForRequest(req, data)
+				lastCmdName = commandNameForRequest(meta, req, data)
 				shouldShow = len(cmdFilter) == 0 || cmdFilter[currentCmd]
 			} else {
 				shouldShow = false
@@ -668,12 +666,13 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 		if pkt.op == "write" {
 			cmdName = commandName(currentCmd)
 			if req, err := protocol.ParseRequest(data); err == nil {
-				cmdName = commandNameForRequest(req, data)
+				cmdName = commandNameForRequest(meta, req, data)
 			}
 		} else if cmdName == "" {
-			cmdName = commandNameForResponse(currentCmd, nil)
+			cmdName = commandNameForResponse(meta, currentCmd, nil)
 		}
 		out = append(out, comparePacket{
+			meta:      meta,
 			op:        pkt.op,
 			data:      data,
 			line:      pkt.line,
@@ -681,7 +680,7 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 			cmdName:   cmdName,
 			length:    len(data),
 			packetNum: validPacketNum,
-			redact:    sensitiveCommand(currentCmd, cmdName),
+			redact:    sensitiveCommand(meta, currentCmd, cmdName),
 		})
 	}
 
@@ -699,7 +698,7 @@ func (r *reportOutput) printPacketComparison(seq int, ref comparePacket, target 
 	r.printCompareAttribute("len", strconv.Itoa(ref.length), strconv.Itoa(target.length), false)
 	r.printCompareAttribute("cmd", refCmd, targetCmd, false)
 	r.printCompareAttribute("line", strconv.Itoa(ref.line), strconv.Itoa(target.line), false)
-	if ref.redact || target.redact || sensitiveCommand(ref.cmd, ref.cmdName) || sensitiveCommand(target.cmd, target.cmdName) {
+	if ref.redact || target.redact || sensitiveCommand(ref.meta, ref.cmd, ref.cmdName) || sensitiveCommand(target.meta, target.cmd, target.cmdName) {
 		r.println("  credential-bearing or unclassified packet payloads redacted")
 		return
 	}
@@ -914,11 +913,11 @@ func (r *reportOutput) printDataAttributeDiffs(ref comparePacket, target compare
 	var refAttrs map[string]string
 	var targetAttrs map[string]string
 	if ref.op == "write" {
-		refAttrs = extractRequestAttributes(ref.data, false)
-		targetAttrs = extractRequestAttributes(target.data, false)
+		refAttrs = extractRequestAttributes(ref.meta, ref.data, false)
+		targetAttrs = extractRequestAttributes(target.meta, target.data, false)
 	} else {
-		refAttrs = extractResponseAttributesForCmd(ref.data, ref.cmd, ref.cmdName)
-		targetAttrs = extractResponseAttributesForCmd(target.data, target.cmd, target.cmdName)
+		refAttrs = extractResponseAttributesForCmd(ref.meta, ref.data, ref.cmd, ref.cmdName)
+		targetAttrs = extractResponseAttributesForCmd(target.meta, target.data, target.cmd, target.cmdName)
 	}
 	if len(refAttrs) == 0 && len(targetAttrs) == 0 {
 		return
