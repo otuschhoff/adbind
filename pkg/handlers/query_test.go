@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
@@ -83,6 +84,57 @@ func TestProductionQueryRoutingPreservesQualifiersAndMemberships(t *testing.T) {
 	}
 	if _, err := h.getUserGroups("missing"); identityquery.CodeOf(err) == identityquery.Found {
 		t.Fatal("unknown user became empty success")
+	}
+}
+
+func TestCompatibilityPointLookupWireParity(t *testing.T) {
+	production := productionQueryHandler(t)
+	legacy := NewHandler(nil, "EXAMPLE", "example.test", 33, nil)
+	legacy.SetDomainObject(production.domainObj)
+	nameRequest := func(name string) protocol.WinbinddRequest {
+		field := make([]byte, 256)
+		copy(field, name)
+		return protocol.WinbinddRequest{CommandData: field}
+	}
+	for _, trial := range []struct {
+		name string
+		call func(*Handler, *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
+		req  protocol.WinbinddRequest
+		want uint32
+	}{
+		{name: "user name", call: (*Handler).handleGetPwNam, req: nameRequest("alice"), want: protocol.WINBINDD_OK},
+		{name: "user id", call: (*Handler).handleGetPwUid, req: protocol.WinbinddRequest{UID: 1001}, want: protocol.WINBINDD_OK},
+		{name: "group name", call: (*Handler).handleGetGrNam, req: nameRequest("primary"), want: protocol.WINBINDD_OK},
+		{name: "group id", call: (*Handler).handleGetGrGid, req: protocol.WinbinddRequest{GID: 2001}, want: protocol.WINBINDD_OK},
+		{name: "zero user id", call: (*Handler).handleGetPwUid, want: protocol.WINBINDD_ERROR},
+		{name: "zero group id", call: (*Handler).handleGetGrGid, want: protocol.WINBINDD_ERROR},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			got, err := trial.call(production, &trial.req)
+			old, oldErr := trial.call(legacy, &trial.req)
+			if err != nil || oldErr != nil || got == nil || old == nil {
+				t.Fatalf("point lookup errors: production=%v legacy=%v", err, oldErr)
+			}
+			if trial.name == "group id" {
+				if !bytes.Equal(got.Data[3992:], make([]byte, 8)) {
+					t.Fatal("production response acquired a replay-only tail")
+				}
+				if !bytes.Equal(old.Data[3992:], getGrGidCompatDataTail[:]) {
+					t.Fatal("legacy response lost its replay tail")
+				}
+				clear(old.Data[3992:])
+			}
+			if got.Result != trial.want || !reflect.DeepEqual(got, old) {
+				t.Fatalf("unexpected result or payload mismatch: production=%d legacy=%d", got.Result, old.Result)
+			}
+		})
+	}
+	foreign := nameRequest(`FOREIGN\alice`)
+	if got, err := production.handleGetPwNam(&foreign); got == nil || got.Result != protocol.WINBINDD_ERROR || identityquery.CodeOf(err) != identityquery.InvalidRequest {
+		t.Fatalf("typed route accepted foreign qualifier: %v", err)
+	}
+	if got, err := legacy.handleGetPwNam(&foreign); err != nil || got == nil || got.Result != protocol.WINBINDD_OK {
+		t.Fatalf("legacy qualifier handling changed: %v", err)
 	}
 }
 

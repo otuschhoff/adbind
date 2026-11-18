@@ -3159,9 +3159,17 @@ The first maintained race pass hit the same process and DNS failures, then
 reached the application package's 120-second timeout; later passes did not run.
 No live directory or hosted-client qualification was performed.
 
-The remaining R5 candidate is the typed/legacy branching in
-[compatibility handlers](pkg/handlers/handler.go). Remove it only after
-caller and parity evidence, not because files are large.
+**Compatibility point-lookup routing consolidated.**
+[The compatibility handler](pkg/handlers/handler.go) uses one routing decision
+for timed and untimed user and group name lookups. Numeric lookups select the
+typed service, timed Domain, or standalone legacy backend once. The shipped
+daemon constructs a Domain-backed typed handler; the legacy constructors and
+standalone backend retain their contracts. The parity matrix checks complete
+response payloads for all four point lookups and zero-ID refusals. It also
+asserts the intentional differences: typed qualifier rejection and the legacy
+group-ID replay tail. Authentication dispatch, enumeration/cache behavior and
+SID batching were not changed. Focused normal and repeated race tests, vet,
+changed-line lint, Linux build and Windows amd64 compile-only tests passed.
 
 **Exit:** demonstrate the same mechanism, establish failure parity, extract
 one mechanic, then verify both adapters and wire/ABI fixtures. Do not build
