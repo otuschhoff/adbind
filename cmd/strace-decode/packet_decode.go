@@ -14,7 +14,7 @@ import (
 )
 
 // decodeRequest prints a field-by-field request breakdown and returns cmd.
-func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo, showSensitive ...bool) (uint32, error) {
+func (r *reportOutput) decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo, showSensitive ...bool) (uint32, error) {
 	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
 	req, err := protocol.ParseRequest(data)
 	if err != nil {
@@ -23,180 +23,180 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo, showSensitive
 
 	cmdName := commandNameForRequest(req, data)
 	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
-	fmt.Printf("  request: cmd=%d (%s)\n", req.Cmd, cmdNameStyled)
+	r.printf("  request: cmd=%d (%s)\n", req.Cmd, cmdNameStyled)
 	if sensitiveCommand(req.Cmd, cmdName) {
-		fmt.Printf("  credential-bearing or unclassified request: %d bytes [payload redacted]\n", len(data))
+		r.printf("  credential-bearing or unclassified request: %d bytes [payload redacted]\n", len(data))
 		return req.Cmd, nil
 	}
 
 	if int(req.Length) == len(data) {
-		printFieldGrey(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
+		r.printFieldGrey(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
 	} else {
-		printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
+		r.printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
 	}
-	printField(4, "Cmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.Cmd, cmdNameStyled))
-	printFieldConditional(8, "OrigCmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd)), req.OrigCmd == 0)
-	printFieldGrey(12, "Pid", "uint32", 4, fmt.Sprintf("%d", req.Pid))
+	r.printField(4, "Cmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.Cmd, cmdNameStyled))
+	r.printFieldConditional(8, "OrigCmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd)), req.OrigCmd == 0)
+	r.printFieldGrey(12, "Pid", "uint32", 4, fmt.Sprintf("%d", req.Pid))
 	flagsHex := fmt.Sprintf("0x%08x", req.Flags)
 	if req.Flags == 0 {
-		printFieldGrey(16, "Flags", "uint32", 4, flagsHex)
+		r.printFieldGrey(16, "Flags", "uint32", 4, flagsHex)
 	} else {
 		flagsText := formatWinbindFlags(req.Flags)
 		value := highlightNonZeroHex(flagsHex)
 		if flagsText != "" {
 			value = fmt.Sprintf("%s (%s)", value, flagsText)
 		}
-		printField(16, "Flags", "uint32", 4, value)
+		r.printField(16, "Flags", "uint32", 4, value)
 	}
-	printFieldConditional(20, "ExtraLen", "uint32", 4, fmt.Sprintf("%d", req.ExtraLen), req.ExtraLen == 0)
+	r.printFieldConditional(20, "ExtraLen", "uint32", 4, fmt.Sprintf("%d", req.ExtraLen), req.ExtraLen == 0)
 
 	domain := protocol.ExtractString(req.Domain[:])
 	agent := protocol.ExtractString(req.Agent[:])
 	agentExtra := protocol.ExtractString(req.AgentExtra[:])
 	if domain == "" {
-		printFieldGrey(24, "Domain", "fstring[256]", 256, formatString(domain))
+		r.printFieldGrey(24, "Domain", "fstring[256]", 256, formatString(domain))
 	} else {
 		domainValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(domain))
-		printField(24, "Domain", "fstring[256]", 256, domainValue)
+		r.printField(24, "Domain", "fstring[256]", 256, domainValue)
 	}
 	if agent == "wbinfo" {
-		printFieldGrey(24+protocol.FSTRING_LEN, "Agent", "fstring[256]", 256, formatString(agent))
+		r.printFieldGrey(24+protocol.FSTRING_LEN, "Agent", "fstring[256]", 256, formatString(agent))
 	} else {
 		yellow := color.New(color.FgYellow)
 		yellowValue := color.New(color.FgYellow, color.Bold, color.Underline).Sprintf("%s", formatString(agent))
-		printFieldStyled(24+protocol.FSTRING_LEN, "Agent", "fstring[256]", 256, yellowValue, yellow)
+		r.printFieldStyled(24+protocol.FSTRING_LEN, "Agent", "fstring[256]", 256, yellowValue, yellow)
 	}
 	if req.Cmd == protocol.WINBINDD_LOOKUPNAME || req.Cmd == compatWinbinddLookupName || req.Cmd == protocol.WINBINDD_PAM_AUTH {
 		domain, name := extractLookupNameComponents(req)
 		if isCompatCmd13PamAuthRequest(req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
 			if user := extractCompatCmd13AuthUsername(req); user != "" {
-				printSubField(24+protocol.FSTRING_LEN+40, "Username", "string", len(user)+1, formatString(user))
+				r.printSubField(24+protocol.FSTRING_LEN+40, "Username", "string", len(user)+1, formatString(user))
 			}
 			if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
 				value := pass
 				if !showSensitiveOutput {
 					value = maskAuthPassword(pass)
 				}
-				printSubField(24+protocol.FSTRING_LEN*3+8, "Password", "string", len(value)+1, formatString(value))
+				r.printSubField(24+protocol.FSTRING_LEN*3+8, "Password", "string", len(value)+1, formatString(value))
 			}
 		} else {
 			baseOffset := 24 + protocol.FSTRING_LEN + 40
 			if domain != "" {
-				printSubField(baseOffset, "Agent[40:] domain", "string", len(domain)+1, formatString(domain))
+				r.printSubField(baseOffset, "Agent[40:] domain", "string", len(domain)+1, formatString(domain))
 			}
 			if groupName := extractLookupNameFromAgentExtraField(req); groupName != "" {
-				printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] name", "string", len(groupName)+1, formatString(groupName))
+				r.printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] name", "string", len(groupName)+1, formatString(groupName))
 			} else if name != "" {
 				nameOffset := baseOffset
 				if domain != "" {
 					nameOffset += len(domain) + 1
 				}
-				printSubField(nameOffset, "Agent[...] name", "string", len(name)+1, formatString(name))
+				r.printSubField(nameOffset, "Agent[...] name", "string", len(name)+1, formatString(name))
 			}
 		}
 	} else if req.Cmd == protocol.WINBINDD_CHECK_MACHACC {
 		if domainSID := extractCheckMachAccDomainSID(req); domainSID != "" {
-			printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
+			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
 		}
 	} else if req.Cmd == protocol.WINBINDD_GETGROUPS {
 		if target := extractFieldValue(req.Agent[:], 40); target != "" && target != "wbinfo" {
-			printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] target", "string", len(target)+1, formatString(target))
+			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] target", "string", len(target)+1, formatString(target))
 		} else if target := extractFieldValue(req.Agent[:], 32); target != "" && target != "wbinfo" {
-			printSubField(24+protocol.FSTRING_LEN+32, "Agent[32:] target", "string", len(target)+1, formatString(target))
+			r.printSubField(24+protocol.FSTRING_LEN+32, "Agent[32:] target", "string", len(target)+1, formatString(target))
 		} else if target := extractFieldValue(req.AgentExtra[:], 40); target != "" && target != "wbinfo" {
-			printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] target", "string", len(target)+1, formatString(target))
+			r.printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] target", "string", len(target)+1, formatString(target))
 		}
 	} else if req.Cmd == protocol.WINBINDD_PING {
 		if sid, ok := extractSIDToUIDSideband(req, data); ok {
-			printSubField(int(req.Length), "sideband SID", "string", len(sid)+1, formatString(sid))
+			r.printSubField(int(req.Length), "sideband SID", "string", len(sid)+1, formatString(sid))
 		}
 	} else if req.Cmd == protocol.WINBINDD_GETPWSID || req.Cmd == compatWinbinddGetPwSid {
 		if sid := extractGetPwSidTargetSID(req); sid != "" {
-			printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
+			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
 	} else if req.Cmd == protocol.WINBINDD_GETUSERSIDS || req.Cmd == compatWinbinddGetUserSIDs || req.Cmd == compatWinbinddGetUserDomGroups || isCompatGetSidAliasesCmd(req.Cmd) {
 		if sid := extractGetUserSIDsSID(req, data); sid != "" {
-			printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
+			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
 	} else if req.Cmd == protocol.WINBINDD_LOOKUPSID || req.Cmd == compatWinbinddLookupSid {
 		if sid := extractGetPwSidTargetSID(req); sid != "" {
-			printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
+			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
 	} else if lookup := extractLookupNameFromAgentField(req); lookup != "" {
-		printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:]", "string", len(lookup)+1, formatString(lookup))
+		r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:]", "string", len(lookup)+1, formatString(lookup))
 	}
 	if agentExtra == "" {
-		printFieldGrey(24+protocol.FSTRING_LEN*2, "AgentExtra", "fstring[256]", 256, formatString(agentExtra))
+		r.printFieldGrey(24+protocol.FSTRING_LEN*2, "AgentExtra", "fstring[256]", 256, formatString(agentExtra))
 	} else {
 		groupValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(agentExtra))
-		printField(24+protocol.FSTRING_LEN*2, "AgentExtra", "fstring[256]", 256, groupValue)
+		r.printField(24+protocol.FSTRING_LEN*2, "AgentExtra", "fstring[256]", 256, groupValue)
 	}
 	if commonIDs != nil {
-		printFieldGrey(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
-		printFieldGrey(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, fmt.Sprintf("%d", req.GID))
+		r.printFieldGrey(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
+		r.printFieldGrey(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, fmt.Sprintf("%d", req.GID))
 	} else {
-		printField(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
-		printField(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, fmt.Sprintf("%d", req.GID))
+		r.printField(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
+		r.printField(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, fmt.Sprintf("%d", req.GID))
 	}
 
 	dataOffset := 24 + protocol.FSTRING_LEN*3 + 8
 	dataValue := formatDataValue(req.Data[:])
 	if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
 		if allZeros {
-			printFieldGrey(dataOffset, "Data", "byte[1024]", 1024, styledValue)
+			r.printFieldGrey(dataOffset, "Data", "byte[1024]", 1024, styledValue)
 		} else {
-			printField(dataOffset, "Data", "byte[1024]", 1024, styledValue)
+			r.printField(dataOffset, "Data", "byte[1024]", 1024, styledValue)
 		}
 	} else {
-		printField(dataOffset, "Data", "byte[1024]", 1024, dataValue)
+		r.printField(dataOffset, "Data", "byte[1024]", 1024, dataValue)
 	}
 
 	extraOffset := dataOffset + 1024
 	if req.ExtraLen > 0 {
-		printField(extraOffset, "ExtraData", fmt.Sprintf("byte[%d]", req.ExtraLen), int(req.ExtraLen), formatBytesPreview(req.ExtraData, 64))
+		r.printField(extraOffset, "ExtraData", fmt.Sprintf("byte[%d]", req.ExtraLen), int(req.ExtraLen), formatBytesPreview(req.ExtraData, 64))
 	}
 
 	if dumpPacketHex {
-		printPacketHexDump("request", data)
+		r.printPacketHexDump("request", data)
 	}
 
-	printRequestDerived(req, data, showSensitiveOutput)
+	r.printRequestDerived(req, data, showSensitiveOutput)
 
 	return req.Cmd, nil
 }
 
-func printRequestDerived(req *protocol.WinbinddRequest, raw []byte, showSensitive ...bool) {
+func (r *reportOutput) printRequestDerived(req *protocol.WinbinddRequest, raw []byte, showSensitive ...bool) {
 	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
 	switch req.Cmd {
 	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
 		name := extractRequestTargetName(req)
 		if name != "" {
-			fmt.Printf("  derived: target_name=%s\n", formatString(name))
+			r.printf("  derived: target_name=%s\n", formatString(name))
 		}
 	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
 		uid := binary.LittleEndian.Uint32(req.Agent[40:44])
 		if uid == 0 {
 			uid = req.UID
 		}
-		fmt.Printf("  derived: target_id=%d\n", uid)
+		r.printf("  derived: target_id=%d\n", uid)
 	case protocol.WINBINDD_DSGETDCNAME, protocol.WINBINDD_GETDCNAME, protocol.WINBINDD_GETPWENT:
 		if req.Cmd == protocol.WINBINDD_GETPWENT && !isCompatGetDCNameRequest(req) {
 			break
 		}
 		domain := extractGetDCNameTargetDomain(req)
 		if domain != "" {
-			fmt.Printf("  derived: target_domain=%s\n", formatString(domain))
+			r.printf("  derived: target_domain=%s\n", formatString(domain))
 		}
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName, protocol.WINBINDD_PAM_AUTH:
 		if isCompatCmd13PamAuthRequest(req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
 			if user := extractCompatCmd13AuthUsername(req); user != "" {
-				fmt.Printf("  derived: auth_username=%s\n", formatString(user))
+				r.printf("  derived: auth_username=%s\n", formatString(user))
 			}
 			if pass := extractCompatCmd13AuthPassword(req, raw); pass != "" {
 				if showSensitiveOutput {
-					fmt.Printf("  derived: auth_password=%s\n", formatString(pass))
+					r.printf("  derived: auth_password=%s\n", formatString(pass))
 				} else {
-					fmt.Printf("  derived: auth_password=%s\n", formatString(maskAuthPassword(pass)))
+					r.printf("  derived: auth_password=%s\n", formatString(maskAuthPassword(pass)))
 				}
 			}
 			break
@@ -209,32 +209,32 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte, showSensitiv
 			name = protocol.ExtractString(req.Data[:])
 		}
 		if name != "" {
-			fmt.Printf("  derived: lookup_name=%s\n", formatString(name))
+			r.printf("  derived: lookup_name=%s\n", formatString(name))
 		}
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
 		sid := protocol.ExtractString(req.Data[:])
 		if sid != "" {
-			fmt.Printf("  derived: lookup_sid=%s\n", formatString(sid))
+			r.printf("  derived: lookup_sid=%s\n", formatString(sid))
 		}
 	case protocol.WINBINDD_GETPWSID, compatWinbinddGetPwSid:
 		if sid := extractGetPwSidTargetSID(req); sid != "" {
-			fmt.Printf("  derived: target_sid=%s\n", formatString(sid))
+			r.printf("  derived: target_sid=%s\n", formatString(sid))
 		}
 	case protocol.WINBINDD_CHECK_MACHACC:
 		domainSID := extractCheckMachAccDomainSID(req)
 		if domainSID != "" {
-			fmt.Printf("  derived: request_domain_sid=%s\n", formatString(domainSID))
+			r.printf("  derived: request_domain_sid=%s\n", formatString(domainSID))
 		}
 		if rid, ok := extractCheckMachAccRID(req, raw); ok {
-			fmt.Printf("  derived: target_rid=%d\n", rid)
+			r.printf("  derived: target_rid=%d\n", rid)
 		}
 	case protocol.WINBINDD_PING:
 		if sid, ok := extractSIDToUIDSideband(req, raw); ok {
-			fmt.Printf("  derived: lookup_sid=%s\n", formatString(sid))
+			r.printf("  derived: lookup_sid=%s\n", formatString(sid))
 		}
 	case protocol.WINBINDD_GETUSERSIDS, compatWinbinddGetUserSIDs, compatWinbinddGetUserDomGroups, compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		if sid := extractGetUserSIDsSID(req, raw); sid != "" {
-			fmt.Printf("  derived: target_sid=%s\n", formatString(sid))
+			r.printf("  derived: target_sid=%s\n", formatString(sid))
 		}
 	case compatWinbinddXIDsToSIDs:
 		if int(req.Length) <= 0 || len(raw) <= int(req.Length) {
@@ -244,16 +244,16 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte, showSensitiv
 		if len(xids) == 0 {
 			return
 		}
-		fmt.Printf("  derived: xids_count=%d sample=%s\n", len(xids), formatListSample(xids, 5))
+		r.printf("  derived: xids_count=%d sample=%s\n", len(xids), formatListSample(xids, 5))
 		if len(xids) == 1 {
 			if kind, id, ok := parseXIDToken(xids[0]); ok {
 				switch kind {
 				case 'G':
-					fmt.Printf("  derived: target_gid=%d\n", id)
+					r.printf("  derived: target_gid=%d\n", id)
 				case 'U':
-					fmt.Printf("  derived: target_uid=%d\n", id)
+					r.printf("  derived: target_uid=%d\n", id)
 				case 'B':
-					fmt.Printf("  derived: target_uid_gid=%d\n", id)
+					r.printf("  derived: target_uid_gid=%d\n", id)
 				}
 			}
 		}
@@ -485,7 +485,7 @@ func extractFieldValue(field []byte, offset int) string {
 }
 
 // decodeResponse prints a field-by-field response breakdown for a cmd.
-func decodeResponse(data []byte, lastCmd uint32, cmdNameOverride string) error {
+func (r *reportOutput) decodeResponse(data []byte, lastCmd uint32, cmdNameOverride string) error {
 	if len(data) < 8 {
 		return fmt.Errorf("response too short: %d bytes", len(data))
 	}
@@ -509,9 +509,9 @@ func decodeResponse(data []byte, lastCmd uint32, cmdNameOverride string) error {
 	}
 	effectiveCmd := resolveEffectiveResponseCmd(lastCmd, cmdName)
 	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
-	fmt.Printf("  response: for_cmd=%d (%s)\n", lastCmd, cmdNameStyled)
+	r.printf("  response: for_cmd=%d (%s)\n", lastCmd, cmdNameStyled)
 	if sensitiveCommand(lastCmd, cmdName) {
-		fmt.Printf("  credential-bearing or unclassified response: %d bytes [payload redacted]\n", len(data))
+		r.printf("  credential-bearing or unclassified response: %d bytes [payload redacted]\n", len(data))
 		return nil
 	}
 
@@ -522,174 +522,174 @@ func decodeResponse(data []byte, lastCmd uint32, cmdNameOverride string) error {
 		lengthStyled := color.New(color.Bold, color.Underline, color.FgRed).Sprint(lengthStr)
 		lenDataStr := fmt.Sprintf("%d", len(data))
 		lenDataStyled := color.New(color.Bold, color.Underline, color.FgRed).Sprint(lenDataStr)
-		fmt.Printf("  "+color.New(color.Bold, color.Underline, color.FgRed).Sprint("LENGTH MISMATCH")+" header=%s actual=%s\n", lengthStyled, lenDataStyled)
-		printField(0, "Length", "uint32", 4, lengthStyled)
+		r.printf("  "+color.New(color.Bold, color.Underline, color.FgRed).Sprint("LENGTH MISMATCH")+" header=%s actual=%s\n", lengthStyled, lenDataStyled)
+		r.printField(0, "Length", "uint32", 4, lengthStyled)
 	} else {
-		printFieldGrey(0, "Length", "uint32", 4, fmt.Sprintf("%d", length))
+		r.printFieldGrey(0, "Length", "uint32", 4, fmt.Sprintf("%d", length))
 	}
 	structValue := fmt.Sprintf("%d", structVersion)
 	if structVersion != 2 {
 		yellow := color.New(color.FgYellow, color.Bold, color.Underline)
-		printFieldStyled(4, "StructVersion", "uint32", 4, structValue, yellow)
+		r.printFieldStyled(4, "StructVersion", "uint32", 4, structValue, yellow)
 	} else {
-		printFieldGrey(4, "StructVersion", "uint32", 4, structValue)
+		r.printFieldGrey(4, "StructVersion", "uint32", 4, structValue)
 	}
 
 	// Special handling for WINBINDD_LIST_TRUSTDOM: extract TrustdomCnt from first 4 bytes
 	if lastCmd == protocol.WINBINDD_LIST_TRUSTDOM && len(payload) >= 4 {
 		trustdomCnt := binary.LittleEndian.Uint32(payload[:4])
-		printField(8, "TrustdomCnt", "uint32", 4, fmt.Sprintf("%d", trustdomCnt))
+		r.printField(8, "TrustdomCnt", "uint32", 4, fmt.Sprintf("%d", trustdomCnt))
 		// Print remaining Data bytes
 		remainingData := payload[4:]
 		dataValue := formatBytesPreview(remainingData, 64)
 		if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
 			if allZeros {
-				printFieldGrey(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), styledValue)
+				r.printFieldGrey(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), styledValue)
 			} else {
-				printField(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), styledValue)
+				r.printField(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), styledValue)
 			}
 		} else {
-			printField(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), dataValue)
+			r.printField(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), dataValue)
 		}
 	} else {
 		// Standard Data field for other commands
 		dataValue := formatBytesPreview(payload, 64)
 		if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
 			if allZeros {
-				printFieldGrey(8, "Data", "byte[4000]", len(payload), styledValue)
+				r.printFieldGrey(8, "Data", "byte[4000]", len(payload), styledValue)
 			} else {
-				printField(8, "Data", "byte[4000]", len(payload), styledValue)
+				r.printField(8, "Data", "byte[4000]", len(payload), styledValue)
 			}
 		} else {
-			printField(8, "Data", "byte[4000]", len(payload), dataValue)
+			r.printField(8, "Data", "byte[4000]", len(payload), dataValue)
 		}
 	}
 
 	if len(extra) > 0 {
-		printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 64))
+		r.printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 64))
 	}
 
 	if dumpPacketHex {
-		printPacketHexDump("response", data)
+		r.printPacketHexDump("response", data)
 	}
 
-	printResponseSubstructure(effectiveCmd, payload, extra)
+	r.printResponseSubstructure(effectiveCmd, payload, extra)
 
 	return nil
 }
 
-func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
+func (r *reportOutput) printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 	switch cmd {
 	case protocol.WINBINDD_INFO:
 		if len(payload) >= 1+protocol.FSTRING_LEN {
 			sep := payload[0]
 			version := protocol.ExtractString(payload[1 : 1+protocol.FSTRING_LEN])
-			fmt.Printf("  info: separator=%q version=%s\n", sep, formatString(version))
+			r.printf("  info: separator=%q version=%s\n", sep, formatString(version))
 		}
 	case protocol.WINBINDD_DOMAIN_NAME, protocol.WINBINDD_NETBIOS_NAME:
 		if len(payload) >= protocol.FSTRING_LEN {
 			name := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
-			fmt.Printf("  info: name=%s\n", formatString(name))
+			r.printf("  info: name=%s\n", formatString(name))
 		}
 	case protocol.WINBINDD_DOMAIN_INFO:
-		if err := decodeDomainInfo(payload); err != nil {
-			fmt.Printf("  info: domain info decode failed: %v\n", err)
+		if err := r.decodeDomainInfo(payload); err != nil {
+			r.printf("  info: domain info decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_GETDCNAME:
-		if err := decodeGetDCName(payload, extra); err != nil {
-			fmt.Printf("  info: dc_info decode failed: %v\n", err)
+		if err := r.decodeGetDCName(payload, extra); err != nil {
+			r.printf("  info: dc_info decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_GETPWENT:
 		if isGetDCNameCommand(cmd) {
-			if err := decodeGetDCName(payload, extra); err != nil {
-				fmt.Printf("  info: dc_info decode failed: %v\n", err)
+			if err := r.decodeGetDCName(payload, extra); err != nil {
+				r.printf("  info: dc_info decode failed: %v\n", err)
 			}
 			break
 		}
-		if err := decodeWinpasswd(payload); err != nil {
-			fmt.Printf("  info: passwd decode failed: %v\n", err)
+		if err := r.decodeWinpasswd(payload); err != nil {
+			r.printf("  info: passwd decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_DSGETDCNAME:
-		if err := decodeDsGetDCName(payload); err != nil {
-			fmt.Printf("  info: dsgetdcname decode failed: %v\n", err)
+		if err := r.decodeDsGetDCName(payload); err != nil {
+			r.printf("  info: dsgetdcname decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
 		if cmd == protocol.WINBINDD_PING {
 			if kind, xid, ok := parseSID2XIDExtra(extra); ok {
 				switch kind {
 				case 'U':
-					fmt.Printf("  info: xid_type_abbrev=%c xid_type=user xid=%d uid=%d\n", kind, xid, xid)
+					r.printf("  info: xid_type_abbrev=%c xid_type=user xid=%d uid=%d\n", kind, xid, xid)
 				case 'G':
-					fmt.Printf("  info: xid_type_abbrev=%c xid_type=group xid=%d gid=%d\n", kind, xid, xid)
+					r.printf("  info: xid_type_abbrev=%c xid_type=group xid=%d gid=%d\n", kind, xid, xid)
 				default:
-					fmt.Printf("  info: xid_type_abbrev=%c xid_type=unknown xid=%d\n", kind, xid)
+					r.printf("  info: xid_type_abbrev=%c xid_type=unknown xid=%d\n", kind, xid)
 				}
 				break
 			}
 		}
 		if len(payload) >= 4 {
 			ver := binary.LittleEndian.Uint32(payload[:4])
-			fmt.Printf("  info: interface_version=%d\n", ver)
+			r.printf("  info: interface_version=%d\n", ver)
 		}
 	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETPWSID:
-		if err := decodeWinpasswd(payload); err != nil {
-			fmt.Printf("  info: passwd decode failed: %v\n", err)
+		if err := r.decodeWinpasswd(payload); err != nil {
+			r.printf("  info: passwd decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID:
-		if err := decodeWingroup(payload, extra); err != nil {
-			fmt.Printf("  info: group decode failed: %v\n", err)
+		if err := r.decodeWingroup(payload, extra); err != nil {
+			r.printf("  info: group decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_PAM_AUTH:
 		attrs := decodePamAuthResponseAttributes(payload, extra)
 		if ntStatusCode, ok := attrs["nt_status_code"]; ok {
-			fmt.Printf("  info: nt_status_code=%s\n", ntStatusCode)
+			r.printf("  info: nt_status_code=%s\n", ntStatusCode)
 		}
 		if pamError, ok := attrs["pam_error"]; ok {
-			fmt.Printf("  info: pam_error=%s\n", pamError)
+			r.printf("  info: pam_error=%s\n", pamError)
 		}
 		if ntStatus, ok := attrs["nt_status"]; ok {
-			fmt.Printf("  info: nt_status=%s\n", ntStatus)
+			r.printf("  info: nt_status=%s\n", ntStatus)
 		}
 		if pamMessage, ok := attrs["pam_message"]; ok {
-			fmt.Printf("  info: message=%s\n", pamMessage)
+			r.printf("  info: message=%s\n", pamMessage)
 		}
 		if extraEntries, ok := attrs["pam_extra_entries"]; ok {
 			if sample, hasSample := attrs["pam_extra_sample"]; hasSample {
-				fmt.Printf("  info: extra_entries=%s sample=%s\n", extraEntries, sample)
+				r.printf("  info: extra_entries=%s sample=%s\n", extraEntries, sample)
 			} else {
-				fmt.Printf("  info: extra_entries=%s\n", extraEntries)
+				r.printf("  info: extra_entries=%s\n", extraEntries)
 			}
 		}
 		if counts, ok := attrs["pam_extra_attr_counts"]; ok {
-			fmt.Printf("  info: extra_attr_counts=%s\n", counts)
+			r.printf("  info: extra_attr_counts=%s\n", counts)
 		}
 		if decodedSample, ok := attrs["pam_extra_decoded_sample"]; ok {
-			fmt.Printf("  info: extra_decoded_sample=%s\n", decodedSample)
+			r.printf("  info: extra_decoded_sample=%s\n", decodedSample)
 		}
 		if malformed, ok := attrs["pam_extra_malformed"]; ok {
-			fmt.Printf("  info: extra_malformed=%s\n", malformed)
+			r.printf("  info: extra_malformed=%s\n", malformed)
 		}
 		if regionCount, ok := attrs["pam_data_nonzero_regions"]; ok {
-			fmt.Printf("  info: data_nonzero_regions=%s\n", regionCount)
+			r.printf("  info: data_nonzero_regions=%s\n", regionCount)
 		}
 		if tailRegionCount, ok := attrs["pam_data_tail_nonzero_regions"]; ok {
-			fmt.Printf("  info: data_tail_nonzero_regions=%s\n", tailRegionCount)
+			r.printf("  info: data_tail_nonzero_regions=%s\n", tailRegionCount)
 		}
-		printPamAuthDataNonZeroRegions(payload)
+		r.printPamAuthDataNonZeroRegions(payload)
 	case compatWinbinddPingDC:
-		if err := decodePingDC(payload, extra); err != nil {
-			fmt.Printf("  info: ping_dc decode failed: %v\n", err)
+		if err := r.decodePingDC(payload, extra); err != nil {
+			r.printf("  info: ping_dc decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS:
 		if len(extra) > 0 {
 			list := parseStringList(extra)
-			fmt.Printf("  info: list_count=%d sample=%s\n", len(list), formatListSample(list, 5))
+			r.printf("  info: list_count=%d sample=%s\n", len(list), formatListSample(list, 5))
 		}
 	case protocol.WINBINDD_CHECK_MACHACC:
 		if len(payload) >= protocol.FSTRING_LEN {
 			domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
 			if domain != "" {
-				fmt.Printf("  info: domain=%s\n", formatString(domain))
+				r.printf("  info: domain=%s\n", formatString(domain))
 			}
 		}
 		entries := parseCheckMachAccExtra(extra)
@@ -698,75 +698,75 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 			for _, entry := range entries {
 				sample = append(sample, entry.summary())
 			}
-			fmt.Printf("  info: machine_account_entries=%d sample=%s\n", len(entries), formatListSample(sample, 5))
+			r.printf("  info: machine_account_entries=%d sample=%s\n", len(entries), formatListSample(sample, 5))
 		}
 	case compatWinbinddXIDsToSIDs:
 		if len(extra) > 0 {
 			sids := parseStringList(extra)
-			fmt.Printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
+			r.printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
 		}
 	case protocol.WINBINDD_GETUSERSIDS:
 		headerCount := 0
 		if len(payload) >= 4 {
 			headerCount = int(binary.LittleEndian.Uint32(payload[:4]))
-			fmt.Printf("  info: sid_count_header=%d\n", headerCount)
+			r.printf("  info: sid_count_header=%d\n", headerCount)
 		}
 		if len(extra) > 0 {
 			sids := parseStringList(extra)
-			fmt.Printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
+			r.printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
 			if len(sids) > 0 {
-				fmt.Printf("  info: user_sid=%s\n", formatString(sids[0]))
+				r.printf("  info: user_sid=%s\n", formatString(sids[0]))
 			}
 		}
 	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		headerCount := 0
 		if len(payload) >= 4 {
 			headerCount = int(binary.LittleEndian.Uint32(payload[:4]))
-			fmt.Printf("  info: sid_count_header=%d\n", headerCount)
+			r.printf("  info: sid_count_header=%d\n", headerCount)
 		}
 		if len(extra) > 0 {
 			sids := parseStringList(extra)
-			fmt.Printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
+			r.printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
 			if len(sids) > 0 {
-				fmt.Printf("  info: alias_sid=%s\n", formatString(sids[0]))
+				r.printf("  info: alias_sid=%s\n", formatString(sids[0]))
 			}
 		}
 	case protocol.WINBINDD_GETGROUPS:
 		headerCount := 0
 		if len(payload) >= 4 {
 			headerCount = int(binary.LittleEndian.Uint32(payload[:4]))
-			fmt.Printf("  info: gid_count_header=%d\n", headerCount)
+			r.printf("  info: gid_count_header=%d\n", headerCount)
 			offset, tail := extractTrailingNonZeroSuffix(payload, 4)
 			if len(tail) > 0 {
-				fmt.Printf("  info: data_tail_nonzero offset=%d len=%d hex=%s\n", offset, len(tail), formatBytesPreview(tail, 0))
+				r.printf("  info: data_tail_nonzero offset=%d len=%d hex=%s\n", offset, len(tail), formatBytesPreview(tail, 0))
 				if len(tail)%4 == 0 {
 					tailU32 := parseUint32ListLE(tail)
-					fmt.Printf("  info: data_tail_u32=%s\n", formatUint32List(tailU32))
+					r.printf("  info: data_tail_u32=%s\n", formatUint32List(tailU32))
 					if headerCount > 0 && len(tailU32) == headerCount {
-						fmt.Printf("  info: gids_from_data_tail=%s\n", formatUint32List(tailU32))
+						r.printf("  info: gids_from_data_tail=%s\n", formatUint32List(tailU32))
 					}
 				}
 				if len(tail) == 8 {
-					fmt.Printf("  info: data_tail_u64_le=0x%016x\n", binary.LittleEndian.Uint64(tail))
+					r.printf("  info: data_tail_u64_le=0x%016x\n", binary.LittleEndian.Uint64(tail))
 				}
 			}
 		}
 		gids, err := parseGIDsFromExtra(extra)
 		if err != nil {
-			fmt.Printf("  info: gid parse failed: %v\n", err)
+			r.printf("  info: gid parse failed: %v\n", err)
 		} else {
-			fmt.Printf("  info: gid_count_extra=%d gids=%s\n", len(gids), formatUint32List(gids))
+			r.printf("  info: gid_count_extra=%d gids=%s\n", len(gids), formatUint32List(gids))
 		}
 	case protocol.WINBINDD_LIST_TRUSTDOM:
 		if len(payload) >= 4 {
 			count := binary.LittleEndian.Uint32(payload[:4])
-			fmt.Printf("  info: TrustdomCnt=%d\n", count)
+			r.printf("  info: TrustdomCnt=%d\n", count)
 		}
 		if len(extra) > 0 {
 			entries := parseTrustDomEntries(extra)
-			fmt.Printf("  trustdom_entries: %d\n", len(entries))
+			r.printf("  trustdom_entries: %d\n", len(entries))
 			for _, entry := range entries {
-				fmt.Printf("  trustdom_entry: name=%s dns=%s sid=%s type=%s inbound=%s outbound=%s forest=%s status=%s\n",
+				r.printf("  trustdom_entry: name=%s dns=%s sid=%s type=%s inbound=%s outbound=%s forest=%s status=%s\n",
 					formatString(entry.Domain),
 					formatString(entry.DNSDomain),
 					formatString(entry.SID),
@@ -780,26 +780,26 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 		}
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
 		if sid := protocol.ExtractString(payload[:]); sid != "" {
-			fmt.Printf("  info: sid=%s\n", formatString(sid))
+			r.printf("  info: sid=%s\n", formatString(sid))
 		}
 		if len(payload) > 256 {
-			fmt.Printf("  info: account_type=%d\n", payload[256])
+			r.printf("  info: account_type=%d\n", payload[256])
 		}
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
 		if len(payload) >= protocol.FSTRING_LEN {
 			domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
 			if domain != "" {
-				fmt.Printf("  info: domain=%s\n", formatString(domain))
+				r.printf("  info: domain=%s\n", formatString(domain))
 			}
 		}
 		if len(payload) >= protocol.FSTRING_LEN*2 {
 			name := protocol.ExtractString(payload[protocol.FSTRING_LEN : protocol.FSTRING_LEN*2])
 			if name != "" {
-				fmt.Printf("  info: name=%s\n", formatString(name))
+				r.printf("  info: name=%s\n", formatString(name))
 			}
 		}
 		if len(payload) >= protocol.FSTRING_LEN*2+4 {
-			fmt.Printf("  info: account_type=%d\n", binary.LittleEndian.Uint32(payload[protocol.FSTRING_LEN*2:protocol.FSTRING_LEN*2+4]))
+			r.printf("  info: account_type=%d\n", binary.LittleEndian.Uint32(payload[protocol.FSTRING_LEN*2:protocol.FSTRING_LEN*2+4]))
 		}
 	}
 }
@@ -815,7 +815,7 @@ func formatUint32List(values []uint32) string {
 	return "[" + strings.Join(items, ", ") + "]"
 }
 
-func decodeDomainInfo(payload []byte) error {
+func (r *reportOutput) decodeDomainInfo(payload []byte) error {
 	var info protocol.WinbinddDomainInfo
 	size := binary.Size(info)
 	if size <= 0 || len(payload) < size {
@@ -825,27 +825,27 @@ func decodeDomainInfo(payload []byte) error {
 		return err
 	}
 
-	fmt.Printf("  domain_info:\n")
-	printSubField(0, "Name", "fstring[256]", 256, formatString(protocol.ExtractString(info.Name[:])))
-	printSubField(256, "AltName", "fstring[256]", 256, formatString(protocol.ExtractString(info.AltName[:])))
-	printSubField(512, "SID", "fstring[256]", 256, formatString(protocol.ExtractString(info.SID[:])))
-	printSubField(768, "NativeMode", "uint8", 1, fmt.Sprintf("%d", info.NativeMode))
-	printSubField(769, "ActiveDirectory", "uint8", 1, fmt.Sprintf("%d", info.ActiveDirectory))
-	printSubField(770, "Primary", "uint8", 1, fmt.Sprintf("%d", info.Primary))
+	r.printf("  domain_info:\n")
+	r.printSubField(0, "Name", "fstring[256]", 256, formatString(protocol.ExtractString(info.Name[:])))
+	r.printSubField(256, "AltName", "fstring[256]", 256, formatString(protocol.ExtractString(info.AltName[:])))
+	r.printSubField(512, "SID", "fstring[256]", 256, formatString(protocol.ExtractString(info.SID[:])))
+	r.printSubField(768, "NativeMode", "uint8", 1, fmt.Sprintf("%d", info.NativeMode))
+	r.printSubField(769, "ActiveDirectory", "uint8", 1, fmt.Sprintf("%d", info.ActiveDirectory))
+	r.printSubField(770, "Primary", "uint8", 1, fmt.Sprintf("%d", info.Primary))
 
 	return nil
 }
 
-func decodeGetDCName(payload []byte, extra []byte) error {
+func (r *reportOutput) decodeGetDCName(payload []byte, extra []byte) error {
 	dcName, dcIP := parseGetDCNameResult(payload, extra)
 	if dcName == "" {
 		return fmt.Errorf("missing dc_name")
 	}
 
-	fmt.Printf("  dc_info:\n")
-	printSubField(0, "DCName", fmt.Sprintf("fstring[%d]", protocol.FSTRING_LEN), protocol.FSTRING_LEN, formatString(dcName))
+	r.printf("  dc_info:\n")
+	r.printSubField(0, "DCName", fmt.Sprintf("fstring[%d]", protocol.FSTRING_LEN), protocol.FSTRING_LEN, formatString(dcName))
 	if dcIP != "" {
-		printSubField(protocol.FSTRING_LEN, "DCIP", fmt.Sprintf("fstring[%d]", protocol.FSTRING_LEN), protocol.FSTRING_LEN, formatString(dcIP))
+		r.printSubField(protocol.FSTRING_LEN, "DCIP", fmt.Sprintf("fstring[%d]", protocol.FSTRING_LEN), protocol.FSTRING_LEN, formatString(dcIP))
 	}
 
 	return nil
@@ -907,7 +907,7 @@ func decodeDCFlags(flags uint32) string {
 	return result
 }
 
-func decodeDsGetDCName(payload []byte) error {
+func (r *reportOutput) decodeDsGetDCName(payload []byte) error {
 	const fstringLen = 256
 	const numFields = 8
 
@@ -940,55 +940,55 @@ func decodeDsGetDCName(payload []byte) error {
 	// Field 6 (dc_flags + site_name): starts at 1284, contains 4-byte uint32 flags + string
 	// Field 7 (alt_site_name): at 1544, length ~9
 
-	fmt.Printf("  ds_getdcname_info:\n")
+	r.printf("  ds_getdcname_info:\n")
 
 	// Fields 0-2: standard fstring extraction
 	for i := 0; i <= 2; i++ {
 		offset := i * fstringLen
 		field := payload[offset : offset+fstringLen]
 		value := formatString(protocol.ExtractString(field))
-		printSubField(offset, fieldNames[i], "fstring[256]", fstringLen, value)
+		r.printSubField(offset, fieldNames[i], "fstring[256]", fstringLen, value)
 	}
 
 	// Field 3: domain_guid at offset 516, variable length
 	if len(payload) > 516 {
 		guidData := payload[516:]
 		guid := protocol.ExtractString(guidData)
-		printSubField(516, fieldNames[3], "string", len(guid), formatString(guid))
+		r.printSubField(516, fieldNames[3], "string", len(guid), formatString(guid))
 	}
 
 	// Field 4: domain_name at offset 772
 	if len(payload) > 772 {
 		domainData := payload[772:]
 		domain := protocol.ExtractString(domainData)
-		printSubField(772, fieldNames[4], "string", len(domain), formatString(domain))
+		r.printSubField(772, fieldNames[4], "string", len(domain), formatString(domain))
 	}
 
 	// Field 5: forest_name at offset 1028
 	if len(payload) > 1028 {
 		forestData := payload[1028:]
 		forest := protocol.ExtractString(forestData)
-		printSubField(1028, fieldNames[5], "string", len(forest), formatString(forest))
+		r.printSubField(1028, fieldNames[5], "string", len(forest), formatString(forest))
 	}
 
 	// Field 6: dc_flags at offset 1284 (4-byte uint32 in little-endian)
 	if len(payload) > 1284+4 {
 		flags := binary.LittleEndian.Uint32(payload[1284 : 1284+4])
 		flagStr := decodeDCFlags(flags)
-		printSubField(1284, fieldNames[6], "uint32", 4, flagStr)
+		r.printSubField(1284, fieldNames[6], "uint32", 4, flagStr)
 	}
 
 	// Field 7: site_name at offset 1544
 	if len(payload) > 1544 {
 		siteData := payload[1544:]
 		site := protocol.ExtractString(siteData)
-		printSubField(1544, fieldNames[7], "string", len(site), formatString(site))
+		r.printSubField(1544, fieldNames[7], "string", len(site), formatString(site))
 	}
 
 	return nil
 }
 
-func decodeWinpasswd(payload []byte) error {
+func (r *reportOutput) decodeWinpasswd(payload []byte) error {
 	var passwd protocol.Winpasswd
 	size := binary.Size(passwd)
 	if size <= 0 || len(payload) < size {
@@ -999,15 +999,15 @@ func decodeWinpasswd(payload []byte) error {
 		return err
 	}
 
-	fmt.Printf("  passwd:\n")
-	printSubField(0, "PWName", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWName[:])))
-	printSubField(256, "PWPasswd", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWPasswd[:])))
-	printSubField(512, "PWUID", "uint32", 4, fmt.Sprintf("%d", passwd.PWUID))
-	printSubField(516, "PWGID", "uint32", 4, fmt.Sprintf("%d", passwd.PWGID))
-	printSubField(520, "PWGecos", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWGecos[:])))
-	printSubField(776, "PWDir", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWDir[:])))
-	printSubField(1032, "PWShell", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWShell[:])))
-	fmt.Printf("  passwd_line: %s\n", formatString(fmt.Sprintf(
+	r.printf("  passwd:\n")
+	r.printSubField(0, "PWName", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWName[:])))
+	r.printSubField(256, "PWPasswd", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWPasswd[:])))
+	r.printSubField(512, "PWUID", "uint32", 4, fmt.Sprintf("%d", passwd.PWUID))
+	r.printSubField(516, "PWGID", "uint32", 4, fmt.Sprintf("%d", passwd.PWGID))
+	r.printSubField(520, "PWGecos", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWGecos[:])))
+	r.printSubField(776, "PWDir", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWDir[:])))
+	r.printSubField(1032, "PWShell", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWShell[:])))
+	r.printf("  passwd_line: %s\n", formatString(fmt.Sprintf(
 		"%s:*:%d:%d:%s:%s:%s",
 		protocol.ExtractString(passwd.PWName[:]),
 		passwd.PWUID,
@@ -1020,7 +1020,7 @@ func decodeWinpasswd(payload []byte) error {
 	return nil
 }
 
-func decodeWingroup(payload []byte, extra []byte) error {
+func (r *reportOutput) decodeWingroup(payload []byte, extra []byte) error {
 	var grp protocol.Wingroup
 	size := binary.Size(grp)
 	if size <= 0 || len(payload) < size {
@@ -1031,15 +1031,15 @@ func decodeWingroup(payload []byte, extra []byte) error {
 		return err
 	}
 
-	fmt.Printf("  group:\n")
-	printSubField(0, "GRName", "fstring[256]", 256, formatString(protocol.ExtractString(grp.GRName[:])))
-	printSubField(256, "GRPasswd", "fstring[256]", 256, formatString(protocol.ExtractString(grp.GRPasswd[:])))
-	printSubField(512, "GRGID", "uint32", 4, fmt.Sprintf("%d", grp.GRGID))
-	printSubField(516, "NumGrMem", "uint32", 4, fmt.Sprintf("%d", grp.NumGrMem))
+	r.printf("  group:\n")
+	r.printSubField(0, "GRName", "fstring[256]", 256, formatString(protocol.ExtractString(grp.GRName[:])))
+	r.printSubField(256, "GRPasswd", "fstring[256]", 256, formatString(protocol.ExtractString(grp.GRPasswd[:])))
+	r.printSubField(512, "GRGID", "uint32", 4, fmt.Sprintf("%d", grp.GRGID))
+	r.printSubField(516, "NumGrMem", "uint32", 4, fmt.Sprintf("%d", grp.NumGrMem))
 
 	if len(extra) > 0 {
 		list := parseStringList(extra)
-		fmt.Printf("  group_members: count=%d sample=%s\n", len(list), formatListSample(list, 5))
+		r.printf("  group_members: count=%d sample=%s\n", len(list), formatListSample(list, 5))
 	}
 
 	return nil
@@ -1062,15 +1062,15 @@ func decodePingDCAttributes(payload []byte, extra []byte) map[string]string {
 	return attrs
 }
 
-func decodePingDC(payload []byte, extra []byte) error {
+func (r *reportOutput) decodePingDC(payload []byte, extra []byte) error {
 	dcs := parseStringList(extra)
 	if len(dcs) == 0 {
-		fmt.Printf("  dc_info: connected_dc=%s\n", formatString(""))
+		r.printf("  dc_info: connected_dc=%s\n", formatString(""))
 		return nil
 	}
 
-	fmt.Printf("  dc_info: connected_dc=%s\n", formatString(dcs[0]))
-	fmt.Printf("  dc_list: count=%d sample=%s\n", len(dcs), formatListSample(dcs, 5))
+	r.printf("  dc_info: connected_dc=%s\n", formatString(dcs[0]))
+	r.printf("  dc_list: count=%d sample=%s\n", len(dcs), formatListSample(dcs, 5))
 	return nil
 }
 
@@ -1118,7 +1118,7 @@ func formatListSample(items []string, limit int) string {
 	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
-func printPamAuthExtraEntryDiff(refResp []byte, liveResp []byte) {
+func (r *reportOutput) printPamAuthExtraEntryDiff(refResp []byte, liveResp []byte) {
 	_, refExtra := splitResponsePayload(refResp)
 	_, liveExtra := splitResponsePayload(liveResp)
 
@@ -1127,22 +1127,22 @@ func printPamAuthExtraEntryDiff(refResp []byte, liveResp []byte) {
 	onlyRef, onlyLive := diffListEntries(refEntries, liveEntries)
 
 	if len(onlyRef) == 0 && len(onlyLive) == 0 {
-		fmt.Printf("\n  cmd13 extra_entries diff:\n")
-		fmt.Printf("  only_in_ref: 0\n")
-		fmt.Printf("  only_in_live: 0\n")
+		r.printf("\n  cmd13 extra_entries diff:\n")
+		r.printf("  only_in_ref: 0\n")
+		r.printf("  only_in_live: 0\n")
 		return
 	}
 
-	fmt.Printf("\n  cmd13 extra_entries diff:\n")
+	r.printf("\n  cmd13 extra_entries diff:\n")
 	if len(onlyRef) > 0 {
-		fmt.Printf("  only_in_ref: %d sample=%s\n", len(onlyRef), formatListSample(onlyRef, 10))
+		r.printf("  only_in_ref: %d sample=%s\n", len(onlyRef), formatListSample(onlyRef, 10))
 	} else {
-		fmt.Printf("  only_in_ref: 0\n")
+		r.printf("  only_in_ref: 0\n")
 	}
 	if len(onlyLive) > 0 {
-		fmt.Printf("  only_in_live: %d sample=%s\n", len(onlyLive), formatListSample(onlyLive, 10))
+		r.printf("  only_in_live: %d sample=%s\n", len(onlyLive), formatListSample(onlyLive, 10))
 	} else {
-		fmt.Printf("  only_in_live: 0\n")
+		r.printf("  only_in_live: 0\n")
 	}
 }
 
@@ -1306,43 +1306,43 @@ func formatBytesPreview(data []byte, limit int) string {
 	return fmt.Sprintf("%x", data)
 }
 
-func printPacketHexDump(label string, data []byte) {
+func (r *reportOutput) printPacketHexDump(label string, data []byte) {
 	if len(data) == 0 {
-		fmt.Printf("  hexdump (%s): <empty>\n", label)
+		r.printf("  hexdump (%s): <empty>\n", label)
 		return
 	}
-	fmt.Printf("  hexdump (%s):\n%s", label, hex.Dump(data))
+	r.printf("  hexdump (%s):\n%s", label, hex.Dump(data))
 }
 
-func printField(offset int, name string, typ string, length int, value string) {
-	fmt.Printf("  @%4d %-18s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
+func (r *reportOutput) printField(offset int, name string, typ string, length int, value string) {
+	r.printf("  @%4d %-18s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
 }
 
-func printFieldGrey(offset int, name string, typ string, length int, value string) {
+func (r *reportOutput) printFieldGrey(offset int, name string, typ string, length int, value string) {
 	greyColor := color.New(color.FgHiBlack)
 	output := fmt.Sprintf("  @%4d %-18s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
-	greyColor.Print(output)
+	r.printStyled(greyColor, output)
 }
 
-func printFieldStyled(offset int, name string, typ string, length int, value string, style *color.Color) {
+func (r *reportOutput) printFieldStyled(offset int, name string, typ string, length int, value string, style *color.Color) {
 	output := fmt.Sprintf("  @%4d %-18s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
-	style.Print(output)
+	r.printStyled(style, output)
 }
 
-func printFieldConditional(offset int, name string, typ string, length int, value string, isGrey bool) {
+func (r *reportOutput) printFieldConditional(offset int, name string, typ string, length int, value string, isGrey bool) {
 	if isGrey {
-		printFieldGrey(offset, name, typ, length, value)
+		r.printFieldGrey(offset, name, typ, length, value)
 	} else {
-		printField(offset, name, typ, length, value)
+		r.printField(offset, name, typ, length, value)
 	}
 }
 
-func printSubField(offset int, name string, typ string, length int, value string) {
+func (r *reportOutput) printSubField(offset int, name string, typ string, length int, value string) {
 	nameWidth := 12 + 4
 	if len(name) > nameWidth {
 		nameWidth = len(name) + 4
 	}
-	fmt.Printf("    @%4d %-*s %-16s len=%-4d value=%s\n", offset, nameWidth, name, typ, length, value)
+	r.printf("    @%4d %-*s %-16s len=%-4d value=%s\n", offset, nameWidth, name, typ, length, value)
 }
 
 func highlightNonZeroHex(value string) string {

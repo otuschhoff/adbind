@@ -73,7 +73,12 @@ func newCommand() *cobra.Command {
 			if _, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter); err != nil {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
-			return run(filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
+			report := &reportOutput{out: cmd.OutOrStdout()}
+			reportErr := report.run(filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
+			if report.err != nil {
+				cmd.SilenceUsage = true
+			}
+			return reportErr
 		},
 	}
 
@@ -98,7 +103,12 @@ func newCommand() *cobra.Command {
 			if _, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter); err != nil {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
-			return compareStrace(refFilePath, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
+			report := &reportOutput{out: cmd.OutOrStdout()}
+			reportErr := report.compareStrace(refFilePath, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
+			if report.err != nil {
+				cmd.SilenceUsage = true
+			}
+			return reportErr
 		},
 	}
 
@@ -123,7 +133,10 @@ func newCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
-			return liveTest(cmd.Context(), replay, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter, ignoreCmdMismatches)
+			report := &reportOutput{out: cmd.OutOrStdout()}
+			return report.liveTest(
+				cmd.Context(), replay, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter, ignoreCmdMismatches,
+			)
 		},
 	}
 
@@ -146,7 +159,7 @@ func newCommand() *cobra.Command {
 }
 
 // run loads the strace file and prints decoded packet details, optionally filtered.
-func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
+func (r *reportOutput) run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
 	args, packets, err := parseStrace(path)
 	if err != nil {
 		return err
@@ -155,16 +168,19 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 	setCurrentTraceProtocolVersion(packets)
 
 	if len(args) > 0 {
-		printInvocation("wbinfo", args)
+		r.printInvocation("wbinfo", args)
+	}
+	if r.err != nil {
+		return r.err
 	}
 
 	// First pass: count valid packets (those that won't be filtered)
 	validPacketCount := countValidPackets(packets, filter, waitForFirstWrite, filterText)
-	fmt.Printf("packets: %d\n", validPacketCount)
+	r.printf("packets: %d\n", validPacketCount)
 
 	commonIDs := collectCommonUIDGID(packets)
 	if commonIDs != nil {
-		fmt.Printf("common uid/gid: uid=%d gid=%d\n", commonIDs.uid, commonIDs.gid)
+		r.printf("common uid/gid: uid=%d gid=%d\n", commonIDs.uid, commonIDs.gid)
 	}
 
 	// Track if previous write contained ELF magic bytes
@@ -176,7 +192,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 	var lastCmd uint32
 	var lastCmdName string
 	var validPacketNum int // Counter for valid packets only
-	for i := 0; i < len(packets); i++ {
+	for i := 0; i < len(packets) && r.err == nil; i++ {
 		pkt := packets[i]
 
 		data := pkt.data
@@ -201,7 +217,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 				if pkt.op == "write" {
 					// Only warn if this is not obviously non-protocol data (e.g., text files)
 					if !isTextLikeData(packets[i].data) {
-						warnPacketAppendFailure(i+1, pkt.op, int(declaredLen), len(data))
+						r.warnPacketAppendFailure(i+1, pkt.op, int(declaredLen), len(data))
 					}
 					continue
 				}
@@ -282,22 +298,22 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 
 		lenStr := strconv.Itoa(len(data))
 		headerStr := fmt.Sprintf("\npacket %d: %s fd=3 len=%s line=%d", validPacketNum, opText, lenStr, pkt.line)
-		fmt.Println(headerStr)
+		r.println(headerStr)
 
 		switch pkt.op {
 		case "write":
-			_, err := decodeRequest(data, currentCmd, commonIDs)
+			_, err := r.decodeRequest(data, currentCmd, commonIDs)
 			if err != nil {
-				fmt.Printf("  decode error: %v\n", err)
+				r.printf("  decode error: %v\n", err)
 			}
 		case "read":
-			if err := decodeResponse(data, lastCmd, lastCmdName); err != nil {
-				fmt.Printf("  decode error: %v\n", err)
+			if err := r.decodeResponse(data, lastCmd, lastCmdName); err != nil {
+				r.printf("  decode error: %v\n", err)
 			}
 		}
 	}
 
-	return nil
+	return r.err
 }
 
 type comparePacket struct {
@@ -337,10 +353,10 @@ var currentWbinfoInvocation []string
 
 var currentTraceProtocolVersion uint32
 
-func printPacketSummaryList(label string, packets []comparePacket) {
+func (r *reportOutput) printPacketSummaryList(label string, packets []comparePacket) {
 	for _, pkt := range packets {
 		cmdDesc := fmt.Sprintf("%d (%s)", pkt.cmd, pkt.cmdName)
-		fmt.Printf("  %s packet %d: op=%s len=%d cmd=%s line=%d\n", label, pkt.packetNum, pkt.op, pkt.length, cmdDesc, pkt.line)
+		r.printf("  %s packet %d: op=%s len=%d cmd=%s line=%d\n", label, pkt.packetNum, pkt.op, pkt.length, cmdDesc, pkt.line)
 	}
 }
 
@@ -568,10 +584,10 @@ func appendFollowingPackets(packets []stracePacket, start int, targetLen int) ([
 	return data, consumedUntil
 }
 
-func warnPacketAppendFailure(packetNum int, op string, expectedLen int, actualLen int) {
+func (r *reportOutput) warnPacketAppendFailure(packetNum int, op string, expectedLen int, actualLen int) {
 	red := color.New(color.FgRed)
 	msg := fmt.Sprintf("  WARN: packet %d (%s) expected len=%d, collected len=%d after append attempt\n", packetNum, op, expectedLen, actualLen)
-	red.Print(msg)
+	r.printStyled(red, msg)
 }
 
 // parsePacketFilter parses a packet filter string like "1,3,6-9" into a map of packet numbers.

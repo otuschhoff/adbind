@@ -231,8 +231,8 @@ func TestReplayPrivacyShowCompareAndLive(t *testing.T) {
 	copy(response[4008:], secret)
 	path, raw := replayTrace(t, 13, secret, response)
 	for _, action := range []func() error{
-		func() error { return run(path, nil, nil, true, true) },
-		func() error { return compareStrace(path, path, nil, nil, true, true) },
+		func() error { return (&reportOutput{out: os.Stdout}).run(path, nil, nil, true, true) },
+		func() error { return (&reportOutput{out: os.Stdout}).compareStrace(path, path, nil, nil, true, true) },
 	} {
 		output, err := captureReplayOutput(t, action)
 		if err != nil {
@@ -254,7 +254,7 @@ func TestReplayPreflightAndDialCancellation(t *testing.T) {
 	for _, filter := range []map[int]bool{nil, {1: true}, {2: true}, {99: true}} {
 		calls := 0
 		_, err := captureReplayOutput(t, func() error {
-			return liveTestWithDial(context.Background(), replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: time.Second}, path, filter, nil, true, true, nil,
+			return (&reportOutput{out: os.Stdout}).liveTestWithDial(context.Background(), replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: time.Second}, path, filter, nil, true, true, nil,
 				func(context.Context, string, string) (net.Conn, error) {
 					calls++
 					return nil, errors.New("must not dial")
@@ -282,7 +282,7 @@ func TestReplayPreflightAndDialCancellation(t *testing.T) {
 			return nil, dialCtx.Err()
 		}
 		_, err := captureReplayOutput(t, func() error {
-			return liveTestWithDial(ctx, replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: 40 * time.Millisecond, allowSensitive: true}, path, nil, nil, true, true, nil, dial)
+			return (&reportOutput{out: os.Stdout}).liveTestWithDial(ctx, replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: 40 * time.Millisecond, allowSensitive: true}, path, nil, nil, true, true, nil, dial)
 		})
 		want := context.DeadlineExceeded
 		if cancelParent {
@@ -398,7 +398,7 @@ func testReplayLivePrivacy(t *testing.T, secret string, response []byte, path st
 			}
 			ignore := map[uint32]bool{13: ignored}
 			output, err := captureReplayOutput(t, func() error {
-				return liveTestWithDial(context.Background(), replayOptions{socket: socket, timeout: time.Second, allowSensitive: true}, path, nil, nil, true, true, ignore, dial)
+				return (&reportOutput{out: os.Stdout}).liveTestWithDial(context.Background(), replayOptions{socket: socket, timeout: time.Second, allowSensitive: true}, path, nil, nil, true, true, ignore, dial)
 			})
 			if (err != nil) != (mismatch && !ignored) {
 				t.Fatalf("mismatch=%v ignored=%v: %v", mismatch, ignored, err)
@@ -432,7 +432,7 @@ func TestReplayTargetsAndPreflightNeverDialOnError(t *testing.T) {
 		{config: invalidConfig + ".missing", timeout: time.Second},
 	} {
 		calls := 0
-		err := liveTestWithDial(context.Background(), options, "missing.strace", nil, nil, true, true, nil,
+		err := (&reportOutput{out: os.Stdout}).liveTestWithDial(context.Background(), options, "missing.strace", nil, nil, true, true, nil,
 			func(context.Context, string, string) (net.Conn, error) {
 				calls++
 				return nil, errors.New("must not dial")
@@ -486,10 +486,10 @@ func TestReplayNativeCredentialCommandsAreRedacted(t *testing.T) {
 				response := replayFrame(4008)
 				copy(response[8:], secret)
 				output, err := captureReplayOutput(t, func() error {
-					if _, err := decodeRequest(request, command.Wire, nil); err != nil {
+					if _, err := (&reportOutput{out: os.Stdout}).decodeRequest(request, command.Wire, nil); err != nil {
 						return err
 					}
-					return decodeResponse(response, command.Wire, commandName(command.Wire))
+					return (&reportOutput{out: os.Stdout}).decodeResponse(response, command.Wire, commandName(command.Wire))
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -575,7 +575,7 @@ func TestReplayOrdinaryDecodeStillShowsFields(t *testing.T) {
 	currentWbinfoInvocation, currentTraceProtocolVersion, dumpPacketHex = nil, 0, true
 	raw := makeRequestWithCmdAndUser(protocol.WINBINDD_GETPWNAM, "ordinary-query")
 	output, err := captureReplayOutput(t, func() error {
-		_, err := decodeRequest(raw, protocol.WINBINDD_GETPWNAM, nil)
+		_, err := (&reportOutput{out: os.Stdout}).decodeRequest(raw, protocol.WINBINDD_GETPWNAM, nil)
 		return err
 	})
 	if err != nil || !strings.Contains(output, "ordinary-query") || strings.Contains(output, "redacted") {
@@ -613,7 +613,7 @@ func TestReplayCompareRetainsEachInvocationPrivacy(t *testing.T) {
 	}
 	for _, paths := range [][2]string{{reference, target}, {target, reference}} {
 		output, err := captureReplayOutput(t, func() error {
-			return compareStrace(paths[0], paths[1], nil, nil, true, true)
+			return (&reportOutput{out: os.Stdout}).compareStrace(paths[0], paths[1], nil, nil, true, true)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -629,7 +629,7 @@ func TestReplayMalformedReferenceResponsesNeverDial(t *testing.T) {
 		path, _ := replayTrace(t, 13, "SyntheticInvalidReference", response)
 		calls := 0
 		_, err := captureReplayOutput(t, func() error {
-			return liveTestWithDial(context.Background(), replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: time.Second, allowSensitive: true}, path, nil, nil, true, false, nil,
+			return (&reportOutput{out: os.Stdout}).liveTestWithDial(context.Background(), replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: time.Second, allowSensitive: true}, path, nil, nil, true, false, nil,
 				func(context.Context, string, string) (net.Conn, error) {
 					calls++
 					return nil, errors.New("must not dial")
@@ -689,7 +689,7 @@ func TestReplayRedactionPreservesAllowedVariations(t *testing.T) {
 			return client, nil
 		}
 		output, err := captureReplayOutput(t, func() error {
-			return liveTestWithDial(context.Background(), replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: time.Second, allowSensitive: true}, path, nil, nil, true, true, nil, dial)
+			return (&reportOutput{out: os.Stdout}).liveTestWithDial(context.Background(), replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: time.Second, allowSensitive: true}, path, nil, nil, true, true, nil, dial)
 		})
 		if err != nil {
 			t.Fatalf("cmd%d lost allowed variation: %v", command, err)
