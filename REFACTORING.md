@@ -3521,6 +3521,27 @@ tests passed. Six built Linux CLI cases matched baseline output and status
 after excluding log timestamps. The wider R7 matrix and live platform
 qualification remain open.
 
+**Legacy LDAP name/SID lookup coverage.** At `1c83aad`, neither direction
+was exercised at the [legacy client](pkg/ldap/client.go) boundary. An
+in-memory LDAP peer now verifies the search base, subtree scope, escaped
+filter, attribute projection, and a single request per lookup. Success
+controls preserve first-entry selection and user, group, and unknown
+account types. Empty searches retain the original not-found errors.
+
+Both wrappers previously flattened LDAP denial and deadline causes.
+They now retain the underlying errors without changing the displayed
+text. Denial and expiry after an entry publish neither a value nor an
+account type; the latter still uses the default 30-second search budget.
+The tests use a synthetic clock and no network sockets or credentials.
+The baseline reproduced cause loss in all four denial and expiry cases.
+Linux owner-local coverage rose from **42.6%** to **69.7%**. Shuffled
+LDAP, handler, SID lookup and SID mapping tests, ten shuffled legacy
+LDAP race passes, a handler race pass, scoped vet, Linux command builds,
+Windows amd64 compile-only tests, and Linux/Windows changed-line lint
+passed. This batch does not change lookup selection, retries, or the SDK,
+and does not qualify the other legacy LDAP methods or live directory
+behavior.
+
 Build an entrypoint -> collaborator -> failure matrix for R11-R20.
 Use selective `-coverpkg` for subprocess/caller attribution when needed;
 retain direct malformed/canceled/short-write/cleanup assertions and valid
