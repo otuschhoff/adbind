@@ -78,14 +78,18 @@ func TestDiagnosticCanceledAdmission(t *testing.T) {
 		{
 			name: "legacy-handler",
 			run: func(ctx context.Context, path string) error {
-				_, err := runLegacyDiscovery(ctx, path, false)
+				ctx, progress := discardProgress(ctx)
+				defer progress.cancel()
+				_, err := runLegacyDiscovery(ctx, progress, path, false)
 				return err
 			},
 		},
 		{
 			name: "tgs-handler",
 			run: func(ctx context.Context, path string) error {
-				_, err := runTGS(ctx, path, "ldap/dc.example.test")
+				ctx, progress := discardProgress(ctx)
+				defer progress.cancel()
+				_, err := runTGS(ctx, progress, path, "ldap/dc.example.test")
 				return err
 			},
 		},
@@ -192,7 +196,9 @@ func TestLoadDiagnosticConfiguration(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := loadDiagnosticConfiguration(t.Context(), path)
+	ctx, progress := discardProgress(t.Context())
+	defer progress.cancel()
+	cfg, err := loadDiagnosticConfiguration(ctx, progress, path)
 	if err != nil {
 		t.Fatalf("configuration load failed: %v", err)
 	}
@@ -213,14 +219,18 @@ func TestDiagnosticConfigurationFailures(t *testing.T) {
 		{
 			name: "legacy-discovery",
 			run: func(ctx context.Context, path string) error {
-				_, err := runLegacyDiscovery(ctx, path, false)
+				ctx, progress := discardProgress(ctx)
+				defer progress.cancel()
+				_, err := runLegacyDiscovery(ctx, progress, path, false)
 				return err
 			},
 		},
 		{
 			name: "tgs",
 			run: func(ctx context.Context, path string) error {
-				_, err := runTGS(ctx, path, "ldap/dc.example.test")
+				ctx, progress := discardProgress(ctx)
+				defer progress.cancel()
+				_, err := runTGS(ctx, progress, path, "ldap/dc.example.test")
 				return err
 			},
 		},
@@ -322,7 +332,9 @@ func TestLegacyLDAPBindPreparationFailures(t *testing.T) {
 			cfg := &appconfig.Config{}
 			cfg.LDAP.Server = test.server
 			cfg.LDAP.UseTLS = true
-			err := runLegacyLDAPBind(t.Context(), cfg, nil, []string{"ldap/must-not-attempt"}, test.debug)
+			ctx, progress := discardProgress(t.Context())
+			defer progress.cancel()
+			err := progress.runLegacyLDAPBind(ctx, cfg, nil, []string{unreachableSPN}, test.debug)
 			if err == nil || err.Error() != test.want {
 				t.Fatalf("LDAP phase error=%v, want %q", err, test.want)
 			}
@@ -356,7 +368,9 @@ func TestLegacyLDAPBindDiscoveryCancellation(t *testing.T) {
 			cfg := &appconfig.Config{}
 			cfg.Domain.DNSDomain = "example.test"
 			cfg.LDAP.UseTLS = transport.useTLS
-			err := runLegacyLDAPBind(ctx, cfg, nil, []string{"ldap/must-not-attempt"}, false)
+			runCtx, progress := discardProgress(ctx)
+			defer progress.cancel()
+			err := progress.runLegacyLDAPBind(runCtx, cfg, nil, []string{unreachableSPN}, false)
 			if !errors.Is(err, context.Canceled) || !errors.Is(err, cause) || cfg.LDAP.Server != "" {
 				t.Fatalf("LDAP phase did not preserve canceled discovery: %v", err)
 			}
@@ -382,7 +396,9 @@ func TestLegacyLDAPBindPinnedCancellation(t *testing.T) {
 	cause := &os.PathError{Op: "cancel", Path: "LDAP-dial-owner", Err: os.ErrPermission}
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(cause)
-	err = runLegacyLDAPBind(ctx, cfg, nil, []string{"ldap/must-not-attempt"}, false)
+	runCtx, progress := discardProgress(ctx)
+	defer progress.cancel()
+	err = progress.runLegacyLDAPBind(runCtx, cfg, nil, []string{unreachableSPN}, false)
 	if err == nil || !errors.Is(err, context.Canceled) || !errors.Is(err, cause) ||
 		!strings.HasPrefix(err.Error(), "failed to connect to protected LDAP: ") {
 		t.Fatalf("pinned LDAP phase lost cancellation before dialing/binding: %v", err)

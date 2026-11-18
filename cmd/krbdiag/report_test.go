@@ -51,8 +51,8 @@ func testDiagnosticCommandReport(t *testing.T, args []string) {
 			t.Parallel()
 			run := func() (string, error) { return "fixture final report\n", test.operation }
 			command := newDiagnosticCommand(
-				func(context.Context, string, bool) (string, error) { return run() },
-				func(context.Context, string, string) (string, error) { return run() },
+				func(context.Context, *diagnosticProgress, string, bool) (string, error) { return run() },
+				func(context.Context, *diagnosticProgress, string, string) (string, error) { return run() },
 			)
 			var stdout, stderr bytes.Buffer
 			reports := 0

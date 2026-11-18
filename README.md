@@ -2041,8 +2041,16 @@ Build the Kerberos diagnostic helper without CGO.
 ```bash
 mkdir -p bin
 VERSION="v0.8.5+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
-CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/krbdiag cmd/krbdiag/main.go
+CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/krbdiag ./cmd/krbdiag
 ```
+
+`krbdiag legacy-discovery` and `krbdiag tgs <spn>` send progress and final
+reports to stderr. On Linux, an interrupt or `SIGTERM` can cancel diagnostic
+progress (including the Kerberos client's log) or a report blocked on an
+anonymous byte-stream pipe. A partial line may already be visible; it is not
+retried, and the command exits nonzero. Terminals, named FIFOs, other writers
+and non-Linux sinks still write synchronously. Shared library warnings and
+ordinary error printing are not covered by this progress-output guarantee.
 
 ## build-dnsdiag
 Build the DNS subsystem diagnostic helper without CGO.

@@ -155,11 +155,11 @@ func TestDiagnosticSignalChild(t *testing.T) {
 		}
 	}
 	command := newDiagnosticCommand(
-		func(ctx context.Context, _ string, _ bool) (string, error) {
+		func(ctx context.Context, _ *diagnosticProgress, _ string, _ bool) (string, error) {
 			run(ctx)
 			return "fixture success\n", diagnosticContextError(ctx)
 		},
-		func(ctx context.Context, _, _ string) (string, error) {
+		func(ctx context.Context, _ *diagnosticProgress, _, _ string) (string, error) {
 			run(ctx)
 			return "fixture success\n", diagnosticContextError(ctx)
 		},

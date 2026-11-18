@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/url"
 	"os"
@@ -40,8 +39,8 @@ func diagnosticExitCode(ctx context.Context, cmd *cobra.Command) int {
 }
 
 func newDiagnosticCommand(
-	legacy func(context.Context, string, bool) (string, error),
-	tgs func(context.Context, string, string) (string, error),
+	legacy func(context.Context, *diagnosticProgress, string, bool) (string, error),
+	tgs func(context.Context, *diagnosticProgress, string, string) (string, error),
 ) *cobra.Command {
 	var (
 		configPath string
@@ -59,8 +58,9 @@ func newDiagnosticCommand(
 		Use:   "legacy-discovery",
 		Short: "Run the legacy discovery flow",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			report, err := legacy(cmd.Context(), configPath, debug)
-			return finishDiagnosticCommand(cmd, report, err)
+			return runWithProgress(cmd, func(ctx context.Context, progress *diagnosticProgress) (string, error) {
+				return legacy(ctx, progress, configPath, debug)
+			})
 		},
 	}
 	legacyCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
@@ -71,8 +71,9 @@ func newDiagnosticCommand(
 		Short: "Get a TGS ticket for the specified SPN",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			report, err := tgs(cmd.Context(), configPath, args[0])
-			return finishDiagnosticCommand(cmd, report, err)
+			return runWithProgress(cmd, func(ctx context.Context, progress *diagnosticProgress) (string, error) {
+				return tgs(ctx, progress, configPath, args[0])
+			})
 		},
 	}
 	tgsCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
@@ -83,8 +84,14 @@ func newDiagnosticCommand(
 	return rootCmd
 }
 
-func runLegacyDiscovery(ctx context.Context, configPath string, debug bool) (_ string, resultErr error) {
-	cfg, err := loadDiagnosticConfiguration(ctx, configPath)
+//nolint:cyclop,funlen // Keep the ordered legacy stages and their cleanup in one flow.
+func runLegacyDiscovery(
+	ctx context.Context,
+	progress *diagnosticProgress,
+	configPath string,
+	debug bool,
+) (_ string, resultErr error) {
+	cfg, err := loadDiagnosticConfiguration(ctx, progress, configPath)
 	if err != nil {
 		return "", err
 	}
@@ -101,7 +108,9 @@ func runLegacyDiscovery(ctx context.Context, configPath string, debug bool) (_ s
 	if err != nil {
 		return "", fmt.Errorf("failed to discover KDC: %w", err)
 	}
-	log.Printf("KDC: %s", kdcAddr)
+	if err := progress.printf("KDC: %s", kdcAddr); err != nil {
+		return "", err
+	}
 
 	if err := diagnosticContextError(ctx); err != nil {
 		return "", err
@@ -114,44 +123,59 @@ func runLegacyDiscovery(ctx context.Context, configPath string, debug bool) (_ s
 
 	username, principalRealm := splitPrincipal(cfg.Kerberos.Principal, realm)
 	spnCandidates := buildSPNCandidates(cfg, realm)
-	log.Printf("Using principal: %s (user=%s realm=%s)", cfg.Kerberos.Principal, username, principalRealm)
-	log.Printf("SPN candidates: %s", strings.Join(spnCandidates, ", "))
+	if err := progress.printf(
+		"Using principal: %s (user=%s realm=%s)", cfg.Kerberos.Principal, username, principalRealm,
+	); err != nil {
+		return "", err
+	}
+	if err := progress.printf("SPN candidates: %s", strings.Join(spnCandidates, ", ")); err != nil {
+		return "", err
+	}
 
-	logger := log.New(os.Stderr, "KERBEROS-DIAG: ", log.LstdFlags)
-	krbClient, err := loadDiagnosticKerberos(ctx, username, principalRealm, cfg.Kerberos.Keytab, krb5confPath, logger)
+	krbClient, err := loadDiagnosticKerberos(
+		ctx, username, principalRealm, cfg.Kerberos.Keytab, krb5confPath, progress.client,
+	)
 	if err != nil {
 		return "", err
 	}
 	defer krbClient.Destroy()
 
-	log.Println("[STEP 1] gokrb5 Login + GetServiceTicket")
+	if err := progress.printf("[STEP 1] gokrb5 Login + GetServiceTicket"); err != nil {
+		return "", err
+	}
 	if loginErr := krbClient.login(ctx); loginErr != nil {
 		return "", fmt.Errorf("login failed: %w", loginErr)
 	}
 	selectedSPN, err := trySPNCandidates(ctx, spnCandidates, "GetServiceTicket failed for all SPN candidates", func(spn string) error {
 		ticketSPN := stripSPNRealm(spn)
-		log.Printf("Attempting GetServiceTicket for %s", ticketSPN)
-		if _, _, ticketErr := krbClient.serviceTicket(ctx, ticketSPN); ticketErr != nil {
-			log.Printf("GetServiceTicket failed for %s: %v", ticketSPN, ticketErr)
-			return fmt.Errorf("GetServiceTicket: %w", ticketErr)
+		if err := progress.printf("Attempting GetServiceTicket for %s", ticketSPN); err != nil {
+			return err
 		}
-		log.Printf("GetServiceTicket succeeded for %s", ticketSPN)
-		return nil
+		if _, _, ticketErr := krbClient.serviceTicket(ctx, ticketSPN); ticketErr != nil {
+			return errors.Join(fmt.Errorf("GetServiceTicket: %w", ticketErr),
+				progress.printf("GetServiceTicket failed for %s: %v", ticketSPN, ticketErr))
+		}
+		return progress.printf("GetServiceTicket succeeded for %s", ticketSPN)
 	})
 	if err != nil {
 		return "", err
 	}
 	spnCandidates = []string{selectedSPN}
-	log.Println("gokrb5 ticket retrieval: OK")
+	if err := progress.printf("gokrb5 ticket retrieval: OK"); err != nil {
+		return "", err
+	}
 
-	log.Println("[STEP 2] LDAP GSSAPI bind")
-	if bindErr := runLegacyLDAPBind(ctx, cfg, krbClient, spnCandidates, debug); bindErr != nil {
+	if err := progress.printf("[STEP 2] LDAP GSSAPI bind"); err != nil {
+		return "", err
+	}
+	if bindErr := progress.runLegacyLDAPBind(ctx, cfg, krbClient, spnCandidates, debug); bindErr != nil {
 		return "", bindErr
 	}
 	return formatDiagnosticReport("GSSAPI bind: OK"), nil
 }
 
-func runLegacyLDAPBind(
+//nolint:cyclop // Keep the progress gates beside the bind steps they guard.
+func (p *diagnosticProgress) runLegacyLDAPBind(
 	ctx context.Context,
 	cfg *appconfig.Config,
 	krbClient *diagnosticKerberos,
@@ -177,15 +201,19 @@ func runLegacyLDAPBind(
 	}
 	return runDiagnosticLDAPSession(ctx, conn, socket, func() error {
 		if debug {
-			log.Println("LDAP packet dumps disabled to protect authentication tokens")
+			if err := p.printf("LDAP packet dumps disabled to protect authentication tokens"); err != nil {
+				return err
+			}
 		}
 
 		_, bindErr := trySPNCandidates(ctx, spnCandidates, "GSSAPI bind failed for all SPN candidates", func(spn string) error {
-			log.Printf("Attempting GSSAPI bind for %s", spn)
+			if err := p.printf("Attempting GSSAPI bind for %s", spn); err != nil {
+				return err
+			}
 			ticket, sessionKey, ticketErr := krbClient.serviceTicket(ctx, stripSPNRealm(spn))
 			if ticketErr != nil {
-				log.Printf("GetServiceTicket failed for %s: %v", spn, ticketErr)
-				return fmt.Errorf("GetServiceTicket for bind: %w", ticketErr)
+				return errors.Join(fmt.Errorf("GetServiceTicket for bind: %w", ticketErr),
+					p.printf("GetServiceTicket failed for %s: %v", spn, ticketErr))
 			}
 			if err := diagnosticContextError(ctx); err != nil {
 				return err
@@ -194,8 +222,7 @@ func runLegacyLDAPBind(
 			if attemptErr := bindDiagnosticGSS(ctx, conn, gssClient, spn); attemptErr != nil {
 				return fmt.Errorf("GSSAPI bind: %w", attemptErr)
 			}
-			log.Printf("GSSAPI bind succeeded for %s", spn)
-			return nil
+			return p.printf("GSSAPI bind succeeded for %s", spn)
 		})
 		return bindErr
 	})
@@ -305,8 +332,14 @@ func finishLDAPDiagnostic(conn io.Closer, operationErr error) error {
 	return operationErr
 }
 
-func runTGS(ctx context.Context, configPath string, spn string) (_ string, resultErr error) {
-	cfg, err := loadDiagnosticConfiguration(ctx, configPath)
+//nolint:cyclop,funlen,gocognit // Keep the same- and cross-realm stages and their progress gates visible in order.
+func runTGS(
+	ctx context.Context,
+	progress *diagnosticProgress,
+	configPath string,
+	spn string,
+) (_ string, resultErr error) {
+	cfg, err := loadDiagnosticConfiguration(ctx, progress, configPath)
 	if err != nil {
 		return "", err
 	}
@@ -315,7 +348,9 @@ func runTGS(ctx context.Context, configPath string, spn string) (_ string, resul
 		return "", identityErr
 	}
 
-	log.Printf("Target SPN: %s", spn)
+	if err := progress.printf("Target SPN: %s", spn); err != nil {
+		return "", err
+	}
 
 	spnRealm := diagnosticTargetRealm(spn, cfg.Domain.DNSDomain)
 
@@ -325,16 +360,26 @@ func runTGS(ctx context.Context, configPath string, spn string) (_ string, resul
 	// Determine if this is a cross-realm request
 	isCrossRealm := !strings.EqualFold(spnRealm, principalRealm)
 
-	log.Printf("Joined realm: %s", joinedRealm)
-	log.Printf("Principal: %s (user=%s realm=%s)", cfg.Kerberos.Principal, username, principalRealm)
-	log.Printf("Target realm: %s (cross-realm: %v)", spnRealm, isCrossRealm)
+	if err := progress.printf("Joined realm: %s", joinedRealm); err != nil {
+		return "", err
+	}
+	if err := progress.printf(
+		"Principal: %s (user=%s realm=%s)", cfg.Kerberos.Principal, username, principalRealm,
+	); err != nil {
+		return "", err
+	}
+	if err := progress.printf("Target realm: %s (cross-realm: %v)", spnRealm, isCrossRealm); err != nil {
+		return "", err
+	}
 
 	// Discover KDCs
 	kdcJoined, err := discoverKDC(ctx, cfg.Domain.DNSDomain)
 	if err != nil {
 		return "", fmt.Errorf("failed to discover KDC for %s: %w", cfg.Domain.DNSDomain, err)
 	}
-	log.Printf("KDC for %s: %s", cfg.Domain.DNSDomain, kdcJoined)
+	if err := progress.printf("KDC for %s: %s", cfg.Domain.DNSDomain, kdcJoined); err != nil {
+		return "", err
+	}
 
 	krb5confContent := fmt.Sprintf(`[libdefaults]
     dns_lookup_kdc = false
@@ -352,7 +397,9 @@ func runTGS(ctx context.Context, configPath string, spn string) (_ string, resul
 		if err != nil {
 			return "", fmt.Errorf("failed to discover KDC for %s: %w", spnRealm, err)
 		}
-		log.Printf("KDC for %s: %s", spnRealm, kdcTarget)
+		if err := progress.printf("KDC for %s: %s", spnRealm, kdcTarget); err != nil {
+			return "", err
+		}
 
 		krb5confContent += fmt.Sprintf(`    %s = {
         kdc = %s
@@ -371,8 +418,9 @@ func runTGS(ctx context.Context, configPath string, spn string) (_ string, resul
 	defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
 
 	// Create Kerberos client
-	logger := log.New(os.Stderr, "KERBEROS-DIAG: ", log.LstdFlags)
-	krbClient, err := loadDiagnosticKerberos(ctx, username, principalRealm, cfg.Kerberos.Keytab, krb5confPath, logger)
+	krbClient, err := loadDiagnosticKerberos(
+		ctx, username, principalRealm, cfg.Kerberos.Keytab, krb5confPath, progress.client,
+	)
 	if err != nil {
 		return "", err
 	}
@@ -380,8 +428,14 @@ func runTGS(ctx context.Context, configPath string, spn string) (_ string, resul
 	ticketCache := krb5.NewTicketCache()
 
 	// Step 1: Get TGT for joined realm
-	log.Println("[STEP 1] Getting TGT for joined realm")
-	log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Kerberos.Principal, principalRealm, kdcJoined)
+	if err := progress.printf("[STEP 1] Getting TGT for joined realm"); err != nil {
+		return "", err
+	}
+	if err := progress.printf(
+		"[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Kerberos.Principal, principalRealm, kdcJoined,
+	); err != nil {
+		return "", err
+	}
 	if loginErr := krbClient.login(ctx); loginErr != nil {
 		return "", fmt.Errorf("login failed: %w", loginErr)
 	}
@@ -392,19 +446,25 @@ func runTGS(ctx context.Context, configPath string, spn string) (_ string, resul
 	if err != nil {
 		return "", err
 	}
-	log.Printf(
+	if err := progress.printf(
 		"[KRB5] AS-REP principal=%s realm=%s (expires: %s)",
 		cfg.Kerberos.Principal,
 		principalRealm,
 		tgtExpiry,
-	)
+	); err != nil {
+		return "", err
+	}
 
 	// Step 2: If cross-realm, get cross-realm TGT
 	if isCrossRealm {
-		log.Println("[STEP 2] Getting cross-realm TGT")
+		if err := progress.printf("[STEP 2] Getting cross-realm TGT"); err != nil {
+			return "", err
+		}
 		crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", spnRealm, principalRealm)
 		crossRealmSPN := stripSPNRealm(crossRealmTGT)
-		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined)
+		if err := progress.printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined); err != nil {
+			return "", err
+		}
 		if _, _, ticketErr := krbClient.serviceTicket(ctx, crossRealmSPN); ticketErr != nil {
 			return "", fmt.Errorf("failed to get cross-realm TGT %s: %w", crossRealmTGT, ticketErr)
 		}
@@ -415,20 +475,31 @@ func runTGS(ctx context.Context, configPath string, spn string) (_ string, resul
 		if expiryErr != nil {
 			return "", expiryErr
 		}
-		log.Printf(
+		if err := progress.printf(
 			"[KRB5] TGS-REP spn=%s realm=%s (expires: %s)",
 			crossRealmSPN,
 			principalRealm,
 			crossRealmExpiry,
-		)
+		); err != nil {
+			return "", err
+		}
 
 		// Step 3: Get TGS ticket from target realm KDC
-		log.Println("[STEP 3] Getting TGS ticket from target realm")
-		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, kdcTarget)
+		if err := progress.printf("[STEP 3] Getting TGS ticket from target realm"); err != nil {
+			return "", err
+		}
 	} else {
 		// Step 2: Get TGS ticket (same realm)
-		log.Println("[STEP 2] Getting TGS ticket")
-		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, kdcJoined)
+		if err := progress.printf("[STEP 2] Getting TGS ticket"); err != nil {
+			return "", err
+		}
+	}
+	requestKDC := kdcJoined
+	if isCrossRealm {
+		requestKDC = kdcTarget
+	}
+	if err := progress.printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, requestKDC); err != nil {
+		return "", err
 	}
 
 	ticketSPN := stripSPNRealm(spn)
@@ -443,11 +514,17 @@ func runTGS(ctx context.Context, configPath string, spn string) (_ string, resul
 	})
 }
 
-func loadDiagnosticConfiguration(ctx context.Context, configPath string) (*appconfig.Config, error) {
+func loadDiagnosticConfiguration(
+	ctx context.Context,
+	progress *diagnosticProgress,
+	configPath string,
+) (*appconfig.Config, error) {
 	if admissionErr := diagnosticAdmissionError(ctx); admissionErr != nil {
 		return nil, admissionErr
 	}
-	log.Printf("Loading configuration from: %s", configPath)
+	if err := progress.printf("Loading configuration from: %s", configPath); err != nil {
+		return nil, err
+	}
 	cfg, err := appconfig.LoadConfig(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load configuration: %w", err)
