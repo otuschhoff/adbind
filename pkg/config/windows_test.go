@@ -372,6 +372,127 @@ func TestWindowsPlanStrictYAML(t *testing.T) {
 	}
 }
 
+func TestValidatePlanYAMLContract(t *testing.T) {
+	for _, tt := range []struct {
+		name, body, want string
+		strict, windows  bool
+	}{
+		{name: "root sequence", body: "[]", want: "configuration must be a YAML mapping"},
+		{name: "parser error sanitized", body: "ldap: [", want: "invalid configuration YAML"},
+		{
+			name: "global alias check precedes field order", body: "listeners: null\nother: &x {}\nldap: *x", windows: true,
+			want: "windows_proxy configuration does not allow YAML aliases or merges",
+		},
+		{
+			name: "global merge in unvisited field", body: "other: {<<: {}}", strict: true,
+			want: "linux_winbind configuration does not allow YAML aliases or merges",
+		},
+		{name: "legacy ldap alias", body: "other: &x {use_tls: true}\nldap: *x"},
+		{name: "legacy ldap checks selected fields only", body: "ldap: {bind_dn: '', use_tls: true}"},
+		{
+			name: "strict ldap checks all fields", body: "ldap: {bind_dn: '', use_tls: true}", strict: true,
+			want: "ldap.bind_dn cannot be explicitly empty",
+		},
+		{
+			name: "source order", body: "ldap: {use_tls: 'true'}\nlogging: {eventlog: {}}",
+			want: "ldap.use_tls must be a YAML boolean",
+		},
+		{
+			name: "logging special check precedes traversal", body: "logging: {syslog: null, eventlog: {}}",
+			want: "logging.eventlog is unsupported on Linux",
+		},
+		{
+			name: "credential backend special check precedes traversal", body: "kerberos: {principal: null, credential_backend: ''}", windows: true,
+			want: "kerberos.credential_backend must be an explicit string: keytab or sspi",
+		},
+		{
+			name: "mapping rule precedes null rule", body: "identity_queries: {services: null}",
+			want: "identity_queries.services must be a YAML mapping",
+		},
+		{
+			name: "nested ssh database string", body: "identity_queries: {ssh: {users: {schema: 4}}}",
+			want: "identity_queries.ssh.users.schema requires a string value",
+		},
+		{
+			name: "database field suffix retains nested match", body: "identity_queries: {services: {nested: {master_map: 4}}}",
+			want: "identity_queries.services.nested.master_map requires a string value",
+		},
+		{
+			name: "wins item shape precedes generic null", body: "identity_queries: {wins: {allowed_reverse_networks: [null]}}",
+			want: "identity_queries.wins.allowed_reverse_networks requires IPv4 CIDR strings",
+		},
+		{
+			name: "wins item path", body: "identity_queries: {wins: {allowed_reverse_networks: ['']}}",
+			want: "identity_queries.wins.allowed_reverse_networks[] cannot be explicitly empty",
+		},
+		{
+			name: "access uid tag", body: "identity_queries: {access: {ssh: {allowed_uids: ['12']}}}",
+			want: "identity_queries.access.ssh.allowed_uids requires integer UIDs",
+		},
+		{
+			name: "endpoint mode item path", body: "identity_queries: {endpoints: [{mode: 0600}]}",
+			want: "identity_queries endpoint mode requires a quoted octal string",
+		},
+		{
+			name: "legacy automount local merge", body: "automount_sync: {<<: {}}",
+			want: "automount_sync does not allow YAML merges",
+		},
+		{
+			name: "automount list keeps legacy item path", body: "automount_sync: {allowed_fstypes: [null]}",
+			want: "automount_sync.allowed_fstypes requires string values",
+		},
+		{name: "automount scalar list spelling", body: "automount_sync: {allowed_fstypes: nfs}"},
+		{name: "empty path exception", body: "identity_queries: {endpoints: [{path: ''}]}"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &Config{}
+			if tt.strict {
+				cfg.Listeners = &ListenersConfig{}
+			}
+			if tt.windows {
+				cfg.Runtime.Profile = WindowsProxyProfile
+			}
+			err := validatePlanYAML([]byte(tt.body), cfg)
+			if tt.want == "" && err == nil {
+				return
+			}
+			if err == nil || err.Error() != tt.want {
+				t.Fatalf("validatePlanYAML() = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidatePlanYAMLTLSDefault(t *testing.T) {
+	for _, tt := range []struct {
+		name, body, protection string
+		initial                bool
+		wantTLS                bool
+		wantErr                bool
+	}{
+		{name: "omitted protection defaults to tls", body: "ldap: {}", wantTLS: true},
+		{name: "omitted tls with sealing", body: "ldap: {protection: gss_seal}", protection: "gss_seal", initial: true},
+		{
+			name: "explicit tls left untouched", body: "ldap: {use_tls: true, protection: gss_seal}",
+			protection: "gss_seal", initial: true, wantTLS: true,
+		},
+		{name: "explicit false left untouched", body: "ldap: {use_tls: false}"},
+		{name: "failed document never defaults", body: "ldap: {}\nlisteners: null", wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &Config{
+				Runtime: RuntimeConfig{Profile: WindowsProxyProfile},
+				LDAP:    LDAPConfig{UseTLS: tt.initial, Protection: tt.protection},
+			}
+			err := validatePlanYAML([]byte(tt.body), cfg)
+			if (err != nil) != tt.wantErr || cfg.LDAP.UseTLS != tt.wantTLS {
+				t.Fatalf("validatePlanYAML() = %v, UseTLS = %t; want error = %t, UseTLS = %t",
+					err, cfg.LDAP.UseTLS, tt.wantErr, tt.wantTLS)
+			}
+		})
+	}
+}
+
 func TestEffectiveProxySettingsErrorOrder(t *testing.T) {
 	base := windowsPlan(t, "listeners:\n  dns: {}\n  kerberos: {}\n  ldap: {}\nldap_proxy: {}\nlogging: {}\n")
 	tests := []struct {

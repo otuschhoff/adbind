@@ -1700,6 +1700,28 @@ shuffled configuration race runs, configuration vet/build on Linux and
 Windows, Windows test compilation, `gopls` diagnostics, and configured
 formatting. No native Windows execution or live AD qualification is claimed.
 
+### Configuration YAML validation: ordered field rules
+
+**Complete.** From `39d2a5a9218aeb27ad76094466d5bf105a0ce03e`, this R4
+batch separates document-wide alias and merge checks, top-level policy, tree
+traversal, and field shape rules. It preserves source-order errors, stricter
+proxy and opted-in Linux checks, legacy LDAP alias handling, and Windows TLS
+defaulting only after successful validation. The parser's one-document and
+1 MiB limits and known-field decoding are unchanged.
+
+The uncapped comparison under the unchanged blocking policy removed one
+cognitive-complexity and one nesting finding on each platform, with no new
+diagnostic identities. Configuration totals fell from 32 to 30 on Linux/amd64
+and from 30 to 28 on Windows/amd64. The unchanged root `go.mod` finding is
+outside those totals. Remaining configuration debt and broader blocking lint
+findings stay open.
+
+Twenty-six characterization cases passed on the exact baseline and the
+refactor. All 85 maintained packages passed normal qualification. Three
+shuffled configuration race runs, Linux and Windows configuration vet/build,
+Windows test compilation, `gopls` diagnostics, and configured formatting also
+passed. Windows tests were not run natively.
+
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
 **Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
@@ -2901,6 +2923,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | Configuration / local identifier shadowing | All scoped error and built-in shadowing closed by semantic renames only; 63→40 Linux / 51→38 Windows, zero new identities |
 | Configuration / proxy settings resolution | Five cognitive-complexity and two nesting findings closed per platform; 40→33 Linux / 38→31 Windows, zero new identities |
 | Configuration / profile validation | Profile cognitive-complexity finding closed on both platforms; 33→32 Linux / 31→30 Windows, zero new identities |
+| Configuration / YAML validation | YAML cognitive-complexity and nesting findings closed on both platforms; 32→30 Linux / 30→28 Windows, zero new identities |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |
