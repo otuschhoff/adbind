@@ -59,6 +59,13 @@ fixed response data. `GETPWENT` places those records in extra data and
 the record count in the fixed data. The password field is a placeholder:
 `GETPWSID` uses `*`; the other three commands use `x`.
 
+`GETGRNAM` and `GETGRGID` place one 520-byte `Wingroup` record in fixed
+response data and a NUL-terminated, comma-separated member list in extra
+data. The record counts the lookup result's members before any legacy
+normalization. `GETGRENT` puts the record count in fixed data and the
+concatenated `Wingroup` records in extra data, with no member strings.
+All three use `x` as the password placeholder.
+
 ## Replay Exceptions
 
 Generated goldens retain the eight-byte tails in `handler_requests.go`: lookupRIDs success/not-found, SID-to-UID success/not-found, user SIDs, domain-group SIDs, both alias variants, and group-by-GID. Pointer-like bytes characterize historical reference buffers, not protocol fields or valid current pointers. WireLengthOverride is replay-only and may describe a captured truncated read rather than actual byte count.

@@ -3209,6 +3209,15 @@ routes before and after the extraction. Shuffled caller and handler tests,
 20 shuffled handler race runs, vet, changed-line lint, Linux daemon build
 and Windows amd64 test cross-compilation passed.
 
+**Winbind group record construction consolidated.** Name, GID and
+enumeration replies use one [private record builder](pkg/handlers/groups.go).
+The callers retain their own membership normalization, reply placement
+and serialization; the GID replay ordering and tail remain legacy-only.
+Before/after tests checked full name and GID replies on both routes and
+the complete multi-record enumeration payload. Three shuffled runs of
+handler and caller tests, 20 shuffled handler race runs, vet, changed-line
+lint, Linux command builds and Windows amd64 test cross-compilation passed.
+
 **Exit:** demonstrate the same mechanism, establish failure parity, extract
 one mechanic, then verify both adapters and wire/ABI fixtures. Do not build
 a second identity/admission framework or abstract dissimilar platform engines.
