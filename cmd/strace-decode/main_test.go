@@ -445,7 +445,7 @@ func TestParseStraceCapturesWbinfoArgsFromSudoStyleTrace(t *testing.T) {
 		t.Fatalf("WriteFile() failed: %v", err)
 	}
 
-	args, packets, err := parseStrace(stracePath)
+	args, packets, err := parseStrace(t.Context(), stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace() failed: %v", err)
 	}
@@ -539,7 +539,7 @@ func TestDecodeStraceStringEscapes(t *testing.T) {
 func TestParseGIDsFromGetGroupsResponseMatchesWbinfoOut(t *testing.T) {
 	stracePath := syntheticReferenceTrace(t, "wbinfo-r")
 
-	_, packets, err := parseStrace(stracePath)
+	_, packets, err := parseStrace(t.Context(), stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
@@ -1566,7 +1566,7 @@ func TestParseSID2XIDFromWbinfoSAndYReferenceStraces(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stracePath := syntheticReferenceTrace(t, tt.folder)
-			_, packets, err := parseStrace(stracePath)
+			_, packets, err := parseStrace(t.Context(), stracePath)
 			if err != nil {
 				t.Fatalf("parseStrace failed: %v", err)
 			}
@@ -2216,7 +2216,7 @@ func TestParseGetUserSIDsFromReferenceStrace(t *testing.T) {
 	const wantSID = "S-1-5-21-647557796-3002075530-702996772-7507"
 
 	stracePath := syntheticReferenceTrace(t, "wbinfo--user-sids")
-	_, packets, err := parseStrace(stracePath)
+	_, packets, err := parseStrace(t.Context(), stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
@@ -2265,7 +2265,7 @@ func TestParseGetUserSIDsFromFailReferenceStraceCmd45UsesFullSID(t *testing.T) {
 	const wantSID = "S-1-5-21-647557796-3002075530-702996772-12749"
 
 	stracePath := syntheticReferenceTrace(t, "fail-user-sids")
-	_, packets, err := parseStrace(stracePath)
+	_, packets, err := parseStrace(t.Context(), stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
@@ -2296,7 +2296,7 @@ func TestParseGetPwSidFromReferenceStrace(t *testing.T) {
 	const wantPasswdLine = "user01:*:10001:5000:Example User One (Consultant):/fme/users/user01:/bin/bash"
 
 	stracePath := syntheticReferenceTrace(t, "wbinfo--user-sidinfo")
-	_, packets, err := parseStrace(stracePath)
+	_, packets, err := parseStrace(t.Context(), stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
@@ -2344,7 +2344,7 @@ func TestParseGetUserDomGroupsFromReferenceStrace(t *testing.T) {
 	const wantSID = "S-1-5-21-647557796-3002075530-702996772-7507"
 
 	stracePath := syntheticReferenceTrace(t, "wbinfo--user-domgroups")
-	_, packets, err := parseStrace(stracePath)
+	_, packets, err := parseStrace(t.Context(), stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
@@ -2394,7 +2394,7 @@ func TestParseGetSidAliasesFromReferenceStrace(t *testing.T) {
 	const wantAlias = "S-1-5-21-647557796-3002075530-702996772-26265"
 
 	stracePath := syntheticReferenceTrace(t, "wbinfo--sid-aliases")
-	_, packets, err := parseStrace(stracePath)
+	_, packets, err := parseStrace(t.Context(), stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
@@ -2441,7 +2441,7 @@ func TestParseGetSidAliasesFromReferenceStrace(t *testing.T) {
 
 func TestCollectComparablePacketsGetSidAliasesRaw47KeepsSidebandAttached(t *testing.T) {
 	stracePath := syntheticReferenceTrace(t, "fail-sid-aliases")
-	_, packets, err := parseStrace(stracePath)
+	_, packets, err := parseStrace(t.Context(), stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
 	}

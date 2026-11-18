@@ -1638,6 +1638,12 @@ Generated help also exits nonzero if it cannot be written. If error usage
 cannot be written, the original command error still applies.
 Shell completion scripts and queries exit nonzero on incomplete output.
 
+If interrupted with SIGINT or SIGTERM while loading a capture, `show`,
+`compare`, and `live-test` exit nonzero without a report or replay
+connection. Cancellation is cooperative: it does not interrupt a
+blocked file open or read, and does not stop report rendering once it
+has started.
+
 All three commands accept trace lines up to **4,210,944 encoded bytes**
 each, excluding the LF or CRLF terminator. The last line can also end at
 EOF. The limit budgets four characters per byte for octal escapes in a

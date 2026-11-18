@@ -86,7 +86,7 @@ func TestShowRecordingMetadataInterleaving(t *testing.T) {
 			var want, nested bytes.Buffer
 			show := func(out *reportOutput, path string) {
 				t.Helper()
-				if err := out.run(path, nil, nil, false, false); err != nil {
+				if err := out.run(t.Context(), path, nil, nil, false, false); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -125,7 +125,7 @@ func TestCompareRecordingMetadataAttributes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
 			r := reportOutput{out: &out}
-			if err := r.compareStrace(tc.ref, tc.target, nil, nil, false, false); err != nil {
+			if err := r.compareStrace(t.Context(), tc.ref, tc.target, nil, nil, false, false); err != nil {
 				t.Fatal(err)
 			}
 			lines := strings.Split(out.String(), "\n")

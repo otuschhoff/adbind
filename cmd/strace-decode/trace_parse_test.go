@@ -39,6 +39,66 @@ func writeTraceText(t *testing.T, text string) string {
 
 const shortTrace = "execve(\"/usr/bin/wbinfo\", [\"wbinfo\", \"--ping\"], 0x0) = 0\n\nwrite(3, \"\\001\\000\\377\", 3) = 3\n"
 
+type traceReadFunc func([]byte) (int, error)
+
+func (read traceReadFunc) Read(p []byte) (int, error) { return read(p) }
+
+func TestScanStraceCancellation(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		chunk      string
+		readErr    error
+		cancelRead int
+		wantLine   int
+	}{
+		{name: "before first read", cancelRead: 0, wantLine: 1},
+		{name: "buffered complete line", chunk: "write(3, \"\\001\", 1) = 1\n", cancelRead: 2, wantLine: 4},
+		{name: "partial line", chunk: strings.Repeat("x", 4000), cancelRead: 2, wantLine: 4},
+		{name: "unterminated line at EOF", chunk: "write(3, \"\\001\", 1) = 1", readErr: io.EOF, cancelRead: 2, wantLine: 4},
+		{name: "read error during cancellation", readErr: iotest.ErrTimeout, cancelRead: 2, wantLine: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancelRead == 0 {
+				cancel()
+			}
+			reads := 0
+			reader := traceReadFunc(func(p []byte) (int, error) {
+				reads++
+				if reads == 1 {
+					return copy(p, shortTrace), nil
+				}
+				if reads == tc.cancelRead {
+					cancel()
+				}
+				return copy(p, tc.chunk), tc.readErr
+			})
+			args, packets, err := scanStrace(ctx, "capture", reader)
+			if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), fmt.Sprintf("capture:%d:", tc.wantLine)) {
+				t.Fatalf("want located cancellation, got %v", err)
+			}
+			if args != nil || packets != nil || reads != tc.cancelRead {
+				t.Fatalf("canceled scan retained results or read again: args=%d packets=%d reads=%d", len(args), len(packets), reads)
+			}
+		})
+	}
+}
+
+func TestParseStraceExpiredDeadlineSkipsOpen(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "absent.strace")
+	_, _, err := parseStrace(ctx, path)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), path) {
+		t.Fatalf("want deadline with trace path, got %v", err)
+	}
+}
+
 func TestParseStraceFullEscapedResponse(t *testing.T) {
 	t.Parallel()
 
@@ -52,7 +112,7 @@ func TestParseStraceFullEscapedResponse(t *testing.T) {
 	trace := fmt.Sprintf("[pid 12345] read(3, \"%s\", %d) = %d <0.001234>\n", encoded, frameSize, frameSize)
 	path := writeTraceText(t, trace)
 
-	_, packets, err := parseStrace(path)
+	_, packets, err := parseStrace(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +138,7 @@ func TestScanStraceLineLimit(t *testing.T) {
 		{"EOF", ""},
 	} {
 		t.Run(ending.name, func(t *testing.T) {
-			_, packets, err := scanStrace("test.strace", strings.NewReader(shortTrace+exact+ending.suffix))
+			_, packets, err := scanStrace(t.Context(), "test.strace", strings.NewReader(shortTrace+exact+ending.suffix))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -86,7 +146,7 @@ func TestScanStraceLineLimit(t *testing.T) {
 				t.Fatal("exact-limit line did not decode at physical line 4")
 			}
 
-			args, packets, err := scanStrace("test.strace", strings.NewReader(shortTrace+oversized+ending.suffix))
+			args, packets, err := scanStrace(t.Context(), "test.strace", strings.NewReader(shortTrace+oversized+ending.suffix))
 			if !errors.Is(err, bufio.ErrTooLong) || !strings.HasPrefix(err.Error(), "test.strace:4: strace line exceeds 4210944 bytes") ||
 				strings.Contains(err.Error(), marker) {
 				t.Fatalf("unexpected oversized diagnostic: %.150v", err)
@@ -99,7 +159,7 @@ func TestScanStraceLineLimit(t *testing.T) {
 
 	// A bare CR at EOF occupies a byte even though ScanLines does not
 	// expose it to the packet parser.
-	if _, _, err := scanStrace("test.strace", strings.NewReader(exact+"\r")); !errors.Is(err, bufio.ErrTooLong) {
+	if _, _, err := scanStrace(t.Context(), "test.strace", strings.NewReader(exact+"\r")); !errors.Is(err, bufio.ErrTooLong) {
 		t.Fatalf("bare final CR should count toward the line limit: %v", err)
 	}
 }
@@ -119,7 +179,7 @@ func TestScanStraceReadAndParseFailures(t *testing.T) {
 		{"malformed at EOF", strings.NewReader(shortTrace + `read(3, "private`), "test.strace:4: unterminated string", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, packets, err := scanStrace("test.strace", tc.input)
+			_, packets, err := scanStrace(t.Context(), "test.strace", tc.input)
 			if err == nil || !strings.HasPrefix(err.Error(), tc.prefix) || strings.Contains(err.Error(), "private") || packets != nil {
 				t.Fatalf("unexpected scan result: packets=%d, error=%.150v", len(packets), err)
 			}
@@ -146,9 +206,9 @@ func TestOversizedTraceStopsBeforeReportOrDial(t *testing.T) {
 		name string
 		run  func() error
 	}{
-		{"show", func() error { return report.run(bad, nil, nil, false, false) }},
-		{"compare reference", func() error { return report.compareStrace(bad, good, nil, nil, false, false) }},
-		{"compare target", func() error { return report.compareStrace(good, bad, nil, nil, false, false) }},
+		{"show", func() error { return report.run(t.Context(), bad, nil, nil, false, false) }},
+		{"compare reference", func() error { return report.compareStrace(t.Context(), bad, good, nil, nil, false, false) }},
+		{"compare target", func() error { return report.compareStrace(t.Context(), good, bad, nil, nil, false, false) }},
 		{"live-test", func() error {
 			return report.liveTestWithDial(t.Context(), options, bad, nil, nil, false, false, nil,
 				func(context.Context, string, string) (net.Conn, error) {
