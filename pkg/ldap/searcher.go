@@ -1,9 +1,12 @@
 package ldap
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/compat/ldapread"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/stats"
@@ -26,36 +29,40 @@ func NewSearcher(conn ConnProvider) Searcher {
 	}
 }
 
-// Search executes an LDAP search request with automatic paging.
+// Search executes a single LDAP search with the default 30-second budget.
 func (s *searcher) Search(req *ldap.SearchRequest) ([]*ldap.Entry, error) {
 	return s.SearchWithContext(req, 30*time.Second)
 }
 
-// SearchWithContext executes search with timeout support.
-// Note: go-ldap doesn't support true context-based timeouts currently.
-// This method provides the interface for future compatibility.
+// SearchWithContext applies a per-search timeout without modifying the connection.
 func (s *searcher) SearchWithContext(req *ldap.SearchRequest, timeout time.Duration) ([]*ldap.Entry, error) {
 	stats.IncLDAP()
-	if s.conn.GetConn() == nil {
-		return nil, fmt.Errorf("LDAP connection not available")
+	if timeout <= 0 {
+		return nil, fmt.Errorf("search failed: %w", context.DeadlineExceeded)
 	}
-
-	// Execute search using go-ldap's standard Search method
-	sr, err := s.conn.GetConn().Search(req)
+	conn := s.conn.GetConn()
+	if conn == nil {
+		return nil, errors.New("LDAP connection not available")
+	}
+	sr, err := ldapread.SearchWithTimeout(context.Background(), conn, req, timeout)
 	if err != nil {
 		if s.debug {
 			logging.Infof("[LDAP-SEARCH] Search failed: %v", err)
 		}
-		return nil, fmt.Errorf("search failed: %v", err)
+		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
 	if s.debug {
 		logging.Infof("[LDAP-SEARCH] Search returned %d entries", len(sr.Entries))
 	}
 
-	ldapcache.SaveEntries(s.conn.GetDNSDomain(), sr.Entries)
+	entries := sr.Entries
+	if entries == nil {
+		entries = []*ldap.Entry{}
+	}
+	ldapcache.SaveEntries(s.conn.GetDNSDomain(), entries)
 
-	return sr.Entries, nil
+	return entries, nil
 }
 
 // SetDebug enables or disables debug logging.

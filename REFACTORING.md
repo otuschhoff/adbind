@@ -70,7 +70,7 @@ qualification.
 
 | Area | Assessment / next action |
 |---|---|
-| Correctness and lifecycle | Platform retirement R17/R18, legacy drain R15, and R12–R14 complete; fix remaining R11/R16/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
+| Correctness and lifecycle | Platform retirement R17/R18, legacy drain R15, and R12–R14/R16 complete; fix remaining R11/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
 | Delivery reproducibility | R20 complete: exact downstream versions staged; full fresh-cache offline archive gate and rejection controls pass |
 | Error handling / lint | R4 remains open: baseline default inventory **1,123**; last separate 23-analyzer reports produce **22,477 Linux** and **18,837 Windows** diagnostic occurrences, not demonstrated bug counts |
 | Updated lint configuration | NilAway scope/pin/tool wiring and expanded policy/test reconciliation complete; blocking root/SDK lint still reports debt. Earlier full post-fix inventories: **11,778 Linux / 10,419 Windows** occurrences; subsequent selected-owner deltas are recorded separately |
@@ -786,20 +786,21 @@ for Linux and Windows; this does not clear the existing SDK lint backlog.
 
 ### R16 / P2: Compatibility LDAP search ignores its timeout argument
 
-**Confirmed source trace and private-pipe reproduction; exported compatibility
-API, not modern transport.**
-[Legacy searcher](pkg/ldap/searcher.go):37-49 ignores its supplied duration
-and calls synchronous `Conn.Search`; the nominal 30-second wrapper is likewise
-ineffective if the connection provider has no timeout. `%v` also erases causes.
-No maintained production constructor caller was found; do not describe this
-as an unbounded modern protected-session read.
-The peer consumed the request but the call remained blocked after 200 ms with
-a 10 ms requested timeout; closing the private pipe released it.
+**Complete: per-search timeout for the exported compatibility API.**
+The [legacy searcher](pkg/ldap/searcher.go) now uses the shared context-aware
+LDAP response reader with the supplied duration; `Search` retains its
+30-second default. Nonpositive durations expire without sending a request.
+Timeouts and typed LDAP errors remain inspectable, and partial entries are
+neither returned nor cached. Successful empty results remain non-nil, and
+explicit client-side size enforcement is preserved. The shared reader's
+existing five-second default and modern protected-session reads are unchanged.
 
-**Fix/exit:** reuse an existing owned context-aware read mechanism while
-preserving public signatures and unrelated shared sessions. A private stalled
-LDAP peer with a 10 ms requested timeout must terminate boundedly, retain the
-timeout cause and leave an independent session usable.
+[Private-pipe tests](pkg/ldap/searcher_test.go) reproduced the missed 10 ms
+deadline on baseline and verify the exact 10 ms and 30 s thresholds with
+synthetic time. A concurrent search on the same connection completes despite
+a late reply to the expired message. The compatibility API borrows its
+connection: it drains local response handling without closing the socket,
+changing socket timeouts, or guaranteeing interruption of blocked writes.
 
 ### R11 / P2: Diagnostic commands can ignore cancellation and report false success
 
@@ -3059,7 +3060,7 @@ Phase 20 remains the independent external qualification phase.
 | Legacy drain — complete | R15; child and LDAP ownership traced | First close failure retains errors/handles; later close joins; credential ordering/concurrent-close behavior explicit |
 | Lint policy contract — complete; debt open | R4; approved expanded blocking policy | NilAway scope/pin/wiring and exact expanded-policy contract/negative controls pass; triage promoted debt and pass the actual blocking lint gate separately |
 | SDK budgets and endpoints | R12 and R13 are independently testable | Long software acquisition works under longer profile without short-waiter interference; invalid normalized targets never dial |
-| Discovery/search | R14 complete; compatibility-only R16 remains | Owned search timeout without damaging unrelated sessions |
+| Discovery/search | R14 and compatibility-only R16 complete | Shared discovery budget and per-search timeout without disrupting unrelated exchanges |
 | SPN error classification | R19; existing mutation/readback policy | Actual wrapper-path already-absent control plus cancellation/unrelated errors, no live mutation/replay |
 | Diagnostic truthfulness | R11 and bounded R4 output work | Signal/context, input ordering, joined stages, typed causes, failed-output and truthful exit controls |
 | Evidence-driven cleanup | R4/R5/R7; parity before extraction | Exact diagnostic deltas and reachable failure coverage; no unrelated modernization or weakened gates |
