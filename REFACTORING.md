@@ -70,7 +70,7 @@ qualification.
 
 | Area | Assessment / next action |
 |---|---|
-| Correctness and lifecycle | Platform retirement R17/R18, legacy drain R15, and R12–R14/R16 complete; fix remaining R11/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
+| Correctness and lifecycle | Platform retirement R17/R18, legacy drain R15, and R12–R14/R16/R19 complete; fix remaining R11 using owner-local controls and preserve identity, wire and mutation guarantees |
 | Delivery reproducibility | R20 complete: exact downstream versions staged; full fresh-cache offline archive gate and rejection controls pass |
 | Error handling / lint | R4 remains open: baseline default inventory **1,123**; last separate 23-analyzer reports produce **22,477 Linux** and **18,837 Windows** diagnostic occurrences, not demonstrated bug counts |
 | Updated lint configuration | NilAway scope/pin/tool wiring and expanded policy/test reconciliation complete; blocking root/SDK lint still reports debt. Earlier full post-fix inventories: **11,778 Linux / 10,419 Windows** occurrences; subsequent selected-owner deltas are recorded separately |
@@ -740,23 +740,27 @@ and is now completed above; R9/F6 external qualification remains open.
 
 ### R19 / P2: Wrapped LDAP errors break already-absent SPN deletion
 
-**Confirmed source trace and isolated bare-versus-joined reproduction;
-reachable production wrapper.**
-[SPN deletion](pkg/join/spn.go):465 directly asserts `*ldap.Error`.
-Its actual [operation directory](pkg/join/operation.go):116-117 returns
-`errors.Join(d.ctx.Err(), err)`, wrapping even when the context error is nil.
-Thus no-such-attribute is not recognized: an SPN absent in AD but retained
-locally fails instead of returning `RemovedFromAD:false` and completing
-verified local keytab cleanup. Recovery evidence is retained, not silently
-deleted.
-The same no-such-attribute cause succeeded bare and failed when wrapped with
-`errors.Join(nil, cause)`; no directory mutation was performed.
+**Complete: classify already-absent LDAP replies through the production wrapper.**
+[SPN deletion](pkg/join/spn.go) previously asserted `*ldap.Error` directly,
+but the [operation directory](pkg/join/operation.go) joins the LDAP reply with
+the context error even when the latter is nil. A locally retained SPN already
+absent from AD could not reach verified keytab cleanup.
 
-**Fix/exit:** inspect the chain with `errors.As`, preserving cancellation
-precedence and protected readback. Bare and joined no-such-attribute replies
-must both produce `(false,nil)` at the helper boundary; cancellation and
-unrelated LDAP failures remain errors. Exercise the real wrapper, not just
-a bare-error fake.
+The delete helper now inspects the typed LDAP result in the error chain. A bare
+or wrapped `noSuchAttribute` returns `(false, nil)` unless the chain also
+contains cancellation or deadline expiry. Interrupted operations, unrelated
+LDAP rejections and transport failures retain their causes. The caller still
+requires protected readback of the same computer identity and SPN absence
+before publishing a keytab; the LDAP reply alone does not establish either.
+
+[Helper tests](pkg/join/spn_test.go) cover bare, wrapped, interrupted and unrelated
+results. A [loopback TLS test](pkg/join/operation_test.go) reproduced the failure
+through the real wrapper before the fix. It now verifies one GUID-targeted
+delete with no replay, joined cancellation and rejection, protected readback
+success only when the SPN is absent, and no active keytab change at the helper
+boundary. Normal and shuffled race suites for join and `adctl`, 20 focused race
+repetitions, vet, changed-line Linux/Windows lint and Windows/amd64 test
+cross-compilation passed. No live directory mutation was performed.
 
 ### R13 / P2: SDK endpoint normalization accepts mapped unspecified addresses
 
@@ -3061,7 +3065,7 @@ Phase 20 remains the independent external qualification phase.
 | Lint policy contract — complete; debt open | R4; approved expanded blocking policy | NilAway scope/pin/wiring and exact expanded-policy contract/negative controls pass; triage promoted debt and pass the actual blocking lint gate separately |
 | SDK budgets and endpoints | R12 and R13 are independently testable | Long software acquisition works under longer profile without short-waiter interference; invalid normalized targets never dial |
 | Discovery/search | R14 and compatibility-only R16 complete | Shared discovery budget and per-search timeout without disrupting unrelated exchanges |
-| SPN error classification | R19; existing mutation/readback policy | Actual wrapper-path already-absent control plus cancellation/unrelated errors, no live mutation/replay |
+| SPN error classification — complete | R19; existing mutation/readback policy preserved | Actual wrapper-path already-absent control plus cancellation/unrelated errors, no live mutation/replay |
 | Diagnostic truthfulness | R11 and bounded R4 output work | Signal/context, input ordering, joined stages, typed causes, failed-output and truthful exit controls |
 | Evidence-driven cleanup | R4/R5/R7; parity before extraction | Exact diagnostic deltas and reachable failure coverage; no unrelated modernization or weakened gates |
 | Capacity follow-up | R8; accepted workload/SLO need | Matched end-to-end envelope including page completeness; no invented availability guarantee |
