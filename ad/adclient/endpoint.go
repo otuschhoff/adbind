@@ -24,7 +24,9 @@ var (
 // Endpoint separates the exact logical TLS/SPN hostname and explicit service
 // port from numeric dial hints. It does not prove physical DC identity or grant
 // credential permission. Addresses are copied; at most discovery.MaxAddresses
-// are allowed. An empty list requires an explicitly borrowed HostResolver.
+// are allowed. IPv4-mapped addresses are unmapped before validation and
+// deduplication; zones on valid IPv6 dial addresses are preserved.
+// An empty list requires an explicitly borrowed HostResolver.
 type Endpoint struct {
 	Hostname  string
 	Port      uint16
@@ -144,10 +146,10 @@ func validateAddresses(input []netip.Addr) ([]netip.Addr, error) {
 	}
 	addresses := make([]netip.Addr, 0, len(input))
 	for _, address := range input {
-		if !address.IsValid() || address.IsUnspecified() || address.IsMulticast() {
+		address = address.Unmap()
+		if !address.IsValid() || address.WithZone("").IsUnspecified() || address.IsMulticast() {
 			return nil, fmt.Errorf("%w: unicast dial addresses required", ErrInvalidEndpoint)
 		}
-		address = address.Unmap()
 		if !slices.Contains(addresses, address) {
 			addresses = append(addresses, address)
 		}

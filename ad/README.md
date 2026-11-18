@@ -1409,9 +1409,11 @@ is optional in this mode. `Pin` and `New` do not resolve names, authenticate,
 read files or start workers. Use keyed option literals for the added fields.
 Hostnames are normalized to lower case with one trailing dot removed and must
 be ASCII DNS labels, not numeric IPs, URLs or host:port strings. Ports are
-explicit nonzero `uint16` values. Addresses must be valid non-unspecified,
-non-multicast numeric IPs; duplicates and IPv4-mapped addresses are normalized.
-Invalid configuration matches `ErrInvalidEndpoint`.
+explicit nonzero `uint16` values. Static addresses and resolver answers must be
+valid numeric IPs. IPv4-mapped addresses are converted to IPv4 before validation
+and deduplication. Unspecified and multicast addresses are rejected even with a
+zone; valid IPv6 dial targets retain their zones. Any invalid address rejects
+the entire list with `ErrInvalidEndpoint` before dialing.
 
 **Controlled resolution and affinity:**
 

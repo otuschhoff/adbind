@@ -70,7 +70,7 @@ qualification.
 
 | Area | Assessment / next action |
 |---|---|
-| Correctness and lifecycle | Platform retirement R17/R18 and legacy drain R15 complete; fix remaining R11-R14/R16/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
+| Correctness and lifecycle | Platform retirement R17/R18, legacy drain R15, and SDK R12/R13 complete; fix remaining R11/R14/R16/R19 using owner-local controls and preserve identity, wire and mutation guarantees |
 | Delivery reproducibility | R20 complete: exact downstream versions staged; full fresh-cache offline archive gate and rejection controls pass |
 | Error handling / lint | R4 remains open: baseline default inventory **1,123**; last separate 23-analyzer reports produce **22,477 Linux** and **18,837 Windows** diagnostic occurrences, not demonstrated bug counts |
 | Updated lint configuration | NilAway scope/pin/tool wiring and expanded policy/test reconciliation complete; blocking root/SDK lint still reports debt. Earlier full post-fix inventories: **11,778 Linux / 10,419 Windows** occurrences; subsequent selected-owner deltas are recorded separately |
@@ -754,21 +754,29 @@ a bare-error fake.
 
 ### R13 / P2: SDK endpoint normalization accepts mapped unspecified addresses
 
-**Confirmed source trace and public-constructor reproduction; target-validation
-contract, not authentication bypass.**
-[Endpoint validation](ad/adclient/endpoint.go):147-150 checks
-`IsUnspecified` before `Unmap`. Consequently `::ffff:0.0.0.0` is accepted,
-normalized to `0.0.0.0` and can reach the dialer. Explicit New/Pin and borrowed
-resolver answers share this path. TLS identity/SPN validation still applies.
-[The direct DNS client](ad/dns/client.go) already normalizes first.
-The probe observed `PinnedEndpoint` returning `0.0.0.0`, ordinary unspecified
-input rejected and zero broker acquisitions. Actual network dialing was not
-exercised; the downstream dial path is source-traced.
+**Complete: SDK pinned endpoint validation.** The previous shared validator
+checked `IsUnspecified` before `Unmap`, so `::ffff:0.0.0.0` could become a dial
+target. A zone also hid an unspecified IPv6 address from `IsUnspecified`.
+The offline regression confirmed both forms reached an injected dialer on the
+baseline. This was a target-validation defect, not an authentication bypass.
 
-**Fix/exit:** normalize before validating; consider zoned unspecified input.
-Require explicit and resolved invalid targets to fail without dialing.
-Preserve valid mapped-address and scoped link-local behavior; do not introduce
-discovery fallback or silently substitute another endpoint.
+[Endpoint validation](ad/adclient/endpoint.go) now unmaps before classifying
+and ignores the zone for the unspecified check without removing it from valid
+IPv6 targets. `New`, `Pin`, and borrowed resolver answers share the rule.
+[Public tests](ad/adclient/endpoint_test.go) cover native, mapped, and zoned
+unspecified and multicast inputs, including mixed answers. Invalid static
+targets fail before admission; invalid resolver answers fail after one matched
+broker acquisition and release, with no authentication context, dial, or
+discovery fallback. Valid mapped IPv4 still deduplicates with native IPv4 and
+works through protected LDAP after a resolver failure. Valid link-local
+addresses retain order and distinct interface zones. TLS hostname and SPN
+selection are unchanged.
+
+Offline qualification passed the SDK normal and shuffled race suites, eight
+focused race repetitions, vet, and a Windows/amd64 cross-build.
+`make sdk-archive-check` passed with replacement-free SDK and application
+consumers. The pinned linter reported no findings on changed AD client lines
+for Linux and Windows; this does not clear the existing SDK lint backlog.
 
 ### R16 / P2: Compatibility LDAP search ignores its timeout argument
 
