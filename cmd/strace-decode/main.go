@@ -175,146 +175,58 @@ func (r *reportOutput) run(path string, filter rangeFilter[int], cmdFilter map[u
 		return r.err
 	}
 
-	// First pass: count valid packets (those that won't be filtered)
-	validPacketCount := countValidPackets(meta, packets, filter, waitForFirstWrite, filterText)
-	r.printf("packets: %d\n", validPacketCount)
+	selection := showSelection{
+		packets: filter, commands: cmdFilter,
+		waitForFirstWrite: waitForFirstWrite, filterText: filterText,
+	}
+	count := 0
+	for range selection.scan(meta, packets, false) {
+		count++
+	}
+	r.printf("packets: %d\n", count)
+	if r.err != nil {
+		return r.err
+	}
 
 	commonIDs := collectCommonUIDGID(meta, packets)
 	if commonIDs != nil {
 		r.printf("common uid/gid: uid=%d gid=%d\n", commonIDs.uid, commonIDs.gid)
 	}
 
-	// Track if previous write contained ELF magic bytes
-	var lastWriteWasELF bool
-
-	// Track if we've seen the first write syscall
-	var foundFirstWrite bool
-
-	var lastCmd uint32
-	var lastCmdName string
-	var validPacketNum int // Counter for valid packets only
-	for i := 0; i < len(packets) && r.err == nil; i++ {
-		pkt := packets[i]
-
-		data := pkt.data
-
-		// Quick checks for read packets before attempting coalescing
-		if pkt.op == "read" {
-			// Skip read packets that contain ELF magic bytes (do this early to avoid unnecessary coalescing)
-			if isELFMagic(data) {
-				continue
-			}
-			// Skip read packets that are clearly text data, but NOT if they look like valid winbind responses
-			if filterText && isTextLikeData(data) && !isValidWinbindResponse(data) {
-				continue
-			}
-		}
-
-		declaredLen, ok := packetDeclaredLength(data)
-		consumedUntil := i
-		if ok && int(declaredLen) > len(data) {
-			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
-			if len(data) != int(declaredLen) {
-				if pkt.op == "write" {
-					// Only warn if this is not obviously non-protocol data (e.g., text files)
-					if !isTextLikeData(packets[i].data) {
-						r.warnPacketAppendFailure(i+1, pkt.op, int(declaredLen), len(data))
-					}
-					continue
-				}
-			}
-		}
-
-		if consumedUntil > i {
-			i = consumedUntil
-		}
-
-		// Decode request to get cmd if this is a write packet
-		var currentCmd uint32
-		var shouldShow bool
-		if pkt.op == "write" {
-			// Mark that we've found the first write
-			foundFirstWrite = true
-
-			// Check if this write contains ELF magic bytes
-			lastWriteWasELF = isELFMagic(data)
-			if lastWriteWasELF {
-				// Skip displaying this write and the following read
-				continue
-			}
-
-			if req, err := protocol.ParseRequest(data); err == nil {
-				if merged, sidebandUntil := appendRequestSideband(meta, packets, i, data, req); sidebandUntil > consumedUntil {
-					data = merged
-					consumedUntil = sidebandUntil
-				}
-				currentCmd = req.Cmd
-				lastCmd = currentCmd
-				lastCmdName = commandNameForRequest(meta, req, data)
-				shouldShow = len(cmdFilter) == 0 || cmdFilter[currentCmd]
-			} else {
-				shouldShow = false
-			}
+	if r.err != nil {
+		return r.err
+	}
+	for pkt := range selection.scan(meta, packets, true) {
+		if pkt.isWarning() {
+			r.warnPacketAppendFailure(pkt.number, pkt.op, pkt.expectedLen, len(pkt.data))
 		} else {
-			// For read packets, skip if previous write was ELF
-			if lastWriteWasELF {
-				lastWriteWasELF = false
-				continue
-			}
-			// Skip read packets before the first write (unless disabled)
-			if waitForFirstWrite && !foundFirstWrite {
-				continue
-			}
-			// Skip empty reads
-			if isEmptyRead(data) {
-				continue
-			}
-			// For read packets, use lastCmd
-			shouldShow = len(cmdFilter) == 0 || cmdFilter[lastCmd]
+			r.printShowPacket(meta, pkt, commonIDs)
 		}
-
-		if consumedUntil > i {
-			i = consumedUntil
-		}
-
-		if !shouldShow {
-			continue
-		}
-
-		// Increment valid packet counter BEFORE packet filter check
-		validPacketNum++
-
-		// NOW apply packet filter after all other filtering
-		if !filter.allows(validPacketNum) {
-			continue
-		}
-
-		// Format header with colors
-		var opText string
-		if pkt.op == "write" {
-			opText = color.New(color.Bold, color.Underline).Sprint("TX") + " " + color.New(color.FgGreen).Sprint("(write)")
-		} else {
-			opText = color.New(color.Bold, color.Underline).Sprint("RX") + " " + color.New(color.FgBlue).Sprint("(read)")
-		}
-
-		lenStr := strconv.Itoa(len(data))
-		headerStr := fmt.Sprintf("\npacket %d: %s fd=3 len=%s line=%d", validPacketNum, opText, lenStr, pkt.line)
-		r.println(headerStr)
-
-		switch pkt.op {
-		case "write":
-			_, err := r.decodeRequest(meta, data, currentCmd, commonIDs)
-			if err != nil {
-				r.printf("  decode error: %v\n", err)
-			}
-		case "read":
-			if err := r.decodeResponse(meta, data, lastCmd, lastCmdName); err != nil {
-				r.printf("  decode error: %v\n", err)
-			}
+		if r.err != nil {
+			break
 		}
 	}
-
 	return r.err
+}
+
+func (r *reportOutput) printShowPacket(meta traceMetadata, pkt showPacket, commonIDs *uidGidInfo) {
+	var opText string
+	if pkt.op == "write" {
+		opText = color.New(color.Bold, color.Underline).Sprint("TX") + " " + color.New(color.FgGreen).Sprint("(write)")
+	} else {
+		opText = color.New(color.Bold, color.Underline).Sprint("RX") + " " + color.New(color.FgBlue).Sprint("(read)")
+	}
+	r.printf("\npacket %d: %s fd=3 len=%d line=%d\n", pkt.number, opText, len(pkt.data), pkt.line)
+	switch pkt.op {
+	case "write":
+		if _, err := r.decodeRequest(meta, pkt.data, pkt.cmd, commonIDs); err != nil {
+			r.printf("  decode error: %v\n", err)
+		}
+	case "read":
+		if err := r.decodeResponse(meta, pkt.data, pkt.cmd, pkt.cmdName); err != nil {
+			r.printf("  decode error: %v\n", err)
+		}
+	}
 }
 
 type comparePacket struct {
@@ -354,94 +266,6 @@ func (r *reportOutput) printPacketSummaryList(label string, packets []comparePac
 		cmdDesc := fmt.Sprintf("%d (%s)", pkt.cmd, pkt.cmdName)
 		r.printf("  %s packet %d: op=%s len=%d cmd=%s line=%d\n", label, pkt.packetNum, pkt.op, pkt.length, cmdDesc, pkt.line)
 	}
-}
-
-// countValidPackets counts how many packets will be displayed (not filtered out).
-// This is used to display the total count at the beginning and to number packets correctly.
-func countValidPackets(meta traceMetadata, packets []stracePacket, filter rangeFilter[int], waitForFirstWrite bool, filterText bool) int {
-	count := 0
-	var lastWriteWasELF bool
-	var foundFirstWrite bool
-	var validPacketNum int // Counter for valid packets only
-
-	for i := 0; i < len(packets); i++ {
-		pkt := packets[i]
-
-		data := pkt.data
-
-		// Check for early-filtered read packets
-		if pkt.op == "read" {
-			if isELFMagic(data) {
-				continue
-			}
-			if filterText && isTextLikeData(data) && !isValidWinbindResponse(data) {
-				continue
-			}
-		}
-
-		// Try to coalesce packets
-		declaredLen, ok := packetDeclaredLength(data)
-		consumedUntil := i
-		if ok && int(declaredLen) > len(data) {
-			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
-			if len(data) != int(declaredLen) {
-				if pkt.op == "write" {
-					continue
-				}
-			}
-		}
-
-		if consumedUntil > i {
-			i = consumedUntil
-		}
-
-		// Decode request to get cmd if this is a write packet
-		var shouldShow bool
-		if pkt.op == "write" {
-			foundFirstWrite = true
-			lastWriteWasELF = isELFMagic(data)
-			if lastWriteWasELF {
-				continue
-			}
-			if req, err := protocol.ParseRequest(data); err == nil {
-				if _, sidebandUntil := appendRequestSideband(meta, packets, i, data, req); sidebandUntil > consumedUntil {
-					consumedUntil = sidebandUntil
-				}
-				shouldShow = true // Write packets passed packet filter, consider them valid for counting
-			} else {
-				shouldShow = false
-			}
-		} else {
-			if lastWriteWasELF {
-				lastWriteWasELF = false
-				continue
-			}
-			if waitForFirstWrite && !foundFirstWrite {
-				continue
-			}
-			if isEmptyRead(data) {
-				continue
-			}
-			shouldShow = true
-		}
-
-		if consumedUntil > i {
-			i = consumedUntil
-		}
-
-		if shouldShow {
-			// Increment valid packet counter BEFORE filter check
-			validPacketNum++
-
-			// Apply packet filter as the final gate
-			if !filter.allows(validPacketNum) {
-				continue
-			}
-			count++
-		}
-	}
-
-	return count
 }
 
 type uidGidInfo struct {
