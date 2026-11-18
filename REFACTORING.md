@@ -828,7 +828,8 @@ cancellation guards. Both final Kerberos reports are now checked stderr writes
 after operation cleanup; write failures return a nonzero command status.
 The `krbdiag` process now converts OS interrupts (and Unix `SIGTERM`) into
 command cancellation. Active Kerberos UDP/TCP exchanges now abort and drain
-with their ticket call. Local Kerberos and GSSAPI computation is not preemptible.
+with their ticket call. Local Kerberos and GSSAPI stages now cooperate at
+call boundaries and finish synchronously; executing calls are not preempted.
 Missing-configuration
 `os.ErrNotExist`/typed filesystem causes are already preserved by the
 [config loader](pkg/config/config.go) and diagnostic load boundary; the original
@@ -1307,6 +1308,36 @@ and Windows test cross-compilation passed. See [DNSDIAG.md](DNSDIAG.md) for
 target policy and usage. No external DNS or live AD was contacted. Native
 Windows signal behavior, preemption of blocked output or local configuration
 reads, and local Kerberos/GSSAPI computation are not covered by this batch.
+
+#### Kerberos diagnostic local cancellation boundaries
+
+**Complete for the synchronous `krbdiag` Kerberos/GSSAPI stages; R11 remains
+partial.** Both handlers check cancellation around Kerberos setup, including
+keytab loading, generated config parsing, and client construction. An acquired
+client is destroyed even if it cannot be handed off. Canceled ticket calls
+withhold ticket/key results without modifying dependency-owned buffers; local
+expiry reads preserve the successful `unknown` display fallback.
+
+The diagnostic's go-ldap adapter checks each initial and continuation GSSAPI
+callback and SASL negotiation before and after the synchronous call. It does
+not hand a canceled callback's token to LDAP. Cleanup runs once per bind and
+is joined before return, even if canceled; cleanup, operation, and
+cancellation causes remain discoverable, and cleanup failure blocks another
+SPN attempt. The earlier socket owner still drains network I/O; no worker is
+detached and no SDK, daemon, or dependency implementation is changed.
+
+Offline controls assert exact callback and bind packet counts for pre-cancel,
+initial, continuation, SASL, cleanup, and a complete handshake. The synthetic
+peer stays connected while local cancellation is tested, so socket abort cannot
+hide a stray token. Existing verified-TLS socket cancellation cases also
+exercise the adapter. Normal and race tests for the diagnostics and adjacent
+Kerberos, LDAP transport, and config packages, 20 shuffled `krbdiag` race
+runs, vet, Linux/Windows changed-line lint and command builds, and Windows
+`krbdiag` test cross-compilation passed. No live AD or KDC was contacted.
+
+Cancellation does not interrupt an already-running library call, local file
+operation, metadata read, or cleanup. Already-blocked report writes and
+native Windows signal behavior were not qualified by this batch.
 
 ### Configuration formatting and exported-contract closure: 50-occurrence target
 
