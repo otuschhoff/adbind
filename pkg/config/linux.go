@@ -83,11 +83,12 @@ func (c *Config) HasLinuxRuntimeOptions() bool {
 
 // EffectiveLinuxSettings validates and assembles Linux policy metadata without
 // starting listeners, installing host integration or contacting the directory.
+// It returns zero settings on the first validation error.
 func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if c == nil || c.Profile() != LinuxWinbindProfile {
 		return LinuxSettings{}, fmt.Errorf("Linux settings require runtime.profile: linux_winbind (the Linux default)")
 	}
-	settings, err := c.EffectiveProxySettings()
+	proxy, err := c.EffectiveProxySettings()
 	if err != nil {
 		return LinuxSettings{}, err
 	}
@@ -95,107 +96,133 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if err != nil {
 		return LinuxSettings{}, err
 	}
-	queries, err := c.EffectiveQueryEndpoints()
+	result := LinuxSettings{Proxy: proxy}
+	if queryErr := c.resolveLinuxQueries(&result); queryErr != nil {
+		return LinuxSettings{}, queryErr
+	}
+	if queryErr := c.resolveOptionalLinuxQueries(&result); queryErr != nil {
+		return LinuxSettings{}, queryErr
+	}
+	kerberos, err := c.linuxDirectoryTargets()
 	if err != nil {
 		return LinuxSettings{}, err
 	}
-	access, err := c.EffectiveQueryAccess()
-	if err != nil {
-		return LinuxSettings{}, err
-	}
-	netgroups, err := c.EffectiveQueryNetgroups()
-	if err != nil {
-		return LinuxSettings{}, err
-	}
-	databases, err := c.EffectiveQueryDatabases()
-	if err != nil {
-		return LinuxSettings{}, err
-	}
-	queryAutomount, err := c.EffectiveQueryAutomount()
-	if err != nil {
-		return LinuxSettings{}, err
-	}
-	querySSH, err := c.EffectiveQuerySSH()
-	if err != nil {
-		return LinuxSettings{}, err
-	}
-	querySudo, err := c.EffectiveQuerySudo()
-	if err != nil {
-		return LinuxSettings{}, err
-	}
-	querySubIDs, err := c.EffectiveQuerySubIDs()
-	if err != nil {
-		return LinuxSettings{}, err
-	}
-	queryCertificates, err := c.EffectiveQueryCertificates()
-	if err != nil {
-		return LinuxSettings{}, err
-	}
-	queryWINS, err := c.EffectiveQueryWINS()
-	if err != nil {
-		return LinuxSettings{}, err
-	}
-	infopipe, err := c.EffectiveQueryInfoPipe()
-	if err != nil {
-		return LinuxSettings{}, err
-	}
-	if c.LDAP.Server != "" {
-		if _, err := ldaptransport.Endpoint(c.LDAP.Server); err != nil {
-			return LinuxSettings{}, fmt.Errorf("ldap.server: %w", err)
-		}
-	}
-	if c.Kerberos != nil {
-		for _, override := range []struct{ name, value string }{
-			{"kerberos.kdc_override", c.Kerberos.KDCOverride},
-			{"kerberos.krbtgt_kdc_override", c.Kerberos.KrbtgtKDCOverride},
-		} {
-			if err := validateLinuxKDCOverride(override.value); err != nil {
-				return LinuxSettings{}, fmt.Errorf("%s: %w", override.name, err)
-			}
-		}
-	}
-	result := LinuxSettings{
-		WinbindEnabled: c.WinbindEnabled(), SocketPath: c.SocketPath,
-		IdentityQueries: queries, QueryAccess: access, Netgroups: netgroups, Databases: databases,
-		ProtocolVersion: c.ProtocolVersion, Proxy: settings, Domain: c.Domain, DNSCache: c.DNSCache,
-		LDAP: LinuxLDAPSettings{
-			Server: c.LDAP.Server, BaseDN: c.LDAP.BaseDN, HomeDirBase: c.LDAP.HomeDirBase,
-			UseTLS: c.LDAP.UseTLS, Protection: defaultString(c.LDAP.Protection, "tls"),
-			TLSCAFile: c.LDAP.TLSCAFile, TLSRevocation: defaultString(c.LDAP.TLSRevocation, "none"),
-			DisableReadHedge: c.LDAP.DisableReadHedge, PageSize: c.LDAP.PageSize,
-		},
-	}
-	if c.Kerberos != nil {
-		result.Kerberos = LinuxKerberosSettings{
-			ServiceSPN:  c.Kerberos.ServiceSPN,
-			KDCOverride: c.Kerberos.KDCOverride, KrbtgtKDCOverride: c.Kerberos.KrbtgtKDCOverride,
-		}
+
+	result.WinbindEnabled = c.WinbindEnabled()
+	result.SocketPath = c.SocketPath
+	result.ProtocolVersion = c.ProtocolVersion
+	result.Domain = c.Domain
+	result.DNSCache = c.DNSCache
+	result.Kerberos = kerberos
+	result.LDAP = LinuxLDAPSettings{
+		Server: c.LDAP.Server, BaseDN: c.LDAP.BaseDN, HomeDirBase: c.LDAP.HomeDirBase,
+		UseTLS: c.LDAP.UseTLS, Protection: defaultString(c.LDAP.Protection, "tls"),
+		TLSCAFile: c.LDAP.TLSCAFile, TLSRevocation: defaultString(c.LDAP.TLSRevocation, "none"),
+		DisableReadHedge: c.LDAP.DisableReadHedge, PageSize: c.LDAP.PageSize,
 	}
 	if automount.Enabled {
 		result.AutomountSync = &automount
 	}
+	return result, nil
+}
+
+func (c *Config) resolveLinuxQueries(result *LinuxSettings) error {
+	queries, err := c.EffectiveQueryEndpoints()
+	if err != nil {
+		return err
+	}
+	access, err := c.EffectiveQueryAccess()
+	if err != nil {
+		return err
+	}
+	netgroups, err := c.EffectiveQueryNetgroups()
+	if err != nil {
+		return err
+	}
+	databases, err := c.EffectiveQueryDatabases()
+	if err != nil {
+		return err
+	}
+	result.IdentityQueries = queries
+	result.QueryAccess = access
+	result.Netgroups = netgroups
+	result.Databases = databases
+	return nil
+}
+
+func (c *Config) resolveOptionalLinuxQueries(result *LinuxSettings) error {
+	queryAutomount, err := c.EffectiveQueryAutomount()
+	if err != nil {
+		return err
+	}
 	if queryAutomount.Enabled {
 		result.QueryAutomount = &queryAutomount
+	}
+	querySSH, err := c.EffectiveQuerySSH()
+	if err != nil {
+		return err
 	}
 	if querySSH.Users.Enabled || querySSH.Hosts.Enabled {
 		result.QuerySSH = &querySSH
 	}
+	querySudo, err := c.EffectiveQuerySudo()
+	if err != nil {
+		return err
+	}
 	if querySudo.Enabled {
 		result.QuerySudo = &querySudo
+	}
+	querySubIDs, err := c.EffectiveQuerySubIDs()
+	if err != nil {
+		return err
 	}
 	if querySubIDs.Enabled {
 		result.QuerySubIDs = &querySubIDs
 	}
+	queryCertificates, err := c.EffectiveQueryCertificates()
+	if err != nil {
+		return err
+	}
 	if queryCertificates.Enabled {
 		result.QueryCertificates = &queryCertificates
+	}
+	queryWINS, err := c.EffectiveQueryWINS()
+	if err != nil {
+		return err
 	}
 	if queryWINS.Enabled {
 		result.QueryWINS = &queryWINS
 	}
+	infopipe, err := c.EffectiveQueryInfoPipe()
+	if err != nil {
+		return err
+	}
 	if infopipe.Enabled {
 		result.InfoPipe = &infopipe
 	}
-	return result, nil
+	return nil
+}
+
+func (c *Config) linuxDirectoryTargets() (LinuxKerberosSettings, error) {
+	if c.LDAP.Server != "" {
+		if _, err := ldaptransport.Endpoint(c.LDAP.Server); err != nil {
+			return LinuxKerberosSettings{}, fmt.Errorf("ldap.server: %w", err)
+		}
+	}
+	if c.Kerberos == nil {
+		return LinuxKerberosSettings{}, nil
+	}
+	if err := validateLinuxKDCOverride(c.Kerberos.KDCOverride); err != nil {
+		return LinuxKerberosSettings{}, fmt.Errorf("kerberos.kdc_override: %w", err)
+	}
+	if err := validateLinuxKDCOverride(c.Kerberos.KrbtgtKDCOverride); err != nil {
+		return LinuxKerberosSettings{}, fmt.Errorf("kerberos.krbtgt_kdc_override: %w", err)
+	}
+	return LinuxKerberosSettings{
+		ServiceSPN:        c.Kerberos.ServiceSPN,
+		KDCOverride:       c.Kerberos.KDCOverride,
+		KrbtgtKDCOverride: c.Kerberos.KrbtgtKDCOverride,
+	}, nil
 }
 
 func validateLinuxKDCOverride(raw string) error {
