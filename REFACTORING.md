@@ -3565,6 +3565,30 @@ Linux owner-local coverage rose from **69.7%** to **74.2%**. Shuffled
 normal and race tests, scoped vet, Linux command builds, Windows amd64
 compile-only tests, and Linux/Windows changed-line lint passed.
 
+**Legacy LDAP direct membership coverage.** At `fd51db5`, the legacy
+client's `GetUserGroups` had no facade-level coverage. An in-memory LDAP
+peer now checks the exact ordered unpaged searches and projections:
+escaped user lookup, one group lookup per `memberOf` reference, and
+reverse GID validation for each eligible distinct group. The positive
+control preserves directory order, excludes distribution groups and
+groups without a POSIX GID, and returns a repeated membership only once.
+The tests distinguish successful empty results from missing users.
+
+Missing or ambiguous user rows and ranged `memberOf` stop before group
+lookups. Denial, missing or invalid groups, a conflicting GID, and reverse
+GID mismatch or timeout return no GIDs even after an earlier group
+validated. The fake clock verifies the existing 30-second search budget
+for a stalled reverse lookup; no subsequent search is sent. The legacy
+path does not expand primary or nested groups. Runtime behavior and cache
+policy did not change.
+
+Linux owner-local coverage rose from **74.2%** to **76.1%**. Shuffled
+normal tests, ten shuffled legacy LDAP race runs, related SID and handler
+race tests, scoped vet, Linux command builds, Windows amd64 compile-only
+tests, and Linux/Windows changed-line lint passed. No live directory,
+membership mutation, or typed responder behavior was exercised by the
+new tests.
+
 Build an entrypoint -> collaborator -> failure matrix for R11-R20.
 Use selective `-coverpkg` for subprocess/caller attribution when needed;
 retain direct malformed/canceled/short-write/cleanup assertions and valid

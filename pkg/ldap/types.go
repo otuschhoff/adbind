@@ -54,7 +54,9 @@ type GroupSearcher interface {
 	// incomplete ranged membership, return no partial list.
 	ListGroups() ([]*GroupInfo, error)
 
-	// GetUserGroups retrieves all groups a user is a member of.
+	// GetUserGroups returns validated POSIX GIDs for direct security-group
+	// memberships reported by memberOf. It does not expand nested or primary
+	// groups. Search or mapping failures return no partial list.
 	GetUserGroups(username string) ([]uint32, error)
 }
 
