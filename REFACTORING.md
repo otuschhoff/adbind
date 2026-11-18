@@ -3197,6 +3197,26 @@ a second identity/admission framework or abstract dissimilar platform engines.
 
 ### R7 / P2: Remaining test gaps are concentrated at legacy and command edges
 
+**Local qualification blockers repaired.** On `c8da9b0`, the maintained
+normal gate reproduced five Linux process-test failures and the frozen
+DNS/discovery inventory mismatch. R14 had removed the initial domain-info
+completion message used with the trust and DC scan messages to establish a
+stable boundary before the protected-directory probes. The scanner now
+reports completion after the initial refresh returns with a live context;
+the readiness assertions and their timeouts are unchanged.
+
+The DNS/discovery contract now requires exactly one approved
+`dcrouter.RefreshSitePreference` declaration on each platform and hashes
+all other declarations against the original digest. Both Linux and
+Windows inventories matched the historical digest after removing only
+that addition.
+
+Offline Go 1.26.11 qualification passed `make test build vet race shuffle`
+with both original fixed seeds and the randomized run, without changing
+package timeouts or skipping tests. The longest automount race pass took
+246 seconds of its existing 300-second budget. Changed-line lint passed.
+This restores the local gates; it does not qualify hosted or live systems.
+
 **Selected Phase 16 contracts complete; broader coverage/headroom remains.**
 Current Linux owner-local samples: directoryquery **18.5%**, legacy LDAP
 **32.2%**, ldapclient **50.9%**, Kerberos proxy **55.1%**, domain **58.6%**,

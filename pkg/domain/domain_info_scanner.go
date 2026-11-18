@@ -82,6 +82,10 @@ func (d *Domain) runDomainInfoScanner(opts DomainInfoScannerOptions, refresh fun
 	logging.Infof("[DOMAIN] Starting domain info scanner (interval=%s)", interval)
 	defer logging.Infof("[DOMAIN] Stopping domain info scanner")
 	refresh(ctx, interval, opts.EnableCLDAP)
+	if ctx.Err() != nil {
+		return
+	}
+	logging.Infof("[DOMAIN] Initial domain info scan completed (domain=%s)", d.dnsDomain)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for d.waitForDomainInfoScan(ctx, ticker.C) {
