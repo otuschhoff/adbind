@@ -3589,6 +3589,31 @@ tests, and Linux/Windows changed-line lint passed. No live directory,
 membership mutation, or typed responder behavior was exercised by the
 new tests.
 
+**Legacy LDAP user and group point-read coverage.** At `a011b37`, the
+legacy facade had static mapping-refusal tests but no wire coverage for
+users by name, UID, or SID or groups by name or GID. An in-memory peer
+now checks the exact ordered unpaged searches and projections for all
+five routes, including escaped names, binary SID canonicalization,
+and reverse POSIX ID and SID checks before returning a record. Numeric
+lookups without an entry SID still succeed without a reverse SID search.
+
+The tests distinguish missing and ambiguous results, reject mismatched
+lookup keys, invalid IDs or SIDs, and conflicting inverse identities,
+and verify that malformed SID and reserved numeric inputs send no
+search. LDAP denials and deadlines after an entry preserve the typed
+cause and return no record. The fake clock distinguishes the existing
+30-second budget for each search from a single budget for the complete
+lookup. Failure cases assert no further search. This qualifies caller
+results only; runtime behavior, caching, and borrowed transport
+ownership did not change.
+
+Linux owner-local coverage rose from **76.1%** to **79.4%**. Shuffled
+normal tests, ten shuffled legacy LDAP race runs, related query,
+attribute, SID and handler race tests, scoped vet, Linux command builds,
+Windows amd64 compile-only tests, and Linux/Windows changed-line lint
+passed. No live directory, mutation, or typed responder behavior was
+exercised by the new tests.
+
 Build an entrypoint -> collaborator -> failure matrix for R11-R20.
 Use selective `-coverpkg` for subprocess/caller attribution when needed;
 retain direct malformed/canceled/short-write/cleanup assertions and valid

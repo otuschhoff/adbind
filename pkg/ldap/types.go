@@ -23,13 +23,16 @@ type Searcher interface {
 
 // UserSearcher handles user-specific LDAP operations.
 type UserSearcher interface {
-	// GetUserByName finds a user by sAMAccountName.
+	// GetUserByName finds a unique sAMAccountName and verifies its POSIX UID
+	// mapping before returning the user.
 	GetUserByName(username string) (*UserInfo, error)
 
-	// GetUserByUID finds a user by uidNumber.
+	// GetUserByUID finds a unique uidNumber and verifies its inverse SID
+	// mapping when the entry supplies a SID.
 	GetUserByUID(uid uint32) (*UserInfo, error)
 
-	// GetUserBySID finds a user by objectSid.
+	// GetUserBySID accepts a binary or canonical textual SID and verifies the
+	// unique user's POSIX UID mapping before returning it.
 	GetUserBySID(sid string) (*UserInfo, error)
 
 	// ListUsers returns POSIX users from a single unpaged search. Non-person
@@ -43,10 +46,12 @@ type UserSearcher interface {
 
 // GroupSearcher handles group-specific LDAP operations.
 type GroupSearcher interface {
-	// GetGroupByName finds a group by sAMAccountName.
+	// GetGroupByName finds a unique sAMAccountName and verifies its POSIX GID
+	// mapping before returning the group.
 	GetGroupByName(groupname string) (*GroupInfo, error)
 
-	// GetGroupByGID finds a group by gidNumber.
+	// GetGroupByGID finds a unique gidNumber and verifies its inverse SID
+	// mapping when the entry supplies a SID.
 	GetGroupByGID(gid uint32) (*GroupInfo, error)
 
 	// ListGroups returns POSIX groups from a single unpaged search. An empty
