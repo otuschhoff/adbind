@@ -40,7 +40,7 @@ func main() {
 	}
 }
 
-func newCommand() *cobra.Command {
+func newCommand() *decoderCommand {
 	var filePath string
 	var refFilePath string
 	var packetFilter string
@@ -55,6 +55,7 @@ func newCommand() *cobra.Command {
 		Use:   "strace-decode",
 		Short: "Decode wbinfo strace recordings",
 	}
+	command := &decoderCommand{Command: rootCmd}
 
 	showCmd := &cobra.Command{
 		Use:   "show",
@@ -74,7 +75,7 @@ func newCommand() *cobra.Command {
 			if _, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter); err != nil {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
-			report := &reportOutput{out: cmd.OutOrStdout(), dumpPacketHex: dumpPacketHex}
+			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: dumpPacketHex}
 			reportErr := report.run(filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
 			if report.err != nil {
 				cmd.SilenceUsage = true
@@ -104,7 +105,7 @@ func newCommand() *cobra.Command {
 			if _, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter); err != nil {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
-			report := &reportOutput{out: cmd.OutOrStdout(), dumpPacketHex: dumpPacketHex}
+			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: dumpPacketHex}
 			reportErr := report.compareStrace(refFilePath, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
 			if report.err != nil {
 				cmd.SilenceUsage = true
@@ -134,7 +135,7 @@ func newCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
-			report := &reportOutput{out: cmd.OutOrStdout(), dumpPacketHex: dumpPacketHex}
+			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: dumpPacketHex}
 			return report.liveTest(
 				cmd.Context(), replay, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter, ignoreCmdMismatches,
 			)
@@ -156,7 +157,7 @@ func newCommand() *cobra.Command {
 
 	rootCmd.AddCommand(showCmd, compareCmd, liveTestCmd)
 
-	return rootCmd
+	return command
 }
 
 // run loads the strace file and prints decoded packet details, optionally filtered.

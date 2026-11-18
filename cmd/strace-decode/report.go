@@ -34,14 +34,19 @@ func (r *reportOutput) Write(p []byte) (int, error) {
 	if r.err != nil {
 		return 0, r.err
 	}
-	n, err := r.out.Write(p)
-	if err == nil && n != len(p) {
-		err = io.ErrShortWrite
-	}
+	n, err := writeFull(r.out, p)
 	if err != nil {
 		r.err = fmt.Errorf("write decoder report: %w", err)
 	}
 	return n, r.err
+}
+
+func writeFull(out io.Writer, p []byte) (int, error) {
+	n, err := out.Write(p)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	return n, err
 }
 
 func (r *reportOutput) printf(format string, args ...any) {
