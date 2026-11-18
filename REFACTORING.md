@@ -3200,6 +3200,15 @@ store and read. Enumeration and backend routing are unchanged. Shuffled
 handler and caller tests, 20 handler race runs, vet, changed-line lint, Linux
 command builds and Windows amd64 compile-only tests passed.
 
+**Winbind passwd record construction consolidated.** Name, UID, SID and
+enumeration replies use one [private record builder](pkg/handlers/users.go).
+The command handlers still own their validation, logging and response
+placement, including the SID-specific password placeholder. The
+characterization compared complete replies on both production and legacy
+routes before and after the extraction. Shuffled caller and handler tests,
+20 shuffled handler race runs, vet, changed-line lint, Linux daemon build
+and Windows amd64 test cross-compilation passed.
+
 **Exit:** demonstrate the same mechanism, establish failure parity, extract
 one mechanic, then verify both adapters and wire/ABI fixtures. Do not build
 a second identity/admission framework or abstract dissimilar platform engines.

@@ -48,17 +48,7 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}, err
 	}
 
-	// Build passwd structure
-	passwd := protocol.Winpasswd{
-		PWUID: userInfo.UID,
-		PWGID: userInfo.GID,
-	}
-
-	protocol.SetString(passwd.PWName[:], userInfo.Username)
-	protocol.SetString(passwd.PWPasswd[:], "x")
-	protocol.SetString(passwd.PWGecos[:], userInfo.Gecos)
-	protocol.SetString(passwd.PWDir[:], userInfo.HomeDirectory)
-	protocol.SetString(passwd.PWShell[:], userInfo.Shell)
+	passwd := passwdRecord(userInfo, "x")
 
 	// Serialize passwd to response data
 	resp := &protocol.WinbinddResponse{
@@ -119,16 +109,7 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}, err
 	}
 
-	passwd := protocol.Winpasswd{
-		PWUID: userInfo.UID,
-		PWGID: userInfo.GID,
-	}
-
-	protocol.SetString(passwd.PWName[:], userInfo.Username)
-	protocol.SetString(passwd.PWPasswd[:], "x")
-	protocol.SetString(passwd.PWGecos[:], userInfo.Gecos)
-	protocol.SetString(passwd.PWDir[:], userInfo.HomeDirectory)
-	protocol.SetString(passwd.PWShell[:], userInfo.Shell)
+	passwd := passwdRecord(userInfo, "x")
 
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
@@ -242,12 +223,7 @@ func packUserEnumeration(users []*ldapclient.UserInfo) (*protocol.WinbinddRespon
 			return nil, &ldapattr.MappingError{Attribute: "uidNumber", Kind: ldapattr.ErrAmbiguousMapping}
 		}
 		seen[user.UID] = struct{}{}
-		passwd := protocol.Winpasswd{PWUID: user.UID, PWGID: user.GID}
-		protocol.SetString(passwd.PWName[:], user.Username)
-		protocol.SetString(passwd.PWPasswd[:], "x")
-		protocol.SetString(passwd.PWGecos[:], user.Gecos)
-		protocol.SetString(passwd.PWDir[:], user.HomeDirectory)
-		protocol.SetString(passwd.PWShell[:], user.Shell)
+		passwd := passwdRecord(user, "x")
 		if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
 			return nil, err
 		}
@@ -289,17 +265,7 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}, err
 	}
 
-	// Build passwd structure
-	passwd := protocol.Winpasswd{
-		PWUID: userInfo.UID,
-		PWGID: userInfo.GID,
-	}
-
-	protocol.SetString(passwd.PWName[:], userInfo.Username)
-	protocol.SetString(passwd.PWPasswd[:], "*")
-	protocol.SetString(passwd.PWGecos[:], userInfo.Gecos)
-	protocol.SetString(passwd.PWDir[:], userInfo.HomeDirectory)
-	protocol.SetString(passwd.PWShell[:], userInfo.Shell)
+	passwd := passwdRecord(userInfo, "*")
 
 	// Serialize passwd to response data
 	resp := &protocol.WinbinddResponse{
@@ -317,4 +283,14 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	logging.Infof("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 
 	return resp, nil
+}
+
+func passwdRecord(user *ldapclient.UserInfo, passwordMarker string) protocol.Winpasswd {
+	record := protocol.Winpasswd{PWUID: user.UID, PWGID: user.GID}
+	protocol.SetString(record.PWName[:], user.Username)
+	protocol.SetString(record.PWPasswd[:], passwordMarker)
+	protocol.SetString(record.PWGecos[:], user.Gecos)
+	protocol.SetString(record.PWDir[:], user.HomeDirectory)
+	protocol.SetString(record.PWShell[:], user.Shell)
+	return record
 }
