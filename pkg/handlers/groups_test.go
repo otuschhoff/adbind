@@ -5,6 +5,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/go-ldap/ldap/v3"
+
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
@@ -13,6 +16,22 @@ func TestGroupPointLookupWireLayout(t *testing.T) {
 	production := productionQueryHandler(t)
 	legacy := NewHandler(nil, "EXAMPLE", "example.test", 33, nil)
 	legacy.SetDomainObject(production.domainObj)
+	const wideGID = 0x81234567
+	for _, entry := range []*ldap.Entry{
+		ldap.NewEntry("CN=bob,DC=example,DC=test", map[string][]string{
+			"objectClass": {"user"}, "sAMAccountName": {"bob"}, "uidNumber": {"1002"}, "gidNumber": {"2001"},
+			"objectSid": {"S-1-5-21-5-7-6-1002"},
+		}),
+		ldap.NewEntry("CN=wide,DC=example,DC=test", map[string][]string{
+			"objectClass": {"group"}, "sAMAccountName": {"wide"}, "gidNumber": {"2166572391"},
+			"objectSid": {"S-1-5-21-5-7-6-2003"}, "groupType": {"-2147483646"},
+			"member": {"CN=alice,DC=example,DC=test", "CN=bob,DC=example,DC=test"},
+		}),
+	} {
+		if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	for _, trial := range []struct {
 		name       string
@@ -23,18 +42,18 @@ func TestGroupPointLookupWireLayout(t *testing.T) {
 		hasGIDTail bool
 	}{
 		{
-			name:    "name with member",
+			name:    "name with multiple members",
 			call:    (*Handler).handleGetGrNam,
-			request: groupNameRequest("extra"),
-			group:   groupWireRecord("extra", 2002, 1),
-			members: "alice\x00",
+			request: groupNameRequest("wide"),
+			group:   groupWireRecord("wide", wideGID, 2),
+			members: "alice,bob\x00",
 		},
 		{
-			name:       "gid with member",
+			name:       "gid with multiple members",
 			call:       (*Handler).handleGetGrGid,
-			request:    protocol.WinbinddRequest{GID: 2002},
-			group:      groupWireRecord("extra", 2002, 1),
-			members:    "alice\x00",
+			request:    protocol.WinbinddRequest{GID: wideGID},
+			group:      groupWireRecord("wide", wideGID, 2),
+			members:    "alice,bob\x00",
 			hasGIDTail: true,
 		},
 		{
@@ -43,6 +62,14 @@ func TestGroupPointLookupWireLayout(t *testing.T) {
 			request: groupNameRequest("primary"),
 			group:   groupWireRecord("primary", 2001, 0),
 			members: "\x00",
+		},
+		{
+			name:       "gid without members",
+			call:       (*Handler).handleGetGrGid,
+			request:    protocol.WinbinddRequest{GID: 2001},
+			group:      groupWireRecord("primary", 2001, 0),
+			members:    "\x00",
+			hasGIDTail: true,
 		},
 	} {
 		t.Run(trial.name, func(t *testing.T) {

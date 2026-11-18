@@ -59,12 +59,14 @@ fixed response data. `GETPWENT` places those records in extra data and
 the record count in the fixed data. The password field is a placeholder:
 `GETPWSID` uses `*`; the other three commands use `x`.
 
-`GETGRNAM` and `GETGRGID` place one 520-byte `Wingroup` record in fixed
-response data and a NUL-terminated, comma-separated member list in extra
-data. The record counts the lookup result's members before any legacy
-normalization. `GETGRENT` puts the record count in fixed data and the
-concatenated `Wingroup` records in extra data, with no member strings.
-All three use `x` as the password placeholder.
+`GETGRNAM` and `GETGRGID` use the same 520-byte `Wingroup` layout at the
+start of fixed response data: 256 bytes for the name, 256 for the
+password placeholder, then the little-endian 32-bit GID and member count.
+Extra data holds a comma-separated member list with a trailing NUL, even
+when the list is empty. The record counts the lookup result's members
+before any legacy normalization. `GETGRENT` puts the record count in fixed
+data and the concatenated `Wingroup` records in extra data, with no member
+strings. All three use `x` as the password placeholder.
 
 `GETPWENT` and `GETGRENT` return an error rather than partial records on
 an invalid identity or a duplicate record ID. The unique IDs are user
