@@ -1638,11 +1638,18 @@ Generated help also exits nonzero if it cannot be written. If error usage
 cannot be written, the original command error still applies.
 Shell completion scripts and queries exit nonzero on incomplete output.
 
+Use regular capture files for `--file` and `--ref-file`; symlinks to
+regular files are accepted. Each command checks the opened file before
+scanning. On Unix, a named pipe (FIFO) is rejected without waiting for a
+writer, even through a symlink. Non-regular inputs fail before a packet
+report or replay connection can start.
+
 If interrupted with SIGINT or SIGTERM while loading a capture, `show`,
 `compare`, and `live-test` exit nonzero without a report or replay
-connection. Cancellation is cooperative: it does not interrupt a
-blocked file open or read, and does not stop report rendering once it
-has started.
+connection. Cancellation is cooperative: it does not interrupt blocked
+filesystem operations or stop report rendering once it has started. The
+Unix FIFO guarantee is not a general timeout for device opens, filesystem
+stalls, or opens on other platforms.
 
 All three commands accept trace lines up to **4,210,944 encoded bytes**
 each, excluding the LF or CRLF terminator. The last line can also end at

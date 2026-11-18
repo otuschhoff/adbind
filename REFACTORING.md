@@ -2320,6 +2320,29 @@ Shuffled decoder/protocol tests, ten decoder race passes, scoped vet,
 changed-line lint, Linux command builds, and Windows amd64 compile-only
 tests passed.
 
+**Decoder capture-input ownership.** At `6654c98`, a Unix FIFO with
+no writer blocked the shared capture loader in `open`; SIGTERM did not
+release it, and the bounded baseline probe had to kill the process.
+The loader now opens with `O_NONBLOCK` on Unix and checks the **open
+handle** on all platforms, before scanning. This avoids a pathname
+check followed by a potentially blocking open of a substituted FIFO.
+It closes the handle on both admission and scan failures. Symlinks to
+regular captures still work; links to FIFOs do not bypass admission.
+Open/stat errors retain their causes and rejected handles report the
+input path. The guarantee does not cover stalled filesystems or device
+opens, and is not a new Windows open deadline.
+
+Bounded FIFO tests exercise `show`, both `compare` input positions, and
+`live-test` with no packet report and zero replay dials. Admission tests
+also cover directories, a Unix character device, missing paths, a
+pre-canceled load, and regular captures with and without a final
+newline. Line limits, scan cancellation, and replay policy are unchanged.
+Seven built CLI cases matched the baseline byte-for-byte, and ten
+special-file cases exited 1 without a packet report or a connection to
+the private test socket. Repeated shuffled decoder/protocol tests,
+including race tests, scoped vet, Linux command builds, Windows amd64
+compile-only tests, and Linux/Windows changed-line lint passed.
+
 #### Configuration filesystem causes (2026-11-17)
 
 **Source:** `17ba0af` plus this bounded batch. Filesystem failures were
