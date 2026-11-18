@@ -156,7 +156,7 @@ func (r *reportOutput) decodeRequest(data []byte, cmd uint32, commonIDs *uidGidI
 		r.printField(extraOffset, "ExtraData", fmt.Sprintf("byte[%d]", req.ExtraLen), int(req.ExtraLen), formatBytesPreview(req.ExtraData, 64))
 	}
 
-	if dumpPacketHex {
+	if r.dumpPacketHex {
 		r.printPacketHexDump("request", data)
 	}
 
@@ -569,7 +569,7 @@ func (r *reportOutput) decodeResponse(data []byte, lastCmd uint32, cmdNameOverri
 		r.printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 64))
 	}
 
-	if dumpPacketHex {
+	if r.dumpPacketHex {
 		r.printPacketHexDump("response", data)
 	}
 

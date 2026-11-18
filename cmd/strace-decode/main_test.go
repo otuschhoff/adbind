@@ -104,6 +104,68 @@ func syntheticReferenceTrace(t *testing.T, scenario string) string {
 	return testutil.WriteSyntheticStrace(t, records...)
 }
 
+func TestDumpPacketFlagIsolation(t *testing.T) {
+	path := syntheticReferenceTrace(t, "wbinfo-r")
+	enabled := newCommand()
+	if err := enabled.PersistentFlags().Set("dump-packet", "true"); err != nil {
+		t.Fatal(err)
+	}
+	defaults := newCommand()
+
+	var enabledOut, defaultOut bytes.Buffer
+	enabled.SetArgs([]string{"show", "--file", path})
+	enabled.SetOut(&enabledOut)
+	defaults.SetArgs([]string{"show", "--file", path})
+	defaults.SetOut(&defaultOut)
+
+	if err := enabled.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if err := defaults.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(defaultOut.String(), "packet 1:") {
+		t.Fatal("default instance rendered no packets")
+	}
+	for _, packet := range []string{"request", "response"} {
+		heading := "hexdump (" + packet + "):"
+		if !strings.Contains(enabledOut.String(), heading) {
+			t.Errorf("enabled instance lost the %s hexdump after another command was created", packet)
+		}
+		if strings.Contains(defaultOut.String(), heading) {
+			t.Errorf("default instance inherited the %s hexdump", packet)
+		}
+	}
+}
+
+func TestDumpPacketFlagExplicitValues(t *testing.T) {
+	path := syntheticReferenceTrace(t, "wbinfo-r")
+	for _, tc := range []struct {
+		name string
+		flag string
+		want bool
+	}{
+		{name: "bare flag enables dumps", flag: "--dump-packet", want: true},
+		{name: "explicit false disables dumps", flag: "--dump-packet=false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newCommand()
+			var out bytes.Buffer
+			cmd.SetArgs([]string{"show", "--file", path, tc.flag})
+			cmd.SetOut(&out)
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			for _, packet := range []string{"request", "response"} {
+				got := strings.Contains(out.String(), "hexdump ("+packet+"):")
+				if got != tc.want {
+					t.Errorf("%s hexdump present = %t, want %t", packet, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 type recordingConn struct {
 	net.Conn
 	writes [][]byte

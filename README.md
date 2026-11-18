@@ -1634,6 +1634,8 @@ go run ./cmd/strace-decode live-test --file recording.strace \
 Check the exit status before using a decoder report: a failed stdout write
 can leave a partial report. `live-test` stops before sending another request
 if report output fails. A failed report does not undo requests already sent.
+Packet hexdumps are off by default. Pass `--dump-packet` to include them in
+decoded packet details; it does not override redaction.
 
 **Replay migration and safety contract:** previous versions silently tried
 `config.yaml` and then the system winbind socket. There is now **no default

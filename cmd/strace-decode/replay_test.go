@@ -220,19 +220,22 @@ func assertReplayPrivate(t *testing.T, output, secret string) {
 }
 
 func TestReplayPrivacyShowCompareAndLive(t *testing.T) {
-	oldArgs, oldVersion, oldDump := currentWbinfoInvocation, currentTraceProtocolVersion, dumpPacketHex
+	oldArgs, oldVersion := currentWbinfoInvocation, currentTraceProtocolVersion
 	defer func() {
-		currentWbinfoInvocation, currentTraceProtocolVersion, dumpPacketHex = oldArgs, oldVersion, oldDump
+		currentWbinfoInvocation, currentTraceProtocolVersion = oldArgs, oldVersion
 	}()
-	dumpPacketHex = true
 	const secret = "Phase12SyntheticPassword"
 	response := replayFrame(4008 + len(secret))
 	copy(response[8:], secret)
 	copy(response[4008:], secret)
 	path, raw := replayTrace(t, 13, secret, response)
 	for _, action := range []func() error{
-		func() error { return (&reportOutput{out: os.Stdout}).run(path, nil, nil, true, true) },
-		func() error { return (&reportOutput{out: os.Stdout}).compareStrace(path, path, nil, nil, true, true) },
+		func() error {
+			return (&reportOutput{out: os.Stdout, dumpPacketHex: true}).run(path, nil, nil, true, true)
+		},
+		func() error {
+			return (&reportOutput{out: os.Stdout, dumpPacketHex: true}).compareStrace(path, path, nil, nil, true, true)
+		},
 	} {
 		output, err := captureReplayOutput(t, action)
 		if err != nil {
@@ -299,9 +302,9 @@ func TestReplayCLIUsesOnlyExplicitPrivateSocket(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix replay integration runs on Unix; Windows remains cross-build only")
 	}
-	oldArgs, oldVersion, oldDump := currentWbinfoInvocation, currentTraceProtocolVersion, dumpPacketHex
+	oldArgs, oldVersion := currentWbinfoInvocation, currentTraceProtocolVersion
 	defer func() {
-		currentWbinfoInvocation, currentTraceProtocolVersion, dumpPacketHex = oldArgs, oldVersion, oldDump
+		currentWbinfoInvocation, currentTraceProtocolVersion = oldArgs, oldVersion
 	}()
 	const secret = "SyntheticCLIOnlySecret"
 	response := replayFrame(4008)
@@ -398,7 +401,11 @@ func testReplayLivePrivacy(t *testing.T, secret string, response []byte, path st
 			}
 			ignore := map[uint32]bool{13: ignored}
 			output, err := captureReplayOutput(t, func() error {
-				return (&reportOutput{out: os.Stdout}).liveTestWithDial(context.Background(), replayOptions{socket: socket, timeout: time.Second, allowSensitive: true}, path, nil, nil, true, true, ignore, dial)
+				report := &reportOutput{out: os.Stdout, dumpPacketHex: true}
+				return report.liveTestWithDial(
+					context.Background(), replayOptions{socket: socket, timeout: time.Second, allowSensitive: true},
+					path, nil, nil, true, true, ignore, dial,
+				)
 			})
 			if (err != nil) != (mismatch && !ignored) {
 				t.Fatalf("mismatch=%v ignored=%v: %v", mismatch, ignored, err)
@@ -568,14 +575,14 @@ func TestReplayPreservesTransportErrors(t *testing.T) {
 }
 
 func TestReplayOrdinaryDecodeStillShowsFields(t *testing.T) {
-	oldArgs, oldVersion, oldDump := currentWbinfoInvocation, currentTraceProtocolVersion, dumpPacketHex
+	oldArgs, oldVersion := currentWbinfoInvocation, currentTraceProtocolVersion
 	defer func() {
-		currentWbinfoInvocation, currentTraceProtocolVersion, dumpPacketHex = oldArgs, oldVersion, oldDump
+		currentWbinfoInvocation, currentTraceProtocolVersion = oldArgs, oldVersion
 	}()
-	currentWbinfoInvocation, currentTraceProtocolVersion, dumpPacketHex = nil, 0, true
+	currentWbinfoInvocation, currentTraceProtocolVersion = nil, 0
 	raw := makeRequestWithCmdAndUser(protocol.WINBINDD_GETPWNAM, "ordinary-query")
 	output, err := captureReplayOutput(t, func() error {
-		_, err := (&reportOutput{out: os.Stdout}).decodeRequest(raw, protocol.WINBINDD_GETPWNAM, nil)
+		_, err := (&reportOutput{out: os.Stdout, dumpPacketHex: true}).decodeRequest(raw, protocol.WINBINDD_GETPWNAM, nil)
 		return err
 	})
 	if err != nil || !strings.Contains(output, "ordinary-query") || strings.Contains(output, "redacted") {
