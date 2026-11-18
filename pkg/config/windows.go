@@ -355,60 +355,70 @@ func (c *Config) EffectiveProxySettings() (ProxySettings, error) {
 	if err := c.validateProfile(); err != nil {
 		return WindowsSettings{}, err
 	}
-	if c.Profile() != WindowsProxyProfile && c.Profile() != LinuxWinbindProfile {
+	profile := c.Profile()
+	if profile != WindowsProxyProfile && profile != LinuxWinbindProfile {
 		return WindowsSettings{}, fmt.Errorf("proxy settings require a supported runtime profile")
 	}
 	domain, err := dnsDomain(c.Domain.DNSDomain)
 	if err != nil {
 		return WindowsSettings{}, err
 	}
+	settings := ProxySettings{Profile: profile, Domain: domain, CredentialBackend: c.CredentialBackend()}
+	if listenerErr := c.resolveProxyListeners(&settings); listenerErr != nil {
+		return WindowsSettings{}, listenerErr
+	}
+	settings.LDAPProxy, err = c.resolveLDAPProxy(domain)
+	if err != nil {
+		return WindowsSettings{}, err
+	}
+	settings.Logging, err = effectiveProxyLogging(c.Logging, domain, profile)
+	if err != nil {
+		return WindowsSettings{}, err
+	}
+	if profile == WindowsProxyProfile && (c.SocketPath != "" || c.HostIntegration.Enabled()) {
+		return WindowsSettings{}, fmt.Errorf("%s does not support socket_path or Linux host integration", profile)
+	}
+	if identityErr := c.resolveProxyIdentity(&settings); identityErr != nil {
+		return WindowsSettings{}, identityErr
+	}
+	if pathErr := c.validateProxyPaths(&settings); pathErr != nil {
+		return WindowsSettings{}, pathErr
+	}
+	return settings, nil
+}
+
+func (c *Config) resolveProxyListeners(settings *ProxySettings) error {
 	listeners := ListenersConfig{}
 	if c.Listeners != nil {
 		listeners = *c.Listeners
 	}
-	settings := ProxySettings{Profile: c.Profile(), Domain: domain, CredentialBackend: c.CredentialBackend()}
 	for _, item := range []struct {
 		name string
 		port int
 		raw  *ListenerConfig
 		out  *EffectiveListener
 	}{{"dns", 53, listeners.DNS, &settings.DNS}, {"kerberos", 88, listeners.Kerberos, &settings.Kerberos}, {"ldap", 389, listeners.LDAP, &settings.LDAP}} {
-		enabled := c.Profile() == WindowsProxyProfile || item.name != "ldap"
-		*item.out, err = effectiveListenerWithDefault(item.name, item.port, item.raw, enabled)
+		enabled := settings.Profile == WindowsProxyProfile || item.name != "ldap"
+		listener, err := effectiveListenerWithDefault(item.name, item.port, item.raw, enabled)
 		if err != nil {
-			return WindowsSettings{}, err
+			return err
 		}
+		*item.out = listener
 	}
-	if conflictErr := listenerConflicts(settings.DNS, settings.Kerberos, settings.LDAP); conflictErr != nil {
-		return WindowsSettings{}, conflictErr
-	}
+	return listenerConflicts(settings.DNS, settings.Kerberos, settings.LDAP)
+}
+
+func (c *Config) resolveLDAPProxy(domain string) (EffectiveLDAPProxy, error) {
 	proxy := LDAPProxyConfig{}
 	if c.LDAPProxy != nil {
 		proxy = *c.LDAPProxy
 	}
-	protection := defaultString(c.LDAP.Protection, "tls")
-	if proxy.MachineProtection != "" {
-		if c.Profile() != LinuxWinbindProfile {
-			return ProxySettings{}, fmt.Errorf("ldap_proxy.machine_protection is Linux proxy-only; Windows uses ldap.protection")
-		}
-		protection = proxy.MachineProtection
-		if protection != "tls" && protection != "gss_seal" {
-			return ProxySettings{}, fmt.Errorf("ldap_proxy.machine_protection must be tls or gss_seal; TLS plus SASL sealing is unsupported")
-		}
-		if protection == "gss_seal" {
-			if !c.LinuxLDAPProxyEnabled() {
-				return ProxySettings{}, fmt.Errorf("ldap_proxy.machine_protection: gss_seal requires an enabled LDAP proxy")
-			}
-			if c.LDAP.Server != "" {
-				endpoint, endpointErr := ldaptransport.Endpoint(c.LDAP.Server)
-				if endpointErr != nil || endpoint.Scheme != "ldap" {
-					return ProxySettings{}, fmt.Errorf("proxy machine sealing requires ldap.server: ldap://; winbind and user Bind still require verified StartTLS")
-				}
-			}
-		}
+	protection, err := c.proxyMachineProtection(proxy.MachineProtection)
+	if err != nil {
+		return EffectiveLDAPProxy{}, err
 	}
 	auth, cache := proxy.Auth, proxy.Auth.PasswordCache
-	settings.LDAPProxy = EffectiveLDAPProxy{
+	settings := EffectiveLDAPProxy{
 		CacheEnabled: valueOr(proxy.CacheEnabled, true), NegativeTTL: valueOr(proxy.NegativeTTL, 5*time.Second),
 		SearchBases: slices.Clone(proxy.SearchBases), AllowedAttributes: slices.Clone(proxy.AllowedAttributes),
 		Protection: protection,
@@ -423,36 +433,62 @@ func (c *Config) EffectiveProxySettings() (ProxySettings, error) {
 			},
 		},
 	}
-	if settings.LDAPProxy.SearchBases == nil {
-		settings.LDAPProxy.SearchBases = []string{defaultString(c.LDAP.BaseDN, domainToBaseDN(domain))}
+	if settings.SearchBases == nil {
+		settings.SearchBases = []string{defaultString(c.LDAP.BaseDN, domainToBaseDN(domain))}
 	}
-	if settings.LDAPProxy.AllowedAttributes == nil {
-		settings.LDAPProxy.AllowedAttributes = []string{"objectClass", "objectGUID", "objectSid", "distinguishedName", "cn", "name", "sAMAccountName", "userPrincipalName", "member", "memberOf", "primaryGroupID"}
+	if settings.AllowedAttributes == nil {
+		settings.AllowedAttributes = []string{"objectClass", "objectGUID", "objectSid", "distinguishedName", "cn", "name", "sAMAccountName", "userPrincipalName", "member", "memberOf", "primaryGroupID"}
 	}
-	if policyErr := validateLDAPProxy(c, settings.LDAPProxy, domain); policyErr != nil {
-		return WindowsSettings{}, policyErr
+	return settings, validateLDAPProxy(c, settings, domain)
+}
+
+func (c *Config) proxyMachineProtection(override string) (string, error) {
+	if override == "" {
+		return defaultString(c.LDAP.Protection, "tls"), nil
 	}
-	settings.Logging, err = effectiveProxyLogging(c.Logging, domain, c.Profile())
-	if err != nil {
-		return WindowsSettings{}, err
+	if c.Profile() != LinuxWinbindProfile {
+		return "", fmt.Errorf("ldap_proxy.machine_protection is Linux proxy-only; Windows uses ldap.protection")
 	}
-	if c.Profile() == WindowsProxyProfile && (c.SocketPath != "" || c.HostIntegration.Enabled()) {
-		return WindowsSettings{}, fmt.Errorf("%s does not support socket_path or Linux host integration", c.Profile())
-	}
-	if c.Kerberos != nil {
-		if c.Kerberos.Principal != "" {
-			if _, err := keytabutil.ParsePrincipal(c.Kerberos.Principal, strings.ToUpper(domain)); err != nil {
-				return WindowsSettings{}, err
-			}
+	switch override {
+	case "tls":
+		return override, nil
+	case "gss_seal":
+		if !c.LinuxLDAPProxyEnabled() {
+			return "", fmt.Errorf("ldap_proxy.machine_protection: gss_seal requires an enabled LDAP proxy")
 		}
-		settings.KeytabPath = c.Kerberos.Keytab
-		settings.JoinIdentityFile = c.Kerberos.JoinIdentityFile
-		settings.Identity = c.principalSelection
-		settings.Identity.Principal = c.Kerberos.Principal
-		if settings.Identity.Source == "" && c.Kerberos.Principal != "" {
-			settings.Identity.Source = "explicit"
+	default:
+		return "", fmt.Errorf("ldap_proxy.machine_protection must be tls or gss_seal; TLS plus SASL sealing is unsupported")
+	}
+	if c.LDAP.Server != "" {
+		endpoint, err := ldaptransport.Endpoint(c.LDAP.Server)
+		if err != nil || endpoint.Scheme != "ldap" {
+			return "", fmt.Errorf("proxy machine sealing requires ldap.server: ldap://; winbind and user Bind still require verified StartTLS")
 		}
 	}
+	return override, nil
+}
+
+func (c *Config) resolveProxyIdentity(settings *ProxySettings) error {
+	if c.Kerberos == nil {
+		return nil
+	}
+	principal := c.Kerberos.Principal
+	if principal != "" {
+		if _, principalErr := keytabutil.ParsePrincipal(principal, strings.ToUpper(settings.Domain)); principalErr != nil {
+			return principalErr
+		}
+	}
+	settings.KeytabPath = c.Kerberos.Keytab
+	settings.JoinIdentityFile = c.Kerberos.JoinIdentityFile
+	settings.Identity = c.principalSelection
+	settings.Identity.Principal = principal
+	if settings.Identity.Source == "" && principal != "" {
+		settings.Identity.Source = "explicit"
+	}
+	return nil
+}
+
+func (c *Config) validateProxyPaths(settings *ProxySettings) error {
 	for _, file := range []struct{ name, path string }{
 		{"kerberos.keytab", settings.KeytabPath},
 		{"ldap.tls_ca_file", c.LDAP.TLSCAFile},
@@ -464,16 +500,16 @@ func (c *Config) EffectiveProxySettings() (ProxySettings, error) {
 		{"logging.file.path", settings.Logging.FilePath},
 	} {
 		if strings.ContainsAny(file.path, "\x00\r\n") || (file.path != "" && strings.TrimSpace(file.path) == "") {
-			return WindowsSettings{}, fmt.Errorf("%s must be a valid file path", file.name)
+			return fmt.Errorf("%s must be a valid file path", file.name)
 		}
 		if c.HasLinuxRuntimeOptions() && file.path != "" && !filepath.IsAbs(file.path) {
-			return WindowsSettings{}, fmt.Errorf("%s must be an absolute path for Linux proxy policy", file.name)
+			return fmt.Errorf("%s must be an absolute path for Linux proxy policy", file.name)
 		}
 	}
-	if c.Profile() == LinuxWinbindProfile && settings.Logging.FileEnabled && settings.Logging.FilePath == "" {
-		return WindowsSettings{}, fmt.Errorf("logging.file.path is required when file logging is enabled on Linux")
+	if settings.Profile == LinuxWinbindProfile && settings.Logging.FileEnabled && settings.Logging.FilePath == "" {
+		return fmt.Errorf("logging.file.path is required when file logging is enabled on Linux")
 	}
-	return settings, nil
+	return nil
 }
 
 func effectiveListener(name string, port int, raw *ListenerConfig) (EffectiveListener, error) {
@@ -505,37 +541,57 @@ func effectiveListenerWithDefault(name string, port int, raw *ListenerConfig, en
 	if result.Port < 1 || result.Port > 65535 || len(transports) == 0 {
 		return result, fmt.Errorf("listeners.%s requires port 1-65535 and at least one transport", name)
 	}
-	seen := make(map[string]bool)
-	for _, transport := range transports {
-		if (transport != "tcp" && transport != "udp") || (name == "ldap" && transport != "tcp") || seen[transport] {
-			return result, fmt.Errorf("listeners.%s has unsupported or duplicate transports", name)
-		}
-		seen[transport] = true
+	if transportErr := validateListenerTransports(name, transports); transportErr != nil {
+		return result, transportErr
 	}
 	slices.Sort(result.Transports)
-	for index, client := range result.AllowedClients {
-		prefix, err := netip.ParsePrefix(client)
-		if err != nil || prefix.Addr().Is4In6() {
-			return result, fmt.Errorf("listeners.%s.allowed_clients requires CIDR networks", name)
-		}
-		result.AllowedClients[index] = prefix.Masked().String()
+	if clientErr := normalizeListenerClients(name, result.AllowedClients); clientErr != nil {
+		return result, clientErr
 	}
-	slices.Sort(result.AllowedClients)
 	if result.Enabled && !ip.IsLoopback() && len(result.AllowedClients) == 0 {
 		return result, fmt.Errorf("non-loopback listeners.%s requires allowed_clients", name)
 	}
 	if name == "ldap" {
 		result.TrustedLocal = valueOr(cfg.TrustedLocal, ip.IsLoopback())
-		if result.TrustedLocal && !ip.IsLoopback() {
-			return result, fmt.Errorf("listeners.ldap.trusted_local requires a loopback bind address")
-		}
-		if (result.TLSCertificate == "") != (result.TLSPrivateKey == "") {
-			return result, fmt.Errorf("listeners.ldap requires both TLS certificate and private key or neither")
-		}
-	} else if cfg.TrustedLocal != nil || cfg.TLSCertificate != "" || cfg.TLSPrivateKey != "" {
+		return result, validateLDAPListenerTrust(&result, ip.IsLoopback())
+	}
+	if cfg.TrustedLocal != nil || cfg.TLSCertificate != "" || cfg.TLSPrivateKey != "" {
 		return result, fmt.Errorf("listeners.%s does not support LDAP trust/TLS options", name)
 	}
 	return result, nil
+}
+
+func validateListenerTransports(name string, transports []string) error {
+	seen := make(map[string]bool)
+	for _, transport := range transports {
+		if (transport != "tcp" && transport != "udp") || (name == "ldap" && transport != "tcp") || seen[transport] {
+			return fmt.Errorf("listeners.%s has unsupported or duplicate transports", name)
+		}
+		seen[transport] = true
+	}
+	return nil
+}
+
+func normalizeListenerClients(name string, clients []string) error {
+	for index, client := range clients {
+		prefix, err := netip.ParsePrefix(client)
+		if err != nil || prefix.Addr().Is4In6() {
+			return fmt.Errorf("listeners.%s.allowed_clients requires CIDR networks", name)
+		}
+		clients[index] = prefix.Masked().String()
+	}
+	slices.Sort(clients)
+	return nil
+}
+
+func validateLDAPListenerTrust(listener *EffectiveListener, isLoopback bool) error {
+	if listener.TrustedLocal && !isLoopback {
+		return fmt.Errorf("listeners.ldap.trusted_local requires a loopback bind address")
+	}
+	if (listener.TLSCertificate == "") != (listener.TLSPrivateKey == "") {
+		return fmt.Errorf("listeners.ldap requires both TLS certificate and private key or neither")
+	}
+	return nil
 }
 
 func listenerConflicts(listeners ...EffectiveListener) error {
@@ -547,19 +603,21 @@ func listenerConflicts(listeners ...EffectiveListener) error {
 			if !b.Enabled || a.Port != b.Port {
 				continue
 			}
-			ipA, _ := netip.ParseAddr(a.Address)
-			ipB, _ := netip.ParseAddr(b.Address)
-			overlap := ipA == ipB || (ipA.Is4() == ipB.Is4() && (ipA.IsUnspecified() || ipB.IsUnspecified()))
-			if overlap {
-				for _, transport := range a.Transports {
-					if slices.Contains(b.Transports, transport) {
-						return fmt.Errorf("listeners contain conflicting address/port/transport endpoints")
-					}
-				}
+			if listenerEndpointsOverlap(&a, &b) {
+				return fmt.Errorf("listeners contain conflicting address/port/transport endpoints")
 			}
 		}
 	}
 	return nil
+}
+
+func listenerEndpointsOverlap(a, b *EffectiveListener) bool {
+	ipA, _ := netip.ParseAddr(a.Address)
+	ipB, _ := netip.ParseAddr(b.Address)
+	overlap := ipA == ipB || (ipA.Is4() == ipB.Is4() && (ipA.IsUnspecified() || ipB.IsUnspecified()))
+	return overlap && slices.ContainsFunc(a.Transports, func(transport string) bool {
+		return slices.Contains(b.Transports, transport)
+	})
 }
 
 func dnsDomain(raw string) (string, error) {
@@ -590,10 +648,17 @@ func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
 	if (c.Profile() == WindowsProxyProfile || c.LinuxLDAPProxyEnabled() || c.AutomountSyncEnabled()) && (c.LDAP.BindDN != "" || c.LDAP.BindPassword != "") {
 		return fmt.Errorf("%s machine queries require a keytab, not LDAP bind credentials", c.Profile())
 	}
+	if err := validateLDAPProxySearch(c.LDAP.BaseDN, domain, &p); err != nil {
+		return err
+	}
+	return validateLDAPProxyAuth(&p.Auth)
+}
+
+func validateLDAPProxySearch(baseDN, domain string, p *EffectiveLDAPProxy) error {
 	if p.NegativeTTL < 0 || p.NegativeTTL > 5*time.Second || len(p.SearchBases) == 0 || len(p.SearchBases) > 64 || len(p.AllowedAttributes) == 0 || len(p.AllowedAttributes) > 128 {
 		return fmt.Errorf("ldap_proxy requires bounded negative TTL, search bases and allowed attributes")
 	}
-	base, err := ldap.ParseDN(defaultString(c.LDAP.BaseDN, domainToBaseDN(domain)))
+	base, err := ldap.ParseDN(defaultString(baseDN, domainToBaseDN(domain)))
 	if err != nil || len(base.RDNs) == 0 {
 		return fmt.Errorf("ldap.base_dn must be a nonempty LDAP DN")
 	}
@@ -611,7 +676,10 @@ func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
 		}
 		seen[name] = true
 	}
-	a, cache := p.Auth, p.Auth.PasswordCache
+	return nil
+}
+
+func validateLDAPProxyAuth(a *EffectiveAuth) error {
 	if a.Mode != "single_dc" && a.Mode != "race" {
 		return fmt.Errorf("ldap_proxy.auth.mode must be single_dc or race")
 	}
@@ -619,10 +687,7 @@ func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
 		a.CallerRatePerSecond < 1 || a.CallerRatePerSecond > 1000 || a.AccountRatePerSecond < 1 || a.AccountRatePerSecond > 1000 {
 		return fmt.Errorf("ldap_proxy.auth limits exceed supported ranges")
 	}
-	if err := ValidatePasswordCache(cache); err != nil {
-		return err
-	}
-	return nil
+	return ValidatePasswordCache(a.PasswordCache)
 }
 
 func attributeName(name string) bool {
@@ -662,17 +727,8 @@ func effectiveProxyLogging(raw *LoggingConfig, domain, profile string) (Effectiv
 		}
 		result.SyslogAddress = net.JoinHostPort("syslog."+domain, port)
 	}
-	host, port, err := net.SplitHostPort(result.SyslogAddress)
-	number, portErr := strconv.Atoi(port)
-	if err != nil || portErr != nil || number < 1 || number > 65535 {
-		return result, fmt.Errorf("logging.syslog.address requires a host and port 1-65535")
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || ip.Unmap() == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
-			return result, fmt.Errorf("logging.syslog.address requires a unicast destination")
-		}
-	} else if _, err := dnsDomain(host); err != nil {
-		return result, fmt.Errorf("logging.syslog.address has an invalid host")
+	if addressErr := validateProxySyslogAddress(result.SyslogAddress); addressErr != nil {
+		return result, addressErr
 	}
 	if (syslog.TLSCertificate == "") != (syslog.TLSPrivateKey == "") {
 		return result, fmt.Errorf("logging.syslog requires both client certificate and private key")
@@ -688,6 +744,25 @@ func effectiveProxyLogging(raw *LoggingConfig, domain, profile string) (Effectiv
 		return result, fmt.Errorf("logging limits exceed supported ranges")
 	}
 	return result, nil
+}
+
+func validateProxySyslogAddress(address string) error {
+	host, port, err := net.SplitHostPort(address)
+	number, portErr := strconv.Atoi(port)
+	if err != nil || portErr != nil || number < 1 || number > 65535 {
+		return fmt.Errorf("logging.syslog.address requires a host and port 1-65535")
+	}
+	ip, ipErr := netip.ParseAddr(host)
+	if ipErr != nil {
+		if _, domainErr := dnsDomain(host); domainErr != nil {
+			return fmt.Errorf("logging.syslog.address has an invalid host")
+		}
+		return nil
+	}
+	if ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || ip.Unmap() == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+		return fmt.Errorf("logging.syslog.address requires a unicast destination")
+	}
+	return nil
 }
 
 func validatePlanYAML(body []byte, c *Config) error {

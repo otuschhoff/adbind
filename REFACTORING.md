@@ -1648,6 +1648,35 @@ diagnostics, configured formatting, documentation links and whitespace checks.
 No native Windows execution, full blocking lint pass, or live AD qualification
 is claimed.
 
+### Configuration proxy settings: ordered resolution
+
+**Complete.** From `cb8e0183da4c1af40b504fff818352d4aca415d3`, the R4
+proxy-settings batch separates listener resolution, LDAP machine protection and
+search/auth policy, logging, identity, and path validation. The public entry
+point still returns zero settings on the first failure. Defaults, exact error
+text and causes, listener overlap rules, and ownership of normalized slices
+are unchanged. Resolution does not open listeners, read credential files, or
+contact the domain.
+
+| Configuration-owned diagnostics | Before | After | Cognitive complexity removed | Nesting removed | New |
+|---|---:|---:|---:|---:|---:|
+| Linux/amd64 | 40 | 33 | 5 | 2 | 0 |
+| Windows/amd64 | 38 | 31 | 5 | 2 | 0 |
+
+The uncapped comparison used the unchanged blocking policy, all 40 enabled
+manifest entries, and duplicate-preserving diagnostic identities. The unchanged
+root `go.mod` finding is outside these owner totals. All scoped complexity
+findings are closed; profile and YAML validation complexity, other
+configuration findings, and the broader blocking lint backlog remain open.
+
+Sixteen new characterization cases passed with the exact baseline source and
+again with the refactor. They cover first-error precedence, zero results on
+failure, listener overlap across address families and transports, and CIDR
+normalization without input mutation. Qualification also passed all 85 packages
+in the maintained normal suite, three shuffled configuration race runs,
+Linux and Windows configuration vet/build, Windows test compilation,
+`gopls` diagnostics, and configured formatting. Windows binaries were not run.
+
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
 **Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
@@ -2847,6 +2876,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | Expanded lint policy / contract reconciliation | Exact approved 37-analyzer policy fixture plus 93 mutation/equivalence controls; old ten-analyzer blocker closed and complete maintained normal suite passes; live policy and 40-entry manifests unchanged, actual blocking diagnostics remain |
 | Configuration / ordered parser and validator stages | All six approved complexity/nesting findings closed per platform; 83 permanent characterizations and 766 baseline differential cases, no public/default/error/side-effect changes; 69→63 Linux / 57→51 Windows, zero new identities; remaining configuration lint debt stays open |
 | Configuration / local identifier shadowing | All scoped error and built-in shadowing closed by semantic renames only; 63→40 Linux / 51→38 Windows, zero new identities |
+| Configuration / proxy settings resolution | Five cognitive-complexity and two nesting findings closed per platform; 40→33 Linux / 38→31 Windows, zero new identities |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |
