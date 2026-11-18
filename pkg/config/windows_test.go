@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 )
 
@@ -44,6 +45,184 @@ func windowsPlan(t *testing.T, fields string) *Config {
 		t.Fatal(err)
 	}
 	return cfg
+}
+
+func TestValidateProfileOrder(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  *Config
+		want string
+	}{
+		{name: "nil configuration", want: "configuration is required"},
+		{
+			name: "automount precedes join identity and backend",
+			cfg: &Config{
+				Runtime:       RuntimeConfig{Profile: WindowsProxyProfile},
+				AutomountSync: &AutomountSyncConfig{Enabled: true},
+				Kerberos:      &KerberosConfig{JoinIdentityFile: "relative", CredentialBackend: "invalid"},
+			},
+			want: "automount_sync.enabled requires Linux and runtime.profile: linux_winbind",
+		},
+		{
+			name: "join profile precedes invalid path and backend",
+			cfg: &Config{
+				Runtime:  RuntimeConfig{Profile: WindowsProxyProfile},
+				Kerberos: &KerberosConfig{JoinIdentityFile: "relative", CredentialBackend: "invalid"},
+			},
+			want: "kerberos.join_identity_file is supported only on Linux",
+		},
+		{
+			name: "linux join path precedes backend",
+			cfg:  &Config{Kerberos: &KerberosConfig{JoinIdentityFile: "relative", CredentialBackend: "invalid"}},
+			want: "kerberos.join_identity_file must be an absolute valid path",
+		},
+		{
+			name: "backend parse precedes unknown profile",
+			cfg: &Config{
+				Runtime:  RuntimeConfig{Profile: "unknown"},
+				Kerberos: &KerberosConfig{CredentialBackend: "invalid"},
+			},
+			want: "kerberos.credential_backend must be keytab or sspi",
+		},
+		{
+			name: "sspi profile precedes keytab principal and bind",
+			cfg: &Config{
+				Kerberos: &KerberosConfig{CredentialBackend: "sspi", Keytab: "missing", Principal: "test"},
+				LDAP:     LDAPConfig{BindDN: "synthetic"},
+			},
+			want: "SSPI credentials require runtime.profile: windows_proxy",
+		},
+		{
+			name: "sspi principal precedes bind",
+			cfg: &Config{
+				Runtime:  RuntimeConfig{Profile: WindowsProxyProfile},
+				Kerberos: &KerberosConfig{CredentialBackend: "sspi", Principal: "test"},
+				LDAP:     LDAPConfig{BindPassword: "synthetic"},
+			},
+			want: "SSPI credentials do not accept kerberos.keytab or kerberos.principal",
+		},
+		{
+			name: "sspi bind precedes windows query policy",
+			cfg: &Config{
+				Runtime:         RuntimeConfig{Profile: WindowsProxyProfile},
+				Kerberos:        &KerberosConfig{CredentialBackend: "sspi"},
+				LDAP:            LDAPConfig{BindPassword: "synthetic"},
+				IdentityQueries: &IdentityQueriesConfig{},
+			},
+			want: "SSPI credentials cannot fall back to LDAP simple-bind credentials",
+		},
+		{
+			name: "windows query policy precedes winbind",
+			cfg: &Config{
+				Runtime:         RuntimeConfig{Profile: WindowsProxyProfile},
+				IdentityQueries: &IdentityQueriesConfig{},
+				Winbind:         &WinbindConfig{Enabled: pointer(false)},
+			},
+			want: "identity_queries is unsupported in windows_proxy",
+		},
+		{
+			name: "windows rejects even disabled winbind",
+			cfg:  &Config{Runtime: RuntimeConfig{Profile: WindowsProxyProfile}, Winbind: &WinbindConfig{Enabled: pointer(false)}},
+			want: "winbind configuration is unsupported in windows_proxy",
+		},
+		{
+			name: "linux event log precedes ldap",
+			cfg:  &Config{Logging: &LoggingConfig{EventLog: EventLogConfig{Enabled: pointer(false)}}},
+			want: "logging.eventlog is unsupported on Linux; use native journal/stdout, file or syslog logging",
+		},
+		{
+			name: "linux tls flag precedes protection",
+			cfg:  &Config{LDAP: LDAPConfig{Protection: "gss_seal"}},
+			want: "ldap.use_tls: false is no longer supported; verified LDAP TLS is required",
+		},
+		{
+			name: "linux ldap protection precedes ownership",
+			cfg: &Config{
+				LDAP:       LDAPConfig{UseTLS: true, Protection: "gss_seal"},
+				Winbind:    &WinbindConfig{Enabled: pointer(false)},
+				SocketPath: "legacy",
+			},
+			want: "linux_winbind currently supports only ldap.protection: tls",
+		},
+		{
+			name: "linux legacy ownership precedes nss ownership",
+			cfg: &Config{
+				LDAP:       LDAPConfig{UseTLS: true, HomeDirBase: "homes"},
+				Winbind:    &WinbindConfig{Enabled: pointer(false)},
+				SocketPath: "legacy",
+			},
+			want: "legacy winbind socket/protocol/local SID settings require winbind.enabled: true",
+		},
+		{
+			name: "linux nss ownership requires an endpoint",
+			cfg: &Config{
+				LDAP:    LDAPConfig{UseTLS: true},
+				Winbind: &WinbindConfig{Enabled: pointer(false)},
+				Domain:  DomainConfig{NetbiosName: "EXAMPLE"},
+			},
+			want: "NSS home/domain settings require an enabled legacy or read-only identity query endpoint",
+		},
+		{
+			name: "unknown profile after shared policies",
+			cfg:  &Config{Runtime: RuntimeConfig{Profile: "unknown"}},
+			want: "runtime.profile must be linux_winbind or windows_proxy; Linux enables LDAP with listeners.ldap.enabled",
+		},
+		{
+			name: "implicit linux with omitted kerberos",
+			cfg:  &Config{LDAP: LDAPConfig{UseTLS: true, HomeDirBase: "homes"}, SocketPath: "legacy"},
+		},
+		{
+			name: "linux join identity path is not opened",
+			cfg: &Config{
+				LDAP:     LDAPConfig{UseTLS: true},
+				Kerberos: &KerberosConfig{JoinIdentityFile: filepath.Join(t.TempDir(), "missing.json")},
+			},
+		},
+		{
+			name: "read-only endpoint owns nss settings without legacy winbind",
+			cfg: &Config{
+				LDAP:    LDAPConfig{UseTLS: true, HomeDirBase: "homes"},
+				Winbind: &WinbindConfig{Enabled: pointer(false)},
+				IdentityQueries: &IdentityQueriesConfig{
+					Endpoints: []QueryEndpointConfig{{Enabled: true, Kind: "nslcd"}},
+				},
+			},
+		},
+		{
+			name: "explicit keytab on windows",
+			cfg: &Config{
+				Runtime:  RuntimeConfig{Profile: WindowsProxyProfile},
+				Kerberos: &KerberosConfig{CredentialBackend: "keytab", Keytab: "missing"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.cfg.validateProfile()
+			if tt.want == "" {
+				if got != nil {
+					t.Fatalf("validateProfile() = %v, want nil", got)
+				}
+				return
+			}
+			if got == nil || got.Error() != tt.want {
+				t.Fatalf("validateProfile() = %v, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidateProfileSSPIAvailability(t *testing.T) {
+	cfg := &Config{
+		Runtime:  RuntimeConfig{Profile: WindowsProxyProfile},
+		Kerberos: &KerberosConfig{CredentialBackend: "sspi"},
+	}
+	if err := cfg.validateProfile(); err != nil {
+		t.Fatalf("valid Windows SSPI policy rejected: %v", err)
+	}
+	if err := cfg.RequireCredentialBackend(); !errors.Is(err, credentialbackend.ErrUnavailable) {
+		t.Fatalf("RequireCredentialBackend() = %v, want %v", err, credentialbackend.ErrUnavailable)
+	}
 }
 
 func TestWindowsPlanDefaultsAndRuntimeGate(t *testing.T) {
