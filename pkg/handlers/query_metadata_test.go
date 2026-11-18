@@ -62,7 +62,7 @@ func TestProductionInventoriesKeepNamesAndPOSIXRecordsSeparate(t *testing.T) {
 	}
 	h.listUsersCacheSet([]byte("stale"), 1)
 	h.listGroupsCacheSet([]byte("stale"), 1)
-	if len(h.listUsersCachePayload) != 0 || len(h.listGroupsCachePayload) != 0 {
+	if len(h.userListCache.payload) != 0 || len(h.groupListCache.payload) != 0 {
 		t.Fatal("production stored an unfenced replay payload")
 	}
 }

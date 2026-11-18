@@ -948,6 +948,9 @@ through the typed identity service. Standalone legacy handlers retain their
 replay conventions, including the legacy group-ID response tail; production
 does not emit that tail.
 
+Legacy user and group list commands keep separate 30-second reply caches.
+Production uses the typed identity service instead of these reply caches.
+
 ### Offline Development Gate
 
 Use Go 1.26.11 and a C compiler for the race detector. Linux InfoPipe tests also
