@@ -1722,6 +1722,30 @@ shuffled configuration race runs, Linux and Windows configuration vet/build,
 Windows test compilation, `gopls` diagnostics, and configured formatting also
 passed. Windows tests were not run natively.
 
+### Configuration automount policy: ordered validation
+
+**Complete.** From `55ae464bdb12b384275d337cabddb29d66697137`, this R4
+batch separates base DN, interval, mount-root, and filesystem-type checks.
+It preserves the host/profile gate, defaults, exact first errors, and zero
+settings on failure. All RDNs are validated before checking that the leaf
+contains an OU attribute. Omitted and explicitly empty allowlists still
+differ, and successful results retain input order without sharing slices
+with the configuration.
+
+The uncapped comparison under the unchanged blocking policy removed one
+cognitive-complexity and one nesting finding per platform, with no new
+diagnostic identities. Configuration totals fell from 30 to 28 on Linux/amd64
+and from 28 to 26 on Windows/amd64. The unchanged root `go.mod` finding is
+outside those totals. Remaining configuration debt and broader blocking lint
+findings stay open.
+
+Twelve new characterization cases passed on the baseline and refactor.
+Qualification passed the configuration, automount, and reconfiguration
+normal suites, three shuffled runs of configuration automount tests under
+the race detector, Linux and Windows configuration vet/build, Windows test
+compilation, `gopls` diagnostics, and configured formatting. Windows tests
+were not run natively.
+
 ### R20 / P2: Archive qualification omits a downstream-selected dependency version
 
 **Complete: delivery tooling only.** Reproduced on `b168d9d` after explicit
@@ -2924,6 +2948,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | Configuration / proxy settings resolution | Five cognitive-complexity and two nesting findings closed per platform; 40→33 Linux / 38→31 Windows, zero new identities |
 | Configuration / profile validation | Profile cognitive-complexity finding closed on both platforms; 33→32 Linux / 31→30 Windows, zero new identities |
 | Configuration / YAML validation | YAML cognitive-complexity and nesting findings closed on both platforms; 32→30 Linux / 30→28 Windows, zero new identities |
+| Configuration / automount policy | Automount cognitive-complexity and nesting findings closed on both platforms; 30→28 Linux / 28→26 Windows, zero new identities |
 | R7 / Phase 16 selected batch | Output/cancellation, malformed LDAP/shared-session and invalidation controls; fixture attribution/cost corrections, residual handoff uncertainty retained |
 | R6 / Phase 17 | Shared LDAP/DNS defaults, checked conversion, boundary/equality controls; preserve intentional wire/configuration/test budget distinctions |
 | R5 / Phase 18 selected batch | Shared DNS/Kerberos listener close/drain/rejoin with real-socket parity |
