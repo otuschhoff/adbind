@@ -2108,6 +2108,11 @@ exits nonzero. This requires `/proc/self/fd`. Terminals, named FIFOs, other
 writers and non-Linux sinks still write synchronously. Shared library
 warnings and Cobra help output are unchanged.
 
+Run `go test ./cmd/krbdiag` for offline regression checks. The command
+entrypoint tests use temporary configuration and keytab fixtures with
+injected KDC discovery. They verify failure status and cleanup without
+contacting a KDC or LDAP server.
+
 ## build-dnsdiag
 Build the DNS subsystem diagnostic helper without CGO.
 
