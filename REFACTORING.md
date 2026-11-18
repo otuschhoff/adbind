@@ -1415,12 +1415,32 @@ callback short writes, cancellation causes, SPN admission, cleanup-only
 failure, and healthy output order.
 
 Only Linux anonymous byte-stream pipes support in-flight write cancellation.
-Other sinks remain synchronous; ordinary errors and shared application
-logging (including optional LDAP trust warnings) retain their existing paths.
+Other sinks remain synchronous. Shared application logging (including
+optional LDAP trust warnings) retains its existing path.
 Offline qualification passed normal tests, 20 shuffled race runs, and vet
 for the diagnostic packages; Linux and Windows changed-line lint and command
 builds passed, and the Windows tests cross-compiled. No live DNS, KDC, or
 directory service was used.
+
+#### Ordinary diagnostic error output on Linux pipes
+
+**Complete for the `krbdiag` and `dnsdiag` command error printers.** Both
+commands reuse the private pipe writer for ordinary stderr errors. A signal
+interrupts an active print; if cancellation has already occurred, the printer
+makes a single nonblocking attempt so a writable pipe can still receive the
+signal message. A full pipe does not delay exit, and a partial message is not
+retried. The original descriptor and exit status 1 are preserved. Canceled
+report/progress failures still suppress a secondary write, even if stderr
+aliases stdout. Other sinks, Cobra help/usage, and shared logs are unchanged.
+
+The active-write and already-canceled full-pipe regressions reproduced on
+the baseline. Offline controls check exit before drain, unchanged descriptor
+flags, exact available output, no replay, and EOF after closing the original
+writer. Existing command tests still check the signal text on a writable
+stderr and the cleanup required before exiting. Both built Linux commands
+also passed an offline blocked-stderr smoke test using only invalid flags.
+Focused normal tests, 20 shuffled race runs, vet, Linux/Windows changed-line
+lint, both platform builds, and Windows test cross-compilation passed.
 
 ### Configuration formatting and exported-contract closure: 50-occurrence target
 

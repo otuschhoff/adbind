@@ -58,11 +58,14 @@ mask a route change. A plan mismatch, failed or empty lookup, cancellation, or
 failed output write ends the diagnostic with nonzero status. Success is
 reported on stdout only after every enabled stage completes. Ctrl+C (and
 SIGTERM on Unix) cancel waits and active DNS exchanges. On Linux, they also
-interrupt stage headings, answer output, and the final report blocked on
-an anonymous byte-stream pipe. A canceled write can leave partial output;
-the command exits nonzero without retrying the write or printing the output
-cancellation back to stderr, which may be the same pipe. The pipe must be
-reopenable through `/proc/self/fd`; failure to reopen it is an output error.
+interrupt stage headings, answer output, the final report, and ordinary
+command errors blocked on an anonymous byte-stream pipe. If the command
+is already canceled, an ordinary error is written only if it can make
+immediate progress, so a signal message can still reach a writable stderr.
+A canceled write can leave partial output; the command exits nonzero
+without retrying or printing the output cancellation back to stderr,
+which may be the same pipe. The pipe must be reopenable through
+`/proc/self/fd`; there is no fallback to a blocking write.
 Local file and OS configuration reads, and writes to other sinks (including
 terminals, named FIFOs, and non-Linux output), are not interrupted.
 Once cancellation has begun, prior signal handling is restored so a second
