@@ -7,11 +7,26 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
-func setCurrentTraceProtocolVersion(packets []stracePacket) {
-	currentTraceProtocolVersion = 0
-	if ver, ok := inferProtocolVersionFromPackets(packets); ok {
-		currentTraceProtocolVersion = ver
+// traceMetadata retains only classification hints, never the raw invocation.
+type traceMetadata struct {
+	version   uint32
+	sidToUID  bool
+	getDCName bool
+	nameToSID bool
+	pamAuth   bool
+}
+
+func recordingMetadata(args []string, packets []stracePacket) traceMetadata {
+	version, _ := inferProtocolVersionFromPackets(packets)
+	meta := traceMetadata{version: version}
+	for _, arg := range args {
+		meta.sidToUID = meta.sidToUID || arg == "-S" || strings.HasPrefix(arg, "--sid-to-uid")
+		meta.getDCName = meta.getDCName || arg == "--getdcname" || strings.HasPrefix(arg, "--getdcname=")
+		meta.nameToSID = meta.nameToSID || arg == "-n" || strings.HasPrefix(arg, "--name-to-sid")
+		meta.pamAuth = meta.pamAuth || arg == "-a" || strings.HasPrefix(arg, "--authenticate") ||
+			strings.HasPrefix(arg, "--krb5auth") || strings.HasPrefix(arg, "--pam-logon")
 	}
+	return meta
 }
 
 func inferProtocolVersionFromPackets(packets []stracePacket) (uint32, bool) {
@@ -57,64 +72,6 @@ func inferProtocolVersionFromPackets(packets []stracePacket) (uint32, bool) {
 	}
 
 	return 0, false
-}
-
-func wbinfoInvocationHasSIDToUID() bool {
-	for _, arg := range currentWbinfoInvocation {
-		if arg == "-S" || strings.HasPrefix(arg, "--sid-to-uid") {
-			return true
-		}
-	}
-	return false
-}
-
-func wbinfoInvocationHasGetDCName() bool {
-	for _, arg := range currentWbinfoInvocation {
-		if arg == "--getdcname" || strings.HasPrefix(arg, "--getdcname=") {
-			return true
-		}
-	}
-	return false
-}
-
-func wbinfoInvocationHasNameToSid() bool {
-	for _, arg := range currentWbinfoInvocation {
-		if arg == "-n" || strings.HasPrefix(arg, "--name-to-sid") {
-			return true
-		}
-	}
-	return false
-}
-
-func wbinfoInvocationHasAuthenticate() bool {
-	for _, arg := range currentWbinfoInvocation {
-		if arg == "-a" || strings.HasPrefix(arg, "--authenticate") {
-			return true
-		}
-	}
-	return false
-}
-
-func wbinfoInvocationHasKrb5Auth() bool {
-	for _, arg := range currentWbinfoInvocation {
-		if strings.HasPrefix(arg, "--krb5auth") {
-			return true
-		}
-	}
-	return false
-}
-
-func wbinfoInvocationHasPamLogon() bool {
-	for _, arg := range currentWbinfoInvocation {
-		if strings.HasPrefix(arg, "--pam-logon") {
-			return true
-		}
-	}
-	return false
-}
-
-func wbinfoInvocationHasCompatCmd13PamAuth() bool {
-	return wbinfoInvocationHasAuthenticate() || wbinfoInvocationHasKrb5Auth() || wbinfoInvocationHasPamLogon()
 }
 
 func hasCompatCmd13PamAuthAgent(req *protocol.WinbinddRequest) bool {
@@ -194,24 +151,24 @@ func maskAuthPassword(value string) string {
 	return "******"
 }
 
-func isCompatCmd13PamAuthRequest(req *protocol.WinbinddRequest) bool {
+func isCompatCmd13PamAuthRequest(meta traceMetadata, req *protocol.WinbinddRequest) bool {
 	if req == nil || req.Cmd != protocol.WINBINDD_LOOKUPNAME {
 		return false
 	}
-	if currentTraceProtocolVersion == 31 {
+	if meta.version == 31 {
 		return true
 	}
-	if !wbinfoInvocationHasCompatCmd13PamAuth() && !hasCompatCmd13PamAuthAgent(req) {
+	if !meta.pamAuth && !hasCompatCmd13PamAuthAgent(req) {
 		return false
 	}
 	return extractCompatCmd13AuthUsername(req) != ""
 }
 
-func isCompatCmd43NetbiosNameRequest(req *protocol.WinbinddRequest) bool {
+func isCompatCmd43NetbiosNameRequest(meta traceMetadata, req *protocol.WinbinddRequest) bool {
 	if req == nil || req.Cmd != protocol.WINBINDD_ALLOCATE_UID {
 		return false
 	}
-	if !wbinfoInvocationHasNameToSid() {
+	if !meta.nameToSID {
 		return false
 	}
 	user := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
@@ -221,7 +178,7 @@ func isCompatCmd43NetbiosNameRequest(req *protocol.WinbinddRequest) bool {
 	return true
 }
 
-func remapRequestForLiveCompat(raw []byte) []byte {
+func remapRequestForLiveCompat(meta traceMetadata, raw []byte) []byte {
 	if len(raw) < 8 {
 		return raw
 	}
@@ -230,13 +187,13 @@ func remapRequestForLiveCompat(raw []byte) []byte {
 		return raw
 	}
 
-	if isCompatCmd43NetbiosNameRequest(req) {
+	if isCompatCmd43NetbiosNameRequest(meta, req) {
 		remapped := append([]byte(nil), raw...)
 		binary.LittleEndian.PutUint32(remapped[4:8], protocol.WINBINDD_NETBIOS_NAME)
 		return remapped
 	}
 
-	if !isCompatCmd13PamAuthRequest(req) {
+	if !isCompatCmd13PamAuthRequest(meta, req) {
 		return raw
 	}
 
@@ -279,11 +236,11 @@ func extractGetDCNameTargetDomain(req *protocol.WinbinddRequest) string {
 	return ""
 }
 
-func isCompatGetDCNameRequest(req *protocol.WinbinddRequest) bool {
+func isCompatGetDCNameRequest(meta traceMetadata, req *protocol.WinbinddRequest) bool {
 	if req == nil || req.Cmd != protocol.WINBINDD_GETPWENT {
 		return false
 	}
-	if wbinfoInvocationHasGetDCName() {
+	if meta.getDCName {
 		return true
 	}
 	user := protocol.ExtractString(req.Agent[:])
@@ -297,11 +254,11 @@ func isCompatGetDCNameRequest(req *protocol.WinbinddRequest) bool {
 	return strings.Contains(domain, ".")
 }
 
-func isGetDCNameCommand(cmd uint32) bool {
+func isGetDCNameCommand(meta traceMetadata, cmd uint32) bool {
 	if cmd == protocol.WINBINDD_GETDCNAME {
 		return true
 	}
-	return cmd == protocol.WINBINDD_GETPWENT && wbinfoInvocationHasGetDCName()
+	return cmd == protocol.WINBINDD_GETPWENT && meta.getDCName
 }
 
 func extractGetUserSIDsSID(req *protocol.WinbinddRequest, raw []byte) string {
@@ -384,14 +341,14 @@ func parseSID2XIDExtra(extra []byte) (byte, uint32, bool) {
 	return parseXIDToken(token)
 }
 
-func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
+func commandNameForRequest(meta traceMetadata, req *protocol.WinbinddRequest, raw []byte) string {
 	if req == nil {
 		return "UNKNOWN"
 	}
-	if isCompatCmd13PamAuthRequest(req) {
+	if isCompatCmd13PamAuthRequest(meta, req) {
 		return "WINBINDD_PAM_AUTH"
 	}
-	if isCompatCmd43NetbiosNameRequest(req) {
+	if isCompatCmd43NetbiosNameRequest(meta, req) {
 		return "WINBINDD_NETBIOS_NAME"
 	}
 	if req.Cmd == compatWinbinddGetPwSid {
@@ -406,25 +363,25 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 	if isCompatGetSidAliasesCmd(req.Cmd) {
 		return "WINBINDD_GETSIDALIASES"
 	}
-	if isCompatGetDCNameRequest(req) {
+	if isCompatGetDCNameRequest(meta, req) {
 		return "WINBINDD_GETDCNAME"
 	}
 	if req.Cmd == protocol.WINBINDD_PING {
-		if _, ok := extractSIDToUIDSideband(req, raw); ok || wbinfoInvocationHasSIDToUID() {
+		if _, ok := extractSIDToUIDSideband(req, raw); ok || meta.sidToUID {
 			return "WINBINDD_SID2XID"
 		}
 	}
 	return commandName(req.Cmd)
 }
 
-func commandNameForResponse(cmd uint32, extra []byte) string {
-	if cmd == protocol.WINBINDD_LOOKUPNAME && (currentTraceProtocolVersion == 31 || wbinfoInvocationHasCompatCmd13PamAuth()) {
+func commandNameForResponse(meta traceMetadata, cmd uint32, extra []byte) string {
+	if cmd == protocol.WINBINDD_LOOKUPNAME && (meta.version == 31 || meta.pamAuth) {
 		return "WINBINDD_PAM_AUTH"
 	}
-	if isGetDCNameCommand(cmd) {
+	if isGetDCNameCommand(meta, cmd) {
 		return "WINBINDD_GETDCNAME"
 	}
-	if cmd == protocol.WINBINDD_ALLOCATE_UID && wbinfoInvocationHasNameToSid() {
+	if cmd == protocol.WINBINDD_ALLOCATE_UID && meta.nameToSID {
 		return "WINBINDD_NETBIOS_NAME"
 	}
 	if cmd == compatWinbinddGetPwSid {
@@ -440,7 +397,7 @@ func commandNameForResponse(cmd uint32, extra []byte) string {
 		return "WINBINDD_GETSIDALIASES"
 	}
 	if cmd == protocol.WINBINDD_PING {
-		if _, _, ok := parseSID2XIDExtra(extra); ok || wbinfoInvocationHasSIDToUID() {
+		if _, _, ok := parseSID2XIDExtra(extra); ok || meta.sidToUID {
 			return "WINBINDD_SID2XID"
 		}
 	}
@@ -450,7 +407,7 @@ func commandNameForResponse(cmd uint32, extra []byte) string {
 	return commandName(cmd)
 }
 
-func resolveEffectiveResponseCmd(cmd uint32, cmdName string) uint32 {
+func resolveEffectiveResponseCmd(meta traceMetadata, cmd uint32, cmdName string) uint32 {
 	if cmdName == "WINBINDD_PAM_AUTH" {
 		return protocol.WINBINDD_PAM_AUTH
 	}
@@ -469,7 +426,7 @@ func resolveEffectiveResponseCmd(cmd uint32, cmdName string) uint32 {
 	if cmdName == "WINBINDD_GETUSERDOMGROUPS" || cmd == compatWinbinddGetUserDomGroups {
 		return protocol.WINBINDD_GETUSERSIDS
 	}
-	if isGetDCNameCommand(cmd) {
+	if isGetDCNameCommand(meta, cmd) {
 		return protocol.WINBINDD_GETDCNAME
 	}
 	return cmd

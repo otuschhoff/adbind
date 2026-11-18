@@ -2191,8 +2191,25 @@ interleaved command construction, the default, explicit enabling and
 disabling, and existing redaction controls. Shuffled decoder and protocol
 tests, ten shuffled decoder race runs, scoped vet, changed-line blocking
 lint, Linux command builds, and Windows amd64 cross-compilation passed.
-This does not make the decoder's remaining trace metadata safe for
-concurrent execution.
+
+**Decoder recording metadata ownership.** At `d51d295`, a nested `show`
+could overwrite an outer report's invocation hints or protocol version.
+In `compare`, target hints could also change reference attribute decoding
+after packet collection. These inputs are now recording-local values that
+retain only classification hints and the detected version, not invocation
+arguments. Comparison packets carry their own metadata through rendering;
+`live-test` uses the reference metadata through preflight, wire remapping,
+and report rendering, including for the response to the replayed request.
+Replay admission, targets, framing, and retries are unchanged.
+
+Offline regressions exercise nested and concurrent reports, attribute
+ownership in both comparison directions, redaction, and exact replay
+request bytes and exchange counts with an in-memory peer. Three shuffled
+decoder and protocol test runs, ten shuffled decoder race runs, scoped vet,
+Linux command builds, and Windows amd64 compile-only tests passed. The
+changed-line lint profile still flags 17 inherited findings at touched
+declarations or call sites, checked against the baseline. This slice does
+not qualify live services or native Windows execution.
 
 #### Configuration filesystem causes (2026-11-17)
 

@@ -11,14 +11,14 @@ func (r *reportOutput) printInvocation(label string, args []string) {
 }
 
 func replayComparisonNote(packet comparePacket, note string) string {
-	if packet.redact || sensitiveCommand(packet.cmd, packet.cmdName) {
+	if packet.redact || sensitiveCommand(packet.meta, packet.cmd, packet.cmdName) {
 		return "allowed compatibility variation; details redacted"
 	}
 	return note
 }
 
-func sensitiveCommand(cmd uint32, name string) bool {
-	if sensitivePacket(name) || wbinfoInvocationHasCompatCmd13PamAuth() {
+func sensitiveCommand(meta traceMetadata, cmd uint32, name string) bool {
+	if sensitivePacket(name) || meta.pamAuth {
 		return true
 	}
 	// Diagnostic traces mix legacy and native numbering. An ambiguous wire

@@ -1636,6 +1636,9 @@ can leave a partial report. `live-test` stops before sending another request
 if report output fails. A failed report does not undo requests already sent.
 Packet hexdumps are off by default. Pass `--dump-packet` to include them in
 decoded packet details; it does not override redaction.
+`compare` interprets each recording with its own invocation hints and
+detected protocol version. A credential-bearing packet on either side
+still redacts the paired payloads.
 
 **Replay migration and safety contract:** previous versions silently tried
 `config.yaml` and then the system winbind socket. There is now **no default

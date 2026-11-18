@@ -165,8 +165,7 @@ func (r *reportOutput) run(path string, filter map[int]bool, cmdFilter map[uint3
 	if err != nil {
 		return err
 	}
-	currentWbinfoInvocation = append([]string(nil), args...)
-	setCurrentTraceProtocolVersion(packets)
+	meta := recordingMetadata(args, packets)
 
 	if len(args) > 0 {
 		r.printInvocation("wbinfo", args)
@@ -176,10 +175,10 @@ func (r *reportOutput) run(path string, filter map[int]bool, cmdFilter map[uint3
 	}
 
 	// First pass: count valid packets (those that won't be filtered)
-	validPacketCount := countValidPackets(packets, filter, waitForFirstWrite, filterText)
+	validPacketCount := countValidPackets(meta, packets, filter, waitForFirstWrite, filterText)
 	r.printf("packets: %d\n", validPacketCount)
 
-	commonIDs := collectCommonUIDGID(packets)
+	commonIDs := collectCommonUIDGID(meta, packets)
 	if commonIDs != nil {
 		r.printf("common uid/gid: uid=%d gid=%d\n", commonIDs.uid, commonIDs.gid)
 	}
@@ -244,13 +243,13 @@ func (r *reportOutput) run(path string, filter map[int]bool, cmdFilter map[uint3
 			}
 
 			if req, err := protocol.ParseRequest(data); err == nil {
-				if merged, sidebandUntil := appendRequestSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+				if merged, sidebandUntil := appendRequestSideband(meta, packets, i, data, req); sidebandUntil > consumedUntil {
 					data = merged
 					consumedUntil = sidebandUntil
 				}
 				currentCmd = req.Cmd
 				lastCmd = currentCmd
-				lastCmdName = commandNameForRequest(req, data)
+				lastCmdName = commandNameForRequest(meta, req, data)
 				shouldShow = len(cmdFilter) == 0 || cmdFilter[currentCmd]
 			} else {
 				shouldShow = false
@@ -303,12 +302,12 @@ func (r *reportOutput) run(path string, filter map[int]bool, cmdFilter map[uint3
 
 		switch pkt.op {
 		case "write":
-			_, err := r.decodeRequest(data, currentCmd, commonIDs)
+			_, err := r.decodeRequest(meta, data, currentCmd, commonIDs)
 			if err != nil {
 				r.printf("  decode error: %v\n", err)
 			}
 		case "read":
-			if err := r.decodeResponse(data, lastCmd, lastCmdName); err != nil {
+			if err := r.decodeResponse(meta, data, lastCmd, lastCmdName); err != nil {
 				r.printf("  decode error: %v\n", err)
 			}
 		}
@@ -318,6 +317,7 @@ func (r *reportOutput) run(path string, filter map[int]bool, cmdFilter map[uint3
 }
 
 type comparePacket struct {
+	meta      traceMetadata
 	op        string
 	data      []byte
 	line      int
@@ -348,10 +348,6 @@ const (
 	compatWinbinddGetSidAliasesV2 uint32 = 47
 )
 
-var currentWbinfoInvocation []string
-
-var currentTraceProtocolVersion uint32
-
 func (r *reportOutput) printPacketSummaryList(label string, packets []comparePacket) {
 	for _, pkt := range packets {
 		cmdDesc := fmt.Sprintf("%d (%s)", pkt.cmd, pkt.cmdName)
@@ -361,7 +357,7 @@ func (r *reportOutput) printPacketSummaryList(label string, packets []comparePac
 
 // countValidPackets counts how many packets will be displayed (not filtered out).
 // This is used to display the total count at the beginning and to number packets correctly.
-func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirstWrite bool, filterText bool) int {
+func countValidPackets(meta traceMetadata, packets []stracePacket, filter map[int]bool, waitForFirstWrite bool, filterText bool) int {
 	count := 0
 	var lastWriteWasELF bool
 	var foundFirstWrite bool
@@ -407,7 +403,7 @@ func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirst
 				continue
 			}
 			if req, err := protocol.ParseRequest(data); err == nil {
-				if _, sidebandUntil := appendRequestSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+				if _, sidebandUntil := appendRequestSideband(meta, packets, i, data, req); sidebandUntil > consumedUntil {
 					consumedUntil = sidebandUntil
 				}
 				shouldShow = true // Write packets passed packet filter, consider them valid for counting
@@ -513,7 +509,7 @@ func isValidWinbindResponse(data []byte) bool {
 	return true
 }
 
-func collectCommonUIDGID(packets []stracePacket) *uidGidInfo {
+func collectCommonUIDGID(meta traceMetadata, packets []stracePacket) *uidGidInfo {
 	var common *uidGidInfo
 	for i := 0; i < len(packets); i++ {
 		pkt := packets[i]
@@ -538,7 +534,7 @@ func collectCommonUIDGID(packets []stracePacket) *uidGidInfo {
 		if err != nil {
 			continue
 		}
-		if merged, sidebandUntil := appendRequestSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+		if merged, sidebandUntil := appendRequestSideband(meta, packets, i, data, req); sidebandUntil > consumedUntil {
 			data = merged
 			consumedUntil = sidebandUntil
 			i = consumedUntil
