@@ -3,6 +3,7 @@
 package join
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,135 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 )
+
+func TestSPNDeleteThroughOperationDirectory(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name         string
+		reply        uint16
+		cancelReply  bool
+		stillPresent bool
+	}{
+		{name: "absent", reply: ldap.LDAPResultNoSuchAttribute},
+		{name: "absent reply but still present", reply: ldap.LDAPResultNoSuchAttribute, stillPresent: true},
+		{name: "canceled with absent reply", reply: ldap.LDAPResultNoSuchAttribute, cancelReply: true},
+		{name: "access denied", reply: ldap.LDAPResultInsufficientAccessRights},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			const (
+				base = "DC=example,DC=com"
+				spn  = "HTTP/host1.example.com"
+			)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tx, original := recoveryFixture(t)
+			t.Cleanup(func() {
+				if err := tx.finish(); err != nil {
+					t.Error(err)
+				}
+			})
+			entry := testComputerEntry()
+			_, guid, err := computerIdentityValues(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := "<GUID=" + guid + ">"
+			values := make(map[string][]string, len(entry.Attributes))
+			for _, attribute := range entry.Attributes {
+				values[attribute.Name] = attribute.Values
+			}
+			if !tt.stillPresent {
+				delete(values, "servicePrincipalName")
+			}
+			var modifies, searches atomic.Int32
+			server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+				op := packet.Children[1]
+				switch op.Tag { //nolint:exhaustive // Only LDAP application requests are relevant to this peer.
+				case ldap.ApplicationBindRequest:
+					return ldaptest.Result(packet, ldap.ApplicationBindResponse, ldap.LDAPResultSuccess)
+				case ldap.ApplicationModifyRequest:
+					modifies.Add(1)
+					assertSPNDeleteRequest(t, op, target, spn)
+					if tt.cancelReply {
+						// Force both the LDAP reply and context error through Modify's join.
+						cancel()
+					}
+					return ldaptest.Result(packet, ldap.ApplicationModifyResponse, tt.reply)
+				case ldap.ApplicationSearchRequest:
+					searches.Add(1)
+					return ldaptest.Search(packet, ldap.NewEntry(entry.DN, values))
+				default:
+					t.Errorf("unexpected LDAP request tag %d", op.Tag)
+					return nil
+				}
+			})
+			ca := filepath.Join(filepath.Dir(tx.record.Keytab), "ca.pem")
+			if writeErr := os.WriteFile(ca, server.CAPEM, 0o600); writeErr != nil {
+				t.Fatal(writeErr)
+			}
+			conn, err := connectAdminLDAPContext(ctx, server.URL, "127.0.0.1", "admin@example.com", "fixture admin", ca)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			}()
+			conn.SetTimeout(5 * time.Second)
+			directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
+			removed, err := deleteSPNFromComputer(directory, target, spn)
+			if removed || modifies.Load() != 1 || searches.Load() != 0 || server.PlainOperations.Load() != 0 {
+				t.Fatalf("delete = (%t, %v), modifies=%d, searches=%d, plaintext=%d", removed, err,
+					modifies.Load(), searches.Load(), server.PlainOperations.Load())
+			}
+			switch {
+			case tt.cancelReply || tt.reply != ldap.LDAPResultNoSuchAttribute:
+				result, ok := errors.AsType[*ldap.Error](err)
+				if !ok || result.ResultCode != tt.reply || errors.Is(err, context.Canceled) != tt.cancelReply {
+					t.Fatalf("delete discarded rejection or cancellation: %v", err)
+				}
+			case err != nil:
+				t.Fatalf("already-absent delete failed: %v", err)
+			default:
+				readErr := verifySPNDirectoryState(directory, base, "HOST1$", entry, spn, false)
+				if (readErr != nil) != tt.stillPresent || searches.Load() != 1 || modifies.Load() != 1 {
+					t.Fatalf("readback = %v, modifies=%d, searches=%d", readErr, modifies.Load(), searches.Load())
+				}
+				if tt.stillPresent && !strings.Contains(readErr.Error(), "protected SPN readback does not confirm") {
+					t.Fatalf("readback failed for the wrong reason: %v", readErr)
+				}
+			}
+			if tx.record.Stage != "attributes_attempted" {
+				t.Fatalf("delete recorded confirmation without publication checks: %s", tx.record.Stage)
+			}
+			active, err := os.ReadFile(tx.record.Keytab)
+			if err != nil || !bytes.Equal(active, original) {
+				t.Fatalf("delete helper altered the active keytab: %v", err)
+			}
+		})
+	}
+}
+
+func assertSPNDeleteRequest(t *testing.T, op *ber.Packet, target, spn string) {
+	t.Helper()
+	if len(op.Children) != 2 || op.Children[0].Value != target || len(op.Children[1].Children) != 1 {
+		t.Error("expected a single change on the GUID-pinned computer")
+		return
+	}
+	change := op.Children[1].Children[0]
+	if len(change.Children) != 2 || change.Children[0].Value != int64(ldap.DeleteAttribute) {
+		t.Error("expected a delete change")
+		return
+	}
+	attribute := change.Children[1]
+	if len(attribute.Children) != 2 || attribute.Children[0].Value != "servicePrincipalName" ||
+		len(attribute.Children[1].Children) != 1 || attribute.Children[1].Children[0].Value != spn {
+		t.Error("expected deletion of exactly the requested SPN")
+	}
+}
 
 func TestPasswordWireIntentAndAmbiguousFailureRetainKeys(t *testing.T) {
 	for _, failure := range []string{"none", "before_submission", "reply_error", "after_reply"} {

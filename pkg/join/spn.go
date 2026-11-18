@@ -462,7 +462,10 @@ func deleteSPNFromComputer(conn computerDirectory, computerDN string, spn string
 	modReq := ldap.NewModifyRequest(computerDN, nil)
 	modReq.Delete("servicePrincipalName", []string{spn})
 	if err := conn.Modify(modReq); err != nil {
-		if ldapErr, ok := err.(*ldap.Error); ok && ldapErr.ResultCode == ldap.LDAPResultNoSuchAttribute {
+		// Modify can join a known LDAP reply with cancellation. Do not mask it.
+		interrupted := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+		ldapErr, ok := errors.AsType[*ldap.Error](err)
+		if !interrupted && ok && ldapErr.ResultCode == ldap.LDAPResultNoSuchAttribute {
 			return false, nil
 		}
 		return false, fmt.Errorf("delete SPN %s from %s: %w", spn, computerDN, err)

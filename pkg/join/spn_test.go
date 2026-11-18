@@ -2,6 +2,9 @@ package join
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,8 +13,47 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
+
+func TestDeleteSPNFromComputer(t *testing.T) {
+	t.Parallel()
+
+	absent := ldap.NewError(ldap.LDAPResultNoSuchAttribute, errors.New("fixture absent attribute"))
+	rejected := ldap.NewError(ldap.LDAPResultInsufficientAccessRights, errors.New("fixture access denied"))
+	transport := errors.New("fixture transport failure")
+	for _, tt := range []struct {
+		name    string
+		reply   error
+		wantErr error
+		removed bool
+	}{
+		{name: "applied", removed: true},
+		{name: "bare absent", reply: absent},
+		{name: "wrapped absent", reply: fmt.Errorf("operation: %w", errors.Join(nil, absent))},
+		{name: "canceled with absent reply", reply: errors.Join(context.Canceled, absent), wantErr: context.Canceled},
+		{name: "expired with absent reply", reply: errors.Join(context.DeadlineExceeded, absent), wantErr: context.DeadlineExceeded},
+		{name: "unrelated LDAP rejection", reply: errors.Join(nil, rejected), wantErr: rejected},
+		{name: "transport failure", reply: transport, wantErr: transport},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			directory := &testComputerDirectory{writeError: tt.reply}
+			removed, err := deleteSPNFromComputer(directory, "CN=fixture", "HTTP/fixture.example.com")
+			if removed != tt.removed || !errors.Is(err, tt.wantErr) {
+				t.Fatalf("delete = (%t, %v), want (%t, cause %v)", removed, err, tt.removed, tt.wantErr)
+			}
+			if tt.wantErr != nil && !errors.Is(err, tt.reply) {
+				t.Fatalf("delete discarded original error chain: %v", err)
+			}
+			if len(directory.modifies) != 1 || len(directory.searches) != 0 {
+				t.Fatalf("got %d modifies and %d searches, want one modify and no searches", len(directory.modifies), len(directory.searches))
+			}
+		})
+	}
+}
 
 func TestParseSPNKeytabPrincipal(t *testing.T) {
 	principal, realm := parseSPNKeytabPrincipal("HTTP/web01.example.com", "EXAMPLE.COM")
