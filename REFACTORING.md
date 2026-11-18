@@ -2136,7 +2136,7 @@ not newly demonstrated runtime defects.
 | gosec | Root Linux: 1,087 test / 281 other; SDK: 34 / 25. Prioritize reachable trust/input/file/crypto contracts with source/caller evidence. Scanner labels alone are not verified vulnerabilities or permission to change trust behavior |
 | Complexity / length / order / interfaces | Use cyclop, gocognit, funlen, lll, funcorder and interfacebloat as R5/R7 inspection signals; establish parity before splitting a semantic owner or frozen protocol declaration |
 | Constants / modernization / allocation / logging | Keep wire values, test thresholds and defaults distinct; preserve Go minimum, evaluation/error semantics and public API before acting on mnd/goconst/modernize/exptostd/perfsprint/prealloc/unparam/unused/usestdlibvars/sloglint |
-| Command output | [Decoder renderer](cmd/strace-decode/main.go):172,297 and [packet rendering](cmd/strace-decode/packet_decode.go):1324,1329 ignore output failures; inspect returned status and add closed/short-writer controls. This does not reopen R1's completed replay safety contract |
+| Command output | `strace-decode` report output complete below; Cobra-generated help and usage are separate |
 | Shutdown/publication errors | Prioritize real owner failure contracts; R15/R18/R19 now have distinct findings. Do not mechanically return every cleanup error |
 | Network deadlines/writes | Separate fallible setup/wire I/O from bounded in-memory parsing; preserve framing, cancellation and ownership |
 | Typed causes | Configuration filesystem and diagnosed Kerberos returned-cause batches below complete. Continue with legacy per-candidate error aggregation and other origin owners; inspect recursive/multi-error classification before replacing it |
@@ -2155,6 +2155,33 @@ new-code-only baseline, bulk analyzer enablement or unsupported default-clean
 claim. The approved expansion is automatic reporting, not blanket remediation
 or a weakening of the blocking policy. `makezero`'s initialized wire-header findings are not a mandate to
 change packet construction.
+
+#### Decoder report output (2026-11-18)
+
+With stdout redirected to `/dev/full`, built `show` and `compare` commands
+at `c35b484` exited 0. Both now exit 1 and report the write cause on stderr.
+An invocation-local [report writer](cmd/strace-decode/report.go) preserves
+the first write error, treats a short count without an error as
+`io.ErrShortWrite`, and never retries output. Successful Linux reports,
+including decoded packets and hexdumps, matched the baseline byte-for-byte
+both under redirection and on an ANSI pseudo-terminal.
+
+Offline writer tests cover immediate and packet-level failures.
+An in-memory replay control verifies exact exchange counts before and
+after a report failure and when only the final summary fails. A report
+failure cannot send the next request or undo an earlier one. Target
+selection, preflight, redaction and request retry policy are unchanged.
+Normal and race tests, scoped vet, Linux builds and Windows amd64
+compilation passed; native Windows console rendering and live services
+were not qualified. Styled fields now send ANSI sequences through the
+checked writer rather than the legacy Windows console translation path.
+OS-level broken-pipe signal behavior is unchanged.
+
+The duplicate-preserving Linux decoder lint inventory dropped from 342
+to 172 findings (`forbidigo` 166 to 0, `errcheck` 25 to 22, `nilaway` 5
+to 4). The blocking changed-line run still reports seven existing
+high-complexity functions at their updated declarations and one existing
+unused parameter; retained parser and rendering debt was not suppressed.
 
 #### Configuration filesystem causes (2026-11-17)
 

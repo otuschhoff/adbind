@@ -17,7 +17,7 @@ import (
 
 const dcNameVariationLookupTimeout = 5 * time.Second
 
-func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
+func (r *reportOutput) compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
 	refArgs, refPackets, err := parseStrace(refPath)
 	if err != nil {
 		return err
@@ -29,10 +29,13 @@ func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFi
 	}
 
 	if len(refArgs) > 0 {
-		printInvocation("reference", refArgs)
+		r.printInvocation("reference", refArgs)
 	}
 	if len(targetArgs) > 0 {
-		printInvocation("target", targetArgs)
+		r.printInvocation("target", targetArgs)
+	}
+	if r.err != nil {
+		return r.err
 	}
 
 	currentWbinfoInvocation = append([]string(nil), refArgs...)
@@ -42,36 +45,45 @@ func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFi
 	setCurrentTraceProtocolVersion(targetPackets)
 	targetComparable := collectComparablePackets(targetPackets, filter, cmdFilter, waitForFirstWrite, filterText)
 
-	fmt.Printf("reference packets: %d\n", len(refComparable))
-	fmt.Printf("target packets: %d\n", len(targetComparable))
+	r.printf("reference packets: %d\n", len(refComparable))
+	r.printf("target packets: %d\n", len(targetComparable))
 
 	compareCount := len(refComparable)
 	if len(targetComparable) < compareCount {
 		compareCount = len(targetComparable)
 	}
 
-	for i := 0; i < compareCount; i++ {
-		printPacketComparison(i+1, refComparable[i], targetComparable[i])
+	for i, ref := range refComparable {
+		if i >= len(targetComparable) || r.err != nil {
+			break
+		}
+		r.printPacketComparison(i+1, ref, targetComparable[i])
 	}
 
 	if len(refComparable) > compareCount {
-		fmt.Printf("\nextra reference packets: %d\n", len(refComparable)-compareCount)
-		printPacketSummaryList("ref", refComparable[compareCount:])
+		r.printf("\nextra reference packets: %d\n", len(refComparable)-compareCount)
+		r.printPacketSummaryList("ref", refComparable[compareCount:])
 	}
 	if len(targetComparable) > compareCount {
-		fmt.Printf("\nextra target packets: %d\n", len(targetComparable)-compareCount)
-		printPacketSummaryList("target", targetComparable[compareCount:])
+		r.printf("\nextra target packets: %d\n", len(targetComparable)-compareCount)
+		r.printPacketSummaryList("target", targetComparable[compareCount:])
 	}
 
-	return nil
+	return r.err
 }
 
 // liveTest sends requests from a strace to the live winbind pipe and compares responses
-func liveTest(ctx context.Context, options replayOptions, refPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool, ignoreCmdMismatch map[uint32]bool) error {
-	return liveTestWithDial(ctx, options, refPath, filter, cmdFilter, waitForFirstWrite, filterText, ignoreCmdMismatch, (&net.Dialer{}).DialContext)
+func (r *reportOutput) liveTest(ctx context.Context, options replayOptions, refPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool, ignoreCmdMismatch map[uint32]bool) error {
+	return r.liveTestWithDial(ctx, options, refPath, filter, cmdFilter, waitForFirstWrite, filterText, ignoreCmdMismatch, (&net.Dialer{}).DialContext)
 }
 
-func liveTestWithDial(ctx context.Context, options replayOptions, refPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool, ignoreCmdMismatch map[uint32]bool, dial func(context.Context, string, string) (net.Conn, error)) error {
+func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptions, refPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool, ignoreCmdMismatch map[uint32]bool, dial func(context.Context, string, string) (net.Conn, error)) (resultErr error) {
+	defer func() {
+		if resultErr == nil && r.err != nil {
+			resultErr = ctx.Err()
+		}
+		resultErr = r.joinError(resultErr)
+	}()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -87,7 +99,10 @@ func liveTestWithDial(ctx context.Context, options replayOptions, refPath string
 	setCurrentTraceProtocolVersion(refPackets)
 
 	if len(refArgs) > 0 {
-		printInvocation("reference", refArgs)
+		r.printInvocation("reference", refArgs)
+	}
+	if r.err != nil {
+		return nil
 	}
 
 	refComparable := collectComparablePackets(refPackets, filter, cmdFilter, waitForFirstWrite, filterText)
@@ -122,33 +137,39 @@ func liveTestWithDial(ctx context.Context, options replayOptions, refPath string
 	}
 	defer conn.Close()
 
-	fmt.Printf("connected to winbind pipe\n")
+	r.printf("connected to winbind pipe\n")
 
-	fmt.Printf("reference packets to test: %d\n", len(refComparable))
+	r.printf("reference packets to test: %d\n", len(refComparable))
 
 	matched := 0
 	ignored := 0
 	for i := 0; i < len(refComparable); i += 2 {
+		if r.err != nil {
+			return nil
+		}
 		packetNum := i/2 + 1
 		refPkt := refComparable[i]
 		refResp := refComparable[i+1]
 
 		// Send request to live winbind
-		fmt.Printf("\npacket %d: Sending %s request (cmd=%d)\n", packetNum, refPkt.op, refPkt.cmd)
+		r.printf("\npacket %d: Sending %s request (cmd=%d)\n", packetNum, refPkt.op, refPkt.cmd)
 		if reqAttrs := extractRequestAttributes(refPkt.data, false); !sensitiveCommand(refPkt.cmd, refPkt.cmdName) && reqAttrs != nil {
 			if targetName, ok := reqAttrs["target_name"]; ok {
-				fmt.Printf("  request target_name: %s\n", targetName)
+				r.printf("  request target_name: %s\n", targetName)
 			} else if authUser, ok := reqAttrs["auth_username"]; ok {
-				fmt.Printf("  request auth_username: %s\n", authUser)
+				r.printf("  request auth_username: %s\n", authUser)
 			} else if targetSID, ok := reqAttrs["target_sid"]; ok {
-				fmt.Printf("  request target_sid: %s\n", targetSID)
+				r.printf("  request target_sid: %s\n", targetSID)
 			} else if domainSID, ok := reqAttrs["request_domain_sid"]; ok {
-				fmt.Printf("  request domain_sid: %s\n", domainSID)
+				r.printf("  request domain_sid: %s\n", domainSID)
 			} else if agentLookup, ok := reqAttrs["agent_lookup"]; ok {
-				fmt.Printf("  request agent_lookup: %s\n", agentLookup)
+				r.printf("  request agent_lookup: %s\n", agentLookup)
 			}
 		}
 
+		if r.err != nil {
+			return nil
+		}
 		requestToSend := remapRequestForLiveCompat(refPkt.data)
 		liveResponse, err := replayExchange(ctx, conn, requestToSend, options.timeout)
 		if err != nil {
@@ -157,59 +178,59 @@ func liveTestWithDial(ctx context.Context, options replayOptions, refPath string
 
 		// Compare responses
 		if bytes.Equal(liveResponse, refResp.data) {
-			fmt.Printf("  response matches reference ✓\n")
+			r.printf("  response matches reference ✓\n")
 		} else if ok, hint := allowWinbindGarbageDiff(refPkt.cmd, refResp.data, liveResponse); ok {
-			fmt.Printf("  response matches reference ✓ (%s)\n", replayComparisonNote(refPkt, hint))
+			r.printf("  response matches reference ✓ (%s)\n", replayComparisonNote(refPkt, hint))
 		} else if ok, note := allowInfoVersionOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
-			fmt.Printf("  note: %s\n", replayComparisonNote(refPkt, note))
+			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
 		} else if ok, note := allowInterfaceVersionOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
-			fmt.Printf("  note: %s\n", replayComparisonNote(refPkt, note))
+			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
 		} else if ok, note := allowLookupNameNotFoundStructVersionVariation(refPkt.cmd, refResp.data, liveResponse); ok {
-			fmt.Printf("  note: %s\n", replayComparisonNote(refPkt, note))
+			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
 		} else if ok, note := allowCmd43ResponseMismatch(refPkt.cmd, refResp.data, liveResponse); ok {
-			fmt.Printf("  note: %s\n", replayComparisonNote(refPkt, note))
+			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
 		} else if ok, note := allowDomainInfoDNSCaseOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
-			fmt.Printf("  note: %s\n", replayComparisonNote(refPkt, note))
+			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
 		} else if ok, note := allowGetDCNameVariation(ctx, options.timeout, refPkt, liveResponse); ok {
-			fmt.Printf("  response VARIATION ~\n\n")
-			fmt.Printf("  %s\n", color.New(color.Bold, color.FgYellow).Sprint("RESPONSE VARIATION"))
-			fmt.Printf("  note: %s\n", replayComparisonNote(refPkt, note))
+			r.printf("  response VARIATION ~\n\n")
+			r.printf("  %s\n", color.New(color.Bold, color.FgYellow).Sprint("RESPONSE VARIATION"))
+			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
 		} else {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			// Mismatch detected - show detailed comparison
-			fmt.Printf("  response MISMATCH ✗\n\n")
-			fmt.Printf("  %s\n", color.New(color.Bold, color.FgRed).Sprint("RESPONSE MISMATCH"))
-			fmt.Printf("  reference length: %d bytes\n", len(refResp.data))
-			fmt.Printf("  live length: %d bytes\n", len(liveResponse))
+			r.printf("  response MISMATCH ✗\n\n")
+			r.printf("  %s\n", color.New(color.Bold, color.FgRed).Sprint("RESPONSE MISMATCH"))
+			r.printf("  reference length: %d bytes\n", len(refResp.data))
+			r.printf("  live length: %d bytes\n", len(liveResponse))
 			if refPkt.redact || sensitiveCommand(refPkt.cmd, refPkt.cmdName) {
-				fmt.Println("  credential-bearing or ambiguous payloads redacted")
+				r.println("  credential-bearing or ambiguous payloads redacted")
 				if ignoreCmdMismatch[refPkt.cmd] {
-					fmt.Printf("  MISMATCH IGNORED: cmd %d\n", refPkt.cmd)
+					r.printf("  MISMATCH IGNORED: cmd %d\n", refPkt.cmd)
 					ignored++
 					continue
 				}
 				return fmt.Errorf("response mismatch at packet %d", packetNum)
 			}
 
-			fmt.Printf("\n  reference request:\n")
-			if _, err := decodeRequest(refPkt.data, refPkt.cmd, nil); err != nil {
-				fmt.Printf("    error decoding: %v\n", err)
+			r.printf("\n  reference request:\n")
+			if _, err := r.decodeRequest(refPkt.data, refPkt.cmd, nil); err != nil {
+				r.printf("    error decoding: %v\n", err)
 			}
 
 			// Decode both responses
-			fmt.Printf("\n  reference response:\n")
-			if err := decodeResponse(refResp.data, refPkt.cmd, refResp.cmdName); err != nil {
-				fmt.Printf("    error decoding: %v\n", err)
+			r.printf("\n  reference response:\n")
+			if err := r.decodeResponse(refResp.data, refPkt.cmd, refResp.cmdName); err != nil {
+				r.printf("    error decoding: %v\n", err)
 			}
 
-			fmt.Printf("\n  live response:\n")
-			if err := decodeResponse(liveResponse, refPkt.cmd, refResp.cmdName); err != nil {
-				fmt.Printf("    error decoding: %v\n", err)
+			r.printf("\n  live response:\n")
+			if err := r.decodeResponse(liveResponse, refPkt.cmd, refResp.cmdName); err != nil {
+				r.printf("    error decoding: %v\n", err)
 			}
 			if resolveEffectiveResponseCmd(refPkt.cmd, refResp.cmdName) == protocol.WINBINDD_PAM_AUTH {
-				printPamAuthExtraEntryDiff(refResp.data, liveResponse)
+				r.printPamAuthExtraEntryDiff(refResp.data, liveResponse)
 			}
 
 			// Show byte-by-byte comparison for first difference
@@ -232,24 +253,24 @@ func liveTestWithDial(ctx context.Context, options replayOptions, refPath string
 					suffix = "smaller"
 					byteDiff = -byteDiff
 				}
-				fmt.Printf("\n  Length mismatch: Live test response (%d) is %d bytes %s than reference (%d)\n",
+				r.printf("\n  Length mismatch: Live test response (%d) is %d bytes %s than reference (%d)\n",
 					liveLength, byteDiff, suffix, refLength)
 			} else if firstDiffByte >= 0 {
-				fmt.Printf("\n  first difference at byte %d:\n", firstDiffByte)
-				fmt.Printf("    reference: 0x%02x\n", refResp.data[firstDiffByte])
-				fmt.Printf("    live: 0x%02x\n", liveResponse[firstDiffByte])
+				r.printf("\n  first difference at byte %d:\n", firstDiffByte)
+				r.printf("    reference: 0x%02x\n", refResp.data[firstDiffByte])
+				r.printf("    live: 0x%02x\n", liveResponse[firstDiffByte])
 			}
 
 			// Show byte-diff view for Data and ExtraData only
-			fmt.Printf("\n")
+			r.printf("\n")
 			refData, refExtra := splitResponsePayload(refResp.data)
 			liveData, liveExtra := splitResponsePayload(liveResponse)
-			printByteDiffView("Data", refData, liveData)
-			printByteDiffView("ExtraData", refExtra, liveExtra)
+			r.printByteDiffView("Data", refData, liveData)
+			r.printByteDiffView("ExtraData", refExtra, liveExtra)
 
 			if ignoreCmdMismatch[refPkt.cmd] {
-				fmt.Printf("\n  %s\n", color.New(color.Bold, color.FgYellow).Sprint("MISMATCH IGNORED"))
-				fmt.Printf("  reason: cmd %d is configured by --ignore-cmd-mismatch\n", refPkt.cmd)
+				r.printf("\n  %s\n", color.New(color.Bold, color.FgYellow).Sprint("MISMATCH IGNORED"))
+				r.printf("  reason: cmd %d is configured by --ignore-cmd-mismatch\n", refPkt.cmd)
 				ignored++
 				continue
 			}
@@ -261,7 +282,7 @@ func liveTestWithDial(ctx context.Context, options replayOptions, refPath string
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	fmt.Printf("\n%d request/response pairs matched (including allowed compatibility variations); %d mismatches explicitly ignored\n", matched, ignored)
+	r.printf("\n%d request/response pairs matched (including allowed compatibility variations); %d mismatches explicitly ignored\n", matched, ignored)
 	return nil
 }
 
@@ -667,49 +688,49 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 	return out
 }
 
-func printPacketComparison(seq int, ref comparePacket, target comparePacket) {
-	fmt.Printf("\npacket %d: ref=%d target=%d\n", seq, ref.packetNum, target.packetNum)
+func (r *reportOutput) printPacketComparison(seq int, ref comparePacket, target comparePacket) {
+	r.printf("\npacket %d: ref=%d target=%d\n", seq, ref.packetNum, target.packetNum)
 	refCmd := fmt.Sprintf("%d (%s)", ref.cmd, ref.cmdName)
 	targetCmd := fmt.Sprintf("%d (%s)", target.cmd, target.cmdName)
 	dataDiff := !bytes.Equal(ref.data, target.data)
 	pidOnlyDataDiff := isPIDOnlyDataDiff(ref, target)
 
-	printCompareAttribute("op", ref.op, target.op, false)
-	printCompareAttribute("len", strconv.Itoa(ref.length), strconv.Itoa(target.length), false)
-	printCompareAttribute("cmd", refCmd, targetCmd, false)
-	printCompareAttribute("line", strconv.Itoa(ref.line), strconv.Itoa(target.line), false)
+	r.printCompareAttribute("op", ref.op, target.op, false)
+	r.printCompareAttribute("len", strconv.Itoa(ref.length), strconv.Itoa(target.length), false)
+	r.printCompareAttribute("cmd", refCmd, targetCmd, false)
+	r.printCompareAttribute("line", strconv.Itoa(ref.line), strconv.Itoa(target.line), false)
 	if ref.redact || target.redact || sensitiveCommand(ref.cmd, ref.cmdName) || sensitiveCommand(target.cmd, target.cmdName) {
-		fmt.Println("  credential-bearing or unclassified packet payloads redacted")
+		r.println("  credential-bearing or unclassified packet payloads redacted")
 		return
 	}
-	printCompareDataField(ref.data, target.data, pidOnlyDataDiff)
+	r.printCompareDataField(ref.data, target.data, pidOnlyDataDiff)
 	if dataDiff && !pidOnlyDataDiff {
-		printDataAttributeDiffs(ref, target)
+		r.printDataAttributeDiffs(ref, target)
 	}
 }
 
-func printCompareAttribute(name string, refVal string, targetVal string, isPIDOnly bool) {
+func (r *reportOutput) printCompareAttribute(name string, refVal string, targetVal string, isPIDOnly bool) {
 	label := fmt.Sprintf("  %-6s ", name)
 	if refVal == targetVal {
 		grey := color.New(color.FgHiBlack)
-		fmt.Printf("%sval=%s\n", label, grey.Sprint(refVal))
+		r.printf("%sval=%s\n", label, grey.Sprint(refVal))
 		return
 	}
 	if name == "line" {
-		fmt.Printf("%sref=%s\n", label, refVal)
-		fmt.Printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetVal)
+		r.printf("%sref=%s\n", label, refVal)
+		r.printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetVal)
 		return
 	}
 	if isPIDOnly && name == "pid" {
 		// For PID-only diffs, underline the bytes but keep them grey
 		greyUnderline := color.New(color.FgHiBlack, color.Underline)
-		fmt.Printf("%sref=%s\n", label, greyUnderline.Sprint(refVal))
-		fmt.Printf("%stgt=%s\n", strings.Repeat(" ", len(label)), greyUnderline.Sprint(targetVal))
+		r.printf("%sref=%s\n", label, greyUnderline.Sprint(refVal))
+		r.printf("%stgt=%s\n", strings.Repeat(" ", len(label)), greyUnderline.Sprint(targetVal))
 	} else {
 		// For other diffs, use red+bold+underline for differing chars, grey for matching
 		refStyled, targetStyled := highlightDiffValues(refVal, targetVal)
-		fmt.Printf("%sref=%s\n", label, refStyled)
-		fmt.Printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetStyled)
+		r.printf("%sref=%s\n", label, refStyled)
+		r.printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetStyled)
 	}
 }
 
@@ -754,24 +775,24 @@ func highlightDiffValues(refVal string, targetVal string) (string, string) {
 	return refBuf.String(), targetBuf.String()
 }
 
-func printCompareDataField(refData []byte, targetData []byte, pidOnly bool) {
+func (r *reportOutput) printCompareDataField(refData []byte, targetData []byte, pidOnly bool) {
 	label := fmt.Sprintf("  %-6s ", "data")
 	refPreview := formatBytesPreview(refData, 64)
 	targetPreview := formatBytesPreview(targetData, 64)
 	if refPreview == targetPreview {
 		grey := color.New(color.FgHiBlack)
-		fmt.Printf("%sval=%s\n", label, grey.Sprint(refPreview))
+		r.printf("%sval=%s\n", label, grey.Sprint(refPreview))
 		return
 	}
 	if pidOnly {
 		refStyled, targetStyled := highlightPIDHexBytes(refData, targetData, 64)
-		fmt.Printf("%sref=%s\n", label, refStyled)
-		fmt.Printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetStyled)
+		r.printf("%sref=%s\n", label, refStyled)
+		r.printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetStyled)
 		return
 	}
 	refStyled, targetStyled := highlightHexByteDiff(refData, targetData, 64)
-	fmt.Printf("%sref=%s\n", label, refStyled)
-	fmt.Printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetStyled)
+	r.printf("%sref=%s\n", label, refStyled)
+	r.printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetStyled)
 }
 
 func highlightPIDHexBytes(refData []byte, targetData []byte, limit int) (string, string) {
@@ -889,7 +910,7 @@ func isPIDOnlyDataDiff(ref comparePacket, target comparePacket) bool {
 	return pidDiff
 }
 
-func printDataAttributeDiffs(ref comparePacket, target comparePacket) {
+func (r *reportOutput) printDataAttributeDiffs(ref comparePacket, target comparePacket) {
 	var refAttrs map[string]string
 	var targetAttrs map[string]string
 	if ref.op == "write" {
@@ -911,13 +932,13 @@ func printDataAttributeDiffs(ref comparePacket, target comparePacket) {
 	// Check if only PID differs
 	isPIDOnlyDiff := isPIDOnlyDifference(refAttrs, targetAttrs, keys)
 
-	fmt.Printf("  data-diff:\n")
+	r.printf("  data-diff:\n")
 	for _, key := range keys {
 		refVal, targetVal, ok := attributeDiff(refAttrs, targetAttrs, key)
 		if !ok {
 			continue
 		}
-		printCompareAttribute(key, refVal, targetVal, isPIDOnlyDiff)
+		r.printCompareAttribute(key, refVal, targetVal, isPIDOnlyDiff)
 	}
 }
 
@@ -938,13 +959,13 @@ func splitResponsePayload(data []byte) ([]byte, []byte) {
 	return payload, extra
 }
 
-func printByteDiffView(label string, ref []byte, live []byte) {
+func (r *reportOutput) printByteDiffView(label string, ref []byte, live []byte) {
 	maxLen := len(ref)
 	if len(live) > maxLen {
 		maxLen = len(live)
 	}
 	if maxLen == 0 {
-		fmt.Printf("  %s differences: none\n", label)
+		r.printf("  %s differences: none\n", label)
 		return
 	}
 	found := false
@@ -963,9 +984,9 @@ func printByteDiffView(label string, ref []byte, live []byte) {
 			continue
 		}
 		if !found {
-			fmt.Printf("  %s differences:\n", label)
-			fmt.Printf("    offset  ref  live\n")
-			fmt.Printf("    ------  ---  ----\n")
+			r.printf("  %s differences:\n", label)
+			r.printf("    offset  ref  live\n")
+			r.printf("    ------  ---  ----\n")
 			found = true
 		}
 		refStr := "--"
@@ -976,10 +997,10 @@ func printByteDiffView(label string, ref []byte, live []byte) {
 		if liveOk {
 			liveStr = fmt.Sprintf("0x%02x", liveVal)
 		}
-		fmt.Printf("    %6d  %4s %4s\n", i, refStr, liveStr)
+		r.printf("    %6d  %4s %4s\n", i, refStr, liveStr)
 	}
 	if !found {
-		fmt.Printf("  %s differences: none\n", label)
+		r.printf("  %s differences: none\n", label)
 	}
 }
 

@@ -1,14 +1,13 @@
 package main
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
-func printInvocation(label string, args []string) {
-	fmt.Printf("%s invocation: [arguments redacted; %d arguments]\n", label, len(args))
+func (r *reportOutput) printInvocation(label string, args []string) {
+	r.printf("%s invocation: [arguments redacted; %d arguments]\n", label, len(args))
 }
 
 func replayComparisonNote(packet comparePacket, note string) string {

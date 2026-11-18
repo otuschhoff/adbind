@@ -277,14 +277,14 @@ func findNonZeroRegions(data []byte, startOffset int) []nonZeroRegion {
 	return regions
 }
 
-func printPamAuthDataNonZeroRegions(payload []byte) {
+func (r *reportOutput) printPamAuthDataNonZeroRegions(payload []byte) {
 	regions := findNonZeroRegions(payload, 0)
 	for _, region := range regions {
 		if field, ok := pamAuthFieldForOffset(region.offset); ok {
-			fmt.Printf("  info: %s @%d len=%d %s\n", field.name, region.offset, len(region.data), describePamAuthFieldValue(payload, field))
+			r.printf("  info: %s @%d len=%d %s\n", field.name, region.offset, len(region.data), describePamAuthFieldValue(payload, field))
 			continue
 		}
-		fmt.Printf("  info: auth.unknown @%d len=%d %s\n", region.offset, len(region.data), describePamAuthDataRegion(region.data))
+		r.printf("  info: auth.unknown @%d len=%d %s\n", region.offset, len(region.data), describePamAuthDataRegion(region.data))
 	}
 }
 

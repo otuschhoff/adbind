@@ -1631,6 +1631,10 @@ go run ./cmd/strace-decode live-test --file recording.strace \
 # Alternatively: --config /absolute/private/test/config.yaml (not --socket too).
 ```
 
+Check the exit status before using a decoder report: a failed stdout write
+can leave a partial report. `live-test` stops before sending another request
+if report output fails. A failed report does not undo requests already sent.
+
 **Replay migration and safety contract:** previous versions silently tried
 `config.yaml` and then the system winbind socket. There is now **no default
 target**: supply exactly one `--socket` or `--config`. The socket must be a
