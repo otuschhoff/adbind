@@ -16,8 +16,8 @@ follow-ups are described below. Latest selected owner totals are
 platform. R11 pre-cancellation admission, KDC/LDAP SRV cancellation, protected
 LDAP dial/bind socket cancellation and service-ticket boundary guards are also
 qualified below, followed by both Login and all TGS acquisition/reporting
-boundaries; in-flight Kerberos ticket transport remains open. These selected
-reports do not replace the full inventory.
+boundaries and in-flight Kerberos ticket transport cancellation. These
+selected reports do not replace the full inventory.
 The first approved 50-occurrence configuration batch closed **54 Linux-baseline
 occurrences** without counting duplicate Windows reports; its independent Windows
 reduction was **45 occurrences**. The next documentation-only batch closes
@@ -828,8 +828,8 @@ Both handlers' Login calls and every diagnostic TGS acquisition now have pre/pos
 cancellation guards. Both final Kerberos reports are now checked stderr writes
 after operation cleanup; write failures return a nonzero command status.
 The `krbdiag` process now converts OS interrupts (and Unix `SIGTERM`) into
-command cancellation. An already-running Kerberos ticket call and local
-GSSAPI computation are still not preemptible.
+command cancellation. Active Kerberos UDP/TCP exchanges now abort and drain
+with their ticket call. Local Kerberos and GSSAPI computation is not preemptible.
 Missing-configuration
 `os.ErrNotExist`/typed filesystem causes are already preserved by the
 [config loader](pkg/config/config.go) and diagnostic load boundary; the original
@@ -1144,8 +1144,10 @@ inside the extracted phase callback and test-local declaration/condition style
 were corrected without changing analyzer policy. These are selected-owner
 inventories, not a green whole-product blocking gate.
 
-**Remaining:** operation-owned Kerberos ticket transport cancellation, local
-GSSAPI computation boundaries, signal-context wiring and output-failure handling.
+**Remaining at this checkpoint:** operation-owned Kerberos ticket transport,
+local GSSAPI computation boundaries, signal-context wiring and output-failure
+handling. Later batches below close the ticket transport, signal and
+output items for `krbdiag`.
 The preceding DNS/system-routing/TCP/late-dial and authenticated-integration
 limits remain. Scratch executables were removed; no external DNS or live AD/KDC
 service was contacted, no native Windows execution is claimed, and no SDK API,
@@ -1246,10 +1248,41 @@ stall, and restored signal handling after an ordinary return. Windows
 compiled with Ctrl+C handling but was not run natively. Normal diagnostic and
 LDAP transport tests, 20 shuffled diagnostic race runs, vet, Linux/Windows
 changed-line lint and command builds, and Windows test cross-compilation
-passed. This does not make
-in-flight Kerberos ticket calls, local GSSAPI work, or blocked output
-interruptible; a forced termination can skip cleanup. DNS diagnostic signal
-wiring remains open. No live AD or KDC was contacted.
+passed. The signal batch alone does not interrupt ticket I/O, local GSSAPI
+work, or blocked output; a forced termination can skip cleanup. Ticket I/O
+was addressed in the subsequent batch below. DNS diagnostic signal wiring
+remains open. No live AD or KDC was contacted.
+
+#### Kerberos diagnostic in-flight ticket transport cancellation
+
+**Complete for both `krbdiag` subcommands; R11 remains partial.** Both Login
+paths and all four service-ticket call sites use a synchronous, operation-owned
+[KDC transport](cmd/krbdiag/kdc.go). The pinned library's KKDCP hook transports
+an envelope in process only: no HTTP endpoint is contacted. The client's
+exchange realm selects the already-discovered native KDC, including when
+the request's service realm differs. The adapter retains the inclusive UDP
+threshold, TCP-only setting, conditional fallback and five-second dial and
+socket limits. An earlier caller deadline takes precedence. The enveloped
+TCP reply must also fit the pinned client's 16 MiB proxy-message limit.
+
+Cancellation closes the active UDP or TCP socket and joins the close callback
+before the ticket call returns. It prevents fallback or another wire attempt
+after cancellation is observed. Caller and socket errors remain inspectable
+even where the dependency flattens errors, and received Kerberos errors still
+reach the dependency's preauthentication and referral handling. The
+dependency's internal renewal timer is unchanged; the relay admits no KDC
+socket attempts outside an active ticket call. Hostname resolution retains
+the system dialer's behavior, including platform resolver cancellation limits.
+
+Loopback controls distinguish the native baseline's blocked read from prompt
+UDP/TCP cancellation, verify TCP peer EOF and no additional requests, and
+exercise the AS preauthentication round, encrypted AS/TGS replies, a stalled
+uncached TGS, the ticket cache, typed rejection, both fallback directions,
+and exchange-realm routing. Normal diagnostic and adjacent tests, 20 shuffled
+diagnostic race runs, vet, Linux/Windows changed-line lint and command builds,
+and Windows test cross-compilation passed. No live AD or KDC was contacted.
+Local Kerberos/GSSAPI computation, blocked report writes, and DNS diagnostic
+lifecycle remain outside this batch.
 
 ### Configuration formatting and exported-contract closure: 50-occurrence target
 
@@ -3062,6 +3095,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | R11 / Login and TGS boundaries | Both Login and all four service-ticket sites guarded before/after synchronous calls, final TGS reporting gate; twelve additional controls, selected totals unchanged 244 Linux / 181 Windows; transport/output ownership still open |
 | R11 / Kerberos final output | Both final reports follow cleanup and return output/cancellation failures to the command; offline stderr, report formatting and nonzero-status controls pass; progress logs remain best-effort |
 | R11 / Kerberos process signals | Unix interrupt and termination signals and Windows Ctrl+C reach the command context; restore signal handling before cancellation is visible and on ordinary return |
+| R11 / Kerberos ticket transport | Both commands cancel and drain in-flight native UDP/TCP ticket exchanges without changing selected KDC routing or contacting an HTTP endpoint; offline AS/TGS, cancellation, fallback and wire-count controls |
 | Configuration / 50-occurrence target | Configured formatting plus 30 exported contracts; 54 net Linux-baseline occurrences closed, 244→190 Linux / 181→136 Windows, no new selected identities; no executable config AST changes after safe normalization |
 | Configuration / next 50-occurrence target | Documentation-only closure of all 59 remaining missing exported contracts; 190→131 Linux / 136→77 Windows, no new selected identities; exact non-comment token/directive equality across all 55 config Go files |
 | Configuration / third 50-occurrence target | Required snapshot fixture assertion at 34 call sites, explicit resolved-result guard and public nil-receiver test; 56 NilAway occurrences closed, 131→75 Linux / 77→63 Windows, no new selected identities; production source unchanged |
