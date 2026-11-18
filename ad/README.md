@@ -937,6 +937,10 @@ An ordinary `Client` still serializes one lazy session and does not replay faile
 reads. `WithRacing` creates a separately closed, read-only borrower of the same
 discovery, credential owner or broker, trust, read profile and hooks. It also
 works on the composed `NewAD` path; construction performs no I/O.
+Both paths use the configured LDAP protection and trust policy: the selected
+controller's hostname identifies the TLS/GSS peer, while resolved addresses
+are used for dialing. Racing does not inherit mutation enablement or share the
+serial session or its connection provenance.
 
 This principal-matching example requires `ad/v0.8.1` or newer.
 The racing APIs themselves are available starting with `ad/v0.8.0`.

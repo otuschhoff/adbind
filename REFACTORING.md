@@ -3095,15 +3095,33 @@ remain uncommitted/unpushed.
 
 ### R5 / P2: Repeated transport and compatibility paths amplify change cost
 
-**Selected DNS/Kerberos shutdown extraction complete; broader structural risk.**
+**DNS/Kerberos shutdown and SDK LDAP option extractions complete; broader structural risk.**
 [ListenerDrain](pkg/netutil/listener_drain.go) owns their proven shared
 close/drain/rejoin mechanic; adapters retain framing, admission and endpoints.
+A private [LDAP option assembler](ad/adclient/session.go) now supplies the
+serial facade and racing lanes with the same hostname-based endpoint, resolved
+dial addresses, trust, protection, binder, hooks and read profile. The callers
+still own connection receipts, pinning and session lifetimes. Only the serial
+facade can forward explicit mutation enablement.
+
+The protected-wire parity matrix passed before and after the extraction:
+serial and racing reads succeed over StartTLS and GSS sealing, reject a trusted
+certificate for the wrong controller before binding, and reject results over
+the configured read limit. The controls check typed failures, success
+provenance and exact dial, search, broker and trace counts. Pinned address
+election, race pool reuse and mutation outcome/no-replay checks remain separate.
+
+SDK build, normal tests, vet, Staticcheck, both maintained seeded race runs
+and the randomized race run passed, as did the local DNS and combined consumer
+race suites and protected LDAP consumer contracts. Windows SDK tests
+cross-compiled; they were not run on Windows. The changed-line blocking
+profile and Linux/Windows advisory profiles reported no findings. The
+unfiltered blocking lint gate also fails on unchanged `4ac9531` (477 reported
+findings); that backlog was not part of this extraction. No live directory
+service or release publication was used.
+
 Further candidates are:
 
-- SDK LDAP option assembly in [facade construction](ad/adclient/client.go):515-535
-  and [racing reads](ad/adclient/race.go):487-497. Share only proven common
-  trust/protection/binder/profile mechanics; retain pinned mutation/read-race
-  distinctions, receipts and hooks.
 - Request monitor/deadline/write/timing mechanics in
   [native responders](pkg/winbindquery/responder.go):92-159 and
   [SSSD responders](pkg/sssdquery/responder.go):123-183. Reuse existing work/query
