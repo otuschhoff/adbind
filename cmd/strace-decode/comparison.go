@@ -17,15 +17,18 @@ import (
 
 const dcNameVariationLookupTimeout = 5 * time.Second
 
-func (r *reportOutput) compareStrace(refPath string, targetPath string, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
-	refArgs, refPackets, err := parseStrace(refPath)
+func (r *reportOutput) compareStrace(ctx context.Context, refPath string, targetPath string, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
+	refArgs, refPackets, err := parseStrace(ctx, refPath)
 	if err != nil {
 		return err
 	}
 
-	targetArgs, targetPackets, err := parseStrace(targetPath)
+	targetArgs, targetPackets, err := parseStrace(ctx, targetPath)
 	if err != nil {
 		return err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("load trace %s: %w", targetPath, ctxErr)
 	}
 
 	if len(refArgs) > 0 {
@@ -89,11 +92,14 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 	if err != nil {
 		return err
 	}
-	refArgs, refPackets, err := parseStrace(refPath)
+	refArgs, refPackets, err := parseStrace(ctx, refPath)
 	if err != nil {
 		return err
 	}
 	meta := recordingMetadata(refArgs, refPackets)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("load trace %s: %w", refPath, ctxErr)
+	}
 
 	if len(refArgs) > 0 {
 		r.printInvocation("reference", refArgs)

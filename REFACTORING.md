@@ -2299,6 +2299,27 @@ failed report writes still exited nonzero. Shuffled decoder/protocol
 tests, ten decoder race passes, scoped vet, changed-line lint, Linux
 command builds, and Windows amd64 compile-only tests passed.
 
+**Decoder trace-loading cancellation.** At `fe347d5`, `show` and
+`compare` could finish successfully with an already canceled context,
+and `live-test` did not propagate its context into the reference scan.
+All three now pass the caller context through the shared loader.
+Cancellation prevents opening the next capture, stops the bounded scan
+at a checkpoint, and discards invocation and packet data. No report
+starts if cancellation is observed during loading, including during
+the second input to `compare`. Replay retains its existing pre-dial
+check and policy. This is cooperative: it does not interrupt an
+already blocked open or read, or cancel report rendering.
+
+Offline tests cover pre-canceled commands, an expired deadline before
+open, cancellation with buffered data, and cancellation at EOF or
+alongside a read failure. Thirteen uncanceled built CLI cases matched
+baseline output and status. Eight Linux SIGINT/SIGTERM cases during
+loading (including each `compare` input) exited 1 without report or
+usage output; the private replay socket accepted no connections.
+Shuffled decoder/protocol tests, ten decoder race passes, scoped vet,
+changed-line lint, Linux command builds, and Windows amd64 compile-only
+tests passed.
+
 #### Configuration filesystem causes (2026-11-17)
 
 **Source:** `17ba0af` plus this bounded batch. Filesystem failures were

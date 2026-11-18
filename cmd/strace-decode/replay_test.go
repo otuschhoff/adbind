@@ -227,10 +227,10 @@ func TestReplayPrivacyShowCompareAndLive(t *testing.T) {
 	path, raw := replayTrace(t, 13, secret, response)
 	for _, action := range []func() error{
 		func() error {
-			return (&reportOutput{out: os.Stdout, dumpPacketHex: true}).run(path, nil, nil, true, true)
+			return (&reportOutput{out: os.Stdout, dumpPacketHex: true}).run(t.Context(), path, nil, nil, true, true)
 		},
 		func() error {
-			return (&reportOutput{out: os.Stdout, dumpPacketHex: true}).compareStrace(path, path, nil, nil, true, true)
+			return (&reportOutput{out: os.Stdout, dumpPacketHex: true}).compareStrace(t.Context(), path, path, nil, nil, true, true)
 		},
 	} {
 		output, err := captureReplayOutput(t, action)
@@ -615,7 +615,7 @@ func TestReplayCompareRetainsEachInvocationPrivacy(t *testing.T) {
 	}
 	for _, paths := range [][2]string{{reference, target}, {target, reference}} {
 		output, err := captureReplayOutput(t, func() error {
-			return (&reportOutput{out: os.Stdout}).compareStrace(paths[0], paths[1], nil, nil, true, true)
+			return (&reportOutput{out: os.Stdout}).compareStrace(t.Context(), paths[0], paths[1], nil, nil, true, true)
 		})
 		if err != nil {
 			t.Fatal(err)

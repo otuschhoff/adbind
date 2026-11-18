@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,29 +20,26 @@ const (
 )
 
 // parseStrace extracts wbinfo execve args and fd=3 read/write packets.
-func parseStrace(path string) ([]string, []stracePacket, error) {
+func parseStrace(ctx context.Context, path string) ([]string, []stracePacket, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, fmt.Errorf("load trace %s: %w", path, err)
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer file.Close()
 
-	return scanStrace(path, file)
+	return scanStrace(ctx, path, file)
 }
 
-func scanStrace(path string, input io.Reader) ([]string, []stracePacket, error) {
+func scanStrace(ctx context.Context, path string, input io.Reader) ([]string, []stracePacket, error) {
 	var wbinfoArgs []string
 	var packets []stracePacket
 
-	scanner := bufio.NewScanner(input)
-	scanner.Buffer(nil, maxTraceLineBytes+len("\r\n"))
-	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
-		// Scanner also sets atEOF on read failures. Only a real EOF can
-		// complete an unterminated line.
-		return scanTraceLine(data, atEOF && scanner.Err() == nil)
-	})
+	scanner := newTraceScanner(ctx, input)
 	lineNum := 0
-	for scanner.Scan() {
+	for ctx.Err() == nil && scanner.Scan() {
 		lineNum++
 		line := scanner.Text()
 
@@ -52,6 +50,9 @@ func scanStrace(path string, input io.Reader) ([]string, []stracePacket, error) 
 		}
 
 		op, data, ok, err := parsePacketLine(line)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, nil, fmt.Errorf("%s:%d: load trace: %w", path, lineNum, ctxErr)
+		}
 		if err != nil {
 			return wbinfoArgs, nil, fmt.Errorf("%s:%d: %w", path, lineNum, err)
 		}
@@ -60,14 +61,36 @@ func scanStrace(path string, input io.Reader) ([]string, []stracePacket, error) 
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, nil, fmt.Errorf("%s:%d: load trace: %w", path, lineNum+1, err)
+	}
 	if err := scanner.Err(); err != nil {
-		if errors.Is(err, bufio.ErrTooLong) {
-			return wbinfoArgs, nil, fmt.Errorf("%s:%d: strace line exceeds %d bytes: %w", path, lineNum+1, maxTraceLineBytes, err)
-		}
-		return wbinfoArgs, nil, fmt.Errorf("%s:%d: read strace: %w", path, lineNum+1, err)
+		return wbinfoArgs, nil, traceScanError(path, lineNum+1, err)
 	}
 
 	return wbinfoArgs, packets, nil
+}
+
+func traceScanError(path string, lineNum int, err error) error {
+	if errors.Is(err, bufio.ErrTooLong) {
+		return fmt.Errorf("%s:%d: strace line exceeds %d bytes: %w", path, lineNum, maxTraceLineBytes, err)
+	}
+	return fmt.Errorf("%s:%d: read strace: %w", path, lineNum, err)
+}
+
+func newTraceScanner(ctx context.Context, input io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(nil, maxTraceLineBytes+len("\r\n"))
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		// Check buffered lines and partial lines, not just file reads.
+		if err := ctx.Err(); err != nil {
+			return 0, nil, fmt.Errorf("scan trace line: %w", err)
+		}
+		// Scanner also sets atEOF on read failures. Only a real EOF can
+		// complete an unterminated line.
+		return scanTraceLine(data, atEOF && scanner.Err() == nil)
+	})
+	return scanner
 }
 
 func scanTraceLine(data []byte, atEOF bool) (int, []byte, error) {

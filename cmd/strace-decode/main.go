@@ -76,8 +76,8 @@ func newCommand() *decoderCommand {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
 			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: dumpPacketHex}
-			reportErr := report.run(filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
-			if report.err != nil {
+			reportErr := report.run(cmd.Context(), filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
+			if report.err != nil || traceLoadCanceled(reportErr) {
 				cmd.SilenceUsage = true
 			}
 			return reportErr
@@ -106,8 +106,8 @@ func newCommand() *decoderCommand {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
 			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: dumpPacketHex}
-			reportErr := report.compareStrace(refFilePath, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
-			if report.err != nil {
+			reportErr := report.compareStrace(cmd.Context(), refFilePath, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
+			if report.err != nil || traceLoadCanceled(reportErr) {
 				cmd.SilenceUsage = true
 			}
 			return reportErr
@@ -160,13 +160,20 @@ func newCommand() *decoderCommand {
 	return command
 }
 
+func traceLoadCanceled(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
 // run loads the strace file and prints decoded packet details, optionally filtered.
-func (r *reportOutput) run(path string, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
-	args, packets, err := parseStrace(path)
+func (r *reportOutput) run(ctx context.Context, path string, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
+	args, packets, err := parseStrace(ctx, path)
 	if err != nil {
 		return err
 	}
 	meta := recordingMetadata(args, packets)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("load trace %s: %w", path, ctxErr)
+	}
 
 	if len(args) > 0 {
 		r.printInvocation("wbinfo", args)

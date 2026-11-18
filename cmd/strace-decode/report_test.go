@@ -135,7 +135,7 @@ func TestReplayRecordingMetadataSurvivesInterleavedShow(t *testing.T) {
 		func(context.Context, string, string) (net.Conn, error) {
 			dials++
 			nested := reportOutput{out: io.Discard}
-			return conn, nested.run(other, nil, nil, false, false)
+			return conn, nested.run(t.Context(), other, nil, nil, false, false)
 		},
 	)
 	if err != nil {
