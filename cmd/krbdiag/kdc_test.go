@@ -17,6 +17,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/compat/kdc"
 	"github.com/otuschhoff/adbind/ad/compat/testkdc"
+	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
@@ -51,28 +52,11 @@ func diagnosticKDCFixture(t *testing.T, address string, preference int) (*krbcon
 
 func listenDiagnosticKDC(t *testing.T) (*net.TCPListener, *net.UDPConn) {
 	t.Helper()
-	tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if closeErr := tcp.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
-	address, ok := tcp.Addr().(*net.TCPAddr)
+	listener, udp := nettest.ListenPair(t)
+	tcp, ok := listener.(*net.TCPListener)
 	if !ok {
-		t.Fatal("expected TCP listener address")
+		t.Fatal("expected TCP listener")
 	}
-	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: address.IP, Port: address.Port})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := udp.Close(); err != nil {
-			t.Error(err)
-		}
-	})
 	return tcp, udp
 }
 

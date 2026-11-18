@@ -1,21 +1,23 @@
+// Command dnsdiag diagnoses DNS routing and service discovery.
 package main
 
 import (
-	"log"
+	"context"
 	"os"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/spf13/cobra"
+
+	"github.com/otuschhoff/adbind/internal/diagsignal"
+	"github.com/otuschhoff/adbind/pkg/dns"
 )
 
 var version = "v0.8.5+dev"
 
 func main() {
-	// Initialize logging with debug enabled for diagnostic output
-	if err := logging.Init(true); err != nil {
-		log.Printf("Warning: failed to initialize logging: %v", err)
-	}
+	os.Exit(runSignalDiagnostic(newDiagnosticCommand(dns.LoadOSDNSServers)))
+}
 
+func newDiagnosticCommand(loadOS func() []string) *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:           "dnsdiag",
 		Short:         "DNS subsystem diagnostic tool",
@@ -25,10 +27,18 @@ func main() {
 		Version:       version,
 	}
 
-	rootCmd.AddCommand(newLiveTestCmd())
+	rootCmd.AddCommand(newLiveTestCmd(loadOS))
+	return rootCmd
+}
 
-	if err := rootCmd.Execute(); err != nil {
-		log.Printf("Error: %v", err)
-		os.Exit(1)
+func runSignalDiagnostic(cmd *cobra.Command) int {
+	return diagsignal.Run(func(ctx context.Context) int { return diagnosticExitCode(ctx, cmd) })
+}
+
+func diagnosticExitCode(ctx context.Context, cmd *cobra.Command) int {
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		cmd.PrintErrln(err)
+		return 1
 	}
+	return 0
 }

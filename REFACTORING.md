@@ -808,13 +808,12 @@ changing socket timeouts, or guaranteeing interruption of blocked writes.
 
 ### R11 / P2: Diagnostic commands can ignore cancellation and report false success
 
-**Confirmed source trace plus no-network cancellation/error-chain probes.**
-[DNS live diagnostic](cmd/dnsdiag/live.go):80 receives but does not use its
-context; stages sleep without cancel/join, `maxWait` omits `dcDelayMS`, validators
-and queries print errors without returning them, then :284 reports successful
-completion and nil. Query work starts fresh background budgets.
-The missing-OS-server path also substitutes public Google DNS; any change
-needs an explicit diagnostic target-policy decision, not an SDK routing change.
+**Confirmed source trace plus offline cancellation and error-chain controls.**
+The prior [DNS live diagnostic](cmd/dnsdiag/live.go) used detached stage
+timers and query contexts, ignored validation and lookup errors, and could
+report success before the domain DC stage. The lifecycle receipt below closes
+those findings and removes the implicit public bootstrap servers with operator
+approval. SDK and daemon DNS routing are unchanged.
 
 [Kerberos diagnostic](cmd/krbdiag/main.go) now passes Cobra's command context
 into both handlers and rejects pre-canceled/expired admission before loading
@@ -1281,8 +1280,33 @@ uncached TGS, the ticket cache, typed rejection, both fallback directions,
 and exchange-realm routing. Normal diagnostic and adjacent tests, 20 shuffled
 diagnostic race runs, vet, Linux/Windows changed-line lint and command builds,
 and Windows test cross-compilation passed. No live AD or KDC was contacted.
-Local Kerberos/GSSAPI computation, blocked report writes, and DNS diagnostic
-lifecycle remain outside this batch.
+Local Kerberos/GSSAPI computation and blocked report writes remain outside
+this batch. DNS diagnostic lifecycle was handled in the following batch.
+
+#### DNS diagnostic lifecycle
+
+**Complete for `dnsdiag live-test`; R11 remains partial.** The command owns
+ordered stages and cancelable waits instead of estimating when detached work
+will finish. Every lookup inherits the command context and retains its
+500 ms limit. The final resolver waiter joins the exchange worker, and the
+command does not report success until every enabled stage and output write
+succeeds. Input validation precedes network work. The bootstrap policy uses
+system DNS or an explicit `--bootstrap-dns` override, never an implicit public
+resolver. The diagnostic checks the existing single-tier policy and site
+metadata without changing production routing.
+
+Offline controls exercise inverted delays, cancellation during a wait,
+lookup and output failures, missing bootstrap targets, exact loopback wire
+routes and probe counts, and Unix signal-driven TCP drain after a truncated
+UDP reply. Both diagnostic commands share the previously qualified signal
+owner. Repeated race qualification exposed a test-only Kerberos paired-port
+collision; both paired fixtures now use the repository's reservation helper.
+The diagnostic, DNS and configuration tests, 20 shuffled race runs of both
+diagnostic commands, vet, Linux/Windows changed-line lint and command builds,
+and Windows test cross-compilation passed. See [DNSDIAG.md](DNSDIAG.md) for
+target policy and usage. No external DNS or live AD was contacted. Native
+Windows signal behavior, preemption of blocked output or local configuration
+reads, and local Kerberos/GSSAPI computation are not covered by this batch.
 
 ### Configuration formatting and exported-contract closure: 50-occurrence target
 
@@ -3096,6 +3120,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | R11 / Kerberos final output | Both final reports follow cleanup and return output/cancellation failures to the command; offline stderr, report formatting and nonzero-status controls pass; progress logs remain best-effort |
 | R11 / Kerberos process signals | Unix interrupt and termination signals and Windows Ctrl+C reach the command context; restore signal handling before cancellation is visible and on ordinary return |
 | R11 / Kerberos ticket transport | Both commands cancel and drain in-flight native UDP/TCP ticket exchanges without changing selected KDC routing or contacting an HTTP endpoint; offline AS/TGS, cancellation, fallback and wire-count controls |
+| R11 / DNS diagnostic lifecycle | Ordered stages, joined context-aware probes, checked report and exit status; system or explicit bootstrap servers, with no implicit public DNS |
 | Configuration / 50-occurrence target | Configured formatting plus 30 exported contracts; 54 net Linux-baseline occurrences closed, 244→190 Linux / 181→136 Windows, no new selected identities; no executable config AST changes after safe normalization |
 | Configuration / next 50-occurrence target | Documentation-only closure of all 59 remaining missing exported contracts; 190→131 Linux / 136→77 Windows, no new selected identities; exact non-comment token/directive equality across all 55 config Go files |
 | Configuration / third 50-occurrence target | Required snapshot fixture assertion at 34 call sites, explicit resolved-result guard and public nil-receiver test; 56 NilAway occurrences closed, 131→75 Linux / 77→63 Windows, no new selected identities; production source unchanged |
