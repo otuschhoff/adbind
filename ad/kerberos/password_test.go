@@ -5,9 +5,12 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jcmturner/gofork/encoding/asn1"
+
+	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"github.com/otuschhoff/adbind/ad/internal/testkdc"
 	"github.com/otuschhoff/gokrb5/v8/crypto"
 	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
@@ -16,6 +19,43 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
+
+func TestSoftwareProfileBudgetThroughASAndTGS(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		owner, peer := passwordFixture(t)
+		owner.options.KDCProvider = KDCProviderFunc(func(ctx context.Context, _ string) ([]string, error) {
+			timer := time.NewTimer(6 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+				return []string{"dc.example.test:88"}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+		ctx := operationbudget.With(t.Context(), 30*time.Second)
+		lease, err := owner.Acquire(ctx)
+		if err != nil {
+			t.Fatalf("AS exchange under long profile: %v", err)
+		}
+		defer lease.Release()
+		if peer.requests.Load() != 2 {
+			t.Fatalf("AS requests = %d, want 2", peer.requests.Load())
+		}
+		ticket, err := lease.ServiceTicket(ctx, "ldap/dc.example.test")
+		if err != nil || ticket.Service != "ldap/dc.example.test" || peer.requests.Load() != 3 {
+			t.Fatalf("TGS exchange under long profile: ticket = %v, error = %v, requests = %d", ticket.Service, err, peer.requests.Load())
+		}
+		short, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if _, err := lease.ServiceTicket(short, "ldap/other.example.test"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("earlier caller deadline lost: %v", err)
+		}
+		if peer.requests.Load() != 3 {
+			t.Fatal("canceled provider reached the private peer")
+		}
+	})
+}
 
 func passwordFixture(t *testing.T) (*Credentials, *fixture) {
 	t.Helper()

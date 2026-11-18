@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	"github.com/otuschhoff/gokrb5/v8/credentials"
 )
@@ -18,6 +19,8 @@ var ErrClientExpired = errors.New("kerberos client credentials expired")
 var ErrTicketCapacity = errors.New("kerberos service ticket capacity exhausted")
 
 var errRetryClientAcquire = errors.New("retry Kerberos client acquisition")
+
+const defaultClientTimeout = 5 * time.Second
 
 type ClientCacheOptions struct {
 	MaxClients int
@@ -41,6 +44,8 @@ type clientCreation struct {
 	cancel   context.CancelFunc
 	waiters  int
 	complete bool
+	timeout  time.Duration
+	timedOut bool
 	entry    *cachedClient
 	err      error
 }
@@ -65,11 +70,13 @@ type Control struct {
 	Expires   time.Time
 }
 
+// Use serializes a Kerberos operation under the caller's scoped budget or the
+// legacy finite default. Cache close cancels both queued and active uses.
 func (lease *Lease) Use(ctx context.Context, operation func(*client.Client) error) error {
 	if lease == nil || ctx == nil || operation == nil {
 		return fmt.Errorf("invalid Kerberos client operation")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, operationbudget.Timeout(ctx, defaultClientTimeout))
 	defer cancel()
 	lease.cache.mu.Lock()
 	if lease.released.Load() || lease.entry.destroying || lease.cache.closed {
@@ -206,7 +213,7 @@ func (c *Cache) AcquireEpoch(ctx context.Context, key string, epoch uint64, crea
 func (c *Cache) acquireForEpoch(ctx context.Context, key string, epoch *uint64, creator func(context.Context) (*client.Client, *Control, error)) (*Lease, bool, error) {
 	for {
 		lease, cached, err := c.acquireOnce(ctx, key, epoch, creator)
-		if err == errRetryClientAcquire {
+		if errors.Is(err, errRetryClientAcquire) {
 			continue
 		}
 		return lease, cached, err
@@ -237,6 +244,7 @@ func (c *Cache) acquireOnce(ctx context.Context, key string, epoch *uint64, crea
 		return &Lease{Client: entry.value, cache: c, entry: entry}, true, nil
 	}
 	flightKey := fmt.Sprintf("%d:%s", c.generation, key)
+	timeout := operationbudget.Timeout(ctx, defaultClientTimeout)
 	creation := c.pending[flightKey]
 	if creation != nil && creation.waiters == 0 {
 		done := creation.done
@@ -268,45 +276,59 @@ func (c *Cache) acquireOnce(ctx context.Context, key string, epoch *uint64, crea
 			c.destroy(victim)
 			return nil, false, errRetryClientAcquire
 		}
-		work, cancel := context.WithTimeout(c.generationCtx, 5*time.Second)
-		creation = &clientCreation{done: make(chan struct{}), cancel: cancel}
+		// Copy only the profile, not the initiating waiter's deadline or cancellation.
+		work, cancel := context.WithTimeout(c.generationCtx, timeout)
+		work = operationbudget.Copy(work, ctx)
+		creation = &clientCreation{done: make(chan struct{}), cancel: cancel, timeout: timeout}
 		c.pending[flightKey] = creation
 		generation := c.generation
 		go c.create(work, generation, key, flightKey, creation, creator)
 	}
 	creation.waiters++
 	c.mu.Unlock()
+	return c.awaitCreation(ctx, creation, shared)
+}
+
+func (c *Cache) awaitCreation(ctx context.Context, creation *clientCreation, shared bool) (*Lease, bool, error) {
 	select {
 	case <-ctx.Done():
-		c.mu.Lock()
-		creation.waiters--
-		entry := creation.entry
-		last := !creation.complete && creation.waiters == 0
-		if last {
-			creation.cancel()
-		}
-		c.mu.Unlock()
-		if entry != nil {
-			c.release(entry)
-		}
-		if last {
-			<-creation.done
-		}
+		c.leaveCreation(creation)
 		return nil, false, ctx.Err()
 	case <-creation.done:
-		if err := ctx.Err(); err != nil {
-			if creation.entry != nil {
-				c.release(creation.entry)
-			}
-			return nil, false, err
+	}
+	if err := ctx.Err(); err != nil {
+		if creation.entry != nil {
+			c.release(creation.entry)
 		}
-		if creation.err != nil {
-			return nil, false, creation.err
-		}
-		if creation.entry == nil {
-			return nil, shared, nil
-		}
-		return &Lease{Client: creation.entry.value, cache: c, entry: creation.entry}, shared, nil
+		return nil, false, err
+	}
+	// A larger profile can replace a timed-out producer, not an actual provider rejection.
+	if creation.timedOut && operationbudget.Timeout(ctx, defaultClientTimeout) > creation.timeout {
+		return nil, false, errRetryClientAcquire
+	}
+	if creation.err != nil {
+		return nil, false, creation.err
+	}
+	if creation.entry == nil {
+		return nil, shared, nil
+	}
+	return &Lease{Client: creation.entry.value, cache: c, entry: creation.entry}, shared, nil
+}
+
+func (c *Cache) leaveCreation(creation *clientCreation) {
+	c.mu.Lock()
+	creation.waiters--
+	entry := creation.entry
+	last := !creation.complete && creation.waiters == 0
+	if last {
+		creation.cancel()
+	}
+	c.mu.Unlock()
+	if entry != nil {
+		c.release(entry)
+	}
+	if last {
+		<-creation.done
 	}
 }
 
@@ -327,7 +349,8 @@ func (c *Cache) create(ctx context.Context, generation uint64, key, flightKey st
 	if err == nil && control != nil && !control.Expires.IsZero() && !c.now().Before(control.Expires) {
 		err = ErrClientExpired
 	}
-	if err == nil && (c.closed || c.generation != generation || creation.waiters == 0) {
+	stale := c.closed || c.generation != generation || creation.waiters == 0
+	if err == nil && stale {
 		err = context.Canceled
 	}
 	if err != nil && value != nil {
@@ -348,6 +371,8 @@ func (c *Cache) create(ctx context.Context, generation uint64, key, flightKey st
 		creation.entry = entry
 	}
 	creation.err, creation.complete = err, true
+	creation.timedOut = !c.closed && c.generation == generation &&
+		errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded)
 	creation.cancel()
 	delete(c.pending, flightKey)
 	close(creation.done)
