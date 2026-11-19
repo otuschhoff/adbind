@@ -2393,6 +2393,32 @@ for the LDAP client, domain and LDAP proxy; twenty focused race runs;
 focused automount tests; vet; Linux command builds; Windows amd64
 compile-only tests; and Linux/Windows changed-line lint.
 
+#### Legacy LDAP proxy user-bind cancellation before dispatch
+
+At `0e0a6b0`, cancellation during [proxy bind deadline installation](pkg/ldapclient/proxy_bind.go)
+could race synchronous setup cleanup. A failed setter could hide the
+context status and caller cause; even a successful setter could hand a
+canceled attempt to the bind path. In both cases the interrupt callback
+could take ownership before a password bind actually needed interrupting.
+
+Setup now retains ownership until deadline installation and the subsequent
+cancellation check succeed. If either fails, it closes through LDAP and
+preserves the context status, caller cause, deadline error, and synchronous
+close error as applicable. The interrupt callback still drains an in-flight
+bind, and cancellation during deadline clearing still prevents handoff.
+
+[Private StartTLS controls](pkg/ldapclient/proxy_bind_test.go) inject
+cancellation during both successful and failing deadline installation.
+Each sees one dial, one close, no LDAP bind or plaintext application
+operation, no returned session, and all applicable typed causes. The
+deadline-clear cases still see exactly one protected bind and no handoff.
+
+Offline qualification passed: shuffled normal and fixed-seed race suites
+for the LDAP client, domain and LDAP proxy; twenty focused race repetitions;
+vet; Linux command builds; Windows amd64 compile-only tests; and changed-line
+lint on both platforms. Uncapped LDAP-client `errcheck` diagnostics were
+unchanged (31 on both platforms, with identical multisets).
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
