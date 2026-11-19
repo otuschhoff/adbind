@@ -283,6 +283,10 @@ func (b *Backend) authenticateLive(ctx context.Context, a *authenticator, name s
 }
 
 func credentialRejection(err error) bool {
+	// A caller-supplied cancellation cause is not a DC rejection.
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
 	// AD reports bad password, unknown account, lockout, disabled and expired
 	// account/password policy as result 49. Other LDAP codes are operational.
 	return ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials)

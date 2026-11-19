@@ -2343,6 +2343,29 @@ Scoped shuffled normal and fixed-seed race suites, twenty focused race
 repetitions, vet, Linux command builds, Windows amd64 compile-only tests,
 and Linux/Windows changed-line lint passed offline.
 
+#### Legacy LDAP proxy user-bind cancellation in flight
+
+At `edafdf9`, canceling a [proxy user bind](pkg/ldapclient/proxy_bind.go)
+waiting for its reply lost the caller's cause and interrupted the raw
+socket again after the cancellation callback had finished. The bind now
+joins the callback before returning both the context status and its cause.
+If the callback was stopped before it could run, the bind still owns
+cleanup and closes through LDAP. The [proxy credential classifier](pkg/ldapproxy/auth.go)
+does not treat a cancellation cause carrying LDAP result 49 as a directory
+rejection.
+
+The [StartTLS regression](pkg/ldapclient/proxy_bind_test.go) checks no
+returned session, one dial, one protected bind, no plaintext application
+operations, and no repeated interrupt after the raw interrupt and TLS
+close. A [classification control](pkg/ldapproxy/credentials_edges_test.go)
+contrasts cancellation and deadline errors carrying result 49 with a
+genuine LDAP rejection. The successful handoff control still searches
+on the same socket after cancellation of the bind context.
+
+Scoped shuffled normal and fixed-seed race suites, twenty focused race
+repetitions, vet, Linux command builds, Windows amd64 compile-only tests,
+and Linux/Windows changed-line lint passed offline.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
