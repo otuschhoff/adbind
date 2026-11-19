@@ -2139,7 +2139,7 @@ not newly demonstrated runtime defects.
 | Command output | `strace-decode` report, generated help/usage, and shell completion output batches complete below; other commands are separate |
 | Shutdown/publication errors | Prioritize real owner failure contracts; R15/R18/R19 now have distinct findings. Do not mechanically return every cleanup error |
 | Network deadlines/writes | Separate fallible setup/wire I/O from bounded in-memory parsing; preserve framing, cancellation and ownership |
-| Typed causes | Configuration filesystem and diagnosed Kerberos returned-cause batches below complete. Continue with legacy per-candidate error aggregation and other origin owners; inspect recursive/multi-error classification before replacing it |
+| Typed causes | Configuration filesystem, diagnostic Kerberos, and legacy LDAP GSSAPI candidate batches below complete. Other origin owners remain; inspect recursive/multi-error classification before replacing it |
 | Test setup | Fail immediately on fallible file/socket/process/deadline setup; distinguish cleanup after an already-reported primary failure |
 | Staticcheck/unused | Check callers, exports and build tags before removal; stylistic quick-fixes are separate from semantic bugs |
 
@@ -2178,6 +2178,32 @@ shared-listener and daemon tests, twenty focused race runs, related race
 suites, scoped vet, Linux command builds, Windows amd64 compile-only
 tests, and changed-line lint on both platforms passed. UDP, upstream DNS
 transport, and unrelated lint findings are outside this batch.
+
+#### Legacy LDAP GSSAPI candidate failures
+
+The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
+last candidate error. Failed attempts now retain the original cause,
+failed stage, and quoted SPN in attempt order. Duplicate attempts remain
+visible. A successful candidate still returns success without earlier
+errors. The fallback decision still uses the original ticket or client
+error, not the formatted SPN or aggregate, and an LDAP bind attempt is
+terminal whether it succeeds or fails.
+
+Offline controls reproduced loss of earlier causes and verify the exact
+attempt sequence and error text. Missing-SPN exhaustion, LDAP denial,
+deadline and cancellation retain the expected router classifications.
+Current scoped binds supply a single explicit SPN; that error still has
+a single cause chain. The trusted multi-candidate helper has no current
+caller. No shared classifier was changed: a mixed multi-candidate error
+is subject to its existing aggregate precedence, not a last-error policy.
+
+Uncapped, duplicate-preserving `errorlint` and `wrapcheck` reports for
+`pkg/ldapclient` remained at **5 and 83** findings respectively on Linux
+and Windows amd64, with no additions or removals. Shuffled LDAP client,
+Kerberos, router, domain and LDAP proxy tests, twenty focused race runs,
+related race suites, scoped vet, Linux command builds, Windows amd64
+compile-only tests, and changed-line lint on both platforms passed.
+No live KDC or LDAP bind was used.
 
 #### Decoder report output (2026-11-18)
 
