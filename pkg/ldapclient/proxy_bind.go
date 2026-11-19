@@ -42,13 +42,32 @@ func (s *ProxyUserSession) Close() {
 	})
 }
 
+// Search runs a bounded read on the authenticated socket. An already-done
+// context leaves the session untouched; interruption of an admitted search
+// retires the session.
 func (s *ProxyUserSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, withAuthCancellationCause(ctx, err)
+	}
 	if !s.Current() {
 		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("authenticated user session is closed"))
 	}
-	stop := netutil.CloseOnCancel(ctx, s.connection)
-	defer stop()
-	return ldaputil.SearchBounded(ctx, s.connection.Conn, request, ldaptransport.ProxyFrameLimit)
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(closed)
+		s.Close()
+	})
+	result, err := ldaputil.SearchBounded(ctx, s.connection.Conn, request, ldaptransport.ProxyFrameLimit)
+	if !stop() {
+		<-closed
+		return nil, withAuthCancellationCause(ctx, ctx.Err())
+	}
+	if status := ctx.Err(); status != nil && errors.Is(err, status) {
+		// The read saw cancellation before the callback could take ownership.
+		s.Close()
+		return nil, withAuthCancellationCause(ctx, status)
+	}
+	return result, err
 }
 
 // BindProxyUser never touches a pooled machine connection, retries a password,

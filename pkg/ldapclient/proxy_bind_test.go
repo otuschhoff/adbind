@@ -56,6 +56,155 @@ func TestProxyUserBindVerifiedTLSExactPasswordAndRetainedSearch(t *testing.T) {
 	}
 }
 
+func TestProxyUserSessionSearchPreCanceled(t *testing.T) {
+	t.Run("already canceled", func(t *testing.T) {
+		t.Parallel()
+		cause := errors.New("caller stopped proxy search")
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(cause)
+		checkPreCanceledProxySearch(t, ctx, cause)
+	})
+	t.Run("already expired", func(t *testing.T) {
+		t.Parallel()
+		cause := errors.New("proxy search ran out of time")
+		ctx, cancel := context.WithDeadlineCause(t.Context(), time.Now().Add(-time.Second), cause)
+		defer cancel()
+		checkPreCanceledProxySearch(t, ctx, cause)
+	})
+}
+
+func checkPreCanceledProxySearch(t *testing.T, ctx context.Context, cause error) {
+	t.Helper()
+	user, raw, searches := startProxySearchSession(t, nil)
+	request := proxySessionSearchRequest()
+	result, err := user.Search(ctx, request)
+	checkProxySearchCanceled(t, result, err, ctx.Err(), cause)
+	if !user.Current() || raw.closes.Load() != 0 || searches.Load() != 0 {
+		t.Error("pre-canceled search touched the retained connection")
+	}
+	budget, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	result, err = user.Search(budget, request)
+	if err != nil || result == nil || len(result.Entries) != 1 {
+		t.Errorf("same-session search after pre-cancellation: %v, %v", result, err)
+	}
+}
+
+func TestProxyUserSessionSearchInFlightCancellation(t *testing.T) {
+	t.Parallel()
+	submitted := make(chan struct{}, 1)
+	user, raw, _ := startProxySearchSession(t, submitted)
+	request := proxySessionSearchRequest()
+	budget, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	ctx, cancel := context.WithCancelCause(budget)
+	defer cancel(nil)
+	cause := errors.New("caller stopped in-flight search")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		result, err := user.Search(ctx, request)
+		checkProxySearchCanceled(t, result, err, context.Canceled, cause)
+	}()
+	select {
+	case <-submitted:
+	case <-budget.Done():
+		t.Fatal("search not submitted")
+	}
+	cancel(cause)
+	select {
+	case <-done:
+	case <-budget.Done():
+		t.Fatal("search did not drain")
+	}
+	if user.Current() || raw.closes.Load() != 2 {
+		t.Error("interrupted session was not retired before Search returned")
+	}
+	if result, err := user.Search(budget, request); result != nil ||
+		!ldap.IsErrorWithCode(err, ldap.LDAPResultUnavailable) {
+		t.Errorf("retired session accepted another search: %v, %v", result, err)
+	}
+}
+
+func checkProxySearchCanceled(t *testing.T, result *ldap.SearchResult, err, status, cause error) {
+	t.Helper()
+	if result != nil || !errors.Is(err, status) || !errors.Is(err, cause) {
+		t.Errorf("search lost cancellation status or cause: result=%v, error=%v", result, err)
+	}
+}
+
+const proxySessionSearchDN = "CN=user,DC=example,DC=test"
+
+func proxySessionSearchRequest() *ldap.SearchRequest {
+	return ldap.NewSearchRequest(proxySessionSearchDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		1, 1, false, "(objectClass=*)", []string{"cn"}, nil)
+}
+
+func startProxySearchSession(
+	t *testing.T, submitted chan<- struct{},
+) (*ProxyUserSession, *setupDeadlineConn, *atomic.Int32) {
+	t.Helper()
+	var binds, searches, dials atomic.Int32
+	var server *ldaptest.Server
+	t.Cleanup(func() {
+		if server != nil && dials.Load() != 0 {
+			checkProxySearchWireCounts(t, dials.Load(), binds.Load(), searches.Load(), server.PlainOperations.Load())
+		}
+	})
+	server = ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
+		tag := packet.Children[1].Tag
+		if tag == ldap.ApplicationBindRequest {
+			binds.Add(1)
+			return ldaptest.Result(packet, ldap.ApplicationBindResponse, ldap.LDAPResultSuccess)
+		}
+		if tag != ldap.ApplicationSearchRequest {
+			return nil
+		}
+		n := searches.Add(1)
+		if submitted != nil {
+			if n == 1 {
+				submitted <- struct{}{}
+			}
+			return nil
+		}
+		entry := ldap.NewEntry(proxySessionSearchDN, map[string][]string{"cn": {"user"}})
+		return ldaptest.Search(packet, entry)
+	})
+	raw := new(setupDeadlineConn)
+	var cfg Config
+	cfg.Server, cfg.Trust = server.URL, server.Trust
+	cfg.Dialer = dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials.Add(1)
+		conn, err := server.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		raw.Conn = conn
+		return raw, nil
+	})
+	budget, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	user, err := BindProxyUser(budget, cfg, "canonical-user", proxySessionSearchDN, []byte("fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		user.Close()
+		// One raw interrupt and one TLS-owned close, even after explicit Close.
+		if got := raw.closes.Load(); got != 2 {
+			t.Errorf("underlying close calls = %d, want 2", got)
+		}
+	})
+	return user, raw, &searches
+}
+
+func checkProxySearchWireCounts(t *testing.T, dials, binds, searches, plaintext int32) {
+	t.Helper()
+	if dials != 1 || binds != 1 || searches != 1 || plaintext != 0 {
+		t.Errorf("dials=%d binds=%d searches=%d plaintext=%d", dials, binds, searches, plaintext)
+	}
+}
+
 func TestProxyUserBindProtectionAndMalformedRepliesAreOperational(t *testing.T) {
 	for _, test := range []string{"trust", "malformed", "referral", "busy", "rejection"} {
 		t.Run(test, func(t *testing.T) {
