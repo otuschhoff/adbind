@@ -250,6 +250,59 @@ func TestProxyUserBindProtectionAndMalformedRepliesAreOperational(t *testing.T) 
 	}
 }
 
+func TestProxyUserBindRejectionPreservesCloseError(t *testing.T) {
+	t.Parallel()
+	peer := startProxyBindRejectionPeer(t)
+	closeErr := errors.New("injected rejected bind close error")
+	raw := new(setupDeadlineConn)
+	raw.closeErr = closeErr
+	var dials int
+	var cfg Config
+	cfg.Server, cfg.Trust = peer.URL, peer.Trust
+	cfg.Dialer = dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials++
+		conn, err := peer.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		raw.Conn = conn
+		return raw, nil
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	session, err := BindProxyUser(ctx, cfg, "identity", "CN=user", []byte("synthetic"))
+	if session != nil {
+		t.Cleanup(session.Close)
+		t.Error("rejected bind published a session")
+	}
+	if !ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) || !errors.Is(err, closeErr) {
+		t.Errorf("bind lost rejection or cleanup error: %v", err)
+	}
+	if dials != 1 || raw.closes.Load() != 1 {
+		t.Errorf("bind dials=%d, closes=%d; want one each", dials, raw.closes.Load())
+	}
+}
+
+func startProxyBindRejectionPeer(t *testing.T) *ldaptest.Server {
+	t.Helper()
+	var binds atomic.Int32
+	var peer *ldaptest.Server
+	t.Cleanup(func() {
+		if peer != nil && (binds.Load() != 1 || peer.PlainOperations.Load() != 0) {
+			t.Errorf("protected binds=%d, plaintext operations=%d", binds.Load(), peer.PlainOperations.Load())
+		}
+	})
+	peer = ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
+		if packet.Children[1].Tag != ldap.ApplicationBindRequest {
+			t.Error("unexpected LDAP operation")
+			return nil
+		}
+		binds.Add(1)
+		return ldaptest.Result(packet, ldap.ApplicationBindResponse, ldap.LDAPResultInvalidCredentials)
+	})
+	return peer
+}
+
 func TestProxyUserBindCancellationClosesHungConnection(t *testing.T) {
 	submitted := make(chan struct{}, 1)
 	var binds, dials atomic.Int32
