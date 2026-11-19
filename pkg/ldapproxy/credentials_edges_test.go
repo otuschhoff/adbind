@@ -38,6 +38,18 @@ func TestCredentialsStrictFailureClassification(t *testing.T) {
 	}
 }
 
+func TestCredentialRejectionRequiresNonCanceledResult(t *testing.T) {
+	rejected := ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("rejected"))
+	if !credentialRejection(rejected) {
+		t.Fatal("LDAP rejection lost its negative vote")
+	}
+	for _, status := range []error{context.Canceled, context.DeadlineExceeded} {
+		if credentialRejection(errors.Join(status, rejected)) {
+			t.Errorf("%v with a typed cause counted as a credential rejection", status)
+		}
+	}
+}
+
 func TestCredentialsMinorityNegativeCannotBecomeOutage(t *testing.T) {
 	b, a, clock, submissions := credentialFixture(t)
 	credentialBind(t, b, a, "user", "password")

@@ -102,12 +102,36 @@ func TestProxyUserBindProtectionAndMalformedRepliesAreOperational(t *testing.T) 
 }
 
 func TestProxyUserBindCancellationClosesHungConnection(t *testing.T) {
-	submitted := make(chan struct{})
-	server := ldaptest.Start(t, "dc.example.test", func(*ber.Packet) []byte { close(submitted); return nil })
-	ctx, cancel := context.WithCancel(context.Background())
+	submitted := make(chan struct{}, 1)
+	var binds, dials atomic.Int32
+	server := ldaptest.Start(t, "dc.example.test", func(*ber.Packet) []byte {
+		if binds.Add(1) == 1 {
+			submitted <- struct{}{}
+		}
+		return nil
+	})
+	raw := new(setupDeadlineConn)
+	var cfg Config
+	cfg.Server, cfg.Trust = server.URL, server.Trust
+	cfg.Dialer = dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials.Add(1)
+		conn, err := server.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		raw.Conn = conn
+		return raw, nil
+	})
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cause := errors.New("proxy bind caller canceled")
 	result := make(chan error, 1)
 	go func() {
-		_, err := BindProxyUser(ctx, Config{Server: server.URL, Trust: server.Trust, Dialer: server}, "identity", "CN=user", []byte("synthetic"))
+		session, err := BindProxyUser(ctx, cfg, "identity", "CN=user", []byte("synthetic"))
+		if session != nil {
+			session.Close()
+			t.Error("canceled bind published a session")
+		}
 		result <- err
 	}()
 	select {
@@ -115,15 +139,21 @@ func TestProxyUserBindCancellationClosesHungConnection(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("password not submitted")
 	}
-	start := time.Now()
-	cancel()
+	cancel(cause)
 	select {
 	case err := <-result:
-		if err == nil || time.Since(start) > time.Second {
-			t.Fatal("canceled Bind did not drain", err)
+		if !errors.Is(err, context.Canceled) || !errors.Is(err, cause) {
+			t.Errorf("bind lost cancellation status or cause: %v", err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("hung Bind ignored cancellation")
+	}
+	// One raw interrupt and one TLS-owned close; no second interrupt after draining.
+	if got := raw.closes.Load(); got != 2 {
+		t.Errorf("underlying close calls = %d, want 2", got)
+	}
+	if dials.Load() != 1 || binds.Load() != 1 || server.PlainOperations.Load() != 0 {
+		t.Errorf("dials=%d binds=%d plaintext=%d", dials.Load(), binds.Load(), server.PlainOperations.Load())
 	}
 }
 

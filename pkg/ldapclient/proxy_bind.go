@@ -90,11 +90,13 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 		}
 	}
 	err = conn.Bind(dn, string(password))
-	if !stop() || ctx.Err() != nil {
-		err = ctx.Err()
-		if err == nil {
-			err = context.Canceled
+	stopped := stop()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		cancelErr := withAuthCancellationCause(ctx, ctxErr)
+		if stopped {
+			return nil, closeFailedLDAPSetup(conn, cancelErr)
 		}
+		return nil, cancelErr
 	}
 	if err != nil {
 		session.Close()
