@@ -777,8 +777,12 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer func() {
 		// If cancellation started cleanup, stop waits for it to finish.
-		if stop() {
-			_ = conn.Close()
+		if !stop() {
+			return
+		}
+		if err := conn.Conn.Close(); err != nil {
+			// A teardown error must not change the bind verdict or DC health feedback.
+			logging.Warnf("Failed to close dedicated LDAP password bind connection")
 		}
 	}()
 

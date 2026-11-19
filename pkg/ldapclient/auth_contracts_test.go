@@ -67,7 +67,11 @@ func TestAuthenticationPublicContracts(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(client.Close)
-			dials, closes := countAuthenticationBindSockets(client, server)
+			var closeErr error
+			if scenario == "credentials" || scenario == "success" {
+				closeErr = net.ErrClosed
+			}
+			dials, closes := countAuthenticationBindSockets(client, server, closeErr)
 			if scenario == "trust" {
 				trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{}, testcert.NewAuthority(t, nil).PEM())
 				if err != nil {
@@ -106,8 +110,8 @@ func TestAuthenticationPublicContracts(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "credentials":
-				if !ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
-					t.Fatalf("credential rejection lost: %v", err)
+				if !ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) || errors.Is(err, closeErr) {
+					t.Fatalf("cleanup changed credential rejection: %v", err)
 				}
 			case "busy":
 				if !ldap.IsErrorWithCode(err, ldap.LDAPResultBusy) || ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
@@ -138,19 +142,27 @@ func TestAuthenticationPublicContracts(t *testing.T) {
 			if scenario == "pre-cancel" && searches.Load() != 0 {
 				t.Fatal("cancelled authentication searched")
 			}
-			if scenario == "cancel-bind" || scenario == "success" {
+			if wantPasswords == 1 {
 				if got := dials.Load(); got != 1 {
 					t.Errorf("dedicated bind dialed %d times, want one dial", got)
 				}
-				if got := closes.Load(); got != 2 {
-					t.Errorf("dedicated bind closed the raw socket %d times, want one interrupt and one TLS close", got)
+				wantCloses := int32(1)
+				if scenario == "cancel-bind" {
+					wantCloses = 2 // Raw interrupt followed by TLS close.
+				}
+				if got := closes.Load(); got != wantCloses {
+					t.Errorf("dedicated bind closed the raw socket %d times, want %d", got, wantCloses)
 				}
 			}
 		})
 	}
 }
 
-func countAuthenticationBindSockets(client *ADClient, server *ldaptest.Server) (dials, closes *atomic.Int32) {
+func countAuthenticationBindSockets(
+	client *ADClient,
+	server *ldaptest.Server,
+	closeErr error,
+) (dials, closes *atomic.Int32) {
 	dials, closes = new(atomic.Int32), new(atomic.Int32)
 	client.dialer = dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
 		dials.Add(1)
@@ -158,19 +170,20 @@ func countAuthenticationBindSockets(client *ADClient, server *ldaptest.Server) (
 		if err != nil {
 			return nil, err
 		}
-		return &authContractSocket{Conn: conn, closes: closes}, nil
+		return &authContractSocket{Conn: conn, closes: closes, closeErr: closeErr}, nil
 	})
 	return dials, closes
 }
 
 type authContractSocket struct {
 	net.Conn
-	closes *atomic.Int32
+	closes   *atomic.Int32
+	closeErr error
 }
 
 func (c *authContractSocket) Close() error {
 	c.closes.Add(1)
-	return c.Conn.Close()
+	return errors.Join(c.Conn.Close(), c.closeErr)
 }
 
 func TestAuthenticationRetainsDialerAndCancellationCause(t *testing.T) {
