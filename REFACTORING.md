@@ -3638,6 +3638,30 @@ reader race runs, related caller race tests (including the focused
 automount census tests), scoped vet, Linux command builds, Windows amd64
 compile-only tests, and Linux/Windows changed-line lint passed.
 
+**Daemon bounded LDAP read lifecycle.** At `67c7648`, a pre-canceled
+proxy search returned the expected error but still reached the server
+over both verified TLS and mutually authenticated GSS sealing. The daemon
+now checks the caller context before handing an admitted machine or proxy
+read to asynchronous LDAP dispatch. Cancellation and deadline errors
+remain matchable. This guard does not promise to prevent a send when
+cancellation races with dispatch.
+
+The loopback-only synthetic KDC and LDAP peer checks the projected binary
+value, the exact decoded-byte limit, one byte over the limit, an extra
+entry beyond the request size limit, and LDAP denial after an entry.
+Cancellation after the peer sees a search returns no result and leaves
+the machine connection usable without rebinding. Closing that connection
+during a search returns a network error and refuses the next call.
+Wire and bind counts rule out extra dispatches, including refused byte
+bounds and already canceled or expired calls. No SDK, transport, or
+credential policy changed.
+
+Three shuffled Linux normal runs, twenty focused race runs, and the
+LDAP client, proxy, and domain package race suites passed. Scoped vet,
+Linux daemon build, Windows amd64 compile-only tests, and Linux/Windows
+changed-line lint passed. LDAP client statement coverage moved from
+**54.3%** to **54.7%**.
+
 Build an entrypoint -> collaborator -> failure matrix for R11-R20.
 Use selective `-coverpkg` for subprocess/caller attribution when needed;
 retain direct malformed/canceled/short-write/cleanup assertions and valid
