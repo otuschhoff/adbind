@@ -306,6 +306,109 @@ func TestProxyUserBindCancellationClosesHungConnection(t *testing.T) {
 	}
 }
 
+func TestProxyUserBindCanceledBeforeDial(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("caller deadline cause")
+	ctx, cancel := context.WithDeadlineCause(t.Context(), time.Now().Add(-time.Second), cause)
+	defer cancel()
+	err := failedProxyBindDial(t, ctx, 0, func(context.Context, string, string) (net.Conn, error) {
+		t.Error("expired proxy bind reached the dialer")
+		return nil, context.DeadlineExceeded
+	})
+	checkProxyBindCancellation(t, err, context.DeadlineExceeded, cause)
+}
+
+func TestProxyUserBindCanceledDuringDial(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cause := errors.New("caller withdrew during dial")
+	err := failedProxyBindDial(t, ctx, 1, func(ctx context.Context, _, _ string) (net.Conn, error) {
+		cancel(cause)
+		return nil, ctx.Err()
+	})
+	checkProxyBindCancellation(t, err, context.Canceled, cause)
+}
+
+func TestProxyUserBindCanceledDuringStartTLS(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cause := errors.New("caller withdrew during StartTLS")
+	left, right := net.Pipe()
+	t.Cleanup(func() {
+		if err := errors.Join(left.Close(), right.Close()); err != nil {
+			t.Error(err)
+		}
+	})
+	raw := new(proxyStartTLSCancelConn)
+	raw.Conn = left
+	raw.closeErr = errors.New("injected transport close failure")
+	raw.cancel = func() { cancel(cause) }
+	err := failedProxyBindDial(t, ctx, 1, func(context.Context, string, string) (net.Conn, error) {
+		return raw, nil
+	})
+	checkProxyBindCancellation(t, err, context.Canceled, cause)
+	if !errors.Is(err, raw.closeErr) || raw.writes.Load() != 1 || raw.closes.Load() == 0 {
+		t.Errorf("StartTLS writes=%d closes=%d error=%v", raw.writes.Load(), raw.closes.Load(), err)
+	}
+}
+
+type proxyStartTLSCancelConn struct {
+	setupDeadlineConn
+	cancel func()
+	writes atomic.Int32
+}
+
+func (c *proxyStartTLSCancelConn) Write([]byte) (int, error) {
+	c.writes.Add(1)
+	c.cancel()
+	return 0, context.Canceled
+}
+
+func TestProxyUserBindPreservesIndependentDialError(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cause := errors.New("independent dial failure")
+	err := failedProxyBindDial(t, ctx, 1, func(context.Context, string, string) (net.Conn, error) {
+		cancel()
+		return nil, cause
+	})
+	if !errors.Is(err, cause) || errors.Is(err, context.Canceled) {
+		t.Errorf("independent dial failure was classified as cancellation: %v", err)
+	}
+}
+
+func checkProxyBindCancellation(t *testing.T, err, status, cause error) {
+	t.Helper()
+	if !errors.Is(err, status) || !errors.Is(err, cause) {
+		t.Errorf("dial lost cancellation status or cause: %v", err)
+	}
+}
+
+func failedProxyBindDial(t *testing.T, ctx context.Context, wantDials int, dial dialFunc) error {
+	t.Helper()
+	const host = "proxy-dial.example.test"
+	peer := startAuthDeadlinePeer(t, host, 0)
+	var cfg Config
+	cfg.Server, cfg.Trust = peer.URL, peer.Trust
+	var dials int
+	cfg.Dialer = dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials++
+		return dial(ctx, network, address)
+	})
+	session, err := BindProxyUser(ctx, cfg, "identity", "CN=user", []byte("synthetic"))
+	if session != nil {
+		t.Cleanup(session.Close)
+		t.Error("failed dial published a proxy session")
+	}
+	if dials != wantDials {
+		t.Errorf("proxy bind attempted %d dials, want %d", dials, wantDials)
+	}
+	return err
+}
+
 func TestProxyUserBindDeadlineCleanup(t *testing.T) {
 	for _, tt := range []struct {
 		name      string

@@ -93,6 +93,9 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 	}
 	conn, raw, err := ldaptransport.DialProxy(ctx, cfg.Server, tlsConfig, cfg.Dialer, nil)
 	if err != nil {
+		if status := ctx.Err(); status != nil && errors.Is(err, status) {
+			return nil, withAuthCancellationCause(ctx, err)
+		}
 		return nil, err
 	}
 	session := &ProxyUserSession{connection: &authBindConn{Conn: conn, raw: raw}, host: endpoint.Hostname(), identity: identity}
