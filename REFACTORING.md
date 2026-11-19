@@ -3662,6 +3662,32 @@ Linux daemon build, Windows amd64 compile-only tests, and Linux/Windows
 changed-line lint passed. LDAP client statement coverage moved from
 **54.3%** to **54.7%**.
 
+**Daemon Kerberos proxy deadline and lifecycle coverage.** At `fc1ba78`,
+both serving loops sent a reply when a forwarder reported success after
+observing the request deadline. Both now check the request context before
+forwarding and after successful forwarding, before handing a reply to the
+socket. A forwarder error retains its cause and request metadata. This
+does not make the context check atomic with socket I/O or change the
+separate TCP I/O deadlines.
+
+Single-transport loopback fixtures verify that an expired UDP request
+produces no datagram and that an expired TCP request closes the stream
+without a frame. A fresh request succeeds on the same UDP socket or a new
+TCP connection. Exact forwarder counts and empty connection, worker, and
+byte reservations are checked after drain. In-process controls verify
+already-canceled dispatch refusal, late success after cancellation, and
+preservation of an upstream error. The fixtures own their bound sockets
+directly: an initial test using legacy dual bind hit a TCP port collision
+during race testing. Production startup, snapshot routing, and the SDK
+KDC transport are unchanged.
+
+Three shuffled Linux owner and work-budget runs, the shuffled daemon
+suite, twenty focused race runs with the prior failing shuffle seed, and
+related package race suites passed. Scoped vet, Linux command builds,
+Windows amd64 compile-only tests, and Linux/Windows changed-line lint
+passed. Kerberos package statement coverage moved from **55.1%** to
+**55.4%**. No live KDC or AD was used.
+
 Build an entrypoint -> collaborator -> failure matrix for R11-R20.
 Use selective `-coverpkg` for subprocess/caller attribution when needed;
 retain direct malformed/canceled/short-write/cleanup assertions and valid
