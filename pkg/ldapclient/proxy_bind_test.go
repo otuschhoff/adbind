@@ -363,28 +363,39 @@ func assertProxyDeadlineCleanup(t *testing.T, raw *setupDeadlineConn, err error,
 func TestProxyUserBindCanceledDuringHandoff(t *testing.T) {
 	t.Run("clear succeeds", func(t *testing.T) {
 		t.Parallel()
-		testCanceledProxyHandoff(t, nil)
+		testCanceledProxyDeadline(t, 4, 1, nil)
 	})
 	t.Run("clear fails", func(t *testing.T) {
 		t.Parallel()
-		testCanceledProxyHandoff(t, errors.New("injected handoff deadline error"))
+		testCanceledProxyDeadline(t, 4, 1, errors.New("injected handoff deadline error"))
 	})
 }
 
-func testCanceledProxyHandoff(t *testing.T, clearErr error) {
+func TestProxyUserBindCanceledDuringDeadlineInstall(t *testing.T) {
+	t.Run("install succeeds", func(t *testing.T) {
+		t.Parallel()
+		testCanceledProxyDeadline(t, 3, 0, nil)
+	})
+	t.Run("install fails", func(t *testing.T) {
+		t.Parallel()
+		testCanceledProxyDeadline(t, 3, 0, errors.New("injected bind deadline error"))
+	})
+}
+
+func testCanceledProxyDeadline(t *testing.T, cancelAt int, wantBinds int32, deadlineErr error) {
 	t.Helper()
-	peer := startAuthDeadlinePeer(t, "proxy-handoff.example.test", 1)
+	peer := startAuthDeadlinePeer(t, "proxy-cancel.example.test", wantBinds)
 	deadlineCtx, stopDeadline := context.WithTimeout(t.Context(), 4*time.Second)
 	defer stopDeadline()
 	ctx, cancel := context.WithCancelCause(deadlineCtx)
 	defer cancel(nil)
 	cause := errors.New("proxy bind caller withdrew")
-	raw := new(handoffCancelConn)
+	raw := new(proxyDeadlineCancelConn)
+	raw.cancelAt = cancelAt
 	raw.cancel = func() { cancel(cause) }
-	raw.closeErr = errors.New("injected handoff close error")
-	raw.failAt, raw.failure = 4, clearErr
-	if clearErr == nil {
-		raw.failAt = 0
+	raw.closeErr = errors.New("injected proxy close error")
+	if deadlineErr != nil {
+		raw.failAt, raw.failure = cancelAt, deadlineErr
 	}
 	var dials int
 	var cfg Config
@@ -403,30 +414,31 @@ func testCanceledProxyHandoff(t *testing.T, clearErr error) {
 		t.Cleanup(session.Close)
 		t.Error("canceled bind published a session")
 	}
-	assertCanceledProxyHandoff(t, raw, err, cause, dials)
+	assertCanceledProxyDeadline(t, raw, err, cause, dials)
 }
 
-func assertCanceledProxyHandoff(t *testing.T, raw *handoffCancelConn, err, cause error, dials int) {
+func assertCanceledProxyDeadline(t *testing.T, raw *proxyDeadlineCancelConn, err, cause error, dials int) {
 	t.Helper()
 	if !errors.Is(err, context.Canceled) || !errors.Is(err, cause) || !errors.Is(err, raw.closeErr) {
-		t.Errorf("handoff lost cancellation or cleanup cause: %v", err)
+		t.Errorf("proxy bind lost cancellation or cleanup cause: %v", err)
 	}
 	if raw.failure != nil && !errors.Is(err, raw.failure) {
-		t.Errorf("handoff lost deadline-clear cause: %v", err)
+		t.Errorf("proxy bind lost deadline cause: %v", err)
 	}
 	if dials != 1 || raw.closes.Load() != 1 {
-		t.Errorf("handoff dials=%d closes=%d, want one each", dials, raw.closes.Load())
+		t.Errorf("proxy bind dials=%d closes=%d, want one each", dials, raw.closes.Load())
 	}
 }
 
-type handoffCancelConn struct {
+type proxyDeadlineCancelConn struct {
 	setupDeadlineConn
-	cancel func()
+	cancelAt int
+	cancel   func()
 }
 
-func (c *handoffCancelConn) SetDeadline(deadline time.Time) error {
+func (c *proxyDeadlineCancelConn) SetDeadline(deadline time.Time) error {
 	err := c.setupDeadlineConn.SetDeadline(deadline)
-	if deadline.IsZero() && len(c.cleared) == 4 {
+	if len(c.cleared) == c.cancelAt {
 		c.cancel()
 	}
 	return err

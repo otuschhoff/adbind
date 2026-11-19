@@ -96,18 +96,11 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 		return nil, err
 	}
 	session := &ProxyUserSession{connection: &authBindConn{Conn: conn, raw: raw}, host: endpoint.Hostname(), identity: identity}
-	stop := netutil.CloseOnCancel(ctx, session.connection)
 	conn.SetTimeout(30 * time.Second)
-	if deadline, ok := ctx.Deadline(); ok {
-		if err := raw.SetDeadline(deadline); err != nil {
-			setupErr := fmt.Errorf("set LDAP proxy bind deadline: %w", err)
-			if stop() {
-				return nil, closeFailedLDAPSetup(conn, setupErr)
-			}
-			// Cancellation already closed the connection and stop joined it.
-			return nil, setupErr
-		}
+	if err := installProxyBindDeadline(ctx, raw); err != nil {
+		return nil, closeFailedLDAPSetup(conn, err)
 	}
+	stop := netutil.CloseOnCancel(ctx, session.connection)
 	err = conn.Bind(dn, string(password))
 	stopped := stop()
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -127,11 +120,25 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 	return session, nil
 }
 
+func installProxyBindDeadline(ctx context.Context, socket interface{ SetDeadline(time.Time) error }) error {
+	var setupErr error
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := socket.SetDeadline(deadline); err != nil {
+			setupErr = fmt.Errorf("set LDAP proxy bind deadline: %w", err)
+		}
+	}
+	return proxyBindDeadlineError(ctx, setupErr)
+}
+
 func finishProxyBindHandoff(ctx context.Context, socket interface{ SetDeadline(time.Time) error }) error {
 	err := socket.SetDeadline(time.Time{})
 	if err != nil {
 		err = fmt.Errorf("clear LDAP proxy bind deadline: %w", err)
 	}
+	return proxyBindDeadlineError(ctx, err)
+}
+
+func proxyBindDeadlineError(ctx context.Context, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		canceled := withAuthCancellationCause(ctx, ctxErr)
 		if err != nil {
