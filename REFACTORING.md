@@ -2366,6 +2366,33 @@ Scoped shuffled normal and fixed-seed race suites, twenty focused race
 repetitions, vet, Linux command builds, Windows amd64 compile-only tests,
 and Linux/Windows changed-line lint passed offline.
 
+#### Legacy LDAP retained proxy search cancellation
+
+At `d437f15`, an already-canceled or expired [retained proxy search](pkg/ldapclient/proxy_bind.go)
+registered a socket-close callback and retired a usable session without
+sending a search. In-flight cancellation bypassed the session's close
+guard, so a later explicit close interrupted the socket again. Both
+paths lost the caller's custom context cause.
+
+An already-done context now returns its status and cause without
+touching the socket. Cancellation observed by an admitted search retires
+the session through the same close guard as explicit cleanup. The search
+joins a started callback before returning. If completion stops the
+callback and did not report cancellation, the original result stands.
+
+[Private StartTLS controls](pkg/ldapclient/proxy_bind_test.go) verify a
+same-socket search after either pre-canceled case, and retirement before
+an interrupted search returns. Each fixture sees one dial, one bind, one
+search and no plaintext LDAP operations. The underlying close count
+remains one raw interrupt plus one TLS-owned close, even after explicit
+session cleanup. Uncapped LDAP-client `errcheck` diagnostics were
+unchanged (31 on both Linux and Windows, with identical multisets).
+
+Offline qualification passed: shuffled normal and fixed-seed race suites
+for the LDAP client, domain and LDAP proxy; twenty focused race runs;
+focused automount tests; vet; Linux command builds; Windows amd64
+compile-only tests; and Linux/Windows changed-line lint.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
