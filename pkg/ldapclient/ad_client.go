@@ -874,6 +874,9 @@ func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Con
 	if err := raw.SetDeadline(deadline); err != nil {
 		return nil, closeFailedLDAPSetup(conn, fmt.Errorf("set LDAP password bind deadline: %w", err))
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, closeFailedLDAPSetup(conn, err)
+	}
 	return &authBindConn{Conn: conn, raw: raw}, nil
 }
 

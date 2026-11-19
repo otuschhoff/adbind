@@ -242,8 +242,18 @@ func TestAuthenticationPreservesIndependentDialError(t *testing.T) {
 	}
 }
 
-func TestAuthenticationPreservesCanceledDeadlineSetupError(t *testing.T) {
+func TestAuthenticationCanceledDuringDeadlineSetup(t *testing.T) {
 	contractHostTrust(t)
+	t.Run("deadline installed", func(t *testing.T) {
+		checkAuthenticationCanceledDuringDeadlineSetup(t, nil)
+	})
+	t.Run("deadline rejected", func(t *testing.T) {
+		checkAuthenticationCanceledDuringDeadlineSetup(t, context.Canceled)
+	})
+}
+
+func checkAuthenticationCanceledDuringDeadlineSetup(t *testing.T, deadlineErr error) {
+	t.Helper()
 	client := contractReadClient(t, func(packet *ber.Packet) []byte { return contractReadResponse(t, packet) })
 	peer := startAuthDeadlinePeer(t, "127.0.0.1", 0)
 	trust, err := peer.Trust.TLSConfig("127.0.0.1")
@@ -255,9 +265,11 @@ func TestAuthenticationPreservesCanceledDeadlineSetupError(t *testing.T) {
 	defer cancel(nil)
 	cause := errors.New("authentication request withdrawn during deadline setup")
 	raw := new(proxyDeadlineCancelConn)
-	raw.cancelAt, raw.failAt = 3, 3 // After StartTLS deadline install and clear.
+	raw.cancelAt = 3 // After StartTLS deadline install and clear.
 	raw.cancel = func() { cancel(cause) }
-	raw.failure = context.Canceled
+	if deadlineErr != nil {
+		raw.failAt, raw.failure = raw.cancelAt, deadlineErr
+	}
 	raw.closeErr = errors.New("injected authentication setup close error")
 	var dials int
 	client.dialer = dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
