@@ -3,6 +3,7 @@ package ldapclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -80,9 +81,12 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 	conn.SetTimeout(30 * time.Second)
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := raw.SetDeadline(deadline); err != nil {
-			stop()
-			session.Close()
-			return nil, err
+			setupErr := fmt.Errorf("set LDAP proxy bind deadline: %w", err)
+			if stop() {
+				return nil, closeFailedLDAPSetup(conn, setupErr)
+			}
+			// Cancellation already closed the connection and stop joined it.
+			return nil, setupErr
 		}
 	}
 	err = conn.Bind(dn, string(password))
@@ -92,12 +96,12 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 			err = context.Canceled
 		}
 	}
-	if err == nil {
-		err = raw.SetDeadline(time.Time{})
-	}
 	if err != nil {
 		session.Close()
 		return nil, err
+	}
+	if err := raw.SetDeadline(time.Time{}); err != nil {
+		return nil, closeFailedLDAPSetup(conn, fmt.Errorf("clear LDAP proxy bind deadline: %w", err))
 	}
 	return session, nil
 }
