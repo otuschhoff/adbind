@@ -2517,6 +2517,27 @@ and LDAP proxy suites passed normally and under race detection. Go
 diagnostics, scoped vet, Linux command builds, Windows amd64
 compile-only tests, and Linux/Windows changed-line lint also passed.
 
+#### Legacy LDAP proxy user-bind rejection cleanup
+
+At `3b5856c`, the [proxy user bind](pkg/ldapclient/proxy_bind.go)
+interrupted the raw socket after a failed bind had already returned and
+discarded the LDAP close error. This path now closes through the LDAP
+owner and retains any synchronous close error alongside the original
+bind error. In-flight cancellation still interrupts the raw socket so
+blocked writes can drain. Only successful binds can hand off a session.
+
+The [offline StartTLS regression](pkg/ldapclient/proxy_bind_test.go)
+reproduced two underlying closes and a missing close error on baseline.
+It now verifies one dial, one protected password bind, one close, no
+plaintext LDAP operations, and no returned session. LDAP result 49
+remains discoverable alongside the injected close error.
+
+Focused bind tests and twenty focused race repetitions passed,
+including the hung-bind and blocked-write controls. Shuffled LDAP
+client, domain, and LDAP proxy suites passed normally and under race
+detection. Go diagnostics, scoped vet, Linux command builds, Windows
+amd64 compile-only tests, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

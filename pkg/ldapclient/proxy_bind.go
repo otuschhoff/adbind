@@ -114,8 +114,7 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 		return nil, cancelErr
 	}
 	if err != nil {
-		session.Close()
-		return nil, err
+		return nil, closeFailedLDAPSetup(conn, err)
 	}
 	if err := finishProxyBindHandoff(ctx, raw); err != nil {
 		return nil, closeFailedLDAPSetup(conn, err)
