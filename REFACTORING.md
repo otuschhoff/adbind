@@ -2257,6 +2257,29 @@ tests, fixed-seed race count2, twenty focused shuffled race repetitions,
 scoped vet, Linux command builds, Windows amd64 compile-only tests, and
 changed-line lint on both platforms passed. No live directory was used.
 
+#### Legacy LDAP password-authentication cancellation causes
+
+At `87bbccd`, [legacy password authentication](pkg/ldapclient/ad_client.go)
+returned the standard context status but lost a custom cancellation cause
+during bind-target lookup, auth-connection dial, or password bind. Callers
+can now match both with `errors.Is`. Lookup cancellation retains its
+bind-target error context. Cancellation still takes precedence over an
+owned dial or bind error when the context is done, so teardown errors do
+not replace it. Non-canceled LDAP results, trust policy, and connection
+ownership are unchanged.
+
+The [offline authentication controls](pkg/ldapclient/auth_contracts_test.go)
+reproduced the loss at all three stages. They also cover an already-expired
+deadline with a custom cause and no search or dial, ordinary cancellation,
+success, invalid credentials, and server busy. The protected-wire tests
+check that cancellation does not close the shared LDAP connection, send a
+plaintext operation, or replay the password bind.
+
+Shuffled normal tests, fixed-seed race count2, twenty focused shuffled race
+runs, scoped vet, Linux command builds, Windows amd64 compile-only tests,
+and changed-line lint on both platforms passed. Uncapped `errcheck` stayed
+at **33** on both platforms, with identical diagnostic multisets.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
