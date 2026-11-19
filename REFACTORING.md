@@ -2323,6 +2323,26 @@ Scoped shuffled normal and fixed-seed race suites, twenty focused race
 runs, vet, Linux command builds, Windows amd64 compile-only tests, and
 Linux/Windows changed-line lint passed offline.
 
+#### Legacy LDAP proxy user-bind cancellation at handoff
+
+At `4209955`, the [proxy user bind](pkg/ldapclient/proxy_bind.go) could
+return a session when cancellation arrived while clearing the bind
+deadline. It now checks cancellation after the clear and before handing
+off the connection. If canceled, it closes through LDAP and preserves the
+context status, caller-supplied cause, and any deadline-clear or close
+error. After a successful handoff, the bind context still does not own
+the session.
+
+The [StartTLS regression](pkg/ldapclient/proxy_bind_test.go) injects
+cancellation during both a successful and a failed deadline clear. Each
+case checks one dial, one protected bind, one close, and no returned
+session. The existing successful-handoff test still searches on the
+same socket after canceling the bind context.
+
+Scoped shuffled normal and fixed-seed race suites, twenty focused race
+repetitions, vet, Linux command builds, Windows amd64 compile-only tests,
+and Linux/Windows changed-line lint passed offline.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

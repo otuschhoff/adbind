@@ -180,3 +180,75 @@ func assertProxyDeadlineCleanup(t *testing.T, raw *setupDeadlineConn, err error,
 		t.Errorf("proxy bind deadline changes=%v installed=%v want=%v", raw.cleared, raw.setupDeadline, deadline)
 	}
 }
+
+func TestProxyUserBindCanceledDuringHandoff(t *testing.T) {
+	t.Run("clear succeeds", func(t *testing.T) {
+		t.Parallel()
+		testCanceledProxyHandoff(t, nil)
+	})
+	t.Run("clear fails", func(t *testing.T) {
+		t.Parallel()
+		testCanceledProxyHandoff(t, errors.New("injected handoff deadline error"))
+	})
+}
+
+func testCanceledProxyHandoff(t *testing.T, clearErr error) {
+	t.Helper()
+	peer := startAuthDeadlinePeer(t, "proxy-handoff.example.test", 1)
+	deadlineCtx, stopDeadline := context.WithTimeout(t.Context(), 4*time.Second)
+	defer stopDeadline()
+	ctx, cancel := context.WithCancelCause(deadlineCtx)
+	defer cancel(nil)
+	cause := errors.New("proxy bind caller withdrew")
+	raw := new(handoffCancelConn)
+	raw.cancel = func() { cancel(cause) }
+	raw.closeErr = errors.New("injected handoff close error")
+	raw.failAt, raw.failure = 4, clearErr
+	if clearErr == nil {
+		raw.failAt = 0
+	}
+	var dials int
+	var cfg Config
+	cfg.Server, cfg.Trust = peer.URL, peer.Trust
+	cfg.Dialer = dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials++
+		conn, err := peer.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		raw.Conn = conn
+		return raw, nil
+	})
+	session, err := BindProxyUser(ctx, cfg, "identity", "CN=user", []byte("synthetic"))
+	if session != nil {
+		t.Cleanup(session.Close)
+		t.Error("canceled bind published a session")
+	}
+	assertCanceledProxyHandoff(t, raw, err, cause, dials)
+}
+
+func assertCanceledProxyHandoff(t *testing.T, raw *handoffCancelConn, err, cause error, dials int) {
+	t.Helper()
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, cause) || !errors.Is(err, raw.closeErr) {
+		t.Errorf("handoff lost cancellation or cleanup cause: %v", err)
+	}
+	if raw.failure != nil && !errors.Is(err, raw.failure) {
+		t.Errorf("handoff lost deadline-clear cause: %v", err)
+	}
+	if dials != 1 || raw.closes.Load() != 1 {
+		t.Errorf("handoff dials=%d closes=%d, want one each", dials, raw.closes.Load())
+	}
+}
+
+type handoffCancelConn struct {
+	setupDeadlineConn
+	cancel func()
+}
+
+func (c *handoffCancelConn) SetDeadline(deadline time.Time) error {
+	err := c.setupDeadlineConn.SetDeadline(deadline)
+	if deadline.IsZero() && len(c.cleared) == 4 {
+		c.cancel()
+	}
+	return err
+}
