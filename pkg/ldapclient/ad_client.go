@@ -327,6 +327,13 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to protected LDAP: %w", err)
 	}
+	if raw == nil {
+		missingSocket := errors.New("protected LDAP transport returned no socket")
+		if conn != nil {
+			return nil, errors.Join(missingSocket, conn.Close())
+		}
+		return nil, missingSocket
+	}
 	stop := netutil.CloseOnCancel(ctx, raw)
 	defer stop()
 	conn.SetTimeout(ldapIOTimeout)
@@ -335,7 +342,9 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	}
 
 	if deadline, ok := ctx.Deadline(); ok {
-		raw.SetDeadline(deadline)
+		if deadlineErr := raw.SetDeadline(deadline); deadlineErr != nil {
+			return nil, errors.Join(fmt.Errorf("set LDAP setup deadline: %w", deadlineErr), conn.Close())
+		}
 	}
 
 	if config.MachineService == nil && !config.Isolated && config.KerberosKeytab != "" && config.KerberosPrincipal != "" {
