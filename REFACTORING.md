@@ -2443,6 +2443,30 @@ command builds, Windows amd64 compile-only tests, and Linux/Windows
 changed-line lint. Uncapped LDAP-client `errcheck` remained at 31 on each
 platform, with the same multiset as the pre-change baseline.
 
+#### Legacy LDAP password-bind cancellation cleanup ownership
+
+At `dfc61d0`, [legacy password authentication](pkg/ldapclient/ad_client.go)
+joined the cancellation callback but then unconditionally closed the
+dedicated bind connection again. The callback had already interrupted
+the raw socket and closed the LDAP/TLS owner, so the deferred close issued
+a second raw interrupt. Authentication now closes the connection itself
+only when it stops the callback before it starts; otherwise it waits for
+the callback to finish. The raw interrupt still precedes LDAP close so
+it can unblock a request write. Authentication results and the shared
+lookup session's ownership are unchanged.
+
+The [StartTLS regression](pkg/ldapclient/auth_contracts_test.go) reproduced
+three underlying close calls after canceling a bind waiting for its reply.
+Cancellation and the successful control now each record one dedicated
+dial, one password bind, one raw interrupt, and one TLS-owned close.
+The cancellation status and caller cause remain discoverable, there are
+no plaintext LDAP operations, and the shared lookup connection stays open.
+
+Twenty focused race repetitions (including the blocked-write control),
+shuffled normal and race LDAP client, domain and LDAP proxy suites, scoped
+vet, Linux command builds, Windows amd64 compile-only tests, and
+Linux/Windows changed-line lint passed. No live directory was used.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
