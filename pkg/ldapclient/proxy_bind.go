@@ -100,8 +100,23 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 		session.Close()
 		return nil, err
 	}
-	if err := raw.SetDeadline(time.Time{}); err != nil {
-		return nil, closeFailedLDAPSetup(conn, fmt.Errorf("clear LDAP proxy bind deadline: %w", err))
+	if err := finishProxyBindHandoff(ctx, raw); err != nil {
+		return nil, closeFailedLDAPSetup(conn, err)
 	}
 	return session, nil
+}
+
+func finishProxyBindHandoff(ctx context.Context, socket interface{ SetDeadline(time.Time) error }) error {
+	err := socket.SetDeadline(time.Time{})
+	if err != nil {
+		err = fmt.Errorf("clear LDAP proxy bind deadline: %w", err)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		canceled := withAuthCancellationCause(ctx, ctxErr)
+		if err != nil {
+			return errors.Join(canceled, err)
+		}
+		return canceled
+	}
+	return err
 }
