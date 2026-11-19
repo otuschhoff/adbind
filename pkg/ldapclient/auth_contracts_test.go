@@ -219,6 +219,66 @@ func TestAuthenticationRetainsDialerAndCancellationCause(t *testing.T) {
 	}
 }
 
+func TestAuthenticationPreservesIndependentDialError(t *testing.T) {
+	contractHostTrust(t)
+	client := contractReadClient(t, func(packet *ber.Packet) []byte { return contractReadResponse(t, packet) })
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cause := errors.New("authentication request withdrawn")
+	dialErr := errors.New("independent authentication dial error")
+	var dials int
+	client.dialer = dialFunc(func(context.Context, string, string) (net.Conn, error) {
+		dials++
+		cancel(cause)
+		return nil, dialErr
+	})
+
+	err := client.AuthenticateUserContext(ctx, "alice", "synthetic password")
+	if !errors.Is(err, dialErr) || errors.Is(err, context.Canceled) || errors.Is(err, cause) {
+		t.Errorf("authentication replaced an independent dial error with cancellation: %v", err)
+	}
+	if dials != 1 || client.conn.IsClosing() {
+		t.Errorf("authentication dials=%d, shared closing=%t", dials, client.conn.IsClosing())
+	}
+}
+
+func TestAuthenticationPreservesCanceledDeadlineSetupError(t *testing.T) {
+	contractHostTrust(t)
+	client := contractReadClient(t, func(packet *ber.Packet) []byte { return contractReadResponse(t, packet) })
+	peer := startAuthDeadlinePeer(t, "127.0.0.1", 0)
+	trust, err := peer.Trust.TLSConfig("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.serverURL, client.tlsConfig = peer.URL, trust
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cause := errors.New("authentication request withdrawn during deadline setup")
+	raw := new(proxyDeadlineCancelConn)
+	raw.cancelAt, raw.failAt = 3, 3 // After StartTLS deadline install and clear.
+	raw.cancel = func() { cancel(cause) }
+	raw.failure = context.Canceled
+	raw.closeErr = errors.New("injected authentication setup close error")
+	var dials int
+	client.dialer = dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials++
+		conn, err := peer.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		raw.Conn = conn
+		return raw, nil
+	})
+
+	err = client.AuthenticateUserContext(ctx, "alice", "synthetic password")
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, cause) || !errors.Is(err, raw.closeErr) {
+		t.Errorf("authentication lost cancellation or setup cleanup cause: %v", err)
+	}
+	if dials != 1 || raw.closes.Load() != 1 || client.conn.IsClosing() {
+		t.Errorf("authentication dials=%d, closes=%d, shared closing=%t", dials, raw.closes.Load(), client.conn.IsClosing())
+	}
+}
+
 func TestAuthenticationRetainsExpiredDeadlineCause(t *testing.T) {
 	contractHostTrust(t)
 	var searches atomic.Int32
