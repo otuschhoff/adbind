@@ -17,11 +17,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 )
@@ -254,6 +256,111 @@ func TestADClientSetupCancellation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestADClientSetupSocketDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		failAt      int
+		wantBinds   int32
+		wantChanges []bool
+	}{
+		{name: "setup install", failAt: 3, wantChanges: []bool{false, true, false}},
+		{name: "setup clear", failAt: 4, wantBinds: 1, wantChanges: []bool{false, true, false, true}},
+		{name: "successful read after setup", wantBinds: 1, wantChanges: []bool{false, true, false, true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var binds, reads atomic.Int32
+			peer := ldaptest.Start(t, "deadline.example.test", func(packet *ber.Packet) []byte {
+				switch packet.Children[1].Tag { //nolint:exhaustive // Only bind and search are expected on this fixture.
+				case ldap.ApplicationBindRequest:
+					binds.Add(1)
+					return ldaptest.Result(packet, ldap.ApplicationBindResponse, ldap.LDAPResultSuccess)
+				case ldap.ApplicationSearchRequest:
+					reads.Add(1)
+					return ldaptest.Search(packet, ldap.NewEntry("", map[string][]string{
+						"defaultNamingContext": {"DC=example,DC=test"},
+					}))
+				default:
+					t.Error("unexpected LDAP operation")
+					return nil
+				}
+			})
+			conn := &setupDeadlineConn{
+				failAt: tt.failAt, failure: &net.OpError{Op: "set", Net: "tcp", Err: os.ErrPermission},
+				cleared: make([]bool, 0, len(tt.wantChanges)),
+			}
+			var dials int
+			cfg := Config{Server: peer.URL, Trust: peer.Trust, AllowAnonymousRootBind: true, ProxySearch: true}
+			cfg.Dialer = dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+				dials++
+				raw, err := peer.DialContext(ctx, network, address)
+				if err != nil {
+					return nil, err
+				}
+				conn.Conn = raw
+				return conn, nil
+			})
+			deadline := time.Now().Add(4 * time.Second)
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			client, err := NewADClientContext(ctx, cfg)
+			cancel()
+			if client != nil {
+				t.Cleanup(client.Close)
+			}
+			if tt.failAt != 0 && (client != nil || !errors.Is(err, conn.failure) || conn.closes.Load() != 1) {
+				t.Errorf("failed setup: client=%t error=%v closes=%d", client != nil, err, conn.closes.Load())
+			}
+			var wantReads int32
+			if tt.failAt == 0 {
+				if err != nil || client == nil || conn.closes.Load() != 0 {
+					t.Fatalf("successful setup: client=%t error=%v closes=%d", client != nil, err, conn.closes.Load())
+				}
+				root := &ldap.SearchRequest{
+					Scope: ldap.ScopeBaseObject, Filter: "(objectClass=*)",
+					Attributes: []string{"defaultNamingContext"},
+				}
+				result, err := client.Search(root)
+				if err != nil || result == nil || len(result.Entries) != 1 ||
+					result.Entries[0].GetAttributeValue("defaultNamingContext") != "DC=example,DC=test" {
+					t.Fatalf("read after clearing setup deadline: %v, %v", result, err)
+				}
+				wantReads = 1
+			}
+			if dials != 1 || !slices.Equal(conn.cleared, tt.wantChanges) || !conn.setupDeadline.Equal(deadline) ||
+				binds.Load() != tt.wantBinds || reads.Load() != wantReads || peer.PlainOperations.Load() != 0 {
+				t.Fatalf("dials=%d clears=%v setup deadline delta=%v binds=%d reads=%d plaintext=%d",
+					dials, conn.cleared, conn.setupDeadline.Sub(deadline), binds.Load(), reads.Load(), peer.PlainOperations.Load())
+			}
+		})
+	}
+}
+
+type setupDeadlineConn struct {
+	net.Conn
+	cleared       []bool
+	setupDeadline time.Time
+	failAt        int
+	failure       error
+	closes        atomic.Int32
+}
+
+func (c *setupDeadlineConn) SetDeadline(deadline time.Time) error {
+	c.cleared = append(c.cleared, deadline.IsZero())
+	if len(c.cleared) == 3 {
+		c.setupDeadline = deadline
+	}
+	if len(c.cleared) == c.failAt {
+		return c.failure
+	}
+	return c.Conn.SetDeadline(deadline)
+}
+
+func (c *setupDeadlineConn) Close() error {
+	c.closes.Add(1)
+	return c.Conn.Close()
 }
 
 type writeSignalConn struct {

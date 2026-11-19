@@ -2207,6 +2207,32 @@ daemon test compilation, and Linux/Windows changed-line lint passed.
 The host `wbinfo` integration suite requires its own setup and was not
 run; no live directory was used.
 
+#### Legacy LDAP constructor socket deadline
+
+At `a9cefe7`, the [legacy constructor](pkg/ldapclient/ad_client.go)
+ignored failure to set its setup deadline after the protected transport
+returned. It now closes the connection and returns the typed deadline error
+before any remaining constructor authentication or client publication.
+The existing deadline-clear check and transport, trust and credential
+policies are unchanged. GSS-sealed transport authentication can already have
+completed inside the transport before this constructor deadline is set.
+
+A [private StartTLS fixture](pkg/ldapclient/ad_client_test.go) reproduced the
+ignored error: the baseline sent an anonymous bind and published the client.
+The regression checks the exact caller deadline, one dial, no bind or search
+on install failure, and connection closure. A clear failure still discards
+the bound client. The successful control cancels the setup context and then
+reads over the same protected connection.
+
+Uncapped, duplicate-preserving `errcheck` reports for `pkg/ldapclient` went
+from **40 to 39** on Linux and Windows amd64, removing exactly the unchecked
+deadline setter. Qualification used offline fixtures, not a live directory.
+Shuffled LDAP client, transport, domain, proxy and daemon tests passed.
+The four LDAP-related packages passed fixed-seed race count2, and the focused
+regression passed twenty shuffled race repetitions. Scoped vet, Linux command
+builds, Windows amd64 compile-only tests and changed-line lint on both
+platforms also passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
