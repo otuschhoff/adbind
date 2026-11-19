@@ -2419,6 +2419,30 @@ vet; Linux command builds; Windows amd64 compile-only tests; and changed-line
 lint on both platforms. Uncapped LDAP-client `errcheck` diagnostics were
 unchanged (31 on both platforms, with identical multisets).
 
+#### Legacy LDAP proxy user-bind cancellation during transport setup
+
+At `f183fc7`, [proxy user bind](pkg/ldapclient/proxy_bind.go) returned
+protected transport errors unchanged. When the transport reported the
+caller's cancellation or deadline, this dropped a custom context cause
+before password bind setup could report it. The bind now adds that cause
+only when the transport error already matches the caller's context
+status. It keeps the original error chain, including any cleanup error.
+An independent transport failure does not become a cancellation error
+merely because the context also finished.
+
+[Offline controls](pkg/ldapclient/proxy_bind_test.go) cover an already
+expired context (zero dials), cancellation during dial and StartTLS
+(one dial each), and an independent dial failure racing cancellation.
+The StartTLS fixture stops at its first write and verifies that the
+transport's cleanup error remains discoverable. No case returns a
+session or sends a password bind.
+
+Shuffled normal and fixed-seed race suites for the LDAP client, domain,
+and LDAP proxy passed, as did twenty focused race runs, vet, Linux
+command builds, Windows amd64 compile-only tests, and Linux/Windows
+changed-line lint. Uncapped LDAP-client `errcheck` remained at 31 on each
+platform, with the same multiset as the pre-change baseline.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
