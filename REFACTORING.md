@@ -2491,6 +2491,32 @@ domain and LDAP proxy suites, Go diagnostics, scoped vet, Linux command
 builds, Windows amd64 compile-only tests, and Linux/Windows changed-line
 lint passed. No live directory was used.
 
+#### Legacy LDAP password-bind cancellation during deadline installation
+
+At `303b841`, successful installation of the dedicated password-bind
+deadline could hand a connection to the bind path even though the
+context was canceled during the setter. The bind path then raced its
+asynchronous interrupt and discarded the synchronous cleanup error.
+The [connection constructor](pkg/ldapclient/ad_client.go) now checks the
+context after a successful install. On cancellation it closes through
+the LDAP owner and returns an error without handing off the connection.
+Once setup has completed, in-flight cancellation still uses the raw
+interrupt to unblock writes. A failed deadline setter still returns its
+own error chain.
+
+The [offline StartTLS regression](pkg/ldapclient/auth_contracts_test.go)
+observed two underlying closes and a missing close error on baseline
+when the setter succeeded. Both the successful and failing setter
+cases now verify one dedicated dial, one close, no LDAP operations
+after StartTLS, an untouched shared lookup session, and preservation of
+the context status, caller cause, and injected close error.
+
+Focused normal tests and twenty focused race repetitions passed,
+including the blocked-bind-write control. Shuffled LDAP client, domain,
+and LDAP proxy suites passed normally and under race detection. Go
+diagnostics, scoped vet, Linux command builds, Windows amd64
+compile-only tests, and Linux/Windows changed-line lint also passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
