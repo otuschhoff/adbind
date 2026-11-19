@@ -241,7 +241,7 @@ func (s *ProxyService) serveUDP() {
 			defer s.work.Release(requestBytes)
 			ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
 			defer cancel()
-			response, realm, reqType, fwdErr := s.forward(ctx, payload, "udp")
+			response, realm, reqType, fwdErr := s.forwardRequest(ctx, payload, "udp")
 			if fwdErr != nil {
 				logging.Debugf("[KRB5-PROXY] UDP forward failed realm=%s type=%s: %v", realm, reqType, fwdErr)
 				return
@@ -314,7 +314,7 @@ func (s *ProxyService) handleTCPRequest(conn net.Conn, reader *bufio.Reader) boo
 
 	ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
 	defer cancel()
-	response, realm, reqType, fwdErr := s.forward(ctx, payload, "tcp")
+	response, realm, reqType, fwdErr := s.forwardRequest(ctx, payload, "tcp")
 	if fwdErr != nil {
 		logging.Debugf("[KRB5-PROXY] TCP forward failed realm=%s type=%s: %v", realm, reqType, fwdErr)
 		return false
@@ -329,6 +329,21 @@ func (s *ProxyService) handleTCPRequest(conn net.Conn, reader *bufio.Reader) boo
 		return false
 	}
 	return true
+}
+
+// A forwarder's success does not make an expired or retired request publishable.
+func (s *ProxyService) forwardRequest(ctx context.Context, payload []byte, transport string) ([]byte, string, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", "", fmt.Errorf("before Kerberos forwarding: %w", err)
+	}
+	response, realm, kind, err := s.forward(ctx, payload, transport)
+	if err != nil {
+		return nil, realm, kind, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, realm, kind, fmt.Errorf("after Kerberos forwarding: %w", err)
+	}
+	return response, realm, kind, nil
 }
 
 func (s *ProxyService) forwardKerberosRequest(payload []byte, transport string) ([]byte, string, string, error) {
