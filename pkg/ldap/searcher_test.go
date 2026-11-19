@@ -52,8 +52,15 @@ func TestSearchWithContextTimeoutLeavesBorrowedConnectionUsable(t *testing.T) {
 			t.Fatal("search still waiting at the supplied deadline")
 		}
 
-		// The expired message's late reply must not finish the other search.
+		// Neither late entries nor the terminal reply belong to the surviving search.
+		writeSearchTestEntry(t, peer, id)
 		writeSearchTestDone(t, peer, id, ldap.LDAPResultSuccess)
+		synctest.Wait()
+		select {
+		case result := <-other:
+			t.Fatalf("expired message completed the independent search: %+v", result)
+		default:
+		}
 		writeSearchTestEntry(t, peer, next)
 		writeSearchTestDone(t, peer, next, ldap.LDAPResultSuccess)
 		if result := <-other; result.err != nil || len(result.entries) != 1 {
