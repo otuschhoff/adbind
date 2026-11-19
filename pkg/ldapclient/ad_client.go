@@ -763,14 +763,14 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 	dn, err := c.WithContext(ctx).queryExecutor.UserDNByName(username)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
-			return withAuthCancellationCause(ctx, err)
+			return withCancellationCause(ctx, err)
 		}
 		return err
 	}
 	conn, err := c.openAuthBindConnContext(ctx)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
-			err = withAuthCancellationCause(ctx, err)
+			err = withCancellationCause(ctx, err)
 		}
 		return fmt.Errorf("authentication failed: %w", err)
 	}
@@ -789,7 +789,7 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 	// Try to bind with user credentials
 	err = conn.Bind(dn, password)
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return withAuthCancellationCause(ctx, ctxErr)
+		return withCancellationCause(ctx, ctxErr)
 	}
 	if err != nil {
 		return fmt.Errorf("authentication failed: %w", err)
@@ -798,7 +798,7 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 	return nil
 }
 
-func withAuthCancellationCause(ctx context.Context, err error) error {
+func withCancellationCause(ctx context.Context, err error) error {
 	cause := context.Cause(ctx)
 	if errors.Is(err, cause) {
 		return err
