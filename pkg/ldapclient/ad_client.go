@@ -773,9 +773,13 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 		}
 		return fmt.Errorf("authentication failed: %w", err)
 	}
-	defer conn.Close()
 	stop := netutil.CloseOnCancel(ctx, conn)
-	defer stop()
+	defer func() {
+		// If cancellation started cleanup, stop waits for it to finish.
+		if stop() {
+			_ = conn.Close()
+		}
+	}()
 
 	// Try to bind with user credentials
 	err = conn.Bind(dn, password)
