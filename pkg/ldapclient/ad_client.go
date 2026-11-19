@@ -752,6 +752,7 @@ func (c *ADClient) AuthenticateUser(username, password string) error {
 
 // AuthenticateUserContext verifies a password over a separate, verified TLS connection.
 // Cancellation errors match both the context status and any caller-supplied cause.
+// An independent setup failure is not replaced by concurrent cancellation.
 func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, password string) error {
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
@@ -768,8 +769,8 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 	}
 	conn, err := c.openAuthBindConnContext(ctx)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return withAuthCancellationCause(ctx, ctxErr)
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			err = withAuthCancellationCause(ctx, err)
 		}
 		return fmt.Errorf("authentication failed: %w", err)
 	}

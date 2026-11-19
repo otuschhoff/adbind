@@ -2467,6 +2467,30 @@ shuffled normal and race LDAP client, domain and LDAP proxy suites, scoped
 vet, Linux command builds, Windows amd64 compile-only tests, and
 Linux/Windows changed-line lint passed. No live directory was used.
 
+#### Legacy LDAP password-bind setup error provenance
+
+At `d43a6e5`, [legacy password authentication](pkg/ldapclient/ad_client.go)
+replaced a dedicated connection setup failure with the caller's context
+status whenever the context had finished. This hid independent dial
+failures and discarded cleanup errors even when setup reported actual
+cancellation. Authentication now keeps the setup error chain and adds
+the caller's custom cause only when that chain matches the caller's
+context status. The bind and shared lookup ownership are unchanged.
+
+[Offline regressions](pkg/ldapclient/auth_contracts_test.go) reproduced
+both failures: a dial cancels the caller but returns an independent
+error, and a verified StartTLS socket reports cancellation while
+installing the password-bind deadline and fails during cleanup. Each
+attempt dials once; the second closes once and sends no LDAP operations
+after StartTLS. Both leave the shared lookup connection open. Existing
+controls still preserve the custom cause for a canceled dial and a
+pre-expired lookup.
+
+Twenty focused race repetitions, shuffled normal and race LDAP client,
+domain and LDAP proxy suites, Go diagnostics, scoped vet, Linux command
+builds, Windows amd64 compile-only tests, and Linux/Windows changed-line
+lint passed. No live directory was used.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
