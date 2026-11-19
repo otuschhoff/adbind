@@ -47,7 +47,7 @@ func (s *ProxyUserSession) Close() {
 // retires the session.
 func (s *ProxyUserSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, withAuthCancellationCause(ctx, err)
+		return nil, withCancellationCause(ctx, err)
 	}
 	if !s.Current() {
 		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("authenticated user session is closed"))
@@ -60,12 +60,12 @@ func (s *ProxyUserSession) Search(ctx context.Context, request *ldap.SearchReque
 	result, err := ldaputil.SearchBounded(ctx, s.connection.Conn, request, ldaptransport.ProxyFrameLimit)
 	if !stop() {
 		<-closed
-		return nil, withAuthCancellationCause(ctx, ctx.Err())
+		return nil, withCancellationCause(ctx, ctx.Err())
 	}
 	if status := ctx.Err(); status != nil && errors.Is(err, status) {
 		// The read saw cancellation before the callback could take ownership.
 		s.Close()
-		return nil, withAuthCancellationCause(ctx, status)
+		return nil, withCancellationCause(ctx, status)
 	}
 	return result, err
 }
@@ -94,7 +94,7 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 	conn, raw, err := ldaptransport.DialProxy(ctx, cfg.Server, tlsConfig, cfg.Dialer, nil)
 	if err != nil {
 		if status := ctx.Err(); status != nil && errors.Is(err, status) {
-			return nil, withAuthCancellationCause(ctx, err)
+			return nil, withCancellationCause(ctx, err)
 		}
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 	err = conn.Bind(dn, string(password))
 	stopped := stop()
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		cancelErr := withAuthCancellationCause(ctx, ctxErr)
+		cancelErr := withCancellationCause(ctx, ctxErr)
 		if stopped {
 			return nil, closeFailedLDAPSetup(conn, cancelErr)
 		}
@@ -142,7 +142,7 @@ func finishProxyBindHandoff(ctx context.Context, socket interface{ SetDeadline(t
 
 func proxyBindDeadlineError(ctx context.Context, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		canceled := withAuthCancellationCause(ctx, ctxErr)
+		canceled := withCancellationCause(ctx, ctxErr)
 		if err != nil {
 			return errors.Join(canceled, err)
 		}

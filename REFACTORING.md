@@ -2566,6 +2566,27 @@ the blocked-write control. Go diagnostics, scoped vet, Linux command
 builds, Windows amd64 compile-only tests, and Linux/Windows changed-line
 lint passed. No live directory was used.
 
+#### Legacy LDAP bounded machine-read cancellation causes
+
+At `5f16f20`, [bounded machine reads](pkg/ldapclient/proxy_read.go)
+returned the standard context status but dropped the caller's custom cause,
+both at admission and while waiting on a protected reply. The read now
+retains both. It attaches the cause to an in-flight error only when
+that error already matches the caller's context status; a completed
+result or independent LDAP or transport failure is not replaced.
+
+The [wire regression](pkg/ldapclient/proxy_read_test.go) reproduced all
+three losses (pre-canceled proxy read, expired machine read, and
+cancellation after dispatch) over both verified TLS and GSS sealing.
+It checks exact protected search and authentication counts, no plaintext
+operations, and a successful same-session search after interruption.
+Directory denial and explicit session close retain their LDAP statuses.
+
+Shuffled normal and race suites for the LDAP client, domain, LDAP proxy,
+automount, and join passed offline, as did twenty focused race runs.
+Go diagnostics, scoped vet, Linux command builds, Windows amd64
+compile-only tests, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

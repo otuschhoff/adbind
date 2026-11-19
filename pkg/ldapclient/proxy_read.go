@@ -24,7 +24,8 @@ func (c *ADClient) ProxyReadReady() bool {
 }
 
 // ProxyReadContext runs a bounded search on the existing protected machine
-// connection. An already canceled context is rejected before dispatch.
+// connection. An already canceled context is rejected before dispatch;
+// cancellation errors retain the context status and any custom cause.
 func (c *ADClient) ProxyReadContext(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	return c.machineReadContext(ctx, request, ldaptransport.ProxyFrameLimit, "proxy.search", "ADClient.ProxyReadContext")
 }
@@ -48,7 +49,7 @@ func (c *ADClient) machineReadContext(ctx context.Context, request *ldap.SearchR
 	}
 	// SearchAsync can queue a request before observing context cancellation.
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("before bounded LDAP search: %w", err)
+		return nil, fmt.Errorf("before bounded LDAP search: %w", withCancellationCause(ctx, err))
 	}
 	start := time.Now()
 	stats.IncLDAP()
@@ -58,5 +59,8 @@ func (c *ADClient) machineReadContext(ctx context.Context, request *ldap.SearchR
 		result = nil
 	}
 	stats.ObserveDCLDAPQuery(c.serverHost, queryType, method, time.Since(start), err)
+	if status := ctx.Err(); status != nil && errors.Is(err, status) {
+		err = withCancellationCause(ctx, err)
+	}
 	return result, err
 }

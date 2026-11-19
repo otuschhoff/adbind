@@ -146,18 +146,20 @@ func checkBoundedReadAdmission(ctx context.Context, t *testing.T, client *ADClie
 	requireBoundedReadStatus(t, got, err, ldap.LDAPResultProtocolError)
 	request := boundedReadRequest("pre-canceled")
 	t.Run("pre-canceled proxy read", func(t *testing.T) {
-		canceled, cancel := context.WithCancel(ctx)
-		cancel()
+		cause := errors.New("caller withdrew before proxy read")
+		canceled, cancel := context.WithCancelCause(ctx)
+		cancel(cause)
 		got, err := client.ProxyReadContext(canceled, request)
-		if got != nil || !errors.Is(err, context.Canceled) {
+		if got != nil || !errors.Is(err, context.Canceled) || !errors.Is(err, cause) {
 			t.Errorf("pre-canceled read = %v, %v", got, err)
 		}
 	})
 	t.Run("expired machine read", func(t *testing.T) {
-		expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+		cause := errors.New("machine read budget exhausted")
+		expired, cancel := context.WithDeadlineCause(ctx, time.Now().Add(-time.Second), cause)
 		defer cancel()
 		got, err := client.BoundedMachineReadContext(expired, request, 1)
-		if got != nil || !errors.Is(err, context.DeadlineExceeded) {
+		if got != nil || !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, cause) {
 			t.Errorf("expired machine read = %v, %v", got, err)
 		}
 	})
@@ -201,8 +203,9 @@ func checkInterruptedRead(ctx context.Context, t *testing.T, client *ADClient, s
 	if closeSession {
 		scenario = "close"
 	}
-	readCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	cause := errors.New("caller withdrew during machine read")
+	readCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	type reply struct {
 		result *ldap.SearchResult
 		err    error
@@ -224,13 +227,13 @@ func checkInterruptedRead(ctx context.Context, t *testing.T, client *ADClient, s
 	if closeSession {
 		client.Close()
 	} else {
-		cancel()
+		cancel(cause)
 	}
 	got := <-done
 	if closeSession {
 		requireBoundedReadStatus(t, got.result, got.err, ldap.ErrorNetwork)
-	} else if got.result != nil || !errors.Is(got.err, context.Canceled) {
-		t.Fatalf("interrupted read = %v, %v; want cancellation and no result", got.result, got.err)
+	} else if got.result != nil || !errors.Is(got.err, context.Canceled) || !errors.Is(got.err, cause) {
+		t.Fatalf("interrupted read = %v, %v; want cancellation status and cause, and no result", got.result, got.err)
 	}
 }
 
