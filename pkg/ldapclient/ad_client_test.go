@@ -262,12 +262,31 @@ func TestADClientSetupSocketDeadline(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		failAt      int
+		bindCode    uint16
+		failClose   bool
 		wantBinds   int32
 		wantChanges []bool
 	}{
-		{name: "setup install", failAt: 3, wantChanges: []bool{false, true, false}},
-		{name: "setup clear", failAt: 4, wantBinds: 1, wantChanges: []bool{false, true, false, true}},
-		{name: "successful read after setup", wantBinds: 1, wantChanges: []bool{false, true, false, true}},
+		{
+			name: "setup install", failAt: 3, bindCode: ldap.LDAPResultSuccess,
+			failClose: false, wantBinds: 0, wantChanges: []bool{false, true, false},
+		},
+		{
+			name: "setup install and close", failAt: 3, bindCode: ldap.LDAPResultSuccess,
+			failClose: true, wantBinds: 0, wantChanges: []bool{false, true, false},
+		},
+		{
+			name: "setup clear and close", failAt: 4, bindCode: ldap.LDAPResultSuccess,
+			failClose: true, wantBinds: 1, wantChanges: []bool{false, true, false, true},
+		},
+		{
+			name: "bind rejection and close", failAt: 0, bindCode: ldap.LDAPResultInsufficientAccessRights,
+			failClose: true, wantBinds: 1, wantChanges: []bool{false, true, false},
+		},
+		{
+			name: "successful read after setup", failAt: 0, bindCode: ldap.LDAPResultSuccess,
+			failClose: false, wantBinds: 1, wantChanges: []bool{false, true, false, true},
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -277,7 +296,7 @@ func TestADClientSetupSocketDeadline(t *testing.T) {
 				switch packet.Children[1].Tag { //nolint:exhaustive // Only bind and search are expected on this fixture.
 				case ldap.ApplicationBindRequest:
 					binds.Add(1)
-					return ldaptest.Result(packet, ldap.ApplicationBindResponse, ldap.LDAPResultSuccess)
+					return ldaptest.Result(packet, ldap.ApplicationBindResponse, tt.bindCode)
 				case ldap.ApplicationSearchRequest:
 					reads.Add(1)
 					return ldaptest.Search(packet, ldap.NewEntry("", map[string][]string{
@@ -291,6 +310,9 @@ func TestADClientSetupSocketDeadline(t *testing.T) {
 			conn := &setupDeadlineConn{
 				failAt: tt.failAt, failure: &net.OpError{Op: "set", Net: "tcp", Err: os.ErrPermission},
 				cleared: make([]bool, 0, len(tt.wantChanges)),
+			}
+			if tt.failClose {
+				conn.closeErr = &net.OpError{Op: "close", Net: "tcp", Source: nil, Addr: nil, Err: os.ErrInvalid}
 			}
 			var dials int
 			cfg := Config{Server: peer.URL, Trust: peer.Trust, AllowAnonymousRootBind: true, ProxySearch: true}
@@ -310,11 +332,21 @@ func TestADClientSetupSocketDeadline(t *testing.T) {
 			if client != nil {
 				t.Cleanup(client.Close)
 			}
-			if tt.failAt != 0 && (client != nil || !errors.Is(err, conn.failure) || conn.closes.Load() != 1) {
+			setupFailed := tt.failAt != 0 || tt.bindCode != ldap.LDAPResultSuccess
+			if setupFailed && (client != nil || err == nil || conn.closes.Load() != 1) {
 				t.Errorf("failed setup: client=%t error=%v closes=%d", client != nil, err, conn.closes.Load())
 			}
+			if tt.failAt != 0 && !errors.Is(err, conn.failure) {
+				t.Errorf("setup lost deadline error: %v", err)
+			}
+			if tt.bindCode != ldap.LDAPResultSuccess && !ldap.IsErrorWithCode(err, tt.bindCode) {
+				t.Errorf("setup lost bind result: %v", err)
+			}
+			if tt.failClose && !errors.Is(err, conn.closeErr) {
+				t.Errorf("setup lost close error: %v", err)
+			}
 			var wantReads int32
-			if tt.failAt == 0 {
+			if !setupFailed {
 				if err != nil || client == nil || conn.closes.Load() != 0 {
 					t.Fatalf("successful setup: client=%t error=%v closes=%d", client != nil, err, conn.closes.Load())
 				}
@@ -344,6 +376,7 @@ type setupDeadlineConn struct {
 	setupDeadline time.Time
 	failAt        int
 	failure       error
+	closeErr      error
 	closes        atomic.Int32
 }
 
@@ -360,7 +393,7 @@ func (c *setupDeadlineConn) SetDeadline(deadline time.Time) error {
 
 func (c *setupDeadlineConn) Close() error {
 	c.closes.Add(1)
-	return c.Conn.Close()
+	return errors.Join(c.Conn.Close(), c.closeErr)
 }
 
 type writeSignalConn struct {

@@ -2233,6 +2233,30 @@ regression passed twenty shuffled race repetitions. Scoped vet, Linux command
 builds, Windows amd64 compile-only tests and changed-line lint on both
 platforms also passed.
 
+#### Legacy LDAP constructor cleanup errors
+
+At `ec8a7f2`, the [legacy constructor](pkg/ldapclient/ad_client.go)
+discarded synchronous LDAP close errors on several failure paths, including
+anonymous bind rejection and setup deadline clearing. Failed construction
+now retains the setup cause and, when returned by LDAP close, the typed
+cleanup cause. A successful close leaves the setup error unchanged.
+Cancellation still interrupts the raw socket as before; this batch does not
+change its error handling, transport policy, or successful client ownership.
+
+The [private StartTLS fixture](pkg/ldapclient/ad_client_test.go) reproduced
+both dropped errors. It checks that both causes survive, no client is
+published, the socket closes once on the injected failures, and the
+constructor neither redials nor sends an unexpected bind or search. The
+successful control still reads over the same protected connection after
+setup-context cancellation.
+
+Uncapped, duplicate-preserving `errcheck` reports for `pkg/ldapclient`
+went from **39 to 33** on Linux and Windows amd64, removing exactly six
+unchecked constructor closes with no additions. Offline shuffled normal
+tests, fixed-seed race count2, twenty focused shuffled race repetitions,
+scoped vet, Linux command builds, Windows amd64 compile-only tests, and
+changed-line lint on both platforms passed. No live directory was used.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

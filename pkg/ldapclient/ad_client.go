@@ -330,7 +330,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	if raw == nil {
 		missingSocket := errors.New("protected LDAP transport returned no socket")
 		if conn != nil {
-			return nil, errors.Join(missingSocket, conn.Close())
+			return nil, closeFailedLDAPSetup(conn, missingSocket)
 		}
 		return nil, missingSocket
 	}
@@ -343,7 +343,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 
 	if deadline, ok := ctx.Deadline(); ok {
 		if deadlineErr := raw.SetDeadline(deadline); deadlineErr != nil {
-			return nil, errors.Join(fmt.Errorf("set LDAP setup deadline: %w", deadlineErr), conn.Close())
+			return nil, closeFailedLDAPSetup(conn, fmt.Errorf("set LDAP setup deadline: %w", deadlineErr))
 		}
 	}
 
@@ -354,34 +354,30 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	// Authenticate: always use GSSAPI unless explicit anonymous root-context override is enabled.
 	if config.AllowAnonymousRootBind {
 		if err := conn.UnauthenticatedBind(""); err != nil {
-			conn.Close()
-			return nil, fmt.Errorf("failed anonymous LDAP bind: %w", err)
+			return nil, closeFailedLDAPSetup(conn, fmt.Errorf("failed anonymous LDAP bind: %w", err))
 		}
 		logging.Infof("Authenticated to AD LDAP with anonymous bind override")
 	} else if !sealed {
 		if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
-			conn.Close()
-			return nil, fmt.Errorf("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
+			err := errors.New("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
+			return nil, closeFailedLDAPSetup(conn, err)
 		}
 
 		krbAuthStart := time.Now()
 		err = bindGSSAPIContext(ctx, conn, config, serverHost)
 		stats.ObserveDCKRBAS(serverHost, config.KerberosKDCOverride, time.Since(krbAuthStart), err)
 		if err != nil {
-			conn.Close()
-			return nil, fmt.Errorf("failed to bind with GSSAPI: %w", err)
+			return nil, closeFailedLDAPSetup(conn, fmt.Errorf("failed to bind with GSSAPI: %w", err))
 		}
 		logging.Infof("Authenticated to AD LDAP with GSSAPI (principal: %s)", config.KerberosPrincipal)
 	} else {
 		logging.Infof("Authenticated to AD LDAP with mutual GSSAPI confidentiality (principal: %s)", config.KerberosPrincipal)
 	}
 	if !stop() || ctx.Err() != nil {
-		conn.Close()
-		return nil, ctx.Err()
+		return nil, closeFailedLDAPSetup(conn, ctx.Err())
 	}
 	if err := raw.SetDeadline(time.Time{}); err != nil {
-		conn.Close()
-		return nil, err
+		return nil, closeFailedLDAPSetup(conn, err)
 	}
 
 	logging.Infof("Connected to AD LDAP server: %s", server)
@@ -423,8 +419,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 
 	if config.JoinIdentity != nil {
 		if err := verifyJoinedIdentity(ctx, conn, *config.JoinIdentity); err != nil {
-			conn.Close()
-			return nil, err
+			return nil, closeFailedLDAPSetup(conn, err)
 		}
 	}
 
@@ -435,6 +430,13 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	}
 
 	return client, nil
+}
+
+func closeFailedLDAPSetup(conn *ldap.Conn, setupErr error) error {
+	if closeErr := conn.Close(); closeErr != nil {
+		return errors.Join(setupErr, fmt.Errorf("close failed LDAP setup connection: %w", closeErr))
+	}
+	return setupErr
 }
 
 type ContextDialer interface {
