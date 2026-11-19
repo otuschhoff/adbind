@@ -3,6 +3,7 @@ package ldapclient
 import (
 	"context"
 	"errors"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -123,5 +124,59 @@ func TestProxyUserBindCancellationClosesHungConnection(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("hung Bind ignored cancellation")
+	}
+}
+
+func TestProxyUserBindDeadlineCleanup(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		failAt    int
+		wantBinds int32
+	}{
+		{name: "install", failAt: 3, wantBinds: 0},
+		{name: "clear", failAt: 4, wantBinds: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			peer := startAuthDeadlinePeer(t, "proxy-deadline.example.test", tt.wantBinds)
+			raw := new(setupDeadlineConn)
+			raw.failAt = tt.failAt
+			raw.failure = errors.New("injected proxy deadline failure")
+			raw.closeErr = errors.New("injected proxy close failure")
+			var dials int
+			dialer := dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+				dials++
+				conn, err := peer.DialContext(ctx, network, address)
+				if err != nil {
+					return nil, err
+				}
+				raw.Conn = conn
+				return raw, nil
+			})
+			deadline := time.Now().Add(4 * time.Second)
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			defer cancel()
+			var cfg Config
+			cfg.Server, cfg.Trust, cfg.Dialer = peer.URL, peer.Trust, dialer
+			session, err := BindProxyUser(ctx, cfg, "identity", "CN=user", []byte("synthetic"))
+			if session != nil {
+				t.Cleanup(session.Close)
+				t.Error("failed deadline setup published a proxy session")
+			}
+			assertProxyDeadlineCleanup(t, raw, err, dials, deadline)
+		})
+	}
+}
+
+func assertProxyDeadlineCleanup(t *testing.T, raw *setupDeadlineConn, err error, dials int, deadline time.Time) {
+	t.Helper()
+	if !errors.Is(err, raw.failure) || !errors.Is(err, raw.closeErr) {
+		t.Errorf("proxy bind did not preserve deadline and close failures: %v", err)
+	}
+	if dials != 1 || raw.closes.Load() != 1 {
+		t.Errorf("proxy bind dials=%d closes=%d, want one each", dials, raw.closes.Load())
+	}
+	if len(raw.cleared) != raw.failAt || !raw.setupDeadline.Equal(deadline) {
+		t.Errorf("proxy bind deadline changes=%v installed=%v want=%v", raw.cleared, raw.setupDeadline, deadline)
 	}
 }

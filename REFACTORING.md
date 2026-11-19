@@ -2302,6 +2302,27 @@ Scoped shuffled normal tests, fixed-seed race count2, twenty focused
 shuffled race runs, vet, Linux command builds, Windows amd64 compile-only
 tests, and changed-line lint on both platforms passed offline.
 
+#### Legacy LDAP proxy user-bind deadline cleanup
+
+At `66e4505`, the [proxy user bind](pkg/ldapclient/proxy_bind.go) used the
+raw-socket interrupt path when installing or clearing its bind deadline
+failed. That produced two underlying closes and lost cleanup errors.
+When setup still owns the connection, these failures now close it through
+LDAP alone and preserve the deadline and synchronous close causes.
+If cancellation already took ownership during deadline installation,
+setup waits for that cleanup and does not close again.
+
+[Private StartTLS controls](pkg/ldapclient/proxy_bind_test.go) reproduced
+both failures and verify one dial and close, both causes, and no session
+publication. Installation failure sends no bind; clearing failure follows
+exactly one protected bind without replay. The existing controls retain
+same-session search after successful handoff and prompt cancellation of a
+blocked bind. TLS policy and bind-error classification are unchanged.
+
+Scoped shuffled normal and fixed-seed race suites, twenty focused race
+runs, vet, Linux command builds, Windows amd64 compile-only tests, and
+Linux/Windows changed-line lint passed offline.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
