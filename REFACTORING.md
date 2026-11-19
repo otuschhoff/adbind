@@ -2538,6 +2538,34 @@ client, domain, and LDAP proxy suites passed normally and under race
 detection. Go diagnostics, scoped vet, Linux command builds, Windows
 amd64 compile-only tests, and Linux/Windows changed-line lint passed.
 
+#### Legacy LDAP password-bind cleanup after completion
+
+At `86aed40`, [legacy password authentication](pkg/ldapclient/ad_client.go)
+interrupted the raw socket even when the bind had already returned and
+the cancellation callback had not started. It now closes through LDAP
+in that case. If the callback has started, authentication still joins
+it, and the callback still interrupts the raw socket before closing
+LDAP so blocked writes can drain.
+
+Synchronous close failures are logged without connection or credential
+details and do not replace the authentication result. In particular,
+joining a transport close failure to a directory rejection would let
+the router classify a confirmed rejection as a transport failure.
+
+The [StartTLS controls](pkg/ldapclient/auth_contracts_test.go) reproduced
+two underlying closes on success, invalid credentials, and server busy.
+Each now uses one dial, one protected password bind, and one close.
+Injected close failures leave success and result 49 unchanged.
+Cancellation while waiting for the reply still uses one raw interrupt
+and one TLS-owned close. No plaintext operations reach the peer, and
+the shared lookup connection stays open.
+
+Shuffled normal and race suites for the LDAP client, domain, handlers,
+and LDAP proxy passed, as did twenty focused race repetitions including
+the blocked-write control. Go diagnostics, scoped vet, Linux command
+builds, Windows amd64 compile-only tests, and Linux/Windows changed-line
+lint passed. No live directory was used.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
