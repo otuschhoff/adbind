@@ -750,6 +750,8 @@ func (c *ADClient) AuthenticateUser(username, password string) error {
 	return c.AuthenticateUserContext(ctx, username, password)
 }
 
+// AuthenticateUserContext verifies a password over a separate, verified TLS connection.
+// Cancellation errors match both the context status and any caller-supplied cause.
 func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, password string) error {
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
@@ -759,12 +761,15 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 	// First get user DN
 	dn, err := c.WithContext(ctx).queryExecutor.UserDNByName(username)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			return withAuthCancellationCause(ctx, err)
+		}
 		return err
 	}
 	conn, err := c.openAuthBindConnContext(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return withAuthCancellationCause(ctx, ctxErr)
 		}
 		return fmt.Errorf("authentication failed: %w", err)
 	}
@@ -774,14 +779,22 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 
 	// Try to bind with user credentials
 	err = conn.Bind(dn, password)
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return withAuthCancellationCause(ctx, ctxErr)
 	}
 	if err != nil {
 		return fmt.Errorf("authentication failed: %w", err)
 	}
 
 	return nil
+}
+
+func withAuthCancellationCause(ctx context.Context, err error) error {
+	cause := context.Cause(ctx)
+	if errors.Is(err, cause) {
+		return err
+	}
+	return errors.Join(err, cause)
 }
 
 type authBindConn struct {

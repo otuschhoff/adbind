@@ -78,10 +78,11 @@ func TestAuthenticationPublicContracts(t *testing.T) {
 				}
 			}
 
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
+			ctx, cancel := context.WithCancelCause(t.Context())
+			t.Cleanup(func() { cancel(nil) })
+			stopCause := errors.New("authentication request withdrawn")
 			if scenario == "pre-cancel" {
-				cancel()
+				cancel(nil)
 			}
 			done := make(chan error, 1)
 			go func() { done <- client.AuthenticateUserContext(ctx, "alice", "  exact Password  ") }()
@@ -91,7 +92,7 @@ func TestAuthenticationPublicContracts(t *testing.T) {
 				case <-time.After(time.Second):
 					t.Fatal("authentication did not reach cancellation boundary")
 				}
-				cancel()
+				cancel(stopCause)
 			}
 			select {
 			case err = <-done:
@@ -114,6 +115,12 @@ func TestAuthenticationPublicContracts(t *testing.T) {
 			case "cancel-bind", "cancel-search", "pre-cancel":
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("authentication lost cancellation: %v", err)
+				}
+				if scenario != "pre-cancel" && !errors.Is(err, stopCause) {
+					t.Errorf("authentication lost the caller's cancellation cause: %v", err)
+				}
+				if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+					t.Errorf("cancellation became a credential rejection: %v", err)
 				}
 			default:
 				if err == nil || ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
@@ -151,18 +158,18 @@ func TestAuthenticationRetainsDialerAndCancellationCause(t *testing.T) {
 			}
 			return nil, cause
 		})
-		ctx, cancel := context.WithCancel(t.Context())
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
 		done := make(chan error, 1)
 		go func() { done <- client.AuthenticateUserContext(ctx, "alice", "synthetic password") }()
 		select {
 		case <-entered:
 		case <-time.After(time.Second):
-			cancel()
 			t.Fatal("owned authentication bypassed its configured dialer")
 		}
 		want := cause
 		if cancelled {
-			cancel()
+			cancel(cause)
 			want = context.Canceled
 		}
 		select {
@@ -170,10 +177,35 @@ func TestAuthenticationRetainsDialerAndCancellationCause(t *testing.T) {
 			if !errors.Is(err, want) || client.conn.IsClosing() {
 				t.Fatalf("authentication cause/ownership lost: %v", err)
 			}
+			if !errors.Is(err, cause) {
+				t.Errorf("authentication lost the caller's cancellation cause: %v", err)
+			}
 		case <-time.After(time.Second):
-			cancel()
 			t.Fatal("authentication dial did not drain")
 		}
-		cancel()
+		cancel(nil)
+	}
+}
+
+func TestAuthenticationRetainsExpiredDeadlineCause(t *testing.T) {
+	contractHostTrust(t)
+	var searches atomic.Int32
+	client := contractReadClient(t, func(packet *ber.Packet) []byte {
+		searches.Add(1)
+		return contractReadResponse(t, packet)
+	})
+	client.dialer = dialFunc(func(context.Context, string, string) (net.Conn, error) {
+		t.Error("authentication dialed with an expired deadline")
+		return nil, errors.New("unexpected authentication dial")
+	})
+	cause := errors.New("authentication budget expired")
+	ctx, cancel := context.WithDeadlineCause(t.Context(), time.Now().Add(-time.Second), cause)
+	defer cancel()
+	err := client.AuthenticateUserContext(ctx, "alice", "synthetic password")
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, cause) {
+		t.Fatalf("authentication lost deadline status or cause: %v", err)
+	}
+	if searches.Load() != 0 || client.conn.IsClosing() {
+		t.Fatal("expired authentication searched or closed the shared connection")
 	}
 }
