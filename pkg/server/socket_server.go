@@ -157,7 +157,10 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 
 	responseCounter := 0
 	for {
-		conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout))
+		if err := conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
+			logging.Debugf("Error setting winbind request read deadline: %v", err)
+			return
+		}
 		responseCounter++
 		// Read request length first (4 bytes)
 		if s.debugReq {
@@ -278,10 +281,16 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 			logging.Infof("[SOCK-REQ] Response #%d: %s", responseCounter, responseSummary(resp, respData))
 		}
 
-		conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout))
+		if err := conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
+			logging.Debugf("Error setting winbind response write deadline: %v", err)
+			return
+		}
 		written := 0
 		for written < len(respData) {
 			n, err := conn.Write(respData[written:])
+			if err == nil && n == 0 {
+				err = io.ErrNoProgress
+			}
 			if err != nil {
 				logging.Infof("Error writing response: %v", err)
 				return

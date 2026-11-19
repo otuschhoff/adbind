@@ -2179,6 +2179,34 @@ suites, scoped vet, Linux command builds, Windows amd64 compile-only
 tests, and changed-line lint on both platforms passed. UDP, upstream DNS
 transport, and unrelated lint findings are outside this batch.
 
+#### Legacy winbind socket framed I/O
+
+At `f77b22b`, the [legacy winbind serving loop](pkg/server/socket_server.go)
+ignored read and write deadline failures and retried a response write that
+returned zero bytes and no error. It now ends the affected session before
+processing a frame without a fresh read deadline or writing without a
+write deadline. Zero progress also ends the session. A positive partial
+write without error still sends only the remaining bytes under the same
+deadline; a write error never triggers another write.
+
+The [synthetic stream controls](pkg/server/socket_server_test.go) reproduced
+unchecked initial read/write setup, failure to stop on a buffered second frame,
+and zero-progress retry. They check exact I/O order, dispatch counts, response
+bytes and admission release. Controls also cover write deadline renewal,
+a partial write with error, and two ordered replies with positive partial
+progress. The standalone listener and translated query adapter share this
+loop and retain their existing connection ownership. Optional sideband
+probing, framing, request budgets, and native/SSSD codecs are unchanged.
+
+Uncapped, duplicate-preserving `errcheck` reports for `pkg/server` went
+from **75 to 73** on Linux amd64: exactly the two unchecked setters, with
+no added findings. Windows amd64 remained **0 to 0** because the legacy
+socket source is excluded. Scoped shuffled normal and fixed-seed race
+suites, twenty focused race runs, vet, Linux command builds, Windows amd64
+daemon test compilation, and Linux/Windows changed-line lint passed.
+The host `wbinfo` integration suite requires its own setup and was not
+run; no live directory was used.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
