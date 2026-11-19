@@ -260,7 +260,12 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 	defer s.work.Release(requestBytes)
 	reader := bufio.NewReader(conn)
 	for {
-		conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout))
+		if err := conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
+			if !isClosedNetErr(err) {
+				logging.Debugf("[DNS-SVC] TCP read deadline setup failed: %v", err)
+			}
+			return
+		}
 		lengthBuf := make([]byte, 2)
 		if _, err := io.ReadFull(reader, lengthBuf); err != nil {
 			if err != io.EOF && !isClosedNetErr(err) {
@@ -292,7 +297,12 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 		out := make([]byte, 2+len(response))
 		binary.BigEndian.PutUint16(out[:2], uint16(len(response)))
 		copy(out[2:], response)
-		conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout))
+		if err := conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
+			if !isClosedNetErr(err) {
+				logging.Debugf("[DNS-SVC] TCP write deadline setup failed: %v", err)
+			}
+			return
+		}
 		if _, err := io.Copy(conn, bytes.NewReader(out)); err != nil {
 			if !isClosedNetErr(err) {
 				logging.Debugf("[DNS-SVC] TCP write error: %v", err)

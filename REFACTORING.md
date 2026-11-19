@@ -2156,6 +2156,29 @@ claim. The approved expansion is automatic reporting, not blanket remediation
 or a weakening of the blocking policy. `makezero`'s initialized wire-header findings are not a mandate to
 change packet construction.
 
+#### DNS TCP listener deadline setup
+
+At `7177cea`, the DNS TCP listener continued after either deadline
+setter returned an error. The listener now ends only that connection,
+before reading or dispatching a frame without a read deadline, or
+writing a response without a write deadline. Unexpected setup errors
+are logged at debug level; connection ownership and cleanup are
+unchanged.
+
+An in-memory stream reproduced both ignored errors and a failed read
+deadline renewal with a second frame already buffered. The tests verify
+the exact I/O sequence and output bytes, reservation release, and no
+retry after a short write. The successful control retains two ordered,
+length-prefixed replies on one connection.
+
+Uncapped, duplicate-preserving `errcheck` reports for `pkg/dns` went
+from **55 to 53** on both Linux and Windows amd64. Only the two unchecked
+deadline calls were removed; no diagnostics were added. Shuffled DNS,
+shared-listener and daemon tests, twenty focused race runs, related race
+suites, scoped vet, Linux command builds, Windows amd64 compile-only
+tests, and changed-line lint on both platforms passed. UDP, upstream DNS
+transport, and unrelated lint findings are outside this batch.
+
 #### Decoder report output (2026-11-18)
 
 With stdout redirected to `/dev/full`, built `show` and `compare` commands
