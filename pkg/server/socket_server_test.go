@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,6 +27,144 @@ import (
 // mockHandler is a test implementation of RequestHandler
 type mockHandler struct {
 	handleFunc func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
+}
+
+func TestLegacySocketFrameIOBoundaries(t *testing.T) {
+	t.Parallel()
+
+	const frameSize = 1824
+	frame := make([]byte, frameSize)
+	binary.LittleEndian.PutUint32(frame, frameSize)
+	binary.LittleEndian.PutUint32(frame[4:], protocol.WINBINDD_INTERFACE_VERSION_OP)
+	first := protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	second := protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}
+	firstBytes, err := first.Serialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondBytes, err := second.Serialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name        string
+		failReadAt  int
+		failWriteAt int
+		writeMode   string
+		wantCalls   int
+		wantTrace   string
+		wantOutput  string
+	}{
+		{name: "initial read deadline", failReadAt: 1, wantTrace: "rC"},
+		{name: "renewal with buffered frame", failReadAt: 2, wantCalls: 1, wantTrace: "rRWwrC", wantOutput: string(firstBytes)},
+		{name: "write deadline", failWriteAt: 1, wantCalls: 1, wantTrace: "rRWC"},
+		{
+			name: "write deadline renewal", failWriteAt: 2, wantCalls: 2,
+			wantTrace: "rRWwrWC", wantOutput: string(firstBytes),
+		},
+		{name: "zero write progress", writeMode: "zero", wantCalls: 1, wantTrace: "rRWwC"},
+		{name: "partial write with error", writeMode: "error", wantCalls: 1, wantTrace: "rRWwC", wantOutput: string(firstBytes[:1])},
+		{
+			name: "ordered replies with partial progress", writeMode: "partial", wantCalls: 2,
+			wantTrace: "rRWwwrWwrRC", wantOutput: string(firstBytes) + string(secondBytes),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			conn := &legacyFrameConn{
+				input: bytes.NewReader(bytes.Repeat(frame, 2)), failReadAt: tt.failReadAt,
+				failWriteAt: tt.failWriteAt, writeMode: tt.writeMode, trace: make([]byte, 0, len(tt.wantTrace)),
+			}
+			calls := 0
+			handler := &mockHandler{handleFunc: func(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+				calls++
+				if req.Cmd != protocol.WINBINDD_INTERFACE_VERSION_OP {
+					t.Errorf("unexpected command: %d", req.Cmd)
+				}
+				if calls == 1 {
+					resp := first
+					return &resp, nil
+				}
+				resp := second
+				return &resp, nil
+			}}
+			svc, err := NewServer("", handler)
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.handleConnection(conn)
+			if got := string(conn.trace); got != tt.wantTrace || calls != tt.wantCalls {
+				t.Errorf("trace %q and %d dispatches, want %q and %d", got, calls, tt.wantTrace, tt.wantCalls)
+			}
+			if got := conn.output.String(); got != tt.wantOutput {
+				t.Errorf("response bytes differ (got %d, want %d)", len(got), len(tt.wantOutput))
+			}
+			snapshot := svc.Admission()
+			if snapshot.Workers != 0 || snapshot.ReservedBytes != 0 {
+				t.Fatalf("frame I/O exit leaked admission: %+v", snapshot)
+			}
+		})
+	}
+}
+
+type legacyFrameConn struct {
+	net.Conn
+	input          *bytes.Reader
+	output         bytes.Buffer
+	trace          []byte
+	failReadAt     int
+	failWriteAt    int
+	writeMode      string
+	readDeadlines  int
+	writeDeadlines int
+	writes         int
+}
+
+func (c *legacyFrameConn) SetReadDeadline(time.Time) error {
+	c.trace = append(c.trace, 'r')
+	c.readDeadlines++
+	if c.readDeadlines == c.failReadAt {
+		return errors.New("fixture read deadline failure")
+	}
+	return nil
+}
+
+func (c *legacyFrameConn) SetWriteDeadline(time.Time) error {
+	c.trace = append(c.trace, 'W')
+	c.writeDeadlines++
+	if c.writeDeadlines == c.failWriteAt {
+		return errors.New("fixture write deadline failure")
+	}
+	return nil
+}
+
+func (c *legacyFrameConn) Read(p []byte) (int, error) {
+	c.trace = append(c.trace, 'R')
+	return c.input.Read(p)
+}
+
+func (c *legacyFrameConn) Write(p []byte) (int, error) {
+	c.trace = append(c.trace, 'w')
+	c.writes++
+	if c.writes == 1 {
+		switch c.writeMode {
+		case "zero":
+			return 0, nil
+		case "error":
+			n, err := c.output.Write(p[:1])
+			return n, errors.Join(err, io.ErrClosedPipe)
+		case "partial":
+			return c.output.Write(p[:1])
+		}
+	}
+	return c.output.Write(p)
+}
+
+func (c *legacyFrameConn) Close() error {
+	c.trace = append(c.trace, 'C')
+	return nil
 }
 
 func FuzzSocketSidebands(f *testing.F) {
