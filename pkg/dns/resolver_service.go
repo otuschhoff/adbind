@@ -207,9 +207,7 @@ func (s *ResolverService) serveUDP() {
 		query := append([]byte(nil), buf[:n]...)
 		go func(data []byte, addr *net.UDPAddr) {
 			defer s.work.Release(requestBytes)
-			ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
-			defer cancel()
-			response, err := s.query(ctx, data)
+			response, err := s.queryPacket(data)
 			if err != nil {
 				logging.Debugf("[DNS-SVC] UDP query handling failed: %v", err)
 				return
@@ -282,13 +280,7 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
-		query := s.query
-		if query == nil {
-			query = s.handleDNSQueryContext
-		}
-		response, err := query(ctx, msg)
-		cancel()
+		response, err := s.queryPacket(msg)
 		if err != nil {
 			logging.Debugf("[DNS-SVC] TCP query handling failed: %v", err)
 			continue
@@ -308,6 +300,26 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 			return
 		}
 	}
+}
+
+func (s *ResolverService) queryPacket(packet []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("before DNS query handling: %w", err)
+	}
+	query := s.query
+	if query == nil {
+		query = s.handleDNSQueryContext
+	}
+	response, err := query(ctx, packet)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("after DNS query handling: %w", err)
+	}
+	return response, nil
 }
 
 func (s *ResolverService) handleDNSQuery(query []byte) ([]byte, error) {

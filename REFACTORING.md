@@ -3688,6 +3688,29 @@ Windows amd64 compile-only tests, and Linux/Windows changed-line lint
 passed. Kerberos package statement coverage moved from **55.1%** to
 **55.4%**. No live KDC or AD was used.
 
+**Daemon DNS proxy deadline and recovery coverage.** At `c979c93`, both
+listener loops sent a reply when the packet handler returned success
+after observing its request deadline. Both now check the request context
+before invoking the handler and again before accepting its successful
+response. Handler errors keep their original cause. This does not make
+the context check atomic with socket writes or change TCP I/O deadlines.
+
+Single-transport loopback fixtures verify no UDP datagram or TCP frame
+for an expired query. A fresh query succeeds on the same UDP socket or
+the same TCP connection, preserving the DNS stream's existing
+skip-and-continue behavior. Exact handler counts and empty connection,
+worker, and byte reservations are checked after drain. In-process
+controls verify pre-canceled dispatch refusal, suppression after
+retirement, and preservation of a handler error after cancellation.
+The DNS parser, resolver and cache behavior, and listener binding policy
+are unchanged.
+
+Three shuffled Linux DNS and shared-listener runs, the shuffled daemon
+suite, twenty focused race runs, and DNS and shared-listener race suites
+passed. Scoped vet, Linux command builds, Windows amd64 compile-only
+tests, and Linux/Windows changed-line lint passed. DNS package statement
+coverage moved from **65.8%** to **66.0%**. No live DNS or AD was used.
+
 Build an entrypoint -> collaborator -> failure matrix for R11-R20.
 Use selective `-coverpkg` for subprocess/caller attribution when needed;
 retain direct malformed/canceled/short-write/cleanup assertions and valid
