@@ -396,6 +396,88 @@ func (c *setupDeadlineConn) Close() error {
 	return errors.Join(c.Conn.Close(), c.closeErr)
 }
 
+func TestAuthBindSetupSocketDeadline(t *testing.T) {
+	t.Run("setup deadline and close fail", func(t *testing.T) {
+		t.Parallel()
+		raw := new(setupDeadlineConn)
+		raw.failAt = 3
+		raw.failure = errors.New("injected auth deadline error")
+		raw.closeErr = errors.New("injected auth close error")
+		auth, err := dialAuthWithDeadlineFixture(t, raw, 0)
+		if auth != nil || !errors.Is(err, raw.failure) || !errors.Is(err, raw.closeErr) || raw.closes.Load() != 1 {
+			t.Errorf("failed auth setup: connection=%t error=%v closes=%d", auth != nil, err, raw.closes.Load())
+		}
+	})
+	t.Run("successful protected bind", func(t *testing.T) {
+		t.Parallel()
+		raw := new(setupDeadlineConn)
+		auth, err := dialAuthWithDeadlineFixture(t, raw, 1)
+		if err != nil || auth == nil || raw.closes.Load() != 0 {
+			t.Fatalf("auth setup: connection=%t error=%v closes=%d", auth != nil, err, raw.closes.Load())
+		}
+		if err := auth.Bind("CN=synthetic", "synthetic password"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func dialAuthWithDeadlineFixture(t *testing.T, raw *setupDeadlineConn, wantBinds int32) (*authBindConn, error) {
+	t.Helper()
+	const host = "auth-deadline.example.test"
+	peer := startAuthDeadlinePeer(t, host, wantBinds)
+	trust, err := peer.Trust.TLSConfig(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dials int
+	dialer := dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials++
+		conn, err := peer.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		raw.Conn = conn
+		return raw, nil
+	})
+	before := time.Now()
+	auth, err := dialAuthBindConnContext(t.Context(), peer.URL, trust, dialer)
+	after := time.Now()
+	if auth != nil {
+		t.Cleanup(func() {
+			if err := auth.Conn.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if dials != 1 || !slices.Equal(raw.cleared, []bool{false, true, false}) {
+		t.Errorf("dials=%d clears=%v", dials, raw.cleared)
+	}
+	if raw.setupDeadline.Before(before.Add(ldapIOTimeout)) || raw.setupDeadline.After(after.Add(ldapIOTimeout)) {
+		t.Errorf("auth deadline %v is outside the operation budget", raw.setupDeadline)
+	}
+	return auth, err
+}
+
+func startAuthDeadlinePeer(t *testing.T, host string, wantBinds int32) *ldaptest.Server {
+	t.Helper()
+	var binds atomic.Int32
+	var peer *ldaptest.Server
+	t.Cleanup(func() {
+		if peer != nil && (binds.Load() != wantBinds || peer.PlainOperations.Load() != 0) {
+			t.Errorf("binds=%d want=%d plaintext=%d", binds.Load(), wantBinds, peer.PlainOperations.Load())
+		}
+	})
+	peer = ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
+		if packet.Children[1].Tag != ldap.ApplicationBindRequest {
+			t.Error("unexpected LDAP operation")
+			return nil
+		}
+		binds.Add(1)
+		return ldaptest.Result(packet, ldap.ApplicationBindResponse, ldap.LDAPResultSuccess)
+	})
+	return peer
+}
+
 type writeSignalConn struct {
 	net.Conn
 	entered chan struct{}

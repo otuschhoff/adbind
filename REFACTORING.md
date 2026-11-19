@@ -2280,6 +2280,28 @@ runs, scoped vet, Linux command builds, Windows amd64 compile-only tests,
 and changed-line lint on both platforms passed. Uncapped `errcheck` stayed
 at **33** on both platforms, with identical diagnostic multisets.
 
+#### Legacy LDAP password-bind deadline cleanup
+
+At `d0e4d8f`, failure to install the dedicated [password-bind connection's
+deadline](pkg/ldapclient/ad_client.go) closed the raw socket directly and
+then closed it again through LDAP, discarding both cleanup errors. Setup
+now closes through LDAP alone and retains the deadline error and any
+synchronous close error. This occurs before the connection is returned or
+a password bind is sent. The bind budget, TLS policy, and raw-socket
+interrupt path for an in-flight bind are unchanged.
+
+A [private StartTLS fixture](pkg/ldapclient/ad_client_test.go) reproduced the
+double close and lost cleanup error against the baseline. It verifies one
+dial, one close, both causes, and no bind on failure. The success control
+performs one protected bind, and both cases check the installed operation
+deadline and absence of plaintext LDAP operations.
+
+Uncapped `errcheck` went from **33 to 31** on Linux and Windows amd64:
+exactly the two unchecked closes were removed, with no additions.
+Scoped shuffled normal tests, fixed-seed race count2, twenty focused
+shuffled race runs, vet, Linux command builds, Windows amd64 compile-only
+tests, and changed-line lint on both platforms passed offline.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
