@@ -15,6 +15,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -47,11 +48,11 @@ func TestProtectedWireSnapshotPagingAndLargePageWithoutProxyListener(t *testing.
 			}
 			defer clear(body)
 			dir := t.TempDir()
-			if err := os.Chmod(dir, 0700); err != nil {
+			if err := os.Chmod(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			keyPath := filepath.Join(dir, "machine.keytab")
-			if err := os.WriteFile(keyPath, body, 0600); err != nil {
+			if err := os.WriteFile(keyPath, body, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			root, objects := hierarchy("rfc2307bis", fixtureBase, 30)

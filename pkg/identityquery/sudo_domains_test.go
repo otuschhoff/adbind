@@ -43,7 +43,8 @@ func TestSudoCrossDomainIdentityOwnershipAndIncompleteCoverage(t *testing.T) {
 			scopes := make([]Scope, 2)
 			for i, backend := range []*memoryBackend{a, b} {
 				domain := []string{"a.test", "b.test"}[i]
-				scopes[i] = Scope{DNSName: domain, Aliases: []string{strings.ToUpper(domain[:1])},
+				scopes[i] = Scope{
+					DNSName: domain, Aliases: []string{strings.ToUpper(domain[:1])},
 					Open: func(ctx context.Context) (Backend, func() error) {
 						copy := *backend
 						copy.ctx = ctx

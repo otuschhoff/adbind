@@ -366,7 +366,7 @@ func inspectOwnedFile(ctx context.Context, dir *os.File, name string, expected [
 	if err != nil {
 		return err
 	}
-	if info.Mode() != 0644 || info.Size() > MaxUnitBytes {
+	if info.Mode() != 0o644 || info.Size() > MaxUnitBytes {
 		return collision("owned unit is not a bounded regular 0644 file")
 	}
 	*budget += int(info.Size())

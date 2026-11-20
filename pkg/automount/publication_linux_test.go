@@ -20,15 +20,15 @@ import (
 func publisherFixture(t *testing.T, native bool) (*Publisher, publisherPaths, PublisherDependencies) {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
+	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{"/etc/systemd/system", "/proc/self", "/srv"} {
-		if err := os.MkdirAll(root+dir, 0755); err != nil {
+		if err := os.MkdirAll(root+dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(root+"/proc/self/mountinfo", []byte("1 0 0:1 / / rw - ext4 /dev/root rw\n"), 0644); err != nil {
+	if err := os.WriteFile(root+"/proc/self/mountinfo", []byte("1 0 0:1 / / rw - ext4 /dev/root rw\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	paths := publisherPaths{root: root, state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab", uid: uint32(os.Geteuid())}
@@ -79,7 +79,7 @@ func assertPublished(t *testing.T, p *Publisher, g *Generation) {
 			t.Fatal("published bytes differ:", f.Name, err)
 		}
 		info, err := os.Lstat(p.physical(p.paths.units) + "/" + f.Name)
-		if err != nil || info.Mode() != 0644 {
+		if err != nil || info.Mode() != 0o644 {
 			t.Fatal("published mode differs", err)
 		}
 	}
@@ -208,11 +208,11 @@ func TestPublisherLockAndOwnershipLoss(t *testing.T) {
 			file := p.physical(paths.units) + "/" + g.Files[0].Name
 			switch kind {
 			case "file-edit":
-				if err := os.WriteFile(file, []byte("external"), 0644); err != nil {
+				if err := os.WriteFile(file, []byte("external"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			case "file-same-bytes-new-inode":
-				if err := os.WriteFile(file+".external", g.Files[0].Data, 0644); err != nil {
+				if err := os.WriteFile(file+".external", g.Files[0].Data, 0o644); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Rename(file+".external", file); err != nil {
@@ -234,7 +234,7 @@ func TestPublisherLockAndOwnershipLoss(t *testing.T) {
 				if err := os.Rename(p.physical(paths.state), p.physical(paths.state)+".old"); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Mkdir(p.physical(paths.state), 0700); err != nil {
+				if err := os.Mkdir(p.physical(paths.state), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			case "unit-symlink":
@@ -268,7 +268,7 @@ func TestPublisherUnownedIdenticalFileAndGuardRechecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := p.physical(p.paths.units) + "/" + g.Files[0].Name
-	if err := os.WriteFile(file, g.Files[0].Data, 0644); err != nil {
+	if err := os.WriteFile(file, g.Files[0].Data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Apply(t.Context()); err == nil {
@@ -315,11 +315,11 @@ func TestPublisherPrivateManifestValidation(t *testing.T) {
 			case "missing":
 				err = os.Remove(file)
 			case "corrupt":
-				err = os.WriteFile(file, []byte("{"), 0600)
+				err = os.WriteFile(file, []byte("{"), 0o600)
 			case "unknown":
-				err = os.WriteFile(file, append([]byte(`{"Unknown":1,`), body[1:]...), 0600)
+				err = os.WriteFile(file, append([]byte(`{"Unknown":1,`), body[1:]...), 0o600)
 			case "duplicate":
-				err = os.WriteFile(file, []byte(`{"Manifest":{},"Manifest":{},"Checksum":[]}`), 0600)
+				err = os.WriteFile(file, []byte(`{"Manifest":{},"Manifest":{},"Checksum":[]}`), 0o600)
 			case "checksum":
 				var doc manifestDocument
 				if err := json.Unmarshal(body, &doc); err != nil {
@@ -327,15 +327,15 @@ func TestPublisherPrivateManifestValidation(t *testing.T) {
 				}
 				doc.Checksum = sha256.Sum256([]byte("wrong"))
 				body, _ = json.Marshal(doc)
-				err = os.WriteFile(file, body, 0600)
+				err = os.WriteFile(file, body, 0o600)
 			case "permissions":
-				err = os.Chmod(file, 0644)
+				err = os.Chmod(file, 0o644)
 			case "symlink":
 				if err = os.Remove(file); err == nil {
 					err = os.Symlink("/dev/null", file)
 				}
 			case "journal-corrupt":
-				err = os.WriteFile(p.physical(paths.state)+"/pending.json", []byte("invalid"), 0600)
+				err = os.WriteFile(p.physical(paths.state)+"/pending.json", []byte("invalid"), 0o600)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -377,7 +377,7 @@ func TestPublisherPreflightMountsFstabAndTargets(t *testing.T) {
 					target, fs = "/srv", "autofs"
 				}
 				body := "1 0 0:1 / / rw - ext4 /dev/root rw\n2 1 0:2 / " + target + " rw - " + fs + " source rw\n"
-				if err := os.WriteFile(p.physical(p.paths.mountinfo), []byte(body), 0644); err != nil {
+				if err := os.WriteFile(p.physical(p.paths.mountinfo), []byte(body), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			case "fstab", "fstab-auto-parent":
@@ -385,7 +385,7 @@ func TestPublisherPreflightMountsFstabAndTargets(t *testing.T) {
 				if kind == "fstab-auto-parent" {
 					target, options = "/srv", "x-systemd.automount"
 				}
-				if err := os.WriteFile(p.physical(p.paths.fstab), []byte("host:/export "+target+" nfs "+options+" 0 0\n"), 0644); err != nil {
+				if err := os.WriteFile(p.physical(p.paths.fstab), []byte("host:/export "+target+" nfs "+options+" 0 0\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			case "target-symlink":
@@ -393,18 +393,18 @@ func TestPublisherPreflightMountsFstabAndTargets(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "target-writable":
-				if err := os.Mkdir(p.paths.root+"/srv/team", 0777); err != nil {
+				if err := os.Mkdir(p.paths.root+"/srv/team", 0o777); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Chmod(p.paths.root+"/srv/team", 0777); err != nil {
+				if err := os.Chmod(p.paths.root+"/srv/team", 0o777); err != nil {
 					t.Fatal(err)
 				}
 			case "empty-inventory":
-				if err := os.WriteFile(p.physical(p.paths.mountinfo), nil, 0644); err != nil {
+				if err := os.WriteFile(p.physical(p.paths.mountinfo), nil, 0o644); err != nil {
 					t.Fatal(err)
 				}
 			case "malformed-inventory":
-				if err := os.WriteFile(p.physical(p.paths.mountinfo), []byte("bad\n"), 0644); err != nil {
+				if err := os.WriteFile(p.physical(p.paths.mountinfo), []byte("bad\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -129,11 +129,14 @@ func privateInspectionBus(t *testing.T) (*dbus.Conn, *inspectionBusFixture) {
 	fixture := &inspectionBusFixture{
 		bus: server, socket: socket, jobResult: "done", emitJobs: true,
 		unitPaths: dbus.MakeVariant([]string{dir}),
-		listed: []systemdListedUnit{{Name: "srv-team.automount", LoadState: "loaded", Path: object, JobPath: "/"},
-			{Name: "unrelated.service", LoadState: "loaded", Path: "/org/freedesktop/systemd1/unit/unrelated_2eservice", JobPath: "/"}},
+		listed: []systemdListedUnit{
+			{Name: "srv-team.automount", LoadState: "loaded", Path: object, JobPath: "/"},
+			{Name: "unrelated.service", LoadState: "loaded", Path: "/org/freedesktop/systemd1/unit/unrelated_2eservice", JobPath: "/"},
+		},
 		properties: map[string]dbus.Variant{
 			"LoadState": dbus.MakeVariant("loaded"), "FragmentPath": dbus.MakeVariant(dir + "/srv-team.automount"),
-			"DropInPaths": dbus.MakeVariant([]string{"/other/prefix.conf"})},
+			"DropInPaths": dbus.MakeVariant([]string{"/other/prefix.conf"}),
+		},
 		where: dbus.MakeVariant("/srv/team"),
 	}
 	for _, export := range []struct {

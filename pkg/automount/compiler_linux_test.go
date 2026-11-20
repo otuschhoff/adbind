@@ -40,15 +40,21 @@ func compileFixture(t *testing.T, c *Compiler, root *ldap.Entry, entries []*ldap
 func TestCompilerFullGoldenAcrossSchemaProfiles(t *testing.T) {
 	dataDN, masterDN, directDN := "CN=Data,"+fixtureBase, "CN=Master,"+fixtureBase, "CN=Direct,"+fixtureBase
 	golden := []Mount{
-		{Where: "/mnt/archive", What: "/dev/disk/by-label/archive", Type: "ext4", Options: []Option{{"ro", "", false}},
+		{
+			Where: "/mnt/archive", What: "/dev/disk/by-label/archive", Type: "ext4", Options: []Option{{"ro", "", false}},
 			IdleTimeout: 5 * time.Minute, MountTimeout: 90 * time.Second,
-			Source: Provenance{directDN, "CN=Archive," + directDN, "/mnt/archive"}, MasterSource: Provenance{masterDN, "CN=DirectReference," + masterDN, "/-"}},
-		{Where: "/srv/share", What: "//server/share", Type: "cifs", Options: []Option{{"rw", "", false}, {"nosuid", "", false}, {"ro", "", false}},
+			Source: Provenance{directDN, "CN=Archive," + directDN, "/mnt/archive"}, MasterSource: Provenance{masterDN, "CN=DirectReference," + masterDN, "/-"},
+		},
+		{
+			Where: "/srv/share", What: "//server/share", Type: "cifs", Options: []Option{{"rw", "", false}, {"nosuid", "", false}, {"ro", "", false}},
 			IdleTimeout: 30 * time.Second, MountTimeout: 90 * time.Second,
-			Source: Provenance{dataDN, "CN=Share," + dataDN, "share"}, MasterSource: Provenance{masterDN, "CN=Reference," + masterDN, "/srv"}},
-		{Where: "/srv/team", What: "[2001:db8::1]:/exports/team/&", Type: "nfs4", Options: []Option{{"rw", "", false}, {"nosuid", "", false}, {"ro", "", false}, {"hard", "", false}},
+			Source: Provenance{dataDN, "CN=Share," + dataDN, "share"}, MasterSource: Provenance{masterDN, "CN=Reference," + masterDN, "/srv"},
+		},
+		{
+			Where: "/srv/team", What: "[2001:db8::1]:/exports/team/&", Type: "nfs4", Options: []Option{{"rw", "", false}, {"nosuid", "", false}, {"ro", "", false}, {"hard", "", false}},
 			IdleTimeout: 30 * time.Second, MountTimeout: 90 * time.Second,
-			Source: Provenance{dataDN, "CN=Record-0000," + dataDN, "team"}, MasterSource: Provenance{masterDN, "CN=Reference," + masterDN, "/srv"}},
+			Source: Provenance{dataDN, "CN=Record-0000," + dataDN, "team"}, MasterSource: Provenance{masterDN, "CN=Reference," + masterDN, "/srv"},
+		},
 	}
 	var hash [32]byte
 	for _, schema := range []string{"rfc2307bis", "sun", "nis"} {
@@ -151,16 +157,32 @@ func TestCompilerRejectsKeysSourcesPathsAndUnreferencedEntries(t *testing.T) {
 		direct     bool
 		category   error
 	}{
-		{"*", "host:/a", false, ErrUnsupported}, {"$USER", "host:/a", false, ErrUnsupported}, {"+include", "host:/a", false, ErrUnsupported},
-		{".", "host:/a", false, ErrUnsupported}, {"..", "host:/a", false, ErrUnsupported}, {"a/b", "host:/a", false, ErrUnsupported},
-		{"team", "host:/a host2:/b", false, ErrUnsupported}, {"team", "host1,host2:/a", false, ErrUnsupported},
-		{"team", "host(5):/a", false, ErrUnsupported}, {"team", "host:/a/$USER", false, ErrUnsupported}, {"team", "!program", false, ErrUnsupported},
-		{"team", "-fstype=amd host:/a", false, ErrUnsupported}, {"team", "-fstype=none :/source", false, ErrUnsupported},
-		{"team", "-fstype=nfs,bind host:/a", false, ErrUnsupported}, {"team", "-fstype=ext4 /dev/archive", false, ErrSyntax},
-		{"team", "-fstype=ext4 :/dev/../archive", false, ErrSyntax}, {"team", "-fstype=cifs ://user:secret@server/share", false, ErrSyntax},
-		{"/mnt/a/../b", "host:/a", true, ErrPolicy}, {"/mnt//a", "host:/a", true, ErrPolicy}, {"/mnt/a/", "host:/a", true, ErrPolicy},
-		{"/mnt/./a", "host:/a", true, ErrPolicy}, {"/", "host:/a", true, ErrPolicy}, {"/mnt", "host:/a", true, ErrPolicy},
-		{"/elsewhere/a", "host:/a", true, ErrPolicy}, {"/srv2/a", "host:/a", true, ErrPolicy}, {"relative", "host:/a", true, ErrPolicy},
+		{"*", "host:/a", false, ErrUnsupported},
+		{"$USER", "host:/a", false, ErrUnsupported},
+		{"+include", "host:/a", false, ErrUnsupported},
+		{".", "host:/a", false, ErrUnsupported},
+		{"..", "host:/a", false, ErrUnsupported},
+		{"a/b", "host:/a", false, ErrUnsupported},
+		{"team", "host:/a host2:/b", false, ErrUnsupported},
+		{"team", "host1,host2:/a", false, ErrUnsupported},
+		{"team", "host(5):/a", false, ErrUnsupported},
+		{"team", "host:/a/$USER", false, ErrUnsupported},
+		{"team", "!program", false, ErrUnsupported},
+		{"team", "-fstype=amd host:/a", false, ErrUnsupported},
+		{"team", "-fstype=none :/source", false, ErrUnsupported},
+		{"team", "-fstype=nfs,bind host:/a", false, ErrUnsupported},
+		{"team", "-fstype=ext4 /dev/archive", false, ErrSyntax},
+		{"team", "-fstype=ext4 :/dev/../archive", false, ErrSyntax},
+		{"team", "-fstype=cifs ://user:secret@server/share", false, ErrSyntax},
+		{"/mnt/a/../b", "host:/a", true, ErrPolicy},
+		{"/mnt//a", "host:/a", true, ErrPolicy},
+		{"/mnt/a/", "host:/a", true, ErrPolicy},
+		{"/mnt/./a", "host:/a", true, ErrPolicy},
+		{"/", "host:/a", true, ErrPolicy},
+		{"/mnt", "host:/a", true, ErrPolicy},
+		{"/elsewhere/a", "host:/a", true, ErrPolicy},
+		{"/srv2/a", "host:/a", true, ErrPolicy},
+		{"relative", "host:/a", true, ErrPolicy},
 	} {
 		t.Run(test.key+test.value, func(t *testing.T) {
 			c, root, entries := compilerFixture(t, "rfc2307bis", nil)

@@ -247,15 +247,17 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	current.Store(responder)
 	path := "/var/lib/sss/pipes/nss"
 	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes", "/work"} {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(dir, 0755); err != nil {
+		if err := os.Chmod(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{Name: "sss", Kind: "sssd-nss", Profile: id, Path: path, Mode: 0666,
-		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error { return current.Load().Serve(ctx, conn) }}}},
+	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
+		Name: "sss", Kind: "sssd-nss", Profile: id, Path: path, Mode: 0o666,
+		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error { return current.Load().Serve(ctx, conn) }},
+	}},
 		netutil.Limits{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -292,8 +294,14 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		Members                  []string
 	}
 	for _, test := range []struct{ op, key, size string }{
-		{"pwnam", "EXAMPLE\\alice", "65536"}, {"pwnam", "alice", "1"}, {"pwuid", "20001", "65536"}, {"pwnam", "absent", "65536"},
-		{"grnam", "extra", "65536"}, {"grnam", "extra", "1"}, {"grgid", "21002", "65536"}, {"grnam", "absent", "65536"},
+		{"pwnam", "EXAMPLE\\alice", "65536"},
+		{"pwnam", "alice", "1"},
+		{"pwuid", "20001", "65536"},
+		{"pwnam", "absent", "65536"},
+		{"grnam", "extra", "65536"},
+		{"grnam", "extra", "1"},
+		{"grgid", "21002", "65536"},
+		{"grnam", "absent", "65536"},
 		{"initgroups", "alice", "65536"},
 	} {
 		before := backend.Calls.Load()

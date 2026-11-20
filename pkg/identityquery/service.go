@@ -163,11 +163,13 @@ type session struct {
 	fences   []func() error
 }
 
-type atomicReadKey struct{}
-type atomicRead struct {
-	owner *Service
-	view  session
-}
+type (
+	atomicReadKey struct{}
+	atomicRead    struct {
+		owner *Service
+		view  session
+	}
+)
 
 // Atomic assembles a read-only projection under one freshness fence. The
 // callback may be retried once and must not publish results or retain its

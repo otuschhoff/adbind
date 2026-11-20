@@ -209,7 +209,7 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 	if !filepath.IsAbs(inventory.ResultsDirectory) {
 		t.Fatal("external evidence/results directory must be absolute")
 	}
-	if err := os.MkdirAll(inventory.ResultsDirectory, 0755); err != nil {
+	if err := os.MkdirAll(inventory.ResultsDirectory, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	race := os.Getenv("ADBIND_SSSD_SUBID_RACE") == "1"
@@ -269,7 +269,7 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 		if race {
 			name = "qualification-receipt-race.json"
 		}
-		if err := os.WriteFile(filepath.Join(inventory.ResultsDirectory, name), append(data, '\n'), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(inventory.ResultsDirectory, name), append(data, '\n'), 0o644); err != nil {
 			t.Error(err)
 		}
 	})
@@ -328,25 +328,26 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 			result := filepath.Join(resultsDirectory, tuple.ID)
-			if err := os.MkdirAll(result, 0755); err != nil {
+			if err := os.MkdirAll(result, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Chmod(result, 0755); err != nil {
+			if err := os.Chmod(result, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			nsswitch := filepath.Join(result, "nsswitch.conf")
 			// A second files token must not become per-query error fallback.
-			if err := os.WriteFile(nsswitch, []byte("passwd: files\ngroup: files\nsubid: sss files\n"), 0644); err != nil {
+			if err := os.WriteFile(nsswitch, []byte("passwd: files\ngroup: files\nsubid: sss files\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			for _, name := range []string{"subuid", "subgid"} {
-				if err := os.WriteFile(filepath.Join(result, name), nil, 0644); err != nil {
+				if err := os.WriteFile(filepath.Join(result, name), nil, 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
-			args := []string{"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
+			args := []string{
+				"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
 				"--tmpfs", "/var/lib/sss:exec,mode=0755",
 				"--env", "TMPDIR=/work", "--env", "ADBIND_SSSD_SUBID_CONTAINER=" + tuple.ID,
 				"--env", "ADBIND_SSSD_SUBID_RACE=" + raceEnv,
@@ -359,7 +360,8 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 				"--mount", "type=bind,src=" + nsswitch + ",dst=/etc/nsswitch.conf,readonly",
 				"--mount", "type=bind,src=" + filepath.Join(result, "subuid") + ",dst=/etc/subuid,readonly",
 				"--mount", "type=bind,src=" + filepath.Join(result, "subgid") + ",dst=/etc/subgid,readonly",
-				"--mount", "type=bind,src=" + tuple.HeadersDirectory + ",dst=/headers,readonly"}
+				"--mount", "type=bind,src=" + tuple.HeadersDirectory + ",dst=/headers,readonly",
+			}
 			for _, name := range []string{"plugin", "library"} {
 				actual := tuple.Binaries[name]
 				args = append(args, "--mount", "type=bind,src="+actual.HostPath+",dst="+actual.Path+",readonly")
@@ -369,7 +371,7 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 			output, err := proc.CombinedOutput()
 			t.Logf("signed native subid profile=%s image=%s responder-race=%t\n%s", tuple.ID, tuple.ImageID, race, output)
 			logFile := filepath.Join(result, "qualification.log")
-			if writeErr := os.WriteFile(logFile, output, 0644); writeErr != nil {
+			if writeErr := os.WriteFile(logFile, output, 0o644); writeErr != nil {
 				t.Error(writeErr)
 			}
 			logDigest := sha256.Sum256(output)
@@ -425,11 +427,11 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 		verifyDigest(t, actual.Path, actual.SHA256, actual.ELFClass)
 	}
 	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes"} {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile("/work/subid-client.c", []byte(stockSubIDClient), 0644); err != nil {
+	if err := os.WriteFile("/work/subid-client.c", []byte(stockSubIDClient), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd", "-I/headers", "/work/subid-client.c", "-ldl", "-o", "/work/subid-client"}
@@ -517,7 +519,7 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 	current.Store(responder)
 	var wire subIDWireCounts
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
-		Name: "sss-subid", Kind: "sssd-nss", Profile: id, Path: "/var/lib/sss/pipes/nss", Mode: 0666,
+		Name: "sss-subid", Kind: "sssd-nss", Profile: id, Path: "/var/lib/sss/pipes/nss", Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
 			return current.Load().Serve(ctx, &subIDObservedConn{Conn: conn, t: t, counts: &wire})
 		}},

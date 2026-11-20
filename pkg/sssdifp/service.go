@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -22,10 +23,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
-const Name = "org.freedesktop.sssd.infopipe"
-const Root dbus.ObjectPath = "/org/freedesktop/sssd/infopipe"
-const properties = "org.freedesktop.DBus.Properties"
-const introspectable = "org.freedesktop.DBus.Introspectable"
+const (
+	Name                           = "org.freedesktop.sssd.infopipe"
+	Root           dbus.ObjectPath = "/org/freedesktop/sssd/infopipe"
+	properties                     = "org.freedesktop.DBus.Properties"
+	introspectable                 = "org.freedesktop.DBus.Introspectable"
+)
 
 type Options struct {
 	Socket, Profile string
@@ -139,6 +142,7 @@ func (s *Service) Done() <-chan struct{} { return s.done }
 func (s *Service) Snapshot() Status {
 	return Status{Name: Name, Connected: s.owned.Load() && s.ctx.Err() == nil && s.conn.Connected(), AccessDenials: s.denials.Load(), Admission: s.local.Admission()}
 }
+
 func (s *Service) Close(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("InfoPipe shutdown requires context")
@@ -230,6 +234,7 @@ func (s *Service) ReturnValue(int) any                                    { retu
 func (s *Service) DecodeArguments(_ *dbus.Conn, _ string, msg *dbus.Message, _ []any) ([]any, error) {
 	return []any{msg}, nil
 }
+
 func (s *Service) Call(args ...any) (result []any, err error) {
 	if len(args) != 1 {
 		return nil, dbusError("InvalidArgs", "InfoPipe requires one authenticated message")
@@ -307,9 +312,11 @@ func (e *responseError) Error() string { return e.name + ": " + e.message }
 func (e *responseError) DBusError() (string, []any) {
 	return e.name, []any{e.message}
 }
+
 func dbusError(name, message string) *responseError {
 	return &responseError{name: "org.freedesktop.DBus.Error." + name, message: message}
 }
+
 func publicError(err error) *dbus.Error {
 	if err == nil {
 		return nil

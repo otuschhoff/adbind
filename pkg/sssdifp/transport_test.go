@@ -55,6 +55,7 @@ func TestInfoPipeFrameBoundsBeforeDecoderAllocation(t *testing.T) {
 		t.Fatal("header-field overflow")
 	}
 }
+
 func FuzzInfoPipeFrameBounds(f *testing.F) {
 	f.Add([]byte{'l', 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0})
 	f.Fuzz(func(t *testing.T, body []byte) {

@@ -150,10 +150,10 @@ func TestStockSSSDNetgroupContainer(t *testing.T) {
 	}
 	verifyDigest(t, client.Path, client.SHA256, client.ELFClass)
 	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes", "/work"} {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(dir, 0755); err != nil {
+		if err := os.Chmod(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -246,7 +246,7 @@ func TestStockSSSDNetgroupContainer(t *testing.T) {
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
-		Name: "sss-netgroup", Kind: "sssd-nss", Profile: id, Path: "/var/lib/sss/pipes/nss", Mode: 0666,
+		Name: "sss-netgroup", Kind: "sssd-nss", Profile: id, Path: "/var/lib/sss/pipes/nss", Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
 			return current.Load().Serve(ctx, conn)
 		}},

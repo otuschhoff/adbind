@@ -8,9 +8,11 @@ import (
 
 const LifecycleTimeout = 120 * time.Second
 
-var ErrPendingActive = errors.New("automount generation deferred by active mounts or jobs")
-var ErrPendingConfirmation = errors.New("automount removals require separate scheduled confirmation")
-var ErrJobFailed = errors.New("systemd automount job did not complete successfully")
+var (
+	ErrPendingActive       = errors.New("automount generation deferred by active mounts or jobs")
+	ErrPendingConfirmation = errors.New("automount removals require separate scheduled confirmation")
+	ErrJobFailed           = errors.New("systemd automount job did not complete successfully")
+)
 
 // UnitObservation contains private effective configuration. Do not log it.
 type UnitObservation struct {

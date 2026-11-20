@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/sudorules"
 )
@@ -14,13 +15,17 @@ import (
 func sudoRule(name, user string) sudorules.Rule {
 	return sudorules.Rule{Name: name, Attributes: []sudorules.Attribute{{Name: "sudoUser", Values: []string{user}}, {Name: "sudoHost", Values: []string{"ALL"}}, {Name: "sudoCommand", Values: []string{"/bin/id"}}}}
 }
+
 func sudoService(t *testing.T, change func(*Scope, *memoryBackend)) *Service {
 	t.Helper()
 	backend := fixtureBackend()
-	scope := Scope{DNSName: "a.test", Aliases: []string{"A"},
+	scope := Scope{
+		DNSName: "a.test", Aliases: []string{"A"},
 		Sudo: func(context.Context) ([]sudorules.Rule, error) {
-			return []sudorules.Rule{sudoRule("user", "alice"), sudoRule("other", "bob"), sudoRule("group", "%ops"),
-				{Name: "defaults", Attributes: []sudorules.Attribute{{Name: "sudoOption", Values: []string{"authenticate"}}}}}, nil
+			return []sudorules.Rule{
+				sudoRule("user", "alice"), sudoRule("other", "bob"), sudoRule("group", "%ops"),
+				{Name: "defaults", Attributes: []sudorules.Attribute{{Name: "sudoOption", Values: []string{"authenticate"}}}},
+			}, nil
 		},
 		DatabaseCheckpoint: func(context.Context) (func(context.Context) error, error) {
 			return func(context.Context) error { return nil }, nil
@@ -41,6 +46,7 @@ func sudoService(t *testing.T, change func(*Scope, *memoryBackend)) *Service {
 	t.Cleanup(s.Retire)
 	return s
 }
+
 func TestSudoInvokingIdentityDefaultsAndQualifierContract(t *testing.T) {
 	s := sudoService(t, nil)
 	for _, name := range []string{"alice", "A\\alice", "alice@a.test"} {
@@ -71,6 +77,7 @@ func TestSudoInvokingIdentityDefaultsAndQualifierContract(t *testing.T) {
 		t.Fatal(records, err)
 	}
 }
+
 func TestSudoFailuresGenerationAndIdentityFences(t *testing.T) {
 	for cause, want := range map[error]Code{
 		errors.New("outage"): Unavailable, sudorules.ErrInvalid: InvalidMapping, sudorules.ErrTooLarge: TooLarge,

@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/godbus/dbus/v5"
+
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 )
 
@@ -16,9 +17,11 @@ const (
 	MaxText            = 16 << 10
 )
 
-var userFields = []string{"name", "uidNumber", "gidNumber", "gecos", "homeDirectory", "loginShell", "groups", "domain", "domainname"}
-var groupFields = []string{"name", "gidNumber", "users"}
-var domainFields = []string{"name"}
+var (
+	userFields   = []string{"name", "uidNumber", "gidNumber", "gecos", "homeDirectory", "loginShell", "groups", "domain", "domainname"}
+	groupFields  = []string{"name", "gidNumber", "users"}
+	domainFields = []string{"name"}
+)
 
 func projectionError(code identityquery.Code) error {
 	return &identityquery.Error{Code: code, Cause: errors.New("InfoPipe public projection is unavailable or exceeds its contract")}

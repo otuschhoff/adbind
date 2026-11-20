@@ -20,8 +20,10 @@ func TestControllerRequiresCompleteOwnedFactsAndAvailableProvider(t *testing.T) 
 	if _, err := service.Controller(t.Context(), "A"); CodeOf(err) != Unsupported {
 		t.Fatal("missing discovery provider became success", err)
 	}
-	info := ControllerInfo{Hostname: "dc.a.test", Domain: "a.test", Forest: "a.test",
-		DomainGUID: "12345678-1234-5678-9abc-123456789abc", Address: netip.MustParseAddr("192.0.2.10"), ServerSite: "Site"}
+	info := ControllerInfo{
+		Hostname: "dc.a.test", Domain: "a.test", Forest: "a.test",
+		DomainGUID: "12345678-1234-5678-9abc-123456789abc", Address: netip.MustParseAddr("192.0.2.10"), ServerSite: "Site",
+	}
 	providerErr := error(nil)
 	open := service.scopes[0].Open
 	service.scopes[0].Open = func(ctx context.Context) (Backend, func() error) {

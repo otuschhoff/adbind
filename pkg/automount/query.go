@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/automountmap"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
@@ -41,8 +42,10 @@ func NewQueryReader(cfg *config.Config, borrow func(context.Context) (QuerySessi
 	if !policy.Enabled {
 		return nil, errors.New("automount query provider is disabled")
 	}
-	r := &Reader{policy: config.EffectiveAutomountSync{BaseDN: policy.BaseDN, Schema: policy.Schema, MasterMap: policy.MasterMap},
-		pageSize: directoryquery.PageSize, maxObjects: automountmap.MaxObjects, maxBytes: QuerySourceMaxBytes}
+	r := &Reader{
+		policy:   config.EffectiveAutomountSync{BaseDN: policy.BaseDN, Schema: policy.Schema, MasterMap: policy.MasterMap},
+		pageSize: directoryquery.PageSize, maxObjects: automountmap.MaxObjects, maxBytes: QuerySourceMaxBytes,
+	}
 	r.borrow = func(ctx context.Context) (Session, error) {
 		session, err := borrow(ctx)
 		if err != nil {

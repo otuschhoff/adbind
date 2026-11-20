@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 )
 
@@ -73,8 +74,10 @@ func NewReader(cfg *config.Config, borrow BorrowSession) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Reader{policy: policy, sourceHash: sha256.Sum256(body), pageSize: uint32(policy.PageSize), borrow: borrow,
-		maxObjects: MaxObjects, maxBytes: MaxSnapshotBytes}, nil
+	return &Reader{
+		policy: policy, sourceHash: sha256.Sum256(body), pageSize: uint32(policy.PageSize), borrow: borrow,
+		maxObjects: MaxObjects, maxBytes: MaxSnapshotBytes,
+	}, nil
 }
 
 // Read never returns a partial snapshot. A connection loss ends this cycle;

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/subidranges"
@@ -20,7 +21,8 @@ func subIDRecord(owner string) subidranges.Record {
 func subIDService(t *testing.T, change func(*Scope, *memoryBackend)) *Service {
 	t.Helper()
 	backend := fixtureBackend()
-	scope := Scope{DNSName: "a.test", Aliases: []string{"A"},
+	scope := Scope{
+		DNSName: "a.test", Aliases: []string{"A"},
 		SubIDs: func(context.Context) ([]subidranges.Record, error) {
 			return []subidranges.Record{subIDRecord(backend.users[0].DN)}, nil
 		},
@@ -234,8 +236,10 @@ func TestSubIDCrossDomainCensusCollisionsAndBounds(t *testing.T) {
 				if mode == "aggregate-limit" {
 					records := make([]subidranges.Record, subidranges.MaxRecords)
 					for i := range records {
-						records[i] = subidranges.Record{OwnerDN: fmt.Sprintf("CN=%04d,DC=b,DC=test", i),
-							UID: subidranges.Range{Start: uint32(i + 1), Count: 1}, GID: subidranges.Range{Start: uint32(i + 1), Count: 1}}
+						records[i] = subidranges.Record{
+							OwnerDN: fmt.Sprintf("CN=%04d,DC=b,DC=test", i),
+							UID:     subidranges.Range{Start: uint32(i + 1), Count: 1}, GID: subidranges.Range{Start: uint32(i + 1), Count: 1},
+						}
 					}
 					return records, nil
 				}

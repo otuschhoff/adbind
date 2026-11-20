@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
 	"github.com/otuschhoff/adbind/internal/dbustest"
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -47,6 +48,7 @@ func TestInfoPipeNameCollisionDoesNotReplaceExistingOwner(t *testing.T) {
 		t.Fatal("existing bus ownership changed", name, owner.Names(), err)
 	}
 }
+
 func TestInfoPipeUnavailableSourceDeadlineAndRetiredFence(t *testing.T) {
 	for _, mode := range []string{"missing-source", "skipped-callback", "deadline", "retired", "cancelled"} {
 		t.Run(mode, func(t *testing.T) {
@@ -99,6 +101,7 @@ func TestInfoPipeUnavailableSourceDeadlineAndRetiredFence(t *testing.T) {
 		})
 	}
 }
+
 func TestInfoPipeFinalFenceRefusesRetirementAndChangingRevision(t *testing.T) {
 	for _, mode := range []string{"retirement", "revision"} {
 		for _, account := range []string{"alice", "missing"} {
@@ -157,6 +160,7 @@ func TestInfoPipeAuthenticNameLossStopsService(t *testing.T) {
 		t.Fatal("lost bus name reported healthy")
 	}
 }
+
 func TestInfoPipeSharedBudgetAndContextBoundedShutdown(t *testing.T) {
 	work := netutil.NewWork(netutil.Limits{MaxBytes: netutil.InfoPipeRequestBytes})
 	if !work.Acquire(netutil.InfoPipeRequestBytes) {
@@ -184,6 +188,7 @@ func TestInfoPipeSharedBudgetAndContextBoundedShutdown(t *testing.T) {
 		t.Fatal("shutdown not idempotent", err)
 	}
 }
+
 func TestInfoPipeProjectionAndPathBounds(t *testing.T) {
 	for _, text := range []string{"example.test", "a_b", "démo.test", "123", "a-b"} {
 		decoded, err := unescape(escape(text))

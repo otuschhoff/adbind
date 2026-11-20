@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -52,11 +53,16 @@ func TestSSSDCoreAndIDMap(t *testing.T) {
 				body    []byte
 				want    []byte
 			}{
-				{1, word(1), word(1)}, {1, word(8), word(0)},
-				{0x11, text("EXAMPLE\\alice"), bytes.Join([][]byte{word(1), word(0), word(20001), word(21001),
-					text("alice@example.test"), text("*"), text("Alice Example"), text("/home/alice"), text("/bin/bash")}, nil)},
-				{0x21, text("extra@example.test"), bytes.Join([][]byte{word(1), word(0), word(21002), word(2),
-					text("extra@example.test"), text("*"), text("alice@example.test"), text("bob@example.test")}, nil)},
+				{1, word(1), word(1)},
+				{1, word(8), word(0)},
+				{0x11, text("EXAMPLE\\alice"), bytes.Join([][]byte{
+					word(1), word(0), word(20001), word(21001),
+					text("alice@example.test"), text("*"), text("Alice Example"), text("/home/alice"), text("/bin/bash"),
+				}, nil)},
+				{0x21, text("extra@example.test"), bytes.Join([][]byte{
+					word(1), word(0), word(21002), word(2),
+					text("extra@example.test"), text("*"), text("alice@example.test"), text("bob@example.test"),
+				}, nil)},
 				{0x26, text("alice"), bytes.Join([][]byte{word(2), word(0), word(21001), word(21002)}, nil)},
 				{0x111, text("alice"), bytes.Join([][]byte{word(1), word(0), word(1), text(querytest.SID + "-1000")}, nil)},
 				{0x112, word(21002), bytes.Join([][]byte{word(1), word(0), word(2), text(querytest.SID + "-2001")}, nil)},
@@ -64,8 +70,10 @@ func TestSSSDCoreAndIDMap(t *testing.T) {
 				{0x119, word(21002), bytes.Join([][]byte{word(1), word(0), word(2), text(querytest.SID + "-2001")}, nil)},
 				{0x113, text(querytest.SID + "-1000"), bytes.Join([][]byte{word(1), word(0), word(1), text("alice@example.test")}, nil)},
 				{0x114, text(querytest.SID + "-2001"), bytes.Join([][]byte{word(1), word(0), word(2), word(21002)}, nil)},
-				{0x115, text("alice"), bytes.Join([][]byte{word(1), word(0), word(1),
-					text("originalDN"), text("CN=alice,DC=example,DC=test"), text("objectSIDString"), text(querytest.SID + "-1000")}, nil)},
+				{0x115, text("alice"), bytes.Join([][]byte{
+					word(1), word(0), word(1),
+					text("originalDN"), text("CN=alice,DC=example,DC=test"), text("objectSIDString"), text(querytest.SID + "-1000"),
+				}, nil)},
 			} {
 				reply, err := response(t, responder, test.command, test.body)
 				if err != nil || binary.LittleEndian.Uint32(reply[8:]) != 0 || !bytes.Equal(reply[16:], test.want) {
@@ -87,9 +95,15 @@ func TestSSSDCoreAndIDMap(t *testing.T) {
 				command uint32
 				body    []byte
 			}{
-				{0x11, text("absent")}, {0x12, word(29999)}, {0x21, text("absent")}, {0x22, word(29999)},
-				{0x26, text("absent")}, {0x111, text("absent")}, {0x113, text(querytest.SID + "-9999")},
-				{0x114, text(querytest.SID + "-9999")}, {0x115, text("absent")},
+				{0x11, text("absent")},
+				{0x12, word(29999)},
+				{0x21, text("absent")},
+				{0x22, word(29999)},
+				{0x26, text("absent")},
+				{0x111, text("absent")},
+				{0x113, text(querytest.SID + "-9999")},
+				{0x114, text(querytest.SID + "-9999")},
+				{0x115, text("absent")},
 			} {
 				reply, err := response(t, responder, test.command, test.body)
 				if identityquery.CodeOf(err) != identityquery.NotFound || !bytes.Equal(reply[8:], make([]byte, 16)) {
@@ -113,11 +127,27 @@ func TestSSSDRefusalsNeverBorrow(t *testing.T) {
 		command uint32
 		body    []byte
 	}{
-		{0xffff, nil}, {0x13, nil}, {0x14, word(1)}, {0x15, nil}, {0x23, nil}, {0x24, word(1)}, {0x25, nil},
-		{0x51, text("host")}, {0x116, text("certificate")}, {0x117, text("certificate")}, {0x130, nil},
-		{0x11, nil}, {0x11, []byte("unterminated")}, {0x11, []byte{'a', 0, 'b', 0}}, {0x11, []byte{0xff, 0}},
-		{0x11, text(strings.Repeat("x", 1025))}, {0x12, nil}, {0x12, append(word(1), 0)},
-		{1, nil}, {0x19, text("alice")}, {0x1a, word(20001)},
+		{0xffff, nil},
+		{0x13, nil},
+		{0x14, word(1)},
+		{0x15, nil},
+		{0x23, nil},
+		{0x24, word(1)},
+		{0x25, nil},
+		{0x51, text("host")},
+		{0x116, text("certificate")},
+		{0x117, text("certificate")},
+		{0x130, nil},
+		{0x11, nil},
+		{0x11, []byte("unterminated")},
+		{0x11, []byte{'a', 0, 'b', 0}},
+		{0x11, []byte{0xff, 0}},
+		{0x11, text(strings.Repeat("x", 1025))},
+		{0x12, nil},
+		{0x12, append(word(1), 0)},
+		{1, nil},
+		{0x19, text("alice")},
+		{0x1a, word(20001)},
 	} {
 		reply, err := response(t, responder, test.command, test.body)
 		if err == nil || binary.LittleEndian.Uint32(reply[8:]) == 0 || len(reply) != 16 {
@@ -148,7 +178,8 @@ func TestSSSDErrorsAndCollisions(t *testing.T) {
 	}{
 		{ldap.NewError(ldap.LDAPResultBusy, errors.New("busy")), errAgain},
 		{ldap.NewError(ldap.LDAPResultInsufficientAccessRights, errors.New("denied")), errAccess},
-		{context.DeadlineExceeded, errTimeout}, {context.Canceled, errCancelled},
+		{context.DeadlineExceeded, errTimeout},
+		{context.Canceled, errCancelled},
 		{errors.New("directory unavailable"), errIO},
 	} {
 		service, backend := querytest.New(t)
@@ -194,8 +225,11 @@ func TestSSSDExtendedReadOnlyAndPrivacy(t *testing.T) {
 		base, ex uint32
 		body     []byte
 	}{
-		{0x11, 0x19, text("alice")}, {0x12, 0x1a, word(20001)},
-		{0x21, 0x29, text("extra")}, {0x22, 0x2a, word(21002)}, {0x26, 0x2e, text("alice")},
+		{0x11, 0x19, text("alice")},
+		{0x12, 0x1a, word(20001)},
+		{0x21, 0x29, text("extra")},
+		{0x22, 0x2a, word(21002)},
+		{0x26, 0x2e, text("alice")},
 	} {
 		a, err := response(t, responder, test.base, test.body)
 		if err != nil {
@@ -282,16 +316,20 @@ func TestSSSDProjectionRetriesWholeSourceFence(t *testing.T) {
 				before := backend.Revision.Load()
 				view := *backend
 				view.Context = ctx
-				return changingBackend{Backend: &view, change: func() {
+				wrapped := changingBackend{
+					Backend: &view,
+					change: func() {
 						if reads.Add(1) == 1 || always {
 							backend.Revision.Add(1)
 						}
-					}}, func() error {
-						if before != backend.Revision.Load() {
-							return ldapattr.ErrIdentityChanged
-						}
-						return nil
+					},
+				}
+				return wrapped, func() error {
+					if before != backend.Revision.Load() {
+						return ldapattr.ErrIdentityChanged
 					}
+					return nil
+				}
 			},
 		}})
 		if err != nil {

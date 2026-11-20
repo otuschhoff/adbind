@@ -66,7 +66,7 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 		if !paths.existing {
 			flags |= unix.O_CREAT
 		}
-		fd, err = unix.Openat(int(p.state.Fd()), "host.lock", flags, 0600)
+		fd, err = unix.Openat(int(p.state.Fd()), "host.lock", flags, 0o600)
 		return err
 	})
 	if fd >= 0 {
@@ -79,7 +79,7 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 	if err := unix.Fstat(fd, &stat); err != nil {
 		return nil, err
 	}
-	if stat.Uid != paths.uid || stat.Mode != unix.S_IFREG|0600 || stat.Nlink != 1 {
+	if stat.Uid != paths.uid || stat.Mode != unix.S_IFREG|0o600 || stat.Nlink != 1 {
 		return nil, ErrOwnership
 	}
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
@@ -130,7 +130,7 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 
 func (p *Publisher) cleanStateTemps(ctx context.Context) error {
 	for _, name := range []string{".manifest.json.next", ".pending.json.next"} {
-		entry, err := p.read(ctx, p.state, name, 0600, MaxJournalBytes)
+		entry, err := p.read(ctx, p.state, name, 0o600, MaxJournalBytes)
 		if err != nil {
 			return err
 		}
@@ -160,7 +160,7 @@ func (p *Publisher) lease(ctx context.Context) error {
 	if err := unix.Fstatat(int(p.state.Fd()), "host.lock", &visible, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return errors.Join(ErrOwnership, err)
 	}
-	if held.Ino != visible.Ino || held.Dev != visible.Dev || held.Nlink != 1 || visible.Mode != unix.S_IFREG|0600 || visible.Uid != p.paths.uid {
+	if held.Ino != visible.Ino || held.Dev != visible.Dev || held.Nlink != 1 || visible.Mode != unix.S_IFREG|0o600 || visible.Uid != p.paths.uid {
 		return ErrOwnership
 	}
 	for _, item := range []struct {
@@ -281,7 +281,7 @@ func validatePendingManifest(ctx context.Context, m Manifest, pending bool) erro
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if file.Name <= last || file.Path != UnitDirectory+"/"+file.Name || file.Mode != 0644 || len(file.Data) > MaxUnitBytes ||
+		if file.Name <= last || file.Path != UnitDirectory+"/"+file.Name || file.Mode != 0o644 || len(file.Data) > MaxUnitBytes ||
 			file.Hash != sha256.Sum256(file.Data) {
 			return ErrRecoveryRequired
 		}
@@ -371,8 +371,10 @@ func copyManifest(m Manifest) Manifest {
 }
 
 func generationManifest(g *Generation, serial uint64, old Manifest) Manifest {
-	m := copyManifest(Manifest{Version: 1, Serial: serial, Hash: g.Hash, CompilationHash: g.CompilationHash, SnapshotHash: g.SnapshotHash, SourceHash: g.SourceHash,
-		PolicyHash: g.PolicyHash, Files: g.Files, Links: g.Links, Metadata: g.Metadata, Credentials: g.credentials})
+	m := copyManifest(Manifest{
+		Version: 1, Serial: serial, Hash: g.Hash, CompilationHash: g.CompilationHash, SnapshotHash: g.SnapshotHash, SourceHash: g.SourceHash,
+		PolicyHash: g.PolicyHash, Files: g.Files, Links: g.Links, Metadata: g.Metadata, Credentials: g.credentials,
+	})
 	oldIDs := identityMap(old)
 	oldFiles := make(map[string][32]byte)
 	oldLinks := make(map[string]string)
@@ -473,7 +475,7 @@ func (p *Publisher) physical(logical string) string {
 func (p *Publisher) verifyOwned(ctx context.Context, m Manifest) error {
 	ids := identityMap(m)
 	for _, f := range m.Files {
-		disk, err := p.read(ctx, p.units, f.Name, 0644, MaxUnitBytes)
+		disk, err := p.read(ctx, p.units, f.Name, 0o644, MaxUnitBytes)
 		if err != nil {
 			return err
 		}
@@ -625,10 +627,10 @@ func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (tx *Publi
 		preparedIndexes[id.Path] = i
 	}
 	for _, file := range j.New.Files {
-		if err := p.write(ctx, stage, file.Name, file.Data, 0644); err != nil {
+		if err := p.write(ctx, stage, file.Name, file.Data, 0o644); err != nil {
 			return tx, err
 		}
-		entry, err := p.read(ctx, stage, file.Name, 0644, MaxUnitBytes)
+		entry, err := p.read(ctx, stage, file.Name, 0o644, MaxUnitBytes)
 		if err != nil || !bytes.Equal(entry.data, file.Data) {
 			return tx, errors.Join(ErrOwnership, err)
 		}

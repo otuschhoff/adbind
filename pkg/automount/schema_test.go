@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 )
 
@@ -31,7 +32,8 @@ func hierarchy(schema, base string, count int) (*ldap.Entry, []*ldap.Entry) {
 		object(masterDN, []string{"top", p.mapClass}, map[string][]string{p.mapName: {"auto.master"}}),
 		object(dataDN, []string{"top", p.mapClass}, map[string][]string{p.mapName: {"auto.data"}}),
 		object("CN=Reference,"+masterDN, []string{"top", p.entryClass}, map[string][]string{
-			p.key: {"/srv"}, p.information: {"auto.data"}, "nisMapName": {"auto.master"}}),
+			p.key: {"/srv"}, p.information: {"auto.data"}, "nisMapName": {"auto.master"},
+		}),
 	}
 	for index := 0; index < count; index++ {
 		entries = append(entries, object(fmt.Sprintf("CN=Record-%04d,%s", index, dataDN), []string{"top", p.entryClass},

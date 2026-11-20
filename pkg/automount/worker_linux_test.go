@@ -24,9 +24,11 @@ type workerBackendFixture struct {
 }
 
 func (b *workerBackendFixture) SetReader(r *Reader) { b.mu.Lock(); defer b.mu.Unlock(); b.reader = r }
+
 func (b *workerBackendFixture) Recover(context.Context) (ReconcileResult, error) {
 	return ReconcileResult{State: "recovered"}, nil
 }
+
 func (b *workerBackendFixture) Reconcile(ctx context.Context, g *Generation, s *Snapshot, scheduled bool) (ReconcileResult, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -35,12 +37,15 @@ func (b *workerBackendFixture) Reconcile(ctx context.Context, g *Generation, s *
 	}
 	b.calls++
 	b.applied = g.Hash
-	return ReconcileResult{State: "applied", DesiredHash: g.Hash, PublishedHash: g.Hash,
+	return ReconcileResult{
+		State: "applied", DesiredHash: g.Hash, PublishedHash: g.Hash,
 		DesiredSourceHash: g.SourceHash, PublishedSourceHash: g.SourceHash,
 		DesiredPolicyHash: g.PolicyHash, PublishedPolicyHash: g.PolicyHash,
 		Publications: 1, Reloads: 1,
-		Observed: []UnitHealth{{Name: "srv-data.mount", ActiveState: "inactive"}, {Name: "srv-data.automount", ActiveState: "active"}}}, nil
+		Observed: []UnitHealth{{Name: "srv-data.mount", ActiveState: "inactive"}, {Name: "srv-data.automount", ActiveState: "active"}},
+	}, nil
 }
+
 func (b *workerBackendFixture) Close() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -80,10 +85,12 @@ func TestWorkerPromptSyncOutageRetryAndPreservationClose(t *testing.T) {
 			}
 			s := fixtureSession(1)
 			latest.Store(s)
-			return &CycleLease{Config: cfg, Revision: 1, Context: t.Context(),
+			return &CycleLease{
+				Config: cfg, Revision: 1, Context: t.Context(),
 				Borrow:  func(context.Context) (Session, error) { return s, nil },
 				Close:   func() { closes.Add(1) },
-				Publish: func(ctx context.Context, f func(context.Context) error) error { return f(ctx) }}, nil
+				Publish: func(ctx context.Context, f func(context.Context) error) error { return f(ctx) },
+			}, nil
 		},
 	})
 	if err != nil {
@@ -152,14 +159,16 @@ func TestWorkerRotationCancelsObsoleteScanAndCoalescesRetries(t *testing.T) {
 			if rev == 2 {
 				session, ctx = fixtureSession(1), t.Context()
 			}
-			return &CycleLease{Config: cfg, Revision: rev, Context: ctx,
+			return &CycleLease{
+				Config: cfg, Revision: rev, Context: ctx,
 				Borrow: func(context.Context) (Session, error) { return session, nil }, Close: func() {},
 				Publish: func(ctx context.Context, f func(context.Context) error) error {
 					if ctx.Err() != nil {
 						return ctx.Err()
 					}
 					return f(ctx)
-				}}, nil
+				},
+			}, nil
 		},
 	})
 	if err != nil {

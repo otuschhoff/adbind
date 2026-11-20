@@ -10,9 +10,10 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+	"golang.org/x/crypto/ssh"
+
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/sshkeys"
-	"golang.org/x/crypto/ssh"
 )
 
 func sshScope(t *testing.T) Scope {
@@ -55,9 +56,13 @@ func TestSSHNamesDomainsKnownEmptyAndReadOnlyAliases(t *testing.T) {
 		}
 	}
 	for _, query := range []struct{ name, alias, domain string }{
-		{"host.example.test", "unpublished", ""}, {"host.example.test", "alias.example.test@other.test", ""},
+		{"host.example.test", "unpublished", ""},
+		{"host.example.test", "alias.example.test@other.test", ""},
 		{"host.example.test", "*.example.test", ""},
-		{"alice@d0.test", "", "unknown"}, {" alice", "", ""}, {"alice", "", " D0"}, {"alice\n", "", ""},
+		{"alice@d0.test", "", "unknown"},
+		{" alice", "", ""},
+		{"alice", "", " D0"},
+		{"alice\n", "", ""},
 	} {
 		if _, err := s.SSHHostKeys(t.Context(), query.name, query.alias, query.domain); CodeOf(err) != InvalidRequest {
 			t.Fatal(query, err)

@@ -9,8 +9,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 )
 
-const maxCertificateText = (certmapping.MaxDER + 2) / 3 * 4
-const errExists uint32 = 17
+const (
+	maxCertificateText        = (certmapping.MaxDER + 2) / 3 * 4
+	errExists          uint32 = 17
+)
 
 func (r *Responder) parseCertificate(command string, body []byte) (lookup, error) {
 	if !r.certificates {

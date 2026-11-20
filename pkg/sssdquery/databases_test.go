@@ -58,8 +58,14 @@ func TestDatabaseWireShapesAndQualifierRouting(t *testing.T) {
 		command uint32
 		body    []byte
 	}{
-		{0xa1, []byte("svc\x00tcp\x00")}, {0xa1, []byte("alias@EXAMPLE\x00\x00")}, {0xa2, append(port, []byte("tcp\x00")...)},
-		{0x52, []byte("EXAMPLE\\host\x00")}, {0x53, ip4}, {0x53, ip6}, {0x71, []byte("net@example.test\x00")}, {0x72, network},
+		{0xa1, []byte("svc\x00tcp\x00")},
+		{0xa1, []byte("alias@EXAMPLE\x00\x00")},
+		{0xa2, append(port, []byte("tcp\x00")...)},
+		{0x52, []byte("EXAMPLE\\host\x00")},
+		{0x53, ip4},
+		{0x53, ip6},
+		{0x71, []byte("net@example.test\x00")},
+		{0x72, network},
 	} {
 		reply, err := response(t, r, request.command, request.body)
 		if err != nil || binary.LittleEndian.Uint32(reply[8:]) != 0 || binary.LittleEndian.Uint32(reply[16:]) != 1 {
@@ -91,10 +97,18 @@ func TestDatabaseWireRejectsMalformedOrInactiveOperations(t *testing.T) {
 		command uint32
 		body    []byte
 	}{
-		{0xa1, []byte("svc\x00")}, {0xa1, []byte("svc\x00tcp\x00extra")}, {0xa1, []byte("svc\x00bad/proto\x00")}, {0xa2, badPort},
-		{0x53, append(word(inetFamily), word(16)...)}, {0x53, append(append(word(inetFamily), word(4)...), 1, 2, 3)},
+		{0xa1, []byte("svc\x00")},
+		{0xa1, []byte("svc\x00tcp\x00extra")},
+		{0xa1, []byte("svc\x00bad/proto\x00")},
+		{0xa2, badPort},
+		{0x53, append(word(inetFamily), word(16)...)},
+		{0x53, append(append(word(inetFamily), word(4)...), 1, 2, 3)},
 		{0x72, append(append(word(inet6Family), word(16)...), make([]byte, 16)...)},
-		{0xa4, word(0)}, {0x54, word(1)}, {0x75, word(1)}, {0x71, []byte("bad\x00extra")}, {0x52, []byte("host")},
+		{0xa4, word(0)},
+		{0x54, word(1)},
+		{0x75, word(1)},
+		{0x71, []byte("bad\x00extra")},
+		{0x52, []byte("host")},
 	} {
 		reply, err := response(t, r, request.command, request.body)
 		if identityquery.CodeOf(err) != identityquery.InvalidRequest || len(reply) != 16 || binary.LittleEndian.Uint32(reply[8:]) != errAgain {
@@ -151,8 +165,10 @@ func TestDatabaseFlagsReservationsAndWholeRecordCapacity(t *testing.T) {
 	for i := range 150 {
 		record.Aliases = append(record.Aliases, strings.Repeat("x", 1000)+strings.Repeat("y", i%20)+string(rune('A'+i/20))+string(rune('A'+i%20)))
 	}
-	source, err := identityquery.New([]identityquery.Scope{{DNSName: "example.test", Hosts: func(context.Context) ([]nssdb.Host, error) { return []nssdb.Host{record}, nil },
-		Open: func(context.Context) (identityquery.Backend, func() error) { return nil, nil }}})
+	source, err := identityquery.New([]identityquery.Scope{{
+		DNSName: "example.test", Hosts: func(context.Context) ([]nssdb.Host, error) { return []nssdb.Host{record}, nil },
+		Open: func(context.Context) (identityquery.Backend, func() error) { return nil, nil },
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

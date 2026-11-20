@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/godbus/dbus/v5"
+
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 )
 
@@ -26,6 +27,7 @@ func ifaceFor(obj object) string {
 		return ""
 	}
 }
+
 func fieldsFor(obj object) []string {
 	switch obj.kind {
 	case "user":
@@ -38,15 +40,18 @@ func fieldsFor(obj object) []string {
 		return nil
 	}
 }
+
 func validName(name string) bool {
 	return name != "" && len(name) <= maxNameBytes && strings.TrimSpace(name) == name && !strings.ContainsFunc(name, unicode.IsControl)
 }
+
 func signature(body []any, want string) error {
 	if dbus.SignatureOf(body...).String() != want {
 		return dbusError("InvalidArgs", "InfoPipe argument signature does not match the public method")
 	}
 	return nil
 }
+
 func (s *Service) query(ctx context.Context, fn func(context.Context, *identityquery.Service) ([]any, error)) ([]any, error) {
 	var result []any
 	invoked := false
@@ -79,6 +84,7 @@ func (s *Service) query(ctx context.Context, fn func(context.Context, *identityq
 	}
 	return result, nil
 }
+
 func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error) {
 	path, _ := msg.Headers[dbus.FieldPath].Value().(dbus.ObjectPath)
 	obj, err := parseObject(path)
@@ -194,6 +200,7 @@ func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error
 		return nil, dbusError("UnknownMethod", "method is outside the public InfoPipe allowlist")
 	}
 }
+
 func (s *Service) propertyCall(ctx context.Context, obj object, method string, body []any) ([]any, error) {
 	want := "ss"
 	switch method {
@@ -231,6 +238,7 @@ func (s *Service) propertyCall(ctx context.Context, obj object, method string, b
 	}
 	return []any{values}, nil
 }
+
 func (s *Service) readProperties(ctx context.Context, obj object, fields []string) (map[string]dbus.Variant, error) {
 	results, err := s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
 		domain := obj.domain

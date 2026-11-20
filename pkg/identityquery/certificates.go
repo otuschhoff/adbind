@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/certmapping"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )

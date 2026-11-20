@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
@@ -75,8 +76,10 @@ func NewCompiler(cfg *config.Config, verifier CredentialsVerifier, protectedPath
 	if verifier == nil {
 		verifier = verifyCredentials
 	}
-	c := &Compiler{policy: policy, credentials: verifier,
-		protected: []string{"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys", "/run", "/root", "/var/run", "/var/lib/systemd", "/var/lib/dbus", "/var/lib/adbind", "/var/log/adbind"}}
+	c := &Compiler{
+		policy: policy, credentials: verifier,
+		protected: []string{"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys", "/run", "/root", "/var/run", "/var/lib/systemd", "/var/lib/dbus", "/var/lib/adbind", "/var/log/adbind"},
+	}
 	if cfg.Kerberos != nil {
 		c.protected = append(c.protected, cfg.Kerberos.Keytab, cfg.Kerberos.JoinIdentityFile)
 	}

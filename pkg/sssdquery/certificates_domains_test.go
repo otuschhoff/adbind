@@ -37,7 +37,8 @@ func certificateDomain(t *testing.T, der []byte, domain string, offset uint32, c
 	group.SID = fmt.Sprintf("S-1-5-21-%d-2-3-%d", offset+1, group.GID)
 	group.DN = "CN=primary,DC=" + strings.ReplaceAll(domain, ".", ",DC=")
 	backend.Groups = []*ldapattr.GroupInfo{&group}
-	return identityquery.Scope{DNSName: domain,
+	return identityquery.Scope{
+		DNSName:      domain,
 		Certificates: func(context.Context) ([]certmapping.Record, error) { return records, nil },
 		DatabaseCheckpoint: func(context.Context) (func(context.Context) error, error) {
 			return func(context.Context) error { return nil }, nil

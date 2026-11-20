@@ -2,9 +2,11 @@ package automount
 
 import "context"
 
-const MaxInspectionUnits = 32768
-const MaxInspectionEntries = 100000
-const MaxUnitPaths = 64
+const (
+	MaxInspectionUnits   = 32768
+	MaxInspectionEntries = 100000
+	MaxUnitPaths         = 64
+)
 
 type SystemdUnit struct {
 	Name, Where, LoadState, FragmentPath string

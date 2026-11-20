@@ -26,9 +26,11 @@ func TestWorkerRealPublicationPreservesUnitsThroughOutageDisableAndSourceRestart
 			return nil, errors.New("synthetic directory outage")
 		}
 		s := fixtureSession(1)
-		return &CycleLease{Config: cfg, Revision: 1, Context: t.Context(),
+		return &CycleLease{
+			Config: cfg, Revision: 1, Context: t.Context(),
 			Borrow: func(context.Context) (Session, error) { return s, nil }, Close: func() {},
-			Publish: func(ctx context.Context, apply func(context.Context) error) error { return apply(ctx) }}, nil
+			Publish: func(ctx context.Context, apply func(context.Context) error) error { return apply(ctx) },
+		}, nil
 	}
 	w, err := StartWorker(t.Context(), WorkerDependencies{Open: open, Borrow: borrow, Changes: func() <-chan struct{} { return nil }})
 	if err != nil {

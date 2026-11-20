@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/testcert"
 	"github.com/otuschhoff/adbind/pkg/certmapping"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
@@ -14,7 +15,8 @@ import (
 )
 
 func certificateScope(der []byte, backend *memoryBackend, domain string) Scope {
-	return Scope{DNSName: domain,
+	return Scope{
+		DNSName: domain,
 		Certificates: func(context.Context) ([]certmapping.Record, error) {
 			return []certmapping.Record{{Name: backend.users[0].Username, OwnerDN: backend.users[0].DN, Certificates: [][]byte{der}}}, nil
 		},
