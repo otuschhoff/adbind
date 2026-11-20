@@ -11,15 +11,16 @@ import (
 )
 
 var (
+	// ErrInvalidOptions identifies invalid DNS query options.
 	ErrInvalidOptions = errors.New("invalid DNS options")
+
+	// ErrNamespaceScope reports a question or alias outside the configured AD namespace.
 	ErrNamespaceScope = errors.New("DNS question or alias is outside the configured AD namespace")
 )
 
+// Question validates the query type and builds a lowercase, fully qualified IN question.
 func Question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
-	switch kind {
-	case dnsmessage.TypeA, dnsmessage.TypeAAAA, dnsmessage.TypeSRV, dnsmessage.TypeMX,
-		dnsmessage.TypeTXT, dnsmessage.TypeNS, dnsmessage.TypeSOA, dnsmessage.TypePTR, dnsmessage.TypeCNAME:
-	default:
+	if !supportedQueryType(kind) {
 		return dnsmessage.Question{}, fmt.Errorf("%w: unsupported query type", ErrInvalidOptions)
 	}
 	if name == "" {
@@ -31,20 +32,8 @@ func Question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
 	if len(name) > 254 {
 		return dnsmessage.Question{}, fmt.Errorf("%w: oversized query name", ErrInvalidOptions)
 	}
-	if name != "." {
-		for _, label := range strings.Split(strings.TrimSuffix(name, "."), ".") {
-			if len(label) == 0 || len(label) > 63 {
-				return dnsmessage.Question{}, fmt.Errorf("%w: invalid query label", ErrInvalidOptions)
-			}
-			for _, value := range label {
-				switch {
-				case value >= 'a' && value <= 'z', value >= 'A' && value <= 'Z',
-					value >= '0' && value <= '9', value == '_', value == '-':
-				default:
-					return dnsmessage.Question{}, fmt.Errorf("%w: non-ASCII or invalid query label", ErrInvalidOptions)
-				}
-			}
-		}
+	if err := validateQueryLabels(name); err != nil {
+		return dnsmessage.Question{}, err
 	}
 	normalized, err := dnsmessage.NewName(strings.ToLower(name))
 	if err != nil {
@@ -53,8 +42,42 @@ func Question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
 	return dnsmessage.Question{Name: normalized, Type: kind, Class: dnsmessage.ClassINET}, nil
 }
 
+func supportedQueryType(kind dnsmessage.Type) bool {
+	switch kind {
+	case dnsmessage.TypeA, dnsmessage.TypeAAAA, dnsmessage.TypeSRV, dnsmessage.TypeMX,
+		dnsmessage.TypeTXT, dnsmessage.TypeNS, dnsmessage.TypeSOA, dnsmessage.TypePTR, dnsmessage.TypeCNAME:
+		return true
+	case dnsmessage.TypeOPT, dnsmessage.TypeSVCB, dnsmessage.TypeHTTPS, dnsmessage.TypeWKS,
+		dnsmessage.TypeHINFO, dnsmessage.TypeMINFO, dnsmessage.TypeAXFR, dnsmessage.TypeALL:
+		return false
+	}
+	// Unassigned and private-use types are not supported either.
+	return false
+}
+
+func validateQueryLabels(name string) error {
+	if name == "." {
+		return nil
+	}
+	for label := range strings.SplitSeq(strings.TrimSuffix(name, "."), ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return fmt.Errorf("%w: invalid query label", ErrInvalidOptions)
+		}
+		for _, value := range label {
+			switch {
+			case value >= 'a' && value <= 'z', value >= 'A' && value <= 'Z',
+				value >= '0' && value <= '9', value == '_', value == '-':
+			default:
+				return fmt.Errorf("%w: non-ASCII or invalid query label", ErrInvalidOptions)
+			}
+		}
+	}
+	return nil
+}
+
 type queryKey struct{}
 
+// ServerIdentity pairs an endpoint address with its inventory token.
 type ServerIdentity struct {
 	Address netip.AddrPort
 	Token   uint64
@@ -75,15 +98,18 @@ type QueryPolicy struct {
 	Optimistic          bool
 }
 
+// WithQueryPolicy attaches an operation's query plan to ctx.
 func WithQueryPolicy(ctx context.Context, policy QueryPolicy) context.Context {
 	return context.WithValue(ctx, queryKey{}, policy)
 }
 
+// Policy retrieves the query plan, if one was attached to ctx.
 func Policy(ctx context.Context) (QueryPolicy, bool) {
 	policy, ok := ctx.Value(queryKey{}).(QueryPolicy)
 	return policy, ok
 }
 
+// Check validates the endpoints that contributed to an answer or negative proof.
 func (policy QueryPolicy) Check(addresses []netip.AddrPort) error {
 	if policy.Validate == nil {
 		return nil
@@ -91,6 +117,7 @@ func (policy QueryPolicy) Check(addresses []netip.AddrPort) error {
 	return policy.Validate(addresses)
 }
 
+// Recursive reports whether the response flags satisfy the operation's data policy.
 func (policy QueryPolicy) Recursive(message *dnsmessage.Message, question dnsmessage.Question) bool {
 	if policy.CheckQuestion(question) != nil {
 		return false

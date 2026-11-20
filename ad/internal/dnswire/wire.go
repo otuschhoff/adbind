@@ -7,7 +7,9 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"net"
 	"strings"
 	"time"
@@ -19,12 +21,16 @@ import (
 )
 
 var (
-	ErrCapacity  = errors.New("DNS capacity exceeded")
+	// ErrCapacity reports that a DNS operation exceeded its configured bounds.
+	ErrCapacity = errors.New("DNS capacity exceeded")
+	// ErrMalformed classifies invalid responses from bounded exchanges.
 	ErrMalformed = errors.New("malformed DNS response")
 )
 
+// Dial opens an operation-owned DNS transport connection.
 type Dial func(context.Context, string, string) (net.Conn, error)
 
+// Limits bounds the response message size and record count.
 type Limits struct {
 	MessageBytes int
 	Records      int
@@ -37,6 +43,7 @@ type Budget struct {
 	data  chan struct{}
 }
 
+// NewBudget creates an attempt budget with no reserved control capacity.
 func NewBudget(limit int) *Budget { return &Budget{slots: make(chan struct{}, limit)} }
 
 // NewSharedBudget reserves one attempt for bounded control work when capacity
@@ -49,18 +56,21 @@ func NewSharedBudget(limit int) *Budget {
 	return budget
 }
 
+// Active returns the number of admitted attempts.
 func (budget *Budget) Active() int { return len(budget.slots) }
 
+// Capacity returns the total number of attempt slots.
 func (budget *Budget) Capacity() int { return cap(budget.slots) }
 
+// Acquire admits one attempt and returns its release function.
 func (budget *Budget) Acquire(ctx context.Context) (func(), error) {
-	control, ok := ctx.Value(controlKey{}).(control)
-	reserved := budget.data != nil && (!ok || control.budget != budget || !control.reserved)
+	admission, ok := ctx.Value(controlKey{}).(control)
+	reserved := budget.data != nil && (!ok || admission.budget != budget || !admission.reserved)
 	if reserved {
 		select {
 		case budget.data <- struct{}{}:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, operationContextError(ctx)
 		}
 	}
 	releaseData := func() {
@@ -70,7 +80,7 @@ func (budget *Budget) Acquire(ctx context.Context) (func(), error) {
 	}
 	select {
 	case budget.slots <- struct{}{}:
-		if err := ctx.Err(); err != nil {
+		if err := operationContextError(ctx); err != nil {
 			<-budget.slots
 			releaseData()
 			return nil, err
@@ -78,12 +88,14 @@ func (budget *Budget) Acquire(ctx context.Context) (func(), error) {
 		return func() { <-budget.slots; releaseData() }, nil
 	case <-ctx.Done():
 		releaseData()
-		return nil, ctx.Err()
+		return nil, operationContextError(ctx)
 	}
 }
 
+// ContextError reports cancellation or an elapsed deadline, even if the
+// context's deadline timer has not fired yet.
 func ContextError(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
+	if err := operationContextError(ctx); err != nil {
 		return err
 	}
 	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
@@ -92,11 +104,25 @@ func ContextError(ctx context.Context) error {
 	return nil
 }
 
+func operationContextError(ctx context.Context) error {
+	err := ctx.Err()
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	default:
+		return fmt.Errorf("dns operation context: %w", err)
+	}
+}
+
 func writePacket(conn net.Conn, packet []byte, legacy bool) error {
 	if legacy {
 		n, err := conn.Write(packet)
 		if err != nil {
-			return err
+			return fmt.Errorf("write dns packet: %w", err)
 		}
 		if n != len(packet) {
 			return io.ErrShortWrite
@@ -106,7 +132,7 @@ func writePacket(conn net.Conn, packet []byte, legacy bool) error {
 	for len(packet) > 0 {
 		n, err := conn.Write(packet)
 		if err != nil {
-			return err
+			return fmt.Errorf("write dns packet: %w", err)
 		}
 		if n == 0 {
 			return io.ErrShortWrite
@@ -118,163 +144,244 @@ func writePacket(conn net.Conn, packet []byte, legacy bool) error {
 
 // Exchange sends one question, with TCP fallback but no alias/referral walking.
 // Zero limits retain the legacy wire maximum and record policy.
-func Exchange(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits) (result *dnsmessage.Message, err error) {
-	result, _, err = ExchangeWithPeer(ctx, server, question, dial, limits)
+func Exchange(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits) (*dnsmessage.Message, error) {
+	result, _, err := ExchangeWithPeer(ctx, server, question, dial, limits)
 	return result, err
 }
 
+// ExchangeWithPeer also returns the peer metadata of the last attempted transport.
 func ExchangeWithPeer(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits) (*dnsmessage.Message, connutil.Peer, error) {
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
 	}
-	var peer connutil.Peer
-	result, err := exchange(ctx, server, question, dial, limits, &peer)
-	return result, peer, err
+	exchange := wireExchange{
+		server: server, question: question, dial: dial, limits: limits,
+		legacy: limits == (Limits{}),
+	}
+	var err error
+	defer func() {
+		if exchange.finish != nil {
+			exchange.finish(exchange.peer.Address, exchange.responded, err)
+		}
+	}()
+	result, err := exchange.run(ctx)
+	if !exchange.legacy {
+		if cause := ContextError(ctx); cause != nil {
+			result, err = nil, errors.Join(cause, err)
+		}
+	}
+	return result, exchange.peer, err
 }
 
-func exchange(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits, peer *connutil.Peer) (result *dnsmessage.Message, err error) {
-	finish := func(string, bool, error) {}
-	responded := false
-	defer func() { finish(peer.Address, responded, err) }()
-	legacy := limits.MessageBytes == 0 && limits.Records == 0
-	if !legacy {
-		defer func() {
-			cause := ContextError(ctx)
-			if cause != nil {
-				result, err = nil, errors.Join(cause, err)
-			}
-		}()
+type wireExchange struct {
+	server    string
+	question  dnsmessage.Question
+	dial      Dial
+	limits    Limits
+	legacy    bool
+	peer      connutil.Peer
+	finish    func(string, bool, error)
+	responded bool
+}
+
+func (x *wireExchange) malformed(text string) error {
+	if x.legacy {
+		return &net.DNSError{Err: text, IsTemporary: true}
 	}
-	malformed := func(text string) error {
-		if legacy {
-			return &net.DNSError{Err: text, IsTemporary: true}
-		}
-		return errors.Join(ErrMalformed, errors.New(text))
+	return errors.Join(ErrMalformed, errors.New(text))
+}
+
+func (x *wireExchange) parseError(err error) error {
+	if x.legacy {
+		return err
 	}
-	parseError := func(err error) error {
-		if legacy {
-			return err
-		}
-		return errors.Join(ErrMalformed, err)
-	}
+	return errors.Join(ErrMalformed, err)
+}
+
+func (x *wireExchange) run(ctx context.Context) (*dnsmessage.Message, error) {
 	var random [2]byte
 	if _, err := rand.Read(random[:]); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("generate dns transaction id: %w", err)
 	}
-	request := dnsmessage.Message{Header: dnsmessage.Header{ID: binary.BigEndian.Uint16(random[:]), RecursionDesired: true}, Questions: []dnsmessage.Question{question}}
+	request := dnsmessage.Message{
+		Header:    dnsmessage.Header{ID: binary.BigEndian.Uint16(random[:]), RecursionDesired: true},
+		Questions: []dnsmessage.Question{x.question},
+	}
 	packet, err := request.Pack()
+	if err != nil {
+		return nil, fmt.Errorf("pack dns question: %w", err)
+	}
+
+	response, err := x.attempt(ctx, "udp", packet)
 	if err != nil {
 		return nil, err
 	}
-	maxBytes := limits.MessageBytes
-	if maxBytes == 0 {
-		maxBytes = 65535
+	fallback, err := x.truncatedUDP(response, request.ID)
+	if err != nil {
+		return nil, err
 	}
-	for _, transport := range []string{"udp", "tcp"} {
-		if dial == nil {
-			dial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
-		}
-		noteAttempt(ctx, server)
-		hooks, _ := ctx.Value(hooksKey{}).(observe.Hooks)
-		attempt, completed := hooks.StartAttempt(ctx, observe.ExchangeTrace,
-			observe.ExchangeEvent{Protocol: "dns", Request: question.Type.String(), Server: server, Transport: transport})
-		finish, responded, *peer = completed, false, connutil.Peer{}
-		conn, err := connutil.CapturePeer(dial, peer)(attempt, transport, server)
+	if fallback {
+		finish := x.finish
+		x.finish = nil
+		finish(x.peer.Address, true, nil)
+		response, err = x.attempt(ctx, "tcp", packet)
 		if err != nil {
 			return nil, err
 		}
-		stop := connutil.CloseOnCancel(ctx, conn)
-		deadline, _ := ctx.Deadline()
-		if err := conn.SetDeadline(deadline); err != nil {
-			_ = conn.Close()
-			stop()
+		if err = x.checkBounds(response); err != nil {
 			return nil, err
 		}
-		response, err := func() ([]byte, error) {
-			defer func() { _ = conn.Close() }()
-			if transport == "tcp" {
-				frame := make([]byte, 2+len(packet))
-				binary.BigEndian.PutUint16(frame, uint16(len(packet)))
-				copy(frame[2:], packet)
-				if err := writePacket(conn, frame, legacy); err != nil {
-					return nil, err
-				}
-				var length [2]byte
-				if _, err := io.ReadFull(conn, length[:]); err != nil {
-					return nil, err
-				}
-				size := int(binary.BigEndian.Uint16(length[:]))
-				if size > maxBytes {
-					return nil, ErrCapacity
-				}
-				body := make([]byte, size)
-				_, err := io.ReadFull(conn, body)
-				return body, err
-			}
-			if err := writePacket(conn, packet, legacy); err != nil {
-				return nil, err
-			}
-			body := make([]byte, min(65535, maxBytes+1))
-			length, err := conn.Read(body)
-			if length > maxBytes {
-				return nil, ErrCapacity
-			}
-			return body[:length], err
-		}()
+	}
+	message, err := x.unpack(response, request.ID)
+	if err != nil {
+		return nil, err
+	}
+	x.responded = true
+	noteTTL(ctx, message)
+	return message, nil
+}
+
+func (x *wireExchange) attempt(ctx context.Context, transport string, packet []byte) ([]byte, error) {
+	noteAttempt(ctx, x.server)
+	hooks, _ := ctx.Value(hooksKey{}).(observe.Hooks)
+	attempt, completed := hooks.StartAttempt(ctx, observe.ExchangeTrace,
+		observe.ExchangeEvent{Protocol: "dns", Request: x.question.Type.String(), Server: x.server, Transport: transport})
+	x.finish, x.responded, x.peer = completed, false, connutil.Peer{}
+	conn, dialErr := connutil.CapturePeer(x.dial, &x.peer)(attempt, transport, x.server)
+	if dialErr != nil {
+		return nil, dialErr
+	}
+	if conn == nil {
+		return nil, errors.New("dns dial returned no connection")
+	}
+
+	stop := connutil.CloseOnCancel(ctx, conn)
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close() // Cleanup errors do not supersede the deadline failure.
 		stop()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !legacy && len(response) < 12 {
-			return nil, errors.Join(ErrMalformed, io.ErrUnexpectedEOF)
-		}
-		if !legacy && binary.BigEndian.Uint16(response[4:6]) != 1 {
-			return nil, malformed("invalid DNS questions")
-		}
-		if !legacy && limits.Records > 0 {
-			count := int(binary.BigEndian.Uint16(response[6:8])) + int(binary.BigEndian.Uint16(response[8:10])) + int(binary.BigEndian.Uint16(response[10:12]))
-			if count > limits.Records {
-				return nil, ErrCapacity
-			}
-		}
-		if transport == "udp" {
-			var parser dnsmessage.Parser
-			header, err := parser.Start(response)
-			if err != nil {
-				return nil, parseError(err)
-			}
-			if header.Truncated {
-				actual, err := parser.Question()
-				if err != nil || !header.Response || header.ID != request.ID || header.OpCode != 0 ||
-					actual.Type != question.Type || actual.Class != question.Class || !strings.EqualFold(actual.Name.String(), question.Name.String()) {
-					return nil, malformed("mismatched truncated DNS response")
-				}
-				if _, err := parser.Question(); err != dnsmessage.ErrSectionDone {
-					return nil, malformed("invalid truncated DNS questions")
-				}
-				finish(peer.Address, true, nil)
-				finish = func(string, bool, error) {}
-				continue
-			}
-		}
-		var message dnsmessage.Message
-		if err := message.Unpack(response); err != nil {
-			return nil, parseError(err)
-		}
-		if !message.Response || message.ID != request.ID || message.OpCode != 0 || len(message.Questions) != 1 ||
-			message.Questions[0].Type != question.Type || message.Questions[0].Class != question.Class ||
-			!strings.EqualFold(message.Questions[0].Name.String(), question.Name.String()) {
-			return nil, malformed("mismatched DNS response")
-		}
-		if message.Truncated {
-			return nil, malformed("truncated TCP DNS response")
-		}
-		responded = true
-		noteTTL(ctx, &message)
-		return &message, nil
+		return nil, fmt.Errorf("set dns connection deadline: %w", err)
 	}
-	return nil, malformed("no DNS response")
+	response, err := func() ([]byte, error) {
+		defer func() { _ = conn.Close() }()
+		maxBytes := x.limits.MessageBytes
+		if maxBytes == 0 {
+			maxBytes = math.MaxUint16
+		}
+		if transport == "tcp" {
+			return exchangeTCP(conn, packet, maxBytes, x.legacy)
+		}
+		return exchangeUDP(conn, packet, maxBytes, x.legacy)
+	}()
+	stop()
+	if cause := operationContextError(ctx); cause != nil {
+		return nil, cause
+	}
+	return response, err
+}
+
+func exchangeTCP(conn net.Conn, packet []byte, maxBytes int, legacy bool) ([]byte, error) {
+	packetSize := len(packet)
+	if packetSize < 0 || packetSize > math.MaxUint16 {
+		return nil, ErrCapacity
+	}
+	frame := make([]byte, 2+packetSize)
+	binary.BigEndian.PutUint16(frame, uint16(packetSize))
+	copy(frame[2:], packet)
+	if err := writePacket(conn, frame, legacy); err != nil {
+		return nil, err
+	}
+	var length [2]byte
+	if _, err := io.ReadFull(conn, length[:]); err != nil {
+		return nil, fmt.Errorf("read dns tcp length: %w", err)
+	}
+	size := int(binary.BigEndian.Uint16(length[:]))
+	if size > maxBytes {
+		return nil, ErrCapacity
+	}
+	body := make([]byte, size)
+	if _, err := io.ReadFull(conn, body); err != nil {
+		return nil, fmt.Errorf("read dns tcp response: %w", err)
+	}
+	return body, nil
+}
+
+func exchangeUDP(conn net.Conn, packet []byte, maxBytes int, legacy bool) ([]byte, error) {
+	if err := writePacket(conn, packet, legacy); err != nil {
+		return nil, err
+	}
+	body := make([]byte, min(math.MaxUint16-1, maxBytes)+1)
+	length, err := conn.Read(body)
+	if length > maxBytes {
+		return nil, ErrCapacity
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read dns udp response: %w", err)
+	}
+	return body[:length], nil
+}
+
+func (x *wireExchange) checkBounds(response []byte) error {
+	if x.legacy {
+		return nil
+	}
+	if len(response) < 12 {
+		return errors.Join(ErrMalformed, io.ErrUnexpectedEOF)
+	}
+	if binary.BigEndian.Uint16(response[4:6]) != 1 {
+		return x.malformed("invalid DNS questions")
+	}
+	if x.limits.Records > 0 {
+		count := int(binary.BigEndian.Uint16(response[6:8])) +
+			int(binary.BigEndian.Uint16(response[8:10])) + int(binary.BigEndian.Uint16(response[10:12]))
+		if count > x.limits.Records {
+			return ErrCapacity
+		}
+	}
+	return nil
+}
+
+func (x *wireExchange) truncatedUDP(response []byte, id uint16) (bool, error) {
+	if err := x.checkBounds(response); err != nil {
+		return false, err
+	}
+	var parser dnsmessage.Parser
+	header, err := parser.Start(response)
+	if err != nil {
+		return false, x.parseError(err)
+	}
+	if !header.Truncated {
+		return false, nil
+	}
+	actual, err := parser.Question()
+	if err != nil || !matchesHeader(header, id) || !x.matchesQuestion(actual) {
+		return false, x.malformed("mismatched truncated DNS response")
+	}
+	if _, err := parser.Question(); !errors.Is(err, dnsmessage.ErrSectionDone) {
+		return false, x.malformed("invalid truncated DNS questions")
+	}
+	return true, nil
+}
+
+func (x *wireExchange) unpack(response []byte, id uint16) (*dnsmessage.Message, error) {
+	var message dnsmessage.Message
+	if err := message.Unpack(response); err != nil {
+		return nil, x.parseError(err)
+	}
+	if !matchesHeader(message.Header, id) || len(message.Questions) != 1 || !x.matchesQuestion(message.Questions[0]) {
+		return nil, x.malformed("mismatched DNS response")
+	}
+	if message.Truncated {
+		return nil, x.malformed("truncated TCP DNS response")
+	}
+	return &message, nil
+}
+
+func matchesHeader(header dnsmessage.Header, id uint16) bool {
+	return header.Response && header.ID == id && header.OpCode == 0
+}
+
+func (x *wireExchange) matchesQuestion(actual dnsmessage.Question) bool {
+	return actual.Type == x.question.Type && actual.Class == x.question.Class &&
+		strings.EqualFold(actual.Name.String(), x.question.Name.String())
 }

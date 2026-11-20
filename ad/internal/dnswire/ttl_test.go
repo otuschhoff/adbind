@@ -33,6 +33,7 @@ func TestAnswerLifetimeBounds(t *testing.T) {
 				Header:    dnsmessage.Header{RCode: test.rcode},
 				Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("source.example.test."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
 			}
+
 			if test.alias {
 				message.Answers = []dnsmessage.Resource{{
 					Header: dnsmessage.ResourceHeader{Name: message.Questions[0].Name, Type: dnsmessage.TypeCNAME, TTL: test.aliasTTL},
@@ -49,5 +50,32 @@ func TestAnswerLifetimeBounds(t *testing.T) {
 				t.Fatal(got, "want", test.want)
 			}
 		})
+	}
+}
+
+func TestNegativeLifetimeUsesFirstAuthorityForTerminalAlias(t *testing.T) {
+	source := dnsmessage.MustNewName("source.example.")
+	target := dnsmessage.MustNewName("target.other.example.")
+	soa := func(zone string, ttl uint32) dnsmessage.Resource {
+		return dnsmessage.Resource{
+			Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(zone), Type: dnsmessage.TypeSOA, TTL: ttl},
+			Body:   &dnsmessage.SOAResource{MinTTL: ttl},
+		}
+	}
+	message := &dnsmessage.Message{
+		Header:    dnsmessage.Header{RCode: dnsmessage.RCodeNameError},
+		Questions: []dnsmessage.Question{{Name: source, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
+		Answers: []dnsmessage.Resource{{
+			Header: dnsmessage.ResourceHeader{Name: source, Type: dnsmessage.TypeCNAME, TTL: 30},
+			Body:   &dnsmessage.CNAMEResource{CNAME: target},
+		}},
+		Authorities: []dnsmessage.Resource{
+			soa("unrelated.example.", 1),
+			soa("OTHER.EXAMPLE.", 20),
+			soa(".", 2),
+		},
+	}
+	if got := AnswerTTL(message, time.Minute); got != 20*time.Second {
+		t.Fatalf("negative lifetime = %v, want 20s", got)
 	}
 }

@@ -17,6 +17,7 @@ type FailureEvidence struct {
 	HasResponse              bool
 }
 
+// FailureTrace attributes failed questions to the owning lookup.
 type FailureTrace struct {
 	LookupID, QuestionID uint64
 	Record               func(FailureEvidence)
@@ -24,11 +25,16 @@ type FailureTrace struct {
 
 type failureTraceKey struct{}
 
+// WithFailureTrace attaches private failure attribution to a lookup.
 func WithFailureTrace(ctx context.Context, trace FailureTrace) context.Context {
 	return context.WithValue(ctx, failureTraceKey{}, trace)
 }
 
+// Trace reports the failure attribution attached to the request.
 func Trace(ctx context.Context) (FailureTrace, bool) {
+	if ctx == nil {
+		return FailureTrace{}, false
+	}
 	trace, ok := ctx.Value(failureTraceKey{}).(FailureTrace)
 	return trace, ok
 }

@@ -27,11 +27,11 @@ func TestSharedBudgetReservesControlWithoutMultiplyingCapacity(t *testing.T) {
 	defer cancel()
 	data := make(chan error, 1)
 	go func() {
-		release, err := budget.Acquire(waiting)
+		release, acquireErr := budget.Acquire(waiting)
 		if release != nil {
 			release()
 		}
-		data <- err
+		data <- acquireErr
 	}()
 	control := WithControl(t.Context(), budget, nil)
 	if AttemptBudget(control, NewBudget(99)) != budget {

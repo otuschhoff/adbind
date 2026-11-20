@@ -13,8 +13,8 @@ import (
 func Race[Target, Result any](parent context.Context, targets []Target, concurrent int,
 	ready func(Target) time.Time, attempt func(context.Context, Target) Result, accept func(Result) bool,
 ) (err error) {
-	if err := ContextError(parent); err != nil {
-		return err
+	if cause := ContextError(parent); cause != nil {
+		return cause
 	}
 	if concurrent < 1 {
 		return ErrCapacity
@@ -32,15 +32,25 @@ func Race[Target, Result any](parent context.Context, targets []Target, concurre
 		}
 	}()
 	for range min(len(targets), concurrent) {
-		workers.Go(func() {
-			for target := range jobs {
-				if ContextError(ctx) != nil {
-					return
-				}
-				results <- attempt(ctx, target)
-			}
-		})
+		workers.Go(func() { runRaceWorker(ctx, jobs, results, attempt) })
 	}
+	return scheduleRace(ctx, targets, concurrent, ready, jobs, results, accept)
+}
+
+func runRaceWorker[Target, Result any](ctx context.Context, jobs <-chan Target, results chan<- Result,
+	attempt func(context.Context, Target) Result,
+) {
+	for target := range jobs {
+		if ContextError(ctx) != nil {
+			return
+		}
+		results <- attempt(ctx, target)
+	}
+}
+
+func scheduleRace[Target, Result any](ctx context.Context, targets []Target, concurrent int,
+	ready func(Target) time.Time, jobs chan<- Target, results <-chan Result, accept func(Result) bool,
+) error {
 	pending := append([]Target(nil), targets...)
 	active, completed := 0, 0
 	for completed < len(targets) {
@@ -49,21 +59,7 @@ func Race[Target, Result any](parent context.Context, targets []Target, concurre
 		}
 		var earliest time.Time
 		if active < concurrent {
-			index := -1
-			now := time.Now()
-			for position, target := range pending {
-				var due time.Time
-				if ready != nil {
-					due = ready(target)
-				}
-				if !due.After(now) {
-					index = position
-					break
-				}
-				if earliest.IsZero() || due.Before(earliest) {
-					earliest = due
-				}
-			}
+			index, next := nextReadyTarget(pending, ready)
 			if index >= 0 {
 				jobs <- pending[index]
 				copy(pending[index:], pending[index+1:])
@@ -71,34 +67,61 @@ func Race[Target, Result any](parent context.Context, targets []Target, concurre
 				active++
 				continue
 			}
+			earliest = next
 		}
-		var timer *time.Timer
-		var due <-chan time.Time
-		if !earliest.IsZero() {
-			timer = time.NewTimer(time.Until(earliest))
-			due = timer.C
-		}
-		var result Result
-		received := false
-		select {
-		case result = <-results:
-			received = true
-		case <-ctx.Done():
-		case <-due:
-		}
-		if timer != nil {
-			timer.Stop()
-		}
+		result := waitRaceResult(ctx, results, earliest)
 		if cause := ContextError(ctx); cause != nil {
 			return cause
 		}
-		if received {
-			active--
-			completed++
-			if accept(result) {
-				return nil
-			}
+		if !result.received {
+			continue
+		}
+		active--
+		completed++
+		if accept(result.value) {
+			return nil
 		}
 	}
 	return nil
+}
+
+// nextReadyTarget returns the first ready index or, if none is ready, the next deadline.
+func nextReadyTarget[Target any](pending []Target, ready func(Target) time.Time) (int, time.Time) {
+	var earliest time.Time
+	now := time.Now()
+	for index, target := range pending {
+		var due time.Time
+		if ready != nil {
+			due = ready(target)
+		}
+		if !due.After(now) {
+			return index, time.Time{}
+		}
+		if earliest.IsZero() || due.Before(earliest) {
+			earliest = due
+		}
+	}
+	return -1, earliest
+}
+
+type raceResult[Result any] struct {
+	value    Result
+	received bool
+}
+
+func waitRaceResult[Result any](ctx context.Context, results <-chan Result, earliest time.Time) raceResult[Result] {
+	var timer *time.Timer
+	var due <-chan time.Time
+	if !earliest.IsZero() {
+		timer = time.NewTimer(time.Until(earliest))
+		due = timer.C
+		defer timer.Stop()
+	}
+	select {
+	case result := <-results:
+		return raceResult[Result]{value: result, received: true}
+	case <-ctx.Done():
+	case <-due:
+	}
+	return raceResult[Result]{}
 }

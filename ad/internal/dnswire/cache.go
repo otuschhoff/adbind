@@ -14,6 +14,7 @@ type QuestionCache interface {
 	BeginQuestion(context.Context, uint64, dnsmessage.Question) CachedQuestion
 }
 
+// CachedQuestion tracks one cache lookup and its eventual result.
 type CachedQuestion interface {
 	Get() (*dnsmessage.Message, bool)
 	Put(*dnsmessage.Message, time.Time, time.Duration)
@@ -22,11 +23,18 @@ type CachedQuestion interface {
 
 type questionCacheKey struct{}
 
-func WithQuestionCache(ctx context.Context, cache QuestionCache) context.Context {
-	return context.WithValue(ctx, questionCacheKey{}, cache)
+// QuestionCacheBinding carries the optional cache for a composed lookup.
+type QuestionCacheBinding struct {
+	Cache QuestionCache
 }
 
-func QuestionCacheFrom(ctx context.Context) QuestionCache {
-	cache, _ := ctx.Value(questionCacheKey{}).(QuestionCache)
-	return cache
+// WithQuestionCache attaches a discovery cache without changing public DNS defaults.
+func WithQuestionCache(ctx context.Context, cache QuestionCache) context.Context {
+	return context.WithValue(ctx, questionCacheKey{}, QuestionCacheBinding{Cache: cache})
+}
+
+// QuestionCacheFrom returns an empty binding when no cache was attached.
+func QuestionCacheFrom(ctx context.Context) QuestionCacheBinding {
+	binding, _ := ctx.Value(questionCacheKey{}).(QuestionCacheBinding)
+	return binding
 }

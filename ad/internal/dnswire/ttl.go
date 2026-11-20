@@ -1,6 +1,7 @@
 package dnswire
 
 import (
+	"math"
 	"strings"
 	"time"
 
@@ -13,7 +14,7 @@ func AnswerTTL(message *dnsmessage.Message, negativeLimit time.Duration) time.Du
 	if len(message.Questions) != 1 {
 		return 0
 	}
-	minimum := uint32(^uint32(0))
+	minimum := uint32(math.MaxUint32)
 	positive, alias := false, false
 	for _, record := range message.Answers {
 		if record.Header.Type == message.Questions[0].Type {
@@ -35,26 +36,39 @@ func AnswerTTL(message *dnsmessage.Message, negativeLimit time.Duration) time.Du
 	if message.RCode != dnsmessage.RCodeSuccess && message.RCode != dnsmessage.RCodeNameError {
 		return 0
 	}
-	var negative uint32
-	for _, record := range message.Authorities {
-		if soa, ok := record.Body.(*dnsmessage.SOAResource); ok {
-			zone := strings.ToLower(record.Header.Name.String())
-			query := strings.ToLower(message.Questions[0].Name.String())
-			for _, answer := range message.Answers {
-				if cname, ok := answer.Body.(*dnsmessage.CNAMEResource); ok {
-					query = strings.ToLower(cname.CNAME.String())
-				}
-			}
-			if zone != "." && query != zone && !strings.HasSuffix(query, "."+zone) {
-				continue
-			}
-			negative = min(record.Header.TTL, soa.MinTTL)
-			break
-		}
-	}
-	negative = min(negative, minimum)
+	negative := min(negativeTTL(message), minimum)
 	if negativeLimit <= 0 {
 		return 0
 	}
 	return min(time.Duration(negative)*time.Second, negativeLimit)
+}
+
+func negativeTTL(message *dnsmessage.Message) uint32 {
+	var query string
+	var haveQuery bool
+	for _, record := range message.Authorities {
+		soa, ok := record.Body.(*dnsmessage.SOAResource)
+		if !ok {
+			continue
+		}
+		if !haveQuery {
+			query = negativeName(message)
+			haveQuery = true
+		}
+		zone := strings.ToLower(record.Header.Name.String())
+		if zone == "." || query == zone || strings.HasSuffix(query, "."+zone) {
+			return min(record.Header.TTL, soa.MinTTL)
+		}
+	}
+	return 0
+}
+
+func negativeName(message *dnsmessage.Message) string {
+	query := strings.ToLower(message.Questions[0].Name.String())
+	for _, answer := range message.Answers {
+		if cname, ok := answer.Body.(*dnsmessage.CNAMEResource); ok {
+			query = strings.ToLower(cname.CNAME.String())
+		}
+	}
+	return query
 }

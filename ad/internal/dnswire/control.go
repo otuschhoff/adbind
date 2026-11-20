@@ -28,6 +28,7 @@ func WithBudget(ctx context.Context, budget *Budget) context.Context {
 	return context.WithValue(ctx, controlKey{}, control{budget: budget})
 }
 
+// AttemptBudget selects the shared budget when one is attached to the request.
 func AttemptBudget(ctx context.Context, fallback *Budget) *Budget {
 	if value, ok := ctx.Value(controlKey{}).(control); ok && value.budget != nil {
 		return value.budget
@@ -43,6 +44,7 @@ type TTLHints struct {
 	set   bool
 }
 
+// Minimum reports the shortest observed lifetime and whether one was recorded.
 func (hints *TTLHints) Minimum() (time.Duration, bool) {
 	hints.mu.Lock()
 	defer hints.mu.Unlock()
