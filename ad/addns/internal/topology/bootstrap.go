@@ -9,8 +9,10 @@ import (
 	"github.com/otuschhoff/adbind/ad/dns"
 )
 
+// BootstrapMethod identifies a source of control-plane routing hints.
 type BootstrapMethod string
 
+// Sources supported by the bootstrap owner.
 const (
 	BootstrapExplicit BootstrapMethod = "explicit"
 	BootstrapOS       BootstrapMethod = "os"
@@ -37,7 +39,7 @@ func (owner *Owner) bootstrap(ctx context.Context) ([]Issue, error) {
 	var causes []error
 	for _, method := range owner.options.BootstrapMethods {
 		if err := ctx.Err(); err != nil {
-			return issues, err
+			return issues, fmt.Errorf("select dns bootstrap: %w", err)
 		}
 		servers := owner.options.Bootstrap
 		var err error

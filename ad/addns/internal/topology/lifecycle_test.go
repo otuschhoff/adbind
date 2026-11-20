@@ -200,7 +200,7 @@ func TestCopiedIssueSlicesCannotMutateOwner(t *testing.T) {
 	original := snapshot.Issues[0]
 	plan.Issues[0] = Issue{Stage: "caller-mutation"}
 	snapshot.Issues[0] = Issue{Stage: "other-mutation"}
-	if current := owner.Snapshot().Issues[0]; current.Stage != original.Stage || current.Cause != original.Cause {
+	if current := owner.Snapshot().Issues[0]; current.Stage != original.Stage || !errors.Is(current.Cause, original.Cause) {
 		t.Fatalf("caller-owned issue mutation leaked: %+v", current)
 	}
 }
@@ -346,7 +346,11 @@ func TestPrivateNumericUDPBootstrap(t *testing.T) {
 			}
 		}
 	}()
-	actual := socket.LocalAddr().(*net.UDPAddr).AddrPort()
+	local, ok := socket.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		t.Fatal("expected a UDP socket address")
+	}
+	actual := local.AddrPort()
 	owner := testOwner(t, w, func(o *Options) {
 		o.Bootstrap = []netip.AddrPort{actual}
 		o.DNS.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {

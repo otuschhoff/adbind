@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/netip"
 	"strings"
@@ -32,6 +33,7 @@ type testQuestion struct {
 }
 
 type testWorld struct {
+	t         *testing.T
 	mu        sync.Mutex
 	ns, dc    []string
 	siteDC    []string
@@ -63,6 +65,7 @@ func (c *testCountedConn) Close() error {
 func newTestWorld(t *testing.T) *testWorld {
 	t.Helper()
 	w := &testWorld{
+		t:  t,
 		ns: []string{"ns.ad.example"}, addresses: map[string][]netip.Addr{
 			"ns.ad.example": {netip.MustParseAddr("192.0.2.1")},
 		},
@@ -146,29 +149,18 @@ func (w *testWorld) dial(ctx context.Context, network, address string) (net.Conn
 	}
 	client, peer := net.Pipe()
 	active := w.active.Add(1)
-	for old := w.peak.Load(); active > old && !w.peak.CompareAndSwap(old, active); old = w.peak.Load() {
+	for old := w.peak.Load(); active > old; old = w.peak.Load() {
+		if w.peak.CompareAndSwap(old, active) {
+			break
+		}
 	}
 	w.workers.Go(func() {
 		defer func() { _ = peer.Close() }()
 		stop := context.AfterFunc(ctx, func() { _ = peer.Close() })
 		defer stop()
-		var packet []byte
-		if network == "tcp" {
-			var prefix [2]byte
-			if _, readErr := io.ReadFull(peer, prefix[:]); readErr != nil {
-				return
-			}
-			packet = make([]byte, binary.BigEndian.Uint16(prefix[:]))
-			if _, readErr := io.ReadFull(peer, packet); readErr != nil {
-				return
-			}
-		} else {
-			packet = make([]byte, 65535)
-			n, readErr := peer.Read(packet)
-			if readErr != nil {
-				return
-			}
-			packet = packet[:n]
+		packet, readErr := testReadPacket(peer, network)
+		if readErr != nil {
+			return
 		}
 		var request dnsmessage.Message
 		if request.Unpack(packet) != nil || len(request.Questions) != 1 {
@@ -186,19 +178,44 @@ func (w *testWorld) dial(ctx context.Context, network, address string) (net.Conn
 		response := w.respond(question)
 		response.ID, response.Response = request.ID, true
 		response.Questions = request.Questions
-		packet, err = response.Pack()
-		if err != nil {
+		packet, packErr := response.Pack()
+		if packErr != nil {
 			return
 		}
 		if network == "tcp" {
-			frame := make([]byte, 2+len(packet))
-			binary.BigEndian.PutUint16(frame, uint16(len(packet)))
+			size := len(packet)
+			if size > math.MaxUint16 {
+				w.t.Errorf("fixture DNS response exceeds TCP frame limit: %d bytes", size)
+				return
+			}
+			frame := make([]byte, 2+size)
+			binary.BigEndian.PutUint16(frame, uint16(size))
 			copy(frame[2:], packet)
 			packet = frame
 		}
 		_, _ = peer.Write(packet)
 	})
 	return &testCountedConn{Conn: client, active: &w.active}, nil
+}
+
+func testReadPacket(peer io.Reader, network string) ([]byte, error) {
+	if network != "tcp" {
+		packet := make([]byte, math.MaxUint16)
+		n, err := peer.Read(packet)
+		if err != nil {
+			return nil, fmt.Errorf("read fixture dns datagram: %w", err)
+		}
+		return packet[:n], nil
+	}
+	var prefix [2]byte
+	if _, err := io.ReadFull(peer, prefix[:]); err != nil {
+		return nil, fmt.Errorf("read fixture dns length: %w", err)
+	}
+	packet := make([]byte, binary.BigEndian.Uint16(prefix[:]))
+	if _, err := io.ReadFull(peer, packet); err != nil {
+		return nil, fmt.Errorf("read fixture dns payload: %w", err)
+	}
+	return packet, nil
 }
 
 func testName(value string) dnsmessage.Name {
@@ -225,79 +242,90 @@ func (w *testWorld) respond(q testQuestion) dnsmessage.Message {
 		response.RCode = code
 		return response
 	}
-	negative := func(zone string) dnsmessage.Message {
-		response.Authorities = []dnsmessage.Resource{testSOA(zone, w.ttl)}
+	if q.server != testBootstrap {
+		return w.respondToProbe(q, response)
+	}
+	return w.respondToBootstrap(q, response)
+}
+
+func (w *testWorld) respondToProbe(q testQuestion, response dnsmessage.Message) dnsmessage.Message {
+	mode := w.proof[q.server]
+	if q.kind == dnsmessage.TypeSOA && q.name == testDomain {
+		return w.respondToNamespaceProbe(mode, response)
+	}
+	if strings.HasSuffix(q.name, "."+testProbeZone) && q.kind == dnsmessage.TypeA {
+		switch mode {
+		case "positive":
+			response.Answers = []dnsmessage.Resource{testRR(q.name, w.ttl, &dnsmessage.AResource{A: [4]byte{198, 51, 100, 7}})}
+		case "unusable", "multicast":
+			value := [4]byte{}
+			if mode == "multicast" {
+				value = [4]byte{224, 0, 0, 1}
+			}
+			response.Answers = []dnsmessage.Resource{testRR(q.name, w.ttl, &dnsmessage.AResource{A: value})}
+			response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
+		case "coowner":
+			response.Answers = []dnsmessage.Resource{
+				testRR(q.name, w.ttl, &dnsmessage.CNAMEResource{CNAME: testName("target." + testProbeZone)}),
+				testRR(q.name, w.ttl, &dnsmessage.AResource{A: [4]byte{198, 51, 100, 7}}),
+			}
+		case "nxdomain-positive":
+			response.RCode = dnsmessage.RCodeNameError
+			response.Answers = []dnsmessage.Resource{testRR(q.name, w.ttl, &dnsmessage.AResource{A: [4]byte{198, 51, 100, 7}})}
+			response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
+		case "aa":
+			response.Authoritative = true
+			response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
+		case "no-ra":
+			response.RecursionAvailable = false
+			response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
+		case "irrelevant":
+			response.Authorities = []dnsmessage.Resource{testSOA("unrelated.example", w.ttl)}
+		case "bare":
+		case "alias":
+			response.Answers = []dnsmessage.Resource{testRR(q.name, w.ttl, &dnsmessage.CNAMEResource{CNAME: testName("target." + testProbeZone)})}
+		case "servfail":
+			response.RCode = dnsmessage.RCodeServerFailure
+		case "nxdomain":
+			response.RCode = dnsmessage.RCodeNameError
+			response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
+		default:
+			response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
+		}
 		return response
 	}
-	if q.server != testBootstrap {
-		mode := w.proof[q.server]
-		if q.kind == dnsmessage.TypeSOA && q.name == testDomain {
-			if mode == "non-dns" {
-				response.RCode = dnsmessage.RCodeRefused
-			} else {
-				response.Authoritative = true
-				response.Answers = []dnsmessage.Resource{testSOA(testDomain, w.ttl)}
-				switch mode {
-				case "namespace-missing":
-					response.Answers = nil
-				case "namespace-irrelevant":
-					response.Answers = []dnsmessage.Resource{testSOA("other.example.test", w.ttl)}
-				case "namespace-wrong-class":
-					response.Answers[0].Header.Class = dnsmessage.ClassCHAOS
-				}
-				if mode == "namespace-coowner" || mode == "namespace-coowner-first" {
-					alias := testRR(testDomain, w.ttl, &dnsmessage.CNAMEResource{CNAME: testName("alias." + testDomain)})
-					if mode == "namespace-coowner-first" {
-						response.Answers = append([]dnsmessage.Resource{alias}, response.Answers...)
-					} else {
-						response.Answers = append(response.Answers, alias)
-					}
-				}
-			}
-			return response
-		}
-		if strings.HasSuffix(q.name, "."+testProbeZone) && q.kind == dnsmessage.TypeA {
-			switch mode {
-			case "positive":
-				response.Answers = []dnsmessage.Resource{testRR(q.name, w.ttl, &dnsmessage.AResource{A: [4]byte{198, 51, 100, 7}})}
-			case "unusable", "multicast":
-				value := [4]byte{}
-				if mode == "multicast" {
-					value = [4]byte{224, 0, 0, 1}
-				}
-				response.Answers = []dnsmessage.Resource{testRR(q.name, w.ttl, &dnsmessage.AResource{A: value})}
-				response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
-			case "coowner":
-				response.Answers = []dnsmessage.Resource{
-					testRR(q.name, w.ttl, &dnsmessage.CNAMEResource{CNAME: testName("target." + testProbeZone)}),
-					testRR(q.name, w.ttl, &dnsmessage.AResource{A: [4]byte{198, 51, 100, 7}}),
-				}
-			case "nxdomain-positive":
-				response.RCode = dnsmessage.RCodeNameError
-				response.Answers = []dnsmessage.Resource{testRR(q.name, w.ttl, &dnsmessage.AResource{A: [4]byte{198, 51, 100, 7}})}
-				response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
-			case "aa":
-				response.Authoritative = true
-				response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
-			case "no-ra":
-				response.RecursionAvailable = false
-				response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
-			case "irrelevant":
-				response.Authorities = []dnsmessage.Resource{testSOA("unrelated.example", w.ttl)}
-			case "bare":
-			case "alias":
-				response.Answers = []dnsmessage.Resource{testRR(q.name, w.ttl, &dnsmessage.CNAMEResource{CNAME: testName("target." + testProbeZone)})}
-			case "servfail":
-				response.RCode = dnsmessage.RCodeServerFailure
-			case "nxdomain":
-				response.RCode = dnsmessage.RCodeNameError
-				response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
-			default:
-				response.Authorities = []dnsmessage.Resource{testSOA(testProbeZone, w.ttl)}
-			}
-			return response
-		}
+	response.RCode = dnsmessage.RCodeRefused
+	return response
+}
+
+func (w *testWorld) respondToNamespaceProbe(mode string, response dnsmessage.Message) dnsmessage.Message {
+	if mode == "non-dns" {
 		response.RCode = dnsmessage.RCodeRefused
+		return response
+	}
+	response.Authoritative = true
+	response.Answers = []dnsmessage.Resource{testSOA(testDomain, w.ttl)}
+	switch mode {
+	case "namespace-missing":
+		response.Answers = nil
+	case "namespace-irrelevant":
+		response.Answers = []dnsmessage.Resource{testSOA("other.example.test", w.ttl)}
+	case "namespace-wrong-class":
+		response.Answers[0].Header.Class = dnsmessage.ClassCHAOS
+	case "namespace-coowner", "namespace-coowner-first":
+		alias := testRR(testDomain, w.ttl, &dnsmessage.CNAMEResource{CNAME: testName("alias." + testDomain)})
+		if mode == "namespace-coowner-first" {
+			response.Answers = append([]dnsmessage.Resource{alias}, response.Answers...)
+		} else {
+			response.Answers = append(response.Answers, alias)
+		}
+	}
+	return response
+}
+
+func (w *testWorld) respondToBootstrap(q testQuestion, response dnsmessage.Message) dnsmessage.Message {
+	negative := func(zone string) dnsmessage.Message {
+		response.Authorities = []dnsmessage.Resource{testSOA(zone, w.ttl)}
 		return response
 	}
 	if q.name == testDomain && q.kind == dnsmessage.TypeNS {

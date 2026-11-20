@@ -2310,7 +2310,13 @@ publication precedence. The frozen DNS API fingerprint is unchanged.
 
 The final public ADDNS lint batch documented the remaining exported
 declarations and simplified offline fixtures and assertions without
-changing the DNS API. The internal topology package is tracked separately.
+changing the DNS API.
+
+The private ADDNS topology follow-up separated discovery, endpoint proof,
+and refresh publication into reviewable steps, added context to returned
+errors while preserving their causes, and tightened the offline wire
+fixtures. This closes the 45 topology lint findings without changing the
+public DNS API or relaxing the lint policy.
 
 #### DNS TCP listener deadline setup
 

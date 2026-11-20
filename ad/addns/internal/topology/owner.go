@@ -18,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
+// Owner manages the on-demand qualification and lifetime of AD DNS endpoints.
 type Owner struct {
 	mu                sync.Mutex
 	producer          sync.Mutex
@@ -42,36 +43,92 @@ type operation struct {
 	cancel context.CancelFunc
 }
 
+// New validates configuration and creates an owner without network I/O.
 func New(options Options) (*Owner, error) {
-	if err := options.DNS.HostPolicies.Validate(); err != nil {
+	if err := prepareOptions(&options); err != nil {
 		return nil, err
+	}
+	budget := options.Budget
+	if budget == nil {
+		budget = dnswire.NewSharedBudget(options.DNS.MaxAttempts)
+	}
+	if options.Now == nil {
+		options.Now = time.Now
+	}
+	if options.Label == nil {
+		options.Label = dnswire.RandomLabel
+	}
+	options.Bootstrap = slices.Clone(options.Bootstrap)
+	if options.SystemServers == nil {
+		options.SystemServers = osdns.Servers
+	}
+	owner := &Owner{
+		options: options,
+		budget:  budget, active: make(map[*operation]struct{}), drained: make(chan struct{}),
+		hosts: make(map[string]host), servers: make(map[netip.AddrPort]Server), generation: 1,
+		calls: flight.NewWithTimeout(observe.Hooks{}, options.RefreshTimeout),
+	}
+	if len(options.Bootstrap) != 0 && slices.Contains(options.BootstrapMethods, BootstrapExplicit) {
+		if err := owner.configureControl(options.Bootstrap); err != nil {
+			return nil, err
+		}
+	}
+	return owner, nil
+}
+
+func prepareOptions(options *Options) error {
+	if err := options.DNS.HostPolicies.Validate(); err != nil {
+		return fmt.Errorf("validate topology host policies: %w", err)
 	}
 	methods, err := bootstrapMethods(options.BootstrapMethods)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	options.BootstrapMethods = methods
 	options.Domain, options.Site = normalize(options.Domain), normalize(options.Site)
 	options.RecursionProbeZone = normalize(options.RecursionProbeZone)
-	if !validHost(options.Domain) ||
-		(!options.SkipRecursionProbe || options.RequireProbeZone || options.RecursionProbeZone != "") &&
-			(!validHost(options.RecursionProbeZone) ||
-				len(options.RecursionProbeZone) > 228 || options.RecursionProbeZone == options.Domain ||
-				strings.HasSuffix(options.RecursionProbeZone, "."+options.Domain)) ||
-		(options.Site != "" && (!validHost(options.Site) || strings.Contains(options.Site, "."))) {
-		return nil, fmt.Errorf("%w: explicit AD domain/site and external probe zone when recursion is required or a zone is supplied", dns.ErrInvalidOptions)
-	}
-	if _, err := netip.ParseAddr(options.Domain); err == nil {
-		return nil, fmt.Errorf("%w: domain cannot be numeric", dns.ErrInvalidOptions)
+	if err := validateNames(options); err != nil {
+		return err
 	}
 	if len(options.DNS.Servers) != 0 {
-		return nil, fmt.Errorf("%w: use Bootstrap, not data servers", dns.ErrInvalidOptions)
+		return fmt.Errorf("%w: use Bootstrap, not data servers", dns.ErrInvalidOptions)
 	}
 	if err := dnswire.ValidateClientLimits(options.DNS.MaxOperations, options.DNS.MaxAttempts, options.DNS.ConcurrentServers,
 		options.DNS.MaxServers, options.DNS.MaxAliases, options.DNS.MaxRecords, options.DNS.MaxAddresses,
 		options.DNS.MaxMessageBytes, options.DNS.Timeout, options.DNS.AttemptTimeout); err != nil {
-		return nil, err
+		return fmt.Errorf("validate topology dns limits: %w", err)
 	}
+	if err := applyCapacityDefaults(options); err != nil {
+		return err
+	}
+	applyTimingDefaults(options)
+	if options.MinSpacing <= 0 || options.Cadence < options.MinSpacing ||
+		options.MaxStale < options.Cadence || options.MaxStale > time.Hour ||
+		options.RefreshTimeout <= 0 || options.RefreshTimeout > options.DNS.Timeout {
+		return fmt.Errorf("%w: invalid refresh/stale/lookup timing relationship", dns.ErrInvalidOptions)
+	}
+	if options.Budget != nil && (options.Budget.Capacity() < 1 || options.Budget.Capacity() > options.DNS.MaxAttempts) {
+		return fmt.Errorf("%w: provided attempt owner exceeds declared capacity", dns.ErrInvalidOptions)
+	}
+	return nil
+}
+
+func validateNames(options *Options) error {
+	zone := options.RecursionProbeZone
+	checkZone := !options.SkipRecursionProbe || options.RequireProbeZone || zone != ""
+	invalidZone := checkZone && (!validHost(zone) || len(zone) > 228 ||
+		zone == options.Domain || strings.HasSuffix(zone, "."+options.Domain))
+	invalidSite := options.Site != "" && (!validHost(options.Site) || strings.Contains(options.Site, "."))
+	if !validHost(options.Domain) || invalidZone || invalidSite {
+		return fmt.Errorf("%w: explicit AD domain/site and external probe zone when recursion is required or a zone is supplied", dns.ErrInvalidOptions)
+	}
+	if _, err := netip.ParseAddr(options.Domain); err == nil {
+		return fmt.Errorf("%w: domain cannot be numeric", dns.ErrInvalidOptions)
+	}
+	return nil
+}
+
+func applyCapacityDefaults(options *Options) error {
 	for _, entry := range []struct {
 		value             *int
 		fallback, ceiling int
@@ -88,9 +145,13 @@ func New(options Options) (*Owner, error) {
 			*entry.value = entry.fallback
 		}
 		if *entry.value < 1 || *entry.value > entry.ceiling {
-			return nil, fmt.Errorf("%w: topology capacity outside supported bounds", dns.ErrInvalidOptions)
+			return fmt.Errorf("%w: topology capacity outside supported bounds", dns.ErrInvalidOptions)
 		}
 	}
+	return nil
+}
+
+func applyTimingDefaults(options *Options) {
 	if options.DNS.Timeout == 0 {
 		options.DNS.Timeout = dns.DefaultTimeout
 	}
@@ -115,45 +176,14 @@ func New(options Options) (*Owner, error) {
 	if options.RefreshTimeout == 0 {
 		options.RefreshTimeout = min(DefaultRefreshTimeout, options.DNS.Timeout)
 	}
-	if options.MinSpacing <= 0 || options.Cadence < options.MinSpacing ||
-		options.MaxStale < options.Cadence || options.MaxStale > time.Hour ||
-		options.RefreshTimeout <= 0 || options.RefreshTimeout > options.DNS.Timeout {
-		return nil, fmt.Errorf("%w: invalid refresh/stale/lookup timing relationship", dns.ErrInvalidOptions)
-	}
-	if options.Budget != nil && (options.Budget.Capacity() < 1 || options.Budget.Capacity() > options.DNS.MaxAttempts) {
-		return nil, fmt.Errorf("%w: provided attempt owner exceeds declared capacity", dns.ErrInvalidOptions)
-	}
-	budget := options.Budget
-	if budget == nil {
-		budget = dnswire.NewSharedBudget(options.DNS.MaxAttempts)
-	}
-	if options.Now == nil {
-		options.Now = time.Now
-	}
-	if options.Label == nil {
-		options.Label = dnswire.RandomLabel
-	}
-	options.Bootstrap = slices.Clone(options.Bootstrap)
-	if options.SystemServers == nil {
-		options.SystemServers = osdns.Servers
-	}
-	owner := &Owner{
-		options: options,
-		budget:  budget, active: make(map[*operation]struct{}), drained: make(chan struct{}),
-		hosts: make(map[string]host), servers: make(map[netip.AddrPort]Server), generation: 1,
-		calls: flight.NewWithTimeout(observe.Hooks{}, options.RefreshTimeout),
-	}
-	if len(options.Bootstrap) != 0 && slices.Contains(methods, BootstrapExplicit) {
-		if err := owner.configureControl(options.Bootstrap); err != nil {
-			return nil, err
-		}
-	}
-	return owner, nil
 }
 
 func (owner *Owner) configureControl(servers []netip.AddrPort) error {
 	if owner.control != nil {
-		return owner.control.SetServers(servers)
+		if err := owner.control.SetServers(servers); err != nil {
+			return fmt.Errorf("update topology bootstrap servers: %w", err)
+		}
+		return nil
 	}
 	options := owner.options
 	controlOptions := options.DNS
@@ -177,7 +207,7 @@ func (owner *Owner) configureControl(servers []netip.AddrPort) error {
 	}
 	client, err := dns.New(controlOptions)
 	if err != nil {
-		return err
+		return fmt.Errorf("create topology dns client: %w", err)
 	}
 	adapter := &resolver{client: client, budget: owner.budget, limit: options.MaxAddressesPerCandidate}
 	locator, err := discovery.New(discovery.Options{
@@ -192,7 +222,7 @@ func (owner *Owner) configureControl(servers []netip.AddrPort) error {
 
 func (owner *Owner) begin(ctx context.Context) (*operation, error) {
 	if err := dnswire.ContextError(ctx); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("admit topology operation: %w", err)
 	}
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
@@ -250,9 +280,13 @@ func (owner *Owner) refresh(ctx context.Context, force bool) error {
 		}
 		return nil, owner.produce(work)
 	})
-	return err
+	if err != nil {
+		return fmt.Errorf("refresh dns topology: %w", err)
+	}
+	return nil
 }
 
+// Ensure reuses qualified servers while eligible and refreshes when due.
 func (owner *Owner) Ensure(ctx context.Context) (Plan, error) {
 	current, err := owner.begin(ctx)
 	if err != nil {
@@ -261,7 +295,7 @@ func (owner *Owner) Ensure(ctx context.Context) (Plan, error) {
 	defer owner.finish(current)
 	err = owner.refresh(current.ctx, false)
 	if cause := dnswire.ContextError(current.ctx); cause != nil {
-		return Plan{}, cause
+		return Plan{}, fmt.Errorf("ensure dns topology: %w", cause)
 	}
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
@@ -275,6 +309,7 @@ func (owner *Owner) Ensure(ctx context.Context) (Plan, error) {
 	return plan, nil
 }
 
+// Refresh requests a refresh subject to minimum spacing and returns the resulting view.
 func (owner *Owner) Refresh(ctx context.Context) (Result, error) {
 	current, err := owner.begin(ctx)
 	if err != nil {
@@ -340,6 +375,7 @@ func (owner *Owner) planLocked() Plan {
 	return plan
 }
 
+// Validate checks that the plan's endpoint proofs are still eligible.
 func (owner *Owner) Validate(plan Plan) error {
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
@@ -376,6 +412,7 @@ func (owner *Owner) RequestRefresh(server Server) error {
 	return nil
 }
 
+// Snapshot copies the current state without starting discovery.
 func (owner *Owner) Snapshot() Snapshot {
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
@@ -389,6 +426,7 @@ func (owner *Owner) Snapshot() Snapshot {
 	return result
 }
 
+// Close stops admission and drains owned work. Retry if cleanup is incomplete.
 func (owner *Owner) Close(ctx context.Context) error {
 	owner.mu.Lock()
 	owner.closed = true

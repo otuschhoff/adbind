@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -61,7 +62,10 @@ func (resolver *resolver) LookupSRV(ctx context.Context, name string) (string, [
 	if err != nil && complete {
 		return "", nil, &net.DNSError{Name: name, Err: err.Error(), IsNotFound: true}
 	}
-	return result.Canonical, result.Records, err
+	if err != nil {
+		return result.Canonical, result.Records, fmt.Errorf("resolve topology service: %w", err)
+	}
+	return result.Canonical, result.Records, nil
 }
 
 func (resolver *resolver) LookupHost(ctx context.Context, name string) ([]string, error) {

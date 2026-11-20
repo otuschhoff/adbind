@@ -30,68 +30,7 @@ type probeResult struct {
 }
 
 func (owner *Owner) probe(ctx context.Context, hosts map[string]host, qualified map[netip.AddrPort]Server, hints *dnswire.TTLHints) []probeResult {
-	var known, unverified []candidate
-	seen := make(map[netip.AddrPort]bool)
-	ordered := make([]host, 0, len(hosts))
-	for _, entry := range hosts {
-		ordered = append(ordered, entry)
-	}
-	slices.SortFunc(ordered, func(a, b host) int {
-		if a.local != b.local {
-			if a.local {
-				return -1
-			}
-			return 1
-		}
-		if a.ns != b.ns {
-			if a.ns {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.name, b.name)
-	})
-	for _, entry := range ordered {
-		addresses := slices.Clone(entry.addresses)
-		slices.SortFunc(addresses, func(a, b netip.Addr) int {
-			if owner.options.DNS.HostPolicies.Bootstrap.Preference == dns.PreferIPv6 && a.Is6() != b.Is6() {
-				if a.Is6() {
-					return -1
-				}
-				return 1
-			}
-			return a.Compare(b)
-		})
-		for _, ip := range addresses {
-			address := netip.AddrPortFrom(ip, 53)
-			if seen[address] {
-				continue
-			}
-			seen[address] = true
-			server, exists := qualified[address]
-			current := candidate{entry, address, exists && owner.options.Now().Before(server.Expires)}
-			if current.qualified {
-				known = append(known, current)
-			} else {
-				unverified = append(unverified, current)
-			}
-		}
-	}
-	limit := owner.options.DNS.MaxServers
-	// Reserve one slot for rotating unverified addresses even when a healthy
-	// preferred pool fills the selection limit.
-	if len(unverified) > 0 && len(known) >= limit {
-		known = known[:limit-1]
-	}
-	selected := slices.Clone(known[:min(len(known), limit)])
-	remaining := limit - len(selected)
-	if len(unverified) > 0 {
-		start := owner.cursor % len(unverified)
-		for offset := 0; offset < min(remaining, len(unverified)); offset++ {
-			selected = append(selected, unverified[(start+offset)%len(unverified)])
-		}
-		owner.cursor = (start + min(remaining, len(unverified))) % len(unverified)
-	}
+	selected := owner.selectProbeCandidates(hosts, qualified)
 	jobs := make(chan candidate, len(selected))
 	results := make(chan probeResult, len(selected))
 	for _, current := range selected {
@@ -120,7 +59,97 @@ func (owner *Owner) probe(ctx context.Context, hosts map[string]host, qualified 
 	return outcomes
 }
 
-func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name string, kind dnsmessage.Type, purpose dns.SummaryPurpose) (message *dnsmessage.Message, err error) {
+func (owner *Owner) selectProbeCandidates(hosts map[string]host, qualified map[netip.AddrPort]Server) []candidate {
+	known, unverified := owner.probeCandidates(hosts, qualified)
+	limit := owner.options.DNS.MaxServers
+	// Reserve one slot for rotating unverified addresses even when a healthy
+	// preferred pool fills the selection limit.
+	if len(unverified) > 0 && len(known) >= limit {
+		known = known[:limit-1]
+	}
+	selected := slices.Clone(known[:min(len(known), limit)])
+	if len(unverified) == 0 {
+		return selected
+	}
+	start := owner.cursor % len(unverified)
+	count := min(limit-len(selected), len(unverified))
+	for offset := range count {
+		selected = append(selected, unverified[(start+offset)%len(unverified)])
+	}
+	owner.cursor = (start + count) % len(unverified)
+	return selected
+}
+
+func (owner *Owner) probeCandidates(hosts map[string]host, qualified map[netip.AddrPort]Server) ([]candidate, []candidate) {
+	ordered := make([]host, 0, len(hosts))
+	for _, entry := range hosts {
+		ordered = append(ordered, entry)
+	}
+	slices.SortFunc(ordered, compareProbeHosts)
+
+	var known, unverified []candidate
+	seen := make(map[netip.AddrPort]bool)
+	for _, entry := range ordered {
+		for _, ip := range owner.orderedProbeAddresses(entry.addresses) {
+			address := netip.AddrPortFrom(ip, 53)
+			if seen[address] {
+				continue
+			}
+			seen[address] = true
+			server, exists := qualified[address]
+			current := candidate{
+				host: entry, address: address, qualified: exists && owner.options.Now().Before(server.Expires),
+			}
+			if current.qualified {
+				known = append(known, current)
+			} else {
+				unverified = append(unverified, current)
+			}
+		}
+	}
+	return known, unverified
+}
+
+func compareProbeHosts(a, b host) int {
+	if a.local && !b.local {
+		return -1
+	}
+	if b.local && !a.local {
+		return 1
+	}
+	if a.ns && !b.ns {
+		return -1
+	}
+	if b.ns && !a.ns {
+		return 1
+	}
+	return strings.Compare(a.name, b.name)
+}
+
+func (owner *Owner) orderedProbeAddresses(input []netip.Addr) []netip.Addr {
+	addresses := slices.Clone(input)
+	preferIPv6 := owner.options.DNS.HostPolicies.Bootstrap.Preference == dns.PreferIPv6
+	slices.SortFunc(addresses, func(a, b netip.Addr) int {
+		if preferIPv6 && a.Is6() != b.Is6() {
+			if a.Is6() {
+				return -1
+			}
+			return 1
+		}
+		return a.Compare(b)
+	})
+	return addresses
+}
+
+func (owner *Owner) exchange(
+	ctx context.Context,
+	address netip.AddrPort,
+	name string,
+	kind dnsmessage.Type,
+	purpose dns.SummaryPurpose,
+) (*dnsmessage.Message, error) {
+	var message *dnsmessage.Message
+	var err error
 	ctx = dns.WithPurpose(ctx, purpose)
 	ctx, observed := owner.options.DNS.Hooks.StartOperation(ctx, "dns_"+string(purpose))
 	defer func() { observed(err) }()
@@ -137,30 +166,13 @@ func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name s
 		defer func() {
 			summary.ServersQueried, summary.Attempts = counts.Snapshot()
 			summary.Duration = time.Since(started)
-			switch {
-			case errors.Is(err, context.Canceled):
-				summary.Outcome = dns.SummaryCanceled
-			case errors.Is(err, context.DeadlineExceeded):
-				summary.Outcome = dns.SummaryDeadline
-			case err != nil:
-				summary.Outcome = dns.SummaryFailed
-			case message.RCode == dnsmessage.RCodeNameError:
-				summary.Outcome = dns.SummaryNotFound
-			case message.RCode != dnsmessage.RCodeSuccess:
-				summary.Outcome = dns.SummaryFailed
-			default:
-				summary.Outcome = dns.SummaryAnswered
-				records, aliases := dnswire.Answers(message, summary.Name, kind)
-				if len(records) == 0 && len(aliases) == 0 {
-					summary.Outcome = dns.SummaryNoData
-				}
-			}
+			summary.Outcome = probeSummaryOutcome(message, summary.Name, kind, err)
 			hook(summary)
 		}()
 	}
 	release, err := owner.budget.Acquire(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("acquire dns probe budget: %w", err)
 	}
 	defer release()
 	started := owner.options.Now()
@@ -180,31 +192,54 @@ func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name s
 	defer cancel()
 	questionName, err := dnsmessage.NewName(name + ".")
 	if err != nil {
-		return nil, errors.Join(dns.ErrInvalidOptions, err)
+		err = errors.Join(dns.ErrInvalidOptions, err)
+		return nil, err
 	}
 	wireStarted := time.Now()
 	message, peer, err := dnswire.ExchangeWithPeer(attempt, address.String(),
 		dnsmessage.Question{Name: questionName, Type: kind, Class: dnsmessage.ClassINET},
 		dnswire.Dial(owner.options.DNS.DialContext),
 		dnswire.Limits{MessageBytes: owner.options.DNS.MaxMessageBytes, Records: owner.options.DNS.MaxRecords})
-	if err == nil {
-		if owner.options.DNS.Summary != nil {
-			summary.Winner = dns.SummaryResponse{
-				Server: address, Address: peer.Address,
-				Transport: peer.Transport, RCode: message.RCode,
-			}
-			summary.Responses = []dns.SummaryResponse{summary.Winner}
-		}
-		owner.options.DNS.Hooks.Exchanged(ctx, observe.ExchangeEvent{
-			Protocol: "dns", Request: kind.String(),
-			Server: address.String(), Address: peer.Address, Transport: peer.Transport,
-		}, wireStarted, nil)
+	if err != nil {
+		return message, fmt.Errorf("exchange dns probe: %w", err)
 	}
-	return message, err
+	if owner.options.DNS.Summary != nil {
+		summary.Winner = dns.SummaryResponse{
+			Server: address, Address: peer.Address,
+			Transport: peer.Transport, RCode: message.RCode,
+		}
+		summary.Responses = []dns.SummaryResponse{summary.Winner}
+	}
+	owner.options.DNS.Hooks.Exchanged(ctx, observe.ExchangeEvent{
+		Protocol: "dns", Request: kind.String(),
+		Server: address.String(), Address: peer.Address, Transport: peer.Transport,
+	}, wireStarted, nil)
+	return message, nil
 }
 
-func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) (err error) {
+func probeSummaryOutcome(message *dnsmessage.Message, name string, kind dnsmessage.Type, err error) dns.SummaryOutcome {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return dns.SummaryCanceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return dns.SummaryDeadline
+	case err != nil:
+		return dns.SummaryFailed
+	case message.RCode == dnsmessage.RCodeNameError:
+		return dns.SummaryNotFound
+	case message.RCode != dnsmessage.RCodeSuccess:
+		return dns.SummaryFailed
+	}
+	records, aliases := dnswire.Answers(message, name, kind)
+	if len(records) == 0 && len(aliases) == 0 {
+		return dns.SummaryNoData
+	}
+	return dns.SummaryAnswered
+}
+
+func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) error {
 	started := owner.options.Now()
+	var err error
 	defer func() {
 		if hook := owner.options.DNS.Observe; hook != nil {
 			owner.mu.Lock()
@@ -216,31 +251,17 @@ func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) (err er
 			})
 		}
 	}()
+	err = owner.proveQualification(ctx, address)
+	return err
+}
+
+func (owner *Owner) proveQualification(ctx context.Context, address netip.AddrPort) error {
 	namespace, err := owner.exchange(ctx, address, owner.options.Domain, dnsmessage.TypeSOA, dns.PurposeQualification)
 	if err != nil {
 		return err
 	}
-	proved := false
-	alias := false
-	if namespace.RCode == dnsmessage.RCodeSuccess {
-		for _, record := range namespace.Answers {
-			if record.Header.Class == dnsmessage.ClassINET && record.Header.Type == dnsmessage.TypeCNAME &&
-				normalize(record.Header.Name.String()) == owner.options.Domain {
-				alias = true
-			}
-			if record.Header.Class == dnsmessage.ClassINET && record.Header.Type == dnsmessage.TypeSOA &&
-				normalize(record.Header.Name.String()) == owner.options.Domain {
-				if _, ok := record.Body.(*dnsmessage.SOAResource); ok {
-					proved = true
-				}
-			}
-			if alias && proved {
-				return dns.ErrInconsistent
-			}
-		}
-	}
-	if !proved {
-		return fmt.Errorf("%w: candidate did not prove AD namespace DNS service", dns.ErrUnavailable)
+	if proofErr := namespaceEvidence(namespace, owner.options.Domain); proofErr != nil {
+		return proofErr
 	}
 	if owner.options.SkipRecursionProbe {
 		return nil
@@ -264,6 +285,34 @@ func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) (err er
 	return RecursionEvidence(response, name, kind)
 }
 
+func namespaceEvidence(response *dnsmessage.Message, name string) error {
+	if response.RCode != dnsmessage.RCodeSuccess {
+		return fmt.Errorf("%w: candidate did not prove AD namespace DNS service", dns.ErrUnavailable)
+	}
+	var proved, alias bool
+	for _, record := range response.Answers {
+		switch {
+		case matchesProbeAnswer(record.Header, name, dnsmessage.TypeCNAME):
+			alias = true
+		case matchesProbeAnswer(record.Header, name, dnsmessage.TypeSOA):
+			if _, ok := record.Body.(*dnsmessage.SOAResource); ok {
+				proved = true
+			}
+		}
+		if alias && proved {
+			return dns.ErrInconsistent
+		}
+	}
+	if !proved {
+		return fmt.Errorf("%w: candidate did not prove AD namespace DNS service", dns.ErrUnavailable)
+	}
+	return nil
+}
+
+func matchesProbeAnswer(header dnsmessage.ResourceHeader, name string, kind dnsmessage.Type) bool {
+	return header.Class == dnsmessage.ClassINET && header.Type == kind && normalize(header.Name.String()) == name
+}
+
 // RecursionEvidence validates the same bounded probe contract for candidate
 // qualification and supplementary diagnostics. It never mutates owner state.
 func RecursionEvidence(response *dnsmessage.Message, name string, kind dnsmessage.Type) error {
@@ -277,50 +326,60 @@ func RecursionEvidence(response *dnsmessage.Message, name string, kind dnsmessag
 		return fmt.Errorf("%w: candidate did not prove recursive service", dns.ErrUnavailable)
 	}
 	if response.RCode == dnsmessage.RCodeSuccess {
-		alias := false
-		for _, record := range response.Answers {
-			if record.Header.Class == dnsmessage.ClassINET && record.Header.Type == dnsmessage.TypeCNAME &&
-				normalize(record.Header.Name.String()) == name {
-				alias = true
-			}
+		if found, err := recursionAnswerEvidence(response.Answers, name, kind); found {
+			return err
 		}
-		for _, record := range response.Answers {
-			if record.Header.Class == dnsmessage.ClassINET && record.Header.Type == kind &&
-				normalize(record.Header.Name.String()) == name {
-				var address netip.Addr
-				switch body := record.Body.(type) {
-				case *dnsmessage.AResource:
-					if kind == dnsmessage.TypeA {
-						address = netip.AddrFrom4(body.A)
-					}
-				case *dnsmessage.AAAAResource:
-					if kind == dnsmessage.TypeAAAA {
-						address = netip.AddrFrom16(body.AAAA)
-					}
-				}
-				if address.IsValid() {
-					address = address.Unmap()
-					if alias {
-						return dns.ErrInconsistent
-					}
-					if !address.IsUnspecified() && !address.IsMulticast() {
-						return nil
-					}
-				}
-				return dns.ErrMalformed
-			}
-		}
-	}
-	if response.RCode != dnsmessage.RCodeSuccess && response.RCode != dnsmessage.RCodeNameError {
+	} else if response.RCode != dnsmessage.RCodeNameError {
 		return fmt.Errorf("%w: recursive response code %d", dns.ErrUnavailable, response.RCode)
 	}
+	return recursionNegativeEvidence(response, name, kind)
+}
+
+func recursionAnswerEvidence(answers []dnsmessage.Resource, name string, kind dnsmessage.Type) (bool, error) {
+	alias := slices.ContainsFunc(answers, func(record dnsmessage.Resource) bool {
+		return matchesProbeAnswer(record.Header, name, dnsmessage.TypeCNAME)
+	})
+	for _, record := range answers {
+		if !matchesProbeAnswer(record.Header, name, kind) {
+			continue
+		}
+		// The first matching address record decides the positive proof.
+		address := recursionAnswerAddress(record.Body, kind).Unmap()
+		switch {
+		case !address.IsValid():
+			return true, dns.ErrMalformed
+		case alias:
+			return true, dns.ErrInconsistent
+		case address.IsUnspecified(), address.IsMulticast():
+			return true, dns.ErrMalformed
+		default:
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func recursionAnswerAddress(body dnsmessage.ResourceBody, kind dnsmessage.Type) netip.Addr {
+	switch body := body.(type) {
+	case *dnsmessage.AResource:
+		if kind == dnsmessage.TypeA {
+			return netip.AddrFrom4(body.A)
+		}
+	case *dnsmessage.AAAAResource:
+		if kind == dnsmessage.TypeAAAA {
+			return netip.AddrFrom16(body.AAAA)
+		}
+	}
+	return netip.Addr{}
+}
+
+func recursionNegativeEvidence(response *dnsmessage.Message, name string, kind dnsmessage.Type) error {
 	// Alias-only probes are not proof of recursion for the terminal namespace.
 	for _, record := range response.Answers {
 		if record.Header.Type == dnsmessage.TypeCNAME {
 			return dns.ErrMalformed
 		}
-		if record.Header.Class == dnsmessage.ClassINET && record.Header.Type == kind &&
-			normalize(record.Header.Name.String()) == name {
+		if matchesProbeAnswer(record.Header, name, kind) {
 			return dns.ErrInconsistent
 		}
 	}
