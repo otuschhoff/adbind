@@ -3,7 +3,9 @@ package domain
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -82,6 +84,53 @@ func TestQueryFenceAndMetadataDoNotPromoteStaleMemory(t *testing.T) {
 	}
 	if value, err := d.GetNetbiosName(); value != "" || !errors.Is(err, persist.ErrCorrupt) {
 		t.Fatalf("memory bypassed corruption: %q %v", value, err)
+	}
+}
+
+func TestStrictMemberResolutionPreservesCancellation(t *testing.T) {
+	user := posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+	d := identityDomain(t, user)
+	cause := errors.New("caller stopped member resolution")
+	t.Run("expired at admission", func(t *testing.T) {
+		ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
+		defer cancel()
+		assertMemberResolutionCanceled(t, d.WithContext(ctx), user.DN, context.DeadlineExceeded, cause)
+	})
+	t.Run("canceled at publication", func(t *testing.T) {
+		parent, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		ctx := &cancellingIdentityContext{Context: parent, checks: atomic.Int64{}, cancel: func() { cancel(cause) }}
+		const initialChecks = 1 << 30
+		ctx.checks.Store(initialChecks)
+		view := d.WithContext(ctx)
+		if name, err := view.ResolveMemberName(user.DN); name != "alice" || err != nil {
+			t.Fatalf("warm member resolution = %q, %v; want alice", name, err)
+		}
+		ctx.checks.Store(initialChecks - ctx.checks.Load())
+		assertMemberResolutionCanceled(t, view, user.DN, context.Canceled, cause)
+	})
+}
+
+func TestStrictMemberResolutionChecksCancellationBeforeCacheRead(t *testing.T) {
+	user := posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+	d := identityDomain(t, user)
+	if err := persist.Global().Close(); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("caller stopped before reading member record")
+	parent, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	ctx := &cancellingIdentityContext{Context: parent, checks: atomic.Int64{}, cancel: func() { cancel(cause) }}
+	// Pass lookup admission, then cancel before touching the closed store.
+	ctx.checks.Store(2)
+	assertMemberResolutionCanceled(t, d.WithContext(ctx), user.DN, context.Canceled, cause)
+}
+
+func assertMemberResolutionCanceled(t *testing.T, d *Domain, dn string, status, cause error) {
+	t.Helper()
+	name, err := d.ResolveMemberName(dn)
+	if name != "" || !errors.Is(err, status) || !errors.Is(err, cause) {
+		t.Fatalf("member resolution = %q, %v; want no name and both %v and %v", name, err, status, cause)
 	}
 }
 

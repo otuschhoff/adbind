@@ -10,6 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 // QueryFence detects store replacement, writes and cache-policy changes across
@@ -53,7 +54,8 @@ func (d *Domain) QueryCheckpoint(ctx context.Context) (func(context.Context) err
 // ResolveMemberName is the strict public-query alternative to the best-effort
 // DN hint API. Nested groups and unresolved/foreign members are not dropped.
 func (d *Domain) ResolveMemberName(dn string) (string, error) {
-	if err := d.queryContext().Err(); err != nil {
+	ctx := d.queryContext()
+	if err := ldapContextError(ctx); err != nil {
 		return "", err
 	}
 	parsed, err := ldap.ParseDN(dn)
@@ -61,7 +63,7 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
 	}
 	validate := func(entry *ldap.Entry) (string, error) {
-		if err := d.queryContext().Err(); err != nil {
+		if err := ldapContextError(ctx); err != nil {
 			return "", err
 		}
 		if entry == nil {
@@ -80,11 +82,15 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 		if strings.TrimSpace(name) == "" {
 			return "", &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
 		}
-		return strings.ToLower(name), nil
+		name = strings.ToLower(name)
+		if err := ldapContextError(ctx); err != nil {
+			return "", err
+		}
+		return name, nil
 	}
-	record, found, err := ldapcache.LoadObjectRecordByDN(dn)
+	record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
 	if err != nil {
-		return "", fmt.Errorf("member record: %w", err)
+		return "", fmt.Errorf("member record: %w", withIdentityStoreContextCause(ctx, err))
 	}
 	if found {
 		return validate(recordToEntry(record))
