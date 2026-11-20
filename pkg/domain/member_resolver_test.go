@@ -212,6 +212,48 @@ func TestDNIndexVerificationCapsPendingWork(t *testing.T) {
 	}
 }
 
+func TestDNIndexVerificationPreservesAdmissionOrder(t *testing.T) {
+	const batchSize = 256
+	const nextDN = "cn=next,dc=example,dc=test"
+	d := identityDomain(t)
+	d.idx.store = nil
+	dns := make([]string, batchSize+1)
+	for i := range dns {
+		dns[i] = fmt.Sprintf("cn=verify-%d,dc=example,dc=test", i)
+		d.scheduleDNIndexVerification(t.Context(), dns[i])
+	}
+	// A repeated hit must not move the oldest DN to the back.
+	d.scheduleDNIndexVerification(t.Context(), " "+strings.ToUpper(dns[0])+" ")
+
+	d.runDNIndexVerificationBatch(batchSize)
+	for _, dn := range dns[:batchSize] {
+		if _, ok := d.dnSAMVerifyLast[dn]; !ok {
+			t.Fatalf("first batch did not take older DN %q", dn)
+		}
+	}
+	oldest := dns[batchSize]
+	if _, ok := d.dnSAMVerifyPending[oldest]; !ok {
+		t.Fatal("first batch did not leave the newest DN pending")
+	}
+
+	d.scheduleDNIndexVerification(t.Context(), nextDN)
+	d.runDNIndexVerificationBatch(1)
+	if _, ok := d.dnSAMVerifyLast[oldest]; !ok {
+		t.Fatal("a new arrival overtook an already pending DN")
+	}
+	if _, ok := d.dnSAMVerifyPending[nextDN]; !ok {
+		t.Fatal("new arrival did not remain pending")
+	}
+
+	d.runDNIndexVerificationBatch(batchSize)
+	if _, ok := d.dnSAMVerifyLast[nextDN]; !ok {
+		t.Error("final batch did not take the new arrival")
+	}
+	if got := len(d.dnSAMVerifyPending); got != 0 {
+		t.Errorf("pending after final batch = %d; want 0", got)
+	}
+}
+
 func TestDNIndexVerificationStartsOneWorker(t *testing.T) {
 	d := identityDomain(t)
 	d.idx.store = nil
@@ -302,7 +344,7 @@ func TestDNIndexVerificationStopsWithDomain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(d.dnSAMVerifyPending)+len(d.dnSAMVerifyLast) != 0 {
+	if len(d.dnSAMVerifyPending)+len(d.dnSAMVerifyQueue)+len(d.dnSAMVerifyLast) != 0 {
 		t.Error("shutdown retained verification queue or throttle state")
 	}
 	d.runDNIndexVerificationBatch(1)

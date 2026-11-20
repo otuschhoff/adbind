@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -275,14 +276,13 @@ func (d *Domain) scheduleDNIndexVerification(ctx context.Context, dn string) {
 		return
 	}
 	d.dnSAMVerifyPending[dn] = struct{}{}
+	d.dnSAMVerifyQueue = append(d.dnSAMVerifyQueue, dn)
 }
 
 func (d *Domain) runDNIndexVerificationBatch(limit int) {
 	if limit <= 0 {
 		return
 	}
-
-	dns := make([]string, 0, limit)
 
 	d.dnSAMVerifyMu.Lock()
 	ctx := d.lifecycleCtx
@@ -296,13 +296,12 @@ func (d *Domain) runDNIndexVerificationBatch(limit int) {
 			delete(d.dnSAMVerifyLast, dn)
 		}
 	}
-	for dn := range d.dnSAMVerifyPending {
-		dns = append(dns, dn)
+	count := min(limit, len(d.dnSAMVerifyQueue))
+	dns := slices.Clone(d.dnSAMVerifyQueue[:count])
+	d.dnSAMVerifyQueue = slices.Delete(d.dnSAMVerifyQueue, 0, count)
+	for _, dn := range dns {
 		delete(d.dnSAMVerifyPending, dn)
 		d.dnSAMVerifyLast[dn] = now
-		if len(dns) >= limit {
-			break
-		}
 	}
 	d.dnSAMVerifyMu.Unlock()
 

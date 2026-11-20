@@ -2976,6 +2976,24 @@ focused race repetitions, Go diagnostics, scoped vet, Linux builds,
 Windows amd64 compile-only tests, and Linux/Windows changed-line lint
 passed.
 
+#### FIFO DN verification
+
+At `f7a9467`, the verifier selected pending DNs in map iteration order,
+so newer work could overtake older admissions. The
+[verifier](pkg/domain/member_resolver.go) now takes DNs in admission
+order. A duplicate hit does not change a DN's position. The 1,024-entry
+cap, skip-new policy, 256-entry tick limit, dequeue-based throttle, and
+separate LDAP cache sync loop are unchanged.
+
+An [offline regression](pkg/domain/member_resolver_test.go) reproduced
+an older DN being skipped in the first batch. It now checks the
+256-entry boundary, duplicate admission, and that a new arrival stays
+behind a DN left from the previous batch. Shutdown coverage checks that
+the ordered backlog is cleared. Shuffled normal and race suites for
+domain, handlers, and identity query, twenty focused race repetitions,
+scoped vet, Linux command builds, Windows amd64 compile-only tests, and
+Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
