@@ -2318,6 +2318,12 @@ errors while preserving their causes, and tightened the offline wire
 fixtures. This closes the 45 topology lint findings without changing the
 public DNS API or relaxing the lint policy.
 
+The general-purpose DNS client follow-up cleared all 91 baseline findings
+in `ad/dns` on Linux and Windows amd64. The frozen public DNS API
+fingerprint is unchanged, and the delegation contract still requires
+the shared DNS race engine. The blocking lint policy is unchanged;
+internal DNS packages are outside this batch.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

@@ -11,13 +11,16 @@ import (
 // with independently validated addresses from the other family.
 type FamilyFailureHandling uint8
 
+// Family failure policies permit or reject partial address results.
 const (
 	AllowPartial FamilyFailureHandling = iota
 	RejectPartial
 )
 
+// AddressPreference determines which address family is queried and returned first.
 type AddressPreference uint8
 
+// Address preferences select which IP family is returned first.
 const (
 	PreferIPv4 AddressPreference = iota
 	PreferIPv6
@@ -94,21 +97,26 @@ func (policy HostPolicy) rejects(err error) bool {
 	if errors.Is(err, ErrNotFound) {
 		return policy.OnNXDOMAIN == RejectPartial
 	}
-	switch cause := err.(type) {
-	case negativeEvidence:
-		return false
-	case *Failure:
-		return policy.rejects(cause.Cause)
-	case interface{ Unwrap() []error }:
-		for _, child := range cause.Unwrap() {
-			// Query joins ErrUnavailable as an envelope around the actual
-			// endpoint failures, not as an additional service failure.
-			if child != ErrUnavailable && policy.rejects(child) {
-				return true
-			}
-		}
-		return false
+	// Strip the DNS endpoint wrapper, but leave transport wrappers intact
+	// so their own timeout classification takes precedence over their cause.
+	if failure, ok := errors.AsType[*Failure](err); ok && errors.Is(failure, err) {
+		return policy.rejects(failure.Cause)
 	}
+	if errors.Unwrap(err) == nil {
+		if joined, ok := errors.AsType[interface {
+			error
+			Unwrap() []error
+		}](err); ok {
+			return policy.rejectsJoined(joined.Unwrap())
+		}
+		if _, ok := errors.AsType[negativeEvidence](err); ok {
+			return false
+		}
+	}
+	return policy.rejectsLeaf(err)
+}
+
+func (policy HostPolicy) rejectsLeaf(err error) bool {
 	if errors.Is(err, ErrMalformed) || errors.Is(err, ErrInconsistent) {
 		return policy.OnMalformed == RejectPartial
 	}
@@ -117,4 +125,15 @@ func (policy HostPolicy) rejects(err error) bool {
 		return policy.OnTimeout == RejectPartial
 	}
 	return policy.OnFailure == RejectPartial
+}
+
+func (policy HostPolicy) rejectsJoined(children []error) bool {
+	for _, child := range children {
+		// Query's bare ErrUnavailable is an envelope, not another failure.
+		// Match from the sentinel so wrapped endpoint failures are not skipped.
+		if !errors.Is(ErrUnavailable, child) && policy.rejects(child) {
+			return true
+		}
+	}
+	return false
 }

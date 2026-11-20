@@ -12,8 +12,10 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
+// SummaryPurpose identifies which policy and attribution apply to DNS work.
 type SummaryPurpose string
 
+// Purposes supported by the DNS client.
 const (
 	PurposeApplication   SummaryPurpose = "application"
 	PurposeDiscovery     SummaryPurpose = "discovery"
@@ -31,8 +33,10 @@ func WithPurpose(ctx context.Context, purpose SummaryPurpose) context.Context {
 	return dnswire.WithPurpose(ctx, string(purpose))
 }
 
+// SummaryOutcome classifies completion without exposing raw errors.
 type SummaryOutcome string
 
+// Outcomes reported for a question or rejected lookup.
 const (
 	SummaryAnswered SummaryOutcome = "answered"
 	SummaryNotFound SummaryOutcome = "not_found"
@@ -121,8 +125,9 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 	if err == nil {
 		current, err = client.begin(ctx)
 	}
-	if hook := client.options.Summary; hook != nil {
-		if err != nil {
+	hook := client.options.Summary
+	if err != nil {
+		if hook != nil {
 			if query.Name.Length != 0 {
 				name = query.Name.String()
 			}
@@ -131,11 +136,13 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 				Operation: stage, Purpose: summaryPurpose(ctx), Name: name, Type: kind,
 				Duration: time.Since(started), Outcome: summaryOutcome(err),
 			})
-		} else {
-			current.lookupID, current.stage = dnswire.ObservationID(), stage
 		}
+		return query, current, err
 	}
 	if current != nil {
+		if hook != nil {
+			current.lookupID, current.stage = dnswire.ObservationID(), stage
+		}
 		if trace, ok := dnswire.Trace(ctx); ok {
 			current.lookupID = trace.LookupID
 		}
