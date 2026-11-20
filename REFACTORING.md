@@ -2358,6 +2358,13 @@ site lookup, and address validation were separated without changing the
 public API or selection policy. The discovery subpackages are separate
 batches.
 
+The discovery ADDNS adapter follow-up cleared 24 baseline findings in
+`ad/discovery/addns` on Linux and Windows amd64. Cache admission, producer
+publication, and caller drain are separated without changing cache
+invalidation or discovery host policy. The public API and blocking
+lint policy are unchanged. Local exceptions retain exact owner and
+context errors and limit a test fixture to the address families it models.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

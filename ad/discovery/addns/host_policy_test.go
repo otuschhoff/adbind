@@ -39,9 +39,9 @@ func TestDiscoveryPoliciesSurviveAdapterAndCache(t *testing.T) {
 				t.Fatal("discovery preference leaked into application", result, err)
 			}
 			for range 2 {
-				addresses, err := resolver.LookupHost(t.Context(), "dc.example.test")
-				if err != nil || len(addresses) != 2 || addresses[0] != "2001:db8::53" {
-					t.Fatal("adapter/cache lost discovery preference", addresses, err)
+				addresses, lookupErr := resolver.LookupHost(t.Context(), "dc.example.test")
+				if lookupErr != nil || len(addresses) != 2 || addresses[0] != "2001:db8::53" {
+					t.Fatal("adapter/cache lost discovery preference", addresses, lookupErr)
 				}
 			}
 			locator := cachedLocator(t, resolver, "", nil)
