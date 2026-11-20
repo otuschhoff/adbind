@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/netip"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -39,8 +38,8 @@ func TestHostPoliciesSeparateBootstrapAndApplication(t *testing.T) {
 			if err != nil || len(result.Servers) == 0 {
 				t.Fatal("application policy leaked into bootstrap", result, err)
 			}
-			if result, err := client.LookupHost(t.Context(), "relay."+d3Domain); !errors.Is(err, dns.ErrMalformed) || len(result.Addresses) != 0 {
-				t.Fatal("application policy not enforced by lazy data owner", result, err)
+			if lookup, lookupErr := client.LookupHost(t.Context(), "relay."+d3Domain); !errors.Is(lookupErr, dns.ErrMalformed) || len(lookup.Addresses) != 0 {
+				t.Fatal("application policy not enforced by lazy data owner", lookup, lookupErr)
 			}
 			resultHost, err := client.LookupHost(dns.WithPurpose(t.Context(), dns.PurposeDiscovery), "relay."+d3Domain)
 			if err != nil || len(resultHost.Addresses) != 1 || len(resultHost.Issues) == 0 {
@@ -126,10 +125,10 @@ func TestDiagnosticIPv6PreferenceIsIndependent(t *testing.T) {
 		options.DNS.HostPolicies.Diagnostic.Preference = dns.PreferIPv6
 	})
 	_, original := client.LookupHost(t.Context(), externalHost)
-	receipt(t, original)
+	_ = receipt(t, original)
 	before := client.Snapshot()
 	report := client.Diagnose(t.Context(), original)
-	if !report.Ran || report.Outcome != DiagnosticAnswered || !reflect.DeepEqual(before, client.Snapshot()) {
+	if !report.Ran || report.Outcome != DiagnosticAnswered || !equalSnapshots(before, client.Snapshot()) {
 		t.Fatal("IPv6 diagnostic failed or changed topology/health", report)
 	}
 	log.mu.Lock()

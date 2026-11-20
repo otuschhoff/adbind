@@ -500,10 +500,10 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 		result.Outcome, summaryOutcome = DiagnosticCanceledOutcome, dns.SummaryCanceled
 	case errors.Is(probeErr, context.DeadlineExceeded):
 		result.Outcome, summaryOutcome = DiagnosticDeadlineOutcome, dns.SummaryDeadline
-	case probeErr == nil:
+	case probeErr == nil && message != nil:
 		result.ProbeFailure = ""
-		switch {
-		case message.RCode == dnsmessage.RCodeNameError:
+		switch message.RCode {
+		case dnsmessage.RCodeNameError:
 			result.Outcome, summaryOutcome = DiagnosticNotFound, dns.SummaryNotFound
 		default:
 			result.Outcome, summaryOutcome = DiagnosticAnswered, dns.SummaryAnswered

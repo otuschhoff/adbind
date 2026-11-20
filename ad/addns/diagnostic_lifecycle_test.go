@@ -3,7 +3,6 @@ package addns
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -74,7 +73,7 @@ func TestDiagnosticProbeOutcomesDoNotReplaceFailure(t *testing.T) {
 			if !report.Ran || report.Outcome != wantOutcome || report.ProbeFailure != wantFailure ||
 				report.Attempts != attempts || report.ServersQueried != 1 || report.Duration < 0 ||
 				report.Original.Kind != FailureRefused || !errors.Is(original, cause) ||
-				!reflect.DeepEqual(snapshot, c.Snapshot()) {
+				!equalSnapshots(snapshot, c.Snapshot()) {
 				t.Fatal("probe changed original failure/health or lost outcome", report)
 			}
 			if mode == "timeout" && report.Duration <= 0 {
@@ -104,7 +103,7 @@ func TestDiagnosticRespectsOriginalDeadlineEvenWithNewContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancel()
 	_, original := c.LookupHost(ctx, externalHost)
-	receipt(t, original)
+	_ = receipt(t, original)
 	<-ctx.Done()
 	before := f.dials.Load()
 	if report := c.Diagnose(t.Context(), original); report.Ran || report.Skip != DiagnosticDeadline ||
@@ -142,7 +141,7 @@ func TestDiagnosticCancellationCloseAndRetirement(t *testing.T) {
 			originalContext, cancelOriginal := context.WithCancel(t.Context())
 			defer cancelOriginal()
 			_, original := c.LookupHost(originalContext, externalHost)
-			receipt(t, original)
+			_ = receipt(t, original)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			done := make(chan DiagnosticResult, 1)
@@ -211,13 +210,13 @@ func TestDiagnosticSkipsRetiredEndpointAndAdmissionCapacity(t *testing.T) {
 			var expected DiagnosticSkipReason
 			switch mode {
 			case "retired":
-				receipt(t, original)
+				_ = receipt(t, original)
 				f.setMembers(d3Two)
 				f.advance(2 * time.Second)
 				d3Warm(t, c)
 				expected = DiagnosticRetired
 			case "capacity":
-				receipt(t, original)
+				_ = receipt(t, original)
 				current, err := c.begin(t.Context(), false)
 				if err != nil {
 					t.Fatal(err)
@@ -272,7 +271,7 @@ func TestDiagnosticCannotBypassOriginalCallerCancellation(t *testing.T) {
 	c, _ := optimisticClient(t, f, true, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	_, original := c.LookupHost(ctx, externalHost)
-	receipt(t, original)
+	_ = receipt(t, original)
 	cancel()
 	before := f.dials.Load()
 	if report := c.Diagnose(t.Context(), original); report.Ran || report.Skip != DiagnosticCanceled || f.dials.Load() != before {

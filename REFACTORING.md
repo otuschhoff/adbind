@@ -848,7 +848,7 @@ No live directory run is required or authorized.
 
 **Source:** `cd652ef` plus the preceding uncommitted diagnostic follow-ups.
 After explicit approval, the command tree moved into a private
-[constructor](cmd/krbdiag/main.go), with seven help/argument/error controls.
+constructor, with seven help/argument/error controls.
 Complete diagnostic normal/race tests and vet passed for that structural step
 before adding cancellation behavior. Command registration, local flags and
 defaults, argument validation, usage/error silencing and main's exit behavior
@@ -901,7 +901,7 @@ execution is claimed. All pending edits remain uncommitted/unpushed.
 #### Kerberos diagnostic KDC SRV cancellation and socket ownership
 
 **Source:** `cd652ef` plus the preceding uncommitted diagnostic follow-ups.
-After explicit approval, [KDC discovery](cmd/krbdiag/main.go) now receives the
+After explicit approval, KDC discovery now receives the
 handler context at the legacy, joined-realm and cross-realm lookup sites.
 Shared cancellation-cause extraction was qualified before changing discovery.
 Pre-canceled/expired discovery performs zero lookup calls; after dispatch,
@@ -968,7 +968,7 @@ All pending edits remain uncommitted/unpushed.
 #### Kerberos diagnostic LDAP-server discovery cancellation
 
 **Source:** `cd652ef` plus the preceding uncommitted diagnostic follow-ups.
-After explicit approval, [LDAP-server discovery](cmd/krbdiag/main.go) now uses
+After explicit approval, LDAP-server discovery now uses
 the same operation-owned Go resolver and handler context as KDC discovery.
 The KDC pre/post-lookup checks and wrapping first moved into a private shared
 SRV boundary; complete diagnostic normal/race tests and vet passed before
@@ -996,7 +996,7 @@ wrapper-level retry, alternate endpoint selection or new default timeout is
 added. Pinned URL behavior is unchanged; context is used only if this phase
 needs server discovery, not yet for its protected dial/bind.
 
-Twenty-one additional [controls](cmd/krbdiag/main_test.go) comprise fifteen
+Twenty-one additional controls comprise fifteen
 additional shared-cancellation cases (seven KDC cases plus fourteen LDAP cases,
 against six prior KDC cases), four LDAP failure-classification cases and two
 actual LDAP-phase cancellation cases. Both TLS flag values are covered.
@@ -2283,6 +2283,14 @@ those two tests excluded. The optional Linux integration package still
 has its pre-existing compile errors. The malformed, build-ignored
 `test_protocol.go` scratch file remains outside the lint gate.
 
+The ADDNS correctness follow-up cleared the scoped `govet`, `staticcheck`,
+`nilaway`, and `errcheck` reports on Linux and Windows amd64. Missing DNS
+responses now fail as malformed where a response is required. The DNS
+inventory check retains its original fingerprint and normalizes only the
+grouping of qualified router aliases, preserving their names and targets.
+The canonical plan is back within the existing inline-link budget after
+consolidating duplicate source references. Neither contract is skipped.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
@@ -2336,7 +2344,7 @@ run; no live directory was used.
 
 #### Legacy LDAP constructor socket deadline
 
-At `a9cefe7`, the [legacy constructor](pkg/ldapclient/ad_client.go)
+At `a9cefe7`, the legacy constructor
 ignored failure to set its setup deadline after the protected transport
 returned. It now closes the connection and returns the typed deadline error
 before any remaining constructor authentication or client publication.
@@ -2362,7 +2370,7 @@ platforms also passed.
 
 #### Legacy LDAP constructor cleanup errors
 
-At `ec8a7f2`, the [legacy constructor](pkg/ldapclient/ad_client.go)
+At `ec8a7f2`, the legacy constructor
 discarded synchronous LDAP close errors on several failure paths, including
 anonymous bind rejection and setup deadline clearing. Failed construction
 now retains the setup cause and, when returned by LDAP close, the typed
@@ -2386,7 +2394,7 @@ changed-line lint on both platforms passed. No live directory was used.
 
 #### Legacy LDAP password-authentication cancellation causes
 
-At `87bbccd`, [legacy password authentication](pkg/ldapclient/ad_client.go)
+At `87bbccd`, legacy password authentication
 returned the standard context status but lost a custom cancellation cause
 during bind-target lookup, auth-connection dial, or password bind. Callers
 can now match both with `errors.Is`. Lookup cancellation retains its
@@ -2572,7 +2580,7 @@ platform, with the same multiset as the pre-change baseline.
 
 #### Legacy LDAP password-bind cancellation cleanup ownership
 
-At `dfc61d0`, [legacy password authentication](pkg/ldapclient/ad_client.go)
+At `dfc61d0`, legacy password authentication
 joined the cancellation callback but then unconditionally closed the
 dedicated bind connection again. The callback had already interrupted
 the raw socket and closed the LDAP/TLS owner, so the deferred close issued
@@ -2596,7 +2604,7 @@ Linux/Windows changed-line lint passed. No live directory was used.
 
 #### Legacy LDAP password-bind setup error provenance
 
-At `d43a6e5`, [legacy password authentication](pkg/ldapclient/ad_client.go)
+At `d43a6e5`, legacy password authentication
 replaced a dedicated connection setup failure with the caller's context
 status whenever the context had finished. This hid independent dial
 failures and discarded cleanup errors even when setup reported actual
@@ -2624,7 +2632,7 @@ At `303b841`, successful installation of the dedicated password-bind
 deadline could hand a connection to the bind path even though the
 context was canceled during the setter. The bind path then raced its
 asynchronous interrupt and discarded the synchronous cleanup error.
-The [connection constructor](pkg/ldapclient/ad_client.go) now checks the
+The connection constructor now checks the
 context after a successful install. On cancellation it closes through
 the LDAP owner and returns an error without handing off the connection.
 Once setup has completed, in-flight cancellation still uses the raw
@@ -2667,7 +2675,7 @@ amd64 compile-only tests, and Linux/Windows changed-line lint passed.
 
 #### Legacy LDAP password-bind cleanup after completion
 
-At `86aed40`, [legacy password authentication](pkg/ldapclient/ad_client.go)
+At `86aed40`, legacy password authentication
 interrupted the raw socket even when the bind had already returned and
 the cancellation callback had not started. It now closes through LDAP
 in that case. If the callback has started, authentication still joins
@@ -3012,7 +3020,7 @@ compile-only checks, and Linux/Windows changed-line lint passed.
 
 At `7720eb8`, a canceled DN-to-sAMAccountName lookup could suppress the
 returned name but still queue verification or update a cache hint. The
-[resolver](pkg/domain/member_resolver.go) now passes the request context
+resolver now passes the request context
 to both durable point reads, checks cancellation under the verification
 queue lock, and checks before admitting a hint update or starting an
 LDAP search. It still returns an empty string on cancellation and keeps
@@ -3020,7 +3028,7 @@ the same lookup order, store selection, and background verification.
 Cancellation cannot interrupt a synchronous store read or undo an
 already-admitted side effect.
 
-[Offline tests](pkg/domain/member_resolver_test.go) cover cancellation
+Offline tests cover cancellation
 before and after a durable read and at verification and hint admission,
 with uncanceled controls for the exact queued DN and cached name.
 Shuffled normal and race suites for domain, handlers, and identity query,
@@ -3033,7 +3041,7 @@ changed-line lint passed.
 At `49c96aa`, a cache-first DN lookup could still queue verification
 after `Close`, and the verification batch had no domain cancellation
 boundary. Its LDAP fallback could keep `Close` waiting for the search
-timeout. The [worker](pkg/domain/member_resolver.go) now registers
+timeout. The worker now registers
 against the stop fence and uses the domain lifecycle context, not the
 context of the request that queued the work. [Close](pkg/domain/domain.go)
 discards the pending queue and throttle history. An active batch checks
@@ -3042,7 +3050,7 @@ Foreground cached lookups, verification order, and throttle timing are
 unchanged. Cancellation does not interrupt a synchronous cache read or
 roll back a hint update already admitted.
 
-[Offline tests](pkg/domain/member_resolver_test.go) reproduced the
+Offline tests reproduced the
 post-stop admission and stale-hint update, and held a single verification
 search unanswered on a loopback StartTLS peer to check that `Close`
 cancels and joins the batch without waiting for the LDAP operation
@@ -3055,13 +3063,13 @@ changed-line lint passed.
 
 At `b847070`, the DN verifier retained one throttle timestamp for every
 distinct DN it had processed until the domain closed. Each
-[verification batch](pkg/domain/member_resolver.go) now removes expired
+verification batch now removes expired
 timestamps under the queue lock, even when no work is pending. A DN
 remains suppressed for two minutes after it is dequeued, and becomes
 eligible at the exact two-minute boundary. Pending queue admission and
 the number of entries processed per tick are unchanged.
 
-A [synthetic-clock regression](pkg/domain/member_resolver_test.go)
+A synthetic-clock regression
 reproduced the retention and checks the boundary against a timestamp
 one nanosecond newer. Shuffled normal and race suites for domain,
 handlers, and identity query, twenty focused race repetitions, Go
@@ -3073,11 +3081,11 @@ and Linux/Windows changed-line lint passed.
 At `c7ab6a4`, repeated startup could register multiple DN verification
 workers on the same domain. Each worker had its own ticker, so the first
 tick could dequeue more than the intended 256 DNs. The
-[startup guard](pkg/domain/member_resolver.go) now allows only one
+startup guard now allows only one
 worker per domain lifecycle, including across request-scoped views,
 under the same lock that fences startup against shutdown.
 
-The [offline regression](pkg/domain/member_resolver_test.go) reproduced
+The offline regression reproduced
 257 dequeues on the first tick. It now verifies that concurrent starts
 dequeue 256 DNs on the first tick and leave the last DN for the next
 tick. Shuffled normal and race suites for domain, handlers, and identity
@@ -3088,14 +3096,14 @@ passed.
 #### Bounded pending DN verification
 
 At `499f69a`, the per-tick batch limit did not limit the pending
-backlog. The [verifier](pkg/domain/member_resolver.go) now admits at
+backlog. The verifier now admits at
 most 1,024 pending DNs per domain. When full, it skips new verification
 requests without evicting queued DNs or changing the foreground lookup
 result. A later cache hit can queue a skipped DN once there is room.
 The batch size, throttle, and separate LDAP cache sync loop are
 unchanged.
 
-An [offline regression](pkg/domain/member_resolver_test.go) reproduced
+An offline regression reproduced
 admission of a 1,025th DN. It now checks the exact cap, the cached name
 returned at capacity, and readmission after one slot opens. Shuffled
 normal and race suites for domain, handlers, and identity query, twenty
@@ -3107,12 +3115,12 @@ passed.
 
 At `f7a9467`, the verifier selected pending DNs in map iteration order,
 so newer work could overtake older admissions. The
-[verifier](pkg/domain/member_resolver.go) now takes DNs in admission
+verifier now takes DNs in admission
 order. A duplicate hit does not change a DN's position. The 1,024-entry
 cap, skip-new policy, 256-entry tick limit, dequeue-based throttle, and
 separate LDAP cache sync loop are unchanged.
 
-An [offline regression](pkg/domain/member_resolver_test.go) reproduced
+An offline regression reproduced
 an older DN being skipped in the first batch. It now checks the
 256-entry boundary, duplicate admission, and that a new arrival stays
 behind a DN left from the previous batch. Shutdown coverage checks that
@@ -3126,13 +3134,13 @@ Linux/Windows changed-line lint passed.
 At `28d8d1c`, the LDAP fallback applied the first result's name and POSIX
 ID hints to the requested DN, and the general searcher could cache all
 returned objects before the verifier inspected the reply. The
-[verifier](pkg/domain/member_resolver.go) now requires one entry with a
+verifier now requires one entry with a
 matching parsed DN and no referrals before updating either the projected
 object cache or the requested DN's hints. The base-object search,
 attribute projection, LDAP counter, and best-effort writes for valid
 replies are retained. The separate LDAP cache sync loop is unchanged.
 
-A [loopback StartTLS regression](pkg/domain/member_resolver_test.go)
+A loopback StartTLS regression
 reproduced both incorrect hint updates and unexpected durable objects
 for wrong-DN and multi-entry replies. It also checks empty results,
 referrals accompanying an entry, and acceptance of an equivalent DN
@@ -3145,13 +3153,13 @@ compile-only tests, and Linux/Windows changed-line lint passed.
 
 At `411d254`, the foreground DN-to-name fallback still accepted the first
 LDAP result and cached returned objects before checking their identity.
-The [resolver](pkg/domain/member_resolver.go) now shares the verifier's
+The resolver now shares the verifier's
 base-object reply validation: exactly one matching parsed DN and no
 referrals are required before updating the projected object cache or
 publishing a name hint. Cache-first lookup order, the request projection,
 and the lowercase string-only return contract are unchanged.
 
-A [loopback StartTLS regression](pkg/domain/member_resolver_test.go)
+A loopback StartTLS regression
 reproduced incorrect returns and writes for wrong-DN, multi-entry, and
 referral replies. It also checks empty results, equivalent DN spelling,
 and one search per lookup. Shuffled normal and race suites for domain,
@@ -3164,14 +3172,14 @@ tests, and Linux/Windows changed-line lint passed.
 At `2c588b6`, the live UID/GID-by-DN lookup cached base-search entries
 before checking response cardinality or DN identity. A reply with a
 matching entry and a referral could also return a GID. The
-[resolver](pkg/domain/member_resolver.go) now uses the shared base-object
+resolver now uses the shared base-object
 validation before projected-cache admission. Missing or ambiguous
 entries keep their typed errors; a referral accompanying a successful
 search is an invalid mapping. LDAP errors and context causes are retained.
 The existing projection, POSIX attribute and class checks, and reverse
 lookups are unchanged.
 
-A [loopback StartTLS regression](pkg/domain/member_resolver_test.go)
+A loopback StartTLS regression
 reproduced cache writes for wrong-DN and multi-entry replies and the
 incorrect success for a referred reply. It also checks a reply with no
 entry and successful primary GID resolution, each with one base search.
@@ -3254,7 +3262,7 @@ lint passed.
 
 #### Validate legacy supplementary group reply DNs
 
-At `47131b7`, the legacy [supplementary group lookup](pkg/sidlookup/lookup.go)
+At `47131b7`, the legacy supplementary group lookup
 could accept an unrelated group if both the `memberOf` lookup and the
 reverse GID lookup returned that same group. It now compares the parsed
 reply DN with the referenced DN before checking security flags or POSIX
@@ -3273,7 +3281,7 @@ lint passed.
 
 #### Deduplicate equivalent supplementary group DNs
 
-At `8e98134`, the [supplementary group lookup](pkg/sidlookup/lookup.go)
+At `8e98134`, the supplementary group lookup
 could validate two spellings of the same group DN, then report a GID
 conflict because deduplication compared the raw strings. Deduplication
 now uses the same parsed DN comparison as reply validation. Distinct
@@ -3292,7 +3300,7 @@ and Linux/Windows changed-line lint passed.
 
 At `c1377cd`, an empty or malformed `memberOf` DN triggered a group
 search. An empty reply then reported `ErrIdentityNotFound`, masking
-the invalid mapping. The [legacy lookup](pkg/sidlookup/lookup.go)
+the invalid mapping. The legacy lookup
 now validates each membership DN before issuing its search and reuses
 the parsed DN for reply validation and GID deduplication. Valid
 memberships keep their existing filters, search order, and counts.
@@ -3306,7 +3314,7 @@ Linux/Windows changed-line lint passed.
 
 #### Reject ranged attributes in supplementary group replies
 
-At `ab60925`, the [legacy supplementary group lookup](pkg/sidlookup/lookup.go)
+At `ab60925`, the legacy supplementary group lookup
 could silently omit a group when its reply carried `groupType` or
 `gidNumber` with a range option. The plain attribute lookup treated
 the ranged value as absent. The lookup now rejects either range
@@ -3323,7 +3331,7 @@ tests, and changed-line lint passed.
 
 #### Reject ambiguous supplementary group types
 
-At `f8a2774`, the [legacy supplementary group lookup](pkg/sidlookup/lookup.go)
+At `f8a2774`, the legacy supplementary group lookup
 used only the first `groupType` value, so conflicting security and
 distribution values could include or omit the same group depending on
 their order. The lookup now uses the existing single-value validator
@@ -3355,7 +3363,7 @@ compile-only tests, and Linux/Windows changed-line lint passed.
 
 #### Validate alias group type reply shape
 
-At `be444e8`, [legacy alias expansion](pkg/sidlookup/lookup.go)
+At `be444e8`, legacy alias expansion
 ignored ranged `groupType` values and used only the first value when
 multiple were present. It now rejects ranged values with
 `ErrInvalidMapping` and multiple values with `ErrAmbiguousMapping`
@@ -3372,7 +3380,7 @@ passed.
 
 #### Reject conflicting DNs for a repeated alias SID
 
-At `2b6b774`, [legacy alias expansion](pkg/sidlookup/lookup.go)
+At `2b6b774`, legacy alias expansion
 returned one SID successfully when two qualifying groups with different
 DNs claimed it. It now checks repeated SIDs against the first entry
 using parsed DN equality. Conflicting DNs return `ErrAmbiguousMapping`
@@ -3387,13 +3395,13 @@ amd64 compilation, and Linux/Windows changed-line lint passed.
 
 #### Reject ranged objectSid in alias replies
 
-At `b357d25`, [legacy alias expansion](pkg/sidlookup/lookup.go)
+At `b357d25`, legacy alias expansion
 ignored a ranged `objectSid` if a plain value was also present and
 misclassified a ranged-only reply as missing. For qualifying groups,
 either shape now returns `ErrInvalidMapping` for `objectSid`. Group-type
 filtering and deduplication of valid aliases are unchanged.
 
-The [offline regression](pkg/sidlookup/incomplete_test.go) reproduced both
+The offline regression reproduced both
 cases and verifies no partial aliases even after a valid candidate and
 exactly three searches. Shuffled normal and race suites for `sidlookup`
 and `ldapclient`, twenty focused race repetitions, Go diagnostics,
@@ -3402,13 +3410,13 @@ lint passed.
 
 #### Reject ranged objectSid in token membership replies
 
-At `3a53076`, [legacy token expansion](pkg/sidlookup/lookup.go)
+At `3a53076`, legacy token expansion
 ignored a ranged `objectSid` alongside a plain value at either read
 stage, and treated a ranged-only reply as missing. Both stages now use
 the same SID shape validation as alias expansion. Either ranged reply
 returns `ErrInvalidMapping` for `objectSid` and no SID memberships.
 
-The [offline regression](pkg/sidlookup/incomplete_test.go) reproduced
+The offline regression reproduced
 both reply shapes at both stages and verifies exactly one search for
 an invalid initial reply and exactly two for an invalid base reply.
 Shuffled normal and race suites for `sidlookup` and `ldapclient`,
@@ -3417,14 +3425,14 @@ amd64 compilation, and Linux/Windows changed-line lint passed.
 
 #### Reject ranged distinguishedName in the token DN fallback
 
-At `8305864`, [legacy token expansion](pkg/sidlookup/lookup.go)
+At `8305864`, legacy token expansion
 ignored ranged `distinguishedName` alongside a plain fallback value and
 treated a ranged-only fallback as missing. When the initial entry has no
 DN, either ranged shape now returns `ErrInvalidMapping` for
 `distinguishedName` and no membership SIDs. A valid entry DN still
 takes precedence over the fallback attribute.
 
-The [offline regression](pkg/sidlookup/incomplete_test.go) reproduced both
+The offline regression reproduced both
 failures and verifies exactly one search for a rejected fallback and
 two for a valid entry DN. Shuffled normal and race suites for `sidlookup`
 and `ldapclient`, twenty focused race repetitions, Go diagnostics,
@@ -3450,7 +3458,7 @@ changed-line lint passed.
 
 #### Reject repeated tokenGroups attributes
 
-At `600e47d`, [legacy token expansion](pkg/sidlookup/lookup.go)
+At `600e47d`, legacy token expansion
 used only the first matching `tokenGroups` attribute and could return
 an incomplete SID list as success. Like native membership, it now
 rejects repeated attributes (including case variants). The error is
@@ -3458,7 +3466,7 @@ rejects repeated attributes (including case variants). The error is
 Multiple values within one attribute and missing or empty attributes
 retain their existing behavior.
 
-The [offline regression](pkg/sidlookup/incomplete_test.go) reproduced
+The offline regression reproduced
 the silent truncation and verifies rejection and valid multivalue
 decoding after exactly two LDAP searches. Shuffled normal and race
 suites for `sidlookup` and `ldapclient`, twenty focused race repetitions,
@@ -3467,7 +3475,7 @@ changed-line lint passed.
 
 #### Reject repeated memberOf attributes in supplementary GID lookup
 
-At `62a7917`, [legacy supplementary GID lookup](pkg/sidlookup/lookup.go)
+At `62a7917`, legacy supplementary GID lookup
 used only the first matching `memberOf` attribute. An empty first
 attribute could hide memberships in the second and return empty success.
 The lookup now shares reply-shape validation with `tokenGroups` and
@@ -3475,7 +3483,7 @@ returns `ErrInvalidMapping` for `memberOf` without GIDs or group reads.
 Missing or empty attributes and multiple DNs within one attribute retain
 their existing behavior.
 
-The [offline regression](pkg/sidlookup/incomplete_test.go) reproduced the
+The offline regression reproduced the
 empty success for identical and case-variant attribute names and verifies
 rejection after exactly one LDAP search. Shuffled normal and race suites
 for `sidlookup`, `ldapclient`, and `ldap`, twenty focused race repetitions,
@@ -3957,7 +3965,7 @@ compile-only tests, and Linux/Windows changed-line lint passed.
 **Source:** `17ba0af` plus this bounded batch. Filesystem failures were
 flattened twice on the Kerberos diagnostic load path: by
 [LoadConfigPlan](pkg/config/config.go), then by both
-[diagnostic entry points](cmd/krbdiag/main.go). Runtime keytab validation
+diagnostic entry points. Runtime keytab validation
 also discarded its `os.Stat` cause. The original error text still named the
 path, but `errors.Is(err, os.ErrNotExist)` and typed `*os.PathError`
 inspection could not classify it.
@@ -4017,7 +4025,7 @@ policy, host configuration, live-directory state or lint baseline was changed.
 #### Kerberos diagnostic returned causes (2026-11-17)
 
 **Source:** preceding configuration batch plus this follow-up. All remaining
-`errorlint` occurrences in [krbdiag](cmd/krbdiag/main.go) now preserve returned
+`errorlint` occurrences in krbdiag now preserve returned
 DNS, temporary-file, keytab, Kerberos configuration, login and ticket-request
 errors with `%w`. Nonempty-error text is unchanged. The command preserves
 whatever typed cause the underlying dependency supplies; this does not add
@@ -4072,7 +4080,7 @@ claim those unreported contracts are fixed or the expanded lint gate is green.
 #### Kerberos temporary-file ownership
 
 **Source:** `83a073b` plus this follow-up. Both diagnostic paths now use one
-private configuration writer in [krbdiag](cmd/krbdiag/main.go). It performs
+private configuration writer in krbdiag. It performs
 one write and one checked close before handing the path to the Kerberos loader.
 A nil-error short write becomes `io.ErrShortWrite`; a full-length write with an
 error still fails. Failed preparation attempts removal only after closing and
@@ -4500,7 +4508,7 @@ expanded gate's old-policy contract.
 #### Diagnostic LDAP close-error ownership
 
 **Source:** `37ada1e` plus the preceding owner/fixture batches and this follow-up.
-The [legacy diagnostic](cmd/krbdiag/main.go) now checks the protected LDAP
+The legacy diagnostic now checks the protected LDAP
 connection's deferred close through a private finalizer. A close failure gains
 connection/diagnostic context and is joined with the already-known operation
 result; a successful close preserves that result. The earlier temporary
@@ -4508,7 +4516,7 @@ Kerberos configuration cleanup still runs afterward and joins its own cause.
 A successful bind followed by a failed close now returns a command error
 instead of silent success, without claiming the bind itself failed.
 
-Six [offline controls](cmd/krbdiag/main_test.go) cover success, operation
+Six offline controls cover success, operation
 failure, close failure, both failures, a wrapped close failure, and combined
 operation/close/temporary-cleanup failures. They require exactly one close
 invocation, operation-before-close-before-temporary-cleanup ordering, original
@@ -4551,7 +4559,7 @@ other configuration debt, separate R11 lifecycle work and the broader red gate.
 #### Diagnostic local error/result clarity and principal parsing
 
 **Source:** `37ada1e` plus the preceding owner/fixture batches and this follow-up.
-The [diagnostic command](cmd/krbdiag/main.go) now uses purpose-specific
+The diagnostic command now uses purpose-specific
 validation/login/ticket/bind error variables rather than shadowing earlier
 operation errors. TGT, cross-realm TGT and service-ticket expiries have distinct
 names; the service expiry still supplies both final ticket-expiry messages.
@@ -4561,7 +4569,7 @@ cleanup and LDAP close ownership are unchanged.
 The principal splitter uses `strings.Cut` instead of index/slicing logic, while
 retaining its first-`@` split and empty/missing-realm fallback. The separate SPN
 realm stripper deliberately retains last-`@` semantics. Twelve principal and
-eight SPN [characterization cases](cmd/krbdiag/main_test.go) passed before and
+eight SPN characterization cases passed before and
 after the production edit. They cover empty components, explicit/fallback
 realms, multiple delimiters, service instances, case/whitespace preservation
 and exact binary string bytes. These helpers remain splitters, not validators;
@@ -4597,7 +4605,7 @@ debt, separate R11 lifecycle work and the expanded gate's old-policy contract.
 #### Diagnostic ordered SPN attempts and per-candidate causes
 
 **Source:** `cd652ef` plus this follow-up. After explicit approval, the two
-[legacy diagnostic](cmd/krbdiag/main.go) SPN loops were wired through one private
+legacy diagnostic SPN loops were wired through one private
 ordered-attempt helper. A separately tested structural step retained the exact
 old failure text and first-success selection before changing error semantics.
 The behavioral follow-up then reproduced the lost typed-cause failure with
@@ -4619,7 +4627,7 @@ bind are preserved. No replay, candidate deduplication, credential-source change
 TLS policy change or LDAP ownership change was introduced. Existing progress
 logs remain; the final all-failed error intentionally carries additional detail.
 
-Eighteen [ordered-attempt controls](cmd/krbdiag/main_test.go) cover nine cases
+Eighteen ordered-attempt controls cover nine cases
 under both phase prefixes: nil/empty lists, one failure, first/later/last
 success, all failed, duplicate candidates and an empty successful candidate.
 They assert exact callback sequences, no attempts after success or exhaustion,
@@ -4663,7 +4671,7 @@ the expanded gate's old-policy contract.
 #### Diagnostic LDAP endpoint/TLS preparation context
 
 **Source:** `cd652ef` plus the preceding SPN follow-up and this explicitly
-approved extraction/fix. The [legacy diagnostic](cmd/krbdiag/main.go) now prepares
+approved extraction/fix. The legacy diagnostic now prepares
 endpoint/TLS configuration through a private helper before the unchanged
 protected dial call. It validates the endpoint first, then invokes the existing
 immutable trust owner's TLS builder for exactly that hostname. No trust
@@ -4678,7 +4686,7 @@ The real nil-trust builder remains fail-closed rather than creating default
 trust. The offline missing-trust regression reproduced the absent context
 before the wrapping fix.
 
-Twenty [offline controls](cmd/krbdiag/main_test.go) cover sixteen endpoint cases,
+Twenty offline controls cover sixteen endpoint cases,
 three injected TLS-builder failure cases and the real nil-trust method.
 Endpoint cases include StartTLS/LDAPS, IPv6, trailing-dot hostnames, the allowed
 root path, inclusive port 1/65535, invalid 0/65536, malformed input, unsupported
@@ -4725,7 +4733,7 @@ old-policy contract.
 #### Diagnostic command declaration hygiene
 
 **Source:** `cd652ef` plus the preceding SPN/LDAP preparation follow-ups.
-The [diagnostic command](cmd/krbdiag/main.go) now has its missing command package
+The diagnostic command now has its missing command package
 comment, and three unused Cobra callback parameters are explicitly `_`.
 Callback types, command registration, arguments, flags, defaults and execution
 bodies are unchanged. No argument validator, context propagation, output
@@ -4756,13 +4764,13 @@ All pending SPN/preparation edits remain intact; nothing is committed or pushed.
 
 **Source:** `cd652ef` plus the preceding uncommitted diagnostic follow-ups.
 After explicit approval, semantic references identified one caller of
-[discoverDC](cmd/krbdiag/main.go). A private injectable SRV lookup boundary
+discoverDC. A private injectable SRV lookup boundary
 first characterized the unchanged discovery flow with its original
 `(string, error)` result. Complete diagnostic normal/race tests and vet passed
 before the always-nil error result and unreachable caller error branch were
 removed. This is signature cleanup, not a discovery-policy correction.
 
-Twenty-six [offline controls](cmd/krbdiag/main_test.go) cover thirteen resolver
+Twenty-six offline controls cover thirteen resolver
 cases under both values of `UseTLS`. They assert the exact SRV query and one
 lookup, DNS-error/empty-result fallback, rejection of records accompanied by an
 error, first-record selection without reordering, ignored canonical names,
@@ -4812,7 +4820,7 @@ keytab/principal/domain checks and TGS target-realm parser were first copied
 into private helpers with offline controls; complete diagnostic normal/race
 tests and vet passed before either handler was rewired.
 
-The [shared required-identity check](cmd/krbdiag/main.go) preserves the exact
+The shared required-identity check preserves the exact
 error strings and Kerberos-before-domain rejection precedence. Legacy
 discovery still runs its full `cfg.Validate()` first, while TGS gains no full
 configuration validation. The target-realm helper preserves last-`@`
@@ -4820,7 +4828,7 @@ selection, uppercase conversion and fallback to the configured DNS domain
 when the selected realm is empty. Principal parsing, cross-realm comparison,
 logs, DNS/KDC calls, credential loading, TLS and cleanup order are unchanged.
 
-Twenty-four [offline controls](cmd/krbdiag/main_test.go) cover ten identity
+Twenty-four offline controls cover ten identity
 cases and fourteen realm cases. Identity cases include nil/empty Kerberos
 configuration, each missing credential field, missing domain, error precedence,
 successful input and unchanged treatment of whitespace/binary bytes; successful
@@ -4863,7 +4871,7 @@ unrelated daemon source changed. All pending edits remain uncommitted/unpushed.
 
 **Source:** `cd652ef` plus the preceding uncommitted diagnostic follow-ups.
 After explicit approval, the existing LDAP preparation/dial/bind/close body
-moved into a private [LDAP phase owner](cmd/krbdiag/main.go). The caller retains
+moved into a private LDAP phase owner. The caller retains
 configuration validation, Kerberos client construction/login, initial ticket
 selection and the step-two announcement, then returns the phase result.
 The phase owns the unchanged deferred checked LDAP close; the caller still
@@ -4873,7 +4881,7 @@ source-preserved without introducing lifecycle hooks or transport abstractions.
 Endpoint selection, TLS preparation, dial, candidate attempts, credentials,
 messages and wrapped/joined causes are unchanged.
 
-Four new [offline phase controls](cmd/krbdiag/main_test.go) cover unsupported
+Four new offline phase controls cover unsupported
 schemes, malformed endpoint escapes, rejected userinfo and missing immutable
 trust. They assert exact preparation failure context, nonnil unwrapping,
 endpoint/trust immutability and rejection-data privacy. A nil Kerberos client

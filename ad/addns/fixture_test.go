@@ -3,10 +3,12 @@ package addns
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +26,38 @@ const (
 	d3Probe  = "recursive.example"
 	d3Wait   = 5 * time.Second
 )
+
+func equalSnapshots(a, b Snapshot) bool {
+	if a.Closed != b.Closed || a.ActiveOperations != b.ActiveOperations || a.ActiveAttempts != b.ActiveAttempts {
+		return false
+	}
+	x, y := a.Data, b.Data
+	if x.Generation != y.Generation || x.Closed != y.Closed || x.ActiveOperations != y.ActiveOperations ||
+		x.ActiveAttempts != y.ActiveAttempts || (x.Servers == nil) != (y.Servers == nil) || !slices.Equal(x.Servers, y.Servers) {
+		return false
+	}
+	return equalTopology(a.Topology, b.Topology)
+}
+
+func equalTopology(a, b TopologyResult) bool {
+	if a.Generation != b.Generation || a.Candidates != b.Candidates || a.Qualified != b.Qualified ||
+		a.Unverified != b.Unverified || a.Retired != b.Retired || a.LastProbes != b.LastProbes ||
+		a.LastAttempts != b.LastAttempts || a.MembershipComplete != b.MembershipComplete ||
+		a.LastAttempt != b.LastAttempt || a.LastSuccess != b.LastSuccess ||
+		a.NextRefresh != b.NextRefresh || a.NextRetry != b.NextRetry ||
+		(a.Servers == nil) != (b.Servers == nil) || !slices.Equal(a.Servers, b.Servers) {
+		return false
+	}
+	sameError := func(a, b error) bool {
+		return errors.Is(a, b) && errors.Is(b, a)
+	}
+	if !sameError(a.LastError, b.LastError) || (a.Issues == nil) != (b.Issues == nil) {
+		return false
+	}
+	return slices.EqualFunc(a.Issues, b.Issues, func(a, b TopologyIssue) bool {
+		return a.Stage == b.Stage && a.Host == b.Host && a.Server == b.Server && sameError(a.Cause, b.Cause)
+	})
+}
 
 var (
 	d3Bootstrap = netip.MustParseAddrPort("192.0.2.200:53")
@@ -158,8 +192,8 @@ func d3Client(t *testing.T, f *d3Fixture, mutate func(*Options)) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.topology.Close(context.Background()); err != nil {
-		t.Fatal(err)
+	if closeErr := c.topology.Close(context.Background()); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	// The clock is a private topology test seam, not facade configuration.
 	c.topology, err = topology.New(topology.Options{
@@ -312,24 +346,24 @@ func (f *d3Fixture) dial(ctx context.Context, network, address string) (net.Conn
 		var packet []byte
 		if network == "tcp" {
 			var prefix [2]byte
-			if _, err := io.ReadFull(peer, prefix[:]); err != nil {
+			if _, readErr := io.ReadFull(peer, prefix[:]); readErr != nil {
 				return
 			}
 			packet = make([]byte, binary.BigEndian.Uint16(prefix[:]))
-			if _, err := io.ReadFull(peer, packet); err != nil {
+			if _, readErr := io.ReadFull(peer, packet); readErr != nil {
 				return
 			}
 		} else {
 			packet = make([]byte, 65535)
-			n, err := peer.Read(packet)
-			if err != nil {
+			n, readErr := peer.Read(packet)
+			if readErr != nil {
 				return
 			}
 			packet = packet[:n]
 		}
 		var request dnsmessage.Message
-		if err := request.Unpack(packet); err != nil {
-			f.t.Errorf("unpack: %v", err)
+		if unpackErr := request.Unpack(packet); unpackErr != nil {
+			f.t.Errorf("unpack: %v", unpackErr)
 			return
 		}
 		if len(request.Questions) != 1 || request.Questions[0].Class != dnsmessage.ClassINET || !request.RecursionDesired {

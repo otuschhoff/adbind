@@ -484,6 +484,9 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 }
 
 func responseOutcome(ctx context.Context, message *dnsmessage.Message, query dnsmessage.Question, aliasLimit int) error {
+	if message == nil {
+		return ErrMalformed
+	}
 	if policy, owned := dnswire.Policy(ctx); owned && policy.NamespaceOnly {
 		if err := namespaceAliases(policy, message, query, aliasLimit); err != nil {
 			return err
@@ -563,6 +566,9 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (resp
 		if policy, owned := dnswire.Policy(work); owned {
 			cached := cache.BeginQuestion(work, policy.Generation, query)
 			if message, ok := cached.Get(); ok {
+				if message == nil {
+					return nil, fmt.Errorf("%w: empty cached response", ErrMalformed)
+				}
 				if err := policy.CheckQuestion(query); err != nil {
 					return nil, err
 				}

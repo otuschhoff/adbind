@@ -189,11 +189,11 @@ func TestNamespaceOnlyAliasConfinementIncludingInlineAndRaw(t *testing.T) {
 					if !errors.Is(err, ErrNamespaceScope) || len(result.Addresses) != 0 {
 						t.Fatal("external alias accepted", result, err)
 					}
-					if _, err := c.Query(t.Context(), origin, dnsmessage.TypeA); !errors.Is(err, ErrNamespaceScope) {
-						t.Fatal("raw response bypassed external alias confinement", err)
+					if _, queryErr := c.Query(t.Context(), origin, dnsmessage.TypeA); !errors.Is(queryErr, ErrNamespaceScope) {
+						t.Fatal("raw response bypassed external alias confinement", queryErr)
 					}
-					if _, err := c.Query(t.Context(), origin, dnsmessage.TypeCNAME); !errors.Is(err, ErrNamespaceScope) {
-						t.Fatal("typed CNAME bypassed confinement", err)
+					if _, queryErr := c.Query(t.Context(), origin, dnsmessage.TypeCNAME); !errors.Is(queryErr, ErrNamespaceScope) {
+						t.Fatal("typed CNAME bypassed confinement", queryErr)
 					}
 				} else if err != nil || len(result.Addresses) != 1 || result.Canonical != target+"." {
 					t.Fatal("valid in-domain alias rejected", result, err)

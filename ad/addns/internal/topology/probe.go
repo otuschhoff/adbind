@@ -270,6 +270,9 @@ func RecursionEvidence(response *dnsmessage.Message, name string, kind dnsmessag
 	if kind != dnsmessage.TypeA && kind != dnsmessage.TypeAAAA {
 		return dns.ErrInvalidOptions
 	}
+	if response == nil {
+		return dns.ErrMalformed
+	}
 	if response.Authoritative || !response.RecursionAvailable {
 		return fmt.Errorf("%w: candidate did not prove recursive service", dns.ErrUnavailable)
 	}
