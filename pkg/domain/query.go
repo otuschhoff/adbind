@@ -17,7 +17,7 @@ func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
 }
 
 func (d *Domain) GetUserContext(ctx context.Context, username string) (*ldapattr.UserInfo, error) {
-	if err := ctx.Err(); err != nil {
+	if err := ldapContextError(ctx); err != nil {
 		return nil, err
 	}
 	d = d.WithContext(ctx)
@@ -49,7 +49,7 @@ func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
 }
 
 func (d *Domain) GetGroupContext(ctx context.Context, name string) (*ldapattr.GroupInfo, error) {
-	if err := ctx.Err(); err != nil {
+	if err := ldapContextError(ctx); err != nil {
 		return nil, err
 	}
 	d = d.WithContext(ctx)

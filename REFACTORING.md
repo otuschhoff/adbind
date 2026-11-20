@@ -2733,6 +2733,24 @@ twenty focused race repetitions, Go diagnostics, scoped vet, Linux command
 builds, Windows amd64 compile-only checks, and Linux/Windows changed-line
 lint passed.
 
+#### Legacy cached POSIX point-read cancellation
+
+At `b1dc260`, user/group name lookup admission and the final checks for
+[cached POSIX mappings](pkg/domain/identity.go) returned only the
+standard context status. The [name lookup entry points](pkg/domain/query.go)
+and cached result checks now preserve the caller's cause as well. A cache
+miss canceled at the final check still blocks LDAP fallback. Independent
+mapping errors, revision checks, and validation order are unchanged.
+
+[Offline tests](pkg/domain/identity_cancellation_test.go) reproduced the
+lost cause at name lookup admission and before returning cached user,
+group, UID/GID, and SID mapping results. Live controls return the expected
+result shape, and a live miss still permits fallback. Shuffled normal and
+race suites for the domain, handlers, and LDAP adapter, twenty focused
+race repetitions, Go diagnostics, scoped vet, Linux command builds,
+Windows amd64 compile-only checks, and Linux/Windows changed-line lint
+passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
