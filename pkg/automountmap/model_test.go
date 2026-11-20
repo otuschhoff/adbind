@@ -26,7 +26,9 @@ func TestDetachedCanonicalMapsAndRawSunRecords(t *testing.T) {
 
 func TestInvalidAndExactAutomountBounds(t *testing.T) {
 	for _, maps := range [][]Map{
-		{{Name: ""}}, {{Name: "auto/map"}}, {{Name: "a"}, {Name: "a"}},
+		{{Name: ""}},
+		{{Name: "auto/map"}},
+		{{Name: "a"}, {Name: "a"}},
 		{{Name: "a", Entries: []Entry{{"x", "server:/a"}, {"x", "server:/b"}}}},
 		{{Name: "a", Entries: []Entry{{"x\x00", "server:/a"}}}},
 	} {

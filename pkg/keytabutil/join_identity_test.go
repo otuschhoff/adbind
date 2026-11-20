@@ -8,9 +8,11 @@ import (
 )
 
 func testJoinIdentity() JoinIdentity {
-	return JoinIdentity{Version: 1, Domain: "example.com", Principal: "ALT$@EXAMPLE.COM",
+	return JoinIdentity{
+		Version: 1, Domain: "example.com", Principal: "ALT$@EXAMPLE.COM",
 		ObjectDN: "CN=ALT,CN=Computers,DC=example,DC=com", ObjectSID: "S-1-5-21-5-7-6-1000",
-		ObjectGUID: "04030201-0605-0807-090a-0b0c0d0e0f10", FQDN: "physical-host.example.com", KVNO: 263}
+		ObjectGUID: "04030201-0605-0807-090a-0b0c0d0e0f10", FQDN: "physical-host.example.com", KVNO: 263,
+	}
 }
 
 func TestJoinIdentityValidationAndAbsentLegacy(t *testing.T) {
@@ -49,12 +51,12 @@ func TestJoinIdentityValidationAndAbsentLegacy(t *testing.T) {
 
 func TestJoinIdentityRootOwnershipAndBoundedDecoding(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "machine.keytab")
 	body, err := json.Marshal(testJoinIdentity())
-	if err != nil || os.WriteFile(JoinIdentityPath(path), body, 0644) != nil {
+	if err != nil || os.WriteFile(JoinIdentityPath(path), body, 0o644) != nil {
 		t.Fatal(err)
 	}
 	if os.Geteuid() != 0 {
@@ -67,14 +69,14 @@ func TestJoinIdentityRootOwnershipAndBoundedDecoding(t *testing.T) {
 		t.Fatal("root-controlled binding was not retained", err)
 	}
 	for _, body := range [][]byte{append(body, []byte("{}")...), []byte(`{"unexpected":true}`), make([]byte, (16<<10)+1)} {
-		if err := os.WriteFile(JoinIdentityPath(path), body, 0644); err != nil {
+		if err := os.WriteFile(JoinIdentityPath(path), body, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := ReadJoinIdentity(path); err == nil {
 			t.Fatal("malformed/trailing/oversized identity accepted")
 		}
 	}
-	if err := os.Chmod(JoinIdentityPath(path), 0666); err != nil {
+	if err := os.Chmod(JoinIdentityPath(path), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadJoinIdentity(path); err == nil {

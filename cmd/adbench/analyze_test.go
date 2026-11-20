@@ -305,16 +305,31 @@ func TestEvidenceRejectsMalformedJSONAndMissingFields(t *testing.T) {
 	limits := testEvidenceLimits()
 	body := encodeEvidence(t, testEvidenceSamples()[0])
 	for _, path := range [][]string{
-		{"schema"}, {"instance_id"}, {"elapsed_ns"}, {"observation"},
-		{"observation", "ready"}, {"observation", "live"}, {"observation", "generation"},
-		{"observation", "retired_generations"}, {"observation", "preparing"}, {"observation", "reload_failed"},
-		{"observation", "requests"}, {"observation", "process"}, {"observation", "admission"},
-		{"observation", "process", "rss_bytes"}, {"observation", "process", "go_heap_bytes"},
-		{"observation", "process", "goroutines"}, {"observation", "process", "file_descriptors"},
-		{"observation", "process", "user_cpu_seconds"}, {"observation", "process", "system_cpu_seconds"},
-		{"observation", "admission", "connections"}, {"observation", "admission", "workers"},
-		{"observation", "admission", "reserved_bytes"}, {"observation", "admission", "queue_depth"},
-		{"observation", "admission", "rejected_connections"}, {"observation", "admission", "rejected_work"},
+		{"schema"},
+		{"instance_id"},
+		{"elapsed_ns"},
+		{"observation"},
+		{"observation", "ready"},
+		{"observation", "live"},
+		{"observation", "generation"},
+		{"observation", "retired_generations"},
+		{"observation", "preparing"},
+		{"observation", "reload_failed"},
+		{"observation", "requests"},
+		{"observation", "process"},
+		{"observation", "admission"},
+		{"observation", "process", "rss_bytes"},
+		{"observation", "process", "go_heap_bytes"},
+		{"observation", "process", "goroutines"},
+		{"observation", "process", "file_descriptors"},
+		{"observation", "process", "user_cpu_seconds"},
+		{"observation", "process", "system_cpu_seconds"},
+		{"observation", "admission", "connections"},
+		{"observation", "admission", "workers"},
+		{"observation", "admission", "reserved_bytes"},
+		{"observation", "admission", "queue_depth"},
+		{"observation", "admission", "rejected_connections"},
+		{"observation", "admission", "rejected_work"},
 		{"observation", "admission", "stopped"},
 	} {
 		for _, remove := range []bool{true, false} {
@@ -398,9 +413,11 @@ func TestEvidenceExplicitLimits(t *testing.T) {
 			t.Fatalf("accepted unspecified service policy: %v", path)
 		}
 	}
-	for _, field := range []string{"min_duration_ns", "max_sample_gap_ns", "max_rss_bytes", "max_heap_bytes",
+	for _, field := range []string{
+		"min_duration_ns", "max_sample_gap_ns", "max_rss_bytes", "max_heap_bytes",
 		"max_cpu_cores", "max_goroutines", "max_file_descriptors", "max_connections", "max_workers",
-		"max_reserved_bytes", "max_observed_recovery_upper_ns"} {
+		"max_reserved_bytes", "max_observed_recovery_upper_ns",
+	} {
 		if _, err := parseLimits(changeJSONField(t, body, []string{field}, 0, false)); err == nil {
 			t.Fatalf("accepted invalid zero %s", field)
 		}
@@ -493,7 +510,7 @@ func TestAnalyzeCLI(t *testing.T) {
 	inputPath, limitsPath := filepath.Join(dir, "samples.jsonl"), filepath.Join(dir, "limits.json")
 	write := func(path string, body []byte) {
 		t.Helper()
-		if err := os.WriteFile(path, body, 0600); err != nil {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -543,7 +560,7 @@ func TestAnalyzeCLI(t *testing.T) {
 	write(limitsPath, limitBody)
 	write(inputPath, evidenceStream(t, testEvidenceSamples()))
 	if runtime.GOOS != "windows" {
-		if err := os.Chmod(inputPath, 0644); err != nil {
+		if err := os.Chmod(inputPath, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := runAnalyzeCLI(context.Background(), args, &output, &diagnostics); err == nil {

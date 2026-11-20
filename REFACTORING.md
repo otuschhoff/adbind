@@ -2156,6 +2156,23 @@ claim. The approved expansion is automatic reporting, not blanket remediation
 or a weakening of the blocking policy. `makezero`'s initialized wire-header findings are not a mandate to
 change packet construction.
 
+#### Offline CI formatter cleanup
+
+[Run 44771465311](https://github.com/otuschhoff/adbind/actions/runs/44771465311)
+on `55171e5` and the preceding
+[run 44727416962](https://github.com/otuschhoff/adbind/actions/runs/44727416962)
+both stopped at blocking lint on Linux and Windows 2022/2025. The separate
+analyzer-report jobs passed; neither run established that the checks after
+blocking lint passed.
+
+The pinned GCI and gofumpt formatters now report no changes in the five files
+selected from the local Linux and Windows blocking output (`adbench`,
+`automountmap`, and `keytabutil`). Shuffled race tests, vet, and Windows amd64
+compile-only tests passed for those three packages. The unchanged blocking
+profile still fails locally: its capped output reports 703 Linux and 686
+Windows findings, including formatter findings in other files. The full gate
+remains blocking; no analyzer, threshold, or exclusion changed.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
