@@ -99,8 +99,9 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) (name string) {
 		nil,
 	)
 
-	entry := searchMatchingDN(ctx, client, req)
-	if entry == nil {
+	entry, err := searchMatchingDN(ctx, client, req, "distinguishedName")
+	if err != nil {
+		logging.Debugf("[DOMAIN] LDAP DN name lookup failed: %v", err)
 		return ""
 	}
 
@@ -188,20 +189,13 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	}
 	req := gldap.NewSearchRequest(
 		dn, gldap.ScopeBaseObject, gldap.NeverDerefAliases, 0, 5, false,
-		"(objectClass=*)", []string{attribute, "objectClass"}, nil,
+		"(objectClass=*)", []string{attribute, dnClassAttribute, dnVerifyGUIDAttribute}, nil,
 	)
-	sr, err := client.Search(req)
+	entry, err := searchMatchingDN(ctx, client, req, attribute)
 	if err != nil {
-		return 0, fmt.Errorf("DN mapping search: %w", withIdentityStoreContextCause(ctx, err))
+		return 0, err
 	}
 	if err := ldapContextError(ctx); err != nil {
-		return 0, err
-	}
-	entry, err := ldapattr.EntryFromResult(sr, attribute)
-	if err != nil {
-		return 0, err
-	}
-	if err := ldapattr.SameIdentity(entry, &gldap.Entry{DN: dn}, "distinguishedName"); err != nil {
 		return 0, err
 	}
 	class := "user"
@@ -387,8 +381,9 @@ func (d *Domain) verifyLDAPDNIndexMappings(ctx context.Context, dn string) {
 		nil,
 	)
 
-	entry := searchMatchingDN(ctx, client, req)
-	if entry == nil {
+	entry, err := searchMatchingDN(ctx, client, req, "distinguishedName")
+	if err != nil {
+		logging.Debugf("[DOMAIN] LDAP DN verification failed: %v", err)
 		return
 	}
 
@@ -404,37 +399,41 @@ func (d *Domain) verifyLDAPDNIndexMappings(ctx context.Context, dn string) {
 	d.updateVerifiedDNIndexHints(ctx, dn, fresh, empty)
 }
 
-func searchMatchingDN(ctx context.Context, client *ldapclient.ADClient, req *gldap.SearchRequest) *gldap.Entry {
+func searchMatchingDN(
+	ctx context.Context,
+	client *ldapclient.ADClient,
+	req *gldap.SearchRequest,
+	attribute string,
+) (*gldap.Entry, error) {
 	// The general searcher caches entries before the caller can validate them.
 	stats.IncLDAP()
 	sr, err := ldaputil.SearchContext(ctx, client.LDAPConn(), req)
 	if err != nil {
-		logging.Debugf("[DOMAIN] LDAP DN lookup failed: %v", err)
-		return nil
+		return nil, fmt.Errorf("DN mapping search: %w", withIdentityStoreContextCause(ctx, err))
 	}
-
-	entry, err := ldapattr.EntryFromResult(sr, "distinguishedName")
+	if err := ldapContextError(ctx); err != nil {
+		return nil, err
+	}
+	if sr != nil && len(sr.Referrals) != 0 {
+		return nil, fmt.Errorf("DN mapping search returned a referral: %w",
+			&ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping})
+	}
+	entry, err := ldapattr.EntryFromResult(sr, attribute)
 	if err != nil {
-		logging.Debugf("[DOMAIN] LDAP DN lookup did not return one entry: %v", err)
-		return nil
-	}
-	if len(sr.Referrals) != 0 {
-		logging.Debugf("[DOMAIN] LDAP DN lookup returned a referral")
-		return nil
+		return nil, err
 	}
 	if err := ldapattr.SameIdentity(entry, gldap.NewEntry(req.BaseDN, nil), "distinguishedName"); err != nil {
-		logging.Debugf("[DOMAIN] LDAP DN lookup returned an unexpected identity: %v", err)
-		return nil
+		return nil, err
 	}
-	if ctx.Err() != nil {
-		return nil
+	if err := ldapContextError(ctx); err != nil {
+		return nil, err
 	}
 	if persist.Global() != nil {
 		// The cache owner reports write failures; hints remain best-effort.
 		_ = ldapcache.SaveProjectedEntry(client.ServerHost(), entry, req.Attributes)
 	}
 
-	return entry
+	return entry, nil
 }
 
 func (d *Domain) updateVerifiedDNIndexHints(ctx context.Context, dn string, fresh, indexed dnIndexHints) {

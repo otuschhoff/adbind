@@ -69,6 +69,42 @@ func TestPOSIXIDByDNCanceledCacheMiss(t *testing.T) {
 	assertCanceledDNMapping(t, id, err, context.Canceled, cause)
 }
 
+func TestPOSIXIDByDNValidatesBaseReplyBeforeCaching(t *testing.T) {
+	const dn = "cn=alice,dc=example,dc=test"
+	const otherDN = "cn=bob,dc=example,dc=test"
+	const class = "user"
+	matching := goLDAP.NewEntry(dn, map[string][]string{dnClassAttribute: {class}, dnVerifyGIDAttribute: {"2001"}})
+	other := goLDAP.NewEntry(otherDN, map[string][]string{dnClassAttribute: {class}, dnVerifyGIDAttribute: {"2002"}})
+	for _, tt := range []struct {
+		name    string
+		entries []*goLDAP.Entry
+		refer   bool
+		wantErr error
+		wantID  uint32
+	}{
+		{name: "wrong dn", entries: []*goLDAP.Entry{other}, refer: false, wantErr: ldapattr.ErrAmbiguousMapping, wantID: 0},
+		{name: "non-singleton base reply", entries: []*goLDAP.Entry{matching, other},
+			refer: false, wantErr: ldapattr.ErrAmbiguousMapping, wantID: 0},
+		{name: "referred base reply", entries: []*goLDAP.Entry{matching},
+			refer: true, wantErr: ldapattr.ErrInvalidMapping, wantID: 0},
+		{name: "no base entry", entries: nil, refer: false, wantErr: ldapattr.ErrIdentityNotFound, wantID: 0},
+		{name: "primary gid", entries: []*goLDAP.Entry{matching}, refer: false, wantErr: nil, wantID: 2001},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := identityDomain(t)
+			searches := installDNVerificationTestClient(t, d, tt.entries, tt.refer)
+			if id, err := d.GetGIDByDN(dn); id != tt.wantID || !errors.Is(err, tt.wantErr) {
+				t.Errorf("gid = %d, %v; want %d, %v", id, err, tt.wantID, tt.wantErr)
+			}
+			if got := searches.Load(); got != 1 {
+				t.Errorf("searches = %d; want 1", got)
+			}
+			checkDNVerificationCachedRecord(t, dn, tt.wantErr == nil)
+			checkDNVerificationCachedRecord(t, otherDN, false)
+		})
+	}
+}
+
 func checkDNMappingPublication(t *testing.T, d *Domain, dn string, read func(*Domain, string) (uint32, error)) {
 	t.Helper()
 	cause := errors.New("caller stopped before dn mapping publication")
