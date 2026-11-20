@@ -400,3 +400,30 @@ func TestSupplementaryGroupsRefuseRangeFragments(t *testing.T) {
 		})
 	}
 }
+
+func TestSupplementaryGroupsRejectRepeatedMemberOf(t *testing.T) {
+	t.Parallel()
+	const memberOf = "memberOf"
+	for _, attribute := range []string{memberOf, "MEMBEROF"} {
+		t.Run(attribute, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			lookup := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				calls++
+				entry := ldap.NewEntry("CN=alice,DC=test", map[string][]string{memberOf: nil})
+				entry.Attributes = append(entry.Attributes,
+					ldap.NewEntryAttribute(attribute, []string{"CN=extra,DC=test"}),
+				)
+				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Controls: nil, Referrals: nil}, nil
+			}), "DC=test", "")
+			gids, err := lookup.GetUserGroups("alice")
+			mapping, ok := errors.AsType[*ldapattr.MappingError](err)
+			if gids != nil || !errors.Is(err, ldapattr.ErrInvalidMapping) || !ok || mapping.Attribute != memberOf {
+				t.Errorf("GIDs = %v, error = %v; want nil GIDs and invalid memberOf", gids, err)
+			}
+			if calls != 1 {
+				t.Errorf("searches = %d, want 1", calls)
+			}
+		})
+	}
+}

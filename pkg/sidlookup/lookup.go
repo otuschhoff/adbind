@@ -210,7 +210,21 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 }
 
 func tokenGroupValues(entry *ldap.Entry) ([]string, error) {
-	const attribute = "tokenGroups"
+	selected, err := membershipAttribute(entry, "tokenGroups")
+	if err != nil || selected == nil {
+		return nil, err
+	}
+	if len(selected.ByteValues) == 0 {
+		return selected.Values, nil
+	}
+	values := make([]string, len(selected.ByteValues))
+	for i, value := range selected.ByteValues {
+		values[i] = string(value)
+	}
+	return values, nil
+}
+
+func membershipAttribute(entry *ldap.Entry, attribute string) (*ldap.EntryAttribute, error) {
 	if err := ldapattr.RejectRangedAttributes(entry, attribute); err != nil {
 		return nil, err
 	}
@@ -224,17 +238,7 @@ func tokenGroupValues(entry *ldap.Entry) ([]string, error) {
 		}
 		selected = attr
 	}
-	if selected == nil {
-		return nil, nil
-	}
-	if len(selected.ByteValues) == 0 {
-		return selected.Values, nil
-	}
-	values := make([]string, len(selected.ByteValues))
-	for i, value := range selected.ByteValues {
-		values[i] = string(value)
-	}
-	return values, nil
+	return selected, nil
 }
 
 // GetUserAliasSIDsBySID returns only alias SID memberships for a user SID.
@@ -451,7 +455,10 @@ func (l *Lookup) LookupName(name string) (sid string, accountType int, err error
 
 // GetUserGroups retrieves the GID list for all groups a user is a member of.
 // Only includes groups with POSIX gidNumber attributes.
+// Repeated or ranged memberOf attributes cannot establish a complete result.
 func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
+	const memberOf = "memberOf"
+
 	filter := fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username))
 	searchRequest := ldap.NewSearchRequest(
 		l.baseDN,
@@ -461,7 +468,7 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 		0,
 		false,
 		filter,
-		[]string{"memberOf"},
+		[]string{memberOf},
 		nil,
 	)
 
@@ -475,21 +482,21 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 		return nil, err
 	}
 
-	if err := ldapattr.RejectRangedAttributes(user, "memberOf"); err != nil {
+	membership, err := membershipAttribute(user, memberOf)
+	if err != nil {
 		return nil, err
 	}
-	memberOfDNs := user.GetEqualFoldAttributeValues("memberOf")
-	if len(memberOfDNs) == 0 {
-		// User is not a member of any groups
+	if membership == nil || len(membership.Values) == 0 {
 		return []uint32{}, nil
 	}
+	memberOfDNs := membership.Values
 
 	var gids []uint32
 	seenGIDs := make(map[uint32]*ldap.DN, len(memberOfDNs))
 	for _, groupDN := range memberOfDNs {
 		memberDN, err := ldap.ParseDN(groupDN)
 		if err != nil || len(memberDN.RDNs) == 0 {
-			return nil, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+			return nil, &ldapattr.MappingError{Attribute: memberOf, Kind: ldapattr.ErrInvalidMapping}
 		}
 
 		// Look up each group to get its GID (only POSIX groups with gidNumber)

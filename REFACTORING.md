@@ -3338,6 +3338,23 @@ suites for `sidlookup` and `ldapclient`, twenty focused race repetitions,
 Go diagnostics, scoped vet, Windows amd64 compilation, and Linux/Windows
 changed-line lint passed.
 
+#### Reject repeated memberOf attributes in supplementary GID lookup
+
+At `62a7917`, [legacy supplementary GID lookup](pkg/sidlookup/lookup.go)
+used only the first matching `memberOf` attribute. An empty first
+attribute could hide memberships in the second and return empty success.
+The lookup now shares reply-shape validation with `tokenGroups` and
+returns `ErrInvalidMapping` for `memberOf` without GIDs or group reads.
+Missing or empty attributes and multiple DNs within one attribute retain
+their existing behavior.
+
+The [offline regression](pkg/sidlookup/incomplete_test.go) reproduced the
+empty success for identical and case-variant attribute names and verifies
+rejection after exactly one LDAP search. Shuffled normal and race suites
+for `sidlookup`, `ldapclient`, and `ldap`, twenty focused race repetitions,
+Go diagnostics, scoped vet, Windows amd64 compilation, and Linux/Windows
+changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
