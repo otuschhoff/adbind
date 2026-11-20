@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -32,8 +31,8 @@ func (d *Domain) authenticateLDAPOnce(ctx context.Context, fn func(context.Conte
 		stop := context.AfterFunc(d.lifecycleCtx, cancel)
 		defer stop()
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if err := ldapContextError(ctx); err != nil {
+		return err
 	}
 	clients := d.orderedLDAPClients()
 	if len(clients) == 0 {
@@ -41,14 +40,17 @@ func (d *Domain) authenticateLDAPOnce(ctx context.Context, fn func(context.Conte
 		clients = d.orderedLDAPClients()
 	}
 	for _, candidate := range clients {
-		release, borrowed := d.borrowLDAPClient(candidate)
-		if !borrowed {
+		if err := ldapContextError(ctx); err != nil {
+			return err
+		}
+		attempt, release := d.reserveLDAPAttempt(candidate)
+		if release == nil {
 			continue
 		}
-		attempt, ok := d.router.BeginAttempt(candidate.fqdn, dcrouter.DCRoleLDAP)
-		if !ok {
+		if err := ldapContextError(ctx); err != nil {
+			d.router.FinishAttempt(attempt, context.Canceled)
 			release()
-			continue
+			return err
 		}
 		err := fn(ctx, candidate.client)
 		release()
@@ -60,6 +62,9 @@ func (d *Domain) authenticateLDAPOnce(ctx context.Context, fn func(context.Conte
 			feedback = context.Canceled
 		}
 		d.router.FinishAttempt(attempt, feedback)
+		return err
+	}
+	if err := ldapContextError(ctx); err != nil {
 		return err
 	}
 	return ldap.NewError(ldap.LDAPResultUnavailable, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain))

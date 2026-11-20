@@ -199,7 +199,7 @@ func TestLDAPReadHedgeAbandonsUnstartedProbe(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		result, err := hedgeLDAPReads(ctx, func() (func(context.Context) (bool, error), func()) {
-			attempt, release := d.reserveLDAPRead(candidate)
+			attempt, release := d.reserveLDAPAttempt(candidate)
 			if release == nil {
 				t.Fatal("could not reserve the backoff probe")
 			}

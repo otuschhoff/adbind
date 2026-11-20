@@ -990,7 +990,7 @@ func withLDAPFailoverTimed[T any](d *Domain, opName string, target string, fn fu
 	return withLDAPFailoverTimedContext(d.queryContext(), d, opName, target, func(ctx context.Context, client *ldapclient.ADClient) (T, error) { return fn(client.WithContext(ctx)) })
 }
 
-func ldapFailoverContextError(ctx context.Context) error {
+func ldapContextError(ctx context.Context) error {
 	status := ctx.Err()
 	if status == nil {
 		return nil
@@ -1002,7 +1002,7 @@ func ldapFailoverContextError(ctx context.Context) error {
 	return errors.Join(status, cause)
 }
 
-func (d *Domain) reserveLDAPRead(candidate ldapClientCandidate) (dcrouter.Attempt, func()) {
+func (d *Domain) reserveLDAPAttempt(candidate ldapClientCandidate) (dcrouter.Attempt, func()) {
 	var zero dcrouter.Attempt
 	release, borrowed := d.borrowLDAPClient(candidate)
 	if !borrowed {
@@ -1059,7 +1059,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		stop := context.AfterFunc(d.lifecycleCtx, cancel)
 		defer stop()
 	}
-	if err := ldapFailoverContextError(ctx); err != nil {
+	if err := ldapContextError(ctx); err != nil {
 		return zero, 0, err
 	}
 	clients := d.orderedLDAPClients()
@@ -1067,7 +1067,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		d.recoverLDAPContext(ctx)
 		clients = d.orderedLDAPClients()
 	}
-	if err := ldapFailoverContextError(ctx); err != nil {
+	if err := ldapContextError(ctx); err != nil {
 		return zero, 0, err
 	}
 	if len(clients) == 0 {
@@ -1080,7 +1080,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		for next < len(clients) {
 			candidate := clients[next]
 			next++
-			attempt, release := d.reserveLDAPRead(candidate)
+			attempt, release := d.reserveLDAPAttempt(candidate)
 			if release == nil {
 				continue
 			}
@@ -1121,7 +1121,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		delay = -1
 	}
 	result, err := hedgeLDAPReads(ctx, admit, delay)
-	if canceled := ldapFailoverContextError(ctx); canceled != nil {
+	if canceled := ldapContextError(ctx); canceled != nil {
 		return zero, time.Since(start), errors.Join(err, canceled)
 	}
 	if err == nil {
