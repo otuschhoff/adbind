@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
 func TestSIDLookupErrorsAndMalformedResults(t *testing.T) {
@@ -145,7 +146,19 @@ func TestTokenIdentityValidationAndDNFallback(t *testing.T) {
 }
 
 func TestAliasExpansionFailureAndValidControls(t *testing.T) {
-	for _, scenario := range []string{"transport", "nil", "nil-entry", "missing-sid", "foreign-sid", "valid-signed", "valid-unsigned", "duplicate", "distribution", "bad-type"} {
+	const (
+		transport     = "transport"
+		validUnsigned = "valid-unsigned"
+		equivalentDN  = "equivalent-dn"
+		conflictingDN = "conflicting-dn"
+		distribution  = "distribution"
+		badType       = "bad-type"
+		groupType     = "groupType"
+	)
+	for _, scenario := range []string{
+		transport, "nil", "nil-entry", "missing-sid", "foreign-sid", "valid-signed", validUnsigned,
+		"duplicate", equivalentDN, conflictingDN, distribution, badType,
+	} {
 		calls := 0
 		cause := errors.New("alias read failed")
 		l := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
@@ -154,7 +167,7 @@ func TestAliasExpansionFailureAndValidControls(t *testing.T) {
 				return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=alice,DC=test",
 					map[string][]string{"objectSid": {"S-1-5-42"}, "tokenGroups": {"S-1-5-43"}})}}, nil
 			}
-			if scenario == "transport" {
+			if scenario == transport {
 				return nil, cause
 			}
 			if scenario == "nil" {
@@ -169,32 +182,43 @@ func TestAliasExpansionFailureAndValidControls(t *testing.T) {
 				sid = ""
 			case "foreign-sid":
 				sid = "S-1-5-99"
-			case "valid-unsigned":
+			case validUnsigned:
 				kind = "2147483652"
-			case "distribution":
+			case distribution:
 				kind = "4"
-			case "bad-type":
+			case badType:
 				kind = "invalid"
 			}
-			entry := ldap.NewEntry("CN=alias,DC=test", map[string][]string{"objectSid": {sid}, "groupType": {kind}})
+			attrs := map[string][]string{"objectSid": {sid}, groupType: {kind}}
+			entry := ldap.NewEntry(`CN=alias\, west,DC=test`, attrs)
 			entries := []*ldap.Entry{entry}
-			if scenario == "duplicate" {
+			switch scenario {
+			case "duplicate":
 				entries = append(entries, entry)
+			case equivalentDN:
+				entries = append(entries, ldap.NewEntry(`cn=ALIAS\2c WEST,dc=TEST`, attrs))
+			case conflictingDN:
+				entries = append(entries, ldap.NewEntry("CN=another,DC=test", attrs))
 			}
 			return &ldap.SearchResult{Entries: entries}, nil
 		}), "DC=test", "")
 		values, err := l.GetUserAliasSIDsBySID("S-1-5-42")
 		switch scenario {
-		case "valid-signed", "valid-unsigned", "duplicate":
+		case "valid-signed", validUnsigned, "duplicate", equivalentDN:
 			if err != nil || !reflect.DeepEqual(values, []string{"S-1-5-43"}) {
 				t.Fatalf("valid aliases = %v %v", values, err)
 			}
-		case "distribution", "bad-type":
+		case distribution, badType:
 			if err != nil || len(values) != 0 {
 				t.Fatalf("non-security alias was included: %v %v", values, err)
 			}
+		case conflictingDN:
+			mapping, ok := errors.AsType[*ldapattr.MappingError](err)
+			if values != nil || !errors.Is(err, ldapattr.ErrAmbiguousMapping) || !ok || mapping.Attribute != "objectSid" {
+				t.Fatalf("aliases = %v, error = %v; want nil aliases and ambiguous objectSid", values, err)
+			}
 		default:
-			if values != nil || err == nil || scenario == "transport" && !errors.Is(err, cause) {
+			if values != nil || err == nil || scenario == transport && !errors.Is(err, cause) {
 				t.Fatalf("alias failure lost or partially selected: %v %v", values, err)
 			}
 		}
