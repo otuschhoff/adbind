@@ -253,6 +253,93 @@ func assertCanceledRefreshPage(t *testing.T, oldDN, newDN string, err, cause err
 	}
 }
 
+func TestReadRefreshIdentityChecksBaseReplies(t *testing.T) {
+	t.Parallel()
+	const base = "DC=example,DC=test"
+	const service = "CN=NTDS Settings,CN=dc," + base
+	const invocation = "invocationId"
+	root := func(dn, attribute, value string) *ldap.Entry {
+		return ldap.NewEntry(dn, map[string][]string{
+			"highestCommittedUSN": {"10"}, "defaultNamingContext": {base}, attribute: {value},
+		})
+	}
+	reply := func(entry *ldap.Entry, referrals ...string) *ldap.SearchResult {
+		return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: referrals, Controls: nil}
+	}
+	serviceRoot := reply(root("", "dsServiceName", service))
+	directRoot := reply(root("", invocation, "inv"))
+	serviceEntry := func(dn string) *ldap.Entry { return ldap.NewEntry(dn, map[string][]string{invocation: {"inv"}}) }
+	const referral = "ldap://other.invalid"
+	for _, tt := range []struct {
+		name        string
+		replies     []*ldap.SearchResult
+		wantSuccess bool
+	}{
+		{name: "root DN mismatch", replies: []*ldap.SearchResult{reply(root(base, invocation, "inv"))}, wantSuccess: false},
+		{name: "nil root entry", replies: []*ldap.SearchResult{reply(nil)}, wantSuccess: false},
+		{
+			name: "referred root reply", replies: []*ldap.SearchResult{reply(directRoot.Entries[0], referral)},
+			wantSuccess: false,
+		},
+		{
+			name: "service DN mismatch", replies: []*ldap.SearchResult{serviceRoot, reply(serviceEntry(base))},
+			wantSuccess: false,
+		},
+		{name: "nil service entry", replies: []*ldap.SearchResult{serviceRoot, reply(nil)}, wantSuccess: false},
+		{
+			name: "referred service reply", replies: []*ldap.SearchResult{serviceRoot, reply(serviceEntry(service), referral)},
+			wantSuccess: false,
+		},
+		{name: "direct invocation", replies: []*ldap.SearchResult{directRoot}, wantSuccess: true},
+		{
+			name:        "equivalent service DN",
+			replies:     []*ldap.SearchResult{serviceRoot, reply(serviceEntry(strings.ToLower(service)))},
+			wantSuccess: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			search, count := identityTestSearcher(t, tt.replies, service)
+			id, usn, err := readRefreshIdentity(t.Context(), search, base)
+			checkRefreshIdentity(t, id, usn, err, tt.wantSuccess)
+			if searches := count(); searches != len(tt.replies) {
+				t.Errorf("searches = %d, want %d", searches, len(tt.replies))
+			}
+		})
+	}
+}
+
+func identityTestSearcher(t *testing.T, replies []*ldap.SearchResult, service string) (refreshSearch, func() int) {
+	t.Helper()
+	searches := 0
+	return func(_ context.Context, req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		t.Helper()
+		if searches >= len(replies) {
+			t.Fatal("unexpected extra identity search")
+		}
+		wantBase := []string{"", service}[searches]
+		if req.BaseDN != wantBase {
+			t.Fatalf("search base = %q, want %q", req.BaseDN, wantBase)
+		}
+		result := replies[searches]
+		searches++
+		return result, nil
+	}, func() int { return searches }
+}
+
+func checkRefreshIdentity(t *testing.T, id string, usn uint64, err error, wantSuccess bool) {
+	t.Helper()
+	if wantSuccess {
+		if err != nil || id != "696e76" || usn != 10 {
+			t.Errorf("identity = %q, %d, %v; want invocation and USN 10", id, usn, err)
+		}
+		return
+	}
+	if err == nil || id != "" || usn != 0 {
+		t.Errorf("identity = %q, %d, %v; want error and no identity", id, usn, err)
+	}
+}
+
 func TestRefreshRejectsInvalidPageBeforePersistence(t *testing.T) {
 	continuation := ldap.NewControlPaging(500)
 	continuation.SetCookie([]byte("next"))

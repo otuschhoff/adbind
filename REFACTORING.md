@@ -3563,6 +3563,22 @@ for a repeated cookie. Shuffled normal and race tests, twenty focused
 race repetitions, vet, Windows amd64 compilation, and Linux/Windows
 changed-line lint passed.
 
+#### Validate base replies used to identify a refresh source
+
+At `22921ed`, [refresh identity reads](pkg/domain/refresh.go) could
+accept a wrong-DN entry or a reply with continuation references, and
+could dereference a nil entry. Both reads now require a single non-nil
+entry without references. The root DSE entry must have an empty DN;
+the fallback invocation entry must match the requested service DN
+under parsed, case-insensitive comparison.
+
+The [offline regression](pkg/domain/refresh_test.go) reproduced the
+wrong-DN and referred successes and verifies nil rejection. A direct
+invocation ID still takes one search, and the service fallback takes
+two. Shuffled domain tests in normal and race modes, twenty focused
+race repetitions, vet, Windows amd64 compilation, and Linux/Windows
+changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

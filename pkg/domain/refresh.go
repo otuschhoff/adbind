@@ -106,10 +106,10 @@ func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN strin
 	if err := ldapContextError(ctx); err != nil {
 		return "", 0, err
 	}
-	if result == nil || len(result.Entries) != 1 {
-		return "", 0, fmt.Errorf("missing root DSE")
+	root, err := refreshIdentityEntry(result, "")
+	if err != nil {
+		return "", 0, fmt.Errorf("refresh root DSE: %w", err)
 	}
-	root := result.Entries[0]
 	if !strings.EqualFold(root.GetAttributeValue("defaultNamingContext"), baseDN) {
 		return "", 0, fmt.Errorf("naming context changed")
 	}
@@ -130,15 +130,51 @@ func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN strin
 		if err := ldapContextError(ctx); err != nil {
 			return "", 0, err
 		}
-		if result == nil || len(result.Entries) != 1 {
-			return "", 0, fmt.Errorf("missing DC invocation identity")
+		entry, err := refreshIdentityEntry(result, service)
+		if err != nil {
+			return "", 0, fmt.Errorf("refresh DC invocation identity: %w", err)
 		}
-		invocation = result.Entries[0].GetRawAttributeValue("invocationId")
+		invocation = entry.GetRawAttributeValue("invocationId")
 	}
 	if len(invocation) == 0 {
 		return "", 0, fmt.Errorf("missing DC invocation identity")
 	}
 	return hex.EncodeToString(invocation), usn, nil
+}
+
+func refreshIdentityEntry(result *ldap.SearchResult, expectedDN string) (*ldap.Entry, error) {
+	if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil {
+		return nil, errors.New("expected exactly one base entry")
+	}
+	if len(result.Referrals) != 0 {
+		return nil, errors.New("base reply contains continuation references")
+	}
+	entry := result.Entries[0]
+	if expectedDN == "" {
+		if entry.DN != "" {
+			return nil, errors.New("root DSE entry has a nonempty DN")
+		}
+		return entry, nil
+	}
+	if err := matchRefreshServiceDN(expectedDN, entry.DN); err != nil {
+		return nil, err
+	}
+	return entry, nil
+}
+
+func matchRefreshServiceDN(expectedDN, returnedDN string) error {
+	want, err := ldap.ParseDN(expectedDN)
+	if err != nil {
+		return fmt.Errorf("invalid requested service DN: %w", err)
+	}
+	got, err := ldap.ParseDN(returnedDN)
+	if err != nil {
+		return fmt.Errorf("invalid returned service DN: %w", err)
+	}
+	if len(want.RDNs) == 0 || !want.EqualFold(got) {
+		return errors.New("base reply DN does not match the requested service DN")
+	}
+	return nil
 }
 
 func validateRefreshPage(result *ldap.SearchResult, cookies map[string]bool) (*ldap.ControlPaging, error) {
