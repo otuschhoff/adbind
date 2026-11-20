@@ -176,12 +176,13 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	if memberOf == nil {
 		return nil, false, nil
 	}
-	if err := validateCachedMembershipDNs(memberOf); err != nil {
+	memberDNs, err := parseCachedMembershipDNs(memberOf)
+	if err != nil {
 		return nil, true, err
 	}
 	gids := make([]uint32, 0, len(memberOf))
-	seen := make(map[uint32]string, len(memberOf))
-	for _, dn := range memberOf {
+	seen := make(map[uint32]*ldap.DN, len(memberOf))
+	for i, dn := range memberOf {
 		rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
 		if err != nil {
 			return nil, true, fmt.Errorf("cached group mapping: %w", withIdentityStoreContextCause(ctx, err))
@@ -215,7 +216,7 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 			return nil, true, err
 		}
 		if other, exists := seen[gid]; exists {
-			if !strings.EqualFold(other, dn) {
+			if !other.EqualFold(memberDNs[i]) {
 				return nil, true, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrAmbiguousMapping}
 			}
 			continue
@@ -230,7 +231,7 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 		if err := ldapattr.SameIdentity(entry, mapped, "gidNumber"); err != nil {
 			return nil, true, err
 		}
-		seen[gid] = dn
+		seen[gid] = memberDNs[i]
 		gids = append(gids, gid)
 		d.watchDN(dn)
 	}
@@ -244,14 +245,16 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 }
 
 // Validate the full list before a group cache miss can trigger LDAP fallback.
-func validateCachedMembershipDNs(dns []string) error {
+func parseCachedMembershipDNs(dns []string) ([]*ldap.DN, error) {
+	parsedDNs := make([]*ldap.DN, 0, len(dns))
 	for _, dn := range dns {
 		parsed, err := ldap.ParseDN(dn)
 		if err != nil || len(parsed.RDNs) == 0 {
-			return &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+			return nil, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
 		}
+		parsedDNs = append(parsedDNs, parsed)
 	}
-	return nil
+	return parsedDNs, nil
 }
 
 func cachedMembershipGroupType(entry *ldap.Entry) (bool, error) {

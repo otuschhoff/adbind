@@ -3407,6 +3407,22 @@ or malformed one. Shuffled domain tests passed with and without the race
 detector, as did twenty focused race repetitions, Go diagnostics, vet,
 Windows amd64 compilation, and Linux/Windows changed-line lint.
 
+#### Compare parsed DNs for cached supplementary GID deduplication
+
+At `e2dfcf1`, two `memberOf` spellings that resolved to one cached
+group could produce a false `ErrAmbiguousMapping` for `gidNumber`.
+The [cached lookup](pkg/domain/timing.go) now reuses the parsed DNs
+from membership validation to compare repeated GIDs, as the LDAP path
+does. Cache keys and reverse GID validation are unchanged.
+
+The [offline regression](pkg/domain/timing_test.go) reproduced the
+false ambiguity with a leading-space variant and now verifies that it
+returns one GID. Distinct groups sharing a GID still return ambiguity
+with no GIDs. Neither case falls back to LDAP. Shuffled domain tests
+passed with and without the race detector, as did twenty focused race
+repetitions, Go diagnostics, vet, Windows amd64 compilation, and
+Linux/Windows changed-line lint.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
