@@ -209,7 +209,8 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 
 // GetUserAliasSIDsBySID returns only alias SID memberships for a user SID.
 // Alias memberships are domain-local security groups (groupType 0x80000004).
-// A search with continuation references cannot establish the complete alias set.
+// Replies with continuation references or ranged or ambiguous groupType values
+// cannot establish the complete alias set.
 func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 	targetSID, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -271,7 +272,17 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 		if entry == nil {
 			return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
 		}
-		groupTypeRaw := strings.TrimSpace(entry.GetEqualFoldAttributeValue("groupType"))
+		if err := ldapattr.RejectRangedAttributes(entry, "groupType"); err != nil {
+			return nil, err
+		}
+		groupTypeRaw, err := ldapattr.SingleAttribute(entry, "groupType")
+		if errors.Is(err, ldapattr.ErrMissingMapping) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		groupTypeRaw = strings.TrimSpace(groupTypeRaw)
 		if groupTypeRaw == "" {
 			continue
 		}

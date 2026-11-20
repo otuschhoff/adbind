@@ -3226,6 +3226,23 @@ reverse lookup. Affected shuffled normal and race suites, twenty
 focused race repetitions, Go diagnostics, scoped vet, Windows amd64
 compile-only tests, and Linux/Windows changed-line lint passed.
 
+#### Validate alias group type reply shape
+
+At `be444e8`, [legacy alias expansion](pkg/sidlookup/lookup.go)
+ignored ranged `groupType` values and used only the first value when
+multiple were present. It now rejects ranged values with
+`ErrInvalidMapping` and multiple values with `ErrAmbiguousMapping`
+before classifying the group. Existing scalar parsing, distribution
+group exclusion, and SID deduplication are unchanged.
+
+The [offline regression](pkg/sidlookup/incomplete_test.go) reproduced
+both partial success and extra aliases. It verifies the typed error,
+no partial aliases even after a valid candidate, and exactly three
+searches. Shuffled normal and race suites for `sidlookup` and
+`ldapclient`, twenty focused race repetitions, Go diagnostics, scoped
+vet, Windows amd64 compilation, and Linux/Windows changed-line lint
+passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
