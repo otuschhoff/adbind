@@ -2,6 +2,8 @@ package ldapclient
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"slices"
 	"testing"
@@ -32,7 +34,7 @@ func TestSuccessfulLiveSearchSurvivesCacheWriteFailure(t *testing.T) {
 			before = row.Failures
 		}
 	}
-	runPersistentTestSearch(t, nil)
+	runPersistentTestSearch(t, nil, nil)
 	for _, row := range persist.Health().Failures {
 		if row.Area == "ldap_object" && row.Operation == "write" && row.ErrorCode == closedCode && row.Failures == before+1 {
 			return
@@ -41,19 +43,21 @@ func TestSuccessfulLiveSearchSurvivesCacheWriteFailure(t *testing.T) {
 	t.Fatal("valid live response survived without reporting its lost durability")
 }
 
-func TestPersistentSearcherCacheAdmissionWithSearchReferences(t *testing.T) {
+func TestPersistentSearcherCacheAdmission(t *testing.T) {
 	for _, tt := range []struct {
-		name      string
-		referrals []string
-		wantCache bool
+		name        string
+		referrals   []string
+		memberNames []string
+		wantCache   bool
 	}{
-		{name: "complete", referrals: []string{}, wantCache: true},
-		{name: "referred", referrals: []string{"ldap://other.example.test"}, wantCache: false},
+		{name: "complete", referrals: nil, memberNames: nil, wantCache: true},
+		{name: "referred", referrals: []string{"ldap://other.example.test"}, memberNames: nil, wantCache: false},
+		{name: "repeated membership", referrals: nil, memberNames: []string{"memberOf", "MEMBEROF"}, wantCache: false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			openPersistentTestStore(t)
 
-			runPersistentTestSearch(t, tt.referrals)
+			runPersistentTestSearch(t, tt.referrals, tt.memberNames)
 			_, cached, err := ldapcache.LoadObjectRecordByDN(persistentTestDN)
 			if err != nil {
 				t.Fatal(err)
@@ -82,7 +86,7 @@ func openPersistentTestStore(t *testing.T) *persist.Store {
 	return store
 }
 
-func runPersistentTestSearch(t *testing.T, referrals []string) {
+func runPersistentTestSearch(t *testing.T, referrals, memberNames []string) {
 	t.Helper()
 	left, right := net.Pipe()
 	connection := ldap.NewConn(left, false)
@@ -94,7 +98,7 @@ func runPersistentTestSearch(t *testing.T, referrals []string) {
 	}
 	serverDone := make(chan error, 1)
 	go func() {
-		serverDone <- servePersistentTestSearch(right, referrals)
+		serverDone <- servePersistentTestSearch(right, referrals, memberNames)
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -114,24 +118,41 @@ func runPersistentTestSearch(t *testing.T, referrals []string) {
 	if err != nil || result == nil || len(result.Entries) != 1 {
 		t.Fatalf("live result = %+v, error = %v; want one live entry", result, err)
 	}
-	if name := result.Entries[0].GetAttributeValue(persistentTestSAM); name != "live" {
-		t.Errorf("live entry name = %q, want live", name)
-	}
-	if !slices.Equal(result.Referrals, referrals) {
-		t.Errorf("referrals = %v, want %v", result.Referrals, referrals)
+	checkPersistentTestResult(t, result, referrals, memberNames)
+	if err := connection.Close(); err != nil {
+		t.Fatal(err)
 	}
 	if err := <-serverDone; err != nil {
 		t.Fatal(err)
 	}
 }
 
-func servePersistentTestSearch(conn net.Conn, referrals []string) error {
+func checkPersistentTestResult(t *testing.T, result *ldap.SearchResult, referrals, memberNames []string) {
+	t.Helper()
+	if name := result.Entries[0].GetAttributeValue(persistentTestSAM); name != "live" {
+		t.Errorf("live entry name = %q, want live", name)
+	}
+	if !slices.Equal(result.Referrals, referrals) {
+		t.Errorf("referrals = %v, want %v", result.Referrals, referrals)
+	}
+	var gotMemberNames []string
+	for _, attribute := range result.Entries[0].Attributes {
+		if slices.Contains(memberNames, attribute.Name) {
+			gotMemberNames = append(gotMemberNames, attribute.Name)
+		}
+	}
+	if !slices.Equal(gotMemberNames, memberNames) {
+		t.Errorf("live membership descriptions = %v, want %v", gotMemberNames, memberNames)
+	}
+}
+
+func servePersistentTestSearch(conn net.Conn, referrals, memberNames []string) error {
 	request, err := ber.ReadPacket(conn)
 	if err != nil {
 		return err
 	}
 	messageID := request.Children[0].Value.(int64)
-	if _, err := conn.Write(persistentTestReply(messageID, persistentTestEntry())); err != nil {
+	if _, err := conn.Write(persistentTestReply(messageID, persistentTestEntry(memberNames))); err != nil {
 		return err
 	}
 	for _, url := range referrals {
@@ -144,7 +165,12 @@ func servePersistentTestSearch(conn net.Conn, referrals []string) error {
 		}
 	}
 	writeTestLDAPResult(conn, messageID, ldap.ApplicationSearchResultDone, ldap.LDAPResultSuccess)
-	return nil
+	if _, err := ber.ReadPacket(conn); errors.Is(err, io.EOF) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return errors.New("unexpected second LDAP request")
 }
 
 func persistentTestReply(messageID int64, operation *ber.Packet) []byte {
@@ -154,7 +180,7 @@ func persistentTestReply(messageID int64, operation *ber.Packet) []byte {
 	return response.Bytes()
 }
 
-func persistentTestEntry() *ber.Packet {
+func persistentTestEntry(memberNames []string) *ber.Packet {
 	entry := ber.Encode(
 		ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchResultEntry, nil, "SearchResultEntry",
 	)
@@ -162,7 +188,16 @@ func persistentTestEntry() *ber.Packet {
 		ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, persistentTestDN, "objectName",
 	))
 	attributes := ber.NewSequence("attributes")
-	for name, value := range map[string]string{persistentTestClass: persistentTestUser, persistentTestSAM: "live"} {
+	names := append([]string{persistentTestClass, persistentTestSAM}, memberNames...)
+	for _, name := range names {
+		value := "live"
+		switch name {
+		case persistentTestClass:
+			value = persistentTestUser
+		case persistentTestSAM:
+		default:
+			value = "CN=group,DC=example,DC=test"
+		}
 		attribute := ber.NewSequence("attribute")
 		attribute.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, name, "name"))
 		values := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "values")

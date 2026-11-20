@@ -3459,6 +3459,26 @@ for `ldapattr`, `sidlookup`, `ldapquery`, `ldapclient`, `ldap`, and
 `domain` passed, as did twenty focused race repetitions, Go diagnostics,
 vet, Windows amd64 compilation, and Linux/Windows changed-line lint.
 
+#### Reject repeated membership descriptions before persistent cache normalization
+
+At `975227f`, [projected cache writes](pkg/ldapcache/store.go) still
+kept the last description of `member`, `memberUid`,
+`msSFU30MemberUid`, and `memberOf`, losing evidence of an invalid
+reply. Admission now rejects repeated normalized names for those four
+fields with `ErrInvalidMapping`. A list with multiple values in one
+description remains valid. Rejection rolls back the projected batch
+and leaves existing records intact; it cannot identify duplicates
+already collapsed in older records.
+
+The [store regression](pkg/ldapcache/store_test.go) reproduced the
+silent admission for all four fields and verifies rollback. The
+[offline LDAP fixture](pkg/ldapclient/persistent_searcher_test.go)
+verifies exactly one search, no object cache write, and an unchanged
+live reply for caller-side validation. Shuffled normal and race suites
+passed for `ldapcache`, `ldapclient`, `domain`, `ldapproxy`, and
+`sidlookup`, along with twenty focused race repetitions, vet, Go
+diagnostics, Windows amd64 compilation, and Linux/Windows changed-line lint.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
