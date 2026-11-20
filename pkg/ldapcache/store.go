@@ -363,6 +363,7 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 	}
 
 	identitySeen := make(map[string]bool, 4)
+	membershipSeen := make(map[string]bool)
 	for _, attr := range entry.Attributes {
 		if attr == nil {
 			continue
@@ -370,6 +371,13 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 		name := strings.ToLower(strings.TrimSpace(attr.Name))
 		if name == "" {
 			continue
+		}
+		switch name {
+		case "member", "memberuid", "mssfu30memberuid", "memberof":
+			if membershipSeen[name] {
+				return &ldapattr.MappingError{Attribute: name, Kind: ldapattr.ErrInvalidMapping}
+			}
+			membershipSeen[name] = true
 		}
 		values := append([]string(nil), attr.Values...)
 		identityAttribute := name == "uidnumber" || name == "gidnumber" || name == "objectsid" || name == "samaccountname"

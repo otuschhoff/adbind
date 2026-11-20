@@ -4,14 +4,65 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
+
+func TestSaveProjectedEntriesRejectsRepeatedMembershipDescriptions(t *testing.T) {
+	if err := persist.CloseGlobal(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			t.Error(err)
+		}
+	})
+	const member = "member"
+	for _, field := range []string{member, "memberUid", "msSFU30MemberUid", "memberOf"} {
+		t.Run(field, func(t *testing.T) {
+			checkRepeatedMembershipAdmission(t, field)
+		})
+	}
+}
+
+func checkRepeatedMembershipAdmission(t *testing.T, field string) {
+	t.Helper()
+	const dc = "fixture.invalid"
+	const dn = "CN=membership,DC=example,DC=test"
+	const otherDN = "CN=other,DC=example,DC=test"
+	key := strings.ToLower(field)
+	values := []string{"CN=first,DC=example,DC=test", "CN=second,DC=example,DC=test"}
+	projection := []string{field}
+	if err := SaveProjectedEntry(dc, ldap.NewEntry(dn, map[string][]string{field: values}), projection); err != nil {
+		t.Fatal(err)
+	}
+	bad := &ldap.Entry{DN: dn, Attributes: []*ldap.EntryAttribute{
+		ldap.NewEntryAttribute(field, []string{"CN=replacement,DC=example,DC=test"}),
+		ldap.NewEntryAttribute(strings.ToUpper(field), nil),
+	}}
+	err := SaveProjectedEntries(dc, []*ldap.Entry{ldap.NewEntry(otherDN, nil), bad}, projection)
+	var mapping *ldapattr.MappingError
+	if !errors.Is(err, ldapattr.ErrInvalidMapping) || !errors.As(err, &mapping) || mapping.Attribute != key {
+		t.Fatalf("admission error = %v, want invalid mapping for %s", err, key)
+	}
+	rec, found, err := LoadObjectRecordByDN(dn)
+	if err != nil || !found || !slices.Equal(rec.Attributes[key], values) {
+		t.Fatalf("stored %s = %v, found = %t, error = %v; want %v", key, rec.Attributes[key], found, err, values)
+	}
+	if _, found, err := LoadObjectRecordByDN(otherDN); err != nil || found {
+		t.Fatalf("preceding entry found = %t, error = %v; want rollback", found, err)
+	}
+}
 
 func TestLDAPCache_PersistsVariantAttrsPerDC(t *testing.T) {
 	defer persist.CloseGlobal()
