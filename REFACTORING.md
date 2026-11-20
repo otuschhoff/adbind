@@ -2805,6 +2805,24 @@ suites for domain, handlers, and identity query, twenty focused race
 repetitions, Go diagnostics, scoped vet, Linux command builds, Windows
 amd64 compile-only checks, and Linux/Windows changed-line lint passed.
 
+#### Legacy name inventory cancellation
+
+At `458749c`, [name-only user and group enumeration](pkg/domain/enumeration.go)
+returned only the standard context status from several cache and warm-up
+boundaries. Timed and untimed calls now preserve the caller's cause as
+well as the standard status and return no list on cancellation. Cache
+misses check cancellation before and after LDAP client selection, before
+starting a search. Eligibility rules, shared warm-up, cache writes, and
+independent storage and LDAP errors are unchanged.
+
+[Offline regressions](pkg/domain/enumeration_test.go) reproduced the
+cause loss at admission, cached reads, result publication, and on an
+empty-cache path. Uncanceled controls returned the cached rows and the
+original no-client error. Shuffled normal and race suites for domain,
+handlers, and identity query, twenty focused race repetitions, Go
+diagnostics, scoped vet, Linux command builds, Windows amd64 compile-only
+checks, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
