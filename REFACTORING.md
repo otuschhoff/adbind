@@ -2658,6 +2658,23 @@ handlers passed, as did twenty focused race repetitions. Go
 diagnostics, scoped vet, Linux command builds, Windows amd64
 compile-only tests, and Linux/Windows changed-line lint passed.
 
+#### Legacy winbind metadata lookup admission
+
+At `f269f70`, [name, SID, and computer SID lookups](pkg/domain/winbind.go)
+returned only the standard status when the request was already done. These
+admission checks now preserve the caller's cause alongside the standard
+status and still return before cache lookup or LDAP dispatch. Input validation,
+cache authority, ambiguity checks, and LDAP fallback are unchanged.
+
+The [offline regression](pkg/domain/query_metadata_test.go) reproduced the
+loss for both custom cancellation and custom deadline expiry on all three
+entry points. A live-context control verifies the expected identity from
+the warm cache; all six canceled calls must return no identity and match both
+errors with `errors.Is`. Shuffled normal and race suites for the domain,
+handlers, and LDAP adapter passed, as did twenty focused race repetitions,
+Go diagnostics, scoped vet, Linux command builds, Windows amd64 compile-only
+checks, and Linux/Windows changed-line lint.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
