@@ -1002,6 +1002,50 @@ func ldapFailoverContextError(ctx context.Context) error {
 	return errors.Join(status, cause)
 }
 
+func (d *Domain) reserveLDAPRead(candidate ldapClientCandidate) (dcrouter.Attempt, func()) {
+	var zero dcrouter.Attempt
+	release, borrowed := d.borrowLDAPClient(candidate)
+	if !borrowed {
+		return zero, nil
+	}
+	attempt, ok := d.router.BeginAttempt(candidate.fqdn, dcrouter.DCRoleLDAP)
+	if !ok {
+		release()
+		return zero, nil
+	}
+	return attempt, release
+}
+
+func hedgeLDAPReads[T any](
+	ctx context.Context,
+	next func() (func(context.Context) (T, error), func()),
+	delay time.Duration,
+) (netutil.HedgeResult[T], error) {
+	checks := []func(){}
+	admit := func() (func(context.Context) (T, error), bool) {
+		run, abandon := next()
+		if run == nil {
+			return nil, false
+		}
+		started := false
+		checks = append(checks, func() {
+			if !started {
+				abandon()
+			}
+		})
+		return func(ctx context.Context) (T, error) {
+			started = true
+			return run(ctx)
+		}, true
+	}
+	result, err := netutil.Hedge(ctx, admit, delay, isRetryableLDAPError, nil)
+	// The runner joins workers before we inspect which reservations were claimed.
+	for _, cleanup := range checks {
+		cleanup()
+	}
+	return result, err
+}
+
 func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName string, target string, fn func(context.Context, *ldapclient.ADClient) (T, error)) (T, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
@@ -1032,52 +1076,51 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 
 	start := time.Now()
 	next := 0
-	admit := func() (func(context.Context) (ldapQueryResult[T], error), bool) {
+	admit := func() (func(context.Context) (ldapQueryResult[T], error), func()) {
 		for next < len(clients) {
 			candidate := clients[next]
 			next++
-			release, borrowed := d.borrowLDAPClient(candidate)
-			if !borrowed {
-				continue
-			}
-			attempt, ok := d.router.BeginAttempt(candidate.fqdn, dcrouter.DCRoleLDAP)
-			if !ok {
-				release()
+			attempt, release := d.reserveLDAPRead(candidate)
+			if release == nil {
 				continue
 			}
 			return func(ctx context.Context) (ldapQueryResult[T], error) {
-				defer release()
-				attemptCtx, cancelAttempt := context.WithTimeout(ctx, ldapAttemptTimeout)
-				defer cancelAttempt()
-				result, err := fn(attemptCtx, candidate.client)
-				d.mu.RLock()
-				current := d.dcClients[candidate.fqdn] == candidate.client
-				d.mu.RUnlock()
-				feedback := err
-				if ctx.Err() != nil || !current {
-					feedback = context.Canceled
-				}
-				d.router.FinishAttempt(attempt, feedback)
-				if err != nil && ctx.Err() == nil {
-					logLDAPQueryFailure(d, opName, target, candidate.fqdn, err)
-					if dcrouter.ClassifyError(err) == dcrouter.FailureTransport {
-						d.retireLDAPCandidate(candidate)
+					defer release()
+					attemptCtx, cancelAttempt := context.WithTimeout(ctx, ldapAttemptTimeout)
+					defer cancelAttempt()
+					result, err := fn(attemptCtx, candidate.client)
+					d.mu.RLock()
+					current := d.dcClients[candidate.fqdn] == candidate.client
+					d.mu.RUnlock()
+					feedback := err
+					if ctx.Err() != nil || !current {
+						feedback = context.Canceled
 					}
+					d.router.FinishAttempt(attempt, feedback)
+					if err != nil && ctx.Err() == nil {
+						logLDAPQueryFailure(d, opName, target, candidate.fqdn, err)
+						if dcrouter.ClassifyError(err) == dcrouter.FailureTransport {
+							d.retireLDAPCandidate(candidate)
+						}
+					}
+					reply := ldapQueryResult[T]{fqdn: candidate.fqdn, client: candidate.client, result: result, err: err}
+					if err != nil {
+						return reply, fmt.Errorf("%s: %w", candidate.fqdn, err)
+					}
+					return reply, nil
+				}, func() {
+					d.router.FinishAttempt(attempt, context.Canceled)
+					release()
 				}
-				if err != nil {
-					return ldapQueryResult[T]{fqdn: candidate.fqdn, client: candidate.client, result: result, err: err}, fmt.Errorf("%s: %w", candidate.fqdn, err)
-				}
-				return ldapQueryResult[T]{fqdn: candidate.fqdn, client: candidate.client, result: result}, nil
-			}, true
 		}
-		return nil, false
+		return nil, nil
 	}
 
 	delay := ldapReadHedgeDelay
 	if d.cfg.DisableLDAPReadHedge {
 		delay = -1
 	}
-	result, err := netutil.Hedge(ctx, admit, delay, isRetryableLDAPError, nil)
+	result, err := hedgeLDAPReads(ctx, admit, delay)
 	if canceled := ldapFailoverContextError(ctx); canceled != nil {
 		return zero, time.Since(start), errors.Join(err, canceled)
 	}
