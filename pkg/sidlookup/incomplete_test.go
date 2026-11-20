@@ -143,6 +143,62 @@ func TestAliasExpansionRequiresReferenceFreeReply(t *testing.T) {
 	}
 }
 
+func TestAliasExpansionRejectsIncompleteGroupType(t *testing.T) {
+	t.Parallel()
+	const (
+		target         = "S-1-5-42"
+		first          = "S-1-5-43"
+		second         = "S-1-5-44"
+		kind           = "-2147483644"
+		groupType      = "groupType"
+		upperGroupType = "GROUPTYPE"
+	)
+	for _, tt := range []struct {
+		name  string
+		attrs map[string][]string
+		want  error
+	}{
+		{name: "ranged", attrs: map[string][]string{upperGroupType + ";range=0-0": {kind}}, want: ldapattr.ErrInvalidMapping},
+		{name: "multiple values", attrs: map[string][]string{groupType: {kind, "4"}}, want: ldapattr.ErrAmbiguousMapping},
+		{
+			name:  "case variant attributes",
+			attrs: map[string][]string{groupType: {kind}, upperGroupType: {"4"}},
+			want:  ldapattr.ErrAmbiguousMapping,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			user := ldap.NewEntry("CN=alice,DC=test", map[string][]string{
+				"objectSid": {target}, "tokenGroups": {first, second},
+			})
+			good := ldap.NewEntry("CN=first,DC=test", map[string][]string{"objectSid": {first}, groupType: {kind}})
+			bad := ldap.NewEntry("CN=second,DC=test", tt.attrs)
+			bad.Attributes = append(bad.Attributes, ldap.NewEntryAttribute("objectSid", []string{second}))
+			calls := 0
+			searcher := membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				calls++
+				switch calls {
+				case 1, 2:
+					return &ldap.SearchResult{Entries: []*ldap.Entry{user}, Referrals: nil, Controls: nil}, nil
+				case 3:
+					return &ldap.SearchResult{Entries: []*ldap.Entry{good, bad}, Referrals: nil, Controls: nil}, nil
+				default:
+					t.Fatalf("unexpected search %d", calls)
+					return nil, errors.New("unexpected search")
+				}
+			})
+			aliases, err := NewLookup(searcher, "DC=test", "").GetUserAliasSIDsBySID(target)
+			if calls != 3 {
+				t.Errorf("searches = %d, want 3", calls)
+			}
+			mapping, ok := errors.AsType[*ldapattr.MappingError](err)
+			if aliases != nil || !errors.Is(err, tt.want) || !ok || mapping.Attribute != groupType {
+				t.Errorf("aliases = %v, error = %v; want nil aliases and groupType: %v", aliases, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestSupplementaryGroupsRefuseRangeFragments(t *testing.T) {
 	lookup := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=alice,DC=test", map[string][]string{
