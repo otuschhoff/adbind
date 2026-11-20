@@ -139,11 +139,13 @@ func TestRequestedAnalyzerConfiguration(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(workflow), &workflowConfiguration); err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{"goos: [linux, windows]", "make lint-report LINT_REPORT_GOOS=${{ matrix.goos }}",
+	for _, required := range []string{
+		"goos: [linux, windows]", "make lint-report LINT_REPORT_GOOS=${{ matrix.goos }}",
 		"if: always()", "path: lint-reports/",
 		"& $golangciBuilder custom --destination",
 		`"bin/golangci-lint-report.exe"`,
-		`$version -ne "` + version + `"`} {
+		`$version -ne "` + version + `"`,
+	} {
 		if !strings.Contains(workflow, required) {
 			t.Fatalf("missing independent platform report/upload wiring: %s", required)
 		}
@@ -193,23 +195,23 @@ func TestAnalyzerReportControls(t *testing.T) {
 			write := func(name, body string, mode os.FileMode) {
 				t.Helper()
 				full := filepath.Join(root, name)
-				if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+				if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(full, []byte(body), mode); err != nil {
 					t.Fatal(err)
 				}
 			}
-			write("Makefile", string(makefile), 0600)
-			write("ad/fixture", "", 0600)
-			write(".golangci-report.yml", string(config), 0600)
-			write("go.mod", "module example.test/reportfixture\n\ngo 1.26.0\n\nrequire gopkg.in/yaml.v3 v3.0.1\n", 0600)
+			write("Makefile", string(makefile), 0o600)
+			write("ad/fixture", "", 0o600)
+			write(".golangci-report.yml", string(config), 0o600)
+			write("go.mod", "module example.test/reportfixture\n\ngo 1.26.0\n\nrequire gopkg.in/yaml.v3 v3.0.1\n", 0o600)
 			for _, name := range []string{"go.sum", "cmd/lint-report/main.go"} {
 				body, err := os.ReadFile(filepath.Join("..", "..", name))
 				if err != nil {
 					t.Fatal(err)
 				}
-				write(name, string(body), 0600)
+				write(name, string(body), 0o600)
 			}
 			issues := []map[string]string{}
 			if test.name == "findings" {
@@ -227,9 +229,9 @@ func TestAnalyzerReportControls(t *testing.T) {
 			if test.name == "empty-report" {
 				report = []byte("{}")
 			}
-			write("report.json", string(report), 0600)
+			write("report.json", string(report), 0o600)
 			if test.name == "missing-report" {
-				write("lint-reports/root-windows.json", string(report), 0600)
+				write("lint-reports/root-windows.json", string(report), 0o600)
 			}
 			if test.name != "missing" {
 				script := `#!/bin/sh
@@ -270,7 +272,7 @@ if [ "$REPORT_CASE" != missing-report ]; then
 fi
 if [ "$REPORT_CASE" = findings ]; then echo '489 issues (nilaway)'; fi
 `
-				write("tools/golangci-lint-report", script, 0700)
+				write("tools/golangci-lint-report", script, 0o700)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()

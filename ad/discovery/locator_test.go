@@ -29,12 +29,14 @@ func (resolver *fixtureResolver) LookupSRV(ctx context.Context, name string) (st
 	records, err := resolver.srv(ctx, name)
 	return "", records, err
 }
+
 func (resolver *fixtureResolver) LookupHost(ctx context.Context, name string) ([]string, error) {
 	if resolver.host != nil {
 		return resolver.host(ctx, name)
 	}
 	return []string{"192.0.2.1", "2001:db8::1"}, ctx.Err()
 }
+
 func (resolver *fixtureResolver) Invalidate(name string) {
 	resolver.mu.Lock()
 	resolver.invalidated = append(resolver.invalidated, name)
@@ -96,7 +98,9 @@ func TestConstructorIsExplicitAndInert(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, options := range []Options{
-		{}, {Domain: "bad..test", Resolver: resolver}, {Domain: "example.test", Site: "bad.site", Resolver: resolver},
+		{},
+		{Domain: "bad..test", Resolver: resolver},
+		{Domain: "example.test", Site: "bad.site", Resolver: resolver},
 		{Domain: "example.test", Resolver: resolver, DNSServers: []string{"127.0.0.1"}},
 		{Domain: "example.test", Resolver: resolver, CacheMaxEntries: 1},
 		{Domain: "example.test", Resolver: resolver, MaxControllers: MaxControllers + 1},

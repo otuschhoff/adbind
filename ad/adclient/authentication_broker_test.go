@@ -25,6 +25,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
@@ -101,6 +102,7 @@ func (lease *brokerLease) Identity() (adclient.AuthenticationIdentity, error) {
 	}
 	return lease.identity, nil
 }
+
 func (lease *brokerLease) Context() context.Context {
 	if lease.mode == "nil-validity" {
 		return nil
@@ -110,6 +112,7 @@ func (lease *brokerLease) Context() context.Context {
 	}
 	return lease.validity
 }
+
 func (lease *brokerLease) Release() {
 	if lease.released.CompareAndSwap(false, true) {
 		lease.owner.released.Add(1)
@@ -166,6 +169,7 @@ type brokerContext struct {
 func (value *brokerContext) InitSecContext(spn string, input []byte) ([]byte, bool, error) {
 	return value.InitSecContextWithOptions(spn, input, []int{2})
 }
+
 func (value *brokerContext) InitSecContextWithOptions(spn string, input []byte, options []int) ([]byte, bool, error) {
 	if spn != value.spn || !slices.Contains(options, 2) {
 		return nil, false, errors.New("mutual authentication was not required")
@@ -182,18 +186,21 @@ func (value *brokerContext) InitSecContextWithOptions(spn string, input []byte, 
 	}
 	return nil, false, errors.New("unexpected context continuation")
 }
+
 func (*brokerContext) NegotiateSaslAuth(input []byte, authz string) ([]byte, error) {
 	if string(input) != "layers" || authz != "" {
 		return nil, errors.New("unexpected SASL offer")
 	}
 	return []byte("selected"), nil
 }
+
 func (value *brokerContext) ConfirmBind() error {
 	if value.mode == "confirm-failure" {
 		return errBrokerLocked
 	}
 	return nil
 }
+
 func (value *brokerContext) RequireConfidentiality() error {
 	if value.mode == "no-confidentiality" {
 		return errBrokerLocked
@@ -205,12 +212,14 @@ func (*brokerContext) SealLimits() (int, int, error) { return 65536, 65536, nil 
 func (*brokerContext) Wrap(body []byte) ([]byte, error) {
 	return append([]byte{0xa5}, body...), nil
 }
+
 func (*brokerContext) Unwrap(body []byte) ([]byte, error) {
 	if len(body) == 0 || body[0] != 0xa5 {
 		return nil, errors.New("invalid synthetic sealed record")
 	}
 	return append([]byte(nil), body[1:]...), nil
 }
+
 func (value *brokerContext) DeleteSecContext() error {
 	if !value.deleted.CompareAndSwap(false, true) {
 		return errors.New("security context deleted twice")
@@ -225,6 +234,7 @@ func (r *brokerResolver) LookupSRV(ctx context.Context, name string) (string, []
 	r.queries.Add(1)
 	return name, []*net.SRV{{Target: "dc.example.test.", Port: 1389}}, ctx.Err()
 }
+
 func (*brokerResolver) LookupHost(ctx context.Context, _ string) ([]string, error) {
 	return []string{"192.0.2.10"}, ctx.Err()
 }
@@ -266,10 +276,12 @@ func newNamedBrokerPeerTrust(t *testing.T, protection, hostname, address string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic broker LDAP"},
+	cert := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic broker LDAP"},
 		DNSNames: []string{hostname}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &private.PublicKey, private)
 	if err != nil {
 		t.Fatal(err)
@@ -281,9 +293,11 @@ func newNamedBrokerPeerTrust(t *testing.T, protection, hostname, address string,
 			t.Fatal(err)
 		}
 	}
-	peer := &brokerPeer{t: t, trust: trust, protection: protection, stop: make(chan struct{}), connections: make(map[net.Conn]bool),
+	peer := &brokerPeer{
+		t: t, trust: trust, protection: protection, stop: make(chan struct{}), connections: make(map[net.Conn]bool),
 		address: address, certificate: der,
-		tls: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}}}
+		tls: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}},
+	}
 	t.Cleanup(func() {
 		close(peer.stop)
 		peer.mu.Lock()
@@ -552,8 +566,10 @@ func brokerClient(t *testing.T, b *broker, peer *brokerPeer, edit func(*adclient
 			t.Error(err)
 		}
 	})
-	options := adclient.Options{Locator: locator, Authentication: b, Principal: "alice@EXAMPLE.TEST", Realm: "example.test",
-		Trust: peer.trust, Protection: peer.protection, DialContext: peer.dial}
+	options := adclient.Options{
+		Locator: locator, Authentication: b, Principal: "alice@EXAMPLE.TEST", Realm: "example.test",
+		Trust: peer.trust, Protection: peer.protection, DialContext: peer.dial,
+	}
 	if edit != nil {
 		edit(&options)
 	}
@@ -701,7 +717,6 @@ func TestBrokerLateRevocationRejectsResultsAfterHooks(t *testing.T) {
 							revoke()
 						}
 					}
-
 				} else {
 					options.Hooks.Observe = func(_ context.Context, event observe.Event) {
 						if event.Operation == "ad_search" {
@@ -719,8 +734,10 @@ func TestBrokerLateRevocationRejectsResultsAfterHooks(t *testing.T) {
 }
 
 func TestBrokerMalformedLeasesAndConstraints(t *testing.T) {
-	for _, mode := range []string{"nil-lease", "identity-error", "nil-validity", "immortal-validity",
-		"zero-generation", "missing-principal", "bare-principal", "realm-mismatch", "principal-case"} {
+	for _, mode := range []string{
+		"nil-lease", "identity-error", "nil-validity", "immortal-validity",
+		"zero-generation", "missing-principal", "bare-principal", "realm-mismatch", "principal-case",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			b, peer := newBroker(t), newBrokerPeer(t, "tls")
 			b.mode = mode

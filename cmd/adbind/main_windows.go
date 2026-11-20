@@ -9,12 +9,13 @@ import (
 	"os/signal"
 	"time"
 
+	"github.com/spf13/cobra"
+	"golang.org/x/sys/windows"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/windowsinstall"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
-	"github.com/spf13/cobra"
-	"golang.org/x/sys/windows"
 )
 
 var version = "v0.8.5+dev"
@@ -49,11 +50,15 @@ func newWindowsCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					return windowsservice.RunSCM(windowsservice.Options{Name: name, StateDirectory: stateDir,
-						StartTimeout: 30 * time.Second, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout},
+					return windowsservice.RunSCM(windowsservice.Options{
+						Name: name, StateDirectory: stateDir,
+						StartTimeout: 30 * time.Second, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout,
+					},
 						func(ctx context.Context) (windowsservice.Engine, error) {
-							return windowsservice.PrepareInstalled(ctx, cfg, windowsservice.InstalledOptions{Name: name,
-								StateDirectory: stateDir, ServiceSID: sid, Generation: generation, VerifyCredentials: verifyCredentials})
+							return windowsservice.PrepareInstalled(ctx, cfg, windowsservice.InstalledOptions{
+								Name:           name,
+								StateDirectory: stateDir, ServiceSID: sid, Generation: generation, VerifyCredentials: verifyCredentials,
+							})
 						})
 				}
 			}
@@ -112,7 +117,8 @@ func newWindowsCommand() *cobra.Command {
 			})
 			return windowsservice.RunProxyForeground(ctx, source, windowsservice.InstalledOptions{
 				Name: name, StateDirectory: stateDir, VerifyCredentials: verifyCredentials,
-				AcknowledgeAuthRaceRisk: acknowledgeRace, AcknowledgePasswordCacheRisk: acknowledgeCache})
+				AcknowledgeAuthRaceRisk: acknowledgeRace, AcknowledgePasswordCacheRisk: acknowledgeCache,
+			})
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Absolute config path (default: ProgramData known folder/adbind/config.yaml)")

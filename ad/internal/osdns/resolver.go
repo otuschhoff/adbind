@@ -14,8 +14,10 @@ import (
 	"strings"
 )
 
-const maxBytes = 1 << 20
-const maxServers = 128
+const (
+	maxBytes   = 1 << 20
+	maxServers = 128
+)
 
 var windowsDNSPlaceholders = [...]netip.Addr{
 	netip.MustParseAddr("fec0:0:0:ffff::1"),

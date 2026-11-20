@@ -391,8 +391,10 @@ type metadataUnsupportedContext struct{ SecurityContext }
 
 func TestMetadataSSPIContextEvidenceIsNotTicketEvidence(t *testing.T) {
 	for _, server := range []string{"smtp/relay.example.test", "smtp/relay.example.test@EXAMPLE.TEST"} {
-		proof := sspi.Metadata{Established: true, Server: server, Starts: time.Now().Add(-time.Minute), Expires: time.Now().Add(time.Hour),
-			Algorithm: 0x6610, KeyBits: 256, EncryptionName: "AES"}
+		proof := sspi.Metadata{
+			Established: true, Server: server, Starts: time.Now().Add(-time.Minute), Expires: time.Now().Add(time.Hour),
+			Algorithm: 0x6610, KeyBits: 256, EncryptionName: "AES",
+		}
 		metadata := nativeTicketMetadata(proof)
 		if !metadata.Service.Available || metadata.Service.Value != "smtp/relay.example.test" ||
 			metadata.Realm.Available != strings.Contains(server, "@") ||

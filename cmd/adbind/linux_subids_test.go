@@ -50,8 +50,10 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 				DNSName: "example.test",
 				SubIDs: func(context.Context) ([]subidranges.Record, error) {
 					calls.Add(1)
-					return []subidranges.Record{{OwnerDN: "CN=alice,DC=example,DC=test",
-						UID: subidranges.Range{Start: 2147483648, Count: 65536}, GID: subidranges.Range{Start: 3000000000, Count: 32768}}}, nil
+					return []subidranges.Record{{
+						OwnerDN: "CN=alice,DC=example,DC=test",
+						UID:     subidranges.Range{Start: 2147483648, Count: 65536}, GID: subidranges.Range{Start: 3000000000, Count: 32768},
+					}}, nil
 				},
 				Certificates: func(context.Context) ([]certmapping.Record, error) {
 					certificateCalls.Add(1)

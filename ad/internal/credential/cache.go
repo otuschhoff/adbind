@@ -15,8 +15,10 @@ import (
 
 var ErrClientCapacity = errors.New("kerberos client capacity exhausted")
 
-var ErrClientExpired = errors.New("kerberos client credentials expired")
-var ErrTicketCapacity = errors.New("kerberos service ticket capacity exhausted")
+var (
+	ErrClientExpired  = errors.New("kerberos client credentials expired")
+	ErrTicketCapacity = errors.New("kerberos service ticket capacity exhausted")
+)
 
 var errRetryClientAcquire = errors.New("retry Kerberos client acquisition")
 
@@ -545,7 +547,6 @@ func (c *Cache) startWorkerLocked() {
 			}
 		}
 	}()
-
 }
 
 func (c *Cache) Epoch() uint64 {

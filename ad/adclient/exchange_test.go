@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/kdc"
@@ -20,7 +22,6 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/gokrb5/v8/crypto"
 	"github.com/otuschhoff/gokrb5/v8/types"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T) {
@@ -109,13 +110,21 @@ func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malform
 				return
 			}
 			question := request.Questions[0]
-			response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, RecursionAvailable: true},
-				Questions: request.Questions}
+			response := dnsmessage.Message{
+				Header:    dnsmessage.Header{ID: request.ID, Response: true, RecursionAvailable: true},
+				Questions: request.Questions,
+			}
 			header := dnsmessage.ResourceHeader{Name: question.Name, Class: dnsmessage.ClassINET, TTL: 3600}
-			soa := dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("example.test."),
-				Class: dnsmessage.ClassINET, TTL: 3600},
-				Body: &dnsmessage.SOAResource{NS: dnsmessage.MustNewName("dc.example.test."),
-					MBox: dnsmessage.MustNewName("hostmaster.example.test."), MinTTL: 3600}}
+			soa := dnsmessage.Resource{
+				Header: dnsmessage.ResourceHeader{
+					Name:  dnsmessage.MustNewName("example.test."),
+					Class: dnsmessage.ClassINET, TTL: 3600,
+				},
+				Body: &dnsmessage.SOAResource{
+					NS:   dnsmessage.MustNewName("dc.example.test."),
+					MBox: dnsmessage.MustNewName("hostmaster.example.test."), MinTTL: 3600,
+				},
+			}
 			if strings.HasSuffix(question.Name.String(), ".external.test.") {
 				soa.Header.Name = dnsmessage.MustNewName("external.test.")
 				response.RCode, response.Authorities = dnsmessage.RCodeNameError, []dnsmessage.Resource{soa}
@@ -128,8 +137,10 @@ func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malform
 					if strings.HasPrefix(question.Name.String(), "_kerberos.") {
 						port = uint16(number)
 					}
-					response.Answers = []dnsmessage.Resource{{Header: header,
-						Body: &dnsmessage.SRVResource{Target: dnsmessage.MustNewName("dc.example.test."), Port: port}}}
+					response.Answers = []dnsmessage.Resource{{
+						Header: header,
+						Body:   &dnsmessage.SRVResource{Target: dnsmessage.MustNewName("dc.example.test."), Port: port},
+					}}
 				case dnsmessage.TypeA:
 					response.Answers = []dnsmessage.Resource{{Header: header, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}}}}
 				case dnsmessage.TypeAAAA:
@@ -159,7 +170,8 @@ func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malform
 	dnsEvents, kerberosEvents := 0, 0
 	aaaaFailures := 0
 	owner, err := NewAD(ADOptions{
-		DNS: addns.Options{Domain: "example.test", RecursionProbeZone: "external.test",
+		DNS: addns.Options{
+			Domain: "example.test", RecursionProbeZone: "external.test",
 			Bootstrap: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")},
 			DNS: dns.Options{DialContext: dial, Observe: func(event dns.Event) {
 				if event.Kind == dnsmessage.TypeAAAA && errors.Is(event.Err, dns.ErrMalformed) {
@@ -171,13 +183,16 @@ func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malform
 				mu.Lock()
 				defer mu.Unlock()
 				dnsEvents++
-			}}}},
-		Credentials: kerberos.Options{Source: kerberos.SourcePassword, Principal: "alice", Password: secret,
+			}}},
+		},
+		Credentials: kerberos.Options{
+			Source: kerberos.SourcePassword, Principal: "alice", Password: secret,
 			Hooks: observe.Hooks{Exchange: func(context.Context, observe.ExchangeEvent) {
 				mu.Lock()
 				defer mu.Unlock()
 				kerberosEvents++
-			}}},
+			}},
+		},
 		Protection: "gss_seal",
 		Hooks: observe.Hooks{Exchange: func(_ context.Context, event observe.ExchangeEvent) {
 			mu.Lock()

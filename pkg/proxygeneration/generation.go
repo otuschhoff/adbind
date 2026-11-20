@@ -23,10 +23,12 @@ func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string) (re
 	if err != nil {
 		return reconfigure.Candidate{}, err
 	}
-	resolver := dns.NewResolverWithOptions(dns.ResolverOptions{PrimaryDomain: cfg.Domain.DNSDomain,
+	resolver := dns.NewResolverWithOptions(dns.ResolverOptions{
+		PrimaryDomain:        cfg.Domain.DNSDomain,
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback,
 		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
-		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond})
+		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+	})
 	candidate := reconfigure.Candidate{
 		ForwardDNS: func(ctx context.Context, body []byte) ([]byte, error) {
 			controllers, err := current.GetDnsDCs()

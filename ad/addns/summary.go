@@ -5,11 +5,12 @@ import (
 	"errors"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/addns/internal/topology"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 // Only rejected admission/preparation is reported here. Admitted questions
@@ -35,8 +36,10 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 			if label := dnswire.Purpose(ctx); label != "" {
 				purpose = dns.SummaryPurpose(label)
 			}
-			hook(dns.SummaryEvent{Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
-				Operation: stage, Purpose: purpose, Name: name, Type: kind, Duration: time.Since(started), Outcome: outcome})
+			hook(dns.SummaryEvent{
+				Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
+				Operation: stage, Purpose: purpose, Name: name, Type: kind, Duration: time.Since(started), Outcome: outcome,
+			})
 		}
 	}()
 	query, err := dnswire.Question(name, kind)
@@ -59,7 +62,9 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 }
 
 func (client *Client) queryPolicy() dnswire.QueryPolicy {
-	return dnswire.QueryPolicy{Domain: client.options.Domain,
+	return dnswire.QueryPolicy{
+		Domain:        client.options.Domain,
 		NamespaceOnly: client.options.QualificationPolicy == QualificationNamespaceOnly,
-		Optimistic:    client.options.QualificationPolicy == QualificationOptimistic}
+		Optimistic:    client.options.QualificationPolicy == QualificationOptimistic,
+	}
 }

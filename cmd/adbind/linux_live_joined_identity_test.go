@@ -16,10 +16,11 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"gopkg.in/yaml.v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
-	"gopkg.in/yaml.v3"
 )
 
 func validateLiveJoinedHost(identity keytabutil.JoinIdentity, hostname, mode string) error {
@@ -86,18 +87,24 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 		t.Run(protection, func(t *testing.T) {
 			root := privateFixtureDirectory(t)
 			port := availableFixturePort(t, "127.0.0.1")
-			f := &linuxDirectoryFixture{path: filepath.Join(root, "config.yaml"), state: filepath.Join(root, "state"),
+			f := &linuxDirectoryFixture{
+				path: filepath.Join(root, "config.yaml"), state: filepath.Join(root, "state"),
 				url: fmt.Sprintf("ldap://127.0.0.1:%d", port), observe: fmt.Sprintf("127.0.0.1:%d", availableFixturePort(t, "127.0.0.1")),
-				http: &http.Client{Timeout: time.Second}}
+				http: &http.Client{Timeout: time.Second},
+			}
 			// Deliberately omit principal: normal bootstrap must consume the join binding.
 			settings := map[string]any{
 				"domain": map[string]any{"dns_domain": domain}, "winbind": map[string]any{"enabled": false},
 				"kerberos": map[string]any{"keytab": keyPath, "kdc_override": dc},
 				"ldap":     liveJoinedLDAPSettings("ldap://"+dc+":389", os.Getenv("ADBIND_LIVE_LDAP_CA_FILE")),
-				"listeners": map[string]any{"dns": map[string]any{"enabled": false}, "kerberos": map[string]any{"enabled": false},
-					"ldap": map[string]any{"enabled": true, "port": port}},
-				"ldap_proxy": map[string]any{"machine_protection": protection,
-					"allowed_attributes": []string{"objectClass", "distinguishedName", "objectSid", "objectGUID", "sAMAccountName", "member", "memberOf"}},
+				"listeners": map[string]any{
+					"dns": map[string]any{"enabled": false}, "kerberos": map[string]any{"enabled": false},
+					"ldap": map[string]any{"enabled": true, "port": port},
+				},
+				"ldap_proxy": map[string]any{
+					"machine_protection": protection,
+					"allowed_attributes": []string{"objectClass", "distinguishedName", "objectSid", "objectGUID", "sAMAccountName", "member", "memberOf"},
+				},
 				"service_limits": map[string]any{"shutdown_timeout": "2s", "request_timeout": "5s", "io_timeout": "5s"},
 			}
 			if identityFile != "" {
@@ -107,7 +114,7 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(f.path, body, 0600); err != nil {
+			if err := os.WriteFile(f.path, body, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			args := []string{"--config", f.path, "--state-directory", f.state, "--observe-addr", f.observe, "--no-ldap-auto-refresh"}

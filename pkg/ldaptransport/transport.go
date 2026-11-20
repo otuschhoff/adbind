@@ -10,20 +10,23 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	core "github.com/otuschhoff/adbind/ad/compat/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
-type Dialer = core.Dialer
-type SealedBind = core.SealedBind
-type SealingClient = core.SealingClient
-type MachineBind = core.MachineBind
-type MachineClient = core.MachineClient
-type SASLResultError = core.SASLResultError
-type ProtectionError = core.ProtectionError
-type Policy = core.Policy
-type Trust = core.Trust
+type (
+	Dialer          = core.Dialer
+	SealedBind      = core.SealedBind
+	SealingClient   = core.SealingClient
+	MachineBind     = core.MachineBind
+	MachineClient   = core.MachineClient
+	SASLResultError = core.SASLResultError
+	ProtectionError = core.ProtectionError
+	Policy          = core.Policy
+	Trust           = core.Trust
+)
 
 const ProxyFrameLimit = core.ProxyFrameLimit
 

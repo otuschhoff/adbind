@@ -7,8 +7,10 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
-type EntryMetadata = compat.EntryMetadata
-type Selection = compat.Selection
+type (
+	EntryMetadata = compat.EntryMetadata
+	Selection     = compat.Selection
+)
 
 func Metadata(kt *keytab.Keytab) []EntryMetadata {
 	return compat.Metadata(kt)

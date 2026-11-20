@@ -22,7 +22,8 @@ func TestIdentityResultAndComparisonContract(t *testing.T) {
 	if err := SameIdentity(entry, equivalent, "uidNumber"); err != nil {
 		t.Fatal(err)
 	}
-	for _, other := range []*ldap.Entry{nil, ldap.NewEntry("", nil), ldap.NewEntry("malformed", nil),
+	for _, other := range []*ldap.Entry{
+		nil, ldap.NewEntry("", nil), ldap.NewEntry("malformed", nil),
 		ldap.NewEntry("CN=Bob,DC=example,DC=test", nil),
 		ldap.NewEntry(entry.DN, map[string][]string{"objectSid": {"invalid"}}),
 		ldap.NewEntry(entry.DN, map[string][]string{"objectSid": {"S-1-5-21-5-7-6-1002"}}),
@@ -87,15 +88,23 @@ func TestPOSIXIDContract(t *testing.T) {
 		want uint32
 		kind error
 	}{
-		{"1", 1, nil}, {"65536", 65536, nil}, {"000123", 123, nil},
+		{"1", 1, nil},
+		{"65536", 65536, nil},
+		{"000123", 123, nil},
 		{"4294967294", MaxPOSIXID, nil},
-		{"", 0, ErrMissingMapping}, {"0", 0, ErrInvalidMapping},
-		{"4294967295", 0, ErrInvalidMapping}, {"4294967296", 0, ErrInvalidMapping},
+		{"", 0, ErrMissingMapping},
+		{"0", 0, ErrInvalidMapping},
+		{"4294967295", 0, ErrInvalidMapping},
+		{"4294967296", 0, ErrInvalidMapping},
 		{"18446744073709551616", 0, ErrInvalidMapping},
-		{"-1", 0, ErrInvalidMapping}, {"+1", 0, ErrInvalidMapping},
-		{"1tail", 0, ErrInvalidMapping}, {" 1", 0, ErrInvalidMapping},
-		{"1 ", 0, ErrInvalidMapping}, {"1\n", 0, ErrInvalidMapping},
-		{"0x12", 0, ErrInvalidMapping}, {"1.0", 0, ErrInvalidMapping},
+		{"-1", 0, ErrInvalidMapping},
+		{"+1", 0, ErrInvalidMapping},
+		{"1tail", 0, ErrInvalidMapping},
+		{" 1", 0, ErrInvalidMapping},
+		{"1 ", 0, ErrInvalidMapping},
+		{"1\n", 0, ErrInvalidMapping},
+		{"0x12", 0, ErrInvalidMapping},
+		{"1.0", 0, ErrInvalidMapping},
 	}
 	for _, tt := range tests {
 		t.Run(tt.raw, func(t *testing.T) {
@@ -145,8 +154,10 @@ func TestIdentitySIDContract(t *testing.T) {
 			t.Fatalf("SID = %q %v, want %q", sid, err, want)
 		}
 	}
-	for _, raw := range []string{"", "invalid", "S-2-5-1", "S-1-5-", "S-1-05-1", "S-1-5-+1", "S-1-5-4294967296",
-		"S-1-281474976710656-1", "S-1-5-1 ", "S-1-5" + strings.Repeat("-1", 16), "\x01\x02\x00", "\x01\x00\x00\x00\x00\x00\x00\x05x"} {
+	for _, raw := range []string{
+		"", "invalid", "S-2-5-1", "S-1-5-", "S-1-05-1", "S-1-5-+1", "S-1-5-4294967296",
+		"S-1-281474976710656-1", "S-1-5-1 ", "S-1-5" + strings.Repeat("-1", 16), "\x01\x02\x00", "\x01\x00\x00\x00\x00\x00\x00\x05x",
+	} {
 		if sid, err := CanonicalSID(raw); sid != "" || !errors.Is(err, ErrInvalidMapping) {
 			t.Fatalf("malformed SID %q accepted: %q %v", raw, sid, err)
 		}

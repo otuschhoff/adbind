@@ -15,9 +15,10 @@ import (
 	"net/netip"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 const (

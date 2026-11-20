@@ -16,15 +16,18 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"golang.org/x/sys/windows"
+
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
-	"golang.org/x/sys/windows"
 )
 
-var foregroundBinary = flag.String("w16-binary", "", "Explicit approved clean-package adbind executable")
-var foregroundKeytab = flag.String("w16-keytab", "", "Protected task-owned temporary lab.keytab")
-var foregroundDomain = flag.String("w16-domain", "", "Explicit approved read-only AD domain")
-var foregroundPrefix = flag.String("qualification-prefix", "adbind-w16-", "Isolated instance prefix: adbind-w16- or adbind-w17-")
+var (
+	foregroundBinary = flag.String("w16-binary", "", "Explicit approved clean-package adbind executable")
+	foregroundKeytab = flag.String("w16-keytab", "", "Protected task-owned temporary lab.keytab")
+	foregroundDomain = flag.String("w16-domain", "", "Explicit approved read-only AD domain")
+	foregroundPrefix = flag.String("qualification-prefix", "adbind-w16-", "Isolated instance prefix: adbind-w16- or adbind-w17-")
+)
 
 func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	if *foregroundBinary == "" || *foregroundKeytab == "" || *foregroundDomain == "" {
@@ -61,7 +64,7 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 			"ldap: {use_tls: false, protection: gss_seal}\nlisteners:\n  dns: {port: %d}\n  kerberos: {port: %d}\n  ldap: {port: %d}\n"+
 			"ldap_proxy: {cache_enabled: %t}\nlogging:\n  eventlog: {enabled: false}\n  file: {enabled: true, path: '%s'}\n",
 			*foregroundDomain, *foregroundKeytab, ports[0], ports[1], ldapPort, cache, filepath.Join(root, "logs", "events.jsonl"))
-		if err := os.WriteFile(configPath, []byte(body), 0600); err != nil {
+		if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -11,10 +11,11 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/internal/flight"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 const Prefix = "dns:wire:v1:"
@@ -393,8 +394,10 @@ func exchange(ctx context.Context, server string, question dnsmessage.Question, 
 			return nil, err
 		}
 		if completed != nil {
-			completed(completedExchange{event: observe.ExchangeEvent{Protocol: "dns", Request: question.Type.String(),
-				Server: Endpoint(server, "53"), Address: peer.Address, Transport: peer.Transport}, started: started})
+			completed(completedExchange{event: observe.ExchangeEvent{
+				Protocol: "dns", Request: question.Type.String(),
+				Server: Endpoint(server, "53"), Address: peer.Address, Transport: peer.Transport,
+			}, started: started})
 		}
 		authoritative = authoritative && message.Authoritative
 		message.Authoritative = authoritative

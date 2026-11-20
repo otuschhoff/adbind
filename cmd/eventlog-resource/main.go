@@ -29,7 +29,7 @@ func main() {
 					err = fmt.Errorf("resource %s is out of date", path)
 				}
 			} else {
-				err = os.WriteFile(path, body, 0644)
+				err = os.WriteFile(path, body, 0o644)
 			}
 		}
 		if err != nil {

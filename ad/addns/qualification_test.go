@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/dns"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/dns"
 )
 
 func namespaceFixture(t *testing.T, f *d3Fixture, hook func(context.Context, d3Question, *dnsmessage.Message) error) {

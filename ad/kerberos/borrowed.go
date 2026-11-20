@@ -47,8 +47,10 @@ func NewBorrowedSecurityContext(ctx context.Context, options BorrowedOptions, se
 	if err != nil || username == "" || realm == "" || (options.Cache != nil) == options.Native || options.Native && options.ClockOffset != 0 {
 		return nil, errors.New("borrowed context requires one explicit cache/native source and identity")
 	}
-	config := Options{Principal: username + "@" + realm, Realm: realm, MaxClients: 1,
-		KDCProvider: options.KDCProvider, DialContext: options.DialContext}
+	config := Options{
+		Principal: username + "@" + realm, Realm: realm, MaxClients: 1,
+		KDCProvider: options.KDCProvider, DialContext: options.DialContext,
+	}
 	var owner *Credentials
 	var lease *Lease
 	if options.Native {

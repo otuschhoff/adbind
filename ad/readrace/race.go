@@ -63,7 +63,8 @@ func Immediate[T any](ctx context.Context, attempts []func(context.Context) (T, 
 // Negative delay disables the timed hedge, not failover after a retryable
 // failure. Admission and retry classification remain caller policy.
 func Hedge[T any](ctx context.Context, next func() (func(context.Context) (T, error), bool), delay time.Duration,
-	retryable func(error) bool, discard func(T)) (Result[T], error) {
+	retryable func(error) bool, discard func(T),
+) (Result[T], error) {
 	if retryable == nil {
 		return Result[T]{}, ErrInvalidOptions
 	}
@@ -71,7 +72,8 @@ func Hedge[T any](ctx context.Context, next func() (func(context.Context) (T, er
 }
 
 func run[T any](ctx context.Context, next func() (func(context.Context) (T, error), bool), limit int, immediate bool,
-	delay time.Duration, retryable func(error) bool, discard func(T)) (Result[T], error) {
+	delay time.Duration, retryable func(error) bool, discard func(T),
+) (Result[T], error) {
 	if ctx == nil || next == nil {
 		return Result[T]{}, ErrInvalidOptions
 	}

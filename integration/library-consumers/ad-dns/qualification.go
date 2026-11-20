@@ -13,9 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/dns"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 const qualificationSamples = 8
@@ -80,7 +81,8 @@ type sampleOutcome struct {
 }
 
 func measureDNS(report *dnsQualificationReport, fixture *qualificationFixture, name string, samples int,
-	action func() (sampleOutcome, error)) error {
+	action func() (sampleOutcome, error),
+) error {
 	if err := fixture.resetPeaks(); err != nil {
 		return err
 	}
@@ -135,8 +137,10 @@ func measureDNS(report *dnsQualificationReport, fixture *qualificationFixture, n
 
 func qualificationCore(fixture *qualificationFixture, servers []int) (*dns.Client, error) {
 	var client *dns.Client
-	options := dns.Options{Timeout: 2 * time.Second, AttemptTimeout: time.Second,
-		MaxOperations: 4, MaxAttempts: 4, ConcurrentServers: 2, MaxServers: 2, Observe: fixture.observe}
+	options := dns.Options{
+		Timeout: 2 * time.Second, AttemptTimeout: time.Second,
+		MaxOperations: 4, MaxAttempts: 4, ConcurrentServers: 2, MaxServers: 2, Observe: fixture.observe,
+	}
 	for _, server := range servers {
 		options.Servers = append(options.Servers, qualificationServers[server-1])
 	}
@@ -155,12 +159,16 @@ func qualificationCore(fixture *qualificationFixture, servers []int) (*dns.Clien
 
 func qualificationAD(fixture *qualificationFixture, spacing time.Duration) (*addns.Client, error) {
 	var client *addns.Client
-	options := addns.Options{Domain: "ad.example", RecursionProbeZone: "recursion.example",
+	options := addns.Options{
+		Domain: "ad.example", RecursionProbeZone: "recursion.example",
 		Bootstrap: []netip.AddrPort{fixture.bootstrap()}, MinSpacing: spacing,
 		Cadence: time.Minute, MaxStale: time.Minute, RefreshTimeout: 2 * time.Second,
 		MaxCandidates: 2, MaxAddressesPerCandidate: 1, ConcurrentProbes: 2,
-		DNS: dns.Options{Timeout: 2 * time.Second, AttemptTimeout: time.Second,
-			MaxOperations: 4, MaxAttempts: 4, ConcurrentServers: 2, MaxServers: 2}}
+		DNS: dns.Options{
+			Timeout: 2 * time.Second, AttemptTimeout: time.Second,
+			MaxOperations: 4, MaxAttempts: 4, ConcurrentServers: 2, MaxServers: 2,
+		},
+	}
 	options.DNS.DialContext = func(ctx context.Context, transport, server string) (net.Conn, error) {
 		if client == nil {
 			return nil, errors.New("AD DNS constructor performed unexpected I/O")
@@ -227,13 +235,15 @@ func checkDNSResult(result dns.Result, server int, records int) error {
 }
 
 func runDNSQualification() (report dnsQualificationReport, err error) {
-	report = dnsQualificationReport{SchemaVersion: 1, Scope: "offline-native-private-fixture",
+	report = dnsQualificationReport{
+		SchemaVersion: 1, Scope: "offline-native-private-fixture",
 		GoVersion: runtime.Version(), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
 		CPUs: runtime.NumCPU(), GOMAXPROCS: runtime.GOMAXPROCS(0), Transport: "numeric-mapped-loopback-udp",
 		AllocationScope: "process-client-fixture-and-snapshot-instrumentation",
 		TimeoutNS:       int64(2 * time.Second), AttemptTimeoutNS: int64(time.Second),
 		MaxOperations: 4, MaxAttempts: 4, ConcurrentServers: 2, RefreshSpacingNS: 1,
-		NonrecursiveSpacingNS: int64(time.Minute)}
+		NonrecursiveSpacingNS: int64(time.Minute),
+	}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, dependency := range info.Deps {
 			if dependency.Path == "github.com/otuschhoff/adbind/ad" {

@@ -12,9 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/dns"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 func main() {
@@ -54,7 +55,8 @@ func run() (err error) {
 	defer func() { err = errors.Join(err, fixture.Close(), <-done) }()
 	bootstrap := fixture.LocalAddr().(*net.UDPAddr).AddrPort()
 	candidate := netip.MustParseAddrPort("192.0.2.53:53")
-	client, err := addns.New(addns.Options{Domain: "ad.example", RecursionProbeZone: "recursion.example",
+	client, err := addns.New(addns.Options{
+		Domain: "ad.example", RecursionProbeZone: "recursion.example",
 		Bootstrap: []netip.AddrPort{bootstrap},
 		DNS: dns.Options{DialContext: func(ctx context.Context, transport, server string) (net.Conn, error) {
 			if transport != "udp" {
@@ -121,8 +123,10 @@ func serve(conn *net.UDPConn, data, packets *atomic.Uint32) error {
 		message := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, RecursionAvailable: true}, Questions: request.Questions}
 		header := dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET, TTL: 60}
 		soa := func(zone string) dnsmessage.Resource {
-			return dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: name(zone), Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 60},
-				Body: &dnsmessage.SOAResource{NS: name("ns." + zone), MBox: name("hostmaster." + zone), MinTTL: 60}}
+			return dnsmessage.Resource{
+				Header: dnsmessage.ResourceHeader{Name: name(zone), Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 60},
+				Body:   &dnsmessage.SOAResource{NS: name("ns." + zone), MBox: name("hostmaster." + zone), MinTTL: 60},
+			}
 		}
 		switch {
 		case question.Type == dnsmessage.TypeNS && text == "ad.example.":

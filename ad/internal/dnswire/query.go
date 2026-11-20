@@ -10,8 +10,10 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-var ErrInvalidOptions = errors.New("invalid DNS options")
-var ErrNamespaceScope = errors.New("DNS question or alias is outside the configured AD namespace")
+var (
+	ErrInvalidOptions = errors.New("invalid DNS options")
+	ErrNamespaceScope = errors.New("DNS question or alias is outside the configured AD namespace")
+)
 
 func Question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
 	switch kind {

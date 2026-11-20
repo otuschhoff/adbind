@@ -4,12 +4,14 @@ package dns
 
 import "github.com/otuschhoff/adbind/ad/internal/dnsclient"
 
-type Cache = dnsclient.Cache
-type Entry = dnsclient.Entry
-type CacheOptions = dnsclient.CacheOptions
-type Store = dnsclient.Store
-type Resolver = dnsclient.Resolver
-type Dial = dnsclient.Dial
+type (
+	Cache        = dnsclient.Cache
+	Entry        = dnsclient.Entry
+	CacheOptions = dnsclient.CacheOptions
+	Store        = dnsclient.Store
+	Resolver     = dnsclient.Resolver
+	Dial         = dnsclient.Dial
+)
 
 const (
 	Prefix                 = dnsclient.Prefix
@@ -21,16 +23,20 @@ const (
 	MaxCacheBytes          = dnsclient.MaxCacheBytes
 )
 
-var NewCache = dnsclient.NewCache
-var Key = dnsclient.Key
-var TTL = dnsclient.TTL
-var Exchange = dnsclient.Exchange
-var ErrCorrupt = dnsclient.ErrCorrupt
-var NegativeCacheable = dnsclient.NegativeCacheable
+var (
+	NewCache          = dnsclient.NewCache
+	Key               = dnsclient.Key
+	TTL               = dnsclient.TTL
+	Exchange          = dnsclient.Exchange
+	ErrCorrupt        = dnsclient.ErrCorrupt
+	NegativeCacheable = dnsclient.NegativeCacheable
+)
 
 type LookupPlanReason = dnsclient.LookupPlanReason
 
-var NewTiers = dnsclient.NewTiers
-var NormalizeDomainKey = dnsclient.NormalizeDomainKey
-var IsDomainMatch = dnsclient.IsDomainMatch
-var RemoveServers = dnsclient.RemoveServers
+var (
+	NewTiers           = dnsclient.NewTiers
+	NormalizeDomainKey = dnsclient.NormalizeDomainKey
+	IsDomainMatch      = dnsclient.IsDomainMatch
+	RemoveServers      = dnsclient.RemoveServers
+)

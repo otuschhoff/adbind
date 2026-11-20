@@ -17,6 +17,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
@@ -134,13 +135,17 @@ func pinClient(t *testing.T, parent *adclient.Client, options adclient.PinOption
 }
 
 func pinA() adclient.PinOptions {
-	return adclient.PinOptions{Endpoint: adclient.Endpoint{Hostname: "DC-A.EXAMPLE.TEST.", Port: 16389,
-		Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.11")}}}
+	return adclient.PinOptions{Endpoint: adclient.Endpoint{
+		Hostname: "DC-A.EXAMPLE.TEST.", Port: 16389,
+		Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.11")},
+	}}
 }
 
 func pinB() adclient.PinOptions {
-	return adclient.PinOptions{Endpoint: adclient.Endpoint{Hostname: "dc-b.example.test", Port: 26389,
-		Addresses: []netip.Addr{netip.MustParseAddr("2001:db8::12")}}}
+	return adclient.PinOptions{Endpoint: adclient.Endpoint{
+		Hostname: "dc-b.example.test", Port: 26389,
+		Addresses: []netip.Addr{netip.MustParseAddr("2001:db8::12")},
+	}}
 }
 
 func TestPinnedPublicSequenceIdentityMetadataAndRanges(t *testing.T) {
@@ -265,7 +270,8 @@ func TestPinnedTargetAdmissionAndResolverSnapshots(t *testing.T) {
 		}
 		return []string{"192.0.2.11"}, ctx.Err()
 	}}
-	pin, err := adclient.New(adclient.Options{Endpoint: &adclient.Endpoint{Hostname: "dc-a.example.test", Port: 16389},
+	pin, err := adclient.New(adclient.Options{
+		Endpoint: &adclient.Endpoint{Hostname: "dc-a.example.test", Port: 16389},
 		Resolver: resolver, Authentication: brokerAcquireFunc(func(ctx context.Context) (adclient.AuthenticationLease, error) {
 			target, ok := adclient.TargetFromContext(ctx)
 			if !ok || target.Address() != "dc-a.example.test:16389" {
@@ -275,7 +281,8 @@ func TestPinnedTargetAdmissionAndResolverSnapshots(t *testing.T) {
 				t.Fatal("resolution/network work preceded first admission")
 			}
 			return b.Acquire(ctx)
-		}), Realm: "EXAMPLE.TEST", Trust: a.trust, DialContext: a.dial})
+		}), Realm: "EXAMPLE.TEST", Trust: a.trust, DialContext: a.dial,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +323,8 @@ func TestPinnedValidationCopiesAndNoIO(t *testing.T) {
 	b, peer := newBroker(t), newBrokerPeer(t, "tls")
 	parent, _ := brokerClient(t, b, peer, nil)
 	for _, invalid := range []adclient.PinOptions{
-		{}, {Endpoint: adclient.Endpoint{Hostname: "dc.example.test", Port: 1389}},
+		{},
+		{Endpoint: adclient.Endpoint{Hostname: "dc.example.test", Port: 1389}},
 		{Endpoint: adclient.Endpoint{Hostname: "192.0.2.10", Port: 1389, Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.10")}}},
 		{Endpoint: adclient.Endpoint{Hostname: "evil/path", Port: 1389}},
 		{Endpoint: adclient.Endpoint{Hostname: " dc.example.test", Port: 1389}},
@@ -331,8 +339,10 @@ func TestPinnedValidationCopiesAndNoIO(t *testing.T) {
 			t.Fatal("invalid explicit endpoint accepted", invalid, err)
 		}
 	}
-	options := adclient.PinOptions{Endpoint: adclient.Endpoint{Hostname: "DC.EXAMPLE.TEST.", Port: 1389,
-		Addresses: []netip.Addr{netip.MustParseAddr("::ffff:192.0.2.10"), netip.MustParseAddr("192.0.2.10")}}}
+	options := adclient.PinOptions{Endpoint: adclient.Endpoint{
+		Hostname: "DC.EXAMPLE.TEST.", Port: 1389,
+		Addresses: []netip.Addr{netip.MustParseAddr("::ffff:192.0.2.10"), netip.MustParseAddr("192.0.2.10")},
+	}}
 	client := pinClient(t, parent, options)
 	options.Endpoint.Addresses[0] = netip.MustParseAddr("192.0.2.99")
 	target, ok := client.PinnedEndpoint()
@@ -473,12 +483,14 @@ func TestPinnedLateRevocationClearsDataButKeepsAttemptProvenance(t *testing.T) {
 	b, a, _, parent := pinnedPeers(t, "tls")
 	options := pinA()
 	options.Endpoint.Hostname = "dc-a.example.test"
-	owner, err := adclient.New(adclient.Options{Endpoint: &options.Endpoint, Authentication: b, Realm: "EXAMPLE.TEST",
+	owner, err := adclient.New(adclient.Options{
+		Endpoint: &options.Endpoint, Authentication: b, Realm: "EXAMPLE.TEST",
 		Trust: a.trust, DialContext: a.dial, Hooks: observe.Hooks{Trace: func(_ context.Context, event observe.TraceEvent) {
 			if event.Operation == "ad_search" && event.Phase == observe.TraceCompleted {
 				b.cancel(errBrokerLocked)
 			}
-		}}})
+		}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

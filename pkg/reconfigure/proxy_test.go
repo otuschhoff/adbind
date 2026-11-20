@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
@@ -28,7 +29,7 @@ func proxyPlan(t *testing.T) *config.Config {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "synthetic.keytab")
-	if err := os.WriteFile(path, []byte("synthetic fixture; not a usable credential"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("synthetic fixture; not a usable credential"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Kerberos.Keytab = path
@@ -63,13 +64,15 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 		if first == nil {
 			first = server
 		}
-		return Candidate{LDAP: server, Retire: server.Retire,
+		return Candidate{
+			LDAP: server, Retire: server.Retire,
 			ForwardDNS: func(context.Context, []byte) ([]byte, error) { return []byte("dns"), nil },
 			ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) {
 				return []byte("krb"), "", "", nil
 			},
 			ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
-			Close:       func() error { closed.Add(1); return nil }}, nil
+			Close:       func() error { closed.Add(1); return nil },
+		}, nil
 	})
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -90,8 +93,10 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 	}
 	address := listener.Addr().String()
 	listener.Close()
-	endpoint, err := first.StartEndpointWithHandler(t.Context(), listeners.Endpoint{Service: "ldap",
-		Address: mustAddrPort(t, address), Transport: "tcp", Enabled: true}, manager.ServeLDAP)
+	endpoint, err := first.StartEndpointWithHandler(t.Context(), listeners.Endpoint{
+		Service: "ldap",
+		Address: mustAddrPort(t, address), Transport: "tcp", Enabled: true,
+	}, manager.ServeLDAP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,10 +170,12 @@ func TestProxyPreparationFailureAndInputChangeRetainGeneration(t *testing.T) {
 	var fail, change bool
 	var discarded atomic.Int32
 	manager := NewProxy(func(context.Context, *config.Config) (Candidate, error) {
-		candidate := Candidate{LDAP: &ldapproxy.Server{}, Retire: func() {}, ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
+		candidate := Candidate{
+			LDAP: &ldapproxy.Server{}, Retire: func() {}, ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
 			ForwardDNS: func(context.Context, []byte) ([]byte, error) { return []byte("active"), nil },
 			ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil },
-			Close:      func() error { discarded.Add(1); return nil }}
+			Close:      func() error { discarded.Add(1); return nil },
+		}
 		if fail {
 			return candidate, errors.New("protected replacement validation failed")
 		}

@@ -32,12 +32,12 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := os.Chmod(root, 0755); err != nil {
+	if err := os.Chmod(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{"credentials", "state"} {
 		path := filepath.Join(root, dir)
-		if err := os.Mkdir(path, 0700); err != nil {
+		if err := os.Mkdir(path, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chown(path, 65534, 65534); err != nil {
@@ -50,7 +50,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(keys)
-	if err := os.WriteFile(keyPath, keys, 0600); err != nil {
+	if err := os.WriteFile(keyPath, keys, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chown(keyPath, 65534, 65534); err != nil {
@@ -61,7 +61,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(metadata, body, 0644); err != nil {
+	if err := os.WriteFile(metadata, body, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	executable := filepath.Join(root, "adbind")
@@ -69,11 +69,11 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(executable, image, 0755); err != nil {
+	if err := os.WriteFile(executable, image, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	ca := filepath.Join(root, "ca.pem")
-	if err := os.WriteFile(ca, f.upstream.CAPEM, 0644); err != nil {
+	if err := os.WriteFile(ca, f.upstream.CAPEM, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	body, err = os.ReadFile(f.path)
@@ -91,7 +91,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.path, f.state = filepath.Join(root, "config.yaml"), filepath.Join(root, "state")
-	if err := os.WriteFile(f.path, body, 0640); err != nil {
+	if err := os.WriteFile(f.path, body, 0o640); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chown(f.path, 0, 65534); err != nil {
@@ -118,7 +118,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(metadata, changedBody, 0644); err != nil {
+			if err := os.WriteFile(metadata, changedBody, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if err := f.process.cmd.Process.Signal(syscall.SIGHUP); err != nil {
@@ -132,7 +132,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(metadata, original, 0644); err != nil {
+			if err := os.WriteFile(metadata, original, 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -150,11 +150,11 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 	f.process = launchLinuxProcessAs(t, executable, args, nil, "", &syscall.Credential{Uid: 65534, Gid: 65534})
 	f.process.rejects(t, "identity file is missing")
 	info, err := os.Stat(filepath.Dir(keyPath))
-	if err != nil || info.Mode().Perm() != 0700 {
+	if err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatal("credential directory lost its private permissions", err)
 	}
 	keyInfo, err := os.Stat(keyPath)
-	if err != nil || keyInfo.Mode().Perm() != 0600 {
+	if err != nil || keyInfo.Mode().Perm() != 0o600 {
 		t.Fatal("keytab lost its private permissions", err)
 	}
 	t.Log("native UID/GID 65534 high-port foreground, runtime-owned 0700/0600 credentials, root-controlled external metadata, protected readiness/read/two starts/missing-anchor refusal; synthetic AD, not systemd/reboot certification")

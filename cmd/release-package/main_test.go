@@ -13,13 +13,15 @@ import (
 
 func TestReleaseCommandModes(t *testing.T) {
 	for _, args := range [][]string{
-		{"-version", "bad"}, {"-validate-version", "-version", "bad"},
+		{"-version", "bad"},
+		{"-validate-version", "-version", "bad"},
 		{"-delivery-files", "-version", "bad"},
 		{"-delivery-files", "-version", "dev", "-target", "linux-386"},
 		{"-verify-delivery", "-finalize-delivery", "-version", "dev"},
 		{"-verify-delivery", "-target", "linux-amd64", "-version", "dev"},
 		{"-delivery-files", "-validate-version", "-version", "dev"},
-		{"-validate-version", "-version", "dev", "extra"}, {"-unknown"},
+		{"-validate-version", "-version", "dev", "extra"},
+		{"-unknown"},
 		{"-verify-delivery", "-output-dir", t.TempDir(), "-version", "dev"},
 		{"-finalize-delivery", "-output-dir", t.TempDir(), "-version", "dev"},
 		{"-query-support", "-verify-query-support"},

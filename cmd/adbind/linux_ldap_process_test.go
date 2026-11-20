@@ -19,6 +19,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -69,7 +70,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				}
 				upstream := ldaptest.StartMachine(t, kt, protectedFixtureResponse)
 				caPath := filepath.Join(filepath.Dir(path), "ca.pem")
-				if err := os.WriteFile(caPath, upstream.CAPEM, 0600); err != nil {
+				if err := os.WriteFile(caPath, upstream.CAPEM, 0o600); err != nil {
 					t.Fatal(err)
 				}
 				preflight, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
@@ -102,7 +103,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				lines = append(lines,
 					fmt.Sprintf("ldap: {server: '%s', tls_ca_file: '%s'}", upstream.URL, caPath),
 					fmt.Sprintf("ldap_proxy: {machine_protection: %s, auth: {caller_rate_per_second: 100, account_rate_per_second: 100}}", protection))
-				if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0600); err != nil {
+				if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				state := filepath.Join(filepath.Dir(path), "state")
@@ -217,7 +218,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 						t.Fatal(err)
 					}
 					body = []byte(strings.ReplaceAll(string(body), "machine_protection: "+previous, "machine_protection: "+next))
-					if err := os.WriteFile(path, body, 0600); err != nil {
+					if err := os.WriteFile(path, body, 0o600); err != nil {
 						t.Fatal(err)
 					}
 					if err := process.cmd.Process.Signal(syscall.SIGHUP); err != nil {

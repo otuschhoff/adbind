@@ -5,8 +5,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/go-ldap/ldap/v3"
 	"reflect"
+
+	"github.com/go-ldap/ldap/v3"
 )
 
 var ErrMalformed = errors.New("malformed LDAP search result")

@@ -26,11 +26,14 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 )
 
-const capabilityBase = "DC=example,DC=test"
-const capabilityEntries = 1200
+const (
+	capabilityBase    = "DC=example,DC=test"
+	capabilityEntries = 1200
+)
 
 type capabilityBlock struct {
 	entered chan struct{}
@@ -62,10 +65,12 @@ func newCapabilityPeer(t *testing.T, label, protection string) *capabilityPeer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic read capability fixture"},
+	cert := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic read capability fixture"},
 		DNSNames: []string{host}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &private.PublicKey, private)
 	if err != nil {
 		t.Fatal(err)
@@ -74,11 +79,13 @@ func newCapabilityPeer(t *testing.T, label, protection string) *capabilityPeer {
 	if label == "b" {
 		address, port = "192.0.2.12", 2389
 	}
-	peer := &capabilityPeer{t: t, host: host, protection: protection,
+	peer := &capabilityPeer{
+		t: t, host: host, protection: protection,
 		endpoint: adclient.Endpoint{Hostname: host, Port: port, Addresses: []netip.Addr{netip.MustParseAddr(address)}},
 		cert:     pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		tls:      &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}},
-		sockets:  make(map[net.Conn]bool), blocks: make(map[string]*capabilityBlock), stop: make(chan struct{})}
+		sockets:  make(map[net.Conn]bool), blocks: make(map[string]*capabilityBlock), stop: make(chan struct{}),
+	}
 	t.Cleanup(func() {
 		close(peer.stop)
 		peer.mu.Lock()
@@ -286,8 +293,10 @@ func (peer *capabilityPeer) reply(request *ber.Packet) ([]byte, error) {
 		}
 	}
 	if query.Children[0].Data.String() == "" {
-		return append(capabilityEntry(id, "", map[string][]byte{"defaultNamingContext": []byte(capabilityBase), "dnsHostName": []byte(peer.host),
-			"dsServiceName": []byte(peer.settingsDN()), "highestCommittedUSN": []byte("12345")}),
+		return append(capabilityEntry(id, "", map[string][]byte{
+			"defaultNamingContext": []byte(capabilityBase), "dnsHostName": []byte(peer.host),
+			"dsServiceName": []byte(peer.settingsDN()), "highestCommittedUSN": []byte("12345"),
+		}),
 			capabilityResult(id, ldap.ApplicationSearchResultDone, 0, "", nil)...), nil
 	}
 	if query.Children[0].Data.String() == peer.settingsDN() && query.Children[1].Value == int64(ldap.ScopeBaseObject) {

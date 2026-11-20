@@ -6,9 +6,10 @@ import (
 	"net/netip"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 type SummaryPurpose string
@@ -125,9 +126,11 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 			if query.Name.Length != 0 {
 				name = query.Name.String()
 			}
-			hook(SummaryEvent{Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
+			hook(SummaryEvent{
+				Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
 				Operation: stage, Purpose: summaryPurpose(ctx), Name: name, Type: kind,
-				Duration: time.Since(started), Outcome: summaryOutcome(err)})
+				Duration: time.Since(started), Outcome: summaryOutcome(err),
+			})
 		} else {
 			current.lookupID, current.stage = dnswire.ObservationID(), stage
 		}
@@ -141,6 +144,8 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 }
 
 func summaryResponse(result outcome) SummaryResponse {
-	return SummaryResponse{Server: result.endpoint.server, Address: result.peer.Address,
-		Transport: result.peer.Transport, RCode: result.message.RCode}
+	return SummaryResponse{
+		Server: result.endpoint.server, Address: result.peer.Address,
+		Transport: result.peer.Transport, RCode: result.message.RCode,
+	}
 }

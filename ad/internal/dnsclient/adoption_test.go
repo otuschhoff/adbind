@@ -79,8 +79,10 @@ func adoptionResolver(t *testing.T, dial Dial, servers ...string) *Resolver {
 			t.Error(err)
 		}
 	})
-	return &Resolver{Cache: cache, Dial: dial, NegativeTTL: time.Minute,
-		Plan: func(string) ([]string, []string) { return servers, nil }}
+	return &Resolver{
+		Cache: cache, Dial: dial, NegativeTTL: time.Minute,
+		Plan: func(string) ([]string, []string) { return servers, nil },
+	}
 }
 
 func TestD4LegacyPartialHostAndNonRecursiveDataPolicy(t *testing.T) {
@@ -184,8 +186,10 @@ func TestD4ReadyFallbackNotStarvedByPreferredBacklog(t *testing.T) {
 	resolver := adoptionResolver(t, dial)
 	resolver.Fallback = 10 * time.Millisecond
 	resolver.Plan = func(string) ([]string, []string) {
-		return []string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4",
-			"192.0.2.5", "192.0.2.6", "192.0.2.7", "192.0.2.8"}, []string{"192.0.2.100"}
+		return []string{
+			"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4",
+			"192.0.2.5", "192.0.2.6", "192.0.2.7", "192.0.2.8",
+		}, []string{"192.0.2.100"}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()

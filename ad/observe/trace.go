@@ -123,8 +123,10 @@ func (hooks Hooks) StartOSOperation(ctx context.Context, operation string) (cont
 // identifies a constant operation kind. finish must be called exactly once.
 // It accepts the observed peer, complete-reply flag and local result.
 func (hooks Hooks) StartAttempt(ctx context.Context, kind TraceKind, event ExchangeEvent) (context.Context, func(string, bool, error)) {
-	return hooks.start(ctx, TraceEvent{Kind: kind, Operation: event.Request,
-		Protocol: event.Protocol, Server: event.Server, Transport: event.Transport})
+	return hooks.start(ctx, TraceEvent{
+		Kind: kind, Operation: event.Request,
+		Protocol: event.Protocol, Server: event.Server, Transport: event.Transport,
+	})
 }
 
 // WithDiagnostics preserves WithExchanges behavior and forwards opt-in Trace

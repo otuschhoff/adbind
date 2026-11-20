@@ -12,7 +12,7 @@ import (
 
 func TestSSPISourceRejectsBeforeInputRead(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {credential_backend: sspi}\nldap: {tls_ca_file: nonexistent-private-ca.pem}\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {credential_backend: sspi}\nldap: {tls_ca_file: nonexistent-private-ca.pem}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, override := range []func(*config.Config){nil, func(cfg *config.Config) { cfg.Kerberos.Keytab = "nonexistent-private.keytab" }} {

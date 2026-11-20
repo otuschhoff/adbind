@@ -59,8 +59,10 @@ func run() (result error) {
 		name string
 		want error
 	}{
-		{"missing", directory.ErrNotFound}, {"duplicate", directory.ErrAmbiguous},
-		{"missingmail", directory.ErrMissingAttribute}, {"multimail", directory.ErrAmbiguousAttribute},
+		{"missing", directory.ErrNotFound},
+		{"duplicate", directory.ErrAmbiguous},
+		{"missingmail", directory.ErrMissingAttribute},
+		{"multimail", directory.ErrAmbiguousAttribute},
 	} {
 		if _, err := read(first, scenario.name); !errors.Is(err, scenario.want) {
 			return errors.Join(fmt.Errorf("wrong outcome for %s", scenario.name), err)

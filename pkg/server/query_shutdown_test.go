@@ -86,8 +86,10 @@ func TestQueryEndpointDrainTimeoutDoesNotClaimReleasedWork(t *testing.T) {
 
 func TestQueryEndpointPermanentAcceptFailureCancelsWholeSet(t *testing.T) {
 	permanent := errors.New("query accept failed")
-	listener := &failingListener{failures: []error{transientAcceptError{}, transientAcceptError{}, permanent},
-		exhausted: make(chan struct{}), closed: make(chan struct{})}
+	listener := &failingListener{
+		failures:  []error{transientAcceptError{}, transientAcceptError{}, permanent},
+		exhausted: make(chan struct{}), closed: make(chan struct{}),
+	}
 	set := &QueryEndpoints{work: netutil.NewWork(netutil.Limits{}), listeners: []*queryListener{{
 		endpoint: QueryEndpoint{Name: "fixture"}, listener: listener, work: netutil.NewWork(netutil.Limits{}),
 	}}}

@@ -13,8 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/internal/fileguard"
 	"golang.org/x/crypto/ocsp"
+
+	"github.com/otuschhoff/adbind/ad/internal/fileguard"
 )
 
 func systemRoots(diagnostic Diagnostic) (systemTrust, error) {

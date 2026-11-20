@@ -553,6 +553,7 @@ func (manager *Manager) InspectProxy(ctx context.Context, inspect func(*config.C
 	inspect(entry.snapshot.Config.Snapshot(), entry.candidate, entry.revision)
 	return nil
 }
+
 func (manager *Manager) Run(ctx context.Context, source Source, reload <-chan struct{}, report func(Status, error)) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()

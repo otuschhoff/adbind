@@ -14,8 +14,10 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/fileguard"
 )
 
-var ErrProtection = errors.New("LDAP protection failed")
-var ErrUnsupportedProtection = errors.New("LDAP confidentiality mode is not implemented")
+var (
+	ErrProtection            = errors.New("LDAP protection failed")
+	ErrUnsupportedProtection = errors.New("LDAP confidentiality mode is not implemented")
+)
 
 type ProtectionError struct {
 	Host string

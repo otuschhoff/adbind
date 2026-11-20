@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/adbind/pkg/protocol"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 // handlePamAuth performs PAM-style authentication for a user.

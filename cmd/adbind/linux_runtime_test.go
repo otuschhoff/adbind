@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
@@ -30,7 +31,7 @@ import (
 func privateFixtureDirectory(t testing.TB) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
+	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return root
@@ -51,7 +52,7 @@ func fixtureKeytab(t testing.TB, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -86,7 +87,7 @@ func runtimeFixture(t testing.TB, winbind, ldapEnabled bool) (*config.Config, st
 		"  ldap: {enabled: %t, port: %d}\n"+
 		"service_limits: {shutdown_timeout: 1s, request_timeout: 100ms, io_timeout: 500ms}\n",
 		winbind, socket, key, ldapEnabled, availableFixturePort(t, "127.0.0.1"))
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.ParseOfflineConfigPlan([]byte(body))
@@ -129,8 +130,11 @@ func fixtureGeneration(engine *linuxEngine, cfg *config.Config, ready bool) (rec
 		},
 		Ready: func() bool { return ready },
 		ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
-			return []dcrouter.HealthSnapshot{{Role: dcrouter.DCRoleLDAP, Status: dcrouter.HealthHealthy},
-				{Role: dcrouter.DCRoleDNS, Status: dcrouter.HealthHealthy}, {Role: dcrouter.DCRoleKRB, Status: dcrouter.HealthHealthy}}, nil
+			return []dcrouter.HealthSnapshot{
+				{Role: dcrouter.DCRoleLDAP, Status: dcrouter.HealthHealthy},
+				{Role: dcrouter.DCRoleDNS, Status: dcrouter.HealthHealthy},
+				{Role: dcrouter.DCRoleKRB, Status: dcrouter.HealthHealthy},
+			}, nil
 		},
 	}
 	if cfg.WinbindEnabled() {
@@ -332,14 +336,14 @@ func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
 		t.Fatal("duplicate instance lock accepted")
 	}
 	first.Close()
-	for _, mode := range []os.FileMode{0755, 0777} {
+	for _, mode := range []os.FileMode{0o755, 0o777} {
 		os.Chmod(state, mode)
 		if lock, err := lockLinuxInstance(state); err == nil {
 			lock.Close()
 			t.Fatal("non-private state accepted")
 		}
 	}
-	os.Chmod(state, 0700)
+	os.Chmod(state, 0o700)
 	redirect := filepath.Join(root, "redirect")
 	if err := os.Symlink(state, redirect); err != nil {
 		t.Fatal(err)
@@ -354,8 +358,10 @@ func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer firstSocket.Close()
-	endpoints := []server.QueryEndpoint{{Name: config.LegacyQueryEndpoint, Kind: "winbind", Path: path, Mode: 0666, Legacy: true,
-		Adapter: server.QueryAdapter{ConnectionBytes: 1, Serve: func(context.Context, net.Conn) error { return nil }}}}
+	endpoints := []server.QueryEndpoint{{
+		Name: config.LegacyQueryEndpoint, Kind: "winbind", Path: path, Mode: 0o666, Legacy: true,
+		Adapter: server.QueryAdapter{ConnectionBytes: 1, Serve: func(context.Context, net.Conn) error { return nil }},
+	}}
 	if duplicate, err := server.PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil {
 		duplicate.Stop()
 		t.Fatal("existing socket ownership displaced")
@@ -371,7 +377,6 @@ func TestLinuxRuntimeObservationIsNonSecret(t *testing.T) {
 		return func(_ context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
 			return fixtureGeneration(engine, cfg, true)
 		}
-
 	})
 	waitLinux(t, func() bool { return engine.manager.Status().Generation == 2 }, "fixture publication")
 	rejected := func(context.Context) (reconfigure.Snapshot, error) {

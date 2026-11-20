@@ -7,6 +7,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/internal/berwire"
 )
 
@@ -18,8 +19,10 @@ func ValidateBER(frame []byte) error {
 	return berwire.Validate(frame)
 }
 
-var ErrProxyProtocol = errors.New("invalid bounded LDAP protocol")
-var ErrUnsupportedResponseControl = errors.New("unsupported LDAP response control")
+var (
+	ErrProxyProtocol              = errors.New("invalid bounded LDAP protocol")
+	ErrUnsupportedResponseControl = errors.New("unsupported LDAP response control")
+)
 
 type boundedLDAPConn struct {
 	net.Conn

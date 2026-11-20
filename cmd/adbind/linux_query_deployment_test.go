@@ -124,9 +124,11 @@ func deploymentValidateContract(contract deploymentContract) error {
 }
 
 func deploymentRequiredChecks(id string) []string {
-	checks := []string{"original-sssd-public-libc", "live-socket-takeover-refused", "positive-mmap-cache",
+	checks := []string{
+		"original-sssd-public-libc", "live-socket-takeover-refused", "positive-mmap-cache",
 		"fresh-process-cache-bypass", "persistent-client-bypass-observed", "sssd-nss-order-failure-restart",
-		"winbind-nss-order-failure-restart", "candidate-process-restart", "original-sssd-rollback", "exact-container-configuration-rollback"}
+		"winbind-nss-order-failure-restart", "candidate-process-restart", "original-sssd-rollback", "exact-container-configuration-rollback",
+	}
 	if slices.Contains([]string{"ubuntu2204-amd64", "ubuntu2404-amd64", "debian12-amd64", "debian13-amd64", "debian12-i386"}, id) {
 		checks = append(checks, "nslcd-nss-order-failure-restart")
 	}
@@ -299,7 +301,8 @@ func TestLinuxQueryDeploymentMatrix(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 			defer cancel()
-			dockerArgs := []string{"-n", "docker", "run", "--rm", "--pull=never",
+			dockerArgs := []string{
+				"-n", "docker", "run", "--rm", "--pull=never",
 				"--name", name, "--network=none", "--cap-drop=ALL", "--cap-add=SETUID", "--cap-add=SETGID", "--cap-add=CHOWN", "--cap-add=KILL",
 				"--cap-add=DAC_OVERRIDE", "--cap-add=FOWNER",
 				"--security-opt=no-new-privileges", "--pids-limit=128", "--memory=512m", "--cpus=2",
@@ -310,7 +313,8 @@ func TestLinuxQueryDeploymentMatrix(t *testing.T) {
 				"--mount", "type=bind,src=" + contract + ",dst=/deployment-contract.json,readonly",
 				"--mount", "type=bind,src=" + frozen + ",dst=/deployment-profile.json,readonly",
 				"--mount", "type=bind,src=" + source + ",dst=/deployment-client.c,readonly",
-				"--entrypoint=/candidate"}
+				"--entrypoint=/candidate",
+			}
 			dockerArgs = append(dockerArgs, mounts...)
 			dockerArgs = append(dockerArgs, image, "-test.run=^TestLinuxQueryDeploymentContainer$", "-test.v", "-test.timeout=110s")
 			command := exec.CommandContext(ctx, "sudo", dockerArgs...)
@@ -376,7 +380,7 @@ func TestLinuxQueryDeploymentMatrix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			t.Fatal("create new deployment receipt without replacing earlier evidence", err)
 		}
@@ -385,7 +389,7 @@ func TestLinuxQueryDeploymentMatrix(t *testing.T) {
 		if writeErr != nil || closeErr != nil {
 			t.Fatal("persist deployment receipt", writeErr, closeErr)
 		}
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 			t.Fatal("deployment receipt permissions", err)
 		}
 		if t.Failed() {

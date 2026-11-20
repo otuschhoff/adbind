@@ -9,20 +9,23 @@ import (
 	"net/url"
 
 	"github.com/go-ldap/ldap/v3"
+
 	core "github.com/otuschhoff/adbind/ad/internal/ldaptransport"
 )
 
-type Dialer = core.Dialer
-type SealedBind = core.SealedBind
-type SealingClient = core.SealingClient
-type MachineBind = core.MachineBind
-type MachineClient = core.MachineClient
-type SASLResultError = core.SASLResultError
-type ProtectionError = core.ProtectionError
-type Policy = core.Policy
-type Trust = core.Trust
-type Options = core.Options
-type Diagnostic = core.Diagnostic
+type (
+	Dialer          = core.Dialer
+	SealedBind      = core.SealedBind
+	SealingClient   = core.SealingClient
+	MachineBind     = core.MachineBind
+	MachineClient   = core.MachineClient
+	SASLResultError = core.SASLResultError
+	ProtectionError = core.ProtectionError
+	Policy          = core.Policy
+	Trust           = core.Trust
+	Options         = core.Options
+	Diagnostic      = core.Diagnostic
+)
 
 const ProxyFrameLimit = core.ProxyFrameLimit
 
@@ -59,12 +62,15 @@ func NewTrust(policy Policy) (*Trust, error) { return core.NewTrust(policy) }
 func NewTrustFromPEM(policy Policy, body []byte) (*Trust, error) {
 	return core.NewTrustFromPEM(policy, body)
 }
+
 func NewTrustWithDiagnostics(policy Policy, diagnostic Diagnostic) (*Trust, error) {
 	return core.NewTrustWithDiagnostics(policy, diagnostic)
 }
+
 func NewTrustFromPEMWithDiagnostics(policy Policy, body []byte, diagnostic Diagnostic) (*Trust, error) {
 	return core.NewTrustFromPEMWithDiagnostics(policy, body, diagnostic)
 }
+
 func WithOptions(ctx context.Context, options Options) context.Context {
 	return core.WithOptions(ctx, options)
 }

@@ -3,8 +3,10 @@ package keytab
 
 import "github.com/otuschhoff/adbind/ad/internal/keytabfile"
 
-type EntryMetadata = keytabfile.EntryMetadata
-type Selection = keytabfile.Selection
+type (
+	EntryMetadata = keytabfile.EntryMetadata
+	Selection     = keytabfile.Selection
+)
 
 // Inspect returns detached metadata from a bounded, private keytab file.
 func Inspect(path string) ([]EntryMetadata, error) {

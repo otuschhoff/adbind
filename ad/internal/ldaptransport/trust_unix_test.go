@@ -12,12 +12,12 @@ import (
 func TestFreshHostBundleAndDirectoryTrustAreAdditive(t *testing.T) {
 	root := t.TempDir()
 	bundle, directory := filepath.Join(root, "system.pem"), filepath.Join(root, "certs")
-	if err := os.Mkdir(directory, 0700); err != nil {
+	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	fileAuthority, directoryAuthority := newTestAuthority(t, nil), newTestAuthority(t, nil)
 	for name, body := range map[string][]byte{bundle: fileAuthority.PEM(), filepath.Join(directory, "enterprise.pem"): directoryAuthority.PEM()} {
-		if err := os.WriteFile(name, body, 0600); err != nil {
+		if err := os.WriteFile(name, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -35,7 +35,7 @@ func TestFreshHostBundleAndDirectoryTrustAreAdditive(t *testing.T) {
 	}
 	before := trust.Fingerprint()
 	replacement := newTestAuthority(t, nil)
-	if err := os.WriteFile(bundle, replacement.PEM(), 0600); err != nil {
+	if err := os.WriteFile(bundle, replacement.PEM(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	next, err := NewTrustFromPEM(Policy{CAFile: "additional.pem"}, additional.PEM())

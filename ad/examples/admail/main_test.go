@@ -25,6 +25,7 @@ func (owner *fakeClient) FindUnique(_ context.Context, _ directory.Selector, att
 	}
 	return owner.entry, owner.queryErr
 }
+
 func (owner *fakeClient) Close(ctx context.Context) error {
 	owner.closed = true
 	if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {

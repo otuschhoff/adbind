@@ -144,7 +144,7 @@ func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netuti
 		if err := netutil.ValidateUnixSocketPath(endpoint.Path); err != nil {
 			return nil, fmt.Errorf("query endpoint %s: %w", endpoint.Name, err)
 		}
-		if endpoint.Mode&^0666 != 0 || endpoint.Mode&0600 != 0600 {
+		if endpoint.Mode&^0o666 != 0 || endpoint.Mode&0o600 != 0o600 {
 			return nil, fmt.Errorf("query endpoint %s requires a read/write socket mode", endpoint.Name)
 		}
 		effective, err := netutil.ChildLimits(limits, endpoint.Limits)
@@ -217,7 +217,7 @@ func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netuti
 			delete(activated, endpoint.ActivationName)
 		} else {
 			if endpoint.Legacy {
-				if err := os.MkdirAll(filepath.Dir(endpoint.Path), 0755); err != nil {
+				if err := os.MkdirAll(filepath.Dir(endpoint.Path), 0o755); err != nil {
 					return nil, err
 				}
 				if err := netutil.ValidateOwnedParents(endpoint.Path); err != nil {
@@ -251,7 +251,8 @@ func (set *QueryEndpoints) Admission() netutil.AdmissionSnapshot { return set.wo
 func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 	result := make([]QueryEndpointStatus, 0, len(set.listeners))
 	for _, item := range set.listeners {
-		result = append(result, QueryEndpointStatus{Name: item.endpoint.Name, Kind: item.endpoint.Kind,
+		result = append(result, QueryEndpointStatus{
+			Name: item.endpoint.Name, Kind: item.endpoint.Kind,
 			Profile: item.endpoint.Profile, Service: item.endpoint.Service, Enumeration: item.endpoint.Enumeration, Netgroups: item.endpoint.Netgroups,
 			Services: item.endpoint.Services, Hosts: item.endpoint.Hosts, Networks: item.endpoint.Networks, Automount: item.endpoint.Automount,
 			SSHUsers: item.endpoint.SSHUsers, SSHHosts: item.endpoint.SSHHosts,
@@ -262,7 +263,8 @@ func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 			Capabilities: append([]string(nil), item.endpoint.Capabilities...),
 			Bound:        item.bound.Load(), Activated: item.endpoint.ActivationName != "",
 			PeerFailures: item.peerFailures.Load(), AccessDenials: item.accessDenials.Load(),
-			ServeErrors: item.serveErrors.Load(), Admission: item.work.Admission()})
+			ServeErrors: item.serveErrors.Load(), Admission: item.work.Admission(),
+		})
 	}
 	return result
 }

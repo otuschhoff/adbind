@@ -80,7 +80,8 @@ func NewAD(options ADOptions) (*Client, error) {
 		return nil, err
 	}
 	resolver, err := dnsdiscovery.NewCached(dns, dnsdiscovery.CacheOptions{
-		MaxEntries: service.CacheMaxEntries, MaxBytes: service.CacheMaxBytes})
+		MaxEntries: service.CacheMaxEntries, MaxBytes: service.CacheMaxBytes,
+	})
 	if err != nil {
 		return nil, errors.Join(err, dns.Close(context.Background()))
 	}
@@ -105,8 +106,10 @@ func NewAD(options ADOptions) (*Client, error) {
 	if err != nil {
 		return nil, errors.Join(err, locator.Close(context.Background()), resolver.Close(context.Background()), dns.Close(context.Background()))
 	}
-	owner, err := New(Options{Locator: locator, Credentials: credentials, Realm: options.Credentials.Realm,
-		BaseDN: options.BaseDN, Trust: options.Trust, Protection: options.Protection, DialContext: options.DialContext, Hooks: options.Hooks, ReadProfile: options.ReadProfile})
+	owner, err := New(Options{
+		Locator: locator, Credentials: credentials, Realm: options.Credentials.Realm,
+		BaseDN: options.BaseDN, Trust: options.Trust, Protection: options.Protection, DialContext: options.DialContext, Hooks: options.Hooks, ReadProfile: options.ReadProfile,
+	})
 	if err != nil {
 		return nil, errors.Join(err, credentials.Close(context.Background()), locator.Close(context.Background()), resolver.Close(context.Background()), dns.Close(context.Background()))
 	}

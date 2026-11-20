@@ -32,10 +32,12 @@ func (s *fakeSession) Attributes(context.Context) (Attributes, error) {
 	s.queries++
 	return s.proof, s.fail
 }
+
 func (s *fakeSession) Wrap(body []byte, confidential bool, _ uint32) ([]byte, error) {
 	s.sealed = confidential
 	return bytes.Clone(body), s.fail
 }
+
 func (s *fakeSession) Unwrap(body []byte, _ uint32) ([]byte, bool, error) {
 	if s.offer != nil {
 		body, s.offer = s.offer, nil
@@ -45,9 +47,11 @@ func (s *fakeSession) Unwrap(body []byte, _ uint32) ([]byte, bool, error) {
 func (s *fakeSession) Close() error { s.closes++; return s.fail }
 
 func fakeProof() Attributes {
-	return Attributes{Package: "Kerberos", Client: "app@EXAMPLE.TEST", Server: "ldap/dc.example.test",
+	return Attributes{
+		Package: "Kerberos", Client: "app@EXAMPLE.TEST", Server: "ldap/dc.example.test",
 		Mutual: true, Replay: true, Sequence: true, Integrity: true, Confidential: true,
-		KeyBits: 256, Trailer: 32, Expires: time.Now().Add(time.Hour)}
+		KeyBits: 256, Trailer: 32, Expires: time.Now().Add(time.Hour),
+	}
 }
 
 func establishedContext(t *testing.T, sealed bool) (*Context, *fakeSession) {
@@ -188,8 +192,10 @@ func TestPartialNativeFactoriesReturnCleanupOwnership(t *testing.T) {
 	if err := partial.Close(); err != nil || s.closes != 1 {
 		t.Fatal("partial credential could not be cleaned up", err)
 	}
-	credential := &Credential{owned: &fakeSession{}, principal: s.principal,
-		create: func(context.Context) (session, error) { return s, cause }}
+	credential := &Credential{
+		owned: &fakeSession{}, principal: s.principal,
+		create: func(context.Context) (session, error) { return s, cause },
+	}
 	value, err := credential.NewContext(t.Context(), "ldap/dc.example.test", nil)
 	if value == nil || !errors.Is(err, cause) {
 		t.Fatal("partial security context ownership was discarded", err)

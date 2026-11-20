@@ -14,6 +14,7 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
+
 	"github.com/otuschhoff/adbind/ad/discovery/netlogon"
 )
 
@@ -30,11 +31,13 @@ func (conn *replyConn) SetDeadline(deadline time.Time) error {
 	conn.deadline = deadline
 	return nil
 }
+
 func (conn *replyConn) Write(data []byte) (int, error) {
 	conn.writes++
 	conn.request = bytes.Clone(data)
 	return len(data), nil
 }
+
 func (conn *replyConn) Read(data []byte) (int, error) {
 	conn.reads++
 	request, err := ber.DecodePacketErr(conn.request)

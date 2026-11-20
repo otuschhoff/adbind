@@ -19,14 +19,16 @@ import (
 func queryFixture(t *testing.T, count int, serve func(context.Context, net.Conn) error) []QueryEndpoint {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
+	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	result := make([]QueryEndpoint, count)
 	for index := range result {
 		name := string(rune('a' + index))
-		result[index] = QueryEndpoint{Name: name, Kind: "sssd-nss", Profile: "fixture-only",
-			Path: filepath.Join(root, name), Mode: 0600, Adapter: QueryAdapter{ConnectionBytes: 128, Serve: serve}}
+		result[index] = QueryEndpoint{
+			Name: name, Kind: "sssd-nss", Profile: "fixture-only",
+			Path: filepath.Join(root, name), Mode: 0o600, Adapter: QueryAdapter{ConnectionBytes: 128, Serve: serve},
+		}
 	}
 	return result
 }
@@ -113,7 +115,7 @@ func TestQueryEndpointsMultipleSocketsAndKernelPeer(t *testing.T) {
 			t.Fatal("claimed identity replaced kernel credentials", peer)
 		}
 		info, err := os.Lstat(endpoint.Path)
-		if err != nil || info.Mode().Perm() != 0600 {
+		if err != nil || info.Mode().Perm() != 0o600 {
 			t.Fatal("socket permissions not applied", info, err)
 		}
 	}
@@ -157,17 +159,17 @@ func TestQueryEndpointPreflightRefusesUnsafePaths(t *testing.T) {
 					foreign.Close()
 				}
 			case "regular":
-				if err := os.WriteFile(endpoints[1].Path, []byte("foreign"), 0600); err != nil {
+				if err := os.WriteFile(endpoints[1].Path, []byte("foreign"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "missing-parent":
 				endpoints[1].Path = filepath.Join(filepath.Dir(endpoints[1].Path), "absent", "query")
 			case "writable-parent":
 				parent := filepath.Join(filepath.Dir(endpoints[1].Path), "writable")
-				if err := os.Mkdir(parent, 0700); err != nil {
+				if err := os.Mkdir(parent, 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Chmod(parent, 0777); err != nil {
+				if err := os.Chmod(parent, 0o777); err != nil {
 					t.Fatal(err)
 				}
 				endpoints[1].Path = filepath.Join(parent, "query")
@@ -204,10 +206,10 @@ func TestQueryEndpointPermissionFailureRollsBackOwnedSocket(t *testing.T) {
 	}
 	endpoints := queryFixture(t, 2, func(context.Context, net.Conn) error { return nil })
 	parent := filepath.Join(filepath.Dir(endpoints[1].Path), "readonly")
-	if err := os.Mkdir(parent, 0500); err != nil {
+	if err := os.Mkdir(parent, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(parent, 0700) })
+	t.Cleanup(func() { os.Chmod(parent, 0o700) })
 	endpoints[1].Path = filepath.Join(parent, "query")
 	before, err := os.Stat(parent)
 	if err != nil {
@@ -240,7 +242,7 @@ func TestQueryEndpointCleanupPreservesReplacement(t *testing.T) {
 	if err := os.Rename(endpoints[0].Path, endpoints[0].Path+".owned"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(endpoints[0].Path, []byte("replacement"), 0600); err != nil {
+	if err := os.WriteFile(endpoints[0].Path, []byte("replacement"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := set.Stop(); err == nil || !strings.Contains(err.Error(), "inode replaced") {
@@ -335,7 +337,7 @@ func TestQueryEndpointActivationValidationAndOwnership(t *testing.T) {
 
 			listener.SetUnlinkOnClose(false)
 			t.Cleanup(func() { listener.Close() })
-			if err := os.Chmod(endpoints[0].Path, 0600); err != nil {
+			if err := os.Chmod(endpoints[0].Path, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			originalPath := endpoints[0].Path
@@ -351,7 +353,7 @@ func TestQueryEndpointActivationValidationAndOwnership(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "mode":
-				endpoints[0].Mode = 0666
+				endpoints[0].Mode = 0o666
 			case "inode-alias":
 				second := endpoints[0]
 				second.Name, second.Path, second.ActivationName = "second", originalPath+"-alias", "second"

@@ -10,9 +10,11 @@ import (
 func TestOwnedDiscoveryDNSExchangesAreAttributedWithoutCacheReplay(t *testing.T) {
 	dial, calls := fixtureDNSDial(t, "example.test", [4]byte{192, 0, 2, 1})
 	var events []observe.ExchangeEvent
-	locator := fixtureLocator(t, Options{Domain: "example.test", DNSServers: []string{"192.0.2.54"},
+	locator := fixtureLocator(t, Options{
+		Domain: "example.test", DNSServers: []string{"192.0.2.54"},
 		FallbackDNSServers: []string{"192.0.2.53"}, DialContext: dial,
-		Hooks: observe.Hooks{Exchange: func(_ context.Context, event observe.ExchangeEvent) { events = append(events, event) }}})
+		Hooks: observe.Hooks{Exchange: func(_ context.Context, event observe.ExchangeEvent) { events = append(events, event) }},
+	})
 	for range 2 {
 		if _, err := locator.Locate(t.Context(), Request{}); err != nil {
 			t.Fatal(err)

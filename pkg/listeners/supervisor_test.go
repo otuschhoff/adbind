@@ -43,6 +43,7 @@ func (t *testTimer) Stop() bool {
 	t.clock.active.Add(-1)
 	return true
 }
+
 func (t *testTimer) fire() {
 	t.clock.mu.Lock()
 	t.clock.now = t.clock.now.Add(t.delay)
@@ -50,6 +51,7 @@ func (t *testTimer) fire() {
 	t.clock.mu.Unlock()
 	t.ch <- now
 }
+
 func nextTimer(t *testing.T, c *testClock) *testTimer {
 	t.Helper()
 	select {
@@ -80,9 +82,11 @@ func (b *testBound) Close() error {
 	}
 	return b.closeErr
 }
+
 func endpoint(transport string) Endpoint {
 	return Endpoint{Service: "dns", Transport: transport, Address: netip.MustParseAddrPort("127.0.0.1:1053"), Enabled: true}
 }
+
 func await(t *testing.T, condition func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -93,6 +97,7 @@ func await(t *testing.T, condition func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
 func TestCappedRetryIsolationLoggingAndRecovery(t *testing.T) {
 	clock := newClock()
 	var udpAttempts, tcpAttempts atomic.Int32
@@ -160,20 +165,26 @@ func TestCappedRetryIsolationLoggingAndRecovery(t *testing.T) {
 		t.Fatalf("unexpected first/changed/summary/recovery events: %+v", events)
 	}
 }
+
 func TestRetryJitterHardCap(t *testing.T) {
 	for _, row := range []struct {
 		failures uint64
 		jitter   float64
 		want     time.Duration
 	}{
-		{1, 0, 4 * time.Second}, {1, 1, 6 * time.Second}, {4, 0, 32 * time.Second},
-		{5, 0, 48 * time.Second}, {5, 1, 60 * time.Second}, {1000, 1, 60 * time.Second},
+		{1, 0, 4 * time.Second},
+		{1, 1, 6 * time.Second},
+		{4, 0, 32 * time.Second},
+		{5, 0, 48 * time.Second},
+		{5, 1, 60 * time.Second},
+		{1000, 1, 60 * time.Second},
 	} {
 		if got := retryDelay(row.failures, row.jitter); got != row.want {
 			t.Fatalf("retryDelay(%d,%f)=%s", row.failures, row.jitter, got)
 		}
 	}
 }
+
 func TestUnexpectedFailureAndStopDuringRetry(t *testing.T) {
 	clock := newClock()
 	bound := &testBound{fail: make(chan error, 1)}
@@ -198,6 +209,7 @@ func TestUnexpectedFailureAndStopDuringRetry(t *testing.T) {
 		t.Fatal("stop retained retry or published readiness")
 	}
 }
+
 func TestCancelledBindCannotPublishAndDrainFailureIsTerminal(t *testing.T) {
 	for _, drainFails := range []bool{false, true} {
 		t.Run(map[bool]string{false: "obsolete-bind", true: "failed-drain"}[drainFails], func(t *testing.T) {
@@ -234,6 +246,7 @@ func TestCancelledBindCannotPublishAndDrainFailureIsTerminal(t *testing.T) {
 		})
 	}
 }
+
 func TestValidationAndPeerPolicy(t *testing.T) {
 	for _, e := range []Endpoint{
 		{Service: "dns", Enabled: true, Transport: "tcp", Address: netip.MustParseAddrPort("127.0.0.1:0")},
@@ -243,7 +256,6 @@ func TestValidationAndPeerPolicy(t *testing.T) {
 		if Validate([]Endpoint{e}) == nil {
 			t.Fatalf("invalid endpoint accepted: %+v", e)
 		}
-
 	}
 	if Validate([]Endpoint{endpoint("tcp"), endpoint("tcp")}) == nil {
 		t.Fatal("duplicate accepted")

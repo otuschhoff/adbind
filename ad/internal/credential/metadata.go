@@ -5,11 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/otuschhoff/gokrb5/v8/client"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
-	"strings"
-	"time"
 )
 
 type ServiceTicketDetails struct {
@@ -25,8 +26,10 @@ func selectedTicketDetails(value *client.Client, ticket []byte, key types.Encryp
 	defer EraseCredentialExport(snapshot)
 	for _, entry := range snapshot.GetEntries() {
 		if bytes.Equal(entry.Ticket, ticket) && entry.Key.KeyType == key.KeyType && bytes.Equal(entry.Key.KeyValue, key.KeyValue) {
-			return ServiceTicketDetails{Available: true, AuthTime: entry.AuthTime.UTC(), StartTime: entry.StartTime.UTC(),
-				EndTime: entry.EndTime.UTC(), RenewUntil: entry.RenewTill.UTC()}
+			return ServiceTicketDetails{
+				Available: true, AuthTime: entry.AuthTime.UTC(), StartTime: entry.StartTime.UTC(),
+				EndTime: entry.EndTime.UTC(), RenewUntil: entry.RenewTill.UTC(),
+			}
 		}
 	}
 	return ServiceTicketDetails{}

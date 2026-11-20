@@ -12,11 +12,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/addns/internal/topology"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 // DiagnosticOptions enables payload-free failure receipts and the explicit
@@ -173,8 +174,10 @@ type lookupEvidence struct {
 
 func newLookupEvidence(client *Client, current *operation, plan topology.Plan) *lookupEvidence {
 	deadline, _ := current.ctx.Deadline()
-	return &lookupEvidence{owner: client, caller: current.caller, id: dnswire.ObservationID(), deadline: deadline,
-		plan: plan, failures: make(map[netip.AddrPort]FailureEndpoint)}
+	return &lookupEvidence{
+		owner: client, caller: current.caller, id: dnswire.ObservationID(), deadline: deadline,
+		plan: plan, failures: make(map[netip.AddrPort]FailureEndpoint),
+	}
 }
 
 func (evidence *lookupEvidence) record(event dnswire.FailureEvidence) {
@@ -183,9 +186,11 @@ func (evidence *lookupEvidence) record(event dnswire.FailureEvidence) {
 	if _, exists := evidence.failures[event.Server]; exists {
 		return
 	}
-	evidence.failures[event.Server] = FailureEndpoint{QuestionID: event.QuestionID,
-		Server: event.Server, Address: event.Address, Transport: event.Transport,
-		Kind: FailureKind(event.Kind), RCode: event.RCode, HasResponse: event.HasResponse}
+	evidence.failures[event.Server] = FailureEndpoint{
+		QuestionID: event.QuestionID,
+		Server:     event.Server, Address: event.Address, Transport: event.Transport,
+		Kind: FailureKind(event.Kind), RCode: event.RCode, HasResponse: event.HasResponse,
+	}
 }
 
 func (evidence *lookupEvidence) details(kind FailureKind) ResolutionFailure {
@@ -516,17 +521,23 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 		result.Skip = DiagnosticRetired
 	}
 	if hook := client.options.DNS.Observe; hook != nil {
-		hook(dns.Event{Stage: "diagnostic_attempt", Kind: query.Type, Server: result.Server,
-			Generation: plan.Generation, Duration: time.Since(started), Err: probeErr})
+		hook(dns.Event{
+			Stage: "diagnostic_attempt", Kind: query.Type, Server: result.Server,
+			Generation: plan.Generation, Duration: time.Since(started), Err: probeErr,
+		})
 	}
 	if wireErr == nil {
-		client.options.DNS.Hooks.Exchanged(ctx, observe.ExchangeEvent{Protocol: "dns", Request: "diagnostic_recursion",
-			Server: result.Server.String(), Address: peer.Address, Transport: peer.Transport}, started, nil)
+		client.options.DNS.Hooks.Exchanged(ctx, observe.ExchangeEvent{
+			Protocol: "dns", Request: "diagnostic_recursion",
+			Server: result.Server.String(), Address: peer.Address, Transport: peer.Transport,
+		}, started, nil)
 	}
 	if hook := client.options.DNS.Summary; hook != nil {
-		event := dns.SummaryEvent{Scope: observe.ScopeFromContext(ctx), LookupID: result.LookupID, QuestionID: result.QuestionID, Operation: "diagnose",
+		event := dns.SummaryEvent{
+			Scope: observe.ScopeFromContext(ctx), LookupID: result.LookupID, QuestionID: result.QuestionID, Operation: "diagnose",
 			Purpose: dns.PurposeDiagnostic, Name: query.Name.String(), Type: query.Type, Outcome: summaryOutcome,
-			Duration: time.Since(started), ServersQueried: result.ServersQueried, Attempts: result.Attempts}
+			Duration: time.Since(started), ServersQueried: result.ServersQueried, Attempts: result.Attempts,
+		}
 		if message != nil {
 			event.Winner = dns.SummaryResponse{Server: result.Server, Address: peer.Address, Transport: peer.Transport, RCode: message.RCode}
 			event.Responses = []dns.SummaryResponse{event.Winner}

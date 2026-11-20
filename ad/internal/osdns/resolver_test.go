@@ -11,8 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/otuschhoff/adbind/ad/dns"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/dns"
 )
 
 func TestConfiguredServersAreBoundedNumericBootstrapHints(t *testing.T) {
@@ -23,14 +24,16 @@ func TestConfiguredServersAreBoundedNumericBootstrapHints(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal(got, err)
 	}
-	for _, text := range []string{"", "nameserver\n", "nameserver host.example\n", "nameserver 0.0.0.0\n",
-		"nameserver ff02::1\n", strings.Repeat(" ", maxBytes+1), strings.Repeat("x", 65537)} {
+	for _, text := range []string{
+		"", "nameserver\n", "nameserver host.example\n", "nameserver 0.0.0.0\n",
+		"nameserver ff02::1\n", strings.Repeat(" ", maxBytes+1), strings.Repeat("x", 65537),
+	} {
 		if _, err := Parse(strings.NewReader(text)); err == nil {
 			t.Fatal("invalid OS resolver configuration accepted")
 		}
 	}
 	path := filepath.Join(t.TempDir(), "resolv.conf")
-	if err := os.WriteFile(path, []byte("nameserver 192.0.2.1\n"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("nameserver 192.0.2.1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -90,8 +93,10 @@ func TestWindowsDNSDefaultsDoNotPoisonIPv4OnlyHostLookup(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			response := dnsmessage.Message{Header: dnsmessage.Header{ID: query.ID, Response: true, RecursionAvailable: true},
-				Questions: query.Questions}
+			response := dnsmessage.Message{
+				Header:    dnsmessage.Header{ID: query.ID, Response: true, RecursionAvailable: true},
+				Questions: query.Questions,
+			}
 			switch query.Questions[0].Type {
 			case dnsmessage.TypeA:
 				response.Answers = []dnsmessage.Resource{{
@@ -101,8 +106,10 @@ func TestWindowsDNSDefaultsDoNotPoisonIPv4OnlyHostLookup(t *testing.T) {
 			case dnsmessage.TypeAAAA:
 				response.Authorities = []dnsmessage.Resource{{
 					Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("example.test."), Class: dnsmessage.ClassINET, TTL: 60},
-					Body: &dnsmessage.SOAResource{NS: dnsmessage.MustNewName("ns.example.test."),
-						MBox: dnsmessage.MustNewName("hostmaster.example.test."), MinTTL: 60},
+					Body: &dnsmessage.SOAResource{
+						NS:   dnsmessage.MustNewName("ns.example.test."),
+						MBox: dnsmessage.MustNewName("hostmaster.example.test."), MinTTL: 60,
+					},
 				}}
 			default:
 				t.Error("unexpected DNS question", query.Questions[0])
@@ -145,7 +152,8 @@ func TestWindowsDNSDefaultsDoNotPoisonIPv4OnlyHostLookup(t *testing.T) {
 					servers = append(servers, server)
 				}
 			}
-			client, err := dns.New(dns.Options{Servers: servers,
+			client, err := dns.New(dns.Options{
+				Servers:      servers,
 				HostPolicies: dns.HostPolicies{Application: dns.HostPolicy{OnFailure: test.handling}},
 				DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 					server, err := netip.ParseAddrPort(address)
@@ -156,7 +164,8 @@ func TestWindowsDNSDefaultsDoNotPoisonIPv4OnlyHostLookup(t *testing.T) {
 						return nil, unreachable
 					}
 					return (&net.Dialer{}).DialContext(ctx, network, socket.LocalAddr().String())
-				}})
+				},
+			})
 			if err != nil {
 				t.Fatal(err)
 			}

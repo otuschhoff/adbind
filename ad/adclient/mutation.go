@@ -9,14 +9,16 @@ import (
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
-type MutationRequest = adldap.MutationRequest
-type MutationResult = adldap.MutationResult
-type MutationControl = adldap.MutationControl
-type MutationChange = adldap.MutationChange
-type MutationOperation = adldap.MutationOperation
-type MutationChangeOperation = adldap.MutationChangeOperation
-type MutationOutcome = adldap.MutationOutcome
-type MutationAttribute = adldap.Attribute
+type (
+	MutationRequest         = adldap.MutationRequest
+	MutationResult          = adldap.MutationResult
+	MutationControl         = adldap.MutationControl
+	MutationChange          = adldap.MutationChange
+	MutationOperation       = adldap.MutationOperation
+	MutationChangeOperation = adldap.MutationChangeOperation
+	MutationOutcome         = adldap.MutationOutcome
+	MutationAttribute       = adldap.Attribute
+)
 
 const (
 	MutationAdd           = adldap.MutationAdd

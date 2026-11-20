@@ -36,10 +36,12 @@ func TestLinuxNativeOnlyMixedAndPendingEndpoints(t *testing.T) {
 			cfg.IdentityQueries = &config.IdentityQueriesConfig{Endpoints: []config.QueryEndpointConfig{{
 				Name: "native", Enabled: true, Kind: "winbind", Path: socket, Profile: "debian12-amd64",
 			}}}
-			service, err := identityquery.New([]identityquery.Scope{{DNSName: "example.test", Aliases: []string{"EXAMPLE"},
+			service, err := identityquery.New([]identityquery.Scope{{
+				DNSName: "example.test", Aliases: []string{"EXAMPLE"},
 				Open: func(context.Context) (identityquery.Backend, func() error) {
 					return nativeRuntimeBackend{}, func() error { return nil }
-				}}})
+				},
+			}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -195,11 +197,13 @@ func TestLinuxQueryCodecGatePrecedesRuntimeSideEffects(t *testing.T) {
 				called = true
 				return reconfigure.Snapshot{}, errors.New("should not be called")
 			}
-			engine, err := startLinuxEngine(t.Context(), cfg, linuxRuntimeOptions{StateDirectory: state, Source: source,
+			engine, err := startLinuxEngine(t.Context(), cfg, linuxRuntimeOptions{
+				StateDirectory: state, Source: source,
 				Factory: func(*linuxEngine) reconfigure.Prepare {
 					called = true
 					return nil
-				}})
+				},
+			})
 			if err == nil || engine != nil || called || !strings.Contains(err.Error(), "keep new endpoints disabled") {
 				t.Fatal("unsupported codec reached runtime owners", engine, called, err)
 			}

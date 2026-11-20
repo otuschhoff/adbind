@@ -9,8 +9,14 @@ import (
 // owner can validate before it has discovered any configured server endpoints.
 func ValidateClientLimits(operations, attempts, concurrent, servers, aliases, records, addresses, bytes int, timeout, attemptTimeout time.Duration) error {
 	for _, bound := range []struct{ value, maximum int }{
-		{operations, 1024}, {attempts, 128}, {concurrent, 32}, {servers, 128},
-		{aliases, 16}, {records, 8192}, {addresses, 4096}, {bytes, 65535},
+		{operations, 1024},
+		{attempts, 128},
+		{concurrent, 32},
+		{servers, 128},
+		{aliases, 16},
+		{records, 8192},
+		{addresses, 4096},
+		{bytes, 65535},
 	} {
 		if bound.value < 0 || bound.value > bound.maximum {
 			return fmt.Errorf("%w: numeric limit outside supported bounds", ErrInvalidOptions)

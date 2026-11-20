@@ -19,7 +19,7 @@ func privateLinuxDirectory(path string) error {
 	if err := netutil.ValidateOwnedParents(path); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(path, 0700); err != nil {
+	if err := os.MkdirAll(path, 0o700); err != nil {
 		return err
 	}
 	if err := netutil.ValidateOwnedParents(filepath.Join(path, "owned")); err != nil {
@@ -30,7 +30,7 @@ func privateLinuxDirectory(path string) error {
 		return err
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !info.IsDir() || info.Mode().Perm() != 0700 || !ok || stat.Uid != uint32(os.Geteuid()) {
+	if !info.IsDir() || info.Mode().Perm() != 0o700 || !ok || stat.Uid != uint32(os.Geteuid()) {
 		return errors.New("instance directory must be an owned real private directory (0700)")
 	}
 	return nil
@@ -40,7 +40,7 @@ func lockLinuxInstance(path string) (*os.File, error) {
 	if err := privateLinuxDirectory(path); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(filepath.Join(path, "instance.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0600)
+	file, err := os.OpenFile(filepath.Join(path, "instance.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +49,7 @@ func lockLinuxInstance(path string) (*os.File, error) {
 		return nil, errors.Join(err, file.Close())
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !ok || stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || !ok || stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
 		return nil, errors.Join(errors.New("instance lock must be an owned private regular file (0600)"), file.Close())
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {

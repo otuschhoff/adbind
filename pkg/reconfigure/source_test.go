@@ -19,11 +19,11 @@ func TestPinnedTrustAndInvalidTrustReloadPreserveActiveGeneration(t *testing.T) 
 	root := t.TempDir()
 	path, ca := filepath.Join(root, "config.yaml"), filepath.Join(root, "ca.pem")
 	authority := testcert.NewAuthority(t, nil)
-	if err := os.WriteFile(ca, authority.PEM(), 0600); err != nil {
+	if err := os.WriteFile(ca, authority.PEM(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	yaml := fmt.Sprintf("domain:\n  dns_domain: example.test\nldap:\n  bind_dn: synthetic\n  bind_password: synthetic\n  tls_ca_file: %s\n", ca)
-	if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	source := FileSource(path, nil, nil)
@@ -31,7 +31,7 @@ func TestPinnedTrustAndInvalidTrustReloadPreserveActiveGeneration(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(ca, []byte("invalid replacement"), 0600); err != nil {
+	if err := os.WriteFile(ca, []byte("invalid replacement"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := pinned.Config.Validate(); err != nil {
@@ -58,13 +58,13 @@ func TestPinnedTrustAndInvalidTrustReloadPreserveActiveGeneration(t *testing.T) 
 			t.Error(err)
 		}
 	})
-	if err := os.WriteFile(ca, authority.PEM(), 0600); err != nil {
+	if err := os.WriteFile(ca, authority.PEM(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Reload(context.Background(), source, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(ca, []byte("invalid replacement"), 0600); err != nil {
+	if err := os.WriteFile(ca, []byte("invalid replacement"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Reload(context.Background(), source, false); err == nil || prepares != 1 || manager.Status().Generation != 1 {
@@ -74,24 +74,25 @@ func TestPinnedTrustAndInvalidTrustReloadPreserveActiveGeneration(t *testing.T) 
 	if err != nil || response.Result != 17 {
 		t.Fatal("invalid trust disabled active handler", err)
 	}
-	if err := os.WriteFile(ca, testcert.NewAuthority(t, nil).PEM(), 0600); err != nil {
+	if err := os.WriteFile(ca, testcert.NewAuthority(t, nil).PEM(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Reload(context.Background(), source, false); err != nil || prepares != 2 || manager.Status().Generation != 2 {
 		t.Fatal("valid trust rotation was not published", err)
 	}
 }
+
 func TestFileSourceTracksCredentialCertificateAndTopologyContent(t *testing.T) {
 	root := t.TempDir()
 	path, keytab, ca := filepath.Join(root, "config.yaml"), filepath.Join(root, "synthetic.keytab"), filepath.Join(root, "ca.pem")
-	if err := os.WriteFile(keytab, []byte("synthetic generation one"), 0600); err != nil {
+	if err := os.WriteFile(keytab, []byte("synthetic generation one"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(ca, testcert.NewAuthority(t, nil).PEM(), 0600); err != nil {
+	if err := os.WriteFile(ca, testcert.NewAuthority(t, nil).PEM(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	yaml := fmt.Sprintf("domain:\n  dns_domain: example.test\nldap:\n  use_tls: true\n  tls_ca_file: %s\nkerberos:\n  keytab: %s\n  principal: machine@EXAMPLE.TEST\n", ca, keytab)
-	if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	topology := "dc1/192.0.2.1/site1"
@@ -102,12 +103,12 @@ func TestFileSourceTracksCredentialCertificateAndTopologyContent(t *testing.T) {
 	}
 	for _, change := range []func(){
 		func() {
-			if err := os.WriteFile(keytab, []byte("synthetic generation two"), 0600); err != nil {
+			if err := os.WriteFile(keytab, []byte("synthetic generation two"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		},
 		func() {
-			if err := os.WriteFile(ca, testcert.NewAuthority(t, nil).PEM(), 0600); err != nil {
+			if err := os.WriteFile(ca, testcert.NewAuthority(t, nil).PEM(), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -120,7 +121,7 @@ func TestFileSourceTracksCredentialCertificateAndTopologyContent(t *testing.T) {
 		}
 		previous = next
 	}
-	if err := os.WriteFile(path, []byte(yaml+"# formatting only\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(yaml+"# formatting only\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	next, err := source(context.Background())

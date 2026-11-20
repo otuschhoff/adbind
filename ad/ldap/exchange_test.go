@@ -11,6 +11,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	ldapwire "github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/internal/testldap"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
@@ -33,8 +34,10 @@ func TestLDAPExchangeReportsEveryPageAndReusedSessionPeer(t *testing.T) {
 		if calls.Add(1)%2 == 1 {
 			cookie = "next"
 		}
-		return [][]byte{testldap.Entry(id, "CN=private,DC=example,DC=test", map[string][]string{"mail": {"private@example.test"}}),
-			testldap.Done(id, 0, page(cookie))}, nil
+		return [][]byte{
+			testldap.Entry(id, "CN=private,DC=example,DC=test", map[string][]string{"mail": {"private@example.test"}}),
+			testldap.Done(id, 0, page(cookie)),
+		}, nil
 	}, func(options *Options) {
 		options.Hooks.Exchange = func(_ context.Context, event observe.ExchangeEvent) { events = append(events, event) }
 		options.Hooks.Trace = func(_ context.Context, event observe.TraceEvent) {

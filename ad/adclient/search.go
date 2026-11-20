@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"

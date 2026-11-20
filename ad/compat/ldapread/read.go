@@ -13,8 +13,10 @@ import (
 
 const OperationTimeout = core.OperationTimeout
 
-type AsyncSearcher = core.AsyncSearcher
-type PagingOptions = core.PagingOptions
+type (
+	AsyncSearcher = core.AsyncSearcher
+	PagingOptions = core.PagingOptions
+)
 
 var (
 	SearchContext = core.SearchContext

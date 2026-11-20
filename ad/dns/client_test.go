@@ -18,8 +18,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/dns"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/dns"
 )
 
 const fixtureTimeout = 5 * time.Second
@@ -447,13 +448,18 @@ func TestQuestionValidationAndSupportedTypes(t *testing.T) {
 		name string
 		kind dnsmessage.Type
 	}{
-		{"", dnsmessage.TypeA}, {"bad..test", dnsmessage.TypeA},
+		{"", dnsmessage.TypeA},
+		{"bad..test", dnsmessage.TypeA},
 		{strings.Repeat("x", 64) + ".test", dnsmessage.TypeA},
 		{strings.Repeat("a.", 128), dnsmessage.TypeA},
-		{"caf\u00e9.test", dnsmessage.TypeA}, {"bad name.test", dnsmessage.TypeA},
-		{"bad\x00.test", dnsmessage.TypeA}, {"good.test", dnsmessage.TypeALL},
-		{"good.test", dnsmessage.Type(252)}, {"good.test", dnsmessage.Type(251)},
-		{"good.test", dnsmessage.Type(0)}, {"good.test", dnsmessage.Type(65)},
+		{"caf\u00e9.test", dnsmessage.TypeA},
+		{"bad name.test", dnsmessage.TypeA},
+		{"bad\x00.test", dnsmessage.TypeA},
+		{"good.test", dnsmessage.TypeALL},
+		{"good.test", dnsmessage.Type(252)},
+		{"good.test", dnsmessage.Type(251)},
+		{"good.test", dnsmessage.Type(0)},
+		{"good.test", dnsmessage.Type(65)},
 	} {
 		t.Run(fmt.Sprintf("%q/type=%d", test.name, test.kind), func(t *testing.T) {
 			before := f.calls.Load()
@@ -1421,6 +1427,7 @@ func (c *stubbornConn) Close() error                     { c.closed.Add(1); retu
 func (c *stubbornConn) LocalAddr() net.Addr {
 	return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 12345}
 }
+
 func (c *stubbornConn) RemoteAddr() net.Addr {
 	return &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 53}
 }

@@ -15,8 +15,10 @@ import (
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
-var errCapabilityLocked = errors.New("synthetic application admission locked")
-var errCapabilityTarget = errors.New("synthetic application refused the collection target")
+var (
+	errCapabilityLocked = errors.New("synthetic application admission locked")
+	errCapabilityTarget = errors.New("synthetic application refused the collection target")
+)
 
 type capabilityBroker struct {
 	mu         sync.Mutex

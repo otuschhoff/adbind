@@ -8,16 +8,18 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
 	ldapwire "github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/internal/conn"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	transport "github.com/otuschhoff/adbind/ad/internal/ldaptransport"
 	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"net"
-	"sync"
-	"sync/atomic"
-	"time"
 )
 
 var (
@@ -40,13 +42,16 @@ const (
 	maxReadBytes      = 256 << 20
 )
 
-type Trust = transport.Trust
-type TrustPolicy = transport.Policy
-type ProtectionError = transport.ProtectionError
-type Dialer = transport.Dialer
+type (
+	Trust           = transport.Trust
+	TrustPolicy     = transport.Policy
+	ProtectionError = transport.ProtectionError
+	Dialer          = transport.Dialer
+)
 
 // Trust loading is explicit I/O, separate from the no-I/O client constructor.
 func NewTrust(policy TrustPolicy) (*Trust, error) { return transport.NewTrust(policy) }
+
 func NewTrustFromPEM(policy TrustPolicy, body []byte) (*Trust, error) {
 	return transport.NewTrustFromPEM(policy, body)
 }
@@ -158,8 +163,10 @@ func New(options Options) (*Client, error) {
 			port = "636"
 		}
 	}
-	client := &Client{options: options, host: endpoint.Hostname(), server: net.JoinHostPort(endpoint.Hostname(), port),
-		ctx: ctx, cancel: cancel, gate: make(chan struct{}, 1), changed: make(chan struct{})}
+	client := &Client{
+		options: options, host: endpoint.Hostname(), server: net.JoinHostPort(endpoint.Hostname(), port),
+		ctx: ctx, cancel: cancel, gate: make(chan struct{}, 1), changed: make(chan struct{}),
+	}
 	if options.EnableMutations {
 		client.mutation = new(transport.MutationTracker)
 	}
@@ -276,8 +283,10 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 		finish(event.Address, response, err)
 		client.options.Hooks.Exchanged(ctx, event, started, err)
 		return result, err
-	}, request, ldapread.PagingOptions{PageSize: size, MaxEntries: limit, MaxBytes: client.options.MaxBytes, Strict: true,
-		Unpaged: profile.Paging == PagingUnpaged, RejectPagingControls: true, CountControlBytes: true})
+	}, request, ldapread.PagingOptions{
+		PageSize: size, MaxEntries: limit, MaxBytes: client.options.MaxBytes, Strict: true,
+		Unpaged: profile.Paging == PagingUnpaged, RejectPagingControls: true, CountControlBytes: true,
+	})
 	if err != nil {
 		if profile.KeepPermissionRejectedSession && permissionRejected && ctx.Err() == nil && !client.session.IsClosing() {
 			keep = true
@@ -334,7 +343,8 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 	profile := client.options.ReadProfile
 	readError := new(atomic.Pointer[error])
 	client.readError = readError
-	ctx = transport.WithOptions(ctx, transport.Options{ProxyFrames: true, Hooks: client.options.Hooks,
+	ctx = transport.WithOptions(ctx, transport.Options{
+		ProxyFrames: true, Hooks: client.options.Hooks,
 		Mutation:         client.mutation,
 		OperationTimeout: profile.OperationTimeout, MaxFrameBytes: profile.MaxFrameBytes,
 		MaxBERNodes: 8 + profile.MaxAttributes*3 + profile.MaxValues,
@@ -343,7 +353,8 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 			if errors.Is(err, transport.ErrProxyProtocol) {
 				readError.CompareAndSwap(nil, &err)
 			}
-		}})
+		},
+	})
 	started := time.Now()
 	defer func() { client.options.Hooks.Exchanged(ctx, client.exchangeEvent("connect"), started, resultErr) }()
 	if err := client.disconnect(); err != nil {
@@ -365,7 +376,8 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 			return spnErr
 		}
 		client.session, client.raw, err = transport.DialMachine(ctx, client.options.Endpoint, trust, client.options.Dialer, nil,
-			transport.MachineBind{SPN: spn, Protection: client.options.Protection, Proxy: true,
+			transport.MachineBind{
+				SPN: spn, Protection: client.options.Protection, Proxy: true,
 				NewContext: func(ctx context.Context, state *tls.ConnectionState) (transport.MachineClient, error) {
 					security, err := client.options.Binder.NewContext(ctx, client.host, state)
 					if err != nil {
@@ -383,7 +395,8 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 						}
 					}
 					return security, err
-				}})
+				},
+			})
 	}
 	return err
 }

@@ -14,17 +14,25 @@ func TestExchangeDiagnosticsAreSeparateRedactedAndComposed(t *testing.T) {
 	var output bytes.Buffer
 	var localEvents, parentEvents []ExchangeEvent
 	logger := slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	local := Hooks{Logger: logger, Observe: func(context.Context, Event) { t.Fatal("exchange became an operation event") },
-		Exchange: func(_ context.Context, event ExchangeEvent) { localEvents = append(localEvents, event) }}
+	local := Hooks{
+		Logger: logger, Observe: func(context.Context, Event) { t.Fatal("exchange became an operation event") },
+		Exchange: func(_ context.Context, event ExchangeEvent) { localEvents = append(localEvents, event) },
+	}
 	parent := Hooks{Logger: logger, Exchange: func(_ context.Context, event ExchangeEvent) { parentEvents = append(parentEvents, event) }}
 	hooks := local.WithExchanges(parent)
-	event := ExchangeEvent{Protocol: "kerberos", Request: "AS-REQ", Server: "dc.example.test:88",
-		Address: "192.0.2.1:88", Transport: "tcp"}
+	event := ExchangeEvent{
+		Protocol: "kerberos", Request: "AS-REQ", Server: "dc.example.test:88",
+		Address: "192.0.2.1:88", Transport: "tcp",
+	}
 	for _, test := range []struct {
 		err  error
 		want Outcome
-	}{{nil, Success}, {context.Canceled, Canceled}, {context.DeadlineExceeded, Deadline},
-		{errors.New("secret-password user@example.test"), Failed}} {
+	}{
+		{nil, Success},
+		{context.Canceled, Canceled},
+		{context.DeadlineExceeded, Deadline},
+		{errors.New("secret-password user@example.test"), Failed},
+	} {
 		hooks.Exchanged(t.Context(), event, time.Now(), test.err)
 		if localEvents[len(localEvents)-1].Outcome != test.want || parentEvents[len(parentEvents)-1].Outcome != test.want {
 			t.Fatal("exchange outcome lost", localEvents, parentEvents)

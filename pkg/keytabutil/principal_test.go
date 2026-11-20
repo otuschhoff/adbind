@@ -50,7 +50,7 @@ func TestPrivateFileCompatibility(t *testing.T) {
 		t.Skip("Unix permission fixture")
 	}
 	path := filepath.Join(t.TempDir(), "private")
-	if err := os.WriteFile(path, []byte("private fixture"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("private fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, limit := range []int64{0, 1, 15, 100} {
@@ -67,7 +67,7 @@ func TestPrivateFileCompatibility(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(path, 0644); err != nil {
+	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if file, err := netutil.OpenPrivateInput(path); err == nil {

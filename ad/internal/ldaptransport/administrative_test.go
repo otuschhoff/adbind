@@ -18,8 +18,10 @@ func TestAdministrativeResponseModeDoesNotWidenProxyAuthority(t *testing.T) {
 		packet.AppendChild(op)
 		return packet.Bytes()
 	}
-	for _, tag := range []ber.Tag{ldap.ApplicationAddResponse, ldap.ApplicationModifyResponse, ldap.ApplicationDelResponse,
-		ldap.ApplicationModifyDNResponse, ldap.ApplicationCompareResponse} {
+	for _, tag := range []ber.Tag{
+		ldap.ApplicationAddResponse, ldap.ApplicationModifyResponse, ldap.ApplicationDelResponse,
+		ldap.ApplicationModifyDNResponse, ldap.ApplicationCompareResponse,
+	} {
 		if proxyResponseShape(reply(tag, 0)) == nil {
 			t.Fatal("read-only proxy accepted an administrative result", tag)
 		}

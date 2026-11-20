@@ -13,6 +13,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 )
 
@@ -85,8 +86,10 @@ func TestLinuxShippedCredentialCache(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		f.process = launchLinuxProcess(t, binary, []string{"--config", f.path, "--state-directory", f.state,
-			"--observe-addr", f.observe, "--no-ldap-auto-refresh", "--acknowledge-password-cache-risk"}, nil, "")
+		f.process = launchLinuxProcess(t, binary, []string{
+			"--config", f.path, "--state-directory", f.state,
+			"--observe-addr", f.observe, "--no-ldap-auto-refresh", "--acknowledge-password-cache-risk",
+		}, nil, "")
 		waitLinux(t, func() bool { return f.ready(t) }, "same-state restarted directory and listener")
 		if s := f.snapshot(t).LDAP; s.Credentials.Entries != 0 || s.Cache.Storage.Entries != 0 {
 			t.Fatal("restart restored verifier or user query state", s)

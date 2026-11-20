@@ -14,6 +14,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	ldapwire "github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/internal/testldap"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
@@ -62,8 +63,11 @@ func TestConstructorValidationAndNoIO(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, options := range []Options{
-		{}, {Endpoint: "ldap://dc.example.test"}, {Endpoint: "ldaps://user@dc.example.test", Trust: trust},
-		{Endpoint: "ldaps://dc.example.test:0", Trust: trust}, {Endpoint: "ldaps://dc.example.test", Trust: trust, Protection: "tls_gss_seal"},
+		{},
+		{Endpoint: "ldap://dc.example.test"},
+		{Endpoint: "ldaps://user@dc.example.test", Trust: trust},
+		{Endpoint: "ldaps://dc.example.test:0", Trust: trust},
+		{Endpoint: "ldaps://dc.example.test", Trust: trust, Protection: "tls_gss_seal"},
 		{Endpoint: "ldaps://dc.example.test", Trust: trust, MaxBytes: -1},
 		{Endpoint: "ldaps://dc.example.test", Trust: trust, PageSize: 4097},
 		{Endpoint: "ldaps://dc.example.test", Trust: trust, MaxEntries: 100001},
@@ -168,8 +172,10 @@ func TestCompleteSearchRejectsPartialMalformedAndCapacity(t *testing.T) {
 }
 
 func TestBaseObjectSearchRejectsPartialMalformedAndCapacity(t *testing.T) {
-	for _, scenario := range []string{"size-limit", "admin-limit", "referral", "referral-result", "malformed", "multiple-entries",
-		"byte-limit", "aggregate-byte-limit", "attribute-limit", "paging-progress", "duplicate-receipt", "malformed-receipt"} {
+	for _, scenario := range []string{
+		"size-limit", "admin-limit", "referral", "referral-result", "malformed", "multiple-entries",
+		"byte-limit", "aggregate-byte-limit", "attribute-limit", "paging-progress", "duplicate-receipt", "malformed-receipt",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			var calls atomic.Int32
 			var exchanges []observe.ExchangeEvent

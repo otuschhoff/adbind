@@ -142,8 +142,10 @@ func TestWINSProviderNegativeMalformedTimeoutAndCancellation(t *testing.T) {
 				}()
 			}
 			result, err := client.LookupName(ctx, "Server")
-			want := map[string]error{"negative": ErrNotFound, "denied": ErrDenied, "failure": ErrUnavailable, "malformed": ErrMalformed,
-				"oversized": ErrTooLarge, "deadline": context.DeadlineExceeded, "cancel": context.Canceled}[mode]
+			want := map[string]error{
+				"negative": ErrNotFound, "denied": ErrDenied, "failure": ErrUnavailable, "malformed": ErrMalformed,
+				"oversized": ErrTooLarge, "deadline": context.DeadlineExceeded, "cancel": context.Canceled,
+			}[mode]
 			if result != nil || !errors.Is(err, want) || calls.Load() != 1 {
 				t.Fatal("failure became success, absence or fallback traffic", result, err, want, calls.Load())
 			}

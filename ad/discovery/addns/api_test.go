@@ -10,15 +10,17 @@ import (
 	dnsdiscovery "github.com/otuschhoff/adbind/ad/discovery/addns"
 )
 
-var _ func(*addns.Client) (*dnsdiscovery.Resolver, error) = dnsdiscovery.New
-var _ func(*addns.Client, dnsdiscovery.CacheOptions) (*dnsdiscovery.Resolver, error) = dnsdiscovery.NewCached
-var _ interface {
-	LookupHost(context.Context, string) ([]string, error)
-	LookupSRV(context.Context, string) (string, []*net.SRV, error)
-	Invalidate(string)
-	Refresh(context.Context) (addns.TopologyResult, error)
-	Close(context.Context) error
-} = (*dnsdiscovery.Resolver)(nil)
+var (
+	_ func(*addns.Client) (*dnsdiscovery.Resolver, error)                            = dnsdiscovery.New
+	_ func(*addns.Client, dnsdiscovery.CacheOptions) (*dnsdiscovery.Resolver, error) = dnsdiscovery.NewCached
+	_ interface {
+		LookupHost(context.Context, string) ([]string, error)
+		LookupSRV(context.Context, string) (string, []*net.SRV, error)
+		Invalidate(string)
+		Refresh(context.Context) (addns.TopologyResult, error)
+		Close(context.Context) error
+	} = (*dnsdiscovery.Resolver)(nil)
+)
 
 func TestFrozenDiscoveryAdapterDeclarations(t *testing.T) {
 	options := reflect.TypeFor[dnsdiscovery.CacheOptions]()

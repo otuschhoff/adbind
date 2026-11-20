@@ -18,7 +18,7 @@ import (
 func writeLinuxPlan(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -220,8 +220,10 @@ func TestLinuxCommandChecksAutomountPolicyWithoutRuntimeInputs(t *testing.T) {
 			if err := json.Unmarshal(settings["automount_sync"], &metadata); err != nil {
 				t.Fatal(err)
 			}
-			for _, field := range []string{"enabled", "base_dn", "schema", "master_map", "refresh_interval", "idle_timeout",
-				"mount_timeout", "allowed_mount_roots", "allowed_fstypes", "requirements"} {
+			for _, field := range []string{
+				"enabled", "base_dn", "schema", "master_map", "refresh_interval", "idle_timeout",
+				"mount_timeout", "allowed_mount_roots", "allowed_fstypes", "requirements",
+			} {
 				if _, ok := metadata[field]; !ok {
 					t.Fatal("required policy output field missing", field)
 				}
@@ -261,8 +263,10 @@ func TestLinuxCommandAutomountRuntimeFailsBeforeSideEffects(t *testing.T) {
 		filepath.Join(dir, "record"), filepath.Join(dir, "state")
 	body := "domain: {dns_domain: example.test}\nkerberos: {keytab: '" + keytab + "'}\n" + automountCommandPolicy
 	cmd := newLinuxCommand()
-	cmd.SetArgs([]string{"--config", writeLinuxPlan(t, body), "--state-directory", state,
-		"--log-file", logPath, "--record-socket", record, "--pprof", "--flush-cache"})
+	cmd.SetArgs([]string{
+		"--config", writeLinuxPlan(t, body), "--state-directory", state,
+		"--log-file", logPath, "--record-socket", record, "--pprof", "--flush-cache",
+	})
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("runtime accepted missing protected inputs")
 	}

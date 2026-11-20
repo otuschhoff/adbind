@@ -15,8 +15,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
-const SID = "S-1-5-21-749-139-949"
-const GUID = "12345678-1234-5678-9abc-123456789abc"
+const (
+	// SID is the synthetic domain SID used to build fixture account SIDs.
+	SID = "S-1-5-21-749-139-949"
+	// GUID is the synthetic domain identifier returned by the fixture.
+	GUID = "12345678-1234-5678-9abc-123456789abc"
+)
 
 type Backend struct {
 	Context  context.Context
@@ -96,6 +100,7 @@ func (b *Backend) user(match func(*ldapattr.UserInfo) bool) (*ldapattr.UserInfo,
 	}
 	return nil, ldapattr.ErrIdentityNotFound
 }
+
 func (b *Backend) group(match func(*ldapattr.GroupInfo) bool) (*ldapattr.GroupInfo, error) {
 	if err := b.check(); err != nil {
 		return nil, err
@@ -109,24 +114,31 @@ func (b *Backend) group(match func(*ldapattr.GroupInfo) bool) (*ldapattr.GroupIn
 	}
 	return nil, ldapattr.ErrIdentityNotFound
 }
+
 func (b *Backend) GetUserByName(name string) (*ldapattr.UserInfo, error) {
 	return b.user(func(u *ldapattr.UserInfo) bool { return strings.EqualFold(name, u.Username) })
 }
+
 func (b *Backend) GetUserByUID(id uint32) (*ldapattr.UserInfo, error) {
 	return b.user(func(u *ldapattr.UserInfo) bool { return id == u.UID })
 }
+
 func (b *Backend) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	return b.user(func(u *ldapattr.UserInfo) bool { return sid == u.SID })
 }
+
 func (b *Backend) GetGroupByName(name string) (*ldapattr.GroupInfo, error) {
 	return b.group(func(g *ldapattr.GroupInfo) bool { return strings.EqualFold(name, g.Name) })
 }
+
 func (b *Backend) GetGroupByGID(id uint32) (*ldapattr.GroupInfo, error) {
 	return b.group(func(g *ldapattr.GroupInfo) bool { return id == g.GID })
 }
+
 func (b *Backend) GetUserGroups(string) ([]uint32, error) {
 	return []uint32{21001, 21002, 21002}, b.check()
 }
+
 func (b *Backend) LookupName(name string) (string, int, error) {
 	if err := b.check(); err != nil {
 		return "", 0, err
@@ -143,6 +155,7 @@ func (b *Backend) LookupName(name string) (string, int, error) {
 	}
 	return "", 0, ldapattr.ErrIdentityNotFound
 }
+
 func (b *Backend) LookupSID(sid string) (string, int, error) {
 	if err := b.check(); err != nil {
 		return "", 0, err
@@ -159,9 +172,11 @@ func (b *Backend) LookupSID(sid string) (string, int, error) {
 	}
 	return "", 0, ldapattr.ErrIdentityNotFound
 }
+
 func (b *Backend) GetUserSIDsBySID(string) ([]string, error) {
 	return []string{SID + "-1000", SID + "-2000", SID + "-2001"}, b.check()
 }
+
 func (b *Backend) GetUserAliasSIDsBySID(string) ([]string, error) {
 	return []string{SID + "-2001"}, b.check()
 }
@@ -178,6 +193,7 @@ func (b *Backend) NativeAliasSIDs(domainSID string, members []string) ([]string,
 	}
 	return nil, nil
 }
+
 func (b *Backend) UIDToSID(id uint32) (string, error) {
 	user, err := b.GetUserByUID(id)
 	if err != nil {
@@ -185,6 +201,7 @@ func (b *Backend) UIDToSID(id uint32) (string, error) {
 	}
 	return user.SID, nil
 }
+
 func (b *Backend) GIDToSID(id uint32) (string, error) {
 	group, err := b.GetGroupByGID(id)
 	if err != nil {
@@ -192,6 +209,7 @@ func (b *Backend) GIDToSID(id uint32) (string, error) {
 	}
 	return group.SID, nil
 }
+
 func (b *Backend) SIDToUID(sid string) (uint32, error) {
 	user, err := b.GetUserBySID(sid)
 	if err != nil {
@@ -199,6 +217,7 @@ func (b *Backend) SIDToUID(sid string) (uint32, error) {
 	}
 	return user.UID, nil
 }
+
 func (b *Backend) SIDToGID(sid string) (uint32, error) {
 	group, err := b.group(func(g *ldapattr.GroupInfo) bool { return g.SID == sid })
 	if err != nil {
@@ -206,6 +225,7 @@ func (b *Backend) SIDToGID(sid string) (uint32, error) {
 	}
 	return group.GID, nil
 }
+
 func (b *Backend) ResolveMemberName(string) (string, error) {
 	return "", &identityquery.Error{Code: identityquery.Unsupported, Cause: errors.New("fixture has no DN member lookup")}
 }
@@ -215,21 +235,28 @@ func (b *Backend) GetDomainProperties() (identityquery.DomainProperties, error) 
 }
 func (b *Backend) GetDomainSID() (string, error) { return SID, b.check() }
 func (b *Backend) GetQueryController() (identityquery.ControllerInfo, error) {
-	return identityquery.ControllerInfo{Hostname: "dc.example.test", Domain: "example.test", Forest: "example.test",
-		DomainGUID: GUID, Address: netip.MustParseAddr("192.0.2.10"), ServerSite: "Fixture-Site"}, b.check()
+	return identityquery.ControllerInfo{
+		Hostname: "dc.example.test", Domain: "example.test", Forest: "example.test",
+		DomainGUID: GUID, Address: netip.MustParseAddr("192.0.2.10"), ServerSite: "Fixture-Site",
+	}, b.check()
 }
+
 func (b *Backend) GetComputerSID(string) (string, error) {
 	return SID + "-3000", b.check()
 }
+
 func (b *Backend) ListUsers() ([]*ldapattr.UserInfo, error) {
 	return b.Users, b.check()
 }
+
 func (b *Backend) ListGroups() ([]*ldapattr.GroupInfo, error) {
 	return b.Groups, b.check()
 }
+
 func (b *Backend) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
 	return b.ListUsers()
 }
+
 func (b *Backend) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 	return b.ListGroups()
 }
@@ -248,9 +275,13 @@ func Borrow(service *identityquery.Service) identityquery.Borrow {
 func ExpandEnumeration(b *Backend) {
 	for i := range 260 {
 		user, group := fmt.Sprintf("user%03d", i), fmt.Sprintf("group%03d", i)
-		b.Users = append(b.Users, &ldapattr.UserInfo{Username: user, UID: 30000 + uint32(i), GID: 21001,
-			SID: fmt.Sprintf("%s-%d", SID, 4000+i), DN: "CN=" + user + ",DC=example,DC=test", HomeDirectory: "/home/" + user, Shell: "/bin/sh"})
-		b.Groups = append(b.Groups, &ldapattr.GroupInfo{Name: group, GID: 31000 + uint32(i),
-			SID: fmt.Sprintf("%s-%d", SID, 5000+i), DN: "CN=" + group + ",DC=example,DC=test"})
+		b.Users = append(b.Users, &ldapattr.UserInfo{
+			Username: user, UID: 30000 + uint32(i), GID: 21001,
+			SID: fmt.Sprintf("%s-%d", SID, 4000+i), DN: "CN=" + user + ",DC=example,DC=test", HomeDirectory: "/home/" + user, Shell: "/bin/sh",
+		})
+		b.Groups = append(b.Groups, &ldapattr.GroupInfo{
+			Name: group, GID: 31000 + uint32(i),
+			SID: fmt.Sprintf("%s-%d", SID, 5000+i), DN: "CN=" + group + ",DC=example,DC=test",
+		})
 	}
 }

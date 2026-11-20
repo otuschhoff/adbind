@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -54,33 +53,41 @@ func (e *nativeError) Error() string {
 	return fmt.Sprintf("SSPI native operation failed: stage=%s status=0x%08x", e.stage, e.status)
 }
 
-type secHandle struct{ lower, upper uintptr }
-type secBuffer struct {
-	size, kind uint32
-	data       unsafe.Pointer
-}
+type (
+	secHandle struct{ lower, upper uintptr }
+	secBuffer struct {
+		size, kind uint32
+		data       unsafe.Pointer
+	}
+)
+
 type secDescriptor struct {
 	version, count uint32
 	buffers        *secBuffer
 }
-type timestamp struct{ low, high uint32 }
-type contextSizes struct{ token, signature, block, trailer uint32 }
-type nativeNames struct{ client, server *uint16 }
-type packageInfo struct {
-	capabilities   uint32
-	version, rpcID uint16
-	maxToken       uint32
-	name, comment  *uint16
-}
+type (
+	timestamp    struct{ low, high uint32 }
+	contextSizes struct{ token, signature, block, trailer uint32 }
+	nativeNames  struct{ client, server *uint16 }
+	packageInfo  struct {
+		capabilities   uint32
+		version, rpcID uint16
+		maxToken       uint32
+		name, comment  *uint16
+	}
+)
+
 type negotiationInfo struct {
 	info  *packageInfo
 	state uint32
 }
-type contextLifespan struct{ start, expiry timestamp }
-type keyInfo struct {
-	signature, encryption                         *uint16
-	bits, signatureAlgorithm, encryptionAlgorithm uint32
-}
+type (
+	contextLifespan struct{ start, expiry timestamp }
+	keyInfo         struct {
+		signature, encryption                         *uint16
+		bits, signatureAlgorithm, encryptionAlgorithm uint32
+	}
+)
 
 type Session struct {
 	credential, context           secHandle
@@ -287,12 +294,14 @@ func (s *Session) Attributes(ctx context.Context) (_ Attributes, err error) {
 	if nameErr != nil {
 		encryptionName = ""
 	}
-	return Attributes{Package: name, Client: client, Server: server, Expires: expiry,
+	return Attributes{
+		Package: name, Client: client, Server: server, Expires: expiry,
 		Mutual: flags&requestMutual != 0, Replay: flags&requestReplay != 0, Sequence: flags&requestSequence != 0,
 		Delegated: flags&1 != 0,
 		Integrity: flags&requestIntegrity != 0, Confidential: flags&requestConfidential != 0,
 		Trailer: int(s.sizes.trailer), Block: int(s.sizes.block), KeyBits: key.bits,
-		Starts: start, EncryptionAlgorithm: key.encryptionAlgorithm, EncryptionName: encryptionName}, nil
+		Starts: start, EncryptionAlgorithm: key.encryptionAlgorithm, EncryptionName: encryptionName,
+	}, nil
 }
 
 func (s *Session) Wrap(message []byte, confidential bool, sequence uint32) ([]byte, error) {

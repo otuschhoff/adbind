@@ -52,8 +52,10 @@ func (locator *Locator) advertised(ctx context.Context, role Role, endpoints []E
 		return
 	}
 	locator.mu.RLock()
-	event := InventoryEvent{Domain: locator.domain, Site: locator.site,
-		Scope: observe.ScopeFromContext(ctx), Current: locator.serviceInventoryLocked(role)}
+	event := InventoryEvent{
+		Domain: locator.domain, Site: locator.site,
+		Scope: observe.ScopeFromContext(ctx), Current: locator.serviceInventoryLocked(role),
+	}
 	for _, endpoint := range endpoints {
 		candidate := cloneEndpoint(endpoint)
 		candidate.Health.Status = HealthUnknown
@@ -65,13 +67,17 @@ func (locator *Locator) advertised(ctx context.Context, role Role, endpoints []E
 
 func (locator *Locator) serviceInventoryLocked(role Role) ServiceInventory {
 	_, discovered := locator.endpoints[role]
-	result := ServiceInventory{Role: role, Discovered: discovered,
-		Generation: locator.published[role], ProtectionRevision: locator.routes.ProtectionRevision()}
+	result := ServiceInventory{
+		Role: role, Discovered: discovered,
+		Generation: locator.published[role], ProtectionRevision: locator.routes.ProtectionRevision(),
+	}
 	for _, current := range locator.endpoints[role] {
 		endpoint := cloneEndpoint(current)
 		health := locator.routes.Health(endpoint.Address(), route.DCRole(role))
-		endpoint.Health = EndpointHealth{Status: HealthStatus(health.Status), Reason: string(health.Reason),
-			Generation: health.Generation, Revision: health.Revision, At: health.At, NextProbe: health.NextProbe}
+		endpoint.Health = EndpointHealth{
+			Status: HealthStatus(health.Status), Reason: string(health.Reason),
+			Generation: health.Generation, Revision: health.Revision, At: health.At, NextProbe: health.NextProbe,
+		}
 		if locator.closed {
 			endpoint.Health.Status = HealthStopped
 		}
@@ -86,6 +92,8 @@ func (locator *Locator) serviceInventoryLocked(role Role) ServiceInventory {
 func (locator *Locator) Inventory() Inventory {
 	locator.mu.RLock()
 	defer locator.mu.RUnlock()
-	return Inventory{Domain: locator.domain, Site: locator.site, Closed: locator.closed,
-		LDAP: locator.serviceInventoryLocked(RoleLDAP), Kerberos: locator.serviceInventoryLocked(RoleKerberos)}
+	return Inventory{
+		Domain: locator.domain, Site: locator.site, Closed: locator.closed,
+		LDAP: locator.serviceInventoryLocked(RoleLDAP), Kerberos: locator.serviceInventoryLocked(RoleKerberos),
+	}
 }

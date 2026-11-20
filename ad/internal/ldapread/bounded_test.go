@@ -73,12 +73,14 @@ func (response *referenceResponse) Next() bool {
 	response.index++
 	return response.index <= response.count
 }
+
 func (response *referenceResponse) Entry() *ldap.Entry {
 	if response.alternate && response.index == 2 {
 		return ldap.NewEntry("CN=local,DC=example", map[string][]string{"cn": {"local"}})
 	}
 	return nil
 }
+
 func (response *referenceResponse) Referral() string {
 	if response.Entry() != nil {
 		return ""

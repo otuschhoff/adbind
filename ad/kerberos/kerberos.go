@@ -168,9 +168,11 @@ func newOwner(options Options, username, realm string) (*Credentials, error) {
 		return nil, err
 	}
 	lifecycle, stop := context.WithCancel(context.Background())
-	return &Credentials{options: options, cache: cache.(*credential.Cache), username: username, realm: realm,
+	return &Credentials{
+		options: options, cache: cache.(*credential.Cache), username: username, realm: realm,
 		lifecycle: lifecycle, stop: stop, changed: make(chan struct{}),
-		selection: flight.New(options.Hooks), discovering: make(chan struct{}, 1)}, nil
+		selection: flight.New(options.Hooks), discovering: make(chan struct{}, 1),
+	}, nil
 }
 
 func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), error) {

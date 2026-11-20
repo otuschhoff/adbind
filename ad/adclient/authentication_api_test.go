@@ -15,13 +15,14 @@ import (
 
 var _ interface {
 	Acquire(context.Context) (adclient.AuthenticationLease, error)
-} = (adclient.Authenticator)(nil)
+} = adclient.Authenticator(nil)
+
 var _ interface {
 	Identity() (adclient.AuthenticationIdentity, error)
 	Context() context.Context
 	NewSecurityContext(context.Context, string, *tls.ConnectionState) (adldap.SecurityContext, error)
 	Release()
-} = (adclient.AuthenticationLease)(nil)
+} = adclient.AuthenticationLease(nil)
 
 func TestFrozenBrokerAuthenticationDeclarations(t *testing.T) {
 	for _, contract := range []struct {

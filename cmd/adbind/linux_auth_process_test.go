@@ -13,6 +13,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 )
 
@@ -159,7 +160,7 @@ func TestLinuxShippedPasswordPolicies(t *testing.T) {
 		f := startLinuxDirectoryFixture(t, binary,
 			"{machine_protection: gss_seal, auth: {caller_rate_per_second: 1000, account_rate_per_second: 1000}}", "", protectedFixtureResponse)
 		wrong := ldaptest.Start(t, "127.0.0.1", func(*ber.Packet) []byte { return nil })
-		if err := os.WriteFile(filepath.Join(filepath.Dir(f.path), "ca.pem"), wrong.CAPEM, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(f.path), "ca.pem"), wrong.CAPEM, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		f.replace(t, "caller_rate_per_second: 1000", "caller_rate_per_second: 999")

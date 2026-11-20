@@ -6,25 +6,27 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/route"
 )
 
-type DCRole = route.DCRole
-type OnDcAdd = route.OnDcAdd
-type OnDcRemove = route.OnDcRemove
-type OnDcRoleAddLDAP = route.OnDcRoleAddLDAP
-type OnDcRoleRemoveLDAP = route.OnDcRoleRemoveLDAP
-type OnDcRoleAddKRB = route.OnDcRoleAddKRB
-type OnDcRoleRemoveKRB = route.OnDcRoleRemoveKRB
-type OnDcRoleAddDNS = route.OnDcRoleAddDNS
-type OnDcRoleRemoveDNS = route.OnDcRoleRemoveDNS
-type DC = route.DC
-type TopologySnapshot = route.TopologySnapshot
-type Router = route.Router
-type HealthStatus = route.HealthStatus
-type HealthSnapshot = route.HealthSnapshot
-type Attempt = route.Attempt
-type FailureKind = route.FailureKind
-type Options = route.Options
-type State = route.State
-type SavedDC = route.SavedDC
+type (
+	DCRole             = route.DCRole
+	OnDcAdd            = route.OnDcAdd
+	OnDcRemove         = route.OnDcRemove
+	OnDcRoleAddLDAP    = route.OnDcRoleAddLDAP
+	OnDcRoleRemoveLDAP = route.OnDcRoleRemoveLDAP
+	OnDcRoleAddKRB     = route.OnDcRoleAddKRB
+	OnDcRoleRemoveKRB  = route.OnDcRoleRemoveKRB
+	OnDcRoleAddDNS     = route.OnDcRoleAddDNS
+	OnDcRoleRemoveDNS  = route.OnDcRoleRemoveDNS
+	DC                 = route.DC
+	TopologySnapshot   = route.TopologySnapshot
+	Router             = route.Router
+	HealthStatus       = route.HealthStatus
+	HealthSnapshot     = route.HealthSnapshot
+	Attempt            = route.Attempt
+	FailureKind        = route.FailureKind
+	Options            = route.Options
+	State              = route.State
+	SavedDC            = route.SavedDC
+)
 
 // HostResult holds the addresses or error for one resolved target.
 type HostResult = route.HostResult

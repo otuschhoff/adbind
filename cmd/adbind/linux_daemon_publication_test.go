@@ -17,7 +17,7 @@ import (
 
 func TestLinuxDaemonPublicationExcludesForkWhileWriting(t *testing.T) {
 	path := filepath.Join(privateFixtureDirectory(t), "publication")
-	if err := syscall.Mkfifo(path, 0600); err != nil {
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	reader, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)

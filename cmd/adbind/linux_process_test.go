@@ -18,8 +18,9 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/internal/nettest"
 	"gopkg.in/yaml.v3"
+
+	"github.com/otuschhoff/adbind/internal/nettest"
 )
 
 // Exec preserves the helper PID so activation metadata describes the daemon,
@@ -77,7 +78,7 @@ func launchLinuxProcessAs(t testing.TB, binary string, args []string, activation
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: identity}
 	}
 	path := filepath.Join(privateFixtureDirectory(t), "process.log")
-	output, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0600)
+	output, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,16 +175,20 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(path, body, 0600); err != nil {
+				if err := os.WriteFile(path, body, 0o600); err != nil {
 					t.Fatal(err)
 				}
-				f := &linuxDirectoryFixture{observe: pairs["observe"].tcp.Addr().String(),
-					http: &http.Client{Timeout: 200 * time.Millisecond}}
+				f := &linuxDirectoryFixture{
+					observe: pairs["observe"].tcp.Addr().String(),
+					http:    &http.Client{Timeout: 200 * time.Millisecond},
+				}
 				// The executable cannot inherit proxy descriptors. Hold both namespaces
 				// until startup, then classify any handoff collision without retrying.
 				release()
-				process := launchLinuxProcess(t, binary, []string{"--config", path, "--state-directory", filepath.Join(filepath.Dir(path), "state"),
-					"--observe-addr", f.observe}, nil, "")
+				process := launchLinuxProcess(t, binary, []string{
+					"--config", path, "--state-directory", filepath.Join(filepath.Dir(path), "state"),
+					"--observe-addr", f.observe,
+				}, nil, "")
 				waitLinux(t, func() bool {
 					status := f.snapshot(t)
 					if status.Generation == 0 || len(status.Listeners.Endpoints) != 5 {
@@ -270,7 +275,7 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			body = append(body, []byte(fmt.Sprintf("ldap: {server: 'ldaps://127.0.0.1:%d'}\n", availableFixturePort(t, "127.0.0.1")))...)
-			if err := os.WriteFile(path, body, 0600); err != nil {
+			if err := os.WriteFile(path, body, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			state := filepath.Join(filepath.Dir(path), "state")
@@ -328,7 +333,7 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 			}
 			duplicate := launchLinuxProcess(t, binary, args, nil, "")
 			duplicate.rejects(t, "instance is already owned")
-			if err := os.WriteFile(path, append(body, []byte("logging: {max_queue_events: 23}\n")...), 0600); err != nil {
+			if err := os.WriteFile(path, append(body, []byte("logging: {max_queue_events: 23}\n")...), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			process.cmd.Process.Signal(syscall.SIGHUP)
@@ -337,7 +342,7 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 				t.Fatal("failed reload replaced outage generation")
 			}
 			if pair[1] {
-				if err := os.WriteFile(path, append(body, []byte("ldap_proxy: {auth: {mode: race}}\n")...), 0600); err != nil {
+				if err := os.WriteFile(path, append(body, []byte("ldap_proxy: {auth: {mode: race}}\n")...), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if err := process.cmd.Process.Signal(syscall.SIGHUP); err != nil {
@@ -417,7 +422,7 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		body = append(body, []byte("ldap_proxy: {auth: {mode: race, password_cache: {enabled: true}}}\n")...)
-		if err := os.WriteFile(path, body, 0600); err != nil {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		state := filepath.Join(filepath.Dir(path), "state")

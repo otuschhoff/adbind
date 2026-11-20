@@ -116,8 +116,10 @@ type Clock interface {
 	NewTimer(time.Duration) Timer
 }
 
-type realClock struct{}
-type realTimer struct{ *time.Timer }
+type (
+	realClock struct{}
+	realTimer struct{ *time.Timer }
+)
 
 func (realClock) Now() time.Time                 { return time.Now() }
 func (realClock) NewTimer(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }

@@ -9,8 +9,10 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 )
 
-const startTLSOID = "1.3.6.1.4.1.1466.20037"
-const maxStartTLSResponse = 64 << 10
+const (
+	startTLSOID         = "1.3.6.1.4.1.1466.20037"
+	maxStartTLSResponse = 64 << 10
+)
 
 // Negotiate before creating the LDAP client so TLS and IO errors keep their
 // original types; the LDAP dependency erases handshake causes in StartTLS.

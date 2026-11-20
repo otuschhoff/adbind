@@ -4,13 +4,15 @@ package credential
 
 import core "github.com/otuschhoff/adbind/ad/internal/credential"
 
-type Cache = core.Cache
-type Lease = core.Lease
-type Control = core.Control
-type Transport = core.Transport
-type ClientCacheOptions = core.ClientCacheOptions
-type TicketInfo = core.TicketInfo
-type GSSAPIClient = core.GSSAPIClient
+type (
+	Cache              = core.Cache
+	Lease              = core.Lease
+	Control            = core.Control
+	Transport          = core.Transport
+	ClientCacheOptions = core.ClientCacheOptions
+	TicketInfo         = core.TicketInfo
+	GSSAPIClient       = core.GSSAPIClient
+)
 
 const MaxSASLToken = core.MaxSASLToken
 

@@ -26,8 +26,10 @@ ldap_proxy: {machine_protection: gss_seal}
 	}
 	path := cfg.LDAP.Server
 	cfg = cfg.WithLDAPTrust(trust)
-	base := ldapclient.Config{Server: path, Protection: "tls", UseTLS: true, Trust: trust,
-		KerberosKeytab: "/private/machine.keytab", KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", BaseDN: cfg.LDAP.BaseDN}
+	base := ldapclient.Config{
+		Server: path, Protection: "tls", UseTLS: true, Trust: trust,
+		KerberosKeytab: "/private/machine.keytab", KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", BaseDN: cfg.LDAP.BaseDN,
+	}
 	before := base
 	proxy, err := linuxProxyMachineConfig(cfg, base)
 	if err != nil {

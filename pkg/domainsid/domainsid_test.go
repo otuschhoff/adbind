@@ -25,11 +25,15 @@ func TestSIDQueryContracts(t *testing.T) {
 		if _, err := get(d); !errors.Is(err, cause) {
 			t.Fatalf("computer=%v lost cause: %v", computer, err)
 		}
-		for _, result := range []*ldap.SearchResult{nil, {}, {Entries: []*ldap.Entry{nil}},
+		for _, result := range []*ldap.SearchResult{
+			nil,
+			{},
+			{Entries: []*ldap.Entry{nil}},
 			{Entries: []*ldap.Entry{ldap.NewEntry("DC=test", nil)}},
 			{Entries: []*ldap.Entry{ldap.NewEntry("DC=test", map[string][]string{"objectSid": {"bad"}})}},
 			{Entries: []*ldap.Entry{ldap.NewEntry("DC=test", map[string][]string{"objectSid": {raw, raw}})}},
-			{Entries: []*ldap.Entry{ldap.NewEntry("DC=one", nil), ldap.NewEntry("DC=two", nil)}}} {
+			{Entries: []*ldap.Entry{ldap.NewEntry("DC=one", nil), ldap.NewEntry("DC=two", nil)}},
+		} {
 			d := NewDomainSID(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), "DC=test")
 			if sid, err := get(d); sid != "" || err == nil {
 				t.Fatalf("computer=%v invalid SID accepted: %q %v", computer, sid, err)

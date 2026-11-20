@@ -167,8 +167,10 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	if err := validateLinuxHostListeners(cfg, settings); err != nil {
 		return nil, err
 	}
-	engine := &linuxEngine{cfg: cfg.Snapshot(), settings: settings, state: opts.StateDirectory,
-		watchDone: make(chan struct{}), closed: make(chan struct{}), socketDone: make(chan error, 1)}
+	engine := &linuxEngine{
+		cfg: cfg.Snapshot(), settings: settings, state: opts.StateDirectory,
+		watchDone: make(chan struct{}), closed: make(chan struct{}), socketDone: make(chan error, 1),
+	}
 	engine.ctx, engine.cancel = context.WithCancel(ctx)
 	defer func() {
 		if err != nil {
@@ -250,9 +252,11 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	if err := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); err != nil {
 		return nil, err
 	}
-	dns.InitializeGlobalResolver(dns.ResolverOptions{PrimaryDomain: cfg.Domain.DNSDomain,
+	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		PrimaryDomain:        cfg.Domain.DNSDomain,
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback, NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
-		FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond})
+		FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+	})
 	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
 	if err := dcrouter.RestoreStateFromPersist(); err != nil {
 		return nil, fmt.Errorf("restore instance topology: %w", err)
@@ -316,8 +320,10 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			return nil, err
 		}
 	}
-	forwarders := proxylisteners.Forwarders{DNS: engine.manager.ForwardDNS, Kerberos: engine.manager.ForwardKRB,
-		LDAPStateDirectory: filepath.Join(engine.state, "ldap"), ServeLDAP: engine.manager.ServeLDAP}
+	forwarders := proxylisteners.Forwarders{
+		DNS: engine.manager.ForwardDNS, Kerberos: engine.manager.ForwardKRB,
+		LDAPStateDirectory: filepath.Join(engine.state, "ldap"), ServeLDAP: engine.manager.ServeLDAP,
+	}
 	engine.proxy, err = proxylisteners.Start(engine.ctx, cfg, forwarders, opts.Listeners)
 	if err != nil {
 		return nil, err
@@ -410,8 +416,10 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 				return nil, err
 			}
 		} else if endpoint.Kind == "nslcd" {
-			options := nslcdquery.Options{Enumeration: enumeration, Netgroups: endpoint.Netgroups,
-				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks}
+			options := nslcdquery.Options{
+				Enumeration: enumeration, Netgroups: endpoint.Netgroups,
+				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks,
+			}
 			responder, err := nslcdquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
 			if err != nil {
 				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
@@ -422,8 +430,10 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 				return nil, err
 			}
 		} else if endpoint.Kind == "sssd-nss" {
-			options := sssdquery.Options{Enumeration: enumeration, Netgroups: endpoint.Netgroups,
-				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks, SubIDs: endpoint.SubIDs, Certificates: endpoint.Certificates}
+			options := sssdquery.Options{
+				Enumeration: enumeration, Netgroups: endpoint.Netgroups,
+				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks, SubIDs: endpoint.SubIDs, Certificates: endpoint.Certificates,
+			}
 			responder, err := sssdquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
 			if err != nil {
 				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
@@ -467,7 +477,8 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		if endpoint.Legacy && engine.activations[endpoint.Name] != nil {
 			activationName = endpoint.Name
 		}
-		endpoints = append(endpoints, server.QueryEndpoint{Name: endpoint.Name, Kind: endpoint.Kind,
+		endpoints = append(endpoints, server.QueryEndpoint{
+			Name: endpoint.Name, Kind: endpoint.Kind,
 			Profile: endpoint.Profile, Service: endpoint.Service, Path: endpoint.Path, Mode: os.FileMode(mode), UID: endpoint.UID, GID: endpoint.GID,
 			ActivationName: activationName, Legacy: endpoint.Legacy, Limits: endpoint.Limits,
 			Enumeration: enumeration, Netgroups: endpoint.Netgroups, Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks, Automount: endpoint.Automount,
@@ -476,7 +487,8 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			SubIDs:       endpoint.SubIDs,
 			Certificates: endpoint.Certificates,
 			WINS:         endpoint.WINS,
-			Capabilities: capabilities, Adapter: adapter, Access: access})
+			Capabilities: capabilities, Adapter: adapter, Access: access,
+		})
 	}
 	engine.queryWork = netutil.NewWork(cfg.ServiceLimits)
 	if len(endpoints) > 0 {
@@ -506,8 +518,10 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		if policyErr != nil {
 			return nil, policyErr
 		}
-		engine.infopipe, err = sssdifp.Start(engine.ctx, sssdifp.Options{Socket: socket, Profile: settings.InfoPipe.Profile,
-			Borrow: engine.manager.WithIdentityQueries, Policy: policy, Limits: settings.InfoPipe.Limits, Work: engine.queryWork})
+		engine.infopipe, err = sssdifp.Start(engine.ctx, sssdifp.Options{
+			Socket: socket, Profile: settings.InfoPipe.Profile,
+			Borrow: engine.manager.WithIdentityQueries, Policy: policy, Limits: settings.InfoPipe.Limits, Work: engine.queryWork,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -533,8 +547,10 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		if err != nil {
 			return nil, err
 		}
-		engine.profiler = &http.Server{Handler: http.DefaultServeMux, ReadHeaderTimeout: profilerHeaderTimeout,
-			ReadTimeout: profilerReadTimeout, WriteTimeout: profilerWriteTimeout, IdleTimeout: profilerIdleTimeout, MaxHeaderBytes: profilerMaxHeaderBytes}
+		engine.profiler = &http.Server{
+			Handler: http.DefaultServeMux, ReadHeaderTimeout: profilerHeaderTimeout,
+			ReadTimeout: profilerReadTimeout, WriteTimeout: profilerWriteTimeout, IdleTimeout: profilerIdleTimeout, MaxHeaderBytes: profilerMaxHeaderBytes,
+		}
 		if opts.ProfilerBlockRate > 0 {
 			runtime.SetBlockProfileRate(opts.ProfilerBlockRate)
 		}
@@ -581,8 +597,10 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			if err != nil {
 				severity, outcome = logging.SevWarn, "rejected"
 			}
-			_ = engine.logger.Emit(logging.Event{ID: logging.EventLegacy, Severity: severity,
-				Component: "linux.reconfigure", Outcome: outcome, Message: "generation reconciliation completed"})
+			_ = engine.logger.Emit(logging.Event{
+				ID: logging.EventLegacy, Severity: severity,
+				Component: "linux.reconfigure", Outcome: outcome, Message: "generation reconciliation completed",
+			})
 		})
 	}()
 	engine.logger.Info("Linux runtime running; readiness is independent of process and listener state")
@@ -648,10 +666,12 @@ func (engine *linuxEngine) infrastructureReadiness() (bool, bool) {
 
 func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 	status := engine.manager.Status()
-	result := linuxRuntimeSnapshot{StateDirectory: engine.state, Readiness: "unavailable", Policy: engine.settings,
+	result := linuxRuntimeSnapshot{
+		StateDirectory: engine.state, Readiness: "unavailable", Policy: engine.settings,
 		WinbindEnabled: engine.settings.WinbindEnabled, WinbindBound: engine.settings.WinbindEnabled && engine.bound.Load(), SocketActivated: engine.activated,
 		ShutdownOverrun: engine.overrun.Load(), Listeners: engine.proxy.Snapshot(), Logging: engine.logger.Health(),
-		Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing}
+		Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing,
+	}
 	if engine.queries != nil {
 		result.IdentityQueries = engine.queries.Snapshot()
 		result.Enumeration = identityquery.EnumerationUsage()
@@ -749,9 +769,11 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 
 func (engine *linuxEngine) observation() stats.Observation {
 	status := engine.Snapshot()
-	result := stats.Observation{Live: engine.ctx.Err() == nil, Ready: status.Readiness == "ready",
+	result := stats.Observation{
+		Live: engine.ctx.Err() == nil, Ready: status.Readiness == "ready",
 		Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing,
-		ReloadFailed: status.ReloadError != "", Runtime: status}
+		ReloadFailed: status.ReloadError != "", Runtime: status,
+	}
 	if engine.queryWork != nil {
 		result.Admission = engine.queryWork.Admission()
 	}

@@ -616,8 +616,10 @@ func (c *capacityClient) enumerate(records int) (int, error) {
 }
 
 func capacityLimits() netutil.Limits {
-	return netutil.Limits{MaxConnections: 16, MaxWorkers: 8, MaxBytes: 64 << 20,
-		IOTimeout: time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Second}
+	return netutil.Limits{
+		MaxConnections: 16, MaxWorkers: 8, MaxBytes: 64 << 20,
+		IOTimeout: time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Second,
+	}
 }
 
 func TestLinuxQueryCapacityScenarios(t *testing.T) {

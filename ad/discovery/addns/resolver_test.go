@@ -11,8 +11,10 @@ func TestAdapterBorrowsNoIOOwner(t *testing.T) {
 	if _, err := New(nil); err == nil {
 		t.Fatal("nil owner accepted")
 	}
-	owner, err := addns.New(addns.Options{Domain: "example.test", RecursionProbeZone: "external.test",
-		Bootstrap: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}})
+	owner, err := addns.New(addns.Options{
+		Domain: "example.test", RecursionProbeZone: "external.test",
+		Bootstrap: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

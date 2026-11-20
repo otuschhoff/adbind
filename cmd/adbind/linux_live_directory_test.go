@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
@@ -70,11 +71,13 @@ func TestLinuxLiveDirectoryReadOnly(t *testing.T) {
 				"ldap_proxy: {machine_protection: %s, allowed_attributes: [objectClass, distinguishedName, objectSid, objectGUID, sAMAccountName]}\n"+
 				"service_limits: {shutdown_timeout: 2s, request_timeout: 5s, io_timeout: 5s}\n",
 				domain, keyPath, principal, dc, dc, caOption, port, protection)
-			if err := os.WriteFile(f.path, []byte(body), 0600); err != nil {
+			if err := os.WriteFile(f.path, []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			f.process = launchLinuxProcess(t, binary, []string{"--config", f.path, "--state-directory", f.state,
-				"--observe-addr", f.observe, "--no-ldap-auto-refresh"}, nil, "")
+			f.process = launchLinuxProcess(t, binary, []string{
+				"--config", f.path, "--state-directory", f.state,
+				"--observe-addr", f.observe, "--no-ldap-auto-refresh",
+			}, nil, "")
 			readyDeadline := time.Now().Add(20 * time.Second)
 			for !f.snapshot(t).DirectoryReady {
 				if time.Now().After(readyDeadline) {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
@@ -132,7 +133,8 @@ func TestPublicReadCapabilitiesTogether(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ordinary, err := adclient.New(adclient.Options{Locator: locator, Authentication: broker, Realm: "EXAMPLE.TEST",
+			ordinary, err := adclient.New(adclient.Options{
+				Locator: locator, Authentication: broker, Realm: "EXAMPLE.TEST",
 				Principal: "collector@EXAMPLE.TEST", Protection: protection, Trust: trust, Hooks: hooks,
 				DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 					for _, peer := range []*capabilityPeer{a, b} {
@@ -141,13 +143,16 @@ func TestPublicReadCapabilitiesTogether(t *testing.T) {
 						}
 					}
 					return nil, fmt.Errorf("SDK broadened the synthetic endpoint pool: %s", address)
-				}})
+				},
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { closeCapabilityClient(t, ordinary) })
-			profile := adclient.ReadProfile{PageSize: 600, MaxEntries: 2000, MaxAttributes: 8,
-				MaxValues: 4000, MaxBytes: 8 << 20, MaxFrameBytes: 2 << 20, OperationTimeout: 30 * time.Second}
+			profile := adclient.ReadProfile{
+				PageSize: 600, MaxEntries: 2000, MaxAttributes: 8,
+				MaxValues: 4000, MaxBytes: 8 << 20, MaxFrameBytes: 2 << 20, OperationTimeout: 30 * time.Second,
+			}
 			bulk, err := ordinary.WithReadProfile(profile)
 			if err != nil {
 				t.Fatal(err)
@@ -283,7 +288,8 @@ func checkCapabilityTargetAdmission(t *testing.T, parent *adclient.Client, broke
 }
 
 func checkCapabilityCancellation(t *testing.T, broker *capabilityBroker, ordinary, bulk *adclient.Client, peer *capabilityPeer,
-	prior adclient.EndpointProvenance, readRoot capabilityRootReader) {
+	prior adclient.EndpointProvenance, readRoot capabilityRootReader,
+) {
 	t.Helper()
 	block := peer.block("(scenario=cancel)")
 	defer close(block.release)
@@ -317,7 +323,8 @@ func checkCapabilityCancellation(t *testing.T, broker *capabilityBroker, ordinar
 }
 
 func checkCapabilityGeneration(t *testing.T, broker *capabilityBroker, parent, pinned *adclient.Client, peer *capabilityPeer,
-	prior adclient.EndpointProvenance, readRoot capabilityRootReader) {
+	prior adclient.EndpointProvenance, readRoot capabilityRootReader,
+) {
 	t.Helper()
 	broker.lock()
 	before := peer.dials.Load()

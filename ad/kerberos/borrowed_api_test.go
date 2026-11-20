@@ -18,8 +18,10 @@ func TestPublicBorrowedServiceOnlyCacheSurvivesCallerErasure(t *testing.T) {
 	const service = "ldap/dc.example.test"
 	key := types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{27}, 32)}
 	defer clear(key.KeyValue)
-	ticket := messages.Ticket{TktVNO: 5, Realm: "EXAMPLE.TEST", SName: types.NewPrincipalName(2, service),
-		EncPart: types.EncryptedData{EType: 18, KVNO: 1, Cipher: bytes.Repeat([]byte{29}, 48)}}
+	ticket := messages.Ticket{
+		TktVNO: 5, Realm: "EXAMPLE.TEST", SName: types.NewPrincipalName(2, service),
+		EncPart: types.EncryptedData{EType: 18, KVNO: 1, Cipher: bytes.Repeat([]byte{29}, 48)},
+	}
 	body, err := ticket.Marshal()
 	if err != nil {
 		t.Fatal(err)

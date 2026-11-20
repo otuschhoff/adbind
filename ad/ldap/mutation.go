@@ -12,6 +12,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	ldapwire "github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/internal/conn"
 	transport "github.com/otuschhoff/adbind/ad/internal/ldaptransport"
 	"github.com/otuschhoff/adbind/ad/observe"
@@ -120,8 +121,10 @@ type MutationResult struct {
 	ResultCode uint16
 }
 
-var mutationAttributeName = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9-]*|(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))+)(;[A-Za-z0-9-]+)*$`)
-var mutationOID = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))+$`)
+var (
+	mutationAttributeName = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9-]*|(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))+)(;[A-Za-z0-9-]+)*$`)
+	mutationOID           = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))+$`)
+)
 
 type mutationBudget struct {
 	bytes, values int

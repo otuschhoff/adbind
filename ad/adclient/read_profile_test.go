@@ -12,12 +12,14 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 func profileClient(t *testing.T, profile adclient.ReadProfile, protection string,
-	reply func(int64, *ber.Packet) []byte) (*adclient.Client, *broker, *brokerPeer) {
+	reply func(int64, *ber.Packet) []byte,
+) (*adclient.Client, *broker, *brokerPeer) {
 	t.Helper()
 	b, peer := newBroker(t), newBrokerPeer(t, protection)
 	peer.searchReply = reply
@@ -114,8 +116,10 @@ func TestReadProfileValidatesFiniteFieldsAndFrozenAPI(t *testing.T) {
 			t.Fatal("invalid profile accepted", p, err)
 		}
 	}
-	maximum := adclient.ReadProfile{PageSize: 4096, MaxEntries: 100000, MaxBytes: 256 << 20,
-		MaxAttributes: 4096, MaxValues: 1 << 20, MaxFrameBytes: 64 << 20, OperationTimeout: 5 * time.Minute}
+	maximum := adclient.ReadProfile{
+		PageSize: 4096, MaxEntries: 100000, MaxBytes: 256 << 20,
+		MaxAttributes: 4096, MaxValues: 1 << 20, MaxFrameBytes: 64 << 20, OperationTimeout: 5 * time.Minute,
+	}
 	for _, profile := range []adclient.ReadProfile{{}, maximum, {Paging: adclient.PagingUnpaged}, {MaxEntries: 1}} {
 		client, err := parent.WithReadProfile(profile)
 		if err != nil {
@@ -138,8 +142,10 @@ func TestReadProfileValidatesFiniteFieldsAndFrozenAPI(t *testing.T) {
 			t.Fatal("profile field order changed", name)
 		}
 	}
-	if _, err := adldap.New(adldap.Options{Endpoint: "ldap://dc.example.test", Protection: "gss_seal",
-		PageSize: 2, ReadProfile: adldap.ReadProfile{MaxEntries: 2000}}); err == nil {
+	if _, err := adldap.New(adldap.Options{
+		Endpoint: "ldap://dc.example.test", Protection: "gss_seal",
+		PageSize: 2, ReadProfile: adldap.ReadProfile{MaxEntries: 2000},
+	}); err == nil {
 		t.Fatal("mixed legacy/profile fields accepted")
 	}
 }
@@ -212,8 +218,10 @@ func TestReadProfileBulkPagingBinaryAndWideObjects(t *testing.T) {
 	t.Parallel()
 	for _, protection := range []string{"tls", "gss_seal"} {
 		t.Run(protection, func(t *testing.T) {
-			client, b, peer := profileClient(t, adclient.ReadProfile{PageSize: 750, MaxEntries: 1500,
-				MaxAttributes: 200, MaxValues: 10000}, protection, func(id int64, request *ber.Packet) []byte {
+			client, b, peer := profileClient(t, adclient.ReadProfile{
+				PageSize: 750, MaxEntries: 1500,
+				MaxAttributes: 200, MaxValues: 10000,
+			}, protection, func(id int64, request *ber.Packet) []byte {
 				page := requestPage(t, request)
 				if page == nil || page.PagingSize != 750 {
 					t.Fatal("permitted page size not on wire", page)

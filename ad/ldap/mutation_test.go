@@ -15,6 +15,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	ldapwire "github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/internal/testldap"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
@@ -423,7 +424,7 @@ func TestMutationTLSPhysicalSendAccounting(t *testing.T) {
 				if err == nil || result.Outcome != want || dialer.calls.Load() != 1 {
 					t.Fatal("physical send attribution failed", result, err, dialer.calls.Load(), raw.bytes.Load())
 				}
-				if (raw.bytes.Load() > 0) != (want == MutationUnknown) || (errors.Is(err, ErrMutationOutcomeUnknown)) != (want == MutationUnknown) {
+				if (raw.bytes.Load() > 0) != (want == MutationUnknown) || errors.Is(err, ErrMutationOutcomeUnknown) != (want == MutationUnknown) {
 					t.Fatal("zero plaintext confused with zero physical transmission", result, err, raw.bytes.Load())
 				}
 				wantRequests := int32(0)

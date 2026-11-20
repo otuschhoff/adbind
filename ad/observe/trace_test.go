@@ -28,6 +28,7 @@ func TestPublicTraceInventory(t *testing.T) {
 		}
 	}
 }
+
 func TestTraceScopesConcurrentNestingAndForwarding(t *testing.T) {
 	var mu sync.Mutex
 	var parent, leaf []TraceEvent

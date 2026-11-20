@@ -9,6 +9,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/internal/berwire"
 )
 
@@ -17,8 +18,12 @@ func TestValidateBERCompatibilityWrapper(t *testing.T) {
 		t.Fatal("snapshot bound changed across compatibility bridge")
 	}
 	for _, wire := range [][]byte{
-		nil, {4, 0}, {0x30, 0x80}, {4, 0x84, 0, 0, 0, 1, 0},
-		{4, 2, 1}, append(boundedReply(), boundedReply()...),
+		nil,
+		{4, 0},
+		{0x30, 0x80},
+		{4, 0x84, 0, 0, 0, 1, 0},
+		{4, 2, 1},
+		append(boundedReply(), boundedReply()...),
 		bytes.Repeat([]byte{0}, ProxyFrameLimit+1),
 	} {
 		got, want := ValidateBER(wire), berwire.Validate(wire)

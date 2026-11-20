@@ -10,8 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/dns"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/dns"
 )
 
 func run() (err error) {
@@ -40,15 +41,21 @@ func run() (err error) {
 			}
 			count := packets.Add(1)
 			query := request.Questions[0]
-			response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, Authoritative: true, RecursionAvailable: true},
-				Questions: request.Questions}
+			response := dnsmessage.Message{
+				Header:    dnsmessage.Header{ID: request.ID, Response: true, Authoritative: true, RecursionAvailable: true},
+				Questions: request.Questions,
+			}
 			if query.Type == dnsmessage.TypeA {
-				response.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: query.Name, Type: query.Type, Class: dnsmessage.ClassINET, TTL: 60},
-					Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, byte(count)}}}}
+				response.Answers = []dnsmessage.Resource{{
+					Header: dnsmessage.ResourceHeader{Name: query.Name, Type: query.Type, Class: dnsmessage.ClassINET, TTL: 60},
+					Body:   &dnsmessage.AResource{A: [4]byte{192, 0, 2, byte(count)}},
+				}}
 			} else {
 				zone, _ := dnsmessage.NewName("example.test.")
-				response.Authorities = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: zone, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 60},
-					Body: &dnsmessage.SOAResource{NS: zone, MBox: zone, MinTTL: 60}}}
+				response.Authorities = []dnsmessage.Resource{{
+					Header: dnsmessage.ResourceHeader{Name: zone, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 60},
+					Body:   &dnsmessage.SOAResource{NS: zone, MBox: zone, MinTTL: 60},
+				}}
 			}
 			packet, err := response.Pack()
 			if err != nil {
