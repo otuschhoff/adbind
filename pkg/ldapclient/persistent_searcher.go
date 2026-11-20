@@ -63,6 +63,10 @@ func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *l
 	if err != nil {
 		return nil, err
 	}
+	if len(sr.Referrals) != 0 {
+		// Keep the live reply for the caller, but do not cache an incomplete search.
+		return sr, nil
+	}
 	if persist.Global() != nil && !noAttributes && !s.noCacheWrites {
 		var entries []*ldap.Entry
 		for _, entry := range sr.Entries {
