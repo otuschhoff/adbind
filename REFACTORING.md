@@ -3125,6 +3125,25 @@ focused race repetitions, Go diagnostics, scoped vet, Linux command
 builds, Windows amd64 compile-only tests, and Linux/Windows changed-line
 lint passed.
 
+#### Validate legacy supplementary group reply DNs
+
+At `47131b7`, the legacy [supplementary group lookup](pkg/sidlookup/lookup.go)
+could accept an unrelated group if both the `memberOf` lookup and the
+reverse GID lookup returned that same group. It now compares the parsed
+reply DN with the referenced DN before checking security flags or POSIX
+attributes. A mismatch returns `ErrInvalidMapping` for `memberOf` without
+returning partial GIDs or issuing the reverse query. Equivalent case and
+escape spellings still match. Search scope, projections, and reverse
+uniqueness checks are unchanged.
+
+The [offline regression](pkg/sidlookup/lookup_test.go) reproduced the
+wrong GID and an unnecessary reverse search for a reply with an empty
+DN. It verifies exact search counts and the equivalent-DN success case.
+Affected shuffled normal and race suites, twenty focused race repetitions
+including the legacy wire suite, Go diagnostics, scoped vet, Linux command
+builds, Windows amd64 compile-only tests, and Linux/Windows changed-line
+lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
