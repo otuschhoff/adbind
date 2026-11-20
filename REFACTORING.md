@@ -3273,6 +3273,21 @@ and `ldapclient`, twenty focused race repetitions, Go diagnostics,
 scoped vet, Windows amd64 compilation, and Linux/Windows changed-line
 lint passed.
 
+#### Reject ranged objectSid in token membership replies
+
+At `3a53076`, [legacy token expansion](pkg/sidlookup/lookup.go)
+ignored a ranged `objectSid` alongside a plain value at either read
+stage, and treated a ranged-only reply as missing. Both stages now use
+the same SID shape validation as alias expansion. Either ranged reply
+returns `ErrInvalidMapping` for `objectSid` and no SID memberships.
+
+The [offline regression](pkg/sidlookup/incomplete_test.go) reproduced
+both reply shapes at both stages and verifies exactly one search for
+an invalid initial reply and exactly two for an invalid base reply.
+Shuffled normal and race suites for `sidlookup` and `ldapclient`,
+twenty focused race repetitions, Go diagnostics, scoped vet, Windows
+amd64 compilation, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

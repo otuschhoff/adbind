@@ -90,6 +90,7 @@ func (l *Lookup) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 }
 
 // GetUserSIDsBySID returns full SID membership for a user SID using tokenGroups.
+// Both identity replies must contain an unranged objectSid.
 func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -117,7 +118,7 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	foundSID, err := ldapattr.EntrySID(entry)
+	foundSID, err := membershipEntrySID(entry)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +165,7 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 	if dnErr != nil || !parsedDN.EqualFold(tokenDN) {
 		return nil, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
 	}
-	objectSID, err := ldapattr.EntrySID(entry)
+	objectSID, err := membershipEntrySID(entry)
 	if err != nil {
 		return nil, err
 	}
@@ -298,10 +299,7 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 			continue
 		}
 
-		if err := ldapattr.RejectRangedAttributes(entry, objectSID); err != nil {
-			return nil, err
-		}
-		aliasSID, err := ldapattr.EntrySID(entry)
+		aliasSID, err := membershipEntrySID(entry)
 		if err != nil {
 			return nil, err
 		}
@@ -319,6 +317,13 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 	}
 
 	return aliases, nil
+}
+
+func membershipEntrySID(entry *ldap.Entry) (string, error) {
+	if err := ldapattr.RejectRangedAttributes(entry, "objectSid"); err != nil {
+		return "", err
+	}
+	return ldapattr.EntrySID(entry)
 }
 
 // LookupSID converts a Windows SID to an account name and type.

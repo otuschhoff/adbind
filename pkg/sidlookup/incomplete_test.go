@@ -50,12 +50,12 @@ func TestTokenExpansionRequiresReferenceFreeReplies(t *testing.T) {
 				}
 				return
 			}
-			checkReferredMembershipResult(t, sids, err, tt.wantField)
+			checkInvalidMembershipResult(t, sids, err, tt.wantField)
 		})
 	}
 }
 
-func checkReferredMembershipResult(t *testing.T, sids []string, err error, field string) {
+func checkInvalidMembershipResult(t *testing.T, sids []string, err error, field string) {
 	t.Helper()
 	if sids != nil || !errors.Is(err, ldapattr.ErrInvalidMapping) {
 		t.Fatalf("memberships = %v, error = %v; want invalid mapping and no SIDs", sids, err)
@@ -63,6 +63,48 @@ func checkReferredMembershipResult(t *testing.T, sids []string, err error, field
 	var mapping *ldapattr.MappingError
 	if !errors.As(err, &mapping) || mapping.Attribute != field {
 		t.Errorf("mapping error = %v, want field %q", mapping, field)
+	}
+}
+
+func TestTokenExpansionRejectsRangedObjectSID(t *testing.T) {
+	t.Parallel()
+	const (
+		target    = "S-1-5-42"
+		objectSID = "objectSid"
+		tokenAttr = "tokenGroups"
+		groupSID  = "S-1-5-43"
+	)
+	for _, tt := range []struct {
+		name  string
+		stage int
+		plain bool
+	}{
+		{name: "initial search with plain SID", stage: 1, plain: true},
+		{name: "initial search with ranged SID only", stage: 1, plain: false},
+		{name: "token base search with plain SID", stage: 2, plain: true},
+		{name: "token base search with ranged SID only", stage: 2, plain: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			searcher := membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				calls++
+				attrs := map[string][]string{objectSID: {target}, tokenAttr: {groupSID}}
+				if calls == tt.stage {
+					attrs["OBJECTSID;range=0-0"] = []string{target}
+					if !tt.plain {
+						delete(attrs, objectSID)
+					}
+				}
+				entry := ldap.NewEntry("CN=alice,DC=test", attrs)
+				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
+			})
+			sids, err := NewLookup(searcher, "DC=test", "").GetUserSIDsBySID(target)
+			if calls != tt.stage {
+				t.Errorf("searches = %d, want %d", calls, tt.stage)
+			}
+			checkInvalidMembershipResult(t, sids, err, objectSID)
+		})
 	}
 }
 
@@ -133,7 +175,7 @@ func TestAliasExpansionRequiresReferenceFreeReply(t *testing.T) {
 				t.Errorf("searches = %d, want 3", calls)
 			}
 			if tt.hasReferral {
-				checkReferredMembershipResult(t, values, err, sid)
+				checkInvalidMembershipResult(t, values, err, sid)
 				return
 			}
 			if err != nil || values == nil || !slices.Equal(values, tt.want) {
