@@ -3304,6 +3304,23 @@ and `ldapclient`, twenty focused race repetitions, Go diagnostics,
 scoped vet, Windows amd64 compilation, and Linux/Windows changed-line
 lint passed.
 
+#### Detect LDAP range options regardless of position
+
+At `b9f734c`, the [shared range validator](pkg/ldapattr/identity.go)
+recognized `range=` only when it was the first attribute option.
+Legacy supplementary GID lookup could therefore mistake a ranged
+`memberOf` reply for an empty membership set. The validator now matches
+the requested attribute and range option separately, case-insensitively.
+It still ignores unrelated attributes and options and does not assemble ranges.
+
+Offline tests reproduced the missed range and verify typed invalid
+`memberOf` mapping, no GIDs, and exactly one LDAP search. Helper tests
+also verify that option order does not matter and unrelated options
+do not trigger rejection. Shuffled normal and race suites for `ldapattr`,
+`sidlookup`, `domain`, and `ldapclient`, twenty focused race repetitions,
+Go diagnostics, scoped vet, Windows amd64 compilation, and Linux/Windows
+changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

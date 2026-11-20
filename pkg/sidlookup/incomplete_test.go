@@ -329,12 +329,25 @@ func checkIncompleteAliasReply(t *testing.T, attrs map[string][]string, attribut
 }
 
 func TestSupplementaryGroupsRefuseRangeFragments(t *testing.T) {
-	lookup := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
-		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=alice,DC=test", map[string][]string{
-			"memberOf;range=0-1499": {"CN=extra,DC=test"},
-		})}}, nil
-	}), "DC=test", "")
-	if values, err := lookup.GetUserGroups("alice"); values != nil || !errors.Is(err, ldapattr.ErrInvalidMapping) {
-		t.Fatalf("ranged memberships became empty success: %v %v", values, err)
+	t.Parallel()
+	const memberOf = "memberOf"
+	for _, attribute := range []string{memberOf + ";range=0-1499", "MEMBEROF;binary;RANGE=0-1499"} {
+		t.Run(attribute, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			lookup := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				calls++
+				entry := ldap.NewEntry("CN=alice,DC=test", map[string][]string{attribute: {"CN=extra,DC=test"}})
+				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Controls: nil, Referrals: nil}, nil
+			}), "DC=test", "")
+			values, err := lookup.GetUserGroups("alice")
+			mapping, ok := errors.AsType[*ldapattr.MappingError](err)
+			if values != nil || !errors.Is(err, ldapattr.ErrInvalidMapping) || !ok || mapping.Attribute != memberOf {
+				t.Errorf("memberships = %v, error = %v; want nil memberships and invalid memberOf", values, err)
+			}
+			if calls != 1 {
+				t.Errorf("searches = %d, want 1", calls)
+			}
+		})
 	}
 }
