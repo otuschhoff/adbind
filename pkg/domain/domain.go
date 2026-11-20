@@ -625,6 +625,10 @@ func (d *Domain) Close() error {
 			d.lifecycleCancel()
 		}
 		d.mu.Unlock()
+		d.dnSAMVerifyMu.Lock()
+		clear(d.dnSAMVerifyPending)
+		clear(d.dnSAMVerifyLast)
+		d.dnSAMVerifyMu.Unlock()
 		if d.unsubLDAP != nil {
 			d.unsubLDAP()
 		}
