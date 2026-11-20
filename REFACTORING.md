@@ -3514,6 +3514,22 @@ compatibility control. Shuffled normal and race suites passed for
 `sidlookup`, along with twenty focused race repetitions, vet, Go
 diagnostics, Windows amd64 compilation, and Linux/Windows changed-line lint.
 
+#### Validate group type before admitting group names to inventory
+
+At `7ff3db1`, [group inventory eligibility](pkg/domain/list_users_filter.go)
+could admit a group using the first value of an ambiguous `groupType`
+or treat a ranged description as missing. Live inventory normalization
+could also discard a scalar if a later description was empty. Live and
+persistent inputs now preserve the value count and exclude ambiguous
+or ranged types. A missing type is still eligible if the other checks
+pass; scalar security and distribution types retain their prior behavior.
+No LDAP filters, projections, or search counts changed.
+
+The [offline regression](pkg/domain/list_users_filter_test.go)
+exercises both normalization paths. Shuffled normal and race tests,
+twenty focused race repetitions, vet, Go diagnostics, Windows amd64
+compilation, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
