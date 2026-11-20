@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/gokrb5/v8/crypto"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -55,8 +56,10 @@ func (d *testComputerDirectory) Add(request *ldap.AddRequest) error {
 		d.entry.DN = request.DN
 		for _, attribute := range request.Attributes {
 			if attribute.Type == "description" {
-				d.entry.Attributes = append(d.entry.Attributes, &ldap.EntryAttribute{Name: attribute.Type,
-					Values: append([]string(nil), attribute.Vals...)})
+				d.entry.Attributes = append(d.entry.Attributes, &ldap.EntryAttribute{
+					Name:   attribute.Type,
+					Values: append([]string(nil), attribute.Vals...),
+				})
 			}
 		}
 	}
@@ -79,8 +82,10 @@ func TestComputerLookupRefusesAmbiguityForeignClassAndMissingIdentity(t *testing
 			case "referral":
 				result.Referrals = []string{"ldap://other.example.com"}
 			default:
-				attr := map[string]string{"user": "objectClass", "missingSID": "objectSid", "missingGUID": "objectGUID",
-					"missingUAC": "userAccountControl", "mismatchedAccount": "sAMAccountName"}[kind]
+				attr := map[string]string{
+					"user": "objectClass", "missingSID": "objectSid", "missingGUID": "objectGUID",
+					"missingUAC": "userAccountControl", "mismatchedAccount": "sAMAccountName",
+				}[kind]
 				for _, attribute := range entry.Attributes {
 					if strings.EqualFold(attribute.Name, attr) {
 						attribute.Values, attribute.ByteValues = []string{"wrong"}, [][]byte{[]byte("wrong")}
@@ -107,8 +112,10 @@ func TestComputerLookupRefusesAmbiguityForeignClassAndMissingIdentity(t *testing
 }
 
 func TestComputerOwnershipAndSPNCollisionRefuseBeforeMutation(t *testing.T) {
-	options := &resolvedOptions{ComputerShort: "host1", ComputerAccount: "HOST1$", ComputerPrincipal: "HOST1$@EXAMPLE.COM",
-		ComputerOU: "CN=Computers", FQDN: "host1.example.com", HostSPNs: []string{"host/host1.example.com"}}
+	options := &resolvedOptions{
+		ComputerShort: "host1", ComputerAccount: "HOST1$", ComputerPrincipal: "HOST1$@EXAMPLE.COM",
+		ComputerOU: "CN=Computers", FQDN: "host1.example.com", HostSPNs: []string{"host/host1.example.com"},
+	}
 	directory := &testComputerDirectory{entry: testComputerEntry()}
 	if _, err := ensureComputerAccount(directory, "DC=example,DC=com", options, "EXAMPLE"); err == nil || len(directory.modifies) != 0 {
 		t.Fatal("unproven same-name object was reset")
@@ -142,8 +149,10 @@ func TestComputerOwnershipAndSPNCollisionRefuseBeforeMutation(t *testing.T) {
 func TestComputerCreateAndOwnedRejoinPreserveSPNsAndFlags(t *testing.T) {
 	for _, create := range []bool{false, true} {
 		directory := &testComputerDirectory{}
-		options := &resolvedOptions{ComputerShort: "host1", ComputerAccount: "HOST1$", ComputerPrincipal: "HOST1$@EXAMPLE.COM",
-			ComputerOU: "CN=Computers", FQDN: "host1.example.com", HostSPNs: []string{"host/host1.example.com"}}
+		options := &resolvedOptions{
+			ComputerShort: "host1", ComputerAccount: "HOST1$", ComputerPrincipal: "HOST1$@EXAMPLE.COM",
+			ComputerOU: "CN=Computers", FQDN: "host1.example.com", HostSPNs: []string{"host/host1.example.com"},
+		}
 		if !create {
 			directory.entry, options.ownedObject = testComputerEntry(), testComputerEntry()
 		}
@@ -188,9 +197,11 @@ func TestComputerContainersRequireVerifiedDomainAndValidDN(t *testing.T) {
 }
 
 func TestMachineKeysUseOneADHostSaltForEveryAlias(t *testing.T) {
-	options := &resolvedOptions{Realm: "EXAMPLE.COM", FQDN: "physical-host.example.com", ComputerPassword: " \tfixture-password \t ",
+	options := &resolvedOptions{
+		Realm: "EXAMPLE.COM", FQDN: "physical-host.example.com", ComputerPassword: " \tfixture-password \t ",
 		KeytabPath:       filepath.Join(t.TempDir(), "missing.keytab"),
-		KeytabPrincipals: buildKeytabPrincipals("alt", "physical-host.example.com")}
+		KeytabPrincipals: buildKeytabPrincipals("alt", "physical-host.example.com"),
+	}
 	body, err := buildMergedKeytab(options, 263)
 	if err != nil {
 		t.Fatal(err)
@@ -235,14 +246,16 @@ func TestMachinePasswordRejectsBiasedTailAndRandomFailure(t *testing.T) {
 
 func TestSPNPreflightPreservesUnrelatedActiveKeys(t *testing.T) {
 	directory := t.TempDir()
-	if err := os.Chmod(directory, 0700); err != nil {
+	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(directory, "machine.keytab")
-	options := &resolvedOptions{Realm: "EXAMPLE.COM", FQDN: "physical.example.com", ComputerPassword: "fixture",
-		KeytabPath: path, KeytabPrincipals: buildKeytabPrincipals("alt", "physical.example.com")}
+	options := &resolvedOptions{
+		Realm: "EXAMPLE.COM", FQDN: "physical.example.com", ComputerPassword: "fixture",
+		KeytabPath: path, KeytabPrincipals: buildKeytabPrincipals("alt", "physical.example.com"),
+	}
 	body, err := buildMergedKeytab(options, 263)
-	if err != nil || os.WriteFile(path, body, 0600) != nil {
+	if err != nil || os.WriteFile(path, body, 0o600) != nil {
 		t.Fatal(err)
 	}
 	resolved := &joinedHostConfig{Realm: "EXAMPLE.COM", ComputerAccount: "ALT$", KeytabPath: path}

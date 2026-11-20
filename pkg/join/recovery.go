@@ -100,9 +100,13 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 		paths = append(paths, confPath)
 	}
 	sort.Strings(paths)
-	tx := &joinTransaction{marker: keytabutil.JoinPendingPath(keytabPath),
-		record: recoveryRecord{Version: 1, Operation: operation, Principal: principal, Stage: "prepared",
-			Keytab: keytabPath, Krb5Conf: confPath, Identity: identity}}
+	tx := &joinTransaction{
+		marker: keytabutil.JoinPendingPath(keytabPath),
+		record: recoveryRecord{
+			Version: 1, Operation: operation, Principal: principal, Stage: "prepared",
+			Keytab: keytabPath, Krb5Conf: confPath, Identity: identity,
+		},
+	}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, tx.finish())
@@ -116,7 +120,7 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 			return nil, err
 		}
 		parent, err := os.Lstat(filepath.Dir(path))
-		if err != nil || !parent.IsDir() || parent.Mode().Perm()&0022 != 0 {
+		if err != nil || !parent.IsDir() || parent.Mode().Perm()&0o022 != 0 {
 			return nil, errors.Join(errors.New("join artifact's direct parent must not be group/world writable, including sticky directories"), err)
 		}
 		lock, err := lockJoinArtifact(path + ".adbind-join.lock")
@@ -145,7 +149,7 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 		return nil, err
 	}
 	dir := filepath.Join(filepath.Dir(keytabPath), ".adjoin-recovery-"+hex.EncodeToString(token[:]))
-	if err := os.Mkdir(dir, 0700); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		return nil, err
 	}
 	tx.dir = dir
@@ -206,7 +210,7 @@ func (tx *joinTransaction) stage(name string, body []byte) error {
 			return err
 		}
 	}
-	return writeFileAtomically(filepath.Join(tx.dir, name), body, 0600)
+	return writeFileAtomically(filepath.Join(tx.dir, name), body, 0o600)
 }
 
 func (tx *joinTransaction) save(stage string) error {
@@ -251,7 +255,7 @@ func (tx *joinTransaction) intent(ctx context.Context, stage string) error {
 		if err != nil {
 			return err
 		}
-		if err := writeFileAtomically(tx.marker, body, 0644); err != nil {
+		if err := writeFileAtomically(tx.marker, body, 0o644); err != nil {
 			// A rename may have succeeded even when directory sync failed.
 			tx.mutated = true
 			return err

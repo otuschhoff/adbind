@@ -25,9 +25,11 @@ func TestLiveJoinedHostOwnershipReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	account := strings.ToUpper(name) + "$"
-	opts := &resolvedOptions{Domain: domain, Realm: strings.ToUpper(domain), ComputerAccount: account,
+	opts := &resolvedOptions{
+		Domain: domain, Realm: strings.ToUpper(domain), ComputerAccount: account,
 		ComputerPrincipal: account + "@" + strings.ToUpper(domain), FQDN: computeFQDN(host, domain),
-		TLSCAPath: os.Getenv("ADBIND_LIVE_LDAP_CA_FILE")}
+		TLSCAPath: os.Getenv("ADBIND_LIVE_LDAP_CA_FILE"),
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	ensureGlobalDNSResolver(domain)

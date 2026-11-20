@@ -18,6 +18,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
@@ -321,9 +322,9 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 		path, candidate, stage string
 		mode                   os.FileMode
 	}{
-		{resolved.KeytabPath, "candidate.keytab", "keytab", 0600},
-		{resolved.Krb5ConfPath, "candidate.krb5.conf", "krb5_conf", 0644},
-		{identityPath, "candidate.identity.json", "identity", 0644},
+		{resolved.KeytabPath, "candidate.keytab", "keytab", 0o600},
+		{resolved.Krb5ConfPath, "candidate.krb5.conf", "krb5_conf", 0o644},
+		{identityPath, "candidate.identity.json", "identity", 0o644},
 	} {
 		if err := tx.publish(ctx, artifact.path, artifact.candidate, artifact.stage, artifact.mode); err != nil {
 			return nil, err
@@ -567,7 +568,8 @@ func buildLDAPTLSConfig(serverHost string, tlsCAPath string) (*tls.Config, error
 
 func discoverDomainMetadata(conn interface {
 	Search(*ldap.SearchRequest) (*ldap.SearchResult, error)
-}, fallbackDomain string) (string, string, error) {
+}, fallbackDomain string,
+) (string, string, error) {
 	info := domaininfo.NewDomainInfo(exactMetadataSearcher{Searcher: conn}, "")
 	rootDSE, err := info.GetRootDSE([]string{"defaultNamingContext", "configurationNamingContext", "dsServiceName"})
 	if err != nil {

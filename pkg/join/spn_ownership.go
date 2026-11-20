@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -66,9 +67,11 @@ func verifySPNAccountOwnership(ctx context.Context, resolved *joinedHostConfig, 
 	if err != nil {
 		return err
 	}
-	opts := &resolvedOptions{Domain: resolved.Domain, Realm: resolved.Realm, ComputerAccount: resolved.ComputerAccount,
+	opts := &resolvedOptions{
+		Domain: resolved.Domain, Realm: resolved.Realm, ComputerAccount: resolved.ComputerAccount,
 		ComputerPrincipal: resolved.ComputerAccount + "@" + resolved.Realm,
-		FQDN:              computeFQDN(hostname, resolved.Domain), TLSCAPath: resolved.TLSCAPath}
+		FQDN:              computeFQDN(hostname, resolved.Domain), TLSCAPath: resolved.TLSCAPath,
+	}
 	if resolved.JoinIdentity != nil {
 		sid, guid, err := computerIdentityValues(expected)
 		if err != nil || sid != resolved.JoinIdentity.ObjectSID || !strings.EqualFold(guid, resolved.JoinIdentity.ObjectGUID) {

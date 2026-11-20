@@ -146,7 +146,7 @@ func TestRemoveSPNFromKeytab(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal keytab: %v", err)
 	}
-	if err := os.WriteFile(keytabPath, data, 0600); err != nil {
+	if err := os.WriteFile(keytabPath, data, 0o600); err != nil {
 		t.Fatalf("Write keytab: %v", err)
 	}
 
@@ -193,7 +193,7 @@ func TestAddSPNToKeytabPreservesKeysAndKVNO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(keytabPath, data, 0600); err != nil {
+	if err := os.WriteFile(keytabPath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	added, err := addSPNToKeytab(keytabPath, "EXAMPLE.COM", "HOST1$", "HTTP/web01.example.com")

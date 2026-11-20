@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
@@ -205,7 +206,7 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 	if err := tx.save("spn_confirmed"); err != nil {
 		return nil, err
 	}
-	if err := tx.publish(ctx, resolved.KeytabPath, "candidate.keytab", "keytab", 0600); err != nil {
+	if err := tx.publish(ctx, resolved.KeytabPath, "candidate.keytab", "keytab", 0o600); err != nil {
 		return nil, err
 	}
 	if err := tx.commit(ctx); err != nil {
@@ -335,7 +336,7 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr
 	if err := tx.save("spn_confirmed"); err != nil {
 		return nil, err
 	}
-	if err := tx.publish(ctx, resolved.KeytabPath, "candidate.keytab", "keytab", 0600); err != nil {
+	if err := tx.publish(ctx, resolved.KeytabPath, "candidate.keytab", "keytab", 0o600); err != nil {
 		return nil, err
 	}
 	if err := tx.commit(ctx); err != nil {
@@ -528,7 +529,7 @@ func addSPNToKeytab(path string, realm string, computerAccount string, spn strin
 	if err != nil {
 		return false, fmt.Errorf("marshal updated keytab: %w", err)
 	}
-	if err := writeFileAtomically(path, encoded, 0600); err != nil {
+	if err := writeFileAtomically(path, encoded, 0o600); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -561,7 +562,7 @@ func removeSPNFromKeytab(path string, fallbackRealm string, spn string) (bool, e
 	if err != nil {
 		return false, fmt.Errorf("marshal updated keytab: %w", err)
 	}
-	if err := writeFileAtomically(path, encoded, 0600); err != nil {
+	if err := writeFileAtomically(path, encoded, 0o600); err != nil {
 		return false, err
 	}
 	return true, nil

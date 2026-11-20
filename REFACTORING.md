@@ -2173,6 +2173,16 @@ profile still fails locally: its capped output reports 703 Linux and 686
 Windows findings, including formatter findings in other files. The full gate
 remains blocking; no analyzer, threshold, or exclusion changed.
 
+The follow-up batch from baseline `f5d3b37` closed 25 additional formatter findings
+in 17 [domain join files](pkg/join): 10 GCI and 15 gofumpt. Uncapped
+before/after runs of the blocking profile verified all 25 closures on Linux
+and 18 of the same closures on the Windows amd64 target. After accounting for
+shifted line numbers, the only other difference was one extra duplicate of
+the existing local-replacement diagnostic in the unchanged `go.mod` on each
+target. The policy is unchanged and the gate remains blocking. Offline
+shuffled tests, three shuffled race passes, vet, and Windows amd64 compile-only
+checks passed for the join package.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

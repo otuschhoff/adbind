@@ -38,8 +38,10 @@ func TestLinuxJoinAlternativePreservesActualHostnameAndPasswordBytes(t *testing.
 	t.Cleanup(func() { hostnameFunc = prior })
 	for _, hostname := range []string{"LONGER-PHYSICAL-HOST", "LONGER-PHYSICAL-HOST.example.com", "LONGER-PHYSICAL-HOST.other.example"} {
 		hostnameFunc = func() (string, error) { return hostname, nil }
-		opts, err := resolveOptions(Options{Domain: "example.com", ComputerName: "alt",
-			AdminUser: "admin", AdminPassword: " \tadmin password \t ", ComputerPassword: " \tmachine password \t "})
+		opts, err := resolveOptions(Options{
+			Domain: "example.com", ComputerName: "alt",
+			AdminUser: "admin", AdminPassword: " \tadmin password \t ", ComputerPassword: " \tmachine password \t ",
+		})
 		want := strings.ToLower(hostname)
 		if !strings.Contains(want, ".") {
 			want += ".example.com"

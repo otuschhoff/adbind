@@ -14,6 +14,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -22,10 +23,12 @@ func TestNativeRootJoinOperationFaultsThroughAdministrativeWire(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires native root private-artifact qualification; synthetic AD peer only")
 	}
-	for _, fault := range []string{"none", "create_attempted", "created", "attributes_attempted", "attributes_confirmed",
+	for _, fault := range []string{
+		"none", "create_attempted", "created", "attributes_attempted", "attributes_confirmed",
 		"password_attempted", "password_confirmed", "verifying_tgt", "tgt", "verifying_identity", "identity",
 		"stage_candidate.identity.json", "write_keytab", "keytab_published", "write_krb5_conf", "krb5_conf_published",
-		"write_identity", "identity_published", "remove_pending"} {
+		"write_identity", "identity_published", "remove_pending",
+	} {
 		t.Run(fault, func(t *testing.T) {
 			var mu sync.Mutex
 			var entry *ldap.Entry
@@ -100,7 +103,7 @@ func TestNativeRootJoinOperationFaultsThroughAdministrativeWire(t *testing.T) {
 			})
 			dir := t.TempDir()
 			ca := filepath.Join(dir, "ca.pem")
-			if err := os.WriteFile(ca, server.CAPEM, 0600); err != nil {
+			if err := os.WriteFile(ca, server.CAPEM, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			snapshot := func() *ldap.Entry {

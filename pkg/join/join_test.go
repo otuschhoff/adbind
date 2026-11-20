@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
@@ -74,7 +75,7 @@ func TestBuildMergedKeytabReplacesManagedPrincipals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal existing keytab: %v", err)
 	}
-	if err := os.WriteFile(keytabPath, data, 0600); err != nil {
+	if err := os.WriteFile(keytabPath, data, 0o600); err != nil {
 		t.Fatalf("WriteFile existing keytab: %v", err)
 	}
 
@@ -122,7 +123,7 @@ func TestBuildMergedKeytabReplacesManagedPrincipals(t *testing.T) {
 func TestLoadCustomRootCAs_InvalidPEM(t *testing.T) {
 	tmpDir := t.TempDir()
 	caPath := filepath.Join(tmpDir, "ca.pem")
-	if err := os.WriteFile(caPath, []byte("not a pem"), 0600); err != nil {
+	if err := os.WriteFile(caPath, []byte("not a pem"), 0o600); err != nil {
 		t.Fatalf("WriteFile ca.pem: %v", err)
 	}
 
@@ -134,7 +135,7 @@ func TestLoadCustomRootCAs_InvalidPEM(t *testing.T) {
 func TestLoadCustomRootCAs_ValidPEM(t *testing.T) {
 	tmpDir := t.TempDir()
 	caPath := filepath.Join(tmpDir, "ca.pem")
-	if err := os.WriteFile(caPath, []byte(testCAPEM(t)), 0600); err != nil {
+	if err := os.WriteFile(caPath, []byte(testCAPEM(t)), 0o600); err != nil {
 		t.Fatalf("WriteFile ca.pem: %v", err)
 	}
 
