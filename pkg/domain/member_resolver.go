@@ -18,6 +18,7 @@ const (
 	dnIndexVerifyInterval    = 30 * time.Second
 	dnIndexVerifyMinInterval = 2 * time.Minute
 	dnIndexVerifyBatchSize   = 256
+	dnIndexVerifyMaxPending  = 1024
 )
 
 type dnIndexHints struct {
@@ -268,6 +269,9 @@ func (d *Domain) scheduleDNIndexVerification(ctx context.Context, dn string) {
 		return
 	}
 	if _, exists := d.dnSAMVerifyPending[dn]; exists {
+		return
+	}
+	if len(d.dnSAMVerifyPending) >= dnIndexVerifyMaxPending {
 		return
 	}
 	d.dnSAMVerifyPending[dn] = struct{}{}
