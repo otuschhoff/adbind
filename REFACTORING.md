@@ -2324,6 +2324,14 @@ fingerprint is unchanged, and the delegation contract still requires
 the shared DNS race engine. The blocking lint policy is unchanged;
 internal DNS packages are outside this batch.
 
+The shared DNS wire follow-up cleared 79 baseline findings in
+`ad/internal/dnswire` on Linux and Windows amd64. It retains the existing wire limits, response
+validation, cancellation, and observation contracts. The only lint
+exception is for the atomic counter that provides process-wide
+observation IDs across independent DNS owners. The discovery cache
+binding remains private; public DNS clients remain cache-free unless
+composed with discovery.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

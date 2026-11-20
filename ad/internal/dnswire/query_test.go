@@ -20,8 +20,10 @@ func TestSharedQuestionValidationAndPrivateRecursionPolicy(t *testing.T) {
 			t.Fatal(name, err)
 		}
 	}
-	if _, err := Question("host.example", dnsmessage.TypeALL); !errors.Is(err, ErrInvalidOptions) {
-		t.Fatal(err)
+	for _, kind := range []dnsmessage.Type{dnsmessage.TypeALL, dnsmessage.Type(65280)} {
+		if _, err := Question("host.example", kind); !errors.Is(err, ErrInvalidOptions) {
+			t.Fatal(kind, err)
+		}
 	}
 	policy := QueryPolicy{Domain: "ad.example"}
 	for _, test := range []struct {
@@ -58,7 +60,8 @@ func TestPrivateQueryPolicyIsOperationScoped(t *testing.T) {
 		},
 	}
 	ctx := WithQueryPolicy(t.Context(), policy)
-	if stored, ok := Policy(ctx); !ok || stored.Generation != 9 || stored.Servers[0].Token != 3 || stored.Check([]netip.AddrPort{server}) != expected {
+	if stored, ok := Policy(ctx); !ok || stored.Generation != 9 || stored.Servers[0].Token != 3 ||
+		!errors.Is(stored.Check([]netip.AddrPort{server}), expected) {
 		t.Fatal("private policy lost")
 	}
 	if _, ok := Policy(context.Background()); ok {

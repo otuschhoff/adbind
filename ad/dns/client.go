@@ -200,6 +200,9 @@ func (client *Client) Snapshot() Snapshot {
 }
 
 func (client *Client) begin(ctx context.Context) (*operation, error) {
+	if ctx == nil {
+		return nil, fmt.Errorf("%w: missing dns operation context", ErrInvalidOptions)
+	}
 	if err := contextFailure(ctx); err != nil {
 		return nil, err
 	}
@@ -680,6 +683,10 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (*dns
 	var response *dnsmessage.Message
 	var resultErr error
 	defer func() { observed(resultErr) }()
+	if work == nil {
+		resultErr = fmt.Errorf("%w: missing dns question context", ErrInvalidOptions)
+		return nil, resultErr
+	}
 	race := questionRace{retention: maxQuestionRetention}
 	cache := beginQuestionCache(work, query)
 	if cache.hit {
@@ -719,7 +726,7 @@ type questionCacheScope struct {
 }
 
 func beginQuestionCache(ctx context.Context, query dnsmessage.Question) questionCacheScope {
-	cache := dnswire.QuestionCacheFrom(ctx)
+	cache := dnswire.QuestionCacheFrom(ctx).Cache
 	if cache == nil {
 		return questionCacheScope{}
 	}

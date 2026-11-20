@@ -10,20 +10,25 @@ import (
 
 type hooksKey struct{}
 
+// WithHooks attaches observation hooks to calls made with ctx.
 func WithHooks(ctx context.Context, hooks observe.Hooks) context.Context {
 	return context.WithValue(ctx, hooksKey{}, hooks)
 }
 
+//nolint:gochecknoglobals // Lookup and question IDs must be unique across DNS owners in the process.
 var observationID atomic.Uint64
 
+// ObservationID returns the next process-local correlation ID for a DNS observation.
 func ObservationID() uint64 { return observationID.Add(1) }
 
 type purposeKey struct{}
 
+// WithPurpose labels observations for calls made with ctx.
 func WithPurpose(ctx context.Context, purpose string) context.Context {
 	return context.WithValue(ctx, purposeKey{}, purpose)
 }
 
+// Purpose returns the observation label, or an empty string if none was set.
 func Purpose(ctx context.Context) string {
 	purpose, _ := ctx.Value(purposeKey{}).(string)
 	return purpose
@@ -39,6 +44,7 @@ type AttemptCounts struct {
 
 type attemptCountsKey struct{}
 
+// WithAttemptCounts attaches the question's dial counters to ctx.
 func WithAttemptCounts(ctx context.Context, counts *AttemptCounts) context.Context {
 	return context.WithValue(ctx, attemptCountsKey{}, counts)
 }
@@ -57,7 +63,8 @@ func noteAttempt(ctx context.Context, server string) {
 	counts.attempts++
 }
 
-func (counts *AttemptCounts) Snapshot() (servers, attempts int) {
+// Snapshot returns the number of distinct servers and the total dial attempts.
+func (counts *AttemptCounts) Snapshot() (int, int) {
 	counts.mu.Lock()
 	defer counts.mu.Unlock()
 	return len(counts.servers), counts.attempts
