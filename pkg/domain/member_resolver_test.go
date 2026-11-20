@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
@@ -176,6 +177,35 @@ func TestGetSAMAccountNameByDNCanceledCacheHit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDNIndexVerificationExpiresThrottleHistory(t *testing.T) {
+	d := identityDomain(t)
+	synctest.Test(t, func(t *testing.T) {
+		const expiredDN = "cn=expired,dc=example,dc=test"
+		const recentDN = "cn=recent,dc=example,dc=test"
+		cutoff := time.Now().Add(-dnIndexVerifyMinInterval)
+		d.dnSAMVerifyLast[expiredDN] = cutoff
+		d.dnSAMVerifyLast[recentDN] = cutoff.Add(time.Nanosecond)
+
+		// An idle batch must remove expired history without disturbing active throttles.
+		d.runDNIndexVerificationBatch(dnIndexVerifyBatchSize)
+		if _, ok := d.dnSAMVerifyLast[expiredDN]; ok {
+			t.Error("idle batch retained history at the expiry boundary")
+		}
+		if got := d.dnSAMVerifyLast[recentDN]; !got.Equal(cutoff.Add(time.Nanosecond)) {
+			t.Errorf("idle batch changed active throttle timestamp: %v", got)
+		}
+
+		d.scheduleDNIndexVerification(t.Context(), expiredDN)
+		d.scheduleDNIndexVerification(t.Context(), recentDN)
+		if _, ok := d.dnSAMVerifyPending[expiredDN]; !ok {
+			t.Error("expired DN was not eligible for verification again")
+		}
+		if _, ok := d.dnSAMVerifyPending[recentDN]; ok {
+			t.Error("recent DN was queued before its throttle expired")
+		}
+	})
 }
 
 func TestDNIndexVerificationStopsWithDomain(t *testing.T) {

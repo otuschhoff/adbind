@@ -2924,6 +2924,23 @@ identity query, twenty focused race repetitions, Go diagnostics, scoped
 vet, Linux builds, Windows amd64 compile-only tests, and Linux/Windows
 changed-line lint passed.
 
+#### DN verification throttle expiry
+
+At `b847070`, the DN verifier retained one throttle timestamp for every
+distinct DN it had processed until the domain closed. Each
+[verification batch](pkg/domain/member_resolver.go) now removes expired
+timestamps under the queue lock, even when no work is pending. A DN
+remains suppressed for two minutes after it is dequeued, and becomes
+eligible at the exact two-minute boundary. Pending queue admission and
+the number of entries processed per tick are unchanged.
+
+A [synthetic-clock regression](pkg/domain/member_resolver_test.go)
+reproduced the retention and checks the boundary against a timestamp
+one nanosecond newer. Shuffled normal and race suites for domain,
+handlers, and identity query, twenty focused race repetitions, Go
+diagnostics, scoped vet, Linux builds, Windows amd64 compile-only tests,
+and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
