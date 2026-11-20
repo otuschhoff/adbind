@@ -56,16 +56,25 @@ type MappingError struct {
 func (e *MappingError) Error() string { return fmt.Sprintf("%s: %s", e.Attribute, e.Kind) }
 func (e *MappingError) Unwrap() error { return e.Kind }
 
-// RejectRangedAttributes refuses incomplete values until a range reader owns them.
+// RejectRangedAttributes refuses ranged values regardless of option order.
 func RejectRangedAttributes(entry *ldap.Entry, attributes ...string) error {
 	if entry == nil {
 		return &MappingError{Attribute: "membership", Kind: ErrInvalidMapping}
 	}
 	for _, attribute := range attributes {
-		prefix := strings.ToLower(attribute) + ";range="
 		for _, candidate := range entry.Attributes {
-			if candidate != nil && strings.HasPrefix(strings.ToLower(candidate.Name), prefix) {
-				return &MappingError{Attribute: attribute, Kind: ErrInvalidMapping}
+			if candidate == nil {
+				continue
+			}
+			name, options, hasOptions := strings.Cut(candidate.Name, ";")
+			if !hasOptions || !strings.EqualFold(name, attribute) {
+				continue
+			}
+			for option := range strings.SplitSeq(options, ";") {
+				key, _, hasValue := strings.Cut(option, "=")
+				if hasValue && strings.EqualFold(key, "range") {
+					return &MappingError{Attribute: attribute, Kind: ErrInvalidMapping}
+				}
 			}
 		}
 	}
