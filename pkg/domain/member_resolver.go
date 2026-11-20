@@ -10,6 +10,7 @@ import (
 	gldap "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
@@ -25,6 +26,8 @@ const (
 	dnVerifyUIDAttribute     = "uidNumber"
 	dnVerifyGIDAttribute     = "gidNumber"
 	dnVerifyGUIDAttribute    = "objectGUID"
+	dnSAMAttribute           = "sAMAccountName"
+	dnClassAttribute         = "objectClass"
 )
 
 type dnIndexHints struct {
@@ -34,6 +37,7 @@ type dnIndexHints struct {
 
 // GetSAMAccountNameByDN resolves a DN to lowercase sAMAccountName.
 // It uses dn->sam index first, then cached LDAP object records, and finally LDAP lookup.
+// The LDAP fallback accepts only one matching entry and no referrals.
 // This best-effort API returns no name on cancellation. Cancellation does not undo
 // a hint update or verification already admitted before it was observed.
 func (d *Domain) GetSAMAccountNameByDN(dn string) (name string) {
@@ -91,16 +95,16 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) (name string) {
 		5,
 		false,
 		"(objectClass=*)",
-		[]string{"sAMAccountName"},
+		[]string{dnSAMAttribute, dnClassAttribute, dnVerifyGUIDAttribute},
 		nil,
 	)
 
-	sr, err := client.Search(req)
-	if err != nil || len(sr.Entries) == 0 {
+	entry := searchMatchingDN(ctx, client, req)
+	if entry == nil {
 		return ""
 	}
 
-	sam := strings.TrimSpace(sr.Entries[0].GetAttributeValue("sAMAccountName"))
+	sam := strings.TrimSpace(entry.GetAttributeValue(dnSAMAttribute))
 	if sam == "" {
 		return ""
 	}
@@ -379,49 +383,58 @@ func (d *Domain) verifyLDAPDNIndexMappings(ctx context.Context, dn string) {
 		5,
 		false,
 		"(objectClass=*)",
-		[]string{"sAMAccountName", dnVerifyUIDAttribute, dnVerifyGIDAttribute, "objectClass", dnVerifyGUIDAttribute},
+		[]string{dnSAMAttribute, dnVerifyUIDAttribute, dnVerifyGIDAttribute, dnClassAttribute, dnVerifyGUIDAttribute},
 		nil,
 	)
 
-	// The general searcher caches entries before the caller can validate them.
-	stats.IncLDAP()
-	sr, err := ldaputil.SearchContext(ctx, client.LDAPConn(), req)
-	if err != nil {
-		logging.Debugf("[DOMAIN] LDAP DN verification search failed: %v", err)
+	entry := searchMatchingDN(ctx, client, req)
+	if entry == nil {
 		return
-	}
-
-	entry, err := ldapattr.EntryFromResult(sr, "distinguishedName")
-	if err != nil {
-		logging.Debugf("[DOMAIN] LDAP DN verification did not return one entry: %v", err)
-		return
-	}
-	if len(sr.Referrals) != 0 {
-		logging.Debugf("[DOMAIN] LDAP DN verification returned a referral")
-		return
-	}
-	if err := ldapattr.SameIdentity(entry, gldap.NewEntry(dn, nil), "distinguishedName"); err != nil {
-		logging.Debugf("[DOMAIN] LDAP DN verification returned an unexpected identity: %v", err)
-		return
-	}
-	if ctx.Err() != nil {
-		return
-	}
-	if persist.Global() != nil {
-		// The cache owner reports write failures; hints remain best-effort.
-		_ = ldapcache.SaveProjectedEntry(client.ServerHost(), entry, req.Attributes)
 	}
 
 	var rec ldapcache.ObjectRecord
 	rec.DN = entry.DN
 	rec.Attributes = entryAttrsToLowerMap(entry)
 	fresh := dnIndexHints{
-		sam: strings.TrimSpace(entry.GetAttributeValue("sAMAccountName")),
+		sam: strings.TrimSpace(entry.GetAttributeValue(dnSAMAttribute)),
 		uid: recordPOSIXIDHint(rec, dnVerifyUIDAttribute),
 		gid: recordPOSIXIDHint(rec, dnVerifyGIDAttribute),
 	}
 	var empty dnIndexHints
 	d.updateVerifiedDNIndexHints(ctx, dn, fresh, empty)
+}
+
+func searchMatchingDN(ctx context.Context, client *ldapclient.ADClient, req *gldap.SearchRequest) *gldap.Entry {
+	// The general searcher caches entries before the caller can validate them.
+	stats.IncLDAP()
+	sr, err := ldaputil.SearchContext(ctx, client.LDAPConn(), req)
+	if err != nil {
+		logging.Debugf("[DOMAIN] LDAP DN lookup failed: %v", err)
+		return nil
+	}
+
+	entry, err := ldapattr.EntryFromResult(sr, "distinguishedName")
+	if err != nil {
+		logging.Debugf("[DOMAIN] LDAP DN lookup did not return one entry: %v", err)
+		return nil
+	}
+	if len(sr.Referrals) != 0 {
+		logging.Debugf("[DOMAIN] LDAP DN lookup returned a referral")
+		return nil
+	}
+	if err := ldapattr.SameIdentity(entry, gldap.NewEntry(req.BaseDN, nil), "distinguishedName"); err != nil {
+		logging.Debugf("[DOMAIN] LDAP DN lookup returned an unexpected identity: %v", err)
+		return nil
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	if persist.Global() != nil {
+		// The cache owner reports write failures; hints remain best-effort.
+		_ = ldapcache.SaveProjectedEntry(client.ServerHost(), entry, req.Attributes)
+	}
+
+	return entry
 }
 
 func (d *Domain) updateVerifiedDNIndexHints(ctx context.Context, dn string, fresh, indexed dnIndexHints) {
