@@ -496,7 +496,7 @@ func TestOptimisticLateRetiredDataIsRejectedWithoutReplay(t *testing.T) {
 	})
 	c, _ := optimisticClient(t, f, false, nil)
 	d3Warm(t, c)
-	done := d3QueryAsync(c, t.Context(), externalHost)
+	done := d3QueryAsync(t.Context(), c, externalHost)
 	d3Await(t, entered, "optimistic external response")
 	f.setMembers(d3Two)
 	f.advance(2 * time.Second)

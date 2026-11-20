@@ -13,6 +13,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 )
 
+// Options configures DNS discovery and qualified queries.
 // DNS specifies query work limits and borrowed concurrent-safe dial/observation
 // hooks; DNS.Servers must be empty. RecursionProbeZone is required only for
 // QualificationNamespaceAndRecursion (the default). An empty
@@ -36,6 +37,7 @@ type Options struct {
 	Diagnostics DiagnosticOptions
 }
 
+// Errors returned by the qualified DNS facade.
 var (
 	ErrInvalidOptions    = dns.ErrInvalidOptions
 	ErrCapacity          = dns.ErrCapacity
@@ -52,6 +54,7 @@ var (
 	ErrNamespaceScope = dnswire.ErrNamespaceScope
 )
 
+// TopologyIssue records a failure at a discovery, qualification, or selection stage.
 type TopologyIssue struct {
 	Stage  string
 	Host   string
@@ -59,12 +62,14 @@ type TopologyIssue struct {
 	Cause  error
 }
 
+// Server describes a selected endpoint and the lifetime of its qualification.
 type Server struct {
 	Address                                       netip.AddrPort
 	Token                                         uint64
 	QualifiedAt, MembershipAt, AddressAt, Expires time.Time
 }
 
+// TopologyResult describes the current discovery and qualification view.
 // Qualified counts selected eligible servers, not the entire AD domain.
 // Issues explicitly distinguish partial discovery/qualification and selection.
 type TopologyResult struct {

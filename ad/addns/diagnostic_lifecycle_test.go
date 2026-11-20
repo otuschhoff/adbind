@@ -167,15 +167,12 @@ func TestDiagnosticCancellationCloseAndRetirement(t *testing.T) {
 				if !report.Ran || report.Attempts != 1 || !errors.Is(original, ErrUnavailable) {
 					t.Fatal(report, original)
 				}
-				if mode == "retire" {
-					if report.Skip != DiagnosticRetired {
-						t.Fatal("late probe accepted", report)
-					}
-				} else if mode == "deadline" {
-					if report.Outcome != DiagnosticDeadlineOutcome {
-						t.Fatal(report)
-					}
-				} else if report.Outcome != DiagnosticCanceledOutcome {
+				switch {
+				case mode == "retire" && report.Skip != DiagnosticRetired:
+					t.Fatal("late probe accepted", report)
+				case mode == "deadline" && report.Outcome != DiagnosticDeadlineOutcome:
+					t.Fatal(report)
+				case mode != "retire" && mode != "deadline" && report.Outcome != DiagnosticCanceledOutcome:
 					t.Fatal("diagnostic did not cancel/drain", report)
 				}
 			case <-time.After(d3Wait):

@@ -24,7 +24,7 @@ type d3QueryOutcome struct {
 	err    error
 }
 
-func d3QueryAsync(c *Client, ctx context.Context, name string) <-chan d3QueryOutcome {
+func d3QueryAsync(ctx context.Context, c *Client, name string) <-chan d3QueryOutcome {
 	done := make(chan d3QueryOutcome, 1)
 	go func() {
 		r, err := c.Query(ctx, name, dnsmessage.TypeA)
@@ -42,6 +42,18 @@ func d3Receive(t *testing.T, done <-chan d3QueryOutcome) d3QueryOutcome {
 		t.Fatal("query did not drain")
 		return d3QueryOutcome{}
 	}
+}
+
+func d3FirstAddressRecord(t *testing.T, result dns.Result) *dnsmessage.AResource {
+	t.Helper()
+	if result.Message == nil || len(result.Message.Answers) == 0 {
+		t.Fatal("expected a DNS answer", result)
+	}
+	record, ok := result.Message.Answers[0].Body.(*dnsmessage.AResource)
+	if !ok || record == nil {
+		t.Fatal("expected an A record", result.Message.Answers[0])
+	}
+	return record
 }
 
 func d3Warm(t *testing.T, c *Client) TopologyResult {
@@ -196,11 +208,11 @@ func TestD3ColdSharedRefreshFreshIdenticalData(t *testing.T) {
 		}
 		return nil
 	})
-	first := d3QueryAsync(c, context.Background(), "same.external.example")
+	first := d3QueryAsync(context.Background(), c, "same.external.example")
 	d3Await(t, entered, "cold producer")
 	calls := []<-chan d3QueryOutcome{first}
 	for range 5 {
-		calls = append(calls, d3QueryAsync(c, context.Background(), "same.external.example"))
+		calls = append(calls, d3QueryAsync(context.Background(), c, "same.external.example"))
 	}
 	d3Eventually(t, func() bool { return c.Snapshot().ActiveOperations == 6 }, "admitted refresh waiters")
 	close(release)
@@ -380,13 +392,13 @@ func TestD3CopiedResultsSnapshotsAndRedactedHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Message.Answers[0].Body.(*dnsmessage.AResource).A = [4]byte{1, 1, 1, 1}
+	d3FirstAddressRecord(t, r).A = [4]byte{1, 1, 1, 1}
 	r.Answers[0].Server = d3Three
 	s := c.Snapshot()
 	s.Topology.Servers[0].Address = d3Three
 	s.Data.Servers[0].Server = d3Three
 	again, err := c.Query(context.Background(), "secret.external.example", dnsmessage.TypeA)
-	if err != nil || again.Message.Answers[0].Body.(*dnsmessage.AResource).A != [4]byte{198, 51, 100, 9} || again.Answers[0].Server != d3One || c.Snapshot().Topology.Servers[0].Address != d3One || c.Snapshot().Data.Servers[0].Server != d3One {
+	if err != nil || d3FirstAddressRecord(t, again).A != [4]byte{198, 51, 100, 9} || again.Answers[0].Server != d3One || c.Snapshot().Topology.Servers[0].Address != d3One || c.Snapshot().Data.Servers[0].Server != d3One {
 		t.Fatalf("caller mutation leaked: %+v err=%v", again, err)
 	}
 	host, err := c.LookupHost(context.Background(), "copy.external.example")
@@ -461,7 +473,7 @@ func TestD3LatePublicationContributorTokens(t *testing.T) {
 					}
 					return nil
 				})
-				done := d3QueryAsync(c, context.Background(), "late.external.example")
+				done := d3QueryAsync(context.Background(), c, "late.external.example")
 				d3Await(t, entered, "late response")
 				f.advance(time.Second)
 				switch change {
@@ -487,29 +499,35 @@ func TestD3LatePublicationContributorTokens(t *testing.T) {
 				}
 				close(release)
 				out := d3Receive(t, done)
-				valid := change == "addition" || change == "unused-removal"
-				if valid && negative {
-					// Every endpoint of the pinned negative plan contributed; withdrawing one of
-					// those is not "unused" and must invalidate the proof.
-					if change == "unused-removal" {
-						if !errors.Is(out.err, ErrTopologyChanged) {
-							t.Fatalf("withdrawn negative contributor accepted: %v", out.err)
-						}
-					} else if !errors.Is(out.err, ErrNotFound) {
-						t.Fatalf("retained negative rejected: %v", out.err)
-					}
-				} else if valid {
-					if out.err != nil || out.result.Message == nil {
-						t.Fatalf("retained contributor rejected: %v", out.err)
-					}
-				} else if !errors.Is(out.err, ErrTopologyChanged) || out.result.Message != nil || errors.Is(out.err, ErrNotFound) {
-					t.Fatalf("ineligible publication result=%+v err=%v", out.result, out.err)
-				}
+				d3CheckLatePublication(t, change, negative, out)
 				n := f.count("late.external.example", dnsmessage.TypeA)
 				if n > len(old.Servers) {
 					t.Fatalf("transparent replay: %d questions for old plan %d", n, len(old.Servers))
 				}
 			})
+		}
+	}
+}
+
+func d3CheckLatePublication(t *testing.T, change string, negative bool, out d3QueryOutcome) {
+	t.Helper()
+	switch {
+	case change == "unused-removal" && negative:
+		// Every endpoint contributed to the pinned negative proof.
+		if !errors.Is(out.err, ErrTopologyChanged) {
+			t.Fatalf("withdrawn negative contributor accepted: %v", out.err)
+		}
+	case change == "addition" && negative:
+		if !errors.Is(out.err, ErrNotFound) {
+			t.Fatalf("retained negative rejected: %v", out.err)
+		}
+	case change == "addition" || change == "unused-removal":
+		if out.err != nil || out.result.Message == nil {
+			t.Fatalf("retained contributor rejected: %v", out.err)
+		}
+	default:
+		if !errors.Is(out.err, ErrTopologyChanged) || out.result.Message != nil || errors.Is(out.err, ErrNotFound) {
+			t.Fatalf("ineligible publication result=%+v err=%v", out.result, out.err)
 		}
 	}
 }
@@ -677,7 +695,7 @@ func TestD3CommonAttemptBudgetReservesControl(t *testing.T) {
 			defer cancel()
 			calls := []<-chan d3QueryOutcome{}
 			for range 3 {
-				calls = append(calls, d3QueryAsync(c, ctx, "budget.external.example"))
+				calls = append(calls, d3QueryAsync(ctx, c, "budget.external.example"))
 			}
 			want := max(1, limit-1)
 			d3Eventually(t, func() bool { return int(f.active.Load()) == want }, "bounded occupied data budget")
@@ -733,11 +751,11 @@ func TestD3CallerCancellationAndSharedProducer(t *testing.T) {
 			})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			first := d3QueryAsync(c, ctx, "cancel.external.example")
+			first := d3QueryAsync(ctx, c, "cancel.external.example")
 			d3Await(t, entered, "shared producer")
 			var second <-chan d3QueryOutcome
 			if !last {
-				second = d3QueryAsync(c, context.Background(), "survivor.external.example")
+				second = d3QueryAsync(context.Background(), c, "survivor.external.example")
 				d3Eventually(t, func() bool { return c.topology.Snapshot().ActiveOperations == 2 }, "surviving refresh waiter")
 			}
 			cancel()
@@ -782,7 +800,7 @@ func TestD3CloseCancelsJoinsDataAndControl(t *testing.T) {
 		}
 		return nil
 	})
-	data := d3QueryAsync(c, context.Background(), "close.external.example")
+	data := d3QueryAsync(context.Background(), c, "close.external.example")
 	d3Await(t, dataEntered, "owned data")
 	f.advance(time.Second)
 	controlDone := make(chan struct{})
@@ -830,7 +848,7 @@ func TestD3IncompleteCleanupRetry(t *testing.T) {
 		}
 	})
 	d3Warm(t, c)
-	out := d3QueryAsync(c, context.Background(), "cleanup.external.example")
+	out := d3QueryAsync(context.Background(), c, "cleanup.external.example")
 	d3Await(t, entered, "borrowed hook obstructing drain")
 	expired, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -871,7 +889,7 @@ func TestD3RetainedReplySurvivesSelectedPoolReplacement(t *testing.T) {
 		}
 		return nil
 	})
-	done := d3QueryAsync(c, context.Background(), "retained-plan.external.example")
+	done := d3QueryAsync(context.Background(), c, "retained-plan.external.example")
 	d3Await(t, entered, "reply in retained selected pool")
 	f.advance(time.Second)
 	f.setMembers(d3One, d3Two)
@@ -936,7 +954,7 @@ func TestD3UnselectedReselectedEndpointPreservesHealth(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := d3QueryAsync(c, ctx, "health-reselected.external.example")
+	done := d3QueryAsync(ctx, c, "health-reselected.external.example")
 	// If backoff is still active the query can finish without a socket. Otherwise
 	// the gated attempt exposes the same state before fresh health is recorded.
 	d3Eventually(t, func() bool {
@@ -970,14 +988,12 @@ func TestD3SamePacketExternalAliasRequiresRecursiveCapability(t *testing.T) {
 					m.Authoritative, m.RecursionAvailable = true, ra
 					m.Authorities = nil
 					m.Answers = []dnsmessage.Resource{d3RR(q.name, &dnsmessage.CNAMEResource{CNAME: d3Name(terminal)})}
-					var body dnsmessage.ResourceBody
-					switch q.kind {
-					case dnsmessage.TypeAAAA:
+					var body dnsmessage.ResourceBody = &dnsmessage.AResource{A: [4]byte{198, 51, 100, 9}}
+					if q.kind == dnsmessage.TypeAAAA {
 						body = &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("2001:db8::9").As16()}
-					case dnsmessage.TypeSRV:
+					}
+					if q.kind == dnsmessage.TypeSRV {
 						body = &dnsmessage.SRVResource{Target: d3Name("service.external.example"), Port: 8443, Priority: 7, Weight: 19}
-					default:
-						body = &dnsmessage.AResource{A: [4]byte{198, 51, 100, 9}}
 					}
 					m.Answers = append(m.Answers, d3RR(terminal, body))
 					return nil
@@ -1194,7 +1210,7 @@ func TestD3FinalFacadePublicationRechecksContributor(t *testing.T) {
 				}
 				return nil
 			})
-			done := d3QueryAsync(c, context.Background(), "final.external.example")
+			done := d3QueryAsync(context.Background(), c, "final.external.example")
 			d3Await(t, entered, "post-core-publication hook")
 			armed.Store(false)
 			f.advance(time.Second)
@@ -1359,32 +1375,19 @@ func TestD3OuterAdmissionReservesExplicitRefresh(t *testing.T) {
 			dataSlots := max(1, limit-1)
 			var calls []<-chan d3QueryOutcome
 			for range dataSlots {
-				calls = append(calls, d3QueryAsync(c, ctx, "outer.external.example"))
+				calls = append(calls, d3QueryAsync(ctx, c, "outer.external.example"))
 			}
 			d3Eventually(t, func() bool { return c.Snapshot().ActiveOperations == dataSlots }, "occupied outer data slots")
 			if _, err := c.Query(context.Background(), "excess.external.example", dnsmessage.TypeA); !errors.Is(err, ErrCapacity) {
 				t.Fatalf("data consumed reserved outer admission: %v", err)
 			}
 			f.advance(time.Second)
-			if limit == 1 {
+			switch {
+			case limit != 1:
+				d3CheckReservedRefresh(ctx, t, cancel, c, controlEntered, limit)
+			default:
 				if _, err := c.Refresh(context.Background()); !errors.Is(err, ErrCapacity) {
 					t.Fatalf("single-slot owner did not serialize: %v", err)
-				}
-			} else {
-				done := make(chan struct{})
-				var refreshErr error
-				go func() { _, refreshErr = c.Refresh(ctx); close(done) }()
-				d3Await(t, controlEntered, "reserved outer Refresh")
-				if c.Snapshot().ActiveOperations != limit {
-					t.Fatalf("outer operation bound: %+v", c.Snapshot())
-				}
-				if _, err := c.Refresh(context.Background()); !errors.Is(err, ErrCapacity) {
-					t.Fatalf("excess control admitted: %v", err)
-				}
-				cancel()
-				d3Await(t, done, "reserved Refresh drain")
-				if !errors.Is(refreshErr, context.Canceled) {
-					t.Fatal(refreshErr)
 				}
 			}
 			cancel()
@@ -1397,6 +1400,32 @@ func TestD3OuterAdmissionReservesExplicitRefresh(t *testing.T) {
 				t.Fatal("outer slots leaked after cancellation")
 			}
 		})
+	}
+}
+
+func d3CheckReservedRefresh(
+	ctx context.Context,
+	t *testing.T,
+	cancel context.CancelFunc,
+	c *Client,
+	controlEntered <-chan struct{},
+	limit int,
+) {
+	t.Helper()
+	done := make(chan struct{})
+	var refreshErr error
+	go func() { _, refreshErr = c.Refresh(ctx); close(done) }()
+	d3Await(t, controlEntered, "reserved outer Refresh")
+	if c.Snapshot().ActiveOperations != limit {
+		t.Fatalf("outer operation bound: %+v", c.Snapshot())
+	}
+	if _, err := c.Refresh(context.Background()); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("excess control admitted: %v", err)
+	}
+	cancel()
+	d3Await(t, done, "reserved Refresh drain")
+	if !errors.Is(refreshErr, context.Canceled) {
+		t.Fatal(refreshErr)
 	}
 }
 
