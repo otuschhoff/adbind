@@ -197,6 +197,23 @@ func TestCachedUserGroupsDeduplicatesReferencesToSameRecord(t *testing.T) {
 	}
 }
 
+func TestCachedUserGroupsRejectsMismatchedRecordDN(t *testing.T) {
+	const username = "alice"
+	const memberOf = "memberOf"
+	user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+	group := posixEntry("i", "group", "", "2001", "S-1-5-21-5-7-6-2001")
+	// Lowercasing the cache key collapses these two DNs, but EqualFold does not.
+	memberDN := "CN=\u0130,DC=example,DC=test"
+	user.Attributes = append(user.Attributes, ldap.NewEntryAttribute(memberOf, []string{memberDN}))
+	group.Attributes = append(group.Attributes, ldap.NewEntryAttribute("groupType", []string{"2147483650"}))
+	d := identityDomain(t, user, group)
+	gids, dur, err := d.GetUserGroupsTimed(username)
+	if gids != nil || dur.LDAP != 0 || !errors.Is(err, ldapattr.ErrInvalidMapping) {
+		t.Fatalf("membership = %v, %v, %v; want invalid mapping without LDAP fallback", gids, dur, err)
+	}
+	assertMappingErrorAttribute(t, err, memberOf)
+}
+
 func TestCachedUserGroupsRejectsDistinctGroupsSharingGID(t *testing.T) {
 	const username = "alice"
 	const groupType = "groupType"

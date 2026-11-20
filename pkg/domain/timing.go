@@ -159,6 +159,7 @@ func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, e
 }
 
 func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
+	const memberAttribute = "memberOf"
 	ctx := d.queryContext()
 	revision := ldapcache.QueryRevision()
 	users, err := d.cachedIdentityEntries("user", "sAMAccountName", strings.TrimSpace(username))
@@ -169,10 +170,10 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	if err != nil {
 		return nil, true, err
 	}
-	if err := ldapattr.RejectRangedAttributes(user, "memberOf"); err != nil {
+	if err := ldapattr.RejectRangedAttributes(user, memberAttribute); err != nil {
 		return nil, true, err
 	}
-	memberOf := user.GetEqualFoldAttributeValues("memberOf")
+	memberOf := user.GetEqualFoldAttributeValues(memberAttribute)
 	if memberOf == nil {
 		return nil, false, nil
 	}
@@ -190,8 +191,12 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 		if !found {
 			return nil, false, nil
 		}
+		recordDN, err := ldap.ParseDN(rec.DN)
+		if err != nil || !memberDNs[i].EqualFold(recordDN) {
+			return nil, true, &ldapattr.MappingError{Attribute: memberAttribute, Kind: ldapattr.ErrInvalidMapping}
+		}
 		if !strings.EqualFold(ldapcache.DomainForDN(rec.DN), d.dnsDomain) {
-			return nil, true, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+			return nil, true, &ldapattr.MappingError{Attribute: memberAttribute, Kind: ldapattr.ErrInvalidMapping}
 		}
 		if !containsFold(rec.Attributes["objectclass"], "group") {
 			return nil, true, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
@@ -236,7 +241,7 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 		d.watchDN(dn)
 	}
 	if revision != ldapcache.QueryRevision() {
-		return nil, true, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+		return nil, true, &ldapattr.MappingError{Attribute: memberAttribute, Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := ldapContextError(ctx); err != nil {
 		return nil, true, err
