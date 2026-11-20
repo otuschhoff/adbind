@@ -8,6 +8,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -69,12 +70,14 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 			}
 			_, fixture := querytest.New(t)
 			fixture.Users = fixture.Users[:1]
-			service, err := identityquery.New([]identityquery.Scope{{DNSName: "example.test", Checkpoint: d.QueryCheckpoint,
+			service, err := identityquery.New([]identityquery.Scope{{
+				DNSName: "example.test", Checkpoint: d.QueryCheckpoint,
 				Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 					copy := *fixture
 					copy.Context = ctx
 					return &copy, d.WithContext(ctx).QueryFence()
-				}}})
+				},
+			}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -119,6 +122,7 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 		})
 	}
 }
+
 func TestEnumerationCheckpointDoesNotRetainRequestAndFencesPolicyChanges(t *testing.T) {
 	d := identityDomain(t, posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"))
 	ctx, cancel := context.WithCancel(t.Context())
@@ -159,21 +163,25 @@ func TestCompleteInventoryColdReadThroughCanPublishStableSnapshot(t *testing.T) 
 		}
 		return ldaptest.Search(packet, entry)
 	})
-	client, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{Server: wire.URL, Trust: wire.Trust, Dialer: wire,
-		BaseDN: "DC=example,DC=test", Isolated: true, AllowAnonymousRootBind: true, PageSize: 2})
+	client, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
+		Server: wire.URL, Trust: wire.Trust, Dialer: wire,
+		BaseDN: "DC=example,DC=test", Isolated: true, AllowAnonymousRootBind: true, PageSize: 2,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
 	d.dcClients["dc.example.test"] = client
 	_, fixture := querytest.New(t)
-	service, err := identityquery.New([]identityquery.Scope{{DNSName: "example.test", Checkpoint: d.QueryCheckpoint,
+	service, err := identityquery.New([]identityquery.Scope{{
+		DNSName: "example.test", Checkpoint: d.QueryCheckpoint,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			copy := *fixture
 			copy.Context = ctx
 			view := d.WithContext(ctx)
 			return completeReadBackend{&copy, view}, view.QueryFence()
-		}}})
+		},
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

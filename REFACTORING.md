@@ -2204,6 +2204,21 @@ counts toward the 50 closures. Offline shuffled tests, three shuffled race
 passes, vet, and Windows amd64 compile-only checks passed in all three packages.
 The blocking policy is unchanged.
 
+The batch from `b3d4737` closed 100 more formatter findings in 79 files:
+70 in [domain](pkg/domain) and 30 in [library-contract tests](internal/librarycontract).
+Uncapped runs confirmed 61 GCI and 39 gofumpt closures on Linux and 90 of
+the same closures on Windows amd64. Each target also reported one extra
+duplicate of the existing local-replacement diagnostic in the unchanged
+module manifest; the total counts fell from 9,026 to 8,927 and from 7,558
+to 7,469, respectively. The blocking policy is unchanged.
+
+Offline shuffled tests, three shuffled race passes, vet, and Windows amd64
+compile-only checks passed in both packages, except that
+`TestDNSCompatibleExportedSurface` was excluded from the passing
+library-contract reruns. The full normal suite failed that test with the
+same fingerprint mismatch reproduced on the untouched `b3d4737` baseline.
+The DNS contract and its expected fingerprint were not changed.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

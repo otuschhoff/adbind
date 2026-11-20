@@ -10,6 +10,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -26,11 +27,11 @@ func TestMachineReadLeaseUsesProtectedPoolAndDefersRetirement(t *testing.T) {
 	}
 	defer clear(body)
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "machine.keytab")
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	server := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
@@ -50,8 +51,10 @@ func TestMachineReadLeaseUsesProtectedPoolAndDefersRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	d, err := New(Config{DNSDomain: "machine-lease.example.test", KerberosKeytab: path,
-		KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", LDAPProxyReads: true, ExternalInfrastructure: true})
+	d, err := New(Config{
+		DNSDomain: "machine-lease.example.test", KerberosKeytab: path,
+		KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", LDAPProxyReads: true, ExternalInfrastructure: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

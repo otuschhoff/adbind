@@ -10,6 +10,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/compat/testldap"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
@@ -31,7 +32,7 @@ func TestSDKOptionalGSSAPIBinderProtectedRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(t.TempDir(), "machine.keytab")
-			if err := os.WriteFile(path, body, 0600); err != nil {
+			if err := os.WriteFile(path, body, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			clear(body)

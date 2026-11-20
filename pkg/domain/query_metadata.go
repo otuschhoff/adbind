@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -33,8 +34,10 @@ func queryMetadataEntry(client *ldapclient.ADClient, base string, attributes []s
 }
 
 func readQueryDomain(client *ldapclient.ADClient, dnsName string) (*ldap.Entry, *ldap.Entry, identityquery.DomainProperties, error) {
-	root, err := queryMetadataEntry(client, "", []string{"defaultNamingContext", "rootDomainNamingContext",
-		"supportedCapabilities", "dnsHostName", "serverName"})
+	root, err := queryMetadataEntry(client, "", []string{
+		"defaultNamingContext", "rootDomainNamingContext",
+		"supportedCapabilities", "dnsHostName", "serverName",
+	})
 	if err != nil {
 		return nil, nil, identityquery.DomainProperties{}, err
 	}
@@ -100,8 +103,10 @@ func (d *Domain) GetQueryController() (identityquery.ControllerInfo, error) {
 		if len(guids) != 1 || len(guids[0]) != 16 {
 			return identityquery.ControllerInfo{}, errors.New("domain GUID is missing, ambiguous or malformed")
 		}
-		info := identityquery.ControllerInfo{Hostname: strings.TrimSuffix(host, "."), Domain: d.dnsDomain,
-			Forest: forest, DomainGUID: ldapattr.FormatGUID(guids[0])}
+		info := identityquery.ControllerInfo{
+			Hostname: strings.TrimSuffix(host, "."), Domain: d.dnsDomain,
+			Forest: forest, DomainGUID: ldapattr.FormatGUID(guids[0]),
+		}
 		serverDNs := root.GetAttributeValues("serverName")
 		if len(serverDNs) > 1 {
 			return identityquery.ControllerInfo{}, errors.New("rootDSE server DN is ambiguous")

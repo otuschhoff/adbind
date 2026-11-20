@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
@@ -290,9 +291,16 @@ func TestNativeSIDNameTypeSeparatesDomainLocalAliasesFromSemanticGroups(t *testi
 		raw  string
 		want uint32
 	}{
-		{"-2147483644", 4}, {"2147483652", 4}, {"4", 4},
-		{"-2147483646", 2}, {"2147483656", 2},
-		{"", 0}, {"0", 0}, {"6", 0}, {"bogus", 0}, {"4294967296", 0},
+		{"-2147483644", 4},
+		{"2147483652", 4},
+		{"4", 4},
+		{"-2147483646", 2},
+		{"2147483656", 2},
+		{"", 0},
+		{"0", 0},
+		{"6", 0},
+		{"bogus", 0},
+		{"4294967296", 0},
 	} {
 		entry := aliasEntry("typed-group", "2001", test.raw)
 		kind, err := readNativeSIDNameType(t.Context(), nativeMemberBase, entry.GetAttributeValue("objectSid"),

@@ -177,7 +177,7 @@ func TestLibraryInventoryParser(t *testing.T) {
 func TestLibrarySourceInventory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fixture.go")
 	source := "package fixture\nvar hidden int\nconst Public = 5\ntype Options struct { Name string; secret int }\nfunc New(v Options) error { go func(){}(); return nil }\nfunc private(){}\nfunc init(){}\n"
-	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	result, err := inspectSource(path, "fixture.go")
@@ -294,7 +294,7 @@ func TestCaptureLibraryBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}

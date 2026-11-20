@@ -250,7 +250,7 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 	}
 	dns := combinedDNS(t, resolver)
 	ca := filepath.Join(directory, "ca.pem")
-	if err := os.WriteFile(ca, machine.CAPEM, 0600); err != nil {
+	if err := os.WriteFile(ca, machine.CAPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	original, err := os.ReadFile(options.Keytab)
@@ -260,7 +260,7 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 	keyDigest, caDigest := sha256.Sum256(original), sha256.Sum256(machine.CAPEM)
 	clear(original)
 	readonly := filepath.Join(directory, "readonly")
-	if err := os.Mkdir(readonly, 0500); err != nil {
+	if err := os.Mkdir(readonly, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	coverDir := ""

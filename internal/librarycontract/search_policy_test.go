@@ -14,6 +14,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/compat/testldap"
@@ -45,14 +46,16 @@ func scopedADFixtureWithPartialDNS(t *testing.T, protection string, handler func
 		t.Fatal(err)
 	}
 	owner, err := adclient.NewAD(adclient.ADOptions{
-		DNS: addns.Options{Domain: "example.test", RecursionProbeZone: "external.test", Bootstrap: []netip.AddrPort{bootstrap},
+		DNS: addns.Options{
+			Domain: "example.test", RecursionProbeZone: "external.test", Bootstrap: []netip.AddrPort{bootstrap},
 			BootstrapMethods: []addns.BootstrapMethod{addns.BootstrapExplicit}, MinSpacing: time.Nanosecond,
 			DNS: dns.Options{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 				if address != server && address != "127.0.0.1:53" {
 					return nil, errors.New("synthetic unqualified DNS endpoint")
 				}
 				return (&net.Dialer{}).DialContext(ctx, network, server)
-			}}},
+			}},
+		},
 		Credentials: kerberos.Options{Source: kerberos.SourceKeytab, Keytab: legacy.Keytab, Principal: legacy.Principal, Realm: legacy.Realm},
 		Trust:       legacy.Trust, Protection: protection, Hooks: hooks,
 	})
@@ -221,9 +224,11 @@ func TestSDKSingleNamingContextCanonicalPagingAndConcurrentReuse(t *testing.T) {
 
 func TestSDKSingleNamingContextRefusalsAndCompleteness(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"default-referral", "scoped-referral", "critical-refused", "server-refusal",
+	for _, scenario := range []string{
+		"default-referral", "scoped-referral", "critical-refused", "server-refusal",
 		"missing-receipt", "duplicate-receipt", "malformed-receipt", "oversized-page", "cookie-repeat", "no-progress",
-		"entry-limit", "size-limit", "ambiguous", "missing"} {
+		"entry-limit", "size-limit", "ambiguous", "missing",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			var calls atomic.Int32
 			var exchanges []observe.ExchangeEvent

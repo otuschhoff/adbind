@@ -40,7 +40,7 @@ func qualifyCombinedReplacementRuntime(t *testing.T, binary string, options adcl
 	current.Store(&resolver)
 	dns := combinedDNSState(t, func() combinedResolver { return *current.Load() })
 	ca := filepath.Join(t.TempDir(), "qualified-ca.pem")
-	if err := os.WriteFile(ca, append(append([]byte(nil), machine.CAPEM...), secondMachine.CAPEM...), 0600); err != nil {
+	if err := os.WriteFile(ca, append(append([]byte(nil), machine.CAPEM...), secondMachine.CAPEM...), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	qualifyCombinedConsumer(t, binary, options, ca, dns, func() { current.Store(&secondResolver) })
@@ -66,7 +66,7 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 			t.Error(err)
 		}
 	})
-	if err := os.Chmod(directory, 0755); err != nil {
+	if err := os.Chmod(directory, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	copyFile := func(source, name string, mode os.FileMode) string {
@@ -82,20 +82,22 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 		}
 		return destination
 	}
-	executable := copyFile(binary, "consumer", 0555)
-	key := copyFile(options.Keytab, "machine.keytab", 0400)
-	certificate := copyFile(ca, "ca.pem", 0444)
+	executable := copyFile(binary, "consumer", 0o555)
+	key := copyFile(options.Keytab, "machine.keytab", 0o400)
+	certificate := copyFile(ca, "ca.pem", 0o444)
 	readonly := filepath.Join(directory, "readonly")
-	if err := os.Mkdir(readonly, 0555); err != nil {
+	if err := os.Mkdir(readonly, 0o555); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, key, certificate, dns, "--qualify")
 	command.Dir = readonly
-	command.Env = libraryEnvironment(map[string]string{"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly,
+	command.Env = libraryEnvironment(map[string]string{
+		"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly,
 		"KRB5_CONFIG": filepath.Join(readonly, "must-not-read"), "KRB5_KTNAME": filepath.Join(readonly, "wrong-keytab"),
-		"GOWORK": "off", "GOCOVERDIR": "", "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1"})
+		"GOWORK": "off", "GOCOVERDIR": "", "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1",
+	})
 	if err := configureCombinedNonRoot(command, key); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +152,7 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 	}
 	next := filepath.Join(directory, "next.keytab")
 	replacementDigest := sha256.Sum256(replacement)
-	err = os.WriteFile(next, replacement, 0400)
+	err = os.WriteFile(next, replacement, 0o400)
 	clear(replacement)
 	if err != nil {
 		t.Fatal(err)

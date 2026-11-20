@@ -16,6 +16,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/compat/testldap"
 	"github.com/otuschhoff/adbind/ad/directory"
@@ -50,12 +51,14 @@ func (resolver combinedResolver) LookupSRV(_ context.Context, name string) (stri
 	}
 	return "", []*net.SRV{{Target: resolver.hostname() + ".", Port: port}}, nil
 }
+
 func (resolver combinedResolver) hostname() string {
 	if resolver.host == "" {
 		return "dc.example.test"
 	}
 	return resolver.host
 }
+
 func (combinedResolver) LookupHost(context.Context, string) ([]string, error) {
 	return []string{"127.0.0.1"}, nil
 }
@@ -98,7 +101,7 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "machine.keytab")
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	clear(body)
@@ -197,8 +200,10 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 	if err != nil {
 		t.Fatal(err)
 	}
-	return adclient.KeytabOptions{Discovery: adclient.DiscoveryOptions{Domain: "example.test", Resolver: combinedResolver{ldapPort: portNumber(t, address.Host), kdcPort: portNumber(t, machine.KDC), host: host}},
-		Realm: "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: path, Trust: trust}, machine
+	return adclient.KeytabOptions{
+		Discovery: adclient.DiscoveryOptions{Domain: "example.test", Resolver: combinedResolver{ldapPort: portNumber(t, address.Host), kdcPort: portNumber(t, machine.KDC), host: host}},
+		Realm:     "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: path, Trust: trust,
+	}, machine
 }
 
 func readRecipient(ctx context.Context, owner *adclient.Client, account string) (string, error) {

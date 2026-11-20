@@ -72,7 +72,7 @@ func TestSDKIndependentDiscoveryConsumer(t *testing.T) {
 	run(runtime.GOOS, "build", "-trimpath", "-mod=readonly", "-o", native, ".")
 	run("windows", "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, "consumer-windows.exe"), ".")
 	readonly := filepath.Join(directory, "readonly")
-	if err := os.Mkdir(readonly, 0500); err != nil {
+	if err := os.Mkdir(readonly, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(ctx, native)

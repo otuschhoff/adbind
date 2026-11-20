@@ -58,10 +58,10 @@ func archiveProxyURL(directory string) string {
 
 func writeArchiveFile(t *testing.T, name string, body []byte) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,9 +136,11 @@ func createCandidateArchive(t *testing.T, proxy, module, version string, sources
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		header := &zip.FileHeader{Name: module + "@" + version + "/" + name, Method: zip.Deflate,
-			Modified: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-		header.SetMode(0644)
+		header := &zip.FileHeader{
+			Name: module + "@" + version + "/" + name, Method: zip.Deflate,
+			Modified: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		}
+		header.SetMode(0o644)
 		file, err := writer.CreateHeader(header)
 		if err != nil {
 			t.Fatal(err)
@@ -157,14 +159,14 @@ func prepareArchiveProxy(t *testing.T) archiveProxy {
 	t.Helper()
 	root, directory := libraryRoot(t), t.TempDir()
 	proxy := archiveProxy{root: root, proxy: filepath.Join(directory, "proxy"), cache: filepath.Join(directory, "empty-module-cache")}
-	if err := os.MkdirAll(proxy.proxy, 0700); err != nil {
+	if err := os.MkdirAll(proxy.proxy, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	seedArchiveProxy(t, proxy.proxy, archivePrerequisites(t, root, true))
 	createCandidateArchive(t, proxy.proxy, sdkModule, candidateSDKVersion, candidateSources(t, root, true))
 	app := candidateSources(t, root, false)
 	manifest := filepath.Join(directory, "app-manifest")
-	if err := os.Mkdir(manifest, 0700); err != nil {
+	if err := os.Mkdir(manifest, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for name, body := range app {

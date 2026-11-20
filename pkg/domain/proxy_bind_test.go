@@ -8,6 +8,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -99,8 +100,10 @@ func TestProxyBindIdentityAndFrozenGenerationFailClosed(t *testing.T) {
 	}
 	client := &ldapclient.ADClient{}
 	d.dcClients["dc.testdomain.local"] = client
-	candidate := ProxyBindCandidate{Host: "dc.testdomain.local", domain: d,
-		client: ldapClientCandidate{fqdn: "dc.testdomain.local", client: client}}
+	candidate := ProxyBindCandidate{
+		Host: "dc.testdomain.local", domain: d,
+		client: ldapClientCandidate{fqdn: "dc.testdomain.local", client: client},
+	}
 	d.ldapTopologyGeneration++
 	if candidate.current() {
 		t.Fatal("obsolete discovery generation stayed current")

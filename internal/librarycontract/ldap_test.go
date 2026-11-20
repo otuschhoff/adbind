@@ -12,6 +12,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/compat/testldap"
 )
 
@@ -96,11 +97,11 @@ func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
 	})
 	address := fixture.Listen()
 	ca := filepath.Join(directory, "ca.pem")
-	if err := os.WriteFile(ca, fixture.CA, 0600); err != nil {
+	if err := os.WriteFile(ca, fixture.CA, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	readonly := filepath.Join(directory, "readonly")
-	if err := os.Mkdir(readonly, 0500); err != nil {
+	if err := os.Mkdir(readonly, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	command := exec.CommandContext(ctx, native, ca, address)

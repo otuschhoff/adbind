@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
+	bolterrors "go.etcd.io/bbolt/errors"
+
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
-	bolterrors "go.etcd.io/bbolt/errors"
 )
 
 func TestCachedIdentityCandidatesPreserveCancellation(t *testing.T) {

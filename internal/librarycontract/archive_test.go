@@ -97,8 +97,10 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 					t.Fatal(err)
 				}
 				found := false
-				owner := map[string]string{"discovery": "discovery", "kerberos": "kerberos", "ldap": "directory",
-					"combined": "adclient", "dns": "dns", "ad-dns": "addns"}[leaf]
+				owner := map[string]string{
+					"discovery": "discovery", "kerberos": "kerberos", "ldap": "directory",
+					"combined": "adclient", "dns": "dns", "ad-dns": "addns",
+				}[leaf]
 				for _, pkg := range packages {
 					found = found || pkg.ImportPath == sdkModule+"/"+owner
 					if pkg.Module != nil && (pkg.Module.Replace != nil || forbiddenModule(pkg.Module.Path)) {
@@ -215,10 +217,10 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 		fresh.cache = filepath.Join(t.TempDir(), "empty-cache")
 		directory := archiveConsumer(t, fresh, "discovery")
 		path := filepath.Join(fresh.cache, filepath.FromSlash(sdkModule)+"@"+candidateSDKVersion, "discovery", "locator.go")
-		if err := os.Chmod(path, 0600); err != nil {
+		if err := os.Chmod(path, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600)
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -268,13 +270,17 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 func TestSDKArchiveGateAndReleaseMetadata(t *testing.T) {
 	root := libraryRoot(t)
 	for name, required := range map[string][]string{
-		"Makefile": {"sdk-archive-prerequisites:", "sdk-archive-check:", "ADBIND_LIBRARY_ARCHIVE_PREPARE=1",
+		"Makefile": {
+			"sdk-archive-prerequisites:", "sdk-archive-check:", "ADBIND_LIBRARY_ARCHIVE_PREPARE=1",
 			"ADBIND_LIBRARY_ARCHIVES=1 GOWORK=off GOPROXY=off", "sdk-dns-consumer-check: sdk-quality",
 			"$(DNS_CONSUMER_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...",
-			"^TestDNSQualification(ReceiptRejectionControls|OutputGuard)"},
-		".github/workflows/sdk.yml": {"'ad/v0.*'", "'ad/**'", "'internal/librarycontract/**'",
+			"^TestDNSQualification(ReceiptRejectionControls|OutputGuard)",
+		},
+		".github/workflows/sdk.yml": {
+			"'ad/v0.*'", "'ad/**'", "'internal/librarycontract/**'",
 			"'integration/library-consumers/**'", "contents: read", "make lint-tools sdk-archive-prerequisites",
-			"GOPROXY=off make sdk-check", "make sdk-archive-check", "ADBIND_DNS_QUALIFICATION_OUTPUT", "sdk-dns-consumer-check"},
+			"GOPROXY=off make sdk-check", "make sdk-archive-check", "ADBIND_DNS_QUALIFICATION_OUTPUT", "sdk-dns-consumer-check",
+		},
 		"test/go.mod":  {"module github.com/otuschhoff/adbind/test"},
 		"ad/README.md": {"ad/v0.x.y", "MIT license", "GOWORK=off", "empty per-consumer module caches"},
 	} {
@@ -346,15 +352,17 @@ func archiveCombinedRuntime(t *testing.T, proxy archiveProxy, directory string) 
 	digest := sha256.Sum256(key)
 	clear(key)
 	readonly := t.TempDir()
-	if err := os.Chmod(readonly, 0500); err != nil {
+	if err := os.Chmod(readonly, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	run := func(binary string, args ...string) ([]byte, []byte, error) {
 		command := exec.CommandContext(t.Context(), binary, args...)
 		command.Dir = readonly
-		command.Env = libraryEnvironment(map[string]string{"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly,
+		command.Env = libraryEnvironment(map[string]string{
+			"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly,
 			"KRB5_CONFIG": filepath.Join(readonly, "must-not-read"), "KRB5_KTNAME": filepath.Join(readonly, "wrong-keytab"),
-			"GOWORK": "off", "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1"})
+			"GOWORK": "off", "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1",
+		})
 		var stdout, stderr bytes.Buffer
 		command.Stdout, command.Stderr = &stdout, &stderr
 		err := command.Run()

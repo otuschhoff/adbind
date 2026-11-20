@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 

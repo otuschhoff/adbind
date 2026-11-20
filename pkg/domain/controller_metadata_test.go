@@ -9,6 +9,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -38,8 +39,10 @@ func TestNativeMetadataUsesProtectedRequestScopedFacts(t *testing.T) {
 					delete(attrs, "supportedCapabilities")
 				}
 				if dn != "" {
-					attrs = map[string][]string{"objectClass": {"domainDNS"}, "nTMixedDomain": {"0"},
-						"objectGUID": {strings.Repeat("g", 16)}}
+					attrs = map[string][]string{
+						"objectClass": {"domainDNS"}, "nTMixedDomain": {"0"},
+						"objectGUID": {strings.Repeat("g", 16)},
+					}
 					switch mode {
 					case "mixed":
 						attrs["nTMixedDomain"] = []string{"1"}

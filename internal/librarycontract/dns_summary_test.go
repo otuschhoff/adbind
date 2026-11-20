@@ -10,13 +10,14 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
@@ -55,30 +56,33 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 				defer mu.Unlock()
 				leafTraces = append(leafTraces, event)
 			}
-			options := adclient.ADOptions{DNS: addns.Options{
-				Domain: "example.test", RecursionProbeZone: "external.test",
-				Bootstrap: []netip.AddrPort{bootstrap}, BootstrapMethods: []addns.BootstrapMethod{addns.BootstrapExplicit},
-				DNS: dns.Options{
-					DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-						dials.Add(1)
-						if address != server && address != "127.0.0.1:53" {
-							return nil, errors.New("synthetic unqualified DNS endpoint")
-						}
-						return (&net.Dialer{}).DialContext(ctx, network, server)
+			options := adclient.ADOptions{
+				DNS: addns.Options{
+					Domain: "example.test", RecursionProbeZone: "external.test",
+					Bootstrap: []netip.AddrPort{bootstrap}, BootstrapMethods: []addns.BootstrapMethod{addns.BootstrapExplicit},
+					DNS: dns.Options{
+						DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+							dials.Add(1)
+							if address != server && address != "127.0.0.1:53" {
+								return nil, errors.New("synthetic unqualified DNS endpoint")
+							}
+							return (&net.Dialer{}).DialContext(ctx, network, server)
+						},
+						Observe: func(event dns.Event) {
+							if event.Stage == "attempt" || event.Stage == "probe_attempt" {
+								attempts.Add(1)
+							}
+						},
 					},
-					Observe: func(event dns.Event) {
-						if event.Stage == "attempt" || event.Stage == "probe_attempt" {
-							attempts.Add(1)
-						}
-					},
-				}},
+				},
 				Credentials: kerberos.Options{Keytab: legacy.Keytab, Principal: legacy.Principal, Realm: legacy.Realm},
 				Trust:       legacy.Trust, Protection: "tls",
 				Hooks: observe.Hooks{Trace: traceHook, Exchange: func(_ context.Context, event observe.ExchangeEvent) {
 					if event.Protocol == "dns" {
 						exchanges.Add(1)
 					}
-				}}}
+				}},
+			}
 			options.DNS.DNS.Hooks.Trace = leafHook
 			options.Credentials.Hooks.Trace = leafHook
 			options.Discovery.Hooks.Trace = leafHook
@@ -203,8 +207,10 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 				}
 				seenLeaf[event.ID] = true
 			}
-			for _, stage := range []string{"ad_find_unique", "discovery.locate", "discovery.producer", "credential_acquire",
-				"service_ticket", "ldap_connect", "ldap_tls", "ldap_bind", "ldap_search", "dns_lookup_host", "dns_question", "dns_topology"} {
+			for _, stage := range []string{
+				"ad_find_unique", "discovery.locate", "discovery.producer", "credential_acquire",
+				"service_ticket", "ldap_connect", "ldap_tls", "ldap_bind", "ldap_search", "dns_lookup_host", "dns_question", "dns_topology",
+			} {
 				if !stages[stage] {
 					t.Fatal("missing useful stage timing", stage)
 				}
