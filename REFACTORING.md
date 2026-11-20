@@ -3288,6 +3288,22 @@ Shuffled normal and race suites for `sidlookup` and `ldapclient`,
 twenty focused race repetitions, Go diagnostics, scoped vet, Windows
 amd64 compilation, and Linux/Windows changed-line lint passed.
 
+#### Reject ranged distinguishedName in the token DN fallback
+
+At `8305864`, [legacy token expansion](pkg/sidlookup/lookup.go)
+ignored ranged `distinguishedName` alongside a plain fallback value and
+treated a ranged-only fallback as missing. When the initial entry has no
+DN, either ranged shape now returns `ErrInvalidMapping` for
+`distinguishedName` and no membership SIDs. A valid entry DN still
+takes precedence over the fallback attribute.
+
+The [offline regression](pkg/sidlookup/incomplete_test.go) reproduced both
+failures and verifies exactly one search for a rejected fallback and
+two for a valid entry DN. Shuffled normal and race suites for `sidlookup`
+and `ldapclient`, twenty focused race repetitions, Go diagnostics,
+scoped vet, Windows amd64 compilation, and Linux/Windows changed-line
+lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
