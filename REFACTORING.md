@@ -2823,6 +2823,25 @@ handlers, and identity query, twenty focused race repetitions, Go
 diagnostics, scoped vet, Linux command builds, Windows amd64 compile-only
 checks, and Linux/Windows changed-line lint passed.
 
+#### Legacy POSIX group membership cancellation
+
+At `bdac05a`, [legacy user-to-group lookup](pkg/domain/timing.go)
+discarded custom cancellation causes at cached result publication. Its
+member-record read also detached from the request and could report an
+ordinary miss instead of cancellation. Timed and untimed calls now pass
+the request through the existing global-store read, preserve the
+standard status and custom cause, and discard results on observed
+cancellation. They check cancellation before LDAP fallback and before
+publishing successful LDAP results to the hint index. Membership
+validation, store selection, and independent errors are unchanged.
+
+[Offline regressions](pkg/domain/timing_test.go) reproduced the cause
+loss and the missed post-read cancellation, with uncanceled hit and
+miss controls. Shuffled normal and race suites for domain, handlers,
+and identity query, twenty focused race repetitions, Go diagnostics,
+scoped vet, Linux command builds, Windows amd64 compile-only checks,
+and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

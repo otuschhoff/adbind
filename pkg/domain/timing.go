@@ -11,6 +11,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 type CallDurations struct {
@@ -133,22 +134,31 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 }
 
 func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, error) {
+	ctx := d.queryContext()
 	start := time.Now()
 	gids, found, err := d.cachedUserGroups(username)
 	dur := CallDurations{Cache: time.Since(start)}
 	if found || err != nil {
 		return gids, dur, err
 	}
+	if err := ldapContextError(ctx); err != nil {
+		return nil, dur, err
+	}
 	gids, dur.LDAP, err = withLDAPFailoverTimed(d, "user group lookup for "+username, username, func(client *ldapclient.ADClient) ([]uint32, error) {
 		return client.GetUserGroups(username)
 	})
-	if err == nil {
-		d.idx.setUserGroupsBySAM(username, gids)
+	if err != nil {
+		return gids, dur, err
 	}
-	return gids, dur, err
+	if err := ldapContextError(ctx); err != nil {
+		return nil, dur, err
+	}
+	d.idx.setUserGroupsBySAM(username, gids)
+	return gids, dur, nil
 }
 
 func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
+	ctx := d.queryContext()
 	revision := ldapcache.QueryRevision()
 	users, err := d.cachedIdentityEntries("user", "sAMAccountName", strings.TrimSpace(username))
 	if err != nil || len(users) == 0 {
@@ -168,12 +178,9 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	gids := make([]uint32, 0, len(memberOf))
 	seen := make(map[uint32]string, len(memberOf))
 	for _, dn := range memberOf {
-		if err := d.queryContext().Err(); err != nil {
-			return nil, true, err
-		}
-		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
+		rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
 		if err != nil {
-			return nil, true, fmt.Errorf("cached group mapping: %w", err)
+			return nil, true, fmt.Errorf("cached group mapping: %w", withIdentityStoreContextCause(ctx, err))
 		}
 		if !found {
 			return nil, false, nil
@@ -219,7 +226,7 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	if revision != ldapcache.QueryRevision() {
 		return nil, true, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
 	}
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(ctx); err != nil {
 		return nil, true, err
 	}
 	return gids, true, nil
