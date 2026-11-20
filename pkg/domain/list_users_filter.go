@@ -1,10 +1,12 @@
 package domain
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func isEligibleListUserRecord(rec ldapcache.ObjectRecord) bool {
@@ -62,16 +64,26 @@ func isEligibleListGroupRecord(rec ldapcache.ObjectRecord) bool {
 		return false
 	}
 
-	if _, err := ldapattr.POSIXID(recordToEntry(rec), "gidNumber"); err != nil {
+	entry := recordToEntry(rec)
+	if _, err := ldapattr.POSIXID(entry, "gidNumber"); err != nil {
 		return false
 	}
 
-	groupTypeRaw := strings.TrimSpace(firstNonEmpty(attrs["grouptype"]))
-	if groupTypeRaw != "" && !isSecurityEnabledGroupType(groupTypeRaw) {
+	const groupType = "groupType"
+	if err := ldapattr.RejectRangedAttributes(entry, groupType); err != nil {
+		logging.Debugf("[DOMAIN] Excluding group from name inventory: %v", err)
 		return false
 	}
-
-	return true
+	raw, err := ldapattr.SingleAttribute(entry, groupType)
+	if errors.Is(err, ldapattr.ErrMissingMapping) {
+		return true
+	}
+	if err != nil {
+		logging.Debugf("[DOMAIN] Excluding group from name inventory: %v", err)
+		return false
+	}
+	raw = strings.TrimSpace(raw)
+	return raw == "" || isSecurityEnabledGroupType(raw)
 }
 
 func attrContainsFold(values []string, token string) bool {

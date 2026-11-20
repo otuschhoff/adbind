@@ -63,6 +63,16 @@ func entryAttrsToLowerMap(e *ldap.Entry) map[string][]string {
 		if name == "" {
 			continue
 		}
+		if name == "grouptype" {
+			// Keep the value count for the inventory's scalar validation.
+			m[name] = append(m[name], a.Values...)
+			if len(a.Values) == 0 {
+				for _, raw := range a.ByteValues {
+					m[name] = append(m[name], string(raw))
+				}
+			}
+			continue
+		}
 		m[name] = append([]string(nil), a.Values...)
 	}
 	return m

@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
@@ -124,6 +126,67 @@ func TestIsEligibleListGroupRecord(t *testing.T) {
 	delete(missingGroupType.Attributes, "grouptype")
 	if !isEligibleListGroupRecord(missingGroupType) {
 		t.Fatal("missing groupType considered ineligible, want true")
+	}
+}
+
+func TestListGroupEligibilityValidatesGroupTypeShape(t *testing.T) {
+	const groupType = "groupType"
+	const securityType = "2147483650"
+	const distributionType = "2"
+	for _, tt := range []struct {
+		name  string
+		attrs []*ldap.EntryAttribute
+		want  bool
+	}{
+		{
+			name: "multivalued scalar", want: false,
+			attrs: []*ldap.EntryAttribute{ldap.NewEntryAttribute(groupType, []string{securityType, distributionType})},
+		},
+		{
+			name: "repeated descriptions", want: false,
+			attrs: []*ldap.EntryAttribute{
+				ldap.NewEntryAttribute(groupType, []string{distributionType}),
+				ldap.NewEntryAttribute(strings.ToUpper(groupType), []string{securityType}),
+			},
+		},
+		{
+			name: "ranged scalar", want: false,
+			attrs: []*ldap.EntryAttribute{ldap.NewEntryAttribute(groupType+";binary;RANGE=0-*", []string{securityType})},
+		},
+		{
+			name: "distribution scalar followed by empty description", want: false,
+			attrs: []*ldap.EntryAttribute{
+				ldap.NewEntryAttribute(groupType, []string{distributionType}),
+				ldap.NewEntryAttribute(strings.ToUpper(groupType), nil),
+			},
+		},
+		{
+			name: "security scalar followed by empty description", want: true,
+			attrs: []*ldap.EntryAttribute{
+				ldap.NewEntryAttribute(groupType, []string{securityType}),
+				ldap.NewEntryAttribute(strings.ToUpper(groupType), nil),
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			entry := posixEntry("devs", "group", "", "2001", "S-1-5-21-5-7-6-2001")
+			entry.Attributes = append(entry.Attributes, tt.attrs...)
+			var rec ldapcache.ObjectRecord
+			rec.DN = entry.DN
+			rec.Attributes = entryAttrsToLowerMap(entry)
+			if got := isEligibleListGroupRecord(rec); got != tt.want {
+				t.Errorf("live group eligibility = %t, want %t", got, tt.want)
+			}
+
+			identityDomain(t, entry)
+			cached, found, err := ldapcache.LoadObjectRecordByDN(entry.DN)
+			if err != nil || !found {
+				t.Fatalf("cached group found = %t, error = %v", found, err)
+			}
+			if got := isEligibleListGroupRecord(cached); got != tt.want {
+				t.Errorf("cached group eligibility = %t, want %t", got, tt.want)
+			}
+		})
 	}
 }
 
