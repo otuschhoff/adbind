@@ -181,6 +181,44 @@ func TestGetSAMAccountNameByDNCanceledCacheHit(t *testing.T) {
 	}
 }
 
+func TestGetSAMAccountNameByDNValidatesLiveReply(t *testing.T) {
+	const dn = "cn=alice,dc=example,dc=test"
+	const equivalentDN = "CN=\\41lice,DC=example,DC=test"
+	const wrongDN = "cn=bob,dc=example,dc=test"
+	const sam = "alice"
+	matching := goLDAP.NewEntry(equivalentDN, map[string][]string{"sAMAccountName": {" Alice "}})
+	wrong := goLDAP.NewEntry(wrongDN, map[string][]string{"sAMAccountName": {"Bob"}})
+	for _, tt := range []struct {
+		name    string
+		entries []*goLDAP.Entry
+		refer   bool
+		want    string
+	}{
+		{name: "wrong DN", entries: []*goLDAP.Entry{wrong}, refer: false, want: ""},
+		{name: "multiple entries", entries: []*goLDAP.Entry{matching, wrong}, refer: false, want: ""},
+		{name: "entry with referral", entries: []*goLDAP.Entry{matching}, refer: true, want: ""},
+		{name: "empty result", entries: nil, refer: false, want: ""},
+		{name: "equivalent DN", entries: []*goLDAP.Entry{matching}, refer: false, want: sam},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := identityDomain(t)
+			d.idx.store = nil // Observe hint updates independently of object-cache writes.
+			searches := installDNVerificationTestClient(t, d, tt.entries, tt.refer)
+			if got := d.GetSAMAccountNameByDN(dn); got != tt.want {
+				t.Errorf("name = %q; want %q", got, tt.want)
+			}
+			if hint := d.idx.GetSAMByDN(dn); hint != tt.want {
+				t.Errorf("hint = %q; want %q", hint, tt.want)
+			}
+			if got := searches.Load(); got != 1 {
+				t.Errorf("searches = %d; want 1", got)
+			}
+			checkDNVerificationCachedRecord(t, wrongDN, false)
+			checkDNVerificationCachedRecord(t, equivalentDN, tt.want != "")
+		})
+	}
+}
+
 func TestDNIndexVerificationCapsPendingWork(t *testing.T) {
 	const capacity = 1024
 	const overflowDN = "cn=overflow,dc=example,dc=test"

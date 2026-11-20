@@ -3014,6 +3014,24 @@ domain, handlers, and identity query, twenty focused race repetitions,
 Go diagnostics, scoped vet, Linux command builds, Windows amd64
 compile-only tests, and Linux/Windows changed-line lint passed.
 
+#### Validate live DN-to-name replies before caching
+
+At `411d254`, the foreground DN-to-name fallback still accepted the first
+LDAP result and cached returned objects before checking their identity.
+The [resolver](pkg/domain/member_resolver.go) now shares the verifier's
+base-object reply validation: exactly one matching parsed DN and no
+referrals are required before updating the projected object cache or
+publishing a name hint. Cache-first lookup order, the request projection,
+and the lowercase string-only return contract are unchanged.
+
+A [loopback StartTLS regression](pkg/domain/member_resolver_test.go)
+reproduced incorrect returns and writes for wrong-DN, multi-entry, and
+referral replies. It also checks empty results, equivalent DN spelling,
+and one search per lookup. Shuffled normal and race suites for domain,
+handlers, and identity query, twenty focused race repetitions, Go
+diagnostics, scoped vet, Linux command builds, Windows amd64 compile-only
+tests, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
