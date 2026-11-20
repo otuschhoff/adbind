@@ -125,6 +125,38 @@ func TestSupplementaryGroupReplyMustMatchMemberDN(t *testing.T) {
 	}
 }
 
+func TestSupplementaryGroupsRejectInvalidMemberDNBeforeSearch(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		dn   string
+	}{
+		{name: "malformed", dn: `CN=ops\`},
+		{name: "empty member dn", dn: ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			user := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"memberOf": {tt.dn}})
+			calls := 0
+			searcher := membershipSearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+				calls++
+				if req.Filter == "(&(objectClass=user)(sAMAccountName=alice))" {
+					return &ldap.SearchResult{Entries: []*ldap.Entry{user}, Referrals: nil, Controls: nil}, nil
+				}
+				return &ldap.SearchResult{Entries: nil, Referrals: nil, Controls: nil}, nil
+			})
+			gids, err := NewLookup(searcher, "DC=example,DC=test", "").GetUserGroups("alice")
+			if calls != 1 {
+				t.Errorf("searches = %d, want only the initial user search", calls)
+			}
+			mapping, ok := errors.AsType[*ldapattr.MappingError](err)
+			if gids != nil || !errors.Is(err, ldapattr.ErrInvalidMapping) || !ok || mapping.Attribute != "memberOf" {
+				t.Errorf("groups = %v, error = %v; want nil groups and invalid memberOf mapping", gids, err)
+			}
+		})
+	}
+}
+
 func TestSupplementaryGroupsDeduplicateEquivalentMemberDNs(t *testing.T) {
 	t.Parallel()
 	const (
