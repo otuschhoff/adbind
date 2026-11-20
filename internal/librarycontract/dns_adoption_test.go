@@ -200,10 +200,7 @@ func TestDNSHistoricalDCRouterDeclarations(t *testing.T) {
 }
 
 func historicalADNSDeclaration(declaration string) (string, bool, error) {
-	// Diagnose no longer names its result; the Go method type is unchanged.
-	if declaration == "func (client *Client) Diagnose(ctx context.Context, lookupErr error) DiagnosticResult" {
-		return "func (client *Client) Diagnose(ctx context.Context, lookupErr error) (result DiagnosticResult)", false, nil
-	}
+	declaration = historicalADNSResultNames(declaration)
 	if declaration == "type BootstrapMethod string" ||
 		declaration == "const (\n\tBootstrapExplicit BootstrapMethod = \"explicit\"\n\tBootstrapOS       BootstrapMethod = \"os\"\n)" {
 		return "", true, nil
@@ -215,13 +212,42 @@ func historicalADNSDeclaration(declaration string) (string, bool, error) {
 	return body, false, err
 }
 
-func TestDNSHistoricalDiagnoseDeclarationPreservesTypeChanges(t *testing.T) {
+// Only exact declarations whose Go method types are unchanged match.
+func historicalADNSResultNames(declaration string) string {
+	const receiver = "func (client *Client) "
+	for _, signature := range [...]struct {
+		method string
+		result string
+	}{
+		{method: "Query(ctx context.Context, name string, kind dnsmessage.Type)", result: "dns.Result"},
+		{method: "LookupHost(ctx context.Context, name string)", result: "dns.HostResult"},
+		{method: "LookupSRV(ctx context.Context, name string)", result: "dns.SRVResult"},
+		{method: "Refresh(ctx context.Context)", result: "TopologyResult"},
+	} {
+		prefix := receiver + signature.method
+		if declaration == prefix+" ("+signature.result+", error)" {
+			return prefix + " (answer " + signature.result + ", resultErr error)"
+		}
+	}
+	const diagnose = receiver + "Diagnose(ctx context.Context, lookupErr error)"
+	if declaration == diagnose+" DiagnosticResult" {
+		return diagnose + " (result DiagnosticResult)"
+	}
+	return declaration
+}
+
+func TestDNSHistoricalADDNSDeclarationsPreserveTypeChanges(t *testing.T) {
 	t.Parallel()
 
-	const changed = "func (client *Client) Diagnose(ctx context.Context, lookupErr error) *DiagnosticResult"
-	got, excluded, err := historicalADNSDeclaration(changed)
-	if err != nil || excluded || got != changed {
-		t.Fatalf("changed method must remain visible: got %q, excluded %t, err %v", got, excluded, err)
+	for _, changed := range []string{
+		"func (client *Client) Diagnose(ctx context.Context, lookupErr error) *DiagnosticResult",
+		"func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (*dns.Result, error)",
+		"func (client *Client) Refresh(ctx context.Context) (TopologyResult, bool)",
+	} {
+		got, excluded, err := historicalADNSDeclaration(changed)
+		if err != nil || excluded || got != changed {
+			t.Fatalf("changed method %q must remain visible: got %q, excluded %t, err %v", changed, got, excluded, err)
+		}
 	}
 }
 

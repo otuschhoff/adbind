@@ -42,6 +42,7 @@ type Client struct {
 	nextDiagnostic    time.Time
 }
 
+// New validates options and creates a client without discovering or dialing DNS servers.
 func New(options Options) (*Client, error) {
 	switch options.QualificationPolicy {
 	case "", QualificationNamespaceAndRecursion:
@@ -85,7 +86,7 @@ func New(options Options) (*Client, error) {
 		RequireProbeZone:   options.Diagnostics.Enabled,
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create dns topology owner: %w", err)
 	}
 	options.Domain = strings.ToLower(strings.TrimSuffix(options.Domain, "."))
 	options.RecursionProbeZone = strings.ToLower(strings.TrimSuffix(options.RecursionProbeZone, "."))
@@ -102,7 +103,7 @@ func New(options Options) (*Client, error) {
 
 func (client *Client) begin(ctx context.Context, control bool) (*operation, error) {
 	if err := dnswire.ContextError(ctx); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("admit dns operation: %w", err)
 	}
 	client.mu.Lock()
 	defer client.mu.Unlock()
@@ -150,7 +151,7 @@ func (client *Client) synchronize(plan topology.Plan) (*dns.Client, error) {
 		return nil, ErrClosed
 	}
 	if err := client.topology.Validate(plan); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate dns server plan: %w", err)
 	}
 	servers := make([]netip.AddrPort, 0, len(plan.Servers))
 	for _, server := range plan.Servers {
@@ -161,13 +162,13 @@ func (client *Client) synchronize(plan topology.Plan) (*dns.Client, error) {
 		options.Servers = servers
 		owner, err := dns.New(options)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create dns data client: %w", err)
 		}
 		client.data = owner
 	}
 	if plan.Generation >= client.poolGeneration {
 		if err := client.data.SetServers(servers); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("update dns data servers: %w", err)
 		}
 		client.poolGeneration = plan.Generation
 		client.poolTokens = make(map[netip.AddrPort]uint64, len(plan.Servers))
@@ -183,12 +184,24 @@ func (client *Client) prepare(current *operation) (context.Context, *dns.Client,
 	plan, err := client.topology.Ensure(workCtx)
 	observed(err)
 	if err != nil {
-		return nil, nil, topology.Plan{}, err
+		return nil, nil, topology.Plan{}, fmt.Errorf("prepare dns topology: %w", err)
 	}
 	owner, err := client.synchronize(plan)
 	if err != nil {
 		return nil, nil, topology.Plan{}, err
 	}
+	policy := client.lookupPolicy(current, plan)
+	work := dnswire.WithQueryPolicy(dnswire.WithBudget(current.ctx, client.budget), policy)
+	if client.options.Diagnostics.Enabled {
+		current.evidence = newLookupEvidence(client, current, plan)
+		work = dnswire.WithFailureTrace(work, dnswire.FailureTrace{
+			LookupID: current.evidence.id, Record: current.evidence.record,
+		})
+	}
+	return work, owner, plan, nil
+}
+
+func (client *Client) lookupPolicy(current *operation, plan topology.Plan) dnswire.QueryPolicy {
 	byAddress := make(map[netip.AddrPort]topology.Server, len(plan.Servers))
 	policy := client.queryPolicy()
 	policy.Generation = plan.Generation
@@ -209,13 +222,7 @@ func (client *Client) prepare(current *operation) (context.Context, *dns.Client,
 	}
 	policy.Failed = func(address netip.AddrPort, cause error) {
 		if server, exists := byAddress[address]; exists {
-			err := client.topology.RequestRefresh(server)
-			if err != nil && !errors.Is(err, ErrClosed) && !errors.Is(err, ErrTopologyChanged) {
-				// Attribution errors must remain observable, not success-shaped.
-				if hook := client.options.DNS.Observe; hook != nil {
-					hook(dns.Event{Stage: "refresh_attribution", Server: address, Generation: plan.Generation, Err: errors.Join(cause, err)})
-				}
-			}
+			client.attributeLookupFailure(server, plan.Generation, cause)
 		}
 	}
 	policy.Contributors = func(addresses []netip.AddrPort) {
@@ -229,14 +236,17 @@ func (client *Client) prepare(current *operation) (context.Context, *dns.Client,
 	for _, server := range inventory.Servers {
 		policy.Inventory = append(policy.Inventory, dnswire.ServerIdentity{Address: server.Address, Token: server.Token})
 	}
-	work := dnswire.WithQueryPolicy(dnswire.WithBudget(current.ctx, client.budget), policy)
-	if client.options.Diagnostics.Enabled {
-		current.evidence = newLookupEvidence(client, current, plan)
-		work = dnswire.WithFailureTrace(work, dnswire.FailureTrace{
-			LookupID: current.evidence.id, Record: current.evidence.record,
-		})
+	return policy
+}
+
+func (client *Client) attributeLookupFailure(server topology.Server, generation uint64, cause error) {
+	err := client.topology.RequestRefresh(server)
+	if err == nil || errors.Is(err, ErrClosed) || errors.Is(err, ErrTopologyChanged) {
+		return
 	}
-	return work, owner, plan, nil
+	if hook := client.options.DNS.Observe; hook != nil {
+		hook(dns.Event{Stage: "refresh_attribution", Server: server.Address, Generation: generation, Err: errors.Join(cause, err)})
+	}
 }
 
 func (client *Client) publication(current *operation, err error) error {
@@ -247,12 +257,12 @@ func (client *Client) publication(current *operation, err error) error {
 		return errors.Join(ErrClosed, current.ctx.Err())
 	}
 	if cause := dnswire.ContextError(current.ctx); cause != nil {
-		return cause
+		return fmt.Errorf("publish dns result: %w", cause)
 	}
 	if len(current.used.Servers) > 0 {
 		if guard := client.topology.Validate(current.used); guard != nil {
 			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoData) {
-				return guard
+				return fmt.Errorf("validate dns result topology: %w", guard)
 			}
 			return errors.Join(guard, err)
 		}
@@ -268,64 +278,81 @@ func addIssues(meta *dns.Metadata, plan topology.Plan) {
 	meta.Issues = append(issues, meta.Issues...)
 }
 
-func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (answer dns.Result, resultErr error) {
+// Query resolves a DNS question using qualified domain servers.
+func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (dns.Result, error) {
 	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_query")
+	var resultErr error
 	defer func() { observed(resultErr) }()
 	current, work, owner, plan, err := client.startLookup(ctx, name, kind, "query")
 	if err != nil {
-		return dns.Result{}, err
+		resultErr = err
+		return dns.Result{}, resultErr
 	}
 	defer client.finish(current)
 	result, err := owner.Query(work, name, kind)
 	if err = client.publication(current, err); err != nil {
-		return dns.Result{}, client.lookupError(current, err)
+		resultErr = client.lookupError(current, err)
+		return dns.Result{}, resultErr
 	}
 	addIssues(&result.Metadata, plan)
 	return result, nil
 }
 
-func (client *Client) LookupHost(ctx context.Context, name string) (answer dns.HostResult, resultErr error) {
+// LookupHost resolves addresses using the configured host lookup policy and qualified domain servers.
+func (client *Client) LookupHost(ctx context.Context, name string) (dns.HostResult, error) {
 	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_lookup_host")
+	var resultErr error
 	defer func() { observed(resultErr) }()
 	current, work, owner, plan, err := client.startLookup(ctx, name, dnsmessage.TypeA, "lookup_host")
 	if err != nil {
-		return dns.HostResult{}, err
+		resultErr = err
+		return dns.HostResult{}, resultErr
 	}
 	defer client.finish(current)
 	result, err := owner.LookupHost(work, name)
 	if err = client.publication(current, err); err != nil {
-		return dns.HostResult{}, client.lookupError(current, err)
+		resultErr = client.lookupError(current, err)
+		return dns.HostResult{}, resultErr
 	}
 	addIssues(&result.Metadata, plan)
 	return result, nil
 }
 
-func (client *Client) LookupSRV(ctx context.Context, name string) (answer dns.SRVResult, resultErr error) {
+// LookupSRV resolves service records using qualified domain servers.
+func (client *Client) LookupSRV(ctx context.Context, name string) (dns.SRVResult, error) {
 	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_lookup_srv")
+	var resultErr error
 	defer func() { observed(resultErr) }()
 	current, work, owner, plan, err := client.startLookup(ctx, name, dnsmessage.TypeSRV, "lookup_srv")
 	if err != nil {
-		return dns.SRVResult{}, err
+		resultErr = err
+		return dns.SRVResult{}, resultErr
 	}
 	defer client.finish(current)
 	result, err := owner.LookupSRV(work, name)
 	if err = client.publication(current, err); err != nil {
-		return dns.SRVResult{}, client.lookupError(current, err)
+		resultErr = client.lookupError(current, err)
+		return dns.SRVResult{}, resultErr
 	}
 	addIssues(&result.Metadata, plan)
 	return result, nil
 }
 
-func (client *Client) Refresh(ctx context.Context) (answer TopologyResult, resultErr error) {
+// Refresh requests a topology update and returns the resulting topology view.
+func (client *Client) Refresh(ctx context.Context) (TopologyResult, error) {
 	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_refresh")
+	var resultErr error
 	defer func() { observed(resultErr) }()
 	current, err := client.begin(ctx, true)
 	if err != nil {
-		return TopologyResult{}, err
+		resultErr = err
+		return TopologyResult{}, resultErr
 	}
 	defer client.finish(current)
 	result, err := client.topology.Refresh(current.ctx)
-	return topologyResult(result.Snapshot), client.publication(current, err)
+	snapshot := topologyResult(result.Snapshot)
+	resultErr = client.publication(current, err)
+	return snapshot, resultErr
 }
 
 func topologyResult(snapshot topology.Snapshot) TopologyResult {
@@ -344,6 +371,7 @@ func topologyResult(snapshot topology.Snapshot) TopologyResult {
 	return result
 }
 
+// Snapshot returns the current client and topology state without initiating network work.
 func (client *Client) Snapshot() Snapshot {
 	client.mu.Lock()
 	defer client.mu.Unlock()
@@ -366,6 +394,7 @@ func (client *Client) Snapshot() Snapshot {
 	return result
 }
 
+// Close stops admission and cancels and drains owned work. Retry if cleanup is incomplete.
 func (client *Client) Close(ctx context.Context) error {
 	client.mu.Lock()
 	client.closed = true
