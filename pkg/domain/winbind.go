@@ -121,7 +121,7 @@ func (d *Domain) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 }
 
 func (d *Domain) GetComputerSID(hostname string) (string, error) {
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(d.queryContext()); err != nil {
 		return "", err
 	}
 	host := strings.TrimSuffix(strings.TrimSpace(hostname), "$")
@@ -242,7 +242,7 @@ func accountKind(entry *ldap.Entry) int {
 }
 
 func (d *Domain) LookupSID(sid string) (string, int, error) {
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(d.queryContext()); err != nil {
 		return "", 0, err
 	}
 	canonical, err := ldapattr.CanonicalSID(sid)
@@ -262,7 +262,7 @@ func (d *Domain) LookupSID(sid string) (string, int, error) {
 }
 
 func (d *Domain) LookupName(name string) (string, int, error) {
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(d.queryContext()); err != nil {
 		return "", 0, err
 	}
 	name = strings.TrimSpace(name)

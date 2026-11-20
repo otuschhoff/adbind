@@ -1,14 +1,79 @@
 package domain
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	bolterrors "go.etcd.io/bbolt/errors"
 )
+
+func TestWinbindMetadataAdmissionKeepsCancellationCause(t *testing.T) {
+	const (
+		username    = "alice"
+		userSID     = "S-1-5-21-5-7-6-1001"
+		hostname    = "host"
+		machine     = "computer"
+		computerSID = "S-1-5-21-5-7-6-3001"
+	)
+	d := identityDomain(t, posixEntry(username, "user", "1001", "2001", userSID),
+		posixEntry(hostname+"$", machine, "", "", computerSID))
+	for _, lookup := range []struct {
+		name  string
+		run   func(*Domain) (string, int, error)
+		value string
+		kind  int
+	}{
+		{name: "lookup-name", value: userSID, kind: 1, run: func(d *Domain) (string, int, error) {
+			return d.LookupName(username)
+		}},
+		{name: "lookup-sid", value: username, kind: 1, run: func(d *Domain) (string, int, error) {
+			return d.LookupSID(userSID)
+		}},
+		{name: "lookup-computer-sid", value: computerSID, kind: 0, run: func(d *Domain) (string, int, error) {
+			sid, err := d.GetComputerSID(hostname)
+			return sid, 0, err
+		}},
+	} {
+		t.Run(lookup.name, func(t *testing.T) {
+			if value, kind, err := lookup.run(d); value != lookup.value || kind != lookup.kind || err != nil {
+				t.Fatalf("warm lookup = %q, %d, %v; want %q, %d, nil", value, kind, err, lookup.value, lookup.kind)
+			}
+			cause := errors.New("caller ended metadata lookup")
+			t.Run("canceled", func(t *testing.T) {
+				ctx, cancel := context.WithCancelCause(t.Context())
+				cancel(cause)
+				checkCanceledMetadata(t, ctx, cause, d, lookup.run)
+			})
+			t.Run("expired", func(t *testing.T) {
+				ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
+				defer cancel()
+				checkCanceledMetadata(t, ctx, cause, d, lookup.run)
+			})
+		})
+	}
+}
+
+func checkCanceledMetadata(
+	t *testing.T,
+	ctx context.Context,
+	cause error,
+	d *Domain,
+	lookup func(*Domain) (string, int, error),
+) {
+	t.Helper()
+	value, kind, err := lookup(d.WithContext(ctx))
+	if value != "" || kind != 0 {
+		t.Errorf("canceled lookup published %q, kind %d", value, kind)
+	}
+	if !errors.Is(err, ctx.Err()) || !errors.Is(err, cause) {
+		t.Errorf("lookup error = %v; want status %v and cause %v", err, ctx.Err(), cause)
+	}
+}
 
 func TestQueryMetadataRejectsDuplicateCandidates(t *testing.T) {
 	for _, attribute := range []string{"netbios", "domain-sid", "computer-sid"} {
