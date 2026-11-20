@@ -279,6 +279,97 @@ func TestGroupEnumerationWarmWaitIsCancellable(t *testing.T) {
 	}
 }
 
+func TestPOSIXPointReadPreservesCancellationCause(t *testing.T) {
+	const username, groupName = "alice", "devs"
+	d := identityDomain(
+		t,
+		posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001"),
+		posixEntry(groupName, "group", "", "2001", "S-1-5-21-5-7-6-2001"),
+	)
+	for _, lookup := range []struct {
+		name string
+		run  func(*Domain) (any, error)
+	}{
+		{name: "login name", run: func(d *Domain) (any, error) { return identityResult(d.GetUser(username)) }},
+		{name: "group name", run: func(d *Domain) (any, error) { return identityResult(d.GetGroup(groupName)) }},
+		{name: "unix uid", run: func(d *Domain) (any, error) { return identityResult(d.GetUserByUID(1001)) }},
+		{name: "unix gid", run: func(d *Domain) (any, error) { return identityResult(d.GetGroupByGID(2001)) }},
+		{name: "sid mapping", run: func(d *Domain) (any, error) {
+			return identityResult(d.SIDToUID("S-1-5-21-5-7-6-1001"))
+		}},
+	} {
+		t.Run(lookup.name, func(t *testing.T) {
+			t.Run("expired at entry", func(t *testing.T) {
+				cause := errors.New("point read deadline expired")
+				ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
+				defer cancel()
+				assertCanceledPOSIXPointRead(t, d.WithContext(ctx), lookup.run, context.DeadlineExceeded, cause)
+			})
+			t.Run("canceled at return", func(t *testing.T) {
+				checkPOSIXPointReadCancellationAtReturn(t, d, lookup.run)
+			})
+		})
+	}
+}
+
+func checkPOSIXPointReadCancellationAtReturn(t *testing.T, d *Domain, run func(*Domain) (any, error)) {
+	t.Helper()
+	if _, err := run(d); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("caller stopped point read")
+	parent, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	ctx := &cancellingIdentityContext{Context: parent, checks: atomic.Int64{}, cancel: func() { cancel(cause) }}
+	const initialChecks = 1 << 30
+	ctx.checks.Store(initialChecks)
+	view := d.WithContext(ctx)
+	got, err := run(view)
+	if err != nil || got == nil || reflect.ValueOf(got).IsZero() {
+		t.Fatalf("warm point read = %v, %v; want a cached identity", got, err)
+	}
+	ctx.checks.Store(initialChecks - ctx.checks.Load())
+	assertCanceledPOSIXPointRead(t, view, run, context.Canceled, cause)
+}
+
+func assertCanceledPOSIXPointRead(
+	t *testing.T,
+	d *Domain,
+	run func(*Domain) (any, error),
+	status, cause error,
+) {
+	t.Helper()
+	got, err := run(d)
+	hasResult := got != nil && !reflect.ValueOf(got).IsZero()
+	if hasResult || !errors.Is(err, status) || !errors.Is(err, cause) {
+		t.Fatalf("point read = %v, %v; want no result and both %v and %v", got, err, status, cause)
+	}
+}
+
+func TestCanceledPOSIXCacheMissDoesNotPermitFallback(t *testing.T) {
+	d := identityDomain(t)
+	cause := errors.New("caller stopped during cache miss")
+	parent, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	ctx := &cancellingIdentityContext{Context: parent, checks: atomic.Int64{}, cancel: func() { cancel(cause) }}
+	const initialChecks = 1 << 30
+	ctx.checks.Store(initialChecks)
+	view := d.WithContext(ctx)
+	if _, err := d.identitySnapshot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	const class, attribute, missing = "user", "sAMAccountName", "missing"
+	if got, found, err := view.cachedMappedEntry(class, attribute, missing); got != nil || found || err != nil {
+		t.Fatalf("live cache miss = %v, %t, %v; want fallback permitted", got, found, err)
+	}
+	ctx.checks.Store(initialChecks - ctx.checks.Load())
+	got, found, err := view.cachedMappedEntry(class, attribute, missing)
+	matchesCancellation := errors.Is(err, context.Canceled) && errors.Is(err, cause)
+	if got != nil || !found || !matchesCancellation {
+		t.Fatalf("canceled cache miss = %v, %t, %v; want fallback blocked with status and cause", got, found, err)
+	}
+}
+
 func TestCachedIdentityCancellationAtLastCheckpoint(t *testing.T) {
 	user := posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
 	group := posixEntry("devs", "group", "", "2001", "S-1-5-21-5-7-6-2001")

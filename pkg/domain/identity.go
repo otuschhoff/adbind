@@ -55,8 +55,10 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.
 		if err == nil && (revision != ldapcache.QueryRevision() || store != d.identityStore() || storeRevision != store.Revision()) {
 			entry, found, err = nil, true, identityChanged()
 		}
-		if err == nil && d.queryContext().Err() != nil {
-			entry, found, err = nil, true, d.queryContext().Err()
+		if err == nil {
+			if cancelErr := ldapContextError(d.queryContext()); cancelErr != nil {
+				entry, found, err = nil, true, cancelErr
+			}
 		}
 	}()
 	entries, err := d.cachedIdentityEntries(class, attribute, value)
@@ -109,7 +111,7 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.
 	if revision != ldapcache.QueryRevision() {
 		return nil, true, identityChanged()
 	}
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(d.queryContext()); err != nil {
 		return nil, true, err
 	}
 	return entry, true, nil
@@ -125,7 +127,7 @@ func (d *Domain) cachedUser(attribute, value string) (*ldapattr.UserInfo, bool, 
 		return nil, true, err
 	}
 	d.watchDN(entry.DN)
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(d.queryContext()); err != nil {
 		return nil, true, err
 	}
 	return normalizeUserInfoCase(user), true, nil
@@ -141,7 +143,7 @@ func (d *Domain) cachedGroup(attribute, value string) (*ldapattr.GroupInfo, bool
 		return nil, true, err
 	}
 	d.watchDN(entry.DN)
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(d.queryContext()); err != nil {
 		return nil, true, err
 	}
 	return normalizeGroupInfoCase(group), true, nil
