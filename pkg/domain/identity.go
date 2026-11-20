@@ -39,7 +39,7 @@ func (d *Domain) cachedIdentityEntries(class, attribute, value string) ([]*ldap.
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("cached identity lookup: %w", err)
+		return nil, fmt.Errorf("cached identity lookup: %w", withIdentityStoreContextCause(d.queryContext(), err))
 	}
 	return entries, nil
 }
