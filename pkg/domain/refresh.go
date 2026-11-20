@@ -239,9 +239,33 @@ func validateRefreshPage(result *ldap.SearchResult, cookies map[string]bool) (*l
 	return paging, nil
 }
 
+func validateRefreshEntryDNs(entries []*ldap.Entry, base *ldap.DN, domain string) error {
+	for _, entry := range entries {
+		if entry == nil {
+			return errors.New("refresh page entry is nil")
+		}
+		dn, err := ldap.ParseDN(entry.DN)
+		if err != nil {
+			return fmt.Errorf("refresh page entry has invalid DN: %w", err)
+		}
+		inScope := base.EqualFold(dn) || base.AncestorOfFold(dn)
+		if !inScope || !strings.EqualFold(ldapcache.DomainForDN(entry.DN), domain) {
+			return errors.New("refresh page entry is outside the naming context")
+		}
+	}
+	return nil
+}
+
 func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search refreshSearch, current func() bool, guards ...func(func() error) error) error {
 	if err := ldapContextError(ctx); err != nil {
 		return err
+	}
+	base, err := ldap.ParseDN(d.baseDN)
+	if err != nil {
+		return fmt.Errorf("invalid refresh search base: %w", err)
+	}
+	if len(base.RDNs) == 0 {
+		return errors.New("empty refresh search base")
 	}
 	commit := func(operation func() error) error {
 		if err := ldapContextError(ctx); err != nil {
@@ -322,15 +346,12 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		if err != nil {
 			return err
 		}
+		if err := validateRefreshEntryDNs(result.Entries, base, d.dnsDomain); err != nil {
+			return err
+		}
 		if err := commit(func() error {
 			var live []*ldap.Entry
 			for _, entry := range result.Entries {
-				if entry == nil {
-					continue
-				}
-				if !strings.EqualFold(ldapcache.DomainForDN(entry.DN), d.dnsDomain) {
-					return fmt.Errorf("refresh returned foreign naming context")
-				}
 				seen[strings.ToLower(entry.DN)] = true
 				if strings.EqualFold(entry.GetAttributeValue("isDeleted"), "TRUE") {
 					guid := hex.EncodeToString(entry.GetRawAttributeValue("objectGUID"))

@@ -3596,6 +3596,22 @@ fallback. Shuffled normal and race tests, twenty focused race
 repetitions, vet, Windows amd64 compilation, and Linux/Windows
 changed-line lint passed.
 
+#### Validate all refresh page entry DNs before applying tombstones
+
+At `a6207f7`, [USN refresh](pkg/domain/refresh.go) could apply a
+tombstone before rejecting a later out-of-domain entry. The domain
+label check also accepted DNs outside the search subtree if their DC
+labels matched. Refresh now validates every entry DN against the
+parsed search base and the owning domain before applying any page
+writes or deletions. Nil entries reject the page rather than being
+silently skipped.
+
+The [offline regression](pkg/domain/refresh_test.go) reproduces these
+failures and verifies that the cached record survives, no checkpoint
+is published, and rejection takes one rootDSE read and one page
+search. Shuffled normal and race tests, twenty focused race repetitions,
+vet, Windows amd64 compilation, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
