@@ -93,59 +93,74 @@ func (resolver *Resolver) lookupCached(ctx context.Context, name string, srv boo
 		return cachedResult{}, fmt.Errorf("DNS context is nil")
 	}
 	if err := ctx.Err(); err != nil {
-		return cachedResult{}, err
+		return cachedResult{}, err //nolint:wrapcheck // Preserve the caller's exact context error.
 	}
 	cache := resolver.cached
-	cache.mu.Lock()
-	if cache.closed {
-		cache.mu.Unlock()
-		return cachedResult{}, dns.ErrClosed
+	if err := cache.admit(); err != nil {
+		return cachedResult{}, err
 	}
-	if cache.active >= dns.DefaultMaxOperations {
-		cache.mu.Unlock()
-		return cachedResult{}, dns.ErrCapacity
-	}
-	cache.active++
-	cache.mu.Unlock()
-	defer func() {
-		cache.mu.Lock()
-		cache.active--
-		close(cache.changed)
-		cache.changed = make(chan struct{})
-		cache.mu.Unlock()
-	}()
+	defer cache.release()
+
 	name = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
 	key := name + "|" + strconv.FormatBool(srv) + "|" + strconv.FormatUint(cache.cache.Revision(), 10)
 	result, err, _ := cache.calls.Do(ctx, key, func(work context.Context) (any, error) {
-		deps := &dnscache.Dependencies{}
-		work = dnscache.WithCache(dnscache.WithDependencies(work, deps), cache.cache)
-		work, pending := dnscache.WithTransaction(work)
-		answer := cachedResult{deps: deps}
-		var err error
-		if srv {
-			answer.canonical, answer.records, err = resolver.lookupSRV(work, name)
-		} else {
-			answer.addresses, err = resolver.lookupHost(work, name)
+		return resolver.produceCached(work, name, srv)
+	})
+	var answer cachedResult
+	if result != nil {
+		var ok bool
+		answer, ok = result.(cachedResult)
+		if !ok {
+			return cachedResult{}, errors.Join(fmt.Errorf("unexpected discovery cache result type %T", result), err)
 		}
-		pending.Finish(work.Err() == nil && (err == nil || errors.Is(err, dns.ErrNotFound) || errors.Is(err, dns.ErrNoData)))
-		// Negative cache hits carry absence only, never a shared owner-bound
-		// diagnostic receipt or stale per-wire error evidence.
-		if errors.Is(err, dns.ErrNotFound) || errors.Is(err, dns.ErrNoData) {
-			var receipt *addns.ResolutionError
-			if errors.As(err, &receipt) {
-				err = receipt.Unwrap()
-				if srv {
-					err = errors.Join(err, &net.DNSError{Name: name, Err: "DNS data absent", IsNotFound: true})
-				}
+		answer.deps.CopyTo(ctx)
+	}
+	return answer, err //nolint:wrapcheck // Preserve typed ADDNS receipts and flight cancellation.
+}
+
+func (cache *cachedResolver) admit() error {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.closed {
+		return dns.ErrClosed
+	}
+	if cache.active >= dns.DefaultMaxOperations {
+		return dns.ErrCapacity
+	}
+	cache.active++
+	return nil
+}
+
+func (cache *cachedResolver) release() {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	cache.active--
+	close(cache.changed)
+	cache.changed = make(chan struct{})
+}
+
+func (resolver *Resolver) produceCached(work context.Context, name string, srv bool) (cachedResult, error) {
+	deps := &dnscache.Dependencies{}
+	work = dnscache.WithCache(dnscache.WithDependencies(work, deps), resolver.cached.cache)
+	work, pending := dnscache.WithTransaction(work)
+	answer := cachedResult{deps: deps}
+	var err error
+	if srv {
+		answer.canonical, answer.records, err = resolver.lookupSRV(work, name)
+	} else {
+		answer.addresses, err = resolver.lookupHost(work, name)
+	}
+	absent := errors.Is(err, dns.ErrNotFound) || errors.Is(err, dns.ErrNoData)
+	pending.Finish(work.Err() == nil && (err == nil || absent))
+	// Shared negative results carry absence, not an owner-bound diagnostic receipt.
+	if absent {
+		if receipt, ok := errors.AsType[*addns.ResolutionError](err); ok {
+			err = receipt.Unwrap()
+			if srv {
+				err = errors.Join(err, &net.DNSError{Name: name, Err: "DNS data absent", IsNotFound: true})
 			}
 		}
-		return answer, err
-	})
-	if result == nil {
-		return cachedResult{}, err
 	}
-	answer := result.(cachedResult)
-	answer.deps.CopyTo(ctx)
 	return answer, err
 }
 
@@ -153,8 +168,8 @@ func cloneRecords(records []*net.SRV) []*net.SRV {
 	result := make([]*net.SRV, len(records))
 	for i, record := range records {
 		if record != nil {
-			copy := *record
-			result[i] = &copy
+			cloned := *record
+			result[i] = &cloned
 		}
 	}
 	return result
@@ -174,7 +189,7 @@ func (resolver *Resolver) Close(ctx context.Context) error {
 	resolver.cached.mu.Unlock()
 	resolver.cached.cache.Close()
 	if err := resolver.cached.calls.Close(ctx); err != nil {
-		return err
+		return err //nolint:wrapcheck // Keep the drain's exact context error on retryable close.
 	}
 	for {
 		resolver.cached.mu.Lock()
@@ -186,7 +201,7 @@ func (resolver *Resolver) Close(ctx context.Context) error {
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			return ctx.Err()
+			return ctx.Err() //nolint:wrapcheck // Keep the same cancellation contract while draining callers.
 		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 )
 
+// Resolver adapts a borrowed AD DNS client to the discovery resolver interface.
 type Resolver struct {
 	client *addns.Client
 	cached *cachedResolver
@@ -22,6 +23,7 @@ type Resolver struct {
 
 var _ discovery.Resolver = (*Resolver)(nil)
 
+// New creates an adapter without discovery caching.
 func New(client *addns.Client) (*Resolver, error) {
 	if client == nil {
 		return nil, fmt.Errorf("explicit AD DNS owner required")
@@ -29,6 +31,7 @@ func New(client *addns.Client) (*Resolver, error) {
 	return &Resolver{client: client}, nil
 }
 
+// LookupHost resolves addresses under the client's discovery host policy.
 func (resolver *Resolver) LookupHost(ctx context.Context, name string) ([]string, error) {
 	if resolver.cached != nil {
 		result, err := resolver.lookupCached(ctx, name, false)
@@ -40,7 +43,7 @@ func (resolver *Resolver) LookupHost(ctx context.Context, name string) ([]string
 func (resolver *Resolver) lookupHost(ctx context.Context, name string) ([]string, error) {
 	result, err := resolver.client.LookupHost(dnswire.WithPurpose(ctx, string(dns.PurposeDiscovery)), name)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Forward the original ADDNS diagnostic receipt.
 	}
 	addresses := make([]string, len(result.Addresses))
 	for index, address := range result.Addresses {
@@ -49,6 +52,7 @@ func (resolver *Resolver) lookupHost(ctx context.Context, name string) ([]string
 	return addresses, nil
 }
 
+// LookupSRV resolves service records for discovery and classifies confirmed absence.
 func (resolver *Resolver) LookupSRV(ctx context.Context, name string) (string, []*net.SRV, error) {
 	if resolver.cached != nil {
 		result, err := resolver.lookupCached(ctx, name, true)
@@ -75,7 +79,8 @@ func (resolver *Resolver) Invalidate(string) {
 	}
 }
 
+// Refresh invalidates discovery answers before requalifying the DNS topology.
 func (resolver *Resolver) Refresh(ctx context.Context) (addns.TopologyResult, error) {
 	resolver.Invalidate("")
-	return resolver.client.Refresh(ctx)
+	return resolver.client.Refresh(ctx) //nolint:wrapcheck // Preserve the borrowed client's refresh result and error.
 }

@@ -124,37 +124,32 @@ func TestCachedConcurrentWaitersCancellationAndClose(t *testing.T) {
 			results := make(chan error, dns.DefaultMaxOperations)
 			go func() { _, err := resolver.LookupHost(ctx, "dc.example.test"); results <- err }()
 			<-started
-			if mode == "deadline" {
+			switch mode {
+			case "deadline":
 				if err := <-results; !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatal(err)
 				}
 				close(release)
-			} else {
-				callers := 2
-				if mode == "capacity_close" {
-					callers = dns.DefaultMaxOperations
+			case "capacity_close":
+				const callers = dns.DefaultMaxOperations
+				startCacheWaiters(t, resolver, results, callers)
+				if _, err := resolver.LookupHost(t.Context(), "other.example.test"); !errors.Is(err, dns.ErrCapacity) {
+					t.Fatal("cache admission unbounded", err)
 				}
-				for range callers - 1 {
-					go func() { _, err := resolver.LookupHost(t.Context(), "DC.EXAMPLE.TEST."); results <- err }()
+				if err := resolver.Close(t.Context()); err != nil {
+					t.Fatal(err)
 				}
-				cacheAwait(t, func() bool { _, waiters := resolver.cached.calls.Snapshot(); return waiters == callers })
-				if mode == "capacity_close" {
-					if _, err := resolver.LookupHost(t.Context(), "other.example.test"); !errors.Is(err, dns.ErrCapacity) {
-						t.Fatal("cache admission unbounded", err)
+				for range callers {
+					if err := <-results; err == nil {
+						t.Fatal("closed cache returned successful blocked lookup")
 					}
-					if err := resolver.Close(t.Context()); err != nil {
-						t.Fatal(err)
-					}
-					for range callers {
-						if err := <-results; err == nil {
-							t.Fatal("closed cache returned successful blocked lookup")
-						}
-					}
-					if _, err := resolver.LookupHost(t.Context(), "dc.example.test"); !errors.Is(err, dns.ErrClosed) {
-						t.Fatal(err)
-					}
-					return
 				}
+				if _, err := resolver.LookupHost(t.Context(), "dc.example.test"); !errors.Is(err, dns.ErrClosed) {
+					t.Fatal(err)
+				}
+				return
+			default:
+				startCacheWaiters(t, resolver, results, 2)
 				cancel()
 				if err := <-results; !errors.Is(err, context.Canceled) {
 					t.Fatal("canceled waiter did not return promptly", err)
@@ -174,6 +169,14 @@ func TestCachedConcurrentWaitersCancellationAndClose(t *testing.T) {
 			}
 		})
 	}
+}
+
+func startCacheWaiters(t *testing.T, resolver *Resolver, results chan<- error, callers int) {
+	t.Helper()
+	for range callers - 1 {
+		go func() { _, err := resolver.LookupHost(t.Context(), "DC.EXAMPLE.TEST."); results <- err }()
+	}
+	cacheAwait(t, func() bool { _, waiters := resolver.cached.calls.Snapshot(); return waiters == callers })
 }
 
 func TestAliasTTLAndSiteScope(t *testing.T) {
@@ -219,8 +222,8 @@ func TestTopologyGenerationInvalidatesAndOwnersStayIsolated(t *testing.T) {
 		return nil
 	})
 	time.Sleep(2 * time.Millisecond) // Existing topology minimum refresh spacing.
-	if _, err := owner.Refresh(t.Context()); err != nil {
-		t.Fatal(err)
+	if _, refreshErr := owner.Refresh(t.Context()); refreshErr != nil {
+		t.Fatal(refreshErr)
 	}
 	f.workers.Wait()
 	afterRefresh := f.count()
@@ -268,8 +271,8 @@ func TestCachedTopologyKeepsHealthAndFailover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := locator.FinishAttempt(token, &net.DNSError{Err: "unavailable", IsTemporary: true}); err != nil {
-		t.Fatal(err)
+	if finishErr := locator.FinishAttempt(token, &net.DNSError{Err: "unavailable", IsTemporary: true}); finishErr != nil {
+		t.Fatal(finishErr)
 	}
 	before := f.count()
 	again, err := locator.Locate(t.Context(), discovery.Request{})
@@ -348,6 +351,10 @@ func (f *cacheFixture) dial(ctx context.Context, network, server string) (net.Co
 			response.Authorities = []dnsmessage.Resource{cacheSOA(ttl)}
 		case dnsmessage.TypeSOA:
 			response.Answers = []dnsmessage.Resource{cacheSOA(300)}
+		case dnsmessage.TypeCNAME, dnsmessage.TypePTR, dnsmessage.TypeMX, dnsmessage.TypeTXT, dnsmessage.TypeOPT,
+			dnsmessage.TypeSVCB, dnsmessage.TypeHTTPS, dnsmessage.TypeWKS, dnsmessage.TypeHINFO, dnsmessage.TypeMINFO,
+			dnsmessage.TypeAXFR, dnsmessage.TypeALL:
+			// Leave these unmodeled question types unanswered in the fixture.
 		}
 		f.mu.Lock()
 		f.queries = append(f.queries, question)
@@ -587,9 +594,11 @@ func testSingleFamilyDCDiscovery(t *testing.T, failedKind dnsmessage.Type) {
 				}
 			}
 			f.setHook(func(_ context.Context, q cacheQuestion, response *dnsmessage.Message) error {
-				if q.kind == failedKind {
+				//nolint:exhaustive // Only the two host address families need overrides.
+				switch q.kind {
+				case failedKind:
 					response.Answers, response.Authorities = nil, nil
-				} else if q.kind == dnsmessage.TypeAAAA {
+				case dnsmessage.TypeAAAA:
 					response.Answers = []dnsmessage.Resource{{
 						Header: dnsmessage.ResourceHeader{Name: response.Questions[0].Name, Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET, TTL: 300},
 						Body:   &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("2001:db8::53").As16()},
@@ -746,9 +755,9 @@ func TestInvalidationDoesNotPublishLateQuestions(t *testing.T) {
 
 func TestCachedExpiryDoesNotServeStaleAndRefreshRetires(t *testing.T) {
 	f, _, resolver := newCacheFixture(t)
-	var retired atomic.Int32
+	var retired atomic.Int64
 	locator := cachedLocator(t, resolver, "", func(event discovery.InventoryEvent) {
-		retired.Add(int32(len(event.Retired)))
+		retired.Add(int64(len(event.Retired)))
 	})
 	first, err := locator.Locate(t.Context(), discovery.Request{})
 	if err != nil {
@@ -766,12 +775,19 @@ func TestCachedExpiryDoesNotServeStaleAndRefreshRetires(t *testing.T) {
 		}
 		return nil
 	})
-	if result, err := locator.Locate(t.Context(), discovery.Request{}); err == nil || len(result.Candidates) != 0 {
-		t.Fatal("expired topology became stale-on-error success", result, err)
+	if result, locateErr := locator.Locate(t.Context(), discovery.Request{}); locateErr == nil || len(result.Candidates) != 0 {
+		t.Fatal("expired topology became stale-on-error success", result, locateErr)
 	}
 	f.setHook(func(_ context.Context, q cacheQuestion, response *dnsmessage.Message) error {
 		if q.kind == dnsmessage.TypeSRV {
-			response.Answers[0].Body.(*dnsmessage.SRVResource).Target = dnsmessage.MustNewName("replacement.example.test.")
+			if len(response.Answers) == 0 {
+				return errors.New("fixture SRV reply is missing its answer")
+			}
+			record, ok := response.Answers[0].Body.(*dnsmessage.SRVResource)
+			if !ok || record == nil {
+				return errors.New("fixture SRV reply has an unexpected answer type")
+			}
+			record.Target = dnsmessage.MustNewName("replacement.example.test.")
 		}
 		return nil
 	})
