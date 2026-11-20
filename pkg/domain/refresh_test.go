@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,45 @@ func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
 	}
 	if checkpoint.USN != 3 || !checkpoint.LastFullAt.After(initialFull) {
 		t.Fatal("aged full snapshot was not renewed")
+	}
+}
+
+func TestRefreshPreservesGroupTypeForInventory(t *testing.T) {
+	d := identityDomain(t)
+	const groupType = "groupType"
+	const groupName = "devs"
+	const distribution = "2"
+	entry := posixEntry(groupName, "group", "", "2001", "S-1-5-21-5-7-6-2001")
+	var rootReads, pages int
+	search := func(_ context.Context, req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		if req.BaseDN == "" {
+			rootReads++
+			root := ldap.NewEntry("", map[string][]string{
+				"highestCommittedUSN": {"1"}, "defaultNamingContext": {d.baseDN}, "invocationId": {"inv"},
+			})
+			return &ldap.SearchResult{Entries: []*ldap.Entry{root}, Referrals: nil, Controls: nil}, nil
+		}
+		pages++
+		group := &ldap.Entry{DN: entry.DN, Attributes: slices.Clone(entry.Attributes)}
+		if slices.Contains(req.Attributes, groupType) {
+			group.Attributes = append(group.Attributes, ldap.NewEntryAttribute(groupType, []string{distribution}))
+		}
+		return &ldap.SearchResult{
+			Entries: []*ldap.Entry{group}, Referrals: nil, Controls: []ldap.Control{ldap.NewControlPaging(500)},
+		}, nil
+	}
+	if err := d.refreshWithSearcher(t.Context(), "dc.example.test", search, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if rootReads != 2 || pages != 1 {
+		t.Errorf("refresh made %d rootDSE reads and %d page searches, want 2 and 1", rootReads, pages)
+	}
+	rec, found, err := ldapcache.LoadObjectRecordByDN(entry.DN)
+	if err != nil || !found {
+		t.Fatalf("cached group found = %t, error = %v", found, err)
+	}
+	if isEligibleListGroupRecord(rec) || !slices.Equal(rec.Attributes["grouptype"], []string{distribution}) {
+		t.Errorf("refreshed distribution group = %v; want persisted type and inventory exclusion", rec.Attributes)
 	}
 }
 
