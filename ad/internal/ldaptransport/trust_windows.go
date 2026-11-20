@@ -41,11 +41,13 @@ type chainEngineConfig struct {
 	ExclusiveFlags   uint32
 }
 
-var crypt32 = windows.NewLazySystemDLL("crypt32.dll")
-var createEngine = crypt32.NewProc("CertCreateCertificateChainEngine")
-var freeEngine = crypt32.NewProc("CertFreeCertificateChainEngine")
-var serializeCertificate = crypt32.NewProc("CertSerializeCertificateStoreElement")
-var addSerializedCertificate = crypt32.NewProc("CertAddSerializedElementToStore")
+var (
+	crypt32                  = windows.NewLazySystemDLL("crypt32.dll")
+	createEngine             = crypt32.NewProc("CertCreateCertificateChainEngine")
+	freeEngine               = crypt32.NewProc("CertFreeCertificateChainEngine")
+	serializeCertificate     = crypt32.NewProc("CertSerializeCertificateStoreElement")
+	addSerializedCertificate = crypt32.NewProc("CertAddSerializedElementToStore")
+)
 
 type storedCertificate struct {
 	certificate *x509.Certificate

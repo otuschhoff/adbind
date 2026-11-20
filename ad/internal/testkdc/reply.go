@@ -3,14 +3,16 @@ package testkdc
 
 import (
 	"errors"
+	"time"
+
 	"github.com/jcmturner/gofork/encoding/asn1"
+
 	"github.com/otuschhoff/gokrb5/v8/crypto"
 	"github.com/otuschhoff/gokrb5/v8/iana/flags"
 	"github.com/otuschhoff/gokrb5/v8/iana/keyusage"
 	"github.com/otuschhoff/gokrb5/v8/iana/patype"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
-	"time"
 )
 
 func Reply(body []byte, clientKey, serviceKey types.EncryptionKey, lifetime time.Duration) ([]byte, error) {
@@ -67,8 +69,10 @@ func Reply(body []byte, clientKey, serviceKey types.EncryptionKey, lifetime time
 	if err != nil {
 		return nil, err
 	}
-	part := messages.EncKDCRepPart{Key: session, Nonce: request.Nonce, Flags: ticketFlags,
-		AuthTime: now, StartTime: now, EndTime: now.Add(lifetime), RenewTill: now.Add(2 * lifetime), SRealm: request.Realm, SName: request.SName}
+	part := messages.EncKDCRepPart{
+		Key: session, Nonce: request.Nonce, Flags: ticketFlags,
+		AuthTime: now, StartTime: now, EndTime: now.Add(lifetime), RenewTill: now.Add(2 * lifetime), SRealm: request.Realm, SName: request.SName,
+	}
 	if as {
 		etype, err := crypto.GetEtype(replyKey.KeyType)
 		if err != nil {

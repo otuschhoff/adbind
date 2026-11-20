@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
@@ -34,14 +35,17 @@ func run() (result error) {
 		return err
 	}
 	options := adclient.ADOptions{
-		DNS: addns.Options{Domain: "example.test", Bootstrap: []netip.AddrPort{bootstrap}, RecursionProbeZone: "external.test", MinSpacing: time.Millisecond,
+		DNS: addns.Options{
+			Domain: "example.test", Bootstrap: []netip.AddrPort{bootstrap}, RecursionProbeZone: "external.test", MinSpacing: time.Millisecond,
 			DNS: dns.Options{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 				if address != bootstrap.String() && address != "127.0.0.1:53" {
 					return nil, fmt.Errorf("unexpected private DNS endpoint %s", address)
 				}
 				return (&net.Dialer{}).DialContext(ctx, network, bootstrap.String())
-			}}},
-		Credentials: kerberos.Options{Realm: "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: os.Args[1]}, Trust: trust}
+			}},
+		},
+		Credentials: kerberos.Options{Realm: "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: os.Args[1]}, Trust: trust,
+	}
 	first, err := adclient.NewAD(options)
 	if err != nil {
 		return err
@@ -156,8 +160,12 @@ func run() (result error) {
 		account string
 		want    error
 	}{
-		{"missing", directory.ErrNotFound}, {"duplicate", directory.ErrAmbiguous}, {"missingmail", directory.ErrMissingAttribute}, {"multimail", directory.ErrAmbiguousAttribute},
-		{"multiprimary", directory.ErrAmbiguousAttribute}, {"badproxy", directory.ErrInvalidMail},
+		{"missing", directory.ErrNotFound},
+		{"duplicate", directory.ErrAmbiguous},
+		{"missingmail", directory.ErrMissingAttribute},
+		{"multimail", directory.ErrAmbiguousAttribute},
+		{"multiprimary", directory.ErrAmbiguousAttribute},
+		{"badproxy", directory.ErrInvalidMail},
 		{"rangedproxy", directory.ErrIncompleteAttribute},
 	} {
 		if _, err := read(first, scenario.account); !errors.Is(err, scenario.want) {

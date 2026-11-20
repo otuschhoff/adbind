@@ -9,6 +9,7 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
 )

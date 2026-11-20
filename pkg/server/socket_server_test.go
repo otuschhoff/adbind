@@ -779,7 +779,7 @@ func TestSocketDiagnosticsNeverRecordPayloads(t *testing.T) {
 		t.Fatal("record contains sensitive payload")
 	}
 	info, err := os.Stat(files[0])
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("unsafe recording permissions: %v, %v", info, err)
 	}
 }

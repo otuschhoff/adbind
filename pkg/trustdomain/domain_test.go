@@ -19,8 +19,11 @@ func TestTrustEnumerationFailures(t *testing.T) {
 	if entries, err := d.ListTrustedDomains(); entries != nil || !errors.Is(err, cause) {
 		t.Fatalf("trust search lost cause: %+v %v", entries, err)
 	}
-	for _, result := range []*ldap.SearchResult{nil, {Entries: []*ldap.Entry{nil}},
-		{Entries: []*ldap.Entry{ldap.NewEntry("CN=valid", map[string][]string{"flatName": {"VALID"}}), nil}}} {
+	for _, result := range []*ldap.SearchResult{
+		nil,
+		{Entries: []*ldap.Entry{nil}},
+		{Entries: []*ldap.Entry{ldap.NewEntry("CN=valid", map[string][]string{"flatName": {"VALID"}}), nil}},
+	} {
 		d := NewTrustDomain(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), nil, "DC=test", "", "", "", true)
 		if entries, err := d.ListTrustedDomains(); entries != nil || err == nil {
 			t.Fatalf("malformed enumeration returned partial success: %+v %v", entries, err)
@@ -82,8 +85,10 @@ func TestTrustEnumerationValuesAndCompatibility(t *testing.T) {
 
 func TestUnusedTrustedConnectorsRemainExplicitlyUnsupported(t *testing.T) {
 	for _, config := range []struct{ target, joined, keytab, principal string }{
-		{"", "", "", ""}, {"trusted.test", "", "", ""},
-		{"trusted.test", "", "keytab", "principal"}, {"trusted.test", "joined.test", "keytab", "principal"},
+		{"", "", "", ""},
+		{"trusted.test", "", "", ""},
+		{"trusted.test", "", "keytab", "principal"},
+		{"trusted.test", "joined.test", "keytab", "principal"},
 	} {
 		d := NewTrustDomain(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 			t.Fatal("unsupported connector attempted a directory query")

@@ -22,7 +22,8 @@ func TestLinuxPartialStartupRollsBackOwnedResources(t *testing.T) {
 			cfg, _ := runtimeFixture(t, true, true)
 			state := filepath.Join(privateFixtureDirectory(t), "instance")
 			cause := errors.New("synthetic startup failure")
-			opts := linuxRuntimeOptions{StateDirectory: state,
+			opts := linuxRuntimeOptions{
+				StateDirectory: state,
 				Source: func(context.Context) (reconfigure.Snapshot, error) {
 					return reconfigure.Snapshot{Config: cfg.Snapshot()}, nil
 				},
@@ -43,7 +44,7 @@ func TestLinuxPartialStartupRollsBackOwnedResources(t *testing.T) {
 				opts.Source = func(context.Context) (reconfigure.Snapshot, error) { return reconfigure.Snapshot{Config: next}, nil }
 			case "recording":
 				path := filepath.Join(privateFixtureDirectory(t), "not-a-directory")
-				if err := os.WriteFile(path, nil, 0600); err != nil {
+				if err := os.WriteFile(path, nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
 				opts.RecordSocketDirectory = path

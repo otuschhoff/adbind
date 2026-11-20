@@ -2,13 +2,14 @@ package credential
 
 import (
 	"bytes"
+	"testing"
+	"time"
+
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/credentials"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
-	"testing"
-	"time"
 )
 
 func testCredentialClient(t *testing.T, user string, expiry time.Time) (*client.Client, *credentials.CCache) {

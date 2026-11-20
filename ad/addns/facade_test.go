@@ -14,8 +14,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/dns"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/dns"
 )
 
 type d3QueryOutcome struct {
@@ -69,9 +70,12 @@ func TestD3ConstructorNoIOAndPreflight(t *testing.T) {
 		name string
 		kind dnsmessage.Type
 	}{
-		{"", dnsmessage.TypeA}, {"bad..name", dnsmessage.TypeA},
-		{"host.example", dnsmessage.TypeALL}, {"host.example", dnsmessage.TypeAXFR},
-		{"nonascii-é.example", dnsmessage.TypeA}, {strings.Repeat("a", 64) + ".example", dnsmessage.TypeA},
+		{"", dnsmessage.TypeA},
+		{"bad..name", dnsmessage.TypeA},
+		{"host.example", dnsmessage.TypeALL},
+		{"host.example", dnsmessage.TypeAXFR},
+		{"nonascii-é.example", dnsmessage.TypeA},
+		{strings.Repeat("a", 64) + ".example", dnsmessage.TypeA},
 	} {
 		if _, err := c.Query(context.Background(), input.name, input.kind); !errors.Is(err, ErrInvalidOptions) {
 			t.Errorf("Query(%q,%v): %v", input.name, input.kind, err)
@@ -228,9 +232,12 @@ func TestD3HostCompletenessAndAliases(t *testing.T) {
 		addresses int
 	}{
 		{"both-positive", "positive", "positive", nil, 2},
-		{"v4-only", "positive", "nodata", nil, 1}, {"v6-only", "nodata", "positive", nil, 1},
-		{"nodata", "nodata", "nodata", ErrNoData, 0}, {"nxdomain", "nx", "nx", ErrNotFound, 0},
-		{"positive-nx", "positive", "nx", nil, 1}, {"mixed-negatives", "nx", "nodata", ErrInconsistent, 0},
+		{"v4-only", "positive", "nodata", nil, 1},
+		{"v6-only", "nodata", "positive", nil, 1},
+		{"nodata", "nodata", "nodata", ErrNoData, 0},
+		{"nxdomain", "nx", "nx", ErrNotFound, 0},
+		{"positive-nx", "positive", "nx", nil, 1},
+		{"mixed-negatives", "nx", "nodata", ErrInconsistent, 0},
 		{"incomplete-family", "positive", "fail", nil, 1},
 		{"nx-positive", "nx", "positive", nil, 1},
 		{"failed-A", "fail", "positive", nil, 1},
@@ -1306,7 +1313,6 @@ func TestD3TopologyLimitsRemainExplicit(t *testing.T) {
 		if !errors.Is(err, ErrCapacity) || result.Message != nil || f.count("capacity.external.example", dnsmessage.TypeA) != 0 {
 			t.Fatalf("oversized discovery silently truncated: %+v %v", result, err)
 		}
-
 	})
 	t.Run("selected-subset-is-not-whole-domain", func(t *testing.T) {
 		f := d3NewFixture(t)

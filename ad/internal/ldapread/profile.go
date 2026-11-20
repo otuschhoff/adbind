@@ -7,8 +7,10 @@ import (
 	"time"
 )
 
-var ErrInvalidProfile = errors.New("invalid LDAP read profile")
-var ErrPermissionRejected = errors.New("complete LDAP permission rejection on retained session")
+var (
+	ErrInvalidProfile     = errors.New("invalid LDAP read profile")
+	ErrPermissionRejected = errors.New("complete LDAP permission rejection on retained session")
+)
 
 type PagingPolicy uint8
 
@@ -41,8 +43,10 @@ type Profile struct {
 }
 
 func DefaultProfile() Profile {
-	return Profile{PageSize: 256, MaxEntries: 1000, MaxBytes: 16 << 20,
-		MaxAttributes: 128, MaxValues: 8192, MaxFrameBytes: 1 << 20, OperationTimeout: OperationTimeout}
+	return Profile{
+		PageSize: 256, MaxEntries: 1000, MaxBytes: 16 << 20,
+		MaxAttributes: 128, MaxValues: 8192, MaxFrameBytes: 1 << 20, OperationTimeout: OperationTimeout,
+	}
 }
 
 func NormalizeProfile(profile Profile) (Profile, error) {

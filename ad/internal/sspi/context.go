@@ -107,8 +107,10 @@ func (c *Context) InitSecContextWithOptions(target string, input []byte, options
 			return fail(errors.Join(err, errors.New("SSPI did not prove Kerberos identity, target and protection")))
 		}
 		c.state, c.expiry, c.overhead = established, proof.Expires, proof.Trailer+proof.Block
-		c.metadata = Metadata{Established: true, Server: proof.Server, Starts: proof.Starts,
-			Expires: proof.Expires, Algorithm: proof.EncryptionAlgorithm, EncryptionName: proof.EncryptionName, KeyBits: proof.KeyBits}
+		c.metadata = Metadata{
+			Established: true, Server: proof.Server, Starts: proof.Starts,
+			Expires: proof.Expires, Algorithm: proof.EncryptionAlgorithm, EncryptionName: proof.EncryptionName, KeyBits: proof.KeyBits,
+		}
 	}
 	return output, more, nil
 }

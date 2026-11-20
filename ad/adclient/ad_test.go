@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/dns"
@@ -19,14 +20,19 @@ var _ interface{ DiscoveryInventory() discovery.Inventory } = (*Client)(nil)
 
 func adOptions(t *testing.T) ADOptions {
 	t.Helper()
-	return ADOptions{DNS: addns.Options{Domain: "example.test", RecursionProbeZone: "external.test",
-		Bootstrap: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}, DNS: dns.Options{
-			DialContext: func(context.Context, string, string) (net.Conn, error) {
-				t.Error("constructor/validation performed DNS I/O")
-				return nil, errors.New("unused dialer")
-			}}},
+	return ADOptions{
+		DNS: addns.Options{
+			Domain: "example.test", RecursionProbeZone: "external.test",
+			Bootstrap: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}, DNS: dns.Options{
+				DialContext: func(context.Context, string, string) (net.Conn, error) {
+					t.Error("constructor/validation performed DNS I/O")
+					return nil, errors.New("unused dialer")
+				},
+			},
+		},
 		Credentials: kerberos.Options{Keytab: filepath.Join(t.TempDir(), "missing.keytab"), Principal: "mailer@EXAMPLE.TEST", Realm: "EXAMPLE.TEST"},
-		Protection:  "gss_seal"}
+		Protection:  "gss_seal",
+	}
 }
 
 func TestADConstructorOwnsOneNoIOComposition(t *testing.T) {
@@ -120,6 +126,7 @@ func TestADConstructorDiscoversBootstrapAndDefaultsRealmWithoutIO(t *testing.T) 
 		t.Fatal(err)
 	}
 }
+
 func TestADPasswordConstructorDefaultsRealmWithoutIO(t *testing.T) {
 	options := adOptions(t)
 	options.Credentials = kerberos.Options{Source: kerberos.SourcePassword, Principal: "alice", Password: "synthetic password"}

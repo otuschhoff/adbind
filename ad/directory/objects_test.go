@@ -3,10 +3,11 @@ package directory
 import (
 	"context"
 	"errors"
-	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"reflect"
 	"strings"
 	"testing"
+
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 type objectFinder struct {

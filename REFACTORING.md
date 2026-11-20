@@ -2269,6 +2269,20 @@ Scoped offline shuffled normal and race tests passed on Linux, and vet
 passed on both targets. Windows amd64 test binaries compiled but were not
 run.
 
+The batch from `d45c064` closed the remaining 341 blocking formatter
+findings: 131 GCI and 210 gofumpt, counted once per source finding.
+Uncapped Linux and Windows amd64 reports show zero for both formatters
+in the root module, SDK, and all six consumer modules. The blocking
+policy is unchanged; other analyzers still report findings.
+
+Offline SDK and consumer normal and race tests passed. Vet passed on
+both targets, and Windows amd64 tests compiled but were not run. Root
+normal and race testing found the same DNS inventory and planning-link
+contract failures as the baseline; both root reruns passed with only
+those two tests excluded. The optional Linux integration package still
+has its pre-existing compile errors. The malformed, build-ignored
+`test_protocol.go` scratch file remains outside the lint gate.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

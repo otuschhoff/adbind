@@ -2,8 +2,10 @@ package adclient
 
 import adldap "github.com/otuschhoff/adbind/ad/ldap"
 
-type ReadProfile = adldap.ReadProfile
-type PagingPolicy = adldap.PagingPolicy
+type (
+	ReadProfile  = adldap.ReadProfile
+	PagingPolicy = adldap.PagingPolicy
+)
 
 const (
 	PagingAutomatic = adldap.PagingAutomatic

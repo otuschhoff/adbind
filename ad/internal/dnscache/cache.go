@@ -7,9 +7,10 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/internal/dnsclient"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 const NegativeTTL = time.Minute
@@ -29,8 +30,10 @@ func New(entries, bytes int, now func() time.Time, valid func(uint64, time.Time)
 	if now == nil {
 		now = time.Now
 	}
-	return &Cache{wire: dnsclient.NewCache(nil, dnsclient.CacheOptions{MaxEntries: entries, MaxBytes: bytes, Now: now}),
-		now: now, valid: valid}
+	return &Cache{
+		wire: dnsclient.NewCache(nil, dnsclient.CacheOptions{MaxEntries: entries, MaxBytes: bytes, Now: now}),
+		now:  now, valid: valid,
+	}
 }
 
 type Receipt struct {
@@ -110,9 +113,11 @@ func (deps *Dependencies) CopyTo(ctx context.Context) {
 	}
 }
 
-type dependenciesKey struct{}
-type pendingKey struct{}
-type invalidatedKey struct{}
+type (
+	dependenciesKey struct{}
+	pendingKey      struct{}
+	invalidatedKey  struct{}
+)
 
 // WithInvalidation marks a composed refresh whose owner has already discarded
 // all discovery dependencies, so each role need not invalidate its sibling.

@@ -13,6 +13,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/observe"
@@ -44,14 +45,16 @@ func TestPinnedAddressElectionIsFixedAcrossReadsAndGenerationChanges(t *testing.
 	var failed atomic.Int32
 	options := pinA()
 	options.Endpoint.Addresses = append([]netip.Addr{netip.MustParseAddr("192.0.2.99")}, options.Endpoint.Addresses...)
-	client, err := adclient.New(adclient.Options{Endpoint: &options.Endpoint, Authentication: b, Realm: "EXAMPLE.TEST",
+	client, err := adclient.New(adclient.Options{
+		Endpoint: &options.Endpoint, Authentication: b, Realm: "EXAMPLE.TEST",
 		Trust: a.trust, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			if address == "192.0.2.99:16389" {
 				failed.Add(1)
 				return nil, errors.New("synthetic unreachable address")
 			}
 			return a.dial(ctx, network, address)
-		}})
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,13 +208,15 @@ func TestPinnedLateResolveHookRevocationDoesNotRetainAnswers(t *testing.T) {
 		return []string{"192.0.2.11"}, ctx.Err()
 	}}
 	var revoke sync.Once
-	client, err := adclient.New(adclient.Options{Endpoint: &adclient.Endpoint{Hostname: "dc-a.example.test", Port: 16389},
+	client, err := adclient.New(adclient.Options{
+		Endpoint: &adclient.Endpoint{Hostname: "dc-a.example.test", Port: 16389},
 		Resolver: resolver, Authentication: b, Realm: "EXAMPLE.TEST", Trust: a.trust, DialContext: a.dial,
 		Hooks: observe.Hooks{Trace: func(_ context.Context, event observe.TraceEvent) {
 			if event.Operation == "ad_pinned_resolve" && event.Phase == observe.TraceCompleted {
 				revoke.Do(func() { b.cancel(errBrokerLocked) })
 			}
-		}}})
+		}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

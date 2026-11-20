@@ -15,7 +15,8 @@ import (
 // DialObserved instruments only numeric dials that actually start. The
 // enclosing protocol exchange remains a separate scope and counting category.
 func DialObserved(ctx context.Context, network string, addresses []string, timeout time.Duration,
-	dial func(context.Context, string, string) (net.Conn, error), hooks observe.Hooks, protocol string) (net.Conn, error) {
+	dial func(context.Context, string, string) (net.Conn, error), hooks observe.Hooks, protocol string,
+) (net.Conn, error) {
 	if dial == nil {
 		dial = (&net.Dialer{}).DialContext
 	}

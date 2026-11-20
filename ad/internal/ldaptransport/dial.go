@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	transportconn "github.com/otuschhoff/adbind/ad/internal/conn"
 	"github.com/otuschhoff/adbind/ad/observe"
 )

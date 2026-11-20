@@ -11,7 +11,8 @@ import (
 // A readiness callback gates delayed tiers without consuming worker capacity;
 // ready targets keep their supplied order, so owners can interleave tiers.
 func Race[Target, Result any](parent context.Context, targets []Target, concurrent int,
-	ready func(Target) time.Time, attempt func(context.Context, Target) Result, accept func(Result) bool) (err error) {
+	ready func(Target) time.Time, attempt func(context.Context, Target) Result, accept func(Result) bool,
+) (err error) {
 	if err := ContextError(parent); err != nil {
 		return err
 	}

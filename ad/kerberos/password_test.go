@@ -113,10 +113,12 @@ func passwordFixture(t *testing.T) (*Credentials, *fixture) {
 		reply.EData = methods
 		return reply.Marshal()
 	}
-	owner := sourceOwner(t, Options{Source: SourcePassword, Password: password, Principal: "alice@EXAMPLE.TEST",
+	owner := sourceOwner(t, Options{
+		Source: SourcePassword, Password: password, Principal: "alice@EXAMPLE.TEST",
 		DialContext: peer.dial, KDCProvider: KDCProviderFunc(func(context.Context, string) ([]string, error) {
 			return []string{"dc.example.test:88"}, nil
-		})})
+		}),
+	})
 	t.Cleanup(peer.workers.Wait)
 	return owner, peer
 }
@@ -271,8 +273,10 @@ func TestPasswordInFlightCancellationAndTransportFailure(t *testing.T) {
 	}
 
 	cause := errors.New("synthetic KDC discovery failure")
-	failed := sourceOwner(t, Options{Source: SourcePassword, Password: "synthetic", Principal: "alice@EXAMPLE.TEST",
-		KDCProvider: KDCProviderFunc(func(context.Context, string) ([]string, error) { return nil, cause })})
+	failed := sourceOwner(t, Options{
+		Source: SourcePassword, Password: "synthetic", Principal: "alice@EXAMPLE.TEST",
+		KDCProvider: KDCProviderFunc(func(context.Context, string) ([]string, error) { return nil, cause }),
+	})
 	if lease, err := failed.Acquire(t.Context()); lease != nil || !errors.Is(err, cause) || errors.Is(err, ErrAuthentication) {
 		t.Fatal("KDC failure became an authentication rejection", err)
 	}

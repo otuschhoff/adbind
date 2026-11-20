@@ -137,10 +137,12 @@ func New(options Options) (*Owner, error) {
 	if options.SystemServers == nil {
 		options.SystemServers = osdns.Servers
 	}
-	owner := &Owner{options: options,
-		budget: budget, active: make(map[*operation]struct{}), drained: make(chan struct{}),
+	owner := &Owner{
+		options: options,
+		budget:  budget, active: make(map[*operation]struct{}), drained: make(chan struct{}),
 		hosts: make(map[string]host), servers: make(map[netip.AddrPort]Server), generation: 1,
-		calls: flight.NewWithTimeout(observe.Hooks{}, options.RefreshTimeout)}
+		calls: flight.NewWithTimeout(observe.Hooks{}, options.RefreshTimeout),
+	}
 	if len(options.Bootstrap) != 0 && slices.Contains(methods, BootstrapExplicit) {
 		if err := owner.configureControl(options.Bootstrap); err != nil {
 			return nil, err

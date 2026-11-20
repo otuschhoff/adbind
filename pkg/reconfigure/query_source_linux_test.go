@@ -11,7 +11,7 @@ import (
 func TestLinuxQueryFileSourceFingerprintAndRestartOnlyPolicy(t *testing.T) {
 	path, _, body := linuxSourceFixture(t)
 	policy := "identity_queries:\n  endpoints:\n    - {name: staged, kind: sssd-nss, path: /run/adbind/query/sss, profile: frozen-test}\n"
-	if err := os.WriteFile(path, []byte(body+policy), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body+policy), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	source := LinuxFileSource(path, nil, nil)
@@ -19,7 +19,7 @@ func TestLinuxQueryFileSourceFingerprintAndRestartOnlyPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(body+strings.Replace(policy, "frozen-test", "other-profile", 1)), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body+strings.Replace(policy, "frozen-test", "other-profile", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	next, err := source(t.Context())

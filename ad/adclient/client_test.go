@@ -24,6 +24,7 @@ func (resolver *refusingResolver) LookupSRV(context.Context, string) (string, []
 	resolver.calls.Add(1)
 	return "", nil, resolver.cause
 }
+
 func (resolver *refusingResolver) LookupHost(context.Context, string) ([]string, error) {
 	return nil, resolver.cause
 }
@@ -35,11 +36,13 @@ func borrowedOptions(t *testing.T) (Options, *refusingResolver) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credentials, err := kerberos.New(kerberos.Options{Keytab: filepath.Join(t.TempDir(), "missing.keytab"), Principal: "mailer@EXAMPLE.TEST",
+	credentials, err := kerberos.New(kerberos.Options{
+		Keytab: filepath.Join(t.TempDir(), "missing.keytab"), Principal: "mailer@EXAMPLE.TEST",
 		KDCProvider: kerberos.KDCProviderFunc(func(context.Context, string) ([]string, error) {
 			t.Error("unexpected KDC access")
 			return nil, errors.New("unused")
-		})})
+		}),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,8 +90,10 @@ func TestConstructorsAreNoIOAndRejectInvalidOptions(t *testing.T) {
 	if _, err := options.Credentials.Acquire(t.Context()); errors.Is(err, kerberos.ErrClosed) || err == nil {
 		t.Fatal("borrowed credentials closed", err)
 	}
-	owned, err := NewKeytab(KeytabOptions{Discovery: DiscoveryOptions{Domain: "example.test", Resolver: resolver},
-		Realm: options.Realm, Principal: "mailer@EXAMPLE.TEST", Keytab: filepath.Join(t.TempDir(), "missing.keytab"), Protection: "gss_seal"})
+	owned, err := NewKeytab(KeytabOptions{
+		Discovery: DiscoveryOptions{Domain: "example.test", Resolver: resolver},
+		Realm:     options.Realm, Principal: "mailer@EXAMPLE.TEST", Keytab: filepath.Join(t.TempDir(), "missing.keytab"), Protection: "gss_seal",
+	})
 	if err != nil {
 		t.Fatal("owned constructor read missing keytab", err)
 	}
@@ -148,7 +153,8 @@ func TestOutageCancellationAndDiagnosticDrainAreExplicit(t *testing.T) {
 
 func TestOwnedConstructorFailureRollsBackNoWork(t *testing.T) {
 	for _, options := range []KeytabOptions{
-		{}, {Discovery: DiscoveryOptions{Domain: "example.test", DNSServers: []string{"127.0.0.1:53"}}},
+		{},
+		{Discovery: DiscoveryOptions{Domain: "example.test", DNSServers: []string{"127.0.0.1:53"}}},
 		{Discovery: DiscoveryOptions{Domain: "example.test", DNSServers: []string{"127.0.0.1:53"}}, Realm: "EXAMPLE.TEST", Principal: "bad@OTHER.TEST", Keytab: "/missing", Protection: "gss_seal"},
 		{Discovery: DiscoveryOptions{Domain: "example.test", DNSServers: []string{"127.0.0.1:53"}}, Realm: "EXAMPLE.TEST", Principal: "good@EXAMPLE.TEST", Keytab: "/missing"},
 	} {

@@ -21,6 +21,7 @@ func (*runtimeAutomountBackend) SetReader(*automount.Reader) {}
 func (*runtimeAutomountBackend) Recover(context.Context) (automount.ReconcileResult, error) {
 	return automount.ReconcileResult{State: "recovered"}, nil
 }
+
 func (*runtimeAutomountBackend) Reconcile(context.Context, *automount.Generation, *automount.Snapshot, bool) (automount.ReconcileResult, error) {
 	return automount.ReconcileResult{}, errors.New("offline")
 }
@@ -76,8 +77,10 @@ func TestLinuxAutomountDoesNotElevatePrivileges(t *testing.T) {
 	cfg, _ := runtimeFixture(t, true, false)
 	cfg.AutomountSync = &config.AutomountSyncConfig{Enabled: true, BaseDN: "OU=Linux,DC=example,DC=test", AllowedMountRoots: []string{"/srv"}}
 	state := filepath.Join(privateFixtureDirectory(t), "absent")
-	engine, err := startLinuxEngine(t.Context(), cfg, linuxRuntimeOptions{StateDirectory: state, Source: func(context.Context) (reconfigure.Snapshot, error) { return reconfigure.Snapshot{}, nil },
-		Factory: func(*linuxEngine) reconfigure.Prepare { t.Fatal("unprivileged preparation"); return nil }})
+	engine, err := startLinuxEngine(t.Context(), cfg, linuxRuntimeOptions{
+		StateDirectory: state, Source: func(context.Context) (reconfigure.Snapshot, error) { return reconfigure.Snapshot{}, nil },
+		Factory: func(*linuxEngine) reconfigure.Prepare { t.Fatal("unprivileged preparation"); return nil },
+	})
 	if engine != nil || err == nil {
 		t.Fatal("root authority was not enforced", err)
 	}

@@ -11,12 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/dns"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/dns"
 )
 
-const diagnosticZone = "probe.example.test"
-const externalHost = "relay.external.example.test"
+const (
+	diagnosticZone = "probe.example.test"
+	externalHost   = "relay.external.example.test"
+)
 
 type diagnosticLog struct {
 	mu        sync.Mutex
@@ -173,8 +176,10 @@ func TestOptimisticFailureDiagnosticsAreSupplementary(t *testing.T) {
 			_, original := c.LookupHost(t.Context(), externalHost)
 			failure := receipt(t, original)
 			details := failure.Details()
-			want := map[string]FailureKind{"refused": FailureRefused, "servfail": FailureSERVFAIL,
-				"malformed": FailureMalformed, "transport": FailureTransport, "timeout": FailureTimeout, "unusable": FailureUnusable}[mode]
+			want := map[string]FailureKind{
+				"refused": FailureRefused, "servfail": FailureSERVFAIL,
+				"malformed": FailureMalformed, "transport": FailureTransport, "timeout": FailureTimeout, "unusable": FailureUnusable,
+			}[mode]
 			if details.Kind != want || len(details.Endpoints) != 1 || details.Endpoints[0].Kind != want {
 				t.Fatal("original evidence classification lost", details, original)
 			}
@@ -399,10 +404,14 @@ func TestDiagnosticCallerDeadlineLocalErrorsAndOwnership(t *testing.T) {
 		err  error
 		skip DiagnosticSkipReason
 	}{
-		{nil, original, DiagnosticInvalidContext}, {canceled, original, DiagnosticCanceled},
-		{expired, original, DiagnosticDeadline}, {t.Context(), ErrCapacity, DiagnosticLocalFailure},
-		{t.Context(), ErrInvalidOptions, DiagnosticLocalFailure}, {t.Context(), ErrNamespaceScope, DiagnosticLocalFailure},
-		{t.Context(), context.Canceled, DiagnosticCanceled}, {t.Context(), ErrClosed, DiagnosticLocalFailure},
+		{nil, original, DiagnosticInvalidContext},
+		{canceled, original, DiagnosticCanceled},
+		{expired, original, DiagnosticDeadline},
+		{t.Context(), ErrCapacity, DiagnosticLocalFailure},
+		{t.Context(), ErrInvalidOptions, DiagnosticLocalFailure},
+		{t.Context(), ErrNamespaceScope, DiagnosticLocalFailure},
+		{t.Context(), context.Canceled, DiagnosticCanceled},
+		{t.Context(), ErrClosed, DiagnosticLocalFailure},
 		{t.Context(), errors.New("unrelated failure"), DiagnosticNoEvidence},
 	} {
 		before := f.dials.Load()

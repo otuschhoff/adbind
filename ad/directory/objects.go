@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
@@ -16,8 +17,10 @@ type UniqueFinder interface {
 	FindUnique(context.Context, Selector, []string) (*adldap.Entry, error)
 }
 
-type Users struct{ finder UniqueFinder }
-type Groups struct{ finder UniqueFinder }
+type (
+	Users  struct{ finder UniqueFinder }
+	Groups struct{ finder UniqueFinder }
+)
 
 func NewUsers(finder UniqueFinder) *Users   { return &Users{finder: finder} }
 func NewGroups(finder UniqueFinder) *Groups { return &Groups{finder: finder} }

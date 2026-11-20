@@ -14,11 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestLinuxWINSUnicastSourceWithoutADAndSharedAdmission(t *testing.T) {

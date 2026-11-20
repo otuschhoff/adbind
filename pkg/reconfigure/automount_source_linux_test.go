@@ -11,7 +11,7 @@ import (
 func TestAutomountEffectivePageSizeChangesSourceFingerprint(t *testing.T) {
 	root := t.TempDir()
 	path, keytab := filepath.Join(root, "config.yaml"), filepath.Join(root, "synthetic.keytab")
-	if err := os.WriteFile(keytab, []byte("synthetic input"), 0600); err != nil {
+	if err := os.WriteFile(keytab, []byte("synthetic input"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	source := FileSource(path, nil, nil)
@@ -19,7 +19,7 @@ func TestAutomountEffectivePageSizeChangesSourceFingerprint(t *testing.T) {
 		"automount_sync: {enabled: true, base_dn: 'OU=Maps,DC=example,DC=test', allowed_mount_roots: [/srv]}\n"
 	write := func(fields string) Snapshot {
 		t.Helper()
-		if err := os.WriteFile(path, []byte(base+fields), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(base+fields), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		snapshot, err := source(t.Context())
@@ -38,7 +38,7 @@ func TestAutomountEffectivePageSizeChangesSourceFingerprint(t *testing.T) {
 	if repeated := write(""); repeated.Fingerprint != omitted.Fingerprint {
 		t.Fatal("equivalent policy fingerprint is unstable")
 	}
-	if err := os.WriteFile(keytab, []byte("synthetic rotated input"), 0600); err != nil {
+	if err := os.WriteFile(keytab, []byte("synthetic rotated input"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	rotated, err := source(t.Context())

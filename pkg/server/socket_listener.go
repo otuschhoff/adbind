@@ -122,7 +122,7 @@ func (s *Server) prepareListener() (listener net.Listener, err error) {
 	if s.debugSetup {
 		logging.Infof("[SOCK-SETUP] chmod %s (0777)", s.socketPath)
 	}
-	if err := s.ops.chmod(s.socketPath, 0777); err != nil {
+	if err := s.ops.chmod(s.socketPath, 0o777); err != nil {
 		return nil, fmt.Errorf("failed to set socket permissions: %w", err)
 	}
 
@@ -550,7 +550,7 @@ func (s *Server) ensureSocketDir(ctx context.Context, dir string) error {
 			if s.debugSetup {
 				logging.Infof("[SOCK-SETUP] mkdir %s (0755, root:root)", dir)
 			}
-			if err := s.ops.mkdirAll(dir, 0755); err != nil {
+			if err := s.ops.mkdirAll(dir, 0o755); err != nil {
 				return fmt.Errorf("failed to create directory: %w", err)
 			}
 			s.createdDir = true
@@ -598,7 +598,7 @@ func (s *Server) ensureSocketDir(ctx context.Context, dir string) error {
 	}
 
 	// Check if directory is owned by root:root with 0755 permissions
-	expectedPerm := os.FileMode(0755)
+	expectedPerm := os.FileMode(0o755)
 	if sysStat.Uid != 0 || sysStat.Gid != 0 || stat.Mode().Perm() != expectedPerm {
 		// Need to fix ownership/permissions
 		if s.ops.euid() == 0 {
@@ -612,7 +612,7 @@ func (s *Server) ensureSocketDir(ctx context.Context, dir string) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := s.ops.chmod(dir, 0755); err != nil {
+			if err := s.ops.chmod(dir, 0o755); err != nil {
 				return fmt.Errorf("failed to chmod directory: %w", err)
 			}
 		} else {

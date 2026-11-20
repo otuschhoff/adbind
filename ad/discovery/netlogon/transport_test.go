@@ -46,8 +46,10 @@ func TestCLDAPPrivateUDPExchange(t *testing.T) {
 		split   bool
 		address string
 	}{
-		{false, "127.0.0.1"}, {true, "127.0.0.1"},
-		{false, "::ffff:127.0.0.1"}, {true, "::ffff:127.0.0.1"},
+		{false, "127.0.0.1"},
+		{true, "127.0.0.1"},
+		{false, "::ffff:127.0.0.1"},
+		{true, "::ffff:127.0.0.1"},
 	} {
 		t.Run(fmt.Sprintf("split=%v/address=%s", profile.split, profile.address), func(t *testing.T) {
 			peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -186,12 +188,22 @@ func TestCLDAPCancellationAcrossResolutionDialAndReceive(t *testing.T) {
 
 func TestCLDAPInvalidTargetsNeverDial(t *testing.T) {
 	for _, inputs := range [][2]string{
-		{"", ""}, {":389", ""}, {"dc.example.invalid:389", ""}, {" bad.example", ""},
-		{"0.0.0.0", ""}, {"::", ""}, {"224.0.0.1", ""}, {"bad\x00host", ""},
-		{"dc.example.invalid", "hostname"}, {"dc.example.invalid", "0.0.0.0"},
+		{"", ""},
+		{":389", ""},
+		{"dc.example.invalid:389", ""},
+		{" bad.example", ""},
+		{"0.0.0.0", ""},
+		{"::", ""},
+		{"224.0.0.1", ""},
+		{"bad\x00host", ""},
+		{"dc.example.invalid", "hostname"},
+		{"dc.example.invalid", "0.0.0.0"},
 		{"dc.example.invalid", "ff02::1"},
-		{"::ffff:0.0.0.0", ""}, {"255.255.255.255", ""}, {"::ffff:255.255.255.255", ""},
-		{"dc.example.invalid", "::ffff:0.0.0.0"}, {"dc.example.invalid", "255.255.255.255"},
+		{"::ffff:0.0.0.0", ""},
+		{"255.255.255.255", ""},
+		{"::ffff:255.255.255.255", ""},
+		{"dc.example.invalid", "::ffff:0.0.0.0"},
+		{"dc.example.invalid", "255.255.255.255"},
 	} {
 		calls := 0
 		response, err := cldapPing(context.Background(), inputs[0], inputs[1],

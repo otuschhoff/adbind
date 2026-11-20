@@ -43,7 +43,7 @@ func runLinuxTests(run func() int) (code int, err error) {
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(root)) }()
 	// Public CA material must also be readable by privilege-drop fixture children.
-	if err := os.Chmod(root, 0755); err != nil {
+	if err := os.Chmod(root, 0o755); err != nil {
 		return 1, err
 	}
 	for _, name := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR"} {
@@ -69,10 +69,10 @@ func runLinuxTests(run func() int) (code int, err error) {
 		return 1, err
 	}
 	bundle := filepath.Join(root, "host-ca.pem")
-	if err := os.WriteFile(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0644); err != nil {
+	if err := os.WriteFile(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
 		return 1, err
 	}
-	if err := os.Chmod(bundle, 0644); err != nil {
+	if err := os.Chmod(bundle, 0o644); err != nil {
 		return 1, err
 	}
 	// Set once before parallel tests; child daemons inherit the same private inputs.
@@ -97,7 +97,7 @@ func assertLinuxOfflineHostTrust(t *testing.T) {
 	if filepath.Dir(bundle) != directory {
 		t.Fatal("offline host CA inputs do not share the private owner")
 	}
-	for path, mode := range map[string]os.FileMode{directory: 0755, bundle: 0644} {
+	for path, mode := range map[string]os.FileMode{directory: 0o755, bundle: 0o644} {
 		info, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)

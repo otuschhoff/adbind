@@ -37,7 +37,7 @@ func TestReconcilerRoutesAutomountOnlyToSharedRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	keytab := filepath.Join(t.TempDir(), "synthetic.keytab")
-	if err := os.WriteFile(keytab, nil, 0600); err != nil {
+	if err := os.WriteFile(keytab, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Kerberos = &config.KerberosConfig{Keytab: keytab, Principal: "MACHINE$@EXAMPLE.TEST"}

@@ -27,7 +27,7 @@ func setDACL(t *testing.T, path, policy string) {
 
 func TestWindowsPrivateReadOnlyAndUnsafeACL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "private")
-	if err := os.WriteFile(path, []byte("private fixture"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("private fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -89,7 +89,7 @@ func TestWindowsPrivateReadOnlyAndUnsafeACL(t *testing.T) {
 func TestWindowsPrivateInputRejectsAncestorReparse(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "private")
-	if err := os.WriteFile(path, []byte("private fixture"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("private fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	alias := filepath.Join(t.TempDir(), "alias")

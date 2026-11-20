@@ -2,8 +2,10 @@ package ldap
 
 import "github.com/otuschhoff/adbind/ad/internal/ldapread"
 
-type ReadProfile = ldapread.Profile
-type PagingPolicy = ldapread.PagingPolicy
+type (
+	ReadProfile  = ldapread.Profile
+	PagingPolicy = ldapread.PagingPolicy
+)
 
 const (
 	PagingAutomatic = ldapread.PagingAutomatic

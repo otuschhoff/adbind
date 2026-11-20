@@ -11,7 +11,7 @@ import (
 
 func TestReadPrivateFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "private")
-	if err := os.WriteFile(path, []byte("private fixture"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("private fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	body, err := ReadPrivateFile(path, 15)
@@ -23,13 +23,13 @@ func TestReadPrivateFile(t *testing.T) {
 			t.Fatal("invalid or exceeded limit accepted", limit, body, err)
 		}
 	}
-	if err := os.Chmod(path, 0640); err != nil {
+	if err := os.Chmod(path, 0o640); err != nil {
 		t.Fatal(err)
 	}
 	if body, err := ReadPrivateFile(path, 100); err == nil || body != nil {
 		t.Fatal("non-private file accepted", body, err)
 	}
-	if err := os.Chmod(path, 0600); err != nil {
+	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(filepath.Dir(path), "symlink")

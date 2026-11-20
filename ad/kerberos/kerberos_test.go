@@ -32,7 +32,7 @@ func writeFixtureKeytab(t *testing.T, path, password string) types.EncryptionKey
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, data, 0600); err != nil {
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	clear(data)
@@ -109,8 +109,10 @@ func fixtureOwner(t *testing.T, configure func(*Options), peer *fixture) (*Crede
 	path := filepath.Join(t.TempDir(), "service.keytab")
 	peer.t = t
 	peer.key = writeFixtureKeytab(t, path, "synthetic initial secret")
-	options := Options{Keytab: path, Principal: "MACHINE$@EXAMPLE.TEST", DialContext: peer.dial,
-		KDCProvider: KDCProviderFunc(func(context.Context, string) ([]string, error) { return []string{"dc.example.test:88"}, nil })}
+	options := Options{
+		Keytab: path, Principal: "MACHINE$@EXAMPLE.TEST", DialContext: peer.dial,
+		KDCProvider: KDCProviderFunc(func(context.Context, string) ([]string, error) { return []string{"dc.example.test:88"}, nil }),
+	}
 	if configure != nil {
 		configure(&options)
 	}
@@ -148,7 +150,8 @@ func TestConstructorAndOpaqueSurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, invalid := range []Options{
-		{Source: SourceKeytab}, {Keytab: "relative", Principal: options.Principal, KDCProvider: provider},
+		{Source: SourceKeytab},
+		{Keytab: "relative", Principal: options.Principal, KDCProvider: provider},
 		{Keytab: options.Keytab, Principal: "name@", KDCProvider: provider},
 		{Keytab: options.Keytab, Principal: options.Principal, Realm: "OTHER.TEST", KDCProvider: provider},
 		{Keytab: options.Keytab, Principal: "name@BAD REALM", KDCProvider: provider},

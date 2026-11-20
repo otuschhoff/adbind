@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/observe"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/observe"
 )
 
 func TestLegacyDNSExchangeAttributesAliasWireRequestsButNotCacheHits(t *testing.T) {
@@ -25,7 +26,8 @@ func TestLegacyDNSExchangeAttributesAliasWireRequestsButNotCacheHits(t *testing.
 		}
 		workers.Wait()
 	})
-	resolver := &Resolver{Cache: cache, Plan: func(string) ([]string, []string) { return []string{"192.0.2.53"}, nil },
+	resolver := &Resolver{
+		Cache: cache, Plan: func(string) ([]string, []string) { return []string{"192.0.2.53"}, nil },
 		Hooks: observe.Hooks{Exchange: func(_ context.Context, event observe.ExchangeEvent) { events = append(events, event) }},
 		Dial: func(context.Context, string, string) (net.Conn, error) {
 			left, right := net.Pipe()
@@ -44,12 +46,16 @@ func TestLegacyDNSExchangeAttributesAliasWireRequestsButNotCacheHits(t *testing.
 				}
 				calls.Add(1)
 				question := request.Questions[0]
-				response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, RecursionAvailable: true},
-					Questions: request.Questions}
+				response := dnsmessage.Message{
+					Header:    dnsmessage.Header{ID: request.ID, Response: true, RecursionAvailable: true},
+					Questions: request.Questions,
+				}
 				header := dnsmessage.ResourceHeader{Name: question.Name, Class: dnsmessage.ClassINET, TTL: 60}
 				if question.Name.String() == "private.example.test." {
-					response.Answers = []dnsmessage.Resource{{Header: header,
-						Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName("target.example.test.")}}}
+					response.Answers = []dnsmessage.Resource{{
+						Header: header,
+						Body:   &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName("target.example.test.")},
+					}}
 				} else {
 					response.Answers = []dnsmessage.Resource{{Header: header, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}}}}
 				}
@@ -63,7 +69,8 @@ func TestLegacyDNSExchangeAttributesAliasWireRequestsButNotCacheHits(t *testing.
 				}
 			})
 			return left, nil
-		}}
+		},
+	}
 	for range 2 {
 		if _, err := resolver.ResolveName(t.Context(), "private.example.test", dnsmessage.TypeA); err != nil {
 			t.Fatal(err)

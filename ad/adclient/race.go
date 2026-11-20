@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
@@ -133,9 +134,11 @@ func (client *Client) WithRacing(options RaceOptions) (*RaceClient, error) {
 		return nil, ErrPinnedOperation
 	}
 	ctx, cancel := context.WithCancel(client.lifecycle)
-	racer := &RaceClient{parent: client, options: options, ctx: ctx, cancel: cancel,
+	racer := &RaceClient{
+		parent: client, options: options, ctx: ctx, cancel: cancel,
 		changed: make(chan struct{}), sessions: make(map[string]*raceSession), allocated: make(map[*raceSession]struct{}),
-		closeGate: make(chan struct{}, 1)}
+		closeGate: make(chan struct{}, 1),
+	}
 	if client.racers == nil {
 		client.racers = make(map[*RaceClient]struct{})
 	}
@@ -449,8 +452,10 @@ func (racer *RaceClient) borrow(endpoint discovery.Endpoint, generation uint64) 
 		}
 	}
 	endpoint.Addresses = slices.Clone(endpoint.Addresses)
-	lane := &raceSession{endpoint: endpoint, busy: true, base: racer.parent.options.BaseDN,
-		provenance: EndpointProvenance{Source: EndpointDiscovered, Endpoint: Endpoint{Hostname: endpoint.FQDN, Port: endpoint.Port, Addresses: slices.Clone(endpoint.Addresses)}}}
+	lane := &raceSession{
+		endpoint: endpoint, busy: true, base: racer.parent.options.BaseDN,
+		provenance: EndpointProvenance{Source: EndpointDiscovered, Endpoint: Endpoint{Hostname: endpoint.FQDN, Port: endpoint.Port, Addresses: slices.Clone(endpoint.Addresses)}},
+	}
 	racer.allocated[lane] = struct{}{}
 	if racer.options.Mode == RacePooled {
 		racer.sessions[key] = lane
@@ -612,5 +617,7 @@ func (racer *RaceClient) Close(ctx context.Context) error {
 	return result
 }
 
-var _ directory.Searcher = (*RaceClient)(nil)
-var _ directory.UniqueFinder = (*RaceClient)(nil)
+var (
+	_ directory.Searcher     = (*RaceClient)(nil)
+	_ directory.UniqueFinder = (*RaceClient)(nil)
+)

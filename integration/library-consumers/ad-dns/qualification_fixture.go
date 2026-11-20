@@ -9,8 +9,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/otuschhoff/adbind/ad/dns"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/dns"
 )
 
 var qualificationServers = []netip.AddrPort{
@@ -49,8 +50,10 @@ type qualificationFixture struct {
 
 func newQualificationFixture(ctx context.Context) (*qualificationFixture, error) {
 	work, cancel := context.WithCancel(ctx)
-	fixture := &qualificationFixture{ctx: work, cancel: cancel, done: make(chan error, 3),
-		members: []int{1}, recursive: [3]bool{true, true, true}, received: make(chan struct{}, 3)}
+	fixture := &qualificationFixture{
+		ctx: work, cancel: cancel, done: make(chan error, 3),
+		members: []int{1}, recursive: [3]bool{true, true, true}, received: make(chan struct{}, 3),
+	}
 	for range 3 {
 		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 		if err != nil {
@@ -224,8 +227,10 @@ func (fixture *qualificationFixture) dial(ctx context.Context, transport, server
 
 func qualificationSOA(zone string) dnsmessage.Resource {
 	name := dnsmessage.MustNewName(zone)
-	return dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 60},
-		Body: &dnsmessage.SOAResource{NS: name, MBox: name, MinTTL: 60}}
+	return dnsmessage.Resource{
+		Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 60},
+		Body:   &dnsmessage.SOAResource{NS: name, MBox: name, MinTTL: 60},
+	}
 }
 
 func sendQualificationReply(conn *net.UDPConn, peer netip.AddrPort, message dnsmessage.Message) error {
@@ -266,8 +271,10 @@ func (fixture *qualificationFixture) serve(index int, conn *net.UDPConn) error {
 		fixture.sequence++
 		sequence := fixture.sequence
 		fixture.mu.Unlock()
-		message := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, RecursionAvailable: recursive},
-			Questions: request.Questions}
+		message := dnsmessage.Message{
+			Header:    dnsmessage.Header{ID: request.ID, Response: true, RecursionAvailable: recursive},
+			Questions: request.Questions,
+		}
 		header := dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET, TTL: 60}
 		host := func(member int) dnsmessage.Name {
 			return dnsmessage.MustNewName(fmt.Sprintf("dc%d.ad.example.", member))

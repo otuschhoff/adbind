@@ -9,11 +9,12 @@ import (
 	"slices"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/internal/route"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 func srvName(domain, site string) string {
@@ -363,6 +364,7 @@ func minTime(a, b time.Time) time.Time {
 	}
 	return b
 }
+
 func maxTime(a, b time.Time) time.Time {
 	if a.After(b) {
 		return a

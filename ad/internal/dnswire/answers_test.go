@@ -15,10 +15,14 @@ func TestAnswersPreservesOwnerClassOrderAndRawAliasPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: owner, Class: dnsmessage.ClassINET, Type: dnsmessage.TypeA},
-		Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}}}
-	alias := dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: owner, Class: dnsmessage.ClassINET, Type: dnsmessage.TypeCNAME},
-		Body: &dnsmessage.CNAMEResource{CNAME: other}}
+	record := dnsmessage.Resource{
+		Header: dnsmessage.ResourceHeader{Name: owner, Class: dnsmessage.ClassINET, Type: dnsmessage.TypeA},
+		Body:   &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}},
+	}
+	alias := dnsmessage.Resource{
+		Header: dnsmessage.ResourceHeader{Name: owner, Class: dnsmessage.ClassINET, Type: dnsmessage.TypeCNAME},
+		Body:   &dnsmessage.CNAMEResource{CNAME: other},
+	}
 	wrongClass, wrongOwner, second := record, record, record
 	wrongClass.Header.Class = dnsmessage.ClassCHAOS
 	wrongOwner.Header.Name = other

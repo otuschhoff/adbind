@@ -3,10 +3,11 @@ package directory
 import (
 	"errors"
 	"fmt"
-	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"net/mail"
 	"strings"
 	"unicode/utf8"
+
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 var ErrInvalidMail = fmt.Errorf("%w: not a single supported bare mailbox", ErrMalformed)

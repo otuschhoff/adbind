@@ -23,6 +23,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -73,7 +74,7 @@ func publishLinuxDaemon(binary string, body []byte) error {
 	// executable's writable descriptor has closed, so no child inherits it.
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
-	return os.WriteFile(binary, body, 0755)
+	return os.WriteFile(binary, body, 0o755)
 }
 
 type linuxDirectoryFixture struct {
@@ -166,7 +167,7 @@ func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string
 
 	upstream := ldaptest.StartMachine(t, kt, handler)
 	caPath := filepath.Join(filepath.Dir(path), "ca.pem")
-	if err := os.WriteFile(caPath, upstream.CAPEM, 0600); err != nil {
+	if err := os.WriteFile(caPath, upstream.CAPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(path)
@@ -191,12 +192,14 @@ func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string
 	if cacheLimits != "" {
 		lines = append(lines, "cache_limits: "+cacheLimits)
 	}
-	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f := &linuxDirectoryFixture{upstream: upstream, path: path, state: filepath.Join(filepath.Dir(path), "state"),
+	f := &linuxDirectoryFixture{
+		upstream: upstream, path: path, state: filepath.Join(filepath.Dir(path), "state"),
 		url:     "ldap://" + ldapReservation.Addr().String(),
-		observe: observeReservation.Addr().String(), http: &http.Client{Timeout: time.Second}}
+		observe: observeReservation.Addr().String(), http: &http.Client{Timeout: time.Second},
+	}
 	args := []string{"--config", path, "--state-directory", f.state, "--observe-addr", f.observe, "--no-ldap-auto-refresh"}
 	t.Logf("shipped fixture LDAP=%s upstream=%s KDC=%s observe=%s", f.url, upstream.URL, upstream.KDC, f.observe)
 	releaseReservations()
@@ -275,7 +278,7 @@ func (f *linuxDirectoryFixture) replace(t testing.TB, from, to string) {
 	if next == string(body) {
 		t.Fatal("fixture replacement did not change its intended policy")
 	}
-	if err := os.WriteFile(f.path, []byte(next), 0600); err != nil {
+	if err := os.WriteFile(f.path, []byte(next), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.process.cmd.Process.Signal(syscall.SIGHUP); err != nil {

@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 )
 
 func TestCachedDiscoveryProducerHonorsReadProfileBudget(t *testing.T) {

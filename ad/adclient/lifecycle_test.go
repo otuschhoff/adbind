@@ -25,6 +25,7 @@ func (resolver *blockedResolver) LookupSRV(context.Context, string) (string, []*
 	<-resolver.release
 	return "", nil, errors.New("released synthetic resolver")
 }
+
 func (*blockedResolver) LookupHost(context.Context, string) ([]string, error) {
 	return nil, errors.New("unexpected host lookup")
 }
@@ -34,8 +35,10 @@ func TestOwnedCloseCancelsActiveAndQueuedCallsAndReportsBorrowedWork(t *testing.
 	var release sync.Once
 	unblock := func() { release.Do(func() { close(resolver.release) }) }
 	defer unblock()
-	owner, err := NewKeytab(KeytabOptions{Discovery: DiscoveryOptions{Domain: "example.test", Resolver: resolver},
-		Realm: "EXAMPLE.TEST", Principal: "mailer@EXAMPLE.TEST", Keytab: filepath.Join(t.TempDir(), "missing.keytab"), Protection: "gss_seal"})
+	owner, err := NewKeytab(KeytabOptions{
+		Discovery: DiscoveryOptions{Domain: "example.test", Resolver: resolver},
+		Realm:     "EXAMPLE.TEST", Principal: "mailer@EXAMPLE.TEST", Keytab: filepath.Join(t.TempDir(), "missing.keytab"), Protection: "gss_seal",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,12 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/dns"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/dns"
 )
 
-const testDomain = "ad.example"
-const testProbeZone = "recursion.example"
+const (
+	testDomain    = "ad.example"
+	testProbeZone = "recursion.example"
+)
 
 var testBootstrap = netip.MustParseAddrPort("192.0.2.200:53")
 
@@ -81,6 +84,7 @@ func (w *testWorld) count() int {
 	defer w.mu.Unlock()
 	return len(w.requests)
 }
+
 func (w *testWorld) options() Options {
 	return Options{
 		Domain: testDomain, RecursionProbeZone: testProbeZone,
@@ -200,11 +204,13 @@ func (w *testWorld) dial(ctx context.Context, network, address string) (net.Conn
 func testName(value string) dnsmessage.Name {
 	return dnsmessage.MustNewName(strings.TrimSuffix(value, ".") + ".")
 }
+
 func testRR(name string, ttl uint32, body dnsmessage.ResourceBody) dnsmessage.Resource {
 	return dnsmessage.Resource{Header: dnsmessage.ResourceHeader{
 		Name: testName(name), Class: dnsmessage.ClassINET, TTL: ttl,
 	}, Body: body}
 }
+
 func testSOA(zone string, ttl uint32) dnsmessage.Resource {
 	return testRR(zone, ttl, &dnsmessage.SOAResource{
 		NS: testName("ns." + testDomain), MBox: testName("hostmaster." + testDomain), MinTTL: ttl,

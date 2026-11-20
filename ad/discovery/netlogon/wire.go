@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
+
 	"github.com/otuschhoff/adbind/ad/internal/berwire"
 )
 
@@ -166,8 +167,10 @@ func parseNetlogonResponse(data []byte) (*Response, error) {
 	}
 	response := &Response{Opcode: opcode, CommandVersion: netlogonEXVersion, Flags: binary.LittleEndian.Uint32(data[4:8])}
 	copy(response.DomainGUID[:], data[8:netlogonEXHeaderBytes])
-	names := []*string{&response.ForestName, &response.DnsDomainName, &response.ComputerName,
-		&response.DomainName, &response.NetbiosComputerName, &response.UserName, &response.ServerSite, &response.ClientSite}
+	names := []*string{
+		&response.ForestName, &response.DnsDomainName, &response.ComputerName,
+		&response.DomainName, &response.NetbiosComputerName, &response.UserName, &response.ServerSite, &response.ClientSite,
+	}
 	offset := netlogonEXHeaderBytes
 	boundaries := make(map[int]bool)
 	for index, name := range names {

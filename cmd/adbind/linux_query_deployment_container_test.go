@@ -94,7 +94,7 @@ func deploymentRuntime(t *testing.T, profile, kind, path string, conflict bool) 
 
 func deploymentWrite(t *testing.T, path, body string, mode os.FileMode) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte(body), mode); err != nil {
@@ -105,7 +105,7 @@ func deploymentWrite(t *testing.T, path, body string, mode os.FileMode) {
 func deploymentNSSConfig(t *testing.T, provider string) {
 	t.Helper()
 	deploymentWrite(t, "/etc/nsswitch.conf",
-		"passwd: "+provider+"\ngroup: "+provider+"\nshadow: files\nhosts: files\nservices: files\n", 0644)
+		"passwd: "+provider+"\ngroup: "+provider+"\nshadow: files\nhosts: files\nservices: files\n", 0o644)
 }
 
 func deploymentNSS(t *testing.T, kind, name string, uid uint32, bypass bool) deploymentNSSResult {
@@ -249,9 +249,11 @@ func deploymentOriginalDirectories(t *testing.T, id string) {
 		// the other frozen monitors use the explicitly configured root user.
 		uid, gid = 0, 0
 	}
-	for _, path := range []string{"/var/lib/sss", "/var/lib/sss/db", "/var/lib/sss/mc",
-		"/var/lib/sss/pipes", "/var/lib/sss/pipes/private", "/var/log/sssd", "/run/sssd"} {
-		if err := os.MkdirAll(path, 0755); err != nil {
+	for _, path := range []string{
+		"/var/lib/sss", "/var/lib/sss/db", "/var/lib/sss/mc",
+		"/var/lib/sss/pipes", "/var/lib/sss/pipes/private", "/var/log/sssd", "/run/sssd",
+	} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chown(path, uid, gid); err != nil {
@@ -273,7 +275,7 @@ func deploymentNSSRehearsal(t *testing.T, id, kind, provider, path string) {
 	t.Helper()
 	name, group := "alice@example.test", "extra@example.test"
 	members := []string{"alice@example.test", "bob@example.test"}
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if kind == "winbind" {
@@ -398,7 +400,7 @@ func TestLinuxQueryDeploymentProcess(t *testing.T) {
 	defer stop()
 	fixture := deploymentRuntime(t, id, "sssd-nss", "/var/lib/sss/pipes/nss", false)
 	ready := filepath.Join("/work", fmt.Sprintf("candidate-ready-%d", os.Getpid()))
-	file, err := os.OpenFile(ready, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	file, err := os.OpenFile(ready, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +554,7 @@ func deploymentExtensions(t *testing.T, id string, receipt *deploymentReceipt) {
 		}
 		receipt.ExtensionHashes["userdbctl"] = tuple.UserDBCTL.SHA256
 		path := "/run/systemd/userdb/io.adbind.UserDatabase"
-		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		deploymentSocketAbsent(t, path)
@@ -631,11 +633,13 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("compile public libc deployment caller: %v\n%s", err, output)
 	}
-	receipt := deploymentReceipt{Schema: 1, Scope: contract.Scope, Profile: id, ImageID: contract.Images[id],
+	receipt := deploymentReceipt{
+		Schema: 1, Scope: contract.Scope, Profile: id, ImageID: contract.Images[id],
 		CandidateSHA256: deploymentHash(t, "/candidate", "", 2),
 		ClientSHA256:    deploymentHash(t, "/work/nss-client", "", class), ELFClass: class, Race: race,
 		SourceSHA256: deploymentHash(t, "/deployment-client.c", "", 0), Toolchain: runtime.Version(),
-		ExtensionHashes: make(map[string]string)}
+		ExtensionHashes: make(map[string]string),
+	}
 
 	originals := make(map[string][]byte)
 	modes := make(map[string]os.FileMode)
@@ -684,10 +688,10 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		"alice@example.test:x:40001:40002:local-collision:/nonexistent:/bin/false\n"+
 		"EXAMPLE\\alice:x:40001:40002:local-collision:/nonexistent:/bin/false\n"+
 		"lq-fallback@example.test:x:40003:40002:local-fallback:/nonexistent:/bin/false\n"+
-		"EXAMPLE\\lq-fallback:x:40003:40002:local-fallback:/nonexistent:/bin/false\n", 0644)
+		"EXAMPLE\\lq-fallback:x:40003:40002:local-fallback:/nonexistent:/bin/false\n", 0o644)
 	deploymentWrite(t, "/etc/group", string(originals["/etc/group"])+
 		"primary:x:21001:alice,bob\nextra:x:21002:alice,bob\nlq-local:x:30001:\n"+
-		"extra@example.test:x:40002:lq-local\nEXAMPLE\\extra:x:40002:lq-local\n", 0644)
+		"extra@example.test:x:40002:lq-local\nEXAMPLE\\extra:x:40002:lq-local\n", 0o644)
 	// Extracted vendor client images may lack the service account normally
 	// created by the original SSSD package's installation scripts.
 	for _, entry := range []struct{ path, line string }{
@@ -702,14 +706,14 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 			if bytes.Contains(current, []byte(":49000:")) {
 				t.Fatal("synthetic SSSD service ID conflicts with an image account")
 			}
-			deploymentWrite(t, entry.path, string(current)+entry.line, 0644)
+			deploymentWrite(t, entry.path, string(current)+entry.line, 0o644)
 		}
 	}
 	deploymentNSSConfig(t, "files")
 	configPath := "/run/lq082-original/sssd.conf"
 	deploymentWrite(t, configPath, "[sssd]\nconfig_file_version = 2\nuser = root\nservices = nss\ndomains = example.test\n"+
 		"[nss]\nmemcache_timeout = 600\n[domain/example.test]\nid_provider = proxy\nproxy_lib_name = files\n"+
-		"auth_provider = none\naccess_provider = permit\nresolver_provider = none\nuse_fully_qualified_names = true\n", 0600)
+		"auth_provider = none\naccess_provider = permit\nresolver_provider = none\nuse_fully_qualified_names = true\n", 0o600)
 	deploymentOriginalDirectories(t, id)
 	version := exec.CommandContext(t.Context(), frozen.Binaries["sssd"].Path, "--version")
 	output, err := version.CombinedOutput()
@@ -724,7 +728,7 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		deploymentWrite(t, configPath, strings.ReplaceAll(string(body), "config_file_version = 2\n", ""), 0600)
+		deploymentWrite(t, configPath, strings.ReplaceAll(string(body), "config_file_version = 2\n", ""), 0o600)
 	}
 	original := launchLinuxProcess(t, frozen.Binaries["sssd"].Path,
 		[]string{"-i", "-c", configPath, "--logger=stderr"}, nil, "")
@@ -750,7 +754,7 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		if err := os.Chown(path, 0, 0); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(path, 0755); err != nil {
+		if err := os.Chmod(path, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

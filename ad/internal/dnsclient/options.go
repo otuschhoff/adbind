@@ -10,8 +10,10 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
-var ErrCorrupt = errors.New("corrupt DNS wire cache entry")
-var ErrNotFound = errors.New("no discovery candidates")
+var (
+	ErrCorrupt  = errors.New("corrupt DNS wire cache entry")
+	ErrNotFound = errors.New("no discovery candidates")
+)
 
 // NegativeCacheable requires every aggregate cause to establish absence;
 // temporary, timed-out and mixed transport failures cannot retire routes.

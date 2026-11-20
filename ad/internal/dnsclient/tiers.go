@@ -21,7 +21,8 @@ type Tiers struct {
 
 // NewServerTierManager creates a new server tier manager.
 func NewTiers(fallbackWait time.Duration, log func(string, string, ...any)) *Tiers {
-	return &Tiers{log: log,
+	return &Tiers{
+		log:           log,
 		domainServers: make(map[string][]string),
 		siteServers:   make(map[string][]string),
 		siteName:      make(map[string]string),

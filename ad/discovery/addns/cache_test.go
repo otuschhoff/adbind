@@ -14,11 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	adns "github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 type cacheQuestion struct {
@@ -301,6 +302,7 @@ func (f *cacheFixture) count() int {
 	defer f.mu.Unlock()
 	return len(f.queries)
 }
+
 func (f *cacheFixture) setHook(hook func(context.Context, cacheQuestion, *dnsmessage.Message) error) {
 	f.mu.Lock()
 	f.hook = hook
@@ -364,9 +366,13 @@ func (f *cacheFixture) dial(ctx context.Context, network, server string) (net.Co
 }
 
 func cacheSOA(ttl uint32) dnsmessage.Resource {
-	return dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("example.test."),
-		Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: ttl},
-		Body: &dnsmessage.SOAResource{NS: dnsmessage.MustNewName("ns.example.test."), MBox: dnsmessage.MustNewName("hostmaster.example.test."), MinTTL: ttl}}
+	return dnsmessage.Resource{
+		Header: dnsmessage.ResourceHeader{
+			Name: dnsmessage.MustNewName("example.test."),
+			Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: ttl,
+		},
+		Body: &dnsmessage.SOAResource{NS: dnsmessage.MustNewName("ns.example.test."), MBox: dnsmessage.MustNewName("hostmaster.example.test."), MinTTL: ttl},
+	}
 }
 
 func cachedLocator(t *testing.T, resolver *Resolver, site string, hook func(discovery.InventoryEvent)) *discovery.Locator {

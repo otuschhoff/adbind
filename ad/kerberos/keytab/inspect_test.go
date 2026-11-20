@@ -25,7 +25,7 @@ func TestInspect(t *testing.T) {
 	}
 	defer clear(body)
 	path := filepath.Join(t.TempDir(), "keytab")
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	metadata, err := Inspect(path)
@@ -41,7 +41,7 @@ func TestInspect(t *testing.T) {
 	if err != nil || again[0].Components[0] != "WEBHOST$" {
 		t.Fatal("metadata aliases later inspection", again, err)
 	}
-	if err := os.Chmod(path, 0644); err != nil {
+	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if metadata, err := Inspect(path); err == nil || metadata != nil {

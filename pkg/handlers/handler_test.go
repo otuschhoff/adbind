@@ -11,6 +11,7 @@ import (
 	"time"
 
 	goLDAP "github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldap"
@@ -47,6 +48,7 @@ func (source legacyReadFixture) GetUserBySID(sid string) (*ldap.UserInfo, error)
 	}
 	return source.GetUserByName(name)
 }
+
 func (legacyReadFixture) LookupName(name string) (string, int, error) {
 	if name != "longusername" {
 		return "", 0, errors.New("name not found")

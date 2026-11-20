@@ -24,12 +24,14 @@ func TestAutomountLeaseFencesPublicationWithoutBlockingIdentity(t *testing.T) {
 	}
 	var disposed atomic.Int32
 	manager := NewLinux(func(context.Context, *config.Config) (Candidate, error) {
-		return Candidate{Handler: &testHandler{}, Ready: func() bool { return true }, Retire: func() {},
+		return Candidate{
+			Handler: &testHandler{}, Ready: func() bool { return true }, Retire: func() {},
 			Close:       func() error { disposed.Add(1); return nil },
 			MachineRead: func(context.Context) (automount.Session, error) { return nil, automount.ErrSession },
 			ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
 			ForwardDNS:  func(context.Context, []byte) ([]byte, error) { return nil, nil },
-			ForwardKRB:  func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil }}, nil
+			ForwardKRB:  func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil },
+		}, nil
 	})
 	defer manager.Close(context.Background())
 	source := func(context.Context) (Snapshot, error) { return snapshot, nil }

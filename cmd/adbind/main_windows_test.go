@@ -13,16 +13,17 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
-	"golang.org/x/sys/windows"
 )
 
 func foregroundFixture(t *testing.T) (string, string) {
 	t.Helper()
 	root := t.TempDir()
 	path := filepath.Join(root, "config.yaml")
-	if err := os.WriteFile(path, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path, filepath.Join(root, "state")

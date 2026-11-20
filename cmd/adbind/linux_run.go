@@ -13,16 +13,18 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
-	"github.com/spf13/cobra"
 )
 
 func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts linuxRuntimeOptions,
 	template ldapclient.Config, bootstrap domain.BootstrapOptions, spn, fallback string,
-	authRace, passwordCache, logDuration, logStats bool, statsInterval time.Duration) (err error) {
+	authRace, passwordCache, logDuration, logStats bool, statsInterval time.Duration,
+) (err error) {
 	path, err = filepath.Abs(path)
 	if err != nil {
 		return err

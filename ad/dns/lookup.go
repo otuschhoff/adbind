@@ -9,8 +9,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 )
 
 func malformedName(err error) error {

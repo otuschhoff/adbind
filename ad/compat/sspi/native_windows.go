@@ -7,8 +7,10 @@ import (
 	core "github.com/otuschhoff/adbind/ad/internal/sspi"
 )
 
-type Session = core.Session
-type Attributes = core.Attributes
+type (
+	Session    = core.Session
+	Attributes = core.Attributes
+)
 
 func Acquire(ctx context.Context) (*Session, error)  { return core.Acquire(ctx) }
 func NativeString(pointer *uint16) (string, error)   { return core.NativeString(pointer) }

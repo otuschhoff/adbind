@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/otuschhoff/adbind/ad/dns"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/ad/dns"
 )
 
 func TestHostPoliciesSeparateBootstrapAndApplication(t *testing.T) {
@@ -50,8 +51,10 @@ func TestHostPoliciesSeparateBootstrapAndApplication(t *testing.T) {
 }
 
 func TestHostPoliciesValidateBeforeLazyBootstrap(t *testing.T) {
-	options := Options{Domain: "example.test", QualificationPolicy: QualificationOptimistic,
-		DNS: dns.Options{HostPolicies: dns.HostPolicies{Diagnostic: dns.HostPolicy{OnTimeout: 255}}}}
+	options := Options{
+		Domain: "example.test", QualificationPolicy: QualificationOptimistic,
+		DNS: dns.Options{HostPolicies: dns.HostPolicies{Diagnostic: dns.HostPolicy{OnTimeout: 255}}},
+	}
 	if client, err := New(options); !errors.Is(err, ErrInvalidOptions) || client != nil {
 		t.Fatal("lazy bootstrap accepted invalid phase policy", client, err)
 	}

@@ -39,8 +39,10 @@ func externalFixture(t *testing.T) (Options, *fixture, *credentials.CCache) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { credential.EraseCredentialExport(snapshot) })
-	return Options{CCache: filepath.Join(t.TempDir(), "external.ccache"), SourceMethods: []Source{SourceCCache},
-		KDCProvider: owner.options.KDCProvider, DialContext: peer.dial}, peer, snapshot
+	return Options{
+		CCache: filepath.Join(t.TempDir(), "external.ccache"), SourceMethods: []Source{SourceCCache},
+		KDCProvider: owner.options.KDCProvider, DialContext: peer.dial,
+	}, peer, snapshot
 }
 
 func writeExternal(t *testing.T, path string, snapshot *credentials.CCache) []byte {
@@ -50,12 +52,12 @@ func writeExternal(t *testing.T, path string, snapshot *credentials.CCache) []by
 		t.Fatal(err)
 	}
 	temporary := path + ".new"
-	if err := os.WriteFile(temporary, body, 0400); err != nil {
+	if err := os.WriteFile(temporary, body, 0o400); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
 		// The external producer must clear Windows' read-only attribute to replace its own file.
-		if err := os.Chmod(path, 0600); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Chmod(path, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(err)
 		}
 	}
@@ -260,7 +262,7 @@ func TestKeytabPrincipalDiscoveryAndApplicationSelection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, body, 0600); err != nil {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		clear(body)

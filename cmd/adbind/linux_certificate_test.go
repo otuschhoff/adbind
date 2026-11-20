@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/ldapcert"
 	"github.com/spf13/cobra"
+
+	"github.com/otuschhoff/adbind/pkg/ldapcert"
 )
 
 func certificateCommand(t *testing.T, path, state string, renew bool, flag string) ([]byte, string, error) {
@@ -66,7 +67,7 @@ func TestLinuxOfflineCertificateOwnershipAndExplicitRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(target)
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatal("identity is not private", err)
 	}
 	second, _, err := certificateCommand(t, path, state, false, "print-ldap-certificate")
@@ -107,12 +108,12 @@ func TestLinuxSuppliedCertificateManagementFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicPath := filepath.Join(root, "public.pem")
-	if err := os.WriteFile(publicPath, material.PublicPEM, 0644); err != nil {
+	if err := os.WriteFile(publicPath, material.PublicPEM, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	body := []byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\nlisteners:\n" +
 		"  ldap:\n    enabled: true\n    tls_certificate: " + publicPath + "\n    tls_private_key: " + material.Path + "\n")
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	state := filepath.Join(root, "state")
@@ -123,13 +124,13 @@ func TestLinuxSuppliedCertificateManagementFailsClosed(t *testing.T) {
 	if out, _, err := certificateCommand(t, path, state, true, ""); err == nil || len(out) != 0 {
 		t.Fatal("supplied identity was implicitly renewed", err)
 	}
-	if err := os.Chmod(material.Path, 0644); err != nil {
+	if err := os.Chmod(material.Path, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if out, _, err := certificateCommand(t, path, state, false, ""); err == nil || len(out) != 0 {
 		t.Fatal("non-private supplied key accepted", err)
 	}
-	if err := os.Chmod(material.Path, 0600); err != nil {
+	if err := os.Chmod(material.Path, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	symlink := filepath.Join(root, "redirect.pem")
@@ -137,7 +138,7 @@ func TestLinuxSuppliedCertificateManagementFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	body = bytes.ReplaceAll(body, []byte(publicPath), []byte(symlink))
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, _, err := certificateCommand(t, path, state, false, ""); err == nil || len(out) != 0 {
@@ -148,7 +149,7 @@ func TestLinuxSuppliedCertificateManagementFailsClosed(t *testing.T) {
 func TestLinuxExpiredIdentityRequiresExplicitRenewal(t *testing.T) {
 	_, path := runtimeFixture(t, false, true)
 	state := filepath.Join(filepath.Dir(path), "state")
-	if err := os.Mkdir(state, 0700); err != nil {
+	if err := os.Mkdir(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	directory := filepath.Join(state, "ldap")

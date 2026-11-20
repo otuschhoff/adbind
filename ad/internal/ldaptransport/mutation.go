@@ -217,5 +217,7 @@ func mutationOctet(packet *ber.Packet) bool {
 	return ok && packet.ClassType == ber.ClassUniversal && packet.TagType == ber.TypePrimitive && packet.Tag == ber.TagOctetString
 }
 
-var ErrMutationOutcomeUnknown = errors.New("LDAP mutation may have been applied; reconciliation required")
-var ErrMutationReferral = errors.New("LDAP mutation referral rejected")
+var (
+	ErrMutationOutcomeUnknown = errors.New("LDAP mutation may have been applied; reconciliation required")
+	ErrMutationReferral       = errors.New("LDAP mutation referral rejected")
+)

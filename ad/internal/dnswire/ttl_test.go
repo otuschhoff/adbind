@@ -29,8 +29,10 @@ func TestAnswerLifetimeBounds(t *testing.T) {
 		{"servfail", dnsmessage.RCodeServerFailure, false, 0, true, 300, 300, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			message := &dnsmessage.Message{Header: dnsmessage.Header{RCode: test.rcode},
-				Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("source.example.test."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+			message := &dnsmessage.Message{
+				Header:    dnsmessage.Header{RCode: test.rcode},
+				Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("source.example.test."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
+			}
 			if test.alias {
 				message.Answers = []dnsmessage.Resource{{
 					Header: dnsmessage.ResourceHeader{Name: message.Questions[0].Name, Type: dnsmessage.TypeCNAME, TTL: test.aliasTTL},

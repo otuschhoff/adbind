@@ -10,10 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	transportconn "github.com/otuschhoff/adbind/ad/internal/conn"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 const (
@@ -184,8 +185,10 @@ func (client *Client) SetServers(input []netip.AddrPort) error {
 func (client *Client) Snapshot() Snapshot {
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	result := Snapshot{Generation: client.generation, Closed: client.closed,
-		ActiveOperations: len(client.active), ActiveAttempts: client.budget.Active()}
+	result := Snapshot{
+		Generation: client.generation, Closed: client.closed,
+		ActiveOperations: len(client.active), ActiveAttempts: client.budget.Active(),
+	}
 	for _, current := range client.order {
 		result.Servers = append(result.Servers, EndpointState{current.server, current.failures, current.next})
 	}
@@ -209,8 +212,10 @@ func (client *Client) begin(ctx context.Context) (*operation, error) {
 		return nil, ErrCapacity
 	}
 	work, cancel := context.WithTimeout(ctx, client.options.Timeout)
-	current := &operation{ctx: work, cancel: cancel, plan: slices.Clone(client.order),
-		used: make(map[*endpoint]struct{}), meta: Metadata{Generation: client.generation}, hostPolicy: policy}
+	current := &operation{
+		ctx: work, cancel: cancel, plan: slices.Clone(client.order),
+		used: make(map[*endpoint]struct{}), meta: Metadata{Generation: client.generation}, hostPolicy: policy,
+	}
 	if policy, ok := dnswire.Policy(ctx); ok {
 		current.plan = nil
 		if policy.InventoryGeneration >= client.ownedGeneration {
@@ -432,8 +437,10 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 	if trace, ok := dnswire.Trace(ctx); ok && result.err != nil &&
 		!errors.Is(result.err, ErrNotFound) && !errors.Is(result.err, ErrNoData) &&
 		!errors.Is(result.err, context.Canceled) && externalQuestion(policy, result.message, query, client.options.MaxAliases) {
-		event := dnswire.FailureEvidence{QuestionID: trace.QuestionID, Server: target.server,
-			Address: result.peer.Address, Transport: result.peer.Transport, Kind: failureKind(result.err, result.message)}
+		event := dnswire.FailureEvidence{
+			QuestionID: trace.QuestionID, Server: target.server,
+			Address: result.peer.Address, Transport: result.peer.Transport, Kind: failureKind(result.err, result.message),
+		}
 		if result.message != nil {
 			event.RCode, event.HasResponse = result.message.RCode, true
 		}
@@ -598,8 +605,10 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (resp
 		if questionID == 0 {
 			questionID = dnswire.ObservationID()
 		}
-		summary = SummaryEvent{Scope: observe.ScopeFromContext(work), LookupID: current.lookupID, QuestionID: questionID,
-			Operation: current.stage, Purpose: summaryPurpose(work), Name: query.Name.String(), Type: query.Type}
+		summary = SummaryEvent{
+			Scope: observe.ScopeFromContext(work), LookupID: current.lookupID, QuestionID: questionID,
+			Operation: current.stage, Purpose: summaryPurpose(work), Name: query.Name.String(), Type: query.Type,
+		}
 		defer func() {
 			summary.ServersQueried, summary.Attempts = counts.Snapshot()
 			summary.Duration, summary.Outcome = time.Since(started), summaryOutcome(resultErr)
@@ -628,8 +637,10 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (resp
 					summary.Winner = summaryResponse(result)
 					summary.Responses = []SummaryResponse{summary.Winner}
 				}
-				client.options.Hooks.Exchanged(current.ctx, observe.ExchangeEvent{Protocol: "dns", Request: query.Type.String(),
-					Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport}, result.started, nil)
+				client.options.Hooks.Exchanged(current.ctx, observe.ExchangeEvent{
+					Protocol: "dns", Request: query.Type.String(),
+					Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport,
+				}, result.started, nil)
 				return true
 			}
 			failure := Failure{Stage: "query", Kind: query.Type, Server: result.endpoint.server, Cause: result.err}
@@ -664,8 +675,10 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (resp
 			}
 			current.used[result.endpoint] = struct{}{}
 			current.meta.Answers = append(current.meta.Answers, Answer{result.endpoint.server, query.Type, current.meta.Generation})
-			client.options.Hooks.Exchanged(current.ctx, observe.ExchangeEvent{Protocol: "dns", Request: query.Type.String(),
-				Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport}, result.started, nil)
+			client.options.Hooks.Exchanged(current.ctx, observe.ExchangeEvent{
+				Protocol: "dns", Request: query.Type.String(),
+				Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport,
+			}, result.started, nil)
 		}
 		if len(summary.Responses) == 1 {
 			summary.Winner = summary.Responses[0]

@@ -12,7 +12,7 @@ func TestReadRegularFileBounds(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "bundle.pem")
 	body := []byte("public trust material")
-	if err := os.WriteFile(path, body, 0644); err != nil {
+	if err := os.WriteFile(path, body, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, limit := range []int64{0, -1, math.MaxInt64, int64(len(body) - 1)} {

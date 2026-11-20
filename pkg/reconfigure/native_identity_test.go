@@ -16,10 +16,12 @@ func TestNativeExplicitStateRuntimeRejectsAccountChangeWithoutOptionalBlocks(t *
 	var prepares int
 	manager := NewLinux(func(context.Context, *config.Config) (Candidate, error) {
 		prepares++
-		return Candidate{Handler: &testHandler{}, Ready: func() bool { return true },
+		return Candidate{
+			Handler: &testHandler{}, Ready: func() bool { return true },
 			Retire: func() {}, ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
 			ForwardDNS: func(context.Context, []byte) ([]byte, error) { return nil, nil },
-			ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil }}, nil
+			ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil },
+		}, nil
 	})
 	defer manager.Close(context.Background())
 	path, _, _ := linuxSourceFixture(t)

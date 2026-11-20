@@ -196,5 +196,4 @@ func TestInvalidDiscoveryMethodsFailConstruction(t *testing.T) {
 			t.Fatal("invalid allowlist accepted", options)
 		}
 	}
-
 }

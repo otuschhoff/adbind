@@ -24,9 +24,11 @@ func WriteFrame(writer io.Writer, payload []byte) error   { return kdc.WriteFram
 func Forward(ctx context.Context, payload []byte, candidate, transport string, options Options) ([]byte, error) {
 	return kdc.Forward(ctx, payload, candidate, transport, options)
 }
+
 func Race(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string, options Options) ([]byte, string, string, error) {
 	return kdc.Race(ctx, payload, candidates, realm, reqType, transport, options)
 }
+
 func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(context.Context, string) ([]string, error), options Options) (*http.Response, error) {
 	return kdc.ProxyRoundTrip(ctx, request, provider, options)
 }

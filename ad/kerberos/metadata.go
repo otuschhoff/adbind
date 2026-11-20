@@ -134,16 +134,20 @@ func unavailableEnctype(reason MetadataReason) EnctypeMetadata {
 }
 
 func unavailableContext(reason MetadataReason) ContextMetadata {
-	return ContextMetadata{ValidFrom: unavailable[time.Time](reason), Expires: unavailable[time.Time](reason),
-		AlgorithmID: unavailable[uint32](reason), Name: unavailable[string](reason), KeyBits: unavailable[int](reason)}
+	return ContextMetadata{
+		ValidFrom: unavailable[time.Time](reason), Expires: unavailable[time.Time](reason),
+		AlgorithmID: unavailable[uint32](reason), Name: unavailable[string](reason), KeyBits: unavailable[int](reason),
+	}
 }
 
 func unavailableMetadata(reason MetadataReason) TicketMetadata {
-	return TicketMetadata{Service: unavailable[string](reason), Realm: unavailable[string](reason),
+	return TicketMetadata{
+		Service: unavailable[string](reason), Realm: unavailable[string](reason),
 		TicketEncryption: unavailableEnctype(reason), SessionKey: unavailableEnctype(reason),
 		AuthTime: unavailable[time.Time](reason), StartTime: unavailable[time.Time](reason),
 		ValidFrom: unavailable[time.Time](reason), EndTime: unavailable[time.Time](reason),
-		RenewUntil: unavailable[time.Time](reason), Context: unavailableContext(reason)}
+		RenewUntil: unavailable[time.Time](reason), Context: unavailableContext(reason),
+	}
 }
 
 func enctypeMetadata(id int32, provenance MetadataProvenance) EnctypeMetadata {

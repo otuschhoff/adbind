@@ -9,10 +9,11 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/addns/internal/topology"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 type operation struct {
@@ -92,9 +93,11 @@ func New(options Options) (*Client, error) {
 	if options.BootstrapMethods != nil {
 		options.BootstrapMethods = append([]BootstrapMethod{}, options.BootstrapMethods...)
 	}
-	return &Client{options: options, topology: owner, budget: budget,
+	return &Client{
+		options: options, topology: owner, budget: budget,
 		active: make(map[*operation]struct{}), drained: make(chan struct{}),
-		poolTokens: make(map[netip.AddrPort]uint64)}, nil
+		poolTokens: make(map[netip.AddrPort]uint64),
+	}, nil
 }
 
 func (client *Client) begin(ctx context.Context, control bool) (*operation, error) {
@@ -326,10 +329,12 @@ func (client *Client) Refresh(ctx context.Context) (answer TopologyResult, resul
 }
 
 func topologyResult(snapshot topology.Snapshot) TopologyResult {
-	result := TopologyResult{Generation: snapshot.Generation, Candidates: snapshot.Candidates, Qualified: snapshot.Qualified,
+	result := TopologyResult{
+		Generation: snapshot.Generation, Candidates: snapshot.Candidates, Qualified: snapshot.Qualified,
 		Unverified: snapshot.Unverified, Retired: snapshot.Retired, LastProbes: snapshot.LastProbes, LastAttempts: snapshot.LastAttempts,
 		MembershipComplete: snapshot.MembershipComplete, LastAttempt: snapshot.LastAttempt, LastSuccess: snapshot.LastSuccess,
-		NextRefresh: snapshot.NextRefresh, NextRetry: snapshot.NextRetry, LastError: snapshot.LastError}
+		NextRefresh: snapshot.NextRefresh, NextRetry: snapshot.NextRetry, LastError: snapshot.LastError,
+	}
 	for _, server := range snapshot.Servers {
 		result.Servers = append(result.Servers, Server{server.Address, server.Token, server.QualifiedAt, server.MembershipAt, server.AddressAt, server.Expires})
 	}

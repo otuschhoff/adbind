@@ -71,8 +71,10 @@ func (policies HostPolicies) ForPurpose(purpose SummaryPurpose) (HostPolicy, err
 
 // Validate checks all purposes, including those whose network work is lazy.
 func (policies HostPolicies) Validate() error {
-	for _, policy := range []HostPolicy{policies.Application, policies.Discovery, policies.Bootstrap,
-		policies.Qualification, policies.Recursion, policies.Diagnostic} {
+	for _, policy := range []HostPolicy{
+		policies.Application, policies.Discovery, policies.Bootstrap,
+		policies.Qualification, policies.Recursion, policies.Diagnostic,
+	} {
 		if policy.Preference > PreferIPv6 {
 			return fmt.Errorf("%w: unsupported DNS address preference", ErrInvalidOptions)
 		}

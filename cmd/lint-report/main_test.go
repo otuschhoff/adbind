@@ -18,27 +18,37 @@ func TestValidateReport(t *testing.T) {
 		nilaway, unused        int
 	}{
 		{"empty", `{"Issues":[],` + enabled + `}`, "", 0, 0},
-		{"findings",
+		{
+			"findings",
 			`{"Issues":[{"FromLinter":"nilaway"},{"FromLinter":"nilaway"},{"FromLinter":"unused"}],` + enabled + `}`,
-			"", 2, 1},
+			"", 2, 1,
+		},
 		{"syntax", `{`, "decode JSON", 0, 0},
 		{"trailing", `{"Issues":[],` + enabled + `} {}`, "decode JSON", 0, 0},
 		{"missing-envelope", `{}`, "missing complete", 0, 0},
 		{"null-issues", `{"Issues":null,` + enabled + `}`, "missing complete", 0, 0},
-		{"missing-plugin",
+		{
+			"missing-plugin",
 			`{"Issues":[],"Report":{"Linters":[{"Name":"unused","Enabled":true}]}}`,
-			"nilaway was not enabled", 0, 0},
-		{"disabled-plugin",
+			"nilaway was not enabled", 0, 0,
+		},
+		{
+			"disabled-plugin",
 			`{"Issues":[],"Report":{"Linters":[{"Name":"nilaway","Enabled":false}]}}`,
-			"nilaway was not enabled", 0, 0},
+			"nilaway was not enabled", 0, 0,
+		},
 		{"typecheck", `{"Issues":[{"FromLinter":"typecheck"}],` + enabled + `}`, "loading/typechecking failure", 0, 0},
 		{"empty-linter", `{"Issues":[{}],` + enabled + `}`, "non-report analyzer", 0, 0},
-		{"nilaway-error",
+		{
+			"nilaway-error",
 			`{"Issues":[{"FromLinter":"nilaway","Text":"INTERNAL ERROR(s): unsupported construct"}],` + enabled + `}`,
-			"NilAway internal failure", 0, 0},
-		{"nilaway-panic",
+			"NilAway internal failure", 0, 0,
+		},
+		{
+			"nilaway-panic",
 			`{"Issues":[{"FromLinter":"nilaway","Text":"INTERNAL PANIC: failure"}],` + enabled + `}`,
-			"NilAway internal failure", 0, 0},
+			"NilAway internal failure", 0, 0,
+		},
 		{"analyzer-error", `{"Issues":[],"Report":{"Error":"synthetic failure"}}`, "analyzer error: synthetic failure", 0, 0},
 		{"warning", `{"Issues":[],"Report":{"Warnings":[{"Text":"partial analysis"}]}}`, "partial analysis", 0, 0},
 	} {
@@ -69,12 +79,12 @@ func TestRun(t *testing.T) {
 	dir := t.TempDir()
 	configPath, reportPath := filepath.Join(dir, "config.yml"), filepath.Join(dir, "report.json")
 	config := []byte("linters:\n  default: none\n  enable: [nilaway, unused]\n")
-	if err := os.WriteFile(configPath, config, 0600); err != nil {
+	if err := os.WriteFile(configPath, config, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	body := `{"Issues":[{"FromLinter":"nilaway"}],"Report":{"Linters":[
 		{"Name":"nilaway","Enabled":true},{"Name":"unused","Enabled":true}]}}`
-	if err := os.WriteFile(reportPath, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(reportPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"-config", configPath, "-report", reportPath}

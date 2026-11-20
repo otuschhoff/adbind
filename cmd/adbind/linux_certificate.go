@@ -9,11 +9,12 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapcert"
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 )
 
 func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bool) (err error) {
@@ -64,8 +65,10 @@ func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bo
 		return err
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
-	opts := ldapcert.Options{Directory: filepath.Join(state, "ldap"),
-		CertificateFile: settings.Proxy.LDAP.TLSCertificate, KeyFile: settings.Proxy.LDAP.TLSPrivateKey, Renew: renew}
+	opts := ldapcert.Options{
+		Directory:       filepath.Join(state, "ldap"),
+		CertificateFile: settings.Proxy.LDAP.TLSCertificate, KeyFile: settings.Proxy.LDAP.TLSPrivateKey, Renew: renew,
+	}
 	address, err := netip.ParseAddr(settings.Proxy.LDAP.Address)
 	if err != nil {
 		return err

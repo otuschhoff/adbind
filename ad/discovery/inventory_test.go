@@ -32,6 +32,7 @@ func TestPublicInventoryDeclarations(t *testing.T) {
 		}
 	}
 }
+
 func TestInventoryIsReadOnlyOwnedAndReportsAdvertisementsRetirement(t *testing.T) {
 	var phase, calls atomic.Int32
 	var mu sync.Mutex
@@ -45,8 +46,10 @@ func TestInventoryIsReadOnlyOwnedAndReportsAdvertisementsRetirement(t *testing.T
 			if phase.Load() == 1 || phase.Load() == 3 {
 				return []*net.SRV{fixtureSRV("dc2.example.test", 1389)}, nil
 			}
-			return []*net.SRV{fixtureSRV("dc1.example.test", 1389), fixtureSRV("dc2.example.test", 2389),
-				fixtureSRV("unresolved.example.test", 3389)}, nil
+			return []*net.SRV{
+				fixtureSRV("dc1.example.test", 1389), fixtureSRV("dc2.example.test", 2389),
+				fixtureSRV("unresolved.example.test", 3389),
+			}, nil
 		},
 		host: func(_ context.Context, name string) ([]string, error) {
 			calls.Add(1)

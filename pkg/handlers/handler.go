@@ -10,6 +10,7 @@ import (
 	"time"
 
 	gldap "github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -355,43 +356,57 @@ func (b domainBackend) GetDomainSID() (string, error) {
 	}
 	return string(sid), nil
 }
+
 func (b domainBackend) AuthenticateUser(username, password string) error {
 	return b.domainObj.AuthenticateUser(username, password)
 }
+
 func (b domainBackend) GetUserByName(username string) (*ldapclient.UserInfo, error) {
 	return b.domainObj.GetUser(username)
 }
+
 func (b domainBackend) GetUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
 	return b.domainObj.GetUserByUID(uid)
 }
+
 func (b domainBackend) GetGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
 	return b.domainObj.GetGroup(groupname)
 }
+
 func (b domainBackend) GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 	return b.domainObj.GetGroupByGID(gid)
 }
+
 func (b domainBackend) ListUsers() ([]*ldapclient.UserInfo, error) { return b.domainObj.ListUsers() }
+
 func (b domainBackend) ListGroups() ([]*ldapclient.GroupInfo, error) {
 	return b.domainObj.ListGroups()
 }
+
 func (b domainBackend) GetUserGroups(username string) ([]uint32, error) {
 	return b.domainObj.GetUserGroups(username)
 }
+
 func (b domainBackend) GetUserBySID(sid string) (*ldapclient.UserInfo, error) {
 	return b.domainObj.GetUserBySID(sid)
 }
+
 func (b domainBackend) GetUserSIDsBySID(sid string) ([]string, error) {
 	return b.domainObj.GetUserSIDsBySID(sid)
 }
+
 func (b domainBackend) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 	return b.domainObj.GetUserAliasSIDsBySID(sid)
 }
+
 func (b domainBackend) GetComputerSID(hostname string) (string, error) {
 	return b.domainObj.GetComputerSID(hostname)
 }
+
 func (b domainBackend) LookupSID(sid string) (name string, accountType int, err error) {
 	return b.domainObj.LookupSID(sid)
 }
+
 func (b domainBackend) LookupName(name string) (sid string, accountType int, err error) {
 	return b.domainObj.LookupName(name)
 }
@@ -413,15 +428,19 @@ func (b adBackend) AuthenticateUser(username, password string) error {
 	}
 	return b.adClient.AuthenticateUser(username, password)
 }
+
 func (b adBackend) GetUserByName(username string) (*ldapclient.UserInfo, error) {
 	return b.adClient.GetUserByName(username)
 }
+
 func (b adBackend) GetUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
 	return b.adClient.GetUserByUID(uid)
 }
+
 func (b adBackend) GetGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
 	return b.adClient.GetGroupByName(groupname)
 }
+
 func (b adBackend) GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 	return b.adClient.GetGroupByGID(gid)
 }
@@ -430,21 +449,27 @@ func (b adBackend) ListGroups() ([]*ldapclient.GroupInfo, error) { return b.adCl
 func (b adBackend) GetUserGroups(username string) ([]uint32, error) {
 	return b.adClient.GetUserGroups(username)
 }
+
 func (b adBackend) GetUserBySID(sid string) (*ldapclient.UserInfo, error) {
 	return b.adClient.GetUserBySID(sid)
 }
+
 func (b adBackend) GetUserSIDsBySID(sid string) ([]string, error) {
 	return b.adClient.GetUserSIDsBySID(sid)
 }
+
 func (b adBackend) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 	return b.adClient.GetUserAliasSIDsBySID(sid)
 }
+
 func (b adBackend) GetComputerSID(hostname string) (string, error) {
 	return b.adClient.GetComputerSID(hostname)
 }
+
 func (b adBackend) LookupSID(sid string) (name string, accountType int, err error) {
 	return b.adClient.LookupSID(sid)
 }
+
 func (b adBackend) LookupName(name string) (sid string, accountType int, err error) {
 	return b.adClient.LookupName(name)
 }
@@ -474,15 +499,19 @@ type legacyBackend struct{ adldap.Client }
 func (legacyBackend) GetNetbiosName() (string, error) {
 	return "", fmt.Errorf("legacy facade has no domain metadata")
 }
+
 func (legacyBackend) GetDomainSID() (string, error) {
 	return "", fmt.Errorf("legacy facade has no domain metadata")
 }
+
 func (legacyBackend) GetComputerSID(string) (string, error) {
 	return "", fmt.Errorf("legacy facade has no computer SID query")
 }
+
 func (legacyBackend) GetUserSIDsBySID(string) ([]string, error) {
 	return nil, fmt.Errorf("legacy facade has no expanded user SID query")
 }
+
 func (legacyBackend) GetUserAliasSIDsBySID(string) ([]string, error) {
 	return nil, fmt.Errorf("legacy facade has no alias SID query")
 }

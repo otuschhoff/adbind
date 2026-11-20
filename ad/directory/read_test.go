@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 

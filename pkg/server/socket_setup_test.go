@@ -28,7 +28,7 @@ type setupFileInfo struct{ uid uint32 }
 
 func (setupFileInfo) Name() string       { return "fixture" }
 func (setupFileInfo) Size() int64        { return 0 }
-func (setupFileInfo) Mode() os.FileMode  { return os.ModeDir | 0755 }
+func (setupFileInfo) Mode() os.FileMode  { return os.ModeDir | 0o755 }
 func (setupFileInfo) ModTime() time.Time { return time.Time{} }
 func (setupFileInfo) IsDir() bool        { return true }
 func (info setupFileInfo) Sys() any      { return &syscall.Stat_t{Uid: info.uid} }
@@ -397,7 +397,7 @@ func (l *setupTestListener) Close() error            { l.closed++; return l.clos
 
 func TestSocketCleanupPreservesIndependentErrors(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "owned-fixture"), nil, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "owned-fixture"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	closeErr := errors.New("synthetic close failure")

@@ -126,7 +126,7 @@ func TestNativeWinbindStockFramingContainer(t *testing.T) {
 	}
 	verifyNativeClientBinaries(t, id)
 	path := "/run/samba/winbindd/pipe"
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("unix", path)

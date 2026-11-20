@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
@@ -33,13 +34,16 @@ var ErrClosed = errors.New("AD client closed")
 
 const ldapDialTimeout = 2 * time.Second
 
-type Trust = adldap.Trust
-type TrustPolicy = adldap.TrustPolicy
-type DiscoveryOptions = discovery.Options
-type Entry = adldap.Entry
+type (
+	Trust            = adldap.Trust
+	TrustPolicy      = adldap.TrustPolicy
+	DiscoveryOptions = discovery.Options
+	Entry            = adldap.Entry
+)
 
 // Trust loading is explicit I/O, never part of client construction.
 func NewTrust(policy TrustPolicy) (*Trust, error) { return adldap.NewTrust(policy) }
+
 func NewTrustFromPEM(policy TrustPolicy, body []byte) (*Trust, error) {
 	return adldap.NewTrustFromPEM(policy, body)
 }
@@ -191,14 +195,18 @@ func NewKeytab(options KeytabOptions) (*Client, error) {
 	if err != nil {
 		return nil, errors.Join(err, locator.Close(context.Background()))
 	}
-	credentials, err := kerberos.New(kerberos.Options{Source: kerberos.SourceKeytab, Keytab: options.Keytab,
+	credentials, err := kerberos.New(kerberos.Options{
+		Source: kerberos.SourceKeytab, Keytab: options.Keytab,
 		Principal: options.Principal, PrincipalSelector: options.PrincipalSelector, PrincipalMethods: options.PrincipalMethods,
-		Realm: options.Realm, KDCProvider: provider, Hooks: options.Hooks})
+		Realm: options.Realm, KDCProvider: provider, Hooks: options.Hooks,
+	})
 	if err != nil {
 		return nil, errors.Join(err, locator.Close(context.Background()))
 	}
-	client, err := New(Options{Locator: locator, Credentials: credentials, Realm: options.Realm, BaseDN: options.BaseDN,
-		Trust: options.Trust, Protection: options.Protection, DialContext: options.DialContext, Hooks: options.Hooks, ReadProfile: options.ReadProfile})
+	client, err := New(Options{
+		Locator: locator, Credentials: credentials, Realm: options.Realm, BaseDN: options.BaseDN,
+		Trust: options.Trust, Protection: options.Protection, DialContext: options.DialContext, Hooks: options.Hooks, ReadProfile: options.ReadProfile,
+	})
 	if err != nil {
 		return nil, errors.Join(err, credentials.Close(context.Background()), locator.Close(context.Background()))
 	}

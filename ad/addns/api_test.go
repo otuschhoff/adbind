@@ -5,9 +5,10 @@ import (
 	"reflect"
 	"testing"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/dns"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 var _ interface {
@@ -28,8 +29,10 @@ func TestFrozenADFacadeDeclarations(t *testing.T) {
 	}{
 		{addns.Options{}, []string{"Domain", "Site", "RecursionProbeZone", "Bootstrap", "BootstrapMethods", "DNS", "MaxCandidates", "MaxAddressesPerCandidate", "ConcurrentProbes", "RefreshTimeout", "Cadence", "MinSpacing", "MaxStale", "QualificationPolicy", "Diagnostics"}},
 		{addns.DiagnosticOptions{}, []string{"Enabled", "Timeout", "MinInterval", "Observe"}},
-		{addns.DiagnosticResult{}, []string{"LookupID", "QuestionID", "Failure", "Original", "Ran", "Skip", "Outcome", "ProbeFailure",
-			"Duration", "Server", "Address", "Transport", "RCode", "HasResponse", "ServersQueried", "Attempts"}},
+		{addns.DiagnosticResult{}, []string{
+			"LookupID", "QuestionID", "Failure", "Original", "Ran", "Skip", "Outcome", "ProbeFailure",
+			"Duration", "Server", "Address", "Transport", "RCode", "HasResponse", "ServersQueried", "Attempts",
+		}},
 		{addns.ResolutionFailure{}, []string{"LookupID", "Kind", "Endpoints"}},
 		{addns.FailureEndpoint{}, []string{"QuestionID", "Server", "Address", "Transport", "Kind", "RCode", "HasResponse"}},
 		{addns.Server{}, []string{"Address", "Token", "QualifiedAt", "MembershipAt", "AddressAt", "Expires"}},

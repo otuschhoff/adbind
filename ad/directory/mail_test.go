@@ -2,9 +2,10 @@ package directory
 
 import (
 	"errors"
-	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"strings"
 	"testing"
+
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 func TestCanonicalMailPolicy(t *testing.T) {
@@ -67,9 +68,11 @@ func TestCanonicalMailPolicy(t *testing.T) {
 }
 
 func TestCanonicalMailRejectsUnsafeOrUnsupportedAddresses(t *testing.T) {
-	for _, value := range []string{"alice", " Alice@example.test", "Name <alice@example.test>", "a@example.test,b@example.test",
+	for _, value := range []string{
+		"alice", " Alice@example.test", "Name <alice@example.test>", "a@example.test,b@example.test",
 		"a@example.test\r\nBcc: other@example.test", "a@example.test\x00", "ü@example.test", "\"a b\"@example.test",
-		strings.Repeat("a", 250) + "@example.test", "a@bad..example", "a@exa mple.test"} {
+		strings.Repeat("a", 250) + "@example.test", "a@bad..example", "a@exa mple.test",
+	} {
 		for _, name := range []string{"mail", "proxyAddresses"} {
 			wire := value
 			if name == "proxyAddresses" {

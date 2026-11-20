@@ -3,7 +3,6 @@ package route
 import (
 	"context"
 	"fmt"
-	"github.com/otuschhoff/adbind/ad/internal/flight"
 	"math/rand/v2"
 	"net"
 	"net/netip"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/otuschhoff/adbind/ad/internal/flight"
 )
 
 // DCRole represents different roles/capabilities a domain controller can fulfill
@@ -65,14 +66,24 @@ func formatRoleSet(roles DCRole) string {
 // Lifecycle callbacks receive owned snapshots and may reenter the router.
 // Registration changes do not cancel notifications already snapshotted.
 // Add/role-add callbacks run asynchronously; removal observers run inline.
-type OnDcAdd func(host string, dc *DC)
-type OnDcRemove func(host string, dc *DC)
-type OnDcRoleAddLDAP func(host string, dc *DC)
-type OnDcRoleRemoveLDAP func(host string, dc *DC)
-type OnDcRoleAddKRB func(host string, dc *DC)
-type OnDcRoleRemoveKRB func(host string, dc *DC)
-type OnDcRoleAddDNS func(host string, dc *DC)
-type OnDcRoleRemoveDNS func(host string, dc *DC)
+type (
+	// OnDcAdd reports a newly routed domain controller.
+	OnDcAdd func(host string, dc *DC)
+	// OnDcRemove reports removal of a domain controller from routing.
+	OnDcRemove func(host string, dc *DC)
+	// OnDcRoleAddLDAP reports that a controller gained the LDAP role.
+	OnDcRoleAddLDAP func(host string, dc *DC)
+	// OnDcRoleRemoveLDAP reports that a controller lost the LDAP role.
+	OnDcRoleRemoveLDAP func(host string, dc *DC)
+	// OnDcRoleAddKRB reports that a controller gained the Kerberos role.
+	OnDcRoleAddKRB func(host string, dc *DC)
+	// OnDcRoleRemoveKRB reports that a controller lost the Kerberos role.
+	OnDcRoleRemoveKRB func(host string, dc *DC)
+	// OnDcRoleAddDNS reports that a controller gained the DNS role.
+	OnDcRoleAddDNS func(host string, dc *DC)
+	// OnDcRoleRemoveDNS reports that a controller lost the DNS role.
+	OnDcRoleRemoveDNS func(host string, dc *DC)
+)
 
 // DC represents a domain controller endpoint.
 type DC struct {

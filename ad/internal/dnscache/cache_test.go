@@ -11,9 +11,13 @@ import (
 
 func cacheMessage(name string, ttl uint32) *dnsmessage.Message {
 	question := dnsmessage.Question{Name: dnsmessage.MustNewName(name), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}
-	return &dnsmessage.Message{Header: dnsmessage.Header{Response: true, Authoritative: true}, Questions: []dnsmessage.Question{question},
-		Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: question.Class, TTL: ttl},
-			Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}}}}}
+	return &dnsmessage.Message{
+		Header: dnsmessage.Header{Response: true, Authoritative: true}, Questions: []dnsmessage.Question{question},
+		Answers: []dnsmessage.Resource{{
+			Header: dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: question.Class, TTL: ttl},
+			Body:   &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}},
+		}},
+	}
 }
 
 func TestBoundedWireStorageAndDependencyReceipts(t *testing.T) {

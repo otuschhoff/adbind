@@ -23,11 +23,11 @@ func (writer previewFailureWriter) Write([]byte) (int, error) { return 0, writer
 func TestHostPreviewOutputFailureIsNotSuccess(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	keytab := filepath.Join(t.TempDir(), "unused.keytab")
-	if err := os.WriteFile(keytab, []byte("synthetic unconsumed fixture"), 0600); err != nil {
+	if err := os.WriteFile(keytab, []byte("synthetic unconsumed fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	body := fmt.Sprintf("domain: {dns_domain: example.invalid}\nkerberos: {keytab: %q}\n", keytab)
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	failure := errors.New("private preview output failure")
@@ -64,8 +64,8 @@ func (writer *previewOffsetWriter) Write(data []byte) (int, error) {
 func TestHostPreviewExactOutputAndEveryFailureOffset(t *testing.T) {
 	header := "Dry run only: no listeners, writes or service reloads; application requires validated readiness and ownership.\n"
 	plan := []hostconfig.Change{
-		{Path: "/private/resolver", Content: []byte("nameserver 127.0.0.1\n"), Mode: 0644},
-		{Path: "/private/krb5", Content: []byte("[realms]\n"), Mode: 0600, Exclusive: true},
+		{Path: "/private/resolver", Content: []byte("nameserver 127.0.0.1\n"), Mode: 0o644},
+		{Path: "/private/krb5", Content: []byte("[realms]\n"), Mode: 0o600, Exclusive: true},
 	}
 	for _, scenario := range []struct {
 		name, expected string
@@ -100,7 +100,7 @@ func TestHostPreviewOfflineCommandNeverActivatesRuntimeOptions(t *testing.T) {
 	root := t.TempDir()
 	path, baseline := filepath.Join(root, "config.yaml"), filepath.Join(root, "resolver")
 	baselineBody := []byte("nameserver 192.0.2.1\nsearch previous.invalid\n")
-	if err := os.WriteFile(baseline, baselineBody, 0600); err != nil {
+	if err := os.WriteFile(baseline, baselineBody, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	body := fmt.Sprintf(`domain: {dns_domain: example.invalid}
@@ -117,15 +117,17 @@ host_integration:
 `, filepath.Join(root, "unprovisioned.keytab"), filepath.Join(root, "missing-identity.json"),
 		filepath.Join(root, "host-state"), baseline, filepath.Join(root, "krb5-include"),
 		filepath.Join(root, "ssh-client-include"), filepath.Join(root, "ssh-server-include"))
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
 	for iteration := 0; iteration < 2; iteration++ {
 		command := newLinuxCommand()
-		command.SetArgs([]string{"--config", path, "--host-config-dry-run", "--pprof", "--pprof-addr", "not-a-bind-address",
+		command.SetArgs([]string{
+			"--config", path, "--host-config-dry-run", "--pprof", "--pprof-addr", "not-a-bind-address",
 			"--log-file", filepath.Join(root, "logs", "should-not-exist.jsonl"), "--flush-cache",
-			"--record-socket", filepath.Join(root, "recordings")})
+			"--record-socket", filepath.Join(root, "recordings"),
+		})
 		output.Reset()
 		command.SetOut(&output)
 		if err := command.ExecuteContext(t.Context()); err != nil {
@@ -161,13 +163,13 @@ func TestHostPreviewInvalidPolicyAndCancellationProduceNoPlan(t *testing.T) {
 				baseline := filepath.Join(root, "resolver")
 				body += fmt.Sprintf("host_integration: {resolver: true, resolver_path: %q}\n", baseline)
 				if scenario == "invalid-resolver" {
-					if err := os.WriteFile(baseline, []byte("nameserver 127.0.0.1\n"), 0600); err != nil {
+					if err := os.WriteFile(baseline, []byte("nameserver 127.0.0.1\n"), 0o600); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
 			if scenario != "missing-config" {
-				if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}

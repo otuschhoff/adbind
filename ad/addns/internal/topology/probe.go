@@ -10,10 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 type candidate struct {
@@ -129,8 +130,10 @@ func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name s
 		started := time.Now()
 		counts := &dnswire.AttemptCounts{}
 		ctx = dnswire.WithAttemptCounts(ctx, counts)
-		summary = dns.SummaryEvent{Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
-			Operation: "probe", Purpose: purpose, Name: name + ".", Type: kind}
+		summary = dns.SummaryEvent{
+			Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
+			Operation: "probe", Purpose: purpose, Name: name + ".", Type: kind,
+		}
 		defer func() {
 			summary.ServersQueried, summary.Attempts = counts.Snapshot()
 			summary.Duration = time.Since(started)
@@ -167,8 +170,10 @@ func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name s
 	owner.mu.Unlock()
 	defer func() {
 		if hook := owner.options.DNS.Observe; hook != nil {
-			hook(dns.Event{Stage: "probe_attempt", Kind: kind, Server: address,
-				Generation: generation, Duration: owner.options.Now().Sub(started), Err: err})
+			hook(dns.Event{
+				Stage: "probe_attempt", Kind: kind, Server: address,
+				Generation: generation, Duration: owner.options.Now().Sub(started), Err: err,
+			})
 		}
 	}()
 	attempt, cancel := context.WithTimeout(ctx, owner.options.DNS.AttemptTimeout)
@@ -184,12 +189,16 @@ func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name s
 		dnswire.Limits{MessageBytes: owner.options.DNS.MaxMessageBytes, Records: owner.options.DNS.MaxRecords})
 	if err == nil {
 		if owner.options.DNS.Summary != nil {
-			summary.Winner = dns.SummaryResponse{Server: address, Address: peer.Address,
-				Transport: peer.Transport, RCode: message.RCode}
+			summary.Winner = dns.SummaryResponse{
+				Server: address, Address: peer.Address,
+				Transport: peer.Transport, RCode: message.RCode,
+			}
 			summary.Responses = []dns.SummaryResponse{summary.Winner}
 		}
-		owner.options.DNS.Hooks.Exchanged(ctx, observe.ExchangeEvent{Protocol: "dns", Request: kind.String(),
-			Server: address.String(), Address: peer.Address, Transport: peer.Transport}, wireStarted, nil)
+		owner.options.DNS.Hooks.Exchanged(ctx, observe.ExchangeEvent{
+			Protocol: "dns", Request: kind.String(),
+			Server: address.String(), Address: peer.Address, Transport: peer.Transport,
+		}, wireStarted, nil)
 	}
 	return message, err
 }
@@ -201,8 +210,10 @@ func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) (err er
 			owner.mu.Lock()
 			generation := owner.generation
 			owner.mu.Unlock()
-			hook(dns.Event{Stage: "qualification", Kind: dnsmessage.TypeA, Server: address,
-				Generation: generation, Duration: owner.options.Now().Sub(started), Err: err})
+			hook(dns.Event{
+				Stage: "qualification", Kind: dnsmessage.TypeA, Server: address,
+				Generation: generation, Duration: owner.options.Now().Sub(started), Err: err,
+			})
 		}
 	}()
 	namespace, err := owner.exchange(ctx, address, owner.options.Domain, dnsmessage.TypeSOA, dns.PurposeQualification)

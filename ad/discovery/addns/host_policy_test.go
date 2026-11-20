@@ -7,9 +7,10 @@ import (
 	"strconv"
 	"testing"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/dns"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestDiscoveryPoliciesSurviveAdapterAndCache(t *testing.T) {

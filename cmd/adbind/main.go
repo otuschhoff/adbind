@@ -17,6 +17,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -30,8 +33,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/otuschhoff/adbind/pkg/stats"
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 )
 
 var version = "v0.8.5+dev"
@@ -135,20 +136,26 @@ func newLinuxCommand() *cobra.Command {
 				}
 				return runLinuxRuntime(cmd, configPath, cfg, linuxRuntimeOptions{
 					StateDirectory: stateDirectory, ObserveAddress: observeAddr, RecordSocketDirectory: recordSocketDir,
-					Logger: logging.Options{Debug: debugKrb5 || debugKrb5Cache || debugGSSAPI || debugGSSAPISPN || debugLDAP ||
-						debugLDAPCache || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter,
-						MirrorFilePath: logFile, AutoSuffixFile: logFileAutoSuffix},
+					Logger: logging.Options{
+						Debug: debugKrb5 || debugKrb5Cache || debugGSSAPI || debugGSSAPISPN || debugLDAP ||
+							debugLDAPCache || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter,
+						MirrorFilePath: logFile, AutoSuffixFile: logFileAutoSuffix,
+					},
 					DebugSocket: debugSocket, DebugRequests: debugSockRq, DebugLDAPCache: debugLDAPCache,
 					FlushLDAP: flushCache || flushLDAPCache, FlushDNS: flushCache || flushDNSCache,
 					Profiler: pprofEnabled, ProfilerAddress: pprofAddr, ProfilerBlockRate: pprofBlockRate, ProfilerMutexFraction: pprofMutexFrac,
 					LogDCStats: logDCStats, DCStatsInterval: time.Duration(logDCStatsIntvl) * time.Second,
-				}, ldapclient.Config{DebugKrb5: debugKrb5, DebugKrb5Cache: debugKrb5Cache, DebugGSSAPI: debugGSSAPI,
+				}, ldapclient.Config{
+					DebugKrb5: debugKrb5, DebugKrb5Cache: debugKrb5Cache, DebugGSSAPI: debugGSSAPI,
 					DebugGSSAPISPNCandidates: debugGSSAPISPN, DebugLDAP: debugLDAP, DebugDNSCache: debugDNSCache,
-					DebugDNSLookups: debugDNSLookups, AllowAnonymousRootBind: anonymousRootBind},
-					domain.BootstrapOptions{DebugLDAP: debugLDAP, DebugKrb5: debugKrb5, DebugKrb5Cache: debugKrb5Cache,
+					DebugDNSLookups: debugDNSLookups, AllowAnonymousRootBind: anonymousRootBind,
+				},
+					domain.BootstrapOptions{
+						DebugLDAP: debugLDAP, DebugKrb5: debugKrb5, DebugKrb5Cache: debugKrb5Cache,
 						DebugGSSAPI: debugGSSAPI, DebugGSSAPISPN: debugGSSAPISPN, DebugDNSCache: debugDNSCache,
 						DebugDNSLookups: debugDNSLookups, DebugDNSMgr: debugDNSMgr, DebugDCRouter: debugDCRouter,
-						PollInterval: time.Minute, NoLDAPAutoRefresh: noLDAPAutoRefresh},
+						PollInterval: time.Minute, NoLDAPAutoRefresh: noLDAPAutoRefresh,
+					},
 					gssapiSPN, dnsFallback, ackAuthRace, ackPasswordCache, logCallDuration, logCallStats, time.Duration(logCallStatsIntvl)*time.Second)
 			}
 			defer func() {

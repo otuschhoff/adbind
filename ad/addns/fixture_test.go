@@ -13,14 +13,17 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/addns/internal/topology"
 	"github.com/otuschhoff/adbind/ad/dns"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
-const d3Domain = "ad.example"
-const d3Probe = "recursive.example"
-const d3Wait = 5 * time.Second
+const (
+	d3Domain = "ad.example"
+	d3Probe  = "recursive.example"
+	d3Wait   = 5 * time.Second
+)
 
 var (
 	d3Bootstrap = netip.MustParseAddrPort("192.0.2.200:53")
@@ -77,8 +80,10 @@ func (c *d3Conn) Close() error {
 func d3NewFixture(t *testing.T) *d3Fixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &d3Fixture{t: t, members: []netip.AddrPort{d3One}, ttl: 3600,
-		ctx: ctx, cancel: cancel, conns: make(map[net.Conn]struct{})}
+	f := &d3Fixture{
+		t: t, members: []netip.AddrPort{d3One}, ttl: 3600,
+		ctx: ctx, cancel: cancel, conns: make(map[net.Conn]struct{}),
+	}
 	f.now.Store(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
 	t.Cleanup(func() {
 		cancel()
@@ -104,16 +109,19 @@ func (f *d3Fixture) setMembers(servers ...netip.AddrPort) {
 	f.members = append([]netip.AddrPort(nil), servers...)
 	f.mu.Unlock()
 }
+
 func (f *d3Fixture) setHook(hook func(context.Context, d3Question, *dnsmessage.Message) error) {
 	f.mu.Lock()
 	f.hook = hook
 	f.mu.Unlock()
 }
+
 func (f *d3Fixture) trace() []d3Question {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]d3Question(nil), f.requests...)
 }
+
 func (f *d3Fixture) count(name string, kind dnsmessage.Type) int {
 	n := 0
 	for _, q := range f.trace() {
@@ -123,16 +131,20 @@ func (f *d3Fixture) count(name string, kind dnsmessage.Type) int {
 	}
 	return n
 }
+
 func (f *d3Fixture) options() Options {
-	return Options{Domain: d3Domain, RecursionProbeZone: d3Probe, Bootstrap: []netip.AddrPort{d3Bootstrap},
+	return Options{
+		Domain: d3Domain, RecursionProbeZone: d3Probe, Bootstrap: []netip.AddrPort{d3Bootstrap},
 		Cadence: 10 * time.Second, MinSpacing: time.Second, MaxStale: time.Minute,
 		RefreshTimeout: 3 * time.Second,
-		DNS: dns.Options{Timeout: 4 * time.Second, AttemptTimeout: time.Second,
+		DNS: dns.Options{
+			Timeout: 4 * time.Second, AttemptTimeout: time.Second,
 			DialContext: f.dial, Observe: func(e dns.Event) {
 				f.mu.Lock()
 				f.events = append(f.events, e)
 				f.mu.Unlock()
-			}},
+			},
+		},
 	}
 }
 
@@ -150,14 +162,16 @@ func d3Client(t *testing.T, f *d3Fixture, mutate func(*Options)) *Client {
 		t.Fatal(err)
 	}
 	// The clock is a private topology test seam, not facade configuration.
-	c.topology, err = topology.New(topology.Options{Domain: o.Domain, Site: o.Site,
+	c.topology, err = topology.New(topology.Options{
+		Domain: o.Domain, Site: o.Site,
 		RecursionProbeZone: o.RecursionProbeZone, Bootstrap: o.Bootstrap, DNS: o.DNS,
 		MaxCandidates: o.MaxCandidates, MaxAddressesPerCandidate: o.MaxAddressesPerCandidate,
 		ConcurrentProbes: o.ConcurrentProbes, RefreshTimeout: o.RefreshTimeout,
 		Cadence: o.Cadence, MinSpacing: o.MinSpacing, MaxStale: o.MaxStale, Budget: c.budget,
 		SkipRecursionProbe: o.QualificationPolicy == QualificationNamespaceOnly || o.QualificationPolicy == QualificationOptimistic,
 		RequireProbeZone:   o.Diagnostics.Enabled,
-		Now:                f.clock, Label: func() (string, error) { return fmt.Sprintf("proof-%d", f.labels.Add(1)), nil }})
+		Now:                f.clock, Label: func() (string, error) { return fmt.Sprintf("proof-%d", f.labels.Add(1)), nil },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,12 +208,15 @@ func d3Eventually(t *testing.T, predicate func() bool, what string) {
 func d3Name(name string) dnsmessage.Name {
 	return dnsmessage.MustNewName(strings.TrimSuffix(name, ".") + ".")
 }
+
 func d3RR(name string, body dnsmessage.ResourceBody) dnsmessage.Resource {
 	return dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: d3Name(name), Class: dnsmessage.ClassINET, TTL: 3600}, Body: body}
 }
+
 func d3SOA(zone string) dnsmessage.Resource {
 	return d3RR(zone, &dnsmessage.SOAResource{NS: d3Name("ns." + d3Domain), MBox: d3Name("hostmaster." + d3Domain), MinTTL: 3600})
 }
+
 func d3Negative(m *dnsmessage.Message, name string, code dnsmessage.RCode) {
 	m.RCode, m.Answers = code, nil
 	zone := "example"
@@ -208,6 +225,7 @@ func d3Negative(m *dnsmessage.Message, name string, code dnsmessage.RCode) {
 	}
 	m.Authorities = []dnsmessage.Resource{d3SOA(zone)}
 }
+
 func d3HostName(server netip.AddrPort) string {
 	return "ns-" + strings.ReplaceAll(server.Addr().String(), ".", "-") + "." + d3Domain
 }
@@ -229,7 +247,8 @@ func (f *d3Fixture) response(q d3Question) dnsmessage.Message {
 		case q.name == "_ldap._tcp.dc._msdcs."+d3Domain && q.kind == dnsmessage.TypeSRV:
 			for _, endpoint := range f.members {
 				m.Answers = append(m.Answers, d3RR(q.name, &dnsmessage.SRVResource{
-					Target: d3Name(d3HostName(endpoint)), Port: 389}))
+					Target: d3Name(d3HostName(endpoint)), Port: 389,
+				}))
 			}
 		case q.kind == dnsmessage.TypeA:
 			for _, endpoint := range f.members {
@@ -244,7 +263,8 @@ func (f *d3Fixture) response(q d3Question) dnsmessage.Message {
 		m.Answers = []dnsmessage.Resource{d3RR(q.name, &dnsmessage.AResource{A: [4]byte{198, 51, 100, 9}})}
 	} else if q.kind == dnsmessage.TypeSRV {
 		m.Answers = []dnsmessage.Resource{d3RR(q.name, &dnsmessage.SRVResource{
-			Target: d3Name("target.external.example"), Port: 8443, Priority: 7, Weight: 19})}
+			Target: d3Name("target.external.example"), Port: 8443, Priority: 7, Weight: 19,
+		})}
 	}
 	if len(m.Answers) == 0 {
 		d3Negative(&m, q.name, dnsmessage.RCodeSuccess)

@@ -11,8 +11,11 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
-const MaxSASLToken = 1 << 20
-const sealedOverhead = 60 // CFX header, AES confounder, encrypted header, SHA1-96.
+const (
+	// MaxSASLToken bounds the size of a sealed SASL token in bytes.
+	MaxSASLToken   = 1 << 20
+	sealedOverhead = 60 // CFX header, AES confounder, encrypted header, SHA1-96.
+)
 
 func (c *gssapiClient) RequireConfidentiality() error {
 	c.mu.Lock()

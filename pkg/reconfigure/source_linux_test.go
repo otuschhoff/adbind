@@ -14,7 +14,7 @@ import (
 func TestLinuxAutomountFileSourceRotationAndRestartPolicy(t *testing.T) {
 	path, key, body := linuxSourceFixture(t)
 	policy := "automount_sync: {enabled: true, base_dn: 'OU=Linux,DC=example,DC=test', allowed_mount_roots: [/home]}\n"
-	if err := os.WriteFile(path, []byte(body+policy), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body+policy), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	source := LinuxFileSource(path, nil, nil)
@@ -30,7 +30,7 @@ func TestLinuxAutomountFileSourceRotationAndRestartPolicy(t *testing.T) {
 	if err := first.Config.ValidateReload(second.Config); err != nil {
 		t.Fatal("unchanged automount policy blocked protected credential rotation", err)
 	}
-	if err := os.WriteFile(path, []byte(body+strings.Replace(policy, "OU=Linux,", "OU=Other,", 1)), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body+strings.Replace(policy, "OU=Linux,", "OU=Other,", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	replacement, err := source(t.Context())
@@ -45,14 +45,14 @@ func TestLinuxAutomountFileSourceRotationAndRestartPolicy(t *testing.T) {
 func linuxSourceFixture(t *testing.T) (string, string, string) {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
+	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path, key := filepath.Join(root, "config.yaml"), filepath.Join(root, "machine.keytab")
 	writeWindowsTestKeytab(t, key, "MACHINE$", "synthetic-first")
 	body := fmt.Sprintf("domain: {dns_domain: example.test}\nwinbind: {enabled: true}\n"+
 		"kerberos: {keytab: '%s', principal: 'MACHINE$@EXAMPLE.TEST'}\n", key)
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path, key, body
@@ -78,7 +78,7 @@ func TestLinuxFileSourceValidatesPrivateIdentityAndRotation(t *testing.T) {
 		t.Fatal("keytab lacking the approved principal accepted")
 	}
 	writeWindowsTestKeytab(t, key, "MACHINE$", "synthetic-first")
-	for _, mode := range []os.FileMode{0640, 0644, 0660} {
+	for _, mode := range []os.FileMode{0o640, 0o644, 0o660} {
 		if err := os.Chmod(key, mode); err != nil {
 			t.Fatal(err)
 		}
@@ -86,8 +86,8 @@ func TestLinuxFileSourceValidatesPrivateIdentityAndRotation(t *testing.T) {
 			t.Fatal("excessive keytab permissions accepted", mode)
 		}
 	}
-	os.Chmod(key, 0600)
-	os.WriteFile(path, []byte(strings.Replace(body, "MACHINE$@EXAMPLE.TEST", "OTHER$@EXAMPLE.TEST", 1)), 0600)
+	os.Chmod(key, 0o600)
+	os.WriteFile(path, []byte(strings.Replace(body, "MACHINE$@EXAMPLE.TEST", "OTHER$@EXAMPLE.TEST", 1)), 0o600)
 	writeWindowsTestKeytab(t, key, "OTHER$", "synthetic-third")
 	replacement, err := source(t.Context())
 	if err != nil {
@@ -102,16 +102,16 @@ func TestLinuxSourceTracksEnabledTLSAndRejectsRedirectedInputs(t *testing.T) {
 	path, key, body := linuxSourceFixture(t)
 	root := filepath.Dir(path)
 	certificate, private := filepath.Join(root, "server.pem"), filepath.Join(root, "server-key.pem")
-	os.WriteFile(certificate, []byte("synthetic-public-certificate-1"), 0644)
-	os.WriteFile(private, []byte("synthetic-private-key-1"), 0600)
+	os.WriteFile(certificate, []byte("synthetic-public-certificate-1"), 0o644)
+	os.WriteFile(private, []byte("synthetic-private-key-1"), 0o600)
 	body += fmt.Sprintf("listeners: {ldap: {enabled: true, tls_certificate: '%s', tls_private_key: '%s'}}\n", certificate, private)
-	os.WriteFile(path, []byte(body), 0600)
+	os.WriteFile(path, []byte(body), 0o600)
 	source := LinuxFileSource(path, nil, nil)
 	first, err := source(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(certificate, []byte("synthetic-public-certificate-2"), 0644)
+	os.WriteFile(certificate, []byte("synthetic-public-certificate-2"), 0o644)
 	second, err := source(t.Context())
 	if err != nil || first.RestartFingerprint == second.RestartFingerprint {
 		t.Fatal("listener certificate replacement was not restart-only", err)
@@ -120,7 +120,7 @@ func TestLinuxSourceTracksEnabledTLSAndRejectsRedirectedInputs(t *testing.T) {
 	if err := os.Symlink(key, redirect); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(path, []byte(strings.Replace(body, key, redirect, 1)), 0600)
+	os.WriteFile(path, []byte(strings.Replace(body, key, redirect, 1)), 0o600)
 	if _, err := source(context.Background()); err == nil {
 		t.Fatal("redirected machine input accepted")
 	}

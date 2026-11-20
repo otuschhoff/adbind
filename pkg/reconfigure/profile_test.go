@@ -23,7 +23,7 @@ func writeWindowsTestKeytab(t *testing.T, path, account, password string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -42,11 +42,11 @@ func TestWindowsFileSourceTracksResolvedIdentityPolicyAndTLSInputs(t *testing.T)
 	files := make([]string, 5)
 	for index, name := range []string{"ldap-ca.pem", "server.pem", "server-key.pem", "syslog-cert.pem", "syslog-key.pem"} {
 		files[index] = filepath.Join(root, name)
-		if err := os.WriteFile(files[index], []byte("synthetic-file-metadata-v1"), 0600); err != nil {
+		if err := os.WriteFile(files[index], []byte("synthetic-file-metadata-v1"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(files[0], testcert.NewAuthority(t, nil).PEM(), 0600); err != nil {
+	if err := os.WriteFile(files[0], testcert.NewAuthority(t, nil).PEM(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	writeWindowsTestKeytab(t, key, account, "synthetic-password-v1")
@@ -70,7 +70,7 @@ logging:
     tls_certificate: '%s'
     tls_private_key: '%s'
 `, key, files[0], files[1], files[2], files[0], files[3], files[4])
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	topology := "synthetic-topology-v1"
@@ -97,13 +97,13 @@ logging:
 			if file == files[0] {
 				body = testcert.NewAuthority(t, nil).PEM()
 			}
-			if err := os.WriteFile(file, body, 0600); err != nil {
+			if err := os.WriteFile(file, body, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
 	changes = append(changes, func() {
-		if err := os.WriteFile(path, []byte(body+"ldap_proxy:\n  auth:\n    deadline: 20s\n"), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(body+"ldap_proxy:\n  auth:\n    deadline: 20s\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}, func() { topology = "synthetic-topology-v2" })
@@ -125,14 +125,14 @@ logging:
 	if previous.Config.Kerberos.Principal != secondAccount+"@EXAMPLE.TEST" {
 		t.Fatal("new keytab identity not selected")
 	}
-	if err := os.WriteFile(path, []byte(body+"ldap_proxy:\n  auth:\n    deadline: 20s\n# formatting only\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body+"ldap_proxy:\n  auth:\n    deadline: 20s\n# formatting only\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	next, err := source(context.Background())
 	if err != nil || previous.Fingerprint != next.Fingerprint {
 		t.Fatal("formatting changed semantic identity", err)
 	}
-	if err := os.WriteFile(key, []byte("synthetic-secret-corrupt-bytes"), 0600); err != nil {
+	if err := os.WriteFile(key, []byte("synthetic-secret-corrupt-bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := source(context.Background()); err == nil || strings.Contains(err.Error(), "synthetic-secret-corrupt-bytes") {
@@ -151,7 +151,7 @@ func TestWindowsFileSourceMissingOrInactiveInputs(t *testing.T) {
 	writeWindowsTestKeytab(t, key, "FIXTURE$", "synthetic-fixture-password")
 	body := fmt.Sprintf("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {keytab: '%s'}\n", key)
 	disabled := body + "listeners:\n  ldap: {enabled: false, tls_certificate: missing-cert.pem, tls_private_key: missing-key.pem}\nlogging:\n  syslog: {enabled: false, transport: tls, tls_ca_file: missing-ca.pem}\n"
-	if err := os.WriteFile(path, []byte(disabled), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(disabled), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := FileSource(path, nil, nil)(context.Background()); err != nil {
@@ -163,7 +163,7 @@ func TestWindowsFileSourceMissingOrInactiveInputs(t *testing.T) {
 	if _, err := FileSource(path, nil, nil)(context.Background()); err == nil {
 		t.Fatal("missing keytab silently accepted")
 	}
-	if err := os.WriteFile(path, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := FileSource(path, nil, nil)(context.Background()); err == nil {
@@ -208,7 +208,7 @@ func TestWindowsFileSourceRejectsUnsafeKeytabIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(file, data, 0600); err != nil {
+			if err := os.WriteFile(file, data, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			principal := ""
@@ -216,7 +216,7 @@ func TestWindowsFileSourceRejectsUnsafeKeytabIdentity(t *testing.T) {
 				principal = fmt.Sprintf("  principal: '%s'\n", test.principal)
 			}
 			body := fmt.Sprintf("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos:\n  keytab: '%s'\n%s", file, principal)
-			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if result, err := FileSource(path, nil, nil)(context.Background()); err == nil || !strings.Contains(err.Error(), test.errorText) || result.Config != nil {

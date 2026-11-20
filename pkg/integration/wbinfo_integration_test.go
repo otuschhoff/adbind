@@ -142,7 +142,7 @@ type response struct {
 
 func startServerWithListener(t *testing.T, socketPath string) *server.Server {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(socketPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(socketPath), 0o755); err != nil {
 		t.Fatalf("failed to create socket dir: %v", err)
 	}
 
@@ -150,7 +150,7 @@ func startServerWithListener(t *testing.T, socketPath string) *server.Server {
 	if err != nil {
 		t.Fatalf("failed to create listener: %v", err)
 	}
-	if err := os.Chmod(socketPath, 0777); err != nil {
+	if err := os.Chmod(socketPath, 0o777); err != nil {
 		listener.Close()
 		t.Fatalf("failed to chmod socket: %v", err)
 	}

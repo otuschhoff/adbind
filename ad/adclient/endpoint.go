@@ -195,8 +195,10 @@ func (client *Client) pinnedCandidate(ctx context.Context) (discovery.Endpoint, 
 		}
 		client.pinnedAddresses = addresses
 	}
-	return discovery.Endpoint{FQDN: endpoint.Hostname, Port: endpoint.Port,
-		Addresses: slices.Clone(client.pinnedAddresses), Role: discovery.RoleLDAP}, nil
+	return discovery.Endpoint{
+		FQDN: endpoint.Hostname, Port: endpoint.Port,
+		Addresses: slices.Clone(client.pinnedAddresses), Role: discovery.RoleLDAP,
+	}, nil
 }
 
 func (client *Client) provenance(endpoint discovery.Endpoint) EndpointProvenance {
@@ -204,8 +206,10 @@ func (client *Client) provenance(endpoint discovery.Endpoint) EndpointProvenance
 	if client.options.Endpoint != nil {
 		source = EndpointExplicit
 	}
-	provenance := EndpointProvenance{Source: source, Endpoint: Endpoint{Hostname: endpoint.FQDN, Port: endpoint.Port,
-		Addresses: slices.Clone(endpoint.Addresses)}}
+	provenance := EndpointProvenance{Source: source, Endpoint: Endpoint{
+		Hostname: endpoint.FQDN, Port: endpoint.Port,
+		Addresses: slices.Clone(endpoint.Addresses),
+	}}
 	if client.endpoint.Address() == endpoint.Address() {
 		provenance.DialAddress, provenance.Peer, provenance.ConnectionID = client.dialAddress, client.peer, client.connectionID
 	}

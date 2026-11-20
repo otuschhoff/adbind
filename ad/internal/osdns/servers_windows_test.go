@@ -44,8 +44,10 @@ func TestAdapterServersIgnoreLegacyWindowsDNSDefaults(t *testing.T) {
 		tail = server
 	}
 	tail.Next = adapterDNSFixture("fe80::53", 12)
-	first.Next = &windows.IpAdapterAddresses{OperStatus: windows.IfOperStatusDown,
-		FirstDnsServerAddress: adapterDNSFixture("192.0.2.3", 0)}
+	first.Next = &windows.IpAdapterAddresses{
+		OperStatus:            windows.IfOperStatusDown,
+		FirstDnsServerAddress: adapterDNSFixture("192.0.2.3", 0),
+	}
 	actual, err := adapterServers(first)
 	runtime.KeepAlive(first)
 	want := []netip.AddrPort{

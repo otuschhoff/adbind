@@ -211,9 +211,13 @@ func Race(ctx context.Context, payload []byte, candidates []string, realm, reqTy
 					err = fmt.Errorf("KDC %s in backoff: %w", candidate, &net.DNSError{Err: "unavailable", IsTemporary: true})
 				}
 				select {
-				case results <- result{data: data, err: err, started: started,
-					event: observe.ExchangeEvent{Protocol: "kerberos", Request: reqType, Server: candidate,
-						Address: peer.Address, Transport: peer.Transport}}:
+				case results <- result{
+					data: data, err: err, started: started,
+					event: observe.ExchangeEvent{
+						Protocol: "kerberos", Request: reqType, Server: candidate,
+						Address: peer.Address, Transport: peer.Transport,
+					},
+				}:
 				case <-ctx.Done():
 					return
 				}

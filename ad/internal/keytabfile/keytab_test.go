@@ -26,7 +26,7 @@ func TestLoadAndErase(t *testing.T) {
 	}
 	defer clear(encoded)
 	path := filepath.Join(t.TempDir(), "keytab")
-	if err := os.WriteFile(path, encoded, 0600); err != nil {
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := Load(path)
@@ -55,7 +55,7 @@ func TestLoadRejectsMalformedAndUnbounded(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "keytab")
 	for _, body := range [][]byte{nil, {5}, {5, 3}, {5, 2, 0, 0, 0, 100}, make([]byte, MaxBytes+1)} {
-		if err := os.WriteFile(path, body, 0600); err != nil {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := Load(path); err == nil || got != nil {

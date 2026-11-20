@@ -78,8 +78,10 @@ func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) 
 		_, _ = fmt.Fprintln(diagnostic, err)
 		return 75
 	}
-	owner, err := adclient.NewKeytab(adclient.KeytabOptions{Discovery: adclient.DiscoveryOptions{Domain: *domain, DNSServers: []string{*dns}},
-		Realm: *realm, Principal: *principal, Keytab: *keytab, Trust: trust})
+	owner, err := adclient.NewKeytab(adclient.KeytabOptions{
+		Discovery: adclient.DiscoveryOptions{Domain: *domain, DNSServers: []string{*dns}},
+		Realm:     *realm, Principal: *principal, Keytab: *keytab, Trust: trust,
+	})
 	if err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)
 		return 64

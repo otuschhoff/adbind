@@ -3,8 +3,10 @@ package testldap
 
 import core "github.com/otuschhoff/adbind/ad/internal/testldap"
 
-type Fixture = core.Fixture
-type Handler = core.Handler
+type (
+	Fixture = core.Fixture
+	Handler = core.Handler
+)
 
 var (
 	New       = core.New

@@ -44,23 +44,29 @@ func New(t testing.TB, handler Handler) *Fixture {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic LDAP CA"},
+	ca := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic LDAP CA"},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
-		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
 	encoded, err := x509.CreateCertificate(rand.Reader, ca, ca, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	certificate := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "dc.example.test"}, DNSNames: []string{"dc.example.test"},
+	certificate := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "dc.example.test"}, DNSNames: []string{"dc.example.test"},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
 	leaf, err := x509.CreateCertificate(rand.Reader, certificate, ca, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := &Fixture{CA: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: encoded}),
+	fixture := &Fixture{
+		CA:      pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: encoded}),
 		TLS:     &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{leaf, encoded}, PrivateKey: key}}},
-		Handler: handler, t: t, connections: map[net.Conn]bool{}}
+		Handler: handler, t: t, connections: map[net.Conn]bool{},
+	}
 	t.Cleanup(fixture.Close)
 	return fixture
 }

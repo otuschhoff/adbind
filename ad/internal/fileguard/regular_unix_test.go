@@ -12,7 +12,7 @@ import (
 func TestReadRegularFileAllowsTrustSymlinksButRejectsFIFO(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "root.pem")
-	if err := os.WriteFile(path, []byte("public trust"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("public trust"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "root-link.pem")
@@ -23,7 +23,7 @@ func TestReadRegularFileAllowsTrustSymlinksButRejectsFIFO(t *testing.T) {
 		t.Fatalf("host CA symlink rejected: %q, %v", got, err)
 	}
 	fifo := filepath.Join(dir, "fifo")
-	if err := syscall.Mkfifo(fifo, 0600); err != nil {
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := ReadRegularFile(fifo, 1024); err == nil || got != nil {

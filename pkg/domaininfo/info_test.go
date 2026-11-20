@@ -104,7 +104,9 @@ func TestMetadataRejectsMissingMalformedAndMultivaluedAttributes(t *testing.T) {
 		}
 	}
 	for _, attrs := range []map[string][]string{
-		{}, {"rootDomainNamingContext": {"not a DN,DC=test"}}, {"rootDomainNamingContext": {"DC=one", "DC=two"}},
+		{},
+		{"rootDomainNamingContext": {"not a DN,DC=test"}},
+		{"rootDomainNamingContext": {"DC=one", "DC=two"}},
 		{"defaultNamingContext": {"DC=test"}},
 		{"defaultNamingContext": {"DC=one", "DC=two"}, "configurationNamingContext": {"CN=Configuration,DC=test"}},
 	} {
@@ -129,10 +131,14 @@ func TestMetadataRejectsMissingMalformedAndMultivaluedAttributes(t *testing.T) {
 
 func TestNetBIOSPartitionsFailures(t *testing.T) {
 	cause := errors.New("partitions unavailable")
-	for _, result := range []*ldap.SearchResult{nil, {}, {Entries: []*ldap.Entry{nil}},
+	for _, result := range []*ldap.SearchResult{
+		nil,
+		{},
+		{Entries: []*ldap.Entry{nil}},
 		{Entries: []*ldap.Entry{ldap.NewEntry("CN=ref", nil)}},
 		{Entries: []*ldap.Entry{ldap.NewEntry("CN=ref", map[string][]string{"nETBIOSName": {"A", "B"}})}},
-		{Entries: []*ldap.Entry{ldap.NewEntry("CN=one", nil), ldap.NewEntry("CN=two", nil)}}} {
+		{Entries: []*ldap.Entry{ldap.NewEntry("CN=one", nil), ldap.NewEntry("CN=two", nil)}},
+	} {
 		calls := 0
 		d := NewDomainInfo(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 			calls++
@@ -164,8 +170,12 @@ func TestNetBIOSPartitionsFailures(t *testing.T) {
 
 func TestDNConversions(t *testing.T) {
 	for _, test := range []struct{ dn, domain string }{
-		{"", ""}, {"DC=Example, dc=test", "Example.test"}, {"CN=Users,DC=example,DC=test", "example.test"},
-		{`DC=ex\,ample,DC=test`, "ex,ample.test"}, {"not a DN,DC=test", ""}, {"CN=Users", ""},
+		{"", ""},
+		{"DC=Example, dc=test", "Example.test"},
+		{"CN=Users,DC=example,DC=test", "example.test"},
+		{`DC=ex\,ample,DC=test`, "ex,ample.test"},
+		{"not a DN,DC=test", ""},
+		{"CN=Users", ""},
 	} {
 		if got := DNToDomain(test.dn); got != test.domain {
 			t.Errorf("DNToDomain(%q) = %q, want %q", test.dn, got, test.domain)
