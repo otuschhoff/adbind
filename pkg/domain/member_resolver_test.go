@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -126,6 +127,51 @@ func TestGetSAMAccountNameByDNSelfHealsStaleIndex(t *testing.T) {
 
 	if healed := d.idx.GetSAMByDN(dn); healed != "alice_new" {
 		t.Fatalf("GetSAMByDN after self-heal = %q, want %q", healed, "alice_new")
+	}
+}
+
+func TestGetSAMAccountNameByDNCanceledCacheHit(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		durable     bool
+		cancelCheck int64
+	}{
+		{"before durable index read", true, 2},
+		{"durable index read", true, 3},
+		{"verification admission", true, 4},
+		{"fallback cache read", false, 3},
+		{"hint admission", false, 4},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const username = "alice"
+			user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+			d := identityDomain(t, user)
+			if !tt.durable {
+				d.idx.store = nil
+			}
+			parent, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ctx := &cancellingIdentityContext{Context: parent, checks: atomic.Int64{}, cancel: cancel}
+			ctx.checks.Store(tt.cancelCheck)
+			if got := d.WithContext(ctx).GetSAMAccountNameByDN(user.DN); got != "" || parent.Err() == nil {
+				t.Errorf("expected empty name from canceled lookup; name=%q context=%v", got, parent.Err())
+			}
+			if len(d.dnSAMVerifyPending)+len(d.idx.dnSAM) != 0 {
+				t.Fatal("canceled name lookup queued verification or published a hint")
+			}
+			if got := d.GetSAMAccountNameByDN(user.DN); got != username {
+				t.Fatalf("uncanceled name lookup = %q; want %q", got, username)
+			}
+			key := strings.ToLower(user.DN)
+			_, queued := d.dnSAMVerifyPending[key]
+			wantHint := ""
+			if !tt.durable {
+				wantHint = username
+			}
+			if hint := d.idx.dnSAM[key]; queued != tt.durable || hint != wantHint {
+				t.Fatalf("uncanceled lookup: durable=%t queued=%t hint=%q", tt.durable, queued, hint)
+			}
+		})
 	}
 }
 
