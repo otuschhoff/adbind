@@ -63,19 +63,25 @@ func (d *Domain) refreshDC(ctx context.Context, host string, client *ldapclient.
 			if d.dcClients[host] != client {
 				return fmt.Errorf("obsolete refresh connection")
 			}
-			if err := work.Err(); err != nil {
+			if err := ldapContextError(work); err != nil {
 				return err
 			}
 			return operation()
 		})
 	})
-	return err
+	return withIdentityStoreContextCause(ctx, err)
 }
 
 func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN string) (string, uint64, error) {
+	if err := ldapContextError(ctx); err != nil {
+		return "", 0, err
+	}
 	request := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext", "dsServiceName", "invocationId"}, nil)
 	result, err := search(ctx, request)
 	if err != nil {
+		return "", 0, withIdentityStoreContextCause(ctx, err)
+	}
+	if err := ldapContextError(ctx); err != nil {
 		return "", 0, err
 	}
 	if result == nil || len(result.Entries) != 1 {
@@ -97,6 +103,9 @@ func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN strin
 		}
 		result, err = search(ctx, ldap.NewSearchRequest(service, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false, "(objectClass=*)", []string{"invocationId"}, nil))
 		if err != nil {
+			return "", 0, withIdentityStoreContextCause(ctx, err)
+		}
+		if err := ldapContextError(ctx); err != nil {
 			return "", 0, err
 		}
 		if result == nil || len(result.Entries) != 1 {
@@ -111,8 +120,11 @@ func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN strin
 }
 
 func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search refreshSearch, current func() bool, guards ...func(func() error) error) error {
+	if err := ldapContextError(ctx); err != nil {
+		return err
+	}
 	commit := func(operation func() error) error {
-		if err := ctx.Err(); err != nil {
+		if err := ldapContextError(ctx); err != nil {
 			return err
 		}
 		if !current() {
@@ -123,6 +135,9 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if err := ldapContextError(ctx); err != nil {
+			return err
+		}
 		return operation()
 	}
 	store := persist.Global()
@@ -140,7 +155,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	if err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
+	if err := ldapContextError(ctx); err != nil {
 		return err
 	}
 	if !current() {
@@ -160,7 +175,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	cookies := make(map[string]bool)
 	complete := false
 	for page := 0; page < 100; page++ {
-		if err := ctx.Err(); err != nil {
+		if err := ldapContextError(ctx); err != nil {
 			return err
 		}
 		if !current() {
@@ -169,9 +184,9 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		request := ldap.NewSearchRequest(d.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 2, false, filter, refreshAttributes, []ldap.Control{paging, ldap.NewControlString("1.2.840.113556.1.4.417", true, "")})
 		result, err := search(ctx, request)
 		if err != nil {
-			return err
+			return withIdentityStoreContextCause(ctx, err)
 		}
-		if err := ctx.Err(); err != nil {
+		if err := ldapContextError(ctx); err != nil {
 			return err
 		}
 		if !current() {
@@ -235,8 +250,8 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	if !complete {
 		return fmt.Errorf("refresh page budget exceeded")
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if err := ldapContextError(ctx); err != nil {
+		return err
 	}
 	if !current() {
 		return fmt.Errorf("obsolete refresh connection")
@@ -251,10 +266,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	if err := commit(func() error {
 		if full {
 			removed := make([]string, 0, 128)
-			if err := ldapcache.IterateObjectRecords(func(record ldapcache.ObjectRecord) error {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
+			if err := ldapcache.IterateObjectRecordsFromStoreContext(ctx, store, func(record ldapcache.ObjectRecord) error {
 				if ldapcache.DomainForDN(record.DN) != d.dnsDomain || seen[strings.ToLower(record.DN)] {
 					return nil
 				}
@@ -264,6 +276,9 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 				removed = append(removed, record.DN)
 				if len(removed) == cap(removed) {
 					if err := ldapcache.DeleteRecords(removed); err != nil {
+						return withIdentityStoreContextCause(ctx, err)
+					}
+					if err := ldapContextError(ctx); err != nil {
 						return err
 					}
 					removed = removed[:0]
@@ -278,7 +293,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 				}
 			}
 		}
-		if err := ctx.Err(); err != nil {
+		if err := ldapContextError(ctx); err != nil {
 			return err
 		}
 		lastFullAt := previous.LastFullAt

@@ -67,8 +67,33 @@ func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
 	}
 }
 
+func TestRefreshCanceledBeforeSearch(t *testing.T) {
+	d := identityDomain(t)
+	cause := errors.New("caller deadline before refresh")
+	ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
+	defer cancel()
+	search := func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		t.Error("canceled refresh started an LDAP search")
+		return nil, ctx.Err()
+	}
+	err := d.refreshWithSearcher(ctx, "dc.example.test", search, func() bool { return true })
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, cause) {
+		t.Fatalf("refresh = %v; want deadline status and caller cause", err)
+	}
+}
+
 func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
-	for _, scenario := range []string{"cancel", "obsolete", "invocation-reset", "write-failure", "rename", "tombstone", "corrupt-tombstone-index"} {
+	const (
+		cancelOnReply         = "cancel"
+		cancelOnCommit        = "cancel before page commit"
+		writeFailure          = "write-failure"
+		tombstone             = "tombstone"
+		corruptTombstoneIndex = "corrupt-tombstone-index"
+	)
+	for _, scenario := range []string{
+		cancelOnReply, cancelOnCommit, "obsolete", "invocation-reset",
+		writeFailure, "rename", tombstone, corruptTombstoneIndex,
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			persist.CloseGlobal()
 			directory := t.TempDir()
@@ -91,13 +116,14 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 			if err := ldapcache.SaveProjectedEntry(host, ldap.NewEntry(oldDN, map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"old"}}), refreshAttributes); err != nil {
 				t.Fatal(err)
 			}
-			if scenario == "corrupt-tombstone-index" {
+			if scenario == corruptTombstoneIndex {
 				if err := store.SetJSON("ldap:idx:v2:example.test:objectguid:"+hex.EncodeToString([]byte("guid")), 42); err != nil {
 					t.Fatal(err)
 				}
 			}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			cause := errors.New("caller stopped refresh")
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
 			active, roots := true, 0
 			search := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 				if request.BaseDN == "" {
@@ -108,28 +134,35 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 					}
 					return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"highestCommittedUSN": {"2"}, "defaultNamingContext": {domain.baseDN}, "invocationId": {invocation}})}}, nil
 				}
-				if scenario == "cancel" {
-					cancel()
+				if scenario == cancelOnReply {
+					cancel(cause)
 				}
 				if scenario == "obsolete" {
 					active = false
 				}
-				if scenario == "write-failure" {
+				if scenario == writeFailure {
 					if err := store.Close(); err != nil {
 						t.Fatal(err)
 					}
 				}
 				attributes := map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"new"}, "uSNChanged": {"2"}}
-				if scenario == "tombstone" || scenario == "corrupt-tombstone-index" {
+				if scenario == tombstone || scenario == corruptTombstoneIndex {
 					attributes["isDeleted"] = []string{"TRUE"}
 				}
 				return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=new,"+domain.baseDN, attributes)}, Controls: []ldap.Control{ldap.NewControlPaging(500)}}, nil
 			}
-			err = domain.refreshWithSearcher(ctx, host, search, func() bool { return active })
-			if scenario == "corrupt-tombstone-index" && !errors.Is(err, persist.ErrCorrupt) {
+			current := func() bool { return active }
+			if scenario == cancelOnCommit {
+				current = cancelAtPageCommit(func() { cancel(cause) })
+			}
+			err = domain.refreshWithSearcher(ctx, host, search, current)
+			if scenario == cancelOnReply || scenario == cancelOnCommit {
+				assertCanceledRefreshPage(t, oldDN, "CN=new,"+domain.baseDN, err, cause)
+			}
+			if scenario == corruptTombstoneIndex && !errors.Is(err, persist.ErrCorrupt) {
 				t.Fatalf("corrupt tombstone index appeared to resolve: %v", err)
 			}
-			if scenario == "write-failure" {
+			if scenario == writeFailure {
 				persist.CloseGlobal()
 				store, _ = persist.InitializeGlobal(directory)
 			}
@@ -137,7 +170,7 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 			if _, readErr := store.GetJSON(key, &actual); readErr != nil {
 				t.Fatal(readErr)
 			}
-			if scenario == "rename" || scenario == "tombstone" {
+			if scenario == "rename" || scenario == tombstone {
 				if err != nil || actual.USN != 2 {
 					t.Fatalf("successful refresh: checkpoint=%v err=%v", actual, err)
 				}
@@ -151,6 +184,32 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 				t.Fatalf("failed refresh advanced: checkpoint=%v err=%v", actual, err)
 			}
 		})
+	}
+}
+
+func cancelAtPageCommit(cancel func()) func() bool {
+	checks := 0
+	return func() bool {
+		checks++
+		// The first three checks follow identity, precede the page search,
+		// and follow the page reply. The fourth admits the page commit.
+		if checks == 4 {
+			cancel()
+		}
+		return true
+	}
+}
+
+func assertCanceledRefreshPage(t *testing.T, oldDN, newDN string, err, cause error) {
+	t.Helper()
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, cause) {
+		t.Errorf("refresh = %v; want cancellation status and caller cause", err)
+	}
+	if _, found, readErr := ldapcache.LoadObjectRecordByDN(oldDN); !found || readErr != nil {
+		t.Errorf("canceled refresh lost original record: found=%t err=%v", found, readErr)
+	}
+	if _, found, readErr := ldapcache.LoadObjectRecordByDN(newDN); found || readErr != nil {
+		t.Errorf("canceled refresh published new record: found=%t err=%v", found, readErr)
 	}
 }
 
