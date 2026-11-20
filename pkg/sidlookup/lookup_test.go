@@ -80,6 +80,51 @@ func TestMembershipRejectsDuplicateGIDsAndPreservesSearchFailures(t *testing.T) 
 	}
 }
 
+func TestSupplementaryGroupReplyMustMatchMemberDN(t *testing.T) {
+	const memberDN = `CN=ops\, west,DC=example,DC=test`
+	for _, tt := range []struct {
+		name      string
+		replyDN   string
+		wantErr   error
+		wantCalls int
+	}{
+		{name: "different group", replyDN: "CN=other,DC=example,DC=test", wantErr: ldapattr.ErrInvalidMapping, wantCalls: 2},
+		{name: "empty group dn", replyDN: "", wantErr: ldapattr.ErrInvalidMapping, wantCalls: 2},
+		{name: "equivalent group dn", replyDN: `cn=OPS\2c WEST,dc=EXAMPLE,dc=TEST`, wantErr: nil, wantCalls: 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			searcher := membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				calls++
+				entry := ldap.NewEntry(tt.replyDN, map[string][]string{
+					"gidNumber": {"65536"}, "groupType": {"-2147483646"},
+				})
+				if calls == 1 {
+					entry = ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"memberOf": {memberDN}})
+				}
+				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
+			})
+			gids, err := NewLookup(searcher, "DC=example,DC=test", "").GetUserGroups("alice")
+			if calls != tt.wantCalls {
+				t.Errorf("searches = %d, want %d", calls, tt.wantCalls)
+			}
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("groups = %v, error = %v; want error %v", gids, err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				if gids != nil {
+					t.Errorf("failed lookup returned groups: %v", gids)
+				}
+				return
+			}
+			if len(gids) != 1 || gids[0] != 65536 {
+				t.Errorf("groups = %v, want [65536]", gids)
+			}
+		})
+	}
+}
+
 type mockSearcher struct {
 	results map[string]*ldap.SearchResult
 }

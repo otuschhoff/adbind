@@ -456,6 +456,9 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 		if err != nil {
 			return nil, err
 		}
+		if !matchesMemberDN(groupDN, entry.DN) {
+			return nil, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+		}
 		if !isSecurityEnabledGroupType(entry.GetEqualFoldAttributeValue("groupType")) {
 			continue
 		}
@@ -481,6 +484,15 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 	}
 
 	return gids, nil
+}
+
+func matchesMemberDN(expected, actual string) bool {
+	want, err := ldap.ParseDN(expected)
+	if err != nil || len(want.RDNs) == 0 {
+		return false
+	}
+	got, err := ldap.ParseDN(actual)
+	return err == nil && want.EqualFold(got)
 }
 
 func isSecurityEnabledGroupType(groupTypeRaw string) bool {
