@@ -24,7 +24,7 @@ func TestDomainCloseCancelsAndJoinsVerificationWithoutClosingBorrowedOwner(t *te
 	}
 	defer clear(body)
 	path := filepath.Join(t.TempDir(), "machine.keytab")
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	peer, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -36,8 +36,10 @@ func TestDomainCloseCancelsAndJoinsVerificationWithoutClosingBorrowedOwner(t *te
 			t.Error(err)
 		}
 	})
-	cfg := Config{DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST",
-		KerberosKDCOverride: peer.LocalAddr().String(), ExternalInfrastructure: true}
+	cfg := Config{
+		DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST",
+		KerberosKDCOverride: peer.LocalAddr().String(), ExternalInfrastructure: true,
+	}
 	credentials := krb5.Config{Keytab: path, Principal: cfg.KerberosPrincipal, DNSDomain: cfg.DNSDomain}
 	owner, err := krb5.NewMachineService(cfg.CredentialBackend, credentials, cfg.KerberosKDCOverride)
 	if err != nil {

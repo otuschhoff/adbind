@@ -37,8 +37,10 @@ func testSDKDNSConsumer(t *testing.T, name, owner, success string) {
 		t.Helper()
 		command := exec.CommandContext(ctx, "go", arguments...)
 		command.Dir = consumer
-		command.Env = libraryEnvironment(map[string]string{"GOWORK": "off", "GOTOOLCHAIN": "local",
-			"GOPROXY": "off", "GOOS": platform, "GOARCH": runtime.GOARCH, "CGO_ENABLED": "0"})
+		command.Env = libraryEnvironment(map[string]string{
+			"GOWORK": "off", "GOTOOLCHAIN": "local",
+			"GOPROXY": "off", "GOOS": platform, "GOARCH": runtime.GOARCH, "CGO_ENABLED": "0",
+		})
 		output, err := command.CombinedOutput()
 		if err != nil {
 			t.Fatalf("independent DNS %s %v: %v\n%s", platform, arguments, err, output)
@@ -70,13 +72,15 @@ func testSDKDNSConsumer(t *testing.T, name, owner, success string) {
 	}
 	native := filepath.Join(directory, runtime.GOOS+".exe")
 	readonly := filepath.Join(directory, "readonly")
-	if err := os.Mkdir(readonly, 0500); err != nil {
+	if err := os.Mkdir(readonly, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	command := exec.CommandContext(ctx, native)
 	command.Dir = readonly
-	command.Env = libraryEnvironment(map[string]string{"HOME": readonly, "TMPDIR": readonly,
-		"LOCALAPPDATA": readonly, "GOWORK": "off", "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1"})
+	command.Env = libraryEnvironment(map[string]string{
+		"HOME": readonly, "TMPDIR": readonly,
+		"LOCALAPPDATA": readonly, "GOWORK": "off", "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1",
+	})
 	output, err := command.CombinedOutput()
 	if err != nil || strings.TrimSpace(string(output)) != success {
 		t.Fatal("private native DNS consumer failed", err, string(output))

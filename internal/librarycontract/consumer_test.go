@@ -64,7 +64,7 @@ func TestExternalConsumerLDAPSelection(t *testing.T) {
 		// application/SDK requirements that now select the corrected version.
 		module = "module example.test/adbind-consumer\n\ngo 1.26.0\n\nrequire github.com/go-ldap/ldap/v3 " + version + "\n"
 	}
-	if err := os.WriteFile(filepath.Join(directory, "go.mod"), []byte(module), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(directory, "go.mod"), []byte(module), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for name, source := range map[string]string{
@@ -75,13 +75,13 @@ func TestExternalConsumerLDAPSelection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(directory, name), body, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(directory, name), body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if expect == "missing-ap-options" {
 		source := "package main\nimport \"github.com/go-ldap/ldap/v3\"\nvar _ = (*ldap.Conn).GSSAPIBindRequestWithAPOptions\nfunc main() {}\n"
-		if err := os.WriteFile(filepath.Join(directory, "main.go"), []byte(source), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(directory, "main.go"), []byte(source), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

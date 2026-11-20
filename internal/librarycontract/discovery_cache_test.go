@@ -11,13 +11,14 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
 	dnsdiscovery "github.com/otuschhoff/adbind/ad/discovery/addns"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestSDKADCompositionDiscoveryCacheMeasuredWireWork(t *testing.T) {
@@ -56,9 +57,11 @@ func TestSDKADCompositionDiscoveryCacheMeasuredWireWork(t *testing.T) {
 					}
 				}
 			}}
-			dnsOptions := addns.Options{Domain: "example.test", QualificationPolicy: addns.QualificationOptimistic, MinSpacing: time.Nanosecond,
+			dnsOptions := addns.Options{
+				Domain: "example.test", QualificationPolicy: addns.QualificationOptimistic, MinSpacing: time.Nanosecond,
 				Bootstrap: []netip.AddrPort{bootstrap}, BootstrapMethods: []addns.BootstrapMethod{addns.BootstrapExplicit},
-				DNS: dns.Options{Hooks: hooks,
+				DNS: dns.Options{
+					Hooks:   hooks,
 					Summary: func(dns.SummaryEvent) { summaries.Add(1) },
 					DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 						if address != server && address != "127.0.0.1:53" {
@@ -66,15 +69,19 @@ func TestSDKADCompositionDiscoveryCacheMeasuredWireWork(t *testing.T) {
 						}
 						dials.Add(1)
 						return (&net.Dialer{}).DialContext(ctx, network, server)
-					}}}
+					},
+				},
+			}
 			var owner *adclient.Client
 			var err error
 			if cached {
 				// Leaf traces also forward to the parent exactly once.
 				dnsOptions.DNS.Hooks = observe.Hooks{}
-				owner, err = adclient.NewAD(adclient.ADOptions{DNS: dnsOptions,
+				owner, err = adclient.NewAD(adclient.ADOptions{
+					DNS:         dnsOptions,
 					Credentials: kerberos.Options{Keytab: legacy.Keytab, Principal: legacy.Principal, Realm: legacy.Realm},
-					Trust:       legacy.Trust, Protection: "tls", Hooks: hooks})
+					Trust:       legacy.Trust, Protection: "tls", Hooks: hooks,
+				})
 			} else {
 				// Same synthetic AD DNS and credentials, but the original
 				// cache-free borrowed adapter/discovery composition.

@@ -32,8 +32,10 @@ func TestSDKPublicNamespaceLayoutAndRetiredImports(t *testing.T) {
 	for _, platform := range []string{"linux", "windows"} {
 		command := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-json", "./...")
 		command.Dir = directory
-		command.Env = libraryEnvironment(map[string]string{"GOOS": platform, "CGO_ENABLED": "0",
-			"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off"})
+		command.Env = libraryEnvironment(map[string]string{
+			"GOOS": platform, "CGO_ENABLED": "0",
+			"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off",
+		})
 		body, err := command.CombinedOutput()
 		if err != nil {
 			t.Fatalf("namespace graph %s: %v\n%s", platform, err, body)

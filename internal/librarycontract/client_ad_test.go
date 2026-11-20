@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
@@ -64,7 +65,7 @@ func combinedExternalCache(t *testing.T, legacy adclient.KeytabOptions, kdc stri
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "borrowed.ccache")
-	if err := os.WriteFile(path, body, 0400); err != nil {
+	if err := os.WriteFile(path, body, 0o400); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { clear(body) })
@@ -101,18 +102,21 @@ func TestSDKADCompositionSharesAuthenticatedRawAndTypedReads(t *testing.T) {
 						credentials.PrincipalMethods = []kerberos.PrincipalMethod{kerberos.PrincipalSource}
 					}
 				}
-				owner, err := adclient.NewAD(adclient.ADOptions{DNS: addns.Options{
-					Domain: "example.test", RecursionProbeZone: "external.test", Bootstrap: []netip.AddrPort{bootstrap},
-					BootstrapMethods: []addns.BootstrapMethod{addns.BootstrapExplicit}, MinSpacing: time.Nanosecond,
-					DNS: dns.Options{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-						if address != server && address != "127.0.0.1:53" {
-							return nil, errors.New("synthetic unqualified DNS endpoint")
-						}
-						return (&net.Dialer{}).DialContext(ctx, network, server)
-					}}},
+				owner, err := adclient.NewAD(adclient.ADOptions{
+					DNS: addns.Options{
+						Domain: "example.test", RecursionProbeZone: "external.test", Bootstrap: []netip.AddrPort{bootstrap},
+						BootstrapMethods: []addns.BootstrapMethod{addns.BootstrapExplicit}, MinSpacing: time.Nanosecond,
+						DNS: dns.Options{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+							if address != server && address != "127.0.0.1:53" {
+								return nil, errors.New("synthetic unqualified DNS endpoint")
+							}
+							return (&net.Dialer{}).DialContext(ctx, network, server)
+						}},
+					},
 					Credentials: credentials,
 					Trust:       legacy.Trust, Protection: protection,
-					ReadProfile: adclient.ReadProfile{MaxEntries: 2000, OperationTimeout: 30 * time.Second}})
+					ReadProfile: adclient.ReadProfile{MaxEntries: 2000, OperationTimeout: 30 * time.Second},
+				})
 				if err != nil {
 					t.Fatal(err)
 				}

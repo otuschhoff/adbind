@@ -31,7 +31,7 @@ func consumerKDC(t *testing.T, path, realm string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, encoded, 0600); err != nil {
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	clear(encoded)
@@ -141,7 +141,7 @@ func TestSDKIndependentKerberosConsumer(t *testing.T) {
 	first, second := filepath.Join(directory, "first.keytab"), filepath.Join(directory, "second.keytab")
 	firstKDC, secondKDC := consumerKDC(t, first, "EXAMPLE.TEST"), consumerKDC(t, second, "OTHER.TEST")
 	readonly := filepath.Join(directory, "readonly")
-	if err := os.Mkdir(readonly, 0500); err != nil {
+	if err := os.Mkdir(readonly, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	command := exec.CommandContext(ctx, native, first, second, firstKDC, secondKDC)

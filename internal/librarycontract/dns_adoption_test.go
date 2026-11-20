@@ -30,8 +30,10 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 				"./pkg/dns", "./pkg/dcrouter", "./pkg/domain/discovery",
 				sdkModule+"/dns", sdkModule+"/addns", sdkModule+"/discovery")
 			command.Dir = root
-			command.Env = libraryEnvironment(map[string]string{"GOOS": platform, "CGO_ENABLED": "0",
-				"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off"})
+			command.Env = libraryEnvironment(map[string]string{
+				"GOOS": platform, "CGO_ENABLED": "0",
+				"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off",
+			})
 			body, err := command.CombinedOutput()
 			if err != nil {
 				t.Fatalf("exported DNS inventory: %v\n%s", err, body)

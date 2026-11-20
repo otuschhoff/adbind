@@ -16,8 +16,10 @@ func TestExternalInfrastructureDiscoveryIsExplicit(t *testing.T) {
 		global := dcrouter.GetDomainRouter(dnsDomain)
 		global.UpdateDomainSRV([]*net.SRV{{Target: "dc.old.test.", Port: 389}},
 			func(string) ([]string, error) { return []string{"192.0.2.1"}, nil })
-		d, err := New(Config{DNSDomain: dnsDomain, KerberosKeytab: "fixture.keytab",
-			KerberosPrincipal: "HOST$@EXAMPLE.TEST", ExternalInfrastructure: true, FollowDiscovery: follow})
+		d, err := New(Config{
+			DNSDomain: dnsDomain, KerberosKeytab: "fixture.keytab",
+			KerberosPrincipal: "HOST$@EXAMPLE.TEST", ExternalInfrastructure: true, FollowDiscovery: follow,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

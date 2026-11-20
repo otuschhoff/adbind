@@ -18,8 +18,10 @@ import (
 )
 
 func TestDomainsOwnOrBorrowOneGenerationCredentialOwner(t *testing.T) {
-	cfg := Config{DNSDomain: "generation-owner.test", KerberosKeytab: "missing.keytab",
-		KerberosPrincipal: "MACHINE$@GENERATION-OWNER.TEST", ExternalInfrastructure: true}
+	cfg := Config{
+		DNSDomain: "generation-owner.test", KerberosKeytab: "missing.keytab",
+		KerberosPrincipal: "MACHINE$@GENERATION-OWNER.TEST", ExternalInfrastructure: true,
+	}
 	first, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -117,12 +119,14 @@ func TestDomainVerificationReusesBorrowedGenerationCredentials(t *testing.T) {
 	}
 	defer clear(body)
 	path := filepath.Join(t.TempDir(), "machine.keytab")
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	peer := ldaptest.StartMachine(t, kt, nil)
-	cfg := Config{DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST",
-		KerberosKDCOverride: peer.KDC, ExternalInfrastructure: true}
+	cfg := Config{
+		DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST",
+		KerberosKDCOverride: peer.KDC, ExternalInfrastructure: true,
+	}
 	owner, err := krb5.NewMachineService(cfg.CredentialBackend,
 		krb5.Config{Keytab: path, Principal: cfg.KerberosPrincipal, DNSDomain: cfg.DNSDomain}, peer.KDC)
 	if err != nil {

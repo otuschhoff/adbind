@@ -14,6 +14,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	goLDAP "github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
@@ -83,10 +84,14 @@ func TestPOSIXIDByDNValidatesBaseReplyBeforeCaching(t *testing.T) {
 		wantID  uint32
 	}{
 		{name: "wrong dn", entries: []*goLDAP.Entry{other}, refer: false, wantErr: ldapattr.ErrAmbiguousMapping, wantID: 0},
-		{name: "non-singleton base reply", entries: []*goLDAP.Entry{matching, other},
-			refer: false, wantErr: ldapattr.ErrAmbiguousMapping, wantID: 0},
-		{name: "referred base reply", entries: []*goLDAP.Entry{matching},
-			refer: true, wantErr: ldapattr.ErrInvalidMapping, wantID: 0},
+		{
+			name: "non-singleton base reply", entries: []*goLDAP.Entry{matching, other},
+			refer: false, wantErr: ldapattr.ErrAmbiguousMapping, wantID: 0,
+		},
+		{
+			name: "referred base reply", entries: []*goLDAP.Entry{matching},
+			refer: true, wantErr: ldapattr.ErrInvalidMapping, wantID: 0,
+		},
 		{name: "no base entry", entries: nil, refer: false, wantErr: ldapattr.ErrIdentityNotFound, wantID: 0},
 		{name: "primary gid", entries: []*goLDAP.Entry{matching}, refer: false, wantErr: nil, wantID: 2001},
 	} {

@@ -11,12 +11,15 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
-const nativeMemberSID = "S-1-5-21-5-7-6-1001"
-const nativeMemberBase = "DC=example,DC=test"
+const (
+	nativeMemberSID  = "S-1-5-21-5-7-6-1001"
+	nativeMemberBase = "DC=example,DC=test"
+)
 
 func nativeTokenEntry(primary string, tokens ...string) *ldap.Entry {
 	return ldap.NewEntry("CN=alice,"+nativeMemberBase, map[string][]string{

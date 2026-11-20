@@ -15,6 +15,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -112,11 +113,11 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 	}
 	defer clear(body)
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "machine.keytab")
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var reads atomic.Int32
@@ -164,18 +165,22 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 		t.Fatal(err)
 	}
 	defer client.Close()
-	d, err := New(Config{DNSDomain: "example.test", KerberosKeytab: path,
-		KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", LDAPProxyReads: true, ExternalInfrastructure: true})
+	d, err := New(Config{
+		DNSDomain: "example.test", KerberosKeytab: path,
+		KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", LDAPProxyReads: true, ExternalInfrastructure: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
 	d.dcClients[client.ServerHost()] = client
-	service, err := identityquery.New([]identityquery.Scope{{DNSName: "example.test", Aliases: []string{"EXAMPLE"},
+	service, err := identityquery.New([]identityquery.Scope{{
+		DNSName: "example.test", Aliases: []string{"EXAMPLE"},
 		Checkpoint: d.QueryCheckpoint, Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := d.WithContext(ctx)
 			return nativeMembershipDomainBackend{view}, view.QueryFence()
-		}}})
+		},
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

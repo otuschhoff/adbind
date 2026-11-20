@@ -11,15 +11,17 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
-type SID string
-type LdapDN string
-type GUID string
-type UserAccountControl uint32
-type SAMAccountType int64
-type InstanceType uint32
-type AdDateTime time.Time
-type NTSecurityDescriptor []byte
-type DCRole = dcrouter.DCRole
+type (
+	SID                  string
+	LdapDN               string
+	GUID                 string
+	UserAccountControl   uint32
+	SAMAccountType       int64
+	InstanceType         uint32
+	AdDateTime           time.Time
+	NTSecurityDescriptor []byte
+	DCRole               = dcrouter.DCRole
+)
 
 type AdUser struct {
 	SAM         string

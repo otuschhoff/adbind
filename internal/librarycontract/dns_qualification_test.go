@@ -191,15 +191,17 @@ func validateDNSQualification(report dnsQualificationReport) error {
 func archiveDNSRuntime(t *testing.T, directory, leaf string) []dnsQualificationReport {
 	t.Helper()
 	readonly := filepath.Join(t.TempDir(), "readonly")
-	if err := os.Mkdir(readonly, 0500); err != nil {
+	if err := os.Mkdir(readonly, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	run := func(arguments ...string) []byte {
 		t.Helper()
 		command := exec.CommandContext(t.Context(), filepath.Join(directory, "consumer-"+runtime.GOOS+".exe"), arguments...)
 		command.Dir = readonly
-		command.Env = libraryEnvironment(map[string]string{"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly,
-			"GOWORK": "off", "GOPROXY": "off", "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1"})
+		command.Env = libraryEnvironment(map[string]string{
+			"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly,
+			"GOWORK": "off", "GOPROXY": "off", "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1",
+		})
 		output, err := command.CombinedOutput()
 		if err != nil {
 			t.Fatal("archived private DNS runtime failed", leaf, arguments, err, string(output))
@@ -291,19 +293,23 @@ func exportDNSQualification(t *testing.T, proxy archiveProxy, reports []dnsQuali
 }
 
 func TestDNSQualificationReceiptRejectionControls(t *testing.T) {
-	valid := dnsQualificationReport{SchemaVersion: 1, Scope: "offline-native-private-fixture",
+	valid := dnsQualificationReport{
+		SchemaVersion: 1, Scope: "offline-native-private-fixture",
 		GoVersion: runtime.Version(), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, CPUs: 1, GOMAXPROCS: 1,
 		SDKVersion: candidateSDKVersion, Transport: "numeric-mapped-loopback-udp",
 		AllocationScope: "process-client-fixture-and-snapshot-instrumentation",
 		TimeoutNS:       int64(2 * time.Second), AttemptTimeoutNS: int64(time.Second), MaxOperations: 4, MaxAttempts: 4,
 		ConcurrentServers: 2, RefreshSpacingNS: 1, NonrecursiveSpacingNS: int64(time.Minute),
-		Packets: 418, Dials: 418, SetupPackets: 6, AdmissionDataSlots: 3}
+		Packets: 418, Dials: 418, SetupPackets: 6, AdmissionDataSlots: 3,
+	}
 	for _, spec := range dnsScenarios {
-		value := dnsMeasurement{Name: spec.name, Samples: spec.samples, Passed: spec.samples,
+		value := dnsMeasurement{
+			Name: spec.name, Samples: spec.samples, Passed: spec.samples,
 			SuccessfulQueries: spec.queries, ExpectedErrors: spec.errors, Packets: spec.packets,
 			DataPackets: spec.data, ControlPackets: spec.control, PeakAttempts: spec.peak,
 			PeakOperations: 1, PeakConnections: spec.peak, Allocations: 1, AllocatedBytes: 1,
-			MinNS: 1, MedianNS: 1, P95NS: 1, MaxNS: 1, TotalNS: int64(spec.samples)}
+			MinNS: 1, MedianNS: 1, P95NS: 1, MaxNS: 1, TotalNS: int64(spec.samples),
+		}
 		if spec.name == "facade.admission_shutdown" {
 			value.PeakOperations, value.DrainSamples = 3, 8
 			value.DrainMinNS, value.DrainMedianNS, value.DrainP95NS, value.DrainMaxNS = 1, 1, 1, 1
@@ -383,7 +389,7 @@ func TestDNSQualificationOutputGuard(t *testing.T) {
 	if err := dnsQualificationOutputError(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("existing"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("existing"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, invalid := range []string{path, "relative.json", filepath.Dir(path)} {
