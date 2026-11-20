@@ -8,15 +8,18 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
 
 func TestJoinedIdentityProtectedReadRejectsChangedAuthority(t *testing.T) {
-	identity := keytabutil.JoinIdentity{Version: 1, Domain: "example.test", Principal: "ALT$@EXAMPLE.TEST",
+	identity := keytabutil.JoinIdentity{
+		Version: 1, Domain: "example.test", Principal: "ALT$@EXAMPLE.TEST",
 		ObjectDN: "CN=ALT,CN=Computers,DC=example,DC=test", ObjectSID: "S-1-5-21-5-7-6-1000",
-		ObjectGUID: "04030201-0605-0807-090a-0b0c0d0e0f10", FQDN: "physical.example.test", KVNO: 263}
+		ObjectGUID: "04030201-0605-0807-090a-0b0c0d0e0f10", FQDN: "physical.example.test", KVNO: 263,
+	}
 	for _, kind := range []string{"matching", "SID", "GUID", "account", "DNS", "DN", "KVNO", "missing", "duplicate"} {
 		t.Run(kind, func(t *testing.T) {
 			attributes := map[string][]string{

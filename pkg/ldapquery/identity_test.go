@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
@@ -59,9 +60,13 @@ func TestIdentityLookupsRejectInvalidAndDuplicateResults(t *testing.T) {
 	valid := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{
 		"sAMAccountName": {"alice"}, "uidNumber": {"65536"}, "gidNumber": {"65537"},
 	})
-	for _, result := range []*ldap.SearchResult{nil, {}, {Entries: []*ldap.Entry{nil}},
+	for _, result := range []*ldap.SearchResult{
+		nil,
+		{},
+		{Entries: []*ldap.Entry{nil}},
 		{Entries: []*ldap.Entry{valid, valid}},
-		{Entries: []*ldap.Entry{ldap.NewEntry("CN=missing", map[string][]string{"sAMAccountName": {"missing"}})}}} {
+		{Entries: []*ldap.Entry{ldap.NewEntry("CN=missing", map[string][]string{"sAMAccountName": {"missing"}})}},
+	} {
 		q := NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), "", 0)
 		for _, lookup := range []func() error{
 			func() error { _, err := q.GetUserByName("alice"); return err },
@@ -160,7 +165,8 @@ func TestPOSIXListsExcludeMissingPrimaryGIDButRejectItsUIDCollision(t *testing.T
 
 func TestBindTargetRejectsInvalidAndAmbiguousDNs(t *testing.T) {
 	for _, entries := range [][]*ldap.Entry{
-		{ldap.NewEntry("", nil)}, {ldap.NewEntry("not a DN", nil)},
+		{ldap.NewEntry("", nil)},
+		{ldap.NewEntry("not a DN", nil)},
 		{ldap.NewEntry("CN=alice", nil), ldap.NewEntry("CN=bob", nil)},
 	} {
 		q := NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {

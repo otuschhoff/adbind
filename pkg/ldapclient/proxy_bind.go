@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -35,6 +36,7 @@ func (s *ProxyUserSession) IsMachine() bool  { return false }
 func (s *ProxyUserSession) Current() bool {
 	return !s.closed.Load() && !s.connection.IsClosing()
 }
+
 func (s *ProxyUserSession) Close() {
 	s.once.Do(func() {
 		s.closed.Store(true)

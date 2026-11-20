@@ -11,6 +11,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/internal/testcert"
 )
@@ -21,7 +22,7 @@ func contractHostTrust(t *testing.T) {
 	t.Helper()
 	directory := t.TempDir()
 	bundle := filepath.Join(directory, "host-ca.pem")
-	if err := os.WriteFile(bundle, testcert.NewAuthority(t, nil).PEM(), 0600); err != nil {
+	if err := os.WriteFile(bundle, testcert.NewAuthority(t, nil).PEM(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// Directory contracts should not repeatedly scan the machine's CA store.

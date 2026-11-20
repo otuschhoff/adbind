@@ -9,8 +9,10 @@ import (
 )
 
 func querySnapshot(value string) QuerySnapshot {
-	return QuerySnapshot{Result: &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=group,DC=example,DC=test", map[string][]string{"member": {value}})}},
-		Projection: []string{"member"}, Reusable: true}
+	return QuerySnapshot{
+		Result:     &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=group,DC=example,DC=test", map[string][]string{"member": {value}})}},
+		Projection: []string{"member"}, Reusable: true,
+	}
 }
 
 func TestQueryMemoryCombinedEntryByteAndRecordLimits(t *testing.T) {

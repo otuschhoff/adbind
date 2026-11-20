@@ -11,7 +11,8 @@ import (
 func TestADClientSetupFailurePreservesCauseAndDoesNotRetry(t *testing.T) {
 	cause := errors.New("synthetic dial failure")
 	var calls atomic.Int32
-	config := Config{Server: "ldap://setup.invalid:389", AllowAnonymousRootBind: true,
+	config := Config{
+		Server: "ldap://setup.invalid:389", AllowAnonymousRootBind: true,
 		Dialer: dialFunc(func(context.Context, string, string) (net.Conn, error) {
 			calls.Add(1)
 			return nil, cause

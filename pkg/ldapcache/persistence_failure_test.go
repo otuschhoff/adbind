@@ -5,8 +5,9 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/pkg/persist"
 	bolterrors "go.etcd.io/bbolt/errors"
+
+	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 func TestClosedLDAPPersistenceCannotLookComplete(t *testing.T) {

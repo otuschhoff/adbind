@@ -15,9 +15,10 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/discovery/netlogon"
 	"github.com/otuschhoff/adbind/pkg/sitequery"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 func cldapEXFixture(t testing.TB) []byte {
@@ -147,6 +148,7 @@ func (conn *cldapFacadeConn) Write(data []byte) (int, error) {
 	conn.request = bytes.Clone(data)
 	return len(data), nil
 }
+
 func (conn *cldapFacadeConn) Read(data []byte) (int, error) {
 	request, err := ber.DecodePacketErr(conn.request)
 	if err != nil {

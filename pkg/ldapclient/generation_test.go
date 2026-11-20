@@ -9,6 +9,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -25,7 +26,7 @@ func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 	}
 	defer clear(body)
 	path := filepath.Join(t.TempDir(), "machine.keytab")
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	peer := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
@@ -37,8 +38,10 @@ func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 		}
 		return ldaptest.Search(packet, ldap.NewEntry("", map[string][]string{"defaultNamingContext": {"DC=example,DC=test"}}))
 	})
-	cfg := Config{Server: peer.URL, DNSDomain: "example.test", KerberosKeytab: path,
-		KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", KerberosKDCOverride: peer.KDC, ProxySearch: true}
+	cfg := Config{
+		Server: peer.URL, DNSDomain: "example.test", KerberosKeytab: path,
+		KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", KerberosKDCOverride: peer.KDC, ProxySearch: true,
+	}
 	owner, err := krb5.NewMachineService(cfg.CredentialBackend, toKrb5Config(cfg), peer.KDC)
 	if err != nil {
 		t.Fatal(err)

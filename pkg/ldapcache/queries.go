@@ -310,7 +310,8 @@ func (c *QueryCache) Get(key [32]byte) (QuerySnapshot, bool) {
 // Reuse requires one complete snapshot covering every requested and predicate
 // attribute. Unknown predicates/projections never establish absence.
 func (c *QueryCache) Reuse(scope [32]byte, dn string, projection, predicates []string,
-	match func(*ldap.Entry) (bool, bool), typesOnly bool, negativeTTL time.Duration) (QuerySnapshot, bool) {
+	match func(*ldap.Entry) (bool, bool), typesOnly bool, negativeTTL time.Duration,
+) (QuerySnapshot, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.prune()
