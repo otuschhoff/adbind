@@ -16,14 +16,14 @@ import (
 
 func TestAutomountPlanUsesLiveBoundaryAndStructuredOutput(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
+	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, "config.yaml")
 	body := "domain: {dns_domain: example.test}\n" +
 		"kerberos: {keytab: '" + filepath.Join(root, "absent.keytab") + "', principal: MACHINE$@EXAMPLE.TEST}\n" +
 		"automount_sync: {enabled: true, base_dn: 'OU=Linux,DC=example,DC=test', allowed_mount_roots: [/srv]}\n"
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	called := false
@@ -38,8 +38,10 @@ func TestAutomountPlanUsesLiveBoundaryAndStructuredOutput(t *testing.T) {
 			if !cfg.AutomountSyncEnabled() || protectedPath != path {
 				t.Fatal("missing live policy or protected path")
 			}
-			return automount.LivePlanResult{DesiredHash: "candidate", Additions: []string{"srv-data.mount"},
-				Changes: []string{}, Removals: []string{}, PendingTargets: []string{}}, nil
+			return automount.LivePlanResult{
+				DesiredHash: "candidate", Additions: []string{"srv-data.mount"},
+				Changes: []string{}, Removals: []string{}, PendingTargets: []string{},
+			}, nil
 		},
 	})
 	var output bytes.Buffer

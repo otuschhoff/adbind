@@ -5,9 +5,11 @@ import (
 	"strings"
 )
 
-const DefaultEventSource = "adbind"
-const EventLogChannel = "Application"
-const EventLogMessageLimit = 24 << 10
+const (
+	DefaultEventSource   = "adbind"
+	EventLogChannel      = "Application"
+	EventLogMessageLimit = 24 << 10
+)
 
 var ErrEventLogUnsupported = errors.New("Windows Event Log is unsupported on this platform")
 

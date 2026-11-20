@@ -20,7 +20,6 @@ func TestDefaultConcurrentFirstUse(t *testing.T) {
 			if err := created.Close(); err != nil {
 				t.Error(err)
 			}
-
 		}
 	})
 	const workers = 64

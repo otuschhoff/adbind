@@ -9,11 +9,11 @@ import (
 	"os"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/otuschhoff/adbind/pkg/servicelog"
 	"github.com/otuschhoff/adbind/pkg/windowsinstall"
 	"github.com/otuschhoff/adbind/pkg/windowsjoin"
-
-	"github.com/spf13/cobra"
 )
 
 func unsupportedCommand(name, reason string) *cobra.Command {
@@ -61,7 +61,8 @@ func newWindowsJoinResolvedCommand(
 	resolve func(context.Context, windowsjoin.Options, io.Writer) (windowsjoin.Options, error),
 ) *cobra.Command {
 	var opts windowsjoin.Options
-	cmd := &cobra.Command{Use: "join", Short: "Plan separate Windows adbind account credentials (live W20 qualification pending)",
+	cmd := &cobra.Command{
+		Use: "join", Short: "Plan separate Windows adbind account credentials (live W20 qualification pending)",
 		SilenceUsage: true,
 		Long: "Windows join provisions a separate dedicated account, never the Windows host account. " +
 			"Missing inputs use host DNS domain, LDAP DC SRV discovery, _SHORTNAME$, CN=Computers and private provisioning paths. " +
@@ -116,7 +117,8 @@ func newWindowsJoinResolvedCommand(
 				return errors.New("dedicated-account operation returned no verified result")
 			}
 			return runErr
-		}}
+		},
+	}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.Domain, "domain", "", "AD DNS domain (default: host DNS domain, otherwise prompt)")
 	flags.StringVar(&opts.Account, "account", "", "Separate computer-style account (default: _SHORTNAME$, never the host account)")
@@ -140,7 +142,8 @@ func newWindowsJoinResolvedCommand(
 
 func newWindowsJoinStatusCommand(inspect func(context.Context, windowsjoin.StatusOptions) (windowsjoin.LocalStatus, error)) *cobra.Command {
 	opts := windowsjoin.StatusOptions{Timeout: 10 * time.Second}
-	cmd := &cobra.Command{Use: "status", Short: "Inspect protected local dedicated-account evidence without contacting AD",
+	cmd := &cobra.Command{
+		Use: "status", Short: "Inspect protected local dedicated-account evidence without contacting AD",
 		Args: cobra.NoArgs, SilenceUsage: true,
 		Long: "Read-only local ownership or exact-operation inspection. Requires local elevation, creates no files, " +
 			"prompts for no password and performs no AD lookups. Local evidence does not prove current AD health or replication.",
@@ -166,7 +169,8 @@ func newWindowsJoinStatusCommand(inspect func(context.Context, windowsjoin.Statu
 				err = windowsjoin.ErrRecoveryRequired
 			}
 			return errors.Join(err, json.NewEncoder(cmd.OutOrStdout()).Encode(view))
-		}}
+		},
+	}
 	cmd.Flags().StringVar(&opts.OwnershipRecord, "ownership-record", "", "Absolute protected ownership metadata path (default: ProgramData\\adbind-provisioning\\secrets\\ownership.json)")
 	cmd.Flags().StringVar(&opts.OperationID, "operation-id", "", "Exact operation journal to inspect; omit for published ownership only")
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", 10*time.Second, "Local inspection deadline (one second to 30 seconds)")
@@ -197,14 +201,16 @@ func newEnableCmd() *cobra.Command {
 
 func newEnableCommand(enable func(context.Context, windowsinstall.Options) (windowsinstall.Result, error)) *cobra.Command {
 	opts := windowsinstall.Options{Name: "adbind", Timeout: 30 * time.Second}
-	cmd := &cobra.Command{Use: "enable", Short: "Transactionally provision and verify the Windows service", Args: cobra.NoArgs,
+	cmd := &cobra.Command{
+		Use: "enable", Short: "Transactionally provision and verify the Windows service", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			result, err := enable(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
-		}}
+		},
+	}
 	flags := cmd.Flags()
 	flags.Bool("json", false, "Output schema-versioned JSON (enable always emits JSON)")
 	flags.StringVar(&opts.Name, "name", "adbind", "Owned service instance name (distinct names use isolated known-folder roots)")

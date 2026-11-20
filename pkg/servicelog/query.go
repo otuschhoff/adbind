@@ -132,8 +132,10 @@ func parseTime(value string, now time.Time) (time.Time, error) {
 }
 
 func priority(value string) (int, error) {
-	names := map[string]int{"emerg": 0, "panic": 0, "alert": 1, "crit": 2, "critical": 2,
-		"err": 3, "error": 3, "warning": 4, "warn": 4, "notice": 5, "info": 6, "informational": 6, "debug": 7}
+	names := map[string]int{
+		"emerg": 0, "panic": 0, "alert": 1, "crit": 2, "critical": 2,
+		"err": 3, "error": 3, "warning": 4, "warn": 4, "notice": 5, "info": 6, "informational": 6, "debug": 7,
+	}
 	if p, ok := names[strings.ToLower(value)]; ok {
 		return p, nil
 	}

@@ -18,8 +18,9 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 var w15EventLogBinary = flag.String("w15-eventlog-binary", "", "consent to an isolated adbind-w15-* Application provider fixture; absolute executable path containing logging message resources")
@@ -74,8 +75,10 @@ func TestNativeEventLogGapClassification(t *testing.T) {
 func TestNativeEventLogPreciseCancellationErrors(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	for _, code := range []syscall.Errno{windows.ERROR_CANCELLED, windows.ERROR_OPERATION_ABORTED,
-		windows.ERROR_TIMEOUT, windows.ERROR_NO_MORE_ITEMS} {
+	for _, code := range []syscall.Errno{
+		windows.ERROR_CANCELLED, windows.ERROR_OPERATION_ABORTED,
+		windows.ERROR_TIMEOUT, windows.ERROR_NO_MORE_ITEMS,
+	} {
 		if err := nextError(ctx, code, true); !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled native result %d: %v", code, err)
 		}

@@ -17,7 +17,8 @@ import (
 func TestWindowsUnsupportedCommandsFailBeforePromptOrMutation(t *testing.T) {
 	for _, args := range [][]string{
 		{"spn", "add", "host/fixture"},
-		{"spn", "list"}, {"spn", "del", "host/fixture"},
+		{"spn", "list"},
+		{"spn", "del", "host/fixture"},
 	} {
 		cmd := newControlCommand()
 		cmd.SetOut(io.Discard)
@@ -44,9 +45,11 @@ func TestWindowsJoinDryRunAndLiveGate(t *testing.T) {
 		var output bytes.Buffer
 		cmd.SetOut(&output)
 		cmd.SetErr(io.Discard)
-		args := []string{"--domain", "ad.example.com", "--account", "ADBW20T01$", "--server", "dc.ad.example.com",
+		args := []string{
+			"--domain", "ad.example.com", "--account", "ADBW20T01$", "--server", "dc.ad.example.com",
 			"--user", "delegate@ad.example.com", "--ou", "CN=Computers,DC=ad,DC=example,DC=com",
-			"--keytab", `C:\Private\candidate.keytab`, "--ownership-record", `C:\Private\ownership.json`}
+			"--keytab", `C:\Private\candidate.keytab`, "--ownership-record", `C:\Private\ownership.json`,
+		}
 		if dryRun {
 			args = append(args, "--dry-run", "--json")
 		}
@@ -186,6 +189,7 @@ func TestWindowsJoinStatusDefaultOwnership(t *testing.T) {
 		t.Fatal("default local status failed", err)
 	}
 }
+
 func TestWindowsServiceCommandsAreRegistered(t *testing.T) {
 	root := newControlCommand()
 	for _, name := range []string{"enable", "disable", "show", "restart", "status", "log"} {
@@ -210,9 +214,11 @@ func TestWindowsEnableFlagsAndJSON(t *testing.T) {
 		return windowsinstall.Result{SchemaVersion: 1, DryRun: true}, nil
 	})
 	cmd.SetOut(&output)
-	cmd.SetArgs([]string{"--name", "adbind-fixture", "--config", `C:\source config.yaml`, "--binary", `C:\source binary.exe`,
+	cmd.SetArgs([]string{
+		"--name", "adbind-fixture", "--config", `C:\source config.yaml`, "--binary", `C:\source binary.exe`,
 		"--keytab", `C:\source.keytab`, "--principal", "HOST$@EXAMPLE.TEST", "--timeout", "10s", "--dry-run",
-		"--firewall", "--require-ready", "--acknowledge-auth-race-risk", "--acknowledge-password-cache-risk"})
+		"--firewall", "--require-ready", "--acknowledge-auth-race-risk", "--acknowledge-password-cache-risk",
+	})
 	if err := cmd.Execute(); err != nil || !called {
 		t.Fatal("enable command failed", err)
 	}
@@ -348,7 +354,8 @@ func (joinErrorWriter) Write([]byte) (int, error) { return 0, errors.New("output
 
 func TestWindowsJoinAllLiveModesRemainGated(t *testing.T) {
 	for _, flags := range [][]string{
-		nil, {"--rotate", "--acknowledge-account-change"},
+		nil,
+		{"--rotate", "--acknowledge-account-change"},
 		{"--adopt-existing", "--acknowledge-account-change"},
 		{"--resume", strings.Repeat("a", 32)},
 	} {
@@ -383,16 +390,20 @@ func TestWindowsJoinStatusCommand(t *testing.T) {
 				if kind == "empty" {
 					return windowsjoin.LocalStatus{}, nil
 				}
-				view := windowsjoin.LocalStatus{SchemaVersion: 1, Status: "published_local",
-					ReadOnly: true, RemoteState: "not_checked", LiveJoin: "unqualified"}
+				view := windowsjoin.LocalStatus{
+					SchemaVersion: 1, Status: "published_local",
+					ReadOnly: true, RemoteState: "not_checked", LiveJoin: "unqualified",
+				}
 				if kind == "recovery" {
 					view.Status = "recovery_required"
 					return view, windowsjoin.ErrRecoveryRequired
 				}
 				return view, nil
 			})
-			args := []string{"--ownership-record", `C:\Private\ownership.json`,
-				"--operation-id", strings.Repeat("a", 32), "--timeout", "5s", "--json"}
+			args := []string{
+				"--ownership-record", `C:\Private\ownership.json`,
+				"--operation-id", strings.Repeat("a", 32), "--timeout", "5s", "--json",
+			}
 			if kind == "argument" {
 				args = append(args, "unexpected")
 			}

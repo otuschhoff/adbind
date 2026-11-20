@@ -17,9 +17,11 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
-const QuerySupportFile = "LINUX_QUERY_SUPPORT.json"
-const queryReferenceRoot = "pkg/protocol/testdata/query_profiles/"
-const querySupportStatus = "offline-original-client-query-support-not-live-certification"
+const (
+	QuerySupportFile   = "LINUX_QUERY_SUPPORT.json"
+	queryReferenceRoot = "pkg/protocol/testdata/query_profiles/"
+	querySupportStatus = "offline-original-client-query-support-not-live-certification"
+)
 
 type queryClient struct {
 	Available bool   `json:"available"`
@@ -154,8 +156,10 @@ func QuerySupport(sourceDir string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := querySupport{Schema: 1, Status: querySupportStatus, Server: "linux/amd64",
-		QueryOnly: true, NSCD: "deferred", CoreOperations: []string{"passwd", "group", "membership"}, Limits: queryLimits()}
+	result := querySupport{
+		Schema: 1, Status: querySupportStatus, Server: "linux/amd64",
+		QueryOnly: true, NSCD: "deferred", CoreOperations: []string{"passwd", "group", "membership"}, Limits: queryLimits(),
+	}
 	seen := make(map[string]bool)
 	for _, entry := range catalog.Profiles {
 		profile, err := protocol.NativeWinbindProfileByID(entry.ID)

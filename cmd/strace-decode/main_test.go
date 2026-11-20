@@ -441,7 +441,7 @@ func TestParseStraceCapturesWbinfoArgsFromSudoStyleTrace(t *testing.T) {
 		"[pid 1001] write(3, \"\\10\\0\\0\\0\", 4) = 4",
 		"[pid 1001] read(3, \"\\10\\0\\0\\0\", 4) = 4",
 	}, "\n") + "\n"
-	if err := os.WriteFile(stracePath, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(stracePath, []byte(content), 0o644); err != nil {
 		t.Fatalf("WriteFile() failed: %v", err)
 	}
 
@@ -1892,7 +1892,6 @@ func TestRemapRequestForLiveCompatCmd13PamLogon(t *testing.T) {
 }
 
 func TestCmd13PamWinbindCompatCommandNames(t *testing.T) {
-
 	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
@@ -1916,7 +1915,6 @@ func TestCmd13PamWinbindCompatCommandNames(t *testing.T) {
 }
 
 func TestRemapRequestForLiveCompatCmd13PamWinbind(t *testing.T) {
-
 	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(requestSize))
@@ -1982,7 +1980,6 @@ func TestRemapRequestForLiveCompatCmd13Proto31AlwaysPamAuth(t *testing.T) {
 }
 
 func TestExtractCompatCmd13AuthPasswordPrefixPlusTail(t *testing.T) {
-
 	var req protocol.WinbinddRequest
 	req.Cmd = protocol.WINBINDD_LOOKUPNAME
 	copy(req.Agent[:], []byte("wbinfo\x00"))
@@ -1996,7 +1993,6 @@ func TestExtractCompatCmd13AuthPasswordPrefixPlusTail(t *testing.T) {
 }
 
 func TestExtractCompatCmd13AuthPasswordFromAgentExtraOffset32(t *testing.T) {
-
 	var req protocol.WinbinddRequest
 	req.Cmd = protocol.WINBINDD_LOOKUPNAME
 	copy(req.Agent[:], []byte("wbinfo\x00"))

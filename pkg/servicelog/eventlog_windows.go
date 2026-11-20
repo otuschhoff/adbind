@@ -8,8 +8,9 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 var (
@@ -302,9 +303,11 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 			}
 			bookmarkText = string(data)
 		}
-		args := nativeCallTrace{Operation: "EvtSubscribeBegin", Mode: "pull", Channel: logging.EventLogChannel,
+		args := nativeCallTrace{
+			Operation: "EvtSubscribeBegin", Mode: "pull", Channel: logging.EventLogChannel,
 			XPath: "*[System[Provider[@Name='" + source + "']]]", Source: source, Flags: uint32(flags),
-			Bookmark: bookmarkText, Signal: uintptr(signal)}
+			Bookmark: bookmarkText, Signal: uintptr(signal),
+		}
 		traceNative(ctx, args)
 		// The documented pull protocol waits for this manual-reset signal,
 		// drains EvtNext until NO_MORE_ITEMS, resets, then waits again.
@@ -352,8 +355,10 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 			}
 			draining = false
 			if !announcedReady {
-				traceNative(ctx, nativeCallTrace{Operation: "SubscriptionReady", Mode: "pull", Source: source,
-					Channel: logging.EventLogChannel, Signal: uintptr(signal), Subscription: subscription})
+				traceNative(ctx, nativeCallTrace{
+					Operation: "SubscriptionReady", Mode: "pull", Source: source,
+					Channel: logging.EventLogChannel, Signal: uintptr(signal), Subscription: subscription,
+				})
 				announcedReady = true
 			}
 			continue

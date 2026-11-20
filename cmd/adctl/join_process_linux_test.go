@@ -17,7 +17,7 @@ func TestLinuxShippedJoinPreSecretRefusals(t *testing.T) {
 		t.Fatalf("build shipped controller: %v\n%s", err, body)
 	}
 	rules := filepath.Join(t.TempDir(), "malformed-rules")
-	if err := os.WriteFile(rules, []byte("not a match:replacement rule\nbad\n"), 0600); err != nil {
+	if err := os.WriteFile(rules, []byte("not a match:replacement rule\nbad\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{

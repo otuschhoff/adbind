@@ -550,7 +550,7 @@ case "$*" in
   *) exit 90 ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(stub), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(stub), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, target := range []string{"all", "linux-amd64", "linux-arm64", "windows-amd64"} {

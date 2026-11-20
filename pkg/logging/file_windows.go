@@ -5,8 +5,9 @@ import (
 	"os"
 	"syscall"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 func openLogFile(path string, create bool) (*os.File, error) {

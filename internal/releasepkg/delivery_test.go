@@ -17,8 +17,10 @@ import (
 )
 
 func TestDeliveryFileContract(t *testing.T) {
-	want := []string{"adbind", "adctl", "sbom.cdx.json", "adbind-v1.2.3-windows-amd64.zip",
-		"adbind-v1.2.3-linux-amd64.zip", "adbind-v1.2.3-linux-arm64.zip", "SHA256SUMS"}
+	want := []string{
+		"adbind", "adctl", "sbom.cdx.json", "adbind-v1.2.3-windows-amd64.zip",
+		"adbind-v1.2.3-linux-amd64.zip", "adbind-v1.2.3-linux-arm64.zip", "SHA256SUMS",
+	}
 	got, err := DeliveryFiles("v1.2.3", "")
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatal("incorrect complete publication/attestation set", got, err)
@@ -63,7 +65,7 @@ func TestEveryMissingOrInvalidDeliveryFileRefused(t *testing.T) {
 				dir := t.TempDir()
 				for _, other := range names {
 					if other != name {
-						if err := os.WriteFile(filepath.Join(dir, other), []byte("nonempty fixture"), 0600); err != nil {
+						if err := os.WriteFile(filepath.Join(dir, other), []byte("nonempty fixture"), 0o600); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -71,9 +73,9 @@ func TestEveryMissingOrInvalidDeliveryFileRefused(t *testing.T) {
 				path := filepath.Join(dir, name)
 				switch fault {
 				case "empty":
-					err = os.WriteFile(path, nil, 0600)
+					err = os.WriteFile(path, nil, 0o600)
 				case "directory":
-					err = os.Mkdir(path, 0700)
+					err = os.Mkdir(path, 0o700)
 				case "oversize":
 					var file *os.File
 					file, err = os.Create(path)
@@ -355,7 +357,7 @@ func TestProductionDelivery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), body, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -399,7 +401,7 @@ func TestProductionDelivery(t *testing.T) {
 		append(bytes.Clone(before), []byte(strings.Repeat("0", 64)+"  unlisted.zip\n")...),
 		append(bytes.Clone(before), before...),
 	} {
-		if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), body, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := VerifyDelivery(source, dir, version); err == nil {
@@ -434,7 +436,7 @@ func TestProductionDelivery(t *testing.T) {
 	if err := verifyLinuxExecutable(modified, "adctl", version, "linux-amd64"); err != nil {
 		t.Fatal("hash-link control must retain valid target, command and linked version", err)
 	}
-	if err := os.WriteFile(rawPath, modified, 0600); err != nil {
+	if err := os.WriteFile(rawPath, modified, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := VerifyDelivery(source, dir, version); err == nil ||

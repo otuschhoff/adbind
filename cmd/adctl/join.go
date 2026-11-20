@@ -13,9 +13,10 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/spf13/cobra"
+
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/join"
-	"github.com/spf13/cobra"
 )
 
 type joinCommandDependencies struct {

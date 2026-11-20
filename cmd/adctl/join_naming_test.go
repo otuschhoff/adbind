@@ -12,8 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/otuschhoff/adbind/pkg/join"
 	"github.com/spf13/cobra"
+
+	"github.com/otuschhoff/adbind/pkg/join"
 )
 
 func joinCommandFixture(t *testing.T, hostname, entries string, terminal bool) (*cobra.Command, *bytes.Buffer, *int, *join.Options) {
@@ -88,10 +89,12 @@ func TestLinuxJoinCLINamePromptsAndPasswordBytes(t *testing.T) {
 
 func TestLinuxJoinCLIFlagsReachSharedOperation(t *testing.T) {
 	cmd, _, passwords, received := joinCommandFixture(t, "physical.example.com", "", true)
-	cmd.SetArgs([]string{"--domain", "example.com", "--user", "admin",
+	cmd.SetArgs([]string{
+		"--domain", "example.com", "--user", "admin",
 		"--server", "ldaps://dc.example.com:1636", "--tls-ca", "/etc/adbind/ca.pem",
 		"--ou", `OU=Lab\, Computers,DC=example,DC=com`, "--computer-name", "ALT",
-		"--keytab", "/etc/adbind/machine.keytab", "--krb5-conf", "/etc/adbind/krb5.conf", "--verbose"})
+		"--keytab", "/etc/adbind/machine.keytab", "--krb5-conf", "/etc/adbind/krb5.conf", "--verbose",
+	})
 	if err := cmd.ExecuteContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +153,7 @@ func TestLinuxJoinCLIFailuresNeverRequestSecretsOrMutate(t *testing.T) {
 func TestLinuxJoinExplicitOrderedRulesAndFailures(t *testing.T) {
 	root := t.TempDir()
 	rules := filepath.Join(root, "rules")
-	if err := os.WriteFile(rules, []byte("abcdefghijklmnop:bad.name\nabcdefghijklmnop:HOST$\nabcdefghijklmnop:LONGERTHANFIFTEEN\nabcdefghijklmnop:good-alt\nabcdefghijklmnop:later\n"), 0600); err != nil {
+	if err := os.WriteFile(rules, []byte("abcdefghijklmnop:bad.name\nabcdefghijklmnop:HOST$\nabcdefghijklmnop:LONGERTHANFIFTEEN\nabcdefghijklmnop:good-alt\nabcdefghijklmnop:later\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd, out, _, received := joinCommandFixture(t, "ABCDEFGHIJKLMNOP.example.com", "", true)
@@ -160,7 +163,7 @@ func TestLinuxJoinExplicitOrderedRulesAndFailures(t *testing.T) {
 		t.Fatal("ordered first-valid-match rule did not select/report valid syntax", err)
 	}
 	for _, data := range []string{"malformed", strings.Repeat("x", (64<<10)+1)} {
-		if err := os.WriteFile(rules, []byte(data), 0600); err != nil {
+		if err := os.WriteFile(rules, []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		cmd, _, passwords, _ := joinCommandFixture(t, "host.example.com", "", true)
@@ -173,7 +176,7 @@ func TestLinuxJoinExplicitOrderedRulesAndFailures(t *testing.T) {
 		t.Fatal("unreadable explicit rules ignored")
 	}
 	for _, data := range []string{"other:alt\n", "abcdefghijklmnop:bad.name\n"} {
-		if err := os.WriteFile(rules, []byte(data), 0600); err != nil {
+		if err := os.WriteFile(rules, []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		cmd, out, _, received := joinCommandFixture(t, "ABCDEFGHIJKLMNOP.example.com", "good-alt\n", true)

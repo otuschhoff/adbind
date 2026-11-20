@@ -11,9 +11,13 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 )
 
-var linuxArtifacts = []string{"adbind", "adctl", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
-var linuxDocuments = []string{"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md",
-	"REFACTORING.md", "LINUX_QUERY_PROTOCOL_DESIGN.md", QuerySupportFile, "linux-proxy.yaml.example", "deploy/adbind-shared.service"}
+var (
+	linuxArtifacts = []string{"adbind", "adctl", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
+	linuxDocuments = []string{
+		"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md",
+		"REFACTORING.md", "LINUX_QUERY_PROTOCOL_DESIGN.md", QuerySupportFile, "linux-proxy.yaml.example", "deploy/adbind-shared.service",
+	}
+)
 
 const linuxPackageReadme = `adbind Linux release
 

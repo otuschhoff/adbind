@@ -9,10 +9,11 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/spf13/cobra"
+
 	"github.com/otuschhoff/adbind/pkg/automount"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	"github.com/spf13/cobra"
 )
 
 func addPlatformCommands(root *cobra.Command) {
@@ -39,7 +40,8 @@ func newAutomountCommand(deps automountCommandDependencies) *cobra.Command {
 	parent := &cobra.Command{Use: "automount", Short: "Plan or remove adbind-owned systemd automount units"}
 	for _, operation := range []string{"plan", "cleanup"} {
 		var path string
-		cmd := &cobra.Command{Use: operation, Args: cobra.NoArgs,
+		cmd := &cobra.Command{
+			Use: operation, Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				if !deps.root() {
 					return errors.New("automount administration requires root")

@@ -187,7 +187,7 @@ func replayTrace(t *testing.T, command uint32, secret string, response []byte) (
 	path := filepath.Join(t.TempDir(), "synthetic.strace")
 	trace := fmt.Sprintf("execve(\"/usr/bin/wbinfo\", [\"wbinfo\", \"--authenticate=alice%%%s\"], 0x0) = 0\nwrite(3, \"%s\", %d) = %d\nread(3, \"%s\", %d) = %d\n",
 		secret, replayEscaped(request), len(request), len(request), replayEscaped(response), len(response), len(response))
-	if err := os.WriteFile(path, []byte(trace), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(trace), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path, request
@@ -362,6 +362,7 @@ func TestReplayCLIUsesOnlyExplicitPrivateSocket(t *testing.T) {
 		t.Fatalf("missing accurate success count: %q", output)
 	}
 }
+
 func testReplayLivePrivacy(t *testing.T, secret string, response []byte, path string, raw []byte) {
 	t.Helper()
 	socket := filepath.Join(t.TempDir(), "never-a-real-socket")
@@ -428,7 +429,7 @@ func testReplayLivePrivacy(t *testing.T, secret string, response []byte, path st
 
 func TestReplayTargetsAndPreflightNeverDialOnError(t *testing.T) {
 	invalidConfig := filepath.Join(t.TempDir(), "invalid.yaml")
-	if err := os.WriteFile(invalidConfig, []byte("socket_path: /synthetic/target\nunknown_field: credential\n"), 0600); err != nil {
+	if err := os.WriteFile(invalidConfig, []byte("socket_path: /synthetic/target\nunknown_field: credential\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, options := range []replayOptions{
@@ -458,7 +459,7 @@ func TestReplayTargetsAndPreflightNeverDialOnError(t *testing.T) {
 		"socket_path: /synthetic/target\ndomain:\n  dns_domain: example.invalid\n",
 	} {
 		path := filepath.Join(t.TempDir(), "config.yaml")
-		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		target, err := (replayOptions{config: path, timeout: maxReplayTimeout}).target()
@@ -610,7 +611,7 @@ func TestReplayCompareRetainsEachInvocationPrivacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	body = bytes.ReplaceAll(body, []byte("--authenticate=alice%ordinary"), []byte("--ping"))
-	if err := os.WriteFile(target, body, 0600); err != nil {
+	if err := os.WriteFile(target, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, paths := range [][2]string{{reference, target}, {target, reference}} {
@@ -639,7 +640,6 @@ func TestReplayMalformedReferenceResponsesNeverDial(t *testing.T) {
 			t.Fatalf("invalid reference response bytes=%d: calls=%d err=%v", len(response), calls, err)
 		}
 	}
-
 }
 
 func TestReplayRedactionPreservesAllowedVariations(t *testing.T) {
@@ -664,7 +664,7 @@ func TestReplayRedactionPreservesAllowedVariations(t *testing.T) {
 			copy(raw[24+protocol.FSTRING_LEN:], "wbinfo")
 			body = bytes.ReplaceAll(body, encodedRequest, []byte(replayEscaped(raw)))
 			body = bytes.ReplaceAll(body, []byte("--authenticate=alice%"+secret), []byte("-n"))
-			if err := os.WriteFile(path, body, 0600); err != nil {
+			if err := os.WriteFile(path, body, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}

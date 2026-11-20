@@ -20,7 +20,7 @@ func TestAutomountCleanupDoesNotResolveCredentials(t *testing.T) {
 	path := filepath.Join(root, "config.yaml")
 	body := "domain: {dns_domain: example.test}\nkerberos: {keytab: /absent.keytab, join_identity_file: /absent.identity, principal: MACHINE$@EXAMPLE.TEST}\n" +
 		"automount_sync: {enabled: false}\n"
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	called := false
@@ -57,12 +57,14 @@ func TestAutomountCommandsEnforceAuthorityArgumentsAndErrors(t *testing.T) {
 		}
 	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("domain: {dns_domain: example.test}\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("domain: {dns_domain: example.test}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	expected := errors.New("cleanup failed")
-	cmd := newAutomountCommand(automountCommandDependencies{root: func() bool { return true },
-		cleanup: func(context.Context) (automount.ReconcileResult, error) { return automount.ReconcileResult{}, expected }})
+	cmd := newAutomountCommand(automountCommandDependencies{
+		root:    func() bool { return true },
+		cleanup: func(context.Context) (automount.ReconcileResult, error) { return automount.ReconcileResult{}, expected },
+	})
 	cmd.SetArgs([]string{"cleanup", "--config", path})
 	if err := cmd.ExecuteContext(t.Context()); !errors.Is(err, expected) {
 		t.Fatal(err)

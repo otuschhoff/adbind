@@ -75,9 +75,16 @@ func TestServiceInspectionFailureDoesNotPrintSuccess(t *testing.T) {
 }
 
 func TestLogCLIValidatesBeforeInspectingAndForwardsFilters(t *testing.T) {
-	for _, args := range [][]string{{"--grep", "["}, {"--source", "syslog"}, {"--output", "xml"},
-		{"--since", "yesterday"}, {"--since", "2026-10-09T00:00:00Z", "--until", "2026-10-08T00:00:00Z"},
-		{"--priority", "bogus"}, {"--lines", "-1"}, {"--json", "--output", "short"}} {
+	for _, args := range [][]string{
+		{"--grep", "["},
+		{"--source", "syslog"},
+		{"--output", "xml"},
+		{"--since", "yesterday"},
+		{"--since", "2026-10-09T00:00:00Z", "--until", "2026-10-08T00:00:00Z"},
+		{"--priority", "bogus"},
+		{"--lines", "-1"},
+		{"--json", "--output", "short"},
+	} {
 		inspected := false
 		cmd := newLogCommand(func(context.Context, windowsinstall.ManageOptions) (windowsinstall.ServiceView, error) {
 			inspected = true
@@ -90,8 +97,10 @@ func TestLogCLIValidatesBeforeInspectingAndForwardsFilters(t *testing.T) {
 			t.Fatal("invalid log filter reached host", args, err)
 		}
 	}
-	view := windowsinstall.ServiceView{SchemaVersion: 1, Name: "adbind-fixture", Installed: true,
-		Settings: &config.WindowsSettings{Logging: config.EffectiveLogging{FileEnabled: true, FilePath: "family.jsonl"}}}
+	view := windowsinstall.ServiceView{
+		SchemaVersion: 1, Name: "adbind-fixture", Installed: true,
+		Settings: &config.WindowsSettings{Logging: config.EffectiveLogging{FileEnabled: true, FilePath: "family.jsonl"}},
+	}
 	cmd := newLogCommand(func(_ context.Context, opts windowsinstall.ManageOptions) (windowsinstall.ServiceView, error) {
 		if opts.Name != view.Name {
 			t.Fatal("name lost", opts)
@@ -106,8 +115,10 @@ func TestLogCLIValidatesBeforeInspectingAndForwardsFilters(t *testing.T) {
 	})
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"--name", view.Name, "-f", "-n", "3", "-p", "warning", "--component", "listener.ldap",
-		"--event-id", "1001", "--grep", "ready", "--json", "--no-pager"})
+	cmd.SetArgs([]string{
+		"--name", view.Name, "-f", "-n", "3", "-p", "warning", "--component", "listener.ldap",
+		"--event-id", "1001", "--grep", "ready", "--json", "--no-pager",
+	})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +130,8 @@ func TestLogCLIValidatesBeforeInspectingAndForwardsFilters(t *testing.T) {
 
 func TestLocalLogSourceAutoSelectionAndSyslogLimitation(t *testing.T) {
 	view := windowsinstall.ServiceView{Installed: true, Name: "adbind-fixture", Settings: &config.WindowsSettings{
-		Logging: config.EffectiveLogging{EventLogEnabled: true, FileEnabled: true, FilePath: "family.jsonl"}}}
+		Logging: config.EffectiveLogging{EventLogEnabled: true, FileEnabled: true, FilePath: "family.jsonl"},
+	}}
 	source, err := localLogSource(view, "auto")
 	if err != nil || source.Kind != "eventlog" || source.EventSource != view.Name {
 		t.Fatal("auto merged or selected wrong sink", source, err)
@@ -138,7 +150,8 @@ func TestLocalLogSourceAutoSelectionAndSyslogLimitation(t *testing.T) {
 
 func TestLogEmptySuccessAndSourceFailureAreDistinct(t *testing.T) {
 	view := windowsinstall.ServiceView{Installed: true, Name: "adbind-test", Settings: &config.WindowsSettings{
-		Logging: config.EffectiveLogging{EventLogEnabled: true}}}
+		Logging: config.EffectiveLogging{EventLogEnabled: true},
+	}}
 	cause := errors.New("corrupt archive")
 	for _, queryErr := range []error{nil, cause} {
 		cmd := newLogCommand(func(context.Context, windowsinstall.ManageOptions) (windowsinstall.ServiceView, error) {

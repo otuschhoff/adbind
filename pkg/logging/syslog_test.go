@@ -33,8 +33,10 @@ func readSyslogFrame(reader *bufio.Reader) (string, error) {
 
 func TestSyslogRFC5424OctetFramingAndLimit(t *testing.T) {
 	for _, message := range []string{"one\nembedded newline \u96ea", strings.Repeat("a", 100000), strings.Repeat("\x00", 100000)} {
-		record, err := EncodeEvent(Event{ID: EventListener, Severity: SevWarn, Instance: "instance", Generation: 12,
-			Timestamp: time.Date(2026, 10, 7, 12, 0, 0, 123456789, time.UTC), Message: message})
+		record, err := EncodeEvent(Event{
+			ID: EventListener, Severity: SevWarn, Instance: "instance", Generation: 12,
+			Timestamp: time.Date(2026, 10, 7, 12, 0, 0, 123456789, time.UTC), Message: message,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +136,9 @@ func TestSyslogVerifiedTLSAndNoDowngrade(t *testing.T) {
 		host string
 		pool *x509.CertPool
 		pass bool
-	}{{"verified", "localhost", pool, true}, {"wrong identity", "wrong.example.test", pool, false},
+	}{
+		{"verified", "localhost", pool, true},
+		{"wrong identity", "wrong.example.test", pool, false},
 		{"untrusted", "localhost", x509.NewCertPool(), false},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
@@ -161,8 +165,10 @@ func TestSyslogVerifiedTLSAndNoDowngrade(t *testing.T) {
 				result <- err
 			}()
 			_, port, _ := net.SplitHostPort(listener.Addr().String())
-			sink, err := NewSyslogSink(SyslogOptions{Address: net.JoinHostPort("localhost", port), Transport: "tls",
-				TLS: &tls.Config{RootCAs: fixture.pool, MinVersion: tls.VersionTLS12}})
+			sink, err := NewSyslogSink(SyslogOptions{
+				Address: net.JoinHostPort("localhost", port), Transport: "tls",
+				TLS: &tls.Config{RootCAs: fixture.pool, MinVersion: tls.VersionTLS12},
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,11 +223,19 @@ func TestSyslogStalledHandshakeHonorsContext(t *testing.T) {
 
 func TestSyslogInvalidOptionsFailClosed(t *testing.T) {
 	for _, options := range []SyslogOptions{
-		{Address: ".:514"}, {Address: "bad..example:514"}, {Address: "-bad.example:514"},
-		{Address: "bad-.example:514"}, {Address: strings.Repeat("a", 64) + ".example:514"},
-		{Address: "example.test:514", Transport: "udp"}, {Address: "0.0.0.0:514"}, {Address: "224.0.0.1:514"},
-		{Address: "255.255.255.255:514"}, {Address: "example.test:0"}, {Address: "ldap://user:secret@example.test"},
-		{Address: "example.test:514", TLS: &tls.Config{}}, {Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{InsecureSkipVerify: true}},
+		{Address: ".:514"},
+		{Address: "bad..example:514"},
+		{Address: "-bad.example:514"},
+		{Address: "bad-.example:514"},
+		{Address: strings.Repeat("a", 64) + ".example:514"},
+		{Address: "example.test:514", Transport: "udp"},
+		{Address: "0.0.0.0:514"},
+		{Address: "224.0.0.1:514"},
+		{Address: "255.255.255.255:514"},
+		{Address: "example.test:0"},
+		{Address: "ldap://user:secret@example.test"},
+		{Address: "example.test:514", TLS: &tls.Config{}},
+		{Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{InsecureSkipVerify: true}},
 		{Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{MinVersion: tls.VersionTLS10}},
 		{Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{ServerName: "other.test"}},
 	} {

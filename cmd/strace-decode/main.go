@@ -13,8 +13,9 @@ import (
 	"syscall"
 
 	"github.com/fatih/color"
-	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/spf13/cobra"
+
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 // stracePacket is a decoded read/write payload from fd=3.

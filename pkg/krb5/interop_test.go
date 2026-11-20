@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	"github.com/otuschhoff/gokrb5/v8/iana/flags"
@@ -304,12 +305,12 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	t.Log("cache expiry/reacquisition: PASS; actual AD ticket-lifetime expiry remains a separate lab gate")
 	if executable, err := exec.LookPath("kinit"); err == nil {
 		private := filepath.Join(t.TempDir(), "private")
-		if err := os.Mkdir(private, 0700); err != nil {
+		if err := os.Mkdir(private, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		configPath := filepath.Join(private, "krb5.conf")
 		configText := fmt.Sprintf("[libdefaults]\n default_realm = %s\n dns_lookup_kdc = false\n[realms]\n %s = {\n kdc = %s\n }\n", strings.ToUpper(domain), strings.ToUpper(domain), hosts[0])
-		if err := os.WriteFile(configPath, []byte(configText), 0600); err != nil {
+		if err := os.WriteFile(configPath, []byte(configText), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		command := exec.CommandContext(ctx, executable, "-k", "-t", path, principal)

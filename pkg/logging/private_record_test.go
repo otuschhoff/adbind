@@ -32,19 +32,19 @@ func TestPrivateRecordLimits(t *testing.T) {
 	}
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err != nil || info.Mode().Perm() != 0600 || info.Size() > RecordMaxBytes {
+		if err != nil || info.Mode().Perm() != 0o600 || info.Size() > RecordMaxBytes {
 			t.Fatalf("unsafe record: %v, %v", info, err)
 		}
 	}
 	info, err := os.Stat(dir)
-	if err != nil || info.Mode().Perm() != 0700 {
+	if err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("unsafe directory: %v, %v", info, err)
 	}
 }
 
 func TestPrivateRecordRejectsUnsafeDirectory(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0755); err != nil {
+	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := NewPrivateRecord(dir, "test"); err == nil {

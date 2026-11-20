@@ -52,7 +52,7 @@ func TestReadOnlyRejectsLinksAndMissingDoesNotCreate(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeEvents(t, path, false, testEvent("private"))
-		if err := os.Chmod(path, 0000); err != nil {
+		if err := os.Chmod(path, 0o000); err != nil {
 			t.Fatal(err)
 		}
 		if err := Query(context.Background(), Source{Kind: "file", Path: path}, Options{Lines: 1}, emit); !errors.Is(err, os.ErrPermission) {

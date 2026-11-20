@@ -52,7 +52,7 @@ func TestExampleCredentials(t *testing.T) {
 
 func TestBoundedRegularInputs(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("large"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("large"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	root, err := os.OpenRoot(dir)
@@ -112,7 +112,7 @@ func TestArchiveManifestAndReproducibility(t *testing.T) {
 	}
 	payload := make(map[string][]byte)
 	for _, entry := range reader.File {
-		if entry.Mode().Perm() != 0644 || entry.Modified.Year() != 1980 {
+		if entry.Mode().Perm() != 0o644 || entry.Modified.Year() != 1980 {
 			t.Fatalf("nonreproducible metadata for %s", entry.Name)
 		}
 		f, err := entry.Open()
@@ -181,7 +181,7 @@ func TestOperatorSourceWhitelist(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), body, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -193,10 +193,10 @@ func TestOperatorSourceWhitelist(t *testing.T) {
 	if _, err := operatorFiles(root); err == nil {
 		t.Fatal("absent Windows source accepted")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "windows.yaml.example"), []byte("domain:\n  dns_domain: example.com\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "windows.yaml.example"), []byte("domain:\n  dns_domain: example.com\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "local.keytab"), []byte("never package"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "local.keytab"), []byte("never package"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	files, err := operatorFiles(root)
@@ -207,23 +207,23 @@ func TestOperatorSourceWhitelist(t *testing.T) {
 		files["DEPLOYMENT_GUIDE.md"] == nil || files["README.md"] == nil || files["REFACTORING.md"] == nil {
 		t.Fatal("operator manifest incorrect", files)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("license fixture"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("license fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	files, err = operatorFiles(root)
 	if err != nil || files["LICENSE"] == nil {
 		t.Fatal("source license not included", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("-----BEGIN PRIVATE KEY-----"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("-----BEGIN PRIVATE KEY-----"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := operatorFiles(root); err == nil {
 		t.Fatal("sensitive optional source accepted")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("license fixture"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("license fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "windows.yaml.example"), []byte("kerberos:\n  keytab: local.keytab\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "windows.yaml.example"), []byte("kerberos:\n  keytab: local.keytab\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := operatorFiles(root); err == nil {
@@ -234,7 +234,7 @@ func TestOperatorSourceWhitelist(t *testing.T) {
 func TestLinkedOperatorDocumentsRequiredAndBounded(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range append(append([]string{}, documents...), "config.yaml.example", "windows.yaml.example") {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("# public fixture\n"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("# public fixture\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -250,7 +250,7 @@ func TestLinkedOperatorDocumentsRequiredAndBounded(t *testing.T) {
 		if _, err := operatorFiles(root); err == nil || !strings.Contains(err.Error(), name) {
 			t.Fatal("missing linked operator document accepted", name, err)
 		}
-		file, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0600)
+		file, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -262,7 +262,7 @@ func TestLinkedOperatorDocumentsRequiredAndBounded(t *testing.T) {
 		if _, err := operatorFiles(root); err == nil || !strings.Contains(err.Error(), "bounded") {
 			t.Fatal("oversized linked operator document accepted", name, err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("public fixture\n"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("public fixture\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -343,7 +343,7 @@ func TestRejectUnlistedAssets(t *testing.T) {
 	}
 	dir := t.TempDir()
 	for _, name := range append(append([]string{}, artifacts...), "local.keytab") {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

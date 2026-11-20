@@ -35,8 +35,10 @@ type SinkDescription struct {
 	Plaintext   bool
 }
 
-type describedSink interface{ Description() SinkDescription }
-type connectedSink interface{ Connected() bool }
+type (
+	describedSink interface{ Description() SinkDescription }
+	connectedSink interface{ Connected() bool }
+)
 
 type DispatcherOptions struct {
 	Instance       string
@@ -167,8 +169,10 @@ func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, erro
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
 	for _, spec := range specs {
-		w := &sinkWorker{dispatcher: d, spec: spec, wake: make(chan struct{}, 1), done: make(chan struct{}),
-			health: SinkHealth{Name: spec.Name, Local: spec.Local, State: "healthy"}}
+		w := &sinkWorker{
+			dispatcher: d, spec: spec, wake: make(chan struct{}, 1), done: make(chan struct{}),
+			health: SinkHealth{Name: spec.Name, Local: spec.Local, State: "healthy"},
+		}
 		if sink, ok := spec.Sink.(describedSink); ok {
 			info := sink.Description()
 			w.health.Destination, w.health.Transport, w.health.Plaintext = info.Destination, info.Transport, info.Plaintext
@@ -439,8 +443,10 @@ func (w *sinkWorker) run(ctx context.Context) {
 		w.mu.Unlock()
 		var err error
 		if lost > 0 {
-			summary, encodeErr := EncodeEvent(Event{ID: EventLoss, Severity: SevWarn, Component: "logging", Endpoint: w.spec.Name,
-				Instance: w.dispatcher.opts.Instance, Generation: w.dispatcher.generation.Load(), Dropped: lost, Message: "logging events lost"})
+			summary, encodeErr := EncodeEvent(Event{
+				ID: EventLoss, Severity: SevWarn, Component: "logging", Endpoint: w.spec.Name,
+				Instance: w.dispatcher.opts.Instance, Generation: w.dispatcher.generation.Load(), Dropped: lost, Message: "logging events lost",
+			})
 			if encodeErr != nil {
 				err = encodeErr
 			} else {

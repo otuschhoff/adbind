@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/jcmturner/gofork/encoding/asn1"
+
 	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
 	"github.com/otuschhoff/gokrb5/v8/iana/patype"
 	"github.com/otuschhoff/gokrb5/v8/messages"
@@ -50,9 +51,12 @@ func TestProvisioningRequiresExplicitBoundedAESHints(t *testing.T) {
 			}
 		})
 	}
-	for _, hint := range []*messages.KRBError{nil, {ErrorCode: errorcode.KDC_ERR_PREAUTH_FAILED},
+	for _, hint := range []*messages.KRBError{
+		nil,
+		{ErrorCode: errorcode.KDC_ERR_PREAUTH_FAILED},
 		{ErrorCode: errorcode.KDC_ERR_PREAUTH_REQUIRED, EData: []byte{1}},
-		{ErrorCode: errorcode.KDC_ERR_PREAUTH_REQUIRED, EData: make([]byte, 65537)}} {
+		{ErrorCode: errorcode.KDC_ERR_PREAUTH_REQUIRED, EData: make([]byte, 65537)},
+	} {
 		if confirmedAESHint(hint) == nil {
 			t.Fatal("invalid KDC proof accepted")
 		}

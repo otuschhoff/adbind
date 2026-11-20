@@ -26,7 +26,7 @@ func generationFixture(t *testing.T) (Config, *ldaptest.Machine) {
 	}
 	defer clear(body)
 	path := filepath.Join(t.TempDir(), "machine.keytab")
-	if err := os.WriteFile(path, body, 0600); err != nil {
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return Config{Keytab: path, Principal: "MACHINE$@EXAMPLE.TEST", DNSDomain: "example.test"}, ldaptest.StartMachine(t, kt, nil)

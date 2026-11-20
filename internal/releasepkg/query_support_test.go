@@ -105,10 +105,10 @@ func TestQuerySupportSourceAndPublishedDigestFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		destination := filepath.Join(root, queryReferenceRoot, name)
-		if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(destination, body, 0600); err != nil {
+		if err := os.WriteFile(destination, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -120,13 +120,13 @@ func TestQuerySupportSourceAndPublishedDigestFailures(t *testing.T) {
 	if err := VerifyQuerySupport(root); err == nil {
 		t.Fatal("missing published support accepted")
 	}
-	if err := os.WriteFile(file, body, 0600); err != nil {
+	if err := os.WriteFile(file, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := VerifyQuerySupport(root); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(file, append(bytes.Clone(body), ' '), 0600); err != nil {
+	if err := os.WriteFile(file, append(bytes.Clone(body), ' '), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := VerifyQuerySupport(root); err == nil {
@@ -137,7 +137,7 @@ func TestQuerySupportSourceAndPublishedDigestFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(reference, append(data, '\n'), 0600); err != nil {
+	if err := os.WriteFile(reference, append(data, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := QuerySupport(root); err == nil || !strings.Contains(err.Error(), "digest mismatch") {

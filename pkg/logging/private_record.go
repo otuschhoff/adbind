@@ -10,11 +10,15 @@ import (
 	"time"
 )
 
-const RecordMaxBytes = 1 << 20
-const RecordMaxFiles = 32
+const (
+	RecordMaxBytes = 1 << 20
+	RecordMaxFiles = 32
+)
 
-var recordMu sync.Mutex
-var activeRecords = make(map[string]bool)
+var (
+	recordMu      sync.Mutex
+	activeRecords = make(map[string]bool)
+)
 
 type PrivateRecord struct {
 	file *os.File

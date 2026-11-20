@@ -4,8 +4,9 @@ import (
 	"log"
 	"os"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/spf13/cobra"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 var version = "v0.8.5+dev"

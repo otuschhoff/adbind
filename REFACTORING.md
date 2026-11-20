@@ -2244,6 +2244,20 @@ Offline shuffled normal and race tests passed on Linux; vet passed for both
 targets, and Windows amd64 tests compiled but were not run. The blocking
 policy is unchanged.
 
+The batch from `14146c5` closed 100 more formatter findings in 81 Go
+files across `adctl`, `strace-decode`, release packaging, logging,
+service logging, Kerberos, LDAP, and certificate mapping. Uncapped blocking
+reports verified 37 GCI and 63 gofumpt closures: 86 on Linux and 79 on
+Windows amd64, counted once per source finding. Changes in duplicate
+module-replacement reports and grouped documentation diagnostics are
+excluded. The blocking policy is unchanged.
+
+Offline shuffled normal and race tests passed except for the release
+planning-link test, which also failed on untouched `14146c5`: the canonical
+plan already exceeds its 256-inline-link limit. This batch adds no inline
+links and leaves that check intact. Vet passed on both targets, and Windows
+amd64 test binaries compiled but were not run.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
