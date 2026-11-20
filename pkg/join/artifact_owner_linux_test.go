@@ -12,18 +12,18 @@ import (
 
 func TestJoinArtifactRefusesRedirectAndPreservesRuntimeOwner(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "keytab")
-	if err := os.WriteFile(path, []byte("before"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("before"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	redirect := filepath.Join(dir, "redirect")
 	if err := os.Symlink(path, redirect); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFileAtomically(redirect, []byte("after"), 0600); err == nil {
+	if err := writeFileAtomically(redirect, []byte("after"), 0o600); err == nil {
 		t.Fatal("redirected active artifact was replaced")
 	}
 	if os.Geteuid() != 0 {
@@ -35,7 +35,7 @@ func TestJoinArtifactRefusesRedirectAndPreservesRuntimeOwner(t *testing.T) {
 	if _, err := loadExistingKeytab(path); err == nil {
 		t.Fatal("malformed runtime-owned keytab became valid")
 	}
-	if err := writeFileAtomically(path, []byte("after"), 0600); err != nil {
+	if err := writeFileAtomically(path, []byte("after"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Lstat(path)
@@ -44,7 +44,7 @@ func TestJoinArtifactRefusesRedirectAndPreservesRuntimeOwner(t *testing.T) {
 	}
 	stat := info.Sys().(*syscall.Stat_t)
 	body, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(body, []byte("after")) || stat.Uid != 65534 || stat.Gid != 65534 || info.Mode().Perm() != 0600 {
+	if err != nil || !bytes.Equal(body, []byte("after")) || stat.Uid != 65534 || stat.Gid != 65534 || info.Mode().Perm() != 0o600 {
 		t.Fatal("publication broke runtime owner or private permissions", err)
 	}
 }

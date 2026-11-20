@@ -21,7 +21,7 @@ import (
 func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "machine.keytab")
@@ -34,18 +34,20 @@ func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, original, 0600); err != nil {
+	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(conf, []byte("original config\n"), 0644); err != nil {
+	if err := os.WriteFile(conf, []byte("original config\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := beginJoinTransaction(t.Context(), "join", "HOST1$@EXAMPLE.COM", path, conf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := &resolvedOptions{KeytabPath: path, Realm: "EXAMPLE.COM", FQDN: "host1.example.com",
-		ComputerPassword: "new fixture secret", KeytabPrincipals: []string{"HOST1$", "host/host1.example.com"}}
+	opts := &resolvedOptions{
+		KeytabPath: path, Realm: "EXAMPLE.COM", FQDN: "host1.example.com",
+		ComputerPassword: "new fixture secret", KeytabPrincipals: []string{"HOST1$", "host/host1.example.com"},
+	}
 	candidate, err := buildMergedKeytab(opts, 263)
 	if err != nil {
 		t.Fatal(err)
@@ -56,9 +58,11 @@ func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {
 	if err := tx.stage("candidate.krb5.conf", []byte("candidate config\n")); err != nil {
 		t.Fatal(err)
 	}
-	identity := keytabutil.JoinIdentity{Version: 1, Domain: "example.com", Principal: "HOST1$@EXAMPLE.COM",
+	identity := keytabutil.JoinIdentity{
+		Version: 1, Domain: "example.com", Principal: "HOST1$@EXAMPLE.COM",
 		ObjectDN: testComputerEntry().DN, ObjectSID: "S-1-5-21-5-7-6-1000",
-		ObjectGUID: "04030201-0605-0807-090a-0b0c0d0e0f10", FQDN: "host1.example.com", KVNO: 263}
+		ObjectGUID: "04030201-0605-0807-090a-0b0c0d0e0f10", FQDN: "host1.example.com", KVNO: 263,
+	}
 	body, err := json.Marshal(identity)
 	if err != nil || tx.stage("candidate.identity.json", body) != nil {
 		t.Fatal(err)
@@ -81,9 +85,9 @@ func simulateRecoveryPublication(ctx context.Context, tx *joinTransaction) error
 		path, candidate, stage string
 		mode                   os.FileMode
 	}{
-		{tx.record.Keytab, "candidate.keytab", "keytab", 0600},
-		{tx.record.Krb5Conf, "candidate.krb5.conf", "krb5_conf", 0644},
-		{tx.record.Identity, "candidate.identity.json", "identity", 0644},
+		{tx.record.Keytab, "candidate.keytab", "keytab", 0o600},
+		{tx.record.Krb5Conf, "candidate.krb5.conf", "krb5_conf", 0o644},
+		{tx.record.Identity, "candidate.identity.json", "identity", 0o644},
 	} {
 		if err := tx.publish(ctx, artifact.path, artifact.candidate, artifact.stage, artifact.mode); err != nil {
 			return err
@@ -93,9 +97,11 @@ func simulateRecoveryPublication(ctx context.Context, tx *joinTransaction) error
 }
 
 func TestRecoveryFaultEveryVerificationAndPublicationStage(t *testing.T) {
-	stages := []string{"password_attempted", "password_confirmed", "verifying_tgt", "verifying_identity", "candidate_verified",
+	stages := []string{
+		"password_attempted", "password_confirmed", "verifying_tgt", "verifying_identity", "candidate_verified",
 		"publishing_keytab", "write_keytab", "keytab_published", "publishing_krb5_conf", "write_krb5_conf",
-		"krb5_conf_published", "publishing_identity", "write_identity", "identity_published", "published", "remove_pending"}
+		"krb5_conf_published", "publishing_identity", "write_identity", "identity_published", "published", "remove_pending",
+	}
 	for _, stage := range stages {
 		t.Run(stage, func(t *testing.T) {
 			tx, original := recoveryFixture(t)
@@ -130,7 +136,7 @@ func TestRecoveryFaultEveryVerificationAndPublicationStage(t *testing.T) {
 			}
 			for _, name := range []string{"journal.json", "candidate.keytab", "candidate.krb5.conf", "candidate.identity.json"} {
 				info, statErr := os.Stat(filepath.Join(tx.dir, name))
-				if statErr != nil || info.Mode().Perm() != 0600 {
+				if statErr != nil || info.Mode().Perm() != 0o600 {
 					t.Fatal("recoverable artifact was lost or exposed", name, statErr)
 				}
 				body, readErr := os.ReadFile(filepath.Join(tx.dir, name))
@@ -163,7 +169,7 @@ func TestRecoverySuccessfulPublicationAndCleanup(t *testing.T) {
 	if _, err := os.Stat(tx.marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("successful publication kept pending authority", err)
 	}
-	for path, mode := range map[string]os.FileMode{tx.record.Keytab: 0600, tx.record.Krb5Conf: 0644, tx.record.Identity: 0644} {
+	for path, mode := range map[string]os.FileMode{tx.record.Keytab: 0o600, tx.record.Krb5Conf: 0o644, tx.record.Identity: 0o644} {
 		info, err := os.Stat(path)
 		if err != nil || info.Mode().Perm() != mode {
 			t.Fatal("active publication permissions differ", path, err)
@@ -179,7 +185,7 @@ func TestRecoverySuccessfulPublicationAndCleanup(t *testing.T) {
 
 func TestRecoveryRefusesWritableStickyDirectParent(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Chmod(dir, os.ModeSticky|0777); err != nil {
+	if err := os.Chmod(dir, os.ModeSticky|0o777); err != nil {
 		t.Fatal(err)
 	}
 	if tx, err := beginJoinTransaction(t.Context(), "join", "HOST1$@EXAMPLE.COM", filepath.Join(dir, "machine.keytab"), ""); err == nil {
@@ -191,14 +197,16 @@ func TestRecoveryRefusesWritableStickyDirectParent(t *testing.T) {
 func TestRecoveryExclusiveSharedDestinationsAndOutsideChange(t *testing.T) {
 	tx, original := recoveryFixture(t)
 	defer tx.finish()
-	for _, paths := range [][2]string{{tx.record.Keytab, tx.record.Krb5Conf},
-		{filepath.Join(filepath.Dir(tx.record.Keytab), "another.keytab"), tx.record.Krb5Conf}} {
+	for _, paths := range [][2]string{
+		{tx.record.Keytab, tx.record.Krb5Conf},
+		{filepath.Join(filepath.Dir(tx.record.Keytab), "another.keytab"), tx.record.Krb5Conf},
+	} {
 		if second, err := beginJoinTransaction(t.Context(), "join", tx.record.Principal, paths[0], paths[1]); err == nil {
 			second.finish()
 			t.Fatal("shared active artifact had two owners")
 		}
 	}
-	if err := os.WriteFile(tx.record.Keytab, append(original, 0), 0600); err != nil {
+	if err := os.WriteFile(tx.record.Keytab, append(original, 0), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.intent(t.Context(), "password_attempted"); err == nil || tx.mutated {
@@ -209,8 +217,10 @@ func TestRecoveryExclusiveSharedDestinationsAndOutsideChange(t *testing.T) {
 func TestRecoveryProvisionalKeysSurviveUnknownKVNOWithoutPasswordEscrow(t *testing.T) {
 	tx, _ := recoveryFixture(t)
 	defer tx.finish()
-	opts := &resolvedOptions{KeytabPath: tx.record.Keytab, Realm: "EXAMPLE.COM", FQDN: "host1.example.com",
-		ComputerPassword: "new fixture secret", KeytabPrincipals: []string{"HOST1$", "host/host1.example.com"}}
+	opts := &resolvedOptions{
+		KeytabPath: tx.record.Keytab, Realm: "EXAMPLE.COM", FQDN: "host1.example.com",
+		ComputerPassword: "new fixture secret", KeytabPrincipals: []string{"HOST1$", "host/host1.example.com"},
+	}
 	provisional, err := buildMergedKeytab(opts, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -253,11 +263,10 @@ func TestRecoveryCanceledBeforeAndAfterPasswordIntent(t *testing.T) {
 				if err := tx.intent(t.Context(), "password_attempted"); err != nil {
 					t.Fatal(err)
 				}
-
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			err := tx.publish(ctx, tx.record.Keytab, "candidate.keytab", "keytab", 0600)
+			err := tx.publish(ctx, tx.record.Keytab, "candidate.keytab", "keytab", 0o600)
 			err = tx.failure(errors.Join(err, tx.finish()))
 			if !errors.Is(err, context.Canceled) || errors.Is(err, ErrRecoveryRequired) != mutated {
 				t.Fatal("cancellation lost partial-mutation classification", err)

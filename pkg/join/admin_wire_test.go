@@ -9,6 +9,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/internal/testcert"
 )
@@ -59,7 +60,7 @@ func TestAdminVerifiedTLSWritableMetadataAndNoSecretDowngrade(t *testing.T) {
 				return nil
 			})
 			dir := t.TempDir()
-			if err := os.Chmod(dir, 0700); err != nil {
+			if err := os.Chmod(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			ca := server.CAPEM
@@ -67,7 +68,7 @@ func TestAdminVerifiedTLSWritableMetadataAndNoSecretDowngrade(t *testing.T) {
 				ca = testcert.NewAuthority(t, nil).PEM()
 			}
 			caPath := filepath.Join(dir, "ca.pem")
-			if err := os.WriteFile(caPath, ca, 0600); err != nil {
+			if err := os.WriteFile(caPath, ca, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			host := "127.0.0.1"

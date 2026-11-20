@@ -18,6 +18,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 )
 
@@ -168,7 +169,7 @@ func TestPasswordWireIntentAndAmbiguousFailureRetainKeys(t *testing.T) {
 				if err != nil || json.Unmarshal(body, &record) != nil || record.Stage != "password_attempted" {
 					t.Error("password submission preceded durable intent")
 				}
-				if info, err := os.Stat(filepath.Join(tx.dir, "candidate.keytab")); err != nil || info.Mode().Perm() != 0600 {
+				if info, err := os.Stat(filepath.Join(tx.dir, "candidate.keytab")); err != nil || info.Mode().Perm() != 0o600 {
 					t.Error("password reset had no private recoverable keys")
 				}
 				if failure == "reply_error" {
@@ -177,7 +178,7 @@ func TestPasswordWireIntentAndAmbiguousFailureRetainKeys(t *testing.T) {
 				return ldaptest.Result(packet, ldap.ApplicationModifyResponse, 0)
 			})
 			ca := filepath.Join(filepath.Dir(tx.record.Keytab), "ca.pem")
-			if err := os.WriteFile(ca, server.CAPEM, 0600); err != nil {
+			if err := os.WriteFile(ca, server.CAPEM, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			conn, err := connectAdminLDAPContext(t.Context(), server.URL, "127.0.0.1", "admin@example.com", "fixture admin", ca)
@@ -225,7 +226,7 @@ func TestAdminBindCancellationJoinsConnection(t *testing.T) {
 	})
 	dir := t.TempDir()
 	ca := filepath.Join(dir, "ca.pem")
-	if err := os.WriteFile(ca, server.CAPEM, 0600); err != nil {
+	if err := os.WriteFile(ca, server.CAPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -259,7 +260,7 @@ func TestAdministrativeBindDiagnosticCannotReflectPassword(t *testing.T) {
 		return ldaptest.ResultWithDiagnostic(packet, ldap.ApplicationBindResponse, ldap.LDAPResultInvalidCredentials, "fixture admin secret")
 	})
 	ca := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(ca, server.CAPEM, 0600); err != nil {
+	if err := os.WriteFile(ca, server.CAPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	conn, err := connectAdminLDAPContext(t.Context(), server.URL, "127.0.0.1", "admin@example.com", "fixture admin secret", ca)
