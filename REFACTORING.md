@@ -3423,6 +3423,24 @@ passed with and without the race detector, as did twenty focused race
 repetitions, Go diagnostics, vet, Windows amd64 compilation, and
 Linux/Windows changed-line lint.
 
+#### Verify the cached group DN against the membership reference
+
+At `180fa77`, [cached supplementary GID lookup](pkg/domain/timing.go)
+could return a GID when lowercasing produced the same cache key for
+two DNs that are not equal under the LDAP path's parsed comparison.
+The lookup now checks the record DN against the parsed `memberOf` DN
+before interpreting group attributes. A mismatch returns
+`ErrInvalidMapping` for `memberOf`, with no GIDs or LDAP fallback.
+Cache keys, the domain check, and reverse GID validation are unchanged.
+
+The [offline regression](pkg/domain/timing_test.go) reproduced the
+incorrect GID with a dotted capital I in the member reference and a
+plain lowercase i in the cached record. The existing equivalent-DN
+case still returns one GID. Shuffled domain tests passed with and
+without the race detector, as did twenty focused race repetitions,
+Go diagnostics, vet, Windows amd64 compilation, and Linux/Windows
+changed-line lint.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
