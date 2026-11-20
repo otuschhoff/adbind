@@ -92,6 +92,7 @@ func (l *Lookup) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 // GetUserSIDsBySID returns full SID membership for a user SID using tokenGroups.
 // Both identity replies must contain an unranged objectSid.
 // If the initial entry has no DN, its distinguishedName must be unranged.
+// Repeated or ranged tokenGroups attributes cannot establish a complete result.
 func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 	const dnAttr = "distinguishedName"
 
@@ -194,15 +195,9 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 
 	appendSID(objectSID)
 
-	if err := ldapattr.RejectRangedAttributes(entry, "tokenGroups"); err != nil {
+	tokens, err := tokenGroupValues(entry)
+	if err != nil {
 		return nil, err
-	}
-	tokens := entry.GetEqualFoldAttributeValues("tokenGroups")
-	if raw := entry.GetEqualFoldRawAttributeValues("tokenGroups"); len(raw) != 0 {
-		tokens = make([]string, len(raw))
-		for i, value := range raw {
-			tokens[i] = string(value)
-		}
 	}
 	for _, value := range tokens {
 		tokenSID, err := ldapattr.CanonicalSID(value)
@@ -212,6 +207,34 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 		appendSID(tokenSID)
 	}
 	return sids, nil
+}
+
+func tokenGroupValues(entry *ldap.Entry) ([]string, error) {
+	const attribute = "tokenGroups"
+	if err := ldapattr.RejectRangedAttributes(entry, attribute); err != nil {
+		return nil, err
+	}
+	var selected *ldap.EntryAttribute
+	for _, attr := range entry.Attributes {
+		if attr == nil || !strings.EqualFold(attr.Name, attribute) {
+			continue
+		}
+		if selected != nil {
+			return nil, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrInvalidMapping}
+		}
+		selected = attr
+	}
+	if selected == nil {
+		return nil, nil
+	}
+	if len(selected.ByteValues) == 0 {
+		return selected.Values, nil
+	}
+	values := make([]string, len(selected.ByteValues))
+	for i, value := range selected.ByteValues {
+		values[i] = string(value)
+	}
+	return values, nil
 }
 
 // GetUserAliasSIDsBySID returns only alias SID memberships for a user SID.

@@ -130,6 +130,55 @@ func TestTokenExpansionRefusesRangesAndPreservesEmptySets(t *testing.T) {
 	}
 }
 
+func TestTokenExpansionValidatesTokenAttributeCardinality(t *testing.T) {
+	t.Parallel()
+	const (
+		target    = "S-1-5-42"
+		tokenAttr = "tokenGroups"
+		firstSID  = "S-1-5-43"
+		secondSID = "S-1-5-44"
+	)
+	for _, tt := range []struct {
+		name     string
+		repeated string
+	}{
+		{name: "one multivalued attribute", repeated: ""},
+		{name: "same spelling", repeated: tokenAttr},
+		{name: "case variant", repeated: "TOKENGROUPS"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			searcher := membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				calls++
+				entry := ldap.NewEntry("CN=alice,DC=test", map[string][]string{"objectSid": {target}})
+				if calls == 2 {
+					if tt.repeated == "" {
+						entry.Attributes = append(entry.Attributes, ldap.NewEntryAttribute(tokenAttr, []string{firstSID, secondSID}))
+					} else {
+						entry.Attributes = append(entry.Attributes,
+							ldap.NewEntryAttribute(tokenAttr, []string{firstSID}),
+							ldap.NewEntryAttribute(tt.repeated, []string{secondSID}),
+						)
+					}
+				}
+				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
+			})
+			sids, err := NewLookup(searcher, "DC=test", "").GetUserSIDsBySID(target)
+			if calls != 2 {
+				t.Errorf("searches = %d, want 2", calls)
+			}
+			if tt.repeated == "" {
+				if err != nil || !slices.Equal(sids, []string{target, firstSID, secondSID}) {
+					t.Errorf("memberships = %v, error = %v; want the target and both group SIDs", sids, err)
+				}
+				return
+			}
+			checkInvalidMembershipResult(t, sids, err, tokenAttr)
+		})
+	}
+}
+
 func TestTokenDNFallbackRangeValidation(t *testing.T) {
 	t.Parallel()
 	const (
