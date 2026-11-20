@@ -9,6 +9,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 )
 
@@ -98,7 +99,8 @@ func (d *Domain) GetGIDByDN(dn string) (uint32, error) {
 }
 
 func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
-	if err := d.queryContext().Err(); err != nil {
+	ctx := d.queryContext()
+	if err := ldapContextError(ctx); err != nil {
 		return 0, err
 	}
 	dn = strings.TrimSpace(dn)
@@ -106,11 +108,11 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	if parseErr != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
 		return 0, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
 	}
-	rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
+	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
 	if err != nil {
-		return 0, fmt.Errorf("cached DN mapping: %w", err)
+		return 0, fmt.Errorf("cached DN mapping: %w", withIdentityStoreContextCause(ctx, err))
 	}
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(ctx); err != nil {
 		return 0, err
 	}
 	if found {
@@ -124,6 +126,9 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 			if containsFold(rec.Attributes["objectclass"], "group") {
 				class = "group"
 			} else if containsFold(rec.Attributes["objectclass"], "user") {
+				if err := ldapContextError(ctx); err != nil {
+					return 0, err
+				}
 				return id, nil
 			} else {
 				return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
@@ -141,10 +146,16 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 		if err := ldapattr.SameIdentity(entry, mapped, attribute); err != nil {
 			return 0, err
 		}
+		if err := ldapContextError(ctx); err != nil {
+			return 0, err
+		}
 		return id, nil
 	}
 	client, release := d.pickClient()
 	defer release()
+	if err := ldapContextError(ctx); err != nil {
+		return 0, err
+	}
 	if client == nil || client.LDAPConn() == nil {
 		return 0, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrIdentityNotFound}
 	}
@@ -154,9 +165,9 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	)
 	sr, err := client.Search(req)
 	if err != nil {
-		return 0, fmt.Errorf("DN mapping search: %w", err)
+		return 0, fmt.Errorf("DN mapping search: %w", withIdentityStoreContextCause(ctx, err))
 	}
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(ctx); err != nil {
 		return 0, err
 	}
 	entry, err := ldapattr.EntryFromResult(sr, attribute)
@@ -170,6 +181,9 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	classes := entry.GetEqualFoldAttributeValues("objectClass")
 	if attribute == "gidNumber" {
 		if containsFold(classes, "user") && !containsFold(classes, "group") {
+			if err := ldapContextError(ctx); err != nil {
+				return 0, err
+			}
 			return ldapattr.POSIXID(entry, attribute)
 		}
 		if !containsFold(classes, "group") {
@@ -180,9 +194,9 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 		return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := sidmapper.NewMapper(client, d.baseDN).ValidateID(entry, class, attribute); err != nil {
-		return 0, err
+		return 0, withIdentityStoreContextCause(ctx, err)
 	}
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(ctx); err != nil {
 		return 0, err
 	}
 	return ldapattr.POSIXID(entry, attribute)

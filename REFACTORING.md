@@ -2863,6 +2863,24 @@ builds, Windows amd64 compile-only checks, and Linux/Windows changed-line
 lint passed. Go diagnostics reported only a pre-existing modernization
 hint outside the change.
 
+#### Legacy DN-to-POSIX ID cancellation
+
+At `409aacf`, DN-to-UID and DN-to-GID lookups dropped custom cancellation
+causes, and the detached cache read could turn a canceled miss into an
+identity-not-found error. The [DN resolver](pkg/domain/member_resolver.go)
+now carries the request context through the existing global-store read,
+checks cancellation before issuing an LDAP search, and preserves both the
+standard context status and the caller's cause. Class and uniqueness
+checks, store selection, independent errors, and best-effort DN-to-name
+resolution are unchanged.
+
+[Offline tests](pkg/domain/member_resolver_test.go) reproduced the
+admission and miss failures and cover cancellation at cached result
+publication for user UID, primary GID, and group GID. Shuffled normal and
+race suites for domain, handlers, and identity query, twenty focused race
+repetitions, Go diagnostics, scoped vet, Linux builds, Windows amd64
+compile-only checks, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
