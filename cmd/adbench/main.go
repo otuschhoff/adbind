@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"github.com/otuschhoff/adbind/pkg/persist"
-	"github.com/otuschhoff/adbind/pkg/stats"
 	"math/bits"
 	"os"
 	"os/signal"
@@ -16,6 +14,9 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 type settings struct {
@@ -33,6 +34,7 @@ func (hist *histogram) observe(duration time.Duration) {
 	}
 	hist.buckets[bucket].Add(1)
 }
+
 func (hist *histogram) percentile(percent uint64) uint64 {
 	var count uint64
 	for index := range hist.buckets {
