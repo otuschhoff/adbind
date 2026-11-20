@@ -2675,6 +2675,25 @@ handlers, and LDAP adapter passed, as did twenty focused race repetitions,
 Go diagnostics, scoped vet, Linux command builds, Windows amd64 compile-only
 checks, and Linux/Windows changed-line lint.
 
+#### Legacy cache checkpoint validation cancellation
+
+At `337b8f9`, [checkpoint validation](pkg/domain/query_scope.go) returned
+only the standard context status after a checkpoint had been captured.
+The returned check now preserves the caller's cause as well, including
+when invoked through `QueryFence`. Checkpoint capture and the validation
+order for store replacement, revision, policy, and expiry are unchanged.
+
+[Offline tests](pkg/domain/query_expiry_test.go) reproduced cause loss for
+custom cancellation and deadline expiry, and through a fence canceled after
+capture. A checkpoint remains usable with a fresh context after both setup
+and validation contexts have been canceled. The existing write and
+attribute-expiry tests still reject stale data.
+
+Shuffled normal and race suites for the domain, handlers, and LDAP adapter,
+twenty focused race repetitions, Go diagnostics, scoped vet, Linux command
+builds, Windows amd64 compile-only checks, and Linux/Windows changed-line
+lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

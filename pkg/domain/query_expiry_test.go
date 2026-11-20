@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -9,6 +10,54 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
+
+func TestQueryCheckpointValidationPreservesCancellationCause(t *testing.T) {
+	d := identityDomain(t)
+	setup, stopSetup := context.WithCancel(t.Context())
+	defer stopSetup()
+	check, err := d.QueryCheckpoint(setup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopSetup()
+	if err := check(t.Context()); err != nil {
+		t.Fatalf("checkpoint retained the setup context: %v", err)
+	}
+
+	cause := errors.New("caller stopped checkpoint validation")
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(cause)
+		if err := check(ctx); !errors.Is(err, context.Canceled) || !errors.Is(err, cause) {
+			t.Fatalf("validate = %v; want cancellation status and cause", err)
+		}
+	})
+	t.Run("expired", func(t *testing.T) {
+		ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
+		defer cancel()
+		if err := check(ctx); !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, cause) {
+			t.Fatalf("validate = %v; want deadline status and cause", err)
+		}
+	})
+	if err := check(t.Context()); err != nil {
+		t.Fatalf("canceled validation poisoned a subsequent check: %v", err)
+	}
+}
+
+func TestQueryFencePreservesCancellationAfterCapture(t *testing.T) {
+	d := identityDomain(t)
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	fence := d.WithContext(ctx).QueryFence()
+	if err := fence(); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("caller stopped composed query")
+	cancel(cause)
+	if err := fence(); !errors.Is(err, context.Canceled) || !errors.Is(err, cause) {
+		t.Fatalf("fence = %v; want cancellation status and cause", err)
+	}
+}
 
 func TestComposedQueryFenceRejectsElapsedAttributeExpiryWithoutAWrite(t *testing.T) {
 	user := posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
