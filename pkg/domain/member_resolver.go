@@ -249,7 +249,6 @@ func (d *Domain) scheduleDNIndexVerification(ctx context.Context, dn string) {
 		return
 	}
 
-	now := time.Now()
 	d.dnSAMVerifyMu.Lock()
 	defer d.dnSAMVerifyMu.Unlock()
 
@@ -261,7 +260,7 @@ func (d *Domain) scheduleDNIndexVerification(ctx context.Context, dn string) {
 	if ctx.Err() != nil {
 		return
 	}
-	if last := d.dnSAMVerifyLast[dn]; !last.IsZero() && now.Sub(last) < dnIndexVerifyMinInterval {
+	if last := d.dnSAMVerifyLast[dn]; !last.IsZero() && time.Since(last) < dnIndexVerifyMinInterval {
 		return
 	}
 	if _, exists := d.dnSAMVerifyPending[dn]; exists {
@@ -275,7 +274,6 @@ func (d *Domain) runDNIndexVerificationBatch(limit int) {
 		return
 	}
 
-	now := time.Now()
 	dns := make([]string, 0, limit)
 
 	d.dnSAMVerifyMu.Lock()
@@ -283,6 +281,12 @@ func (d *Domain) runDNIndexVerificationBatch(limit int) {
 	if ctx.Err() != nil {
 		d.dnSAMVerifyMu.Unlock()
 		return
+	}
+	now := time.Now()
+	for dn, last := range d.dnSAMVerifyLast {
+		if now.Sub(last) >= dnIndexVerifyMinInterval {
+			delete(d.dnSAMVerifyLast, dn)
+		}
 	}
 	for dn := range d.dnSAMVerifyPending {
 		dns = append(dns, dn)
