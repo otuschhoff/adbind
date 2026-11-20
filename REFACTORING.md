@@ -2941,6 +2941,23 @@ handlers, and identity query, twenty focused race repetitions, Go
 diagnostics, scoped vet, Linux builds, Windows amd64 compile-only tests,
 and Linux/Windows changed-line lint passed.
 
+#### Single DN verification worker per domain
+
+At `c7ab6a4`, repeated startup could register multiple DN verification
+workers on the same domain. Each worker had its own ticker, so the first
+tick could dequeue more than the intended 256 DNs. The
+[startup guard](pkg/domain/member_resolver.go) now allows only one
+worker per domain lifecycle, including across request-scoped views,
+under the same lock that fences startup against shutdown.
+
+The [offline regression](pkg/domain/member_resolver_test.go) reproduced
+257 dequeues on the first tick. It now verifies that concurrent starts
+dequeue 256 DNs on the first tick and leave the last DN for the next
+tick. Shuffled normal and race suites for domain, handlers, and identity
+query, twenty focused race repetitions, scoped vet, Linux builds,
+Windows amd64 compile-only tests, and Linux/Windows changed-line lint
+passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
