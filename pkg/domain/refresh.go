@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -140,6 +141,33 @@ func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN strin
 	return hex.EncodeToString(invocation), usn, nil
 }
 
+func validateRefreshPage(result *ldap.SearchResult, cookies map[string]bool) (*ldap.ControlPaging, error) {
+	if len(result.Referrals) != 0 {
+		return nil, errors.New("refresh page contains continuation references")
+	}
+	var paging *ldap.ControlPaging
+	for _, control := range result.Controls {
+		if control == nil || control.GetControlType() != ldap.ControlTypePaging {
+			continue
+		}
+		if paging != nil {
+			return nil, errors.New("refresh paging control duplicated")
+		}
+		var ok bool
+		paging, ok = control.(*ldap.ControlPaging)
+		if !ok || paging == nil {
+			return nil, errors.New("refresh paging control invalid")
+		}
+	}
+	if paging == nil {
+		return nil, errors.New("refresh paging control missing")
+	}
+	if cookies[string(paging.Cookie)] {
+		return nil, errors.New("refresh paging cookie repeated")
+	}
+	return paging, nil
+}
+
 func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search refreshSearch, current func() bool, guards ...func(func() error) error) error {
 	if err := ldapContextError(ctx); err != nil {
 		return err
@@ -219,6 +247,10 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		if len(result.Entries) > 500 {
 			return fmt.Errorf("refresh page exceeds entry budget")
 		}
+		control, err := validateRefreshPage(result, cookies)
+		if err != nil {
+			return err
+		}
 		if err := commit(func() error {
 			var live []*ldap.Entry
 			for _, entry := range result.Entries {
@@ -254,16 +286,9 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		}); err != nil {
 			return err
 		}
-		control, ok := ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
-		if !ok {
-			return fmt.Errorf("refresh paging control missing")
-		}
 		if len(control.Cookie) == 0 {
 			complete = true
 			break
-		}
-		if cookies[string(control.Cookie)] {
-			return fmt.Errorf("refresh paging cookie repeated")
 		}
 		cookies[string(control.Cookie)] = true
 		paging.SetCookie(append([]byte(nil), control.Cookie...))
