@@ -15,6 +15,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldapcert"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"

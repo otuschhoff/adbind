@@ -5,22 +5,24 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-type DCRole = router.DCRole
-type OnDcAdd = router.OnDcAdd
-type OnDcRemove = router.OnDcRemove
-type OnDcRoleAddLDAP = router.OnDcRoleAddLDAP
-type OnDcRoleRemoveLDAP = router.OnDcRoleRemoveLDAP
-type OnDcRoleAddKRB = router.OnDcRoleAddKRB
-type OnDcRoleRemoveKRB = router.OnDcRoleRemoveKRB
-type OnDcRoleAddDNS = router.OnDcRoleAddDNS
-type OnDcRoleRemoveDNS = router.OnDcRoleRemoveDNS
-type DC = router.DC
-type TopologySnapshot = router.TopologySnapshot
-type Router = router.Router
-type HealthStatus = router.HealthStatus
-type HealthSnapshot = router.HealthSnapshot
-type Attempt = router.Attempt
-type FailureKind = router.FailureKind
+type (
+	DCRole             = router.DCRole
+	OnDcAdd            = router.OnDcAdd
+	OnDcRemove         = router.OnDcRemove
+	OnDcRoleAddLDAP    = router.OnDcRoleAddLDAP
+	OnDcRoleRemoveLDAP = router.OnDcRoleRemoveLDAP
+	OnDcRoleAddKRB     = router.OnDcRoleAddKRB
+	OnDcRoleRemoveKRB  = router.OnDcRoleRemoveKRB
+	OnDcRoleAddDNS     = router.OnDcRoleAddDNS
+	OnDcRoleRemoveDNS  = router.OnDcRoleRemoveDNS
+	DC                 = router.DC
+	TopologySnapshot   = router.TopologySnapshot
+	Router             = router.Router
+	HealthStatus       = router.HealthStatus
+	HealthSnapshot     = router.HealthSnapshot
+	Attempt            = router.Attempt
+	FailureKind        = router.FailureKind
+)
 
 const (
 	DCRoleLDAP           = router.DCRoleLDAP
@@ -48,7 +50,8 @@ const (
 
 func NewRouter() *Router { return newRouter("", false) }
 func newRouter(domain string, enabled bool) *Router {
-	return router.NewRouter(router.Options{Domain: domain, Debug: enabled, Classify: ClassifyError,
+	return router.NewRouter(router.Options{
+		Domain: domain, Debug: enabled, Classify: ClassifyError,
 		Resolve: ResolveDCIPs, ProbeDNS: probeDNSCapability, Persist: PersistStateToPersistStore,
 		LogPrefix: domainLogPrefix, Log: func(level, format string, args ...any) {
 			switch level {
@@ -59,8 +62,10 @@ func newRouter(domain string, enabled bool) *Router {
 			default:
 				logging.Infof(format, args...)
 			}
-		}})
+		},
+	})
 }
+
 func roleName(role DCRole) string {
 	switch role {
 	case DCRoleLDAP:

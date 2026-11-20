@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/listeners"
@@ -21,15 +23,16 @@ import (
 	kconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
-type controlledClock struct{ timers chan *controlledTimer }
-type controlledTimer struct {
-	ch      chan time.Time
-	delay   time.Duration
-	stopped atomic.Bool
-}
+type (
+	controlledClock struct{ timers chan *controlledTimer }
+	controlledTimer struct {
+		ch      chan time.Time
+		delay   time.Duration
+		stopped atomic.Bool
+	}
+)
 
 func (c *controlledClock) Now() time.Time { return time.Now() }
 func (c *controlledClock) NewTimer(d time.Duration) listeners.Timer {
@@ -40,6 +43,7 @@ func (c *controlledClock) NewTimer(d time.Duration) listeners.Timer {
 func (t *controlledTimer) C() <-chan time.Time { return t.ch }
 func (t *controlledTimer) Stop() bool          { return !t.stopped.Swap(true) }
 func clock() *controlledClock                  { return &controlledClock{timers: make(chan *controlledTimer, 32)} }
+
 func (c *controlledClock) next(t *testing.T) *controlledTimer {
 	t.Helper()
 	select {
@@ -50,11 +54,12 @@ func (c *controlledClock) next(t *testing.T) *controlledTimer {
 		return nil
 	}
 }
+
 func plan(t *testing.T, host string, dnsPort, krbPort int, extra string) *config.Config {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	body := fmt.Sprintf("runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: example.test\nlisteners:\n  dns:\n    address: '%s'\n    port: %d\n  kerberos:\n    address: '%s'\n    port: %d\n  ldap:\n    enabled: false\n%s", host, dnsPort, host, krbPort, extra)
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadConfigPlan(path)
@@ -63,6 +68,7 @@ func plan(t *testing.T, host string, dnsPort, krbPort int, extra string) *config
 	}
 	return cfg
 }
+
 func forwarders() Forwarders {
 	return Forwarders{
 		DNS: func(ctx context.Context, packet []byte) ([]byte, error) {
@@ -88,6 +94,7 @@ func forwarders() Forwarders {
 		},
 	}
 }
+
 func waitHealth(t *testing.T, s *Service, readiness string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -98,6 +105,7 @@ func waitHealth(t *testing.T, s *Service, readiness string) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
 func request(t *testing.T, service, transport, address string) {
 	t.Helper()
 	var payload []byte
@@ -177,6 +185,7 @@ func request(t *testing.T, service, transport, address string) {
 		}
 	}
 }
+
 func reserve(t *testing.T, transport, address string) io.Closer {
 	t.Helper()
 	if transport == "tcp" {
@@ -192,6 +201,7 @@ func reserve(t *testing.T, transport, address string) io.Closer {
 	}
 	return udp
 }
+
 func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
 	for _, conflict := range []string{"tcp", "udp"} {
 		t.Run(conflict, func(t *testing.T) {
@@ -265,6 +275,7 @@ func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
 		})
 	}
 }
+
 func TestAllPortsOccupiedCancellationIsResponsive(t *testing.T) {
 	var occupied []io.Closer
 	for _, addr := range []string{"127.0.0.1:1053", "127.0.0.1:1088"} {
@@ -305,6 +316,7 @@ func TestAllPortsOccupiedCancellationIsResponsive(t *testing.T) {
 		}
 	}
 }
+
 func TestIPv6ExplicitTransportWire(t *testing.T) {
 	ln, err := net.Listen("tcp6", "[::1]:0")
 	if err != nil {
@@ -337,6 +349,7 @@ func TestIPv6ExplicitTransportWire(t *testing.T) {
 		request(t, "kerberos", transport, fmt.Sprintf("[::1]:%d", krbPort))
 	}
 }
+
 func TestRejectInvalidConfigurationBeforeBinding(t *testing.T) {
 	cfg := plan(t, "127.0.0.1", 1053, 1088, "")
 	if _, err := Start(context.Background(), cfg, Forwarders{}, listeners.Options{}); err == nil {
@@ -353,6 +366,7 @@ func TestRejectInvalidConfigurationBeforeBinding(t *testing.T) {
 		t.Fatal("invalid work policy accepted")
 	}
 }
+
 func TestConfiguredCustomPortRecursionIsRejected(t *testing.T) {
 	s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088, ""), forwarders(), listeners.Options{})
 	if err != nil {

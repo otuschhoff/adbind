@@ -27,6 +27,7 @@ func (r *failedDiscoveryResolver) LookupSRV(ctx context.Context, _ string) (stri
 	}
 	return "", r.records, r.err
 }
+
 func (r *failedDiscoveryResolver) LookupHost(context.Context, string) ([]string, error) {
 	if len(r.records) != 0 {
 		return []string{"127.0.0.1"}, nil

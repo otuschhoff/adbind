@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
@@ -18,8 +19,10 @@ import (
 func credentialFixture(t *testing.T) (*Backend, *authenticator, *cacheClock, *atomic.Int32) {
 	t.Helper()
 	b, clock, _ := cachingBackend(t)
-	a, err := b.configureAuth(config.EffectiveAuth{CallerRatePerSecond: 1000, AccountRatePerSecond: 1000,
-		PasswordCache: config.EffectivePasswordCache{Enabled: true}})
+	a, err := b.configureAuth(config.EffectiveAuth{
+		CallerRatePerSecond: 1000, AccountRatePerSecond: 1000,
+		PasswordCache: config.EffectivePasswordCache{Enabled: true},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -137,8 +137,10 @@ func (b *Backend) authenticateWithMode(ctx context.Context, a *authenticator, na
 		defer clear(password)
 		return cachedDecision(ctx, a, b, match, !match.fresh, release)
 	}
-	hooks := &credentialHooks{backend: b, store: a.credentials, generation: generation, name: name,
-		revision: a.credentials.revisionFor(generation), insert: true}
+	hooks := &credentialHooks{
+		backend: b, store: a.credentials, generation: generation, name: name,
+		revision: a.credentials.revisionFor(generation), insert: true,
+	}
 	if matched {
 		hooks.previous = &match
 	}
