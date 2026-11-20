@@ -25,6 +25,8 @@ func (d *Domain) QueryFence() func() error {
 }
 
 // QueryCheckpoint outlives a single request without retaining its context.
+// Validation uses the context passed to the returned check and preserves both
+// its cancellation status and cause.
 func (d *Domain) QueryCheckpoint(ctx context.Context) (func(context.Context) error, error) {
 	owner := d.domainState
 	store := d.identityStore()
@@ -35,7 +37,7 @@ func (d *Domain) QueryCheckpoint(ctx context.Context) (func(context.Context) err
 	}
 	expires := snapshot.expires
 	return func(ctx context.Context) error {
-		if err := ctx.Err(); err != nil {
+		if err := ldapContextError(ctx); err != nil {
 			return err
 		}
 		if store != owner.identityStore() || revision%2 != 0 || revision != store.Revision() || policy != ldapcache.QueryRevision() {
