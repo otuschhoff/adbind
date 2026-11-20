@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
 )

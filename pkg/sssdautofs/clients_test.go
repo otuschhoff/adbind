@@ -293,10 +293,10 @@ func TestStockSSSDAutofsContainer(t *testing.T) {
 	}
 	verifyAutofsDigest(t, "/autofs-module.so", client)
 	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes", "/work"} {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(dir, 0755); err != nil {
+		if err := os.Chmod(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -416,7 +416,7 @@ func TestStockSSSDAutofsContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
-		Name: "sss-autofs", Kind: "sssd-autofs", Profile: id, Path: "/var/lib/sss/pipes/autofs", Mode: 0666,
+		Name: "sss-autofs", Kind: "sssd-autofs", Profile: id, Path: "/var/lib/sss/pipes/autofs", Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
 			if status := wireStatus.Load(); status != 0 {
 				return autofsErrnoControl(conn, status)

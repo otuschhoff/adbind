@@ -52,7 +52,8 @@ func TestDatabaseModelsRejectCollisionsAndCorruption(t *testing.T) {
 	}
 	ip := netip.MustParseAddr("192.0.2.1")
 	for _, records := range [][]Host{
-		{{Name: "h"}}, {{Name: "h", Addresses: []netip.Addr{{}}}},
+		{{Name: "h"}},
+		{{Name: "h", Addresses: []netip.Addr{{}}}},
 		{{Name: "h", Addresses: []netip.Addr{netip.MustParseAddr("fe80::1%eth0")}}},
 		{{Name: "h", Addresses: []netip.Addr{ip, ip}}},
 		{{Name: "h", Addresses: []netip.Addr{ip}}, {Name: "other", Addresses: []netip.Addr{ip}}},

@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/otuschhoff/adbind/pkg/netutil"
-	"github.com/otuschhoff/adbind/pkg/persist"
 	"net"
 	"net/http"
 	"runtime"
 	"sync"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 type ProcessSnapshot struct {
@@ -120,6 +121,7 @@ func (connection *diagnosticConn) Close() error {
 	connection.once.Do(func() { err = connection.Conn.Close(); connection.work.Remove(connection.Conn) })
 	return err
 }
+
 func (listener *diagnosticListener) Accept() (net.Conn, error) {
 	for {
 		connection, err := listener.Listener.Accept()
@@ -132,6 +134,7 @@ func (listener *diagnosticListener) Accept() (net.Conn, error) {
 		connection.Close()
 	}
 }
+
 func (listener *diagnosticListener) Close() error {
 	listener.work.Stop()
 	return listener.Listener.Close()

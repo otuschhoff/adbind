@@ -1,9 +1,10 @@
 package dns
 
 import (
+	"time"
+
 	core "github.com/otuschhoff/adbind/ad/compat/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"time"
 )
 
 func NewServerTierManager(fallbackWait time.Duration) ServerTierManager {

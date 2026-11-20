@@ -58,9 +58,11 @@ func Capabilities(profileID string) ([]string, error) {
 	}
 	return []string{"GET_VERSION", "SUDO_GET_SUDORULES", "SUDO_GET_DEFAULTS"}, nil
 }
+
 func problem(code identityquery.Code, message string) error {
 	return &identityquery.Error{Code: code, Cause: errors.New(message)}
 }
+
 func word(n uint32) []byte {
 	data := make([]byte, 4)
 	binary.LittleEndian.PutUint32(data, n)

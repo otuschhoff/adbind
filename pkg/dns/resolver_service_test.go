@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
-
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {

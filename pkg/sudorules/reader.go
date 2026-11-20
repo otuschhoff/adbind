@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )

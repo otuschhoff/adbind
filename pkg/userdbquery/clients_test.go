@@ -33,9 +33,11 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
-const userdbClientReceiptPath = "../protocol/testdata/query_profiles/userdb_clients.json"
-const userdbNativeService = "io.adbind.UserDatabase"
-const userdbNativeSocket = "/run/systemd/userdb/" + userdbNativeService
+const (
+	userdbClientReceiptPath = "../protocol/testdata/query_profiles/userdb_clients.json"
+	userdbNativeService     = "io.adbind.UserDatabase"
+	userdbNativeSocket      = "/run/systemd/userdb/" + userdbNativeService
+)
 
 type userdbClientBinary struct {
 	Path     string `json:"path"`
@@ -176,8 +178,10 @@ func TestUserDBOriginalClientReceipts(t *testing.T) {
 		}
 		seen[tuple.ID] = true
 	}
-	for _, id := range []string{"ubuntu2204-amd64", "ubuntu2404-amd64", "debian12-amd64", "debian13-amd64",
-		"debian12-i386", "rocky9-amd64", "leap16-amd64", "fedora44-amd64"} {
+	for _, id := range []string{
+		"ubuntu2204-amd64", "ubuntu2404-amd64", "debian12-amd64", "debian13-amd64",
+		"debian12-i386", "rocky9-amd64", "leap16-amd64", "fedora44-amd64",
+	} {
 		if !seen[id] {
 			t.Fatal("missing original-client availability decision", id)
 		}
@@ -267,7 +271,7 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 		results = filepath.Join(results, "race")
 	}
 	build := filepath.Join(results, "build")
-	if err := os.MkdirAll(build, 0755); err != nil {
+	if err := os.MkdirAll(build, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	candidate := filepath.Join(results, "userdb-client.test")
@@ -325,7 +329,7 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 				userdbClientHash(t, filepath.Join(root, "root", library.Path), library.SHA256, 0)
 			}
 			work := filepath.Join(results, tuple.ID+"-work")
-			if err := os.MkdirAll(work, 0755); err != nil {
+			if err := os.MkdirAll(work, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
@@ -343,7 +347,7 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 			output, err := command.CombinedOutput()
 			duration := time.Since(started)
 			t.Logf("native userdb profile=%s ELF=%d nested-race=%t\n%s", tuple.ID, tuple.ELFClass, race, output)
-			if err := os.WriteFile(filepath.Join(results, tuple.ID+".log"), output, 0644); err != nil {
+			if err := os.WriteFile(filepath.Join(results, tuple.ID+".log"), output, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			digest := sha256.Sum256(output)
@@ -372,7 +376,7 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(results, "receipt.json"), append(data, '\n'), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(results, "receipt.json"), append(data, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -598,14 +602,14 @@ func TestStockUserDBClientContainer(t *testing.T) {
 	if responder.ConnectionReservation() <= 0 {
 		t.Fatal("missing owned-provider connection reservation")
 	}
-	if err := os.MkdirAll(filepath.Dir(userdbNativeSocket), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(userdbNativeSocket), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("unix", userdbNativeSocket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(userdbNativeSocket, 0666); err != nil {
+	if err := os.Chmod(userdbNativeSocket, 0o666); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -655,7 +659,7 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		data, err := json.MarshalIndent(artifact, "", "  ")
 		if err != nil {
 			t.Error(err)
-		} else if err := os.WriteFile("/work/wire.json", append(data, '\n'), 0644); err != nil {
+		} else if err := os.WriteFile("/work/wire.json", append(data, '\n'), 0o644); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -927,7 +931,7 @@ func TestStockUserDBClientContainer(t *testing.T) {
 					}
 				}
 				file := "/work/" + name + ".varlink"
-				if err := os.WriteFile(file, out, 0644); err != nil {
+				if err := os.WriteFile(file, out, 0o644); err != nil {
 					t.Fatal(err)
 				}
 				if output, stderr, err := run(t, ordinary, tuple.VarlinkCTL.Path, "--no-pager", "validate-idl", file); err != nil {
@@ -1220,7 +1224,7 @@ func TestStockUserDBClientContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("/work/summary.json", append(data, '\n'), 0644); err != nil {
+	if err := os.WriteFile("/work/summary.json", append(data, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("qualified=%t owned-provider native profile=%s ELF=%d userdbctl=%s varlinkctl=%t root-calls=%d ordinary-calls=%d borrows=%d requests=%d responses=%d; unavailable tuples not qualified",

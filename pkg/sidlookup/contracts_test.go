@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
@@ -28,9 +29,13 @@ func TestSIDLookupErrorsAndMalformedResults(t *testing.T) {
 					t.Fatalf("cause lost: %v", err)
 				}
 			}
-			for _, result := range []*ldap.SearchResult{nil, {}, {Entries: []*ldap.Entry{nil}},
+			for _, result := range []*ldap.SearchResult{
+				nil,
+				{},
+				{Entries: []*ldap.Entry{nil}},
 				{Entries: []*ldap.Entry{ldap.NewEntry("CN=a", nil), ldap.NewEntry("CN=b", nil)}},
-				{Entries: []*ldap.Entry{ldap.NewEntry("CN=a", nil)}}} {
+				{Entries: []*ldap.Entry{ldap.NewEntry("CN=a", nil)}},
+			} {
 				l := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), "DC=test", "")
 				if err := test.get(l); err == nil {
 					t.Fatalf("malformed or ambiguous identity accepted: %+v", result)
@@ -227,6 +232,7 @@ func TestAliasExpansionFailureAndValidControls(t *testing.T) {
 		}
 	}
 }
+
 func TestTokenMembershipBinaryTextAndDeduplication(t *testing.T) {
 	target := "S-1-5-42"
 	raw := string([]byte{1, 1, 0, 0, 0, 0, 0, 5, 43, 0, 0, 0})

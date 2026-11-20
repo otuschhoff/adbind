@@ -47,6 +47,7 @@ func (r Rule) Values(name string) []string {
 	}
 	return nil
 }
+
 func (r Rule) AccountedBytes() int {
 	size := recordOverhead + len(r.Name)
 	for _, attr := range r.Attributes {
@@ -57,6 +58,7 @@ func (r Rule) AccountedBytes() int {
 	}
 	return size
 }
+
 func ValidText(text string, max int) bool {
 	return text != "" && len(text) <= max && utf8.ValidString(text) && strings.TrimSpace(text) == text && !strings.ContainsFunc(text, unicode.IsControl)
 }

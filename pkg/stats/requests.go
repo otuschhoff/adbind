@@ -17,8 +17,10 @@ type RequestSnapshot struct {
 	Latency  [6]uint64 `json:"latency_buckets"`
 }
 
-var requestMu sync.Mutex
-var requestStats = [...]RequestSnapshot{{Service: "nss"}, {Service: "dns"}, {Service: "kerberos"}, {Service: "autofs"}, {Service: "ssh"}, {Service: "sudo"}, {Service: "infopipe"}}
+var (
+	requestMu    sync.Mutex
+	requestStats = [...]RequestSnapshot{{Service: "nss"}, {Service: "dns"}, {Service: "kerberos"}, {Service: "autofs"}, {Service: "ssh"}, {Service: "sudo"}, {Service: "infopipe"}}
+)
 
 func ObserveRequest(service string, duration time.Duration, err error, failed bool) {
 	index := -1

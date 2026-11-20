@@ -27,12 +27,13 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/sshkeys"
-	"golang.org/x/crypto/ssh"
 )
 
 type sshReceiptFile struct {
@@ -325,11 +326,13 @@ func TestStockSSSDSSHMatrix(t *testing.T) {
 			if matches != 1 {
 				t.Fatal("stock image is missing, duplicated or mutable")
 			}
-			args := []string{"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
+			args := []string{
+				"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
 				"--tmpfs", "/work:exec,mode=1777", "--tmpfs", "/var/lib/sss:mode=0755",
 				"--env", "ADBIND_SSSD_SSH_CONTAINER=" + client.Profile,
 				"--mount", "type=bind,src=" + binaryPath + ",dst=/candidate,readonly",
-				"--mount", "type=bind,src=" + receiptPath + ",dst=/ssh-receipt.json,readonly"}
+				"--mount", "type=bind,src=" + receiptPath + ",dst=/ssh-receipt.json,readonly",
+			}
 			if client.ELFClass == 1 {
 				args = append(args, "--mount", "type=bind,src="+filepath.Join(root, client.Profile)+",dst=/restored,readonly",
 					"--env", "LD_LIBRARY_PATH=/restored/usr/lib/i386-linux-gnu/sssd")
@@ -420,12 +423,17 @@ func TestSSSDSSHIndependentWireMatrix(t *testing.T) {
 					return func(ctx context.Context) error { return ctx.Err() }, ctx.Err()
 				},
 				SSHUsers: func(ctx context.Context) ([]sshkeys.Record, error) {
-					return []sshkeys.Record{{Name: "alice", Keys: keys}, {Name: "keyless"},
-						{Name: "collision", Keys: keys[:1]}}, ctx.Err()
+					return []sshkeys.Record{
+						{Name: "alice", Keys: keys},
+						{Name: "keyless"},
+						{Name: "collision", Keys: keys[:1]},
+					}, ctx.Err()
 				},
 				SSHHosts: func(ctx context.Context) ([]sshkeys.Record, error) {
-					return []sshkeys.Record{{Name: "localhost", Aliases: []string{"127.0.0.1"}, Keys: keys[1:]},
-						{Name: "collision", Keys: keys[1:]}}, ctx.Err()
+					return []sshkeys.Record{
+						{Name: "localhost", Aliases: []string{"127.0.0.1"}, Keys: keys[1:]},
+						{Name: "collision", Keys: keys[1:]},
+					}, ctx.Err()
 				},
 			}})
 			if err != nil {
@@ -547,11 +555,16 @@ func TestStockSSSDSSHContainer(t *testing.T) {
 					return []sshkeys.Record{record}, ctx.Err()
 				}
 				if host {
-					return []sshkeys.Record{{Name: "localhost", Aliases: []string{"127.0.0.1"}, Keys: keys[1:]},
-						{Name: "collision", Keys: keys[1:]}}, ctx.Err()
+					return []sshkeys.Record{
+						{Name: "localhost", Aliases: []string{"127.0.0.1"}, Keys: keys[1:]},
+						{Name: "collision", Keys: keys[1:]},
+					}, ctx.Err()
 				}
-				return []sshkeys.Record{{Name: "alice", Keys: keys}, {Name: "keyless"},
-					{Name: "collision", Keys: keys[:1]}}, ctx.Err()
+				return []sshkeys.Record{
+					{Name: "alice", Keys: keys},
+					{Name: "keyless"},
+					{Name: "collision", Keys: keys[:1]},
+				}, ctx.Err()
 			}
 		}
 		if userEnabled {
@@ -581,7 +594,7 @@ func TestStockSSSDSSHContainer(t *testing.T) {
 	if responder.ConnectionReservation() != 8<<20 {
 		t.Fatal("unexpected SSH reservation")
 	}
-	if err := os.MkdirAll("/var/lib/sss/pipes", 0755); err != nil {
+	if err := os.MkdirAll("/var/lib/sss/pipes", 0o755); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("unix", "/var/lib/sss/pipes/ssh")
@@ -755,8 +768,11 @@ func TestStockSSSDSSHContainer(t *testing.T) {
 		code  identityquery.Code
 		errno uint32
 	}{
-		{identityquery.Unavailable, 5}, {identityquery.Denied, 13}, {identityquery.Busy, 11},
-		{identityquery.TooLarge, 90}, {identityquery.Unsupported, 95},
+		{identityquery.Unavailable, 5},
+		{identityquery.Denied, 13},
+		{identityquery.Busy, 11},
+		{identityquery.TooLarge, 90},
+		{identityquery.Unsupported, 95},
 	} {
 		wireFailure.Store(&identityquery.Error{Code: control.code, Cause: errors.New("injected source failure")})
 		wantErrno = control.errno

@@ -217,11 +217,11 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
 	path := "/run/samba/winbindd/pipe"
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
-		Name: "native", Kind: "winbind", Profile: id, Path: path, Mode: 0666,
+		Name: "native", Kind: "winbind", Profile: id, Path: path, Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
 			err := current.Load().Serve(ctx, conn)
 			if err != nil {
@@ -253,10 +253,14 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	for _, test := range []struct {
 		op, key, size string
 	}{
-		{"pwnam", "EXAMPLE\\alice", "65536"}, {"pwnam", "EXAMPLE\\alice", "1"},
-		{"pwuid", "20001", "65536"}, {"pwnam", "absent", "65536"},
-		{"grnam", "EXAMPLE\\extra", "65536"}, {"grnam", "EXAMPLE\\extra", "1"},
-		{"grgid", "21002", "65536"}, {"grnam", "absent", "65536"},
+		{"pwnam", "EXAMPLE\\alice", "65536"},
+		{"pwnam", "EXAMPLE\\alice", "1"},
+		{"pwuid", "20001", "65536"},
+		{"pwnam", "absent", "65536"},
+		{"grnam", "EXAMPLE\\extra", "65536"},
+		{"grnam", "EXAMPLE\\extra", "1"},
+		{"grgid", "21002", "65536"},
+		{"grnam", "absent", "65536"},
 		{"initgroups", "EXAMPLE\\alice", "65536"},
 	} {
 		output, err := exec.CommandContext(ctx, "/lq03/nss-client", "winbind", test.op, test.key, test.size).CombinedOutput()
@@ -299,16 +303,22 @@ func TestStockNativeQueryContainer(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{
-		{"--ping"}, {"--user-info", "EXAMPLE\\alice"}, {"--group-info", "EXAMPLE\\extra"},
+		{"--ping"},
+		{"--user-info", "EXAMPLE\\alice"},
+		{"--group-info", "EXAMPLE\\extra"},
 		{"--getdcname", "EXAMPLE"},
 		{"--user-groups", "EXAMPLE\\alice"},
-		{"--name-to-sid", "EXAMPLE\\alice"}, {"--sid-to-name", fixtureSID + "-1000"},
-		{"--uid-to-sid", "20001"}, {"--gid-to-sid", "21002"},
-		{"--sid-to-uid", fixtureSID + "-1000"}, {"--sid-to-gid", fixtureSID + "-2001"},
+		{"--name-to-sid", "EXAMPLE\\alice"},
+		{"--sid-to-name", fixtureSID + "-1000"},
+		{"--uid-to-sid", "20001"},
+		{"--gid-to-sid", "21002"},
+		{"--sid-to-uid", fixtureSID + "-1000"},
+		{"--sid-to-gid", fixtureSID + "-2001"},
 		{"--sids-to-unix-ids", fixtureSID + "-1000," + fixtureSID + "-9999," + fixtureSID + "-2001"},
 		{"--unix-ids-to-sids", "u20001,g21002,u29999,u20001"},
 		{"--lookup-rids", "1000,9999,2001"},
-		{"--user-sids", fixtureSID + "-1000"}, {"--user-domgroups", fixtureSID + "-1000"},
+		{"--user-sids", fixtureSID + "-1000"},
+		{"--user-domgroups", fixtureSID + "-1000"},
 	} {
 		output, err := exec.CommandContext(ctx, "/usr/bin/wbinfo", args...).CombinedOutput()
 		t.Logf("official wbinfo/libwbclient %v: %s", args, output)
@@ -317,13 +327,15 @@ func TestStockNativeQueryContainer(t *testing.T) {
 		}
 		assertOfficialOutput(t, args[0], strings.TrimSpace(string(output)))
 	}
-	if err := os.Mkdir("/work", 0700); err != nil {
+	if err := os.Mkdir("/work", 0o700); err != nil {
 		t.Fatal(err)
 	}
 	// LOOKUPSIDS uses the official C API: frozen wbinfo reads an unassigned
 	// domain-count output, and 4.23+ additionally writes through a freed SID buffer.
-	compileArgs := []string{"-Wall", "-Wextra", "-Werror", "-std=c11", "-fuse-ld=bfd",
-		"-I/lq03/include", "/wbc-client.c", client.Path, "-o", "/work/wbc-client"}
+	compileArgs := []string{
+		"-Wall", "-Wextra", "-Werror", "-std=c11", "-fuse-ld=bfd",
+		"-I/lq03/include", "/wbc-client.c", client.Path, "-o", "/work/wbc-client",
+	}
 	if client.ELFClass == 1 {
 		compileArgs = append([]string{"-m32"}, compileArgs...)
 	}
@@ -341,8 +353,10 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("direct official libwbclient C queries failed: %v", err)
 	}
-	sidArgs := []string{"-Wall", "-Wextra", "-Werror", "-std=c11", "-fuse-ld=bfd",
-		"-I/lq03/include", "/wbc-sid-batch-membership.c", client.Path, "-o", "/work/wbc-sid-batch-membership"}
+	sidArgs := []string{
+		"-Wall", "-Wextra", "-Werror", "-std=c11", "-fuse-ld=bfd",
+		"-I/lq03/include", "/wbc-sid-batch-membership.c", client.Path, "-o", "/work/wbc-sid-batch-membership",
+	}
 	if client.ELFClass == 1 {
 		sidArgs = append([]string{"-m32"}, sidArgs...)
 	}

@@ -218,7 +218,6 @@ func (c *persistentHostCache) hydrate() {
 	if err == nil && c.mem.debug {
 		logging.Infof("[DNS-CACHE] Hydrated persistent host cache")
 	}
-
 }
 
 func validPersistedDNSEntry(entry persistedDNSEntry) bool {

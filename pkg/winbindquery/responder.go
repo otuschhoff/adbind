@@ -20,8 +20,10 @@ import (
 
 // ConnectionBytes reserves the bounded frames plus typed projection/encoding
 // scratch before the lifecycle owner starts a connection worker.
-const ConnectionBytes int64 = netutil.FramedQueryConnectionBytes
-const EnumerationConnectionBytes int64 = netutil.FramedQueryEnumerationConnectionBytes
+const (
+	ConnectionBytes            int64 = netutil.FramedQueryConnectionBytes
+	EnumerationConnectionBytes int64 = netutil.FramedQueryEnumerationConnectionBytes
+)
 
 const (
 	fstringSize = 256

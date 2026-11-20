@@ -10,14 +10,14 @@ import (
 
 func TestControlledInputsRequireOwnedRealPaths(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
+	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, "configuration")
-	if err := os.WriteFile(path, []byte("bounded fixture"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("bounded fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []os.FileMode{0600, 0640} {
+	for _, mode := range []os.FileMode{0o600, 0o640} {
 		if err := os.Chmod(path, mode); err != nil {
 			t.Fatal(err)
 		}
@@ -26,7 +26,7 @@ func TestControlledInputsRequireOwnedRealPaths(t *testing.T) {
 			t.Fatal("owned config input rejected", mode, err)
 		}
 	}
-	if err := os.Chmod(path, 0644); err != nil {
+	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadControlledFile(path, 1024); err == nil {
@@ -60,14 +60,14 @@ func TestControlledInputsRequireOwnedRealPaths(t *testing.T) {
 
 func TestOwnedParentsRejectWritableDirectories(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
+	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	directory := filepath.Join(root, "unsafe")
-	if err := os.Mkdir(directory, 0777); err != nil {
+	if err := os.Mkdir(directory, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(directory, 0777); err != nil {
+	if err := os.Chmod(directory, 0o777); err != nil {
 		t.Fatal(err)
 	}
 	if err := ValidateOwnedParents(filepath.Join(directory, "input")); err == nil {

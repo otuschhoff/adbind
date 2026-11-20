@@ -30,8 +30,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/wins"
 )
 
-const winsClientReceipt = "../protocol/testdata/query_profiles/winbind_wins_clients.json"
-const winsSourceReceipt = "../protocol/testdata/query_profiles/winbind_wins_sources.json"
+const (
+	winsClientReceipt = "../protocol/testdata/query_profiles/winbind_wins_clients.json"
+	winsSourceReceipt = "../protocol/testdata/query_profiles/winbind_wins_sources.json"
+)
 
 type winsClientTuple struct {
 	ID              string
@@ -96,8 +98,10 @@ func TestWINSOriginalClientReceipts(t *testing.T) {
 			t.Fatal("duplicate WINS original client", tuple.ID)
 		}
 		seen[tuple.ID] = true
-		for _, digest := range []string{tuple.Library.SHA256, tuple.Header.SHA256, tuple.WBInfo.SHA256,
-			strings.TrimPrefix(tuple.ImageID, "sha256:"), strings.TrimPrefix(tuple.BaselineImageID, "sha256:")} {
+		for _, digest := range []string{
+			tuple.Library.SHA256, tuple.Header.SHA256, tuple.WBInfo.SHA256,
+			strings.TrimPrefix(tuple.ImageID, "sha256:"), strings.TrimPrefix(tuple.BaselineImageID, "sha256:"),
+		} {
 			b, err := hex.DecodeString(digest)
 			if err != nil || len(b) != 32 {
 				t.Fatal("unpinned original WINS artifact", tuple.ID)
@@ -184,10 +188,12 @@ func TestWINSOriginalClientReceipts(t *testing.T) {
 			}
 			files[file.Path] = file.SHA256
 		}
-		for _, file := range []string{"nsswitch/winbind_struct_protocol.h", "nsswitch/libwbclient/wbclient.h",
+		for _, file := range []string{
+			"nsswitch/winbind_struct_protocol.h", "nsswitch/libwbclient/wbclient.h",
 			"nsswitch/libwbclient/wbc_util.c", "nsswitch/libwbclient/wbclient.c", "nsswitch/wb_common.c",
 			"nsswitch/wbinfo.c", "source3/winbindd/winbindd_wins_byname.c",
-			"source3/winbindd/winbindd_wins_byip.c", "source3/libsmb/namequery.c", "source3/libsmb/nmblib.c"} {
+			"source3/winbindd/winbindd_wins_byip.c", "source3/libsmb/namequery.c", "source3/libsmb/nmblib.c",
+		} {
 			if files[file] == "" {
 				t.Fatal("missing original WINS source", file)
 			}
@@ -246,11 +252,11 @@ func TestStockWINSClientMatrix(t *testing.T) {
 		results, cgo = filepath.Join(results, "race"), "1"
 		args = append(args, "-race")
 	}
-	if err := os.MkdirAll(results, 0755); err != nil {
+	if err := os.MkdirAll(results, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	work := filepath.Join(results, "work")
-	if err := os.MkdirAll(work, 0755); err != nil {
+	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(results, "wins-client.test")
@@ -297,12 +303,14 @@ func TestStockWINSClientMatrix(t *testing.T) {
 			t.Logf("original WINS profile=%s library-ELF=%d nested-race=%t\n%s",
 				tuple.ID, tuple.Library.ELFClass, race, output)
 			log := filepath.Join(results, tuple.ID+".log")
-			if writeErr := os.WriteFile(log, output, 0644); writeErr != nil {
+			if writeErr := os.WriteFile(log, output, 0o644); writeErr != nil {
 				t.Fatal(writeErr)
 			}
 			digest := sha256.Sum256(output)
-			receipt.Clients = append(receipt.Clients, outcome{tuple.ID, tuple.ImageID,
-				hex.EncodeToString(digest[:]), tuple.Library.ELFClass, err == nil})
+			receipt.Clients = append(receipt.Clients, outcome{
+				tuple.ID, tuple.ImageID,
+				hex.EncodeToString(digest[:]), tuple.Library.ELFClass, err == nil,
+			})
 			if err != nil {
 				t.Errorf("original WINS client failed: %v", err)
 			}
@@ -312,7 +320,7 @@ func TestStockWINSClientMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(results, "receipt.json"), append(data, '\n'), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(results, "receipt.json"), append(data, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -371,8 +379,10 @@ func (f *winsOriginalFixture) LookupAddress(_ context.Context, address netip.Add
 	}
 	n := address.As4()[3]
 	if n >= 10 && n < 16 {
-		return nil, []error{wins.ErrInvalid, wins.ErrMalformed, wins.ErrNotFound,
-			wins.ErrDenied, wins.ErrTooLarge, wins.ErrUnavailable}[n-10]
+		return nil, []error{
+			wins.ErrInvalid, wins.ErrMalformed, wins.ErrNotFound,
+			wins.ErrDenied, wins.ErrTooLarge, wins.ErrUnavailable,
+		}[n-10]
 	}
 	return []string{"Server", "Alias", "Server"}, nil
 }
@@ -402,14 +412,16 @@ func TestStockWINSClientContainer(t *testing.T) {
 	winsDigest(t, tuple.Library.Path, tuple.Library.SHA256, tuple.Library.ELFClass)
 	winsDigest(t, tuple.WBInfo.Path, tuple.WBInfo.SHA256, tuple.WBInfo.ELFClass)
 	winsDigest(t, "/headers/wbclient.h", tuple.Header.SHA256, 0)
-	if err := os.MkdirAll("/work", 0700); err != nil {
+	if err := os.MkdirAll("/work", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("/work/wins-client.c", []byte(stockWINSClient), 0644); err != nil {
+	if err := os.WriteFile("/work/wins-client.c", []byte(stockWINSClient), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	compileArgs := []string{"-pipe", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd",
-		"-I/headers", "/work/wins-client.c", "-ldl", "-o", "/work/wins-client"}
+	compileArgs := []string{
+		"-pipe", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd",
+		"-I/headers", "/work/wins-client.c", "-ldl", "-o", "/work/wins-client",
+	}
 	if tuple.Library.ELFClass == 1 {
 		compileArgs = append([]string{"-m32"}, compileArgs...)
 	}
@@ -439,13 +451,15 @@ func TestStockWINSClientContainer(t *testing.T) {
 	var current atomic.Pointer[Responder]
 	current.Store(enabled)
 	path := "/run/samba/winbindd/pipe"
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
-		Name: "original-wins", Kind: "winbind", Profile: id, Path: path, Mode: 0666,
-		Adapter: server.QueryAdapter{ConnectionBytes: enabled.ConnectionReservation(),
-			Serve: func(ctx context.Context, conn net.Conn) error { return current.Load().Serve(ctx, conn) }},
+		Name: "original-wins", Kind: "winbind", Profile: id, Path: path, Mode: 0o666,
+		Adapter: server.QueryAdapter{
+			ConnectionBytes: enabled.ConnectionReservation(),
+			Serve:           func(ctx context.Context, conn net.Conn) error { return current.Load().Serve(ctx, conn) },
+		},
 	}}, netutil.Limits{}, nil)
 	if err != nil {
 		t.Fatal(err)

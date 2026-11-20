@@ -29,10 +29,15 @@ func TestRangeBoundaries(t *testing.T) {
 		value Range
 		valid bool
 	}{
-		{Range{1, 1}, true}, {Range{2147483648, 65536}, true},
-		{Range{4294967294, 1}, true}, {Range{4294901759, 65536}, true},
-		{Range{0, 1}, false}, {Range{1, 0}, false}, {Range{4294967295, 1}, false},
-		{Range{4294901760, 65536}, false}, {Range{1, 4294967295}, false},
+		{Range{1, 1}, true},
+		{Range{2147483648, 65536}, true},
+		{Range{4294967294, 1}, true},
+		{Range{4294901759, 65536}, true},
+		{Range{0, 1}, false},
+		{Range{1, 0}, false},
+		{Range{4294967295, 1}, false},
+		{Range{4294901760, 65536}, false},
+		{Range{1, 4294967295}, false},
 	} {
 		if test.value.Valid() != test.valid {
 			t.Fatal(test)
@@ -48,7 +53,8 @@ func TestCompleteInventoryValidation(t *testing.T) {
 		records []Record
 		want    error
 	}{
-		{"empty", nil, nil}, {"independent-adjacent", []Record{second, first}, nil},
+		{"empty", nil, nil},
+		{"independent-adjacent", []Record{second, first}, nil},
 		{"duplicate-owner", []Record{first, allocation("cn=ALICE,dc=EXAMPLE,dc=TEST", 3000000000, 3000000000)}, ErrInvalid},
 		{"equivalent-owner-rdn", []Record{allocation("CN=alice+UID=7,DC=example,DC=test", 1, 1), allocation("uid=7+cn=ALICE,dc=EXAMPLE,dc=TEST", 100000, 100000)}, ErrInvalid},
 		{"uid-overlap", []Record{first, allocation(second.OwnerDN, first.UID.Start+1, second.GID.Start)}, ErrInvalid},

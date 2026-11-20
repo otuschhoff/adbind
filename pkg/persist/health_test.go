@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
 	bolterrors "go.etcd.io/bbolt/errors"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func TestFailureDiagnosticsBoundedPrivateAndRateLimited(t *testing.T) {

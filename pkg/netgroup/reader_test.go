@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
@@ -94,10 +95,12 @@ func TestProtectedReadRequiresCompleteStableInventories(t *testing.T) {
 }
 
 func TestReadRejectsIncompleteCorruptAndRetiredSources(t *testing.T) {
-	for _, mode := range []string{"denied", "outage", "referral", "nil-result", "no-control", "stalled", "repeated",
+	for _, mode := range []string{
+		"denied", "outage", "referral", "nil-result", "no-control", "stalled", "repeated",
 		"oversized-cookie", "wrong-class", "missing-cn", "missing-guid", "missing-usn", "outside-base",
 		"duplicate-guid", "duplicate-cn", "range", "duplicate-attribute", "broken-triple", "missing-member", "foreign-child",
-		"cycle", "retired", "unstable", "bytes", "nil-entry", "nil-attribute"} {
+		"cycle", "retired", "unstable", "bytes", "nil-entry", "nil-attribute",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			iteration := 0
 			session := &fixtureSession{}

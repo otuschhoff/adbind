@@ -20,7 +20,9 @@ func TestResolverClientPolicy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return nettest.ListenerDrainFixture{Address: address.String(), Close: service.Close, Done: service.Done(),
-			Work: service.work, FrameBytes: 2}
+		return nettest.ListenerDrainFixture{
+			Address: address.String(), Close: service.Close, Done: service.Done(),
+			Work: service.work, FrameBytes: 2,
+		}
 	})
 }

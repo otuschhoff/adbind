@@ -113,8 +113,12 @@ func nativeController(ctx context.Context, service *identityquery.Service, reque
 		offset int
 		value  string
 	}{
-		{0, `\\` + info.Hostname}, {256, `\\` + info.Address.String()},
-		{516, info.DomainGUID}, {772, info.Domain}, {1028, info.Forest}, {1288, info.ServerSite},
+		{0, `\\` + info.Hostname},
+		{256, `\\` + info.Address.String()},
+		{516, info.DomainGUID},
+		{772, info.Domain},
+		{1028, info.Forest},
+		{1288, info.ServerSite},
 	} {
 		if err := putString(data[field.offset:field.offset+fstringSize], field.value); err != nil {
 			return nil, nil, err

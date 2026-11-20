@@ -28,8 +28,13 @@ func TestWireCachePolicyDefaultsAndBoundaries(t *testing.T) {
 		}
 		before := configuredWireLimits.Load()
 		for _, bad := range []wireLimits{
-			{entries: -1}, {entries: 1000001}, {entries: math.MaxInt},
-			{bytes: -1}, {bytes: 4095}, {bytes: 1<<30 + 1}, {bytes: math.MaxInt},
+			{entries: -1},
+			{entries: 1000001},
+			{entries: math.MaxInt},
+			{bytes: -1},
+			{bytes: 4095},
+			{bytes: 1<<30 + 1},
+			{bytes: math.MaxInt},
 		} {
 			if err := ConfigureCacheLimits(bad.entries, bad.bytes); err == nil || configuredWireLimits.Load() != before {
 				t.Fatalf("invalid DNS policy accepted or published: %+v %v", bad, err)

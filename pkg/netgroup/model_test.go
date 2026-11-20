@@ -31,7 +31,8 @@ func TestResolveValidatesNestingAndDeduplicatesCompleteClosures(t *testing.T) {
 	definitions := []Definition{
 		{Name: "root", Triples: []Triple{literal}, Members: []string{"Child", "leaf", "CHILD"}},
 		{Name: "child", Triples: []Triple{wildcard}, Members: []string{"leaf"}},
-		{Name: "leaf", Triples: []Triple{literal}}, {Name: "empty"},
+		{Name: "leaf", Triples: []Triple{literal}},
+		{Name: "empty"},
 	}
 	got, err := Resolve(definitions, "ROOT")
 	if err != nil || !reflect.DeepEqual(got, []Triple{wildcard, literal}) {

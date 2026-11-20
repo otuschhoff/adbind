@@ -152,7 +152,6 @@ func TestNativeSessionEnumerationEveryProfile(t *testing.T) {
 					t.Fatal("source change became EOF/restart", row, err)
 				}
 			}
-
 		})
 	}
 }

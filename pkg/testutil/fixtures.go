@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	goaldap "github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )

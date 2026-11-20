@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )
 
@@ -141,8 +142,10 @@ func TestSSHProtectedSourcesPublicOnlyKeylessAndComputerIsolation(t *testing.T) 
 
 func TestSSHSourceFailuresNeverCertifyAbsence(t *testing.T) {
 	_, text := testKey(t, 1)
-	for _, mode := range []string{"user-session", "denied", "missing-schema", "wrong-schema", "unstable", "retired", "no-paging", "referral",
-		"private", "options", "multivalued-invalid", "duplicate-decoded", "ranged", "duplicate", "foreign", "wrong-class", "missing-name", "wildcard-host", "bad-usn", "bad-guid", "private-field"} {
+	for _, mode := range []string{
+		"user-session", "denied", "missing-schema", "wrong-schema", "unstable", "retired", "no-paging", "referral",
+		"private", "options", "multivalued-invalid", "duplicate-decoded", "ranged", "duplicate", "foreign", "wrong-class", "missing-name", "wildcard-host", "bad-usn", "bad-guid", "private-field",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			entry := sourceEntry("alice", false, text)
 			session := &sourceSession{mode: mode, entries: []*ldap.Entry{entry}}

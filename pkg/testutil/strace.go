@@ -27,7 +27,7 @@ func WriteSyntheticStrace(t testing.TB, records ...TraceIO) string {
 		fmt.Fprintf(&trace, "\", %d) = %d\n", len(record.Data), len(record.Data))
 	}
 	path := filepath.Join(t.TempDir(), "synthetic.strace")
-	if err := os.WriteFile(path, []byte(trace.String()), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(trace.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path

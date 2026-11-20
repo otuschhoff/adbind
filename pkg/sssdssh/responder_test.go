@@ -13,12 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/sshkeys"
 	"github.com/otuschhoff/adbind/pkg/stats"
-	"golang.org/x/crypto/ssh"
 )
 
 func sshResponder(t testing.TB, change func(*identityquery.Scope)) (*Responder, []byte) {
@@ -75,6 +76,7 @@ func sshRequest(name, alias, domain string) []byte {
 	}
 	return append(body, sshText(domain)...)
 }
+
 func sshCall(t *testing.T, r *Responder, command uint32, body []byte) ([]byte, error) {
 	t.Helper()
 	reply, err := r.respond(t.Context(), &protocol.SSSDRequest{Command: command, Body: body})
@@ -90,8 +92,10 @@ func TestSSHExactPublicBinaryLayoutsAndDefaultDomain(t *testing.T) {
 		cmd                            uint32
 		name, alias, domain, canonical string
 	}{
-		{userKeys, "alice", "", "", "alice@example.test"}, {userKeys, "EXAMPLE\\alice", "", "", "alice@example.test"},
-		{userKeys, "alice", "", "EXAMPLE", "alice@example.test"}, {hostKeys, "host.example.test", "alias", "", "host.example.test"},
+		{userKeys, "alice", "", "", "alice@example.test"},
+		{userKeys, "EXAMPLE\\alice", "", "", "alice@example.test"},
+		{userKeys, "alice", "", "EXAMPLE", "alice@example.test"},
+		{hostKeys, "host.example.test", "alias", "", "host.example.test"},
 	} {
 		reply, err := sshCall(t, r, query.cmd, sshRequest(query.name, query.alias, query.domain))
 		body := reply[16:]
@@ -136,7 +140,8 @@ func TestSSHStrictParsingIsolationAndExactErrors(t *testing.T) {
 			return nil, nil
 		}
 	})
-	for _, body := range [][]byte{nil, word(3), append(word(4), sshText("alice")...), append(word(0), word(^uint32(0))...),
+	for _, body := range [][]byte{
+		nil, word(3), append(word(4), sshText("alice")...), append(word(0), word(^uint32(0))...),
 		append(word(0), sshText(" alice")...), append(word(0), sshText("a\x00b")...), append(word(0), sshText("a\nb")...),
 		append(word(0), sshText(string([]byte{0xff}))...), append(word(0), sshText(strings.Repeat("a", sshkeys.MaxName+1))...),
 		append(sshRequest("alice", "", ""), 0), sshRequest("alice", "alias", ""), append(append(word(2), sshText("alice")...), word(1)...),

@@ -31,8 +31,10 @@ func coreReply(request *protocol.UserDBRequest) ([]byte, error) {
 			Version    string   `json:"version"`
 			URL        string   `json:"url"`
 			Interfaces []string `json:"interfaces"`
-		}{"adbind", "adbind read-only userdb provider", "", "https://github.com/otuschhoff/adbind",
-			[]string{protocol.UserDBInterface, protocol.UserDBCoreInterface}}
+		}{
+			"adbind", "adbind read-only userdb provider", "", "https://github.com/otuschhoff/adbind",
+			[]string{protocol.UserDBInterface, protocol.UserDBCoreInterface},
+		}
 	} else {
 		var name string
 		raw, ok := request.Parameters["interface"]

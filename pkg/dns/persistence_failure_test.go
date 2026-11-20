@@ -5,8 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/persist"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 func persistenceFailures(area, operation string) uint64 {

@@ -53,7 +53,6 @@ func TestUserDBUnixDisconnectHalfCloseAndRequestDeadline(t *testing.T) {
 				case <-release:
 					return base(ctx, read)
 				}
-
 			}
 			r.limits.IOTimeout = time.Second
 			r.limits.RequestTimeout = 100 * time.Millisecond

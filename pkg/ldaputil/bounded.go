@@ -2,7 +2,9 @@ package ldaputil
 
 import (
 	"context"
+
 	"github.com/go-ldap/ldap/v3"
+
 	core "github.com/otuschhoff/adbind/ad/compat/ldapread"
 )
 
