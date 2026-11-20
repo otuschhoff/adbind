@@ -419,6 +419,104 @@ func waitForDNVerification(t *testing.T, seen <-chan struct{}, failure string) {
 	}
 }
 
+func TestDNIndexVerificationValidatesLDAPResultBeforeCaching(t *testing.T) {
+	const dn = "cn=alice,dc=example,dc=test"
+	const equivalentDN = "CN=\\41lice,DC=example,DC=test"
+	const wrongDN = "cn=bob,dc=example,dc=test"
+	entry := func(dn string) *goLDAP.Entry {
+		return goLDAP.NewEntry(dn, map[string][]string{
+			"objectClass": {"user"}, "sAMAccountName": {"fresh"},
+			dnVerifyUIDAttribute: {"1001"}, dnVerifyGIDAttribute: {"2001"},
+		})
+	}
+	for _, tt := range []struct {
+		name    string
+		entries []*goLDAP.Entry
+		refer   bool
+		valid   bool
+	}{
+		{name: "wrong DN", entries: []*goLDAP.Entry{entry(wrongDN)}, refer: false, valid: false},
+		{name: "multiple entries", entries: []*goLDAP.Entry{entry(dn), entry(wrongDN)}, refer: false, valid: false},
+		{name: "empty result", entries: nil, refer: false, valid: false},
+		{name: "entry with referral", entries: []*goLDAP.Entry{entry(dn)}, refer: true, valid: false},
+		{name: "equivalent DN", entries: []*goLDAP.Entry{entry(equivalentDN)}, refer: false, valid: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := identityDomain(t)
+			searches := installDNVerificationTestClient(t, d, tt.entries, tt.refer)
+			d.idx.store = nil
+			d.idx.setDNSAM(dn, "stale")
+			d.GetSAMAccountNameByDN(dn)
+			d.runDNIndexVerificationBatch(1)
+			if got := searches.Load(); got != 1 {
+				t.Errorf("verification sent %d searches; want 1", got)
+			}
+
+			wantSAM, wantUID, wantGID := "stale", uint32(0), uint32(0)
+			if tt.valid {
+				wantSAM, wantUID, wantGID = "fresh", 1001, 2001
+			}
+			if sam, uid, gid := d.idx.GetSAMByDN(dn), d.idx.GetUIDByDN(dn), d.idx.GetGIDByDN(dn); sam != wantSAM ||
+				uid != wantUID || gid != wantGID {
+				t.Errorf("hints = (%q, %d, %d); want (%q, %d, %d)", sam, uid, gid, wantSAM, wantUID, wantGID)
+			}
+			for _, candidate := range []string{dn, wrongDN, equivalentDN} {
+				checkDNVerificationCachedRecord(t, candidate, tt.valid && candidate == equivalentDN)
+			}
+		})
+	}
+}
+
+func checkDNVerificationCachedRecord(t *testing.T, dn string, wantRecord bool) {
+	t.Helper()
+	_, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(t.Context(), persist.Global(), dn)
+	if err != nil || found != wantRecord {
+		t.Errorf("cached %q: found=%t err=%v; want found=%t", dn, found, err, wantRecord)
+	}
+}
+
+func installDNVerificationTestClient(t *testing.T, d *Domain, entries []*goLDAP.Entry, refer bool) *atomic.Int32 {
+	t.Helper()
+	const host = "verify.test"
+	var searches atomic.Int32
+	server := ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
+		tag := packet.Children[1].Tag
+		if tag == goLDAP.ApplicationBindRequest {
+			return ldaptest.Result(packet, goLDAP.ApplicationBindResponse, goLDAP.LDAPResultSuccess)
+		}
+		if tag != goLDAP.ApplicationSearchRequest {
+			return nil
+		}
+		searches.Add(1)
+		result := ldaptest.Search(packet, entries...)
+		if !refer {
+			return result
+		}
+		message := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+		message.AppendChild(packet.Children[0])
+		referral := ber.Encode(ber.ClassApplication, ber.TypeConstructed, goLDAP.ApplicationSearchResultReference, nil, "")
+		referral.AppendChild(ber.NewString(
+			ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "ldap://other.example.test", "",
+		))
+		message.AppendChild(referral)
+		return append(message.Bytes(), result...)
+	})
+	var cfg ldapclient.Config
+	cfg.Server, cfg.Trust, cfg.Dialer = server.URL, server.Trust, server
+	cfg.Isolated, cfg.AllowAnonymousRootBind = true, true
+	client, err := ldapclient.NewADClientContext(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.dcClients[host] = client
+	t.Cleanup(func() {
+		if err := d.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return &searches
+}
+
 func TestGetSAMAccountNameByDNIgnoresStaleIndexOnMissingRecord(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()

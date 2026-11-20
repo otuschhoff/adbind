@@ -10,9 +10,11 @@ import (
 	gldap "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 const (
@@ -20,6 +22,9 @@ const (
 	dnIndexVerifyMinInterval = 2 * time.Minute
 	dnIndexVerifyBatchSize   = 256
 	dnIndexVerifyMaxPending  = 1024
+	dnVerifyUIDAttribute     = "uidNumber"
+	dnVerifyGIDAttribute     = "gidNumber"
+	dnVerifyGUIDAttribute    = "objectGUID"
 )
 
 type dnIndexHints struct {
@@ -374,23 +379,46 @@ func (d *Domain) verifyLDAPDNIndexMappings(ctx context.Context, dn string) {
 		5,
 		false,
 		"(objectClass=*)",
-		[]string{"sAMAccountName", "uidNumber", "gidNumber"},
+		[]string{"sAMAccountName", dnVerifyUIDAttribute, dnVerifyGIDAttribute, "objectClass", dnVerifyGUIDAttribute},
 		nil,
 	)
 
-	sr, err := client.Search(req)
-	if err != nil || len(sr.Entries) == 0 {
+	// The general searcher caches entries before the caller can validate them.
+	stats.IncLDAP()
+	sr, err := ldaputil.SearchContext(ctx, client.LDAPConn(), req)
+	if err != nil {
+		logging.Debugf("[DOMAIN] LDAP DN verification search failed: %v", err)
 		return
 	}
 
-	entry := sr.Entries[0]
+	entry, err := ldapattr.EntryFromResult(sr, "distinguishedName")
+	if err != nil {
+		logging.Debugf("[DOMAIN] LDAP DN verification did not return one entry: %v", err)
+		return
+	}
+	if len(sr.Referrals) != 0 {
+		logging.Debugf("[DOMAIN] LDAP DN verification returned a referral")
+		return
+	}
+	if err := ldapattr.SameIdentity(entry, gldap.NewEntry(dn, nil), "distinguishedName"); err != nil {
+		logging.Debugf("[DOMAIN] LDAP DN verification returned an unexpected identity: %v", err)
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if persist.Global() != nil {
+		// The cache owner reports write failures; hints remain best-effort.
+		_ = ldapcache.SaveProjectedEntry(client.ServerHost(), entry, req.Attributes)
+	}
+
 	var rec ldapcache.ObjectRecord
 	rec.DN = entry.DN
 	rec.Attributes = entryAttrsToLowerMap(entry)
 	fresh := dnIndexHints{
 		sam: strings.TrimSpace(entry.GetAttributeValue("sAMAccountName")),
-		uid: recordPOSIXIDHint(rec, "uidNumber"),
-		gid: recordPOSIXIDHint(rec, "gidNumber"),
+		uid: recordPOSIXIDHint(rec, dnVerifyUIDAttribute),
+		gid: recordPOSIXIDHint(rec, dnVerifyGIDAttribute),
 	}
 	var empty dnIndexHints
 	d.updateVerifiedDNIndexHints(ctx, dn, fresh, empty)

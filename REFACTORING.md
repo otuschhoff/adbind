@@ -2994,6 +2994,26 @@ domain, handlers, and identity query, twenty focused race repetitions,
 scoped vet, Linux command builds, Windows amd64 compile-only tests, and
 Linux/Windows changed-line lint passed.
 
+#### Validate DN verification replies before caching
+
+At `28d8d1c`, the LDAP fallback applied the first result's name and POSIX
+ID hints to the requested DN, and the general searcher could cache all
+returned objects before the verifier inspected the reply. The
+[verifier](pkg/domain/member_resolver.go) now requires one entry with a
+matching parsed DN and no referrals before updating either the projected
+object cache or the requested DN's hints. The base-object search,
+attribute projection, LDAP counter, and best-effort writes for valid
+replies are retained. The separate LDAP cache sync loop is unchanged.
+
+A [loopback StartTLS regression](pkg/domain/member_resolver_test.go)
+reproduced both incorrect hint updates and unexpected durable objects
+for wrong-DN and multi-entry replies. It also checks empty results,
+referrals accompanying an entry, and acceptance of an equivalent DN
+with different case and escaping. Shuffled normal and race suites for
+domain, handlers, and identity query, twenty focused race repetitions,
+Go diagnostics, scoped vet, Linux command builds, Windows amd64
+compile-only tests, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
