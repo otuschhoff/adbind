@@ -165,6 +165,7 @@ type domainState struct {
 	dcCache            map[string][]CachedDC
 	dcCacheAt          time.Time
 	dnSAMVerifyMu      sync.Mutex
+	dnSAMVerifyStarted bool // guarded by mu
 	dnSAMVerifyPending map[string]struct{}
 	dnSAMVerifyLast    map[string]time.Time
 	domainInfoScanOnce sync.Once

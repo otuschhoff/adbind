@@ -222,12 +222,16 @@ func (d *Domain) startDNSAMVerificationLoop() {
 	// Register the worker before Close can fence startup and wait for it.
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.dnSAMVerifyStarted {
+		return
+	}
 	select {
 	case <-d.stopCh:
 		return
 	default:
 	}
 
+	d.dnSAMVerifyStarted = true
 	d.wg.Go(func() {
 		ticker := time.NewTicker(dnIndexVerifyInterval)
 		defer ticker.Stop()

@@ -3,8 +3,10 @@ package domain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -177,6 +179,48 @@ func TestGetSAMAccountNameByDNCanceledCacheHit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDNIndexVerificationStartsOneWorker(t *testing.T) {
+	d := identityDomain(t)
+	d.idx.store = nil
+	synctest.Test(t, func(t *testing.T) {
+		t.Cleanup(func() {
+			if err := d.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		for i := range dnIndexVerifyBatchSize + 1 {
+			dn := fmt.Sprintf("cn=verify-%d,dc=example,dc=test", i)
+			d.scheduleDNIndexVerification(t.Context(), dn)
+		}
+
+		var starters sync.WaitGroup
+		starters.Go(d.startDNSAMVerificationLoop)
+		starters.Go(d.WithContext(t.Context()).startDNSAMVerificationLoop)
+		starters.Wait()
+		synctest.Wait()
+		time.Sleep(dnIndexVerifyInterval)
+		synctest.Wait()
+		d.dnSAMVerifyMu.Lock()
+		dequeued, pending := len(d.dnSAMVerifyLast), len(d.dnSAMVerifyPending)
+		d.dnSAMVerifyMu.Unlock()
+		if dequeued != dnIndexVerifyBatchSize {
+			t.Errorf("first tick dequeued %d DNs; want %d", dequeued, dnIndexVerifyBatchSize)
+		}
+		if pending != 1 {
+			t.Errorf("first tick left %d pending DNs; want 1", pending)
+		}
+
+		time.Sleep(dnIndexVerifyInterval)
+		synctest.Wait()
+		d.dnSAMVerifyMu.Lock()
+		pending = len(d.dnSAMVerifyPending)
+		d.dnSAMVerifyMu.Unlock()
+		if pending != 0 {
+			t.Errorf("second tick left %d pending DNs; want 0", pending)
+		}
+	})
 }
 
 func TestDNIndexVerificationExpiresThrottleHistory(t *testing.T) {
