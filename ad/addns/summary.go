@@ -3,6 +3,7 @@ package addns
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -15,8 +16,15 @@ import (
 
 // Only rejected admission/preparation is reported here. Admitted questions
 // report at the DNS leaf, so forwarding never emits a second completion.
-func (client *Client) startLookup(ctx context.Context, name string, kind dnsmessage.Type, stage string) (current *operation, work context.Context, owner *dns.Client, plan topology.Plan, err error) {
+func (client *Client) startLookup(
+	ctx context.Context,
+	name string,
+	kind dnsmessage.Type,
+	stage string,
+) (*operation, context.Context, *dns.Client, topology.Plan, error) {
 	started := time.Now()
+	var current *operation
+	var err error
 	defer func() {
 		if err == nil {
 			return
@@ -24,41 +32,56 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 		if current != nil {
 			client.finish(current)
 		}
-		if hook := client.options.DNS.Summary; hook != nil {
-			outcome := dns.SummaryFailed
-			switch {
-			case errors.Is(err, context.Canceled):
-				outcome = dns.SummaryCanceled
-			case errors.Is(err, context.DeadlineExceeded):
-				outcome = dns.SummaryDeadline
-			}
-			purpose := dns.PurposeApplication
-			if label := dnswire.Purpose(ctx); label != "" {
-				purpose = dns.SummaryPurpose(label)
-			}
-			hook(dns.SummaryEvent{
-				Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
-				Operation: stage, Purpose: purpose, Name: name, Type: kind, Duration: time.Since(started), Outcome: outcome,
-			})
-		}
+		client.summarizeLookupRejection(ctx, dns.SummaryEvent{Operation: stage, Name: name, Type: kind}, started, err)
 	}()
-	query, err := dnswire.Question(name, kind)
+	name, err = client.checkLookupQuestion(name, kind)
 	if err != nil {
-		return nil, nil, nil, plan, err
-	}
-	name = query.Name.String()
-	if err = client.queryPolicy().CheckQuestion(query); err != nil {
-		return nil, nil, nil, plan, err
+		return nil, nil, nil, topology.Plan{}, err
 	}
 	current, err = client.begin(ctx, false)
 	if err != nil {
-		return nil, nil, nil, plan, err
+		return nil, nil, nil, topology.Plan{}, err
 	}
-	work, owner, plan, err = client.prepare(current)
+	work, owner, plan, err := client.prepare(current)
 	if err != nil {
 		err = client.publication(current, err)
 	}
 	return current, work, owner, plan, err
+}
+
+func (client *Client) checkLookupQuestion(name string, kind dnsmessage.Type) (string, error) {
+	query, err := dnswire.Question(name, kind)
+	if err != nil {
+		return name, fmt.Errorf("build lookup question: %w", err)
+	}
+	name = query.Name.String()
+	if err = client.queryPolicy().CheckQuestion(query); err != nil {
+		return name, fmt.Errorf("check lookup question policy: %w", err)
+	}
+	return name, nil
+}
+
+func (client *Client) summarizeLookupRejection(ctx context.Context, event dns.SummaryEvent, started time.Time, err error) {
+	hook := client.options.DNS.Summary
+	if hook == nil {
+		return
+	}
+	event.Outcome = dns.SummaryFailed
+	switch {
+	case errors.Is(err, context.Canceled):
+		event.Outcome = dns.SummaryCanceled
+	case errors.Is(err, context.DeadlineExceeded):
+		event.Outcome = dns.SummaryDeadline
+	}
+	event.Purpose = dns.PurposeApplication
+	if label := dnswire.Purpose(ctx); label != "" {
+		event.Purpose = dns.SummaryPurpose(label)
+	}
+	event.Scope = observe.ScopeFromContext(ctx)
+	event.LookupID = dnswire.ObservationID()
+	event.QuestionID = dnswire.ObservationID()
+	event.Duration = time.Since(started)
+	hook(event)
 }
 
 func (client *Client) queryPolicy() dnswire.QueryPolicy {
