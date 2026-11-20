@@ -7,8 +7,17 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/otuschhoff/adbind/ad/dns"
 )
+
+func TestRecursionEvidenceRequiresResponse(t *testing.T) {
+	t.Parallel()
+	if err := RecursionEvidence(nil, "probe.example", dnsmessage.TypeA); !errors.Is(err, dns.ErrMalformed) {
+		t.Fatalf("missing response: got %v, want malformed response", err)
+	}
+}
 
 func TestNamespaceOnlyQualificationRetainsExactNamespaceProof(t *testing.T) {
 	for _, mode := range []string{"valid", "missing", "irrelevant", "wrong-class", "alias-coowner", "refused"} {

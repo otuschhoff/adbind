@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -79,7 +78,7 @@ func optimisticFixture(f *d3Fixture, hook func(context.Context, d3Question, *dns
 func receipt(t *testing.T, err error) *ResolutionError {
 	t.Helper()
 	var failure *ResolutionError
-	if !errors.As(err, &failure) {
+	if !errors.As(err, &failure) || failure == nil {
 		t.Fatal("missing whole-lookup failure receipt", err)
 	}
 	return failure
@@ -200,7 +199,7 @@ func TestOptimisticFailureDiagnosticsAreSupplementary(t *testing.T) {
 				f.dials.Load() != before+1 || report.Duration < 0 {
 				t.Fatal("wrong supplementary report", report, details)
 			}
-			if !reflect.DeepEqual(snapshot, c.Snapshot()) || original.Error() != text || !errors.Is(original, failure.cause) {
+			if !equalSnapshots(snapshot, c.Snapshot()) || original.Error() != text || !errors.Is(original, failure.cause) {
 				t.Fatal("diagnostics changed routing/health/original error")
 			}
 			details.Endpoints[0].Server = netip.AddrPort{}
@@ -351,7 +350,7 @@ func TestDiagnosticConcurrentFailuresAreBounded(t *testing.T) {
 		case <-time.After(d3Wait):
 			t.Fatal("lookup drain")
 		}
-		receipt(t, receipts[i])
+		_ = receipt(t, receipts[i]) // Assert the type without inspecting the receipt.
 	}
 	snapshot, before := c.Snapshot(), f.dials.Load()
 	reports := make(chan DiagnosticResult, count)
@@ -379,7 +378,7 @@ func TestDiagnosticConcurrentFailuresAreBounded(t *testing.T) {
 	case <-time.After(d3Wait):
 		t.Fatal("probe drain")
 	}
-	if f.dials.Load() != before+1 || !reflect.DeepEqual(snapshot, c.Snapshot()) {
+	if f.dials.Load() != before+1 || !equalSnapshots(snapshot, c.Snapshot()) {
 		t.Fatal("probe storm or diagnostic health changes", f.dials.Load(), before)
 	}
 }
@@ -394,7 +393,7 @@ func TestDiagnosticCallerDeadlineLocalErrorsAndOwnership(t *testing.T) {
 	})
 	c, _ := optimisticClient(t, f, true, nil)
 	_, original := c.LookupHost(t.Context(), externalHost)
-	receipt(t, original)
+	_ = receipt(t, original)
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	expired, expire := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))

@@ -155,17 +155,17 @@ func (w *testWorld) dial(ctx context.Context, network, address string) (net.Conn
 		var packet []byte
 		if network == "tcp" {
 			var prefix [2]byte
-			if _, err := io.ReadFull(peer, prefix[:]); err != nil {
+			if _, readErr := io.ReadFull(peer, prefix[:]); readErr != nil {
 				return
 			}
 			packet = make([]byte, binary.BigEndian.Uint16(prefix[:]))
-			if _, err := io.ReadFull(peer, packet); err != nil {
+			if _, readErr := io.ReadFull(peer, packet); readErr != nil {
 				return
 			}
 		} else {
 			packet = make([]byte, 65535)
-			n, err := peer.Read(packet)
-			if err != nil {
+			n, readErr := peer.Read(packet)
+			if readErr != nil {
 				return
 			}
 			packet = packet[:n]

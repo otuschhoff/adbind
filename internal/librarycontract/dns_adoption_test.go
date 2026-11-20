@@ -20,6 +20,8 @@ import (
 	"time"
 )
 
+const dcrouterImportPath = "github.com/otuschhoff/adbind/pkg/dcrouter"
+
 func TestDNSCompatibleExportedSurface(t *testing.T) {
 	root := libraryRoot(t)
 	for _, platform := range []string{"linux", "windows"} {
@@ -59,9 +61,16 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 						t.Fatal(err)
 					}
 					for _, declaration := range source.API {
-						if pkg.ImportPath == "github.com/otuschhoff/adbind/pkg/dcrouter" &&
-							declaration == "func RefreshSitePreference(ctx context.Context, domain, site, matchedIP string) error" {
-							siteRefreshDeclarations++
+						if pkg.ImportPath == dcrouterImportPath {
+							if declaration == "func RefreshSitePreference(ctx context.Context, domain, site, matchedIP string) error" {
+								siteRefreshDeclarations++
+								continue
+							}
+							declarations, err := historicalDCRouterDeclarations(declaration)
+							if err != nil {
+								t.Fatal(err)
+							}
+							surface[key] = append(surface[key], declarations...)
 							continue
 						}
 						if pkg.ImportPath == sdkModule+"/dns" {
@@ -99,6 +108,92 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 			const want = "3d3529132f563706b2e4c0f6060e39cf770be248c652c5b024c940286bfdda6f"
 			if got != want {
 				t.Fatalf("frozen DNS/discovery exported inventory: got %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func historicalDCRouterDeclarations(declaration string) ([]string, error) {
+	if !strings.HasPrefix(declaration, "type (") {
+		return []string{declaration}, nil
+	}
+	set := token.NewFileSet()
+	file, err := parser.ParseFile(set, "", "package dcrouter\n"+declaration, 0)
+	if err != nil {
+		return nil, err
+	}
+	if len(file.Decls) != 1 {
+		return nil, fmt.Errorf("expected one dcrouter type group")
+	}
+	group, ok := file.Decls[0].(*ast.GenDecl)
+	if !ok || group.Tok != token.TYPE {
+		return nil, fmt.Errorf("expected a dcrouter type group")
+	}
+	// gofumpt grouped the facade's aliases in b3d4737. Split only groups of
+	// aliases to qualified names, retaining each alias name and target.
+	declarations := make([]string, 0, len(group.Specs))
+	for _, spec := range group.Specs {
+		alias, ok := spec.(*ast.TypeSpec)
+		if !ok {
+			return nil, fmt.Errorf("unexpected declaration in dcrouter type group")
+		}
+		target, qualified := alias.Type.(*ast.SelectorExpr)
+		if !alias.Assign.IsValid() || alias.TypeParams != nil || !qualified {
+			return []string{declaration}, nil
+		}
+		owner, ok := target.X.(*ast.Ident)
+		if !ok {
+			return []string{declaration}, nil
+		}
+		declarations = append(declarations, "type "+alias.Name.Name+" = "+owner.Name+"."+target.Sel.Name)
+	}
+	return declarations, nil
+}
+
+func TestDNSHistoricalDCRouterDeclarations(t *testing.T) {
+	t.Parallel()
+
+	const definedTypeGroup = "type (\n\tDC router.DC\n\tRouter = router.Router\n)"
+	const constGroup = "const (\n\tFirst = iota\n\tSecond\n)"
+	for _, tt := range []struct {
+		name        string
+		declaration string
+		want        []string
+	}{
+		{
+			name:        "grouped aliases match historical standalone aliases",
+			declaration: "type (\n\tDC     = router.DC\n\tRouter = router.Router\n)",
+			want:        []string{"type DC = router.DC", "type Router = router.Router"},
+		},
+		{
+			name:        "new export and changed target remain visible",
+			declaration: "type (\n\tDC = router.OtherDC\n\tExtra = other.Extra\n)",
+			want:        []string{"type DC = router.OtherDC", "type Extra = other.Extra"},
+		},
+		{
+			name:        "standalone alias stays unchanged",
+			declaration: "type DC = router.DC",
+			want:        []string{"type DC = router.DC"},
+		},
+		{
+			name:        "defined type is not an alias",
+			declaration: definedTypeGroup,
+			want:        []string{definedTypeGroup},
+		},
+		{
+			name:        "constant group stays unchanged",
+			declaration: constGroup,
+			want:        []string{constGroup},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := historicalDCRouterDeclarations(tt.declaration)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("normalized declarations = %q, want %q", got, tt.want)
 			}
 		})
 	}
