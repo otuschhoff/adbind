@@ -130,7 +130,7 @@ func TestCanonicalPlanningLinksAndStableAnchors(t *testing.T) {
 
 func TestPlanningLinkFailures(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "guide.md"), []byte("# A guide\n\n```text\n# Not an anchor\n```\n\n# A guide\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "guide.md"), []byte("# A guide\n\n```text\n# Not an anchor\n```\n\n# A guide\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	root, err := os.OpenRoot(dir)
@@ -152,7 +152,7 @@ func TestPlanningLinkFailures(t *testing.T) {
 		{strings.Repeat("[guide](guide.md) ", 257), false},
 		{"no inline links", false},
 	} {
-		if err := os.WriteFile(filepath.Join(dir, "REFACTORING.md"), []byte(test.body), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "REFACTORING.md"), []byte(test.body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := checkPlanningLinks(root); (err == nil) != test.good {

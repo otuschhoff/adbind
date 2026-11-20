@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/client"
@@ -215,7 +216,9 @@ func DeriveProvisioningKeytab(ctx context.Context, account, realm, dc string, kv
 	}
 	defer clear(key.KeyValue)
 	k := keytab.New()
-	k.Entries = []keytab.Entry{{Principal: keytab.Principal{Realm: realm, Components: []string{account}, NameType: 1},
-		Timestamp: time.Now().UTC(), KVNO: kvno, Key: key}}
+	k.Entries = []keytab.Entry{{
+		Principal: keytab.Principal{Realm: realm, Components: []string{account}, NameType: 1},
+		Timestamp: time.Now().UTC(), KVNO: kvno, Key: key,
+	}}
 	return k.Marshal()
 }

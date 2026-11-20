@@ -490,7 +490,6 @@ func TestLogLineShortAndFailedWrites(t *testing.T) {
 				t.Fatal("full write failed", err)
 			}
 		}
-
 	}
 }
 

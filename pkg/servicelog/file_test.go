@@ -34,7 +34,7 @@ func testDir(t *testing.T) string {
 
 func writeEvents(t *testing.T, path string, compressed bool, events ...logging.Event) {
 	t.Helper()
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestRealFileMissingCorruptAndOversized(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := fmt.Sprintf("%s.%020d.gz", path, 1)
-	if err := os.WriteFile(archive, []byte("not gzip"), 0600); err != nil {
+	if err := os.WriteFile(archive, []byte("not gzip"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := Query(context.Background(), Source{Kind: "file", Path: path}, Options{Lines: 1}, emit); !errors.Is(err, ErrCorrupt) {
@@ -111,7 +111,7 @@ func TestRealFileMissingCorruptAndOversized(t *testing.T) {
 	if err := os.Remove(archive); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(strings.Repeat("x", logging.MaxEventBytes+1)+"\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", logging.MaxEventBytes+1)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := Query(context.Background(), Source{Kind: "file", Path: path}, Options{Lines: 1}, emit); !errors.Is(err, ErrCorrupt) {
@@ -123,8 +123,10 @@ func TestRealWriterFollowRotationAndRestart(t *testing.T) {
 	dir := filepath.Join(testDir(t), "private")
 	path := filepath.Join(dir, "adbind.jsonl")
 	active := filepath.Join(dir, "adbind-20261009-060000.jsonl")
-	sink, err := logging.OpenFileSink(logging.FileOptions{Path: active, FamilyPath: path,
-		MaxBytes: logging.MaxEventBytes, MaxRetainedFiles: 20})
+	sink, err := logging.OpenFileSink(logging.FileOptions{
+		Path: active, FamilyPath: path,
+		MaxBytes: logging.MaxEventBytes, MaxRetainedFiles: 20,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,8 +180,10 @@ func TestRealWriterFollowRotationAndRestart(t *testing.T) {
 	if err := sink.Close(); err != nil {
 		t.Fatal(err)
 	}
-	sink, err = logging.OpenFileSink(logging.FileOptions{Path: filepath.Join(dir, "adbind-20261009-060001.jsonl"),
-		FamilyPath: path, MaxBytes: logging.MaxEventBytes, MaxRetainedFiles: 20})
+	sink, err = logging.OpenFileSink(logging.FileOptions{
+		Path:       filepath.Join(dir, "adbind-20261009-060001.jsonl"),
+		FamilyPath: path, MaxBytes: logging.MaxEventBytes, MaxRetainedFiles: 20,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +212,7 @@ func TestFollowZeroHistoryAndPartialAppend(t *testing.T) {
 	if err != nil || len(history.items) != 0 {
 		t.Fatalf("zero history: %v %v", history, err)
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +245,7 @@ func TestFollowTruncationIsExplicitGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, nil, 0600); err != nil {
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := snapshot(context.Background(), path, f, previous, false); !errors.Is(err, ErrGap) {
@@ -276,7 +280,7 @@ func TestRealFileTailByteCapAndCorruptGzipTrailer(t *testing.T) {
 		t.Fatal(err)
 	}
 	data[len(data)-1] ^= 0xff
-	if err := os.WriteFile(archive, data, 0600); err != nil {
+	if err := os.WriteFile(archive, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := Query(context.Background(), Source{Kind: "file", Path: path}, Options{Lines: 1}, emit); !errors.Is(err, ErrCorrupt) {
@@ -336,7 +340,7 @@ func TestByteIdenticalAppendPreservedAcrossCompressionMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +396,7 @@ func TestOutOfOrderTimestampsUseStableRecordOrder(t *testing.T) {
 func TestFileByteBudgetUsesCompleteEncodedOutput(t *testing.T) {
 	path := filepath.Join(testDir(t), "adbind.jsonl")
 	sparse := `{"schema_version":1,"timestamp":"2026-10-09T06:00:00Z","severity":6,"event_id":1000}` + "\n"
-	if err := os.WriteFile(path, []byte(sparse), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(sparse), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f, _ := compile(Options{Lines: 1}, time.Now())

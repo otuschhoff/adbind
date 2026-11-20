@@ -9,7 +9,7 @@ import (
 )
 
 func prepareRecordDir(dir string) error {
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	info, err := os.Lstat(dir)
@@ -17,7 +17,7 @@ func prepareRecordDir(dir string) error {
 		return err
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !info.IsDir() || info.Mode().Perm()&0077 != 0 || !ok || int(owner.Uid) != os.Geteuid() {
+	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 || !ok || int(owner.Uid) != os.Geteuid() {
 		return fmt.Errorf("record directory must be private, owned by the current user, and not a symlink: %s", dir)
 	}
 	return nil

@@ -158,7 +158,7 @@ func TestLinuxJoinNativePromptCancellationEOFAndNonTTY(t *testing.T) {
 func TestLinuxJoinRulesRefuseRedirectedAndBlockingInputs(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "rules")
-	if err := os.WriteFile(target, []byte("long:short\n"), 0600); err != nil {
+	if err := os.WriteFile(target, []byte("long:short\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(root, "redirected")
@@ -166,7 +166,7 @@ func TestLinuxJoinRulesRefuseRedirectedAndBlockingInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	pipe := filepath.Join(root, "pipe")
-	if err := unix.Mkfifo(pipe, 0600); err != nil {
+	if err := unix.Mkfifo(pipe, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{link, pipe, root} {

@@ -41,9 +41,9 @@ func TestLinuxArchiveManifestAndReproducibility(t *testing.T) {
 			}
 			payload := make(map[string][]byte)
 			for _, entry := range reader.File {
-				mode := os.FileMode(0644)
+				mode := os.FileMode(0o644)
 				if entry.Name == "adbind" || entry.Name == "adctl" {
-					mode = 0755
+					mode = 0o755
 				}
 				if entry.Mode().Perm() != mode || entry.Modified.Year() != 1980 || !entry.Mode().IsRegular() {
 					t.Fatal("unsafe/nonreproducible Linux entry metadata", entry.Name, entry.Mode())
@@ -109,7 +109,7 @@ func TestLinuxPackageRejectsMissingExtraAndWrongTarget(t *testing.T) {
 	}
 	dir := t.TempDir()
 	for _, name := range append(append([]string{}, linuxArtifacts...), "private.key") {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

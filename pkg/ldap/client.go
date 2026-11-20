@@ -1,10 +1,11 @@
 package ldap
 
 import (
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // client is the main LDAP client implementing the Client interface.

@@ -46,9 +46,11 @@ type Record struct {
 
 func sensitiveText(text string) bool {
 	lower := strings.ToLower(text)
-	for _, marker := range []string{"password", "passwd", "pwd=", "pwd:", "secret", "token", "ticket", "authorization",
+	for _, marker := range []string{
+		"password", "passwd", "pwd=", "pwd:", "secret", "token", "ticket", "authorization",
 		"sasl", "keytab bytes", "keytab material", "private key", "private-key", "credential=", "credential:",
-		"raw ldap", "packet dump", "-----begin", "--keytab=", "--password", "://"} {
+		"raw ldap", "packet dump", "-----begin", "--keytab=", "--password", "://",
+	} {
 		if strings.Contains(lower, marker) {
 			return true
 		}

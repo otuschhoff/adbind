@@ -42,7 +42,9 @@ func TestProxyListenerDrainParity(t *testing.T) {
 		} else {
 			bound = service.udpConn.LocalAddr().String()
 		}
-		return nettest.ListenerDrainFixture{Address: bound, Close: service.Close, Done: service.Done(),
-			Work: service.work, FrameBytes: 4, RequestBytes: 12 * maxKRBFrame}
+		return nettest.ListenerDrainFixture{
+			Address: bound, Close: service.Close, Done: service.Done(),
+			Work: service.work, FrameBytes: 4, RequestBytes: 12 * maxKRBFrame,
+		}
 	})
 }

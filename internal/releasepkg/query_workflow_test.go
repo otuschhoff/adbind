@@ -62,9 +62,11 @@ func checkQueryWorkflow(body []byte) error {
 		}
 		if step.ID == "fixtures" {
 			fixtures = index
-			for _, required := range []string{"linux/amd64", "${ADBIND_NSLCD_CLIENT_INVENTORY:?", "${ADBIND_USERDB_CLIENT_INVENTORY:?",
+			for _, required := range []string{
+				"linux/amd64", "${ADBIND_NSLCD_CLIENT_INVENTORY:?", "${ADBIND_USERDB_CLIENT_INVENTORY:?",
 				`test -f "$ADBIND_NSLCD_CLIENT_INVENTORY"`, `test -f "$ADBIND_USERDB_CLIENT_INVENTORY"`,
-				"sudo -n docker info", "GOPROXY=off go run ./cmd/release-package -verify-query-support"} {
+				"sudo -n docker info", "GOPROXY=off go run ./cmd/release-package -verify-query-support",
+			} {
 				if !strings.Contains(step.Run, required) {
 					return fmt.Errorf("missing strict fixture prerequisite %s", required)
 				}
@@ -72,9 +74,11 @@ func checkQueryWorkflow(body []byte) error {
 		}
 		if step.ID == "qualify" {
 			qualify = index
-			for _, required := range []string{"export GOPROXY=off", `mkdir -m 700 "$output"`, "make query-bench",
+			for _, required := range []string{
+				"export GOPROXY=off", `mkdir -m 700 "$output"`, "make query-bench",
 				"ADBIND_QUERY_REHEARSAL_RACE=0 make query-deployment", "for pass in 1 2 3; do",
-				"ADBIND_QUERY_REHEARSAL_RACE=1 make query-deployment", `"$output/race-$pass.json"`, `>> "$GITHUB_OUTPUT"`} {
+				"ADBIND_QUERY_REHEARSAL_RACE=1 make query-deployment", `"$output/race-$pass.json"`, `>> "$GITHUB_OUTPUT"`,
+			} {
 				if !strings.Contains(step.Run, required) {
 					return fmt.Errorf("missing required qualification command %s", required)
 				}
@@ -146,7 +150,6 @@ func TestProductionQueryWorkflowCommands(t *testing.T) {
 			t.Fatal("exact qualification workflow command failed", step.ID, err)
 		}
 	}
-
 }
 
 func TestQueryWorkflowRefusesMissingInventories(t *testing.T) {

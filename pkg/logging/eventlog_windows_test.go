@@ -148,8 +148,10 @@ func TestNativeRegisteredSourceResourcesAndSeverityRoundTrip(t *testing.T) {
 	}
 	defer sink.Close()
 	for severity := SevEmerg; severity <= SevDebug; severity++ {
-		record, err := EncodeEvent(Event{ID: EventLegacy + uint32(severity)%4, Severity: severity, Component: "native-qualification",
-			CorrelationID: source, Instance: "temporary-native-test", Generation: 12, Message: strings.Repeat("a", MaxEventBytes)})
+		record, err := EncodeEvent(Event{
+			ID: EventLegacy + uint32(severity)%4, Severity: severity, Component: "native-qualification",
+			CorrelationID: source, Instance: "temporary-native-test", Generation: 12, Message: strings.Repeat("a", MaxEventBytes),
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

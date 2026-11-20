@@ -12,27 +12,40 @@ import (
 )
 
 func testEvent(message string) logging.Event {
-	return logging.Event{SchemaVersion: 1, Timestamp: time.Date(2026, 10, 9, 6, 0, 0, 0, time.UTC),
+	return logging.Event{
+		SchemaVersion: 1, Timestamp: time.Date(2026, 10, 9, 6, 0, 0, 0, time.UTC),
 		Severity: logging.SevInfo, ID: logging.EventLegacy, Instance: "adbind-demo", Generation: 8,
 		Component: "ldap", CorrelationID: "abc", Endpoint: "dc.example", Outcome: "success",
-		Duration: 42, ErrorCode: "OK", Message: message}
+		Duration: 42, ErrorCode: "OK", Message: message,
+	}
 }
 
 func TestFilterValidationAndInclusiveMatching(t *testing.T) {
 	now := time.Date(2026, 10, 9, 6, 10, 0, 0, time.UTC)
 	for _, opts := range []Options{
-		{Lines: -1}, {Lines: MaxTailBytes + 1}, {Since: "yesterday"}, {Since: "-1m ago"}, {Until: "0s ago"},
+		{Lines: -1},
+		{Lines: MaxTailBytes + 1},
+		{Since: "yesterday"},
+		{Since: "-1m ago"},
+		{Until: "0s ago"},
 		{Since: "2026-10-09T06:10:00Z", Until: "2026-10-09T06:00:00Z"},
-		{Priority: "8"}, {Priority: "info..err"}, {Priority: "err.."}, {Priority: "1..2..3"},
-		{Grep: "["}, {Grep: strings.Repeat("a", 4097)}, {Component: strings.Repeat("a", 129)},
+		{Priority: "8"},
+		{Priority: "info..err"},
+		{Priority: "err.."},
+		{Priority: "1..2..3"},
+		{Grep: "["},
+		{Grep: strings.Repeat("a", 4097)},
+		{Component: strings.Repeat("a", 129)},
 	} {
 		if err := ValidateOptions(opts, now); err == nil {
 			t.Errorf("accepted invalid options: %+v", opts)
 		}
 	}
 	for _, p := range []string{"info", "6", "err..info", "3..6", "warning..debug", "notice..informational", ""} {
-		f, err := compile(Options{Since: "10m ago", Until: "2026-10-09T08:00:00+02:00",
-			Priority: p, Component: "ldap", EventID: logging.EventLegacy, Grep: "^matched$"}, now)
+		f, err := compile(Options{
+			Since: "10m ago", Until: "2026-10-09T08:00:00+02:00",
+			Priority: p, Component: "ldap", EventID: logging.EventLegacy, Grep: "^matched$",
+		}, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,8 +53,10 @@ func TestFilterValidationAndInclusiveMatching(t *testing.T) {
 			t.Errorf("priority %s did not match expected filtered event", p)
 		}
 	}
-	for _, p := range []string{"emerg", "panic", "alert", "crit", "critical", "err", "error", "warn", "warning",
-		"notice", "info", "informational", "debug", "0", "7"} {
+	for _, p := range []string{
+		"emerg", "panic", "alert", "crit", "critical", "err", "error", "warn", "warning",
+		"notice", "info", "informational", "debug", "0", "7",
+	} {
 		if _, err := priority(p); err != nil {
 			t.Fatal(err)
 		}

@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/compat/ldapread"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/stats"
-
-	"github.com/go-ldap/ldap/v3"
 )
 
 // searcher implements Searcher interface for basic LDAP operations.

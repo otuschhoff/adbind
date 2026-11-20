@@ -16,7 +16,7 @@ func TestPrivateLogRejectsSymlinkHardlinkAndBroadMode(t *testing.T) {
 				t.Fatal(err)
 			}
 			target, path := filepath.Join(dir, "target"), filepath.Join(dir, "adbind.jsonl")
-			if err := os.WriteFile(target, []byte{}, 0600); err != nil {
+			if err := os.WriteFile(target, []byte{}, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			var err error
@@ -26,7 +26,7 @@ func TestPrivateLogRejectsSymlinkHardlinkAndBroadMode(t *testing.T) {
 			case "hardlink":
 				err = os.Link(target, path)
 			case "mode":
-				err = os.WriteFile(path, []byte{}, 0644)
+				err = os.WriteFile(path, []byte{}, 0o644)
 			}
 			if err != nil {
 				t.Fatal(err)

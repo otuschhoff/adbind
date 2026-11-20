@@ -2,11 +2,12 @@ package krb5
 
 import (
 	"encoding/binary"
+	"testing"
+
 	"github.com/otuschhoff/gokrb5/v8/crypto"
 	krb5gssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
 	"github.com/otuschhoff/gokrb5/v8/iana/keyusage"
 	"github.com/otuschhoff/gokrb5/v8/types"
-	"testing"
 )
 
 func testSASLOffer(t *testing.T, key types.EncryptionKey, flags byte, sequence uint64, payload []byte, rotation int) []byte {

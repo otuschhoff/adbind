@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/testcert"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )
@@ -148,9 +149,11 @@ func TestCertificateProtectedCompleteBinarySource(t *testing.T) {
 
 func TestCertificateSourceFailuresNeverReturnPartialMappings(t *testing.T) {
 	der := testcert.DER(t, 0)
-	for _, mode := range []string{"user-session", "denied", "wrong-schema", "wrong-attribute", "wrong-storage", "wrong-syntax", "single-valued", "duplicate-storage",
+	for _, mode := range []string{
+		"user-session", "denied", "wrong-schema", "wrong-attribute", "wrong-storage", "wrong-syntax", "single-valued", "duplicate-storage",
 		"missing-base", "retired", "unstable", "no-paging", "referral",
-		"foreign", "computer", "inherited-computer", "group", "private", "ranged", "double-transfer", "unexpected-option", "invalid-unselected", "duplicate-dn", "bad-guid", "bad-usn"} {
+		"foreign", "computer", "inherited-computer", "group", "private", "ranged", "double-transfer", "unexpected-option", "invalid-unselected", "duplicate-dn", "bad-guid", "bad-usn",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			entry := sourceEntry(der, 0, true)
 			session := &sourceSession{entries: []*ldap.Entry{entry}, mode: mode}

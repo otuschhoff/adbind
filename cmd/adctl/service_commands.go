@@ -9,11 +9,12 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/servicelog"
 	"github.com/otuschhoff/adbind/pkg/windowsinstall"
-	"github.com/spf13/cobra"
 )
 
 type statusExit struct{}
@@ -37,7 +38,8 @@ type serviceOperation func(context.Context, windowsinstall.ManageOptions) (windo
 func newManageCommand(name string, inspect serviceOperation) *cobra.Command {
 	opts := windowsinstall.ManageOptions{Name: "adbind", Timeout: 30 * time.Second}
 	jsonOutput := false
-	cmd := &cobra.Command{Use: name, Short: "Inspect or manage the owned Windows service", Args: cobra.NoArgs,
+	cmd := &cobra.Command{
+		Use: name, Short: "Inspect or manage the owned Windows service", Args: cobra.NoArgs,
 		SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			view, err := inspect(cmd.Context(), opts)
@@ -51,7 +53,8 @@ func newManageCommand(name string, inspect serviceOperation) *cobra.Command {
 				return statusExit{}
 			}
 			return nil
-		}}
+		},
+	}
 	cmd.Flags().StringVar(&opts.Name, "name", "adbind", "Owned service instance name")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Output schema-versioned JSON")
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", 30*time.Second, "Total command deadline (1ms to 30s)")
@@ -110,7 +113,8 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 	name, sourceKind, output := "adbind", "auto", "short"
 	opts := servicelog.Options{Lines: servicelog.DefaultLines}
 	jsonOutput, noPager := false, false
-	cmd := &cobra.Command{Use: "log", Short: "Read local Event Log or retained file history (not remote syslog)", Args: cobra.NoArgs,
+	cmd := &cobra.Command{
+		Use: "log", Short: "Read local Event Log or retained file history (not remote syslog)", Args: cobra.NoArgs,
 		SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if jsonOutput {
@@ -148,7 +152,8 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 				return nil
 			}
 			return err
-		}}
+		},
+	}
 	flags := cmd.Flags()
 	flags.StringVar(&name, "name", "adbind", "Owned service instance name")
 	flags.BoolVar(&jsonOutput, "json", false, "Alias for --output json")

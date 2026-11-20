@@ -7,8 +7,10 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
-type gssapiClient = credential.GSSAPIClient
-type GSSAPIClient = credential.GSSAPIClient
+type (
+	gssapiClient = credential.GSSAPIClient
+	GSSAPIClient = credential.GSSAPIClient
+)
 
 const MaxSASLToken = credential.MaxSASLToken
 

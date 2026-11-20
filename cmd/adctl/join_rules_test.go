@@ -12,7 +12,7 @@ func TestLoadComputerNameShortRules_ParsesRulesAndComments(t *testing.T) {
 	tmpDir := t.TempDir()
 	rulesPath := filepath.Join(tmpDir, "rules.txt")
 	content := "# comment\n\n  labd1-dmz : e1d\nsite-edge:se\n"
-	if err := os.WriteFile(rulesPath, []byte(content), 0600); err != nil {
+	if err := os.WriteFile(rulesPath, []byte(content), 0o600); err != nil {
 		t.Fatalf("WriteFile rules: %v", err)
 	}
 
@@ -32,7 +32,7 @@ func TestDeriveComputerNameFromShortRules_UsesFirstValidShortenedName(t *testing
 	tmpDir := t.TempDir()
 	rulesPath := filepath.Join(tmpDir, "rules.txt")
 	content := "mailgw:mail-gateway\nlabd1-dmz:e1d\n"
-	if err := os.WriteFile(rulesPath, []byte(content), 0600); err != nil {
+	if err := os.WriteFile(rulesPath, []byte(content), 0o600); err != nil {
 		t.Fatalf("WriteFile rules: %v", err)
 	}
 
@@ -52,7 +52,7 @@ func TestDeriveComputerNameFromShortRules_NoValidCandidate(t *testing.T) {
 	tmpDir := t.TempDir()
 	rulesPath := filepath.Join(tmpDir, "rules.txt")
 	content := "labd1-dmz:environment1-dmz\n"
-	if err := os.WriteFile(rulesPath, []byte(content), 0600); err != nil {
+	if err := os.WriteFile(rulesPath, []byte(content), 0o600); err != nil {
 		t.Fatalf("WriteFile rules: %v", err)
 	}
 

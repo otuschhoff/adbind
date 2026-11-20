@@ -1,13 +1,14 @@
 package logging
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"context"
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 func TestWindowsLoggerIgnoresSystemdEnvironmentAndUsesBoundedMirror(t *testing.T) {

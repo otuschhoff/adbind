@@ -7,8 +7,9 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 func openRead(path string, directory bool) (*os.File, error) {

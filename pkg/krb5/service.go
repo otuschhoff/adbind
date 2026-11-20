@@ -418,11 +418,13 @@ func (s *Service) setActiveClientWithCacheKey(value *client.Client, key string) 
 	s.activeClient = value
 	s.activeCacheKey = key
 }
+
 func (s *Service) getActiveClient() *client.Client {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.activeClient
 }
+
 func (s *Service) getActiveCacheKey() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -104,8 +104,10 @@ func TestDispatcherGenerationConcurrentEmissionAndDiagnostics(t *testing.T) {
 	go func() {
 		defer workers.Done()
 		for range 20 {
-			dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging",
-				Endpoint: "other", ErrorCode: "fixture_diagnostic"})
+			dispatcher.emergencyEvent(Event{
+				ID: EventSink, Severity: SevError, Component: "logging",
+				Endpoint: "other", ErrorCode: "fixture_diagnostic",
+			})
 		}
 	}()
 	workers.Wait()

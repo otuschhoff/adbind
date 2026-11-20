@@ -7,7 +7,6 @@ import (
 
 	credential "github.com/otuschhoff/adbind/ad/compat/credential"
 	"github.com/otuschhoff/adbind/pkg/logging"
-
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 )
 

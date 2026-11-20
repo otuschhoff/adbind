@@ -20,7 +20,7 @@ func openLogFile(path string, create bool) (*os.File, error) {
 	if create {
 		flags |= syscall.O_CREAT | syscall.O_EXCL
 	}
-	fd, err := syscall.Open(path, flags, 0600)
+	fd, err := syscall.Open(path, flags, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +30,7 @@ func openLogFile(path string, create bool) (*os.File, error) {
 		return nil, errors.Join(err, file.Close())
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || !ok || int(stat.Uid) != os.Geteuid() || stat.Nlink != 1 {
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || !ok || int(stat.Uid) != os.Geteuid() || stat.Nlink != 1 {
 		return nil, errors.Join(errors.New("log file must be private, singly linked, regular and owned"), file.Close())
 	}
 	return file, nil

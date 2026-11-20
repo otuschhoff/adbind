@@ -226,8 +226,10 @@ func newLoggerWithEnvironment(opts Options, underSystemd, journalAvailable bool)
 		l.shutdownTimeout = 2 * time.Second
 	}
 	if opts.Syslog != nil && (opts.Syslog.Transport == "" || opts.Syslog.Transport == "tcp") {
-		if err := l.Emit(Event{ID: EventSink, Severity: SevWarn, Component: "logging", Endpoint: opts.Syslog.Address,
-			ErrorCode: "plaintext_syslog", Message: "TCP syslog provides neither encryption nor collector authentication; select verified TLS for sensitive deployments"}); err != nil {
+		if err := l.Emit(Event{
+			ID: EventSink, Severity: SevWarn, Component: "logging", Endpoint: opts.Syslog.Address,
+			ErrorCode: "plaintext_syslog", Message: "TCP syslog provides neither encryption nor collector authentication; select verified TLS for sensitive deployments",
+		}); err != nil {
 			return nil, errors.Join(err, l.Close())
 		}
 	}

@@ -20,9 +20,10 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/otuschhoff/adbind/internal/eventresource"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"gopkg.in/yaml.v3"
 )
 
 var versionPattern = regexp.MustCompile(`^(dev|v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?(\+[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?)$`)
@@ -45,8 +46,10 @@ func ValidateVersion(version string) error {
 
 // Source names are deliberately not caller configurable. Never recursively copy
 // a checkout, dist directory, installed configuration, or developer credentials.
-var documents = []string{"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "REFACTORING.md",
-	"LINUX_QUERY_PROTOCOL_DESIGN.md", QuerySupportFile}
+var documents = []string{
+	"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "REFACTORING.md",
+	"LINUX_QUERY_PROTOCOL_DESIGN.md", QuerySupportFile,
+}
 var artifacts = []string{"adbind.exe", "adctl.exe", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
 
 const maxOperatorBytes = 8 << 20
@@ -474,9 +477,9 @@ func archivePayload(files map[string][]byte, version, target string, expected []
 	for _, name := range names {
 		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
 		header.Modified = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
-		header.SetMode(0644)
+		header.SetMode(0o644)
 		if strings.HasPrefix(target, "linux-") && (name == "adbind" || name == "adctl") {
-			header.SetMode(0755)
+			header.SetMode(0o755)
 		}
 		entry, err := writer.CreateHeader(header)
 		if err != nil {
@@ -505,7 +508,7 @@ func Build(sourceDir, artifactDir, outputDir, version string) (string, error) {
 }
 
 func writeOutput(body []byte, outputDir, name string) (string, error) {
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return "", err
 	}
 	root, err := os.OpenRoot(outputDir)
@@ -513,7 +516,7 @@ func writeOutput(body []byte, outputDir, name string) (string, error) {
 		return "", err
 	}
 	defer root.Close()
-	f, err := root.OpenFile(name+".partial", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	f, err := root.OpenFile(name+".partial", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return "", err
 	}

@@ -9,13 +9,16 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
-const applicationKey = `SYSTEM\CurrentControlSet\Services\EventLog\Application`
-const sourceOwner = "otuschhoff/adbind"
+const (
+	applicationKey = `SYSTEM\CurrentControlSet\Services\EventLog\Application`
+	sourceOwner    = "otuschhoff/adbind"
+)
 
 type EventLogSink struct {
 	source    string
@@ -191,9 +194,11 @@ func InspectEventLogSource(source string) (_ EventLogSourceInfo, err error) {
 	} else if retention == 0xffffffff {
 		policy = "never_overwrite"
 	}
-	return EventLogSourceInfo{Source: source, Channel: EventLogChannel, MessageFile: path, SchemaVersion: 1,
+	return EventLogSourceInfo{
+		Source: source, Channel: EventLogChannel, MessageFile: path, SchemaVersion: 1,
 		EventIDs: []uint32{EventLegacy, EventListener, EventLoss, EventSink}, TypesSupported: uint32(types),
-		CapacityBytes: capacity, RetentionSeconds: retention, OverwritePolicy: policy}, nil
+		CapacityBytes: capacity, RetentionSeconds: retention, OverwritePolicy: policy,
+	}, nil
 }
 
 func NewEventLogSink(opts EventLogOptions) (*EventLogSink, error) {

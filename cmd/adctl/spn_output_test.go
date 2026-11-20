@@ -10,8 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/otuschhoff/adbind/pkg/join"
 	"github.com/spf13/cobra"
+
+	"github.com/otuschhoff/adbind/pkg/join"
 )
 
 type spnOutputWriter struct {
@@ -57,11 +58,15 @@ type spnFixture struct {
 
 func newSPNFixture() *spnFixture {
 	return &spnFixture{
-		add: &join.AddSPNResult{SPN: "HTTP/host.example.invalid", ComputerPrincipal: "HOST$@EXAMPLE.INVALID",
-			ComputerDN: "CN=HOST,DC=example,DC=invalid", LDAPServer: "dc.example.invalid", KeytabPath: "/private/machine.keytab"},
+		add: &join.AddSPNResult{
+			SPN: "HTTP/host.example.invalid", ComputerPrincipal: "HOST$@EXAMPLE.INVALID",
+			ComputerDN: "CN=HOST,DC=example,DC=invalid", LDAPServer: "dc.example.invalid", KeytabPath: "/private/machine.keytab",
+		},
 		list: &join.ListSPNResult{KeytabPath: "/private/machine.keytab", SPNs: []string{"HTTP/host.example.invalid", "LDAP/host.example.invalid"}},
-		del: &join.DeleteSPNResult{SPN: "HTTP/host.example.invalid", ComputerPrincipal: "HOST$@EXAMPLE.INVALID",
-			ComputerDN: "CN=HOST,DC=example,DC=invalid", LDAPServer: "dc.example.invalid", KeytabPath: "/private/machine.keytab"},
+		del: &join.DeleteSPNResult{
+			SPN: "HTTP/host.example.invalid", ComputerPrincipal: "HOST$@EXAMPLE.INVALID",
+			ComputerDN: "CN=HOST,DC=example,DC=invalid", LDAPServer: "dc.example.invalid", KeytabPath: "/private/machine.keytab",
+		},
 	}
 }
 

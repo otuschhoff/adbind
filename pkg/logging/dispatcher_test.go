@@ -185,8 +185,10 @@ func TestWriteFailureRecoverySummaryAndSafeEmergency(t *testing.T) {
 	sink := &fixtureSink{failCause: &os.PathError{Op: "write", Path: "sensitive filename must not be forwarded", Err: syscall.ENOSPC}}
 	sink.fail.Store(1)
 	emergency := make(chan Event, 16)
-	d, err := NewDispatcher(DispatcherOptions{RetryMin: time.Millisecond, RetryMax: 2 * time.Millisecond,
-		Emergency: func(e Event) { emergency <- e }}, SinkSpec{Name: "file", Local: true, Sink: sink})
+	d, err := NewDispatcher(DispatcherOptions{
+		RetryMin: time.Millisecond, RetryMax: 2 * time.Millisecond,
+		Emergency: func(e Event) { emergency <- e },
+	}, SinkSpec{Name: "file", Local: true, Sink: sink})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,8 +214,13 @@ func TestWriteFailureRecoverySummaryAndSafeEmergency(t *testing.T) {
 
 func TestDispatcherValidationLocalChannelAndRejectedEvent(t *testing.T) {
 	sink := &fixtureSink{}
-	for _, opts := range []DispatcherOptions{{MaxQueueEvents: -1}, {MaxQueueBytes: MaxEventBytes - 1},
-		{RetryMax: 61 * time.Second}, {WriteTimeout: 31 * time.Second}, {RequireLocal: true}} {
+	for _, opts := range []DispatcherOptions{
+		{MaxQueueEvents: -1},
+		{MaxQueueBytes: MaxEventBytes - 1},
+		{RetryMax: 61 * time.Second},
+		{WriteTimeout: 31 * time.Second},
+		{RequireLocal: true},
+	} {
 		if _, err := NewDispatcher(opts, SinkSpec{Name: "remote", Sink: sink}); err == nil {
 			t.Fatal("invalid dispatcher bounds/channel accepted", opts)
 		}
@@ -285,8 +292,11 @@ func TestSinkErrorsUseSafeActionableCodes(t *testing.T) {
 		err  error
 		code string
 	}{
-		{syscall.ENOSPC, "disk_full"}, {os.ErrPermission, "permission_denied"}, {os.ErrClosed, "file_closed"},
-		{context.DeadlineExceeded, "write_timeout"}, {context.Canceled, "write_cancelled"},
+		{syscall.ENOSPC, "disk_full"},
+		{os.ErrPermission, "permission_denied"},
+		{os.ErrClosed, "file_closed"},
+		{context.DeadlineExceeded, "write_timeout"},
+		{context.Canceled, "write_cancelled"},
 		{errors.New("raw secret must not be logged"), "write_failed"},
 	} {
 		if code := sinkErrorCode(errors.Join(errors.New("wrapper"), fixture.err)); code != fixture.code {
