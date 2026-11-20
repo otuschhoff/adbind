@@ -67,6 +67,47 @@ func assertMappingErrorAttribute(t *testing.T, err error, attribute string) {
 	}
 }
 
+func TestCachedUserGroupsRejectsRangedGID(t *testing.T) {
+	const username = "alice"
+	const groupType = "groupType"
+	const gidNumber = "gidNumber"
+	for _, tt := range []struct {
+		name      string
+		gid       string
+		groupType string
+	}{
+		{name: "range without plain GID", gid: "", groupType: "2147483650"},
+		{name: "range with plain GID", gid: "2002", groupType: "2147483650"},
+		{name: "range on distribution group", gid: "2002", groupType: "2"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+			valid := posixEntry("devs", "group", "", "2001", "S-1-5-21-5-7-6-2001")
+			group := posixEntry("ops", "group", "", tt.gid, "S-1-5-21-5-7-6-2002")
+			if tt.gid == "" {
+				group.Attributes = slices.DeleteFunc(group.Attributes, func(attr *ldap.EntryAttribute) bool {
+					return attr.Name == gidNumber
+				})
+			}
+			user.Attributes = append(user.Attributes, ldap.NewEntryAttribute("memberOf", []string{valid.DN, group.DN}))
+			valid.Attributes = append(valid.Attributes, ldap.NewEntryAttribute(groupType, []string{"2147483650"}))
+			group.Attributes = append(group.Attributes,
+				ldap.NewEntryAttribute(groupType, []string{tt.groupType}),
+				ldap.NewEntryAttribute(gidNumber+";range=0-0", []string{"2002"}),
+			)
+			d := identityDomain(t, user, valid, group)
+			gids, dur, err := d.GetUserGroupsTimed(username)
+			if dur.LDAP != 0 {
+				t.Errorf("LDAP duration = %v; want cache-only result", dur.LDAP)
+			}
+			if gids != nil || !errors.Is(err, ldapattr.ErrInvalidMapping) {
+				t.Fatalf("GIDs = %v, error = %v; want nil GIDs and invalid mapping", gids, err)
+			}
+			assertMappingErrorAttribute(t, err, gidNumber)
+		})
+	}
+}
+
 func TestLegacyUserGroupsCancellation(t *testing.T) {
 	const username = "alice"
 	user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")

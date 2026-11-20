@@ -3374,6 +3374,24 @@ persisted entries, with no LDAP fallback. Shuffled normal and race
 domain suites, twenty focused race repetitions, Go diagnostics, scoped
 vet, Windows amd64 compilation, and Linux/Windows changed-line lint passed.
 
+#### Reject ranged gidNumber in cached supplementary GID lookup
+
+At `38912d5`, [cached supplementary GID lookup](pkg/domain/timing.go)
+ignored ranged `gidNumber` descriptions. It could silently omit the
+group or accept a plain GID from the same entry. The cache path now
+checks `groupType` and `gidNumber` for range options before filtering out
+distribution groups, as the LDAP path does. A ranged GID returns
+`ErrInvalidMapping` for `gidNumber`, with no partial GIDs or LDAP fallback.
+Plain GIDs and groups without a GID retain their existing handling.
+
+The [offline regression](pkg/domain/timing_test.go) reproduced successful
+results for ranged GIDs with and without a plain value, and for a ranged
+GID on a distribution group. Each case includes a valid group first to
+verify that errors discard previously accumulated GIDs. Shuffled normal
+and race domain suites, twenty focused race repetitions, Go diagnostics,
+scoped vet, Windows amd64 compilation, and Linux/Windows changed-line
+lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
