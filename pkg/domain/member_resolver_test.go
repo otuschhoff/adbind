@@ -1,13 +1,94 @@
 package domain
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	goLDAP "github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
+
+func TestPOSIXIDByDNCancellation(t *testing.T) {
+	user := posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+	group := posixEntry("devs", "group", "", "2001", "S-1-5-21-5-7-6-2001")
+	d := identityDomain(t, user, group)
+	for _, read := range []struct {
+		name string
+		dn   string
+		id   uint32
+		run  func(*Domain, string) (uint32, error)
+	}{
+		{name: "user uid", dn: user.DN, id: 1001, run: (*Domain).GetUIDByDN},
+		{name: "primary gid", dn: user.DN, id: 2001, run: (*Domain).GetGIDByDN},
+		{name: "group gid", dn: group.DN, id: 2001, run: (*Domain).GetGIDByDN},
+	} {
+		t.Run(read.name, func(t *testing.T) {
+			if id, err := read.run(d, read.dn); id != read.id || err != nil {
+				t.Fatalf("cached mapping = %d, %v; want %d", id, err, read.id)
+			}
+			cause := errors.New("caller stopped dn mapping")
+			ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
+			defer cancel()
+			id, err := read.run(d.WithContext(ctx), read.dn)
+			assertCanceledDNMapping(t, id, err, context.DeadlineExceeded, cause)
+			checkDNMappingPublication(t, d, read.dn, read.run)
+		})
+	}
+}
+
+func TestPOSIXIDByDNCanceledCacheMiss(t *testing.T) {
+	d := identityDomain(t)
+	const dn = "CN=missing,DC=example,DC=test"
+	if id, err := d.GetUIDByDN(dn); id != 0 || !errors.Is(err, ldapattr.ErrIdentityNotFound) {
+		t.Fatalf("uncanceled miss = %d, %v; want identity not found", id, err)
+	}
+	cause := errors.New("caller stopped during dn record read")
+	parent, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	ctx := &cancellingIdentityContext{
+		Context: parent,
+		checks:  atomic.Int64{},
+		cancel:  func() { cancel(cause) },
+	}
+	// Cancel after DN admission and store admission, at the store return check.
+	ctx.checks.Store(3)
+	id, err := d.WithContext(ctx).GetUIDByDN(dn)
+	assertCanceledDNMapping(t, id, err, context.Canceled, cause)
+}
+
+func checkDNMappingPublication(t *testing.T, d *Domain, dn string, read func(*Domain, string) (uint32, error)) {
+	t.Helper()
+	cause := errors.New("caller stopped before dn mapping publication")
+	parent, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	ctx := &cancellingIdentityContext{
+		Context: parent,
+		checks:  atomic.Int64{},
+		cancel:  func() { cancel(cause) },
+	}
+	const initialChecks = 1 << 30
+	ctx.checks.Store(initialChecks)
+	view := d.WithContext(ctx)
+	if id, err := read(view, dn); id == 0 || err != nil {
+		t.Fatalf("cached mapping = %d, %v; want a POSIX ID", id, err)
+	}
+	ctx.checks.Store(initialChecks - ctx.checks.Load())
+	id, err := read(view, dn)
+	assertCanceledDNMapping(t, id, err, context.Canceled, cause)
+}
+
+func assertCanceledDNMapping(t *testing.T, id uint32, err, status, cause error) {
+	t.Helper()
+	if id != 0 || !errors.Is(err, status) || !errors.Is(err, cause) {
+		t.Fatalf("dn mapping = %d, %v; want zero id and both %v and %v", id, err, status, cause)
+	}
+}
 
 func TestGetSAMAccountNameByDNSelfHealsStaleIndex(t *testing.T) {
 	_ = persist.CloseGlobal()
