@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/netip"
 	"slices"
@@ -272,30 +273,14 @@ func (f *d3Fixture) response(q d3Question) dnsmessage.Message {
 		m.RCode = dnsmessage.RCodeServerFailure
 		return m
 	}
-	if q.server == d3Bootstrap {
-		switch {
-		case q.name == d3Domain && q.kind == dnsmessage.TypeNS:
-			for _, endpoint := range f.members {
-				m.Answers = append(m.Answers, d3RR(q.name, &dnsmessage.NSResource{NS: d3Name(d3HostName(endpoint))}))
-			}
-		case q.name == "_ldap._tcp.dc._msdcs."+d3Domain && q.kind == dnsmessage.TypeSRV:
-			for _, endpoint := range f.members {
-				m.Answers = append(m.Answers, d3RR(q.name, &dnsmessage.SRVResource{
-					Target: d3Name(d3HostName(endpoint)), Port: 389,
-				}))
-			}
-		case q.kind == dnsmessage.TypeA:
-			for _, endpoint := range f.members {
-				if q.name == d3HostName(endpoint) {
-					m.Answers = append(m.Answers, d3RR(q.name, &dnsmessage.AResource{A: endpoint.Addr().As4()}))
-				}
-			}
-		}
-	} else if q.name == d3Domain && q.kind == dnsmessage.TypeSOA {
+	switch {
+	case q.server == d3Bootstrap:
+		m.Answers = d3BootstrapAnswers(q, f.members)
+	case q.name == d3Domain && q.kind == dnsmessage.TypeSOA:
 		m.Authoritative, m.Answers = true, []dnsmessage.Resource{d3SOA(d3Domain)}
-	} else if q.kind == dnsmessage.TypeA {
+	case q.kind == dnsmessage.TypeA:
 		m.Answers = []dnsmessage.Resource{d3RR(q.name, &dnsmessage.AResource{A: [4]byte{198, 51, 100, 9}})}
-	} else if q.kind == dnsmessage.TypeSRV {
+	case q.kind == dnsmessage.TypeSRV:
 		m.Answers = []dnsmessage.Resource{d3RR(q.name, &dnsmessage.SRVResource{
 			Target: d3Name("target.external.example"), Port: 8443, Priority: 7, Weight: 19,
 		})}
@@ -312,6 +297,39 @@ func (f *d3Fixture) response(q d3Question) dnsmessage.Message {
 	return m
 }
 
+func d3BootstrapAnswers(q d3Question, members []netip.AddrPort) []dnsmessage.Resource {
+	var answers []dnsmessage.Resource
+	for _, endpoint := range members {
+		host := d3HostName(endpoint)
+		switch {
+		case q.name == d3Domain && q.kind == dnsmessage.TypeNS:
+			answers = append(answers, d3RR(q.name, &dnsmessage.NSResource{NS: d3Name(host)}))
+		case q.name == "_ldap._tcp.dc._msdcs."+d3Domain && q.kind == dnsmessage.TypeSRV:
+			answers = append(answers, d3RR(q.name, &dnsmessage.SRVResource{Target: d3Name(host), Port: 389}))
+		case q.kind == dnsmessage.TypeA && q.name == host:
+			answers = append(answers, d3RR(q.name, &dnsmessage.AResource{A: endpoint.Addr().As4()}))
+		}
+	}
+	return answers
+}
+
+func d3ReadPacket(peer io.Reader, network string) ([]byte, error) {
+	if network != "tcp" {
+		packet := make([]byte, math.MaxUint16)
+		n, err := peer.Read(packet)
+		return packet[:n], err
+	}
+	var prefix [2]byte
+	if _, err := io.ReadFull(peer, prefix[:]); err != nil {
+		return nil, fmt.Errorf("read fixture dns length: %w", err)
+	}
+	packet := make([]byte, binary.BigEndian.Uint16(prefix[:]))
+	if _, err := io.ReadFull(peer, packet); err != nil {
+		return nil, fmt.Errorf("read fixture dns payload: %w", err)
+	}
+	return packet, nil
+}
+
 func (f *d3Fixture) dial(ctx context.Context, network, address string) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -324,7 +342,10 @@ func (f *d3Fixture) dial(ctx context.Context, network, address string) (net.Conn
 	owned := &d3Conn{Conn: client, f: f}
 	active := f.active.Add(1)
 	f.dials.Add(1)
-	for old := f.peak.Load(); active > old && !f.peak.CompareAndSwap(old, active); old = f.peak.Load() {
+	for old := f.peak.Load(); active > old; old = f.peak.Load() {
+		if f.peak.CompareAndSwap(old, active) {
+			break
+		}
 	}
 	f.mu.Lock()
 	f.conns[owned], f.conns[peer] = struct{}{}, struct{}{}
@@ -343,23 +364,9 @@ func (f *d3Fixture) dial(ctx context.Context, network, address string) (net.Conn
 		defer cancel()
 		defer stopFixture()
 		defer stopPeer()
-		var packet []byte
-		if network == "tcp" {
-			var prefix [2]byte
-			if _, readErr := io.ReadFull(peer, prefix[:]); readErr != nil {
-				return
-			}
-			packet = make([]byte, binary.BigEndian.Uint16(prefix[:]))
-			if _, readErr := io.ReadFull(peer, packet); readErr != nil {
-				return
-			}
-		} else {
-			packet = make([]byte, 65535)
-			n, readErr := peer.Read(packet)
-			if readErr != nil {
-				return
-			}
-			packet = packet[:n]
+		packet, readErr := d3ReadPacket(peer, network)
+		if readErr != nil {
+			return
 		}
 		var request dnsmessage.Message
 		if unpackErr := request.Unpack(packet); unpackErr != nil {
@@ -381,14 +388,19 @@ func (f *d3Fixture) dial(ctx context.Context, network, address string) (net.Conn
 		if hook != nil && hook(work, question, &response) != nil {
 			return
 		}
-		packet, err = response.Pack()
-		if err != nil {
-			f.t.Errorf("pack: %v", err)
+		packet, packErr := response.Pack()
+		if packErr != nil {
+			f.t.Errorf("pack: %v", packErr)
 			return
 		}
 		if network == "tcp" {
-			frame := make([]byte, len(packet)+2)
-			binary.BigEndian.PutUint16(frame, uint16(len(packet)))
+			size := len(packet)
+			if size > math.MaxUint16 {
+				f.t.Errorf("fixture DNS response exceeds TCP frame limit: %d bytes", size)
+				return
+			}
+			frame := make([]byte, size+2)
+			binary.BigEndian.PutUint16(frame, uint16(size))
 			copy(frame[2:], packet)
 			packet = frame
 		}

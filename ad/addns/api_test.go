@@ -15,10 +15,13 @@ var _ interface {
 	Query(context.Context, string, dnsmessage.Type) (dns.Result, error)
 	LookupHost(context.Context, string) (dns.HostResult, error)
 	LookupSRV(context.Context, string) (dns.SRVResult, error)
+	Diagnose(context.Context, error) addns.DiagnosticResult
+} = (*addns.Client)(nil)
+
+var _ interface {
 	Refresh(context.Context) (addns.TopologyResult, error)
 	Snapshot() addns.Snapshot
 	Close(context.Context) error
-	Diagnose(context.Context, error) addns.DiagnosticResult
 } = (*addns.Client)(nil)
 var _ func(addns.Options) (*addns.Client, error) = addns.New
 

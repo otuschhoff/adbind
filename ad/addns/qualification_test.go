@@ -46,11 +46,10 @@ func TestQualificationPolicyValidationAndCopy(t *testing.T) {
 			options := f.options()
 			options.QualificationPolicy, options.RecursionProbeZone = test.policy, test.zone
 			client, err := New(options)
-			if !test.valid {
-				if client != nil || !errors.Is(err, ErrInvalidOptions) {
-					t.Fatal("invalid configuration accepted", client, err)
-				}
-			} else {
+			switch {
+			case !test.valid && (client != nil || !errors.Is(err, ErrInvalidOptions)):
+				t.Fatal("invalid configuration accepted", client, err)
+			case test.valid:
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -189,12 +188,7 @@ func TestNamespaceOnlyAliasConfinementIncludingInlineAndRaw(t *testing.T) {
 					if !errors.Is(err, ErrNamespaceScope) || len(result.Addresses) != 0 {
 						t.Fatal("external alias accepted", result, err)
 					}
-					if _, queryErr := c.Query(t.Context(), origin, dnsmessage.TypeA); !errors.Is(queryErr, ErrNamespaceScope) {
-						t.Fatal("raw response bypassed external alias confinement", queryErr)
-					}
-					if _, queryErr := c.Query(t.Context(), origin, dnsmessage.TypeCNAME); !errors.Is(queryErr, ErrNamespaceScope) {
-						t.Fatal("typed CNAME bypassed confinement", queryErr)
-					}
+					checkExternalAliasQueriesRejected(t, c, origin)
 				} else if err != nil || len(result.Addresses) != 1 || result.Canonical != target+"." {
 					t.Fatal("valid in-domain alias rejected", result, err)
 				}
@@ -204,6 +198,15 @@ func TestNamespaceOnlyAliasConfinementIncludingInlineAndRaw(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+func checkExternalAliasQueriesRejected(t *testing.T, c *Client, origin string) {
+	t.Helper()
+	for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeCNAME} {
+		if _, err := c.Query(t.Context(), origin, kind); !errors.Is(err, ErrNamespaceScope) {
+			t.Fatalf("%v query bypassed external alias confinement: %v", kind, err)
 		}
 	}
 }
@@ -279,7 +282,7 @@ func TestNamespaceOnlyRejectsLateRetiredResultWithoutReplay(t *testing.T) {
 		}
 		return nil
 	})
-	done := d3QueryAsync(c, t.Context(), "late."+d3Domain)
+	done := d3QueryAsync(t.Context(), c, "late."+d3Domain)
 	d3Await(t, entered, "namespace-only in-flight response")
 	f.setMembers(d3Two)
 	f.advance(2 * time.Second)

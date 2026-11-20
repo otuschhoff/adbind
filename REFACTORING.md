@@ -2308,6 +2308,10 @@ preparation and cleared 20 blocking findings. Completion hooks still run
 after admitted work is released, and wrapping preserves error causes and
 publication precedence. The frozen DNS API fingerprint is unchanged.
 
+The final public ADDNS lint batch documented the remaining exported
+declarations and simplified offline fixtures and assertions without
+changing the DNS API. The internal topology package is tracked separately.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
