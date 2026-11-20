@@ -2881,6 +2881,26 @@ race suites for domain, handlers, and identity query, twenty focused race
 repetitions, Go diagnostics, scoped vet, Linux builds, Windows amd64
 compile-only checks, and Linux/Windows changed-line lint passed.
 
+#### Best-effort DN-to-name cancellation
+
+At `7720eb8`, a canceled DN-to-sAMAccountName lookup could suppress the
+returned name but still queue verification or update a cache hint. The
+[resolver](pkg/domain/member_resolver.go) now passes the request context
+to both durable point reads, checks cancellation under the verification
+queue lock, and checks before admitting a hint update or starting an
+LDAP search. It still returns an empty string on cancellation and keeps
+the same lookup order, store selection, and background verification.
+Cancellation cannot interrupt a synchronous store read or undo an
+already-admitted side effect.
+
+[Offline tests](pkg/domain/member_resolver_test.go) cover cancellation
+before and after a durable read and at verification and hint admission,
+with uncanceled controls for the exact queued DN and cached name.
+Shuffled normal and race suites for domain, handlers, and identity query,
+twenty focused race repetitions, Go diagnostics, scoped vet, Linux
+command builds, Windows amd64 compile-only tests, and Linux/Windows
+changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

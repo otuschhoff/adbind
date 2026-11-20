@@ -589,27 +589,7 @@ func (i *index) setMetaTimestamp(prefix string, ts time.Time) error {
 }
 
 func (i *index) GetSAMByDN(dn string) string {
-	i.expireHints()
-	if i.store != nil {
-		record, found, _ := ldapcache.LoadObjectRecordByDN(dn)
-		if found {
-			return strings.ToLower(firstNonEmpty(record.Attributes["samaccountname"]))
-		}
-		return ""
-	}
-	dn = strings.ToLower(strings.TrimSpace(dn))
-	if dn == "" {
-		return ""
-	}
-
-	i.mu.RLock()
-	if sam := i.dnSAM[dn]; sam != "" {
-		i.mu.RUnlock()
-		return sam
-	}
-	i.mu.RUnlock()
-
-	return ""
+	return i.samByDNContext(context.Background(), dn)
 }
 
 func (i *index) GetUIDByDN(dn string) uint32 {
@@ -679,6 +659,25 @@ func (i *index) GetUserGroupsBySAM(sam string) []uint32 {
 	i.mu.RUnlock()
 
 	return nil
+}
+
+func (i *index) samByDNContext(ctx context.Context, dn string) string {
+	i.expireHints()
+	if i.store != nil {
+		record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
+		if err == nil && found {
+			return strings.ToLower(firstNonEmpty(record.Attributes["samaccountname"]))
+		}
+		return ""
+	}
+	dn = strings.ToLower(strings.TrimSpace(dn))
+	if dn == "" {
+		return ""
+	}
+
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return i.dnSAM[dn]
 }
 
 func (i *index) freshSAMs(ctx context.Context, groups, eligible bool) ([]string, error) {

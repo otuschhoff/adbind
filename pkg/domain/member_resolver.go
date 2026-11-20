@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -21,7 +22,8 @@ const (
 
 // GetSAMAccountNameByDN resolves a DN to lowercase sAMAccountName.
 // It uses dn->sam index first, then cached LDAP object records, and finally LDAP lookup.
-// This best-effort API returns no name when its request is cancelled.
+// This best-effort API returns no name on cancellation. Cancellation does not undo
+// a hint update or verification already admitted before it was observed.
 func (d *Domain) GetSAMAccountNameByDN(dn string) (name string) {
 	ctx := d.queryContext()
 	defer func() {
@@ -38,16 +40,19 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) (name string) {
 		return ""
 	}
 
-	indexedSAM := d.idx.GetSAMByDN(dn)
+	indexedSAM := d.idx.samByDNContext(ctx, dn)
 	if indexedSAM != "" {
-		d.scheduleDNIndexVerification(dn)
+		d.scheduleDNIndexVerification(ctx, dn)
 		return indexedSAM
 	}
 
-	rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
+	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
 	if err == nil && found {
 		sam := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
 		if sam != "" {
+			if ctx.Err() != nil {
+				return ""
+			}
 			lowerSAM := strings.ToLower(sam)
 			d.idx.setDNSAM(rec.DN, lowerSAM)
 			return lowerSAM
@@ -59,6 +64,9 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) (name string) {
 	}
 	client, release := d.pickClient()
 	defer release()
+	if ctx.Err() != nil {
+		return ""
+	}
 	if client == nil || client.LDAPConn() == nil {
 		return ""
 	}
@@ -85,6 +93,9 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) (name string) {
 		return ""
 	}
 
+	if ctx.Err() != nil {
+		return ""
+	}
 	d.idx.setDNSAM(dn, sam)
 	return strings.ToLower(sam)
 }
@@ -221,7 +232,7 @@ func (d *Domain) startDNSAMVerificationLoop() {
 	}()
 }
 
-func (d *Domain) scheduleDNIndexVerification(dn string) {
+func (d *Domain) scheduleDNIndexVerification(ctx context.Context, dn string) {
 	dn = strings.ToLower(strings.TrimSpace(dn))
 	if dn == "" {
 		return
@@ -231,6 +242,9 @@ func (d *Domain) scheduleDNIndexVerification(dn string) {
 	d.dnSAMVerifyMu.Lock()
 	defer d.dnSAMVerifyMu.Unlock()
 
+	if ctx.Err() != nil {
+		return
+	}
 	if last := d.dnSAMVerifyLast[dn]; !last.IsZero() && now.Sub(last) < dnIndexVerifyMinInterval {
 		return
 	}
