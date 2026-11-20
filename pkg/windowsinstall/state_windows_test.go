@@ -6,10 +6,11 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 type nativeInstallationState struct {

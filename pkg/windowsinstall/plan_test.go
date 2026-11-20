@@ -19,7 +19,7 @@ func planFixture(t *testing.T, extra string) (Options, windowsplatform.Paths, []
 	t.Helper()
 	root := t.TempDir()
 	cfg := filepath.Join(root, "source.yaml")
-	if err := os.WriteFile(cfg, []byte("runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: example.test\n"+extra), 0600); err != nil {
+	if err := os.WriteFile(cfg, []byte("runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: example.test\n"+extra), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	image := make([]byte, 256)
@@ -33,7 +33,7 @@ func planFixture(t *testing.T, extra string) (Options, windowsplatform.Paths, []
 	binary.LittleEndian.PutUint32(image[168:], 1)
 	binary.LittleEndian.PutUint32(image[172:], 240)
 	exe := filepath.Join(root, "source.exe")
-	if err := os.WriteFile(exe, image, 0600); err != nil {
+	if err := os.WriteFile(exe, image, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	kt := keytab.New()
@@ -51,9 +51,11 @@ func planFixture(t *testing.T, extra string) (Options, windowsplatform.Paths, []
 		}
 	})
 	data := filepath.Join(root, "managed")
-	paths := windowsplatform.Paths{InstallDir: filepath.Join(root, "programs"), DataDir: data,
+	paths := windowsplatform.Paths{
+		InstallDir: filepath.Join(root, "programs"), DataDir: data,
 		Config: filepath.Join(data, "config.yaml"), StateDir: filepath.Join(data, "state"),
-		Keytab: filepath.Join(data, "secrets", "adbind.keytab"), LogFile: filepath.Join(data, "logs", "adbind.jsonl")}
+		Keytab: filepath.Join(data, "secrets", "adbind.keytab"), LogFile: filepath.Join(data, "logs", "adbind.jsonl"),
+	}
 	return Options{Name: "adbind-fixture", Config: cfg, Binary: exe, Keytab: filepath.Join(root, "source.keytab")}, paths, body
 }
 
@@ -83,7 +85,7 @@ func TestPlanIsImmutableBoundedAndSecretFree(t *testing.T) {
 	}
 	defer clear(file.body)
 	path := filepath.Join(t.TempDir(), "managed.yaml")
-	if err := os.WriteFile(path, file.body, 0600); err != nil {
+	if err := os.WriteFile(path, file.body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadConfigPlan(path)
@@ -120,13 +122,17 @@ func TestPlanRiskAndIdentityFailuresAreExplicit(t *testing.T) {
 }
 
 func TestFirewallIsExplicitAndNarrowlyScoped(t *testing.T) {
-	p := &Plan{Name: "adbind-fixture", Paths: windowsplatform.Paths{InstallDir: "/managed/programs"},
+	p := &Plan{
+		Name: "adbind-fixture", Paths: windowsplatform.Paths{InstallDir: "/managed/programs"},
 		Settings: config.WindowsSettings{
 			DNS:      config.EffectiveListener{Enabled: true, Address: "127.0.0.1", Port: 53, Transports: []string{"tcp", "udp"}},
 			Kerberos: config.EffectiveListener{Address: "127.0.0.1"},
-			LDAP: config.EffectiveListener{Enabled: true, Address: "192.0.2.10", Port: 1389,
-				Transports: []string{"tcp"}, AllowedClients: []string{"192.0.2.0/24"}},
-		}}
+			LDAP: config.EffectiveListener{
+				Enabled: true, Address: "192.0.2.10", Port: 1389,
+				Transports: []string{"tcp"}, AllowedClients: []string{"192.0.2.0/24"},
+			},
+		},
+	}
 	rules, err := firewallPlan(p)
 	if err != nil || len(rules) != 1 {
 		t.Fatalf("wrong firewall plan: %v %v", rules, err)

@@ -11,9 +11,11 @@ import (
 func Inspect(context.Context, ManageOptions) (ServiceView, error) {
 	return ServiceView{}, windowsplatform.ErrUnsupported
 }
+
 func Disable(context.Context, ManageOptions) (ServiceView, error) {
 	return ServiceView{}, windowsplatform.ErrUnsupported
 }
+
 func Restart(context.Context, ManageOptions) (ServiceView, error) {
 	return ServiceView{}, windowsplatform.ErrUnsupported
 }

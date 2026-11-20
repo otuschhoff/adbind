@@ -23,9 +23,11 @@ func publishedForStatus(t *testing.T) (Record, []byte) {
 }
 
 func TestLocalStatusBoundaries(t *testing.T) {
-	for _, kind := range []string{"ownership", "operation", "recovery", "missing candidate", "missing keytab",
+	for _, kind := range []string{
+		"ownership", "operation", "recovery", "missing candidate", "missing keytab",
 		"unreadable", "hash", "invalid aes", "ambiguous creation", "planned", "compensated", "ownership stage",
-		"foreign plan", "invalid host", "cancelled", "unexpected candidate"} {
+		"foreign plan", "invalid host", "cancelled", "unexpected candidate",
+	} {
 		t.Run(kind, func(t *testing.T) {
 			r, candidate := publishedForStatus(t)
 			ownership := kind == "ownership" || kind == "ownership stage"

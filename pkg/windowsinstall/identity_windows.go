@@ -7,9 +7,10 @@ import (
 	"io"
 	"path/filepath"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
-	"golang.org/x/sys/windows"
 )
 
 // ManagedServiceConfig verifies the actual virtual-account token and immutable

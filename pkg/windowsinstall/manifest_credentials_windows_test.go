@@ -10,8 +10,10 @@ import (
 
 func TestNativeManifestCredentialOwnershipAndLegacyDecoder(t *testing.T) {
 	identity := credentialbackend.Identity{Backend: credentialbackend.Keytab, Principal: "HOST$@EXAMPLE.TEST"}
-	current := installation{Owner: owner, Name: "adbind-fixture", SID: "synthetic", Generation: 1,
-		Files: map[string]string{}, Credentials: &identity}
+	current := installation{
+		Owner: owner, Name: "adbind-fixture", SID: "synthetic", Generation: 1,
+		Files: map[string]string{}, Credentials: &identity,
+	}
 	body, err := json.Marshal(current)
 	if err != nil {
 		t.Fatal(err)

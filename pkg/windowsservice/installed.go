@@ -9,6 +9,7 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
@@ -22,7 +23,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/gokrb5/v8/krberror"
 	"github.com/otuschhoff/gokrb5/v8/messages"
-	"syscall"
 )
 
 type InstalledOptions struct {
@@ -54,8 +54,10 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 		return nil, err
 	}
 	if cfg.LDAPTrust() == nil {
-		trust, err := ldaptransport.NewTrust(ldaptransport.Policy{Protection: settings.LDAPProxy.Protection,
-			CAFile: cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation})
+		trust, err := ldaptransport.NewTrust(ldaptransport.Policy{
+			Protection: settings.LDAPProxy.Protection,
+			CAFile:     cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -80,19 +82,23 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 		if err != nil {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			noticeErr := logger.Emit(logging.Event{ID: logging.EventLegacy, Severity: logging.SevError,
+			noticeErr := logger.Emit(logging.Event{
+				ID: logging.EventLegacy, Severity: logging.SevError,
 				Component: "service.provisioning", Outcome: "failed", ErrorCode: "managed_proxy_prepare_failed",
-				Message: err.Error()})
+				Message: err.Error(),
+			})
 			err = errors.Join(err, noticeErr, restore(), logger.CloseContext(cleanup))
 		}
 	}()
 	if err := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); err != nil {
 		return nil, err
 	}
-	dns.InitializeGlobalResolver(dns.ResolverOptions{PrimaryDomain: cfg.Domain.DNSDomain,
+	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		PrimaryDomain:        cfg.Domain.DNSDomain,
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback,
 		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
-		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond})
+		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+	})
 	body, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, err
@@ -137,8 +143,9 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if err := manager.Reload(ctx, source, false); err != nil {
 		return nil, err
 	}
-	forwarders := proxylisteners.Forwarders{LDAPStateDirectory: filepath.Join(opts.StateDirectory, "ldap"),
-		DNS: manager.ForwardDNS, Kerberos: manager.ForwardKRB, ServeLDAP: manager.ServeLDAP,
+	forwarders := proxylisteners.Forwarders{
+		LDAPStateDirectory: filepath.Join(opts.StateDirectory, "ldap"),
+		DNS:                manager.ForwardDNS, Kerberos: manager.ForwardKRB, ServeLDAP: manager.ServeLDAP,
 		LDAPMetrics: func() *proxylisteners.LDAPMetrics {
 			var metrics *proxylisteners.LDAPMetrics
 			inspection, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -149,15 +156,18 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 				diagnosticTo(logger, "proxy_metrics_inspection_failed")
 			}
 			return metrics
-		}}
+		},
+	}
 	proxy, err := proxylisteners.Start(ctx, cfg, forwarders, listeners.Options{
 		Event: func(event listeners.Event) {
 			severity := logging.SevWarn
 			if event.Kind == "recovered" {
 				severity = logging.SevInfo
 			}
-			_ = logger.Emit(logging.Event{ID: logging.EventListener, Severity: severity, Component: "listener." + event.Service,
-				Endpoint: event.Address.String(), Outcome: event.Kind, Message: "configured listener changed state"})
+			_ = logger.Emit(logging.Event{
+				ID: logging.EventListener, Severity: severity, Component: "listener." + event.Service,
+				Endpoint: event.Address.String(), Outcome: event.Kind, Message: "configured listener changed state",
+			})
 		},
 	})
 	if err != nil {
@@ -177,7 +187,8 @@ func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirect
 		return reconfigure.Candidate{}, err
 	}
 	domainConfig, enabled := domain.BuildConfigFromApp(cfg, domain.BootstrapOptions{
-		ExternalInfrastructure: true, DNSBootstrapFallback: cfg.DNSCache.DNSFallback})
+		ExternalInfrastructure: true, DNSBootstrapFallback: cfg.DNSCache.DNSFallback,
+	})
 	if !enabled {
 		return reconfigure.Candidate{}, errors.New("proxy requires a resolved machine principal and keytab")
 	}
@@ -239,14 +250,22 @@ func credentialFailureCode(err error) string {
 	}
 	text := strings.ToLower(err.Error())
 	for _, pair := range []struct{ marker, code string }{
-		{"access is denied", "input_access_denied"}, {"permission denied", "input_access_denied"},
-		{"private state", "input_acl_invalid"}, {"failed to load keytab", "input_read_failed"},
-		{"kdc_err_c_principal_unknown", "principal_unknown"}, {"kdc_err_preauth_failed", "preauth_rejected"},
-		{"kdc_err_etype_nosupp", "encryption_type_rejected"}, {"krb_ap_err_skew", "clock_skew"},
-		{"bad_integrity", "integrity_rejected"}, {"no kdc available", "no_kdc_available"},
-		{"no such host", "dns_resolution_failed"}, {"cannot find", "input_not_found"},
-		{"connection refused", "kdc_connection_refused"}, {"i/o timeout", "kdc_timeout"},
-		{"client capacity", "client_capacity"}, {"capacity exhausted", "capacity_exhausted"},
+		{"access is denied", "input_access_denied"},
+		{"permission denied", "input_access_denied"},
+		{"private state", "input_acl_invalid"},
+		{"failed to load keytab", "input_read_failed"},
+		{"kdc_err_c_principal_unknown", "principal_unknown"},
+		{"kdc_err_preauth_failed", "preauth_rejected"},
+		{"kdc_err_etype_nosupp", "encryption_type_rejected"},
+		{"krb_ap_err_skew", "clock_skew"},
+		{"bad_integrity", "integrity_rejected"},
+		{"no kdc available", "no_kdc_available"},
+		{"no such host", "dns_resolution_failed"},
+		{"cannot find", "input_not_found"},
+		{"connection refused", "kdc_connection_refused"},
+		{"i/o timeout", "kdc_timeout"},
+		{"client capacity", "client_capacity"},
+		{"capacity exhausted", "capacity_exhausted"},
 		{"invalid keytab", "input_invalid"},
 	} {
 		if strings.Contains(text, pair.marker) {

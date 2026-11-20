@@ -6,8 +6,9 @@ import (
 	"net"
 	"path/filepath"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 func hostDNSDomain() (string, error) {

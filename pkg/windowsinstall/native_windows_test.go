@@ -15,17 +15,20 @@ import (
 	"time"
 	"unsafe"
 
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc/mgr"
+
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
-	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/svc/mgr"
 )
 
-var nativeBinary = flag.String("w14-binary", "", "Explicit isolated qualifier adbind executable")
-var nativeKeytab = flag.String("w14-keytab", "", "Explicit secured temporary lab-keytab copy")
-var nativeDomain = flag.String("w14-domain", "", "Approved read-only lab AD domain")
-var privateStage = flag.String("w14-stage", "", "Private temporary SSH staging directory to prepare")
+var (
+	nativeBinary = flag.String("w14-binary", "", "Explicit isolated qualifier adbind executable")
+	nativeKeytab = flag.String("w14-keytab", "", "Explicit secured temporary lab-keytab copy")
+	nativeDomain = flag.String("w14-domain", "", "Approved read-only lab AD domain")
+	privateStage = flag.String("w14-stage", "", "Private temporary SSH staging directory to prepare")
+)
 
 func TestW14PrepareStage(t *testing.T) {
 	if *privateStage == "" {
@@ -142,7 +145,7 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 	path := filepath.Join(root, "source.yaml")
 	body := "runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: " + *nativeDomain +
 		"\nldap:\n  use_tls: false\n  protection: gss_seal\nlisteners:\n  dns:\n    port: 10053\n  kerberos:\n    port: 10088\n  ldap:\n    port: 10389\n"
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	name := nativeName(t)
@@ -172,8 +175,10 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 	if err != nil || result.Status.ServiceSID != sid {
 		t.Fatal("wrong actual virtual-account SID", err)
 	}
-	if err := ordinaryReadDenied([]string{paths.Config, paths.Keytab, filepath.Join(paths.InstallDir, "adbind.exe"),
-		filepath.Join(filepath.Dir(paths.Keytab), "ldap-server.key"), paths.DataDir, paths.InstallDir, filepath.Dir(paths.Keytab)}); err != nil {
+	if err := ordinaryReadDenied([]string{
+		paths.Config, paths.Keytab, filepath.Join(paths.InstallDir, "adbind.exe"),
+		filepath.Join(filepath.Dir(paths.Keytab), "ldap-server.key"), paths.DataDir, paths.InstallDir, filepath.Dir(paths.Keytab),
+	}); err != nil {
 		t.Fatal("ordinary-user ACL qualification", err)
 	}
 	opts.Keytab = ""
@@ -293,8 +298,10 @@ func ordinaryReadDenied(paths []string) error {
 				failure = err
 				break
 			}
-			for _, right := range []uint32{windows.GENERIC_READ, windows.FILE_WRITE_DATA, windows.FILE_APPEND_DATA,
-				windows.DELETE, windows.WRITE_DAC, windows.WRITE_OWNER} {
+			for _, right := range []uint32{
+				windows.GENERIC_READ, windows.FILE_WRITE_DATA, windows.FILE_APPEND_DATA,
+				windows.DELETE, windows.WRITE_DAC, windows.WRITE_OWNER,
+			} {
 				handle, err := windows.CreateFile(text, right,
 					windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
 					windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)

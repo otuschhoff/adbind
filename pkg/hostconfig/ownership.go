@@ -47,18 +47,18 @@ func Open(dir string) (*Manager, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, errors.New("host journal directory must be absolute")
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
 		return nil, errors.New("host journal directory must be a private regular directory")
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || int(stat.Uid) != os.Geteuid() {
 		return nil, errors.New("host journal directory has unexpected owner")
 	}
-	fd, err := syscall.Open(filepath.Join(dir, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	fd, err := syscall.Open(filepath.Join(dir, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +119,7 @@ func (manager *Manager) ApplyValidated(changes []Change, validate func() error) 
 	changed := false
 	seen := make(map[string]bool)
 	for _, change := range changes {
-		if !filepath.IsAbs(change.Path) || filepath.Clean(change.Path) != change.Path || seen[change.Path] || len(change.Content) > maxFileBytes || change.Mode.Perm() != change.Mode || change.Mode&0022 != 0 {
+		if !filepath.IsAbs(change.Path) || filepath.Clean(change.Path) != change.Path || seen[change.Path] || len(change.Content) > maxFileBytes || change.Mode.Perm() != change.Mode || change.Mode&0o022 != 0 {
 			return errors.New("invalid host configuration plan")
 		}
 		seen[change.Path] = true
@@ -141,7 +141,7 @@ func (manager *Manager) ApplyValidated(changes []Change, validate func() error) 
 			if !exists {
 				mode, uid, gid = change.Mode, os.Geteuid(), os.Getegid()
 			}
-			if mode&0022 != 0 {
+			if mode&0o022 != 0 {
 				return manager.rollback(previous, errors.New("host file is writable by group or others"))
 			}
 			manager.state.Records = append(manager.state.Records, record{Path: change.Path, Original: content, Exists: exists, Mode: mode, UID: uid, GID: gid})
@@ -279,7 +279,7 @@ func (manager *Manager) save() error {
 	if err != nil {
 		return err
 	}
-	return atomicWrite(filepath.Join(manager.dir, "journal.json"), body, 0600, os.Geteuid(), os.Getegid())
+	return atomicWrite(filepath.Join(manager.dir, "journal.json"), body, 0o600, os.Geteuid(), os.Getegid())
 }
 
 func readFile(path string) ([]byte, os.FileMode, int, int, error) {

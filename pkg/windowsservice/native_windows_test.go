@@ -12,16 +12,19 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/otuschhoff/adbind/pkg/listeners"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/otuschhoff/adbind/pkg/listeners"
 )
 
-var helperName = flag.String("adbind-w13-name", "", "Isolated native test service name")
-var helperState = flag.String("adbind-w13-state", "", "Isolated native test state")
-var helperMode = flag.String("adbind-w13-mode", "", "Isolated native engine mode")
-var helperEndpoint = flag.String("adbind-w13-endpoint", "", "Isolated occupied endpoint")
+var (
+	helperName     = flag.String("adbind-w13-name", "", "Isolated native test service name")
+	helperState    = flag.String("adbind-w13-state", "", "Isolated native test state")
+	helperMode     = flag.String("adbind-w13-mode", "", "Isolated native engine mode")
+	helperEndpoint = flag.String("adbind-w13-endpoint", "", "Isolated occupied endpoint")
+)
 
 type nativeEngine struct {
 	supervisor *listeners.Supervisor
@@ -84,9 +87,11 @@ func querySCM(service *mgr.Service) (svc.Status, error) {
 		(*byte)(unsafe.Pointer(&raw)), uint32(unsafe.Sizeof(raw)), &needed); err != nil {
 		return svc.Status{}, err
 	}
-	return svc.Status{State: svc.State(raw.CurrentState), Accepts: svc.Accepted(raw.ControlsAccepted),
+	return svc.Status{
+		State: svc.State(raw.CurrentState), Accepts: svc.Accepted(raw.ControlsAccepted),
 		CheckPoint: raw.CheckPoint, WaitHint: raw.WaitHint, ProcessId: raw.ProcessId,
-		Win32ExitCode: raw.Win32ExitCode, ServiceSpecificExitCode: raw.ServiceSpecificExitCode}, nil
+		Win32ExitCode: raw.Win32ExitCode, ServiceSpecificExitCode: raw.ServiceSpecificExitCode,
+	}, nil
 }
 
 func waitSCM(t *testing.T, service *mgr.Service, state svc.State) svc.Status {

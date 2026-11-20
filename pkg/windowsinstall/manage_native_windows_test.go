@@ -14,17 +14,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/netutil"
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
-var w15Binary = flag.String("w15-binary", "", "Explicit approved W15 adbind executable")
-var w15Control = flag.String("w15-adctl", "", "Explicit W15 adctl executable")
-var w15Keytab = flag.String("w15-keytab", "", "Protected task-owned temporary lab.keytab copy")
-var w15Domain = flag.String("w15-domain", "", "Approved read-only AD domain")
-var w15Stage = flag.String("w15-stage", "", "Task-owned temporary stage to secure before copying fixtures")
+var (
+	w15Binary  = flag.String("w15-binary", "", "Explicit approved W15 adbind executable")
+	w15Control = flag.String("w15-adctl", "", "Explicit W15 adctl executable")
+	w15Keytab  = flag.String("w15-keytab", "", "Protected task-owned temporary lab.keytab copy")
+	w15Domain  = flag.String("w15-domain", "", "Approved read-only AD domain")
+	w15Stage   = flag.String("w15-stage", "", "Task-owned temporary stage to secure before copying fixtures")
+)
 
 func TestW15PrepareStage(t *testing.T) {
 	if *w15Stage == "" {
@@ -87,7 +90,7 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	cfg := filepath.Join(root, "source.yaml")
 	body := "runtime: {profile: windows_proxy}\ndomain: {dns_domain: " + *w15Domain +
 		"}\nldap: {use_tls: false, protection: gss_seal}\nlisteners:\n  dns: {port: 11553}\n  kerberos: {port: 11588}\n  ldap: {port: 11389}\nlogging:\n  file: {enabled: true}\n"
-	if err := os.WriteFile(cfg, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	run := func(wantExit int, args ...string) []byte {
@@ -152,8 +155,10 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	}
 	reader := nativeInstall{plan: &Plan{Paths: paths}, next: installation{SID: sid}}
 	before := make(map[string]string)
-	for _, path := range []string{paths.Config, paths.Keytab, filepath.Join(paths.DataDir, "installation.json"),
-		filepath.Join(filepath.Dir(paths.Keytab), "ldap-server.crt"), filepath.Join(filepath.Dir(paths.Keytab), "ldap-server.key")} {
+	for _, path := range []string{
+		paths.Config, paths.Keytab, filepath.Join(paths.DataDir, "installation.json"),
+		filepath.Join(filepath.Dir(paths.Keytab), "ldap-server.crt"), filepath.Join(filepath.Dir(paths.Keytab), "ldap-server.key"),
+	} {
 		data, err := reader.readManaged(path, false)
 		if err != nil {
 			t.Fatal(err)
@@ -168,7 +173,8 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	defer manager.Disconnect()
 	unrelatedName := strings.Replace(nativeName(t), "adbind-w14-", "adbind-w15-", 1)
 	unrelated, err := manager.CreateService(unrelatedName, *w15Binary, mgr.Config{
-		StartType: mgr.StartManual, Description: "W15 unrelated ownership fixture"})
+		StartType: mgr.StartManual, Description: "W15 unrelated ownership fixture",
+	})
 	if err != nil {
 		t.Fatal("create isolated unrelated ownership fixture", err)
 	}

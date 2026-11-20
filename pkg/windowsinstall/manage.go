@@ -65,11 +65,14 @@ type NonSecretConfig struct {
 }
 
 func nonSecretConfig(cfg *config.Config) *NonSecretConfig {
-	return &NonSecretConfig{Domain: cfg.Domain, CacheLimits: cfg.CacheLimits, ServiceLimits: cfg.ServiceLimits,
+	return &NonSecretConfig{
+		Domain: cfg.Domain, CacheLimits: cfg.CacheLimits, ServiceLimits: cfg.ServiceLimits,
 		DNSCache: cfg.DNSCache, Kerberos: cfg.Kerberos, UpstreamLDAP: UpstreamSettings{
 			Server: cfg.LDAP.Server, BaseDN: cfg.LDAP.BaseDN, Protection: cfg.LDAP.Protection, UseTLS: cfg.LDAP.UseTLS,
 			TLSCAFile: cfg.LDAP.TLSCAFile, TLSRevocation: cfg.LDAP.TLSRevocation,
-			DisableReadHedge: cfg.LDAP.DisableReadHedge, PageSize: cfg.LDAP.PageSize}}
+			DisableReadHedge: cfg.LDAP.DisableReadHedge, PageSize: cfg.LDAP.PageSize,
+		},
+	}
 }
 
 type ServiceView struct {

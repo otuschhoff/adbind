@@ -40,6 +40,7 @@ func (s *nativeSession) attributes(ctx context.Context) (attributes, error) {
 func (s *nativeSession) wrap(body []byte, confidential bool, sequence uint32) ([]byte, error) {
 	return s.owned.Wrap(body, confidential, sequence)
 }
+
 func (s *nativeSession) unwrap(body []byte, sequence uint32) ([]byte, bool, error) {
 	return s.owned.Unwrap(body, sequence)
 }

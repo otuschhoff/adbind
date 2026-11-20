@@ -14,8 +14,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 type diskStore struct {

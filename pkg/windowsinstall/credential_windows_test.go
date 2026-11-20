@@ -76,9 +76,11 @@ func TestW14CurrentUserMachineTGT(t *testing.T) {
 		})
 	}
 	t.Run("protected-live-domain", func(t *testing.T) {
-		config := domain.Config{DNSDomain: *nativeDomain, KerberosKeytab: *nativeKeytab, KerberosPrincipal: identity.Principal,
+		config := domain.Config{
+			DNSDomain: *nativeDomain, KerberosKeytab: *nativeKeytab, KerberosPrincipal: identity.Principal,
 			Protection: "gss_seal", ExternalInfrastructure: true, IsolatedKerberos: true, FollowDiscovery: true,
-			LDAPProxyReads: true, DisableLDAPAutoRefresh: true}
+			LDAPProxyReads: true, DisableLDAPAutoRefresh: true,
+		}
 		current, err := domain.New(config)
 		if err != nil {
 			t.Fatal(err)

@@ -78,17 +78,18 @@ func TestTransactionCancellationAndIncompleteRollback(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cause, rollbackFailure := errors.New("apply"), errors.New("restore")
 	called := 0
-	tx := Transaction{Actions: []Action{
-		{Name: "first", Apply: func(context.Context) (Undo, error) {
-			return func(ctx context.Context) error {
-				called++
-				if ctx.Err() != nil {
-					t.Fatal(ctx.Err())
-				}
-				return nil
-			}, nil
-		}},
-	},
+	tx := Transaction{
+		Actions: []Action{
+			{Name: "first", Apply: func(context.Context) (Undo, error) {
+				return func(ctx context.Context) error {
+					called++
+					if ctx.Err() != nil {
+						t.Fatal(ctx.Err())
+					}
+					return nil
+				}, nil
+			}},
+		},
 		Verify: func(context.Context) error { cancel(); return cause },
 	}
 	if !errors.Is(tx.Run(ctx), cause) || called != 1 {
@@ -107,7 +108,8 @@ func TestTransactionCancellationAndIncompleteRollback(t *testing.T) {
 
 func TestTransactionRejectsInvalidPlansBeforeMutation(t *testing.T) {
 	for _, tx := range []Transaction{
-		{}, {Verify: func(context.Context) error { return nil }},
+		{},
+		{Verify: func(context.Context) error { return nil }},
 		{Actions: []Action{{Name: "a"}}, Verify: func(context.Context) error { return nil }},
 		{RollbackTimeout: time.Hour, Actions: []Action{{Name: "a", Apply: func(context.Context) (Undo, error) {
 			t.Fatal("invalid transaction mutated state")

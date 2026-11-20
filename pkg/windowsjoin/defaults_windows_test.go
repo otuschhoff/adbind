@@ -46,6 +46,7 @@ func TestWindowsJoinPhysicalDNSDomainRead(t *testing.T) {
 		t.Fatal("native host DNS domain detection failed", err)
 	}
 }
+
 func TestWindowsJoinExplicitResolutionIsLocalAndResumePinned(t *testing.T) {
 	o := testOptions()
 	resolved, err := ResolveWindowsOptions(t.Context(), o, nil)

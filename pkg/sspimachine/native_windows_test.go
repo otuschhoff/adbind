@@ -5,8 +5,9 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 func TestSSPIMachineDomainABILayout(t *testing.T) {
@@ -17,8 +18,10 @@ func TestSSPIMachineDomainABILayout(t *testing.T) {
 }
 
 func TestSSPINativeProviderRejectsOrdinaryProcessBeforeCredentials(t *testing.T) {
-	opts := Options{Domain: "example.test", DC: "dc.example.test", Protection: "gss_seal",
-		ServiceName: "adbind-w19-offline-test"}
+	opts := Options{
+		Domain: "example.test", DC: "dc.example.test", Protection: "gss_seal",
+		ServiceName: "adbind-w19-offline-test",
+	}
 	sid, err := windowsplatform.ServiceSID(opts.ServiceName)
 	if err != nil {
 		t.Fatal(err)

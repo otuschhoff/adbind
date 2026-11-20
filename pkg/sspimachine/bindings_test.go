@@ -18,8 +18,10 @@ func TestSSPIEndpointChannelBindingLayoutAndSignatureHashes(t *testing.T) {
 	for _, algorithm := range []x509.SignatureAlgorithm{x509.SHA1WithRSA, x509.SHA256WithRSA, x509.ECDSAWithSHA384, x509.SHA512WithRSAPSS} {
 		cert := *leaf
 		cert.SignatureAlgorithm = algorithm
-		state := &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13,
-			PeerCertificates: []*x509.Certificate{&cert}, VerifiedChains: [][]*x509.Certificate{{&cert, ca.Certificate}}}
+		state := &tls.ConnectionState{
+			HandshakeComplete: true, Version: tls.VersionTLS13,
+			PeerCertificates: []*x509.Certificate{&cert}, VerifiedChains: [][]*x509.Certificate{{&cert, ca.Certificate}},
+		}
 		binding, err := channelBindings(state, "dc.example.test")
 		if err != nil {
 			t.Fatal(err)
@@ -61,15 +63,19 @@ func TestSSPIChannelBindingRequiresActualVerifiedPeer(t *testing.T) {
 			s.PeerCertificates, s.VerifiedChains = []*x509.Certificate{&copy}, [][]*x509.Certificate{{&copy}}
 		},
 	} {
-		state := &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS12,
-			PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf, ca.Certificate}}}
+		state := &tls.ConnectionState{
+			HandshakeComplete: true, Version: tls.VersionTLS12,
+			PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf, ca.Certificate}},
+		}
 		mutate(state)
 		if _, err := channelBindings(state, "dc.example.test"); err == nil {
 			t.Fatal("unverified/unsupported TLS binding accepted")
 		}
 	}
-	state := &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS12,
-		PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}}}
+	state := &tls.ConnectionState{
+		HandshakeComplete: true, Version: tls.VersionTLS12,
+		PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}},
+	}
 	if _, err := channelBindings(state, "other.example.test"); err == nil {
 		t.Fatal("wrong-host TLS binding accepted")
 	}

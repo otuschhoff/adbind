@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/testcert"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	krbgss "github.com/otuschhoff/gokrb5/v8/gssapi"
@@ -81,6 +82,7 @@ func (s *fakeSession) wrap(body []byte, confidential bool, sequence uint32) ([]b
 	}
 	return token, err
 }
+
 func (s *fakeSession) unwrap(body []byte, sequence uint32) ([]byte, bool, error) {
 	if sequence != s.receive {
 		return nil, false, errors.New("incorrect native receiver sequence")
@@ -91,6 +93,7 @@ func (s *fakeSession) unwrap(body []byte, sequence uint32) ([]byte, bool, error)
 	}
 	return plain, confidential, err
 }
+
 func (s *fakeSession) close() error {
 	s.closeCount++
 	return s.closeErr
@@ -108,11 +111,14 @@ func fakeMachine(t *testing.T) (Options, *fakeProvider) {
 		t.Fatal(err)
 	}
 	opts := Options{Domain: "example.test", DC: "dc.example.test", ServiceName: "adbind-fixture", Protection: "gss_seal"}
-	return opts, &fakeProvider{identity: Identity{Domain: opts.Domain, FlatDomain: "EXAMPLE", Computer: "HOST", ServiceSID: "synthetic-service-sid"},
+	return opts, &fakeProvider{
+		identity: Identity{Domain: opts.Domain, FlatDomain: "EXAMPLE", Computer: "HOST", ServiceSID: "synthetic-service-sid"},
 		session: &fakeSession{codec: client, peer: peer, iterations: 2, proof: attributes{
 			Package: "Kerberos", Client: "HOST$@EXAMPLE.TEST", Server: "ldap/dc.example.test@EXAMPLE.TEST",
 			Mutual: true, Replay: true, Sequence: true, Integrity: true, Confidential: true,
-			Trailer: 60, KeyBits: 256, Expires: time.Now().Add(time.Hour)}}}
+			Trailer: 60, KeyBits: 256, Expires: time.Now().Add(time.Hour),
+		}},
+	}
 }
 
 func newFakeClient(t *testing.T, opts Options, provider *fakeProvider) *Client {
@@ -121,8 +127,10 @@ func newFakeClient(t *testing.T, opts Options, provider *fakeProvider) *Client {
 	if opts.Protection == "tls" {
 		ca := testcert.NewAuthority(t, nil)
 		cert := ca.Server(t, opts.DC, nil).Leaf
-		state = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS12,
-			PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert, ca.Certificate}}}
+		state = &tls.ConnectionState{
+			HandshakeComplete: true, Version: tls.VersionTLS12,
+			PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert, ca.Certificate}},
+		}
 	}
 	client, err := acquire(t.Context(), opts, state, provider)
 	if err != nil {

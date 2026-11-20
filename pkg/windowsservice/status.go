@@ -84,10 +84,12 @@ func validName(name string) error {
 }
 
 func makeStatus(name, instance, phase string, report Report) Status {
-	status := Status{SchemaVersion: 1, Name: name, Instance: instance, ProcessID: os.Getpid(),
+	status := Status{
+		SchemaVersion: 1, Name: name, Instance: instance, ProcessID: os.Getpid(),
 		ProcessState: phase, Readiness: "unavailable", Generation: report.Generation,
 		Logging: report.Logging, CredentialsVerified: report.CredentialsVerified, ServiceSID: report.ServiceSID,
-		LDAPMetrics: report.LDAPMetrics}
+		LDAPMetrics: report.LDAPMetrics,
+	}
 	status.Policy, status.Revision = report.Policy, report.Revision
 	status.ReloadPreparing, status.ReloadFailed, status.RetiredGenerations = report.ReloadPreparing, report.ReloadFailed, report.RetiredGenerations
 	for _, dc := range report.DCs {
@@ -95,15 +97,19 @@ func makeStatus(name, instance, phase string, report Report) Status {
 			status.DCsOmitted++
 			continue
 		}
-		status.DCs = append(status.DCs, DCStatus{Host: dc.Host, Role: dc.Role, State: dc.Status, Reason: dc.Reason,
-			Generation: dc.Generation, Revision: dc.Revision, At: dc.At.UTC(), NextProbe: dc.NextProbe.UTC()})
+		status.DCs = append(status.DCs, DCStatus{
+			Host: dc.Host, Role: dc.Role, State: dc.Status, Reason: dc.Reason,
+			Generation: dc.Generation, Revision: dc.Revision, At: dc.At.UTC(), NextProbe: dc.NextProbe.UTC(),
+		})
 	}
 	bound, enabled := 0, 0
 	roles := make(map[dcrouter.DCRole]bool)
 	for _, endpoint := range report.Listeners.Endpoints {
-		status.Listeners = append(status.Listeners, EndpointStatus{Service: endpoint.Service, Address: endpoint.Address,
+		status.Listeners = append(status.Listeners, EndpointStatus{
+			Service: endpoint.Service, Address: endpoint.Address,
 			Transport: endpoint.Transport, State: endpoint.State, RetryCount: endpoint.RetryCount,
-			ErrorCode: endpoint.ErrorCode, NextRetry: endpoint.NextRetry.UTC()})
+			ErrorCode: endpoint.ErrorCode, NextRetry: endpoint.NextRetry.UTC(),
+		})
 		if endpoint.State != "disabled" {
 			enabled++
 			switch endpoint.Service {

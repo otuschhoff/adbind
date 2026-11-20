@@ -6,9 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
-	"golang.org/x/sys/windows"
 )
 
 func setFileDACL(t *testing.T, path, sddl string) {

@@ -245,8 +245,10 @@ func parse(public, key []byte, now time.Time, generated bool, path string) (Mate
 	}
 	certificate.Leaf = leaf
 	fingerprint := sha256.Sum256(leaf.Raw)
-	return Material{Certificate: certificate, PublicPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw}), Fingerprint: hex.EncodeToString(fingerprint[:]), Expires: leaf.NotAfter,
-		RenewalDue: !now.Before(leaf.NotAfter.Add(-14 * 24 * time.Hour)), Generated: generated, Path: path}, nil
+	return Material{
+		Certificate: certificate, PublicPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw}), Fingerprint: hex.EncodeToString(fingerprint[:]), Expires: leaf.NotAfter,
+		RenewalDue: !now.Before(leaf.NotAfter.Add(-14 * 24 * time.Hour)), Generated: generated, Path: path,
+	}, nil
 }
 
 func localNames(opts Options) (string, []net.IP, error) {
@@ -295,9 +297,11 @@ func generate(opts Options, now time.Time) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	template := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "adbind local LDAP"}, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(90 * 24 * time.Hour),
+	template := &x509.Certificate{
+		SerialNumber: serial, Subject: pkix.Name{CommonName: "adbind local LDAP"}, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(90 * 24 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{"localhost", host},
-		IPAddresses: addresses}
+		IPAddresses: addresses,
+	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
 		return nil, nil, err

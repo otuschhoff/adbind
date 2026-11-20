@@ -2,6 +2,7 @@ package sspimachine
 
 import (
 	"crypto/tls"
+
 	core "github.com/otuschhoff/adbind/ad/compat/sspi"
 )
 

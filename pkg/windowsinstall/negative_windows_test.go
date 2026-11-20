@@ -32,19 +32,19 @@ func qualifyNativeNegativeInputs(t *testing.T, original Options, fixtureRoot, bo
 				opts.Principal = "ABSENT-W14$@" + strings.ToUpper(*nativeDomain)
 			case "corrupt-keytab":
 				opts.Keytab = filepath.Join(fixtureRoot, "corrupt.keytab")
-				if err := os.WriteFile(opts.Keytab, []byte("not a keytab"), 0600); err != nil {
+				if err := os.WriteFile(opts.Keytab, []byte("not a keytab"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "deadline":
 				opts.Timeout = time.Nanosecond
 			case "unreachable-kdc":
 				opts.Config = filepath.Join(fixtureRoot, "unreachable.yaml")
-				if err := os.WriteFile(opts.Config, []byte(body+"kerberos:\n  kdc_override: 127.0.0.1:1\n"), 0600); err != nil {
+				if err := os.WriteFile(opts.Config, []byte(body+"kerberos:\n  kdc_override: 127.0.0.1:1\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				opts.Timeout = 5 * time.Second
 			case "unowned-root":
-				if err := os.Mkdir(paths.DataDir, 0700); err != nil {
+				if err := os.Mkdir(paths.DataDir, 0o700); err != nil {
 					t.Fatal(err)
 				}
 			case "reparse-root":

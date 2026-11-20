@@ -39,9 +39,11 @@ func ForegroundSource(path string, override func(*config.Config)) reconfigure.So
 			return reconfigure.Snapshot{}, err
 		}
 		seen := map[string]bool{path: true}
-		for _, path := range []string{settings.KeytabPath, cfg.LDAP.TLSCAFile,
+		for _, path := range []string{
+			settings.KeytabPath, cfg.LDAP.TLSCAFile,
 			settings.LDAP.TLSCertificate, settings.LDAP.TLSPrivateKey,
-			settings.Logging.SyslogCAFile, settings.Logging.SyslogCertFile, settings.Logging.SyslogKeyFile} {
+			settings.Logging.SyslogCAFile, settings.Logging.SyslogCertFile, settings.Logging.SyslogKeyFile,
+		} {
 			if path == "" || seen[path] {
 				continue
 			}
@@ -94,8 +96,10 @@ func RunProxyForeground(ctx context.Context, source reconfigure.Source, opts Ins
 		return err
 	}
 	opts.Generation = 1
-	return RunForeground(ctx, Options{Name: opts.Name, StateDirectory: opts.StateDirectory,
-		StartTimeout: 30 * time.Second, ShutdownTimeout: snapshot.Config.ServiceLimits.WithDefaults().ShutdownTimeout},
+	return RunForeground(ctx, Options{
+		Name: opts.Name, StateDirectory: opts.StateDirectory,
+		StartTimeout: 30 * time.Second, ShutdownTimeout: snapshot.Config.ServiceLimits.WithDefaults().ShutdownTimeout,
+	},
 		func(ctx context.Context) (Engine, error) {
 			return prepareProxy(ctx, snapshot.Config, opts, source)
 		})

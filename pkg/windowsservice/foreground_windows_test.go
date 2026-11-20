@@ -40,7 +40,7 @@ func TestForegroundSourcePrivateIdentityAndRejectedCredentialReplacement(t *test
 	}
 	path := filepath.Join(root, "config.yaml")
 	yaml := fmt.Sprintf("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {keytab: '%s'}\n", key)
-	if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	source := ForegroundSource(path, nil)
@@ -48,7 +48,7 @@ func TestForegroundSourcePrivateIdentityAndRejectedCredentialReplacement(t *test
 	if err != nil || original.Config == nil || original.Config.Kerberos.Principal != "FIXTURE$@EXAMPLE.TEST" {
 		t.Fatal("private source did not resolve its usable machine identity", err)
 	}
-	if err := os.WriteFile(key, []byte("corrupt replacement"), 0600); err != nil {
+	if err := os.WriteFile(key, []byte("corrupt replacement"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := source(t.Context()); err == nil {

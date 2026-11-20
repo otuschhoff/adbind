@@ -27,13 +27,13 @@ func qualifyNativeObsoleteInputs(t *testing.T, opts Options, paths windowsplatfo
 	}
 	defer clear(private)
 	cert, key := filepath.Join(fixtureRoot, "optional.pem"), filepath.Join(fixtureRoot, "optional.key")
-	if err := errors.Join(os.WriteFile(cert, public, 0600), os.WriteFile(key, private, 0600)); err != nil {
+	if err := errors.Join(os.WriteFile(cert, public, 0o600), os.WriteFile(key, private, 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	originalConfig := opts.Config
 	opts.Config = filepath.Join(fixtureRoot, "optional.yaml")
 	// Disabled TLS syslog copies explicit inputs but never contacts a collector.
-	if err := os.WriteFile(opts.Config, []byte(body+"logging:\n  syslog:\n    enabled: false\n    transport: tls\n    tls_certificate: '"+cert+"'\n    tls_private_key: '"+key+"'\n"), 0600); err != nil {
+	if err := os.WriteFile(opts.Config, []byte(body+"logging:\n  syslog:\n    enabled: false\n    transport: tls\n    tls_certificate: '"+cert+"'\n    tls_private_key: '"+key+"'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := enableNative(t.Context(), opts, paths, nil); err != nil {

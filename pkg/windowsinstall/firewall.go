@@ -89,10 +89,12 @@ func firewallPlan(p *Plan) (map[string]firewallRule, error) {
 			} else if transport != "tcp" {
 				return nil, errors.New("firewall supports only TCP and UDP")
 			}
-			rule := firewallRule{Description: owner, Grouping: owner + ":" + p.Name,
+			rule := firewallRule{
+				Description: owner, Grouping: owner + ":" + p.Name,
 				ApplicationName: filepath.Join(p.Paths.InstallDir, "adbind.exe"), ServiceName: p.Name,
 				LocalAddresses: local, RemoteAddresses: strings.Join(listener.clients, ","), LocalPorts: strconv.Itoa(listener.port),
-				Protocol: protocol, Direction: 1, Action: 1, Profiles: 0x7fffffff, Enabled: true}
+				Protocol: protocol, Direction: 1, Action: 1, Profiles: 0x7fffffff, Enabled: true,
+			}
 			body, err := json.Marshal(rule)
 			if err != nil {
 				return nil, err

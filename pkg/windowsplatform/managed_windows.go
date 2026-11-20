@@ -185,8 +185,10 @@ func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDi
 		if nameErr != nil {
 			return nil, created, nameErr
 		}
-		attributes := windows.OBJECT_ATTRIBUTES{Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
-			RootDirectory: dir.Handle(), ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE}
+		attributes := windows.OBJECT_ATTRIBUTES{
+			Length:        uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
+			RootDirectory: dir.Handle(), ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE,
+		}
 		disposition := uint32(windows.FILE_OPEN)
 		if create && index == len(parts)-1 {
 			disposition = windows.FILE_OPEN_IF
@@ -245,8 +247,10 @@ func (d *ManagedDirectory) openFile(name string, create, writable, executable bo
 	if err != nil {
 		return nil, err
 	}
-	attributes := windows.OBJECT_ATTRIBUTES{Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
-		RootDirectory: d.Handle(), ObjectName: text, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE}
+	attributes := windows.OBJECT_ATTRIBUTES{
+		Length:        uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
+		RootDirectory: d.Handle(), ObjectName: text, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE,
+	}
 	disposition, access := uint32(windows.FILE_OPEN), uint32(windows.GENERIC_READ|windows.READ_CONTROL|windows.SYNCHRONIZE)
 	if create {
 		attributes.SecurityDescriptor, err = managedDescriptor(d.sid, false, writable, executable)

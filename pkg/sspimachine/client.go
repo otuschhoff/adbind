@@ -399,8 +399,10 @@ func (c *Client) Identity() (credentialbackend.Identity, error) {
 	if !time.Now().Before(c.expires) {
 		return credentialbackend.Identity{}, c.fail(errors.New("SSPI machine identity has expired"))
 	}
-	return credentialbackend.Identity{Backend: credentialbackend.SSPI, Principal: c.identity.Principal(),
-		ObjectSID: c.objectSID, ObjectGUID: c.objectGUID}, nil
+	return credentialbackend.Identity{
+		Backend: credentialbackend.SSPI, Principal: c.identity.Principal(),
+		ObjectSID: c.objectSID, ObjectGUID: c.objectGUID,
+	}, nil
 }
 
 func (c *Client) String() string {

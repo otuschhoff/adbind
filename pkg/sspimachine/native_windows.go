@@ -3,14 +3,13 @@ package sspimachine
 import (
 	"context"
 	"errors"
-
 	"runtime"
 	"strings"
-
 	"unsafe"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 var (
@@ -112,5 +111,4 @@ func (nativeProvider) acquire(ctx context.Context, opts Options) (_ session, _ I
 		return nil, Identity{}, err
 	}
 	return owner, identity, nil
-
 }

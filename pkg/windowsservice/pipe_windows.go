@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"github.com/Microsoft/go-winio"
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 func PipeName(name string) (string, error) {
@@ -84,8 +85,10 @@ func openPlatform(r *runtimeOwner) (io.Closer, error) {
 	if err != nil {
 		return nil, err
 	}
-	listener, err := winio.ListenPipe(name, &winio.PipeConfig{SecurityDescriptor: descriptor,
-		InputBufferSize: 4096, OutputBufferSize: 4096})
+	listener, err := winio.ListenPipe(name, &winio.PipeConfig{
+		SecurityDescriptor: descriptor,
+		InputBufferSize:    4096, OutputBufferSize: 4096,
+	})
 	if err != nil {
 		return nil, errors.Join(err, state.Close())
 	}

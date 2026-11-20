@@ -21,21 +21,24 @@ import (
 	"unsafe"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/pkg/credentialbackend"
-	"github.com/otuschhoff/adbind/pkg/ldaptransport"
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
-var qualificationLive = flag.String("w19-consent", "", "Explicit temporary-service-and-read-only-ad qualification consent")
-var qualificationDomain = flag.String("w19-domain", "", "Approved canonical AD DNS domain")
-var qualificationDCs = flag.String("w19-dcs", "", "Comma-separated explicitly approved DC DNS names")
-var qualificationHash = flag.String("w19-exe-sha256", "", "Trusted SHA-256 of this qualification executable")
-var qualificationService = flag.String("w19-service", "", "Internal SCM helper identity; never a production instance")
-var qualificationData = flag.String("w19-data", "", "Internal SCM helper evidence directory")
+var (
+	qualificationLive    = flag.String("w19-consent", "", "Explicit temporary-service-and-read-only-ad qualification consent")
+	qualificationDomain  = flag.String("w19-domain", "", "Approved canonical AD DNS domain")
+	qualificationDCs     = flag.String("w19-dcs", "", "Comma-separated explicitly approved DC DNS names")
+	qualificationHash    = flag.String("w19-exe-sha256", "", "Trusted SHA-256 of this qualification executable")
+	qualificationService = flag.String("w19-service", "", "Internal SCM helper identity; never a production instance")
+	qualificationData    = flag.String("w19-data", "", "Internal SCM helper evidence directory")
+)
 
 var processHandleCount = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessHandleCount")
 
@@ -537,8 +540,10 @@ func TestW19NativeMachineQualification(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	service, err := manager.CreateService(name, image, mgr.Config{ServiceType: windows.SERVICE_WIN32_OWN_PROCESS,
-		StartType: mgr.StartManual, ErrorControl: mgr.ErrorNormal, ServiceStartName: `NT SERVICE\` + name},
+	service, err := manager.CreateService(name, image, mgr.Config{
+		ServiceType: windows.SERVICE_WIN32_OWN_PROCESS,
+		StartType:   mgr.StartManual, ErrorControl: mgr.ErrorNormal, ServiceStartName: `NT SERVICE\` + name,
+	},
 		"-test.run=^TestW19SCMProcess$", "-test.timeout=120s", "-w19-consent="+qualificationConsent,
 		"-w19-domain="+*qualificationDomain, "-w19-dcs="+*qualificationDCs, "-w19-service="+name,
 		"-w19-data="+filepath.Join(root, "data"))

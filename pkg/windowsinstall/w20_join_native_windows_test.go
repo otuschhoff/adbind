@@ -19,16 +19,19 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"golang.org/x/sys/windows"
+
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/windowsjoin"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
-	"golang.org/x/sys/windows"
 )
 
-var w20ServiceConsent = flag.String("w20-service-consent", "", "Manual isolated adbind-w20-t01 service qualification with retained dedicated credentials and read-only discovered DCs")
-var w20ServiceBinary = flag.String("w20-service-binary", "", "Explicit protected qualification adbind executable")
-var w20ServiceControl = flag.String("w20-service-adctl", "", "Explicit protected qualification adctl executable")
+var (
+	w20ServiceConsent = flag.String("w20-service-consent", "", "Manual isolated adbind-w20-t01 service qualification with retained dedicated credentials and read-only discovered DCs")
+	w20ServiceBinary  = flag.String("w20-service-binary", "", "Explicit protected qualification adbind executable")
+	w20ServiceControl = flag.String("w20-service-adctl", "", "Explicit protected qualification adctl executable")
+)
 
 func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 	if *w20ServiceConsent == "" {
@@ -128,7 +131,7 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 		"ldap_proxy:\n  search_bases: ['CN=Computers,DC=eu,DC=example,DC=com']\n" +
 		"  allowed_attributes: [objectGUID, objectSid, sAMAccountName, objectClass]\n" +
 		"logging:\n  file: {enabled: true}\n")
-	if err := os.WriteFile(cfg, body, 0600); err != nil {
+	if err := os.WriteFile(cfg, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	run := func(arguments ...string) []byte {

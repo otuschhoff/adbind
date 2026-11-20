@@ -48,8 +48,10 @@ func TestSuppliedCertificateCryptographicAndUsageChecks(t *testing.T) {
 		{"mismatched-key", func(*x509.Certificate) {}, false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
-				KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{"localhost"}}
+			template := &x509.Certificate{
+				SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+				KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{"localhost"},
+			}
 			test.edit(template)
 			var key crypto.Signer = strong
 			if test.weak {
@@ -93,13 +95,13 @@ func TestUnixPrivateInputsRejectSymlinksAndPermissions(t *testing.T) {
 	if _, err := readPrivate(link); err == nil {
 		t.Fatal("symlink private input accepted")
 	}
-	if err := os.Chmod(material.Path, 0644); err != nil {
+	if err := os.Chmod(material.Path, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readPrivate(material.Path); err == nil {
 		t.Fatal("publicly readable key accepted")
 	}
-	if err := os.Chmod(material.Path, 0400); err != nil {
+	if err := os.Chmod(material.Path, 0o400); err != nil {
 		t.Fatal(err)
 	}
 	opts.CertificateFile, opts.KeyFile, opts.Directory = material.Path, material.Path, ""

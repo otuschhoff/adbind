@@ -10,8 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 func TestAdminPublicationNativePolicy(t *testing.T) {

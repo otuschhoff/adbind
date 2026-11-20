@@ -12,16 +12,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
 	"golang.org/x/term"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
-var w20Consent = flag.String("w20-consent", "", "Explicit manually elevated disposable-account lifecycle consent")
-var w20User = flag.String("w20-user", "", "Explicit delegated AD authority UPN; password is read only from the terminal")
-var w20HostPreflight = flag.Bool("w20-host-preflight", false, "Read-only local Windows domain/host proof; no AD access or authority input")
-var w20ResumeRetained = flag.Bool("w20-resume-retained", false, "Manually validate and publish only the exact retained disposable operation; no AD credential writes")
-var w20ContinueRetained = flag.Bool("w20-continue-retained", false, "Manually continue the exact retained lab campaign after proven publication; never recreate account A")
+var (
+	w20Consent          = flag.String("w20-consent", "", "Explicit manually elevated disposable-account lifecycle consent")
+	w20User             = flag.String("w20-user", "", "Explicit delegated AD authority UPN; password is read only from the terminal")
+	w20HostPreflight    = flag.Bool("w20-host-preflight", false, "Read-only local Windows domain/host proof; no AD access or authority input")
+	w20ResumeRetained   = flag.Bool("w20-resume-retained", false, "Manually validate and publish only the exact retained disposable operation; no AD credential writes")
+	w20ContinueRetained = flag.Bool("w20-continue-retained", false, "Manually continue the exact retained lab campaign after proven publication; never recreate account A")
+)
 
 type failedPublication struct{ Store }
 
@@ -79,8 +82,10 @@ func TestW20ManualLifecycle(t *testing.T) {
 		Cases         []nativeCase `json:"cases"`
 		Complete      bool         `json:"complete"`
 		Cleanup       string       `json:"cleanup"`
-	}{SchemaVersion: 1, Host: "LABD1-NODE01", DC: "labd1dc01.eu.example.com",
-		Root: root, Cleanup: "administrator_cleanup_required; no automatic account deletion"}
+	}{
+		SchemaVersion: 1, Host: "LABD1-NODE01", DC: "labd1dc01.eu.example.com",
+		Root: root, Cleanup: "administrator_cleanup_required; no automatic account deletion",
+	}
 	defer func() {
 		encoded, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
@@ -117,9 +122,11 @@ func TestW20ManualLifecycle(t *testing.T) {
 	}()
 	options := func(account string) Options {
 		sub := filepath.Join(root, strings.TrimSuffix(account, "$"))
-		return Options{Domain: "eu.example.com", Server: report.DC, Account: account,
+		return Options{
+			Domain: "eu.example.com", Server: report.DC, Account: account,
 			OU: "CN=Computers,DC=eu,DC=example,DC=com", User: *w20User, Timeout: time.Minute,
-			Keytab: filepath.Join(sub, "machine.keytab"), OwnershipRecord: filepath.Join(sub, "ownership.json")}
+			Keytab: filepath.Join(sub, "machine.keytab"), OwnershipRecord: filepath.Join(sub, "ownership.json"),
+		}
 	}
 	run := func(name string, o Options, expected string) Result {
 		t.Helper()
@@ -260,9 +267,11 @@ func TestW20ManualRetainedResume(t *testing.T) {
 	if err != nil || !strings.EqualFold(host, "LABD1-NODE01") {
 		t.Fatal("retained resume is restricted to the consenting host", err)
 	}
-	o := Options{Domain: "eu.example.com", Server: "labd1dc01.eu.example.com", User: *w20User,
+	o := Options{
+		Domain: "eu.example.com", Server: "labd1dc01.eu.example.com", User: *w20User,
 		Timeout: time.Minute, Resume: "7f4db0e21351bde02b06b0bda444011c",
-		OwnershipRecord: `C:\ProgramData\adbind-w20-4924-1791825932236428400\ADBW20T01\ownership.json`}
+		OwnershipRecord: `C:\ProgramData\adbind-w20-4924-1791825932236428400\ADBW20T01\ownership.json`,
+	}
 	store, err := openDiskStore(o, false)
 	if err != nil {
 		t.Fatal("retained protected directory unavailable", err)
