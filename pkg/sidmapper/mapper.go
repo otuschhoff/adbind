@@ -33,6 +33,10 @@ func (m *Mapper) search(filter, attribute string) (*ldap.Entry, error) {
 	if result == nil {
 		return nil, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrInvalidMapping}
 	}
+	if len(result.Referrals) != 0 {
+		return nil, fmt.Errorf("identity mapping search returned a referral: %w",
+			&ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrInvalidMapping})
+	}
 	return ldapattr.SingleEntry(result.Entries, attribute)
 }
 
