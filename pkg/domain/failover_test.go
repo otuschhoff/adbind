@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
@@ -177,6 +178,86 @@ func TestLDAPFailoverCanceledDuringRecovery(t *testing.T) {
 	checkLDAPFailoverCanceledBeforeDispatch(ctx, t, d, cause)
 	if recoveries != 1 {
 		t.Fatalf("recovery attempts = %d, want 1", recoveries)
+	}
+}
+
+func TestLDAPReadHedgeAbandonsUnstartedProbe(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := setupFailoverCancellationDomain(t)
+		candidate := ldapClientCandidate{fqdn: "probe.test", client: &ldapclient.ADClient{}}
+		d.dcClients[candidate.fqdn] = candidate.client
+		role := dcrouter.DCRoleLDAP
+		first, ok := d.router.BeginAttempt(candidate.fqdn, role)
+		if !ok {
+			t.Fatal("could not seed backoff")
+		}
+		d.router.FinishAttempt(first, syscall.ECONNRESET)
+		before := d.router.Health(candidate.fqdn, role)
+		time.Sleep(time.Until(before.NextProbe))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result, err := hedgeLDAPReads(ctx, func() (func(context.Context) (bool, error), func()) {
+			attempt, release := d.reserveLDAPRead(candidate)
+			if release == nil {
+				t.Fatal("could not reserve the backoff probe")
+			}
+			abandon := sync.OnceFunc(func() {
+				d.router.FinishAttempt(attempt, context.Canceled)
+				release()
+			})
+			t.Cleanup(abandon)
+			cancel()
+			return func(context.Context) (bool, error) { return true, nil }, abandon
+		}, -1)
+		if result.Attempts != 0 || result.Value || !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled reservation started work: %+v, %v", result, err)
+		}
+		checkAbandonedLDAPProbe(t, d, candidate, before)
+	})
+}
+
+func checkAbandonedLDAPProbe(t *testing.T, d *Domain, candidate ldapClientCandidate, before dcrouter.HealthSnapshot) {
+	t.Helper()
+	if borrowers := d.ldapBorrowers[candidate.client]; borrowers != 0 {
+		t.Errorf("unstarted read retained %d client lease(s)", borrowers)
+	}
+	role := dcrouter.DCRoleLDAP
+	if after := d.router.Health(candidate.fqdn, role); after != before {
+		t.Errorf("unstarted read published health feedback: before=%+v after=%+v", before, after)
+	}
+	probe, admitted := d.router.BeginAttempt(candidate.fqdn, role)
+	if !admitted {
+		t.Fatal("unstarted read retained the health probe")
+	}
+	d.router.FinishAttempt(probe, context.Canceled)
+}
+
+func TestLDAPReadHedgeKeepsStartedAttemptOwnership(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var runs atomic.Int32
+	var abandoned []int
+	var admissions int
+	next := func() (func(context.Context) (bool, error), func()) {
+		admissions++
+		number := admissions
+		if number == 2 {
+			cancel()
+		}
+		return func(context.Context) (bool, error) {
+			runs.Add(1)
+			return false, syscall.ECONNRESET
+		}, func() { abandoned = append(abandoned, number) }
+	}
+	result, err := hedgeLDAPReads(ctx, next, -1)
+	if !errors.Is(err, context.Canceled) || result.Value || result.Attempts != 1 || runs.Load() != 1 {
+		t.Fatalf("unexpected canceled failover: result=%+v runs=%d err=%v", result, runs.Load(), err)
+	}
+	if len(abandoned) != 1 || abandoned[0] != 2 {
+		t.Fatalf("abandoned admissions = %v, want only the second", abandoned)
 	}
 }
 

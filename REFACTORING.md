@@ -2610,6 +2610,32 @@ proxy passed, as did twenty focused race repetitions. Go diagnostics,
 scoped vet, Linux command builds, Windows amd64 compile-only tests,
 and Linux/Windows changed-line lint passed.
 
+#### Legacy LDAP read reservations abandoned before launch
+
+At `9f62006`, the [domain LDAP read coordinator](pkg/domain/domain.go)
+borrowed the selected client and reserved a router attempt before
+handing the work to the hedge runner. If cancellation stopped the
+runner between reservation and worker launch, the worker never ran
+its cleanup. This could strand the client lease and leave a backoff
+probe marked in progress.
+
+The coordinator now releases reservations that no worker claimed,
+after the runner has joined all started workers. It finishes an
+abandoned router attempt as canceled, without publishing an endpoint
+failure or success. Started workers keep their existing cleanup and
+feedback responsibilities; candidate order and retry rules are unchanged.
+
+[Deterministic offline tests](pkg/domain/failover_test.go) reproduced the
+stranded lease and probe, then verified zero started attempts, no
+health change, and immediate probe re-admission. A sequential failover
+control verifies that cleanup is not repeated for a started worker
+when the second reservation is canceled before launch.
+
+Shuffled normal and race suites for the domain, LDAP client, and LDAP
+proxy passed, as did twenty focused race repetitions. Go diagnostics,
+scoped vet, Linux command builds, Windows amd64 compile-only tests,
+and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
