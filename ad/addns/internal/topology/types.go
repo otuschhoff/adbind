@@ -11,6 +11,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 )
 
+// Defaults for discovery and refresh bounds.
 const (
 	DefaultMaxCandidates  = 256
 	DefaultRefresh        = 30 * time.Second
@@ -38,6 +39,7 @@ type Options struct {
 	RequireProbeZone                              bool
 }
 
+// Issue records a failed topology stage and its cause.
 type Issue struct {
 	Stage  string
 	Host   string
@@ -45,6 +47,7 @@ type Issue struct {
 	Cause  error
 }
 
+// Server carries the qualification token and expiry of an endpoint.
 type Server struct {
 	Address                                       netip.AddrPort
 	Token                                         uint64
@@ -59,6 +62,7 @@ type Plan struct {
 	Issues     []Issue
 }
 
+// Snapshot describes the current owner state and selected servers.
 type Snapshot struct {
 	Generation                                                           uint64
 	Closed                                                               bool
@@ -71,6 +75,7 @@ type Snapshot struct {
 	Issues                                                               []Issue
 }
 
+// Result contains the topology view after a refresh request.
 type Result struct {
 	Snapshot
 }
