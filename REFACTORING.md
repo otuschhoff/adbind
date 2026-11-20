@@ -3089,6 +3089,25 @@ shuffled normal and race suites, twenty focused race repetitions,
 Go diagnostics, scoped vet, Linux command builds, Windows amd64
 compile-only tests, and Linux/Windows changed-line lint passed.
 
+#### Reject search references in singleton LDAP lookups
+
+At `f845350`, the shared [singleton validator](pkg/ldapattr/identity.go)
+could accept an entry from an incomplete search. It now rejects replies
+with search references as `ErrInvalidMapping` before counting entries.
+A reference-only reply is not evidence that the identity is absent.
+The SID/POSIX mapper uses the same validator and retains its prior error
+behavior. Reference-free replies, raw LDAP searches, and paging are unchanged.
+
+The [offline membership regression](pkg/sidlookup/incomplete_test.go)
+reproduced success when either the initial SID lookup or the `tokenGroups`
+base read returned an entry with a reference. It checks that neither
+returns SIDs, that the error identifies the affected field, and that
+the initial failure stops the second search. A reference-free control
+still returns both SIDs. Affected shuffled normal and race suites,
+twenty focused race repetitions, Go diagnostics, scoped vet, Linux
+command builds, Windows amd64 compile-only tests, and Linux/Windows
+changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
