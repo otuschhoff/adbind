@@ -3053,6 +3053,25 @@ twenty focused race repetitions, Go diagnostics, scoped vet, Linux
 command builds, Windows amd64 compile-only tests, and Linux/Windows
 changed-line lint passed.
 
+#### Reject incomplete SID and POSIX mapping replies
+
+At `518a171`, the [shared mapper](pkg/sidmapper/mapper.go) could accept a
+matching entry alongside an LDAP search reference as proof of uniqueness.
+The mapper now returns a typed invalid-mapping error on a successful
+search with any references, before inspecting entries or making another
+reverse query. It does not follow references. Complete replies and LDAP
+search errors keep their existing handling.
+
+The [offline regression](pkg/sidmapper/mapper_test.go) reproduced the
+incorrect success on both the POSIX ID and SID reverse searches. It
+checks the typed error and exact search counts, including the complete
+two-search success case. Shuffled normal and race tests for the mapper
+and affected consumers, twenty focused race repetitions, Go diagnostics,
+scoped vet, Linux command builds, Windows amd64 compile-only tests, and
+Linux/Windows changed-line lint passed. The mapper rejects the result
+after the search returns; the persistent searcher can still admit entries
+to the local cache before that validation.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

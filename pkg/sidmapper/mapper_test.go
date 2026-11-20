@@ -73,6 +73,40 @@ func TestMappingPreservesSearchError(t *testing.T) {
 	}
 }
 
+func TestValidateIDRejectsIncompleteSearch(t *testing.T) {
+	const attribute = "uidNumber"
+	const base = "DC=example,DC=test"
+	entry := mappingEntry("1001", "S-1-5-21-5-7-6-1001")
+	for _, tt := range []struct {
+		name        string
+		referralAt  int
+		wantQueries int
+		wantErr     error
+	}{
+		{name: "id lookup has a reference", referralAt: 1, wantQueries: 1, wantErr: ldapattr.ErrInvalidMapping},
+		{name: "sid lookup has a reference", referralAt: 2, wantQueries: 2, wantErr: ldapattr.ErrInvalidMapping},
+		{name: "both replies complete", referralAt: 0, wantQueries: 2, wantErr: nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			queries := 0
+			m := NewMapper(mappingSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				queries++
+				result := ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}
+				if queries == tt.referralAt {
+					result.Referrals = []string{"ldap://other.example.test"}
+				}
+				return &result, nil
+			}), base)
+			if err := m.ValidateID(entry, "user", attribute); !errors.Is(err, tt.wantErr) {
+				t.Errorf("ValidateID error = %v; want %v", err, tt.wantErr)
+			}
+			if queries != tt.wantQueries {
+				t.Errorf("searches = %d; want %d", queries, tt.wantQueries)
+			}
+		})
+	}
+}
+
 func TestDistinctSIDRoundTripsAndIDBounds(t *testing.T) {
 	for _, id := range []uint32{1, 65536, ldapattr.MaxPOSIXID} {
 		sid := fmt.Sprintf("S-1-5-21-5-7-6-%d", id)
