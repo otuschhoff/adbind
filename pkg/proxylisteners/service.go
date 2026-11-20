@@ -139,9 +139,11 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 			if event.Kind == "recovered" {
 				severity = logging.SevInfo
 			}
-			_ = logging.Emit(logging.Event{ID: logging.EventListener, Severity: severity, Component: "listener." + event.Service,
+			_ = logging.Emit(logging.Event{
+				ID: logging.EventListener, Severity: severity, Component: "listener." + event.Service,
 				Endpoint: event.Address.String(), Outcome: event.Kind, ErrorCode: strconv.FormatUint(event.ErrorCode, 10),
-				Message: fmt.Sprintf("transport=%s retries=%d next_retry=%s", event.Transport, event.RetryCount, event.NextRetry.UTC().Format(time.RFC3339Nano))})
+				Message: fmt.Sprintf("transport=%s retries=%d next_retry=%s", event.Transport, event.RetryCount, event.NextRetry.UTC().Format(time.RFC3339Nano)),
+			})
 		}
 	}
 	bind := func(ctx context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {

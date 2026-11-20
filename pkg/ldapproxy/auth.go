@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
@@ -52,9 +53,11 @@ type AuthStats struct {
 func (a *authenticator) snapshot() AuthStats {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	stats := AuthStats{Started: a.stats.started.Load(), Rejected: a.stats.rejected.Load(), Selected: a.stats.selected.Load(), Excluded: a.stats.excluded.Load(),
+	stats := AuthStats{
+		Started: a.stats.started.Load(), Rejected: a.stats.rejected.Load(), Selected: a.stats.selected.Load(), Excluded: a.stats.excluded.Load(),
 		Attempts: a.stats.attempts.Load(), Successes: a.stats.successes.Load(), Negatives: a.stats.negatives.Load(), Unavailable: a.stats.unavailable.Load(),
-		CleanupFailures: a.stats.cleanupFailures.Load(), Active: a.active, RateEntries: len(a.rates), CredentialReasons: make(map[string]uint64)}
+		CleanupFailures: a.stats.cleanupFailures.Load(), Active: a.active, RateEntries: len(a.rates), CredentialReasons: make(map[string]uint64),
+	}
 	for index, reason := range credentialReasons {
 		stats.CredentialReasons[reason] = a.stats.reasons[index].Load()
 	}
@@ -292,8 +295,10 @@ func credentialRejection(err error) bool {
 	return ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials)
 }
 
-var credentialReasons = [...]string{"credentials", "unknown_account", "bad_password", "logon_restriction",
-	"password_expired", "account_disabled", "account_expired", "password_reset_required", "account_locked"}
+var credentialReasons = [...]string{
+	"credentials", "unknown_account", "bad_password", "logon_restriction",
+	"password_expired", "account_disabled", "account_expired", "password_reset_required", "account_locked",
+}
 
 func credentialReason(err error) int {
 	var failure *ldap.Error

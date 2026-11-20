@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
@@ -26,8 +27,10 @@ func TestPagingExpiryAdmissionAndCreditOwnership(t *testing.T) {
 		for range limit {
 			page := ldap.NewControlPaging(1)
 			page.SetCookie([]byte("cursor"))
-			read := &readResult{query: q, result: &ldap.SearchResult{Entries: successfulEntry("one").Entries, Controls: []ldap.Control{page}},
-				lease: &readLease{readSession: session, release: session.Close}}
+			read := &readResult{
+				query: q, result: &ldap.SearchResult{Entries: successfulEntry("one").Entries, Controls: []ldap.Control{page}},
+				lease: &readLease{readSession: session, release: session.Close},
+			}
 			if _, err := c.pinPageLocked(q, read, 0); err != nil {
 				t.Fatal(err)
 			}

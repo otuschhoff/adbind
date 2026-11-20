@@ -7,8 +7,10 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
-const pageCredit = 131072
-const pageLifetime = 2 * time.Minute
+const (
+	pageCredit   = 131072
+	pageLifetime = 2 * time.Minute
+)
 
 type pagePin struct {
 	result *readResult

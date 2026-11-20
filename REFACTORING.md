@@ -2192,6 +2192,18 @@ for shifted line numbers. All three packages passed offline shuffled tests,
 three shuffled race passes, vet, and Windows amd64 compile-only checks.
 The blocking policy is unchanged, and the remaining findings still fail the gate.
 
+The batch from `8b527dc` closed another 50 formatter findings in 39 files
+across [LDAP proxy](pkg/ldapproxy), [proxy listeners](pkg/proxylisteners),
+and [domain-controller routing](pkg/dcrouter). Uncapped blocking-profile
+runs verified the same 30 GCI and 20 gofumpt closures on Linux and Windows
+amd64. The total counts fell from 9,076 to 9,026 and from 7,608 to 7,558,
+respectively. On both targets, formatting grouped the two existing
+exported-constant documentation diagnostics into one, while the unchanged
+local-replacement diagnostic appeared once more. Neither reporting difference
+counts toward the 50 closures. Offline shuffled tests, three shuffled race
+passes, vet, and Windows amd64 compile-only checks passed in all three packages.
+The blocking policy is unchanged.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

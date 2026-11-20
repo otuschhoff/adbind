@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
@@ -61,8 +62,10 @@ type credentialStore struct {
 	verifierKey    [32]byte
 }
 
-const credentialMetadataCharge = 576
-const credentialPasswordTTL = 5 * time.Minute
+const (
+	credentialMetadataCharge = 576
+	credentialPasswordTTL    = 5 * time.Minute
+)
 
 type credentialMatch struct {
 	token              credentialToken
@@ -248,10 +251,12 @@ func (s *credentialStore) put(identity, dn, name, pool string, password []byte, 
 	}
 	s.next++
 	now := s.now()
-	record := &credentialRecord{token: credentialToken{key, s.next}, identity: identity, dn: dn, pool: pool,
+	record := &credentialRecord{
+		token: credentialToken{key, s.next}, identity: identity, dn: dn, pool: pool,
 		aliases: aliases, password: bytes.Clone(password), verifier: s.verifier(key, password),
 		retained: now.Add(s.policy.VerifierTTL), passwordUntil: now.Add(min(credentialPasswordTTL, s.policy.AbsoluteTTL)),
-		live: now, fresh: now.Add(s.policy.FreshTTL), absolute: now.Add(s.policy.AbsoluteTTL), bytes: size}
+		live: now, fresh: now.Add(s.policy.FreshTTL), absolute: now.Add(s.policy.AbsoluteTTL), bytes: size,
+	}
 	s.records[key] = s.lru.PushFront(record)
 	for _, alias := range aliases {
 		s.aliases[alias] = key

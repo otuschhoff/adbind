@@ -3,11 +3,12 @@ package dcrouter
 import (
 	"context"
 	"fmt"
-	"github.com/otuschhoff/adbind/pkg/dns"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"net"
 	"strings"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func probeDNSCapability(ctx context.Context, r *Router, host string, dc *DC) {

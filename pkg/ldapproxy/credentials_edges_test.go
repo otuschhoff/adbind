@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -56,8 +57,10 @@ func TestCredentialsMinorityNegativeCannotBecomeOutage(t *testing.T) {
 	a.policy.Mode = "race"
 	clock.advance(time.Minute)
 	b.bindCandidates = func(context.Context, int) ([]bindCandidate, int, error) {
-		return []bindCandidate{candidateFixture("one", 0, 49, submissions),
-			candidateFixture("two", time.Millisecond, 52, submissions), candidateFixture("three", time.Millisecond, 52, submissions)}, 0, nil
+		return []bindCandidate{
+			candidateFixture("one", 0, 49, submissions),
+			candidateFixture("two", time.Millisecond, 52, submissions), candidateFixture("three", time.Millisecond, 52, submissions),
+		}, 0, nil
 	}
 	decision := credentialBind(t, b, a, "user", "password")
 	if decision.code != 52 || decision.user != nil || b.CredentialSnapshot().Entries != 0 {

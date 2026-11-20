@@ -14,6 +14,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapcert"
 	"github.com/otuschhoff/adbind/pkg/ldappolicy"
@@ -171,8 +172,10 @@ func (s *Server) serveAuthorized(raw net.Conn, work *netutil.Work, user *authori
 		delete(s.connections, raw)
 		s.connectionsMu.Unlock()
 	}()
-	c := &connection{server: s, raw: raw, conn: raw, work: work, local: trustedLocal(s.bound, raw.RemoteAddr(), true),
-		ops: make(map[int32]*operation), pages: make(map[[32]byte]*pagePin), user: user}
+	c := &connection{
+		server: s, raw: raw, conn: raw, work: work, local: trustedLocal(s.bound, raw.RemoteAddr(), true),
+		ops: make(map[int32]*operation), pages: make(map[[32]byte]*pagePin), user: user,
+	}
 	c.trusted = c.local && s.trusted
 	defer func() {
 		c.clearAuthorization()

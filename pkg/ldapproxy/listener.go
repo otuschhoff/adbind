@@ -42,8 +42,10 @@ func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listener
 	if err != nil {
 		return nil, err
 	}
-	e := &Endpoint{listener: listener, work: netutil.NewWork(s.limits), failed: make(chan error, 1),
-		unregister: netutil.RegisterLocalEndpoints([]netip.AddrPort{endpoint.Address})}
+	e := &Endpoint{
+		listener: listener, work: netutil.NewWork(s.limits), failed: make(chan error, 1),
+		unregister: netutil.RegisterLocalEndpoints([]netip.AddrPort{endpoint.Address}),
+	}
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()

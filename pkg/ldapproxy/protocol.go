@@ -9,9 +9,11 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 )
 
-const MaxFrame = 1 << 20
-const StartTLSOID = "1.3.6.1.4.1.1466.20037"
-const disconnectOID = "1.3.6.1.4.1.1466.20036"
+const (
+	MaxFrame      = 1 << 20
+	StartTLSOID   = "1.3.6.1.4.1.1466.20037"
+	disconnectOID = "1.3.6.1.4.1.1466.20036"
+)
 
 type element struct {
 	tag     byte

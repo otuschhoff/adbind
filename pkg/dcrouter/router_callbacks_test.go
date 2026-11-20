@@ -2,9 +2,10 @@ package dcrouter
 
 import (
 	"fmt"
-	"github.com/otuschhoff/adbind/pkg/persist"
 	"sync"
 	"testing"
+
+	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 func isolateRouterRegistry(t *testing.T) {

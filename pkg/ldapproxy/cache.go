@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -32,8 +33,10 @@ type CacheStats struct {
 }
 
 func (b *Backend) CacheSnapshot() CacheStats {
-	stats := CacheStats{Hits: b.cacheHits.Load(), ObjectHits: b.objectHits.Load(), Misses: b.cacheMisses.Load(),
-		Shared: b.cacheShared.Load(), Bypasses: b.cacheBypasses.Load(), Fills: b.cacheFills.Load()}
+	stats := CacheStats{
+		Hits: b.cacheHits.Load(), ObjectHits: b.objectHits.Load(), Misses: b.cacheMisses.Load(),
+		Shared: b.cacheShared.Load(), Bypasses: b.cacheBypasses.Load(), Fills: b.cacheFills.Load(),
+	}
 	if b.cache != nil {
 		stats.Storage = b.cache.Stats()
 		stats.Invalidations = stats.Storage.Invalidations

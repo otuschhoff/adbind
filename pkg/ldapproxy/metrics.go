@@ -11,6 +11,8 @@ func (b *Backend) Metrics() *Metrics {
 	if b == nil {
 		return nil
 	}
-	return &Metrics{Reads: b.Snapshot(), Cache: b.CacheSnapshot(),
-		Auth: b.AuthSnapshot(), Credentials: b.CredentialSnapshot()}
+	return &Metrics{
+		Reads: b.Snapshot(), Cache: b.CacheSnapshot(),
+		Auth: b.AuthSnapshot(), Credentials: b.CredentialSnapshot(),
+	}
 }

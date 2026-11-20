@@ -11,6 +11,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -19,9 +20,11 @@ import (
 
 func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing.T) {
 	backend, clock, _ := cachingBackend(t)
-	auth, err := backend.configureAuth(config.EffectiveAuth{Mode: "race", Deadline: time.Second, MaxDCs: 3,
+	auth, err := backend.configureAuth(config.EffectiveAuth{
+		Mode: "race", Deadline: time.Second, MaxDCs: 3,
 		CallerRatePerSecond: 1000, AccountRatePerSecond: 1000,
-		PasswordCache: config.EffectivePasswordCache{Enabled: true}})
+		PasswordCache: config.EffectivePasswordCache{Enabled: true},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +209,6 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 	if backend.CredentialSnapshot().Entries != 0 || backend.CacheSnapshot().Storage.Entries != 0 {
 		t.Fatal("retirement retained query/credential entries", backend.Metrics())
 	}
-
 }
 
 func TestRetiredBackendRetainsOwnershipUntilCredentialReadCleanup(t *testing.T) {
