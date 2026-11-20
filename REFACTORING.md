@@ -3032,6 +3032,27 @@ handlers, and identity query, twenty focused race repetitions, Go
 diagnostics, scoped vet, Linux command builds, Windows amd64 compile-only
 tests, and Linux/Windows changed-line lint passed.
 
+#### Validate POSIX DN base replies before caching
+
+At `2c588b6`, the live UID/GID-by-DN lookup cached base-search entries
+before checking response cardinality or DN identity. A reply with a
+matching entry and a referral could also return a GID. The
+[resolver](pkg/domain/member_resolver.go) now uses the shared base-object
+validation before projected-cache admission. Missing or ambiguous
+entries keep their typed errors; a referral accompanying a successful
+search is an invalid mapping. LDAP errors and context causes are retained.
+The existing projection, POSIX attribute and class checks, and reverse
+lookups are unchanged.
+
+A [loopback StartTLS regression](pkg/domain/member_resolver_test.go)
+reproduced cache writes for wrong-DN and multi-entry replies and the
+incorrect success for a referred reply. It also checks a reply with no
+entry and successful primary GID resolution, each with one base search.
+Shuffled normal and race suites for domain, handlers, and identity query,
+twenty focused race repetitions, Go diagnostics, scoped vet, Linux
+command builds, Windows amd64 compile-only tests, and Linux/Windows
+changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
