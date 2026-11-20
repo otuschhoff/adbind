@@ -34,9 +34,9 @@ func fixtureDNSDial(t *testing.T, domain string, address [4]byte) (func(context.
 		workers.Go(func() {
 			defer func() { _ = peer.Close() }()
 			body := make([]byte, 4096)
-			length, err := peer.Read(body)
-			if err != nil {
-				t.Error(err)
+			length, readErr := peer.Read(body)
+			if readErr != nil {
+				t.Error(readErr)
 				return
 			}
 			var query dnsmessage.Message
@@ -47,7 +47,7 @@ func fixtureDNSDial(t *testing.T, domain string, address [4]byte) (func(context.
 			question := query.Questions[0]
 			response := dnsmessage.Message{Header: dnsmessage.Header{ID: query.ID, Response: true}, Questions: query.Questions}
 			header := dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET, TTL: 60}
-			switch question.Type {
+			switch question.Type { //nolint:exhaustive // This fixture rejects every type outside its three expected queries.
 			case dnsmessage.TypeSRV:
 				if !strings.HasSuffix(question.Name.String(), "."+domain+".") {
 					t.Error("cross-domain DNS lookup", question.Name)

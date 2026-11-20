@@ -18,14 +18,17 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
+// Role identifies a service advertised by a domain controller.
 type Role uint32
 
+// Service roles recognized by discovery and its callers.
 const (
 	RoleLDAP Role = 1 << iota
 	RoleKerberos
 	RoleDNS
 )
 
+// Limits on controller discovery and its owned DNS lookups.
 const (
 	DefaultMaxControllers = 256
 	MaxControllers        = 4096
@@ -34,6 +37,7 @@ const (
 	LookupTimeout         = 5 * time.Second
 )
 
+// Errors classify discovery configuration, lifecycle, and endpoint failures.
 var (
 	ErrClosed = flight.ErrClosed
 	// ErrProtection lets an upper layer attribute a protocol protection failure
@@ -86,8 +90,10 @@ type Request struct {
 	Refresh bool
 }
 
+// HealthStatus describes the observed availability of an endpoint.
 type HealthStatus string
 
+// Endpoint health states reported by the locator.
 const (
 	HealthUnknown     HealthStatus = "unknown"
 	HealthHealthy     HealthStatus = "healthy"
@@ -96,6 +102,7 @@ const (
 	HealthStopped     HealthStatus = "stopped"
 )
 
+// EndpointHealth records an endpoint's health at a specific routing revision.
 type EndpointHealth struct {
 	Status               HealthStatus
 	Reason               string
@@ -115,6 +122,7 @@ type Endpoint struct {
 	Health           EndpointHealth
 }
 
+// Address returns the SRV host and port, not a resolved dial address.
 func (endpoint Endpoint) Address() string {
 	return net.JoinHostPort(endpoint.FQDN, strconv.Itoa(int(endpoint.Port)))
 }
@@ -129,6 +137,7 @@ type SiteHint struct {
 // discovery/netlogon supplies the opt-in wire implementation.
 type Probe func(context.Context, Endpoint) (SiteHint, error)
 
+// Issue records a nonfatal discovery failure and the stage at which it occurred.
 type Issue struct {
 	Stage string
 	Err   error

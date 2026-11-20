@@ -168,16 +168,16 @@ func TestSRVSitePortsRolesAndOwnedSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := locator.FinishAttempt(token, syscall.ECONNREFUSED); err != nil {
-		t.Fatal(err)
+	if finishErr := locator.FinishAttempt(token, syscall.ECONNREFUSED); finishErr != nil {
+		t.Fatal(finishErr)
 	}
-	if _, err := locator.BeginAttempt(ldap); !errors.Is(err, ErrBackoff) {
-		t.Fatalf("backoff missing: %v", err)
+	if _, beginErr := locator.BeginAttempt(ldap); !errors.Is(beginErr, ErrBackoff) {
+		t.Fatalf("backoff missing: %v", beginErr)
 	}
-	if err := locator.FinishAttempt(token, nil); !errors.Is(err, ErrInvalidAttempt) {
-		t.Fatal("token reused", err)
+	if finishErr := locator.FinishAttempt(token, nil); !errors.Is(finishErr, ErrInvalidAttempt) {
+		t.Fatal("token reused", finishErr)
 	}
-	if err := locator.FinishAttempt(Attempt{}, nil); !errors.Is(err, ErrInvalidAttempt) {
+	if finishErr := locator.FinishAttempt(Attempt{}, nil); !errors.Is(finishErr, ErrInvalidAttempt) {
 		t.Fatal("zero token accepted")
 	}
 	krb, err = locator.Snapshot(RoleKerberos)
@@ -296,14 +296,14 @@ func TestRetirementAndAddressChangeFenceHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := locator.FinishAttempt(late, nil); err != nil {
-		t.Fatal(err)
+	if finishErr := locator.FinishAttempt(late, nil); finishErr != nil {
+		t.Fatal(finishErr)
 	}
 	if second.Candidates[0].Health.Status != HealthUnknown {
 		t.Fatal("retired generation poisoned replacement")
 	}
-	if _, err := locator.BeginAttempt(old); !errors.Is(err, ErrUnknownEndpoint) {
-		t.Fatal("retired endpoint admitted", err)
+	if _, beginErr := locator.BeginAttempt(old); !errors.Is(beginErr, ErrUnknownEndpoint) {
+		t.Fatal("retired endpoint admitted", beginErr)
 	}
 	beforeChange := second.Candidates[0]
 	late, err = locator.BeginAttempt(beforeChange)
@@ -315,29 +315,29 @@ func TestRetirementAndAddressChangeFenceHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := locator.FinishAttempt(late, syscall.ECONNRESET); err != nil {
-		t.Fatal(err)
+	if finishErr := locator.FinishAttempt(late, syscall.ECONNRESET); finishErr != nil {
+		t.Fatal(finishErr)
 	}
 	current, err := locator.Snapshot(RoleLDAP)
 	if err != nil || current.Candidates[0].Health.Status != HealthUnknown {
 		t.Fatalf("old IP evidence survived replacement: %+v %v", current, err)
 	}
-	if _, err := locator.BeginAttempt(beforeChange); !errors.Is(err, ErrUnknownEndpoint) {
-		t.Fatal("stale address snapshot admitted", err)
+	if _, beginErr := locator.BeginAttempt(beforeChange); !errors.Is(beginErr, ErrUnknownEndpoint) {
+		t.Fatal("stale address snapshot admitted", beginErr)
 	}
 	token, err := locator.BeginAttempt(third.Candidates[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := fixtureLocator(t, Options{Resolver: resolver})
-	if err := other.FinishAttempt(token, nil); !errors.Is(err, ErrInvalidAttempt) {
+	if finishErr := other.FinishAttempt(token, nil); !errors.Is(finishErr, ErrInvalidAttempt) {
 		t.Fatal("foreign token accepted")
 	}
-	if err := locator.FinishAttempt(token, nil); err != nil {
-		t.Fatal("foreign rejection consumed real token", err)
+	if finishErr := locator.FinishAttempt(token, nil); finishErr != nil {
+		t.Fatal("foreign rejection consumed real token", finishErr)
 	}
 	resolver.srv = func(context.Context, string) ([]*net.SRV, error) { return nil, &net.DNSError{IsNotFound: true} }
-	if _, err := locator.Locate(t.Context(), Request{Refresh: true}); err == nil {
+	if _, locateErr := locator.Locate(t.Context(), Request{Refresh: true}); locateErr == nil {
 		t.Fatal("negative discovery hid failure")
 	}
 	current, err = locator.Snapshot(RoleLDAP)
@@ -498,11 +498,11 @@ func TestLateProtectionEvidenceSurvivesNewerHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := locator.FinishAttempt(newer, nil); err != nil {
-		t.Fatal(err)
+	if finishErr := locator.FinishAttempt(newer, nil); finishErr != nil {
+		t.Fatal(finishErr)
 	}
-	if err := locator.FinishAttempt(older, errors.Join(ErrProtection, context.DeadlineExceeded)); err != nil {
-		t.Fatal(err)
+	if finishErr := locator.FinishAttempt(older, errors.Join(ErrProtection, context.DeadlineExceeded)); finishErr != nil {
+		t.Fatal(finishErr)
 	}
 	result, err = locator.Snapshot(RoleLDAP)
 	if err != nil || result.ProtectionRevision != 1 || result.Candidates[0].Health.Status != HealthHealthy {

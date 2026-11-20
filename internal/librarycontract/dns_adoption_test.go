@@ -79,6 +79,9 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 								t.Fatal(err)
 							}
 						}
+						if pkg.ImportPath == sdkModule+"/discovery" {
+							declaration = historicalDiscoveryDeclaration(declaration)
+						}
 						if pkg.ImportPath == sdkModule+"/addns" {
 							var omit bool
 							declaration, omit, err = historicalADNSDeclaration(declaration)
@@ -110,6 +113,28 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 				t.Fatalf("frozen DNS/discovery exported inventory: got %s, want %s", got, want)
 			}
 		})
+	}
+}
+
+func historicalDiscoveryDeclaration(declaration string) string {
+	const locate = "func (locator *Locator) Locate(ctx context.Context, request Request)"
+	if declaration == locate+" (Result, error)" {
+		return locate + " (result Result, err error)"
+	}
+	return declaration
+}
+
+func TestDNSHistoricalDiscoveryDeclaration(t *testing.T) {
+	t.Parallel()
+
+	const locate = "func (locator *Locator) Locate(ctx context.Context, request Request)"
+	if got := historicalDiscoveryDeclaration(locate + " (Result, error)"); got != locate+" (result Result, err error)" {
+		t.Fatalf("equivalent declaration was not normalized: %q", got)
+	}
+	for _, changed := range []string{locate + " (*Result, error)", locate + " (Result, bool)"} {
+		if got := historicalDiscoveryDeclaration(changed); got != changed {
+			t.Errorf("changed method type was normalized: %q -> %q", changed, got)
+		}
 	}
 }
 
