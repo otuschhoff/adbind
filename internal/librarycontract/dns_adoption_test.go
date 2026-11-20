@@ -200,6 +200,10 @@ func TestDNSHistoricalDCRouterDeclarations(t *testing.T) {
 }
 
 func historicalADNSDeclaration(declaration string) (string, bool, error) {
+	// Diagnose no longer names its result; the Go method type is unchanged.
+	if declaration == "func (client *Client) Diagnose(ctx context.Context, lookupErr error) DiagnosticResult" {
+		return "func (client *Client) Diagnose(ctx context.Context, lookupErr error) (result DiagnosticResult)", false, nil
+	}
 	if declaration == "type BootstrapMethod string" ||
 		declaration == "const (\n\tBootstrapExplicit BootstrapMethod = \"explicit\"\n\tBootstrapOS       BootstrapMethod = \"os\"\n)" {
 		return "", true, nil
@@ -209,6 +213,16 @@ func historicalADNSDeclaration(declaration string) (string, bool, error) {
 	}
 	body, err := historicalOptionsDeclaration(declaration, "BootstrapMethods", "[]BootstrapMethod")
 	return body, false, err
+}
+
+func TestDNSHistoricalDiagnoseDeclarationPreservesTypeChanges(t *testing.T) {
+	t.Parallel()
+
+	const changed = "func (client *Client) Diagnose(ctx context.Context, lookupErr error) *DiagnosticResult"
+	got, excluded, err := historicalADNSDeclaration(changed)
+	if err != nil || excluded || got != changed {
+		t.Fatalf("changed method must remain visible: got %q, excluded %t, err %v", got, excluded, err)
+	}
 }
 
 func historicalDNSDeclaration(declaration string) (string, error) {

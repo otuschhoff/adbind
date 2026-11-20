@@ -2291,6 +2291,12 @@ grouping of qualified router aliases, preserving their names and targets.
 The canonical plan is back within the existing inline-link budget after
 consolidating duplicate source references. Neither contract is skipped.
 
+The diagnostic lifecycle follow-up cleared all 12 blocking findings in
+`ad/addns/diagnostics.go` on Linux and Windows amd64. Receipt checks,
+probe admission, and outcome classification are now separate; the probe
+budget and observer ordering are unchanged. The frozen DNS API fingerprint
+still checks the same `Diagnose` method type.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

@@ -33,8 +33,10 @@ type DiagnosticOptions struct {
 	Observe              func(DiagnosticResult)
 }
 
+// FailureKind classifies lookup and probe failures without exposing payloads.
 type FailureKind string
 
+// Failure kinds shared by lookup receipts and diagnostic reports.
 const (
 	FailureUnknown      FailureKind = "failed"
 	FailureRefused      FailureKind = "refused"
@@ -107,8 +109,10 @@ func (failure *ResolutionError) Details() ResolutionFailure {
 	return result
 }
 
+// DiagnosticSkipReason explains why a probe was skipped or its endpoint retired.
 type DiagnosticSkipReason string
 
+// Diagnostic skip reasons describe admission and endpoint lifecycle decisions.
 const (
 	DiagnosticNotSkipped     DiagnosticSkipReason = ""
 	DiagnosticDisabled       DiagnosticSkipReason = "disabled"
@@ -129,8 +133,10 @@ const (
 	DiagnosticThrottled      DiagnosticSkipReason = "throttled"
 )
 
+// DiagnosticOutcome classifies the supplementary probe, not the original lookup.
 type DiagnosticOutcome string
 
+// Diagnostic outcomes distinguish DNS answers from probe failures.
 const (
 	DiagnosticAnswered        DiagnosticOutcome = "probe_answered"
 	DiagnosticNotFound        DiagnosticOutcome = "probe_not_found"
@@ -286,24 +292,30 @@ func validateDiagnostics(options *Options) error {
 // It probes one still-qualified failed endpoint without changing routing,
 // health, refresh state or answers, and never retries the original question.
 // Return the original lookup error to the application, not this result.
-func (client *Client) Diagnose(ctx context.Context, lookupErr error) (result DiagnosticResult) {
+func (client *Client) Diagnose(ctx context.Context, lookupErr error) DiagnosticResult {
 	started := time.Now()
-	result.Failure = classifyFailure(lookupErr)
-	defer func() {
-		result.Duration = time.Since(started)
-		if hook := client.options.Diagnostics.Observe; hook != nil {
+	result := DiagnosticResult{Failure: classifyFailure(lookupErr)}
+	finished := false
+	if hook := client.options.Diagnostics.Observe; hook != nil {
+		defer func() {
+			if !finished {
+				result.Duration = time.Since(started)
+			}
 			hook(result)
-		}
-	}()
-	skip := func(reason DiagnosticSkipReason) DiagnosticResult {
-		result.Skip = reason
-		return result
+		}()
 	}
+	client.diagnose(ctx, lookupErr, &result)
+	result.Duration = time.Since(started)
+	finished = true
+	return result
+}
+
+func (client *Client) diagnosticReceipt(ctx context.Context, lookupErr error, result *DiagnosticResult) (*ResolutionError, DiagnosticSkipReason) {
 	if !client.options.Diagnostics.Enabled {
-		return skip(DiagnosticDisabled)
+		return nil, DiagnosticDisabled
 	}
 	if lookupErr == nil {
-		return skip(DiagnosticNoFailure)
+		return nil, DiagnosticNoFailure
 	}
 	var failure *ResolutionError
 	if errors.As(lookupErr, &failure) && failure.evidence != nil {
@@ -311,92 +323,130 @@ func (client *Client) Diagnose(ctx context.Context, lookupErr error) (result Dia
 		result.Failure = failure.Details().Kind
 	}
 	if ctx == nil {
-		return skip(DiagnosticInvalidContext)
+		return nil, DiagnosticInvalidContext
 	}
 	if err := ctx.Err(); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return skip(DiagnosticCanceled)
-		}
-		return skip(DiagnosticDeadline)
+		return nil, diagnosticContextSkip(err)
 	}
 	client.mu.Lock()
 	closed := client.closed
 	client.mu.Unlock()
 	if closed {
-		return skip(DiagnosticClosed)
+		return nil, DiagnosticClosed
 	}
 	if client.options.QualificationPolicy == QualificationNamespaceOnly {
-		return skip(DiagnosticPolicy)
+		return nil, DiagnosticPolicy
 	}
-	switch result.Failure {
-	case FailureNotFound, FailureNoData:
-		return skip(DiagnosticNegativeAnswer)
-	case FailureCanceled:
-		return skip(DiagnosticCanceled)
-	case FailureClosed, FailureCapacity, FailureInvalid, FailurePolicy, FailureTopology, FailureInconsistent:
-		return skip(DiagnosticLocalFailure)
+	if skip := diagnosticFailureSkip(result.Failure); skip != DiagnosticNotSkipped {
+		return nil, skip
 	}
 	if failure == nil || failure.evidence == nil || failure.cause == nil {
-		return skip(DiagnosticNoEvidence)
+		return nil, DiagnosticNoEvidence
+	}
+	return failure, DiagnosticNotSkipped
+}
+
+func diagnosticFailureSkip(kind FailureKind) DiagnosticSkipReason {
+	switch kind {
+	case FailureNotFound, FailureNoData:
+		return DiagnosticNegativeAnswer
+	case FailureCanceled:
+		return DiagnosticCanceled
+	case FailureClosed, FailureCapacity, FailureInvalid, FailurePolicy, FailureTopology, FailureInconsistent:
+		return DiagnosticLocalFailure
+	case FailureUnknown, FailureRefused, FailureSERVFAIL, FailureTimeout, FailureTransport, FailureMalformed, FailureUnusable:
+		return DiagnosticNotSkipped
+	}
+	return DiagnosticNotSkipped
+}
+
+func diagnosticContextSkip(err error) DiagnosticSkipReason {
+	if errors.Is(err, context.Canceled) {
+		return DiagnosticCanceled
+	}
+	return DiagnosticDeadline
+}
+
+func eligibleDiagnosticEndpoint(endpoint FailureEndpoint) bool {
+	switch endpoint.Kind {
+	case FailureRefused, FailureSERVFAIL, FailureTimeout, FailureTransport, FailureMalformed, FailureUnusable:
+		return true
+	case FailureUnknown, FailureNotFound, FailureNoData, FailureCanceled, FailureCapacity,
+		FailureInvalid, FailurePolicy, FailureClosed, FailureTopology, FailureInconsistent:
+		return false
+	}
+	return false
+}
+
+func (client *Client) diagnose(ctx context.Context, lookupErr error, result *DiagnosticResult) {
+	failure, skip := client.diagnosticReceipt(ctx, lookupErr, result)
+	if failure == nil {
+		result.Skip = skip
+		return
 	}
 	evidence := failure.evidence
 	if evidence.owner != client {
-		return skip(DiagnosticForeignFailure)
+		result.Skip = DiagnosticForeignFailure
+		return
 	}
 	if err := evidence.caller.Err(); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return skip(DiagnosticCanceled)
-		}
-		return skip(DiagnosticDeadline)
+		result.Skip = diagnosticContextSkip(err)
+		return
 	}
 	result.LookupID = evidence.id
 	if !time.Now().Before(evidence.deadline) {
-		return skip(DiagnosticDeadline)
+		result.Skip = DiagnosticDeadline
+		return
 	}
 	details := failure.Details()
-	index := slices.IndexFunc(details.Endpoints, func(endpoint FailureEndpoint) bool {
-		switch endpoint.Kind {
-		case FailureRefused, FailureSERVFAIL, FailureTimeout, FailureTransport, FailureMalformed, FailureUnusable:
-			return true
-		default:
-			return false
-		}
-	})
+	index := slices.IndexFunc(details.Endpoints, eligibleDiagnosticEndpoint)
 	if index < 0 {
-		return skip(DiagnosticNotRelevant)
+		result.Skip = DiagnosticNotRelevant
+		return
 	}
 	result.Original = details.Endpoints[index]
-	plan := topology.Plan{Generation: evidence.plan.Generation}
-	for _, server := range evidence.plan.Servers {
-		if server.Address == result.Original.Server {
+	plan := diagnosticPlan(evidence.plan, result.Original.Server)
+	if err := client.topology.Validate(plan); err != nil {
+		result.Skip = DiagnosticRetired
+		return
+	}
+	if !failure.used.CompareAndSwap(false, true) {
+		result.Skip = DiagnosticAlreadyUsed
+		return
+	}
+	client.runDiagnostic(ctx, result, evidence, plan)
+}
+
+func diagnosticPlan(original topology.Plan, address netip.AddrPort) topology.Plan {
+	plan := topology.Plan{Generation: original.Generation}
+	for _, server := range original.Servers {
+		if server.Address == address {
 			plan.Servers = []topology.Server{server}
 			break
 		}
 	}
-	if err := client.topology.Validate(plan); err != nil {
-		return skip(DiagnosticRetired)
-	}
-	if !failure.used.CompareAndSwap(false, true) {
-		return skip(DiagnosticAlreadyUsed)
-	}
+	return plan
+}
+
+func (client *Client) runDiagnostic(ctx context.Context, result *DiagnosticResult, evidence *lookupEvidence, plan topology.Plan) {
 	current, err := client.begin(ctx, false)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrClosed):
-			return skip(DiagnosticClosed)
-		case errors.Is(err, context.Canceled):
-			return skip(DiagnosticCanceled)
-		case errors.Is(err, context.DeadlineExceeded):
-			return skip(DiagnosticDeadline)
+			result.Skip = DiagnosticClosed
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			result.Skip = diagnosticContextSkip(err)
 		default:
-			return skip(DiagnosticCapacity)
+			result.Skip = DiagnosticCapacity
 		}
+		return
 	}
 	defer client.finish(current)
 	client.mu.Lock()
 	if client.diagnosticRunning || time.Now().Before(client.nextDiagnostic) {
 		client.mu.Unlock()
-		return skip(DiagnosticThrottled)
+		result.Skip = DiagnosticThrottled
+		return
 	}
 	client.diagnosticRunning = true
 	client.nextDiagnostic = time.Now().Add(client.options.Diagnostics.MinInterval)
@@ -412,16 +462,15 @@ func (client *Client) Diagnose(ctx context.Context, lookupErr error) (result Dia
 	defer stopOriginal()
 	release, err := client.budget.Acquire(dnswire.WithBudget(work, client.budget))
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return skip(DiagnosticCanceled)
-		}
-		return skip(DiagnosticDeadline)
+		result.Skip = diagnosticContextSkip(err)
+		return
 	}
 	defer release()
 	if err := client.topology.Validate(plan); err != nil {
-		return skip(DiagnosticRetired)
+		result.Skip = DiagnosticRetired
+		return
 	}
-	return client.probeDiagnostic(work, result, plan)
+	*result = client.probeDiagnostic(work, *result, plan)
 }
 
 func minTime(a, b time.Time) time.Time {
@@ -440,10 +489,7 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 	started := time.Now()
 	if err := dnswire.ContextError(ctx); err != nil {
 		observedErr = err
-		result.Skip = DiagnosticDeadline
-		if errors.Is(err, context.Canceled) {
-			result.Skip = DiagnosticCanceled
-		}
+		result.Skip = diagnosticContextSkip(err)
 		return result
 	}
 	label, err := dnswire.RandomLabel()
@@ -478,7 +524,6 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 	result.ServersQueried, result.Attempts = counts.Snapshot()
 	result.Ran = result.Attempts > 0
 	result.Address, result.Transport = peer.Address, peer.Transport
-	result.Outcome = DiagnosticFailed
 	probeErr := wireErr
 	if message != nil {
 		result.HasResponse, result.RCode = true, message.RCode
@@ -487,36 +532,7 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 		probeErr = topology.RecursionEvidence(message, strings.TrimSuffix(query.Name.String(), "."), query.Type)
 	}
 	observedErr = probeErr
-	result.ProbeFailure = classifyFailure(probeErr)
-	if wireErr != nil && result.ProbeFailure == FailureUnknown {
-		result.ProbeFailure = FailureTransport
-	}
-	if wireErr == nil && probeErr != nil && result.ProbeFailure == FailureUnknown {
-		result.ProbeFailure = FailureUnusable
-	}
-	summaryOutcome := dns.SummaryFailed
-	switch {
-	case errors.Is(probeErr, context.Canceled):
-		result.Outcome, summaryOutcome = DiagnosticCanceledOutcome, dns.SummaryCanceled
-	case errors.Is(probeErr, context.DeadlineExceeded):
-		result.Outcome, summaryOutcome = DiagnosticDeadlineOutcome, dns.SummaryDeadline
-	case probeErr == nil && message != nil:
-		result.ProbeFailure = ""
-		switch message.RCode {
-		case dnsmessage.RCodeNameError:
-			result.Outcome, summaryOutcome = DiagnosticNotFound, dns.SummaryNotFound
-		default:
-			result.Outcome, summaryOutcome = DiagnosticAnswered, dns.SummaryAnswered
-			answers, _ := dnswire.Answers(message, query.Name.String(), query.Type)
-			if len(answers) == 0 {
-				result.Outcome, summaryOutcome = DiagnosticNoData, dns.SummaryNoData
-			}
-		}
-	case message != nil && message.RCode == dnsmessage.RCodeRefused:
-		result.ProbeFailure = FailureRefused
-	case message != nil && message.RCode == dnsmessage.RCodeServerFailure:
-		result.ProbeFailure = FailureSERVFAIL
-	}
+	summaryOutcome := classifyDiagnosticProbe(&result, query, message, wireErr, probeErr)
 	if err := client.topology.Validate(plan); err != nil {
 		result.Skip = DiagnosticRetired
 	}
@@ -545,4 +561,45 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 		hook(event)
 	}
 	return result
+}
+
+func classifyDiagnosticProbe(result *DiagnosticResult, query dnsmessage.Question, message *dnsmessage.Message, wireErr, probeErr error) dns.SummaryOutcome {
+	result.Outcome = DiagnosticFailed
+	result.ProbeFailure = classifyFailure(probeErr)
+	if result.ProbeFailure == FailureUnknown {
+		result.ProbeFailure = FailureUnusable
+		if wireErr != nil {
+			result.ProbeFailure = FailureTransport
+		}
+	}
+	switch {
+	case errors.Is(probeErr, context.Canceled):
+		result.Outcome = DiagnosticCanceledOutcome
+		return dns.SummaryCanceled
+	case errors.Is(probeErr, context.DeadlineExceeded):
+		result.Outcome = DiagnosticDeadlineOutcome
+		return dns.SummaryDeadline
+	case probeErr == nil && message != nil:
+		result.ProbeFailure = ""
+		return classifyDiagnosticAnswer(result, query, message)
+	case message != nil && message.RCode == dnsmessage.RCodeRefused:
+		result.ProbeFailure = FailureRefused
+	case message != nil && message.RCode == dnsmessage.RCodeServerFailure:
+		result.ProbeFailure = FailureSERVFAIL
+	}
+	return dns.SummaryFailed
+}
+
+func classifyDiagnosticAnswer(result *DiagnosticResult, query dnsmessage.Question, message *dnsmessage.Message) dns.SummaryOutcome {
+	if message.RCode == dnsmessage.RCodeNameError {
+		result.Outcome = DiagnosticNotFound
+		return dns.SummaryNotFound
+	}
+	answers, _ := dnswire.Answers(message, query.Name.String(), query.Type)
+	if len(answers) == 0 {
+		result.Outcome = DiagnosticNoData
+		return dns.SummaryNoData
+	}
+	result.Outcome = DiagnosticAnswered
+	return dns.SummaryAnswered
 }

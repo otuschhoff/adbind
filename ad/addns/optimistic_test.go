@@ -206,7 +206,8 @@ func TestOptimisticFailureDiagnosticsAreSupplementary(t *testing.T) {
 			if !failure.Details().Endpoints[0].Server.IsValid() {
 				t.Fatal("mutable failure snapshot")
 			}
-			if repeat := c.Diagnose(t.Context(), original); repeat.Ran || repeat.Skip != DiagnosticAlreadyUsed {
+			repeat := c.Diagnose(t.Context(), original)
+			if repeat.Ran || repeat.Skip != DiagnosticAlreadyUsed {
 				t.Fatal("receipt replayed a probe", repeat)
 			}
 			log.mu.Lock()
@@ -228,6 +229,9 @@ func TestOptimisticFailureDiagnosticsAreSupplementary(t *testing.T) {
 			if !originalSummary || summary == nil || summary.QuestionID != report.QuestionID ||
 				summary.LookupID != report.LookupID || summary.Attempts != 1 || len(log.results) != 2 {
 				t.Fatal("missing/duplicate correlation", log.summaries, log.results)
+			}
+			if log.results[0] != report || log.results[1] != repeat {
+				t.Fatal("observer reports differ from returned reports", log.results, report, repeat)
 			}
 		})
 	}
