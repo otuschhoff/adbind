@@ -2297,6 +2297,12 @@ probe admission, and outcome classification are now separate; the probe
 budget and observer ordering are unchanged. The frozen DNS API fingerprint
 still checks the same `Diagnose` method type.
 
+The lookup summary follow-up cleared seven blocking findings in
+`ad/addns/summary.go`. Rejected lookups still emit one summary after
+releasing any admitted operation; admitted lookups report at the DNS
+layer. Question validation and namespace rejections add context to the
+returned errors while retaining their `errors.Is` classifications.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
