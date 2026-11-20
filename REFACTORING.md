@@ -2842,6 +2842,27 @@ and identity query, twenty focused race repetitions, Go diagnostics,
 scoped vet, Linux command builds, Windows amd64 compile-only checks,
 and Linux/Windows changed-line lint passed.
 
+#### Legacy cache refresh cancellation
+
+At `0888100`, the legacy refresh worker could enter the search callback
+with an already expired context, drop custom cancellation causes, and
+apply a page to the local cache when cancellation arrived between the
+connection check and acquiring the commit lock. The
+[refresh worker](pkg/domain/refresh.go) now preserves cancellation causes,
+checks cancellation under the commit lock, and passes its work context
+through the full-refresh pruning scan. Earlier committed pages are not
+rolled back; an interrupted refresh does not advance its checkpoint
+when cancellation is observed before checkpoint publication.
+
+[Scripted offline tests](pkg/domain/refresh_test.go) reproduced the
+admission, page-reply, and page-commit failures and verify that a
+canceled page leaves the original record and checkpoint intact.
+Shuffled normal and race suites for domain, handlers, and identity
+query, twenty focused race repetitions, scoped vet, Linux command
+builds, Windows amd64 compile-only checks, and Linux/Windows changed-line
+lint passed. Go diagnostics reported only a pre-existing modernization
+hint outside the change.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
