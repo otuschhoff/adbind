@@ -3496,6 +3496,24 @@ to LDAP. Shuffled normal and race suites passed for `ldapcache`,
 repetitions, vet, Go diagnostics, Windows amd64 compilation, and
 Linux/Windows changed-line lint also passed.
 
+#### Replace stale range fragments on a bare attribute projection
+
+At `55171e5`, an explicit bare attribute projection replaced only the
+exact cached name. A stale `member;range=…` could therefore survive a
+new complete, absent, or freshly ranged `member` reply. The
+[projected cache writer](pkg/ldapcache/store.go) now removes older
+range fragments for that base name, including their expiry metadata,
+before storing the reply. Unrelated attributes, non-range options,
+and explicit range requests retain their prior behavior. The writer
+does not assemble ranges or issue additional LDAP searches.
+
+The [offline regression](pkg/ldapcache/store_test.go) reproduced the
+three stale-fragment cases and verifies explicit range selection as a
+compatibility control. Shuffled normal and race suites passed for
+`ldapattr`, `ldapcache`, `ldapclient`, `domain`, `ldapproxy`, and
+`sidlookup`, along with twenty focused race repetitions, vet, Go
+diagnostics, Windows amd64 compilation, and Linux/Windows changed-line lint.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
