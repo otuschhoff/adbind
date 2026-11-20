@@ -44,6 +44,15 @@ func TestIdentityResultAndComparisonContract(t *testing.T) {
 	}
 }
 
+func TestEntryFromResultDoesNotTreatReferenceAsAbsence(t *testing.T) {
+	t.Parallel()
+	result := &ldap.SearchResult{Entries: nil, Referrals: []string{"ldap://other.example.test"}, Controls: nil}
+	entry, err := EntryFromResult(result, "uidNumber")
+	if entry != nil || !errors.Is(err, ErrInvalidMapping) || errors.Is(err, ErrIdentityNotFound) {
+		t.Fatalf("entry = %v, error = %v; want invalid mapping, not identity absence", entry, err)
+	}
+}
+
 func TestSecurityGroupTypeRepresentations(t *testing.T) {
 	for _, raw := range []string{"-2147483646", "2147483650", " 2147483652 "} {
 		if !IsSecurityEnabledGroupType(raw) {

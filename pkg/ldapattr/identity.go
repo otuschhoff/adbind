@@ -138,9 +138,14 @@ func SingleEntry(entries []*ldap.Entry, attribute string) (*ldap.Entry, error) {
 	return entries[0], nil
 }
 
+// EntryFromResult requires one entry from a search with no continuation references.
 func EntryFromResult(result *ldap.SearchResult, attribute string) (*ldap.Entry, error) {
 	if result == nil {
 		return nil, &MappingError{attribute, ErrInvalidMapping}
+	}
+	if len(result.Referrals) != 0 {
+		return nil, fmt.Errorf("identity mapping search returned a referral: %w",
+			&MappingError{Attribute: attribute, Kind: ErrInvalidMapping})
 	}
 	return SingleEntry(result.Entries, attribute)
 }

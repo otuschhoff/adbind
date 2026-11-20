@@ -30,14 +30,7 @@ func (m *Mapper) search(filter, attribute string) (*ldap.Entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("identity mapping search: %w", err)
 	}
-	if result == nil {
-		return nil, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrInvalidMapping}
-	}
-	if len(result.Referrals) != 0 {
-		return nil, fmt.Errorf("identity mapping search returned a referral: %w",
-			&ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrInvalidMapping})
-	}
-	return ldapattr.SingleEntry(result.Entries, attribute)
+	return ldapattr.EntryFromResult(result, attribute)
 }
 
 func (m *Mapper) byID(id uint32, class, attribute string) (*ldap.Entry, error) {
