@@ -362,7 +362,7 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 		}
 	}
 
-	identitySeen := make(map[string]bool, 4)
+	scalarSeen := make(map[string]bool)
 	membershipSeen := make(map[string]bool)
 	for _, attr := range entry.Attributes {
 		if attr == nil {
@@ -381,7 +381,8 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 		}
 		values := append([]string(nil), attr.Values...)
 		identityAttribute := name == "uidnumber" || name == "gidnumber" || name == "objectsid" || name == "samaccountname"
-		if identityAttribute && len(values) == 0 {
+		scalarAttribute := identityAttribute || name == "grouptype"
+		if scalarAttribute && len(values) == 0 {
 			for _, raw := range attr.ByteValues {
 				values = append(values, string(raw))
 			}
@@ -414,10 +415,13 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 			record.PerDCVariant[dc][name] = values
 			continue
 		}
-		if identityAttribute && identitySeen[name] {
-			values = append(record.Attributes[name], values...)
+		if scalarAttribute {
+			// Preserve the current reply's value count for scalar validation.
+			if scalarSeen[name] {
+				values = append(record.Attributes[name], values...)
+			}
+			scalarSeen[name] = true
 		}
-		identitySeen[name] = identityAttribute
 		record.Attributes[name] = values
 		record.AttributeExpiry[name] = record.ExpiresAt
 	}

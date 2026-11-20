@@ -3479,6 +3479,23 @@ passed for `ldapcache`, `ldapclient`, `domain`, `ldapproxy`, and
 `sidlookup`, along with twenty focused race repetitions, vet, Go
 diagnostics, Windows amd64 compilation, and Linux/Windows changed-line lint.
 
+#### Preserve group type values during persistent cache normalization
+
+At `075d39d`, repeated `groupType` descriptions were normalized by
+keeping only the last list. The [projected cache writer](pkg/ldapcache/store.go)
+now keeps all values from the current reply for scalar validation,
+without merging values from older replies. Cached supplementary
+lookup reports `ErrAmbiguousMapping` when more than one value is
+present and accepts a valid scalar even if another description is empty,
+matching live scalar validation.
+
+The [offline regression](pkg/domain/timing_test.go) reproduced both
+silent failures and verifies that neither corrected result falls back
+to LDAP. Shuffled normal and race suites passed for `ldapcache`,
+`domain`, `ldapclient`, `ldapproxy`, and `sidlookup`. Twenty focused race
+repetitions, vet, Go diagnostics, Windows amd64 compilation, and
+Linux/Windows changed-line lint also passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

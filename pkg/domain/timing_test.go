@@ -67,6 +67,47 @@ func assertMappingErrorAttribute(t *testing.T, err error, attribute string) {
 	}
 }
 
+func TestCachedUserGroupsPreservesGroupTypeValueCount(t *testing.T) {
+	const username = "alice"
+	const groupType = "groupType"
+	const securityType = "2147483650"
+	const gid = 2001
+	for _, tt := range []struct {
+		name  string
+		first []string
+		last  []string
+		want  error
+		gids  []uint32
+	}{
+		{
+			name: "both descriptions have values", first: []string{securityType}, last: []string{"2"},
+			want: ldapattr.ErrAmbiguousMapping, gids: nil,
+		},
+		{name: "last description is empty", first: []string{securityType}, last: nil, want: nil, gids: []uint32{gid}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+			group := posixEntry("devs", "group", "", "2001", "S-1-5-21-5-7-6-2001")
+			user.Attributes = append(user.Attributes, ldap.NewEntryAttribute("memberOf", []string{group.DN}))
+			group.Attributes = append(group.Attributes,
+				ldap.NewEntryAttribute(groupType, tt.first),
+				ldap.NewEntryAttribute("GROUPTYPE", tt.last),
+			)
+			d := identityDomain(t, user, group)
+			gids, dur, err := d.GetUserGroupsTimed(username)
+			if dur.LDAP != 0 {
+				t.Errorf("LDAP duration = %v; want cache-only result", dur.LDAP)
+			}
+			if !slices.Equal(gids, tt.gids) || (tt.gids == nil && gids != nil) || !errors.Is(err, tt.want) {
+				t.Fatalf("GIDs = %#v, error = %v; want %#v, %v", gids, err, tt.gids, tt.want)
+			}
+			if err != nil {
+				assertMappingErrorAttribute(t, err, groupType)
+			}
+		})
+	}
+}
+
 func TestCachedUserGroupsRejectsRangedGID(t *testing.T) {
 	const username = "alice"
 	const groupType = "groupType"
