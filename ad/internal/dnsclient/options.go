@@ -1,8 +1,10 @@
+// Package dnsclient implements the compatibility DNS resolver and cache.
 package dnsclient
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
+// Cache and discovery error classifications.
 var (
 	ErrCorrupt  = errors.New("corrupt DNS wire cache entry")
 	ErrNotFound = errors.New("no discovery candidates")
@@ -18,9 +21,6 @@ var (
 // NegativeCacheable requires every aggregate cause to establish absence;
 // temporary, timed-out and mixed transport failures cannot retire routes.
 func NegativeCacheable(err error) bool {
-	if err == ErrNotFound {
-		return true
-	}
 	if aggregate, ok := err.(interface{ Unwrap() []error }); ok {
 		causes := aggregate.Unwrap()
 		if len(causes) == 0 {
@@ -33,29 +33,34 @@ func NegativeCacheable(err error) bool {
 		}
 		return true
 	}
+	//nolint:errorlint // Match only this node; errors.As would bypass mixed-aggregate checks below wrappers.
 	if dnsErr, ok := err.(*net.DNSError); ok {
 		return dnsErr.IsNotFound && !dnsErr.IsTimeout && !dnsErr.IsTemporary
 	}
 	if cause := errors.Unwrap(err); cause != nil {
 		return NegativeCacheable(cause)
 	}
-	return false
+	return errors.Is(err, ErrNotFound)
 }
 
+// Store is the optional persistence boundary for wire cache entries.
 type Store interface {
 	GetJSON(string, any) (bool, error)
 	DeletePrefix(string) error
 	SetJSONBounded(string, string, any, time.Time, int, int) error
 }
 
+// CacheOptions sets retention bounds, clock, and error reporting.
 type CacheOptions struct {
 	MaxEntries, MaxBytes int
 	Now                  func() time.Time
 	Report               func(string, error)
 }
 
+// Dial opens one connection to the selected DNS endpoint.
 type Dial func(context.Context, string, string) (net.Conn, error)
 
+// Resolver queries the configured server plan and optionally caches responses.
 type Resolver struct {
 	Cache       *Cache
 	Plan        func(string) ([]string, []string)
@@ -86,11 +91,16 @@ func (cache *Cache) reportError(operation string, err error) {
 	}
 }
 
+// Close cancels and waits for outstanding cache producers.
 func (cache *Cache) Close(ctx context.Context) error {
-	return cache.flights.Close(ctx)
+	if err := cache.flights.Close(ctx); err != nil {
+		return fmt.Errorf("close dns cache producers: %w", err)
+	}
+	return nil
 }
 
-func (cache *Cache) Snapshot() (entries, bytes int) {
+// Snapshot reports the current in-memory entry count and retained bytes.
+func (cache *Cache) Snapshot() (int, int) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	return len(cache.entries), cache.bytes
@@ -106,6 +116,7 @@ func (cache *Cache) Clear() {
 	cache.bytes = 0
 }
 
+// SetLimits replaces the bounds applied to subsequent cache writes.
 func (cache *Cache) SetLimits(entries, bytes int) error {
 	if entries < MinCacheEntries || entries > MaxCacheEntries || bytes < MinCacheBytes || bytes > MaxCacheBytes {
 		return errors.New("invalid DNS cache limits")
@@ -123,6 +134,7 @@ func ensureTrailingDot(name string) string {
 	return name + "."
 }
 
+// Endpoint applies the default port unless the server supplies its own.
 func Endpoint(server, port string) string {
 	server = strings.TrimSpace(server)
 	if host, actual, err := net.SplitHostPort(server); err == nil {

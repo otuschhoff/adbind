@@ -19,7 +19,7 @@ type Tiers struct {
 	debug         bool
 }
 
-// NewServerTierManager creates a new server tier manager.
+// NewTiers creates an empty DNS server tier manager.
 func NewTiers(fallbackWait time.Duration, log func(string, string, ...any)) *Tiers {
 	return &Tiers{
 		log:           log,
@@ -113,71 +113,50 @@ func (tm *Tiers) SetSiteServers(domain, site string, servers []string) {
 // - If domain DC servers exist, return all of them as preferred
 // - Otherwise return OS/bootstrap DNS servers as preferred
 // - fallback is always nil
-func (tm *Tiers) LookupPlan(domain string) (preferred, fallback []string) {
-	tm.mu.RLock()
-	defer tm.mu.RUnlock()
-
-	normalized := NormalizeDomainKey(domain)
-	matchDomain := tm.bestMatchDomain(normalized)
-	if matchDomain == "" && tm.defaultDomain != "" {
-		matchDomain = tm.defaultDomain
-	}
-
-	if matchDomain != "" {
-		if domainServers, ok := tm.domainServers[matchDomain]; ok && len(domainServers) > 0 {
-			preferred = make([]string, len(domainServers))
-			copy(preferred, domainServers)
-
-			if tm.debug {
-				tm.logf("debug", "[DNS-LOOKUP] Plan for %s: preferred=%v (domain)", domain, preferred)
-			}
-			return
-		}
-	}
-
-	preferred = make([]string, len(tm.osServers))
-	copy(preferred, tm.osServers)
-	if tm.debug {
-		tm.logf("debug", "[DNS-LOOKUP] Plan for %s: preferred=%v (OS/bootstrap)", domain, preferred)
-	}
-	return
+func (tm *Tiers) LookupPlan(domain string) ([]string, []string) {
+	preferred, _ := tm.lookupPlan(domain)
+	return preferred, nil
 }
 
 // LookupPlanWithReason returns (preferred, fallback) server lists for a domain, along with reason.
 // DNS selection is single-tier and fallback is always nil.
-func (tm *Tiers) LookupPlanWithReason(domain string) (preferred, fallback []string, reason *LookupPlanReason) {
+func (tm *Tiers) LookupPlanWithReason(domain string) ([]string, []string, *LookupPlanReason) {
+	preferred, reason := tm.lookupPlan(domain)
+	return preferred, nil, &reason
+}
+
+func (tm *Tiers) lookupPlan(domain string) ([]string, LookupPlanReason) {
 	tm.mu.RLock()
 	defer tm.mu.RUnlock()
 
-	reason = &LookupPlanReason{}
 	normalized := NormalizeDomainKey(domain)
 	matchDomain := tm.bestMatchDomain(normalized)
 	if matchDomain == "" && tm.defaultDomain != "" {
 		matchDomain = tm.defaultDomain
 	}
 
-	reason.MatchedDomain = matchDomain
+	reason := LookupPlanReason{MatchedDomain: matchDomain}
 
 	if matchDomain != "" {
-		if domainServers, ok := tm.domainServers[matchDomain]; ok && len(domainServers) > 0 {
-			preferred = make([]string, len(domainServers))
+		if domainServers := tm.domainServers[matchDomain]; len(domainServers) > 0 {
+			preferred := make([]string, len(domainServers))
 			copy(preferred, domainServers)
 
 			reason.PreferredReason = "domain DCs"
 			if tm.debug {
 				tm.logf("debug", "[DNS-LOOKUP] Plan for %s: preferred=%v (domain)", domain, preferred)
 			}
-			return
+			return preferred, reason
 		}
 	}
 
-	preferred = make([]string, len(tm.osServers))
+	preferred := make([]string, len(tm.osServers))
 	copy(preferred, tm.osServers)
 	reason.PreferredReason = "OS/bootstrap servers"
 	if tm.debug {
 		tm.logf("debug", "[DNS-LOOKUP] Plan for %s: preferred=%v (OS/bootstrap)", domain, preferred)
 	}
-	return
+	return preferred, reason
 }
 
 // SetSitePreference configures site-first lookup for a domain.
@@ -232,10 +211,12 @@ func (tm *Tiers) bestMatchDomain(name string) string {
 	return best
 }
 
+// NormalizeDomainKey returns the case-insensitive key used for DNS routing.
 func NormalizeDomainKey(domain string) string {
 	return strings.TrimSuffix(strings.ToLower(domain), ".")
 }
 
+// IsDomainMatch reports whether a normalized name is at or below the domain.
 func IsDomainMatch(name, domain string) bool {
 	if name == "" || domain == "" {
 		return false
@@ -270,6 +251,7 @@ func RemoveServers(source, remove []string) []string {
 	return result
 }
 
+// LookupPlanReason describes which server tier selected the preferred endpoints.
 type LookupPlanReason struct{ PreferredReason, FallbackReason, MatchedDomain string }
 
 func (tm *Tiers) logf(level, format string, args ...any) {

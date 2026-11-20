@@ -40,8 +40,8 @@ func TestLegacyDNSExchangeAttributesAliasWireRequestsButNotCacheHits(t *testing.
 					return
 				}
 				var request dnsmessage.Message
-				if err := request.Unpack(buffer[:count]); err != nil {
-					t.Error(err)
+				if unpackErr := request.Unpack(buffer[:count]); unpackErr != nil {
+					t.Error(unpackErr)
 					return
 				}
 				calls.Add(1)

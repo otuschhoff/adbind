@@ -38,8 +38,8 @@ func adoptionDial(t *testing.T, reply func(context.Context, string, dnsmessage.Q
 				return
 			}
 			var query dnsmessage.Message
-			if err := query.Unpack(packet[:length]); err != nil {
-				t.Error(err)
+			if unpackErr := query.Unpack(packet[:length]); unpackErr != nil {
+				t.Error(unpackErr)
 				return
 			}
 			message, err := reply(ctx, server, query.Questions[0])
