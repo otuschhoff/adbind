@@ -146,6 +146,12 @@ func (d *Domain) buildIdentitySnapshot(ctx context.Context, store *persist.Store
 		return nil
 	})
 	if err != nil {
+		// The store scan reports the context status without its custom cause.
+		if errors.Is(err, ctx.Err()) {
+			if cause := context.Cause(ctx); !errors.Is(err, cause) {
+				err = errors.Join(err, cause)
+			}
+		}
 		return nil, err
 	}
 	if s.overBudget {
@@ -160,11 +166,15 @@ func (d *Domain) buildIdentitySnapshot(ctx context.Context, store *persist.Store
 func (d *Domain) identitySnapshot(ctx context.Context) (*identitySnapshot, error) {
 	c := &d.identities
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := ldapContextError(ctx); err != nil {
 			return nil, err
 		}
 		store := d.identityStore()
 		c.mu.Lock()
+		if err := ldapContextError(ctx); err != nil {
+			c.mu.Unlock()
+			return nil, err
+		}
 		if c.snapshot.valid(store, time.Now()) {
 			s := c.snapshot
 			c.hits++
@@ -179,7 +189,7 @@ func (d *Domain) identitySnapshot(ctx context.Context) (*identitySnapshot, error
 			c.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, ldapContextError(ctx)
 			case <-waiting:
 				continue
 			}
@@ -190,6 +200,9 @@ func (d *Domain) identitySnapshot(ctx context.Context) (*identitySnapshot, error
 		c.mu.Lock()
 		c.builds++
 		if err == nil {
+			err = ldapContextError(ctx)
+		}
+		if err == nil {
 			c.snapshot = s
 			if s.overBudget {
 				c.fallback++
@@ -198,7 +211,10 @@ func (d *Domain) identitySnapshot(ctx context.Context) (*identitySnapshot, error
 		close(c.building)
 		c.building = nil
 		c.mu.Unlock()
-		return s, err
+		if err != nil {
+			return nil, err
+		}
+		return s, nil
 	}
 }
 

@@ -2694,6 +2694,26 @@ twenty focused race repetitions, Go diagnostics, scoped vet, Linux command
 builds, Windows amd64 compile-only checks, and Linux/Windows changed-line
 lint passed.
 
+#### Legacy cache checkpoint capture cancellation
+
+At `ffcf4e0`, [identity snapshot capture](pkg/domain/identity_candidates.go)
+returned only the standard status when cancellation was observed on entry,
+while waiting for a shared build, or during a store scan. Capture now
+preserves the caller's cause in all three cases without replacing independent
+store errors. The coordinator checks cancellation under the snapshot lock
+before reusing or claiming a snapshot and before publishing a completed build.
+
+[Offline tests](pkg/domain/identity_cancellation_test.go) reproduced the
+three cause-loss paths and cover cancellation at publication. An expired
+caller starts no build; a canceled waiter leaves the existing builder in
+charge. A canceled build leaves no snapshot, and a fresh caller can rebuild
+and validate a complete checkpoint.
+
+Shuffled normal and race suites for the domain, handlers, and LDAP adapter,
+twenty focused race repetitions, Go diagnostics, scoped vet, Linux command
+builds, Windows amd64 compile-only checks, and Linux/Windows changed-line
+lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
