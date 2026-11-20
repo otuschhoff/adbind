@@ -266,6 +266,35 @@ func SaveProjectedEntry(dc string, entry *ldap.Entry, projection []string) error
 	return SaveProjectedEntries(dc, []*ldap.Entry{entry}, projection)
 }
 
+func clearProjectedAttributes(record *ObjectRecord, dc string, projection []string) {
+	if len(projection) == 0 {
+		return
+	}
+	projected := make(map[string]bool, len(projection))
+	for _, name := range projection {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "*" || name == "+" {
+			record.Attributes = map[string][]string{}
+			record.AttributeExpiry = map[string]time.Time{}
+			record.PerDCVariant[dc] = map[string][]string{}
+			return
+		}
+		projected[name] = true
+		if _, variant := variantAttrs[name]; variant {
+			delete(record.PerDCVariant[dc], name)
+		} else {
+			delete(record.Attributes, name)
+			delete(record.AttributeExpiry, name)
+		}
+	}
+	for name := range record.Attributes {
+		if base, ranged := ldapattr.RangedAttributeBase(name); ranged && projected[base] {
+			delete(record.Attributes, name)
+			delete(record.AttributeExpiry, name)
+		}
+	}
+}
+
 func SaveProjectedEntries(dc string, entries []*ldap.Entry, projection []string) (err error) {
 	defer func() { persist.ReportFailure(persist.LDAPObject, persist.Write, err) }()
 	defer InvalidateQueries()
@@ -346,21 +375,7 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 	if _, ok := record.PerDCVariant[dc]; !ok {
 		record.PerDCVariant[dc] = map[string][]string{}
 	}
-	for _, name := range projection {
-		name = strings.ToLower(strings.TrimSpace(name))
-		if name == "*" || name == "+" {
-			record.Attributes = map[string][]string{}
-			record.AttributeExpiry = map[string]time.Time{}
-			record.PerDCVariant[dc] = map[string][]string{}
-			break
-		}
-		if _, variant := variantAttrs[name]; variant {
-			delete(record.PerDCVariant[dc], name)
-		} else {
-			delete(record.Attributes, name)
-			delete(record.AttributeExpiry, name)
-		}
-	}
+	clearProjectedAttributes(&record, dc, projection)
 
 	scalarSeen := make(map[string]bool)
 	membershipSeen := make(map[string]bool)
@@ -368,6 +383,7 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 		if attr == nil {
 			continue
 		}
+
 		name := strings.ToLower(strings.TrimSpace(attr.Name))
 		if name == "" {
 			continue

@@ -3,6 +3,7 @@ package ldapcache
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -61,6 +62,71 @@ func checkRepeatedMembershipAdmission(t *testing.T, field string) {
 	}
 	if _, found, err := LoadObjectRecordByDN(otherDN); err != nil || found {
 		t.Fatalf("preceding entry found = %t, error = %v; want rollback", found, err)
+	}
+}
+
+const explicitRangeMode = "explicit range"
+
+func TestBareProjectionReplacesCachedRangeFragments(t *testing.T) {
+	if err := persist.CloseGlobal(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, mode := range []string{"complete", "absent", "new range", explicitRangeMode} {
+		t.Run(mode, func(t *testing.T) { checkProjectedRangeReplacement(t, mode) })
+	}
+}
+
+func checkProjectedRangeReplacement(t *testing.T, mode string) {
+	t.Helper()
+	const dc = "fixture.invalid"
+	const dn = "CN=membership,DC=example,DC=test"
+	const member = "member"
+	const oldRange = "member;binary;range=0-0"
+	const newRange = "member;range=1-*"
+	const otherRange = "memberof;range=0-*"
+	const otherOption = "member;binary"
+	const oldValue = "old"
+	const newValue = "new"
+	initial := ldap.NewEntry(dn, map[string][]string{
+		"member;binary;RANGE=0-0": {oldValue}, otherRange: {"unrelated"}, otherOption: {"keep"},
+	})
+	if err := SaveProjectedEntry(dc, initial, nil); err != nil {
+		t.Fatal(err)
+	}
+	projection := []string{" MEMBER "}
+	want := map[string][]string{otherRange: {"unrelated"}, otherOption: {"keep"}}
+	reply := make(map[string][]string)
+	switch mode {
+	case "complete":
+		reply[member] = []string{newValue}
+	case "new range":
+		reply[newRange] = []string{newValue}
+	case explicitRangeMode:
+		projection = []string{newRange}
+		reply[newRange] = []string{newValue}
+		want[oldRange] = []string{oldValue}
+	}
+	maps.Copy(want, reply)
+	if err := SaveProjectedEntry(dc, ldap.NewEntry(dn, reply), projection); err != nil {
+		t.Fatal(err)
+	}
+	rec, found, err := LoadObjectRecordByDN(dn)
+	if err != nil || !found {
+		t.Fatalf("read cached record: found = %t, error = %v", found, err)
+	}
+	if !maps.EqualFunc(rec.Attributes, want, slices.Equal[[]string]) {
+		t.Errorf("cached attributes = %v, want %v", rec.Attributes, want)
+	}
+	if _, hasExpiry := rec.AttributeExpiry[oldRange]; hasExpiry != (mode == explicitRangeMode) {
+		t.Errorf("old range expiry retained = %t", hasExpiry)
 	}
 }
 

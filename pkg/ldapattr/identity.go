@@ -66,19 +66,27 @@ func RejectRangedAttributes(entry *ldap.Entry, attributes ...string) error {
 			if candidate == nil {
 				continue
 			}
-			name, options, hasOptions := strings.Cut(candidate.Name, ";")
-			if !hasOptions || !strings.EqualFold(name, attribute) {
-				continue
-			}
-			for option := range strings.SplitSeq(options, ";") {
-				key, _, hasValue := strings.Cut(option, "=")
-				if hasValue && strings.EqualFold(key, "range") {
-					return &MappingError{Attribute: attribute, Kind: ErrInvalidMapping}
-				}
+			if name, ranged := RangedAttributeBase(candidate.Name); ranged && strings.EqualFold(name, attribute) {
+				return &MappingError{Attribute: attribute, Kind: ErrInvalidMapping}
 			}
 		}
 	}
 	return nil
+}
+
+// RangedAttributeBase reports the base name when a description contains an AD range option.
+// It identifies fragments without validating the range bounds.
+func RangedAttributeBase(description string) (string, bool) {
+	name, options, hasOptions := strings.Cut(description, ";")
+	if hasOptions {
+		for option := range strings.SplitSeq(options, ";") {
+			key, _, hasValue := strings.Cut(option, "=")
+			if hasValue && strings.EqualFold(key, "range") {
+				return name, true
+			}
+		}
+	}
+	return name, false
 }
 
 func ValidatePOSIXID(id uint32, attribute string) error {
