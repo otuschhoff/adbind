@@ -184,6 +184,37 @@ func TestCachedUserGroupsRejectsInvalidMemberDN(t *testing.T) {
 	}
 }
 
+func TestCachedUserGroupsDeduplicatesReferencesToSameRecord(t *testing.T) {
+	const username = "alice"
+	user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+	group := posixEntry("devs", "group", "", "2001", "S-1-5-21-5-7-6-2001")
+	user.Attributes = append(user.Attributes, ldap.NewEntryAttribute("memberOf", []string{group.DN, " " + group.DN}))
+	group.Attributes = append(group.Attributes, ldap.NewEntryAttribute("groupType", []string{"2147483650"}))
+	d := identityDomain(t, user, group)
+	gids, dur, err := d.GetUserGroupsTimed(username)
+	if !slices.Equal(gids, []uint32{2001}) || dur.LDAP != 0 || err != nil {
+		t.Fatalf("membership = %v, %v, %v; want one GID and no LDAP fallback", gids, dur, err)
+	}
+}
+
+func TestCachedUserGroupsRejectsDistinctGroupsSharingGID(t *testing.T) {
+	const username = "alice"
+	const groupType = "groupType"
+	user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+	devs := posixEntry("devs", "group", "", "2001", "S-1-5-21-5-7-6-2001")
+	ops := posixEntry("ops", "group", "", "2001", "S-1-5-21-5-7-6-2002")
+	for _, group := range []*ldap.Entry{devs, ops} {
+		group.Attributes = append(group.Attributes, ldap.NewEntryAttribute(groupType, []string{"2147483650"}))
+	}
+	user.Attributes = append(user.Attributes, ldap.NewEntryAttribute("memberOf", []string{devs.DN, ops.DN}))
+	d := identityDomain(t, user, devs, ops)
+	gids, dur, err := d.GetUserGroupsTimed(username)
+	if gids != nil || dur.LDAP != 0 || !errors.Is(err, ldapattr.ErrAmbiguousMapping) {
+		t.Fatalf("membership = %v, %v, %v; want ambiguity without LDAP fallback", gids, dur, err)
+	}
+	assertMappingErrorAttribute(t, err, "gidNumber")
+}
+
 func assertLegacyMembershipPublicationCanceled(t *testing.T, d *Domain, username string) {
 	t.Helper()
 	cause := errors.New("caller stopped legacy membership lookup")
