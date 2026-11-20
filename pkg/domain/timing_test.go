@@ -8,7 +8,64 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
+
+func TestCachedUserGroupsValidatesGroupType(t *testing.T) {
+	const username = "alice"
+	const groupType = "groupType"
+	for _, tt := range []struct {
+		name   string
+		attr   string
+		values []string
+		want   error
+		gids   []uint32
+	}{
+		{name: "malformed type", attr: groupType, values: []string{"bad-type"}, want: ldapattr.ErrInvalidMapping, gids: nil},
+		{name: "overflow", attr: groupType, values: []string{"4294967296"}, want: ldapattr.ErrInvalidMapping, gids: nil},
+		{
+			name: "multiple values", attr: groupType, values: []string{"2147483650", "2"},
+			want: ldapattr.ErrAmbiguousMapping, gids: nil,
+		},
+		{
+			name: "ranged type", attr: groupType + ";range=0-0", values: []string{"2147483650"},
+			want: ldapattr.ErrInvalidMapping, gids: nil,
+		},
+		{name: "missing type", attr: "", values: nil, want: nil, gids: []uint32{}},
+		{name: "distribution group", attr: groupType, values: []string{"2"}, want: nil, gids: []uint32{}},
+		{name: "signed security", attr: groupType, values: []string{"-2147483646"}, want: nil, gids: []uint32{2001}},
+		{name: "unsigned security", attr: groupType, values: []string{"2147483650"}, want: nil, gids: []uint32{2001}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+			group := posixEntry("devs", "group", "", "2001", "S-1-5-21-5-7-6-2001")
+			user.Attributes = append(user.Attributes, ldap.NewEntryAttribute("memberOf", []string{group.DN}))
+			if tt.attr != "" {
+				group.Attributes = append(group.Attributes, ldap.NewEntryAttribute(tt.attr, tt.values))
+			}
+			d := identityDomain(t, user, group)
+			gids, dur, err := d.GetUserGroupsTimed(username)
+			if dur.LDAP != 0 {
+				t.Errorf("LDAP duration = %v; want cache-only result", dur.LDAP)
+			}
+			sameGIDs := (gids == nil) == (tt.gids == nil) && slices.Equal(gids, tt.gids)
+			if !sameGIDs || !errors.Is(err, tt.want) {
+				t.Fatalf("GIDs = %#v, error = %v; want %#v, %v", gids, err, tt.gids, tt.want)
+			}
+			if err != nil {
+				assertMappingErrorAttribute(t, err, groupType)
+			}
+		})
+	}
+}
+
+func assertMappingErrorAttribute(t *testing.T, err error, attribute string) {
+	t.Helper()
+	mapping, ok := errors.AsType[*ldapattr.MappingError](err)
+	if !ok || mapping.Attribute != attribute {
+		t.Errorf("error = %v; want %s mapping error", err, attribute)
+	}
+}
 
 func TestLegacyUserGroupsCancellation(t *testing.T) {
 	const username = "alice"

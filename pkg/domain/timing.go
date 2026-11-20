@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -191,10 +192,14 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 		if !containsFold(rec.Attributes["objectclass"], "group") {
 			return nil, true, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
 		}
-		if !isSecurityEnabledGroupType(firstNonEmpty(rec.Attributes["grouptype"])) {
+		entry := recordToEntry(rec)
+		securityEnabled, err := cachedMembershipGroupType(entry)
+		if err != nil {
+			return nil, true, err
+		}
+		if !securityEnabled {
 			continue
 		}
-		entry := recordToEntry(rec)
 		gid, err := ldapattr.POSIXID(entry, "gidNumber")
 		if errors.Is(err, ldapattr.ErrMissingMapping) {
 			logging.Debugf("[DOMAIN] Excluding non-POSIX membership: %v", err)
@@ -230,4 +235,19 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 		return nil, true, err
 	}
 	return gids, true, nil
+}
+
+func cachedMembershipGroupType(entry *ldap.Entry) (bool, error) {
+	const attribute = "groupType"
+	if err := ldapattr.RejectRangedAttributes(entry, attribute); err != nil {
+		return false, err
+	}
+	value, err := ldapattr.SingleAttribute(entry, attribute)
+	if errors.Is(err, ldapattr.ErrMissingMapping) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return ldapattr.GroupTypeSecurityEnabled(value)
 }
