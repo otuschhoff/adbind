@@ -2901,6 +2901,29 @@ twenty focused race repetitions, Go diagnostics, scoped vet, Linux
 command builds, Windows amd64 compile-only tests, and Linux/Windows
 changed-line lint passed.
 
+#### Background DN-index verification shutdown
+
+At `49c96aa`, a cache-first DN lookup could still queue verification
+after `Close`, and the verification batch had no domain cancellation
+boundary. Its LDAP fallback could keep `Close` waiting for the search
+timeout. The [worker](pkg/domain/member_resolver.go) now registers
+against the stop fence and uses the domain lifecycle context, not the
+context of the request that queued the work. [Close](pkg/domain/domain.go)
+discards the pending queue and throttle history. An active batch checks
+for shutdown before starting another item or publishing hint updates.
+Foreground cached lookups, verification order, and throttle timing are
+unchanged. Cancellation does not interrupt a synchronous cache read or
+roll back a hint update already admitted.
+
+[Offline tests](pkg/domain/member_resolver_test.go) reproduced the
+post-stop admission and stale-hint update, and held a single verification
+search unanswered on a loopback StartTLS peer to check that `Close`
+cancels and joins the batch without waiting for the LDAP operation
+timeout. Shuffled normal and race suites for domain, handlers, and
+identity query, twenty focused race repetitions, Go diagnostics, scoped
+vet, Linux builds, Windows amd64 compile-only tests, and Linux/Windows
+changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

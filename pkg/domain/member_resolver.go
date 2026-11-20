@@ -20,6 +20,11 @@ const (
 	dnIndexVerifyBatchSize   = 256
 )
 
+type dnIndexHints struct {
+	sam      string
+	uid, gid uint32
+}
+
 // GetSAMAccountNameByDN resolves a DN to lowercase sAMAccountName.
 // It uses dn->sam index first, then cached LDAP object records, and finally LDAP lookup.
 // This best-effort API returns no name on cancellation. Cancellation does not undo
@@ -214,22 +219,28 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 }
 
 func (d *Domain) startDNSAMVerificationLoop() {
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+	// Register the worker before Close can fence startup and wait for it.
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	select {
+	case <-d.stopCh:
+		return
+	default:
+	}
 
+	d.wg.Go(func() {
 		ticker := time.NewTicker(dnIndexVerifyInterval)
 		defer ticker.Stop()
 
 		for {
 			select {
-			case <-d.stopCh:
+			case <-d.lifecycleCtx.Done():
 				return
 			case <-ticker.C:
 				d.runDNIndexVerificationBatch(dnIndexVerifyBatchSize)
 			}
 		}
-	}()
+	})
 }
 
 func (d *Domain) scheduleDNIndexVerification(ctx context.Context, dn string) {
@@ -242,6 +253,11 @@ func (d *Domain) scheduleDNIndexVerification(ctx context.Context, dn string) {
 	d.dnSAMVerifyMu.Lock()
 	defer d.dnSAMVerifyMu.Unlock()
 
+	select {
+	case <-d.stopCh:
+		return
+	default:
+	}
 	if ctx.Err() != nil {
 		return
 	}
@@ -263,6 +279,11 @@ func (d *Domain) runDNIndexVerificationBatch(limit int) {
 	dns := make([]string, 0, limit)
 
 	d.dnSAMVerifyMu.Lock()
+	ctx := d.lifecycleCtx
+	if ctx.Err() != nil {
+		d.dnSAMVerifyMu.Unlock()
+		return
+	}
 	for dn := range d.dnSAMVerifyPending {
 		dns = append(dns, dn)
 		delete(d.dnSAMVerifyPending, dn)
@@ -274,45 +295,63 @@ func (d *Domain) runDNIndexVerificationBatch(limit int) {
 	d.dnSAMVerifyMu.Unlock()
 
 	for _, dn := range dns {
-		d.verifyDNIndexMappings(dn)
+		if ctx.Err() != nil {
+			return
+		}
+		d.verifyDNIndexMappings(ctx, dn)
 	}
 }
 
-func (d *Domain) verifyDNIndexMappings(dn string) {
+func (d *Domain) verifyDNIndexMappings(ctx context.Context, dn string) {
 	dn = strings.TrimSpace(dn)
-	if dn == "" {
+	if dn == "" || ctx.Err() != nil {
 		return
 	}
 
-	indexedSAM := d.idx.GetSAMByDN(dn)
-	indexedUID := d.idx.GetUIDByDN(dn)
-	indexedGID := d.idx.GetGIDByDN(dn)
-	if indexedSAM == "" && indexedUID == 0 && indexedGID == 0 {
+	var indexed, empty dnIndexHints
+	indexed.sam = d.idx.samByDNContext(ctx, dn)
+	if ctx.Err() != nil {
+		return
+	}
+	indexed.uid = d.idx.GetUIDByDN(dn)
+	if ctx.Err() != nil {
+		return
+	}
+	indexed.gid = d.idx.GetGIDByDN(dn)
+	if indexed == empty {
 		return
 	}
 
-	if rec, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
-		sam := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
-		uid := recordPOSIXIDHint(rec, "uidNumber")
-		gid := recordPOSIXIDHint(rec, "gidNumber")
-		if sam != "" || uid != 0 || gid != 0 {
-			lowerSAM := strings.ToLower(sam)
-			if lowerSAM != "" && lowerSAM != indexedSAM {
-				d.idx.setDNSAM(rec.DN, lowerSAM)
-			}
-			if uid != 0 && uid != indexedUID {
-				d.idx.setDNUID(rec.DN, uid)
-			}
-			if gid != 0 && gid != indexedGID {
-				d.idx.setDNGID(rec.DN, gid)
-			}
-			return
-		}
+	if !d.verifyCachedDNIndexMappings(ctx, dn, indexed) {
+		d.verifyLDAPDNIndexMappings(ctx, dn)
 	}
+}
 
-	client, release := d.pickClient()
+func (d *Domain) verifyCachedDNIndexMappings(ctx context.Context, dn string, indexed dnIndexHints) bool {
+	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
+	if err != nil || !found {
+		return false
+	}
+	fresh := dnIndexHints{
+		sam: strings.ToLower(strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))),
+		uid: recordPOSIXIDHint(rec, "uidNumber"),
+		gid: recordPOSIXIDHint(rec, "gidNumber"),
+	}
+	var empty dnIndexHints
+	if fresh == empty {
+		return false
+	}
+	d.updateVerifiedDNIndexHints(ctx, rec.DN, fresh, indexed)
+	return true
+}
+
+func (d *Domain) verifyLDAPDNIndexMappings(ctx context.Context, dn string) {
+	if ctx.Err() != nil {
+		return
+	}
+	client, release := d.WithContext(ctx).pickClient()
 	defer release()
-	if client == nil || client.LDAPConn() == nil {
+	if ctx.Err() != nil || client == nil || client.LDAPConn() == nil {
 		return
 	}
 
@@ -333,18 +372,30 @@ func (d *Domain) verifyDNIndexMappings(dn string) {
 		return
 	}
 
-	sam := strings.TrimSpace(sr.Entries[0].GetAttributeValue("sAMAccountName"))
-	rec := ldapcache.ObjectRecord{DN: sr.Entries[0].DN, Attributes: entryAttrsToLowerMap(sr.Entries[0])}
-	uid := recordPOSIXIDHint(rec, "uidNumber")
-	gid := recordPOSIXIDHint(rec, "gidNumber")
+	entry := sr.Entries[0]
+	var rec ldapcache.ObjectRecord
+	rec.DN = entry.DN
+	rec.Attributes = entryAttrsToLowerMap(entry)
+	fresh := dnIndexHints{
+		sam: strings.TrimSpace(entry.GetAttributeValue("sAMAccountName")),
+		uid: recordPOSIXIDHint(rec, "uidNumber"),
+		gid: recordPOSIXIDHint(rec, "gidNumber"),
+	}
+	var empty dnIndexHints
+	d.updateVerifiedDNIndexHints(ctx, dn, fresh, empty)
+}
 
-	if sam != "" {
-		d.idx.setDNSAM(dn, sam)
+func (d *Domain) updateVerifiedDNIndexHints(ctx context.Context, dn string, fresh, indexed dnIndexHints) {
+	if ctx.Err() != nil {
+		return
 	}
-	if uid != 0 {
-		d.idx.setDNUID(dn, uid)
+	if fresh.sam != "" && fresh.sam != indexed.sam {
+		d.idx.setDNSAM(dn, fresh.sam)
 	}
-	if gid != 0 {
-		d.idx.setDNGID(dn, gid)
+	if fresh.uid != 0 && fresh.uid != indexed.uid {
+		d.idx.setDNUID(dn, fresh.uid)
+	}
+	if fresh.gid != 0 && fresh.gid != indexed.gid {
+		d.idx.setDNGID(dn, fresh.gid)
 	}
 }

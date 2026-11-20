@@ -9,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	ber "github.com/go-asn1-ber/asn1-ber"
 	goLDAP "github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -119,7 +122,7 @@ func TestGetSAMAccountNameByDNSelfHealsStaleIndex(t *testing.T) {
 		t.Fatalf("GetSAMAccountNameByDN initial = %q, want fresh %q", got, "alice_new")
 	}
 
-	d.verifyDNIndexMappings(dn)
+	d.verifyDNIndexMappings(t.Context(), dn)
 
 	if got = d.GetSAMAccountNameByDN(dn); got != "alice_new" {
 		t.Fatalf("GetSAMAccountNameByDN after verify = %q, want %q", got, "alice_new")
@@ -175,6 +178,100 @@ func TestGetSAMAccountNameByDNCanceledCacheHit(t *testing.T) {
 	}
 }
 
+func TestDNIndexVerificationStopsWithDomain(t *testing.T) {
+	const username = "alice"
+	const staleName = "old"
+	const otherName = "other"
+	user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+	d := identityDomain(t, user)
+	d.idx.store = nil
+	d.idx.setDNSAM(user.DN, staleName)
+	if got := d.GetSAMAccountNameByDN(user.DN); got != staleName {
+		t.Fatalf("cached name before shutdown = %q; want old", got)
+	}
+	key := strings.ToLower(user.DN)
+	if _, ok := d.dnSAMVerifyPending[key]; !ok {
+		t.Fatal("running domain did not queue verification")
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(d.dnSAMVerifyPending)+len(d.dnSAMVerifyLast) != 0 {
+		t.Error("shutdown retained verification queue or throttle state")
+	}
+	d.runDNIndexVerificationBatch(1)
+	if got := d.idx.GetSAMByDN(user.DN); got != staleName {
+		t.Errorf("stopped verification updated cached name to %q", got)
+	}
+	otherDN := "CN=other,DC=example,DC=test"
+	d.idx.setDNSAM(otherDN, otherName)
+	if got := d.GetSAMAccountNameByDN(otherDN); got != otherName {
+		t.Errorf("cached name after shutdown = %q; want other", got)
+	}
+	if _, ok := d.dnSAMVerifyPending[strings.ToLower(otherDN)]; ok {
+		t.Error("stopped domain admitted new verification")
+	}
+}
+
+func TestDNIndexVerificationCancelsInFlightSearch(t *testing.T) {
+	const host = "verify.test"
+	const dn = "CN=stale,DC=example,DC=test"
+	searchSeen := make(chan struct{}, 1)
+	var searches atomic.Int32
+	server := ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
+		tag := packet.Children[1].Tag
+		if tag == goLDAP.ApplicationBindRequest {
+			return ldaptest.Result(packet, goLDAP.ApplicationBindResponse, goLDAP.LDAPResultSuccess)
+		}
+		if tag == goLDAP.ApplicationSearchRequest && searches.Add(1) == 1 {
+			searchSeen <- struct{}{}
+		}
+		return nil
+	})
+	var cfg ldapclient.Config
+	cfg.Server, cfg.Trust, cfg.Dialer = server.URL, server.Trust, server
+	cfg.Isolated, cfg.AllowAnonymousRootBind = true, true
+	client, err := ldapclient.NewADClientContext(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	d := identityDomain(t)
+	d.dcClients[host] = client
+	d.idx.store = nil
+	d.idx.setDNSAM(dn, "stale")
+	d.GetSAMAccountNameByDN(dn)
+
+	request, cancel := context.WithCancel(t.Context())
+	cancel()
+	d.wg.Go(func() { d.WithContext(request).runDNIndexVerificationBatch(1) })
+	waitForDNVerification(t, searchSeen, "verification never sent its LDAP search")
+	closed := make(chan error, 1)
+	go func() { closed <- d.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		client.Close()
+		t.Fatalf("domain close did not cancel the unanswered verification search; result after cleanup: %v", <-closed)
+	}
+	if got := searches.Load(); got != 1 {
+		t.Errorf("verification sent %d searches; want 1", got)
+	}
+}
+
+func waitForDNVerification(t *testing.T, seen <-chan struct{}, failure string) {
+	t.Helper()
+	select {
+	case <-seen:
+	case <-time.After(3 * time.Second):
+		t.Fatal(failure)
+	}
+}
+
 func TestGetSAMAccountNameByDNIgnoresStaleIndexOnMissingRecord(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()
@@ -196,7 +293,7 @@ func TestGetSAMAccountNameByDNIgnoresStaleIndexOnMissingRecord(t *testing.T) {
 		t.Fatalf("missing record trusted stale index: %q", got)
 	}
 
-	d.verifyDNIndexMappings(dn)
+	d.verifyDNIndexMappings(t.Context(), dn)
 	if got = d.GetSAMAccountNameByDN(dn); got != "" {
 		t.Fatalf("missing record trusted after verify: %q", got)
 	}
