@@ -2303,6 +2303,11 @@ releasing any admitted operation; admitted lookups report at the DNS
 layer. Question validation and namespace rejections add context to the
 returned errors while retaining their `errors.Is` classifications.
 
+The ADDNS client follow-up separated lookup policy construction from
+preparation and cleared 20 blocking findings. Completion hooks still run
+after admitted work is released, and wrapping preserves error causes and
+publication precedence. The frozen DNS API fingerprint is unchanged.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
