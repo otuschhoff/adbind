@@ -2332,6 +2332,14 @@ observation IDs across independent DNS owners. The discovery cache
 binding remains private; public DNS clients remain cache-free unless
 composed with discovery.
 
+The compatibility DNS client follow-up cleared all 73 baseline findings
+in `ad/internal/dnsclient` on Linux and Windows amd64. Resolver tier
+ordering, cache ownership, cancellation, and exchange telemetry remain
+covered by offline tests and the existing shared-engine contract. Local
+lint exceptions preserve error identity at resolver boundaries and keep
+negative caching from treating mixed error aggregates as proof of
+absence. The blocking lint policy and frozen public DNS API are unchanged.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
