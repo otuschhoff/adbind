@@ -3177,6 +3177,23 @@ suites, twenty focused race repetitions, Go diagnostics, scoped vet,
 Linux command builds, Windows amd64 compile-only tests, and
 Linux/Windows changed-line lint passed.
 
+#### Reject ranged attributes in supplementary group replies
+
+At `ab60925`, the [legacy supplementary group lookup](pkg/sidlookup/lookup.go)
+could silently omit a group when its reply carried `groupType` or
+`gidNumber` with a range option. The plain attribute lookup treated
+the ranged value as absent. The lookup now rejects either range
+option with `ErrInvalidMapping` before filtering the group or
+validating its GID. Range-free replies use the same search sequence
+and filtering rules as before.
+
+The [offline regression](pkg/sidlookup/lookup_test.go) reproduced both
+silent omissions and verifies the offending attribute, no GIDs, and
+exactly two searches with no reverse query. Shuffled normal and race
+tests for `sidlookup`, `ldap`, and `ldapclient`, twenty focused race
+repetitions, Go diagnostics, scoped vet, Windows amd64 compile-only
+tests, and changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

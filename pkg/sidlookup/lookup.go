@@ -465,6 +465,9 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 		if err != nil || !memberDN.EqualFold(replyDN) {
 			return nil, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
 		}
+		if err := ldapattr.RejectRangedAttributes(entry, "groupType", "gidNumber"); err != nil {
+			return nil, err
+		}
 		if !isSecurityEnabledGroupType(entry.GetEqualFoldAttributeValue("groupType")) {
 			continue
 		}
