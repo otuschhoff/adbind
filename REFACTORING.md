@@ -3321,6 +3321,23 @@ do not trigger rejection. Shuffled normal and race suites for `ldapattr`,
 Go diagnostics, scoped vet, Windows amd64 compilation, and Linux/Windows
 changed-line lint passed.
 
+#### Reject repeated tokenGroups attributes
+
+At `600e47d`, [legacy token expansion](pkg/sidlookup/lookup.go)
+used only the first matching `tokenGroups` attribute and could return
+an incomplete SID list as success. Like native membership, it now
+rejects repeated attributes (including case variants). The error is
+`ErrInvalidMapping` for `tokenGroups`, with no partial SIDs.
+Multiple values within one attribute and missing or empty attributes
+retain their existing behavior.
+
+The [offline regression](pkg/sidlookup/incomplete_test.go) reproduced
+the silent truncation and verifies rejection and valid multivalue
+decoding after exactly two LDAP searches. Shuffled normal and race
+suites for `sidlookup` and `ldapclient`, twenty focused race repetitions,
+Go diagnostics, scoped vet, Windows amd64 compilation, and Linux/Windows
+changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
