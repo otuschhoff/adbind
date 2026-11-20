@@ -176,6 +176,9 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	if memberOf == nil {
 		return nil, false, nil
 	}
+	if err := validateCachedMembershipDNs(memberOf); err != nil {
+		return nil, true, err
+	}
 	gids := make([]uint32, 0, len(memberOf))
 	seen := make(map[uint32]string, len(memberOf))
 	for _, dn := range memberOf {
@@ -238,6 +241,17 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 		return nil, true, err
 	}
 	return gids, true, nil
+}
+
+// Validate the full list before a group cache miss can trigger LDAP fallback.
+func validateCachedMembershipDNs(dns []string) error {
+	for _, dn := range dns {
+		parsed, err := ldap.ParseDN(dn)
+		if err != nil || len(parsed.RDNs) == 0 {
+			return &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+		}
+	}
+	return nil
 }
 
 func cachedMembershipGroupType(entry *ldap.Entry) (bool, error) {

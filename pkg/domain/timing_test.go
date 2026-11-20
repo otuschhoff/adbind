@@ -155,6 +155,35 @@ func TestLegacyUserGroupsCanceledMemberRecordMiss(t *testing.T) {
 	}
 }
 
+func TestCachedUserGroupsRejectsInvalidMemberDN(t *testing.T) {
+	const memberOf = "memberOf"
+	for _, tt := range []struct {
+		name string
+		dn   string
+	}{
+		{name: "empty member DN", dn: ""},
+		{name: "malformed member DN", dn: "not-an-rdn"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const username = "alice"
+			user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+			user.Attributes = append(user.Attributes, ldap.NewEntryAttribute(memberOf, []string{
+				"CN=uncached,DC=example,DC=test", tt.dn,
+			}))
+			d := identityDomain(t, user)
+			gids, found, err := d.cachedUserGroups(username)
+			if gids != nil || !found || !errors.Is(err, ldapattr.ErrInvalidMapping) {
+				t.Fatalf("cached membership = %v, %t, %v; want terminal invalid mapping", gids, found, err)
+			}
+			gids, dur, err := d.GetUserGroupsTimed(username)
+			if gids != nil || dur.LDAP != 0 || !errors.Is(err, ldapattr.ErrInvalidMapping) {
+				t.Fatalf("membership = %v, %v, %v; want invalid mapping without LDAP fallback", gids, dur, err)
+			}
+			assertMappingErrorAttribute(t, err, memberOf)
+		})
+	}
+}
+
 func assertLegacyMembershipPublicationCanceled(t *testing.T, d *Domain, username string) {
 	t.Helper()
 	cause := errors.New("caller stopped legacy membership lookup")

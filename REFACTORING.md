@@ -3392,6 +3392,21 @@ and race domain suites, twenty focused race repetitions, Go diagnostics,
 scoped vet, Windows amd64 compilation, and Linux/Windows changed-line
 lint passed.
 
+#### Reject malformed member DNs before cached supplementary lookup
+
+At `aee3f02`, the [cached supplementary lookup](pkg/domain/timing.go)
+could treat a malformed `memberOf` list as a cache miss and fall back to
+LDAP. It now validates every member DN before reading group records.
+An empty or malformed DN returns `ErrInvalidMapping` for `memberOf`,
+with no GIDs or LDAP fallback. Well-formed DNs still use the existing
+cache lookup and miss handling.
+
+The [offline regression](pkg/domain/timing_test.go) reproduced the
+fallback-admitting result with an uncached valid DN preceding an empty
+or malformed one. Shuffled domain tests passed with and without the race
+detector, as did twenty focused race repetitions, Go diagnostics, vet,
+Windows amd64 compilation, and Linux/Windows changed-line lint.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
