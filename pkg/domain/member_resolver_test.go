@@ -181,6 +181,37 @@ func TestGetSAMAccountNameByDNCanceledCacheHit(t *testing.T) {
 	}
 }
 
+func TestDNIndexVerificationCapsPendingWork(t *testing.T) {
+	const capacity = 1024
+	const overflowDN = "cn=overflow,dc=example,dc=test"
+	const account = "overflow"
+	d := identityDomain(t)
+	d.idx.store = nil
+	for i := range capacity {
+		d.scheduleDNIndexVerification(t.Context(), fmt.Sprintf("cn=pending-%d,dc=example,dc=test", i))
+	}
+	if got := len(d.dnSAMVerifyPending); got != capacity {
+		t.Fatalf("pending before overflow = %d; want %d", got, capacity)
+	}
+
+	d.idx.setDNSAM(overflowDN, account)
+	if got := d.GetSAMAccountNameByDN(overflowDN); got != account {
+		t.Fatalf("lookup at capacity = %q; want %q", got, account)
+	}
+	if _, queued := d.dnSAMVerifyPending[overflowDN]; queued {
+		t.Error("queue admitted a new DN at capacity")
+	}
+	if got := len(d.dnSAMVerifyPending); got != capacity {
+		t.Errorf("pending after overflow = %d; want %d", got, capacity)
+	}
+
+	d.runDNIndexVerificationBatch(1)
+	d.GetSAMAccountNameByDN(overflowDN)
+	if _, queued := d.dnSAMVerifyPending[overflowDN]; !queued {
+		t.Error("skipped DN was not admitted after a slot became available")
+	}
+}
+
 func TestDNIndexVerificationStartsOneWorker(t *testing.T) {
 	d := identityDomain(t)
 	d.idx.store = nil

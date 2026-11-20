@@ -2958,6 +2958,24 @@ query, twenty focused race repetitions, scoped vet, Linux builds,
 Windows amd64 compile-only tests, and Linux/Windows changed-line lint
 passed.
 
+#### Bounded pending DN verification
+
+At `499f69a`, the per-tick batch limit did not limit the pending
+backlog. The [verifier](pkg/domain/member_resolver.go) now admits at
+most 1,024 pending DNs per domain. When full, it skips new verification
+requests without evicting queued DNs or changing the foreground lookup
+result. A later cache hit can queue a skipped DN once there is room.
+The batch size, throttle, and separate LDAP cache sync loop are
+unchanged.
+
+An [offline regression](pkg/domain/member_resolver_test.go) reproduced
+admission of a 1,025th DN. It now checks the exact cap, the cached name
+returned at capacity, and readmission after one slot opens. Shuffled
+normal and race suites for domain, handlers, and identity query, twenty
+focused race repetitions, Go diagnostics, scoped vet, Linux builds,
+Windows amd64 compile-only tests, and Linux/Windows changed-line lint
+passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
