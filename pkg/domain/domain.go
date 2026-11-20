@@ -165,8 +165,9 @@ type domainState struct {
 	dcCache            map[string][]CachedDC
 	dcCacheAt          time.Time
 	dnSAMVerifyMu      sync.Mutex
-	dnSAMVerifyStarted bool // guarded by mu
-	dnSAMVerifyPending map[string]struct{}
+	dnSAMVerifyStarted bool                // guarded by mu
+	dnSAMVerifyPending map[string]struct{} // membership of dnSAMVerifyQueue
+	dnSAMVerifyQueue   []string
 	dnSAMVerifyLast    map[string]time.Time
 	domainInfoScanOnce sync.Once
 	domainInfoCacheMu  sync.RWMutex
@@ -628,6 +629,7 @@ func (d *Domain) Close() error {
 		d.mu.Unlock()
 		d.dnSAMVerifyMu.Lock()
 		clear(d.dnSAMVerifyPending)
+		d.dnSAMVerifyQueue = nil
 		clear(d.dnSAMVerifyLast)
 		d.dnSAMVerifyMu.Unlock()
 		if d.unsubLDAP != nil {
