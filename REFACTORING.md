@@ -3546,6 +3546,23 @@ Shuffled normal and race tests, twenty focused race repetitions, vet,
 Go diagnostics, Windows amd64 compilation, and Linux/Windows
 changed-line lint passed.
 
+#### Validate USN page continuation before writing the page
+
+At `259851a`, [USN refresh](pkg/domain/refresh.go) could cache a page
+before rejecting its missing paging control or repeated cookie. It
+could also accept a page with duplicate paging controls or continuation
+references as complete. Refresh now rejects these replies, including
+invalid paging control types, before writing the page. Earlier valid
+pages remain committed, but a rejected page does not advance the
+checkpoint or start final identity verification and pruning.
+
+The [offline regression](pkg/domain/refresh_test.go) checks the absence
+of invalid-page records and counts one rootDSE read and one page search
+for an invalid first page, or one rootDSE read and two page searches
+for a repeated cookie. Shuffled normal and race tests, twenty focused
+race repetitions, vet, Windows amd64 compilation, and Linux/Windows
+changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

@@ -253,6 +253,88 @@ func assertCanceledRefreshPage(t *testing.T, oldDN, newDN string, err, cause err
 	}
 }
 
+func TestRefreshRejectsInvalidPageBeforePersistence(t *testing.T) {
+	continuation := ldap.NewControlPaging(500)
+	continuation.SetCookie([]byte("next"))
+	for _, tt := range []struct {
+		name        string
+		controls    []ldap.Control
+		referrals   []string
+		wantPages   int
+		wantMessage string
+	}{
+		{name: "missing control", controls: nil, referrals: nil, wantPages: 1, wantMessage: "paging control missing"},
+		{
+			name: "invalid control type", controls: []ldap.Control{ldap.NewControlString(ldap.ControlTypePaging, false, "")},
+			referrals: nil, wantPages: 1, wantMessage: "paging control invalid",
+		},
+		{
+			name: "duplicate controls", controls: []ldap.Control{ldap.NewControlPaging(500), continuation},
+			referrals: nil, wantPages: 1, wantMessage: "paging control duplicated",
+		},
+		{
+			name: "referred", controls: []ldap.Control{ldap.NewControlPaging(500)},
+			referrals: []string{"ldap://other.invalid"}, wantPages: 1, wantMessage: "continuation references",
+		},
+		{
+			name: "repeated cookie", controls: []ldap.Control{continuation}, referrals: nil,
+			wantPages: 2, wantMessage: "paging cookie repeated",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := identityDomain(t)
+			good := posixEntry("good", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+			bad := posixEntry("bad", "user", "1002", "2001", "S-1-5-21-5-7-6-1002")
+			root := ldap.NewEntry("", map[string][]string{
+				"highestCommittedUSN": {"10"}, "defaultNamingContext": {d.baseDN}, "invocationId": {"inv"},
+			})
+			rootReads, pages := 0, 0
+			search := func(_ context.Context, req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+				if req.BaseDN == "" {
+					rootReads++
+					return &ldap.SearchResult{Entries: []*ldap.Entry{root}, Referrals: nil, Controls: nil}, nil
+				}
+				pages++
+				if tt.wantPages == 2 && pages == 1 {
+					return &ldap.SearchResult{
+						Entries: []*ldap.Entry{good}, Referrals: nil, Controls: []ldap.Control{continuation},
+					}, nil
+				}
+				return &ldap.SearchResult{
+					Entries: []*ldap.Entry{bad}, Referrals: tt.referrals, Controls: tt.controls,
+				}, nil
+			}
+			checkInvalidRefreshPage(t, d, search, tt.wantMessage)
+			if rootReads != 1 || pages != tt.wantPages {
+				t.Errorf("refresh made %d rootDSE reads and %d page searches; want 1 and %d", rootReads, pages, tt.wantPages)
+			}
+			checkRefreshPageRecord(t, bad.DN, false)
+			checkRefreshPageRecord(t, good.DN, tt.wantPages == 2)
+		})
+	}
+}
+
+func checkInvalidRefreshPage(t *testing.T, d *Domain, search refreshSearch, wantMessage string) {
+	t.Helper()
+	const host = "dc.example.test"
+	err := d.refreshWithSearcher(t.Context(), host, search, func() bool { return true })
+	if err == nil || !strings.Contains(err.Error(), wantMessage) {
+		t.Errorf("refresh error = %v, want %q", err, wantMessage)
+	}
+	key := checkpointPrefix + d.dnsDomain + ":" + host + ":" + strings.ToLower(d.baseDN)
+	var checkpoint refreshCheckpoint
+	if found, err := persist.Global().GetJSON(key, &checkpoint); err != nil || found {
+		t.Errorf("checkpoint found = %t, error = %v; want no checkpoint", found, err)
+	}
+}
+
+func checkRefreshPageRecord(t *testing.T, dn string, want bool) {
+	t.Helper()
+	if _, found, err := ldapcache.LoadObjectRecordByDN(dn); err != nil || found != want {
+		t.Errorf("record %q found = %t, error = %v; want found = %t", dn, found, err, want)
+	}
+}
+
 func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
 	persist.CloseGlobal()
 	store, err := persist.InitializeGlobal(t.TempDir())
