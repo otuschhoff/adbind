@@ -47,17 +47,17 @@ func (d *Domain) cachedDomainMetadata(attribute string) (string, bool, error) {
 		value, found = current, true
 		return nil
 	})
-	if err == nil {
-		err = check()
-	}
 	if err != nil {
+		return "", false, withIdentityStoreContextCause(d.queryContext(), err)
+	}
+	if err := check(); err != nil {
 		return "", false, err
 	}
 	return value, found, nil
 }
 
 func (d *Domain) GetNetbiosName() (string, error) {
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(d.queryContext()); err != nil {
 		return "", err
 	}
 	name, found, err := d.cachedDomainMetadata("netBIOSName")
@@ -77,13 +77,16 @@ func (d *Domain) GetNetbiosName() (string, error) {
 		return "", &ldapattr.MappingError{Attribute: "netBIOSName", Kind: ldapattr.ErrMissingMapping}
 	}
 	d.domainMetaMu.Lock()
+	defer d.domainMetaMu.Unlock()
+	if err := ldapContextError(d.queryContext()); err != nil {
+		return "", err
+	}
 	d.cachedNetbiosName = name
-	d.domainMetaMu.Unlock()
 	return name, nil
 }
 
 func (d *Domain) GetDomainSID() (SID, error) {
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(d.queryContext()); err != nil {
 		return "", err
 	}
 	sid, found, err := d.cachedDomainMetadata("objectSid")
@@ -103,8 +106,11 @@ func (d *Domain) GetDomainSID() (SID, error) {
 		return "", err
 	}
 	d.domainMetaMu.Lock()
+	defer d.domainMetaMu.Unlock()
+	if err := ldapContextError(d.queryContext()); err != nil {
+		return "", err
+	}
 	d.cachedDomainSID = SID(sid)
-	d.domainMetaMu.Unlock()
 	return SID(sid), nil
 }
 

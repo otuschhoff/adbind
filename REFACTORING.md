@@ -2768,6 +2768,23 @@ suites for the domain, handlers, and identity query service, twenty
 focused race repetitions, Go diagnostics, scoped vet, Linux command
 builds, Windows amd64 compile-only checks, and changed-line lint passed.
 
+#### Legacy domain and computer metadata cancellation
+
+At `7a489b3`, NetBIOS name and domain SID admission returned only the
+standard context status, and cache scans for those fields and the computer
+SID dropped custom cancellation causes. The [metadata readers](pkg/domain/metadata.go)
+and [computer SID lookup](pkg/domain/winbind.go) now preserve both errors.
+NetBIOS name and domain SID also check cancellation under the summary lock
+before publishing. Independent storage and mapping errors, cache revision
+checks, and LDAP fallback criteria are unchanged.
+
+[Offline tests](pkg/domain/query_metadata_test.go) reproduced the cause
+loss and cover expired admission, cancellation at scan entry and result
+publication, and unchanged warm-cache results for all three reads.
+Shuffled normal and race suites for the domain, handlers, and LDAP adapter,
+twenty focused race repetitions, Go diagnostics, scoped vet, Linux command
+builds, Windows amd64 compile-only checks, and changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

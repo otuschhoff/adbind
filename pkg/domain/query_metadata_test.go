@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,6 +74,83 @@ func checkCanceledMetadata(
 	if !errors.Is(err, ctx.Err()) || !errors.Is(err, cause) {
 		t.Errorf("lookup error = %v; want status %v and cause %v", err, ctx.Err(), cause)
 	}
+}
+
+func TestDomainMetadataCancellation(t *testing.T) {
+	const (
+		netbios    = "EXAMPLE"
+		domainSID  = "S-1-5-21-5-7-6"
+		machineSID = "S-1-5-21-5-7-6-3001"
+	)
+	d := metadataCancellationDomain(t, netbios, domainSID, machineSID)
+	for _, lookup := range []struct {
+		name string
+		want string
+		run  func(*Domain) (string, int, error)
+	}{
+		{name: "netbios name", want: netbios, run: func(d *Domain) (string, int, error) {
+			name, err := d.GetNetbiosName()
+			return name, 0, err
+		}},
+		{name: "domain sid", want: domainSID, run: func(d *Domain) (string, int, error) {
+			sid, err := d.GetDomainSID()
+			return string(sid), 0, err
+		}},
+		{name: "computer sid", want: machineSID, run: func(d *Domain) (string, int, error) {
+			sid, err := d.GetComputerSID("host")
+			return sid, 0, err
+		}},
+	} {
+		t.Run(lookup.name, func(t *testing.T) {
+			value, _, err := lookup.run(d)
+			if err != nil || value != lookup.want {
+				t.Fatalf("warm metadata = %q, %v; want %q", value, err, lookup.want)
+			}
+			cause := errors.New("caller stopped domain metadata lookup")
+			t.Run("expired at entry", func(t *testing.T) {
+				ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
+				defer cancel()
+				checkCanceledMetadata(t, ctx, cause, d, lookup.run)
+			})
+			t.Run("canceled at scan admission", func(t *testing.T) {
+				parent, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+				ctx := &cancellingIdentityContext{
+					Context: parent, checks: atomic.Int64{}, cancel: func() { cancel(cause) },
+				}
+				// One lookup admission check and two warm snapshot checks precede the scan.
+				ctx.checks.Store(4)
+				checkCanceledMetadata(t, ctx, cause, d, lookup.run)
+			})
+			t.Run("canceled at publication", func(t *testing.T) {
+				parent, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+				ctx := &cancellingIdentityContext{
+					Context: parent, checks: atomic.Int64{}, cancel: func() { cancel(cause) },
+				}
+				const initialChecks = 1 << 30
+				ctx.checks.Store(initialChecks)
+				if value, _, err := lookup.run(d.WithContext(ctx)); value != lookup.want || err != nil {
+					t.Fatalf("warm metadata = %q, %v; want %q", value, err, lookup.want)
+				}
+				ctx.checks.Store(initialChecks - ctx.checks.Load())
+				checkCanceledMetadata(t, ctx, cause, d, lookup.run)
+			})
+		})
+	}
+}
+
+func metadataCancellationDomain(t *testing.T, netbios, domainSID, machineSID string) *Domain {
+	t.Helper()
+	const (
+		classAttr   = "objectClass"
+		domainClass = "domainDNS"
+		netbiosAttr = "netBIOSName"
+		sidAttr     = "objectSid"
+	)
+	return identityDomain(t, ldap.NewEntry("DC=example,DC=test", map[string][]string{
+		classAttr: {domainClass}, netbiosAttr: {netbios}, sidAttr: {domainSID},
+	}), posixEntry("host$", "computer", "", "", machineSID))
 }
 
 func TestQueryMetadataRejectsDuplicateCandidates(t *testing.T) {

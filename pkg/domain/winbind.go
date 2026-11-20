@@ -153,7 +153,7 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 		return nil
 	})
 	if err != nil {
-		return "", fmt.Errorf("cached computer SID: %w", err)
+		return "", fmt.Errorf("cached computer SID: %w", withIdentityStoreContextCause(d.queryContext(), err))
 	}
 	if len(entries) != 0 {
 		entry, err := ldapattr.SingleEntry(entries, "sAMAccountName")
