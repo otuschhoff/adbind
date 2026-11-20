@@ -416,6 +416,50 @@ func checkRefreshIdentity(t *testing.T, id string, usn uint64, err error, wantSu
 	}
 }
 
+func TestRefreshValidatesAllEntryDNsBeforeApplyingTombstones(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		dn   string
+	}{
+		{name: "same domain labels outside base", dn: "DC=example,OU=outside,DC=test"},
+		{name: "foreign domain", dn: "CN=outside,DC=elsewhere,DC=test"},
+		{name: "malformed DN", dn: "not a DN"},
+		{name: "missing entry", dn: ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			old := posixEntry("retained", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+			d := identityDomain(t, old)
+			tombstone := ldap.NewEntry(old.DN, map[string][]string{"isDeleted": {"TRUE"}})
+			var invalid *ldap.Entry
+			if tt.dn != "" {
+				invalid = ldap.NewEntry(tt.dn, nil)
+			}
+			checkRefreshRejectsPageEntries(t, d, []*ldap.Entry{tombstone, invalid})
+			checkRefreshPageRecord(t, old.DN, true)
+		})
+	}
+}
+
+func checkRefreshRejectsPageEntries(t *testing.T, d *Domain, entries []*ldap.Entry) {
+	t.Helper()
+	root := ldap.NewEntry("", map[string][]string{
+		refreshHighestUSN: {"10"}, refreshNamingContext: {d.baseDN}, refreshInvocationID: {"inv"},
+	})
+	var roots, pages int
+	search := func(_ context.Context, req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		if req.BaseDN == "" {
+			roots++
+			return &ldap.SearchResult{Entries: []*ldap.Entry{root}, Referrals: nil, Controls: nil}, nil
+		}
+		pages++
+		return &ldap.SearchResult{Entries: entries, Referrals: nil, Controls: []ldap.Control{ldap.NewControlPaging(500)}}, nil
+	}
+	checkInvalidRefreshPage(t, d, search, "refresh page entry")
+	if roots != 1 || pages != 1 {
+		t.Errorf("refresh made %d rootDSE reads and %d page searches; want one of each", roots, pages)
+	}
+}
+
 func TestRefreshRejectsInvalidPageBeforePersistence(t *testing.T) {
 	continuation := ldap.NewControlPaging(500)
 	continuation.SetCookie([]byte("next"))
