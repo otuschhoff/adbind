@@ -3355,6 +3355,25 @@ for `sidlookup`, `ldapclient`, and `ldap`, twenty focused race repetitions,
 Go diagnostics, scoped vet, Windows amd64 compilation, and Linux/Windows
 changed-line lint passed.
 
+#### Validate cached groupType in supplementary GID lookup
+
+At `340f30e`, [cached supplementary GID lookup](pkg/domain/timing.go)
+used only the first nonempty `groupType` and treated an unparseable value
+as a distribution group. This could return incorrect GIDs or hide a
+group behind empty success. The cache path now uses the same range,
+scalar, and numeric validation as the LDAP path for `groupType`.
+Malformed, out-of-range, and ranged types return `ErrInvalidMapping`;
+multiple values return `ErrAmbiguousMapping`. Neither returns partial
+GIDs or falls back to LDAP. Missing types and distribution groups still
+contribute no GID, and valid signed and unsigned security types still
+qualify.
+
+The [offline regression](pkg/domain/timing_test.go) reproduced the
+incorrect results and exercises the public timed lookup against
+persisted entries, with no LDAP fallback. Shuffled normal and race
+domain suites, twenty focused race repetitions, Go diagnostics, scoped
+vet, Windows amd64 compilation, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
