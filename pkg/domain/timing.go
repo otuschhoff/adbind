@@ -193,6 +193,9 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 			return nil, true, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
 		}
 		entry := recordToEntry(rec)
+		if err := ldapattr.RejectRangedAttributes(entry, "groupType", "gidNumber"); err != nil {
+			return nil, true, err
+		}
 		securityEnabled, err := cachedMembershipGroupType(entry)
 		if err != nil {
 			return nil, true, err
@@ -238,11 +241,7 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 }
 
 func cachedMembershipGroupType(entry *ldap.Entry) (bool, error) {
-	const attribute = "groupType"
-	if err := ldapattr.RejectRangedAttributes(entry, attribute); err != nil {
-		return false, err
-	}
-	value, err := ldapattr.SingleAttribute(entry, attribute)
+	value, err := ldapattr.SingleAttribute(entry, "groupType")
 	if errors.Is(err, ldapattr.ErrMissingMapping) {
 		return false, nil
 	}
