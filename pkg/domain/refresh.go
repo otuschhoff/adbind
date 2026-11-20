@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
@@ -94,11 +95,22 @@ func (d *Domain) refreshDC(ctx context.Context, host string, client *ldapclient.
 	return withIdentityStoreContextCause(ctx, err)
 }
 
+const (
+	refreshNamingContext = "defaultNamingContext"
+	refreshHighestUSN    = "highestCommittedUSN"
+	refreshServiceName   = "dsServiceName"
+	refreshInvocationID  = "invocationId"
+	refreshIdentityLimit = 2 // seconds
+)
+
 func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN string) (string, uint64, error) {
 	if err := ldapContextError(ctx); err != nil {
 		return "", 0, err
 	}
-	request := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext", "dsServiceName", "invocationId"}, nil)
+	request := ldap.NewSearchRequest(
+		"", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, refreshIdentityLimit, false, "(objectClass=*)",
+		[]string{refreshHighestUSN, refreshNamingContext, refreshServiceName, refreshInvocationID}, nil,
+	)
 	result, err := search(ctx, request)
 	if err != nil {
 		return "", 0, withIdentityStoreContextCause(ctx, err)
@@ -110,36 +122,59 @@ func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN strin
 	if err != nil {
 		return "", 0, fmt.Errorf("refresh root DSE: %w", err)
 	}
-	if !strings.EqualFold(root.GetAttributeValue("defaultNamingContext"), baseDN) {
+	namingContext, err := refreshIdentityScalar(root, refreshNamingContext)
+	if err != nil {
+		return "", 0, fmt.Errorf("refresh root DSE: %w", err)
+	}
+	if !strings.EqualFold(namingContext, baseDN) {
 		return "", 0, fmt.Errorf("naming context changed")
 	}
-	usn, err := strconv.ParseUint(root.GetAttributeValue("highestCommittedUSN"), 10, 64)
+	rawUSN, err := refreshIdentityScalar(root, refreshHighestUSN)
 	if err != nil {
-		return "", 0, err
+		return "", 0, fmt.Errorf("refresh root DSE: %w", err)
 	}
-	invocation := root.GetRawAttributeValue("invocationId")
-	if len(invocation) == 0 {
-		service := root.GetAttributeValue("dsServiceName")
-		if service == "" {
-			return "", 0, fmt.Errorf("missing DC service identity")
-		}
-		result, err = search(ctx, ldap.NewSearchRequest(service, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false, "(objectClass=*)", []string{"invocationId"}, nil))
-		if err != nil {
-			return "", 0, withIdentityStoreContextCause(ctx, err)
-		}
-		if err := ldapContextError(ctx); err != nil {
-			return "", 0, err
-		}
-		entry, err := refreshIdentityEntry(result, service)
-		if err != nil {
-			return "", 0, fmt.Errorf("refresh DC invocation identity: %w", err)
-		}
-		invocation = entry.GetRawAttributeValue("invocationId")
+	usn, err := strconv.ParseUint(rawUSN, 10, 64)
+	if err != nil {
+		return "", 0, fmt.Errorf("parse refresh USN: %w", err)
 	}
-	if len(invocation) == 0 {
-		return "", 0, fmt.Errorf("missing DC invocation identity")
+	invocation, err := refreshIdentityScalar(root, refreshInvocationID)
+	if errors.Is(err, ldapattr.ErrMissingMapping) {
+		invocation, err = readRefreshServiceInvocation(ctx, search, root)
 	}
-	return hex.EncodeToString(invocation), usn, nil
+	if err != nil {
+		return "", 0, fmt.Errorf("refresh DC invocation identity: %w", err)
+	}
+	return hex.EncodeToString([]byte(invocation)), usn, nil
+}
+
+func refreshIdentityScalar(entry *ldap.Entry, attribute string) (string, error) {
+	if err := ldapattr.RejectRangedAttributes(entry, attribute); err != nil {
+		return "", err
+	}
+	return ldapattr.SingleAttribute(entry, attribute)
+}
+
+func readRefreshServiceInvocation(ctx context.Context, search refreshSearch, root *ldap.Entry) (string, error) {
+	service, err := refreshIdentityScalar(root, refreshServiceName)
+	if err != nil {
+		return "", err
+	}
+	request := ldap.NewSearchRequest(
+		service, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, refreshIdentityLimit, false, "(objectClass=*)",
+		[]string{refreshInvocationID}, nil,
+	)
+	result, err := search(ctx, request)
+	if err != nil {
+		return "", withIdentityStoreContextCause(ctx, err)
+	}
+	if err := ldapContextError(ctx); err != nil {
+		return "", err
+	}
+	entry, err := refreshIdentityEntry(result, service)
+	if err != nil {
+		return "", err
+	}
+	return refreshIdentityScalar(entry, refreshInvocationID)
 }
 
 func refreshIdentityEntry(result *ldap.SearchResult, expectedDN string) (*ldap.Entry, error) {

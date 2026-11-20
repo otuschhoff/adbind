@@ -3579,6 +3579,23 @@ two. Shuffled domain tests in normal and race modes, twenty focused
 race repetitions, vet, Windows amd64 compilation, and Linux/Windows
 changed-line lint passed.
 
+#### Validate scalar attributes used to identify a refresh source
+
+At `df3e782`, the [refresh identity reader](pkg/domain/refresh.go) could
+trust the first value of an ambiguous naming context, USN, service DN,
+or invocation ID. It now validates scalar cardinality and rejects
+ranged descriptions before interpreting a value. An absent or empty
+direct invocation ID still permits the service fallback; ambiguity or
+a range does not. Invocation bytes are preserved in the hex-encoded
+checkpoint identity.
+
+The [offline tests](pkg/domain/refresh_test.go) reproduced the
+ambiguous-value failures, checked binary and ranged invocation IDs,
+and verified one search for the direct path and two for the service
+fallback. Shuffled normal and race tests, twenty focused race
+repetitions, vet, Windows amd64 compilation, and Linux/Windows
+changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
