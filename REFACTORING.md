@@ -3209,6 +3209,23 @@ and race tests for `sidlookup`, `ldap`, and `ldapclient`, twenty focused
 race repetitions, Go diagnostics, scoped vet, Windows amd64
 compile-only tests, and Linux/Windows changed-line lint passed.
 
+#### Reject malformed supplementary group types
+
+At `9e28ab6`, a malformed or out-of-range `groupType` was treated as
+an ordinary non-security group. The [legacy supplementary group
+lookup](pkg/sidlookup/lookup.go) now reports `ErrInvalidMapping` for
+`groupType` when a present value cannot be decoded. Signed and unsigned
+decimal representations, missing types, and valid distribution groups
+retain their previous behavior. Other callers of the boolean predicate
+still receive `false` for invalid input.
+
+The [offline regression](pkg/sidlookup/lookup_test.go) reproduced the
+silent omissions for nondecimal input, signed underflow, and unsigned
+overflow. Each now returns no GIDs after exactly two searches, with no
+reverse lookup. Affected shuffled normal and race suites, twenty
+focused race repetitions, Go diagnostics, scoped vet, Windows amd64
+compile-only tests, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

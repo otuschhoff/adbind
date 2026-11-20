@@ -11,24 +11,32 @@ import (
 
 const MaxPOSIXID uint32 = 1<<32 - 2
 
-// AD bitfields can be exposed as signed or unsigned decimal values.
+// IsSecurityEnabledGroupType reports whether a valid groupType has the security bit set.
+// Invalid values return false.
 func IsSecurityEnabledGroupType(raw string) bool {
+	enabled, err := GroupTypeSecurityEnabled(raw)
+	return err == nil && enabled
+}
+
+// GroupTypeSecurityEnabled checks the security bit in a signed or unsigned
+// decimal AD groupType. Invalid or out-of-range values return ErrInvalidMapping.
+func GroupTypeSecurityEnabled(raw string) (bool, error) {
 	raw = strings.TrimSpace(raw)
 	var bits uint32
 	if strings.HasPrefix(raw, "-") {
 		value, err := strconv.ParseInt(raw, 10, 32)
 		if err != nil {
-			return false
+			return false, &MappingError{Attribute: "groupType", Kind: ErrInvalidMapping}
 		}
 		bits = uint32(int32(value))
 	} else {
 		value, err := strconv.ParseUint(raw, 10, 32)
 		if err != nil {
-			return false
+			return false, &MappingError{Attribute: "groupType", Kind: ErrInvalidMapping}
 		}
 		bits = uint32(value)
 	}
-	return bits&0x80000000 != 0
+	return bits&0x80000000 != 0, nil
 }
 
 var (
