@@ -16,6 +16,92 @@ import (
 	bolterrors "go.etcd.io/bbolt/errors"
 )
 
+func TestCachedIdentityCandidatesPreserveCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		useScan     bool
+		cancelAtEnd bool
+	}{
+		{name: "indexed record read", useScan: false, cancelAtEnd: false},
+		{name: "indexed publication", useScan: false, cancelAtEnd: true},
+		{name: "scan fallback", useScan: true, cancelAtEnd: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testCachedCandidateCancellation(t, tc.useScan, tc.cancelAtEnd)
+		})
+	}
+}
+
+func testCachedCandidateCancellation(t *testing.T, useScan, cancelAtEnd bool) {
+	t.Helper()
+	const (
+		name      = "alice"
+		class     = "user"
+		attribute = "sAMAccountName"
+	)
+	entry := posixEntry(name, class, "1001", "2001", "S-1-5-21-5-7-6-1001")
+	d := identityDomain(t, entry, posixEntry("bob", class, "1002", "2001", "S-1-5-21-5-7-6-1002"))
+	if useScan {
+		useCandidateScan(t)
+	}
+	snapshot, err := d.identitySnapshot(t.Context())
+	if err != nil || snapshot == nil || snapshot.overBudget != useScan {
+		t.Fatalf("warm snapshot did not select expected lookup path: %v", err)
+	}
+	cause := errors.New("caller stopped candidate lookup")
+	parent, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	ctx := &cancellingIdentityContext{Context: parent, checks: atomic.Int64{}, cancel: func() { cancel(cause) }}
+	const initialChecks = 1 << 30
+	ctx.checks.Store(initialChecks)
+	view := d.WithContext(ctx)
+	got, err := view.cachedIdentityEntries(class, attribute, name)
+	if err != nil || len(got) != 1 || got[0].DN != entry.DN {
+		t.Fatalf("live lookup returned %v, err=%v; want only %q", got, err, entry.DN)
+	}
+	// Target the point read's final context check, or the end of lookup.
+	checks := initialChecks - ctx.checks.Load()
+	if !cancelAtEnd {
+		checks--
+	}
+	ctx.checks.Store(checks)
+	got, err = view.cachedIdentityEntries(class, attribute, name)
+	assertCandidateCancellation(t, got == nil, err, cause)
+}
+
+func assertCandidateCancellation(t *testing.T, noCandidates bool, err, cause error) {
+	t.Helper()
+	if !noCandidates || !errors.Is(err, context.Canceled) || !errors.Is(err, cause) {
+		t.Fatalf("canceled lookup: candidates=%t, err=%v; want no candidates and both status and cause", !noCandidates, err)
+	}
+}
+
+func useCandidateScan(t *testing.T) {
+	t.Helper()
+	policy := ldapcache.CurrentPolicy()
+	scan := policy
+	scan.MaxBytes = 4096
+	scan.MaxRecordBytes = 1024
+	if err := ldapcache.ConfigurePolicy(scan); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := ldapcache.ConfigurePolicy(policy); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestIdentityStoreContextCausePreservesIndependentError(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cause := errors.New("caller stopped during storage failure")
+	cancel(cause)
+	err := withIdentityStoreContextCause(ctx, persist.ErrCorrupt)
+	if !errors.Is(err, persist.ErrCorrupt) || errors.Is(err, context.Canceled) || errors.Is(err, cause) {
+		t.Fatalf("independent storage error was changed: %v", err)
+	}
+}
+
 func TestIdentityCandidatesPreserveWarmDuplicateChecks(t *testing.T) {
 	for _, attribute := range []string{"sAMAccountName", "uidNumber", "objectSid"} {
 		t.Run(attribute, func(t *testing.T) {

@@ -2714,6 +2714,25 @@ twenty focused race repetitions, Go diagnostics, scoped vet, Linux command
 builds, Windows amd64 compile-only checks, and Linux/Windows changed-line
 lint passed.
 
+#### Legacy cached identity candidate cancellation
+
+At `291e47d`, [indexed candidate reads](pkg/domain/identity_candidates.go)
+and the [bounded scan fallback](pkg/domain/identity.go) dropped custom
+cancellation causes. The indexed path could also return collected entries
+with a cancellation error at its final check. Both paths now preserve the
+standard status and custom cause, without returning candidates on
+cancellation. Independent storage errors and revision checks retain their
+existing precedence.
+
+[Offline tests](pkg/domain/identity_candidates_test.go) reproduced cause
+loss during an indexed record read, at indexed result publication, and at
+the end of an over-budget fallback scan. Live controls return the same
+candidate on both paths; an independent corruption error remains distinct.
+Shuffled normal and race suites for the domain, handlers, and LDAP adapter,
+twenty focused race repetitions, Go diagnostics, scoped vet, Linux command
+builds, Windows amd64 compile-only checks, and Linux/Windows changed-line
+lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

@@ -146,13 +146,7 @@ func (d *Domain) buildIdentitySnapshot(ctx context.Context, store *persist.Store
 		return nil
 	})
 	if err != nil {
-		// The store scan reports the context status without its custom cause.
-		if errors.Is(err, ctx.Err()) {
-			if cause := context.Cause(ctx); !errors.Is(err, cause) {
-				err = errors.Join(err, cause)
-			}
-		}
-		return nil, err
+		return nil, withIdentityStoreContextCause(ctx, err)
 	}
 	if s.overBudget {
 		s.records = 0
@@ -218,6 +212,17 @@ func (d *Domain) identitySnapshot(ctx context.Context) (*identitySnapshot, error
 	}
 }
 
+// Persistence reports the standard context status. Add the custom cause only
+// when the returned error reports that status, not on independent failures.
+func withIdentityStoreContextCause(ctx context.Context, err error) error {
+	if errors.Is(err, ctx.Err()) {
+		if cause := context.Cause(ctx); !errors.Is(err, cause) {
+			return errors.Join(err, cause)
+		}
+	}
+	return err
+}
+
 func (d *Domain) indexedIdentityEntries(class, attribute, value string) ([]*ldap.Entry, bool, error) {
 	attribute = strings.ToLower(attribute)
 	if class != "user" && class != "group" {
@@ -228,18 +233,22 @@ func (d *Domain) indexedIdentityEntries(class, attribute, value string) ([]*ldap
 	default:
 		return nil, false, nil
 	}
-	s, err := d.identitySnapshot(d.queryContext())
+	ctx := d.queryContext()
+	s, err := d.identitySnapshot(ctx)
 	if err != nil {
 		return nil, true, err
+	}
+	if s == nil {
+		return nil, true, identityChanged()
 	}
 	if s.overBudget {
 		return nil, false, nil
 	}
 	var entries []*ldap.Entry
 	for _, dn := range s.keys[identityKey{class, attribute, identityValue(attribute, value)}] {
-		record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(d.queryContext(), s.store, dn)
+		record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, s.store, dn)
 		if err != nil {
-			return nil, true, err
+			return nil, true, withIdentityStoreContextCause(ctx, err)
 		}
 		if found && containsFold(record.Attributes["objectclass"], class) {
 			for _, raw := range record.Attributes[attribute] {
@@ -253,5 +262,8 @@ func (d *Domain) indexedIdentityEntries(class, attribute, value string) ([]*ldap
 	if !s.valid(d.identityStore(), time.Now()) {
 		return nil, true, identityChanged()
 	}
-	return entries, true, d.queryContext().Err()
+	if err := ldapContextError(ctx); err != nil {
+		return nil, true, err
+	}
+	return entries, true, nil
 }
