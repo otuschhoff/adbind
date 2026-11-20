@@ -2340,6 +2340,12 @@ lint exceptions preserve error identity at resolver boundaries and keep
 negative caching from treating mixed error aggregates as proof of
 absence. The blocking lint policy and frozen public DNS API are unchanged.
 
+The discovery-owned DNS cache follow-up cleared all 30 baseline findings
+in `ad/internal/dnscache` on Linux and Windows amd64. Cache expiry,
+eviction, and invalidation behavior are unchanged. The only local lint
+exception preserves the return type required by the private DNS wire
+cache interface.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

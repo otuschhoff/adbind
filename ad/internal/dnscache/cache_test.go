@@ -35,12 +35,15 @@ func TestBoundedWireStorageAndDependencyReceipts(t *testing.T) {
 	if !lease.Valid() {
 		t.Fatal("fresh validated data has no lease")
 	}
-	copy, stored, ok := cache.Get(first.Questions[0], token)
-	if !ok || stored.expires.After(started.Add(10*time.Second)) || copy.Answers[0].Header.TTL > 10 {
-		t.Fatal("transport time extended DNS TTL", stored, copy)
+	snapshot, stored, ok := cache.Get(first.Questions[0], token)
+	if !ok || snapshot == nil || len(snapshot.Answers) != 1 {
+		t.Fatal("expected one cached answer", snapshot, ok)
 	}
-	copy.Answers = nil
-	if again, _, ok := cache.Get(first.Questions[0], token); !ok || len(again.Answers) != 1 {
+	if !stored.expires.Equal(started.Add(10*time.Second)) || snapshot.Answers[0].Header.TTL > 10 {
+		t.Fatal("transport time extended DNS cache retention", stored, snapshot)
+	}
+	snapshot.Answers = nil
+	if again, _, ok := cache.Get(first.Questions[0], token); !ok || again == nil || len(again.Answers) != 1 {
 		t.Fatal("cache returned borrowed records")
 	}
 	qualified.Store(false)
@@ -116,7 +119,11 @@ func TestZeroNegativeTTLAndIncompleteDependencies(t *testing.T) {
 	if parent.Valid() {
 		t.Fatal("incomplete dependencies authorized successful discovery reuse")
 	}
-	message.Authorities[0].Body.(*dnsmessage.SOAResource).MinTTL = 0
+	soa, ok := message.Authorities[0].Body.(*dnsmessage.SOAResource)
+	if !ok || soa == nil {
+		t.Fatal("expected an SOA authority record")
+	}
+	soa.MinTTL = 0
 	if cache.Put(message.Questions[0], message, token, now(), time.Hour).Valid() {
 		t.Fatal("SOA zero negative TTL retained")
 	}
