@@ -3194,6 +3194,21 @@ tests for `sidlookup`, `ldap`, and `ldapclient`, twenty focused race
 repetitions, Go diagnostics, scoped vet, Windows amd64 compile-only
 tests, and changed-line lint passed.
 
+#### Reject ambiguous supplementary group types
+
+At `f8a2774`, the [legacy supplementary group lookup](pkg/sidlookup/lookup.go)
+used only the first `groupType` value, so conflicting security and
+distribution values could include or omit the same group depending on
+their order. The lookup now uses the existing single-value validator
+and returns `ErrAmbiguousMapping` for multiple values, including values
+under case-variant attribute names. Missing types remain excluded.
+
+The [offline regression](pkg/sidlookup/lookup_test.go) reproduced both
+outcomes and verifies no GIDs and no reverse lookup. Shuffled normal
+and race tests for `sidlookup`, `ldap`, and `ldapclient`, twenty focused
+race repetitions, Go diagnostics, scoped vet, Windows amd64
+compile-only tests, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

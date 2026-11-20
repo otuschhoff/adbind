@@ -468,7 +468,14 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 		if err := ldapattr.RejectRangedAttributes(entry, "groupType", "gidNumber"); err != nil {
 			return nil, err
 		}
-		if !isSecurityEnabledGroupType(entry.GetEqualFoldAttributeValue("groupType")) {
+		groupType, err := ldapattr.SingleAttribute(entry, "groupType")
+		if errors.Is(err, ldapattr.ErrMissingMapping) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !ldapattr.IsSecurityEnabledGroupType(groupType) {
 			continue
 		}
 		gid, err := ldapattr.POSIXID(entry, "gidNumber")
@@ -493,8 +500,4 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 	}
 
 	return gids, nil
-}
-
-func isSecurityEnabledGroupType(groupTypeRaw string) bool {
-	return ldapattr.IsSecurityEnabledGroupType(groupTypeRaw)
 }
