@@ -3161,6 +3161,22 @@ and race suites, twenty focused race repetitions, Go diagnostics,
 scoped vet, Linux command builds, Windows amd64 compile-only tests,
 and Linux/Windows changed-line lint passed.
 
+#### Reject invalid supplementary membership DNs before searching
+
+At `c1377cd`, an empty or malformed `memberOf` DN triggered a group
+search. An empty reply then reported `ErrIdentityNotFound`, masking
+the invalid mapping. The [legacy lookup](pkg/sidlookup/lookup.go)
+now validates each membership DN before issuing its search and reuses
+the parsed DN for reply validation and GID deduplication. Valid
+memberships keep their existing filters, search order, and counts.
+
+The [offline regression](pkg/sidlookup/lookup_test.go) reproduced both
+cases and verifies `ErrInvalidMapping` for `memberOf`, no GIDs, and
+only the initial user search. Affected shuffled normal and race
+suites, twenty focused race repetitions, Go diagnostics, scoped vet,
+Linux command builds, Windows amd64 compile-only tests, and
+Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

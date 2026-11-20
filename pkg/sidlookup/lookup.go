@@ -431,8 +431,13 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 	}
 
 	var gids []uint32
-	seenGIDs := make(map[uint32]string, len(memberOfDNs))
+	seenGIDs := make(map[uint32]*ldap.DN, len(memberOfDNs))
 	for _, groupDN := range memberOfDNs {
+		memberDN, err := ldap.ParseDN(groupDN)
+		if err != nil || len(memberDN.RDNs) == 0 {
+			return nil, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+		}
+
 		// Look up each group to get its GID (only POSIX groups with gidNumber)
 		groupFilter := fmt.Sprintf("(distinguishedName=%s)", ldap.EscapeFilter(groupDN))
 		groupSearchRequest := ldap.NewSearchRequest(
@@ -456,7 +461,8 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !matchesMemberDN(groupDN, entry.DN) {
+		replyDN, err := ldap.ParseDN(entry.DN)
+		if err != nil || !memberDN.EqualFold(replyDN) {
 			return nil, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
 		}
 		if !isSecurityEnabledGroupType(entry.GetEqualFoldAttributeValue("groupType")) {
@@ -471,7 +477,7 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 			return nil, err
 		}
 		if other, exists := seenGIDs[gid]; exists {
-			if !matchesMemberDN(other, groupDN) {
+			if !other.EqualFold(memberDN) {
 				return nil, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrAmbiguousMapping}
 			}
 			continue
@@ -479,20 +485,11 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 		if err := sidmapper.NewMapper(l.searcher, l.baseDN).ValidateID(entry, "group", "gidNumber"); err != nil {
 			return nil, err
 		}
-		seenGIDs[gid] = groupDN
+		seenGIDs[gid] = memberDN
 		gids = append(gids, gid)
 	}
 
 	return gids, nil
-}
-
-func matchesMemberDN(expected, actual string) bool {
-	want, err := ldap.ParseDN(expected)
-	if err != nil || len(want.RDNs) == 0 {
-		return false
-	}
-	got, err := ldap.ParseDN(actual)
-	return err == nil && want.EqualFold(got)
 }
 
 func isSecurityEnabledGroupType(groupTypeRaw string) bool {
