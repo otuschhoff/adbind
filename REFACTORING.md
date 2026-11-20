@@ -3108,6 +3108,23 @@ twenty focused race repetitions, Go diagnostics, scoped vet, Linux
 command builds, Windows amd64 compile-only tests, and Linux/Windows
 changed-line lint passed.
 
+#### Reject incomplete LDAP alias membership replies
+
+At `d6d24d8`, the legacy [alias expansion](pkg/sidlookup/lookup.go)
+could return partial or empty success when the final group search
+contained continuation references. It now returns `ErrInvalidMapping`
+before filtering group entries and does not follow the references.
+Reference-free results retain the existing filtering, deduplication,
+and empty-set behavior. Search errors retain their causes.
+
+The [offline regression](pkg/sidlookup/incomplete_test.go) reproduced both
+false successes and checks the typed error, absence of partial results,
+and exact search count. Reference-free matching and empty replies
+remain successful. Affected shuffled normal and race suites, twenty
+focused race repetitions, Go diagnostics, scoped vet, Linux command
+builds, Windows amd64 compile-only tests, and Linux/Windows changed-line
+lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the

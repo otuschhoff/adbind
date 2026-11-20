@@ -50,12 +50,12 @@ func TestTokenExpansionRequiresReferenceFreeReplies(t *testing.T) {
 				}
 				return
 			}
-			checkReferredTokenResult(t, sids, err, tt.wantField)
+			checkReferredMembershipResult(t, sids, err, tt.wantField)
 		})
 	}
 }
 
-func checkReferredTokenResult(t *testing.T, sids []string, err error, field string) {
+func checkReferredMembershipResult(t *testing.T, sids []string, err error, field string) {
 	t.Helper()
 	if sids != nil || !errors.Is(err, ldapattr.ErrInvalidMapping) {
 		t.Fatalf("memberships = %v, error = %v; want invalid mapping and no SIDs", sids, err)
@@ -85,6 +85,61 @@ func TestTokenExpansionRefusesRangesAndPreservesEmptySets(t *testing.T) {
 		} else if values != nil || err == nil || (!errors.Is(err, ldapattr.ErrMissingMapping) && !errors.Is(err, ldapattr.ErrInvalidMapping)) {
 			t.Fatalf("incomplete tokens became user-only success: %v %v", values, err)
 		}
+	}
+}
+
+func TestAliasExpansionRequiresReferenceFreeReply(t *testing.T) {
+	const (
+		target    = "S-1-5-42"
+		alias     = "S-1-5-43"
+		sid       = "objectSid"
+		groupType = "groupType"
+	)
+	for _, tt := range []struct {
+		name        string
+		hasEntry    bool
+		hasReferral bool
+		want        []string
+	}{
+		{name: "entry and reference", hasEntry: true, hasReferral: true, want: nil},
+		{name: "reference only", hasEntry: false, hasReferral: true, want: nil},
+		{name: "complete match", hasEntry: true, hasReferral: false, want: []string{alias}},
+		{name: "complete empty", hasEntry: false, hasReferral: false, want: []string{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			searcher := membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				calls++
+				result := &ldap.SearchResult{Entries: nil, Referrals: nil, Controls: nil}
+				if calls < 3 {
+					result.Entries = []*ldap.Entry{ldap.NewEntry("CN=alice,DC=test", map[string][]string{
+						sid: {target}, "tokenGroups": {alias},
+					})}
+					return result, nil
+				}
+				if tt.hasEntry {
+					result.Entries = []*ldap.Entry{ldap.NewEntry("CN=alias,DC=test", map[string][]string{
+						sid: {alias}, groupType: {"-2147483644"},
+					})}
+				}
+				if tt.hasReferral {
+					result.Referrals = []string{"ldap://other.example.test"}
+				}
+				return result, nil
+			})
+			values, err := NewLookup(searcher, "DC=test", "").GetUserAliasSIDsBySID(target)
+			if calls != 3 {
+				t.Errorf("searches = %d, want 3", calls)
+			}
+			if tt.hasReferral {
+				checkReferredMembershipResult(t, values, err, sid)
+				return
+			}
+			if err != nil || values == nil || !slices.Equal(values, tt.want) {
+				t.Errorf("aliases = %v, error = %v; want non-nil %v", values, err, tt.want)
+			}
+		})
 	}
 }
 
