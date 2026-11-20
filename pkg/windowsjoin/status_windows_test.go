@@ -7,8 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 func TestNativeIncompleteDedicatedStatus(t *testing.T) {
@@ -30,8 +31,10 @@ func TestNativeIncompleteDedicatedStatus(t *testing.T) {
 				t.Fatal(err)
 			}
 			f, _ := newFixture(t)
-			r := Record{SchemaVersion: 1, OperationID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-				Stage: stage, Plan: p, Host: f.host, Generation: 1, NewObject: true}
+			r := Record{
+				SchemaVersion: 1, OperationID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				Stage: stage, Plan: p, Host: f.host, Generation: 1, NewObject: true,
+			}
 			if err := s.Begin(t.Context(), r); err != nil {
 				s.Close()
 				t.Fatal(err)
@@ -99,8 +102,10 @@ func TestNativeStatusRefusesUnsafeOrMissingLock(t *testing.T) {
 	if _, err := InspectWindows(cancelled, opts); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancelled inspection attempted local access", err)
 	}
-	for _, path := range []string{`\\server\share\ownership.json`, `C:\Private\ownership.json:stream`,
-		filepath.Join(root, "w20-reserved.json")} {
+	for _, path := range []string{
+		`\\server\share\ownership.json`, `C:\Private\ownership.json:stream`,
+		filepath.Join(root, "w20-reserved.json"),
+	} {
 		if _, err := InspectWindows(t.Context(), StatusOptions{OwnershipRecord: path}); err == nil {
 			t.Fatal("unsafe inspection path accepted", path)
 		}

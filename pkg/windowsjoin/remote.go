@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -68,8 +69,10 @@ func (r *ldapRemote) bounded(ctx context.Context, operation func() error) error 
 	return err
 }
 
-var objectAttributes = []string{"objectClass", "objectGUID", "objectSid", "sAMAccountName", "userAccountControl",
-	"uSNChanged", "msDS-KeyVersionNumber", "msDS-SupportedEncryptionTypes", "description"}
+var objectAttributes = []string{
+	"objectClass", "objectGUID", "objectSid", "sAMAccountName", "userAccountControl",
+	"uSNChanged", "msDS-KeyVersionNumber", "msDS-SupportedEncryptionTypes", "description",
+}
 
 func directorySearch(conn *ldap.Conn, base, filter string, scope int, attributes []string, optional bool) (*ldap.Entry, error) {
 	var controls []ldap.Control

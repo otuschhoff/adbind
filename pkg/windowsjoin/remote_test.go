@@ -15,10 +15,13 @@ func objectForTest() *ldap.Entry {
 		binary.LittleEndian.PutUint32(sid[8+4*index:], value)
 	}
 	return ldap.NewEntry("CN=ADBW20T01,CN=Computers,DC=ad,DC=example,DC=com",
-		map[string][]string{"objectClass": {"top", "computer"}, "objectGUID": {string([]byte{
-			0x33, 0x22, 0x11, 0, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff})},
+		map[string][]string{
+			"objectClass": {"top", "computer"}, "objectGUID": {string([]byte{
+				0x33, 0x22, 0x11, 0, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+			})},
 			"objectSid": {string(sid)}, "sAMAccountName": {"ADBW20T01$"}, "uSNChanged": {"123"},
-			"userAccountControl": {"4096"}, "msDS-KeyVersionNumber": {"1"}})
+			"userAccountControl": {"4096"}, "msDS-KeyVersionNumber": {"1"},
+		})
 }
 
 func replaceAttribute(entry *ldap.Entry, name string, values []string) {

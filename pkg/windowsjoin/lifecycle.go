@@ -114,10 +114,12 @@ func (e *Failure) Unwrap() []error {
 }
 
 func result(r Record, status string) Result {
-	return Result{SchemaVersion: SchemaVersion, Status: status, OperationID: r.OperationID,
+	return Result{
+		SchemaVersion: SchemaVersion, Status: status, OperationID: r.OperationID,
 		Stage: r.Stage, Principal: r.Plan.Principal, AccountGUID: r.Object.GUID, AccountSID: r.Object.SID,
 		KVNO: r.Object.KVNO, Keytab: r.Plan.Keytab, Replication: "selected_dc_only",
-		ServiceAction: "none"}
+		ServiceAction: "none",
+	}
 }
 
 func sameObject(a, b Identity) bool {
@@ -183,11 +185,13 @@ func validateJournalRecord(r Record) error {
 	} else if r.Object.Validate(r.Plan, r.Host) != nil {
 		return errors.New("ownership/recovery object authority is invalid")
 	}
-	o := Options{Domain: r.Plan.Domain, Account: r.Plan.Account, OU: r.Plan.OU,
+	o := Options{
+		Domain: r.Plan.Domain, Account: r.Plan.Account, OU: r.Plan.OU,
 		Server: r.Plan.Server, Keytab: r.Plan.Keytab, User: r.Plan.Authority, Timeout: r.Plan.Timeout,
 		OwnershipRecord: r.Plan.OwnershipRecord, AccountGUID: r.Object.GUID, AccountSID: r.Object.SID,
 		AdoptExisting: r.Plan.Mode == "adopt", Rotate: r.Plan.Mode == "rotate",
-		AcknowledgeAccountChange: r.Plan.Mode == "adopt" || r.Plan.Mode == "rotate"}
+		AcknowledgeAccountChange: r.Plan.Mode == "adopt" || r.Plan.Mode == "rotate",
+	}
 	if r.Plan.Mode == "create" {
 		o.AccountGUID, o.AccountSID = "", ""
 	}
@@ -395,8 +399,10 @@ func (l Lifecycle) Resume(parent context.Context, p Plan, id string) (Result, er
 	if p.DryRun || p.Mode != "resume" || !operationID.MatchString(id) || l.Remote == nil || l.Store == nil {
 		return Result{}, errors.New("resume requires validated live recovery options and owned capabilities")
 	}
-	o := Options{Domain: p.Domain, Server: p.Server, User: p.Authority, OwnershipRecord: p.OwnershipRecord,
-		Timeout: p.Timeout, Resume: id}
+	o := Options{
+		Domain: p.Domain, Server: p.Server, User: p.Authority, OwnershipRecord: p.OwnershipRecord,
+		Timeout: p.Timeout, Resume: id,
+	}
 	if checked, err := BuildPlan(o, "confirmed-separate-host"); err != nil || checked != p {
 		return Result{}, errors.New("resume plan does not match validated recovery options")
 	}

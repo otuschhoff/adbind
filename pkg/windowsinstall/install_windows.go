@@ -18,6 +18,10 @@ import (
 	"time"
 	"unsafe"
 
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/ldapcert"
@@ -25,9 +29,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
-	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/svc"
-	"golang.org/x/sys/windows/svc/mgr"
 )
 
 type installation struct {
@@ -155,10 +156,14 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 		return Result{}, err
 	}
 	defer func() { err = errors.Join(err, manager.Disconnect()) }()
-	n := &nativeInstall{plan: plan, manager: manager, directories: make(map[string]*windowsplatform.ManagedDirectory),
+	n := &nativeInstall{
+		plan: plan, manager: manager, directories: make(map[string]*windowsplatform.ManagedDirectory),
 		requireReady: opts.RequireReady, afterMutation: after,
-		next: installation{Owner: owner, Name: opts.Name, SID: sid, Generation: 1, Files: make(map[string]string),
-			Credentials: &credentialbackend.Identity{Backend: plan.config.CredentialBackend(), Principal: plan.config.Kerberos.Principal}}}
+		next: installation{
+			Owner: owner, Name: opts.Name, SID: sid, Generation: 1, Files: make(map[string]string),
+			Credentials: &credentialbackend.Identity{Backend: plan.config.CredentialBackend(), Principal: plan.config.Kerberos.Principal},
+		},
+	}
 	defer func() {
 		for _, body := range n.backups {
 			clear(body)
@@ -213,8 +218,11 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 		path     string
 		writable bool
 	}{
-		{paths.InstallDir, false}, {paths.DataDir, false}, {filepath.Dir(paths.Keytab), false},
-		{paths.StateDir, true}, {filepath.Dir(paths.LogFile), true},
+		{paths.InstallDir, false},
+		{paths.DataDir, false},
+		{filepath.Dir(paths.Keytab), false},
+		{paths.StateDir, true},
+		{filepath.Dir(paths.LogFile), true},
 	} {
 		tx.Actions = append(tx.Actions, n.directoryAction(item.path, item.writable))
 	}
@@ -638,8 +646,10 @@ func (n *nativeInstall) providerAction() Action {
 }
 
 func (n *nativeInstall) command(verify bool) string {
-	args := []string{filepath.Join(n.plan.Paths.InstallDir, "adbind.exe"), "--service", "--config", n.plan.Paths.Config,
-		"--state-dir", n.plan.Paths.StateDir, "--name", n.plan.Name, "--generation", fmt.Sprint(n.next.Generation)}
+	args := []string{
+		filepath.Join(n.plan.Paths.InstallDir, "adbind.exe"), "--service", "--config", n.plan.Paths.Config,
+		"--state-dir", n.plan.Paths.StateDir, "--name", n.plan.Name, "--generation", fmt.Sprint(n.next.Generation),
+	}
 	if verify {
 		args = append(args, "--verify-credentials")
 	}
@@ -670,9 +680,11 @@ func (n *nativeInstall) stopAction() Action {
 
 func (n *nativeInstall) serviceAction() Action {
 	return Action{Name: "scm-configuration", Apply: func(context.Context) (Undo, error) {
-		desired := mgr.Config{ServiceType: windows.SERVICE_WIN32_OWN_PROCESS, StartType: mgr.StartAutomatic,
+		desired := mgr.Config{
+			ServiceType: windows.SERVICE_WIN32_OWN_PROCESS, StartType: mgr.StartAutomatic,
 			ErrorControl: mgr.ErrorNormal, BinaryPathName: n.command(true), ServiceStartName: `NT SERVICE\` + n.plan.Name,
-			DisplayName: n.plan.Name, Description: owner, SidType: windows.SERVICE_SID_TYPE_UNRESTRICTED, DelayedAutoStart: true}
+			DisplayName: n.plan.Name, Description: owner, SidType: windows.SERVICE_SID_TYPE_UNRESTRICTED, DelayedAutoStart: true,
+		}
 		undo := func(ctx context.Context) error {
 			if n.prior != nil {
 				return n.service.UpdateConfig(n.oldConfig)
@@ -718,7 +730,8 @@ func (n *nativeInstall) recoveryAction() Action {
 			return errors.Join(err, n.service.SetRecoveryActionsOnNonCrashFailures(n.oldNonCrash))
 		}
 		err := n.service.SetRecoveryActions([]mgr.RecoveryAction{
-			{Type: mgr.ServiceRestart, Delay: 5 * time.Second}, {Type: mgr.ServiceRestart, Delay: 30 * time.Second},
+			{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
+			{Type: mgr.ServiceRestart, Delay: 30 * time.Second},
 			{Type: mgr.ServiceRestart, Delay: 60 * time.Second},
 		}, 86400)
 		if err == nil {

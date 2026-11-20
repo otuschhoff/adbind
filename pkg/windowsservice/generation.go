@@ -43,8 +43,10 @@ type generationEngine struct {
 }
 
 func newGenerationEngine(service *proxylisteners.Service, logger *logging.Logger, manager *reconfigure.Manager, opts InstalledOptions, restore func() error) *generationEngine {
-	engine := &generationEngine{service: service, logger: logger, manager: manager, opts: opts, restore: restore,
-		done: make(chan error, 1), watching: make(chan struct{}), closed: make(chan struct{})}
+	engine := &generationEngine{
+		service: service, logger: logger, manager: manager, opts: opts, restore: restore,
+		done: make(chan error, 1), watching: make(chan struct{}), closed: make(chan struct{}),
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	engine.cancel = cancel
 	// This context belongs to the process, not a reload preparation deadline.
@@ -61,8 +63,10 @@ func (e *generationEngine) watch(source reconfigure.Source) {
 	go func() {
 		defer close(e.watching)
 		e.manager.Run(e.monitor, source, nil, func(status reconfigure.Status, err error) {
-			event := logging.Event{ID: logging.EventLegacy, Severity: logging.SevInfo,
-				Component: "configuration", Generation: status.Generation, Outcome: "published", Message: "validated proxy generation published"}
+			event := logging.Event{
+				ID: logging.EventLegacy, Severity: logging.SevInfo,
+				Component: "configuration", Generation: status.Generation, Outcome: "published", Message: "validated proxy generation published",
+			}
 			if err != nil {
 				event.Severity, event.Outcome, event.ErrorCode, event.Message = logging.SevError, "retained", "reload_rejected", err.Error()
 			}
@@ -74,8 +78,10 @@ func (e *generationEngine) watch(source reconfigure.Source) {
 }
 
 func (e *generationEngine) Snapshot() Report {
-	report := Report{Generation: e.opts.Generation, Listeners: e.service.Snapshot(), Logging: e.logger.Health(),
-		CredentialsVerified: e.opts.VerifyCredentials, ServiceSID: e.opts.ServiceSID}
+	report := Report{
+		Generation: e.opts.Generation, Listeners: e.service.Snapshot(), Logging: e.logger.Health(),
+		CredentialsVerified: e.opts.VerifyCredentials, ServiceSID: e.opts.ServiceSID,
+	}
 	status := e.manager.Status()
 	report.ReloadPreparing, report.ReloadFailed, report.RetiredGenerations = status.Preparing, status.LastError != "", status.Retired
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -96,12 +102,14 @@ func (e *generationEngine) Snapshot() Report {
 			diagnosticTo(e.logger, "effective_cache_policy_inspection_failed")
 			return
 		}
-		report.Policy = &PolicyStatus{Domain: settings.Domain, Principal: cfg.Kerberos.Principal,
+		report.Policy = &PolicyStatus{
+			Domain: settings.Domain, Principal: cfg.Kerberos.Principal,
 			CredentialBackend: settings.CredentialBackend,
 			Protection:        settings.LDAPProxy.Protection, QueryCache: settings.LDAPProxy.CacheEnabled,
 			QueryTTL:    cachePolicy.TTL,
 			SearchBases: len(settings.LDAPProxy.SearchBases), Attributes: len(settings.LDAPProxy.AllowedAttributes),
-			Auth: settings.LDAPProxy.Auth}
+			Auth: settings.LDAPProxy.Auth,
+		}
 	}); err != nil && !errors.Is(err, reconfigure.ErrClosed) {
 		diagnosticTo(e.logger, "proxy_snapshot_inspection_failed")
 	}

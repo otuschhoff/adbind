@@ -2232,6 +2232,18 @@ toward the 100 closures. Offline shuffled normal and race tests, vet,
 and Windows amd64 compile-only checks passed in all five packages.
 The blocking policy is unchanged.
 
+The batch from `8a2b36e` closed 100 more formatter findings in 79 files
+covering [Windows installation](pkg/windowsinstall), [domain join](pkg/windowsjoin),
+[SSPI machine credentials](pkg/sspimachine), [service](pkg/windowsservice),
+[platform](pkg/windowsplatform), [host configuration](pkg/hostconfig), and
+[LDAP certificates](pkg/ldapcert). Uncapped blocking-profile runs confirmed
+30 GCI and 70 gofumpt closures: 51 on Linux and 96 on Windows amd64, counted
+once per source finding. Changes in duplicate module-replacement reporting
+and one grouped documentation diagnostic are not part of the closure count.
+Offline shuffled normal and race tests passed on Linux; vet passed for both
+targets, and Windows amd64 tests compiled but were not run. The blocking
+policy is unchanged.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

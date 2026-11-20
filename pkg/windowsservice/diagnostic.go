@@ -13,8 +13,10 @@ func diagnostic(code string) {
 
 func diagnosticTo(logger *logging.Logger, code string) {
 	fmt.Fprintf(os.Stderr, "adbind service diagnostic: code=%s\n", code)
-	event := logging.Event{ID: logging.EventSink, Severity: logging.SevError,
-		Component: "windowsservice", ErrorCode: code}
+	event := logging.Event{
+		ID: logging.EventSink, Severity: logging.SevError,
+		Component: "windowsservice", ErrorCode: code,
+	}
 	emit := logging.Emit
 	if logger != nil {
 		emit = logger.Emit

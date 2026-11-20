@@ -58,6 +58,7 @@ func TestSSPIDirectoryAttributesAreCaseInsensitive(t *testing.T) {
 		t.Fatal("valid LDAP attribute casing was rejected", err)
 	}
 }
+
 func replaceAttribute(entry *ldap.Entry, name string, values []string) {
 	replacement := ldap.NewEntry(entry.DN, map[string][]string{name: values}).Attributes[0]
 	for index, attribute := range entry.Attributes {

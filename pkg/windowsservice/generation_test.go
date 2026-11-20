@@ -32,7 +32,7 @@ func generationPlan(t *testing.T) *config.Config {
 		t.Fatal(err)
 	}
 	cfg.Kerberos.Keytab = filepath.Join(t.TempDir(), "synthetic.keytab")
-	if err := os.WriteFile(cfg.Kerberos.Keytab, []byte("synthetic fixture; not a usable credential"), 0600); err != nil {
+	if err := os.WriteFile(cfg.Kerberos.Keytab, []byte("synthetic fixture; not a usable credential"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return cfg
@@ -44,8 +44,10 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 			cfg := generationPlan(t)
 			path := filepath.Join(t.TempDir(), "private", "events.jsonl")
 			synctest.Test(t, func(t *testing.T) {
-				logger, err := logging.NewLoggerWithOptions(logging.Options{DisableConsole: true,
-					File: &logging.FileOptions{Path: path}})
+				logger, err := logging.NewLoggerWithOptions(logging.Options{
+					DisableConsole: true,
+					File:           &logging.FileOptions{Path: path},
+				})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -69,8 +71,10 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 						Close: func() error {
 							closes.Add(1)
 							<-ownerRelease
-							return errors.Join(closeCause, logging.Emit(logging.Event{ID: logging.EventLegacy,
-								Severity: logging.SevInfo, Component: "retirement", Message: "late owner diagnostic"}))
+							return errors.Join(closeCause, logging.Emit(logging.Event{
+								ID:       logging.EventLegacy,
+								Severity: logging.SevInfo, Component: "retirement", Message: "late owner diagnostic",
+							}))
 						},
 					}, nil
 				})
@@ -123,8 +127,10 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 					if logging.Default() != logger {
 						t.Error("returning watcher lost its diagnostic binding")
 					}
-					if err := logger.Emit(logging.Event{ID: logging.EventLegacy, Severity: logging.SevInfo,
-						Component: "configuration", Message: "late watcher diagnostic"}); err != nil {
+					if err := logger.Emit(logging.Event{
+						ID: logging.EventLegacy, Severity: logging.SevInfo,
+						Component: "configuration", Message: "late watcher diagnostic",
+					}); err != nil {
 						t.Error("returning watcher lost its diagnostic logger", err)
 					}
 				}()
@@ -204,8 +210,10 @@ func TestGenerationEngineLateReloadRetainsDiagnosticsAndInstanceGuard(t *testing
 	cfg := generationPlan(t)
 	path := filepath.Join(t.TempDir(), "private", "events.jsonl")
 	synctest.Test(t, func(t *testing.T) {
-		logger, err := logging.NewLoggerWithOptions(logging.Options{DisableConsole: true,
-			File: &logging.FileOptions{Path: path}})
+		logger, err := logging.NewLoggerWithOptions(logging.Options{
+			DisableConsole: true,
+			File:           &logging.FileOptions{Path: path},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -40,9 +40,13 @@ func (r *testResource) Close() error   { r.mu.Lock(); defer r.mu.Unlock(); r.clo
 func (r *testResource) isClosed() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.closed }
 
 func TestReadinessDoesNotTrustReportedReadinessOrRawErrors(t *testing.T) {
-	report := Report{Generation: 13, Listeners: listeners.Health{Readiness: "ready",
-		Endpoints: []listeners.Snapshot{{Service: "dns", State: "retrying", Error: "never-export-raw-error",
-			RetryCount: 3, NextRetry: time.Now().Add(time.Minute)}}}}
+	report := Report{Generation: 13, Listeners: listeners.Health{
+		Readiness: "ready",
+		Endpoints: []listeners.Snapshot{{
+			Service: "dns", State: "retrying", Error: "never-export-raw-error",
+			RetryCount: 3, NextRetry: time.Now().Add(time.Minute),
+		}},
+	}}
 	status := makeStatus("adbind", "instance", "running", report)
 	if status.Readiness != "unavailable" || status.Generation != 13 || status.Listeners[0].RetryCount != 3 {
 		t.Fatal(status)
@@ -153,8 +157,10 @@ func TestControlAuthorizationFramingAndVersions(t *testing.T) {
 		client.Close()
 		cancel()
 	}
-	for _, body := range []string{`{"schema_version":1,"operation":"status","unexpected":1}`,
-		`{"schema_version":1,"operation":"status","operation":"stop"}`, `{} {}`, `[]`} {
+	for _, body := range []string{
+		`{"schema_version":1,"operation":"status","unexpected":1}`,
+		`{"schema_version":1,"operation":"status","operation":"stop"}`, `{} {}`, `[]`,
+	} {
 		var data bytes.Buffer
 		var prefix [4]byte
 		binary.BigEndian.PutUint32(prefix[:], uint32(len(body)))

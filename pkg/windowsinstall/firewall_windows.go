@@ -87,10 +87,19 @@ func ruleProperties(rule firewallRule) []struct {
 		name  string
 		value interface{}
 	}{
-		{"Name", rule.Name}, {"Description", rule.Description}, {"Grouping", rule.Grouping},
-		{"ApplicationName", rule.ApplicationName}, {"ServiceName", rule.ServiceName}, {"Protocol", rule.Protocol},
-		{"LocalAddresses", rule.LocalAddresses}, {"RemoteAddresses", rule.RemoteAddresses}, {"LocalPorts", rule.LocalPorts},
-		{"Direction", rule.Direction}, {"Action", rule.Action}, {"Profiles", rule.Profiles}, {"Enabled", rule.Enabled},
+		{"Name", rule.Name},
+		{"Description", rule.Description},
+		{"Grouping", rule.Grouping},
+		{"ApplicationName", rule.ApplicationName},
+		{"ServiceName", rule.ServiceName},
+		{"Protocol", rule.Protocol},
+		{"LocalAddresses", rule.LocalAddresses},
+		{"RemoteAddresses", rule.RemoteAddresses},
+		{"LocalPorts", rule.LocalPorts},
+		{"Direction", rule.Direction},
+		{"Action", rule.Action},
+		{"Profiles", rule.Profiles},
+		{"Enabled", rule.Enabled},
 	}
 }
 

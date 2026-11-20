@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
@@ -29,7 +30,8 @@ func Dial(ctx context.Context, opts Options, server string, trust *tls.Config, d
 }
 
 func dialWithFactory(ctx context.Context, opts Options, server string, trust *tls.Config, dialer ldaptransport.Dialer, proxy bool,
-	factory func(context.Context, Options, *tls.ConnectionState) (*Client, error)) (*ldap.Conn, net.Conn, error) {
+	factory func(context.Context, Options, *tls.ConnectionState) (*Client, error),
+) (*ldap.Conn, net.Conn, error) {
 	if err := validateOptions(opts); err != nil {
 		return nil, nil, err
 	}

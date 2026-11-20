@@ -165,14 +165,21 @@ func TestDomainDCDiscovery(t *testing.T) {
 		records []*net.SRV
 		want    string
 	}{
-		{"priority", []*net.SRV{{Target: "dc2.ad.example.com.", Port: 389, Priority: 20},
-			{Target: "DC1.AD.EXAMPLE.COM.", Port: 389, Priority: 10}}, "dc1.ad.example.com"},
-		{"reject foreign and wrong port", []*net.SRV{{Target: "evil.example.org.", Port: 389},
-			{Target: "dc.ad.example.com.", Port: 636}, nil}, ""},
+		{"priority", []*net.SRV{
+			{Target: "dc2.ad.example.com.", Port: 389, Priority: 20},
+			{Target: "DC1.AD.EXAMPLE.COM.", Port: 389, Priority: 10},
+		}, "dc1.ad.example.com"},
+		{"reject foreign and wrong port", []*net.SRV{
+			{Target: "evil.example.org.", Port: 389},
+			{Target: "dc.ad.example.com.", Port: 636},
+			nil,
+		}, ""},
 		{"no records", nil, ""},
 		{"too many", make([]*net.SRV, 129), ""},
-		{"weighted order", []*net.SRV{{Target: "dc2.ad.example.com.", Port: 389},
-			{Target: "dc1.ad.example.com.", Port: 389}}, "dc2.ad.example.com"},
+		{"weighted order", []*net.SRV{
+			{Target: "dc2.ad.example.com.", Port: 389},
+			{Target: "dc1.ad.example.com.", Port: 389},
+		}, "dc2.ad.example.com"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server, err := discoverServer(t.Context(), "ad.example.com", func(_ context.Context, service, protocol, domain string) (string, []*net.SRV, error) {

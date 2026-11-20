@@ -36,15 +36,19 @@ func NewProxyEngine(service *proxylisteners.Service, logger *logging.Logger, gen
 		}
 		seen[item] = true
 	}
-	engine := &ProxyEngine{service: service, logger: logger, generation: generation,
-		domains: append([]*domain.Domain(nil), domains...), done: make(chan error, 1), closed: make(chan struct{})}
+	engine := &ProxyEngine{
+		service: service, logger: logger, generation: generation,
+		domains: append([]*domain.Domain(nil), domains...), done: make(chan error, 1), closed: make(chan struct{}),
+	}
 	go func() { engine.done <- service.Wait() }()
 	return engine, nil
 }
 
 func (e *ProxyEngine) Snapshot() Report {
-	report := Report{Generation: e.generation(), Listeners: e.service.Snapshot(), Logging: e.logger.Health(),
-		LDAPMetrics: e.service.LDAPMetrics()}
+	report := Report{
+		Generation: e.generation(), Listeners: e.service.Snapshot(), Logging: e.logger.Health(),
+		LDAPMetrics: e.service.LDAPMetrics(),
+	}
 	for _, item := range e.domains {
 		for _, role := range []dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP} {
 			report.DCs = append(report.DCs, item.RuntimeHealth(role))

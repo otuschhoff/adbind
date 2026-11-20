@@ -15,7 +15,7 @@ func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
 	path := filepath.Join(root, "resolv.conf")
 	include := filepath.Join(root, "adbind.conf")
 	original := []byte("# administrator\n nameserver 192.0.2.53\n")
-	if err := os.WriteFile(path, original, 0640); err != nil {
+	if err := os.WriteFile(path, original, 0o640); err != nil {
 		t.Fatal(err)
 	}
 	manager, err := Open(dir)
@@ -26,12 +26,12 @@ func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
 		second.Close()
 		t.Fatal("second process acquired host ownership")
 	}
-	plan := []Change{{Path: path, Content: []byte("generation one"), Mode: 0644}, {Path: include, Content: []byte("owned include"), Mode: 0644, Exclusive: true}}
+	plan := []Change{{Path: path, Content: []byte("generation one"), Mode: 0o644}, {Path: include, Content: []byte("owned include"), Mode: 0o644, Exclusive: true}}
 	if err := manager.Apply(plan); err != nil {
 		t.Fatal(err)
 	}
 	info, _ := os.Stat(path)
-	if info.Mode().Perm() != 0640 {
+	if info.Mode().Perm() != 0o640 {
 		t.Fatal("administrator permissions changed")
 	}
 	failed := false
@@ -67,7 +67,7 @@ func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
 	if err := restarted.Apply(plan); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("external editor"), 0640); err != nil {
+	if err := os.WriteFile(path, []byte("external editor"), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	if err := restarted.Close(); !errors.Is(err, ErrConflict) {
@@ -82,7 +82,7 @@ func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
 func TestOwnershipRefusesSymlinksUnownedIncludesAndCorruptJournal(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "host.conf")
-	if err := os.WriteFile(path, []byte("administrator"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("administrator"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(root, "link.conf")
@@ -94,13 +94,13 @@ func TestOwnershipRefusesSymlinksUnownedIncludesAndCorruptJournal(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range []Change{{Path: link, Content: []byte("owned"), Mode: 0644}, {Path: path, Content: []byte("owned"), Mode: 0644, Exclusive: true}, {Path: path, Content: []byte("owned"), Mode: 0666}} {
+	for _, change := range []Change{{Path: link, Content: []byte("owned"), Mode: 0o644}, {Path: path, Content: []byte("owned"), Mode: 0o644, Exclusive: true}, {Path: path, Content: []byte("owned"), Mode: 0o666}} {
 		if err := manager.Apply([]Change{change}); err == nil {
 			t.Fatalf("unsafe plan accepted: %s", change.Path)
 		}
 	}
 	manager.Close()
-	if err := os.WriteFile(filepath.Join(dir, "journal.json"), []byte(`{"Version":99}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "journal.json"), []byte(`{"Version":99}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if manager, err := Open(dir); err == nil {
@@ -112,7 +112,7 @@ func TestOwnershipRefusesSymlinksUnownedIncludesAndCorruptJournal(t *testing.T) 
 func TestOwnershipRecoversPendingCrash(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "host.conf")
-	if err := os.WriteFile(path, []byte("administrator"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("administrator"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(root, "owner")
@@ -120,11 +120,11 @@ func TestOwnershipRecoversPendingCrash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager.state.Records = []record{{Path: path, Original: []byte("administrator"), Exists: true, Mode: 0644, UID: os.Geteuid(), GID: os.Getegid(), Pending: []byte("pending generation"), PendingExists: true}}
+	manager.state.Records = []record{{Path: path, Original: []byte("administrator"), Exists: true, Mode: 0o644, UID: os.Geteuid(), GID: os.Getegid(), Pending: []byte("pending generation"), PendingExists: true}}
 	if err := manager.save(); err != nil {
 		t.Fatal(err)
 	}
-	if err := atomicWrite(path, []byte("pending generation"), 0644, os.Geteuid(), os.Getegid()); err != nil {
+	if err := atomicWrite(path, []byte("pending generation"), 0o644, os.Geteuid(), os.Getegid()); err != nil {
 		t.Fatal(err)
 	}
 	manager.lock.Close()
@@ -181,10 +181,10 @@ func TestValidationFailureRestoresAllPriorFiles(t *testing.T) {
 	}
 	defer owner.Close()
 	path := filepath.Join(root, "owned.conf")
-	if err := owner.Apply([]Change{{Path: path, Content: []byte("generation one"), Mode: 0644, Exclusive: true}}); err != nil {
+	if err := owner.Apply([]Change{{Path: path, Content: []byte("generation one"), Mode: 0o644, Exclusive: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := owner.ApplyValidated([]Change{{Path: path, Content: []byte("generation two"), Mode: 0644, Exclusive: true}}, func() error { return errors.New("injected service validation failure") }); err == nil {
+	if err := owner.ApplyValidated([]Change{{Path: path, Content: []byte("generation two"), Mode: 0o644, Exclusive: true}}, func() error { return errors.New("injected service validation failure") }); err == nil {
 		t.Fatal("service validation failure hidden")
 	}
 	body, _ := os.ReadFile(path)
@@ -201,7 +201,7 @@ func TestSSHIncludeRejectsConditionalActivation(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "ssh_config")
 	include := filepath.Join(filepath.Dir(parent), "adbind.conf")
 	for _, scope := range []string{"Host *", "Match all"} {
-		if err := os.WriteFile(parent, []byte(scope+"\nInclude "+include+"\n"), 0600); err != nil {
+		if err := os.WriteFile(parent, []byte(scope+"\nInclude "+include+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := validateInclude(parent, include, true); err == nil {
@@ -214,19 +214,19 @@ func TestIncludeActivationRequiresAdministratorDeclaration(t *testing.T) {
 	root := t.TempDir()
 	parent := filepath.Join(root, "parent.conf")
 	include := filepath.Join(root, "adbind.conf")
-	if err := os.WriteFile(parent, []byte("# include "+include+"\n"), 0644); err != nil {
+	if err := os.WriteFile(parent, []byte("# include "+include+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateInclude(parent, include, false); err == nil {
 		t.Fatal("inactive include advertised as managed")
 	}
-	if err := os.WriteFile(parent, []byte("includedir "+root+"\n"), 0644); err != nil {
+	if err := os.WriteFile(parent, []byte("includedir "+root+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateInclude(parent, include, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(parent, []byte("Include "+filepath.Join(root, "*.conf")+"\n"), 0644); err != nil {
+	if err := os.WriteFile(parent, []byte("Include "+filepath.Join(root, "*.conf")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateInclude(parent, include, true); err != nil {
@@ -237,7 +237,7 @@ func TestIncludeActivationRequiresAdministratorDeclaration(t *testing.T) {
 func TestHostUpdatesAvoidNoopWritesAndPreserveExternalBaselineEdits(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "host.conf")
-	if err := os.WriteFile(path, []byte("administrator"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("administrator"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	owner, err := Open(filepath.Join(root, "owner"))
@@ -245,7 +245,7 @@ func TestHostUpdatesAvoidNoopWritesAndPreserveExternalBaselineEdits(t *testing.T
 		t.Fatal(err)
 	}
 	defer owner.Close()
-	plan := []Change{{Path: path, Content: []byte("managed"), Mode: 0644}}
+	plan := []Change{{Path: path, Content: []byte("managed"), Mode: 0o644}}
 	if err := owner.Apply(plan); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestHostUpdatesAvoidNoopWritesAndPreserveExternalBaselineEdits(t *testing.T
 		t.Fatal(err)
 	}
 	owner.publish = atomicWrite
-	if err := os.WriteFile(path, []byte("administrator"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("administrator"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := owner.Apply(plan); !errors.Is(err, ErrConflict) {

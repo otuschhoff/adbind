@@ -7,8 +7,9 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 var ErrUnqualified = errors.New("Windows dedicated-account mutation is unavailable pending W20 native lifecycle qualification")

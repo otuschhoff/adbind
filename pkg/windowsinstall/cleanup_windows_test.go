@@ -13,7 +13,7 @@ import (
 
 func TestW14RemovalWaitsForTransientFileLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "locked.exe")
-	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	name, err := windows.UTF16PtrFromString(path)
@@ -42,7 +42,7 @@ func TestW14RemovalWaitsForTransientFileLock(t *testing.T) {
 
 func TestW14RemovalHonorsRollbackDeadline(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "locked.exe")
-	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	name, err := windows.UTF16PtrFromString(path)

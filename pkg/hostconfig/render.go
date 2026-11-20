@@ -120,7 +120,7 @@ func Render(policy Policy, input RenderInput) ([]Change, error) {
 			return nil, errors.New("resolver integration requires an administrator-owned non-loopback bootstrap nameserver")
 		}
 		content := "# Managed by adbind; original retained in private ownership journal\nnameserver 127.0.0.1\nsearch " + strings.Join(domains, " ") + "\n" + strings.Join(preserved, "\n")
-		changes = append(changes, Change{Path: policy.ResolverPath, Content: []byte(content), Mode: 0644})
+		changes = append(changes, Change{Path: policy.ResolverPath, Content: []byte(content), Mode: 0o644})
 	}
 	if policy.Kerberos {
 		if !input.KerberosReady {
@@ -147,15 +147,15 @@ func Render(policy Policy, input RenderInput) ([]Change, error) {
 			content.WriteString(strings.ToUpper(realm))
 			content.WriteString("\n")
 		}
-		changes = append(changes, Change{Path: policy.KerberosInclude, Content: []byte(content.String()), Mode: 0644, Exclusive: true})
+		changes = append(changes, Change{Path: policy.KerberosInclude, Content: []byte(content.String()), Mode: 0o644, Exclusive: true})
 	}
 	if policy.SSH {
 		if !input.KerberosReady {
 			return nil, errors.New("SSH host integration requires Kerberos readiness")
 		}
 		changes = append(changes,
-			Change{Path: policy.SSHClientInclude, Content: []byte("# Managed by adbind\nHost *\n GSSAPIAuthentication yes\n GSSAPIDelegateCredentials no\n"), Mode: 0644, Exclusive: true},
-			Change{Path: policy.SSHServerInclude, Content: []byte("# Managed by adbind\nGSSAPIAuthentication yes\nGSSAPICleanupCredentials yes\n"), Mode: 0644, Exclusive: true})
+			Change{Path: policy.SSHClientInclude, Content: []byte("# Managed by adbind\nHost *\n GSSAPIAuthentication yes\n GSSAPIDelegateCredentials no\n"), Mode: 0o644, Exclusive: true},
+			Change{Path: policy.SSHServerInclude, Content: []byte("# Managed by adbind\nGSSAPIAuthentication yes\nGSSAPICleanupCredentials yes\n"), Mode: 0o644, Exclusive: true})
 	}
 	return changes, nil
 }

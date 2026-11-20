@@ -17,8 +17,10 @@ func TestAuthenticationMetadataAdvance(t *testing.T) {
 	if err := confirmAuthenticationAdvance("123", "124", []string{unchanged, logon}); err != nil {
 		t.Fatal("proven server logon update rejected", err)
 	}
-	for _, name := range []string{"unicodePwd", "userAccountControl", "description", "sAMAccountName",
-		"userPrincipalName", "msDS-SupportedEncryptionTypes", "objectClass", "pwdLastSet", "name"} {
+	for _, name := range []string{
+		"unicodePwd", "userAccountControl", "description", "sAMAccountName",
+		"userPrincipalName", "msDS-SupportedEncryptionTypes", "objectClass", "pwdLastSet", "name",
+	} {
 		t.Run(name, func(t *testing.T) {
 			if err := confirmAuthenticationAdvance("123", "125",
 				[]string{logon, metadataForTest(name, "125")}); err == nil {

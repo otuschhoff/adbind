@@ -40,8 +40,10 @@ func newFixture(t *testing.T) (*fixture, Options) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{plan: p, host: Identity{GUID: "22222222-2222-2222-2222-222222222222",
-		SID: "S-1-5-21-5-7-6-1000"}}, o
+	return &fixture{plan: p, host: Identity{
+		GUID: "22222222-2222-2222-2222-222222222222",
+		SID:  "S-1-5-21-5-7-6-1000",
+	}}, o
 }
 
 func (f *fixture) step(ctx context.Context, name string) error {
@@ -69,13 +71,17 @@ func (f *fixture) Create(ctx context.Context, p Plan, id string) (Identity, erro
 	err := f.step(ctx, "create")
 	if err != nil {
 		if f.ambiguous {
-			f.object = &Identity{GUID: "11111111-1111-1111-1111-111111111111",
-				SID: "S-1-5-21-5-7-6-1001", DN: "CN=ADBW20T01," + p.OU, Account: p.Account, USN: "100"}
+			f.object = &Identity{
+				GUID: "11111111-1111-1111-1111-111111111111",
+				SID:  "S-1-5-21-5-7-6-1001", DN: "CN=ADBW20T01," + p.OU, Account: p.Account, USN: "100",
+			}
 		}
 		return Identity{}, err
 	}
-	f.object = &Identity{GUID: "11111111-1111-1111-1111-111111111111",
-		SID: "S-1-5-21-5-7-6-1001", DN: "CN=ADBW20T01," + p.OU, Account: p.Account, USN: "100"}
+	f.object = &Identity{
+		GUID: "11111111-1111-1111-1111-111111111111",
+		SID:  "S-1-5-21-5-7-6-1001", DN: "CN=ADBW20T01," + p.OU, Account: p.Account, USN: "100",
+	}
 	return *f.object, nil
 }
 
@@ -97,8 +103,10 @@ func (f *fixture) SetPassword(ctx context.Context, p Plan, identity Identity, se
 
 func fixtureKeytab(p Plan, object Identity) []byte {
 	k := keytab.New()
-	k.Entries = []keytab.Entry{{Principal: keytab.Principal{Realm: p.Realm, Components: []string{p.Account}, NameType: 1},
-		KVNO: object.KVNO, Timestamp: time.Now(), Key: types.EncryptionKey{KeyType: 18, KeyValue: make([]byte, 32)}}}
+	k.Entries = []keytab.Entry{{
+		Principal: keytab.Principal{Realm: p.Realm, Components: []string{p.Account}, NameType: 1},
+		KVNO:      object.KVNO, Timestamp: time.Now(), Key: types.EncryptionKey{KeyType: 18, KeyValue: make([]byte, 32)},
+	}}
 	data, err := k.Marshal()
 	if err != nil {
 		panic(err)
@@ -163,6 +171,7 @@ func TestResumeAuthenticationAdvance(t *testing.T) {
 		}
 	}
 }
+
 func (f *fixture) ReadIdentity(ctx context.Context, p Plan, identity Identity) (Identity, error) {
 	if err := f.step(ctx, "read"); err != nil {
 		return Identity{}, err
@@ -278,9 +287,11 @@ func TestLifecycleCreate(t *testing.T) {
 }
 
 func TestLifecycleEveryFailureBoundary(t *testing.T) {
-	for _, name := range []string{"preflight", "begin", "save:creating", "create", "save:created",
+	for _, name := range []string{
+		"preflight", "begin", "save:creating", "create", "save:created",
 		"save:password_changing", "password", "save:password_changed", "derive", "stage", "validate",
-		"read", "save:candidate_validated", "save:publishing", "publish", "save:published"} {
+		"read", "save:candidate_validated", "save:publishing", "publish", "save:published",
+	} {
 		t.Run(name, func(t *testing.T) {
 			f, o := newFixture(t)
 			f.failAt = name

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldapcert"
@@ -18,7 +20,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"gopkg.in/yaml.v3"
 )
 
 const owner = "github.com/otuschhoff/adbind/windows-install/v1"
@@ -145,8 +146,10 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 	if err := settings.CheckRiskAcknowledgments(opts.AcknowledgeAuthRaceRisk, opts.AcknowledgePasswordCacheRisk); err != nil {
 		return nil, err
 	}
-	p := &Plan{SchemaVersion: 1, Name: opts.Name, Paths: paths, Principal: selection, Firewall: opts.Firewall,
-		config: cfg}
+	p := &Plan{
+		SchemaVersion: 1, Name: opts.Name, Paths: paths, Principal: selection, Firewall: opts.Firewall,
+		config: cfg,
+	}
 	defer func() {
 		if err != nil {
 			p.Close()
@@ -215,7 +218,8 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 				}
 			}
 			if err := ldapcert.ValidatePEM(public, private, ldapcert.Options{
-				CertificateFile: cfg.Listeners.LDAP.TLSCertificate, KeyFile: cfg.Listeners.LDAP.TLSPrivateKey}); err != nil {
+				CertificateFile: cfg.Listeners.LDAP.TLSCertificate, KeyFile: cfg.Listeners.LDAP.TLSPrivateKey,
+			}); err != nil {
 				return nil, err
 			}
 		}

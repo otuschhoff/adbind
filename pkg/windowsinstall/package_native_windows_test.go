@@ -12,15 +12,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
-var packageBinary = flag.String("w16-binary", "", "Explicit extracted clean-package adbind executable")
-var packageControl = flag.String("w16-adctl", "", "Explicit extracted clean-package adctl executable")
-var packageKeytab = flag.String("w16-keytab", "", "Protected task-owned temporary W16 lab.keytab")
-var packageDomain = flag.String("w16-domain", "", "Explicit approved read-only AD domain")
-var packagePrefix = flag.String("qualification-prefix", "adbind-w16-", "Isolated instance prefix: adbind-w16- or adbind-w17-")
+var (
+	packageBinary  = flag.String("w16-binary", "", "Explicit extracted clean-package adbind executable")
+	packageControl = flag.String("w16-adctl", "", "Explicit extracted clean-package adctl executable")
+	packageKeytab  = flag.String("w16-keytab", "", "Protected task-owned temporary W16 lab.keytab")
+	packageDomain  = flag.String("w16-domain", "", "Explicit approved read-only AD domain")
+	packagePrefix  = flag.String("qualification-prefix", "adbind-w16-", "Isolated instance prefix: adbind-w16- or adbind-w17-")
+)
 
 func TestW16NativeCleanPackageInstallation(t *testing.T) {
 	if *packageBinary == "" || *packageControl == "" || *packageKeytab == "" || *packageDomain == "" {
@@ -44,7 +47,7 @@ func TestW16NativeCleanPackageInstallation(t *testing.T) {
 	cfg := filepath.Join(root, "source.yaml")
 	body := "runtime: {profile: windows_proxy}\ndomain: {dns_domain: " + *packageDomain +
 		"}\nldap: {use_tls: false, protection: gss_seal}\nlisteners:\n  dns: {port: 12553}\n  kerberos: {port: 12588}\n  ldap: {port: 12389}\nlogging:\n  file: {enabled: true}\n"
-	if err := os.WriteFile(cfg, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	run := func(arguments ...string) []byte {

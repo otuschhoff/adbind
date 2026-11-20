@@ -115,7 +115,8 @@ func TestConfiguredPairWinsAndInvalidPairNeverFallsBack(t *testing.T) {
 		t.Fatal("configured pair precedence", err)
 	}
 	for _, invalid := range []Options{
-		{CertificateFile: original.Path}, {KeyFile: original.Path},
+		{CertificateFile: original.Path},
+		{KeyFile: original.Path},
 		{CertificateFile: original.Path, KeyFile: filepath.Join(t.TempDir(), "missing")},
 		{CertificateFile: original.Path, KeyFile: original.Path, Renew: true},
 	} {
@@ -155,7 +156,7 @@ func TestCertificateStateRejectsBadFilesAndHostnames(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" {
 		opts := options(t)
-		os.Mkdir(opts.Directory, 0755)
+		os.Mkdir(opts.Directory, 0o755)
 		if _, err := Provision(opts); err == nil {
 			t.Fatal("permissive directory accepted")
 		}

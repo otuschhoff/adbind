@@ -13,8 +13,10 @@ import (
 )
 
 func TestShownConfigurationCannotSerializeBindCredentials(t *testing.T) {
-	cfg := &config.Config{LDAP: config.LDAPConfig{BindDN: "private-bind-identity", BindPassword: "private-bind-value",
-		BaseDN: "DC=example,DC=test", Protection: "tls", UseTLS: true}}
+	cfg := &config.Config{LDAP: config.LDAPConfig{
+		BindDN: "private-bind-identity", BindPassword: "private-bind-value",
+		BaseDN: "DC=example,DC=test", Protection: "tls", UseTLS: true,
+	}}
 	body, err := json.Marshal(nonSecretConfig(cfg))
 	if err != nil || strings.Contains(string(body), "private-bind") || strings.Contains(string(body), "BindPassword") ||
 		!strings.Contains(string(body), "DC=example,DC=test") {
@@ -36,16 +38,19 @@ func (f *fakeControl) snapshot(context.Context) (ServiceView, error) {
 	}
 	return f.view, f.inspectErr
 }
+
 func (f *fakeControl) stop(context.Context) error {
 	f.steps = append(f.steps, "stop")
 	f.view.SCMState, f.view.Readiness, f.view.Daemon = "stopped", "unavailable", nil
 	return f.stopErr
 }
+
 func (f *fakeControl) disable(context.Context) error {
 	f.steps = append(f.steps, "disable")
 	f.view.Startup = "disabled"
 	return f.disableErr
 }
+
 func (f *fakeControl) start(context.Context) error {
 	f.steps = append(f.steps, "start")
 	return f.startErr
@@ -106,8 +111,10 @@ func TestMutationsSurfaceEachFailureAndNeverStartAfterStopFailure(t *testing.T) 
 }
 
 func TestRestartResponsiveDegradedVersusRequireReady(t *testing.T) {
-	degraded := ServiceView{SchemaVersion: 1, Installed: true, SCMState: "running", Readiness: "degraded",
-		Daemon: &windowsservice.Status{ProcessState: "running", Readiness: "degraded"}}
+	degraded := ServiceView{
+		SchemaVersion: 1, Installed: true, SCMState: "running", Readiness: "degraded",
+		Daemon: &windowsservice.Status{ProcessState: "running", Readiness: "degraded"},
+	}
 	fake := &fakeControl{views: []ServiceView{degraded}}
 	view, err := mutateService(t.Context(), ManageOptions{}, "restart", fake)
 	if err != nil || view.Readiness != "degraded" {

@@ -71,13 +71,15 @@ func inspectArtifacts(ctx context.Context, r Record, ownership bool, published *
 			return LocalStatus{}, errors.New("published ownership conflicts with the inspected operation")
 		}
 	}
-	v := LocalStatus{SchemaVersion: SchemaVersion, Scope: "operation", Status: "local_evidence",
+	v := LocalStatus{
+		SchemaVersion: SchemaVersion, Scope: "operation", Status: "local_evidence",
 		OperationID: r.OperationID, Stage: r.Stage, Domain: r.Plan.Domain, Server: r.Plan.Server,
 		Principal: r.Plan.Principal, Object: r.Object, Generation: r.Generation,
 		OwnershipRecord: r.Plan.OwnershipRecord, Keytab: r.Plan.Keytab, CandidateState: "not_staged",
 		KeytabState: "not_checked", ReadOnly: true, RemoteState: "not_checked", Replication: "not_checked",
 		LiveJoin: "unqualified", ServiceAction: "none",
-		Guidance: "Local evidence only; use an exact operation ID to inspect recovery. No AD state or service readiness was checked."}
+		Guidance: "Local evidence only; use an exact operation ID to inspect recovery. No AD state or service readiness was checked.",
+	}
 	if published != nil {
 		v.PublishedGeneration, v.PublishedOperationID = published.Generation, published.OperationID
 	}

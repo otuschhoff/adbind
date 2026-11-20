@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
-	"golang.org/x/sys/windows"
 )
 
 func TestKnownFoldersIgnoreCallerEnvironment(t *testing.T) {
@@ -131,7 +132,7 @@ func TestLocalPathsRejectDevicesStreamsReparseAndNonregularInputs(t *testing.T) 
 	}
 	base := t.TempDir()
 	target, link := filepath.Join(base, "target"), filepath.Join(base, "junction")
-	if err := os.Mkdir(target, 0700); err != nil {
+	if err := os.Mkdir(target, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if output, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {

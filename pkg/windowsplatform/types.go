@@ -2,8 +2,10 @@ package windowsplatform
 
 import "errors"
 
-var ErrUnsupported = errors.New("Windows platform operations are unavailable on this operating system")
-var ErrAlreadyRunning = errors.New("another adbind process owns this state directory")
+var (
+	ErrUnsupported    = errors.New("Windows platform operations are unavailable on this operating system")
+	ErrAlreadyRunning = errors.New("another adbind process owns this state directory")
+)
 
 type Paths struct {
 	InstallDir string

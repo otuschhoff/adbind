@@ -26,8 +26,10 @@ func TestSSPIProxyFactoryRejectsBeforeCreatingOwners(t *testing.T) {
 }
 
 func TestCredentialStatusIsExplicitAndNonSecret(t *testing.T) {
-	status := makeStatus("adbind", "fixture", "running", Report{CredentialsVerified: true,
-		Policy: &PolicyStatus{CredentialBackend: credentialbackend.Keytab, Principal: "HOST$@EXAMPLE.TEST"}})
+	status := makeStatus("adbind", "fixture", "running", Report{
+		CredentialsVerified: true,
+		Policy:              &PolicyStatus{CredentialBackend: credentialbackend.Keytab, Principal: "HOST$@EXAMPLE.TEST"},
+	})
 	body, err := json.Marshal(status)
 	if err != nil {
 		t.Fatal(err)

@@ -64,9 +64,11 @@ func dnsName(name string) bool {
 // BuildPlan is pure. The caller additionally validates paths and confirms the
 // Windows host's remote SID/GUID before acquiring any mutation capability.
 func BuildPlan(o Options, hostShort string) (Plan, error) {
-	p := Plan{SchemaVersion: SchemaVersion, Mode: "create", Domain: strings.ToLower(o.Domain),
+	p := Plan{
+		SchemaVersion: SchemaVersion, Mode: "create", Domain: strings.ToLower(o.Domain),
 		Server: strings.ToLower(o.Server), Account: strings.ToUpper(o.Account), Keytab: o.Keytab,
-		Authority: o.User, OwnershipRecord: o.OwnershipRecord, Timeout: o.Timeout, DryRun: o.DryRun, Permission: "unverified"}
+		Authority: o.User, OwnershipRecord: o.OwnershipRecord, Timeout: o.Timeout, DryRun: o.DryRun, Permission: "unverified",
+	}
 	if !dnsName(p.Domain) || !dnsName(p.Server) || !strings.HasSuffix(p.Server, "."+p.Domain) {
 		return Plan{}, errors.New("explicit AD DNS domain and an exact DC DNS name in that domain are required")
 	}

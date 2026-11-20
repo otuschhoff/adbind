@@ -51,7 +51,8 @@ type qualificationReport struct {
 }
 
 func qualificationWarmup(ctx context.Context, domain string, dcs []string,
-	run func(context.Context, qualificationCase) qualificationRecord) ([]qualificationRecord, uint32, error) {
+	run func(context.Context, qualificationCase) qualificationRecord,
+) ([]qualificationRecord, uint32, error) {
 	if _, err := qualificationPlan(domain, "adbind-w19-warmup", dcs); err != nil {
 		return nil, 0, err
 	}
@@ -170,7 +171,8 @@ func validateQualificationRecord(record qualificationRecord, domain string) erro
 }
 
 func runQualification(ctx context.Context, domain, name string, dcs []string,
-	run func(context.Context, qualificationCase) qualificationRecord) qualificationReport {
+	run func(context.Context, qualificationCase) qualificationRecord,
+) qualificationReport {
 	report := qualificationReport{ServiceName: name, Domain: domain, Started: time.Now().UTC()}
 	plan, err := qualificationPlan(domain, name, dcs)
 	if err != nil {
@@ -226,19 +228,25 @@ func runQualification(ctx context.Context, domain, name string, dcs []string,
 }
 
 func syntheticQualificationRecord(test qualificationCase) qualificationRecord {
-	record := qualificationRecord{Case: test, Acquired: true, Closed: true, InitializeCalls: 2,
+	record := qualificationRecord{
+		Case: test, Acquired: true, Closed: true, InitializeCalls: 2,
 		Duration: time.Millisecond, HandlesBefore: 40, HandlesAfter: 40,
-		Calls: []qualificationTiming{{Stage: "acquire"}, {Stage: "initialize"}, {Stage: "close"}}}
+		Calls: []qualificationTiming{{Stage: "acquire"}, {Stage: "initialize"}, {Stage: "close"}},
+	}
 	record.TLSVerified = test.Transport != "gss_seal"
 	if test.Binding != "valid" {
 		record.RefusalCode = 49
 		return record
 	}
-	record.Identity = credentialbackend.Identity{Backend: credentialbackend.SSPI, Principal: "HOST$@EXAMPLE.TEST",
-		ObjectSID: "S-1-5-21-5-7-6-123", ObjectGUID: "0102030405060708090a0b0c0d0e0f10"}
+	record.Identity = credentialbackend.Identity{
+		Backend: credentialbackend.SSPI, Principal: "HOST$@EXAMPLE.TEST",
+		ObjectSID: "S-1-5-21-5-7-6-123", ObjectGUID: "0102030405060708090a0b0c0d0e0f10",
+	}
 	record.Machine = Identity{Domain: "example.test", Computer: "HOST", ServiceSID: "S-1-5-80-1"}
-	record.Proof = attributes{Package: "Kerberos", Mutual: true, Replay: true, Sequence: true, Integrity: true,
-		Client: record.Identity.Principal, Server: "ldap/" + test.DC, KeyBits: 256, Expires: time.Now().Add(time.Hour)}
+	record.Proof = attributes{
+		Package: "Kerberos", Mutual: true, Replay: true, Sequence: true, Integrity: true,
+		Client: record.Identity.Principal, Server: "ldap/" + test.DC, KeyBits: 256, Expires: time.Now().Add(time.Hour),
+	}
 	record.BindingsProvided = 2
 	if test.Transport == "gss_seal" {
 		record.Proof.Confidential = true

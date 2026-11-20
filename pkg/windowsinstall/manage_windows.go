@@ -13,15 +13,16 @@ import (
 	"sort"
 	"strings"
 
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/svc"
-	"golang.org/x/sys/windows/svc/mgr"
 )
 
 type ownedService struct {
@@ -147,11 +148,15 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 		sc.ServiceType != windows.SERVICE_WIN32_OWN_PROCESS || sc.SidType != windows.SERVICE_SID_TYPE_UNRESTRICTED {
 		return nil, errors.New("refusing an unrelated or modified service configuration")
 	}
-	view := ServiceView{SchemaVersion: 1, Name: name, Installed: true, Readiness: "unavailable",
+	view := ServiceView{
+		SchemaVersion: 1, Name: name, Installed: true, Readiness: "unavailable",
 		Executable: filepath.Join(paths.InstallDir, "adbind.exe"), Account: sc.ServiceStartName,
-		ServiceSID: sid, Generation: manifest.Generation, Paths: &paths, DelayedStart: sc.DelayedAutoStart}
-	view.ACLs = append(view.ACLs, ACLCheck{Path: filepath.Join(paths.DataDir, "installation.json"),
-		Policy: "immutable-service-read", Verified: true})
+		ServiceSID: sid, Generation: manifest.Generation, Paths: &paths, DelayedStart: sc.DelayedAutoStart,
+	}
+	view.ACLs = append(view.ACLs, ACLCheck{
+		Path:   filepath.Join(paths.DataDir, "installation.json"),
+		Policy: "immutable-service-read", Verified: true,
+	})
 	switch sc.StartType {
 	case mgr.StartAutomatic:
 		view.Startup = "automatic"
@@ -240,8 +245,13 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	for _, item := range []struct {
 		path     string
 		writable bool
-	}{{paths.InstallDir, false}, {paths.DataDir, false}, {filepath.Dir(paths.Keytab), false},
-		{paths.StateDir, true}, {filepath.Dir(paths.LogFile), true}} {
+	}{
+		{paths.InstallDir, false},
+		{paths.DataDir, false},
+		{filepath.Dir(paths.Keytab), false},
+		{paths.StateDir, true},
+		{filepath.Dir(paths.LogFile), true},
+	} {
 		dir, _, err := windowsplatform.OpenManagedDirectory(item.path, sid, item.writable, false)
 		if err != nil {
 			return nil, fmt.Errorf("inspect managed directory %s: %w", item.path, err)
@@ -357,6 +367,7 @@ func (s *ownedService) start(ctx context.Context) error {
 	}
 	return s.service.Start()
 }
+
 func (s *ownedService) disable(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err

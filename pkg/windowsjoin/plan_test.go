@@ -7,9 +7,11 @@ import (
 )
 
 func testOptions() Options {
-	return Options{Domain: "ad.example.com", Server: "dc.ad.example.com", Account: "ADBW20T01$",
+	return Options{
+		Domain: "ad.example.com", Server: "dc.ad.example.com", Account: "ADBW20T01$",
 		OU: "CN=Computers,DC=ad,DC=example,DC=com", User: "provisioner@ad.example.com",
-		Keytab: `C:\Provisioning\candidate.keytab`, OwnershipRecord: `C:\Provisioning\ownership.json`}
+		Keytab: `C:\Provisioning\candidate.keytab`, OwnershipRecord: `C:\Provisioning\ownership.json`,
+	}
 }
 
 func TestBuildPlan(t *testing.T) {
@@ -87,8 +89,10 @@ func TestIdentityExcludesHostAliasesAndOtherContainers(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := Identity{GUID: "22222222-2222-2222-2222-222222222222", SID: "S-1-5-21-5-7-6-1000"}
-	good := Identity{GUID: "11111111-1111-1111-1111-111111111111", SID: "S-1-5-21-5-7-6-1001",
-		DN: "CN=ADBW20T01," + p.OU, Account: p.Account, USN: "123"}
+	good := Identity{
+		GUID: "11111111-1111-1111-1111-111111111111", SID: "S-1-5-21-5-7-6-1001",
+		DN: "CN=ADBW20T01," + p.OU, Account: p.Account, USN: "123",
+	}
 	if err := good.Validate(p, host); err != nil {
 		t.Fatal(err)
 	}
