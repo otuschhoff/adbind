@@ -2785,6 +2785,26 @@ Shuffled normal and race suites for the domain, handlers, and LDAP adapter,
 twenty focused race repetitions, Go diagnostics, scoped vet, Linux command
 builds, Windows amd64 compile-only checks, and changed-line lint passed.
 
+#### Legacy POSIX enumeration cancellation
+
+At `c98febf`, [POSIX user and group enumeration](pkg/domain/posix_enumeration.go)
+dropped caller-supplied causes at index warm-up, cache scan completion,
+row conversion, and result publication. Both lists now return no rows
+when cancellation is reported at those boundaries and preserve both
+the standard context status and the caller's cause. Shared name-only
+warm-up, independent storage and mapping failures, revision checks, and
+LDAP fallback criteria are unchanged.
+
+[Offline regressions](pkg/domain/posix_enumeration_test.go) reproduced the
+cause loss at all four boundaries, while waiting for the occupied group
+warm-up gate, and on a canceled cache miss. The tests verify that the
+canceled waiter leaves the gate held and that a canceled miss skips LDAP
+fallback. Uncanceled controls distinguish a populated cache, an
+authoritative empty list, and a true miss. Shuffled normal and race
+suites for domain, handlers, and identity query, twenty focused race
+repetitions, Go diagnostics, scoped vet, Linux command builds, Windows
+amd64 compile-only checks, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
