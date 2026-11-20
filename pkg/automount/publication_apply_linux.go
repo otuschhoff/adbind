@@ -161,7 +161,7 @@ func (p *Publisher) reconcile(ctx context.Context, tx *PublicationTransaction, f
 }
 
 func (p *Publisher) moveArtifact(ctx context.Context, stage, destination *os.File, name, temp, trash string, old, next expectedArtifact, link bool) error {
-	mode := uint32(0644)
+	mode := uint32(0o644)
 	maximum := MaxUnitBytes
 	if link {
 		mode, maximum = 0, 0

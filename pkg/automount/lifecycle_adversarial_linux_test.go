@@ -5,10 +5,11 @@ package automount
 import (
 	"context"
 	"errors"
-	"golang.org/x/sys/unix"
 	"os"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestLifecycleProductionRequiresRootAndClosedRejects(t *testing.T) {
@@ -168,7 +169,7 @@ func TestLifecycleEffectiveDriftAndFinalHealthCannotCommit(t *testing.T) {
 				case "options":
 					u.Options = "foreign"
 				case "mode":
-					u.DirectoryMode = 0777
+					u.DirectoryMode = 0o777
 				case "timeout":
 					u.TimeoutUSec++
 				}
@@ -198,7 +199,7 @@ func TestLifecycleRecoveryNeverStopsForeignArtifact(t *testing.T) {
 	file := h.root + UnitDirectory + "/srv-team.automount"
 	for _, f := range g.Files {
 		if f.Name == "srv-team.automount" {
-			if err := os.WriteFile(file, f.Data, 0644); err != nil {
+			if err := os.WriteFile(file, f.Data, 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}

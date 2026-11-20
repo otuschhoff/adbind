@@ -19,6 +19,7 @@ func (f *inspectionBusFixture) Subscribe() *dbus.Error {
 	f.calls = append(f.calls, "Subscribe")
 	return nil
 }
+
 func (f *inspectionBusFixture) Reload() *dbus.Error {
 	f.mu.Lock()
 	f.calls = append(f.calls, "Reload")
@@ -32,6 +33,7 @@ func (f *inspectionBusFixture) Reload() *dbus.Error {
 	}
 	return nil
 }
+
 func (f *inspectionBusFixture) LoadUnit(name string) (dbus.ObjectPath, *dbus.Error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -43,12 +45,15 @@ func (f *inspectionBusFixture) LoadUnit(name string) (dbus.ObjectPath, *dbus.Err
 	}
 	return "/", dbus.NewError("org.freedesktop.systemd1.NoSuchUnit", []interface{}{"private load diagnostic"})
 }
+
 func (f *inspectionBusFixture) StartUnit(name, mode string) (dbus.ObjectPath, *dbus.Error) {
 	return f.lifecycleJob(name, mode, true)
 }
+
 func (f *inspectionBusFixture) StopUnit(name, mode string) (dbus.ObjectPath, *dbus.Error) {
 	return f.lifecycleJob(name, mode, false)
 }
+
 func (f *inspectionBusFixture) lifecycleJob(name, mode string, start bool) (dbus.ObjectPath, *dbus.Error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -83,7 +88,7 @@ func lifecycleWireFixture(t *testing.T) (LifecycleManager, *inspectionBusFixture
 		Path dbus.ObjectPath
 	}{0, "/"})
 	f.properties["Where"] = dbus.MakeVariant("/srv/team")
-	f.properties["DirectoryMode"] = dbus.MakeVariant(uint32(0755))
+	f.properties["DirectoryMode"] = dbus.MakeVariant(uint32(0o755))
 	f.properties["TimeoutIdleUSec"] = dbus.MakeVariant(uint64(123000000))
 	f.properties["DropInPaths"] = dbus.MakeVariant([]string{})
 	f.mu.Unlock()
@@ -127,7 +132,7 @@ func TestLifecycleWireEarlyJobsPropertiesReloadAndMountRefusal(t *testing.T) {
 			t.Fatal(u)
 		}
 	}
-	if auto.Where != "/srv/team" || auto.IdleUSec != 123000000 || auto.DirectoryMode != 0755 || auto.JobID != 0 {
+	if auto.Where != "/srv/team" || auto.IdleUSec != 123000000 || auto.DirectoryMode != 0o755 || auto.JobID != 0 {
 		t.Fatal("wire properties misdecoded", auto)
 	}
 	if _, err := m.Observe(t.Context(), []string{"srv-team.automount"}, true); err != nil {
@@ -187,7 +192,6 @@ func TestLifecycleWireFailedJobsAndDeadline(t *testing.T) {
 			if err := m.StartAutomount(t.Context(), "srv-team.automount"); !errors.Is(err, ErrJobFailed) {
 				t.Fatal("job submission treated as success", err)
 			}
-
 		})
 	}
 	m, f := lifecycleWireFixture(t)

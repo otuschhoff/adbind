@@ -22,11 +22,13 @@ var (
 	ErrTooLarge = errors.New("automount map exceeds query snapshot bounds")
 )
 
-type Entry struct{ Key, Information string }
-type Map struct {
-	Name    string
-	Entries []Entry
-}
+type (
+	Entry struct{ Key, Information string }
+	Map   struct {
+		Name    string
+		Entries []Entry
+	}
+)
 
 func ValidText(value string, limit int, tabs bool) bool {
 	return value != "" && len(value) <= limit && utf8.ValidString(value) &&

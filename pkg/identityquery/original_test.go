@@ -21,8 +21,10 @@ func TestOriginalIdentityValidatedAllowlistAndOwnership(t *testing.T) {
 			t.Fatalf("typed original identity: %+v %v", result, err)
 		}
 	}
-	for _, dn := range []string{"", "bad-dn", "CN=alice,DC=other,DC=test", "CN=alice\x00,DC=a,DC=test",
-		"CN=alice,DC=child,DC=a,DC=test", "CN=alice\xff,DC=a,DC=test"} {
+	for _, dn := range []string{
+		"", "bad-dn", "CN=alice,DC=other,DC=test", "CN=alice\x00,DC=a,DC=test",
+		"CN=alice,DC=child,DC=a,DC=test", "CN=alice\xff,DC=a,DC=test",
+	} {
 		backend := fixtureBackend()
 		backend.users[0].DN = dn
 		if result, err := serviceFor(t, backend).OriginalIdentity(t.Context(), "alice", User); CodeOf(err) != InvalidMapping || result != (OriginalIdentity{}) {

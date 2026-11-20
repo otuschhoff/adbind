@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
 	"github.com/otuschhoff/adbind/internal/dbustest"
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -61,12 +62,14 @@ func fixture(t *testing.T, allowed bool, change func(*Options, *querytest.Backen
 	})
 	return service, client, source, backend
 }
+
 func rpc(t *testing.T, client *dbus.Conn, path dbus.ObjectPath, method string, args ...any) *dbus.Call {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	return client.Object(Name, path).CallWithContext(ctx, method, 0, args...)
 }
+
 func busName(t testing.TB, err error) string {
 	t.Helper()
 	var value dbus.Error
@@ -80,6 +83,7 @@ func busName(t testing.TB, err error) string {
 	t.Fatalf("expected named D-Bus error, got %v", err)
 	return ""
 }
+
 func TestInfoPipeRealBusIdentityPropertiesAndMembership(t *testing.T) {
 	_, client, _, backend := fixture(t, true, nil)
 	for _, query := range []struct {
@@ -126,6 +130,7 @@ func TestInfoPipeRealBusIdentityPropertiesAndMembership(t *testing.T) {
 		t.Fatal("fixture never used identity owner")
 	}
 }
+
 func TestInfoPipeDefaultDenyBeforeIntrospectionOrProviderAndNoCrossFamily(t *testing.T) {
 	service, client, _, backend := fixture(t, false, nil)
 	for _, call := range []struct {
@@ -141,6 +146,7 @@ func TestInfoPipeDefaultDenyBeforeIntrospectionOrProviderAndNoCrossFamily(t *tes
 		t.Fatal("denied bus caller did work", backend.Calls.Load(), service.Snapshot())
 	}
 }
+
 func TestInfoPipeUnknownAndControlMethodsFailBeforeProvider(t *testing.T) {
 	_, client, _, backend := fixture(t, true, nil)
 	for _, call := range []struct {
@@ -167,6 +173,7 @@ func TestInfoPipeUnknownAndControlMethodsFailBeforeProvider(t *testing.T) {
 		t.Fatal("unsupported or private call reached source")
 	}
 }
+
 func TestInfoPipeAbsenceErrorsAndFiniteMetrics(t *testing.T) {
 	_, client, _, _ := fixture(t, true, nil)
 	before := stats.Requests()[6]
@@ -194,6 +201,7 @@ func TestInfoPipeAbsenceErrorsAndFiniteMetrics(t *testing.T) {
 		t.Fatal("retired generation returned absence", err)
 	}
 }
+
 func TestInfoPipeBoundedAdmissionLeavesBusRepliesLive(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	_, client, _, _ := fixture(t, true, func(opts *Options, _ *querytest.Backend) {

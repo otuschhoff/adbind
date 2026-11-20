@@ -97,8 +97,8 @@ func checkPublisherDirectory(fd int, uid uint32, private bool) error {
 	if err := unix.Fstatfs(fd, &fs); err != nil {
 		return err
 	}
-	if stat.Uid != uid || stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Mode&0022 != 0 ||
-		stat.Mode&07000 != 0 || private && stat.Mode&0777 != 0700 || fs.Type == unix.AUTOFS_SUPER_MAGIC {
+	if stat.Uid != uid || stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Mode&0o022 != 0 ||
+		stat.Mode&0o7000 != 0 || private && stat.Mode&0o777 != 0o700 || fs.Type == unix.AUTOFS_SUPER_MAGIC {
 		return fmt.Errorf("%w: directory owner=%d mode=%o filesystem=%x", ErrOwnership, stat.Uid, stat.Mode, fs.Type)
 	}
 	return nil
@@ -127,9 +127,9 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 		}
 		next, openErr := unix.Openat(fd, part, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 		if errors.Is(openErr, unix.ENOENT) && create {
-			mode := uint32(0755)
+			mode := uint32(0o755)
 			if private && i == len(parts)-1 {
-				mode = 0700
+				mode = 0o700
 			}
 			if err := p.boundary(ctx, "mkdir:"+logical, func() error { return unix.Mkdirat(fd, part, mode) }); err != nil {
 				return nil, false, err
@@ -301,7 +301,7 @@ func (p *Publisher) privateWrite(ctx context.Context, name string, value any, ma
 		return ErrLimit
 	}
 	temp := "." + name + ".next"
-	if err := p.write(ctx, p.state, temp, body, 0600); err != nil {
+	if err := p.write(ctx, p.state, temp, body, 0o600); err != nil {
 		return err
 	}
 	if err := p.boundary(ctx, "rename:"+name, func() error {
@@ -436,7 +436,7 @@ func strictJSON(body []byte, out any) error {
 }
 
 func (p *Publisher) loadManifest(ctx context.Context) (Manifest, error) {
-	entry, err := p.read(ctx, p.state, "manifest.json", 0600, MaxManifestBytes)
+	entry, err := p.read(ctx, p.state, "manifest.json", 0o600, MaxManifestBytes)
 	if err != nil || !entry.exists {
 		return Manifest{}, errors.Join(ErrRecoveryRequired, err)
 	}
@@ -455,7 +455,7 @@ func (p *Publisher) loadManifest(ctx context.Context) (Manifest, error) {
 }
 
 func (p *Publisher) loadJournal(ctx context.Context) (*publicationJournal, error) {
-	entry, err := p.read(ctx, p.state, "pending.json", 0600, MaxJournalBytes)
+	entry, err := p.read(ctx, p.state, "pending.json", 0o600, MaxJournalBytes)
 	if err != nil {
 		return nil, err
 	}

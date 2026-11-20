@@ -27,22 +27,25 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/queryaccess"
 )
 
-const ifpDestination = "org.freedesktop.sssd.infopipe"
-const ifpRoot = "/org/freedesktop/sssd/infopipe"
-const ifpUser = ifpDestination + ".Users.User"
-const ifpGroup = ifpDestination + ".Groups.Group"
-const ifpDomain = ifpDestination + ".Domains"
-const ifpAlice = ifpRoot + "/Users/example_2etest/20001"
-const ifpBob = ifpRoot + "/Users/example_2etest/20002"
-const ifpPrimary = ifpRoot + "/Groups/example_2etest/21001"
-const ifpExtra = ifpRoot + "/Groups/example_2etest/21002"
-const ifpDomainPath = ifpRoot + "/Domains/example_2etest"
+const (
+	ifpDestination = "org.freedesktop.sssd.infopipe"
+	ifpRoot        = "/org/freedesktop/sssd/infopipe"
+	ifpUser        = ifpDestination + ".Users.User"
+	ifpGroup       = ifpDestination + ".Groups.Group"
+	ifpDomain      = ifpDestination + ".Domains"
+	ifpAlice       = ifpRoot + "/Users/example_2etest/20001"
+	ifpBob         = ifpRoot + "/Users/example_2etest/20002"
+	ifpPrimary     = ifpRoot + "/Groups/example_2etest/21001"
+	ifpExtra       = ifpRoot + "/Groups/example_2etest/21002"
+	ifpDomainPath  = ifpRoot + "/Domains/example_2etest"
+)
 
 type ifpSourceFile struct {
 	Path        string `json:"path"`
@@ -144,10 +147,12 @@ func TestInfoPipeSourceReceipt(t *testing.T) {
 			}
 			files[file.Path] = true
 		}
-		for _, path := range []string{"src/responder/ifp/ifp_iface/ifp_iface.xml",
+		for _, path := range []string{
+			"src/responder/ifp/ifp_iface/ifp_iface.xml",
 			"src/responder/ifp/ifp_users.c", "src/responder/ifp/ifp_groups.c",
 			"src/responder/ifp/ifp_domains.c", "src/sbus/sbus_opath.c",
-			"src/sbus/sbus_errors.c", "src/sbus/interface/sbus_properties.c"} {
+			"src/sbus/sbus_errors.c", "src/sbus/interface/sbus_properties.c",
+		} {
 			if !files[path] {
 				t.Fatal("missing original ABI evidence", path)
 			}
@@ -257,9 +262,11 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 		Transport, Backend     string
 		HostBus, LiveDirectory bool
 		Clients                []measuredClient
-	}{Schema: 1, Race: os.Getenv("ADBIND_SSSD_IFP_RACE") == "1",
+	}{
+		Schema: 1, Race: os.Getenv("ADBIND_SSSD_IFP_RACE") == "1",
 		Transport: "explicit isolated EXTERNAL dbus-daemon Unix sockets; original stock clients in read-only network-disabled owned images",
-		Backend:   "synthetic typed identityquery fixture only"}
+		Backend:   "synthetic typed identityquery fixture only",
+	}
 	t.Cleanup(func() {
 		results.Status = "failed-or-incomplete"
 		if !t.Failed() && len(results.Clients) == 8 {
@@ -274,7 +281,7 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 		if results.Race {
 			name = "qualification-receipt-race.json"
 		}
-		if err := os.WriteFile(filepath.Join(root, name), append(data, '\n'), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(root, name), append(data, '\n'), 0o644); err != nil {
 			t.Error(err)
 		}
 	})
@@ -290,21 +297,23 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 			if !slices.ContainsFunc(owned.Tuples, func(tuple struct {
 				ID      string `json:"id"`
 				ImageID string `json:"image_id"`
-			}) bool {
+			},
+			) bool {
 				return tuple.ID == client.Profile && tuple.ImageID == client.ImageID
 			}) {
 				t.Fatal("client not in original owned image inventory")
 			}
 			busDir := filepath.Join(busRoot, client.Profile)
-			if err := os.MkdirAll(busDir, 0777); err != nil {
+			if err := os.MkdirAll(busDir, 0o777); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Chmod(busDir, 0777); err != nil {
+			if err := os.Chmod(busDir, 0o777); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(busDir) })
 			ifpStartBus(t, busDir)
-			args := []string{"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
+			args := []string{
+				"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
 				"--env", "ADBIND_SSSD_IFP_CONTAINER=" + client.Profile,
 				"--env", "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/work/b",
 				"--env", "TMPDIR=/work",
@@ -314,7 +323,8 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 				"--mount", "type=bind,src=" + filepath.Join(root, client.Profile, "root") + ",dst=/restored,readonly",
 				"--mount", "type=bind,src=" + filepath.Join(root, client.Profile, "work") + ",dst=/clients,readonly",
 				"--mount", "type=bind,src=" + busDir + ",dst=/work",
-				client.ImageID, "/candidate", "-test.run", "^TestStockInfoPipeContainer$", "-test.v", "-test.timeout=150s"}
+				client.ImageID, "/candidate", "-test.run", "^TestStockInfoPipeContainer$", "-test.v", "-test.timeout=150s",
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 160*time.Second)
 			defer cancel()
 			output, err := exec.CommandContext(ctx, "sudo", args...).CombinedOutput()
@@ -323,13 +333,15 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 			if results.Race {
 				logName = "qualification-race.log"
 			}
-			if writeErr := os.WriteFile(filepath.Join(root, client.Profile, logName), output, 0644); writeErr != nil {
+			if writeErr := os.WriteFile(filepath.Join(root, client.Profile, logName), output, 0o644); writeErr != nil {
 				t.Fatal(writeErr)
 			}
 			hash := sha256.Sum256(output)
-			results.Clients = append(results.Clients, measuredClient{Profile: client.Profile, ImageID: client.ImageID,
+			results.Clients = append(results.Clients, measuredClient{
+				Profile: client.Profile, ImageID: client.ImageID,
 				LogFile: filepath.Join(client.Profile, logName), LogSHA256: hex.EncodeToString(hash[:]),
-				ELFClass: client.ELFClass, Passed: err == nil})
+				ELFClass: client.ELFClass, Passed: err == nil,
+			})
 			if err != nil {
 				t.Fatal("genuine private-bus qualification failed", err)
 			}
@@ -350,7 +362,7 @@ func ifpStartBus(t *testing.T, dir string) {
 	config := `<busconfig><type>system</type><listen>unix:path=` + path + `</listen><auth>EXTERNAL</auth>` +
 		`<policy context="default"><allow user="*"/><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>`
 	configPath := filepath.Join(dir, "bus.conf")
-	if err := os.WriteFile(configPath, []byte(config), 0644); err != nil {
+	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("dbus-daemon", "--nofork", "--nopidfile", "--config-file="+configPath)
@@ -375,7 +387,7 @@ func ifpStartBus(t *testing.T, dir string) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := os.Chmod(path, 0666); err != nil {
+	if err := os.Chmod(path, 0o666); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -396,8 +408,10 @@ func ifpFixture(t *testing.T, profile string, allowed []uint32, unavailable *ato
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := Start(t.Context(), Options{Socket: "/work/b", Profile: profile, Borrow: borrow,
-		Policy: policy, Limits: netutil.Limits{}})
+	service, err := Start(t.Context(), Options{
+		Socket: "/work/b", Profile: profile, Borrow: borrow,
+		Policy: policy, Limits: netutil.Limits{},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,8 +533,10 @@ func TestStockInfoPipeContainer(t *testing.T) {
 			expectedMethods[ifpDestination+".Groups.FindByName"] = "in:s out:o"
 			expectedMethods[ifpDestination+".Groups.FindByID"] = "in:u out:o"
 		case ifpAlice:
-			for name, signature := range map[string]string{"name": "s", "uidNumber": "u", "gidNumber": "u", "gecos": "s",
-				"homeDirectory": "s", "loginShell": "s", "groups": "ao", "domain": "o", "domainname": "s"} {
+			for name, signature := range map[string]string{
+				"name": "s", "uidNumber": "u", "gidNumber": "u", "gecos": "s",
+				"homeDirectory": "s", "loginShell": "s", "groups": "ao", "domain": "o", "domainname": "s",
+			} {
 				expectedProperties[ifpUser+"."+name] = signature
 			}
 		case ifpPrimary:
@@ -760,9 +776,14 @@ func ifpStockCalls(t *testing.T, client ifpClientReceipt, single bool) {
 			t.Fatal("original libsss_simpleifp public Get/GetAll parser", string(output), err)
 		}
 		if !single {
-			for _, args := range [][]string{{"domain", "example.test"}, {"domains"},
-				{"all", ifpPrimary, ifpGroup}, {"get", ifpPrimary, ifpGroup, "users"},
-				{"get", ifpBob, ifpUser, "groups"}, {"get", ifpExtra, ifpGroup, "users"}} {
+			for _, args := range [][]string{
+				{"domain", "example.test"},
+				{"domains"},
+				{"all", ifpPrimary, ifpGroup},
+				{"get", ifpPrimary, ifpGroup, "users"},
+				{"get", ifpBob, ifpUser, "groups"},
+				{"get", ifpExtra, ifpGroup, "users"},
+			} {
 				if output, err := ifpStockCommand(t, client, 0, args...); err != nil {
 					t.Fatal("original public SIFP API", string(output), err)
 				}
@@ -774,8 +795,10 @@ func ifpStockCalls(t *testing.T, client ifpClientReceipt, single bool) {
 	if single {
 		method, tail = "org.freedesktop.DBus.Properties.Get", []string{ifpUser, "uidNumber"}
 	}
-	args := append([]string{"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
-		"--object-path", ifpAlice, "--method", method}, tail...)
+	args := append([]string{
+		"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
+		"--object-path", ifpAlice, "--method", method,
+	}, tail...)
 	output, err := ifpStockCommand(t, client, 0, args...)
 	if err != nil || !bytes.Contains(output, []byte("uint32 20001")) {
 		t.Fatal("stock GDBus Get/GetAll typed property", string(output), err)
@@ -788,8 +811,10 @@ func ifpDeniedUID(t *testing.T, client ifpClientReceipt) {
 	if client.Module != "" {
 		args = []string{"user-name", "alice"}
 	} else {
-		args = []string{"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
-			"--object-path", ifpRoot + "/Users", "--method", ifpDestination + ".Users.FindByName", "alice"}
+		args = []string{
+			"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
+			"--object-path", ifpRoot + "/Users", "--method", ifpDestination + ".Users.FindByName", "alice",
+		}
 	}
 	output, err := ifpStockCommand(t, client, 65534, args...)
 	if err == nil || !bytes.Contains(output, []byte("org.freedesktop.DBus.Error.AccessDenied")) {
@@ -810,8 +835,10 @@ func ifpStockErrors(t *testing.T, client ifpClientReceipt) {
 		if client.Module != "" {
 			args = []string{"get", check.Path, check.Interface, check.Property}
 		} else {
-			args = []string{"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
-				"--object-path", check.Path, "--method", "org.freedesktop.DBus.Properties.Get", check.Interface, check.Property}
+			args = []string{
+				"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
+				"--object-path", check.Path, "--method", "org.freedesktop.DBus.Properties.Get", check.Interface, check.Property,
+			}
 		}
 		output, err := ifpStockCommand(t, client, 0, args...)
 		if err == nil || !bytes.Contains(output, []byte(check.Error)) {
@@ -824,8 +851,10 @@ func ifpStockLookupError(t *testing.T, client ifpClientReceipt, name, expected s
 	t.Helper()
 	args := []string{"user-name", name}
 	if client.Module == "" {
-		args = []string{"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
-			"--object-path", ifpRoot + "/Users", "--method", ifpDestination + ".Users.FindByName", name}
+		args = []string{
+			"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
+			"--object-path", ifpRoot + "/Users", "--method", ifpDestination + ".Users.FindByName", name,
+		}
 	}
 	output, err := ifpStockCommand(t, client, 0, args...)
 	matches := bytes.Contains(output, []byte(expected))
@@ -849,8 +878,10 @@ func ifpStockFindPaths(t *testing.T, client ifpClientReceipt) {
 			if check.Signature == "u" {
 				kind = "uint32:"
 			}
-			args := []string{"--bus=unix:path=/work/b", "--dest=" + ifpDestination, "--type=method_call",
-				"--print-reply", "--reply-timeout=5000", check.Path, check.Method, kind + check.Argument}
+			args := []string{
+				"--bus=unix:path=/work/b", "--dest=" + ifpDestination, "--type=method_call",
+				"--print-reply", "--reply-timeout=5000", check.Path, check.Method, kind + check.Argument,
+			}
 			output, err := exec.CommandContext(t.Context(), tool, args...).CombinedOutput()
 			t.Logf("stock dbus-send %s: %q", check.Method, output)
 			if err != nil || !bytes.Contains(output, []byte(`object path "`+check.Expected+`"`)) {
@@ -861,8 +892,10 @@ func ifpStockFindPaths(t *testing.T, client ifpClientReceipt) {
 			if check.Signature == "u" {
 				arg = "uint32 " + arg
 			}
-			args := []string{"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
-				"--object-path", check.Path, "--method", check.Method, arg}
+			args := []string{
+				"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
+				"--object-path", check.Path, "--method", check.Method, arg,
+			}
 			output, err := ifpStockCommand(t, client, 0, args...)
 			if err != nil || !bytes.Contains(output, []byte("objectpath '"+check.Expected+"'")) {
 				t.Fatal("stock GDBus method ABI/path", string(output), err)
@@ -877,8 +910,10 @@ func TestInfoPipeOriginalXMLPublicProperties(t *testing.T) {
 	}
 	ifpReadJSON(t, "../protocol/testdata/query_profiles/sssd_ifp_sources.json", &receipt)
 	expected := map[string]map[string]string{
-		ifpUser: {"name": "s", "uidNumber": "u", "gidNumber": "u", "gecos": "s", "homeDirectory": "s",
-			"loginShell": "s", "uniqueID": "s", "groups": "ao", "domain": "o", "domainname": "s"},
+		ifpUser: {
+			"name": "s", "uidNumber": "u", "gidNumber": "u", "gecos": "s", "homeDirectory": "s",
+			"loginShell": "s", "uniqueID": "s", "groups": "ao", "domain": "o", "domainname": "s",
+		},
 		ifpGroup:  {"name": "s", "gidNumber": "u", "uniqueID": "s", "users": "ao", "groups": "ao"},
 		ifpDomain: {"name": "s"},
 	}

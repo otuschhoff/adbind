@@ -35,13 +35,15 @@ func openReconcilerPaths(ctx context.Context, deps LifecycleDependencies, paths 
 		deps.Manager = OpenLifecycleManager
 	}
 	r := &Reconciler{deps: deps}
-	p, err := openPublisherPaths(ctx, PublisherDependencies{Guard: PublicationGuardFunc(r.checkPublication), Verify: deps.Verify,
+	p, err := openPublisherPaths(ctx, PublisherDependencies{
+		Guard: PublicationGuardFunc(r.checkPublication), Verify: deps.Verify,
 		Systemd: SystemdReadFunc(func(ctx context.Context) (*SystemdView, error) {
 			if r.manager == nil {
 				return nil, ErrRecoveryRequired
 			}
 			return r.manager.Inspect(ctx)
-		})}, paths)
+		}),
+	}, paths)
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +449,7 @@ func effectiveMatches(u UnitObservation, f UnitFile, physical string) error {
 	if err != nil {
 		return err
 	}
-	if u.DirectoryMode != 0755 {
+	if u.DirectoryMode != 0o755 {
 		return ErrConflict
 	}
 	timeout := p["TimeoutIdleSec"]
@@ -512,7 +514,7 @@ func (r *Reconciler) quiesce(ctx context.Context, old, next Manifest, diff Publi
 		if err := checkOrigin(a, files[auto], physical); err != nil {
 			return err
 		}
-		actual, err := r.publisher.read(ctx, r.publisher.units, auto, 0644, MaxUnitBytes)
+		actual, err := r.publisher.read(ctx, r.publisher.units, auto, 0o644, MaxUnitBytes)
 		if err != nil {
 			return err
 		}

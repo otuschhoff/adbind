@@ -5,13 +5,17 @@ import (
 	"errors"
 )
 
-const StateDirectory = "/var/lib/adbind/automount-sync"
-const MaxManifestBytes = 64 * 1024 * 1024
-const MaxJournalBytes = 2*MaxManifestBytes + 4096
+const (
+	StateDirectory   = "/var/lib/adbind/automount-sync"
+	MaxManifestBytes = 64 * 1024 * 1024
+	MaxJournalBytes  = 2*MaxManifestBytes + 4096
+)
 
-var ErrRecoveryRequired = errors.New("automount publication requires recovery")
-var ErrPublisherBusy = errors.New("automount publication host lock is held")
-var ErrOwnership = errors.New("automount publication ownership was lost")
+var (
+	ErrRecoveryRequired = errors.New("automount publication requires recovery")
+	ErrPublisherBusy    = errors.New("automount publication host lock is held")
+	ErrOwnership        = errors.New("automount publication ownership was lost")
+)
 
 // PublicationChanges is a bounded immutable copy of the whole affected set.
 // AM05 must check inactive mounts/jobs and confirmed removals, and quiesce old

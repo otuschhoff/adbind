@@ -14,10 +14,12 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-const systemdBusName = "org.freedesktop.systemd1"
-const systemdManagerPath dbus.ObjectPath = "/org/freedesktop/systemd1"
-const systemdManagerInterface = "org.freedesktop.systemd1.Manager"
-const propertiesInterface = "org.freedesktop.DBus.Properties"
+const (
+	systemdBusName                          = "org.freedesktop.systemd1"
+	systemdManagerPath      dbus.ObjectPath = "/org/freedesktop/systemd1"
+	systemdManagerInterface                 = "org.freedesktop.systemd1.Manager"
+	propertiesInterface                     = "org.freedesktop.DBus.Properties"
+)
 
 type systemdListedUnit struct {
 	Name, Description, LoadState, ActiveState, SubState, Following string

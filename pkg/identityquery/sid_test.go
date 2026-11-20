@@ -353,8 +353,10 @@ func TestNativeGroupsProjectsMappedAliasesWithoutPrefixFiltering(t *testing.T) {
 	open := s.scopes[0].Open
 	s.scopes[0].Open = func(ctx context.Context) (Backend, func() error) {
 		backend, fence := open(ctx)
-		return nativeSIDBackend{Backend: backend, domain: []string{b.users[0].SID, b.groups[0].SID},
-			full: []string{b.users[0].SID, b.groups[0].SID, builtin.SID}, modes: &modes}, fence
+		return nativeSIDBackend{
+			Backend: backend, domain: []string{b.users[0].SID, b.groups[0].SID},
+			full: []string{b.users[0].SID, b.groups[0].SID, builtin.SID}, modes: &modes,
+		}, fence
 	}
 	if got, err := s.NativeGroups(t.Context(), "alice"); err != nil || !slices.Equal(got.Supplementary, []uint32{2004}) {
 		t.Fatalf("mapped alias was filtered by prefix: %+v %v", got, err)
@@ -405,8 +407,10 @@ func TestNativeGroupsOnlyExcludesExplicitNonPOSIXGroups(t *testing.T) {
 	open := s.scopes[0].Open
 	s.scopes[0].Open = func(ctx context.Context) (Backend, func() error) {
 		backend, fence := open(ctx)
-		return mappingErrorBackend{Backend: backend, sid: b.groups[1].SID,
-			err: &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrMissingMapping}}, fence
+		return mappingErrorBackend{
+			Backend: backend, sid: b.groups[1].SID,
+			err: &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrMissingMapping},
+		}, fence
 	}
 
 	if got, err := s.NativeGroups(t.Context(), "alice"); err != nil || got.Primary != 2001 || len(got.Supplementary) != 0 {

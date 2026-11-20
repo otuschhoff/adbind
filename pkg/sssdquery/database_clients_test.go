@@ -154,10 +154,10 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 	}
 	verifyDigest(t, client.Path, client.SHA256, client.ELFClass)
 	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes", "/work"} {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(dir, 0755); err != nil {
+		if err := os.Chmod(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -239,10 +239,14 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 				return []nssdb.Host{{Name: strings.Repeat("x", 1<<20), Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.17")}}}, nil
 			}
 			return []nssdb.Host{
-				{Name: "lq-host", Aliases: []string{"lq-host-alias"},
-					Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.17"), netip.MustParseAddr("2001:db8::17")}},
-				{Name: "lq-ipv6-only", Aliases: []string{"lq-ipv6-alias"},
-					Addresses: []netip.Addr{netip.MustParseAddr("2001:db8::99")}},
+				{
+					Name: "lq-host", Aliases: []string{"lq-host-alias"},
+					Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.17"), netip.MustParseAddr("2001:db8::17")},
+				},
+				{
+					Name: "lq-ipv6-only", Aliases: []string{"lq-ipv6-alias"},
+					Addresses: []netip.Addr{netip.MustParseAddr("2001:db8::99")},
+				},
 				{Name: "lq-other-host", Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.18")}},
 			}, nil
 		},
@@ -292,7 +296,7 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
-		Name: "sss-databases", Kind: "sssd-nss", Profile: id, Path: "/var/lib/sss/pipes/nss", Mode: 0666,
+		Name: "sss-databases", Kind: "sssd-nss", Profile: id, Path: "/var/lib/sss/pipes/nss", Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
 			return current.Load().Serve(ctx, conn)
 		}},

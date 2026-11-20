@@ -11,14 +11,14 @@ import (
 )
 
 func TestCredentialMetadataRequiresRootPrivateRegularFileAndSafeAncestry(t *testing.T) {
-	file := unix.Stat_t{Uid: 0, Mode: unix.S_IFREG | 0600, Nlink: 1}
+	file := unix.Stat_t{Uid: 0, Mode: unix.S_IFREG | 0o600, Nlink: 1}
 	if err := credentialFile(file); err != nil {
 		t.Fatal("valid private metadata rejected", err)
 	}
 	for _, mutate := range []func(*unix.Stat_t){
-		func(s *unix.Stat_t) { s.Uid = 1000 }, func(s *unix.Stat_t) { s.Mode = unix.S_IFREG | 0640 }, func(s *unix.Stat_t) { s.Mode = unix.S_IFREG | 0400 },
-		func(s *unix.Stat_t) { s.Mode = unix.S_IFREG | 04600 }, func(s *unix.Stat_t) { s.Mode = unix.S_IFLNK | 0600 },
-		func(s *unix.Stat_t) { s.Mode = unix.S_IFDIR | 0600 }, func(s *unix.Stat_t) { s.Mode = unix.S_IFIFO | 0600 }, func(s *unix.Stat_t) { s.Nlink = 2 },
+		func(s *unix.Stat_t) { s.Uid = 1000 }, func(s *unix.Stat_t) { s.Mode = unix.S_IFREG | 0o640 }, func(s *unix.Stat_t) { s.Mode = unix.S_IFREG | 0o400 },
+		func(s *unix.Stat_t) { s.Mode = unix.S_IFREG | 0o4600 }, func(s *unix.Stat_t) { s.Mode = unix.S_IFLNK | 0o600 },
+		func(s *unix.Stat_t) { s.Mode = unix.S_IFDIR | 0o600 }, func(s *unix.Stat_t) { s.Mode = unix.S_IFIFO | 0o600 }, func(s *unix.Stat_t) { s.Nlink = 2 },
 	} {
 		next := file
 		mutate(&next)
@@ -26,14 +26,14 @@ func TestCredentialMetadataRequiresRootPrivateRegularFileAndSafeAncestry(t *test
 			t.Fatal("unsafe credential metadata accepted", next)
 		}
 	}
-	dir := unix.Stat_t{Uid: 0, Mode: unix.S_IFDIR | 0755}
+	dir := unix.Stat_t{Uid: 0, Mode: unix.S_IFDIR | 0o755}
 	fs := unix.Statfs_t{}
 	if err := credentialDirectory(dir, fs); err != nil {
 		t.Fatal(err)
 	}
 	for _, mutate := range []func(*unix.Stat_t, *unix.Statfs_t){
-		func(s *unix.Stat_t, f *unix.Statfs_t) { s.Uid = 1000 }, func(s *unix.Stat_t, f *unix.Statfs_t) { s.Mode = unix.S_IFDIR | 0775 },
-		func(s *unix.Stat_t, f *unix.Statfs_t) { s.Mode = unix.S_IFDIR | 01777 }, func(s *unix.Stat_t, f *unix.Statfs_t) { s.Mode = unix.S_IFLNK | 0755 },
+		func(s *unix.Stat_t, f *unix.Statfs_t) { s.Uid = 1000 }, func(s *unix.Stat_t, f *unix.Statfs_t) { s.Mode = unix.S_IFDIR | 0o775 },
+		func(s *unix.Stat_t, f *unix.Statfs_t) { s.Mode = unix.S_IFDIR | 0o1777 }, func(s *unix.Stat_t, f *unix.Statfs_t) { s.Mode = unix.S_IFLNK | 0o755 },
 		func(s *unix.Stat_t, f *unix.Statfs_t) { f.Type = unix.AUTOFS_SUPER_MAGIC },
 	} {
 		next, volume := dir, fs

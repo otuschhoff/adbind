@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/config"
 )
 
@@ -93,8 +94,10 @@ func TestReaderCompleteDoubleScansMoreThanOneThousandEntries(t *testing.T) {
 		size   int
 		pages  int
 	}{
-		{"", 500, 3}, {"ldap: {page_size: 1000}\n", 1000, 2},
-		{"ldap: {page_size: 5000}\n", 1000, 2}, {"ldap: {page_size: 123}\n", 123, 9},
+		{"", 500, 3},
+		{"ldap: {page_size: 1000}\n", 1000, 2},
+		{"ldap: {page_size: 5000}\n", 1000, 2},
+		{"ldap: {page_size: 123}\n", 123, 9},
 		{"ldap: {page_size: 0}\n", 500, 3},
 	} {
 		t.Run(fmt.Sprintf("size-%d-%s", test.size, test.fields), func(t *testing.T) {

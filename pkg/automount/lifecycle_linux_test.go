@@ -42,6 +42,7 @@ func (f *lifecycleFake) Inspect(context.Context) (*SystemdView, error) {
 	}
 	return view, f.event("inspect")
 }
+
 func fakeProperties(t *testing.T, root, name string) UnitObservation {
 	t.Helper()
 	body, err := os.ReadFile(root + UnitDirectory + "/" + name)
@@ -52,8 +53,10 @@ func fakeProperties(t *testing.T, root, name string) UnitObservation {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := UnitObservation{Name: name, Where: p["Where"], What: p["What"], Type: p["Type"], Options: p["Options"], DirectoryMode: 0755,
-		FragmentPath: root + UnitDirectory + "/" + name, LoadState: "loaded", ActiveState: "inactive", SubState: "dead"}
+	u := UnitObservation{
+		Name: name, Where: p["Where"], What: p["What"], Type: p["Type"], Options: p["Options"], DirectoryMode: 0o755,
+		FragmentPath: root + UnitDirectory + "/" + name, LoadState: "loaded", ActiveState: "inactive", SubState: "dead",
+	}
 	if strings.HasSuffix(name, ".mount") {
 		d, err := time.ParseDuration(p["TimeoutSec"])
 		if err != nil {
@@ -105,6 +108,7 @@ func (f *lifecycleTestManager) Observe(ctx context.Context, names []string, load
 	}
 	return result, ctx.Err()
 }
+
 func (f *lifecycleTestManager) Reload(ctx context.Context) error {
 	if err := f.event("reload"); err != nil {
 		return err
@@ -135,6 +139,7 @@ func (f *lifecycleTestManager) Reload(ctx context.Context) error {
 	}
 	return ctx.Err()
 }
+
 func (f *lifecycleTestManager) StartAutomount(ctx context.Context, name string) error {
 	if !strings.HasSuffix(name, ".automount") {
 		f.t.Fatal("requested mount start", name)
@@ -149,6 +154,7 @@ func (f *lifecycleTestManager) StartAutomount(ctx context.Context, name string) 
 	f.h.units[name] = u
 	return ctx.Err()
 }
+
 func (f *lifecycleTestManager) StopAutomount(ctx context.Context, name string) error {
 	if !strings.HasSuffix(name, ".automount") {
 		f.t.Fatal("requested mount stop", name)
@@ -171,11 +177,13 @@ func lifecycleFixture(t *testing.T) (*Reconciler, *lifecycleHost, publisherPaths
 		t.Fatal(err)
 	}
 	h := &lifecycleHost{root: paths.root, units: map[string]UnitObservation{}, fail: map[string]error{}}
-	deps := LifecycleDependencies{Verify: func(context.Context, string, []string) error { return nil },
+	deps := LifecycleDependencies{
+		Verify: func(context.Context, string, []string) error { return nil },
 		Manager: func(context.Context) (LifecycleManager, error) {
 			h.calls = append(h.calls, "connect")
 			return &lifecycleTestManager{lifecycleFake{h}, t}, nil
-		}}
+		},
+	}
 	r, err := openReconcilerPaths(t.Context(), deps, paths)
 	if err != nil {
 		t.Fatal(err)
@@ -187,6 +195,7 @@ func lifecycleFixture(t *testing.T) (*Reconciler, *lifecycleHost, publisherPaths
 	})
 	return r, h, paths
 }
+
 func reconcileFixture(t *testing.T, r *Reconciler, g *Generation) ReconcileResult {
 	t.Helper()
 	result, err := r.Reconcile(t.Context(), g, nil, true)
@@ -195,6 +204,7 @@ func reconcileFixture(t *testing.T, r *Reconciler, g *Generation) ReconcileResul
 	}
 	return result
 }
+
 func countLifecycle(h *lifecycleHost, prefix string) int {
 	n := 0
 	for _, call := range h.calls {
@@ -204,6 +214,7 @@ func countLifecycle(h *lifecycleHost, prefix string) int {
 	}
 	return n
 }
+
 func mergeLifecycleGenerations(a, b *Generation) *Generation {
 	g := *a
 	g.Files = append(slices.Clone(a.Files), b.Files...)

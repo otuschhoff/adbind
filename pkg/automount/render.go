@@ -13,10 +13,12 @@ import (
 	"github.com/coreos/go-systemd/v22/unit"
 )
 
-const UnitDirectory = "/etc/systemd/system"
-const WantsDirectory = "multi-user.target.wants"
-const MaxUnitNameBytes = 255
-const MaxUnitBytes = 512 * 1024
+const (
+	UnitDirectory    = "/etc/systemd/system"
+	WantsDirectory   = "multi-user.target.wants"
+	MaxUnitNameBytes = 255
+	MaxUnitBytes     = 512 * 1024
+)
 
 var ErrRepresentation = errors.New("automount value cannot be represented safely by systemd or mount")
 
@@ -219,7 +221,7 @@ func (c *Compiler) Render(ctx context.Context, compiled *Compilation) (*Generati
 			if bytes > MaxSnapshotBytes {
 				return nil, ErrLimit
 			}
-			result.Files = append(result.Files, UnitFile{Name: name, Path: UnitDirectory + "/" + name, Data: []byte(data), Mode: 0644, Hash: sha256.Sum256([]byte(data))})
+			result.Files = append(result.Files, UnitFile{Name: name, Path: UnitDirectory + "/" + name, Data: []byte(data), Mode: 0o644, Hash: sha256.Sum256([]byte(data))})
 		}
 		result.Links = append(result.Links, BootLink{UnitDirectory + "/" + WantsDirectory + "/" + autoName, "../" + autoName})
 		result.Metadata = append(result.Metadata, UnitMetadata{m.Where, mountName, autoName, m.Source, m.MasterSource})

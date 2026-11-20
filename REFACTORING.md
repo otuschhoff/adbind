@@ -2219,6 +2219,19 @@ library-contract reruns. The full normal suite failed that test with the
 same fingerprint mismatch reproduced on the untouched `b3d4737` baseline.
 The DNS contract and its expected fingerprint were not changed.
 
+The batch from `80c51f7` closed 100 more formatter findings in 80 files
+across [automount](pkg/automount), [automount maps](pkg/automountmap),
+[identity queries](pkg/identityquery), [SSSD InfoPipe](pkg/sssdifp), and
+[SSSD queries](pkg/sssdquery). Uncapped blocking-profile runs confirmed
+34 GCI and 66 gofumpt closures across the two targets: 98 on Linux and
+57 on Windows amd64, counted once per source finding. The totals fell from
+8,927 to 8,818 and from 7,469 to 7,401, respectively. Neither the 12
+documentation diagnostics grouped by `revive` nor the extra occurrence
+of the existing module-replacement diagnostic on each target counts
+toward the 100 closures. Offline shuffled normal and race tests, vet,
+and Windows amd64 compile-only checks passed in all five packages.
+The blocking policy is unchanged.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

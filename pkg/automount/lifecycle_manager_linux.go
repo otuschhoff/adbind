@@ -161,6 +161,7 @@ func (m *nativeLifecycleManager) job(ctx context.Context, name string, start boo
 func (m *nativeLifecycleManager) StartAutomount(ctx context.Context, name string) error {
 	return m.job(ctx, name, true)
 }
+
 func (m *nativeLifecycleManager) StopAutomount(ctx context.Context, name string) error {
 	return m.job(ctx, name, false)
 }

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
@@ -66,15 +67,19 @@ func (b *memoryBackend) findUser(match func(*ldapattr.UserInfo) bool) (*ldapattr
 	}
 	return nil, ldapattr.ErrIdentityNotFound
 }
+
 func (b *memoryBackend) GetUserByName(name string) (*ldapattr.UserInfo, error) {
 	return b.findUser(func(u *ldapattr.UserInfo) bool { return strings.EqualFold(u.Username, name) })
 }
+
 func (b *memoryBackend) GetUserByUID(id uint32) (*ldapattr.UserInfo, error) {
 	return b.findUser(func(u *ldapattr.UserInfo) bool { return u.UID == id })
 }
+
 func (b *memoryBackend) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	return b.findUser(func(u *ldapattr.UserInfo) bool { return u.SID == sid })
 }
+
 func (b *memoryBackend) findGroup(match func(*ldapattr.GroupInfo) bool) (*ldapattr.GroupInfo, error) {
 	if err := b.check(); err != nil {
 		return nil, err
@@ -88,15 +93,19 @@ func (b *memoryBackend) findGroup(match func(*ldapattr.GroupInfo) bool) (*ldapat
 	}
 	return nil, ldapattr.ErrIdentityNotFound
 }
+
 func (b *memoryBackend) GetGroupByName(name string) (*ldapattr.GroupInfo, error) {
 	return b.findGroup(func(g *ldapattr.GroupInfo) bool { return strings.EqualFold(g.Name, name) })
 }
+
 func (b *memoryBackend) GetGroupByGID(id uint32) (*ldapattr.GroupInfo, error) {
 	return b.findGroup(func(g *ldapattr.GroupInfo) bool { return g.GID == id })
 }
+
 func (b *memoryBackend) GetUserGroups(string) ([]uint32, error) {
 	return slices.Clone(b.gids), b.check()
 }
+
 func (b *memoryBackend) LookupName(name string) (string, int, error) {
 	if err := b.check(); err != nil {
 		return "", 0, err
@@ -113,6 +122,7 @@ func (b *memoryBackend) LookupName(name string) (string, int, error) {
 	}
 	return "", 0, ldapattr.ErrIdentityNotFound
 }
+
 func (b *memoryBackend) LookupSID(sid string) (string, int, error) {
 	if err := b.check(); err != nil {
 		return "", 0, err
@@ -129,6 +139,7 @@ func (b *memoryBackend) LookupSID(sid string) (string, int, error) {
 	}
 	return "", 0, ldapattr.ErrIdentityNotFound
 }
+
 func (b *memoryBackend) SIDToUID(sid string) (uint32, error) {
 	user, err := b.GetUserBySID(sid)
 	if err != nil {
@@ -136,6 +147,7 @@ func (b *memoryBackend) SIDToUID(sid string) (uint32, error) {
 	}
 	return user.UID, nil
 }
+
 func (b *memoryBackend) SIDToGID(sid string) (uint32, error) {
 	group, err := b.findGroup(func(g *ldapattr.GroupInfo) bool { return g.SID == sid })
 	if err != nil {
@@ -143,6 +155,7 @@ func (b *memoryBackend) SIDToGID(sid string) (uint32, error) {
 	}
 	return group.GID, nil
 }
+
 func (b *memoryBackend) UIDToSID(id uint32) (string, error) {
 	user, err := b.GetUserByUID(id)
 	if err != nil {
@@ -150,6 +163,7 @@ func (b *memoryBackend) UIDToSID(id uint32) (string, error) {
 	}
 	return user.SID, nil
 }
+
 func (b *memoryBackend) GIDToSID(id uint32) (string, error) {
 	group, err := b.GetGroupByGID(id)
 	if err != nil {
@@ -157,12 +171,15 @@ func (b *memoryBackend) GIDToSID(id uint32) (string, error) {
 	}
 	return group.SID, nil
 }
+
 func (b *memoryBackend) GetUserSIDsBySID(string) ([]string, error) {
 	return slices.Clone(b.tokens), b.check()
 }
+
 func (b *memoryBackend) GetUserAliasSIDsBySID(string) ([]string, error) {
 	return slices.Clone(b.aliases), b.check()
 }
+
 func (b *memoryBackend) ResolveMemberName(dn string) (string, error) {
 	user, err := b.findUser(func(u *ldapattr.UserInfo) bool { return strings.EqualFold(u.DN, dn) })
 	if err != nil {
@@ -175,7 +192,9 @@ func (b *memoryBackend) GetDomainSID() (string, error)   { return "S-1-5-21-5-7-
 func (b *memoryBackend) GetComputerSID(string) (string, error) {
 	return "S-1-5-21-5-7-6-3001", b.check()
 }
-func (b *memoryBackend) ListUsers() ([]*ldapattr.UserInfo, error)        { return b.users, b.check() }
+
+func (b *memoryBackend) ListUsers() ([]*ldapattr.UserInfo, error) { return b.users, b.check() }
+
 func (b *memoryBackend) ListGroups() ([]*ldapattr.GroupInfo, error)      { return b.groups, b.check() }
 func (b *memoryBackend) ListPOSIXUsers() ([]*ldapattr.UserInfo, error)   { return b.ListUsers() }
 func (b *memoryBackend) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) { return b.ListGroups() }
@@ -250,14 +269,18 @@ func TestEveryQueryPreservesOutcomesAndNeverReturnsPartialResults(t *testing.T) 
 				err  error
 				code Code
 			}{
-				{nil, Found}, {persist.ErrCorrupt, Unavailable},
-				{ldapattr.ErrIdentityNotFound, NotFound}, {ldapattr.ErrInvalidMapping, InvalidMapping},
+				{nil, Found},
+				{persist.ErrCorrupt, Unavailable},
+				{ldapattr.ErrIdentityNotFound, NotFound},
+				{ldapattr.ErrInvalidMapping, InvalidMapping},
 				{ldapattr.ErrIdentityChanged, Busy},
 				{errors.New("backend not found while opening storage"), Unavailable},
-				{ldapattr.ErrAmbiguousMapping, Ambiguous}, {ldapattr.ErrMissingMapping, InvalidMapping},
+				{ldapattr.ErrAmbiguousMapping, Ambiguous},
+				{ldapattr.ErrMissingMapping, InvalidMapping},
 				{ldap.NewError(ldap.LDAPResultBusy, errors.New("busy")), Busy},
 				{ldap.NewError(ldap.LDAPResultSizeLimitExceeded, errors.New("limit")), TooLarge},
-				{context.Canceled, Cancelled}, {context.DeadlineExceeded, Deadline},
+				{context.Canceled, Cancelled},
+				{context.DeadlineExceeded, Deadline},
 			} {
 				b := fixtureBackend()
 				b.err = problem.err
@@ -435,7 +458,9 @@ func TestInvalidRequestsNeverBecomeMappings(t *testing.T) {
 		t.Fatalf("wrong SID class accepted: %v", err)
 	}
 	for _, scopes := range [][]Scope{
-		nil, {{DNSName: "a.test"}}, {{DNSName: "a/test", Open: s.scopes[0].Open}},
+		nil,
+		{{DNSName: "a.test"}},
+		{{DNSName: "a/test", Open: s.scopes[0].Open}},
 		{{DNSName: "a.test", Aliases: []string{"shared"}, Open: s.scopes[0].Open}, {DNSName: "b.test", Aliases: []string{"SHARED"}, Open: s.scopes[0].Open}},
 	} {
 		if service, err := New(scopes); service != nil || err == nil {
@@ -473,12 +498,14 @@ func (b inconsistentBackend) GetUserByUID(id uint32) (*ldapattr.UserInfo, error)
 	}
 	return b.Backend.GetUserByUID(id)
 }
+
 func (b inconsistentBackend) GetGroupByGID(id uint32) (*ldapattr.GroupInfo, error) {
 	if b.absentGID {
 		return nil, ldapattr.ErrIdentityNotFound
 	}
 	return b.Backend.GetGroupByGID(id)
 }
+
 func (b inconsistentBackend) LookupSID(sid string) (string, int, error) {
 	if b.absentSID {
 		return "", 0, ldapattr.ErrIdentityNotFound
@@ -595,6 +622,7 @@ func TestFinalFenceCancellationAndConcurrentReadOwnership(t *testing.T) {
 		t.Fatal("returned user ownership leaked")
 	}
 }
+
 func TestSIDFamiliesAndPOSIXWidth(t *testing.T) {
 	b := fixtureBackend()
 	s := serviceFor(t, b)

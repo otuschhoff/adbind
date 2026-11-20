@@ -24,8 +24,10 @@ func subIDFixture(t *testing.T) *identityquery.Service {
 	service, err := identityquery.New([]identityquery.Scope{{
 		DNSName: "example.test", Aliases: []string{"EXAMPLE"},
 		SubIDs: func(context.Context) ([]subidranges.Record, error) {
-			return []subidranges.Record{{OwnerDN: "CN=alice,DC=example,DC=test",
-				UID: subidranges.Range{Start: 2147483648, Count: 65536}, GID: subidranges.Range{Start: 3000000000, Count: 32768}}}, nil
+			return []subidranges.Record{{
+				OwnerDN: "CN=alice,DC=example,DC=test",
+				UID:     subidranges.Range{Start: 2147483648, Count: 65536}, GID: subidranges.Range{Start: 3000000000, Count: 32768},
+			}}, nil
 		},
 		DatabaseCheckpoint: func(context.Context) (func(context.Context) error, error) {
 			return func(context.Context) error { return nil }, nil

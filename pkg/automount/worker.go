@@ -103,8 +103,10 @@ func StartWorker(ctx context.Context, deps WorkerDependencies) (*Worker, error) 
 		return nil, errors.New("automount worker backend is missing")
 	}
 	deps.ProtectedPaths = append([]string(nil), deps.ProtectedPaths...)
-	w := &Worker{cancel: cancel, done: make(chan struct{}), retry: make(chan struct{}, 1), deps: deps,
-		status: WorkerStatus{Enabled: true, State: "initializing"}}
+	w := &Worker{
+		cancel: cancel, done: make(chan struct{}), retry: make(chan struct{}, 1), deps: deps,
+		status: WorkerStatus{Enabled: true, State: "initializing"},
+	}
 	go w.run(ctx, backend)
 	return w, nil
 }

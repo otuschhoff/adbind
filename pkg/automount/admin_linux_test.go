@@ -120,12 +120,12 @@ func TestCleanupPreflightsWholeOwnedSetAndPreservesResources(t *testing.T) {
 			_, _, g := renderedFixture(t, "rfc2307bis", "data", "host:/export")
 			reconcileFixture(t, r, g)
 			target := paths.root + g.Metadata[0].Where
-			if err := os.MkdirAll(target, 0755); err != nil {
+			if err := os.MkdirAll(target, 0o755); err != nil {
 				t.Fatal(err)
 			}
 
 			credential := paths.root + "/srv/keep.credentials"
-			if err := os.WriteFile(credential, []byte("synthetic-preserve"), 0600); err != nil {
+			if err := os.WriteFile(credential, []byte("synthetic-preserve"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			h.calls = nil
@@ -136,7 +136,7 @@ func TestCleanupPreflightsWholeOwnedSetAndPreservesResources(t *testing.T) {
 			}
 			if refusal == "unowned" {
 				file := paths.root + g.Files[0].Path
-				if err := os.WriteFile(file, []byte("foreign"), 0644); err != nil {
+				if err := os.WriteFile(file, []byte("foreign"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -190,10 +190,12 @@ func TestSSSDCertificateSourceReceipt(t *testing.T) {
 			}
 			files[file.Path] = true
 		}
-		for _, path := range []string{"src/sss_client/sss_cli.h", "src/sss_client/common.c",
+		for _, path := range []string{
+			"src/sss_client/sss_cli.h", "src/sss_client/common.c",
 			"src/sss_client/idmap/sss_nss_idmap.c", "src/sss_client/idmap/sss_nss_idmap.h",
 			"src/sss_client/idmap/sss_nss_idmap.exports", "src/responder/nss/nss_protocol_sid.c",
-			"src/responder/common/cache_req/cache_req.c", "src/providers/ad/ad_opts.c"} {
+			"src/responder/common/cache_req/cache_req.c", "src/providers/ad/ad_opts.c",
+		} {
 			if !files[path] {
 				t.Fatal("missing certificate transport/provider/client evidence", path)
 			}
@@ -251,7 +253,7 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 		results, cgo = filepath.Join(results, "race"), "1"
 		args = append(args, "-race")
 	}
-	if err := os.MkdirAll(results, 0755); err != nil {
+	if err := os.MkdirAll(results, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	binaryPath := filepath.Join(results, "sssd-certificate.test")
@@ -291,7 +293,7 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 		}
 		data, err := json.MarshalIndent(receipt, "", "  ")
 		if err == nil {
-			err = os.WriteFile(filepath.Join(results, "qualification-receipt.json"), append(data, '\n'), 0644)
+			err = os.WriteFile(filepath.Join(results, "qualification-receipt.json"), append(data, '\n'), 0o644)
 		}
 		if err != nil {
 			t.Error(err)
@@ -319,12 +321,13 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 				t.Fatal("compiler does not use verified original header")
 			}
 			outputDir := filepath.Join(results, tuple.ID)
-			if err := os.MkdirAll(outputDir, 0755); err != nil {
+			if err := os.MkdirAll(outputDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 			defer cancel()
-			args := []string{"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
+			args := []string{
+				"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
 				"--tmpfs", "/var/lib/sss:exec,mode=0755",
 				"--env", "TMPDIR=/work", "--env", "GORACE=halt_on_error=1",
 				"--env", "ADBIND_SSSD_CERTIFICATE_CONTAINER=" + tuple.ID,
@@ -335,16 +338,19 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 				"--mount", "type=bind,src=" + outputDir + ",dst=/work",
 				"--mount", "type=bind,src=" + tuple.HeadersDirectory + ",dst=/headers,readonly",
 				"--mount", "type=bind,src=" + tuple.Library.HostPath + ",dst=" + tuple.Library.Path + ",readonly",
-				tuple.ImageID, "/candidate", "-test.run", "^TestStockSSSDCertificateContainer$", "-test.v", "-test.timeout=90s"}
+				tuple.ImageID, "/candidate", "-test.run", "^TestStockSSSDCertificateContainer$", "-test.v", "-test.timeout=90s",
+			}
 			out, err := exec.CommandContext(ctx, "sudo", args...).CombinedOutput()
 			t.Logf("original certificate client=%s profile=%s ELF=%d responder-race=%t\n%s",
 				tuple.ID, tuple.Profile, tuple.Library.ELFClass, race, out)
-			if writeErr := os.WriteFile(filepath.Join(outputDir, "qualification.log"), out, 0644); writeErr != nil {
+			if writeErr := os.WriteFile(filepath.Join(outputDir, "qualification.log"), out, 0o644); writeErr != nil {
 				t.Error(writeErr)
 			}
 			sum := sha256.Sum256(out)
-			row := measured{ID: tuple.ID, Profile: tuple.Profile, ImageID: tuple.ImageID,
-				LogSHA256: hex.EncodeToString(sum[:]), ELFClass: tuple.Library.ELFClass, Passed: err == nil}
+			row := measured{
+				ID: tuple.ID, Profile: tuple.Profile, ImageID: tuple.ImageID,
+				LogSHA256: hex.EncodeToString(sum[:]), ELFClass: tuple.Library.ELFClass, Passed: err == nil,
+			}
 			if err == nil {
 				capture, readErr := os.ReadFile(filepath.Join(outputDir, "frames.json"))
 				var frames []certificateCapturedFrame
@@ -435,15 +441,17 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	verifyDigest(t, tuple.Library.Path, tuple.Library.SHA256, tuple.Library.ELFClass)
 	verifyDigest(t, tuple.Header.Path, tuple.Header.SHA256, 0)
 	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes"} {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile("/work/certificate-client.c", []byte(stockCertificateClient), 0644); err != nil {
+	if err := os.WriteFile("/work/certificate-client.c", []byte(stockCertificateClient), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"-pipe", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd",
-		"-I/headers", "/work/certificate-client.c", "-ldl", "-o", "/work/certificate-client"}
+	args := []string{
+		"-pipe", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd",
+		"-I/headers", "/work/certificate-client.c", "-ldl", "-o", "/work/certificate-client",
+	}
 	if tuple.Library.ELFClass == 1 {
 		args = append([]string{"-m32"}, args...)
 	}
@@ -482,7 +490,8 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 		checkpoint := func(context.Context) (func(context.Context) error, error) {
 			return func(ctx context.Context) error { return ctx.Err() }, nil
 		}
-		return identityquery.Scope{DNSName: domain, Primary: !second,
+		return identityquery.Scope{
+			DNSName: domain, Primary: !second,
 			Checkpoint: checkpoint, DatabaseCheckpoint: checkpoint,
 			Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 				copy := *backend
@@ -523,7 +532,8 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 					records = append(records, certmapping.Record{Name: "bob", OwnerDN: bob, Certificates: [][]byte{der}})
 				}
 				return records, ctx.Err()
-			}}
+			},
+		}
 	}
 	service, err := identityquery.New([]identityquery.Scope{makeScope("example.test", false), makeScope("other.test", true)})
 	if err != nil {
@@ -552,7 +562,7 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	current.Store(responder)
 	wire := &certificateWire{}
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
-		Name: "sss-certificate", Kind: "sssd-nss", Profile: tuple.Profile, Path: "/var/lib/sss/pipes/nss", Mode: 0666,
+		Name: "sss-certificate", Kind: "sssd-nss", Profile: tuple.Profile, Path: "/var/lib/sss/pipes/nss", Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
 			return current.Load().Serve(ctx, &certificateObservedConn{Conn: conn, wire: wire})
 		}},
@@ -763,7 +773,7 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("/work/frames.json", append(capture, '\n'), 0644); err != nil {
+	if err := os.WriteFile("/work/frames.json", append(capture, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("captured %d original certificate frames; root=%d user=%d providers=%d canceled=%d",

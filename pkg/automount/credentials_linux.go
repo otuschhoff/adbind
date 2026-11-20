@@ -61,14 +61,14 @@ func verifyCredentials(ctx context.Context, path string) (err error) {
 }
 
 func credentialDirectory(stat unix.Stat_t, fs unix.Statfs_t) error {
-	if stat.Uid != 0 || stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Mode&0022 != 0 || fs.Type == unix.AUTOFS_SUPER_MAGIC {
+	if stat.Uid != 0 || stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Mode&0o022 != 0 || fs.Type == unix.AUTOFS_SUPER_MAGIC {
 		return errors.New("credential ancestry must be root-controlled real directories without automounts")
 	}
 	return nil
 }
 
 func credentialFile(stat unix.Stat_t) error {
-	if stat.Uid != 0 || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Mode&07777 != 0600 || stat.Nlink != 1 {
+	if stat.Uid != 0 || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Mode&0o7777 != 0o600 || stat.Nlink != 1 {
 		return errors.New("credential must be a root-owned 0600 non-linked regular file")
 	}
 	return nil

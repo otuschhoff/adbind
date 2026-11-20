@@ -39,8 +39,10 @@ func (p *Publisher) preflight(ctx context.Context, g *Generation, old, next Mani
 }
 
 func (p *Publisher) checkCandidateCollisions(ctx context.Context, old, next Manifest) error {
-	g := &Generation{Files: next.Files, Links: next.Links, Metadata: next.Metadata, Hash: next.Hash, CompilationHash: next.CompilationHash,
-		SnapshotHash: next.SnapshotHash, SourceHash: next.SourceHash, PolicyHash: next.PolicyHash, credentials: next.Credentials}
+	g := &Generation{
+		Files: next.Files, Links: next.Links, Metadata: next.Metadata, Hash: next.Hash, CompilationHash: next.CompilationHash,
+		SnapshotHash: next.SnapshotHash, SourceHash: next.SourceHash, PolicyHash: next.PolicyHash, credentials: next.Credentials,
+	}
 	g.seal = generationHash(g, true)
 	retiring := make(map[string]bool)
 	for _, name := range changes(old, next).RemovedUnits {
@@ -162,8 +164,8 @@ func (p *Publisher) readInventory(ctx context.Context, logical string, optional 
 	if err != nil {
 		return nil, err
 	}
-	mode := stat.Mode & 07777
-	if mode&0022 != 0 {
+	mode := stat.Mode & 0o7777
+	if mode&0o022 != 0 {
 		return nil, ErrOwnership
 	}
 	entry, err := p.read(ctx, dir, path.Base(logical), mode, MaxSnapshotBytes)
@@ -278,8 +280,10 @@ func parseFstab(ctx context.Context, body []byte) ([]mountRecord, error) {
 	return result, scanner.Err()
 }
 
-var verificationTargets = []string{"default.target", "basic.target", "sysinit.target", "local-fs.target", "remote-fs.target", "umount.target", "network.target", "network-online.target", "multi-user.target", "shutdown.target"}
-var verificationTargetData = []byte("[Unit]\nDescription=Isolated automount publication verification target\n")
+var (
+	verificationTargets    = []string{"default.target", "basic.target", "sysinit.target", "local-fs.target", "remote-fs.target", "umount.target", "network.target", "network-online.target", "multi-user.target", "shutdown.target"}
+	verificationTargetData = []byte("[Unit]\nDescription=Isolated automount publication verification target\n")
+)
 
 type boundedDiagnostic struct{ bytes int }
 
@@ -309,7 +313,7 @@ func verifyStagedUnitsWithFault(ctx context.Context, directory string, names []s
 	}
 	writer := &Publisher{paths: publisherPaths{uid: uid}, fault: fault}
 	for _, name := range verificationTargets {
-		entry, err := writer.read(ctx, dir, name, 0644, MaxValueBytes)
+		entry, err := writer.read(ctx, dir, name, 0o644, MaxValueBytes)
 		if err != nil {
 			return err
 		}
@@ -317,7 +321,7 @@ func verifyStagedUnitsWithFault(ctx context.Context, directory string, names []s
 			if !bytes.Equal(entry.data, verificationTargetData) {
 				return ErrOwnership
 			}
-		} else if err := writer.write(ctx, dir, name, verificationTargetData, 0644); err != nil {
+		} else if err := writer.write(ctx, dir, name, verificationTargetData, 0o644); err != nil {
 			return err
 		}
 	}

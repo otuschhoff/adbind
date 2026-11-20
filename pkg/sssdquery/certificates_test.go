@@ -113,10 +113,15 @@ func TestCertificateParserExactInclusiveBoundaryAndNoBorrowRefusals(t *testing.T
 	if err != nil || !bytes.Equal([]byte(query.name), der) {
 		t.Fatal("exact ceiling refused", err)
 	}
-	for _, body := range [][]byte{nil, {0}, []byte("unterminated"), text("%%%"), {'a', 0, 'b', 0},
+	for _, body := range [][]byte{
+		nil,
+		{0},
+		[]byte("unterminated"), text("%%%"),
+		{'a', 0, 'b', 0},
 		text(base64.StdEncoding.EncodeToString([]byte("not DER"))), text(base64.StdEncoding.EncodeToString(append(bytes.Clone(der), 0))),
 		text(strings.Repeat("A", maxCertificateText+1)), append(bytes.Clone(body), 0),
-		text(base64.StdEncoding.EncodeToString(der[:12]) + "\n"), text(base64.RawStdEncoding.EncodeToString(testcert.DER(t, 7679)))} {
+		text(base64.StdEncoding.EncodeToString(der[:12]) + "\n"), text(base64.RawStdEncoding.EncodeToString(testcert.DER(t, 7679))),
+	} {
 		reply, err := response(t, r, 0x116, body)
 		if identityquery.CodeOf(err) != identityquery.InvalidRequest || len(reply) != 16 {
 			t.Fatal("malformed certificate accepted", len(body), reply, err)

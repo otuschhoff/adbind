@@ -36,6 +36,7 @@ func escape(value string) string {
 	}
 	return out.String()
 }
+
 func unescape(value string) (string, error) {
 	if value == "_" {
 		return "", nil
@@ -62,15 +63,19 @@ func unescape(value string) (string, error) {
 	}
 	return text, nil
 }
+
 func userPath(domain string, id uint32) dbus.ObjectPath {
 	return dbus.ObjectPath(string(Root) + "/Users/" + escape(domain) + "/" + strconv.FormatUint(uint64(id), 10))
 }
+
 func groupPath(domain string, id uint32) dbus.ObjectPath {
 	return dbus.ObjectPath(string(Root) + "/Groups/" + escape(domain) + "/" + strconv.FormatUint(uint64(id), 10))
 }
+
 func domainPath(domain string) dbus.ObjectPath {
 	return dbus.ObjectPath(string(Root) + "/Domains/" + escape(domain))
 }
+
 func parseObject(path dbus.ObjectPath) (object, error) {
 	if path == Root {
 		return object{kind: "root"}, nil

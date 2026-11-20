@@ -55,8 +55,8 @@ func TestRendererFullGoldenAndStableHashes(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantFiles := []UnitFile{
-				{"srv-team.automount", UnitDirectory + "/srv-team.automount", []byte(automount), 0644, sha256.Sum256([]byte(automount))},
-				{"srv-team.mount", UnitDirectory + "/srv-team.mount", []byte(mount), 0644, sha256.Sum256([]byte(mount))},
+				{"srv-team.automount", UnitDirectory + "/srv-team.automount", []byte(automount), 0o644, sha256.Sum256([]byte(automount))},
+				{"srv-team.mount", UnitDirectory + "/srv-team.mount", []byte(mount), 0o644, sha256.Sum256([]byte(mount))},
 			}
 			wantLinks := []BootLink{{UnitDirectory + "/" + WantsDirectory + "/srv-team.automount", "../srv-team.automount"}}
 			if !reflect.DeepEqual(g.Files, wantFiles) || !reflect.DeepEqual(g.Links, wantLinks) || len(g.Metadata) != 1 ||
@@ -78,7 +78,7 @@ func TestRendererFullGoldenAndStableHashes(t *testing.T) {
 			}
 			for _, f := range g.Files {
 				if strings.Contains(string(f.Data), fixtureBase) || strings.Contains(string(f.Data), "network-online") ||
-					strings.Contains(string(f.Data), "adbind.service") || f.Mode != 0644 {
+					strings.Contains(string(f.Data), "adbind.service") || f.Mode != 0o644 {
 					t.Fatal("private metadata or lifecycle dependency leaked into units")
 				}
 			}
@@ -205,7 +205,7 @@ func TestRendererNativeSystemdTools(t *testing.T) {
 	}
 	dir := t.TempDir()
 	for _, name := range []string{"default.target", "basic.target", "sysinit.target", "local-fs.target", "remote-fs.target", "umount.target", "network.target", "network-online.target", "multi-user.target", "shutdown.target"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("[Unit]\nDescription=Isolated verification target\n"), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("[Unit]\nDescription=Isolated verification target\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -220,7 +220,7 @@ func TestRendererNativeSystemdTools(t *testing.T) {
 				t.Fatalf("systemd-escape disagreement for %q: %s %v", key, out, err)
 			}
 			name := filepath.Join(dir, file.Name)
-			if err := os.WriteFile(name, file.Data, 0644); err != nil {
+			if err := os.WriteFile(name, file.Data, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			files = append(files, name)
@@ -252,7 +252,7 @@ func TestRendererNativeSystemdTools(t *testing.T) {
 	for _, g := range []*Generation{direct, bind, cifs, hidden, maxSource} {
 		for _, file := range g.Files {
 			name := filepath.Join(dir, file.Name)
-			if err := os.WriteFile(name, file.Data, 0644); err != nil {
+			if err := os.WriteFile(name, file.Data, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			files = append(files, name)
