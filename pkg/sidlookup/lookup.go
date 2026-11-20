@@ -475,7 +475,11 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !ldapattr.IsSecurityEnabledGroupType(groupType) {
+		securityEnabled, err := ldapattr.GroupTypeSecurityEnabled(groupType)
+		if err != nil {
+			return nil, err
+		}
+		if !securityEnabled {
 			continue
 		}
 		gid, err := ldapattr.POSIXID(entry, "gidNumber")

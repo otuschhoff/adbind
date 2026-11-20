@@ -247,6 +247,50 @@ func TestSupplementaryGroupsRejectAmbiguousGroupType(t *testing.T) {
 	}
 }
 
+func TestSupplementaryGroupsRejectMalformedGroupType(t *testing.T) {
+	t.Parallel()
+	const groupDN = "CN=ops,DC=example,DC=test"
+	for _, tt := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "nondecimal", raw: "not-an-integer"},
+		{name: "signed underflow", raw: "-2147483649"},
+		{name: "unsigned overflow", raw: "4294967296"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			user := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"memberOf": {groupDN}})
+			group := ldap.NewEntry(groupDN, map[string][]string{
+				"groupType": {tt.raw},
+				"gidNumber": {"65536"},
+			})
+			calls := 0
+			searcher := membershipSearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+				calls++
+				var entry *ldap.Entry
+				switch req.Filter {
+				case "(&(objectClass=user)(sAMAccountName=alice))":
+					entry = user
+				case "(distinguishedName=" + groupDN + ")":
+					entry = group
+				default:
+					t.Fatalf("unexpected search: %s", req.Filter)
+				}
+				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
+			})
+			gids, err := NewLookup(searcher, "DC=example,DC=test", "").GetUserGroups("alice")
+			if calls != 2 {
+				t.Errorf("searches = %d, want 2", calls)
+			}
+			mapping, ok := errors.AsType[*ldapattr.MappingError](err)
+			if gids != nil || !errors.Is(err, ldapattr.ErrInvalidMapping) || !ok || mapping.Attribute != "groupType" {
+				t.Errorf("groups = %v, error = %v; want nil groups and invalid groupType mapping", gids, err)
+			}
+		})
+	}
+}
+
 func TestSupplementaryGroupsDeduplicateEquivalentMemberDNs(t *testing.T) {
 	t.Parallel()
 	const (
