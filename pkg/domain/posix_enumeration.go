@@ -65,7 +65,7 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, found, err
+		return nil, found, withIdentityStoreContextCause(d.queryContext(), err)
 	}
 	if revision != ldapcache.QueryRevision() {
 		return nil, found, &ldapattr.MappingError{Attribute: "enumeration", Kind: ldapattr.ErrInvalidMapping}
@@ -75,8 +75,9 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 
 // ListPOSIXUsers is distinct from name-only AD enumeration.
 func (d *Domain) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
+	ctx := d.queryContext()
 	if _, _, err := d.ensureListUsersIndexFresh(); err != nil {
-		return nil, err
+		return nil, withIdentityStoreContextCause(ctx, err)
 	}
 	entries, found, err := d.cachedPOSIXEntries("user")
 	if err != nil {
@@ -89,7 +90,7 @@ func (d *Domain) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
 	}
 	users := make([]*ldapattr.UserInfo, 0, len(entries))
 	for _, entry := range entries {
-		if err := d.queryContext().Err(); err != nil {
+		if err := ldapContextError(ctx); err != nil {
 			return nil, err
 		}
 		user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.cfg.HomeDirBasePath)
@@ -99,15 +100,16 @@ func (d *Domain) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
 		users = append(users, normalizeUserInfoCase(user))
 	}
 	sort.Slice(users, func(i, j int) bool { return users[i].Username < users[j].Username })
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(ctx); err != nil {
 		return nil, err
 	}
 	return users, nil
 }
 
 func (d *Domain) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
+	ctx := d.queryContext()
 	if _, _, err := d.ensureListGroupsIndexFresh(); err != nil {
-		return nil, err
+		return nil, withIdentityStoreContextCause(ctx, err)
 	}
 	entries, found, err := d.cachedPOSIXEntries("group")
 	if err != nil {
@@ -120,7 +122,7 @@ func (d *Domain) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 	}
 	groups := make([]*ldapattr.GroupInfo, 0, len(entries))
 	for _, entry := range entries {
-		if err := d.queryContext().Err(); err != nil {
+		if err := ldapContextError(ctx); err != nil {
 			return nil, err
 		}
 		group, err := ldapattr.EntryToGroupInfo(entry)
@@ -130,7 +132,7 @@ func (d *Domain) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 		groups = append(groups, normalizeGroupInfoCase(group))
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
-	if err := d.queryContext().Err(); err != nil {
+	if err := ldapContextError(ctx); err != nil {
 		return nil, err
 	}
 	return groups, nil
