@@ -3243,6 +3243,21 @@ searches. Shuffled normal and race suites for `sidlookup` and
 vet, Windows amd64 compilation, and Linux/Windows changed-line lint
 passed.
 
+#### Reject conflicting DNs for a repeated alias SID
+
+At `2b6b774`, [legacy alias expansion](pkg/sidlookup/lookup.go)
+returned one SID successfully when two qualifying groups with different
+DNs claimed it. It now checks repeated SIDs against the first entry
+using parsed DN equality. Conflicting DNs return `ErrAmbiguousMapping`
+for `objectSid` and no partial aliases. Identical and equivalent DN
+spellings still yield one SID, and group-type filtering is unchanged.
+
+The [offline regression](pkg/sidlookup/contracts_test.go) reproduced the
+silent collapse and verifies both outcomes with exactly three searches.
+Shuffled normal and race suites for `sidlookup` and `ldapclient`,
+twenty focused race repetitions, Go diagnostics, scoped vet, Windows
+amd64 compilation, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
