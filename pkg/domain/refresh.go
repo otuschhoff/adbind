@@ -43,7 +43,28 @@ type refreshCheckpoint struct {
 
 type refreshSearch func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)
 
-var refreshAttributes = []string{"objectClass", "objectCategory", "objectGUID", "objectSid", "sAMAccountName", "uidNumber", "gidNumber", "cn", "displayName", "gecos", "homeDirectory", "unixHomeDirectory", "loginShell", "member", "memberUid", "msSFU30MemberUid", "memberOf", "primaryGroupID", "userAccountControl", "whenChanged", "uSNChanged", "uSNCreated", "isDeleted", "lastKnownParent"}
+const (
+	refreshSIDAttribute          = "objectSid"
+	refreshGroupTypeAttribute    = "groupType"
+	refreshDisplayNameAttribute  = "displayName"
+	refreshHomeAttribute         = "homeDirectory"
+	refreshUnixHomeAttribute     = "unixHomeDirectory"
+	refreshShellAttribute        = "loginShell"
+	refreshMemberAttribute       = "member"
+	refreshPrimaryGroupAttribute = "primaryGroupID"
+	refreshWhenChangedAttribute  = "whenChanged"
+	refreshChangedUSNAttribute   = "uSNChanged"
+	refreshCreatedUSNAttribute   = "uSNCreated"
+)
+
+var refreshAttributes = []string{
+	dnClassAttribute, "objectCategory", dnVerifyGUIDAttribute, refreshSIDAttribute, dnSAMAttribute,
+	dnVerifyUIDAttribute, dnVerifyGIDAttribute, refreshGroupTypeAttribute, "cn", refreshDisplayNameAttribute,
+	"gecos", refreshHomeAttribute, refreshUnixHomeAttribute, refreshShellAttribute,
+	refreshMemberAttribute, "memberUid", "msSFU30MemberUid", "memberOf",
+	refreshPrimaryGroupAttribute, "userAccountControl", refreshWhenChangedAttribute,
+	refreshChangedUSNAttribute, refreshCreatedUSNAttribute, "isDeleted", "lastKnownParent",
+}
 
 func (d *Domain) refreshDC(ctx context.Context, host string, client *ldapclient.ADClient) error {
 	_, err, _ := d.refreshFlights.Do(ctx, host, func(work context.Context) (interface{}, error) {

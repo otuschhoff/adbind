@@ -3530,6 +3530,22 @@ exercises both normalization paths. Shuffled normal and race tests,
 twenty focused race repetitions, vet, Go diagnostics, Windows amd64
 compilation, and Linux/Windows changed-line lint passed.
 
+#### Project group type during USN refresh
+
+At `f6eb1af`, the [USN refresh projection](pkg/domain/refresh.go)
+omitted `groupType`. A distribution group first seen through refresh
+could therefore pass group-name inventory eligibility as a group with
+no type. Full and delta pages now request and persist `groupType`.
+Existing records are repaired as they are refreshed; there is no
+forced backfill or change to checkpoint cadence.
+
+The [offline regression](pkg/domain/refresh_test.go) reproduces the
+incorrect eligibility and verifies two rootDSE reads and one page
+search for a single-page refresh, with no added LDAP requests.
+Shuffled normal and race tests, twenty focused race repetitions, vet,
+Go diagnostics, Windows amd64 compilation, and Linux/Windows
+changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
