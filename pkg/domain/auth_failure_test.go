@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"syscall"
 	"testing"
 	"time"
@@ -11,6 +12,80 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
+
+func TestAuthenticationAlreadyDoneKeepsContextCause(t *testing.T) {
+	t.Parallel()
+	d := setupFailoverCancellationDomain(t)
+	cause := errors.New("caller ended authentication")
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(cause)
+		checkAuthenticationContext(t, d, ctx, cause)
+	})
+	t.Run("expired", func(t *testing.T) {
+		ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
+		defer cancel()
+		checkAuthenticationContext(t, d, ctx, cause)
+	})
+}
+
+func TestAuthenticationCanceledDuringRecovery(t *testing.T) {
+	t.Parallel()
+	d := setupFailoverCancellationDomain(t)
+	const host = "auth-recovery.test"
+	d.router.SeedProtectedLDAP(dcrouter.DC{
+		FQDN:  host,
+		IPs:   []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+		Roles: dcrouter.DCRoleLDAP,
+	})
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cause := errors.New("caller ended authentication recovery")
+	var recoveries int
+	d.newLDAPClient = func(ctx context.Context, _ ldapclient.Config) (*ldapclient.ADClient, error) {
+		recoveries++
+		cancel(cause)
+		return nil, ctx.Err()
+	}
+	checkAuthenticationContext(t, d, ctx, cause)
+	if recoveries != 1 || len(d.ldapBorrowers) != 0 {
+		t.Fatalf("recovery attempts=%d leases=%d, want one recovery and no leases", recoveries, len(d.ldapBorrowers))
+	}
+	if health := d.router.Health(host, dcrouter.DCRoleLDAP).Status; health != dcrouter.HealthUnknown {
+		t.Fatalf("canceled recovery changed endpoint health: %s", health)
+	}
+}
+
+func checkAuthenticationContext(t *testing.T, d *Domain, ctx context.Context, cause error) {
+	t.Helper()
+	err := d.WithContext(ctx).AuthenticateUser("fixture-user", "fixture-password")
+	if !errors.Is(err, ctx.Err()) || !errors.Is(err, cause) || ldap.IsErrorWithCode(err, ldap.LDAPResultUnavailable) {
+		t.Errorf("authentication error = %v, want context status %v and cause %v", err, ctx.Err(), cause)
+	}
+}
+
+func TestAuthenticationKeepsCompletedRejectionDuringCancellation(t *testing.T) {
+	t.Parallel()
+	d := setupFailoverCancellationDomain(t)
+	const host = "auth-first.test"
+	d.dcClients[host] = &ldapclient.ADClient{}
+	d.dcClients["auth-second.test"] = &ldapclient.ADClient{}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	rejection := ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("fixture rejection"))
+	calls := 0
+	err := d.authenticateLDAPOnce(ctx, func(context.Context, *ldapclient.ADClient) error {
+		calls++
+		cancel(errors.New("caller ended after bind"))
+		return rejection
+	})
+	if !errors.Is(err, rejection) || errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("completed rejection was replaced or replayed: calls=%d err=%v", calls, err)
+	}
+	if health := d.router.Health(host, dcrouter.DCRoleLDAP).Status; health != dcrouter.HealthUnknown {
+		t.Fatalf("cancellation published endpoint feedback: %s", health)
+	}
+}
 
 func TestAuthenticationFailureReleasesLeaseWithoutPasswordReplay(t *testing.T) {
 	for _, test := range []struct {

@@ -2636,6 +2636,28 @@ proxy passed, as did twenty focused race repetitions. Go diagnostics,
 scoped vet, Linux command builds, Windows amd64 compile-only tests,
 and Linux/Windows changed-line lint passed.
 
+#### Legacy domain password authentication canceled before dispatch
+
+At `f170443`, [domain password authentication](pkg/domain/winbind.go)
+returned only the standard status for an already-done request and
+reported LDAP unavailable when cancellation interrupted connection
+recovery. Before dispatch it now returns both the context status and
+the caller's cause. If cancellation is observed after reserving a
+candidate but before invoking authentication, the coordinator releases
+the lease and finishes the router attempt as canceled.
+
+[Offline tests](pkg/domain/auth_failure_test.go) reproduced the
+pre-canceled, expired, and recovery cases through the public domain
+entry point. The recovery fixture runs once, without retaining a
+client lease or changing endpoint health. A completed rejection still
+returns the original verdict even if cancellation arrives before the
+coordinator returns; the password is not retried on another candidate.
+
+Shuffled normal and race suites for the domain, LDAP client, and
+handlers passed, as did twenty focused race repetitions. Go
+diagnostics, scoped vet, Linux command builds, Windows amd64
+compile-only tests, and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
