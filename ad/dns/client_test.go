@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"net"
 	"net/netip"
@@ -103,7 +104,10 @@ func (f *wireFixture) dial(ctx context.Context, network, address string) (net.Co
 	}
 	f.calls.Add(1)
 	active := f.active.Add(1)
-	for old := f.peak.Load(); active > old && !f.peak.CompareAndSwap(old, active); old = f.peak.Load() {
+	for old := f.peak.Load(); active > old; old = f.peak.Load() {
+		if f.peak.CompareAndSwap(old, active) {
+			break
+		}
 	}
 	raw, peer := net.Pipe()
 	client := &countedConn{Conn: raw, fixture: f}
@@ -119,23 +123,9 @@ func (f *wireFixture) dial(ctx context.Context, network, address string) (net.Co
 			delete(f.conns, peer)
 			f.mu.Unlock()
 		}()
-		var packet []byte
-		if network == "tcp" {
-			var size [2]byte
-			if _, err := io.ReadFull(peer, size[:]); err != nil {
-				return
-			}
-			packet = make([]byte, int(binary.BigEndian.Uint16(size[:])))
-			if _, err := io.ReadFull(peer, packet); err != nil {
-				return
-			}
-		} else {
-			packet = make([]byte, 65535)
-			n, err := peer.Read(packet)
-			if err != nil {
-				return
-			}
-			packet = packet[:n]
+		packet, readErr := readFixturePacket(peer, network)
+		if readErr != nil {
+			return
 		}
 		var query dnsmessage.Message
 		if err := query.Unpack(packet); err != nil {
@@ -161,12 +151,14 @@ func (f *wireFixture) dial(ctx context.Context, network, address string) (net.Co
 			return
 		}
 		if network == "tcp" {
-			var size [2]byte
 			length := len(response)
 			if f.shortTCP {
 				length += 7
 			}
-			binary.BigEndian.PutUint16(size[:], uint16(length))
+			size, ok := fixtureTCPSize(f.t, length)
+			if !ok {
+				return
+			}
 			if _, err := peer.Write(size[:]); err != nil {
 				return
 			}
@@ -176,6 +168,38 @@ func (f *wireFixture) dial(ctx context.Context, network, address string) (net.Co
 		}
 	})
 	return client, nil
+}
+
+func readFixturePacket(conn net.Conn, network string) ([]byte, error) {
+	if network == "tcp" {
+		return readFixtureTCPPacket(conn)
+	}
+	packet := make([]byte, 65535)
+	n, err := conn.Read(packet)
+	return packet[:n], err
+}
+
+func readFixtureTCPPacket(conn net.Conn) ([]byte, error) {
+	var size [2]byte
+	if _, err := io.ReadFull(conn, size[:]); err != nil {
+		return nil, err
+	}
+	packet := make([]byte, int(binary.BigEndian.Uint16(size[:])))
+	if _, err := io.ReadFull(conn, packet); err != nil {
+		return nil, err
+	}
+	return packet, nil
+}
+
+func fixtureTCPSize(t *testing.T, length int) ([2]byte, bool) {
+	t.Helper()
+	var size [2]byte
+	if length < 0 || length > math.MaxUint16 {
+		t.Errorf("fixture TCP frame length out of range: %d", length)
+		return size, false
+	}
+	binary.BigEndian.PutUint16(size[:], uint16(length))
+	return size, true
 }
 
 func waitSignal(t *testing.T, signal <-chan struct{}, what string) {
@@ -203,10 +227,10 @@ type queryOutcome struct {
 	err    error
 }
 
-func startQuery(c *dns.Client, ctx context.Context, name string, kind dnsmessage.Type) <-chan queryOutcome {
+func startAQuery(ctx context.Context, c *dns.Client, name string) <-chan queryOutcome {
 	done := make(chan queryOutcome, 1)
 	go func() {
-		result, err := c.Query(ctx, name, kind)
+		result, err := c.Query(ctx, name, dnsmessage.TypeA)
 		done <- queryOutcome{result, err}
 	}()
 	return done
@@ -297,6 +321,9 @@ func positive(t *testing.T, request wireRequest) []byte {
 		body = &dnsmessage.SOAResource{NS: name("ns.test."), MBox: name("admin.test."), Serial: 19, MinTTL: 60}
 	case dnsmessage.TypePTR:
 		body = &dnsmessage.PTRResource{PTR: name("pointer.test.")}
+	case dnsmessage.TypeOPT, dnsmessage.TypeSVCB, dnsmessage.TypeHTTPS, dnsmessage.TypeWKS,
+		dnsmessage.TypeHINFO, dnsmessage.TypeMINFO, dnsmessage.TypeAXFR, dnsmessage.TypeALL:
+		fallthrough
 	default:
 		t.Errorf("unexpected fixture type %v", question.Type)
 		return nil
@@ -417,12 +444,12 @@ func TestConstructorValidationCopyAndNoIO(t *testing.T) {
 			invalid := options
 			invalid.Servers = []netip.AddrPort{serverOne}
 			test.change(&invalid)
-			other, err := dns.New(invalid)
+			other, invalidErr := dns.New(invalid)
 			if other != nil {
 				_ = other.Close(t.Context())
 				t.Error("invalid constructor returned a client")
 			}
-			requireError(t, err, dns.ErrInvalidOptions)
+			requireError(t, invalidErr, dns.ErrInvalidOptions)
 		})
 	}
 	overflow := options
@@ -527,9 +554,13 @@ func TestFreshSequentialAndConcurrentIdenticalQueries(t *testing.T) {
 				return nil, ctx.Err()
 			}
 		}
+		last := sequence.Add(1)
+		if last > math.MaxUint8 {
+			return nil, fmt.Errorf("fixture address sequence out of range: %d", last)
+		}
 		message := reply(request)
 		message.Answers = []dnsmessage.Resource{resource("fresh.test.", dnsmessage.TypeA,
-			&dnsmessage.AResource{A: [4]byte{192, 0, 2, byte(sequence.Add(1))}})}
+			&dnsmessage.AResource{A: [4]byte{192, 0, 2, byte(last)}})}
 		return pack(t, message), nil
 	})
 	client := fixtureClient(t, f, nil)
@@ -544,8 +575,8 @@ func TestFreshSequentialAndConcurrentIdenticalQueries(t *testing.T) {
 	nextRequest(t, f)
 	release := make(chan struct{})
 	gate.Store(&release)
-	a := startQuery(client, t.Context(), "fresh.test", dnsmessage.TypeA)
-	b := startQuery(client, t.Context(), "fresh.test", dnsmessage.TypeA)
+	a := startAQuery(t.Context(), client, "fresh.test")
+	b := startAQuery(t.Context(), client, "fresh.test")
 	nextRequest(t, f)
 	nextRequest(t, f)
 	if snapshot := client.Snapshot(); snapshot.ActiveOperations != 2 {
@@ -891,11 +922,19 @@ func TestResultsMessagesBodiesAndSnapshotsAreCallerOwned(t *testing.T) {
 	second, err := client.Query(t.Context(), "copy.test", dnsmessage.TypeTXT)
 	requirePositive(t, queryOutcome{second, err})
 	first.Message.Questions[0].Name = name("changed.invalid.")
-	first.Message.Answers[0].Body.(*dnsmessage.TXTResource).TXT[0] = "mutated"
+	firstTXT, ok := first.Message.Answers[0].Body.(*dnsmessage.TXTResource)
+	if !ok {
+		t.Fatalf("first TXT query returned %T", first.Message.Answers[0].Body)
+	}
+	firstTXT.TXT[0] = "mutated"
 	first.Message.Answers[0].Header.TTL = 999
 	first.Metadata.Answers[0].Server = serverThree
+	secondTXT, ok := second.Message.Answers[0].Body.(*dnsmessage.TXTResource)
+	if !ok {
+		t.Fatalf("second TXT query returned %T", second.Message.Answers[0].Body)
+	}
 	if second.Message.Questions[0].Name.String() != "copy.test." ||
-		second.Message.Answers[0].Body.(*dnsmessage.TXTResource).TXT[0] != "first" ||
+		secondTXT.TXT[0] != "first" ||
 		second.Message.Answers[0].Header.TTL != 60 || second.Metadata.Answers[0].Server != serverOne {
 		t.Fatal("message/question/body/metadata alias another result")
 	}
@@ -944,7 +983,8 @@ func TestUDPTruncationFallsBackToSameServerTCP(t *testing.T) {
 	client := fixtureClient(t, f, nil)
 	result, err := client.Query(t.Context(), "fallback.test", dnsmessage.TypeA)
 	requirePositive(t, queryOutcome{result, err})
-	if result.Message.Truncated || result.Message.Answers[0].Body.(*dnsmessage.AResource).A != [4]byte{192, 0, 2, 80} {
+	answer, ok := result.Message.Answers[0].Body.(*dnsmessage.AResource)
+	if !ok || result.Message.Truncated || answer.A != [4]byte{192, 0, 2, 80} {
 		t.Fatalf("returned truncated UDP data: %+v", result.Message)
 	}
 	udp, tcp := nextRequest(t, f), nextRequest(t, f)
@@ -1048,7 +1088,7 @@ func TestPerQuestionAndOwnerAttemptBounds(t *testing.T) {
 			})
 			done := make([]<-chan queryOutcome, test.operations)
 			for i := range done {
-				done[i] = startQuery(client, t.Context(), fmt.Sprintf("bound%d.test", i), dnsmessage.TypeA)
+				done[i] = startAQuery(t.Context(), client, fmt.Sprintf("bound%d.test", i))
 			}
 			nextRequest(t, f)
 			nextRequest(t, f)
@@ -1074,7 +1114,7 @@ func TestPerQuestionAndOwnerAttemptBounds(t *testing.T) {
 			if test.operations == 1 {
 				bound = test.perQuery
 			}
-			if f.peak.Load() > int32(bound) {
+			if int(f.peak.Load()) > bound {
 				t.Fatalf("measured %d concurrent borrowed connections, bound %d", f.peak.Load(), bound)
 			}
 			requireDrained(t, client)
@@ -1093,7 +1133,7 @@ func TestOperationAdmissionRejectsWithoutWireOrHealthPenalty(t *testing.T) {
 		}
 	})
 	client := fixtureClient(t, f, func(o *dns.Options) { o.MaxOperations = 1 })
-	first := startQuery(client, t.Context(), "first.test", dnsmessage.TypeA)
+	first := startAQuery(t.Context(), client, "first.test")
 	nextRequest(t, f)
 	before := f.calls.Load()
 	result, err := client.Query(t.Context(), "excess.test", dnsmessage.TypeA)
@@ -1153,7 +1193,7 @@ func TestCallerCancellationDeadlineAndIndependentOwners(t *testing.T) {
 	first := fixtureClient(t, f, nil)
 	second := fixtureClient(t, f, nil)
 	ctx, cancel := context.WithCancel(t.Context())
-	done := startQuery(first, ctx, "blocked.test", dnsmessage.TypeA)
+	done := startAQuery(ctx, first, "blocked.test")
 	nextRequest(t, f)
 	cancel()
 	outcome := finishQuery(t, done)
@@ -1173,8 +1213,8 @@ func TestCallerCancellationDeadlineAndIndependentOwners(t *testing.T) {
 	}
 	result, err := second.Query(t.Context(), "sibling.test", dnsmessage.TypeA)
 	requirePositive(t, queryOutcome{result, err})
-	if err := first.Close(t.Context()); err != nil {
-		t.Fatal(err)
+	if closeErr := first.Close(t.Context()); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	result, err = second.Query(t.Context(), "sibling.test", dnsmessage.TypeA)
 	requirePositive(t, queryOutcome{result, err})
@@ -1290,7 +1330,7 @@ func TestSetServersRetainedRemovedAndReintroducedTokensWithoutReplay(t *testing.
 				}
 			})
 			oldGeneration := client.Snapshot().Generation
-			done := startQuery(client, t.Context(), "pinned.test", dnsmessage.TypeA)
+			done := startAQuery(t.Context(), client, "pinned.test")
 			waitSignal(t, started, "blocked old-generation reply")
 			endpoints := []netip.AddrPort{serverOne, serverTwo}
 			if mode != "retained" {
@@ -1347,15 +1387,15 @@ func TestCloseExpiredContextThenRetryUncooperativeBorrowedDial(t *testing.T) {
 		once.Do(func() { close(release) })
 		ctx, cancel := context.WithTimeout(context.Background(), fixtureTimeout)
 		defer cancel()
-		if err := client.Close(ctx); err != nil {
-			t.Error(err)
+		if closeErr := client.Close(ctx); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	siblingFixture := newWireFixture(t, func(_ context.Context, request wireRequest) ([]byte, error) {
 		return positive(t, request), nil
 	})
 	sibling := fixtureClient(t, siblingFixture, nil)
-	done := startQuery(client, t.Context(), "blocked.test", dnsmessage.TypeA)
+	done := startAQuery(t.Context(), client, "blocked.test")
 	waitSignal(t, entered, "uncooperative borrowed dial")
 	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
@@ -1376,12 +1416,12 @@ func TestCloseExpiredContextThenRetryUncooperativeBorrowedDial(t *testing.T) {
 	}
 	ctx, cancelDrain := context.WithTimeout(t.Context(), fixtureTimeout)
 	defer cancelDrain()
-	if err := client.Close(ctx); err != nil {
-		t.Fatalf("retry failed to finish drain: %v", err)
+	if closeErr := client.Close(ctx); closeErr != nil {
+		t.Fatalf("retry failed to finish drain: %v", closeErr)
 	}
 	requireDrained(t, client)
-	if err := client.Close(ctx); err != nil {
-		t.Fatal("Close is not idempotent:", err)
+	if closeErr := client.Close(ctx); closeErr != nil {
+		t.Fatal("Close is not idempotent:", closeErr)
 	}
 	result, err = sibling.Query(t.Context(), "sibling.test", dnsmessage.TypeA)
 	requirePositive(t, queryOutcome{result, err})
@@ -1456,7 +1496,7 @@ func TestCloseExpiredContextThenRetryUncooperativeBorrowedConnection(t *testing.
 			t.Error(err)
 		}
 	})
-	done := startQuery(client, t.Context(), "blocked.test", dnsmessage.TypeA)
+	done := startAQuery(t.Context(), client, "blocked.test")
 	waitSignal(t, conn.entered, "borrowed connection read")
 	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancelExpired()
@@ -1483,29 +1523,29 @@ func TestCloseExpiredContextThenRetryUncooperativeBorrowedConnection(t *testing.
 func TestNativeLoopbackUDPAndTCPFallback(t *testing.T) {
 	var tcp net.Listener
 	var udp net.PacketConn
-	var err error
+	var listenErr error
 	for range 64 {
 		number, randomErr := rand.Int(rand.Reader, big.NewInt(40000))
 		if randomErr != nil {
 			t.Fatal(randomErr)
 		}
 		address := fmt.Sprintf("127.0.0.1:%d", 20000+number.Int64())
-		udp, err = net.ListenPacket("udp4", address)
-		if err != nil {
-			t.Logf("retrying paired fixture UDP reservation: %v", err)
+		udp, listenErr = net.ListenPacket("udp4", address)
+		if listenErr != nil {
+			t.Logf("retrying paired fixture UDP reservation: %v", listenErr)
 			continue
 		}
-		tcp, err = net.Listen("tcp4", address)
-		if err == nil {
+		tcp, listenErr = net.Listen("tcp4", address)
+		if listenErr == nil {
 			break
 		}
 		if cleanupErr := udp.Close(); cleanupErr != nil {
 			t.Fatal(cleanupErr)
 		}
-		t.Logf("retrying paired fixture TCP reservation: %v", err)
+		t.Logf("retrying paired fixture TCP reservation: %v", listenErr)
 	}
-	if err != nil {
-		t.Fatalf("no common loopback TCP/UDP port after 64 randomized attempts: %v", err)
+	if listenErr != nil || tcp == nil || udp == nil {
+		t.Fatalf("no common loopback TCP/UDP port after 64 randomized attempts: %v", listenErr)
 	}
 	endpoint := netip.MustParseAddrPort(tcp.Addr().String())
 	var workers sync.WaitGroup
@@ -1549,12 +1589,8 @@ func TestNativeLoopbackUDPAndTCPFallback(t *testing.T) {
 		acceptedMu.Unlock()
 		defer func() { _ = conn.Close() }()
 		_ = conn.SetDeadline(time.Now().Add(fixtureTimeout))
-		var size [2]byte
-		if _, err := io.ReadFull(conn, size[:]); err != nil {
-			return
-		}
-		packet := make([]byte, int(binary.BigEndian.Uint16(size[:])))
-		if _, err := io.ReadFull(conn, packet); err != nil {
+		packet, readErr := readFixtureTCPPacket(conn)
+		if readErr != nil {
 			return
 		}
 		var query dnsmessage.Message
@@ -1563,7 +1599,10 @@ func TestNativeLoopbackUDPAndTCPFallback(t *testing.T) {
 			return
 		}
 		response := positive(t, wireRequest{Network: "tcp", Server: endpoint, Message: query})
-		binary.BigEndian.PutUint16(size[:], uint16(len(response)))
+		size, ok := fixtureTCPSize(t, len(response))
+		if !ok {
+			return
+		}
 		_, _ = conn.Write(append(size[:], response...))
 	})
 	client, err := dns.New(dns.Options{Servers: []netip.AddrPort{endpoint}})
@@ -1573,8 +1612,8 @@ func TestNativeLoopbackUDPAndTCPFallback(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), fixtureTimeout)
 		defer cancel()
-		if err := client.Close(ctx); err != nil {
-			t.Error(err)
+		if closeErr := client.Close(ctx); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	result, err := client.Query(t.Context(), "native.test", dnsmessage.TypeA)
@@ -1683,19 +1722,19 @@ func TestHostContributorsAreRecheckedAfterServerReplacement(t *testing.T) {
 			releaseOnce.Do(func() { close(releaseAAAA) })
 			select {
 			case outcome := <-done:
-				if retained {
-					if outcome.err != nil || len(outcome.result.Addresses) != 2 || outcome.result.Generation != generation {
-						t.Fatalf("retained family pool rejected or repinned: %+v %v", outcome.result, outcome.err)
-					}
-					for _, answer := range outcome.result.Answers {
-						if answer.Generation != generation || answer.Server != serverOne {
-							t.Fatalf("families used different topology pools: %+v", outcome.result.Metadata)
-						}
-					}
-				} else {
+				if !retained {
 					requireError(t, outcome.err, dns.ErrTopologyChanged)
 					if len(outcome.result.Addresses) != 0 {
 						t.Fatal("retired family contributor yielded partial host")
+					}
+					break
+				}
+				if outcome.err != nil || len(outcome.result.Addresses) != 2 || outcome.result.Generation != generation {
+					t.Fatalf("retained family pool rejected or repinned: %+v %v", outcome.result, outcome.err)
+				}
+				for _, answer := range outcome.result.Answers {
+					if answer.Generation != generation || answer.Server != serverOne {
+						t.Fatalf("families used different topology pools: %+v", outcome.result.Metadata)
 					}
 				}
 			case <-time.After(fixtureTimeout):
@@ -1728,7 +1767,7 @@ func TestPositiveRRsetsFromDifferentServersAreNotMerged(t *testing.T) {
 		return pack(t, message), nil
 	})
 	client := fixtureClient(t, f, func(o *dns.Options) { o.Servers = []netip.AddrPort{serverOne, serverTwo} })
-	done := startQuery(client, t.Context(), "view.test", dnsmessage.TypeA)
+	done := startAQuery(t.Context(), client, "view.test")
 	nextRequest(t, f)
 	nextRequest(t, f)
 	close(release)
@@ -1741,7 +1780,8 @@ func TestPositiveRRsetsFromDifferentServersAreNotMerged(t *testing.T) {
 	if outcome.result.Metadata.Answers[0].Server == serverTwo {
 		last = 2
 	}
-	if outcome.result.Message.Answers[0].Body.(*dnsmessage.AResource).A[3] != last {
+	answer, ok := outcome.result.Message.Answers[0].Body.(*dnsmessage.AResource)
+	if !ok || answer.A[3] != last {
 		t.Fatal("answer data did not belong to reported winning endpoint")
 	}
 	requireDrained(t, client)
@@ -1884,7 +1924,7 @@ func TestNegativeReassessmentRetiredNegativeContributorCannotPublishAbsence(t *t
 			client := fixtureClient(t, f, func(o *dns.Options) {
 				o.Servers = []netip.AddrPort{serverOne, serverTwo}
 			})
-			done := startQuery(client, t.Context(), "retired.test", dnsmessage.TypeA)
+			done := startAQuery(t.Context(), client, "retired.test")
 			waitSignal(t, firstDelivered, "first provisional negative delivery")
 			nextRequest(t, f)
 			nextRequest(t, f)
@@ -1941,13 +1981,14 @@ func TestNegativeReassessmentSamePacketAliasChainUsesTerminalRecords(t *testing.
 			})
 			client := fixtureClient(t, f, nil)
 			wantCalls := int32(2)
-			if lookup == "host" {
+			switch lookup {
+			case "host":
 				result, err := client.LookupHost(t.Context(), original)
 				if err != nil || result.Canonical != terminal || len(result.Addresses) != 2 {
 					t.Errorf("inline host chain/terminal records: want canonical=%s and 2 addresses; got %+v err=%v",
 						terminal, result, err)
 				}
-			} else {
+			default:
 				wantCalls = 1
 				result, err := client.LookupSRV(t.Context(), original)
 				if err != nil || result.Canonical != terminal || len(result.Records) != 1 {
@@ -2189,7 +2230,7 @@ func TestOldHealthCompletionCannotOverwriteNewerPositiveEvidence(t *testing.T) {
 						o.AttemptTimeout = 100 * time.Millisecond
 					}
 				})
-				old := startQuery(client, t.Context(), "older.test", dnsmessage.TypeA)
+				old := startAQuery(t.Context(), client, "older.test")
 				waitSignal(t, oldStarted, "older health-producing attempt")
 				newer, err := client.Query(t.Context(), "newer.test", dnsmessage.TypeA)
 				requirePositive(t, queryOutcome{newer, err})

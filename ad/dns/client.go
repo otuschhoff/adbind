@@ -53,6 +53,7 @@ type operation struct {
 	hostFailures map[*endpoint]uint64
 }
 
+// Client queries explicitly configured DNS servers and tracks their health.
 type Client struct {
 	mu              sync.Mutex
 	options         Options
@@ -75,7 +76,7 @@ func normalizeOptions(options Options) (Options, error) {
 	if err := dnswire.ValidateClientLimits(options.MaxOperations, options.MaxAttempts, options.ConcurrentServers,
 		options.MaxServers, options.MaxAliases, options.MaxRecords, options.MaxAddresses, options.MaxMessageBytes,
 		options.Timeout, options.AttemptTimeout); err != nil {
-		return Options{}, err
+		return Options{}, fmt.Errorf("validate DNS client limits: %w", err)
 	}
 	for _, limit := range []struct {
 		value         *int
@@ -132,6 +133,7 @@ func validateServers(input []netip.AddrPort, limit int) ([]netip.AddrPort, error
 	return result, nil
 }
 
+// New constructs a client with the supplied options and explicit servers.
 func New(options Options) (*Client, error) {
 	options, err := normalizeOptions(options)
 	if err != nil {
@@ -155,6 +157,7 @@ func New(options Options) (*Client, error) {
 	return client, nil
 }
 
+// SetServers replaces the server list, retaining health for unchanged endpoints.
 func (client *Client) SetServers(input []netip.AddrPort) error {
 	servers, err := validateServers(input, client.options.MaxServers)
 	if err != nil {
@@ -182,6 +185,7 @@ func (client *Client) SetServers(input []netip.AddrPort) error {
 	return nil
 }
 
+// Snapshot reports the current server health and operation counts.
 func (client *Client) Snapshot() Snapshot {
 	client.mu.Lock()
 	defer client.mu.Unlock()
@@ -217,36 +221,10 @@ func (client *Client) begin(ctx context.Context) (*operation, error) {
 		used: make(map[*endpoint]struct{}), meta: Metadata{Generation: client.generation}, hostPolicy: policy,
 	}
 	if policy, ok := dnswire.Policy(ctx); ok {
-		current.plan = nil
-		if policy.InventoryGeneration >= client.ownedGeneration {
-			retained := make(map[dnswire.ServerIdentity]*endpoint, len(policy.Inventory))
-			for _, identity := range policy.Inventory {
-				target := client.owned[identity]
-				if target == nil {
-					target = &endpoint{server: identity.Address, identity: identity.Token}
-				}
-				retained[identity] = target
-			}
-			client.owned, client.ownedGeneration = retained, policy.InventoryGeneration
-		}
-		for _, wanted := range policy.Servers {
-			if client.owned[wanted] == nil {
-				cancel()
-				return nil, ErrTopologyChanged
-			}
-		}
-		for _, wanted := range policy.Servers {
-			target := client.endpoints[wanted.Address]
-			fresh := client.owned[wanted]
-			if target != fresh {
-				client.endpoints[wanted.Address] = fresh
-				for index, existing := range client.order {
-					if existing == target {
-						client.order[index] = fresh
-					}
-				}
-			}
-			current.plan = append(current.plan, fresh)
+		current.plan, err = client.ownedPlan(policy)
+		if err != nil {
+			cancel()
+			return nil, err
 		}
 		current.meta.Generation = policy.Generation
 	}
@@ -261,6 +239,52 @@ func (client *Client) begin(ctx context.Context) (*operation, error) {
 	})
 	client.active[current] = struct{}{}
 	return current, nil
+}
+
+// ownedPlan is called with client.mu held. Validate the entire plan before
+// updating the visible endpoints.
+func (client *Client) ownedPlan(policy dnswire.QueryPolicy) ([]*endpoint, error) {
+	client.retainOwnedInventory(policy)
+	var plan []*endpoint
+	for _, wanted := range policy.Servers {
+		fresh := client.owned[wanted]
+		if fresh == nil {
+			return nil, ErrTopologyChanged
+		}
+		plan = append(plan, fresh)
+	}
+	for _, fresh := range plan {
+		client.replaceEndpoint(fresh)
+	}
+	return plan, nil
+}
+
+func (client *Client) retainOwnedInventory(policy dnswire.QueryPolicy) {
+	if policy.InventoryGeneration < client.ownedGeneration {
+		return
+	}
+	retained := make(map[dnswire.ServerIdentity]*endpoint, len(policy.Inventory))
+	for _, identity := range policy.Inventory {
+		target := client.owned[identity]
+		if target == nil {
+			target = &endpoint{server: identity.Address, identity: identity.Token}
+		}
+		retained[identity] = target
+	}
+	client.owned, client.ownedGeneration = retained, policy.InventoryGeneration
+}
+
+func (client *Client) replaceEndpoint(fresh *endpoint) {
+	target := client.endpoints[fresh.server]
+	if target == fresh {
+		return
+	}
+	client.endpoints[fresh.server] = fresh
+	for index, existing := range client.order {
+		if existing == target {
+			client.order[index] = fresh
+		}
+	}
 }
 
 func (client *Client) finish(current *operation, stage string, kind dnsmessage.Type, started time.Time, err error) {
@@ -294,21 +318,28 @@ func (client *Client) publish(current *operation) error {
 		return err
 	}
 	policy, owned := dnswire.Policy(current.ctx)
+	if owned {
+		return publishOwned(current, policy)
+	}
 	for used := range current.used {
-		if !owned && client.endpoints[used.server] != used {
+		if client.endpoints[used.server] != used {
 			return ErrTopologyChanged
 		}
 	}
-	if owned {
-		contributors := make([]netip.AddrPort, 0, len(current.used))
-		for used := range current.used {
-			contributors = append(contributors, used.server)
-		}
-		if policy.Contributors != nil {
-			policy.Contributors(contributors)
-		}
-		if len(contributors) > 0 {
-			return policy.Check(contributors)
+	return nil
+}
+
+func publishOwned(current *operation, policy dnswire.QueryPolicy) error {
+	contributors := make([]netip.AddrPort, 0, len(current.used))
+	for used := range current.used {
+		contributors = append(contributors, used.server)
+	}
+	if policy.Contributors != nil {
+		policy.Contributors(contributors)
+	}
+	if len(contributors) > 0 {
+		if err := policy.Check(contributors); err != nil {
+			return wrapDNSOperation("validate DNS contributors", err)
 		}
 	}
 	return nil
@@ -350,7 +381,11 @@ func (client *Client) Close(ctx context.Context) error {
 }
 
 func question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
-	return dnswire.Question(name, kind)
+	query, err := dnswire.Question(name, kind)
+	if err != nil {
+		return query, fmt.Errorf("build DNS question: %w", err)
+	}
+	return query, nil
 }
 
 type outcome struct {
@@ -361,12 +396,22 @@ type outcome struct {
 	started  time.Time
 }
 
+type attemptState struct {
+	policy      dnswire.QueryPolicy
+	owned       bool
+	token       uint64
+	retryFamily bool
+}
+
 // Provisional observations must not make an unavailable/inconsistent operation
 // match an absence sentinel through errors.Is.
 type negativeEvidence struct{ status error }
 
 func contextFailure(ctx context.Context) error {
-	return dnswire.ContextError(ctx)
+	if err := dnswire.ContextError(ctx); err != nil {
+		return wrapDNSOperation("check DNS context", err)
+	}
+	return nil
 }
 
 func (evidence negativeEvidence) Error() string {
@@ -401,44 +446,75 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 		return result
 	}
 	defer release()
-	client.mu.Lock()
-	policy, owned := dnswire.Policy(ctx)
-	retryFamily := query.Type != current.hostKind && current.hostFailures[target] != 0 &&
-		current.hostFailures[target] == target.finished
-	if !owned && client.endpoints[target.server] != target {
-		result.err = ErrTopologyChanged
-	} else if target.next.After(client.now()) && !retryFamily {
-		result.err = fmt.Errorf("%w: endpoint in backoff", ErrUnavailable)
-	}
-	if result.err == nil && owned {
-		result.err = policy.Check([]netip.AddrPort{target.server})
-	}
+	state := client.startAttempt(ctx, current, query.Type, &result)
 	if result.err != nil {
-		client.mu.Unlock()
 		return result
 	}
-	target.started++
-	token := target.started
-	client.mu.Unlock()
 	started := time.Now()
 	result.started = started
 	attempt, cancel := context.WithTimeout(ctx, client.options.AttemptTimeout)
-	result.message, result.peer, result.err = dnswire.ExchangeWithPeer(dnswire.WithHooks(attempt, client.options.Hooks), target.server.String(), query, dnswire.Dial(client.options.DialContext),
-		dnswire.Limits{MessageBytes: client.options.MaxMessageBytes, Records: client.options.MaxRecords})
+	result.message, result.peer, result.err = dnswire.ExchangeWithPeer(
+		dnswire.WithHooks(attempt, client.options.Hooks),
+		target.server.String(),
+		query,
+		dnswire.Dial(client.options.DialContext),
+		dnswire.Limits{MessageBytes: client.options.MaxMessageBytes, Records: client.options.MaxRecords},
+	)
 	cancel()
 	if result.err == nil {
 		result.message.AuthenticData = false
-		if owned && !policy.Recursive(result.message, query) {
+		if state.owned && !state.policy.Recursive(result.message, query) {
 			result.err = fmt.Errorf("%w: unusable recursive response", ErrUnavailable)
 		} else {
 			result.err = responseOutcome(ctx, result.message, query, client.options.MaxAliases)
 		}
 	}
+	client.traceAttemptFailure(ctx, state.policy, query, result)
+	eligible := client.finishAttempt(ctx, current, query.Type, result, state)
+	if state.owned && eligible && state.policy.Failed != nil && result.err != nil &&
+		contextFailure(ctx) == nil && !isNegativeAnswer(result.err) && affectsEndpointHealth(result.err) {
+		state.policy.Failed(target.server, result.err)
+	}
+	client.observe(Event{Stage: "attempt", Kind: query.Type, Server: target.server, Generation: current.meta.Generation, Duration: time.Since(started), Err: result.err})
+	return result
+}
+
+func (client *Client) startAttempt(
+	ctx context.Context,
+	current *operation,
+	kind dnsmessage.Type,
+	result *outcome,
+) attemptState {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	target := result.endpoint
+	policy, owned := dnswire.Policy(ctx)
+	retryFamily := kind != current.hostKind && current.hostFailures[target] != 0 &&
+		current.hostFailures[target] == target.finished
+	if !owned && client.endpoints[target.server] != target {
+		result.err = ErrTopologyChanged
+		return attemptState{}
+	}
+	if target.next.After(client.now()) && !retryFamily {
+		result.err = fmt.Errorf("%w: endpoint in backoff", ErrUnavailable)
+		return attemptState{}
+	}
+	if owned {
+		result.err = policy.Check([]netip.AddrPort{target.server})
+		if result.err != nil {
+			return attemptState{}
+		}
+	}
+	target.started++
+	return attemptState{policy: policy, owned: owned, token: target.started, retryFamily: retryFamily}
+}
+
+func (client *Client) traceAttemptFailure(ctx context.Context, policy dnswire.QueryPolicy, query dnsmessage.Question, result outcome) {
 	if trace, ok := dnswire.Trace(ctx); ok && result.err != nil &&
-		!errors.Is(result.err, ErrNotFound) && !errors.Is(result.err, ErrNoData) &&
+		!isNegativeAnswer(result.err) &&
 		!errors.Is(result.err, context.Canceled) && externalQuestion(policy, result.message, query, client.options.MaxAliases) {
 		event := dnswire.FailureEvidence{
-			QuestionID: trace.QuestionID, Server: target.server,
+			QuestionID: trace.QuestionID, Server: result.endpoint.server,
 			Address: result.peer.Address, Transport: result.peer.Transport, Kind: failureKind(result.err, result.message),
 		}
 		if result.message != nil {
@@ -446,41 +522,58 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 		}
 		trace.Record(event)
 	}
+}
+
+func (client *Client) finishAttempt(
+	ctx context.Context,
+	current *operation,
+	kind dnsmessage.Type,
+	result outcome,
+	state attemptState,
+) bool {
 	client.mu.Lock()
-	eligible := !owned || policy.Check([]netip.AddrPort{target.server}) == nil
+	defer client.mu.Unlock()
+	target := result.endpoint
+	eligible := !state.owned || state.policy.Check([]netip.AddrPort{target.server}) == nil
 	currentTarget := client.endpoints[target.server] == target
-	if owned {
+	if state.owned {
 		currentTarget = client.owned[dnswire.ServerIdentity{Address: target.server, Token: target.identity}] == target
 	}
-	if currentTarget && token >= target.finished && contextFailure(ctx) == nil &&
-		eligible && !errors.Is(result.err, context.Canceled) && !errors.Is(result.err, ErrCapacity) &&
-		!errors.Is(result.err, ErrTopologyChanged) && !errors.Is(result.err, dnswire.ErrNamespaceScope) {
-		target.finished = token
-		if result.err == nil || errors.Is(result.err, ErrNoData) || errors.Is(result.err, ErrNotFound) {
-			target.failures, target.next = 0, time.Time{}
-		} else if !retryFamily && (query.Type == current.hostKind || !current.hostAnswers[target.server]) {
-			// A resolver serving this lookup's validated addresses must remain
-			// usable even if its other address family is broken.
-			target.failures = min(target.failures+1, 16)
-			delay := min(maxBackoff, initialBackoff<<min(target.failures-1, 5))
-			target.next = client.now().Add(delay)
-			if query.Type == current.hostKind && current.hostFailures != nil {
-				// This lookup may still try the other family after its own failure.
-				// A newer completion must retain authority over backoff.
-				current.hostFailures[target] = token
-			}
-		}
+	if !currentTarget || state.token < target.finished || contextFailure(ctx) != nil ||
+		!eligible || !affectsEndpointHealth(result.err) {
+		return eligible
 	}
-	client.mu.Unlock()
-	if owned && eligible && policy.Failed != nil && result.err != nil &&
-		contextFailure(ctx) == nil && !errors.Is(result.err, ErrNotFound) && !errors.Is(result.err, ErrNoData) &&
-		!errors.Is(result.err, context.Canceled) && !errors.Is(result.err, ErrCapacity) && !errors.Is(result.err, ErrTopologyChanged) {
-		if !errors.Is(result.err, dnswire.ErrNamespaceScope) {
-			policy.Failed(target.server, result.err)
-		}
+	target.finished = state.token
+	if result.err == nil || errors.Is(result.err, ErrNoData) || errors.Is(result.err, ErrNotFound) {
+		target.failures, target.next = 0, time.Time{}
+		return eligible
 	}
-	client.observe(Event{Stage: "attempt", Kind: query.Type, Server: target.server, Generation: current.meta.Generation, Duration: time.Since(started), Err: result.err})
-	return result
+	if !state.retryFamily && (kind == current.hostKind || !current.hostAnswers[target.server]) {
+		client.backOff(current, target, kind, state.token)
+	}
+	return eligible
+}
+
+func (client *Client) backOff(current *operation, target *endpoint, kind dnsmessage.Type, token uint64) {
+	// Callers leave a resolver that served validated addresses usable even
+	// if its other address family is broken.
+	target.failures = min(target.failures+1, 16)
+	delay := min(maxBackoff, initialBackoff<<min(target.failures-1, 5))
+	target.next = client.now().Add(delay)
+	if kind == current.hostKind && current.hostFailures != nil {
+		// This lookup may still try the other family after its own failure.
+		// A newer completion must retain authority over backoff.
+		current.hostFailures[target] = token
+	}
+}
+
+func affectsEndpointHealth(err error) bool {
+	return !errors.Is(err, context.Canceled) && !errors.Is(err, ErrCapacity) &&
+		!errors.Is(err, ErrTopologyChanged) && !errors.Is(err, dnswire.ErrNamespaceScope)
+}
+
+func isNegativeAnswer(err error) bool {
+	return errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoData)
 }
 
 func responseOutcome(ctx context.Context, message *dnsmessage.Message, query dnsmessage.Question, aliasLimit int) error {
@@ -492,46 +585,61 @@ func responseOutcome(ctx context.Context, message *dnsmessage.Message, query dns
 			return err
 		}
 	}
-	if message.RCode != dnsmessage.RCodeSuccess && message.RCode != dnsmessage.RCodeNameError {
+	isNameError := message.RCode == dnsmessage.RCodeNameError
+	if !isNameError && message.RCode != dnsmessage.RCodeSuccess {
 		return fmt.Errorf("%w: response code %d", ErrUnavailable, message.RCode)
 	}
 	records, alias, err := answerData(message, query)
 	if err != nil {
 		return err
 	}
-	if message.RCode == dnsmessage.RCodeSuccess && (len(records) > 0 || alias != "") {
+	if !isNameError && (len(records) > 0 || alias != "") {
 		return nil
 	}
-	if message.RCode == dnsmessage.RCodeNameError && len(records) > 0 {
+	if len(records) > 0 {
 		return ErrInconsistent
 	}
 	proofName := query.Name.String()
-	if message.RCode == dnsmessage.RCodeNameError && alias != "" {
-		seen := map[string]bool{proofName: true}
-		for alias != "" {
-			if len(seen) > aliasLimit {
-				return ErrCapacity
-			}
-			if seen[alias] {
-				return ErrInconsistent
-			}
-			seen[alias] = true
-			proofName = alias
-			target, err := question(alias, query.Type)
-			if err != nil {
-				return malformedName(err)
-			}
-			records, alias, err = answerData(message, target)
-			if err != nil {
-				return err
-			}
-			if len(records) != 0 {
-				return ErrInconsistent
-			}
+	if alias != "" {
+		proofName, err = negativeProofName(message, query, alias, aliasLimit)
+		if err != nil {
+			return err
 		}
 	}
+	return verifyNegativeProof(ctx, message, query.Type, proofName)
+}
+
+func negativeProofName(message *dnsmessage.Message, query dnsmessage.Question, alias string, aliasLimit int) (string, error) {
+	proofName := query.Name.String()
+	seen := map[string]bool{proofName: true}
+	for alias != "" {
+		if len(seen) > aliasLimit {
+			return "", ErrCapacity
+		}
+		if seen[alias] {
+			return "", ErrInconsistent
+		}
+		seen[alias] = true
+		proofName = alias
+		target, err := question(alias, query.Type)
+		if err != nil {
+			return "", malformedName(err)
+		}
+		records, nextAlias, err := answerData(message, target)
+		if err != nil {
+			return "", err
+		}
+		if len(records) != 0 {
+			return "", ErrInconsistent
+		}
+		alias = nextAlias
+	}
+	return proofName, nil
+}
+
+func verifyNegativeProof(ctx context.Context, message *dnsmessage.Message, kind dnsmessage.Type, proofName string) error {
 	if policy, owned := dnswire.Policy(ctx); owned {
-		proof, err := question(proofName, query.Type)
+		proof, err := question(proofName, kind)
 		if err != nil {
 			return malformedName(err)
 		}
@@ -539,179 +647,309 @@ func responseOutcome(ctx context.Context, message *dnsmessage.Message, query dns
 			return fmt.Errorf("%w: terminal negative proof lacks recursive capability", ErrUnavailable)
 		}
 	}
-	if message.Authoritative || message.RecursionAvailable {
-		name := strings.ToLower(proofName)
-		for _, resource := range message.Authorities {
-			if resource.Header.Class != dnsmessage.ClassINET || resource.Header.Type != dnsmessage.TypeSOA {
-				continue
-			}
-			zone := strings.ToLower(resource.Header.Name.String())
-			if zone == "." || name == zone || strings.HasSuffix(name, "."+zone) {
-				if message.RCode == dnsmessage.RCodeNameError {
-					return ErrNotFound
-				}
-				return ErrNoData
-			}
-		}
+	if !hasNegativeAuthority(message, proofName) {
+		return fmt.Errorf("%w: incomplete negative proof", ErrMalformed)
 	}
-	return fmt.Errorf("%w: incomplete negative proof", ErrMalformed)
+	if message.RCode == dnsmessage.RCodeNameError {
+		return ErrNotFound
+	}
+	return ErrNoData
 }
 
-func (client *Client) query(current *operation, query dnsmessage.Question) (response *dnsmessage.Message, resultErr error) {
-	work := current.ctx
-	work, observed := client.options.Hooks.StartOperation(work, "dns_question")
-	defer func() { observed(resultErr) }()
-	retention := time.Duration(1<<63 - 1)
-	if cache := dnswire.QuestionCacheFrom(work); cache != nil {
-		if policy, owned := dnswire.Policy(work); owned {
-			cached := cache.BeginQuestion(work, policy.Generation, query)
-			if message, ok := cached.Get(); ok {
-				if message == nil {
-					return nil, fmt.Errorf("%w: empty cached response", ErrMalformed)
-				}
-				if err := policy.CheckQuestion(query); err != nil {
-					return nil, err
-				}
-				for _, endpoint := range current.plan {
-					current.used[endpoint] = struct{}{}
-				}
-				return message, responseOutcome(work, message, query, client.options.MaxAliases)
-			}
-			started := cache.Now()
-			defer func() {
-				if (resultErr == nil || errors.Is(resultErr, ErrNotFound) || errors.Is(resultErr, ErrNoData)) &&
-					dnswire.ContextError(work) == nil {
-					cached.Put(response, started, retention)
-				} else {
-					cached.Failed()
-				}
-			}()
+func hasNegativeAuthority(message *dnsmessage.Message, proofName string) bool {
+	if !message.Authoritative && !message.RecursionAvailable {
+		return false
+	}
+	name := strings.ToLower(proofName)
+	for _, resource := range message.Authorities {
+		if resource.Header.Class != dnsmessage.ClassINET || resource.Header.Type != dnsmessage.TypeSOA {
+			continue
+		}
+		zone := strings.ToLower(resource.Header.Name.String())
+		if zone == "." || name == zone || strings.HasSuffix(name, "."+zone) {
+			return true
 		}
 	}
-	var summary SummaryEvent
-	questionID := uint64(0)
-	if trace, ok := dnswire.Trace(work); ok {
-		questionID = dnswire.ObservationID()
-		failures := &questionFailures{}
-		parent := trace.Record
-		trace.QuestionID, trace.Record = questionID, failures.record
-		work = dnswire.WithFailureTrace(work, trace)
-		defer func() {
-			if resultErr != nil && !errors.Is(resultErr, ErrNotFound) && !errors.Is(resultErr, ErrNoData) {
-				for _, event := range failures.events {
-					parent(event)
-				}
-			}
-		}()
+	return false
+}
+
+const maxQuestionRetention = time.Duration(1<<63 - 1)
+
+func (client *Client) query(current *operation, query dnsmessage.Question) (*dnsmessage.Message, error) {
+	work, observed := client.options.Hooks.StartOperation(current.ctx, "dns_question")
+	var response *dnsmessage.Message
+	var resultErr error
+	defer func() { observed(resultErr) }()
+	race := questionRace{retention: maxQuestionRetention}
+	cache := beginQuestionCache(work, query)
+	if cache.hit {
+		if cache.message == nil {
+			resultErr = fmt.Errorf("%w: empty cached response", ErrMalformed)
+			return nil, resultErr
+		}
+		if resultErr = checkQuestion(cache.policy, query); resultErr != nil {
+			return nil, resultErr
+		}
+		resultErr = client.useCachedQuestion(work, current, query, cache.message)
+		return cache.message, resultErr
+	}
+	if cache.owner != nil {
+		started := cache.owner.Now()
+		defer func() { finishCachedQuestion(work, cache.question, response, resultErr, started, race.retention) }()
+	}
+	work, questionID, finishTrace := traceQuestion(work)
+	if finishTrace != nil {
+		defer func() { finishTrace(resultErr) }()
 	}
 	if hook := client.options.Summary; hook != nil {
-		started := time.Now()
-		counts := &dnswire.AttemptCounts{}
-		work = dnswire.WithAttemptCounts(work, counts)
-		if questionID == 0 {
-			questionID = dnswire.ObservationID()
-		}
-		summary = SummaryEvent{
-			Scope: observe.ScopeFromContext(work), LookupID: current.lookupID, QuestionID: questionID,
-			Operation: current.stage, Purpose: summaryPurpose(work), Name: query.Name.String(), Type: query.Type,
-		}
-		defer func() {
-			summary.ServersQueried, summary.Attempts = counts.Snapshot()
-			summary.Duration, summary.Outcome = time.Since(started), summaryOutcome(resultErr)
-			hook(summary)
-		}()
+		var finishSummary func(error)
+		work, finishSummary = summarizeQuestion(work, current, query, questionID, &race.summary, hook)
+		defer func() { finishSummary(resultErr) }()
 	}
-	if policy, owned := dnswire.Policy(work); owned {
-		if err := policy.CheckQuestion(query); err != nil {
+	response, resultErr = client.raceQuestion(work, current, query, &race)
+	return response, resultErr
+}
+
+type questionCacheScope struct {
+	owner    dnswire.QuestionCache
+	policy   dnswire.QueryPolicy
+	question dnswire.CachedQuestion
+	message  *dnsmessage.Message
+	hit      bool
+}
+
+func beginQuestionCache(ctx context.Context, query dnsmessage.Question) questionCacheScope {
+	cache := dnswire.QuestionCacheFrom(ctx)
+	if cache == nil {
+		return questionCacheScope{}
+	}
+	policy, owned := dnswire.Policy(ctx)
+	if !owned {
+		return questionCacheScope{}
+	}
+	cached := cache.BeginQuestion(ctx, policy.Generation, query)
+	message, hit := cached.Get()
+	return questionCacheScope{owner: cache, policy: policy, question: cached, message: message, hit: hit}
+}
+
+func (client *Client) useCachedQuestion(
+	ctx context.Context,
+	current *operation,
+	query dnsmessage.Question,
+	message *dnsmessage.Message,
+) error {
+	for _, target := range current.plan {
+		current.used[target] = struct{}{}
+	}
+	return responseOutcome(ctx, message, query, client.options.MaxAliases)
+}
+
+func finishCachedQuestion(
+	ctx context.Context,
+	cached dnswire.CachedQuestion,
+	response *dnsmessage.Message,
+	err error,
+	started time.Time,
+	retention time.Duration,
+) {
+	if (err == nil || isNegativeAnswer(err)) && dnswire.ContextError(ctx) == nil {
+		cached.Put(response, started, retention)
+		return
+	}
+	cached.Failed()
+}
+
+func traceQuestion(ctx context.Context) (context.Context, uint64, func(error)) {
+	trace, ok := dnswire.Trace(ctx)
+	if !ok {
+		return ctx, 0, nil
+	}
+	questionID := dnswire.ObservationID()
+	failures := &questionFailures{}
+	parent := trace.Record
+	trace.QuestionID, trace.Record = questionID, failures.record
+	return dnswire.WithFailureTrace(ctx, trace), questionID, func(err error) {
+		if err == nil || isNegativeAnswer(err) {
+			return
+		}
+		for _, event := range failures.events {
+			parent(event)
+		}
+	}
+}
+
+func summarizeQuestion(
+	ctx context.Context,
+	current *operation,
+	query dnsmessage.Question,
+	questionID uint64,
+	summary *SummaryEvent,
+	hook func(SummaryEvent),
+) (context.Context, func(error)) {
+	started := time.Now()
+	counts := &dnswire.AttemptCounts{}
+	ctx = dnswire.WithAttemptCounts(ctx, counts)
+	if questionID == 0 {
+		questionID = dnswire.ObservationID()
+	}
+	*summary = SummaryEvent{
+		Scope: observe.ScopeFromContext(ctx), LookupID: current.lookupID, QuestionID: questionID,
+		Operation: current.stage, Purpose: summaryPurpose(ctx), Name: query.Name.String(), Type: query.Type,
+	}
+	return ctx, func(err error) {
+		summary.ServersQueried, summary.Attempts = counts.Snapshot()
+		summary.Duration, summary.Outcome = time.Since(started), summaryOutcome(err)
+		hook(*summary)
+	}
+}
+
+func checkQuestion(policy dnswire.QueryPolicy, query dnsmessage.Question) error {
+	if err := policy.CheckQuestion(query); err != nil {
+		return fmt.Errorf("validate DNS question scope: %w", err)
+	}
+	return nil
+}
+
+type questionRace struct {
+	summary     SummaryEvent
+	retention   time.Duration
+	failures    []error
+	negatives   []outcome
+	negative    error
+	conflicting bool
+	message     *dnsmessage.Message
+}
+
+func (client *Client) raceQuestion(
+	ctx context.Context,
+	current *operation,
+	query dnsmessage.Question,
+	race *questionRace,
+) (*dnsmessage.Message, error) {
+	if policy, owned := dnswire.Policy(ctx); owned {
+		if err := checkQuestion(policy, query); err != nil {
 			return nil, err
 		}
 	}
-	var failures []error
-	var negatives []outcome
-	var negative error
-	conflicting := false
-	var message *dnsmessage.Message
-	err := dnswire.Race(work, current.plan, client.options.ConcurrentServers, nil,
+	err := dnswire.Race(
+		ctx,
+		current.plan,
+		client.options.ConcurrentServers,
+		nil,
 		func(ctx context.Context, target *endpoint) outcome {
 			return client.attempt(ctx, current, target, query)
-		}, func(result outcome) bool {
+		},
+		func(result outcome) bool {
 			if result.err == nil {
-				current.used[result.endpoint] = struct{}{}
-				current.meta.Answers = append(current.meta.Answers, Answer{result.endpoint.server, query.Type, current.meta.Generation})
-				message = result.message
-				if client.options.Summary != nil {
-					summary.Winner = summaryResponse(result)
-					summary.Responses = []SummaryResponse{summary.Winner}
-				}
-				client.options.Hooks.Exchanged(current.ctx, observe.ExchangeEvent{
-					Protocol: "dns", Request: query.Type.String(),
-					Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport,
-				}, result.started, nil)
+				client.acceptPositive(current, query.Type, race, result)
 				return true
 			}
-			failure := Failure{Stage: "query", Kind: query.Type, Server: result.endpoint.server, Cause: result.err}
-			if errors.Is(result.err, ErrNotFound) || errors.Is(result.err, ErrNoData) {
-				failure.Stage, failure.Cause = "negative_evidence", negativeEvidence{result.err}
-			}
-			current.meta.Issues = append(current.meta.Issues, failure)
-			failures = append(failures, &failure)
-			if errors.Is(result.err, ErrNotFound) || errors.Is(result.err, ErrNoData) {
-				if negative != nil && !errors.Is(result.err, negative) {
-					conflicting = true
-				}
-				negative = result.err
-				negatives = append(negatives, result)
-			}
+			race.recordFailure(current, query.Type, result)
 			return false
-		})
+		},
+	)
 	if err != nil {
-		return nil, err
+		return nil, wrapDNSOperation("race DNS servers", err)
 	}
-	if message != nil {
-		return message, nil
+	if race.message != nil {
+		return race.message, nil
 	}
-	if len(negatives) == len(current.plan) {
-		if conflicting {
-			return nil, errors.Join(append([]error{ErrInconsistent}, failures...)...)
-		}
-		for _, result := range negatives {
-			retention = min(retention, dnswire.AnswerTTL(result.message, time.Duration(1<<63-1)))
-			if client.options.Summary != nil {
-				summary.Responses = append(summary.Responses, summaryResponse(result))
-			}
-			current.used[result.endpoint] = struct{}{}
-			current.meta.Answers = append(current.meta.Answers, Answer{result.endpoint.server, query.Type, current.meta.Generation})
-			client.options.Hooks.Exchanged(current.ctx, observe.ExchangeEvent{
-				Protocol: "dns", Request: query.Type.String(),
-				Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport,
-			}, result.started, nil)
-		}
-		if len(summary.Responses) == 1 {
-			summary.Winner = summary.Responses[0]
-		}
-		return negatives[0].message, errors.Join(append([]error{negative}, failures...)...)
+	if len(race.negatives) != len(current.plan) {
+		return nil, errors.Join(append([]error{ErrUnavailable}, race.failures...)...)
 	}
-	return nil, errors.Join(append([]error{ErrUnavailable}, failures...)...)
+	return client.acceptNegatives(current, query.Type, race)
 }
 
-func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (result Result, err error) {
+func wrapDNSOperation(operation string, err error) error {
+	// Preserve the original cancellation and timeout errors for callers.
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", operation, err)
+}
+
+func (race *questionRace) recordFailure(current *operation, kind dnsmessage.Type, result outcome) {
+	failure := Failure{Stage: "query", Kind: kind, Server: result.endpoint.server, Cause: result.err}
+	negative := isNegativeAnswer(result.err)
+	if negative {
+		failure.Stage, failure.Cause = "negative_evidence", negativeEvidence{result.err}
+	}
+	current.meta.Issues = append(current.meta.Issues, failure)
+	race.failures = append(race.failures, &failure)
+	if !negative {
+		return
+	}
+	if race.negative != nil && !errors.Is(result.err, race.negative) {
+		race.conflicting = true
+	}
+	race.negative = result.err
+	race.negatives = append(race.negatives, result)
+}
+
+func (client *Client) acceptPositive(current *operation, kind dnsmessage.Type, race *questionRace, result outcome) {
+	current.addAnswer(kind, result.endpoint)
+	race.message = result.message
+	if client.options.Summary != nil {
+		race.summary.Winner = summaryResponse(result)
+		race.summary.Responses = []SummaryResponse{race.summary.Winner}
+	}
+	client.observeExchange(current, kind, result)
+}
+
+func (client *Client) acceptNegatives(current *operation, kind dnsmessage.Type, race *questionRace) (*dnsmessage.Message, error) {
+	if race.conflicting {
+		return nil, errors.Join(append([]error{ErrInconsistent}, race.failures...)...)
+	}
+	for _, result := range race.negatives {
+		race.retention = min(race.retention, dnswire.AnswerTTL(result.message, maxQuestionRetention))
+		if client.options.Summary != nil {
+			race.summary.Responses = append(race.summary.Responses, summaryResponse(result))
+		}
+		current.addAnswer(kind, result.endpoint)
+		client.observeExchange(current, kind, result)
+	}
+	if len(race.summary.Responses) == 1 {
+		race.summary.Winner = race.summary.Responses[0]
+	}
+	return race.negatives[0].message, errors.Join(append([]error{race.negative}, race.failures...)...)
+}
+
+func (current *operation) addAnswer(kind dnsmessage.Type, target *endpoint) {
+	current.used[target] = struct{}{}
+	current.meta.Answers = append(current.meta.Answers, Answer{target.server, kind, current.meta.Generation})
+}
+
+func (client *Client) observeExchange(current *operation, kind dnsmessage.Type, result outcome) {
+	client.options.Hooks.Exchanged(current.ctx, observe.ExchangeEvent{
+		Protocol: "dns", Request: kind.String(),
+		Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport,
+	}, result.started, nil)
+}
+
+// Query sends one DNS question and returns the selected response and its metadata.
+func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (Result, error) {
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_query")
+	var err error
 	defer func() { observed(err) }()
 	query, current, err := client.startLookup(ctx, name, kind, "query")
 	if err != nil {
 		return Result{}, err
 	}
 	started := time.Now()
-	defer func() {
-		err = client.complete(current, err)
-		if err != nil {
-			result = Result{}
+	var result Result
+	func() {
+		defer func() {
+			err = client.complete(current, err)
+			client.finish(current, "query", kind, started, err)
+		}()
+		var message *dnsmessage.Message
+		message, err = client.query(current, query)
+		if err == nil {
+			result = Result{Message: message, Metadata: current.meta}
 		}
-		client.finish(current, "query", kind, started, err)
 	}()
-	message, err := client.query(current, query)
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Message: message, Metadata: current.meta}, nil
+	return result, nil
 }

@@ -15,7 +15,8 @@ import (
 )
 
 func malformedName(err error) error {
-	return fmt.Errorf("%w: invalid response name: %v", ErrMalformed, err)
+	// A bad response name is malformed wire data, not invalid caller options.
+	return fmt.Errorf("%w: invalid response name: %s", ErrMalformed, err.Error())
 }
 
 func answerData(message *dnsmessage.Message, query dnsmessage.Question) ([]dnsmessage.Resource, string, error) {
@@ -46,7 +47,7 @@ func namespaceAliases(policy dnswire.QueryPolicy, message *dnsmessage.Message, q
 	seen := make(map[string]bool)
 	for {
 		if err := policy.CheckQuestion(query); err != nil {
-			return err
+			return fmt.Errorf("check response alias namespace: %w", err)
 		}
 		if seen[query.Name.String()] {
 			return ErrInconsistent
@@ -74,42 +75,62 @@ func (client *Client) lookup(current *operation, name string, kind dnsmessage.Ty
 	visited := map[string]bool{query.Name.String(): true}
 	for {
 		name = query.Name.String()
-		message, err := client.query(current, query)
-		if err != nil {
-			return nil, name, err
+		message, queryErr := client.query(current, query)
+		if queryErr != nil {
+			return nil, name, queryErr
 		}
-		for {
-			records, alias, err := answerData(message, query)
-			if err != nil {
-				return nil, "", err
-			}
-			if len(records) > 0 {
-				if policy, owned := dnswire.Policy(current.ctx); owned && !policy.Recursive(message, query) {
-					err := fmt.Errorf("%w: terminal alias data lacks recursive capability", ErrUnavailable)
-					if policy.Failed != nil && len(current.meta.Answers) > 0 {
-						policy.Failed(current.meta.Answers[len(current.meta.Answers)-1].Server, err)
-					}
-					return nil, "", err
-				}
-				return records, query.Name.String(), nil
-			}
-			if alias == "" {
-				break
-			}
-			if visited[alias] {
-				return nil, "", ErrInconsistent
-			}
-			if *remaining == 0 {
-				return nil, "", ErrCapacity
-			}
-			*remaining--
-			visited[alias] = true
-			query, err = question(alias, kind)
-			if err != nil {
-				return nil, "", err
-			}
+		records, aliasErr := followResponseAliases(message, &query, visited, remaining)
+		if aliasErr != nil {
+			return nil, "", aliasErr
+		}
+		if len(records) == 0 {
+			continue
+		}
+		if policyErr := checkTerminalPolicy(current, message, query); policyErr != nil {
+			return nil, "", policyErr
+		}
+		return records, query.Name.String(), nil
+	}
+}
+
+// followResponseAliases advances query through aliases in this answer. If the
+// terminal records are not inline, query is ready for the next wire question.
+func followResponseAliases(
+	message *dnsmessage.Message,
+	query *dnsmessage.Question,
+	visited map[string]bool,
+	remaining *int,
+) ([]dnsmessage.Resource, error) {
+	for {
+		records, alias, err := answerData(message, *query)
+		if err != nil || len(records) > 0 || alias == "" {
+			return records, err
+		}
+		if visited[alias] {
+			return nil, ErrInconsistent
+		}
+		if *remaining == 0 {
+			return nil, ErrCapacity
+		}
+		*remaining--
+		visited[alias] = true
+		*query, err = question(alias, query.Type)
+		if err != nil {
+			return nil, err
 		}
 	}
+}
+
+func checkTerminalPolicy(current *operation, message *dnsmessage.Message, query dnsmessage.Question) error {
+	policy, owned := dnswire.Policy(current.ctx)
+	if !owned || policy.Recursive(message, query) {
+		return nil
+	}
+	err := fmt.Errorf("%w: terminal alias data lacks recursive capability", ErrUnavailable)
+	if policy.Failed != nil && len(current.meta.Answers) > 0 {
+		policy.Failed(current.meta.Answers[len(current.meta.Answers)-1].Server, err)
+	}
+	return err
 }
 
 func hostPolicyFailure(err error) bool {
@@ -133,21 +154,60 @@ func familyEvidence(err error) error {
 // require complete family outcomes by error category and select IPv6 first.
 // Lifecycle, namespace and capacity failures still reject the whole result.
 // One pool, deadline and alias budget cover the whole operation.
-func (client *Client) LookupHost(ctx context.Context, name string) (result HostResult, err error) {
-	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_lookup_host")
-	defer func() { observed(err) }()
-	initial, current, err := client.startLookup(ctx, name, dnsmessage.TypeA, "lookup_host")
+func (client *Client) LookupHost(ctx context.Context, name string) (HostResult, error) {
+	var result HostResult
+	err := client.runLookup(ctx, name, "lookup_host", dnsmessage.TypeA, 0, func(current *operation, name string) error {
+		value, err := client.lookupHost(current, name)
+		result = value
+		return err
+	})
 	if err != nil {
 		return HostResult{}, err
 	}
+	return result, nil
+}
+
+// LookupSRV preserves wire priority/weight/port and does not resolve targets.
+func (client *Client) LookupSRV(ctx context.Context, name string) (SRVResult, error) {
+	var result SRVResult
+	err := client.runLookup(ctx, name, "lookup_srv", dnsmessage.TypeSRV, dnsmessage.TypeSRV, func(current *operation, name string) error {
+		value, err := client.lookupSRV(current, name)
+		result = value
+		return err
+	})
+	if err != nil {
+		return SRVResult{}, err
+	}
+	return result, nil
+}
+
+func (client *Client) runLookup(
+	ctx context.Context,
+	name, stage string,
+	admissionKind, finishKind dnsmessage.Type,
+	lookup func(*operation, string) error,
+) error {
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_"+stage)
+	var err error
+	defer func() { observed(err) }()
+	initial, current, err := client.startLookup(ctx, name, admissionKind, stage)
+	if err != nil {
+		return err
+	}
 	started := time.Now()
-	defer func() {
-		err = client.complete(current, err)
-		if err != nil {
-			result = HostResult{}
-		}
-		client.finish(current, "lookup_host", 0, started, err)
+	// Complete and finish before returning the final error to the caller
+	// and to the outer operation observer.
+	func() {
+		defer func() {
+			err = client.complete(current, err)
+			client.finish(current, stage, finishKind, started, err)
+		}()
+		err = lookup(current, initial.Name.String())
 	}()
+	return err
+}
+
+func (client *Client) lookupHost(current *operation, name string) (HostResult, error) {
 	remaining := client.options.MaxAliases
 	firstKind, secondKind := dnsmessage.TypeA, dnsmessage.TypeAAAA
 	if current.hostPolicy.Preference == PreferIPv6 {
@@ -155,7 +215,7 @@ func (client *Client) LookupHost(ctx context.Context, name string) (result HostR
 	}
 	current.hostKind = firstKind
 	current.hostFailures = make(map[*endpoint]uint64)
-	first, canonicalFirst, errFirst := client.lookup(current, initial.Name.String(), firstKind, &remaining)
+	first, canonicalFirst, errFirst := client.lookup(current, name, firstKind, &remaining)
 	if hostPolicyFailure(errFirst) {
 		return HostResult{}, errFirst
 	}
@@ -165,40 +225,63 @@ func (client *Client) LookupHost(ctx context.Context, name string) (result HostR
 			current.hostAnswers[endpoint.server] = true
 		}
 	}
-	second, canonicalSecond, errSecond := client.lookup(current, initial.Name.String(), secondKind, &remaining)
+	second, canonicalSecond, errSecond := client.lookup(current, name, secondKind, &remaining)
 	if hostPolicyFailure(errSecond) {
 		return HostResult{}, errSecond
 	}
-	canonical := canonicalFirst
 	if errFirst != nil && errSecond != nil {
-		if !errors.Is(errFirst, ErrNoData) && !errors.Is(errFirst, ErrNotFound) ||
-			!errors.Is(errSecond, ErrNoData) && !errors.Is(errSecond, ErrNotFound) {
-			return HostResult{}, errors.Join(familyEvidence(errFirst), familyEvidence(errSecond))
-		}
-		if errors.Is(errFirst, ErrNotFound) != errors.Is(errSecond, ErrNotFound) || canonicalFirst != canonicalSecond {
-			return HostResult{}, familyConflict(errFirst, errSecond)
-		}
-		return HostResult{}, errors.Join(errFirst, errSecond)
+		return HostResult{}, failedHostFamilies(canonicalFirst, canonicalSecond, errFirst, errSecond)
 	}
-	if errFirst != nil || errSecond != nil {
-		// Query issues retain endpoint evidence; also retain errors from alias
-		// processing, which may occur after a successful wire question.
-		kind, cause := secondKind, errSecond
-		if errFirst != nil {
-			kind, cause, canonical = firstKind, errFirst, canonicalSecond
+	canonical := canonicalFirst
+	switch {
+	case errFirst != nil:
+		canonical = canonicalSecond
+		if partialErr := retainPartialFamily(current, firstKind, errFirst); partialErr != nil {
+			return HostResult{}, partialErr
 		}
-		if current.hostPolicy.rejects(cause) {
-			if errors.Is(cause, ErrNotFound) {
-				return HostResult{}, familyConflict(cause)
-			}
-			return HostResult{}, cause
+	case errSecond != nil:
+		if partialErr := retainPartialFamily(current, secondKind, errSecond); partialErr != nil {
+			return HostResult{}, partialErr
 		}
-		current.meta.Issues = append(current.meta.Issues, Failure{Stage: "partial_family", Kind: kind, Cause: familyEvidence(cause)})
-	} else if canonicalFirst != canonicalSecond {
+	case canonicalFirst != canonicalSecond:
 		return HostResult{}, familyConflict()
 	}
+	addresses, err := hostAddresses(append(first, second...), client.options.MaxAddresses)
+	if err != nil {
+		return HostResult{}, err
+	}
+	return HostResult{Addresses: addresses, Canonical: canonical, Metadata: current.meta}, nil
+}
+
+func failedHostFamilies(first, second string, firstErr, secondErr error) error {
+	firstNotFound, secondNotFound := errors.Is(firstErr, ErrNotFound), errors.Is(secondErr, ErrNotFound)
+	firstNegative := errors.Is(firstErr, ErrNoData) || firstNotFound
+	secondNegative := errors.Is(secondErr, ErrNoData) || secondNotFound
+	if !firstNegative || !secondNegative {
+		return errors.Join(familyEvidence(firstErr), familyEvidence(secondErr))
+	}
+	if firstNotFound != secondNotFound || first != second {
+		return familyConflict(firstErr, secondErr)
+	}
+	return errors.Join(firstErr, secondErr)
+}
+
+func retainPartialFamily(current *operation, kind dnsmessage.Type, cause error) error {
+	if current.hostPolicy.rejects(cause) {
+		if errors.Is(cause, ErrNotFound) {
+			return familyConflict(cause)
+		}
+		return cause
+	}
+	// Query issues retain endpoint evidence; also retain errors from alias
+	// processing, which may occur after a successful wire question.
+	current.meta.Issues = append(current.meta.Issues, Failure{Stage: "partial_family", Kind: kind, Cause: familyEvidence(cause)})
+	return nil
+}
+
+func hostAddresses(records []dnsmessage.Resource, limit int) ([]netip.Addr, error) {
 	var addresses []netip.Addr
-	for _, record := range append(first, second...) {
+	for _, record := range records {
 		var address netip.Addr
 		switch body := record.Body.(type) {
 		case *dnsmessage.AResource:
@@ -206,40 +289,25 @@ func (client *Client) LookupHost(ctx context.Context, name string) (result HostR
 		case *dnsmessage.AAAAResource:
 			address = netip.AddrFrom16(body.AAAA)
 		default:
-			return HostResult{}, ErrMalformed
+			return nil, ErrMalformed
 		}
 		if !slices.Contains(addresses, address) {
 			addresses = append(addresses, address)
 		}
-		if len(addresses) > client.options.MaxAddresses {
-			return HostResult{}, ErrCapacity
+		if len(addresses) > limit {
+			return nil, ErrCapacity
 		}
 	}
-	return HostResult{Addresses: addresses, Canonical: canonical, Metadata: current.meta}, nil
+	return addresses, nil
 }
 
-// LookupSRV preserves wire priority/weight/port and does not resolve targets.
-func (client *Client) LookupSRV(ctx context.Context, name string) (result SRVResult, err error) {
-	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_lookup_srv")
-	defer func() { observed(err) }()
-	initial, current, err := client.startLookup(ctx, name, dnsmessage.TypeSRV, "lookup_srv")
-	if err != nil {
-		return SRVResult{}, err
-	}
-	started := time.Now()
-	defer func() {
-		err = client.complete(current, err)
-		if err != nil {
-			result = SRVResult{}
-		}
-		client.finish(current, "lookup_srv", dnsmessage.TypeSRV, started, err)
-	}()
+func (client *Client) lookupSRV(current *operation, name string) (SRVResult, error) {
 	remaining := client.options.MaxAliases
-	records, canonical, err := client.lookup(current, initial.Name.String(), dnsmessage.TypeSRV, &remaining)
+	records, canonical, err := client.lookup(current, name, dnsmessage.TypeSRV, &remaining)
 	if err != nil {
 		return SRVResult{}, err
 	}
-	result.Records = make([]*net.SRV, 0, len(records))
+	result := SRVResult{Records: make([]*net.SRV, 0, len(records))}
 	disabled := false
 	for _, record := range records {
 		body, ok := record.Body.(*dnsmessage.SRVResource)

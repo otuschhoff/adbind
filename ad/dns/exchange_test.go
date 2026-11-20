@@ -14,7 +14,7 @@ import (
 )
 
 func TestDNSExchangeIdentifiesElectedServerAndTCPFallback(t *testing.T) {
-	f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
+	f := newWireFixture(t, func(_ context.Context, request wireRequest) ([]byte, error) {
 		// A successful exchange must span a native Windows clock tick.
 		time.Sleep(20 * time.Millisecond)
 		if request.Server == serverOne {

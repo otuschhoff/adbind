@@ -63,8 +63,9 @@ func TestHostPoliciesSelectPurposeAndPreference(t *testing.T) {
 				t.Fatal("preference did not change wire question order", first)
 			}
 			nextRequest(t, f)
-			if result, err := client.LookupHost(ctx, "broken.test"); !errors.Is(err, dns.ErrMalformed) || len(result.Addresses) != 0 {
-				t.Fatal("purpose did not select strict malformed policy", result, err)
+			strict, strictErr := client.LookupHost(ctx, "broken.test")
+			if !errors.Is(strictErr, dns.ErrMalformed) || len(strict.Addresses) != 0 {
+				t.Fatal("purpose did not select strict malformed policy", strict, strictErr)
 			}
 			other := dns.PurposeApplication
 			if purpose == other {

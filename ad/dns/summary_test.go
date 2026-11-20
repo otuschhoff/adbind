@@ -89,7 +89,7 @@ func TestSummaryCountsStartedLoserAndFallbackAfterDrain(t *testing.T) {
 		}
 	})
 	started := time.Now()
-	done := startQuery(client, t.Context(), "race.example.test", dnsmessage.TypeA)
+	done := startAQuery(t.Context(), client, "race.example.test")
 	waitSignal(t, loserFinishing, "canceled losing attempt")
 	select {
 	case event := <-summaries:
@@ -223,18 +223,7 @@ func TestSummaryNegativeConsensusAndFailures(t *testing.T) {
 				if len(event.Responses) != 0 {
 					t.Fatal("unelected refusal exposed as winner", event)
 				}
-				var responses int
-				for _, trace := range traces.snapshot() {
-					if trace.Kind == observe.ExchangeTrace && trace.Phase == observe.TraceCompleted {
-						if !trace.Response || trace.Outcome != observe.Success || trace.Address != "pipe" {
-							t.Fatal("negative/error DNS reply confused with failed transport", trace)
-						}
-						responses++
-					}
-				}
-				if responses != 2 {
-					t.Fatal("responses counted more than once", responses)
-				}
+				requireNegativeReplyTraces(t, traces.snapshot())
 			} else if len(event.Responses) != 2 || event.Responses[0].Server == event.Responses[1].Server ||
 				event.Responses[0].RCode != test.code || event.Responses[0].Address != "pipe" {
 				t.Fatal("negative contributors lost", event)
@@ -243,10 +232,27 @@ func TestSummaryNegativeConsensusAndFailures(t *testing.T) {
 	}
 }
 
+func requireNegativeReplyTraces(t *testing.T, traces []observe.TraceEvent) {
+	t.Helper()
+	var responses int
+	for _, trace := range traces {
+		if trace.Kind != observe.ExchangeTrace || trace.Phase != observe.TraceCompleted {
+			continue
+		}
+		if !trace.Response || trace.Outcome != observe.Success || trace.Address != "pipe" {
+			t.Fatal("negative/error DNS reply confused with failed transport", trace)
+		}
+		responses++
+	}
+	if responses != 2 {
+		t.Fatal("responses counted more than once", responses)
+	}
+}
+
 func TestSummaryTransportFailureCancellationAndDeadline(t *testing.T) {
 	for _, mode := range []string{"dial_failure", "malformed", "canceled", "deadline"} {
 		t.Run(mode, func(t *testing.T) {
-			f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
+			f := newWireFixture(t, func(ctx context.Context, _ wireRequest) ([]byte, error) {
 				if mode == "malformed" {
 					return []byte{0}, nil
 				}
@@ -269,13 +275,14 @@ func TestSummaryTransportFailureCancellationAndDeadline(t *testing.T) {
 			})
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			done := startQuery(client, ctx, "failure.example.test", dnsmessage.TypeA)
+			done := startAQuery(ctx, client, "failure.example.test")
 			want := dns.SummaryFailed
-			if mode == "canceled" {
+			switch mode {
+			case "canceled":
 				nextRequest(t, f)
 				cancel()
 				want = dns.SummaryCanceled
-			} else if mode == "deadline" {
+			case "deadline":
 				want = dns.SummaryDeadline
 			}
 			if result := finishQuery(t, done); result.err == nil {
@@ -288,9 +295,10 @@ func TestSummaryTransportFailureCancellationAndDeadline(t *testing.T) {
 			}
 			var attempts int
 			expected := observe.Failed
-			if mode == "canceled" {
+			switch mode {
+			case "canceled":
 				expected = observe.Canceled
-			} else if mode == "deadline" {
+			case "deadline":
 				expected = observe.Deadline
 			}
 			for _, event := range traces.snapshot() {
@@ -321,7 +329,7 @@ func TestSummaryRejectedAdmissionAndCapacity(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	done := startQuery(client, ctx, "busy.example.test", dnsmessage.TypeA)
+	done := startAQuery(ctx, client, "busy.example.test")
 	nextRequest(t, f)
 	if _, err := client.Query(t.Context(), "capacity.example.test", dnsmessage.TypeA); !errors.Is(err, dns.ErrCapacity) {
 		t.Fatal(err)

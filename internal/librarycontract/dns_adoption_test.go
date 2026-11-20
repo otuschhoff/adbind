@@ -252,10 +252,39 @@ func TestDNSHistoricalADDNSDeclarationsPreserveTypeChanges(t *testing.T) {
 }
 
 func historicalDNSDeclaration(declaration string) (string, error) {
+	const receiver = "func (client *Client) "
+	for _, signature := range [...]struct {
+		method string
+		result string
+	}{
+		{method: "Query(ctx context.Context, name string, kind dnsmessage.Type)", result: "Result"},
+		{method: "LookupHost(ctx context.Context, name string)", result: "HostResult"},
+		{method: "LookupSRV(ctx context.Context, name string)", result: "SRVResult"},
+	} {
+		prefix := receiver + signature.method
+		if declaration == prefix+" ("+signature.result+", error)" {
+			return prefix + " (result " + signature.result + ", err error)", nil
+		}
+	}
 	if !strings.HasPrefix(declaration, "type Options struct {") {
 		return declaration, nil
 	}
 	return historicalOptionsDeclaration(declaration, "Hooks", "observe.Hooks")
+}
+
+func TestDNSHistoricalDeclarationsPreserveTypeChanges(t *testing.T) {
+	t.Parallel()
+
+	for _, changed := range []string{
+		"func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (*Result, error)",
+		"func (client *Client) LookupHost(ctx context.Context, name string) (HostResult, bool)",
+		"func (client *Client) LookupSRV(ctx context.Context, name string) (HostResult, error)",
+	} {
+		got, err := historicalDNSDeclaration(changed)
+		if err != nil || got != changed {
+			t.Fatalf("changed method %q must remain visible: got %q, err %v", changed, got, err)
+		}
+	}
 }
 
 func historicalOptionsDeclaration(declaration, fieldName, fieldType string) (string, error) {
@@ -343,7 +372,8 @@ func TestDNSSharedMechanicsDelegation(t *testing.T) {
 		{"pkg/dns/resolver.go", "LookupSRV", "r.lookupWireSRV"},
 		{"pkg/dns/resolver.go", "LookupAddr", "r.lookupWireAddr"},
 		{"pkg/dns/wire.go", "exchangeWire", "core.Exchange"},
-		{"ad/dns/client.go", "query", "dnswire.Race"},
+		{"ad/dns/client.go", "query", "client.raceQuestion"},
+		{"ad/dns/client.go", "raceQuestion", "dnswire.Race"},
 		{"ad/dns/lookup.go", "answerData", "dnswire.Answers"},
 		{"ad/internal/dnsclient/wire.go", "lookupWireTiers", "dnswire.Race"},
 		{"ad/internal/dnsclient/wire.go", "Exchange", "exchange"},

@@ -21,6 +21,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
+// Defaults used for zero-valued optional limits in Options.
 const (
 	DefaultTimeout           = 5 * time.Second
 	DefaultAttemptTimeout    = 2 * time.Second
@@ -34,6 +35,7 @@ const (
 	DefaultMaxMessageBytes   = 65535
 )
 
+// Sentinel errors classify DNS configuration, lookup, and lifecycle failures.
 var (
 	ErrInvalidOptions    = dnswire.ErrInvalidOptions
 	ErrCapacity          = dnswire.ErrCapacity
@@ -84,6 +86,7 @@ type Event struct {
 	Err        error
 }
 
+// Failure identifies the stage, question type, and endpoint associated with a cause.
 type Failure struct {
 	Stage  string
 	Kind   dnsmessage.Type
@@ -97,23 +100,27 @@ func (failure *Failure) Error() string {
 
 func (failure *Failure) Unwrap() error { return failure.Cause }
 
+// Metadata carries the endpoint generation, accepted answers, and retained issues.
 type Metadata struct {
 	Generation uint64
 	Answers    []Answer
 	Issues     []Failure
 }
 
+// Answer attributes an accepted response to an endpoint and generation.
 type Answer struct {
 	Server     netip.AddrPort
 	Kind       dnsmessage.Type
 	Generation uint64
 }
 
+// Result contains a raw question response and its provenance.
 type Result struct {
 	Message *dnsmessage.Message
 	Metadata
 }
 
+// HostResult contains resolved addresses and the terminal name after alias resolution.
 type HostResult struct {
 	Addresses []netip.Addr
 	Canonical string
@@ -121,18 +128,21 @@ type HostResult struct {
 	Metadata
 }
 
+// SRVResult contains service records and the terminal name after alias resolution.
 type SRVResult struct {
 	Records   []*net.SRV
 	Canonical string
 	Metadata
 }
 
+// EndpointState describes the failure count and retry eligibility of a server.
 type EndpointState struct {
 	Server      netip.AddrPort
 	Failures    uint32
 	NextAttempt time.Time
 }
 
+// Snapshot captures the client's endpoint and activity state at one point in time.
 type Snapshot struct {
 	Generation       uint64
 	Closed           bool

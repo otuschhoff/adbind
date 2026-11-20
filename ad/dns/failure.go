@@ -35,9 +35,9 @@ func failureKind(err error, message *dnsmessage.Message) string {
 			return "refused"
 		case dnsmessage.RCodeServerFailure:
 			return "servfail"
-		default:
-			return "unusable_response"
+		case dnsmessage.RCodeSuccess, dnsmessage.RCodeFormatError, dnsmessage.RCodeNameError, dnsmessage.RCodeNotImplemented:
 		}
+		return "unusable_response"
 	}
 	var network net.Error
 	if errors.As(err, &network) && network.Timeout() {

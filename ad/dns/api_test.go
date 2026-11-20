@@ -16,6 +16,9 @@ var _ interface {
 	Query(context.Context, string, dnsmessage.Type) (dns.Result, error)
 	LookupHost(context.Context, string) (dns.HostResult, error)
 	LookupSRV(context.Context, string) (dns.SRVResult, error)
+} = (*dns.Client)(nil)
+
+var _ interface {
 	SetServers([]netip.AddrPort) error
 	Snapshot() dns.Snapshot
 	Close(context.Context) error
@@ -70,8 +73,8 @@ func TestMappedInvalidDNSEndpoints(t *testing.T) {
 	for _, server := range []string{"[::ffff:0.0.0.0]:53", "[::ffff:224.0.0.1]:53"} {
 		client, err := dns.New(dns.Options{Servers: []netip.AddrPort{netip.MustParseAddrPort(server)}})
 		if client != nil {
-			if err := client.Close(t.Context()); err != nil {
-				t.Fatal(err)
+			if closeErr := client.Close(t.Context()); closeErr != nil {
+				t.Fatal(closeErr)
 			}
 		}
 		if !errors.Is(err, dns.ErrInvalidOptions) {
