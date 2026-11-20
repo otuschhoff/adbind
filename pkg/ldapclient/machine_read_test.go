@@ -6,6 +6,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 )
 
@@ -24,8 +25,10 @@ func TestMachineReadRejectsUnboundedAndAnonymousSessions(t *testing.T) {
 		searches.Add(1)
 		return ldaptest.Search(packet)
 	})
-	client, err := NewADClientContext(t.Context(), Config{Server: server.URL, Dialer: server,
-		Trust: server.Trust, Isolated: true, ProxySearch: true, AllowAnonymousRootBind: true})
+	client, err := NewADClientContext(t.Context(), Config{
+		Server: server.URL, Dialer: server,
+		Trust: server.Trust, Isolated: true, ProxySearch: true, AllowAnonymousRootBind: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

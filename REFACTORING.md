@@ -2183,6 +2183,15 @@ target. The policy is unchanged and the gate remains blocking. Offline
 shuffled tests, three shuffled race passes, vet, and Windows amd64 compile-only
 checks passed for the join package.
 
+The batch from `c2b19da` closed 50 more formatter findings across
+[LDAP client](pkg/ldapclient), [cache](pkg/ldapcache), and [query](pkg/ldapquery):
+33 GCI and 17 gofumpt in 39 files. Uncapped blocking-profile counts fell from
+9,126 to 9,076 on Linux and from 7,657 to 7,608 on Windows amd64. The 49 Windows
+closures overlap the Linux set; neither target gained findings after accounting
+for shifted line numbers. All three packages passed offline shuffled tests,
+three shuffled race passes, vet, and Windows amd64 compile-only checks.
+The blocking policy is unchanged, and the remaining findings still fail the gate.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

@@ -28,8 +28,13 @@ func TestPolicyDefaultsAndBoundaries(t *testing.T) {
 		}
 	}
 	for _, policy := range []Policy{
-		{TTL: -1}, {TTL: time.Second - 1}, {MaxEntries: -1},
-		{MaxBytes: -1}, {MaxBytes: 4095}, {MaxRecordBytes: -1}, {MaxRecordBytes: 1023},
+		{TTL: -1},
+		{TTL: time.Second - 1},
+		{MaxEntries: -1},
+		{MaxBytes: -1},
+		{MaxBytes: 4095},
+		{MaxRecordBytes: -1},
+		{MaxRecordBytes: 1023},
 		{MaxBytes: 4096, MaxRecordBytes: 4097},
 		{MaxBytes: 4096}, // A defaulted record cap must still fit the explicit pool.
 	} {

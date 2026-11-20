@@ -80,7 +80,6 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 	}()
 
 	wg.Wait()
-
 }
 
 func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (string, error) {

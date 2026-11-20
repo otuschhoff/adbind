@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -1167,7 +1168,6 @@ func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
 // bindGSSAPIWithAuthenticator performs GSSAPI bind using the refactored Kerberos authenticator.
 // This is a bridge function that adapts the new interface to the legacy LDAP connection.
 func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost string, authenticator krb5.Authenticator) error {
-
 	logging.Infof("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", config.DNSDomain)
 	if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
 		return fmt.Errorf("kerberos keytab/principal required for GSSAPI bind")

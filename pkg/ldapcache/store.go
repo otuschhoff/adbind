@@ -10,14 +10,17 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
-const ldapObjectPrefix = "ldap:obj:v2:"
-const ldapIndexPrefix = "ldap:idx:v2:"
+const (
+	ldapObjectPrefix = "ldap:obj:v2:"
+	ldapIndexPrefix  = "ldap:idx:v2:"
+)
 
 const (
 	RecordTTL      = 5 * time.Minute

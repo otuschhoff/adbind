@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
 	ldapread "github.com/otuschhoff/adbind/ad/compat/ldapread"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
@@ -165,8 +166,10 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username)),
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
-			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
+		[]string{
+			"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
+			"loginShell", "objectSid", "cn", "displayName", "distinguishedName",
+		},
 		nil,
 	)
 
@@ -204,8 +207,10 @@ func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=user)(uidNumber=%d))", uid),
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
-			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
+		[]string{
+			"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
+			"loginShell", "objectSid", "cn", "displayName", "distinguishedName",
+		},
 		nil,
 	)
 
@@ -313,8 +318,10 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		"(&(objectClass=user)(uidNumber=*))",
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
-			"loginShell", "objectSid", "cn", "displayName", "distinguishedName", "objectClass", "objectCategory"},
+		[]string{
+			"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
+			"loginShell", "objectSid", "cn", "displayName", "distinguishedName", "objectClass", "objectCategory",
+		},
 		nil,
 	)
 
