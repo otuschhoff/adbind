@@ -30,34 +30,38 @@ func (locator *Locator) records(records []*net.SRV, role Role, local bool) ([]En
 			unavailable = true
 			continue
 		}
-		host := normalizeName(record.Target)
-		if _, ipErr := netip.ParseAddr(host); !validName(host) || ipErr == nil || record.Port == 0 {
-			return nil, fmt.Errorf("invalid discovery SRV target %q or port %d", record.Target, record.Port)
+		endpoint, err := endpointFromSRV(record, role, local)
+		if err != nil {
+			return nil, err
 		}
-		endpoint := Endpoint{FQDN: host, Port: record.Port, Role: role, Priority: record.Priority, Weight: record.Weight, LocalSite: local}
 		key := endpoint.Address()
 		exact := key + "|" + strconv.Itoa(int(record.Priority)) + "|" + strconv.Itoa(int(record.Weight))
 		if seen[exact] {
 			continue
 		}
 		seen[exact] = true
-		if index, exists := indices[key]; exists {
-			previous := &result[index]
-			switch {
-			case endpoint.Priority < previous.Priority:
-				*previous = endpoint
-			case endpoint.Priority == previous.Priority:
-				weight := uint32(previous.Weight) + uint32(endpoint.Weight)
-				if weight > 65535 {
-					return nil, fmt.Errorf("%w: aggregated SRV weight exceeds uint16", ErrCapacity)
-				}
-				previous.Weight = uint16(weight)
-			}
-		} else {
+		index, exists := indices[key]
+		if !exists {
 			indices[key] = len(result)
 			result = append(result, endpoint)
+			continue
+		}
+		if combineErr := combineRecord(&result[index], endpoint); combineErr != nil {
+			return nil, combineErr
 		}
 	}
+	return validateSRVAvailability(result, unavailable)
+}
+
+func endpointFromSRV(record *net.SRV, role Role, local bool) (Endpoint, error) {
+	host := normalizeName(record.Target)
+	if _, ipErr := netip.ParseAddr(host); !validName(host) || ipErr == nil || record.Port == 0 {
+		return Endpoint{}, fmt.Errorf("invalid discovery SRV target %q or port %d", record.Target, record.Port)
+	}
+	return Endpoint{FQDN: host, Port: record.Port, Role: role, Priority: record.Priority, Weight: record.Weight, LocalSite: local}, nil
+}
+
+func validateSRVAvailability(result []Endpoint, unavailable bool) ([]Endpoint, error) {
 	if unavailable && len(result) != 0 {
 		return nil, errors.New("SRV service-unavailable target mixed with controllers")
 	}
@@ -65,6 +69,20 @@ func (locator *Locator) records(records []*net.SRV, role Role, local bool) ([]En
 		return nil, ErrNotFound
 	}
 	return result, nil
+}
+
+func combineRecord(previous *Endpoint, endpoint Endpoint) error {
+	switch {
+	case endpoint.Priority < previous.Priority:
+		*previous = endpoint
+	case endpoint.Priority == previous.Priority:
+		weight := uint32(previous.Weight) + uint32(endpoint.Weight)
+		if weight > 65535 {
+			return fmt.Errorf("%w: aggregated SRV weight exceeds uint16", ErrCapacity)
+		}
+		previous.Weight = uint16(weight)
+	}
+	return nil
 }
 
 func mergeEndpoints(domain, local []Endpoint) []Endpoint {
@@ -96,36 +114,18 @@ func (locator *Locator) resolve(ctx context.Context, endpoints []Endpoint) ([]En
 	for _, endpoint := range endpoints {
 		answer := resolved[endpoint.FQDN]
 		err := answer.Err
-		if err == nil && len(answer.Addresses) > MaxAddresses {
-			err = fmt.Errorf("%w: addresses for %s exceed %d", ErrCapacity, endpoint.FQDN, MaxAddresses)
-		}
 		if err == nil {
-			seen := make(map[netip.Addr]bool)
-			for _, text := range answer.Addresses {
-				address, parseErr := netip.ParseAddr(text)
-				if parseErr != nil {
-					err = fmt.Errorf("invalid address for %s: %w", endpoint.FQDN, parseErr)
-					break
-				}
-				address = address.Unmap()
-				if !seen[address] {
-					seen[address] = true
-					endpoint.Addresses = append(endpoint.Addresses, address)
-				}
-			}
-			if len(endpoint.Addresses) == 0 && err == nil {
-				err = fmt.Errorf("%w: no addresses for %s", ErrNotFound, endpoint.FQDN)
-			}
+			err = addResolvedAddresses(&endpoint, answer.Addresses)
 		}
 		if err != nil {
 			failures = append(failures, err)
 			issues = append(issues, Issue{Stage: "host-address", Err: fmt.Errorf("%s: %w", endpoint.FQDN, err)})
-		} else {
-			result = append(result, endpoint)
+			continue
 		}
+		result = append(result, endpoint)
 	}
-	if ctx.Err() != nil {
-		return nil, issues, ctx.Err()
+	if err := discoveryContextErr(ctx); err != nil {
+		return nil, issues, err
 	}
 	for _, failure := range failures {
 		if errors.Is(failure, ErrCapacity) {
@@ -136,6 +136,28 @@ func (locator *Locator) resolve(ctx context.Context, endpoints []Endpoint) ([]En
 		return nil, issues, errors.Join(append([]error{ErrNotFound}, failures...)...)
 	}
 	return result, issues, nil
+}
+
+func addResolvedAddresses(endpoint *Endpoint, addresses []string) error {
+	if len(addresses) > MaxAddresses {
+		return fmt.Errorf("%w: addresses for %s exceed %d", ErrCapacity, endpoint.FQDN, MaxAddresses)
+	}
+	seen := make(map[netip.Addr]bool)
+	for _, text := range addresses {
+		address, err := netip.ParseAddr(text)
+		if err != nil {
+			return fmt.Errorf("invalid address for %s: %w", endpoint.FQDN, err)
+		}
+		address = address.Unmap()
+		if !seen[address] {
+			seen[address] = true
+			endpoint.Addresses = append(endpoint.Addresses, address)
+		}
+	}
+	if len(endpoint.Addresses) == 0 {
+		return fmt.Errorf("%w: no addresses for %s", ErrNotFound, endpoint.FQDN)
+	}
+	return nil
 }
 
 func (locator *Locator) publish(ctx context.Context, role Role, endpoints []Endpoint, issues []Issue, site string) {

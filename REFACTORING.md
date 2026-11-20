@@ -2352,6 +2352,12 @@ exceptions keep the existing function-valued exports assignable. Type
 aliases, cache constants, and the error sentinel remain unchanged; the
 adapter still delegates to the shared resolver.
 
+The top-level SDK discovery follow-up cleared 52 baseline findings in
+`ad/discovery` on Linux and Windows amd64. Resolver setup, domain and
+site lookup, and address validation were separated without changing the
+public API or selection policy. The discovery subpackages are separate
+batches.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

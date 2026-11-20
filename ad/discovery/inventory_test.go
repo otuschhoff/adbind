@@ -117,6 +117,10 @@ func TestInventoryIsReadOnlyOwnedAndReportsAdvertisementsRetirement(t *testing.T
 		t.Fatal(err)
 	}
 	mu.Lock()
+	if len(events) == 0 {
+		mu.Unlock()
+		t.Fatal("expected inventory events after refresh")
+	}
 	last := events[len(events)-1]
 	firstAdvertisement := events[0]
 	mu.Unlock()
@@ -134,6 +138,10 @@ func TestInventoryIsReadOnlyOwnedAndReportsAdvertisementsRetirement(t *testing.T
 		t.Fatal(err)
 	}
 	mu.Lock()
+	if len(events) == 0 {
+		mu.Unlock()
+		t.Fatal("expected inventory events after address replacement")
+	}
 	replaced := events[len(events)-1]
 	mu.Unlock()
 	if !replaced.Published || len(replaced.Retired) != 1 || len(replaced.Current.Candidates) != 1 ||
