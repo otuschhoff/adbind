@@ -3144,6 +3144,23 @@ including the legacy wire suite, Go diagnostics, scoped vet, Linux command
 builds, Windows amd64 compile-only tests, and Linux/Windows changed-line
 lint passed.
 
+#### Deduplicate equivalent supplementary group DNs
+
+At `8e98134`, the [supplementary group lookup](pkg/sidlookup/lookup.go)
+could validate two spellings of the same group DN, then report a GID
+conflict because deduplication compared the raw strings. Deduplication
+now uses the same parsed DN comparison as reply validation. Distinct
+groups sharing a GID still return `ErrAmbiguousMapping`. Search order
+and counts are unchanged.
+
+The [offline regression](pkg/sidlookup/lookup_test.go) reproduced the
+false conflict and verifies one returned GID, two membership reads,
+and one reverse query after the initial user search. The existing
+wire test still rejects a genuine conflict. Affected shuffled normal
+and race suites, twenty focused race repetitions, Go diagnostics,
+scoped vet, Linux command builds, Windows amd64 compile-only tests,
+and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
