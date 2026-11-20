@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
@@ -304,6 +305,81 @@ func TestReadRefreshIdentityChecksBaseReplies(t *testing.T) {
 			checkRefreshIdentity(t, id, usn, err, tt.wantSuccess)
 			if searches := count(); searches != len(tt.replies) {
 				t.Errorf("searches = %d, want %d", searches, len(tt.replies))
+			}
+		})
+	}
+}
+
+func TestReadRefreshIdentityRejectsAmbiguousScalars(t *testing.T) {
+	t.Parallel()
+	const base = "DC=example,DC=test"
+	const service = "CN=NTDS Settings,CN=dc," + base
+	const usn = "highestCommittedUSN"
+	const naming = "defaultNamingContext"
+	const invocation = "invocationId"
+	const serviceName = "dsServiceName"
+	for _, tt := range []struct {
+		name     string
+		field    string
+		fallback bool
+	}{
+		{name: "USN", field: usn, fallback: false},
+		{name: "naming context", field: naming, fallback: false},
+		{name: "direct invocation", field: invocation, fallback: false},
+		{name: "service name", field: serviceName, fallback: false},
+		{name: "fallback invocation", field: invocation, fallback: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			attrs := map[string][]string{usn: {"10"}, naming: {base}, invocation: {"inv"}}
+			if tt.fallback || tt.field == serviceName {
+				delete(attrs, invocation)
+				attrs[serviceName] = []string{service}
+			}
+			root := ldap.NewEntry("", attrs)
+			replies := []*ldap.SearchResult{{Entries: []*ldap.Entry{root}, Referrals: nil, Controls: nil}}
+			target := root
+			if tt.fallback {
+				target = ldap.NewEntry(service, map[string][]string{invocation: {"inv"}})
+				replies = append(replies, &ldap.SearchResult{Entries: []*ldap.Entry{target}, Referrals: nil, Controls: nil})
+			}
+			conflict := ldap.NewEntryAttribute(strings.ToUpper(tt.field), []string{"conflict"})
+			target.Attributes = append(target.Attributes, conflict)
+			search, count := identityTestSearcher(t, replies, service)
+			id, value, err := readRefreshIdentity(t.Context(), search, base)
+			checkRefreshIdentity(t, id, value, err, false)
+			if !errors.Is(err, ldapattr.ErrAmbiguousMapping) || count() != len(replies) {
+				t.Errorf("error = %v, searches = %d; want ambiguous %s after %d searches", err, count(), tt.field, len(replies))
+			}
+		})
+	}
+}
+
+func TestReadRefreshIdentityInvocationBytes(t *testing.T) {
+	t.Parallel()
+	const base = "DC=example,DC=test"
+	for _, tt := range []struct {
+		name    string
+		option  string
+		wantID  string
+		wantUSN uint64
+		wantErr error
+	}{
+		{name: "binary scalar", option: "", wantID: "00ff80", wantUSN: 10, wantErr: nil},
+		{name: "ranged invocation", option: ";binary;RANGE=0-*", wantID: "", wantUSN: 0, wantErr: ldapattr.ErrInvalidMapping},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := ldap.NewEntry("", map[string][]string{refreshHighestUSN: {"10"}, refreshNamingContext: {base}})
+			root.Attributes = append(root.Attributes, &ldap.EntryAttribute{
+				Name: refreshInvocationID + tt.option, Values: nil, ByteValues: [][]byte{{0, 0xff, 0x80}},
+			})
+			replies := []*ldap.SearchResult{{Entries: []*ldap.Entry{root}, Referrals: nil, Controls: nil}}
+			search, count := identityTestSearcher(t, replies, "")
+			id, usn, err := readRefreshIdentity(t.Context(), search, base)
+			if id != tt.wantID || usn != tt.wantUSN || !errors.Is(err, tt.wantErr) || count() != 1 {
+				t.Errorf("identity = %q, %d, %v in %d searches; want %q, %d, %v in one", id, usn, err, count(),
+					tt.wantID, tt.wantUSN, tt.wantErr)
 			}
 		})
 	}
