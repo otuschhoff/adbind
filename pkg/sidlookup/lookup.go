@@ -211,7 +211,8 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 // Alias memberships are domain-local security groups (groupType 0x80000004).
 // Replies with continuation references or ranged or ambiguous groupType values
 // cannot establish the complete alias set.
-// A SID returned for different group DNs is ambiguous.
+// Qualifying groups must have an unranged objectSid; a SID returned for
+// different group DNs is ambiguous.
 func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 	targetSID, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -265,6 +266,7 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 	const (
 		groupTypeSecurityEnabled = uint32(0x80000000)
 		groupTypeDomainLocal     = uint32(0x00000004)
+		objectSID                = "objectSid"
 	)
 
 	seen := make(map[string]*ldap.Entry, len(result.Entries))
@@ -296,15 +298,18 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 			continue
 		}
 
+		if err := ldapattr.RejectRangedAttributes(entry, objectSID); err != nil {
+			return nil, err
+		}
 		aliasSID, err := ldapattr.EntrySID(entry)
 		if err != nil {
 			return nil, err
 		}
 		if !allowed[aliasSID] {
-			return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
+			return nil, &ldapattr.MappingError{Attribute: objectSID, Kind: ldapattr.ErrInvalidMapping}
 		}
 		if previous, ok := seen[aliasSID]; ok {
-			if err := ldapattr.SameIdentity(previous, entry, "objectSid"); err != nil {
+			if err := ldapattr.SameIdentity(previous, entry, objectSID); err != nil {
 				return nil, err
 			}
 			continue
