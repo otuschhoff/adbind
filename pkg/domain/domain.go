@@ -990,6 +990,18 @@ func withLDAPFailoverTimed[T any](d *Domain, opName string, target string, fn fu
 	return withLDAPFailoverTimedContext(d.queryContext(), d, opName, target, func(ctx context.Context, client *ldapclient.ADClient) (T, error) { return fn(client.WithContext(ctx)) })
 }
 
+func ldapFailoverContextError(ctx context.Context) error {
+	status := ctx.Err()
+	if status == nil {
+		return nil
+	}
+	cause := context.Cause(ctx)
+	if errors.Is(status, cause) {
+		return status
+	}
+	return errors.Join(status, cause)
+}
+
 func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName string, target string, fn func(context.Context, *ldapclient.ADClient) (T, error)) (T, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
@@ -1003,7 +1015,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		stop := context.AfterFunc(d.lifecycleCtx, cancel)
 		defer stop()
 	}
-	if err := ctx.Err(); err != nil {
+	if err := ldapFailoverContextError(ctx); err != nil {
 		return zero, 0, err
 	}
 	clients := d.orderedLDAPClients()
@@ -1011,7 +1023,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		d.recoverLDAPContext(ctx)
 		clients = d.orderedLDAPClients()
 	}
-	if err := ctx.Err(); err != nil {
+	if err := ldapFailoverContextError(ctx); err != nil {
 		return zero, 0, err
 	}
 	if len(clients) == 0 {
@@ -1066,8 +1078,8 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		delay = -1
 	}
 	result, err := netutil.Hedge(ctx, admit, delay, isRetryableLDAPError, nil)
-	if ctx.Err() != nil {
-		return zero, time.Since(start), errors.Join(err, ctx.Err())
+	if canceled := ldapFailoverContextError(ctx); canceled != nil {
+		return zero, time.Since(start), errors.Join(err, canceled)
 	}
 	if err == nil {
 		return result.Value.result, time.Since(start), nil

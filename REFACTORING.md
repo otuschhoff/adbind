@@ -2587,6 +2587,29 @@ automount, and join passed offline, as did twenty focused race runs.
 Go diagnostics, scoped vet, Linux command builds, Windows amd64
 compile-only tests, and Linux/Windows changed-line lint passed.
 
+#### Legacy LDAP domain failover cancellation causes
+
+At `8db7c26`, the [domain LDAP read coordinator](pkg/domain/domain.go)
+dropped the caller's custom context cause before admission, after
+connection recovery, and while draining a canceled read. It now
+preserves the context status and cause at each boundary, without
+replacing errors returned by the hedge runner or changing candidate
+selection and health feedback.
+
+[Offline regressions](pkg/domain/failover_test.go) reproduced the loss
+with pre-canceled and expired contexts, cancellation inside the recovery
+factory, and cancellation after dispatch. The first three cases submit
+no search. The in-flight case uses two candidates with hedging disabled:
+it submits one search attempt, publishes no result or endpoint failure,
+and joins the worker and releases its lease before returning. Existing
+successful hedging and independent failure aggregation controls still
+pass.
+
+Shuffled normal and race suites for the domain, LDAP client, and LDAP
+proxy passed, as did twenty focused race repetitions. Go diagnostics,
+scoped vet, Linux command builds, Windows amd64 compile-only tests,
+and Linux/Windows changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
