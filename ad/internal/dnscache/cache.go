@@ -13,8 +13,10 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 )
 
+// NegativeTTL caps retention of validated negative DNS responses.
 const NegativeTTL = time.Minute
 
+// Cache ties bounded wire answers to the owning discovery generation.
 type Cache struct {
 	mu         sync.Mutex
 	wire       *dnsclient.Cache
@@ -26,6 +28,7 @@ type Cache struct {
 	valid      func(uint64, time.Time) bool
 }
 
+// New creates an in-memory cache; valid checks whether a generation is still qualified.
 func New(entries, bytes int, now func() time.Time, valid func(uint64, time.Time) bool) *Cache {
 	if now == nil {
 		now = time.Now
@@ -36,6 +39,7 @@ func New(entries, bytes int, now func() time.Time, valid func(uint64, time.Time)
 	}
 }
 
+// Receipt identifies the generation and, after lookup or storage, the expiry of a result.
 type Receipt struct {
 	cache      *Cache
 	revision   uint64
@@ -43,6 +47,7 @@ type Receipt struct {
 	expires    time.Time
 }
 
+// Valid reports whether the receipt is unexpired and its cache generation is still qualified.
 func (receipt Receipt) Valid() bool {
 	if receipt.cache == nil || receipt.expires.IsZero() {
 		return false
@@ -55,12 +60,14 @@ func (receipt Receipt) Valid() bool {
 	return valid && cache.valid(receipt.generation, cache.now())
 }
 
+// Dependencies tracks the DNS receipts required to reuse a discovery result.
 type Dependencies struct {
 	mu       sync.Mutex
 	receipts []Receipt
 	invalid  bool
 }
 
+// Add retains the earliest expiry per cache and marks incomplete or conflicting evidence invalid.
 func (deps *Dependencies) Add(receipt Receipt) {
 	deps.mu.Lock()
 	defer deps.mu.Unlock()
@@ -82,6 +89,7 @@ func (deps *Dependencies) Add(receipt Receipt) {
 	deps.receipts = append(deps.receipts, receipt)
 }
 
+// Valid requires at least one receipt and current evidence from every dependency.
 func (deps *Dependencies) Valid() bool {
 	deps.mu.Lock()
 	receipts, invalid := append([]Receipt(nil), deps.receipts...), deps.invalid
@@ -125,6 +133,7 @@ func WithInvalidation(ctx context.Context) context.Context {
 	return context.WithValue(ctx, invalidatedKey{}, true)
 }
 
+// Invalidated reports whether the refresh owner already discarded discovery dependencies.
 func Invalidated(ctx context.Context) bool {
 	done, _ := ctx.Value(invalidatedKey{}).(bool)
 	return done
@@ -145,11 +154,13 @@ type Transaction struct {
 	entries []pendingEntry
 }
 
+// WithTransaction stages cache writes until the caller validates the whole lookup.
 func WithTransaction(ctx context.Context) (context.Context, *Transaction) {
 	pending := &Transaction{}
 	return context.WithValue(ctx, pendingKey{}, pending), pending
 }
 
+// Finish publishes staged writes only when validation completed, then discards the staging data.
 func (pending *Transaction) Finish(complete bool) {
 	if complete {
 		for _, entry := range pending.entries {
@@ -160,6 +171,7 @@ func (pending *Transaction) Finish(complete bool) {
 	pending.entries = nil
 }
 
+// Store stages a validated answer when a transaction is present, or writes it immediately otherwise.
 func Store(ctx context.Context, cache *Cache, query dnsmessage.Question, message *dnsmessage.Message, token Receipt, started time.Time, limit time.Duration) Receipt {
 	pending, _ := ctx.Value(pendingKey{}).(*Transaction)
 	if pending == nil {
@@ -176,25 +188,30 @@ func Store(ctx context.Context, cache *Cache, query dnsmessage.Question, message
 	return token
 }
 
+// WithDependencies attaches the receipt collector for this discovery lookup.
 func WithDependencies(ctx context.Context, deps *Dependencies) context.Context {
 	return context.WithValue(ctx, dependenciesKey{}, deps)
 }
 
+// DependenciesFrom returns the attached collector, or nil if none was installed.
 func DependenciesFrom(ctx context.Context) *Dependencies {
 	deps, _ := ctx.Value(dependenciesKey{}).(*Dependencies)
 	return deps
 }
 
+// WithCache installs the discovery-owned cache on the shared DNS query path.
 func WithCache(ctx context.Context, cache *Cache) context.Context {
 	return dnswire.WithQuestionCache(ctx, cache)
 }
 
+// Record adds a receipt to the lookup's collector if one is attached.
 func Record(ctx context.Context, receipt Receipt) {
 	if deps, _ := ctx.Value(dependenciesKey{}).(*Dependencies); deps != nil {
 		deps.Add(receipt)
 	}
 }
 
+// Now reads the same clock used to evaluate cache expiry.
 func (cache *Cache) Now() time.Time { return cache.now() }
 
 type cachedQuestion struct {
@@ -204,6 +221,9 @@ type cachedQuestion struct {
 	token Receipt
 }
 
+// BeginQuestion binds a query to the current publication revision and receipt collector.
+//
+//nolint:ireturn // Implements the private dnswire.QuestionCache interface.
 func (cache *Cache) BeginQuestion(ctx context.Context, generation uint64, query dnsmessage.Question) dnswire.CachedQuestion {
 	return cachedQuestion{ctx, cache, query, cache.Begin(generation)}
 }
@@ -222,6 +242,7 @@ func (question cachedQuestion) Put(message *dnsmessage.Message, started time.Tim
 
 func (question cachedQuestion) Failed() { Record(question.ctx, Receipt{}) }
 
+// Revision returns the explicit invalidation epoch used by discovery callers.
 func (cache *Cache) Revision() uint64 {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
@@ -244,6 +265,7 @@ func (cache *Cache) Begin(generation uint64) Receipt {
 	return Receipt{cache: cache, generation: generation, revision: cache.revision}
 }
 
+// Get returns an independently decoded answer and its receipt on a qualified cache hit.
 func (cache *Cache) Get(query dnsmessage.Question, token Receipt) (*dnsmessage.Message, Receipt, bool) {
 	if token.cache != cache || !cache.valid(token.generation, cache.now()) {
 		return nil, Receipt{}, false
@@ -258,10 +280,12 @@ func (cache *Cache) Get(query dnsmessage.Question, token Receipt) (*dnsmessage.M
 	return message, token, ok
 }
 
+// Lifetime returns the retention allowed by the DNS records and negative TTL cap.
 func Lifetime(message *dnsmessage.Message) time.Duration {
 	return dnsclient.TTL(message, NegativeTTL)
 }
 
+// Put retains a validated answer within its TTL and the caller's retention limit.
 func (cache *Cache) Put(query dnsmessage.Question, message *dnsmessage.Message, token Receipt, started time.Time, limit time.Duration) Receipt {
 	if message == nil {
 		return Receipt{}
@@ -280,6 +304,7 @@ func (cache *Cache) Put(query dnsmessage.Question, message *dnsmessage.Message, 
 	return token
 }
 
+// Invalidate discards stored answers and prevents earlier producers from repopulating the cache.
 func (cache *Cache) Invalidate() {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
@@ -288,6 +313,7 @@ func (cache *Cache) Invalidate() {
 	cache.wire.Clear()
 }
 
+// Close discards retained answers and permanently prevents reuse and publication.
 func (cache *Cache) Close() {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
