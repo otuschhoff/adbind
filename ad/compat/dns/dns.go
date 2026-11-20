@@ -5,14 +5,21 @@ package dns
 import "github.com/otuschhoff/adbind/ad/internal/dnsclient"
 
 type (
-	Cache        = dnsclient.Cache
-	Entry        = dnsclient.Entry
+	// Cache retains bounded wire answers and coalesces their producers.
+	Cache = dnsclient.Cache
+	// Entry is a packed DNS response with retention metadata.
+	Entry = dnsclient.Entry
+	// CacheOptions sets the cache bounds, clock, and error reporting.
 	CacheOptions = dnsclient.CacheOptions
-	Store        = dnsclient.Store
-	Resolver     = dnsclient.Resolver
-	Dial         = dnsclient.Dial
+	// Store is the optional persistence boundary for wire answers.
+	Store = dnsclient.Store
+	// Resolver queries the configured server plan and optionally caches answers.
+	Resolver = dnsclient.Resolver
+	// Dial opens one connection to the selected DNS endpoint.
+	Dial = dnsclient.Dial
 )
 
+// Wire-cache key prefix and retention bounds shared with the resolver.
 const (
 	Prefix                 = dnsclient.Prefix
 	DefaultCacheMaxEntries = dnsclient.DefaultCacheMaxEntries
@@ -23,20 +30,34 @@ const (
 	MaxCacheBytes          = dnsclient.MaxCacheBytes
 )
 
+// ErrCorrupt identifies a corrupt wire-cache entry.
+var ErrCorrupt = dnsclient.ErrCorrupt
+
+//nolint:gochecknoglobals // Keep the existing exported resolver bindings assignable for source compatibility.
 var (
-	NewCache          = dnsclient.NewCache
-	Key               = dnsclient.Key
-	TTL               = dnsclient.TTL
-	Exchange          = dnsclient.Exchange
-	ErrCorrupt        = dnsclient.ErrCorrupt
+	// NewCache creates a bounded cache with optional persistence.
+	NewCache = dnsclient.NewCache
+	// Key constructs the cache key for a DNS name and question type.
+	Key = dnsclient.Key
+	// TTL reports the response lifetime allowed by its records and the negative limit.
+	TTL = dnsclient.TTL
+	// Exchange queries a selected endpoint and returns a validated response.
+	Exchange = dnsclient.Exchange
+	// NegativeCacheable reports whether every lookup failure establishes absence.
 	NegativeCacheable = dnsclient.NegativeCacheable
 )
 
+// LookupPlanReason explains why the preferred tier was selected.
 type LookupPlanReason = dnsclient.LookupPlanReason
 
+//nolint:gochecknoglobals // Keep the existing exported tier bindings assignable for source compatibility.
 var (
-	NewTiers           = dnsclient.NewTiers
+	// NewTiers creates an empty DNS tier manager.
+	NewTiers = dnsclient.NewTiers
+	// NormalizeDomainKey canonicalizes the domain key used for DNS routing.
 	NormalizeDomainKey = dnsclient.NormalizeDomainKey
-	IsDomainMatch      = dnsclient.IsDomainMatch
-	RemoveServers      = dnsclient.RemoveServers
+	// IsDomainMatch reports whether a normalized name is at or below a domain.
+	IsDomainMatch = dnsclient.IsDomainMatch
+	// RemoveServers filters endpoints by case-insensitive name without changing their order.
+	RemoveServers = dnsclient.RemoveServers
 )

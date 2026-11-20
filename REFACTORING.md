@@ -2346,6 +2346,12 @@ eviction, and invalidation behavior are unchanged. The only local lint
 exception preserves the return type required by the private DNS wire
 cache interface.
 
+The DNS compatibility adapter follow-up cleared all 19 baseline findings
+in `ad/compat/dns` on Linux and Windows amd64. Two declaration-block
+exceptions keep the existing function-valued exports assignable. Type
+aliases, cache constants, and the error sentinel remain unchanged; the
+adapter still delegates to the shared resolver.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
