@@ -108,6 +108,25 @@ func ParsePOSIXID(raw, attribute string) (uint32, error) {
 	return uint32(id), nil
 }
 
+// UniqueAttributeDescription selects at most one case-insensitive exact match.
+// It allows multiple values in one description, but rejects repeated descriptions.
+func UniqueAttributeDescription(entry *ldap.Entry, attribute string) (*ldap.EntryAttribute, error) {
+	if entry == nil {
+		return nil, &MappingError{Attribute: attribute, Kind: ErrInvalidMapping}
+	}
+	var selected *ldap.EntryAttribute
+	for _, attr := range entry.Attributes {
+		if attr == nil || !strings.EqualFold(attr.Name, attribute) {
+			continue
+		}
+		if selected != nil {
+			return nil, &MappingError{Attribute: attribute, Kind: ErrInvalidMapping}
+		}
+		selected = attr
+	}
+	return selected, nil
+}
+
 func SingleAttribute(entry *ldap.Entry, attribute string) (string, error) {
 	if entry == nil {
 		return "", &MappingError{attribute, ErrInvalidMapping}

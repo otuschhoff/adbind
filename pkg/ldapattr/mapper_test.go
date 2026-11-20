@@ -1,12 +1,36 @@
 package ldapattr
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
 )
+
+func TestEntryToGroupInfoRejectsRepeatedMembershipDescriptions(t *testing.T) {
+	t.Parallel()
+	const member = "member"
+	const memberUID = "memberUid"
+	const accountName = "sAMAccountName"
+	const gidNumber = "gidNumber"
+	for _, attribute := range []string{member, memberUID, "msSFU30MemberUid"} {
+		t.Run(attribute, func(t *testing.T) {
+			t.Parallel()
+			entry := ldap.NewEntry("CN=devs,DC=example,DC=com", map[string][]string{
+				accountName: {"devs"}, gidNumber: {"5032"}, attribute: {},
+			})
+			entry.Attributes = append(entry.Attributes,
+				ldap.NewEntryAttribute(strings.ToUpper(attribute), []string{"CN=Alice,DC=example,DC=com"}))
+			group, err := EntryToGroupInfo(entry)
+			mapping, ok := errors.AsType[*MappingError](err)
+			if group != nil || !errors.Is(err, ErrInvalidMapping) || !ok || mapping.Attribute != attribute {
+				t.Fatalf("group = %+v, error = %v; want invalid mapping for %s", group, err, attribute)
+			}
+		})
+	}
+}
 
 func TestEntryToGroupInfoPrefersMemberDNs(t *testing.T) {
 	entry := &ldap.Entry{DN: "CN=devs,DC=example,DC=com"}

@@ -121,10 +121,10 @@ func normalizeHomeDirBasePath(path string) string {
 	return path
 }
 
-// EntryToGroupInfo converts an LDAP entry to GroupInfo.
-// Maps group attributes and members list from LDAP entry.
+// EntryToGroupInfo maps a POSIX group and rejects repeated or ranged membership descriptions.
 func EntryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error) {
-	if err := RejectRangedAttributes(entry, "member", "memberUid", "msSFU30MemberUid"); err != nil {
+	membershipFields := []string{"member", "memberUid", "msSFU30MemberUid"}
+	if err := RejectRangedAttributes(entry, membershipFields...); err != nil {
 		return nil, err
 	}
 	gid, err := POSIXID(entry, "gidNumber")
@@ -144,12 +144,14 @@ func EntryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error) {
 		GID:  gid,
 	}
 
-	if members := entry.GetEqualFoldAttributeValues("member"); len(members) > 0 {
-		groupInfo.Members = members
-	} else if memberUIDs := entry.GetEqualFoldAttributeValues("memberUid"); len(memberUIDs) > 0 {
-		groupInfo.Members = memberUIDs
-	} else if sfuMemberUIDs := entry.GetEqualFoldAttributeValues("msSFU30MemberUid"); len(sfuMemberUIDs) > 0 {
-		groupInfo.Members = sfuMemberUIDs
+	for _, field := range membershipFields {
+		attr, err := UniqueAttributeDescription(entry, field)
+		if err != nil {
+			return nil, err
+		}
+		if attr != nil && len(attr.Values) > 0 && len(groupInfo.Members) == 0 {
+			groupInfo.Members = attr.Values
+		}
 	}
 	groupInfo.SID, err = EntrySID(entry)
 	if err != nil && !errors.Is(err, ErrMissingMapping) {

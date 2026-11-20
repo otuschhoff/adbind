@@ -228,17 +228,7 @@ func membershipAttribute(entry *ldap.Entry, attribute string) (*ldap.EntryAttrib
 	if err := ldapattr.RejectRangedAttributes(entry, attribute); err != nil {
 		return nil, err
 	}
-	var selected *ldap.EntryAttribute
-	for _, attr := range entry.Attributes {
-		if attr == nil || !strings.EqualFold(attr.Name, attribute) {
-			continue
-		}
-		if selected != nil {
-			return nil, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrInvalidMapping}
-		}
-		selected = attr
-	}
-	return selected, nil
+	return ldapattr.UniqueAttributeDescription(entry, attribute)
 }
 
 // GetUserAliasSIDsBySID returns only alias SID memberships for a user SID.

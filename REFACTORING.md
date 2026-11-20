@@ -3441,6 +3441,24 @@ without the race detector, as did twenty focused race repetitions,
 Go diagnostics, vet, Windows amd64 compilation, and Linux/Windows
 changed-line lint.
 
+#### Reject repeated membership descriptions in POSIX group projection
+
+At `aef4e0a`, the [group mapper](pkg/ldapattr/mapper.go) used the
+first matching description for `member`, `memberUid`, and
+`msSFU30MemberUid`. An empty first description could hide members
+in a second one. The mapper now returns an attribute-specific
+`ErrInvalidMapping` and no group for repeated descriptions, including
+case variants. Multiple values in one description and the existing
+DN, UID, then SFU fallback order are unchanged. The SID membership
+lookups reuse the same duplicate check without changing their range
+or value handling.
+
+The [offline regression](pkg/ldapattr/mapper_test.go) reproduced the
+empty success for all three fields. Shuffled normal and race suites
+for `ldapattr`, `sidlookup`, `ldapquery`, `ldapclient`, `ldap`, and
+`domain` passed, as did twenty focused race repetitions, Go diagnostics,
+vet, Windows amd64 compilation, and Linux/Windows changed-line lint.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
