@@ -3068,9 +3068,26 @@ checks the typed error and exact search counts, including the complete
 two-search success case. Shuffled normal and race tests for the mapper
 and affected consumers, twenty focused race repetitions, Go diagnostics,
 scoped vet, Linux command builds, Windows amd64 compile-only tests, and
-Linux/Windows changed-line lint passed. The mapper rejects the result
-after the search returns; the persistent searcher can still admit entries
-to the local cache before that validation.
+Linux/Windows changed-line lint passed. This change did not prevent the
+persistent searcher from admitting entries before mapper validation.
+
+#### Skip cache admission for LDAP replies with search references
+
+At `a4ae543`, the [persistent searcher](pkg/ldapclient/persistent_searcher.go)
+could cache entries from a successful reply even when it contained search
+references. It now skips cache admission for that reply. The caller still
+receives the original entries, references, and controls and decides whether
+the reply is usable. This change does not purge existing cached records,
+roll back earlier writes, or change the sync worker.
+
+An [offline wire regression](pkg/ldapclient/persistent_searcher_test.go)
+reproduced the write in a temporary durable store. It verifies that a
+reply with an entry and a reference returns both without caching the entry,
+while the equivalent reference-free reply still populates the cache.
+The existing cache-write failure regression still passes. Affected
+shuffled normal and race suites, twenty focused race repetitions,
+Go diagnostics, scoped vet, Linux command builds, Windows amd64
+compile-only tests, and Linux/Windows changed-line lint passed.
 
 #### Legacy LDAP GSSAPI candidate failures
 
