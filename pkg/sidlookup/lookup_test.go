@@ -125,6 +125,42 @@ func TestSupplementaryGroupReplyMustMatchMemberDN(t *testing.T) {
 	}
 }
 
+func TestSupplementaryGroupsDeduplicateEquivalentMemberDNs(t *testing.T) {
+	t.Parallel()
+	const (
+		firstDN  = `CN=ops\, west,DC=example,DC=test`
+		secondDN = `cn=OPS\2c WEST,dc=EXAMPLE,dc=TEST`
+		gid      = 65536
+	)
+	user := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"memberOf": {firstDN, secondDN}})
+	group := ldap.NewEntry(firstDN, map[string][]string{
+		"gidNumber": {"65536"}, "groupType": {"-2147483646"},
+	})
+	filters := []string{
+		"(&(objectClass=user)(sAMAccountName=alice))",
+		"(distinguishedName=" + ldap.EscapeFilter(firstDN) + ")",
+		"(&(objectClass=group)(gidNumber=65536))",
+		"(distinguishedName=" + ldap.EscapeFilter(secondDN) + ")",
+	}
+	entries := []*ldap.Entry{user, group, group, group}
+	calls := 0
+	searcher := membershipSearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		if calls >= len(filters) || req.Filter != filters[calls] {
+			t.Fatalf("unexpected search %d: %s", calls+1, req.Filter)
+		}
+		entry := entries[calls]
+		calls++
+		return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
+	})
+	got, err := NewLookup(searcher, "DC=example,DC=test", "").GetUserGroups("alice")
+	if err != nil || len(got) != 1 || got[0] != gid {
+		t.Errorf("groups = %v, error = %v; want [%d]", got, err, gid)
+	}
+	if calls != len(filters) {
+		t.Errorf("searches = %d, want %d", calls, len(filters))
+	}
+}
+
 type mockSearcher struct {
 	results map[string]*ldap.SearchResult
 }

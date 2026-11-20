@@ -471,7 +471,7 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 			return nil, err
 		}
 		if other, exists := seenGIDs[gid]; exists {
-			if !strings.EqualFold(other, groupDN) {
+			if !matchesMemberDN(other, groupDN) {
 				return nil, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrAmbiguousMapping}
 			}
 			continue
