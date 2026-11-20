@@ -140,44 +140,151 @@ func newFailoverDomain() (*Domain, error) {
 	return d, err
 }
 
-func TestDomainQueryBudgetCancelsAndJoinsWorkers(t *testing.T) {
+func TestLDAPFailoverCanceledBeforeAdmission(t *testing.T) {
+	t.Parallel()
+	d := setupFailoverCancellationDomain(t)
+	d.dcClients["cached.test"] = &ldapclient.ADClient{}
+	cause := errors.New("caller ended directory query")
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(cause)
+		checkLDAPFailoverCanceledBeforeDispatch(ctx, t, d, cause)
+	})
+	t.Run("expired", func(t *testing.T) {
+		ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
+		defer cancel()
+		checkLDAPFailoverCanceledBeforeDispatch(ctx, t, d, cause)
+	})
+}
+
+func TestLDAPFailoverCanceledDuringRecovery(t *testing.T) {
+	t.Parallel()
+	d := setupFailoverCancellationDomain(t)
+	d.router.SeedProtectedLDAP(dcrouter.DC{
+		FQDN:  "recover.test",
+		IPs:   []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+		Roles: dcrouter.DCRoleLDAP,
+	})
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cause := errors.New("caller ended directory recovery")
+	recoveries := 0
+	d.newLDAPClient = func(ctx context.Context, _ ldapclient.Config) (*ldapclient.ADClient, error) {
+		recoveries++
+		cancel(cause)
+		return nil, ctx.Err()
+	}
+	checkLDAPFailoverCanceledBeforeDispatch(ctx, t, d, cause)
+	if recoveries != 1 {
+		t.Fatalf("recovery attempts = %d, want 1", recoveries)
+	}
+}
+
+func checkLDAPFailoverCanceledBeforeDispatch(ctx context.Context, t *testing.T, d *Domain, cause error) {
+	t.Helper()
+	var calls atomic.Int32
+	value, elapsed, err := withLDAPFailoverTimedContext(
+		ctx,
+		d,
+		"fixture lookup",
+		"redacted",
+		func(context.Context, *ldapclient.ADClient) (bool, error) {
+			calls.Add(1)
+			return true, nil
+		},
+	)
+	if value || elapsed != 0 || calls.Load() != 0 {
+		t.Fatalf("canceled query reached dispatch: result=%v elapsed=%s calls=%d", value, elapsed, calls.Load())
+	}
+	if !errors.Is(err, ctx.Err()) || !errors.Is(err, cause) {
+		t.Fatalf("query lost status %v or cause %v: %v", ctx.Err(), cause, err)
+	}
+}
+
+func setupFailoverCancellationDomain(t *testing.T) *Domain {
+	t.Helper()
 	d, err := newFailoverDomain()
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := d.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return d
+}
+
+func TestDomainQueryBudgetCancelsAndJoinsWorkers(t *testing.T) {
+	t.Parallel()
+	d := setupFailoverCancellationDomain(t)
 	d.dcClients["dc1.testdomain.local"] = &ldapclient.ADClient{}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	d.dcClients["dc2.testdomain.local"] = &ldapclient.ADClient{}
+	d.cfg.DisableLDAPReadHedge = true
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cause := errors.New("caller withdrew in-flight directory query")
 	entered := make(chan struct{})
 	exited := make(chan struct{})
-	done := make(chan error, 1)
+	type queryReply struct {
+		value bool
+		err   error
+	}
+	done := make(chan queryReply, 1)
+	var attempts atomic.Int32
 	go func() {
-		_, _, err := withLDAPFailoverTimedContext(ctx, d, "hung lookup", "tool", func(ctx context.Context, _ *ldapclient.ADClient) (bool, error) {
+		attempt := func(ctx context.Context, _ *ldapclient.ADClient) (bool, error) {
+			if attempts.Add(1) != 1 {
+				return false, errors.New("unexpected second directory attempt")
+			}
 			defer close(exited)
 			close(entered)
 			<-ctx.Done()
-			return false, ctx.Err()
-		})
-		done <- err
+			return true, ctx.Err()
+		}
+		value, _, err := withLDAPFailoverTimedContext(
+			ctx,
+			d,
+			"hung lookup",
+			"tool",
+			attempt,
+		)
+		done <- queryReply{value: value, err: err}
 	}()
 	select {
 	case <-entered:
 	case <-time.After(time.Second):
 		t.Fatal("worker not started")
 	}
-	cancel()
+	cancel(cause)
 	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("cancellation lost")
+	case reply := <-done:
+		if reply.value || !errors.Is(reply.err, context.Canceled) || !errors.Is(reply.err, cause) {
+			t.Errorf("query returned a value or lost cancellation: value=%v error=%v", reply.value, reply.err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("query not bounded")
 	}
+	checkCanceledLDAPAttemptDrained(t, d, exited, attempts.Load())
+}
+
+func checkCanceledLDAPAttemptDrained(t *testing.T, d *Domain, exited <-chan struct{}, attempts int32) {
+	t.Helper()
 	select {
 	case <-exited:
 	default:
 		t.Fatal("query returned with leaked worker")
+	}
+	d.mu.RLock()
+	borrowers := len(d.ldapBorrowers)
+	d.mu.RUnlock()
+	if attempts != 1 || borrowers != 0 {
+		t.Fatalf("canceled query replayed or retained a lease: attempts=%d leases=%d", attempts, borrowers)
+	}
+	for _, host := range []string{"dc1.testdomain.local", "dc2.testdomain.local"} {
+		if health := d.router.Health(host, dcrouter.DCRoleLDAP).Status; health != dcrouter.HealthUnknown {
+			t.Errorf("cancellation changed endpoint %s health: %s", host, health)
+		}
 	}
 }
 
