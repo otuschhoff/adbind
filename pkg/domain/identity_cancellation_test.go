@@ -140,6 +140,115 @@ func (ctx *waitingIdentityContext) Done() <-chan struct{} {
 	return ctx.Context.Done()
 }
 
+func TestQueryCheckpointCaptureCancellation(t *testing.T) {
+	cause := errors.New("caller stopped checkpoint capture")
+	t.Run("expired before capture", func(t *testing.T) {
+		d := identityDomain(t)
+		ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
+		defer cancel()
+		assertCheckpointCaptureCanceled(t, d, ctx, cause)
+		if got := d.IdentityCapacity().Builds; got != 0 {
+			t.Fatalf("expired capture started %d builds", got)
+		}
+	})
+	t.Run("canceled during scan", func(t *testing.T) {
+		d := identityDomain(
+			t,
+			posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"),
+			posixEntry("bob", "user", "1002", "2001", "S-1-5-21-5-7-6-1002"),
+		)
+		parent, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		ctx := &cancellingIdentityContext{Context: parent, checks: atomic.Int64{}, cancel: func() { cancel(cause) }}
+		// Interrupt the first cache scan, after the caller has claimed the build.
+		ctx.checks.Store(6)
+		assertCheckpointCaptureCanceled(t, d, ctx, cause)
+		if stats := d.IdentityCapacity(); stats.Builds != 1 || stats.Records != 0 || stats.Keys != 0 {
+			t.Fatalf("interrupted build published a snapshot: %+v", stats)
+		}
+		check, err := d.QueryCheckpoint(t.Context())
+		if err != nil {
+			t.Fatalf("fresh capture after interruption: %v", err)
+		}
+		if err := check(t.Context()); err != nil {
+			t.Fatalf("rebuilt checkpoint did not validate: %v", err)
+		}
+		if stats := d.IdentityCapacity(); stats.Builds != 2 || stats.Records != 2 {
+			t.Fatalf("fresh capture did not rebuild the complete snapshot: %+v", stats)
+		}
+	})
+}
+
+func assertCheckpointCaptureCanceled(t *testing.T, d *Domain, ctx context.Context, cause error) {
+	t.Helper()
+	check, err := d.QueryCheckpoint(ctx)
+	if check != nil || !errors.Is(err, ctx.Err()) || !errors.Is(err, cause) {
+		t.Errorf("capture returned check=%t, err=%v; want status %v and cause %v", check != nil, err, ctx.Err(), cause)
+	}
+}
+
+func TestQueryCheckpointCaptureCancelsWhileWaiting(t *testing.T) {
+	d := identityDomain(t)
+	// Reserve the builder slot without blocking in a real store transaction.
+	building := make(chan struct{})
+	d.identities.building = building
+	cause := errors.New("caller stopped waiting for checkpoint")
+	parent, cancel := context.WithCancelCause(t.Context())
+	ctx := &waitingIdentityContext{Context: parent, entered: make(chan struct{}), once: sync.Once{}}
+	exited := make(chan struct{})
+	t.Cleanup(func() {
+		cancel(nil)
+		d.identities.mu.Lock()
+		if d.identities.building == building {
+			close(building)
+			d.identities.building = nil
+		}
+		d.identities.mu.Unlock()
+		<-exited
+	})
+	go func() {
+		defer close(exited)
+		assertCheckpointCaptureCanceled(t, d, ctx, cause)
+	}()
+	select {
+	case <-ctx.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("capture did not wait for the reserved builder")
+	}
+	cancel(cause)
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled capture did not leave the builder wait")
+	}
+	d.identities.mu.Lock()
+	unchanged := d.identities.building == building && d.identities.builds == 0
+	d.identities.mu.Unlock()
+	if !unchanged {
+		t.Fatal("canceled waiter took ownership of the build")
+	}
+}
+
+func TestQueryCheckpointCaptureCancellationAtPublication(t *testing.T) {
+	d := identityDomain(t, posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"))
+	cause := errors.New("caller stopped snapshot publication")
+	parent, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	ctx := &cancellingIdentityContext{Context: parent, checks: atomic.Int64{}, cancel: func() { cancel(cause) }}
+	const initialChecks = 1 << 30
+	ctx.checks.Store(initialChecks)
+	if _, err := d.buildIdentitySnapshot(ctx, d.identityStore()); err != nil {
+		t.Fatal(err)
+	}
+	scanChecks := initialChecks - ctx.checks.Load()
+	// The coordinator checks twice before the scan and once before publishing.
+	ctx.checks.Store(scanChecks + 3)
+	assertCheckpointCaptureCanceled(t, d, ctx, cause)
+	if stats := d.IdentityCapacity(); stats.Builds != 1 || stats.Records != 0 || stats.Keys != 0 {
+		t.Fatalf("canceled publication left a snapshot: %+v", stats)
+	}
+}
+
 func TestGroupEnumerationWarmWaitIsCancellable(t *testing.T) {
 	d := identityDomain(t)
 	gate := make(chan struct{}, 1)
