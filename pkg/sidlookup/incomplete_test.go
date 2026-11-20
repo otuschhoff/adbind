@@ -130,6 +130,57 @@ func TestTokenExpansionRefusesRangesAndPreservesEmptySets(t *testing.T) {
 	}
 }
 
+func TestTokenDNFallbackRangeValidation(t *testing.T) {
+	t.Parallel()
+	const (
+		target = "S-1-5-42"
+		dn     = "CN=alice,DC=test"
+		dnAttr = "distinguishedName"
+	)
+	for _, tt := range []struct {
+		name         string
+		plain        bool
+		hasEntryDN   bool
+		wantSearches int
+	}{
+		{name: "ranged DN only", plain: false, hasEntryDN: false, wantSearches: 1},
+		{name: "ranged DN alongside plain DN", plain: true, hasEntryDN: false, wantSearches: 1},
+		{name: "entry DN takes precedence", plain: false, hasEntryDN: true, wantSearches: 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			searcher := membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				calls++
+				attrs := map[string][]string{"objectSid": {target}}
+				entryDN := dn
+				if calls == 1 {
+					if !tt.hasEntryDN {
+						entryDN = ""
+					}
+					attrs["DISTINGUISHEDNAME;range=0-0"] = []string{dn}
+					if tt.plain {
+						attrs[dnAttr] = []string{dn}
+					}
+				}
+				entry := ldap.NewEntry(entryDN, attrs)
+				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
+			})
+			sids, err := NewLookup(searcher, "DC=test", "").GetUserSIDsBySID(target)
+			if calls != tt.wantSearches {
+				t.Errorf("searches = %d, want %d", calls, tt.wantSearches)
+			}
+			if tt.hasEntryDN {
+				if err != nil || !slices.Equal(sids, []string{target}) {
+					t.Errorf("memberships = %v, error = %v; want the target SID", sids, err)
+				}
+				return
+			}
+			checkInvalidMembershipResult(t, sids, err, dnAttr)
+		})
+	}
+}
+
 func TestAliasExpansionRequiresReferenceFreeReply(t *testing.T) {
 	const (
 		target    = "S-1-5-42"

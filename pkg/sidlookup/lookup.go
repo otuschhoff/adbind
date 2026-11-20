@@ -91,7 +91,10 @@ func (l *Lookup) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 
 // GetUserSIDsBySID returns full SID membership for a user SID using tokenGroups.
 // Both identity replies must contain an unranged objectSid.
+// If the initial entry has no DN, its distinguishedName must be unranged.
 func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
+	const dnAttr = "distinguishedName"
+
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
 		return nil, err
@@ -106,7 +109,7 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 		0,
 		false,
 		filter,
-		[]string{"objectSid", "distinguishedName"},
+		[]string{"objectSid", dnAttr},
 		nil,
 	)
 
@@ -127,7 +130,10 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 	}
 	userDN := strings.TrimSpace(entry.DN)
 	if userDN == "" {
-		value, err := ldapattr.SingleAttribute(entry, "distinguishedName")
+		if err := ldapattr.RejectRangedAttributes(entry, dnAttr); err != nil {
+			return nil, err
+		}
+		value, err := ldapattr.SingleAttribute(entry, dnAttr)
 		if err != nil {
 			return nil, err
 		}
@@ -163,7 +169,7 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 	}
 	tokenDN, dnErr := ldap.ParseDN(entry.DN)
 	if dnErr != nil || !parsedDN.EqualFold(tokenDN) {
-		return nil, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
+		return nil, &ldapattr.MappingError{Attribute: dnAttr, Kind: ldapattr.ErrInvalidMapping}
 	}
 	objectSID, err := membershipEntrySID(entry)
 	if err != nil {
