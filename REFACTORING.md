@@ -2751,6 +2751,23 @@ race repetitions, Go diagnostics, scoped vet, Linux command builds,
 Windows amd64 compile-only checks, and Linux/Windows changed-line lint
 passed.
 
+#### Legacy strict member-name resolution cancellation
+
+At `206e993`, [strict member-name resolution](pkg/domain/query_scope.go)
+dropped caller-supplied causes at admission and could still access the
+cache if cancellation arrived after admission. The cache read now uses
+the request context, and cancellation checks preserve both the standard
+status and the caller's cause through result publication. The selected
+store, strict member validation, and LDAP fallback criteria are unchanged.
+
+[Offline tests](pkg/domain/query_scope_test.go) reproduced the loss at
+admission and publication and showed a canceled request touching a closed
+store. The live controls still resolve the authoritative cached member
+and reject invalid members and corrupt records. Shuffled normal and race
+suites for the domain, handlers, and identity query service, twenty
+focused race repetitions, Go diagnostics, scoped vet, Linux command
+builds, Windows amd64 compile-only checks, and changed-line lint passed.
+
 #### Legacy LDAP GSSAPI candidate failures
 
 The [legacy bind helper](pkg/ldapclient/gssapi_trusted.go) kept only the
