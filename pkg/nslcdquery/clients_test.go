@@ -189,8 +189,10 @@ func TestNSLCDOriginalClientReceipts(t *testing.T) {
 	if len(covered) != 5 {
 		t.Fatal("incomplete nslcd source profile coverage")
 	}
-	for _, path := range []string{"nslcd.h", "common/nslcd-prot.c", "common/nslcd-prot.h",
-		"nss/common.h", "nss/passwd.c", "nss/group.c", "nss/services.c", "nss/hosts.c", "nss/networks.c", "nss/netgroup.c"} {
+	for _, path := range []string{
+		"nslcd.h", "common/nslcd-prot.c", "common/nslcd-prot.h",
+		"nss/common.h", "nss/passwd.c", "nss/group.c", "nss/services.c", "nss/hosts.c", "nss/networks.c", "nss/netgroup.c",
+	} {
 		if sources.Hashes[path] == "" {
 			t.Fatal("missing original query client/protocol source", path)
 		}
@@ -234,11 +236,11 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 		args = append(args, "-race")
 	}
 	work := filepath.Join(results, "build")
-	if err := os.MkdirAll(work, 0755); err != nil {
+	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for name, contents := range nslcdClientFiles {
-		if err := os.WriteFile(filepath.Join(results, "fixture-"+name), []byte(contents), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(results, "fixture-"+name), []byte(contents), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -275,7 +277,7 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 			nslcdHash(t, filepath.Join(root, "root", tuple.ModulePath), tuple.ModuleSHA256, tuple.ELFClass)
 			nslcdHash(t, filepath.Join(root, filepath.Base(tuple.Origin)), tuple.PackageSHA256, 0)
 			clientWork := filepath.Join(results, tuple.ID+"-work")
-			if err := os.MkdirAll(clientWork, 0755); err != nil {
+			if err := os.MkdirAll(clientWork, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
@@ -298,7 +300,7 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockNSLCDClientContainer$", "-test.v", "-test.timeout=130s")
 			output, err := command.CombinedOutput()
 			t.Logf("native nslcd profile=%s ELF=%d nested-race=%t\n%s", tuple.ID, tuple.ELFClass, race, output)
-			if err := os.WriteFile(filepath.Join(results, tuple.ID+".log"), output, 0644); err != nil {
+			if err := os.WriteFile(filepath.Join(results, tuple.ID+".log"), output, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			digest := sha256.Sum256(output)
@@ -312,7 +314,7 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(results, "receipt.json"), append(data, '\n'), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(results, "receipt.json"), append(data, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -468,7 +470,7 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 		t.Fatal("unfrozen original nslcd profile")
 	}
 	nslcdHash(t, filepath.Join("/original", tuple.ModulePath), tuple.ModuleSHA256, tuple.ELFClass)
-	if err := os.WriteFile("/work/client.c", []byte(nslcdPublicClient), 0644); err != nil {
+	if err := os.WriteFile("/work/client.c", []byte(nslcdPublicClient), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd", "/work/client.c", "-o", "/work/client"}
@@ -631,14 +633,14 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 	}
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
-	if err := os.MkdirAll("/run/nslcd", 0755); err != nil {
+	if err := os.MkdirAll("/run/nslcd", 0o755); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("unix", "/run/nslcd/socket")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod("/run/nslcd/socket", 0666); err != nil {
+	if err := os.Chmod("/run/nslcd/socket", 0o666); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())

@@ -43,18 +43,26 @@ func TestPublicKeysParsingDetachmentAndCanonicalOrder(t *testing.T) {
 
 func TestPublicKeysRejectOptionsPrivateMalformedAndDuplicates(t *testing.T) {
 	key, text := testKey(t, 1)
-	for _, value := range []string{"", "-----BEGIN OPENSSH PRIVATE KEY-----", text + "\n", text + "\n" + text, `from="192.0.2.1" ` + text, "restrict " + text,
-		"ssh-rsa " + strings.Fields(text)[1], "ssh-ed25519 !!!!", "ssh-ed25519 " + base64.StdEncoding.EncodeToString(append(key, 0)), text + "\x00"} {
+	for _, value := range []string{
+		"", "-----BEGIN OPENSSH PRIVATE KEY-----", text + "\n", text + "\n" + text, `from="192.0.2.1" ` + text, "restrict " + text,
+		"ssh-rsa " + strings.Fields(text)[1], "ssh-ed25519 !!!!", "ssh-ed25519 " + base64.StdEncoding.EncodeToString(append(key, 0)), text + "\x00",
+	} {
 		if value, err := Parse(value); value != nil || !errors.Is(err, ErrInvalid) {
 			t.Fatal("unsafe textual key accepted", err)
 		}
 	}
 	for _, records := range [][]Record{
-		{{Name: ""}}, {{Name: "a b"}}, {{Name: "alice", Aliases: []string{"ALICE"}}},
-		{{Name: "alice"}, {Name: "ALICE"}}, {{Name: "alice", Aliases: []string{"bob"}}, {Name: "bob"}},
-		{{Name: "s"}, {Name: "\u017f"}}, {{Name: "\u03c3", Aliases: []string{"\u03c2"}}},
-		{{Name: "alice", Keys: [][]byte{nil}}}, {{Name: "alice", Keys: [][]byte{append(bytes.Clone(key), 0)}}},
-		{{Name: "alice", Keys: [][]byte{key, key}}}, {{Name: "alice", Keys: [][]byte{[]byte("private key")}}},
+		{{Name: ""}},
+		{{Name: "a b"}},
+		{{Name: "alice", Aliases: []string{"ALICE"}}},
+		{{Name: "alice"}, {Name: "ALICE"}},
+		{{Name: "alice", Aliases: []string{"bob"}}, {Name: "bob"}},
+		{{Name: "s"}, {Name: "\u017f"}},
+		{{Name: "\u03c3", Aliases: []string{"\u03c2"}}},
+		{{Name: "alice", Keys: [][]byte{nil}}},
+		{{Name: "alice", Keys: [][]byte{append(bytes.Clone(key), 0)}}},
+		{{Name: "alice", Keys: [][]byte{key, key}}},
+		{{Name: "alice", Keys: [][]byte{[]byte("private key")}}},
 	} {
 		if value, err := Validate(records); value != nil || !errors.Is(err, ErrInvalid) {
 			t.Fatal("unsafe DTO accepted", err)

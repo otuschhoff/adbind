@@ -10,8 +10,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
 const (

@@ -7,9 +7,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var accountingKernel = windows.NewLazySystemDLL("kernel32.dll")
-var memoryInfo = accountingKernel.NewProc("K32GetProcessMemoryInfo")
-var handleCount = accountingKernel.NewProc("GetProcessHandleCount")
+var (
+	accountingKernel = windows.NewLazySystemDLL("kernel32.dll")
+	memoryInfo       = accountingKernel.NewProc("K32GetProcessMemoryInfo")
+	handleCount      = accountingKernel.NewProc("GetProcessHandleCount")
+)
 
 // processMemoryCounters matches the Windows PROCESS_MEMORY_COUNTERS layout.
 type processMemoryCounters struct {

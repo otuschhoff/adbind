@@ -22,6 +22,7 @@ import (
 func fixtureRule(name string) sudorules.Rule {
 	return sudorules.Rule{Name: name, Attributes: []sudorules.Attribute{{Name: "sudoUser", Values: []string{"alice", "!bob"}}, {Name: "sudoHost", Values: []string{"ALL"}}, {Name: "sudoCommand", Values: []string{"/bin/id", "!/bin/sh"}}}}
 }
+
 func sudoResponder(t testing.TB, change func(*identityquery.Scope)) (*Responder, *identityquery.Service) {
 	t.Helper()
 	base, backend := querytest.New(t)
@@ -141,9 +142,11 @@ func TestSudoMalformedRequestsFamilyIsolationAndOperationErrnos(t *testing.T) {
 			return nil, nil
 		}
 	})
-	for _, body := range [][]byte{nil, word(20001), requestBody("", 20001), requestBody("alice", ^uint32(0)), requestBody(" alice", 20001),
+	for _, body := range [][]byte{
+		nil, word(20001), requestBody("", 20001), requestBody("alice", ^uint32(0)), requestBody(" alice", 20001),
 		requestBody("a\x00b", 20001), requestBody("a\nb", 20001), requestBody(string([]byte{0xff}), 20001),
-		requestBody(strings.Repeat("x", sudorules.MaxName+1), 20001), append(requestBody("alice", 20001), 0)} {
+		requestBody(strings.Repeat("x", sudorules.MaxName+1), 20001), append(requestBody("alice", 20001), 0),
+	} {
 		reply, err := call(t, r, &session{negotiated: true}, getRules, body)
 		if identityquery.CodeOf(err) != identityquery.InvalidRequest || len(reply) != 20 || binary.LittleEndian.Uint32(reply[16:]) != 22 {
 			t.Fatal(body, reply, err)

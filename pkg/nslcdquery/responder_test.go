@@ -40,10 +40,13 @@ func text(value string) []byte { return append(word(uint32(len(value))), value..
 func requestBytes(action uint32, body []byte) []byte {
 	return append(append(word(2), word(action)...), body...)
 }
+
 func userRecord() []byte {
 	var result []byte
-	for _, part := range [][]byte{word(1), text("alice@example.test"), text("*"), word(20001), word(21001),
-		text("Alice Example"), text("/home/alice"), text("/bin/bash")} {
+	for _, part := range [][]byte{
+		word(1), text("alice@example.test"), text("*"), word(20001), word(21001),
+		text("Alice Example"), text("/home/alice"), text("/bin/bash"),
+	} {
 		result = append(result, part...)
 	}
 	return result
@@ -51,8 +54,12 @@ func userRecord() []byte {
 
 func TestNSLCDExactCoreProjectionAndAbsence(t *testing.T) {
 	r, backend := fixture(t, Options{})
-	for _, query := range []*protocol.NSLCDRequest{{Action: 0x80001, Name: "alice"}, {Action: 0x80002, ID: 20001},
-		{Action: 0x80001, Name: "EXAMPLE\\alice"}, {Action: 0x80001, Name: "alice@example.test"}} {
+	for _, query := range []*protocol.NSLCDRequest{
+		{Action: 0x80001, Name: "alice"},
+		{Action: 0x80002, ID: 20001},
+		{Action: 0x80001, Name: "EXAMPLE\\alice"},
+		{Action: 0x80001, Name: "alice@example.test"},
+	} {
 		reply, err := r.Respond(context.Background(), query)
 		expected := append(requestBytes(query.Action, userRecord()), word(2)...)
 		if err != nil || !bytes.Equal(reply, expected) {
@@ -61,8 +68,10 @@ func TestNSLCDExactCoreProjectionAndAbsence(t *testing.T) {
 	}
 	group, err := r.Respond(context.Background(), &protocol.NSLCDRequest{Action: 0x40002, ID: 21002})
 	var record []byte
-	for _, part := range [][]byte{word(1), text("extra@example.test"), text("*"), word(21002), word(2),
-		text("alice@example.test"), text("bob@example.test"), word(2)} {
+	for _, part := range [][]byte{
+		word(1), text("extra@example.test"), text("*"), word(21002), word(2),
+		text("alice@example.test"), text("bob@example.test"), word(2),
+	} {
 		record = append(record, part...)
 	}
 	if err != nil || !bytes.Equal(group, requestBytes(0x40002, record)) {
@@ -70,15 +79,22 @@ func TestNSLCDExactCoreProjectionAndAbsence(t *testing.T) {
 	}
 	membership, err := r.Respond(context.Background(), &protocol.NSLCDRequest{Action: 0x40006, Name: "alice"})
 	var member []byte
-	for _, part := range [][]byte{word(1), text("primary@example.test"), text("*"), word(21001), word(0),
-		word(1), text("extra@example.test"), text("*"), word(21002), word(0), word(2)} {
+	for _, part := range [][]byte{
+		word(1), text("primary@example.test"), text("*"), word(21001), word(0),
+		word(1), text("extra@example.test"), text("*"), word(21002), word(0), word(2),
+	} {
 		member = append(member, part...)
 	}
 	if err != nil || !bytes.Equal(membership, requestBytes(0x40006, member)) {
 		t.Fatalf("membership was not minimal deduplicated records including directory primary: %x %v", membership, err)
 	}
-	for _, query := range []*protocol.NSLCDRequest{{Action: 0x80001, Name: "missing"}, {Action: 0x80001, Name: "root"},
-		{Action: 0x80002, ID: 25000}, {Action: 0x40001, Name: "missing"}, {Action: 0x40002, ID: 25000}} {
+	for _, query := range []*protocol.NSLCDRequest{
+		{Action: 0x80001, Name: "missing"},
+		{Action: 0x80001, Name: "root"},
+		{Action: 0x80002, ID: 25000},
+		{Action: 0x40001, Name: "missing"},
+		{Action: 0x40002, ID: 25000},
+	} {
 		reply, err := r.Respond(context.Background(), query)
 		if identityquery.CodeOf(err) != identityquery.NotFound || !bytes.Equal(reply, requestBytes(query.Action, word(2))) {
 			t.Fatal("absence was not explicit END", query, reply, err)
@@ -93,10 +109,22 @@ func TestNSLCDExactCoreProjectionAndAbsence(t *testing.T) {
 
 func TestNSLCDGatesBeforeBorrowAndTruthfulCapabilities(t *testing.T) {
 	r, backend := fixture(t, Options{})
-	for _, query := range []*protocol.NSLCDRequest{nil, {Action: 0x80001}, {Action: 0x80001, Name: "a\x00"},
-		{Action: 0x80002, Name: "alice", ID: 20001}, {Action: 0x80008}, {Action: 0x40008},
-		{Action: 0x60001, Name: "ng"}, {Action: 0x60008}, {Action: 0x50001, Name: "host"},
-		{Action: 0xb0002, ID: 65536}, {Action: 0xc0001}, {Action: 0xd0001}, {Action: 0x10001}, {Action: 0xffffffff}} {
+	for _, query := range []*protocol.NSLCDRequest{
+		nil,
+		{Action: 0x80001},
+		{Action: 0x80001, Name: "a\x00"},
+		{Action: 0x80002, Name: "alice", ID: 20001},
+		{Action: 0x80008},
+		{Action: 0x40008},
+		{Action: 0x60001, Name: "ng"},
+		{Action: 0x60008},
+		{Action: 0x50001, Name: "host"},
+		{Action: 0xb0002, ID: 65536},
+		{Action: 0xc0001},
+		{Action: 0xd0001},
+		{Action: 0x10001},
+		{Action: 0xffffffff},
+	} {
 		if reply, err := r.Respond(context.Background(), query); err == nil || reply != nil {
 			t.Fatal("rejected action produced success", query, reply, err)
 		}

@@ -2,9 +2,10 @@ package dns
 
 import (
 	"context"
-	core "github.com/otuschhoff/adbind/ad/compat/dns"
 	"net"
 	"time"
+
+	core "github.com/otuschhoff/adbind/ad/compat/dns"
 )
 
 // Cache provides access to cached DNS records (SRV records and negative entries).

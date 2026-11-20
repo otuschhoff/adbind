@@ -14,7 +14,8 @@ func adapterDNSFixture(ip [4]byte) *windows.IpAdapterDnsServerAdapter {
 	ipv4 := (*syscall.RawSockaddrInet4)(unsafe.Pointer(address))
 	*ipv4 = syscall.RawSockaddrInet4{Family: windows.AF_INET, Addr: ip}
 	return &windows.IpAdapterDnsServerAdapter{Address: windows.SocketAddress{
-		Sockaddr: address, SockaddrLength: int32(unsafe.Sizeof(*ipv4))}}
+		Sockaddr: address, SockaddrLength: int32(unsafe.Sizeof(*ipv4)),
+	}}
 }
 
 func TestNativeAdapterDNSFiltersAndDeduplicates(t *testing.T) {
@@ -36,8 +37,10 @@ func TestNativeAdapterDNSFiltersAndDeduplicates(t *testing.T) {
 func TestNativeAdapterDNSRejectsCyclicAndOversizedChains(t *testing.T) {
 	for _, kind := range []string{"adapter-cycle", "address-cycle", "adapters-bound", "addresses-bound", "empty"} {
 		t.Run(kind, func(t *testing.T) {
-			first := &windows.IpAdapterAddresses{OperStatus: windows.IfOperStatusUp,
-				FirstDnsServerAddress: adapterDNSFixture([4]byte{192, 0, 2, 1})}
+			first := &windows.IpAdapterAddresses{
+				OperStatus:            windows.IfOperStatusUp,
+				FirstDnsServerAddress: adapterDNSFixture([4]byte{192, 0, 2, 1}),
+			}
 			switch kind {
 			case "adapter-cycle":
 				first.Next = first

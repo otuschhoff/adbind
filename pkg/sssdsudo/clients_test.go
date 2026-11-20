@@ -282,7 +282,8 @@ func TestStockSSSDSudoMatrix(t *testing.T) {
 			if matches != 1 {
 				t.Fatal("original stock image missing, duplicated or mutable")
 			}
-			args := []string{"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
+			args := []string{
+				"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
 				"--tmpfs", "/work:exec,mode=1777", "--tmpfs", "/var/lib/sss:mode=0755",
 				"--env", "TMPDIR=/work", "--env", "ADBIND_SSSD_SUDO_CONTAINER=" + client.Profile,
 				"--mount", "type=bind,src=" + binaryPath + ",dst=/candidate,readonly",
@@ -290,7 +291,8 @@ func TestStockSSSDSudoMatrix(t *testing.T) {
 				"--mount", "type=bind,src=" + receiptPath + ",dst=/sudo-receipt.json,readonly",
 				"--mount", "type=bind,src=" + filepath.Join(root, client.Profile, "sss_sudo.h") + ",dst=/sss_sudo.h,readonly",
 				"--mount", "type=bind,src=" + filepath.Join(root, client.Profile, "root") + ",dst=/restored,readonly",
-				client.ImageID, "/candidate", "-test.run", "^TestStockSSSDSudoContainer$", "-test.v", "-test.timeout=120s"}
+				client.ImageID, "/candidate", "-test.run", "^TestStockSSSDSudoContainer$", "-test.v", "-test.timeout=120s",
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 130*time.Second)
 			defer cancel()
 			output, err := exec.CommandContext(ctx, "sudo", args...).CombinedOutput()
@@ -669,14 +671,17 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 				case 2:
 					return nil, errors.New("directory source unavailable")
 				case 3:
-					return append(slices.Clone(source), sudorules.Rule{Name: "unselected-invalid",
-						Attributes: []sudorules.Attribute{{Name: "userPassword", Values: []string{"must-not-leak"}}}}), nil
+					return append(slices.Clone(source), sudorules.Rule{
+						Name:       "unselected-invalid",
+						Attributes: []sudorules.Attribute{{Name: "userPassword", Values: []string{"must-not-leak"}}},
+					}), nil
 				case 4:
 					size := sudorules.MaxRecords + 1
 					rules := make([]sudorules.Rule, size)
 					for index := range rules {
 						rules[index] = sudorules.Rule{Name: fmt.Sprintf("rule-%04d", index), Attributes: []sudorules.Attribute{
-							{Name: "sudoUser", Values: []string{"ALL"}}, {Name: "sudoHost", Values: []string{"ALL"}},
+							{Name: "sudoUser", Values: []string{"ALL"}},
+							{Name: "sudoHost", Values: []string{"ALL"}},
 							{Name: "sudoCommand", Values: []string{"/usr/bin/id"}},
 						}}
 					}
@@ -730,7 +735,7 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 	if responder.ConnectionReservation() != 8<<20 {
 		t.Fatal("unexpected sudo per-connection reservation")
 	}
-	if err := os.MkdirAll("/var/lib/sss/pipes", 0755); err != nil {
+	if err := os.MkdirAll("/var/lib/sss/pipes", 0o755); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("unix", "/var/lib/sss/pipes/sudo")
@@ -848,8 +853,13 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 	for _, control := range []struct {
 		code identityquery.Code
 		err  uint32
-	}{{identityquery.Busy, 11}, {identityquery.Denied, 13}, {identityquery.Unavailable, 5},
-		{identityquery.TooLarge, 90}, {identityquery.Unsupported, 95}} {
+	}{
+		{identityquery.Busy, 11},
+		{identityquery.Denied, 13},
+		{identityquery.Unavailable, 5},
+		{identityquery.TooLarge, 90},
+		{identityquery.Unsupported, 95},
+	} {
 		borrowFailure.Store(&identityquery.Error{Code: control.code, Cause: errors.New("injected owner outcome")})
 		query("rules", "alice", 20001, "", control.err, nil)
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )
 
@@ -31,8 +32,10 @@ func schemaEntries(base string) []*ldap.Entry {
 	})}
 	for name, oid := range profile.Attributes {
 		kind := profile.Types[name]
-		fields := map[string][]string{"objectClass": {"attributeSchema"}, "lDAPDisplayName": {name}, "attributeID": {oid},
-			"attributeSyntax": {kind.Syntax}, "oMSyntax": {kind.OMSyntax}, "isSingleValued": {"TRUE"}}
+		fields := map[string][]string{
+			"objectClass": {"attributeSchema"}, "lDAPDisplayName": {name}, "attributeID": {oid},
+			"attributeSyntax": {kind.Syntax}, "oMSyntax": {kind.OMSyntax}, "isSingleValued": {"TRUE"},
+		}
 		if len(kind.ObjectClass) != 0 {
 			fields["oMObjectClass"] = []string{string(kind.ObjectClass)}
 		}
@@ -144,9 +147,11 @@ func TestCompleteProtectedSourceAndEmptyCoverage(t *testing.T) {
 }
 
 func TestSourceFailuresNeverReturnPartialAllocations(t *testing.T) {
-	for _, mode := range []string{"user-session", "denied", "wrong-schema", "missing-schema", "int32-schema", "multivalue-schema", "wrong-om", "case-schema", "wrong-dn-class",
+	for _, mode := range []string{
+		"user-session", "denied", "wrong-schema", "missing-schema", "int32-schema", "multivalue-schema", "wrong-om", "case-schema", "wrong-dn-class",
 		"missing-base", "retired", "unstable", "no-paging", "referral", "foreign-entry", "foreign-owner", "group-class", "bad-guid", "bad-usn",
-		"private", "ranged", "duplicate-entry", "equivalent-entry", "duplicate-owner", "overlap-unselected", "missing-gid", "multivalue", "zero", "negative", "overflow", "noncanonical", "invalid-owner"} {
+		"private", "ranged", "duplicate-entry", "equivalent-entry", "duplicate-owner", "overlap-unselected", "missing-gid", "multivalue", "zero", "negative", "overflow", "noncanonical", "invalid-owner",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			entry := sourceEntry(0)
 			session := &sourceSession{mode: mode, entries: []*ldap.Entry{entry}}

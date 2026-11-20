@@ -8,12 +8,15 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
-const aliasAttribute = "msSFU30Aliases"
-const aliasOID = "1.2.840.113556.1.6.18.1.323"
+const (
+	aliasAttribute = "msSFU30Aliases"
+	aliasOID       = "1.2.840.113556.1.6.18.1.323"
+)
 
 func profile(class, oid string, attributes map[string]string) directoryquery.Profile {
 	attributes[aliasAttribute] = aliasOID
@@ -23,6 +26,7 @@ func profile(class, oid string, attributes map[string]string) directoryquery.Pro
 var serviceProfile = profile("ipService", "1.3.6.1.1.1.2.3", map[string]string{
 	"ipServicePort": "1.3.6.1.1.1.1.15", "ipServiceProtocol": "1.3.6.1.1.1.1.16",
 })
+
 var hostProfile = directoryquery.Profile{
 	Class: "ipHost", ClassOID: "1.3.6.1.1.1.2.6", PublishedAttribute: "ipHostNumber",
 	Attributes: map[string]string{"ipHostNumber": "1.3.6.1.1.1.1.19", aliasAttribute: aliasOID},

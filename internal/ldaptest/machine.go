@@ -14,6 +14,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/ad/compat/testkdc"
 	"github.com/otuschhoff/adbind/internal/nettest"
 	krbgss "github.com/otuschhoff/gokrb5/v8/gssapi"

@@ -29,7 +29,7 @@ func ValidateOwnedParents(path string) error {
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ok ||
 			stat.Uid != 0 && stat.Uid != uint32(os.Geteuid()) ||
-			info.Mode().Perm()&0022 != 0 && info.Mode()&os.ModeSticky == 0 {
+			info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
 			return fmt.Errorf("owned input requires trusted real directory ancestors: %s (%s)", dir, info.Mode())
 		}
 		if dir == filepath.Dir(dir) {
@@ -39,11 +39,11 @@ func ValidateOwnedParents(path string) error {
 }
 
 func openControlledInput(path string) (*os.File, error) {
-	return openOwnedInput(path, 0640)
+	return openOwnedInput(path, 0o640)
 }
 
 func openTrustedInput(path string) (*os.File, error) {
-	return openOwnedInput(path, 0644)
+	return openOwnedInput(path, 0o644)
 }
 
 func openRootControlledInput(path string) (*os.File, error) {
@@ -81,7 +81,7 @@ func openRootPrivateInput(path string) (*os.File, error) {
 		return nil, errors.Join(err, file.Close())
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || stat.Nlink != 1 {
+	if !ok || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || stat.Nlink != 1 {
 		return nil, errors.Join(errors.New("administrative keytab must be a private non-linked regular file"), file.Close())
 	}
 	return file, nil
@@ -97,7 +97,7 @@ func ValidateRootControlledParents(path string) error {
 			return err
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Uid != 0 || info.Mode().Perm()&0022 != 0 && info.Mode()&os.ModeSticky == 0 {
+		if !ok || stat.Uid != 0 || info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
 			return errors.New("join identity directory ancestry must be controlled by root")
 		}
 		if dir == filepath.Dir(dir) {

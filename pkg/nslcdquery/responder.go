@@ -265,11 +265,13 @@ func (e *encoder) append(data []byte) {
 	}
 	e.body = append(e.body, data...)
 }
+
 func (e *encoder) word(value uint32) {
 	var data [4]byte
 	binary.BigEndian.PutUint32(data[:], value)
 	e.append(data[:])
 }
+
 func (e *encoder) text(value string) {
 	if !protocol.NSLCDValidText(value) {
 		e.err = queryError(identityquery.InvalidMapping, "invalid nslcd projection text")
@@ -278,6 +280,7 @@ func (e *encoder) text(value string) {
 	e.word(uint32(len(value)))
 	e.append([]byte(value))
 }
+
 func (e *encoder) texts(values []string) {
 	if len(values) > maxBodySize/4 {
 		e.err = queryError(identityquery.TooLarge, "nslcd string list exceeds stream budget")

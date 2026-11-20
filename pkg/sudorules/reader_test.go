@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )
 
@@ -83,6 +84,7 @@ func (s *sourceSession) SearchBounded(ctx context.Context, request *ldap.SearchR
 	}
 	return result, nil
 }
+
 func sourceEntry(name string) *ldap.Entry {
 	return ldap.NewEntry("CN="+name+","+sourceBase, map[string][]string{
 		"objectClass": {"sudoRole"}, "objectGUID": {"0123456789abcdef"}, "uSNChanged": {"1"},
@@ -90,6 +92,7 @@ func sourceEntry(name string) *ldap.Entry {
 		"sudoOption": {"authenticate", "env_keep+=EXAMPLE"},
 	})
 }
+
 func TestSudoCompleteProtectedSourceAndEmptyCoverage(t *testing.T) {
 	session := &sourceSession{entries: []*ldap.Entry{sourceEntry("a")}}
 	records, err := Read(t.Context(), session, sourceBase)
@@ -105,9 +108,12 @@ func TestSudoCompleteProtectedSourceAndEmptyCoverage(t *testing.T) {
 		t.Fatal("absence without complete source", records, err)
 	}
 }
+
 func TestSudoSourceFailuresNeverReturnPartialRules(t *testing.T) {
-	for _, mode := range []string{"user-session", "denied", "missing-schema", "wrong-schema", "missing-base", "retired", "unstable", "no-paging", "referral",
-		"private", "ranged", "duplicate", "foreign", "wrong-class", "bad-guid", "bad-usn", "invalid-unselected", "invalid-order", "invalid-time"} {
+	for _, mode := range []string{
+		"user-session", "denied", "missing-schema", "wrong-schema", "missing-base", "retired", "unstable", "no-paging", "referral",
+		"private", "ranged", "duplicate", "foreign", "wrong-class", "bad-guid", "bad-usn", "invalid-unselected", "invalid-order", "invalid-time",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			entry := sourceEntry("a")
 			session := &sourceSession{mode: mode, entries: []*ldap.Entry{entry}}

@@ -7,8 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
 	bolterrors "go.etcd.io/bbolt/errors"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 var (
@@ -45,9 +46,11 @@ const (
 	operationCount
 )
 
-var areaNames = [...]string{"unknown", "dns_srv", "dns_host", "dns_wire", "ldap_object", "ldap_index", "domain_index", "store"}
-var operationNames = [...]string{"unknown", "read", "write", "delete", "clear", "hydrate", "iterate", "prune", "count"}
-var errorNames = [...]string{"closed", "corrupt", "unavailable", "other"}
+var (
+	areaNames      = [...]string{"unknown", "dns_srv", "dns_host", "dns_wire", "ldap_object", "ldap_index", "domain_index", "store"}
+	operationNames = [...]string{"unknown", "read", "write", "delete", "clear", "hydrate", "iterate", "prune", "count"}
+	errorNames     = [...]string{"closed", "corrupt", "unavailable", "other"}
+)
 
 const warningInterval = time.Minute
 

@@ -126,13 +126,19 @@ func TestAutofsStrictRequestsEndpointIsolationAndSourceErrors(t *testing.T) {
 		command uint32
 		body    []byte
 	}{
-		{setMap, nil}, {setMap, []byte("a\x00tail\x00")}, {setMap, []byte("a\n\x00")}, {setMap, []byte(" a\x00")},
-		{setMap, append([]byte(strings.Repeat("x", 256)), 0)}, {getMap, nil},
+		{setMap, nil},
+		{setMap, []byte("a\x00tail\x00")},
+		{setMap, []byte("a\n\x00")},
+		{setMap, []byte(" a\x00")},
+		{setMap, append([]byte(strings.Repeat("x", 256)), 0)},
+		{getMap, nil},
 		{getMap, append(lq063Sized("auto.home"), make([]byte, 8)...)},
 		{getMap, append(append(lq063Sized("auto.home"), word(0)...), word(1)[:3]...)},
-		{getMap, append(word(^uint32(0)), 0)}, {getKey, lq063Sized("auto.home")},
+		{getMap, append(word(^uint32(0)), 0)},
+		{getKey, lq063Sized("auto.home")},
 		{getKey, append(append(lq063Sized("auto.home"), lq063Sized("alice")...), 0)},
-		{endMap, []byte{0}}, {1, nil},
+		{endMap, []byte{0}},
+		{1, nil},
 	} {
 		state := &session{}
 		reply, err := lq063Call(t, r, state, test.command, test.body)
@@ -147,8 +153,10 @@ func TestAutofsStrictRequestsEndpointIsolationAndSourceErrors(t *testing.T) {
 			t.Fatal("unrelated family accepted", command, reply, err)
 		}
 	}
-	for _, cause := range []error{errors.New("outage"), automountmap.ErrInvalid, automountmap.ErrTooLarge,
-		&identityquery.Error{Code: identityquery.NotFound, Cause: errors.New("uncertified absence")}} {
+	for _, cause := range []error{
+		errors.New("outage"), automountmap.ErrInvalid, automountmap.ErrTooLarge,
+		&identityquery.Error{Code: identityquery.NotFound, Cause: errors.New("uncertified absence")},
+	} {
 		r, _ := lq063Responder(t, func(scope *identityquery.Scope) {
 			scope.Automount = func(context.Context) ([]automountmap.Map, error) { return nil, cause }
 		})

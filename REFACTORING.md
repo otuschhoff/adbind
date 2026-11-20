@@ -2258,6 +2258,17 @@ plan already exceeds its 256-inline-link limit. This batch adds no inline
 links and leaves that check intact. Vet passed on both targets, and Windows
 amd64 test binaries compiled but were not run.
 
+The batch from `5f44623` closed 100 more formatter findings in 81 Go
+files across DNS, identity query and policy packages, and shared utilities.
+Uncapped blocking reports verified 42 GCI and 58 gofumpt closures: 97 on
+Linux and 82 on Windows amd64, counted once per source finding. Changes in
+duplicate module-replacement reports and one grouped documentation
+diagnostic are excluded. The blocking policy is unchanged.
+
+Scoped offline shuffled normal and race tests passed on Linux, and vet
+passed on both targets. Windows amd64 test binaries compiled but were not
+run.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

@@ -276,13 +276,21 @@ func TestUserDBPublicFieldsCannotSilentlyAcquireConsumerDefaults(t *testing.T) {
 		field, value string
 		valid        bool
 	}{
-		{"home", "", false}, {"home", "home/alice", false},
-		{"home", "/home//alice", false}, {"home", "/home/./alice", false},
-		{"home", "/home/x/../alice", false}, {"home", "/home/ali:ce", false},
-		{"home", "/", true}, {"home", "/home/alice/", true},
-		{"shell", "", false}, {"shell", "/bin//sh", false},
-		{"shell", "/bin/./sh", false}, {"shell", "/bin/x/../sh", false},
-		{"shell", "bash", true}, {"shell", "bin/sh", true}, {"shell", "/bin/sh/", true},
+		{"home", "", false},
+		{"home", "home/alice", false},
+		{"home", "/home//alice", false},
+		{"home", "/home/./alice", false},
+		{"home", "/home/x/../alice", false},
+		{"home", "/home/ali:ce", false},
+		{"home", "/", true},
+		{"home", "/home/alice/", true},
+		{"shell", "", false},
+		{"shell", "/bin//sh", false},
+		{"shell", "/bin/./sh", false},
+		{"shell", "/bin/x/../sh", false},
+		{"shell", "bash", true},
+		{"shell", "bin/sh", true},
+		{"shell", "/bin/sh/", true},
 	} {
 		t.Run(test.field+"="+test.value, func(t *testing.T) {
 			r, backend := fixture(t, true)

@@ -9,8 +9,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 )
 
-const fixtureSID = querytest.SID
-const fixtureGUID = querytest.GUID
+const (
+	fixtureSID  = querytest.SID
+	fixtureGUID = querytest.GUID
+)
 
 type fixtureBackend = querytest.Backend
 

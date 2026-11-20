@@ -101,11 +101,11 @@ func Open(dir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve database path %s: %w", dbPath, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(absPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
 		return nil, fmt.Errorf("failed to create database directory %s: %w", filepath.Dir(absPath), err)
 	}
 
-	db, err := bolt.Open(absPath, 0600, &bolt.Options{Timeout: 1 * time.Second})
+	db, err := bolt.Open(absPath, 0o600, &bolt.Options{Timeout: 1 * time.Second})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open bbolt db %s: %w", absPath, err)
 	}

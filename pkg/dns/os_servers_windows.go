@@ -6,8 +6,9 @@ import (
 	"runtime"
 	"unsafe"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"golang.org/x/sys/windows"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func loadOSDNSServers() []string {

@@ -9,8 +9,10 @@ import (
 )
 
 func TestChildLimitsInheritAndEnforceExactAggregateCeilings(t *testing.T) {
-	parent := Limits{MaxConnections: 8, MaxWorkers: 4, MaxBytes: 1024,
-		IOTimeout: time.Second, RequestTimeout: 2 * time.Second, ShutdownTimeout: 3 * time.Second}
+	parent := Limits{
+		MaxConnections: 8, MaxWorkers: 4, MaxBytes: 1024,
+		IOTimeout: time.Second, RequestTimeout: 2 * time.Second, ShutdownTimeout: 3 * time.Second,
+	}
 	inherited, err := ChildLimits(parent, Limits{})
 	if err != nil || !reflect.DeepEqual(parent, inherited) {
 		t.Fatal("omitted endpoint policy did not inherit aggregate", inherited, err)
@@ -44,8 +46,10 @@ func TestUnixSocketPathExactByteCeiling(t *testing.T) {
 			t.Fatal("valid socket path rejected", len(path), err)
 		}
 	}
-	for _, path := range []string{"", "/", "relative", "/run/../query", "/run/query/", "/run/\x00query",
-		"/" + strings.Repeat("a", MaxUnixSocketPathBytes), "/" + strings.Repeat("\u00e9", MaxUnixSocketPathBytes/2+1)} {
+	for _, path := range []string{
+		"", "/", "relative", "/run/../query", "/run/query/", "/run/\x00query",
+		"/" + strings.Repeat("a", MaxUnixSocketPathBytes), "/" + strings.Repeat("\u00e9", MaxUnixSocketPathBytes/2+1),
+	} {
 		if err := ValidateUnixSocketPath(path); err == nil {
 			t.Fatal("unsafe/oversized byte path accepted", len(path))
 		}

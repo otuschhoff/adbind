@@ -33,9 +33,12 @@ func TestSudoProjectionDetachesPreservesPolicyAndOrdersRules(t *testing.T) {
 }
 
 func TestSudoCandidateSelectionIsNotAuthorization(t *testing.T) {
-	input := []Rule{rule("literal", "alice"), rule("other", "bob"), rule("numeric", "#1001"), rule("all", "ALL"),
+	input := []Rule{
+		rule("literal", "alice"), rule("other", "bob"), rule("numeric", "#1001"), rule("all", "ALL"),
 		rule("group", "%ops"), rule("nongroup", "%:external"), rule("gid", "%#2001"), rule("netgroup", "+ops"),
-		rule("wildcard", "a*"), rule("negative", "!bob"), {Name: "defaults", Attributes: []Attribute{{Name: "sudoOption", Values: []string{"authenticate"}}}}}
+		rule("wildcard", "a*"), rule("negative", "!bob"),
+		{Name: "defaults", Attributes: []Attribute{{Name: "sudoOption", Values: []string{"authenticate"}}}},
+	}
 	records, err := Validate(input)
 	if err != nil {
 		t.Fatal(err)
@@ -82,8 +85,10 @@ func TestSudoGeneralizedTimeBoundsAndActivity(t *testing.T) {
 }
 
 func TestSudoCorruptionRejectsWholeProjection(t *testing.T) {
-	for _, mode := range []string{"name", "duplicate", "unicode-fold", "unknown", "duplicate-attribute", "empty-attribute", "empty-value", "control",
-		"cn", "missing-user", "missing-host", "missing-command", "bad-order", "multi-order", "bad-time", "reversed-time", "default-scope", "default-runas", "default-empty"} {
+	for _, mode := range []string{
+		"name", "duplicate", "unicode-fold", "unknown", "duplicate-attribute", "empty-attribute", "empty-value", "control",
+		"cn", "missing-user", "missing-host", "missing-command", "bad-order", "multi-order", "bad-time", "reversed-time", "default-scope", "default-runas", "default-empty",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			item := rule("a", "alice")
 			records := []Rule{item}

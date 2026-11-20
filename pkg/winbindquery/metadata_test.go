@@ -29,8 +29,10 @@ func TestNativeControllerMetadataAndFlagLocationsEveryProfile(t *testing.T) {
 				copy(request.Data[256:512], fixtureGUID)
 				copy(request.Data[512:768], "Fixture-Site")
 				reply := successReply(t, responder, request)
-				for offset, want := range map[int]string{8: `\\dc.example.test`, 264: `\\192.0.2.10`,
-					524: fixtureGUID, 780: "example.test", 1036: "example.test", 1296: "Fixture-Site", 1552: ""} {
+				for offset, want := range map[int]string{
+					8: `\\dc.example.test`, 264: `\\192.0.2.10`,
+					524: fixtureGUID, 780: "example.test", 1036: "example.test", 1296: "Fixture-Site", 1552: "",
+				} {
 					got, err := protocol.NativeWinbindString(reply[offset : offset+256])
 					if err != nil || got != want {
 						t.Fatalf("metadata offset %d: %q != %q (%v)", offset, got, want, err)

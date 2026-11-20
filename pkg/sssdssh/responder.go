@@ -69,6 +69,7 @@ func Capabilities(profileID string, userEnabled, hostEnabled bool) ([]string, er
 func problem(code identityquery.Code, text string) error {
 	return &identityquery.Error{Code: code, Cause: errors.New(text)}
 }
+
 func word(n uint32) []byte {
 	result := make([]byte, 4)
 	binary.LittleEndian.PutUint32(result, n)

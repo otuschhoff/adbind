@@ -7,23 +7,35 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
 const publicKeyOID = "1.3.6.1.4.1.24552.500.1.1.1.13"
 
-var auxiliary = directoryquery.Profile{Class: "ldapPublicKey", ClassOID: "1.3.6.1.4.1.24552.500.1.1.2.0",
-	Attributes: map[string]string{"sshPublicKey": publicKeyOID}}
-var userProfile = directoryquery.Profile{Class: "user", ClassOID: "1.2.840.113556.1.5.9",
-	Attributes: map[string]string{"sAMAccountName": "1.2.840.113556.1.4.221", "sshPublicKey": publicKeyOID}}
-var hostProfile = directoryquery.Profile{Class: "computer", ClassOID: "1.2.840.113556.1.3.30",
-	Attributes: map[string]string{"dNSHostName": "1.2.840.113556.1.4.619", "sshPublicKey": publicKeyOID,
-		"msSFU30Aliases": "1.2.840.113556.1.6.18.1.323"}}
+var auxiliary = directoryquery.Profile{
+	Class: "ldapPublicKey", ClassOID: "1.3.6.1.4.1.24552.500.1.1.2.0",
+	Attributes: map[string]string{"sshPublicKey": publicKeyOID},
+}
+
+var userProfile = directoryquery.Profile{
+	Class: "user", ClassOID: "1.2.840.113556.1.5.9",
+	Attributes: map[string]string{"sAMAccountName": "1.2.840.113556.1.4.221", "sshPublicKey": publicKeyOID},
+}
+
+var hostProfile = directoryquery.Profile{
+	Class: "computer", ClassOID: "1.2.840.113556.1.3.30",
+	Attributes: map[string]string{
+		"dNSHostName": "1.2.840.113556.1.4.619", "sshPublicKey": publicKeyOID,
+		"msSFU30Aliases": "1.2.840.113556.1.6.18.1.323",
+	},
+}
 
 func ReadUsers(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
 	return read(ctx, session, base, false)
 }
+
 func ReadHosts(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
 	return read(ctx, session, base, true)
 }

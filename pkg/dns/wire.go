@@ -8,11 +8,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	core "github.com/otuschhoff/adbind/ad/compat/dns"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 const wirePrefix = core.Prefix
@@ -107,6 +108,7 @@ func (cache *wireCache) removeName(name string) { cache.core.Invalidate(name) }
 func (cache *wireCache) get(key string, limits ...time.Duration) (*dnsmessage.Message, bool) {
 	return cache.core.Get(key, limits...)
 }
+
 func (cache *wireCache) put(key string, message *dnsmessage.Message, ttl time.Duration, generation ...uint64) {
 	cache.core.Put(key, message, ttl, generation...)
 }
@@ -144,15 +146,19 @@ func (r *resolver) dnsCore() *core.Resolver {
 func (r *resolver) ResolveDNS(ctx context.Context, question dnsmessage.Question) (*dnsmessage.Message, error) {
 	return r.dnsCore().ResolveDNS(ctx, question)
 }
+
 func (r *resolver) resolveName(ctx context.Context, name string, kind dnsmessage.Type) (*dnsmessage.Message, error) {
 	return r.dnsCore().ResolveName(ctx, name, kind)
 }
+
 func (r *resolver) lookupWireSRV(ctx context.Context, name string) (string, []*net.SRV, error) {
 	return r.dnsCore().LookupSRV(ctx, name)
 }
+
 func (r *resolver) lookupWireHost(ctx context.Context, name string) ([]string, error) {
 	return r.dnsCore().LookupHost(ctx, name)
 }
+
 func (r *resolver) lookupWireAddr(ctx context.Context, address string) ([]string, error) {
 	return r.dnsCore().LookupAddr(ctx, address)
 }

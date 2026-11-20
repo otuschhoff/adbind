@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/otuschhoff/adbind/pkg/persist"
 	bolterrors "go.etcd.io/bbolt/errors"
+
+	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 func TestPersistenceMetricsArePrivateAndCumulative(t *testing.T) {
