@@ -4,8 +4,15 @@ package berwire
 
 import "github.com/otuschhoff/adbind/ad/internal/berwire"
 
+// SnapshotLimit bounds the bytes retained for BER validation.
 const SnapshotLimit = berwire.SnapshotLimit
 
-func Validate(frame []byte) error { return berwire.Validate(frame) }
+// Validate checks BER framing.
+func Validate(frame []byte) error {
+	return berwire.Validate(frame) //nolint:wrapcheck // Pass through the original validation error.
+}
 
-func Bounded(body []byte) error { return berwire.Bounded(body) }
+// Bounded checks BER framing and the snapshot size limit.
+func Bounded(body []byte) error {
+	return berwire.Bounded(body) //nolint:wrapcheck // Pass through the original validation error.
+}

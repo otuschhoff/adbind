@@ -5,17 +5,28 @@ package credential
 import core "github.com/otuschhoff/adbind/ad/internal/credential"
 
 type (
-	Cache              = core.Cache
-	Lease              = core.Lease
-	Control            = core.Control
-	Transport          = core.Transport
+	// Cache stores short-lived credential clients.
+	Cache = core.Cache
+	// Lease grants temporary access to a cached client.
+	Lease = core.Lease
+	// Control configures credential generation lifecycle.
+	Control = core.Control
+	// Transport supplies credential exchange operations.
+	Transport = core.Transport
+	// ClientCacheOptions configures credential cache bounds and lifecycle.
 	ClientCacheOptions = core.ClientCacheOptions
-	TicketInfo         = core.TicketInfo
-	GSSAPIClient       = core.GSSAPIClient
+	// TicketInfo holds service ticket metadata.
+	TicketInfo = core.TicketInfo
+	// GSSAPIClient implements the credential-backed GSSAPI client.
+	GSSAPIClient = core.GSSAPIClient
 )
 
+// MaxSASLToken bounds a SASL token.
 const MaxSASLToken = core.MaxSASLToken
 
+// Legacy credential errors and operations supplied by the shared implementation.
+//
+//nolint:gochecknoglobals // Preserve assignability of existing function-valued exports.
 var (
 	ErrClientCapacity               = core.ErrClientCapacity
 	ErrClientExpired                = core.ErrClientExpired

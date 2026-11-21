@@ -1,3 +1,4 @@
+// Package router bridges the sibling application's DC router to the SDK engine.
 package router
 
 import (
@@ -7,25 +8,44 @@ import (
 )
 
 type (
-	DCRole             = route.DCRole
-	OnDcAdd            = route.OnDcAdd
-	OnDcRemove         = route.OnDcRemove
-	OnDcRoleAddLDAP    = route.OnDcRoleAddLDAP
+	// DCRole is the set of roles an endpoint serves.
+	DCRole = route.DCRole
+	// OnDcAdd handles an endpoint addition.
+	OnDcAdd = route.OnDcAdd
+	// OnDcRemove handles an endpoint removal.
+	OnDcRemove = route.OnDcRemove
+	// OnDcRoleAddLDAP handles an LDAP role addition.
+	OnDcRoleAddLDAP = route.OnDcRoleAddLDAP
+	// OnDcRoleRemoveLDAP handles an LDAP role removal.
 	OnDcRoleRemoveLDAP = route.OnDcRoleRemoveLDAP
-	OnDcRoleAddKRB     = route.OnDcRoleAddKRB
-	OnDcRoleRemoveKRB  = route.OnDcRoleRemoveKRB
-	OnDcRoleAddDNS     = route.OnDcRoleAddDNS
-	OnDcRoleRemoveDNS  = route.OnDcRoleRemoveDNS
-	DC                 = route.DC
-	TopologySnapshot   = route.TopologySnapshot
-	Router             = route.Router
-	HealthStatus       = route.HealthStatus
-	HealthSnapshot     = route.HealthSnapshot
-	Attempt            = route.Attempt
-	FailureKind        = route.FailureKind
-	Options            = route.Options
-	State              = route.State
-	SavedDC            = route.SavedDC
+	// OnDcRoleAddKRB handles a Kerberos role addition.
+	OnDcRoleAddKRB = route.OnDcRoleAddKRB
+	// OnDcRoleRemoveKRB handles a Kerberos role removal.
+	OnDcRoleRemoveKRB = route.OnDcRoleRemoveKRB
+	// OnDcRoleAddDNS handles a DNS role addition.
+	OnDcRoleAddDNS = route.OnDcRoleAddDNS
+	// OnDcRoleRemoveDNS handles a DNS role removal.
+	OnDcRoleRemoveDNS = route.OnDcRoleRemoveDNS
+	// DC describes a domain controller endpoint.
+	DC = route.DC
+	// TopologySnapshot captures the router's topology.
+	TopologySnapshot = route.TopologySnapshot
+	// Router owns endpoint selection and role health.
+	Router = route.Router
+	// HealthStatus describes the state of a role at an endpoint.
+	HealthStatus = route.HealthStatus
+	// HealthSnapshot captures current routing health.
+	HealthSnapshot = route.HealthSnapshot
+	// Attempt identifies an admitted route attempt.
+	Attempt = route.Attempt
+	// FailureKind classifies an attempt's outcome.
+	FailureKind = route.FailureKind
+	// Options configures the router and its callbacks.
+	Options = route.Options
+	// State holds persistable router topology.
+	State = route.State
+	// SavedDC pairs a persisted controller with its site membership.
+	SavedDC = route.SavedDC
 )
 
 // HostResult holds the addresses or error for one resolved target.
@@ -36,6 +56,7 @@ func ResolveHosts(ctx context.Context, hosts []string, lookup func(context.Conte
 	return route.ResolveHosts(ctx, hosts, lookup)
 }
 
+// Shared endpoint roles, health states, and failure classifications.
 const (
 	DCRoleLDAP           = route.DCRoleLDAP
 	DCRoleKRB            = route.DCRoleKRB
@@ -60,4 +81,5 @@ const (
 	FailureProtection    = route.FailureProtection
 )
 
-var NewRouter = route.NewRouter
+// NewRouter constructs the shared routing engine.
+var NewRouter = route.NewRouter //nolint:gochecknoglobals // Preserve assignability of the existing constructor binding.
