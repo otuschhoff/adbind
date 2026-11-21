@@ -2684,6 +2684,16 @@ blocking lint dropped from eight findings to one on Linux and Windows
 amd64: the unchanged local SDK replacement. Neither standalone consumer
 has remaining Go source findings in its latest uncapped scans.
 
+Root lint was remeasured at `a8a6ef7` using the maintained
+`./pkg/... ./cmd/... ./internal/...` scope: 8,450 findings on Linux and
+7,067 on Windows amd64. The LDAP attribute policy cleanup removed all four
+findings in `pkg/ldappolicy` on both targets without changing accepted
+attribute names or sensitive-attribute classification. The repeat scans
+reported 8,448 and 7,064 total, respectively; the differences beyond the
+four source findings were in module diagnostics with no manifest changes.
+The policy and its callers passed offline short tests, and policy vet,
+shuffled race tests, and Windows test compilation passed.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
