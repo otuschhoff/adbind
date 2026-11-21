@@ -2417,6 +2417,13 @@ exceptions preserve the binder interface and error identity. The
 whole-SDK lint scan now reports 699 Linux and 825 Windows findings, none
 in the binder package.
 
+The directory read helpers cleared 34 blocking findings on Linux and
+Windows amd64. Unique-result validation and SMTP proxy selection are
+separate from search and fallback handling. API declarations, caller-owned
+snapshots, and original errors are preserved. Mail policy tests cover
+empty fallback values and malformed proxies after a valid primary.
+Whole-SDK lint reports 665 Linux and 791 Windows findings elsewhere.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
