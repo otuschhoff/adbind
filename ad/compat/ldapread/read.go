@@ -11,13 +11,19 @@ import (
 	core "github.com/otuschhoff/adbind/ad/internal/ldapread"
 )
 
+// OperationTimeout is the default search response budget.
 const OperationTimeout = core.OperationTimeout
 
 type (
+	// AsyncSearcher supplies asynchronous LDAP search operations.
 	AsyncSearcher = core.AsyncSearcher
+	// PagingOptions configures paged search limits.
 	PagingOptions = core.PagingOptions
 )
 
+// Legacy LDAP search operations and malformed-response sentinel.
+//
+//nolint:gochecknoglobals // Preserve assignability of existing function-valued exports.
 var (
 	SearchContext = core.SearchContext
 	SearchBounded = core.SearchBounded

@@ -2378,6 +2378,12 @@ role-scoped health, and protection and failover policy. An offline
 regression test pins the precedence of cancellation, protection, and
 retryable causes in aggregate errors.
 
+The remaining SDK compatibility adapters cleared 139 Linux amd64 and
+147 Windows amd64 blocking lint findings. Exported declarations and
+delegation are unchanged. Local lint exceptions preserve assignable
+function bindings and pass through the original errors without wrapping.
+The DNS and flight adapters were already clean.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

@@ -4,4 +4,5 @@ package testkdc
 
 import core "github.com/otuschhoff/adbind/ad/internal/testkdc"
 
-var Reply = core.Reply
+// Reply generates the shared KDC fixture response.
+var Reply = core.Reply //nolint:gochecknoglobals // Preserve assignability for fixture callers.
