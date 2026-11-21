@@ -243,7 +243,7 @@ func TestRaceProtocolClassification(t *testing.T) {
 			}
 			got, _, _, err := Race(context.Background(), []byte{1}, []string{"kdc:88"}, "REALM", "AS-REQ", "tcp", options)
 			server.Wait()
-			if feedback != failure || classifications != 1 {
+			if feedback != failure || classifications != 1 { //nolint:errorlint // Feedback must preserve the classifier's exact error.
 				t.Fatalf("classification %d feedback %v", classifications, feedback)
 			}
 			if retry {
@@ -381,13 +381,23 @@ func TestRaceErrors(t *testing.T) {
 		}
 	})
 	t.Run("backoff", func(t *testing.T) {
+		var admissions int
 		_, _, _, err := Race(context.Background(), []byte{1}, []string{"kdc:88"}, "REALM", "AS-REQ", "tcp", Options{
-			BeginAttempt: func(string, string) (func(error), bool) { return nil, false },
+			BeginAttempt: func(realm, address string) (func(error), bool) {
+				admissions++
+				if realm != "realm" || address != "kdc:88" {
+					t.Errorf("unexpected admission for %q at %q", realm, address)
+				}
+				return func(error) { t.Error("denied attempt reported completion") }, false
+			},
 			DialContext: func(context.Context, string, string) (net.Conn, error) {
 				t.Error("backoff dialed")
 				return nil, errors.New("unexpected dial")
 			},
 		})
+		if admissions != 1 {
+			t.Errorf("got %d admissions, want 1", admissions)
+		}
 		var dnsError *net.DNSError
 		if !errors.As(err, &dnsError) || !dnsError.IsTemporary {
 			t.Fatalf("backoff classification lost: %v", err)
@@ -496,8 +506,8 @@ func TestProxyRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	var message types.KDCProxyMessage
-	if err := message.Unmarshal(encoded); err != nil {
-		t.Fatal(err)
+	if decodeErr := message.Unmarshal(encoded); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	got, err := message.KerberosMessage()
 	if err != nil || !bytes.Equal(got, reply) {
@@ -531,8 +541,8 @@ func TestProxyRoundTripErrorsCloseBody(t *testing.T) {
 				return nil, failure
 			}, Options{})
 			if response != nil {
-				if err := response.Body.Close(); err != nil {
-					t.Error(err)
+				if closeErr := response.Body.Close(); closeErr != nil {
+					t.Error(closeErr)
 				}
 			}
 			if err == nil || (test.want != nil && !errors.Is(err, test.want)) || !body.closed {
