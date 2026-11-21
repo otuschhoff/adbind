@@ -2630,6 +2630,15 @@ findings in the test files and 27 remaining findings in the command
 and module manifest. The combined consumer race tests, Windows test
 compilation, and standalone consumer contract passed.
 
+The combined consumer command then cleared its 26 remaining source
+findings on Linux and Windows amd64. The staged checks retain the
+qualification transcript, SDK error causes, and owner cleanup order;
+the command now reports stdout write failures instead of ignoring
+them. The handoff regression test, consumer race tests, Windows test
+compilation, and standalone consumer contract passed. The existing
+local SDK replacement is the only remaining combined consumer lint
+finding on either target.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
