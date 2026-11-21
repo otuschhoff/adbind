@@ -27,7 +27,7 @@ func TestValidateBERCompatibilityWrapper(t *testing.T) {
 		bytes.Repeat([]byte{0}, ProxyFrameLimit+1),
 	} {
 		got, want := ValidateBER(wire), berwire.Validate(wire)
-		if (got == nil) != (want == nil) || got != nil && got.Error() != want.Error() ||
+		if (got == nil) != (want == nil) || got != nil && want != nil && got.Error() != want.Error() ||
 			errors.Is(got, io.ErrUnexpectedEOF) != errors.Is(want, io.ErrUnexpectedEOF) {
 			t.Fatalf("compatibility wrapper changed BER result for length %d: got=%v want=%v", len(wire), got, want)
 		}
@@ -103,7 +103,7 @@ func TestProxyFramesRejectLengthsNestingAndMalformedResponse(t *testing.T) {
 func FuzzProxyResponseBounds(f *testing.F) {
 	f.Add(boundedReply())
 	f.Add([]byte{0x30, 0x84, 255, 255, 255, 255})
-	f.Fuzz(func(t *testing.T, input []byte) {
+	f.Fuzz(func(_ *testing.T, input []byte) {
 		if len(input) > ProxyFrameLimit {
 			return
 		}

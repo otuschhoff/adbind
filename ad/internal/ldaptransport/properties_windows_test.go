@@ -6,37 +6,12 @@ import (
 	"crypto/x509"
 	"strings"
 	"testing"
-	"unsafe"
-
-	"golang.org/x/sys/windows"
 )
 
 func TestNativeStoreEKUPropertiesSurviveSnapshotAndAdditionalDuplicates(t *testing.T) {
 	authority := newTestAuthority(t, nil)
 	certificate := authority.Server(t, "dc.example.test", nil)
-	context, err := windows.CertCreateCertificateContext(windows.X509_ASN_ENCODING, &authority.Certificate.Raw[0], uint32(len(authority.Certificate.Raw)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer windows.CertFreeCertificateContext(context)
-	plain, err := serializeContext(context)
-	if err != nil {
-		t.Fatal(err)
-	}
-	oid, err := windows.BytePtrFromString("1.3.6.1.5.5.7.3.2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	usage := windows.CertEnhKeyUsage{Length: 1, UsageIdentifiers: &oid}
-	setUsage := crypt32.NewProc("CertSetEnhancedKeyUsage")
-	ok, _, callErr := setUsage.Call(uintptr(unsafe.Pointer(context)), uintptr(unsafe.Pointer(&usage)))
-	if ok == 0 {
-		t.Fatal(callErr)
-	}
-	restricted, err := serializeContext(context)
-	if err != nil || bytes.Equal(plain, restricted) {
-		t.Fatal("snapshot lost native EKU policy identity", err)
-	}
+	plain, restricted := nativeEKUFixture(t, authority.Certificate.Raw)
 	for _, duplicate := range []bool{false, true} {
 		trust, err := NewTrust(Policy{})
 		if err != nil {

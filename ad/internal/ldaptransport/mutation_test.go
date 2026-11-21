@@ -61,22 +61,29 @@ func mutationTestRequest(tag ber.Tag) []byte {
 }
 
 func mutationTestReply(id int64, tag ber.Tag, code int64) *ber.Packet {
-	packet, _ := ber.DecodePacketErr(testldap.Done(id, code, nil))
+	packet := decodeMutationFixture(testldap.Done(id, code, nil))
 	packet.Children[1].Tag = tag
-	reply, _ := ber.DecodePacketErr(testldap.Message(id, packet.Children[1], nil))
-	return reply
+	return decodeMutationFixture(testldap.Message(id, packet.Children[1], nil))
+}
+
+func decodeMutationFixture(body []byte) *ber.Packet {
+	packet, err := ber.DecodePacketErr(body)
+	if err != nil || packet == nil {
+		panic("invalid mutation test fixture")
+	}
+	return packet
 }
 
 func mutationTestEncode(packet *ber.Packet) []byte {
 	if len(packet.Children) == 0 {
 		return packet.Bytes()
 	}
-	copy := ber.Encode(packet.ClassType, packet.TagType, packet.Tag, nil, packet.Description)
+	rebuilt := ber.Encode(packet.ClassType, packet.TagType, packet.Tag, nil, packet.Description)
 	for _, child := range packet.Children {
-		encoded, _ := ber.DecodePacketErr(mutationTestEncode(child))
-		copy.AppendChild(encoded)
+		encoded := decodeMutationFixture(mutationTestEncode(child))
+		rebuilt.AppendChild(encoded)
 	}
-	return copy.Bytes()
+	return rebuilt.Bytes()
 }
 
 func mutationTestControls(oid string, critical bool, value []byte) *ber.Packet {
@@ -316,9 +323,9 @@ func TestMutationCorrelatedReplyShapesAndKnownOutcome(t *testing.T) {
 
 func TestMutationGSSKnownRepliesSurviveLaterReadFailures(t *testing.T) {
 	for _, tag := range []ber.Tag{ldap.ApplicationAddRequest, ldap.ApplicationModifyRequest, ldap.ApplicationDelRequest} {
-		for _, code := range []int64{0, ldap.LDAPResultInsufficientAccessRights} {
+		for _, code := range []uint16{0, ldap.LDAPResultInsufficientAccessRights} {
 			for _, kind := range []string{"eof", "duplicate", "wrong-id", "malformed", "unknown-control", "tampered-record", "first-wrong-id", "first-malformed", "referral"} {
-				t.Run(map[ber.Tag]string{ldap.ApplicationAddRequest: "add", ldap.ApplicationModifyRequest: "modify", ldap.ApplicationDelRequest: "delete"}[tag]+"/"+map[int64]string{0: "applied", ldap.LDAPResultInsufficientAccessRights: "rejected"}[code]+"/"+kind, func(t *testing.T) {
+				t.Run(map[ber.Tag]string{ldap.ApplicationAddRequest: "add", ldap.ApplicationModifyRequest: "modify", ldap.ApplicationDelRequest: "delete"}[tag]+"/"+map[uint16]string{0: "applied", ldap.LDAPResultInsufficientAccessRights: "rejected"}[code]+"/"+kind, func(t *testing.T) {
 					protected, peer, _, server := framePair(t, 128, 4096)
 					tracker := &MutationTracker{}
 					protected.Conn = &mutationPhysicalConn{Conn: protected.Conn, tracker: tracker}
@@ -328,7 +335,7 @@ func TestMutationGSSKnownRepliesSurviveLaterReadFailures(t *testing.T) {
 					var requests atomic.Int32
 					done := make(chan error, 1)
 					go func() {
-						defer peer.Close()
+						defer func() { _ = peer.Close() }()
 						var received []byte
 						for len(received) < len(request) {
 							var header [4]byte
@@ -353,12 +360,12 @@ func TestMutationGSSKnownRepliesSurviveLaterReadFailures(t *testing.T) {
 							return
 						}
 						requests.Add(1)
-						reply := mutationTestReply(7, tag+1, code)
+						reply := mutationTestReply(7, tag+1, int64(code))
 						if kind == "unknown-control" {
 							reply.AppendChild(mutationTestControls("9.9", true, nil))
 						}
 						if kind == "first-wrong-id" {
-							reply = mutationTestReply(8, tag+1, code)
+							reply = mutationTestReply(8, tag+1, int64(code))
 						}
 						if kind == "referral" {
 							reply = mutationTestReply(7, tag+1, ldap.LDAPResultReferral)
@@ -400,7 +407,7 @@ func TestMutationGSSKnownRepliesSurviveLaterReadFailures(t *testing.T) {
 					if n, err := bounded.Write(request); n != len(request) || err != nil {
 						t.Fatal("protected dispatch failed", n, err)
 					}
-					reply := make([]byte, len(mutationTestReply(7, tag+1, code).Bytes()))
+					reply := make([]byte, len(mutationTestReply(7, tag+1, int64(code)).Bytes()))
 					_, err := io.ReadFull(bounded, reply)
 					if kind != "unknown-control" && kind != "first-wrong-id" && kind != "first-malformed" && kind != "referral" {
 						if err != nil {
@@ -413,7 +420,7 @@ func TestMutationGSSKnownRepliesSurviveLaterReadFailures(t *testing.T) {
 						t.Fatal("later malformed/transport error accepted")
 					}
 					sent, replied, gotCode, cause := tracker.Finish()
-					wantReply, wantCode := true, uint16(code)
+					wantReply, wantCode := true, code
 					if kind == "first-wrong-id" || kind == "first-malformed" {
 						wantReply, wantCode = false, 0
 					}
@@ -453,7 +460,7 @@ type mutationPendingWriter struct {
 	release chan struct{}
 }
 
-func (writer *mutationPendingWriter) Write(body []byte) (int, error) {
+func (writer *mutationPendingWriter) Write(_ []byte) (int, error) {
 	writer.tracker.sent.Store(true)
 	close(writer.started)
 	<-writer.release
@@ -462,7 +469,7 @@ func (writer *mutationPendingWriter) Write(body []byte) (int, error) {
 
 func TestMutationFinishJoinsPendingProtectedWriteAndRetainsReply(t *testing.T) {
 	for _, tag := range []ber.Tag{ldap.ApplicationAddRequest, ldap.ApplicationModifyRequest, ldap.ApplicationDelRequest} {
-		for _, code := range []int64{0, ldap.LDAPResultInsufficientAccessRights} {
+		for _, code := range []uint16{0, ldap.LDAPResultInsufficientAccessRights} {
 			tracker := &MutationTracker{}
 			tracker.Begin(tag, tag+1, nil)
 			writer := &mutationPendingWriter{tracker: tracker, started: make(chan struct{}), release: make(chan struct{})}
@@ -472,7 +479,7 @@ func TestMutationFinishJoinsPendingProtectedWriteAndRetainsReply(t *testing.T) {
 				writeDone <- err
 			}()
 			<-writer.started
-			if _, err := tracker.responseShape(mutationTestReply(7, tag+1, code).Bytes()); err != nil {
+			if _, err := tracker.responseShape(mutationTestReply(7, tag+1, int64(code)).Bytes()); err != nil {
 				t.Fatal(err)
 			}
 			type finishResult struct {
@@ -482,8 +489,8 @@ func TestMutationFinishJoinsPendingProtectedWriteAndRetainsReply(t *testing.T) {
 			}
 			finishDone := make(chan finishResult, 1)
 			go func() {
-				sent, replied, code, cause := tracker.Finish()
-				finishDone <- finishResult{sent, replied, code, cause}
+				sent, replied, resultCode, cause := tracker.Finish()
+				finishDone <- finishResult{sent, replied, resultCode, cause}
 			}()
 			select {
 			case got := <-finishDone:
@@ -492,7 +499,7 @@ func TestMutationFinishJoinsPendingProtectedWriteAndRetainsReply(t *testing.T) {
 			}
 			close(writer.release)
 			got := <-finishDone
-			if !got.sent || !got.replied || got.code != uint16(code) || !errors.Is(got.cause, io.ErrUnexpectedEOF) {
+			if !got.sent || !got.replied || got.code != code || !errors.Is(got.cause, io.ErrUnexpectedEOF) {
 				t.Fatal("later write error overwrote known outcome", got)
 			}
 			if err := <-writeDone; !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -575,13 +582,13 @@ func TestMutationTLSProtectedReplyMatrix(t *testing.T) {
 				tracker := &MutationTracker{}
 				secure := tls.Client(&mutationPhysicalConn{Conn: raw, tracker: tracker}, config)
 				t.Cleanup(func() { _ = secure.Close() })
-				if err := secure.HandshakeContext(t.Context()); err != nil {
-					t.Fatal(err)
+				if handshakeErr := secure.HandshakeContext(t.Context()); handshakeErr != nil {
+					t.Fatal(handshakeErr)
 				}
 				bounded := profileFrames(secure, 4096, 8192, nil, tracker)
 				tracker.Begin(tag, tag+1, nil)
-				if n, err := bounded.Write(request); n != len(request) || err != nil {
-					t.Fatal(n, err)
+				if n, writeErr := bounded.Write(request); n != len(request) || writeErr != nil {
+					t.Fatal(n, writeErr)
 				}
 				wantReply := kind != "wrong-id" && kind != "malformed"
 				wantCode := uint16(0)

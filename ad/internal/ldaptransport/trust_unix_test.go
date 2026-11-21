@@ -29,14 +29,14 @@ func TestFreshHostBundleAndDirectoryTrustAreAdditive(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, authority := range []*testAuthority{fileAuthority, directoryAuthority, additional} {
-		if _, err := authority.Server(t, "dc.example.test", nil).Leaf.Verify(x509.VerifyOptions{Roots: trust.roots, DNSName: "dc.example.test"}); err != nil {
-			t.Fatal("host and additional CA trust did not remain additive", err)
+		if _, verifyErr := authority.Server(t, "dc.example.test", nil).Leaf.Verify(x509.VerifyOptions{Roots: trust.roots, DNSName: "dc.example.test"}); verifyErr != nil {
+			t.Fatal("host and additional CA trust did not remain additive", verifyErr)
 		}
 	}
 	before := trust.Fingerprint()
 	replacement := newTestAuthority(t, nil)
-	if err := os.WriteFile(bundle, replacement.PEM(), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(bundle, replacement.PEM(), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	next, err := NewTrustFromPEM(Policy{CAFile: "additional.pem"}, additional.PEM())
 	if err != nil || before == next.Fingerprint() {

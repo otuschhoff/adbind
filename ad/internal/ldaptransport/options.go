@@ -47,7 +47,7 @@ func (c *writeDeadlineConn) Write(body []byte) (int, error) {
 		timeout = 2 * time.Second
 	}
 	if err := c.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
-		return 0, err
+		return 0, err //nolint:wrapcheck // Preserve the connection's deadline error verbatim.
 	}
-	return c.Conn.Write(body)
+	return c.Conn.Write(body) //nolint:wrapcheck // Preserve the connection's write error verbatim.
 }

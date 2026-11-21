@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"math"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,7 @@ type MutationTracker struct {
 	cause             error
 }
 
+// Begin resets the tracker for one mutation and its permitted response controls.
 func (tracker *MutationTracker) Begin(request, response ber.Tag, controls map[string]struct{}) {
 	tracker.writeMu.Lock()
 	defer tracker.writeMu.Unlock()
@@ -43,22 +45,24 @@ func (tracker *MutationTracker) Begin(request, response ber.Tag, controls map[st
 func (tracker *MutationTracker) responseNodes(nodes int) int {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
-	if tracker.response != 0 {
-		return max(nodes, 8+4*len(tracker.controls))
+	if tracker.response == 0 {
+		return nodes
 	}
-	return nodes
+	if len(tracker.controls) > (math.MaxInt-8)/4 {
+		return math.MaxInt
+	}
+	return max(nodes, 8+4*len(tracker.controls))
 }
 
-func (tracker *MutationTracker) Finish() (sent, replied bool, code uint16, cause error) {
+// Finish joins the pending write and returns the observed mutation outcome.
+func (tracker *MutationTracker) Finish() (bool, bool, uint16, error) {
 	tracker.writeMu.Lock()
 	defer tracker.writeMu.Unlock()
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
-	sent, replied, code = tracker.sent.Load(), tracker.reply, tracker.code
-	cause = tracker.cause
 	tracker.request, tracker.response = 0, 0
 	tracker.controls = nil
-	return
+	return tracker.sent.Load(), tracker.reply, tracker.code, tracker.cause
 }
 
 // RecordError retains causes the wire dependency otherwise flattens to strings.
@@ -97,14 +101,14 @@ func (tracker *MutationTracker) write(connection net.Conn, body []byte) (int, er
 	request := tracker.request
 	tracker.mu.Unlock()
 	if request == 0 {
-		return connection.Write(body)
+		return connection.Write(body) //nolint:wrapcheck // An inactive tracker is a transparent write adapter.
 	}
 	packet, err := ber.DecodePacketErr(body)
 	if err != nil || packet == nil || len(packet.Children) < 2 {
 		return 0, ErrProxyProtocol
 	}
 	if packet.Children[1].Tag == ldap.ApplicationUnbindRequest {
-		return connection.Write(body)
+		return connection.Write(body) //nolint:wrapcheck // Unbind is not a mutation; preserve the transport error.
 	}
 	if packet.Children[1].Tag != request {
 		return 0, ErrProxyProtocol
@@ -143,81 +147,82 @@ func (tracker *MutationTracker) responseShape(frame []byte) (bool, error) {
 	id, op := packet.Children[0], packet.Children[1]
 	number, ok := id.Value.(int64)
 	if !ok || number != tracker.id || number <= 0 || id.ClassType != ber.ClassUniversal || id.TagType != ber.TypePrimitive || id.Tag != ber.TagInteger ||
-		op.ClassType != ber.ClassApplication || op.TagType != ber.TypeConstructed || op.Tag != tracker.response || tracker.reply ||
-		len(op.Children) < 3 || !validLDAPResult(op) {
+		op.ClassType != ber.ClassApplication || op.TagType != ber.TypeConstructed || op.Tag != tracker.response || tracker.reply {
+		return true, ErrProxyProtocol
+	}
+	code, valid := ldapResultCode(op)
+	if !valid {
 		return true, ErrProxyProtocol
 	}
 	// A correlated LDAPResult is authoritative even if subsequent extensions,
 	// duplicate frames or transport teardown fail.
-	code := op.Children[0].Value.(int64)
-	tracker.reply, tracker.code = true, uint16(code)
-	var resultErr error
-	if code == ldap.LDAPResultReferral {
-		resultErr = ErrMutationReferral
-	}
-	if len(op.Children) > 3 {
-		if len(op.Children) != 4 || code != ldap.LDAPResultReferral {
-			return true, ErrProxyProtocol
-		}
-		referrals := op.Children[3]
-		if referrals.ClassType != ber.ClassContext || referrals.TagType != ber.TypeConstructed || referrals.Tag != 3 || len(referrals.Children) == 0 {
-			return true, ErrProxyProtocol
-		}
-		for _, url := range referrals.Children {
-			if !mutationOctet(url) {
-				return true, ErrProxyProtocol
-			}
-		}
+	tracker.reply, tracker.code = true, code
+	if !validMutationReferral(op, code) {
+		return true, ErrProxyProtocol
 	}
 	if len(packet.Children) == 3 {
-		controls := packet.Children[2]
-		if controls.ClassType != ber.ClassContext || controls.TagType != ber.TypeConstructed || controls.Tag != 0 || len(controls.Children) > len(tracker.controls) {
-			return true, ErrUnsupportedResponseControl
-		}
-		seen := make(map[string]struct{}, len(controls.Children))
-		for _, control := range controls.Children {
-			if control.ClassType != ber.ClassUniversal || control.TagType != ber.TypeConstructed || control.Tag != ber.TagSequence || len(control.Children) < 1 || len(control.Children) > 3 {
-				return true, ErrProxyProtocol
-			}
-			oid, ok := control.Children[0].Value.(string)
-			if !ok || !mutationOctet(control.Children[0]) {
-				return true, ErrProxyProtocol
-			}
-			if _, ok := tracker.controls[oid]; !ok {
-				return true, ErrUnsupportedResponseControl
-			}
-			if _, duplicate := seen[oid]; duplicate {
-				return true, ErrUnsupportedResponseControl
-			}
-			seen[oid] = struct{}{}
-			next := 1
-			if next < len(control.Children) && control.Children[next].Tag == ber.TagBoolean {
-				value := control.Children[next]
-				if _, ok := value.Value.(bool); !ok || value.ClassType != ber.ClassUniversal || value.TagType != ber.TypePrimitive {
-					return true, ErrProxyProtocol
-				}
-				next++
-			}
-			if next < len(control.Children) {
-				if !mutationOctet(control.Children[next]) {
-					return true, ErrProxyProtocol
-				}
-				next++
-			}
-			if next != len(control.Children) {
-				return true, ErrProxyProtocol
-			}
+		if controlsErr := tracker.validateControls(packet.Children[2]); controlsErr != nil {
+			return true, controlsErr
 		}
 	}
-	return true, resultErr
+	if code == ldap.LDAPResultReferral {
+		return true, ErrMutationReferral
+	}
+	return true, nil
 }
 
-func mutationOctet(packet *ber.Packet) bool {
-	_, ok := packet.Value.(string)
-	return ok && packet.ClassType == ber.ClassUniversal && packet.TagType == ber.TypePrimitive && packet.Tag == ber.TagOctetString
+func validMutationReferral(op *ber.Packet, code uint16) bool {
+	if len(op.Children) == 3 {
+		return true
+	}
+	if len(op.Children) != 4 || code != ldap.LDAPResultReferral {
+		return false
+	}
+	referrals := op.Children[3]
+	return referrals.ClassType == ber.ClassContext && referrals.TagType == ber.TypeConstructed &&
+		referrals.Tag == 3 && len(referrals.Children) > 0 && allLDAPOctets(referrals.Children)
+}
+
+func (tracker *MutationTracker) validateControls(controls *ber.Packet) error {
+	if controls.ClassType != ber.ClassContext || controls.TagType != ber.TypeConstructed || controls.Tag != 0 || len(controls.Children) > len(tracker.controls) {
+		return ErrUnsupportedResponseControl
+	}
+	seen := make(map[string]struct{}, len(controls.Children))
+	for _, control := range controls.Children {
+		if !universalConstructed(control, ber.TagSequence) || len(control.Children) < 1 || len(control.Children) > 3 {
+			return ErrProxyProtocol
+		}
+		oid, ok := control.Children[0].Value.(string)
+		if !ok || !ldapOctet(control.Children[0]) {
+			return ErrProxyProtocol
+		}
+		if _, allowed := tracker.controls[oid]; !allowed {
+			return ErrUnsupportedResponseControl
+		}
+		if _, duplicate := seen[oid]; duplicate {
+			return ErrUnsupportedResponseControl
+		}
+		seen[oid] = struct{}{}
+		if !validMutationControlFields(control.Children[1:]) {
+			return ErrProxyProtocol
+		}
+	}
+	return nil
+}
+
+func validMutationControlFields(fields []*ber.Packet) bool {
+	if len(fields) > 0 && fields[0].Tag == ber.TagBoolean {
+		if !ldapBoolean(fields[0]) {
+			return false
+		}
+		fields = fields[1:]
+	}
+	return len(fields) == 0 || (len(fields) == 1 && ldapOctet(fields[0]))
 }
 
 var (
+	// ErrMutationOutcomeUnknown requires reconciliation before retrying a mutation.
 	ErrMutationOutcomeUnknown = errors.New("LDAP mutation may have been applied; reconciliation required")
-	ErrMutationReferral       = errors.New("LDAP mutation referral rejected")
+	// ErrMutationReferral indicates a referral instead of a local mutation result.
+	ErrMutationReferral = errors.New("LDAP mutation referral rejected")
 )

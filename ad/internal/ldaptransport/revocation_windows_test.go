@@ -17,10 +17,12 @@ func TestNativeStrictRevocationWithLocalCRL(t *testing.T) {
 		authority := newTestAuthority(t, nil)
 		var body []byte
 		ready := make(chan struct{})
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			<-ready
 			w.Header().Set("Content-Type", "application/pkix-crl")
-			w.Write(body)
+			if _, err := w.Write(body); err != nil {
+				t.Errorf("write local CRL: %v", err)
+			}
 		}))
 		certificate := authority.Server(t, "dc.example.test", func(c *x509.Certificate) {
 			c.CRLDistributionPoints = []string{server.URL + "/ca.crl"}

@@ -2402,6 +2402,14 @@ that missing trust fails before either StartTLS or LDAPS can dial.
 Whole-SDK lint has 818 Linux and 1,012 Windows findings remaining,
 including the separate optional GSSAPI binder package.
 
+The shared LDAP transport cleanup separates socket setup, protection
+negotiation, and session startup. It retains the existing TLS and GSS
+policies, framing limits, and mutation transmission accounting. Windows
+certificate-store and revocation code is cross-checked separately from
+native Linux tests. All 111 Linux and 179 Windows amd64 blocking
+transport findings are cleared. Whole-SDK lint has 707 Linux and 833
+Windows findings remaining outside the package.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

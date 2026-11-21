@@ -18,6 +18,7 @@ const maxSASLFrame = 1 << 20
 // RFC 4120 section 5.5.1 APOptions bit 2 requests mutual authentication.
 const apOptionMutualRequired = 2
 
+// SealingClient establishes and applies the SASL confidentiality layer.
 type SealingClient interface {
 	ldap.GSSAPIClient
 	SealLimits() (send, receive int, err error)
@@ -25,6 +26,7 @@ type SealingClient interface {
 	Unwrap([]byte) ([]byte, error)
 }
 
+// SASLResultError reports an unexpected LDAP result during SASL negotiation.
 type SASLResultError struct {
 	MessageID    byte
 	ResultCode   uint32
@@ -54,10 +56,10 @@ func negotiateSealedBind(conn net.Conn, client SealingClient, spn string) (net.C
 	}
 	selection, err := client.NegotiateSaslAuth(offer, "")
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Expose the SASL client's typed negotiation error unchanged.
 	}
-	if _, err := saslExchange(conn, 3, selection, 0); err != nil {
-		return nil, err
+	if _, exchangeErr := saslExchange(conn, 3, selection, 0); exchangeErr != nil {
+		return nil, exchangeErr
 	}
 	send, receive, err := client.SealLimits()
 	if err != nil || send <= 0 || send > maxSASLFrame || receive <= 0 || receive > maxSASLFrame {
@@ -66,7 +68,7 @@ func negotiateSealedBind(conn net.Conn, client SealingClient, spn string) (net.C
 	return &sealedConn{Conn: handshakeTransport(conn), client: client, send: send, receive: receive}, nil
 }
 
-func saslExchange(conn net.Conn, id byte, token []byte, expected byte) (_ []byte, resultErr error) {
+func saslExchange(conn net.Conn, id byte, token []byte, expected byte) ([]byte, error) {
 	if len(token) > maxSASLFrame {
 		return nil, errors.New("SASL token exceeds handshake limit")
 	}
@@ -82,21 +84,34 @@ func saslExchange(conn net.Conn, id byte, token []byte, expected byte) (_ []byte
 	sasl.AppendChild(credentials)
 	bind.AppendChild(sasl)
 	request.AppendChild(bind)
-	body := request.Bytes()
+	frame := request.Bytes()
 	finish := startExchange(conn, "bind")
 	response := false
+	var resultErr error
 	defer func() { finish(response, resultErr) }()
-	if n, err := conn.Write(body); err != nil {
+	body, received, err := exchangeSASLFrame(conn, frame)
+	response = received
+	if err != nil {
+		resultErr = err
 		return nil, err
-	} else if n != len(body) {
-		return nil, io.ErrShortWrite
+	}
+	reply, resultErr := saslResponse(body, id, expected)
+	return reply, resultErr
+}
+
+func exchangeSASLFrame(conn net.Conn, frame []byte) ([]byte, bool, error) {
+	n, err := conn.Write(frame)
+	if err != nil {
+		return nil, false, err //nolint:wrapcheck // Preserve the bind write error for the caller and exchange observer.
+	}
+	if n != len(frame) {
+		return nil, false, io.ErrShortWrite
 	}
 	body, err := readLDAPFrame(conn, maxSASLFrame)
 	if err != nil {
-		return nil, fmt.Errorf("SASL reply: %w", err)
+		return nil, false, fmt.Errorf("SASL reply: %w", err)
 	}
-	response = true
-	return saslResponse(body, id, expected)
+	return body, true, nil
 }
 
 func saslResponse(body []byte, id, expected byte) ([]byte, error) {
@@ -109,11 +124,8 @@ func saslResponse(body []byte, id, expected byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(rest) > 0 {
-		_, rest, err = takeElement(rest, 0xa0)
-		if err != nil || len(rest) != 0 {
-			return nil, errors.New("invalid SASL response controls")
-		}
+	if !validSASLControls(rest) {
+		return nil, errors.New("invalid SASL response controls")
 	}
 	code, response, err := takeElement(response, 0x0a)
 	result, integerErr := responseInteger(code)
@@ -123,6 +135,19 @@ func saslResponse(body []byte, id, expected byte) ([]byte, error) {
 	if result != uint32(expected) {
 		return nil, &SASLResultError{MessageID: id, ResultCode: result, ExpectedCode: expected}
 	}
+	return saslServerCredentials(response, expected)
+}
+
+func validSASLControls(rest []byte) bool {
+	if len(rest) == 0 {
+		return true
+	}
+	_, remaining, err := takeElement(rest, 0xa0)
+	return err == nil && len(remaining) == 0
+}
+
+func saslServerCredentials(response []byte, expected byte) ([]byte, error) {
+	var err error
 	for range 2 {
 		_, response, err = takeElement(response, 4)
 		if err != nil {
@@ -183,35 +208,38 @@ func (c *sealedConn) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	if len(c.pending) == 0 {
-		var header [4]byte
-		if _, err := io.ReadFull(c.Conn, header[:]); err != nil {
+		if err := c.readRecord(); err != nil {
 			_ = c.closeTransport()
 			return 0, err
-		}
-		length := binary.BigEndian.Uint32(header[:])
-		if length == 0 || length > uint32(c.receive) {
-			_ = c.closeTransport()
-			return 0, &ProtectionError{Err: errors.New("sealed LDAP record exceeds negotiated receive limit")}
-		}
-		token := make([]byte, int(length))
-		if _, err := io.ReadFull(c.Conn, token); err != nil {
-			_ = c.closeTransport()
-			return 0, err
-		}
-		var err error
-		c.pending, err = c.client.Unwrap(token)
-		clear(token)
-		if err != nil || len(c.pending) == 0 || len(c.pending) > c.receive {
-			clear(c.pending)
-			c.pending = nil
-			_ = c.closeTransport()
-			return 0, &ProtectionError{Err: errors.Join(err, errors.New("sealed LDAP record verification failed"))}
 		}
 	}
 	n := copy(p, c.pending)
 	clear(c.pending[:n])
 	c.pending = c.pending[n:]
 	return n, nil
+}
+
+func (c *sealedConn) readRecord() error {
+	var header [4]byte
+	if _, err := io.ReadFull(c.Conn, header[:]); err != nil {
+		return err //nolint:wrapcheck // Preserve socket errors and exact EOF before reading a record.
+	}
+	length := binary.BigEndian.Uint32(header[:])
+	if length == 0 || length > maxSASLFrame || int64(length) > int64(c.receive) {
+		return &ProtectionError{Err: errors.New("sealed LDAP record exceeds negotiated receive limit")}
+	}
+	token := make([]byte, int(length))
+	if _, err := io.ReadFull(c.Conn, token); err != nil {
+		return err //nolint:wrapcheck // Preserve the socket error or truncation sentinel.
+	}
+	plaintext, err := c.client.Unwrap(token)
+	clear(token)
+	if err != nil || len(plaintext) == 0 || len(plaintext) > c.receive {
+		clear(plaintext)
+		return &ProtectionError{Err: errors.Join(err, errors.New("sealed LDAP record verification failed"))}
+	}
+	c.pending = plaintext
+	return nil
 }
 
 func (c *sealedConn) Write(p []byte) (int, error) {
@@ -224,12 +252,13 @@ func (c *sealedConn) Write(p []byte) (int, error) {
 	for len(p) > 0 {
 		size := min(len(p), c.send)
 		token, err := c.client.Wrap(p[:size])
-		if err != nil || len(token) == 0 || len(token) > maxSASLFrame {
+		length := len(token)
+		if err != nil || length == 0 || length > maxSASLFrame {
 			_ = c.Close()
 			return written, &ProtectionError{Err: errors.Join(err, errors.New("sealed LDAP record encryption failed"))}
 		}
-		record := make([]byte, 4+len(token))
-		binary.BigEndian.PutUint32(record, uint32(len(token)))
+		record := make([]byte, 4+length)
+		binary.BigEndian.PutUint32(record, uint32(length))
 		copy(record[4:], token)
 		if n, err := c.Conn.Write(record); err != nil || n != len(record) {
 			_ = c.Close()

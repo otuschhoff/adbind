@@ -54,22 +54,8 @@ func serveTLSLDAP(t *testing.T, scheme string, certificate tls.Certificate, reje
 		}
 		defer func() { _ = raw.Close() }()
 		_ = raw.SetDeadline(time.Now().Add(3 * time.Second))
-		if scheme == "ldap" {
-			packet, err := ber.ReadPacket(raw)
-			if err != nil {
-				return
-			}
-			if len(packet.Children) != 2 || packet.Children[1].Tag != ldap.ApplicationExtendedRequest {
-				application.Add(1)
-				return
-			}
-			if reject {
-				_, _ = raw.Write(result(packet.Children[0].Value, ldap.ApplicationExtendedResponse, 53))
-				return
-			}
-			if _, err := raw.Write(result(packet.Children[0].Value, ldap.ApplicationExtendedResponse, 0)); err != nil {
-				return
-			}
+		if scheme == "ldap" && !fixtureStartTLS(raw, &application, reject) {
+			return
 		}
 		secure := tls.Server(raw, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}})
 		if err := secure.Handshake(); err != nil {
@@ -100,6 +86,23 @@ func serveTLSLDAP(t *testing.T, scheme string, certificate tls.Certificate, reje
 	return scheme + "://" + listener.Addr().String(), &application
 }
 
+func fixtureStartTLS(raw net.Conn, application *atomic.Int32, reject bool) bool {
+	packet, err := ber.ReadPacket(raw)
+	if err != nil {
+		return false
+	}
+	if len(packet.Children) != 2 || packet.Children[1].Tag != ldap.ApplicationExtendedRequest {
+		application.Add(1)
+		return false
+	}
+	code := int64(0)
+	if reject {
+		code = 53
+	}
+	_, writeErr := raw.Write(result(packet.Children[0].Value, ldap.ApplicationExtendedResponse, code))
+	return !reject && writeErr == nil
+}
+
 func TestTLSRequiresTrustBeforeDial(t *testing.T) {
 	dialErr := errors.New("unexpected dial")
 	for _, scheme := range []string{"ldap", "ldaps"} {
@@ -118,14 +121,15 @@ func (d fixtureDialer) DialContext(ctx context.Context, network, _ string) (net.
 	return (&net.Dialer{}).DialContext(ctx, network, d.address)
 }
 
-func dialFixture(ctx context.Context, server string, config *tls.Config) (*ldap.Conn, net.Conn, error) {
+func dialFixture(ctx context.Context, server string, config *tls.Config) (*ldap.Conn, error) {
 	endpoint, err := Endpoint(server)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	address := endpoint.Host
 	endpoint.Host = net.JoinHostPort(config.ServerName, endpoint.Port())
-	return Dial(ctx, endpoint.String(), config, fixtureDialer{address}, nil)
+	session, _, err := Dial(ctx, endpoint.String(), config, fixtureDialer{address}, nil)
+	return session, err
 }
 
 func TestVerifiedTransportBeforeBindSearchAndPaging(t *testing.T) {
@@ -142,7 +146,7 @@ func TestVerifiedTransportBeforeBindSearchAndPaging(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			conn, _, err := dialFixture(context.Background(), server, config)
+			conn, err := dialFixture(context.Background(), server, config)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -199,7 +203,7 @@ func TestTLSFailuresNeverSendApplicationLDAP(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			conn, _, err := dialFixture(context.Background(), server, config)
+			conn, err := dialFixture(context.Background(), server, config)
 			if conn != nil {
 				_ = conn.Close()
 			}
@@ -273,7 +277,10 @@ func TestTrustInputAndPolicyAreStrict(t *testing.T) {
 		t.Fatal("verification disabled")
 	}
 	config.RootCAs = x509.NewCertPool()
-	another, _ := first.TLSConfig("dc.example.test")
+	another, err := first.TLSConfig("dc.example.test")
+	if err != nil || another == nil {
+		t.Fatalf("creating second TLS config: %v", err)
+	}
 	if another.RootCAs.Equal(x509.NewCertPool()) {
 		t.Fatal("mutable TLS config altered generation trust")
 	}

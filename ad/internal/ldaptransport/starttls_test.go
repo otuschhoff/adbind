@@ -86,7 +86,7 @@ func TestConfiguredIntermediateCompletesChainWithoutBecomingAnAnchor(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, _, err := dialFixture(context.Background(), server, config)
+	conn, err := dialFixture(context.Background(), server, config)
 	if err != nil {
 		t.Fatal("configured intermediate could not complete an anchored chain", err)
 	}
