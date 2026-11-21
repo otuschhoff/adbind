@@ -39,7 +39,7 @@ func TestSSPINativeOutputBuffersAreBoundedAndCopied(t *testing.T) {
 	body := []byte("synthetic owned buffer")
 	part := body[3:8]
 	decoded, err := bufferBytes(byteBuffer(bufferData, part), body)
-	if err != nil || !bytes.Equal(decoded, part) {
+	if err != nil || decoded == nil || !bytes.Equal(decoded, part) {
 		t.Fatal("valid native sub-buffer rejected", err)
 	}
 	decoded[0] ^= 1
@@ -47,10 +47,14 @@ func TestSSPINativeOutputBuffersAreBoundedAndCopied(t *testing.T) {
 		t.Fatal("native output was not copied before scratch clearing")
 	}
 	unrelated := []byte("unrelated allocation")
+	oversized := byteBuffer(bufferData, body)
+	oversized.size++
+	pastEnd := byteBuffer(bufferData, body[len(body)-1:])
+	pastEnd.size++
 	for _, bad := range []secBuffer{
 		{size: 1},
-		{size: uint32(len(body) + 1), data: unsafe.Pointer(&body[0])},
-		{size: 2, data: unsafe.Pointer(&body[len(body)-1])},
+		oversized,
+		pastEnd,
 		byteBuffer(bufferData, unrelated),
 	} {
 		if _, err := bufferBytes(bad, body); err == nil {
@@ -71,6 +75,7 @@ func TestSSPINativeNamesAndDiagnosticsAreBounded(t *testing.T) {
 			t.Fatal("native name decoding", decoded, err)
 		}
 	}
+
 	if _, err := NativeString(nil); err == nil {
 		t.Fatal("absent native name accepted")
 	}
@@ -82,12 +87,26 @@ func TestSSPINativeNamesAndDiagnosticsAreBounded(t *testing.T) {
 		t.Fatal("unbounded native name accepted")
 	}
 	err := Status("initialize", 0x80090322)
-	var diagnostic *nativeError
-	if !errors.As(err, &diagnostic) || diagnostic.status != 0x80090322 ||
+	diagnostic, ok := errors.AsType[*nativeError](err)
+	if err == nil || !ok || diagnostic == nil || diagnostic.status != 0x80090322 ||
 		!strings.Contains(err.Error(), "stage=initialize status=0x80090322") {
 		t.Fatal("native error lost bounded stage/status", err)
 	}
 	if Status("success", 0) != nil {
 		t.Fatal("successful native operation became an error")
+	}
+}
+
+func TestStatusWithOnlyUpperBitsSet(t *testing.T) {
+	upperOnly := uintptr(1)
+	upperOnly <<= 32
+	if upperOnly == 0 {
+		t.Skip("uintptr has no bits above the 32-bit status")
+	}
+
+	err := Status("synthetic", upperOnly)
+	diagnostic, ok := errors.AsType[*nativeError](err)
+	if !ok || diagnostic == nil || diagnostic.stage != "synthetic" || diagnostic.status != 0 {
+		t.Fatalf("Status(%#x) = %v, want a typed error with a zero status field", upperOnly, err)
 	}
 }

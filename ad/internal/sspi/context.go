@@ -20,6 +20,7 @@ const (
 	disposed
 )
 
+// Context owns a Kerberos security context and its negotiation state.
 type Context struct {
 	mu                                sync.Mutex
 	owned                             session
@@ -35,6 +36,7 @@ type Context struct {
 	metadata                          Metadata
 }
 
+// NewContext starts a context for target. A non-nil context must be deleted even if an error is returned.
 func (c *Credential) NewContext(ctx context.Context, target string, bindings []byte) (*Context, error) {
 	if err := validateTarget(target); err != nil {
 		return nil, err
@@ -48,6 +50,7 @@ func (c *Credential) NewContext(ctx context.Context, target string, bindings []b
 	return &Context{owned: value, ctx: ctx, cancel: cancel, target: target, principal: c.principal, bindings: bytes.Clone(bindings)}, err
 }
 
+// RequireConfidentiality requests sealed records before context initialization.
 func (c *Context) RequireConfidentiality() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -58,10 +61,12 @@ func (c *Context) RequireConfidentiality() error {
 	return nil
 }
 
+// InitSecContext advances the mutual Kerberos exchange, reporting whether more input is needed.
 func (c *Context) InitSecContext(target string, input []byte) ([]byte, bool, error) {
 	return c.InitSecContextWithOptions(target, input, []int{flags.APOptionMutualRequired})
 }
 
+// InitSecContextWithOptions advances the exchange, accepting only the mutual authentication option.
 func (c *Context) InitSecContextWithOptions(target string, input []byte, options []int) ([]byte, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -69,17 +74,7 @@ func (c *Context) InitSecContextWithOptions(target string, input []byte, options
 	if !strings.Contains(target, "@") && strings.Contains(c.target, "@") {
 		target += "@" + strings.Split(c.target, "@")[1]
 	}
-	for _, option := range options {
-		if option != flags.APOptionMutualRequired {
-			return fail(errors.New("SSPI only supports mutual Kerberos contexts"))
-		}
-	}
-	if c.owned == nil || target != c.target || len(input) > maxToken || c.steps >= 8 ||
-		(c.state != fresh && c.state != continuing) ||
-		(c.state == fresh && len(input) != 0) || (c.state == continuing && len(input) == 0) {
-		return fail(errors.New("invalid SSPI context target, state or continuation bound"))
-	}
-	if err := c.ctx.Err(); err != nil {
+	if err := c.validateInitStep(target, input, options); err != nil {
 		return fail(err)
 	}
 	initial := c.state == fresh
@@ -92,17 +87,7 @@ func (c *Context) InitSecContextWithOptions(target string, input []byte, options
 	c.state = continuing
 	if !more {
 		proof, err := c.owned.Attributes(c.ctx)
-		server := strings.Split(c.target, "@")[0]
-		_, expectedRealm, _ := strings.Cut(c.target, "@")
-		_, serverRealm, serverHasRealm := strings.Cut(proof.Server, "@")
-		if err != nil || !strings.EqualFold(proof.Package, "Kerberos") ||
-			!strings.EqualFold(proof.Client, c.principal) ||
-			!strings.EqualFold(strings.Split(proof.Server, "@")[0], server) ||
-			(serverHasRealm && !strings.EqualFold(serverRealm, expectedRealm)) ||
-			proof.Delegated || !proof.Mutual || !proof.Replay || !proof.Sequence || !proof.Integrity ||
-			(c.confidential && !proof.Confidential) || !proof.Expires.After(time.Now()) ||
-			(proof.KeyBits != 128 && proof.KeyBits != 256) ||
-			proof.Trailer <= 0 || proof.Block < 0 || proof.Trailer > maxToken/2 || proof.Block > maxToken/2 {
+		if err != nil || !c.acceptsProof(&proof) {
 			clear(output)
 			return fail(errors.Join(err, errors.New("SSPI did not prove Kerberos identity, target and protection")))
 		}
@@ -115,17 +100,48 @@ func (c *Context) InitSecContextWithOptions(target string, input []byte, options
 	return output, more, nil
 }
 
+// validateInitStep is called with c.mu held.
+func (c *Context) validateInitStep(target string, input []byte, options []int) error {
+	for _, option := range options {
+		if option != flags.APOptionMutualRequired {
+			return errors.New("SSPI only supports mutual Kerberos contexts")
+		}
+	}
+	if c.owned == nil || target != c.target || len(input) > maxToken || c.steps >= 8 ||
+		(c.state != fresh && c.state != continuing) ||
+		(c.state == fresh && len(input) != 0) || (c.state == continuing && len(input) == 0) {
+		return errors.New("invalid SSPI context target, state or continuation bound")
+	}
+	return nil
+}
+
+// acceptsProof is called with c.mu held.
+func (c *Context) acceptsProof(proof *Attributes) bool {
+	server, expectedRealm, _ := strings.Cut(c.target, "@")
+	host, serverRealm, serverHasRealm := strings.Cut(proof.Server, "@")
+	return strings.EqualFold(proof.Package, "Kerberos") &&
+		strings.EqualFold(proof.Client, c.principal) &&
+		strings.EqualFold(host, server) &&
+		(!serverHasRealm || strings.EqualFold(serverRealm, expectedRealm)) &&
+		!proof.Delegated && proof.Mutual && proof.Replay && proof.Sequence && proof.Integrity &&
+		(!c.confidential || proof.Confidential) && proof.Expires.After(time.Now()) &&
+		(proof.KeyBits == 128 || proof.KeyBits == 256) &&
+		proof.Trailer > 0 && proof.Block >= 0 && proof.Trailer <= maxToken/2 && proof.Block <= maxToken/2
+}
+
+// Metadata returns the retained context proof without querying the provider.
 func (c *Context) Metadata() Metadata {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.metadata
 }
 
+// NegotiateSaslAuth consumes the peer's SASL offer and returns the selected protection layer.
 func (c *Context) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != established || !time.Now().Before(c.expiry) || authzid != "" ||
-		len(input) == 0 || len(input) > maxToken {
+		len(input) == 0 || len(input) > maxToken || c.receiver > math.MaxUint32 || c.sender > math.MaxUint32 {
 		return nil, c.fail(errors.New("invalid SSPI SASL state, offer or alternate authorization identity"))
 	}
 	if err := c.ctx.Err(); err != nil {
@@ -163,6 +179,7 @@ func (c *Context) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error
 	return output, nil
 }
 
+// SealLimits returns the outbound plaintext and inbound token size limits for a sealed context.
 func (c *Context) SealLimits() (int, int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -172,6 +189,7 @@ func (c *Context) SealLimits() (int, int, error) {
 	return c.sendLimit - c.overhead, maxToken, nil
 }
 
+// Wrap seals an application message for the peer.
 func (c *Context) Wrap(body []byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -188,6 +206,7 @@ func (c *Context) Wrap(body []byte) ([]byte, error) {
 	return output, nil
 }
 
+// Unwrap verifies and opens a sealed application token from the peer.
 func (c *Context) Unwrap(body []byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -224,6 +243,7 @@ func (c *Context) dispose() error {
 	return c.closeErr
 }
 
+// DeleteSecContext disposes of the context, retaining the native owner if cleanup must be retried.
 func (c *Context) DeleteSecContext() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
