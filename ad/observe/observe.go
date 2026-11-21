@@ -13,6 +13,7 @@ import (
 // Outcome is a fixed-cardinality operation result, not an error message.
 type Outcome string
 
+// Fixed outcomes for completed operations and exchanges.
 const (
 	Success  Outcome = "success"
 	Canceled Outcome = "canceled"
