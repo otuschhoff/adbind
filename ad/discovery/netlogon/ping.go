@@ -41,7 +41,7 @@ type Response struct {
 	ComputerName  string
 	UserName      string
 	DomainName    string
-	DnsDomainName string
+	DnsDomainName string //nolint:revive // Preserve the published field name.
 	ForestName    string
 	// Deprecated: EX responses contain a domain GUID, not a DC GUID.
 	DcGUID              [16]byte
@@ -91,7 +91,7 @@ func dialCLDAP(ctx context.Context, address string, local netip.Addr) (net.Conn,
 	if local.IsValid() {
 		dialer.LocalAddr = net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, 0))
 	}
-	return dialer.DialContext(ctx, "udp", address)
+	return dialer.DialContext(ctx, "udp", address) //nolint:wrapcheck // The caller classifies and wraps dial failures.
 }
 
 func cldapPing(parent context.Context, dcAddr, clientAddr string,
@@ -101,48 +101,22 @@ func cldapPing(parent context.Context, dcAddr, clientAddr string,
 	ctx, cancel := context.WithTimeout(parent, cldapTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the exact caller context error.
 	}
-	var local netip.Addr
-	if clientAddr != "" {
-		var err error
-		local, err = netip.ParseAddr(clientAddr)
-		local = local.Unmap()
-		if err != nil || !validCLDAPIP(local) {
-			return nil, errors.New("CLDAP client address must be a local unicast literal IP")
-		}
-	}
-	remote, err := netip.ParseAddr(dcAddr)
+	local, err := cldapLocalAddress(clientAddr)
 	if err != nil {
-		if !validCLDAPHostname(dcAddr) {
-			return nil, errors.New("CLDAP DC address must be a literal IP or hostname without a port")
-		}
-		addresses, err := lookup(ctx, dcAddr)
-		if err != nil {
-			return nil, cldapError(ctx, "resolve DC", err)
-		}
-		if len(addresses) == 0 {
-			return nil, errors.New("CLDAP DC resolution returned no addresses")
-		}
-		remote, err = netip.ParseAddr(addresses[0])
-		if err != nil {
-			return nil, errors.New("CLDAP DC resolution returned an invalid IP")
-		}
-	}
-	remote = remote.Unmap()
-	if !validCLDAPIP(remote) {
-		return nil, errors.New("CLDAP DC address must be unicast")
-	}
-	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var idBytes [4]byte
-	if _, err := rand.Read(idBytes[:]); err != nil {
-		return nil, fmt.Errorf("CLDAP message ID: %w", err)
+	remote, err := cldapRemoteAddress(ctx, dcAddr, lookup)
+	if err != nil {
+		return nil, err
 	}
-	id := int64(binary.LittleEndian.Uint32(idBytes[:]) & maxCLDAPMessageID)
-	if id == 0 {
-		id = 1
+	if contextErr := ctx.Err(); contextErr != nil {
+		return nil, contextErr //nolint:wrapcheck // Preserve cancellation before dispatch.
+	}
+	id, err := cldapMessageID()
+	if err != nil {
+		return nil, err
 	}
 	conn, err := dial(ctx, net.JoinHostPort(remote.String(), "389"), local)
 	if err != nil {
@@ -152,17 +126,82 @@ func cldapPing(parent context.Context, dcAddr, clientAddr string,
 	stop := transportconn.CloseOnCancel(ctx, conn)
 	defer stop()
 	deadline, _ := ctx.Deadline()
-	if err := conn.SetDeadline(deadline); err != nil {
-		return nil, cldapError(ctx, "set deadline", err)
+	if deadlineErr := conn.SetDeadline(deadline); deadlineErr != nil {
+		return nil, cldapError(ctx, "set deadline", deadlineErr)
 	}
+	if sendErr := sendCLDAP(ctx, conn, id); sendErr != nil {
+		return nil, sendErr
+	}
+	return receiveCLDAP(ctx, conn, id)
+}
+
+func cldapLocalAddress(address string) (netip.Addr, error) {
+	if address == "" {
+		return netip.Addr{}, nil
+	}
+	local, err := netip.ParseAddr(address)
+	local = local.Unmap()
+	if err != nil || !validCLDAPIP(local) {
+		return netip.Addr{}, errors.New("CLDAP client address must be a local unicast literal IP")
+	}
+	return local, nil
+}
+
+func cldapRemoteAddress(ctx context.Context, address string, lookup func(context.Context, string) ([]string, error)) (netip.Addr, error) {
+	remote, err := netip.ParseAddr(address)
+	if err != nil {
+		remote, err = resolveCLDAPAddress(ctx, address, lookup)
+		if err != nil {
+			return netip.Addr{}, err
+		}
+	}
+	remote = remote.Unmap()
+	if !validCLDAPIP(remote) {
+		return netip.Addr{}, errors.New("CLDAP DC address must be unicast")
+	}
+	return remote, nil
+}
+
+func resolveCLDAPAddress(ctx context.Context, name string, lookup func(context.Context, string) ([]string, error)) (netip.Addr, error) {
+	if !validCLDAPHostname(name) {
+		return netip.Addr{}, errors.New("CLDAP DC address must be a literal IP or hostname without a port")
+	}
+	addresses, err := lookup(ctx, name)
+	if err != nil {
+		return netip.Addr{}, cldapError(ctx, "resolve DC", err)
+	}
+	if len(addresses) == 0 {
+		return netip.Addr{}, errors.New("CLDAP DC resolution returned no addresses")
+	}
+	remote, err := netip.ParseAddr(addresses[0])
+	if err != nil {
+		return netip.Addr{}, errors.New("CLDAP DC resolution returned an invalid IP")
+	}
+	return remote, nil
+}
+
+func cldapMessageID() (int64, error) {
+	var idBytes [4]byte
+	if _, err := rand.Read(idBytes[:]); err != nil {
+		return 0, fmt.Errorf("CLDAP message ID: %w", err)
+	}
+	id := int64(binary.LittleEndian.Uint32(idBytes[:]) & maxCLDAPMessageID)
+	return max(id, 1), nil
+}
+
+func sendCLDAP(ctx context.Context, conn net.Conn, id int64) error {
 	request := buildNetlogonRequest(id)
 	n, err := conn.Write(request)
 	if err != nil {
-		return nil, cldapError(ctx, "send", err)
+		return cldapError(ctx, "send", err)
 	}
 	if n != len(request) {
-		return nil, fmt.Errorf("CLDAP send: %w", io.ErrShortWrite)
+		return fmt.Errorf("CLDAP send: %w", io.ErrShortWrite)
 	}
+	return nil
+}
+
+func receiveCLDAP(ctx context.Context, conn net.Conn, id int64) (*Response, error) {
 	response := cldapResponse{id: id}
 	buffer := make([]byte, maxCLDAPDatagram+1)
 	// AD returns an entry and SearchResultDone, together or in two datagrams.
@@ -180,7 +219,7 @@ func cldapPing(parent context.Context, dcAddr, clientAddr string,
 		}
 		if response.complete {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, err //nolint:wrapcheck // Preserve cancellation even after a complete reply.
 			}
 			return response.netlogon, nil
 		}
@@ -213,12 +252,14 @@ func validCLDAPHostname(host string) bool {
 		if len(label) == 0 || len(label) > 63 {
 			return false
 		}
-		for _, value := range label {
-			if value != '-' && value != '_' && (value < 'a' || value > 'z') &&
-				(value < 'A' || value > 'Z') && (value < '0' || value > '9') {
-				return false
-			}
+		if strings.IndexFunc(label, invalidCLDAPHostnameRune) >= 0 {
+			return false
 		}
 	}
 	return true
+}
+
+func invalidCLDAPHostnameRune(value rune) bool {
+	return value != '-' && value != '_' && (value < 'a' || value > 'z') &&
+		(value < 'A' || value > 'Z') && (value < '0' || value > '9')
 }

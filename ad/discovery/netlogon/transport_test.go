@@ -15,7 +15,7 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 )
 
-func cldapTestReply(request, fixture []byte) (entry, done []byte, err error) {
+func cldapTestReply(request, fixture []byte) ([]byte, []byte, error) {
 	packet, err := ber.DecodePacketErr(request)
 	if err != nil {
 		return nil, nil, err
@@ -52,9 +52,9 @@ func TestCLDAPPrivateUDPExchange(t *testing.T) {
 		{true, "::ffff:127.0.0.1"},
 	} {
 		t.Run(fmt.Sprintf("split=%v/address=%s", profile.split, profile.address), func(t *testing.T) {
-			peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-			if err != nil {
-				t.Fatal(err)
+			peer, listenErr := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if listenErr != nil {
+				t.Fatal(listenErr)
 			}
 			defer func() {
 				if err := peer.Close(); err != nil {
@@ -298,16 +298,19 @@ func TestCLDAPTransportFailuresNeverRetry(t *testing.T) {
 			if response != nil || err == nil || dials != 1 || writes > 1 || conn.closed.Load() != 1 {
 				t.Fatalf("failure retried or succeeded: response=%+v writes=%d dials=%d closes=%d err=%v", response, writes, dials, conn.closed.Load(), err)
 			}
-			if stage == "short-write" || stage == "zero-write" {
+			switch stage {
+			case "short-write", "zero-write":
 				if !errors.Is(err, io.ErrShortWrite) {
 					t.Fatalf("lost short datagram write: %v", err)
 				}
-			} else if stage == "oversized" || stage == "oversized-error" {
+			case "oversized", "oversized-error":
 				if !errors.Is(err, ErrCLDAPProtocol) || stage == "oversized-error" && !errors.Is(err, datagramTooLarge) {
 					t.Fatalf("oversized datagram lost protocol or native error attribution: %v", err)
 				}
-			} else if !errors.Is(err, sentinel) {
-				t.Fatalf("lost transport failure cause: %v", err)
+			default:
+				if !errors.Is(err, sentinel) {
+					t.Fatalf("lost transport failure cause: %v", err)
+				}
 			}
 		})
 	}
@@ -341,9 +344,9 @@ func TestCLDAPRequiresSearchCompletion(t *testing.T) {
 func TestCLDAPPrivateUDPMalformedAndOversizedDatagrams(t *testing.T) {
 	for _, scenario := range []string{"oversized", "truncated", "search-error", "wrong-id"} {
 		t.Run(scenario, func(t *testing.T) {
-			peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-			if err != nil {
-				t.Fatal(err)
+			peer, listenErr := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if listenErr != nil {
+				t.Fatal(listenErr)
 			}
 			defer func() {
 				if err := peer.Close(); err != nil {
@@ -372,15 +375,16 @@ func TestCLDAPPrivateUDPMalformedAndOversizedDatagrams(t *testing.T) {
 				case "oversized":
 					response = make([]byte, maxCLDAPDatagram+500)
 				case "truncated":
-					response = append(entry, completion[:len(completion)-1]...)
+					entry = append(entry, completion[:len(completion)-1]...)
+					response = entry
 				case "search-error":
 					completion[len(completion)-5] = 49
 					response = completion
 				case "wrong-id":
 					response = fixture
-					request, err := ber.DecodePacketErr(buffer[:n])
-					if err != nil {
-						done <- err
+					request, decodeErr := ber.DecodePacketErr(buffer[:n])
+					if decodeErr != nil {
+						done <- decodeErr
 						return
 					}
 					if request.Children[0].Value == int64(1) {

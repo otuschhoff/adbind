@@ -66,12 +66,12 @@ type cldapResponse struct {
 	complete bool
 }
 
-func berShape(packet *ber.Packet, class ber.Class, kind ber.Type, tag ber.Tag) bool {
-	return packet.ClassType == class && packet.TagType == kind && packet.Tag == tag
+func universalShape(packet *ber.Packet, kind ber.Type, tag ber.Tag) bool {
+	return packet.ClassType == ber.ClassUniversal && packet.TagType == kind && packet.Tag == tag
 }
 
 func cldapOctet(packet *ber.Packet) bool {
-	return berShape(packet, ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString)
+	return universalShape(packet, ber.TypePrimitive, ber.TagOctetString)
 }
 
 func (response *cldapResponse) consume(datagram []byte) error {
@@ -90,60 +90,75 @@ func (response *cldapResponse) consume(datagram []byte) error {
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrCLDAPProtocol, err)
 		}
-		if !berShape(message, ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence) || len(message.Children) != 2 {
-			return ErrCLDAPProtocol
-		}
-		id, operation := message.Children[0], message.Children[1]
-		value, ok := id.Value.(int64)
-		if !ok || value != response.id || !berShape(id, ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger) {
-			return fmt.Errorf("%w: message ID mismatch", ErrCLDAPProtocol)
-		}
-		if operation.ClassType != ber.ClassApplication || operation.TagType != ber.TypeConstructed {
-			return ErrCLDAPProtocol
-		}
-		switch operation.Tag {
-		case applicationSearchResultEntry:
-			if response.netlogon != nil || len(operation.Children) != 2 ||
-				!cldapOctet(operation.Children[0]) || len(operation.Children[0].ByteValue) != 0 {
-				return ErrCLDAPProtocol
-			}
-			attributes := operation.Children[1]
-			if !berShape(attributes, ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence) || len(attributes.Children) != 1 {
-				return fmt.Errorf("%w: expected one Netlogon attribute", ErrCLDAPProtocol)
-			}
-			attribute := attributes.Children[0]
-			if !berShape(attribute, ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence) || len(attribute.Children) != 2 ||
-				!cldapOctet(attribute.Children[0]) || !strings.EqualFold(string(attribute.Children[0].ByteValue), "Netlogon") {
-				return ErrCLDAPProtocol
-			}
-			values := attribute.Children[1]
-			if !berShape(values, ber.ClassUniversal, ber.TypeConstructed, ber.TagSet) || len(values.Children) != 1 || !cldapOctet(values.Children[0]) {
-				return ErrCLDAPProtocol
-			}
-			response.netlogon, err = parseNetlogonResponse(values.Children[0].ByteValue)
-			if err != nil {
-				return err
-			}
-		case applicationSearchResultDone:
-			if len(operation.Children) != 3 || !berShape(operation.Children[0], ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated) ||
-				!cldapOctet(operation.Children[1]) || !cldapOctet(operation.Children[2]) {
-				return ErrCLDAPProtocol
-			}
-			code, ok := operation.Children[0].Value.(int64)
-			if !ok || code < 0 || code > 65535 {
-				return ErrCLDAPProtocol
-			}
-			if code != 0 {
-				return &ResultError{ResultCode: uint16(code)}
-			}
-			if response.netlogon == nil {
-				return fmt.Errorf("%w: successful search without Netlogon entry", ErrCLDAPProtocol)
-			}
-			response.complete = true
-		default:
-			return fmt.Errorf("%w: unexpected LDAP operation", ErrCLDAPProtocol)
+		if err := response.consumeMessage(message); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func (response *cldapResponse) consumeMessage(message *ber.Packet) error {
+	if !universalShape(message, ber.TypeConstructed, ber.TagSequence) || len(message.Children) != 2 {
+		return ErrCLDAPProtocol
+	}
+	id, operation := message.Children[0], message.Children[1]
+	value, ok := id.Value.(int64)
+	if !ok || value != response.id || !universalShape(id, ber.TypePrimitive, ber.TagInteger) {
+		return fmt.Errorf("%w: message ID mismatch", ErrCLDAPProtocol)
+	}
+	if operation.ClassType != ber.ClassApplication || operation.TagType != ber.TypeConstructed {
+		return ErrCLDAPProtocol
+	}
+	//nolint:exhaustive // These are LDAP application tags, not BER universal tags.
+	switch operation.Tag {
+	case applicationSearchResultEntry:
+		return response.consumeEntry(operation)
+	case applicationSearchResultDone:
+		return response.consumeDone(operation)
+	default:
+		return fmt.Errorf("%w: unexpected LDAP operation", ErrCLDAPProtocol)
+	}
+}
+
+func (response *cldapResponse) consumeEntry(operation *ber.Packet) error {
+	if response.netlogon != nil || len(operation.Children) != 2 ||
+		!cldapOctet(operation.Children[0]) || len(operation.Children[0].ByteValue) != 0 {
+		return ErrCLDAPProtocol
+	}
+	attributes := operation.Children[1]
+	if !universalShape(attributes, ber.TypeConstructed, ber.TagSequence) || len(attributes.Children) != 1 {
+		return fmt.Errorf("%w: expected one Netlogon attribute", ErrCLDAPProtocol)
+	}
+	attribute := attributes.Children[0]
+	if !universalShape(attribute, ber.TypeConstructed, ber.TagSequence) || len(attribute.Children) != 2 ||
+		!cldapOctet(attribute.Children[0]) || !strings.EqualFold(string(attribute.Children[0].ByteValue), "Netlogon") {
+		return ErrCLDAPProtocol
+	}
+	values := attribute.Children[1]
+	if !universalShape(values, ber.TypeConstructed, ber.TagSet) || len(values.Children) != 1 || !cldapOctet(values.Children[0]) {
+		return ErrCLDAPProtocol
+	}
+	netlogon, err := parseNetlogonResponse(values.Children[0].ByteValue)
+	response.netlogon = netlogon
+	return err
+}
+
+func (response *cldapResponse) consumeDone(operation *ber.Packet) error {
+	if len(operation.Children) != 3 || !universalShape(operation.Children[0], ber.TypePrimitive, ber.TagEnumerated) ||
+		!cldapOctet(operation.Children[1]) || !cldapOctet(operation.Children[2]) {
+		return ErrCLDAPProtocol
+	}
+	code, ok := operation.Children[0].Value.(int64)
+	if !ok || code < 0 || code > 65535 {
+		return ErrCLDAPProtocol
+	}
+	if code != 0 {
+		return &ResultError{ResultCode: uint16(code)}
+	}
+	if response.netlogon == nil {
+		return fmt.Errorf("%w: successful search without Netlogon entry", ErrCLDAPProtocol)
+	}
+	response.complete = true
 	return nil
 }
 
@@ -198,42 +213,61 @@ func netlogonName(data []byte, start int, boundaries map[int]bool) (string, int,
 		seen[offset] = true
 		boundaries[offset] = true
 		size := int(data[offset])
-		if size == 0 {
-			if next < 0 {
-				next = offset + 1
-			}
+		switch {
+		case size == 0:
+			next = firstNameEnd(next, offset+1)
 			return strings.Join(labels, "."), next, nil
-		}
-		if size&0xc0 == 0xc0 {
-			if offset+1 >= len(data) {
-				return "", 0, errors.New("truncated compression pointer")
+		case size&0xc0 == 0xc0:
+			target, err := compressionTarget(data, offset, boundaries)
+			if err != nil {
+				return "", 0, err
 			}
-			target := (size&0x3f)<<8 | int(data[offset+1])
-			if target < netlogonEXHeaderBytes || target >= offset || !boundaries[target] {
-				return "", 0, errors.New("compression pointer is not a prior name boundary")
-			}
-			if next < 0 {
-				next = offset + 2
-			}
+			next = firstNameEnd(next, offset+2)
 			offset = target
 			continue
 		}
-		if size&0xc0 != 0 || size > len(data)-offset-1 {
-			return "", 0, errors.New("invalid or truncated label")
+		label, err := netlogonLabel(data[offset+1:], size)
+		if err != nil {
+			return "", 0, err
 		}
-		label := data[offset+1 : offset+1+size]
-		if !utf8.Valid(label) || strings.IndexFunc(string(label), unicode.IsControl) >= 0 {
-			return "", 0, errors.New("invalid UTF-8 or control character in name")
-		}
-		if len(labels) > 0 {
+		if length > 0 {
 			length++
 		}
 		length += size
 		if length > maxNetlogonNameBytes {
 			return "", 0, errors.New("decompressed name exceeds limit")
 		}
-		labels = append(labels, string(label))
+		labels = append(labels, label)
 		offset += size + 1
 	}
 	return "", 0, errors.New("unterminated name")
+}
+
+func firstNameEnd(next, candidate int) int {
+	if next < 0 {
+		return candidate
+	}
+	return next
+}
+
+func compressionTarget(data []byte, offset int, boundaries map[int]bool) (int, error) {
+	if offset+1 >= len(data) {
+		return 0, errors.New("truncated compression pointer")
+	}
+	target := int(data[offset]&0x3f)<<8 | int(data[offset+1])
+	if target < netlogonEXHeaderBytes || target >= offset || !boundaries[target] {
+		return 0, errors.New("compression pointer is not a prior name boundary")
+	}
+	return target, nil
+}
+
+func netlogonLabel(data []byte, size int) (string, error) {
+	if size&0xc0 != 0 || size > len(data) {
+		return "", errors.New("invalid or truncated label")
+	}
+	label := data[:size]
+	if !utf8.Valid(label) || strings.IndexFunc(string(label), unicode.IsControl) >= 0 {
+		return "", errors.New("invalid UTF-8 or control character in name")
+	}
+	return string(label), nil
 }
