@@ -63,6 +63,7 @@ func (broker *capabilityBroker) recover() {
 	broker.locked = false
 }
 
+//nolint:ireturn // Implements the public SDK broker contract in the consumer fixture.
 func (broker *capabilityBroker) Acquire(ctx context.Context) (adclient.AuthenticationLease, error) {
 	broker.acquired.Add(1)
 	if err := ctx.Err(); err != nil {
@@ -103,6 +104,7 @@ func (grant *capabilityGrant) Release() {
 	grant.broker.released.Add(1)
 }
 
+//nolint:ireturn // Implements the public SDK lease contract in the consumer fixture.
 func (grant *capabilityGrant) NewSecurityContext(ctx context.Context, service string, state *tls.ConnectionState) (adldap.SecurityContext, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

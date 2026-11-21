@@ -125,8 +125,8 @@ func TestPublicReadCapabilitiesTogether(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				if err := locator.Close(context.Background()); err != nil {
-					t.Error(err)
+				if closeErr := locator.Close(context.Background()); closeErr != nil {
+					t.Error(closeErr)
 				}
 			})
 			trust, err := adclient.NewTrustFromPEM(adclient.TrustPolicy{}, append(append([]byte(nil), a.cert...), b.cert...))
@@ -176,14 +176,14 @@ func TestPublicReadCapabilitiesTogether(t *testing.T) {
 			readRoot := func(client *adclient.Client, host string, source adclient.EndpointSource) adclient.EndpointProvenance {
 				t.Helper()
 				before := broker.acquired.Load()
-				rows, receipt, err := client.SearchWithProvenance(t.Context(), capabilityRoot(), adclient.SearchOptions{})
-				if err != nil || len(rows) != 1 || receipt.Source != source || receipt.Endpoint.Hostname != host ||
+				rows, receipt, searchErr := client.SearchWithProvenance(t.Context(), capabilityRoot(), adclient.SearchOptions{})
+				if searchErr != nil || len(rows) != 1 || receipt.Source != source || receipt.Endpoint.Hostname != host ||
 					receipt.ConnectionID == 0 || broker.acquired.Load() != before+1 {
-					t.Fatal("protected root read lost admission or target provenance", rows, receipt, err)
+					t.Fatal("protected root read lost admission or target provenance", rows, receipt, searchErr)
 				}
-				value, err := directory.SingleValue(&rows[0], "dnsHostName")
-				if err != nil || value != host {
-					t.Fatal("protected directory metadata does not match selected fixture", value, err)
+				value, valueErr := directory.SingleValue(&rows[0], "dnsHostName")
+				if valueErr != nil || value != host {
+					t.Fatal("protected directory metadata does not match selected fixture", value, valueErr)
 				}
 				return receipt
 			}
@@ -408,19 +408,19 @@ func checkCapabilityTraces(t *testing.T, traces *capabilityTraces, searches int3
 		if event.ID == 0 {
 			t.Fatal("uncorrelated combined observation")
 		}
-		if event.Phase == observe.TraceStarted {
-			if _, duplicate := started[event.ID]; duplicate {
-				t.Fatal("parent/leaf forwarding duplicated a started scope")
-			}
-			started[event.ID] = event
-			if event.Kind == observe.ExchangeTrace && event.Protocol == "ldap" && event.Operation == "search" {
-				attempts++
-			}
-		} else {
+		if event.Phase != observe.TraceStarted {
 			if _, exists := started[event.ID]; !exists || finished[event.ID] {
 				t.Fatal("combined scope completion is unpaired or duplicated")
 			}
 			finished[event.ID] = true
+			continue
+		}
+		if _, duplicate := started[event.ID]; duplicate {
+			t.Fatal("parent/leaf forwarding duplicated a started scope")
+		}
+		started[event.ID] = event
+		if event.Kind == observe.ExchangeTrace && event.Protocol == "ldap" && event.Operation == "search" {
+			attempts++
 		}
 	}
 	if len(started) != len(finished) || attempts != searches {
