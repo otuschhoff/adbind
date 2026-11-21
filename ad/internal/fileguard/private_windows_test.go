@@ -51,27 +51,27 @@ func TestWindowsPrivateReadOnlyAndUnsafeACL(t *testing.T) {
 	if writeErr == nil || closeErr != nil {
 		t.Fatal("read-only handle contract", writeErr, closeErr)
 	}
-	if body, err := ReadPrivateFile(path, 1); err == nil || body != nil {
-		t.Fatal("unbounded input accepted", body, err)
+	if body, readErr := ReadPrivateFile(path, 1); readErr == nil || body != nil {
+		t.Fatal("unbounded input accepted", body, readErr)
 	}
 	setDACL(t, path, full)
 	link := path + ".hardlink"
-	if err := os.Link(path, link); err != nil {
-		t.Fatal(err)
+	if linkErr := os.Link(path, link); linkErr != nil {
+		t.Fatal(linkErr)
 	}
-	if body, err := ReadPrivateFile(path, 100); err == nil || body != nil {
-		t.Fatal("hard-linked input accepted", body, err)
+	if body, readErr := ReadPrivateFile(path, 100); readErr == nil || body != nil {
+		t.Fatal("hard-linked input accepted", body, readErr)
 	}
-	if err := os.Remove(link); err != nil {
-		t.Fatal(err)
+	if removeErr := os.Remove(link); removeErr != nil {
+		t.Fatal(removeErr)
 	}
 	setDACL(t, path, "D:P(A;;FA;;;WD)")
 	before, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body, err := ReadPrivateFile(path, 100); err == nil || body != nil {
-		t.Fatal("world-readable input accepted", body, err)
+	if body, readErr := ReadPrivateFile(path, 100); readErr == nil || body != nil {
+		t.Fatal("world-readable input accepted", body, readErr)
 	}
 	after, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil || before.String() != after.String() {

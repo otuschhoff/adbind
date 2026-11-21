@@ -23,7 +23,7 @@ func TestReadPrivateFile(t *testing.T) {
 			t.Fatal("invalid or exceeded limit accepted", limit, body, err)
 		}
 	}
-	if err := os.Chmod(path, 0o640); err != nil {
+	if err := os.Chmod(path, 0o640); err != nil { // #nosec G302 -- Deliberately non-private fixture.
 		t.Fatal(err)
 	}
 	if body, err := ReadPrivateFile(path, 100); err == nil || body != nil {
