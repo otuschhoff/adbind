@@ -1,3 +1,4 @@
+// Package ldapread implements shared LDAP search and paging.
 package ldapread
 
 import (
@@ -20,6 +21,7 @@ func SearchBoundedObserved(ctx context.Context, conn AsyncSearcher, request *lda
 	return searchBounded(ctx, conn, request, maxBytes, nil, started, replied)
 }
 
+// SearchBoundedWithProfileObserved applies profile limits while observing admission and replies.
 func SearchBoundedWithProfileObserved(ctx context.Context, conn AsyncSearcher, request *ldap.SearchRequest, profile Profile, started, replied func()) (*ldap.SearchResult, error) {
 	return searchBounded(ctx, conn, request, profile.MaxBytes, &profile, started, replied)
 }
@@ -28,7 +30,7 @@ func searchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.Search
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if request == nil {
-		return nil, ldap.NewError(ldap.LDAPResultProtocolError, errors.New("LDAP search request is required"))
+		return nil, missingSearchRequest()
 	}
 	if started != nil && ctx.Err() == nil {
 		if _, err := ldap.CompileFilter(request.Filter); err == nil {
@@ -44,85 +46,142 @@ func searchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.Search
 		for response.Next() {
 		}
 	}()
-	result := &ldap.SearchResult{}
-	bytes, values, references := 0, 0, 0
-	maxAttributes, maxValues := 128, 8192
+	result, err := collectBounded(ctx, response, request.SizeLimit, maxBytes, profile)
+	if err != nil {
+		return nil, err
+	}
+	return finishBounded(conn, response, result, replied)
+}
+
+type boundedSearch struct {
+	result                    ldap.SearchResult
+	profile                   *Profile
+	maxBytes, maxAttrs        int
+	maxValues, sizeLimit      int
+	bytes, values, references int
+}
+
+func collectBounded(ctx context.Context, response ldap.Response, sizeLimit, maxBytes int, profile *Profile) (*ldap.SearchResult, error) {
+	search := boundedSearch{profile: profile, maxBytes: maxBytes, maxAttrs: 128, maxValues: 8192, sizeLimit: sizeLimit}
 	if profile != nil {
-		maxAttributes, maxValues = profile.MaxAttributes, profile.MaxValues
+		search.maxAttrs, search.maxValues = profile.MaxAttributes, profile.MaxValues
 	}
 	for response.Next() {
 		if err := ctx.Err(); err != nil {
+			return nil, err //nolint:wrapcheck // Keep the context sentinel unchanged.
+		}
+		if err := search.consume(response); err != nil {
 			return nil, err
-		}
-		if entry := response.Entry(); entry != nil {
-			before := bytes
-			bytes += len(entry.DN) + 32
-			for _, attr := range entry.Attributes {
-				if attr == nil {
-					return nil, ErrMalformed
-				}
-				bytes += len(attr.Name) + 16
-				for _, value := range attr.ByteValues {
-					bytes += len(value) + 8
-					values++
-				}
-				if len(attr.ByteValues) == 0 {
-					for _, value := range attr.Values {
-						bytes += len(value) + 8
-						values++
-					}
-				}
-			}
-			if profile != nil {
-				size, err := entryBytes(entry)
-				if err != nil {
-					return nil, err
-				}
-				bytes = before + size
-			}
-			if bytes > maxBytes || values > maxValues || len(entry.Attributes) > maxAttributes ||
-				request.SizeLimit > 0 && len(result.Entries) >= request.SizeLimit ||
-				profile != nil && len(result.Entries) >= profile.MaxEntries {
-				return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("bounded LDAP result budget exceeded"))
-			}
-			result.Entries = append(result.Entries, entry)
-		}
-		if response.Referral() != "" {
-			if profile == nil || !profile.IgnoreSearchReferences {
-				return nil, ldap.NewError(ldap.LDAPResultUnwillingToPerform, ErrReferralRejected)
-			}
-			references++
-			if references > profile.MaxEntries {
-				return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("bounded LDAP search-reference budget exceeded"))
-			}
-		}
-		for _, control := range response.Controls() {
-			page, ok := control.(*ldap.ControlPaging)
-			if !ok || page == nil {
-				return nil, ldap.NewError(ldap.LDAPResultUnavailableCriticalExtension, fmt.Errorf("%w: malformed or unsupported upstream paging receipt", ErrMalformed))
-			}
-			if len(result.Controls) != 0 {
-				return nil, ldap.NewError(ldap.LDAPResultUnavailableCriticalExtension, errors.New("duplicate upstream paging receipt"))
-			}
-			if len(page.Cookie) > 4096 {
-				return nil, ldap.NewError(ldap.LDAPResultUnavailableCriticalExtension, errors.New("oversized upstream paging cookie"))
-			}
-			bytes += len(page.Cookie) + 32
-			if bytes > maxBytes {
-				return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("bounded LDAP control budget exceeded"))
-			}
-			result.Controls = append(result.Controls, control)
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Cancellation takes precedence over the final LDAP reply.
 	}
+	return &search.result, nil
+}
+
+func (search *boundedSearch) consume(response ldap.Response) error {
+	if entry := response.Entry(); entry != nil {
+		if err := search.addEntry(entry); err != nil {
+			return err
+		}
+	}
+	if response.Referral() != "" {
+		if err := search.addReference(); err != nil {
+			return err
+		}
+	}
+	for _, control := range response.Controls() {
+		if err := search.addControl(control); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func boundedEntrySize(entry *ldap.Entry) (int, int, error) {
+	size := len(entry.DN) + 32
+	var values int
+	for _, attr := range entry.Attributes {
+		if attr == nil {
+			return 0, 0, ErrMalformed
+		}
+		size += len(attr.Name) + 16
+		for _, value := range attr.ByteValues {
+			size += len(value) + 8
+		}
+		if len(attr.ByteValues) != 0 {
+			values += len(attr.ByteValues)
+			continue
+		}
+		for _, value := range attr.Values {
+			size += len(value) + 8
+		}
+		values += len(attr.Values)
+	}
+	return size, values, nil
+}
+
+func (search *boundedSearch) addEntry(entry *ldap.Entry) error {
+	size, values, err := boundedEntrySize(entry)
+	if err != nil {
+		return err
+	}
+	if search.profile != nil {
+		size, err = entryBytes(entry)
+		if err != nil {
+			return err
+		}
+	}
+	search.bytes += size
+	search.values += values
+	count := len(search.result.Entries)
+	if search.bytes > search.maxBytes || search.values > search.maxValues || len(entry.Attributes) > search.maxAttrs ||
+		search.sizeLimit > 0 && count >= search.sizeLimit ||
+		search.profile != nil && count >= search.profile.MaxEntries {
+		return searchBudgetError("bounded LDAP result budget exceeded")
+	}
+	search.result.Entries = append(search.result.Entries, entry)
+	return nil
+}
+
+func (search *boundedSearch) addReference() error {
+	if search.profile == nil || !search.profile.IgnoreSearchReferences {
+		return searchLDAPError(ldap.LDAPResultUnwillingToPerform, ErrReferralRejected)
+	}
+	search.references++
+	if search.references > search.profile.MaxEntries {
+		return searchBudgetError("bounded LDAP search-reference budget exceeded")
+	}
+	return nil
+}
+
+func (search *boundedSearch) addControl(control ldap.Control) error {
+	page, ok := control.(*ldap.ControlPaging)
+	if !ok || page == nil {
+		return searchLDAPError(ldap.LDAPResultUnavailableCriticalExtension, fmt.Errorf("%w: malformed or unsupported upstream paging receipt", ErrMalformed))
+	}
+	if len(search.result.Controls) != 0 {
+		return searchLDAPError(ldap.LDAPResultUnavailableCriticalExtension, errors.New("duplicate upstream paging receipt"))
+	}
+	if len(page.Cookie) > maxPagingCookieBytes {
+		return searchLDAPError(ldap.LDAPResultUnavailableCriticalExtension, errors.New("oversized upstream paging cookie"))
+	}
+	search.bytes += len(page.Cookie) + 32
+	if search.bytes > search.maxBytes {
+		return searchBudgetError("bounded LDAP control budget exceeded")
+	}
+	search.result.Controls = append(search.result.Controls, control)
+	return nil
+}
+
+func finishBounded(conn AsyncSearcher, response ldap.Response, result *ldap.SearchResult, replied func()) (*ldap.SearchResult, error) {
 	if err := response.Err(); err != nil {
 		var reply *ldap.Error
 		if replied != nil && errors.As(err, &reply) && reply.ResultCode <= ldap.LDAPResultOther {
 			replied()
 		}
-		return nil, err
+		return nil, err //nolint:wrapcheck // Keep the original LDAP reply or producer error.
 	}
 	if err := searchConnectionError(conn); err != nil {
 		return nil, err

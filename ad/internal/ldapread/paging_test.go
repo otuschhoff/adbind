@@ -3,12 +3,54 @@ package ldapread
 import (
 	"context"
 	"errors"
+	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
 )
+
+func TestPagingWireSizeRange(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("int cannot exceed the paging wire range")
+	}
+	size := int64(math.MaxUint32)
+	request := &ldap.SearchRequest{Scope: ldap.ScopeWholeSubtree}
+	calls := 0
+	search := func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		calls++
+		control, ok := request.Controls[0].(*ldap.ControlPaging)
+		if !ok || control.PagingSize != math.MaxUint32 {
+			t.Fatalf("wrong wire page size: %v", request.Controls)
+		}
+		return &ldap.SearchResult{}, nil
+	}
+	if rows, err := Paging(t.Context(), search, request, PagingOptions{PageSize: int(size)}); err != nil || len(rows) != 0 || calls != 1 {
+		t.Fatalf("maximum wire size: rows=%v err=%v calls=%d", rows, err, calls)
+	}
+	if rows, err := Paging(t.Context(), search, request, PagingOptions{PageSize: int(size + 1)}); err == nil || rows != nil || calls != 1 {
+		t.Fatalf("wire size overflow: rows=%v err=%v calls=%d", rows, err, calls)
+	}
+}
+
+func TestPagingNilReceiptsRejectedWithoutPartialRows(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		for _, control := range []ldap.Control{nil, (*ldap.ControlPaging)(nil)} {
+			calls := 0
+			rows, err := Paging(t.Context(), func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error) {
+				calls++
+				return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", nil)}, Controls: []ldap.Control{control}}, nil
+			}, &ldap.SearchRequest{Scope: ldap.ScopeWholeSubtree}, PagingOptions{
+				PageSize: 1, MaxEntries: 1, MaxBytes: 1024, Strict: strict,
+			})
+			if !errors.Is(err, ErrMalformed) || rows != nil || calls != 1 {
+				t.Fatalf("strict=%t control=%T: rows=%v err=%v calls=%d", strict, control, rows, err, calls)
+			}
+		}
+	}
+}
 
 func TestStrictBaseObjectValidationAndRequestOwnership(t *testing.T) {
 	for _, scenario := range []string{"empty", "one", "nil-result", "nil-entry", "nil-attribute", "multiple", "referrals", "bytes", "progress"} {

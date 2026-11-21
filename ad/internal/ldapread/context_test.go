@@ -35,6 +35,7 @@ func TestClosedLDAPSearchNeverReturnsEmptySuccess(t *testing.T) {
 
 type noSearch struct{ t *testing.T }
 
+//nolint:ireturn // The fixture implements AsyncSearcher.
 func (s noSearch) SearchAsync(context.Context, *ldap.SearchRequest, int) ldap.Response {
 	s.t.Fatal("invalid request reached transport")
 	return nil

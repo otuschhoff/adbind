@@ -24,7 +24,8 @@ func (r *responseFixture) Err() error               { return r.err }
 
 type asyncFixture struct{ producerDone atomic.Bool }
 
-func (s *asyncFixture) SearchAsync(ctx context.Context, q *ldap.SearchRequest, _ int) ldap.Response {
+//nolint:ireturn // The fixture implements AsyncSearcher.
+func (s *asyncFixture) SearchAsync(ctx context.Context, _ *ldap.SearchRequest, _ int) ldap.Response {
 	response := &responseFixture{items: make(chan *ldap.Entry)}
 	go func() {
 		defer close(response.items)
@@ -92,6 +93,7 @@ func (response *referenceResponse) Err() error               { return response.f
 
 type referenceSearcher struct{ response *referenceResponse }
 
+//nolint:ireturn // The fixture implements AsyncSearcher.
 func (searcher referenceSearcher) SearchAsync(context.Context, *ldap.SearchRequest, int) ldap.Response {
 	return searcher.response
 }
