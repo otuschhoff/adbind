@@ -18,24 +18,34 @@ import (
 )
 
 var (
-	ErrNotFound            = errors.New("directory object not found")
-	ErrAmbiguous           = errors.New("directory result is ambiguous")
-	ErrMissingAttribute    = errors.New("directory attribute missing")
-	ErrAmbiguousAttribute  = errors.New("directory attribute has multiple values")
-	ErrMalformed           = errors.New("malformed directory data")
+	// ErrNotFound indicates a complete search with no matching entries.
+	ErrNotFound = errors.New("directory object not found")
+	// ErrAmbiguous indicates more than one matching entry.
+	ErrAmbiguous = errors.New("directory result is ambiguous")
+	// ErrMissingAttribute indicates an absent or empty attribute.
+	ErrMissingAttribute = errors.New("directory attribute missing")
+	// ErrAmbiguousAttribute indicates repeated blocks or unexpected multiple values.
+	ErrAmbiguousAttribute = errors.New("directory attribute has multiple values")
+	// ErrMalformed indicates invalid directory data.
+	ErrMalformed = errors.New("malformed directory data")
+	// ErrIncompleteAttribute indicates an optioned or ranged attribute that cannot be read as complete.
 	ErrIncompleteAttribute = fmt.Errorf("%w: incomplete or ranged directory attribute", ErrMalformed)
 )
 
+// Searcher executes LDAP reads and reports errors for incomplete results.
 type Searcher interface {
 	Search(context.Context, *ldap.SearchRequest) ([]adldap.Entry, error)
 }
 
+// Selector is a validated directory lookup filter; its zero value is invalid.
 type Selector struct{ filter string }
 
+// UserBySAM selects person objects of class user by SAM account name.
 func UserBySAM(name string) (Selector, error) {
 	return accountSelector(name, "(&(objectCategory=person)(objectClass=user)")
 }
 
+// GroupBySAM selects group objects by SAM account name.
 func GroupBySAM(name string) (Selector, error) {
 	return accountSelector(name, "(&(objectClass=group)")
 }
@@ -54,7 +64,7 @@ func UserByPrincipal(principal, realm string) (Selector, error) {
 	}
 	name, _, err := krbidentity.Normalize(principal, realm)
 	if err != nil {
-		return Selector{}, err
+		return Selector{}, err //nolint:wrapcheck // Preserve the original Kerberos identity validation error.
 	}
 	attribute := "sAMAccountName"
 	if strings.Contains(name, "/") {
@@ -71,6 +81,8 @@ func accountSelector(name, prefix string) (Selector, error) {
 	return Selector{filter: prefix + "(sAMAccountName=" + ldap.EscapeFilter(name) + "))"}, nil
 }
 
+// FindUnique reads within an explicit subtree and returns a caller-owned
+// snapshot only when the search succeeds and returns exactly one valid entry.
 func FindUnique(ctx context.Context, searcher Searcher, base string, selector Selector, attributes []string) (*adldap.Entry, error) {
 	if ctx == nil || searcher == nil || base == "" || selector.filter == "" {
 		return nil, fmt.Errorf("explicit bounded unique-read inputs required")
@@ -96,12 +108,17 @@ func FindUnique(ctx context.Context, searcher Searcher, base string, selector Se
 	entries, err := searcher.Search(ctx, request)
 	if err != nil {
 		// A size-limit or incomplete search is never a confirmed unique result.
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the searcher's result code and error identity.
 	}
-	if len(entries) == 0 {
+	return uniqueEntry(entries)
+}
+
+func uniqueEntry(entries []adldap.Entry) (*adldap.Entry, error) {
+	switch len(entries) {
+	case 0:
 		return nil, ErrNotFound
-	}
-	if len(entries) != 1 {
+	case 1:
+	default:
 		return nil, ErrAmbiguous
 	}
 	entry := entries[0]
@@ -115,15 +132,15 @@ func FindUnique(ctx context.Context, searcher Searcher, base string, selector Se
 }
 
 func ownedEntry(entry adldap.Entry) *adldap.Entry {
-	copy := adldap.Entry{DN: entry.DN, Attributes: make([]adldap.Attribute, len(entry.Attributes))}
+	snapshot := adldap.Entry{DN: entry.DN, Attributes: make([]adldap.Attribute, len(entry.Attributes))}
 	for index, attribute := range entry.Attributes {
 		values := make([][]byte, len(attribute.Values))
 		for position, value := range attribute.Values {
 			values[position] = append([]byte(nil), value...)
 		}
-		copy.Attributes[index] = adldap.Attribute{Name: attribute.Name, Values: values}
+		snapshot.Attributes[index] = adldap.Attribute{Name: attribute.Name, Values: values}
 	}
-	return &copy
+	return &snapshot
 }
 
 // SingleValue refuses absent, repeated, ranged/optioned or multi-valued data.
@@ -155,7 +172,7 @@ func RootDSE(ctx context.Context, searcher Searcher) (*adldap.Entry, error) {
 		[]string{"defaultNamingContext", "configurationNamingContext", "rootDomainNamingContext", "dnsHostName", "supportedControl"}, nil)
 	entries, err := searcher.Search(ctx, request)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the searcher's result code and error identity.
 	}
 	if len(entries) != 1 || entries[0].DN != "" {
 		return nil, ErrMalformed

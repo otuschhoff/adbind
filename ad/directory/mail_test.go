@@ -17,6 +17,7 @@ func TestCanonicalMailPolicy(t *testing.T) {
 	}{
 		{"primary precedes mail", []string{"smtp:alias@example.test", "SMTP:Primary@example.test", "X500:/o=example"}, []string{"fallback@example.test"}, "Primary@example.test", nil},
 		{"primary without mail", []string{"SMTP:primary@example.test"}, nil, "primary@example.test", nil},
+		{"primary with empty mail", []string{"SMTP:primary@example.test"}, []string{""}, "primary@example.test", nil},
 		{"mail fallback", []string{"smtp:alias@example.test"}, []string{"a+b@example.test"}, "a+b@example.test", nil},
 		{"mail only", nil, []string{"alice@example.test"}, "alice@example.test", nil},
 		{"alias is not primary", []string{"smtp:alias@example.test"}, nil, "", ErrMissingAttribute},
@@ -28,6 +29,8 @@ func TestCanonicalMailPolicy(t *testing.T) {
 		{"primary does not mask ambiguous mail", []string{"SMTP:a@example.test"}, []string{"a@example.test", "b@example.test"}, "", ErrAmbiguousAttribute},
 		{"mixed prefix", []string{"Smtp:a@example.test"}, []string{"fallback@example.test"}, "", ErrInvalidMail},
 		{"bad alias", []string{"smtp:bad", "SMTP:a@example.test"}, nil, "", ErrInvalidMail},
+		{"bad alias after primary", []string{"SMTP:a@example.test", "smtp:bad"}, nil, "", ErrInvalidMail},
+		{"invalid second primary is not ambiguous", []string{"SMTP:a@example.test", "SMTP:bad"}, nil, "", ErrInvalidMail},
 		{"empty proxy", []string{""}, nil, "", ErrInvalidMail},
 		{"bad other proxy", []string{"X500:/o=example\nbad"}, nil, "", ErrInvalidMail},
 		{"primary does not mask bad mail", []string{"SMTP:a@example.test"}, []string{"bad"}, "", ErrInvalidMail},

@@ -18,14 +18,19 @@ type UniqueFinder interface {
 }
 
 type (
-	Users  struct{ finder UniqueFinder }
+	// Users looks up user metadata through a borrowed unique reader.
+	Users struct{ finder UniqueFinder }
+	// Groups looks up group metadata through a borrowed unique reader.
 	Groups struct{ finder UniqueFinder }
 )
 
-func NewUsers(finder UniqueFinder) *Users   { return &Users{finder: finder} }
+// NewUsers borrows finder for user metadata lookups.
+func NewUsers(finder UniqueFinder) *Users { return &Users{finder: finder} }
+
+// NewGroups borrows finder for group metadata lookups.
 func NewGroups(finder UniqueFinder) *Groups { return &Groups{finder: finder} }
 
-// User and Group are caller-owned metadata snapshots, not membership or POSIX
+// User is a caller-owned metadata snapshot, not a membership or POSIX
 // identity models. Optional metadata may be empty. Mail selection is explicit
 // and lazy so accounts without a mailbox remain valid directory objects.
 type User struct {
@@ -33,11 +38,13 @@ type User struct {
 	Entry                                              *adldap.Entry
 }
 
+// Group is a caller-owned metadata snapshot; it does not describe membership.
 type Group struct {
 	DN, SAMAccountName, DisplayName, Description string
 	Entry                                        *adldap.Entry
 }
 
+// CanonicalMail applies the directory mailbox policy to the user snapshot.
 func (user *User) CanonicalMail() (string, error) {
 	if user == nil {
 		return "", ErrMalformed
@@ -45,6 +52,7 @@ func (user *User) CanonicalMail() (string, error) {
 	return CanonicalMail(user.Entry)
 }
 
+// CanonicalMail applies the directory mailbox policy to the group snapshot.
 func (group *Group) CanonicalMail() (string, error) {
 	if group == nil {
 		return "", ErrMalformed
@@ -52,12 +60,13 @@ func (group *Group) CanonicalMail() (string, error) {
 	return CanonicalMail(group.Entry)
 }
 
+// FindBySAM returns a validated user snapshot without requiring a mailbox.
 func (users *Users) FindBySAM(ctx context.Context, name string) (*User, error) {
 	if ctx == nil || users == nil || users.finder == nil {
 		return nil, fmt.Errorf("explicit context and unique directory reader required")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the original context error.
 	}
 	selector, err := UserBySAM(name)
 	if err != nil {
@@ -65,7 +74,7 @@ func (users *Users) FindBySAM(ctx context.Context, name string) (*User, error) {
 	}
 	entry, err := users.finder.FindUnique(ctx, selector, []string{"objectClass", "sAMAccountName", "userPrincipalName", "displayName", "mail", "proxyAddresses"})
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the borrowed finder's error identity.
 	}
 	entry, account, err := object(entry, name, "user")
 	if err != nil {
@@ -82,12 +91,13 @@ func (users *Users) FindBySAM(ctx context.Context, name string) (*User, error) {
 	return &User{DN: entry.DN, SAMAccountName: account, UserPrincipalName: principal, DisplayName: display, Entry: entry}, nil
 }
 
+// FindBySAM returns a validated group snapshot without requiring a mailbox.
 func (groups *Groups) FindBySAM(ctx context.Context, name string) (*Group, error) {
 	if ctx == nil || groups == nil || groups.finder == nil {
 		return nil, fmt.Errorf("explicit context and unique directory reader required")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the original context error.
 	}
 	selector, err := GroupBySAM(name)
 	if err != nil {
@@ -95,7 +105,7 @@ func (groups *Groups) FindBySAM(ctx context.Context, name string) (*Group, error
 	}
 	entry, err := groups.finder.FindUnique(ctx, selector, []string{"objectClass", "sAMAccountName", "displayName", "description", "mail", "proxyAddresses"})
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the borrowed finder's error identity.
 	}
 	entry, account, err := object(entry, name, "group")
 	if err != nil {

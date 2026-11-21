@@ -10,6 +10,7 @@ import (
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
+// ErrInvalidMail indicates malformed or unsupported mailbox data.
 var ErrInvalidMail = fmt.Errorf("%w: not a single supported bare mailbox", ErrMalformed)
 
 // CanonicalMail selects exactly one uppercase SMTP: proxy address, falling
@@ -23,44 +24,58 @@ func CanonicalMail(entry *adldap.Entry) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var primary string
-	for _, proxy := range proxies {
-		if proxy == "" || !utf8.ValidString(proxy) || strings.ContainsAny(proxy, "\x00\r\n") {
-			return "", ErrInvalidMail
-		}
-		if len(proxy) < 5 || !strings.EqualFold(proxy[:5], "smtp:") {
-			continue
-		}
-		if proxy[:5] != "SMTP:" && proxy[:5] != "smtp:" {
-			return "", ErrInvalidMail
-		}
-		address := proxy[5:]
-		if err := bareMailbox(address); err != nil {
-			return "", err
-		}
-		if proxy[:5] == "SMTP:" {
-			if primary != "" {
-				return "", ErrAmbiguousAttribute
-			}
-			primary = address
-		}
-	}
-	fallback, err := SingleValue(entry, "mail")
-	if err != nil && !errors.Is(err, ErrMissingAttribute) {
-		return "", err
-	}
-	if err == nil {
-		if err := bareMailbox(fallback); err != nil {
-			return "", err
-		}
-	}
-	if primary != "" {
-		return primary, nil
-	}
+	primary, err := primaryMailbox(proxies)
 	if err != nil {
 		return "", err
 	}
-	return fallback, nil
+	fallback, err := SingleValue(entry, "mail")
+	if err == nil {
+		if invalid := bareMailbox(fallback); invalid != nil {
+			return "", invalid
+		}
+	}
+	if primary != "" && (err == nil || errors.Is(err, ErrMissingAttribute)) {
+		return primary, nil
+	}
+	return fallback, err
+}
+
+func primaryMailbox(proxies []string) (string, error) {
+	var primary string
+	for _, proxy := range proxies {
+		address, err := primaryProxy(proxy)
+		if err != nil {
+			return "", err
+		}
+		if address == "" {
+			continue
+		}
+		if primary != "" {
+			return "", ErrAmbiguousAttribute
+		}
+		primary = address
+	}
+	return primary, nil
+}
+
+func primaryProxy(proxy string) (string, error) {
+	if proxy == "" || !utf8.ValidString(proxy) || strings.ContainsAny(proxy, "\x00\r\n") {
+		return "", ErrInvalidMail
+	}
+	if len(proxy) < 5 || !strings.EqualFold(proxy[:5], "smtp:") {
+		return "", nil
+	}
+	prefix, address := proxy[:5], proxy[5:]
+	if prefix != "SMTP:" && prefix != "smtp:" {
+		return "", ErrInvalidMail
+	}
+	if err := bareMailbox(address); err != nil {
+		return "", err
+	}
+	if prefix == "smtp:" {
+		return "", nil
+	}
+	return address, nil
 }
 
 func bareMailbox(value string) error {

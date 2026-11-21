@@ -24,7 +24,7 @@ func TestUniqueMailWithoutPOSIXAndOwnedData(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := adldap.Entry{DN: "CN=alice,DC=example,DC=test", Attributes: []adldap.Attribute{{Name: "mail", Values: [][]byte{[]byte("alice@example.test")}}}}
-	search := searchFunc(func(ctx context.Context, request *ldap.SearchRequest) ([]adldap.Entry, error) {
+	search := searchFunc(func(_ context.Context, request *ldap.SearchRequest) ([]adldap.Entry, error) {
 		if request.SizeLimit != 2 || !strings.Contains(request.Filter, `a\2a\29\28uidNumber=\2a\29`) || !reflect.DeepEqual(request.Attributes, []string{"mail"}) {
 			t.Fatal("unsafe or POSIX-dependent query", request)
 		}
@@ -89,7 +89,7 @@ func TestMetadataAndInvalidSelectors(t *testing.T) {
 			t.Fatal("unbounded selector", name)
 		}
 	}
-	search := searchFunc(func(ctx context.Context, request *ldap.SearchRequest) ([]adldap.Entry, error) {
+	search := searchFunc(func(_ context.Context, request *ldap.SearchRequest) ([]adldap.Entry, error) {
 		if request.BaseDN != "" || request.Scope != ldap.ScopeBaseObject {
 			t.Fatal(request)
 		}

@@ -90,8 +90,8 @@ func TestRootDSEUnpagedProtectedSearch(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if err := client.Close(ctx); err != nil {
-			t.Error(err)
+		if closeErr := client.Close(ctx); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	root, err := RootDSE(t.Context(), client)
@@ -102,8 +102,8 @@ func TestRootDSEUnpagedProtectedSearch(t *testing.T) {
 	if err != nil || root == nil || root.DN != "" {
 		t.Fatal("valid unpaged RootDSE rejected after completed wire exchange", root, err, operations)
 	}
-	if base, err := SingleValue(root, "defaultNamingContext"); err != nil || base != "DC=example,DC=test" {
-		t.Fatal("RootDSE naming context lost", base, err)
+	if base, valueErr := SingleValue(root, "defaultNamingContext"); valueErr != nil || base != "DC=example,DC=test" {
+		t.Fatal("RootDSE naming context lost", base, valueErr)
 	}
 	request := ldap.NewSearchRequest("CN=alice,DC=example,DC=test", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 7, 0, false,
 		"(objectClass=*)", []string{"mail"}, []ldap.Control{ldap.NewControlManageDsaIT(false)})

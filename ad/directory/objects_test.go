@@ -45,11 +45,11 @@ func TestTypedObjectsEscapeSelectorsAndOwnSnapshots(t *testing.T) {
 		t.Fatal("unsafe selector or projection", finder.filter, finder.attributes)
 	}
 	finder.entry.Attributes[1].Values[0][0] = 'z'
-	if value, err := SingleValue(user.Entry, "sAMAccountName"); err != nil || value != name {
-		t.Fatal("snapshot aliases producer", value, err)
+	if value, valueErr := SingleValue(user.Entry, "sAMAccountName"); valueErr != nil || value != name {
+		t.Fatal("snapshot aliases producer", value, valueErr)
 	}
-	if _, err := user.CanonicalMail(); !errors.Is(err, ErrMissingAttribute) {
-		t.Fatal("mail-less user is not a recipient", err)
+	if _, mailErr := user.CanonicalMail(); !errors.Is(mailErr, ErrMissingAttribute) {
+		t.Fatal("mail-less user is not a recipient", mailErr)
 	}
 	finder.entry = objectEntry("group", name)
 	group, err := NewGroups(finder).FindBySAM(t.Context(), name)
