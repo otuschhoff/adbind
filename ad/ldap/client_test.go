@@ -73,7 +73,7 @@ func TestConstructorValidationAndNoIO(t *testing.T) {
 		{Endpoint: "ldaps://dc.example.test", Trust: trust, MaxEntries: 100001},
 		{Endpoint: "ldap://dc.example.test", Protection: "gss_seal"},
 	} {
-		if _, err := New(options); err == nil {
+		if _, constructorErr := New(options); constructorErr == nil {
 			t.Fatal("invalid options accepted", options)
 		}
 	}
@@ -315,9 +315,10 @@ func TestStrictPagingReceiptErrorsAndWireDiagnostics(t *testing.T) {
 					t.Fatal("invalid receipt accepted or replayed", rows, err, calls.Load())
 				}
 				label := strings.ReplaceAll(scenario, "-", " ")
-				if scenario == "missing" {
+				switch scenario {
+				case "missing":
 					label = "omitted paging receipt"
-				} else if scenario == "oversized-cookie" {
+				case "oversized-cookie":
 					label = "oversized paging cookie"
 				}
 				if !strings.Contains(err.Error(), label) {
@@ -450,7 +451,7 @@ func TestCloseCancelsActiveAndQueuedWork(t *testing.T) {
 
 type refusingDialer struct{ calls atomic.Int32 }
 
-func (dialer *refusingDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+func (dialer *refusingDialer) DialContext(_ context.Context, network, _ string) (net.Conn, error) {
 	dialer.calls.Add(1)
 	return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("synthetic transport outage")}
 }

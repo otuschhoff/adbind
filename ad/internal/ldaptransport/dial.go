@@ -81,6 +81,16 @@ func dialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dia
 	return dialBounded(ctx, server, trust, dialer, wrap, bind, proxy, false, machine)
 }
 
+func validateDialTrust(host string, trust *tls.Config) error {
+	if trust == nil || trust.InsecureSkipVerify || trust.ServerName == "" || trust.MinVersion < tls.VersionTLS12 {
+		return errors.New("LDAP requires verified TLS 1.2+ before application operations")
+	}
+	if net.ParseIP(host) == nil && !strings.EqualFold(strings.TrimSuffix(trust.ServerName, "."), strings.TrimSuffix(host, ".")) {
+		return &ProtectionError{Host: host, Err: errors.New("TLS server name must identify the LDAP endpoint")}
+	}
+	return nil
+}
+
 func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind, proxy, administrative bool, machine *MachineBind) (*ldap.Conn, net.Conn, error) {
 	transferred := false
 	if bind != nil {
@@ -109,11 +119,12 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 	if !useTLS && endpoint.Scheme != "ldap" {
 		return nil, nil, &ProtectionError{Host: endpoint.Hostname(), Err: errors.New("GSS-only LDAP requires ldap://; select tls for ldaps://")}
 	}
-	if useTLS && (trust == nil || trust.InsecureSkipVerify || trust.ServerName == "" || trust.MinVersion < tls.VersionTLS12) {
-		return nil, nil, errors.New("LDAP requires verified TLS 1.2+ before application operations")
-	}
-	if useTLS && net.ParseIP(endpoint.Hostname()) == nil && !strings.EqualFold(strings.TrimSuffix(trust.ServerName, "."), strings.TrimSuffix(endpoint.Hostname(), ".")) {
-		return nil, nil, &ProtectionError{Host: endpoint.Hostname(), Err: errors.New("TLS server name must identify the LDAP endpoint")}
+	var verifiedTLS *tls.Config
+	if useTLS {
+		if trustErr := validateDialTrust(endpoint.Hostname(), trust); trustErr != nil {
+			return nil, nil, trustErr
+		}
+		verifiedTLS = trust
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
@@ -185,7 +196,7 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 		bounded = wrap(bounded)
 	}
 	owned = bounded
-	if useTLS && endpoint.Scheme == "ldap" {
+	if verifiedTLS != nil && endpoint.Scheme == "ldap" {
 		startCtx, finish := options.Hooks.StartOperation(ctx, "ldap_start_tls")
 		err := negotiateStartTLS(handshakeObservation(startCtx, bounded, options.Hooks, address))
 		finish(err)
@@ -193,12 +204,12 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 			if ctx.Err() != nil {
 				return fail(ctx.Err())
 			}
-			return fail(protectionFailure(trust.ServerName, err))
+			return fail(protectionFailure(verifiedTLS.ServerName, err))
 		}
 	}
 	var tlsState *tls.ConnectionState
-	if useTLS {
-		secure := tls.Client(bounded, trust.Clone())
+	if verifiedTLS != nil {
+		secure := tls.Client(bounded, verifiedTLS.Clone())
 		owned = secure
 		work, finish := options.Hooks.StartOperation(ctx, "ldap_tls")
 		err := secure.HandshakeContext(work)
@@ -207,7 +218,7 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 			if ctx.Err() != nil {
 				return fail(ctx.Err())
 			}
-			return fail(protectionFailure(trust.ServerName, err))
+			return fail(protectionFailure(verifiedTLS.ServerName, err))
 		}
 		bounded = secure
 		state := secure.ConnectionState()
