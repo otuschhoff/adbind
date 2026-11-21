@@ -26,7 +26,7 @@ func TestRaceExchangeIdentifiesOnlyTheElectedKDC(t *testing.T) {
 	var events []observe.ExchangeEvent
 	options := Options{Hooks: observe.Hooks{Exchange: func(_ context.Context, event observe.ExchangeEvent) {
 		events = append(events, event)
-	}}, DialContext: func(ctx context.Context, network, server string) (net.Conn, error) {
+	}}, DialContext: func(ctx context.Context, _, server string) (net.Conn, error) {
 		if server == "failed.example.test:88" {
 			return nil, errors.New("synthetic failed KDC")
 		}

@@ -23,11 +23,15 @@ import (
 )
 
 const (
-	DialTimeout    = 2 * time.Second
+	// DialTimeout bounds a single wire exchange, including the dial.
+	DialTimeout = 2 * time.Second
+	// RequestTimeout caps the candidate race.
 	RequestTimeout = 5 * time.Second
-	MaxFrame       = 1 << 20
+	// MaxFrame limits the Kerberos TCP payload, excluding its length prefix.
+	MaxFrame = 1 << 20
 )
 
+// Options supplies optional dialing, health feedback, and observation hooks.
 type Options struct {
 	DialContext  func(context.Context, string, string) (net.Conn, error)
 	BeginAttempt func(realm, address string) (func(error), bool)
@@ -35,6 +39,7 @@ type Options struct {
 	Hooks        observe.Hooks
 }
 
+// ExtractRealm identifies an AS or TGS request and normalizes its realm.
 func ExtractRealm(payload []byte) (string, string, error) {
 	if len(payload) == 0 {
 		return "", "", fmt.Errorf("empty kerberos payload")
@@ -54,10 +59,11 @@ func ExtractRealm(payload []byte) (string, string, error) {
 	return "", "", fmt.Errorf("unsupported kerberos request type or missing realm")
 }
 
+// ReadFrame reads one length-prefixed Kerberos TCP payload, bounded by MaxFrame.
 func ReadFrame(reader io.Reader) ([]byte, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(reader, header[:]); err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve EOF and partial-read errors from the frame header.
 	}
 	length := binary.BigEndian.Uint32(header[:])
 	if length == 0 || length > MaxFrame {
@@ -65,17 +71,19 @@ func ReadFrame(reader io.Reader) ([]byte, error) {
 	}
 	payload := make([]byte, length)
 	if _, err := io.ReadFull(reader, payload); err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve EOF and partial-read errors from the frame body.
 	}
 	return payload, nil
 }
 
+// WriteFrame writes one bounded Kerberos TCP frame in a single write.
 func WriteFrame(writer io.Writer, payload []byte) error {
-	if len(payload) == 0 || len(payload) > MaxFrame {
+	size := len(payload)
+	if size == 0 || size > MaxFrame {
 		return fmt.Errorf("empty kerberos payload")
 	}
-	frame := make([]byte, 4+len(payload))
-	binary.BigEndian.PutUint32(frame[:4], uint32(len(payload)))
+	frame := make([]byte, 4+size)
+	binary.BigEndian.PutUint32(frame[:4], uint32(size))
 	copy(frame[4:], payload)
 	n, err := writer.Write(frame)
 	if err == nil && n != len(frame) {
@@ -84,21 +92,23 @@ func WriteFrame(writer io.Writer, payload []byte) error {
 	return err
 }
 
+// Forward exchanges one request with a candidate over the specified transport.
 func Forward(ctx context.Context, payload []byte, candidate, transport string, options Options) ([]byte, error) {
 	data, _, err := forward(ctx, payload, candidate, transport, options)
 	return data, err
 }
 
-func forward(ctx context.Context, payload []byte, candidate, transport string, options Options) (data []byte, peer transportconn.Peer, resultErr error) {
-	data, resultErr = forwardPeer(ctx, payload, candidate, transport, options, &peer)
-	return data, peer, resultErr
+func forward(ctx context.Context, payload []byte, candidate, transport string, options Options) ([]byte, transportconn.Peer, error) {
+	var peer transportconn.Peer
+	data, err := forwardPeer(ctx, payload, candidate, transport, options, &peer)
+	return data, peer, err
 }
 
-func forwardPeer(ctx context.Context, payload []byte, candidate, transport string, options Options, peer *transportconn.Peer) (data []byte, resultErr error) {
+func forwardPeer(ctx context.Context, payload []byte, candidate, transport string, options Options, peer *transportconn.Peer) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the context sentinel.
 	}
 	request := "request"
 	if options.Hooks.Trace != nil {
@@ -108,7 +118,14 @@ func forwardPeer(ctx context.Context, payload []byte, candidate, transport strin
 	}
 	ctx, finish := options.Hooks.StartAttempt(ctx, observe.ExchangeTrace,
 		observe.ExchangeEvent{Protocol: "kerberos", Request: request, Server: candidate, Transport: transport})
-	defer func() { finish(peer.Address, resultErr == nil && len(data) > 0, resultErr) }()
+	var data []byte
+	var err error
+	defer func() { finish(peer.Address, err == nil && len(data) > 0, err) }()
+	data, err = exchange(ctx, payload, candidate, transport, options, peer)
+	return data, err
+}
+
+func exchange(ctx context.Context, payload []byte, candidate, transport string, options Options, peer *transportconn.Peer) ([]byte, error) {
 	dial := options.DialContext
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: DialTimeout}).DialContext
@@ -122,119 +139,151 @@ func forwardPeer(ctx context.Context, payload []byte, candidate, transport strin
 	stop := transportconn.CloseOnCancel(ctx, conn)
 	defer stop()
 	if deadline, ok := ctx.Deadline(); ok {
-		if err := conn.SetDeadline(deadline); err != nil {
-			return nil, err
+		if deadlineErr := conn.SetDeadline(deadline); deadlineErr != nil {
+			return nil, deadlineErr //nolint:wrapcheck // Preserve the socket deadline error for classification.
 		}
 	}
 	if transport == "tcp" {
-		if err := WriteFrame(conn, payload); err != nil {
-			return nil, err
+		if writeErr := WriteFrame(conn, payload); writeErr != nil {
+			return nil, writeErr
 		}
 		return ReadFrame(conn)
 	}
 	n, err := conn.Write(payload)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the socket write error for classification.
 	}
 	if n != len(payload) {
 		return nil, io.ErrShortWrite
 	}
 	buffer := make([]byte, 65535)
 	n, err = conn.Read(buffer)
-	return buffer[:n], err
+	return buffer[:n], err //nolint:wrapcheck // Preserve partial data and the original socket read error.
 }
 
-func Race(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string, options Options) (response []byte, responseRealm, responseType string, resultErr error) {
+// Race returns the first nonempty reply accepted by the classifier and joins
+// the losing workers before returning. Auto transport tries UDP before TCP.
+func Race(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string, options Options) ([]byte, string, string, error) {
 	ctx, observed := options.Hooks.StartOperation(ctx, "kerberos_race")
-	defer func() { observed(resultErr) }()
+	var err error
+	defer func() { observed(err) }()
+	race := candidateRace{payload: payload, realm: realm, request: reqType, transport: transport, options: options}
+	var response []byte
+	response, err = race.run(ctx, candidates)
+	return response, realm, reqType, err
+}
+
+type candidateRace struct {
+	payload   []byte
+	realm     string
+	request   string
+	transport string
+	options   Options
+}
+
+type candidateResult struct {
+	data    []byte
+	err     error
+	event   observe.ExchangeEvent
+	started time.Time
+}
+
+func (r candidateRace) run(ctx context.Context, candidates []string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationbudget.Timeout(ctx, RequestTimeout))
-	defer cancel()
-	type result struct {
-		data    []byte
-		err     error
-		event   observe.ExchangeEvent
-		started time.Time
-	}
-	results := make(chan result)
+	results := make(chan candidateResult)
 	jobs := make(chan string, len(candidates))
 	for _, candidate := range candidates {
 		jobs <- candidate
 	}
 	close(jobs)
 	var workers sync.WaitGroup
-	count := min(len(candidates), 4)
-	for range count {
-		workers.Go(func() {
-			for candidate := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				var complete func(error)
-				admitted := true
-				if options.BeginAttempt != nil {
-					complete, admitted = options.BeginAttempt(strings.ToLower(realm), candidate)
-				}
-				var data []byte
-				var err error
-				var peer transportconn.Peer
-				started := time.Now()
-				if admitted {
-					if transport == "auto" {
-						data, peer, err = forward(ctx, payload, candidate, "udp", options)
-						var reply messages.KRBError
-						tooBig := err == nil && reply.Unmarshal(data) == nil && reply.ErrorCode == errorcode.KRB_ERR_RESPONSE_TOO_BIG
-						if (err != nil || tooBig) && ctx.Err() == nil {
-							data, peer, err = forward(ctx, payload, candidate, "tcp", options)
-						}
-					} else {
-						data, peer, err = forward(ctx, payload, candidate, transport, options)
-					}
-					feedback := err
-					var protocolError messages.KRBError
-					if err == nil && protocolError.Unmarshal(data) == nil {
-						feedback = nil
-						if options.Classify != nil {
-							var retry bool
-							feedback, retry = options.Classify(protocolError)
-							if retry {
-								err = protocolError
-							}
-						}
-					}
-					if ctx.Err() != nil {
-						feedback = context.Canceled
-					}
-					if complete != nil {
-						complete(feedback)
-					}
-				} else {
-					err = fmt.Errorf("KDC %s in backoff: %w", candidate, &net.DNSError{Err: "unavailable", IsTemporary: true})
-				}
-				select {
-				case results <- result{
-					data: data, err: err, started: started,
-					event: observe.ExchangeEvent{
-						Protocol: "kerberos", Request: reqType, Server: candidate,
-						Address: peer.Address, Transport: peer.Transport,
-					},
-				}:
-				case <-ctx.Done():
-					return
-				}
-			}
-		})
-	}
 	defer workers.Wait()
 	defer cancel()
+	for range min(len(candidates), 4) {
+		workers.Go(func() { r.work(ctx, jobs, results) })
+	}
+	return r.selectReply(ctx, results, len(candidates))
+}
+
+func (r candidateRace) work(ctx context.Context, jobs <-chan string, results chan<- candidateResult) {
+	for candidate := range jobs {
+		if ctx.Err() != nil {
+			return
+		}
+		result := r.attempt(ctx, candidate)
+		select {
+		case results <- result:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (r candidateRace) attempt(ctx context.Context, candidate string) candidateResult {
+	var complete func(error)
+	admitted := true
+	if r.options.BeginAttempt != nil {
+		complete, admitted = r.options.BeginAttempt(strings.ToLower(r.realm), candidate)
+	}
+	result := candidateResult{
+		started: time.Now(),
+		event:   observe.ExchangeEvent{Protocol: "kerberos", Request: r.request, Server: candidate},
+	}
+	if !admitted {
+		result.err = fmt.Errorf("KDC %s in backoff: %w", candidate, &net.DNSError{Err: "unavailable", IsTemporary: true})
+		return result
+	}
+	data, peer, err := r.forward(ctx, candidate)
+	feedback, outcome := r.classify(data, err)
+	if ctx.Err() != nil {
+		feedback = context.Canceled
+	}
+	if complete != nil {
+		complete(feedback)
+	}
+	result.data, result.err = data, outcome
+	result.event.Address, result.event.Transport = peer.Address, peer.Transport
+	return result
+}
+
+func (r candidateRace) forward(ctx context.Context, candidate string) ([]byte, transportconn.Peer, error) {
+	if r.transport != "auto" {
+		return forward(ctx, r.payload, candidate, r.transport, r.options)
+	}
+	data, peer, err := forward(ctx, r.payload, candidate, "udp", r.options)
+	var reply messages.KRBError
+	tooBig := err == nil && reply.Unmarshal(data) == nil && reply.ErrorCode == errorcode.KRB_ERR_RESPONSE_TOO_BIG
+	if (err != nil || tooBig) && ctx.Err() == nil {
+		return forward(ctx, r.payload, candidate, "tcp", r.options)
+	}
+	return data, peer, err
+}
+
+func (r candidateRace) classify(data []byte, err error) (error, error) {
+	if err != nil {
+		return err, err
+	}
+	var protocolError messages.KRBError
+	if protocolError.Unmarshal(data) == nil && r.options.Classify != nil {
+		feedback, retry := r.options.Classify(protocolError)
+		if retry {
+			return feedback, protocolError
+		}
+		return feedback, nil
+	}
+	return nil, nil
+}
+
+func (r candidateRace) selectReply(ctx context.Context, results <-chan candidateResult, count int) ([]byte, error) {
 	var failures []error
-	for range candidates {
+	for range count {
 		select {
 		case <-ctx.Done():
-			return nil, realm, reqType, ctx.Err()
+			return nil, ctx.Err() //nolint:wrapcheck // Preserve the context sentinel.
 		case result := <-results:
 			if result.err == nil && len(result.data) > 0 {
-				options.Hooks.Exchanged(ctx, result.event, result.started, nil)
-				return result.data, realm, reqType, nil
+				r.options.Hooks.Exchanged(ctx, result.event, result.started, nil)
+				return result.data, nil
 			}
 			if result.err != nil {
 				failures = append(failures, result.err)
@@ -244,28 +293,29 @@ func Race(ctx context.Context, payload []byte, candidates []string, realm, reqTy
 	if len(failures) == 0 {
 		failures = append(failures, fmt.Errorf("no KDC response"))
 	}
-	return nil, realm, reqType, errors.Join(failures...)
+	return nil, errors.Join(failures...)
 }
 
+// ProxyRoundTrip handles a bounded KDC proxy request and owns its body.
 func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(context.Context, string) ([]string, error), options Options) (*http.Response, error) {
 	defer func() { _ = request.Body.Close() }() // The request reader is owned here.
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the context sentinel.
 	}
 	encoded, err := io.ReadAll(io.LimitReader(request.Body, MaxFrame+4097))
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the request body's reader error.
 	}
 	if len(encoded) > MaxFrame+4096 {
 		return nil, fmt.Errorf("oversized KDC proxy message")
 	}
 	var message types.KDCProxyMessage
-	if err := message.Unmarshal(encoded); err != nil {
-		return nil, err
+	if decodeErr := message.Unmarshal(encoded); decodeErr != nil {
+		return nil, decodeErr //nolint:wrapcheck // Preserve the proxy decoder error.
 	}
 	payload, err := message.KerberosMessage()
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the original proxy payload error.
 	}
 	realm, requestType, err := ExtractRealm(payload)
 	if err != nil {
@@ -281,11 +331,11 @@ func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(co
 	}
 	reply, err := types.NewKDCProxyMessage(response, realm, 0)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the proxy reply construction error.
 	}
 	body, err := reply.Marshal()
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the proxy encoder error.
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/kerberos"}}, Body: io.NopCloser(bytes.NewReader(body)), Request: request}, nil
 }

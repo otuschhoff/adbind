@@ -2452,6 +2452,16 @@ still returns locator and dial errors unchanged; the offline regression
 checks that lookup returns the exact closed-locator sentinel.
 Uncapped SDK lint reports 633 Linux and 759 Windows findings elsewhere.
 
+#### Shared Kerberos KDC transport
+
+The shared KDC transport cleared 38 blocking findings on each target.
+Candidate admission, UDP-to-TCP fallback, classification, and reply
+selection are separate. The four-worker cap, cancel-before-join order,
+wire limits, and original error propagation are unchanged. The offline
+backoff regression verifies one admission, no dial, and no completion
+callback for a denied candidate. Uncapped SDK lint reports 595 Linux
+and 721 Windows findings elsewhere.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
