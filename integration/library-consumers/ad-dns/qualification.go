@@ -251,7 +251,7 @@ func qualificationFailure(message string, cause error) error {
 	return fmt.Errorf("%s %w", message, cause)
 }
 
-func runDNSQualification() (report dnsQualificationReport, err error) {
+func runDNSQualification() (report dnsQualificationReport, runErr error) {
 	report = dnsQualificationReport{
 		SchemaVersion: 1, Scope: "offline-native-private-fixture",
 		GoVersion: runtime.Version(), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
@@ -270,12 +270,12 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	fixture, err := newQualificationFixture(ctx)
-	if err != nil {
-		return report, err
+	fixture, fixtureErr := newQualificationFixture(ctx)
+	if fixtureErr != nil {
+		return report, fixtureErr
 	}
 	defer func() {
-		err = errors.Join(err, fixture.close())
+		runErr = errors.Join(runErr, fixture.close())
 		counts := fixture.snapshot()
 		report.Packets, report.Dials, report.FinalConnections = counts.Packets, counts.Dials, counts.ActiveConnections
 		report.SetupPackets = report.Packets
@@ -283,7 +283,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 			report.SetupPackets -= measurement.Packets
 		}
 		if report.Packets != report.Dials || report.SetupPackets < 0 {
-			err = errors.Join(err, errors.New("unaccounted qualification dial/packet work"))
+			runErr = errors.Join(runErr, errors.New("unaccounted qualification dial/packet work"))
 		}
 	}()
 	if err := measureDNS(&report, fixture, "core.cold", qualificationSamples, func() (outcome sampleOutcome, err error) {
@@ -300,11 +300,11 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 	}); err != nil {
 		return report, err
 	}
-	core, err := qualificationCore(fixture, []int{1})
-	if err != nil {
-		return report, err
+	core, coreErr := qualificationCore(fixture, []int{1})
+	if coreErr != nil {
+		return report, coreErr
 	}
-	defer func() { err = errors.Join(err, closeQualification(core)) }()
+	defer func() { runErr = errors.Join(runErr, closeQualification(core)) }()
 	var previous [4]byte
 	if err := measureDNS(&report, fixture, "core.warm", 2*qualificationSamples, func() (sampleOutcome, error) {
 		result, err := core.Query(ctx, "warm.example", dnsmessage.TypeA)
@@ -380,11 +380,11 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 	}); err != nil {
 		return report, err
 	}
-	ad, err := qualificationAD(fixture, time.Nanosecond)
-	if err != nil {
-		return report, err
+	ad, facadeErr := qualificationAD(fixture, time.Nanosecond)
+	if facadeErr != nil {
+		return report, facadeErr
 	}
-	defer func() { err = errors.Join(err, closeQualification(ad)) }()
+	defer func() { runErr = errors.Join(runErr, closeQualification(ad)) }()
 	if _, err := ad.Refresh(ctx); err != nil {
 		return report, fmt.Errorf("prime qualification facade topology: %w", err)
 	}
@@ -502,17 +502,17 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 	}); err != nil {
 		return report, err
 	}
-	if err := measureDNS(&report, fixture, "facade.admission_shutdown", qualificationSamples, func() (outcome sampleOutcome, err error) {
+	if err := measureDNS(&report, fixture, "facade.admission_shutdown", qualificationSamples, func() (outcome sampleOutcome, sampleErr error) {
 		fixture.configure([]int{1}, true)
-		draining, err := qualificationAD(fixture, time.Nanosecond)
-		if err != nil {
-			return outcome, err
+		draining, setupErr := qualificationAD(fixture, time.Nanosecond)
+		if setupErr != nil {
+			return outcome, setupErr
 		}
 		work, stop := context.WithTimeout(ctx, 2*time.Second)
 		var workers sync.WaitGroup
 		defer func() {
 			stop()
-			err = errors.Join(err, closeQualification(draining))
+			sampleErr = errors.Join(sampleErr, closeQualification(draining))
 			workers.Wait()
 		}()
 		if _, err := draining.Refresh(work); err != nil {
@@ -539,9 +539,9 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 			return sampleOutcome{}, fmt.Errorf("reserved admission threshold: %+v", snapshot)
 		}
 		report.AdmissionDataSlots = snapshot.ActiveOperations
-		result, err := draining.Query(work, "warm.example", dnsmessage.TypeA)
-		if !errors.Is(err, dns.ErrCapacity) || result.Message != nil {
-			return sampleOutcome{}, qualificationFailure(fmt.Sprintf("excess data admission: %+v", result), err)
+		result, capacityErr := draining.Query(work, "warm.example", dnsmessage.TypeA)
+		if !errors.Is(capacityErr, dns.ErrCapacity) || result.Message != nil {
+			return sampleOutcome{}, qualificationFailure(fmt.Sprintf("excess data admission: %+v", result), capacityErr)
 		}
 		closeCtx, closeCancel := context.WithTimeout(context.Background(), time.Second)
 		started := time.Now()
@@ -563,9 +563,9 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		if err := fixture.releaseHeld(false); err != nil {
 			return sampleOutcome{}, err
 		}
-		result, err = draining.Query(work, "warm.example", dnsmessage.TypeA)
-		if !errors.Is(err, dns.ErrClosed) || result.Message != nil {
-			return sampleOutcome{}, qualificationFailure("closed owner admitted work:", err)
+		result, closedErr := draining.Query(work, "warm.example", dnsmessage.TypeA)
+		if !errors.Is(closedErr, dns.ErrClosed) || result.Message != nil {
+			return sampleOutcome{}, qualificationFailure("closed owner admitted work:", closedErr)
 		}
 		return sampleOutcome{expectedErrors: 5, drainNS: drainNS}, nil
 	}); err != nil {

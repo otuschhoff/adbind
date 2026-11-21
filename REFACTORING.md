@@ -2669,6 +2669,13 @@ passed under race detection, and vet and Windows test compilation
 passed. Uncapped lint fell from 41 to 25 findings on each target:
 24 in the runner and one for the unchanged local SDK replacement.
 
+The DNS qualification runner then cleared all 17 error-shadowing
+findings without changing scenario order or deferred cleanup. Uncapped
+lint reported eight findings on Linux and Windows amd64: six named
+returns, one complexity finding, and the unchanged module replacement.
+The exact offline matrix passed under race detection; vet and Windows
+test compilation also passed.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
