@@ -8,6 +8,7 @@ import (
 	"time"
 )
 
+// Credential owns a provider credential and can acquire sessions for the same principal.
 type Credential struct {
 	mu        sync.Mutex
 	owned     session
@@ -15,6 +16,8 @@ type Credential struct {
 	create    func(context.Context) (session, error)
 }
 
+// NewCredential acquires a credential for the current logon.
+// A non-nil credential must be closed even if an error is returned.
 func NewCredential(ctx context.Context) (*Credential, error) {
 	return newCredential(ctx, acquire)
 }
@@ -36,8 +39,10 @@ func newCredential(ctx context.Context, create func(context.Context) (session, e
 	return owned, nil
 }
 
+// Principal returns the identity recorded at acquisition.
 func (c *Credential) Principal() string { return c.principal }
 
+// Close releases the credential, retaining the native owner if cleanup must be retried.
 func (c *Credential) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -48,9 +53,10 @@ func (c *Credential) Close() error {
 	if err == nil {
 		c.owned = nil
 	}
-	return err
+	return err //nolint:wrapcheck // Preserve the provider's original cleanup error.
 }
 
+//nolint:ireturn // The session interface preserves the native and fake provider ownership contract.
 func (c *Credential) newSession(ctx context.Context) (session, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -71,11 +77,14 @@ func (c *Credential) newSession(ctx context.Context) (session, error) {
 	return value, nil
 }
 
-func (c *Credential) ServiceTicket(ctx context.Context, target string) (_ time.Time, cleanup func() error, err error) {
+// ServiceTicket acquires a service ticket and returns its expiry and a cleanup function.
+// A non-nil cleanup function must be called even if an error is returned.
+func (c *Credential) ServiceTicket(ctx context.Context, target string) (time.Time, func() error, error) {
 	if err := validateTarget(target); err != nil {
 		return time.Time{}, nil, err
 	}
 	value, err := c.newSession(ctx)
+	var cleanup func() error
 	if value != nil {
 		cleanup = value.Close
 	}
@@ -85,10 +94,10 @@ func (c *Credential) ServiceTicket(ctx context.Context, target string) (_ time.T
 	token, _, err := value.Initialize(ctx, target, nil, nil, false)
 	clear(token)
 	if err != nil {
-		return time.Time{}, cleanup, err
+		return time.Time{}, cleanup, err //nolint:wrapcheck // Preserve the provider's original initialization error.
 	}
-	if err := ctx.Err(); err != nil {
-		return time.Time{}, cleanup, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return time.Time{}, cleanup, ctxErr //nolint:wrapcheck // Preserve the context's cancellation or deadline error as-is.
 	}
 	expiry, err := value.Expiry()
 	if err != nil || !expiry.After(time.Now()) {

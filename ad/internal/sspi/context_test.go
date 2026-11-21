@@ -81,23 +81,7 @@ func TestOpaqueSSPIContextsNegotiateAndProtectRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 		if sealed {
-			send, receive, err := c.SealLimits()
-			if err != nil || send != 65536-32 || receive != maxToken {
-				t.Fatal(send, receive, err)
-			}
-			body := []byte("protected application message")
-			token, err := c.Wrap(body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			plain, err := c.Unwrap(token)
-			if err != nil || !bytes.Equal(plain, body) {
-				t.Fatal(err)
-			}
-			c.sender = math.MaxUint32 + 1
-			if _, err := c.Wrap(body); err == nil {
-				t.Fatal("sender sequence wrapped")
-			}
+			checkSealedRecords(t, c)
 		} else if _, err := c.Wrap([]byte("plaintext")); err == nil {
 			t.Fatal("unsealed context admitted records")
 		}
@@ -107,6 +91,27 @@ func TestOpaqueSSPIContextsNegotiateAndProtectRecords(t *testing.T) {
 		if err := c.DeleteSecContext(); err != nil || s.closes != 1 {
 			t.Fatal(s.closes, err)
 		}
+	}
+}
+
+func checkSealedRecords(t *testing.T, c *Context) {
+	t.Helper()
+	send, receive, err := c.SealLimits()
+	if err != nil || send != 65536-32 || receive != maxToken {
+		t.Fatal(send, receive, err)
+	}
+	body := []byte("protected application message")
+	token, err := c.Wrap(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := c.Unwrap(token)
+	if err != nil || !bytes.Equal(plain, body) {
+		t.Fatal(err)
+	}
+	c.sender = math.MaxUint32 + 1
+	if _, wrapErr := c.Wrap(body); wrapErr == nil {
+		t.Fatal("sender sequence wrapped")
 	}
 }
 
@@ -189,8 +194,8 @@ func TestPartialNativeFactoriesReturnCleanupOwnership(t *testing.T) {
 	if partial == nil || !errors.Is(err, cause) {
 		t.Fatal("partial credential ownership was discarded", err)
 	}
-	if err := partial.Close(); err != nil || s.closes != 1 {
-		t.Fatal("partial credential could not be cleaned up", err)
+	if closeErr := partial.Close(); closeErr != nil || s.closes != 1 {
+		t.Fatal("partial credential could not be cleaned up", closeErr)
 	}
 	credential := &Credential{
 		owned: &fakeSession{}, principal: s.principal,
@@ -200,8 +205,8 @@ func TestPartialNativeFactoriesReturnCleanupOwnership(t *testing.T) {
 	if value == nil || !errors.Is(err, cause) {
 		t.Fatal("partial security context ownership was discarded", err)
 	}
-	if err := value.DeleteSecContext(); err != nil {
-		t.Fatal(err)
+	if deleteErr := value.DeleteSecContext(); deleteErr != nil {
+		t.Fatal(deleteErr)
 	}
 	_, cleanup, err := credential.ServiceTicket(t.Context(), "ldap/dc.example.test")
 	if cleanup == nil || !errors.Is(err, cause) {

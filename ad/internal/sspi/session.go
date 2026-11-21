@@ -9,8 +9,10 @@ import (
 
 const maxToken = 1 << 20
 
+// ErrUnavailable reports that native SSPI is not available on this platform.
 var ErrUnavailable = errors.New("SSPI requires Windows")
 
+// Attributes holds the identity, protection, and lifetime reported by SSPI.
 type Attributes struct {
 	Package, Client, Server                                      string
 	Mutual, Replay, Sequence, Integrity, Confidential, Delegated bool
@@ -32,15 +34,24 @@ type Metadata struct {
 }
 
 type session interface {
+	contextSession
+	credentialSession
+	Close() error
+}
+
+type contextSession interface {
 	Initialize(context.Context, string, []byte, []byte, bool) ([]byte, bool, error)
 	Attributes(context.Context) (Attributes, error)
 	Wrap([]byte, bool, uint32) ([]byte, error)
 	Unwrap([]byte, uint32) ([]byte, bool, error)
-	Close() error
-	Principal() (string, error)
 	Expiry() (time.Time, error)
 }
 
+type credentialSession interface {
+	Principal() (string, error)
+}
+
+// ValidateCFXToken checks the bounds, header, and sender direction of an RFC 4121 wrap token.
 func ValidateCFXToken(token []byte, acceptor bool) error {
 	if len(token) < 16 || len(token) > maxToken || token[0] != 5 || token[1] != 4 ||
 		token[2]&^byte(7) != 0 || token[3] != 255 || (token[2]&1 != 0) != acceptor {

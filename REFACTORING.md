@@ -2480,6 +2480,18 @@ checks that extending the KDC list preserves order and removes duplicates
 from new entries, and that replacement copies the caller's input.
 Uncapped SDK lint reports 362 Linux and 488 Windows findings elsewhere.
 
+#### Internal SSPI
+
+The internal SSPI package cleared 36 Linux and 125 Windows blocking findings
+without changing the lint gate or public compatibility declarations. The cleanup
+preserves the Kerberos-only policy and native cleanup ownership. An offline
+regression checks exact TLS channel-binding bytes for SHA-256, SHA-384, and
+SHA-512, including the SHA-1 upgrade to SHA-256 and rejection of an unsupported
+signature algorithm. Linux normal and race tests, consumer and release
+contracts, native and cross-vet, and Windows test compilation passed. Native
+Windows tests were not run. Uncapped SDK lint reports 326 Linux and 363 Windows
+findings elsewhere.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

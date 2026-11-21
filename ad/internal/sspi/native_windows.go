@@ -31,6 +31,7 @@ const (
 	statusCompleteContinue = 0x90314
 )
 
+//nolint:gochecknoglobals // LazyDLL and LazyProc cache the system DLL and its fixed SSPI entry points.
 var (
 	secur32            = windows.NewLazySystemDLL("secur32.dll")
 	acquireCredentials = secur32.NewProc("AcquireCredentialsHandleW")
@@ -67,9 +68,12 @@ type secDescriptor struct {
 }
 type (
 	timestamp    struct{ low, high uint32 }
-	contextSizes struct{ token, signature, block, trailer uint32 }
-	nativeNames  struct{ client, server *uint16 }
-	packageInfo  struct {
+	contextSizes struct {
+		_, _           uint32 // Max token and signature sizes are not consumed.
+		block, trailer uint32
+	}
+	nativeNames struct{ client, server *uint16 }
+	packageInfo struct {
 		capabilities   uint32
 		version, rpcID uint16
 		maxToken       uint32
@@ -84,11 +88,12 @@ type negotiationInfo struct {
 type (
 	contextLifespan struct{ start, expiry timestamp }
 	keyInfo         struct {
-		signature, encryption                         *uint16
-		bits, signatureAlgorithm, encryptionAlgorithm uint32
+		signature, encryption        *uint16
+		bits, _, encryptionAlgorithm uint32 // The signature algorithm ID is not consumed.
 	}
 )
 
+// Session owns the Windows SSPI credential and security context handles.
 type Session struct {
 	credential, context           secHandle
 	credentialOwned, contextOwned bool
@@ -96,20 +101,26 @@ type Session struct {
 	expires                       time.Time
 }
 
-func Status(stage string, status uintptr) error {
-	if uint32(status) == 0 {
-		return nil
-	}
-	return &nativeError{stage: stage, status: uint32(status)}
+func securityStatus(result uintptr) uint32 {
+	return uint32(result & 0xffffffff) // SECURITY_STATUS occupies only the low 32 bits of the return register.
 }
 
+// Status returns a native error for a nonzero result, reporting its low 32 bits.
+func Status(stage string, status uintptr) error {
+	if status == 0 {
+		return nil
+	}
+	return &nativeError{stage: stage, status: securityStatus(status)}
+}
+
+// NativeString decodes a native UTF-16 string with a bounded search for its terminator.
 func NativeString(pointer *uint16) (string, error) {
 	if pointer == nil {
 		return "", errors.New("SSPI native identity is absent")
 	}
 	var units []uint16
-	for offset := 0; offset < 4096; offset++ {
-		unit := *(*uint16)(unsafe.Add(unsafe.Pointer(pointer), offset*2))
+	for offset := range 4096 {
+		unit := *(*uint16)(unsafe.Add(unsafe.Pointer(pointer), uintptr(offset)*unsafe.Sizeof(*pointer))) // #nosec G103 -- Read one UTF-16 unit at a time up to the terminator or bound.
 		if unit == 0 {
 			return string(utf16.Decode(units)), nil
 		}
@@ -122,41 +133,44 @@ func NativeString(pointer *uint16) (string, error) {
 // whose actual token was verified. Subsequent calls use the explicit handle.
 
 func descriptor(buffers []secBuffer) secDescriptor {
-	return secDescriptor{count: uint32(len(buffers)), buffers: &buffers[0]}
+	return secDescriptor{count: uint32(len(buffers)), buffers: &buffers[0]} // #nosec G115 -- Each SSPI call supplies a fixed set of one to three buffers.
 }
 
 func byteBuffer(kind uint32, body []byte) secBuffer {
 	var pointer unsafe.Pointer
 	if len(body) != 0 {
-		pointer = unsafe.Pointer(&body[0])
+		pointer = unsafe.Pointer(&body[0]) // #nosec G103 -- SecBuffer requires a nullable void pointer to this slice's backing array.
 	}
-	return secBuffer{size: uint32(len(body)), kind: kind, data: pointer}
+	return secBuffer{size: uint32(len(body)), kind: kind, data: pointer} // #nosec G115 -- All callers bound input and scratch slices to maxToken or less.
 }
 
 func bufferBytes(buffer secBuffer, allocation []byte) ([]byte, error) {
 	if buffer.size == 0 {
 		return nil, nil
 	}
-	if buffer.data == nil || len(allocation) == 0 || int(buffer.size) > len(allocation) {
+	if buffer.data == nil || len(allocation) == 0 || uintptr(buffer.size) > uintptr(len(allocation)) {
 		return nil, errors.New("SSPI native output buffer exceeds its allocation")
 	}
-	start, pointer := uintptr(unsafe.Pointer(&allocation[0])), uintptr(buffer.data)
-	if pointer < start || pointer-start > uintptr(len(allocation))-uintptr(buffer.size) {
+	start, pointer := uintptr(unsafe.Pointer(&allocation[0])), uintptr(buffer.data) // #nosec G103 -- Compare addresses only; read and copy through the original Go slice.
+	size := uintptr(buffer.size)
+	if pointer < start || pointer-start > uintptr(len(allocation))-size {
 		return nil, errors.New("SSPI native output points outside its owned buffer")
 	}
-	return bytes.Clone(unsafe.Slice((*byte)(buffer.data), int(buffer.size))), nil
+	offset := pointer - start
+	return bytes.Clone(allocation[offset : offset+size]), nil
 }
 
+// Initialize advances one SSPI handshake step and reports whether another step is needed.
 func (s *Session) Initialize(ctx context.Context, target string, input, bindings []byte, confidential bool) ([]byte, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return nil, false, err //nolint:wrapcheck // Preserve the original cancellation error.
 	}
 	if !s.credentialOwned || len(input) > maxToken || len(bindings) > 128 {
 		return nil, false, errors.New("invalid SSPI credential or input bound")
 	}
 	name, err := windows.UTF16PtrFromString(target)
 	if err != nil {
-		return nil, false, err
+		return nil, false, err //nolint:wrapcheck // Preserve the original Windows encoding error.
 	}
 	tokens := []secBuffer{}
 	if len(input) != 0 {
@@ -184,40 +198,69 @@ func (s *Session) Initialize(ctx context.Context, target string, input, bindings
 	}
 	var returned uint32
 	var expiry timestamp
-	result, _, _ := initializeContext.Call(uintptr(unsafe.Pointer(&s.credential)), uintptr(unsafe.Pointer(previous)),
-		uintptr(unsafe.Pointer(name)), uintptr(request), 0, 0, uintptr(unsafe.Pointer(inputDesc)), 0,
-		uintptr(unsafe.Pointer(&s.context)), uintptr(unsafe.Pointer(&outputDesc)),
-		uintptr(unsafe.Pointer(&returned)), uintptr(unsafe.Pointer(&expiry)))
+	//nolint:gosec // SSPI requires addresses of the handles, target, descriptors and writable outputs in the synchronous call.
+	result, _, _ := initializeContext.Call(
+		uintptr(unsafe.Pointer(&s.credential)),
+		uintptr(unsafe.Pointer(previous)),
+		uintptr(unsafe.Pointer(name)),
+		uintptr(request),
+		0,
+		0,
+		uintptr(unsafe.Pointer(inputDesc)),
+		0,
+		uintptr(unsafe.Pointer(&s.context)),
+		uintptr(unsafe.Pointer(&outputDesc)),
+		uintptr(unsafe.Pointer(&returned)),
+		uintptr(unsafe.Pointer(&expiry)),
+	)
 	runtime.KeepAlive(tokens)
 	runtime.KeepAlive(input)
 	runtime.KeepAlive(bindings)
-	code := uint32(result)
-	if code == 0 || code == statusContinue || code == statusComplete || code == statusCompleteContinue {
-		s.contextOwned = true
-	} else {
-		// A provider can return a partially initialized context on failure.
-		s.contextOwned = s.contextOwned || s.context.lower != 0 || s.context.upper != 0
-		return nil, false, Status("initialize", result)
+	more, stepErr := s.finishInitialize(result, &outputDesc)
+	if stepErr != nil {
+		return nil, false, stepErr
 	}
-	if code == statusComplete || code == statusCompleteContinue {
-		completed, _, _ := completeToken.Call(uintptr(unsafe.Pointer(&s.context)), uintptr(unsafe.Pointer(&outputDesc)))
-		if err := Status("complete_token", completed); err != nil {
-			return nil, false, err
-		}
+	body, bufferErr := bufferBytes(outputBuffers[0], output)
+	if expires, valid := expiry.time(); valid {
+		s.expires = expires
 	}
-	body, err := bufferBytes(outputBuffers[0], output)
-	ticks := uint64(expiry.high)<<32 | uint64(expiry.low)
-	if ticks != 0 && ticks>>63 == 0 {
-		s.expires = time.Unix(int64(ticks/10000000)-11644473600, int64(ticks%10000000)*100)
-	}
-	return body, code == statusContinue || code == statusCompleteContinue, err
+	return body, more, bufferErr
 }
 
-func (s *Session) query(attribute uint32, output unsafe.Pointer) error {
+func (s *Session) finishInitialize(result uintptr, output *secDescriptor) (bool, error) {
+	code := securityStatus(result)
+	switch code {
+	case 0, statusContinue, statusComplete, statusCompleteContinue:
+		s.contextOwned = true
+	default:
+		// A provider can return a partially initialized context on failure.
+		s.contextOwned = s.contextOwned || s.context.lower != 0 || s.context.upper != 0
+		return false, Status("initialize", result)
+	}
+	if code == statusComplete || code == statusCompleteContinue {
+		//nolint:gosec // CompleteAuthToken takes the owned context and writable output descriptor.
+		completed, _, _ := completeToken.Call(uintptr(unsafe.Pointer(&s.context)), uintptr(unsafe.Pointer(output)))
+		if err := Status("complete_token", completed); err != nil {
+			return false, err
+		}
+	}
+	return code == statusContinue || code == statusCompleteContinue, nil
+}
+
+func (stamp timestamp) time() (time.Time, bool) {
+	ticks := uint64(stamp.high)<<32 | uint64(stamp.low)
+	if ticks == 0 || ticks>>63 != 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(int64(ticks/10000000)-11644473600, int64(ticks%10000000)*100), true
+}
+
+func queryContext[T any](s *Session, attribute uint32, output *T) error {
 	if !s.contextOwned {
 		return errors.New("SSPI context is not owned")
 	}
-	result, _, _ := queryAttributes.Call(uintptr(unsafe.Pointer(&s.context)), uintptr(attribute), uintptr(output))
+	//nolint:gosec // QueryContextAttributesW takes the native context and an attribute-specific writable output address.
+	result, _, _ := queryAttributes.Call(uintptr(unsafe.Pointer(&s.context)), uintptr(attribute), uintptr(unsafe.Pointer(output)))
 	return Status("query_context", result)
 }
 
@@ -229,15 +272,16 @@ func releaseNative(pointer unsafe.Pointer) error {
 	return Status("free_buffer", result)
 }
 
+// Attributes reads the negotiated context and releases provider-owned metadata before returning.
 func (s *Session) Attributes(ctx context.Context) (_ Attributes, err error) {
-	if err := ctx.Err(); err != nil {
-		return Attributes{}, err
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return Attributes{}, cancelErr //nolint:wrapcheck // Preserve the original cancellation error.
 	}
 	var names nativeNames
 	defer func() {
-		err = errors.Join(err, releaseNative(unsafe.Pointer(names.client)), releaseNative(unsafe.Pointer(names.server)))
+		err = errors.Join(err, releaseNative(unsafe.Pointer(names.client)), releaseNative(unsafe.Pointer(names.server))) // #nosec G103 -- SSPI owns both returned names; FreeContextBuffer takes their addresses.
 	}()
-	if err := s.query(13, unsafe.Pointer(&names)); err != nil {
+	if err = queryContext(s, 13, &names); err != nil {
 		return Attributes{}, err
 	}
 	client, err := NativeString(names.client)
@@ -249,8 +293,10 @@ func (s *Session) Attributes(ctx context.Context) (_ Attributes, err error) {
 		return Attributes{}, err
 	}
 	var info negotiationInfo
-	defer func() { err = errors.Join(err, releaseNative(unsafe.Pointer(info.info))) }()
-	if err := s.query(12, unsafe.Pointer(&info)); err != nil {
+	defer func() {
+		err = errors.Join(err, releaseNative(unsafe.Pointer(info.info))) // #nosec G103 -- FreeContextBuffer releases the returned package info and its embedded strings.
+	}()
+	if err = queryContext(s, 12, &info); err != nil {
 		return Attributes{}, err
 	}
 	if info.info == nil || info.state != 0 {
@@ -261,33 +307,28 @@ func (s *Session) Attributes(ctx context.Context) (_ Attributes, err error) {
 		return Attributes{}, err
 	}
 	var flags uint32
-	if err := s.query(14, unsafe.Pointer(&flags)); err != nil {
+	if err = queryContext(s, 14, &flags); err != nil {
 		return Attributes{}, err
 	}
-	if err := s.query(0, unsafe.Pointer(&s.sizes)); err != nil {
+	if err = queryContext(s, 0, &s.sizes); err != nil {
 		return Attributes{}, err
 	}
 	var key keyInfo
 	defer func() {
-		err = errors.Join(err, releaseNative(unsafe.Pointer(key.signature)), releaseNative(unsafe.Pointer(key.encryption)))
+		err = errors.Join(err, releaseNative(unsafe.Pointer(key.signature)), releaseNative(unsafe.Pointer(key.encryption))) // #nosec G103 -- SSPI owns both returned algorithm names; FreeContextBuffer takes their addresses.
 	}()
-	if err := s.query(5, unsafe.Pointer(&key)); err != nil {
+	if err = queryContext(s, 5, &key); err != nil {
 		return Attributes{}, err
 	}
 	var life contextLifespan
-	if err := s.query(2, unsafe.Pointer(&life)); err != nil {
+	if err = queryContext(s, 2, &life); err != nil {
 		return Attributes{}, err
 	}
-	ticks := uint64(life.expiry.high)<<32 | uint64(life.expiry.low)
-	if ticks == 0 || ticks>>63 != 0 {
+	expiry, valid := life.expiry.time()
+	if !valid {
 		return Attributes{}, errors.New("SSPI context expiry is invalid")
 	}
-	expiry := time.Unix(int64(ticks/10000000)-11644473600, int64(ticks%10000000)*100)
-	var start time.Time
-	startTicks := uint64(life.start.high)<<32 | uint64(life.start.low)
-	if startTicks != 0 && startTicks>>63 == 0 {
-		start = time.Unix(int64(startTicks/10000000)-11644473600, int64(startTicks%10000000)*100)
-	}
+	start, _ := life.start.time()
 	// Optional display metadata must not alter proof acceptance. NativeString
 	// is bounded; an absent/invalid name is exposed as unavailable.
 	encryptionName, nameErr := NativeString(key.encryption)
@@ -304,6 +345,7 @@ func (s *Session) Attributes(ctx context.Context) (_ Attributes, err error) {
 	}, nil
 }
 
+// Wrap protects a message and checks that the result has the requested confidentiality.
 func (s *Session) Wrap(message []byte, confidential bool, sequence uint32) ([]byte, error) {
 	if !s.contextOwned || len(message) == 0 || len(message) > maxToken ||
 		s.sizes.trailer == 0 || s.sizes.trailer > maxToken/2 || s.sizes.block > maxToken/2 {
@@ -319,19 +361,27 @@ func (s *Session) Wrap(message []byte, confidential bool, sequence uint32) ([]by
 	if confidential {
 		qop = 0
 	}
-	result, _, _ := encryptMessage.Call(uintptr(unsafe.Pointer(&s.context)), uintptr(qop), uintptr(unsafe.Pointer(&desc)), uintptr(sequence))
+	//nolint:gosec // EncryptMessage takes the owned context and writable buffer descriptor.
+	result, _, _ := encryptMessage.Call(
+		uintptr(unsafe.Pointer(&s.context)),
+		uintptr(qop),
+		uintptr(unsafe.Pointer(&desc)),
+		uintptr(sequence),
+	)
 	if err := Status("encrypt", result); err != nil {
 		return nil, err
 	}
-	var output []byte
+	output := []byte{}
 	for index, allocation := range [][]byte{trailer, data, padding} {
 		part, err := bufferBytes(buffers[index], allocation)
 		if err != nil {
 			clear(output)
 			return nil, err
 		}
-		output = append(output, part...)
-		clear(part)
+		if part != nil {
+			output = append(output, part...)
+			clear(part)
+		}
 	}
 	if err := ValidateCFXToken(output, false); err != nil {
 		clear(output)
@@ -344,6 +394,7 @@ func (s *Session) Wrap(message []byte, confidential bool, sequence uint32) ([]by
 	return output, nil
 }
 
+// Unwrap verifies a peer message and reports whether it was encrypted.
 func (s *Session) Unwrap(encoded []byte, sequence uint32) ([]byte, bool, error) {
 	if !s.contextOwned || len(encoded) == 0 || len(encoded) > maxToken {
 		return nil, false, errors.New("invalid SSPI decryption state or token limit")
@@ -356,7 +407,13 @@ func (s *Session) Unwrap(encoded []byte, sequence uint32) ([]byte, bool, error) 
 	buffers := []secBuffer{byteBuffer(bufferStream, token), {kind: bufferData}}
 	desc := descriptor(buffers)
 	var qop uint32
-	result, _, _ := decryptMessage.Call(uintptr(unsafe.Pointer(&s.context)), uintptr(unsafe.Pointer(&desc)), uintptr(sequence), uintptr(unsafe.Pointer(&qop)))
+	//nolint:gosec // DecryptMessage takes the owned context and writes to the descriptor and quality-of-protection output.
+	result, _, _ := decryptMessage.Call(
+		uintptr(unsafe.Pointer(&s.context)),
+		uintptr(unsafe.Pointer(&desc)),
+		uintptr(sequence),
+		uintptr(unsafe.Pointer(&qop)),
+	)
 	if err := Status("decrypt", result); err != nil {
 		return nil, false, err
 	}
@@ -370,10 +427,11 @@ func (s *Session) Unwrap(encoded []byte, sequence uint32) ([]byte, bool, error) 
 	return body, qop == 0, err
 }
 
+// Close releases the context before the credential and retains handles whose release failed.
 func (s *Session) Close() error {
 	var err error
 	if s.contextOwned {
-		result, _, _ := deleteContext.Call(uintptr(unsafe.Pointer(&s.context)))
+		result, _, _ := deleteContext.Call(uintptr(unsafe.Pointer(&s.context))) // #nosec G103 -- DeleteSecurityContext takes the address of the owned handle.
 		cause := Status("delete_context", result)
 		err = errors.Join(err, cause)
 		if cause == nil {
@@ -381,7 +439,7 @@ func (s *Session) Close() error {
 		}
 	}
 	if s.credentialOwned {
-		result, _, _ := freeCredentials.Call(uintptr(unsafe.Pointer(&s.credential)))
+		result, _, _ := freeCredentials.Call(uintptr(unsafe.Pointer(&s.credential))) // #nosec G103 -- FreeCredentialsHandle takes the address of the owned handle.
 		cause := Status("free_credentials", result)
 		err = errors.Join(err, cause)
 		if cause == nil {

@@ -34,11 +34,14 @@ func ChannelBindings(state *tls.ConnectionState, host string) ([]byte, error) {
 	case x509.SHA512WithRSA, x509.SHA512WithRSAPSS, x509.ECDSAWithSHA512:
 		sum := sha512.Sum512(leaf.Raw)
 		digest = sum[:]
-	default:
+	case x509.UnknownSignatureAlgorithm, x509.MD2WithRSA, x509.DSAWithSHA1, x509.DSAWithSHA256, x509.PureEd25519:
+	}
+	if digest == nil {
 		return nil, errors.New("SSPI TLS channel binding certificate signature hash is unsupported")
 	}
 	data := append([]byte("tls-server-end-point:"), digest...)
 	result := make([]byte, 32+len(data))
+	//nolint:gosec // The fixed 21-byte prefix and hashes bound the length to 85 bytes.
 	binary.LittleEndian.PutUint32(result[24:], uint32(len(data)))
 	binary.LittleEndian.PutUint32(result[28:], 32)
 	copy(result[32:], data)
