@@ -10,13 +10,17 @@ import (
 	"time"
 )
 
+// MaxAttempts bounds the number of reads Immediate can launch.
 const MaxAttempts = 8
 
 var (
+	// ErrInvalidOptions indicates invalid scheduler inputs or an admitted nil attempt.
 	ErrInvalidOptions = errors.New("invalid read race options")
-	ErrNoCandidates   = errors.New("no admitted read candidate")
+	// ErrNoCandidates indicates that no read attempt was admitted.
+	ErrNoCandidates = errors.New("no admitted read candidate")
 )
 
+// Result contains the winning value, if any, and the number of launched attempts.
 type Result[T any] struct {
 	Value    T
 	Attempts int
@@ -24,7 +28,7 @@ type Result[T any] struct {
 
 func contextError(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return err //nolint:wrapcheck // Preserve the original cancellation or deadline error.
 	}
 	// Deadline callbacks may not have run when a competing timer becomes ready.
 	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
@@ -81,88 +85,106 @@ func run[T any](ctx context.Context, next func() (func(context.Context) (T, erro
 		return Result[T]{}, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	type outcome struct {
-		value T
-		err   error
-	}
-	results := make(chan outcome, limit)
-	var workers sync.WaitGroup
-	launched, active := 0, 0
+	r := runner[T]{next: next, results: make(chan outcome[T], limit), discard: discard}
 	defer func() {
 		cancel()
-		workers.Wait()
-		close(results)
-		for result := range results {
-			if discard != nil {
-				discard(result.value)
-			}
-		}
+		r.drain()
 	}()
-	launch := func() bool {
-		if launched == limit || contextError(ctx) != nil {
-			return false
-		}
-		fn, ok := next()
-		if !ok || contextError(ctx) != nil {
-			return false
-		}
-		if fn == nil {
-			fn = func(context.Context) (T, error) {
-				var zero T
-				return zero, ErrInvalidOptions
-			}
-		}
-		launched++
-		active++
-		workers.Go(func() {
-			value, err := fn(ctx)
-			results <- outcome{value, err}
-		})
-		return true
-	}
 	if immediate {
-		for launch() {
+		for r.launch(ctx) {
 		}
 	} else {
-		launch()
+		r.launch(ctx)
 	}
-	var timer *time.Timer
 	var tick <-chan time.Time
 	if !immediate && delay >= 0 {
-		timer = time.NewTimer(delay)
+		timer := time.NewTimer(delay)
 		tick = timer.C
 		defer timer.Stop()
 	}
+	return r.collect(ctx, tick, immediate, retryable)
+}
+
+type outcome[T any] struct {
+	value T
+	err   error
+}
+
+type runner[T any] struct {
+	next     func() (func(context.Context) (T, error), bool)
+	results  chan outcome[T]
+	discard  func(T)
+	workers  sync.WaitGroup
+	launched int
+	active   int
+}
+
+func (r *runner[T]) launch(ctx context.Context) bool {
+	if r.launched == cap(r.results) || contextError(ctx) != nil {
+		return false
+	}
+	fn, ok := r.next()
+	if !ok || contextError(ctx) != nil {
+		return false
+	}
+	r.launched++
+	r.active++
+	r.workers.Go(func() {
+		var result outcome[T]
+		if fn == nil {
+			result.err = ErrInvalidOptions
+		} else {
+			result.value, result.err = fn(ctx)
+		}
+		// One slot per possible launch lets all workers report before drain.
+		r.results <- result
+	})
+	return true
+}
+
+func (r *runner[T]) drain() {
+	r.workers.Wait()
+	close(r.results)
+	for result := range r.results {
+		r.discardValue(result.value)
+	}
+}
+
+func (r *runner[T]) discardValue(value T) {
+	if r.discard != nil {
+		r.discard(value)
+	}
+}
+
+func (r *runner[T]) collect(ctx context.Context, tick <-chan time.Time, immediate bool, retryable func(error) bool) (Result[T], error) {
 	var failures []error
-	for active > 0 {
+	for r.active > 0 {
 		if err := contextError(ctx); err != nil {
-			return Result[T]{Attempts: launched}, err
+			return Result[T]{Attempts: r.launched}, err
 		}
 		select {
 		case <-ctx.Done():
-			return Result[T]{Attempts: launched}, ctx.Err()
+			return Result[T]{Attempts: r.launched}, ctx.Err() //nolint:wrapcheck // Preserve the original context error.
 		case <-tick:
 			tick = nil
-			launch()
-		case result := <-results:
-			active--
+			r.launch(ctx)
+		case result := <-r.results:
+			r.active--
 			if result.err == nil && contextError(ctx) == nil {
-				return Result[T]{Value: result.value, Attempts: launched}, nil
+				return Result[T]{Value: result.value, Attempts: r.launched}, nil
 			}
 			failures = append(failures, result.err)
 			if !immediate && retryable(result.err) {
-				launch()
+				r.launch(ctx)
 			}
-			if discard != nil {
-				discard(result.value)
-			}
+			r.discardValue(result.value)
 		}
 	}
 	if err := contextError(ctx); err != nil {
-		return Result[T]{Attempts: launched}, err
+		return Result[T]{Attempts: r.launched}, err
 	}
 	if len(failures) == 0 {
 		failures = append(failures, ErrNoCandidates)
 	}
-	return Result[T]{Attempts: launched}, errors.Join(failures...)
+	return Result[T]{Attempts: r.launched}, errors.Join(failures...)
 }

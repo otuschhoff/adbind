@@ -3,6 +3,7 @@ package readrace
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -128,5 +129,36 @@ func TestHedgeNilAdmittedFunctionDoesNotPanic(t *testing.T) {
 		-time.Second, func(error) bool { return false }, nil)
 	if !errors.Is(err, ErrInvalidOptions) {
 		t.Fatal(err)
+	}
+}
+
+func TestHedgeRetriesWithoutTimerAndDiscardsFailedValue(t *testing.T) {
+	cause := errors.New("retryable read failure")
+	var trace []string
+	next := func() (func(context.Context) (int, error), bool) {
+		switch len(trace) {
+		case 0:
+			trace = append(trace, "admit first")
+			return func(context.Context) (int, error) { return 1, cause }, true
+		case 2:
+			trace = append(trace, "admit second")
+			return func(context.Context) (int, error) { return 2, nil }, true
+		default:
+			t.Fatal("unexpected admission", trace)
+			return nil, false
+		}
+	}
+	result, err := Hedge(t.Context(), next, -time.Second, func(err error) bool {
+		trace = append(trace, "classify failure")
+		return errors.Is(err, cause)
+	}, func(value int) {
+		if value != 1 {
+			t.Fatalf("discarded value = %d, want 1", value)
+		}
+		trace = append(trace, "discard first")
+	})
+	want := []string{"admit first", "classify failure", "admit second", "discard first"}
+	if err != nil || result.Value != 2 || result.Attempts != 2 || !slices.Equal(trace, want) {
+		t.Fatal(result, err, trace)
 	}
 }
