@@ -72,6 +72,7 @@ func (b *broker) rotate(locked bool) {
 	b.validity, b.cancel = context.WithCancelCause(context.Background())
 }
 
+//nolint:ireturn // Implements the Authenticator contract.
 func (b *broker) Acquire(ctx context.Context) (adclient.AuthenticationLease, error) {
 	b.acquired.Add(1)
 	if err := ctx.Err(); err != nil {
@@ -127,6 +128,7 @@ func (lease *brokerLease) Release() {
 	}
 }
 
+//nolint:ireturn // Implements the AuthenticationLease contract.
 func (lease *brokerLease) NewSecurityContext(ctx context.Context, spn string, state *tls.ConnectionState) (adldap.SecurityContext, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -396,8 +398,8 @@ func brokerTCPPair(ctx context.Context) (net.Conn, net.Conn, error) {
 	if limit, ok := ctx.Deadline(); ok {
 		deadline = limit
 	}
-	if err := listener.SetDeadline(deadline); err != nil {
-		return nil, nil, errors.Join(err, listener.Close())
+	if deadlineErr := listener.SetDeadline(deadline); deadlineErr != nil {
+		return nil, nil, errors.Join(deadlineErr, listener.Close())
 	}
 	left, err := (&net.Dialer{}).DialContext(ctx, "tcp", listener.Addr().String())
 	if err != nil {
@@ -423,7 +425,7 @@ func (peer *brokerPeer) serve(raw net.Conn) {
 	stream := raw
 	if peer.protection == "tls" {
 		start, err := ber.ReadPacket(stream)
-		if err != nil || len(start.Children) < 2 || start.Children[1].Tag != 23 {
+		if err != nil || start == nil || len(start.Children) < 2 || start.Children[1].Tag != 23 {
 			return
 		}
 		if _, err := stream.Write(brokerMessage(1, 24, 0, "")); err != nil {
@@ -440,7 +442,7 @@ func (peer *brokerPeer) serve(raw net.Conn) {
 		if err != nil {
 			return
 		}
-		if len(request.Children) < 2 || request.Children[1].Tag != 0 {
+		if request == nil || len(request.Children) < 2 || request.Children[1].Tag != 0 {
 			peer.t.Error("expected scoped SASL bind")
 			return
 		}
@@ -448,57 +450,33 @@ func (peer *brokerPeer) serve(raw net.Conn) {
 		if i == 2 {
 			code = 0
 		}
-		if _, err := stream.Write(brokerMessage(request.Children[0].Value.(int64), 1, code, token)); err != nil {
+		id, ok := request.Children[0].Value.(int64)
+		if !ok {
+			peer.t.Error("expected integer LDAP message ID")
+			return
+		}
+		if _, err := stream.Write(brokerMessage(id, 1, code, token)); err != nil {
 			return
 		}
 	}
 	for {
-		var request *ber.Packet
-		var err error
-		if peer.protection == "gss_seal" {
-			var header [4]byte
-			if _, err = io.ReadFull(stream, header[:]); err != nil {
-				return
-			}
-			n := binary.BigEndian.Uint32(header[:])
-			if n < 2 || n > 65536 {
-				peer.t.Error("invalid synthetic sealed request")
-				return
-			}
-			body := make([]byte, n)
-			if _, err = io.ReadFull(stream, body); err != nil || body[0] != 0xa5 {
-				return
-			}
-			request, err = ber.ReadPacket(bytes.NewReader(body[1:]))
-		} else {
-			request, err = ber.ReadPacket(stream)
-		}
-		if err != nil || len(request.Children) < 2 || request.Children[1].Tag == 2 {
+		request := peer.readRequest(stream)
+		if request == nil || len(request.Children) < 2 || request.Children[1].Tag == 2 {
 			return
 		}
-		switch request.Children[1].Tag {
-		case ldap.ApplicationAddRequest, ldap.ApplicationModifyRequest, ldap.ApplicationDelRequest:
-			peer.mutations.Add(1)
-			peer.mu.Lock()
-			reply, hook := peer.mutationReply, peer.beforeReply
-			peer.mu.Unlock()
-			if hook != nil {
-				hook()
-			}
-			if reply == nil {
-				peer.t.Error("unexpected mutation")
-				return
-			}
-			body := reply(request.Children[0].Value.(int64), request)
-			if len(body) == 0 {
-				return
-			}
-			if err := peer.writeReply(stream, body); err != nil {
+		id, ok := request.Children[0].Value.(int64)
+		if !ok {
+			peer.t.Error("expected integer LDAP message ID")
+			return
+		}
+		tag := request.Children[1].Tag
+		if tag == ldap.ApplicationAddRequest || tag == ldap.ApplicationModifyRequest || tag == ldap.ApplicationDelRequest {
+			if !peer.replyToMutation(stream, id, request) {
 				return
 			}
 			continue
 		}
-		if request.Children[1].Tag != 3 {
+		if tag != ldap.ApplicationSearchRequest {
 			peer.t.Error("expected bounded LDAP search")
 			return
 		}
@@ -511,14 +489,13 @@ func (peer *brokerPeer) serve(raw net.Conn) {
 		if hook != nil {
 			hook()
 		}
-		id := request.Children[0].Value.(int64)
 		base := request.Children[1].Children[0].Data.String()
 		entry := brokerEntry(id, base)
 		if entryReply != nil {
 			entry = entryReply(id, request.Children[1])
 		}
 		done, err := ber.ReadPacket(bytes.NewReader(brokerMessage(id, 5, 0, "")))
-		if err != nil {
+		if err != nil || done == nil {
 			peer.t.Error(err)
 			return
 		}
@@ -527,14 +504,55 @@ func (peer *brokerPeer) serve(raw net.Conn) {
 			controls.AppendChild(ldap.NewControlPaging(0).Encode())
 			done.AppendChild(controls)
 		}
-		body := append(entry, done.Bytes()...)
+		entry = append(entry, done.Bytes()...)
 		if searchReply != nil {
-			body = searchReply(id, request)
+			entry = searchReply(id, request)
 		}
-		if err := peer.writeReply(stream, body); err != nil {
+		if err := peer.writeReply(stream, entry); err != nil {
 			return
 		}
 	}
+}
+
+// replyToMutation reports whether the peer should keep serving requests.
+func (peer *brokerPeer) replyToMutation(stream net.Conn, id int64, request *ber.Packet) bool {
+	peer.mutations.Add(1)
+	peer.mu.Lock()
+	reply, hook := peer.mutationReply, peer.beforeReply
+	peer.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if reply == nil {
+		peer.t.Error("unexpected mutation")
+		return false
+	}
+	body := reply(id, request)
+	return len(body) != 0 && peer.writeReply(stream, body) == nil
+}
+
+func (peer *brokerPeer) readRequest(stream io.Reader) *ber.Packet {
+	if peer.protection == "gss_seal" {
+		var header [4]byte
+		if _, err := io.ReadFull(stream, header[:]); err != nil {
+			return nil
+		}
+		n := binary.BigEndian.Uint32(header[:])
+		if n < 2 || n > 65536 {
+			peer.t.Error("invalid synthetic sealed request")
+			return nil
+		}
+		body := make([]byte, n)
+		if _, err := io.ReadFull(stream, body); err != nil || body[0] != 0xa5 {
+			return nil
+		}
+		stream = bytes.NewReader(body[1:])
+	}
+	request, err := ber.ReadPacket(stream)
+	if err != nil {
+		return nil
+	}
+	return request
 }
 
 func (peer *brokerPeer) writeReply(stream net.Conn, body []byte) error {
@@ -562,8 +580,8 @@ func brokerClient(t *testing.T, b *broker, peer *brokerPeer, edit func(*adclient
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := locator.Close(context.Background()); err != nil {
-			t.Error(err)
+		if closeErr := locator.Close(context.Background()); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	options := adclient.Options{
@@ -863,40 +881,48 @@ func TestBrokerActiveAndQueuedCancellationAndClose(t *testing.T) {
 				results <- err
 			}()
 			<-entered
-			if mode == "close" {
+			switch mode {
+			case "close":
 				go func() { _, err := owner.Search(t.Context(), brokerSearch()); results <- err }()
 				if err := owner.Close(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-			} else if mode == "revocation" {
+			case "revocation":
 				b.mu.Lock()
 				b.cancel(errBrokerLocked)
 				b.mu.Unlock()
-			} else if mode == "caller" {
+			case "caller":
 				cancel()
 			}
 			err := <-results
-			if mode == "close" {
+			switch mode {
+			case "close":
 				other := <-results
-				if !(errors.Is(err, context.Canceled) || errors.Is(err, adclient.ErrClosed)) ||
-					!(errors.Is(other, context.Canceled) || errors.Is(other, adclient.ErrClosed)) {
+				if !brokerCloseError(err) || !brokerCloseError(other) {
 					t.Fatal("Close did not cancel active/queued operations", err, other)
 				}
-			} else if mode == "revocation" {
+			case "revocation":
 				if !errors.Is(err, adclient.ErrAuthenticationInvalidated) || !errors.Is(err, errBrokerLocked) {
 					t.Fatal("active revocation lost classification", err)
 				}
-			} else if mode == "deadline" {
+			case "deadline":
 				if !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatal("earlier caller deadline lost", err)
 				}
-			} else if !errors.Is(err, context.Canceled) {
-				t.Fatal("caller cancellation lost", err)
+			default:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal("caller cancellation lost", err)
+				}
 			}
+
 			close(release)
 			if b.contexts.Load() != b.deleted.Load() || b.acquired.Load() != b.released.Load() || shared.Inventory().Closed {
 				t.Fatal("cancellation/Close leaked contexts, leases or destroyed borrowed discovery")
 			}
 		})
 	}
+}
+
+func brokerCloseError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, adclient.ErrClosed)
 }

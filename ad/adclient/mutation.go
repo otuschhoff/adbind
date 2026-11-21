@@ -10,16 +10,25 @@ import (
 )
 
 type (
-	MutationRequest         = adldap.MutationRequest
-	MutationResult          = adldap.MutationResult
-	MutationControl         = adldap.MutationControl
-	MutationChange          = adldap.MutationChange
-	MutationOperation       = adldap.MutationOperation
+	// MutationRequest describes one bounded add, modify, or delete.
+	MutationRequest = adldap.MutationRequest
+	// MutationResult reports the write outcome independently of any later error.
+	MutationResult = adldap.MutationResult
+	// MutationControl carries a critical control and its optional binary value.
+	MutationControl = adldap.MutationControl
+	// MutationChange describes an attribute change in a modify request.
+	MutationChange = adldap.MutationChange
+	// MutationOperation selects the LDAP write to perform.
+	MutationOperation = adldap.MutationOperation
+	// MutationChangeOperation selects how a modify request changes an attribute.
 	MutationChangeOperation = adldap.MutationChangeOperation
-	MutationOutcome         = adldap.MutationOutcome
-	MutationAttribute       = adldap.Attribute
+	// MutationOutcome identifies what is known about application of the write.
+	MutationOutcome = adldap.MutationOutcome
+	// MutationAttribute carries the name and binary values of an attribute.
+	MutationAttribute = adldap.Attribute
 )
 
+// Mutation operations, attribute changes, and outcomes match the LDAP owner.
 const (
 	MutationAdd           = adldap.MutationAdd
 	MutationModify        = adldap.MutationModify
@@ -33,6 +42,7 @@ const (
 	MutationUnknown       = adldap.MutationUnknown
 )
 
+// Mutation errors match the LDAP owner so callers can inspect them with errors.Is.
 var (
 	ErrMutationDisabled       = adldap.ErrMutationDisabled
 	ErrInvalidMutation        = adldap.ErrInvalidMutation
@@ -47,6 +57,8 @@ type mutationKey struct{}
 // every operation. It performs no discovery failover or mutation replay.
 // Provenance identifies the actual selected socket. A known reply remains
 // authoritative when final authorization/cancellation/cleanup reports an error.
+//
+//nolint:nonamedreturns // Preserve the facade declaration; deferred cleanup sets provenance and the final error.
 func (client *Client) Mutate(ctx context.Context, request MutationRequest) (result MutationResult, provenance EndpointProvenance, resultErr error) {
 	result.Outcome = MutationNotSent
 	if endpoint, ok := client.PinnedEndpoint(); ok {
@@ -59,14 +71,14 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 		return result, provenance, fmt.Errorf("AD operation context is nil")
 	}
 	if err := ctx.Err(); err != nil {
-		return result, provenance, err
+		return result, provenance, err //nolint:wrapcheck // Preserve the caller's context error.
 	}
 	ctx, cancel := context.WithTimeout(ctx, client.options.ReadProfile.OperationTimeout)
 	defer cancel()
 	var err error
 	request, err = request.Snapshot(client.options.ReadProfile)
 	if err != nil {
-		return result, provenance, err
+		return result, provenance, err //nolint:wrapcheck // Preserve the LDAP validation error.
 	}
 	var finish func(error) error
 	defer func() {

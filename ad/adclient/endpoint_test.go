@@ -156,9 +156,9 @@ func TestPinnedPublicSequenceIdentityMetadataAndRanges(t *testing.T) {
 			if b.acquired.Load()+a.dials.Load()+bpeer.dials.Load() != 0 || pin.DiscoveryInventory().LDAP.Discovered {
 				t.Fatal("Pin performed I/O or manufactured discovery")
 			}
-			root, err := directory.RootDSE(t.Context(), pin.WithSearchOptions(adclient.SearchOptions{}))
-			if err != nil {
-				t.Fatal(err)
+			root, rootErr := directory.RootDSE(t.Context(), pin.WithSearchOptions(adclient.SearchOptions{}))
+			if rootErr != nil {
+				t.Fatal(rootErr)
 			}
 			if host, err := directory.SingleValue(root, "dnsHostName"); err != nil || host != "dc-a.example.test" {
 				t.Fatal("RootDSE switched controller", host, err)
@@ -358,7 +358,7 @@ func TestPinnedValidationCopiesAndNoIO(t *testing.T) {
 	}
 	before := parent.DiscoveryInventory()
 	if result, err := client.Refresh(t.Context()); !errors.Is(err, adclient.ErrPinnedOperation) ||
-		!reflect.DeepEqual(result, adclient.RefreshResult{}) || !reflect.DeepEqual(parent.DiscoveryInventory(), before) {
+		!reflect.ValueOf(result).IsZero() || !reflect.DeepEqual(parent.DiscoveryInventory(), before) {
 		t.Fatal("pinned Refresh modified shared topology", result, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -495,8 +495,8 @@ func TestPinnedLateRevocationClearsDataButKeepsAttemptProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := owner.Close(t.Context()); err != nil {
-			t.Error(err)
+		if closeErr := owner.Close(t.Context()); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
 	rows, receipt, err := owner.SearchWithProvenance(t.Context(), brokerSearch(), adclient.SearchOptions{})

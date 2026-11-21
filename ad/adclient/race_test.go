@@ -86,8 +86,8 @@ func newRaceFixtureWithHooks(t *testing.T, protection string, base string, hooks
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := fixture.locator.Close(context.Background()); err != nil {
-			t.Error(err)
+		if closeErr := fixture.locator.Close(context.Background()); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	fixture.owner, err = adclient.New(adclient.Options{
@@ -96,11 +96,11 @@ func newRaceFixtureWithHooks(t *testing.T, protection string, base string, hooks
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			for _, peer := range fixture.peers {
 				if address == peer.address {
-					connection, err := peer.dial(ctx, network, address)
-					if err == nil && fixture.wrap != nil {
+					connection, dialErr := peer.dial(ctx, network, address)
+					if dialErr == nil && fixture.wrap != nil {
 						connection = fixture.wrap(address, connection)
 					}
-					return connection, err
+					return connection, dialErr
 				}
 			}
 			return nil, fmt.Errorf("unexpected race address %q", address)

@@ -14,6 +14,7 @@ import (
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
+// Errors returned for search requests or responses rejected by read policy.
 var (
 	ErrSearchPolicy               = errors.New("invalid AD search policy")
 	ErrReferralRejected           = adldap.ErrReferralRejected
@@ -51,29 +52,38 @@ type SearchView struct {
 	options SearchOptions
 }
 
+// WithSearchOptions returns a borrowed view with the supplied per-search policy.
 func (client *Client) WithSearchOptions(options SearchOptions) *SearchView {
 	return &SearchView{client: client, options: options}
 }
 
+// Search runs a raw search with the view's policy.
 func (view *SearchView) Search(ctx context.Context, request *ldap.SearchRequest) ([]Entry, error) {
-	return view.client.SearchWithOptions(ctx, request, view.options)
+	return view.client.SearchWithOptions(ctx, request, view.options) //nolint:wrapcheck // A borrowed view preserves the owner's exact error.
 }
 
+// SearchWithProvenance also reports the endpoint that served the search.
 func (view *SearchView) SearchWithProvenance(ctx context.Context, request *ldap.SearchRequest) ([]Entry, EndpointProvenance, error) {
-	return view.client.SearchWithProvenance(ctx, request, view.options)
+	return view.client.SearchWithProvenance(ctx, request, view.options) //nolint:wrapcheck // A borrowed view preserves the owner's exact error.
 }
 
+// FindUnique looks up exactly one entry under the view's policy.
 func (view *SearchView) FindUnique(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, error) {
 	return view.client.findUnique(ctx, selector, attributes, view.options)
 }
 
+// FindUniqueWithProvenance also reports the endpoint used for the lookup.
 func (view *SearchView) FindUniqueWithProvenance(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, EndpointProvenance, error) {
 	return view.client.findUniqueWithProvenance(ctx, selector, attributes, view.options)
 }
 
-func (view *SearchView) Users() *directory.Users   { return directory.NewUsers(view) }
+// Users returns user lookups that use the view's policy.
+func (view *SearchView) Users() *directory.Users { return directory.NewUsers(view) }
+
+// Groups returns group lookups that use the view's policy.
 func (view *SearchView) Groups() *directory.Groups { return directory.NewGroups(view) }
 
+// ReadProfile reports the originating client's read limits and paging policy.
 func (view *SearchView) ReadProfile() ReadProfile { return view.client.ReadProfile() }
 
 type policySearcher struct {
@@ -86,7 +96,7 @@ func (search policySearcher) Search(ctx context.Context, request *ldap.SearchReq
 	if err != nil {
 		return nil, err
 	}
-	return search.search.Search(ctx, private)
+	return search.search.Search(ctx, private) //nolint:wrapcheck // Policy validation does not change the underlying search error.
 }
 
 func searchRequest(request *ldap.SearchRequest, options SearchOptions) (*ldap.SearchRequest, error) {
@@ -98,12 +108,7 @@ func searchRequest(request *ldap.SearchRequest, options SearchOptions) (*ldap.Se
 	private.Controls = make([]ldap.Control, 0, len(request.Controls)+1)
 	found := false
 	for _, control := range request.Controls {
-		valid := control != nil
-		if valid {
-			value := reflect.ValueOf(control)
-			valid = value.Kind() != reflect.Pointer || !value.IsNil()
-		}
-		if !valid || control.GetControlType() == ldap.ControlTypePaging {
+		if !isExplicitSearchControl(control) {
 			return nil, fmt.Errorf("explicit non-paging LDAP controls required; paging is managed internally")
 		}
 		if options.SingleNamingContext && control.GetControlType() == domainScopeOID {
@@ -117,16 +122,36 @@ func searchRequest(request *ldap.SearchRequest, options SearchOptions) (*ldap.Se
 		private.Controls = append(private.Controls, control)
 	}
 	if options.SingleNamingContext {
-		if request.BaseDN == "" {
-			return nil, fmt.Errorf("%w: single naming context requires an explicit nonempty search base", ErrSearchPolicy)
-		}
-		if _, err := ldap.ParseDN(request.BaseDN); err != nil {
-			return nil, fmt.Errorf("%w: single naming context requires a valid search base", ErrSearchPolicy)
-		}
-		if request.Scope != ldap.ScopeBaseObject && request.Scope != ldap.ScopeSingleLevel && request.Scope != ldap.ScopeWholeSubtree {
-			return nil, fmt.Errorf("%w: unsupported single-naming-context search scope", ErrSearchPolicy)
+		if err := validateSingleNamingContext(request); err != nil {
+			return nil, err
 		}
 		private.Controls = append(private.Controls, ldap.NewControlString(domainScopeOID, true, ""))
 	}
 	return &private, nil
+}
+
+func isExplicitSearchControl(control ldap.Control) bool {
+	if control == nil {
+		return false
+	}
+	value := reflect.ValueOf(control)
+	if value.Kind() == reflect.Pointer && value.IsNil() {
+		return false
+	}
+	return control.GetControlType() != ldap.ControlTypePaging
+}
+
+func validateSingleNamingContext(request *ldap.SearchRequest) error {
+	if request.BaseDN == "" {
+		return fmt.Errorf("%w: single naming context requires an explicit nonempty search base", ErrSearchPolicy)
+	}
+	if _, err := ldap.ParseDN(request.BaseDN); err != nil {
+		return fmt.Errorf("%w: single naming context requires a valid search base", ErrSearchPolicy)
+	}
+	switch request.Scope {
+	case ldap.ScopeBaseObject, ldap.ScopeSingleLevel, ldap.ScopeWholeSubtree:
+		return nil
+	default:
+		return fmt.Errorf("%w: unsupported single-naming-context search scope", ErrSearchPolicy)
+	}
 }

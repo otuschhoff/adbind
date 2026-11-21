@@ -16,6 +16,33 @@ import (
 	"github.com/otuschhoff/adbind/ad/directory"
 )
 
+func principalScopeControls(t *testing.T, request *ber.Packet, root bool) int {
+	t.Helper()
+	if len(request.Children) != 3 {
+		return 0
+	}
+	scoped := 0
+	for _, encoded := range request.Children[2].Children {
+		control, err := ldap.DecodeControl(encoded)
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		controlType := control.GetControlType()
+		if controlType == "1.2.840.113556.1.4.1339" {
+			scoped++
+			value, ok := control.(*ldap.ControlString)
+			if !ok || !value.Criticality || value.ControlValue != "" {
+				t.Error("naming-context control changed")
+			}
+		}
+		if root && controlType == ldap.ControlTypePaging {
+			t.Error("RootDSE requested paging")
+		}
+	}
+	return scoped
+}
+
 func principalReply(t *testing.T, id int64, request *ber.Packet, base, filter string, count int, singleNamingContext bool) []byte {
 	t.Helper()
 	query := request.Children[1]
@@ -24,26 +51,7 @@ func principalReply(t *testing.T, id int64, request *ber.Packet, base, filter st
 		t.Error(err)
 	}
 	root := query.Children[0].Data.Len() == 0
-	scoped := 0
-	if len(request.Children) == 3 {
-		for _, encoded := range request.Children[2].Children {
-			control, err := ldap.DecodeControl(encoded)
-			if err != nil {
-				t.Error(err)
-				continue
-			}
-			if control.GetControlType() == "1.2.840.113556.1.4.1339" {
-				scoped++
-				value, ok := control.(*ldap.ControlString)
-				if !ok || !value.Criticality || value.ControlValue != "" {
-					t.Error("naming-context control changed")
-				}
-			}
-			if root && control.GetControlType() == ldap.ControlTypePaging {
-				t.Error("RootDSE requested paging")
-			}
-		}
-	}
+	scoped := principalScopeControls(t, request, root)
 	if root {
 		if scoped != 0 || actualFilter != "(objectClass=*)" || query.Children[1].Value != int64(ldap.ScopeBaseObject) {
 			t.Error("RootDSE scope/filter changed", scoped, actualFilter)
@@ -147,13 +155,13 @@ func TestPrincipalSelectorCompleteRacedLaneSequence(t *testing.T) {
 						return response
 					}
 				}
-				racer, err := fixture.owner.WithRacing(adclient.RaceOptions{Mode: adclient.RacePooled, MaxCandidates: 2})
-				if err != nil {
-					t.Fatal(err)
+				racer, raceErr := fixture.owner.WithRacing(adclient.RaceOptions{Mode: adclient.RacePooled, MaxCandidates: 2})
+				if raceErr != nil {
+					t.Fatal(raceErr)
 				}
-				selector, err := directory.UserByPrincipal(identity.principal, "EXAMPLE.TEST")
-				if err != nil {
-					t.Fatal(err)
+				selector, selectorErr := directory.UserByPrincipal(identity.principal, "EXAMPLE.TEST")
+				if selectorErr != nil {
+					t.Fatal(selectorErr)
 				}
 				done := make(chan error, 1)
 				go func() {
@@ -192,10 +200,10 @@ func TestPrincipalSelectorCompleteRacedLaneSequence(t *testing.T) {
 					t.Fatal("loser context or race grant did not drain")
 				}
 				cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				err = racer.Close(cleanup)
+				closeErr := racer.Close(cleanup)
 				cancel()
-				if err != nil || fixture.broker.deleted.Load() != 2 || fixture.locator.Inventory().Closed || fixture.broker.validity.Err() != nil {
-					t.Fatal("racer close leaked sessions or destroyed borrowed owners", err)
+				if closeErr != nil || fixture.broker.deleted.Load() != 2 || fixture.locator.Inventory().Closed || fixture.broker.validity.Err() != nil {
+					t.Fatal("racer close leaked sessions or destroyed borrowed owners", closeErr)
 				}
 			})
 		}

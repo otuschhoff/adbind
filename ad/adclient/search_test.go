@@ -102,7 +102,11 @@ func TestSearchViewCopiesOptionsAndRejectsPolicyBeforeDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close(t.Context())
+	defer func() {
+		if closeErr := client.Close(t.Context()); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	policy := SearchOptions{SingleNamingContext: true}
 	view := client.WithSearchOptions(policy)
 	policy.SingleNamingContext = false
@@ -146,8 +150,8 @@ func TestScopedPolicySearcherRetainsByteCapacity(t *testing.T) {
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 				defer cancel()
-				if err := client.Close(ctx); err != nil {
-					t.Error(err)
+				if closeErr := client.Close(ctx); closeErr != nil {
+					t.Error(closeErr)
 				}
 			})
 			search := policySearcher{search: client, options: SearchOptions{SingleNamingContext: true}}

@@ -41,12 +41,13 @@ func TestBrokerFinalGuardsCoverTypedReadsAndRefresh(t *testing.T) {
 					}
 				}
 			})
-			if stage == "ad_refresh" {
+			switch stage {
+			case "ad_refresh":
 				result, err := owner.Refresh(t.Context())
 				if !errors.Is(err, adclient.ErrAuthenticationInvalidated) || len(result.LDAP.Candidates)+len(result.Kerberos.Candidates) != 0 {
 					t.Fatal("late refresh returned authorized topology", result, err)
 				}
-			} else {
+			default:
 				selector, err := directory.UserBySAM("alice")
 				if err != nil {
 					t.Fatal(err)
@@ -70,6 +71,7 @@ type blockedBroker struct {
 	once     sync.Once
 }
 
+//nolint:ireturn // Implements the Authenticator contract.
 func (b *blockedBroker) Acquire(ctx context.Context) (adclient.AuthenticationLease, error) {
 	b.once.Do(func() { close(b.entered) })
 	<-b.release // Deliberately noncooperative consumer: cleanup must report it.

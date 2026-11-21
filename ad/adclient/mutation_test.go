@@ -25,6 +25,8 @@ func facadeMutation(operation adclient.MutationOperation) adclient.MutationReque
 		request.Attributes = []adclient.MutationAttribute{attribute}
 	case adclient.MutationModify:
 		request.Changes = []adclient.MutationChange{{Operation: adclient.MutationAddValues, Attribute: attribute}}
+	case adclient.MutationDelete:
+		// Delete carries only the DN.
 	}
 	return request
 }
@@ -67,8 +69,8 @@ func TestMutationFacadeEnablementAndInvalidAdmission(t *testing.T) {
 	}
 	client, broker, wire := mutationFacade(t, "gss_seal", nil)
 	var missingContext context.Context
-	if result, _, err := client.Mutate(missingContext, facadeMutation(adclient.MutationDelete)); result.Outcome != adclient.MutationNotSent || err == nil || broker.acquired.Load() != 0 {
-		t.Fatal("nil context admitted", result, err)
+	if missingResult, _, missingErr := client.Mutate(missingContext, facadeMutation(adclient.MutationDelete)); missingResult.Outcome != adclient.MutationNotSent || missingErr == nil || broker.acquired.Load() != 0 {
+		t.Fatal("nil context admitted", missingResult, missingErr)
 	}
 	result, _, err = client.Mutate(t.Context(), adclient.MutationRequest{})
 	if result.Outcome != adclient.MutationNotSent || !errors.Is(err, adclient.ErrInvalidMutation) || broker.acquired.Load() != 0 || wire.dials.Load() != 0 {
@@ -144,7 +146,7 @@ func TestMutationFacadeTerminalOutcomesNeverReplay(t *testing.T) {
 				if code < 0 && !errors.Is(err, adclient.ErrMutationOutcomeUnknown) {
 					t.Fatal("unknown cause lost", err)
 				}
-				if code >= 0 && result.ResultCode != uint16(code) {
+				if code >= 0 && int64(result.ResultCode) != code {
 					t.Fatal("rejection code lost", result)
 				}
 				for i := 0; i < 3; i++ {
@@ -183,7 +185,7 @@ func TestMutationFacadePreservesReplyOnFinalRevocation(t *testing.T) {
 				if code != 0 {
 					want = adclient.MutationRejected
 				}
-				if result.Outcome != want || result.ResultCode != uint16(code) || !errors.Is(err, adclient.ErrAuthenticationInvalidated) || !errors.Is(err, errBrokerLocked) || receipt.ConnectionID == 0 || b.released.Load() != 1 || b.deleted.Load() != 1 {
+				if result.Outcome != want || int64(result.ResultCode) != code || !errors.Is(err, adclient.ErrAuthenticationInvalidated) || !errors.Is(err, errBrokerLocked) || receipt.ConnectionID == 0 || b.released.Load() != 1 || b.deleted.Load() != 1 {
 					t.Fatal("known reply lost on revoke", result, receipt, err)
 				}
 				b.rotate(false)

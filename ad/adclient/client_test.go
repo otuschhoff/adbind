@@ -71,9 +71,9 @@ func TestConstructorsAreNoIOAndRejectInvalidOptions(t *testing.T) {
 			t.Fatal("invalid options accepted", invalid)
 		}
 	}
-	owner, err := New(options)
-	if err != nil {
-		t.Fatal(err)
+	owner, newErr := New(options)
+	if newErr != nil {
+		t.Fatal(newErr)
 	}
 	if resolver.calls.Load() != 0 {
 		t.Fatal("constructor performed discovery")
@@ -90,12 +90,12 @@ func TestConstructorsAreNoIOAndRejectInvalidOptions(t *testing.T) {
 	if _, err := options.Credentials.Acquire(t.Context()); errors.Is(err, kerberos.ErrClosed) || err == nil {
 		t.Fatal("borrowed credentials closed", err)
 	}
-	owned, err := NewKeytab(KeytabOptions{
+	owned, keytabErr := NewKeytab(KeytabOptions{
 		Discovery: DiscoveryOptions{Domain: "example.test", Resolver: resolver},
 		Realm:     options.Realm, Principal: "mailer@EXAMPLE.TEST", Keytab: filepath.Join(t.TempDir(), "missing.keytab"), Protection: "gss_seal",
 	})
-	if err != nil {
-		t.Fatal("owned constructor read missing keytab", err)
+	if keytabErr != nil {
+		t.Fatal("owned constructor read missing keytab", keytabErr)
 	}
 	if err := owned.Close(t.Context()); err != nil {
 		t.Fatal(err)
@@ -118,9 +118,9 @@ func TestOutageCancellationAndDiagnosticDrainAreExplicit(t *testing.T) {
 		close(entered)
 		<-release
 	}}
-	owner, err := New(options)
-	if err != nil {
-		t.Fatal(err)
+	owner, newErr := New(options)
+	if newErr != nil {
+		t.Fatal(newErr)
 	}
 	done := make(chan error, 1)
 	go func() { _, err := owner.FindUnique(t.Context(), directory.Selector{}, nil); done <- err }()
@@ -131,10 +131,10 @@ func TestOutageCancellationAndDiagnosticDrainAreExplicit(t *testing.T) {
 	}
 	cleanup, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	err = owner.Close(cleanup)
+	closeErr := owner.Close(cleanup)
 	close(release)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("incomplete drain hidden", err)
+	if !errors.Is(closeErr, context.DeadlineExceeded) {
+		t.Fatal("incomplete drain hidden", closeErr)
 	}
 	if err := <-done; !errors.Is(err, resolver.cause) || errors.Is(err, directory.ErrNotFound) {
 		t.Fatal("outage became not-found", err)

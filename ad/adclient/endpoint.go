@@ -16,8 +16,11 @@ import (
 )
 
 var (
+	// ErrInvalidEndpoint indicates that an explicit endpoint or its dial addresses are invalid.
 	ErrInvalidEndpoint = errors.New("invalid explicit AD endpoint")
-	ErrPinnedFailed    = errors.New("pinned AD sequence failed")
+	// ErrPinnedFailed indicates that the pinned sequence has failed terminally.
+	ErrPinnedFailed = errors.New("pinned AD sequence failed")
+	// ErrPinnedOperation indicates that the operation is unsupported on a pinned client.
 	ErrPinnedOperation = errors.New("operation is unsupported on a pinned AD client")
 )
 
@@ -33,6 +36,7 @@ type Endpoint struct {
 	Addresses []netip.Addr
 }
 
+// Address returns the logical hostname and port, not a numeric dial hint.
 func (endpoint Endpoint) Address() string {
 	return net.JoinHostPort(endpoint.Hostname, strconv.Itoa(int(endpoint.Port)))
 }
@@ -45,17 +49,21 @@ type HostResolver interface {
 	LookupHost(context.Context, string) ([]string, error)
 }
 
+// PinOptions configures a client pinned to one logical endpoint.
 type PinOptions struct {
 	Endpoint    Endpoint
 	Resolver    HostResolver
 	ReadProfile *ReadProfile
 }
 
+// EndpointSource describes how the client obtained its logical endpoint.
 type EndpointSource string
 
 const (
+	// EndpointDiscovered identifies an endpoint selected through discovery.
 	EndpointDiscovered EndpointSource = "discovery"
-	EndpointExplicit   EndpointSource = "explicit"
+	// EndpointExplicit identifies an explicitly pinned endpoint.
+	EndpointExplicit EndpointSource = "explicit"
 )
 
 // ConnectionID identifies an actual elected socket within one Client. It is
@@ -162,33 +170,8 @@ func (client *Client) pinnedCandidate(ctx context.Context) (discovery.Endpoint, 
 	if client.pinnedAddresses == nil {
 		addresses := slices.Clone(endpoint.Addresses)
 		if len(addresses) == 0 {
-			ctx, finish := client.options.Hooks.StartOperation(ctx, "ad_pinned_resolve")
-			started := time.Now()
-			values, err := client.options.Resolver.LookupHost(ctx, endpoint.Hostname)
-			err = errors.Join(err, ctx.Err())
-			if err == nil {
-				if len(values) == 0 || len(values) > discovery.MaxAddresses {
-					err = fmt.Errorf("%w: bounded nonempty resolver answer required", ErrInvalidEndpoint)
-				} else {
-					for _, value := range values {
-						address, parseErr := netip.ParseAddr(value)
-						if parseErr != nil {
-							err = errors.Join(ErrInvalidEndpoint, parseErr)
-							break
-						}
-						addresses = append(addresses, address)
-					}
-				}
-			}
-			if err == nil {
-				addresses, err = validateAddresses(addresses)
-			}
-			client.options.Hooks.Completed(ctx, "ad_pinned_resolve", started, err)
-			finish(err)
-			err = errors.Join(err, ctx.Err())
-			if auth, _ := ctx.Value(authenticationKey{}).(*operationAuthentication); auth != nil {
-				err = errors.Join(err, auth.err())
-			}
+			var err error
+			addresses, err = client.resolvePinnedAddresses(ctx, endpoint.Hostname)
 			if err != nil {
 				return discovery.Endpoint{}, err
 			}
@@ -199,6 +182,40 @@ func (client *Client) pinnedCandidate(ctx context.Context) (discovery.Endpoint, 
 		FQDN: endpoint.Hostname, Port: endpoint.Port,
 		Addresses: slices.Clone(client.pinnedAddresses), Role: discovery.RoleLDAP,
 	}, nil
+}
+
+func (client *Client) resolvePinnedAddresses(ctx context.Context, hostname string) ([]netip.Addr, error) {
+	const operation = "ad_pinned_resolve"
+	resolveCtx, finish := client.options.Hooks.StartOperation(ctx, operation)
+	started := time.Now()
+	values, err := client.options.Resolver.LookupHost(resolveCtx, hostname)
+	err = errors.Join(err, resolveCtx.Err())
+	var addresses []netip.Addr
+	if err == nil {
+		addresses, err = parsePinnedAddresses(values)
+	}
+	client.options.Hooks.Completed(resolveCtx, operation, started, err)
+	finish(err)
+	err = errors.Join(err, resolveCtx.Err())
+	if auth, _ := resolveCtx.Value(authenticationKey{}).(*operationAuthentication); auth != nil {
+		err = errors.Join(err, auth.err())
+	}
+	return addresses, err
+}
+
+func parsePinnedAddresses(values []string) ([]netip.Addr, error) {
+	if len(values) == 0 || len(values) > discovery.MaxAddresses {
+		return nil, fmt.Errorf("%w: bounded nonempty resolver answer required", ErrInvalidEndpoint)
+	}
+	addresses := make([]netip.Addr, 0, len(values))
+	for _, value := range values {
+		address, err := netip.ParseAddr(value)
+		if err != nil {
+			return nil, errors.Join(ErrInvalidEndpoint, err)
+		}
+		addresses = append(addresses, address)
+	}
+	return validateAddresses(addresses)
 }
 
 func (client *Client) provenance(endpoint discovery.Endpoint) EndpointProvenance {

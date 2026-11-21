@@ -48,7 +48,7 @@ func TestReadProfilePagingPoliciesAndMicrosoftControls(t *testing.T) {
 						cookie = []byte("second")
 					}
 					return append(pinnedEntry(id, "CN=object,DC=example,DC=test",
-						map[string][][]byte{"nTSecurityDescriptor;binary": {{0, 0xff, 0x80, byte(calls)}}}),
+						map[string][][]byte{"nTSecurityDescriptor;binary": {{0, 0xff, 0x80, byte(calls & 0xff)}}}),
 						profileDone(id, cookie, paged)...)
 				})
 				request := profileRequest()
@@ -96,12 +96,13 @@ func TestReadProfileRejectsIncompletePagingAndUnsupportedResponses(t *testing.T)
 						t.Fatal(err)
 					}
 					controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "")
-					if scenario == "duplicate" {
+					switch scenario {
+					case "duplicate":
 						controls.AppendChild(ldap.NewControlPaging(0).Encode())
 						controls.AppendChild(ldap.NewControlPaging(0).Encode())
-					} else if scenario == "unsupported" {
+					case "unsupported":
 						controls.AppendChild(ldap.NewControlString("1.2.3.4", true, "opaque").Encode())
-					} else {
+					default:
 						control := ber.NewSequence("")
 						control.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "1.2.3.4", ""))
 						controls.AppendChild(control)
