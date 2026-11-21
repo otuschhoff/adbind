@@ -20,10 +20,13 @@ func TestQueuedUseRechecksExpiryAfterSerialization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache := api.(*Cache)
+	cache, ok := api.(*Cache)
+	if !ok {
+		t.Fatalf("cache constructor returned %T, want *Cache", api)
+	}
 	defer func() {
-		if err := cache.Close(t.Context()); err != nil {
-			t.Error(err)
+		if closeErr := cache.Close(t.Context()); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
 	lease, _, err := cache.Acquire(t.Context(), "fixture", func(context.Context) (*client.Client, error) {

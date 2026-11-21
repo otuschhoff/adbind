@@ -6,6 +6,7 @@ import (
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 )
 
+// Configure applies the SDK encryption policy and disables ambient KDC discovery.
 func Configure(config *krbconfig.Config) {
 	if config == nil {
 		return

@@ -10,7 +10,6 @@ import (
 
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/crypto"
 	krb5gssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
 	"github.com/otuschhoff/gokrb5/v8/iana/keyusage"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -18,6 +17,8 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/spnego"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
+
+const testAcceptorSequence = 23
 
 func testGSSContext(t *testing.T) (*gssapiClient, types.EncryptionKey) {
 	t.Helper()
@@ -37,7 +38,7 @@ func testAPReply(t *testing.T, adapter *gssapiClient, key, subkey types.Encrypti
 	t.Helper()
 	auth := adapter.auth
 	auth.CTime = auth.CTime.Add(offset)
-	reply, err := messages.NewAPRepFromAuthenticator(auth, key, subkey, 23)
+	reply, err := messages.NewAPRepFromAuthenticator(auth, key, subkey, testAcceptorSequence)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,13 +50,13 @@ func testAPReply(t *testing.T, adapter *gssapiClient, key, subkey types.Encrypti
 	return encoded
 }
 
-func testSASLOffer(t *testing.T, key types.EncryptionKey, flags byte, sequence uint64, payload []byte, rotation int) []byte {
+func testSASLOffer(t *testing.T, key types.EncryptionKey, flags byte, payload []byte, rotation uint16) []byte {
 	t.Helper()
-	etype, err := crypto.GetEtype(key.KeyType)
-	if err != nil {
-		t.Fatal(err)
+	// All offer fixtures use AES-CTS-HMAC-SHA1-96.
+	const checksumSize = 12
+	token := krb5gssapi.WrapToken{
+		Flags: flags, EC: checksumSize, SndSeqNum: testAcceptorSequence, Payload: payload,
 	}
-	token := krb5gssapi.WrapToken{Flags: flags, EC: uint16(etype.GetHMACBitLength() / 8), SndSeqNum: sequence, Payload: payload}
 	if err := token.SetCheckSum(key, keyusage.GSSAPI_ACCEPTOR_SEAL); err != nil {
 		t.Fatal(err)
 	}
@@ -65,17 +66,18 @@ func testSASLOffer(t *testing.T, key types.EncryptionKey, flags byte, sequence u
 	}
 	if rotation > 0 {
 		body := encoded[16:]
-		rotated := append(append([]byte(nil), body[len(body)-rotation:]...), body[:len(body)-rotation]...)
+		split := len(body) - int(rotation)
+		rotated := append(bytes.Clone(body[split:]), body[:split]...)
 		copy(body, rotated)
-		binary.BigEndian.PutUint16(encoded[6:8], uint16(rotation))
+		binary.BigEndian.PutUint16(encoded[6:8], rotation)
 	}
 	return encoded
 }
 
 func TestGSSAPIMutualAuthenticationAndSASL(t *testing.T) {
 	for _, acceptorSubkey := range []bool{false, true} {
-		for _, rotation := range []int{0, 12} {
-			t.Run(strings.Join([]string{map[bool]string{false: "initiator-key", true: "acceptor-key"}[acceptorSubkey], map[int]string{0: "plain", 12: "rotated"}[rotation]}, "/"), func(t *testing.T) {
+		for _, rotation := range []uint16{0, 12} {
+			t.Run(strings.Join([]string{map[bool]string{false: "initiator-key", true: "acceptor-key"}[acceptorSubkey], map[uint16]string{0: "plain", 12: "rotated"}[rotation]}, "/"), func(t *testing.T) {
 				adapter, key := testGSSContext(t)
 				subkey := types.EncryptionKey{}
 				if acceptorSubkey {
@@ -88,7 +90,7 @@ func TestGSSAPIMutualAuthenticationAndSASL(t *testing.T) {
 				if acceptorSubkey {
 					contextKey, flags = subkey, 5
 				}
-				response, err := adapter.NegotiateSaslAuth(testSASLOffer(t, contextKey, flags, 23, []byte{7, 0, 1, 0}, rotation), "machine")
+				response, err := adapter.NegotiateSaslAuth(testSASLOffer(t, contextKey, flags, []byte{7, 0, 1, 0}, rotation), "machine")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -137,14 +139,14 @@ func TestGSSAPIRejectsUntrustedTokens(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				input := testSASLOffer(t, adapter.auth.SubKey, 1, 23, []byte{1, 0, 0, 0}, 0)
+				input := testSASLOffer(t, adapter.auth.SubKey, 1, []byte{1, 0, 0, 0}, 0)
 				switch kind {
 				case "sequence":
 					input[15]++
 				case "checksum":
 					input[len(input)-1] ^= 1
 				case "layer":
-					input = testSASLOffer(t, adapter.auth.SubKey, 1, 23, []byte{2, 0, 0, 0}, 0)
+					input = testSASLOffer(t, adapter.auth.SubKey, 1, []byte{2, 0, 0, 0}, 0)
 				case "sealed":
 					input[2] |= 2
 				case "subkey":
