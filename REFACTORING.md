@@ -2546,6 +2546,17 @@ consumer and release contracts, Linux and Windows vet, and Windows test
 compilation passed. Native Windows tests were not run. Uncapped SDK lint
 reports 54 findings per target outside the package; the lint gate is unchanged.
 
+#### SDK synthetic LDAP fixture
+
+The private LDAP fixture cleared 13 blocking findings on each target.
+Connection setup and teardown are separate from request handling. TLS
+settings, deadlines, request dispatch, response ordering, and cancellation
+error identity are unchanged. Linux normal and race tests for the LDAP,
+transport, directory, and AD client consumers passed, as did consumer and
+release contracts, Linux and Windows vet, and Windows test compilation.
+Native Windows tests were not run. Uncapped SDK lint reports 41 findings
+per target outside the fixture; the lint gate is unchanged.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
