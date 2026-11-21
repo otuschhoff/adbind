@@ -20,8 +20,10 @@ import (
 	vendorkeytab "github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
+// Source identifies how Kerberos credentials are obtained.
 type Source string
 
+// Credential sources supported by discovery, including automatic selection.
 const (
 	SourceAuto     Source = ""
 	SourceKeytab   Source = "keytab"
@@ -35,30 +37,36 @@ const (
 // operation bound, be concurrency-safe and not reenter the credential owner.
 type PrincipalSelector func(context.Context, []keytab.EntryMetadata) (string, error)
 
+// Identity describes the selected credential source and Kerberos principal.
 type Identity struct {
 	Source           Source
 	Principal, Realm string
 }
 
+// PrincipalMethod identifies how a candidate principal is obtained.
 type PrincipalMethod string
 
+// Principal discovery methods supported by a credential source.
 const (
 	PrincipalExplicit       PrincipalMethod = "explicit"
 	PrincipalSelectorMethod PrincipalMethod = "selector"
 	PrincipalSource         PrincipalMethod = "source"
 )
 
+// PrincipalAttempt records a principal discovery method and its failure, if any.
 type PrincipalAttempt struct {
 	Method PrincipalMethod
 	Cause  error
 }
 
+// SourceAttempt records a credential source evaluation and its principal attempts.
 type SourceAttempt struct {
 	Source     Source
 	Cause      error
 	Principals []PrincipalAttempt
 }
 
+// SourceStatus describes initial discovery and the identity pinned by its success.
 type SourceStatus struct {
 	Pinned   bool
 	Identity Identity
@@ -122,7 +130,7 @@ func principalMethods(methods []PrincipalMethod) ([]PrincipalMethod, error) {
 }
 
 func normalizeIdentity(principal, realm string) (string, string, error) {
-	return krbidentity.Normalize(principal, realm)
+	return krbidentity.Normalize(principal, realm) //nolint:wrapcheck // Preserve the original identity validation error.
 }
 
 func cachePath(name string) (string, error) {
@@ -156,78 +164,28 @@ func sourcePath(source Source, options Options, environment string) (string, err
 			return "", fmt.Errorf("%w: SSPI requires Windows", ErrUnavailable)
 		}
 		return "", nil
-	default:
-		return "", fmt.Errorf("unknown Kerberos credential source")
+	case SourceAuto:
+		// Automatic selection must resolve to a concrete source first.
 	}
+	return "", fmt.Errorf("unknown Kerberos credential source")
 }
 
-func choosePrincipal(ctx context.Context, source Source, actual string, entries []keytab.EntryMetadata, options Options) (answer string, history []PrincipalAttempt, resultErr error) {
+func choosePrincipal(ctx context.Context, source Source, actual string, entries []keytab.EntryMetadata, options Options) (_ string, _ []PrincipalAttempt, resultErr error) {
 	ctx, observed := options.Hooks.StartOperation(ctx, "principal_selection")
 	defer func() { observed(resultErr) }()
 	var attempts []PrincipalAttempt
 	var causes []error
 	for _, method := range options.PrincipalMethods {
 		if err := ctx.Err(); err != nil {
-			return "", attempts, err
+			return "", attempts, err //nolint:wrapcheck // Preserve the caller's cancellation sentinel.
 		}
 		started := time.Now()
-		var principal string
-		var err error
-		switch method {
-		case PrincipalExplicit:
-			principal = options.Principal
-			if principal == "" {
-				continue
-			}
-		case PrincipalSelectorMethod:
-			if source != SourceKeytab || options.PrincipalSelector == nil {
-				continue
-			}
-			detached := slices.Clone(entries)
-			for i := range detached {
-				detached[i].Components = slices.Clone(detached[i].Components)
-			}
-			principal, err = options.PrincipalSelector(ctx, detached)
-		case PrincipalSource:
-			if source == SourceKeytab {
-				distinct := make(map[string]bool)
-				for _, entry := range entries {
-					name := strings.Join(entry.Components, "/") + "@" + strings.ToUpper(entry.Realm)
-					if options.Realm != "" && !strings.EqualFold(entry.Realm, options.Realm) {
-						continue
-					}
-					if options.Principal != "" && name != options.Principal {
-						continue
-					}
-					distinct[name] = true
-					principal = name
-				}
-				if len(distinct) != 1 {
-					err = fmt.Errorf("keytab principal is absent or ambiguous; provide a principal or selector")
-				}
-			} else {
-				principal = actual
-			}
+		principal, attempted, err := principalCandidate(ctx, method, source, actual, entries, options)
+		if !attempted {
+			continue
 		}
 		if err == nil {
-			username, realm, normalizeErr := normalizeIdentity(principal, options.Realm)
-			err = normalizeErr
-			if err == nil && (username == "" || realm == "") {
-				err = fmt.Errorf("principal method returned no identity")
-			}
-			principal = username + "@" + realm
-			if err == nil && options.Principal != "" && principal != options.Principal {
-				err = fmt.Errorf("discovered principal differs from explicit principal constraint")
-			}
-			if err == nil && source == SourceKeytab {
-				_, err = keytabfile.SelectPrincipal(entries, principal, "", realm)
-			}
-			if err == nil && source != SourceKeytab {
-				actualUser, actualRealm, actualErr := normalizeIdentity(actual, options.Realm)
-				if actualErr != nil || actualUser+"@"+actualRealm != principal {
-					err = errors.Join(actualErr, fmt.Errorf("source default principal differs from selected principal"))
-				}
-			}
+			principal, err = validatePrincipal(source, principal, actual, entries, options)
 		}
 		err = errors.Join(err, ctx.Err())
 		options.Hooks.Completed(ctx, "principal_discovery", started, err)
@@ -238,6 +196,81 @@ func choosePrincipal(ctx context.Context, source Source, actual string, entries 
 		causes = append(causes, fmt.Errorf("%s principal method: %w", method, err))
 	}
 	return "", attempts, errors.Join(append([]error{fmt.Errorf("%w: no enabled principal method succeeded", ErrUnavailable)}, causes...)...)
+}
+
+func principalCandidate(
+	ctx context.Context,
+	method PrincipalMethod,
+	source Source,
+	actual string,
+	entries []keytab.EntryMetadata,
+	options Options,
+) (string, bool, error) {
+	switch method {
+	case PrincipalExplicit:
+		return options.Principal, options.Principal != "", nil
+	case PrincipalSelectorMethod:
+		if source != SourceKeytab || options.PrincipalSelector == nil {
+			return "", false, nil
+		}
+		detached := slices.Clone(entries)
+		for i := range detached {
+			detached[i].Components = slices.Clone(detached[i].Components)
+		}
+		principal, err := options.PrincipalSelector(ctx, detached)
+		return principal, true, err
+	case PrincipalSource:
+		if source == SourceKeytab {
+			principal, err := keytabDefaultPrincipal(entries, options)
+			return principal, true, err
+		}
+		return actual, true, nil
+	default:
+		return "", true, nil
+	}
+}
+
+func keytabDefaultPrincipal(entries []keytab.EntryMetadata, options Options) (string, error) {
+	distinct := make(map[string]bool)
+	var principal string
+	for _, entry := range entries {
+		name := strings.Join(entry.Components, "/") + "@" + strings.ToUpper(entry.Realm)
+		if options.Realm != "" && !strings.EqualFold(entry.Realm, options.Realm) {
+			continue
+		}
+		if options.Principal != "" && name != options.Principal {
+			continue
+		}
+		distinct[name] = true
+		principal = name
+	}
+	if len(distinct) != 1 {
+		return "", fmt.Errorf("keytab principal is absent or ambiguous; provide a principal or selector")
+	}
+	return principal, nil
+}
+
+func validatePrincipal(source Source, principal, actual string, entries []keytab.EntryMetadata, options Options) (string, error) {
+	username, realm, err := normalizeIdentity(principal, options.Realm)
+	if err != nil {
+		return "", err
+	}
+	if username == "" || realm == "" {
+		return "", fmt.Errorf("principal method returned no identity")
+	}
+	principal = username + "@" + realm
+	if options.Principal != "" && principal != options.Principal {
+		return "", fmt.Errorf("discovered principal differs from explicit principal constraint")
+	}
+	if source == SourceKeytab {
+		_, selectErr := keytabfile.SelectPrincipal(entries, principal, "", realm)
+		return principal, selectErr //nolint:wrapcheck // Keep keytab selection errors intact for discovery diagnostics.
+	}
+	actualUser, actualRealm, actualErr := normalizeIdentity(actual, options.Realm)
+	if actualErr != nil || actualUser+"@"+actualRealm != principal {
+		return "", errors.Join(actualErr, fmt.Errorf("source default principal differs from selected principal"))
+	}
+	return principal, nil
 }
 
 type fileSnapshot struct {
@@ -254,8 +287,8 @@ func (snapshot *fileSnapshot) erase() {
 }
 
 func loadSource(ctx context.Context, source Source, path string, options Options) (_ *fileSnapshot, err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr //nolint:wrapcheck // Preserve the caller's cancellation sentinel.
 	}
 	snapshot := &fileSnapshot{identity: Identity{Source: source}}
 	defer func() {
@@ -263,69 +296,79 @@ func loadSource(ctx context.Context, source Source, path string, options Options
 			snapshot.erase()
 		}
 	}()
-	var principal string
-	if source == SourceKeytab {
+	var actual string
+	var entries []keytab.EntryMetadata
+	switch source {
+	case SourceKeytab:
 		snapshot.keytab, err = keytabfile.Load(path)
 		if err != nil {
-			return nil, err
+			return nil, err //nolint:wrapcheck // Preserve the keytab loader's error in source diagnostics.
 		}
-		principal, snapshot.principals, err = choosePrincipal(ctx, source, "", keytabfile.Metadata(snapshot.keytab), options)
-		if err != nil {
-			return nil, err
-		}
-	} else if source == SourcePassword {
-		principal, snapshot.principals, err = choosePrincipal(ctx, source, options.Principal, nil, options)
-		if err != nil {
-			return nil, err
-		}
-	} else {
+		entries = keytabfile.Metadata(snapshot.keytab)
+	case SourcePassword:
+		actual = options.Principal
+	case SourceAuto, SourceCCache, SourceSSPI:
+		fallthrough
+	default:
 		body, readErr := fileguard.ReadPrivateFile(path, 1<<20)
 		if readErr != nil {
-			return nil, readErr
+			return nil, readErr //nolint:wrapcheck // Preserve the file guard's error in source diagnostics.
 		}
 		defer clear(body)
 		snapshot.digest = sha256.Sum256(body)
 		snapshot.cache = &credentials.CCache{}
-		if err := snapshot.cache.Unmarshal(body); err != nil {
-			return nil, fmt.Errorf("invalid external ccache: %w", err)
+		if parseErr := snapshot.cache.Unmarshal(body); parseErr != nil {
+			return nil, fmt.Errorf("invalid external ccache: %w", parseErr)
 		}
-		principal = strings.Join(snapshot.cache.GetClientPrincipalName().NameString, "/") + "@" + snapshot.cache.GetClientRealm()
-		principal, snapshot.principals, err = choosePrincipal(ctx, source, principal, nil, options)
-		if err != nil {
-			return nil, err
-		}
+		actual = strings.Join(snapshot.cache.GetClientPrincipalName().NameString, "/") + "@" + snapshot.cache.GetClientRealm()
 	}
+	principal, attempts, err := choosePrincipal(ctx, source, actual, entries, options)
+	snapshot.principals = attempts
+	if err != nil {
+		return nil, err
+	}
+	if err = snapshot.finalize(principal, options); err != nil {
+		return nil, err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr //nolint:wrapcheck // Preserve the caller's cancellation sentinel.
+	}
+	return snapshot, nil
+}
+
+func (snapshot *fileSnapshot) finalize(principal string, options Options) error {
 	username, realm, err := normalizeIdentity(principal, options.Realm)
 	if err != nil {
-		return nil, fmt.Errorf("credential source identity invalid: %w", err)
+		return fmt.Errorf("credential source identity invalid: %w", err)
 	}
 	if username == "" || realm == "" {
-		return nil, fmt.Errorf("credential source has no principal or realm")
+		return fmt.Errorf("credential source has no principal or realm")
 	}
 	snapshot.identity.Principal, snapshot.identity.Realm = username+"@"+realm, realm
+	source := snapshot.identity.Source
 	if source == SourceCCache && options.Principal != "" && options.Principal != snapshot.identity.Principal {
-		return nil, fmt.Errorf("external ccache default principal differs from explicit principal")
+		return fmt.Errorf("external ccache default principal differs from explicit principal")
 	}
-	if source == SourceKeytab {
+	switch source {
+	case SourceKeytab:
 		if _, err := keytabfile.SelectPrincipal(keytabfile.Metadata(snapshot.keytab), snapshot.identity.Principal, "", realm); err != nil {
-			return nil, err
+			return err //nolint:wrapcheck // Preserve the keytab selection error in source diagnostics.
 		}
 		body, err := snapshot.keytab.Marshal()
 		if err != nil {
-			return nil, err
+			return err //nolint:wrapcheck // Preserve the keytab serialization error in source diagnostics.
 		}
 		snapshot.digest = sha256.Sum256(body)
 		clear(body)
-	} else if source == SourcePassword {
+	case SourcePassword:
 		// Each owner has one immutable password and a private cache.
 		snapshot.digest = sha256.Sum256([]byte(string(source) + ":" + snapshot.identity.Principal))
-	} else {
+	case SourceAuto, SourceCCache, SourceSSPI:
+		fallthrough
+	default:
 		if _, err := credential.CacheExpiry(snapshot.cache, time.Now()); err != nil {
-			return nil, err
+			return err //nolint:wrapcheck // Preserve the cache expiry error in source diagnostics.
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return snapshot, nil
+	return nil
 }

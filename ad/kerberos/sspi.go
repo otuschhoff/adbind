@@ -75,7 +75,7 @@ func (ref *nativeReference) release(err error) {
 	})
 }
 
-func (owner *Credentials) acquireSSPIWithOptions(ctx context.Context, options Options) (answer *Lease, resultErr error) {
+func (owner *Credentials) acquireSSPIWithOptions(ctx context.Context, options Options) (_ *Lease, resultErr error) {
 	ctx, observed := owner.options.Hooks.StartOSOperation(ctx, "credential_sspi")
 	defer func() { observed(resultErr) }()
 	ref, err := owner.reserveNative(false)
@@ -115,6 +115,7 @@ func (owner *Credentials) acquireSSPIWithOptions(ctx context.Context, options Op
 	return &Lease{owner: owner, native: value, nativeRef: ref, generation: generation, principals: principals}, nil
 }
 
+// Identity reports the source and principal of a current, unreleased lease.
 func (lease *Lease) Identity() (Identity, error) {
 	if lease == nil || (lease.value == nil && lease.native == nil) {
 		return Identity{}, fmt.Errorf("invalid Kerberos lease")
@@ -143,7 +144,7 @@ func (owner *Credentials) invalidate() {
 	}
 }
 
-func (lease *Lease) nativeServiceTicket(ctx context.Context, service string) (answer Ticket, resultErr error) {
+func (lease *Lease) nativeServiceTicket(ctx context.Context, service string) (_ Ticket, resultErr error) {
 	ctx, observed := lease.owner.options.Hooks.StartOSOperation(ctx, "service_ticket")
 	defer func() { observed(resultErr) }()
 	ctx, finish, err := lease.owner.begin(ctx)
@@ -202,10 +203,11 @@ func (c *nativeContext) DeleteSecContext() error {
 	err := c.SecurityContext.DeleteSecContext()
 	c.stop()
 	c.ref.release(err)
-	return err
+	return err //nolint:wrapcheck // Preserve the native cleanup error recorded by the reference.
 }
 
-func (lease *Lease) nativeSecurityContext(ctx context.Context, service string, state *tls.ConnectionState) (answer SecurityContext, resultErr error) {
+//nolint:ireturn // Match the opaque public security-context boundary.
+func (lease *Lease) nativeSecurityContext(ctx context.Context, service string, state *tls.ConnectionState) (_ SecurityContext, resultErr error) {
 	ctx, observed := lease.owner.options.Hooks.StartOSOperation(ctx, "security_context")
 	defer func() { observed(resultErr) }()
 	if ctx == nil {
@@ -227,7 +229,7 @@ func (lease *Lease) nativeSecurityContext(ctx context.Context, service string, s
 		}
 		bindings, err = sspi.ChannelBindings(state, parts[1])
 		if err != nil {
-			return nil, err
+			return nil, err //nolint:wrapcheck // Preserve the channel-binding validation error.
 		}
 		defer clear(bindings)
 	}

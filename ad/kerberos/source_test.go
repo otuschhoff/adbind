@@ -98,8 +98,8 @@ func TestExternalCacheReadOnlyTicketsContextsAndReplacement(t *testing.T) {
 	if err != nil || identity != (Identity{Source: SourceCCache, Principal: "MACHINE$@EXAMPLE.TEST", Realm: "EXAMPLE.TEST"}) {
 		t.Fatal(identity, err)
 	}
-	if _, err := lease.ServiceTicket(t.Context(), "ldap/dc.example.test"); err != nil {
-		t.Fatal(err)
+	if _, ticketErr := lease.ServiceTicket(t.Context(), "ldap/dc.example.test"); ticketErr != nil {
+		t.Fatal(ticketErr)
 	}
 	gss, err := lease.NewSecurityContext(t.Context(), "ldap/dc.example.test")
 	if err != nil {
@@ -110,14 +110,14 @@ func TestExternalCacheReadOnlyTicketsContextsAndReplacement(t *testing.T) {
 	if err != nil || !more {
 		t.Fatal("cache-backed AP-REQ failed", more, err)
 	}
-	if err := gss.DeleteSecContext(); err != nil {
-		t.Fatal(err)
+	if deleteErr := gss.DeleteSecContext(); deleteErr != nil {
+		t.Fatal(deleteErr)
 	}
 	if peer.requests.Load() != before {
 		t.Fatal("cache acquisition/cached service/context performed a KDC exchange")
 	}
-	if _, err := lease.ServiceTicket(t.Context(), "host/new.example.test"); err != nil {
-		t.Fatal("external TGT could not obtain an uncached service", err)
+	if _, ticketErr := lease.ServiceTicket(t.Context(), "host/new.example.test"); ticketErr != nil {
+		t.Fatal("external TGT could not obtain an uncached service", ticketErr)
 	}
 	if peer.requests.Load() != before+1 {
 		t.Fatal("uncached service did not use the composed TGS path")
@@ -255,15 +255,15 @@ func TestKeytabPrincipalDiscoveryAndApplicationSelection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := kt.AddEntry("OTHER", "EXAMPLE.TEST", "synthetic other", time.Now(), 1, 18); err != nil {
-			t.Fatal(err)
+		if addErr := kt.AddEntry("OTHER", "EXAMPLE.TEST", "synthetic other", time.Now(), 1, 18); addErr != nil {
+			t.Fatal(addErr)
 		}
 		body, err := kt.Marshal()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, body, 0o600); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 		clear(body)
 		for i := range kt.Entries {
@@ -278,8 +278,8 @@ func TestKeytabPrincipalDiscoveryAndApplicationSelection(t *testing.T) {
 		if principal == "" {
 			fresh := owner.options
 			fresh.Source = SourceKeytab
-			if lease, err := sourceOwner(t, fresh).Acquire(t.Context()); err == nil {
-				lease.Release()
+			if unexpected, acquireErr := sourceOwner(t, fresh).Acquire(t.Context()); acquireErr == nil {
+				unexpected.Release()
 				t.Fatal("initial ambiguous keytab auto-discovery accepted")
 			}
 		}

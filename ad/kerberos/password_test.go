@@ -83,7 +83,7 @@ func passwordFixture(t *testing.T) (*Credentials, *fixture) {
 		if err := request.Unmarshal(body); err != nil {
 			return nil, err
 		}
-		code := int32(errorcode.KDC_ERR_PREAUTH_REQUIRED)
+		code := errorcode.KDC_ERR_PREAUTH_REQUIRED
 		for _, pa := range request.PAData {
 			if pa.PADataType != patype.PA_ENC_TIMESTAMP {
 				continue
@@ -98,12 +98,12 @@ func passwordFixture(t *testing.T) (*Credentials, *fixture) {
 				code = errorcode.KDC_ERR_PREAUTH_FAILED
 				break
 			}
-			body, err := testkdc.Reply(body, clientKey, serviceKey, time.Hour)
+			replyBody, err := testkdc.Reply(body, clientKey, serviceKey, time.Hour)
 			if err != nil {
 				return nil, err
 			}
 			var reply messages.ASRep
-			if err := reply.Unmarshal(body); err != nil {
+			if err := reply.Unmarshal(replyBody); err != nil {
 				return nil, err
 			}
 			reply.PAData = hints
@@ -156,8 +156,8 @@ func TestPasswordTGTPreauthenticationAndSharedTickets(t *testing.T) {
 		t.Fatal(err)
 	}
 	again.Release()
-	if _, err := lease.ServiceTicket(t.Context(), "ldap/dc.example.test"); err != nil || peer.requests.Load() != before {
-		t.Fatal("password TGT or service ticket was not reused", err)
+	if _, ticketErr := lease.ServiceTicket(t.Context(), "ldap/dc.example.test"); ticketErr != nil || peer.requests.Load() != before {
+		t.Fatal("password TGT or service ticket was not reused", ticketErr)
 	}
 	lease.Release()
 	owner.cache.Clear()

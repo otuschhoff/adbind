@@ -32,8 +32,8 @@ func TestKerberosExchangeReportsASAndTGSButNotCacheHits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lease.Release()
-	if _, err := lease.ServiceTicket(t.Context(), "ldap/dc.example.test"); err != nil {
-		t.Fatal(err)
+	if _, ticketErr := lease.ServiceTicket(t.Context(), "ldap/dc.example.test"); ticketErr != nil {
+		t.Fatal(ticketErr)
 	}
 	if len(events) != 3 || events[0].Request != "AS-REQ" || events[1].Request != "AS-REQ" || events[2].Request != "TGS-REQ" {
 		t.Fatal("password challenge or service request attribution lost", events)

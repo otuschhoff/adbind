@@ -18,30 +18,30 @@ import (
 
 func TestBorrowedCacheContextOwnershipClockAndNoDiscovery(t *testing.T) {
 	options, peer, snapshot := externalFixture(t)
-	before, err := snapshot.Marshal()
-	if err != nil {
-		t.Fatal(err)
+	before, marshalErr := snapshot.Marshal()
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
 	}
 	defer clear(before)
 	t.Setenv("KRB5CCNAME", "FILE:/must-not-be-read")
 	t.Setenv("KRB5_CLIENT_KTNAME", "/must-not-be-read")
 	for _, offset := range []time.Duration{0, 7*time.Minute + 123*time.Millisecond, -7*time.Minute - 123*time.Millisecond} {
-		copy := new(credentials.CCache)
-		if err := copy.Unmarshal(before); err != nil {
+		cacheCopy := new(credentials.CCache)
+		if err := cacheCopy.Unmarshal(before); err != nil {
 			t.Fatal(err)
 		}
-		for _, entry := range copy.GetEntries() {
+		for _, entry := range cacheCopy.GetEntries() {
 			entry.StartTime = entry.StartTime.Add(offset)
 			entry.EndTime = entry.EndTime.Add(offset)
 		}
 		security, err := NewBorrowedSecurityContext(t.Context(), BorrowedOptions{
-			Cache: copy, Principal: "MACHINE$@EXAMPLE.TEST", Realm: "EXAMPLE.TEST", ClockOffset: offset,
+			Cache: cacheCopy, Principal: "MACHINE$@EXAMPLE.TEST", Realm: "EXAMPLE.TEST", ClockOffset: offset,
 			KDCProvider: options.KDCProvider, DialContext: peer.dial,
 		}, "ldap/dc.example.test@EXAMPLE.TEST", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		credential.EraseCredentialExport(copy)
+		credential.EraseCredentialExport(cacheCopy)
 		if !SecurityContextTicketMetadata(security).EndTime.Available {
 			t.Fatal("borrowed wrapper lost retained ticket metadata")
 		}
@@ -54,24 +54,25 @@ func TestBorrowedCacheContextOwnershipClockAndNoDiscovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, entry := range snapshot.GetEntries() {
-			if entry.Server.PrincipalName.PrincipalNameString() == "ldap/dc.example.test" {
-				if err := token.APReq.DecryptAuthenticator(entry.Key); err != nil {
-					t.Fatalf("offset %v: %v", offset, err)
-				}
-				reply, err := messages.NewAPRepFromAuthenticator(token.APReq.Authenticator, entry.Key, types.EncryptionKey{}, 23)
-				if err != nil {
-					t.Fatal(err)
-				}
-				response := spnego.NewKRB5TokenAPREP(reply, false)
-				body, err := response.Marshal()
-				if err != nil {
-					t.Fatal(err)
-				}
-				_, more, err := security.InitSecContext("ldap/dc.example.test@EXAMPLE.TEST", body)
-				clear(body)
-				if err != nil || more {
-					t.Fatal("clock-adjusted mutual authentication", more, err)
-				}
+			if entry.Server.PrincipalName.PrincipalNameString() != "ldap/dc.example.test" {
+				continue
+			}
+			if decryptErr := token.APReq.DecryptAuthenticator(entry.Key); decryptErr != nil {
+				t.Fatalf("offset %v: %v", offset, decryptErr)
+			}
+			reply, replyErr := messages.NewAPRepFromAuthenticator(token.APReq.Authenticator, entry.Key, types.EncryptionKey{}, 23)
+			if replyErr != nil {
+				t.Fatal(replyErr)
+			}
+			response := spnego.NewKRB5TokenAPREP(reply, false)
+			body, encodeErr := response.Marshal()
+			if encodeErr != nil {
+				t.Fatal(encodeErr)
+			}
+			_, more, handshakeErr := security.InitSecContext("ldap/dc.example.test@EXAMPLE.TEST", body)
+			clear(body)
+			if handshakeErr != nil || more {
+				t.Fatal("clock-adjusted mutual authentication", more, handshakeErr)
 			}
 		}
 		auth := token.APReq.Authenticator
