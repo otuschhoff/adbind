@@ -28,6 +28,10 @@ func TestCompletionWaitsForOwnedWorkBookkeeping(t *testing.T) {
 	group.mu.Lock()
 	current := group.pending["key"]
 	close(release)
+	if current == nil {
+		group.mu.Unlock()
+		t.Fatal("work disappeared before bookkeeping completed", <-done)
+	}
 	select {
 	case <-current.done:
 		t.Error("completion published before owned-work bookkeeping")
@@ -54,7 +58,7 @@ func TestWaiterCancellationAndResult(t *testing.T) {
 		worker := func(ctx context.Context) (any, error) {
 			started <- ctx
 			<-finish
-			return "result", nil
+			return "result", ctx.Err()
 		}
 		go func() { _, err, _ := group.Do(ctx, "key", worker); first <- err }()
 		workerCtx := <-started
@@ -183,11 +187,11 @@ func TestBudgetErrorsAndDiagnostics(t *testing.T) {
 			}
 			return nil, want
 		})
-		if result != nil || err != want || shared {
+		if result != nil || err != want || shared { //nolint:errorlint // This assertion requires exact error identity.
 			t.Fatal("authoritative error changed", result, err, shared)
 		}
-		if err := group.Close(t.Context()); err != nil {
-			t.Fatal(err)
+		if closeErr := group.Close(t.Context()); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 		if len(events) != 1 || events[0].Operation != "shared_work" || events[0].Outcome != observe.Failed {
 			t.Fatal("instance observation lost", events)

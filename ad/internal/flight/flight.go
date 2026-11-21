@@ -16,6 +16,7 @@ import (
 // Timeout preserves the legacy total budget for shared discovery work.
 const Timeout = 5 * time.Second
 
+// ErrClosed indicates that the owner no longer admits work.
 var ErrClosed = errors.New("shared work owner closed")
 
 type call struct {
@@ -39,6 +40,7 @@ type Group struct {
 	timeout time.Duration
 }
 
+// New creates a shared work owner with the default producer budget.
 func New(hooks observe.Hooks) *Group {
 	return &Group{hooks: hooks}
 }
@@ -57,22 +59,25 @@ func (group *Group) initialize() {
 	}
 }
 
-func (group *Group) Snapshot() (lookups, waiters int) {
+// Snapshot returns the counts of pending lookups and their waiters, respectively.
+func (group *Group) Snapshot() (int, int) {
 	group.mu.Lock()
 	defer group.mu.Unlock()
+	var waiters int
 	for _, current := range group.pending {
-		lookups++
 		waiters += current.waiters
 	}
-	return lookups, waiters
+	return len(group.pending), waiters
 }
 
 // Do preserves last-waiter cancellation and waits for that worker to finish.
 // fn must honor cancellation; Close can report a drain timeout but cannot
 // forcibly terminate an uncooperative function. The bool records sharing.
+//
+//nolint:revive // Preserve the established singleflight-style result order.
 func (group *Group) Do(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error, bool) {
 	if err := ctx.Err(); err != nil {
-		return nil, err, false
+		return nil, err, false //nolint:wrapcheck // Preserve the caller's exact context error.
 	}
 	timeout := group.timeout
 	if timeout == 0 {
@@ -167,6 +172,6 @@ func (group *Group) Close(ctx context.Context) error {
 	case <-drained:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return ctx.Err() //nolint:wrapcheck // Preserve the cleanup context's exact error.
 	}
 }

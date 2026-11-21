@@ -25,8 +25,8 @@ func TestInspect(t *testing.T) {
 	}
 	defer clear(body)
 	path := filepath.Join(t.TempDir(), "keytab")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	metadata, err := Inspect(path)
 	if err != nil || len(metadata) != 1 || metadata[0].KeyLength != 32 || metadata[0].Enctype != 18 {
@@ -41,10 +41,10 @@ func TestInspect(t *testing.T) {
 	if err != nil || again[0].Components[0] != "WEBHOST$" {
 		t.Fatal("metadata aliases later inspection", again, err)
 	}
-	if err := os.Chmod(path, 0o644); err != nil {
-		t.Fatal(err)
+	if chmodErr := os.Chmod(path, 0o644); chmodErr != nil { //nolint:gosec // Synthetic keytab must be readable by others to test rejection.
+		t.Fatal(chmodErr)
 	}
-	if metadata, err := Inspect(path); err == nil || metadata != nil {
-		t.Fatal("inspection accepted public keys", metadata, err)
+	if rejected, inspectErr := Inspect(path); inspectErr == nil || rejected != nil {
+		t.Fatal("inspection accepted a world-readable keytab", rejected, inspectErr)
 	}
 }
