@@ -2676,6 +2676,14 @@ returns, one complexity finding, and the unchanged module replacement.
 The exact offline matrix passed under race detection; vet and Windows
 test compilation also passed.
 
+The DNS runner now separates scenario phases from fixture accounting and
+cleanup. The matrix checks the order of all 13 scenarios as well as the
+existing exact work counts and drain bounds. Consumer build, vet, normal
+tests, shuffled race tests, and Windows test compilation passed. Uncapped
+blocking lint dropped from eight findings to one on Linux and Windows
+amd64: the unchanged local SDK replacement. Neither standalone consumer
+has remaining Go source findings in its latest uncapped scans.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

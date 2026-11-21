@@ -24,12 +24,20 @@ func TestNativeDNSQualificationMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Measurements) != 13 || report.Packets != 418 || report.SetupPackets != 6 ||
+	names := []string{
+		"core.cold", "core.warm", "core.negative", "core.racing", "core.failover",
+		"facade.cold", "facade.warm", "facade.refresh", "facade.reload",
+		"facade.retire_positive", "facade.retire_negative", "facade.nonrecursive", "facade.admission_shutdown",
+	}
+	if len(report.Measurements) != len(names) || report.Packets != 418 || report.SetupPackets != 6 ||
 		report.Dials != 418 || report.FinalConnections != 0 || report.AdmissionDataSlots != 3 {
 		t.Fatalf("incomplete native matrix: %+v", report)
 	}
 	samples, queries, expectedErrors := 0, 0, 0
-	for _, measurement := range report.Measurements {
+	for i, measurement := range report.Measurements {
+		if measurement.Name != names[i] {
+			t.Fatalf("measurement %d = %q, want %q", i, measurement.Name, names[i])
+		}
 		if measurement.Passed != measurement.Samples || measurement.UnexpectedFailures != 0 ||
 			measurement.PeakAttempts > 4 || measurement.PeakOperations > 4 {
 			t.Fatalf("failed/bounds-exceeding measurement: %+v", measurement)
