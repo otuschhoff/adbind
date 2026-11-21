@@ -54,15 +54,10 @@ func (ds *DomainSID) GetDomainSID() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("domain SID search failed: %w", err)
 	}
-	entry, err := ldapattr.EntryFromResult(result, "objectSid")
+	sid, err := sidFromResult(result)
 	if err != nil {
 		return "", err
 	}
-	raw, err := ldapattr.SingleAttribute(entry, "objectSid")
-	if err != nil {
-		return "", err
-	}
-	sid := ldapattr.ExtractSID(raw)
 	if sid == "" {
 		return "", fmt.Errorf("domain SID is empty")
 	}
@@ -100,18 +95,25 @@ func (ds *DomainSID) GetComputerSID(hostname string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("computer SID search failed: %w", err)
 	}
-	entry, err := ldapattr.EntryFromResult(result, "objectSid")
+	sid, err := sidFromResult(result)
 	if err != nil {
 		return "", err
 	}
-	raw, err := ldapattr.SingleAttribute(entry, "objectSid")
-	if err != nil {
-		return "", err
-	}
-	sid := ldapattr.ExtractSID(raw)
 	if sid == "" {
 		return "", fmt.Errorf("computer SID is empty")
 	}
 
 	return sid, nil
+}
+
+func sidFromResult(result *ldap.SearchResult) (string, error) {
+	entry, err := ldapattr.EntryFromResult(result, "objectSid")
+	if err != nil {
+		return "", err //nolint:wrapcheck // Preserve the LDAP mapping error as returned, including referral context.
+	}
+	raw, err := ldapattr.SingleAttribute(entry, "objectSid")
+	if err != nil {
+		return "", err //nolint:wrapcheck // Preserve the original *ldapattr.MappingError for the SID query caller.
+	}
+	return ldapattr.ExtractSID(raw), nil
 }

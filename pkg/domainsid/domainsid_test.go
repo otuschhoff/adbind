@@ -2,9 +2,12 @@ package domainsid
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
 type searchFunc func(*ldap.SearchRequest) (*ldap.SearchResult, error)
@@ -34,8 +37,8 @@ func TestSIDQueryContracts(t *testing.T) {
 			{Entries: []*ldap.Entry{ldap.NewEntry("DC=test", map[string][]string{"objectSid": {raw, raw}})}},
 			{Entries: []*ldap.Entry{ldap.NewEntry("DC=one", nil), ldap.NewEntry("DC=two", nil)}},
 		} {
-			d := NewDomainSID(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), "DC=test")
-			if sid, err := get(d); sid != "" || err == nil {
+			invalid := NewDomainSID(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), "DC=test")
+			if sid, err := get(invalid); sid != "" || err == nil {
 				t.Fatalf("computer=%v invalid SID accepted: %q %v", computer, sid, err)
 			}
 		}
@@ -66,5 +69,39 @@ func TestSIDQueryContracts(t *testing.T) {
 	}), "DC=test")
 	if _, err := d.GetComputerSID(""); err == nil {
 		t.Fatal("empty hostname accepted")
+	}
+}
+
+func TestSIDQueryMappingError(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		result *ldap.SearchResult
+		kind   error
+	}{
+		{name: "invalid result", kind: ldapattr.ErrInvalidMapping},
+		{
+			name:   "missing attribute",
+			result: &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("DC=test", nil)}},
+			kind:   ldapattr.ErrMissingMapping,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			client := NewDomainSID(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				return tt.result, nil
+			}), "DC=test")
+			check := func(query, sid string, err error) {
+				t.Helper()
+				var mapping *ldapattr.MappingError
+				if sid != "" || reflect.TypeOf(err) != reflect.TypeFor[*ldapattr.MappingError]() || !errors.As(err, &mapping) ||
+					mapping.Attribute != "objectSid" || !errors.Is(err, tt.kind) {
+					t.Errorf("%s: SID = %q, error = %T %v; want direct objectSid mapping error for %v", query, sid, err, err, tt.kind)
+				}
+			}
+			sid, err := client.GetDomainSID()
+			check("domain", sid, err)
+			sid, err = client.GetComputerSID("host")
+			check("computer", sid, err)
+		})
 	}
 }
