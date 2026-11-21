@@ -2384,6 +2384,15 @@ delegation are unchanged. Local lint exceptions preserve assignable
 function bindings and pass through the original errors without wrapping.
 The DNS and flight adapters were already clean.
 
+The shared SDK LDAP read package cleared all 51 baseline blocking
+findings on Linux and Windows amd64. Bounded response collection and
+paging now separate accounting from reply handling without changing
+public signatures, error identity, cancellation precedence, or partial
+result policy. Offline regressions verify the exact LDAP wire page-size
+boundary and rejection of nil paging receipts. Whole-SDK lint reported
+no findings in this package and no type-check findings; 892 Linux and
+1,086 Windows findings remain elsewhere.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

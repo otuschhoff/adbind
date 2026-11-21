@@ -8,14 +8,19 @@ import (
 )
 
 var (
-	ErrInvalidProfile     = errors.New("invalid LDAP read profile")
+	// ErrInvalidProfile indicates an unsupported read policy or out-of-range bound.
+	ErrInvalidProfile = errors.New("invalid LDAP read profile")
+	// ErrPermissionRejected identifies a complete access denial on a retained protected session.
 	ErrPermissionRejected = errors.New("complete LDAP permission rejection on retained session")
 )
 
+// PagingPolicy controls whether a complete search requests paging.
 type PagingPolicy uint8
 
 const (
+	// PagingAutomatic uses managed paging for searches that can return multiple entries.
 	PagingAutomatic PagingPolicy = iota
+	// PagingUnpaged requests a complete result without a paging control.
 	PagingUnpaged
 )
 
@@ -42,6 +47,7 @@ type Profile struct {
 	KeepPermissionRejectedSession bool
 }
 
+// DefaultProfile returns the finite defaults for a complete read.
 func DefaultProfile() Profile {
 	return Profile{
 		PageSize: 256, MaxEntries: 1000, MaxBytes: 16 << 20,
@@ -49,8 +55,25 @@ func DefaultProfile() Profile {
 	}
 }
 
+// NormalizeProfile fills default bounds and validates the resulting policy.
 func NormalizeProfile(profile Profile) (Profile, error) {
 	defaults := DefaultProfile()
+	if err := normalizeReadBounds(&profile, defaults); err != nil {
+		return Profile{}, err
+	}
+	if profile.OperationTimeout == 0 {
+		profile.OperationTimeout = defaults.OperationTimeout
+	}
+	if profile.OperationTimeout <= 0 || profile.OperationTimeout > 5*time.Minute {
+		return Profile{}, fmt.Errorf("%w: OperationTimeout must be positive and at most five minutes", ErrInvalidProfile)
+	}
+	if err := normalizePageSize(&profile, defaults.PageSize); err != nil {
+		return Profile{}, err
+	}
+	return profile, nil
+}
+
+func normalizeReadBounds(profile *Profile, defaults Profile) error {
 	fields := []struct {
 		name               string
 		value              *int
@@ -67,39 +90,39 @@ func NormalizeProfile(profile Profile) (Profile, error) {
 			*field.value = field.fallback
 		}
 		if *field.value < field.min || *field.value > field.max {
-			return Profile{}, fmt.Errorf("%w: %s must be %d..%d", ErrInvalidProfile, field.name, field.min, field.max)
+			return fmt.Errorf("%w: %s must be %d..%d", ErrInvalidProfile, field.name, field.min, field.max)
 		}
 	}
-	if profile.OperationTimeout == 0 {
-		profile.OperationTimeout = defaults.OperationTimeout
-	}
-	if profile.OperationTimeout <= 0 || profile.OperationTimeout > 5*time.Minute {
-		return Profile{}, fmt.Errorf("%w: OperationTimeout must be positive and at most five minutes", ErrInvalidProfile)
-	}
+	return nil
+}
+
+func normalizePageSize(profile *Profile, defaultPageSize int) error {
 	switch profile.Paging {
 	case PagingAutomatic:
 		if profile.PageSize == 0 {
-			profile.PageSize = min(defaults.PageSize, profile.MaxEntries)
+			profile.PageSize = min(defaultPageSize, profile.MaxEntries)
 		}
 		if profile.PageSize < 1 || profile.PageSize > 4096 || profile.PageSize > profile.MaxEntries {
-			return Profile{}, fmt.Errorf("%w: PageSize must be 1..4096 and not exceed MaxEntries", ErrInvalidProfile)
+			return fmt.Errorf("%w: PageSize must be 1..4096 and not exceed MaxEntries", ErrInvalidProfile)
 		}
 	case PagingUnpaged:
 		if profile.PageSize != 0 {
-			return Profile{}, fmt.Errorf("%w: unpaged policy requires PageSize zero", ErrInvalidProfile)
+			return fmt.Errorf("%w: unpaged policy requires PageSize zero", ErrInvalidProfile)
 		}
 	default:
-		return Profile{}, fmt.Errorf("%w: unknown paging policy", ErrInvalidProfile)
+		return fmt.Errorf("%w: unknown paging policy", ErrInvalidProfile)
 	}
-	return profile, nil
+	return nil
 }
 
 type profileKey struct{}
 
+// WithProfile carries a read profile to downstream projection code.
 func WithProfile(ctx context.Context, profile Profile) context.Context {
 	return context.WithValue(ctx, profileKey{}, profile)
 }
 
+// ProjectionLimit returns the maximum attributes per entry for the read.
 func ProjectionLimit(ctx context.Context) int {
 	if profile, ok := ctx.Value(profileKey{}).(Profile); ok {
 		return profile.MaxAttributes
@@ -107,6 +130,7 @@ func ProjectionLimit(ctx context.Context) int {
 	return DefaultProfile().MaxAttributes
 }
 
+// HasProfile reports whether the context carries an explicit read profile.
 func HasProfile(ctx context.Context) bool {
 	_, ok := ctx.Value(profileKey{}).(Profile)
 	return ok
