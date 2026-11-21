@@ -2,9 +2,22 @@ package main
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
+
+func TestQualificationFailurePreservesCauseAndText(t *testing.T) {
+	t.Parallel()
+	const detail = "closed owner admitted work:"
+	withCause := qualificationFailure(detail, context.Canceled)
+	if !errors.Is(withCause, context.Canceled) || withCause.Error() != detail+" context canceled" {
+		t.Fatalf("unexpected failure with cause: %v", withCause)
+	}
+	if withoutCause := qualificationFailure(detail, nil); withoutCause.Error() != detail+" <nil>" {
+		t.Fatalf("unexpected failure without cause: %v", withoutCause)
+	}
+}
 
 func TestNativeDNSQualificationMatrix(t *testing.T) {
 	report, err := runDNSQualification()

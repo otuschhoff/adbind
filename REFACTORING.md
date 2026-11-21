@@ -2656,6 +2656,13 @@ instead of panicking, and stdout write failures are reported. The
 consumer race tests, standalone DNS and ADDNS contracts, and Windows
 test compilation passed.
 
+DNS qualification result validation removed four forced type assertions
+and eight diagnostics that discarded error causes. Failure messages
+retain their original text, and non-nil causes are available through
+the error chain. The exact qualification matrix passed under race
+detection. Uncapped consumer lint fell from 53 to 41 findings on both
+Linux and Windows amd64.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

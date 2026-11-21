@@ -218,20 +218,31 @@ func checkDNSResult(result dns.Result, server int, records int) error {
 		result.Message.Questions[0].Class != dnsmessage.ClassINET {
 		return errors.New("qualification returned an invalid recursive A response")
 	}
-	for _, record := range result.Message.Answers {
-		if _, ok := record.Body.(*dnsmessage.AResource); !ok || record.Header.Type != dnsmessage.TypeA ||
+	var racingAddresses [2][4]byte
+	for index, record := range result.Message.Answers {
+		address, ok := record.Body.(*dnsmessage.AResource)
+		if !ok || address == nil || record.Header.Type != dnsmessage.TypeA ||
 			record.Header.Class != dnsmessage.ClassINET || !strings.EqualFold(record.Header.Name.String(), result.Message.Questions[0].Name.String()) {
 			return errors.New("qualification returned non-A data")
 		}
+		if records == 2 {
+			racingAddresses[index] = address.A
+		}
 	}
 	if records == 2 {
-		first := result.Message.Answers[0].Body.(*dnsmessage.AResource).A
-		second := result.Message.Answers[1].Body.(*dnsmessage.AResource).A
+		first, second := racingAddresses[0], racingAddresses[1]
 		if first != [4]byte{198, 51, 100, second[3]} || second != [4]byte{203, 0, 113, first[3]} {
 			return errors.New("racing returned a modified or merged RRset")
 		}
 	}
 	return nil
+}
+
+func qualificationFailure(message string, cause error) error {
+	if cause == nil {
+		return errors.New(message + " <nil>")
+	}
+	return fmt.Errorf("%s %w", message, cause)
 }
 
 func runDNSQualification() (report dnsQualificationReport, err error) {
@@ -297,7 +308,10 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		if err := checkDNSResult(result, 1, 1); err != nil {
 			return sampleOutcome{}, err
 		}
-		address := result.Message.Answers[0].Body.(*dnsmessage.AResource).A
+		address, addressErr := firstIPv4Answer(result.Message.Answers)
+		if addressErr != nil {
+			return sampleOutcome{}, addressErr
+		}
 		if address == previous {
 			return sampleOutcome{}, errors.New("warm core answer was reused")
 		}
@@ -309,7 +323,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 	if err := measureDNS(&report, fixture, "core.negative", qualificationSamples, func() (sampleOutcome, error) {
 		result, err := core.Query(ctx, "absent.example", dnsmessage.TypeA)
 		if !errors.Is(err, dns.ErrNotFound) || result.Message != nil {
-			return sampleOutcome{}, fmt.Errorf("unproved or successful negative: %v", err)
+			return sampleOutcome{}, qualificationFailure("unproved or successful negative:", err)
 		}
 		return sampleOutcome{expectedErrors: 1}, nil
 	}); err != nil {
@@ -377,7 +391,10 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		if err := checkDNSResult(result, 1, 1); err != nil {
 			return sampleOutcome{}, err
 		}
-		address := result.Message.Answers[0].Body.(*dnsmessage.AResource).A
+		address, addressErr := firstIPv4Answer(result.Message.Answers)
+		if addressErr != nil {
+			return sampleOutcome{}, addressErr
+		}
 		if address == previous {
 			return sampleOutcome{}, errors.New("warm facade answer was reused")
 		}
@@ -389,7 +406,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 	if err := measureDNS(&report, fixture, "facade.refresh", qualificationSamples, func() (sampleOutcome, error) {
 		result, err := ad.Refresh(ctx)
 		if err != nil || result.Qualified != 1 || result.LastProbes != 1 || !result.MembershipComplete {
-			return sampleOutcome{}, fmt.Errorf("incomplete explicit refresh: %+v %v", result, err)
+			return sampleOutcome{}, qualificationFailure(fmt.Sprintf("incomplete explicit refresh: %+v", result), err)
 		}
 		return sampleOutcome{}, nil
 	}); err != nil {
@@ -402,7 +419,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		fixture.configure([]int{member}, true)
 		topology, err := ad.Refresh(ctx)
 		if err != nil || len(topology.Servers) != 1 || topology.Servers[0].Address != qualificationServers()[member-1] {
-			return sampleOutcome{}, fmt.Errorf("membership replacement: %+v %v", topology, err)
+			return sampleOutcome{}, qualificationFailure(fmt.Sprintf("membership replacement: %+v", topology), err)
 		}
 		token := topology.Servers[0].Token
 		if prior, found := tokens[member]; found && prior == token {
@@ -446,7 +463,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 			case result := <-done:
 				if !errors.Is(result.err, dns.ErrTopologyChanged) || result.result.Message != nil ||
 					errors.Is(result.err, dns.ErrNotFound) {
-					return sampleOutcome{}, fmt.Errorf("late retired %s reply published: %+v %v", name, result.result, result.err)
+					return sampleOutcome{}, qualificationFailure(fmt.Sprintf("late retired %s reply published: %+v", name, result.result), result.err)
 				}
 			case <-ctx.Done():
 				return sampleOutcome{}, ctx.Err()
@@ -469,7 +486,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		topology, err := client.Refresh(ctx)
 		if !errors.Is(err, dns.ErrUnavailable) || topology.Qualified != 1 || topology.Unverified != 1 || len(topology.Servers) != 1 ||
 			topology.Servers[0].Address != qualificationServers()[0] {
-			return outcome, fmt.Errorf("nonrecursive candidate was qualified: %+v %v", topology, err)
+			return outcome, qualificationFailure(fmt.Sprintf("nonrecursive candidate was qualified: %+v", topology), err)
 		}
 		result, err := client.Query(ctx, "filtered.example", dnsmessage.TypeA)
 		if err != nil {
@@ -518,7 +535,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		report.AdmissionDataSlots = snapshot.ActiveOperations
 		result, err := draining.Query(work, "warm.example", dnsmessage.TypeA)
 		if !errors.Is(err, dns.ErrCapacity) || result.Message != nil {
-			return sampleOutcome{}, fmt.Errorf("excess data admission: %+v %v", result, err)
+			return sampleOutcome{}, qualificationFailure(fmt.Sprintf("excess data admission: %+v", result), err)
 		}
 		closeCtx, closeCancel := context.WithTimeout(context.Background(), time.Second)
 		started := time.Now()
@@ -530,7 +547,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		}
 		for range 3 {
 			if err := <-results; !errors.Is(err, dns.ErrClosed) {
-				return sampleOutcome{}, fmt.Errorf("shutdown lost closed cause: %v", err)
+				return sampleOutcome{}, qualificationFailure("shutdown lost closed cause:", err)
 			}
 		}
 		snapshot = draining.Snapshot()
@@ -542,7 +559,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		}
 		result, err = draining.Query(work, "warm.example", dnsmessage.TypeA)
 		if !errors.Is(err, dns.ErrClosed) || result.Message != nil {
-			return sampleOutcome{}, fmt.Errorf("closed owner admitted work: %v", err)
+			return sampleOutcome{}, qualificationFailure("closed owner admitted work:", err)
 		}
 		return sampleOutcome{expectedErrors: 5, drainNS: drainNS}, nil
 	}); err != nil {
