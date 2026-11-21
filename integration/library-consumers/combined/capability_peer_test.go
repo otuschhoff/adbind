@@ -184,22 +184,10 @@ func (peer *capabilityPeer) serve(raw net.Conn) {
 	}
 	stream := raw
 	if peer.protection == "tls" {
-		request, err := ber.ReadPacket(stream)
-		if err != nil {
+		stream = peer.startTLS(raw)
+		if stream == nil {
 			return
 		}
-		if request.Children[1].Tag != ldap.ApplicationExtendedRequest {
-			peer.t.Error("expected synthetic StartTLS request")
-			return
-		}
-		if _, err := stream.Write(capabilityResult(request.Children[0].Value.(int64), ldap.ApplicationExtendedResponse, 0, "", nil)); err != nil {
-			return
-		}
-		secure := tls.Server(raw, peer.tls)
-		if err := secure.Handshake(); err != nil {
-			return
-		}
-		stream = secure
 	}
 	for step, token := range []string{"mutual", "layers", ""} {
 		request, err := ber.ReadPacket(stream)
@@ -214,7 +202,12 @@ func (peer *capabilityPeer) serve(raw net.Conn) {
 		if step == 2 {
 			code = 0
 		}
-		if _, err := stream.Write(capabilityResult(request.Children[0].Value.(int64), ldap.ApplicationBindResponse, code, token, nil)); err != nil {
+		id, ok := request.Children[0].Value.(int64)
+		if !ok {
+			peer.t.Error("expected integer synthetic SASL message ID")
+			return
+		}
+		if _, err := stream.Write(capabilityResult(id, ldap.ApplicationBindResponse, code, token, nil)); err != nil {
 			return
 		}
 	}
@@ -252,6 +245,30 @@ func (peer *capabilityPeer) serve(raw net.Conn) {
 	}
 }
 
+func (peer *capabilityPeer) startTLS(raw net.Conn) net.Conn {
+	request, err := ber.ReadPacket(raw)
+	if err != nil {
+		return nil
+	}
+	if request.Children[1].Tag != ldap.ApplicationExtendedRequest {
+		peer.t.Error("expected synthetic StartTLS request")
+		return nil
+	}
+	id, ok := request.Children[0].Value.(int64)
+	if !ok {
+		peer.t.Error("expected integer synthetic StartTLS message ID")
+		return nil
+	}
+	if _, err := raw.Write(capabilityResult(id, ldap.ApplicationExtendedResponse, 0, "", nil)); err != nil {
+		return nil
+	}
+	secure := tls.Server(raw, peer.tls)
+	if err := secure.Handshake(); err != nil {
+		return nil
+	}
+	return secure
+}
+
 func (peer *capabilityPeer) read(stream net.Conn) (*ber.Packet, error) {
 	if peer.protection != "gss_seal" {
 		return ber.ReadPacket(stream)
@@ -275,7 +292,10 @@ func (peer *capabilityPeer) read(stream net.Conn) (*ber.Packet, error) {
 }
 
 func (peer *capabilityPeer) reply(request *ber.Packet) ([]byte, error) {
-	id := request.Children[0].Value.(int64)
+	id, ok := request.Children[0].Value.(int64)
+	if !ok {
+		return nil, errors.New("expected integer synthetic search message ID")
+	}
 	query := request.Children[1]
 	filter, err := ldap.DecompileFilter(query.Children[6])
 	if err != nil {

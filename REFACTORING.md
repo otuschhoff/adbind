@@ -2616,6 +2616,20 @@ qualify the full targets. The DNS and combined consumer targets stopped
 at blocking lint (54 and 29 findings respectively); their race tests
 passed when run directly. No gate was changed or marked green.
 
+Running the three incomplete targets sequentially with the existing
+timeouts cleared both fixed `sdk-race` seeds. Root `shuffle` still
+reported package timeouts and LDAP setup and DNS lifecycle test
+failures; `sdk-shuffle` timed out in `ad/adclient`. The named LDAP, DNS,
+and SDK TLS tests passed focused race reruns. This did not qualify
+either shuffle target.
+
+The combined consumer capability fixtures cleared ten uncapped Linux
+findings without changing successful exchanges or admission and
+observation assertions. Linux and Windows amd64 both reported zero
+findings in the test files and 27 remaining findings in the command
+and module manifest. The combined consumer race tests, Windows test
+compilation, and standalone consumer contract passed.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

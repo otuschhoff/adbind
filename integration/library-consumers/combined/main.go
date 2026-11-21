@@ -1,3 +1,4 @@
+// The combined consumer checks how the public DNS, Kerberos, and LDAP APIs work together.
 package main
 
 import (
