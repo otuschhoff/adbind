@@ -3,6 +3,7 @@ package dnsname
 
 import "strings"
 
+// Label reports whether value is a lowercase ASCII DNS routing label.
 func Label(value string) bool {
 	if len(value) == 0 || len(value) > 63 || value[0] == '-' || value[len(value)-1] == '-' {
 		return false
@@ -15,6 +16,7 @@ func Label(value string) bool {
 	return true
 }
 
+// Valid reports whether value is a lowercase ASCII DNS routing name without a trailing dot.
 func Valid(value string) bool {
 	if len(value) == 0 || len(value) > 253 {
 		return false

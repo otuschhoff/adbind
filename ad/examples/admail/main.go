@@ -30,6 +30,7 @@ type cleanupError struct{ cause error }
 func (err *cleanupError) Error() string { return "recipient cleanup failed: " + err.cause.Error() }
 func (err *cleanupError) Unwrap() error { return err.cause }
 
+//nolint:nonamedreturns // Deferred cleanup must suppress a successful value and retain both causes on failure.
 func lookup(ctx context.Context, owner recipientClient, account string) (value string, resultErr error) {
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -41,9 +42,9 @@ func lookup(ctx context.Context, owner recipientClient, account string) (value s
 	}()
 	user, err := directory.NewUsers(owner).FindBySAM(ctx, account)
 	if err != nil {
-		return "", err
+		return "", err //nolint:wrapcheck // Preserve the CLI diagnostic and error classification.
 	}
-	return user.CanonicalMail()
+	return user.CanonicalMail() //nolint:wrapcheck // Preserve the CLI diagnostic and error classification.
 }
 
 func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) int {
@@ -90,8 +91,8 @@ func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) 
 	defer cancel()
 	value, err := lookup(work, owner, flags.Arg(0))
 	if err == nil {
-		if _, err := fmt.Fprintln(output, value); err != nil {
-			_, _ = fmt.Fprintln(diagnostic, err)
+		if _, writeErr := fmt.Fprintln(output, value); writeErr != nil {
+			_, _ = fmt.Fprintln(diagnostic, writeErr)
 			return 75
 		}
 		return 0

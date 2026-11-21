@@ -32,12 +32,23 @@ func TestSnapshotAndBodyBounds(t *testing.T) {
 		t.Fatal("node threshold changed")
 	}
 	nested := []byte{4, 0}
-	for depth := 1; depth <= 8; depth++ {
-		nested = append([]byte{0x30, byte(len(nested))}, nested...)
+	for depth, length := 1, byte(2); depth <= 8; depth, length = depth+1, length+2 {
+		nested = append([]byte{0x30, length}, nested...)
 		err := Validate(nested)
 		if (err != nil) != (depth == 8) {
 			t.Fatalf("nesting threshold changed at %d: %v", depth, err)
 		}
+	}
+}
+
+func TestBoundedLengthAndNodePrecedence(t *testing.T) {
+	t.Parallel()
+	body := []byte{4, 0x84, 0xff, 0xff, 0xff, 0xff}
+	if err := BoundedWithLimit(body, 1); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("maximum declared length: got %v, want unexpected EOF", err)
+	}
+	if err := BoundedWithLimit(body, 0); err == nil || err.Error() != "upstream LDAP BER node limit exceeded" {
+		t.Fatalf("exhausted node budget: got %v, want node limit error", err)
 	}
 }
 

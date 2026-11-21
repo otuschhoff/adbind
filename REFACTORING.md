@@ -2557,6 +2557,20 @@ release contracts, Linux and Windows vet, and Windows test compilation.
 Native Windows tests were not run. Uncapped SDK lint reports 41 findings
 per target outside the fixture; the lint gate is unchanged.
 
+#### SDK lint cleanup complete
+
+The final SDK batch cleared 41 findings per target across shared work,
+bounded BER validation, Kerberos identity and keytab helpers, peer metadata,
+DNS names, operation budgets, and the admail example. The public API and
+blocking analyzer configuration are unchanged. The BER regression checks
+that a maximum-width declared length is rejected as truncated and that an
+exhausted node budget still takes precedence.
+
+Uncapped whole-SDK lint reports zero findings on Linux and Windows amd64.
+Full offline Linux normal and race tests, consumer and release contracts,
+Linux and Windows vet, and the Windows build and test compilation passed.
+Native Windows tests were not run.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
