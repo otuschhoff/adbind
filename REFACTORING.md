@@ -2410,6 +2410,13 @@ native Linux tests. All 111 Linux and 179 Windows amd64 blocking
 transport findings are cleared. Whole-SDK lint has 707 Linux and 833
 Windows findings remaining outside the package.
 
+The optional GSSAPI binder cleared eight blocking findings on Linux and
+Windows amd64. It still borrows credentials, transfers the security
+context to the LDAP session, and returns the original errors. Local lint
+exceptions preserve the binder interface and error identity. The
+whole-SDK lint scan now reports 699 Linux and 825 Windows findings, none
+in the binder package.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

@@ -12,10 +12,13 @@ import (
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
+// Binder creates LDAP security contexts from a borrowed Kerberos credential owner.
 type Binder struct {
 	credentials *kerberos.Credentials
 	realm       string
 }
+
+var _ adldap.Binder = (*Binder)(nil)
 
 // New borrows the credential owner and never closes it.
 func New(credentials *kerberos.Credentials, realm string) (*Binder, error) {
@@ -25,14 +28,19 @@ func New(credentials *kerberos.Credentials, realm string) (*Binder, error) {
 	return &Binder{credentials: credentials, realm: strings.ToUpper(realm)}, nil
 }
 
+// SPN returns the LDAP service principal for host without acquiring credentials.
 func (binder *Binder) SPN(host string) (string, error) {
-	return krbidentity.LDAPService(host, binder.realm)
+	return krbidentity.LDAPService(host, binder.realm) //nolint:wrapcheck // Preserve the service principal validation error.
 }
 
 type security struct{ kerberos.SecurityContext }
 
 func (*security) ConfirmBind() error { return nil }
 
+// NewContext acquires a credential lease and creates a security context for the
+// LDAP session to own. If state is non-nil, it provides TLS channel binding.
+//
+//nolint:ireturn // The LDAP binder interface requires this return type.
 func (binder *Binder) NewContext(ctx context.Context, host string, state *tls.ConnectionState) (adldap.SecurityContext, error) {
 	spn, err := binder.SPN(host)
 	if err != nil {
@@ -40,12 +48,12 @@ func (binder *Binder) NewContext(ctx context.Context, host string, state *tls.Co
 	}
 	lease, err := binder.credentials.Acquire(ctx)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve credential acquisition and cancellation errors.
 	}
 	defer lease.Release()
 	identity, err := lease.Identity()
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the credential owner's lease error.
 	}
 	if binder.realm != "" && binder.realm != identity.Realm {
 		return nil, fmt.Errorf("LDAP and credential source realms differ")
@@ -55,7 +63,7 @@ func (binder *Binder) NewContext(ctx context.Context, host string, state *tls.Co
 	}
 	value, err := lease.NewSecurityContextWithTLS(ctx, spn, state)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the underlying Kerberos or channel binding error.
 	}
 	return &security{value}, nil
 }
