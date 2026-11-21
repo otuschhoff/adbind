@@ -2365,6 +2365,13 @@ invalidation or discovery host policy. The public API and blocking
 lint policy are unchanged. Local exceptions retain exact owner and
 context errors and limit a test fixture to the address families it models.
 
+The Netlogon discovery follow-up cleared all 31 baseline findings on
+Linux and Windows amd64. Address validation, the single UDP exchange,
+and BER/EX parsing are separated without changing reply validation,
+cancellation, or the public API. Local exceptions preserve the
+historical `DnsDomainName` field and error identity, and distinguish
+LDAP application tags from BER universal tags.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

@@ -2,6 +2,7 @@ package netlogon
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -221,9 +222,9 @@ func TestCLDAPCompressionChainsAndHighOffsets(t *testing.T) {
 		t.Fatalf("valid pointer chain rejected: %+v %v", response, err)
 	}
 	data := bytes.Clone(chain[:24])
-	for index, length := range []int{63, 63, 63, 40} {
-		data = append(data, byte(length))
-		data = append(data, bytes.Repeat([]byte{byte('a' + index)}, length)...)
+	for index, length := range []byte{63, 63, 63, 40} {
+		data = append(data, length)
+		data = append(data, bytes.Repeat([]byte{byte('a' + index)}, int(length))...)
 	}
 	data = append(data, 0, 0xc0, 24, 3, 'd', 'c', '1', 0xc0, 24)
 	data = append(data, cldapEXFixture(t)[49:72]...)
@@ -231,7 +232,10 @@ func TestCLDAPCompressionChainsAndHighOffsets(t *testing.T) {
 	if siteOffset <= 255 {
 		t.Fatal("control failed to exercise a two-byte compression offset")
 	}
-	data = append(data, 0xc0|byte(siteOffset>>8), byte(siteOffset))
+	if siteOffset > 0x3fff {
+		t.Fatal("site offset exceeds compression pointer range")
+	}
+	data = binary.BigEndian.AppendUint16(data, 0xc000|uint16(siteOffset&0x3fff))
 	data = append(data, cldapEXFixture(t)[74:]...)
 	response, err = parseNetlogonResponse(data)
 	if err != nil || response.ServerSite != "Site-A" || response.ClientSite != "Site-A" ||
