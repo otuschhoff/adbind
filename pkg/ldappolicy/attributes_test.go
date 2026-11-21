@@ -11,12 +11,12 @@ func TestSensitiveAttributesCoverOptionsAndPasswordFamilies(t *testing.T) {
 			t.Fatal("sensitive attribute permitted", name)
 		}
 	}
-	for _, name := range []string{"cn", "sAMAccountName", "member", "memberOf"} {
+	for _, name := range []string{"cn", "sAMAccountName", "member", "memberOf", "a", "a0", "a-"} {
 		if SensitiveAttribute(name) || !AttributeName(strings.ToLower(name)) {
 			t.Fatal("identity attribute rejected", name)
 		}
 	}
-	for _, name := range []string{"", "*", "+", "1.1", "cn;binary", "cn value"} {
+	for _, name := range []string{"", "*", "+", "1.1", "0a", "-a", "CN", "cn\u00e9", "cn;binary", "cn value"} {
 		if AttributeName(name) {
 			t.Fatal("invalid policy attribute accepted", name)
 		}

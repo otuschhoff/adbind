@@ -1,3 +1,4 @@
+// Package ldappolicy validates and classifies LDAP attribute names.
 package ldappolicy
 
 import (
@@ -5,11 +6,16 @@ import (
 	"strings"
 )
 
+// AttributeName reports whether name is a lowercase ASCII descriptor, without LDAP options.
 func AttributeName(name string) bool {
 	for index, char := range name {
-		if !((char >= 'a' && char <= 'z') || (index > 0 && ((char >= '0' && char <= '9') || char == '-'))) {
-			return false
+		if char >= 'a' && char <= 'z' {
+			continue
 		}
+		if index > 0 && (char >= '0' && char <= '9' || char == '-') {
+			continue
+		}
+		return false
 	}
 	return name != ""
 }
@@ -36,6 +42,8 @@ func DNAttributeType(value string) bool {
 	return true
 }
 
+// SensitiveAttribute reports whether policy treats the base attribute as sensitive,
+// ignoring case and any LDAP options.
 func SensitiveAttribute(name string) bool {
 	name = strings.ToLower(strings.SplitN(name, ";", 2)[0])
 	if strings.HasPrefix(name, "mslaps-") && strings.Contains(name, "password") {
