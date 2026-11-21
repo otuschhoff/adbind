@@ -19,7 +19,7 @@ func TestHealthBackoffProbeRecoveryAndGeneration(t *testing.T) {
 		t.Fatal("initial attempt refused")
 	}
 	router.FinishAttempt(attempt, syscall.ECONNRESET)
-	if _, ok := router.BeginAttempt("dc.test", DCRoleLDAP); ok {
+	if _, admitted := router.BeginAttempt("dc.test", DCRoleLDAP); admitted {
 		t.Fatal("backoff bypassed")
 	}
 	now = now.Add(250 * time.Millisecond)
@@ -27,7 +27,7 @@ func TestHealthBackoffProbeRecoveryAndGeneration(t *testing.T) {
 	if !ok {
 		t.Fatal("probe refused")
 	}
-	if _, ok := router.BeginAttempt("dc.test", DCRoleLDAP); ok {
+	if _, admitted := router.BeginAttempt("dc.test", DCRoleLDAP); admitted {
 		t.Fatal("concurrent probe admitted")
 	}
 	router.FinishAttempt(probe, nil)
@@ -75,7 +75,7 @@ func TestDiscoveryIsCoalescedAndCancelingWaiterDoesNotPoisonIt(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := router.discover(ctx, fn); err != context.Canceled {
+	if err := router.discover(ctx, fn); err != context.Canceled { //nolint:errorlint // Require the cancellation sentinel itself, not a wrapped error.
 		t.Fatalf("canceled waiter: %v", err)
 	}
 	var workers sync.WaitGroup
@@ -140,14 +140,19 @@ func TestHealthSiteAndSRVOrdering(t *testing.T) {
 	router := NewRouter()
 	router.srvDraw = func(int) int { return 0 }
 	router.mu.Lock()
-	for _, host := range []string{"low.test", "weighted.test", "remote.test"} {
-		entry := router._ensureEntry(host)
+	for _, fixture := range []struct {
+		host string
+		pref srvPreference
+	}{
+		{host: "low.test", pref: srvPreference{priority: 20, weight: 100}},
+		{host: "weighted.test", pref: srvPreference{priority: 10, weight: 20}},
+		{host: "remote.test", pref: srvPreference{priority: 10, weight: 1}},
+	} {
+		entry := router._ensureEntry(fixture.host)
 		entry.dc.Roles = DCRoleLDAP
-		entry.preferences = map[DCRole]srvPreference{DCRoleLDAP: {priority: 10, weight: 1}}
-		entry.localSite = host != "remote.test"
+		entry.preferences = map[DCRole]srvPreference{DCRoleLDAP: fixture.pref}
+		entry.localSite = fixture.host != "remote.test"
 	}
-	router.entries["weighted.test"].preferences[DCRoleLDAP] = srvPreference{priority: 10, weight: 20}
-	router.entries["low.test"].preferences[DCRoleLDAP] = srvPreference{priority: 20, weight: 100}
 	router.mu.Unlock()
 	if got := router.GetAllDCsWithRole(DCRoleLDAP); got[0].FQDN != "weighted.test" {
 		t.Fatalf("SRV/site ordering: %v", got)
@@ -163,12 +168,17 @@ func TestHealthSiteAndSRVOrdering(t *testing.T) {
 
 func TestSRVWeightIsRelativeNotPermanentPinning(t *testing.T) {
 	router := NewRouter()
-	for _, host := range []string{"heavy.test", "light.test"} {
-		entry := router._ensureEntry(host)
+	for _, fixture := range []struct {
+		host   string
+		weight uint16
+	}{
+		{host: "heavy.test", weight: 20},
+		{host: "light.test", weight: 1},
+	} {
+		entry := router._ensureEntry(fixture.host)
 		entry.dc.Roles = DCRoleLDAP
-		entry.preferences = map[DCRole]srvPreference{DCRoleLDAP: {weight: 1}}
+		entry.preferences = map[DCRole]srvPreference{DCRoleLDAP: {weight: fixture.weight}}
 	}
-	router.entries["heavy.test"].preferences[DCRoleLDAP] = srvPreference{weight: 20}
 	router.srvDraw = func(int) int { return 0 }
 	if got, _ := router.GetDCWithRole(DCRoleLDAP); got.FQDN != "heavy.test" {
 		t.Fatal("weighted first interval lost")

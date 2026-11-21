@@ -19,6 +19,7 @@ import (
 // DCRole represents different roles/capabilities a domain controller can fulfill
 type DCRole uint32
 
+// Domain controller role flags, which can be combined in a DCRole mask.
 const (
 	DCRoleLDAP     DCRole = 1 << iota // LDAP directory service
 	DCRoleKRB                         // Kerberos KDC
@@ -97,6 +98,7 @@ func (dc DC) clone() *DC {
 	return &dc
 }
 
+// TopologySnapshot reports the router's DCs at a particular topology generation.
 type TopologySnapshot struct {
 	Generation uint64
 	DCs        []DC
@@ -177,16 +179,17 @@ func NewRouter(options ...Options) *Router {
 	}
 }
 
+// Fork copies the router's topology into a new router without its callbacks or health history.
 func (r *Router) Fork() *Router {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	copy := NewRouter(r.options)
-	copy.domain, copy.localSiteName, copy.debug = r.domain, r.localSiteName, r.debug
-	copy.order = append([]string(nil), r.order...)
-	copy.topologyGeneration, copy.domainAuthoritative = r.topologyGeneration, r.domainAuthoritative
-	copy.domainHosts = make(map[string]bool, len(r.domainHosts))
+	fork := NewRouter(r.options)
+	fork.domain, fork.localSiteName, fork.debug = r.domain, r.localSiteName, r.debug
+	fork.order = append([]string(nil), r.order...)
+	fork.topologyGeneration, fork.domainAuthoritative = r.topologyGeneration, r.domainAuthoritative
+	fork.domainHosts = make(map[string]bool, len(r.domainHosts))
 	for host, known := range r.domainHosts {
-		copy.domainHosts[host] = known
+		fork.domainHosts[host] = known
 	}
 
 	for host, entry := range r.entries {
@@ -196,9 +199,9 @@ func (r *Router) Fork() *Router {
 		for role, preference := range entry.preferences {
 			cloned.preferences[role] = preference
 		}
-		copy.entries[host] = &cloned
+		fork.entries[host] = &cloned
 	}
-	return copy
+	return fork
 }
 
 // SeedProtectedLDAP pins metadata already verified by the generation's
@@ -212,6 +215,7 @@ func (r *Router) SeedProtectedLDAP(dc DC) {
 	r.publishTopology()
 }
 
+// RoutingIdentity returns a snapshot of routing metadata, independent of health history.
 func (r *Router) RoutingIdentity() any {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -227,6 +231,9 @@ func (r *Router) RoutingIdentity() any {
 	entries := make([]endpoint, 0, len(r.entries))
 	for _, dc := range r.collect(func(*dcEntry) bool { return true }) {
 		entry := r.entries[strings.ToLower(dc.FQDN)]
+		if entry == nil {
+			continue
+		}
 		policies := make(map[DCRole]preference, len(entry.preferences))
 		for role, policy := range entry.preferences {
 			policies[role] = preference{policy.priority, policy.weight}
@@ -259,18 +266,21 @@ func (r *Router) debugLoggingEnabled() bool {
 
 // Event callback registration methods
 
+// SetOnDcAdd replaces the callback for newly discovered DCs.
 func (r *Router) SetOnDcAdd(cb OnDcAdd) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcAdd = cb
 }
 
+// SetOnDcRemove replaces the callback for removed DCs.
 func (r *Router) SetOnDcRemove(cb OnDcRemove) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRemove = cb
 }
 
+// SetOnDcRoleAddLDAP replaces the primary LDAP role-add callback, leaving subscribers intact.
 func (r *Router) SetOnDcRoleAddLDAP(cb OnDcRoleAddLDAP) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -323,30 +333,35 @@ func (r *Router) AddOnDcRoleAddKRB(cb OnDcRoleAddKRB) func() {
 	}
 }
 
+// SetOnDcRoleRemoveLDAP replaces the callback for LDAP role removal.
 func (r *Router) SetOnDcRoleRemoveLDAP(cb OnDcRoleRemoveLDAP) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRoleRemoveLDAP = cb
 }
 
+// SetOnDcRoleAddKRB replaces the primary Kerberos role-add callback, leaving subscribers intact.
 func (r *Router) SetOnDcRoleAddKRB(cb OnDcRoleAddKRB) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRoleAddKRB = cb
 }
 
+// SetOnDcRoleRemoveKRB replaces the callback for Kerberos role removal.
 func (r *Router) SetOnDcRoleRemoveKRB(cb OnDcRoleRemoveKRB) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRoleRemoveKRB = cb
 }
 
+// SetOnDcRoleAddDNS replaces the callback for DNS role addition.
 func (r *Router) SetOnDcRoleAddDNS(cb OnDcRoleAddDNS) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRoleAddDNS = cb
 }
 
+// SetOnDcRoleRemoveDNS replaces the callback for DNS role removal.
 func (r *Router) SetOnDcRoleRemoveDNS(cb OnDcRoleRemoveDNS) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -375,60 +390,79 @@ func (r *Router) markDCRole(host string, role DCRole) {
 	// Make a copy for callback firing
 	dcCopy := entry.dc.clone()
 	debugEnabled := r.debug
-	primaryOnDcRoleAddLDAP := r.onDcRoleAddLDAP
-	primaryOnDcRoleAddKRB := r.onDcRoleAddKRB
-	primaryOnDcRoleAddDNS := r.onDcRoleAddDNS
-	ldapSubs := make([]OnDcRoleAddLDAP, 0, len(r.onDcRoleAddLDAPSub))
-	for _, cb := range r.onDcRoleAddLDAPSub {
-		if cb != nil {
-			ldapSubs = append(ldapSubs, cb)
-		}
-	}
-	krbSubs := make([]OnDcRoleAddKRB, 0, len(r.onDcRoleAddKRBSub))
-	for _, cb := range r.onDcRoleAddKRBSub {
-		if cb != nil {
-			krbSubs = append(krbSubs, cb)
-		}
-	}
+	callbacks := r.roleAddCallbacksLocked()
 	r.mu.Unlock()
 
 	if debugEnabled {
-		if roleChanged {
-			r.logf("debug", "%s Marked DC %s with role: %s (all roles: %s)", r.logPrefix(), host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
-		} else {
-			r.logf("debug", "%s DC %s already has role: %s (all roles: %s)", r.logPrefix(), host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
-			if (role & DCRoleKRB) != 0 {
-				r.logf("debug", "%s Backtrace for duplicate KRB role mark on %s:\n%s", r.logPrefix(), host, strings.TrimSpace(string(debug.Stack())))
-			}
+		r.logRoleMark(host, role, dcCopy.Roles, roleChanged)
+	}
+	if !roleChanged {
+		return
+	}
+	r.persist()
+	r.publishTopology()
+	r.fireRoleAddCallbacks(host, dcCopy, role&^oldRoles, callbacks)
+}
+
+type roleAddCallbacks struct {
+	ldap     OnDcRoleAddLDAP
+	krb      OnDcRoleAddKRB
+	dns      OnDcRoleAddDNS
+	ldapSubs []OnDcRoleAddLDAP
+	krbSubs  []OnDcRoleAddKRB
+}
+
+func (r *Router) roleAddCallbacksLocked() roleAddCallbacks {
+	callbacks := roleAddCallbacks{
+		ldap:     r.onDcRoleAddLDAP,
+		krb:      r.onDcRoleAddKRB,
+		dns:      r.onDcRoleAddDNS,
+		ldapSubs: make([]OnDcRoleAddLDAP, 0, len(r.onDcRoleAddLDAPSub)),
+		krbSubs:  make([]OnDcRoleAddKRB, 0, len(r.onDcRoleAddKRBSub)),
+	}
+	for _, cb := range r.onDcRoleAddLDAPSub {
+		if cb != nil {
+			callbacks.ldapSubs = append(callbacks.ldapSubs, cb)
 		}
 	}
+	for _, cb := range r.onDcRoleAddKRBSub {
+		if cb != nil {
+			callbacks.krbSubs = append(callbacks.krbSubs, cb)
+		}
+	}
+	return callbacks
+}
 
-	// Fire callbacks for roles that were newly added
+func (r *Router) logRoleMark(host string, role, allRoles DCRole, roleChanged bool) {
 	if roleChanged {
-		r.persist()
-		r.publishTopology()
-		// Check which new roles were added
-		if (role&DCRoleLDAP) != 0 && (oldRoles&DCRoleLDAP) == 0 {
-			if primaryOnDcRoleAddLDAP != nil {
-				r.async(func(context.Context) { primaryOnDcRoleAddLDAP(host, dcCopy.clone()) })
-			}
-			for _, cb := range ldapSubs {
-				r.async(func(context.Context) { cb(host, dcCopy.clone()) })
-			}
+		r.logf("debug", "%s Marked DC %s with role: %s (all roles: %s)", r.logPrefix(), host, formatRoleSet(role), formatRoleSet(allRoles))
+		return
+	}
+	r.logf("debug", "%s DC %s already has role: %s (all roles: %s)", r.logPrefix(), host, formatRoleSet(role), formatRoleSet(allRoles))
+	if role&DCRoleKRB != 0 {
+		r.logf("debug", "%s Backtrace for duplicate KRB role mark on %s:\n%s", r.logPrefix(), host, strings.TrimSpace(string(debug.Stack())))
+	}
+}
+
+func (r *Router) fireRoleAddCallbacks(host string, dc *DC, added DCRole, callbacks roleAddCallbacks) {
+	if added&DCRoleLDAP != 0 {
+		if callbacks.ldap != nil {
+			r.async(func(context.Context) { callbacks.ldap(host, dc.clone()) })
 		}
-		if (role&DCRoleKRB) != 0 && (oldRoles&DCRoleKRB) == 0 {
-			if primaryOnDcRoleAddKRB != nil {
-				r.async(func(context.Context) { primaryOnDcRoleAddKRB(host, dcCopy.clone()) })
-			}
-			for _, cb := range krbSubs {
-				r.async(func(context.Context) { cb(host, dcCopy.clone()) })
-			}
+		for _, cb := range callbacks.ldapSubs {
+			r.async(func(context.Context) { cb(host, dc.clone()) })
 		}
-		if (role&DCRoleDNS) != 0 && (oldRoles&DCRoleDNS) == 0 {
-			if primaryOnDcRoleAddDNS != nil {
-				r.async(func(context.Context) { primaryOnDcRoleAddDNS(host, dcCopy.clone()) })
-			}
+	}
+	if added&DCRoleKRB != 0 {
+		if callbacks.krb != nil {
+			r.async(func(context.Context) { callbacks.krb(host, dc.clone()) })
 		}
+		for _, cb := range callbacks.krbSubs {
+			r.async(func(context.Context) { cb(host, dc.clone()) })
+		}
+	}
+	if added&DCRoleDNS != 0 && callbacks.dns != nil {
+		r.async(func(context.Context) { callbacks.dns(host, dc.clone()) })
 	}
 }
 
@@ -451,14 +485,7 @@ func (r *Router) SetLocalSite(site string) {
 // UpdateDomainSRV updates the router with SRV results for all DCs.
 func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]string, error)) {
 	ordered := orderSRV(addrs)
-	hosts := make([]string, 0, len(ordered))
-	for _, addr := range ordered {
-		host := strings.TrimSuffix(addr.Target, ".")
-		if host == "" {
-			continue
-		}
-		hosts = append(hosts, host)
-	}
+	hosts := orderedSRVHosts(ordered)
 	if len(hosts) == 0 {
 		return
 	}
@@ -471,9 +498,6 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 		r.upsert(host, ips)
 		entries = append(entries, strings.ToLower(host))
 	}
-	if len(entries) == 0 {
-		return
-	}
 	seen := make(map[string]struct{})
 	unique := make([]string, 0, len(entries))
 	for _, host := range entries {
@@ -485,40 +509,8 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 	}
 	r.mu.Lock()
 	oldOrder := r.order
-	r.order = unique
-	removed := make([]DC, 0)
-	members := make(map[string]bool, len(unique))
-	for _, host := range unique {
-		members[host] = true
-		r.entries[host].seenAt = r.nowLocked()
-	}
-	priorHosts := r.domainHosts
-	if !r.domainAuthoritative {
-		priorHosts = make(map[string]bool, len(r.entries))
-		for host := range r.entries {
-			priorHosts[host] = true
-		}
-	}
-	for host := range priorHosts {
-		if !members[host] {
-			if entry := r.entries[host]; entry != nil {
-				removed = append(removed, *entry.dc.clone())
-			}
-			delete(r.entries, host)
-		}
-	}
-	r.retireHealthLocked(removed)
-	r.domainHosts = members
-	r.domainAuthoritative = true
-	for _, record := range ordered {
-		host := strings.ToLower(strings.TrimSuffix(record.Target, "."))
-		if entry := r.entries[host]; entry != nil {
-			if entry.preferences == nil {
-				entry.preferences = make(map[DCRole]srvPreference)
-			}
-			entry.preferences[DCRoleLDAP] = srvPreference{record.Priority, record.Weight}
-		}
-	}
+	removed := r.applyDomainOrderLocked(unique)
+	r.updateDomainPreferencesLocked(ordered)
 	onRemove := r.onDcRemove
 	debugEnabled := r.debug
 	r.mu.Unlock()
@@ -539,6 +531,50 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 	}
 }
 
+func (r *Router) applyDomainOrderLocked(hosts []string) []DC {
+	r.order = hosts
+	removed := make([]DC, 0)
+	members := make(map[string]bool, len(hosts))
+	for _, host := range hosts {
+		members[host] = true
+		if entry := r.entries[host]; entry != nil {
+			entry.seenAt = r.nowLocked()
+		}
+	}
+	priorHosts := r.domainHosts
+	if !r.domainAuthoritative {
+		priorHosts = make(map[string]bool, len(r.entries))
+		for host := range r.entries {
+			priorHosts[host] = true
+		}
+	}
+	for host := range priorHosts {
+		if members[host] {
+			continue
+		}
+		if entry := r.entries[host]; entry != nil {
+			removed = append(removed, *entry.dc.clone())
+		}
+		delete(r.entries, host)
+	}
+	r.retireHealthLocked(removed)
+	r.domainHosts = members
+	r.domainAuthoritative = true
+	return removed
+}
+
+func (r *Router) updateDomainPreferencesLocked(ordered []*net.SRV) {
+	for _, record := range ordered {
+		host := strings.ToLower(strings.TrimSuffix(record.Target, "."))
+		if entry := r.entries[host]; entry != nil {
+			if entry.preferences == nil {
+				entry.preferences = make(map[DCRole]srvPreference)
+			}
+			entry.preferences[DCRoleLDAP] = srvPreference{record.Priority, record.Weight}
+		}
+	}
+}
+
 // UpdateSiteSRV updates the router with SRV results for the local site.
 func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV) {
 	r.updateSiteSRV(site, addrs, r.resolve)
@@ -550,7 +586,10 @@ func (r *Router) updateSiteSRV(site string, addrs []*net.SRV, resolve func(strin
 }
 
 func siteSRVHosts(addrs []*net.SRV) []string {
-	ordered := orderSRV(addrs)
+	return orderedSRVHosts(orderSRV(addrs))
+}
+
+func orderedSRVHosts(ordered []*net.SRV) []string {
 	hosts := make([]string, 0, len(ordered))
 	for _, addr := range ordered {
 		host := strings.TrimSuffix(addr.Target, ".")
@@ -672,7 +711,7 @@ func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if role == 0 {
-		return r.collect(func(entry *dcEntry) bool { return true })
+		return r.collect(func(*dcEntry) bool { return true })
 	}
 	result := r.collect(func(entry *dcEntry) bool {
 		if !entry.dc.HasRole(role) {
@@ -684,31 +723,37 @@ func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
 		return true
 	})
 	sort.SliceStable(result, func(first, second int) bool {
-		firstHost, secondHost := strings.ToLower(result[first].FQDN), strings.ToLower(result[second].FQDN)
-		firstState, secondState := r.health[healthKey{firstHost, role}], r.health[healthKey{secondHost, role}]
-		rank := func(state *endpointHealth) int {
-			if state == nil || state.Status == HealthUnknown {
-				return 1
-			}
-			if state.Status == HealthHealthy {
-				return 0
-			}
-			return 2
-		}
-		if rank(firstState) != rank(secondState) {
-			return rank(firstState) < rank(secondState)
-		}
-		firstEntry, secondEntry := r.entries[firstHost], r.entries[secondHost]
-		if firstEntry.localSite != secondEntry.localSite {
-			return firstEntry.localSite
-		}
-		firstPref, secondPref := firstEntry.preferences[role], secondEntry.preferences[role]
-		if firstPref.priority != secondPref.priority {
-			return firstPref.priority < secondPref.priority
-		}
-		return firstPref.weight > secondPref.weight
+		return r.roleCandidateLessLocked(result[first], result[second], role)
 	})
 	return r.weightedOrderLocked(result, role)
+}
+
+func (r *Router) roleCandidateLessLocked(first, second DC, role DCRole) bool {
+	firstHost, secondHost := strings.ToLower(first.FQDN), strings.ToLower(second.FQDN)
+	firstRank := roleHealthRank(r.health[healthKey{firstHost, role}])
+	secondRank := roleHealthRank(r.health[healthKey{secondHost, role}])
+	if firstRank != secondRank {
+		return firstRank < secondRank
+	}
+	firstLocal, firstPref := r.rolePreferenceLocked(firstHost, role)
+	secondLocal, secondPref := r.rolePreferenceLocked(secondHost, role)
+	if firstLocal != secondLocal {
+		return firstLocal
+	}
+	if firstPref.priority != secondPref.priority {
+		return firstPref.priority < secondPref.priority
+	}
+	return firstPref.weight > secondPref.weight
+}
+
+func roleHealthRank(state *endpointHealth) int {
+	if state == nil || state.Status == HealthUnknown {
+		return 1
+	}
+	if state.Status == HealthHealthy {
+		return 0
+	}
+	return 2
 }
 
 // testDNSCapability checks if a DC can act as a DNS server by:
@@ -805,8 +850,8 @@ func (r *Router) upsert(host string, ips []string) {
 	r.mu.Lock()
 	isNewDC := r._addDC(host, ips, false, "domain SRV")
 	var dcCopy DC
-	if isNewDC {
-		dcCopy = *r.entries[strings.ToLower(host)].dc.clone()
+	if entry := r.entries[strings.ToLower(host)]; isNewDC && entry != nil {
+		dcCopy = *entry.dc.clone()
 	}
 	r.mu.Unlock()
 
@@ -820,8 +865,8 @@ func (r *Router) upsertLocalSite(host string, ips []string) {
 	r.mu.Lock()
 	isNewDC := r._addDC(host, ips, true, "site SRV")
 	var dcCopy DC
-	if isNewDC {
-		dcCopy = *r.entries[strings.ToLower(host)].dc.clone()
+	if entry := r.entries[strings.ToLower(host)]; isNewDC && entry != nil {
+		dcCopy = *entry.dc.clone()
 	}
 	r.mu.Unlock()
 
@@ -846,9 +891,9 @@ func (r *Router) collect(include func(*dcEntry) bool) []DC {
 		if !ok || !include(entry) {
 			continue
 		}
-		copy := entry.dc
-		copy.IPs = append([]netip.Addr(nil), copy.IPs...)
-		result = append(result, copy)
+		snapshot := entry.dc
+		snapshot.IPs = append([]netip.Addr(nil), snapshot.IPs...)
+		result = append(result, snapshot)
 	}
 	return result
 }
@@ -872,6 +917,7 @@ func orderSRV(addrs []*net.SRV) []*net.SRV {
 	return ordered
 }
 
+// OnTopology subscribes to future topology updates and returns an unsubscribe function.
 func (r *Router) OnTopology(callback func(TopologySnapshot)) func() {
 	if callback == nil {
 		return func() {}
@@ -897,23 +943,23 @@ func (r *Router) publishTopology() {
 	}
 	r.mu.Unlock()
 	for _, callback := range callbacks {
-		copy := TopologySnapshot{Generation: snapshot.Generation, DCs: append([]DC(nil), snapshot.DCs...)}
-		for index := range copy.DCs {
-			copy.DCs[index].IPs = append([]netip.Addr(nil), copy.DCs[index].IPs...)
+		update := TopologySnapshot{Generation: snapshot.Generation, DCs: append([]DC(nil), snapshot.DCs...)}
+		for index := range update.DCs {
+			update.DCs[index].IPs = append([]netip.Addr(nil), update.DCs[index].IPs...)
 		}
-		callback(copy)
+		callback(update)
 	}
 }
 
 func (r *Router) weightedOrderLocked(candidates []DC, role DCRole) []DC {
 	groupKey := func(dc DC) string {
 		host := strings.ToLower(dc.FQDN)
-		entry := r.entries[host]
+		local, preference := r.rolePreferenceLocked(host, role)
 		status := HealthUnknown
 		if state := r.health[healthKey{host, role}]; state != nil {
 			status = state.Status
 		}
-		return fmt.Sprintf("%s|%t|%d", status, entry.localSite, entry.preferences[role].priority)
+		return fmt.Sprintf("%s|%t|%d", status, local, preference.priority)
 	}
 	ordered := make([]DC, 0, len(candidates))
 	for start := 0; start < len(candidates); {
@@ -923,28 +969,41 @@ func (r *Router) weightedOrderLocked(candidates []DC, role DCRole) []DC {
 		}
 		group := append([]DC(nil), candidates[start:end]...)
 		for len(group) > 0 {
-			total := 0
-			for _, dc := range group {
-				total += int(r.entries[strings.ToLower(dc.FQDN)].preferences[role].weight)
-			}
-			selected := 0
-			if total > 0 {
-				draw := rand.IntN(total)
-				if r.srvDraw != nil {
-					draw = r.srvDraw(total)
-				}
-				for index, dc := range group {
-					draw -= int(r.entries[strings.ToLower(dc.FQDN)].preferences[role].weight)
-					if draw < 0 {
-						selected = index
-						break
-					}
-				}
-			}
+			selected := r.drawSRVIndexLocked(group, role)
 			ordered = append(ordered, group[selected])
 			group = append(group[:selected], group[selected+1:]...)
 		}
 		start = end
 	}
 	return ordered
+}
+
+func (r *Router) rolePreferenceLocked(host string, role DCRole) (bool, srvPreference) {
+	if entry := r.entries[host]; entry != nil {
+		return entry.localSite, entry.preferences[role]
+	}
+	return false, srvPreference{}
+}
+
+func (r *Router) drawSRVIndexLocked(group []DC, role DCRole) int {
+	total := 0
+	for _, dc := range group {
+		_, preference := r.rolePreferenceLocked(strings.ToLower(dc.FQDN), role)
+		total += int(preference.weight)
+	}
+	if total <= 0 {
+		return 0
+	}
+	draw := rand.IntN(total) // #nosec G404 -- randomizes SRV load distribution, not a security decision.
+	if r.srvDraw != nil {
+		draw = r.srvDraw(total)
+	}
+	for index, dc := range group {
+		_, preference := r.rolePreferenceLocked(strings.ToLower(dc.FQDN), role)
+		draw -= int(preference.weight)
+		if draw < 0 {
+			return index
+		}
+	}
+	return 0
 }
