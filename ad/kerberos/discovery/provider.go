@@ -15,6 +15,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
+// Provider adapts a borrowed locator for KDC routing within one Kerberos realm.
 type Provider struct {
 	locator *locate.Locator
 	realm   string
@@ -30,13 +31,14 @@ func New(locator *locate.Locator, realm string, hooks observe.Hooks) (*Provider,
 	return &Provider{locator: locator, realm: strings.ToUpper(realm), hooks: hooks}, nil
 }
 
+// KDCs returns the locator's ordered KDC addresses for the configured realm.
 func (provider *Provider) KDCs(ctx context.Context, realm string) ([]string, error) {
 	if !strings.EqualFold(realm, provider.realm) {
 		return nil, fmt.Errorf("locator adapter does not route this Kerberos realm")
 	}
 	result, err := provider.locator.Locate(ctx, locate.Request{Role: locate.RoleKerberos})
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve locator errors, including ErrClosed, verbatim.
 	}
 	addresses := make([]string, len(result.Candidates))
 	for index, candidate := range result.Candidates {
@@ -45,6 +47,8 @@ func (provider *Provider) KDCs(ctx context.Context, realm string) ([]string, err
 	return addresses, nil
 }
 
+// BeginAttempt asks the locator to admit an attempt against a known KDC.
+// If admitted, the returned function reports the outcome to the locator.
 func (provider *Provider) BeginAttempt(realm, address string) (func(error), bool) {
 	if !strings.EqualFold(realm, provider.realm) {
 		return nil, false
