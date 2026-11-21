@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,12 +25,19 @@ import (
 )
 
 var (
-	ErrClosed                     = errors.New("LDAP client closed")
-	ErrCapacity                   = errors.New("LDAP read capacity exceeded")
-	ErrMalformed                  = ldapread.ErrMalformed
-	ErrReferralRejected           = ldapread.ErrReferralRejected
-	ErrProtection                 = transport.ErrProtection
-	ErrUnsupportedProtection      = transport.ErrUnsupportedProtection
+	// ErrClosed indicates that the client no longer admits operations.
+	ErrClosed = errors.New("LDAP client closed")
+	// ErrCapacity indicates that a complete read exceeded a configured budget.
+	ErrCapacity = errors.New("LDAP read capacity exceeded")
+	// ErrMalformed indicates an invalid LDAP search request or response.
+	ErrMalformed = ldapread.ErrMalformed
+	// ErrReferralRejected indicates that the client refused to follow a referral.
+	ErrReferralRejected = ldapread.ErrReferralRejected
+	// ErrProtection identifies a failure to establish or maintain required protection.
+	ErrProtection = transport.ErrProtection
+	// ErrUnsupportedProtection indicates that the requested protection mode is unavailable.
+	ErrUnsupportedProtection = transport.ErrUnsupportedProtection
+	// ErrUnsupportedResponseControl indicates an unsupported LDAP response control.
 	ErrUnsupportedResponseControl = transport.ErrUnsupportedResponseControl
 )
 
@@ -43,17 +52,24 @@ const (
 )
 
 type (
-	Trust           = transport.Trust
-	TrustPolicy     = transport.Policy
+	// Trust is a snapshot of the roots and policy used to verify LDAP peers.
+	Trust = transport.Trust
+	// TrustPolicy selects the certificate sources and protection policy.
+	TrustPolicy = transport.Policy
+	// ProtectionError reports failure to establish the required LDAP protection.
 	ProtectionError = transport.ProtectionError
-	Dialer          = transport.Dialer
+	// Dialer opens the socket for the client's fixed endpoint.
+	Dialer = transport.Dialer
 )
 
-// Trust loading is explicit I/O, separate from the no-I/O client constructor.
-func NewTrust(policy TrustPolicy) (*Trust, error) { return transport.NewTrust(policy) }
+// NewTrust loads a trust snapshot separately from the no-I/O client constructor.
+func NewTrust(policy TrustPolicy) (*Trust, error) {
+	return transport.NewTrust(policy) //nolint:wrapcheck // Preserve the underlying trust error.
+}
 
+// NewTrustFromPEM builds a trust snapshot using explicit PEM roots.
 func NewTrustFromPEM(policy TrustPolicy, body []byte) (*Trust, error) {
-	return transport.NewTrustFromPEM(policy, body)
+	return transport.NewTrustFromPEM(policy, body) //nolint:wrapcheck // Preserve the underlying trust error.
 }
 
 // SecurityContext is a scoped binder operation, never a shared credential client.
@@ -69,6 +85,7 @@ type Binder interface {
 	NewContext(context.Context, string, *tls.ConnectionState) (SecurityContext, error)
 }
 
+// Options configures a fixed-endpoint client and its operation limits.
 type Options struct {
 	Endpoint                       string
 	Trust                          *Trust
@@ -102,6 +119,7 @@ type Client struct {
 	mutation  *transport.MutationTracker
 }
 
+// Attribute contains the name and exact binary values of a returned attribute.
 type Attribute struct {
 	Name   string
 	Values [][]byte
@@ -113,58 +131,24 @@ type Entry struct {
 	Attributes []Attribute
 }
 
+// New validates options without dialing or acquiring credentials.
 func New(options Options) (*Client, error) {
 	endpoint, err := transport.Endpoint(options.Endpoint)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve endpoint validation errors.
 	}
 	if options.Protection == "" {
 		options.Protection = "tls"
 	}
-	if err := transport.ValidatePolicy(transport.Policy{Protection: options.Protection}); err != nil {
+	if err = validateProtection(options, endpoint); err != nil {
 		return nil, err
 	}
-	if options.Protection == "tls" && options.Trust == nil {
-		return nil, fmt.Errorf("verified TLS trust snapshot required")
-	}
-	if options.Protection == "gss_seal" && (options.Binder == nil || endpoint.Scheme != "ldap") {
-		return nil, fmt.Errorf("gss_seal requires an explicit binder and ldap:// endpoint")
-	}
-	if options.PageSize != 0 || options.MaxEntries != 0 || options.MaxBytes != 0 {
-		if options.ReadProfile != (ReadProfile{}) {
-			return nil, fmt.Errorf("%w: select ReadProfile or legacy read fields, not both", ErrInvalidReadProfile)
-		}
-		size, entries := options.PageSize, options.MaxEntries
-		if size == 0 {
-			size = defaultPageSize
-		}
-		if entries == 0 {
-			entries = defaultMaxEntries
-		}
-		if size < 1 || size > maxPageSize || entries < 1 || entries > maxReadEntries {
-			return nil, fmt.Errorf("%w: legacy page/entry bounds are invalid", ErrInvalidReadProfile)
-		}
-		if size > entries {
-			size = entries
-		}
-		options.ReadProfile = ReadProfile{PageSize: size, MaxEntries: entries, MaxBytes: options.MaxBytes}
-	}
-	profile, err := ValidateReadProfile(options.ReadProfile)
-	if err != nil {
+	if err = normalizeReadOptions(&options); err != nil {
 		return nil, err
 	}
-	options.ReadProfile = profile
-	options.PageSize, options.MaxEntries, options.MaxBytes = profile.PageSize, profile.MaxEntries, profile.MaxBytes
 	ctx, cancel := context.WithCancel(context.Background())
-	port := endpoint.Port()
-	if port == "" {
-		port = "389"
-		if endpoint.Scheme == "ldaps" {
-			port = "636"
-		}
-	}
 	client := &Client{
-		options: options, host: endpoint.Hostname(), server: net.JoinHostPort(endpoint.Hostname(), port),
+		options: options, host: endpoint.Hostname(), server: endpointAddress(endpoint),
 		ctx: ctx, cancel: cancel, gate: make(chan struct{}, 1), changed: make(chan struct{}),
 	}
 	if options.EnableMutations {
@@ -173,12 +157,70 @@ func New(options Options) (*Client, error) {
 	return client, nil
 }
 
+func validateProtection(options Options, endpoint *url.URL) error {
+	if err := transport.ValidatePolicy(transport.Policy{Protection: options.Protection}); err != nil {
+		return err //nolint:wrapcheck // Preserve the original policy error.
+	}
+	if options.Protection == "tls" && options.Trust == nil {
+		return fmt.Errorf("verified TLS trust snapshot required")
+	}
+	if options.Protection == "gss_seal" && (options.Binder == nil || endpoint.Scheme != "ldap") {
+		return fmt.Errorf("gss_seal requires an explicit binder and ldap:// endpoint")
+	}
+	return nil
+}
+
+func normalizeReadOptions(options *Options) error {
+	if options.PageSize != 0 || options.MaxEntries != 0 || options.MaxBytes != 0 {
+		legacy, err := legacyReadProfile(*options)
+		if err != nil {
+			return err
+		}
+		options.ReadProfile = legacy
+	}
+	profile, err := ValidateReadProfile(options.ReadProfile)
+	if err != nil {
+		return err
+	}
+	options.ReadProfile = profile
+	options.PageSize, options.MaxEntries, options.MaxBytes = profile.PageSize, profile.MaxEntries, profile.MaxBytes
+	return nil
+}
+
+func legacyReadProfile(options Options) (ReadProfile, error) {
+	if options.ReadProfile != (ReadProfile{}) {
+		return ReadProfile{}, fmt.Errorf("%w: select ReadProfile or legacy read fields, not both", ErrInvalidReadProfile)
+	}
+	size, entries := options.PageSize, options.MaxEntries
+	if size == 0 {
+		size = defaultPageSize
+	}
+	if entries == 0 {
+		entries = defaultMaxEntries
+	}
+	if size < 1 || size > maxPageSize || entries < 1 || entries > maxReadEntries {
+		return ReadProfile{}, fmt.Errorf("%w: legacy page/entry bounds are invalid", ErrInvalidReadProfile)
+	}
+	return ReadProfile{PageSize: min(size, entries), MaxEntries: entries, MaxBytes: options.MaxBytes}, nil
+}
+
+func endpointAddress(endpoint *url.URL) string {
+	port := endpoint.Port()
+	if port == "" {
+		port = "389"
+		if endpoint.Scheme == "ldaps" {
+			port = "636"
+		}
+	}
+	return net.JoinHostPort(endpoint.Hostname(), port)
+}
+
 func (client *Client) begin(ctx context.Context) (context.Context, func(), error) {
 	if ctx == nil {
 		return nil, nil, fmt.Errorf("LDAP operation context is nil")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, err //nolint:wrapcheck // Preserve the context sentinel.
 	}
 	client.mu.Lock()
 	if client.closed {
@@ -207,13 +249,13 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(), error
 		if err := work.Err(); err != nil {
 			<-client.gate
 			finish()
-			return nil, nil, err
+			return nil, nil, err //nolint:wrapcheck // Preserve the context sentinel after admission.
 		}
 		return work, func() { <-client.gate; finish() }, nil
 	case <-work.Done():
 		err := work.Err()
 		finish()
-		return nil, nil, err
+		return nil, nil, err //nolint:wrapcheck // Preserve the context sentinel while queued.
 	}
 }
 
@@ -221,7 +263,7 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(), error
 // for other scopes. It refuses partial results, multi-entry base objects,
 // referrals, repeated cookies and aggregate record/byte limit violations.
 // The request is copied; controls are not mutated.
-func (client *Client) Search(ctx context.Context, request *ldapwire.SearchRequest) (entries []Entry, resultErr error) {
+func (client *Client) Search(ctx context.Context, request *ldapwire.SearchRequest) (entries []Entry, resultErr error) { //nolint:nonamedreturns // Keep the public declaration; cleanup and observation use the final error.
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "ldap_search")
 	defer func() { observed(resultErr) }()
 	ctx, finish, err := client.begin(ctx)
@@ -234,11 +276,11 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 	if request == nil {
 		return nil, fmt.Errorf("LDAP search request required")
 	}
-	if err := ldapread.ValidatePagingControls(request); err != nil {
-		return nil, err
+	if validationErr := ldapread.ValidatePagingControls(request); validationErr != nil {
+		return nil, validationErr //nolint:wrapcheck // Preserve the shared request-validation error.
 	}
-	if err := client.connect(ctx); err != nil {
-		return nil, err
+	if connectErr := client.connect(ctx); connectErr != nil {
+		return nil, connectErr
 	}
 	stop := conn.CloseOnCancel(ctx, client.raw)
 	defer stop()
@@ -248,6 +290,11 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 			resultErr = errors.Join(resultErr, client.disconnect())
 		}
 	}()
+	entries, keep, err = client.searchConnected(ctx, request)
+	return entries, err
+}
+
+func (client *Client) searchConnected(ctx context.Context, request *ldapwire.SearchRequest) ([]Entry, bool, error) {
 	limit := client.options.MaxEntries
 	if request.SizeLimit > 0 && request.SizeLimit < limit {
 		limit = request.SizeLimit
@@ -257,73 +304,90 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 	profile.MaxEntries = limit
 	permissionRejected := false
 	rows, err := ldapread.Paging(ctx, func(ctx context.Context, query *ldapwire.SearchRequest) (*ldapwire.SearchResult, error) {
-		// The finite operation context owns expiry and response-producer drain.
-		// A second dependency timer can win the deadline race and erase its cause.
-		client.session.SetTimeout(0)
-		started := time.Now()
-		event := client.exchangeEvent("search")
-		finish := func(string, bool, error) {}
-		response := false
-		var startedHook func()
-		if client.options.Hooks.Trace != nil && !client.session.IsClosing() {
-			startedHook = func() {
-				_, finish = client.options.Hooks.StartAttempt(ctx, observe.ExchangeTrace, event)
-			}
-		}
-		result, err := ldapread.SearchBoundedWithProfileObserved(ctx, client.session, query, profile,
-			startedHook, func() { response = true })
-		if err != nil && client.readError != nil {
-			if recorded := client.readError.Load(); recorded != nil {
-				err = errors.Join(err, *recorded)
-			}
-			if reply, ok := err.(*ldapwire.Error); ok && response && reply.ResultCode == ldapwire.LDAPResultInsufficientAccessRights {
-				permissionRejected = true
-			}
-		}
-		finish(event.Address, response, err)
-		client.options.Hooks.Exchanged(ctx, event, started, err)
-		return result, err
+		result, rejected, pageErr := client.searchPage(ctx, query, profile)
+		permissionRejected = permissionRejected || rejected
+		return result, pageErr
 	}, request, ldapread.PagingOptions{
 		PageSize: size, MaxEntries: limit, MaxBytes: client.options.MaxBytes, Strict: true,
 		Unpaged: profile.Paging == PagingUnpaged, RejectPagingControls: true, CountControlBytes: true,
 	})
 	if err != nil {
 		if profile.KeepPermissionRejectedSession && permissionRejected && ctx.Err() == nil && !client.session.IsClosing() {
-			keep = true
-			return nil, errors.Join(ldapread.ErrPermissionRejected, err)
+			return nil, true, errors.Join(ldapread.ErrPermissionRejected, err)
 		}
 		if ldapwire.IsErrorWithCode(err, ldapwire.LDAPResultAdminLimitExceeded) {
 			err = errors.Join(ErrCapacity, err)
 		}
-		return nil, err
+		return nil, false, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return nil, false, cancelErr //nolint:wrapcheck // Preserve cancellation observed after the last page.
 	}
-	entries = make([]Entry, len(rows))
+	entries, snapshotErr := snapshotEntries(rows)
+	return entries, snapshotErr == nil, snapshotErr
+}
+
+func (client *Client) searchPage(ctx context.Context, query *ldapwire.SearchRequest, profile ReadProfile) (*ldapwire.SearchResult, bool, error) {
+	// The operation context owns expiry and response-producer drain.
+	client.session.SetTimeout(0)
+	started := time.Now()
+	event := client.exchangeEvent("search")
+	finish := func(string, bool, error) {}
+	response := false
+	var startedHook func()
+	if client.options.Hooks.Trace != nil && !client.session.IsClosing() {
+		startedHook = func() {
+			_, finish = client.options.Hooks.StartAttempt(ctx, observe.ExchangeTrace, event)
+		}
+	}
+	result, err := ldapread.SearchBoundedWithProfileObserved(ctx, client.session, query, profile,
+		startedHook, func() { response = true })
+	rejected := false
+	if err != nil && client.readError != nil {
+		if recorded := client.readError.Load(); recorded != nil {
+			err = errors.Join(err, *recorded)
+		}
+		// Only a direct LDAP reply qualifies; joined transport failures must discard the session.
+		reply, ok := err.(*ldapwire.Error) //nolint:errorlint // Do not unwrap a joined transport failure.
+		rejected = ok && response && reply.ResultCode == ldapwire.LDAPResultInsufficientAccessRights
+	}
+	finish(event.Address, response, err)
+	client.options.Hooks.Exchanged(ctx, event, started, err)
+	return result, rejected, err
+}
+
+func snapshotEntries(rows []*ldapwire.Entry) ([]Entry, error) {
+	entries := make([]Entry, len(rows))
 	for index, row := range rows {
 		entry := Entry{DN: row.DN, Attributes: make([]Attribute, len(row.Attributes))}
 		for position, attribute := range row.Attributes {
 			if attribute == nil {
 				return nil, ErrMalformed
 			}
-			values := attribute.ByteValues
-			if len(values) == 0 {
-				values = make([][]byte, len(attribute.Values))
-				for index, value := range attribute.Values {
-					values[index] = []byte(value)
-				}
-			}
-			copyValues := make([][]byte, len(values))
-			for index, value := range values {
-				copyValues[index] = append([]byte(nil), value...)
-			}
-			entry.Attributes[position] = Attribute{Name: attribute.Name, Values: copyValues}
+			entry.Attributes[position] = Attribute{Name: attribute.Name, Values: snapshotValues(attribute)}
 		}
 		entries[index] = entry
 	}
-	keep = true
 	return entries, nil
+}
+
+func snapshotValues(attribute *ldapwire.EntryAttribute) [][]byte {
+	if len(attribute.ByteValues) == 0 {
+		values := make([][]byte, len(attribute.Values))
+		for index, value := range attribute.Values {
+			if value != "" {
+				values[index] = []byte(value)
+			}
+		}
+		return values
+	}
+	values := make([][]byte, len(attribute.ByteValues))
+	for index, value := range attribute.ByteValues {
+		if len(value) != 0 {
+			values[index] = slices.Clone(value)
+		}
+	}
+	return values
 }
 
 func (client *Client) exchangeEvent(request string) observe.ExchangeEvent {
@@ -360,55 +424,59 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 	if err := client.disconnect(); err != nil {
 		return err
 	}
+	return client.dial(ctx)
+}
+
+func (client *Client) dial(ctx context.Context) error {
 	var trust *tls.Config
 	var err error
 	if client.options.Protection == "tls" {
 		trust, err = client.options.Trust.TLSConfig(client.host)
 		if err != nil {
-			return err
+			return err //nolint:wrapcheck // Preserve the original TLS trust error.
 		}
 	}
 	if client.options.Binder == nil {
 		client.session, client.raw, err = transport.Dial(ctx, client.options.Endpoint, trust, client.options.Dialer, nil)
-	} else {
-		spn, spnErr := client.options.Binder.SPN(client.host)
-		if spnErr != nil {
-			return spnErr
-		}
-		client.session, client.raw, err = transport.DialMachine(ctx, client.options.Endpoint, trust, client.options.Dialer, nil,
-			transport.MachineBind{
-				SPN: spn, Protection: client.options.Protection, Proxy: true,
-				NewContext: func(ctx context.Context, state *tls.ConnectionState) (transport.MachineClient, error) {
-					security, err := client.options.Binder.NewContext(ctx, client.host, state)
-					if err != nil {
-						if security != nil {
-							err = errors.Join(err, security.DeleteSecContext())
-						}
-						return nil, err
-					}
-					if security == nil {
-						return nil, errors.Join(ErrProtection, fmt.Errorf("binder returned no security context"))
-					}
-					if client.options.Protection == "gss_seal" {
-						if requireErr := security.RequireConfidentiality(); requireErr != nil {
-							return nil, errors.Join(requireErr, security.DeleteSecContext())
-						}
-					}
-					return security, err
-				},
-			})
+		return err //nolint:wrapcheck // Preserve protected transport errors.
 	}
-	return err
+	spn, spnErr := client.options.Binder.SPN(client.host)
+	if spnErr != nil {
+		return spnErr //nolint:wrapcheck // Preserve errors from the borrowed binder.
+	}
+	client.session, client.raw, err = transport.DialMachine(ctx, client.options.Endpoint, trust, client.options.Dialer, nil,
+		transport.MachineBind{SPN: spn, Protection: client.options.Protection, Proxy: true, NewContext: client.newSecurityContext})
+	return err //nolint:wrapcheck // Preserve protected transport errors.
+}
+
+//nolint:ireturn // The machine binder requires a factory for an interface owned by the session.
+func (client *Client) newSecurityContext(ctx context.Context, state *tls.ConnectionState) (transport.MachineClient, error) {
+	security, err := client.options.Binder.NewContext(ctx, client.host, state)
+	if err != nil {
+		if security != nil {
+			err = errors.Join(err, security.DeleteSecContext())
+		}
+		return nil, err
+	}
+	if security == nil {
+		return nil, errors.Join(ErrProtection, fmt.Errorf("binder returned no security context"))
+	}
+	if client.options.Protection == "gss_seal" {
+		if requireErr := security.RequireConfidentiality(); requireErr != nil {
+			return nil, errors.Join(requireErr, security.DeleteSecContext())
+		}
+	}
+	return security, nil
 }
 
 func (client *Client) disconnect() error {
 	session, raw := client.session, client.raw
 	client.session, client.raw = nil, nil
 	if session != nil {
-		return session.Close()
+		return session.Close() //nolint:wrapcheck // Report the original session cleanup error.
 	}
 	if raw != nil {
-		return raw.Close()
+		return raw.Close() //nolint:wrapcheck // Report the original socket cleanup error.
 	}
 	return nil
 }
@@ -437,7 +505,7 @@ func (client *Client) Close(ctx context.Context) error {
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			return ctx.Err()
+			return ctx.Err() //nolint:wrapcheck // Preserve the cleanup context sentinel.
 		}
 	}
 }

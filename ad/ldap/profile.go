@@ -3,21 +3,29 @@ package ldap
 import "github.com/otuschhoff/adbind/ad/internal/ldapread"
 
 type (
-	ReadProfile  = ldapread.Profile
+	// ReadProfile bounds a complete LDAP read.
+	ReadProfile = ldapread.Profile
+	// PagingPolicy selects whether complete reads use managed paging.
 	PagingPolicy = ldapread.PagingPolicy
 )
 
 const (
+	// PagingAutomatic requests paging for searches that can return multiple entries.
 	PagingAutomatic = ldapread.PagingAutomatic
-	PagingUnpaged   = ldapread.PagingUnpaged
+	// PagingUnpaged requires a complete result without requesting paging.
+	PagingUnpaged = ldapread.PagingUnpaged
 )
 
+// ErrInvalidReadProfile indicates an unsupported policy or out-of-range bound.
 var ErrInvalidReadProfile = ldapread.ErrInvalidProfile
 
+// DefaultReadProfile returns finite default bounds for complete reads.
 func DefaultReadProfile() ReadProfile { return ldapread.DefaultProfile() }
 
+// ValidateReadProfile fills default bounds and validates the resulting policy.
 func ValidateReadProfile(profile ReadProfile) (ReadProfile, error) {
-	return ldapread.NormalizeProfile(profile)
+	return ldapread.NormalizeProfile(profile) //nolint:wrapcheck // Preserve shared profile validation errors.
 }
 
+// ReadProfile returns the client's effective read policy.
 func (client *Client) ReadProfile() ReadProfile { return client.options.ReadProfile }

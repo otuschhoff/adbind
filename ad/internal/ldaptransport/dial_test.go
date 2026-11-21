@@ -100,6 +100,18 @@ func serveTLSLDAP(t *testing.T, scheme string, certificate tls.Certificate, reje
 	return scheme + "://" + listener.Addr().String(), &application
 }
 
+func TestTLSRequiresTrustBeforeDial(t *testing.T) {
+	dialErr := errors.New("unexpected dial")
+	for _, scheme := range []string{"ldap", "ldaps"} {
+		t.Run(scheme, func(t *testing.T) {
+			session, raw, err := Dial(t.Context(), scheme+"://dc.example.test", nil, failingDialer{err: dialErr}, nil)
+			if session != nil || raw != nil || err == nil || errors.Is(err, dialErr) {
+				t.Fatalf("missing trust must fail before dial: session=%v raw=%v err=%v", session, raw, err)
+			}
+		})
+	}
+}
+
 type fixtureDialer struct{ address string }
 
 func (d fixtureDialer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {

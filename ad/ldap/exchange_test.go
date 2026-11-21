@@ -89,6 +89,8 @@ func TestLDAPExchangeReportsEveryPageAndReusedSessionPeer(t *testing.T) {
 				if event.Operation == "ldap_tls" {
 					tls++
 				}
+			case observe.OSOperationTrace:
+				t.Fatal("unexpected OS-managed operation in the LDAP fixture", event)
 			}
 		}
 		if connections != 1 || responses != 4 || searches != 2 || tls != 1 {

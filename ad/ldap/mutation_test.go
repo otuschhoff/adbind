@@ -31,6 +31,8 @@ func mutationFixtureRequest(operation MutationOperation) MutationRequest {
 			{Operation: MutationDeleteValues, Attribute: Attribute{Name: "description"}},
 			{Operation: MutationReplaceValues, Attribute: Attribute{Name: "displayName", Values: [][]byte{{}}}},
 		}
+	case MutationDelete:
+		// Delete has no attribute or change payload.
 	}
 	request.Controls = []MutationControl{
 		{OID: "1.2.3", Critical: true, Value: []byte{0, 0xff, 0x80}},
@@ -41,9 +43,15 @@ func mutationFixtureRequest(operation MutationOperation) MutationRequest {
 }
 
 func mutationFixtureReply(id int64, tag ber.Tag, code int64, controls *ber.Packet) []byte {
-	packet, _ := ber.DecodePacketErr(testldap.Done(id, code, controls))
-	packet.Children[1].Tag = tag
-	return testldap.Message(id, packet.Children[1], controls)
+	return testldap.Message(id, mutationFixtureResult(tag, code), controls)
+}
+
+func mutationFixtureResult(tag ber.Tag, code int64) *ber.Packet {
+	result := ber.Encode(ber.ClassApplication, ber.TypeConstructed, tag, nil, "result")
+	result.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, code, "code"))
+	result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "matched"))
+	result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "diagnostic"))
+	return result
 }
 
 type mutationCountingDialer struct {
@@ -78,34 +86,7 @@ func TestMutationTLSExactOwnedRequestsAndSessionReuse(t *testing.T) {
 				if op.Tag != wantTag {
 					t.Errorf("operation tag = %d, want %d", op.Tag, wantTag)
 				}
-				if operation == MutationDelete {
-					if !bytes.Equal(op.Data.Bytes(), []byte(original.DN)) {
-						t.Error("delete DN changed")
-					}
-				} else {
-					if op.Children[0].Value != original.DN {
-						t.Error("DN changed")
-					}
-					attributes := op.Children[1].Children
-					if operation == MutationAdd {
-						if len(attributes) != len(original.Attributes) {
-							t.Error("add attribute count changed")
-						}
-						for index, attr := range attributes {
-							assertMutationAttribute(t, attr, original.Attributes[index])
-						}
-					} else {
-						if len(attributes) != len(original.Changes) {
-							t.Error("modify change count changed")
-						}
-						for index, change := range attributes {
-							if change.Children[0].Value != int64(original.Changes[index].Operation) {
-								t.Error("modify operation changed")
-							}
-							assertMutationAttribute(t, change.Children[1], original.Changes[index].Attribute)
-						}
-					}
-				}
+				assertMutationRequestPayload(t, op, original)
 				if len(packet.Children) != 3 || len(packet.Children[2].Children) != len(original.Controls) {
 					t.Fatal("control count changed")
 				}
@@ -123,14 +104,17 @@ func TestMutationTLSExactOwnedRequestsAndSessionReuse(t *testing.T) {
 				request.DN = "CN=changed"
 				request.Controls[0].Value[0] = 99
 				request.Controls[1].OID = "8.8"
-				if operation == MutationAdd {
+				switch operation {
+				case MutationAdd:
 					request.Attributes[0].Name = "changed"
 					request.Attributes[0].Values[0][0] = 99
 					request.Attributes[0].Values = nil
-				} else if operation == MutationModify {
+				case MutationModify:
 					request.Changes[0].Operation = MutationDeleteValues
 					request.Changes[0].Attribute.Values[0][0] = 99
 					request.Changes[0].Attribute.Name = "changed"
+				case MutationDelete:
+					// The shared DN and control mutations above cover delete.
 				}
 			}}
 			client.options.Dialer = dialer
@@ -148,9 +132,56 @@ func TestMutationTLSExactOwnedRequestsAndSessionReuse(t *testing.T) {
 	}
 }
 
+func assertMutationRequestPayload(t *testing.T, packet *ber.Packet, request MutationRequest) {
+	t.Helper()
+	if request.Operation == MutationDelete {
+		if !bytes.Equal(packet.Data.Bytes(), []byte(request.DN)) {
+			t.Error("delete DN changed")
+		}
+		return
+	}
+	if len(packet.Children) != 2 {
+		t.Errorf("operation payload has %d fields, want 2", len(packet.Children))
+		return
+	}
+	if packet.Children[0].Value != request.DN {
+		t.Error("DN changed")
+	}
+	payload := packet.Children[1].Children
+	if request.Operation == MutationAdd {
+		if len(payload) != len(request.Attributes) {
+			t.Error("add attribute count changed")
+			return
+		}
+		for index, attr := range payload {
+			assertMutationAttribute(t, attr, request.Attributes[index])
+		}
+		return
+	}
+	assertMutationChanges(t, payload, request.Changes)
+}
+
+func assertMutationChanges(t *testing.T, changes []*ber.Packet, want []MutationChange) {
+	t.Helper()
+	if len(changes) != len(want) {
+		t.Error("modify change count changed")
+		return
+	}
+	for index, change := range changes {
+		if len(change.Children) != 2 {
+			t.Errorf("modify change %d has %d fields, want 2", index, len(change.Children))
+			continue
+		}
+		if change.Children[0].Value != int64(want[index].Operation) {
+			t.Error("modify operation changed")
+		}
+		assertMutationAttribute(t, change.Children[1], want[index].Attribute)
+	}
+}
+
 func assertMutationAttribute(t *testing.T, packet *ber.Packet, attribute Attribute) {
 	t.Helper()
-	if packet.Children[0].Value != attribute.Name || len(packet.Children[1].Children) != len(attribute.Values) {
+	if len(packet.Children) != 2 || packet.Children[0].Value != attribute.Name || len(packet.Children[1].Children) != len(attribute.Values) {
 		t.Error("attribute shape changed")
 		return
 	}
@@ -301,11 +332,11 @@ func TestMutationTLSReplyFailuresNeverReplay(t *testing.T) {
 					case "cancel", "deadline":
 						return nil, nil
 					case "referral-body":
-						packet, _ := ber.DecodePacketErr(mutationFixtureReply(id, tag, ldapwire.LDAPResultReferral, nil))
+						result := mutationFixtureResult(tag, ldapwire.LDAPResultReferral)
 						referral := ber.Encode(ber.ClassContext, ber.TypeConstructed, 3, nil, "referral")
 						referral.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "ldaps://foreign.example.test", "uri"))
-						packet.Children[1].AppendChild(referral)
-						return [][]byte{testldap.Message(id, packet.Children[1], nil)}, nil
+						result.AppendChild(referral)
+						return [][]byte{testldap.Message(id, result, nil)}, nil
 					}
 					return [][]byte{mutationFixtureReply(id, tag, code, nil)}, nil
 				}, func(options *Options) { options.EnableMutations = true })
@@ -375,7 +406,10 @@ func (connection *mutationFailPhysicalConn) Write(body []byte) (int, error) {
 	if !connection.armed.Load() {
 		return connection.Conn.Write(body)
 	}
-	defer connection.Conn.Close()
+	defer func() {
+		// Closing forces the synthetic disconnect; it must not replace the injected write error.
+		_ = connection.Close()
+	}()
 	length := len(body)
 	switch connection.mode {
 	case "before":
@@ -401,7 +435,7 @@ func TestMutationTLSPhysicalSendAccounting(t *testing.T) {
 			t.Run(map[MutationOperation]string{MutationAdd: "add", MutationModify: "modify", MutationDelete: "delete"}[operation]+"/"+mode, func(t *testing.T) {
 				var requests atomic.Int32
 				received := make(chan struct{}, 1)
-				client, peer := fixtureClient(t, func(packet *ber.Packet) ([][]byte, error) {
+				client, peer := fixtureClient(t, func(*ber.Packet) ([][]byte, error) {
 					requests.Add(1)
 					received <- struct{}{}
 					return nil, context.Canceled
@@ -464,15 +498,18 @@ func TestMutationSnapshotCopiesEverySliceAndPreservesEmptyValues(t *testing.T) {
 		request.Controls[0].Value[0] = 42
 		request.Controls[1].Critical = false
 		request.Controls[2].Value = []byte{42}
-		if operation == MutationAdd {
+		switch operation {
+		case MutationAdd:
 			request.Attributes[0].Name = "changed"
 			request.Attributes[0].Values[0][0] = 42
 			request.Attributes[0].Values[1] = []byte{42}
-		} else if operation == MutationModify {
+		case MutationModify:
 			request.Changes[0].Operation = MutationDeleteValues
 			request.Changes[0].Attribute.Values[0][0] = 42
 			request.Changes[1].Attribute.Name = "changed"
 			request.Changes[2].Attribute.Values[0] = []byte{42}
+		case MutationDelete:
+			// The shared DN and control mutations above cover delete.
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatal("snapshot aliases caller", got, want)

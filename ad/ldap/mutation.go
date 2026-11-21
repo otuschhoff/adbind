@@ -19,31 +19,44 @@ import (
 )
 
 var (
-	ErrMutationDisabled       = errors.New("LDAP mutations require explicit enablement")
-	ErrInvalidMutation        = errors.New("invalid bounded LDAP mutation")
-	ErrMutationCapacity       = errors.New("LDAP mutation request capacity exceeded")
+	// ErrMutationDisabled indicates that the client has not enabled writes.
+	ErrMutationDisabled = errors.New("LDAP mutations require explicit enablement")
+	// ErrInvalidMutation indicates a malformed or unsupported request.
+	ErrInvalidMutation = errors.New("invalid bounded LDAP mutation")
+	// ErrMutationCapacity indicates that the request exceeds a profile limit.
+	ErrMutationCapacity = errors.New("LDAP mutation request capacity exceeded")
+	// ErrMutationOutcomeUnknown indicates that a write may have been applied.
 	ErrMutationOutcomeUnknown = transport.ErrMutationOutcomeUnknown
-	ErrMutationReferral       = transport.ErrMutationReferral
+	// ErrMutationReferral indicates a referral that was not followed.
+	ErrMutationReferral = transport.ErrMutationReferral
 )
 
+// MutationOperation selects the kind of LDAP write.
 type MutationOperation uint8
 
+// Supported LDAP write operations.
 const (
 	MutationAdd MutationOperation = iota + 1
 	MutationModify
 	MutationDelete
 )
 
+// MutationChangeOperation selects how a modify request changes one attribute.
 type MutationChangeOperation uint8
 
+// Supported attribute change operations.
 const (
 	MutationAddValues MutationChangeOperation = iota
 	MutationDeleteValues
 	MutationReplaceValues
 )
 
+// MutationOutcome reports whether the server applied the write, independently
+// of any error returned by the client.
 type MutationOutcome string
 
+// Outcomes distinguish unsent requests, definitive replies, and writes without
+// a definitive reply that must not be replayed.
 const (
 	MutationNotSent  MutationOutcome = "not_sent"
 	MutationApplied  MutationOutcome = "applied"
@@ -59,6 +72,7 @@ type MutationControl struct {
 	Value    []byte
 }
 
+// MutationChange describes one attribute change in a modify request.
 type MutationChange struct {
 	Operation MutationChangeOperation
 	Attribute Attribute
@@ -190,9 +204,9 @@ func prepareMutation(input MutationRequest, profile ReadProfile) (preparedMutati
 	if len(input.DN) == 0 || len(input.DN) > 4096 || !utf8.ValidString(input.DN) || strings.ContainsRune(input.DN, 0) {
 		return prepared, ErrInvalidMutation
 	}
-	dn, err := ldapwire.ParseDN(input.DN)
-	if err != nil || len(dn.RDNs) == 0 {
-		return prepared, errors.Join(ErrInvalidMutation, err)
+	dn, parseErr := ldapwire.ParseDN(input.DN)
+	if parseErr != nil || len(dn.RDNs) == 0 {
+		return prepared, errors.Join(ErrInvalidMutation, parseErr)
 	}
 	if len(input.Controls) > profile.MaxAttributes || len(input.Attributes) > profile.MaxAttributes || len(input.Changes) > profile.MaxAttributes {
 		return prepared, ErrMutationCapacity
@@ -201,63 +215,16 @@ func prepareMutation(input MutationRequest, profile ReadProfile) (preparedMutati
 	if err := budget.take(len(input.DN) + 64); err != nil {
 		return prepared, err
 	}
-	controls := make([]ldapwire.Control, len(input.Controls))
 	prepared.controls = make(map[string]struct{}, len(input.Controls))
-	for index, control := range input.Controls {
-		if len(control.OID) > 128 || !mutationOID.MatchString(control.OID) || control.OID == ldapwire.ControlTypePaging {
-			return prepared, ErrInvalidMutation
-		}
-		if _, duplicate := prepared.controls[control.OID]; duplicate {
-			return prepared, ErrInvalidMutation
-		}
-		if err := budget.take(len(control.OID) + 32); err != nil {
-			return prepared, err
-		}
-		if err := budget.take(len(control.Value)); err != nil {
-			return prepared, err
-		}
-		prepared.controls[control.OID] = struct{}{}
-		control.Value = slices.Clone(control.Value)
-		controls[index] = ownedMutationControl{value: control}
+	controls, err := budget.prepareControls(input.Controls, prepared.controls)
+	if err != nil {
+		return prepared, err
 	}
 	switch input.Operation {
 	case MutationAdd:
-		if len(input.Attributes) == 0 || len(input.Changes) != 0 {
-			return prepared, ErrInvalidMutation
-		}
-		request := ldapwire.NewAddRequest(input.DN, controls)
-		seen := make(map[string]struct{}, len(input.Attributes))
-		for _, attribute := range input.Attributes {
-			name := strings.ToLower(attribute.Name)
-			if _, duplicate := seen[name]; duplicate {
-				return prepared, ErrInvalidMutation
-			}
-			seen[name] = struct{}{}
-			values, err := budget.attribute(attribute, true)
-			if err != nil {
-				return prepared, err
-			}
-			request.Attribute(attribute.Name, values)
-		}
-		prepared.request, prepared.response, prepared.name = ldapwire.ApplicationAddRequest, ldapwire.ApplicationAddResponse, "add"
-		prepared.run = func(connection *ldapwire.Conn) error { return connection.Add(request) }
+		err = prepared.prepareAdd(input, controls, &budget)
 	case MutationModify:
-		if len(input.Attributes) != 0 || len(input.Changes) == 0 {
-			return prepared, ErrInvalidMutation
-		}
-		request := ldapwire.NewModifyRequest(input.DN, controls)
-		for _, change := range input.Changes {
-			if change.Operation > MutationReplaceValues {
-				return prepared, ErrInvalidMutation
-			}
-			values, err := budget.attribute(change.Attribute, change.Operation == MutationAddValues)
-			if err != nil {
-				return prepared, err
-			}
-			request.Changes = append(request.Changes, ldapwire.Change{Operation: uint(change.Operation), Modification: ldapwire.PartialAttribute{Type: change.Attribute.Name, Vals: values}})
-		}
-		prepared.request, prepared.response, prepared.name = ldapwire.ApplicationModifyRequest, ldapwire.ApplicationModifyResponse, "modify"
-		prepared.run = func(connection *ldapwire.Conn) error { return connection.Modify(request) }
+		err = prepared.prepareModify(input, controls, &budget)
 	case MutationDelete:
 		if len(input.Attributes) != 0 || len(input.Changes) != 0 {
 			return prepared, ErrInvalidMutation
@@ -268,12 +235,82 @@ func prepareMutation(input MutationRequest, profile ReadProfile) (preparedMutati
 	default:
 		return prepared, ErrInvalidMutation
 	}
-	return prepared, nil
+	return prepared, err
+}
+
+func (budget *mutationBudget) prepareControls(input []MutationControl, seen map[string]struct{}) ([]ldapwire.Control, error) {
+	controls := make([]ldapwire.Control, len(input))
+	for index, control := range input {
+		if len(control.OID) > 128 || !mutationOID.MatchString(control.OID) || control.OID == ldapwire.ControlTypePaging {
+			return nil, ErrInvalidMutation
+		}
+		if _, duplicate := seen[control.OID]; duplicate {
+			return nil, ErrInvalidMutation
+		}
+		if err := budget.take(len(control.OID) + 32); err != nil {
+			return nil, err
+		}
+		if err := budget.take(len(control.Value)); err != nil {
+			return nil, err
+		}
+		seen[control.OID] = struct{}{}
+		control.Value = slices.Clone(control.Value)
+		controls[index] = ownedMutationControl{value: control}
+	}
+	return controls, nil
+}
+
+func (prepared *preparedMutation) prepareAdd(input MutationRequest, controls []ldapwire.Control, budget *mutationBudget) error {
+	if len(input.Attributes) == 0 || len(input.Changes) != 0 {
+		return ErrInvalidMutation
+	}
+	request := ldapwire.NewAddRequest(input.DN, controls)
+	seen := make(map[string]struct{}, len(input.Attributes))
+	for _, attribute := range input.Attributes {
+		name := strings.ToLower(attribute.Name)
+		if _, duplicate := seen[name]; duplicate {
+			return ErrInvalidMutation
+		}
+		seen[name] = struct{}{}
+		values, err := budget.attribute(attribute, true)
+		if err != nil {
+			return err
+		}
+		request.Attribute(attribute.Name, values)
+	}
+	prepared.request, prepared.response, prepared.name = ldapwire.ApplicationAddRequest, ldapwire.ApplicationAddResponse, "add"
+	prepared.run = func(connection *ldapwire.Conn) error { return connection.Add(request) }
+	return nil
+}
+
+func (prepared *preparedMutation) prepareModify(input MutationRequest, controls []ldapwire.Control, budget *mutationBudget) error {
+	if len(input.Attributes) != 0 || len(input.Changes) == 0 {
+		return ErrInvalidMutation
+	}
+	request := ldapwire.NewModifyRequest(input.DN, controls)
+	for _, change := range input.Changes {
+		if change.Operation > MutationReplaceValues {
+			return ErrInvalidMutation
+		}
+		values, err := budget.attribute(change.Attribute, change.Operation == MutationAddValues)
+		if err != nil {
+			return err
+		}
+		request.Changes = append(request.Changes, ldapwire.Change{
+			Operation:    uint(change.Operation),
+			Modification: ldapwire.PartialAttribute{Type: change.Attribute.Name, Vals: values},
+		})
+	}
+	prepared.request, prepared.response, prepared.name = ldapwire.ApplicationModifyRequest, ldapwire.ApplicationModifyResponse, "modify"
+	prepared.run = func(connection *ldapwire.Conn) error { return connection.Modify(request) }
+	return nil
 }
 
 // Mutate executes one explicitly enabled fixed-endpoint operation, never a
 // replay or referral chase. The read profile also bounds mutation attributes,
 // values, frames and total operation time. An error alone is not an outcome.
+//
+//nolint:nonamedreturns // Preserve the public declaration and let deferred hooks observe the final returned error.
 func (client *Client) Mutate(ctx context.Context, request MutationRequest) (result MutationResult, resultErr error) {
 	result.Outcome = MutationNotSent
 	if !client.options.EnableMutations {
@@ -283,7 +320,7 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 		return result, fmt.Errorf("LDAP operation context is nil")
 	}
 	if err := ctx.Err(); err != nil {
-		return result, err
+		return result, err //nolint:wrapcheck // Preserve the exact caller context error before tracing or dialing.
 	}
 	ctx, cancel := context.WithTimeout(ctx, client.options.ReadProfile.OperationTimeout)
 	defer cancel()
@@ -317,24 +354,33 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 	}
 	resultErr = errors.Join(resultErr, work.Err())
 	if resultErr != nil {
-		// Close the physical socket before joining the dependency producer: a
-		// received protocol error can race a still-blocked protected Write.
-		if client.raw != nil {
-			resultErr = errors.Join(resultErr, client.raw.Close())
-		}
-		resultErr = errors.Join(resultErr, client.disconnect())
+		client.closeFailedMutation(&resultErr)
 	}
 	sent, replied, code, cause := client.mutation.Finish()
 	resultErr = errors.Join(resultErr, cause)
 	if cause != nil {
-		if client.raw != nil {
-			resultErr = errors.Join(resultErr, client.raw.Close())
-		}
-		resultErr = errors.Join(resultErr, client.disconnect())
+		client.closeFailedMutation(&resultErr)
 	}
 	if errors.Is(resultErr, ErrMutationReferral) {
 		resultErr = errors.Join(resultErr, ErrReferralRejected)
 	}
+	result, resultErr = client.mutationOutcome(sent, replied, code, resultErr)
+	trace(event.Address, replied, resultErr)
+	client.options.Hooks.Exchanged(ctx, event, started, resultErr)
+	return result, resultErr
+}
+
+func (client *Client) closeFailedMutation(resultErr *error) {
+	// Close the physical socket before joining the dependency producer: a
+	// received protocol error can race a still-blocked protected Write.
+	if client.raw != nil {
+		*resultErr = errors.Join(*resultErr, client.raw.Close())
+	}
+	*resultErr = errors.Join(*resultErr, client.disconnect())
+}
+
+func (client *Client) mutationOutcome(sent, replied bool, code uint16, resultErr error) (MutationResult, error) {
+	result := MutationResult{Outcome: MutationNotSent}
 	switch {
 	case replied:
 		result.ResultCode = code
@@ -351,7 +397,5 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 			resultErr = errors.Join(transport.ErrProxyProtocol, client.disconnect())
 		}
 	}
-	trace(event.Address, replied, resultErr)
-	client.options.Hooks.Exchanged(ctx, event, started, resultErr)
 	return result, resultErr
 }

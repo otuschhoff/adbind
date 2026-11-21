@@ -2393,6 +2393,15 @@ boundary and rejection of nil paging receipts. Whole-SDK lint reported
 no findings in this package and no type-check findings; 892 Linux and
 1,086 Windows findings remain elsewhere.
 
+The fixed-endpoint SDK LDAP client package is now lint-clean on Linux
+and Windows amd64. Search accounting and mutation preparation are split
+into smaller steps without changing public declarations, session reuse
+rules, or mutation outcome classification. The shared dialer carries
+validated TLS trust only on TLS paths; an offline regression checks
+that missing trust fails before either StartTLS or LDAPS can dial.
+Whole-SDK lint has 818 Linux and 1,012 Windows findings remaining,
+including the separate optional GSSAPI binder package.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
