@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -27,15 +28,71 @@ func run() (result error) {
 	if len(os.Args) != 4 && !qualify {
 		return errors.New("explicit keytab, CA and private DNS required")
 	}
-	trust, err := adclient.NewTrust(adclient.TrustPolicy{CAFile: os.Args[2]})
-	if err != nil {
+	options, setupErr := combinedOptions(os.Args[1], os.Args[2], os.Args[3])
+	if setupErr != nil {
+		return setupErr
+	}
+	first, firstErr := adclient.NewAD(options)
+	if firstErr != nil {
+		return firstErr //nolint:wrapcheck // Preserve the combined command's SDK diagnostic.
+	}
+	second, secondErr := adclient.NewAD(options)
+	if secondErr != nil {
+		return errors.Join(secondErr, first.Close(context.Background()))
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		result = errors.Join(result, first.Close(ctx), second.Close(ctx))
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return checkCombined(ctx, first, second, options, qualify)
+}
+
+func checkCombined(ctx context.Context, first, second *adclient.Client, options adclient.ADOptions, qualify bool) error {
+	if err := checkIndependentReads(ctx, first, second); err != nil {
 		return err
 	}
-	bootstrap, err := netip.ParseAddrPort(os.Args[3])
-	if err != nil {
+	sharedDNS, dnsErr := first.DNS()
+	if dnsErr != nil {
+		return dnsErr //nolint:wrapcheck // Preserve the combined command's SDK diagnostic.
+	}
+	if err := checkSharedReads(ctx, first, sharedDNS); err != nil {
 		return err
 	}
-	options := adclient.ADOptions{
+	if qualify {
+		if os.Geteuid() <= 0 {
+			return errors.New("qualification requires an explicitly non-root process")
+		}
+		old, acquireErr := first.Credentials().Acquire(ctx)
+		if acquireErr != nil {
+			return acquireErr //nolint:wrapcheck // Preserve the combined command's SDK diagnostic.
+		}
+		defer old.Release()
+		if err := checkReplacement(ctx, first, old); err != nil {
+			return err
+		}
+	}
+	if err := checkRecipientErrors(ctx, first); err != nil {
+		return err
+	}
+	if err := checkOwnerClose(ctx, first, second, sharedDNS); err != nil {
+		return err
+	}
+	return checkCloseFailure(ctx, options)
+}
+
+func combinedOptions(keytab, caFile, dnsAddress string) (adclient.ADOptions, error) {
+	trust, trustErr := adclient.NewTrust(adclient.TrustPolicy{CAFile: caFile})
+	if trustErr != nil {
+		return adclient.ADOptions{}, trustErr //nolint:wrapcheck // Preserve the original CA diagnostic at the CLI boundary.
+	}
+	bootstrap, parseErr := netip.ParseAddrPort(dnsAddress)
+	if parseErr != nil {
+		return adclient.ADOptions{}, parseErr //nolint:wrapcheck // Preserve the original address diagnostic at the CLI boundary.
+	}
+	return adclient.ADOptions{
 		DNS: addns.Options{
 			Domain: "example.test", Bootstrap: []netip.AddrPort{bootstrap}, RecursionProbeZone: "external.test", MinSpacing: time.Millisecond,
 			DNS: dns.Options{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -45,35 +102,24 @@ func run() (result error) {
 				return (&net.Dialer{}).DialContext(ctx, network, bootstrap.String())
 			}},
 		},
-		Credentials: kerberos.Options{Realm: "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: os.Args[1]}, Trust: trust,
-	}
-	first, err := adclient.NewAD(options)
+		Credentials: kerberos.Options{Realm: "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: keytab}, Trust: trust,
+	}, nil
+}
+
+func readRecipient(ctx context.Context, owner *adclient.Client, account string) (string, error) {
+	user, err := owner.Users().FindBySAM(ctx, account)
 	if err != nil {
-		return err
+		return "", err //nolint:wrapcheck // Callers classify and contextualize the SDK recipient error.
 	}
-	second, err := adclient.NewAD(options)
-	if err != nil {
-		return errors.Join(err, first.Close(context.Background()))
-	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		result = errors.Join(result, first.Close(ctx), second.Close(ctx))
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	read := func(owner *adclient.Client, account string) (string, error) {
-		user, err := owner.Users().FindBySAM(ctx, account)
-		if err != nil {
-			return "", err
-		}
-		return user.CanonicalMail()
-	}
+	return user.CanonicalMail() //nolint:wrapcheck // Callers classify and contextualize the SDK mail error.
+}
+
+func checkIndependentReads(ctx context.Context, first, second *adclient.Client) error {
 	var workers sync.WaitGroup
 	failures := make(chan error, 2)
 	for _, owner := range []*adclient.Client{first, second} {
 		workers.Go(func() {
-			value, err := read(owner, "alice")
+			value, err := readRecipient(ctx, owner, "alice")
 			if err != nil || value != "alice@example.test" {
 				failures <- errors.Join(errors.New("independent recipient lookup failed"), err)
 			}
@@ -81,23 +127,21 @@ func run() (result error) {
 	}
 	workers.Wait()
 	close(failures)
+	var result error
 	for err := range failures {
 		result = errors.Join(result, err)
 	}
-	if result != nil {
-		return result
-	}
-	sharedDNS, err := first.DNS()
-	if err != nil {
-		return err
-	}
+	return result
+}
+
+func checkSharedReads(ctx context.Context, first *adclient.Client, sharedDNS *addns.Client) error {
 	hosts, err := sharedDNS.LookupHost(ctx, "dc.example.test")
 	if err != nil || len(hosts.Addresses) != 1 || hosts.Addresses[0].String() != "127.0.0.1" {
 		return errors.Join(errors.New("shared AD DNS lookup failed"), err)
 	}
 	lease, err := first.Credentials().Acquire(ctx)
 	if err != nil {
-		return err
+		return err //nolint:wrapcheck // Preserve the combined command's SDK diagnostic.
 	}
 	ticket, err := lease.ServiceTicket(ctx, "ldap/dc.example.test")
 	lease.Release()
@@ -114,49 +158,63 @@ func run() (result error) {
 	if err != nil || group.SAMAccountName != "admins" {
 		return errors.Join(errors.New("typed group lookup failed"), err)
 	}
-	if value, err := read(first, "primary"); err != nil || value != "Primary@example.test" {
-		return errors.Join(errors.New("primary SMTP precedence failed"), err)
+	if value, readErr := readRecipient(ctx, first, "primary"); readErr != nil || value != "Primary@example.test" {
+		return errors.Join(errors.New("primary SMTP precedence failed"), readErr)
 	}
-	if qualify {
-		if os.Geteuid() <= 0 {
-			return errors.New("qualification requires an explicitly non-root process")
-		}
-		old, err := first.Credentials().Acquire(ctx)
-		if err != nil {
-			return err
-		}
-		defer old.Release()
-		fmt.Printf("combined qualification ready uid=%d\n", os.Geteuid())
-		reply, err := bufio.NewReader(os.Stdin).ReadString('\n')
-		if err != nil || strings.TrimSpace(reply) != "continue" {
-			return errors.Join(errors.New("external fixture handoff failed"), err)
-		}
-		refreshed, err := first.Refresh(ctx)
-		if err != nil || len(refreshed.LDAP.Candidates) != 1 || refreshed.LDAP.Candidates[0].FQDN != "dc2.example.test" ||
-			len(refreshed.Kerberos.Candidates) != 1 || refreshed.Kerberos.Candidates[0].FQDN != "dc2.example.test" {
-			return errors.Join(errors.New("combined endpoint refresh failed"), err)
-		}
-		current, err := first.Credentials().Acquire(ctx)
-		if err != nil {
-			return err
-		}
-		currentTicket, ticketErr := current.ServiceTicket(ctx, "ldap/dc2.example.test")
-		security, securityErr := current.NewSecurityContext(ctx, "ldap/dc2.example.test")
-		current.Release()
-		if securityErr == nil {
-			securityErr = security.DeleteSecContext()
-		}
-		if err := errors.Join(ticketErr, securityErr); err != nil || currentTicket.Service != "ldap/dc2.example.test" {
-			return errors.Join(errors.New("replacement credential ticket/context failed"), err)
-		}
-		if _, err := old.ServiceTicket(ctx, "ldap/dc.example.test"); !errors.Is(err, kerberos.ErrCredentialsChanged) {
-			return errors.Join(errors.New("old credential generation was not retired"), err)
-		}
-		old.Release()
-		if value, err := read(first, "alice"); err != nil || value != "alice@example.test" {
-			return errors.Join(errors.New("replacement LDAP endpoint failed"), err)
-		}
+	return nil
+}
+
+func checkReplacement(ctx context.Context, first *adclient.Client, old *kerberos.Lease) error {
+	if err := qualificationHandoff(os.Stdin, os.Stdout, os.Geteuid()); err != nil {
+		return err
 	}
+	refreshed, refreshErr := first.Refresh(ctx)
+	if refreshErr != nil || len(refreshed.LDAP.Candidates) != 1 || refreshed.LDAP.Candidates[0].FQDN != "dc2.example.test" ||
+		len(refreshed.Kerberos.Candidates) != 1 || refreshed.Kerberos.Candidates[0].FQDN != "dc2.example.test" {
+		return errors.Join(errors.New("combined endpoint refresh failed"), refreshErr)
+	}
+	if err := checkReplacementCredentials(ctx, first); err != nil {
+		return err
+	}
+	if _, err := old.ServiceTicket(ctx, "ldap/dc.example.test"); !errors.Is(err, kerberos.ErrCredentialsChanged) {
+		return errors.Join(errors.New("old credential generation was not retired"), err)
+	}
+	old.Release()
+	if value, err := readRecipient(ctx, first, "alice"); err != nil || value != "alice@example.test" {
+		return errors.Join(errors.New("replacement LDAP endpoint failed"), err)
+	}
+	return nil
+}
+
+func qualificationHandoff(input io.Reader, output io.Writer, uid int) error {
+	if _, err := fmt.Fprintf(output, "combined qualification ready uid=%d\n", uid); err != nil {
+		return fmt.Errorf("write qualification readiness: %w", err)
+	}
+	reply, readErr := bufio.NewReader(input).ReadString('\n')
+	if readErr != nil || strings.TrimSpace(reply) != "continue" {
+		return errors.Join(errors.New("external fixture handoff failed"), readErr)
+	}
+	return nil
+}
+
+func checkReplacementCredentials(ctx context.Context, first *adclient.Client) error {
+	current, acquireErr := first.Credentials().Acquire(ctx)
+	if acquireErr != nil {
+		return acquireErr //nolint:wrapcheck // Preserve the combined command's SDK diagnostic.
+	}
+	currentTicket, ticketErr := current.ServiceTicket(ctx, "ldap/dc2.example.test")
+	security, securityErr := current.NewSecurityContext(ctx, "ldap/dc2.example.test")
+	current.Release()
+	if securityErr == nil {
+		securityErr = security.DeleteSecContext()
+	}
+	if err := errors.Join(ticketErr, securityErr); err != nil || currentTicket.Service != "ldap/dc2.example.test" {
+		return errors.Join(errors.New("replacement credential ticket/context failed"), err)
+	}
+	return nil
+}
+
+func checkRecipientErrors(ctx context.Context, first *adclient.Client) error {
 	for _, scenario := range []struct {
 		account string
 		want    error
@@ -169,15 +227,19 @@ func run() (result error) {
 		{"badproxy", directory.ErrInvalidMail},
 		{"rangedproxy", directory.ErrIncompleteAttribute},
 	} {
-		if _, err := read(first, scenario.account); !errors.Is(err, scenario.want) {
+		if _, err := readRecipient(ctx, first, scenario.account); !errors.Is(err, scenario.want) {
 			return errors.Join(fmt.Errorf("wrong outcome for %s", scenario.account), err)
 		}
 	}
-	if _, err := read(first, "outage"); err == nil || errors.Is(err, directory.ErrNotFound) {
+	if _, err := readRecipient(ctx, first, "outage"); err == nil || errors.Is(err, directory.ErrNotFound) {
 		return errors.New("partial outage became a recipient or not-found")
 	}
+	return nil
+}
+
+func checkOwnerClose(ctx context.Context, first, second *adclient.Client, sharedDNS *addns.Client) error {
 	if err := first.Close(ctx); err != nil {
-		return err
+		return err //nolint:wrapcheck // Preserve the combined command's SDK diagnostic.
 	}
 	if _, err := sharedDNS.LookupHost(ctx, "dc.example.test"); !errors.Is(err, addns.ErrClosed) {
 		return errors.Join(errors.New("owned DNS remained open"), err)
@@ -185,22 +247,26 @@ func run() (result error) {
 	if _, err := first.Credentials().Acquire(ctx); !errors.Is(err, kerberos.ErrClosed) {
 		return errors.Join(errors.New("owned credentials remained open"), err)
 	}
-	if value, err := read(second, "alice"); err != nil || value != "alice@example.test" {
+	if value, err := readRecipient(ctx, second, "alice"); err != nil || value != "alice@example.test" {
 		return errors.Join(errors.New("closing first owner affected second"), err)
 	}
+	return nil
+}
+
+func checkCloseFailure(ctx context.Context, options adclient.ADOptions) error {
 	cause := errors.New("synthetic downstream connection cleanup failure")
 	options.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		connection, err := (&net.Dialer{}).DialContext(ctx, network, address)
 		if err != nil {
-			return nil, err
+			return nil, err //nolint:wrapcheck // The injected dialer changes close only; preserve the underlying dial error.
 		}
 		return failingClose{connection, cause}, nil
 	}
-	faulty, err := adclient.NewAD(options)
-	if err != nil {
-		return err
+	faulty, setupErr := adclient.NewAD(options)
+	if setupErr != nil {
+		return setupErr //nolint:wrapcheck // Preserve the combined command's SDK diagnostic.
 	}
-	if _, err := read(faulty, "alice"); err != nil {
+	if _, err := readRecipient(ctx, faulty, "alice"); err != nil {
 		return errors.Join(err, faulty.Close(ctx))
 	}
 	if err := faulty.Close(ctx); !errors.Is(err, cause) {
@@ -223,5 +289,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Println("independent combined AD consumer passed")
+	if _, err := fmt.Fprintln(os.Stdout, "independent combined AD consumer passed"); err != nil {
+		fmt.Fprintln(os.Stderr, "write combined consumer result:", err)
+		os.Exit(1)
+	}
 }
