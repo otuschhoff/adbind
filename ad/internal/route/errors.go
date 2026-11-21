@@ -8,8 +8,10 @@ import (
 	"syscall"
 )
 
+// FailureKind classifies an attempt for routing and health accounting.
 type FailureKind string
 
+// Failure kinds distinguish endpoint failures from operation-local failures.
 const (
 	FailureNone          FailureKind = "none"
 	FailureCanceled      FailureKind = "canceled"
@@ -17,14 +19,16 @@ const (
 	FailureTimeout       FailureKind = "timeout"
 	FailureUnavailable   FailureKind = "unavailable"
 	FailureAuthorization FailureKind = "authorization"
-	FailureCredentials   FailureKind = "invalid-credentials"
+	FailureCredentials   FailureKind = "invalid-credentials" //nolint:gosec // This is a public failure label, not a credential.
 	FailureNotFound      FailureKind = "not-found"
 	FailureOther         FailureKind = "other"
 	FailureProtection    FailureKind = "protection"
 )
 
+// ErrProtection indicates that endpoint protection requirements were not met.
 var ErrProtection = errors.New("endpoint protection failure")
 
+// ClassifyError distinguishes retryable endpoint errors from other failures.
 func ClassifyError(err error) FailureKind {
 	if err == nil {
 		return FailureNone
@@ -39,17 +43,7 @@ func ClassifyError(err error) FailureKind {
 		return FailureTimeout
 	}
 	if aggregate, ok := err.(interface{ Unwrap() []error }); ok {
-		kind := FailureOther
-		for _, cause := range aggregate.Unwrap() {
-			value := ClassifyError(cause)
-			if value == FailureTransport || value == FailureTimeout || value == FailureUnavailable {
-				return value
-			}
-			if value != FailureOther {
-				kind = value
-			}
-		}
-		return kind
+		return classifyCauses(aggregate.Unwrap())
 	}
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() {
@@ -64,13 +58,35 @@ func ClassifyError(err error) FailureKind {
 			return FailureUnavailable
 		}
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE) {
-		return FailureTransport
-	}
-	var op *net.OpError
-	if errors.As(err, &op) {
+	if isTransportError(err) {
 		return FailureTransport
 	}
 	return FailureOther
+}
+
+func isTransportError(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	var op *net.OpError
+	return errors.As(err, &op)
+}
+
+func classifyCauses(causes []error) FailureKind {
+	kind := FailureOther
+	for _, cause := range causes {
+		value := ClassifyError(cause)
+		if retryableFailure(value) {
+			return value
+		}
+		if value != FailureOther {
+			kind = value
+		}
+	}
+	return kind
+}
+
+func retryableFailure(kind FailureKind) bool {
+	return kind == FailureTransport || kind == FailureTimeout || kind == FailureUnavailable
 }

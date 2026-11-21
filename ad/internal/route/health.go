@@ -8,6 +8,7 @@ import (
 	"time"
 )
 
+// HealthStatus describes whether an endpoint or service is usable.
 type HealthStatus string
 
 // Recovery requires repeated success; stale routes are revalidated by a single probe.
@@ -21,6 +22,8 @@ const (
 	healthJitterWidth       = 0.4
 )
 
+// Health statuses describe the progression from untested to healthy, degraded,
+// or unavailable. A closed router reports stopped service health.
 const (
 	HealthUnknown     HealthStatus = "unknown"
 	HealthHealthy     HealthStatus = "healthy"
@@ -29,6 +32,7 @@ const (
 	HealthStopped     HealthStatus = "stopped"
 )
 
+// HealthSnapshot records an endpoint or service's last observed health.
 type HealthSnapshot struct {
 	Host       string
 	Role       DCRole
@@ -40,6 +44,7 @@ type HealthSnapshot struct {
 	NextProbe  time.Time
 }
 
+// Attempt identifies an admitted endpoint operation and its health generation.
 type Attempt struct {
 	Host       string
 	Role       DCRole
@@ -69,6 +74,8 @@ func (r *Router) nowLocked() time.Time {
 	return time.Now().UTC()
 }
 
+// BeginAttempt admits an endpoint operation unless the router is stopped or a
+// required probe is already in flight or still in backoff.
 func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	r.mu.Lock()
@@ -102,6 +109,8 @@ func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
 	return Attempt{Host: host, Role: role, Generation: state.Generation, probe: probe, sequence: state.issued}, true
 }
 
+// FinishAttempt records an admitted operation's outcome and notifies health
+// observers of any published update.
 func (r *Router) FinishAttempt(attempt Attempt, err error) {
 	r.mu.Lock()
 	r.pruneHealthLocked()
@@ -125,52 +134,14 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 		r.mu.Unlock()
 		return
 	}
-	if err != nil && !r.retryable(err) && kind != FailureProtection && kind != FailureNotFound && kind != FailureCredentials && kind != FailureAuthorization {
+	reachable := kind == FailureNotFound || kind == FailureCredentials || kind == FailureAuthorization
+	if err != nil && !r.retryable(err) && kind != FailureProtection && !reachable {
 		r.mu.Unlock()
 		return
 	}
 	state.applied = attempt.sequence
 	state.At = r.nowLocked()
-	if kind == FailureProtection {
-		state.Status = HealthDegraded
-		state.Reason = FailureProtection
-		state.NextProbe = time.Time{}
-	} else if err == nil || kind == FailureNotFound || kind == FailureCredentials || kind == FailureAuthorization {
-		state.successes++
-		state.Reason = FailureNone
-		if kind == FailureCredentials || kind == FailureAuthorization {
-			state.Reason = kind
-		}
-
-		if state.failures == 0 || state.successes >= healthRecoverySuccesses {
-			state.Status = HealthHealthy
-			state.failures = 0
-			state.NextProbe = time.Time{}
-		} else {
-			state.Status = HealthDegraded
-			state.NextProbe = state.At
-		}
-	} else if r.retryable(err) {
-		state.successes = 0
-		if state.failures < healthFailureExponent {
-			state.failures++
-		}
-		delay := healthInitialBackoff << (state.failures - 1)
-		if delay > healthMaximumBackoff {
-			delay = healthMaximumBackoff
-		}
-		jitter := rand.Float64()
-		if r.healthJitter != nil {
-			jitter = r.healthJitter()
-		}
-		delay = time.Duration(float64(delay) * (healthJitterMinimum + healthJitterWidth*jitter))
-		if delay > healthMaximumBackoff {
-			delay = healthMaximumBackoff
-		}
-		state.Status = HealthUnavailable
-		state.Reason = kind
-		state.NextProbe = state.At.Add(delay)
-	} else {
+	if !r.applyHealthOutcomeLocked(state, err, kind, reachable) {
 		r.mu.Unlock()
 		return
 	}
@@ -187,12 +158,60 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 	}
 }
 
+func (r *Router) applyHealthOutcomeLocked(state *endpointHealth, err error, kind FailureKind, reachable bool) bool {
+	switch {
+	case kind == FailureProtection:
+		state.Status = HealthDegraded
+		state.Reason = FailureProtection
+		state.NextProbe = time.Time{}
+	case err == nil || reachable:
+		state.successes++
+		state.Reason = FailureNone
+		if kind == FailureCredentials || kind == FailureAuthorization {
+			state.Reason = kind
+		}
+
+		if state.failures == 0 || state.successes >= healthRecoverySuccesses {
+			state.Status = HealthHealthy
+			state.failures = 0
+			state.NextProbe = time.Time{}
+		} else {
+			state.Status = HealthDegraded
+			state.NextProbe = state.At
+		}
+	case r.retryable(err):
+		r.applyHealthBackoffLocked(state, kind)
+	default:
+		return false
+	}
+	return true
+}
+
+func (r *Router) applyHealthBackoffLocked(state *endpointHealth, kind FailureKind) {
+	state.successes = 0
+	if state.failures < healthFailureExponent {
+		state.failures++
+	}
+	delay := min(healthInitialBackoff<<(state.failures-1), healthMaximumBackoff)
+	jitter := rand.Float64() //nolint:gosec // Jitter spreads retry timing; it does not protect secrets.
+	if r.healthJitter != nil {
+		jitter = r.healthJitter()
+	}
+	delay = time.Duration(float64(delay) * (healthJitterMinimum + healthJitterWidth*jitter))
+	state.Status = HealthUnavailable
+	state.Reason = kind
+	state.NextProbe = state.At.Add(min(delay, healthMaximumBackoff))
+}
+
+// ProtectionRevision counts admitted protection failures, including late
+// outcomes that no longer update endpoint health.
 func (r *Router) ProtectionRevision() uint64 {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.protectionRevision
 }
 
+// Health returns an endpoint's health for the role, or unknown if unobserved.
 func (r *Router) Health(host string, role DCRole) HealthSnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -203,6 +222,7 @@ func (r *Router) Health(host string, role DCRole) HealthSnapshot {
 	return HealthSnapshot{Host: host, Role: role, Status: HealthUnknown}
 }
 
+// ServiceHealth aggregates all observed endpoints for the role.
 func (r *Router) ServiceHealth(role DCRole) HealthSnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -259,6 +279,8 @@ func (r *Router) aggregateHealthLocked(role DCRole, states []*endpointHealth) He
 		case HealthUnavailable:
 			failed++
 			snapshot.Reason = state.Reason
+		case HealthUnknown, HealthStopped:
+			// Neither status contributes to the aggregate outcome counts.
 		}
 	}
 	switch {
@@ -275,6 +297,7 @@ func (r *Router) aggregateHealthLocked(role DCRole, states []*endpointHealth) He
 	return snapshot
 }
 
+// OnHealth registers an observer and returns a function to unsubscribe it.
 func (r *Router) OnHealth(callback func(HealthSnapshot)) func() {
 	if callback == nil {
 		return func() {}
@@ -356,7 +379,7 @@ func (r *Router) pruneHealthLocked() {
 }
 
 // HealthCapacity reports current ownership and process-lifetime pruning counts.
-func (r *Router) HealthCapacity() (records, unrouted int, retired, expired uint64) {
+func (r *Router) HealthCapacity() (records, unrouted int, retired, expired uint64) { //nolint:nonamedreturns // Preserve the named results in the exported declaration.
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.pruneHealthLocked()

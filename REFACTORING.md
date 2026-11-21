@@ -2372,6 +2372,12 @@ cancellation, or the public API. Local exceptions preserve the
 historical `DnsDomainName` field and error identity, and distinguish
 LDAP application tags from BER universal tags.
 
+The SDK internal routing follow-up cleared all 91 baseline findings on
+Linux and Windows amd64. It preserves candidate membership and ordering,
+role-scoped health, and protection and failover policy. An offline
+regression test pins the precedence of cancellation, protection, and
+retryable causes in aggregate errors.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

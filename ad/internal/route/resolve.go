@@ -8,6 +8,7 @@ import (
 
 const hostResolveConcurrency = 8
 
+// HostResult contains host resolution data used for route selection.
 type HostResult struct {
 	Addresses []string
 	Err       error

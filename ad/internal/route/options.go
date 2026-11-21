@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// Options supplies the router's initial domain and instance callbacks.
 type Options struct {
 	Domain    string
 	Debug     bool
@@ -48,12 +49,7 @@ func (r *Router) classify(err error) FailureKind {
 }
 
 func (r *Router) retryable(err error) bool {
-	switch r.classify(err) {
-	case FailureTransport, FailureTimeout, FailureUnavailable:
-		return true
-	default:
-		return false
-	}
+	return retryableFailure(r.classify(err))
 }
 
 type workers struct {
@@ -96,6 +92,7 @@ func (r *Router) async(fn func(context.Context)) {
 	}()
 }
 
+// Close cancels and drains the router's workers and shared lookups.
 func (r *Router) Close(ctx context.Context) error {
 	w := &r.workers
 	w.mu.Lock()
@@ -126,10 +123,12 @@ func (r *Router) Close(ctx context.Context) error {
 	}
 }
 
-func (r *Router) RoleCheck(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error, bool) {
-	return r.roleFlights.Do(ctx, key, fn)
+// RoleCheck shares a keyed probe and reports whether the caller reused work.
+func (r *Router) RoleCheck(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error, bool) { //nolint:revive // Preserve the existing result order for callers.
+	return r.roleFlights.Do(ctx, key, fn) //nolint:wrapcheck // Forward the original probe or waiter failure.
 }
 
+// CheckRole marks the role only after a successful TCP probe.
 func (r *Router) CheckRole(ctx context.Context, host string, port uint16, role DCRole, dial func(context.Context, string, uint16) bool) {
 	if host == "" || dial == nil {
 		return
@@ -150,14 +149,23 @@ func (r *Router) CheckRole(ctx context.Context, host string, port uint16, role D
 	}
 }
 
+// DebugEnabled reports whether debug logging is enabled.
 func (r *Router) DebugEnabled() bool { return r.debugLoggingEnabled() }
+
+// InitializeDebug sets the debug flag without persistence.
 func (r *Router) InitializeDebug(enabled bool) {
 	r.mu.Lock()
 	r.debug = enabled
 	r.mu.Unlock()
 }
-func (r *Router) LogPrefix() string                 { return r.logPrefix() }
+
+// LogPrefix returns the current prefix for router messages.
+func (r *Router) LogPrefix() string { return r.logPrefix() }
+
+// MarkRole records a role and publishes the resulting topology change.
 func (r *Router) MarkRole(host string, role DCRole) { r.markDCRole(host, role) }
+
+// SetPreference records SRV priority and weight for the endpoint and role.
 func (r *Router) SetPreference(host string, role DCRole, priority, weight uint16) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -168,6 +176,7 @@ func (r *Router) SetPreference(host string, role DCRole, priority, weight uint16
 	entry.preferences[role] = srvPreference{priority, weight}
 }
 
+// UpdateSiteSRVWithResolver applies the site SRV records with the supplied host resolver.
 func (r *Router) UpdateSiteSRVWithResolver(site string, records []*net.SRV, resolve func(string) ([]string, error)) {
 	r.updateSiteSRV(site, records, resolve)
 }
@@ -197,24 +206,28 @@ func (r *Router) discover(ctx context.Context, fn func(context.Context) error) e
 		}
 		return nil, err
 	})
-	return err
+	return err //nolint:wrapcheck // Preserve the current or retained discovery cause.
 }
 
+// Discover shares discovery work and honors the last result's retry interval.
 func (r *Router) Discover(ctx context.Context, fn func(context.Context) error) error {
 	return r.discover(ctx, fn)
 }
 
+// SavedDC pairs a saved endpoint with its site membership.
 type SavedDC struct {
 	DC        DC
 	LocalSite bool
 }
 
+// State represents the router's persistable topology and endpoint order.
 type State struct {
 	Domain, Site string
 	Order        []string
 	DCs          []SavedDC
 }
 
+// State returns a copy of the router's persistable topology.
 func (r *Router) State() State {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

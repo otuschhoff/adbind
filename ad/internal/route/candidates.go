@@ -1,3 +1,4 @@
+// Package route manages endpoint membership, selection, and role-scoped health.
 package route
 
 import (
@@ -6,7 +7,7 @@ import (
 	"strings"
 )
 
-// Candidate keys are routing identities. Legacy callers use hostnames; the
+// Candidate describes a routing identity. Legacy callers use hostnames; the
 // SDK uses host:port so distinct services never share transport evidence.
 type Candidate struct {
 	Key              string
@@ -36,21 +37,33 @@ func (r *Router) ReplaceCandidates(role DCRole, candidates []Candidate) {
 		}
 		entry.preferences[role] = srvPreference{candidate.Priority, candidate.Weight}
 	}
+	r.retireCandidateMembershipLocked(role, members)
+	r.reorderCandidatesLocked(candidates)
+	r.mu.Unlock()
+	r.publishTopology()
+}
+
+func (r *Router) retireCandidateMembershipLocked(role DCRole, members map[string]bool) {
 	for key, entry := range r.entries {
-		if !members[key] && entry.dc.Roles&role != 0 {
-			entry.dc.Roles &^= role
-			delete(entry.preferences, role)
-			if r.health[healthKey{key, role}] != nil {
-				r.healthRevision++
-				r.healthGeneration++
-				r.healthRetired++
-				delete(r.health, healthKey{key, role})
-			}
-			if entry.dc.Roles == 0 {
-				delete(r.entries, key)
-			}
+		if members[key] || entry.dc.Roles&role == 0 {
+			continue
+		}
+		entry.dc.Roles &^= role
+		delete(entry.preferences, role)
+		health := healthKey{key, role}
+		if r.health[health] != nil {
+			r.healthRevision++
+			r.healthGeneration++
+			r.healthRetired++
+			delete(r.health, health)
+		}
+		if entry.dc.Roles == 0 {
+			delete(r.entries, key)
 		}
 	}
+}
+
+func (r *Router) reorderCandidatesLocked(candidates []Candidate) {
 	order := r.order[:0]
 	seen := make(map[string]bool, len(r.entries))
 	for _, key := range r.order {
@@ -67,6 +80,4 @@ func (r *Router) ReplaceCandidates(role DCRole, candidates []Candidate) {
 		}
 	}
 	r.order = order
-	r.mu.Unlock()
-	r.publishTopology()
 }

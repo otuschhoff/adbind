@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func awaitRouterEvent[T any](t *testing.T, events <-chan T) T {
+func awaitRouterEvent[T any](t *testing.T, events <-chan T) T { //nolint:ireturn // The result retains the concrete channel element type.
 	t.Helper()
 	select {
 	case event := <-events:
@@ -133,7 +133,13 @@ func TestRouterRoleCallbackSnapshotsAreOwned(t *testing.T) {
 	address := netip.MustParseAddr("192.0.2.10")
 	r.SeedProtectedLDAP(DC{FQDN: "owned.invalid", IPs: []netip.Addr{address}})
 	r.mu.Lock()
-	r.entries["owned.invalid"].dc.Roles = 0
+	entry := r.entries["owned.invalid"]
+	if entry == nil {
+		r.mu.Unlock()
+		t.Fatal("protected seed did not create an entry")
+		return
+	}
+	entry.dc.Roles = 0
 	r.mu.Unlock()
 	delivered := make(chan *DC, 5)
 	callback := func(_ string, dc *DC) { delivered <- dc }
@@ -144,14 +150,18 @@ func TestRouterRoleCallbackSnapshotsAreOwned(t *testing.T) {
 	r.AddOnDcRoleAddKRB(callback)
 	r.markDCRole("owned.invalid", DCRoleLDAP|DCRoleKRB|DCRoleDNS)
 	seen := make(map[*DC]bool)
-	var snapshots []*DC
-	for range 5 {
+	var snapshots [5]*DC
+	for index := range snapshots {
 		dc := awaitRouterEvent(t, delivered)
+		if dc == nil || len(dc.IPs) == 0 {
+			t.Fatal("callback returned an incomplete snapshot")
+			return
+		}
 		if seen[dc] {
 			t.Fatal("callbacks share a mutable DC pointer")
 		}
 		seen[dc] = true
-		snapshots = append(snapshots, dc)
+		snapshots[index] = dc
 	}
 	snapshots[0].FQDN = "mutated.invalid"
 	snapshots[0].Roles = 0
@@ -289,4 +299,7 @@ func TestRouterConcurrentDebugAndRouting(t *testing.T) {
 		r.markDCRole("debug.invalid", DCRoleDNS)
 	}
 	writer.Wait()
+	if r.DebugEnabled() {
+		t.Fatal("routing changed the disabled debug setting")
+	}
 }
