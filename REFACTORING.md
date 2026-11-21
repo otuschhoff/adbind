@@ -2444,6 +2444,14 @@ An offline regression verifies that simultaneous parent cancellation and
 losing-connection cleanup failure both remain visible to the caller.
 Whole-SDK lint reports 645 Linux and 771 Windows findings elsewhere.
 
+#### Kerberos discovery adapter
+
+The Kerberos discovery adapter cleared 12 blocking findings on each target
+without changing its public declarations or routing behavior. The adapter
+still returns locator and dial errors unchanged; the offline regression
+checks that lookup returns the exact closed-locator sentinel.
+Uncapped SDK lint reports 633 Linux and 759 Windows findings elsewhere.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

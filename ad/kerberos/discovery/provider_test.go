@@ -2,7 +2,6 @@ package discovery
 
 import (
 	"context"
-	"errors"
 	"net"
 	"strconv"
 	"testing"
@@ -39,8 +38,8 @@ func TestDialUsesOwnedAddressesWithoutAmbientDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := listener.Close(); err != nil {
-			t.Error(err)
+		if closeErr := listener.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
 	_, port, err := net.SplitHostPort(listener.Addr().String())
@@ -56,8 +55,8 @@ func TestDialUsesOwnedAddressesWithoutAmbientDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := locator.Close(t.Context()); err != nil {
-			t.Error(err)
+		if closeErr := locator.Close(t.Context()); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
 	provider, err := New(locator, "EXAMPLE.TEST", observe.Hooks{})
@@ -67,6 +66,9 @@ func TestDialUsesOwnedAddressesWithoutAmbientDNS(t *testing.T) {
 	addresses, err := provider.KDCs(t.Context(), "EXAMPLE.TEST")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(addresses) != 1 {
+		t.Fatalf("got %d KDC addresses, want 1", len(addresses))
 	}
 	connection, err := provider.DialContext(t.Context(), "tcp", addresses[0])
 	if err != nil {
@@ -86,15 +88,15 @@ func TestBorrowedLocatorProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := locator.Close(t.Context()); err != nil {
-			t.Error(err)
+		if closeErr := locator.Close(t.Context()); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	provider, err := New(locator, "EXAMPLE.TEST", observe.Hooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.KDCs(t.Context(), "OTHER.TEST"); err == nil {
+	if _, lookupErr := provider.KDCs(t.Context(), "OTHER.TEST"); lookupErr == nil {
 		t.Fatal("foreign realm accepted")
 	}
 	addresses, err := provider.KDCs(t.Context(), "EXAMPLE.TEST")
@@ -121,7 +123,7 @@ func TestBorrowedLocatorProvider(t *testing.T) {
 	if err := locator.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.KDCs(t.Context(), "EXAMPLE.TEST"); !errors.Is(err, locate.ErrClosed) {
-		t.Fatal("borrowed owner close lost", err)
+	if _, lookupErr := provider.KDCs(t.Context(), "EXAMPLE.TEST"); lookupErr != locate.ErrClosed { //nolint:errorlint // Require exact error identity, not just a match through wrapping.
+		t.Fatal("KDC lookup did not preserve the locator close error", lookupErr)
 	}
 }
