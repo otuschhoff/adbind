@@ -13,6 +13,8 @@ import (
 // SecurityContext is a scoped, opaque GSSAPI operation. It retains setup
 // credentials until deletion, failure or self-contained sealed negotiation.
 // The caller must delete it, including after failed negotiation.
+//
+//nolint:interfacebloat // Preserve the published GSSAPI method set.
 type SecurityContext interface {
 	InitSecContext(string, []byte) ([]byte, bool, error)
 	InitSecContextWithOptions(string, []byte, []int) ([]byte, bool, error)
@@ -24,6 +26,9 @@ type SecurityContext interface {
 	DeleteSecContext() error
 }
 
+// NewSecurityContext creates an application-owned context for the service.
+//
+//nolint:ireturn,nonamedreturns // Preserve the published opaque return type and declaration.
 func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (answer SecurityContext, resultErr error) {
 	if lease != nil && lease.native != nil {
 		return lease.nativeSecurityContext(ctx, service, nil)
@@ -41,7 +46,7 @@ func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (ans
 	defer finish()
 	held, err := lease.value.Retain()
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the credential lease error.
 	}
 	transfer := false
 	defer func() {
@@ -75,6 +80,8 @@ func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (ans
 
 // NewSecurityContextWithTLS supplies verified TLS endpoint channel binding to
 // SSPI. File-backed credentials retain the existing software GSSAPI behavior.
+//
+//nolint:ireturn // Preserve the published opaque return type.
 func (lease *Lease) NewSecurityContextWithTLS(ctx context.Context, service string, state *tls.ConnectionState) (SecurityContext, error) {
 	if lease != nil && lease.native != nil {
 		return lease.nativeSecurityContext(ctx, service, state)

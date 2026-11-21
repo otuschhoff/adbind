@@ -12,8 +12,8 @@ func TestNativeReferenceCapacityCloseAndCleanupRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owner.reserveNative(false); !errors.Is(err, ErrCapacity) {
-		t.Fatal("native credential bound was not enforced", err)
+	if _, reserveErr := owner.reserveNative(false); !errors.Is(reserveErr, ErrCapacity) {
+		t.Fatal("native credential bound was not enforced", reserveErr)
 	}
 	contextRef, err := owner.reserveNative(true)
 	if err != nil {

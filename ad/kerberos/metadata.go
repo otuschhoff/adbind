@@ -12,8 +12,10 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
+// MetadataProvenance identifies the source of an available metadata value.
 type MetadataProvenance string
 
+// Sources of available metadata values.
 const (
 	MetadataTicket          MetadataProvenance = "service_ticket"
 	MetadataCredential      MetadataProvenance = "selected_credential"
@@ -23,8 +25,10 @@ const (
 	MetadataSSPIContext     MetadataProvenance = "sspi_context"
 )
 
+// MetadataReason explains why a metadata value is unavailable.
 type MetadataReason string
 
+// Reasons a metadata value may be unavailable.
 const (
 	MetadataNotProvided    MetadataReason = "not_provided"
 	MetadataNotPresent     MetadataReason = "not_present"
@@ -48,6 +52,7 @@ type MetadataField[T any] struct {
 	Reason     MetadataReason
 }
 
+// EnctypeMetadata describes a Kerberos encryption type without exposing key material.
 type EnctypeMetadata struct {
 	ID             MetadataField[int32]
 	Name           MetadataField[string]

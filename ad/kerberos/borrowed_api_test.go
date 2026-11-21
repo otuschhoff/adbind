@@ -48,8 +48,8 @@ func TestPublicBorrowedServiceOnlyCacheSurvivesCallerErasure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := value.DeleteSecContext(); err != nil {
-			t.Error(err)
+		if deleteErr := value.DeleteSecContext(); deleteErr != nil {
+			t.Error(deleteErr)
 		}
 	}()
 	clear(snapshot.Credentials[0].Key.KeyValue)

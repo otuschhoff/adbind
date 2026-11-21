@@ -2462,6 +2462,15 @@ backoff regression verifies one admission, no dial, and no completion
 callback for a denied candidate. Uncapped SDK lint reports 595 Linux
 and 721 Windows findings elsewhere.
 
+#### Kerberos credential owner
+
+The core Kerberos package cleared 140 blocking findings on each target.
+Credential source loading, owner lifecycle, borrowed contexts, metadata,
+and SSPI retain their public declarations. Borrowed context setup handles
+construction and acquisition failures before transferring ownership.
+Uncapped SDK lint reports 455 Linux and 581 Windows findings outside
+the core Kerberos package.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

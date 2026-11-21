@@ -32,8 +32,8 @@ func writeFixtureKeytab(t *testing.T, path, password string) types.EncryptionKey
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, data, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	clear(data)
 	key, _, err := kt.GetEncryptionKey(types.NewPrincipalName(1, "MACHINE$"), "EXAMPLE.TEST", 1, 18)
@@ -191,12 +191,12 @@ func TestScopedTicketCacheAndIndependentOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	again.Release()
-	if _, err := lease.ServiceTicket(t.Context(), "host/dc.example.test@EXAMPLE.TEST"); err != nil || firstPeer.requests.Load() != before {
-		t.Fatal("cached credentials/tickets not reused", err)
+	if _, ticketErr := lease.ServiceTicket(t.Context(), "host/dc.example.test@EXAMPLE.TEST"); ticketErr != nil || firstPeer.requests.Load() != before {
+		t.Fatal("cached credentials/tickets not reused", ticketErr)
 	}
 	lease.Release()
-	if err := first.Close(t.Context()); err != nil {
-		t.Fatal(err)
+	if closeErr := first.Close(t.Context()); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	other, err := second.Acquire(t.Context())
 	if err != nil {
@@ -220,11 +220,11 @@ func TestRotationCapacityAndStaleLeases(t *testing.T) {
 	peer.mu.Lock()
 	peer.key = key
 	peer.mu.Unlock()
-	if _, err := owner.Acquire(t.Context()); !errors.Is(err, ErrCapacity) {
-		t.Fatal("retained generation ignored capacity", err)
+	if _, acquireErr := owner.Acquire(t.Context()); !errors.Is(acquireErr, ErrCapacity) {
+		t.Fatal("retained generation ignored capacity", acquireErr)
 	}
-	if _, err := old.ServiceTicket(t.Context(), "host/dc.example.test"); !errors.Is(err, ErrCredentialsChanged) {
-		t.Fatal("stale generation used", err)
+	if _, ticketErr := old.ServiceTicket(t.Context(), "host/dc.example.test"); !errors.Is(ticketErr, ErrCredentialsChanged) {
+		t.Fatal("stale generation used", ticketErr)
 	}
 	old.Release()
 	fresh, err := owner.Acquire(t.Context())
@@ -255,7 +255,7 @@ func TestReleaseDuringUseRetainsOperation(t *testing.T) {
 	}
 	defer lease.Release()
 	done := make(chan error, 1)
-	go func() { _, err := lease.ServiceTicket(t.Context(), "host/dc.example.test"); done <- err }()
+	go func() { _, ticketErr := lease.ServiceTicket(t.Context(), "host/dc.example.test"); done <- ticketErr }()
 	<-entered
 	lease.Release()
 	key := writeFixtureKeytab(t, path, "replacement during retained operation")
@@ -328,8 +328,8 @@ func TestFailedAuthenticationRecoveryAndExpiry(t *testing.T) {
 	}
 	defer lease.Release()
 	time.Sleep(1100 * time.Millisecond)
-	if _, err := lease.ServiceTicket(t.Context(), "host/dc.example.test"); !errors.Is(err, ErrExpired) {
-		t.Fatal("expired lease usable", err)
+	if _, ticketErr := lease.ServiceTicket(t.Context(), "host/dc.example.test"); !errors.Is(ticketErr, ErrExpired) {
+		t.Fatal("expired lease usable", ticketErr)
 	}
 	fresh, err := owner.Acquire(t.Context())
 	if err != nil {

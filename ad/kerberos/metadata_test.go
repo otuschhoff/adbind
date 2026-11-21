@@ -3,6 +3,7 @@ package kerberos
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"reflect"
 	"strings"
@@ -28,7 +29,7 @@ func metadataPeerReply(body []byte, clientKey, serviceKey types.EncryptionKey) (
 		return reply, err
 	}
 	var response messages.TGSRep
-	if err := response.Unmarshal(reply); err != nil {
+	if err = response.Unmarshal(reply); err != nil {
 		return nil, err
 	}
 	plain, err := crypto.DecryptEncPart(response.Ticket.EncPart, serviceKey, keyusage.KDC_REP_TICKET)
@@ -51,7 +52,7 @@ func metadataPeerOmittedStartReply(body []byte, clientKey, serviceKey types.Encr
 		return reply, err
 	}
 	var request messages.TGSReq
-	if err := request.Unmarshal(body); err != nil {
+	if err = request.Unmarshal(body); err != nil {
 		return nil, err
 	}
 	var replyKey types.EncryptionKey
@@ -61,14 +62,14 @@ func metadataPeerOmittedStartReply(body []byte, clientKey, serviceKey types.Encr
 			continue
 		}
 		var ap messages.APReq
-		if err := ap.Unmarshal(pa.PADataValue); err != nil {
+		if err = ap.Unmarshal(pa.PADataValue); err != nil {
 			return nil, err
 		}
-		if err := ap.Ticket.Decrypt(serviceKey); err != nil {
+		if err = ap.Ticket.Decrypt(serviceKey); err != nil {
 			return nil, err
 		}
 		replyKey = ap.Ticket.DecryptedEncPart.Key
-		if err := ap.DecryptAuthenticatorWithKeyUsage(replyKey, keyusage.TGS_REQ_PA_TGS_REQ_AP_REQ_AUTHENTICATOR); err != nil {
+		if err = ap.DecryptAuthenticatorWithKeyUsage(replyKey, keyusage.TGS_REQ_PA_TGS_REQ_AP_REQ_AUTHENTICATOR); err != nil {
 			return nil, err
 		}
 		if len(ap.Authenticator.SubKey.KeyValue) != 0 {
@@ -76,7 +77,7 @@ func metadataPeerOmittedStartReply(body []byte, clientKey, serviceKey types.Encr
 		}
 	}
 	var response messages.TGSRep
-	if err := response.Unmarshal(reply); err != nil {
+	if err = response.Unmarshal(reply); err != nil {
 		return nil, err
 	}
 	plain, err := crypto.DecryptEncPart(response.EncPart, replyKey, usage)
@@ -85,7 +86,7 @@ func metadataPeerOmittedStartReply(body []byte, clientKey, serviceKey types.Encr
 	}
 	defer clear(plain)
 	var part messages.EncKDCRepPart
-	if err := part.Unmarshal(plain); err != nil {
+	if err = part.Unmarshal(plain); err != nil {
 		return nil, err
 	}
 	part.StartTime = time.Time{}
@@ -138,14 +139,14 @@ func negotiateMetadataContext(t *testing.T, security SecurityContext, service st
 	}
 	defer clear(input)
 	var request spnego.KRB5Token
-	if err := request.Unmarshal(input); err != nil || !request.IsAPReq() {
+	if err = request.Unmarshal(input); err != nil || !request.IsAPReq() {
 		t.Fatal("synthetic acceptor AP-REQ", err)
 	}
-	if err := request.APReq.Ticket.Decrypt(outer); err != nil {
+	if err = request.APReq.Ticket.Decrypt(outer); err != nil {
 		t.Fatal(err)
 	}
 	ticket := request.APReq.Ticket.DecryptedEncPart
-	if err := request.APReq.DecryptAuthenticator(ticket.Key); err != nil {
+	if err = request.APReq.DecryptAuthenticator(ticket.Key); err != nil {
 		t.Fatal(err)
 	}
 	acceptor := types.EncryptionKey{KeyType: 17, KeyValue: bytes.Repeat([]byte{77}, 16)}
@@ -159,15 +160,21 @@ func negotiateMetadataContext(t *testing.T, security SecurityContext, service st
 		t.Fatal(err)
 	}
 	defer clear(encoded)
-	if _, more, err := security.InitSecContext(service, encoded); err != nil || more {
+	if _, more, err = security.InitSecContext(service, encoded); err != nil || more {
 		t.Fatal("AP-REP", err)
 	}
 	kind, err := crypto.GetEtype(acceptor.KeyType)
 	if err != nil {
 		t.Fatal(err)
 	}
-	offer := krbgssapi.WrapToken{Flags: 5, EC: uint16(kind.GetHMACBitLength() / 8), SndSeqNum: 23, Payload: []byte{1, 0, 0, 0}}
-	if err := offer.SetCheckSum(acceptor, keyusage.GSSAPI_ACCEPTOR_SEAL); err != nil {
+	checksumBytes := kind.GetHMACBitLength() / 8
+	offer := krbgssapi.WrapToken{Flags: 5, SndSeqNum: 23, Payload: []byte{1, 0, 0, 0}}
+	if checksumBytes >= 0 && checksumBytes <= math.MaxUint16 {
+		offer.EC = uint16(checksumBytes)
+	} else {
+		t.Fatal("checksum length does not fit in wrap token", checksumBytes)
+	}
+	if err = offer.SetCheckSum(acceptor, keyusage.GSSAPI_ACCEPTOR_SEAL); err != nil {
 		t.Fatal(err)
 	}
 	token, err := offer.Marshal()
