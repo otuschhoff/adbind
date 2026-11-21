@@ -24,8 +24,10 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 )
 
+// Handler returns the wire responses to a request. An error ends the connection.
 type Handler func(*ber.Packet) ([][]byte, error)
 
+// Fixture owns a synthetic TLS peer and its test connections.
 type Fixture struct {
 	CA          []byte
 	TLS         *tls.Config
@@ -37,6 +39,7 @@ type Fixture struct {
 	closed      bool
 }
 
+// New creates a peer with a private test CA and registers cleanup with t.
 func New(t testing.TB, handler Handler) *Fixture {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -71,9 +74,10 @@ func New(t testing.TB, handler Handler) *Fixture {
 	return fixture
 }
 
-func (fixture *Fixture) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+// DialContext connects to the fixture through an in-memory pipe, ignoring the network and address.
+func (fixture *Fixture) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the dialer's original context error.
 	}
 	left, right := net.Pipe()
 	if err := fixture.serve(right); err != nil {
@@ -93,49 +97,56 @@ func (fixture *Fixture) serve(raw net.Conn) error {
 	fixture.connections[raw] = true
 	fixture.workers.Add(1)
 	fixture.mu.Unlock()
-	go func() {
-		defer fixture.workers.Done()
-		defer func() {
-			_ = raw.Close()
-			fixture.mu.Lock()
-			delete(fixture.connections, raw)
-			fixture.mu.Unlock()
-		}()
-		secure := tls.Server(raw, fixture.TLS.Clone())
-		if err := raw.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
-			fixture.t.Error(err)
-			return
-		}
-		if err := secure.Handshake(); err != nil {
-			return
-		} // Rejected certificate and cancellation controls.
-		for {
-			request, err := ber.ReadPacket(secure)
-			if err != nil {
-				return
-			}
-			if len(request.Children) < 2 || len(request.Children) > 3 {
-				fixture.t.Error("invalid LDAP fixture request")
-				return
-			}
-			if request.Children[1].Tag == 2 {
-				return
-			} // Unbind.
-			responses, err := fixture.Handler(request)
-			if err != nil {
-				if !errors.Is(err, context.Canceled) {
-					fixture.t.Error(err)
-				}
-				return
-			}
-			for _, response := range responses {
-				if _, err := io.Copy(secure, bytes.NewReader(response)); err != nil {
-					return
-				}
-			}
-		}
-	}()
+	go fixture.runConnection(raw)
 	return nil
+}
+
+func (fixture *Fixture) runConnection(raw net.Conn) {
+	defer fixture.workers.Done()
+	defer func() {
+		_ = raw.Close()
+		fixture.mu.Lock()
+		delete(fixture.connections, raw)
+		fixture.mu.Unlock()
+	}()
+	secure := tls.Server(raw, fixture.TLS.Clone())
+	if err := raw.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		fixture.t.Error(err)
+		return
+	}
+	// Certificate rejection and cancellation are expected in some client tests.
+	if err := secure.Handshake(); err != nil {
+		return
+	}
+	for fixture.exchange(secure) {
+	}
+}
+
+func (fixture *Fixture) exchange(secure *tls.Conn) bool {
+	request, err := ber.ReadPacket(secure)
+	if err != nil {
+		return false
+	}
+	if len(request.Children) < 2 || len(request.Children) > 3 {
+		fixture.t.Error("invalid LDAP fixture request")
+		return false
+	}
+	if request.Children[1].Tag == 2 { // Unbind has no reply.
+		return false
+	}
+	responses, err := fixture.Handler(request)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			fixture.t.Error(err)
+		}
+		return false
+	}
+	for _, response := range responses {
+		if _, writeErr := io.Copy(secure, bytes.NewReader(response)); writeErr != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // Listen enables separate-process consumers; the importing test owns the peer.
@@ -167,6 +178,7 @@ func (fixture *Fixture) Listen() string {
 	return listener.Addr().String()
 }
 
+// Close rejects new connections, closes active connections, and waits for workers.
 func (fixture *Fixture) Close() {
 	fixture.mu.Lock()
 	fixture.closed = true
@@ -177,6 +189,7 @@ func (fixture *Fixture) Close() {
 	fixture.workers.Wait()
 }
 
+// Message encodes an LDAP operation with its message ID and optional controls.
 func Message(id int64, operation *ber.Packet, controls *ber.Packet) []byte {
 	message := ber.NewSequence("LDAPMessage")
 	message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, "id"))
@@ -187,6 +200,7 @@ func Message(id int64, operation *ber.Packet, controls *ber.Packet) []byte {
 	return message.Bytes()
 }
 
+// Entry encodes a search result entry.
 func Entry(id int64, dn string, attributes map[string][]string) []byte {
 	entry := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 4, nil, "entry")
 	entry.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, dn, "dn"))
@@ -205,6 +219,7 @@ func Entry(id int64, dn string, attributes map[string][]string) []byte {
 	return Message(id, entry, nil)
 }
 
+// Done encodes the final search result and optional controls.
 func Done(id int64, code int64, controls *ber.Packet) []byte {
 	result := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 5, nil, "done")
 	result.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, code, "code"))
@@ -213,6 +228,7 @@ func Done(id int64, code int64, controls *ber.Packet) []byte {
 	return Message(id, result, controls)
 }
 
+// RequestID extracts the integer message ID from a decoded LDAP request.
 func RequestID(packet *ber.Packet) (int64, error) {
 	if len(packet.Children) < 2 {
 		return 0, fmt.Errorf("invalid LDAP fixture message")
