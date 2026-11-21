@@ -2471,6 +2471,15 @@ construction and acquisition failures before transferring ownership.
 Uncapped SDK lint reports 455 Linux and 581 Windows findings outside
 the core Kerberos package.
 
+#### Shared credential internals
+
+The shared credential package cleared 93 blocking findings on each target
+without changing the lint gate. The cleanup preserves cache and lease
+ownership, ticket selection, and GSSAPI wire behavior. An offline regression
+checks that extending the KDC list preserves order and removes duplicates
+from new entries, and that replacement copies the caller's input.
+Uncapped SDK lint reports 362 Linux and 488 Windows findings elsewhere.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

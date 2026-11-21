@@ -27,7 +27,8 @@ func (c *gssapiClient) RequireConfidentiality() error {
 	return nil
 }
 
-func (c *gssapiClient) SealLimits() (send, receive int, err error) {
+// SealLimits returns the send plaintext limit and the receive token limit, in bytes.
+func (c *gssapiClient) SealLimits() (int, int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != gssNegotiated || !c.confidential || c.sendLimit <= sealedOverhead {

@@ -27,7 +27,7 @@ func (transport *recordedTransport) RoundTrip(request *http.Request) (*http.Resp
 	transport.mu.Lock()
 	transport.cause = err
 	transport.mu.Unlock()
-	return response, err
+	return response, err //nolint:wrapcheck // Forward the same transport error recorded for later classification.
 }
 
 func (transport *recordedTransport) Cause() error {

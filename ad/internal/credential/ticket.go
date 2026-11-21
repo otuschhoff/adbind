@@ -3,6 +3,7 @@ package credential
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,12 +13,15 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
+// ContextKDCURL directs vendor requests through the operation-owned transport.
 const ContextKDCURL = "https://operation.invalid/KdcProxy"
 
+// ServiceTicket selects a ticket and returns an owned copy of its session key.
 func ServiceTicket(ctx context.Context, lease *Lease, spn string) (messages.Ticket, types.EncryptionKey, bool, error) {
 	return ServiceTicketObserved(ctx, lease, spn, nil)
 }
 
+// ServiceTicketObserved also reports whether selection used a cached ticket.
 func ServiceTicketObserved(ctx context.Context, lease *Lease, spn string, observeCache func(bool)) (messages.Ticket, types.EncryptionKey, bool, error) {
 	ticket, key, cached, _, err := serviceTicket(ctx, lease, spn, observeCache, false)
 	return ticket, key, cached, err
@@ -45,52 +49,11 @@ func serviceTicket(ctx context.Context, lease *Lease, spn string, observeCache f
 			return err
 		}
 		EnsureRealmKDCs(value.Config, routingRealm, []string{ContextKDCURL}, true)
-		if explicitRealm != "" {
-			if value.Config.DomainRealm == nil {
-				value.Config.DomainRealm = make(krbconfig.DomainRealm)
-			}
-			parts := strings.Split(request, "/")
-			if len(parts) > 1 {
-				value.Config.DomainRealm[strings.ToLower(parts[1])] = routingRealm
-			}
-		}
-		// External cache validity follows its KDC clock, not the vendor cache's
-		// wall-clock test (which may otherwise renew a still-valid ticket).
-		if control := lease.entry.control; control != nil && control.Snapshot != nil {
-			now := time.Now().Add(value.KDCTimeOffset())
-			for _, entry := range control.Snapshot.GetEntries() {
-				if entry.Server.PrincipalName.PrincipalNameString() == request &&
-					strings.EqualFold(entry.Server.Realm, routingRealm) &&
-					!now.Before(entry.StartTime) && now.Before(entry.EndTime) {
-					if err := ticket.Unmarshal(entry.Ticket); err != nil {
-						return fmt.Errorf("invalid external service ticket")
-					}
-					key, cached = entry.Key, true
-					break
-				}
-			}
-		}
-		if !cached {
-			ticket, key, cached = value.GetCachedTicket(request)
-		}
-		if cached && explicitRealm != "" && !strings.EqualFold(ticket.Realm, explicitRealm) {
-			return fmt.Errorf("cached Kerberos ticket realm mismatch")
-		}
-		if observeCache != nil {
-			observeCache(cached)
-		}
-		if !cached {
-			var err error
-			ticket, key, err = value.GetServiceTicket(request)
-			if err != nil {
-				if lease.entry.control != nil {
-					err = transportError(err, lease.entry.control.Transport)
-				}
-				return err
-			}
-			if explicitRealm != "" && !strings.EqualFold(ticket.Realm, explicitRealm) {
-				return fmt.Errorf("kerberos ticket realm mismatch")
-			}
+		setExplicitRealm(value.Config, request, explicitRealm)
+		var lookupErr error
+		ticket, key, cached, lookupErr = selectServiceTicket(value, lease.entry.control, request, routingRealm, explicitRealm, observeCache)
+		if lookupErr != nil {
+			return lookupErr
 		}
 		encoded, err := ticket.Marshal()
 		if err != nil {
@@ -113,6 +76,73 @@ func serviceTicket(ctx context.Context, lease *Lease, spn string, observeCache f
 	return ticket, key, cached, metadata, nil
 }
 
+func selectServiceTicket(value *client.Client, control *Control, request, routingRealm, explicitRealm string, observeCache func(bool)) (messages.Ticket, types.EncryptionKey, bool, error) {
+	ticket, key, cached, err := cachedServiceTicket(value, control, request, routingRealm)
+	if err != nil {
+		return messages.Ticket{}, types.EncryptionKey{}, false, err
+	}
+	if cached && explicitRealm != "" && !strings.EqualFold(ticket.Realm, explicitRealm) {
+		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("cached Kerberos ticket realm mismatch")
+	}
+	if observeCache != nil {
+		observeCache(cached)
+	}
+	if cached {
+		return ticket, key, true, nil
+	}
+	ticket, key, err = fetchServiceTicket(value, control, request, explicitRealm)
+	return ticket, key, false, err
+}
+
+func setExplicitRealm(cfg *krbconfig.Config, request, realm string) {
+	if realm == "" {
+		return
+	}
+	if cfg.DomainRealm == nil {
+		cfg.DomainRealm = make(krbconfig.DomainRealm)
+	}
+	parts := strings.Split(request, "/")
+	if len(parts) > 1 {
+		cfg.DomainRealm[strings.ToLower(parts[1])] = realm
+	}
+}
+
+func cachedServiceTicket(value *client.Client, control *Control, request, realm string) (messages.Ticket, types.EncryptionKey, bool, error) {
+	// External cache validity follows the KDC clock rather than wall time.
+	if control != nil && control.Snapshot != nil {
+		now := time.Now().Add(value.KDCTimeOffset())
+		for _, entry := range control.Snapshot.GetEntries() {
+			if entry.Server.PrincipalName.PrincipalNameString() != request ||
+				!strings.EqualFold(entry.Server.Realm, realm) ||
+				now.Before(entry.StartTime) || !now.Before(entry.EndTime) {
+				continue
+			}
+			var ticket messages.Ticket
+			if err := ticket.Unmarshal(entry.Ticket); err != nil {
+				return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("invalid external service ticket")
+			}
+			return ticket, entry.Key, true, nil
+		}
+	}
+	ticket, key, found := value.GetCachedTicket(request)
+	return ticket, key, found, nil
+}
+
+func fetchServiceTicket(value *client.Client, control *Control, request, realm string) (messages.Ticket, types.EncryptionKey, error) {
+	ticket, key, err := value.GetServiceTicket(request)
+	if err != nil {
+		if control != nil {
+			err = transportError(err, control.Transport)
+		}
+		return messages.Ticket{}, types.EncryptionKey{}, err
+	}
+	if realm != "" && !strings.EqualFold(ticket.Realm, realm) {
+		return messages.Ticket{}, types.EncryptionKey{}, fmt.Errorf("kerberos ticket realm mismatch")
+	}
+	return ticket, key, nil
+}
+
+// SplitSPNRealm trims the request and uppercases its explicit realm, if present.
 func SplitSPNRealm(spn string) (string, string) {
 	spn = strings.TrimSpace(spn)
 	if index := strings.LastIndex(spn, "@"); index >= 0 {
@@ -131,6 +161,7 @@ func realmForSPN(value *client.Client, spn string) string {
 	return ""
 }
 
+// EnsureRealmKDCs sets or extends the address list for a configured realm.
 func EnsureRealmKDCs(cfg *krbconfig.Config, realm string, kdcs []string, replace bool) {
 	if cfg == nil || realm == "" || len(kdcs) == 0 {
 		return
@@ -145,14 +176,7 @@ func EnsureRealmKDCs(cfg *krbconfig.Config, realm string, kdcs []string, replace
 			return
 		}
 		for _, kdc := range kdcs {
-			exists := false
-			for _, existing := range cfg.Realms[index].KDC {
-				if existing == kdc {
-					exists = true
-					break
-				}
-			}
-			if !exists {
+			if !slices.Contains(cfg.Realms[index].KDC, kdc) {
 				cfg.Realms[index].KDC = append(cfg.Realms[index].KDC, kdc)
 			}
 		}

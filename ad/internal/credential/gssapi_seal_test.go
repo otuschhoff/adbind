@@ -15,7 +15,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
-func negotiatedSeal(t *testing.T, enctype int32, acceptor bool, limit int) (*gssapiClient, *krb5gssapi.SecurityContext) {
+func negotiatedSeal(t *testing.T, enctype int32, acceptor bool, limit uint32) (*gssapiClient, *krb5gssapi.SecurityContext) {
 	t.Helper()
 	adapter, key := testGSSContext(t)
 	// testGSSContext already constructs AP-REQ; set the test-only mode directly.
@@ -30,21 +30,26 @@ func negotiatedSeal(t *testing.T, enctype int32, acceptor bool, limit int) (*gss
 	if _, _, err := adapter.InitSecContext("ldap/dc.example.test", testAPReply(t, adapter, key, subkey, 0)); err != nil {
 		t.Fatal(err)
 	}
-	payload := []byte{7, byte(limit >> 16), byte(limit >> 8), byte(limit)}
+	if limit > 0xffffff {
+		t.Fatalf("SASL receive limit does not fit in three bytes: %d", limit)
+	}
+	var payload [4]byte
+	binary.BigEndian.PutUint32(payload[:], limit)
+	payload[0] = 7
 	flags := byte(1)
 	if acceptor {
 		flags |= 4
 	}
-	response, err := adapter.NegotiateSaslAuth(testSASLOffer(t, contextKey, flags, 23, payload, 12), "")
+	response, err := adapter.NegotiateSaslAuth(testSASLOffer(t, contextKey, flags, payload[:], 12), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var selected krb5gssapi.WrapToken
-	if err := selected.Unmarshal(response, false); err != nil {
-		t.Fatal(err)
+	if decodeErr := selected.Unmarshal(response, false); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
-	if ok, err := selected.Verify(contextKey, keyusage.GSSAPI_INITIATOR_SEAL); err != nil || !ok || !bytes.Equal(selected.Payload, []byte{4, 16, 0, 0}) {
-		t.Fatal("invalid protected confidentiality selection", err)
+	if ok, verifyErr := selected.Verify(contextKey, keyusage.GSSAPI_INITIATOR_SEAL); verifyErr != nil || !ok || !bytes.Equal(selected.Payload, []byte{4, 16, 0, 0}) {
+		t.Fatal("invalid protected confidentiality selection", verifyErr)
 	}
 	server, err := krb5gssapi.NewSecurityContext(contextKey, false, adapter.receiver, adapter.sender, acceptor)
 	if err != nil {
@@ -98,8 +103,8 @@ func TestGSSAPISealRejectsAndErases(t *testing.T) {
 			case "tamper":
 				token[len(token)-1] ^= 1
 			case "replay":
-				if _, err := adapter.Unwrap(token); err != nil {
-					t.Fatal(err)
+				if _, unwrapErr := adapter.Unwrap(token); unwrapErr != nil {
+					t.Fatal(unwrapErr)
 				}
 			case "unknown-flags":
 				token[2] |= 8
@@ -143,7 +148,7 @@ func TestGSSAPISealNegotiationLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if _, err := adapter.NegotiateSaslAuth(testSASLOffer(t, adapter.auth.SubKey, 1, 23, payload, 0), ""); err == nil {
+		if _, err := adapter.NegotiateSaslAuth(testSASLOffer(t, adapter.auth.SubKey, 1, payload, 0), ""); err == nil {
 			t.Fatal("unsafe confidentiality offer accepted")
 		}
 	}
@@ -163,28 +168,31 @@ func TestGSSAPISealNegotiationLimits(t *testing.T) {
 func TestGSSAPISealDoesNotRetainSetupLease(t *testing.T) {
 	adapter, key := testGSSContext(t)
 	adapter.confidential = true
-	cache := NewMemoryClientCache()
+	cache, err := NewMemoryClientCacheWithOptions(ClientCacheOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	lease, _, err := cache.Acquire(context.Background(), "sealed", func(context.Context) (*client.Client, error) { return adapter.krbClient, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	adapter.lease = lease
-	if _, _, err := adapter.InitSecContext("ldap/dc.example.test", testAPReply(t, adapter, key, types.EncryptionKey{}, 0)); err != nil {
-		t.Fatal(err)
+	if _, _, initErr := adapter.InitSecContext("ldap/dc.example.test", testAPReply(t, adapter, key, types.EncryptionKey{}, 0)); initErr != nil {
+		t.Fatal(initErr)
 	}
 	contextKey := adapter.auth.SubKey
-	server, err := krb5gssapi.NewSecurityContext(contextKey, false, 24, adapter.sender+1, false)
+	server, err := krb5gssapi.NewSecurityContext(contextKey, false, testAcceptorSequence+1, adapter.sender+1, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cache.Clear()
-	if _, err := adapter.NegotiateSaslAuth(testSASLOffer(t, contextKey, 1, 23, []byte{4, 0, 1, 0}, 0), ""); err != nil {
-		t.Fatal(err)
+	if _, negotiateErr := adapter.NegotiateSaslAuth(testSASLOffer(t, contextKey, 1, []byte{4, 0, 1, 0}, 0), ""); negotiateErr != nil {
+		t.Fatal(negotiateErr)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if err := cache.Close(ctx); err != nil || !lease.Released() || adapter.krbClient != nil || len(adapter.ekey.KeyValue) != 0 {
-		t.Fatal("sealed connection retained operation-owned credentials", err)
+	if closeErr := cache.Close(ctx); closeErr != nil || !lease.Released() || adapter.krbClient != nil || len(adapter.ekey.KeyValue) != 0 {
+		t.Fatal("sealed connection retained operation-owned credentials", closeErr)
 	}
 	token, err := adapter.Wrap([]byte("still protected"))
 	if err != nil {

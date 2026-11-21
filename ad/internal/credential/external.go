@@ -30,17 +30,8 @@ func CacheExpiry(snapshot *credentials.CCache, now time.Time) (time.Time, error)
 			return time.Time{}, fmt.Errorf("external ccache has duplicate, mismatched or incomplete ticket entries")
 		}
 		seen[name] = true
-		etype, err := crypto.GetEtype(entry.Key.KeyType)
-		if err != nil || len(entry.Key.KeyValue) != etype.GetKeyByteSize() {
-			return time.Time{}, fmt.Errorf("external ccache has an invalid session key")
-		}
-		var ticket messages.Ticket
-		if err := ticket.Unmarshal(entry.Ticket); err != nil || ticket.Realm != entry.Server.Realm ||
-			!ticket.SName.Equal(entry.Server.PrincipalName) {
-			return time.Time{}, fmt.Errorf("external ccache ticket and server metadata disagree")
-		}
-		if entry.StartTime.After(now) {
-			return time.Time{}, fmt.Errorf("external ccache has a not-yet-valid ticket")
+		if err := validateExternalTicket(entry, now); err != nil {
+			return time.Time{}, err
 		}
 		if entry.EndTime.After(expiry) {
 			expiry = entry.EndTime
@@ -50,6 +41,22 @@ func CacheExpiry(snapshot *credentials.CCache, now time.Time) (time.Time, error)
 		return time.Time{}, ErrClientExpired
 	}
 	return expiry, nil
+}
+
+func validateExternalTicket(entry *credentials.Credential, now time.Time) error {
+	etype, err := crypto.GetEtype(entry.Key.KeyType)
+	if err != nil || len(entry.Key.KeyValue) != etype.GetKeyByteSize() {
+		return fmt.Errorf("external ccache has an invalid session key")
+	}
+	var ticket messages.Ticket
+	if err := ticket.Unmarshal(entry.Ticket); err != nil || ticket.Realm != entry.Server.Realm ||
+		!ticket.SName.Equal(entry.Server.PrincipalName) {
+		return fmt.Errorf("external ccache ticket and server metadata disagree")
+	}
+	if entry.StartTime.After(now) {
+		return fmt.Errorf("external ccache has a not-yet-valid ticket")
+	}
+	return nil
 }
 
 // FromExternal consumes an owned in-memory copy, never the application's file.

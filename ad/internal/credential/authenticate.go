@@ -1,3 +1,4 @@
+// Package credential manages Kerberos client snapshots, leases, and GSSAPI contexts.
 package credential
 
 import (
@@ -15,8 +16,10 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
+// ErrAuthentication identifies a KDC authentication rejection.
 var ErrAuthentication = errors.New("kerberos authentication failed")
 
+// KDCTransport carries vendor requests using the active operation context.
 type KDCTransport interface {
 	Transport
 	http.RoundTripper
@@ -71,11 +74,11 @@ func authenticate(login *client.Client, config *krbconfig.Config, recorded *reco
 
 func loginSnapshot(login *client.Client) (*credentials.CCache, error) {
 	if ok, err := login.IsConfigured(); !ok {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the vendor configuration error.
 	}
 	request, err := messages.NewASReqForTGT(login.Credentials.Domain(), login.Config, login.Credentials.CName())
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the request construction error for classification.
 	}
 	if login.Credentials.HasKeytab() {
 		available := login.Credentials.Keytab().ETypesForPrincipal(keytab.Principal{
@@ -92,7 +95,7 @@ func loginSnapshot(login *client.Client) (*credentials.CCache, error) {
 	reply, err := login.ASExchange(login.Credentials.Domain(), request, 0)
 	if err != nil {
 		clear(reply.DecryptedEncPart.Key.KeyValue)
-		return nil, err
+		return nil, err //nolint:wrapcheck // The caller classifies the original AS exchange error.
 	}
 	defer clear(reply.DecryptedEncPart.Key.KeyValue)
 	return tgtSnapshot(login, reply)

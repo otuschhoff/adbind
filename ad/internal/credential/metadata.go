@@ -13,6 +13,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
+// ServiceTicketDetails holds validity times when the selected ticket can be matched to its cache entry.
 type ServiceTicketDetails struct {
 	Available                                bool
 	AuthTime, StartTime, EndTime, RenewUntil time.Time
@@ -35,6 +36,7 @@ func selectedTicketDetails(value *client.Client, ticket []byte, key types.Encryp
 	return ServiceTicketDetails{}
 }
 
+// TicketInfo describes a cached ticket without exposing its encoded bytes or key.
 type TicketInfo struct {
 	SPN     string    `json:"SPN"`
 	Realm   string    `json:"Realm"`
@@ -43,6 +45,7 @@ type TicketInfo struct {
 	KVNO    int       `json:"KVNO"`
 }
 
+// Metadata reports cached ticket information and the client identity.
 func Metadata(value *client.Client) ([]TicketInfo, string, error) {
 	if value == nil {
 		return nil, "", fmt.Errorf("kerberos client is nil")
