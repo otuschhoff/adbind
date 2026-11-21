@@ -2424,6 +2424,13 @@ snapshots, and original errors are preserved. Mail policy tests cover
 empty fallback values and malformed proxies after a valid primary.
 Whole-SDK lint reports 665 Linux and 791 Windows findings elsewhere.
 
+The read-race scheduler separates admission, result selection, and worker
+drain. All six blocking findings are cleared on Linux and Windows amd64
+without changing the public API, cancellation precedence, or result
+ownership. An offline regression verifies retry after a failed read even
+when timed hedging is disabled, including disposal of the failed value.
+Whole-SDK lint reports 659 Linux and 785 Windows findings elsewhere.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
