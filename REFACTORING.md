@@ -2694,6 +2694,15 @@ four source findings were in module diagnostics with no manifest changes.
 The policy and its callers passed offline short tests, and policy vet,
 shuffled race tests, and Windows test compilation passed.
 
+The SDK shuffle timeout reproduced in `ad/adclient` at seed
+`1795264514900121663`. Several goroutines were still loading host CAs
+when the 120-second timeout fired. The non-Windows test binary now uses a
+test-only CA bundle rather than the machine's CA store. Synthetic peers
+still supply their own trust anchors, and production trust loading is
+unchanged. The full offline `make sdk-shuffle` target passed with its
+original timeout; the previously failing seed also passed three race
+iterations in about 31 seconds. Root `shuffle` remains unqualified.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
