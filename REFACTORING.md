@@ -2582,6 +2582,15 @@ Offline LDAP client, join, LDAP proxy, and domain tests and focused LDAP
 race tests passed. The root module's `gomoddirectives` diagnostic for its
 local SDK replacement remains, along with unrelated root findings.
 
+At `99b6fbe`, uncapped root scans (amd64, CGO disabled) measured 8,453
+Linux and 7,070 Windows findings before the SID query cleanup. The
+[domain and computer SID query owner](pkg/domainsid) went from five
+findings to zero on each target: shared reply parsing preserves the
+original mapping errors, and the test no longer shadows its client.
+Linux SID and caller short tests, SID race tests, and Windows SID and
+LDAP client test compilation passed. The scoped scans still reported
+the module replacement, and the full repository gate was not rerun.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
