@@ -2701,7 +2701,13 @@ test-only CA bundle rather than the machine's CA store. Synthetic peers
 still supply their own trust anchors, and production trust loading is
 unchanged. The full offline `make sdk-shuffle` target passed with its
 original timeout; the previously failing seed also passed three race
-iterations in about 31 seconds. Root `shuffle` remains unqualified.
+iterations in about 31 seconds.
+
+The full offline root `make shuffle` target then passed at `141cd44`
+with its existing timeouts, including three shuffled race iterations
+of `pkg/automount` in 242 seconds. The earlier LDAP setup and DNS
+lifecycle failures did not recur in this run; their causes remain
+unconfirmed. Root lint still blocks `make check`.
 
 #### DNS TCP listener deadline setup
 
