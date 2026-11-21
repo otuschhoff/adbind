@@ -5,6 +5,28 @@ import (
 	"testing"
 )
 
+func TestMatches(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		realm string
+		parts []string
+		want  bool
+	}{
+		{name: "case folded", realm: "example.test", parts: []string{"HOST", "Web"}, want: true},
+		{name: "too few components", realm: "example.test", parts: []string{"host"}},
+		{name: "too many components", realm: "example.test", parts: []string{"host", "web", "extra"}},
+		{name: "different order", realm: "example.test", parts: []string{"web", "host"}},
+		{name: "different realm", realm: "other.test", parts: []string{"host", "web"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Matches("EXAMPLE.TEST", []string{"host", "web"}, tc.realm, tc.parts); got != tc.want {
+				t.Errorf("Matches = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSelectPrincipal(t *testing.T) {
 	machine := func(name, realm string, enctype int32, length int) EntryMetadata {
 		return EntryMetadata{realm, []string{name}, enctype, length}

@@ -2534,6 +2534,18 @@ consumer and release contracts, Linux and Windows vet, and Windows test
 compilation passed. Native Windows tests were not run. Uncapped SDK lint
 reports 69 findings per target outside the fixture; the lint gate is unchanged.
 
+#### SDK private keytab loading and selection
+
+The private keytab package cleared 15 blocking findings on each target.
+Principal selection retains explicit and hostname precedence, ambiguity
+checks before key usability, and the AES-only policy with exact key lengths.
+File protections, key erasure, and original load errors are unchanged.
+A regression covers realm and ordered component matching, including unequal
+component counts. Repeated Linux keytab tests, normal and race consumer tests,
+consumer and release contracts, Linux and Windows vet, and Windows test
+compilation passed. Native Windows tests were not run. Uncapped SDK lint
+reports 54 findings per target outside the package; the lint gate is unchanged.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
