@@ -16,11 +16,11 @@ func adapterDNSFixture(text string, scope uint32) *windows.IpAdapterDnsServerAda
 	raw := new(syscall.RawSockaddrAny)
 	var length int32
 	if address.Is4() {
-		value := (*windows.RawSockaddrInet4)(unsafe.Pointer(raw))
+		value := (*windows.RawSockaddrInet4)(unsafe.Pointer(raw)) // #nosec G103 -- Initialize the IPv4 view of the socket fixture.
 		*value = windows.RawSockaddrInet4{Family: windows.AF_INET, Addr: address.As4()}
 		length = int32(unsafe.Sizeof(*value))
 	} else {
-		value := (*windows.RawSockaddrInet6)(unsafe.Pointer(raw))
+		value := (*windows.RawSockaddrInet6)(unsafe.Pointer(raw)) // #nosec G103 -- Initialize the IPv6 view of the socket fixture.
 		*value = windows.RawSockaddrInet6{Family: windows.AF_INET6, Addr: address.As16(), Scope_id: scope}
 		length = int32(unsafe.Sizeof(*value))
 	}
@@ -42,6 +42,9 @@ func TestAdapterServersIgnoreLegacyWindowsDNSDefaults(t *testing.T) {
 			tail.Next = server
 		}
 		tail = server
+	}
+	if tail == nil {
+		t.Fatal("empty adapter fixture")
 	}
 	tail.Next = adapterDNSFixture("fe80::53", 12)
 	first.Next = &windows.IpAdapterAddresses{
