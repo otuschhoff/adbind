@@ -142,7 +142,7 @@ func qualificationCore(fixture *qualificationFixture, servers []int) (*dns.Clien
 		MaxOperations: 4, MaxAttempts: 4, ConcurrentServers: 2, MaxServers: 2, Observe: fixture.observe,
 	}
 	for _, server := range servers {
-		options.Servers = append(options.Servers, qualificationServers[server-1])
+		options.Servers = append(options.Servers, qualificationServers()[server-1])
 	}
 	options.DialContext = func(ctx context.Context, transport, server string) (net.Conn, error) {
 		if client == nil {
@@ -209,7 +209,7 @@ func closeQualification(client dnsCloser) error {
 
 func checkDNSResult(result dns.Result, server int, records int) error {
 	if result.Message == nil || len(result.Message.Answers) != records || len(result.Answers) != 1 ||
-		result.Answers[0].Server != qualificationServers[server-1] || result.Generation == 0 ||
+		result.Answers[0].Server != qualificationServers()[server-1] || result.Generation == 0 ||
 		result.Answers[0].Generation != result.Generation || result.Answers[0].Kind != dnsmessage.TypeA {
 		return fmt.Errorf("unexpected qualified RRset/contributor: %+v", result)
 	}
@@ -315,7 +315,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 	}); err != nil {
 		return report, err
 	}
-	if err := core.SetServers(qualificationServers); err != nil {
+	if err := core.SetServers(qualificationServers()); err != nil {
 		return report, err
 	}
 	if err := measureDNS(&report, fixture, "core.racing", qualificationSamples, func() (sampleOutcome, error) {
@@ -401,7 +401,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		member = 3 - member
 		fixture.configure([]int{member}, true)
 		topology, err := ad.Refresh(ctx)
-		if err != nil || len(topology.Servers) != 1 || topology.Servers[0].Address != qualificationServers[member-1] {
+		if err != nil || len(topology.Servers) != 1 || topology.Servers[0].Address != qualificationServers()[member-1] {
 			return sampleOutcome{}, fmt.Errorf("membership replacement: %+v %v", topology, err)
 		}
 		token := topology.Servers[0].Token
@@ -468,7 +468,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		defer func() { err = errors.Join(err, closeQualification(client)) }()
 		topology, err := client.Refresh(ctx)
 		if !errors.Is(err, dns.ErrUnavailable) || topology.Qualified != 1 || topology.Unverified != 1 || len(topology.Servers) != 1 ||
-			topology.Servers[0].Address != qualificationServers[0] {
+			topology.Servers[0].Address != qualificationServers()[0] {
 			return outcome, fmt.Errorf("nonrecursive candidate was qualified: %+v %v", topology, err)
 		}
 		result, err := client.Query(ctx, "filtered.example", dnsmessage.TypeA)

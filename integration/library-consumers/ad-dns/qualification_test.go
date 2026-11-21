@@ -48,7 +48,7 @@ func TestQualificationTransportRejectsAmbientEndpoints(t *testing.T) {
 		}
 	}()
 	for _, check := range []struct{ transport, address string }{
-		{"udp", "8.8.8.8:53"}, {"tcp", qualificationServers[0].String()},
+		{"udp", "8.8.8.8:53"}, {"tcp", qualificationServers()[0].String()},
 	} {
 		conn, err := fixture.dial(ctx, check.transport, check.address)
 		if err == nil || conn != nil {
