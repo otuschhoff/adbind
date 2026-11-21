@@ -154,7 +154,10 @@ func qualificationCore(fixture *qualificationFixture, servers []int) (*dns.Clien
 	}
 	var err error
 	client, err = dns.New(options)
-	return client, err
+	if err != nil {
+		return client, fmt.Errorf("construct qualification DNS core: %w", err)
+	}
+	return client, nil
 }
 
 func qualificationAD(fixture *qualificationFixture, spacing time.Duration) (*addns.Client, error) {
@@ -179,7 +182,10 @@ func qualificationAD(fixture *qualificationFixture, spacing time.Duration) (*add
 	}
 	var err error
 	client, err = addns.New(options)
-	return client, err
+	if err != nil {
+		return client, fmt.Errorf("construct qualification AD DNS facade: %w", err)
+	}
+	return client, nil
 }
 
 type dnsCloser interface{ Close(context.Context) error }
@@ -188,7 +194,7 @@ func closeQualification(client dnsCloser) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := client.Close(ctx); err != nil {
-		return err
+		return fmt.Errorf("close qualification DNS owner: %w", err)
 	}
 	switch owner := client.(type) {
 	case *dns.Client:
@@ -288,7 +294,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		defer func() { err = errors.Join(err, closeQualification(client)) }()
 		result, err := client.Query(ctx, "cold.example", dnsmessage.TypeA)
 		if err != nil {
-			return outcome, err
+			return outcome, fmt.Errorf("query cold core answer: %w", err)
 		}
 		return sampleOutcome{queries: 1}, checkDNSResult(result, 1, 1)
 	}); err != nil {
@@ -303,7 +309,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 	if err := measureDNS(&report, fixture, "core.warm", 2*qualificationSamples, func() (sampleOutcome, error) {
 		result, err := core.Query(ctx, "warm.example", dnsmessage.TypeA)
 		if err != nil {
-			return sampleOutcome{}, err
+			return sampleOutcome{}, fmt.Errorf("query warm core answer: %w", err)
 		}
 		if err := checkDNSResult(result, 1, 1); err != nil {
 			return sampleOutcome{}, err
@@ -330,13 +336,13 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		return report, err
 	}
 	if err := core.SetServers(qualificationServers()); err != nil {
-		return report, err
+		return report, fmt.Errorf("set core racing servers: %w", err)
 	}
 	if err := measureDNS(&report, fixture, "core.racing", qualificationSamples, func() (sampleOutcome, error) {
 		fixture.armGate()
 		result, err := core.Query(ctx, "race.example", dnsmessage.TypeA)
 		if err != nil {
-			return sampleOutcome{}, err
+			return sampleOutcome{}, fmt.Errorf("query racing core answer: %w", err)
 		}
 		return sampleOutcome{queries: 1}, checkDNSResult(result, 2, 2)
 	}); err != nil {
@@ -354,7 +360,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		fixture.armGate()
 		result, err := client.Query(ctx, "failover.example", dnsmessage.TypeA)
 		if err != nil {
-			return outcome, err
+			return outcome, fmt.Errorf("query core failover answer: %w", err)
 		}
 		return sampleOutcome{queries: 1}, checkDNSResult(result, 2, 1)
 	}); err != nil {
@@ -368,7 +374,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		defer func() { err = errors.Join(err, closeQualification(client)) }()
 		result, err := client.Query(ctx, "cold.example", dnsmessage.TypeA)
 		if err != nil {
-			return outcome, err
+			return outcome, fmt.Errorf("query cold facade answer: %w", err)
 		}
 		return sampleOutcome{queries: 1}, checkDNSResult(result, 1, 1)
 	}); err != nil {
@@ -380,13 +386,13 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 	}
 	defer func() { err = errors.Join(err, closeQualification(ad)) }()
 	if _, err := ad.Refresh(ctx); err != nil {
-		return report, err
+		return report, fmt.Errorf("prime qualification facade topology: %w", err)
 	}
 	previous = [4]byte{}
 	if err := measureDNS(&report, fixture, "facade.warm", 2*qualificationSamples, func() (sampleOutcome, error) {
 		result, err := ad.Query(ctx, "warm.example", dnsmessage.TypeA)
 		if err != nil {
-			return sampleOutcome{}, err
+			return sampleOutcome{}, fmt.Errorf("query warm facade answer: %w", err)
 		}
 		if err := checkDNSResult(result, 1, 1); err != nil {
 			return sampleOutcome{}, err
@@ -428,7 +434,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		tokens[member] = token
 		result, err := ad.Query(ctx, "reload.example", dnsmessage.TypeA)
 		if err != nil {
-			return sampleOutcome{}, err
+			return sampleOutcome{}, fmt.Errorf("query reloaded facade answer: %w", err)
 		}
 		return sampleOutcome{queries: 1}, checkDNSResult(result, member, 1)
 	}); err != nil {
@@ -454,7 +460,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 			member = 3 - member
 			fixture.configure([]int{member}, true)
 			if _, err := ad.Refresh(ctx); err != nil {
-				return sampleOutcome{}, err
+				return sampleOutcome{}, fmt.Errorf("refresh facade before releasing retired %s reply: %w", name, err)
 			}
 			if err := fixture.releaseHeld(true); err != nil {
 				return sampleOutcome{}, err
@@ -490,7 +496,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		}
 		result, err := client.Query(ctx, "filtered.example", dnsmessage.TypeA)
 		if err != nil {
-			return outcome, err
+			return outcome, fmt.Errorf("query after filtering nonrecursive server: %w", err)
 		}
 		return sampleOutcome{queries: 1, expectedErrors: 1}, checkDNSResult(result, 1, 1)
 	}); err != nil {
@@ -510,7 +516,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 			workers.Wait()
 		}()
 		if _, err := draining.Refresh(work); err != nil {
-			return outcome, err
+			return outcome, fmt.Errorf("prime facade for admission and shutdown: %w", err)
 		}
 		if err := fixture.resetHeld(); err != nil {
 			return sampleOutcome{}, err
@@ -543,7 +549,7 @@ func runDNSQualification() (report dnsQualificationReport, err error) {
 		drainNS := time.Since(started).Nanoseconds()
 		closeCancel()
 		if closeErr != nil {
-			return sampleOutcome{}, closeErr
+			return sampleOutcome{}, fmt.Errorf("close facade with admitted work: %w", closeErr)
 		}
 		for range 3 {
 			if err := <-results; !errors.Is(err, dns.ErrClosed) {
