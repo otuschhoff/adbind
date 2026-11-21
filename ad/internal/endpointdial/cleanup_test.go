@@ -10,8 +10,16 @@ import (
 )
 
 func TestSelectedConnectionCannotHideLateCancellationOrCleanup(t *testing.T) {
-	for _, lateCancellation := range []bool{false, true} {
-		t.Run(map[bool]string{false: "cleanup", true: "cancellation"}[lateCancellation], func(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		cancelParent bool
+		failClose    bool
+	}{
+		{name: "cleanup", failClose: true},
+		{name: "cancellation", cancelParent: true},
+		{name: "cancellation and cleanup", cancelParent: true, failClose: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			winner, peer := net.Pipe()
 			loser, other := net.Pipe()
 			defer func() {
@@ -23,9 +31,9 @@ func TestSelectedConnectionCannotHideLateCancellationOrCleanup(t *testing.T) {
 			entered := make(chan struct{})
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			cause := errors.New("loser cleanup")
-			if lateCancellation {
-				cause = nil
+			var cause error
+			if test.failClose {
+				cause = errors.New("loser cleanup")
 			}
 			conn, err := Dial(ctx, "tcp", []string{"first", "second"}, time.Second, func(work context.Context, _, _ string) (net.Conn, error) {
 				if calls.Add(1) == 1 {
@@ -34,17 +42,19 @@ func TestSelectedConnectionCannotHideLateCancellationOrCleanup(t *testing.T) {
 				}
 				close(entered)
 				<-work.Done()
-				if lateCancellation {
+				if test.cancelParent {
 					cancel()
 				}
 				return closingConn{loser, cause, &lostClosed}, nil
 			})
-			want := cause
-			if lateCancellation {
-				want = context.Canceled
-			}
-			if conn != nil || !errors.Is(err, want) || wonClosed.Load() != 1 || lostClosed.Load() != 1 {
+			if conn != nil || err == nil || wonClosed.Load() != 1 || lostClosed.Load() != 1 {
 				t.Fatal("selected connection escaped failed drain", conn, err, wonClosed.Load(), lostClosed.Load())
+			}
+			if test.cancelParent && !errors.Is(err, context.Canceled) {
+				t.Fatal("lost parent cancellation", err)
+			}
+			if test.failClose && !errors.Is(err, cause) {
+				t.Fatal("lost cleanup error", err)
 			}
 		})
 	}

@@ -36,7 +36,21 @@ func DialObserved(ctx context.Context, network string, addresses []string, timeo
 	})
 }
 
-func Dial(ctx context.Context, network string, addresses []string, timeout time.Duration, dial func(context.Context, string, string) (net.Conn, error)) (connection net.Conn, resultErr error) {
+type dialResult struct {
+	connection net.Conn
+	err        error
+}
+
+// Dial tries the supplied UDP or TCP addresses with at most two concurrent
+// attempts. It cancels and joins the workers and closes other connections
+// before returning a selected connection to the caller.
+func Dial(
+	ctx context.Context,
+	network string,
+	addresses []string,
+	timeout time.Duration,
+	dial func(context.Context, string, string) (net.Conn, error),
+) (net.Conn, error) {
 	if ctx == nil || len(addresses) == 0 || timeout <= 0 || network != "udp" && network != "tcp" {
 		return nil, fmt.Errorf("explicit bounded UDP/TCP addresses required")
 	}
@@ -44,11 +58,10 @@ func Dial(ctx context.Context, network string, addresses []string, timeout time.
 		dial = (&net.Dialer{}).DialContext
 	}
 	work, cancel := context.WithTimeout(ctx, timeout)
-	type result struct {
-		connection net.Conn
-		err        error
-	}
-	results, jobs := make(chan result, len(addresses)), make(chan string, len(addresses))
+	defer cancel()
+	// Reserve one result slot per address so workers can exit before the drain.
+	results := make(chan dialResult, len(addresses))
+	jobs := make(chan string, len(addresses))
 	for _, target := range addresses {
 		jobs <- target
 	}
@@ -56,45 +69,53 @@ func Dial(ctx context.Context, network string, addresses []string, timeout time.
 	var workers sync.WaitGroup
 	for range min(len(addresses), 2) {
 		workers.Go(func() {
-			for target := range jobs {
-				if work.Err() != nil {
-					return
-				}
-				conn, err := dial(work, network, target)
-				if conn == nil && err == nil {
-					err = errors.New("dialer returned no connection")
-				}
-				results <- result{conn, err}
-			}
+			dialAddresses(work, network, jobs, results, dial)
 		})
 	}
-	var cleanupErr error
-	defer func() {
-		cancel()
-		workers.Wait()
-		close(results)
-		for result := range results {
-			if result.connection != nil {
-				cleanupErr = errors.Join(cleanupErr, result.connection.Close())
-			}
-		}
-		resultErr = errors.Join(resultErr, ctx.Err())
-		if cleanupErr != nil || resultErr != nil {
-			if connection != nil {
-				cleanupErr = errors.Join(cleanupErr, connection.Close())
-				connection = nil
-			}
-			resultErr = errors.Join(resultErr, cleanupErr)
-		}
+	var selected dialResult
+	func() {
+		var cleanupErr error
+		// Join and drain even if a losing connection's Close panics.
+		defer func() {
+			cancel()
+			workers.Wait()
+			close(results)
+			selected.connection, selected.err = finishDial(ctx, selected, cleanupErr, results)
+		}()
+		selected, cleanupErr = selectConnection(work, results, len(addresses))
 	}()
+	return selected.connection, selected.err
+}
+
+func dialAddresses(
+	ctx context.Context,
+	network string,
+	jobs <-chan string,
+	results chan<- dialResult,
+	dial func(context.Context, string, string) (net.Conn, error),
+) {
+	for target := range jobs {
+		if ctx.Err() != nil {
+			return
+		}
+		conn, err := dial(ctx, network, target)
+		if conn == nil && err == nil {
+			err = errors.New("dialer returned no connection")
+		}
+		results <- dialResult{connection: conn, err: err}
+	}
+}
+
+func selectConnection(ctx context.Context, results <-chan dialResult, count int) (dialResult, error) {
+	var cleanupErr error
 	var failures []error
-	for range addresses {
+	for range count {
 		select {
-		case <-work.Done():
-			return nil, errors.Join(append(failures, work.Err())...)
+		case <-ctx.Done():
+			return dialResult{err: errors.Join(append(failures, ctx.Err())...)}, cleanupErr
 		case result := <-results:
 			if result.err == nil {
-				return result.connection, nil
+				return result, cleanupErr
 			}
 			if result.connection != nil {
 				closeErr := result.connection.Close()
@@ -104,5 +125,21 @@ func Dial(ctx context.Context, network string, addresses []string, timeout time.
 			failures = append(failures, result.err)
 		}
 	}
-	return nil, errors.Join(failures...)
+	return dialResult{err: errors.Join(failures...)}, cleanupErr
+}
+
+func finishDial(ctx context.Context, selected dialResult, cleanupErr error, results <-chan dialResult) (net.Conn, error) {
+	for result := range results {
+		if result.connection != nil {
+			cleanupErr = errors.Join(cleanupErr, result.connection.Close())
+		}
+	}
+	resultErr := errors.Join(selected.err, ctx.Err())
+	if resultErr == nil && cleanupErr == nil {
+		return selected.connection, nil
+	}
+	if selected.connection != nil {
+		cleanupErr = errors.Join(cleanupErr, selected.connection.Close())
+	}
+	return nil, errors.Join(resultErr, cleanupErr)
 }

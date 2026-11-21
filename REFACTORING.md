@@ -2437,6 +2437,13 @@ timeout precedence, and process-local scope IDs remain unique across
 instances. Tests verify outcome precedence and exact callback counts.
 Whole-SDK lint reports 648 Linux and 774 Windows findings elsewhere.
 
+The shared endpoint dialer cleared three blocking findings on Linux and
+Windows amd64. Dial attempts, connection selection, and worker drain are
+separate, with the existing two-worker limit and error aggregation intact.
+An offline regression verifies that simultaneous parent cancellation and
+losing-connection cleanup failure both remain visible to the caller.
+Whole-SDK lint reports 645 Linux and 771 Windows findings elsewhere.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
