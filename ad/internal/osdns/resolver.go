@@ -19,21 +19,27 @@ const (
 	maxServers = 128
 )
 
-var windowsDNSPlaceholders = [...]netip.Addr{
-	netip.MustParseAddr("fec0:0:0:ffff::1"),
-	netip.MustParseAddr("fec0:0:0:ffff::2"),
-	netip.MustParseAddr("fec0:0:0:ffff::3"),
-}
-
 func isWindowsDNSPlaceholder(address netip.Addr) bool {
 	// Windows may report these deprecated defaults without a usable IPv6 DNS route.
-	return slices.Contains(windowsDNSPlaceholders[:], address.WithZone(""))
+	if !address.Is6() {
+		return false
+	}
+	raw := address.As16()
+	switch raw {
+	case [16]byte{0xfe, 0xc0, 6: 0xff, 7: 0xff, 15: 1},
+		[16]byte{0xfe, 0xc0, 6: 0xff, 7: 0xff, 15: 2},
+		[16]byte{0xfe, 0xc0, 6: 0xff, 7: 0xff, 15: 3}:
+		return true
+	default:
+		return false
+	}
 }
 
+// Parse reads bounded resolv.conf data and returns distinct numeric servers in file order.
 func Parse(reader io.Reader) ([]netip.AddrPort, error) {
 	body, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the reader's original error.
 	}
 	if len(body) > maxBytes {
 		return nil, errors.New("OS DNS configuration exceeds 1 MiB")
@@ -45,14 +51,10 @@ func Parse(reader io.Reader) ([]netip.AddrPort, error) {
 		if len(fields) == 0 || fields[0] != "nameserver" {
 			continue
 		}
-		if len(fields) < 2 {
-			return nil, errors.New("OS DNS configuration has an empty nameserver")
+		server, parseErr := parseNameserver(fields[1:])
+		if parseErr != nil {
+			return nil, parseErr
 		}
-		addr, err := netip.ParseAddr(fields[1])
-		if err != nil || addr.IsUnspecified() || addr.IsMulticast() {
-			return nil, errors.New("OS DNS configuration has an invalid numeric nameserver")
-		}
-		server := netip.AddrPortFrom(addr.Unmap(), 53)
 		if !slices.Contains(servers, server) {
 			servers = append(servers, server)
 		}
@@ -60,8 +62,8 @@ func Parse(reader io.Reader) ([]netip.AddrPort, error) {
 			return nil, errors.New("OS DNS configuration exceeds its server limit")
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
+	if scanErr := scanner.Err(); scanErr != nil {
+		return nil, scanErr //nolint:wrapcheck // Preserve the scanner's original error.
 	}
 	if len(servers) == 0 {
 		return nil, errors.New("OS DNS configuration has no nameservers")
@@ -69,20 +71,33 @@ func Parse(reader io.Reader) ([]netip.AddrPort, error) {
 	return servers, nil
 }
 
-func readFile(ctx context.Context, path string) (servers []netip.AddrPort, err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+func parseNameserver(fields []string) (netip.AddrPort, error) {
+	if len(fields) == 0 {
+		return netip.AddrPort{}, errors.New("OS DNS configuration has an empty nameserver")
 	}
-	file, err := os.Open(path)
+	addr, err := netip.ParseAddr(fields[0])
+	if err != nil || addr.IsUnspecified() || addr.IsMulticast() {
+		return netip.AddrPort{}, errors.New("OS DNS configuration has an invalid numeric nameserver")
+	}
+	return netip.AddrPortFrom(addr.Unmap(), 53), nil
+}
+
+func readFile(ctx context.Context, path string) ([]netip.AddrPort, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err //nolint:wrapcheck // Preserve the original cancellation error before opening the file.
+	}
+	file, err := os.Open(path) // #nosec G304 -- Production reads the fixed system resolver path.
 	if err != nil {
 		return nil, fmt.Errorf("OS DNS configuration: %w", err)
 	}
-	defer func() {
-		err = errors.Join(err, file.Close(), ctx.Err())
-		if err != nil {
-			servers = nil
-		}
-	}()
+	servers, readErr := parseResolverFile(file)
+	if err := errors.Join(readErr, file.Close(), ctx.Err()); err != nil {
+		return nil, err
+	}
+	return servers, nil
+}
+
+func parseResolverFile(file *os.File) ([]netip.AddrPort, error) {
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return nil, errors.New("OS DNS configuration must be a bounded regular file")

@@ -2513,6 +2513,17 @@ release contracts, native and cross-vet, and Windows test compilation passed.
 Native Windows tests were not run. Uncapped SDK lint reports 99 Linux and
 108 Windows findings elsewhere; the lint gate is unchanged.
 
+#### SDK OS DNS bootstrap
+
+The OS DNS package cleared 13 Linux and 22 Windows blocking findings.
+Resolver-file parsing and Windows adapter traversal retain their ordering,
+deduplication, bounds, and address filters. A regression checks acceptance at
+the exact distinct-server limit, including a mapped IPv4 duplicate, and
+rejection of the next distinct server. Repeated Linux tests, DNS and ADDNS
+normal and race tests, consumer and release contracts, Linux and Windows vet,
+and Windows test compilation passed. Native Windows tests were not run.
+Uncapped SDK lint reports 86 findings per target outside this package.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

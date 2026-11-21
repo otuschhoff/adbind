@@ -3,6 +3,7 @@ package osdns
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -33,7 +34,7 @@ func TestConfiguredServersAreBoundedNumericBootstrapHints(t *testing.T) {
 		}
 	}
 	path := filepath.Join(t.TempDir(), "resolv.conf")
-	if err := os.WriteFile(path, []byte("nameserver 192.0.2.1\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("nameserver 192.0.2.1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -41,8 +42,27 @@ func TestConfiguredServersAreBoundedNumericBootstrapHints(t *testing.T) {
 	if _, err := readFile(ctx, path); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if _, err := readFile(t.Context(), path); err != nil {
-		t.Fatal(err)
+	if got, err := readFile(t.Context(), path); err != nil || len(got) != 1 || got[0] != netip.MustParseAddrPort("192.0.2.1:53") {
+		t.Fatal(got, err)
+	}
+}
+
+func TestParseUniqueServerLimit(t *testing.T) {
+	t.Parallel()
+
+	var config strings.Builder
+	for i := 1; i <= maxServers; i++ {
+		fmt.Fprintf(&config, "nameserver 192.0.2.%d\n", i)
+	}
+	config.WriteString("nameserver ::ffff:192.0.2.1\n")
+	got, err := Parse(strings.NewReader(config.String()))
+	if err != nil || len(got) != maxServers || got[0] != netip.MustParseAddrPort("192.0.2.1:53") ||
+		got[maxServers-1] != netip.MustParseAddrPort("192.0.2.128:53") {
+		t.Fatalf("expected %d distinct servers in file order; got %v, %v", maxServers, got, err)
+	}
+	config.WriteString("nameserver 198.51.100.1\n")
+	if got, err := Parse(strings.NewReader(config.String())); err == nil || got != nil {
+		t.Fatalf("excess distinct server accepted: got %v, %v", got, err)
 	}
 }
 
@@ -89,15 +109,15 @@ func TestWindowsDNSDefaultsDoNotPoisonIPv4OnlyHostLookup(t *testing.T) {
 				return
 			}
 			var query dnsmessage.Message
-			if err := query.Unpack(buffer[:count]); err != nil {
-				t.Error(err)
+			if unpackErr := query.Unpack(buffer[:count]); unpackErr != nil {
+				t.Error(unpackErr)
 				return
 			}
 			response := dnsmessage.Message{
 				Header:    dnsmessage.Header{ID: query.ID, Response: true, RecursionAvailable: true},
 				Questions: query.Questions,
 			}
-			switch query.Questions[0].Type {
+			switch query.Questions[0].Type { //nolint:exhaustive // This host lookup fixture serves only A and AAAA.
 			case dnsmessage.TypeA:
 				response.Answers = []dnsmessage.Resource{{
 					Header: dnsmessage.ResourceHeader{Name: query.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 60},
