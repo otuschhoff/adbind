@@ -2663,6 +2663,12 @@ the error chain. The exact qualification matrix passed under race
 detection. Uncapped consumer lint fell from 53 to 41 findings on both
 Linux and Windows amd64.
 
+The DNS qualification runner then added operation context to 16 SDK
+errors while preserving their causes. The offline qualification matrix
+passed under race detection, and vet and Windows test compilation
+passed. Uncapped lint fell from 41 to 25 findings on each target:
+24 in the runner and one for the unchanged local SDK replacement.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
