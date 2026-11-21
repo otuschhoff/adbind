@@ -2639,6 +2639,15 @@ compilation, and standalone consumer contract passed. The existing
 local SDK replacement is the only remaining combined consumer lint
 finding on either target.
 
+The DNS consumer's offline qualification fixture cleared all eleven
+of its findings on Linux and Windows amd64. Uncapped module lint went
+from 82 to 71 findings on each target. The fixture retains its
+loopback-only transport, packet and connection counts, and reply
+gates. The native matrix passed under race detection (13 measurements,
+418 packets, 418 dials, and zero final connections). The standalone
+DNS and ADDNS consumer contracts and Windows test compilation also
+passed. The module replacement and blocking policy were unchanged.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
