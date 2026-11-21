@@ -2571,6 +2571,17 @@ Full offline Linux normal and race tests, consumer and release contracts,
 Linux and Windows vet, and the Windows build and test compilation passed.
 Native Windows tests were not run.
 
+#### Offline repository gate after SDK lint cleanup
+
+At `fad0562`, offline `make check` stopped at the root blocking `golangci`
+target, before the later checks. It printed 700 capped diagnostics; an
+uncapped Linux amd64 root scan with CGO disabled reported 8,457.
+The first scoped follow-up cleared six LDAP search wrapper findings on
+Linux and Windows amd64 without changing forwarding or error identity.
+Offline LDAP client, join, LDAP proxy, and domain tests and focused LDAP
+race tests passed. The root module's `gomoddirectives` diagnostic for its
+local SDK replacement remains, along with unrelated root findings.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
