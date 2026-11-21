@@ -2524,6 +2524,16 @@ normal and race tests, consumer and release contracts, Linux and Windows vet,
 and Windows test compilation passed. Native Windows tests were not run.
 Uncapped SDK lint reports 86 findings per target outside this package.
 
+#### SDK synthetic KDC fixture
+
+The private KDC fixture cleared 17 blocking findings on each target.
+Request decoding, TGS authenticator handling, and AS reply proof generation
+are separate; reply fields, key selection, and original errors are unchanged.
+Five Linux runs of the Kerberos and AD client consumer tests, race tests,
+consumer and release contracts, Linux and Windows vet, and Windows test
+compilation passed. Native Windows tests were not run. Uncapped SDK lint
+reports 69 findings per target outside the fixture; the lint gate is unchanged.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
