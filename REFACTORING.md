@@ -2648,6 +2648,14 @@ gates. The native matrix passed under race detection (13 measurements,
 DNS and ADDNS consumer contracts and Windows test compilation also
 passed. The module replacement and blocking policy were unchanged.
 
+The DNS consumer command then cleared all 18 of its findings on Linux
+and Windows amd64. Uncapped module lint went from 71 to 53 on each
+target. The loopback success transcript and exact query counts remain
+unchanged. Missing or malformed IPv4 answers now return diagnostics
+instead of panicking, and stdout write failures are reported. The
+consumer race tests, standalone DNS and ADDNS contracts, and Windows
+test compilation passed.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
