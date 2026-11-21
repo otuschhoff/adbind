@@ -15,12 +15,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func processHandles() (result struct{ Handles uint32 }, err error) {
+func processHandles() (uint32, error) {
 	proc := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessHandleCount")
-	if ok, _, callErr := proc.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&result.Handles))); ok == 0 {
-		return result, callErr
+	var handles uint32
+	//nolint:gosec // GetProcessHandleCount writes a DWORD synchronously to this output pointer.
+	if ok, _, callErr := proc.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&handles))); ok == 0 {
+		return handles, callErr
 	}
-	return result, nil
+	return handles, nil
 }
 
 func TestNativeMachineChainAndStrictRevocation(t *testing.T) {
@@ -33,6 +35,7 @@ func TestNativeMachineChainAndStrictRevocation(t *testing.T) {
 		defer cancel()
 		// Isolate the sequential probe from other tests and lazy scheduler-thread
 		// handles; the child retains this binary's race instrumentation.
+		//nolint:gosec // Re-exec only the current test binary with test-runner arguments.
 		command := exec.CommandContext(ctx, executable, "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v=true", "-test.timeout=30s")
 		command.Env = append(os.Environ(), "ADBIND_NATIVE_CHAIN_HANDLE_PROBE=1", "GOMAXPROCS=1")
 		output, err := command.CombinedOutput()
@@ -48,9 +51,9 @@ func TestNativeMachineChainAndStrictRevocation(t *testing.T) {
 	authority := newTestAuthority(t, nil)
 	certificate := authority.Server(t, "dc.example.test", nil)
 	state := tls.ConnectionState{PeerCertificates: []*x509.Certificate{certificate.Leaf, authority.Certificate}, VerifiedChains: [][]*x509.Certificate{{certificate.Leaf, authority.Certificate}}}
-	system, err := NewTrust(Policy{})
-	if err != nil {
-		t.Fatal(err)
+	system, systemErr := NewTrust(Policy{})
+	if systemErr != nil {
+		t.Fatal(systemErr)
 	}
 	if len(system.machineRoots) == 0 {
 		t.Fatal("no LocalMachine ROOT snapshot loaded")
@@ -64,9 +67,9 @@ func TestNativeMachineChainAndStrictRevocation(t *testing.T) {
 	if err := provisional.verify(state, "dc.example.test"); err == nil || !strings.Contains(err.Error(), "Windows LDAP chain") {
 		t.Fatalf("native exclusive machine roots relied on provisional Go/interactive trust: %v", err)
 	}
-	trust, err := NewTrustFromPEM(Policy{CAFile: "fixture.pem"}, authority.PEM())
-	if err != nil {
-		t.Fatal(err)
+	trust, trustErr := NewTrustFromPEM(Policy{CAFile: "fixture.pem"}, authority.PEM())
+	if trustErr != nil {
+		t.Fatal(trustErr)
 	}
 	if err := trust.verify(state, "dc.example.test"); err != nil {
 		t.Fatal("native machine engine rejected explicit additional root", err)
@@ -74,9 +77,9 @@ func TestNativeMachineChainAndStrictRevocation(t *testing.T) {
 	if err := trust.verify(state, "wrong.example.test"); err == nil {
 		t.Fatal("hostname mismatch accepted")
 	}
-	strict, err := NewTrustFromPEM(Policy{CAFile: "fixture.pem", Revocation: "strict"}, authority.PEM())
-	if err != nil {
-		t.Fatal(err)
+	strict, strictErr := NewTrustFromPEM(Policy{CAFile: "fixture.pem", Revocation: "strict"}, authority.PEM())
+	if strictErr != nil {
+		t.Fatal(strictErr)
 	}
 	if err := strict.verify(state, "dc.example.test"); err == nil || !strings.Contains(err.Error(), "revocation") {
 		t.Fatalf("strict revocation accepted missing CRL/OCSP: %v", err)
@@ -90,9 +93,9 @@ func TestNativeMachineChainAndStrictRevocation(t *testing.T) {
 		}
 	}
 	runtime.GC()
-	before, err := processHandles()
-	if err != nil {
-		t.Fatal(err)
+	before, beforeErr := processHandles()
+	if beforeErr != nil {
+		t.Fatal(beforeErr)
 	}
 	for i := 0; i < 50; i++ {
 		if err := trust.verify(state, "dc.example.test"); err != nil {
@@ -106,8 +109,8 @@ func TestNativeMachineChainAndStrictRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("Native certificate-chain handles before/after 50 success/failure cycles: %d/%d", before.Handles, after.Handles)
-	if after.Handles > before.Handles+2 {
+	t.Logf("Native certificate-chain handles before/after 50 success/failure cycles: %d/%d", before, after)
+	if after > before+2 {
 		t.Fatal("native certificate verification leaked handles")
 	}
 }

@@ -22,8 +22,8 @@ func TestValidateBERSnapshotBounds(t *testing.T) {
 		}
 	}
 	nested := []byte{0x30, 0}
-	for range 9 {
-		nested = append([]byte{0x30, byte(len(nested))}, nested...)
+	for length := byte(2); length <= 18; length += 2 {
+		nested = append([]byte{0x30, length}, nested...)
 	}
 	if err := ValidateBER(nested); err == nil {
 		t.Fatal("deeply nested BER accepted")

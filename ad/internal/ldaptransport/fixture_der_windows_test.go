@@ -1,41 +1,42 @@
 package ldaptransport
 
 import (
-	"crypto/ed25519"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/asn1"
-	"math/big"
+	"bytes"
 	"testing"
-	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
-// DER returns a synthetic public certificate, optionally of an exact byte size.
-func testDER(t testing.TB, size int) []byte {
+func nativeEKUFixture(t *testing.T, der []byte) ([]byte, []byte) {
 	t.Helper()
-	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic certificate mapping"},
-		NotBefore: time.Unix(1, 0), NotAfter: time.Unix(2, 0),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	context, err := createCertificateContext(windows.X509_ASN_ENCODING, der)
+	if err != nil {
+		t.Fatal(err)
 	}
-	padding := 0
-	for range 8 {
-		if padding > 0 {
-			template.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 55555, 1}, Value: make([]byte, padding)}}
+	t.Cleanup(func() {
+		if freeErr := windows.CertFreeCertificateContext(context); freeErr != nil {
+			t.Errorf("release test certificate context: %v", freeErr)
 		}
-		der, err := x509.CreateCertificate(nil, template, template, key.Public(), key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if size == 0 || len(der) == size {
-			return der
-		}
-		padding += size - len(der)
-		if padding < 1 {
-			t.Fatal("requested synthetic certificate size is too small", size)
-		}
+	})
+	plain, err := serializeContext(context)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("could not generate exact synthetic certificate size", size)
-	return nil
+	oid, err := windows.BytePtrFromString("1.3.6.1.5.5.7.3.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := windows.CertEnhKeyUsage{Length: 1, UsageIdentifiers: &oid}
+	setUsage := windows.NewLazySystemDLL("crypt32.dll").NewProc("CertSetEnhancedKeyUsage")
+	//nolint:gosec // Crypt32 reads the usage and its OID synchronously from the supplied SDK structure.
+	ok, _, callErr := setUsage.Call(uintptr(unsafe.Pointer(context)), uintptr(unsafe.Pointer(&usage)))
+	if ok == 0 {
+		t.Fatal(callErr)
+	}
+	restricted, err := serializeContext(context)
+	if err != nil || bytes.Equal(plain, restricted) {
+		t.Fatal("snapshot lost native EKU policy identity", err)
+	}
+	return plain, restricted
 }

@@ -11,12 +11,14 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
+// MachineBind selects the SPN, protection, and context factory for a machine bind.
 type MachineBind struct {
 	SPN, Protection string
 	Proxy           bool
 	NewContext      func(context.Context, *tls.ConnectionState) (MachineClient, error)
 }
 
+// MachineClient owns one SASL security context.
 type MachineClient interface {
 	SealingClient
 	ConfirmBind() error
@@ -46,45 +48,7 @@ func negotiateMachineBind(conn net.Conn, client MachineClient, spn, protection s
 			err = errors.Join(err, client.DeleteSecContext())
 		}
 	}()
-	output, more, err := client.InitSecContextWithOptions(spn, nil, []int{apOptionMutualRequired})
-	if err != nil || !more || len(output) == 0 || len(output) > maxSASLFrame {
-		clear(output)
-		return nil, errors.Join(err, errors.New("machine LDAP requires an initial mutual token"))
-	}
-	id := byte(1)
-	for more {
-		if id > 8 {
-			return nil, errors.New("machine LDAP exceeded the context continuation limit")
-		}
-		reply, err := saslExchange(conn, id, output, 14)
-		clear(output)
-		if err != nil {
-			return nil, err
-		}
-		output, more, err = client.InitSecContextWithOptions(spn, reply, []int{apOptionMutualRequired})
-		clear(reply)
-		if err != nil || len(output) > maxSASLFrame || (more && len(output) == 0) {
-			clear(output)
-			return nil, errors.Join(err, errors.New("machine LDAP context continuation failed"))
-		}
-		id++
-	}
-	offer, err := saslExchange(conn, id, output, 14)
-	clear(output)
-	if err != nil {
-		return nil, err
-	}
-	selection, err := client.NegotiateSaslAuth(offer, "")
-	clear(offer)
-	if err != nil {
-		return nil, err
-	}
-	_, err = saslExchange(conn, id+1, selection, 0)
-	clear(selection)
-	if err != nil {
-		return nil, err
-	}
-	if err := client.ConfirmBind(); err != nil {
+	if err = exchangeMachineTokens(conn, client, spn); err != nil {
 		return nil, err
 	}
 	if protection == "tls" {
@@ -97,6 +61,52 @@ func negotiateMachineBind(conn net.Conn, client MachineClient, spn, protection s
 	}
 	transferred = true
 	return &sealedConn{Conn: handshakeTransport(conn), client: client, send: send, receive: receive}, nil
+}
+
+func exchangeMachineTokens(conn net.Conn, client MachineClient, spn string) error {
+	output, more, err := client.InitSecContextWithOptions(spn, nil, []int{apOptionMutualRequired})
+	if err != nil || !more || len(output) == 0 || len(output) > maxSASLFrame {
+		clear(output)
+		return errors.Join(err, errors.New("machine LDAP requires an initial mutual token"))
+	}
+	id := byte(1)
+	for more {
+		if id > 8 {
+			return errors.New("machine LDAP exceeded the context continuation limit")
+		}
+		reply, exchangeErr := saslExchange(conn, id, output, 14)
+		clear(output)
+		if exchangeErr != nil {
+			return exchangeErr
+		}
+		output, more, err = client.InitSecContextWithOptions(spn, reply, []int{apOptionMutualRequired})
+		clear(reply)
+		if err != nil || len(output) > maxSASLFrame || (more && len(output) == 0) {
+			clear(output)
+			return errors.Join(err, errors.New("machine LDAP context continuation failed"))
+		}
+		id++
+	}
+	return finishMachineTokens(conn, client, id, output)
+}
+
+func finishMachineTokens(conn net.Conn, client MachineClient, id byte, output []byte) error {
+	offer, err := saslExchange(conn, id, output, 14)
+	clear(output)
+	if err != nil {
+		return err
+	}
+	selection, err := client.NegotiateSaslAuth(offer, "")
+	clear(offer)
+	if err != nil {
+		return err //nolint:wrapcheck // Preserve the exact negotiator failure for protection classification.
+	}
+	_, err = saslExchange(conn, id+1, selection, 0)
+	clear(selection)
+	if err != nil {
+		return err
+	}
+	return client.ConfirmBind() //nolint:wrapcheck // Preserve the exact final binder error.
 }
 
 type machineContextConn struct {

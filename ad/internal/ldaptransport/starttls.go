@@ -27,7 +27,7 @@ func negotiateStartTLS(conn net.Conn) (resultErr error) {
 	response := false
 	defer func() { finish(response, resultErr) }()
 	if written, err := conn.Write(body); err != nil {
-		return err
+		return err //nolint:wrapcheck // Preserve the wire error for outage classification.
 	} else if written != len(body) {
 		return io.ErrShortWrite
 	}
@@ -53,7 +53,7 @@ func readLDAPEnvelope(reader io.Reader, limit int) ([]byte, int, error) {
 		if n != 0 {
 			return nil, 0, ErrProxyProtocol
 		}
-		return nil, 0, err
+		return nil, 0, err //nolint:wrapcheck // Preserve EOF before any bytes were read.
 	}
 	if header[0] != 0x30 {
 		return nil, 0, ErrProxyProtocol
@@ -80,26 +80,26 @@ func readLDAPEnvelope(reader io.Reader, limit int) ([]byte, int, error) {
 	return frame, len(header), nil
 }
 
-func elementLength(body []byte) (length, header int, err error) {
+func elementLength(body []byte) (int, int, error) {
 	return elementLengthLimit(body, maxSASLFrame)
 }
 
-func elementLengthLimit(body []byte, limit int) (length, header int, err error) {
+func elementLengthLimit(body []byte, limit int) (int, int, error) {
 	if len(body) < 2 {
 		return 0, 0, errors.New("truncated LDAP BER element")
 	}
-	header, length = 2, int(body[1])
+	header, length := 2, int(body[1])
 	if body[1]&0x80 != 0 {
 		width := int(body[1] & 0x7f)
 		if width == 0 || width > 4 || len(body) < 2+width {
 			return 0, 0, errors.New("invalid LDAP BER length")
 		}
 		header = 2 + width
-		var bounded uint64
+		var bounded int64
 		for _, octet := range body[2:header] {
-			bounded = bounded<<8 | uint64(octet)
+			bounded = bounded<<8 | int64(octet)
 		}
-		if bounded > uint64(limit) {
+		if bounded > int64(limit) {
 			return 0, 0, errors.New("LDAP BER length exceeds bounded frame limit")
 		}
 		length = int(bounded)
@@ -107,7 +107,7 @@ func elementLengthLimit(body []byte, limit int) (length, header int, err error) 
 	return length, header, nil
 }
 
-func takeElement(body []byte, expected byte) (value, rest []byte, err error) {
+func takeElement(body []byte, expected byte) ([]byte, []byte, error) {
 	length, header, err := elementLength(body)
 	if err != nil || body[0] != expected || length > len(body)-header {
 		return nil, nil, errors.New("invalid LDAP response element")
@@ -131,6 +131,10 @@ func validateStartTLSResponse(body []byte) error {
 			return errors.New("invalid StartTLS response controls")
 		}
 	}
+	return validateStartTLSResult(response)
+}
+
+func validateStartTLSResult(response []byte) error {
 	code, response, err := takeElement(response, 0x0a)
 	result, integerErr := responseInteger(code)
 	if err != nil || integerErr != nil {

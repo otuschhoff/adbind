@@ -1,3 +1,4 @@
+// Package ldaptransport establishes and bounds protected LDAP connections.
 package ldaptransport
 
 import (

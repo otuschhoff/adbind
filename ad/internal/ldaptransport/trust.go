@@ -15,10 +15,13 @@ import (
 )
 
 var (
-	ErrProtection            = errors.New("LDAP protection failed")
+	// ErrProtection identifies LDAP connection protection failures.
+	ErrProtection = errors.New("LDAP protection failed")
+	// ErrUnsupportedProtection identifies unsupported confidentiality modes.
 	ErrUnsupportedProtection = errors.New("LDAP confidentiality mode is not implemented")
 )
 
+// ProtectionError describes a protection failure for a particular LDAP host.
 type ProtectionError struct {
 	Host string
 	Err  error
@@ -27,9 +30,12 @@ type ProtectionError struct {
 func (e *ProtectionError) Error() string {
 	return fmt.Sprintf("LDAP protection failed for %s: %v; check the DC identity, protection mode and enterprise TLS trust (ldap.tls_ca_file adds trusted roots)", e.Host, e.Err)
 }
-func (e *ProtectionError) Unwrap() error        { return e.Err }
+func (e *ProtectionError) Unwrap() error { return e.Err }
+
+// Is reports whether target identifies the LDAP protection failure category.
 func (e *ProtectionError) Is(target error) bool { return target == ErrProtection }
 
+// Policy selects LDAP protection, additional trust and certificate revocation checks.
 type Policy struct {
 	Protection string
 	CAFile     string
@@ -57,6 +63,7 @@ type systemTrust struct {
 	fingerprint                      [32]byte
 }
 
+// ValidatePolicy checks that the requested protection and revocation modes are supported.
 func ValidatePolicy(policy Policy) error {
 	if policy.Protection == "tls_gss_seal" {
 		return fmt.Errorf("%w: Active Directory does not permit SASL sign/seal over TLS; select tls or gss_seal", ErrUnsupportedProtection)
@@ -70,6 +77,7 @@ func ValidatePolicy(policy Policy) error {
 	return nil
 }
 
+// NewTrust loads the host trust snapshot and any configured additional CA file.
 func NewTrust(policy Policy) (*Trust, error) {
 	return NewTrustWithDiagnostics(policy, nil)
 }
@@ -78,6 +86,7 @@ func NewTrust(policy Policy) (*Trust, error) {
 // caller's instance; nil disables diagnostics.
 type Diagnostic func(format string, args ...any)
 
+// NewTrustWithDiagnostics loads a trust snapshot and reports optional host trust warnings.
 func NewTrustWithDiagnostics(policy Policy, diagnostic Diagnostic) (*Trust, error) {
 	if err := ValidatePolicy(policy); err != nil {
 		return nil, err
@@ -98,6 +107,7 @@ func NewTrustFromPEM(policy Policy, body []byte) (*Trust, error) {
 	return NewTrustFromPEMWithDiagnostics(policy, body, nil)
 }
 
+// NewTrustFromPEMWithDiagnostics loads a trust snapshot with the supplied CA bytes and optional host trust warnings.
 func NewTrustFromPEMWithDiagnostics(policy Policy, body []byte, diagnostic Diagnostic) (*Trust, error) {
 	if err := ValidatePolicy(policy); err != nil {
 		return nil, err
@@ -108,40 +118,8 @@ func NewTrustFromPEMWithDiagnostics(policy Policy, body []byte, diagnostic Diagn
 	}
 	t := &Trust{roots: host.pool, machineRoots: host.roots, machineIntermediates: host.intermediates, nativeRoots: host.nativeRoots, nativeIntermediates: host.nativeIntermediates, revocation: policy.Revocation, policy: policy}
 	if policy.CAFile != "" || len(body) > 0 {
-		if len(body) == 0 {
-			return nil, errors.New("LDAP CA bundle is empty")
-		}
-		if len(body) > 1<<20 {
-			return nil, errors.New("LDAP CA bundle exceeds 1 MiB")
-		}
-		remaining := bytes.TrimSpace(body)
-		for len(remaining) > 0 {
-			if !bytes.HasPrefix(remaining, []byte("-----BEGIN CERTIFICATE-----")) {
-				return nil, errors.New("LDAP CA bundle contains non-certificate data")
-			}
-			block, rest := pem.Decode(remaining)
-			if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
-				return nil, errors.New("LDAP CA bundle contains invalid PEM")
-			}
-			cert, err := x509.ParseCertificate(block.Bytes)
-			if err != nil {
-				return nil, fmt.Errorf("invalid LDAP CA certificate: %w", err)
-			}
-			if !cert.IsCA || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
-				return nil, errors.New("LDAP CA bundle certificates must be signing CAs")
-			}
-			now := time.Now()
-			if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
-				return nil, errors.New("additional LDAP CA certificate is expired or not yet valid")
-			}
-			t.additional = append(t.additional, cert)
-			if len(t.additional) > 256 {
-				return nil, errors.New("LDAP CA bundle contains too many certificates")
-			}
-			if bytes.Equal(cert.RawSubject, cert.RawIssuer) && cert.CheckSignatureFrom(cert) == nil {
-				t.roots.AddCert(cert)
-			}
-			remaining = bytes.TrimSpace(rest)
+		if loadErr := t.loadAdditionalCAs(body); loadErr != nil {
+			return nil, loadErr
 		}
 	}
 	hash := sha256.New()
@@ -152,9 +130,64 @@ func NewTrustFromPEMWithDiagnostics(policy Policy, body []byte, diagnostic Diagn
 	return t, nil
 }
 
-func (t *Trust) Fingerprint() [32]byte      { return t.fingerprint }
+func (t *Trust) loadAdditionalCAs(body []byte) error {
+	if len(body) == 0 {
+		return errors.New("LDAP CA bundle is empty")
+	}
+	if len(body) > 1<<20 {
+		return errors.New("LDAP CA bundle exceeds 1 MiB")
+	}
+	for remaining := bytes.TrimSpace(body); len(remaining) > 0; {
+		cert, rest, err := decodeAdditionalCA(remaining)
+		if err != nil {
+			return err
+		}
+		t.additional = append(t.additional, cert)
+		if len(t.additional) > 256 {
+			return errors.New("LDAP CA bundle contains too many certificates")
+		}
+		if isSelfSignedCA(cert) {
+			t.roots.AddCert(cert)
+		}
+		remaining = bytes.TrimSpace(rest)
+	}
+	return nil
+}
+
+func decodeAdditionalCA(body []byte) (*x509.Certificate, []byte, error) {
+	if !bytes.HasPrefix(body, []byte("-----BEGIN CERTIFICATE-----")) {
+		return nil, nil, errors.New("LDAP CA bundle contains non-certificate data")
+	}
+	block, rest := pem.Decode(body)
+	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
+		return nil, nil, errors.New("LDAP CA bundle contains invalid PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid LDAP CA certificate: %w", err)
+	}
+	if !cert.IsCA || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
+		return nil, nil, errors.New("LDAP CA bundle certificates must be signing CAs")
+	}
+	now := time.Now()
+	if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
+		return nil, nil, errors.New("additional LDAP CA certificate is expired or not yet valid")
+	}
+	return cert, rest, nil
+}
+
+func isSelfSignedCA(cert *x509.Certificate) bool {
+	return bytes.Equal(cert.RawSubject, cert.RawIssuer) && cert.CheckSignatureFrom(cert) == nil
+}
+
+// Fingerprint identifies the host trust, supplied CA bytes and revocation mode.
+func (t *Trust) Fingerprint() [32]byte { return t.fingerprint }
+
+// Matches reports whether the snapshot was configured with policy.
 func (t *Trust) Matches(policy Policy) bool { return t != nil && t.policy == policy }
-func (t *Trust) Policy() Policy             { return t.policy }
+
+// Policy returns the policy associated with the snapshot.
+func (t *Trust) Policy() Policy { return t.policy }
 
 // WithProtection retains the exact validated trust generation for independent
 // machine channels. Password channels still use its verified TLS configuration.
@@ -167,11 +200,12 @@ func (t *Trust) WithProtection(protection string) (*Trust, error) {
 	if err := ValidatePolicy(policy); err != nil {
 		return nil, err
 	}
-	copy := *t
-	copy.policy = policy
-	return &copy, nil
+	snapshot := *t
+	snapshot.policy = policy
+	return &snapshot, nil
 }
 
+// TLSConfig creates a TLS configuration that verifies the specified LDAP host.
 func (t *Trust) TLSConfig(host string) (*tls.Config, error) {
 	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
 	if t == nil || host == "" || strings.ContainsAny(host, "\x00\r\n/@") {
@@ -206,5 +240,5 @@ func (t *Trust) verifyFullChain(state tls.ConnectionState, host string) ([][]*x5
 			intermediates.AddCert(certificate)
 		}
 	}
-	return state.PeerCertificates[0].Verify(x509.VerifyOptions{Roots: t.roots, Intermediates: intermediates, DNSName: host})
+	return state.PeerCertificates[0].Verify(x509.VerifyOptions{Roots: t.roots, Intermediates: intermediates, DNSName: host}) //nolint:wrapcheck // Preserve the original x509 error returned in ProtectionError.
 }

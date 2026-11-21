@@ -64,8 +64,13 @@ func sealedRecord(t *testing.T, server *krbgss.SecurityContext, plaintext []byte
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := make([]byte, len(token)+4)
-	binary.BigEndian.PutUint32(record, uint32(len(token)))
+	length := len(token)
+	if length > maxSASLFrame {
+		t.Fatal("sealed test token exceeds frame limit")
+		return nil
+	}
+	record := make([]byte, length+4)
+	binary.BigEndian.PutUint32(record, uint32(length))
 	copy(record[4:], token)
 	return record
 }
@@ -188,8 +193,8 @@ func TestSASLResponseParserAndSetupCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := valid[header:]
-	if _, err := saslResponse(body, 3, 0); err != nil {
-		t.Fatal(err)
+	if _, responseErr := saslResponse(body, 3, 0); responseErr != nil {
+		t.Fatal(responseErr)
 	}
 	refused := result(int64(3), ldap.ApplicationBindResponse, 49)
 	_, refusedHeader, err := elementLength(refused)
@@ -231,15 +236,16 @@ func TestSASLResponseParserAndSetupCancellation(t *testing.T) {
 type handshakeCodec struct{ frameCodec }
 
 func TestLDAPFrameAllocationBoundary(t *testing.T) {
-	body := make([]byte, maxStartTLSResponse-6)
+	const bodyLength = maxStartTLSResponse - 6
+	body := make([]byte, bodyLength)
 	frame := make([]byte, 6)
 	frame[0], frame[1] = 0x30, 0x84
-	binary.BigEndian.PutUint32(frame[2:], uint32(len(body)))
+	binary.BigEndian.PutUint32(frame[2:], bodyLength)
 	frame = append(frame, body...)
 	if decoded, err := readLDAPFrame(bytes.NewReader(frame), maxStartTLSResponse); err != nil || len(decoded) != len(body) {
 		t.Fatal("exact shared frame limit rejected", err)
 	}
-	binary.BigEndian.PutUint32(frame[2:], uint32(len(body)+1))
+	binary.BigEndian.PutUint32(frame[2:], bodyLength+1)
 	if _, err := readLDAPFrame(bytes.NewReader(frame), maxStartTLSResponse); err == nil {
 		t.Fatal("shared frame limit permitted one excess byte")
 	}

@@ -19,11 +19,6 @@ import (
 )
 
 func systemRoots(diagnostic Diagnostic) (systemTrust, error) {
-	paths := []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/pki/tls/cacert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem"}
-	explicitFile := os.Getenv("SSL_CERT_FILE")
-	if explicitFile != "" {
-		paths = []string{explicitFile}
-	}
 	pool := x509.NewCertPool()
 	hash := sha256.New()
 	total, files := 0, 0
@@ -45,57 +40,76 @@ func systemRoots(diagnostic Diagnostic) (systemTrust, error) {
 		hash.Write(body)
 		return nil
 	}
-	for _, path := range paths {
-		err := add(path, true)
-		if errors.Is(err, os.ErrNotExist) && explicitFile == "" {
-			continue
-		}
-		if err != nil {
-			return systemTrust{}, err
-		}
-		break
+	if err := loadHostCABundle(add); err != nil {
+		return systemTrust{}, err
 	}
 	directories := []string{"/etc/ssl/certs", "/etc/pki/tls/certs"}
 	if value := os.Getenv("SSL_CERT_DIR"); value != "" {
 		directories = strings.Split(value, ":")
 	}
 	for _, directory := range directories {
-		entries, err := os.ReadDir(directory)
-		if errors.Is(err, os.ErrNotExist) && os.Getenv("SSL_CERT_DIR") == "" {
-			continue
-		}
-		if errors.Is(err, os.ErrPermission) && os.Getenv("SSL_CERT_DIR") == "" {
-			if diagnostic != nil {
-				diagnostic("[LDAP-TRUST] optional host CA directory %s is unreadable; using readable host CAs and ldap.tls_ca_file: %v", directory, err)
-			}
-			continue
-		}
-		if err != nil {
-			return systemTrust{}, fmt.Errorf("read host CA directory: %w", err)
-		}
-		if len(entries) > 10000 {
-			return systemTrust{}, errors.New("host CA directory exceeds bounded snapshot size")
-		}
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-			name := filepath.Join(directory, entry.Name())
-			info, err := os.Stat(name)
-			if err != nil {
-				return systemTrust{}, fmt.Errorf("inspect host CA input %s: %w", name, err)
-			}
-			if !info.Mode().IsRegular() {
-				continue
-			}
-			if err := add(name, false); err != nil {
-				return systemTrust{}, err
-			}
+		if err := loadHostCADirectory(directory, diagnostic, add); err != nil {
+			return systemTrust{}, err
 		}
 	}
 	var fingerprint [32]byte
 	copy(fingerprint[:], hash.Sum(nil))
 	return systemTrust{pool: pool, fingerprint: fingerprint}, nil
+}
+
+func loadHostCABundle(add func(string, bool) error) error {
+	paths := []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/pki/tls/cacert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem"}
+	explicitFile := os.Getenv("SSL_CERT_FILE")
+	if explicitFile != "" {
+		paths = []string{explicitFile}
+	}
+	for _, path := range paths {
+		err := add(path, true)
+		if errors.Is(err, os.ErrNotExist) && explicitFile == "" {
+			continue
+		}
+		return err
+	}
+	return nil
+}
+
+func loadHostCADirectory(directory string, diagnostic Diagnostic, add func(string, bool) error) error {
+	entries, err := os.ReadDir(directory)
+	if errors.Is(err, os.ErrNotExist) && os.Getenv("SSL_CERT_DIR") == "" {
+		return nil
+	}
+	if errors.Is(err, os.ErrPermission) && os.Getenv("SSL_CERT_DIR") == "" {
+		if diagnostic != nil {
+			diagnostic("[LDAP-TRUST] optional host CA directory %s is unreadable; using readable host CAs and ldap.tls_ca_file: %v", directory, err)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read host CA directory: %w", err)
+	}
+	if len(entries) > 10000 {
+		return errors.New("host CA directory exceeds bounded snapshot size")
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if addErr := loadHostCAEntry(filepath.Join(directory, entry.Name()), add); addErr != nil {
+			return addErr
+		}
+	}
+	return nil
+}
+
+func loadHostCAEntry(name string, add func(string, bool) error) error {
+	info, err := os.Stat(name) //nolint:gosec // Host trust configuration deliberately allows system CA directories and symlink targets.
+	if err != nil {
+		return fmt.Errorf("inspect host CA input %s: %w", name, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	return add(name, false)
 }
 
 func (t *Trust) verify(state tls.ConnectionState, host string) error {
