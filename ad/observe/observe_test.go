@@ -16,7 +16,7 @@ func TestOptionalInstanceDiagnostics(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	var events []Event
 	hooks := Hooks{Logger: logger, Observe: func(_ context.Context, event Event) { events = append(events, event) }}
-	for _, test := range []struct {
+	for i, test := range []struct {
 		err  error
 		want Outcome
 	}{
@@ -26,7 +26,10 @@ func TestOptionalInstanceDiagnostics(t *testing.T) {
 		{errors.New("secret-key recipient@example.test"), Failed},
 	} {
 		hooks.Completed(t.Context(), "shared_work", time.Now(), test.err)
-		if events[len(events)-1].Outcome != test.want {
+		if len(events) != i+1 {
+			t.Fatal("expected one completion event", events)
+		}
+		if events[i].Outcome != test.want {
 			t.Fatal("wrong outcome", events)
 		}
 	}

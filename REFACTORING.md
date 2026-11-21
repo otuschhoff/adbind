@@ -2431,6 +2431,12 @@ ownership. An offline regression verifies retry after a failed read even
 when timed hedging is disabled, including disposal of the failed value.
 Whole-SDK lint reports 659 Linux and 785 Windows findings elsewhere.
 
+The SDK observation package cleared 11 blocking findings on Linux and
+Windows amd64. Trace outcome classification retains cancellation and
+timeout precedence, and process-local scope IDs remain unique across
+instances. Tests verify outcome precedence and exact callback counts.
+Whole-SDK lint reports 648 Linux and 774 Windows findings elsewhere.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

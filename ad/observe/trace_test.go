@@ -3,6 +3,8 @@ package observe
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"reflect"
 	"sync"
 	"testing"
@@ -118,5 +120,38 @@ func TestTraceOutcomesAndOSVisibility(t *testing.T) {
 	finish(nil)
 	if ctx != t.Context() || ScopeFromContext(ctx).ID != 0 {
 		t.Fatal("disabled hooks changed context")
+	}
+}
+
+func TestTraceCompletionOutcomePrecedence(t *testing.T) {
+	timeout := fmt.Errorf("read failed: %w", os.ErrDeadlineExceeded)
+	for _, test := range []struct {
+		name   string
+		cancel bool
+		err    error
+		want   Outcome
+	}{
+		{name: "wrapped socket timeout", err: timeout, want: Deadline},
+		{name: "context cancellation overrides timeout", cancel: true, err: timeout, want: Canceled},
+		{name: "successful completion survives cancellation", cancel: true, want: Success},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var completed TraceEvent
+			hooks := Hooks{Trace: func(_ context.Context, event TraceEvent) {
+				if event.Phase == TraceCompleted {
+					completed = event
+				}
+			}}
+			_, finish := hooks.StartOperation(ctx, "test_operation")
+			if test.cancel {
+				cancel()
+			}
+			finish(test.err)
+			if completed.Outcome != test.want {
+				t.Fatalf("completion outcome = %q, want %q", completed.Outcome, test.want)
+			}
+		})
 	}
 }

@@ -24,7 +24,7 @@ func TestExchangeDiagnosticsAreSeparateRedactedAndComposed(t *testing.T) {
 		Protocol: "kerberos", Request: "AS-REQ", Server: "dc.example.test:88",
 		Address: "192.0.2.1:88", Transport: "tcp",
 	}
-	for _, test := range []struct {
+	for i, test := range []struct {
 		err  error
 		want Outcome
 	}{
@@ -34,7 +34,10 @@ func TestExchangeDiagnosticsAreSeparateRedactedAndComposed(t *testing.T) {
 		{errors.New("secret-password user@example.test"), Failed},
 	} {
 		hooks.Exchanged(t.Context(), event, time.Now(), test.err)
-		if localEvents[len(localEvents)-1].Outcome != test.want || parentEvents[len(parentEvents)-1].Outcome != test.want {
+		if len(localEvents) != i+1 || len(parentEvents) != i+1 {
+			t.Fatal("expected one exchange event per hook", localEvents, parentEvents)
+		}
+		if localEvents[i].Outcome != test.want || parentEvents[i].Outcome != test.want {
 			t.Fatal("exchange outcome lost", localEvents, parentEvents)
 		}
 	}

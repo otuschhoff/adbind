@@ -17,8 +17,10 @@ type Scope struct {
 	ID, ParentID ScopeID
 }
 
+// TraceKind distinguishes operations from individual connection and exchange attempts.
 type TraceKind string
 
+// Trace kinds describe the work being measured.
 const (
 	OperationTrace   TraceKind = "operation"
 	OSOperationTrace TraceKind = "os_managed_operation"
@@ -26,8 +28,10 @@ const (
 	ExchangeTrace    TraceKind = "exchange_attempt"
 )
 
+// TracePhase identifies the start or completion of a scope.
 type TracePhase string
 
+// Each observed scope has one event for each phase.
 const (
 	TraceStarted   TracePhase = "started"
 	TraceCompleted TracePhase = "completed"
@@ -62,8 +66,9 @@ type TraceEvent struct {
 
 type scopeKey struct{}
 
-var scopeID atomic.Uint64
+var scopeID atomic.Uint64 //nolint:gochecknoglobals // Scope IDs must be unique across SDK instances in the process.
 
+// ScopeFromContext returns the current trace scope, or the zero scope if absent.
 func ScopeFromContext(ctx context.Context) Scope {
 	if ctx == nil {
 		return Scope{}
@@ -90,19 +95,23 @@ func (hooks Hooks) start(ctx context.Context, event TraceEvent) (context.Context
 	return work, func(address string, response bool, err error) {
 		event.Phase, event.Duration = TraceCompleted, time.Since(started)
 		event.Address, event.Response = address, response
-		if err != nil {
-			if cause := ctx.Err(); cause != nil {
-				err = cause
-			} else {
-				var timeout net.Error
-				if errors.As(err, &timeout) && timeout.Timeout() {
-					err = context.DeadlineExceeded
-				}
-			}
-		}
-		event.Outcome = outcome(err)
+		event.Outcome = traceOutcome(ctx, err)
 		hooks.Trace(work, event)
 	}
+}
+
+func traceOutcome(ctx context.Context, err error) Outcome {
+	if err == nil {
+		return Success
+	}
+	if cause := ctx.Err(); cause != nil {
+		return outcome(cause)
+	}
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		return Deadline
+	}
+	return outcome(err)
 }
 
 // StartOperation scopes timing and nested work; finish must be called once.
