@@ -26,8 +26,8 @@ func TestLoadAndErase(t *testing.T) {
 	}
 	defer clear(encoded)
 	path := filepath.Join(t.TempDir(), "keytab")
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, encoded, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	loaded, err := Load(path)
 	if err != nil {

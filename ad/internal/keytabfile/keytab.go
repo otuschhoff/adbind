@@ -6,8 +6,10 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
+// MaxBytes is the private keytab file size limit.
 const MaxBytes int64 = 1 << 20
 
+// EntryMetadata identifies a keytab entry without exposing key bytes.
 type EntryMetadata struct {
 	Realm      string
 	Components []string
@@ -19,17 +21,18 @@ type EntryMetadata struct {
 func Load(path string) (*keytab.Keytab, error) {
 	body, err := fileguard.ReadPrivateFile(path, MaxBytes)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the original filesystem or file policy error for compatibility callers.
 	}
 	defer clear(body)
 	kt := keytab.New()
 	if err := kt.Unmarshal(body); err != nil {
 		Erase(kt)
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the original decode error for compatibility callers.
 	}
 	return kt, nil
 }
 
+// Erase clears and releases the key bytes owned by kt. A nil keytab is ignored.
 func Erase(kt *keytab.Keytab) {
 	if kt == nil {
 		return
@@ -40,6 +43,7 @@ func Erase(kt *keytab.Keytab) {
 	}
 }
 
+// Metadata returns a detached copy of the entries' non-key metadata.
 func Metadata(kt *keytab.Keytab) []EntryMetadata {
 	if kt == nil {
 		return nil
