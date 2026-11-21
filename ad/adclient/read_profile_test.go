@@ -236,7 +236,7 @@ func TestReadProfileBulkPagingBinaryAndWideObjects(t *testing.T) {
 				var body []byte
 				for i := start; i < start+750; i++ {
 					body = append(body, pinnedEntry(id, fmt.Sprintf("CN=%d,DC=example,DC=test", i),
-						map[string][][]byte{"objectGUID;binary": {{0, 0xff, byte(i), 0x80}}})...)
+						map[string][][]byte{"objectGUID;binary": {{0, 0xff, byte(i & 0xff), 0x80}}})...)
 				}
 				return append(body, profileDone(id, cookie, true)...)
 			})

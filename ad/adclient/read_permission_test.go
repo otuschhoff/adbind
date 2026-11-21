@@ -16,14 +16,14 @@ import (
 func TestPinnedPermissionFallbackRetainsOnlyConfirmedHealthySession(t *testing.T) {
 	for _, mode := range []string{"tls", "gss_seal"} {
 		for _, keep := range []bool{false, true} {
-			for _, code := range []int64{50, 10, 4, 3} {
+			for _, code := range []uint16{50, 10, 4, 3} {
 				t.Run(fmt.Sprintf("%s/keep=%v/code=%d", mode, keep, code), func(t *testing.T) {
 					var calls atomic.Int32
 					client, broker, peer := profileClient(t, adclient.ReadProfile{
 						Paging: adclient.PagingUnpaged, KeepPermissionRejectedSession: keep,
 					}, mode, func(id int64, request *ber.Packet) []byte {
 						if calls.Add(1) == 1 {
-							return append(brokerEntry(id, request.Children[1].Children[0].Data.String()), brokerMessage(id, 5, code, "")...)
+							return append(brokerEntry(id, request.Children[1].Children[0].Data.String()), brokerMessage(id, 5, int64(code), "")...)
 						}
 						return append(brokerEntry(id, request.Children[1].Children[0].Data.String()), brokerMessage(id, 5, 0, "")...)
 					})
@@ -31,7 +31,7 @@ func TestPinnedPermissionFallbackRetainsOnlyConfirmedHealthySession(t *testing.T
 						Hostname: "dc.example.test", Port: 1389, Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.10")},
 					}})
 					rows, receipt, err := client.SearchWithProvenance(t.Context(), profileRequest(), adclient.SearchOptions{})
-					if rows != nil || !ldap.IsErrorWithCode(err, uint16(code)) {
+					if rows != nil || !ldap.IsErrorWithCode(err, code) {
 						t.Fatal("failed query published partial rows or lost its typed rejection", rows, err)
 					}
 					allowed := keep && code == 50

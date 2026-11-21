@@ -35,13 +35,13 @@ func TestADKerberosAcquisitionWithMalformedAAAA(t *testing.T) {
 func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malformedAAAA bool) {
 	t.Helper()
 	const secret = "synthetic password"
-	key, _, err := crypto.GetKeyFromPassword(secret, types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, nil)
-	if err != nil {
-		t.Fatal(err)
+	key, _, keyErr := crypto.GetKeyFromPassword(secret, types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, nil)
+	if keyErr != nil {
+		t.Fatal(keyErr)
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+	if listenErr != nil {
+		t.Fatal(listenErr)
 	}
 	var peers sync.WaitGroup
 	peers.Go(func() {
@@ -83,15 +83,11 @@ func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malform
 		}
 		peers.Wait()
 	})
-	_, port, err := net.SplitHostPort(listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
+	kdcAddress, addressErr := netip.ParseAddrPort(listener.Addr().String())
+	if addressErr != nil {
+		t.Fatal(addressErr)
 	}
-	number, err := strconv.ParseUint(port, 10, 16)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+	dial := func(_ context.Context, network, address string) (net.Conn, error) {
 		if _, err := netip.ParseAddrPort(address); err != nil || network != "udp" {
 			return nil, errors.New("synthetic DNS requires numeric UDP endpoints")
 		}
@@ -105,8 +101,8 @@ func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malform
 				return
 			}
 			var request dnsmessage.Message
-			if err := request.Unpack(body[:count]); err != nil {
-				t.Error(err)
+			if unpackErr := request.Unpack(body[:count]); unpackErr != nil {
+				t.Error(unpackErr)
 				return
 			}
 			question := request.Questions[0]
@@ -129,13 +125,13 @@ func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malform
 				soa.Header.Name = dnsmessage.MustNewName("external.test.")
 				response.RCode, response.Authorities = dnsmessage.RCodeNameError, []dnsmessage.Resource{soa}
 			} else {
-				switch question.Type {
+				switch question.Type { //nolint:exhaustive // Any DNS type outside the fixture's acquisition contract must fail the test.
 				case dnsmessage.TypeNS:
 					response.Answers = []dnsmessage.Resource{{Header: header, Body: &dnsmessage.NSResource{NS: dnsmessage.MustNewName("dc.example.test.")}}}
 				case dnsmessage.TypeSRV:
 					port := uint16(389)
 					if strings.HasPrefix(question.Name.String(), "_kerberos.") {
-						port = uint16(number)
+						port = kdcAddress.Port()
 					}
 					response.Answers = []dnsmessage.Resource{{
 						Header: header,
@@ -206,8 +202,8 @@ func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malform
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if err := owner.Close(ctx); err != nil {
-			t.Error(err)
+		if closeErr := owner.Close(ctx); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	lease, err := owner.Credentials().Acquire(t.Context())
@@ -226,7 +222,7 @@ func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malform
 			dnsCount++
 		case "kerberos":
 			kerberosCount++
-			if event.Server != net.JoinHostPort("dc.example.test", port) || event.Address != listener.Addr().String() ||
+			if event.Server != net.JoinHostPort("dc.example.test", strconv.Itoa(int(kdcAddress.Port()))) || event.Address != listener.Addr().String() ||
 				event.Request != "AS-REQ" || event.Transport != "tcp" {
 				t.Fatal("composed KDC endpoint attribution lost", event)
 			}

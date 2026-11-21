@@ -97,6 +97,7 @@ func TestBrokerTLSVerificationFailureNeverCreatesSecurityContext(t *testing.T) {
 
 type brokerAcquireFunc func(context.Context) (adclient.AuthenticationLease, error)
 
+//nolint:ireturn // Implements the Authenticator contract.
 func (acquire brokerAcquireFunc) Acquire(ctx context.Context) (adclient.AuthenticationLease, error) {
 	return acquire(ctx)
 }

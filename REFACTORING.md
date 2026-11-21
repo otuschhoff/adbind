@@ -2492,6 +2492,17 @@ contracts, native and cross-vet, and Windows test compilation passed. Native
 Windows tests were not run. Uncapped SDK lint reports 326 Linux and 363 Windows
 findings elsewhere.
 
+#### AD client facade
+
+The AD client package cleared 213 blocking findings on each target without
+changing the lint gate or public declarations. Nil-context guards now run
+before tracing, also clearing two downstream NilAway reports in each SDK scan.
+The cleanup preserves pinned endpoint selection, broker lease and session
+ownership, read scheduling, and mutation result and provenance handling.
+Offline Linux normal and race tests, consumer and release contracts, Linux and
+Windows vet, and Windows test compilation passed. Native Windows tests were
+not run. Uncapped SDK lint reports 111 Linux and 148 Windows findings elsewhere.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

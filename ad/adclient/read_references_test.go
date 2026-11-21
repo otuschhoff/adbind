@@ -16,7 +16,7 @@ func TestReadProfileSearchReferencePolicyOnProtectedWire(t *testing.T) {
 		for _, sample := range []struct {
 			ignore bool
 			empty  bool
-			code   int64
+			code   uint16
 		}{{}, {ignore: true}, {ignore: true, empty: true}, {ignore: true, code: 10}, {ignore: true, code: 50}} {
 			t.Run(fmt.Sprintf("%s/ignore=%v/empty=%v/code=%d", mode, sample.ignore, sample.empty, sample.code), func(t *testing.T) {
 				profile := adclient.ReadProfile{Paging: adclient.PagingUnpaged, IgnoreSearchReferences: sample.ignore}
@@ -30,7 +30,7 @@ func TestReadProfileSearchReferencePolicyOnProtectedWire(t *testing.T) {
 					if !sample.empty {
 						reply = append(brokerEntry(id, request.Children[1].Children[0].Data.String()), reply...)
 					}
-					return append(reply, brokerMessage(id, 5, sample.code, "")...)
+					return append(reply, brokerMessage(id, 5, int64(sample.code), "")...)
 				})
 				if client.ReadProfile().IgnoreSearchReferences != sample.ignore {
 					t.Fatal("child profile lost the explicit reference policy")
@@ -42,7 +42,7 @@ func TestReadProfileSearchReferencePolicyOnProtectedWire(t *testing.T) {
 						t.Fatal("strict default did not discard partial rows", len(rows), err)
 					}
 				case sample.code != 0:
-					if rows != nil || !ldap.IsErrorWithCode(err, uint16(sample.code)) {
+					if rows != nil || !ldap.IsErrorWithCode(err, sample.code) {
 						t.Fatal("compatibility policy concealed a final server error", len(rows), err)
 					}
 				default:

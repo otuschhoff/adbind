@@ -13,8 +13,10 @@ import (
 )
 
 var (
+	// ErrAuthenticationInvalidated indicates that the lease's generation is no longer valid.
 	ErrAuthenticationInvalidated = errors.New("AD authentication invalidated")
-	ErrIdentityMismatch          = errors.New("AD authentication identity mismatch")
+	// ErrIdentityMismatch indicates that the lease identity does not match the client.
+	ErrIdentityMismatch = errors.New("AD authentication identity mismatch")
 )
 
 // AuthenticationIdentity is nonsecret, immutable per lease. Principal is fully
@@ -97,7 +99,7 @@ func (client *Client) acquireAuthentication(ctx context.Context) (*operationAuth
 		if lease != nil {
 			lease.Release()
 		}
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the broker's exact acquisition error.
 	}
 	if lease == nil {
 		return nil, fmt.Errorf("authentication broker returned no lease")
@@ -110,7 +112,7 @@ func (client *Client) acquireAuthentication(ctx context.Context) (*operationAuth
 	}()
 	value, err := lease.Identity()
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the lease's exact identity error.
 	}
 	user, realm, err := krbidentity.Normalize(value.Principal, value.Realm)
 	if err != nil || user == "" || !strings.Contains(value.Principal, "@") || value.Realm == "" || value.Generation == 0 ||
@@ -133,9 +135,10 @@ func (client *Client) acquireAuthentication(ctx context.Context) (*operationAuth
 type operationBinder struct{ realm string }
 
 func (binder operationBinder) SPN(host string) (string, error) {
-	return krbidentity.LDAPService(host, binder.realm)
+	return krbidentity.LDAPService(host, binder.realm) //nolint:wrapcheck // Preserve the existing SPN validation error.
 }
 
+//nolint:ireturn // Implements the LDAP binder contract.
 func (binder operationBinder) NewContext(ctx context.Context, host string, state *tls.ConnectionState) (adldap.SecurityContext, error) {
 	auth, _ := ctx.Value(authenticationKey{}).(*operationAuthentication)
 	if auth == nil {
@@ -150,8 +153,8 @@ func (binder operationBinder) NewContext(ctx context.Context, host string, state
 	}
 	auth.contextMu.Lock()
 	defer auth.contextMu.Unlock()
-	if err := errors.Join(auth.err(), ctx.Err()); err != nil {
-		return nil, err
+	if validityErr := errors.Join(auth.err(), ctx.Err()); validityErr != nil {
+		return nil, validityErr
 	}
 	security, err := auth.lease.NewSecurityContext(ctx, spn, state)
 	return security, errors.Join(err, auth.err(), ctx.Err())

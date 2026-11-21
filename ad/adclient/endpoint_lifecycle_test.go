@@ -59,8 +59,8 @@ func TestPinnedAddressElectionIsFixedAcrossReadsAndGenerationChanges(t *testing.
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := client.Close(t.Context()); err != nil {
-			t.Error(err)
+		if closeErr := client.Close(t.Context()); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
 	var receipt adclient.EndpointProvenance
@@ -256,6 +256,8 @@ func TestFrozenPinnedAPI(t *testing.T) {
 	if reflect.TypeFor[adclient.HostResolver]().NumMethod() != 1 {
 		t.Fatal("HostResolver method inventory changed")
 	}
-	var _ func(context.Context, *ldap.SearchRequest, adclient.SearchOptions) ([]adclient.Entry, adclient.EndpointProvenance, error) = (*adclient.Client)(nil).SearchWithProvenance
-	var _ func(context.Context, directory.Selector, []string) (*adclient.Entry, adclient.EndpointProvenance, error) = (*adclient.Client)(nil).FindUniqueWithProvenance
+	var _ interface {
+		SearchWithProvenance(context.Context, *ldap.SearchRequest, adclient.SearchOptions) ([]adclient.Entry, adclient.EndpointProvenance, error)
+		FindUniqueWithProvenance(context.Context, directory.Selector, []string) (*adclient.Entry, adclient.EndpointProvenance, error)
+	} = (*adclient.Client)(nil)
 }

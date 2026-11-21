@@ -3,17 +3,23 @@ package adclient
 import adldap "github.com/otuschhoff/adbind/ad/ldap"
 
 type (
-	ReadProfile  = adldap.ReadProfile
+	// ReadProfile configures deadlines and policy for LDAP reads.
+	ReadProfile = adldap.ReadProfile
+	// PagingPolicy selects how LDAP search paging is handled.
 	PagingPolicy = adldap.PagingPolicy
 )
 
 const (
+	// PagingAutomatic lets the read engine manage paging.
 	PagingAutomatic = adldap.PagingAutomatic
-	PagingUnpaged   = adldap.PagingUnpaged
+	// PagingUnpaged requests a search without paging.
+	PagingUnpaged = adldap.PagingUnpaged
 )
 
+// ErrInvalidReadProfile indicates that a read profile failed validation.
 var ErrInvalidReadProfile = adldap.ErrInvalidReadProfile
 
+// DefaultReadProfile returns the default LDAP read policy and limits.
 func DefaultReadProfile() ReadProfile { return adldap.DefaultReadProfile() }
 
 // ReadProfile returns the effective immutable profile without admission/I/O.

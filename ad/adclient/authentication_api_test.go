@@ -50,9 +50,9 @@ func TestFrozenBrokerAuthenticationDeclarations(t *testing.T) {
 func TestBrokerConstructorValidationAndNoIO(t *testing.T) {
 	b := newBroker(t)
 	resolver := &brokerResolver{}
-	locator, err := discovery.New(discovery.Options{Domain: "example.test", Resolver: resolver})
-	if err != nil {
-		t.Fatal(err)
+	locator, locatorErr := discovery.New(discovery.Options{Domain: "example.test", Resolver: resolver})
+	if locatorErr != nil {
+		t.Fatal(locatorErr)
 	}
 	defer func() {
 		if err := locator.Close(t.Context()); err != nil {

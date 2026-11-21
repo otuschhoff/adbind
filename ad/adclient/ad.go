@@ -45,39 +45,48 @@ type ADOptions struct {
 	ReadProfile ReadProfile
 }
 
-func NewAD(options ADOptions) (*Client, error) {
+func normalizeADOptions(options *ADOptions) error {
 	profile, err := adldap.ValidateReadProfile(options.ReadProfile)
 	if err != nil {
-		return nil, err
+		return err //nolint:wrapcheck // Preserve the read-profile validation error unchanged.
 	}
 	options.ReadProfile = profile
 	if options.DNS.DNS.Timeout == 0 {
 		options.DNS.DNS.Timeout = min(profile.OperationTimeout, 30*time.Second)
 	}
+	if options.DNSSummary != nil && options.DNS.DNS.Summary != nil {
+		return fmt.Errorf("set either DNSSummary or DNS.DNS.Summary, not both")
+	}
 	if options.DNSSummary != nil {
-		if options.DNS.DNS.Summary != nil {
-			return nil, fmt.Errorf("set either DNSSummary or DNS.DNS.Summary, not both")
-		}
 		options.DNS.DNS.Summary = options.DNSSummary
 	}
 	service := options.Discovery
 	if service.Domain != "" && !strings.EqualFold(strings.TrimSuffix(service.Domain, "."), strings.TrimSuffix(options.DNS.Domain, ".")) {
-		return nil, fmt.Errorf("service discovery and AD DNS domains differ")
+		return fmt.Errorf("service discovery and AD DNS domains differ")
 	}
 	if service.Resolver != nil || len(service.DNSServers) != 0 || len(service.FallbackDNSServers) != 0 ||
 		service.DialContext != nil || service.FallbackDelay != 0 {
-		return nil, fmt.Errorf("AD composition requires one AD DNS path")
+		return fmt.Errorf("AD composition requires one AD DNS path")
 	}
 	if options.Credentials.KDCProvider != nil || options.Credentials.DialContext != nil {
-		return nil, fmt.Errorf("composed numeric KDC routing required")
+		return fmt.Errorf("composed numeric KDC routing required")
 	}
 	if options.Credentials.Realm == "" {
 		options.Credentials.Realm = strings.ToUpper(strings.TrimSuffix(options.DNS.Domain, "."))
 	}
 	options.DNS.DNS.Hooks = options.DNS.DNS.Hooks.WithDiagnostics(options.Hooks)
+	return nil
+}
+
+// NewAD constructs an owner of AD-aware DNS, discovery and credentials without I/O.
+func NewAD(options ADOptions) (*Client, error) {
+	if err := normalizeADOptions(&options); err != nil {
+		return nil, err
+	}
+	service := options.Discovery
 	dns, err := addns.New(options.DNS)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the AD DNS constructor error unchanged.
 	}
 	resolver, err := dnsdiscovery.NewCached(dns, dnsdiscovery.CacheOptions{
 		MaxEntries: service.CacheMaxEntries, MaxBytes: service.CacheMaxBytes,
@@ -148,6 +157,7 @@ func (client *Client) DiscoveryInventory() discovery.Inventory {
 	return client.options.Locator.Inventory()
 }
 
+// RefreshResult contains the DNS and service topology results from Refresh.
 type RefreshResult struct {
 	DNS            addns.TopologyResult
 	LDAP, Kerberos discovery.Result
@@ -156,7 +166,10 @@ type RefreshResult struct {
 // Refresh explicitly requalifies DNS and rereads both service topologies.
 // Partial DNS qualification may retain a useful pool, but its error is returned
 // alongside all completed results. No credential or failed LDAP read is replayed.
-func (client *Client) Refresh(ctx context.Context) (result RefreshResult, resultErr error) {
+func (client *Client) Refresh(ctx context.Context) (result RefreshResult, resultErr error) { //nolint:nonamedreturns // Preserve the public result names.
+	if ctx == nil {
+		return result, nilOperationContext()
+	}
 	var finish func(error) error
 	defer func() {
 		if finish != nil {
@@ -189,5 +202,8 @@ func (client *Client) Refresh(ctx context.Context) (result RefreshResult, result
 	return result, errors.Join(resultErr, err)
 }
 
-func (client *Client) Users() *directory.Users   { return directory.NewUsers(client) }
+// Users returns a user directory backed by this client.
+func (client *Client) Users() *directory.Users { return directory.NewUsers(client) }
+
+// Groups returns a group directory backed by this client.
 func (client *Client) Groups() *directory.Groups { return directory.NewGroups(client) }

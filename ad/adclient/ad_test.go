@@ -46,8 +46,8 @@ func TestADConstructorOwnsOneNoIOComposition(t *testing.T) {
 		inventory.Domain != "example.test" || len(inventory.LDAP.Candidates)+len(inventory.Kerberos.Candidates) != 0 {
 		t.Fatal("snapshot performed lazy discovery or manufactured DNS candidates", inventory)
 	}
-	dns, err := owner.DNS()
-	if err != nil || dns.Snapshot().ActiveOperations != 0 || dns.Snapshot().Closed || owner.Credentials() != owner.options.Credentials {
+	dnsClient, err := owner.DNS()
+	if err != nil || dnsClient.Snapshot().ActiveOperations != 0 || dnsClient.Snapshot().Closed || owner.Credentials() != owner.options.Credentials {
 		t.Fatal("unexpected ownership", err)
 	}
 	if err := owner.Close(t.Context()); err != nil {
@@ -56,7 +56,7 @@ func TestADConstructorOwnsOneNoIOComposition(t *testing.T) {
 	if !owner.DiscoveryInventory().Closed {
 		t.Fatal("final inventory not available after Close")
 	}
-	if !dns.Snapshot().Closed {
+	if !dnsClient.Snapshot().Closed {
 		t.Fatal("owned DNS not closed")
 	}
 	if _, err := owner.Credentials().Acquire(t.Context()); !errors.Is(err, kerberos.ErrClosed) {
