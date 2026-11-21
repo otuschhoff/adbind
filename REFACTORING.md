@@ -2503,6 +2503,16 @@ Offline Linux normal and race tests, consumer and release contracts, Linux and
 Windows vet, and Windows test compilation passed. Native Windows tests were
 not run. Uncapped SDK lint reports 111 Linux and 148 Windows findings elsewhere.
 
+#### SDK file guard
+
+The shared file guard cleared 12 Linux and 40 Windows blocking findings.
+The cleanup preserves bounded reads, Unix trust-bundle symlinks, and Windows
+handle-relative traversal and ACL checks. Unexpected missing Windows security
+metadata now fails closed. Linux tests, consumer race tests, consumer and
+release contracts, native and cross-vet, and Windows test compilation passed.
+Native Windows tests were not run. Uncapped SDK lint reports 99 Linux and
+108 Windows findings elsewhere; the lint gate is unchanged.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

@@ -12,7 +12,7 @@ import (
 func TestReadRegularFileAllowsTrustSymlinksButRejectsFIFO(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "root.pem")
-	if err := os.WriteFile(path, []byte("public trust"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("public trust"), 0o644); err != nil { // #nosec G306 -- Exercise a symlink to a public trust fixture.
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "root-link.pem")
