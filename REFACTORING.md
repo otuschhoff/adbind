@@ -2591,6 +2591,31 @@ Linux SID and caller short tests, SID race tests, and Windows SID and
 LDAP client test compilation passed. The scoped scans still reported
 the module replacement, and the full repository gate was not rerun.
 
+The two `nilaway` reports in `pkg/ldapattr/mapper.go` were reproduced
+on Linux and Windows amd64. Both traces start at `cachedMappedEntry`
+in `pkg/domain/identity.go`, on its `SingleEntry` error
+return, which returns a nil entry with a non-nil error. The user and
+group callers both check `err != nil || !found` before mapping. A cache
+miss also stops at that guard, and the success path requires a non-nil
+entry from `SingleEntry`. The mappers
+independently reject nil input before reading the DN: the user mapper
+through POSIX attribute validation, and the group mapper through
+membership attribute validation. The reported flows are unreachable
+under these contracts; no runtime change or lint suppression was added.
+Focused cache cancellation, malformed identity, and LDAP mapping tests
+passed offline.
+
+Independent offline Linux checks on `946ed66` passed for resources,
+query-support, root build, short tests, vet, and both fixed root race
+seeds (including automount), as well as SDK build, short tests, and vet.
+Root `shuffle`, `sdk-race`, and `sdk-shuffle` did not pass: the runs
+reported package timeouts and the root shuffle also reported a join
+test that did not observe the protected bind starting. The SDK tests
+named at the timeouts passed in a focused race rerun; this does not
+qualify the full targets. The DNS and combined consumer targets stopped
+at blocking lint (54 and 29 findings respectively); their race tests
+passed when run directly. No gate was changed or marked green.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
