@@ -9,6 +9,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/otuschhoff/adbind/internal/querytest"
 )
 
 type failedWriteConn struct {
@@ -55,7 +57,7 @@ func TestInfoPipeFrameBoundsBeforeDecoderAllocation(t *testing.T) {
 				raw[0] = 'B'
 			}
 			raw[3] = 1
-			order.PutUint32(raw[4:], uint32(size-16))
+			order.PutUint32(raw[4:], querytest.WireSize32(t, size-16, 0))
 			stream := append(append([]byte(nil), raw...), raw...)
 			conn := &boundedConn{Conn: testConn{bytes.NewReader(stream)}}
 			conn.binary.Store(true)

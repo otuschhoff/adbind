@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -21,7 +22,8 @@ func TestLinuxDaemonBuildCopiesRemainIndependentlyOwned(t *testing.T) {
 		before.Mode().Perm() != 0o700 || other.Mode().Perm() != 0o700 {
 		t.Fatal("daemon fixtures share an inode, contents or invalid mode")
 	}
-	if writeFileErr := os.WriteFile(first, []byte("modified-only-this-test-copy"), 0o700); writeFileErr != nil {
+	root := openLinuxFixtureRoot(t, filepath.Dir(first))
+	if writeFileErr := root.WriteFile(filepath.Base(first), []byte("modified-only-this-test-copy"), 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	third := buildLinuxDaemon(t)

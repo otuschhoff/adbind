@@ -124,7 +124,7 @@ func (c *subIDObservedConn) Write(data []byte) (int, error) {
 
 func readSubIDInventory(t *testing.T, path string) subIDStockInventory {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 	if err != nil || subIDRaceSetting(buildInfo.Settings) != race {
 		t.Fatal("nested responder build does not match requested race instrumentation", err)
 	}
-	candidate, err := os.ReadFile(binary)
+	candidate, err := readFixtureFile(t, binary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 			t.Fatal(mkdirErr)
 		}
 	}
-	if writeErr := os.WriteFile("/work/subid-client.c", []byte(stockSubIDClient), 0o644); writeErr != nil {
+	if writeErr := os.WriteFile("/work/subid-client.c", []byte(stockSubIDClient), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
 	args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd", "-I/headers", "/work/subid-client.c", "-ldl", "-o", "/work/subid-client"}
@@ -503,9 +503,10 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 		if !ok || peer.PID <= 0 {
 			t.Error("subid request lost kernel peer")
 		}
-		if peer.UID == 0 {
+		switch peer.UID {
+		case 0:
 			rootPeers.Add(1)
-		} else if peer.UID == 65534 {
+		case 65534:
 			userPeers.Add(1)
 		}
 		return read(ctx, service)

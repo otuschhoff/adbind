@@ -96,7 +96,7 @@ type ifpXML struct {
 
 func ifpReadJSON(t *testing.T, path string, value any) {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -979,4 +979,20 @@ func TestInfoPipeOriginalXMLPublicProperties(t *testing.T) {
 			}
 		}
 	}
+}
+
+// readFixtureFile lets the test select its fixture directory explicitly without
+// letting the filename resolve outside that directory through a symlink.
+func readFixtureFile(t testing.TB, path string) ([]byte, error) {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	return root.ReadFile(filepath.Base(path))
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/wins"
@@ -47,11 +48,14 @@ func BenchmarkQueryCapacity(b *testing.B) {
 				provider.cause = wins.ErrDenied
 			case identityquery.Unavailable:
 				provider.cause = wins.ErrUnavailable
+			case identityquery.Found, identityquery.NotFound, identityquery.Unsupported, identityquery.InvalidRequest,
+				identityquery.InvalidMapping, identityquery.Ambiguous, identityquery.Busy, identityquery.TooLarge,
+				identityquery.Cancelled, identityquery.Deadline, identityquery.EnumerationEnd:
 			}
 			r := winsResponder(b, "debian12-amd64", provider)
 			request := fixtureRequest(b, r.profile, command, input, 0)
 			want := make([]byte, protocol.NativeWinbindResponseSize)
-			binary.LittleEndian.PutUint32(want, uint32(len(want)))
+			binary.LittleEndian.PutUint32(want, querytest.WireSize32(b, len(want), 0))
 			if scenario.code == "" {
 				binary.LittleEndian.PutUint32(want[4:], 2)
 				copy(want[8:264], text)

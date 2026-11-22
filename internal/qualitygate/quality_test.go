@@ -316,21 +316,21 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 		{"dns-consumer-format-syntax", "sdk-dns-consumer-check", "expected"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			root := t.TempDir()
+			fixture := qualityFixtureRoot(t, t.TempDir())
+			root := fixture.Name()
 			write := func(path, body string, mode os.FileMode) {
 				t.Helper()
-				full := filepath.Join(root, path)
-				if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+				if err := fixture.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(full, []byte(body), mode); err != nil {
+				if err := fixture.WriteFile(path, []byte(body), mode); err != nil {
 					t.Fatal(err)
 				}
 			}
 			write("Makefile", string(makefile), 0o600)
 			write(".golangci.yml", "version: \"2\"\n", 0o600)
 			for _, directory := range []string{"pkg", "cmd", "internal", "tools"} {
-				if err := os.Mkdir(filepath.Join(root, directory), 0o700); err != nil {
+				if err := fixture.Mkdir(directory, 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -371,9 +371,10 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 			write("integration/library-consumers/combined/go.mod", "module example.test/combinedfixture\n\ngo 1.26.0\n", 0o600)
 			write("integration/library-consumers/combined/fixture.go", "package combinedfixture\n", 0o600)
 			windows := "//go:build windows\n\npackage fixture\n"
-			if test.name == "format" {
+			switch test.name {
+			case "format":
 				windows += "\nfunc example(){println(\"drift\")}\n"
-			} else if test.name == "format-syntax" {
+			case "format-syntax":
 				windows += "\nfunc ("
 			}
 			write("internal/fixture_windows.go", windows, 0o600)
@@ -433,19 +434,19 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 			} else if err == nil || !strings.Contains(string(output), test.diagnostic) {
 				t.Fatalf("gate did not reject %s: %v\n%s", test.name, err, output)
 			}
-			after, err := os.ReadFile(filepath.Join(root, "internal", "fixture_windows.go"))
+			after, err := fixture.ReadFile("internal/fixture_windows.go")
 			if err != nil || !bytes.Equal(after, []byte(windows)) {
 				t.Fatal("formatter check modified source", err)
 			}
-			after, err = os.ReadFile(filepath.Join(root, "go.mod"))
+			after, err = fixture.ReadFile("go.mod")
 			if err != nil || !bytes.Equal(after, []byte(module)) {
 				t.Fatal("tidy check modified the module", err)
 			}
-			after, err = os.ReadFile(filepath.Join(root, "ad", "go.mod"))
+			after, err = fixture.ReadFile("ad/go.mod")
 			if err != nil || !bytes.Equal(after, []byte(sdkModule)) {
 				t.Fatal("tidy check modified the SDK module", err)
 			}
-			after, err = os.ReadFile(filepath.Join(root, "ad", "fixture_windows.go"))
+			after, err = fixture.ReadFile("ad/fixture_windows.go")
 			if err != nil || !bytes.Equal(after, []byte(sdkWindows)) {
 				t.Fatal("formatter check modified SDK source", err)
 			}

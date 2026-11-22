@@ -82,7 +82,7 @@ func (p *Publisher) revalidateCandidate(ctx context.Context, next Manifest) erro
 	for _, m := range next.Metadata {
 		covered := false
 		for _, mounted := range mounts {
-			if mounted.kind == "autofs" && within(m.Where, mounted.target) && !(mounted.target == m.Where && owned[m.Where]) ||
+			if mounted.kind == "autofs" && within(m.Where, mounted.target) && (mounted.target != m.Where || !owned[m.Where]) ||
 				mounted.target == m.Where && !owned[m.Where] {
 				return collision("mount-table conflict at publication target or autofs ancestor")
 			}
@@ -136,14 +136,14 @@ func (p *Publisher) checkTarget(ctx context.Context, target string, covered bool
 	return checkPublisherDirectory(fd, p.paths.uid, false)
 }
 
-func (p *Publisher) readInventory(ctx context.Context, logical string, optional bool) (body []byte, result error) {
+func (p *Publisher) readInventory(ctx context.Context, logical string, optional bool) (_ []byte, result error) {
 	if logical == "/proc/self/mountinfo" && p.paths.root == "/" {
-		file, err := os.Open(logical)
+		file, err := os.Open("/proc/self/mountinfo")
 		if err != nil {
 			return nil, fmt.Errorf("open kernel mount inventory: %w", err)
 		}
 		defer func() { result = errors.Join(result, file.Close()) }()
-		body, err = io.ReadAll(io.LimitReader(contextReader{ctx, file}, MaxSnapshotBytes+1))
+		body, err := io.ReadAll(io.LimitReader(contextReader{ctx, file}, MaxSnapshotBytes+1))
 		if len(body) > MaxSnapshotBytes {
 			return nil, ErrLimit
 		}
@@ -287,12 +287,14 @@ func parseFstab(ctx context.Context, body []byte) ([]mountRecord, error) {
 	return result, nil
 }
 
-var (
-	verificationTargets    = []string{"default.target", "basic.target", "sysinit.target", "local-fs.target", "remote-fs.target", "umount.target", "network.target", "network-online.target", "multi-user.target", "shutdown.target"}
-	verificationTargetData = []byte("[Unit]\nDescription=Isolated automount publication verification target\n")
-)
-
 type boundedDiagnostic struct{ bytes int }
+
+func verificationTargets() []string {
+	return []string{
+		"default.target", "basic.target", "sysinit.target", "local-fs.target", "remote-fs.target",
+		"umount.target", "network.target", "network-online.target", "multi-user.target", "shutdown.target",
+	}
+}
 
 func (b *boundedDiagnostic) Write(data []byte) (int, error) {
 	b.bytes += len(data)
@@ -314,12 +316,17 @@ func verifyStagedUnitsWithFault(ctx context.Context, directory string, names []s
 		return err
 	}
 	defer func() { result = errors.Join(result, dir.Close()) }()
-	uid := uint32(os.Geteuid())
+	euid := os.Geteuid()
+	if euid < 0 || uint64(euid) > uint64(^uint32(0)) {
+		return ErrOwnership
+	}
+	uid := uint32(euid)
 	if err := checkPublisherDirectory(int(dir.Fd()), uid, true); err != nil {
 		return err
 	}
 	writer := &Publisher{paths: publisherPaths{uid: uid}, fault: fault}
-	for _, name := range verificationTargets {
+	verificationTargetData := []byte("[Unit]\nDescription=Isolated automount publication verification target\n")
+	for _, name := range verificationTargets() {
 		entry, err := writer.read(ctx, dir, name, 0o644, MaxValueBytes)
 		if err != nil {
 			return err

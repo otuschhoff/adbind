@@ -30,20 +30,26 @@ func archiveConsumerSource(t *testing.T, root, leaf string) string {
 			"package main\nimport \"github.com/otuschhoff/adbind/pkg/domain\"\n"+
 				"var _ = (*domain.Domain).VerifyMachineCredentials\nfunc main() {}\n"))
 	} else {
-		if err := os.CopyFS(directory, os.DirFS(filepath.Join(root, "integration", "library-consumers", leaf))); err != nil {
-			t.Fatal(err)
-		}
-		// No inherited sums, source replacements, workspace or vendor tree.
-		if err := os.Remove(filepath.Join(directory, "go.mod")); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Remove(filepath.Join(directory, "go.sum")); err != nil && !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
+		copyArchiveConsumerSource(t, root, leaf, directory)
 	}
 	writeArchiveFile(t, filepath.Join(directory, "go.mod"), []byte(
 		"module example.test/archive-"+leaf+"\n\ngo 1.26.0\n\nrequire "+module+" "+version+"\n"))
 	return directory
+}
+
+func copyArchiveConsumerSource(t *testing.T, root, leaf, directory string) {
+	t.Helper()
+	if err := os.CopyFS(directory, os.DirFS(filepath.Join(root, "integration", "library-consumers", leaf))); err != nil {
+		t.Fatal(err)
+	}
+	destination := openFixtureRoot(t, directory)
+	// No inherited sums or source replacements.
+	if err := destination.Remove("go.mod"); err != nil {
+		t.Fatal(err)
+	}
+	if err := destination.Remove("go.sum"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
 }
 
 func checkArchiveModules(t *testing.T, proxy archiveProxy, directory string, application bool) {
@@ -216,11 +222,12 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 		fresh := proxy
 		fresh.cache = filepath.Join(t.TempDir(), "empty-cache")
 		directory := archiveConsumer(t, fresh, "discovery")
-		path := filepath.Join(fresh.cache, filepath.FromSlash(sdkModule)+"@"+candidateSDKVersion, "discovery", "locator.go")
-		if err := os.Chmod(path, 0o600); err != nil {
+		cache := openFixtureRoot(t, fresh.cache)
+		path := filepath.Join(filepath.FromSlash(sdkModule)+"@"+candidateSDKVersion, "discovery", "locator.go")
+		if err := cache.Chmod(path, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+		file, err := cache.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -269,6 +276,7 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 
 func TestSDKArchiveGateAndReleaseMetadata(t *testing.T) {
 	root := libraryRoot(t)
+	tree := openFixtureRoot(t, root)
 	for name, required := range map[string][]string{
 		"Makefile": {
 			"sdk-archive-prerequisites:", "sdk-archive-check:", "ADBIND_LIBRARY_ARCHIVE_PREPARE=1",
@@ -284,7 +292,7 @@ func TestSDKArchiveGateAndReleaseMetadata(t *testing.T) {
 		"test/go.mod":  {"module github.com/otuschhoff/adbind/test"},
 		"ad/README.md": {"ad/v0.x.y", "MIT license", "GOWORK=off", "empty per-consumer module caches"},
 	} {
-		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		body, err := tree.ReadFile(filepath.FromSlash(name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -294,11 +302,11 @@ func TestSDKArchiveGateAndReleaseMetadata(t *testing.T) {
 			}
 		}
 	}
-	rootLicense, err := os.ReadFile(filepath.Join(root, "LICENSE"))
+	rootLicense, err := tree.ReadFile("LICENSE")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sdkLicense, err := os.ReadFile(filepath.Join(root, "ad", "LICENSE"))
+	sdkLicense, err := tree.ReadFile(filepath.Join("ad", "LICENSE"))
 	if err != nil || !bytes.Equal(rootLicense, sdkLicense) || !strings.Contains(string(sdkLicense), "MIT License") {
 		t.Fatal("SDK archive lost the approved license", err)
 	}

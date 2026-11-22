@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -209,7 +208,8 @@ func TestSDKIndependentModuleAndPlatformGraphs(t *testing.T) {
 
 func TestSDKMaintainedGateWiring(t *testing.T) {
 	root := libraryRoot(t)
-	makefile, err := os.ReadFile(filepath.Join(root, "Makefile"))
+	tree := openFixtureRoot(t, root)
+	makefile, err := tree.ReadFile("Makefile")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestSDKMaintainedGateWiring(t *testing.T) {
 			t.Fatal("maintained SDK gate missing", required)
 		}
 	}
-	body, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "check.yml"))
+	body, err := tree.ReadFile(filepath.Join(".github", "workflows", "check.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}

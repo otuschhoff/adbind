@@ -155,10 +155,10 @@ func TestRendererRejectsUnrepresentableValuesAndTampering(t *testing.T) {
 		func(x *Compilation) { x.SnapshotHash[0] ^= 1 },
 		func(x *Compilation) { x.Unreferenced = []string{"fabricated"} },
 	} {
-		copy := *compiled
-		copy.Mounts = slices.Clone(compiled.Mounts)
-		mutate(&copy)
-		if out, err := c.Render(t.Context(), &copy); out != nil || err == nil {
+		tampered := *compiled
+		tampered.Mounts = slices.Clone(compiled.Mounts)
+		mutate(&tampered)
+		if out, err := c.Render(t.Context(), &tampered); out != nil || err == nil {
 			t.Fatal("mutated compiler output accepted")
 		}
 	}
@@ -170,10 +170,10 @@ func TestRendererRejectsUnrepresentableValuesAndTampering(t *testing.T) {
 	if out, err := foreign.Render(t.Context(), compiled); out != nil || err == nil {
 		t.Fatal("foreign frozen policy accepted")
 	}
-	copy := *g
-	copy.Files = slices.Clone(g.Files)
-	copy.Files[0].Data = []byte("modified")
-	if validateGeneration(t.Context(), &copy) == nil {
+	tampered := *g
+	tampered.Files = slices.Clone(g.Files)
+	tampered.Files[0].Data = []byte("modified")
+	if validateGeneration(t.Context(), &tampered) == nil {
 		t.Fatal("modified rendered bytes accepted")
 	}
 	ctx, cancel := context.WithCancel(t.Context())

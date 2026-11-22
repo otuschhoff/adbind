@@ -1,3 +1,4 @@
+// Package domain manages discovery and directory services for an Active Directory domain.
 package domain
 
 import (
@@ -421,7 +422,7 @@ func (d *Domain) EnsureDNS(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("ensure domain DNS: %w", err)
 	}
 
 	d.dnsEnsureMu.Lock()
@@ -431,7 +432,7 @@ func (d *Domain) EnsureDNS(ctx context.Context) error {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("ensure domain DNS after waiting: %w", err)
 	}
 	if err := d.startDNSInfrastructureLocked(d.cfg); err != nil {
 		return err
@@ -452,7 +453,7 @@ func (d *Domain) EnsureKRB(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("ensure domain Kerberos: %w", err)
 	}
 
 	d.krbEnsureMu.Lock()
@@ -462,7 +463,7 @@ func (d *Domain) EnsureKRB(ctx context.Context) error {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("ensure domain Kerberos after waiting: %w", err)
 	}
 	if err := d.startKRBInfrastructureLocked(d.cfg); err != nil {
 		return err
@@ -537,11 +538,6 @@ func (d *Domain) startKRBInfrastructureLocked(cfg Config) error {
 	d.krbProxySvc = svc
 	logging.Infof("[DOMAIN] KRB5 proxy service enabled on :88 (UDP/TCP)")
 	return nil
-}
-
-func (d *Domain) hasKRBRoleDCs() bool {
-	dcs, _ := d.GetKrbDCs()
-	return len(dcs) > 0
 }
 
 func (d *Domain) startLDAPPool(cfg Config) error {
@@ -1018,10 +1014,10 @@ func ldapContextError(ctx context.Context) error {
 		return nil
 	}
 	cause := context.Cause(ctx)
-	if errors.Is(status, cause) {
-		return status
+	if !errors.Is(status, cause) {
+		status = errors.Join(status, cause)
 	}
-	return errors.Join(status, cause)
+	return fmt.Errorf("LDAP read context: %w", status)
 }
 
 func (d *Domain) reserveLDAPAttempt(candidate ldapClientCandidate) (dcrouter.Attempt, func()) {
@@ -1065,7 +1061,10 @@ func hedgeLDAPReads[T any](
 	for _, cleanup := range checks {
 		cleanup()
 	}
-	return result, err
+	if err != nil {
+		return result, fmt.Errorf("hedged LDAP read: %w", err)
+	}
+	return result, nil
 }
 
 func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName string, target string, fn func(context.Context, *ldapclient.ADClient) (T, error)) (T, time.Duration, error) {
@@ -1187,12 +1186,16 @@ func (d *Domain) rebuildIndexesFromCache() {
 }
 
 func (d *Domain) iterateCachedObjects(callback func(ldapcache.ObjectRecord) error) error {
-	return ldapcache.IterateDomainObjectRecordsContext(d.queryContext(), d.identityStore(), d.dnsDomain, func(record ldapcache.ObjectRecord) error {
+	err := ldapcache.IterateDomainObjectRecordsContext(d.queryContext(), d.identityStore(), d.dnsDomain, func(record ldapcache.ObjectRecord) error {
 		if !strings.EqualFold(ldapcache.DomainForDN(record.DN), d.dnsDomain) {
 			return nil
 		}
 		return callback(record)
 	})
+	if err != nil {
+		return fmt.Errorf("iterate cached domain objects: %w", err)
+	}
+	return nil
 }
 
 func normalizeDomain(domain string) string {

@@ -12,12 +12,22 @@ import (
 	bolterrors "go.etcd.io/bbolt/errors"
 )
 
-func TestIterationCorruptionCannotAppearComplete(t *testing.T) {
+func openFailureTestStore(t *testing.T) *Store {
+	t.Helper()
 	store, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	t.Cleanup(func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close test store: %v", closeErr)
+		}
+	})
+	return store
+}
+
+func TestIterationCorruptionCannotAppearComplete(t *testing.T) {
+	store := openFailureTestStore(t)
 	for index := 0; index < 130; index++ {
 		if recordErr := store.SetJSON(fmt.Sprintf("scan:%03d", index), index); recordErr != nil {
 			t.Fatal(recordErr)
@@ -27,7 +37,7 @@ func TestIterationCorruptionCannotAppearComplete(t *testing.T) {
 		t.Fatal(corruptErr)
 	}
 	count := 0
-	err = store.IterateJSONPrefix("scan:", func() any { return new(int) }, func(string, any) error {
+	err := store.IterateJSONPrefix("scan:", func() any { return new(int) }, func(string, any) error {
 		count++
 		return store.SetJSON("outside-scan", count)
 	})
@@ -44,15 +54,7 @@ func TestIterationCorruptionCannotAppearComplete(t *testing.T) {
 }
 
 func TestWriteEncodingErrorsOmitCacheKey(t *testing.T) {
-	store, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if closeErr := store.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
+	store := openFailureTestStore(t)
 
 	const key = "private-cache-key"
 	value := make(chan int)
@@ -74,11 +76,7 @@ func TestWriteEncodingErrorsOmitCacheKey(t *testing.T) {
 }
 
 func TestCorruptJSONPreservesCauseAndExpiredDataRemainsAMiss(t *testing.T) {
-	store, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
+	store := openFailureTestStore(t)
 	if err := store.db.Update(func(tx *bolt.Tx) error {
 		bucket := tx.Bucket(bucketKV)
 		if err := bucket.Put([]byte("expired"), encodeValue(time.Now().Add(-time.Minute), []byte("{"))); err != nil {
@@ -142,11 +140,7 @@ func TestClosedStoreOperationsReturnErrors(t *testing.T) {
 }
 
 func TestMissingBucketNeverAppearsSuccessful(t *testing.T) {
-	store, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
+	store := openFailureTestStore(t)
 	if err := store.db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket(bucketKV) }); err != nil {
 		t.Fatal(err)
 	}

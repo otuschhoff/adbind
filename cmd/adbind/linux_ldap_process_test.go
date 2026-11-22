@@ -59,6 +59,8 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 		for _, winbind := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s-winbind-%t", protection, winbind), func(t *testing.T) {
 				cfg, path := runtimeFixture(t, winbind, true)
+				root := openLinuxFixtureRoot(t, filepath.Dir(path))
+				configName := filepath.Base(path)
 				ldapReservation, observeReservation, releaseReservations := reserveLinuxChildEndpoints(t)
 				ldapAddress, ok := ldapReservation.Addr().(*net.TCPAddr)
 				if !ok {
@@ -74,7 +76,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				}
 				upstream := ldaptest.StartMachine(t, kt, protectedFixtureResponse)
 				caPath := filepath.Join(filepath.Dir(path), "ca.pem")
-				if writeFileErr := os.WriteFile(caPath, upstream.CAPEM, 0o600); writeFileErr != nil {
+				if writeFileErr := root.WriteFile("ca.pem", upstream.CAPEM, 0o600); writeFileErr != nil {
 					t.Fatal(writeFileErr)
 				}
 				preflight, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
@@ -90,7 +92,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				upstream.TLSMachines.Store(0)
 				upstream.SealMachines.Store(0)
 				upstream.SealedReads.Store(0)
-				body, err := os.ReadFile(path)
+				body, err := root.ReadFile(configName)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -107,7 +109,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				lines = append(lines,
 					fmt.Sprintf("ldap: {server: '%s', tls_ca_file: '%s'}", upstream.URL, caPath),
 					fmt.Sprintf("ldap_proxy: {machine_protection: %s, auth: {caller_rate_per_second: 100, account_rate_per_second: 100}}", protection))
-				if writeFileErr := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); writeFileErr != nil {
+				if writeFileErr := root.WriteFile(configName, []byte(strings.Join(lines, "\n")), 0o600); writeFileErr != nil {
 					t.Fatal(writeFileErr)
 				}
 				state := filepath.Join(filepath.Dir(path), "state")
@@ -183,8 +185,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				}
 				linuxExecutableMachineBoundary(t, conn)
 				linuxExecutableAbandonAndUnbind(t, address)
-				certPath := filepath.Join(state, "ldap", "ldap-server.pem")
-				cert, err := os.ReadFile(certPath)
+				cert, err := root.ReadFile("state/ldap/ldap-server.pem")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -221,12 +222,12 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				}
 				for _, next := range []string{alternative, protection} {
 					generation := snapshot().Generation
-					body, err := os.ReadFile(path)
+					body, err := root.ReadFile(configName)
 					if err != nil {
 						t.Fatal(err)
 					}
 					body = []byte(strings.ReplaceAll(string(body), "machine_protection: "+previous, "machine_protection: "+next))
-					if err := os.WriteFile(path, body, 0o600); err != nil {
+					if err := root.WriteFile(configName, body, 0o600); err != nil {
 						t.Fatal(err)
 					}
 					if err := process.cmd.Process.Signal(syscall.SIGHUP); err != nil {

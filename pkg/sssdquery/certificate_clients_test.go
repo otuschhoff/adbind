@@ -55,7 +55,7 @@ type certificateClientInventory struct {
 
 func readCertificateInventory(t *testing.T, path string) certificateClientInventory {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 	if err != nil || subIDRaceSetting(info.Settings) != race {
 		t.Fatal("nested certificate race instrumentation mismatch", err)
 	}
-	candidate, err := os.ReadFile(binaryPath)
+	candidate, err := readFixtureFile(t, binaryPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +445,7 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile("/work/certificate-client.c", []byte(stockCertificateClient), 0o644); err != nil {
+	if err := os.WriteFile("/work/certificate-client.c", []byte(stockCertificateClient), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{
@@ -497,9 +497,9 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 			DNSName: domain, Primary: !second,
 			Checkpoint: checkpoint, DatabaseCheckpoint: checkpoint,
 			Open: func(ctx context.Context) (identityquery.Backend, func() error) {
-				copy := *backend
-				copy.Context = ctx
-				return &copy, func() error { return ctx.Err() }
+				scoped := *backend
+				scoped.Context = ctx
+				return &scoped, func() error { return ctx.Err() }
 			},
 			Certificates: func(ctx context.Context) ([]certmapping.Record, error) {
 				providers.Add(1)
@@ -549,9 +549,10 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 		if !ok || peer.PID <= 0 {
 			t.Error("certificate query lost kernel peer context")
 		}
-		if peer.UID == 0 {
+		switch peer.UID {
+		case 0:
 			roots.Add(1)
-		} else if peer.UID == 65534 {
+		case 65534:
 			users.Add(1)
 		}
 		return read(ctx, service)
@@ -694,10 +695,10 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 		})
 	}
 	mode.Store(0)
-	max := base64.StdEncoding.EncodeToString(maximum)
+	maximumCertificate := base64.StdEncoding.EncodeToString(maximum)
 	start := position()
-	run(t, 65534, max, 0, 0, "alice@example.test", "alice@example.test")
-	verifyFrames(t, start, max, 0, 0, "alice@example.test", []string{"alice@example.test"}, 4)
+	run(t, 65534, maximumCertificate, 0, 0, "alice@example.test", "alice@example.test")
+	verifyFrames(t, start, maximumCertificate, 0, 0, "alice@example.test", []string{"alice@example.test"}, 4)
 	for _, test := range []struct {
 		name string
 		cert string

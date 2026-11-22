@@ -162,8 +162,8 @@ func TestReaderCompleteDoubleScansMoreThanOneThousandEntries(t *testing.T) {
 				}
 				if request.Scope == ldap.ScopeWholeSubtree {
 					page, pageErr := fixturePage(request.Controls)
-					if pageErr != nil || request.Filter != snapshotFilter || !slices.Equal(request.Attributes, snapshotAttributes) ||
-						page.PagingSize != uint32(test.size) ||
+					if pageErr != nil || request.Filter != snapshotFilter || !slices.Equal(request.Attributes, snapshotAttributes()) ||
+						int64(page.PagingSize) != int64(test.size) ||
 						request.SizeLimit != MaxObjects+1 {
 						t.Fatal("request lost bounding, projection or incompatible-profile detection", request)
 					}

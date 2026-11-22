@@ -36,16 +36,20 @@ func word(value uint32) []byte {
 	binary.BigEndian.PutUint32(data[:], value)
 	return data[:]
 }
-func text(value string) []byte { return append(word(uint32(len(value))), value...) }
+
+func text(t testing.TB, value string) []byte {
+	return append(word(querytest.WireSize32(t, len(value), 0)), value...)
+}
+
 func requestBytes(action uint32, body []byte) []byte {
 	return append(append(word(2), word(action)...), body...)
 }
 
-func userRecord() []byte {
+func userRecord(t testing.TB) []byte {
 	var result []byte
 	for _, part := range [][]byte{
-		word(1), text("alice@example.test"), text("*"), word(20001), word(21001),
-		text("Alice Example"), text("/home/alice"), text("/bin/bash"),
+		word(1), text(t, "alice@example.test"), text(t, "*"), word(20001), word(21001),
+		text(t, "Alice Example"), text(t, "/home/alice"), text(t, "/bin/bash"),
 	} {
 		result = append(result, part...)
 	}
@@ -61,7 +65,7 @@ func TestNSLCDExactCoreProjectionAndAbsence(t *testing.T) {
 		{Action: 0x80001, Name: "alice@example.test"},
 	} {
 		reply, err := r.Respond(context.Background(), query)
-		expected := append(requestBytes(query.Action, userRecord()), word(2)...)
+		expected := append(requestBytes(query.Action, userRecord(t)), word(2)...)
 		if err != nil || !bytes.Equal(reply, expected) {
 			t.Fatalf("%#v reply=%x expected=%x err=%v", query, reply, expected, err)
 		}
@@ -69,8 +73,8 @@ func TestNSLCDExactCoreProjectionAndAbsence(t *testing.T) {
 	group, err := r.Respond(context.Background(), &protocol.NSLCDRequest{Action: 0x40002, ID: 21002})
 	var record []byte
 	for _, part := range [][]byte{
-		word(1), text("extra@example.test"), text("*"), word(21002), word(2),
-		text("alice@example.test"), text("bob@example.test"), word(2),
+		word(1), text(t, "extra@example.test"), text(t, "*"), word(21002), word(2),
+		text(t, "alice@example.test"), text(t, "bob@example.test"), word(2),
 	} {
 		record = append(record, part...)
 	}
@@ -80,8 +84,8 @@ func TestNSLCDExactCoreProjectionAndAbsence(t *testing.T) {
 	membership, err := r.Respond(context.Background(), &protocol.NSLCDRequest{Action: 0x40006, Name: "alice"})
 	var member []byte
 	for _, part := range [][]byte{
-		word(1), text("primary@example.test"), text("*"), word(21001), word(0),
-		word(1), text("extra@example.test"), text("*"), word(21002), word(0), word(2),
+		word(1), text(t, "primary@example.test"), text(t, "*"), word(21001), word(0),
+		word(1), text(t, "extra@example.test"), text(t, "*"), word(21002), word(0), word(2),
 	} {
 		member = append(member, part...)
 	}
@@ -264,9 +268,9 @@ func TestNSLCDInventoryNotFoundIsNotSuccessfulEOF(t *testing.T) {
 			}, nil
 		},
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
-			copy := *backend
-			copy.Context = ctx
-			return &copy, func() error { return nil }
+			scoped := *backend
+			scoped.Context = ctx
+			return &scoped, func() error { return nil }
 		},
 	}})
 	if err != nil {
@@ -292,7 +296,7 @@ func TestNSLCDServeOneRequestAndAbsenceNotFailure(t *testing.T) {
 		if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := client.Write(requestBytes(0x80001, text(name))); err != nil {
+		if _, err := client.Write(requestBytes(0x80001, text(t, name))); err != nil {
 			t.Fatal(err)
 		}
 		reply, err := io.ReadAll(client)
@@ -320,7 +324,7 @@ func TestNSLCDRequestDeadlineIncludesStalledWriter(t *testing.T) {
 	}()
 	done := make(chan error, 1)
 	go func() { done <- errors.Join(r.Serve(context.Background(), server), server.Close()) }()
-	if _, err := client.Write(requestBytes(0x80001, text("alice"))); err != nil {
+	if _, err := client.Write(requestBytes(0x80001, text(t, "alice"))); err != nil {
 		t.Fatal(err)
 	}
 	select {

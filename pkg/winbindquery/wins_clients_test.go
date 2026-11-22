@@ -52,7 +52,7 @@ type winsClientInventory struct {
 
 func readWINSClients(t *testing.T, path string) winsClientInventory {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func readWINSClients(t *testing.T, path string) winsClientInventory {
 
 func winsDigest(t *testing.T, path, digest string, elf int) {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestStockWINSClientContainer(t *testing.T) {
 	if err := os.MkdirAll("/work", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("/work/wins-client.c", []byte(stockWINSClient), 0o644); err != nil {
+	if err := os.WriteFile("/work/wins-client.c", []byte(stockWINSClient), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	compileArgs := []string{

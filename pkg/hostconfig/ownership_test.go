@@ -17,13 +17,23 @@ func closeOwnershipFixture(t *testing.T, closer io.Closer) {
 	}
 }
 
+func ownershipFixtureRoot(t *testing.T) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeOwnershipFixture(t, root) })
+	return root
+}
+
 func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "owner")
-	path := filepath.Join(root, "resolv.conf")
-	include := filepath.Join(root, "adbind.conf")
+	root := ownershipFixtureRoot(t)
+	dir := filepath.Join(root.Name(), "owner")
+	path := filepath.Join(root.Name(), "resolv.conf")
+	include := filepath.Join(root.Name(), "adbind.conf")
 	original := []byte("# administrator\n nameserver 192.0.2.53\n")
-	if err := os.WriteFile(path, original, 0o640); err != nil {
+	if err := root.WriteFile("resolv.conf", original, 0o640); err != nil {
 		t.Fatal(err)
 	}
 	manager, err := Open(dir)
@@ -38,7 +48,7 @@ func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
 	if applyErr := manager.Apply(plan); applyErr != nil {
 		t.Fatal(applyErr)
 	}
-	info, err := os.Stat(path)
+	info, err := root.Stat("resolv.conf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +67,7 @@ func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
 	if rollbackErr := manager.Apply(plan); rollbackErr == nil {
 		t.Fatal("write failure was hidden")
 	}
-	body, err := os.ReadFile(path)
+	body, err := root.ReadFile("resolv.conf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,26 +83,26 @@ func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeOwnershipFixture(t, restarted)
-	body, err = os.ReadFile(path)
+	body, err = root.ReadFile("resolv.conf")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(body) != string(original) {
 		t.Fatal("restart did not restore exact administrator baseline")
 	}
-	if _, statErr := os.Stat(include); !errors.Is(statErr, os.ErrNotExist) {
+	if _, statErr := root.Stat("adbind.conf"); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatal("restart retained stale owned include")
 	}
 	if applyErr := restarted.Apply(plan); applyErr != nil {
 		t.Fatal(applyErr)
 	}
-	if writeErr := os.WriteFile(path, []byte("external editor"), 0o640); writeErr != nil {
+	if writeErr := root.WriteFile("resolv.conf", []byte("external editor"), 0o640); writeErr != nil {
 		t.Fatal(writeErr)
 	}
 	if closeErr := restarted.Close(); !errors.Is(closeErr, ErrConflict) {
 		t.Fatalf("external edit not reported: %v", closeErr)
 	}
-	body, err = os.ReadFile(path)
+	body, err = root.ReadFile("resolv.conf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,16 +112,16 @@ func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
 }
 
 func TestOwnershipRefusesSymlinksUnownedIncludesAndCorruptJournal(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "host.conf")
-	if err := os.WriteFile(path, []byte("administrator"), 0o644); err != nil {
+	root := ownershipFixtureRoot(t)
+	path := filepath.Join(root.Name(), "host.conf")
+	if err := root.WriteFile("host.conf", []byte("administrator"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(root, "link.conf")
-	if err := os.Symlink(path, link); err != nil {
+	link := filepath.Join(root.Name(), "link.conf")
+	if err := root.Symlink(path, "link.conf"); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, "owner")
+	dir := filepath.Join(root.Name(), "owner")
 	manager, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +134,7 @@ func TestOwnershipRefusesSymlinksUnownedIncludesAndCorruptJournal(t *testing.T) 
 	if err := manager.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "journal.json"), []byte(`{"Version":99}`), 0o600); err != nil {
+	if err := root.WriteFile(filepath.Join("owner", "journal.json"), []byte(`{"Version":99}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if manager, err := Open(dir); err == nil {
@@ -134,12 +144,12 @@ func TestOwnershipRefusesSymlinksUnownedIncludesAndCorruptJournal(t *testing.T) 
 }
 
 func TestOwnershipRecoversPendingCrash(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "host.conf")
-	if err := os.WriteFile(path, []byte("administrator"), 0o644); err != nil {
+	root := ownershipFixtureRoot(t)
+	path := filepath.Join(root.Name(), "host.conf")
+	if err := root.WriteFile("host.conf", []byte("administrator"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, "owner")
+	dir := filepath.Join(root.Name(), "owner")
 	manager, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +170,7 @@ func TestOwnershipRecoversPendingCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeOwnershipFixture(t, restarted)
-	body, err := os.ReadFile(path)
+	body, err := root.ReadFile("host.conf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,20 +213,20 @@ func TestDryRunRenderReadinessBootstrapAndOwnedIncludes(t *testing.T) {
 }
 
 func TestValidationFailureRestoresAllPriorFiles(t *testing.T) {
-	root := t.TempDir()
-	owner, err := Open(filepath.Join(root, "owner"))
+	root := ownershipFixtureRoot(t)
+	owner, err := Open(filepath.Join(root.Name(), "owner"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeOwnershipFixture(t, owner)
-	path := filepath.Join(root, "owned.conf")
+	path := filepath.Join(root.Name(), "owned.conf")
 	if applyErr := owner.Apply([]Change{{Path: path, Content: []byte("generation one"), Mode: 0o644, Exclusive: true}}); applyErr != nil {
 		t.Fatal(applyErr)
 	}
 	if validationErr := owner.ApplyValidated([]Change{{Path: path, Content: []byte("generation two"), Mode: 0o644, Exclusive: true}}, func() error { return errors.New("injected service validation failure") }); validationErr == nil {
 		t.Fatal("service validation failure hidden")
 	}
-	body, err := os.ReadFile(path)
+	body, err := root.ReadFile("owned.conf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,10 +240,11 @@ func TestValidationFailureRestoresAllPriorFiles(t *testing.T) {
 }
 
 func TestSSHIncludeRejectsConditionalActivation(t *testing.T) {
-	parent := filepath.Join(t.TempDir(), "ssh_config")
-	include := filepath.Join(filepath.Dir(parent), "adbind.conf")
+	root := ownershipFixtureRoot(t)
+	parent := filepath.Join(root.Name(), "ssh_config")
+	include := filepath.Join(root.Name(), "adbind.conf")
 	for _, scope := range []string{"Host *", "Match all"} {
-		if err := os.WriteFile(parent, []byte(scope+"\nInclude "+include+"\n"), 0o600); err != nil {
+		if err := root.WriteFile("ssh_config", []byte(scope+"\nInclude "+include+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := validateInclude(parent, include, true); err == nil {
@@ -243,22 +254,22 @@ func TestSSHIncludeRejectsConditionalActivation(t *testing.T) {
 }
 
 func TestIncludeActivationRequiresAdministratorDeclaration(t *testing.T) {
-	root := t.TempDir()
-	parent := filepath.Join(root, "parent.conf")
-	include := filepath.Join(root, "adbind.conf")
-	if err := os.WriteFile(parent, []byte("# include "+include+"\n"), 0o644); err != nil {
+	root := ownershipFixtureRoot(t)
+	parent := filepath.Join(root.Name(), "parent.conf")
+	include := filepath.Join(root.Name(), "adbind.conf")
+	if err := root.WriteFile("parent.conf", []byte("# include "+include+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateInclude(parent, include, false); err == nil {
 		t.Fatal("inactive include advertised as managed")
 	}
-	if err := os.WriteFile(parent, []byte("includedir "+root+"\n"), 0o644); err != nil {
+	if err := root.WriteFile("parent.conf", []byte("includedir "+root.Name()+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateInclude(parent, include, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(parent, []byte("Include "+filepath.Join(root, "*.conf")+"\n"), 0o644); err != nil {
+	if err := root.WriteFile("parent.conf", []byte("Include "+filepath.Join(root.Name(), "*.conf")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateInclude(parent, include, true); err != nil {
@@ -267,12 +278,12 @@ func TestIncludeActivationRequiresAdministratorDeclaration(t *testing.T) {
 }
 
 func TestHostUpdatesAvoidNoopWritesAndPreserveExternalBaselineEdits(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "host.conf")
-	if err := os.WriteFile(path, []byte("administrator"), 0o644); err != nil {
+	root := ownershipFixtureRoot(t)
+	path := filepath.Join(root.Name(), "host.conf")
+	if err := root.WriteFile("host.conf", []byte("administrator"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	owner, err := Open(filepath.Join(root, "owner"))
+	owner, err := Open(filepath.Join(root.Name(), "owner"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,13 +297,13 @@ func TestHostUpdatesAvoidNoopWritesAndPreserveExternalBaselineEdits(t *testing.T
 		t.Fatal(applyErr)
 	}
 	owner.publish = atomicWrite
-	if writeErr := os.WriteFile(path, []byte("administrator"), 0o644); writeErr != nil {
+	if writeErr := root.WriteFile("host.conf", []byte("administrator"), 0o644); writeErr != nil {
 		t.Fatal(writeErr)
 	}
 	if applyErr := owner.Apply(plan); !errors.Is(applyErr, ErrConflict) {
 		t.Fatal("external baseline edit not treated as ownership conflict", applyErr)
 	}
-	body, err := os.ReadFile(path)
+	body, err := root.ReadFile("host.conf")
 	if err != nil {
 		t.Fatal(err)
 	}

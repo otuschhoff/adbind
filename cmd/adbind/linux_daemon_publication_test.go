@@ -16,11 +16,12 @@ import (
 )
 
 func TestLinuxDaemonPublicationExcludesForkWhileWriting(t *testing.T) {
-	path := filepath.Join(privateFixtureDirectory(t), "publication")
+	root := openLinuxFixtureRoot(t, privateFixtureDirectory(t))
+	path := filepath.Join(root.Name(), "publication")
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
+	reader, err := root.OpenFile("publication", os.O_RDWR|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,9 @@ func TestLinuxDaemonPublicationInheritedWriterHelper(t *testing.T) {
 
 func TestLinuxDaemonPublicationInheritedWriterBlocksExec(t *testing.T) {
 	binary := buildLinuxDaemon(t)
-	reader, err := os.Open(binary)
+	root := openLinuxFixtureRoot(t, filepath.Dir(binary))
+	name := filepath.Base(binary)
+	reader, err := root.Open(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +116,7 @@ func TestLinuxDaemonPublicationInheritedWriterBlocksExec(t *testing.T) {
 			t.Error("close read-only executable owner", readerCloseErr)
 		}
 	})
-	writer, err := os.OpenFile(binary, os.O_WRONLY, 0)
+	writer, err := root.OpenFile(name, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

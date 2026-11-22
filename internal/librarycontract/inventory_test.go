@@ -267,14 +267,15 @@ func TestCaptureLibraryBaseline(t *testing.T) {
 			pkg.Deps = nil
 			selection.TestGraph = append(selection.TestGraph, pkg)
 		}
+		packagesByPath := make(map[string]listedPackage, len(packages))
+		for _, pkg := range packages {
+			packagesByPath[pkg.ImportPath] = pkg
+		}
 		for _, target := range baselinePackages {
-			index := slices.IndexFunc(packages, func(pkg listedPackage) bool {
-				return pkg.ImportPath == "github.com/otuschhoff/adbind/"+target
-			})
-			if index < 0 {
+			pkg, found := packagesByPath["github.com/otuschhoff/adbind/"+target]
+			if !found {
 				t.Fatal("missing selected production package", platform, target)
 			}
-			pkg := packages[index]
 			entry := packageContract{
 				Path: target, Production: pkg.Imports, Closure: pkg.Deps,
 				Tests: pkg.TestImports, ExternalTests: pkg.XTestImports,
@@ -298,7 +299,8 @@ func TestCaptureLibraryBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	destination := openFixtureRoot(t, filepath.Dir(path))
+	file, err := destination.OpenFile(filepath.Base(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}

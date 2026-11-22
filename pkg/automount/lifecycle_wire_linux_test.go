@@ -77,7 +77,7 @@ func (f *inspectionBusFixture) lifecycleJob(name, mode string, start bool) (dbus
 	return p, nil
 }
 
-func lifecycleWireFixture(t *testing.T) (LifecycleManager, *inspectionBusFixture) {
+func lifecycleWireFixture(t *testing.T) (*nativeLifecycleManager, *inspectionBusFixture) {
 	t.Helper()
 	_, f := privateInspectionBus(t)
 	f.mu.Lock()
@@ -263,10 +263,7 @@ func TestLifecycleWireUnrelatedSenderCannotCompleteJob(t *testing.T) {
 	f.mu.Unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	native, ok := m.(*nativeLifecycleManager)
-	if !ok {
-		t.Fatalf("unexpected lifecycle manager %T", m)
-	}
+	native := m
 	sent := make(chan error, 1)
 	go func() {
 		select {
@@ -302,10 +299,7 @@ func TestLifecycleWireMalformedPropertiesAndBusLoss(t *testing.T) {
 	f.mu.Lock()
 	f.emitJobs = false
 	f.mu.Unlock()
-	native, ok := m.(*nativeLifecycleManager)
-	if !ok {
-		t.Fatalf("unexpected lifecycle manager %T", m)
-	}
+	native := m
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	if err := native.buses[1].Close(); err != nil {

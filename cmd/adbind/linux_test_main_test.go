@@ -42,8 +42,12 @@ func runLinuxTests(run func() int) (code int, err error) {
 		return 1, err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(root)) }()
-	// Public CA material must also be readable by privilege-drop fixture children.
-	if chmodErr := os.Chmod(root, 0o700); chmodErr != nil {
+	fixture, err := os.OpenRoot(root)
+	if err != nil {
+		return 1, err
+	}
+	defer func() { err = errors.Join(err, fixture.Close()) }()
+	if chmodErr := fixture.Chmod(".", 0o700); chmodErr != nil {
 		return 1, chmodErr
 	}
 	for _, name := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR"} {
@@ -69,10 +73,10 @@ func runLinuxTests(run func() int) (code int, err error) {
 		return 1, err
 	}
 	bundle := filepath.Join(root, "host-ca.pem")
-	if err := os.WriteFile(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+	if err := fixture.WriteFile("host-ca.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
 		return 1, err
 	}
-	if err := os.Chmod(bundle, 0o600); err != nil {
+	if err := fixture.Chmod("host-ca.pem", 0o600); err != nil {
 		return 1, err
 	}
 	// Set once before parallel tests; child daemons inherit the same private inputs.
@@ -118,7 +122,8 @@ func assertLinuxOfflineHostTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(bundle)
+	fixture := openLinuxFixtureRoot(t, filepath.Dir(bundle))
+	body, err := fixture.ReadFile(filepath.Base(bundle))
 	if err != nil {
 		t.Fatal(err)
 	}

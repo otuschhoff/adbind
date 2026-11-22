@@ -73,15 +73,16 @@ func TestNSLCDPeerCloseAndLifecycleCancelBlockedProvider(t *testing.T) {
 			defer cancel()
 			done := make(chan lifecycleResult, 1)
 			go func() { done <- lifecycleResult{serveErr: r.Serve(ctx, server), closeErr: server.Close()} }()
-			if _, err := client.Write(requestBytes(0x80001, text("alice"))); err != nil {
+			if _, err := client.Write(requestBytes(0x80001, text(t, "alice"))); err != nil {
 				t.Fatal(err)
 			}
 			<-entered
-			if mode == "peer-close" {
+			switch mode {
+			case "peer-close":
 				if closeErr := client.Close(); closeErr != nil {
 					t.Fatal(closeErr)
 				}
-			} else if mode == "parent-cancel" {
+			case "parent-cancel":
 				cancel()
 			}
 			select {
@@ -107,9 +108,9 @@ func TestNSLCDHalfClosePreservesReplyAndPipeliningDoesNotRepeat(t *testing.T) {
 		server, client := unixPair(t)
 		done := make(chan error, 1)
 		go func() { done <- errors.Join(r.Serve(context.Background(), server), server.Close()) }()
-		query := requestBytes(0x80001, text("alice"))
+		query := requestBytes(0x80001, text(t, "alice"))
 		if pipeline {
-			query = append(query, requestBytes(0x80001, text("bob"))...)
+			query = append(query, requestBytes(0x80001, text(t, "bob"))...)
 		}
 		if _, err := client.Write(query); err != nil {
 			t.Fatal(err)
@@ -118,7 +119,7 @@ func TestNSLCDHalfClosePreservesReplyAndPipeliningDoesNotRepeat(t *testing.T) {
 			t.Fatal(err)
 		}
 		reply, err := io.ReadAll(client)
-		if err != nil && (!pipeline || !errors.Is(err, syscall.ECONNRESET)) || len(reply) != 12+len(userRecord()) {
+		if err != nil && (!pipeline || !errors.Is(err, syscall.ECONNRESET)) || len(reply) != 12+len(userRecord(t)) {
 			t.Fatal("half-close dropped reply or processed a second request", len(reply), err)
 		}
 		if err := <-done; err != nil {

@@ -62,6 +62,16 @@ func closeLinuxSocketFixture(t testing.TB, closer io.Closer) {
 	}
 }
 
+func openLinuxFixtureRoot(t testing.TB, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeLinuxFixture(t, root) })
+	return root
+}
+
 func launchLinuxProcess(t testing.TB, binary string, args []string, activation *os.File, count string) *linuxProcess {
 	return launchLinuxProcessAs(t, binary, args, activation, count, nil)
 }
@@ -93,8 +103,9 @@ func launchLinuxProcessAs(t testing.TB, binary string, args []string, activation
 	if identity != nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: identity}
 	}
-	path := filepath.Join(privateFixtureDirectory(t), "process.log")
-	output, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	root := openLinuxFixtureRoot(t, privateFixtureDirectory(t))
+	path := filepath.Join(root.Name(), "process.log")
+	output, err := root.OpenFile("process.log", os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,8 +141,12 @@ func launchLinuxProcessAs(t testing.TB, binary string, args []string, activation
 			t.Error(process.closeErr)
 		}
 		if t.Failed() {
-			body, _ := os.ReadFile(path)
-			t.Log(string(body))
+			body, err := root.ReadFile("process.log")
+			if err != nil {
+				t.Errorf("read daemon log: %v", err)
+			} else {
+				t.Log(string(body))
+			}
 		}
 	})
 	return process
@@ -173,7 +188,8 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 			t.Run(fmt.Sprintf("dns%t-kerberos%t", dns, kerberos), func(t *testing.T) {
 				t.Parallel()
 				_, path := runtimeFixture(t, false, false)
-				body, err := os.ReadFile(path)
+				root := openLinuxFixtureRoot(t, filepath.Dir(path))
+				body, err := root.ReadFile(filepath.Base(path))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -301,12 +317,14 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 	for _, pair := range [][2]bool{{true, false}, {true, true}, {false, true}, {false, false}} {
 		t.Run(fmt.Sprintf("foreground-wb%t-ldap%t", pair[0], pair[1]), func(t *testing.T) {
 			cfg, path := runtimeFixture(t, pair[0], pair[1])
-			body, err := os.ReadFile(path)
+			root := openLinuxFixtureRoot(t, filepath.Dir(path))
+			name := filepath.Base(path)
+			body, err := root.ReadFile(name)
 			if err != nil {
 				t.Fatal(err)
 			}
 			body = append(body, []byte(fmt.Sprintf("ldap: {server: 'ldaps://127.0.0.1:%d'}\n", availableFixturePort(t, "127.0.0.1")))...)
-			if err := os.WriteFile(path, body, 0o600); err != nil {
+			if err := root.WriteFile(name, body, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			state := filepath.Join(filepath.Dir(path), "state")
@@ -366,7 +384,7 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 			}
 			duplicate := launchLinuxProcess(t, binary, args, nil, "")
 			duplicate.rejects(t, "instance is already owned")
-			if err := os.WriteFile(path, append(body, []byte("logging: {max_queue_events: 23}\n")...), 0o600); err != nil {
+			if err := root.WriteFile(name, append(body, []byte("logging: {max_queue_events: 23}\n")...), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if signalErr := process.cmd.Process.Signal(syscall.SIGHUP); signalErr != nil {
@@ -377,7 +395,7 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 				t.Fatal("failed reload replaced outage generation")
 			}
 			if pair[1] {
-				if err := os.WriteFile(path, append(body, []byte("ldap_proxy: {auth: {mode: race}}\n")...), 0o600); err != nil {
+				if err := root.WriteFile(name, append(body, []byte("ldap_proxy: {auth: {mode: race}}\n")...), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if err := process.cmd.Process.Signal(syscall.SIGHUP); err != nil {
@@ -452,12 +470,14 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 	})
 	t.Run("risk-acknowledgments", func(t *testing.T) {
 		_, path := runtimeFixture(t, false, true)
-		body, err := os.ReadFile(path)
+		root := openLinuxFixtureRoot(t, filepath.Dir(path))
+		name := filepath.Base(path)
+		body, err := root.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		body = append(body, []byte("ldap_proxy: {auth: {mode: race, password_cache: {enabled: true}}}\n")...)
-		if err := os.WriteFile(path, body, 0o600); err != nil {
+		if err := root.WriteFile(name, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		state := filepath.Join(filepath.Dir(path), "state")

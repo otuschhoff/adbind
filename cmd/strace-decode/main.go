@@ -233,7 +233,7 @@ func (r *reportOutput) printShowPacket(meta traceMetadata, pkt showPacket, commo
 	r.printf("\npacket %d: %s fd=3 len=%d line=%d\n", pkt.number, opText, len(pkt.data), pkt.line)
 	switch pkt.op {
 	case "write":
-		if _, err := r.decodeRequest(meta, pkt.data, pkt.cmd, commonIDs); err != nil {
+		if err := r.decodeRequest(meta, pkt.data, commonIDs); err != nil {
 			r.printf("  decode error: %v\n", err)
 		}
 	case "read":
@@ -432,48 +432,51 @@ func parsePacketFilter(filter string) (rangeFilter[int], error) {
 			continue
 		}
 
-		if strings.Contains(part, "-") {
-			// Parse range like "6-9"
-			rangeParts := strings.Split(part, "-")
-			if len(rangeParts) != 2 {
-				return nil, fmt.Errorf("invalid range: %q", part)
-			}
-
-			start, err := strconv.Atoi(strings.TrimSpace(rangeParts[0]))
-			if err != nil {
-				return nil, fmt.Errorf("invalid range start in %q: %w", part, err)
-			}
-
-			end, err := strconv.Atoi(strings.TrimSpace(rangeParts[1]))
-			if err != nil {
-				return nil, fmt.Errorf("invalid range end in %q: %w", part, err)
-			}
-
-			if start < 1 || end < 1 {
-				return nil, fmt.Errorf("packet numbers must be >= 1")
-			}
-
-			if start > end {
-				return nil, fmt.Errorf("invalid range %d-%d: start > end", start, end)
-			}
-
-			result = append(result, filterInterval[int]{first: start, last: end})
-		} else {
-			// Parse single number
-			num, err := strconv.Atoi(part)
-			if err != nil {
-				return nil, fmt.Errorf("invalid packet number: %q", part)
-			}
-
-			if num < 1 {
-				return nil, fmt.Errorf("packet numbers must be >= 1")
-			}
-
-			result = append(result, filterInterval[int]{first: num, last: num})
+		interval, err := parseFilterInterval(part, "packet", parsePacketNumber)
+		if err != nil {
+			return nil, err
 		}
+		result = append(result, interval)
 	}
 
 	return result.normalize(), nil
+}
+
+func parsePacketNumber(value string) (int, error) {
+	number, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("parse packet number: %w", err)
+	}
+	if number < 1 {
+		return 0, errors.New("packet numbers must be >= 1")
+	}
+	return number, nil
+}
+
+func parseFilterInterval[T int | uint32](part, kind string, parse func(string) (T, error)) (filterInterval[T], error) {
+	start, end, hasRange := strings.Cut(part, "-")
+	if !hasRange {
+		number, err := parse(part)
+		if err != nil {
+			return filterInterval[T]{}, fmt.Errorf("invalid %s number %q: %w", kind, part, err)
+		}
+		return filterInterval[T]{first: number, last: number}, nil
+	}
+	if strings.Contains(end, "-") {
+		return filterInterval[T]{}, fmt.Errorf("invalid range: %q", part)
+	}
+	first, err := parse(strings.TrimSpace(start))
+	if err != nil {
+		return filterInterval[T]{}, fmt.Errorf("invalid range start in %q: %w", part, err)
+	}
+	last, err := parse(strings.TrimSpace(end))
+	if err != nil {
+		return filterInterval[T]{}, fmt.Errorf("invalid range end in %q: %w", part, err)
+	}
+	if first > last {
+		return filterInterval[T]{}, fmt.Errorf("invalid range %d-%d: start > end", first, last)
+	}
+	return filterInterval[T]{first: first, last: last}, nil
 }
 
 // parseCommandFilter parses a command filter string like "0,18" into a map of command numbers.
@@ -511,35 +514,17 @@ func parseIgnoreCmdMismatchFilter(filter string) (rangeFilter[uint32], error) {
 			continue
 		}
 
-		if strings.Contains(part, "-") {
-			rangeParts := strings.Split(part, "-")
-			if len(rangeParts) != 2 {
-				return nil, fmt.Errorf("invalid range: %q", part)
-			}
-
-			start, err := strconv.ParseUint(strings.TrimSpace(rangeParts[0]), 10, 32)
+		interval, err := parseFilterInterval(part, "command", func(value string) (uint32, error) {
+			number, err := strconv.ParseUint(value, 10, 32)
 			if err != nil {
-				return nil, fmt.Errorf("invalid range start in %q: %w", part, err)
+				return 0, fmt.Errorf("parse 32-bit command number: %w", err)
 			}
-
-			end, err := strconv.ParseUint(strings.TrimSpace(rangeParts[1]), 10, 32)
-			if err != nil {
-				return nil, fmt.Errorf("invalid range end in %q: %w", part, err)
-			}
-
-			if start > end {
-				return nil, fmt.Errorf("invalid range %d-%d: start > end", start, end)
-			}
-
-			result = append(result, filterInterval[uint32]{first: uint32(start), last: uint32(end)})
-			continue
-		}
-
-		num, err := strconv.ParseUint(part, 10, 32)
+			return uint32(number), nil
+		})
 		if err != nil {
-			return nil, fmt.Errorf("invalid command number: %q", part)
+			return nil, err
 		}
-		result = append(result, filterInterval[uint32]{first: uint32(num), last: uint32(num)})
+		result = append(result, interval)
 	}
 
 	return result.normalize(), nil

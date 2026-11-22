@@ -386,7 +386,7 @@ func (s *Store) IterateJSONPrefixContext(ctx context.Context, prefix string, dst
 			examined := 0
 			key, value := c.Seek(start)
 			for ; key != nil && bytes.HasPrefix(key, prefixBytes) && examined < 128; key, value = c.Next() {
-				if err := ctx.Err(); err != nil {
+				if err := scanContextErr(ctx); err != nil {
 					return err
 				}
 				k, v := key, value

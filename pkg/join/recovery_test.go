@@ -20,10 +20,11 @@ import (
 
 func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {
 	t.Helper()
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
+	root := openJoinFixtureRoot(t, t.TempDir())
+	if err := root.Chmod(".", 0o700); err != nil {
 		t.Fatal(err)
 	}
+	dir := root.Name()
 	path := filepath.Join(dir, "machine.keytab")
 	conf := filepath.Join(dir, "krb5.conf")
 	kt := keytab.New()
@@ -34,10 +35,10 @@ func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if writeKeytabErr := os.WriteFile(path, original, 0o600); writeKeytabErr != nil {
+	if writeKeytabErr := root.WriteFile("machine.keytab", original, 0o600); writeKeytabErr != nil {
 		t.Fatal(writeKeytabErr)
 	}
-	if writeConfigErr := os.WriteFile(conf, []byte("original config\n"), 0o644); writeConfigErr != nil {
+	if writeConfigErr := root.WriteFile("krb5.conf", []byte("original config\n"), 0o644); writeConfigErr != nil {
 		t.Fatal(writeConfigErr)
 	}
 	tx, err := beginJoinTransaction(t.Context(), "join", "HOST1$@EXAMPLE.COM", path, conf)
@@ -137,12 +138,13 @@ func TestRecoveryFaultEveryVerificationAndPublicationStage(t *testing.T) {
 				!strings.Contains(err.Error(), tx.dir) {
 				t.Fatal("partial failure lost recovery evidence or leaked a secret", err)
 			}
+			root := openJoinFixtureRoot(t, tx.dir)
 			for _, name := range []string{"journal.json", "candidate.keytab", "candidate.krb5.conf", "candidate.identity.json"} {
-				info, statErr := os.Stat(filepath.Join(tx.dir, name))
+				info, statErr := root.Stat(name)
 				if statErr != nil || info.Mode().Perm() != 0o600 {
 					t.Fatal("recoverable artifact was lost or exposed", name, statErr)
 				}
-				body, readErr := os.ReadFile(filepath.Join(tx.dir, name))
+				body, readErr := root.ReadFile(name)
 				if readErr != nil || bytes.Contains(body, []byte("new fixture secret")) {
 					t.Fatal("password leaked into recovery evidence", name, readErr)
 				}

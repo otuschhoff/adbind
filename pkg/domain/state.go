@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -110,7 +111,7 @@ func (d *Domain) StateSnapshot() StateSnapshot {
 // OnState registers an asynchronous callback for future transitions into state.
 // It does not replay the current state, and notifications can be dropped when
 // callback capacity is exhausted. The returned function removes the registration.
-func (d *Domain) OnState(state State, fn func(StateSnapshot)) (unsubscribe func()) {
+func (d *Domain) OnState(state State, fn func(StateSnapshot)) func() {
 	if fn == nil {
 		return func() {}
 	}
@@ -139,7 +140,7 @@ func (d *Domain) OnState(state State, fn func(StateSnapshot)) (unsubscribe func(
 // target and attempts to notify it immediately if target is already satisfied.
 // Notifications can be dropped when callback capacity is exhausted. The
 // returned function removes the registration.
-func (d *Domain) OnTarget(target Target, fn func(TargetSnapshot)) (unsubscribe func()) {
+func (d *Domain) OnTarget(target Target, fn func(TargetSnapshot)) func() {
 	if fn == nil {
 		return func() {}
 	}
@@ -209,7 +210,7 @@ func (d *Domain) WaitFor(ctx context.Context, target Target) error {
 				d.targetWaiters[target] = waiters
 			}
 			d.stateMu.Unlock()
-			return ctx.Err()
+			return fmt.Errorf("wait for domain readiness: %w", ctx.Err())
 		}
 	}
 }
@@ -448,11 +449,11 @@ func (d *Domain) ProxyRuntimeHealth(role dcrouter.DCRole) dcrouter.HealthSnapsho
 func (d *Domain) StartupMilestones() map[State]time.Time {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
-	copy := make(map[State]time.Time, len(d.startupMilestones))
+	milestones := make(map[State]time.Time, len(d.startupMilestones))
 	for milestone, at := range d.startupMilestones {
-		copy[milestone] = at
+		milestones[milestone] = at
 	}
-	return copy
+	return milestones
 }
 
 func (d *Domain) bindRuntimeHealth() {

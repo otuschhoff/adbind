@@ -23,10 +23,14 @@ type nativeLifecycleManager struct {
 // OpenLifecycleManager connects to the host system bus and subscribes to
 // systemd job completion signals before returning. The caller must close it.
 func OpenLifecycleManager(ctx context.Context) (LifecycleManager, error) {
-	return openLifecycleBus(ctx, "/run/dbus/system_bus_socket")
+	manager, err := openLifecycleBus(ctx, "/run/dbus/system_bus_socket")
+	if err != nil {
+		return nil, err
+	}
+	return manager, nil
 }
 
-func openLifecycleBus(ctx context.Context, socket string) (result LifecycleManager, err error) {
+func openLifecycleBus(ctx context.Context, socket string) (_ *nativeLifecycleManager, err error) {
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	m := &nativeLifecycleManager{cancel: cancel}
 	defer func() {
@@ -54,7 +58,9 @@ func openLifecycleBus(ctx context.Context, socket string) (result LifecycleManag
 		return nil, ErrConflict
 	}
 	for _, b := range m.owner[1:] {
-		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '.' || b == '_' || b == '-') {
+		letter := b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+		digit := b >= '0' && b <= '9'
+		if !letter && !digit && b != '.' && b != '_' && b != '-' {
 			return nil, ErrConflict
 		}
 	}

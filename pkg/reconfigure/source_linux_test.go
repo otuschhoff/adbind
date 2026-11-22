@@ -45,9 +45,6 @@ func TestLinuxAutomountFileSourceRotationAndRestartPolicy(t *testing.T) {
 func linuxSourceFixture(t *testing.T) (string, string, string) {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.Chmod(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	path, key := filepath.Join(root, "config.yaml"), filepath.Join(root, "machine.keytab")
 	writeWindowsTestKeytab(t, key, "MACHINE$", "synthetic-first")
 	body := fmt.Sprintf("domain: {dns_domain: example.test}\nwinbind: {enabled: true}\n"+
@@ -106,7 +103,7 @@ func TestLinuxSourceTracksEnabledTLSAndRejectsRedirectedInputs(t *testing.T) {
 	path, key, body := linuxSourceFixture(t)
 	root := filepath.Dir(path)
 	certificate, private := filepath.Join(root, "server.pem"), filepath.Join(root, "server-key.pem")
-	if writeErr := os.WriteFile(certificate, []byte("synthetic-public-certificate-1"), 0o644); writeErr != nil {
+	if writeErr := os.WriteFile(certificate, []byte("synthetic-public-certificate-1"), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
 	if writeErr := os.WriteFile(private, []byte("synthetic-private-key-1"), 0o600); writeErr != nil {
@@ -121,7 +118,7 @@ func TestLinuxSourceTracksEnabledTLSAndRejectsRedirectedInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if writeErr := os.WriteFile(certificate, []byte("synthetic-public-certificate-2"), 0o644); writeErr != nil {
+	if writeErr := os.WriteFile(certificate, []byte("synthetic-public-certificate-2"), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
 	second, err := source(t.Context())

@@ -71,11 +71,11 @@ func TestNSLCDExactOptionalProjectionAndEnumeration(t *testing.T) {
 		if a.Is4() {
 			family = 2
 		}
-		return bytes.Join([][]byte{word(family), word(uint32(len(a.AsSlice()))), a.AsSlice()}, nil)
+		return bytes.Join([][]byte{word(family), word(querytest.WireSize32(t, len(a.AsSlice()), 0)), a.AsSlice()}, nil)
 	}
-	host := bytes.Join([][]byte{word(1), text("host"), word(1), text("alias"), word(2), address("192.0.2.10"), address("2001:db8::10")}, nil)
-	network := bytes.Join([][]byte{word(1), text("net"), word(1), text("netalias"), word(1), address("192.0.2.0")}, nil)
-	service := bytes.Join([][]byte{word(1), text("https"), word(1), text("secure"), word(443), text("tcp")}, nil)
+	host := bytes.Join([][]byte{word(1), text(t, "host"), word(1), text(t, "alias"), word(2), address("192.0.2.10"), address("2001:db8::10")}, nil)
+	network := bytes.Join([][]byte{word(1), text(t, "net"), word(1), text(t, "netalias"), word(1), address("192.0.2.0")}, nil)
+	service := bytes.Join([][]byte{word(1), text(t, "https"), word(1), text(t, "secure"), word(443), text(t, "tcp")}, nil)
 	for _, query := range []struct {
 		request protocol.NSLCDRequest
 		record  []byte
@@ -120,9 +120,9 @@ func TestNSLCDNetgroupInnerEndWildcardsAndFailure(t *testing.T) {
 		expected := requestBytes(0x60001, nil)
 		if name != "missing" {
 			expected = append(expected, word(1)...)
-			expected = append(expected, text(name)...)
+			expected = append(expected, text(t, name)...)
 			if name == "wild" {
-				for _, part := range [][]byte{word(2), text(""), text(""), text(""), word(2), text("-"), text("*"), text("EXAMPLE")} {
+				for _, part := range [][]byte{word(2), text(t, ""), text(t, ""), text(t, ""), word(2), text(t, "-"), text(t, "*"), text(t, "EXAMPLE")} {
 					expected = append(expected, part...)
 				}
 			}

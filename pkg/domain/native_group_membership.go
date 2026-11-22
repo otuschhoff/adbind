@@ -69,7 +69,7 @@ func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeM
 		return 0, membershipFailure("objectClass")
 	}
 	if user {
-		return 1, ctx.Err()
+		return nativeSIDTypeResult(ctx, 1)
 	}
 	raw, err := ldapattr.SingleAttribute(entry, "groupType")
 	if err != nil {
@@ -81,12 +81,19 @@ func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeM
 	}
 	switch uint32(value) & 0xE {
 	case 4:
-		return 4, ctx.Err()
+		return nativeSIDTypeResult(ctx, 4)
 	case 2, 8:
-		return 2, ctx.Err()
+		return nativeSIDTypeResult(ctx, 2)
 	default:
 		return 0, membershipFailure("groupType")
 	}
+}
+
+func nativeSIDTypeResult(ctx context.Context, kind uint32) (uint32, error) {
+	if err := ctx.Err(); err != nil {
+		return kind, fmt.Errorf("finish native SID classification: %w", err)
+	}
+	return kind, nil
 }
 
 func membershipFailure(attribute string) error {

@@ -12,7 +12,6 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -383,18 +382,11 @@ func dnsDelegationError(body []byte, function, delegate string) error {
 		}
 		found, ownWorkers := false, false
 		ast.Inspect(fn.Body, func(node ast.Node) bool {
-			if _, ok := node.(*ast.GoStmt); ok {
+			switch node := node.(type) {
+			case *ast.GoStmt:
 				ownWorkers = true
-			}
-			if call, ok := node.(*ast.CallExpr); ok {
-				if name, ok := call.Fun.(*ast.Ident); ok {
-					found = found || name.Name == delegate
-				}
-				if selector, ok := call.Fun.(*ast.SelectorExpr); ok {
-					if owner, ok := selector.X.(*ast.Ident); ok {
-						found = found || owner.Name+"."+selector.Sel.Name == delegate
-					}
-				}
+			case *ast.CallExpr:
+				found = found || callsDNSDelegate(node, delegate)
 			}
 			return true
 		})
@@ -406,8 +398,21 @@ func dnsDelegationError(body []byte, function, delegate string) error {
 	return fmt.Errorf("missing DNS delegate function %s", function)
 }
 
+func callsDNSDelegate(call *ast.CallExpr, delegate string) bool {
+	switch name := call.Fun.(type) {
+	case *ast.Ident:
+		return name.Name == delegate
+	case *ast.SelectorExpr:
+		if owner, ok := name.X.(*ast.Ident); ok {
+			return owner.Name+"."+name.Sel.Name == delegate
+		}
+	}
+	return false
+}
+
 func TestDNSSharedMechanicsDelegation(t *testing.T) {
 	root := libraryRoot(t)
+	tree := openFixtureRoot(t, root)
 	for _, check := range []struct{ file, function, delegate string }{
 		{"pkg/dns/resolver.go", "LookupHost", "r.lookupWireHost"},
 		{"pkg/dns/resolver.go", "LookupSRV", "r.lookupWireSRV"},
@@ -422,7 +427,7 @@ func TestDNSSharedMechanicsDelegation(t *testing.T) {
 		{"ad/internal/dnsclient/wire.go", "exchange", "dnswire.ExchangeWithPeer"},
 		{"ad/internal/dnsclient/wire.go", "exchangeOnce", "dnswire.Exchange"},
 	} {
-		body, err := os.ReadFile(filepath.Join(root, check.file))
+		body, err := tree.ReadFile(check.file)
 		if err != nil {
 			t.Fatal(err)
 		}

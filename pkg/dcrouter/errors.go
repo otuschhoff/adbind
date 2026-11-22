@@ -30,17 +30,7 @@ func ClassifyError(err error) FailureKind {
 	}
 	var aggregate interface{ Unwrap() []error }
 	if errors.As(err, &aggregate) {
-		kind := FailureOther
-		for _, cause := range aggregate.Unwrap() {
-			classified := ClassifyError(cause)
-			if classified == FailureTransport || classified == FailureTimeout || classified == FailureUnavailable {
-				return classified
-			}
-			if classified != FailureOther {
-				kind = classified
-			}
-		}
-		return kind
+		return classifyJoinedErrors(aggregate.Unwrap())
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
@@ -48,19 +38,8 @@ func ClassifyError(err error) FailureKind {
 	}
 	var ldapErr *ldap.Error
 	if errors.As(err, &ldapErr) {
-		switch ldapErr.ResultCode {
-		case ldap.LDAPResultInvalidCredentials:
-			return FailureCredentials
-		case ldap.LDAPResultInsufficientAccessRights, ldap.LDAPResultStrongAuthRequired, ldap.LDAPResultConfidentialityRequired:
-			return FailureAuthorization
-		case ldap.LDAPResultNoSuchObject:
-			return FailureNotFound
-		case ldap.LDAPResultBusy, ldap.LDAPResultUnavailable:
-			return FailureUnavailable
-		case ldap.LDAPResultTimeLimitExceeded:
-			return FailureTimeout
-		case ldap.ErrorNetwork:
-			return FailureTransport
+		if kind := classifyLDAPCode(ldapErr.ResultCode); kind != FailureOther {
+			return kind
 		}
 	}
 	var dnsErr *net.DNSError
@@ -73,24 +52,62 @@ func ClassifyError(err error) FailureKind {
 		return classifyKRBCode(krbPointer.ErrorCode)
 	}
 	if errors.As(err, &dnsErr) {
-		if dnsErr.IsTimeout {
+		switch {
+		case dnsErr.IsTimeout:
 			return FailureTimeout
-		}
-		if dnsErr.IsNotFound {
+		case dnsErr.IsNotFound:
 			return FailureNotFound
-		}
-		if dnsErr.IsTemporary {
+		case dnsErr.IsTemporary:
 			return FailureUnavailable
 		}
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE) {
-		return FailureTransport
-	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
+	if isTransportError(err) {
 		return FailureTransport
 	}
 	return FailureOther
+}
+
+func isTransportError(err error) bool {
+	for _, cause := range [...]error{io.EOF, io.ErrUnexpectedEOF, net.ErrClosed, syscall.ECONNRESET, syscall.ECONNREFUSED, syscall.EPIPE} {
+		if errors.Is(err, cause) {
+			return true
+		}
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr)
+}
+
+func classifyJoinedErrors(causes []error) FailureKind {
+	kind := FailureOther
+	for _, cause := range causes {
+		classified := ClassifyError(cause)
+		if isRetryableFailure(classified) {
+			return classified
+		}
+		if classified != FailureOther {
+			kind = classified
+		}
+	}
+	return kind
+}
+
+func classifyLDAPCode(code uint16) FailureKind {
+	switch code {
+	case ldap.LDAPResultInvalidCredentials:
+		return FailureCredentials
+	case ldap.LDAPResultInsufficientAccessRights, ldap.LDAPResultStrongAuthRequired, ldap.LDAPResultConfidentialityRequired:
+		return FailureAuthorization
+	case ldap.LDAPResultNoSuchObject:
+		return FailureNotFound
+	case ldap.LDAPResultBusy, ldap.LDAPResultUnavailable:
+		return FailureUnavailable
+	case ldap.LDAPResultTimeLimitExceeded:
+		return FailureTimeout
+	case ldap.ErrorNetwork:
+		return FailureTransport
+	default:
+		return FailureOther
+	}
 }
 
 func classifyKRBCode(code int32) FailureKind {
@@ -110,10 +127,9 @@ func classifyKRBCode(code int32) FailureKind {
 
 // Retryable reports whether an error category can be retried on another endpoint.
 func Retryable(err error) bool {
-	switch ClassifyError(err) {
-	case FailureTransport, FailureTimeout, FailureUnavailable:
-		return true
-	default:
-		return false
-	}
+	return isRetryableFailure(ClassifyError(err))
+}
+
+func isRetryableFailure(kind FailureKind) bool {
+	return kind == FailureTransport || kind == FailureTimeout || kind == FailureUnavailable
 }

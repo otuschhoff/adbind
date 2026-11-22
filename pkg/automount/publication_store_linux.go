@@ -109,7 +109,7 @@ func checkPublisherDirectory(fd int, uid uint32, private bool) error {
 	return nil
 }
 
-func (p *Publisher) directory(ctx context.Context, logical string, create, private bool) (result *os.File, created bool, err error) {
+func (p *Publisher) directory(ctx context.Context, logical string, create, private bool) (_ *os.File, _ bool, err error) {
 	if !canonicalAbsolute(logical) {
 		return nil, false, ErrPolicy
 	}
@@ -123,6 +123,7 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 		}
 	}()
 	parts := strings.Split(logical[1:], "/")
+	var created bool
 	for i, part := range parts {
 		if contextErr := ctx.Err(); contextErr != nil {
 			return nil, false, fmt.Errorf("walk publication directory: %w", contextErr)
@@ -169,8 +170,7 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 	if err != nil {
 		return nil, false, fmt.Errorf("reopen pinned publication directory: %w", err)
 	}
-	result = os.NewFile(uintptr(readFD), logical)
-	return result, created, nil
+	return os.NewFile(uintptr(readFD), logical), created, nil
 }
 
 type contextReader struct {
@@ -186,7 +186,8 @@ func (r contextReader) Read(b []byte) (int, error) {
 	return r.reader.Read(b)
 }
 
-func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode uint32, maximum int) (result diskEntry, err error) {
+func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode uint32, maximum int) (_ diskEntry, err error) {
+	var result diskEntry
 	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
 		return result, nil
@@ -323,7 +324,8 @@ func (p *Publisher) privateWrite(ctx context.Context, name string, value any, ma
 			}
 		}
 		flag := uint(0)
-		if name == "pending.json" {
+		switch name {
+		case "pending.json":
 			onDisk, err := p.loadJournal(ctx)
 			if err != nil {
 				return err
@@ -349,7 +351,7 @@ func (p *Publisher) privateWrite(ctx context.Context, name string, value any, ma
 					return ErrOwnership
 				}
 			}
-		} else if name == "manifest.json" {
+		case "manifest.json":
 			exists, err := p.exists(p.state, name)
 			if err != nil {
 				return err
@@ -376,7 +378,7 @@ func (p *Publisher) privateWrite(ctx context.Context, name string, value any, ma
 					return ErrOwnership
 				}
 			}
-		} else {
+		default:
 			return ErrPolicy
 		}
 		return unix.Renameat2(int(p.state.Fd()), temp, int(p.state.Fd()), name, flag)

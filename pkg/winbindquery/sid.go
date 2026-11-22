@@ -150,13 +150,15 @@ func (r *Responder) sid(ctx context.Context, service *identityquery.Service, com
 
 func nativeSIDSetResponse(sids []string) ([]byte, []byte, error) {
 	var builder strings.Builder
+	var count uint32
 	for _, sid := range sids {
 		if err := appendNativeLine(&builder, sid); err != nil {
 			return nil, nil, err
 		}
+		count++ // appendNativeLine bounds the payload and adds at least one byte per SID.
 	}
 	data := make([]byte, 4)
-	binary.LittleEndian.PutUint32(data, uint32(len(sids)))
+	binary.LittleEndian.PutUint32(data, count)
 	return data, append([]byte(builder.String()), 0), nil
 }
 

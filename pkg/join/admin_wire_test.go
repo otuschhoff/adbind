@@ -1,7 +1,6 @@
 package join
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -63,16 +62,17 @@ func TestAdminVerifiedTLSWritableMetadataAndNoSecretDowngrade(t *testing.T) {
 				}
 				return nil
 			})
-			dir := t.TempDir()
-			if err := os.Chmod(dir, 0o700); err != nil {
+			root := openJoinFixtureRoot(t, t.TempDir())
+			if err := root.Chmod(".", 0o700); err != nil {
 				t.Fatal(err)
 			}
+			dir := root.Name()
 			ca := server.CAPEM
 			if kind == "wrongCA" {
 				ca = testcert.NewAuthority(t, nil).PEM()
 			}
 			caPath := filepath.Join(dir, "ca.pem")
-			if err := os.WriteFile(caPath, ca, 0o600); err != nil {
+			if err := root.WriteFile("ca.pem", ca, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			host := "127.0.0.1"

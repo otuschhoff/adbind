@@ -34,13 +34,13 @@ func TestNativeCanceledEnumerationDoesNotFailAdapter(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- errors.Join(r.Serve(ctx, conn), conn.Close()) }()
-	if _, err := client.Write(requestPacket(r.profile, fixtureRequest(t, r.profile, "INTERFACE_VERSION", "", 0))); err != nil {
+	if _, err := client.Write(requestPacket(t, r.profile, fixtureRequest(t, r.profile, "INTERFACE_VERSION", "", 0))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readReply(client); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Write(requestPacket(r.profile, fixtureRequest(t, r.profile, "SETPWENT", "", 0))); err != nil {
+	if _, err := client.Write(requestPacket(t, r.profile, fixtureRequest(t, r.profile, "SETPWENT", "", 0))); err != nil {
 		t.Fatal(err)
 	}
 	<-entered
@@ -68,7 +68,7 @@ func TestNativeEnumerationEOFIsNotRequestFailure(t *testing.T) {
 	defer cancel()
 	go func() { done <- errors.Join(r.Serve(ctx, conn), conn.Close()) }()
 	for _, command := range []string{"INTERFACE_VERSION", "SETPWENT", "GETPWENT", "GETPWENT"} {
-		if _, err := client.Write(requestPacket(r.profile, fixtureRequest(t, r.profile, command, "", 100))); err != nil {
+		if _, err := client.Write(requestPacket(t, r.profile, fixtureRequest(t, r.profile, command, "", 100))); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := readReply(client); err != nil {

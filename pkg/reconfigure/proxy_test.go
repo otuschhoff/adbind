@@ -2,6 +2,7 @@ package reconfigure
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net"
 	"net/netip"
@@ -245,11 +246,15 @@ func TestProxyRetirementIsTrackedWithoutBlockingReloadOrRelease(t *testing.T) {
 				failure := [2]error{errors.New("first retired cleanup"), errors.New("second retired cleanup")}
 				manager := NewProxy(func(context.Context, *config.Config) (Candidate, error) {
 					index := prepared.Add(1) - 1
+					wireGenerations := [...]byte{1, 2, 3, 4, 5}
+					if index >= uint32(len(wireGenerations)) {
+						return Candidate{}, errors.New("too many generations prepared for fixture")
+					}
 					return Candidate{
 						LDAP:        &ldapproxy.Server{},
 						ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
 						Retire:      func() { retires[index].Add(1) },
-						ForwardDNS:  func(context.Context, []byte) ([]byte, error) { return []byte{byte(index + 1)}, nil },
+						ForwardDNS:  func(context.Context, []byte) ([]byte, error) { return []byte{wireGenerations[index]}, nil },
 						ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) {
 							return nil, "", "", nil
 						},
@@ -273,7 +278,9 @@ func TestProxyRetirementIsTrackedWithoutBlockingReloadOrRelease(t *testing.T) {
 					}
 				}()
 				source := func(context.Context) (Snapshot, error) {
-					return Snapshot{Config: cfg, Fingerprint: [32]byte{byte(version.Load())}}, nil
+					var fingerprint [32]byte
+					binary.LittleEndian.PutUint32(fingerprint[:], version.Load())
+					return Snapshot{Config: cfg, Fingerprint: fingerprint}, nil
 				}
 				reload := func(next uint32) error {
 					t.Helper()

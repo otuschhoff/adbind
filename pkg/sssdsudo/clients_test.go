@@ -70,7 +70,7 @@ type sudoSourceReceipt struct {
 
 func sudoReadReceipt(t *testing.T, path string) sudoSourceReceipt {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestStockSSSDSudoMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,8 +408,12 @@ type sudoFakeReply struct {
 	body   []byte
 }
 
-func sudoFakeServe(conn net.Conn, reply *sudoFakeReply) {
-	defer conn.Close()
+func sudoFakeServe(t testing.TB, conn net.Conn, reply *sudoFakeReply) {
+	defer func() {
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
+			t.Error(err)
+		}
+	}()
 	for {
 		var header [16]byte
 		if _, err := io.ReadFull(conn, header[:]); err != nil {
@@ -426,7 +430,7 @@ func sudoFakeServe(conn net.Conn, reply *sudoFakeReply) {
 		if binary.LittleEndian.Uint32(header[4:]) == 1 {
 			code, body = 0, []byte{1, 0, 0, 0}
 		}
-		binary.LittleEndian.PutUint32(header[:], uint32(16+len(body)))
+		binary.LittleEndian.PutUint32(header[:], querytest.WireSize32(t, len(body), 16))
 		binary.LittleEndian.PutUint32(header[8:], code)
 		if _, err := conn.Write(append(header[:], body...)); err != nil {
 			return
@@ -770,7 +774,7 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 				defer serving.Done()
 				wrapped := &sudoObservedConn{Conn: conn, observed: observed, largest: &largestReply, t: t}
 				if reply := fake.Load(); reply != nil {
-					sudoFakeServe(wrapped, reply)
+					sudoFakeServe(t, wrapped, reply)
 				} else {
 					_ = responder.Serve(ctx, wrapped)
 				}
@@ -940,3 +944,19 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 }
 
 func nameUID(value uint32) string { return fmt.Sprintf("%d", value) }
+
+// readFixtureFile lets the test select its fixture directory explicitly without
+// letting the filename resolve outside that directory through a symlink.
+func readFixtureFile(t testing.TB, path string) ([]byte, error) {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	return root.ReadFile(filepath.Base(path))
+}

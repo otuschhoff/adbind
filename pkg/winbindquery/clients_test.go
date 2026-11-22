@@ -46,7 +46,7 @@ func TestStockNativeQueryMatrix(t *testing.T) {
 	if path == "" {
 		t.Skip("requires restored, hash-pinned isolated stock clients")
 	}
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,4 +453,20 @@ func assertOfficialOutput(t *testing.T, operation, output string) {
 	if output != want {
 		t.Fatalf("official %s decoded incorrect shape/order/type:\n got: %q\nwant: %q", operation, output, want)
 	}
+}
+
+// readFixtureFile lets the test select its fixture directory explicitly without
+// letting the filename resolve outside that directory through a symlink.
+func readFixtureFile(t testing.TB, path string) ([]byte, error) {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	return root.ReadFile(filepath.Base(path))
 }

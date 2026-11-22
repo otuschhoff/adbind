@@ -420,11 +420,12 @@ func operatorFiles(source *os.Root) (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if strings.HasSuffix(name, ".yaml.example") {
+		switch {
+		case strings.HasSuffix(name, ".yaml.example"):
 			err = safeExample(body)
-		} else if name == QuerySupportFile {
+		case name == QuerySupportFile:
 			err = validateQuerySupport(body)
-		} else {
+		default:
 			err = safeText(body)
 		}
 		if err != nil {
@@ -533,7 +534,7 @@ func Build(sourceDir, artifactDir, outputDir, version string) (string, error) {
 }
 
 func writeOutput(body []byte, outputDir, name string) (string, error) {
-	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+	if err := os.MkdirAll(outputDir, 0o750); err != nil {
 		return "", fmt.Errorf("create release output directory: %w", err)
 	}
 	root, err := os.OpenRoot(outputDir)

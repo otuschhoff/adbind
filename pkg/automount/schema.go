@@ -321,7 +321,10 @@ func decodeSnapshotContext(ctx context.Context, policy config.EffectiveAutomount
 	masterFound := false
 	for _, m := range snapshot.Maps {
 		masterFound = masterFound || m.Name == policy.MasterMap
-		dn, _ := ldap.ParseDN(m.DN)
+		dn, err := ldap.ParseDN(m.DN)
+		if err != nil || dn == nil {
+			return nil, sourceFailure(m.DN, fmt.Errorf("%w: invalid map DN", ErrSchema))
+		}
 		for ancestor := 1; ancestor < len(dn.RDNs); ancestor++ {
 			if _, exists := maps[ldapcache.CanonicalDNKey(&ldap.DN{RDNs: dn.RDNs[ancestor:]})]; exists {
 				return nil, sourceFailure(m.DN, fmt.Errorf("%w: nested map membership", ErrSchema))
@@ -357,7 +360,7 @@ func decodeSnapshotContext(ctx context.Context, policy config.EffectiveAutomount
 		if keys[parent] == nil {
 			keys[parent] = make(map[string]bool)
 		}
-		if keys[parent][key] && !(m.Name == policy.MasterMap && key == "/-") {
+		if keys[parent][key] && (m.Name != policy.MasterMap || key != "/-") {
 			return nil, sourceFailure(r.rawDN, fmt.Errorf("%w: duplicate map key", ErrSchema))
 		}
 		keys[parent][key] = true
@@ -379,10 +382,16 @@ func decodeSnapshotContext(ctx context.Context, policy config.EffectiveAutomount
 			right, _ := ldap.ParseDN(b.DN)
 			return strings.Compare(ldapcache.CanonicalDNKey(left), ldapcache.CanonicalDNKey(right))
 		})
-		dn, _ := ldap.ParseDN(m.DN)
+		dn, err := ldap.ParseDN(m.DN)
+		if err != nil || dn == nil {
+			return nil, sourceFailure(m.DN, ErrSchema)
+		}
 		writeHash(h, "map", ldapcache.CanonicalDNKey(dn), m.Name, string(m.GUID[:]), strconv.Itoa(len(m.Entries)))
 		for _, entry := range m.Entries {
-			dn, _ := ldap.ParseDN(entry.DN)
+			dn, err := ldap.ParseDN(entry.DN)
+			if err != nil || dn == nil {
+				return nil, sourceFailure(entry.DN, ErrSchema)
+			}
 			writeHash(h, "entry", ldapcache.CanonicalDNKey(dn), string(entry.GUID[:]), entry.Key, entry.Information)
 		}
 	}

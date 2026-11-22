@@ -70,7 +70,7 @@ func TestPublisherEveryNativeFixtureBoundary(t *testing.T) {
 	_, _, g := renderedFixture(t, "sun", "team", "host:/old")
 	var points []string
 	isFixture := func(point string) bool {
-		for _, name := range verificationTargets {
+		for _, name := range verificationTargets() {
 			if strings.HasSuffix(point, ":"+name) {
 				return true
 			}
@@ -84,7 +84,7 @@ func TestPublisherEveryNativeFixtureBoundary(t *testing.T) {
 		return nil
 	}
 	publishFixture(t, probe, g)
-	if len(points) != len(verificationTargets)*10 {
+	if len(points) != len(verificationTargets())*10 {
 		t.Fatal("fixture persistence boundaries missing", len(points))
 	}
 	for index, point := range points {

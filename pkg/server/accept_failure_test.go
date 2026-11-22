@@ -63,7 +63,11 @@ func TestAcceptLoopSurfacesPermanentFailureAfterBoundedRetries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer server.Stop()
+	defer func() {
+		if err := server.Stop(); err != nil {
+			t.Error(err)
+		}
+	}()
 	done := make(chan error, 1)
 	go func() { done <- server.Start() }()
 	select {

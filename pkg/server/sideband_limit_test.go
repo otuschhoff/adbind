@@ -19,8 +19,8 @@ func TestOptionalSidebandExactByteLimit(t *testing.T) {
 			data = append(data, bytes.Repeat([]byte("\n"), length-1-len(data))...)
 			data = append(data, 0)
 			left, right := net.Pipe()
-			defer left.Close()
-			defer right.Close()
+			defer closeSocketFixture(t, left)
+			defer closeSocketFixture(t, right)
 			result := readRequestSideband(left, bufio.NewReader(bytes.NewReader(data)), protocol.WINBINDD_XIDS_TO_SIDS)
 			if length == maxSidebandBytes {
 				if !bytes.Equal(result, data) {

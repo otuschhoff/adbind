@@ -90,37 +90,55 @@ func parse(data []byte) (string, uint32, error) {
 	return name, uid, nil
 }
 
+func ruleSize(record sudorules.Rule, budget int) (int, error) {
+	size := 4
+	for _, attr := range record.Attributes {
+		if len(attr.Name) > budget-size-5 {
+			return 0, problem(identityquery.TooLarge, "sudo attribute exceeds packet budget")
+		}
+		size += len(attr.Name) + 5
+		for _, value := range attr.Values {
+			if len(value) >= budget-size {
+				return 0, problem(identityquery.TooLarge, "sudo values exceed packet budget")
+			}
+			size += len(value) + 1
+		}
+	}
+	return size, nil
+}
+
 func encode(records []sudorules.Rule) ([]byte, error) {
 	size := 9
+	var ruleCount uint32
 	for _, record := range records {
 		if size > maxBody-4 {
 			return nil, problem(identityquery.TooLarge, "sudo response exceeds packet budget")
 		}
-		size += 4
-		for _, attr := range record.Attributes {
-			n := len(attr.Name) + 1 + 4
-			if n > maxBody-size {
-				return nil, problem(identityquery.TooLarge, "sudo attribute exceeds packet budget")
-			}
-			size += n
-			for _, value := range attr.Values {
-				if len(value)+1 > maxBody-size {
-					return nil, problem(identityquery.TooLarge, "sudo values exceed packet budget")
-				}
-				size += len(value) + 1
-			}
+		n, err := ruleSize(record, maxBody-size)
+		if err != nil {
+			return nil, err
 		}
+		size += n
+		ruleCount++
 	}
 	body := make([]byte, 0, size)
 	body = append(body, word(0)...)
 	body = append(body, 0)
-	body = append(body, word(uint32(len(records)))...)
+	body = append(body, word(ruleCount)...)
 	for _, record := range records {
-		body = append(body, word(uint32(len(record.Attributes)))...)
+		attributeCount := len(record.Attributes)
+		if attributeCount > maxBody/5 {
+			return nil, problem(identityquery.TooLarge, "sudo attribute exceeds packet budget")
+		}
+		body = append(body, word(uint32(attributeCount))...)
 		for _, attr := range record.Attributes {
+			valueCount := len(attr.Values)
+			if valueCount > maxBody {
+				return nil, problem(identityquery.TooLarge, "sudo values exceed packet budget")
+			}
 			body = append(body, attr.Name...)
 			body = append(body, 0)
-			body = append(body, word(uint32(len(attr.Values)))...)
+			body = append(body, word(uint32(valueCount))...)
 			for _, value := range attr.Values {
 				body = append(body, value...)
 				body = append(body, 0)
@@ -197,6 +215,8 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 		status = 110
 	case identityquery.Cancelled:
 		status = 125
+	case identityquery.InvalidMapping, identityquery.Ambiguous, identityquery.Unavailable, identityquery.EnumerationEnd:
+		status = 5
 	default:
 		status = 5
 	}

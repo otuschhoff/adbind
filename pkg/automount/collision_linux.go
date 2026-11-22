@@ -278,7 +278,10 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 	}
 	wants, err := inspectionDirectory(directory + "/" + WantsDirectory)
 	if errors.Is(err, errMissingInspectionDirectory) {
-		return ctx.Err()
+		if contextErr := ctx.Err(); contextErr != nil {
+			return fmt.Errorf("finish checking systemd boot links: %w", contextErr)
+		}
+		return nil
 	}
 	if err != nil {
 		return &operationError{"open systemd boot-link directory", err}

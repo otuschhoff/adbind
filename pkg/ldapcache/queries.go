@@ -2,7 +2,6 @@ package ldapcache
 
 import (
 	"bytes"
-	"container/list"
 	"fmt"
 	"slices"
 	"strings"
@@ -41,6 +40,7 @@ type queryRecord struct {
 	snapshot     QuerySnapshot
 	expires      time.Time
 	bytes, count int
+	newer, older *queryRecord
 }
 
 // QueryCacheStats reports current cache usage and cumulative event counts.
@@ -57,8 +57,8 @@ type QueryCache struct {
 	mu                           sync.Mutex
 	policy                       Policy
 	now                          func() time.Time
-	records                      map[[32]byte]*list.Element
-	lru                          list.List
+	records                      map[[32]byte]*queryRecord
+	newest, oldest               *queryRecord
 	bytes, count                 int
 	revision                     uint64
 	evictions, expired, rejected uint64
@@ -74,7 +74,7 @@ func NewQueryCache(policy Policy, now func() time.Time) (*QueryCache, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &QueryCache{policy: policy, now: now, records: make(map[[32]byte]*list.Element)}, nil
+	return &QueryCache{policy: policy, now: now, records: make(map[[32]byte]*queryRecord)}, nil
 }
 
 // Revision returns the cache-local revision to capture before a query intended
@@ -90,29 +90,59 @@ func (c *QueryCache) Revision() uint64 {
 func (c *QueryCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.records = make(map[[32]byte]*list.Element)
-	c.lru.Init()
+	c.records = make(map[[32]byte]*queryRecord)
+	c.newest, c.oldest = nil, nil
 	c.bytes, c.count = 0, 0
 	c.revision++
 }
 
-func (c *QueryCache) remove(element *list.Element) {
-	record := element.Value.(*queryRecord)
+func (c *QueryCache) unlink(record *queryRecord) {
+	if record.newer == nil {
+		c.newest = record.older
+	} else {
+		record.newer.older = record.older
+	}
+	if record.older == nil {
+		c.oldest = record.newer
+	} else {
+		record.older.newer = record.newer
+	}
+	record.newer, record.older = nil, nil
+}
+
+func (c *QueryCache) pushNewest(record *queryRecord) {
+	record.older = c.newest
+	if c.newest == nil {
+		c.oldest = record
+	} else {
+		c.newest.newer = record
+	}
+	c.newest = record
+}
+
+func (c *QueryCache) touch(record *queryRecord) {
+	if record != c.newest {
+		c.unlink(record)
+		c.pushNewest(record)
+	}
+}
+
+func (c *QueryCache) remove(record *queryRecord) {
 	delete(c.records, record.key)
 	c.bytes -= record.bytes
 	c.count -= record.count
-	c.lru.Remove(element)
+	c.unlink(record)
 }
 
 func (c *QueryCache) prune() {
 	now := c.now()
-	for element := c.lru.Back(); element != nil; {
-		previous := element.Prev()
-		if !now.Before(element.Value.(*queryRecord).expires) {
-			c.remove(element)
+	for record := c.oldest; record != nil; {
+		newer := record.newer
+		if !now.Before(record.expires) {
+			c.remove(record)
 			c.expired++
 		}
-		element = previous
+		record = newer
 	}
 }
 
@@ -263,8 +293,7 @@ func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.D
 		}
 		freshEntries[key] = entry
 	}
-	for _, element := range c.records {
-		record := element.Value.(*queryRecord)
+	for _, record := range c.records {
 		if record.scope != scope {
 			continue
 		}
@@ -282,8 +311,8 @@ func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.D
 		}
 	}
 	if changed {
-		for _, element := range c.records {
-			c.remove(element)
+		for _, record := range c.records {
+			c.remove(record)
 		}
 		c.revision++
 	}
@@ -294,11 +323,11 @@ func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.D
 		c.rejected++
 		return false, c.revision, nil
 	}
-	if element := c.records[key]; element != nil {
-		c.remove(element)
+	if record := c.records[key]; record != nil {
+		c.remove(record)
 	}
-	for c.count+count > c.policy.MaxEntries || c.bytes+size > c.policy.MaxBytes {
-		c.remove(c.lru.Back())
+	for c.oldest != nil && (c.count > c.policy.MaxEntries-count || c.bytes > c.policy.MaxBytes-size) {
+		c.remove(c.oldest)
 		c.evictions++
 	}
 	snapshot.Result = CloneResult(snapshot.Result)
@@ -307,7 +336,8 @@ func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.D
 		snapshot.ObservedAt = c.now()
 	}
 	record := &queryRecord{key: key, scope: scope, snapshot: snapshot, expires: c.now().Add(min(ttl, c.policy.TTL)), bytes: size, count: count}
-	c.records[key] = c.lru.PushFront(record)
+	c.records[key] = record
+	c.pushNewest(record)
 	c.bytes += size
 	c.count += count
 	return true, c.revision, nil
@@ -319,12 +349,12 @@ func (c *QueryCache) Get(key [32]byte) (QuerySnapshot, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.prune()
-	element := c.records[key]
-	if element == nil {
+	record := c.records[key]
+	if record == nil {
 		return QuerySnapshot{}, false
 	}
-	c.lru.MoveToFront(element)
-	snapshot := element.Value.(*queryRecord).snapshot
+	c.touch(record)
+	snapshot := record.snapshot
 	snapshot.Revision = c.revision
 	snapshot.Result = CloneResult(snapshot.Result)
 	snapshot.Projection = slices.Clone(snapshot.Projection)
@@ -339,8 +369,7 @@ func (c *QueryCache) Reuse(scope [32]byte, dn string, projection, predicates []s
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.prune()
-	for element := c.lru.Front(); element != nil; element = element.Next() {
-		record := element.Value.(*queryRecord)
+	for record := c.newest; record != nil; record = record.older {
 		if record.scope != scope || !record.snapshot.Reusable || record.snapshot.Code != 0 {
 			continue
 		}
@@ -380,7 +409,7 @@ func (c *QueryCache) Reuse(scope [32]byte, dn string, projection, predicates []s
 				}
 				result.Entries = []*ldap.Entry{selected}
 			}
-			c.lru.MoveToFront(element)
+			c.touch(record)
 			return QuerySnapshot{Result: result, Revision: c.revision}, true
 		}
 	}

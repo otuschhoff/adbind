@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"os"
 	"sync/atomic"
@@ -36,6 +37,11 @@ func TestAuthorizeQueryPeerRequiresVerifiedIdentity(t *testing.T) {
 }
 
 func TestQueryEndpointCallerAuthorizationBeforeAdapter(t *testing.T) {
+	uid := int64(os.Geteuid())
+	if uid < 0 || uid > math.MaxUint32 {
+		t.Fatalf("effective UID %d is not representable in kernel peer credentials", uid)
+	}
+	callerUID := uint32(uid)
 	for _, kind := range []string{"sssd-ssh", "sssd-sudo"} {
 		for _, allow := range []bool{false, true} {
 			t.Run(kind+map[bool]string{false: "/denied", true: "/allowed"}[allow], func(t *testing.T) {
@@ -43,7 +49,7 @@ func TestQueryEndpointCallerAuthorizationBeforeAdapter(t *testing.T) {
 				endpoints := queryFixture(t, 1, func(ctx context.Context, conn net.Conn) error {
 					calls.Add(1)
 					peer, ok := QueryPeerFromContext(ctx)
-					if !ok || peer.UID != uint32(os.Geteuid()) {
+					if !ok || peer.UID != callerUID {
 						return errors.New("request identity replaced kernel caller")
 					}
 					_, err := conn.Write([]byte("allowed"))
@@ -55,7 +61,7 @@ func TestQueryEndpointCallerAuthorizationBeforeAdapter(t *testing.T) {
 					if kind == "sssd-sudo" {
 						family = queryaccess.Sudo
 					}
-					policy, err := queryaccess.NewPolicy(family, []uint32{uint32(os.Geteuid())})
+					policy, err := queryaccess.NewPolicy(family, []uint32{callerUID})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -100,7 +106,9 @@ func TestQueryEndpointRejectsCrossFamilyPoliciesAndUnknownKinds(t *testing.T) {
 		}
 		endpoints[0].Kind, endpoints[0].Access = kind, policy
 		if set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil {
-			set.Stop()
+			if err := set.Stop(); err != nil {
+				t.Error(err)
+			}
 			t.Fatal("public policy or unknown kind bypassed sensitive family")
 		}
 		if _, err := os.Lstat(endpoints[0].Path); !errors.Is(err, os.ErrNotExist) {

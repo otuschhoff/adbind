@@ -86,15 +86,15 @@ func word(n uint32) []byte {
 	return data
 }
 
-func name(data []byte, max int) (string, error) {
-	if len(data) < 2 || len(data) > max+1 || data[len(data)-1] != 0 ||
-		bytes.IndexByte(data[:len(data)-1], 0) != -1 || !automountmap.ValidText(string(data[:len(data)-1]), max, false) {
+func name(data []byte, limit int) (string, error) {
+	if len(data) < 2 || len(data) > limit+1 || data[len(data)-1] != 0 ||
+		bytes.IndexByte(data[:len(data)-1], 0) != -1 || !automountmap.ValidText(string(data[:len(data)-1]), limit, false) {
 		return "", problem(identityquery.InvalidRequest, "autofs requires one bounded terminated text value")
 	}
 	return string(data[:len(data)-1]), nil
 }
 
-func sizedName(data []byte, max int) (string, []byte, error) {
+func sizedName(data []byte, limit int) (string, []byte, error) {
 	if len(data) < 4 {
 		return "", nil, problem(identityquery.InvalidRequest, "missing autofs string length")
 	}
@@ -102,21 +102,25 @@ func sizedName(data []byte, max int) (string, []byte, error) {
 	if uint64(size)+5 > uint64(len(data)) {
 		return "", nil, problem(identityquery.InvalidRequest, "autofs string length exceeds request")
 	}
-	value, err := name(data[4:5+int(size)], max)
+	value, err := name(data[4:5+int(size)], limit)
 	return value, data[5+int(size):], err
 }
 
 func encodeEntry(entry automountmap.Entry) ([]byte, error) {
-	size := 12 + len(entry.Key) + 1 + len(entry.Information) + 1
+	keySize, infoSize := len(entry.Key), len(entry.Information)
+	if keySize > maxBody || infoSize > maxBody {
+		return nil, problem(identityquery.TooLarge, "autofs record exceeds packet budget")
+	}
+	size := 12 + keySize + 1 + infoSize + 1
 	if size > maxBody-4 {
 		return nil, problem(identityquery.TooLarge, "autofs record exceeds packet budget")
 	}
 	body := make([]byte, 0, size)
 	body = append(body, word(uint32(size))...)
-	body = append(body, word(uint32(len(entry.Key)+1))...)
+	body = append(body, word(uint32(keySize)+1)...)
 	body = append(body, entry.Key...)
 	body = append(body, 0)
-	body = append(body, word(uint32(len(entry.Information)+1))...)
+	body = append(body, word(uint32(infoSize)+1)...)
 	body = append(body, entry.Information...)
 	return append(body, 0), nil
 }
@@ -217,7 +221,12 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 			if lookupErr != nil {
 				return fmt.Errorf("look up automount map entry: %w", lookupErr)
 			}
-			body = append(word(uint32(8+len(value)+1)), word(uint32(len(value)+1))...)
+			size := len(value)
+			if size > maxBody-9 {
+				return problem(identityquery.TooLarge, "autofs record exceeds packet budget")
+			}
+			wireSize := uint32(size) + 1
+			body = append(word(8+wireSize), word(wireSize)...)
 			body = append(body, value...)
 			body = append(body, 0)
 			return nil
@@ -237,7 +246,11 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 		if pageErr != nil {
 			return fmt.Errorf("read automount map page: %w", pageErr)
 		}
-		body = word(uint32(len(records)))
+		count := len(records)
+		if count > identityquery.EnumerationMaxRecords {
+			return problem(identityquery.TooLarge, "autofs page exceeds record budget")
+		}
+		body = word(uint32(count))
 		for _, record := range records {
 			body = append(body, record.Data...)
 		}
@@ -270,6 +283,8 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 		status, body = 110, nil
 	case identityquery.Cancelled:
 		status, body = 125, nil
+	case identityquery.InvalidMapping, identityquery.Ambiguous, identityquery.Unavailable:
+		status, body = 5, nil
 	default:
 		// Legacy autofs translates EHOSTDOWN into ENOENT. EIO preserves
 		// unavailable/invalid/incomplete source failures on every client.

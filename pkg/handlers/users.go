@@ -152,8 +152,12 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 		ExtraData:     []byte(userList.String()),
 	}
 
-	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(users)))
-	h.listUsersCacheSet(resp.ExtraData, uint32(len(users)))
+	count, err := wireCount(len(users))
+	if err != nil {
+		return nil, err
+	}
+	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
+	h.listUsersCacheSet(resp.ExtraData, count)
 
 	logging.Infof("Listed %d users%s", len(users), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
@@ -193,6 +197,10 @@ func (h *Handler) enumerateUsers() ([]*ldapclient.UserInfo, error) {
 }
 
 func packUserEnumeration(users []*ldapclient.UserInfo) (*protocol.WinbinddResponse, error) {
+	count, err := wireCount(len(users))
+	if err != nil {
+		return nil, err
+	}
 	var extra []byte
 	seen := make(map[uint32]struct{}, len(users))
 	for _, user := range users {
@@ -216,7 +224,7 @@ func packUserEnumeration(users []*ldapclient.UserInfo) (*protocol.WinbinddRespon
 	}
 
 	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: extra}
-	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(users)))
+	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
 	return resp, nil
 }
 

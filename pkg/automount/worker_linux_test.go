@@ -29,7 +29,7 @@ func (b *workerBackendFixture) Recover(context.Context) (ReconcileResult, error)
 	return ReconcileResult{State: "recovered"}, nil
 }
 
-func (b *workerBackendFixture) Reconcile(ctx context.Context, g *Generation, s *Snapshot, scheduled bool) (ReconcileResult, error) {
+func (b *workerBackendFixture) Reconcile(ctx context.Context, g *Generation, _ *Snapshot, _ bool) (ReconcileResult, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -79,7 +79,7 @@ func TestWorkerPromptSyncOutageRetryAndPreservationClose(t *testing.T) {
 	w, err := StartWorker(t.Context(), WorkerDependencies{
 		Open:    func(context.Context) (WorkerBackend, error) { return b, nil },
 		Changes: func() <-chan struct{} { return nil },
-		Borrow: func(ctx context.Context) (*CycleLease, error) {
+		Borrow: func(_ context.Context) (*CycleLease, error) {
 			if outage.Load() {
 				return nil, errors.New("private-credential-and-directory-diagnostic")
 			}

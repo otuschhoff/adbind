@@ -171,13 +171,13 @@ func TestLDAPCache_PersistsVariantAttrsPerDC(t *testing.T) {
 	if !found {
 		t.Fatalf("expected record")
 	}
-	if rec.Attributes["cn"][0] != "User1" {
+	if !slices.Equal(rec.Attributes["cn"], []string{"User1"}) {
 		t.Fatalf("expected stable cn attribute")
 	}
-	if rec.PerDCVariant["dc1.example.com"]["whenchanged"][0] != "20260101010101.0Z" {
+	if !slices.Equal(rec.PerDCVariant["dc1.example.com"]["whenchanged"], []string{"20260101010101.0Z"}) {
 		t.Fatalf("expected dc1 whenchanged value")
 	}
-	if rec.PerDCVariant["dc2.example.com"]["whenchanged"][0] != "20260202020202.0Z" {
+	if !slices.Equal(rec.PerDCVariant["dc2.example.com"]["whenchanged"], []string{"20260202020202.0Z"}) {
 		t.Fatalf("expected dc2 whenchanged value")
 	}
 }
@@ -222,7 +222,8 @@ func TestAtomicProjectionRenameDeletionAndFreshness(t *testing.T) {
 	if readErr != nil || !found {
 		t.Fatalf("load projected record: found = %t, error = %v", found, readErr)
 	}
-	if len(record.Attributes["member"]) != 0 || record.Attributes["displayname"][0] != "New" || record.Attributes["samaccountname"][0] != "old" {
+	if len(record.Attributes["member"]) != 0 || !slices.Equal(record.Attributes["displayname"], []string{"New"}) ||
+		!slices.Equal(record.Attributes["samaccountname"], []string{"old"}) {
 		t.Fatal("projection semantics broken")
 	}
 	newDN := "CN=new,DC=example,DC=test"

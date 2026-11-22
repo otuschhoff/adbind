@@ -12,13 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/automountmap"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
-func lq063Responder(t testing.TB, change func(*identityquery.Scope)) (*Responder, *identityquery.Service) {
+func lq063Responder(t testing.TB, change func(*identityquery.Scope)) *Responder {
 	t.Helper()
 	scope := identityquery.Scope{
 		DNSName: "example.test", Aliases: []string{"EXAMPLE"},
@@ -47,11 +48,11 @@ func lq063Responder(t testing.TB, change func(*identityquery.Scope)) (*Responder
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r, service
+	return r
 }
 
-func lq063Sized(value string) []byte {
-	return append(append(word(uint32(len(value))), value...), 0)
+func lq063Sized(t testing.TB, value string) []byte {
+	return append(append(word(querytest.WireSize32(t, len(value), 0)), value...), 0)
 }
 
 func lq063Call(t *testing.T, r *Responder, state *session, command uint32, body []byte) ([]byte, error) {
@@ -67,7 +68,7 @@ func lq063Call(t *testing.T, r *Responder, state *session, command uint32, body 
 }
 
 func TestExactAutofsLayoutsIndexedRetryAndIndependentMaps(t *testing.T) {
-	r, _ := lq063Responder(t, nil)
+	r := lq063Responder(t, nil)
 	state := &session{}
 	defer state.close()
 	for _, mapname := range []string{"auto.home", "auto.empty", "EXAMPLE\\auto.home"} {
@@ -77,7 +78,7 @@ func TestExactAutofsLayoutsIndexedRetryAndIndependentMaps(t *testing.T) {
 		}
 	}
 	for _, index := range []uint32{1, 0, 1} {
-		input := append(lq063Sized("auto.home"), word(index)...)
+		input := append(lq063Sized(t, "auto.home"), word(index)...)
 		input = append(input, word(1)...)
 		reply, err := lq063Call(t, r, state, getMap, input)
 		if err != nil || binary.LittleEndian.Uint32(reply[16:]) != 1 {
@@ -93,7 +94,7 @@ func TestExactAutofsLayoutsIndexedRetryAndIndependentMaps(t *testing.T) {
 			t.Fatal("client index ignored", index, key)
 		}
 	}
-	lookup := append(lq063Sized("auto.home"), lq063Sized("alice")...)
+	lookup := append(lq063Sized(t, "auto.home"), lq063Sized(t, "alice")...)
 	reply, err := lq063Call(t, r, state, getKey, lookup)
 	value := "server:/home/alice"
 	if err != nil || int(binary.LittleEndian.Uint32(reply[16:])) != 8+len(value)+1 ||
@@ -105,9 +106,9 @@ func TestExactAutofsLayoutsIndexedRetryAndIndependentMaps(t *testing.T) {
 		body    []byte
 	}{
 		{setMap, []byte("missing\x00")},
-		{getKey, append(lq063Sized("auto.home"), lq063Sized("missing")...)},
-		{getMap, append(append(lq063Sized("auto.home"), word(^uint32(0))...), word(512)...)},
-		{getMap, append(append(lq063Sized("auto.empty"), word(0)...), word(512)...)},
+		{getKey, append(lq063Sized(t, "auto.home"), lq063Sized(t, "missing")...)},
+		{getMap, append(append(lq063Sized(t, "auto.home"), word(^uint32(0))...), word(512)...)},
+		{getMap, append(append(lq063Sized(t, "auto.empty"), word(0)...), word(512)...)},
 	} {
 		reply, err := lq063Call(t, r, state, test.command, test.body)
 		if (identityquery.CodeOf(err) != identityquery.NotFound && identityquery.CodeOf(err) != identityquery.EnumerationEnd) ||
@@ -121,7 +122,7 @@ func TestExactAutofsLayoutsIndexedRetryAndIndependentMaps(t *testing.T) {
 }
 
 func TestAutofsStrictRequestsEndpointIsolationAndSourceErrors(t *testing.T) {
-	r, _ := lq063Responder(t, nil)
+	r := lq063Responder(t, nil)
 	for _, test := range []struct {
 		command uint32
 		body    []byte
@@ -132,11 +133,11 @@ func TestAutofsStrictRequestsEndpointIsolationAndSourceErrors(t *testing.T) {
 		{setMap, []byte(" a\x00")},
 		{setMap, append([]byte(strings.Repeat("x", 256)), 0)},
 		{getMap, nil},
-		{getMap, append(lq063Sized("auto.home"), make([]byte, 8)...)},
-		{getMap, append(append(lq063Sized("auto.home"), word(0)...), word(1)[:3]...)},
+		{getMap, append(lq063Sized(t, "auto.home"), make([]byte, 8)...)},
+		{getMap, append(append(lq063Sized(t, "auto.home"), word(0)...), word(1)[:3]...)},
 		{getMap, append(word(^uint32(0)), 0)},
-		{getKey, lq063Sized("auto.home")},
-		{getKey, append(append(lq063Sized("auto.home"), lq063Sized("alice")...), 0)},
+		{getKey, lq063Sized(t, "auto.home")},
+		{getKey, append(append(lq063Sized(t, "auto.home"), lq063Sized(t, "alice")...), 0)},
 		{endMap, []byte{0}},
 		{1, nil},
 	} {
@@ -157,7 +158,7 @@ func TestAutofsStrictRequestsEndpointIsolationAndSourceErrors(t *testing.T) {
 		errors.New("outage"), automountmap.ErrInvalid, automountmap.ErrTooLarge,
 		&identityquery.Error{Code: identityquery.NotFound, Cause: errors.New("uncertified absence")},
 	} {
-		r, _ := lq063Responder(t, func(scope *identityquery.Scope) {
+		r := lq063Responder(t, func(scope *identityquery.Scope) {
 			scope.Automount = func(context.Context) ([]automountmap.Map, error) { return nil, cause }
 		})
 		reply, err := lq063Call(t, r, &session{}, setMap, []byte("auto.home\x00"))
@@ -178,7 +179,7 @@ func TestAutofsStrictRequestsEndpointIsolationAndSourceErrors(t *testing.T) {
 func TestAutofsMapCountAndAggregateByteCapacity(t *testing.T) {
 	for _, mode := range []string{"maps", "bytes"} {
 		t.Run(mode, func(t *testing.T) {
-			r, _ := lq063Responder(t, func(scope *identityquery.Scope) {
+			r := lq063Responder(t, func(scope *identityquery.Scope) {
 				scope.Automount = func(context.Context) ([]automountmap.Map, error) {
 					var maps []automountmap.Map
 					total := maxMaps + 1
@@ -221,7 +222,7 @@ func TestAutofsMapCountAndAggregateByteCapacity(t *testing.T) {
 			}
 		})
 	}
-	r, _ := lq063Responder(t, nil)
+	r := lq063Responder(t, nil)
 	for _, budget := range []int64{r.ConnectionReservation() - 1, r.ConnectionReservation()} {
 		_, err := New("debian12-amd64", r.borrow, netutil.Limits{MaxBytes: budget})
 		if (err == nil) != (budget == r.ConnectionReservation()) {
@@ -234,10 +235,15 @@ func TestAutofsServeReleasesLeasesOnDisconnectAndFailure(t *testing.T) {
 	for _, failure := range []bool{false, true} {
 		t.Run(fmt.Sprint(failure), func(t *testing.T) {
 			before := identityquery.EnumerationUsage()
-			r, _ := lq063Responder(t, nil)
+			r := lq063Responder(t, nil)
 			server, client := net.Pipe()
 			done := make(chan error, 1)
-			go func() { defer server.Close(); done <- r.Serve(t.Context(), server) }()
+			go func() { done <- r.Serve(t.Context(), server) }()
+			t.Cleanup(func() {
+				if err := server.Close(); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
+					t.Error(err)
+				}
+			})
 			packet, err := protocol.MarshalSSSDResponse(setMap, 0, []byte("auto.home\x00"))
 			if err != nil {
 				t.Fatal(err)
@@ -284,7 +290,7 @@ func TestAutofsServeReleasesLeasesOnDisconnectAndFailure(t *testing.T) {
 
 func TestAutofsLostContinuationRequiresResetWithoutSourceRead(t *testing.T) {
 	reads := 0
-	r, _ := lq063Responder(t, func(scope *identityquery.Scope) {
+	r := lq063Responder(t, func(scope *identityquery.Scope) {
 		provider := scope.Automount
 		scope.Automount = func(ctx context.Context) ([]automountmap.Map, error) {
 			reads++
@@ -293,16 +299,17 @@ func TestAutofsLostContinuationRequiresResetWithoutSourceRead(t *testing.T) {
 	})
 	state := &session{}
 	defer state.close()
-	input := append(append(lq063Sized("auto.home"), word(1)...), word(512)...)
+	input := append(append(lq063Sized(t, "auto.home"), word(1)...), word(512)...)
 	for _, mode := range []string{"reconnect", "end", "lost-named-map"} {
-		if mode == "end" {
+		switch mode {
+		case "end":
 			if _, err := lq063Call(t, r, state, setMap, []byte("auto.home\x00")); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := lq063Call(t, r, state, endMap, nil); err != nil {
 				t.Fatal(err)
 			}
-		} else if mode == "lost-named-map" {
+		case "lost-named-map":
 			if _, err := lq063Call(t, r, state, setMap, []byte("auto.empty\x00")); err != nil {
 				t.Fatal(err)
 			}
@@ -320,7 +327,7 @@ func TestAutofsLostContinuationRequiresResetWithoutSourceRead(t *testing.T) {
 		t.Fatal("SET failed to restore indexed continuation", err)
 	}
 	state.close()
-	input = append(append(lq063Sized("auto.home"), word(0)...), word(512)...)
+	input = append(append(lq063Sized(t, "auto.home"), word(0)...), word(512)...)
 	if _, err := lq063Call(t, r, state, getMap, input); err != nil {
 		t.Fatal("implicit initial GET rejected", err)
 	}
@@ -332,7 +339,7 @@ func TestAutofsTypedErrorStatusesAndConstructorGuards(t *testing.T) {
 		identityquery.Unsupported: 95, identityquery.Busy: 11, identityquery.Denied: 13,
 		identityquery.TooLarge: 90, identityquery.Deadline: 110, identityquery.Cancelled: 125,
 	} {
-		r, _ := lq063Responder(t, func(scope *identityquery.Scope) {
+		r := lq063Responder(t, func(scope *identityquery.Scope) {
 			scope.Automount = func(context.Context) ([]automountmap.Map, error) {
 				return nil, &identityquery.Error{Code: code, Cause: errors.New("source")}
 			}
@@ -342,7 +349,7 @@ func TestAutofsTypedErrorStatusesAndConstructorGuards(t *testing.T) {
 			t.Fatal(code, expected, reply, err)
 		}
 	}
-	r, _ := lq063Responder(t, nil)
+	r := lq063Responder(t, nil)
 	if _, err := New("unknown", r.borrow, netutil.Limits{}); err == nil {
 		t.Fatal("unknown profile accepted")
 	}

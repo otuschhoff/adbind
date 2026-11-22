@@ -65,7 +65,7 @@ type nslcdClientInventory struct {
 
 func nslcdReadClients(t *testing.T, path string) nslcdClientInventory {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func nslcdReadClients(t *testing.T, path string) nslcdClientInventory {
 
 func nslcdHash(t *testing.T, path, hash string, elf int) {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 		t.Fatal("unfrozen original nslcd profile")
 	}
 	nslcdHash(t, filepath.Join("/original", tuple.ModulePath), tuple.ModuleSHA256, tuple.ELFClass)
-	if err := os.WriteFile("/work/client.c", []byte(nslcdPublicClient), 0o644); err != nil {
+	if err := os.WriteFile("/work/client.c", []byte(nslcdPublicClient), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd", "/work/client.c", "-o", "/work/client"}
@@ -816,4 +816,20 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 		t.Fatal("original clients never borrowed the configured provider")
 	}
 	t.Logf("all 17 original public actions observed; ELF=%d nested-race=%t; EOF-only failures and complete enum preflight verified", tuple.ELFClass, nslcdHasRace(info.Settings))
+}
+
+// readFixtureFile lets the test select its fixture directory explicitly without
+// letting the filename resolve outside that directory through a symlink.
+func readFixtureFile(t testing.TB, path string) ([]byte, error) {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	return root.ReadFile(filepath.Base(path))
 }

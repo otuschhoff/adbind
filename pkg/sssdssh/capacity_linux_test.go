@@ -98,7 +98,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			if scenario.code != "" {
 				wantBody, cardinality = nil, 0
 			}
-			frame, err := protocol.MarshalSSSDResponse(command, 0, sshRequest(name, "", ""))
+			frame, err := protocol.MarshalSSSDResponse(command, 0, sshRequest(b, name, "", ""))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -108,7 +108,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			}
 			conn := &capacityConn{Reader: bytes.NewReader(frame)}
 			run := func() {
-				conn.Reader.Reset(frame)
+				conn.Reset(frame)
 				conn.output.Reset()
 				err := r.Serve(b.Context(), conn)
 				if scenario.code == "" && err != nil || scenario.code != "" && identityquery.CodeOf(err) != scenario.code {

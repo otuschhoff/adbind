@@ -278,8 +278,8 @@ func (dialer directoryDialer) DialContext(ctx context.Context, network, address 
 		}
 		err = dialErr
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if contextErr := ctx.Err(); contextErr != nil {
+		return nil, fmt.Errorf("dial resolved LDAP addresses: %w", contextErr)
 	}
 	return nil, err
 }

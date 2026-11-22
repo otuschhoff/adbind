@@ -301,7 +301,7 @@ func DiscoverDomainContext(ctx context.Context, domain string) error {
 	if domain == "" {
 		return fmt.Errorf("domain name required for discovery")
 	}
-	return GetDomainRouter(domain).Discover(ctx, func(ctx context.Context) error {
+	err := GetDomainRouter(domain).Discover(ctx, func(ctx context.Context) error {
 		queries := []string{"_ldap._tcp.dc._msdcs." + domain, "_kerberos._tcp.dc._msdcs." + domain, "_kerberos._tcp." + domain}
 		if site := GetDomainSite(domain); site != "" {
 			queries = append(queries, fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, domain))
@@ -324,4 +324,8 @@ func DiscoverDomainContext(ctx context.Context, domain string) error {
 		PersistStateToPersistStore()
 		return errors.Join(ldapErr, krbErr)
 	})
+	if err != nil {
+		return fmt.Errorf("discover domain controllers and KDCs: %w", err)
+	}
+	return nil
 }

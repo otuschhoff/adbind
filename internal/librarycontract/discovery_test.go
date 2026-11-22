@@ -86,7 +86,7 @@ func TestSDKIndependentDiscoveryConsumer(t *testing.T) {
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("consumer changed its read-only working directory: %v %v", entries, err)
 	}
-	manifest, err := os.ReadFile(filepath.Join(consumer, "go.mod"))
+	manifest, err := openFixtureRoot(t, consumer).ReadFile("go.mod")
 	if err != nil {
 		t.Fatal(err)
 	}

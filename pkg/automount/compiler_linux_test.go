@@ -254,7 +254,7 @@ func TestCompilerCriticalPathsAndTargetCollisions(t *testing.T) {
 
 func TestCompilerCredentialsAndEmptyMapPolicy(t *testing.T) {
 	calls := 0
-	verify := func(ctx context.Context, path string) error {
+	verify := func(_ context.Context, path string) error {
 		calls++
 		if path != "/etc/adbind/mount-credentials/team" {
 			t.Fatal("unsafe credential path reached host verifier")

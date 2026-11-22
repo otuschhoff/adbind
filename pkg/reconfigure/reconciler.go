@@ -403,10 +403,16 @@ func (manager *Manager) HandleRequestContext(ctx context.Context, request *proto
 	if entry.candidate.Handler == nil {
 		return nil, errors.New("winbind requests are unavailable in the proxy runtime")
 	}
+	var response *protocol.WinbinddResponse
 	if handler, ok := entry.candidate.Handler.(server.ContextRequestHandler); ok {
-		return handler.HandleRequestContext(ctx, request)
+		response, err = handler.HandleRequestContext(ctx, request)
+	} else {
+		response, err = entry.candidate.Handler.HandleRequest(request)
 	}
-	return entry.candidate.Handler.HandleRequest(request)
+	if err != nil {
+		return response, fmt.Errorf("dispatch request to active generation: %w", err)
+	}
+	return response, nil
 }
 
 func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error) {

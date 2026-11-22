@@ -126,7 +126,7 @@ func TestProtectedWireSnapshotPagingAndLargePageWithoutProxyListener(t *testing.
 				t.Fatal("machine read enabled a user bind, downgraded, or lost its leased connection")
 			}
 			query := ldap.NewSearchRequest(fixtureBase, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, MaxObjects+1, 0, false,
-				snapshotFilter, snapshotAttributes, []ldap.Control{ldap.NewControlPaging(500)})
+				snapshotFilter, snapshotAttributes(), []ldap.Control{ldap.NewControlPaging(500)})
 			if result, err := client.ProxyReadContext(t.Context(), query); result != nil || !ldap.IsErrorWithCode(err, ldap.LDAPResultAdminLimitExceeded) {
 				t.Fatal("larger machine read accidentally relaxed proxy result budget", err)
 			}

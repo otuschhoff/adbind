@@ -18,8 +18,12 @@ import (
 
 func queryFixture(t *testing.T, count int, serve func(context.Context, net.Conn) error) []QueryEndpoint {
 	t.Helper()
-	root := t.TempDir()
-	if err := os.Chmod(root, 0o700); err != nil {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSocketFixture(t, root)
+	if err := root.Chmod(".", 0o700); err != nil {
 		t.Fatal(err)
 	}
 	result := make([]QueryEndpoint, count)
@@ -27,7 +31,7 @@ func queryFixture(t *testing.T, count int, serve func(context.Context, net.Conn)
 		name := string(rune('a' + index))
 		result[index] = QueryEndpoint{
 			Name: name, Kind: "sssd-nss", Profile: "fixture-only",
-			Path: filepath.Join(root, name), Mode: 0o600, Adapter: QueryAdapter{ConnectionBytes: 128, Serve: serve},
+			Path: filepath.Join(root.Name(), name), Mode: 0o600, Adapter: QueryAdapter{ConnectionBytes: 128, Serve: serve},
 		}
 	}
 	return result
@@ -111,9 +115,10 @@ func TestQueryEndpointsMultipleSocketsAndKernelPeer(t *testing.T) {
 			t.Fatal("wrong fixture frame", string(body), err)
 		}
 		peer := <-peers
-		if peer.PID != int32(os.Getpid()) || peer.UID != uint32(os.Geteuid()) || peer.GID != uint32(os.Getegid()) {
+		if !isCurrentQueryPeer(peer) {
 			t.Fatal("claimed identity replaced kernel credentials", peer)
 		}
+
 		info, err := os.Lstat(endpoint.Path)
 		if err != nil || info.Mode().Perm() != 0o600 {
 			t.Fatal("socket permissions not applied", info, err)
@@ -125,6 +130,12 @@ func TestQueryEndpointsMultipleSocketsAndKernelPeer(t *testing.T) {
 			t.Fatal("incorrect endpoint diagnostics", status)
 		}
 	}
+}
+
+func isCurrentQueryPeer(peer QueryPeer) bool {
+	return int64(peer.PID) == int64(os.Getpid()) &&
+		int64(peer.UID) == int64(os.Geteuid()) &&
+		int64(peer.GID) == int64(os.Getegid())
 }
 
 func TestQueryEndpointPreflightRefusesUnsafePaths(t *testing.T) {

@@ -45,7 +45,16 @@ func (f *lifecycleFake) Inspect(context.Context) (*SystemdView, error) {
 
 func fakeProperties(t *testing.T, root, name string) UnitObservation {
 	t.Helper()
-	body, err := os.ReadFile(root + UnitDirectory + "/" + name)
+	dir, err := os.OpenRoot(root + UnitDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := dir.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	body, err := dir.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,22 +67,31 @@ func fakeProperties(t *testing.T, root, name string) UnitObservation {
 		FragmentPath: root + UnitDirectory + "/" + name, LoadState: "loaded", ActiveState: "inactive", SubState: "dead",
 	}
 	if strings.HasSuffix(name, ".mount") {
-		d, err := time.ParseDuration(p["TimeoutSec"])
-		if err != nil {
-			t.Fatal(err)
-		}
-		u.TimeoutUSec = uint64(d / time.Microsecond)
-		if d == 0 {
+		timeout := fixtureDuration(t, p["TimeoutSec"])
+		u.TimeoutUSec = timeout.microseconds
+		if timeout.isZero {
 			u.TimeoutUSec = ^uint64(0)
 		}
-	} else {
-		d, err := time.ParseDuration(p["TimeoutIdleSec"])
-		if err != nil {
-			t.Fatal(err)
-		}
-		u.IdleUSec = uint64(d / time.Microsecond)
+		return u
 	}
+	u.IdleUSec = fixtureDuration(t, p["TimeoutIdleSec"]).microseconds
 	return u
+}
+
+type fixtureTimeout struct {
+	microseconds uint64
+	isZero       bool
+}
+
+func fixtureDuration(t *testing.T, value string) fixtureTimeout {
+	t.Helper()
+	d, err := time.ParseDuration(value)
+	micros := int64(d / time.Microsecond)
+	if err != nil || micros < 0 {
+		t.Fatalf("invalid fixture duration %q: %v", value, err)
+		return fixtureTimeout{}
+	}
+	return fixtureTimeout{microseconds: uint64(micros), isZero: d == 0}
 }
 
 type lifecycleTestManager struct {
@@ -196,13 +214,12 @@ func lifecycleFixture(t *testing.T) (*Reconciler, *lifecycleHost, publisherPaths
 	return r, h, paths
 }
 
-func reconcileFixture(t *testing.T, r *Reconciler, g *Generation) ReconcileResult {
+func reconcileFixture(t *testing.T, r *Reconciler, g *Generation) {
 	t.Helper()
 	result, err := r.Reconcile(t.Context(), g, nil, true)
 	if err != nil || result.State != "applied" || result.DesiredHash != result.PublishedHash {
 		t.Fatal(result, err)
 	}
-	return result
 }
 
 func countLifecycle(h *lifecycleHost, prefix string) int {
@@ -341,17 +358,17 @@ func TestLifecycleReplacementAndFailureRecovery(t *testing.T) {
 				if err != nil || result.PublishedHash != next.Hash || countLifecycle(h, "reload") != 1 || countLifecycle(h, "stop:") != 1 || countLifecycle(h, "start:") != 1 {
 					t.Fatal(result, err, h.calls)
 				}
-			} else {
-				if !errors.Is(err, injected) || strings.Contains(err.Error(), injected.Error()) {
-					t.Fatal("failure lost/disclosed", err)
-				}
-				if r.publisher.pending != nil || r.publisher.current.Hash != old.Hash {
-					t.Fatal("failed lifecycle committed or left recoverable journal", point, result, err, h.calls)
-				}
-				assertPublished(t, r.publisher, old)
-				if h.units["srv-team.automount"].ActiveState != "active" {
-					t.Fatal("old trigger not restored", h.calls)
-				}
+				return
+			}
+			if !errors.Is(err, injected) || strings.Contains(err.Error(), injected.Error()) {
+				t.Fatal("failure lost/disclosed", err)
+			}
+			if r.publisher.pending != nil || r.publisher.current.Hash != old.Hash {
+				t.Fatal("failed lifecycle committed or left recoverable journal", point, result, err, h.calls)
+			}
+			assertPublished(t, r.publisher, old)
+			if h.units["srv-team.automount"].ActiveState != "active" {
+				t.Fatal("old trigger not restored", h.calls)
 			}
 		})
 	}

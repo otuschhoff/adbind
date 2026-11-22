@@ -144,13 +144,13 @@ type MachineReadSession struct{ *ProxyReadSession }
 
 // Search runs a bounded machine LDAP read with a 32 MiB response limit.
 func (s *MachineReadSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	return s.ProxyReadSession.search(ctx, request, true, 32<<20)
+	return s.search(ctx, request, true, 32<<20)
 }
 
 // SearchBounded runs a machine LDAP read with a caller-supplied response limit
 // between 1 byte and 32 MiB, inclusive.
 func (s *MachineReadSession) SearchBounded(ctx context.Context, request *ldap.SearchRequest, maxBytes int) (*ldap.SearchResult, error) {
-	return s.ProxyReadSession.search(ctx, request, true, maxBytes)
+	return s.search(ctx, request, true, maxBytes)
 }
 
 // BorrowMachineReadSession pins one shared protected connection. It never

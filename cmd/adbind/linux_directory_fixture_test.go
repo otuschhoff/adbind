@@ -39,7 +39,8 @@ func buildLinuxDaemon(t testing.TB) string {
 	t.Helper()
 	// Cache immutable compiled bytes, never a writable executable or its owner.
 	linuxDaemonBuild.Do(func() {
-		binary := filepath.Join(privateFixtureDirectory(t), "adbind")
+		root := openLinuxFixtureRoot(t, privateFixtureDirectory(t))
+		binary := filepath.Join(root.Name(), "adbind")
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		const daemonPackage = "github.com/otuschhoff/adbind/cmd/adbind"
@@ -57,7 +58,7 @@ func buildLinuxDaemon(t testing.TB) string {
 			linuxDaemonBuild.err = fmt.Errorf("shipped Linux daemon package is %q, want %q", info.Path, daemonPackage)
 			return
 		}
-		linuxDaemonBuild.body, linuxDaemonBuild.err = os.ReadFile(binary)
+		linuxDaemonBuild.body, linuxDaemonBuild.err = root.ReadFile("adbind")
 	})
 	if linuxDaemonBuild.err != nil || len(linuxDaemonBuild.body) == 0 {
 		t.Fatalf("build shipped Linux daemon: empty=%t error=%v", len(linuxDaemonBuild.body) == 0, linuxDaemonBuild.err)
@@ -154,6 +155,8 @@ func reserveLinuxChildProxyEndpoints(t testing.TB) (map[string]linuxChildPair, f
 func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string, handler func(*ber.Packet, string) []byte, flags ...string) *linuxDirectoryFixture {
 	t.Helper()
 	cfg, path := runtimeFixture(t, false, true)
+	root := openLinuxFixtureRoot(t, filepath.Dir(path))
+	name := filepath.Base(path)
 	// Keep child endpoints owned while the synthetic KDC/LDAP peer allocates ports.
 	ldapReservation, observeReservation, releaseReservations := reserveLinuxChildEndpoints(t)
 	ldapAddress, ok := ldapReservation.Addr().(*net.TCPAddr)
@@ -171,10 +174,10 @@ func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string
 
 	upstream := ldaptest.StartMachine(t, kt, handler)
 	caPath := filepath.Join(filepath.Dir(path), "ca.pem")
-	if writeFileErr := os.WriteFile(caPath, upstream.CAPEM, 0o600); writeFileErr != nil {
+	if writeFileErr := root.WriteFile("ca.pem", upstream.CAPEM, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
-	body, err := os.ReadFile(path)
+	body, err := root.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,11 +199,11 @@ func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string
 	if cacheLimits != "" {
 		lines = append(lines, "cache_limits: "+cacheLimits)
 	}
-	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+	if err := root.WriteFile(name, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f := &linuxDirectoryFixture{
-		upstream: upstream, path: path, state: filepath.Join(filepath.Dir(path), "state"),
+		upstream: upstream, path: path, state: filepath.Join(root.Name(), "state"),
 		url:     "ldap://" + ldapReservation.Addr().String(),
 		observe: observeReservation.Addr().String(), http: &http.Client{Timeout: time.Second},
 	}
@@ -278,7 +281,9 @@ func (f *linuxDirectoryFixture) ready(t testing.TB) bool {
 func (f *linuxDirectoryFixture) replace(t testing.TB, from, to string) {
 	t.Helper()
 	generation := f.snapshot(t).Generation
-	body, err := os.ReadFile(f.path)
+	root := openLinuxFixtureRoot(t, filepath.Dir(f.path))
+	name := filepath.Base(f.path)
+	body, err := root.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +291,7 @@ func (f *linuxDirectoryFixture) replace(t testing.TB, from, to string) {
 	if next == string(body) {
 		t.Fatal("fixture replacement did not change its intended policy")
 	}
-	if err := os.WriteFile(f.path, []byte(next), 0o600); err != nil {
+	if err := root.WriteFile(name, []byte(next), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.process.cmd.Process.Signal(syscall.SIGHUP); err != nil {
@@ -300,7 +305,8 @@ func (f *linuxDirectoryFixture) replace(t testing.TB, from, to string) {
 
 func (f *linuxDirectoryFixture) startTLS(t *testing.T, conn *ldap.Conn) {
 	t.Helper()
-	public, err := os.ReadFile(filepath.Join(f.state, "ldap", "ldap-server.pem"))
+	root := openLinuxFixtureRoot(t, f.state)
+	public, err := root.ReadFile("ldap/ldap-server.pem")
 	if err != nil {
 		t.Fatal(err)
 	}

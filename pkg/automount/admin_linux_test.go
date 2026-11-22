@@ -32,24 +32,37 @@ func TestLivePlanReadOnlyDiffAndBusyTargets(t *testing.T) {
 
 func treeDigest(t *testing.T, root string) []string {
 	t.Helper()
+	rooted, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := rooted.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	var result []string
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		info, err := os.Lstat(path)
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		info, err := rooted.Lstat(relative)
 		if err != nil {
 			return err
 		}
 		value := path + ":" + info.Mode().String()
 		if entry.Type()&os.ModeSymlink != 0 {
-			link, err := os.Readlink(path)
+			link, err := rooted.Readlink(relative)
 			if err != nil {
 				return err
 			}
 			value += ":" + link
 		} else if !entry.IsDir() {
-			body, err := os.ReadFile(path)
+			body, err := rooted.ReadFile(relative)
 			if err != nil {
 				return err
 			}

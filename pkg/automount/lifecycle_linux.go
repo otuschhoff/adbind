@@ -534,7 +534,7 @@ func (r *Reconciler) quiesce(ctx context.Context, old, next Manifest, diff Publi
 		if err != nil {
 			return err
 		}
-		if !matchesArtifact(actual, oldArtifacts[auto]) && !(recovery && matchesArtifact(actual, newArtifacts[auto])) {
+		if !matchesArtifact(actual, oldArtifacts[auto]) && (!recovery || !matchesArtifact(actual, newArtifacts[auto])) {
 			return ErrOwnership
 		}
 		if a.ActiveState == "active" {

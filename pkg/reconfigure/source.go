@@ -95,7 +95,7 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 				return Snapshot{}, fmt.Errorf("resolve reload proxy settings: %w", settingsErr)
 			}
 			if settings.KeytabPath == "" && !linux {
-				return Snapshot{}, errors.New("Windows reload requires a provisioned keytab path")
+				return Snapshot{}, errors.New("reload on Windows requires a provisioned keytab path")
 			}
 			if settings.KeytabPath != "" {
 				privateInputs[settings.KeytabPath] = true

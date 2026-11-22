@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -63,7 +64,7 @@ func TestNativeSIDQueriesEveryFrozenProfile(t *testing.T) {
 			} {
 				reply := successReply(t, responder, fixtureRequest(t, p, test.command, fixtureSID+"-1000", 0))
 				lines, err := nativeLines(reply[4008:])
-				if err != nil || !reflect.DeepEqual(lines, test.want) || binary.LittleEndian.Uint32(reply[8:]) != uint32(len(test.want)) {
+				if err != nil || !reflect.DeepEqual(lines, test.want) || binary.LittleEndian.Uint32(reply[8:]) != querytest.WireSize32(t, len(test.want), 0) {
 					t.Fatal("native token/domain SID sets were conflated", err, lines)
 				}
 			}
@@ -219,7 +220,7 @@ func TestNativeSIDMembershipModeRetainsPrimaryUserAndForeignNestedGroups(t *test
 		if command == "GETUSERSIDS" {
 			want = append(want, "S-1-5-32-544")
 		}
-		if err != nil || !reflect.DeepEqual(lines, want) || binary.LittleEndian.Uint32(reply[8:]) != uint32(len(want)) {
+		if err != nil || !reflect.DeepEqual(lines, want) || binary.LittleEndian.Uint32(reply[8:]) != querytest.WireSize32(t, len(want), 0) {
 			t.Fatalf("native %s guessed prefix/primary/alias semantics: %v %v", command, lines, err)
 		}
 	}

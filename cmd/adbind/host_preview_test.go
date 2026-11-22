@@ -98,9 +98,18 @@ func TestHostPreviewExactOutputAndEveryFailureOffset(t *testing.T) {
 
 func TestHostPreviewOfflineCommandNeverActivatesRuntimeOptions(t *testing.T) {
 	root := t.TempDir()
+	fixture, openErr := os.OpenRoot(root)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	t.Cleanup(func() {
+		if err := fixture.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	path, baseline := filepath.Join(root, "config.yaml"), filepath.Join(root, "resolver")
 	baselineBody := []byte("nameserver 192.0.2.1\nsearch previous.invalid\n")
-	if err := os.WriteFile(baseline, baselineBody, 0o600); err != nil {
+	if err := fixture.WriteFile("resolver", baselineBody, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	body := fmt.Sprintf(`domain: {dns_domain: example.invalid}
@@ -142,7 +151,7 @@ host_integration:
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("preview created files/directories: %v %v", entries, err)
 	}
-	after, err := os.ReadFile(baseline)
+	after, err := fixture.ReadFile("resolver")
 	if err != nil || !bytes.Equal(after, baselineBody) {
 		t.Fatalf("preview changed resolver baseline: %q %v", after, err)
 	}

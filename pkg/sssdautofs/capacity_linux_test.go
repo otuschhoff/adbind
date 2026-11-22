@@ -55,7 +55,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			}
 			maps := []automountmap.Map{{Name: "auto.home", Entries: entries}}
 			var calls atomic.Int64
-			r, _ := lq063Responder(b, func(scope *identityquery.Scope) {
+			r := lq063Responder(b, func(scope *identityquery.Scope) {
 				scope.Automount = func(context.Context) ([]automountmap.Map, error) {
 					calls.Add(1)
 					if scenario.code != "" {
@@ -65,13 +65,13 @@ func BenchmarkQueryCapacity(b *testing.B) {
 				}
 			})
 			command := uint32(getKey)
-			request := append(lq063Sized("auto.home"), lq063Sized("alice")...)
+			request := append(lq063Sized(b, "auto.home"), lq063Sized(b, "alice")...)
 			wantBody := append(word(querytest.WireSize32(b, len(entries[0].Information), 9)), word(querytest.WireSize32(b, len(entries[0].Information), 1))...)
 			wantBody = append(wantBody, []byte(entries[0].Information+"\x00")...)
 			cardinality := 1
 			if scenario.large {
 				command = getMap
-				request = append(append(lq063Sized("auto.home"), word(0)...), word(128)...)
+				request = append(append(lq063Sized(b, "auto.home"), word(0)...), word(128)...)
 				wantBody = word(128)
 				for _, entry := range entries[:128] {
 					keySize := querytest.WireSize32(b, len(entry.Key), 14)
@@ -98,7 +98,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			}
 			conn := &capacityConn{Reader: bytes.NewReader(frame)}
 			run := func() {
-				conn.Reader.Reset(frame)
+				conn.Reset(frame)
 				conn.output.Reset()
 				err := r.Serve(b.Context(), conn)
 				if scenario.code == "" && err != nil || scenario.code != "" && identityquery.CodeOf(err) != scenario.code {

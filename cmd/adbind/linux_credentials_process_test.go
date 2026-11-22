@@ -4,7 +4,7 @@ package main
 
 import (
 	"bytes"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"sync/atomic"
 	"syscall"
@@ -70,11 +70,12 @@ func TestLinuxShippedCredentialCache(t *testing.T) {
 			t.Fatal("failed cached rebind retained rights", err)
 		}
 		f.process.stop(t, syscall.SIGTERM)
-		if err := filepath.WalkDir(f.state, func(path string, entry os.DirEntry, err error) error {
+		root := openLinuxFixtureRoot(t, f.state)
+		if err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {
 				return err
 			}
-			body, err := os.ReadFile(path)
+			body, err := root.ReadFile(path)
 			if err != nil {
 				return err
 			}

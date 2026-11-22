@@ -66,7 +66,7 @@ func TestCachedIdentityCancellation(t *testing.T) {
 
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
 		ctx, cancel := context.WithCancel(t.Context())
-		if cause == context.DeadlineExceeded {
+		if errors.Is(cause, context.DeadlineExceeded) {
 			cancel()
 			ctx, cancel = context.WithDeadline(t.Context(), time.Unix(1, 0))
 		}

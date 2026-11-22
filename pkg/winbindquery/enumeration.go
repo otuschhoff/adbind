@@ -49,13 +49,21 @@ func (r *Responder) enumerate(ctx context.Context, command string, request *prot
 		if err != nil {
 			return fmt.Errorf("read winbind enumeration batch: %w", err)
 		}
+		recordCount := len(records)
+		if recordCount > identityquery.EnumerationMaxRecords {
+			return queryError(identityquery.TooLarge, "native enumeration exceeds record budget")
+		}
 		data = make([]byte, 4)
-		binary.LittleEndian.PutUint32(data, uint32(len(records)))
+		binary.LittleEndian.PutUint32(data, uint32(recordCount))
 		var members []byte
 		for _, record := range records {
 			row := append([]byte(nil), record.Data...)
 			if !users {
-				binary.LittleEndian.PutUint32(row[520:], uint32(len(members)))
+				offset := len(members)
+				if offset > protocol.NativeWinbindMaxExtra {
+					return queryError(identityquery.TooLarge, "native enumeration exceeds member payload budget")
+				}
+				binary.LittleEndian.PutUint32(row[520:], uint32(offset))
 				if command == "GETGRLST" {
 					binary.LittleEndian.PutUint32(row[516:], 0)
 					members = append(members, 0)

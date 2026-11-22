@@ -208,7 +208,7 @@ func TestEnsureDNSRespectsCanceledContextWhenOffline(t *testing.T) {
 	if err == nil {
 		t.Fatal("EnsureDNS() expected context cancellation error, got nil")
 	}
-	if err != context.Canceled {
+	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("EnsureDNS() error = %v, want %v", err, context.Canceled)
 	}
 }
@@ -235,7 +235,7 @@ func TestEnsureKRBRespectsCanceledContextWhenOffline(t *testing.T) {
 	if err == nil {
 		t.Fatal("EnsureKRB() expected context cancellation error, got nil")
 	}
-	if err != context.Canceled {
+	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("EnsureKRB() error = %v, want %v", err, context.Canceled)
 	}
 }
@@ -351,8 +351,8 @@ func TestRuntimeRevisionAndStartupMilestonesAreIndependent(t *testing.T) {
 	if d.StartupMilestones()[StateDNSReady].IsZero() {
 		t.Fatal("startup milestone lost")
 	}
-	copy := d.StartupMilestones()
-	delete(copy, StateDNSReady)
+	milestones := d.StartupMilestones()
+	delete(milestones, StateDNSReady)
 	if d.StartupMilestones()[StateDNSReady].IsZero() {
 		t.Fatal("caller mutated milestone state")
 	}

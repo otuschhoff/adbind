@@ -23,7 +23,7 @@ func fixtureRule(name string) sudorules.Rule {
 	return sudorules.Rule{Name: name, Attributes: []sudorules.Attribute{{Name: "sudoUser", Values: []string{"alice", "!bob"}}, {Name: "sudoHost", Values: []string{"ALL"}}, {Name: "sudoCommand", Values: []string{"/bin/id", "!/bin/sh"}}}}
 }
 
-func sudoResponder(t testing.TB, change func(*identityquery.Scope)) (*Responder, *identityquery.Service) {
+func sudoResponder(t testing.TB, change func(*identityquery.Scope)) *Responder {
 	t.Helper()
 	base, backend := querytest.New(t)
 	t.Cleanup(base.Retire)
@@ -55,7 +55,7 @@ func sudoResponder(t testing.TB, change func(*identityquery.Scope)) (*Responder,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r, service
+	return r
 }
 func requestBody(name string, uid uint32) []byte { return append(append(word(uid), name...), 0) }
 func call(t *testing.T, r *Responder, state *session, command uint32, body []byte) ([]byte, error) {
@@ -68,7 +68,7 @@ func call(t *testing.T, r *Responder, state *session, command uint32, body []byt
 }
 
 func TestSudoNegotiationExactLayoutsAndIdentityErrors(t *testing.T) {
-	r, _ := sudoResponder(t, nil)
+	r := sudoResponder(t, nil)
 	state := &session{}
 	reply, err := call(t, r, state, getRules, requestBody("alice", 20001))
 	if identityquery.CodeOf(err) != identityquery.InvalidRequest || binary.LittleEndian.Uint32(reply[8:]) != 0 || binary.LittleEndian.Uint32(reply[16:]) != 22 {
@@ -107,7 +107,7 @@ func TestSudoNegotiationExactLayoutsAndIdentityErrors(t *testing.T) {
 				data = data[end+1:]
 			}
 		}
-		if len(data) != 0 || len(attrs) != 4 || attrs["cn"][0] != "a" || attrs["sudoCommand"][1] != "!/bin/sh" {
+		if len(data) != 0 || len(attrs) != 4 || len(attrs["cn"]) == 0 || len(attrs["sudoCommand"]) < 2 || attrs["cn"][0] != "a" || attrs["sudoCommand"][1] != "!/bin/sh" {
 			t.Fatal("policy lost or malformed body", attrs, data)
 		}
 	}
@@ -126,7 +126,7 @@ func TestSudoNegotiationExactLayoutsAndIdentityErrors(t *testing.T) {
 	if err != nil || binary.LittleEndian.Uint32(reply[21:]) != 1 {
 		t.Fatal("defaults query", reply, err)
 	}
-	empty, _ := sudoResponder(t, func(scope *identityquery.Scope) {
+	empty := sudoResponder(t, func(scope *identityquery.Scope) {
 		scope.Sudo = func(context.Context) ([]sudorules.Rule, error) { return nil, nil }
 	})
 	reply, err = call(t, empty, &session{negotiated: true}, getRules, requestBody("alice", 20001))
@@ -136,7 +136,7 @@ func TestSudoNegotiationExactLayoutsAndIdentityErrors(t *testing.T) {
 }
 
 func TestSudoMalformedRequestsFamilyIsolationAndOperationErrnos(t *testing.T) {
-	r, _ := sudoResponder(t, func(scope *identityquery.Scope) {
+	r := sudoResponder(t, func(scope *identityquery.Scope) {
 		scope.Sudo = func(context.Context) ([]sudorules.Rule, error) {
 			t.Error("malformed request reached provider")
 			return nil, nil
@@ -159,7 +159,7 @@ func TestSudoMalformedRequestsFamilyIsolationAndOperationErrnos(t *testing.T) {
 		}
 	}
 	for code, status := range map[identityquery.Code]uint32{identityquery.InvalidMapping: 5, identityquery.Unavailable: 5, identityquery.Busy: 11, identityquery.Denied: 13, identityquery.TooLarge: 90, identityquery.Unsupported: 95, identityquery.Cancelled: 125, identityquery.Deadline: 110} {
-		r, _ := sudoResponder(t, func(scope *identityquery.Scope) {
+		r := sudoResponder(t, func(scope *identityquery.Scope) {
 			scope.Sudo = func(context.Context) ([]sudorules.Rule, error) {
 				return nil, &identityquery.Error{Code: code, Cause: errors.New("source failed")}
 			}
@@ -201,7 +201,7 @@ func TestSudoConstructionPacketBoundsAndFailedSocketMetrics(t *testing.T) {
 	if body, err := encode(valid); body != nil || identityquery.CodeOf(err) != identityquery.TooLarge {
 		t.Fatal("oversized response truncated", len(body), err)
 	}
-	r, _ := sudoResponder(t, func(scope *identityquery.Scope) {
+	r := sudoResponder(t, func(scope *identityquery.Scope) {
 		scope.Sudo = func(context.Context) ([]sudorules.Rule, error) {
 			return nil, &identityquery.Error{Code: identityquery.Denied}
 		}

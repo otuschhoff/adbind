@@ -43,7 +43,10 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 		sids = domainGroupSIDList(userSID, sids)
 	}
 
-	resp := buildSIDListResponse(req.Cmd, sids)
+	resp, err := buildSIDListResponse(req.Cmd, sids)
+	if err != nil {
+		return nil, err
+	}
 	logging.Infof("Found %d SIDs for user %s", len(sids), username)
 	return resp, nil
 }
@@ -86,7 +89,10 @@ func (h *Handler) handleGetSidAliases(req *protocol.WinbinddRequest) (*protocol.
 		return getSidAliasesEmptyResponse(req.Cmd), nil
 	}
 
-	resp := buildSIDListResponse(req.Cmd, sids)
+	resp, err := buildSIDListResponse(req.Cmd, sids)
+	if err != nil {
+		return nil, err
+	}
 	logging.Infof("Found %d SID aliases for user %s", len(sids), username)
 	return resp, nil
 }
@@ -99,7 +105,8 @@ func getSidAliasesEmptyResponse(cmd uint32) *protocol.WinbinddResponse {
 			StructVersion: 0,
 		}
 	}
-	resp := buildSIDListResponse(cmd, nil)
+	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	setSIDListCompatTrailer(resp, cmd)
 	resp.ExtraData = []byte{0}
 	return resp
 }
@@ -316,24 +323,32 @@ func (h *Handler) collectAliasSIDsFromLDAPClient(username, userSID string) []str
 	return aliases
 }
 
-func buildSIDListResponse(cmd uint32, sids []string) *protocol.WinbinddResponse {
+func buildSIDListResponse(cmd uint32, sids []string) (*protocol.WinbinddResponse, error) {
+	count, err := wireCount(len(sids))
+	if err != nil {
+		return nil, err
+	}
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 		ExtraData:     []byte(strings.Join(sids, "\n")),
 	}
-	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(sids)))
+	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
+	setSIDListCompatTrailer(resp, cmd)
+	return resp, nil
+}
+
+func setSIDListCompatTrailer(resp *protocol.WinbinddResponse, cmd uint32) {
 	switch cmd {
 	case compatWinbinddGetUserSIDs:
-		copy(resp.Data[3992:4000], getUserSIDsCompatDataTail[:])
+		copy(resp.Data[3992:4000], getUserSIDsCompatDataTail)
 	case compatWinbinddGetUserDomGroups:
-		copy(resp.Data[3992:4000], getUserDomGroupsCompatDataTail[:])
+		copy(resp.Data[3992:4000], getUserDomGroupsCompatDataTail)
 	case compatWinbinddGetSidAliases:
-		copy(resp.Data[3992:4000], getSidAliasesCompatDataTail[:])
+		copy(resp.Data[3992:4000], getSidAliasesCompatDataTail)
 	case compatWinbinddGetSidAliasesV2:
-		copy(resp.Data[3992:4000], getSidAliasesCompatV2DataTail[:])
+		copy(resp.Data[3992:4000], getSidAliasesCompatV2DataTail)
 	}
-	return resp
 }
 
 // handleLookupSid converts a Windows SID to an account name.
@@ -527,7 +542,7 @@ func (h *Handler) handleSidToXIDCompat(sid string) (*protocol.WinbinddResponse, 
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
-	copy(resp.Data[3992:4000], sidToUIDCompatDataTail[:])
+	copy(resp.Data[3992:4000], sidToUIDCompatDataTail)
 
 	if user, userErr := h.getUserBySID(sid); userErr == nil && user != nil {
 		resp.ExtraData = fmt.Appendf(nil, "U%d\n\x00", user.UID)
@@ -573,7 +588,7 @@ func getSidToUIDCompatNotFoundResponse() *protocol.WinbinddResponse {
 		StructVersion: 2,
 		ExtraData:     []byte("\n\x00"),
 	}
-	copy(resp.Data[3992:4000], sidToUIDCompatNotFoundDataTail[:])
+	copy(resp.Data[3992:4000], sidToUIDCompatNotFoundDataTail)
 	return resp
 }
 
@@ -807,30 +822,6 @@ func parseXIDToken(token string) (xidToken, bool) {
 	return xidToken{kind: kind, id: uint32(v)}, true
 }
 
-// handleAllocateUid allocates a new UID from the ID pool.
-// This is typically used when creating new users dynamically.
-// For now, we return an error as dynamic UID allocation is not supported.
-func (h *Handler) handleAllocateUid(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	logging.Infof("UID allocation requested (not supported)")
-
-	return &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_ERROR,
-		StructVersion: 2,
-	}, fmt.Errorf("dynamic UID allocation not supported")
-}
-
-// handleAllocateGid allocates a new GID from the ID pool.
-// This is typically used when creating new groups dynamically.
-// For now, we return an error as dynamic GID allocation is not supported.
-func (h *Handler) handleAllocateGid(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	logging.Infof("GID allocation requested (not supported)")
-
-	return &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_ERROR,
-		StructVersion: 2,
-	}, fmt.Errorf("dynamic GID allocation not supported")
-}
-
 func parseCmd23RIDList(req *protocol.WinbinddRequest) []uint32 {
 	if req == nil {
 		return nil
@@ -937,7 +928,7 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 		protocol.SetString(resp.Data[:], domainName)
 	}
 	if h.queries == nil {
-		copy(resp.Data[3992:4000], lookupRIDsCompatDataTail[:])
+		copy(resp.Data[3992:4000], lookupRIDsCompatDataTail)
 	}
 	resp.ExtraData = extra.Bytes()
 
@@ -953,6 +944,6 @@ func getLookupRIDsNotFoundResponse() *protocol.WinbinddResponse {
 		StructVersion: 2,
 		ExtraData:     []byte("8 (null)\n\x00"),
 	}
-	copy(resp.Data[3992:4000], lookupRIDsCompatNotFoundDataTail[:])
+	copy(resp.Data[3992:4000], lookupRIDsCompatNotFoundDataTail)
 	return resp
 }

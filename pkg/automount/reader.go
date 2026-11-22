@@ -65,6 +65,9 @@ func NewReader(cfg *config.Config, borrow BorrowSession) (*Reader, error) {
 		return nil, errors.New("automount reader requires policy and a protected session provider")
 	}
 	cfg = cfg.Snapshot()
+	if cfg == nil {
+		return nil, errors.New("automount reader requires a configuration snapshot")
+	}
 	if err := cfg.ValidatePlan(); err != nil {
 		return nil, fmt.Errorf("validate automount reader configuration: %w", err)
 	}
@@ -74,6 +77,9 @@ func NewReader(cfg *config.Config, borrow BorrowSession) (*Reader, error) {
 	}
 	if !policy.Enabled {
 		return nil, errors.New("automount reader requires enabled policy")
+	}
+	if policy.PageSize < 1 || policy.PageSize > 1000 {
+		return nil, errors.New("automount reader page size must be between 1 and 1000")
 	}
 	body, err := json.Marshal(struct {
 		Domain string
@@ -90,7 +96,7 @@ func NewReader(cfg *config.Config, borrow BorrowSession) (*Reader, error) {
 
 // Read never returns a partial snapshot. A connection loss ends this cycle;
 // another Read must acquire a new lease and start with an empty paging cookie.
-func (r *Reader) Read(ctx context.Context) (snapshot *Snapshot, err error) {
+func (r *Reader) Read(ctx context.Context) (_ *Snapshot, err error) {
 	if r == nil {
 		return nil, errors.New("automount read requires reader and context")
 	}
@@ -155,7 +161,12 @@ func (r *Reader) Read(ctx context.Context) (snapshot *Snapshot, err error) {
 	return nil, ErrUnstable
 }
 
-var snapshotAttributes = []string{"objectClass", "objectGUID", "uSNChanged", "automountMapName", "automountKey", "automountInformation", "ou", "cn", "nisMapName", "nisMapEntry"}
+func snapshotAttributes() []string {
+	return []string{
+		"objectClass", "objectGUID", "uSNChanged", "automountMapName", "automountKey",
+		"automountInformation", "ou", "cn", "nisMapName", "nisMapEntry",
+	}
+}
 
 const snapshotFilter = "(|(objectClass=automountMap)(objectClass=automount)(objectClass=nisMap)(objectClass=nisObject))"
 
@@ -214,7 +225,7 @@ func (r *Reader) scan(ctx context.Context, session Session, current func() bool)
 		control := ldap.NewControlPaging(r.pageSize)
 		control.Cookie = bytes.Clone(cookie)
 		request := ldap.NewSearchRequest(r.policy.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, r.maxObjects+1, 0, false,
-			snapshotFilter, append([]string(nil), snapshotAttributes...), []ldap.Control{control})
+			snapshotFilter, snapshotAttributes(), []ldap.Control{control})
 		result, err := search(request)
 		if err != nil {
 			return nil, err

@@ -648,19 +648,23 @@ func (h *Handler) getGroupByGIDTimed(gid uint32) (*ldapclient.GroupInfo, time.Du
 }
 
 func (h *Handler) authenticateUser(username, password string) error {
-	if h.authBackend != nil {
-		return h.authBackend.AuthenticateUser(username, password)
+	var err error
+	switch {
+	case h.authBackend != nil:
+		err = h.authBackend.AuthenticateUser(username, password)
+	case h.ldapClient != nil:
+		err = h.ldapClient.Authenticate(username, password)
+	case h.domainObj != nil:
+		err = h.domainObj.AuthenticateUser(username, password)
+	case h.adClient != nil:
+		err = h.adClient.AuthenticateUser(username, password)
+	default:
+		return fmt.Errorf("no auth backend initialized")
 	}
-	if h.ldapClient != nil {
-		return h.ldapClient.Authenticate(username, password)
+	if err != nil {
+		return fmt.Errorf("authenticate with selected backend: %w", err)
 	}
-	if h.domainObj != nil {
-		return h.domainObj.AuthenticateUser(username, password)
-	}
-	if h.adClient != nil {
-		return h.adClient.AuthenticateUser(username, password)
-	}
-	return fmt.Errorf("no auth backend initialized")
+	return nil
 }
 
 func (h *Handler) listUsers() ([]*ldapclient.UserInfo, error) {
@@ -856,25 +860,6 @@ func (h *Handler) getUserAliasSIDsBySID(sid string) ([]string, error) {
 	return sids, nil
 }
 
-func (h *Handler) getComputerSID(hostname string) (string, error) {
-	if h.queries != nil {
-		sid, err := h.queries.ComputerSID(h.readContext(), h.dnsDomain, hostname)
-		if err != nil {
-			return sid, fmt.Errorf("query computer SID: %w", err)
-		}
-		return sid, nil
-	}
-	b, err := h.backend()
-	if err != nil {
-		return "", fmt.Errorf("no domain object or AD client initialized")
-	}
-	sid, err := b.GetComputerSID(hostname)
-	if err != nil {
-		return sid, fmt.Errorf("read backend computer SID: %w", err)
-	}
-	return sid, nil
-}
-
 func (h *Handler) lookupSID(sid string) (string, int, error) {
 	if h.queries != nil {
 		account, lookupErr := h.queries.LookupSID(h.readContext(), sid)
@@ -1046,7 +1031,7 @@ func (h *Handler) HandleRequestContext(ctx context.Context, request *protocol.Wi
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start winbind request: %w", err)
 	}
 	scoped := &Handler{handlerState: h.handlerState, queries: h.queries, queryErr: h.queryErr, requestCtx: ctx, semantic: h.semantic}
 	if h.adClient != nil {

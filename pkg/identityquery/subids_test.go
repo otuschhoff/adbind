@@ -152,11 +152,12 @@ func TestSubIDProviderAndPublicationFences(t *testing.T) {
 						backend := fixtureBackend()
 						backend.ctx = ctx
 						return backend, func() error {
-							if mode == "final-retirement" {
+							switch mode {
+							case "final-retirement":
 								s.Retire()
-							} else if mode == "cancel-in-fence" {
+							case "cancel-in-fence":
 								cancel()
-							} else {
+							default:
 								return ldapattr.ErrIdentityChanged
 							}
 							return nil

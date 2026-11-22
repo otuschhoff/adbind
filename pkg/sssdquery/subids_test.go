@@ -33,9 +33,9 @@ func subIDFixture(t *testing.T) *identityquery.Service {
 			return func(context.Context) error { return nil }, nil
 		},
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
-			copy := *backend
-			copy.Context = ctx
-			return &copy, func() error { return nil }
+			scoped := *backend
+			scoped.Context = ctx
+			return &scoped, func() error { return nil }
 		},
 	}})
 	if err != nil {

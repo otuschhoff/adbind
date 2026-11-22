@@ -104,7 +104,7 @@ func sizedText(data []byte, defaultDomain bool) (string, []byte, error) {
 	return text, data[int(n):], nil
 }
 
-func parse(data []byte, host bool) (name, alias, domain string, err error) {
+func parse(data []byte, host bool) (string, string, string, error) {
 	if len(data) < 4 {
 		return "", "", "", problem(identityquery.InvalidRequest, "missing SSH flags")
 	}
@@ -112,8 +112,8 @@ func parse(data []byte, host bool) (name, alias, domain string, err error) {
 	if flags & ^uint32(3) != 0 || !host && flags&1 != 0 {
 		return "", "", "", problem(identityquery.InvalidRequest, "unsupported SSH request flags")
 	}
-	data = data[4:]
-	name, data, err = sizedText(data, false)
+	name, data, err := sizedText(data[4:], false)
+	var alias, domain string
 	if err == nil && flags&1 != 0 {
 		alias, data, err = sizedText(data, false)
 	}
@@ -123,27 +123,36 @@ func parse(data []byte, host bool) (name, alias, domain string, err error) {
 	if err == nil && len(data) != 0 {
 		err = problem(identityquery.InvalidRequest, "unexpected SSH request tail")
 	}
-	return
+	return name, alias, domain, err
 }
 
 func encode(record sshkeys.Record) ([]byte, error) {
 	size := 8
+	var keyCount uint32
 	for _, key := range record.Keys {
+		if len(record.Name) > maxBody || len(key) > maxBody {
+			return nil, problem(identityquery.TooLarge, "SSH public keys exceed packet budget")
+		}
 		n := 12 + len(record.Name) + 1 + len(key)
 		if n > maxBody-size {
 			return nil, problem(identityquery.TooLarge, "SSH public keys exceed packet budget")
 		}
 		size += n
+		keyCount++
 	}
 	data := make([]byte, 0, size)
-	data = append(data, word(uint32(len(record.Keys)))...)
+	data = append(data, word(keyCount)...)
 	data = append(data, word(0)...)
 	for _, key := range record.Keys {
+		nameSize, keySize := len(record.Name), len(key)
+		if nameSize > maxBody || keySize > maxBody {
+			return nil, problem(identityquery.TooLarge, "SSH public keys exceed packet budget")
+		}
 		data = append(data, word(0)...)
-		data = append(data, word(uint32(len(record.Name)+1))...)
+		data = append(data, word(uint32(nameSize)+1)...)
 		data = append(data, record.Name...)
 		data = append(data, 0)
-		data = append(data, word(uint32(len(key)))...)
+		data = append(data, word(uint32(keySize))...)
 		data = append(data, key...)
 	}
 	return data, nil
@@ -217,6 +226,8 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest) 
 		status = 110
 	case identityquery.Cancelled:
 		status = 125
+	case identityquery.InvalidMapping, identityquery.Ambiguous, identityquery.Unavailable, identityquery.EnumerationEnd:
+		status = 5
 	default:
 		status = 5
 	}

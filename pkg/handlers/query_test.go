@@ -127,7 +127,7 @@ func TestCompatibilityPointLookupWireParity(t *testing.T) {
 				if !bytes.Equal(got.Data[3992:], make([]byte, 8)) {
 					t.Fatal("production response acquired a replay-only tail")
 				}
-				if !bytes.Equal(old.Data[3992:], getGrGidCompatDataTail[:]) {
+				if string(old.Data[3992:]) != getGrGidCompatDataTail {
 					t.Fatal("legacy response lost its replay tail")
 				}
 				clear(old.Data[3992:])

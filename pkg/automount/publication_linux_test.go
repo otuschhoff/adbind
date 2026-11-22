@@ -468,9 +468,9 @@ func TestPublisherCredentialRevalidationAndImmutablePlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	copy := *plan
-	copy.Changes.Targets = []string{"/tampered"}
-	if _, stageErr := p.Stage(t.Context(), &copy); stageErr == nil {
+	tampered := *plan
+	tampered.Changes.Targets = []string{"/tampered"}
+	if _, stageErr := p.Stage(t.Context(), &tampered); stageErr == nil {
 		t.Fatal("mutated public plan accepted")
 	}
 	tx, err := p.Stage(t.Context(), plan)

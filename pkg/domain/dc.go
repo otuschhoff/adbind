@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"fmt"
 	"net/netip"
 	"sort"
 	"strings"
@@ -104,28 +103,4 @@ func toAdDC(dc dcrouter.DC, localSiteFQDN string) AdDC {
 		Roles:     dc.Roles,
 		LocalSite: strings.EqualFold(fqdn, localSiteFQDN),
 	}
-}
-
-func (d *Domain) getLocalSiteLDAPClient() *AdDC {
-	if d.router == nil {
-		return nil
-	}
-	dc, ok := d.router.GetLocalSiteDcWithRole(dcrouter.DCRoleLDAP)
-	if !ok {
-		return nil
-	}
-	converted := toAdDC(dc, strings.ToLower(strings.TrimSpace(dc.FQDN)))
-	return &converted
-}
-
-func (d *Domain) dcSummary(dcs []AdDC) string {
-	if len(dcs) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(dcs))
-	for _, dc := range dcs {
-		parts = append(parts, fmt.Sprintf("%s:%v", dc.FQDN, dc.IPs))
-	}
-	sort.Strings(parts)
-	return strings.Join(parts, ";")
 }

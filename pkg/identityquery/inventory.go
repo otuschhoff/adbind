@@ -53,15 +53,16 @@ func (s *Service) users(ctx context.Context, posix, complete bool) ([]*ldapattr.
 		for i, backend := range view.backends {
 			var users []*ldapattr.UserInfo
 			var err error
-			if complete {
+			switch {
+			case complete:
 				inventory, ok := backend.(CompleteInventory)
 				if !ok {
 					return nil, failure(Unsupported, errors.New("complete user inventory is unavailable"))
 				}
 				users, err = inventory.CompletePOSIXUsers()
-			} else if posix {
+			case posix:
 				users, err = backend.ListPOSIXUsers()
-			} else {
+			default:
 				users, err = backend.ListUsers()
 			}
 			if err != nil {
@@ -153,15 +154,16 @@ func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr
 		for i, backend := range view.backends {
 			var groups []*ldapattr.GroupInfo
 			var err error
-			if complete {
+			switch {
+			case complete:
 				inventory, ok := backend.(CompleteInventory)
 				if !ok {
 					return nil, failure(Unsupported, errors.New("complete group inventory is unavailable"))
 				}
 				groups, err = inventory.CompletePOSIXGroups()
-			} else if posix {
+			case posix:
 				groups, err = backend.ListPOSIXGroups()
-			} else {
+			default:
 				groups, err = backend.ListGroups()
 			}
 			if err != nil {
