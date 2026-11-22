@@ -50,6 +50,8 @@ type IdentityCapacityStats struct {
 	Builds, Hits, ScanFallbacks   uint64
 }
 
+// IdentityCapacity returns identity-index sizes for the current valid snapshot
+// and cumulative build, hit, and scan-fallback counters.
 func (d *Domain) IdentityCapacity() IdentityCapacityStats {
 	c := &d.identities
 	c.mu.Lock()

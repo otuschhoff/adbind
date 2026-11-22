@@ -8,12 +8,16 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 )
 
+// ErrStopped indicates that the domain generation has shut down.
 var ErrStopped = errors.New("domain stopped")
 
+// State describes the domain's lifecycle and current level of readiness.
 type State int
 
+// Target identifies a readiness condition to observe or wait for.
 type Target int
 
+// Domain lifecycle and readiness states.
 const (
 	StateCreated State = iota
 	StateDCRouterReady
@@ -25,6 +29,7 @@ const (
 	StateStopped
 )
 
+// Readiness targets for individual services or the whole domain.
 const (
 	TargetDNSOnline Target = iota
 	TargetKRBOnline
@@ -32,6 +37,7 @@ const (
 	TargetOnline
 )
 
+// StateSnapshot identifies a domain's state, when it was entered, and its generation.
 type StateSnapshot struct {
 	Domain     string
 	State      State
@@ -39,6 +45,8 @@ type StateSnapshot struct {
 	Generation uint64
 }
 
+// TargetSnapshot records the domain state and generation when a target was
+// observed satisfied. At is the timestamp of the recorded state.
 type TargetSnapshot struct {
 	Domain     string
 	Target     Target
@@ -85,18 +93,23 @@ func (t Target) String() string {
 	}
 }
 
+// State returns the domain's current lifecycle and readiness state.
 func (d *Domain) State() State {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
 	return d.state
 }
 
+// StateSnapshot returns a consistent view of the current state and its transition metadata.
 func (d *Domain) StateSnapshot() StateSnapshot {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
 	return StateSnapshot{Domain: d.dnsDomain, State: d.state, At: d.stateAt, Generation: d.stateGeneration}
 }
 
+// OnState registers an asynchronous callback for future transitions into state.
+// It does not replay the current state, and notifications can be dropped when
+// callback capacity is exhausted. The returned function removes the registration.
 func (d *Domain) OnState(state State, fn func(StateSnapshot)) (unsubscribe func()) {
 	if fn == nil {
 		return func() {}
@@ -122,6 +135,10 @@ func (d *Domain) OnState(state State, fn func(StateSnapshot)) (unsubscribe func(
 	}
 }
 
+// OnTarget registers an asynchronous callback for transitions that satisfy
+// target and attempts to notify it immediately if target is already satisfied.
+// Notifications can be dropped when callback capacity is exhausted. The
+// returned function removes the registration.
 func (d *Domain) OnTarget(target Target, fn func(TargetSnapshot)) (unsubscribe func()) {
 	if fn == nil {
 		return func() {}
@@ -152,6 +169,9 @@ func (d *Domain) OnTarget(target Target, fn func(TargetSnapshot)) (unsubscribe f
 	}
 }
 
+// WaitFor blocks until target is satisfied, the domain stops, or ctx ends.
+// It returns ErrStopped if it observes that the domain has stopped. A nil
+// context waits without a caller deadline or cancellation.
 func (d *Domain) WaitFor(ctx context.Context, target Target) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -373,6 +393,8 @@ func (d *Domain) dispatchHook(generation uint64, stopped bool, callback func()) 
 	}()
 }
 
+// RuntimeHealth returns the recorded health for role, or an unknown snapshot
+// if none has been recorded. A stopped generation reports stopped health.
 func (d *Domain) RuntimeHealth(role dcrouter.DCRole) dcrouter.HealthSnapshot {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
@@ -421,6 +443,8 @@ func (d *Domain) ProxyRuntimeHealth(role dcrouter.DCRole) dcrouter.HealthSnapsho
 	return result
 }
 
+// StartupMilestones returns a copy of the first recorded timestamp for each
+// startup signal, which can be recorded without a matching state transition.
 func (d *Domain) StartupMilestones() map[State]time.Time {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()

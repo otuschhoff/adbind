@@ -13,10 +13,13 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
+// GetUser looks up a user by sAMAccountName using the domain's query context.
 func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
 	return d.GetUserContext(d.queryContext(), username)
 }
 
+// GetUserContext looks up a user by sAMAccountName under ctx, checking the
+// cache before LDAP. It rejects blank usernames.
 func (d *Domain) GetUserContext(ctx context.Context, username string) (*ldapattr.UserInfo, error) {
 	if err := ldapContextError(ctx); err != nil {
 		return nil, err
@@ -45,10 +48,13 @@ func (d *Domain) GetUserContext(ctx context.Context, username string) (*ldapattr
 	return user, nil
 }
 
+// GetGroup looks up a group by sAMAccountName using the domain's query context.
 func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
 	return d.GetGroupContext(d.queryContext(), name)
 }
 
+// GetGroupContext looks up a group by sAMAccountName under ctx, checking the
+// cache before LDAP. It rejects blank group names.
 func (d *Domain) GetGroupContext(ctx context.Context, name string) (*ldapattr.GroupInfo, error) {
 	if err := ldapContextError(ctx); err != nil {
 		return nil, err

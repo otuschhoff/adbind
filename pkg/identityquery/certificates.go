@@ -23,6 +23,10 @@ func certificateFailure(err error) error {
 	}
 }
 
+// CertificateUsers returns the POSIX accounts whose directory records contain
+// an exact match for the DER certificate and whose owner DNs match those
+// records. It checks all configured domains and does not validate certificate
+// trust.
 func (s *Service) CertificateUsers(ctx context.Context, der []byte) ([]Account, error) {
 	if s == nil || ctx == nil || s.lifetime == nil {
 		return nil, failure(InvalidRequest, errors.New("certificate query requires service and context"))

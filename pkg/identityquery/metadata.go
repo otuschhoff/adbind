@@ -19,12 +19,16 @@ func (s *Service) selectDomain(selector string) (int, error) {
 	return index, nil
 }
 
+// DomainInfo identifies a configured domain by its DNS name, validated
+// NetBIOS name, and canonical SID.
 type DomainInfo struct {
 	DNSName     string
 	NetbiosName string
 	SID         string
 }
 
+// ComputerName returns the selected scope's configured NetBIOS computer name.
+// It returns Unsupported if the scope does not supply one.
 func (s *Service) ComputerName(ctx context.Context, selector string) (string, error) {
 	return execute(ctx, s, func(session) (string, error) {
 		index, err := s.selectDomain(selector)
@@ -45,6 +49,8 @@ func (s *Service) ComputerName(ctx context.Context, selector string) (string, er
 	})
 }
 
+// DomainInfo returns metadata for a configured DNS name or alias, matched
+// without regard to case. The selector may be empty for a single-scope service.
 func (s *Service) DomainInfo(ctx context.Context, selector string) (DomainInfo, error) {
 	return execute(ctx, s, func(view session) (DomainInfo, error) {
 		index, err := s.selectDomain(selector)
@@ -74,6 +80,8 @@ func (s *Service) domainInfo(view session, index int) (DomainInfo, error) {
 	return DomainInfo{DNSName: s.scopes[index].DNSName, NetbiosName: name, SID: sid}, nil
 }
 
+// DomainBySID resolves a canonicalized SID against the domain SIDs of all
+// configured scopes and rejects multiple matches.
 func (s *Service) DomainBySID(ctx context.Context, sid string) (DomainInfo, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -118,14 +126,19 @@ func (s *Service) metadata(ctx context.Context, selector string, sid bool, query
 	})
 }
 
+// NetbiosName returns the validated NetBIOS name reported by the selected
+// domain's backend, not the name or alias used to select it.
 func (s *Service) NetbiosName(ctx context.Context, selector string) (string, error) {
 	return s.metadata(ctx, selector, false, func(b Backend) (string, error) { return b.GetNetbiosName() })
 }
 
+// DomainSID returns the selected domain's SID in canonical form.
 func (s *Service) DomainSID(ctx context.Context, selector string) (string, error) {
 	return s.metadata(ctx, selector, true, func(b Backend) (string, error) { return b.GetDomainSID() })
 }
 
+// ComputerSID looks up hostname in the selected domain and canonicalizes the
+// returned SID. An empty or malformed hostname is rejected before lookup.
 func (s *Service) ComputerSID(ctx context.Context, selector, hostname string) (string, error) {
 	if hostname == "" || strings.ContainsAny(hostname, "\x00\r\n\\/@,") {
 		return "", failure(InvalidRequest, errors.New("invalid computer name"))

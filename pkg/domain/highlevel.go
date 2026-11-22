@@ -81,6 +81,8 @@ func (d *Domain) ResolveDsGetDCName(domainRequested, netbiosOverride string) (Ds
 	}, nil
 }
 
+// GetForestName returns the joined domain's forest name, preferring a non-empty
+// scanned value and falling back to LDAP.
 func (d *Domain) GetForestName() (string, error) {
 	if info, ok := d.DomainInfoSnapshot(d.dnsDomain); ok {
 		if info.ForestFetched {
@@ -98,6 +100,8 @@ func (d *Domain) GetForestName() (string, error) {
 	return client.GetForestName()
 }
 
+// GetDomainGUID returns the joined domain's GUID, preferring a non-empty
+// scanned value and falling back to LDAP.
 func (d *Domain) GetDomainGUID() (GUID, error) {
 	if info, ok := d.DomainInfoSnapshot(d.dnsDomain); ok {
 		if info.GUIDFetched {
@@ -119,6 +123,7 @@ func (d *Domain) GetDomainGUID() (GUID, error) {
 	return GUID(strings.TrimSpace(guid)), nil
 }
 
+// GetSites wraps the non-blank names from ListSites as name-only site records.
 func (d *Domain) GetSites() ([]AdSite, error) {
 	names, err := d.ListSites()
 	if err != nil {
@@ -135,6 +140,8 @@ func (d *Domain) GetSites() ([]AdSite, error) {
 	return result, nil
 }
 
+// ListSites returns site names from the joined domain's latest scan, if any,
+// or queries LDAP when no scan is recorded.
 func (d *Domain) ListSites() ([]string, error) {
 	if info, ok := d.DomainInfoSnapshot(d.dnsDomain); ok {
 		if !info.SitesLastScan.IsZero() {
@@ -150,6 +157,8 @@ func (d *Domain) ListSites() ([]string, error) {
 	return client.ListSites()
 }
 
+// GetTrustedDomainGUID resolves a trusted domain's GUID by DNS name, preferring
+// a non-empty scanned value and falling back to LDAP.
 func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (GUID, error) {
 	key := normalizeDomainKey(dnsDomain)
 	if key == "" {
@@ -176,6 +185,8 @@ func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (GUID, error) {
 	return GUID(strings.TrimSpace(guid)), nil
 }
 
+// GetTrustedDomainSites returns the named trusted domain's scanned site names,
+// or queries LDAP when no scan is recorded.
 func (d *Domain) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 	key := normalizeDomainKey(dnsDomain)
 	if key == "" {
@@ -196,6 +207,8 @@ func (d *Domain) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 	return client.GetTrustedDomainSites(key)
 }
 
+// GetDomainInfo reads a metadata snapshot and tries to fill missing GUID,
+// forest, and site data. Lookup failures can leave the result incomplete.
 func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
 	key := normalizeDomainKey(dnsDomain)
 	if key == "" {
@@ -247,6 +260,8 @@ func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
 	return info
 }
 
+// ListSiteSubnets reads site-to-subnet mappings from a selected LDAP client.
+// It returns an error if no client is available.
 func (d *Domain) ListSiteSubnets() ([]ldapclient.SiteSubnet, error) {
 	client, release := d.pickClient()
 	defer release()
@@ -256,6 +271,8 @@ func (d *Domain) ListSiteSubnets() ([]ldapclient.SiteSubnet, error) {
 	return client.ListSiteSubnets()
 }
 
+// GetSubnets converts the mappings from ListSiteSubnets to site names and CIDR
+// strings, using an empty CIDR for a missing subnet.
 func (d *Domain) GetSubnets() ([]AdSubnet, error) {
 	subnets, err := d.ListSiteSubnets()
 	if err != nil {
@@ -272,6 +289,8 @@ func (d *Domain) GetSubnets() ([]AdSubnet, error) {
 	return result, nil
 }
 
+// ListTrustedDomains queries a selected LDAP client for trusted-domain records.
+// It returns an error if no client is available.
 func (d *Domain) ListTrustedDomains() ([]ldapclient.TrustedDomainInfo, error) {
 	client, release := d.pickClient()
 	defer release()
@@ -281,10 +300,12 @@ func (d *Domain) ListTrustedDomains() ([]ldapclient.TrustedDomainInfo, error) {
 	return client.ListTrustedDomains()
 }
 
+// GetAllUsers is equivalent to ListUsers; it does not certify inventory completeness.
 func (d *Domain) GetAllUsers() ([]*ldapattr.UserInfo, error) {
 	return d.ListUsers()
 }
 
+// GetAllGroups is equivalent to ListGroups; it does not certify inventory completeness.
 func (d *Domain) GetAllGroups() ([]*ldapattr.GroupInfo, error) {
 	return d.ListGroups()
 }

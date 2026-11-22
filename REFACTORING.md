@@ -2761,6 +2761,13 @@ uncapped focused scans reported only the unchanged root SDK replacement.
 Offline command, quality-gate, and release-package tests, three shuffled
 command race runs, vet, and Windows command test compilation passed.
 
+The exported API documentation batch cleared 203 `revive` findings:
+122 in `pkg/domain` and 81 in `pkg/identityquery`. Uncapped root lint
+under the unchanged policy fell from 8,392 to 8,189 on Linux amd64 and
+from 7,008 to 6,805 on Windows amd64. Both totals still include 18
+module-directive findings. Go token comparison confirmed that the code
+and directives did not change.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

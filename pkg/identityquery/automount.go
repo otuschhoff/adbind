@@ -98,6 +98,9 @@ func (s *Service) automountMap(ctx context.Context, name string) (automountmap.M
 	return result, checks, nil
 }
 
+// AutomountByName returns the value of a case-sensitive key in a
+// case-sensitive map. All selected domains must certify coverage, and the
+// map must resolve to a single domain.
 func (s *Service) AutomountByName(ctx context.Context, name, key string) (string, error) {
 	if !automountmap.ValidText(key, automountmap.MaxKey, false) {
 		return "", failure(InvalidRequest, automountmap.ErrInvalid)
@@ -121,6 +124,9 @@ func (s *Service) AutomountByName(ctx context.Context, name, key string) (string
 	return result, nil
 }
 
+// EnumerateAutomount encodes all entries in the resolved map into a detached,
+// expiring snapshot. It returns no lease if encoding fails, the byte budget is
+// exceeded, or a source checkpoint fails revalidation.
 func (s *Service) EnumerateAutomount(ctx context.Context, name string, encode func(automountmap.Entry) ([]byte, error)) (*Enumeration, error) {
 	if encode == nil {
 		return nil, failure(InvalidRequest, errors.New("automount encoder is required"))

@@ -56,6 +56,8 @@ func (d *Domain) cachedDomainMetadata(attribute string) (string, bool, error) {
 	return value, found, nil
 }
 
+// GetNetbiosName returns the joined domain's non-empty NetBIOS name, using
+// cached metadata when present and LDAP on a cache miss.
 func (d *Domain) GetNetbiosName() (string, error) {
 	if err := ldapContextError(d.queryContext()); err != nil {
 		return "", err
@@ -85,6 +87,8 @@ func (d *Domain) GetNetbiosName() (string, error) {
 	return name, nil
 }
 
+// GetDomainSID returns the joined domain's canonical SID, using cached
+// metadata when present and LDAP on a cache miss.
 func (d *Domain) GetDomainSID() (SID, error) {
 	if err := ldapContextError(d.queryContext()); err != nil {
 		return "", err

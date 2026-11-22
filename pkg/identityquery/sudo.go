@@ -21,6 +21,9 @@ func sudoFailure(err error) error {
 	}
 }
 
+// SudoRules returns time-filtered rule candidates from the user's domain,
+// not an authorization decision. A UID mismatch returns Denied. Set defaults
+// to request defaults rather than ordinary rules.
 func (s *Service) SudoRules(ctx context.Context, name string, uid uint32, defaults bool) ([]sudorules.Rule, error) {
 	if s == nil || ctx == nil || s.lifetime == nil || uid == ^uint32(0) || !sudorules.ValidText(name, sudorules.MaxName) || strings.ContainsFunc(name, unicode.IsSpace) {
 		return nil, failure(InvalidRequest, errors.New("sudo query requires service, context and bounded user name"))

@@ -5,11 +5,14 @@ import (
 	"errors"
 )
 
+// DomainProperties holds the backend's Active Directory and native-mode flags.
 type DomainProperties struct {
 	NativeMode      bool
 	ActiveDirectory bool
 }
 
+// DomainDetails combines directory identity and mode flags with the scope's
+// configured primary-domain status.
 type DomainDetails struct {
 	DomainInfo
 	DomainProperties
@@ -20,6 +23,8 @@ type domainPropertiesBackend interface {
 	GetDomainProperties() (DomainProperties, error)
 }
 
+// DomainDetails returns the selected domain's identity, mode, and primary
+// status. It returns Unsupported if the backend cannot supply mode properties.
 func (s *Service) DomainDetails(ctx context.Context, selector string) (DomainDetails, error) {
 	return execute(ctx, s, func(view session) (DomainDetails, error) {
 		index, err := s.selectDomain(selector)

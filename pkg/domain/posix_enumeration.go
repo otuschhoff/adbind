@@ -107,6 +107,8 @@ func (d *Domain) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
 	return users, nil
 }
 
+// ListPOSIXGroups refreshes the group index as needed, then uses cached POSIX
+// group records if present or queries LDAP otherwise. It does not certify completeness.
 func (d *Domain) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 	ctx := d.queryContext()
 	if _, _, err := d.ensureListGroupsIndexFresh(); err != nil {

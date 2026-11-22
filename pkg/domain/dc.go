@@ -9,28 +9,34 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 )
 
+// GetLdapDCs returns the router's LDAP controllers, with the local-site choice first if present.
 func (d *Domain) GetLdapDCs() ([]AdDC, error) {
 	return d.getDCsForRole(dcrouter.DCRoleLDAP), nil
 }
 
+// GetKrbDCs returns the router's Kerberos controllers, with the local-site choice first if present.
 func (d *Domain) GetKrbDCs() ([]AdDC, error) {
 	return d.getDCsForRole(dcrouter.DCRoleKRB), nil
 }
 
+// GetDnsDCs returns the router's DNS controllers, with the local-site choice first if present.
 func (d *Domain) GetDnsDCs() ([]AdDC, error) {
 	return d.getDCsForRole(dcrouter.DCRoleDNS), nil
 }
 
+// GetAllDCs returns known controllers without filtering by role, with the local-site choice first if present.
 func (d *Domain) GetAllDCs() ([]AdDC, error) {
 	return d.getDCsForRole(0), nil
 }
 
+// DNSOnline reports whether the domain currently satisfies its DNS readiness target.
 func (d *Domain) DNSOnline() bool {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
 	return d.targetSatisfiedLocked(TargetDNSOnline)
 }
 
+// KRBOnline reports whether the domain currently satisfies its Kerberos readiness target.
 func (d *Domain) KRBOnline() bool {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()

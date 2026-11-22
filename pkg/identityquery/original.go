@@ -18,6 +18,9 @@ type OriginalIdentity struct {
 	DN      string
 }
 
+// OriginalIdentity resolves name as either account kind when kind is zero,
+// or as the specified User or Group. It returns the POSIX record's DN only
+// after verifying domain ownership and agreement with the account's SID.
 func (s *Service) OriginalIdentity(ctx context.Context, name string, kind Kind) (OriginalIdentity, error) {
 	if kind != 0 && kind != User && kind != Group {
 		return OriginalIdentity{}, failure(InvalidRequest, ldapattr.ErrInvalidMapping)

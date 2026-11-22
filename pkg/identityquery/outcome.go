@@ -12,8 +12,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
+// Code classifies a query outcome independently of its backend error.
 type Code string
 
+// Query outcomes distinguish success, lookup failures, and enumeration exhaustion.
 const (
 	Found          Code = "found"
 	NotFound       Code = "not_found"
@@ -30,6 +32,7 @@ const (
 	EnumerationEnd Code = "enumeration_end"
 )
 
+// Error carries an outcome code and retains the underlying cause for unwrapping.
 type Error struct {
 	Code  Code
 	Cause error
@@ -38,6 +41,9 @@ type Error struct {
 func (e *Error) Error() string { return fmt.Sprintf("identity query %s: %v", e.Code, e.Cause) }
 func (e *Error) Unwrap() error { return e.Cause }
 
+// CodeOf returns Found for nil and Unavailable for unrecognized errors.
+// Context cancellation, deadlines, and identity changes take precedence over
+// wrapped Error codes, which otherwise take precedence over backend error codes.
 func CodeOf(err error) Code {
 	if err == nil {
 		return Found

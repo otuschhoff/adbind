@@ -16,6 +16,8 @@ import (
 
 const inventoryQuerySeconds = 20
 
+// ListUsers lists eligible users using refreshed indexes and cached records.
+// Indexed results can contain only usernames; this is not a complete POSIX inventory.
 func (d *Domain) ListUsers() ([]*ldapattr.UserInfo, error) {
 	users, _, _, err := d.listUsersWithDurations()
 	return users, err
@@ -198,6 +200,8 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 	return users, nil
 }
 
+// ListGroups lists groups using refreshed indexes and cached records. Results
+// can be name-only or summaries rather than complete POSIX group records.
 func (d *Domain) ListGroups() ([]*ldapattr.GroupInfo, error) {
 	groups, _, _, err := d.listGroupsWithDurations()
 	return groups, err

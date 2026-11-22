@@ -25,12 +25,14 @@ func (s *Service) validInventoryIdentity(ctx context.Context, domain, name, sid,
 	return nil
 }
 
-// Inventories preserve the existing stateless batch API. They do not establish
-// complete directory coverage or implement set/get/end cursor leases.
+// POSIXUsers returns a stateless batch of validated POSIX users without
+// certifying complete directory coverage or creating a cursor lease.
 func (s *Service) POSIXUsers(ctx context.Context) ([]*ldapattr.UserInfo, error) {
 	return s.users(ctx, true, false)
 }
 
+// UserNames lists user names without requiring POSIX mappings. It omits root
+// and appends @domain to names when more than one scope is configured.
 func (s *Service) UserNames(ctx context.Context) ([]string, error) {
 	users, err := s.users(ctx, false, false)
 	if err != nil {
@@ -122,10 +124,14 @@ func (s *Service) users(ctx context.Context, posix, complete bool) ([]*ldapattr.
 	})
 }
 
+// POSIXGroups returns a stateless batch of validated POSIX group records with
+// resolved members. Use Enumerate for a snapshot requiring complete coverage.
 func (s *Service) POSIXGroups(ctx context.Context) ([]*ldapattr.GroupInfo, error) {
 	return s.groups(ctx, true, false)
 }
 
+// GroupNames lists group names without requiring POSIX mappings. It omits
+// root and appends @domain when more than one scope is configured.
 func (s *Service) GroupNames(ctx context.Context) ([]string, error) {
 	groups, err := s.groups(ctx, false, false)
 	if err != nil {

@@ -12,8 +12,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/nssdb"
 )
 
+// DatabaseKind identifies a directory-backed NSS database and its session cursor.
 type DatabaseKind uint8
 
+// Supported NSS database kinds.
 const (
 	ServicesDatabase DatabaseKind = iota
 	HostsDatabase
@@ -121,6 +123,8 @@ func matchesName(name, canonical string, aliases []string) bool {
 	return false
 }
 
+// ServiceByName returns the first service matching a name or alias in the selected
+// domains, ignoring case. An empty protocol matches any protocol.
 func (s *Service) ServiceByName(ctx context.Context, name, protocol string) (nssdb.Service, error) {
 	name, indexes, err := s.databaseScopes(ctx, name)
 	if err != nil {
@@ -132,6 +136,8 @@ func (s *Service) ServiceByName(ctx context.Context, name, protocol string) (nss
 	return s.findService(ctx, indexes, func(record nssdb.Service) bool { return matchesName(name, record.Name, record.Aliases) }, protocol)
 }
 
+// ServiceByPort returns the first service matching port across all configured
+// domains. Protocol matching ignores case; an empty protocol matches any.
 func (s *Service) ServiceByPort(ctx context.Context, port uint16, protocol string) (nssdb.Service, error) {
 	_, indexes, err := s.databaseScopes(ctx, "")
 	if err != nil {
@@ -156,6 +162,8 @@ func (s *Service) findService(ctx context.Context, indexes []int, match func(nss
 	return nssdb.Service{}, failure(NotFound, errors.New("service absent from complete database"))
 }
 
+// HostByName looks up a host by canonical name or alias, ignoring case.
+// A domain qualifier limits the search to that domain.
 func (s *Service) HostByName(ctx context.Context, name string) (nssdb.Host, error) {
 	name, indexes, err := s.databaseScopes(ctx, name)
 	if err != nil {
@@ -167,6 +175,8 @@ func (s *Service) HostByName(ctx context.Context, name string) (nssdb.Host, erro
 	return s.findHost(ctx, indexes, func(record nssdb.Host) bool { return matchesName(name, record.Name, record.Aliases) })
 }
 
+// HostByAddress searches all configured domains for an exact address match.
+// It rejects invalid addresses and addresses with a zone.
 func (s *Service) HostByAddress(ctx context.Context, address netip.Addr) (nssdb.Host, error) {
 	_, indexes, err := s.databaseScopes(ctx, "")
 	if err != nil {
@@ -198,6 +208,8 @@ func (s *Service) findHost(ctx context.Context, indexes []int, match func(nssdb.
 	return nssdb.Host{}, failure(NotFound, errors.New("host absent from complete directory database"))
 }
 
+// NetworkByName looks up a network by canonical name or alias, ignoring case.
+// A domain qualifier limits the search to that domain.
 func (s *Service) NetworkByName(ctx context.Context, name string) (nssdb.Network, error) {
 	name, indexes, err := s.databaseScopes(ctx, name)
 	if err != nil {
@@ -209,6 +221,8 @@ func (s *Service) NetworkByName(ctx context.Context, name string) (nssdb.Network
 	return s.findNetwork(ctx, indexes, func(record nssdb.Network) bool { return matchesName(name, record.Name, record.Aliases) })
 }
 
+// NetworkByAddress searches all configured domains for an exact IPv4 network
+// address match, not for a network containing the address.
 func (s *Service) NetworkByAddress(ctx context.Context, address netip.Addr) (nssdb.Network, error) {
 	_, indexes, err := s.databaseScopes(ctx, "")
 	if err != nil {
@@ -233,6 +247,8 @@ func (s *Service) findNetwork(ctx context.Context, indexes []int, match func(nss
 	return nssdb.Network{}, failure(NotFound, errors.New("network absent from complete directory database"))
 }
 
+// DatabaseEncoder supplies record encoders for NSS enumeration. Only the
+// callback for the requested database is required and used.
 type DatabaseEncoder struct {
 	Service func(nssdb.Service) ([]byte, error)
 	Host    func(nssdb.Host) ([]byte, error)

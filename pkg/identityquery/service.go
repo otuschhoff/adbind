@@ -44,6 +44,7 @@ type Backend interface {
 	ListPOSIXGroups() ([]*ldapattr.GroupInfo, error)
 }
 
+// Scope supplies the query backends and domain aliases for one directory domain.
 // Open binds both reads and the freshness fence to the supplied context.
 type Scope struct {
 	DNSName            string
@@ -65,6 +66,8 @@ type Scope struct {
 	Certificates       func(context.Context) ([]certmapping.Record, error)
 }
 
+// Service resolves identities and directory data across configured scopes.
+// Each service owns a query generation that can be retired.
 type Service struct {
 	scopes   []Scope
 	aliases  map[string]int
@@ -72,6 +75,9 @@ type Service struct {
 	retire   context.CancelFunc
 }
 
+// New creates a query generation without opening any backends. It requires at
+// least one valid scope and rejects cross-domain alias collisions and multiple
+// primary scopes.
 func New(scopes []Scope) (*Service, error) {
 	if len(scopes) == 0 {
 		return nil, failure(InvalidRequest, errors.New("at least one query domain is required"))
@@ -143,6 +149,8 @@ func (s *Service) parseName(name string) (string, []int, error) {
 	return account, indexes, nil
 }
 
+// QualifiedName returns name in account@DNS-domain form without looking it up.
+// An existing qualifier must select the same scope as selector.
 func (s *Service) QualifiedName(selector, name string) (string, error) {
 	domain, err := s.selectDomain(selector)
 	if err != nil {
@@ -391,6 +399,8 @@ func (s *Service) userName(view session, name string) (*ldapattr.UserInfo, int, 
 	return user, owner, err
 }
 
+// UserByName returns a POSIX user with its owning DNS domain after verifying
+// the UID mapping. Unqualified names must resolve uniquely across scopes.
 func (s *Service) UserByName(ctx context.Context, name string) (*ldapattr.UserInfo, error) {
 	return execute(ctx, s, func(view session) (*ldapattr.UserInfo, error) {
 		user, owner, err := s.userName(view, name)
@@ -403,6 +413,8 @@ func (s *Service) UserByName(ctx context.Context, name string) (*ldapattr.UserIn
 	})
 }
 
+// UserByUID resolves a valid POSIX UID across scopes and checks the reverse
+// name mapping before returning the user with its owning DNS domain.
 func (s *Service) UserByUID(ctx context.Context, uid uint32) (*ldapattr.UserInfo, error) {
 	return execute(ctx, s, func(view session) (*ldapattr.UserInfo, error) {
 		if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
@@ -507,6 +519,8 @@ func (s *Service) groupName(view session, name string) (*ldapattr.GroupInfo, int
 	return group, owner, nil
 }
 
+// GroupByName resolves a POSIX group by qualified or unqualified name, checks
+// the GID mapping, and returns the group with its resolved member names.
 func (s *Service) GroupByName(ctx context.Context, name string) (*ldapattr.GroupInfo, error) {
 	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
 		group, owner, err := s.groupName(view, name)
@@ -517,10 +531,14 @@ func (s *Service) GroupByName(ctx context.Context, name string) (*ldapattr.Group
 	})
 }
 
+// GroupByGID resolves a POSIX GID across scopes, verifies the reverse name
+// mapping, and returns the group with its resolved member names.
 func (s *Service) GroupByGID(ctx context.Context, gid uint32) (*ldapattr.GroupInfo, error) {
 	return s.groupByGID(ctx, gid, 0)
 }
 
+// GroupByGIDBounded is like GroupByGID but requires a positive maxMembers.
+// It returns TooLarge if the raw membership exceeds that bound before resolution.
 func (s *Service) GroupByGIDBounded(ctx context.Context, gid uint32, maxMembers int) (*ldapattr.GroupInfo, error) {
 	if maxMembers <= 0 {
 		return nil, failure(InvalidRequest, errors.New("positive member bound is required"))
@@ -554,16 +572,23 @@ func (s *Service) groupByGID(ctx context.Context, gid uint32, maxMembers int) (*
 	})
 }
 
+// Membership holds a POSIX user, its primary GID, and distinct supplementary
+// GIDs that exclude the primary GID.
 type Membership struct {
 	User          ldapattr.UserInfo
 	Primary       uint32
 	Supplementary []uint32
 }
 
+// Groups resolves the named user's primary and supplementary group IDs,
+// verifying that each GID resolves before returning the membership.
 func (s *Service) Groups(ctx context.Context, name string) (*Membership, error) {
 	return s.groupMembership(ctx, name, 0)
 }
 
+// GroupsBounded is like Groups but requires a positive maxGroups. It returns
+// TooLarge if either the raw backend list or the distinct GIDs including the
+// primary GID exceed that bound.
 func (s *Service) GroupsBounded(ctx context.Context, name string, maxGroups int) (*Membership, error) {
 	if maxGroups <= 0 {
 		return nil, failure(InvalidRequest, errors.New("positive group bound is required"))

@@ -174,20 +174,28 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	return d, nil
 }
 
+// Infrastructure holds the local DNS and Kerberos services that started successfully.
+// Either service may be nil if its listener could not start.
 type Infrastructure struct {
 	DNS      *dns.ResolverService
 	Kerberos *krb5.ProxyService
 }
 
+// StartInfrastructureFromApp starts legacy runtime infrastructure using the default forwarders.
 func StartInfrastructureFromApp(cfg *config.Config, opts BootstrapOptions) (*Infrastructure, error) {
 	return StartInfrastructureWithForwarders(cfg, opts, InfrastructureForwarders{})
 }
 
+// InfrastructureForwarders optionally override DNS and Kerberos request forwarding.
+// A nil function leaves that protocol's default forwarding in place.
 type InfrastructureForwarders struct {
 	DNS      func(context.Context, []byte) ([]byte, error)
 	Kerberos func(context.Context, []byte, string) ([]byte, string, string, error)
 }
 
+// StartInfrastructureWithForwarders configures the legacy runtime's caches and
+// starts its loopback DNS and Kerberos listeners. Configuration errors are
+// returned; listener failures are logged and do not prevent partial startup.
 func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions, forwarders InfrastructureForwarders) (*Infrastructure, error) {
 	if cfg == nil {
 		return nil, errors.New("infrastructure requires configuration")
@@ -237,6 +245,7 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	return infrastructure, nil
 }
 
+// Close stops each non-nil service and joins any shutdown errors.
 func (infrastructure *Infrastructure) Close() error {
 	var failures []error
 	if infrastructure.DNS != nil {
@@ -248,10 +257,13 @@ func (infrastructure *Infrastructure) Close() error {
 	return errors.Join(failures...)
 }
 
+// LDAPDialer returns a context-aware dialer for the given controller's directory endpoints.
 func LDAPDialer(dc dcrouter.DC) ldapclient.ContextDialer {
 	return directoryDialer{dc: toAdDC(dc, "")}
 }
 
+// StartGenerationFromApp adopts a probed LDAP client in an isolated generation
+// for the legacy runtime. It returns nil without error when domain use is disabled.
 func StartGenerationFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions, client *ldapclient.ADClient) (*Domain, error) {
 	if cfg != nil {
 		if cfg.Profile() == config.WindowsProxyProfile {

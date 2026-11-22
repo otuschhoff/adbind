@@ -21,6 +21,9 @@ func subIDFailure(err error) error {
 	}
 }
 
+// SubIDRanges returns the provisioned subordinate UID and GID ranges for
+// the named POSIX user, matched by owner DN. It checks for allocation
+// collisions across all configured sources, even for a qualified name.
 func (s *Service) SubIDRanges(ctx context.Context, name string) (subidranges.Record, error) {
 	var empty subidranges.Record
 	if s == nil || ctx == nil || s.lifetime == nil || !subidranges.ValidOwnerName(name) {
