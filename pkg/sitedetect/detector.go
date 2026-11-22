@@ -1,3 +1,5 @@
+// Package sitedetect parses Active Directory site records and matches IPv4
+// addresses to sites using subnet mappings.
 package sitedetect
 
 import (
@@ -114,7 +116,7 @@ func ParseSubnets(subnetEntries []map[string]string) []SiteSubnet {
 	return results
 }
 
-// SortsiteNames orders a slice of site names lexicographically.
+// SortSiteNames orders site names lexicographically in place.
 func SortSiteNames(sites []string) {
 	sort.Strings(sites)
 }

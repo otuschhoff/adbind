@@ -2721,6 +2721,9 @@ and Windows amd64. Offline tests verify normalized input, no discovery
 for empty domains, and preservation of the router error text and cause.
 Focused race tests, vet, and Windows test compilation passed.
 
+The `pkg/sitedetect` batch cleared two documentation findings on Linux
+and Windows amd64 without changing site detection or sorting behavior.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
