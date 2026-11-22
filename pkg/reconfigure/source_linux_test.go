@@ -86,8 +86,12 @@ func TestLinuxFileSourceValidatesPrivateIdentityAndRotation(t *testing.T) {
 			t.Fatal("excessive keytab permissions accepted", mode)
 		}
 	}
-	os.Chmod(key, 0o600)
-	os.WriteFile(path, []byte(strings.Replace(body, "MACHINE$@EXAMPLE.TEST", "OTHER$@EXAMPLE.TEST", 1)), 0o600)
+	if chmodErr := os.Chmod(key, 0o600); chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
+	if writeErr := os.WriteFile(path, []byte(strings.Replace(body, "MACHINE$@EXAMPLE.TEST", "OTHER$@EXAMPLE.TEST", 1)), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	writeWindowsTestKeytab(t, key, "OTHER$", "synthetic-third")
 	replacement, err := source(t.Context())
 	if err != nil {
@@ -102,16 +106,24 @@ func TestLinuxSourceTracksEnabledTLSAndRejectsRedirectedInputs(t *testing.T) {
 	path, key, body := linuxSourceFixture(t)
 	root := filepath.Dir(path)
 	certificate, private := filepath.Join(root, "server.pem"), filepath.Join(root, "server-key.pem")
-	os.WriteFile(certificate, []byte("synthetic-public-certificate-1"), 0o644)
-	os.WriteFile(private, []byte("synthetic-private-key-1"), 0o600)
+	if writeErr := os.WriteFile(certificate, []byte("synthetic-public-certificate-1"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	if writeErr := os.WriteFile(private, []byte("synthetic-private-key-1"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	body += fmt.Sprintf("listeners: {ldap: {enabled: true, tls_certificate: '%s', tls_private_key: '%s'}}\n", certificate, private)
-	os.WriteFile(path, []byte(body), 0o600)
+	if writeErr := os.WriteFile(path, []byte(body), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	source := LinuxFileSource(path, nil, nil)
 	first, err := source(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(certificate, []byte("synthetic-public-certificate-2"), 0o644)
+	if writeErr := os.WriteFile(certificate, []byte("synthetic-public-certificate-2"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	second, err := source(t.Context())
 	if err != nil || first.RestartFingerprint == second.RestartFingerprint {
 		t.Fatal("listener certificate replacement was not restart-only", err)
@@ -120,7 +132,9 @@ func TestLinuxSourceTracksEnabledTLSAndRejectsRedirectedInputs(t *testing.T) {
 	if err := os.Symlink(key, redirect); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(path, []byte(strings.Replace(body, key, redirect, 1)), 0o600)
+	if writeErr := os.WriteFile(path, []byte(strings.Replace(body, key, redirect, 1)), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	if _, err := source(context.Background()); err == nil {
 		t.Fatal("redirected machine input accepted")
 	}

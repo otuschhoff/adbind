@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"path/filepath"
 	"testing"
@@ -21,18 +22,33 @@ func unixPair(t *testing.T) (*net.UnixConn, *net.UnixConn) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer closeLifecycleFixture(t, listener)
 	client, err := net.DialUnix("unix", nil, listener.Addr().(*net.UnixAddr))
 	if err != nil {
 		t.Fatal(err)
 	}
 	server, err := listener.AcceptUnix()
 	if err != nil {
-		client.Close()
+		closeLifecycleFixture(t, client)
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { client.Close(); server.Close() })
+	t.Cleanup(func() {
+		closeLifecycleFixture(t, client)
+		closeLifecycleFixture(t, server)
+	})
 	return server, client
+}
+
+func closeLifecycleFixture(t *testing.T, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Error(err)
+	}
+}
+
+type lifecycleResult struct {
+	serveErr error
+	closeErr error
 }
 
 func TestUserDBUnixDisconnectHalfCloseAndRequestDeadline(t *testing.T) {
@@ -59,8 +75,8 @@ func TestUserDBUnixDisconnectHalfCloseAndRequestDeadline(t *testing.T) {
 			if scenario == "idle" {
 				r.limits.IOTimeout = 30 * time.Millisecond
 			}
-			done := make(chan error, 1)
-			go func() { defer server.Close(); done <- r.Serve(ctx, server) }()
+			done := make(chan lifecycleResult, 1)
+			go func() { done <- lifecycleResult{serveErr: r.Serve(ctx, server), closeErr: server.Close()} }()
 			if scenario != "idle" {
 				if _, err := client.Write([]byte(`{"method":"io.systemd.UserDatabase.GetUserRecord","parameters":{` + serviceParameter + `,"uid":20001}}` + "\x00")); err != nil {
 					t.Fatal(err)
@@ -73,7 +89,9 @@ func TestUserDBUnixDisconnectHalfCloseAndRequestDeadline(t *testing.T) {
 			}
 			switch scenario {
 			case "disconnect":
-				client.Close()
+				if closeErr := client.Close(); closeErr != nil {
+					t.Fatal(closeErr)
+				}
 			case "parent":
 				cancel()
 			case "half-close":
@@ -87,7 +105,11 @@ func TestUserDBUnixDisconnectHalfCloseAndRequestDeadline(t *testing.T) {
 				}
 			}
 			select {
-			case err := <-done:
+			case result := <-done:
+				if result.closeErr != nil && !errors.Is(result.closeErr, net.ErrClosed) {
+					t.Error("close server connection:", result.closeErr)
+				}
+				err := result.serveErr
 				switch scenario {
 				case "half-close":
 					if err != nil {
@@ -119,17 +141,21 @@ func TestUserDBRequestDeadlineIncludesBlockedWrite(t *testing.T) {
 	r.limits.RequestTimeout = 30 * time.Millisecond
 	r.limits.IOTimeout = time.Second
 	server, client := net.Pipe()
-	defer client.Close()
+	defer closeLifecycleFixture(t, client)
 	if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { defer server.Close(); done <- r.Serve(t.Context(), server) }()
+	done := make(chan lifecycleResult, 1)
+	go func() { done <- lifecycleResult{serveErr: r.Serve(t.Context(), server), closeErr: server.Close()} }()
 	if _, err := client.Write([]byte(`{"method":"io.systemd.UserDatabase.GetUserRecord","parameters":{` + serviceParameter + `,"uid":20001}}` + "\x00")); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case err := <-done:
+	case result := <-done:
+		if result.closeErr != nil && !errors.Is(result.closeErr, net.ErrClosed) {
+			t.Error("close server connection:", result.closeErr)
+		}
+		err := result.serveErr
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal("write escaped request deadline", err)
 		}

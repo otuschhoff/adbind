@@ -103,8 +103,8 @@ func TestQueryEndpointPermanentAcceptFailureCancelsWholeSet(t *testing.T) {
 
 func TestQueryPeerRequiresKernelUnixCredentials(t *testing.T) {
 	left, right := net.Pipe()
-	defer left.Close()
-	defer right.Close()
+	defer closeSocketFixture(t, left)
+	defer closeSocketFixture(t, right)
 	if _, err := queryPeer(left); err == nil {
 		t.Fatal("accepted non-kernel peer metadata")
 	}
@@ -119,7 +119,9 @@ func TestQueryEndpointsRejectNilActivationWithoutPanic(t *testing.T) {
 	for _, listener := range []net.Listener{nil, (*net.UnixListener)(nil)} {
 		set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, map[string]net.Listener{"missing": listener})
 		if err == nil {
-			set.Stop()
+			if stopErr := set.Stop(); stopErr != nil {
+				t.Error(stopErr)
+			}
 			t.Fatal("nil activation was accepted")
 		}
 	}

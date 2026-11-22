@@ -211,7 +211,7 @@ func TestLinuxRuntimeCombinations(t *testing.T) {
 				if err != nil {
 					t.Fatal("enabled winbind unavailable", err)
 				}
-				conn.Close()
+				closeLinuxFixture(t, conn)
 			}
 			if pair[1] {
 				waitLinux(t, func() bool {
@@ -231,7 +231,7 @@ func TestLinuxRuntimeCombinations(t *testing.T) {
 				if err := client.UnauthenticatedBind(""); err != nil {
 					t.Fatal("pending LDAP boundary does not speak LDAP", err)
 				}
-				client.Close()
+				closeLinuxFixture(t, client)
 				if engine.Snapshot().DirectoryReady || engine.Snapshot().Readiness == "ready" {
 					t.Fatal("a boundary without a backend was reported directory-ready")
 				}
@@ -272,7 +272,7 @@ func TestLinuxRuntimeOutageReloadAndSessionRetirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer closeLinuxFixture(t, client)
 	client.SetTimeout(time.Second)
 	if err := client.UnauthenticatedBind(""); err != nil {
 		t.Fatal(err)
@@ -319,7 +319,7 @@ func TestLinuxRuntimeShutdownRetainsOwnershipUntilDisposal(t *testing.T) {
 	}
 	<-entered
 	if lock, err := lockLinuxInstance(engine.state); err == nil {
-		lock.Close()
+		closeLinuxFixture(t, lock)
 		t.Fatal("failed drain released private instance ownership")
 	}
 }
@@ -332,24 +332,28 @@ func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	if second, lockLinuxInstanceErr := lockLinuxInstance(state); lockLinuxInstanceErr == nil {
-		second.Close()
+		closeLinuxFixture(t, second)
 		t.Fatal("duplicate instance lock accepted")
 	}
-	first.Close()
+	closeLinuxFixture(t, first)
 	for _, mode := range []os.FileMode{0o755, 0o777} {
-		os.Chmod(state, mode)
+		if chmodErr := os.Chmod(state, mode); chmodErr != nil {
+			t.Fatal(chmodErr)
+		}
 		if lock, lockLinuxInstanceErr := lockLinuxInstance(state); lockLinuxInstanceErr == nil {
-			lock.Close()
+			closeLinuxFixture(t, lock)
 			t.Fatal("non-private state accepted")
 		}
 	}
-	os.Chmod(state, 0o700)
+	if chmodErr := os.Chmod(state, 0o700); chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
 	redirect := filepath.Join(root, "redirect")
 	if symlinkErr := os.Symlink(state, redirect); symlinkErr != nil {
 		t.Fatal(symlinkErr)
 	}
 	if lock, lockLinuxInstanceErr := lockLinuxInstance(redirect); lockLinuxInstanceErr == nil {
-		lock.Close()
+		closeLinuxFixture(t, lock)
 		t.Fatal("redirected state accepted")
 	}
 	path := filepath.Join(root, "pipe")
@@ -357,13 +361,15 @@ func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer firstSocket.Close()
+	defer closeLinuxFixture(t, firstSocket)
 	endpoints := []server.QueryEndpoint{{
 		Name: config.LegacyQueryEndpoint, Kind: "winbind", Path: path, Mode: 0o666, Legacy: true,
 		Adapter: server.QueryAdapter{ConnectionBytes: 1, Serve: func(context.Context, net.Conn) error { return nil }},
 	}}
 	if duplicate, err := server.PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil {
-		duplicate.Stop()
+		if stopErr := duplicate.Stop(); stopErr != nil {
+			t.Error(stopErr)
+		}
 		t.Fatal("existing socket ownership displaced")
 	}
 }

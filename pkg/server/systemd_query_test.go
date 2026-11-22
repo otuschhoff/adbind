@@ -45,7 +45,7 @@ func TestSystemdQueryActivationDescriptors(t *testing.T) {
 			t.Fatal("ownership guard was not acquired")
 		}
 		if guard != nil {
-			defer guard.Close()
+			defer closeSocketFixture(t, guard)
 			if _, statErr := guard.Stat(); statErr != nil {
 				t.Fatal("activation consumed the guard's descriptor", statErr)
 			}
@@ -88,13 +88,13 @@ func TestSystemdQueryActivationDescriptors(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { listener.Close() })
+				t.Cleanup(func() { closeSocketFixture(t, listener) })
 				files[index], err = listener.File()
 				if err != nil {
 					t.Fatal(err)
 				}
 				file := files[index]
-				t.Cleanup(func() { file.Close() })
+				t.Cleanup(func() { closeSocketFixture(t, file) })
 			}
 			names, count, unnamed := "first:second", 2, false
 			switch variant {
@@ -118,12 +118,12 @@ func TestSystemdQueryActivationDescriptors(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { tcp.Close() })
+				t.Cleanup(func() { closeSocketFixture(t, tcp) })
 				file, err := tcp.File()
 				if err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { file.Close() })
+				t.Cleanup(func() { closeSocketFixture(t, file) })
 				files[1] = file
 			case "not-listening":
 				fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
@@ -131,7 +131,7 @@ func TestSystemdQueryActivationDescriptors(t *testing.T) {
 					t.Fatal(err)
 				}
 				file := os.NewFile(uintptr(fd), "not-listening")
-				t.Cleanup(func() { file.Close() })
+				t.Cleanup(func() { closeSocketFixture(t, file) })
 				files[1] = file
 			case "duplicate-fd":
 				files[1] = files[0]

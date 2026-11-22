@@ -23,18 +23,33 @@ func unixPair(t *testing.T) (*net.UnixConn, *net.UnixConn) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer closeLifecycleFixture(t, listener)
 	client, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	server, err := listener.AcceptUnix()
 	if err != nil {
-		client.Close()
+		closeLifecycleFixture(t, client)
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { client.Close(); server.Close() })
+	t.Cleanup(func() {
+		closeLifecycleFixture(t, client)
+		closeLifecycleFixture(t, server)
+	})
 	return server, client
+}
+
+func closeLifecycleFixture(t *testing.T, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Error(err)
+	}
+}
+
+type lifecycleResult struct {
+	serveErr error
+	closeErr error
 }
 
 func TestNSLCDPeerCloseAndLifecycleCancelBlockedProvider(t *testing.T) {
@@ -56,19 +71,25 @@ func TestNSLCDPeerCloseAndLifecycleCancelBlockedProvider(t *testing.T) {
 			server, client := unixPair(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			done := make(chan error, 1)
-			go func() { defer server.Close(); done <- r.Serve(ctx, server) }()
+			done := make(chan lifecycleResult, 1)
+			go func() { done <- lifecycleResult{serveErr: r.Serve(ctx, server), closeErr: server.Close()} }()
 			if _, err := client.Write(requestBytes(0x80001, text("alice"))); err != nil {
 				t.Fatal(err)
 			}
 			<-entered
 			if mode == "peer-close" {
-				client.Close()
+				if closeErr := client.Close(); closeErr != nil {
+					t.Fatal(closeErr)
+				}
 			} else if mode == "parent-cancel" {
 				cancel()
 			}
 			select {
-			case err := <-done:
+			case result := <-done:
+				if result.closeErr != nil && !errors.Is(result.closeErr, net.ErrClosed) {
+					t.Error("close server connection:", result.closeErr)
+				}
+				err := result.serveErr
 				if mode == "request-deadline" && !errors.Is(err, context.DeadlineExceeded) ||
 					mode != "request-deadline" && !errors.Is(err, context.Canceled) {
 					t.Fatal("blocked generation did not observe cancellation", err)
@@ -85,7 +106,7 @@ func TestNSLCDHalfClosePreservesReplyAndPipeliningDoesNotRepeat(t *testing.T) {
 	for _, pipeline := range []bool{false, true} {
 		server, client := unixPair(t)
 		done := make(chan error, 1)
-		go func() { defer server.Close(); done <- r.Serve(context.Background(), server) }()
+		go func() { done <- errors.Join(r.Serve(context.Background(), server), server.Close()) }()
 		query := requestBytes(0x80001, text("alice"))
 		if pipeline {
 			query = append(query, requestBytes(0x80001, text("bob"))...)
@@ -103,6 +124,8 @@ func TestNSLCDHalfClosePreservesReplyAndPipeliningDoesNotRepeat(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		client.Close()
+		if closeErr := client.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
 	}
 }

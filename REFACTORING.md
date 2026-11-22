@@ -100,6 +100,19 @@ the existing local SDK replacement causes variable `gomoddirectives`
 reporting, excluded from source counts. No per-file analyzer count increased.
 The broader lint backlog and baseline DNS contract failure remain open; no
 live AD operations were performed.
+The next Linux fixture-lifecycle batch removes **190 source analyzer
+occurrences**: 109 `errcheck` and 81 `gosec` G104 reports. These categories
+overlap at many sites and are not 190 independent defects. Query, runtime and
+configuration fixtures now check socket, process, file and shutdown errors;
+process exit and output-close errors remain separate. Linux source findings
+fall from 4,912 to 4,722; raw findings fall from 4,933 to 4,746, with the
+difference attributable to variable `gomoddirectives` reports for the
+existing local SDK replacement. No per-file analyzer count increased. The
+Windows source inventory remains 3,964 because the changed fixtures are
+Linux-specific. Affected-package normal and race tests and vet pass; Windows
+tests cross-compile but were not executed natively. No production behavior or
+live AD operations changed. The wider lint backlog and baseline DNS contract
+failure remain open.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

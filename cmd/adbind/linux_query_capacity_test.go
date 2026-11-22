@@ -158,6 +158,13 @@ func (c *capacityClient) close() error {
 	return err
 }
 
+func closeCapacityClient(t testing.TB, client *capacityClient) {
+	t.Helper()
+	if err := client.close(); err != nil {
+		t.Error(err)
+	}
+}
+
 func (c *capacityClient) connect() error {
 	if c.conn != nil {
 		return nil
@@ -627,7 +634,7 @@ func TestLinuxQueryCapacityScenarios(t *testing.T) {
 	for _, kind := range capacityKinds {
 		t.Run(kind, func(t *testing.T) {
 			client := f.client(kind)
-			t.Cleanup(func() { client.close() })
+			t.Cleanup(func() { closeCapacityClient(t, client) })
 			for _, group := range []bool{false, true} {
 				if _, err := client.lookup(group, 32, f.generation.Load()); err != nil {
 					t.Fatal(err)
@@ -688,11 +695,11 @@ func TestLinuxQueryCapacityScenarios(t *testing.T) {
 				}
 			}
 			f.unavailable.Store(false)
-			client.close()
+			closeCapacityClient(t, client)
 			if _, err := client.lookup(false, 32, f.generation.Load()); err != nil {
 				t.Fatal("source did not recover", err)
 			}
-			client.close()
+			closeCapacityClient(t, client)
 			waitLinux(t, func() bool {
 				usage := f.engine.observation().Admission
 				return usage.Connections == 0 && usage.Workers == 0 && usage.ReservedBytes == 0
@@ -720,7 +727,7 @@ func TestLinuxQueryCapacityAggregateLimits(t *testing.T) {
 			var clients []*capacityClient
 			t.Cleanup(func() {
 				for _, client := range clients {
-					client.close()
+					closeCapacityClient(t, client)
 				}
 			})
 			for _, kind := range capacityKinds {
@@ -745,7 +752,9 @@ func TestLinuxQueryCapacityAggregateLimits(t *testing.T) {
 				}
 				var byte [1]byte
 				n, err := conn.Read(byte[:])
-				conn.Close()
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Fatal(closeErr)
+				}
 				if n != 0 || err != io.EOF {
 					t.Fatal("overload was queued or became a wire response", kind, n, err)
 				}
@@ -757,7 +766,7 @@ func TestLinuxQueryCapacityAggregateLimits(t *testing.T) {
 				t.Fatal("aggregate limits or rejection-before-provider invariant failed", before, after, f.calls.Load())
 			}
 			for _, client := range clients {
-				client.close()
+				closeCapacityClient(t, client)
 			}
 			waitLinux(t, func() bool { return f.engine.observation().Admission.Workers == 0 }, "overload release")
 			for _, kind := range capacityKinds {
@@ -765,7 +774,7 @@ func TestLinuxQueryCapacityAggregateLimits(t *testing.T) {
 				if _, err := client.lookup(false, 2, f.generation.Load()); err != nil {
 					t.Fatal("overload poisoned subsequent requests", kind, err)
 				}
-				client.close()
+				closeCapacityClient(t, client)
 				waitLinux(t, func() bool { return f.engine.observation().Admission.Workers == 0 }, "capacity recovery credit")
 			}
 		})
@@ -788,7 +797,7 @@ func TestLinuxQueryCapacityRefreshAndShutdownDuringWork(t *testing.T) {
 			var clients []*capacityClient
 			t.Cleanup(func() {
 				for _, client := range clients {
-					client.close()
+					closeCapacityClient(t, client)
 				}
 			})
 			for _, kind := range capacityKinds {
@@ -802,7 +811,7 @@ func TestLinuxQueryCapacityRefreshAndShutdownDuringWork(t *testing.T) {
 			switch action {
 			case "disconnect":
 				for _, client := range clients {
-					client.close()
+					closeCapacityClient(t, client)
 				}
 			case "refresh":
 				if err := f.refresh(t.Context()); err != nil {
@@ -838,7 +847,7 @@ func TestLinuxQueryCapacityRefreshAndShutdownDuringWork(t *testing.T) {
 							t.Fatal("canceled nslcd source published partial output", action, reply)
 						}
 					}
-					client.close()
+					closeCapacityClient(t, client)
 				}
 			}
 			f.gate.Store(nil)
@@ -852,7 +861,7 @@ func TestLinuxQueryCapacityRefreshAndShutdownDuringWork(t *testing.T) {
 					if _, err := client.lookup(false, 2, f.generation.Load()); err != nil {
 						t.Fatal("cancellation poisoned source or admission", kind, err)
 					}
-					client.close()
+					closeCapacityClient(t, client)
 				}
 			}
 		})
@@ -891,7 +900,8 @@ func TestLinuxQueryCapacityRepeatedMixedWork(t *testing.T) {
 	for _, kind := range capacityKinds {
 		go func() {
 			client := f.client(kind)
-			defer client.close()
+			var resultErr error
+			defer func() { results <- errors.Join(resultErr, client.close()) }()
 			<-start
 			for index := range 16 {
 				var err error
@@ -901,15 +911,10 @@ func TestLinuxQueryCapacityRepeatedMixedWork(t *testing.T) {
 					_, err = client.lookup(index%4 == 2, 32, f.generation.Load())
 				}
 				if err != nil {
-					results <- fmt.Errorf("%s cycle %d: %w", kind, index, err)
+					resultErr = fmt.Errorf("%s cycle %d: %w", kind, index, err)
 					return
 				}
 			}
-			if err := client.close(); err != nil {
-				results <- err
-				return
-			}
-			results <- nil
 		}()
 	}
 	close(start)
@@ -936,7 +941,7 @@ func TestLinuxQueryCapacitySlowReaderIsolation(t *testing.T) {
 	f := newCapacityRuntimeWithPayload(t, capacityKinds, 384, 990, capacityLimits())
 	probe := f.client("userdb")
 	size, err := probe.enumerate(384)
-	probe.close()
+	closeCapacityClient(t, probe)
 	if err != nil || size < 384<<10 || size > protocol.UserDBMaxResponse {
 		t.Fatal("slow-reader fixture did not produce a complete near-capacity stream", size, err)
 	}
@@ -946,7 +951,7 @@ func TestLinuxQueryCapacitySlowReaderIsolation(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			before := f.calls.Load()
 			slow := f.client("userdb")
-			defer slow.close()
+			defer closeCapacityClient(t, slow)
 			if err := slow.send("all", 0); err != nil {
 				t.Fatal(err)
 			}
@@ -954,7 +959,7 @@ func TestLinuxQueryCapacitySlowReaderIsolation(t *testing.T) {
 			for _, kind := range capacityKinds[:3] {
 				client := f.client(kind)
 				_, err := client.lookup(false, 384, f.generation.Load())
-				client.close()
+				closeCapacityClient(t, client)
 				if err != nil {
 					t.Fatal("slow reader blocked an unrelated adapter", kind, err)
 				}
@@ -1009,7 +1014,7 @@ func BenchmarkQueryCapacityParallel(b *testing.B) {
 	for worker, kind := range capacityKinds {
 		workers.Go(func() {
 			client := f.client(kind)
-			defer client.close()
+			defer closeCapacityClient(b, client)
 			for index := worker; index < b.N; index += len(capacityKinds) {
 				start := time.Now()
 				size, clientLookupErr := client.lookup(false, 16, f.generation.Load())
@@ -1071,7 +1076,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			b.Run(kind+"/"+scenario.name, func(b *testing.B) {
 				f := newCapacityRuntime(b, []string{kind}, scenario.records, capacityLimits())
 				client := f.client(kind)
-				defer client.close()
+				defer closeCapacityClient(b, client)
 				if _, err := client.lookup(false, scenario.records, f.generation.Load()); err != nil {
 					b.Fatal(err)
 				}
