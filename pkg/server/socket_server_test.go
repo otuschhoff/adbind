@@ -29,6 +29,13 @@ type mockHandler struct {
 	handleFunc func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
 }
 
+func closeSocketFixture(t *testing.T, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Error(err)
+	}
+}
+
 func TestLegacySocketFrameIOBoundaries(t *testing.T) {
 	t.Parallel()
 
@@ -202,14 +209,24 @@ func TestNativeDeclaredExtraDataAtSocket(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer service.Stop()
-			go service.Start()
+			stopped := make(chan error, 1)
+			go func() { stopped <- service.Start() }()
+			t.Cleanup(func() {
+				if stopErr := service.Stop(); stopErr != nil {
+					t.Error(stopErr)
+				}
+				if startErr := <-stopped; startErr != nil {
+					t.Error(startErr)
+				}
+			})
 			client, err := net.Dial("unix", listener.Addr().String())
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer client.Close()
-			client.SetDeadline(time.Now().Add(time.Second))
+			defer closeSocketFixture(t, client)
+			if deadlineErr := client.SetDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+				t.Fatal(deadlineErr)
+			}
 			packet := make([]byte, size+3)
 			binary.LittleEndian.PutUint32(packet, size)
 			_, offset, _ := protocol.NativeRequestLayout(size)
@@ -249,19 +266,28 @@ func TestServerStopDrainsContextHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := &blockingContextHandler{entered: make(chan struct{}), finished: make(chan struct{})}
-	service, _ := NewServerWithListenerAndLimits("", handler, listener, netutil.Limits{ShutdownTimeout: time.Second})
-	defer service.Stop()
+	service, err := NewServerWithListenerAndLimits("", handler, listener, netutil.Limits{ShutdownTimeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if stopErr := service.Stop(); stopErr != nil {
+			t.Error(stopErr)
+		}
+	})
 	stopped := make(chan error, 1)
 	go func() { stopped <- service.Start() }()
 	client, err := net.Dial("unix", listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer closeSocketFixture(t, client)
 	data := make([]byte, 2128)
 	binary.LittleEndian.PutUint32(data[:4], uint32(len(data)))
 	binary.LittleEndian.PutUint32(data[4:8], protocol.WINBINDD_PING)
-	client.Write(data)
+	if _, writeErr := client.Write(data); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	select {
 	case <-handler.entered:
 	case <-time.After(time.Second):
@@ -296,10 +322,12 @@ func TestServerExpiresPartialClient(t *testing.T) {
 	service, _ := NewServer("", &mockHandler{})
 	service.work = netutil.NewWork(netutil.Limits{IOTimeout: 20 * time.Millisecond})
 	left, right := net.Pipe()
-	defer right.Close()
+	defer closeSocketFixture(t, right)
 	done := make(chan struct{})
 	go func() { defer close(done); service.handleConnection(left) }()
-	right.SetDeadline(time.Now().Add(time.Second))
+	if err := right.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := right.Write([]byte{1}); err != nil {
 		t.Fatal(err)
 	}
@@ -314,13 +342,15 @@ func TestServerUnreadResponseExpires(t *testing.T) {
 	service, _ := NewServer("", &mockHandler{})
 	service.work = netutil.NewWork(netutil.Limits{IOTimeout: 20 * time.Millisecond})
 	left, right := net.Pipe()
-	defer right.Close()
+	defer closeSocketFixture(t, right)
 	done := make(chan struct{})
 	go func() { defer close(done); service.handleConnection(left) }()
 	request := make([]byte, 2128)
 	binary.LittleEndian.PutUint32(request[:4], uint32(len(request)))
 	binary.LittleEndian.PutUint32(request[4:8], protocol.WINBINDD_PING)
-	right.SetWriteDeadline(time.Now().Add(time.Second))
+	if err := right.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := right.Write(request); err != nil {
 		t.Fatal(err)
 	}
@@ -340,16 +370,25 @@ func TestServerConcurrentStopAndRejectedAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, _ := NewServerWithListenerAndLimits("", &mockHandler{}, listener, netutil.Limits{MaxBytes: 1, ShutdownTimeout: time.Second})
-	defer service.Stop()
+	service, err := NewServerWithListenerAndLimits("", &mockHandler{}, listener, netutil.Limits{MaxBytes: 1, ShutdownTimeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if stopErr := service.Stop(); stopErr != nil {
+			t.Error(stopErr)
+		}
+	})
 	started := make(chan error, 1)
 	go func() { started <- service.Start() }()
 	client, err := net.Dial("unix", listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
-	client.SetReadDeadline(time.Now().Add(time.Second))
+	defer closeSocketFixture(t, client)
+	if deadlineErr := client.SetReadDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+		t.Fatal(deadlineErr)
+	}
 	if _, err := client.Read(make([]byte, 1)); err == nil {
 		t.Fatal("byte overload admitted")
 	}
@@ -533,8 +572,8 @@ func TestRequestSummaryWithProtocol_Cmd9Proto31UsesGetPwEnt(t *testing.T) {
 
 func TestReadXIDsToSIDsSideband_Valid(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
-	defer clientConn.Close()
+	defer closeSocketFixture(t, serverConn)
+	defer closeSocketFixture(t, clientConn)
 
 	want := []byte("G7001\n\x00")
 	reader := preloadSideband(t, serverConn, clientConn, want)
@@ -546,8 +585,8 @@ func TestReadXIDsToSIDsSideband_Valid(t *testing.T) {
 
 func TestReadXIDsToSIDsSideband_InvalidPrefix(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
-	defer clientConn.Close()
+	defer closeSocketFixture(t, serverConn)
+	defer closeSocketFixture(t, clientConn)
 
 	reader := preloadSideband(t, serverConn, clientConn, []byte("X7001\n\x00"))
 	got := readXIDsToSIDsSideband(serverConn, reader)
@@ -558,8 +597,8 @@ func TestReadXIDsToSIDsSideband_InvalidPrefix(t *testing.T) {
 
 func TestReadLookupRIDSSideband_Valid(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
-	defer clientConn.Close()
+	defer closeSocketFixture(t, serverConn)
+	defer closeSocketFixture(t, clientConn)
 
 	want := []byte("7507\n\x00")
 	reader := preloadSideband(t, serverConn, clientConn, want)
@@ -571,8 +610,8 @@ func TestReadLookupRIDSSideband_Valid(t *testing.T) {
 
 func TestReadLookupRIDSSideband_InvalidToken(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
-	defer clientConn.Close()
+	defer closeSocketFixture(t, serverConn)
+	defer closeSocketFixture(t, clientConn)
 
 	reader := preloadSideband(t, serverConn, clientConn, []byte("75x7\n\x00"))
 	got := readLookupRIDSSideband(serverConn, reader)
@@ -583,8 +622,8 @@ func TestReadLookupRIDSSideband_InvalidToken(t *testing.T) {
 
 func TestReadRequestSidebandSIDToUID_Valid(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
-	defer clientConn.Close()
+	defer closeSocketFixture(t, serverConn)
+	defer closeSocketFixture(t, clientConn)
 
 	want := []byte("S-1-5-21-5-7-6-7507\n\x00")
 	reader := preloadSideband(t, serverConn, clientConn, want)
@@ -596,8 +635,8 @@ func TestReadRequestSidebandSIDToUID_Valid(t *testing.T) {
 
 func TestReadRequestSidebandSIDToUID_InvalidPrefix(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
-	defer clientConn.Close()
+	defer closeSocketFixture(t, serverConn)
+	defer closeSocketFixture(t, clientConn)
 
 	reader := preloadSideband(t, serverConn, clientConn, []byte("U10001\n\x00"))
 	got := readRequestSideband(serverConn, reader, protocol.WINBINDD_PING)
@@ -608,8 +647,8 @@ func TestReadRequestSidebandSIDToUID_InvalidPrefix(t *testing.T) {
 
 func TestReadRequestSidebandCmd46SidAliases_Valid(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
-	defer clientConn.Close()
+	defer closeSocketFixture(t, serverConn)
+	defer closeSocketFixture(t, clientConn)
 
 	want := []byte("S-1-5-21-5-7-6-7507\n\x00")
 	reader := preloadSideband(t, serverConn, clientConn, want)
@@ -621,8 +660,8 @@ func TestReadRequestSidebandCmd46SidAliases_Valid(t *testing.T) {
 
 func TestReadRequestSidebandCmd46SidAliases_InvalidPrefix(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
-	defer clientConn.Close()
+	defer closeSocketFixture(t, serverConn)
+	defer closeSocketFixture(t, clientConn)
 
 	reader := preloadSideband(t, serverConn, clientConn, []byte("U10001\n\x00"))
 	got := readRequestSideband(serverConn, reader, 46)
@@ -643,7 +682,9 @@ func TestRequestSummaryCmd25SIDToUIDName(t *testing.T) {
 
 func preloadSideband(t *testing.T, serverConn, clientConn net.Conn, data []byte) *bufio.Reader {
 	t.Helper()
-	serverConn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := serverConn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	written := make(chan error, 1)
 	go func() { _, err := clientConn.Write(data); written <- err }()
 	reader := bufio.NewReader(serverConn)
@@ -653,14 +694,16 @@ func preloadSideband(t *testing.T, serverConn, clientConn net.Conn, data []byte)
 	if err := <-written; err != nil {
 		t.Fatal(err)
 	}
-	serverConn.SetReadDeadline(time.Time{})
+	if err := serverConn.SetReadDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
 	return reader
 }
 
 func TestReadSidebandUnavailable(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
-	defer clientConn.Close()
+	defer closeSocketFixture(t, serverConn)
+	defer closeSocketFixture(t, clientConn)
 	if got := readXIDsToSIDsSideband(serverConn, bufio.NewReader(serverConn)); len(got) != 0 {
 		t.Fatalf("unavailable sideband = %q, want nil", got)
 	}
@@ -743,7 +786,11 @@ func TestSocketDiagnosticsNeverRecordPayloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { recorder.Close() })
+	t.Cleanup(func() {
+		if closeErr := recorder.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	for command := uint32(0); command <= 100; command++ {
 		req := &protocol.WinbinddRequest{Cmd: command, OrigCmd: command, ExtraData: secret}
 		copy(req.Domain[:], secret)
@@ -793,21 +840,30 @@ func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer logger.Close()
+	defer closeSocketFixture(t, logger)
 	restore, err := logging.BindDefault(logger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer restore()
+	defer func() {
+		if restoreErr := restore(); restoreErr != nil {
+			t.Error(restoreErr)
+		}
+	}()
 	secret := []byte("synthetic-secret-session-key")
 	response := &protocol.WinbinddResponse{StructVersion: 2, ExtraData: secret}
 	copy(response.Data[256:], secret)
-	server, _ := NewServer("unused", &mockHandler{handleFunc: func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) { return response, nil }})
+	server, err := NewServer("unused", &mockHandler{handleFunc: func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) { return response, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
 	server.SetDebugSocketRequests(true)
 	client, peer := net.Pipe()
-	defer client.Close()
-	defer peer.Close()
-	client.SetDeadline(time.Now().Add(5 * time.Second))
+	defer closeSocketFixture(t, client)
+	defer closeSocketFixture(t, peer)
+	if deadlineErr := client.SetDeadline(time.Now().Add(5 * time.Second)); deadlineErr != nil {
+		t.Fatal(deadlineErr)
+	}
 	done := make(chan struct{})
 	go func() { defer close(done); server.handleConnection(peer) }()
 	request := make([]byte, 2128)
@@ -820,7 +876,9 @@ func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
 	if _, readFullErr := io.ReadFull(client, make([]byte, 4008+len(secret))); readFullErr != nil {
 		t.Fatal(readFullErr)
 	}
-	client.Close()
+	if closeErr := client.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	<-done
 	if closeLoggerErr := logger.Close(); closeLoggerErr != nil {
 		t.Fatal(closeLoggerErr)

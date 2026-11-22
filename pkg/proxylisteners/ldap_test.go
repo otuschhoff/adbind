@@ -2,6 +2,7 @@ package proxylisteners
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -25,7 +26,11 @@ func TestLDAPConflictRecoveryKeepsDNSAndKerberosReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer occupied.Close()
+	t.Cleanup(func() {
+		if closeErr := occupied.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			t.Error(closeErr)
+		}
+	})
 	cfg := plan(t, "127.0.0.1", 1053, 1088, "")
 	enableLDAP(cfg, occupied.Addr().(*net.TCPAddr).Port)
 	fwd := forwarders()
@@ -62,7 +67,9 @@ func TestLDAPConflictRecoveryKeepsDNSAndKerberosReady(t *testing.T) {
 		request(t, "dns", transport, "127.0.0.1:1053")
 		request(t, "kerberos", transport, "127.0.0.1:1088")
 	}
-	occupied.Close()
+	if closeErr := occupied.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	if timer.delay != 5*time.Second {
 		t.Fatal("LDAP did not inherit W03 retry policy", timer.delay)
 	}
@@ -73,17 +80,25 @@ func TestLDAPConflictRecoveryKeepsDNSAndKerberosReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	t.Cleanup(func() {
+		if closeErr := client.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	client.SetTimeout(time.Second)
 	result, err := client.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 1, false, "(objectClass=*)", []string{"supportedLDAPVersion"}, nil))
 	if err != nil || len(result.Entries) != 1 || result.Entries[0].GetAttributeValue("supportedLDAPVersion") != "3" {
 		t.Fatal("recovered LDAP socket failed wire qualification", result, err)
 	}
-	client.Close()
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := service.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reserve(t, "tcp", address).Close()
+	if err := reserve(t, "tcp", address).Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := netutil.GuardLocalProxyDial("tcp4", address, nil); err != nil {
 		t.Fatal("LDAP recursion exclusion survived successful drain", err)
 	}
@@ -121,5 +136,7 @@ func TestLDAPCertificatePreflightAndDisabledIsolation(t *testing.T) {
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
 		t.Fatal("supplied identity failure generated a replacement", err)
 	}
-	reserve(t, "tcp", "127.0.0.1:1053").Close()
+	if err := reserve(t, "tcp", "127.0.0.1:1053").Close(); err != nil {
+		t.Fatal(err)
+	}
 }

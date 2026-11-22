@@ -146,8 +146,12 @@ func TestCertificateStateRejectsBadFilesAndHostnames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file.Write([]byte("invalid retained key"))
-	file.Close()
+	if _, writeErr := file.Write([]byte("invalid retained key")); writeErr != nil {
+		t.Error(writeErr)
+	}
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	if _, err := Provision(opts); err == nil {
 		t.Fatal("corrupt retained certificate silently replaced")
 	}
@@ -156,7 +160,9 @@ func TestCertificateStateRejectsBadFilesAndHostnames(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" {
 		opts := options(t)
-		os.Mkdir(opts.Directory, 0o755)
+		if mkdirErr := os.Mkdir(opts.Directory, 0o755); mkdirErr != nil {
+			t.Fatal(mkdirErr)
+		}
 		if _, err := Provision(opts); err == nil {
 			t.Fatal("permissive directory accepted")
 		}

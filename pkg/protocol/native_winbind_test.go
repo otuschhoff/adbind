@@ -10,11 +10,21 @@ import (
 	"testing"
 )
 
-func nativeRequestBytes(p NativeWinbindProfile, command uint32, extra []byte) []byte {
+func fixtureUint32(t testing.TB, value int) uint32 {
+	t.Helper()
+	if value < 0 || uint64(value) > math.MaxUint32 {
+		t.Fatalf("fixture value %d exceeds uint32", value)
+		return 0
+	}
+	return uint32(value)
+}
+
+func nativeRequestBytes(t testing.TB, p NativeWinbindProfile, command uint32, extra []byte) []byte {
+	t.Helper()
 	packet := make([]byte, p.RequestSize()+len(extra))
-	binary.LittleEndian.PutUint32(packet, uint32(p.RequestSize()))
+	binary.LittleEndian.PutUint32(packet, fixtureUint32(t, p.RequestSize()))
 	binary.LittleEndian.PutUint32(packet[4:], command)
-	binary.LittleEndian.PutUint32(packet[p.ExtraLenOffset():], uint32(len(extra)))
+	binary.LittleEndian.PutUint32(packet[p.ExtraLenOffset():], fixtureUint32(t, len(extra)))
 	copy(packet[p.RequestSize():], extra)
 	return packet
 }
@@ -46,12 +56,12 @@ func TestNativeWinbindFrozenRegistry(t *testing.T) {
 			}
 			for name, raw := range layout.Commands {
 				if name == "NUM_CMDS" {
-					if _, ok := profile.Command(uint32(raw)); ok {
+					if _, ok := profile.Command(fixtureUint32(t, raw)); ok {
 						t.Fatal("accepted enum sentinel as a command")
 					}
 					continue
 				}
-				actual, ok := profile.Command(uint32(raw))
+				actual, ok := profile.Command(fixtureUint32(t, raw))
 				if !ok || actual != name {
 					t.Fatalf("command %d: %q, %v; want %s", raw, actual, ok, name)
 				}
@@ -85,8 +95,8 @@ func TestNativeWinbindFrozenRegistry(t *testing.T) {
 func TestNativeWinbindFraming(t *testing.T) {
 	for _, profile := range NativeWinbindProfiles() {
 		t.Run(profile.ID(), func(t *testing.T) {
-			first := nativeRequestBytes(profile, 0, []byte("one\x00"))
-			second := nativeRequestBytes(profile, 1, nil)
+			first := nativeRequestBytes(t, profile, 0, []byte("one\x00"))
+			second := nativeRequestBytes(t, profile, 1, nil)
 			binary.LittleEndian.PutUint32(first[12:], 12345)
 			copy(first[24:280], "EXAMPLE")
 			copy(first[280:312], "public-client")
@@ -124,19 +134,19 @@ func TestNativeWinbindFraming(t *testing.T) {
 				func(b []byte) { copy(b[24:280], bytes.Repeat([]byte{'x'}, 256)) },
 				func(b []byte) { b[280] = 0xff },
 			} {
-				packet := nativeRequestBytes(profile, 0, nil)
+				packet := nativeRequestBytes(t, profile, 0, nil)
 				mutate(packet)
 				if _, err := profile.ReadRequest(bytes.NewReader(packet)); err == nil {
 					t.Fatal("accepted malformed native frame")
 				}
 			}
-			packet := nativeRequestBytes(profile, 0, []byte("extra"))
+			packet := nativeRequestBytes(t, profile, 0, []byte("extra"))
 			for _, end := range []int{1, 3, 4, profile.RequestSize() - 1, len(packet) - 1} {
 				if _, err := profile.ReadRequest(bytes.NewReader(packet[:end])); err == nil {
 					t.Fatalf("accepted truncated frame at %d", end)
 				}
 			}
-			oversized := nativeRequestBytes(profile, 0, bytes.Repeat([]byte{1}, NativeWinbindMaxExtra))
+			oversized := nativeRequestBytes(t, profile, 0, bytes.Repeat([]byte{1}, NativeWinbindMaxExtra))
 			request, err := profile.ReadRequest(bytes.NewReader(oversized))
 			if err != nil || len(request.Extra) != NativeWinbindMaxExtra {
 				t.Fatalf("exact profile limit refused: %v", err)
@@ -174,7 +184,7 @@ func TestNativeWinbindResponses(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if binary.LittleEndian.Uint32(response) != uint32(NativeWinbindResponseSize+size) ||
+		if binary.LittleEndian.Uint32(response) != fixtureUint32(t, NativeWinbindResponseSize+size) ||
 			binary.LittleEndian.Uint32(response[4:]) != 2 ||
 			!bytes.Equal(response[8:11], []byte{9, 8, 7}) ||
 			!allZero(response[11:NativeWinbindResponseSize]) ||
@@ -203,8 +213,8 @@ func TestNativeWinbindResponses(t *testing.T) {
 
 func FuzzNativeWinbindRequest(f *testing.F) {
 	for _, profile := range NativeWinbindProfiles() {
-		f.Add(profile.ID(), nativeRequestBytes(profile, 0, nil))
-		f.Add(profile.ID(), nativeRequestBytes(profile, math.MaxUint32, []byte("S-1-5-21-5-7-6-1000\n\x00")))
+		f.Add(profile.ID(), nativeRequestBytes(f, profile, 0, nil))
+		f.Add(profile.ID(), nativeRequestBytes(f, profile, math.MaxUint32, []byte("S-1-5-21-5-7-6-1000\n\x00")))
 	}
 	f.Fuzz(func(t *testing.T, id string, packet []byte) {
 		profile, err := NativeWinbindProfileByID(id)

@@ -21,9 +21,9 @@ func TestParseAllStraceWrites(t *testing.T) {
 		t.Run(fmt.Sprintf("command-%d", command), func(t *testing.T) {
 			extra := []byte("S-1-5-21-5-7-6-1001\n\x00")
 			frame := make([]byte, fixedRequestLen+len(extra))
-			binary.LittleEndian.PutUint32(frame[:4], uint32(len(frame)))
+			binary.LittleEndian.PutUint32(frame[:4], fixtureUint32(t, len(frame)))
 			binary.LittleEndian.PutUint32(frame[4:8], command)
-			binary.LittleEndian.PutUint32(frame[20:24], uint32(len(extra)))
+			binary.LittleEndian.PutUint32(frame[20:24], fixtureUint32(t, len(extra)))
 			copy(frame[fixedRequestLen:], extra)
 			path := testutil.WriteSyntheticStrace(t,
 				testutil.TraceIO{Operation: "write", Data: frame[:2]},
@@ -44,7 +44,7 @@ func TestParseAllStraceWrites(t *testing.T) {
 					t.Fatalf("ParseRequest failed at line %d: %v", pkt.line, err)
 				}
 
-				if req.Length != uint32(len(pkt.data)) {
+				if req.Length != fixtureUint32(t, len(pkt.data)) {
 					t.Fatalf("request length mismatch at line %d: header %d bytes, buffer %d bytes", pkt.line, req.Length, len(pkt.data))
 				}
 				if req.Cmd != command || !bytes.Equal(req.ExtraData, extra) {

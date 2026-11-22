@@ -288,7 +288,7 @@ func TestNSLCDServeOneRequestAndAbsenceNotFailure(t *testing.T) {
 	for _, name := range []string{"alice", "missing"} {
 		server, client := net.Pipe()
 		done := make(chan error, 1)
-		go func() { defer server.Close(); done <- r.Serve(context.Background(), server) }()
+		go func() { done <- errors.Join(r.Serve(context.Background(), server), server.Close()) }()
 		if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
@@ -296,7 +296,9 @@ func TestNSLCDServeOneRequestAndAbsenceNotFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		reply, err := io.ReadAll(client)
-		client.Close()
+		if closeErr := client.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
 		if err != nil || len(reply) < 12 || binary.BigEndian.Uint32(reply[len(reply)-4:]) != 2 {
 			t.Fatal(reply, err)
 		}
@@ -311,9 +313,13 @@ func TestNSLCDRequestDeadlineIncludesStalledWriter(t *testing.T) {
 	r.limits.RequestTimeout = 40 * time.Millisecond
 	r.limits.IOTimeout = time.Second
 	server, client := net.Pipe()
-	defer client.Close()
+	defer func() {
+		if closeErr := client.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	done := make(chan error, 1)
-	go func() { defer server.Close(); done <- r.Serve(context.Background(), server) }()
+	go func() { done <- errors.Join(r.Serve(context.Background(), server), server.Close()) }()
 	if _, err := client.Write(requestBytes(0x80001, text("alice"))); err != nil {
 		t.Fatal(err)
 	}

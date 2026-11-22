@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"net"
 	"testing"
 
@@ -24,11 +25,15 @@ func TestNativeCanceledEnumerationDoesNotFailAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn, client := net.Pipe()
-	defer client.Close()
+	t.Cleanup(func() {
+		if closeErr := client.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { defer conn.Close(); done <- r.Serve(ctx, conn) }()
+	go func() { done <- errors.Join(r.Serve(ctx, conn), conn.Close()) }()
 	if _, err := client.Write(requestPacket(r.profile, fixtureRequest(t, r.profile, "INTERFACE_VERSION", "", 0))); err != nil {
 		t.Fatal(err)
 	}
@@ -52,12 +57,16 @@ func TestNativeEnumerationEOFIsNotRequestFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn, client := net.Pipe()
-	defer client.Close()
+	t.Cleanup(func() {
+		if closeErr := client.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	done := make(chan error, 1)
 	before := stats.Requests()[0]
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go func() { defer conn.Close(); done <- r.Serve(ctx, conn) }()
+	go func() { done <- errors.Join(r.Serve(ctx, conn), conn.Close()) }()
 	for _, command := range []string{"INTERFACE_VERSION", "SETPWENT", "GETPWENT", "GETPWENT"} {
 		if _, err := client.Write(requestPacket(r.profile, fixtureRequest(t, r.profile, command, "", 100))); err != nil {
 			t.Fatal(err)
@@ -67,7 +76,9 @@ func TestNativeEnumerationEOFIsNotRequestFailure(t *testing.T) {
 		}
 	}
 	cancel()
-	client.Close()
+	if closeErr := client.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

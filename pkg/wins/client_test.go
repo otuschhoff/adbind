@@ -40,7 +40,12 @@ func udpSource(t *testing.T, respond func([]byte) []byte) (netip.AddrPort, *atom
 			}
 		}
 	}()
-	t.Cleanup(func() { socket.Close(); <-done })
+	t.Cleanup(func() {
+		if closeErr := socket.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+		<-done
+	})
 	return socket.LocalAddr().(*net.UDPAddr).AddrPort(), calls
 }
 
@@ -231,7 +236,9 @@ func TestWINSRejectsOtherwiseValidReplyFromWrongPeer(t *testing.T) {
 	}
 	rogue, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
-		source.Close()
+		if closeErr := source.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
@@ -250,7 +257,15 @@ func TestWINSRejectsOtherwiseValidReplyFromWrongPeer(t *testing.T) {
 			t.Error(writeToErr)
 		}
 	}()
-	t.Cleanup(func() { source.Close(); <-done; rogue.Close() })
+	t.Cleanup(func() {
+		if closeErr := source.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+		<-done
+		if closeErr := rogue.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	client, err := New(Config{
 		Server:                 source.LocalAddr().(*net.UDPAddr).AddrPort(),
 		AllowedReverseNetworks: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},

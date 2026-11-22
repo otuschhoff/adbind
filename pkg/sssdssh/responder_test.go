@@ -196,7 +196,7 @@ func TestSSHConstructionBudgetsServeMetricsAndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { defer server.Close(); done <- r.Serve(ctx, server) }()
+	go func() { done <- errors.Join(r.Serve(ctx, server), server.Close()) }()
 	if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,9 @@ func TestSSHConstructionBudgetsServeMetricsAndCancellation(t *testing.T) {
 		t.Fatal("SSH metrics absent", before, after)
 	}
 	cancel()
-	client.Close()
+	if closeErr := client.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	select {
 	case err := <-done:
 		if err != nil {
@@ -260,9 +262,13 @@ func TestSSHFailedSocketReturnsExactErrorThenClosesAndCounts(t *testing.T) {
 		}
 	})
 	server, client := net.Pipe()
-	defer client.Close()
+	defer func() {
+		if closeErr := client.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	done := make(chan error, 1)
-	go func() { defer server.Close(); done <- r.Serve(t.Context(), server) }()
+	go func() { done <- errors.Join(r.Serve(t.Context(), server), server.Close()) }()
 	if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
