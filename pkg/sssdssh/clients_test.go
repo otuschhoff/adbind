@@ -87,7 +87,7 @@ func (conn *sshObservedConn) Read(buffer []byte) (int, error) {
 			conn.t.Error("stock client sent invalid frame size")
 			break
 		}
-		if uint32(len(conn.pending)) < size {
+		if len(conn.pending) < int(size) {
 			break
 		}
 		packet := conn.pending[:size]
@@ -105,12 +105,15 @@ func (conn *sshObservedConn) Read(buffer []byte) (int, error) {
 			if empty && length == 0 {
 				return ""
 			}
-			if length == 0 || uint32(body.Len()) < length {
+			if length == 0 || length > 8<<20 || body.Len() < int(length) {
 				conn.t.Error("stock client sent invalid string length")
 				return ""
 			}
 			data := make([]byte, length)
-			_, _ = io.ReadFull(body, data)
+			if _, readErr := io.ReadFull(body, data); readErr != nil {
+				conn.t.Error("stock client sent truncated string", readErr)
+				return ""
+			}
 			if data[len(data)-1] != 0 || bytes.IndexByte(data[:len(data)-1], 0) >= 0 {
 				conn.t.Error("stock client sent non-terminated/embedded-NUL string")
 			}
@@ -827,7 +830,7 @@ func sshIndependentWireControls(t *testing.T, responder *Responder, keys [][]byt
 	request := func(flags uint32, name, alias, domain string) []byte {
 		var body bytes.Buffer
 		put := func(n uint32) { _ = binary.Write(&body, binary.LittleEndian, n) }
-		text := func(s string) { put(uint32(len(s) + 1)); body.WriteString(s); body.WriteByte(0) }
+		text := func(s string) { put(querytest.WireSize32(t, len(s), 1)); body.WriteString(s); body.WriteByte(0) }
 		put(flags)
 		text(name)
 		if flags&1 != 0 {
@@ -854,7 +857,7 @@ func sshIndependentWireControls(t *testing.T, responder *Responder, keys [][]byt
 		frame := func(cmd uint32, data []byte) (uint32, []byte) {
 			t.Helper()
 			header := make([]byte, 16)
-			binary.LittleEndian.PutUint32(header, uint32(16+len(data)))
+			binary.LittleEndian.PutUint32(header, querytest.WireSize32(t, len(data), 16))
 			binary.LittleEndian.PutUint32(header[4:], cmd)
 			if _, err := left.Write(append(header, data...)); err != nil {
 				t.Fatal(err)
@@ -896,7 +899,7 @@ func sshIndependentWireControls(t *testing.T, responder *Responder, keys [][]byt
 			return n
 		}
 		count, reserved := word(), word()
-		if count != uint32(len(expected)) || reserved != 0 {
+		if count != querytest.WireSize32(t, len(expected), 0) || reserved != 0 {
 			t.Fatalf("bad key count/reserved %x", body)
 		}
 		for _, key := range expected {

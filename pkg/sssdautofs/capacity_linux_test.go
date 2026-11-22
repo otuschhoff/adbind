@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/automountmap"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -65,7 +66,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			})
 			command := uint32(getKey)
 			request := append(lq063Sized("auto.home"), lq063Sized("alice")...)
-			wantBody := append(word(uint32(8+len(entries[0].Information)+1)), word(uint32(len(entries[0].Information)+1))...)
+			wantBody := append(word(querytest.WireSize32(b, len(entries[0].Information), 9)), word(querytest.WireSize32(b, len(entries[0].Information), 1))...)
 			wantBody = append(wantBody, []byte(entries[0].Information+"\x00")...)
 			cardinality := 1
 			if scenario.large {
@@ -73,11 +74,12 @@ func BenchmarkQueryCapacity(b *testing.B) {
 				request = append(append(lq063Sized("auto.home"), word(0)...), word(128)...)
 				wantBody = word(128)
 				for _, entry := range entries[:128] {
-					size := 14 + len(entry.Key) + len(entry.Information)
-					wantBody = append(wantBody, word(uint32(size))...)
-					wantBody = append(wantBody, word(uint32(len(entry.Key)+1))...)
+					keySize := querytest.WireSize32(b, len(entry.Key), 14)
+					size := querytest.WireSize32(b, len(entry.Information), keySize)
+					wantBody = append(wantBody, word(size)...)
+					wantBody = append(wantBody, word(querytest.WireSize32(b, len(entry.Key), 1))...)
 					wantBody = append(wantBody, []byte(entry.Key+"\x00")...)
-					wantBody = append(wantBody, word(uint32(len(entry.Information)+1))...)
+					wantBody = append(wantBody, word(querytest.WireSize32(b, len(entry.Information), 1))...)
 					wantBody = append(wantBody, []byte(entry.Information+"\x00")...)
 				}
 				cardinality = 128

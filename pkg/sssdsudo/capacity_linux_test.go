@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/sudorules"
@@ -65,10 +66,10 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			// Independently assemble the canonical attribute order and every value.
 			attrs := []sudorules.Attribute{{Name: "cn", Values: []string{"capacity"}}, rule.Attributes[2], rule.Attributes[1], rule.Attributes[0]}
 			wantBody := append(append(word(0), 0), word(1)...)
-			wantBody = append(wantBody, word(uint32(len(attrs)))...)
+			wantBody = append(wantBody, word(querytest.WireSize32(b, len(attrs), 0))...)
 			for _, attr := range attrs {
 				wantBody = append(wantBody, []byte(attr.Name+"\x00")...)
-				wantBody = append(wantBody, word(uint32(len(attr.Values)))...)
+				wantBody = append(wantBody, word(querytest.WireSize32(b, len(attr.Values), 0))...)
 				for _, value := range attr.Values {
 					wantBody = append(wantBody, []byte(value+"\x00")...)
 				}

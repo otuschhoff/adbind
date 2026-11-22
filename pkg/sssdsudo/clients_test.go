@@ -349,7 +349,7 @@ func (conn *sudoObservedConn) Write(buffer []byte) (int, error) {
 			conn.t.Error("candidate emitted an invalid/over-limit sudo frame")
 			break
 		}
-		if uint32(len(conn.written)) < size {
+		if len(conn.written) < int(size) {
 			break
 		}
 		command := binary.LittleEndian.Uint32(conn.written[4:])
@@ -376,7 +376,7 @@ func (conn *sudoObservedConn) Read(buffer []byte) (int, error) {
 			conn.t.Error("original client sent invalid frame length")
 			break
 		}
-		if uint32(len(conn.pending)) < size {
+		if len(conn.pending) < int(size) {
 			break
 		}
 		packet := conn.pending[:size]
