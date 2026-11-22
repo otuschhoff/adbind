@@ -35,7 +35,7 @@ func ReadSystemd(ctx context.Context) (view *SystemdView, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	if contextErr := ctx.Err(); contextErr != nil {
-		return nil, contextErr
+		return nil, &operationError{"begin systemd inspection", contextErr}
 	}
 	conn, err := connectInspectionBus(ctx, "/run/dbus/system_bus_socket")
 	if err != nil {
@@ -99,7 +99,7 @@ func readSystemdFromBus(ctx context.Context, conn *dbus.Conn) (*SystemdView, err
 	}
 	for _, row := range listed {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, &operationError{"inspect listed systemd units", err}
 		}
 		if !strings.HasSuffix(row.Name, ".mount") && !strings.HasSuffix(row.Name, ".automount") {
 			continue
@@ -143,7 +143,7 @@ func readSystemdFromBus(ctx context.Context, conn *dbus.Conn) (*SystemdView, err
 		view.Units = append(view.Units, u)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, &operationError{"finish systemd inspection", err}
 	}
 	return view, nil
 }

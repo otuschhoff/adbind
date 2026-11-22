@@ -296,11 +296,11 @@ func (b *Backend) checkedCachedResult(ctx context.Context, scope [32]byte, optio
 func (b *Backend) configureCache(policy ldapcache.Policy, now func() time.Time) error {
 	policy, err := ldapcache.NormalizePolicy(policy)
 	if err != nil {
-		return err
+		return fmt.Errorf("normalize ldap proxy cache policy: %w", err)
 	}
 	cache, err := ldapcache.NewQueryCache(policy, now)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize ldap proxy query cache: %w", err)
 	}
 	if now == nil {
 		now = time.Now

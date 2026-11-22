@@ -131,7 +131,11 @@ func QuerySupport(sourceDir string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open source for query catalog generation: %w", err)
 	}
-	defer root.Close()
+	body, err := buildQuerySupport(root)
+	return body, finishReleaseRoot(root, "query catalog source", err)
+}
+
+func buildQuerySupport(root *os.Root) ([]byte, error) {
 	var catalog struct {
 		Schema   int
 		Status   string
@@ -292,9 +296,8 @@ func VerifyQuerySupport(sourceDir string) error {
 	if err != nil {
 		return fmt.Errorf("open source for query catalog verification: %w", err)
 	}
-	defer root.Close()
 	actual, err := read(root, QuerySupportFile, maxOperatorBytes)
-	if err != nil {
+	if err = finishReleaseRoot(root, "query catalog verification source", err); err != nil {
 		return err
 	}
 	if !bytes.Equal(actual, expected) {

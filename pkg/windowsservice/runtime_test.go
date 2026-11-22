@@ -141,7 +141,9 @@ func TestControlAuthorizationFramingAndVersions(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
 			done <- r.handle(server, func(net.Conn) (subject, error) { return fixture.peer, nil })
-			server.Close()
+			if err := server.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Error(err)
+			}
 		}()
 		if err := writeFrame(client, fixture.request); err != nil {
 			t.Fatal(err)
@@ -154,7 +156,9 @@ func TestControlAuthorizationFramingAndVersions(t *testing.T) {
 			(ctx.Err() != nil) != fixture.stop {
 			t.Fatal(response, err)
 		}
-		client.Close()
+		if err := client.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Error(err)
+		}
 		cancel()
 	}
 	for _, body := range []string{

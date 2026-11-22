@@ -326,7 +326,18 @@ func Collect(sourceDir, artifactDir, version string) (map[string][]byte, error) 
 	if err != nil {
 		return nil, fmt.Errorf("open Windows release source: %w", err)
 	}
-	defer source.Close()
+	files, err := collectWindows(source, sourceDir, artifactDir, version)
+	return files, finishReleaseRoot(source, "Windows release source", err)
+}
+
+func finishReleaseRoot(root *os.Root, label string, err error) error {
+	if closeErr := root.Close(); closeErr != nil {
+		return errors.Join(err, fmt.Errorf("close %s: %w", label, closeErr))
+	}
+	return err
+}
+
+func collectWindows(source *os.Root, sourceDir, artifactDir, version string) (map[string][]byte, error) {
 	files, err := collectArtifacts(artifactDir, artifacts, version, ".exe", verifyExecutable)
 	if err != nil {
 		return nil, err
@@ -349,7 +360,11 @@ func collectArtifacts(artifactDir string, names []string, version, suffix string
 	if err != nil {
 		return nil, fmt.Errorf("open artifact staging root: %w", err)
 	}
-	defer staging.Close()
+	files, err := readArtifacts(staging, names, version, suffix, verify)
+	return files, finishReleaseRoot(staging, "artifact staging root", err)
+}
+
+func readArtifacts(staging *os.Root, names []string, version, suffix string, verify func([]byte, string, string) error) (map[string][]byte, error) {
 	dir, err := staging.Open(".")
 	if err != nil {
 		return nil, fmt.Errorf("open staging directory for enumeration: %w", err)
@@ -525,19 +540,26 @@ func writeOutput(body []byte, outputDir, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("open release output directory: %w", err)
 	}
-	defer root.Close()
+	err = publishOutput(root, name, body)
+	if err != nil {
+		return "", finishReleaseRoot(root, "release output directory", err)
+	}
+	return filepath.Join(outputDir, name), finishReleaseRoot(root, "release output directory", nil)
+}
+
+func publishOutput(root *os.Root, name string, body []byte) error {
 	f, err := root.OpenFile(name+".partial", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return "", fmt.Errorf("create partial output for %q: %w", name, err)
+		return fmt.Errorf("create partial output for %q: %w", name, err)
 	}
 	_, writeErr := f.Write(body)
 	syncErr := f.Sync()
 	closeErr := f.Close()
 	if err = errors.Join(writeErr, syncErr, closeErr); err != nil {
-		return "", fmt.Errorf("finish partial release output %q: %w", name, errors.Join(err, root.Remove(name+".partial")))
+		return fmt.Errorf("finish partial release output %q: %w", name, errors.Join(err, root.Remove(name+".partial")))
 	}
 	if err = root.Rename(name+".partial", name); err != nil {
-		return "", fmt.Errorf("publish release output %q: %w", name, errors.Join(err, root.Remove(name+".partial")))
+		return fmt.Errorf("publish release output %q: %w", name, errors.Join(err, root.Remove(name+".partial")))
 	}
-	return filepath.Join(outputDir, name), nil
+	return nil
 }

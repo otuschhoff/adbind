@@ -3,6 +3,7 @@ package windowsinstall
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"path/filepath"
@@ -64,7 +65,7 @@ func firewallPlan(p *Plan) (map[string]firewallRule, error) {
 	} {
 		address, err := netip.ParseAddr(listener.address)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("parse firewall listener address: %w", err)
 		}
 		if !listener.enabled || address.IsLoopback() {
 			continue
@@ -97,7 +98,7 @@ func firewallPlan(p *Plan) (map[string]firewallRule, error) {
 			}
 			body, err := json.Marshal(rule)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("encode firewall rule: %w", err)
 			}
 			rule.Name = p.Name + "-in-" + digest(body)[:16]
 			rules[rule.Name] = rule

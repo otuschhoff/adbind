@@ -27,28 +27,44 @@ func (u *userSearcher) GetUserByName(username string) (*UserInfo, error) {
 	if u.debug {
 		logging.Infof("[LDAP-USER] Getting user by name: %s", username)
 	}
-	return u.queries().GetUserByName(username)
+	user, err := u.queries().GetUserByName(username)
+	if err != nil {
+		return user, fmt.Errorf("lookup ldap user by name: %w", err)
+	}
+	return user, nil
 }
 
 func (u *userSearcher) GetUserByUID(uid uint32) (*UserInfo, error) {
 	if u.debug {
 		logging.Infof("[LDAP-USER] Getting user by UID: %d", uid)
 	}
-	return u.queries().GetUserByUID(uid)
+	user, err := u.queries().GetUserByUID(uid)
+	if err != nil {
+		return user, fmt.Errorf("lookup ldap user by uid: %w", err)
+	}
+	return user, nil
 }
 
 func (u *userSearcher) GetUserBySID(sid string) (*UserInfo, error) {
 	if u.debug {
 		logging.Infof("[LDAP-USER] Getting user by SID: %s", sid)
 	}
-	return sidlookup.NewLookup(mappingSearcher{u.searcher}, u.conn.GetBaseDN(), "").GetUserBySID(sid)
+	user, err := sidlookup.NewLookup(mappingSearcher{u.searcher}, u.conn.GetBaseDN(), "").GetUserBySID(sid)
+	if err != nil {
+		return user, fmt.Errorf("lookup ldap user by sid: %w", err)
+	}
+	return user, nil
 }
 
 func (u *userSearcher) ListUsers() ([]*UserInfo, error) {
 	if u.debug {
 		logging.Infof("[LDAP-USER] Listing POSIX users")
 	}
-	return u.queries().ListUsers()
+	users, err := u.queries().ListUsers()
+	if err != nil {
+		return users, fmt.Errorf("list ldap posix users: %w", err)
+	}
+	return users, nil
 }
 
 func (u *userSearcher) Authenticate(_, _ string) error {

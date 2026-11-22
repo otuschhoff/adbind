@@ -3,6 +3,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -23,11 +24,13 @@ func newSocketConversationRecorder(dir string, conn net.Conn) (*socketConversati
 	}
 	f, err := logging.NewPrivateRecord(dir, "conversation")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open socket conversation recording: %w", err)
 	}
 	rec := &socketConversationRecorder{file: f, started: time.Now().UTC()}
 	if err := rec.writeHeader(conn); err != nil {
-		_ = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			return nil, errors.Join(err, fmt.Errorf("close incomplete conversation recording: %w", closeErr))
+		}
 		return nil, err
 	}
 	return rec, nil
@@ -69,10 +72,12 @@ func (r *socketConversationRecorder) writeHeader(conn net.Conn) error {
 			remote = conn.RemoteAddr().String()
 		}
 	}
-	_, err := fmt.Fprintf(r.file,
+	if _, err := fmt.Fprintf(r.file,
 		"socket_conversation_start=%s\nlocal_addr=%q\nremote_addr=%q\n\n",
-		r.started.Format(time.RFC3339Nano), local, remote)
-	return err
+		r.started.Format(time.RFC3339Nano), local, remote); err != nil {
+		return fmt.Errorf("write socket conversation header: %w", err)
+	}
+	return nil
 }
 
 func (r *socketConversationRecorder) RecordRequest(seq int, req *protocol.WinbinddRequest, raw []byte) error {
@@ -80,17 +85,17 @@ func (r *socketConversationRecorder) RecordRequest(seq int, req *protocol.Winbin
 		return nil
 	}
 	if _, err := fmt.Fprintf(r.file, "=== request #%d ts=%s ===\n", seq, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-		return err
+		return fmt.Errorf("write conversation request header: %w", err)
 	}
+	summary := "<nil request>"
 	if req != nil {
-		if _, err := fmt.Fprintln(r.file, requestSummary(req)); err != nil {
-			return err
-		}
-	} else if _, err := fmt.Fprintln(r.file, "<nil request>"); err != nil {
-		return err
+		summary = requestSummary(req)
+	}
+	if _, err := fmt.Fprintln(r.file, summary); err != nil {
+		return fmt.Errorf("write conversation request summary: %w", err)
 	}
 	if _, err := fmt.Fprintf(r.file, "raw_len=%d\npayload=omitted\n\n", len(raw)); err != nil {
-		return err
+		return fmt.Errorf("write conversation request length: %w", err)
 	}
 	return nil
 }
@@ -100,17 +105,17 @@ func (r *socketConversationRecorder) RecordResponse(seq int, resp *protocol.Winb
 		return nil
 	}
 	if _, err := fmt.Fprintf(r.file, "=== response #%d ts=%s ===\n", seq, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-		return err
+		return fmt.Errorf("write conversation response header: %w", err)
 	}
+	summary := "<nil response>"
 	if resp != nil {
-		if _, err := fmt.Fprintln(r.file, responseSummary(resp, raw)); err != nil {
-			return err
-		}
-	} else if _, err := fmt.Fprintln(r.file, "<nil response>"); err != nil {
-		return err
+		summary = responseSummary(resp, raw)
+	}
+	if _, err := fmt.Fprintln(r.file, summary); err != nil {
+		return fmt.Errorf("write conversation response summary: %w", err)
 	}
 	if _, err := fmt.Fprintf(r.file, "raw_len=%d\npayload=omitted\n\n", len(raw)); err != nil {
-		return err
+		return fmt.Errorf("write conversation response length: %w", err)
 	}
 	return nil
 }
@@ -119,8 +124,15 @@ func (r *socketConversationRecorder) Close() error {
 	if r == nil || r.file == nil {
 		return nil
 	}
-	_, _ = fmt.Fprintf(r.file, "socket_conversation_end=%s\n", time.Now().UTC().Format(time.RFC3339Nano))
-	err := r.file.Close()
+	f := r.file
 	r.file = nil
-	return err
+	_, writeErr := fmt.Fprintf(f, "socket_conversation_end=%s\n", time.Now().UTC().Format(time.RFC3339Nano))
+	closeErr := f.Close()
+	if writeErr != nil {
+		writeErr = fmt.Errorf("write socket conversation footer: %w", writeErr)
+	}
+	if closeErr != nil {
+		closeErr = fmt.Errorf("close socket conversation recording: %w", closeErr)
+	}
+	return errors.Join(writeErr, closeErr)
 }

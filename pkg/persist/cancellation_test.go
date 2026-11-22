@@ -14,7 +14,11 @@ func TestContextIterationStopsAtRecordAndPageBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	for index := range 257 {
 		if err := store.SetJSON(fmt.Sprintf("scan:%03d", index), index); err != nil {
 			t.Fatal(err)
@@ -64,7 +68,11 @@ func TestContextIterationStopsWithinExpiredPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	if updateErr := store.Update(func(tx *Transaction) error {
 		for index := range 257 {
 			if putErr := tx.tx.Bucket(bucketKV).Put([]byte(fmt.Sprintf("expired:%03d", index)), encodeValue(time.Unix(1, 0), []byte("1"))); putErr != nil {
@@ -90,7 +98,11 @@ func TestContextIterationPreservesCallbackDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	if setErr := store.SetJSON("deadline:1", 1); setErr != nil {
 		t.Fatal(setErr)
 	}

@@ -66,11 +66,11 @@ func NewReader(cfg *config.Config, borrow BorrowSession) (*Reader, error) {
 	}
 	cfg = cfg.Snapshot()
 	if err := cfg.ValidatePlan(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate automount reader configuration: %w", err)
 	}
 	policy, err := cfg.EffectiveAutomountSync()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve automount reader policy: %w", err)
 	}
 	if !policy.Enabled {
 		return nil, errors.New("automount reader requires enabled policy")
@@ -113,7 +113,7 @@ func (r *Reader) Read(ctx context.Context) (snapshot *Snapshot, err error) {
 	ctx, cancel := context.WithTimeout(ctx, CycleTimeout)
 	defer cancel()
 	if contextErr := ctx.Err(); contextErr != nil {
-		return nil, contextErr
+		return nil, fmt.Errorf("begin automount snapshot read: %w", contextErr)
 	}
 	session, err := r.borrow(ctx)
 	if err != nil {
@@ -141,7 +141,7 @@ func (r *Reader) Read(ctx context.Context) (snapshot *Snapshot, err error) {
 		}
 		if previous != nil && previous.Hash == next.Hash {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("return stable automount snapshot: %w", err)
 			}
 			if !current() {
 				return nil, ErrSession
@@ -162,7 +162,7 @@ const snapshotFilter = "(|(objectClass=automountMap)(objectClass=automount)(obje
 func (r *Reader) scan(ctx context.Context, session Session, current func() bool) (*Snapshot, error) {
 	search := func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("begin automount LDAP search: %w", err)
 		}
 		if !current() {
 			return nil, ErrSession
@@ -172,7 +172,7 @@ func (r *Reader) scan(ctx context.Context, session Session, current func() bool)
 			return nil, &operationError{"automount LDAP search", err}
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("finish automount LDAP search: %w", err)
 		}
 		if !current() {
 			return nil, ErrSession

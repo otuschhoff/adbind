@@ -191,12 +191,11 @@ func CollectLinux(sourceDir, artifactDir, version, target string) (map[string][]
 	if err != nil {
 		return nil, fmt.Errorf("open Linux release source: %w", err)
 	}
-	defer source.Close()
 	if supportErr := VerifyQuerySupport(sourceDir); supportErr != nil {
-		return nil, supportErr
+		return nil, finishReleaseRoot(source, "Linux release source", supportErr)
 	}
 	operator, err := linuxOperatorFiles(source)
-	if err != nil {
+	if err = finishReleaseRoot(source, "Linux release source", err); err != nil {
 		return nil, err
 	}
 	for name, body := range operator {

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"path/filepath"
 	"slices"
@@ -24,6 +25,7 @@ import (
 type protectedFixtureSession struct {
 	*fixtureSession
 	conn *ldap.Conn
+	t    *testing.T
 }
 
 func (s *protectedFixtureSession) Current() bool { return !s.conn.IsClosing() }
@@ -31,7 +33,13 @@ func (s *protectedFixtureSession) Search(ctx context.Context, q *ldap.SearchRequ
 	s.calls.Add(1)
 	return ldaputil.SearchBounded(ctx, s.conn, q, MaxFrame)
 }
-func (s *protectedFixtureSession) Close() { s.fixtureSession.Close(); s.conn.Close() }
+
+func (s *protectedFixtureSession) Close() {
+	s.fixtureSession.Close()
+	if err := s.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		s.t.Error(err)
+	}
+}
 
 func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomic.Int32) readSession {
 	t.Helper()
@@ -45,20 +53,37 @@ func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomi
 	}
 	var wg sync.WaitGroup
 	wg.Add(1)
-	t.Cleanup(func() { listener.Close(); wg.Wait() })
+	t.Cleanup(func() {
+		if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			t.Error(closeErr)
+		}
+		wg.Wait()
+	})
 	go func() {
 		defer wg.Done()
 		raw, acceptErr := listener.Accept()
 		if acceptErr != nil {
 			return
 		}
-		defer raw.Close()
-		raw.SetDeadline(time.Now().Add(3 * time.Second))
+		defer func() {
+			if closeErr := raw.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+				t.Error(closeErr)
+			}
+		}()
+		if deadlineErr := raw.SetDeadline(time.Now().Add(3 * time.Second)); deadlineErr != nil {
+			t.Error(deadlineErr)
+			return
+		}
 		packet, readErr := ber.ReadPacket(raw)
 		if readErr != nil {
 			return
 		}
-		id := int32(packet.Children[0].Value.(int64))
+		idValue, ok := packet.Children[0].Value.(int64)
+		if !ok {
+			t.Error("invalid message id")
+			return
+		}
+		id := int32(idValue)
 		if packet.Children[1].Tag != ldap.ApplicationExtendedRequest {
 			t.Error("application request preceded StartTLS")
 			return
@@ -79,7 +104,15 @@ func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomi
 			return
 		}
 		binds.Add(1)
-		secure.Write(result(int32(bind.Children[0].Value.(int64)), 0x61, 0, "", ""))
+		bindID, ok := bind.Children[0].Value.(int64)
+		if !ok {
+			t.Error("invalid bind message id")
+			return
+		}
+		if _, writeErr := secure.Write(result(int32(bindID), 0x61, 0, "", "")); writeErr != nil {
+			t.Error(writeErr)
+			return
+		}
 		request, readPacketErr := ber.ReadPacket(secure)
 		if readPacketErr != nil {
 			return
@@ -97,13 +130,23 @@ func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomi
 		}
 		response := successfulEntry("visible")
 		response.Entries[0].Attributes[0].ByteValues = [][]byte{[]byte("visible")}
-		body, readPacketErr := searchResult(int32(request.Children[0].Value.(int64)), response, nil)
+		requestID, ok := request.Children[0].Value.(int64)
+		if !ok {
+			t.Error("invalid search message id")
+			return
+		}
+		body, readPacketErr := searchResult(int32(requestID), response, nil)
 		if readPacketErr != nil {
 			t.Error(readPacketErr)
 			return
 		}
-		secure.Write(body)
-		ber.ReadPacket(secure)
+		if _, writeErr := secure.Write(body); writeErr != nil {
+			t.Error(writeErr)
+			return
+		}
+		if _, readErr := ber.ReadPacket(secure); readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, net.ErrClosed) {
+			t.Error(readErr)
+		}
 	}()
 	roots := x509.NewCertPool()
 	roots.AddCert(material.Certificate.Leaf)
@@ -113,11 +156,15 @@ func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomi
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	if err := conn.Bind("user-one", "fixture-only-password"); err != nil {
 		t.Fatal(err)
 	}
-	return &protectedFixtureSession{fixtureSession: &fixtureSession{dc: dc, identity: "user-one"}, conn: conn}
+	return &protectedFixtureSession{fixtureSession: &fixtureSession{dc: dc, identity: "user-one"}, conn: conn, t: t}
 }
 
 func TestProtectedUserSessionsHedgeWithoutAdditionalPasswordBinds(t *testing.T) {

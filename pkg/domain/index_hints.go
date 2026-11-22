@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -378,5 +379,8 @@ func (i *index) persistHint(key string, value any) error {
 	}
 	err := i.store.SetJSONBounded(key, "domain:idx:", value, time.Now().Add(ldapcache.CurrentPolicy().TTL), maxIndexMetaEntries, maxIndexMetaBytes)
 	persist.ReportFailure(persist.DomainIndex, persist.Write, err)
-	return err
+	if err != nil {
+		return fmt.Errorf("persist index freshness hint: %w", err)
+	}
+	return nil
 }

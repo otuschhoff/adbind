@@ -132,7 +132,7 @@ func newLinuxCommand() *cobra.Command {
 				if logFile != "" {
 					logFile, err = filepath.Abs(logFile)
 					if err != nil {
-						return err
+						return fmt.Errorf("resolve log file path: %w", err)
 					}
 				}
 				return runLinuxRuntime(cmd, configPath, cfg, linuxRuntimeOptions{
@@ -326,7 +326,7 @@ func newLinuxCommand() *cobra.Command {
 			if cfg.HostIntegration.Enabled() {
 				hostOwner, err = hostconfig.Open(cfg.HostIntegration.WithDefaults().StateDir)
 				if err != nil {
-					return err
+					return fmt.Errorf("open host integration state: %w", err)
 				}
 				defer func() {
 					if hostOwnerCloseErr := hostOwner.Close(); hostOwnerCloseErr != nil {
@@ -347,7 +347,7 @@ func newLinuxCommand() *cobra.Command {
 			}()
 			infrastructure, err = domain.StartInfrastructureWithForwarders(cfg, bootstrapOptions, domain.InfrastructureForwarders{DNS: manager.ForwardDNS, Kerberos: manager.ForwardKRB})
 			if err != nil {
-				return err
+				return fmt.Errorf("start domain infrastructure: %w", err)
 			}
 			defer func() {
 				if infrastructureCloseErr := infrastructure.Close(); infrastructureCloseErr != nil {

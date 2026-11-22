@@ -116,33 +116,40 @@ func TestWireResolutionSemantics(t *testing.T) {
 	})
 	tiers := NewServerTierManager(0)
 	tiers.SetOSServers([]string{server})
-	resolver := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute}).(*resolver)
+	resolver, ok := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute}).(*resolver)
+	if !ok {
+		t.Fatal("expected resolver implementation")
+	}
 	now := time.Now()
 	resolver.wire.now = func() time.Time { return now }
 	for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA, dnsmessage.TypeSRV, dnsmessage.TypePTR} {
 		message, err := resolver.resolveName(context.Background(), "dc.example.test", kind)
-		if err != nil || len(message.Answers) != 1 || message.Answers[0].Header.Type != kind {
+		if err != nil || message == nil || len(message.Answers) != 1 || message.Answers[0].Header.Type != kind {
 			t.Fatalf("type=%v message=%+v err=%v", kind, message, err)
 		}
 	}
 	before := calls.Load()
 	message, err := resolver.resolveName(context.Background(), "DC.Example.Test.", dnsmessage.TypeA)
-	if err != nil || calls.Load() != before || message.Answers[0].Header.TTL != 10 {
+	if err != nil || message == nil || calls.Load() != before || message.Answers[0].Header.TTL != 10 {
 		t.Fatal("canonical cache key mismatch")
 	}
 	now = now.Add(4 * time.Second)
 	message, _ = resolver.resolveName(context.Background(), "dc.example.test", dnsmessage.TypeA)
-	if message.Answers[0].Header.TTL != 6 {
+	if message == nil || len(message.Answers) == 0 || message.Answers[0].Header.TTL != 6 {
 		t.Fatal("remaining TTL not aged")
 	}
 	lastOctet.Store(10)
 	now = now.Add(6 * time.Second)
 	message, _ = resolver.resolveName(context.Background(), "dc.example.test", dnsmessage.TypeA)
-	if message.Answers[0].Body.(*dnsmessage.AResource).A[3] != 10 {
+	if message == nil || len(message.Answers) == 0 {
+		t.Fatal("changed DC address response was empty")
+	}
+	address, ok := message.Answers[0].Body.(*dnsmessage.AResource)
+	if !ok || address.A[3] != 10 {
 		t.Fatal("changed DC address not adopted")
 	}
 	message, err = resolver.resolveName(context.Background(), "alias.example.test", dnsmessage.TypeA)
-	if err != nil || len(message.Answers) != 2 || wireTTL(message, time.Minute) != 3*time.Second {
+	if err != nil || message == nil || len(message.Answers) != 2 || wireTTL(message, time.Minute) != 3*time.Second {
 		t.Fatalf("CNAME lost: %+v %v", message, err)
 	}
 	if _, err := resolver.resolveName(context.Background(), "loop.example.test", dnsmessage.TypeA); err == nil {
@@ -188,7 +195,10 @@ func TestWireInvalidationRejectsLatePublication(t *testing.T) {
 	})
 	tiers := NewServerTierManager(0)
 	tiers.SetOSServers([]string{server})
-	resolver := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute}).(*resolver)
+	resolver, ok := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute}).(*resolver)
+	if !ok {
+		t.Fatal("expected resolver implementation")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -207,7 +217,11 @@ func TestWireInvalidationRejectsLatePublication(t *testing.T) {
 		t.Fatal("obsolete flight republished address")
 	}
 	message, err := resolver.resolveName(ctx, "dc.example.test", dnsmessage.TypeA)
-	if err != nil || message.Answers[0].Body.(*dnsmessage.AResource).A[3] != 2 {
+	if err != nil || message == nil || len(message.Answers) == 0 {
+		t.Fatal("fresh address query failed", err)
+	}
+	address, ok := message.Answers[0].Body.(*dnsmessage.AResource)
+	if !ok || address.A[3] != 2 {
 		t.Fatal("fresh address not queried")
 	}
 }

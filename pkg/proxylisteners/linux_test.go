@@ -4,6 +4,7 @@ package proxylisteners
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"testing"
@@ -31,8 +32,16 @@ func listenerFixturePort(t *testing.T, host string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
-	return listener.Addr().(*net.TCPAddr).Port
+	defer func() {
+		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Error(err)
+		}
+	}()
+	address, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatal("expected TCP listener address")
+	}
+	return address.Port
 }
 
 func TestLinuxListenerProtocolsAndIndependentRecovery(t *testing.T) {
@@ -45,7 +54,11 @@ func TestLinuxListenerProtocolsAndIndependentRecovery(t *testing.T) {
 				}
 				dnsAddress, kerberosAddress := net.JoinHostPort(host, fmt.Sprint(dnsPort)), net.JoinHostPort(host, fmt.Sprint(kerberosPort))
 				occupied := reserve(t, conflict, dnsAddress)
-				defer occupied.Close()
+				defer func() {
+					if err := occupied.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+						t.Error(err)
+					}
+				}()
 				c := clock()
 				service, err := Start(t.Context(), linuxListenerPlan(t, host, dnsPort, kerberosPort), forwarders(),
 					listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
@@ -82,7 +95,9 @@ func TestLinuxListenerProtocolsAndIndependentRecovery(t *testing.T) {
 				for _, transport := range []string{"tcp", "udp"} {
 					request(t, "kerberos", transport, kerberosAddress)
 				}
-				occupied.Close()
+				if err := occupied.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+					t.Error(err)
+				}
 				timer.ch <- time.Now().Add(timer.delay)
 				waitHealth(t, service, "ready")
 				for _, transport := range []string{"tcp", "udp"} {
@@ -114,7 +129,11 @@ func TestLinuxDisabledListenersHaveNoRetryWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	defer func() {
+		if err := service.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	for _, endpoint := range service.Snapshot().Endpoints {
 		if endpoint.State != "disabled" || endpoint.RetryCount != 0 {
 			t.Fatal("disabled listener allocated a worker", endpoint)

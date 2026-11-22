@@ -17,17 +17,17 @@ func privateLinuxDirectory(path string) error {
 		return errors.New("instance directory must be a clean absolute path")
 	}
 	if err := netutil.ValidateOwnedParents(path); err != nil {
-		return err
+		return fmt.Errorf("validate instance directory parents: %w", err)
 	}
 	if err := os.MkdirAll(path, 0o700); err != nil {
-		return err
+		return fmt.Errorf("create private instance directory: %w", err)
 	}
 	if err := netutil.ValidateOwnedParents(filepath.Join(path, "owned")); err != nil {
-		return err
+		return fmt.Errorf("validate instance directory ownership: %w", err)
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("stat instance directory: %w", err)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || info.Mode().Perm() != 0o700 || !ok || stat.Uid != uint32(os.Geteuid()) {
@@ -42,7 +42,7 @@ func lockLinuxInstance(path string) (*os.File, error) {
 	}
 	file, err := os.OpenFile(filepath.Join(path, "instance.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open instance lock: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {

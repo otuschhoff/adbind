@@ -37,6 +37,9 @@ func (d *Domain) QueryCheckpoint(ctx context.Context) (func(context.Context) err
 	if err != nil {
 		return nil, err
 	}
+	if snapshot == nil {
+		return nil, identityChanged()
+	}
 	expires := snapshot.expires
 	return func(ctx context.Context) error {
 		if err := ldapContextError(ctx); err != nil {

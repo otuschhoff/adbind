@@ -24,7 +24,11 @@ func TestReplayRejectsInvalidResponseLength(t *testing.T) {
 		client, server := net.Pipe()
 		replayDeadline(t, client)
 		go func() {
-			defer server.Close()
+			defer func() {
+				if err := server.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+					t.Error(err)
+				}
+			}()
 			header := make([]byte, 8)
 			binary.LittleEndian.PutUint32(header, length)
 			_, _ = server.Write(header)
@@ -53,7 +57,11 @@ func TestReplayResponseBoundsAndTruncation(t *testing.T) {
 		want := replayFrame(size)
 		done := make(chan error, 1)
 		go func() {
-			defer server.Close()
+			defer func() {
+				if err := server.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+					t.Error(err)
+				}
+			}()
 			for _, fragment := range [][]byte{want[:3], want[3:8], want[8:]} {
 				if len(fragment) == 0 {
 					continue
@@ -80,7 +88,11 @@ func TestReplayResponseBoundsAndTruncation(t *testing.T) {
 		client, server := net.Pipe()
 		replayDeadline(t, client)
 		go func() {
-			defer server.Close()
+			defer func() {
+				if err := server.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+					t.Error(err)
+				}
+			}()
 			_, _ = server.Write(replayFrame(16)[:size])
 		}()
 		got, err := readWinbindResponse(client)
@@ -344,7 +356,11 @@ func TestReplayCLIUsesOnlyExplicitPrivateSocket(t *testing.T) {
 			done <- acceptErr
 			return
 		}
-		defer conn.Close()
+		defer func() {
+			if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+				t.Error(closeErr)
+			}
+		}()
 		if deadlineErr := conn.SetDeadline(time.Now().Add(2 * time.Second)); deadlineErr != nil {
 			done <- deadlineErr
 			return
@@ -405,7 +421,11 @@ func testReplayLivePrivacy(t *testing.T, secret string, response []byte, path st
 				}
 				client, server := net.Pipe()
 				go func() {
-					defer server.Close()
+					defer func() {
+						if err := server.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+							t.Error(err)
+						}
+					}()
 					_ = server.SetDeadline(time.Now().Add(2 * time.Second))
 					got := make([]byte, len(raw))
 					_, err := io.ReadFull(server, got)
@@ -560,7 +580,7 @@ func TestReplayCompletesShortWrites(t *testing.T) {
 
 func TestReplayRejectsNoProgress(t *testing.T) {
 	conn := &shortReplayConn{limit: 0}
-	if err := writeWinbindRequest(conn, makeRequestWithCmdAndUser(25, "synthetic")); err != io.ErrShortWrite {
+	if err := writeWinbindRequest(conn, makeRequestWithCmdAndUser(25, "synthetic")); !errors.Is(err, io.ErrShortWrite) {
 		t.Fatalf("no-progress write must fail explicitly, got %v", err)
 	}
 }
@@ -696,7 +716,11 @@ func TestReplayRedactionPreservesAllowedVariations(t *testing.T) {
 		dial := func(context.Context, string, string) (net.Conn, error) {
 			client, server := net.Pipe()
 			go func() {
-				defer server.Close()
+				defer func() {
+					if err := server.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+						t.Error(err)
+					}
+				}()
 				if err := server.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
 					peerDone <- err
 					return

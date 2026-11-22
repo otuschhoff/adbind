@@ -61,7 +61,7 @@ func checkJSON(decoder *json.Decoder, depth int) error {
 	}
 	value, err := decoder.Token()
 	if err != nil {
-		return err
+		return fmt.Errorf("read evidence JSON token: %w", err)
 	}
 	delim, container := value.(json.Delim)
 	if !container {
@@ -71,9 +71,9 @@ func checkJSON(decoder *json.Decoder, depth int) error {
 	case '{':
 		keys := make(map[string]bool)
 		for decoder.More() {
-			value, decoderTokenErr := decoder.Token()
-			if decoderTokenErr != nil {
-				return decoderTokenErr
+			value, err := decoder.Token()
+			if err != nil {
+				return fmt.Errorf("read evidence JSON object key: %w", err)
 			}
 			key, ok := value.(string)
 			if !ok || keys[key] {
@@ -93,8 +93,10 @@ func checkJSON(decoder *json.Decoder, depth int) error {
 	default:
 		return errors.New("unexpected JSON delimiter")
 	}
-	_, err = decoder.Token()
-	return err
+	if _, err := decoder.Token(); err != nil {
+		return fmt.Errorf("read evidence JSON closing delimiter: %w", err)
+	}
+	return nil
 }
 
 func decodeEvidenceJSON(body []byte, target any) error {

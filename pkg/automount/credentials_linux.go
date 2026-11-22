@@ -26,7 +26,7 @@ func verifyCredentials(ctx context.Context, path string) (err error) {
 	parts := strings.Split(path[1:], "/")
 	for i, part := range parts {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("inspect credential path components: %w", err)
 		}
 		var parent unix.Stat_t
 		if err := unix.Fstat(fd, &parent); err != nil {

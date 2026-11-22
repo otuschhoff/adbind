@@ -109,7 +109,7 @@ func (p *Publisher) checkTarget(ctx context.Context, target string, covered bool
 	parts := strings.Split(target[1:], "/")
 	for i, component := range parts {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("inspect mount target components: %w", err)
 		}
 		if err := checkPublisherDirectory(fd, p.paths.uid, false); err != nil {
 			return err
@@ -217,7 +217,7 @@ func parseMountInfo(ctx context.Context, body []byte) ([]mountRecord, error) {
 	scanner.Buffer(make([]byte, 4096), MaxValueBytes)
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan mount information: %w", err)
 		}
 		head, tail, found := strings.Cut(scanner.Text(), " - ")
 		fields, after := strings.Fields(head), strings.Fields(tail)
@@ -234,7 +234,7 @@ func parseMountInfo(ctx context.Context, body []byte) ([]mountRecord, error) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read mount information: %w", err)
 	}
 	if len(result) == 0 {
 		return nil, errors.New("mount inventory is empty")
@@ -248,7 +248,7 @@ func parseFstab(ctx context.Context, body []byte) ([]mountRecord, error) {
 	scanner.Buffer(make([]byte, 4096), MaxValueBytes)
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan filesystem table: %w", err)
 		}
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -281,7 +281,10 @@ func parseFstab(ctx context.Context, body []byte) ([]mountRecord, error) {
 			return nil, ErrLimit
 		}
 	}
-	return result, scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return result, fmt.Errorf("read filesystem table: %w", err)
+	}
+	return result, nil
 }
 
 var (
@@ -353,5 +356,8 @@ func verifyStagedUnitsWithFault(ctx context.Context, directory string, names []s
 			return errors.New("native systemd verification emitted diagnostics")
 		}
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("finish automount publication preflight: %w", err)
+	}
+	return nil
 }

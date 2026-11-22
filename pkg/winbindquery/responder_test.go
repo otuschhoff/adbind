@@ -228,10 +228,18 @@ func TestNativeServeNegotiationPrecedesAnyProviderWork(t *testing.T) {
 		server, client := net.Pipe()
 		done := make(chan error, 1)
 		go func() {
-			defer server.Close()
+			defer func() {
+				if err := server.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+					t.Error(err)
+				}
+			}()
 			done <- responder.Serve(t.Context(), server)
 		}()
-		t.Cleanup(func() { client.Close() })
+		t.Cleanup(func() {
+			if err := client.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Error(err)
+			}
+		})
 		var packets []byte
 		if negotiate {
 			packets = requestPacket(responder.profile, fixtureRequest(t, responder.profile, "INTERFACE_VERSION", "", 0))
@@ -258,7 +266,9 @@ func TestNativeServeNegotiationPrecedesAnyProviderWork(t *testing.T) {
 		if err := <-written; err != nil {
 			t.Fatal(err)
 		}
-		client.Close()
+		if err := client.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Error(err)
+		}
 		if err := <-done; negotiate && err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatal(err)
 		}
@@ -274,7 +284,7 @@ func TestNativeProviderRequestTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
 	response, err := responder.Respond(ctx, fixtureRequest(t, responder.profile, "GETPWUID", "", 20001))
-	if !errors.Is(err, context.DeadlineExceeded) || binary.LittleEndian.Uint32(response[4:]) != 0 {
+	if response == nil || !errors.Is(err, context.DeadlineExceeded) || binary.LittleEndian.Uint32(response[4:]) != 0 {
 		t.Fatal("native request deadline became identity success", err)
 	}
 }

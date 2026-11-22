@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"sort"
@@ -73,14 +74,14 @@ func renderHostPlanWithReadiness(owner *hostconfig.Manager, cfg *config.Config, 
 		return nil, errors.New("host integration requires an ownership journal")
 	}
 	if err := hostconfig.ValidateIncludes(policy); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate host integration includes: %w", err)
 	}
 	var baseline []byte
 	var err error
 	if policy.Resolver {
 		baseline, err = owner.Baseline(policy.ResolverPath)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read managed resolver baseline: %w", err)
 		}
 	}
 	var trusted []string
@@ -89,7 +90,13 @@ func renderHostPlanWithReadiness(owner *hostconfig.Manager, cfg *config.Config, 
 			trusted = append(trusted, name)
 		}
 	}
-	return hostconfig.Render(policy, hostconfig.RenderInput{Domain: cfg.Domain.DNSDomain, TrustedDomains: trusted, ResolverBaseline: baseline, DNSReady: dnsReady, KerberosReady: kerberosReady})
+	changes, err := hostconfig.Render(policy, hostconfig.RenderInput{
+		Domain: cfg.Domain.DNSDomain, TrustedDomains: trusted, ResolverBaseline: baseline, DNSReady: dnsReady, KerberosReady: kerberosReady,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("render host integration changes: %w", err)
+	}
+	return changes, nil
 }
 
 func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration) reconfigure.Prepare {
@@ -157,7 +164,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 				var err error
 				addresses, err = dns.GetResolver().LookupHost(ctx, host)
 				if err != nil {
-					return reconfigure.Candidate{}, err
+					return reconfigure.Candidate{}, fmt.Errorf("resolve reload LDAP host: %w", err)
 				}
 			}
 			controller := dcrouter.DC{FQDN: host}
@@ -181,7 +188,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 				DebugGSSAPI: ldapConfig.DebugGSSAPI, DebugGSSAPISPNCandidates: ldapConfig.DebugGSSAPISPNCandidates,
 			}, ldapConfig.KerberosKDCOverride)
 			if err != nil {
-				return reconfigure.Candidate{}, err
+				return reconfigure.Candidate{}, fmt.Errorf("prepare reload machine credentials: %w", err)
 			}
 			ldapConfig.MachineService, generationOptions.MachineService = service, service
 			closeMachine = func() error {
@@ -196,7 +203,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		}
 		closeClient := reconfigure.Candidate{Close: func() error { client.Close(); return closeMachine() }}
 		if _, withContextSearchErr := client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext"}, nil)); withContextSearchErr != nil {
-			return closeClient, withContextSearchErr
+			return closeClient, fmt.Errorf("probe reload LDAP root DSE: %w", withContextSearchErr)
 		}
 		generationOptions.ExternalInfrastructure = true
 		privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, BootstrapFallbackDNS: options.DNSBootstrapFallback, PrimaryDomain: cfg.Domain.DNSDomain, DebugCache: template.DebugDNSCache, DebugLookups: template.DebugDNSLookups, DebugManager: options.DebugDNSMgr})
@@ -206,7 +213,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 				if servers := dcrouter.GetSiteDNSServers(name); len(servers) > 0 {
 					privateDNS.GetServerTierManager().SetSiteServers(name, site, servers)
 					if getServerTierManagerSetSitePreferenceErr := privateDNS.GetServerTierManager().SetSitePreference(name, site); getServerTierManagerSetSitePreferenceErr != nil {
-						return closeClient, getServerTierManagerSetSitePreferenceErr
+						return closeClient, fmt.Errorf("set reload DNS site preference: %w", getServerTierManagerSetSitePreferenceErr)
 					}
 				}
 			}
@@ -224,7 +231,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		}
 		forwardKRB, err := krb5.SnapshotForwarder(routes)
 		if err != nil {
-			return closeClient, err
+			return closeClient, fmt.Errorf("prepare reload Kerberos forwarder: %w", err)
 		}
 		var currentDomain *domain.Domain
 		if proxyState != "" {

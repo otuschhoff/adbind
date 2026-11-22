@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"time"
@@ -81,7 +82,7 @@ func validateResponse(request Request, response Response, name string, pid uint3
 	}
 	if response.OK && request.Operation == "status" {
 		if response.Status == nil || response.Status.SchemaVersion != 1 || response.Status.Name != name ||
-			response.Status.ProcessID != int(pid) {
+			int64(response.Status.ProcessID) != int64(pid) {
 			return errors.New("invalid control status identity/schema")
 		}
 	} else if response.Status != nil {
@@ -93,7 +94,7 @@ func validateResponse(request Request, response Response, name string, pid uint3
 func writeFrame(writer io.Writer, value interface{}) error {
 	body, err := json.Marshal(value)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode control frame: %w", err)
 	}
 	if len(body) == 0 || len(body) > MaxControlBytes {
 		return errors.New("control response exceeds bounded frame")
@@ -110,7 +111,7 @@ func writeFrame(writer io.Writer, value interface{}) error {
 
 func (r *runtimeOwner) handle(connection net.Conn, authenticate func(net.Conn) (subject, error)) error {
 	if err := connection.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
-		return err
+		return fmt.Errorf("set service control connection deadline: %w", err)
 	}
 	response := Response{SchemaVersion: 1}
 	var request Request

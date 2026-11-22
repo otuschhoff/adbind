@@ -698,7 +698,7 @@ func resolveSiteDNS(ctx context.Context, domain string, servers map[string]struc
 
 // Close closes the LDAP connection and releases associated resources.
 func (c *ADClient) Close() {
-	if c.conn != nil {
+	if c != nil && c.conn != nil {
 		if err := c.conn.Close(); err != nil {
 			logging.Warnf("Failed to close LDAP connection")
 		}
@@ -960,7 +960,11 @@ func (c *ADClient) entryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error) {
 
 // GetNetbiosName retrieves the NetBIOS domain name from AD configuration.
 func (c *ADClient) GetNetbiosName() (string, error) {
-	return c.domainInfo.GetNetBIOSName()
+	name, err := c.domainInfo.GetNetBIOSName()
+	if err != nil {
+		return name, fmt.Errorf("read ldap netbios domain name: %w", err)
+	}
+	return name, nil
 }
 
 // GetDomainGUID retrieves the domain object GUID for the provided DNS domain.
@@ -970,32 +974,56 @@ func (c *ADClient) GetDomainGUID(dnsDomain string) (string, error) {
 	if dnsDomain != "" {
 		baseDN = domaininfo.DomainToBaseDN(dnsDomain)
 	}
-	return c.domainInfo.GetDomainGUID(baseDN)
+	guid, err := c.domainInfo.GetDomainGUID(baseDN)
+	if err != nil {
+		return guid, fmt.Errorf("read ldap domain guid: %w", err)
+	}
+	return guid, nil
 }
 
 // GetForestName retrieves the forest root DNS name via rootDSE.
 func (c *ADClient) GetForestName() (string, error) {
-	return c.domainInfo.GetForestName()
+	name, err := c.domainInfo.GetForestName()
+	if err != nil {
+		return name, fmt.Errorf("read ldap forest name: %w", err)
+	}
+	return name, nil
 }
 
 // ListSites returns the Active Directory site names from the configuration partition.
 func (c *ADClient) ListSites() ([]string, error) {
-	return c.siteQuery.ListSites()
+	sites, err := c.siteQuery.ListSites()
+	if err != nil {
+		return sites, fmt.Errorf("list ldap site names: %w", err)
+	}
+	return sites, nil
 }
 
 // ListSiteSubnets returns all AD site subnet mappings.
 func (c *ADClient) ListSiteSubnets() ([]SiteSubnet, error) {
-	return c.siteQuery.ListSiteSubnets()
+	subnets, err := c.siteQuery.ListSiteSubnets()
+	if err != nil {
+		return subnets, fmt.Errorf("list ldap site subnets: %w", err)
+	}
+	return subnets, nil
 }
 
 // DetectClientSiteBySubnet determines the client site by matching the IP to known subnets.
 func (c *ADClient) DetectClientSiteBySubnet(ip net.IP) (string, error) {
-	return c.siteQuery.DetectClientSiteBySubnet(ip)
+	site, err := c.siteQuery.DetectClientSiteBySubnet(ip)
+	if err != nil {
+		return site, fmt.Errorf("match client subnet to ldap site: %w", err)
+	}
+	return site, nil
 }
 
 // GetClientSiteName retrieves the client's site name via rootDSE.
 func (c *ADClient) GetClientSiteName() (string, error) {
-	return c.siteQuery.GetClientSiteName()
+	site, err := c.siteQuery.GetClientSiteName()
+	if err != nil {
+		return site, fmt.Errorf("read client site from ldap rootdse: %w", err)
+	}
+	return site, nil
 }
 
 // GetClientSiteWithFallback attempts to detect the client's site using multiple methods:
@@ -1060,12 +1088,20 @@ func (c *ADClient) getClientSiteWithFallback(clientAddr string, ping func(contex
 
 // GetDomainSID retrieves the domain SID from the base DN entry.
 func (c *ADClient) GetDomainSID() (string, error) {
-	return c.domainSID.GetDomainSID()
+	sid, err := c.domainSID.GetDomainSID()
+	if err != nil {
+		return sid, fmt.Errorf("read ldap domain sid: %w", err)
+	}
+	return sid, nil
 }
 
 // GetComputerSID retrieves the SID for the joined computer account.
 func (c *ADClient) GetComputerSID(hostname string) (string, error) {
-	return c.domainSID.GetComputerSID(hostname)
+	sid, err := c.domainSID.GetComputerSID(hostname)
+	if err != nil {
+		return sid, fmt.Errorf("read ldap computer account sid: %w", err)
+	}
+	return sid, nil
 }
 
 // extractSID converts binary SID to string representation
@@ -1081,12 +1117,11 @@ func (c *ADClient) GetUserGroups(username string) ([]uint32, error) {
 
 // GetUserBySID looks up user information by Windows SID.
 func (c *ADClient) GetUserBySID(sid string) (*UserInfo, error) {
-	// Convert ldapattr.UserInfo pointer to ADClient's UserInfo type alias
 	userInfo, err := c.sidLookup.GetUserBySID(sid)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("lookup directory user by sid: %w", err)
 	}
-	return (*UserInfo)(userInfo), nil
+	return userInfo, nil
 }
 
 // GetUserSIDsBySID returns full SID membership for a user SID (user SID + token group SIDs).
@@ -1156,71 +1191,4 @@ func (c *ADClient) ListTrustedDomains() ([]TrustedDomainInfo, error) {
 		}
 	}
 	return result, nil
-}
-
-const (
-	trustAttrForestTransitive = 0x00000008
-	trustAttrWithinForest     = 0x00000020
-)
-
-func parseLDAPInt(value string) int {
-	return ldapattr.ParseLDAPInt(value)
-}
-
-func formatTrustType(trustType int, forest bool, localDomain string) string {
-	if forest {
-		if localDomain != "" {
-			return fmt.Sprintf("Routed (via %s)", localDomain)
-		}
-		return "Routed"
-	}
-	if trustType == 1 {
-		return "External"
-	}
-	if trustType == 2 {
-		return "Forest"
-	}
-	return "Trusted"
-}
-
-// initializeKerberosAuthenticator creates a new Kerberos authenticator using the refactored pkg/krb5 package.
-// This replaces the legacy bindGSSAPI function with a proper interface-based authenticator.
-func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
-	service := config.MachineService
-	if service == nil {
-		service = krb5.DefaultService()
-	}
-
-	return service.NewAuthenticator()
-}
-
-// bindGSSAPIWithAuthenticator performs GSSAPI bind using the refactored Kerberos authenticator.
-// This is a bridge function that adapts the new interface to the legacy LDAP connection.
-func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost string, authenticator krb5.Authenticator) error {
-	logging.Infof("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", config.DNSDomain)
-	if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
-		return fmt.Errorf("kerberos keytab/principal required for GSSAPI bind")
-	}
-
-	realm := strings.ToUpper(config.DNSDomain)
-	krbCfg := toKrb5Config(config)
-
-	krb5Service := config.MachineService
-	if krb5Service == nil {
-		krb5Service = krb5.PrepareDefaultService(krbCfg)
-	}
-	if authenticator != nil {
-		if err := authenticator.AuthenticateToServer(conn, krbCfg, serverHost, config.KerberosKDCOverride); err != nil {
-			return fmt.Errorf("failed pre-authentication step: %v", err)
-		}
-	}
-
-	desiredSPN := config.KerberosServiceSPN
-	if desiredSPN == "" {
-		desiredSPN = fmt.Sprintf("ldap/%s@%s", serverHost, realm)
-	} else if !strings.Contains(desiredSPN, "@") {
-		desiredSPN = fmt.Sprintf("%s@%s", desiredSPN, realm)
-	}
-
-	return bindGSSAPIWithSPNCandidatesContext(context.Background(), conn, krb5Service, []string{desiredSPN}, config.DebugKrb5, config.DebugKrb5Cache, config.DebugGSSAPI, "Successfully authenticated to AD LDAP with GSSAPI")
 }

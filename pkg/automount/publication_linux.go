@@ -156,7 +156,7 @@ func (p *Publisher) lease(ctx context.Context) error {
 		return ErrOwnership
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("verify publication lease: %w", err)
 	}
 	var held, visible unix.Stat_t
 	if err := unix.Fstat(int(p.lock.Fd()), &held); err != nil {
@@ -288,7 +288,7 @@ func validatePendingManifest(ctx context.Context, m Manifest, pending bool) erro
 	budget := 0
 	for _, file := range m.Files {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("verify owned publication files: %w", err)
 		}
 		if file.Name <= last || file.Path != UnitDirectory+"/"+file.Name || file.Mode != 0o644 || len(file.Data) > MaxUnitBytes ||
 			file.Hash != sha256.Sum256(file.Data) {

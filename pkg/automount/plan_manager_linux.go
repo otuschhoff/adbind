@@ -125,10 +125,18 @@ func (m *planManager) Observe(ctx context.Context, names []string, load bool) ([
 	if err := m.checkOwner(ctx); err != nil {
 		return nil, err
 	}
-	return result, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return result, &operationError{"finish observing systemd plan units", err}
+	}
+	return result, nil
 }
 
 func (m *planManager) Reload(context.Context) error                 { return ErrUnsupported }
 func (m *planManager) StartAutomount(context.Context, string) error { return ErrUnsupported }
 func (m *planManager) StopAutomount(context.Context, string) error  { return ErrUnsupported }
-func (m *planManager) Close() error                                 { return m.conn.Close() }
+func (m *planManager) Close() error {
+	if err := m.conn.Close(); err != nil {
+		return &operationError{"close systemd plan connection", err}
+	}
+	return nil
+}

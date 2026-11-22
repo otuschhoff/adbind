@@ -3,6 +3,7 @@ package ldapproxy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
@@ -34,7 +35,7 @@ func (s *Server) StartEndpoint(ctx context.Context, endpoint listeners.Endpoint)
 // handler borrows a validated LDAP generation for each connection.
 func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listeners.Endpoint, serve func(net.Conn, *netutil.Work)) (*Endpoint, error) {
 	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate ldap proxy listener: %w", err)
 	}
 	if serve == nil || !endpoint.Enabled || endpoint.Service != "ldap" || endpoint.Transport != "tcp" || endpoint.Address.Addr() != s.bound {
 		return nil, errors.New("LDAP endpoint must match its prepared listener policy")
@@ -42,7 +43,7 @@ func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listener
 	endpoint.AllowedClients = slices.Clone(endpoint.AllowedClients)
 	listener, err := (&net.ListenConfig{}).Listen(ctx, endpoint.Network(), endpoint.Address.String())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open ldap proxy listener: %w", err)
 	}
 	e := &Endpoint{
 		listener: listener, work: netutil.NewWork(s.limits), failed: make(chan error, 1),

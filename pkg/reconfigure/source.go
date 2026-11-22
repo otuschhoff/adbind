@@ -29,14 +29,14 @@ func LinuxFileSource(path string, override func(*config.Config), topology func()
 func fileSource(path string, override func(*config.Config), topology func() any, linux bool) Source {
 	return func(ctx context.Context) (Snapshot, error) {
 		if err := ctx.Err(); err != nil {
-			return Snapshot{}, err
+			return Snapshot{}, fmt.Errorf("begin reload snapshot: %w", err)
 		}
 		var cfg *config.Config
 		var err error
 		if linux {
 			body, readErr := netutil.ReadControlledFile(path, 1<<20)
 			if readErr != nil {
-				return Snapshot{}, readErr
+				return Snapshot{}, fmt.Errorf("read controlled reload configuration: %w", readErr)
 			}
 			cfg, err = config.ParseRuntimeConfigPlan(body)
 			clear(body)
@@ -44,37 +44,37 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 			cfg, err = config.LoadConfigPlan(path)
 		}
 		if err != nil {
-			return Snapshot{}, err
+			return Snapshot{}, fmt.Errorf("load reload configuration: %w", err)
 		}
 		if override != nil {
 			override(cfg)
 		}
 		if credentialErr := cfg.RequireCredentialBackend(); credentialErr != nil {
-			return Snapshot{}, credentialErr
+			return Snapshot{}, fmt.Errorf("validate reload credential backend: %w", credentialErr)
 		}
 		hash := sha256.New()
 		restartHash := sha256.New()
 		restartInputs := make(map[string]bool)
 		body, err := json.Marshal(cfg)
 		if err != nil {
-			return Snapshot{}, err
+			return Snapshot{}, fmt.Errorf("encode reload configuration fingerprint input: %w", err)
 		}
 		hash.Write(body)
 		if cfg.AutomountSyncEnabled() {
 			policy, policyErr := cfg.EffectiveAutomountSync()
 			if policyErr != nil {
-				return Snapshot{}, policyErr
+				return Snapshot{}, fmt.Errorf("resolve reload automount policy: %w", policyErr)
 			}
 			policyBody, policyMarshalErr := json.Marshal(policy)
 			if policyMarshalErr != nil {
-				return Snapshot{}, policyMarshalErr
+				return Snapshot{}, fmt.Errorf("encode reload automount policy: %w", policyMarshalErr)
 			}
 			hash.Write(policyBody)
 		}
 		if cfg.Kerberos != nil && cfg.Kerberos.JoinIdentity != nil {
 			binding, bindingErr := json.Marshal(cfg.Kerberos.JoinIdentity)
 			if bindingErr != nil {
-				return Snapshot{}, bindingErr
+				return Snapshot{}, fmt.Errorf("encode reload join identity: %w", bindingErr)
 			}
 			hash.Write(binding)
 		}
@@ -92,7 +92,7 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 		if linux || cfg.Profile() == config.WindowsProxyProfile {
 			settings, settingsErr := cfg.EffectiveProxySettings()
 			if settingsErr != nil {
-				return Snapshot{}, settingsErr
+				return Snapshot{}, fmt.Errorf("resolve reload proxy settings: %w", settingsErr)
 			}
 			if settings.KeytabPath == "" && !linux {
 				return Snapshot{}, errors.New("Windows reload requires a provisioned keytab path")
@@ -125,7 +125,7 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 			}
 			seenPaths[filePath] = true
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return Snapshot{}, ctxErr
+				return Snapshot{}, fmt.Errorf("read reload inputs: %w", ctxErr)
 			}
 			read := netutil.ReadRegularFile
 			if linux {
@@ -134,7 +134,7 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 					read = netutil.ReadPrivateFile
 				}
 				if validateOwnedParentsErr := netutil.ValidateOwnedParents(filePath); validateOwnedParentsErr != nil {
-					return Snapshot{}, validateOwnedParentsErr
+					return Snapshot{}, fmt.Errorf("validate reload input parent ownership: %w", validateOwnedParentsErr)
 				}
 			}
 			body, readInputErr := read(filePath, 1<<20)
@@ -170,12 +170,12 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 				}
 				resolved, selection, proxyErr := cfg.ResolveProxyPrincipal(hostname, metadata)
 				if proxyErr != nil {
-					return Snapshot{}, proxyErr
+					return Snapshot{}, fmt.Errorf("resolve reload machine principal: %w", proxyErr)
 				}
 				cfg = resolved
 				identity, proxyErr := json.Marshal(selection)
 				if proxyErr != nil {
-					return Snapshot{}, proxyErr
+					return Snapshot{}, fmt.Errorf("encode selected reload machine identity: %w", proxyErr)
 				}
 				hash.Write(identity)
 			}
@@ -185,7 +185,7 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 		}
 		trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{Protection: cfg.LDAP.Protection, CAFile: cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation}, caBody)
 		if err != nil {
-			return Snapshot{}, err
+			return Snapshot{}, fmt.Errorf("prepare reload LDAP trust: %w", err)
 		}
 		cfg = cfg.WithLDAPTrust(trust)
 		trustHash := trust.Fingerprint()

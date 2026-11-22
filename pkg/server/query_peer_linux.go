@@ -4,6 +4,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"syscall"
@@ -16,17 +17,17 @@ func queryPeer(conn net.Conn) (QueryPeer, error) {
 	}
 	raw, err := unix.SyscallConn()
 	if err != nil {
-		return QueryPeer{}, err
+		return QueryPeer{}, fmt.Errorf("access query peer socket descriptor: %w", err)
 	}
 	var cred *syscall.Ucred
 	var peerErr error
 	if err := raw.Control(func(fd uintptr) {
 		cred, peerErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
 	}); err != nil {
-		return QueryPeer{}, err
+		return QueryPeer{}, fmt.Errorf("inspect query peer socket descriptor: %w", err)
 	}
 	if peerErr != nil {
-		return QueryPeer{}, peerErr
+		return QueryPeer{}, fmt.Errorf("read kernel query peer credentials: %w", peerErr)
 	}
 	if cred == nil || cred.Pid <= 0 {
 		return QueryPeer{}, errors.New("kernel peer credentials unavailable")
@@ -48,11 +49,11 @@ func validateQuerySocketOwner(info os.FileInfo, uid, gid *int) error {
 func validateActivatedStream(fd int) error {
 	kind, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_TYPE)
 	if err != nil {
-		return err
+		return fmt.Errorf("read activated query socket type: %w", err)
 	}
 	listening, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_ACCEPTCONN)
 	if err != nil {
-		return err
+		return fmt.Errorf("read activated query socket listen state: %w", err)
 	}
 	if kind != syscall.SOCK_STREAM || listening != 1 {
 		return errors.New("activation requires a listening stream socket")
@@ -64,18 +65,18 @@ func validateActivatedStream(fd int) error {
 func bindQuerySocket(endpoint QueryEndpoint) (listener net.Listener, owned os.FileInfo, err error) {
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC|syscall.SOCK_NONBLOCK, 0)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("create query socket: %w", err)
 	}
 	file := os.NewFile(uintptr(fd), "query-listener")
 	defer func() {
 		err = errors.Join(err, file.Close())
 	}()
 	if bindErr := syscall.Bind(fd, &syscall.SockaddrUnix{Name: endpoint.Path}); bindErr != nil {
-		return nil, nil, bindErr
+		return nil, nil, fmt.Errorf("bind query socket: %w", bindErr)
 	}
 	owned, err = os.Lstat(endpoint.Path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("stat bound query socket: %w", err)
 	}
 	uid, gid := -1, -1
 	if endpoint.UID != nil {
@@ -86,21 +87,24 @@ func bindQuerySocket(endpoint QueryEndpoint) (listener net.Listener, owned os.Fi
 	}
 	if uid != -1 || gid != -1 {
 		if chownErr := os.Chown(endpoint.Path, uid, gid); chownErr != nil {
-			return nil, owned, chownErr
+			return nil, owned, fmt.Errorf("set bound query socket owner: %w", chownErr)
 		}
 	}
 	if chmodErr := os.Chmod(endpoint.Path, endpoint.Mode); chmodErr != nil {
-		return nil, owned, chmodErr
+		return nil, owned, fmt.Errorf("set bound query socket mode: %w", chmodErr)
 	}
 	if validateQuerySocketErr := validateQuerySocket(endpoint); validateQuerySocketErr != nil {
 		return nil, owned, validateQuerySocketErr
 	}
 	if listenErr := syscall.Listen(fd, endpoint.Limits.MaxConnections); listenErr != nil {
-		return nil, owned, listenErr
+		return nil, owned, fmt.Errorf("listen on bound query socket: %w", listenErr)
 	}
 	listener, err = net.FileListener(file)
+	if err != nil {
+		return nil, owned, fmt.Errorf("adopt bound query socket descriptor: %w", err)
+	}
 	if unix, ok := listener.(*net.UnixListener); ok {
 		unix.SetUnlinkOnClose(false)
 	}
-	return listener, owned, err
+	return listener, owned, nil
 }

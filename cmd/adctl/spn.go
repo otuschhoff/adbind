@@ -202,7 +202,7 @@ func ensureAdminCredsContext(cmd *cobra.Command, user *string, password *string)
 			return errors.New("SPN admin password input requires an interactive terminal")
 		}
 		if _, err := fmt.Fprint(cmd.OutOrStdout(), "Admin password: "); err != nil {
-			return err
+			return fmt.Errorf("write SPN password prompt: %w", err)
 		}
 		value, err := input.password(cmd.Context(), cmd.InOrStdin())
 		if _, newlineErr := fmt.Fprintln(cmd.OutOrStdout()); newlineErr != nil {

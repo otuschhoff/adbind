@@ -227,9 +227,9 @@ func FuzzBoundedLDAPMessage(f *testing.F) {
 			t.Fatal("invalid ID accepted")
 		}
 		if err == nil && request.controls {
-			pageControl(request.controlData)
+			_, _ = pageControl(request.controlData)
 		}
-		readFrame(bytes.NewReader(input))
+		_, _ = readFrame(bytes.NewReader(input))
 		if err == nil && request.op.tag == 0x63 {
 			q, err := query(request.op.data)
 			if err == nil {

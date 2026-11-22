@@ -60,8 +60,16 @@ func nativeMembershipFilterMatches(entry *ldap.Entry, filter *ber.Packet) bool {
 	case ldap.FilterPresent:
 		return len(entry.GetEqualFoldAttributeValues(filter.Data.String())) != 0
 	case ldap.FilterEqualityMatch:
-		for _, value := range entry.GetEqualFoldAttributeValues(filter.Children[0].Value.(string)) {
-			if strings.EqualFold(value, filter.Children[1].Value.(string)) {
+		attribute, ok := filter.Children[0].Value.(string)
+		if !ok {
+			return false
+		}
+		expected, ok := filter.Children[1].Value.(string)
+		if !ok {
+			return false
+		}
+		for _, value := range entry.GetEqualFoldAttributeValues(attribute) {
+			if strings.EqualFold(value, expected) {
 				return true
 			}
 		}
@@ -134,14 +142,23 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 			ldapcache.InvalidateQueries()
 		}
 		operation := packet.Children[1]
-		base := operation.Children[0].Value.(string)
+		base, ok := operation.Children[0].Value.(string)
+		if !ok {
+			t.Error("membership request base was not a string")
+			return nil
+		}
 		filter, filterErr := ldap.DecompileFilter(operation.Children[6])
 		if filterErr != nil {
 			t.Error(filterErr)
 		}
 		var selected []*ldap.Entry
 		for _, entry := range entries {
-			if operation.Children[1].Value.(int64) == ldap.ScopeBaseObject && !strings.EqualFold(base, entry.DN) {
+			scope, ok := operation.Children[1].Value.(int64)
+			if !ok {
+				t.Error("membership request scope was not an integer")
+				return nil
+			}
+			if scope == ldap.ScopeBaseObject && !strings.EqualFold(base, entry.DN) {
 				continue
 			}
 			if strings.Contains(filter, "(groupType:") {
@@ -172,7 +189,11 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	defer func() {
+		if closeErr := d.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	d.dcClients[client.ServerHost()] = client
 	service, err := identityquery.New([]identityquery.Scope{{
 		DNSName: "example.test", Aliases: []string{"EXAMPLE"},

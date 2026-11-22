@@ -34,12 +34,16 @@ func (m *Mapper) search(filter, attribute string) (*ldap.Entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("identity mapping search: %w", err)
 	}
-	return ldapattr.EntryFromResult(result, attribute)
+	entry, err := ldapattr.EntryFromResult(result, attribute)
+	if err != nil {
+		return nil, fmt.Errorf("select unique identity mapping: %w", err)
+	}
+	return entry, nil
 }
 
 func (m *Mapper) byID(id uint32, class, attribute string) (*ldap.Entry, error) {
 	if err := ldapattr.ValidatePOSIXID(id, attribute); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate mapping lookup id: %w", err)
 	}
 	entry, err := m.search(fmt.Sprintf("(&(objectClass=%s)(%s=%d))", class, attribute, id), attribute)
 	if err != nil {
@@ -47,7 +51,7 @@ func (m *Mapper) byID(id uint32, class, attribute string) (*ldap.Entry, error) {
 	}
 	actual, err := ldapattr.POSIXID(entry, attribute)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read id from reverse lookup: %w", err)
 	}
 	if actual != id {
 		return nil, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrInvalidMapping}
@@ -59,14 +63,14 @@ func (m *Mapper) byID(id uint32, class, attribute string) (*ldap.Entry, error) {
 func (m *Mapper) ValidateID(entry *ldap.Entry, class, attribute string) error {
 	id, err := ldapattr.POSIXID(entry, attribute)
 	if err != nil {
-		return err
+		return fmt.Errorf("read id to verify reverse mapping: %w", err)
 	}
 	reverse, err := m.byID(id, class, attribute)
 	if err != nil {
 		return err
 	}
 	if err := ldapattr.SameIdentity(entry, reverse, attribute); err != nil {
-		return err
+		return fmt.Errorf("verify reverse lookup identity: %w", err)
 	}
 	return m.ValidateSID(entry, class, attribute)
 }
@@ -78,11 +82,11 @@ func (m *Mapper) ValidateSID(entry *ldap.Entry, class, attribute string) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("read sid to verify inverse mapping: %w", err)
 	}
 	id, err := ldapattr.POSIXID(entry, attribute)
 	if err != nil {
-		return err
+		return fmt.Errorf("read id paired with sid: %w", err)
 	}
 	forward, err := m.search(fmt.Sprintf("(&(objectClass=%s)(objectSid=%s))", class, ldap.EscapeFilter(sid)), attribute)
 	if err != nil {
@@ -90,25 +94,28 @@ func (m *Mapper) ValidateSID(entry *ldap.Entry, class, attribute string) error {
 	}
 	actual, err := ldapattr.POSIXID(forward, attribute)
 	if err != nil {
-		return err
+		return fmt.Errorf("read id from sid lookup: %w", err)
 	}
 	if actual != id {
 		return &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrAmbiguousMapping}
 	}
 	actualSID, err := ldapattr.EntrySID(forward)
 	if err != nil {
-		return err
+		return fmt.Errorf("read sid from inverse lookup: %w", err)
 	}
 	if actualSID != sid {
 		return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
 	}
-	return ldapattr.SameIdentity(entry, forward, attribute)
+	if err := ldapattr.SameIdentity(entry, forward, attribute); err != nil {
+		return fmt.Errorf("verify inverse sid lookup identity: %w", err)
+	}
+	return nil
 }
 
 func (m *Mapper) fromSID(sid, class, attribute string) (uint32, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("normalize sid for mapping lookup: %w", err)
 	}
 	entry, err := m.search(fmt.Sprintf("(&(objectClass=%s)(objectSid=%s))", class, ldap.EscapeFilter(canonical)), attribute)
 	if err != nil {
@@ -116,15 +123,19 @@ func (m *Mapper) fromSID(sid, class, attribute string) (uint32, error) {
 	}
 	actual, err := ldapattr.EntrySID(entry)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("read sid from mapped entry: %w", err)
 	}
 	if actual != canonical {
 		return 0, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
 	}
-	if err := m.ValidateID(entry, class, attribute); err != nil {
+	if err = m.ValidateID(entry, class, attribute); err != nil {
 		return 0, err
 	}
-	return ldapattr.POSIXID(entry, attribute)
+	id, err := ldapattr.POSIXID(entry, attribute)
+	if err != nil {
+		return 0, fmt.Errorf("read posix id for verified sid: %w", err)
+	}
+	return id, nil
 }
 
 // SIDToUID resolves and verifies a user SID to its POSIX UID.
@@ -154,7 +165,7 @@ func (m *Mapper) toSID(id uint32, class, attribute string) (string, error) {
 	}
 	sid, err := ldapattr.EntrySID(entry)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read sid for posix id: %w", err)
 	}
 	if err := m.ValidateSID(entry, class, attribute); err != nil {
 		return "", err

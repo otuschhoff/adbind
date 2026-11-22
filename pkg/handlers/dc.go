@@ -183,7 +183,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 		}
 		metadata, err := h.queries.DomainInfo(h.readContext(), selector)
 		if err != nil {
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("read domain info for winbind response: %w", err)
 		}
 		netbiosName, dnsDomainUpper, domainSID = metadata.NetbiosName, strings.ToUpper(metadata.DNSName), metadata.SID
 	} else if h.domainObj != nil {
@@ -209,7 +209,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 
 	buf := new(bytes.Buffer)
 	if err := binary.Write(buf, binary.LittleEndian, info); err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("encode winbind domain info: %w", err)
 	}
 	copy(resp.Data[:], buf.Bytes())
 	logging.Infof("Domain info requested: %s (%s)", netbiosName, h.dnsDomain)
@@ -248,7 +248,7 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 
 	buf := new(bytes.Buffer)
 	if err := binary.Write(buf, binary.LittleEndian, dcInfo); err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("encode winbind controller info: %w", err)
 	}
 	copy(resp.Data[:], buf.Bytes())
 
@@ -357,7 +357,7 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 	if !netutil.IsValidIP(dcIP) {
 		addrType = 2 // NETBIOS
 	}
-	binary.Write(buf, binary.LittleEndian, addrType)
+	buf.Write(binary.LittleEndian.AppendUint32(nil, addrType))
 
 	// domain_guid: use cached GUID (UUID format like "12345678-1234-5678-1234-567812345678")
 	guidBytes := make([]byte, 256)
@@ -377,7 +377,7 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 	// dc_flags: DC server capability flags
 	// Default flags indicate a full featured DC with AD support
 	dcFlags := uint32(0xe003f1fc) // GC | LDAP | DS | KDC | TIMESERV | CLOSEST | WRITABLE | etc.
-	binary.Write(buf, binary.LittleEndian, dcFlags)
+	buf.Write(binary.LittleEndian.AppendUint32(nil, dcFlags))
 
 	// dc_site_name: site where DC is located (use first site or empty)
 	dcSiteBytes := make([]byte, 256)

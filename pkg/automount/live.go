@@ -3,6 +3,7 @@ package automount
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strconv"
@@ -36,7 +37,7 @@ func ReadLiveGeneration(ctx context.Context, cfg *config.Config, protectedPaths 
 		return nil, errors.New("live automount plan requires enabled policy")
 	}
 	if err := cfg.Validate(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate live automount configuration: %w", err)
 	}
 	if cfg.Kerberos == nil || cfg.Kerberos.Keytab == "" || cfg.Kerberos.Principal == "" {
 		return nil, ErrSession

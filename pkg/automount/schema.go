@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"hash"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -244,7 +243,7 @@ func decodeSnapshot(policy config.EffectiveAutomountSync, root *ldap.Entry, entr
 
 func decodeSnapshotContext(ctx context.Context, policy config.EffectiveAutomountSync, root *ldap.Entry, entries []*ldap.Entry) (*Snapshot, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("begin decoding automount snapshot: %w", err)
 	}
 	p, err := profile(policy.Schema)
 	if err != nil {
@@ -277,7 +276,7 @@ func decodeSnapshotContext(ctx context.Context, policy config.EffectiveAutomount
 	records := make([]decodedRecord, 0, len(entries))
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode automount directory entries: %w", err)
 		}
 		r, err := record(entry, &budget)
 		if err != nil {
@@ -335,7 +334,7 @@ func decodeSnapshotContext(ctx context.Context, policy config.EffectiveAutomount
 	keys := make(map[string]map[string]bool)
 	for _, r := range records {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("assign decoded entries to automount maps: %w", err)
 		}
 		parent := ldapcache.CanonicalDNKey(&ldap.DN{RDNs: r.dn.RDNs[1:]})
 		index, found := maps[parent]
@@ -369,7 +368,7 @@ func decodeSnapshotContext(ctx context.Context, policy config.EffectiveAutomount
 	writeHash(h, policy.BaseDN, policy.Schema, policy.MasterMap, string(ou.guid[:]))
 	for index := range snapshot.Maps {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("sort decoded automount maps: %w", err)
 		}
 		m := &snapshot.Maps[index]
 		slices.SortFunc(m.Entries, func(a, b Entry) int {
@@ -396,7 +395,7 @@ func writeHash(h hash.Hash, fields ...string) {
 	for _, field := range fields {
 		binary.BigEndian.PutUint64(length[:], uint64(len(field)))
 		h.Write(length[:])
-		io.WriteString(h, field)
+		h.Write([]byte(field))
 	}
 }
 

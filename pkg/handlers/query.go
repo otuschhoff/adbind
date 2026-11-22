@@ -43,31 +43,33 @@ func groupNameRecords(names []string) []*ldapattr.GroupInfo {
 
 type queryBackend struct {
 	domainBackend
+	domainMembershipReads
+	domainInventoryReads
 	durations *domain.CallDurations
 }
 
-func (b queryBackend) NativeUserSIDs(sid string, domainOnly bool) ([]string, error) {
-	return b.domainObj.NativeUserSIDs(sid, domainOnly)
+type domainMembershipReads interface {
+	NativeUserSIDs(sid string, domainOnly bool) ([]string, error)
+	NativeGroupMemberSIDs(sid string) ([]string, error)
+	NativeAliasSIDs(domainSID string, members []string) ([]string, error)
+	NativeSIDNameType(sid string) (uint32, error)
+	ResolveMemberName(dn string) (string, error)
 }
 
-func (b queryBackend) NativeGroupMemberSIDs(sid string) ([]string, error) {
-	return b.domainObj.NativeGroupMemberSIDs(sid)
-}
-
-func (b queryBackend) NativeAliasSIDs(domainSID string, members []string) ([]string, error) {
-	return b.domainObj.NativeAliasSIDs(domainSID, members)
-}
-
-func (b queryBackend) NativeSIDNameType(sid string) (uint32, error) {
-	return b.domainObj.NativeSIDNameType(sid)
+type domainInventoryReads interface {
+	ListPOSIXUsers() ([]*ldapattr.UserInfo, error)
+	ListPOSIXGroups() ([]*ldapattr.GroupInfo, error)
+	CompletePOSIXUsers() ([]*ldapattr.UserInfo, error)
+	CompletePOSIXGroups() ([]*ldapattr.GroupInfo, error)
+	GetQueryController() (identityquery.ControllerInfo, error)
 }
 
 func (b queryBackend) GetDomainProperties() (identityquery.DomainProperties, error) {
-	return b.domainObj.GetQueryDomainProperties()
-}
-
-func (b queryBackend) GetQueryController() (identityquery.ControllerInfo, error) {
-	return b.domainObj.GetQueryController()
+	info, err := b.domainObj.GetQueryDomainProperties()
+	if err != nil {
+		return info, fmt.Errorf("read query domain properties: %w", err)
+	}
+	return info, nil
 }
 
 func (b queryBackend) record(durations domain.CallDurations) {
@@ -107,10 +109,6 @@ func (b queryBackend) GetUserGroups(name string) ([]uint32, error) {
 	return gids, err
 }
 
-func (b queryBackend) ResolveMemberName(dn string) (string, error) {
-	return b.domainObj.ResolveMemberName(dn)
-}
-
 func (b queryBackend) ListUsers() ([]*ldapattr.UserInfo, error) {
 	users, durations, err := b.domainObj.ListUsersTimed()
 	b.record(durations)
@@ -123,26 +121,9 @@ func (b queryBackend) ListGroups() ([]*ldapattr.GroupInfo, error) {
 	return groups, err
 }
 
-func (b queryBackend) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
-	return b.domainObj.ListPOSIXUsers()
-}
-
-func (b queryBackend) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
-	return b.domainObj.ListPOSIXGroups()
-}
-
-func (b queryBackend) CompletePOSIXUsers() ([]*ldapattr.UserInfo, error) {
-	return b.domainObj.CompletePOSIXUsers()
-}
-
-func (b queryBackend) CompletePOSIXGroups() ([]*ldapattr.GroupInfo, error) {
-	return b.domainObj.CompletePOSIXGroups()
-}
-
 func (h *Handler) initializeQueryBoundary() error {
 	h.queries = nil
 	if h.domainObj == nil {
-		h.queries = nil
 		return nil
 	}
 	var err error
@@ -282,7 +263,12 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := owner.WithContext(ctx)
 			durations, _ := ctx.Value(queryDurationsKey{}).(*domain.CallDurations)
-			return queryBackend{domainBackend{view}, durations}, view.QueryFence()
+			return queryBackend{
+				domainBackend:         newDomainBackend(view),
+				domainMembershipReads: view,
+				domainInventoryReads:  view,
+				durations:             durations,
+			}, view.QueryFence()
 		},
 	}})
 	if err != nil {

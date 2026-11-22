@@ -83,6 +83,13 @@ func (s *identitySnapshot) valid(store *persist.Store, now time.Time) bool {
 		now.Before(s.expires)
 }
 
+// recordFallback is called with the cache lock held when a snapshot is used.
+func (c *identityCandidates) recordFallback(s *identitySnapshot) {
+	if s != nil && s.overBudget {
+		c.fallback++
+	}
+}
+
 func identityValue(attribute, value string) string {
 	if attribute == "samaccountname" {
 		value = strings.TrimSpace(value)
@@ -172,12 +179,9 @@ func (d *Domain) identitySnapshot(ctx context.Context) (*identitySnapshot, error
 			c.mu.Unlock()
 			return nil, err
 		}
-		if c.snapshot.valid(store, time.Now()) {
-			s := c.snapshot
+		if s := c.snapshot; s != nil && s.valid(store, time.Now()) {
 			c.hits++
-			if s.overBudget {
-				c.fallback++
-			}
+			c.recordFallback(s)
 			c.mu.Unlock()
 			return s, nil
 		}
@@ -199,11 +203,12 @@ func (d *Domain) identitySnapshot(ctx context.Context) (*identitySnapshot, error
 		if err == nil {
 			err = ldapContextError(ctx)
 		}
+		if err == nil && s == nil {
+			err = identityChanged()
+		}
 		if err == nil {
 			c.snapshot = s
-			if s.overBudget {
-				c.fallback++
-			}
+			c.recordFallback(s)
 		}
 		close(c.building)
 		c.building = nil

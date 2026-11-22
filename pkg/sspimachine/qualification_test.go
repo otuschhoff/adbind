@@ -82,7 +82,13 @@ func qualificationWarmup(ctx context.Context, domain string, dcs []string,
 				authority = record.Identity
 			}
 		}
+		if len(records) == 0 {
+			return records, 0, errors.New("qualification warmup produced no evidence")
+		}
 		counts = append(counts, records[len(records)-1].HandlesAfter)
+	}
+	if len(records) == 0 || len(counts) < 3 {
+		return records, 0, errors.New("qualification warmup produced incomplete evidence")
 	}
 	if uint64(counts[1]) > uint64(counts[0])+16 || uint64(counts[2]) > uint64(counts[0])+16 {
 		return records, 0, errors.New("native cold initialization did not settle within +16 handles across two additional complete warmup cycles")

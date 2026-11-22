@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -48,17 +49,17 @@ func newAutomountCommand(deps automountCommandDependencies) *cobra.Command {
 				}
 				absolute, err := filepath.Abs(path)
 				if err != nil {
-					return err
+					return fmt.Errorf("resolve automount configuration path: %w", err)
 				}
 				body, err := netutil.ReadRegularFile(absolute, 1<<20)
 				if err != nil {
-					return err
+					return fmt.Errorf("read automount configuration: %w", err)
 				}
 				defer clear(body)
 				if operation == "cleanup" {
-					cfg, depsCleanupErr := config.ParseOfflineConfigPlan(body)
-					if depsCleanupErr != nil {
-						return depsCleanupErr
+					cfg, parseErr := config.ParseOfflineConfigPlan(body)
+					if parseErr != nil {
+						return fmt.Errorf("parse offline automount configuration: %w", parseErr)
 					}
 					if cfg.Profile() != config.LinuxWinbindProfile {
 						return config.ErrRuntimeUnsupported
@@ -76,7 +77,7 @@ func newAutomountCommand(deps automountCommandDependencies) *cobra.Command {
 				}
 				cfg, err := config.ParseRuntimeConfigPlan(body)
 				if err != nil {
-					return err
+					return fmt.Errorf("parse automount runtime configuration: %w", err)
 				}
 				if !cfg.AutomountSyncEnabled() {
 					return errors.New("automount plan requires automount_sync.enabled: true")

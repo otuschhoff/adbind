@@ -152,7 +152,7 @@ func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netuti
 		}
 		effective, err := netutil.ChildLimits(limits, endpoint.Limits)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("resolve query endpoint %s limits: %w", endpoint.Name, err)
 		}
 		if endpoint.Adapter.Serve == nil || endpoint.Adapter.ConnectionBytes <= 0 ||
 			endpoint.Adapter.ConnectionBytes > effective.MaxBytes {
@@ -179,7 +179,7 @@ func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netuti
 	for _, item := range set.listeners {
 		endpoint := item.endpoint
 		if err := netutil.ValidateOwnedParents(endpoint.Path); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("validate query endpoint %s directory ownership: %w", endpoint.Name, err)
 		}
 		info, statErr := os.Lstat(endpoint.Path)
 		if statErr == nil {
@@ -221,10 +221,10 @@ func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netuti
 		} else {
 			if endpoint.Legacy {
 				if err := os.MkdirAll(filepath.Dir(endpoint.Path), 0o755); err != nil {
-					return nil, err
+					return nil, fmt.Errorf("create legacy query endpoint directory: %w", err)
 				}
 				if err := netutil.ValidateOwnedParents(endpoint.Path); err != nil {
-					return nil, err
+					return nil, fmt.Errorf("recheck legacy query endpoint directory ownership: %w", err)
 				}
 			}
 			var bindErr error

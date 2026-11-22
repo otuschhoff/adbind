@@ -205,6 +205,18 @@ packages; Windows tests cross-compiled but were not run natively. No live AD
 operations were performed. The unrelated baseline DNS contract failure remains
 open.
 
+The service, directory-adapter and publication cleanup removes **545 Linux
+and 385 Windows source analyzer occurrences** across 26 packages. Linux
+falls from 3,810 to 3,265; Windows from 3,239 to 2,854. The largest
+reductions are `wrapcheck` (408/272), `errcheck` (50/41), and `gosec` (26/23).
+The inventories overlap and exclude variable `gomoddirectives` reports. No
+per-file analyzer count increased, and no lint suppressions were added.
+The changes add operation context, retain cleanup failures, and check fixture
+assertions and teardown. Offline normal and race tests and vet passed for the
+affected packages. Windows tests cross-compiled but were not run natively.
+No live AD operations were performed. The unrelated baseline DNS contract
+failure remains open.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

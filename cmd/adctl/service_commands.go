@@ -66,32 +66,32 @@ func newManageCommand(name string, inspect serviceOperation) *cobra.Command {
 
 func writeServiceView(out io.Writer, view windowsinstall.ServiceView, jsonOutput bool) error {
 	if jsonOutput {
-		return json.NewEncoder(out).Encode(view)
+		return writeServiceJSON(out, "JSON service status", view)
 	}
 	if _, err := fmt.Fprintf(out, "%s: SCM=%s readiness=%s PID=%d generation=%d\n",
 		view.Name, view.SCMState, view.Readiness, view.ProcessID, view.Generation); err != nil {
-		return err
+		return fmt.Errorf("write service status header: %w", err)
 	}
 	if !view.Installed {
 		return nil
 	}
 	if _, err := fmt.Fprintf(out, "Startup=%s delayed=%t account=%s\nExecutable=%s\n",
 		view.Startup, view.DelayedStart, view.Account, view.Executable); err != nil {
-		return err
+		return fmt.Errorf("write service startup details: %w", err)
 	}
 	if view.Paths != nil {
 		if _, err := fmt.Fprintf(out, "Config=%s\nKeytab=%s\n", view.Paths.Config, view.Paths.Keytab); err != nil {
-			return err
+			return fmt.Errorf("write service paths: %w", err)
 		}
 	}
 	if view.Keytab != nil {
 		if _, err := fmt.Fprintf(out, "Keytab validation=%s principal=%s (offline; no password or key material)\n",
 			view.Keytab.State, view.Keytab.Identity.Principal); err != nil {
-			return err
+			return fmt.Errorf("write service keytab summary: %w", err)
 		}
 	}
 	if view.Settings != nil {
-		if err := json.NewEncoder(out).Encode(struct {
+		if err := writeServiceJSON(out, "effective service settings", struct {
 			Settings      *config.WindowsSettings         `json:"effective_settings"`
 			Recovery      *windowsinstall.RecoveryPolicy  `json:"recovery"`
 			ACLs          []windowsinstall.ACLCheck       `json:"acl_checks"`
@@ -102,7 +102,14 @@ func writeServiceView(out io.Writer, view windowsinstall.ServiceView, jsonOutput
 		}
 	}
 	if view.Daemon != nil {
-		return json.NewEncoder(out).Encode(view.Daemon)
+		return writeServiceJSON(out, "daemon status", view.Daemon)
+	}
+	return nil
+}
+
+func writeServiceJSON(out io.Writer, description string, value any) error {
+	if err := json.NewEncoder(out).Encode(value); err != nil {
+		return fmt.Errorf("write %s: %w", description, err)
 	}
 	return nil
 }
@@ -130,7 +137,7 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 				return errors.New("--source must be auto, eventlog or file")
 			}
 			if err := servicelog.ValidateOptions(opts, time.Now()); err != nil {
-				return err
+				return fmt.Errorf("validate service log query options: %w", err)
 			}
 			view, err := inspect(cmd.Context(), windowsinstall.ManageOptions{Name: name, Timeout: 30 * time.Second})
 			if err != nil {

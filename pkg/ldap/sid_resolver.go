@@ -122,7 +122,11 @@ func (s *sidResolver) SIDToUID(sid string) (uint32, error) {
 	if s.debug {
 		logging.Infof("[LDAP-SID] Converting SID to UID: %s", sid)
 	}
-	return sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).SIDToUID(sid)
+	uid, err := sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).SIDToUID(sid)
+	if err != nil {
+		return uid, fmt.Errorf("map ldap user sid to uid: %w", err)
+	}
+	return uid, nil
 }
 
 // SIDToGID converts a SID to a Unix GID.
@@ -130,7 +134,11 @@ func (s *sidResolver) SIDToGID(sid string) (uint32, error) {
 	if s.debug {
 		logging.Infof("[LDAP-SID] Converting SID to GID: %s", sid)
 	}
-	return sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).SIDToGID(sid)
+	gid, err := sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).SIDToGID(sid)
+	if err != nil {
+		return gid, fmt.Errorf("map ldap group sid to gid: %w", err)
+	}
+	return gid, nil
 }
 
 // UIDToSID converts a Unix UID to a SID.
@@ -138,7 +146,11 @@ func (s *sidResolver) UIDToSID(uid uint32) (string, error) {
 	if s.debug {
 		logging.Infof("[LDAP-SID] Converting UID to SID: %d", uid)
 	}
-	return sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).UIDToSID(uid)
+	sid, err := sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).UIDToSID(uid)
+	if err != nil {
+		return sid, fmt.Errorf("map ldap uid to sid: %w", err)
+	}
+	return sid, nil
 }
 
 // GIDToSID converts a Unix GID to a SID.
@@ -146,7 +158,11 @@ func (s *sidResolver) GIDToSID(gid uint32) (string, error) {
 	if s.debug {
 		logging.Infof("[LDAP-SID] Converting GID to SID: %d", gid)
 	}
-	return sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).GIDToSID(gid)
+	sid, err := sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).GIDToSID(gid)
+	if err != nil {
+		return sid, fmt.Errorf("map ldap gid to sid: %w", err)
+	}
+	return sid, nil
 }
 
 // SetDebug enables or disables debug logging.

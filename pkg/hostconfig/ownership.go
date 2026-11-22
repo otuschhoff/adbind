@@ -51,7 +51,7 @@ func Open(dir string) (*Manager, error) {
 		return nil, errors.New("host journal directory must be absolute")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create host ownership journal directory: %w", err)
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
@@ -63,7 +63,7 @@ func Open(dir string) (*Manager, error) {
 	}
 	fd, err := syscall.Open(filepath.Join(dir, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open host ownership lock: %w", err)
 	}
 	lock := os.NewFile(uintptr(fd), "host configuration lock")
 	if lockErr := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); lockErr != nil {
@@ -244,7 +244,7 @@ func (manager *Manager) restoreRecord(entry record, target []byte, exists bool) 
 		return manager.publish(entry.Path, target, entry.Mode, entry.UID, entry.GID)
 	}
 	if err := os.Remove(entry.Path); err != nil {
-		return err
+		return fmt.Errorf("remove managed host file: %w", err)
 	}
 	return syncDir(filepath.Dir(entry.Path))
 }
@@ -282,7 +282,7 @@ func (manager *Manager) save() error {
 	}
 	body, err := json.Marshal(manager.state)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode host ownership journal: %w", err)
 	}
 	return atomicWrite(filepath.Join(manager.dir, "journal.json"), body, 0o600, os.Geteuid(), os.Getegid())
 }
@@ -290,7 +290,7 @@ func (manager *Manager) save() error {
 func readFile(path string) ([]byte, os.FileMode, int, int, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, 0, 0, 0, err
+		return nil, 0, 0, 0, fmt.Errorf("open managed host file %q: %w", path, err)
 	}
 	file := os.NewFile(uintptr(fd), path)
 	readBody := func() ([]byte, os.FileMode, int, int, error) {
@@ -316,7 +316,7 @@ func atomicWrite(path string, body []byte, mode os.FileMode, uid, gid int) (retE
 	dir := filepath.Dir(path)
 	file, err := os.CreateTemp(dir, ".adbind-*")
 	if err != nil {
-		return err
+		return fmt.Errorf("create temporary host file: %w", err)
 	}
 	temporaryPath := file.Name()
 	renamed := false
@@ -334,22 +334,23 @@ func atomicWrite(path string, body []byte, mode os.FileMode, uid, gid int) (retE
 	if err == nil {
 		err = file.Sync()
 	}
-	err = errors.Join(err, file.Close())
-	if err == nil {
-		err = os.Rename(temporaryPath, path)
-		renamed = err == nil
+	if err = errors.Join(err, file.Close()); err != nil {
+		return fmt.Errorf("prepare replacement host file: %w", err)
 	}
-	if err != nil {
-		return err
+	if err := os.Rename(temporaryPath, path); err != nil {
+		return fmt.Errorf("publish replacement host file: %w", err)
 	}
+	renamed = true
 	return syncDir(dir)
 }
 
-func syncDir(path string) (retErr error) {
+func syncDir(path string) error {
 	dir, err := os.Open(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("open host file directory for sync: %w", err)
 	}
-	defer func() { retErr = errors.Join(retErr, dir.Close()) }()
-	return dir.Sync()
+	if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
+		return fmt.Errorf("sync and close host file directory: %w", err)
+	}
+	return nil
 }
