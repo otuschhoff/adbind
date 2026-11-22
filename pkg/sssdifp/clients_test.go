@@ -131,13 +131,22 @@ func TestInfoPipeSourceReceipt(t *testing.T) {
 	if receipt.Schema != 1 || len(receipt.Sources) != 7 {
 		t.Fatal("seven immutable source commits required")
 	}
+	upstream, openErr := os.OpenRoot("testdata/upstream")
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	t.Cleanup(func() {
+		if closeErr := upstream.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	for _, source := range receipt.Sources {
 		files := map[string]bool{}
 		for _, file := range source.Files {
-			path := filepath.Join("testdata/upstream", source.Commit, file.Path)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
+			path := filepath.Join(source.Commit, file.Path)
+			data, readErr := upstream.ReadFile(path)
+			if readErr != nil {
+				t.Fatal(readErr)
 			}
 			sha := sha256.Sum256(data)
 			blob := sha1.Sum(append(fmt.Appendf(nil, "blob %d\x00", len(data)), data...))

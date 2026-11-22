@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -221,5 +222,9 @@ func DeriveProvisioningKeytab(ctx context.Context, account, realm, dc string, kv
 		Principal: keytab.Principal{Realm: realm, Components: []string{account}, NameType: 1},
 		Timestamp: time.Now().UTC(), KVNO: kvno, Key: key,
 	}}
-	return k.Marshal()
+	body, err := k.Marshal()
+	if err != nil {
+		return body, fmt.Errorf("encode provisioning keytab: %w", err)
+	}
+	return body, nil
 }

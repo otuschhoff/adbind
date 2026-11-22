@@ -22,7 +22,11 @@ func joinTerminalFixture(t *testing.T) (*os.File, *os.File) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { master.Close() })
+	t.Cleanup(func() {
+		if closeErr := master.Close(); closeErr != nil {
+			t.Errorf("close PTY master: %v", closeErr)
+		}
+	})
 	if ioctlSetPointerIntErr := unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0); ioctlSetPointerIntErr != nil {
 		t.Fatal(ioctlSetPointerIntErr)
 	}
@@ -34,7 +38,11 @@ func joinTerminalFixture(t *testing.T) (*os.File, *os.File) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { slave.Close() })
+	t.Cleanup(func() {
+		if closeErr := slave.Close(); closeErr != nil {
+			t.Errorf("close PTY slave: %v", closeErr)
+		}
+	})
 	return master, slave
 }
 

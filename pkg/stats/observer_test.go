@@ -61,7 +61,10 @@ func TestDiagnosticListenerAdmissionAndDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener := raw.(*diagnosticListener)
+	listener, ok := raw.(*diagnosticListener)
+	if !ok {
+		t.Fatalf("expected diagnostics listener, got %T", raw)
+	}
 	t.Cleanup(func() {
 		if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
 			t.Error(closeErr)

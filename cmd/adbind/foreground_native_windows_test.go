@@ -56,8 +56,14 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ports[index] = reserve.Addr().(*net.TCPAddr).Port
-		reserve.Close()
+		address, ok := reserve.Addr().(*net.TCPAddr)
+		if !ok {
+			t.Fatal("reservation has unexpected address type")
+		}
+		ports[index] = address.Port
+		if err := reserve.Close(); err != nil {
+			t.Errorf("close reservation: %v", err)
+		}
 	}
 	writeConfig := func(ldapPort int, cache bool) {
 		t.Helper()
@@ -74,12 +80,20 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer held.Close()
+	defer func() {
+		if closeErr := held.Close(); closeErr != nil {
+			t.Errorf("close held connection: %v", closeErr)
+		}
+	}()
 	output, err := os.Create(filepath.Join(root, "console.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer output.Close()
+	defer func() {
+		if closeErr := output.Close(); closeErr != nil {
+			t.Errorf("close output: %v", closeErr)
+		}
+	}()
 	arguments := []string{"--config", configPath, "--state-dir", state, "--name", name, "--verify-credentials"}
 	child := exec.Command(*foregroundBinary, arguments...)
 	child.Stdout, child.Stderr = output, output

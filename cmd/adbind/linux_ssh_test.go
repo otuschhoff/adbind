@@ -82,7 +82,11 @@ func TestLinuxSSHKernelPeerDefaultDenyAndExplicitAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Errorf("close connection: %v", closeErr)
+				}
+			}()
 			if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); connSetDeadlineErr != nil {
 				t.Fatal(connSetDeadlineErr)
 			}

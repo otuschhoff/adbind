@@ -2,6 +2,7 @@ package sssdquery
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 )
@@ -42,7 +43,7 @@ func idmap(ctx context.Context, service *identityquery.Service, query lookup) ([
 			case err == nil && groupErr == nil:
 				return nil, queryError(identityquery.Ambiguous, "UID/GID collision is not a proven SSSD BOTH mapping")
 			case groupErr != nil && identityquery.CodeOf(groupErr) != identityquery.NotFound:
-				return nil, groupErr
+				return nil, fmt.Errorf("check SSSD ID mapping for group collision: %w", groupErr)
 			case identityquery.CodeOf(err) == identityquery.NotFound && groupErr == nil:
 				sid, err = groupSID, nil
 			}
@@ -62,7 +63,7 @@ func idmap(ctx context.Context, service *identityquery.Service, query lookup) ([
 		return nil, queryError(identityquery.Unsupported, "unsupported SSSD idmap query")
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve SSSD ID mapping: %w", err)
 	}
 	var e encoder
 	e.word(1)

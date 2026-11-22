@@ -149,11 +149,16 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 			}
 			err = query(cmd.Context(), source, opts, func(event logging.Event) error {
 				if output == "json" {
-					return json.NewEncoder(cmd.OutOrStdout()).Encode(event)
+					if encodeErr := json.NewEncoder(cmd.OutOrStdout()).Encode(event); encodeErr != nil {
+						return fmt.Errorf("write json log event: %w", encodeErr)
+					}
+					return nil
 				}
-				_, fprintfErr := fmt.Fprintf(cmd.OutOrStdout(), "%s priority=%d %s[%d] %s\n",
-					event.Timestamp.UTC().Format(time.RFC3339Nano), event.Severity, event.Component, event.ID, strconv.Quote(event.Message))
-				return fprintfErr
+				if _, writeErr := fmt.Fprintf(cmd.OutOrStdout(), "%s priority=%d %s[%d] %s\n",
+					event.Timestamp.UTC().Format(time.RFC3339Nano), event.Severity, event.Component, event.ID, strconv.Quote(event.Message)); writeErr != nil {
+					return fmt.Errorf("write text log event: %w", writeErr)
+				}
+				return nil
 			})
 			if errors.Is(err, context.Canceled) && cmd.Context().Err() == context.Canceled {
 				return nil
@@ -198,7 +203,7 @@ func localLogSource(view windowsinstall.ServiceView, kind string) (servicelog.So
 	}
 	if kind == "eventlog" {
 		if !settings.EventLogEnabled {
-			return servicelog.Source{}, errors.New("Event Log is not configured for this service")
+			return servicelog.Source{}, errors.New("event log is not configured for this service")
 		}
 		return servicelog.Source{Kind: kind, EventSource: view.Name}, nil
 	}

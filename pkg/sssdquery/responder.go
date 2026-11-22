@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"strings"
@@ -109,14 +111,14 @@ func (r *Responder) ConnectionReservation() int64 {
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load SSSD responder profile: %w", err)
 	}
 	if borrow == nil {
 		return nil, errors.New("SSSD NSS requires a read-only generation provider")
 	}
 	limits, err = netutil.ChildLimits(limits, netutil.Limits{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure SSSD responder limits: %w", err)
 	}
 	if limits.MaxBytes < ConnectionBytes {
 		return nil, errors.New("SSSD NSS byte budget is smaller than its connection reservation")
@@ -278,7 +280,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, e
 		return nil, queryError(identityquery.InvalidRequest, "missing SSSD request context")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("SSSD request canceled: %w", err)
 	}
 	if len(request.Body) > protocol.SSSDMaxPacket-protocol.SSSDHeaderSize {
 		return nil, queryError(identityquery.TooLarge, "SSSD request exceeds packet limit")
@@ -350,6 +352,17 @@ func (e *encoder) word(value uint32) {
 	var data [4]byte
 	binary.LittleEndian.PutUint32(data[:], value)
 	e.append(data[:])
+}
+
+func (e *encoder) count(count int) {
+	n := int64(count)
+	if n < 0 || n > math.MaxUint32 {
+		if e.err == nil {
+			e.err = queryError(identityquery.TooLarge, "SSSD count exceeds unsigned wire field")
+		}
+		return
+	}
+	e.word(uint32(n))
 }
 
 func (e *encoder) text(value string) {

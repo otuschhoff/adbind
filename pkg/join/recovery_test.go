@@ -182,7 +182,7 @@ func TestRecoverySuccessfulPublicationAndCleanup(t *testing.T) {
 	}
 	if os.Geteuid() == 0 {
 		identity, err := keytabutil.ReadJoinIdentity(tx.record.Keytab)
-		if err != nil || identity.KVNO != 263 {
+		if err != nil || identity == nil || identity.KVNO != 263 {
 			t.Fatal("verified publication was not consumable", err)
 		}
 	}

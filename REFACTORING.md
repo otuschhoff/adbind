@@ -217,6 +217,20 @@ affected packages. Windows tests cross-compiled but were not run natively.
 No live AD operations were performed. The unrelated baseline DNS contract
 failure remains open.
 
+The next batch reduces the root Linux amd64 inventory from 3,265 to 2,817
+(-448) and the Windows amd64 inventory from 2,854 to 2,545 (-309). The
+inventories overlap and exclude variable `gomoddirectives` reports. The largest
+reductions are `wrapcheck` (219/199), `gosec` (97/32), and `errcheck` (58/32).
+No suppressions were added. One named-result warning remains on both platforms
+so deferred SPN ownership cleanup can report a staged keytab removal failure.
+
+This batch improves error diagnostics and cleanup in local identity responders,
+enrollment and command tooling, and bounded file reads. Offline normal and
+race tests and vet passed for the 18 affected packages. Two config tests with
+pre-existing exact Unix-socket message mismatches were excluded after reproducing
+them at the baseline. Windows tests cross-compiled but were not run natively.
+No live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

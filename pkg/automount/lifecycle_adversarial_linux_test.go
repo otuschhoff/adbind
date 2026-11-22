@@ -199,7 +199,7 @@ func TestLifecycleRecoveryNeverStopsForeignArtifact(t *testing.T) {
 	file := h.root + UnitDirectory + "/srv-team.automount"
 	for _, f := range g.Files {
 		if f.Name == "srv-team.automount" {
-			if err := os.WriteFile(file, f.Data, 0o644); err != nil {
+			if err := os.WriteFile(file, f.Data, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}

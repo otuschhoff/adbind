@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 )
@@ -34,7 +35,7 @@ func (s *Service) Controller(ctx context.Context, selector string) (ControllerIn
 		}
 		info, err := provider.GetQueryController()
 		if err != nil {
-			return ControllerInfo{}, err
+			return ControllerInfo{}, fmt.Errorf("read domain controller metadata: %w", err)
 		}
 		if !strings.EqualFold(info.Domain, s.scopes[index].DNSName) ||
 			!validDNSName(info.Hostname) || !validDNSName(info.Domain) || !validDNSName(info.Forest) ||

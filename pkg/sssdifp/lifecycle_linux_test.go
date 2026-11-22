@@ -27,7 +27,11 @@ func TestInfoPipeNameCollisionDoesNotReplaceExistingOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer owner.Close()
+	t.Cleanup(func() {
+		if closeErr := owner.Close(); closeErr != nil {
+			t.Errorf("close existing bus owner: %v", closeErr)
+		}
+	})
 	if reply, requestNameErr := owner.RequestName(Name, dbus.NameFlagDoNotQueue); requestNameErr != nil || reply != dbus.RequestNameReplyPrimaryOwner {
 		t.Fatal(reply, requestNameErr)
 	}

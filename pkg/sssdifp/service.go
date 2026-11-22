@@ -86,7 +86,7 @@ func Start(ctx context.Context, opts Options) (*Service, error) {
 		return nil, errors.New("InfoPipe requires lifecycle and typed query generation")
 	}
 	if _, err := protocol.SSSDProfileByID(opts.Profile); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load InfoPipe SSSD profile: %w", err)
 	}
 	if opts.Policy.Family() != queryaccess.InfoPipe {
 		return nil, errors.New("InfoPipe requires its own caller policy")
@@ -96,7 +96,7 @@ func Start(ctx context.Context, opts Options) (*Service, error) {
 	}
 	limits, err := netutil.ChildLimits(opts.Limits, netutil.Limits{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure InfoPipe limits: %w", err)
 	}
 	if limits.MaxBytes < netutil.InfoPipeRequestBytes {
 		return nil, errors.New("InfoPipe cannot reserve a complete query")

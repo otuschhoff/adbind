@@ -371,7 +371,7 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 			}
 		}
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
-		if sid := protocol.ExtractString(payload[:]); sid != "" {
+		if sid := protocol.ExtractString(payload); sid != "" {
 			attrs["sid"] = formatString(sid)
 		}
 		if len(payload) > 256 {
@@ -635,7 +635,7 @@ func parsePamAuthExtraEntries(lines []string) ([]pamAuthExtraEntry, int) {
 			attrMask:  uint32(mask64),
 			flags:     decodeTokenGroupAttrFlags(uint32(mask64)),
 		}
-		if strings.HasPrefix(strings.ToLower(principal), "0x") {
+		if strings.HasPrefix(principal, "0x") || strings.HasPrefix(principal, "0X") {
 			if rid64, err := strconv.ParseUint(principal, 0, 32); err == nil {
 				entry.principalType = "rid"
 				entry.rid = uint32(rid64)

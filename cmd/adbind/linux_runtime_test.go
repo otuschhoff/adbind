@@ -65,7 +65,11 @@ func availableFixturePort(t testing.TB, host string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
+	address, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatal("listener has unexpected address type")
+	}
+	port := address.Port
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}

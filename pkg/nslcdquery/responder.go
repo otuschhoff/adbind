@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"strings"
 	"time"
@@ -136,8 +137,11 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	}
 	request, err := r.profile.ReadRequest(conn)
 	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, io.EOF) {
-			return ctx.Err()
+		if canceled := ctx.Err(); canceled != nil {
+			return fmt.Errorf("read nslcd request canceled: %w", canceled)
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
 		}
 		return fmt.Errorf("nslcd framing: %w", err)
 	}
@@ -163,14 +167,14 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 		deadline = requestDeadline
 	}
 	if err := requestCtx.Err(); err != nil {
-		return err
+		return fmt.Errorf("nslcd request canceled before reply: %w", err)
 	}
 	if err := conn.SetWriteDeadline(deadline); err != nil {
 		return fmt.Errorf("set nslcd reply write deadline: %w", err)
 	}
 	if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
-		if requestCtx.Err() != nil {
-			return requestCtx.Err()
+		if canceled := requestCtx.Err(); canceled != nil {
+			return fmt.Errorf("write nslcd reply canceled: %w", canceled)
 		}
 		var timeout net.Error
 		if errors.As(err, &timeout) && timeout.Timeout() {
@@ -189,7 +193,7 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.NSLCDRequest)
 		return nil, queryError(identityquery.InvalidRequest, "nslcd requires request and context")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("nslcd query canceled: %w", err)
 	}
 	if err := request.Validate(); err != nil {
 		return nil, queryError(identityquery.InvalidRequest, err.Error())
@@ -222,7 +226,7 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.NSLCDRequest)
 			body, err = database(ctx, service, command, request)
 		}
 		if fenceErr := service.CheckCurrent(ctx); fenceErr != nil {
-			return fenceErr
+			return fmt.Errorf("check nslcd query generation: %w", fenceErr)
 		}
 		if identityquery.CodeOf(err) == identityquery.NotFound {
 			// A semantic miss is a successful read: the generation borrow
@@ -235,8 +239,8 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.NSLCDRequest)
 	if !called && err == nil {
 		err = queryError(identityquery.Unavailable, "nslcd generation provider did not invoke query")
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if canceled := ctx.Err(); canceled != nil {
+		return nil, fmt.Errorf("nslcd generation borrow canceled: %w", canceled)
 	}
 	if err != nil {
 		if identityquery.CodeOf(err) == identityquery.NotFound {
@@ -280,12 +284,23 @@ func (e *encoder) word(value uint32) {
 	e.append(data[:])
 }
 
+func (e *encoder) count(count int) {
+	n := int64(count)
+	if n < 0 || n > math.MaxUint32 {
+		if e.err == nil {
+			e.err = queryError(identityquery.TooLarge, "nslcd count exceeds unsigned wire field")
+		}
+		return
+	}
+	e.word(uint32(n))
+}
+
 func (e *encoder) text(value string) {
 	if !protocol.NSLCDValidText(value) {
 		e.err = queryError(identityquery.InvalidMapping, "invalid nslcd projection text")
 		return
 	}
-	e.word(uint32(len(value)))
+	e.count(len(value))
 	e.append([]byte(value))
 }
 
@@ -294,7 +309,7 @@ func (e *encoder) texts(values []string) {
 		e.err = queryError(identityquery.TooLarge, "nslcd string list exceeds stream budget")
 		return
 	}
-	e.word(uint32(len(values)))
+	e.count(len(values))
 	for _, value := range values {
 		e.text(value)
 		if e.err != nil {

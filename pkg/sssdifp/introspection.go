@@ -2,6 +2,7 @@ package sssdifp
 
 import (
 	"encoding/xml"
+	"fmt"
 
 	"github.com/godbus/dbus/v5/introspect"
 )
@@ -41,7 +42,7 @@ func introspection(obj object) (string, error) {
 	}
 	raw, err := xml.Marshal(node)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("encode InfoPipe introspection XML: %w", err)
 	}
 	return introspect.IntrospectDeclarationString + string(raw), nil
 }

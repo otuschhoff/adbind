@@ -42,7 +42,10 @@ func TestJoinArtifactRefusesRedirectAndPreservesRuntimeOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stat := info.Sys().(*syscall.Stat_t)
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat == nil {
+		t.Fatalf("expected Unix file metadata, got %T", info.Sys())
+	}
 	body, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(body, []byte("after")) || stat.Uid != 65534 || stat.Gid != 65534 || info.Mode().Perm() != 0o600 {
 		t.Fatal("publication broke runtime owner or private permissions", err)

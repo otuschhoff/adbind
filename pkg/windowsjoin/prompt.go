@@ -36,7 +36,7 @@ func readJoinLine(input io.Reader) (string, error) {
 				return value, nil
 			}
 			data = append(data, unit[0])
-			if len(data) > 256 && !(len(data) == 257 && unit[0] == '\r') {
+			if len(data) > 257 || len(data) == 257 && unit[0] != '\r' {
 				return "", errors.New("domain/username input exceeds 256 bytes")
 			}
 		}

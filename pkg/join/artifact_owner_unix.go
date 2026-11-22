@@ -4,6 +4,7 @@ package join
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 )
@@ -22,7 +23,7 @@ func preserveArtifactOwner(candidate *os.File, path string) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("inspect artifact owner: %w", err)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.Mode().IsRegular() || stat.Nlink != 1 {
@@ -31,5 +32,8 @@ func preserveArtifactOwner(candidate *os.File, path string) error {
 	if stat.Uid == uint32(os.Geteuid()) && stat.Gid == uint32(os.Getegid()) {
 		return nil
 	}
-	return candidate.Chown(int(stat.Uid), int(stat.Gid))
+	if err := candidate.Chown(int(stat.Uid), int(stat.Gid)); err != nil {
+		return fmt.Errorf("preserve candidate artifact owner: %w", err)
+	}
+	return nil
 }

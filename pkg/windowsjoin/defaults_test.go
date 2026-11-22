@@ -12,6 +12,18 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
+func TestResolveOptionsPreservesPromptErrorCause(t *testing.T) {
+	t.Parallel()
+
+	sources := defaultSources(t)
+	cause := errors.New("input unavailable")
+	sources.prompt = func(string) (string, error) { return "", cause }
+	opts, err := resolveOptions(t.Context(), Options{}, sources)
+	if opts != (Options{}) || !errors.Is(err, cause) || !strings.Contains(err.Error(), "read delegated authority username") {
+		t.Fatalf("want zero options and contextual prompt error, got %+v, %v", opts, err)
+	}
+}
+
 func defaultSources(t *testing.T) optionSources {
 	t.Helper()
 	return optionSources{

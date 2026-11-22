@@ -239,8 +239,17 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 	if mkdirErr := os.MkdirAll(work, 0o755); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
+	outputRoot, err := os.OpenRoot(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := outputRoot.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	for name, contents := range nslcdClientFiles {
-		if writeErr := os.WriteFile(filepath.Join(results, "fixture-"+name), []byte(contents), 0o644); writeErr != nil {
+		if writeErr := outputRoot.WriteFile("fixture-"+name, []byte(contents), 0o644); writeErr != nil {
 			t.Fatal(writeErr)
 		}
 	}
@@ -255,7 +264,7 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 	if err != nil || nslcdHasRace(info.Settings) != race {
 		t.Fatal("nested nslcd candidate race setting mismatch", err)
 	}
-	data, err := os.ReadFile(candidate)
+	data, err := outputRoot.ReadFile("nslcd-client.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +286,7 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 			nslcdHash(t, filepath.Join(root, "root", tuple.ModulePath), tuple.ModuleSHA256, tuple.ELFClass)
 			nslcdHash(t, filepath.Join(root, filepath.Base(tuple.Origin)), tuple.PackageSHA256, 0)
 			clientWork := filepath.Join(results, tuple.ID+"-work")
-			if mkdirErr := os.MkdirAll(clientWork, 0o755); mkdirErr != nil {
+			if mkdirErr := outputRoot.MkdirAll(tuple.ID+"-work", 0o755); mkdirErr != nil {
 				t.Fatal(mkdirErr)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
@@ -300,7 +309,7 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockNSLCDClientContainer$", "-test.v", "-test.timeout=130s")
 			output, commandErr := command.CombinedOutput()
 			t.Logf("native nslcd profile=%s ELF=%d nested-race=%t\n%s", tuple.ID, tuple.ELFClass, race, output)
-			if writeErr := os.WriteFile(filepath.Join(results, tuple.ID+".log"), output, 0o644); writeErr != nil {
+			if writeErr := outputRoot.WriteFile(tuple.ID+".log", output, 0o644); writeErr != nil {
 				t.Fatal(writeErr)
 			}
 			digest := sha256.Sum256(output)
@@ -314,13 +323,22 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(results, "receipt.json"), append(data, '\n'), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := outputRoot.WriteFile("receipt.json", append(data, '\n'), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 }
 
 func nslcdVerifySourceFixtures(t *testing.T, root string) {
 	t.Helper()
+	evidence, openErr := os.OpenRoot(root)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	defer func() {
+		if closeErr := evidence.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	data, err := os.ReadFile("../protocol/testdata/query_profiles/nslcd_sources.json")
 	if err != nil {
 		t.Fatal(err)
@@ -348,7 +366,8 @@ func nslcdVerifySourceFixtures(t *testing.T, root string) {
 		prefix := filepath.Join(dir, "nss-pam-ldapd_"+pkg.Version)
 		nslcdHash(t, prefix+".dsc", pkg.DSC, 0)
 		nslcdHash(t, prefix+".debian.tar.xz", pkg.Tar, 0)
-		series, err := os.ReadFile(filepath.Join(dir, "debian/patches/series"))
+		patches := filepath.Join("packaging", pkg.Vendor+"-"+pkg.Version, "debian/patches")
+		series, err := evidence.ReadFile(filepath.Join(patches, "series"))
 		if len(pkg.Patches) == 0 && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -356,7 +375,7 @@ func nslcdVerifySourceFixtures(t *testing.T, root string) {
 			t.Fatal("vendor source patch receipt mismatch", pkg.Vendor, pkg.Version, err)
 		}
 		for _, patch := range pkg.Patches {
-			data, err := os.ReadFile(filepath.Join(dir, "debian/patches", patch))
+			data, err := evidence.ReadFile(filepath.Join(patches, patch))
 			if err != nil || strings.Contains(string(data), "+++ b/nss/") || strings.Contains(string(data), "+++ b/common/") {
 				t.Fatal("vendor patch changes frozen original NSS query contract", pkg.Vendor, pkg.Version, err)
 			}
@@ -380,7 +399,11 @@ func (c *nslcdClientConn) Read(p []byte) (int, error) {
 		if len(c.readHeader) == 8 {
 			action := binary.BigEndian.Uint32(c.readHeader[4:])
 			count, _ := c.requests.LoadOrStore(action, new(atomic.Int64))
-			count.(*atomic.Int64).Add(1)
+			counter, ok := count.(*atomic.Int64)
+			if !ok || counter == nil {
+				return n, fmt.Errorf("nslcd fixture counter for action %#x has type %T", action, count)
+			}
+			counter.Add(1)
 		}
 	}
 	return n, err
@@ -661,7 +684,11 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				defer conn.Close()
+				defer func() {
+					if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+						t.Errorf("close nslcd fixture connection: %v", closeErr)
+					}
+				}()
 				tracked := &nslcdClientConn{Conn: conn, requests: &actions, writes: &writes[p]}
 				_ = current.Load().Serve(ctx, tracked)
 				if len(tracked.membership) > 0 {
@@ -779,8 +806,9 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 	current.Store(restarted)
 	run(t, 65534, "full")
 	for _, action := range []uint32{0x80001, 0x80002, 0x80008, 0x40001, 0x40002, 0x40006, 0x40008, 0x50001, 0x50002, 0x50008, 0x60001, 0x70001, 0x70002, 0x70008, 0xb0001, 0xb0002, 0xb0008} {
-		count, ok := actions.Load(action)
-		if !ok || count.(*atomic.Int64).Load() == 0 {
+		count, _ := actions.Load(action)
+		counter, ok := count.(*atomic.Int64)
+		if !ok || counter == nil || counter.Load() == 0 {
 			t.Errorf("original public client did not issue action %#x", action)
 		}
 	}

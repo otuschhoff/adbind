@@ -36,11 +36,11 @@ type exactMetadataSearcher struct {
 }
 
 func (searcher exactMetadataSearcher) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	copy := *request
-	copy.SizeLimit, copy.TimeLimit = 2, 5
-	result, err := searcher.Searcher.Search(&copy)
+	bounded := *request
+	bounded.SizeLimit, bounded.TimeLimit = 2, 5
+	result, err := searcher.Searcher.Search(&bounded)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("search for machine ownership: %w", err)
 	}
 	if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || len(result.Referrals) != 0 {
 		return nil, errors.New("domain metadata must be one complete unambiguous directory entry")
@@ -95,7 +95,7 @@ func sameComputerIdentity(expected, observed *ldap.Entry) error {
 	}
 	dn, err := ldap.ParseDN(expected.DN)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse expected computer DN: %w", err)
 	}
 	otherDN, err := ldap.ParseDN(observed.DN)
 	if err != nil || !dn.EqualFold(otherDN) || sid != otherSID || guid != otherGUID ||
@@ -169,7 +169,7 @@ func validatedComputerDN(name, container, baseDN string) (string, error) {
 		container += "," + baseDN
 		target, err = ldap.ParseDN(container)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("parse requested computer container: %w", err)
 		}
 	}
 	if !base.AncestorOfFold(target) {
@@ -247,14 +247,14 @@ func verifyProtectedComputerIdentity(ctx context.Context, opts *resolvedOptions,
 func stageCandidateKeytab(path string, body []byte) (candidate string, err error) {
 	path, err = filepath.Abs(path)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve candidate keytab destination: %w", err)
 	}
 	if parentErr := netutil.ValidateOwnedParents(path); parentErr != nil {
-		return "", parentErr
+		return "", fmt.Errorf("check candidate keytab parents: %w", parentErr)
 	}
 	file, err := os.CreateTemp(filepath.Dir(path), ".adjoin-candidate-*")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("create candidate keytab: %w", err)
 	}
 	defer func() {
 		err = errors.Join(err, file.Close())
@@ -263,10 +263,16 @@ func stageCandidateKeytab(path string, body []byte) (candidate string, err error
 		}
 	}()
 	if _, err = file.Write(body); err != nil {
-		return "", err
+		return "", fmt.Errorf("write candidate keytab: %w", err)
 	}
 	if err = file.Sync(); err != nil {
-		return "", err
+		return "", fmt.Errorf("sync candidate keytab: %w", err)
 	}
 	return file.Name(), nil
+}
+
+func removeCandidate(path string, resultErr *error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		*resultErr = errors.Join(*resultErr, fmt.Errorf("remove candidate keytab: %w", err))
+	}
 }

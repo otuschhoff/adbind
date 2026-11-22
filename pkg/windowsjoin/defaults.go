@@ -3,6 +3,7 @@ package windowsjoin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"time"
@@ -26,7 +27,7 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 	if o.Domain == "" {
 		domain, err := sources.domain()
 		if err != nil {
-			return Options{}, err
+			return Options{}, fmt.Errorf("read Windows host DNS domain: %w", err)
 		}
 		if contextErr := ctx.Err(); contextErr != nil {
 			return Options{}, contextErr
@@ -35,7 +36,7 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 		if !dnsName(o.Domain) {
 			o.Domain, err = sources.prompt("AD DNS domain (host DNS domain unavailable or unsuitable): ")
 			if err != nil {
-				return Options{}, err
+				return Options{}, fmt.Errorf("read AD DNS domain: %w", err)
 			}
 		}
 	}
@@ -50,7 +51,7 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 		if o.Account == "" {
 			short, err := sources.short()
 			if err != nil {
-				return Options{}, err
+				return Options{}, fmt.Errorf("read Windows host short name: %w", err)
 			}
 			o.Account = "_" + strings.ToUpper(short) + "$"
 			if short == "" || !accountName.MatchString(o.Account) {
@@ -67,7 +68,7 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 		}
 		keytab, ownership, err := sources.paths(o)
 		if err != nil {
-			return Options{}, err
+			return Options{}, fmt.Errorf("resolve Windows provisioning artifact paths: %w", err)
 		}
 		o.Keytab, o.OwnershipRecord = keytab, ownership
 	}
@@ -78,7 +79,7 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 		var err error
 		o.User, err = sources.prompt("Delegated AD authority username (not a password): ")
 		if err != nil {
-			return Options{}, err
+			return Options{}, fmt.Errorf("read delegated authority username: %w", err)
 		}
 	}
 	o.User = strings.TrimSpace(o.User)

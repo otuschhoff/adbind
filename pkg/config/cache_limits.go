@@ -63,8 +63,12 @@ func (limits CacheLimitsConfig) LDAPPolicy() (ldapcache.Policy, error) {
 	if err := limits.validate(); err != nil {
 		return ldapcache.Policy{}, err
 	}
-	return ldapcache.NormalizePolicy(ldapcache.Policy{
+	policy, err := ldapcache.NormalizePolicy(ldapcache.Policy{
 		TTL:        time.Duration(limits.LDAPTTLSeconds) * time.Second,
 		MaxEntries: limits.LDAPMaxEntries, MaxBytes: limits.LDAPMaxBytes, MaxRecordBytes: limits.LDAPMaxRecordBytes,
 	})
+	if err != nil {
+		return policy, fmt.Errorf("normalize ldap cache limits: %w", err)
+	}
+	return policy, nil
 }

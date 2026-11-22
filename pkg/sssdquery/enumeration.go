@@ -2,6 +2,7 @@ package sssdquery
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -69,10 +70,10 @@ func (r *Responder) enumerate(ctx context.Context, query lookup, session *identi
 		}
 		records, err := session.Next(ctx, service, recordEncoder, query.id, maxBodySize-8)
 		if err != nil {
-			return err
+			return fmt.Errorf("read SSSD enumeration batch: %w", err)
 		}
 		var e encoder
-		e.word(uint32(len(records)))
+		e.count(len(records))
 		e.word(0)
 		for _, record := range records {
 			e.append(record.Data)

@@ -2,6 +2,7 @@ package sssdquery
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -19,7 +20,7 @@ func posix(ctx context.Context, service *identityquery.Service, query lookup) ([
 			user, err = service.UserByName(ctx, query.name)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("resolve SSSD passwd record: %w", err)
 		}
 		e.word(1)
 		e.word(0)
@@ -33,7 +34,7 @@ func posix(ctx context.Context, service *identityquery.Service, query lookup) ([
 			group, err = service.NativeGroupByName(ctx, query.name)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("resolve SSSD group record: %w", err)
 		}
 		e.word(1)
 		e.word(0)
@@ -43,12 +44,12 @@ func posix(ctx context.Context, service *identityquery.Service, query lookup) ([
 	case "INITGR":
 		membership, err := service.NativeGroups(ctx, query.name)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("resolve SSSD supplementary groups: %w", err)
 		}
 		if len(membership.Supplementary)+1 > (maxBodySize-8)/4 {
 			return nil, queryError(identityquery.TooLarge, "SSSD membership exceeds packet limit")
 		}
-		e.word(uint32(len(membership.Supplementary) + 1))
+		e.count(len(membership.Supplementary) + 1)
 		e.word(0)
 		e.word(membership.Primary)
 		for _, gid := range membership.Supplementary {
@@ -75,7 +76,7 @@ func appendGroup(ctx context.Context, service *identityquery.Service, e *encoder
 	if len(group.Members) > (maxBodySize-16)/2 {
 		return queryError(identityquery.TooLarge, "SSSD group member count exceeds packet limit")
 	}
-	e.word(uint32(len(group.Members)))
+	e.count(len(group.Members))
 	e.text(qualified(group.Name, group.Domain))
 	e.text("*")
 	if e.err != nil {
@@ -84,7 +85,7 @@ func appendGroup(ctx context.Context, service *identityquery.Service, e *encoder
 	for _, member := range group.Members {
 		user, err := service.UserByName(ctx, member)
 		if err != nil {
-			return err
+			return fmt.Errorf("resolve SSSD group member: %w", err)
 		}
 		e.text(qualified(user.Username, user.Domain))
 		if e.err != nil {

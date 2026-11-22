@@ -41,12 +41,12 @@ func openDiskStoreMode(o Options, create, readOnly bool) (_ *diskStore, err erro
 		return nil, errors.New("dedicated keytab publication requires elevation, not merely AD authority")
 	}
 	if ownershipPathErr := windowsplatform.ValidateLocalPath(o.OwnershipRecord); ownershipPathErr != nil {
-		return nil, ownershipPathErr
+		return nil, fmt.Errorf("check Windows ownership record path: %w", ownershipPathErr)
 	}
 	root := filepath.Dir(o.OwnershipRecord)
 	if o.Resume == "" && !readOnly {
 		if keytabPathErr := windowsplatform.ValidateLocalPath(o.Keytab); keytabPathErr != nil {
-			return nil, keytabPathErr
+			return nil, fmt.Errorf("check Windows keytab path: %w", keytabPathErr)
 		}
 		if !strings.EqualFold(filepath.Dir(o.Keytab), root) {
 			return nil, errors.New("keytab and ownership record must share one private publication directory")
@@ -59,7 +59,7 @@ func openDiskStoreMode(o Options, create, readOnly bool) (_ *diskStore, err erro
 	}
 	dir, _, err := windowsplatform.OpenAdminDirectory(root, create)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open private Windows publication directory: %w", err)
 	}
 	s := &diskStore{dir: dir, root: root, keytab: filepath.Base(o.Keytab), ownership: filepath.Base(o.OwnershipRecord), readOnly: readOnly}
 	defer func() {
@@ -72,7 +72,7 @@ func openDiskStoreMode(o Options, create, readOnly bool) (_ *diskStore, err erro
 		lock, err = dir.OpenFile("w20-lock", false, false)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open Windows publication lock: %w", err)
 	}
 	s.lock = lock
 	var overlapped windows.Overlapped
@@ -96,7 +96,7 @@ func (s *diskStore) read(name string, maximum int64) (_ []byte, err error) {
 		return nil, os.ErrNotExist
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open private Windows artifact for reading: %w", err)
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
 	data, err := io.ReadAll(io.LimitReader(file, maximum+1))
@@ -113,17 +113,17 @@ func (s *diskStore) write(name string, data []byte) (err error) {
 	}
 	file, err := s.dir.OpenFile(name, true, false)
 	if err != nil {
-		return err
+		return fmt.Errorf("create private Windows artifact: %w", err)
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
 	if n, writeErr := file.Write(data); writeErr != nil || n != len(data) {
 		return errors.Join(writeErr, io.ErrShortWrite)
 	}
 	if syncErr := file.Sync(); syncErr != nil {
-		return syncErr
+		return fmt.Errorf("sync private Windows artifact: %w", syncErr)
 	}
 	if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil {
-		return seekErr
+		return fmt.Errorf("rewind private Windows artifact for readback: %w", seekErr)
 	}
 	actual, err := io.ReadAll(io.LimitReader(file, int64(len(data)+1)))
 	defer clear(actual)
@@ -211,7 +211,7 @@ func (s *diskStore) loadRecord(ctx context.Context, id string) (Record, error) {
 	}
 	directory, err := os.Open(s.root)
 	if err != nil {
-		return Record{}, err
+		return Record{}, fmt.Errorf("open Windows journal directory: %w", err)
 	}
 	entries, readErr := directory.ReadDir(4097)
 	if errors.Is(readErr, io.EOF) {
@@ -303,13 +303,16 @@ func (s *diskStore) replace(source, destination string) error {
 	}
 	from, err := windows.UTF16PtrFromString(filepath.Join(s.root, source))
 	if err != nil {
-		return err
+		return fmt.Errorf("encode staged Windows artifact path: %w", err)
 	}
 	to, err := windows.UTF16PtrFromString(filepath.Join(s.root, destination))
 	if err != nil {
-		return err
+		return fmt.Errorf("encode published Windows artifact path: %w", err)
 	}
-	return windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+	if err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
+		return fmt.Errorf("replace published Windows artifact: %w", err)
+	}
+	return nil
 }
 
 func (s *diskStore) Publish(ctx context.Context, r Record, candidate []byte, previous *Record) error {

@@ -3,6 +3,7 @@ package sssdifp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 
@@ -42,5 +43,8 @@ func (s *Service) writeReply(request *dbus.Message, body []any, failure *dbus.Er
 	if call.Err != nil {
 		return call.Err
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("send InfoPipe reply canceled: %w", err)
+	}
+	return nil
 }

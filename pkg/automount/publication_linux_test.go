@@ -24,11 +24,11 @@ func publisherFixture(t *testing.T, native bool) (*Publisher, publisherPaths, Pu
 		t.Fatal(err)
 	}
 	for _, dir := range []string{"/etc/systemd/system", "/proc/self", "/srv"} {
-		if err := os.MkdirAll(root+dir, 0o755); err != nil {
+		if err := os.MkdirAll(root+dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(root+"/proc/self/mountinfo", []byte("1 0 0:1 / / rw - ext4 /dev/root rw\n"), 0o644); err != nil {
+	if err := os.WriteFile(root+"/proc/self/mountinfo", []byte("1 0 0:1 / / rw - ext4 /dev/root rw\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	paths := publisherPaths{root: root, state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab", uid: uint32(os.Geteuid())}
@@ -236,11 +236,11 @@ func TestPublisherLockAndOwnershipLoss(t *testing.T) {
 			file := p.physical(paths.units) + "/" + g.Files[0].Name
 			switch kind {
 			case "file-edit":
-				if err := os.WriteFile(file, []byte("external"), 0o644); err != nil {
+				if err := os.WriteFile(file, []byte("external"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "file-same-bytes-new-inode":
-				if err := os.WriteFile(file+".external", g.Files[0].Data, 0o644); err != nil {
+				if err := os.WriteFile(file+".external", g.Files[0].Data, 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Rename(file+".external", file); err != nil {
@@ -296,7 +296,7 @@ func TestPublisherUnownedIdenticalFileAndGuardRechecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := p.physical(p.paths.units) + "/" + g.Files[0].Name
-	if writeFileErr := os.WriteFile(file, g.Files[0].Data, 0o644); writeFileErr != nil {
+	if writeFileErr := os.WriteFile(file, g.Files[0].Data, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	if applyErr := tx.Apply(t.Context()); applyErr == nil {
@@ -405,7 +405,7 @@ func TestPublisherPreflightMountsFstabAndTargets(t *testing.T) {
 					target, fs = "/srv", "autofs"
 				}
 				body := "1 0 0:1 / / rw - ext4 /dev/root rw\n2 1 0:2 / " + target + " rw - " + fs + " source rw\n"
-				if err := os.WriteFile(p.physical(p.paths.mountinfo), []byte(body), 0o644); err != nil {
+				if err := os.WriteFile(p.physical(p.paths.mountinfo), []byte(body), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "fstab", "fstab-auto-parent":
@@ -413,7 +413,7 @@ func TestPublisherPreflightMountsFstabAndTargets(t *testing.T) {
 				if kind == "fstab-auto-parent" {
 					target, options = "/srv", "x-systemd.automount"
 				}
-				if err := os.WriteFile(p.physical(p.paths.fstab), []byte("host:/export "+target+" nfs "+options+" 0 0\n"), 0o644); err != nil {
+				if err := os.WriteFile(p.physical(p.paths.fstab), []byte("host:/export "+target+" nfs "+options+" 0 0\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "target-symlink":
@@ -428,11 +428,11 @@ func TestPublisherPreflightMountsFstabAndTargets(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "empty-inventory":
-				if err := os.WriteFile(p.physical(p.paths.mountinfo), nil, 0o644); err != nil {
+				if err := os.WriteFile(p.physical(p.paths.mountinfo), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "malformed-inventory":
-				if err := os.WriteFile(p.physical(p.paths.mountinfo), []byte("bad\n"), 0o644); err != nil {
+				if err := os.WriteFile(p.physical(p.paths.mountinfo), []byte("bad\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}

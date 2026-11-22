@@ -82,12 +82,13 @@ func TestSnapshotKDCForwarderRetainsExplicitRoutes(t *testing.T) {
 		_, writeErr := upstream.WriteTo([]byte("synthetic KDC response"), peer)
 		done <- writeErr
 	}()
-	routes := map[string][]string{"EXAMPLE.TEST": {upstream.LocalAddr().String()}}
+	addresses := []string{upstream.LocalAddr().String()}
+	routes := map[string][]string{"EXAMPLE.TEST": addresses}
 	forward, err := SnapshotForwarder(routes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	routes["EXAMPLE.TEST"][0] = "127.0.0.1:1"
+	addresses[0] = "127.0.0.1:1"
 	configuration, err := kconfig.NewFromString("[libdefaults]\n default_realm = EXAMPLE.TEST\n")
 	if err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package winbindquery
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -20,31 +21,33 @@ func (r *Responder) metadata(ctx context.Context, service *identityquery.Service
 			name, err = service.ComputerName(ctx, request.Domain)
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("read winbind domain name: %w", err)
 		}
 		data := make([]byte, fstringSize)
 		return data, nil, putString(data, name)
 	case "DOMAIN_INFO":
 		info, err := service.DomainDetails(ctx, request.Domain)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("read winbind domain properties: %w", err)
 		}
 		data := make([]byte, 3*fstringSize+3)
-		for index, value := range []string{info.NetbiosName, info.DNSName, info.SID} {
-			if err := putString(data[index*fstringSize:(index+1)*fstringSize], value); err != nil {
+		fields := [3][]byte{data[:fstringSize], data[fstringSize : 2*fstringSize], data[2*fstringSize : 3*fstringSize]}
+		for index, value := range [3]string{info.NetbiosName, info.DNSName, info.SID} {
+			if err := putString(fields[index], value); err != nil {
 				return nil, nil, err
 			}
 		}
-		for index, value := range []bool{info.NativeMode, info.ActiveDirectory, info.Primary} {
+		flags := data[3*fstringSize:]
+		for index, value := range [3]bool{info.NativeMode, info.ActiveDirectory, info.Primary} {
 			if value {
-				data[3*fstringSize+index] = 1
+				flags[index] = 1
 			}
 		}
 		return data, nil, nil
 	case "GETDCNAME":
 		info, err := service.Controller(ctx, request.Domain)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("read winbind domain controller: %w", err)
 		}
 		data := make([]byte, fstringSize)
 		return data, nil, putString(data, info.Hostname)
@@ -93,14 +96,14 @@ func nativeController(ctx context.Context, service *identityquery.Service, reque
 	selector := fields[0]
 	info, err := service.Controller(ctx, selector)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("locate winbind domain controller: %w", err)
 	}
 	if domainErr := checkDomain(ctx, service, request.Domain, info.Domain); domainErr != nil {
 		return nil, nil, domainErr
 	}
 	domain, err := service.DomainInfo(ctx, info.Domain)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("read located winbind domain metadata: %w", err)
 	}
 	if flags&dsIsFlatName != 0 && !strings.EqualFold(selector, domain.NetbiosName) ||
 		flags&dsIsDNSName != 0 && !strings.EqualFold(selector, info.Domain) ||

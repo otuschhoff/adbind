@@ -37,32 +37,12 @@ func (p *linuxCachePeer) reply(request *ber.Packet, identity string) []byte {
 		return protectedFixtureResponse(request, identity)
 	}
 	fields := request.Children[1].Children
-	base := fields[0].Value.(string)
+	base, ok := fields[0].Value.(string)
+	if !ok {
+		return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+	}
 	if !strings.HasPrefix(strings.ToLower(base), "cn=cache") {
-		// This peer models cache/authentication, not successful metadata scans.
-		// Invented metadata entries would persist and fence unrelated cold reads.
-		filter, err := ldap.DecompileFilter(fields[6])
-		if err != nil {
-			return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
-		}
-		metadata := strings.EqualFold(base, "dc=example,dc=test") && filter == "(objectClass=*)" ||
-			strings.HasPrefix(strings.ToLower(base), "cn=system,") ||
-			strings.HasPrefix(strings.ToLower(base), "cn=sites,") ||
-			strings.HasPrefix(strings.ToLower(base), "cn=partitions,")
-		if base == "" {
-			var forest, configuration, writableProbe bool
-			for _, attribute := range fields[7].Children {
-				name := attribute.Value.(string)
-				forest = forest || strings.EqualFold(name, "rootDomainNamingContext")
-				configuration = configuration || strings.EqualFold(name, "configurationNamingContext")
-				writableProbe = writableProbe || strings.EqualFold(name, "dsServiceName")
-			}
-			metadata = metadata || forest || configuration && !writableProbe
-		}
-		if metadata {
-			return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultUnwillingToPerform)
-		}
-		return protectedFixtureResponse(request, identity)
+		return cachePeerNonCacheReply(request, identity, base, fields)
 	}
 	p.mu.Lock()
 	if p.queries == nil {
@@ -92,13 +72,20 @@ func (p *linuxCachePeer) reply(request *ber.Packet, identity string) []byte {
 	}
 	selected := make(map[string][]string)
 	for _, field := range fields[7].Children {
-		name := field.Value.(string)
+		name, ok := field.Value.(string)
+		if !ok {
+			return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+		}
 		if name == "1.1" {
 			continue
 		}
 		for attribute, value := range values {
 			if strings.EqualFold(name, attribute) {
-				if fields[5].Value.(bool) {
+				includeValues, ok := fields[5].Value.(bool)
+				if !ok {
+					return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+				}
+				if includeValues {
 					value = nil
 				}
 				selected[name] = value
@@ -115,6 +102,43 @@ func (p *linuxCachePeer) reply(request *ber.Packet, identity string) []byte {
 		}
 	}
 	return ldaptest.Search(request, result)
+}
+
+func cachePeerNonCacheReply(request *ber.Packet, identity, base string, fields []*ber.Packet) []byte {
+	// Invented metadata would persist and fence unrelated cold reads.
+	filter, err := ldap.DecompileFilter(fields[6])
+	if err != nil {
+		return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+	}
+	metadata := strings.EqualFold(base, "dc=example,dc=test") && filter == "(objectClass=*)" ||
+		strings.HasPrefix(strings.ToLower(base), "cn=system,") ||
+		strings.HasPrefix(strings.ToLower(base), "cn=sites,") ||
+		strings.HasPrefix(strings.ToLower(base), "cn=partitions,")
+	if base == "" {
+		rootMetadata, valid := cachePeerRootMetadata(fields[7].Children)
+		if !valid {
+			return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+		}
+		metadata = metadata || rootMetadata
+	}
+	if metadata {
+		return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultUnwillingToPerform)
+	}
+	return protectedFixtureResponse(request, identity)
+}
+
+func cachePeerRootMetadata(attributes []*ber.Packet) (bool, bool) {
+	var forest, configuration, writableProbe bool
+	for _, attribute := range attributes {
+		name, ok := attribute.Value.(string)
+		if !ok {
+			return false, false
+		}
+		forest = forest || strings.EqualFold(name, "rootDomainNamingContext")
+		configuration = configuration || strings.EqualFold(name, "configurationNamingContext")
+		writableProbe = writableProbe || strings.EqualFold(name, "dsServiceName")
+	}
+	return forest || configuration && !writableProbe, true
 }
 
 func cacheExecutableQuery(base, filter string, attributes ...string) *ldap.SearchRequest {

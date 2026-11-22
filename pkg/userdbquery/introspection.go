@@ -2,6 +2,7 @@ package userdbquery
 
 import (
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -58,7 +59,7 @@ func coreReply(request *protocol.UserDBRequest) ([]byte, error) {
 		Parameters any `json:"parameters"`
 	}{parameters})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode userdb introspection parameters: %w", err)
 	}
 	return append(body, 0), nil
 }

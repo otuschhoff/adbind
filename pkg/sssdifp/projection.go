@@ -3,6 +3,7 @@ package sssdifp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -98,7 +99,7 @@ func validPublicPath(path dbus.ObjectPath) bool {
 func userProperties(ctx context.Context, s *identityquery.Service, domain string, id uint32, fields []string) (map[string]dbus.Variant, error) {
 	user, err := s.UserByUID(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve InfoPipe user properties: %w", err)
 	}
 	if !strings.EqualFold(user.Domain, domain) {
 		return nil, projectionError(identityquery.NotFound)
@@ -126,7 +127,7 @@ func userProperties(ctx context.Context, s *identityquery.Service, domain string
 		case "groups":
 			membership, e := s.GroupsBounded(ctx, user.Username+"@"+user.Domain, MaxMembers)
 			if e != nil {
-				return nil, e
+				return nil, fmt.Errorf("resolve InfoPipe user memberships: %w", e)
 			}
 			ids := append([]uint32{membership.Primary}, membership.Supplementary...)
 			if len(ids) > MaxMembers {
@@ -137,7 +138,7 @@ func userProperties(ctx context.Context, s *identityquery.Service, domain string
 			for _, gid := range ids {
 				group, e := s.GroupIdentityByGID(ctx, gid)
 				if e != nil {
-					return nil, e
+					return nil, fmt.Errorf("resolve InfoPipe membership group: %w", e)
 				}
 				path := groupPath(group.Domain, group.GID)
 				size += len(path) + 16
@@ -161,7 +162,7 @@ func userProperties(ctx context.Context, s *identityquery.Service, domain string
 func groupProperties(ctx context.Context, s *identityquery.Service, domain string, id uint32, fields []string) (map[string]dbus.Variant, error) {
 	group, err := s.GroupIdentityByGID(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve InfoPipe group properties: %w", err)
 	}
 	if !strings.EqualFold(group.Domain, domain) {
 		return nil, projectionError(identityquery.NotFound)
@@ -177,7 +178,7 @@ func groupProperties(ctx context.Context, s *identityquery.Service, domain strin
 		case "users":
 			full, e := s.GroupByGIDBounded(ctx, id, MaxMembers)
 			if e != nil {
-				return nil, e
+				return nil, fmt.Errorf("resolve InfoPipe group memberships: %w", e)
 			}
 			if len(full.Members) > MaxMembers {
 				return nil, projectionError(identityquery.TooLarge)
@@ -187,7 +188,7 @@ func groupProperties(ctx context.Context, s *identityquery.Service, domain strin
 			for _, member := range full.Members {
 				user, e := s.UserByName(ctx, member)
 				if e != nil {
-					return nil, e
+					return nil, fmt.Errorf("resolve InfoPipe member user: %w", e)
 				}
 				path := userPath(user.Domain, user.UID)
 				size += len(path) + 16

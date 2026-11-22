@@ -255,8 +255,17 @@ func TestStockWINSClientMatrix(t *testing.T) {
 	if mkdirErr := os.MkdirAll(results, 0o755); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
+	outputRoot, err := os.OpenRoot(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := outputRoot.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	work := filepath.Join(results, "work")
-	if mkdirErr := os.MkdirAll(work, 0o755); mkdirErr != nil {
+	if mkdirErr := outputRoot.MkdirAll("work", 0o755); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
 	binary := filepath.Join(results, "wins-client.test")
@@ -271,7 +280,7 @@ func TestStockWINSClientMatrix(t *testing.T) {
 	if err != nil || winsRace(info.Settings) != race {
 		t.Fatal("nested WINS responder race setting mismatch", err)
 	}
-	candidate, err := os.ReadFile(binary)
+	candidate, err := outputRoot.ReadFile("wins-client.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,8 +311,7 @@ func TestStockWINSClientMatrix(t *testing.T) {
 			output, commandErr := cmd.CombinedOutput()
 			t.Logf("original WINS profile=%s library-ELF=%d nested-race=%t\n%s",
 				tuple.ID, tuple.Library.ELFClass, race, output)
-			log := filepath.Join(results, tuple.ID+".log")
-			if writeErr := os.WriteFile(log, output, 0o644); writeErr != nil {
+			if writeErr := outputRoot.WriteFile(tuple.ID+".log", output, 0o644); writeErr != nil {
 				t.Fatal(writeErr)
 			}
 			digest := sha256.Sum256(output)
@@ -320,8 +328,8 @@ func TestStockWINSClientMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(results, "receipt.json"), append(data, '\n'), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := outputRoot.WriteFile("receipt.json", append(data, '\n'), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 }
 

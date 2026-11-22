@@ -18,7 +18,11 @@ func linuxExecutableAbandonAndUnbind(t *testing.T, address string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Errorf("close connection: %v", closeErr)
+		}
+	}()
 	if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(time.Second)); connSetDeadlineErr != nil {
 		t.Fatal(connSetDeadlineErr)
 	}

@@ -22,15 +22,19 @@ const (
 var errNonRegularCapture = errors.New("capture must be a regular file")
 
 // parseStrace extracts wbinfo execve args and fd=3 read/write packets.
-func parseStrace(ctx context.Context, path string) ([]string, []stracePacket, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, nil, fmt.Errorf("load trace %s: %w", path, err)
+func parseStrace(ctx context.Context, path string) (_ []string, _ []stracePacket, err error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, fmt.Errorf("load trace %s: %w", path, ctxErr)
 	}
 	file, err := openCapture(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close capture: %w", closeErr))
+		}
+	}()
 
 	info, err := file.Stat()
 	if err != nil {
@@ -122,11 +126,11 @@ func parseExecveArgs(line string) ([]string, bool) {
 	if execIdx == -1 {
 		return nil, false
 	}
-	open, close, ok := findExecveArgvSpan(line, execIdx)
+	open, end, ok := findExecveArgvSpan(line, execIdx)
 	if !ok {
 		return nil, false
 	}
-	segment := line[open+1 : close]
+	segment := line[open+1 : end]
 	args := parseQuotedList(segment)
 	if len(args) == 0 {
 		return nil, false

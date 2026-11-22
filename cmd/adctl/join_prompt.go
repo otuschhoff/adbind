@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 
@@ -15,22 +16,34 @@ import (
 )
 
 func isJoinTerminal(input io.Reader) bool {
+	_, _, ok := joinTerminal(input)
+	return ok
+}
+
+func joinTerminal(input io.Reader) (*os.File, int32, bool) {
 	file, ok := input.(*os.File)
-	return ok && term.IsTerminal(int(file.Fd()))
+	if !ok || file == nil {
+		return nil, 0, false
+	}
+	fd := file.Fd()
+	if fd > math.MaxInt32 || !term.IsTerminal(int(fd)) {
+		return nil, 0, false
+	}
+	return file, int32(fd), true
 }
 
 func readJoinInputLine(ctx context.Context, input io.Reader) (string, error) {
-	file, ok := input.(*os.File)
-	if !ok || !isJoinTerminal(file) {
+	file, fd, ok := joinTerminal(input)
+	if !ok {
 		return "", errors.New("join input requires an interactive terminal")
 	}
 	var data []byte
 	defer func() { clear(data) }()
 	for {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return "", fmt.Errorf("read join terminal input: %w", err)
 		}
-		poll := []unix.PollFd{{Fd: int32(file.Fd()), Events: unix.POLLIN}}
+		poll := []unix.PollFd{{Fd: fd, Events: unix.POLLIN}}
 		n, err := unix.Poll(poll, 50)
 		if errors.Is(err, unix.EINTR) {
 			continue
@@ -44,7 +57,7 @@ func readJoinInputLine(ctx context.Context, input io.Reader) (string, error) {
 		var unit [1]byte
 		n, err = file.Read(unit[:])
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("read join terminal byte: %w", err)
 		}
 		if n != 1 {
 			return "", io.EOF
@@ -71,15 +84,19 @@ func readJoinInputLine(ctx context.Context, input io.Reader) (string, error) {
 }
 
 func readJoinPassword(ctx context.Context, input io.Reader) (_ string, err error) {
-	file, ok := input.(*os.File)
-	if !ok || !isJoinTerminal(file) {
+	file, fd, ok := joinTerminal(input)
+	if !ok {
 		return "", errors.New("password input requires an interactive terminal")
 	}
-	state, err := term.MakeRaw(int(file.Fd()))
+	state, err := term.MakeRaw(int(fd))
 	if err != nil {
 		return "", fmt.Errorf("disable password echo: %w", err)
 	}
-	defer func() { err = errors.Join(err, term.Restore(int(file.Fd()), state)) }()
+	defer func() {
+		if restoreErr := term.Restore(int(fd), state); restoreErr != nil {
+			err = errors.Join(err, fmt.Errorf("restore join terminal: %w", restoreErr))
+		}
+	}()
 	return readJoinInputLine(ctx, file)
 }
 

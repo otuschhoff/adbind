@@ -74,12 +74,12 @@ func TestTicketMetadataSchemaIsolationAndErasure(t *testing.T) {
 	if got, ok := manager.GetTicketExpiry(value, "ldap/dc.example.test@EXAMPLE.TEST"); !ok || !got.Equal(expiry) {
 		t.Fatal("service expiry", got, ok)
 	}
-	copy, err := value.CCache()
+	snapshot, err := value.CCache()
 	if err != nil {
 		t.Fatal(err)
 	}
-	eraseCredentialExport(copy)
-	for _, credential := range copy.GetEntries() {
+	eraseCredentialExport(snapshot)
+	for _, credential := range snapshot.GetEntries() {
 		for _, secret := range [][]byte{credential.Key.KeyValue, credential.Ticket, credential.SecondTicket} {
 			for _, value := range secret {
 				if value != 0 {
@@ -173,8 +173,8 @@ func TestServiceTicketsStayCredentialScopedAndIndependent(t *testing.T) {
 		value    *client.Client
 	}{{"first", first}, {"second", second}} {
 		lease, _, err := cache.Acquire(context.Background(), fixture.identity, func(context.Context) (*client.Client, error) { return fixture.value, nil })
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || lease == nil {
+			t.Fatalf("acquire fixture lease: %v", err)
 		}
 		ticket, key, hit, err := service.serviceTicket(context.Background(), lease, "ldap/dc.example.test@EXAMPLE.TEST")
 		if err != nil || !hit {

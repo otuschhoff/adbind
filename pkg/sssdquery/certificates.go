@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/certmapping"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -42,7 +43,7 @@ func (r *Responder) certificate(ctx context.Context, query lookup) ([]byte, erro
 		}
 		accounts, err := service.CertificateUsers(ctx, []byte(query.name))
 		if err != nil {
-			return err
+			return fmt.Errorf("resolve SSSD certificate users: %w", err)
 		}
 		if query.command == "GETNAMEBYCERT" {
 			first := accounts[0].Domain
@@ -52,14 +53,14 @@ func (r *Responder) certificate(ctx context.Context, query lookup) ([]byte, erro
 			accounts = accounts[:1]
 		}
 		e := new(encoder)
-		e.word(uint32(len(accounts)))
+		e.count(len(accounts))
 		e.word(0)
 		for _, account := range accounts {
 			e.word(uint32(account.Kind))
 			e.text(qualified(account.Name, account.Domain))
 		}
 		if err := service.CheckCurrent(ctx); err != nil {
-			return err
+			return fmt.Errorf("check SSSD certificate query generation: %w", err)
 		}
 		body = e.body
 		return e.err
@@ -67,8 +68,8 @@ func (r *Responder) certificate(ctx context.Context, query lookup) ([]byte, erro
 	if err == nil && !called {
 		err = queryError(identityquery.Unavailable, "certificate generation borrow did not execute")
 	}
-	if ctx.Err() != nil {
-		err = ctx.Err()
+	if canceled := ctx.Err(); canceled != nil {
+		return body, fmt.Errorf("SSSD certificate query canceled: %w", canceled)
 	}
 	return body, err
 }

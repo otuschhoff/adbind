@@ -122,7 +122,10 @@ func TestLinuxShippedPasswordPolicies(t *testing.T) {
 	t.Run("rodc", func(t *testing.T) {
 		f := startLinuxDirectoryFixture(t, binary, "{}", "", func(request *ber.Packet, identity string) []byte {
 			if request.Children[1].Tag == ldap.ApplicationSearchRequest {
-				base := request.Children[1].Children[0].Value.(string)
+				base, ok := request.Children[1].Children[0].Value.(string)
+				if !ok {
+					return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+				}
 				if strings.HasPrefix(strings.ToLower(base), "cn=ntds settings") {
 					return ldaptest.Search(request, ldap.NewEntry(base, map[string][]string{
 						"msDS-isRODC": {"TRUE"}, "objectGUID": {strings.Repeat("r", 16)},

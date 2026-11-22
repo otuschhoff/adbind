@@ -6,9 +6,35 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"testing"
 	"time"
 )
+
+type failedWriteConn struct {
+	net.Conn
+	cause error
+}
+
+func (c failedWriteConn) SetWriteDeadline(time.Time) error { return nil }
+func (c failedWriteConn) Write([]byte) (int, error)        { return 2, c.cause }
+
+func TestInfoPipeWritePreservesPartialAndRedactsCause(t *testing.T) {
+	t.Parallel()
+	cause := &os.PathError{Op: "write", Path: "/private/bus", Err: os.ErrPermission}
+	var failed bool
+	conn := &boundedConn{Conn: failedWriteConn{cause: cause}, failed: func() { failed = true }}
+	n, err := conn.Write([]byte("frame"))
+	got, ok := errors.AsType[*os.PathError](err)
+	if n != 2 || !failed || !ok || got != cause {
+		t.Fatalf("partial transport failure lost: n=%d failed=%t err=%v", n, failed, err)
+	}
+	public := publicError(err)
+	if public == nil || public.Name != "org.freedesktop.DBus.Error.AccessDenied" ||
+		len(public.Body) != 1 || public.Body[0] != "directory read denied" {
+		t.Fatalf("unexpected public transport classification: %#v", public)
+	}
+}
 
 type testConn struct{ *bytes.Reader }
 

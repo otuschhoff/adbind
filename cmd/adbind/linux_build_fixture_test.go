@@ -18,10 +18,10 @@ func TestLinuxDaemonBuildCopiesRemainIndependentlyOwned(t *testing.T) {
 		t.Fatal(err)
 	}
 	if os.SameFile(before, other) || first == second || before.Size() != other.Size() || before.Size() == 0 ||
-		before.Mode().Perm() != 0o755 || other.Mode().Perm() != 0o755 {
+		before.Mode().Perm() != 0o700 || other.Mode().Perm() != 0o700 {
 		t.Fatal("daemon fixtures share an inode, contents or invalid mode")
 	}
-	if writeFileErr := os.WriteFile(first, []byte("modified-only-this-test-copy"), 0o755); writeFileErr != nil {
+	if writeFileErr := os.WriteFile(first, []byte("modified-only-this-test-copy"), 0o700); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	third := buildLinuxDaemon(t)

@@ -49,17 +49,17 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 			if verbose {
 				dcrouter.SetDCRouterDebug(true)
 				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Verbose mode enabled."); err != nil {
-					return err
+					return fmt.Errorf("write verbose notice: %w", err)
 				}
 			}
 
 			if err := cmd.Context().Err(); err != nil {
-				return err
+				return fmt.Errorf("prepare join: %w", err)
 			}
 			if cmd.Flags().Changed("computer-name") {
 				name, err := join.ValidateComputerName(opts.ComputerName)
 				if err != nil {
-					return err
+					return fmt.Errorf("validate computer-name override: %w", err)
 				}
 				opts.ComputerName = name
 			}
@@ -80,7 +80,7 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 					return errors.New("admin password input requires an interactive terminal; run join in an approved interactive session")
 				}
 				if _, err := fmt.Fprint(cmd.OutOrStdout(), "Admin password: "); err != nil {
-					return err
+					return fmt.Errorf("write admin password prompt: %w", err)
 				}
 				password, err := input.password(cmd.Context(), cmd.InOrStdin())
 				if _, newlineErr := fmt.Fprintln(cmd.OutOrStdout()); newlineErr != nil {
@@ -102,10 +102,13 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 			if result == nil {
 				return errors.New("join returned no verified result")
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Joined %s to %s (%s)\nComputer account: %s\nComputer DN: %s\nLDAP server: %s\nKVNO: %d\nKeytab: %s\nkrb5.conf: %s\nIdentity: %s\nSID: %s\nGUID: %s\n",
+			_, writeErr := fmt.Fprintf(cmd.OutOrStdout(), "Joined %s to %s (%s)\nComputer account: %s\nComputer DN: %s\nLDAP server: %s\nKVNO: %d\nKeytab: %s\nkrb5.conf: %s\nIdentity: %s\nSID: %s\nGUID: %s\n",
 				result.FQDN, result.Domain, result.NetBIOSName, result.ComputerPrincipal, result.ComputerDN, result.LDAPServer,
 				result.KVNO, result.KeytabPath, result.Krb5ConfPath, result.IdentityPath, result.ObjectSID, result.ObjectGUID)
-			return err
+			if writeErr != nil {
+				return fmt.Errorf("write verified join result: %w", writeErr)
+			}
+			return nil
 		},
 	}
 
@@ -128,7 +131,7 @@ func promptJoinValue(cmd *cobra.Command, input joinCommandDependencies, label st
 		return "", errors.New("admin username input requires an interactive terminal; supply --user explicitly")
 	}
 	if _, err := fmt.Fprint(cmd.OutOrStdout(), label); err != nil {
-		return "", err
+		return "", fmt.Errorf("write join input prompt: %w", err)
 	}
 	value, err := input.line(cmd.Context(), cmd.InOrStdin())
 	if err != nil {
@@ -156,7 +159,7 @@ func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options, shortR
 	}
 	autoName, nameErr := join.HostComputerName(hostname)
 	if nameErr != nil && !errors.Is(nameErr, join.ErrComputerNameTooLong) {
-		return nameErr
+		return fmt.Errorf("derive local computer name: %w", nameErr)
 	}
 	if opts.ComputerName != "" {
 		return nil
@@ -171,26 +174,26 @@ func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options, shortR
 		candidate, ok := selectComputerNameShortRule(autoName, rules)
 		if ok {
 			opts.ComputerName = candidate
-			_, err := fmt.Fprintf(cmd.ErrOrStderr(), "Using shortened computer name %q from rules file %q.\n", candidate, shortRulesPath)
-			return err
+			return announceShortComputerName(cmd.ErrOrStderr(), candidate, shortRulesPath)
 		}
+
 		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "No shortening rule in %q produced a valid computer name (<= %d chars).\n", shortRulesPath, join.MaxComputerNameLength); err != nil {
-			return err
+			return fmt.Errorf("write shortening rule warning: %w", err)
 		}
 	}
 
 	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Hostname-derived computer name %q exceeds AD NetBIOS limit (%d).\n", autoName, join.MaxComputerNameLength); err != nil {
-		return err
+		return fmt.Errorf("write computer name length warning: %w", err)
 	}
 	if !input.terminal(cmd.InOrStdin()) {
 		return errors.New("overlong host account requires an interactive terminal or --computer-name/valid --computer-name-short-rules; no credentials requested")
 	}
 	for {
 		if err := cmd.Context().Err(); err != nil {
-			return err
+			return fmt.Errorf("prompt for computer name: %w", err)
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Computer name (max %d chars, without $): ", join.MaxComputerNameLength); err != nil {
-			return err
+			return fmt.Errorf("write computer name prompt: %w", err)
 		}
 		value, err := input.line(cmd.Context(), cmd.InOrStdin())
 		if err != nil {
@@ -199,13 +202,20 @@ func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options, shortR
 		name, err := join.ValidateComputerName(value)
 		if err != nil {
 			if _, writeErr := fmt.Fprintln(cmd.ErrOrStderr(), err); writeErr != nil {
-				return writeErr
+				return fmt.Errorf("write computer name validation error: %w", writeErr)
 			}
 			continue
 		}
 		opts.ComputerName = name
 		return nil
 	}
+}
+
+func announceShortComputerName(out io.Writer, candidate, path string) error {
+	if _, err := fmt.Fprintf(out, "Using shortened computer name %q from rules file %q.\n", candidate, path); err != nil {
+		return fmt.Errorf("write shortened computer name notice: %w", err)
+	}
+	return nil
 }
 
 type computerNameShortRule struct {
@@ -235,15 +245,22 @@ func selectComputerNameShortRule(autoName string, rules []computerNameShortRule)
 	return "", false
 }
 
-func loadComputerNameShortRules(path string) ([]computerNameShortRule, error) {
+func loadComputerNameShortRules(path string) (_ []computerNameShortRule, err error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open computer-name-short-rules file %s: %w", path, err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close computer-name-short-rules file: %w", closeErr))
+		}
+	}()
 
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
+		return nil, fmt.Errorf("stat computer-name-short-rules file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("computer-name-short-rules must be a readable regular file: %s", path)
 	}
 	const maxRuleBytes = 64 << 10
@@ -254,6 +271,10 @@ func loadComputerNameShortRules(path string) ([]computerNameShortRule, error) {
 	if len(body) > maxRuleBytes {
 		return nil, errors.New("computer-name-short-rules exceeds 64 KiB")
 	}
+	return parseComputerNameShortRules(path, body)
+}
+
+func parseComputerNameShortRules(path string, body []byte) ([]computerNameShortRule, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(body))
 	rules := make([]computerNameShortRule, 0)
 	lineNum := 0

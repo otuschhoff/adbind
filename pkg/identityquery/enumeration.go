@@ -244,7 +244,7 @@ func (e *Enumeration) page(ctx context.Context, owner *Service, index *uint32, c
 		return nil, failure(EnumerationEnd, errors.New("enumeration exhausted"))
 	}
 	end, size := start, 0
-	for end < len(e.records) && uint32(end-start) < count {
+	for end < len(e.records) && int64(end-start) < int64(count) {
 		record := e.records[end]
 		n := len(record.Data) + len(record.Extra)
 		if n > maxBytes-size {

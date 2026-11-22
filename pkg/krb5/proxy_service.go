@@ -45,7 +45,7 @@ type ProxyService struct {
 // StartProxyEndpoint owns one transport; legacy all-or-nothing callers are unchanged.
 func StartProxyEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
 	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate Kerberos proxy endpoint: %w", err)
 	}
 	if !endpoint.Enabled || endpoint.Service != "kerberos" || forward == nil {
 		return nil, errors.New("enabled Kerberos endpoint and forwarder are required")
@@ -215,7 +215,10 @@ func (s *ProxyService) Close() error {
 			setProxyServiceRunning(false)
 		}
 	})
-	return s.drain.Close(s.work, &s.wg, s.udpConn, s.tcpLn, s.unregister)
+	if err := s.drain.Close(s.work, &s.wg, s.udpConn, s.tcpLn, s.unregister); err != nil {
+		return fmt.Errorf("drain Kerberos proxy listeners: %w", err)
+	}
+	return nil
 }
 
 func (s *ProxyService) serveUDP() {
@@ -381,19 +384,34 @@ func (s *ProxyService) forwardKerberosRequestContext(ctx context.Context, payloa
 }
 
 func extractRealmFromKRBRequest(payload []byte) (string, string, error) {
-	return kdc.ExtractRealm(payload)
+	realm, kind, err := kdc.ExtractRealm(payload)
+	if err != nil {
+		return realm, kind, fmt.Errorf("extract realm from Kerberos request: %w", err)
+	}
+	return realm, kind, nil
 }
 
 func readTCPFrame(reader *bufio.Reader) ([]byte, error) {
-	return kdc.ReadFrame(reader)
+	payload, err := kdc.ReadFrame(reader)
+	if err != nil {
+		return payload, fmt.Errorf("read Kerberos TCP frame: %w", err)
+	}
+	return payload, nil
 }
 
 func writeTCPFrame(w io.Writer, payload []byte) error {
-	return kdc.WriteFrame(w, payload)
+	if err := kdc.WriteFrame(w, payload); err != nil {
+		return fmt.Errorf("write Kerberos TCP frame: %w", err)
+	}
+	return nil
 }
 
 func raceForwardContext(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string) ([]byte, string, string, error) {
-	return kdc.Race(ctx, payload, candidates, realm, reqType, transport, kdcTransportOptions())
+	reply, realm, reqType, err := kdc.Race(ctx, payload, candidates, realm, reqType, transport, kdcTransportOptions())
+	if err != nil {
+		return reply, realm, reqType, fmt.Errorf("forward Kerberos request to candidate KDCs: %w", err)
+	}
+	return reply, realm, reqType, nil
 }
 
 func kdcTransportOptions() kdc.Options {

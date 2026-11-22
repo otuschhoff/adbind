@@ -108,7 +108,7 @@ func TestLinuxSuppliedCertificateManagementFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicPath := filepath.Join(root, "public.pem")
-	if writeFileErr := os.WriteFile(publicPath, material.PublicPEM, 0o644); writeFileErr != nil {
+	if writeFileErr := os.WriteFile(publicPath, material.PublicPEM, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	body := []byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\nlisteners:\n" +

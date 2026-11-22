@@ -3,6 +3,7 @@ package winbindquery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 
@@ -92,7 +93,7 @@ func (r *Responder) winsQuery(ctx context.Context, command string, request *prot
 		text += "\n"
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("winbind WINS request canceled: %w", err)
 	}
 	if len(text) >= fstringSize {
 		return nil, nil, queryError(identityquery.TooLarge, "complete NetBIOS result exceeds native string capacity")

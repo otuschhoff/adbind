@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"sort"
@@ -87,7 +88,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 		resultErr = r.joinError(resultErr)
 	}()
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("start live comparison: %w", err)
 	}
 	sockPath, err := options.target()
 	if err != nil {
@@ -117,7 +118,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 		if refComparable[i].op != "write" || i+1 >= len(refComparable) || refComparable[i+1].op != "read" {
 			return fmt.Errorf("reference requires complete alternating request/response pairs")
 		}
-		if _, validationErr := validateReplayRequest(remapRequestForLiveCompat(meta, refComparable[i].data)); validationErr != nil {
+		if _, _, validationErr := splitReplayRequest(remapRequestForLiveCompat(meta, refComparable[i].data)); validationErr != nil {
 			return validationErr
 		}
 		if sensitiveCommand(meta, refComparable[i].cmd, refComparable[i].cmdName) && !options.allowSensitive {
@@ -132,14 +133,18 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 	dialCtx, cancel := context.WithTimeout(ctx, options.timeout)
 	defer cancel()
 	if ctxErr := dialCtx.Err(); ctxErr != nil {
-		return ctxErr
+		return fmt.Errorf("start replay connection: %w", ctxErr)
 	}
 	conn, err := dial(dialCtx, "unix", sockPath)
 	cancel()
 	if err != nil {
 		return fmt.Errorf("failed to connect to %s: %w", sockPath, err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			resultErr = errors.Join(resultErr, fmt.Errorf("close replay connection: %w", closeErr))
+		}
+	}()
 
 	r.printf("connected to winbind pipe\n")
 
@@ -201,7 +206,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 			r.printf("  note: %s\n", replayComparisonNote(refPkt, note))
 		} else {
 			if err := ctx.Err(); err != nil {
-				return err
+				return fmt.Errorf("compare replay response: %w", err)
 			}
 			// Mismatch detected - show detailed comparison
 			r.printf("  response MISMATCH ✗\n\n")
@@ -285,7 +290,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 	}
 
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("finish live comparison: %w", err)
 	}
 	r.printf("\n%d request/response pairs matched (including allowed compatibility variations); %d mismatches explicitly ignored\n", matched, ignored)
 	return nil
@@ -516,7 +521,7 @@ func allowDomainInfoDNSCaseOnlyVariation(meta traceMetadata, cmd uint32, ref []b
 	liveAttrs := extractResponseAttributesForCmd(meta, live, cmd, "")
 	refDNS, refOK := refAttrs["dns_domain"]
 	liveDNS, liveOK := liveAttrs["dns_domain"]
-	if !refOK || !liveOK || refDNS == "" || liveDNS == "" || strings.EqualFold(refDNS, liveDNS) == false {
+	if !refOK || !liveOK || refDNS == "" || liveDNS == "" || !strings.EqualFold(refDNS, liveDNS) {
 		return false, ""
 	}
 
@@ -976,17 +981,7 @@ func (r *reportOutput) printByteDiffView(label string, ref []byte, live []byte) 
 	}
 	found := false
 	for i := 0; i < maxLen; i++ {
-		refOk := i < len(ref)
-		liveOk := i < len(live)
-		var refVal byte
-		var liveVal byte
-		if refOk {
-			refVal = ref[i]
-		}
-		if liveOk {
-			liveVal = live[i]
-		}
-		if refOk && liveOk && refVal == liveVal {
+		if i < len(ref) && i < len(live) && ref[i] == live[i] {
 			continue
 		}
 		if !found {
@@ -997,11 +992,11 @@ func (r *reportOutput) printByteDiffView(label string, ref []byte, live []byte) 
 		}
 		refStr := "--"
 		liveStr := "--"
-		if refOk {
-			refStr = fmt.Sprintf("0x%02x", refVal)
+		if i < len(ref) {
+			refStr = fmt.Sprintf("0x%02x", ref[i])
 		}
-		if liveOk {
-			liveStr = fmt.Sprintf("0x%02x", liveVal)
+		if i < len(live) {
+			liveStr = fmt.Sprintf("0x%02x", live[i])
 		}
 		r.printf("    %6d  %4s %4s\n", i, refStr, liveStr)
 	}

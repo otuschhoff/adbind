@@ -3,6 +3,7 @@ package windowsjoin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 
@@ -15,7 +16,7 @@ func hostDNSDomain() (string, error) {
 	var buffer [256]uint16
 	length := uint32(len(buffer))
 	if err := windows.GetComputerNameEx(windows.ComputerNamePhysicalDnsDomain, &buffer[0], &length); err != nil {
-		return "", err
+		return "", fmt.Errorf("query physical DNS domain: %w", err)
 	}
 	if length >= uint32(len(buffer)) {
 		return "", errors.New("Windows host DNS domain exceeds its bound")
@@ -36,10 +37,10 @@ func DefaultWindowsJoinPaths(o Options) (string, string, error) {
 	if ownership == "" || o.Resume == "" && keytab == "" {
 		data, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
 		if err != nil {
-			return "", "", err
+			return "", "", fmt.Errorf("locate ProgramData for Windows provisioning: %w", err)
 		}
 		if err := windowsplatform.ValidateLocalPath(data); err != nil {
-			return "", "", err
+			return "", "", fmt.Errorf("check ProgramData provisioning path: %w", err)
 		}
 		root := filepath.Join(data, "adbind-provisioning", "secrets")
 		ownership = filepath.Join(root, "ownership.json")

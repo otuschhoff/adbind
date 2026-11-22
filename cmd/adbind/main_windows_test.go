@@ -99,7 +99,11 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			t.Errorf("close file: %v", closeErr)
+		}
+	}()
 	child := exec.Command(executable, arguments...)
 	child.Env = append(os.Environ(), "ADBIND_W02_HELPER=1", "ADBIND_W02_CONFIG="+path, "ADBIND_W02_STATE="+state)
 	child.Stdout, child.Stderr = file, file
@@ -184,11 +188,19 @@ func signalForegroundCtrlC(t *testing.T, pid int) {
 	if ok, _, err := attach.Call(uintptr(pid)); ok == 0 {
 		t.Fatal("attach dedicated child console", err)
 	}
-	t.Cleanup(func() { free.Call() })
+	t.Cleanup(func() {
+		if _, _, err := free.Call(); err != nil {
+			t.Errorf("free console control handler: %v", err)
+		}
+	})
 	if ok, _, err := control.Call(0, 1); ok == 0 {
 		t.Fatal("protect test harness from Ctrl+C", err)
 	}
-	t.Cleanup(func() { control.Call(0, 0) })
+	t.Cleanup(func() {
+		if _, _, err := control.Call(0, 0); err != nil {
+			t.Errorf("reset console control handler: %v", err)
+		}
+	})
 	if ok, _, err := event.Call(windows.CTRL_C_EVENT, 0); ok == 0 {
 		t.Fatal("send native Ctrl+C", err)
 	}

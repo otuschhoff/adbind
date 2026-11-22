@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
@@ -156,9 +155,7 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
-	stopCancel := closeOnCancel(ctx, conn)
-	defer stopCancel()
+	defer closeDirectoryOnExit(ctx, conn, &resultErr)()
 	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 
 	baseDN, _, err := discoverDomainMetadata(directory, resolved.Domain)
@@ -190,14 +187,14 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 
 	candidate, removedFromKeytab, err := prepareSPNKeytab(resolved, spnValue, false)
 	if candidate != "" {
-		defer os.Remove(candidate)
+		defer removeCandidate(candidate, &resultErr)
 	}
 	if err != nil {
 		return nil, err
 	}
 	encoded, err := netutil.ReadPrivateFile(candidate, 4<<20)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read candidate keytab for SPN deletion: %w", err)
 	}
 	defer clear(encoded)
 	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID, tx.record.SPN = computerEntry.DN, sid, guid, spnValue
@@ -288,9 +285,7 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
-	stopCancel := closeOnCancel(ctx, conn)
-	defer stopCancel()
+	defer closeDirectoryOnExit(ctx, conn, &resultErr)()
 	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 
 	baseDN, _, err := discoverDomainMetadata(directory, resolved.Domain)
@@ -322,14 +317,14 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr
 
 	candidate, addedToKeytab, err := prepareSPNKeytab(resolved, spnValue, true)
 	if candidate != "" {
-		defer os.Remove(candidate)
+		defer removeCandidate(candidate, &resultErr)
 	}
 	if err != nil {
 		return nil, err
 	}
 	encoded, err := netutil.ReadPrivateFile(candidate, 4<<20)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read candidate keytab for SPN addition: %w", err)
 	}
 	defer clear(encoded)
 	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID, tx.record.SPN = computerEntry.DN, sid, guid, spnValue
@@ -412,7 +407,7 @@ func resolveJoinedHostConfig(configPathInput string, keytabPathOverride string) 
 	}
 	identity, err := keytabutil.ReadJoinIdentityFile(keytabPath, cfg.Kerberos.JoinIdentityFile)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read joined host identity: %w", err)
 	}
 	if identity != nil && (!strings.EqualFold(identity.Principal, machinePrincipal) ||
 		!strings.EqualFold(identity.Domain, cfg.Domain.DNSDomain)) {

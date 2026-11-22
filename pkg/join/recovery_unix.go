@@ -4,6 +4,7 @@ package join
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 )
@@ -11,7 +12,7 @@ import (
 func lockJoinArtifact(path string) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open join artifact lock: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {
@@ -30,7 +31,7 @@ func lockJoinArtifact(path string) (*os.File, error) {
 func syncJoinDirectory(path string) error {
 	dir, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
 	if err != nil {
-		return err
+		return fmt.Errorf("open join recovery directory for sync: %w", err)
 	}
 	return errors.Join(dir.Sync(), dir.Close())
 }

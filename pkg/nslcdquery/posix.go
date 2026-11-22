@@ -30,7 +30,7 @@ func appendGroup(ctx context.Context, service *identityquery.Service, e *encoder
 	if len(group.Members) > maxBodySize/4 {
 		return queryError(identityquery.TooLarge, "nslcd group member count exceeds stream budget")
 	}
-	e.word(uint32(len(group.Members)))
+	e.count(len(group.Members))
 	for _, member := range group.Members {
 		if e.err != nil {
 			return e.err

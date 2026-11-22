@@ -74,7 +74,7 @@ func publishLinuxDaemon(binary string, body []byte) error {
 	// executable's writable descriptor has closed, so no child inherits it.
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
-	return os.WriteFile(binary, body, 0o755)
+	return os.WriteFile(binary, body, 0o700)
 }
 
 type linuxDirectoryFixture struct {
@@ -156,8 +156,12 @@ func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string
 	cfg, path := runtimeFixture(t, false, true)
 	// Keep child endpoints owned while the synthetic KDC/LDAP peer allocates ports.
 	ldapReservation, observeReservation, releaseReservations := reserveLinuxChildEndpoints(t)
-	ldapPort := ldapReservation.Addr().(*net.TCPAddr).Port
-	ldapHost := ldapReservation.Addr().(*net.TCPAddr).IP.String()
+	ldapAddress, ok := ldapReservation.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatal("LDAP reservation has unexpected address type")
+	}
+	ldapPort := ldapAddress.Port
+	ldapHost := ldapAddress.IP.String()
 	cfg.Listeners.LDAP.Port = &ldapPort
 	cfg.Listeners.LDAP.Address = ldapHost
 	kt, err := keytab.Load(cfg.Kerberos.Keytab)
@@ -225,7 +229,11 @@ func (f *linuxDirectoryFixture) snapshot(t testing.TB) linuxRuntimeSnapshot {
 	if err != nil {
 		return linuxRuntimeSnapshot{}
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Errorf("close response body: %v", err)
+		}
+	}()
 	var status struct {
 		Runtime linuxRuntimeSnapshot `json:"runtime"`
 	}

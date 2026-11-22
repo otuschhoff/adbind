@@ -64,7 +64,11 @@ func TestLinuxInfoPipeIndependentReadinessAndBusSenderPolicy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer client.Close()
+			defer func() {
+				if closeErr := client.Close(); closeErr != nil {
+					t.Errorf("close client: %v", closeErr)
+				}
+			}()
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
 			var path dbus.ObjectPath
@@ -85,7 +89,11 @@ func TestLinuxInfoPipeIndependentReadinessAndBusSenderPolicy(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer conn.Close()
+				defer func() {
+					if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+						t.Errorf("close connection: %v", closeErr)
+					}
+				}()
 				waitLinux(t, func() bool { return engine.observation().Admission.Workers == 1 }, "NSS shared reservation")
 				err = client.Object(sssdifp.Name, sssdifp.Root).CallWithContext(ctx, sssdifp.Name+".ListDomains", 0).Err
 				var denied dbus.Error

@@ -42,7 +42,11 @@ func TestNativeRootJoinOperationFaultsThroughAdministrativeWire(t *testing.T) {
 				case ldap.ApplicationBindRequest:
 					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 				case ldap.ApplicationSearchRequest:
-					base := op.Children[0].Value.(string)
+					base, ok := op.Children[0].Value.(string)
+					if !ok {
+						t.Error("LDAP search base is not a string")
+						return ldaptest.Result(packet, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+					}
 					if base == "" {
 						return ldaptest.Search(packet, ldap.NewEntry("", map[string][]string{
 							"defaultNamingContext":       {"DC=example,DC=com"},
@@ -67,17 +71,31 @@ func TestNativeRootJoinOperationFaultsThroughAdministrativeWire(t *testing.T) {
 					}
 					return ldaptest.Search(packet, entry)
 				case ldap.ApplicationAddRequest:
+					dn, ok := op.Children[0].Value.(string)
+					if !ok {
+						t.Error("LDAP add DN is not a string")
+						return ldaptest.Result(packet, ldap.ApplicationAddResponse, ldap.LDAPResultProtocolError)
+					}
 					values := make(map[string][]string)
 					original := testComputerEntry()
 					values["objectSid"], values["objectGUID"] = original.GetAttributeValues("objectSid"), original.GetAttributeValues("objectGUID")
 					values["msDS-KeyVersionNumber"] = []string{"263"}
 					for _, attribute := range op.Children[1].Children {
-						name := attribute.Children[0].Value.(string)
+						name, ok := attribute.Children[0].Value.(string)
+						if !ok {
+							t.Error("LDAP add attribute name is not a string")
+							return ldaptest.Result(packet, ldap.ApplicationAddResponse, ldap.LDAPResultProtocolError)
+						}
 						for _, value := range attribute.Children[1].Children {
-							values[name] = append(values[name], value.Value.(string))
+							text, ok := value.Value.(string)
+							if !ok {
+								t.Error("LDAP add attribute value is not a string")
+								return ldaptest.Result(packet, ldap.ApplicationAddResponse, ldap.LDAPResultProtocolError)
+							}
+							values[name] = append(values[name], text)
 						}
 					}
-					entry = ldap.NewEntry(op.Children[0].Value.(string), values)
+					entry = ldap.NewEntry(dn, values)
 					return ldaptest.Result(packet, ldap.ApplicationAddResponse, 0)
 				case ldap.ApplicationModifyRequest:
 					for _, change := range op.Children[1].Children {

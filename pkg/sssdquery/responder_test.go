@@ -261,8 +261,8 @@ func TestSSSDTransportWithoutNegotiationAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer closeSSSDFixture(t, client)
+	defer closeSSSDFixture(t, server)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -270,16 +270,31 @@ func TestSSSDTransportWithoutNegotiationAndCancellation(t *testing.T) {
 	if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	request, _ := protocol.MarshalSSSDResponse(0x11, 0, text("alice"))
-	go func() { _, _ = client.Write(request) }()
+	request, marshalErr := protocol.MarshalSSSDResponse(0x11, 0, text("alice"))
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	wrote := make(chan error, 1)
+	go func() {
+		_, writeErr := client.Write(request)
+		wrote <- writeErr
+	}()
 	header := make([]byte, 16)
 	if _, err := io.ReadFull(client, header); err != nil {
 		t.Fatal(err)
 	}
-	body := make([]byte, int(binary.LittleEndian.Uint32(header))-16)
+	if writeErr := <-wrote; writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	size := binary.LittleEndian.Uint32(header)
+	if size < 24 || size > protocol.SSSDMaxPacket {
+		t.Fatalf("invalid passwd fixture reply size %d", size)
+	}
+	body := make([]byte, size-16)
 	if _, err := io.ReadFull(client, body); err != nil {
 		t.Fatal(err)
 	}
+
 	if binary.LittleEndian.Uint32(header[8:]) != 0 || !reflect.DeepEqual(body[:8], append(word(1), word(0)...)) {
 		t.Fatal("invented negotiation gate")
 	}
@@ -291,6 +306,13 @@ func TestSSSDTransportWithoutNegotiationAndCancellation(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("idle transport ignored cancellation")
+	}
+}
+
+func closeSSSDFixture(t *testing.T, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("close SSSD fixture: %v", err)
 	}
 }
 

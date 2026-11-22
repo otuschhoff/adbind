@@ -183,8 +183,16 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 				}
 				rawListeners := make(map[string]any)
 				pairs, release := reserveLinuxChildProxyEndpoints(t)
-				ports := map[string]int{"dns": pairs["dns"].tcp.Addr().(*net.TCPAddr).Port, "kerberos": pairs["kerberos"].tcp.Addr().(*net.TCPAddr).Port}
-				addresses := map[string]string{"dns": pairs["dns"].tcp.Addr().(*net.TCPAddr).IP.String(), "kerberos": pairs["kerberos"].tcp.Addr().(*net.TCPAddr).IP.String()}
+				dnsAddress, ok := pairs["dns"].tcp.Addr().(*net.TCPAddr)
+				if !ok {
+					t.Fatal("DNS endpoint has unexpected address type")
+				}
+				kerberosAddress, ok := pairs["kerberos"].tcp.Addr().(*net.TCPAddr)
+				if !ok {
+					t.Fatal("Kerberos endpoint has unexpected address type")
+				}
+				ports := map[string]int{"dns": dnsAddress.Port, "kerberos": kerberosAddress.Port}
+				addresses := map[string]string{"dns": dnsAddress.IP.String(), "kerberos": kerberosAddress.IP.String()}
 				for name, enabled := range map[string]bool{"dns": dns, "kerberos": kerberos} {
 					listener := map[string]any{"address": addresses[name], "port": ports[name]}
 					if !enabled {
