@@ -43,6 +43,36 @@ func TestIterationCorruptionCannotAppearComplete(t *testing.T) {
 	}
 }
 
+func TestWriteEncodingErrorsOmitCacheKey(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+
+	const key = "private-cache-key"
+	value := make(chan int)
+	for name, write := range map[string]func() error{
+		"set":      func() error { return store.SetJSON(key, value) },
+		"expiring": func() error { return store.SetJSONWithExpiry(key, value, time.Now().Add(time.Hour)) },
+		"transaction": func() error {
+			return store.Update(func(tx *Transaction) error { return tx.SetJSONWithExpiry(key, value, time.Time{}) })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := write()
+			var cause *json.UnsupportedTypeError
+			if !errors.As(err, &cause) || !strings.Contains(err.Error(), "encode") || strings.Contains(err.Error(), key) {
+				t.Fatalf("unsafe or unclassifiable encoding error: %v", err)
+			}
+		})
+	}
+}
+
 func TestCorruptJSONPreservesCauseAndExpiredDataRemainsAMiss(t *testing.T) {
 	store, err := Open(t.TempDir())
 	if err != nil {

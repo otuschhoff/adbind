@@ -53,7 +53,7 @@ func TestLinuxArchiveManifestAndReproducibility(t *testing.T) {
 					t.Fatal(err)
 				}
 				body, err := io.ReadAll(f)
-				f.Close()
+				closePackageFixture(t, f)
 				if err != nil {
 					t.Fatal(err)
 				}

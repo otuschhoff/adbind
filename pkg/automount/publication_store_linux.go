@@ -61,7 +61,7 @@ type journalDocument struct {
 func digest(value any) ([32]byte, error) {
 	body, err := json.Marshal(value)
 	if err != nil {
-		return [32]byte{}, err
+		return [32]byte{}, &operationError{"encode publication checksum input", err}
 	}
 	return sha256.Sum256(body), nil
 }
@@ -94,10 +94,10 @@ func checkPublisherDirectory(fd int, uid uint32, private bool) error {
 	var stat unix.Stat_t
 	var fs unix.Statfs_t
 	if err := unix.Fstat(fd, &stat); err != nil {
-		return err
+		return fmt.Errorf("inspect publication directory metadata: %w", err)
 	}
 	if err := unix.Fstatfs(fd, &fs); err != nil {
-		return err
+		return fmt.Errorf("identify publication directory filesystem: %w", err)
 	}
 	if stat.Uid != uid || stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Mode&0o022 != 0 ||
 		stat.Mode&0o7000 != 0 || private && stat.Mode&0o777 != 0o700 || fs.Type == unix.AUTOFS_SUPER_MAGIC {
@@ -112,7 +112,7 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 	}
 	fd, err := unix.FcntlInt(p.root.Fd(), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("duplicate publication root descriptor: %w", err)
 	}
 	defer func() {
 		if fd >= 0 {
@@ -141,7 +141,7 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 			}
 			readParent, openatErr := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 			if openatErr != nil {
-				return nil, false, openatErr
+				return nil, false, fmt.Errorf("open publication parent directory for sync: %w", openatErr)
 			}
 			parent := os.NewFile(uintptr(readParent), part)
 			openatErr = errors.Join(p.sync(ctx, parent, logical+":parent"), parent.Close())
@@ -151,12 +151,12 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 			next, openErr = unix.Openat(fd, part, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 		}
 		if openErr != nil {
-			return nil, false, openErr
+			return nil, false, fmt.Errorf("open publication directory component: %w", openErr)
 		}
 		closeErr := unix.Close(fd)
 		fd = next
 		if closeErr != nil {
-			return nil, false, closeErr
+			return nil, false, fmt.Errorf("close publication parent descriptor: %w", closeErr)
 		}
 	}
 	if directoryCheckErr := checkPublisherDirectory(fd, p.paths.uid, private); directoryCheckErr != nil {
@@ -164,7 +164,7 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 	}
 	readFD, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("reopen pinned publication directory: %w", err)
 	}
 	result = os.NewFile(uintptr(readFD), logical)
 	return result, created, nil
@@ -188,11 +188,11 @@ func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode ui
 		return result, nil
 	}
 	if err != nil {
-		return result, err
+		return result, fmt.Errorf("open publication entry for inspection: %w", err)
 	}
 	defer func() { err = errors.Join(err, unix.Close(fd)) }()
 	if fstatErr := unix.Fstat(fd, &result.stat); fstatErr != nil {
-		return result, fstatErr
+		return result, fmt.Errorf("inspect publication entry metadata: %w", fstatErr)
 	}
 	if result.stat.Uid != p.paths.uid || result.stat.Nlink != 1 {
 		return result, ErrOwnership
@@ -205,7 +205,7 @@ func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode ui
 		buf := make([]byte, 4096)
 		n, readlinkatErr := unix.Readlinkat(fd, "", buf)
 		if readlinkatErr != nil {
-			return result, readlinkatErr
+			return result, fmt.Errorf("read publication symlink target: %w", readlinkatErr)
 		}
 		if n == len(buf) {
 			return result, ErrLimit
@@ -218,20 +218,20 @@ func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode ui
 	}
 	var fs unix.Statfs_t
 	if fstatfsErr := unix.Fstatfs(fd, &fs); fstatfsErr != nil {
-		return result, fstatfsErr
+		return result, fmt.Errorf("identify publication entry filesystem: %w", fstatfsErr)
 	}
 	if fs.Type == unix.AUTOFS_SUPER_MAGIC {
 		return result, ErrOwnership
 	}
 	readFD, err := unix.Open("/proc/self/fd/"+strconv.Itoa(fd), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return result, err
+		return result, fmt.Errorf("reopen pinned publication file: %w", err)
 	}
 	file := os.NewFile(uintptr(readFD), name)
 	defer func() { err = errors.Join(err, file.Close()) }()
 	result.data, err = io.ReadAll(io.LimitReader(contextReader{ctx, file}, int64(maximum)+1))
 	if err != nil {
-		return result, err
+		return result, &operationError{"read publication file contents", err}
 	}
 	if len(result.data) > maximum {
 		return result, ErrLimit
@@ -248,7 +248,10 @@ func (p *Publisher) exists(dir *os.File, name string) (bool, error) {
 	if errors.Is(err, unix.ENOENT) {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, fmt.Errorf("check publication entry existence: %w", err)
+	}
+	return true, nil
 }
 
 func (p *Publisher) write(ctx context.Context, dir *os.File, name string, body []byte, mode uint32) (err error) {
@@ -256,7 +259,10 @@ func (p *Publisher) write(ctx context.Context, dir *os.File, name string, body [
 	err = p.boundary(ctx, "create:"+name, func() error {
 		var operationErr error
 		fd, operationErr = unix.Openat(int(dir.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, mode)
-		return operationErr
+		if operationErr != nil {
+			return fmt.Errorf("create exclusive publication file: %w", operationErr)
+		}
+		return nil
 	})
 	if fd < 0 {
 		return err
@@ -297,7 +303,7 @@ func (p *Publisher) unlink(ctx context.Context, dir *os.File, name string, direc
 func (p *Publisher) privateWrite(ctx context.Context, name string, value any, maximum int) error {
 	body, err := json.Marshal(value)
 	if err != nil {
-		return err
+		return &operationError{"encode private publication state", err}
 	}
 	if len(body) > maximum {
 		return ErrLimit
@@ -391,7 +397,7 @@ func strictJSON(body []byte, out any) error {
 			break
 		}
 		if err != nil {
-			return err
+			return &operationError{"parse publication state JSON", err}
 		}
 		if len(stack) > 64 {
 			return ErrLimit
@@ -429,7 +435,7 @@ func strictJSON(body []byte, out any) error {
 	d = json.NewDecoder(bytes.NewReader(body))
 	d.DisallowUnknownFields()
 	if err := d.Decode(out); err != nil {
-		return err
+		return &operationError{"decode publication state fields", err}
 	}
 	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return ErrRecoveryRequired
@@ -510,7 +516,7 @@ func validTransactionID(id string) bool {
 func transactionID() (string, error) {
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
-		return "", err
+		return "", fmt.Errorf("generate publication transaction ID: %w", err)
 	}
 	return hex.EncodeToString(id[:]), nil
 }

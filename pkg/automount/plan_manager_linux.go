@@ -27,7 +27,7 @@ func openPlanManagerSocket(ctx context.Context, socket string) (*planManager, er
 	}
 	m := &planManager{conn: conn}
 	if err := conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, systemdBusName).Store(&m.owner); err != nil {
-		return nil, errors.Join(err, conn.Close())
+		return nil, &operationError{"resolve systemd manager bus owner", errors.Join(err, conn.Close())}
 	}
 	return m, nil
 }
@@ -35,7 +35,7 @@ func openPlanManagerSocket(ctx context.Context, socket string) (*planManager, er
 func (m *planManager) checkOwner(ctx context.Context) error {
 	var owner string
 	if err := m.conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, systemdBusName).Store(&owner); err != nil {
-		return err
+		return &operationError{"verify systemd manager bus owner", err}
 	}
 	if owner != m.owner {
 		return ErrConflict
@@ -69,7 +69,7 @@ func (m *planManager) Observe(ctx context.Context, names []string, load bool) ([
 	}
 	var listed []systemdListedUnit
 	if err := m.conn.Object(m.owner, systemdManagerPath).CallWithContext(ctx, systemdManagerInterface+".ListUnits", 0).Store(&listed); err != nil {
-		return nil, err
+		return nil, &operationError{"list systemd units for planning", err}
 	}
 	if len(listed) > MaxInspectionUnits {
 		return nil, ErrLimit
@@ -100,7 +100,7 @@ func (m *planManager) Observe(ctx context.Context, names []string, load bool) ([
 			}
 			var where dbus.Variant
 			if err := m.conn.Object(m.owner, row.Path).CallWithContext(ctx, propertiesInterface+".Get", 0, "org.freedesktop.systemd1."+kind, "Where").Store(&where); err != nil {
-				return nil, err
+				return nil, &operationError{"read loaded unit mount location", err}
 			}
 			var ok bool
 			u.Where, ok = where.Value().(string)

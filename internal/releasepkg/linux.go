@@ -52,10 +52,12 @@ func safeLinuxExample(body []byte) error {
 	}
 	cfg, err := config.ParseOfflineConfigPlan(body)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse packaged Linux example: %w", err)
 	}
-	_, err = cfg.EffectiveLinuxSettings()
-	return err
+	if _, err = cfg.EffectiveLinuxSettings(); err != nil {
+		return fmt.Errorf("validate packaged Linux settings: %w", err)
+	}
+	return nil
 }
 
 // ValidateTarget accepts the supported Windows and Linux release target names.
@@ -71,7 +73,7 @@ func verifyLinuxExecutable(body []byte, name, version, target string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	defer image.Close()
+	// NewFile parses the in-memory reader; unlike elf.Open, it owns no file.
 	machine := elf.EM_X86_64
 	if target == "linux-arm64" {
 		machine = elf.EM_AARCH64
@@ -81,7 +83,7 @@ func verifyLinuxExecutable(body []byte, name, version, target string) error {
 	}
 	info, err := buildinfo.Read(bytes.NewReader(body))
 	if err != nil {
-		return err
+		return fmt.Errorf("read ELF build information: %w", err)
 	}
 	settings := make(map[string]string)
 	for _, setting := range info.Settings {
@@ -104,7 +106,7 @@ func verifyLinuxExecutable(body []byte, name, version, target string) error {
 		section := image.Sections[symbol.Section]
 		data, err := section.Data()
 		if err != nil {
-			return err
+			return fmt.Errorf("read ELF version symbol section: %w", err)
 		}
 		if symbol.Value < section.Addr {
 			break
@@ -124,7 +126,7 @@ func verifyLinuxExecutable(body []byte, name, version, target string) error {
 			}
 			data, err := section.Data()
 			if err != nil {
-				return err
+				return fmt.Errorf("read linked ELF version string: %w", err)
 			}
 			offset := address - section.Addr
 			if offset <= uint64(len(data)) && length <= uint64(len(data))-offset &&
@@ -166,7 +168,7 @@ func linuxOperatorFiles(source *os.Root) (map[string][]byte, error) {
 		}
 		files["LICENSE"] = body
 	} else if !errors.Is(licenseStatErr, os.ErrNotExist) {
-		return nil, licenseStatErr
+		return nil, fmt.Errorf("inspect optional Linux release license: %w", licenseStatErr)
 	}
 	return files, nil
 }
@@ -187,7 +189,7 @@ func CollectLinux(sourceDir, artifactDir, version, target string) (map[string][]
 	}
 	source, err := os.OpenRoot(sourceDir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open Linux release source: %w", err)
 	}
 	defer source.Close()
 	if supportErr := VerifyQuerySupport(sourceDir); supportErr != nil {

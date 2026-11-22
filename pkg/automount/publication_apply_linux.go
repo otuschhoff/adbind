@@ -21,7 +21,7 @@ func checkStageIdentity(stage *os.File, expected ArtifactIdentity) error {
 	}
 	var stat unix.Stat_t
 	if err := unix.Fstat(int(stage.Fd()), &stat); err != nil {
-		return err
+		return fmt.Errorf("inspect staging directory identity: %w", err)
 	}
 	if stat.Dev != expected.Device || stat.Ino != expected.Inode {
 		return ErrOwnership
@@ -37,11 +37,11 @@ func (p *Publisher) checkStage(ctx context.Context, stage *os.File) (result erro
 	defer func() { result = errors.Join(result, visible.Close()) }()
 	held, err := stage.Stat()
 	if err != nil {
-		return err
+		return &operationError{"inspect held staging directory", err}
 	}
 	current, err := visible.Stat()
 	if err != nil {
-		return err
+		return &operationError{"inspect visible staging directory", err}
 	}
 	if !os.SameFile(held, current) {
 		return ErrOwnership

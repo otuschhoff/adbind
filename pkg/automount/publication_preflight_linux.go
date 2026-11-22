@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -102,7 +103,7 @@ func (p *Publisher) revalidateCandidate(ctx context.Context, next Manifest) erro
 func (p *Publisher) checkTarget(ctx context.Context, target string, covered bool) (result error) {
 	fd, err := unix.FcntlInt(p.root.Fd(), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
-		return err
+		return fmt.Errorf("duplicate root descriptor for target preflight: %w", err)
 	}
 	defer func() { result = errors.Join(result, unix.Close(fd)) }()
 	parts := strings.Split(target[1:], "/")
@@ -129,7 +130,7 @@ func (p *Publisher) checkTarget(ctx context.Context, target string, covered bool
 		closeErr := unix.Close(fd)
 		fd = next
 		if closeErr != nil {
-			return closeErr
+			return fmt.Errorf("close target parent descriptor: %w", closeErr)
 		}
 	}
 	return checkPublisherDirectory(fd, p.paths.uid, false)
@@ -139,14 +140,17 @@ func (p *Publisher) readInventory(ctx context.Context, logical string, optional 
 	if logical == "/proc/self/mountinfo" && p.paths.root == "/" {
 		file, err := os.Open(logical)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("open kernel mount inventory: %w", err)
 		}
 		defer func() { result = errors.Join(result, file.Close()) }()
 		body, err = io.ReadAll(io.LimitReader(contextReader{ctx, file}, MaxSnapshotBytes+1))
 		if len(body) > MaxSnapshotBytes {
 			return nil, ErrLimit
 		}
-		return body, err
+		if err != nil {
+			return body, fmt.Errorf("read kernel mount inventory: %w", err)
+		}
+		return body, nil
 	}
 	dir, _, err := p.directory(ctx, path.Dir(logical), false, false)
 	if errors.Is(err, unix.ENOENT) && optional {
@@ -162,7 +166,7 @@ func (p *Publisher) readInventory(ctx context.Context, logical string, optional 
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("inspect mount inventory metadata: %w", err)
 	}
 	mode := stat.Mode & 0o7777
 	if mode&0o022 != 0 {

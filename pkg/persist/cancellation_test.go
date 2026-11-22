@@ -109,12 +109,12 @@ func TestContextIterationPreservesCallbackDeadline(t *testing.T) {
 
 func TestCancellationDoesNotConcealPersistenceFailures(t *testing.T) {
 	var tracker healthTracker
-	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, fmt.Errorf("read page: %w", context.Canceled), fmt.Errorf("read object: %w", context.DeadlineExceeded)} {
 		if _, emit := tracker.record(LDAPObject, Iterate, cause, time.Now()); emit || len(tracker.snapshot()) != 0 {
 			t.Fatal("request cancellation reported as durability failure")
 		}
 	}
-	if _, emit := tracker.record(LDAPObject, Iterate, errors.Join(context.Canceled, ErrCorrupt), time.Now()); !emit {
+	if _, emit := tracker.record(LDAPObject, Iterate, fmt.Errorf("scan: %w", errors.Join(context.Canceled, ErrCorrupt)), time.Now()); !emit {
 		t.Fatal("a real corruption joined with cancellation was hidden")
 	}
 }

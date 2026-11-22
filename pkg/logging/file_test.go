@@ -247,9 +247,31 @@ func TestCorruptPublishedArchiveDoesNotDiscardSource(t *testing.T) {
 	if sink, err := OpenFileSink(FileOptions{Path: path}); err == nil {
 		closeLoggingFixture(t, sink)
 		t.Fatal("corrupt archive silently accepted")
+	} else if !errors.Is(err, gzip.ErrHeader) || strings.Contains(err.Error(), "corrupt published archive") {
+		t.Fatalf("expected gzip header error without archive contents: %v", err)
 	}
+
 	if _, err := os.Stat(source); err != nil {
 		t.Fatal("original discarded before publication validation", err)
+	}
+}
+
+func TestCompressionScratchPartialWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"short", nil, io.ErrShortWrite},
+		{"failed", os.ErrClosed, os.ErrClosed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := limitedLogWriter{left: 8, writer: legacyWriterFunc(func([]byte) (int, error) { return 2, tc.err })}
+			n, err := w.Write([]byte("private"))
+			if n != 2 || w.left != 6 || !errors.Is(err, tc.want) || strings.Contains(err.Error(), "private") {
+				t.Fatalf("partial write: n=%d left=%d err=%v", n, w.left, err)
+			}
+		})
 	}
 }
 

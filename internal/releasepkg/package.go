@@ -92,21 +92,24 @@ type Manifest struct {
 func read(root *os.Root, name string, limit int64) ([]byte, error) {
 	info, err := root.Lstat(name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("inspect release input %q: %w", name, err)
 	}
 	if !info.Mode().IsRegular() || info.Size() > limit {
 		return nil, fmt.Errorf("%s must be a bounded regular file, not a link", name)
 	}
 	f, err := root.Open(name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open release input %q: %w", name, err)
 	}
-	defer f.Close()
 	body, err := io.ReadAll(io.LimitReader(f, limit+1))
+	closeErr := f.Close()
 	if err == nil && int64(len(body)) > limit {
 		err = fmt.Errorf("%s exceeds input limit", name)
 	}
-	return body, err
+	if err = errors.Join(err, closeErr); err != nil {
+		return body, fmt.Errorf("read release input %q: %w", name, err)
+	}
+	return body, nil
 }
 
 func safeText(body []byte) error {
@@ -126,7 +129,7 @@ func safeExampleWithKeytab(body []byte, approvedKeytab string) error {
 	}
 	var node yaml.Node
 	if err := yaml.Unmarshal(body, &node); err != nil {
-		return err
+		return fmt.Errorf("decode example configuration: %w", err)
 	}
 	var walk func(*yaml.Node) error
 	walk = func(n *yaml.Node) error {
@@ -165,7 +168,7 @@ func safeExampleWithKeytab(body []byte, approvedKeytab string) error {
 func canonicalSBOM(body []byte) ([]byte, error) {
 	var inventory map[string]any
 	if err := json.Unmarshal(body, &inventory); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode CycloneDX inventory: %w", err)
 	}
 	if inventory["bomFormat"] != "CycloneDX" {
 		return nil, errors.New("inventory must be CycloneDX JSON")
@@ -193,7 +196,7 @@ func verifyInventory(body, executable []byte, name, version string) error {
 		} `json:"metadata"`
 	}
 	if err := json.Unmarshal(body, &inventory); err != nil {
-		return err
+		return fmt.Errorf("decode executable inventory: %w", err)
 	}
 	if inventory.Metadata.Component.Version != version {
 		return errors.New("inventory component does not match requested version")
@@ -222,7 +225,7 @@ func verifyExecutable(body []byte, name, version string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	defer image.Close()
+	// NewFile parses the in-memory reader; unlike pe.Open, it owns no file.
 	if image.Machine != pe.IMAGE_FILE_MACHINE_AMD64 {
 		return fmt.Errorf("%s is not Windows amd64", name)
 	}
@@ -232,11 +235,11 @@ func verifyExecutable(body []byte, name, version string) error {
 	}
 	data, err := resource.Data()
 	if err != nil {
-		return err
+		return fmt.Errorf("read Windows event resource section: %w", err)
 	}
 	object, err := eventresource.Object("amd64", logging.EventLegacy, logging.EventSink)
 	if err != nil {
-		return err
+		return fmt.Errorf("construct expected event resource: %w", err)
 	}
 	// The data-entry RVA is relocated by the linker. The message block itself
 	// must match every checked-in stable event ID and insertion template.
@@ -245,7 +248,7 @@ func verifyExecutable(body []byte, name, version string) error {
 	}
 	info, err := buildinfo.Read(bytes.NewReader(body))
 	if err != nil {
-		return err
+		return fmt.Errorf("read Windows executable build information: %w", err)
 	}
 	settings := make(map[string]string)
 	for _, setting := range info.Settings {
@@ -280,7 +283,7 @@ func linkedVersion(image *pe.File, version string) error {
 		}
 		data, err := image.Sections[section].Data()
 		if err != nil {
-			return err
+			return fmt.Errorf("read version symbol section: %w", err)
 		}
 		offset := uint64(symbol.Value)
 		if offset > uint64(len(data)) || uint64(len(data))-offset < 16 {
@@ -299,7 +302,7 @@ func linkedVersion(image *pe.File, version string) error {
 			}
 			body, err := section.Data()
 			if err != nil {
-				return err
+				return fmt.Errorf("read linked version string section: %w", err)
 			}
 			offset := rva - start
 			if offset <= uint64(len(body)) && length <= uint64(len(body))-offset &&
@@ -321,7 +324,7 @@ func Collect(sourceDir, artifactDir, version string) (map[string][]byte, error) 
 	}
 	source, err := os.OpenRoot(sourceDir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open Windows release source: %w", err)
 	}
 	defer source.Close()
 	files, err := collectArtifacts(artifactDir, artifacts, version, ".exe", verifyExecutable)
@@ -344,17 +347,20 @@ func Collect(sourceDir, artifactDir, version string) (map[string][]byte, error) 
 func collectArtifacts(artifactDir string, names []string, version, suffix string, verify func([]byte, string, string) error) (map[string][]byte, error) {
 	staging, err := os.OpenRoot(artifactDir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open artifact staging root: %w", err)
 	}
 	defer staging.Close()
 	dir, err := staging.Open(".")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open staging directory for enumeration: %w", err)
 	}
 	entries, err := dir.ReadDir(len(names) + 1)
-	dir.Close()
+	closeErr := dir.Close()
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+		return nil, fmt.Errorf("enumerate staged artifacts: %w", errors.Join(err, closeErr))
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("close staging directory after enumeration: %w", closeErr)
 	}
 	allowed := make(map[string]bool)
 	for _, name := range names {
@@ -421,7 +427,7 @@ func operatorFiles(source *os.Root) (map[string][]byte, error) {
 		}
 		files["LICENSE"] = body
 	} else if !errors.Is(licenseStatErr, os.ErrNotExist) {
-		return nil, licenseStatErr
+		return nil, fmt.Errorf("inspect optional Windows release license: %w", licenseStatErr)
 	}
 	return files, nil
 }
@@ -460,7 +466,7 @@ func archivePayload(files map[string][]byte, version, target string, expected []
 	}
 	manifestBody, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode release manifest: %w", err)
 	}
 	payload := make(map[string][]byte, len(files)+2)
 	for name, body := range files {
@@ -486,14 +492,14 @@ func archivePayload(files map[string][]byte, version, target string, expected []
 		}
 		entry, err := writer.CreateHeader(header)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create archive entry %q: %w", name, err)
 		}
 		if _, err = entry.Write(payload[name]); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("write archive entry %q: %w", name, err)
 		}
 	}
 	if err := writer.Close(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("finish release archive: %w", err)
 	}
 	return output.Bytes(), nil
 }
@@ -513,26 +519,25 @@ func Build(sourceDir, artifactDir, outputDir, version string) (string, error) {
 
 func writeOutput(body []byte, outputDir, name string) (string, error) {
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
-		return "", err
+		return "", fmt.Errorf("create release output directory: %w", err)
 	}
 	root, err := os.OpenRoot(outputDir)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("open release output directory: %w", err)
 	}
 	defer root.Close()
 	f, err := root.OpenFile(name+".partial", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("create partial output for %q: %w", name, err)
 	}
-	defer root.Remove(name + ".partial")
 	_, writeErr := f.Write(body)
 	syncErr := f.Sync()
 	closeErr := f.Close()
 	if err = errors.Join(writeErr, syncErr, closeErr); err != nil {
-		return "", err
+		return "", fmt.Errorf("finish partial release output %q: %w", name, errors.Join(err, root.Remove(name+".partial")))
 	}
 	if err = root.Rename(name+".partial", name); err != nil {
-		return "", err
+		return "", fmt.Errorf("publish release output %q: %w", name, errors.Join(err, root.Remove(name+".partial")))
 	}
 	return filepath.Join(outputDir, name), nil
 }

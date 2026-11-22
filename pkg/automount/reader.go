@@ -80,7 +80,7 @@ func NewReader(cfg *config.Config, borrow BorrowSession) (*Reader, error) {
 		Policy config.EffectiveAutomountSync
 	}{cfg.Domain.DNSDomain, policy})
 	if err != nil {
-		return nil, err
+		return nil, &operationError{"encode automount source policy for hashing", err}
 	}
 	return &Reader{
 		policy: policy, sourceHash: sha256.Sum256(body), pageSize: uint32(policy.PageSize), borrow: borrow,

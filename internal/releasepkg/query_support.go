@@ -129,7 +129,7 @@ func queryDigest(value string) bool {
 func QuerySupport(sourceDir string) ([]byte, error) {
 	root, err := os.OpenRoot(sourceDir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open source for query catalog generation: %w", err)
 	}
 	defer root.Close()
 	var catalog struct {
@@ -165,7 +165,7 @@ func QuerySupport(sourceDir string) ([]byte, error) {
 	for _, entry := range catalog.Profiles {
 		profile, profileErr := protocol.NativeWinbindProfileByID(entry.ID)
 		if profileErr != nil {
-			return nil, profileErr
+			return nil, fmt.Errorf("resolve catalog winbind profile: %w", profileErr)
 		}
 		if seen[entry.ID] || entry.ClientABI != profile.ClientABI() || entry.ServerABI != "amd64" ||
 			entry.Distro == "" || entry.Artifact != entry.ID+".json" || path.Base(entry.Artifact) != entry.Artifact ||
@@ -203,7 +203,7 @@ func QuerySupport(sourceDir string) ([]byte, error) {
 	slices.SortFunc(result.Tuples, func(a, b queryTuple) int { return cmp.Compare(a.ID, b.ID) })
 	body, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode query support catalog: %w", err)
 	}
 	body = append(body, '\n')
 	if err := validateQuerySupport(body); err != nil {
@@ -220,7 +220,7 @@ func validateQuerySupport(body []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&result); err != nil {
-		return err
+		return fmt.Errorf("decode query support catalog: %w", err)
 	}
 	var extra json.RawMessage
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
@@ -239,11 +239,11 @@ func validateQuerySupport(body []byte) error {
 	for _, tuple := range result.Tuples {
 		profile, err := protocol.NativeWinbindProfileByID(tuple.ID)
 		if err != nil {
-			return err
+			return fmt.Errorf("verify catalog winbind profile: %w", err)
 		}
 		sssd, err := protocol.SSSDProfileByID(tuple.ID)
 		if err != nil {
-			return err
+			return fmt.Errorf("verify catalog SSSD profile: %w", err)
 		}
 		if tuple.ID <= previous || tuple.ClientABI != profile.ClientABI() ||
 			tuple.WinbindInterface != profile.InterfaceVersion() || tuple.SSSD != sssd.Version() ||
@@ -274,7 +274,7 @@ func validateQuerySupport(body []byte) error {
 	}
 	canonical, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
-		return err
+		return fmt.Errorf("encode canonical query support catalog: %w", err)
 	}
 	if !bytes.Equal(body, append(canonical, '\n')) {
 		return errors.New("query support must be canonical JSON")
@@ -290,7 +290,7 @@ func VerifyQuerySupport(sourceDir string) error {
 	}
 	root, err := os.OpenRoot(sourceDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("open source for query catalog verification: %w", err)
 	}
 	defer root.Close()
 	actual, err := read(root, QuerySupportFile, maxOperatorBytes)

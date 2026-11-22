@@ -5,6 +5,7 @@ package automount
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 )
@@ -17,11 +18,11 @@ func CheckRuntimeAuthority(ctx context.Context) error {
 	}
 	local, err := os.Readlink("/proc/self/ns/mnt")
 	if err != nil {
-		return err
+		return fmt.Errorf("identify current mount namespace: %w", err)
 	}
 	host, err := os.Readlink("/proc/1/ns/mnt")
 	if err != nil {
-		return err
+		return fmt.Errorf("identify host mount namespace: %w", err)
 	}
 	if local != host {
 		return errors.New("automount sync requires the host mount namespace")

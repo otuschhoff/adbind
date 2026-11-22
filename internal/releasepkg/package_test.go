@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,13 @@ import (
 	"strings"
 	"testing"
 )
+
+func closePackageFixture(t *testing.T, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil {
+		t.Errorf("close package fixture: %v", err)
+	}
+}
 
 func TestVersion(t *testing.T) {
 	for _, value := range []string{"dev", "v1.2.3", "1.2.3", "v1.2.3-rc.1+build.9"} {
@@ -59,7 +68,10 @@ func TestBoundedRegularInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer closePackageFixture(t, root)
+	if _, err := read(root, "absent", 100); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "inspect release input") {
+		t.Fatalf("missing input lost its operation or cause: %v", err)
+	}
 	if _, err := read(root, "file", 2); err == nil {
 		t.Fatal("oversized input accepted")
 	}
@@ -73,6 +85,38 @@ func TestBoundedRegularInputs(t *testing.T) {
 		if _, err := read(root, "link", 100); err == nil {
 			t.Fatal("symlink accepted")
 		}
+	}
+}
+
+func TestWriteOutputPartialOwnership(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closePackageFixture(t, root)
+	name := "archive.zip"
+	partial := filepath.Join(dir, name+".partial")
+	if err := os.WriteFile(partial, []byte("other writer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeOutput(nil, dir, name); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected existing partial output to block creation: %v", err)
+	}
+	if body, err := root.ReadFile(name + ".partial"); err != nil || string(body) != "other writer" {
+		t.Fatalf("foreign partial output changed: %q, %v", body, err)
+	}
+	if err := os.Remove(partial); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeOutput(nil, dir, name); err == nil {
+		t.Fatal("published over directory")
+	}
+	if _, err := os.Stat(partial); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed publication did not clean up owned partial output: %v", err)
 	}
 }
 
@@ -121,7 +165,7 @@ func TestArchiveManifestAndReproducibility(t *testing.T) {
 		}
 		var b bytes.Buffer
 		_, err = b.ReadFrom(f)
-		f.Close()
+		closePackageFixture(t, f)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,7 +233,7 @@ func TestOperatorSourceWhitelist(t *testing.T) {
 	if rootOpenErr != nil {
 		t.Fatal(rootOpenErr)
 	}
-	defer root.Close()
+	defer closePackageFixture(t, root)
 	if _, missingSourceErr := operatorFiles(root); missingSourceErr == nil {
 		t.Fatal("absent Windows source accepted")
 	}
@@ -242,7 +286,7 @@ func TestLinkedOperatorDocumentsRequiredAndBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer closePackageFixture(t, root)
 	for _, name := range []string{"README.md", "REFACTORING.md"} {
 		if err := root.Remove(name); err != nil {
 			t.Fatal(err)
@@ -273,7 +317,7 @@ func TestWindowsOperatorDocumentsFromCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer closePackageFixture(t, root)
 	files, err := operatorFiles(root)
 	if err != nil {
 		t.Fatal(err)

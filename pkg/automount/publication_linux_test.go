@@ -53,6 +53,34 @@ func publisherFixture(t *testing.T, native bool) (*Publisher, publisherPaths, Pu
 	return p, paths, deps
 }
 
+func TestPublicationReadRetainsMetadataOnCancellation(t *testing.T) {
+	p, _, _ := publisherFixture(t, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	// The lock file has already been created and pinned before reading.
+	entry, err := p.read(ctx, p.state, "host.lock", 0o600, 1024)
+	if !errors.Is(err, context.Canceled) || !entry.exists || entry.stat.Ino == 0 {
+		t.Fatalf("canceled read lost its cause or previously inspected metadata: %+v, %v", entry, err)
+	}
+	absent, err := p.read(t.Context(), p.state, "absent", 0o600, 1024)
+	if absent.exists || err != nil {
+		t.Fatalf("absent entry: exists=%v, err=%v", absent.exists, err)
+	}
+}
+
+func TestPublicationStateDecodeRedactsFields(t *testing.T) {
+	var doc manifestDocument
+	err := strictJSON([]byte(`{"private-field":1}`), &doc)
+	if err == nil || !strings.Contains(err.Error(), "decode publication state") || strings.Contains(err.Error(), "private-field") {
+		t.Fatalf("unknown field diagnostic: %v", err)
+	}
+	err = strictJSON([]byte(`{"Manifest":false}`), &doc)
+	var mismatch *json.UnmarshalTypeError
+	if !errors.As(err, &mismatch) {
+		t.Fatalf("lost JSON type error: %v", err)
+	}
+}
+
 func publishFixture(t *testing.T, p *Publisher, g *Generation) {
 	t.Helper()
 	plan, err := p.Plan(t.Context(), g)

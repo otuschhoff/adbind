@@ -178,6 +178,20 @@ reports are excluded and no per-file analyzer count increased. Automount normal
 and race suites and vet pass; Windows tests cross-compile but were not run
 natively. No live AD operations were performed. The wider lint backlog and
 baseline DNS contract failure remain open.
+The operational error-handling batch removes **222 Linux and 152 Windows
+source analyzer occurrences** across release packaging, automount, persistence,
+LDAP caching and logging. Linux falls from 4,525 to 4,303; Windows falls from
+3,848 to 3,696. The respective reductions are 179/114 `wrapcheck`, 20/17
+`errcheck`, 7/5 `gosec`, 14/14 `nilaway`, 1/1 `nestif` and 1/1 `staticcheck`.
+The platform counts overlap, exclude variable `gomoddirectives` reports, and
+show no increase for any file/analyzer pair. Tests cover ownership of partial
+release outputs, redaction and typed causes, cancellation versus corruption,
+partial writes and callback errors that must not be retried. Normal tests,
+race tests and vet passed for all six affected packages. Windows tests were
+cross-compiled, not run natively. Production delivery fixtures were not
+supplied; no live AD operations were performed. The unrelated baseline DNS
+contract failure remains open.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

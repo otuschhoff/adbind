@@ -55,7 +55,7 @@ func family(ctx context.Context, path string) (_ []member, err error) {
 		}
 		entries, readErr := dir.ReadDir(128)
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return nil, readErr
+			return nil, fmt.Errorf("enumerate log family: %w", readErr)
 		}
 		for _, entry := range entries {
 			name := entry.Name()
@@ -131,7 +131,7 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 	defer func() { err = errors.Join(err, file.Close()) }()
 	info, err := file.Stat()
 	if err != nil {
-		return cursor{}, -1, nil, err
+		return cursor{}, -1, nil, fmt.Errorf("inspect log family member: %w", err)
 	}
 	compressed := strings.HasSuffix(m.path, ".gz")
 	inputLimit := int64(MaxFileBytes)
@@ -144,19 +144,21 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 	c := cursor{member: m, info: info}
 	exact := -1
 	for i, old := range previous {
-		if old.key == m.key && (old.archive || os.SameFile(old.info, info)) ||
-			!old.archive && !strings.HasSuffix(m.path, ".gz") && os.SameFile(old.info, info) {
-			exact = i
-			break
+		same := os.SameFile(old.info, info)
+		sameMember := old.key == m.key && (old.archive || same)
+		renamedActive := !old.archive && !compressed && same
+		if !sameMember && !renamedActive {
+			continue
 		}
-	}
-	if exact >= 0 && os.SameFile(previous[exact].info, info) &&
-		info.Size() == previous[exact].info.Size() && info.ModTime() == previous[exact].info.ModTime() {
-		c.bytes, c.digest = previous[exact].bytes, previous[exact].digest
-		return c, exact, nil, nil
-	}
-	if exact >= 0 && previous[exact].bytes == 0 {
-		matched = exact
+		exact = i
+		if same && info.Size() == old.info.Size() && info.ModTime().Equal(old.info.ModTime()) {
+			c.bytes, c.digest = old.bytes, old.digest
+			return c, exact, nil, nil
+		}
+		if old.bytes == 0 {
+			matched = exact
+		}
+		break
 	}
 	var r io.Reader = file
 	if compressed {
@@ -233,9 +235,6 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 	}
 	if c.bytes == 0 {
 		copy(c.digest[:], hash.Sum(nil))
-		if exact >= 0 && previous[exact].bytes == 0 {
-			matched = exact
-		}
 	}
 	if exact >= 0 && matched < 0 {
 		return c, matched, nil, fmt.Errorf("%w: file truncated or rewritten", ErrGap)
@@ -336,32 +335,38 @@ func snapshot(ctx context.Context, path string, f filter, previous []cursor, ini
 	return next, history, nil
 }
 
+// A writer may rename/remove between enumeration and open. Never emit from a
+// partial attempt, and never retry an error from the consumer.
+func emitSnapshot(ctx context.Context, path string, f filter, previous []cursor, initial bool, emit func(logging.Event) error) ([]cursor, error) {
+	for attempt := 1; ; attempt++ {
+		next, history, err := snapshot(ctx, path, f, previous, initial)
+		if err == nil {
+			if emitErr := history.emit(ctx, emit); emitErr != nil {
+				return nil, emitErr
+			}
+			return next, nil
+		}
+		if !errors.Is(err, errSnapshotChanged) && (!f.opts.Follow || !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrGap)) {
+			return nil, err
+		}
+		if pauseErr := pause(ctx, 25*time.Millisecond); pauseErr != nil {
+			return nil, pauseErr
+		}
+		if attempt == 3 {
+			if errors.Is(err, errSnapshotChanged) {
+				return nil, errors.Join(ErrGap, err)
+			}
+			return nil, err
+		}
+	}
+}
+
 func queryFiles(ctx context.Context, path string, f filter, emit func(logging.Event) error) error {
 	var previous []cursor
 	initial := true
 	for {
-		var next []cursor
-		var history *tail
-		var err error
-		// A writer may rename/remove between directory enumeration and open.
-		// Nothing is emitted until one whole consistent snapshot succeeds.
-		for attempt := 0; attempt < 3; attempt++ {
-			next, history, err = snapshot(ctx, path, f, previous, initial)
-			if err == nil || !errors.Is(err, errSnapshotChanged) &&
-				(!f.opts.Follow || !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrGap)) {
-				break
-			}
-			if pauseErr := pause(ctx, 25*time.Millisecond); pauseErr != nil {
-				return pauseErr
-			}
-		}
+		next, err := emitSnapshot(ctx, path, f, previous, initial, emit)
 		if err != nil {
-			if errors.Is(err, errSnapshotChanged) {
-				return errors.Join(ErrGap, err)
-			}
-			return err
-		}
-		if err := history.emit(ctx, emit); err != nil {
 			return err
 		}
 		if !f.opts.Follow {

@@ -79,6 +79,7 @@ func TestRealFileFilteredGzipTail(t *testing.T) {
 	if err != nil || strings.Join(got, ",") != "hit-3,hit-4" {
 		t.Fatalf("filtered tail: %v %v", got, err)
 	}
+
 	count := 0
 	err = Query(context.Background(), Source{Kind: "file", Path: path}, Options{Lines: 100, Grep: "absent"},
 		func(logging.Event) error { count++; return nil })
@@ -89,6 +90,19 @@ func TestRealFileFilteredGzipTail(t *testing.T) {
 	if err := Query(context.Background(), Source{Kind: "file", Path: path}, Options{Lines: 1},
 		func(logging.Event) error { return stop }); !errors.Is(err, stop) {
 		t.Fatal(err)
+	}
+}
+
+func TestFollowDoesNotRetryConsumerGap(t *testing.T) {
+	path := filepath.Join(testDir(t), "adbind.jsonl")
+	writeEvents(t, path, false, testEvent("first"), testEvent("second"))
+	calls := 0
+	err := Query(t.Context(), Source{Kind: "file", Path: path}, Options{Follow: true, Lines: 2}, func(logging.Event) error {
+		calls++
+		return ErrGap
+	})
+	if !errors.Is(err, ErrGap) || calls != 1 {
+		t.Fatalf("callback error should stop follow without retry: err=%v calls=%d", err, calls)
 	}
 }
 
@@ -216,7 +230,11 @@ func TestFollowZeroHistoryAndPartialAppend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	record, err := logging.EncodeEvent(testEvent("new"))
 	if err != nil {
 		t.Fatal(err)
@@ -345,8 +363,7 @@ func TestByteIdenticalAppendPreservedAcrossCompressionMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, writeErr := file.WriteString(record.Line + record.Line); writeErr != nil {
-		file.Close()
-		t.Fatal(writeErr)
+		t.Fatal(errors.Join(writeErr, file.Close()))
 	}
 	if closeErr := file.Close(); closeErr != nil {
 		t.Fatal(closeErr)

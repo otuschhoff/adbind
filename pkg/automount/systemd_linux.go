@@ -55,7 +55,7 @@ func ReadSystemd(ctx context.Context) (view *SystemdView, err error) {
 func connectInspectionBus(ctx context.Context, socket string) (*dbus.Conn, error) {
 	transport, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
-		return nil, err
+		return nil, &operationError{"connect to systemd inspection bus", err}
 	}
 	conn, err := dbus.NewConn(transport)
 	if err != nil {

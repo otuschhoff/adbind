@@ -2,6 +2,8 @@ package ldapcache
 
 import (
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
@@ -50,8 +52,17 @@ func TestClosedLDAPPersistenceCannotLookComplete(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := action(); !errors.Is(err, bolterrors.ErrDatabaseNotOpen) {
+			err := action()
+			if !errors.Is(err, bolterrors.ErrDatabaseNotOpen) {
 				t.Fatalf("store failure lost: %v", err)
+			}
+			if name != "iterate" && !strings.Contains(err.Error(), "LDAP") {
+				t.Errorf("missing LDAP operation context: %v", err)
+			}
+			for _, private := range []string{"private", "example.test", "samaccountname", "ldap:obj:", "ldap:idx:"} {
+				if strings.Contains(err.Error(), private) {
+					t.Errorf("cache input leaked into error: %v", err)
+				}
 			}
 		})
 	}
@@ -89,7 +100,9 @@ func TestLDAPCorruptionAndCallbackErrorsAreExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	failure := errors.New("incomplete callback")
-	if err := IterateObjectRecords(func(ObjectRecord) error { return failure }); !errors.Is(err, failure) {
-		t.Fatal("callback failure lost", err)
+	scanErr := IterateObjectRecords(func(ObjectRecord) error { return failure })
+	// Compare the actual pointers: finding failure in the chain is not enough.
+	if !reflect.ValueOf(scanErr).Equal(reflect.ValueOf(failure)) {
+		t.Fatal("callback failure lost", scanErr)
 	}
 }

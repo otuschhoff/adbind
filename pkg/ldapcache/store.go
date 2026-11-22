@@ -159,7 +159,7 @@ func LoadObjectRecordByDN(dn string) (ObjectRecord, bool, error) {
 // LoadObjectRecordByDNFromStoreContext keeps point reads on the scan owner's store.
 func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.Store, dn string) (ObjectRecord, bool, error) {
 	if contextErr := ctx.Err(); contextErr != nil {
-		return ObjectRecord{}, false, contextErr
+		return ObjectRecord{}, false, fmt.Errorf("load LDAP object: %w", contextErr)
 	}
 	if store == nil {
 		debugf("read miss dn=%q reason=no-store", dn)
@@ -176,15 +176,15 @@ func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.St
 	found, err := store.GetJSON(key, &record)
 	if err != nil {
 		persist.ReportFailure(persist.LDAPObject, persist.Read, err)
-		return ObjectRecord{}, false, err
+		return ObjectRecord{}, false, fmt.Errorf("load LDAP object: %w", err)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ObjectRecord{}, false, ctxErr
+		return ObjectRecord{}, false, fmt.Errorf("load LDAP object: %w", ctxErr)
 	}
 	if !found {
 		debugf("read miss dn=%q", dn)
 		stats.IncLDAPCacheMiss()
-		return record, found, err
+		return record, false, nil
 	}
 	if validationErr := validatePersistedRecord(record, key); validationErr != nil {
 		persist.ReportFailure(persist.LDAPObject, persist.Read, persist.ErrCorrupt)
@@ -196,7 +196,7 @@ func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.St
 	pruneStaleAttributes(&record)
 	debugf("read hit dn=%q attrs=%d seenByDC=%d", record.DN, len(record.Attributes), len(record.SeenByDC))
 	stats.IncLDAPCacheHit()
-	return record, found, err
+	return record, true, nil
 }
 
 // IterateObjectRecords iterates over all persisted LDAP object records.
@@ -226,7 +226,7 @@ func IterateDomainObjectRecordsContext(ctx context.Context, store *persist.Store
 
 func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefix string, onRecord func(ObjectRecord) error) (err error) {
 	if contextErr := ctx.Err(); contextErr != nil {
-		return contextErr
+		return fmt.Errorf("scan LDAP objects: %w", contextErr)
 	}
 	if store == nil {
 		debugf("iterate skipped reason=no-store")
@@ -269,7 +269,7 @@ func FlushAll() (err error) {
 	}
 	for _, prefix := range []string{"ldap:obj:v1:", ldapObjectPrefix, ldapIndexPrefix} {
 		if err := store.DeletePrefix(prefix); err != nil {
-			return err
+			return fmt.Errorf("flush LDAP cache: %w", err)
 		}
 	}
 	return nil
@@ -329,7 +329,7 @@ func SaveProjectedEntries(dc string, entries []*ldap.Entry, projection []string)
 	if store == nil {
 		return persist.ErrUnavailable
 	}
-	return store.Update(func(tx *persist.Transaction) error {
+	updateErr := store.Update(func(tx *persist.Transaction) error {
 		for _, entry := range entries {
 			if err := saveProjectedEntry(tx, dc, entry, projection); err != nil {
 				return err
@@ -337,10 +337,17 @@ func SaveProjectedEntries(dc string, entries []*ldap.Entry, projection []string)
 		}
 		policy := CurrentPolicy()
 		if err := tx.EnforceLimits(ldapObjectPrefix, policy.MaxEntries, policy.MaxBytes); err != nil {
-			return err
+			return fmt.Errorf("enforce LDAP object limits: %w", err)
 		}
-		return tx.EnforceLimits(ldapIndexPrefix, policy.MaxEntries*6, policy.MaxBytes/4)
+		if err := tx.EnforceLimits(ldapIndexPrefix, policy.MaxEntries*6, policy.MaxBytes/4); err != nil {
+			return fmt.Errorf("enforce LDAP index limits: %w", err)
+		}
+		return nil
 	})
+	if updateErr != nil {
+		return fmt.Errorf("save projected LDAP entries: %w", updateErr)
+	}
+	return nil
 }
 
 func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, projection []string) error {
@@ -368,7 +375,7 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 	}
 	foundExisting, err := tx.GetJSON(key, &record)
 	if err != nil {
-		return err
+		return fmt.Errorf("load existing LDAP object for merge: %w", err)
 	}
 	if foundExisting && strings.EqualFold(record.DN, dn) {
 		if deleteErr := deleteRecordIndexes(tx, record); deleteErr != nil {
@@ -483,33 +490,33 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 		if strings.Contains(index, ":objectguid:") {
 			var oldDN string
 			if found, lookupErr := tx.GetJSON(index, &oldDN); lookupErr != nil {
-				return lookupErr
+				return fmt.Errorf("look up LDAP object GUID index: %w", lookupErr)
 			} else if found && !strings.EqualFold(oldDN, dn) {
 				var old ObjectRecord
 				if _, lookupErr := tx.GetJSON(keyForDN(oldDN), &old); lookupErr != nil {
-					return lookupErr
+					return fmt.Errorf("load displaced LDAP object: %w", lookupErr)
 				}
 				if deleteErr := deleteRecordIndexes(tx, old); deleteErr != nil {
 					return deleteErr
 				}
 				if deleteErr := tx.Delete(keyForDN(oldDN)); deleteErr != nil {
-					return deleteErr
+					return fmt.Errorf("remove displaced LDAP object: %w", deleteErr)
 				}
 			}
 		}
 		if setIndexErr := tx.SetJSONWithExpiry(index, dn, record.ExpiresAt); setIndexErr != nil {
-			return setIndexErr
+			return fmt.Errorf("write LDAP object index: %w", setIndexErr)
 		}
 	}
 	body, err := json.Marshal(record)
 	if err != nil {
-		return err
+		return fmt.Errorf("measure encoded LDAP object: %w", err)
 	}
 	if len(body) > CurrentPolicy().MaxRecordBytes {
 		return fmt.Errorf("LDAP record exceeds byte limit")
 	}
 	if err := tx.SetJSONWithExpiry(key, &record, record.ExpiresAt); err != nil {
-		return err
+		return fmt.Errorf("store merged LDAP object: %w", err)
 	}
 	debugf("write dn=%q dc=%q attrs=%d variantAttrs=%d existing=%t", dn, dc, len(record.Attributes), len(record.PerDCVariant[dc]), foundExisting)
 	return nil
@@ -532,10 +539,10 @@ func deleteRecordIndexes(tx *persist.Transaction, record ObjectRecord) error {
 	for _, key := range recordIndexes(record) {
 		var dn string
 		if found, err := tx.GetJSON(key, &dn); err != nil {
-			return err
+			return fmt.Errorf("check LDAP index ownership: %w", err)
 		} else if found && strings.EqualFold(dn, record.DN) {
 			if err := tx.Delete(key); err != nil {
-				return err
+				return fmt.Errorf("delete LDAP object index: %w", err)
 			}
 		}
 	}
@@ -559,21 +566,25 @@ func DeleteRecords(dns []string) (err error) {
 	if store == nil {
 		return persist.ErrUnavailable
 	}
-	return store.Update(func(tx *persist.Transaction) error {
+	updateErr := store.Update(func(tx *persist.Transaction) error {
 		for _, dn := range dns {
 			var record ObjectRecord
 			if _, err := tx.GetJSON(keyForDN(dn), &record); err != nil {
-				return err
+				return fmt.Errorf("load LDAP object for deletion: %w", err)
 			}
 			if err := deleteRecordIndexes(tx, record); err != nil {
 				return err
 			}
 			if err := tx.Delete(keyForDN(dn)); err != nil {
-				return err
+				return fmt.Errorf("remove indexed LDAP object: %w", err)
 			}
 		}
 		return nil
 	})
+	if updateErr != nil {
+		return fmt.Errorf("delete LDAP records: %w", updateErr)
+	}
+	return nil
 }
 
 // FindDN returns a case-insensitive index hint rechecked against the cached
@@ -593,7 +604,7 @@ func FindDNWithError(domain, attribute, value string) (result string, err error)
 	var dn string
 	found, err := store.GetJSON(ldapIndexPrefix+strings.ToLower(domain)+":"+strings.ToLower(attribute)+":"+strings.ToLower(value), &dn)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("look up LDAP index hint: %w", err)
 	}
 	if !found {
 		return "", nil

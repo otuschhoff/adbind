@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/godbus/dbus/v5"
 )
 
 func TestPlanManagerWireNeverSubscribesLoadsOrMutates(t *testing.T) {
@@ -19,6 +21,7 @@ func TestPlanManagerWireNeverSubscribesLoadsOrMutates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	defer closeAutomountFixture(t, manager)
 	if _, inspectErr := manager.Inspect(t.Context()); inspectErr != nil {
 		t.Fatal(inspectErr)
@@ -45,5 +48,26 @@ func TestPlanManagerWireNeverSubscribesLoadsOrMutates(t *testing.T) {
 		if call != "ListUnits" && !strings.HasPrefix(call, "Get:") && !strings.HasPrefix(call, "GetAll:") {
 			t.Fatal("plan mutated manager", fixture.calls)
 		}
+	}
+}
+
+func TestPlanManagerObserveRedactsManagerDiagnostic(t *testing.T) {
+	_, fixture := privateInspectionBus(t)
+	manager, err := openPlanManagerSocket(t.Context(), fixture.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeAutomountFixture(t, manager)
+	fixture.mu.Lock()
+	fixture.deny = true
+	fixture.mu.Unlock()
+
+	units, err := manager.Observe(t.Context(), []string{"srv-team.mount"}, false)
+	var denied dbus.Error
+	if units != nil || !errors.As(err, &denied) || denied.Name != "org.freedesktop.DBus.Error.AccessDenied" {
+		t.Fatalf("expected no observations and a classifiable D-Bus denial; got %v, %v", units, err)
+	}
+	if !strings.Contains(err.Error(), "list systemd units") || strings.Contains(err.Error(), "private diagnostic") {
+		t.Errorf("unsafe or uninformative planning error: %v", err)
 	}
 }

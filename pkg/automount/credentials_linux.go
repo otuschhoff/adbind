@@ -5,6 +5,7 @@ package automount
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -19,7 +20,7 @@ func verifyCredentials(ctx context.Context, path string) (err error) {
 	}
 	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return err
+		return fmt.Errorf("open root for credential verification: %w", err)
 	}
 	defer func() { err = errors.Join(err, unix.Close(fd)) }()
 	parts := strings.Split(path[1:], "/")
@@ -29,28 +30,28 @@ func verifyCredentials(ctx context.Context, path string) (err error) {
 		}
 		var parent unix.Stat_t
 		if err := unix.Fstat(fd, &parent); err != nil {
-			return err
+			return fmt.Errorf("inspect credential parent directory: %w", err)
 		}
 		var fs unix.Statfs_t
 		if err := unix.Fstatfs(fd, &fs); err != nil {
-			return err
+			return fmt.Errorf("identify credential parent filesystem: %w", err)
 		}
 		if err := credentialDirectory(parent, fs); err != nil {
 			return err
 		}
 		next, err := unix.Openat(fd, part, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {
-			return err
+			return fmt.Errorf("open credential path component: %w", err)
 		}
 		closeErr := unix.Close(fd)
 		fd = next
 		if closeErr != nil {
-			return closeErr
+			return fmt.Errorf("close credential parent directory: %w", closeErr)
 		}
 		if i == len(parts)-1 {
 			var stat unix.Stat_t
 			if err := unix.Fstat(fd, &stat); err != nil {
-				return err
+				return fmt.Errorf("inspect credential file metadata: %w", err)
 			}
 			if err := credentialFile(stat); err != nil {
 				return err

@@ -119,7 +119,7 @@ func NewCompiler(cfg *config.Config, verifier CredentialsVerifier, protectedPath
 		Protected []string
 	}{c.policy, c.protected})
 	if err != nil {
-		return nil, err
+		return nil, &operationError{"encode compilation policy for hashing", err}
 	}
 	c.policyHash = sha256.Sum256(body)
 	return c, nil
