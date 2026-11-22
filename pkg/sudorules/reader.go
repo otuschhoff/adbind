@@ -2,6 +2,7 @@ package sudorules
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/go-ldap/ldap/v3"
 
@@ -21,7 +22,7 @@ func Read(ctx context.Context, session directoryquery.Session, base string) ([]R
 	records, err := directoryquery.Read(ctx, session, base, profile, func(entry *ldap.Entry) (Rule, error) {
 		name, err := ldapattr.SingleAttribute(entry, "cn")
 		if err != nil {
-			return Rule{}, err
+			return Rule{}, fmt.Errorf("read directory sudo rule name: %w", err)
 		}
 		item := Rule{Name: name}
 		for _, attribute := range attributeNames {
@@ -36,7 +37,7 @@ func Read(ctx context.Context, session directoryquery.Session, base string) ([]R
 		return valid[0], nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read directory sudo rule census: %w", err)
 	}
 	return Validate(records)
 }

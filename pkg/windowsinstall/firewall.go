@@ -14,7 +14,7 @@ import (
 
 func canonicalFirewallAddresses(value string) (string, error) {
 	var networks []string
-	for _, part := range strings.Split(value, ",") {
+	for part := range strings.SplitSeq(value, ",") {
 		part = strings.TrimSpace(part)
 		if part == "*" {
 			networks = append(networks, part)

@@ -302,7 +302,7 @@ func TestWireCacheTTLAuthorityAndBounds(t *testing.T) {
 	cache.put(key, message, wireTTL(message, time.Minute))
 	now = now.Add(4 * time.Second)
 	got, found := cache.get(key)
-	if !found || got == nil || len(got.Answers) == 0 || got.Answers[0].Header.TTL != 6 || !got.Header.Authoritative {
+	if !found || got == nil || len(got.Answers) == 0 || got.Answers[0].Header.TTL != 6 || !got.Authoritative {
 		t.Fatalf("TTL/authority lost: %+v", got)
 	}
 	got.Answers[0].Header.TTL = 100
@@ -588,7 +588,9 @@ func (s *stubResolver) LookupAddr(ctx context.Context, ipAddr string) ([]string,
 	return nil, &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
 }
 
-func (s *stubResolver) GetServerTierManager() ServerTierManager { return nil }
+func (s *stubResolver) GetServerTierManager() ServerTierManager {
+	return NewServerTierManager(0)
+}
 
 func frameDNSFixture(t *testing.T, message []byte) []byte {
 	t.Helper()
@@ -597,7 +599,7 @@ func frameDNSFixture(t *testing.T, message []byte) []byte {
 		t.Fatalf("unexpected DNS fixture frame size %d", size)
 	}
 	var prefix [2]byte
-	binary.BigEndian.PutUint16(prefix[:], uint16(size))
+	binary.BigEndian.PutUint16(prefix[:], uint16(size&math.MaxUint16))
 	return append(prefix[:], message...)
 }
 

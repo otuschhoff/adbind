@@ -159,14 +159,12 @@ func TestClientCacheCoalescesWithoutBlockingOtherKeys(t *testing.T) {
 		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New()), nil
 	}
 	var workers sync.WaitGroup
-	for number := 0; number < 20; number++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+	for range 20 {
+		workers.Go(func() {
 			if _, _, err := cache.GetOrCreate("same", creator); err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	<-entered
 	unrelated := make(chan error, 1)
@@ -696,7 +694,7 @@ func TestKeytabHistoryIsBoundedWithoutLosingRetirement(t *testing.T) {
 	})
 	service := &Service{cache: cache}
 	digest := sha256.Sum256([]byte("fixture"))
-	for index := 0; index < 16; index++ {
+	for index := range 16 {
 		if _, _, err := service.recordKeytab(string(rune('a'+index)), digest, 0); err != nil {
 			t.Fatal(err)
 		}

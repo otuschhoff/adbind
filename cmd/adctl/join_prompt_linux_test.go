@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,9 +102,13 @@ func TestLinuxJoinNativePasswordBytesNoEchoAndRestore(t *testing.T) {
 		t.Fatal("secure prompt failed to restore terminal state", err)
 	}
 	pollDeadline := time.Now().Add(50 * time.Millisecond)
+	masterFD := int(master.Fd())
+	if masterFD > math.MaxInt32 {
+		t.Fatalf("master fd exceeds poll range: %d", masterFD)
+	}
 	for {
 		timeout := max(0, int(time.Until(pollDeadline).Milliseconds()))
-		n, err := unix.Poll([]unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}, timeout)
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(masterFD), Events: unix.POLLIN}}, timeout)
 		if errors.Is(err, unix.EINTR) && time.Now().Before(pollDeadline) {
 			continue
 		}

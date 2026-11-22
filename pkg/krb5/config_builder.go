@@ -2,6 +2,7 @@ package krb5
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -39,13 +40,11 @@ func (cb *configBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc string) {
 	for i := range cfg.Realms {
 		if strings.EqualFold(cfg.Realms[i].Realm, upperRealm) {
 			// Check if KDC already exists
-			for _, existing := range cfg.Realms[i].KDC {
-				if existing == kdc {
-					if cb.debug.Load() {
-						logging.Infof("[KRB5-CONFIG] KDC %s already in realm %s", kdc, upperRealm)
-					}
-					return
+			if slices.Contains(cfg.Realms[i].KDC, kdc) {
+				if cb.debug.Load() {
+					logging.Infof("[KRB5-CONFIG] KDC %s already in realm %s", kdc, upperRealm)
 				}
+				return
 			}
 			// Add KDC to existing realm
 			cfg.Realms[i].KDC = append(cfg.Realms[i].KDC, kdc)

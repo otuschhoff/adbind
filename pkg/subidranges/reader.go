@@ -2,6 +2,7 @@ package subidranges
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 
 	"github.com/go-ldap/ldap/v3"
@@ -32,7 +33,7 @@ func Read(ctx context.Context, session directoryquery.Session, base string) ([]R
 	records, err := directoryquery.Read(ctx, session, base, profile, func(entry *ldap.Entry) (Record, error) {
 		owner, err := ldapattr.SingleAttribute(entry, "ipaOwner")
 		if err != nil {
-			return Record{}, err
+			return Record{}, fmt.Errorf("read subordinate id owner: %w", err)
 		}
 		if validationErr := directoryquery.ValidateBase(owner, ldapcache.DomainForDN(base)); validationErr != nil {
 			return Record{}, ErrInvalid
@@ -41,7 +42,7 @@ func Read(ctx context.Context, session directoryquery.Session, base string) ([]R
 		for _, attribute := range []string{"ipaSubUidNumber", "ipaSubUidCount", "ipaSubGidNumber", "ipaSubGidCount"} {
 			text, attributeErr := ldapattr.SingleAttribute(entry, attribute)
 			if attributeErr != nil {
-				return Record{}, attributeErr
+				return Record{}, fmt.Errorf("read subordinate id attribute %s: %w", attribute, attributeErr)
 			}
 			value, parseErr := strconv.ParseUint(text, 10, 32)
 			if parseErr != nil || strconv.FormatUint(value, 10) != text {
@@ -57,7 +58,7 @@ func Read(ctx context.Context, session directoryquery.Session, base string) ([]R
 		return valid[0], nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read subordinate id census: %w", err)
 	}
 	return Validate(records)
 }

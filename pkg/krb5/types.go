@@ -50,7 +50,7 @@ type ConfigBuilder interface {
 type Authenticator interface {
 	// AuthenticateToServer performs GSSAPI authentication to an LDAP server.
 	// Returns error if authentication fails.
-	AuthenticateToServer(conn interface{}, config Config, serverHost, kdcAddr string) error
+	AuthenticateToServer(conn any, config Config, serverHost, kdcAddr string) error
 
 	// GetServiceTicket retrieves a Kerberos service ticket for an SPN.
 	GetServiceTicket(krbClient *client.Client, spn string, debugMode bool) ([]string, error)

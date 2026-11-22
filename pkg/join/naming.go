@@ -45,7 +45,7 @@ func validateHostname(hostname string) error {
 	if hostname == "" || len(hostname) > 253 {
 		return errors.New("local hostname must be a nonempty DNS name of at most 253 characters")
 	}
-	for _, label := range strings.Split(hostname, ".") {
+	for label := range strings.SplitSeq(hostname, ".") {
 		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return errors.New("local hostname contains an invalid DNS label")
 		}

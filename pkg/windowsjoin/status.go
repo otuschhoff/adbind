@@ -89,6 +89,7 @@ func inspectArtifacts(ctx context.Context, r Record, ownership bool, published *
 		v.CandidateState = "not_checked"
 	} else {
 		switch r.Stage {
+		case Planned, Published:
 		case Created, PasswordChanging, PasswordChanged, CandidateValidated, Publishing, RecoveryRequired, Creating, Compensating:
 			v.Status = "recovery_required"
 			v.Guidance = "Retain protected evidence; do not blindly recreate, reset or delete the account. Production resume remains gated."

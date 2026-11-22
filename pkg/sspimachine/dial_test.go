@@ -143,7 +143,7 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 	if failure == "negative-final" {
 		return nil
 	}
-	for query := 0; query < 3; query++ {
+	for query := range 3 {
 		var request *ber.Packet
 		if protection == "tls" {
 			request, err = ber.ReadPacket(conn)

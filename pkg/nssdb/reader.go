@@ -2,6 +2,7 @@ package nssdb
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -36,7 +37,7 @@ var networkProfile = profile("ipNetwork", "1.3.6.1.1.1.2.7", map[string]string{"
 func entryNames(entry *ldap.Entry) (string, []string, error) {
 	name, err := ldapattr.SingleAttribute(entry, "cn")
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("read directory record name: %w", err)
 	}
 	aliases, _, err := names(name, entry.GetEqualFoldAttributeValues(aliasAttribute))
 	return name, aliases, err
@@ -51,7 +52,7 @@ func ReadServices(ctx context.Context, session directoryquery.Session, base stri
 		}
 		text, err := ldapattr.SingleAttribute(entry, "ipServicePort")
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read directory service port: %w", err)
 		}
 		port, err := strconv.ParseUint(text, 10, 16)
 		if err != nil || text != strconv.FormatUint(port, 10) {
@@ -71,7 +72,7 @@ func ReadServices(ctx context.Context, session directoryquery.Session, base stri
 		return ValidateServices(result)
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read directory service census: %w", err)
 	}
 	var result []Service
 	for _, group := range groups {
@@ -102,7 +103,7 @@ func ReadHosts(ctx context.Context, session directoryquery.Session, base string)
 		return record, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read directory host census: %w", err)
 	}
 	return ValidateHosts(records)
 }
@@ -116,7 +117,7 @@ func ReadNetworks(ctx context.Context, session directoryquery.Session, base stri
 		}
 		text, err := ldapattr.SingleAttribute(entry, "ipNetworkNumber")
 		if err != nil {
-			return Network{}, err
+			return Network{}, fmt.Errorf("read directory network number: %w", err)
 		}
 		address, err := ParseNetwork(strings.TrimSpace(text))
 		if err != nil || strings.TrimSpace(text) != text {
@@ -125,7 +126,7 @@ func ReadNetworks(ctx context.Context, session directoryquery.Session, base stri
 		return Network{Name: name, Aliases: aliases, Address: address}, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read directory network census: %w", err)
 	}
 	return ValidateNetworks(records)
 }

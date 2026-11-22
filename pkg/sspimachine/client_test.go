@@ -430,7 +430,7 @@ func TestSSPIRejectsWrongTargetAndContinuationExhaustion(t *testing.T) {
 	opts, source = fakeMachine(t)
 	source.session.moreForever = true
 	client = newFakeClient(t, opts, source)
-	for step := 0; step < 9; step++ {
+	for step := range 9 {
 		var input []byte
 		if step != 0 {
 			input = []byte("continuation")

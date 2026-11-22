@@ -129,7 +129,7 @@ func dnsName(name string) bool {
 	if len(name) == 0 || len(name) > 253 || name != strings.ToLower(name) || !strings.Contains(name, ".") || net.ParseIP(name) != nil {
 		return false
 	}
-	for _, label := range strings.Split(name, ".") {
+	for label := range strings.SplitSeq(name, ".") {
 		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return false
 		}
@@ -277,6 +277,9 @@ func (c *Client) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error)
 	if err := c.ctx.Err(); err != nil {
 		return nil, c.fail(err)
 	}
+	if c.receiver > uint64(^uint32(0)) {
+		return nil, c.fail(errors.New("SSPI receive sequence exceeds protocol range"))
+	}
 	offer, _, err := c.session.unwrap(input, uint32(c.receiver))
 	defer clear(offer)
 	if err != nil {
@@ -299,6 +302,9 @@ func (c *Client) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error)
 	}
 	if offer[0]&layer == 0 {
 		return nil, c.fail(errors.New("SSPI server did not offer the required SASL protection layer"))
+	}
+	if c.sender > uint64(^uint32(0)) {
+		return nil, c.fail(errors.New("SSPI send sequence exceeds protocol range"))
 	}
 	output, err := c.session.wrap(selection, false, uint32(c.sender))
 	if err != nil {

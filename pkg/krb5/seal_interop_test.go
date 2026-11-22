@@ -93,7 +93,7 @@ func TestLiveADSealedReadOnly(t *testing.T) {
 			}
 			paging := ldap.NewControlPaging(1)
 			request := ldap.NewSearchRequest(base, ldap.ScopeSingleLevel, ldap.NeverDerefAliases, 0, 2, false, "(objectClass=container)", []string{"distinguishedName"}, []ldap.Control{paging})
-			for page := 0; page < 2; page++ {
+			for page := range 2 {
 				reply, err := conn.Search(request)
 				if err != nil || len(reply.Entries) != 1 {
 					t.Fatal("bounded sealed page failed", page, err)

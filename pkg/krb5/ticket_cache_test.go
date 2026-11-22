@@ -121,10 +121,10 @@ func TestTicketDisplayMetadataVersionIdentityAndBounds(t *testing.T) {
 	}
 	entry := entries[0]
 	persistDisplayExpiry(store, identity, entry)
-	if _, ok := getDisplayExpiry(store, identity, entry.SPN, entry.Realm); !ok {
+	if !getDisplayExpiry(store, identity, entry.SPN, entry.Realm) {
 		t.Fatal("valid display record rejected")
 	}
-	if _, ok := getDisplayExpiry(store, other, entry.SPN, entry.Realm); ok {
+	if getDisplayExpiry(store, other, entry.SPN, entry.Realm) {
 		t.Fatal("cross-credential display hit")
 	}
 	key := displayExpiryKey(identity, entry.SPN, entry.Realm)
@@ -145,11 +145,11 @@ func TestTicketDisplayMetadataVersionIdentityAndBounds(t *testing.T) {
 		if err := store.SetJSONWithExpiry(key, record, entry.EndTime); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := getDisplayExpiry(store, identity, entry.SPN, entry.Realm); ok {
+		if getDisplayExpiry(store, identity, entry.SPN, entry.Realm) {
 			t.Fatal("corrupt display record accepted", kind)
 		}
 	}
-	for index := 0; index < 520; index++ {
+	for index := range 520 {
 		entry.SPN = fmt.Sprintf("ldap/server-%d", index)
 		persistDisplayExpiry(store, identity, entry)
 	}

@@ -19,7 +19,7 @@ func lockJoinArtifact(path string) (*os.File, error) {
 		return nil, errors.Join(err, file.Close())
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
+	if !ok || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || int64(stat.Uid) != int64(os.Geteuid()) || stat.Nlink != 1 {
 		return nil, errors.Join(errors.New("join lock requires an owned private non-linked regular file"), file.Close())
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {

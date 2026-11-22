@@ -59,8 +59,7 @@ func (joinDirectoryDialer) DialContext(ctx context.Context, network, address str
 type administrativeBindFailure struct{ cause error }
 
 func (e *administrativeBindFailure) Error() string {
-	var result *ldap.Error
-	if errors.As(e.cause, &result) {
+	if result, ok := errors.AsType[*ldap.Error](e.cause); ok {
 		return fmt.Sprintf("administrative Bind failed over verified TLS (LDAP result %d); no password retry or plaintext fallback", result.ResultCode)
 	}
 	return "administrative Bind failed over verified TLS; no password retry or plaintext fallback"
@@ -106,8 +105,8 @@ func (d operationDirectory) Add(request *ldap.AddRequest) error {
 }
 
 func (d operationDirectory) Modify(request *ldap.ModifyRequest) error {
-	if strings.HasPrefix(request.DN, "<GUID=") {
-		d.tx.record.ObjectGUID = strings.TrimSuffix(strings.TrimPrefix(request.DN, "<GUID="), ">")
+	if after, ok := strings.CutPrefix(request.DN, "<GUID="); ok {
+		d.tx.record.ObjectGUID = strings.TrimSuffix(after, ">")
 	}
 	stage := "attributes"
 	for _, change := range request.Changes {
@@ -167,7 +166,7 @@ func verifyCandidateTGT(ctx context.Context, opts *resolvedOptions, candidate, p
 		defer cancel()
 		err = errors.Join(err, service.Shutdown(cleanup))
 	}()
-	for attempt := 0; attempt < 5; attempt++ {
+	for attempt := range 5 {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return fmt.Errorf("verify candidate TGT: %w", ctxErr)
 		}

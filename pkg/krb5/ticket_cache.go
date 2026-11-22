@@ -85,17 +85,17 @@ func persistDisplayExpiry(store *persist.Store, identity string, entry TicketInf
 	_ = store.SetJSONBounded(displayExpiryKey(identity, entry.SPN, entry.Realm), krbDisplayPrefix, record, entry.EndTime, 512, 2048)
 }
 
-func getDisplayExpiry(store *persist.Store, identity, spn, realm string) (time.Time, bool) {
+func getDisplayExpiry(store *persist.Store, identity, spn, realm string) bool {
 	if store == nil || len(identity) != 64 {
-		return time.Time{}, false
+		return false
 	}
 	var record persistedKrbExpiry
 	found, err := store.GetJSON(displayExpiryKey(identity, spn, realm), &record)
 	now := time.Now().UTC()
 	if err != nil || !found || record.Version != 2 || record.CredentialID != identity || record.Ticket.SPN != spn || record.Ticket.Realm != realm || record.StoredAt.IsZero() || record.StoredAt.After(now) || !record.ExpiresAt.Equal(record.Ticket.EndTime) || !now.Before(record.ExpiresAt) || record.ExpiresAt.Sub(record.StoredAt) <= 0 || record.ExpiresAt.Sub(record.StoredAt) > 24*time.Hour {
-		return time.Time{}, false
+		return false
 	}
-	return record.ExpiresAt, true
+	return true
 }
 
 // GetCacheJSON serializes the client's cached ticket metadata.
@@ -120,21 +120,6 @@ func getKrbCacheJSON(value *client.Client) (string, error) {
 		return "", err
 	}
 	encoded, err := json.Marshal(entries)
-	return string(encoded), err
-}
-
-func getKrbSessionsJSON(value *client.Client) (string, error) {
-	entries, err := ticketMetadata(value)
-	if err != nil {
-		return "", err
-	}
-	var sessions []TicketInfo
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.SPN, "krbtgt/") {
-			sessions = append(sessions, entry)
-		}
-	}
-	encoded, err := json.Marshal(sessions)
 	return string(encoded), err
 }
 

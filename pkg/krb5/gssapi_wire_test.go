@@ -58,7 +58,11 @@ func wireResult(id int64, code byte, token []byte, tag ber.Tag, cookie []byte) [
 		width += int(encoded[1] & 127)
 	}
 	length := len(encoded) - width
-	header := []byte{0x30, 0x84, 0, 0, 0, 0}
+	if length < 0 || uint64(length) > uint64(^uint32(0)) {
+		panic("encoded message length does not fit in BER length")
+	}
+	header := make([]byte, 0, 6+len(encoded)-width)
+	header = append(header, 0x30, 0x84, 0, 0, 0, 0)
 	binary.BigEndian.PutUint32(header[2:], uint32(length))
 	return append(header, encoded[width:]...)
 }
@@ -175,7 +179,7 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 				return writeBindResultErr
 			}
 			reader := &serverSealedReader{raw: raw, context: context}
-			for count := 0; count < 7; count++ {
+			for count := range 7 {
 				request, readSealedRequestErr := ber.ReadPacket(reader)
 				if readSealedRequestErr != nil {
 					return readSealedRequestErr
@@ -229,13 +233,11 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 	}
 	var workers sync.WaitGroup
 	for range 5 {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			if _, err := conn.Search(request); err != nil {
 				t.Error("sealed concurrent reuse", err)
 			}
-		}()
+		})
 	}
 	workers.Wait()
 	if err := <-serverDone; err != nil {

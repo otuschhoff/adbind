@@ -69,6 +69,9 @@ func TestInitializationFailureCanRetryAndMirrorsAreBounded(t *testing.T) {
 		t.Fatal("failed initialization poisoned retries", err)
 	}
 	logger := Default()
+	if logger == nil {
+		t.Fatal("default logger is nil")
+	}
 	logger.Infof("bounded compatibility mirror")
 	if logger.dispatcher == nil || logger.MirrorFilePath() == path {
 		t.Fatal("mirror not structured/timestamped")

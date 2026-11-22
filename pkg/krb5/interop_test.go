@@ -105,17 +105,15 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	var workers sync.WaitGroup
 	leases := make(chan *ClientLease, 8)
 	failures := make(chan error, 8)
-	for number := 0; number < 8; number++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+	for range 8 {
+		workers.Go(func() {
 			lease, _, acquireClientErr := service.AcquireClient(ctx, cfg, hosts[0], true)
 			if acquireClientErr != nil {
 				failures <- acquireClientErr
 				return
 			}
 			leases <- lease
-		}()
+		})
 	}
 	workers.Wait()
 	close(leases)

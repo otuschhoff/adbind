@@ -256,6 +256,15 @@ lifecycle, and offline fixtures. Normal and race tests and vet passed across
 from the test runs. The 23 Windows-supported packages cross-compiled but
 were not run natively. No live AD operations were performed.
 
+The partial sixth batch reduces the root Linux amd64 inventory from 1,923 to
+1,872 (-51) and the Windows amd64 inventory from 1,897 to 1,851 (-46).
+The inventories overlap and exclude variable `gomoddirectives` reports.
+No lint suppressions were added and no per-file analyzer count increased.
+The changes cover directory reader errors, enrollment and Kerberos code,
+and offline fixtures. Normal and race tests and vet passed for all 13
+affected packages; Windows tests cross-compiled but were not run natively.
+No live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

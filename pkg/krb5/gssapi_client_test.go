@@ -16,7 +16,11 @@ func testSASLOffer(t *testing.T, key types.EncryptionKey, flags byte, sequence u
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := krb5gssapi.WrapToken{Flags: flags, EC: uint16(etype.GetHMACBitLength() / 8), SndSeqNum: sequence, Payload: payload}
+	ec := etype.GetHMACBitLength() / 8
+	if ec < 0 || uint64(ec) > uint64(^uint16(0)) {
+		t.Fatalf("checksum length %d does not fit in token field", ec)
+	}
+	token := krb5gssapi.WrapToken{Flags: flags, EC: uint16(ec), SndSeqNum: sequence, Payload: payload}
 	if setCheckSumErr := token.SetCheckSum(key, keyusage.GSSAPI_ACCEPTOR_SEAL); setCheckSumErr != nil {
 		t.Fatal(setCheckSumErr)
 	}
@@ -25,6 +29,9 @@ func testSASLOffer(t *testing.T, key types.EncryptionKey, flags byte, sequence u
 		t.Fatal(err)
 	}
 	if rotation > 0 {
+		if uint64(rotation) > uint64(^uint16(0)) {
+			t.Fatalf("rotation %d does not fit in token field", rotation)
+		}
 		body := encoded[16:]
 		rotated := append(append([]byte(nil), body[len(body)-rotation:]...), body[:len(body)-rotation]...)
 		copy(body, rotated)
