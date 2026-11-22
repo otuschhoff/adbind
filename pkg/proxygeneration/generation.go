@@ -1,7 +1,9 @@
+// Package proxygeneration wires forwarding and LDAP proxy resources to one runtime generation.
 package proxygeneration
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"path/filepath"
 	"strings"
@@ -21,7 +23,7 @@ import (
 func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string) (reconfigure.Candidate, error) {
 	settings, err := cfg.EffectiveProxySettings()
 	if err != nil {
-		return reconfigure.Candidate{}, err
+		return reconfigure.Candidate{}, fmt.Errorf("resolve proxy settings: %w", err)
 	}
 	resolver := dns.NewResolverWithOptions(dns.ResolverOptions{
 		PrimaryDomain:        cfg.Domain.DNSDomain,
@@ -30,52 +32,23 @@ func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string) (re
 		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 	})
 	candidate := reconfigure.Candidate{
-		ForwardDNS: func(ctx context.Context, body []byte) ([]byte, error) {
-			controllers, err := current.GetDnsDCs()
-			if err != nil {
-				return nil, err
-			}
-			var addresses []string
-			for _, controller := range controllers {
-				for _, address := range controller.IPs {
-					addresses = append(addresses, address.String())
-				}
-			}
-			resolver.GetServerTierManager().SetDomainServers(cfg.Domain.DNSDomain, addresses)
-			return dns.QueryWithResolver(ctx, resolver, body)
-		},
-		ForwardKRB: func(ctx context.Context, body []byte, transport string) ([]byte, string, string, error) {
-			controllers, err := current.GetKrbDCs()
-			if err != nil {
-				return nil, "", "", err
-			}
-			var addresses []string
-			for _, controller := range controllers {
-				for _, address := range controller.IPs {
-					addresses = append(addresses, net.JoinHostPort(address.String(), "88"))
-				}
-			}
-			forward, err := krb5.SnapshotForwarder(map[string][]string{strings.ToUpper(cfg.Domain.DNSDomain): addresses})
-			if err != nil {
-				return nil, "", "", err
-			}
-			return forward(ctx, body, transport)
-		},
+		ForwardDNS: dnsForwarder(cfg, current, resolver),
+		ForwardKRB: kerberosForwarder(cfg, current),
 	}
 	var backend *ldapproxy.Backend
 	if settings.LDAP.Enabled {
 		policy, err := cfg.CacheLimits.LDAPPolicy()
 		if err != nil {
-			return reconfigure.Candidate{}, err
+			return reconfigure.Candidate{}, fmt.Errorf("resolve LDAP cache policy: %w", err)
 		}
 		backend, err = ldapproxy.NewBackendWithCachePolicy(current, policy)
 		if err != nil {
-			return reconfigure.Candidate{}, err
+			return reconfigure.Candidate{}, fmt.Errorf("create LDAP proxy backend: %w", err)
 		}
 		candidate.LDAP, err = ldapproxy.PrepareWithBackend(settings.LDAP, settings.LDAPProxy, filepath.Join(stateDirectory, "ldap"), cfg.ServiceLimits, backend)
 		if err != nil {
 			backend.Close()
-			return reconfigure.Candidate{}, err
+			return reconfigure.Candidate{}, fmt.Errorf("prepare LDAP proxy: %w", err)
 		}
 	}
 	candidate.Retire = func() {
@@ -97,4 +70,45 @@ func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string) (re
 		return health, backend.Metrics()
 	}
 	return candidate, nil
+}
+
+func dnsForwarder(
+	cfg *config.Config, current *domain.Domain, resolver dns.Resolver,
+) func(context.Context, []byte) ([]byte, error) {
+	return func(ctx context.Context, body []byte) ([]byte, error) {
+		controllers, err := current.GetDnsDCs()
+		if err != nil {
+			return nil, fmt.Errorf("get DNS controllers: %w", err)
+		}
+		var addresses []string
+		for _, controller := range controllers {
+			for _, address := range controller.IPs {
+				addresses = append(addresses, address.String())
+			}
+		}
+		resolver.GetServerTierManager().SetDomainServers(cfg.Domain.DNSDomain, addresses)
+		return dns.QueryWithResolver(ctx, resolver, body)
+	}
+}
+
+func kerberosForwarder(
+	cfg *config.Config, current *domain.Domain,
+) func(context.Context, []byte, string) ([]byte, string, string, error) {
+	return func(ctx context.Context, body []byte, transport string) ([]byte, string, string, error) {
+		controllers, err := current.GetKrbDCs()
+		if err != nil {
+			return nil, "", "", fmt.Errorf("get Kerberos controllers: %w", err)
+		}
+		var addresses []string
+		for _, controller := range controllers {
+			for _, address := range controller.IPs {
+				addresses = append(addresses, net.JoinHostPort(address.String(), "88"))
+			}
+		}
+		forward, err := krb5.SnapshotForwarder(map[string][]string{strings.ToUpper(cfg.Domain.DNSDomain): addresses})
+		if err != nil {
+			return nil, "", "", fmt.Errorf("snapshot Kerberos forwarding routes: %w", err)
+		}
+		return forward(ctx, body, transport)
+	}
 }
