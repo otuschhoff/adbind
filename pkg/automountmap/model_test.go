@@ -2,6 +2,7 @@ package automountmap
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -63,6 +64,53 @@ func TestInvalidAndExactAutomountBounds(t *testing.T) {
 	}
 	if _, err := Validate(maps); !errors.Is(err, ErrTooLarge) {
 		t.Fatal("accounted byte threshold", err)
+	}
+}
+
+func TestValidateByteBudget(t *testing.T) {
+	t.Parallel()
+	entries := make([]Entry, 8)
+	for i := range entries {
+		entries[i] = Entry{Key: "/-", Information: strings.Repeat("v", MaxValue)}
+	}
+	const mapOverhead = len("a") + 64
+	const entryOverhead = len("/-") + 64
+	last := MaxBytes - mapOverhead - len(entries)*entryOverhead - (len(entries)-1)*MaxValue
+	entries[len(entries)-1].Information = strings.Repeat("v", last)
+	exact := []Map{{Name: "a", Entries: entries}}
+	overEntries := slices.Clone(entries)
+	overEntries[len(overEntries)-1].Information += "v"
+
+	for _, tc := range []struct {
+		name string
+		maps []Map
+		want error
+	}{
+		{name: "exact", maps: exact},
+		{name: "one byte over", maps: []Map{{Name: "a", Entries: overEntries}}, want: ErrTooLarge},
+		{name: "empty map over", maps: append(slices.Clone(exact), Map{Name: "b"}), want: ErrTooLarge},
+		{
+			name: "invalid entry before budget rejection",
+			maps: append(slices.Clone(exact), Map{Name: "b", Entries: []Entry{{Key: "invalid\x00"}}}),
+			want: ErrInvalid,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := Validate(tc.maps)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Validate error = %v, want %v", err, tc.want)
+			}
+			if tc.want != nil {
+				if got != nil {
+					t.Fatal("failed validation returned a partial projection")
+				}
+				return
+			}
+			if len(got) != 1 || len(got[0].Entries) != len(entries) || got[0].Entries[0] != entries[len(entries)-1] {
+				t.Fatal("exact budget must retain and sort repeated direct-map records")
+			}
+		})
 	}
 }
 

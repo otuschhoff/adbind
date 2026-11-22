@@ -2737,6 +2737,13 @@ mapping failures now identify the failed lookup stage while preserving
 typed causes. Synthetic tests check the cause and search count for each
 updated error path; LDAP requests and successful results are unchanged.
 
+The `pkg/automountmap` batch separated entry validation from projection
+assembly while retaining byte and object budgets, error precedence, and
+ordering of repeated direct-map records. Tests pin the exact byte boundary
+and reject partial results on failure. All eight source findings cleared
+on Linux and Windows amd64; focused consumer tests, shuffled race tests,
+vet, and Windows test compilation passed.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
