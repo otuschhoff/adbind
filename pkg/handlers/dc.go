@@ -176,7 +176,8 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 	netbiosName := h.domain
 	dnsDomainUpper := strings.ToUpper(h.dnsDomain)
 	domainSID := ""
-	if h.queries != nil {
+	switch {
+	case h.queries != nil:
 		selector := protocol.ExtractString(req.Domain[:])
 		if len(req.CommandData) >= 256 {
 			selector = protocol.ExtractString(req.CommandData[:256])
@@ -186,7 +187,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("read domain info for winbind response: %w", err)
 		}
 		netbiosName, dnsDomainUpper, domainSID = metadata.NetbiosName, strings.ToUpper(metadata.DNSName), metadata.SID
-	} else if h.domainObj != nil {
+	case h.domainObj != nil:
 		summary := h.domainObj.ResolveWinbindDomainSummary(h.domain)
 		if summary.NetbiosName != "" {
 			netbiosName = summary.NetbiosName
@@ -195,8 +196,10 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 			dnsDomainUpper = summary.DNSDomain
 		}
 		domainSID = summary.DomainSID
-	} else if sid, err := h.getDomainSID(); err == nil {
-		domainSID = sid
+	default:
+		if sid, err := h.getDomainSID(); err == nil {
+			domainSID = sid
+		}
 	}
 
 	info := protocol.WinbinddDomainInfo{}

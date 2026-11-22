@@ -14,30 +14,7 @@ import (
 // A DC-wide USN change conservatively requires restarting the enumeration.
 func (d *Domain) QueryDirectoryCheckpoint(ctx context.Context) (func(context.Context) error, error) {
 	generation := d.ProxyReadCacheGeneration()
-	read := func(ctx context.Context) (string, string, string, error) {
-		session, err := d.WithContext(ctx).BorrowMachineReadSession()
-		if err != nil {
-			return "", "", "", err
-		}
-		defer session.Close()
-		result, err := session.SearchBounded(ctx, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
-			"(objectClass=*)", []string{"highestCommittedUSN"}, nil), 4096)
-		if err != nil {
-			return "", "", "", err
-		}
-		if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || result.Entries[0].DN != "" || len(result.Referrals) != 0 {
-			return "", "", "", fmt.Errorf("directory enumeration source checkpoint unavailable")
-		}
-		usn, err := ldapattr.SingleAttribute(result.Entries[0], "highestCommittedUSN")
-		if err != nil {
-			return "", "", "", fmt.Errorf("read directory checkpoint USN: %w", err)
-		}
-		if value, err := strconv.ParseUint(usn, 10, 64); err != nil || value == 0 || !session.Current() || generation != d.ProxyReadCacheGeneration() {
-			return "", "", "", identityChanged()
-		}
-		return session.DC(), session.Identity(), usn, nil
-	}
-	dc, identity, usn, err := read(ctx)
+	checkpoint, err := d.readDirectoryCheckpoint(ctx, generation)
 	if err != nil {
 		return nil, err
 	}
@@ -45,13 +22,41 @@ func (d *Domain) QueryDirectoryCheckpoint(ctx context.Context) (func(context.Con
 		if generation != d.ProxyReadCacheGeneration() {
 			return identityChanged()
 		}
-		actualDC, actualIdentity, actualUSN, err := read(ctx)
+		current, err := d.readDirectoryCheckpoint(ctx, generation)
 		if err != nil {
 			return err
 		}
-		if actualDC != dc || actualIdentity != identity || actualUSN != usn {
+		if current != checkpoint {
 			return identityChanged()
 		}
 		return nil
 	}, nil
+}
+
+type directoryCheckpoint struct {
+	dc, identity, usn string
+}
+
+func (d *Domain) readDirectoryCheckpoint(ctx context.Context, generation string) (directoryCheckpoint, error) {
+	session, err := d.WithContext(ctx).BorrowMachineReadSession()
+	if err != nil {
+		return directoryCheckpoint{}, err
+	}
+	defer session.Close()
+	result, err := session.SearchBounded(ctx, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
+		"(objectClass=*)", []string{"highestCommittedUSN"}, nil), 4096)
+	if err != nil {
+		return directoryCheckpoint{}, err
+	}
+	if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || result.Entries[0].DN != "" || len(result.Referrals) != 0 {
+		return directoryCheckpoint{}, fmt.Errorf("directory enumeration source checkpoint unavailable")
+	}
+	usn, err := ldapattr.SingleAttribute(result.Entries[0], "highestCommittedUSN")
+	if err != nil {
+		return directoryCheckpoint{}, fmt.Errorf("read directory checkpoint USN: %w", err)
+	}
+	if value, err := strconv.ParseUint(usn, 10, 64); err != nil || value == 0 || !session.Current() || generation != d.ProxyReadCacheGeneration() {
+		return directoryCheckpoint{}, identityChanged()
+	}
+	return directoryCheckpoint{dc: session.DC(), identity: session.Identity(), usn: usn}, nil
 }

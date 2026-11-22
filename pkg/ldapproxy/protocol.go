@@ -27,7 +27,7 @@ func take(input []byte) (element, []byte, error) {
 	if len(input) < 2 || input[0]&31 == 31 {
 		return element{}, nil, errors.New("invalid bounded LDAP BER tag")
 	}
-	header, size := 2, uint64(input[1])
+	header, size := 2, int64(input[1])
 	if input[1]&128 != 0 {
 		width := int(input[1] & 127)
 		if width == 0 || width > 4 || len(input) < 2+width {
@@ -35,10 +35,10 @@ func take(input []byte) (element, []byte, error) {
 		}
 		header, size = 2+width, 0
 		for _, octet := range input[2:header] {
-			size = size<<8 | uint64(octet)
+			size = size<<8 | int64(octet)
 		}
 	}
-	if size > MaxFrame || size > uint64(len(input)-header) {
+	if size > MaxFrame || size > int64(len(input)-header) {
 		return element{}, nil, errors.New("truncated or oversized LDAP element")
 	}
 	end := header + int(size)
@@ -70,12 +70,12 @@ func integer(data []byte) (int32, error) {
 func readFrame(reader io.Reader) ([]byte, error) {
 	header := make([]byte, 2, 6)
 	if _, err := io.ReadFull(reader, header); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read LDAP frame header: %w", err)
 	}
 	if header[0] != 0x30 {
 		return nil, errors.New("LDAP frame must be a sequence")
 	}
-	size := uint64(header[1])
+	size := int64(header[1])
 	if header[1]&128 != 0 {
 		width := int(header[1] & 127)
 		if width == 0 || width > 4 {
@@ -83,21 +83,21 @@ func readFrame(reader io.Reader) ([]byte, error) {
 		}
 		header = append(header, make([]byte, width)...)
 		if _, err := io.ReadFull(reader, header[2:]); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read LDAP frame length: %w", err)
 		}
 		size = 0
 		for _, octet := range header[2:] {
-			size = size<<8 | uint64(octet)
+			size = size<<8 | int64(octet)
 		}
 	}
-	if size == 0 || size > uint64(MaxFrame-len(header)) {
+	if size == 0 || size > int64(MaxFrame-len(header)) {
 		return nil, errors.New("LDAP frame exceeds 1 MiB limit")
 	}
 	frame := make([]byte, len(header)+int(size))
 	copy(frame, header)
 	if _, err := io.ReadFull(reader, frame[len(header):]); err != nil {
 		clear(frame)
-		return nil, err
+		return nil, fmt.Errorf("read LDAP frame payload: %w", err)
 	}
 	return frame, nil
 }
@@ -156,29 +156,37 @@ func validateControls(body []byte) error {
 		if err != nil {
 			return err
 		}
-		oid, data, err := expected(data, 4)
-		if err != nil || len(oid) == 0 || len(oid) > 128 {
-			return errors.New("invalid control OID")
-		}
-		for _, octet := range oid {
-			if octet != '.' && (octet < '0' || octet > '9') {
-				return errors.New("invalid control OID")
-			}
-		}
-		if len(data) > 0 && data[0] == 1 {
-			critical, next, criticalErr := expected(data, 1)
-			if criticalErr != nil || len(critical) != 1 {
-				return errors.New("invalid control criticality")
-			}
-			data = next
-		}
-		if len(data) > 0 {
-			_, data, err = expected(data, 4)
-			if err != nil || len(data) != 0 {
-				return errors.New("invalid control value")
-			}
+		if err := validateControl(data); err != nil {
+			return err
 		}
 		body = rest
+	}
+	return nil
+}
+
+func validateControl(data []byte) error {
+	oid, data, err := expected(data, 4)
+	if err != nil || len(oid) == 0 || len(oid) > 128 {
+		return errors.New("invalid control OID")
+	}
+	for _, octet := range oid {
+		if octet != '.' && (octet < '0' || octet > '9') {
+			return errors.New("invalid control OID")
+		}
+	}
+	if len(data) > 0 && data[0] == 1 {
+		critical, next, err := expected(data, 1)
+		if err != nil || len(critical) != 1 {
+			return errors.New("invalid control criticality")
+		}
+		data = next
+	}
+	if len(data) == 0 {
+		return nil
+	}
+	_, rest, valueErr := expected(data, 4)
+	if valueErr != nil || len(rest) != 0 {
+		return errors.New("invalid control value")
 	}
 	return nil
 }

@@ -146,7 +146,7 @@ func TestQueryCheckpointCaptureCancellation(t *testing.T) {
 		d := identityDomain(t)
 		ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
 		defer cancel()
-		assertCheckpointCaptureCanceled(t, d, ctx, cause)
+		assertCheckpointCaptureCanceled(ctx, t, d, cause)
 		if got := d.IdentityCapacity().Builds; got != 0 {
 			t.Fatalf("expired capture started %d builds", got)
 		}
@@ -162,7 +162,7 @@ func TestQueryCheckpointCaptureCancellation(t *testing.T) {
 		ctx := &cancellingIdentityContext{Context: parent, checks: atomic.Int64{}, cancel: func() { cancel(cause) }}
 		// Interrupt the first cache scan, after the caller has claimed the build.
 		ctx.checks.Store(6)
-		assertCheckpointCaptureCanceled(t, d, ctx, cause)
+		assertCheckpointCaptureCanceled(ctx, t, d, cause)
 		if stats := d.IdentityCapacity(); stats.Builds != 1 || stats.Records != 0 || stats.Keys != 0 {
 			t.Fatalf("interrupted build published a snapshot: %+v", stats)
 		}
@@ -179,7 +179,7 @@ func TestQueryCheckpointCaptureCancellation(t *testing.T) {
 	})
 }
 
-func assertCheckpointCaptureCanceled(t *testing.T, d *Domain, ctx context.Context, cause error) {
+func assertCheckpointCaptureCanceled(ctx context.Context, t *testing.T, d *Domain, cause error) {
 	t.Helper()
 	check, err := d.QueryCheckpoint(ctx)
 	if check != nil || !errors.Is(err, ctx.Err()) || !errors.Is(err, cause) {
@@ -208,7 +208,7 @@ func TestQueryCheckpointCaptureCancelsWhileWaiting(t *testing.T) {
 	})
 	go func() {
 		defer close(exited)
-		assertCheckpointCaptureCanceled(t, d, ctx, cause)
+		assertCheckpointCaptureCanceled(ctx, t, d, cause)
 	}()
 	select {
 	case <-ctx.entered:
@@ -243,7 +243,7 @@ func TestQueryCheckpointCaptureCancellationAtPublication(t *testing.T) {
 	scanChecks := initialChecks - ctx.checks.Load()
 	// The coordinator checks twice before the scan and once before publishing.
 	ctx.checks.Store(scanChecks + 3)
-	assertCheckpointCaptureCanceled(t, d, ctx, cause)
+	assertCheckpointCaptureCanceled(ctx, t, d, cause)
 	if stats := d.IdentityCapacity(); stats.Builds != 1 || stats.Records != 0 || stats.Keys != 0 {
 		t.Fatalf("canceled publication left a snapshot: %+v", stats)
 	}

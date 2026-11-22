@@ -46,7 +46,7 @@ func ValidateLocalPath(path string) error {
 	clean := filepath.Clean(path)
 	root, err := windows.UTF16PtrFromString(clean[:3])
 	if err != nil {
-		return err
+		return fmt.Errorf("encode local volume root: %w", err)
 	}
 	drive := windows.GetDriveType(root)
 	if drive != windows.DRIVE_FIXED && drive != windows.DRIVE_RAMDISK {
@@ -66,14 +66,14 @@ func ValidateLocalPath(path string) error {
 		current = filepath.Join(current, part)
 		pointer, err := windows.UTF16PtrFromString(current)
 		if err != nil {
-			return err
+			return fmt.Errorf("encode local path component: %w", err)
 		}
 		attributes, err := windows.GetFileAttributes(pointer)
 		if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
 			break
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("query local path component attributes: %w", err)
 		}
 		if attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 			return errors.New("Windows paths cannot traverse reparse points")

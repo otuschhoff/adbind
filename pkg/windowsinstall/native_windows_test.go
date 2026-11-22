@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,14 +56,14 @@ func nativeCleanup(t *testing.T, name string) {
 		t.Error(err)
 		return
 	}
-	defer manager.Disconnect()
+	defer checkFixtureClose(t, "disconnect fixture SCM manager", manager.Disconnect)
 	service, err := manager.OpenService(name)
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		err = stopService(ctx, service)
 		cancel()
 		if err != nil {
-			service.Close()
+			checkFixtureClose(t, "close fixture service handle", service.Close)
 			t.Error("cleanup stop", err)
 			return
 		}
@@ -258,13 +259,17 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 	}
 }
 
-func ordinaryReadDenied(paths []string) error {
+func ordinaryReadDenied(paths []string) (err error) {
 	var original windows.Token
-	err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &original)
+	err = windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &original)
 	if err != nil {
 		return err
 	}
-	defer original.Close()
+	defer func() {
+		if closeErr := original.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close original fixture token: %w", closeErr))
+		}
+	}()
 	administrators, err := windows.StringToSid("S-1-5-32-544")
 	if err != nil {
 		return err
@@ -276,13 +281,21 @@ func ordinaryReadDenied(paths []string) error {
 	if ok == 0 {
 		return callErr
 	}
-	defer linked.Close()
+	defer func() {
+		if closeErr := linked.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close linked fixture token: %w", closeErr))
+		}
+	}()
 	var impersonation windows.Token
-	if err := windows.DuplicateTokenEx(linked, windows.TOKEN_QUERY|windows.TOKEN_IMPERSONATE, nil,
-		windows.SecurityImpersonation, windows.TokenImpersonation, &impersonation); err != nil {
-		return err
+	if duplicateErr := windows.DuplicateTokenEx(linked, windows.TOKEN_QUERY|windows.TOKEN_IMPERSONATE, nil,
+		windows.SecurityImpersonation, windows.TokenImpersonation, &impersonation); duplicateErr != nil {
+		return duplicateErr
 	}
-	defer impersonation.Close()
+	defer func() {
+		if closeErr := impersonation.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close fixture impersonation token: %w", closeErr))
+		}
+	}()
 	done := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()

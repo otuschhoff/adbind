@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-func nativeSourceEvents(source string) (events map[Severity]Event, err error) {
+func nativeSourceEvents(source string) (_ map[Severity]Event, err error) {
 	advapi := windows.NewLazySystemDLL("advapi32.dll")
 	open := advapi.NewProc("OpenEventLogW")
 	read := advapi.NewProc("ReadEventLogW")
@@ -36,8 +36,8 @@ func nativeSourceEvents(source string) (events map[Severity]Event, err error) {
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	events = make(map[Severity]Event)
-	buffer := make([]byte, 64<<10)
+	events := make(map[Severity]Event)
+	var buffer [64 << 10]byte
 	for page := 0; page < 64; page++ {
 		var used, required uint32
 		ok, _, callErr := read.Call(handle, 1|8, 0, uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)),
@@ -146,7 +146,7 @@ func TestNativeRegisteredSourceResourcesAndSeverityRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sink.Close()
+	defer closeLoggingFixture(t, sink)
 	for severity := SevEmerg; severity <= SevDebug; severity++ {
 		record, encodeErr := EncodeEvent(Event{
 			ID: EventLegacy + uint32(severity)%4, Severity: severity, Component: "native-qualification",
@@ -198,19 +198,23 @@ func TestNativeRegistrationRefusesUnownedSource(t *testing.T) {
 	if err != nil || existed {
 		t.Fatal("create isolated unowned test source", err)
 	}
-	key.Close()
 	defer func() {
 		if deleteErr := registry.DeleteKey(registry.LOCAL_MACHINE, sourceKey(source)); deleteErr != nil {
 			t.Error(deleteErr)
 		}
 	}()
+	if closeErr := key.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if err := InstallEventLogSource(source, executable); err == nil {
 		t.Fatal("unowned source overwritten")
 	}
+
 	if err := RemoveEventLogSource(source); err == nil {
 		t.Fatal("unowned source removed")
 	}

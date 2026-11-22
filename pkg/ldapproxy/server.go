@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -93,7 +94,7 @@ func PrepareWithBackend(listener config.EffectiveListener, policy config.Effecti
 	}
 	material, err := ldapcert.Provision(opts)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("provision LDAP listener certificate: %w", err)
 	}
 	if backend != nil {
 		s.auth, err = backend.configureAuth(policy.Auth)
@@ -458,7 +459,7 @@ func (c *connection) searchRequest(req request) bool {
 		return c.write(result(req.id, 0x65, code, diagnostic, ""))
 	}
 	credit := int64(bufferCredit)
-	if c.server.backend != nil && !(c.server.cacheOptions.enabled && c.server.backend.cache != nil && cacheEligible(q)) {
+	if c.server.backend != nil && (!c.server.cacheOptions.enabled || c.server.backend.cache == nil || !cacheEligible(q)) {
 		credit = searchCredit
 	}
 	c.mu.Lock()

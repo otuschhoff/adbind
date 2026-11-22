@@ -63,15 +63,15 @@ func ValidateSyslogAddress(address string) (string, error) {
 		if ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || ip.Unmap() == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
 			return "", errors.New("syslog requires a unicast destination")
 		}
-	} else {
-		name := strings.TrimSuffix(host, ".")
-		if !syslogHostname(name) || len(name) > 253 {
-			return "", errors.New("invalid syslog destination hostname")
-		}
-		for _, label := range strings.Split(name, ".") {
-			if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-				return "", errors.New("invalid syslog destination DNS label")
-			}
+		return host, nil
+	}
+	name := strings.TrimSuffix(host, ".")
+	if !syslogHostname(name) || len(name) > 253 {
+		return "", errors.New("invalid syslog destination hostname")
+	}
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", errors.New("invalid syslog destination DNS label")
 		}
 	}
 	return host, nil
@@ -103,24 +103,31 @@ func NewSyslogSink(opts SyslogOptions) (*SyslogSink, error) {
 		return nil, errors.New("plaintext syslog must not contain TLS settings")
 	}
 	if opts.Transport == "tls" {
-		cfg := &tls.Config{MinVersion: tls.VersionTLS12}
-		if opts.TLS != nil {
-			cfg = opts.TLS.Clone()
+		opts.TLS, err = syslogTLSConfig(opts.TLS, host)
+		if err != nil {
+			return nil, err
 		}
-		if cfg.InsecureSkipVerify || cfg.MinVersion != 0 && cfg.MinVersion < tls.VersionTLS12 ||
-			cfg.MaxVersion != 0 && cfg.MaxVersion < tls.VersionTLS12 || cfg.Renegotiation != tls.RenegotiateNever {
-			return nil, errors.New("syslog TLS requires verified TLS 1.2 or newer without renegotiation")
-		}
-		if cfg.ServerName != "" && !strings.EqualFold(strings.TrimSuffix(cfg.ServerName, "."), strings.TrimSuffix(host, ".")) {
-			return nil, errors.New("syslog TLS server identity must match the destination")
-		}
-		cfg.MinVersion, cfg.ServerName = max(cfg.MinVersion, tls.VersionTLS12), host
-		if cfg.RootCAs != nil {
-			cfg.RootCAs = cfg.RootCAs.Clone()
-		}
-		opts.TLS = cfg
 	}
 	return &SyslogSink{opts: opts, procid: strconv.Itoa(os.Getpid())}, nil
+}
+
+func syslogTLSConfig(input *tls.Config, host string) (*tls.Config, error) {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if input != nil {
+		cfg = input.Clone()
+	}
+	if cfg.InsecureSkipVerify || cfg.MinVersion != 0 && cfg.MinVersion < tls.VersionTLS12 ||
+		cfg.MaxVersion != 0 && cfg.MaxVersion < tls.VersionTLS12 || cfg.Renegotiation != tls.RenegotiateNever {
+		return nil, errors.New("syslog TLS requires verified TLS 1.2 or newer without renegotiation")
+	}
+	if cfg.ServerName != "" && !strings.EqualFold(strings.TrimSuffix(cfg.ServerName, "."), strings.TrimSuffix(host, ".")) {
+		return nil, errors.New("syslog TLS server identity must match the destination")
+	}
+	cfg.MinVersion, cfg.ServerName = max(cfg.MinVersion, tls.VersionTLS12), host
+	if cfg.RootCAs != nil {
+		cfg.RootCAs = cfg.RootCAs.Clone()
+	}
+	return cfg, nil
 }
 
 // Description reports the configured destination and whether it uses plaintext TCP.
@@ -188,21 +195,8 @@ func (s *SyslogSink) Write(ctx context.Context, record Record) error {
 	if contextErr := ctx.Err(); contextErr != nil {
 		return fmt.Errorf("before sending syslog frame: %w", contextErr)
 	}
-	if s.conn == nil {
-		dialer := &net.Dialer{KeepAlive: 30 * time.Second}
-		conn, dialErr := dialer.DialContext(ctx, "tcp", s.opts.Address)
-		if dialErr != nil {
-			return fmt.Errorf("connect syslog transport: %w", dialErr)
-		}
-		s.conn = conn
-		if s.opts.Transport == "tls" {
-			secured := tls.Client(conn, s.opts.TLS)
-			s.conn = secured
-			if handshakeErr := secured.HandshakeContext(ctx); handshakeErr != nil {
-				return errors.Join(ErrSyslogTLS, handshakeErr, s.disconnect())
-			}
-		}
-		s.connected.Store(true)
+	if connectErr := s.connect(ctx); connectErr != nil {
+		return connectErr
 	}
 	deadline, _ := ctx.Deadline()
 	if deadlineErr := s.conn.SetWriteDeadline(deadline); deadlineErr != nil {
@@ -227,6 +221,27 @@ func (s *SyslogSink) Write(ctx context.Context, record Record) error {
 	if err != nil {
 		return errors.Join(err, ctx.Err(), s.disconnect())
 	}
+	return nil
+}
+
+func (s *SyslogSink) connect(ctx context.Context) error {
+	if s.conn != nil {
+		return nil
+	}
+	dialer := &net.Dialer{KeepAlive: 30 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", s.opts.Address)
+	if err != nil {
+		return fmt.Errorf("connect syslog transport: %w", err)
+	}
+	s.conn = conn
+	if s.opts.Transport == "tls" {
+		secured := tls.Client(conn, s.opts.TLS)
+		s.conn = secured
+		if err := secured.HandshakeContext(ctx); err != nil {
+			return errors.Join(ErrSyslogTLS, err, s.disconnect())
+		}
+	}
+	s.connected.Store(true)
 	return nil
 }
 

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -12,7 +13,7 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil && err != flag.ErrHelp {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -33,7 +34,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	query := flags.Bool("query-support", false, "Print sanitized canonical Linux query support from frozen references")
 	verifyQuery := flags.Bool("verify-query-support", false, "Verify the published Linux query support catalog without writes")
 	if err := flags.Parse(args); err != nil {
-		return err
+		return fmt.Errorf("parse release package flags: %w", err)
 	}
 	modes := 0
 	for _, enabled := range []bool{*validate, *finalize, *verify, *list, *query, *verifyQuery} {
@@ -52,50 +53,75 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	switch {
 	case *query:
-		body, err := releasepkg.QuerySupport(*source)
-		if err != nil {
-			return err
-		}
-		_, err = stdout.Write(body)
-		return err
+		return printQuerySupport(stdout, *source)
 	case *verifyQuery:
-		return releasepkg.VerifyQuerySupport(*source)
+		return releaseError("verify query support catalog", releasepkg.VerifyQuerySupport(*source))
 	case *validate:
-		return releasepkg.ValidateVersion(*version)
+		return releaseError("validate release version", releasepkg.ValidateVersion(*version))
 	case *finalize:
-		return releasepkg.FinalizeDelivery(*source, *output, *version)
+		return releaseError("finalize release delivery", releasepkg.FinalizeDelivery(*source, *output, *version))
 	case *verify:
-		return releasepkg.VerifyDelivery(*source, *output, *version)
+		return releaseError("verify release delivery", releasepkg.VerifyDelivery(*source, *output, *version))
 	case *list:
-		names, err := releasepkg.DeliveryFiles(*version, *target)
-		if err != nil {
-			return err
-		}
-		for _, name := range names {
-			if _, err := fmt.Fprintln(stdout, filepath.ToSlash(filepath.Join(*output, name))); err != nil {
-				return err
-			}
-		}
+		return printDeliveryFiles(stdout, *version, *target, *output)
+	}
+	return buildPackage(stdout, *source, *input, *output, *version, *target)
+}
+
+func releaseError(operation string, err error) error {
+	if err == nil {
 		return nil
 	}
-	if *target == "" {
-		*target = "windows-amd64"
+	return fmt.Errorf("%s: %w", operation, err)
+}
+
+func printQuerySupport(stdout io.Writer, source string) error {
+	body, err := releasepkg.QuerySupport(source)
+	if err != nil {
+		return fmt.Errorf("generate query support catalog: %w", err)
 	}
-	if err := releasepkg.ValidateTarget(*target); err != nil {
-		return err
+	n, err := stdout.Write(body)
+	if err == nil && n != len(body) {
+		err = io.ErrShortWrite
 	}
-	if *input == "" {
-		*input = "dist/" + *target
+	return releaseError("write query support catalog", err)
+}
+
+func printDeliveryFiles(stdout io.Writer, version, target, output string) error {
+	names, err := releasepkg.DeliveryFiles(version, target)
+	if err != nil {
+		return fmt.Errorf("list release delivery files: %w", err)
+	}
+	for _, name := range names {
+		if _, err := fmt.Fprintln(stdout, filepath.ToSlash(filepath.Join(output, name))); err != nil {
+			return fmt.Errorf("write release delivery path: %w", err)
+		}
+	}
+	return nil
+}
+
+func buildPackage(stdout io.Writer, source, input, output, version, target string) error {
+	if target == "" {
+		target = "windows-amd64"
+	}
+	if err := releasepkg.ValidateTarget(target); err != nil {
+		return fmt.Errorf("validate release target: %w", err)
+	}
+	if input == "" {
+		input = "dist/" + target
 	}
 	var path string
 	var err error
-	if *target == "windows-amd64" {
-		path, err = releasepkg.Build(*source, *input, *output, *version)
+	if target == "windows-amd64" {
+		path, err = releasepkg.Build(source, input, output, version)
 	} else {
-		path, err = releasepkg.BuildLinux(*source, *input, *output, *version, *target)
+		path, err = releasepkg.BuildLinux(source, input, output, version, target)
 	}
-	if err == nil {
-		_, err = fmt.Fprintln(stdout, path)
+	if err != nil {
+		return fmt.Errorf("build release package: %w", err)
 	}
-	return err
+	if _, err := fmt.Fprintln(stdout, path); err != nil {
+		return fmt.Errorf("write release package path: %w", err)
+	}
+	return nil
 }

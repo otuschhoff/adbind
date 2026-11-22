@@ -56,30 +56,8 @@ func (d *Domain) recoverLDAPContext(ctx context.Context) {
 			continue
 		}
 		if client != nil {
-			if (status.Status == dcrouter.HealthUnavailable || status.Status == dcrouter.HealthDegraded) && client.LDAPConn() != nil {
-				release, borrowed := d.borrowLDAPClient(ldapClientCandidate{fqdn: strings.ToLower(dc.FQDN), client: client})
-				if !borrowed {
-					continue
-				}
-				attempt, admitted := d.router.BeginAttempt(dc.FQDN, dcrouter.DCRoleLDAP)
-				if !admitted {
-					release()
-					continue
-				}
-				probeCtx, stopProbe := context.WithTimeout(ctx, ldapAttemptTimeout)
-				_, err := client.WithContext(probeCtx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))
-				stopProbe()
-				release()
-				d.mu.RLock()
-				current := d.dcClients[strings.ToLower(dc.FQDN)] == client
-				d.mu.RUnlock()
-				if ctx.Err() != nil || !current {
-					err = context.Canceled
-				}
-				d.router.FinishAttempt(attempt, err)
-				if ctx.Err() == nil && dcrouter.ClassifyError(err) == dcrouter.FailureTransport {
-					d.retireLDAPCandidate(ldapClientCandidate{fqdn: strings.ToLower(dc.FQDN), client: client})
-				}
+			unhealthy := status.Status == dcrouter.HealthUnavailable || status.Status == dcrouter.HealthDegraded
+			if unhealthy && d.probeLDAPRecovery(ctx, dc.FQDN, client) {
 				count++
 			}
 			continue
@@ -90,6 +68,38 @@ func (d *Domain) recoverLDAPContext(ctx context.Context) {
 		d.connectLDAPDCContext(ctx, d.cfg, toAdDC(dc, ""))
 		count++
 	}
+}
+
+// probeLDAPRecovery reports whether a probe was admitted and used the recovery budget.
+func (d *Domain) probeLDAPRecovery(ctx context.Context, host string, client *ldapclient.ADClient) bool {
+	if client.LDAPConn() == nil {
+		return false
+	}
+	candidate := ldapClientCandidate{fqdn: strings.ToLower(host), client: client}
+	release, borrowed := d.borrowLDAPClient(candidate)
+	if !borrowed {
+		return false
+	}
+	attempt, admitted := d.router.BeginAttempt(host, dcrouter.DCRoleLDAP)
+	if !admitted {
+		release()
+		return false
+	}
+	probeCtx, stopProbe := context.WithTimeout(ctx, ldapAttemptTimeout)
+	_, err := client.WithContext(probeCtx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))
+	stopProbe()
+	release()
+	d.mu.RLock()
+	current := d.dcClients[candidate.fqdn] == client
+	d.mu.RUnlock()
+	if ctx.Err() != nil || !current {
+		err = context.Canceled
+	}
+	d.router.FinishAttempt(attempt, err)
+	if ctx.Err() == nil && dcrouter.ClassifyError(err) == dcrouter.FailureTransport {
+		d.retireLDAPCandidate(candidate)
+	}
+	return true
 }
 
 func (d *Domain) ldapRecoveryNeeded() bool {

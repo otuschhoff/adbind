@@ -406,7 +406,7 @@ func TestHandlerProtocolVersions(t *testing.T) {
 	}
 
 	for _, ver := range versions {
-		t.Run("Protocol "+string(rune(ver)), func(t *testing.T) {
+		t.Run(fmt.Sprintf("protocol %d", ver), func(t *testing.T) {
 			handler := NewHandler(nil, "EXAMPLE", "example.com", ver, cfg)
 
 			if handler.protocolVersion != ver {
@@ -686,7 +686,7 @@ func TestHandlerGetGrNam(t *testing.T) {
 	if got := binary.LittleEndian.Uint32(resp.Data[512:516]); got != group.GID {
 		t.Fatalf("gid = %d, want %d", got, group.GID)
 	}
-	if got := binary.LittleEndian.Uint32(resp.Data[516:520]); got != uint32(len(group.Members)) {
+	if got := binary.LittleEndian.Uint32(resp.Data[516:520]); uint64(got) != uint64(len(group.Members)) {
 		t.Fatalf("members = %d, want %d", got, len(group.Members))
 	}
 
@@ -763,7 +763,7 @@ func TestHandlerGetGrGid(t *testing.T) {
 	if wingroup.GRGID != group.GID {
 		t.Fatalf("gid = %d, want %d", wingroup.GRGID, group.GID)
 	}
-	if wingroup.NumGrMem != uint32(len(group.Members)) {
+	if uint64(wingroup.NumGrMem) != uint64(len(group.Members)) {
 		t.Fatalf("members = %d, want %d", wingroup.NumGrMem, len(group.Members))
 	}
 

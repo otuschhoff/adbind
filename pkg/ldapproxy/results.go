@@ -47,7 +47,10 @@ func searchResult(id int32, result *ldap.SearchResult, cookie []byte) ([]byte, e
 	}
 	done := resultPacket(id, 0x65, 0, "", "")
 	if len(result.Controls) != 0 {
-		page := result.Controls[0].(*ldap.ControlPaging)
+		page, ok := result.Controls[0].(*ldap.ControlPaging)
+		if !ok || page == nil {
+			return nil, denied(12, "unsupported upstream response controls")
+		}
 		control := ldap.NewControlPaging(page.PagingSize)
 		control.SetCookie(cookie)
 		controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")

@@ -95,29 +95,33 @@ func (d *Domain) NormalizeDomainForLookup(domainRequested, netbiosName string) s
 		return normalizeDomainKey(d.dnsDomain)
 	}
 
-	if strings.Contains(trimmed, ".") {
+	if d == nil || strings.Contains(trimmed, ".") {
 		return normalizeDomainKey(trimmed)
 	}
-
-	if d != nil {
-		if strings.EqualFold(trimmed, d.dnsDomain) {
-			return normalizeDomainKey(d.dnsDomain)
-		}
-		if netbiosName != "" && strings.EqualFold(trimmed, netbiosName) {
-			return normalizeDomainKey(d.dnsDomain)
-		}
-
-		for _, td := range d.TrustedDomainsSnapshot() {
-			if strings.EqualFold(trimmed, td.Domain) && td.DNSDomain != "" {
-				return normalizeDomainKey(td.DNSDomain)
-			}
-			if strings.EqualFold(trimmed, td.DNSDomain) {
-				return normalizeDomainKey(td.DNSDomain)
-			}
+	if strings.EqualFold(trimmed, d.dnsDomain) || netbiosName != "" && strings.EqualFold(trimmed, netbiosName) {
+		return normalizeDomainKey(d.dnsDomain)
+	}
+	for _, td := range d.TrustedDomainsSnapshot() {
+		netbiosMatch := strings.EqualFold(trimmed, td.Domain) && td.DNSDomain != ""
+		if netbiosMatch || strings.EqualFold(trimmed, td.DNSDomain) {
+			return normalizeDomainKey(td.DNSDomain)
 		}
 	}
 
 	return normalizeDomainKey(trimmed)
+}
+
+func (d *Domain) localTrustSID(hostname, override string) string {
+	if sid := strings.TrimSpace(override); sid != "" {
+		return sid
+	}
+	if sid, err := getLocalMachineSID(); err == nil {
+		return sid
+	}
+	if sid, err := d.GetComputerSID(hostname); err == nil {
+		return sid
+	}
+	return ""
 }
 
 // RefreshTrustedDomains performs one trusted-domain refresh cycle.
@@ -241,19 +245,10 @@ func (d *Domain) ListTrustedDomainsForWinbind(netbiosOverride, localSIDOverride 
 		}
 		hostname = strings.ToUpper(hostname)
 
-		machineSID := strings.TrimSpace(localSIDOverride)
-		if machineSID == "" {
-			if sid, err := getLocalMachineSID(); err == nil {
-				machineSID = sid
-			} else if sid, err := d.GetComputerSID(hostname); err == nil {
-				machineSID = sid
-			}
-		}
-
 		entries = append(entries, ldapclient.TrustedDomainInfo{
 			Domain:    hostname,
 			DNSDomain: "",
-			SID:       machineSID,
+			SID:       d.localTrustSID(hostname, localSIDOverride),
 			TrustType: "Local",
 			Inbound:   false,
 			Outbound:  false,

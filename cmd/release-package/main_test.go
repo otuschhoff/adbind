@@ -68,12 +68,21 @@ func (failedWriter) Write([]byte) (int, error) {
 	return 0, errors.New("output failed")
 }
 
+type shortWriter struct{}
+
+func (shortWriter) Write(data []byte) (int, error) {
+	return len(data) / 2, nil
+}
+
 func TestReleaseCommandOutputFailure(t *testing.T) {
 	if err := run([]string{"-delivery-files", "-version", "dev"}, failedWriter{}, io.Discard); err == nil {
 		t.Fatal("failed publication path output reported success")
 	}
 	if err := run([]string{"-query-support", "-source-dir", "../.."}, failedWriter{}, io.Discard); err == nil {
 		t.Fatal("failed query support output reported success")
+	}
+	if err := run([]string{"-query-support", "-source-dir", "../.."}, shortWriter{}, io.Discard); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("short query support write: got %v, want %v", err, io.ErrShortWrite)
 	}
 }
 

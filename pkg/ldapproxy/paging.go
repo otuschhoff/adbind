@@ -45,14 +45,18 @@ func (c *connection) takePage(q *Query) (*pagePin, error) {
 		pin.result.close()
 		return nil, denied(52, "paging owner is no longer available")
 	}
-	page := ldap.FindControl(pin.result.result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+	page, ok := ldap.FindControl(pin.result.result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+	if !ok || page == nil {
+		pin.result.close()
+		return nil, denied(12, "upstream did not return bounded paging state")
+	}
 	q.Page.Cookie = append([]byte(nil), page.Cookie...)
 	return pin, nil
 }
 
 func (c *connection) pinPageLocked(q Query, read *readResult, total int) ([]byte, error) {
 	page, ok := ldap.FindControl(read.result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
-	if !ok || len(page.Cookie) == 0 || q.Page.Size == 0 {
+	if !ok || page == nil || len(page.Cookie) == 0 || q.Page.Size == 0 {
 		return nil, nil
 	}
 	if len(c.pages) >= 16 || !c.work.Acquire(pageCredit) {

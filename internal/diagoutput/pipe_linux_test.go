@@ -51,7 +51,7 @@ func testInheritedPipeSignal(t *testing.T, mode string) {
 	defer func() {
 		if !waited {
 			cancel()
-			_ = child.Wait() //nolint:errcheck // The primary fixture failure is already reported.
+			_ = child.Wait() // The primary fixture failure is already reported.
 		}
 	}()
 	expectReportPrefix(t, r)

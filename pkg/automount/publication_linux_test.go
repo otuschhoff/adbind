@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,13 +32,14 @@ func publisherFixture(t *testing.T, native bool) (*Publisher, publisherPaths, Pu
 	if err := os.WriteFile(root+"/proc/self/mountinfo", []byte("1 0 0:1 / / rw - ext4 /dev/root rw\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	paths := publisherPaths{root: root, state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab", uid: uint32(os.Geteuid())}
+	paths := publisherPaths{root: root, state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab", uid: fixtureUID(t)}
 	deps := PublisherDependencies{
 		Systemd: SystemdReadFunc(func(context.Context) (*SystemdView, error) {
 			return &SystemdView{UnitPaths: []string{root + UnitDirectory}}, nil
 		}),
 		Guard: PublicationGuardFunc(func(context.Context, PublicationChanges) error { return nil }),
 	}
+
 	if !native {
 		deps.Verify = func(context.Context, string, []string) error { return nil }
 	}
@@ -51,6 +53,16 @@ func publisherFixture(t *testing.T, native bool) (*Publisher, publisherPaths, Pu
 		}
 	})
 	return p, paths, deps
+}
+
+func fixtureUID(t *testing.T) uint32 {
+	t.Helper()
+	uid := int64(os.Geteuid())
+	if uid >= 0 && uid <= math.MaxUint32 {
+		return uint32(uid)
+	}
+	t.Fatalf("effective UID cannot be represented in filesystem metadata: %d", uid)
+	return 0
 }
 
 func TestPublicationReadRetainsMetadataOnCancellation(t *testing.T) {

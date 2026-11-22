@@ -108,15 +108,22 @@ func UserDBValidService(value string) bool {
 		return false
 	}
 	for _, part := range strings.Split(value, ".") {
-		if part == "" {
+		if !userDBValidServicePart(part) {
 			return false
 		}
-		for i, c := range part {
-			letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-			suffix := c >= '0' && c <= '9' || c == '_'
-			if !letter && (i == 0 || !suffix) {
-				return false
-			}
+	}
+	return true
+}
+
+func userDBValidServicePart(part string) bool {
+	if part == "" {
+		return false
+	}
+	for i, c := range part {
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		suffix := c >= '0' && c <= '9' || c == '_'
+		if !letter && (i == 0 || !suffix) {
+			return false
 		}
 	}
 	return true
@@ -183,8 +190,8 @@ func ParseUserDBRequest(body []byte) (*UserDBRequest, error) {
 		switch key {
 		case "method":
 			err = json.Unmarshal(raw, &request.Method)
-			if err == nil && (request.Method == "" || !UserDBValidText(request.Method)) {
-				err = errors.New("invalid userdb method")
+			if err == nil {
+				err = validateUserDBMethod(request.Method)
 			}
 		case "parameters":
 			request.Parameters, err = userDBObject(raw)
@@ -207,6 +214,13 @@ func ParseUserDBRequest(body []byte) (*UserDBRequest, error) {
 	return request, nil
 }
 
+func validateUserDBMethod(method string) error {
+	if method == "" || !UserDBValidText(method) {
+		return errors.New("invalid userdb method")
+	}
+	return nil
+}
+
 // encoding/json replaces unpaired UTF-16 escapes; identity selectors must not
 // acquire an unintended spelling through that replacement.
 func userDBUnicode(body []byte) bool {
@@ -221,30 +235,30 @@ func userDBUnicode(body []byte) bool {
 		if body[i] != 'u' {
 			continue
 		}
-		if len(body)-i < 5 {
+		units, ok := userDBUnicodeEscape(body[i+1:])
+		if !ok {
 			return false
 		}
-		value, err := strconv.ParseUint(string(body[i+1:i+5]), 16, 16)
-		if err != nil {
-			return false
-		}
-		i += 4
-		if value >= 0xdc00 && value <= 0xdfff {
-			return false
-		}
-		if value < 0xd800 || value > 0xdbff {
-			continue
-		}
-		if len(body)-i < 7 || body[i+1] != '\\' || body[i+2] != 'u' {
-			return false
-		}
-		low, err := strconv.ParseUint(string(body[i+3:i+7]), 16, 16)
-		if err != nil || low < 0xdc00 || low > 0xdfff {
-			return false
-		}
-		i += 6
+		i += units
 	}
 	return true
+}
+
+func userDBUnicodeEscape(body []byte) (int, bool) {
+	if len(body) < 4 {
+		return 0, false
+	}
+	value, err := strconv.ParseUint(string(body[:4]), 16, 16)
+	switch {
+	case err != nil || value >= 0xdc00 && value <= 0xdfff:
+		return 0, false
+	case value < 0xd800 || value > 0xdbff:
+		return 4, true
+	case len(body) < 10 || body[4] != '\\' || body[5] != 'u':
+		return 0, false
+	}
+	low, err := strconv.ParseUint(string(body[6:10]), 16, 16)
+	return 10, err == nil && low >= 0xdc00 && low <= 0xdfff
 }
 
 func userDBBool(raw []byte, target *bool) error {

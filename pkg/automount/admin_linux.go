@@ -156,17 +156,7 @@ func livePlanPaths(ctx context.Context, g *Generation, open func(context.Context
 	if err := p.preflight(ctx, g, p.current, next); err != nil {
 		return result, err
 	}
-	oldFiles := make(map[string][32]byte)
-	for _, f := range p.current.Files {
-		oldFiles[f.Name] = f.Hash
-	}
-	for _, f := range g.Files {
-		if hash, exists := oldFiles[f.Name]; !exists {
-			result.Additions = append(result.Additions, f.Name)
-		} else if hash != f.Hash {
-			result.Changes = append(result.Changes, f.Name)
-		}
-	}
+	result.recordUnitDiff(p.current, g)
 	result.Removals = append(result.Removals, diff.RemovedUnits...)
 	result.RemovalConfirmationRequired = len(result.Removals) != 0
 	result.DesiredHash, result.AppliedHash = hashText(g.Hash), hashText(p.current.Hash)
@@ -177,24 +167,46 @@ func livePlanPaths(ctx context.Context, g *Generation, open func(context.Context
 	if err := p.inspectDirectories(ctx); err != nil {
 		return result, err
 	}
-	if p.state != nil {
-		current, err := p.loadManifest(ctx)
-		if err != nil {
-			return result, err
-		}
-		before, _ := digest(p.current)
-		after, _ := digest(current)
-		journal, err := p.loadJournal(ctx)
-		if err != nil {
-			return result, err
-		}
-		if before != after || journal != nil {
-			return result, ErrRecoveryRequired
-		}
+	if err := p.verifyInspectionState(ctx); err != nil {
+		return result, err
 	}
 	slices.Sort(result.Additions)
 	slices.Sort(result.Changes)
 	return result, nil
+}
+
+func (r *LivePlanResult) recordUnitDiff(current Manifest, g *Generation) {
+	oldFiles := make(map[string][32]byte, len(current.Files))
+	for _, f := range current.Files {
+		oldFiles[f.Name] = f.Hash
+	}
+	for _, f := range g.Files {
+		if hash, exists := oldFiles[f.Name]; !exists {
+			r.Additions = append(r.Additions, f.Name)
+		} else if hash != f.Hash {
+			r.Changes = append(r.Changes, f.Name)
+		}
+	}
+}
+
+func (p *Publisher) verifyInspectionState(ctx context.Context) error {
+	if p.state == nil {
+		return nil
+	}
+	current, err := p.loadManifest(ctx)
+	if err != nil {
+		return err
+	}
+	before, _ := digest(p.current)
+	after, _ := digest(current)
+	journal, err := p.loadJournal(ctx)
+	if err != nil {
+		return err
+	}
+	if before != after || journal != nil {
+		return ErrRecoveryRequired
+	}
+	return nil
 }
 
 // Cleanup grants administrative removal authority only after acquiring the
@@ -241,22 +253,30 @@ func cleanupPaths(ctx context.Context, deps LifecycleDependencies, paths publish
 	return r.cleanup(ctx)
 }
 
-func (r *Reconciler) cleanup(ctx context.Context) (result ReconcileResult, err error) {
+func (r *Reconciler) cleanup(ctx context.Context) (ReconcileResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.reloads, r.reloadDuration = 0, 0
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	defer cancel()
-	defer func() {
-		err = r.end(err)
-		result.Reloads, result.ReloadDuration = r.reloads, r.reloadDuration
-		m := r.publication()
-		result.PublishedHash, result.PublishedSourceHash, result.PublishedPolicyHash = m.Hash, m.SourceHash, m.PolicyHash
-		if err != nil {
-			resultError(&result, err)
-		}
-	}()
-	if err = r.begin(ctx); err != nil {
+	result, err := r.cleanupWithManager(ctx)
+	result.Reloads, result.ReloadDuration = r.reloads, r.reloadDuration
+	m := r.publication()
+	result.PublishedHash, result.PublishedSourceHash, result.PublishedPolicyHash = m.Hash, m.SourceHash, m.PolicyHash
+	if err != nil {
+		result = resultError(result, err)
+	}
+	return result, err
+}
+
+func (r *Reconciler) cleanupWithManager(ctx context.Context) (_ ReconcileResult, err error) {
+	defer func() { err = r.end(err) }()
+	return r.cleanupLocked(ctx)
+}
+
+func (r *Reconciler) cleanupLocked(ctx context.Context) (ReconcileResult, error) {
+	var result ReconcileResult
+	if err := r.begin(ctx); err != nil {
 		return result, err
 	}
 	state, err := r.publisher.State(ctx)
@@ -264,37 +284,11 @@ func (r *Reconciler) cleanup(ctx context.Context) (result ReconcileResult, err e
 		return result, err
 	}
 	if state.Pending {
-		r.publisher.mu.Lock()
-		journal := *r.publisher.pending
-		r.publisher.mu.Unlock()
-		names := manifestNames(journal.Old)
-		names = append(names, manifestNames(journal.New)...)
-		slices.Sort(names)
-		names = slices.Compact(names)
-		observed, observeErr := r.observe(ctx, names, false)
-		if observeErr != nil {
-			return result, observeErr
-		}
-		retired := changes(journal.Old, journal.New).RemovedUnits
-		committed := r.publication().Serial == journal.New.Serial
-		for _, u := range observed {
-			if u.JobID != 0 || strings.HasSuffix(u.Name, ".mount") && mountBusy(u) ||
-				strings.HasSuffix(u.Name, ".automount") && u.ActiveState != "active" && u.ActiveState != "inactive" && u.ActiveState != "failed" {
-				return result, ErrPendingActive
-			}
-			_, isRetired := slices.BinarySearch(retired, u.Name)
-			if committed && isRetired && (u.LoadState != "not-found" || mountBusy(u)) {
-				return result, ErrConflict
-			}
-		}
-		if observeErr = r.recover(ctx); observeErr != nil {
-			return result, observeErr
-		}
-		r.recovering, r.quiescent = false, false
-		if _, observeErr = r.publisher.State(ctx); observeErr != nil {
-			return result, observeErr
+		if recoverErr := r.recoverForCleanup(ctx); recoverErr != nil {
+			return result, recoverErr
 		}
 	}
+
 	old := r.publication()
 	if len(old.Files) == 0 {
 		result.State = "clean"
@@ -316,23 +310,62 @@ func (r *Reconciler) cleanup(ctx context.Context) (result ReconcileResult, err e
 		return result, err
 	}
 	started := time.Now()
-	defer func() { result.PublicationDuration = time.Since(started) }()
-	if err = r.quiesce(ctx, old, tx.journal.New, tx.Changes(), false); err != nil {
-		return result, r.fail(ctx, err)
-	}
-	r.quiescent = true
-	if err = tx.Apply(ctx); err != nil {
-		return result, r.fail(ctx, err)
-	}
-	if err = r.reload(ctx); err != nil {
-		return result, r.fail(ctx, err)
-	}
-	if err = r.verifyRetired(ctx, tx.Changes().RemovedUnits); err != nil {
-		return result, r.fail(ctx, err)
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return result, r.fail(ctx, err)
+	err = r.applyCleanup(ctx, old, tx)
+	result.PublicationDuration = time.Since(started)
+	if err != nil {
+		return result, err
 	}
 	result.State, result.Publications, result.ChangedUnits = "clean", 1, len(old.Files)
 	return result, nil
+}
+
+func (r *Reconciler) applyCleanup(ctx context.Context, old Manifest, tx *PublicationTransaction) error {
+	if err := r.quiesce(ctx, old, tx.journal.New, tx.Changes(), false); err != nil {
+		return r.fail(ctx, err)
+	}
+	r.quiescent = true
+	if err := tx.Apply(ctx); err != nil {
+		return r.fail(ctx, err)
+	}
+	if err := r.reload(ctx); err != nil {
+		return r.fail(ctx, err)
+	}
+	if err := r.verifyRetired(ctx, tx.Changes().RemovedUnits); err != nil {
+		return r.fail(ctx, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return r.fail(ctx, err)
+	}
+	return nil
+}
+
+func (r *Reconciler) recoverForCleanup(ctx context.Context) error {
+	r.publisher.mu.Lock()
+	journal := *r.publisher.pending
+	r.publisher.mu.Unlock()
+	names := manifestNames(journal.Old)
+	names = append(names, manifestNames(journal.New)...)
+	slices.Sort(names)
+	observed, err := r.observe(ctx, slices.Compact(names), false)
+	if err != nil {
+		return err
+	}
+	retired := changes(journal.Old, journal.New).RemovedUnits
+	committed := r.publication().Serial == journal.New.Serial
+	for _, u := range observed {
+		if u.JobID != 0 || strings.HasSuffix(u.Name, ".mount") && mountBusy(u) ||
+			strings.HasSuffix(u.Name, ".automount") && u.ActiveState != "active" && u.ActiveState != "inactive" && u.ActiveState != "failed" {
+			return ErrPendingActive
+		}
+		_, isRetired := slices.BinarySearch(retired, u.Name)
+		if committed && isRetired && (u.LoadState != "not-found" || mountBusy(u)) {
+			return ErrConflict
+		}
+	}
+	if recoverErr := r.recover(ctx); recoverErr != nil {
+		return recoverErr
+	}
+	r.recovering, r.quiescent = false, false
+	_, err = r.publisher.State(ctx)
+	return err
 }

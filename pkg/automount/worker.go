@@ -2,9 +2,10 @@ package automount
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -167,6 +168,14 @@ type heldSession struct{ Session }
 // through compilation and publication.
 func (s heldSession) Close() {}
 
+type workerCycle struct {
+	reader    *Reader
+	revision  uint64
+	session   Session
+	interval  time.Duration
+	recovered bool
+}
+
 func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
 	defer close(w.done)
 	defer func() {
@@ -179,11 +188,9 @@ func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
 		}
 		w.mu.Unlock()
 	}()
-	var reader *Reader
-	var revision uint64
-	var session Session
-	interval, backoff := 5*time.Minute, time.Second
-	scheduled, recovered := true, false
+	cycle := workerCycle{interval: 5 * time.Minute}
+	backoff := time.Second
+	scheduled := true
 	for ctx.Err() == nil {
 		changes := w.deps.Changes()
 		started := time.Now()
@@ -192,122 +199,9 @@ func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
 		w.status.LastAttempt, w.status.NextRetry = started, time.Time{}
 		w.status.State, w.status.Error = "syncing", ""
 		w.mu.Unlock()
-		result, err := func() (ReconcileResult, error) {
-			cycle, cancel := context.WithTimeout(ctx, CycleTimeout+LifecycleTimeout)
-			defer cancel()
-			if !recovered {
-				result, err := backend.Recover(cycle)
-				if err != nil {
-					return result, err
-				}
-				recovered = true
-				w.record(result)
-				if result.RecoveryRequired {
-					recovered = false
-				}
-			}
-			lease, err := w.deps.Borrow(cycle)
-			if err != nil {
-				return ReconcileResult{}, err
-			}
-			if lease == nil || lease.Context == nil || lease.Config == nil || lease.Borrow == nil || lease.Close == nil || lease.Publish == nil {
-				if lease != nil && lease.Close != nil {
-					lease.Close()
-				}
-				return ReconcileResult{}, ErrSession
-			}
-			defer lease.Close()
-			stop := context.AfterFunc(lease.Context, cancel)
-			defer stop()
-			if lease.Context.Err() != nil {
-				return ReconcileResult{}, ErrSession
-			}
-			policy, err := lease.Config.EffectiveAutomountSync()
-			if err != nil || !policy.Enabled {
-				return ReconcileResult{}, errors.Join(ErrPolicy, err)
-			}
-			interval = policy.RefreshInterval
-			session, err = lease.Borrow(cycle)
-			if err != nil {
-				if session != nil {
-					session.Close()
-				}
-				return ReconcileResult{}, err
-			}
-			if session == nil {
-				return ReconcileResult{}, ErrSession
-			}
-			defer session.Close()
-			if reader == nil || revision != lease.Revision {
-				reader, err = NewReader(lease.Config, func(context.Context) (Session, error) { return heldSession{session}, nil })
-				if err != nil {
-					return ReconcileResult{}, err
-				}
-				revision = lease.Revision
-				backend.SetReader(reader)
-			}
-			w.mu.Lock()
-			w.status.Generation = revision
-			w.mu.Unlock()
-			snapshot, err := reader.Read(cycle)
-			if err != nil {
-				return ReconcileResult{}, err
-			}
-			compiler, err := NewCompiler(lease.Config, nil, w.deps.ProtectedPaths...)
-			if err != nil {
-				return ReconcileResult{}, err
-			}
-			compilation, err := compiler.Compile(cycle, snapshot)
-			if err != nil {
-				return ReconcileResult{}, err
-			}
-			generation, err := compiler.Render(cycle, compilation)
-			if err != nil {
-				return ReconcileResult{}, err
-			}
-			w.mu.Lock()
-			w.status.Maps, w.status.Entries = len(snapshot.Maps), 0
-			for _, m := range snapshot.Maps {
-				w.status.Entries += len(m.Entries)
-			}
-			w.status.Unreferenced, w.status.Units = len(compilation.Unreferenced), len(generation.Files)
-			w.mu.Unlock()
-			var result ReconcileResult
-			err = lease.Publish(cycle, func(ctx context.Context) error {
-				if !session.Current() || lease.Context.Err() != nil {
-					return ErrSession
-				}
-				var operationErr error
-				result, operationErr = backend.Reconcile(ctx, generation, snapshot, scheduled)
-				return operationErr
-			})
-			return result, err
-		}()
+		result, err := w.runCycle(ctx, backend, &cycle, scheduled)
 		w.record(result)
-		w.mu.Lock()
-		w.status.LastDurationSeconds = time.Since(started).Seconds()
-		wait := interval
-		if err != nil {
-			w.status.Error = workerError(err)
-			if result.State == "" {
-				w.status.State = "degraded"
-			}
-			if reader != nil && !errors.Is(err, ErrPendingConfirmation) {
-				reader.ResetRemovalEvidence()
-			}
-			if !errors.Is(err, ErrPendingConfirmation) && !errors.Is(err, ErrPendingActive) {
-				w.status.Failures++
-				wait = backoff
-				backoff = min(backoff*2, interval)
-			}
-		} else {
-			backoff = time.Second
-			w.status.LastSuccess = time.Now()
-		}
-		// Jitter is bounded to +/-10%, including failures.
-		wait = time.Duration(float64(wait) * (0.9 + 0.2*rand.Float64()))
-		w.status.NextRetry = time.Now().Add(wait)
-		w.mu.Unlock()
+		wait := w.scheduleRetry(started, result, err, cycle.reader, cycle.interval, &backoff)
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
@@ -320,6 +214,163 @@ func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
 		}
 		timer.Stop()
 	}
+}
+
+func (w *Worker) runCycle(ctx context.Context, backend WorkerBackend, cycle *workerCycle, scheduled bool) (ReconcileResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, CycleTimeout+LifecycleTimeout)
+	defer cancel()
+	if !cycle.recovered {
+		result, err := backend.Recover(ctx)
+		if err != nil {
+			return result, &operationError{"recover worker publication", err}
+		}
+		cycle.recovered = !result.RecoveryRequired
+		w.record(result)
+	}
+	lease, err := w.deps.Borrow(ctx)
+	if err != nil {
+		return ReconcileResult{}, err
+	}
+	if !validCycleLease(lease) {
+		if lease != nil && lease.Close != nil {
+			lease.Close()
+		}
+		return ReconcileResult{}, ErrSession
+	}
+	defer lease.Close()
+	stop := context.AfterFunc(lease.Context, cancel)
+	defer stop()
+	if lease.Context.Err() != nil {
+		return ReconcileResult{}, ErrSession
+	}
+	return w.reconcileCycle(ctx, backend, cycle, lease, scheduled)
+}
+
+func validCycleLease(lease *CycleLease) bool {
+	return lease != nil && lease.Context != nil && lease.Config != nil && lease.Borrow != nil && lease.Close != nil && lease.Publish != nil
+}
+
+func (w *Worker) reconcileCycle(ctx context.Context, backend WorkerBackend, cycle *workerCycle, lease *CycleLease, scheduled bool) (ReconcileResult, error) {
+	policy, err := lease.Config.EffectiveAutomountSync()
+	if err != nil || !policy.Enabled {
+		return ReconcileResult{}, errors.Join(ErrPolicy, err)
+	}
+	cycle.interval = policy.RefreshInterval
+	cycle.session, err = lease.Borrow(ctx)
+	if err != nil {
+		if cycle.session != nil {
+			cycle.session.Close()
+		}
+		return ReconcileResult{}, err
+	}
+	session := cycle.session
+	if session == nil {
+		return ReconcileResult{}, ErrSession
+	}
+	defer session.Close()
+	if readerErr := cycle.ensureReader(backend, lease); readerErr != nil {
+		return ReconcileResult{}, readerErr
+	}
+	w.mu.Lock()
+	w.status.Generation = cycle.revision
+	w.mu.Unlock()
+	snapshot, generation, err := w.compileCycle(ctx, cycle.reader, lease.Config)
+	if err != nil {
+		return ReconcileResult{}, err
+	}
+	var result ReconcileResult
+	err = lease.Publish(ctx, func(ctx context.Context) error {
+		if !session.Current() || lease.Context.Err() != nil {
+			return ErrSession
+		}
+		var reconcileErr error
+		result, reconcileErr = backend.Reconcile(ctx, generation, snapshot, scheduled)
+		if reconcileErr != nil {
+			return &operationError{"reconcile worker publication", reconcileErr}
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (c *workerCycle) ensureReader(backend WorkerBackend, lease *CycleLease) error {
+	if c.reader != nil && c.revision == lease.Revision {
+		return nil
+	}
+	var err error
+	c.reader, err = NewReader(lease.Config, func(context.Context) (Session, error) {
+		return heldSession{c.session}, nil
+	})
+	if err != nil {
+		return err
+	}
+	c.revision = lease.Revision
+	backend.SetReader(c.reader)
+	return nil
+}
+
+func (w *Worker) compileCycle(ctx context.Context, reader *Reader, cfg *config.Config) (*Snapshot, *Generation, error) {
+	snapshot, err := reader.Read(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	compiler, err := NewCompiler(cfg, nil, w.deps.ProtectedPaths...)
+	if err != nil {
+		return nil, nil, err
+	}
+	compilation, err := compiler.Compile(ctx, snapshot)
+	if err != nil {
+		return nil, nil, err
+	}
+	generation, err := compiler.Render(ctx, compilation)
+	if err != nil {
+		return nil, nil, err
+	}
+	w.mu.Lock()
+	w.status.Maps, w.status.Entries = len(snapshot.Maps), 0
+	for _, m := range snapshot.Maps {
+		w.status.Entries += len(m.Entries)
+	}
+	w.status.Unreferenced, w.status.Units = len(compilation.Unreferenced), len(generation.Files)
+	w.mu.Unlock()
+	return snapshot, generation, nil
+}
+
+func (w *Worker) scheduleRetry(started time.Time, result ReconcileResult, err error, reader *Reader, interval time.Duration, backoff *time.Duration) time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.status.LastDurationSeconds = time.Since(started).Seconds()
+	wait := interval
+	switch err {
+	case nil:
+		*backoff = time.Second
+		w.status.LastSuccess = time.Now()
+	default:
+		w.status.Error = workerError(err)
+		if result.State == "" {
+			w.status.State = "degraded"
+		}
+		pendingConfirmation := errors.Is(err, ErrPendingConfirmation)
+		if reader != nil && !pendingConfirmation {
+			reader.ResetRemovalEvidence()
+		}
+		if !pendingConfirmation && !errors.Is(err, ErrPendingActive) {
+			w.status.Failures++
+			wait = *backoff
+			*backoff = min(*backoff*2, interval)
+		}
+	}
+	wait = jitterRetry(wait)
+	w.status.NextRetry = time.Now().Add(wait)
+	return wait
+}
+
+// Jitter is bounded to +/-10%, including failures.
+func jitterRetry(wait time.Duration) time.Duration {
+	var random [8]byte
+	rand.Read(random[:])
+	fraction := float64(binary.LittleEndian.Uint64(random[:])>>11) / (1 << 53)
+	return time.Duration(float64(wait) * (0.9 + 0.2*fraction))
 }
 
 func hashText(h [32]byte) string {
@@ -352,25 +403,29 @@ func (w *Worker) record(r ReconcileResult) {
 	w.status.PublicationDurationSeconds += r.PublicationDuration.Seconds()
 	w.status.ReloadDurationSeconds += r.ReloadDuration.Seconds()
 	if r.Observed != nil {
-		w.status.Mounts, w.status.Automounts = HealthCounts{}, HealthCounts{}
-		for _, u := range r.Observed {
-			count := &w.status.Mounts
-			if strings.HasSuffix(u.Name, ".automount") {
-				count = &w.status.Automounts
-			}
-			switch u.ActiveState {
-			case "active":
-				count.Active++
-			case "inactive":
-				count.Inactive++
-			case "failed":
-				count.Failed++
-			default:
-				count.Transitioning++
-			}
-			if u.JobID != 0 {
-				count.Jobs++
-			}
+		w.recordObserved(r.Observed)
+	}
+}
+
+func (w *Worker) recordObserved(observed []UnitHealth) {
+	w.status.Mounts, w.status.Automounts = HealthCounts{}, HealthCounts{}
+	for _, u := range observed {
+		count := &w.status.Mounts
+		if strings.HasSuffix(u.Name, ".automount") {
+			count = &w.status.Automounts
+		}
+		switch u.ActiveState {
+		case "active":
+			count.Active++
+		case "inactive":
+			count.Inactive++
+		case "failed":
+			count.Failed++
+		default:
+			count.Transitioning++
+		}
+		if u.JobID != 0 {
+			count.Jobs++
 		}
 	}
 }

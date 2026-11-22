@@ -3,6 +3,7 @@ package windowsjoin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"unsafe"
@@ -43,7 +44,7 @@ func localHostName(format uint32) (string, error) {
 	var buffer [256]uint16
 	length := uint32(len(buffer))
 	if err := windows.GetComputerNameEx(format, &buffer[0], &length); err != nil {
-		return "", err
+		return "", fmt.Errorf("query computer name: %w", err)
 	}
 	if length == 0 || length >= uint32(len(buffer)) {
 		return "", errors.New("Windows host identity is unavailable")
@@ -55,7 +56,7 @@ func hostNames(domain string) (_ string, _ string, err error) {
 	var joinedName *uint16
 	var status uint32
 	if joinInfoErr := windows.NetGetJoinInformation(nil, &joinedName, &status); joinInfoErr != nil {
-		return "", "", joinInfoErr
+		return "", "", fmt.Errorf("query computer domain membership: %w", joinInfoErr)
 	}
 	defer func() { err = errors.Join(err, windows.NetApiBufferFree((*byte)(unsafe.Pointer(joinedName)))) }()
 	if status != 3 {
@@ -69,7 +70,7 @@ func hostNames(domain string) (_ string, _ string, err error) {
 	var info *primaryDomainInfo
 	code, _, _ := api.NewProc("DsRoleGetPrimaryDomainInformation").Call(0, 1, uintptr(unsafe.Pointer(&info)))
 	if code != 0 {
-		return "", "", windows.Errno(code)
+		return "", "", fmt.Errorf("query computer primary domain role: %w", windows.Errno(code))
 	}
 	if info == nil {
 		return "", "", errors.New("Windows primary-domain information is unavailable")
@@ -106,7 +107,7 @@ func ValidateWindowsOptions(o Options) (Plan, error) {
 	for _, path := range []string{o.Keytab, o.OwnershipRecord, o.CAFile} {
 		if path != "" {
 			if err := windowsplatform.ValidateLocalPath(path); err != nil {
-				return Plan{}, err
+				return Plan{}, fmt.Errorf("validate join output path: %w", err)
 			}
 		}
 	}

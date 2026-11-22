@@ -3,7 +3,9 @@ package ldapproxy
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
+	"math"
 	"slices"
 
 	"github.com/go-ldap/ldap/v3"
@@ -30,7 +32,11 @@ func pageControl(body []byte) (*PageRequest, error) {
 			return nil, err
 		}
 	}
-	value, rest, err := expected(rest, 4)
+	return decodePageValue(rest)
+}
+
+func decodePageValue(body []byte) (*PageRequest, error) {
+	value, rest, err := expected(body, 4)
 	if err != nil || len(rest) != 0 {
 		return nil, errors.New("invalid paging value")
 	}
@@ -40,7 +46,7 @@ func pageControl(body []byte) (*PageRequest, error) {
 	}
 	size, value, err := expected(value, 2)
 	limit, sizeErr := integer(size)
-	if err != nil || sizeErr != nil || limit > 5000 {
+	if err != nil || sizeErr != nil || limit < 0 || limit > 5000 {
 		return nil, denied(11, "paging size exceeds policy limit")
 	}
 	cookie, rest, err := expected(value, 4)
@@ -58,23 +64,32 @@ func queryKey(q Query) [32]byte {
 	}
 	// Fields are length-framed to prevent ambiguous concatenation.
 	var body []byte
-	add := func(value []byte) {
-		size := uint32(len(value))
-		body = append(body, byte(size>>24), byte(size>>16), byte(size>>8), byte(size))
+	add := func(value []byte) bool {
+		size := int64(len(value))
+		if size > math.MaxUint32 || size < 0 {
+			return false
+		}
+		body = binary.BigEndian.AppendUint32(body, uint32(size))
 		body = append(body, value...)
+		return true
 	}
-	add([]byte(request.BaseDN))
-	add(q.Filter)
-	add([]byte{byte(q.Scope), byte(q.Deref), byte(q.Size >> 8), byte(q.Size), byte(q.Time)})
+	if !add([]byte(request.BaseDN)) || !add(q.Filter) {
+		return [32]byte{}
+	}
+	// Keep the existing query-key format: one octet per field except size.
+	body = append(body, 0, 0, 0, 5,
+		byte(q.Scope&0xff), byte(q.Deref&0xff), byte(q.Size>>8&0xff), byte(q.Size&0xff), byte(q.Time&0xff))
+	var typesOnly byte
 	if q.TypesOnly {
-		add([]byte{1})
-	} else {
-		add([]byte{0})
+		typesOnly = 1
 	}
+	body = append(body, 0, 0, 0, 1, typesOnly)
 	attrs := slices.Clone(q.Attributes)
 	slices.Sort(attrs)
 	for _, attr := range attrs {
-		add([]byte(attr))
+		if !add([]byte(attr)) {
+			return [32]byte{}
+		}
 	}
 	return sha256.Sum256(body)
 }

@@ -173,7 +173,7 @@ func TestPublisherLostJournalAndGenesisManifest(t *testing.T) {
 
 func TestPublisherIndependentProcessLock(t *testing.T) {
 	if root := os.Getenv("ADBIND_TEST_AUTOMOUNT_LOCK_ROOT"); root != "" {
-		paths := publisherPaths{root: root, state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab", uid: uint32(os.Geteuid())}
+		paths := publisherPaths{root: root, state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab", uid: fixtureUID(t)}
 		deps := PublisherDependencies{Guard: PublicationGuardFunc(func(context.Context, PublicationChanges) error { return nil })}
 		p, err := openPublisherPaths(t.Context(), deps, paths)
 		if p != nil || !errors.Is(err, ErrPublisherBusy) {

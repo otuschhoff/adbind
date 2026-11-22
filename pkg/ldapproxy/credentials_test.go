@@ -190,7 +190,7 @@ func TestCredentialStoreCapsWipingAliasesAndFences(t *testing.T) {
 		return match
 	}
 	first := put("one")
-	oldSecret := store.records[first.token.key].Value.(*credentialRecord).password
+	oldSecret, _ := retainedCredential(t, store, first.token)
 	put("two")
 	if _, ok := store.match("ONE", []byte("password"), "generation"); ok {
 		t.Fatal("password case was normalized")
@@ -217,7 +217,7 @@ func TestCredentialStoreCapsWipingAliasesAndFences(t *testing.T) {
 	}
 	revision = store.revisionFor("generation")
 	last := put("last")
-	lastSecret := store.records[last.token.key].Value.(*credentialRecord).password
+	lastSecret, _ := retainedCredential(t, store, last.token)
 	store.close()
 	if !bytes.Equal(lastSecret, make([]byte, len(lastSecret))) || store.snapshot("generation").Bytes != 0 {
 		t.Fatal("shutdown did not wipe credentials")

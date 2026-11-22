@@ -89,11 +89,23 @@ func (s *sessionFixture) pageResult(controls []ldap.Control) (*ldap.SearchResult
 	if uint64(page.PagingSize) < uint64(end-offset) {
 		end = offset + int(page.PagingSize)
 	}
-	response := ldap.NewControlPaging(uint32(len(s.entries)))
+	count, err := fixturePagingCount(len(s.entries))
+	if err != nil {
+		return nil, err
+	}
+	response := ldap.NewControlPaging(count)
 	if end < len(s.entries) {
 		response.Cookie = []byte(strconv.Itoa(end))
 	}
+
 	return &ldap.SearchResult{Entries: s.entries[offset:end], Controls: []ldap.Control{response}}, nil
+}
+
+func fixturePagingCount(count int) (uint32, error) {
+	if count < 0 || int64(count) > 1<<32-1 {
+		return 0, fmt.Errorf("invalid LDAP fixture result count %d", count)
+	}
+	return uint32(count), nil
 }
 
 func TestFixtureSessionRejectsMalformedPaging(t *testing.T) {

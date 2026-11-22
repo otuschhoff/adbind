@@ -38,15 +38,16 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
 		}
-		if isNoSuchUserAuthError(err) {
+		switch {
+		case isNoSuchUserAuthError(err):
 			resp.StructVersion = 0
 			setPamAuthResponseData(resp, 0xC0000064, 10, "NT_STATUS_NO_SUCH_USER", "The specified account does not exist.")
 			setPamAuthAuthoritative(resp, 1)
-		} else if isWrongPasswordAuthError(err) {
+		case isWrongPasswordAuthError(err):
 			resp.StructVersion = 0
 			setPamAuthResponseData(resp, 0xC000006A, 7, "NT_STATUS_WRONG_PASSWORD", "When trying to update a password, this return status indicates that the value provided as the current password is not correct.")
 			setPamAuthAuthoritative(resp, 1)
-		} else {
+		default:
 			setPamAuthResponseData(resp, 1, 1, "NT_STATUS_LOGON_FAILURE", "Logon failure")
 		}
 		return resp, err
@@ -381,20 +382,7 @@ func (h *Handler) buildPamAuthExtraEntries(username string) ([]string, error) {
 		return nil, fmt.Errorf("empty username")
 	}
 
-	userSID := ""
-	if userInfo, err := h.getUserByName(username); err == nil && userInfo != nil {
-		userSID = strings.TrimSpace(userInfo.SID)
-	}
-	if userSID == "" && h.ldapClient != nil {
-		if userInfo, err := h.ldapClient.GetUserByName(username); err == nil && userInfo != nil {
-			userSID = strings.TrimSpace(userInfo.SID)
-		}
-	}
-	if userSID == "" {
-		if lookedUpSID, _, err := h.lookupName(username); err == nil {
-			userSID = strings.TrimSpace(lookedUpSID)
-		}
-	}
+	userSID := h.pamAuthUserSID(username)
 	if userSID == "" {
 		return nil, fmt.Errorf("no SID found for user %s", username)
 	}
@@ -418,6 +406,25 @@ func (h *Handler) buildPamAuthExtraEntries(username string) ([]string, error) {
 	return formatPamAuthTokenEntries(userSID, sids, aliasSet), nil
 }
 
+func (h *Handler) pamAuthUserSID(username string) string {
+	if userInfo, err := h.getUserByName(username); err == nil && userInfo != nil {
+		if sid := strings.TrimSpace(userInfo.SID); sid != "" {
+			return sid
+		}
+	}
+	if h.ldapClient != nil {
+		if userInfo, err := h.ldapClient.GetUserByName(username); err == nil && userInfo != nil {
+			if sid := strings.TrimSpace(userInfo.SID); sid != "" {
+				return sid
+			}
+		}
+	}
+	if sid, _, err := h.lookupName(username); err == nil {
+		return strings.TrimSpace(sid)
+	}
+	return ""
+}
+
 func formatPamAuthExtraData(entries []string) []byte {
 	if len(entries) == 0 {
 		return nil
@@ -431,9 +438,6 @@ func formatPamAuthTokenEntries(userSID string, sids []string, aliasSet map[strin
 	}
 	userRID, hasUserRID := sidRID(userSID)
 	userDomain, hasUserDomain := sidDomain(userSID)
-	if aliasSet == nil {
-		aliasSet = make(map[string]struct{})
-	}
 	seen := make(map[string]struct{}, len(sids))
 	entries := make([]string, 0, len(sids))
 	for _, token := range sids {
@@ -443,27 +447,17 @@ func formatPamAuthTokenEntries(userSID string, sids []string, aliasSet map[strin
 			continue
 		}
 
-		if !hasExplicitAttr {
-			attr = 0x00000007
-			if _, isAlias := aliasSet[principal]; isAlias {
-				attr = 0x20000007
-			}
-		}
+		attr = pamAuthTokenAttributes(principal, attr, hasExplicitAttr, aliasSet)
 
 		rid, hasRID := sidRID(principal)
-		if hasRID {
-			if hasUserRID && rid == userRID {
-				continue
-			}
-			if rid == 545 && (attr&0x20000000) != 0 {
-				continue
-			}
+		isUserRID := hasUserRID && rid == userRID
+		isBuiltinUsersAlias := rid == 545 && attr&0x20000000 != 0
+		if hasRID && (isUserRID || isBuiltinUsersAlias) {
+			continue
 		}
 
-		if rid, ok := sidRID(principal); ok {
-			if domain, hasDomain := sidDomain(principal); hasUserDomain && hasDomain && strings.EqualFold(domain, userDomain) {
-				principal = fmt.Sprintf("0x%08X", rid)
-			}
+		if hasRID && hasUserDomain {
+			principal = shortenPamAuthTokenSID(principal, userDomain, rid)
 		}
 
 		entry := fmt.Sprintf("%s:0x%08X", principal, attr)
@@ -475,6 +469,23 @@ func formatPamAuthTokenEntries(userSID string, sids []string, aliasSet map[strin
 	}
 
 	return entries
+}
+
+func shortenPamAuthTokenSID(principal, userDomain string, rid uint32) string {
+	if domain, ok := sidDomain(principal); ok && strings.EqualFold(domain, userDomain) {
+		return fmt.Sprintf("0x%08X", rid)
+	}
+	return principal
+}
+
+func pamAuthTokenAttributes(principal string, attr uint32, explicit bool, aliases map[string]struct{}) uint32 {
+	if explicit {
+		return attr
+	}
+	if _, isAlias := aliases[principal]; isAlias {
+		return 0x20000007
+	}
+	return 0x00000007
 }
 
 func parsePamAuthTokenEntry(raw string) (string, uint32, bool) {

@@ -31,7 +31,7 @@ func TestPasswdReplyWireLayout(t *testing.T) {
 		enumeration bool
 	}{
 		{name: "name", call: (*Handler).handleGetPwNam, req: protocol.WinbinddRequest{CommandData: name}, marker: 'x'},
-		{name: "uid", call: (*Handler).handleGetPwUid, req: protocol.WinbinddRequest{UID: 1001}, marker: 'x'},
+		{name: "uid", call: (*Handler).handleGetPwUID, req: protocol.WinbinddRequest{UID: 1001}, marker: 'x'},
 		{name: "sid", call: (*Handler).handleGetPwSid, req: protocol.WinbinddRequest{CommandData: sid}, marker: '*'},
 		{name: "enumeration", call: (*Handler).handleGetPwEnt, marker: 'x', enumeration: true},
 	} {

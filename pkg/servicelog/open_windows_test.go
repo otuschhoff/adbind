@@ -2,6 +2,7 @@ package servicelog
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,7 +41,7 @@ func TestNativeReadDriveRootAndWriterSharing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read handle did not coexist with writer: %v", err)
 	}
-	defer reader.Close()
+	defer closeReadFixture(t, reader)
 	var written uint32
 	if err := windows.WriteFile(writer, []byte("data"), &written, nil); err != nil || written != 4 {
 		t.Fatalf("reader blocked writer: %d %v", written, err)
@@ -64,7 +65,7 @@ func TestNativeReadRejectsHardlinksAndReparseAncestors(t *testing.T) {
 	}
 	if reader, err := openRead(hardlink, false); !errors.Is(err, ErrUnsafe) {
 		if reader != nil {
-			reader.Close()
+			closeReadFixture(t, reader)
 		}
 		t.Fatalf("hardlink accepted: %v", err)
 	}
@@ -81,7 +82,7 @@ func TestNativeReadRejectsHardlinksAndReparseAncestors(t *testing.T) {
 	}
 	if reader, err := openRead(filepath.Join(link, filepath.Base(path)), false); !errors.Is(err, ErrUnsafe) {
 		if reader != nil {
-			reader.Close()
+			closeReadFixture(t, reader)
 		}
 		t.Fatalf("ancestor reparse point accepted: %v", err)
 	}
@@ -93,8 +94,15 @@ func TestNativeReadRejectsHardlinksAndReparseAncestors(t *testing.T) {
 	}
 	if reader, err := openRead(link, false); !errors.Is(err, ErrUnsafe) {
 		if reader != nil {
-			reader.Close()
+			closeReadFixture(t, reader)
 		}
 		t.Fatalf("file reparse point accepted: %v", err)
+	}
+}
+
+func closeReadFixture(t *testing.T, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil {
+		t.Error(err)
 	}
 }

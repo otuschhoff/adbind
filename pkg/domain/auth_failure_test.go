@@ -21,12 +21,12 @@ func TestAuthenticationAlreadyDoneKeepsContextCause(t *testing.T) {
 	t.Run("canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancelCause(t.Context())
 		cancel(cause)
-		checkAuthenticationContext(t, d, ctx, cause)
+		checkAuthenticationContext(ctx, t, d, cause)
 	})
 	t.Run("expired", func(t *testing.T) {
 		ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
 		defer cancel()
-		checkAuthenticationContext(t, d, ctx, cause)
+		checkAuthenticationContext(ctx, t, d, cause)
 	})
 }
 
@@ -48,7 +48,7 @@ func TestAuthenticationCanceledDuringRecovery(t *testing.T) {
 		cancel(cause)
 		return nil, ctx.Err()
 	}
-	checkAuthenticationContext(t, d, ctx, cause)
+	checkAuthenticationContext(ctx, t, d, cause)
 	if recoveries != 1 || len(d.ldapBorrowers) != 0 {
 		t.Fatalf("recovery attempts=%d leases=%d, want one recovery and no leases", recoveries, len(d.ldapBorrowers))
 	}
@@ -57,7 +57,7 @@ func TestAuthenticationCanceledDuringRecovery(t *testing.T) {
 	}
 }
 
-func checkAuthenticationContext(t *testing.T, d *Domain, ctx context.Context, cause error) {
+func checkAuthenticationContext(ctx context.Context, t *testing.T, d *Domain, cause error) {
 	t.Helper()
 	err := d.WithContext(ctx).AuthenticateUser("fixture-user", "fixture-password")
 	if !errors.Is(err, ctx.Err()) || !errors.Is(err, cause) || ldap.IsErrorWithCode(err, ldap.LDAPResultUnavailable) {

@@ -141,6 +141,24 @@ func sinkErrorCode(err error) string {
 // NewDispatcher validates queue bounds and sink names before starting workers.
 // It accepts one to eight sinks and requires a local sink if opts.RequireLocal is set.
 func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, error) {
+	opts = dispatcherDefaults(opts)
+	if err := validateDispatcher(opts, specs); err != nil {
+		return nil, err
+	}
+	if opts.Instance == "" {
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return nil, fmt.Errorf("generate logging service instance: %w", err)
+		}
+		opts.Instance = hex.EncodeToString(id[:])
+	}
+	if len(opts.Instance) > 128 || sensitiveText(opts.Instance) {
+		return nil, errors.New("invalid logging service instance identifier")
+	}
+	return startDispatcher(opts, specs), nil
+}
+
+func dispatcherDefaults(opts DispatcherOptions) DispatcherOptions {
 	if opts.MaxQueueEvents == 0 {
 		opts.MaxQueueEvents = 1024
 	}
@@ -156,31 +174,29 @@ func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, erro
 	if opts.RetryMax == 0 {
 		opts.RetryMax = 60 * time.Second
 	}
+	return opts
+}
+
+func validateDispatcher(opts DispatcherOptions, specs []SinkSpec) error {
 	if opts.MaxQueueEvents < 1 || opts.MaxQueueEvents > 65536 || opts.MaxQueueBytes < MaxEventBytes || opts.MaxQueueBytes > 64<<20 ||
 		opts.WriteTimeout < time.Millisecond || opts.WriteTimeout > 30*time.Second || opts.RetryMin < time.Millisecond ||
 		opts.RetryMax < opts.RetryMin || opts.RetryMax > 60*time.Second || len(specs) == 0 || len(specs) > 8 {
-		return nil, errors.New("invalid logging dispatcher bounds")
+		return errors.New("invalid logging dispatcher bounds")
 	}
 	local, names := false, make(map[string]bool)
 	for _, spec := range specs {
 		if spec.Sink == nil || safeCode(spec.Name) != spec.Name || spec.Name == "" || names[spec.Name] {
-			return nil, errors.New("invalid or duplicate logging sink")
+			return errors.New("invalid or duplicate logging sink")
 		}
 		local, names[spec.Name] = local || spec.Local, true
 	}
 	if opts.RequireLocal && !local {
-		return nil, errors.New("logging requires a working local diagnostic sink")
+		return errors.New("logging requires a working local diagnostic sink")
 	}
-	if opts.Instance == "" {
-		var id [16]byte
-		if _, err := rand.Read(id[:]); err != nil {
-			return nil, fmt.Errorf("generate logging service instance: %w", err)
-		}
-		opts.Instance = hex.EncodeToString(id[:])
-	}
-	if len(opts.Instance) > 128 || sensitiveText(opts.Instance) {
-		return nil, errors.New("invalid logging service instance identifier")
-	}
+	return nil
+}
+
+func startDispatcher(opts DispatcherOptions, specs []SinkSpec) *Dispatcher {
 	d := &Dispatcher{opts: opts, emergency: make(chan Event, 16), done: make(chan struct{}), stop: make(chan struct{})}
 	d.generation.Store(opts.Generation)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -215,7 +231,7 @@ func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, erro
 		d.cancel()
 		close(d.done)
 	}()
-	return d, nil
+	return d
 }
 
 func (d *Dispatcher) emergencyEvent(event Event) {
@@ -232,27 +248,32 @@ func (d *Dispatcher) emergencyEvent(event Event) {
 		return
 	}
 	if !d.closed {
-		record, err := EncodeEvent(event)
-		if err != nil {
-			d.rejected++
-		} else {
-			for _, w := range d.workers {
-				if !w.spec.Local || w.spec.Name == event.Endpoint {
-					continue
-				}
-				w.mu.Lock()
-				healthy := w.health.State == "healthy"
-				w.mu.Unlock()
-				if healthy {
-					w.enqueue(record)
-				}
-			}
-		}
+		d.enqueueLocalEmergency(event)
 	}
 	select {
 	case d.emergency <- event:
 	default:
 		d.emDropped++
+	}
+}
+
+// enqueueLocalEmergency is called with d.mu held.
+func (d *Dispatcher) enqueueLocalEmergency(event Event) {
+	record, err := EncodeEvent(event)
+	if err != nil {
+		d.rejected++
+		return
+	}
+	for _, w := range d.workers {
+		if !w.spec.Local || w.spec.Name == event.Endpoint {
+			continue
+		}
+		w.mu.Lock()
+		healthy := w.health.State == "healthy"
+		w.mu.Unlock()
+		if healthy {
+			w.enqueue(record)
+		}
 	}
 }
 
@@ -305,13 +326,7 @@ func (w *sinkWorker) enqueue(record Record) bool {
 	size := int64(len(record.Line))
 	accepted := false
 	for len(w.queue) >= opts.MaxQueueEvents || w.health.QueueBytes+size > opts.MaxQueueBytes {
-		victim := -1
-		for i, candidate := range w.queue {
-			if candidate.Event.Severity > record.Event.Severity &&
-				(victim < 0 || candidate.Event.Severity > w.queue[victim].Event.Severity) {
-				victim = i
-			}
-		}
+		victim := leastUrgent(w.queue, record.Event.Severity)
 		if victim < 0 {
 			break
 		}
@@ -337,6 +352,16 @@ func (w *sinkWorker) enqueue(record Record) bool {
 		w.health.State, w.health.LastErrorCode = "degraded", "queue_full"
 	}
 	return accepted
+}
+
+func leastUrgent(queue []Record, incoming Severity) int {
+	victim := -1
+	for i, candidate := range queue {
+		if candidate.Event.Severity > incoming {
+			victim, incoming = i, candidate.Event.Severity
+		}
+	}
+	return victim
 }
 
 // Snapshot copies the current dispatcher and worker health without flushing queues.
@@ -408,7 +433,7 @@ func (w *sinkWorker) write(ctx context.Context, record Record) error {
 		<-timerDone
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("write log record to sink %s: %w", w.spec.Name, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("complete logging sink write: %w", err)

@@ -36,28 +36,6 @@ func newSocketConversationRecorder(dir string, conn net.Conn) (*socketConversati
 	return rec, nil
 }
 
-func sanitizeRecorderToken(value string) string {
-	if value == "" {
-		return "unknown"
-	}
-	var b strings.Builder
-	for _, r := range value {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	clean := strings.Trim(b.String(), "._-")
-	if clean == "" {
-		clean = "unknown"
-	}
-	if len(clean) > 64 {
-		clean = clean[:64]
-	}
-	return clean
-}
-
 func (r *socketConversationRecorder) writeHeader(conn net.Conn) error {
 	if r == nil || r.file == nil {
 		return nil

@@ -171,6 +171,58 @@ func (d *Domain) refreshDomainInfo(ctx context.Context, siteInterval time.Durati
 	wg.Wait()
 }
 
+func (d *Domain) refreshDomainInfoForest(ctx context.Context, client *ldapclient.ADClient, key string, target domainInfoTarget) {
+	forest, err := client.GetForestName()
+	if err != nil {
+		return
+	}
+	if !target.joined && (forest == "" || !strings.HasSuffix(strings.ToLower(target.domain), strings.ToLower(forest))) {
+		forest = target.domain
+	}
+	if forest == "" {
+		return
+	}
+	d.updateDomainInfo(ctx, key, func(info *DomainInfo) {
+		info.Forest = forest
+		info.ForestFetched = true
+	})
+}
+
+func detectDomainInfoSite(ctx context.Context, client *ldapclient.ADClient, enableCLDAP bool) (string, string, bool) {
+	matchedIP := ""
+	if enableCLDAP {
+		site, localAddr := detectDomainInfoCLDAPSite(client)
+		if ctx.Err() != nil {
+			return "", "", true
+		}
+		if site != "" {
+			return site, localAddr, false
+		}
+		matchedIP = localAddr
+	}
+	ip, err := netutil.GetLocalIPv4()
+	if err != nil {
+		return "", matchedIP, false
+	}
+	site, err := client.DetectClientSiteBySubnet(ip)
+	if err != nil {
+		return "", matchedIP, false
+	}
+	return site, ip.String(), false
+}
+
+func detectDomainInfoCLDAPSite(client *ldapclient.ADClient) (string, string) {
+	localAddr := ""
+	if localIP, err := netutil.GetLocalIPv4(); err == nil {
+		localAddr = localIP.String()
+	}
+	_, site, err := client.GetClientSiteWithFallback(localAddr)
+	if err != nil {
+		return "", ""
+	}
+	return site, localAddr
+}
+
 func (d *Domain) refreshDomainInfoForDomain(ctx context.Context, client *ldapclient.ADClient, target domainInfoTarget, siteInterval time.Duration, enableCLDAP bool) {
 	if ctx.Err() != nil {
 		return
@@ -199,26 +251,7 @@ func (d *Domain) refreshDomainInfoForDomain(ctx context.Context, client *ldapcli
 	}
 
 	if !snapshot.ForestFetched {
-		forest := ""
-		if target.joined {
-			if localForest, err := client.GetForestName(); err == nil {
-				forest = localForest
-			}
-		} else {
-			if localForest, err := client.GetForestName(); err == nil {
-				if localForest != "" && strings.HasSuffix(strings.ToLower(target.domain), strings.ToLower(localForest)) {
-					forest = localForest
-				} else {
-					forest = target.domain
-				}
-			}
-		}
-		if forest != "" {
-			d.updateDomainInfo(ctx, key, func(info *DomainInfo) {
-				info.Forest = forest
-				info.ForestFetched = true
-			})
-		}
+		d.refreshDomainInfoForest(ctx, client, key, target)
 	}
 
 	if !target.online {
@@ -239,36 +272,12 @@ func (d *Domain) refreshDomainInfoForDomain(ctx context.Context, client *ldapcli
 		return
 	}
 
-	clientSite := ""
-	matchedIP := ""
+	var clientSite, matchedIP string
 	if target.joined {
-		subnetDetect := func() {
-			if ip, ipErr := netutil.GetLocalIPv4(); ipErr == nil {
-				if site, detectErr := client.DetectClientSiteBySubnet(ip); detectErr == nil {
-					clientSite = site
-					matchedIP = ip.String()
-				}
-			}
-		}
-
-		if enableCLDAP {
-			var localAddr string
-			if localIP, ipErr := netutil.GetLocalIPv4(); ipErr == nil {
-				localAddr = localIP.String()
-			}
-			_, site, cldapErr := client.GetClientSiteWithFallback(localAddr)
-			if ctx.Err() != nil {
-				return
-			}
-			if cldapErr == nil {
-				clientSite = site
-				matchedIP = localAddr
-			}
-			if clientSite == "" {
-				subnetDetect()
-			}
-		} else {
-			subnetDetect()
+		var canceled bool
+		clientSite, matchedIP, canceled = detectDomainInfoSite(ctx, client, enableCLDAP)
+		if canceled {
+			return
 		}
 	}
 

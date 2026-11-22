@@ -17,23 +17,23 @@ func withFirewall(operation func(*ole.IDispatch) error) error {
 	if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err != nil {
 		var native *ole.OleError
 		if !errors.As(err, &native) || native.Code() != 1 {
-			return err
+			return fmt.Errorf("initialize firewall COM apartment: %w", err)
 		}
 	}
 	defer ole.CoUninitialize()
 	object, err := oleutil.CreateObject("HNetCfg.FwPolicy2")
 	if err != nil {
-		return err
+		return fmt.Errorf("create firewall policy object: %w", err)
 	}
 	defer object.Release()
 	policy, err := object.QueryInterface(ole.IID_IDispatch)
 	if err != nil {
-		return err
+		return fmt.Errorf("query firewall policy dispatch interface: %w", err)
 	}
 	defer policy.Release()
 	value, err := oleutil.GetProperty(policy, "Rules")
 	if err != nil {
-		return err
+		return fmt.Errorf("get firewall rules collection: %w", err)
 	}
 	rules := value.ToIDispatch()
 	if rules == nil {
@@ -42,7 +42,7 @@ func withFirewall(operation func(*ole.IDispatch) error) error {
 	rules.AddRef()
 	if err := value.Clear(); err != nil {
 		rules.Release()
-		return err
+		return fmt.Errorf("clear firewall rules collection variant: %w", err)
 	}
 	defer rules.Release()
 	return operation(rules)
@@ -65,7 +65,7 @@ func firewallItem(rules *ole.IDispatch, name string) (*ole.IDispatch, bool, erro
 			}
 			return nil, false, fmt.Errorf("read firewall rule (HRESULT=%#x): %w", code, err)
 		}
-		return nil, false, err
+		return nil, false, fmt.Errorf("read firewall rule: %w", err)
 	}
 	item := value.ToIDispatch()
 	if item == nil {
@@ -74,7 +74,7 @@ func firewallItem(rules *ole.IDispatch, name string) (*ole.IDispatch, bool, erro
 	item.AddRef()
 	if err := value.Clear(); err != nil {
 		item.Release()
-		return nil, false, err
+		return nil, false, fmt.Errorf("clear firewall rule lookup variant: %w", err)
 	}
 	return item, true, nil
 }
@@ -107,7 +107,7 @@ func checkFirewallRule(item *ole.IDispatch, expected firewallRule) error {
 	for _, property := range ruleProperties(expected) {
 		value, err := oleutil.GetProperty(item, property.name)
 		if err != nil {
-			return err
+			return fmt.Errorf("read firewall rule property %s: %w", property.name, err)
 		}
 		matches := false
 		switch want := property.value.(type) {
@@ -134,9 +134,12 @@ func checkFirewallRule(item *ole.IDispatch, expected firewallRule) error {
 func removeFirewallRule(rules *ole.IDispatch, name string) error {
 	value, err := oleutil.CallMethod(rules, "Remove", name)
 	if err != nil {
-		return err
+		return fmt.Errorf("remove firewall rule: %w", err)
 	}
-	return value.Clear()
+	if clearErr := value.Clear(); clearErr != nil {
+		return fmt.Errorf("clear firewall rule removal result: %w", clearErr)
+	}
+	return nil
 }
 
 func addFirewallRule(rules *ole.IDispatch, rule firewallRule) error {
@@ -147,30 +150,33 @@ func addFirewallRule(rules *ole.IDispatch, rule firewallRule) error {
 	defer item.Release()
 	value, err := oleutil.CallMethod(rules, "Add", item)
 	if err != nil {
-		return err
+		return fmt.Errorf("add firewall rule: %w", err)
 	}
-	return value.Clear()
+	if clearErr := value.Clear(); clearErr != nil {
+		return fmt.Errorf("clear firewall rule addition result: %w", clearErr)
+	}
+	return nil
 }
 
 func createFirewallRule(rule firewallRule) (*ole.IDispatch, error) {
 	object, err := oleutil.CreateObject("HNetCfg.FWRule")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create firewall rule object: %w", err)
 	}
 	defer object.Release()
 	item, err := object.QueryInterface(ole.IID_IDispatch)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query firewall rule dispatch interface: %w", err)
 	}
 	for _, property := range ruleProperties(rule) {
 		value, err := oleutil.PutProperty(item, property.name, property.value)
 		if err != nil {
 			item.Release()
-			return nil, err
+			return nil, fmt.Errorf("set firewall rule property %s: %w", property.name, err)
 		}
 		if err := value.Clear(); err != nil {
 			item.Release()
-			return nil, err
+			return nil, fmt.Errorf("clear firewall rule property %s result: %w", property.name, err)
 		}
 	}
 	return item, nil

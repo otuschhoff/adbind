@@ -265,6 +265,18 @@ and offline fixtures. Normal and race tests and vet passed for all 13
 affected packages; Windows tests cross-compiled but were not run natively.
 No live AD operations were performed.
 
+The seventh batch reduces the root Linux amd64 inventory from 1,872 to
+1,548 (-324) and the Windows amd64 inventory from 1,851 to 1,353 (-498).
+The inventories overlap and exclude variable `gomoddirectives` reports.
+Neither inventory had type-check errors or an increased per-file analyzer
+count. No lint suppressions were added.
+
+The changes cover Windows service and install cleanup, directory and identity
+queries, LDAP proxy validation, automount, logging, and release diagnostics.
+Offline Linux tests, race tests, and vet passed in all 17 changed Go packages.
+Windows amd64 builds and vet passed for the same package set, but Windows
+tests were not run natively. No live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

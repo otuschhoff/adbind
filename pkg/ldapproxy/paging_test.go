@@ -46,11 +46,31 @@ func TestFixturePagingControl(t *testing.T) {
 	}
 }
 
+func TestSearchResultRejectsNonPagingControl(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		control ldap.Control
+	}{
+		{name: "wrong type", control: ldap.NewControlString(ldap.ControlTypePaging, false, "fixture")},
+		{name: "typed nil", control: (*ldap.ControlPaging)(nil)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			result := &ldap.SearchResult{Controls: []ldap.Control{tt.control}}
+			wire, err := searchResult(1, result, nil)
+			if code, _ := proxyError(err); code != 12 || len(wire) != 0 {
+				t.Fatal("invalid control did not map to a control refusal", code, err)
+			}
+		})
+	}
+}
+
 func TestPagingExpiryAdmissionAndCreditOwnership(t *testing.T) {
 	q := backendQuery()
 	q.Page = &PageRequest{Size: 1}
-	for _, limit := range []int{1, 16} {
-		work := netutil.NewWork(netutil.Limits{MaxWorkers: 32, MaxBytes: int64(limit * pageCredit)})
+	for _, limit := range []int32{1, 16} {
+		work := netutil.NewWork(netutil.Limits{MaxWorkers: 32, MaxBytes: int64(limit) * pageCredit})
 		c := &connection{work: work, pages: make(map[[32]byte]*pagePin)}
 		session := &fixtureSession{dc: "dc1", machine: true, search: func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 			page, err := fixturePagingControl(request.Controls)
@@ -75,7 +95,7 @@ func TestPagingExpiryAdmissionAndCreditOwnership(t *testing.T) {
 			}
 		}
 		_, workers, bytes := work.Snapshot()
-		if workers != limit || bytes != int64(limit*pageCredit) {
+		if workers != int(limit) || bytes != int64(limit)*pageCredit {
 			t.Fatal("pin state was uncharged", workers, bytes)
 		}
 		page := ldap.NewControlPaging(1)
@@ -93,7 +113,7 @@ func TestPagingExpiryAdmissionAndCreditOwnership(t *testing.T) {
 			c.expirePage(token, pin)
 		}
 		_, workers, bytes = work.Snapshot()
-		if workers != 0 || bytes != 0 || session.calls.Load() != int32(limit) || session.releases.Load() != int32(limit) {
+		if workers != 0 || bytes != 0 || session.calls.Load() != limit || session.releases.Load() != limit {
 			t.Fatal("expiry leaked/double-released cursor or credit", workers, bytes, session.calls.Load(), session.releases.Load())
 		}
 		if err := work.Wait(); err != nil {

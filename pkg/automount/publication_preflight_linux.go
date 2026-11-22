@@ -80,24 +80,28 @@ func (p *Publisher) revalidateCandidate(ctx context.Context, next Manifest) erro
 		owned[m.Where] = true
 	}
 	for _, m := range next.Metadata {
-		covered := false
-		for _, mounted := range mounts {
-			if mounted.kind == "autofs" && within(m.Where, mounted.target) && (mounted.target != m.Where || !owned[m.Where]) ||
-				mounted.target == m.Where && !owned[m.Where] {
-				return collision("mount-table conflict at publication target or autofs ancestor")
-			}
-			covered = covered || mounted.target == m.Where && owned[m.Where]
-		}
-		for _, declared := range fstab {
-			if declared.target == m.Where || declared.automount && (within(m.Where, declared.target) || within(declared.target, m.Where)) {
-				return collision("fstab declaration or automount overlaps publication")
-			}
-		}
-		if err := p.checkTarget(ctx, m.Where, covered); err != nil {
-			return err
+		if targetErr := p.revalidateTarget(ctx, m.Where, owned[m.Where], mounts, fstab); targetErr != nil {
+			return targetErr
 		}
 	}
 	return nil
+}
+
+func (p *Publisher) revalidateTarget(ctx context.Context, target string, owned bool, mounts, fstab []mountRecord) error {
+	covered := false
+	for _, mounted := range mounts {
+		atTarget := mounted.target == target
+		if atTarget && !owned || mounted.kind == "autofs" && !atTarget && within(target, mounted.target) {
+			return collision("mount-table conflict at publication target or autofs ancestor")
+		}
+		covered = covered || atTarget && owned
+	}
+	for _, declared := range fstab {
+		if declared.target == target || declared.automount && (within(target, declared.target) || within(declared.target, target)) {
+			return collision("fstab declaration or automount overlaps publication")
+		}
+	}
+	return p.checkTarget(ctx, target, covered)
 }
 
 func (p *Publisher) checkTarget(ctx context.Context, target string, covered bool) (result error) {

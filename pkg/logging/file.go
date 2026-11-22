@@ -124,25 +124,8 @@ func (s *FileSink) archives() ([]archive, error) {
 			continue
 		}
 		path := filepath.Join(filepath.Dir(s.opts.Path), name)
-		file, err := openLogFile(path, false)
-		if err != nil {
+		if err := s.inspectArchive(path); err != nil {
 			return nil, err
-		}
-		info, statErr := file.Stat()
-		closeErr := file.Close()
-		if statErr != nil {
-			return nil, fmt.Errorf("inspect log archive: %w", errors.Join(statErr, closeErr))
-		}
-		if closeErr != nil {
-			return nil, fmt.Errorf("close inspected log archive: %w", closeErr)
-		}
-		// gzip overhead is bounded by the writer limit, not the input file cap.
-		limit := s.opts.MaxBytes
-		if strings.HasSuffix(name, ".gz") {
-			limit += 1 << 20
-		}
-		if info.Size() > limit {
-			return nil, errors.New("log archive exceeds bounded storage")
 		}
 		result = append(result, archive{sequence: sequence, path: path})
 		s.sequence = max(s.sequence, sequence)
@@ -154,6 +137,30 @@ func (s *FileSink) archives() ([]archive, error) {
 		return result[i].sequence < result[j].sequence
 	})
 	return result, nil
+}
+
+func (s *FileSink) inspectArchive(path string) error {
+	file, err := openLogFile(path, false)
+	if err != nil {
+		return err
+	}
+	info, statErr := file.Stat()
+	closeErr := file.Close()
+	if statErr != nil {
+		return fmt.Errorf("inspect log archive: %w", errors.Join(statErr, closeErr))
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close inspected log archive: %w", closeErr)
+	}
+	// gzip overhead is bounded by the writer limit, not the input file cap.
+	limit := s.opts.MaxBytes
+	if strings.HasSuffix(path, ".gz") {
+		limit += 1 << 20
+	}
+	if info.Size() > limit {
+		return errors.New("log archive exceeds bounded storage")
+	}
+	return nil
 }
 
 func (s *FileSink) retain() error {
@@ -203,14 +210,15 @@ func (s *FileSink) recover(ctx context.Context) error {
 	// A published gzip and its source can coexist after a crash. Publication
 	// occurs only after a successful compressor close, file sync and handle close.
 	for _, item := range files {
-		if strings.HasSuffix(item.path, ".gz") {
-			if validateErr := s.validateCompressed(ctx, item.path); validateErr != nil {
-				return validateErr
-			}
-			source := strings.TrimSuffix(item.path, ".gz")
-			if cleanupErr := removeStaleLog(source); cleanupErr != nil {
-				return fmt.Errorf("clean published archive source: %w", cleanupErr)
-			}
+		if !strings.HasSuffix(item.path, ".gz") {
+			continue
+		}
+		if validateErr := s.validateCompressed(ctx, item.path); validateErr != nil {
+			return validateErr
+		}
+		source := strings.TrimSuffix(item.path, ".gz")
+		if cleanupErr := removeStaleLog(source); cleanupErr != nil {
+			return fmt.Errorf("clean published archive source: %w", cleanupErr)
 		}
 	}
 	if retainErr := s.retain(); retainErr != nil {
@@ -220,13 +228,12 @@ func (s *FileSink) recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if s.compressed {
-		for _, item := range files {
-			if !strings.HasSuffix(item.path, ".gz") {
-				if err := s.compress(ctx, item.path); err != nil {
-					return err
-				}
-			}
+	for _, item := range files {
+		if !s.compressed || strings.HasSuffix(item.path, ".gz") {
+			continue
+		}
+		if err := s.compress(ctx, item.path); err != nil {
+			return err
 		}
 	}
 	return s.adoptPreviousRuns(ctx)
@@ -277,33 +284,38 @@ func (s *FileSink) adoptPreviousRuns(ctx context.Context) error {
 	}
 	sort.Strings(previous)
 	for _, path := range previous {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("recover previous log runs: %w", err)
-		}
-		// Validate/recover a previous active file before closing its handle and
-		// publishing it as an archive. Never adopt old plaintext diagnostics.
-		probe := &FileSink{opts: FileOptions{Path: path, MaxBytes: s.opts.MaxBytes}}
-		if err := probe.openActive(); err != nil {
+		if err := s.archivePreviousRun(ctx, path); err != nil {
 			return err
 		}
-		if err := probe.Close(); err != nil {
-			return err
-		}
-		if err := s.makeArchiveRoom(); err != nil {
-			return err
-		}
-		archive, err := s.nextArchive()
-		if err != nil {
-			return err
-		}
-		if err := os.Rename(path, archive); err != nil {
-			return fmt.Errorf("archive previous log run: %w", err)
-		}
-		if s.compressed {
-			if err := s.compress(ctx, archive); err != nil {
-				return err
-			}
-		}
+	}
+	return nil
+}
+
+func (s *FileSink) archivePreviousRun(ctx context.Context, path string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("recover previous log runs: %w", err)
+	}
+	// Validate/recover a previous active file before closing its handle and
+	// publishing it as an archive. Never adopt old plaintext diagnostics.
+	probe := &FileSink{opts: FileOptions{Path: path, MaxBytes: s.opts.MaxBytes}}
+	if err := probe.openActive(); err != nil {
+		return err
+	}
+	if err := probe.Close(); err != nil {
+		return err
+	}
+	if err := s.makeArchiveRoom(); err != nil {
+		return err
+	}
+	archive, err := s.nextArchive()
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(path, archive); err != nil {
+		return fmt.Errorf("archive previous log run: %w", err)
+	}
+	if s.compressed {
+		return s.compress(ctx, archive)
 	}
 	return nil
 }

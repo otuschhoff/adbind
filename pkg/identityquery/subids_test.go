@@ -185,10 +185,12 @@ func TestSubIDProviderAndPublicationFences(t *testing.T) {
 func TestSubIDIdentityRevisionRetriesEntireAllocationRead(t *testing.T) {
 	s := subIDService(t, nil)
 	reads, fences := 0, 0
+	var allocationOffset uint32
 	s.scopes[0].SubIDs = func(context.Context) ([]subidranges.Record, error) {
 		reads++
 		record := subIDRecord("CN=alice,DC=a,DC=test")
-		record.UID.Start += uint32(reads-1) * record.UID.Count
+		record.UID.Start += allocationOffset * record.UID.Count
+		allocationOffset++
 		return []subidranges.Record{record}, nil
 	}
 	s.scopes[0].Open = func(ctx context.Context) (Backend, func() error) {

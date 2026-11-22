@@ -27,11 +27,11 @@ func TestProductionNativeCoreQueriesAcrossExistingVersions(t *testing.T) {
 				if command.Name != "GETPWNAM" {
 					continue
 				}
-				frame := make([]byte, 2136)
+				var frame [2136]byte
 				binary.LittleEndian.PutUint32(frame[:4], uint32(len(frame)))
 				binary.LittleEndian.PutUint32(frame[4:8], command.Wire)
 				copy(frame[320:], target)
-				request, err := protocol.ParseRequest(frame)
+				request, err := protocol.ParseRequest(frame[:])
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -43,17 +43,17 @@ func TestProductionNativeCoreQueriesAcrossExistingVersions(t *testing.T) {
 					if response.Result != protocol.WINBINDD_ERROR || identityquery.CodeOf(err) != identityquery.InvalidRequest {
 						t.Fatalf("native v%d lost domain: %+v %v", version, response, err)
 					}
-				} else {
-					var user protocol.Winpasswd
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err := binary.Read(bytes.NewReader(response.Data[:]), binary.LittleEndian, &user); err != nil {
-						t.Fatal(err)
-					}
-					if response.Result != protocol.WINBINDD_OK || user.PWUID != 1001 || user.PWGID != 2001 || protocol.ExtractString(user.PWName[:]) != "alice" {
-						t.Fatalf("native v%d passwd projection: %+v", version, user)
-					}
+					continue
+				}
+				var user protocol.Winpasswd
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := binary.Read(bytes.NewReader(response.Data[:]), binary.LittleEndian, &user); err != nil {
+					t.Fatal(err)
+				}
+				if response.Result != protocol.WINBINDD_OK || user.PWUID != 1001 || user.PWGID != 2001 || protocol.ExtractString(user.PWName[:]) != "alice" {
+					t.Fatalf("native v%d passwd projection: %+v", version, user)
 				}
 			}
 		}

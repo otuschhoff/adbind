@@ -159,7 +159,8 @@ func TestSIDBatchesRetryCreationAndDeletionWithoutStalePositions(t *testing.T) {
 						return fence()
 					}
 				}
-				if sidInput {
+				switch sidInput {
+				case true:
 					got, err := s.SIDsToUnixIDs(t.Context(), []string{user.SID, b.groups[0].SID, user.SID})
 					want := []UnixID{{}, {2001, Group}, {}}
 					if create {
@@ -168,7 +169,7 @@ func TestSIDBatchesRetryCreationAndDeletionWithoutStalePositions(t *testing.T) {
 					if err != nil || !slices.Equal(got, want) {
 						t.Fatalf("stale SID positions survived create/delete: %v %v", got, err)
 					}
-				} else {
+				case false:
 					got, err := s.UnixIDsToSIDs(t.Context(), []UnixID{{1001, User}, {2001, Group}, {1001, User}})
 					want := []string{"", b.groups[0].SID, ""}
 					if create {

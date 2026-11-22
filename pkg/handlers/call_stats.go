@@ -182,21 +182,15 @@ func (h *Handler) logCallStatsSnapshot() {
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
 
-	cumulativeWindowSec := now.Sub(h.callStatsStartedAt).Seconds()
-	if cumulativeWindowSec <= 0 {
-		cumulativeWindowSec = h.callStatsInterval.Seconds()
-		if cumulativeWindowSec <= 0 {
-			cumulativeWindowSec = 1
-		}
-	}
-	intervalWindowSec := now.Sub(h.callStatsLastAt).Seconds()
-	if intervalWindowSec <= 0 {
-		intervalWindowSec = h.callStatsInterval.Seconds()
-		if intervalWindowSec <= 0 {
-			intervalWindowSec = 1
-		}
-	}
+	cumulativeWindowSec := callStatsWindow(now.Sub(h.callStatsStartedAt), h.callStatsInterval)
+	intervalWindowSec := callStatsWindow(now.Sub(h.callStatsLastAt), h.callStatsInterval)
 
+	h.logCumulativeCallStats(keys, cumulativeWindowSec)
+	h.logIntervalCallStats(keys, intervalWindowSec)
+	h.callStatsLastAt = now
+}
+
+func (h *Handler) logCumulativeCallStats(keys []uint32, cumulativeWindowSec float64) {
 	logging.Infof("[CALL-STATS] cumulative averages")
 	logging.Infof("%s", callStatsHeaderLine("all"))
 	for _, cmd := range keys {
@@ -216,7 +210,9 @@ func (h *Handler) logCallStatsSnapshot() {
 			formatAvgDurationMs(agg.appNs, agg.count),
 		))
 	}
+}
 
+func (h *Handler) logIntervalCallStats(keys []uint32, intervalWindowSec float64) {
 	logging.Infof("[CALL-STATS] interval averages (since last print)")
 	logging.Infof("%s", callStatsHeaderLine("delta"))
 	for _, cmd := range keys {
@@ -252,7 +248,17 @@ func (h *Handler) logCallStatsSnapshot() {
 		agg.lastLDAPNs = agg.ldapNs
 		agg.lastAppNs = agg.appNs
 	}
-	h.callStatsLastAt = now
+}
+
+func callStatsWindow(elapsed, interval time.Duration) float64 {
+	switch {
+	case elapsed > 0:
+		return elapsed.Seconds()
+	case interval > 0:
+		return interval.Seconds()
+	default:
+		return 1
+	}
 }
 
 func callsPerHour(count uint64, windowSec float64) int64 {

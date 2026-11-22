@@ -3,6 +3,7 @@ package ldapproxy
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/go-ldap/ldap/v3"
 
@@ -28,7 +29,11 @@ func (s *credentialReadSession) Search(ctx context.Context, request *ldap.Search
 	}
 	ctx, cancel := context.WithDeadline(ctx, s.authority.match.absolute)
 	defer cancel()
-	return s.readSession.Search(ctx, request)
+	result, err := s.readSession.Search(ctx, request)
+	if err != nil {
+		return result, fmt.Errorf("search with cached LDAP authority: %w", err)
+	}
+	return result, nil
 }
 
 func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorization, pinned *readLease, work *netutil.Work) (*readResult, error) {
@@ -87,7 +92,9 @@ func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorizati
 	ctx, cancel := context.WithDeadline(ctx, user.credential.match.absolute)
 	defer cancel()
 	candidates, excluded, err := b.bindCandidates(ctx, limit)
-	auth.stats.excluded.Add(uint64(excluded))
+	if excluded > 0 {
+		auth.stats.excluded.Add(uint64(excluded))
+	}
 	usable := false
 	if warning, ok := err.(interface{ EligibleBindCandidates() bool }); ok {
 		usable = warning.EligibleBindCandidates() && len(candidates) != 0

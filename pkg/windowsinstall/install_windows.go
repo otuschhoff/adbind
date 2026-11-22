@@ -62,8 +62,11 @@ type nativeInstall struct {
 
 func instancePaths(name string) (windowsplatform.Paths, error) {
 	paths, err := windowsplatform.DefaultPaths()
-	if err != nil || name == "adbind" {
-		return paths, err
+	if err != nil {
+		return paths, fmt.Errorf("resolve default installation paths: %w", err)
+	}
+	if name == "adbind" {
+		return paths, nil
 	}
 	paths.InstallDir = filepath.Join(filepath.Dir(paths.InstallDir), name)
 	paths.DataDir = filepath.Join(filepath.Dir(paths.DataDir), name)
@@ -103,7 +106,7 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 	for _, path := range []string{opts.Config, opts.Binary, opts.Keytab} {
 		if path != "" {
 			if pathErr := windowsplatform.ValidateLocalPath(path); pathErr != nil {
-				return Result{}, pathErr
+				return Result{}, fmt.Errorf("validate installation path: %w", pathErr)
 			}
 		}
 	}
@@ -116,11 +119,11 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 	defer func() { err = errors.Join(err, release()) }()
 	sid, err := windowsplatform.ServiceSID(opts.Name)
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("resolve installation service SID: %w", err)
 	}
 	shortName, err := os.Hostname()
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("read installation host name: %w", err)
 	}
 	read := func(path string, limit int64) ([]byte, error) {
 		clean := filepath.Clean(path)
@@ -130,7 +133,7 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 		if managedPrivate {
 			dir, _, openDirectoryErr := windowsplatform.OpenManagedDirectory(filepath.Dir(path), sid, false, false)
 			if openDirectoryErr != nil {
-				return nil, openDirectoryErr
+				return nil, fmt.Errorf("open managed input directory: %w", openDirectoryErr)
 			}
 			file, openErr := dir.OpenFile(filepath.Base(path), false, false)
 			if openErr != nil {
@@ -153,7 +156,7 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 	defer plan.Close()
 	manager, err := mgr.Connect()
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("connect to service control manager: %w", err)
 	}
 	defer func() { err = errors.Join(err, manager.Disconnect()) }()
 	n := &nativeInstall{
@@ -182,7 +185,7 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 		plan.Firewall = true
 	}
 	if eventLogErr := logging.ValidateEventLogMessageFile(opts.Binary); eventLogErr != nil {
-		return Result{}, eventLogErr
+		return Result{}, fmt.Errorf("validate installer binary as event log message file: %w", eventLogErr)
 	}
 	if certificateErr := n.certificate(shortName); certificateErr != nil {
 		return Result{}, certificateErr
@@ -194,7 +197,7 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 	plan.files = append(plan.files, input)
 	plan.Settings, err = plan.config.EffectiveWindowsSettings()
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("resolve effective Windows installation settings: %w", err)
 	}
 	for _, file := range plan.files {
 		n.next.Files[file.path] = digest(file.body)
@@ -257,7 +260,7 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 		Action{Name: "commit-service-command", Apply: func(context.Context) (Undo, error) {
 			config, err := n.service.Config()
 			if err != nil {
-				return func(context.Context) error { return nil }, err
+				return func(context.Context) error { return nil }, fmt.Errorf("read installed service configuration: %w", err)
 			}
 			previous := config
 			config.BinaryPathName = n.command(false)
@@ -275,7 +278,7 @@ func (n *nativeInstall) verifyCommitted(ctx context.Context) error {
 	}
 	config, err := n.service.Config()
 	if err != nil {
-		return err
+		return fmt.Errorf("read committed service configuration: %w", err)
 	}
 	if config.BinaryPathName != n.next.Command || config.Description != owner ||
 		config.StartType != mgr.StartAutomatic || !config.DelayedAutoStart ||
@@ -292,7 +295,7 @@ func (n *nativeInstall) verifyCommitted(ctx context.Context) error {
 	response, err := windowsservice.Call(ctx, n.plan.Name, status.ProcessId,
 		windowsservice.Request{SchemaVersion: 1, Operation: "status"})
 	if err != nil {
-		return err
+		return fmt.Errorf("query committed service status: %w", err)
 	}
 	if !response.OK || response.Status == nil || response.Status.ProcessState != "running" ||
 		response.Status.Generation != n.next.Generation || !response.Status.CredentialsVerified || response.Status.ServiceSID != n.next.SID {
@@ -379,7 +382,7 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 			return errors.New("refusing an unrelated Event Log provider")
 		}
 	} else if !errors.Is(providerErr, windows.ERROR_FILE_NOT_FOUND) {
-		return providerErr
+		return fmt.Errorf("inspect installed event log source: %w", providerErr)
 	}
 	service, err := n.manager.OpenService(n.plan.Name)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
@@ -397,7 +400,7 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 	}
 	n.oldConfig, err = service.Config()
 	if err != nil {
-		return err
+		return fmt.Errorf("read previous service configuration: %w", err)
 	}
 	if n.oldConfig.Description != owner || n.oldConfig.BinaryPathName != n.prior.Command ||
 		!strings.EqualFold(n.oldConfig.ServiceStartName, `NT SERVICE\`+n.plan.Name) ||
@@ -414,7 +417,7 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 	n.oldRunning = status.CurrentState == uint32(svc.Running)
 	n.oldRecovery, err = service.RecoveryActions()
 	if err != nil {
-		return err
+		return fmt.Errorf("read previous service recovery actions: %w", err)
 	}
 	for _, action := range n.oldRecovery {
 		if action.Type != mgr.ServiceRestart && action.Type != mgr.NoAction {
@@ -427,10 +430,13 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 	}
 	n.oldReset, err = service.ResetPeriod()
 	if err != nil {
-		return err
+		return fmt.Errorf("read previous service recovery reset period: %w", err)
 	}
 	n.oldNonCrash, err = service.RecoveryActionsOnNonCrashFailures()
-	return err
+	if err != nil {
+		return fmt.Errorf("read previous service non-crash recovery policy: %w", err)
+	}
+	return nil
 }
 
 func (n *nativeInstall) allowedFile(path string) bool {
@@ -451,7 +457,7 @@ func (n *nativeInstall) allowedFile(path string) bool {
 func (n *nativeInstall) readManaged(path string, executable bool) ([]byte, error) {
 	dir, _, err := windowsplatform.OpenManagedDirectory(filepath.Dir(path), n.next.SID, false, false)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open managed installation directory: %w", err)
 	}
 	var file *os.File
 	if executable {
@@ -502,7 +508,7 @@ func (n *nativeInstall) certificate(hostname string) error {
 	} else {
 		address, err := netip.ParseAddr(settings.LDAP.Address)
 		if err != nil {
-			return err
+			return fmt.Errorf("parse LDAP listener address for certificate: %w", err)
 		}
 		var loopback []netip.Addr
 		if address.IsLoopback() {
@@ -510,7 +516,7 @@ func (n *nativeInstall) certificate(hostname string) error {
 		}
 		public, private, err = ldapcert.GeneratePEM(ldapcert.Options{Hostname: hostname, LoopbackAddresses: loopback})
 		if err != nil {
-			return err
+			return fmt.Errorf("generate LDAP listener certificate: %w", err)
 		}
 	}
 	n.plan.files = append(n.plan.files, inputFile{path: certPath, body: public}, inputFile{path: keyPath, body: private})
@@ -552,7 +558,7 @@ func (n *nativeInstall) publish(file inputFile) (err error) {
 	}
 	var random [16]byte
 	if _, randomErr := rand.Read(random[:]); randomErr != nil {
-		return randomErr
+		return fmt.Errorf("generate staging file name: %w", randomErr)
 	}
 	name := ".adbind-stage-" + hex.EncodeToString(random[:])
 	stage := filepath.Join(filepath.Dir(file.path), name)
@@ -579,14 +585,14 @@ func (n *nativeInstall) publish(file inputFile) (err error) {
 	}
 	source, err := windows.UTF16PtrFromString(stage)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode staging file path: %w", err)
 	}
 	target, err := windows.UTF16PtrFromString(file.path)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode installation target path: %w", err)
 	}
 	if moveErr := windows.MoveFileEx(source, target, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); moveErr != nil {
-		return moveErr
+		return fmt.Errorf("replace installed file with staged file: %w", moveErr)
 	}
 	body, err := n.readManaged(file.path, file.executable)
 	if err != nil {
@@ -632,7 +638,7 @@ func (n *nativeInstall) providerAction() Action {
 		previous, err := logging.InspectEventLogSource(n.plan.Name)
 		existed := err == nil
 		if err != nil && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
-			return func(context.Context) error { return nil }, err
+			return func(context.Context) error { return nil }, fmt.Errorf("read event log source before updating it: %w", err)
 		}
 		undo := func(context.Context) error {
 			if existed {
@@ -667,7 +673,7 @@ func (n *nativeInstall) stopAction() Action {
 				return nil
 			}
 			if err := n.service.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
-				return err
+				return fmt.Errorf("restart service during rollback: %w", err)
 			}
 			return waitService(ctx, n.service, svc.Running)
 		}
@@ -746,7 +752,7 @@ func (n *nativeInstall) manifestAction() Action {
 		n.next.Command = n.command(false)
 		data, err := json.Marshal(n.next)
 		if err != nil {
-			return func(context.Context) error { return nil }, err
+			return func(context.Context) error { return nil }, fmt.Errorf("encode new installation manifest: %w", err)
 		}
 		defer clear(data)
 		path := filepath.Join(n.plan.Paths.DataDir, "installation.json")
@@ -754,7 +760,7 @@ func (n *nativeInstall) manifestAction() Action {
 		if n.prior != nil {
 			previous, err = json.Marshal(n.prior)
 			if err != nil {
-				return func(context.Context) error { return nil }, err
+				return func(context.Context) error { return nil }, fmt.Errorf("encode previous installation manifest: %w", err)
 			}
 			n.backups = append(n.backups, previous)
 		}
@@ -817,16 +823,16 @@ func (n *nativeInstall) verify(ctx context.Context) error {
 func installationLock(ctx context.Context, name string) (func() error, error) {
 	descriptor, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("build installation mutex security descriptor: %w", err)
 	}
 	attributes := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: descriptor}
 	text, err := windows.UTF16PtrFromString(`Global\` + name + ".install.v1")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode installation mutex name: %w", err)
 	}
 	handle, err := windows.CreateMutexEx(&attributes, text, 0, windows.SYNCHRONIZE|windows.MUTEX_MODIFY_STATE|windows.READ_CONTROL)
 	if err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-		return nil, err
+		return nil, fmt.Errorf("create or open installation mutex: %w", err)
 	}
 	actual, err := windows.GetSecurityInfo(handle, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -915,18 +921,18 @@ func removeCreatedDirectory(ctx context.Context, path string) error {
 		}
 		name, err := windows.UTF16PtrFromString(current)
 		if err != nil {
-			return err
+			return fmt.Errorf("encode managed tree entry path: %w", err)
 		}
 		attributes, err := windows.GetFileAttributes(name)
 		if err != nil {
-			return err
+			return fmt.Errorf("read managed tree entry attributes: %w", err)
 		}
 		if attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 			return errors.New("created-directory cleanup refuses reparse objects")
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return err
+			return fmt.Errorf("stat managed tree entry: %w", err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			return errors.New("created-directory cleanup refuses reparse objects")
@@ -954,7 +960,10 @@ func nativeStatus(service *mgr.Service) (windows.SERVICE_STATUS_PROCESS, error) 
 	var needed uint32
 	err := windows.QueryServiceStatusEx(service.Handle, windows.SC_STATUS_PROCESS_INFO,
 		(*byte)(unsafe.Pointer(&status)), uint32(unsafe.Sizeof(status)), &needed)
-	return status, err
+	if err != nil {
+		return status, fmt.Errorf("query service process status: %w", err)
+	}
+	return status, nil
 }
 
 func waitService(ctx context.Context, service *mgr.Service, want svc.State) error {
@@ -999,7 +1008,7 @@ func stopService(ctx context.Context, service *mgr.Service) (err error) {
 		if process == 0 && status.ProcessId != 0 {
 			process, err = windows.OpenProcess(windows.SYNCHRONIZE, false, status.ProcessId)
 			if err != nil && !errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-				return err
+				return fmt.Errorf("open service process for shutdown wait: %w", err)
 			}
 		}
 		if status.CurrentState == uint32(svc.Stopped) {
@@ -1008,7 +1017,7 @@ func stopService(ctx context.Context, service *mgr.Service) (err error) {
 			}
 			result, err := windows.WaitForSingleObject(process, 0)
 			if err != nil {
-				return err
+				return fmt.Errorf("check service process exit: %w", err)
 			}
 			if result == windows.WAIT_OBJECT_0 {
 				return nil
@@ -1016,7 +1025,7 @@ func stopService(ctx context.Context, service *mgr.Service) (err error) {
 		}
 		if status.CurrentState == uint32(svc.Running) {
 			if _, err := service.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
-				return err
+				return fmt.Errorf("send stop control to service: %w", err)
 			}
 		}
 		select {

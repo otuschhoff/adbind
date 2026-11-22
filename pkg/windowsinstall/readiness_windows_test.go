@@ -15,7 +15,7 @@ func qualifyNativeDegradedReadiness(t *testing.T, original Options) {
 		if err != nil {
 			t.Fatal("cannot reserve isolated LDAP conflict fixture", err)
 		}
-		defer blocked.Close()
+		defer checkFixtureClose(t, "close readiness fixture listener", blocked.Close)
 		opts := original
 		opts.Name, opts.RequireReady = nativeName(t), false
 		paths, err := instancePaths(opts.Name)

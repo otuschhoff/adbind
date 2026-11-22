@@ -2,6 +2,7 @@ package windowsplatform
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,13 +15,13 @@ func openAnchoredPrivateInput(path string) (windows.Handle, error) {
 	clean := filepath.Clean(path)
 	root, err := windows.UTF16PtrFromString(clean[:3])
 	if err != nil {
-		return windows.InvalidHandle, err
+		return windows.InvalidHandle, fmt.Errorf("encode private input volume root: %w", err)
 	}
 	parent, err := windows.CreateFile(root, windows.FILE_TRAVERSE|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return windows.InvalidHandle, err
+		return windows.InvalidHandle, fmt.Errorf("open private input volume root: %w", err)
 	}
 	parts := strings.Split(clean[3:], string(filepath.Separator))
 	for index, part := range parts {

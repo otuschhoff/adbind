@@ -54,12 +54,12 @@ func captureNativeInstallation(t *testing.T, name string, paths windowsplatform.
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer manager.Disconnect()
+	defer checkFixtureClose(t, "disconnect fixture SCM manager", manager.Disconnect)
 	service, err := manager.OpenService(name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	defer checkFixtureClose(t, "close fixture service handle", service.Close)
 	state.Config, err = service.Config()
 	if err != nil {
 		t.Fatal(err)

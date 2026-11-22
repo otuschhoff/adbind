@@ -119,88 +119,125 @@ func newLoggerWithEnvironment(opts Options, underSystemd, journalAvailable bool)
 	l.journalEnabled = l.useJournal
 	l.journalConnected = l.useJournal
 
-	var fileOptions *FileOptions
-	if opts.File != nil {
-		options := *opts.File
-		fileOptions = &options
-	}
-	if strings.TrimSpace(opts.MirrorFilePath) != "" {
-		if fileOptions != nil {
-			return nil, errors.New("choose either File or MirrorFilePath logging options")
-		}
-		resolvedPath := strings.TrimSpace(opts.MirrorFilePath)
-		familyPath := ""
-		if opts.AutoSuffixFile {
-			familyPath = resolvedPath
-			resolvedPath = withTimestampSuffix(resolvedPath, time.Now().UTC())
-		}
-		resolvedPath, err := filepath.Abs(resolvedPath)
-		if err != nil {
-			return nil, fmt.Errorf("resolve active mirror log path: %w", err)
-		}
-		fileOptions = &FileOptions{Path: resolvedPath}
-		if familyPath != "" {
-			fileOptions.FamilyPath, err = filepath.Abs(familyPath)
-			if err != nil {
-				return nil, fmt.Errorf("resolve mirror log family path: %w", err)
-			}
-		}
+	fileOptions, err := resolveFileOptions(opts)
+	if err != nil {
+		return nil, err
 	}
 	if opts.Structured != nil || fileOptions != nil || opts.Syslog != nil || opts.EventLog != nil || opts.DisableConsole || runtime.GOOS == "windows" {
-		policy := DispatcherOptions{}
-		if opts.Structured != nil {
-			policy = *opts.Structured
-		}
-		if policy.Emergency == nil {
-			policy.Emergency = func(event Event) {
-				fmt.Fprintf(os.Stderr, "adbind logging emergency: event=%d sink=%s code=%s\n", event.ID, safeCode(event.Endpoint), safeCode(event.ErrorCode))
-			}
-		}
-		var specs []SinkSpec
-		cleanup := func(cause error) error {
-			for _, spec := range specs {
-				cause = errors.Join(cause, spec.Sink.Close())
-			}
-			return cause
-		}
-		if l.useStdout && !opts.DisableConsole {
-			specs = append(specs, SinkSpec{Name: "console", Local: opts.NativeLocal, Sink: consoleSink{}})
-		}
-		if l.useJournal {
-			specs = append(specs, SinkSpec{Name: "journal", Local: true, Sink: journalSink{}})
-		}
-		if fileOptions != nil {
-			file, err := OpenFileSink(*fileOptions)
-			if err != nil {
-				return nil, cleanup(err)
-			}
-			specs = append(specs, SinkSpec{Name: "file", Local: true, Sink: file})
-			l.mirrorFilePath, l.useFile = fileOptions.Path, true
-		}
-		if opts.EventLog != nil {
-			sink, err := NewEventLogSink(*opts.EventLog)
-			if err != nil {
-				return nil, cleanup(err)
-			}
-			specs = append(specs, SinkSpec{Name: "eventlog", Local: true, Sink: sink})
-		}
-		if opts.Syslog != nil {
-			sink, err := NewSyslogSink(*opts.Syslog)
-			if err != nil {
-				return nil, cleanup(err)
-			}
-			specs = append(specs, SinkSpec{Name: "syslog", Sink: sink})
-		}
-		// Disabling the only default output is a valid silent logger. Explicit
-		// dispatcher policies still require sinks and retain their validation.
-		if len(specs) != 0 || opts.Structured != nil {
-			dispatcher, err := NewDispatcher(policy, specs...)
-			if err != nil {
-				return nil, cleanup(err)
-			}
-			l.dispatcher = dispatcher
+		if err := l.configureDispatcher(opts, fileOptions); err != nil {
+			return nil, err
 		}
 	}
+	l.initLogWriters()
+	l.shutdownTimeout = opts.ShutdownTimeout
+	if l.shutdownTimeout == 0 {
+		l.shutdownTimeout = 2 * time.Second
+	}
+	if err := l.warnPlaintextSyslog(opts.Syslog); err != nil {
+		return nil, errors.Join(err, l.Close())
+	}
+	return l, nil
+}
+
+func (l *Logger) warnPlaintextSyslog(opts *SyslogOptions) error {
+	if opts == nil || (opts.Transport != "" && opts.Transport != "tcp") {
+		return nil
+	}
+	return l.Emit(Event{
+		ID: EventSink, Severity: SevWarn, Component: "logging", Endpoint: opts.Address,
+		ErrorCode: "plaintext_syslog", Message: "TCP syslog provides neither encryption nor collector authentication; select verified TLS for sensitive deployments",
+	})
+}
+
+func resolveFileOptions(opts Options) (*FileOptions, error) {
+	path := strings.TrimSpace(opts.MirrorFilePath)
+	if opts.File != nil {
+		if path != "" {
+			return nil, errors.New("choose either File or MirrorFilePath logging options")
+		}
+		options := *opts.File
+		return &options, nil
+	}
+	if path == "" {
+		return nil, nil
+	}
+	familyPath := ""
+	if opts.AutoSuffixFile {
+		familyPath = path
+		path = withTimestampSuffix(path, time.Now().UTC())
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve active mirror log path: %w", err)
+	}
+	if familyPath != "" {
+		familyPath, err = filepath.Abs(familyPath)
+		if err != nil {
+			return nil, fmt.Errorf("resolve mirror log family path: %w", err)
+		}
+	}
+	return &FileOptions{Path: path, FamilyPath: familyPath}, nil
+}
+
+func (l *Logger) configureDispatcher(opts Options, fileOptions *FileOptions) error {
+	policy := DispatcherOptions{}
+	if opts.Structured != nil {
+		policy = *opts.Structured
+	}
+	if policy.Emergency == nil {
+		policy.Emergency = func(event Event) {
+			fmt.Fprintf(os.Stderr, "adbind logging emergency: event=%d sink=%s code=%s\n", event.ID, safeCode(event.Endpoint), safeCode(event.ErrorCode))
+		}
+	}
+	var specs []SinkSpec
+	cleanup := func(cause error) error {
+		for _, spec := range specs {
+			cause = errors.Join(cause, spec.Sink.Close())
+		}
+		return cause
+	}
+	if l.useStdout && !opts.DisableConsole {
+		specs = append(specs, SinkSpec{Name: "console", Local: opts.NativeLocal, Sink: consoleSink{}})
+	}
+	if l.useJournal {
+		specs = append(specs, SinkSpec{Name: "journal", Local: true, Sink: journalSink{}})
+	}
+	if fileOptions != nil {
+		file, err := OpenFileSink(*fileOptions)
+		if err != nil {
+			return cleanup(err)
+		}
+		specs = append(specs, SinkSpec{Name: "file", Local: true, Sink: file})
+		l.mirrorFilePath, l.useFile = fileOptions.Path, true
+	}
+	if opts.EventLog != nil {
+		sink, err := NewEventLogSink(*opts.EventLog)
+		if err != nil {
+			return cleanup(err)
+		}
+		specs = append(specs, SinkSpec{Name: "eventlog", Local: true, Sink: sink})
+	}
+	if opts.Syslog != nil {
+		sink, err := NewSyslogSink(*opts.Syslog)
+		if err != nil {
+			return cleanup(err)
+		}
+		specs = append(specs, SinkSpec{Name: "syslog", Sink: sink})
+	}
+	// Disabling the only default output is a valid silent logger. Explicit
+	// dispatcher policies still require sinks and retain their validation.
+	if len(specs) == 0 && opts.Structured == nil {
+		return nil
+	}
+	dispatcher, err := NewDispatcher(policy, specs...)
+	if err != nil {
+		return cleanup(err)
+	}
+	l.dispatcher = dispatcher
+	return nil
+}
+
+func (l *Logger) initLogWriters() {
 	flags := log.LstdFlags
 	if l.dispatcher != nil {
 		flags = 0
@@ -209,19 +246,6 @@ func newLoggerWithEnvironment(opts Options, underSystemd, journalAvailable bool)
 	l.warnLog = log.New(l.newWriter(SevWarn), "", flags)
 	l.errorLog = log.New(l.newWriter(SevError), "", flags)
 	l.debugLog = log.New(l.newWriter(SevDebug), "", flags)
-	l.shutdownTimeout = opts.ShutdownTimeout
-	if l.shutdownTimeout == 0 {
-		l.shutdownTimeout = 2 * time.Second
-	}
-	if opts.Syslog != nil && (opts.Syslog.Transport == "" || opts.Syslog.Transport == "tcp") {
-		if err := l.Emit(Event{
-			ID: EventSink, Severity: SevWarn, Component: "logging", Endpoint: opts.Syslog.Address,
-			ErrorCode: "plaintext_syslog", Message: "TCP syslog provides neither encryption nor collector authentication; select verified TLS for sensitive deployments",
-		}); err != nil {
-			return nil, errors.Join(err, l.Close())
-		}
-	}
-	return l, nil
 }
 
 func withTimestampSuffix(path string, ts time.Time) string {
@@ -322,16 +346,19 @@ func BindDefault(logger *Logger) (func() error, error) {
 func Default() *Logger {
 	defaultMu.Lock()
 	defer defaultMu.Unlock()
-	if defaultLogger == nil {
-		// Fallback if Init was not called
-		var err error
-		defaultLogger, err = NewLogger(false)
-		if err != nil {
-			// This shouldn't happen, but handle it gracefully
-			log.Printf("Failed to initialize logger: %v", err)
-		}
+	if defaultLogger != nil {
+		return defaultLogger
 	}
-	return defaultLogger
+	logger, err := NewLogger(false)
+	if err != nil {
+		// Do not route through an unvalidated sink or cache a failed initialization.
+		log.Printf("Failed to initialize logger: %v", err)
+		fallback := &Logger{}
+		fallback.initLogWriters()
+		return fallback
+	}
+	defaultLogger = logger
+	return logger
 }
 
 // multiWriter implements io.Writer and writes to both stdout and journal as needed

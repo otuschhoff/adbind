@@ -98,15 +98,15 @@ func (s *ProxyReadSession) Search(ctx context.Context, request *ldap.SearchReque
 
 func (s *ProxyReadSession) search(ctx context.Context, request *ldap.SearchRequest, machine bool, maxBytes int) (*ldap.SearchResult, error) {
 	if !s.Current() {
-		return nil, ldap.NewError(ldap.LDAPResultUnavailable, ErrProxyEligibility)
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: ErrProxyEligibility}
 	}
 	attempt, admitted := s.domain.router.BeginAttempt(s.DC(), dcrouter.DCRoleLDAP)
 	if !admitted {
 		health := s.domain.router.Health(s.DC(), dcrouter.DCRoleLDAP)
 		if !connectivityHealth(health, time.Now()) {
-			return nil, ldap.NewError(ldap.LDAPResultBusy, ErrProxyEligibility)
+			return nil, &ldap.Error{ResultCode: ldap.LDAPResultBusy, Err: ErrProxyEligibility}
 		}
-		return nil, ldap.NewError(ldap.LDAPResultBusy, errors.New("owning DC is in connectivity backoff"))
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultBusy, Err: errors.New("owning DC is in connectivity backoff")}
 	}
 	attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -165,7 +165,7 @@ func (d *Domain) BorrowMachineReadSession() (*MachineReadSession, error) {
 
 func (d *Domain) borrowReadSessions(limit int) ([]*ProxyReadSession, error) {
 	if d == nil || !d.cfg.LDAPProxyReads {
-		return nil, ldap.NewError(ldap.LDAPResultUnavailable, ErrProxyEligibility)
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: ErrProxyEligibility}
 	}
 	var sessions []*ProxyReadSession
 	for _, candidate := range d.orderedLDAPClients() {
@@ -182,7 +182,7 @@ func (d *Domain) borrowReadSessions(limit int) ([]*ProxyReadSession, error) {
 		}
 	}
 	if len(sessions) == 0 {
-		return nil, ldap.NewError(ldap.LDAPResultUnavailable, ErrProxyEligibility)
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: ErrProxyEligibility}
 	}
 	return sessions, nil
 }

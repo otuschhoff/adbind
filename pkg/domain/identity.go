@@ -24,15 +24,7 @@ func (d *Domain) cachedIdentityEntries(class, attribute, value string) ([]*ldap.
 			return nil
 		}
 		for _, raw := range rec.Attributes[strings.ToLower(attribute)] {
-			match := strings.EqualFold(raw, value)
-			if attribute == "sAMAccountName" {
-				match = strings.EqualFold(strings.TrimSpace(raw), strings.TrimSpace(value))
-			}
-			if attribute == "uidNumber" || attribute == "gidNumber" {
-				id, err := ldapattr.ParsePOSIXID(raw, attribute)
-				match = err == nil && strconv.FormatUint(uint64(id), 10) == value
-			}
-			if match {
+			if matchesCachedIdentityValue(attribute, raw, value) {
 				entries = append(entries, recordToEntry(rec))
 				break
 			}
@@ -45,23 +37,39 @@ func (d *Domain) cachedIdentityEntries(class, attribute, value string) ([]*ldap.
 	return entries, nil
 }
 
-func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.Entry, found bool, err error) {
+func matchesCachedIdentityValue(attribute, raw, value string) bool {
+	switch attribute {
+	case "sAMAccountName":
+		return strings.EqualFold(strings.TrimSpace(raw), strings.TrimSpace(value))
+	case "uidNumber", "gidNumber":
+		id, err := ldapattr.ParsePOSIXID(raw, attribute)
+		return err == nil && strconv.FormatUint(uint64(id), 10) == value
+	default:
+		return strings.EqualFold(raw, value)
+	}
+}
+
+func (d *Domain) cachedMappedEntry(class, attribute, value string) (*ldap.Entry, bool, error) {
 	revision := ldapcache.QueryRevision()
 	store := d.identityStore()
 	storeRevision := store.Revision()
 	if storeRevision%2 != 0 {
 		return nil, true, identityChanged()
 	}
-	defer func() {
-		if err == nil && (revision != ldapcache.QueryRevision() || store != d.identityStore() || storeRevision != store.Revision()) {
-			entry, found, err = nil, true, identityChanged()
-		}
-		if err == nil {
-			if cancelErr := ldapContextError(d.queryContext()); cancelErr != nil {
-				entry, found, err = nil, true, cancelErr
-			}
-		}
-	}()
+	entry, found, err := d.resolveCachedMappedEntry(class, attribute, value, revision)
+	if err != nil {
+		return entry, found, err
+	}
+	if revision != ldapcache.QueryRevision() || store != d.identityStore() || storeRevision != store.Revision() {
+		return nil, true, identityChanged()
+	}
+	if err := ldapContextError(d.queryContext()); err != nil {
+		return nil, true, err
+	}
+	return entry, found, nil
+}
+
+func (d *Domain) resolveCachedMappedEntry(class, attribute, value string, revision uint64) (*ldap.Entry, bool, error) {
 	entries, err := d.cachedIdentityEntries(class, attribute, value)
 	if err != nil {
 		return nil, false, err
@@ -69,7 +77,7 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.
 	if len(entries) == 0 {
 		return nil, false, nil
 	}
-	entry, err = ldapattr.SingleEntry(entries, attribute)
+	entry, err := ldapattr.SingleEntry(entries, attribute)
 	if err != nil {
 		return nil, true, fmt.Errorf("select cached identity: %w", err)
 	}
@@ -92,22 +100,8 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.
 	if err := ldapattr.SameIdentity(entry, reverse, idAttribute); err != nil {
 		return nil, true, fmt.Errorf("verify reverse POSIX mapping: %w", err)
 	}
-	sid, sidErr := ldapattr.EntrySID(entry)
-	if sidErr != nil && !errors.Is(sidErr, ldapattr.ErrMissingMapping) {
-		return nil, true, fmt.Errorf("read cached identity's SID: %w", sidErr)
-	}
-	if sidErr == nil {
-		sidMatches, err := d.cachedIdentityEntries(class, "objectSid", sid)
-		if err != nil {
-			return nil, true, err
-		}
-		forward, err := ldapattr.SingleEntry(sidMatches, "objectSid")
-		if err != nil {
-			return nil, true, fmt.Errorf("select cached SID mapping: %w", err)
-		}
-		if err := ldapattr.SameIdentity(entry, forward, idAttribute); err != nil {
-			return nil, true, fmt.Errorf("verify cached SID mapping: %w", err)
-		}
+	if err := d.verifyCachedSIDMapping(entry, class, idAttribute); err != nil {
+		return nil, true, err
 	}
 	if revision != ldapcache.QueryRevision() {
 		return nil, true, identityChanged()
@@ -116,6 +110,28 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.
 		return nil, true, err
 	}
 	return entry, true, nil
+}
+
+func (d *Domain) verifyCachedSIDMapping(entry *ldap.Entry, class, idAttribute string) error {
+	sid, err := ldapattr.EntrySID(entry)
+	if errors.Is(err, ldapattr.ErrMissingMapping) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read cached identity's SID: %w", err)
+	}
+	sidMatches, err := d.cachedIdentityEntries(class, "objectSid", sid)
+	if err != nil {
+		return err
+	}
+	forward, err := ldapattr.SingleEntry(sidMatches, "objectSid")
+	if err != nil {
+		return fmt.Errorf("select cached SID mapping: %w", err)
+	}
+	if err := ldapattr.SameIdentity(entry, forward, idAttribute); err != nil {
+		return fmt.Errorf("verify cached SID mapping: %w", err)
+	}
+	return nil
 }
 
 func (d *Domain) cachedUser(attribute, value string) (*ldapattr.UserInfo, bool, error) {

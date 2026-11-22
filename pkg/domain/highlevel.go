@@ -245,12 +245,9 @@ func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
 	}
 
 	if !info.ForestFetched || strings.TrimSpace(info.Forest) == "" {
-		if forest, err := d.GetForestName(); err == nil && forest != "" {
-			if joined || strings.HasSuffix(strings.ToLower(key), strings.ToLower(forest)) {
-				info.Forest = forest
-			} else {
-				info.Forest = key
-			}
+		forest := d.domainInfoForest(key, joined)
+		if forest != "" {
+			info.Forest = forest
 			info.ForestFetched = true
 		}
 	}
@@ -270,6 +267,17 @@ func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
 	}
 
 	return info
+}
+
+func (d *Domain) domainInfoForest(key string, joined bool) string {
+	forest, err := d.GetForestName()
+	if err != nil || forest == "" {
+		return ""
+	}
+	if !joined && !strings.HasSuffix(strings.ToLower(key), strings.ToLower(forest)) {
+		return key
+	}
+	return forest
 }
 
 // ListSiteSubnets reads site-to-subnet mappings from a selected LDAP client.

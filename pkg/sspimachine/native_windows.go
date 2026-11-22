@@ -3,6 +3,7 @@ package sspimachine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"unsafe"
@@ -29,11 +30,11 @@ type nativeProvider struct{}
 func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 	expectedSID, err := windowsplatform.ServiceSID(opts.ServiceName)
 	if err != nil {
-		return Identity{}, err
+		return Identity{}, fmt.Errorf("resolve SSPI service SID: %w", err)
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return Identity{}, err
+		return Identity{}, fmt.Errorf("read SSPI process token user: %w", err)
 	}
 	if user.User.Sid.String() != expectedSID {
 		return Identity{}, errors.New("SSPI requires the actual virtual service account; interactive or LocalSystem credentials are not machine proof")
@@ -44,12 +45,12 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 		return Identity{}, errors.Join(errors.New("SSPI acquisition refuses thread impersonation"), impersonation.Close())
 	}
 	if !errors.Is(err, windows.ERROR_NO_TOKEN) {
-		return Identity{}, err
+		return Identity{}, fmt.Errorf("check SSPI thread impersonation token: %w", err)
 	}
 	var joinedName *uint16
 	var joinStatus uint32
 	if joinInfoErr := windows.NetGetJoinInformation(nil, &joinedName, &joinStatus); joinInfoErr != nil {
-		return Identity{}, joinInfoErr
+		return Identity{}, fmt.Errorf("query SSPI host domain membership: %w", joinInfoErr)
 	}
 	defer func() { err = errors.Join(err, windows.NetApiBufferFree((*byte)(unsafe.Pointer(joinedName)))) }()
 	if joinStatus != 3 {
@@ -81,7 +82,7 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 	var name [256]uint16
 	length := uint32(len(name))
 	if err := windows.GetComputerNameEx(0, &name[0], &length); err != nil {
-		return Identity{}, err
+		return Identity{}, fmt.Errorf("query SSPI computer account name: %w", err)
 	}
 	if length == 0 || length >= uint32(len(name)) {
 		return Identity{}, errors.New("SSPI machine account name is invalid")

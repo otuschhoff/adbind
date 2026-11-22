@@ -49,20 +49,20 @@ func TestWinbindMetadataAdmissionKeepsCancellationCause(t *testing.T) {
 			t.Run("canceled", func(t *testing.T) {
 				ctx, cancel := context.WithCancelCause(t.Context())
 				cancel(cause)
-				checkCanceledMetadata(t, ctx, cause, d, lookup.run)
+				checkCanceledMetadata(ctx, t, cause, d, lookup.run)
 			})
 			t.Run("expired", func(t *testing.T) {
 				ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
 				defer cancel()
-				checkCanceledMetadata(t, ctx, cause, d, lookup.run)
+				checkCanceledMetadata(ctx, t, cause, d, lookup.run)
 			})
 		})
 	}
 }
 
 func checkCanceledMetadata(
-	t *testing.T,
 	ctx context.Context,
+	t *testing.T,
 	cause error,
 	d *Domain,
 	lookup func(*Domain) (string, int, error),
@@ -111,7 +111,7 @@ func TestDomainMetadataCancellation(t *testing.T) {
 			t.Run("expired at entry", func(t *testing.T) {
 				ctx, cancel := context.WithDeadlineCause(t.Context(), time.Time{}, cause)
 				defer cancel()
-				checkCanceledMetadata(t, ctx, cause, d, lookup.run)
+				checkCanceledMetadata(ctx, t, cause, d, lookup.run)
 			})
 			t.Run("canceled at scan admission", func(t *testing.T) {
 				parent, cancel := context.WithCancelCause(t.Context())
@@ -121,7 +121,7 @@ func TestDomainMetadataCancellation(t *testing.T) {
 				}
 				// One lookup admission check and two warm snapshot checks precede the scan.
 				ctx.checks.Store(4)
-				checkCanceledMetadata(t, ctx, cause, d, lookup.run)
+				checkCanceledMetadata(ctx, t, cause, d, lookup.run)
 			})
 			t.Run("canceled at publication", func(t *testing.T) {
 				parent, cancel := context.WithCancelCause(t.Context())
@@ -135,7 +135,7 @@ func TestDomainMetadataCancellation(t *testing.T) {
 					t.Fatalf("warm metadata = %q, %v; want %q", value, err, lookup.want)
 				}
 				ctx.checks.Store(initialChecks - ctx.checks.Load())
-				checkCanceledMetadata(t, ctx, cause, d, lookup.run)
+				checkCanceledMetadata(ctx, t, cause, d, lookup.run)
 			})
 		})
 	}

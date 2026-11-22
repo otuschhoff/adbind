@@ -183,7 +183,14 @@ func (r contextReader) Read(b []byte) (int, error) {
 		return 0, fmt.Errorf("read publication data: %w", err)
 	}
 	// Preserve the underlying Reader's EOF and partial-read contract.
-	return r.reader.Read(b)
+	n, err := r.reader.Read(b)
+	if err == nil {
+		return n, nil
+	}
+	if err == io.EOF {
+		return n, io.EOF
+	}
+	return n, fmt.Errorf("read publication stream: %w", err)
 }
 
 func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode uint32, maximum int) (_ diskEntry, err error) {

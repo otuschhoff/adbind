@@ -652,7 +652,7 @@ func BenchmarkIdentityAvailabilityMaintenance(b *testing.B) {
 						if operation == "persist_500" {
 							size = 500
 						}
-						if err := ldapcache.SaveProjectedEntries("dc.example.test", f.entries[0][:size], refreshAttributes); err != nil {
+						if err := ldapcache.SaveProjectedEntries("dc.example.test", f.entries[0][:size], refreshProjection()); err != nil {
 							b.Fatal(err)
 						}
 					case "legacy_rebuild":
@@ -687,30 +687,36 @@ func TestIdentityAvailabilityFullRecoverySource(t *testing.T) {
 			f := newAvailabilityFixture(t, 40, ldapcache.DefaultPolicy())
 			d := f.domains[0]
 			key := checkpointPrefix + d.dnsDomain + ":dc." + d.dnsDomain + ":" + strings.ToLower(d.baseDN)
-			if missing {
-				if err := d.identityStore().Delete(key); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				var checkpoint refreshCheckpoint
-				found, err := d.identityStore().GetJSON(key, &checkpoint)
-				if err != nil || !found {
-					t.Fatal("missing initial checkpoint", err)
-				}
-				checkpoint.LastFullAt = time.Now().Add(-f.policy.TTL)
-				if err := d.identityStore().SetJSON(key, checkpoint); err != nil {
-					t.Fatal(err)
-				}
-			}
+			prepareFullRecoveryCheckpoint(t, d, key, f.policy.TTL, missing)
 			result, err := f.refresh(t.Context(), 0, 2, false)
 			if err != nil || result.Mode != "full_recovery" || result.Entries != 20 || result.Outcome != "committed" {
 				t.Fatal("missing/expired checkpoint did not recover from the full source", result, err)
 			}
+
 			f.probe(t)
 			if usage := f.usage(t); usage.Objects != 40 {
 				t.Fatal("full recovery pruned source records", usage)
 			}
 		})
+	}
+}
+
+func prepareFullRecoveryCheckpoint(t *testing.T, d *Domain, key string, ttl time.Duration, missing bool) {
+	t.Helper()
+	if missing {
+		if err := d.identityStore().Delete(key); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	var checkpoint refreshCheckpoint
+	found, err := d.identityStore().GetJSON(key, &checkpoint)
+	if err != nil || !found {
+		t.Fatal("missing initial checkpoint", err)
+	}
+	checkpoint.LastFullAt = time.Now().Add(-ttl)
+	if err := d.identityStore().SetJSON(key, checkpoint); err != nil {
+		t.Fatal(err)
 	}
 }
 

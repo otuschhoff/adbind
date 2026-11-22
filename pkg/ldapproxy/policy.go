@@ -133,7 +133,8 @@ func (s *Server) restrict(q *Query) error {
 		case "+":
 			return denied(50, "operational wildcard attributes are not permitted")
 		default:
-			base, _, _, _, _, rangeErr := rangeAttribute(name)
+			parsed, rangeErr := rangeAttribute(name)
+			base := parsed.base
 			if rangeErr != nil || !s.allowed[base] || ldappolicy.SensitiveAttribute(name) {
 				return denied(50, "requested attribute is not permitted")
 			}

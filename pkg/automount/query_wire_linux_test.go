@@ -82,7 +82,12 @@ func TestAutofsProtectedWireCensusWithoutPublicationOrIdentityCache(t *testing.T
 					offset, _ = strconv.Atoi(string(paging.Cookie))
 				}
 				end := min(offset+int(paging.PagingSize), len(objects))
-				next := ldap.NewControlPaging(uint32(len(objects)))
+				count, countErr := fixturePagingCount(len(objects))
+				if countErr != nil {
+					t.Error(countErr)
+					return nil
+				}
+				next := ldap.NewControlPaging(count)
 				if end < len(objects) {
 					next.Cookie = []byte(strconv.Itoa(end))
 				}

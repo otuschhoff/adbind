@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -13,17 +16,26 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-var (
-	wevtapi           = windows.NewLazySystemDLL("wevtapi.dll")
-	evtQuery          = wevtapi.NewProc("EvtQuery")
-	evtNext           = wevtapi.NewProc("EvtNext")
-	evtRender         = wevtapi.NewProc("EvtRender")
-	evtClose          = wevtapi.NewProc("EvtClose")
-	evtCreateBookmark = wevtapi.NewProc("EvtCreateBookmark")
-	evtUpdateBookmark = wevtapi.NewProc("EvtUpdateBookmark")
-	evtSubscribe      = wevtapi.NewProc("EvtSubscribe")
-	errNativePending  = errors.New("native Event Log query is pending")
-)
+type eventAPI struct {
+	dll                                                                   *windows.LazyDLL
+	query, next, render, close, createBookmark, updateBookmark, subscribe *windows.LazyProc
+}
+
+// Reuse the system DLL and lazy procedure lookups for the lifetime of the process.
+var systemEventAPI = sync.OnceValue(newEventAPI)
+
+func newEventAPI() eventAPI {
+	dll := windows.NewLazySystemDLL("wevtapi.dll")
+	return eventAPI{
+		dll:   dll,
+		query: dll.NewProc("EvtQuery"), next: dll.NewProc("EvtNext"),
+		render: dll.NewProc("EvtRender"), close: dll.NewProc("EvtClose"),
+		createBookmark: dll.NewProc("EvtCreateBookmark"), updateBookmark: dll.NewProc("EvtUpdateBookmark"),
+		subscribe: dll.NewProc("EvtSubscribe"),
+	}
+}
+
+var errNativePending = errors.New("native Event Log query is pending")
 
 type nativeTraceKey struct{}
 
@@ -76,10 +88,10 @@ const (
 )
 
 func nativeError(operation string, err error) error {
-	if err == syscall.Errno(0) {
-		err = errors.New("Windows API failed without an error code")
+	if err == nil || errors.Is(err, windows.ERROR_SUCCESS) {
+		return fmt.Errorf("%s: Windows API failed without an error code", operation)
 	}
-	if errors.Is(err, syscall.Errno(15011)) || errors.Is(err, syscall.Errno(15012)) {
+	if errors.Is(err, windows.ERROR_EVT_QUERY_RESULT_STALE) || errors.Is(err, windows.ERROR_EVT_QUERY_RESULT_INVALID_POSITION) {
 		return fmt.Errorf("%s: %w: %w", operation, ErrGap, err)
 	}
 	return fmt.Errorf("%s: %w", operation, err)
@@ -95,25 +107,25 @@ func subscriptionError(err error, hasBookmark bool) error {
 	return nativeError("EvtSubscribe", err)
 }
 
-func closeEvent(handle uintptr) error {
-	ok, _, err := evtClose.Call(handle)
+func (api eventAPI) closeEvent(handle uintptr) error {
+	ok, _, err := api.close.Call(handle)
 	if ok == 0 {
 		return nativeError("EvtClose", err)
 	}
 	return nil
 }
 
-func nextEvent(ctx context.Context, handle uintptr, wait bool) (uintptr, error) {
+func (api eventAPI) nextEvent(ctx context.Context, handle uintptr, wait bool) (uintptr, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("before EvtNext: %w", err)
 	}
 	var event uintptr
 	var returned uint32
-	timeout := uintptr(0)
+	timeout := uint32(0)
 	if wait {
-		timeout = uintptr(pollInterval.Milliseconds())
+		timeout = uint32(pollInterval / time.Millisecond)
 	}
-	ok, _, err := evtNext.Call(handle, 1, uintptr(unsafe.Pointer(&event)), timeout, 0, uintptr(unsafe.Pointer(&returned)))
+	ok, _, err := api.next.Call(handle, 1, uintptr(unsafe.Pointer(&event)), uintptr(timeout), 0, uintptr(unsafe.Pointer(&returned)))
 	mode := "pull"
 	if wait {
 		mode = "query"
@@ -122,7 +134,7 @@ func nextEvent(ctx context.Context, handle uintptr, wait bool) (uintptr, error) 
 	if ok == 0 {
 		code = nativeCode(err)
 	}
-	traceNative(ctx, nativeCallTrace{Operation: "EvtNext", Mode: mode, Timeout: uint32(timeout), Code: code, Returned: returned})
+	traceNative(ctx, nativeCallTrace{Operation: "EvtNext", Mode: mode, Timeout: timeout, Code: code, Returned: returned})
 	if ok == 0 {
 		if nextErr := nextError(ctx, err, wait); nextErr != nil {
 			return 0, fmt.Errorf("EvtNext(mode=%s timeout_ms=%d thread=%d native_code=%d context=%v): %w",
@@ -138,7 +150,7 @@ func nextEvent(ctx context.Context, handle uintptr, wait bool) (uintptr, error) 
 
 func subscriptionReady(ctx context.Context, signal windows.Handle) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return false, fmt.Errorf("before checking Event Log subscription: %w", err)
 	}
 	state, err := windows.WaitForSingleObject(signal, 0)
 	traceNative(ctx, nativeCallTrace{Operation: "WaitForSingleObject", Mode: "pull", Code: nativeCode(err), SignalState: state})
@@ -168,7 +180,7 @@ func nextError(ctx context.Context, err error, wait bool) error {
 	if ctxErr := ctx.Err(); ctxErr != nil &&
 		(errors.Is(err, windows.ERROR_CANCELLED) || errors.Is(err, windows.ERROR_OPERATION_ABORTED) ||
 			errors.Is(err, windows.ERROR_TIMEOUT) || errors.Is(err, windows.ERROR_NO_MORE_ITEMS)) {
-		return ctxErr
+		return fmt.Errorf("%w", ctxErr)
 	}
 	if errors.Is(err, windows.ERROR_TIMEOUT) && wait {
 		return errNativePending
@@ -179,9 +191,9 @@ func nextError(ctx context.Context, err error, wait bool) error {
 	return nativeError("EvtNext", err)
 }
 
-func renderXML(handle uintptr, flags uintptr, limit uint32) ([]byte, error) {
+func (api eventAPI) renderXML(handle uintptr, flags uintptr, limit uint32) ([]byte, error) {
 	var used, count uint32
-	ok, _, err := evtRender.Call(0, handle, flags, 0, 0,
+	ok, _, err := api.render.Call(0, handle, flags, 0, 0,
 		uintptr(unsafe.Pointer(&used)), uintptr(unsafe.Pointer(&count)))
 	if ok == 0 && !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
 		return nil, nativeError("EvtRender size", err)
@@ -190,7 +202,7 @@ func renderXML(handle uintptr, flags uintptr, limit uint32) ([]byte, error) {
 		return nil, fmt.Errorf("%w: Event Log XML exceeds render cap", ErrLimit)
 	}
 	buffer := make([]uint16, used/2)
-	ok, _, err = evtRender.Call(0, handle, flags, uintptr(used),
+	ok, _, err = api.render.Call(0, handle, flags, uintptr(used),
 		uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&used)), uintptr(unsafe.Pointer(&count)))
 	if ok == 0 {
 		return nil, nativeError("EvtRender", err)
@@ -198,16 +210,16 @@ func renderXML(handle uintptr, flags uintptr, limit uint32) ([]byte, error) {
 	return []byte(windows.UTF16ToString(buffer)), nil
 }
 
-func renderEvent(handle uintptr, expectedSource string) (logging.Event, error) {
-	data, err := renderXML(handle, evtRenderEventXML, maxRenderBytes)
+func (api eventAPI) renderEvent(handle uintptr, expectedSource string) (logging.Event, error) {
+	data, err := api.renderXML(handle, evtRenderEventXML, maxRenderBytes)
 	if err != nil {
 		return logging.Event{}, err
 	}
 	return decodeEventXML(data, expectedSource)
 }
 
-func updateBookmark(bookmark, event uintptr) error {
-	ok, _, err := evtUpdateBookmark.Call(bookmark, event)
+func (api eventAPI) updateEventBookmark(bookmark, event uintptr) error {
+	ok, _, err := api.updateBookmark.Call(bookmark, event)
 	if ok == 0 {
 		return nativeError("EvtUpdateBookmark", err)
 	}
@@ -228,107 +240,130 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 	source = info.Source
 	channel, err := windows.UTF16PtrFromString(logging.EventLogChannel)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode Event Log channel: %w", err)
 	}
-	xpath, err := windows.UTF16PtrFromString("*[System[Provider[@Name='" + source + "']]]")
+	queryXPath := "*[System[Provider[@Name='" + source + "']]]"
+	xpath, err := windows.UTF16PtrFromString(queryXPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode Event Log provider query: %w", err)
 	}
-	query, _, callErr := evtQuery.Call(0, uintptr(unsafe.Pointer(channel)), uintptr(unsafe.Pointer(xpath)),
+	api := systemEventAPI()
+	query, _, callErr := api.query.Call(0, uintptr(unsafe.Pointer(channel)), uintptr(unsafe.Pointer(xpath)),
 		evtQueryChannelPath|evtQueryReverseDirection)
 	if query == 0 {
 		return nativeError("EvtQuery", callErr)
 	}
-	defer func() { err = errors.Join(err, closeEvent(query)) }()
-	bookmark, _, callErr := evtCreateBookmark.Call(0)
+	defer func() { err = errors.Join(err, api.closeEvent(query)) }()
+	bookmark, _, callErr := api.createBookmark.Call(0)
 	if bookmark == 0 {
 		return nativeError("EvtCreateBookmark", callErr)
 	}
-	defer func() { err = errors.Join(err, closeEvent(bookmark)) }()
-	history := &tail{lines: f.opts.Lines}
-	haveBookmark := false
-	for {
-		handle, eventErr := nextEvent(ctx, query, true)
-		if errors.Is(eventErr, errNativePending) {
-			continue
-		}
-		if eventErr != nil {
-			return eventErr
-		}
-		if handle == 0 {
-			break
-		}
-		e, renderErr := renderEvent(handle, source)
-		if !haveBookmark && renderErr == nil {
-			renderErr = updateBookmark(bookmark, handle)
-			haveBookmark = renderErr == nil
-		}
-		if eventCloseErr := errors.Join(renderErr, closeEvent(handle)); eventCloseErr != nil {
-			return eventCloseErr
-		}
-		if f.match(e) && f.opts.Lines > 0 {
-			// The native query is newest-first; stop after the filtered tail.
-			if historyErr := history.add(e, eventBytes(e)); historyErr != nil {
-				return historyErr
-			}
-		}
-		if f.opts.Lines == 0 || history.total == int64(f.opts.Lines) {
-			break
-		}
-	}
-	for i, j := 0, len(history.items)-1; i < j; i, j = i+1, j-1 {
-		history.items[i], history.items[j] = history.items[j], history.items[i]
-	}
-	var subscription uintptr
-	var signal windows.Handle
-	if f.opts.Follow {
-		var createErr error
-		// The documented pull example starts the manual-reset event signaled
-		// so the initial result set is enumerated before waiting for updates.
-		signal, createErr = windows.CreateEvent(nil, 1, 1, nil)
-		if createErr != nil {
-			return nativeError("CreateEvent", createErr)
-		}
-		defer func() { err = errors.Join(err, windows.CloseHandle(signal)) }()
-		flags := uintptr(evtSubscribeStartAtOldest | evtSubscribeStrict)
-		start := uintptr(0)
-		if haveBookmark {
-			flags, start = evtSubscribeAfterBookmark|evtSubscribeStrict, bookmark
-		}
-		bookmarkText := ""
-		if haveBookmark && hasNativeTrace(ctx) {
-			data, renderErr := renderXML(bookmark, evtRenderBookmark, logging.MaxEventBytes)
-			if renderErr != nil {
-				return fmt.Errorf("render diagnostic starting bookmark: %w", renderErr)
-			}
-			bookmarkText = string(data)
-		}
-		args := nativeCallTrace{
-			Operation: "EvtSubscribeBegin", Mode: "pull", Channel: logging.EventLogChannel,
-			XPath: "*[System[Provider[@Name='" + source + "']]]", Source: source, Flags: uint32(flags),
-			Bookmark: bookmarkText, Signal: uintptr(signal),
-		}
-		traceNative(ctx, args)
-		// The documented pull protocol waits for this manual-reset signal,
-		// drains EvtNext until NO_MORE_ITEMS, resets, then waits again.
-		subscription, _, callErr = evtSubscribe.Call(0, uintptr(signal), uintptr(unsafe.Pointer(channel)),
-			uintptr(unsafe.Pointer(xpath)), start, 0, 0, flags)
-		args.Operation, args.Subscription = "EvtSubscribe", subscription
-		if subscription == 0 {
-			args.Code = nativeCode(callErr)
-		}
-		traceNative(ctx, args)
-		if subscription == 0 {
-			return subscriptionError(callErr, haveBookmark)
-		}
-		defer func() { err = errors.Join(err, closeEvent(subscription)) }()
-	}
-	if err := history.emit(ctx, emit); err != nil {
+	defer func() { err = errors.Join(err, api.closeEvent(bookmark)) }()
+	history, haveBookmark, err := api.readHistory(ctx, source, f, query, bookmark)
+	if err != nil {
 		return err
 	}
 	if !f.opts.Follow {
-		return nil
+		return history.emit(ctx, emit)
 	}
+	// Start signaled so the first batch is drained before waiting for updates.
+	signal, err := windows.CreateEvent(nil, 1, 1, nil)
+	if err != nil {
+		return nativeError("CreateEvent", err)
+	}
+	defer func() { err = errors.Join(err, windows.CloseHandle(signal)) }()
+	subscription, err := api.startSubscription(ctx, source, queryXPath, channel, xpath, signal, bookmark, haveBookmark)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, api.closeEvent(subscription)) }()
+	if err := history.emit(ctx, emit); err != nil {
+		return err
+	}
+	return api.followEvents(ctx, source, f, emit, signal, subscription, bookmark)
+}
+
+func (api eventAPI) readHistory(ctx context.Context, source string, f filter, query, bookmark uintptr) (*tail, bool, error) {
+	history := &tail{lines: f.opts.Lines}
+	haveBookmark := false
+scan:
+	for {
+		handle, eventErr := api.nextEvent(ctx, query, true)
+		switch {
+		case errors.Is(eventErr, errNativePending):
+			continue
+		case eventErr != nil:
+			return nil, false, eventErr
+		case handle == 0:
+			break scan
+		}
+		e, renderErr := api.renderHistoryEvent(handle, source, bookmark, !haveBookmark)
+		if renderErr != nil {
+			return nil, false, renderErr
+		}
+		haveBookmark = true
+		if f.opts.Lines == 0 {
+			break
+		}
+		if !f.match(e) {
+			continue
+		}
+		if err := history.add(e, eventBytes(e)); err != nil {
+			return nil, false, err
+		}
+		// The native query is newest-first; stop after the filtered tail.
+		if history.total == int64(f.opts.Lines) {
+			break
+		}
+	}
+	slices.Reverse(history.items)
+	return history, haveBookmark, nil
+}
+
+func (api eventAPI) renderHistoryEvent(handle uintptr, source string, bookmark uintptr, update bool) (logging.Event, error) {
+	event, err := api.renderEvent(handle, source)
+	if err == nil && update {
+		err = api.updateEventBookmark(bookmark, handle)
+	}
+	return event, errors.Join(err, api.closeEvent(handle))
+}
+
+func (api eventAPI) startSubscription(ctx context.Context, source, queryXPath string, channel, xpath *uint16, signal windows.Handle, bookmark uintptr, haveBookmark bool) (uintptr, error) {
+	flags := uint32(evtSubscribeStartAtOldest | evtSubscribeStrict)
+	start := uintptr(0)
+	if haveBookmark {
+		flags, start = evtSubscribeAfterBookmark|evtSubscribeStrict, bookmark
+	}
+	bookmarkText := ""
+	if haveBookmark && hasNativeTrace(ctx) {
+		data, renderErr := api.renderXML(bookmark, evtRenderBookmark, logging.MaxEventBytes)
+		if renderErr != nil {
+			return 0, fmt.Errorf("render diagnostic starting bookmark: %w", renderErr)
+		}
+		bookmarkText = string(data)
+	}
+	args := nativeCallTrace{
+		Operation: "EvtSubscribeBegin", Mode: "pull", Channel: logging.EventLogChannel,
+		XPath: queryXPath, Source: source, Flags: flags,
+		Bookmark: bookmarkText, Signal: uintptr(signal),
+	}
+	traceNative(ctx, args)
+	// The documented pull protocol waits for this manual-reset signal,
+	// drains EvtNext until NO_MORE_ITEMS, resets, then waits again.
+	subscription, _, callErr := api.subscribe.Call(0, uintptr(signal), uintptr(unsafe.Pointer(channel)),
+		uintptr(unsafe.Pointer(xpath)), start, 0, 0, uintptr(flags))
+	args.Operation, args.Subscription = "EvtSubscribe", subscription
+	if subscription == 0 {
+		args.Code = nativeCode(callErr)
+	}
+	traceNative(ctx, args)
+	if subscription == 0 {
+		return 0, subscriptionError(callErr, haveBookmark)
+	}
+	return subscription, nil
+}
+
+func (api eventAPI) followEvents(ctx context.Context, source string, f filter, emit func(logging.Event) error, signal windows.Handle, subscription, bookmark uintptr) error {
 	draining := false
 	announcedReady := false
 	for {
@@ -345,7 +380,7 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 			}
 			draining = true
 		}
-		handle, err := nextEvent(ctx, subscription, false)
+		handle, err := api.nextEvent(ctx, subscription, false)
 		if err != nil {
 			return err
 		}
@@ -363,20 +398,21 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 			}
 			continue
 		}
-		e, renderErr := renderEvent(handle, source)
+		e, renderErr := api.renderEvent(handle, source)
 		if renderErr == nil {
-			renderErr = updateBookmark(bookmark, handle)
+			renderErr = api.updateEventBookmark(bookmark, handle)
 		}
-		if err := errors.Join(renderErr, closeEvent(handle)); err != nil {
+		if err := errors.Join(renderErr, api.closeEvent(handle)); err != nil {
 			return err
 		}
-		if f.match(e) {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if err := emit(e); err != nil {
-				return err
-			}
+		if !f.match(e) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("before emitting Event Log record: %w", err)
+		}
+		if err := emit(e); err != nil {
+			return err
 		}
 	}
 }

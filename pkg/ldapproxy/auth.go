@@ -257,7 +257,9 @@ func (b *Backend) authenticateLive(ctx context.Context, a *authenticator, name s
 		limit = 1
 	}
 	candidates, excluded, err := b.bindCandidates(ctx, limit)
-	a.stats.excluded.Add(uint64(excluded))
+	if excluded > 0 {
+		a.stats.excluded.Add(uint64(excluded))
+	}
 	usable := false
 	if warning, ok := err.(interface{ EligibleBindCandidates() bool }); ok {
 		usable = warning.EligibleBindCandidates() && len(candidates) != 0

@@ -54,7 +54,8 @@ func (s *Service) Memberships(ctx context.Context, userName, groupName string) (
 			}
 			return nil
 		}
-		if groupName != "" {
+		switch {
+		case groupName != "":
 			group, err := s.NativeGroupByName(ctx, groupName)
 			if err != nil {
 				return err
@@ -62,23 +63,8 @@ func (s *Service) Memberships(ctx context.Context, userName, groupName string) (
 			if err := add(ctx, group); err != nil {
 				return err
 			}
-		} else {
-			lease, err := s.Enumerate(ctx, EnumerationEncoder{
-				Group: func(ctx context.Context, group *ldapattr.GroupInfo) (EnumerationRecord, error) {
-					return EnumerationRecord{}, add(ctx, group)
-				},
-			})
-			if err != nil {
-				return err
-			}
-			defer lease.Close()
-			_, err = lease.Page(ctx, s, EnumerationMaxRecords, EnumerationMaxBytes)
-			if err != nil && CodeOf(err) != EnumerationEnd {
-				if CodeOf(err) == NotFound {
-					return failure(Unavailable, errors.New("membership checkpoint disappeared"))
-				}
-				return err
-			}
+		default:
+			return s.enumerateMembershipGroups(ctx, add)
 		}
 		return s.CheckCurrent(ctx)
 	})
@@ -92,4 +78,25 @@ func (s *Service) Memberships(ctx context.Context, userName, groupName string) (
 		return result[i].GroupName < result[j].GroupName
 	})
 	return result, nil
+}
+
+func (s *Service) enumerateMembershipGroups(ctx context.Context, add func(context.Context, *ldapattr.GroupInfo) error) error {
+	lease, err := s.Enumerate(ctx, EnumerationEncoder{
+		Group: func(ctx context.Context, group *ldapattr.GroupInfo) (EnumerationRecord, error) {
+			return EnumerationRecord{}, add(ctx, group)
+		},
+	})
+	if err != nil {
+		return err
+	}
+	defer lease.Close()
+	_, err = lease.Page(ctx, s, EnumerationMaxRecords, EnumerationMaxBytes)
+	code := CodeOf(err)
+	if code == NotFound {
+		return failure(Unavailable, errors.New("membership checkpoint disappeared"))
+	}
+	if err != nil && code != EnumerationEnd {
+		return err
+	}
+	return s.CheckCurrent(ctx)
 }

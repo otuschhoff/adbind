@@ -77,7 +77,7 @@ func getPasswdNotFoundResponse() *protocol.WinbinddResponse {
 
 // handleGetPwUid looks up user information by POSIX UID.
 // It queries Active Directory and returns passwd structure data.
-func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handleGetPwUID(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	start := time.Now()
 	var cacheDur time.Duration
 	var ldapDur time.Duration

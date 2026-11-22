@@ -21,15 +21,25 @@ func testCredentialStore(t *testing.T, policy config.EffectivePasswordCache, now
 	return store
 }
 
+// retainedCredential returns the owned password buffer so tests can check erasure.
+func retainedCredential(t *testing.T, store *credentialStore, token credentialToken) ([]byte, *[32]byte) {
+	t.Helper()
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	record := store.records[token.key]
+	if record == nil || record.token != token || len(record.password) == 0 {
+		t.Fatal("fixture credential was not retained")
+		return nil, new([32]byte)
+	}
+	return record.password, &record.verifier
+}
+
 func TestVerifierRetentionIsNotAuthenticationFreshness(t *testing.T) {
 	b, a, clock, submitted := credentialFixture(t)
 	live := credentialBind(t, b, a, "user", "password")
 	store := a.credentials
-	store.mu.Lock()
-	record := store.records[live.user.credential.match.token.key].Value.(*credentialRecord)
-	password := record.password
-	original := record.verifier
-	store.mu.Unlock()
+	password, verifier := retainedCredential(t, store, live.user.credential.match.token)
+	original := *verifier
 	before := b.CredentialSnapshot().Bytes
 	clock.advance(5 * time.Minute)
 	stats := b.CredentialSnapshot()
@@ -65,7 +75,7 @@ func TestVerifierRetentionIsNotAuthenticationFreshness(t *testing.T) {
 		t.Fatal("retained verifier was missing or incorrectly fresh")
 	}
 	clock.advance(7 * time.Hour)
-	if b.CredentialSnapshot().Entries != 0 || record.verifier != [32]byte{} || original == [32]byte{} {
+	if b.CredentialSnapshot().Entries != 0 || *verifier != [32]byte{} || original == [32]byte{} {
 		t.Fatal("8-hour verifier expiry did not wipe the record")
 	}
 }
