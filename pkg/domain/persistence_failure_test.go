@@ -14,12 +14,12 @@ import (
 func TestDomainListsRejectPartialCorruptCache(t *testing.T) {
 	for _, list := range []string{"users", "groups"} {
 		t.Run(list, func(t *testing.T) {
-			persist.CloseGlobal()
+			resetFixtureGlobalStore(t)
 			store, err := persist.InitializeGlobal(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { persist.CloseGlobal() })
+			t.Cleanup(func() { closeFixtureGlobalStore(t) })
 			domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 			if err != nil {
 				t.Fatal(err)
@@ -108,12 +108,12 @@ func TestFutureIndexTimestampIsNotACompletedRefresh(t *testing.T) {
 }
 
 func TestGroupInventoryDoesNotDependOnOptionalDiskHints(t *testing.T) {
-	persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
 	store, err := persist.InitializeGlobal(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { persist.CloseGlobal() })
+	t.Cleanup(func() { closeFixtureGlobalStore(t) })
 	domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)

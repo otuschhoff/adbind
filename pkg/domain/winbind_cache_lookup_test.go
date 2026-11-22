@@ -12,12 +12,26 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
+func closeFixtureGlobalStore(t *testing.T) {
+	t.Helper()
+	if err := persist.CloseGlobal(); err != nil {
+		t.Errorf("close fixture store: %v", err)
+	}
+}
+
+func resetFixtureGlobalStore(t *testing.T) {
+	t.Helper()
+	if err := persist.CloseGlobal(); err != nil {
+		t.Fatalf("reset fixture store: %v", err)
+	}
+}
+
 func TestScopedCacheRejectsForeignIdentitiesAndBoundsHints(t *testing.T) {
-	persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
 	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { persist.CloseGlobal() })
+	t.Cleanup(func() { closeFixtureGlobalStore(t) })
 	for _, entry := range []*goLDAP.Entry{
 		goLDAP.NewEntry("CN=alice,DC=foreign,DC=test", map[string][]string{"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {"1001"}, "gidNumber": {"2001"}}),
 		goLDAP.NewEntry("CN=devs,DC=foreign,DC=test", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"2001"}, "memberUid": {"alice"}}),
@@ -56,8 +70,8 @@ func TestScopedCacheRejectsForeignIdentitiesAndBoundsHints(t *testing.T) {
 }
 
 func TestLookupSIDCacheFirstNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -89,8 +103,8 @@ func TestLookupSIDCacheFirstNoClient(t *testing.T) {
 }
 
 func TestLookupNameCacheFirstNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -122,8 +136,8 @@ func TestLookupNameCacheFirstNoClient(t *testing.T) {
 }
 
 func TestGetUserByUIDCacheFirstNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -153,8 +167,8 @@ func TestGetUserByUIDCacheFirstNoClient(t *testing.T) {
 }
 
 func TestGetGroupByGIDCacheFirstNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -183,8 +197,8 @@ func TestGetGroupByGIDCacheFirstNoClient(t *testing.T) {
 }
 
 func TestGetUserByUIDCacheFirstNormalizesUsernameLowercase(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -214,8 +228,8 @@ func TestGetUserByUIDCacheFirstNormalizesUsernameLowercase(t *testing.T) {
 }
 
 func TestGetGroupByGIDCacheFirstNormalizesGroupNameLowercase(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -245,8 +259,8 @@ func TestGetGroupByGIDCacheFirstNormalizesGroupNameLowercase(t *testing.T) {
 }
 
 func TestGetGroupByGIDHotIndexNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -273,8 +287,8 @@ func TestGetGroupByGIDHotIndexNoClient(t *testing.T) {
 }
 
 func TestGetGroupByGIDTimedHotIndexNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -304,8 +318,8 @@ func TestGetGroupByGIDTimedHotIndexNoClient(t *testing.T) {
 }
 
 func TestListGroupsFromPersistedSummaryIndexNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -347,8 +361,8 @@ func TestListGroupsFromPersistedSummaryIndexNoClient(t *testing.T) {
 }
 
 func TestGetUserBySIDCacheFirstNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -379,8 +393,8 @@ func TestGetUserBySIDCacheFirstNoClient(t *testing.T) {
 }
 
 func TestListUsersReturnsOnlyEligibleADUsers(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -435,8 +449,8 @@ func TestListUsersReturnsOnlyEligibleADUsers(t *testing.T) {
 }
 
 func TestListGroupsReturnsOnlyEligibleADGroups(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -472,8 +486,8 @@ func TestListGroupsReturnsOnlyEligibleADGroups(t *testing.T) {
 }
 
 func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -523,8 +537,8 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 }
 
 func TestGetUserGroupsRejectsUnverifiedIndexNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -544,8 +558,8 @@ func TestGetUserGroupsRejectsUnverifiedIndexNoClient(t *testing.T) {
 }
 
 func TestGetUserGroupsTimedRejectsUnverifiedIndexNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -590,8 +604,8 @@ func TestRecordSIDString_AcceptsCanonicalSID(t *testing.T) {
 }
 
 func TestGetUserGroupsCacheSkipsNonPosixAndDeduplicates(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -663,8 +677,8 @@ func TestGetUserGroupsCacheSkipsNonPosixAndDeduplicates(t *testing.T) {
 }
 
 func TestGetDomainSIDCacheFirstNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -692,8 +706,8 @@ func TestGetDomainSIDCacheFirstNoClient(t *testing.T) {
 }
 
 func TestGetComputerSIDCacheFirstNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -723,8 +737,8 @@ func TestGetComputerSIDCacheFirstNoClient(t *testing.T) {
 }
 
 func TestGetNetbiosNameCacheFirstNoClient(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)

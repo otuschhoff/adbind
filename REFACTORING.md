@@ -65,6 +65,16 @@ for the existing local SDK replacement; no other per-file analyzer count
 increased. Root normal tests still fail at the baseline-reproduced
 `TestDNSCompatibleExportedSurface` digest mismatch. This batch does not clear
 root lint or qualify a live AD deployment.
+The following 100-finding batch removes **116 Linux and 101 Windows source
+analyzer occurrences**: respectively 82 / 75 `errcheck`, 28 / 24 `gosec`,
+and 6 / 2 `nilaway`. Overlapping analyzer reports are not independent defects.
+Domain and LDAP cache fixtures now check global-store cleanup, while logging
+and socket fixtures check I/O, cleanup, and reservation prerequisites.
+Affected package race tests, vet and Windows test compilation pass. Uncapped
+inventories change from 5,394 to 5,278 Linux and 4,374 to 4,272 Windows;
+variable `gomoddirectives` reports account for the Windows difference between
+raw totals and source reductions. No other per-file analyzer count increased.
+The broader lint backlog and baseline DNS contract failure remain open.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

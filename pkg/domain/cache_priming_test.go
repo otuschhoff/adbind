@@ -122,8 +122,8 @@ func TestGetDCsPrefersBestRatedDC(t *testing.T) {
 }
 
 func TestListTrustedDomainsForWinbindBuildsOrderedEntries(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -171,8 +171,8 @@ func TestListTrustedDomainsForWinbindBuildsOrderedEntries(t *testing.T) {
 }
 
 func TestCheckMachineAccountUsesCachedSIDs(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -213,8 +213,8 @@ func TestCheckMachineAccountUsesCachedSIDs(t *testing.T) {
 }
 
 func TestResolveWinbindDomainSummaryUsesCachedValues(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)

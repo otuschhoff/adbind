@@ -139,8 +139,8 @@ func assertCanceledDNMapping(t *testing.T, id uint32, err, status, cause error) 
 }
 
 func TestGetSAMAccountNameByDNSelfHealsStaleIndex(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -597,8 +597,8 @@ func installDNVerificationTestClient(t *testing.T, d *Domain, entries []*goLDAP.
 }
 
 func TestGetSAMAccountNameByDNIgnoresStaleIndexOnMissingRecord(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	resetFixtureGlobalStore(t)
+	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)

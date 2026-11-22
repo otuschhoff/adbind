@@ -11,12 +11,18 @@ import (
 )
 
 func TestClosedLDAPPersistenceCannotLookComplete(t *testing.T) {
-	persist.CloseGlobal()
+	if err := persist.CloseGlobal(); err != nil {
+		t.Fatal(err)
+	}
 	store, err := persist.InitializeGlobal(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { persist.CloseGlobal() })
+	t.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -52,12 +58,18 @@ func TestClosedLDAPPersistenceCannotLookComplete(t *testing.T) {
 }
 
 func TestLDAPCorruptionAndCallbackErrorsAreExplicit(t *testing.T) {
-	persist.CloseGlobal()
+	if err := persist.CloseGlobal(); err != nil {
+		t.Fatal(err)
+	}
 	store, err := persist.InitializeGlobal(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { persist.CloseGlobal() })
+	t.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			t.Error(err)
+		}
+	})
 	dn := "CN=private,DC=example,DC=test"
 	for _, value := range []any{"invalid record shape", nil, ObjectRecord{DN: "CN=other,DC=example,DC=test"}} {
 		if err := store.SetJSON(keyForDN(dn), value); err != nil {

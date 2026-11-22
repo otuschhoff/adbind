@@ -10,7 +10,7 @@ func TestConsoleDisabledDefaultLogger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer logger.Close()
+	defer closeLoggingFixture(t, logger)
 	if logger.useStdout {
 		t.Fatal("console-disabled logger retained stdout fallback")
 	}
@@ -20,7 +20,7 @@ func TestConsoleDisabledDefaultLogger(t *testing.T) {
 	for _, policy := range []DispatcherOptions{{RequireLocal: true}, {WriteTimeout: -time.Second}} {
 		logger, err := NewLoggerWithOptions(Options{DisableConsole: true, Structured: &policy})
 		if err == nil {
-			logger.Close()
+			closeLoggingFixture(t, logger)
 			// An available journal satisfies RequireLocal on Linux.
 			if !policy.RequireLocal || !isJournalAvailable() {
 				t.Fatal("explicit dispatcher policy was bypassed")
@@ -37,22 +37,30 @@ func TestDefaultBindingRestoresOwnersExactlyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer first.Close()
+	defer closeLoggingFixture(t, first)
 	second, err := NewLoggerWithOptions(Options{DisableConsole: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer second.Close()
+	defer closeLoggingFixture(t, second)
 	restoreFirst, err := BindDefault(first)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer restoreFirst()
+	defer func() {
+		if restoreErr := restoreFirst(); restoreErr != nil {
+			t.Error(restoreErr)
+		}
+	}()
 	restoreSecond, err := BindDefault(second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer restoreSecond()
+	defer func() {
+		if restoreErr := restoreSecond(); restoreErr != nil {
+			t.Error(restoreErr)
+		}
+	}()
 	if Default() != second {
 		t.Fatal("legacy diagnostics did not reach the bound logger")
 	}

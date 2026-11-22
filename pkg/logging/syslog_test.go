@@ -31,6 +31,13 @@ func readSyslogFrame(reader *bufio.Reader) (string, error) {
 	return string(data), err
 }
 
+func closeLoggingFixture(t *testing.T, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil {
+		t.Errorf("close logging fixture: %v", err)
+	}
+}
+
 func TestSyslogRFC5424OctetFramingAndLimit(t *testing.T) {
 	for _, message := range []string{"one\nembedded newline \u96ea", strings.Repeat("a", 100000), strings.Repeat("\x00", 100000)} {
 		record, err := EncodeEvent(Event{
@@ -69,7 +76,7 @@ func TestSyslogTCPConnectionReuseAndReconnect(t *testing.T) {
 	if listenErr != nil {
 		t.Fatal(listenErr)
 	}
-	defer listener.Close()
+	defer closeLoggingFixture(t, listener)
 	result := make(chan error, 1)
 	go func() {
 		connection, acceptErr := listener.Accept()
@@ -77,21 +84,22 @@ func TestSyslogTCPConnectionReuseAndReconnect(t *testing.T) {
 			result <- acceptErr
 			return
 		}
-		defer connection.Close()
-		reader := bufio.NewReader(connection)
-		for i := 0; i < 2; i++ {
-			if _, frameErr := readSyslogFrame(reader); frameErr != nil {
-				result <- frameErr
-				return
+		readErr := func() error {
+			reader := bufio.NewReader(connection)
+			for i := 0; i < 2; i++ {
+				if _, frameErr := readSyslogFrame(reader); frameErr != nil {
+					return frameErr
+				}
 			}
-		}
-		result <- nil
+			return nil
+		}()
+		result <- errors.Join(readErr, connection.Close())
 	}()
 	sink, sinkErr := NewSyslogSink(SyslogOptions{Address: listener.Addr().String(), Transport: "tcp"})
 	if sinkErr != nil {
 		t.Fatal(sinkErr)
 	}
-	defer sink.Close()
+	defer closeLoggingFixture(t, sink)
 	record := fileRecord(t, 100)
 	for i := 0; i < 2; i++ {
 		if writeErr := sink.Write(context.Background(), record); writeErr != nil {
@@ -115,9 +123,8 @@ func TestSyslogTCPConnectionReuseAndReconnect(t *testing.T) {
 			result <- acceptErr
 			return
 		}
-		defer conn.Close()
 		_, frameErr := readSyslogFrame(bufio.NewReader(conn))
-		result <- frameErr
+		result <- errors.Join(frameErr, conn.Close())
 	}()
 	if writeErr := sink.Write(context.Background(), record); writeErr != nil {
 		t.Fatal("reconnect failed", writeErr)
@@ -147,7 +154,7 @@ func TestSyslogVerifiedTLSAndNoDowngrade(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer listener.Close()
+			defer closeLoggingFixture(t, listener)
 			result := make(chan error, 1)
 			go func() {
 				conn, acceptErr := listener.Accept()
@@ -155,16 +162,17 @@ func TestSyslogVerifiedTLSAndNoDowngrade(t *testing.T) {
 					result <- acceptErr
 					return
 				}
-				defer conn.Close()
 				tlsConn := tls.Server(conn, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}})
-				if handshakeErr := tlsConn.Handshake(); handshakeErr != nil {
-					result <- handshakeErr
-					return
+				peerErr := tlsConn.Handshake()
+				if peerErr == nil {
+					_, peerErr = readSyslogFrame(bufio.NewReader(tlsConn))
 				}
-				_, frameErr := readSyslogFrame(bufio.NewReader(tlsConn))
-				result <- frameErr
+				result <- errors.Join(peerErr, conn.Close())
 			}()
-			_, port, _ := net.SplitHostPort(listener.Addr().String())
+			_, port, err := net.SplitHostPort(listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
 			sink, err := NewSyslogSink(SyslogOptions{
 				Address: net.JoinHostPort("localhost", port), Transport: "tls",
 				TLS: &tls.Config{RootCAs: fixture.pool, MinVersion: tls.VersionTLS12},
@@ -172,7 +180,7 @@ func TestSyslogVerifiedTLSAndNoDowngrade(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer sink.Close()
+			defer closeLoggingFixture(t, sink)
 			err = sink.Write(context.Background(), fileRecord(t, 100))
 			if fixture.pass {
 				if err != nil || !sink.Connected() {
@@ -185,7 +193,9 @@ func TestSyslogVerifiedTLSAndNoDowngrade(t *testing.T) {
 				if !errors.Is(err, ErrSyslogTLS) || sink.Connected() || sink.conn != nil {
 					t.Fatal("TLS failure downgraded or retained", err)
 				}
-				<-result
+				if peerErr := <-result; peerErr == nil {
+					t.Fatal("collector did not observe failed TLS handshake")
+				}
 			}
 		})
 	}
@@ -196,21 +206,22 @@ func TestSyslogStalledHandshakeHonorsContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
-	done := make(chan struct{})
+	defer closeLoggingFixture(t, listener)
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
 		conn, acceptErr := listener.Accept()
-		if acceptErr == nil {
-			defer conn.Close()
-			io.Copy(io.Discard, conn)
+		if acceptErr != nil {
+			done <- acceptErr
+			return
 		}
+		_, readErr := io.Copy(io.Discard, conn)
+		done <- errors.Join(readErr, conn.Close())
 	}()
 	sink, err := NewSyslogSink(SyslogOptions{Address: listener.Addr().String(), Transport: "tls"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sink.Close()
+	defer closeLoggingFixture(t, sink)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -218,7 +229,9 @@ func TestSyslogStalledHandshakeHonorsContext(t *testing.T) {
 	if err == nil || time.Since(start) > time.Second || sink.Connected() {
 		t.Fatal("stalled collector ignored context", err)
 	}
-	<-done
+	if peerErr := <-done; peerErr != nil {
+		t.Fatal("stalled collector fixture failed", peerErr)
+	}
 }
 
 func TestSyslogInvalidOptionsFailClosed(t *testing.T) {
@@ -253,8 +266,8 @@ func TestSyslogBlockedWriteDeadlineAndEarlyCancellation(t *testing.T) {
 				t.Fatal(err)
 			}
 			writer, reader := net.Pipe()
-			defer reader.Close()
-			defer sink.Close()
+			defer closeLoggingFixture(t, reader)
+			defer closeLoggingFixture(t, sink)
 			sink.conn = writer
 			sink.connected.Store(true)
 			var ctx context.Context
@@ -293,8 +306,8 @@ func TestSyslogShortWriteRetiresConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer, reader := net.Pipe()
-	defer reader.Close()
-	defer sink.Close()
+	defer closeLoggingFixture(t, reader)
+	defer closeLoggingFixture(t, sink)
 	sink.conn = shortSyslogConn{writer}
 	sink.connected.Store(true)
 	if err := sink.Write(context.Background(), fileRecord(t, 100)); !errors.Is(err, io.ErrShortWrite) ||
@@ -309,8 +322,8 @@ func TestSyslogDefaultWriteBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer, reader := net.Pipe()
-	defer reader.Close()
-	defer sink.Close()
+	defer closeLoggingFixture(t, reader)
+	defer closeLoggingFixture(t, sink)
 	sink.conn = writer
 	sink.connected.Store(true)
 	start := time.Now()
