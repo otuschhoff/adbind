@@ -20,6 +20,8 @@ type controllerBackend interface {
 	GetQueryController() (ControllerInfo, error)
 }
 
+// Controller returns validated controller facts for a selected domain, not a
+// health check. It returns Unsupported if the backend cannot supply the facts.
 func (s *Service) Controller(ctx context.Context, selector string) (ControllerInfo, error) {
 	return execute(ctx, s, func(view session) (ControllerInfo, error) {
 		index, err := s.selectDomain(selector)

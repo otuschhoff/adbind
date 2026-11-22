@@ -14,6 +14,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 )
 
+// AuthenticateUser checks credentials with at most one LDAP authentication
+// attempt. It does not retry on another controller after that attempt.
 func (d *Domain) AuthenticateUser(username, password string) error {
 	return d.authenticateLDAPOnce(d.queryContext(), func(ctx context.Context, client *ldapclient.ADClient) error {
 		return client.AuthenticateUserContext(ctx, username, password)
@@ -71,16 +73,20 @@ func (d *Domain) authenticateLDAPOnce(ctx context.Context, fn func(context.Conte
 	return ldap.NewError(ldap.LDAPResultUnavailable, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain))
 }
 
+// GetUserByUID finds a user by explicit uidNumber, checking the cache before LDAP.
 func (d *Domain) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 	user, _, err := d.GetUserByUIDTimed(uid)
 	return user, err
 }
 
+// GetGroupByGID finds a group by explicit gidNumber, checking the cache before LDAP.
 func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 	group, _, err := d.GetGroupByGIDTimed(gid)
 	return group, err
 }
 
+// GetUserGroups resolves a user's group memberships to POSIX GIDs, preferring
+// cached membership data when available.
 func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 	gids, _, err := d.GetUserGroupsTimed(username)
 	return gids, err
@@ -88,6 +94,7 @@ func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 
 func isSecurityEnabledGroupType(raw string) bool { return ldapattr.IsSecurityEnabledGroupType(raw) }
 
+// GetUserBySID canonicalizes the SID and looks up the user in the cache before LDAP.
 func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -101,6 +108,7 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	})
 }
 
+// GetUserSIDsBySID queries LDAP for the user SID and its token group SIDs.
 func (d *Domain) GetUserSIDsBySID(sid string) ([]string, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -111,6 +119,7 @@ func (d *Domain) GetUserSIDsBySID(sid string) ([]string, error) {
 	})
 }
 
+// GetUserAliasSIDsBySID queries LDAP for only the user's alias group memberships.
 func (d *Domain) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -121,6 +130,8 @@ func (d *Domain) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 	})
 }
 
+// GetComputerSID resolves a computer's SID by account name or DNS hostname.
+// A trailing dollar sign on the supplied account name is optional.
 func (d *Domain) GetComputerSID(hostname string) (string, error) {
 	if err := ldapContextError(d.queryContext()); err != nil {
 		return "", err
@@ -242,6 +253,8 @@ func accountKind(entry *ldap.Entry) int {
 	return 1
 }
 
+// LookupSID resolves a SID to its account name and account kind, checking the
+// cache before LDAP.
 func (d *Domain) LookupSID(sid string) (string, int, error) {
 	if err := ldapContextError(d.queryContext()); err != nil {
 		return "", 0, err
@@ -262,6 +275,8 @@ func (d *Domain) LookupSID(sid string) (string, int, error) {
 	return result.value, result.kind, err
 }
 
+// LookupName resolves a sAMAccountName to its SID and account kind, checking
+// the cache before LDAP.
 func (d *Domain) LookupName(name string) (string, int, error) {
 	if err := ldapContextError(d.queryContext()); err != nil {
 		return "", 0, err
@@ -291,6 +306,7 @@ func recordSIDString(rec ldapcache.ObjectRecord) string {
 	return ""
 }
 
+// SIDToUID resolves a user SID to its explicit uidNumber; it does not derive a UID from the SID.
 func (d *Domain) SIDToUID(sid string) (uint32, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -308,6 +324,7 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 	})
 }
 
+// SIDToGID resolves a group SID to its explicit gidNumber; it does not derive a GID from the SID.
 func (d *Domain) SIDToGID(sid string) (uint32, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -325,6 +342,7 @@ func (d *Domain) SIDToGID(sid string) (uint32, error) {
 	})
 }
 
+// UIDToSID resolves a valid POSIX UID to the SID of the user with that uidNumber.
 func (d *Domain) UIDToSID(uid uint32) (string, error) {
 	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
 		return "", err
@@ -341,6 +359,7 @@ func (d *Domain) UIDToSID(uid uint32) (string, error) {
 	})
 }
 
+// GIDToSID resolves a valid POSIX GID to the SID of the group with that gidNumber.
 func (d *Domain) GIDToSID(gid uint32) (string, error) {
 	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
 		return "", err

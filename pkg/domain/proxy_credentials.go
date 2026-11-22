@@ -12,19 +12,25 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 )
 
+// ErrProxyEligibility indicates that eligibility for a protected proxy operation was not established.
 var ErrProxyEligibility = errors.New("protected proxy eligibility not established")
 
+// ProxyBindSelectionError records why protected controller selection was
+// incomplete and whether any usable bind candidates were found.
 type ProxyBindSelectionError struct {
 	Cause  error
 	Usable bool
 }
 
-func (e *ProxyBindSelectionError) Error() string                { return "protected DC selection incomplete" }
-func (e *ProxyBindSelectionError) Unwrap() error                { return e.Cause }
+func (e *ProxyBindSelectionError) Error() string { return "protected DC selection incomplete" }
+func (e *ProxyBindSelectionError) Unwrap() error { return e.Cause }
+
+// EligibleBindCandidates reports whether incomplete selection still found usable bind candidates.
 func (e *ProxyBindSelectionError) EligibleBindCandidates() bool { return e.Usable }
 
-// Credential authority survives transport/pool churn, never trust, principal,
-// domain configuration changes or a stopped domain.
+// ProxyCredentialGeneration returns an opaque identifier for credential
+// authority. It survives transport and pool churn but tracks trust, principal,
+// domain configuration, and whether the domain has stopped.
 func (d *Domain) ProxyCredentialGeneration() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()

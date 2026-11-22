@@ -14,15 +14,19 @@ import (
 
 var enumerationLeases, enumerationBytes atomic.Int64
 
+// EnumerationStats reports the number of live enumeration leases and their
+// total accounted bytes, including per-record overhead.
 type EnumerationStats struct {
 	Leases int64 `json:"leases"`
 	Bytes  int64 `json:"bytes"`
 }
 
+// EnumerationUsage reads the process-wide lease and byte counters independently.
 func EnumerationUsage() EnumerationStats {
 	return EnumerationStats{enumerationLeases.Load(), enumerationBytes.Load()}
 }
 
+// Enumeration limits bound snapshot records, accounted bytes, and lease lifetime.
 const (
 	EnumerationMaxRecords     = 4096
 	EnumerationMaxBytes       = 512 << 10
@@ -37,10 +41,14 @@ type CompleteInventory interface {
 	CompletePOSIXGroups() ([]*ldapattr.GroupInfo, error)
 }
 
+// EnumerationRecord contains the payload and optional extra bytes for one
+// projected entry. Both count toward the page's byte budget.
 type EnumerationRecord struct {
 	Data, Extra []byte
 }
 
+// EnumerationEncoder projects a POSIX inventory into records. Exactly one of
+// User and Group must be set to select the inventory.
 type EnumerationEncoder struct {
 	User  func(context.Context, *ldapattr.UserInfo) (EnumerationRecord, error)
 	Group func(context.Context, *ldapattr.GroupInfo) (EnumerationRecord, error)
@@ -60,6 +68,10 @@ type Enumeration struct {
 	stop          func() bool
 }
 
+// Enumerate builds a detached, expiring snapshot of the complete POSIX user
+// or group inventory in UID or GID order. Every scope must provide a durable
+// checkpoint. No lease is returned if coverage cannot be certified or the
+// snapshot exceeds its record or byte budget.
 func (s *Service) Enumerate(ctx context.Context, encoder EnumerationEncoder) (*Enumeration, error) {
 	if s == nil || s.lifetime == nil || len(s.scopes) == 0 {
 		return nil, failure(Unavailable, errors.New("enumeration owner is not initialized"))
@@ -150,6 +162,8 @@ func (s *Service) Enumerate(ctx context.Context, encoder EnumerationEncoder) (*E
 	return e, nil
 }
 
+// Close releases the snapshot and its accounting. It is safe to call on a nil
+// lease or to call repeatedly on a lease returned by the service.
 func (e *Enumeration) Close() {
 	if e == nil {
 		return
@@ -176,6 +190,8 @@ func (e *Enumeration) close() {
 	}
 }
 
+// AccountedBytes reports the retained snapshot size, including per-record
+// overhead, or zero after the lease closes.
 func (e *Enumeration) AccountedBytes() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -284,18 +300,23 @@ func (s *EnumerationSession) cursor(users bool) *enumerationCursor {
 	return &s.groups
 }
 
+// End releases the user cursor (users is true) or group cursor (users is false)
+// and allows the next request for that cursor to start a new enumeration.
 func (s *EnumerationSession) End(users bool) {
 	cursor := s.cursor(users)
 	cursor.lease.Close()
 	*cursor = enumerationCursor{}
 }
 
+// Fail releases the selected user or group cursor and puts it in the failed
+// state. Next returns Busy for that cursor until it is reset or cleared.
 func (s *EnumerationSession) Fail(users bool) {
 	cursor := s.cursor(users)
 	cursor.lease.Close()
 	*cursor = enumerationCursor{failed: true}
 }
 
+// Close releases all POSIX and NSS leases and clears all cursor state.
 func (s *EnumerationSession) Close() {
 	s.End(true)
 	s.End(false)
@@ -306,6 +327,8 @@ func (s *EnumerationSession) Close() {
 	}
 }
 
+// EndDatabase releases and clears the cursor for kind so the next request can
+// start a new enumeration. An unknown kind returns InvalidRequest.
 func (s *EnumerationSession) EndDatabase(kind DatabaseKind) error {
 	if kind > NetworksDatabase {
 		return failure(InvalidRequest, errors.New("unknown database cursor"))
@@ -316,6 +339,9 @@ func (s *EnumerationSession) EndDatabase(kind DatabaseKind) error {
 	return nil
 }
 
+// FailDatabase releases the cursor for kind and marks it failed so that
+// NextDatabase returns Busy until reset or cleared. An unknown kind returns
+// InvalidRequest.
 func (s *EnumerationSession) FailDatabase(kind DatabaseKind) error {
 	if kind > NetworksDatabase {
 		return failure(InvalidRequest, errors.New("unknown database cursor"))
@@ -326,6 +352,8 @@ func (s *EnumerationSession) FailDatabase(kind DatabaseKind) error {
 	return nil
 }
 
+// ResetDatabase replaces the cursor for kind with a fresh enumeration from
+// owner. For a valid kind, a failed replacement leaves the cursor failed.
 func (s *EnumerationSession) ResetDatabase(ctx context.Context, owner *Service, kind DatabaseKind, encoder DatabaseEncoder) error {
 	if err := s.FailDatabase(kind); err != nil {
 		return err
@@ -338,6 +366,9 @@ func (s *EnumerationSession) ResetDatabase(ctx context.Context, owner *Service, 
 	return nil
 }
 
+// NextDatabase returns the next page for kind, starting an enumeration if the
+// cursor is unset. EnumerationEnd preserves the cursor; other page errors
+// leave it failed.
 func (s *EnumerationSession) NextDatabase(ctx context.Context, owner *Service, kind DatabaseKind, encoder DatabaseEncoder, count uint32, maxBytes int) ([]EnumerationRecord, error) {
 	if kind > NetworksDatabase || count == 0 {
 		return nil, failure(InvalidRequest, errors.New("invalid database page request"))
@@ -358,6 +389,8 @@ func (s *EnumerationSession) NextDatabase(ctx context.Context, owner *Service, k
 	return records, err
 }
 
+// Reset replaces the user cursor if encoder.User is set and the group cursor
+// otherwise. If snapshot creation fails, the selected cursor remains failed.
 func (s *EnumerationSession) Reset(ctx context.Context, owner *Service, encoder EnumerationEncoder) error {
 	cursor := s.cursor(encoder.User != nil)
 	cursor.lease.Close()
@@ -370,6 +403,9 @@ func (s *EnumerationSession) Reset(ctx context.Context, owner *Service, encoder 
 	return nil
 }
 
+// Next returns the next POSIX page, selecting the user cursor if encoder.User
+// is set and the group cursor otherwise. An unset cursor starts an enumeration.
+// EnumerationEnd preserves the cursor; other page errors leave it failed.
 func (s *EnumerationSession) Next(ctx context.Context, owner *Service, encoder EnumerationEncoder, count uint32, maxBytes int) ([]EnumerationRecord, error) {
 	if count == 0 {
 		return nil, failure(InvalidRequest, errors.New("zero enumeration page size"))

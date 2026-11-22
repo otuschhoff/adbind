@@ -31,6 +31,8 @@ import (
 
 const defaultDiscoveryInterval = time.Minute
 
+// Config supplies a domain generation's machine credentials, directory settings,
+// and discovery and refresh options.
 type Config struct {
 	MachineService    *krb5.Service
 	CredentialBackend credentialbackend.Kind
@@ -83,6 +85,8 @@ type Config struct {
 	DisableLDAPAutoRefresh    bool
 }
 
+// Domain holds a generation's controller routing, directory clients, and identity state.
+// Request-scoped views created by WithContext share the same generation.
 type Domain struct {
 	*domainState
 	requestCtx context.Context
@@ -195,6 +199,8 @@ type ldapQueryResult[T any] struct {
 	err    error
 }
 
+// New creates an unstarted domain generation. It requires a DNS domain, a
+// Kerberos keytab and principal, and an available credential backend.
 func New(cfg Config) (*Domain, error) {
 	backend, err := credentialbackend.Parse(string(cfg.CredentialBackend))
 	if err != nil {
@@ -257,6 +263,7 @@ func New(cfg Config) (*Domain, error) {
 	return d, nil
 }
 
+// DNSDomain returns the generation's normalized DNS domain name.
 func (d *Domain) DNSDomain() string { return d.dnsDomain }
 
 func (d *Domain) machineConfig() krb5.Config {
@@ -304,6 +311,8 @@ func (d *Domain) VerifyMachineCredentials(ctx context.Context) error {
 	return err
 }
 
+// WithContext returns a view that shares the generation and uses ctx for
+// context-aware queries. A nil context falls back to context.Background.
 func (d *Domain) WithContext(ctx context.Context) *Domain {
 	return &Domain{domainState: d.domainState, requestCtx: ctx}
 }
@@ -319,6 +328,8 @@ func (d *Domain) queryContext() context.Context {
 // Prefer Domain DC getters for new code paths.
 func (d *Domain) Router() *dcrouter.Router { return d.router }
 
+// Start initializes routing and bindings, warms cached indexes, and starts
+// refresh and scanner workers. Use Close to stop the generation.
 func (d *Domain) Start(ctx context.Context, cfg Config) error {
 	if err := credentialbackend.RequireAvailable(cfg.CredentialBackend); err != nil {
 		return err

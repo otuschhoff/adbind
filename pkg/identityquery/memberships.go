@@ -8,6 +8,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
+// MembershipPair represents one user-to-group edge from the group's flattened
+// membership, not one inferred from the user's primary GID.
 type MembershipPair struct {
 	UserName, GroupName string
 }

@@ -16,21 +16,27 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
+// CallDurations separates measured cache and LDAP work; the fields need not
+// add up to total elapsed time.
 type CallDurations struct {
 	Cache time.Duration
 	LDAP  time.Duration
 }
 
+// ListUsersTimed returns ListUsers results and timings that include index refresh work.
 func (d *Domain) ListUsersTimed() ([]*ldapattr.UserInfo, CallDurations, error) {
 	users, cacheDur, ldapDur, err := d.listUsersWithDurations()
 	return users, CallDurations{Cache: cacheDur, LDAP: ldapDur}, err
 }
 
+// ListGroupsTimed returns ListGroups results and timings that include index refresh work.
 func (d *Domain) ListGroupsTimed() ([]*ldapattr.GroupInfo, CallDurations, error) {
 	groups, cacheDur, ldapDur, err := d.listGroupsWithDurations()
 	return groups, CallDurations{Cache: cacheDur, LDAP: ldapDur}, err
 }
 
+// GetGroupTimed looks up a group by sAMAccountName and measures the cache
+// lookup and any LDAP fallback separately.
 func (d *Domain) GetGroupTimed(name string) (*ldapattr.GroupInfo, CallDurations, error) {
 	start := time.Now()
 	name = strings.TrimSpace(name)
@@ -58,6 +64,8 @@ func (d *Domain) GetGroupTimed(name string) (*ldapattr.GroupInfo, CallDurations,
 	return group, dur, nil
 }
 
+// GetUserTimed looks up a user by sAMAccountName and measures the cache
+// lookup and any LDAP fallback separately.
 func (d *Domain) GetUserTimed(name string) (*ldapattr.UserInfo, CallDurations, error) {
 	start := time.Now()
 	name = strings.TrimSpace(name)
@@ -83,6 +91,8 @@ func (d *Domain) GetUserTimed(name string) (*ldapattr.UserInfo, CallDurations, e
 	return user, dur, nil
 }
 
+// GetUserByUIDTimed looks up a user by explicit uidNumber and measures the
+// cache lookup and any LDAP fallback separately.
 func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDurations, error) {
 	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
 		return nil, CallDurations{}, err
@@ -108,6 +118,8 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 	return user, dur, nil
 }
 
+// GetGroupByGIDTimed looks up a group by explicit gidNumber and measures the
+// cache lookup and any LDAP fallback separately.
 func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurations, error) {
 	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
 		return nil, CallDurations{}, err
@@ -135,6 +147,8 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 	return group, dur, nil
 }
 
+// GetUserGroupsTimed resolves a user's group GIDs and measures the cache
+// lookup and any LDAP fallback separately.
 func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, error) {
 	ctx := d.queryContext()
 	start := time.Now()

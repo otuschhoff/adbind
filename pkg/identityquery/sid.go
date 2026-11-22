@@ -8,13 +8,18 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
+// Kind distinguishes users from groups for identity resolution and ID mapping.
+// Native aliases share the Group kind.
 type Kind uint8
 
+// Supported account kinds.
 const (
 	User  Kind = 1
 	Group Kind = 2
 )
 
+// Account identifies a directory principal by name, SID, kind, and owning
+// DNS domain, without requiring a POSIX ID.
 type Account struct {
 	Name   string
 	SID    string
@@ -22,6 +27,8 @@ type Account struct {
 	Domain string
 }
 
+// UnixID holds a numeric POSIX ID and the kind that distinguishes a UID from
+// a GID with the same value.
 type UnixID struct {
 	Value uint32
 	Kind  Kind
@@ -65,6 +72,9 @@ func (s *Service) accountSID(view session, sid string) (Account, int, error) {
 	})
 }
 
+// LookupSID canonicalizes sid and resolves it across configured scopes.
+// It verifies that the owning backend maps the account name back to the
+// same SID and kind.
 func (s *Service) LookupSID(ctx context.Context, sid string) (Account, error) {
 	return execute(ctx, s, func(view session) (Account, error) {
 		result, _, err := s.accountSID(view, sid)
@@ -97,6 +107,9 @@ func (s *Service) NativeSIDNameType(ctx context.Context, sid string) (uint32, er
 	})
 }
 
+// LookupName resolves a qualified or unqualified account name without
+// filtering by kind. The reverse SID lookup must agree on name, kind, and
+// owning domain.
 func (s *Service) LookupName(ctx context.Context, name string) (Account, error) {
 	return s.lookupNameKind(ctx, name, 0)
 }
@@ -140,6 +153,8 @@ func (s *Service) lookupNameKind(ctx context.Context, name string, expected Kind
 	})
 }
 
+// UserBySID returns a POSIX user after checking that the SID resolves to a
+// user and that the UID maps back to the same identity.
 func (s *Service) UserBySID(ctx context.Context, sid string) (*ldapattr.UserInfo, error) {
 	return execute(ctx, s, func(view session) (*ldapattr.UserInfo, error) {
 		account, owner, err := s.accountSID(view, sid)
@@ -208,6 +223,8 @@ func (s *Service) unixSID(view session, id UnixID) (string, int, error) {
 	})
 }
 
+// UnixIDToSID resolves a typed POSIX ID to a canonical SID, verifies the
+// reverse ID mapping, and checks the SID's account kind and owning domain.
 func (s *Service) UnixIDToSID(ctx context.Context, id UnixID) (string, error) {
 	return execute(ctx, s, func(view session) (string, error) {
 		sid, owner, err := s.unixSID(view, id)
@@ -237,6 +254,9 @@ func (s *Service) UnixIDToSID(ctx context.Context, id UnixID) (string, error) {
 	})
 }
 
+// SIDToUnixID resolves a SID to a POSIX ID of the requested kind. A kind
+// mismatch is an invalid mapping; the reverse ID lookup must agree on SID
+// and owning domain.
 func (s *Service) SIDToUnixID(ctx context.Context, sid string, kind Kind) (UnixID, error) {
 	return execute(ctx, s, func(view session) (UnixID, error) {
 		if kind != User && kind != Group {
@@ -490,6 +510,9 @@ func (s *Service) NativeGroupByName(ctx context.Context, name string) (*ldapattr
 	})
 }
 
+// NativeGroupByGID verifies the GID and reverse name mapping, then resolves
+// flattened native membership when the backend provides it. Otherwise it
+// uses the ordinary POSIX member projection.
 func (s *Service) NativeGroupByGID(ctx context.Context, gid uint32) (*ldapattr.GroupInfo, error) {
 	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
 		if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
@@ -566,14 +589,20 @@ func (s *Service) NativeAliasSIDs(ctx context.Context, domainSID string, members
 	})
 }
 
+// SIDSetKind selects the membership projection returned by SIDs.
 type SIDSetKind uint8
 
+// Supported membership projections: token SIDs, same-domain group SIDs, and
+// backend-reported alias SIDs.
 const (
 	TokenSIDs SIDSetKind = iota
 	DomainGroupSIDs
 	AliasSIDs
 )
 
+// SIDs returns distinct canonical SIDs for the specified user. TokenSIDs
+// includes the user SID first; DomainGroupSIDs excludes it and filters to
+// the user's domain; AliasSIDs uses the backend's alias membership.
 func (s *Service) SIDs(ctx context.Context, sid string, kind SIDSetKind) ([]string, error) {
 	return execute(ctx, s, func(view session) ([]string, error) {
 		if kind > AliasSIDs {

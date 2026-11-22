@@ -22,10 +22,16 @@ func sshFailure(err error) error {
 	}
 }
 
+// SSHUserKeys looks up a public-key record by user name or alias, ignoring
+// case. An explicit domain must agree with any name qualifier. The returned
+// name is qualified with the owning DNS domain.
 func (s *Service) SSHUserKeys(ctx context.Context, name, domain string) (sshkeys.Record, error) {
 	return s.sshKeys(ctx, name, "", domain, false)
 }
 
+// SSHHostKeys looks up a host public-key record by name or alias, ignoring
+// case. If alias is supplied, it must also match the returned record's name
+// or a published alias.
 func (s *Service) SSHHostKeys(ctx context.Context, name, alias, domain string) (sshkeys.Record, error) {
 	return s.sshKeys(ctx, name, alias, domain, true)
 }

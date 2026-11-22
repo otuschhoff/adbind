@@ -17,6 +17,8 @@ type nativeMembershipSearch func(*ldap.SearchRequest) (*ldap.SearchResult, error
 
 const nativeMembershipByteLimit = 512 << 10
 
+// NativeSIDNameType resolves a SID's native account type in the joined domain
+// over a pinned machine read session, rejecting results from a retired session.
 func (d *Domain) NativeSIDNameType(sid string) (uint32, error) {
 	if err := d.queryContext().Err(); err != nil {
 		return 0, err

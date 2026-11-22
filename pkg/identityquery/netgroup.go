@@ -7,6 +7,9 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netgroup"
 )
 
+// Netgroup returns validated triples for a netgroup. A qualifier limits the
+// search to one domain; a match in multiple domains returns Ambiguous rather
+// than merging the triples.
 func (s *Service) Netgroup(ctx context.Context, name string) ([]netgroup.Triple, error) {
 	if ctx == nil || s == nil || s.lifetime == nil {
 		return nil, failure(InvalidRequest, errors.New("netgroup context is required"))

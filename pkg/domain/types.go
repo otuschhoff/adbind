@@ -12,17 +12,28 @@ import (
 )
 
 type (
-	SID                  string
-	LdapDN               string
-	GUID                 string
-	UserAccountControl   uint32
-	SAMAccountType       int64
-	InstanceType         uint32
-	AdDateTime           time.Time
+	// SID is the string representation of a Windows security identifier.
+	SID string
+	// LdapDN is an LDAP distinguished name.
+	LdapDN string
+	// GUID is the string representation of an Active Directory object identifier.
+	GUID string
+	// UserAccountControl holds the flags from the userAccountControl attribute.
+	UserAccountControl uint32
+	// SAMAccountType holds the account classification from sAMAccountType.
+	SAMAccountType int64
+	// InstanceType holds the flags from the instanceType directory attribute.
+	InstanceType uint32
+	// AdDateTime represents an Active Directory timestamp as a Go time value.
+	AdDateTime time.Time
+	// NTSecurityDescriptor holds the binary Windows security descriptor.
 	NTSecurityDescriptor []byte
-	DCRole               = dcrouter.DCRole
+	// DCRole is the router's bitmask of services provided by a domain controller.
+	DCRole = dcrouter.DCRole
 )
 
+// AdUser holds directory identifiers, Unix account fields, and Windows metadata
+// for a user. NTSD is optional.
 type AdUser struct {
 	SAM         string
 	DN          LdapDN
@@ -37,6 +48,8 @@ type AdUser struct {
 	NTSD        *NTSecurityDescriptor
 }
 
+// AdGroup holds directory and Unix identifiers for a group and the
+// distinguished names of its members.
 type AdGroup struct {
 	SAM         string
 	DN          LdapDN
@@ -46,17 +59,21 @@ type AdGroup struct {
 	WhenChanged AdDateTime
 }
 
+// AdSubnet associates a CIDR string with a directory site name.
 type AdSubnet struct {
 	Site string
 	CIDR string
 }
 
+// AdSite represents a directory site. Name-only results leave DN and Subnets unset.
 type AdSite struct {
 	Name    string
 	DN      LdapDN
 	Subnets []AdSubnet
 }
 
+// AdTrustedDomain holds a trusted domain's names, SID, trust direction and
+// scope, and online status.
 type AdTrustedDomain struct {
 	Netbios   string
 	DNS       string
@@ -68,6 +85,7 @@ type AdTrustedDomain struct {
 	Online    bool
 }
 
+// AdOU identifies an organizational unit and records its last change time.
 type AdOU struct {
 	Name        string
 	DN          LdapDN
@@ -111,6 +129,8 @@ func ParseSID(value any) (SID, error) {
 	}
 }
 
+// ParseGUID decodes an Active Directory GUID from the first 16 bytes of raw.
+// It rejects shorter input and ignores trailing bytes.
 func ParseGUID(raw []byte) (GUID, error) {
 	if len(raw) < 16 {
 		return "", fmt.Errorf("guid requires 16 bytes, got %d", len(raw))
@@ -122,6 +142,9 @@ func ParseGUID(raw []byte) (GUID, error) {
 	return GUID(g), nil
 }
 
+// ParseGeneralizedTime parses LDAP timestamps in the supported Z or numeric
+// UTC-offset forms and returns a UTC timestamp. Empty and unsupported forms
+// return an error.
 func ParseGeneralizedTime(value string) (AdDateTime, error) {
 	v := strings.TrimSpace(value)
 	if v == "" {

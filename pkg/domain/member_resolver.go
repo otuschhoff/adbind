@@ -123,6 +123,8 @@ func (d *Domain) GetUIDByDN(dn string) (uint32, error) {
 	return d.posixIDByDN(dn, "uidNumber")
 }
 
+// GetGIDByDN resolves the explicit gidNumber for a distinguished name in the
+// joined domain, checking the object cache before LDAP.
 func (d *Domain) GetGIDByDN(dn string) (uint32, error) {
 	return d.posixIDByDN(dn, "gidNumber")
 }

@@ -6,8 +6,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
-// Complete inventories deliberately bypass resident-object/name indexes: their
-// TTL and refresh timestamps cannot certify that no object was evicted.
+// CompletePOSIXUsers enumerates POSIX users from LDAP within record and byte
+// limits. It bypasses resident indexes, whose freshness does not rule out eviction.
 func (d *Domain) CompletePOSIXUsers() ([]*ldapattr.UserInfo, error) {
 	return withLDAPFailover(d, "complete POSIX user inventory", "", func(client *ldapclient.ADClient) ([]*ldapattr.UserInfo, error) {
 		users, err := client.CompletePOSIXUsers(identityquery.EnumerationMaxRecords, identityquery.EnumerationMaxBytes)
@@ -21,6 +21,8 @@ func (d *Domain) CompletePOSIXUsers() ([]*ldapattr.UserInfo, error) {
 	})
 }
 
+// CompletePOSIXGroups enumerates POSIX groups from LDAP within record and byte
+// limits, bypassing resident indexes that may have evicted entries.
 func (d *Domain) CompletePOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 	return withLDAPFailover(d, "complete POSIX group inventory", "", func(client *ldapclient.ADClient) ([]*ldapattr.GroupInfo, error) {
 		groups, err := client.CompletePOSIXGroups(identityquery.EnumerationMaxRecords, identityquery.EnumerationMaxBytes)

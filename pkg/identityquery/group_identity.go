@@ -19,6 +19,8 @@ func (s *Service) GroupIdentityByName(ctx context.Context, name string) (*ldapat
 	})
 }
 
+// GroupIdentityByGID resolves a POSIX GID and verifies the reverse name
+// mapping. It leaves Members nil without resolving member identities.
 func (s *Service) GroupIdentityByGID(ctx context.Context, gid uint32) (*ldapattr.GroupInfo, error) {
 	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
 		return nil, failure(InvalidRequest, err)

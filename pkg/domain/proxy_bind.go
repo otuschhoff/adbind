@@ -15,6 +15,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
+// ProxyBindCandidate identifies a controller and client frozen at selection
+// time for a protected user bind.
 type ProxyBindCandidate struct {
 	Host       string
 	ID         string
@@ -23,15 +25,20 @@ type ProxyBindCandidate struct {
 	generation uint64
 }
 
+// ProxyUserSession holds a user-bound LDAP session tied to its selected controller.
 type ProxyUserSession struct {
 	*ldapclient.ProxyUserSession
 	candidate ProxyBindCandidate
 }
 
+// Current reports whether both the selected controller generation and the
+// underlying user session are still current.
 func (s *ProxyUserSession) Current() bool {
 	return s.candidate.current() && s.ProxyUserSession.Current()
 }
 
+// Search runs a search as the bound user on the owning controller, with a
+// two-second timeout. It rejects stale sessions or controllers in backoff.
 func (s *ProxyUserSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	if !s.Current() {
 		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("user authorization generation is no longer current"))
@@ -62,6 +69,8 @@ func (c ProxyBindCandidate) current() bool {
 	return c.domain.ldapTopologyGeneration == c.generation && c.domain.dcClients[c.Host] == c.client.client
 }
 
+// Bind authenticates on this candidate and confirms the requested identity
+// through the new user session before returning it. It does not try other controllers.
 func (c ProxyBindCandidate) Bind(ctx context.Context, identity, dn string, password []byte) (*ProxyUserSession, error) {
 	if !c.current() {
 		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("frozen DC generation changed"))
