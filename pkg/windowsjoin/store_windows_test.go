@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,13 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
+
+func closeProvisioningFixture(t *testing.T, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil {
+		t.Error(err)
+	}
+}
 
 func TestAdminPublicationNativePolicy(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
@@ -32,7 +40,7 @@ func TestAdminPublicationNativePolicy(t *testing.T) {
 		}
 	}()
 	if second, openStoreErr := openDiskStore(o, false); openStoreErr == nil {
-		second.Close()
+		closeProvisioningFixture(t, second)
 		t.Fatal("concurrent local provisioning obtained the same directory")
 	}
 	f, _ := newFixture(t)
@@ -143,17 +151,17 @@ func TestNativeReadOnlyDedicatedStatus(t *testing.T) {
 	f, _ := newFixture(t)
 	p, err := BuildPlan(o, "WINDOWSHOST")
 	if err != nil {
-		s.Close()
+		closeProvisioningFixture(t, s)
 		t.Fatal(err)
 	}
 	res, err := (Lifecycle{Remote: f, Store: s}).Run(t.Context(), p, o)
 	if err != nil {
-		s.Close()
+		closeProvisioningFixture(t, s)
 		t.Fatal(err)
 	}
 	opts := StatusOptions{OwnershipRecord: o.OwnershipRecord}
 	if view, inspectErr := InspectWindows(t.Context(), opts); inspectErr == nil || view.SchemaVersion != 0 {
-		s.Close()
+		closeProvisioningFixture(t, s)
 		t.Fatal("inspection ignored active lifecycle lock", view, inspectErr)
 	}
 	if closeStoreErr := s.Close(); closeStoreErr != nil {
@@ -198,7 +206,7 @@ func TestNativeReadOnlyDedicatedStatus(t *testing.T) {
 	o.AccountGUID, o.AccountSID = f.object.GUID, f.object.SID
 	p, err = BuildPlan(o, "WINDOWSHOST")
 	if err != nil {
-		s.Close()
+		closeProvisioningFixture(t, s)
 		t.Fatal(err)
 	}
 	rotated, rotateErr := (Lifecycle{Remote: f, Store: s}).Run(t.Context(), p, o)
@@ -220,11 +228,11 @@ func TestNativeReadOnlyDedicatedStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	if writeErr := readOnly.write("unexpected", []byte("data")); writeErr == nil {
-		readOnly.Close()
+		closeProvisioningFixture(t, readOnly)
 		t.Fatal("inspection store allowed writes")
 	}
 	if replaceErr := readOnly.replace("unexpected", "ownership.json"); replaceErr == nil {
-		readOnly.Close()
+		closeProvisioningFixture(t, readOnly)
 		t.Fatal("inspection store allowed replacement")
 	}
 	if closeReadOnlyErr := readOnly.Close(); closeReadOnlyErr != nil {
@@ -293,7 +301,7 @@ func TestNativePartialPublicationRecovery(t *testing.T) {
 	o.AccountGUID, o.AccountSID = f.object.GUID, f.object.SID
 	p, err = BuildPlan(o, "WINDOWSHOST")
 	if err != nil {
-		held.Close()
+		closeProvisioningFixture(t, held)
 		t.Fatal(err)
 	}
 	failed, runErr := l.Run(t.Context(), p, o)

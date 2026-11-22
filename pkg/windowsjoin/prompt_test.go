@@ -54,7 +54,11 @@ func TestJoinPromptFailuresAndRedirectedInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
+	defer func() {
+		if closeErr := input.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	if _, writeInputErr := input.WriteString("delegate\nmust-not-consume"); writeInputErr != nil {
 		t.Fatal(writeInputErr)
 	}

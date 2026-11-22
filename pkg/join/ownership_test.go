@@ -255,13 +255,20 @@ func TestSPNPreflightPreservesUnrelatedActiveKeys(t *testing.T) {
 		KeytabPath: path, KeytabPrincipals: buildKeytabPrincipals("alt", "physical.example.com"),
 	}
 	body, err := buildMergedKeytab(options, 263)
-	if err != nil || os.WriteFile(path, body, 0o600) != nil {
+	if err != nil {
 		t.Fatal(err)
+	}
+	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	resolved := &joinedHostConfig{Realm: "EXAMPLE.COM", ComputerAccount: "ALT$", KeytabPath: path}
 	candidate, changed, err := prepareSPNKeytab(resolved, "HTTP/physical.example.com", true)
 	if candidate != "" {
-		defer os.Remove(candidate)
+		defer func() {
+			if removeErr := os.Remove(candidate); removeErr != nil {
+				t.Error(removeErr)
+			}
+		}()
 	}
 	if assertWindowsSPNRefusal(t, path, body, changed || candidate != "", err) {
 		return

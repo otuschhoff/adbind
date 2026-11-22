@@ -88,9 +88,15 @@ func TestRedirectedAuthorityInputIsNotConsumed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
+	defer func() {
+		if closeErr := input.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	if _, writeOutputErr := output.Write([]byte("DO-NOT-CONSUME")); writeOutputErr != nil {
-		output.Close()
+		if closeErr := output.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
 		t.Fatal(writeOutputErr)
 	}
 	if closeOutputErr := output.Close(); closeOutputErr != nil {

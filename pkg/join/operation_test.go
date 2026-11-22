@@ -185,7 +185,11 @@ func TestPasswordWireIntentAndAmbiguousFailureRetainKeys(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			}()
 			tx.hook = func(event string) error {
 				if failure == "before_submission" && event == "password_attempted" ||
 					failure == "after_reply" && event == "password_confirmed" {
@@ -231,13 +235,18 @@ func TestAdminBindCancellationJoinsConnection(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	done := make(chan error, 1)
+	type bindResult struct {
+		err      error
+		closeErr error
+	}
+	done := make(chan bindResult, 1)
 	go func() {
 		conn, err := connectAdminLDAPContext(ctx, server.URL, "127.0.0.1", "admin@example.com", "fixture admin", ca)
+		var closeErr error
 		if conn != nil {
-			conn.Close()
+			closeErr = conn.Close()
 		}
-		done <- err
+		done <- bindResult{err: err, closeErr: closeErr}
 	}()
 	select {
 	case <-started:
@@ -246,9 +255,12 @@ func TestAdminBindCancellationJoinsConnection(t *testing.T) {
 	}
 	cancel()
 	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatal("canceled Bind lost command cancellation", err)
+	case result := <-done:
+		if result.closeErr != nil {
+			t.Error(result.closeErr)
+		}
+		if !errors.Is(result.err, context.Canceled) {
+			t.Fatal("canceled Bind lost command cancellation", result.err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("canceled administrative Bind exceeded one-second cleanup gate")
@@ -265,7 +277,9 @@ func TestAdministrativeBindDiagnosticCannotReflectPassword(t *testing.T) {
 	}
 	conn, err := connectAdminLDAPContext(t.Context(), server.URL, "127.0.0.1", "admin@example.com", "fixture admin secret", ca)
 	if conn != nil {
-		conn.Close()
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
 	}
 	var result *ldap.Error
 	if err == nil || strings.Contains(err.Error(), "fixture admin secret") || !errors.As(err, &result) || result.ResultCode != ldap.LDAPResultInvalidCredentials {
@@ -275,7 +289,11 @@ func TestAdministrativeBindDiagnosticCannotReflectPassword(t *testing.T) {
 
 func TestCandidateTGTDeadlineCancelsAndDrainsKDC(t *testing.T) {
 	tx, _ := recoveryFixture(t)
-	defer tx.finish()
+	defer func() {
+		if finishErr := tx.finish(); finishErr != nil {
+			t.Error(finishErr)
+		}
+	}()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
