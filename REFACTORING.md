@@ -2729,6 +2729,9 @@ The next root lint batch cleared 13 source findings in
 Credential selection is unchanged. The site wrappers retain their existing
 function types and continue to ignore the legacy DNS arguments.
 
+The `internal/testcert` batch cleared five documentation findings on Linux
+and Windows amd64. Certificate generation and trust behavior did not change.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
