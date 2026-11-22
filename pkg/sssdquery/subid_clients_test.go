@@ -85,7 +85,7 @@ func (c *subIDObservedConn) Write(data []byte) (int, error) {
 			c.pending = nil
 			break
 		}
-		if uint32(len(c.pending)) < length {
+		if len(c.pending) < int(length) {
 			break
 		}
 		frame := c.pending[:length]

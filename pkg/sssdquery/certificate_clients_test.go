@@ -594,7 +594,7 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 		}
 		for _, frame := range frames {
 			request := frame.Request
-			if len(request) != 17+len(cert) || binary.LittleEndian.Uint32(request) != uint32(len(request)) ||
+			if len(request) != 17+len(cert) || binary.LittleEndian.Uint32(request) != querytest.WireSize32(t, len(request), 0) ||
 				!bytes.Equal(request[8:16], make([]byte, 8)) || !bytes.Equal(request[16:], append([]byte(cert), 0)) {
 				t.Fatal("original client did not send exact base64-NUL request")
 			}
@@ -615,21 +615,21 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 				continue
 			}
 			want := []byte{}
-			for _, value := range []uint32{16, command, uint32(expectedErr), 0} {
+			for _, value := range []uint32{16, command, querytest.WireSize32(t, expectedErr, 0), 0} {
 				want = binary.LittleEndian.AppendUint32(want, value)
 			}
 			if expectedErr == 0 {
 				if len(names) == 0 {
 					rows = nil
 				}
-				want = binary.LittleEndian.AppendUint32(want, uint32(len(rows)))
+				want = binary.LittleEndian.AppendUint32(want, querytest.WireSize32(t, len(rows), 0))
 				want = binary.LittleEndian.AppendUint32(want, 0)
 				for _, name := range rows {
 					want = binary.LittleEndian.AppendUint32(want, 1)
 					want = append(want, append([]byte(name), 0)...)
 				}
 			}
-			binary.LittleEndian.PutUint32(want, uint32(len(want)))
+			binary.LittleEndian.PutUint32(want, querytest.WireSize32(t, len(want), 0))
 			if !bytes.Equal(frame.Response, want) {
 				t.Fatalf("certificate response differs from original wire: got %x want %x", frame.Response, want)
 			}

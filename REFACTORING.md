@@ -125,6 +125,19 @@ fall from 4,722 to 4,687 on Linux and from 3,964 to 3,926 on Windows; variable
 Affected-package normal and race tests and vet pass; Windows tests compile but
 were not run natively. No live AD operations were performed. The wider lint
 backlog and baseline DNS contract failure remain open.
+The query-wire fixture batch removes **22 Linux `gosec` G115 occurrences**,
+short of the requested approximately 200; Windows source findings are
+unchanged. Checked fixture lengths now account for framing overhead before
+encoding, and protocol observers compare bounded frame lengths without
+truncation. New controls cover exact uint32 limits and fragmented SSH, sudo
+and sub-ID frames. Linux source findings fall from 4,687 to 4,665; Windows
+remains at 3,926. No per-file analyzer count increased; variable
+`gomoddirectives` reports are excluded. Affected-package normal and race tests,
+vet, and synthetic one-iteration capacity benchmarks pass. The length helper's
+tests also pass on Linux 386; Windows tests cross-compile but were not run
+natively. Stock-client container matrices were not run, and no live AD
+operations were performed. The wider lint backlog and baseline DNS contract
+failure remain open.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

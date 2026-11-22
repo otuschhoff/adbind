@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/sshkeys"
@@ -85,12 +86,12 @@ func BenchmarkQueryCapacity(b *testing.B) {
 				}
 				scope.SSHUsers, scope.SSHHosts = provider, provider
 			})
-			wantBody := append(word(uint32(len(keys))), word(0)...)
+			wantBody := append(word(querytest.WireSize32(b, len(keys), 0)), word(0)...)
 			for _, key := range keys {
 				wantBody = append(wantBody, word(0)...)
-				wantBody = append(wantBody, word(uint32(len(canonical)+1))...)
+				wantBody = append(wantBody, word(querytest.WireSize32(b, len(canonical), 1))...)
 				wantBody = append(wantBody, []byte(canonical+"\x00")...)
-				wantBody = append(wantBody, word(uint32(len(key)))...)
+				wantBody = append(wantBody, word(querytest.WireSize32(b, len(key), 0))...)
 				wantBody = append(wantBody, key...)
 			}
 			cardinality := len(keys)
