@@ -14,7 +14,7 @@ func TestNativeGenerationReconnectPreservesConfiguredLDAPEndpoint(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	defer closeDomainFixture(t, d)
 	cfg := d.cfg
 	cfg.LDAPServer, cfg.LDAPProxyReads = "ldaps://dc.test:1636", true
 	var endpoint string
@@ -40,7 +40,7 @@ func TestNativeGenerationStoppedRoutesCannotReportHealthy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	defer closeDomainFixture(t, d)
 	d.setState(StateStopped)
 	for _, role := range []dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP} {
 		if health := d.ProxyRuntimeHealth(role); health.Status != dcrouter.HealthStopped {

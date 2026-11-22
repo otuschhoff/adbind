@@ -102,7 +102,11 @@ func inspectSource(path, name string) (sourceContract, error) {
 		case *ast.GenDecl:
 			if value.Tok == token.VAR {
 				for _, spec := range value.Specs {
-					for _, identifier := range spec.(*ast.ValueSpec).Names {
+					values, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						return result, fmt.Errorf("unexpected variable declaration in %s: %T", name, spec)
+					}
+					for _, identifier := range values.Names {
 						result.Globals = append(result.Globals, identifier.Name)
 					}
 				}

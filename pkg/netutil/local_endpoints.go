@@ -39,7 +39,7 @@ func RegisterLocalEndpoints(endpoints []netip.AddrPort) func() {
 }
 
 // GuardLocalProxyDial runs after hostname resolution but before connecting.
-func GuardLocalProxyDial(network, address string, _ syscall.RawConn) error {
+func GuardLocalProxyDial(_, address string, _ syscall.RawConn) error {
 	target, err := netip.ParseAddrPort(address)
 	if err != nil {
 		return fmt.Errorf("invalid resolved upstream endpoint: %w", err)
@@ -51,26 +51,33 @@ func GuardLocalProxyDial(network, address string, _ syscall.RawConn) error {
 		if endpoint.Port() != target.Port() || endpoint.Addr().Is4() != target.Addr().Is4() {
 			continue
 		}
-		local := endpoint.Addr() == target.Addr()
-		if endpoint.Addr().IsUnspecified() {
-			local = target.Addr().IsLoopback()
-			if !local {
-				addresses, err := net.InterfaceAddrs()
-				if err != nil {
-					return fmt.Errorf("check local upstream exclusion: %w", err)
-				}
-				for _, address := range addresses {
-					prefix, err := netip.ParsePrefix(address.String())
-					if err == nil && prefix.Addr().Unmap() == target.Addr() {
-						local = true
-						break
-					}
-				}
-			}
+		local, err := sameLocalAddress(endpoint.Addr(), target.Addr())
+		if err != nil {
+			return err
 		}
 		if local {
 			return fmt.Errorf("upstream %s would recurse through a configured local proxy", target)
 		}
 	}
 	return nil
+}
+
+func sameLocalAddress(listener, target netip.Addr) (bool, error) {
+	if !listener.IsUnspecified() {
+		return listener == target, nil
+	}
+	if target.IsLoopback() {
+		return true, nil
+	}
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return false, fmt.Errorf("check local upstream exclusion: %w", err)
+	}
+	for _, address := range addresses {
+		prefix, parseErr := netip.ParsePrefix(address.String())
+		if parseErr == nil && prefix.Addr().Unmap() == target {
+			return true, nil
+		}
+	}
+	return false, nil
 }

@@ -16,8 +16,9 @@ type CommandInfo struct {
 }
 
 // NativeRequestLayout returns the byte offsets of command data and the
-// extra-data length field for a recognized native fixed request size.
-func NativeRequestLayout(size uint32) (dataOffset, extraOffset int, found bool) {
+// extra-data length field, followed by whether the native fixed request size
+// was recognized.
+func NativeRequestLayout(size uint32) (int, int, bool) {
 	switch size {
 	case 2128:
 		return 312, 2120, true

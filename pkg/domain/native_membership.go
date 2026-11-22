@@ -24,7 +24,7 @@ const (
 // The legacy SID handler retains its separate provider and projection.
 func (d *Domain) NativeUserSIDs(sid string, domainGroupsOnly bool) ([]string, error) {
 	if err := d.queryContext().Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start native user membership lookup: %w", err)
 	}
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -70,12 +70,15 @@ func readNativeUserMembership(ctx context.Context, base, sid string, domainOnly 
 			token = append(token, alias)
 		}
 	}
-	return token, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return token, fmt.Errorf("finish native token SID lookup: %w", err)
+	}
+	return token, nil
 }
 
 func readNativeUserToken(ctx context.Context, base, sid string, search func(*ldap.SearchRequest) (*ldap.SearchResult, error)) ([]string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read native user membership: %w", err)
 	}
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(&(objectClass=user)(!(objectClass=computer))(objectSid="+ldap.EscapeFilter(sid)+"))",
@@ -91,7 +94,7 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 		return nil, identityErr
 	}
 	if contextErr := ctx.Err(); contextErr != nil {
-		return nil, contextErr
+		return nil, fmt.Errorf("validate native membership read: %w", contextErr)
 	}
 	result, err = search(ldap.NewSearchRequest(user.DN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(objectClass=*)",
@@ -163,7 +166,7 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve native membership SID: %w", err)
 	}
 	return sids, nil
 }

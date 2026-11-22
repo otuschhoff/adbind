@@ -80,7 +80,9 @@ func validName(name string) error {
 		return errors.New("service name must be adbind or a bounded adbind- instance")
 	}
 	for _, c := range name {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_':
+		default:
 			return errors.New("invalid service instance name")
 		}
 	}

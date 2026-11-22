@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/netip"
 	"slices"
@@ -46,13 +47,13 @@ type ResolverService struct {
 // resolver/host integration state. Configuration is validated before binding.
 func StartResolverEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits netutil.Limits, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
 	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate DNS endpoint: %w", err)
 	}
 	if !endpoint.Enabled || endpoint.Service != "dns" || query == nil {
 		return nil, errors.New("enabled DNS endpoint and packet handler are required")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("before starting DNS endpoint: %w", err)
 	}
 	endpoint.AllowedClients = slices.Clone(endpoint.AllowedClients)
 	s := &ResolverService{query: query, endpoint: &endpoint, failed: make(chan error, 1), work: netutil.NewWork(limits)}
@@ -181,7 +182,10 @@ func (s *ResolverService) Close() error {
 			setResolverServiceRunning(false)
 		}
 	})
-	return s.drain.Close(s.work, &s.wg, s.udpConn, s.tcpLn, s.unregister)
+	if err := s.drain.Close(s.work, &s.wg, s.udpConn, s.tcpLn, s.unregister); err != nil {
+		return fmt.Errorf("drain DNS listeners: %w", err)
+	}
+	return nil
 }
 
 func (s *ResolverService) serveUDP() {
@@ -297,11 +301,12 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 			continue
 		}
 
-		if len(response) > 65535 {
+		responseLen := len(response)
+		if responseLen > math.MaxUint16 {
 			return
 		}
-		out := make([]byte, 2+len(response))
-		binary.BigEndian.PutUint16(out[:2], uint16(len(response)))
+		out := make([]byte, 2+responseLen)
+		binary.BigEndian.PutUint16(out[:2], uint16(responseLen))
 		copy(out[2:], response)
 		if err := conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
 			if !isClosedNetErr(err) {
@@ -356,12 +361,16 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 	var parser dnsmessage.Parser
 	header, err := parser.Start(query)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse DNS query header: %w", err)
 	}
 	if binary.BigEndian.Uint16(query[4:6]) != 1 {
 		header.Response = true
 		header.RCode = dnsmessage.RCodeFormatError
-		return (&dnsmessage.Message{Header: header}).Pack()
+		packet, packErr := (&dnsmessage.Message{Header: header}).Pack()
+		if packErr != nil {
+			return nil, fmt.Errorf("pack DNS format error reply: %w", packErr)
+		}
+		return packet, nil
 	}
 
 	questions := make([]dnsmessage.Question, 0, 1)
@@ -371,7 +380,7 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 			break
 		}
 		if qErr != nil {
-			return nil, qErr
+			return nil, fmt.Errorf("parse DNS question: %w", qErr)
 		}
 		questions = append(questions, q)
 	}
@@ -382,18 +391,22 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 		question := questions[0]
 		qualified, nameErr := dnsmessage.NewName(ensureTrailingDot(qualifyQueryName(strings.TrimSuffix(question.Name.String(), "."))))
 		if nameErr != nil {
-			return nil, nameErr
+			return nil, fmt.Errorf("qualify DNS question name: %w", nameErr)
 		}
 		question.Name = qualified
 		message, resolveErr := wire.ResolveDNS(ctx, question)
-		if resolveErr != nil {
+		if resolveErr != nil || message == nil {
 			message = &dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeServerFailure}}
 		}
-		message.Header.ID = header.ID
-		message.Header.Response = true
-		message.Header.RecursionDesired = header.RecursionDesired
+		message.ID = header.ID
+		message.Response = true
+		message.RecursionDesired = header.RecursionDesired
 		message.Questions = questions
-		return message.Pack()
+		packet, packErr := message.Pack()
+		if packErr != nil {
+			return nil, fmt.Errorf("pack resolved DNS reply: %w", packErr)
+		}
+		return packet, nil
 	}
 
 	responseHeader := dnsmessage.Header{
@@ -407,22 +420,20 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 	builder := dnsmessage.NewBuilder(nil, responseHeader)
 	builder.EnableCompression()
 	if startQuestionsErr := builder.StartQuestions(); startQuestionsErr != nil {
-		return nil, startQuestionsErr
+		return nil, fmt.Errorf("start DNS reply questions: %w", startQuestionsErr)
 	}
 	for _, q := range questions {
 		if questionErr := builder.Question(q); questionErr != nil {
-			return nil, questionErr
+			return nil, fmt.Errorf("append DNS reply question: %w", questionErr)
 		}
 	}
 	if startAnswersErr := builder.StartAnswers(); startAnswersErr != nil {
-		return nil, startAnswersErr
+		return nil, fmt.Errorf("start DNS reply answers: %w", startAnswersErr)
 	}
 
 	rcode := dnsmessage.RCodeSuccess
-	answersWritten := 0
-
 	for _, q := range questions {
-		written, rErr := s.answerQuestionContext(ctx, &builder, q)
+		_, rErr := s.answerQuestionContext(ctx, &builder, q)
 		if rErr != nil {
 			var dnsErr *net.DNSError
 			if errors.As(rErr, &dnsErr) && dnsErr.IsNotFound {
@@ -430,60 +441,37 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 				continue
 			}
 			rcode = dnsmessage.RCodeServerFailure
-			continue
 		}
-		answersWritten += written
-	}
-
-	if len(questions) > 0 && answersWritten == 0 && rcode == dnsmessage.RCodeSuccess {
-		// NODATA response for supported but empty answer set.
-		rcode = dnsmessage.RCodeSuccess
 	}
 
 	finalMsg, err := builder.Finish()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("finish DNS reply: %w", err)
 	}
 
 	if rcode == dnsmessage.RCodeSuccess {
 		return finalMsg, nil
 	}
 
-	var finalParser dnsmessage.Parser
-	_, err = finalParser.Start(finalMsg)
-	if err != nil {
-		return nil, err
-	}
-
-	respHeader := dnsmessage.Header{
-		ID:                 header.ID,
-		Response:           true,
-		RecursionAvailable: true,
-		RecursionDesired:   header.RecursionDesired,
-		OpCode:             header.OpCode,
-		RCode:              rcode,
-	}
-
-	reBuilder := dnsmessage.NewBuilder(nil, respHeader)
+	responseHeader.RCode = rcode
+	reBuilder := dnsmessage.NewBuilder(nil, responseHeader)
 	reBuilder.EnableCompression()
 	if err := reBuilder.StartQuestions(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start DNS error reply questions: %w", err)
 	}
 	for _, q := range questions {
 		if err := reBuilder.Question(q); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("append DNS error reply question: %w", err)
 		}
 	}
 	if err := reBuilder.StartAnswers(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start empty DNS error reply answers: %w", err)
 	}
-	return reBuilder.Finish()
-}
-
-func (s *ResolverService) answerQuestion(builder *dnsmessage.Builder, question dnsmessage.Question) (int, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
-	defer cancel()
-	return s.answerQuestionContext(ctx, builder, question)
+	packet, finishErr := reBuilder.Finish()
+	if finishErr != nil {
+		return nil, fmt.Errorf("finish DNS error reply: %w", finishErr)
+	}
+	return packet, nil
 }
 
 func (s *ResolverService) answerQuestionContext(ctx context.Context, builder *dnsmessage.Builder, question dnsmessage.Question) (int, error) {
@@ -497,7 +485,7 @@ func (s *ResolverService) answerQuestionContext(ctx context.Context, builder *dn
 	case dnsmessage.TypeA:
 		addrs, err := s.resolver.LookupHost(ctx, name)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("look up IPv4 DNS answers: %w", err)
 		}
 		written := 0
 		for _, addr := range addrs {
@@ -514,7 +502,7 @@ func (s *ResolverService) answerQuestionContext(ctx context.Context, builder *dn
 				TTL:   defaultAnswerTTL,
 			}, body)
 			if err != nil {
-				return written, err
+				return written, fmt.Errorf("append IPv4 DNS answer: %w", err)
 			}
 			written++
 		}
@@ -523,7 +511,7 @@ func (s *ResolverService) answerQuestionContext(ctx context.Context, builder *dn
 	case dnsmessage.TypeAAAA:
 		addrs, err := s.resolver.LookupHost(ctx, name)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("look up IPv6 DNS answers: %w", err)
 		}
 		written := 0
 		for _, addr := range addrs {
@@ -544,7 +532,7 @@ func (s *ResolverService) answerQuestionContext(ctx context.Context, builder *dn
 				TTL:   defaultAnswerTTL,
 			}, body)
 			if err != nil {
-				return written, err
+				return written, fmt.Errorf("append IPv6 DNS answer: %w", err)
 			}
 			written++
 		}
@@ -557,7 +545,7 @@ func (s *ResolverService) answerQuestionContext(ctx context.Context, builder *dn
 		}
 		names, err := s.resolver.LookupAddr(ctx, ipAddr)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("look up DNS pointer answers: %w", err)
 		}
 		written := 0
 		for _, resolvedName := range names {
@@ -572,7 +560,7 @@ func (s *ResolverService) answerQuestionContext(ctx context.Context, builder *dn
 				TTL:   defaultAnswerTTL,
 			}, dnsmessage.PTRResource{PTR: ptrName})
 			if err != nil {
-				return written, err
+				return written, fmt.Errorf("append DNS pointer answer: %w", err)
 			}
 			written++
 		}
@@ -581,7 +569,7 @@ func (s *ResolverService) answerQuestionContext(ctx context.Context, builder *dn
 	case dnsmessage.TypeSRV:
 		_, records, err := s.resolver.LookupSRV(ctx, name)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("look up DNS service answers: %w", err)
 		}
 		written := 0
 		for _, record := range records {
@@ -601,7 +589,7 @@ func (s *ResolverService) answerQuestionContext(ctx context.Context, builder *dn
 				Target:   targetName,
 			})
 			if err != nil {
-				return written, err
+				return written, fmt.Errorf("append DNS service answer: %w", err)
 			}
 			written++
 		}

@@ -224,9 +224,10 @@ func TestFrozenQueryProfileSourceAndNativeABI(t *testing.T) {
 				binary.LittleEndian.Uint32(packet[:4]) != fixtureUint32(t, len(packet)) || !bytes.Equal(packet[4:], make([]byte, len(packet)-4)) {
 				t.Fatal("independent version-query fixture is not deterministic and padding-zeroed")
 			}
-			if layout.Interface == 32 {
+			switch layout.Interface {
+			case 32:
 				v32 = packet
-			} else if layout.Interface == 33 {
+			case 33:
 				v33 = packet
 			}
 			if fixture.SSSDLayout.HeaderSize != 16 || fixture.SSSDLayout.NSSVersion != 1 ||
@@ -241,8 +242,17 @@ func TestFrozenQueryProfileSourceAndNativeABI(t *testing.T) {
 			if len(fixture.Harness) != 9 || len(fixture.Packages) < 50 || len(fixture.Binaries) != 7 {
 				t.Fatal("missing compiler/reference/package provenance")
 			}
+			root, err := os.OpenRoot(queryProfileRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := root.Close(); err != nil {
+					t.Error(err)
+				}
+			})
 			for name, digest := range fixture.Harness {
-				body, err := os.ReadFile(filepath.Join(queryProfileRoot, name))
+				body, err := root.ReadFile(name)
 				if err != nil {
 					t.Fatal(err)
 				}

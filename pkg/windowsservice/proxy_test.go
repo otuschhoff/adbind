@@ -2,6 +2,7 @@ package windowsservice
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,6 +15,13 @@ import (
 )
 
 func TestProxyEngineTransfersRealOwnerHealthAndDrain(t *testing.T) {
+	cleanup := func(name string, owner io.Closer) {
+		t.Cleanup(func() {
+			if err := owner.Close(); err != nil {
+				t.Errorf("close %s fixture: %v", name, err)
+			}
+		})
+	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: windowsservice.example.test}\nlisteners:\n  dns: {enabled: false}\n  kerberos: {enabled: false}\n  ldap: {enabled: false}\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -28,7 +36,7 @@ func TestProxyEngineTransfersRealOwnerHealthAndDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	cleanup("listener", service)
 	logger, err := logging.NewLoggerWithOptions(logging.Options{
 		DisableConsole: true,
 		File:           &logging.FileOptions{Path: filepath.Join(t.TempDir(), "private", "events.jsonl")},
@@ -36,7 +44,7 @@ func TestProxyEngineTransfersRealOwnerHealthAndDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer logger.Close()
+	cleanup("logger", logger)
 	account, err := domain.New(domain.Config{
 		DNSDomain:      "windowsservice.example.test",
 		KerberosKeytab: "unused-synthetic.keytab", KerberosPrincipal: "SYNTHETIC$@WINDOWSSERVICE.EXAMPLE.TEST", ExternalInfrastructure: true,
@@ -44,7 +52,7 @@ func TestProxyEngineTransfersRealOwnerHealthAndDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer account.Close()
+	cleanup("account", account)
 	engine, err := NewProxyEngine(service, logger, func() uint64 { return 42 }, account)
 	if err != nil {
 		t.Fatal(err)

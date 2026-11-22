@@ -36,7 +36,7 @@ type subject struct {
 func readFrame(reader io.Reader, target interface{}) error {
 	var prefix [4]byte
 	if _, err := io.ReadFull(reader, prefix[:]); err != nil {
-		return err
+		return fmt.Errorf("read control frame length: %w", err)
 	}
 	size := binary.BigEndian.Uint32(prefix[:])
 	if size == 0 || size > MaxControlBytes {
@@ -44,7 +44,7 @@ func readFrame(reader io.Reader, target interface{}) error {
 	}
 	body := make([]byte, size)
 	if _, err := io.ReadFull(reader, body); err != nil {
-		return err
+		return fmt.Errorf("read control frame body: %w", err)
 	}
 	keys := json.NewDecoder(bytes.NewReader(body))
 	first, err := keys.Token()
@@ -60,13 +60,13 @@ func readFrame(reader io.Reader, target interface{}) error {
 		}
 		seen[key] = true
 		if err := keys.Decode(new(json.RawMessage)); err != nil {
-			return err
+			return fmt.Errorf("decode control field value: %w", err)
 		}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
-		return err
+		return fmt.Errorf("decode control frame: %w", err)
 	}
 
 	if decoder.Decode(new(interface{})) != io.EOF {
@@ -96,17 +96,21 @@ func writeFrame(writer io.Writer, value interface{}) error {
 	if err != nil {
 		return fmt.Errorf("encode control frame: %w", err)
 	}
-	if len(body) == 0 || len(body) > MaxControlBytes {
+	size := len(body)
+	if size == 0 || size > MaxControlBytes {
 		return errors.New("control response exceeds bounded frame")
 	}
 	var prefix [4]byte
-	binary.BigEndian.PutUint32(prefix[:], uint32(len(body)))
+	binary.BigEndian.PutUint32(prefix[:], uint32(size))
 	data := append(prefix[:], body...)
 	n, err := writer.Write(data)
-	if err == nil && n != len(data) {
-		err = io.ErrShortWrite
+	if err != nil {
+		return fmt.Errorf("write control frame: %w", err)
 	}
-	return err
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 func (r *runtimeOwner) handle(connection net.Conn, authenticate func(net.Conn) (subject, error)) error {

@@ -3,6 +3,7 @@ package logging
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -78,7 +79,9 @@ func safeCode(code string) string {
 		return "invalid_code"
 	}
 	for _, c := range code {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.') {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_', c == '-', c == '.':
+		default:
 			return "invalid_code"
 		}
 	}
@@ -119,7 +122,7 @@ func encodeEventLimit(event Event, limit int) (Record, error) {
 	for {
 		data, err := json.Marshal(event)
 		if err != nil {
-			return Record{}, err
+			return Record{}, fmt.Errorf("marshal structured log event: %w", err)
 		}
 		if len(data)+1 <= limit {
 			return Record{Event: event, Line: string(data) + "\n"}, nil

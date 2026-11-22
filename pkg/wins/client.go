@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -71,8 +72,8 @@ func (client *Client) LookupAddress(ctx context.Context, address netip.Addr) ([]
 }
 
 func networkFailure(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("WINS transport canceled: %w", ctxErr)
 	}
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() {
@@ -90,7 +91,7 @@ func (client *Client) lookup(ctx context.Context, target netip.AddrPort, query d
 	ctx, cancel := context.WithTimeout(ctx, MaxQueryDuration)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("before querying WINS: %w", err)
 	}
 	var random [2]byte
 	if _, err := rand.Read(random[:]); err != nil {
@@ -103,18 +104,31 @@ func (client *Client) lookup(ctx context.Context, target netip.AddrPort, query d
 	}
 	conn, dialErr := client.dial(ctx, "udp4", target.String())
 	if dialErr != nil {
-		return nil, networkFailure(ctx, dialErr)
+		return nil, networkFailure(ctx, fmt.Errorf("dial WINS server: %w", dialErr))
 	}
-	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
+	closed := make(chan error, 1)
+	stop := context.AfterFunc(ctx, func() { closed <- conn.Close() })
+	reply, exchangeErr := exchange(ctx, conn, packet, id, query)
+	var closeErr error
+	if stop() {
+		closeErr = conn.Close()
+	} else {
+		closeErr = <-closed
+	}
+	if closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+		return nil, errors.Join(exchangeErr, ErrUnavailable, fmt.Errorf("close WINS connection: %w", closeErr))
+	}
+	return reply, exchangeErr
+}
+
+func exchange(ctx context.Context, conn net.Conn, packet []byte, id uint16, query dnsmessage.Question) ([]byte, error) {
 	deadline, _ := ctx.Deadline()
 	if deadlineErr := conn.SetDeadline(deadline); deadlineErr != nil {
-		return nil, networkFailure(ctx, deadlineErr)
+		return nil, networkFailure(ctx, fmt.Errorf("set WINS connection deadline: %w", deadlineErr))
 	}
 	count, err := conn.Write(packet)
 	if err != nil {
-		return nil, networkFailure(ctx, err)
+		return nil, networkFailure(ctx, fmt.Errorf("write WINS query: %w", err))
 	}
 	if count != len(packet) {
 		return nil, errors.Join(ErrUnavailable, io.ErrShortWrite)
@@ -122,10 +136,10 @@ func (client *Client) lookup(ctx context.Context, target netip.AddrPort, query d
 	var buffer [MaxPacket + 1]byte
 	count, err = conn.Read(buffer[:])
 	if err != nil {
-		return nil, networkFailure(ctx, err)
+		return nil, networkFailure(ctx, fmt.Errorf("read WINS reply: %w", err))
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("after reading WINS reply: %w", err)
 	}
 	return response(buffer[:count], id, query)
 }

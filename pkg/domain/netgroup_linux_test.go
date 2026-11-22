@@ -31,9 +31,9 @@ func TestNetgroupProtectedMachineReadsDoNotCacheOrSurviveRetirement(t *testing.T
 		t.Fatal(err)
 	}
 	defer clear(body)
-	dir := t.TempDir()
-	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-		t.Fatal(chmodErr)
+	dir := filepath.Join(t.TempDir(), "keytabs")
+	if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	path := filepath.Join(dir, "machine.keytab")
 	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
@@ -74,7 +74,12 @@ func TestNetgroupProtectedMachineReadsDoNotCacheOrSurviveRetirement(t *testing.T
 			}
 			return ldaptest.Search(packet, entries...)
 		}
-		if packet.Children[1].Children[1].Value.(int64) == ldap.ScopeBaseObject {
+		scope, ok := packet.Children[1].Children[1].Value.(int64)
+		if !ok {
+			t.Error("netgroup search has an invalid scope")
+			return nil
+		}
+		if scope == ldap.ScopeBaseObject {
 			return ldaptest.Search(packet, ldap.NewEntry(base, map[string][]string{"objectClass": {"organizationalUnit"}}))
 		}
 		triple := "(HOST,user,domain)"
@@ -102,7 +107,7 @@ func TestNetgroupProtectedMachineReadsDoNotCacheOrSurviveRetirement(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	defer closeDomainFixture(t, d)
 	d.dcClients[client.ServerHost()] = client
 	read := func() ([]netgroup.Triple, error) {
 		session, sessionErr := d.BorrowMachineReadSession()

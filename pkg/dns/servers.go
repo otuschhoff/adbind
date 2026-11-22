@@ -75,15 +75,6 @@ func SetDCRouterDNSProvider(provider DCRouterDNSProvider) {
 	SetTopologyDNSProvider(provider)
 }
 
-// getDCRouterDNSProvider is a compatibility alias for getTopologyDNSProvider.
-func getDCRouterDNSProvider() DCRouterDNSProvider {
-	provider := getTopologyDNSProvider()
-	if provider == nil {
-		return nil
-	}
-	return provider
-}
-
 // SetPrimaryDNSDomain sets the primary DNS domain used for PTR lookups.
 func SetPrimaryDNSDomain(domain string) {
 	dnsServerMu.Lock()

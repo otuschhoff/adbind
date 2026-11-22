@@ -231,7 +231,7 @@ func (h *Handler) collectUserSIDList(username, userSID string, includeUser bool)
 		}
 		if err != nil {
 			logging.Infof("Failed to get groups for %s: %v", username, err)
-			return nil, err
+			return nil, fmt.Errorf("resolve user groups for SID lookup: %w", err)
 		}
 	}
 
@@ -412,7 +412,7 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 		if domainName != "" {
 			qualified, err := h.queries.QualifiedName(domainName, name)
 			if err != nil {
-				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve qualified account name: %w", err)
 			}
 			name = qualified
 		}
@@ -508,11 +508,11 @@ func (h *Handler) handleSidToXIDCompat(sid string) (*protocol.WinbinddResponse, 
 			if identityquery.CodeOf(err) == identityquery.NotFound {
 				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: []byte("\n\x00")}, nil
 			}
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve account for SID-to-ID mapping: %w", err)
 		}
 		id, err := h.queries.SIDToUnixID(h.readContext(), account.SID, account.Kind)
 		if err != nil {
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve POSIX ID from SID: %w", err)
 		}
 		prefix := "U"
 		if id.Kind == identityquery.Group {

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -54,7 +55,7 @@ func linuxExecutableAbandonAndUnbind(t *testing.T, address string) {
 	// Neither Abandon nor Unbind has a response; the canceled Search must not
 	// publish a late verdict before this connection closes.
 	write(3, ber.Encode(ber.ClassApplication, ber.TypePrimitive, ldap.ApplicationUnbindRequest, nil, ""))
-	if _, err := ber.ReadPacket(conn); err != io.EOF {
+	if _, err := ber.ReadPacket(conn); !errors.Is(err, io.EOF) {
 		t.Fatal("Unbind/Abandon emitted a response or failed to close", err)
 	}
 }

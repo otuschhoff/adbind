@@ -127,7 +127,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 				revision := manager.Status().Generation + 1
 				prepared.Commit = func(ctx context.Context) error {
 					if contextErr := ctx.Err(); contextErr != nil {
-						return contextErr
+						return fmt.Errorf("before publishing logging generation: %w", contextErr)
 					}
 					return logger.SetGeneration(revision)
 				}
@@ -143,7 +143,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 		}
 	}()
 	if reloadErr := manager.Reload(ctx, source, false); reloadErr != nil {
-		return nil, reloadErr
+		return nil, fmt.Errorf("load initial installed proxy generation: %w", reloadErr)
 	}
 	forwarders := proxylisteners.Forwarders{
 		LDAPStateDirectory: filepath.Join(opts.StateDirectory, "ldap"),

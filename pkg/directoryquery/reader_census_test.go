@@ -40,6 +40,23 @@ type censusStep struct {
 	err                  error
 }
 
+func TestBoundedSearchPreservesPartialResultAndLDAPCode(t *testing.T) {
+	t.Parallel()
+	partial := &ldap.SearchResult{Entries: []*ldap.Entry{{DN: "CN=svc," + censusBase}}}
+	cause := errors.New("fixture result limit")
+	ldapErr := ldap.NewError(ldap.LDAPResultSizeLimitExceeded, cause)
+	request := ldap.NewSearchRequest(censusBase, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		1, 0, false, "(objectClass=*)", nil, nil)
+	session := newCensusFixture(t, []censusStep{{
+		base: censusBase, filter: request.Filter, scope: ldap.ScopeBaseObject, size: 1,
+		reply: partial, err: ldapErr,
+	}})
+	result, err := (searcher{ctx: t.Context(), session: session}).Search(request)
+	if result != partial || !ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) || !errors.Is(err, cause) {
+		t.Fatalf("search result = %v, error = %v; want partial result and LDAP size limit cause", result, err)
+	}
+}
+
 type censusFixture struct {
 	t                *testing.T
 	steps            []censusStep

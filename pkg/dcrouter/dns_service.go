@@ -38,7 +38,11 @@ func ResolveDCIPs(host string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
 	defer cancel()
 	resolver := dns.GetResolver()
-	return resolver.LookupHost(ctx, host)
+	addresses, err := resolver.LookupHost(ctx, host)
+	if err != nil {
+		return addresses, fmt.Errorf("resolve domain controller addresses: %w", err)
+	}
+	return addresses, nil
 }
 
 // UpdateDomainDNSServersFromSRV discovers DNS servers from domain SRV records.
@@ -80,7 +84,7 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 		return "", fmt.Errorf("domain name required for LDAP discovery")
 	}
 	if err := parent.Err(); err != nil {
-		return "", err
+		return "", fmt.Errorf("start LDAP controller discovery: %w", err)
 	}
 	if resolver == nil {
 		return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
@@ -95,7 +99,7 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 	_, addrs, err := resolver.LookupSRV(ctx, service)
 	stats.ObserveDCDNSQuery(dnsDomain, service, "dcrouter.DiscoverDCWithResolver", time.Since(dnsStart), err)
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return "", fmt.Errorf("look up LDAP controller service records: %w", ctx.Err())
 	}
 	if err != nil || len(addrs) == 0 {
 		// Fallback: try to connect directly to domain name on port 389
@@ -132,7 +136,7 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 		}
 
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return "", fmt.Errorf("finish LDAP controller candidate resolution: %w", ctx.Err())
 		}
 		markRoleAfterTCPCheck(router, host, port, DCRoleLDAP, func(host string, port uint16) bool { return canDialTCPContext(ctx, host, port) })
 	}
@@ -183,7 +187,7 @@ func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, re
 		return "", fmt.Errorf("domain name required for KDC discovery")
 	}
 	if err := parent.Err(); err != nil {
-		return "", err
+		return "", fmt.Errorf("start KDC discovery: %w", err)
 	}
 
 	fallbackKDC := fmt.Sprintf("%s:88", dnsDomain)
@@ -202,11 +206,11 @@ func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, re
 	_, addrs, err := resolver.LookupSRV(ctx, service)
 	stats.ObserveDCDNSQuery(dnsDomain, service, "dcrouter.DiscoverKDCWithResolver", time.Since(dnsStart), err)
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return "", fmt.Errorf("look up Kerberos service records: %w", ctx.Err())
 	}
 	if err != nil {
 		// Non-recursive fallback on lookup error
-		return fallbackKDC, err
+		return fallbackKDC, fmt.Errorf("resolve Kerberos service record (using fallback): %w", err)
 	}
 	addrs = uniqueSRVRecords(addrs)
 
@@ -228,7 +232,7 @@ func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, re
 		}
 
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return "", fmt.Errorf("finish KDC candidate resolution: %w", ctx.Err())
 		}
 		markRoleAfterTCPCheck(router, host, port, DCRoleKRB, func(host string, port uint16) bool { return canDialTCPContext(ctx, host, port) })
 		router.SetPreference(host, DCRoleKRB, addr.Priority, addr.Weight)
@@ -247,33 +251,9 @@ func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, re
 	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
 }
 
-func canDialKerberosTCP(host string, port uint16) bool {
-	return canDialTCP(host, port, roleCheckTimeout)
-}
-
 func canDialTCPContext(ctx context.Context, host string, port uint16) bool {
 	dialer := net.Dialer{Timeout: roleCheckTimeout, Control: netutil.GuardLocalProxyDial}
 	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
-	if err != nil {
-		return false
-	}
-	_ = conn.Close()
-	return true
-}
-
-func canDialLDAPTCP(host string, port uint16) bool {
-	return canDialTCP(host, port, roleCheckTimeout)
-}
-
-func canDialTCP(host string, port uint16, timeout time.Duration) bool {
-	if host == "" {
-		return false
-	}
-
-	address := net.JoinHostPort(host, strconv.FormatUint(uint64(port), 10))
-	start := time.Now()
-	conn, err := net.DialTimeout("tcp", address, timeout)
-	stats.ObserveDCTCPHandshake(host, fmt.Sprintf("role_check:%d", port), time.Since(start), err)
 	if err != nil {
 		return false
 	}

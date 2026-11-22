@@ -88,7 +88,11 @@ func (s searcher) SearchContext(ctx context.Context, request *ldap.SearchRequest
 	if !s.session.Current() {
 		return nil, errors.New("protected directory query session retired")
 	}
-	return s.session.SearchBounded(ctx, request, MaxBytes)
+	result, err := s.session.SearchBounded(ctx, request, MaxBytes)
+	if err != nil {
+		return result, fmt.Errorf("read bounded directory search: %w", err)
+	}
+	return result, nil
 }
 
 // ValidateBase verifies that baseDN is a bounded LDAP DN inside the configured AD domain.
@@ -270,7 +274,7 @@ func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity,
 	}
 	usn, err := ldapattr.SingleAttribute(entry, "uSNChanged")
 	if err != nil {
-		return Identity{}, err
+		return Identity{}, fmt.Errorf("read directory entry identity attribute: %w", err)
 	}
 	if number, err := strconv.ParseUint(usn, 10, 64); err != nil || number == 0 {
 		return invalid()
@@ -347,7 +351,7 @@ func Read[T any](ctx context.Context, session Session, baseDN string, profile Pr
 	var previous [32]byte
 	for scan := 0; scan < MaxScans; scan++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("start directory census scan: %w", err)
 		}
 		if !current() {
 			return nil, errors.New("directory query source changed before scan")
@@ -355,7 +359,7 @@ func Read[T any](ctx context.Context, session Session, baseDN string, profile Pr
 		entries, err := executor.SearchWithPaging(ldap.NewSearchRequest(baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 			filter, attributes, nil))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read directory census pages: %w", err)
 		}
 		records := make([]record[T], 0, len(entries))
 		dns, guids := map[string]bool{}, map[string]bool{}
@@ -377,7 +381,7 @@ func Read[T any](ctx context.Context, session Session, baseDN string, profile Pr
 		slices.SortFunc(records, func(a, b record[T]) int { return strings.Compare(a.DN, b.DN) })
 		body, err := json.Marshal(records)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encode directory census record: %w", err)
 		}
 		hash := sha256.Sum256(body)
 		if err := ctx.Err(); err != nil {

@@ -31,11 +31,12 @@ func (i *index) set(prefix string, sam string, dn string) {
 	if sam == "" || dn == "" {
 		return
 	}
-	if prefix == idxUserSAMPrefix {
+	switch prefix {
+	case idxUserSAMPrefix:
 		i.mu.Lock()
 		i.userSAM[sam] = dn
 		i.mu.Unlock()
-	} else if prefix == idxGroupSAMPrefix {
+	case idxGroupSAMPrefix:
 		i.mu.Lock()
 		i.groupSAM[sam] = dn
 		i.mu.Unlock()

@@ -5,6 +5,7 @@ package reconfigure
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -316,7 +317,9 @@ func TestFailedHostCommitIsLatchedUntilExplicitReload(t *testing.T) {
 func TestRetiredGenerationCapacityIsBounded(t *testing.T) {
 	var version, factories atomic.Uint32
 	version.Store(1)
-	blocked := map[uint32]*testHandler{1: {entered: make(chan struct{}), release: make(chan struct{})}, 2: {entered: make(chan struct{}), release: make(chan struct{})}}
+	first := &testHandler{entered: make(chan struct{}), release: make(chan struct{})}
+	second := &testHandler{entered: make(chan struct{}), release: make(chan struct{})}
+	blocked := map[uint32]*testHandler{1: first, 2: second}
 	manager := New(func(context.Context, *config.Config) (Candidate, error) {
 		factories.Add(1)
 		handler := blocked[version.Load()]
@@ -331,7 +334,16 @@ func TestRetiredGenerationCapacityIsBounded(t *testing.T) {
 		}
 	}()
 	source := testSource(&version)
-	var requests []chan struct{}
+	releaseFirst := sync.OnceFunc(func() { close(first.release) })
+	releaseSecond := sync.OnceFunc(func() { close(second.release) })
+	requests := make([]chan struct{}, 0, len(blocked))
+	defer func() {
+		releaseFirst()
+		releaseSecond()
+		for _, done := range requests {
+			<-done
+		}
+	}()
 	for _, next := range []uint32{1, 2, 3} {
 		version.Store(next)
 		if err := manager.Reload(context.Background(), source, false); err != nil {
@@ -353,12 +365,15 @@ func TestRetiredGenerationCapacityIsBounded(t *testing.T) {
 	if err := manager.Reload(context.Background(), source, false); !errors.Is(err, ErrCapacity) || factories.Load() != 3 {
 		t.Fatal("generation capacity exceeded", err)
 	}
-	close(blocked[1].release)
+	if len(requests) != 2 {
+		t.Fatalf("started %d blocked requests; want 2", len(requests))
+	}
+	releaseFirst()
 	<-requests[0]
 	if err := manager.Reload(context.Background(), source, true); err != nil || factories.Load() != 4 {
 		t.Fatal("capacity did not recover after borrower release", err)
 	}
-	close(blocked[2].release)
+	releaseSecond()
 	<-requests[1]
 }
 

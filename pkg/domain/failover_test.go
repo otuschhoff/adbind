@@ -606,15 +606,24 @@ func TestDirectoryDialerUsesSnapshotAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
-	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	defer func() {
+		if closeErr := listener.Close(); closeErr != nil {
+			t.Errorf("close directory dialer listener: %v", closeErr)
+		}
+	}()
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	conn, err := (directoryDialer{dc: AdDC{IPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}}).DialContext(ctx, "tcp", net.JoinHostPort("unresolvable.invalid", port))
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn.Close()
+	if closeErr := conn.Close(); closeErr != nil {
+		t.Errorf("close directory dialer connection: %v", closeErr)
+	}
 }
 
 func TestPasswordAuthenticationIsSingleAttempt(t *testing.T) {

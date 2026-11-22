@@ -204,10 +204,10 @@ type ldapQueryResult[T any] struct {
 func New(cfg Config) (*Domain, error) {
 	backend, err := credentialbackend.Parse(string(cfg.CredentialBackend))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse machine credential backend: %w", err)
 	}
 	if err := credentialbackend.RequireAvailable(backend); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select available machine credential backend: %w", err)
 	}
 	cfg.CredentialBackend = backend
 	dnsDomain := normalizeDomain(cfg.DNSDomain)
@@ -250,11 +250,11 @@ func New(cfg Config) (*Domain, error) {
 	if d.machineService == nil {
 		service, err := krb5.NewMachineService(cfg.CredentialBackend, d.machineConfig(), cfg.KerberosKDCOverride)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("initialize machine credential service: %w", err)
 		}
 		d.machineService, d.ownsMachineService = service, true
 	} else if err := d.machineService.ValidateMachineConfig(d.machineConfig(), cfg.KerberosKDCOverride); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate machine credential configuration: %w", err)
 	}
 	if cfg.ExternalInfrastructure && !cfg.FollowDiscovery {
 		d.router = d.router.Fork()
@@ -308,7 +308,10 @@ func (d *Domain) VerifyMachineCredentials(ctx context.Context) error {
 	if lease != nil {
 		lease.Release()
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("verify machine credentials: %w", err)
+	}
+	return nil
 }
 
 // WithContext returns a view that shares the generation and uses ctx for
@@ -332,7 +335,7 @@ func (d *Domain) Router() *dcrouter.Router { return d.router }
 // refresh and scanner workers. Use Close to stop the generation.
 func (d *Domain) Start(ctx context.Context, cfg Config) error {
 	if err := credentialbackend.RequireAvailable(cfg.CredentialBackend); err != nil {
-		return err
+		return fmt.Errorf("start domain with configured credential backend: %w", err)
 	}
 	select {
 	case <-d.stopCh:

@@ -352,7 +352,7 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 
 func (d *Domain) ensureListUsersIndexFresh() (time.Duration, time.Duration, error) {
 	if err := d.queryContext().Err(); err != nil {
-		return 0, 0, err
+		return 0, 0, fmt.Errorf("cancel POSIX user enumeration: %w", err)
 	}
 	cacheStart := time.Now()
 	refreshedAt := d.idx.GetListUsersRefreshedAt()
@@ -385,7 +385,7 @@ func (d *Domain) ensureListUsersIndexFresh() (time.Duration, time.Duration, erro
 func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, error) {
 	ctx := d.queryContext()
 	if err := ctx.Err(); err != nil {
-		return 0, 0, err
+		return 0, 0, fmt.Errorf("cancel POSIX group enumeration: %w", err)
 	}
 	cacheStart := time.Now()
 	refreshedAt := d.idx.GetListGroupsRefreshedAt()

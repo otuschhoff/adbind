@@ -94,21 +94,38 @@ func TestQuerySupportRejectsOverclaimDriftAndNoncanonicalData(t *testing.T) {
 
 func TestQuerySupportSourceAndPublishedDigestFailures(t *testing.T) {
 	root := t.TempDir()
+	fixture, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := fixture.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	source, err := os.OpenRoot(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := source.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	if err := fixture.MkdirAll(queryReferenceRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	names := []string{"catalog.json", "nslcd_clients.json", "userdb_clients.json"}
 	for _, profile := range protocol.NativeWinbindProfiles() {
 		names = append(names, profile.ID()+".json")
 	}
 	for _, name := range names {
-		source := filepath.Join("..", "..", queryReferenceRoot, name)
-		body, readErr := os.ReadFile(source)
+		reference := filepath.Join(queryReferenceRoot, name)
+		body, readErr := source.ReadFile(reference)
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
-		destination := filepath.Join(root, queryReferenceRoot, name)
-		if mkdirErr := os.MkdirAll(filepath.Dir(destination), 0o700); mkdirErr != nil {
-			t.Fatal(mkdirErr)
-		}
-		if writeErr := os.WriteFile(destination, body, 0o600); writeErr != nil {
+		if writeErr := fixture.WriteFile(reference, body, 0o600); writeErr != nil {
 			t.Fatal(writeErr)
 		}
 	}
@@ -116,28 +133,27 @@ func TestQuerySupportSourceAndPublishedDigestFailures(t *testing.T) {
 	if queryErr != nil {
 		t.Fatal(queryErr)
 	}
-	file := filepath.Join(root, QuerySupportFile)
 	if verifyMissingErr := VerifyQuerySupport(root); verifyMissingErr == nil {
 		t.Fatal("missing published support accepted")
 	}
-	if writePublishedErr := os.WriteFile(file, body, 0o600); writePublishedErr != nil {
+	if writePublishedErr := fixture.WriteFile(QuerySupportFile, body, 0o600); writePublishedErr != nil {
 		t.Fatal(writePublishedErr)
 	}
 	if verifyPublishedErr := VerifyQuerySupport(root); verifyPublishedErr != nil {
 		t.Fatal(verifyPublishedErr)
 	}
-	if writeStaleErr := os.WriteFile(file, append(bytes.Clone(body), ' '), 0o600); writeStaleErr != nil {
+	if writeStaleErr := fixture.WriteFile(QuerySupportFile, append(bytes.Clone(body), ' '), 0o600); writeStaleErr != nil {
 		t.Fatal(writeStaleErr)
 	}
 	if verifyStaleErr := VerifyQuerySupport(root); verifyStaleErr == nil {
 		t.Fatal("stale published support accepted")
 	}
-	reference := filepath.Join(root, queryReferenceRoot, "debian12-amd64.json")
-	data, readReferenceErr := os.ReadFile(reference)
+	reference := filepath.Join(queryReferenceRoot, "debian12-amd64.json")
+	data, readReferenceErr := fixture.ReadFile(reference)
 	if readReferenceErr != nil {
 		t.Fatal(readReferenceErr)
 	}
-	if writeReferenceErr := os.WriteFile(reference, append(data, '\n'), 0o600); writeReferenceErr != nil {
+	if writeReferenceErr := fixture.WriteFile(reference, append(data, '\n'), 0o600); writeReferenceErr != nil {
 		t.Fatal(writeReferenceErr)
 	}
 	if _, modifiedQueryErr := QuerySupport(root); modifiedQueryErr == nil || !strings.Contains(modifiedQueryErr.Error(), "digest mismatch") {

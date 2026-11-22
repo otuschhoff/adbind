@@ -42,6 +42,9 @@ func TestLinuxReloadPreservesGenerationOnAutomountPolicyChange(t *testing.T) {
 		for _, force := range []bool{false, true} {
 			snapshot = initial
 			snapshot.Config = initial.Config.Snapshot()
+			if snapshot.Config == nil {
+				t.Fatal("missing configuration in automount fixture")
+			}
 			snapshot.Config.AutomountSync = &config.AutomountSyncConfig{
 				Enabled: enabled,
 				BaseDN:  "OU=Linux,DC=example,DC=test", AllowedMountRoots: []string{"/home"},

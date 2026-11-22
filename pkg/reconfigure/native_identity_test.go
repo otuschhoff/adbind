@@ -42,6 +42,9 @@ func TestNativeExplicitStateRuntimeRejectsAccountChangeWithoutOptionalBlocks(t *
 		t.Fatal(err)
 	}
 	snapshot.Config = snapshot.Config.Snapshot()
+	if snapshot.Config == nil {
+		t.Fatal("missing configuration in native identity fixture")
+	}
 	snapshot.Config.Kerberos.Principal = "OTHER$@EXAMPLE.TEST"
 	snapshot.Fingerprint[0]++
 	if err := manager.Reload(t.Context(), source, true); err == nil || !strings.Contains(err.Error(), "restart required") || prepares != 1 {

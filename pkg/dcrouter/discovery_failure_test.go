@@ -90,7 +90,11 @@ func TestSuccessfulDiscoveryMarksOnlyReachableService(t *testing.T) {
 					t.Errorf("close: %v", err)
 				}
 			}()
-			port := listener.Addr().(*net.TCPAddr).Port
+			addr, ok := listener.Addr().(*net.TCPAddr)
+			if !ok || addr.Port < 1 || addr.Port > 65535 {
+				t.Fatalf("expected a valid TCP listener address, got %v", listener.Addr())
+			}
+			port := addr.Port
 			domain := "phase4-" + roleName(role) + "-" + strconv.Itoa(port) + ".invalid"
 			record := &net.SRV{Target: "127.0.0.1.", Port: uint16(port)}
 			resolver := &failedDiscoveryResolver{records: []*net.SRV{nil, record, record, nil}}

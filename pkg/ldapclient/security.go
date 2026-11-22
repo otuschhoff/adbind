@@ -41,7 +41,7 @@ func dialSealedAD(ctx context.Context, server string, trust *tls.Config, config 
 	adapter, err := service.MachineSecurityContextContext(ctx, spn)
 	if err != nil {
 		stats.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("prepare sealed LDAP security context: %w", err)
 	}
 	if confidentialityErr := adapter.RequireConfidentiality(); confidentialityErr != nil {
 		return nil, nil, errors.Join(confidentialityErr, adapter.DeleteSecContext())
@@ -50,19 +50,22 @@ func dialSealedAD(ctx context.Context, server string, trust *tls.Config, config 
 	conn, raw, err := ldaptransport.DialSealed(ctx, server, trust, config.Dialer, wrap, ldaptransport.SealedBind{Client: adapter, SPN: spn, Proxy: config.ProxySearch})
 	stats.ObserveDCTCPHandshake(host, "ldap_dial", time.Since(tcpStart), err)
 	stats.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
-	return conn, raw, err
+	if err != nil {
+		return conn, raw, fmt.Errorf("open sealed LDAP connection: %w", err)
+	}
+	return conn, raw, nil
 }
 
 func machineServiceForBind(ctx context.Context, config Config) (*krb5.Service, func() error, error) {
 	if config.MachineService != nil {
 		if err := config.MachineService.ValidateMachineConfig(toKrb5Config(config), config.KerberosKDCOverride); err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("validate borrowed LDAP machine service: %w", err)
 		}
 		return config.MachineService, func() error { return nil }, nil
 	}
 	service, err := krb5.NewMachineContextService(ctx, config.CredentialBackend, toKrb5Config(config), config.KerberosKDCOverride)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("open LDAP machine service: %w", err)
 	}
 	return service, func() error {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)

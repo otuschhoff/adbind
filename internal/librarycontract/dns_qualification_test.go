@@ -102,7 +102,7 @@ func decodeDNSQualification(body []byte) (dnsQualificationReport, error) {
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
-		return report, fmt.Errorf("DNS report has trailing data: %v", err)
+		return report, fmt.Errorf("DNS report has trailing data: %w", err)
 	}
 	if err := dnsQualificationFields(body, reflect.TypeFor[dnsQualificationReport]()); err != nil {
 		return report, err

@@ -163,8 +163,8 @@ func countAuthenticationBindSockets(
 	client *ADClient,
 	server *ldaptest.Server,
 	closeErr error,
-) (dials, closes *atomic.Int32) {
-	dials, closes = new(atomic.Int32), new(atomic.Int32)
+) (*atomic.Int32, *atomic.Int32) {
+	dials, closes := new(atomic.Int32), new(atomic.Int32)
 	client.dialer = dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
 		dials.Add(1)
 		conn, err := server.DialContext(ctx, network, address)

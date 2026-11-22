@@ -28,7 +28,7 @@ func ValidateOwnedParents(path string) error {
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ok ||
-			stat.Uid != 0 && stat.Uid != uint32(os.Geteuid()) ||
+			stat.Uid != 0 && int64(stat.Uid) != int64(os.Geteuid()) ||
 			info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
 			return fmt.Errorf("owned input requires trusted real directory ancestors: %s (%s)", dir, info.Mode())
 		}
@@ -123,14 +123,18 @@ func openOwnedInput(path string, permissions os.FileMode) (*os.File, error) {
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !info.Mode().IsRegular() || info.Mode().Perm()&^permissions != 0 || !ok || stat.Nlink != 1 ||
-		stat.Uid != 0 && stat.Uid != uint32(os.Geteuid()) {
+		stat.Uid != 0 && int64(stat.Uid) != int64(os.Geteuid()) {
 		return nil, errors.Join(errors.New("controlled input must be an owned regular file without excessive permissions"), file.Close())
 	}
 	return file, nil
 }
 
 func openRegularInput(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return file, fmt.Errorf("open regular input: %w", err)
+	}
+	return file, nil
 }
 
 // OpenPrivateInput opens a single-link regular file owned by the effective

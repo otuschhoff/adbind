@@ -77,7 +77,9 @@ func (p *packetCapture) Close() error {
 	if p.file != nil {
 		err := p.file.Close()
 		p.file = nil
-		return err
+		if err != nil {
+			return fmt.Errorf("close LDAP packet capture: %w", err)
+		}
 	}
 	return nil
 }

@@ -294,7 +294,7 @@ func (d *Domain) ListTrustedDomainsForWinbind(netbiosOverride, localSIDOverride 
 func getLocalMachineSID() (string, error) {
 	output, err := exec.Command("net", "getlocalsid").Output()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("run net getlocalsid: %w", err)
 	}
 	for _, field := range strings.Fields(string(output)) {
 		if strings.HasPrefix(field, "S-1-5-") {

@@ -40,8 +40,8 @@ func scriptedWireServer(t *testing.T, respond func(dnsmessage.Question) *dnsmess
 			if response == nil {
 				continue
 			}
-			response.Header.ID = request.Header.ID
-			response.Header.Response = true
+			response.ID = request.ID
+			response.Response = true
 			response.Questions = request.Questions
 			packet, err := response.Pack()
 			if err != nil {
@@ -73,14 +73,14 @@ func TestWireResolutionSemantics(t *testing.T) {
 		message.Authorities = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: zone, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 20}, Body: &dnsmessage.SOAResource{NS: zone, MBox: zone, MinTTL: 4}}}
 		name := question.Name.String()
 		if name == "missing.example.test." {
-			message.Header.RCode = dnsmessage.RCodeNameError
+			message.RCode = dnsmessage.RCodeNameError
 			return message
 		}
 		if name == "nodata.example.test." {
 			return message
 		}
 		if name == "servfail.example.test." {
-			message.Header.RCode = dnsmessage.RCodeServerFailure
+			message.RCode = dnsmessage.RCodeServerFailure
 			return message
 		}
 		if name == "drop.example.test." {
@@ -103,7 +103,12 @@ func TestWireResolutionSemantics(t *testing.T) {
 		var body dnsmessage.ResourceBody
 		switch question.Type {
 		case dnsmessage.TypeA:
-			body = &dnsmessage.AResource{A: [4]byte{127, 0, 0, byte(lastOctet.Load())}}
+			octet := lastOctet.Load()
+			if octet > 255 {
+				t.Errorf("invalid DNS fixture octet %d", octet)
+				return nil
+			}
+			body = &dnsmessage.AResource{A: [4]byte{127, 0, 0, byte(octet)}}
 		case dnsmessage.TypeAAAA:
 			body = &dnsmessage.AAAAResource{AAAA: [16]byte{15: 1}}
 		case dnsmessage.TypeSRV:
@@ -160,10 +165,10 @@ func TestWireResolutionSemantics(t *testing.T) {
 		first, firstErr := resolver.resolveName(context.Background(), name+".example.test", dnsmessage.TypeA)
 		_, secondErr := resolver.resolveName(context.Background(), name+".example.test", dnsmessage.TypeA)
 		if name == "missing" || name == "nodata" {
-			if firstErr != nil || secondErr != nil || calls.Load() != before+1 {
+			if firstErr != nil || secondErr != nil || first == nil || calls.Load() != before+1 {
 				t.Fatalf("negative not cached: %s", name)
 			}
-			if name == "nodata" && first.Header.RCode != dnsmessage.RCodeSuccess {
+			if name == "nodata" && first.RCode != dnsmessage.RCodeSuccess {
 				t.Fatal("NODATA became NXDOMAIN")
 			}
 		} else if calls.Load() != before+2 {
@@ -187,6 +192,10 @@ func TestWireInvalidationRejectsLatePublication(t *testing.T) {
 	var sequence atomic.Uint32
 	server, _ := scriptedWireServer(t, func(question dnsmessage.Question) *dnsmessage.Message {
 		value := sequence.Add(1)
+		if value > 255 {
+			t.Errorf("invalid DNS fixture response sequence %d", value)
+			return nil
+		}
 		if value == 1 {
 			close(entered)
 			<-release

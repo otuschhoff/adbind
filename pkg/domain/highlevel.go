@@ -280,7 +280,11 @@ func (d *Domain) ListSiteSubnets() ([]ldapclient.SiteSubnet, error) {
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.ListSiteSubnets()
+	subnets, err := client.ListSiteSubnets()
+	if err != nil {
+		return subnets, fmt.Errorf("read LDAP site subnets: %w", err)
+	}
+	return subnets, nil
 }
 
 // GetSubnets converts the mappings from ListSiteSubnets to site names and CIDR
@@ -309,7 +313,11 @@ func (d *Domain) ListTrustedDomains() ([]ldapclient.TrustedDomainInfo, error) {
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.ListTrustedDomains()
+	trusts, err := client.ListTrustedDomains()
+	if err != nil {
+		return trusts, fmt.Errorf("read LDAP trusted domains: %w", err)
+	}
+	return trusts, nil
 }
 
 // GetAllUsers is equivalent to ListUsers; it does not certify inventory completeness.

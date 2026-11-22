@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"sort"
 	"strings"
@@ -257,11 +258,15 @@ type directoryDialer struct{ dc AdDC }
 func (dialer directoryDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	dial := net.Dialer{Timeout: ldapAttemptTimeout, Control: netutil.GuardLocalProxyDial}
 	if len(dialer.dc.IPs) == 0 {
-		return dial.DialContext(ctx, network, address)
+		conn, err := dial.DialContext(ctx, network, address)
+		if err != nil {
+			return conn, fmt.Errorf("dial directory server: %w", err)
+		}
+		return conn, nil
 	}
 	_, port, err := net.SplitHostPort(address)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse directory server port: %w", err)
 	}
 	for index, ip := range dialer.dc.IPs {
 		if index >= maxLDAPDialAddresses || ctx.Err() != nil {

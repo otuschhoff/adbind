@@ -1,6 +1,7 @@
 package dcrouter
 
 import (
+	"fmt"
 	"net/netip"
 	"sort"
 	"strings"
@@ -49,7 +50,7 @@ func RestoreStateFromPersist() error {
 	var routersSnapshot []persistedRouter
 	found, err := store.GetJSON(dcrouterRoutersKey, &routersSnapshot)
 	if err != nil {
-		return err
+		return fmt.Errorf("read persisted domain site state: %w", err)
 	}
 	if found {
 		restored := make(map[string]*Router, len(routersSnapshot))
@@ -123,7 +124,7 @@ func RestoreStateFromPersist() error {
 	var siteSnap persistedSiteState
 	siteFound, err := store.GetJSON(dcrouterSiteKey, &siteSnap)
 	if err != nil {
-		return err
+		return fmt.Errorf("read persisted controller router state: %w", err)
 	}
 	if siteFound {
 		siteMu.Lock()

@@ -63,7 +63,7 @@ func ObserveRequest(service string, duration time.Duration, err error, failed bo
 		stats.Canceled++
 	}
 	if duration > 0 {
-		stats.TotalNS += uint64(duration.Nanoseconds())
+		stats.TotalNS += uint64(duration)
 	}
 	bucket := 5
 	for position, limit := range []time.Duration{time.Millisecond, 10 * time.Millisecond, 100 * time.Millisecond, time.Second, 5 * time.Second} {

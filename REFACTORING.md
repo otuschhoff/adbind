@@ -231,6 +231,20 @@ pre-existing exact Unix-socket message mismatches were excluded after reproducin
 them at the baseline. Windows tests cross-compiled but were not run natively.
 No live AD operations were performed.
 
+The fourth batch reduces the root Linux amd64 inventory from 2,817 to 2,368
+(-449) and the Windows amd64 inventory from 2,545 to 2,132 (-413). The
+inventories overlap and exclude variable `gomoddirectives` reports. The
+largest reductions are `wrapcheck` (273/270), `gosec` (50/38), and
+`staticcheck` (24/24). No per-file analyzer count increased, and no lint
+suppressions were added.
+
+This batch adds operation context to directory reads and protocol I/O,
+checks DNS and logging cleanup, and hardens offline fixtures. Normal and
+race tests and vet passed across 21 affected packages, excluding the
+baseline-reproduced `TestDNSCompatibleExportedSurface` digest mismatch
+from the test runs. Windows tests cross-compiled but were not run natively.
+No live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

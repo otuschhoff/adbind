@@ -26,7 +26,11 @@ func TestNativeMetadataUsesProtectedRequestScopedFacts(t *testing.T) {
 				if mode == "denied" {
 					return ldaptest.Result(packet, ldap.ApplicationSearchResultDone, ldap.LDAPResultInsufficientAccessRights)
 				}
-				dn := packet.Children[1].Children[0].Value.(string)
+				dn, ok := packet.Children[1].Children[0].Value.(string)
+				if !ok {
+					t.Error("metadata search has a non-string base DN")
+					return nil
+				}
 				attrs := map[string][]string{
 					"defaultNamingContext": {base}, "rootDomainNamingContext": {base},
 					"supportedCapabilities": {"1.2.840.113556.1.4.800"}, "dnsHostName": {"dc.testdomain.local"},
@@ -75,7 +79,7 @@ func TestNativeMetadataUsesProtectedRequestScopedFacts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer d.Close()
+			defer closeDomainFixture(t, d)
 			d.dcClients["dc.testdomain.local"] = client
 			d.router.SeedProtectedLDAP(dcrouter.DC{FQDN: "dc.testdomain.local", IPs: []netip.Addr{netip.MustParseAddr("192.0.2.10")}})
 			good := mode == "native" || mode == "mixed"

@@ -38,7 +38,10 @@ func openLogFile(path string, create bool) (*os.File, error) {
 }
 
 func lockLogFile(file *os.File) error {
-	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("lock active log file: %w", err)
+	}
+	return nil
 }
 
 func logDiskFull(err error) bool { return errors.Is(err, syscall.ENOSPC) }

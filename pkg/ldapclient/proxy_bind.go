@@ -31,7 +31,7 @@ type ProxyUserSession struct {
 // machine connection is not ready for proxy reads.
 func (c *ADClient) BindProxyUser(ctx context.Context, identity, dn string, password []byte) (*ProxyUserSession, error) {
 	if !c.ProxyReadReady() {
-		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("protected machine generation unavailable"))
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("protected machine generation unavailable")}
 	}
 	return BindProxyUser(ctx, Config{Server: c.serverURL, Trust: c.trust, Dialer: c.dialer}, identity, dn, password)
 }
@@ -72,7 +72,7 @@ func (s *ProxyUserSession) Search(ctx context.Context, request *ldap.SearchReque
 		return nil, withCancellationCause(ctx, err)
 	}
 	if !s.Current() {
-		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("authenticated user session is closed"))
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("authenticated user session is closed")}
 	}
 	closed := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
@@ -89,36 +89,39 @@ func (s *ProxyUserSession) Search(ctx context.Context, request *ldap.SearchReque
 		s.Close()
 		return nil, withCancellationCause(ctx, status)
 	}
-	return result, err
+	if err != nil {
+		return result, fmt.Errorf("search authenticated proxy session: %w", err)
+	}
+	return result, nil
 }
 
 // BindProxyUser never touches a pooled machine connection, retries a password,
 // follows a referral, or retains credentials in the returned session.
 func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, password []byte) (*ProxyUserSession, error) {
 	if identity == "" || dn == "" || len(password) == 0 {
-		return nil, ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("nonempty identity and password required"))
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultInvalidCredentials, Err: errors.New("nonempty identity and password required")}
 	}
 	endpoint, err := ldaptransport.Endpoint(cfg.Server)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve LDAP proxy bind endpoint: %w", err)
 	}
 	trust := cfg.Trust
 	if trust == nil {
 		trust, err = ldaptransport.NewTrust(ldaptransport.Policy{Protection: "tls", CAFile: cfg.TLSCAFile, Revocation: cfg.TLSRevocation})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("prepare LDAP proxy bind trust: %w", err)
 		}
 	}
 	tlsConfig, err := trust.TLSConfig(endpoint.Hostname())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure LDAP proxy bind TLS: %w", err)
 	}
 	conn, raw, err := ldaptransport.DialProxy(ctx, cfg.Server, tlsConfig, cfg.Dialer, nil)
 	if err != nil {
 		if status := ctx.Err(); status != nil && errors.Is(err, status) {
 			return nil, withCancellationCause(ctx, err)
 		}
-		return nil, err
+		return nil, fmt.Errorf("open LDAP proxy bind connection: %w", err)
 	}
 	session := &ProxyUserSession{connection: &authBindConn{Conn: conn, raw: raw}, host: endpoint.Hostname(), identity: identity}
 	conn.SetTimeout(30 * time.Second)

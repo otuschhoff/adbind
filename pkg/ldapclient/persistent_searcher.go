@@ -3,6 +3,7 @@ package ldapclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
@@ -46,7 +47,7 @@ func (s *persistentSearcher) Search(searchRequest *ldap.SearchRequest) (*ldap.Se
 
 func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	if searchRequest == nil {
-		return nil, ldap.NewError(ldap.LDAPResultProtocolError, errors.New("LDAP search request is required"))
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultProtocolError, Err: errors.New("LDAP search request is required")}
 	}
 	request := *searchRequest
 	request.Attributes = append([]string(nil), searchRequest.Attributes...)
@@ -62,7 +63,7 @@ func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *l
 	logLDAPSearchRequest(s.debugLDAP, s.dc, searchRequest)
 	sr, err := ldaputil.SearchContext(ctx, s.conn, searchRequest)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("search persistent LDAP connection: %w", err)
 	}
 	if len(sr.Referrals) != 0 {
 		// Keep the live reply for the caller, but do not cache an incomplete search.

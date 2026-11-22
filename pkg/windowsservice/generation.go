@@ -3,6 +3,7 @@ package windowsservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -139,6 +140,6 @@ func (e *generationEngine) Close(ctx context.Context) error {
 	case <-e.closed:
 		return e.closeErr
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("wait for managed proxy generation to close: %w", ctx.Err())
 	}
 }

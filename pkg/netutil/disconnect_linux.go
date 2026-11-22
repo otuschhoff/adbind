@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"sync"
 
@@ -30,6 +31,10 @@ func QueryConnectionContext(parent context.Context, conn net.Conn) (context.Cont
 	if err != nil {
 		return nil, nil, fmt.Errorf("query disconnect wakeup: %w", err)
 	}
+	if wakeup < 0 || wakeup > math.MaxInt32 {
+		return nil, nil, errors.Join(errors.New("query disconnect wakeup descriptor is out of poll range"), unix.Close(wakeup))
+	}
+	wakeupFD := int32(wakeup)
 	ctx, cancel := context.WithCancelCause(parent)
 	done := make(chan struct{})
 	wakeDone := make(chan struct{})
@@ -52,9 +57,13 @@ func QueryConnectionContext(parent context.Context, conn net.Conn) (context.Cont
 			var pollErr error
 			var disconnected bool
 			err := raw.Control(func(fd uintptr) {
+				if fd > math.MaxInt32 {
+					pollErr = errors.New("query socket descriptor is out of poll range")
+					return
+				}
 				poll := []unix.PollFd{
 					{Fd: int32(fd), Events: unix.POLLHUP | unix.POLLERR},
-					{Fd: int32(wakeup), Events: unix.POLLIN},
+					{Fd: wakeupFD, Events: unix.POLLIN},
 				}
 				_, pollErr = unix.Poll(poll, disconnectPollMilliseconds)
 				disconnected = poll[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0
@@ -67,7 +76,7 @@ func QueryConnectionContext(parent context.Context, conn net.Conn) (context.Cont
 				cancel(monitorErr)
 				return
 			}
-			if pollErr == unix.EINTR {
+			if errors.Is(pollErr, unix.EINTR) {
 				continue
 			}
 			if pollErr != nil {
