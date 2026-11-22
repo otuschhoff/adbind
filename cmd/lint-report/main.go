@@ -1,3 +1,5 @@
+// Command lint-report validates a complete golangci-lint inventory before
+// printing counts for the configured report-only analyzers.
 package main
 
 import (
@@ -36,7 +38,7 @@ func run(args []string, out io.Writer) error {
 	reportPath := flags.String("report", "", "Complete golangci-lint JSON report")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return err
+			return flag.ErrHelp
 		}
 		return fmt.Errorf("%w: %w", errUsage, err)
 	}
@@ -53,8 +55,8 @@ func run(args []string, out io.Writer) error {
 			Enable  []string
 		}
 	}
-	if err := yaml.Unmarshal(body, &config); err != nil {
-		return fmt.Errorf("decode analyzer configuration: %w", err)
+	if decodeErr := yaml.Unmarshal(body, &config); decodeErr != nil {
+		return fmt.Errorf("decode analyzer configuration: %w", decodeErr)
 	}
 	if config.Linters.Default != "none" || len(config.Linters.Enable) == 0 {
 		return fmt.Errorf("report configuration must explicitly select analyzers")
@@ -71,8 +73,10 @@ func run(args []string, out io.Writer) error {
 	for _, name := range config.Linters.Enable {
 		summary += fmt.Sprintf("%s: %d\n", name, counts[name])
 	}
-	_, err = io.Copy(out, strings.NewReader(summary))
-	return err
+	if _, writeErr := io.Copy(out, strings.NewReader(summary)); writeErr != nil {
+		return fmt.Errorf("write analyzer inventory: %w", writeErr)
+	}
+	return nil
 }
 
 func validateReport(body []byte, expected []string) (map[string]int, error) {
@@ -118,12 +122,16 @@ func validateReport(body []byte, expected []string) (map[string]int, error) {
 		if _, selected := counts[issue.FromLinter]; !selected {
 			return nil, fmt.Errorf("non-report analyzer %q reported a loading/typechecking failure", issue.FromLinter)
 		}
-		// NilAway also converts internal errors and recovered panics into ordinary diagnostics.
-		if issue.FromLinter == "nilaway" &&
-			(strings.HasPrefix(issue.Text, "INTERNAL ERROR") || strings.HasPrefix(issue.Text, "INTERNAL PANIC")) {
+		if isNilAwayFailure(issue.FromLinter, issue.Text) {
 			return nil, fmt.Errorf("NilAway internal failure: %s", issue.Text)
 		}
 		counts[issue.FromLinter]++
 	}
 	return counts, nil
+}
+
+// NilAway converts internal errors and recovered panics into ordinary diagnostics.
+func isNilAwayFailure(analyzer, diagnostic string) bool {
+	return analyzer == "nilaway" &&
+		(strings.HasPrefix(diagnostic, "INTERNAL ERROR") || strings.HasPrefix(diagnostic, "INTERNAL PANIC"))
 }

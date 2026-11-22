@@ -40,6 +40,11 @@ func TestValidateReport(t *testing.T) {
 		{"typecheck", `{"Issues":[{"FromLinter":"typecheck"}],` + enabled + `}`, "loading/typechecking failure", 0, 0},
 		{"empty-linter", `{"Issues":[{}],` + enabled + `}`, "non-report analyzer", 0, 0},
 		{
+			"nilaway-prefix-from-another-analyzer",
+			`{"Issues":[{"FromLinter":"unused","Text":"INTERNAL ERROR"}],` + enabled + `}`,
+			"", 0, 1,
+		},
+		{
 			"nilaway-error",
 			`{"Issues":[{"FromLinter":"nilaway","Text":"INTERNAL ERROR(s): unsupported construct"}],` + enabled + `}`,
 			"NilAway internal failure", 0, 0,
@@ -89,8 +94,8 @@ func TestRun(t *testing.T) {
 	}
 	args := []string{"-config", configPath, "-report", reportPath}
 	var out bytes.Buffer
-	if err := run(args, &out); err != nil ||
-		!strings.Contains(out.String(), "nilaway: 1\nunused: 0\n") {
+	want := "Validated report-only inventory: " + reportPath + "\nnilaway: 1\nunused: 0\n"
+	if err := run(args, &out); err != nil || out.String() != want {
 		t.Fatalf("report must include findings and zero-result analyzers: %q, %v", out.String(), err)
 	}
 	failure := errors.New("output unavailable")
@@ -105,8 +110,12 @@ func TestRun(t *testing.T) {
 			t.Fatal("accepted invalid report arguments", invalid)
 		}
 	}
-	if err := run([]string{"-help"}, io.Discard); !errors.Is(err, flag.ErrHelp) {
+	out.Reset()
+	if err := run([]string{"-help"}, &out); !errors.Is(err, flag.ErrHelp) {
 		t.Fatal("help must retain the successful-help sentinel", err)
+	}
+	if !strings.Contains(out.String(), "Usage of lint-report:") {
+		t.Fatal("help output is missing")
 	}
 	missingConfig := []string{"-config", filepath.Join(dir, "missing"), "-report", reportPath}
 	if err := run(missingConfig, io.Discard); !errors.Is(err, os.ErrNotExist) {
