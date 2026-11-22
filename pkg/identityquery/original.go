@@ -35,22 +35,9 @@ func (s *Service) OriginalIdentity(ctx context.Context, name string, kind Kind) 
 		if err != nil {
 			return err
 		}
-		var dn, sid string
-		if account.Kind == User {
-			user, userErr := s.UserByName(ctx, qualified)
-			if userErr != nil {
-				return userErr
-			}
-			dn, sid = user.DN, user.SID
-		} else {
-			group, groupErr := execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
-				group, _, lookupErr := s.groupName(view, qualified)
-				return group, lookupErr
-			})
-			if groupErr != nil {
-				return groupErr
-			}
-			dn, sid = group.DN, group.SID
+		dn, sid, err := s.originalRecord(ctx, qualified, account.Kind)
+		if err != nil {
+			return err
 		}
 		canonical, err := ldapattr.CanonicalSID(sid)
 		if err != nil || canonical != account.SID {
@@ -66,6 +53,24 @@ func (s *Service) OriginalIdentity(ctx context.Context, name string, kind Kind) 
 		return OriginalIdentity{}, err
 	}
 	return result, nil
+}
+
+func (s *Service) originalRecord(ctx context.Context, qualified string, kind Kind) (string, string, error) {
+	if kind == User {
+		user, err := s.UserByName(ctx, qualified)
+		if err != nil {
+			return "", "", err
+		}
+		return user.DN, user.SID, nil
+	}
+	group, err := execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+		group, _, err := s.groupName(view, qualified)
+		return group, err
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return group.DN, group.SID, nil
 }
 
 func validOwnedDN(dn, domain string) error {

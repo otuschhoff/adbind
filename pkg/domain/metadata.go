@@ -15,16 +15,8 @@ func (d *Domain) cachedDomainMetadata(attribute string) (string, bool, error) {
 	var value string
 	found := false
 	err := d.iterateCachedObjects(func(record ldapcache.ObjectRecord) error {
-		if attribute == "objectSid" && !containsFold(record.Attributes["objectclass"], "domainDNS") {
+		if !d.isDomainMetadataCandidate(record, attribute) {
 			return nil
-		}
-		if attribute == "netBIOSName" {
-			if dns := firstNonEmpty(record.Attributes["dnsroot"]); dns != "" && !strings.EqualFold(dns, d.dnsDomain) {
-				return nil
-			}
-			if len(record.Attributes["netbiosname"]) == 0 {
-				return nil
-			}
 		}
 		entry := recordToEntry(record)
 		var current string
@@ -54,6 +46,18 @@ func (d *Domain) cachedDomainMetadata(attribute string) (string, bool, error) {
 		return "", false, err
 	}
 	return value, found, nil
+}
+
+func (d *Domain) isDomainMetadataCandidate(record ldapcache.ObjectRecord, attribute string) bool {
+	switch attribute {
+	case "objectSid":
+		return containsFold(record.Attributes["objectclass"], "domainDNS")
+	case "netBIOSName":
+		dns := firstNonEmpty(record.Attributes["dnsroot"])
+		return (dns == "" || strings.EqualFold(dns, d.dnsDomain)) && len(record.Attributes["netbiosname"]) != 0
+	default:
+		return true
+	}
 }
 
 // GetNetbiosName returns the joined domain's non-empty NetBIOS name, using

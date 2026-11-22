@@ -93,24 +93,8 @@ func compile(opts Options, now time.Time) (filter, error) {
 	if len(opts.Component) > 128 || !utf8.ValidString(opts.Component) {
 		return f, errors.New("invalid component filter")
 	}
-	if opts.Priority != "" {
-		parts := strings.Split(opts.Priority, "..")
-		if len(parts) > 2 {
-			return f, errors.New("invalid priority range")
-		}
-		f.high, err = priority(parts[len(parts)-1])
-		if err != nil {
-			return f, err
-		}
-		if len(parts) == 2 {
-			f.low, err = priority(parts[0])
-			if err != nil {
-				return f, err
-			}
-			if f.low > f.high {
-				return f, errors.New("reversed priority range")
-			}
-		}
+	if priorityErr := f.setPriorityRange(opts.Priority); priorityErr != nil {
+		return f, priorityErr
 	}
 	if len(opts.Grep) > 4096 {
 		return f, errors.New("regular expression exceeds 4096 bytes")
@@ -122,6 +106,29 @@ func compile(opts Options, now time.Time) (filter, error) {
 		}
 	}
 	return f, nil
+}
+
+func (f *filter) setPriorityRange(value string) error {
+	if value == "" {
+		return nil
+	}
+	parts := strings.Split(value, "..")
+	if len(parts) > 2 {
+		return errors.New("invalid priority range")
+	}
+	high, err := priority(parts[len(parts)-1])
+	f.high = high
+	if err != nil || len(parts) == 1 {
+		return err
+	}
+	f.low, err = priority(parts[0])
+	if err != nil {
+		return err
+	}
+	if f.low > f.high {
+		return errors.New("reversed priority range")
+	}
+	return nil
 }
 
 func parseTime(value string, now time.Time) (time.Time, error) {

@@ -90,7 +90,12 @@ func TestProtectedWireSnapshotPagingAndLargePageWithoutProxyListener(t *testing.
 					offset, _ = strconv.Atoi(string(paging.Cookie))
 				}
 				end := min(offset+int(paging.PagingSize), len(objects))
-				control := ldap.NewControlPaging(uint32(len(objects)))
+				count, countErr := fixturePagingCount(len(objects))
+				if countErr != nil {
+					t.Error(countErr)
+					return nil
+				}
+				control := ldap.NewControlPaging(count)
 				if end < len(objects) {
 					control.Cookie = []byte(strconv.Itoa(end))
 				}

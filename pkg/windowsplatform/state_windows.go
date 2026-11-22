@@ -24,7 +24,7 @@ type state struct {
 func currentSID() (string, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read process token user: %w", err)
 	}
 	return user.User.Sid.String(), nil
 }
@@ -39,7 +39,7 @@ func privateDirectory(path string) (windows.Handle, error) {
 	}
 	descriptor, err := windows.SecurityDescriptorFromString("O:" + sid + "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + sid + ")")
 	if err != nil {
-		return windows.InvalidHandle, err
+		return windows.InvalidHandle, fmt.Errorf("build state directory security descriptor: %w", err)
 	}
 	security := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: descriptor}
 	clean := filepath.Clean(path)
@@ -51,10 +51,10 @@ func privateDirectory(path string) (windows.Handle, error) {
 		current = filepath.Join(current, part)
 		pointer, pathPointerErr := windows.UTF16PtrFromString(current)
 		if pathPointerErr != nil {
-			return windows.InvalidHandle, pathPointerErr
+			return windows.InvalidHandle, fmt.Errorf("encode state directory component: %w", pathPointerErr)
 		}
 		if createDirectoryErr := windows.CreateDirectory(pointer, &security); createDirectoryErr != nil && !errors.Is(createDirectoryErr, windows.ERROR_ALREADY_EXISTS) {
-			return windows.InvalidHandle, createDirectoryErr
+			return windows.InvalidHandle, fmt.Errorf("create state directory component: %w", createDirectoryErr)
 		}
 		attributes, attributesErr := windows.GetFileAttributes(pointer)
 		if attributesErr != nil || attributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -63,12 +63,12 @@ func privateDirectory(path string) (windows.Handle, error) {
 	}
 	pointer, err := windows.UTF16PtrFromString(clean)
 	if err != nil {
-		return windows.InvalidHandle, err
+		return windows.InvalidHandle, fmt.Errorf("encode state directory path: %w", err)
 	}
 	handle, err := windows.CreateFile(pointer, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
 		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return windows.InvalidHandle, err
+		return windows.InvalidHandle, fmt.Errorf("open state directory: %w", err)
 	}
 	if err := validatePrivateHandle(handle, sid, true); err != nil {
 		return windows.InvalidHandle, errors.Join(err, windows.CloseHandle(handle))
@@ -83,14 +83,14 @@ func validatePrivateHandle(handle windows.Handle, sid string, directory bool) er
 func validatePrivateHandleAccess(handle windows.Handle, sid string, directory, allowReadOnly bool) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
-		return err
+		return fmt.Errorf("query state object attributes: %w", err)
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || (info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
 		return errors.New("private state must not use reparse points or unexpected file types")
 	}
 	descriptor, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
-		return err
+		return fmt.Errorf("read state object security descriptor: %w", err)
 	}
 	owner, _, err := descriptor.Owner()
 	if err != nil || owner == nil {
@@ -102,7 +102,7 @@ func validatePrivateHandleAccess(handle windows.Handle, sid string, directory, a
 	}
 	control, _, err := descriptor.Control()
 	if err != nil {
-		return err
+		return fmt.Errorf("read state security descriptor control flags: %w", err)
 	}
 	if directory && control&windows.SE_DACL_PROTECTED == 0 {
 		return errors.New("private state directory requires a protected DACL; inherited permissions are not accepted")
@@ -115,7 +115,7 @@ func validatePrivateHandleAccess(handle windows.Handle, sid string, directory, a
 	for index := uint32(0); index < uint32(acl.AceCount); index++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(acl, index, &ace); err != nil {
-			return err
+			return fmt.Errorf("read state object ACE: %w", err)
 		}
 		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
 			return errors.New("private state permits only explicit allow grants to trusted identities")
@@ -152,7 +152,10 @@ func PreparePrivateDirectory(path string) error {
 	if err != nil {
 		return err
 	}
-	return windows.CloseHandle(handle)
+	if closeErr := windows.CloseHandle(handle); closeErr != nil {
+		return fmt.Errorf("close private directory handle: %w", closeErr)
+	}
+	return nil
 }
 
 // OpenState exclusively owns a validated private instance lock.
@@ -203,12 +206,12 @@ func OpenRegularFile(path string) (*os.File, error) {
 	}
 	pointer, err := windows.UTF16PtrFromString(filepath.Clean(path))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode private input path: %w", err)
 	}
 	handle, err := windows.CreateFile(pointer, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open private input file: %w", err)
 	}
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {

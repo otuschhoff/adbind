@@ -237,21 +237,8 @@ func (p *Publisher) State(ctx context.Context) (PublicationState, error) {
 	if err != nil {
 		return PublicationState{}, err
 	}
-	if a != b {
-		if pending == nil {
-			return PublicationState{}, ErrOwnership
-		}
-		previous, err := digest(pending.Old)
-		if err != nil {
-			return PublicationState{}, err
-		}
-		next, err := digest(pending.New)
-		if err != nil {
-			return PublicationState{}, err
-		}
-		if a != previous && a != next {
-			return PublicationState{}, ErrRecoveryRequired
-		}
+	if err := verifyManifestTransition(a, b, pending); err != nil {
+		return PublicationState{}, err
 	}
 	if pending == nil {
 		if err := p.verifyOwned(ctx, current); err != nil {
@@ -260,6 +247,27 @@ func (p *Publisher) State(ctx context.Context) (PublicationState, error) {
 	}
 	p.current, p.pending = current, pending
 	return PublicationState{p.current.Serial, p.current.Hash, p.current.PolicyHash, p.current.SourceHash, p.pending != nil}, nil
+}
+
+func verifyManifestTransition(actual, expected [32]byte, pending *publicationJournal) error {
+	if actual == expected {
+		return nil
+	}
+	if pending == nil {
+		return ErrOwnership
+	}
+	previous, err := digest(pending.Old)
+	if err != nil {
+		return err
+	}
+	next, err := digest(pending.New)
+	if err != nil {
+		return err
+	}
+	if actual != previous && actual != next {
+		return ErrRecoveryRequired
+	}
+	return nil
 }
 
 func validateManifest(ctx context.Context, m Manifest) error {
@@ -282,39 +290,58 @@ func validatePendingManifest(ctx context.Context, m Manifest, pending bool) erro
 		len(m.Files) != 2*len(m.Metadata) || len(m.Links) != len(m.Metadata) || len(m.Metadata) > MaxMountPairs || len(m.Credentials) > MaxMountPairs {
 		return ErrRecoveryRequired
 	}
-	names := make(map[string]bool)
-	targets := make(map[string]bool)
+	names := make(map[string]bool, len(m.Files))
+	budget, err := validateManifestFiles(ctx, m.Files, names)
+	if err != nil {
+		return err
+	}
+	if err := validateManifestTargets(m, names, budget); err != nil {
+		return err
+	}
+	if err := validateManifestIdentities(m, pending); err != nil {
+		return err
+	}
+	g := &Generation{Files: m.Files, Links: m.Links}
+	if generationHash(g, false) != m.Hash {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+func validateManifestFiles(ctx context.Context, files []UnitFile, names map[string]bool) (int, error) {
 	last := ""
 	budget := 0
-	for _, file := range m.Files {
+	for _, file := range files {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("verify owned publication files: %w", err)
+			return 0, fmt.Errorf("verify owned publication files: %w", err)
 		}
 		if file.Name <= last || file.Path != UnitDirectory+"/"+file.Name || file.Mode != 0o644 || len(file.Data) > MaxUnitBytes ||
 			file.Hash != sha256.Sum256(file.Data) {
-			return ErrRecoveryRequired
+			return 0, ErrRecoveryRequired
 		}
 		if _, _, ok := unitTarget(file.Name); !ok {
-			return ErrRecoveryRequired
+			return 0, ErrRecoveryRequired
 		}
 		budget += len(file.Data) + len(file.Path) + 128
 		if budget > MaxSnapshotBytes {
-			return ErrLimit
+			return 0, ErrLimit
 		}
 		last = file.Name
 		names[file.Name] = true
 	}
-	last = ""
+	return budget, nil
+}
+
+func validateManifestTargets(m Manifest, names map[string]bool, budget int) error {
+	targets := make(map[string]bool, len(m.Metadata))
+	last := ""
 	for _, meta := range m.Metadata {
 		mount, auto, err := unitNames(meta.Where)
 		if err != nil || meta.Where <= last || mount != meta.MountUnit || auto != meta.AutomountUnit || !names[mount] || !names[auto] {
 			return ErrRecoveryRequired
 		}
-		for parent := meta.Where; strings.LastIndexByte(parent, '/') > 0; {
-			parent = parent[:strings.LastIndexByte(parent, '/')]
-			if targets[parent] {
-				return ErrRecoveryRequired
-			}
+		if manifestHasAncestor(meta.Where, targets) {
+			return ErrRecoveryRequired
 		}
 		targets[meta.Where] = true
 		last = meta.Where
@@ -323,8 +350,25 @@ func validatePendingManifest(ctx context.Context, m Manifest, pending bool) erro
 			return ErrLimit
 		}
 	}
-	last = ""
-	for _, link := range m.Links {
+	if err := validateManifestLinks(m.Links, names); err != nil {
+		return err
+	}
+	return validateManifestCredentials(m.Credentials, budget)
+}
+
+func manifestHasAncestor(target string, targets map[string]bool) bool {
+	for end := strings.LastIndexByte(target, '/'); end > 0; end = strings.LastIndexByte(target, '/') {
+		target = target[:end]
+		if targets[target] {
+			return true
+		}
+	}
+	return false
+}
+
+func validateManifestLinks(links []BootLink, names map[string]bool) error {
+	last := ""
+	for _, link := range links {
 		name := path.Base(link.Path)
 		if link.Path <= last || link.Path != UnitDirectory+"/"+WantsDirectory+"/"+name || !strings.HasSuffix(name, ".automount") ||
 			!names[name] || link.Target != "../"+name {
@@ -332,8 +376,12 @@ func validatePendingManifest(ctx context.Context, m Manifest, pending bool) erro
 		}
 		last = link.Path
 	}
-	last = ""
-	for _, c := range m.Credentials {
+	return nil
+}
+
+func validateManifestCredentials(credentials []string, budget int) error {
+	last := ""
+	for _, c := range credentials {
 		if c <= last || !canonicalAbsolute(c) || !strings.HasPrefix(c, "/etc/adbind/mount-credentials/") {
 			return ErrRecoveryRequired
 		}
@@ -343,6 +391,10 @@ func validatePendingManifest(ctx context.Context, m Manifest, pending bool) erro
 			return ErrLimit
 		}
 	}
+	return nil
+}
+
+func validateManifestIdentities(m Manifest, pending bool) error {
 	if len(m.Identities) != len(m.Files)+len(m.Links) {
 		return ErrRecoveryRequired
 	}
@@ -353,16 +405,12 @@ func validatePendingManifest(ctx context.Context, m Manifest, pending bool) erro
 	for _, l := range m.Links {
 		paths[l.Path] = true
 	}
-	last = ""
+	last := ""
 	for _, id := range m.Identities {
 		if !paths[id.Path] || id.Path <= last || !pending && (id.Inode == 0 || id.Device == 0) || id.Inode == 0 && id.Device != 0 {
 			return ErrRecoveryRequired
 		}
 		last = id.Path
-	}
-	g := &Generation{Files: m.Files, Links: m.Links}
-	if generationHash(g, false) != m.Hash {
-		return ErrRecoveryRequired
 	}
 	return nil
 }
@@ -721,19 +769,8 @@ func (p *Publisher) Recover(ctx context.Context) (*PublicationTransaction, error
 		return nil, err
 	}
 	if j == nil {
-		if p.pending != nil {
-			return nil, ErrRecoveryRequired
-		}
-		actual, err := digest(current)
-		if err != nil {
+		if err := p.verifyUnjournaledManifest(current); err != nil {
 			return nil, err
-		}
-		expected, err := digest(p.current)
-		if err != nil {
-			return nil, err
-		}
-		if actual != expected {
-			return nil, ErrOwnership
 		}
 	}
 	p.current, p.pending = current, j
@@ -760,6 +797,21 @@ func (p *Publisher) Recover(ctx context.Context) (*PublicationTransaction, error
 		return nil, nil
 	}
 	return tx, nil
+}
+
+func (p *Publisher) verifyUnjournaledManifest(current Manifest) error {
+	if p.pending != nil {
+		return ErrRecoveryRequired
+	}
+	actual, err := digest(current)
+	if err != nil {
+		return err
+	}
+	expected, err := digest(p.current)
+	if err != nil {
+		return err
+	}
+	return verifyManifestTransition(actual, expected, nil)
 }
 
 func (p *Publisher) transaction(ctx context.Context, tx *PublicationTransaction) error {
@@ -1049,44 +1101,8 @@ func (p *Publisher) cleanStage(ctx context.Context, tx *PublicationTransaction) 
 	if err := checkStageIdentity(stage, tx.journal.Stage); err != nil {
 		return err
 	}
-	expected := make(map[string]bool)
-	for _, f := range tx.journal.New.Files {
-		expected[f.Name] = true
-	}
-	for _, name := range verificationTargets() {
-		expected[name] = true
-	}
-	for i := range append(slices.Clone(tx.journal.Old.Files), tx.journal.New.Files...) {
-		expected[fmt.Sprintf("write-%d", i)] = true
-		expected[fmt.Sprintf("trash-%d", i)] = true
-	}
-	for i := range append(slices.Clone(tx.journal.Old.Links), tx.journal.New.Links...) {
-		expected[fmt.Sprintf("link-%d", i)] = true
-		expected[fmt.Sprintf("link-trash-%d", i)] = true
-	}
-	for {
-		entries, readErr := stage.ReadDir(128)
-		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) && !errors.Is(readErr, io.EOF) {
-			return &operationError{"list staging directory for cleanup", readErr}
-		}
-		for _, entry := range entries {
-			if !expected[entry.Name()] {
-				return ErrOwnership
-			}
-			var stat unix.Stat_t
-			if err := unix.Fstatat(int(stage.Fd()), entry.Name(), &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-				return fmt.Errorf("inspect staging entry before removal: %w", err)
-			}
-			if stat.Uid != p.paths.uid || stat.Nlink != 1 || stat.Mode&unix.S_IFMT != unix.S_IFREG && stat.Mode&unix.S_IFMT != unix.S_IFLNK {
-				return ErrOwnership
-			}
-			if err := p.unlink(ctx, stage, entry.Name(), false); err != nil {
-				return err
-			}
-		}
-		if errors.Is(readErr, io.EOF) {
-			break
-		}
+	if err := p.cleanStageEntries(ctx, stage, stageCleanupNames(tx)); err != nil {
+		return err
 	}
 	if err := p.sync(ctx, stage, "stage-cleanup"); err != nil {
 		return err
@@ -1103,4 +1119,54 @@ func (p *Publisher) cleanStage(ctx context.Context, tx *PublicationTransaction) 
 		return err
 	}
 	return p.sync(ctx, p.units, "stage-directory-cleanup")
+}
+
+func stageCleanupNames(tx *PublicationTransaction) map[string]bool {
+	expected := make(map[string]bool)
+	for _, f := range tx.journal.New.Files {
+		expected[f.Name] = true
+	}
+	for _, name := range verificationTargets() {
+		expected[name] = true
+	}
+	for i := range len(tx.journal.Old.Files) + len(tx.journal.New.Files) {
+		expected[fmt.Sprintf("write-%d", i)] = true
+		expected[fmt.Sprintf("trash-%d", i)] = true
+	}
+	for i := range len(tx.journal.Old.Links) + len(tx.journal.New.Links) {
+		expected[fmt.Sprintf("link-%d", i)] = true
+		expected[fmt.Sprintf("link-trash-%d", i)] = true
+	}
+	return expected
+}
+
+func (p *Publisher) cleanStageEntries(ctx context.Context, stage *os.File, expected map[string]bool) error {
+	for {
+		entries, readErr := stage.ReadDir(128)
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) && !errors.Is(readErr, io.EOF) {
+			return &operationError{"list staging directory for cleanup", readErr}
+		}
+		for _, entry := range entries {
+			if !expected[entry.Name()] {
+				return ErrOwnership
+			}
+			if err := p.unlinkStageEntry(ctx, stage, entry.Name()); err != nil {
+				return err
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			return nil
+		}
+	}
+}
+
+func (p *Publisher) unlinkStageEntry(ctx context.Context, stage *os.File, name string) error {
+	var stat unix.Stat_t
+	if err := unix.Fstatat(int(stage.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return fmt.Errorf("inspect staging entry before removal: %w", err)
+	}
+	if stat.Uid != p.paths.uid || stat.Nlink != 1 || stat.Mode&unix.S_IFMT != unix.S_IFREG && stat.Mode&unix.S_IFMT != unix.S_IFLNK {
+		return ErrOwnership
+	}
+	return p.unlink(ctx, stage, name, false)
 }

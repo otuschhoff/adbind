@@ -3,6 +3,7 @@ package windowsjoin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +45,7 @@ func InspectWindows(parent context.Context, opts StatusOptions) (_ LocalStatus, 
 		return LocalStatus{}, errors.New("ownership paths do not belong to the protected inspection directory")
 	}
 	if err := windowsplatform.ValidateLocalPath(record.Plan.Keytab); err != nil {
-		return LocalStatus{}, err
+		return LocalStatus{}, fmt.Errorf("validate recorded keytab path: %w", err)
 	}
 	var published *Record
 	if opts.OperationID == "" {

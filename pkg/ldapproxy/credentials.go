@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ type credentialToken struct {
 }
 
 type credentialRecord struct {
+	lru                     *list.Element
 	token                   credentialToken
 	identity, dn, pool      string
 	aliases                 [][32]byte
@@ -50,7 +52,7 @@ type credentialStore struct {
 	policy         config.EffectivePasswordCache
 	now            func() time.Time
 	generation     string
-	records        map[[32]byte]*list.Element
+	records        map[[32]byte]*credentialRecord
 	aliases        map[[32]byte][32]byte
 	lru            list.List
 	revision       uint64
@@ -94,13 +96,13 @@ func normalizePasswordPolicy(policy config.EffectivePasswordCache) (config.Effec
 		policy.MaxBytes = 4 << 20
 	}
 	if err := config.ValidatePasswordCache(policy); err != nil {
-		return policy, err
+		return policy, fmt.Errorf("validate password cache policy: %w", err)
 	}
 	return policy, nil
 }
 
 func newCredentialStore(policy config.EffectivePasswordCache, now func() time.Time) (*credentialStore, error) {
-	store := &credentialStore{policy: policy, now: now, records: make(map[[32]byte]*list.Element), aliases: make(map[[32]byte][32]byte)}
+	store := &credentialStore{policy: policy, now: now, records: make(map[[32]byte]*credentialRecord), aliases: make(map[[32]byte][32]byte)}
 	if _, err := rand.Read(store.verifierKey[:]); err != nil {
 		return nil, fmt.Errorf("initialize credential verifier key: %w", err)
 	}
@@ -138,8 +140,7 @@ func credentialAlias(name string) [32]byte {
 	return sha256.Sum256(normalized)
 }
 
-func (s *credentialStore) remove(element *list.Element) {
-	record := element.Value.(*credentialRecord)
+func (s *credentialStore) remove(record *credentialRecord) {
 	s.erasePassword(record)
 	clear(record.verifier[:])
 	for _, alias := range record.aliases {
@@ -150,7 +151,8 @@ func (s *credentialStore) remove(element *list.Element) {
 	delete(s.records, record.token.key)
 	s.stats.Bytes -= record.bytes
 	s.stats.Entries--
-	s.lru.Remove(element)
+	s.lru.Remove(record.lru)
+	record.lru = nil
 }
 
 func (s *credentialStore) erasePassword(record *credentialRecord) {
@@ -168,17 +170,16 @@ func (s *credentialStore) erasePassword(record *credentialRecord) {
 
 func (s *credentialStore) align(generation string) {
 	if s.generation != generation {
-		for _, element := range s.records {
-			s.remove(element)
+		for _, record := range s.records {
+			s.remove(record)
 			s.stats.Invalidated++
 		}
 		s.generation = generation
 		s.revision++
 	}
-	for _, element := range s.records {
-		record := element.Value.(*credentialRecord)
+	for _, record := range s.records {
 		if !s.now().Before(record.retained) {
-			s.remove(element)
+			s.remove(record)
 			s.stats.Expired++
 		} else if record.password != nil && !s.now().Before(record.passwordUntil) {
 			s.erasePassword(record)
@@ -199,13 +200,12 @@ func (s *credentialStore) match(name string, password []byte, generation string)
 	defer s.mu.Unlock()
 	s.align(generation)
 	key, proven := s.aliases[credentialAlias(name)]
-	element := s.records[key]
-	if s.closed || !proven || element == nil || !s.matches(element.Value.(*credentialRecord), password) {
+	record := s.records[key]
+	if s.closed || !proven || record == nil || !s.matches(record, password) {
 		s.stats.Misses++
 		return credentialMatch{}, false
 	}
-	record := element.Value.(*credentialRecord)
-	s.lru.MoveToFront(element)
+	s.lru.MoveToFront(record.lru)
 	return credentialMatch{record.token, record.identity, record.dn, record.pool, record.absolute, s.now().Before(record.fresh)}, true
 }
 
@@ -217,10 +217,8 @@ func (s *credentialStore) put(identity, dn, name, pool string, password []byte, 
 		return credentialMatch{}, false
 	}
 	key := sha256.Sum256([]byte(identity))
-	if identity != "" {
-		if element := s.records[key]; element != nil {
-			s.remove(element)
-		}
+	if record := s.records[key]; identity != "" && record != nil {
+		s.remove(record)
 	}
 	if identity == "" || dn == "" || name == "" || len(password) == 0 || len(password) > 65536 {
 		s.stats.Rejected++
@@ -238,16 +236,17 @@ func (s *credentialStore) put(identity, dn, name, pool string, password []byte, 
 		s.stats.Rejected++
 		return credentialMatch{}, false
 	}
-	for _, alias := range aliases {
-		if prior, ok := s.aliases[alias]; ok && prior != key {
-			if element := s.records[prior]; element != nil {
-				s.remove(element)
-				s.stats.Invalidated++
-			}
-		}
-	}
+	s.invalidateConflictingAliases(key, aliases)
 	for s.stats.Entries >= s.policy.MaxEntries || s.stats.Bytes+size > s.policy.MaxBytes {
-		s.remove(s.lru.Back())
+		tail := s.lru.Back()
+		if tail == nil {
+			return credentialMatch{}, false
+		}
+		record, ok := tail.Value.(*credentialRecord)
+		if !ok || record == nil {
+			return credentialMatch{}, false
+		}
+		s.remove(record)
 		s.stats.Evicted++
 	}
 	s.next++
@@ -258,7 +257,8 @@ func (s *credentialStore) put(identity, dn, name, pool string, password []byte, 
 		retained: now.Add(s.policy.VerifierTTL), passwordUntil: now.Add(min(credentialPasswordTTL, s.policy.AbsoluteTTL)),
 		live: now, fresh: now.Add(s.policy.FreshTTL), absolute: now.Add(s.policy.AbsoluteTTL), bytes: size,
 	}
-	s.records[key] = s.lru.PushFront(record)
+	record.lru = s.lru.PushFront(record)
+	s.records[key] = record
 	for _, alias := range aliases {
 		s.aliases[alias] = key
 	}
@@ -271,13 +271,25 @@ func (s *credentialStore) put(identity, dn, name, pool string, password []byte, 
 	return credentialMatch{record.token, identity, dn, pool, record.absolute, s.now().Before(record.fresh)}, true
 }
 
+func (s *credentialStore) invalidateConflictingAliases(key [32]byte, aliases [][32]byte) {
+	for _, alias := range aliases {
+		prior, ok := s.aliases[alias]
+		if !ok || prior == key {
+			continue
+		}
+		if record := s.records[prior]; record != nil {
+			s.remove(record)
+			s.stats.Invalidated++
+		}
+	}
+}
+
 func (s *credentialStore) scheduleExpiry() {
 	if s.closed || len(s.records) == 0 {
 		return
 	}
 	var earliest time.Time
-	for _, element := range s.records {
-		record := element.Value.(*credentialRecord)
+	for _, record := range s.records {
 		expiry := record.retained
 		if record.password != nil {
 			expiry = minTime(expiry, record.passwordUntil)
@@ -311,29 +323,35 @@ func (s *credentialStore) valid(token credentialToken, generation string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.align(generation)
-	element := s.records[token.key]
-	return !s.closed && element != nil && element.Value.(*credentialRecord).token == token && s.now().Before(element.Value.(*credentialRecord).absolute)
+	return s.currentRecord(token) != nil
+}
+
+// currentRecord requires the store lock and an aligned generation.
+func (s *credentialStore) currentRecord(token credentialToken) *credentialRecord {
+	record := s.records[token.key]
+	if s.closed || record == nil || record.token != token || !s.now().Before(record.absolute) {
+		return nil
+	}
+	return record
 }
 
 func (s *credentialStore) copyPassword(token credentialToken, generation string) ([]byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.align(generation)
-	element := s.records[token.key]
-	if s.closed || element == nil || element.Value.(*credentialRecord).token != token ||
-		!s.now().Before(element.Value.(*credentialRecord).absolute) || element.Value.(*credentialRecord).password == nil {
+	record := s.currentRecord(token)
+	if record == nil || record.password == nil {
 		return nil, false
 	}
-	return bytes.Clone(element.Value.(*credentialRecord).password), true
+	return bytes.Clone(record.password), true
 }
 
 func (s *credentialStore) passwordAvailable(token credentialToken, generation string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.align(generation)
-	element := s.records[token.key]
-	return !s.closed && element != nil && element.Value.(*credentialRecord).token == token &&
-		s.now().Before(element.Value.(*credentialRecord).absolute) && element.Value.(*credentialRecord).password != nil
+	record := s.currentRecord(token)
+	return record != nil && record.password != nil
 }
 
 func (s *credentialStore) observe(identity string, password []byte, unsafe bool) {
@@ -342,9 +360,9 @@ func (s *credentialStore) observe(identity string, password []byte, unsafe bool)
 	// Every hazard fences fills from that in-flight request, including a first
 	// live success for which there was no prior record to invalidate.
 	s.revision++
-	if element := s.records[sha256.Sum256([]byte(identity))]; element != nil &&
-		(unsafe || s.matches(element.Value.(*credentialRecord), password)) {
-		s.remove(element)
+	if record := s.records[sha256.Sum256([]byte(identity))]; record != nil &&
+		(unsafe || s.matches(record, password)) {
+		s.remove(record)
 		s.stats.Invalidated++
 	}
 	if unsafe {
@@ -373,34 +391,36 @@ func (s *credentialStore) observeDirectory(result *ldap.SearchResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, entry := range result.Entries {
-		unsafe := false
-		for _, attribute := range entry.Attributes {
-			name := strings.ToLower(attribute.Name)
-			switch name {
-			case "pwdlastset", "usnchanged":
-				// An explicit password-state observation conservatively retires
-				// credentials; query caches never infer a credential baseline.
-				unsafe = true
-			case "useraccountcontrol", "msds-user-account-control-computed", "lockouttime":
-				if len(attribute.Values) != 1 {
-					unsafe = true
-					continue
-				}
-				value, err := strconv.ParseUint(attribute.Values[0], 10, 64)
-				unsafe = unsafe || err != nil || name == "lockouttime" && value != 0 ||
-					name != "lockouttime" && value&(2|16) != 0
-			}
-		}
-		if !unsafe {
+		if !slices.ContainsFunc(entry.Attributes, unsafeCredentialAttribute) {
 			continue
 		}
 		key, proven := s.aliases[credentialAlias(entry.DN)]
-		if element := s.records[key]; proven && element != nil {
-			s.remove(element)
+		if record := s.records[key]; proven && record != nil {
+			s.remove(record)
 			s.stats.Invalidated++
 		}
 		s.revision++
 		s.stats.Unsafe++
+	}
+}
+
+func unsafeCredentialAttribute(attribute *ldap.EntryAttribute) bool {
+	name := strings.ToLower(attribute.Name)
+	switch name {
+	case "pwdlastset", "usnchanged":
+		// An explicit password-state observation conservatively retires credentials.
+		return true
+	case "useraccountcontrol", "msds-user-account-control-computed", "lockouttime":
+		if len(attribute.Values) != 1 {
+			return true
+		}
+		value, err := strconv.ParseUint(attribute.Values[0], 10, 64)
+		if name == "lockouttime" {
+			return err != nil || value != 0
+		}
+		return err != nil || value&(2|16) != 0
+	default:
+		return false
 	}
 }
 
@@ -416,8 +436,8 @@ func (s *credentialStore) clear(terminal bool) {
 		s.expiry.Stop()
 		s.expiry = nil
 	}
-	for _, element := range s.records {
-		s.remove(element)
+	for _, record := range s.records {
+		s.remove(record)
 		s.stats.Invalidated++
 	}
 	s.closed = s.closed || terminal

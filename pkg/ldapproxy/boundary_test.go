@@ -267,7 +267,10 @@ func TestEndpointCIDRRejectsActualLoopbackPeer(t *testing.T) {
 		}
 	})
 	conn := rawDial(t, "ldap://"+address)
-	conn.Write(wireSearch(t, 1))
+	// A fast rejection may close the socket before the probe can be written.
+	if _, err := conn.Write(wireSearch(t, 1)); err != nil {
+		t.Logf("peer closed before probe write: %v", err)
+	}
 	var data [1]byte
 	if n, err := conn.Read(data[:]); n != 0 || err == nil {
 		t.Fatal("actual peer bypassed endpoint CIDR policy")

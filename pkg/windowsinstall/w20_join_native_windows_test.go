@@ -175,7 +175,9 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 	response, searchErr := conn.Search(ldap.NewSearchRequest(
 		"CN=ADBW20T01,CN=Computers,DC=eu,DC=example,DC=com", ldap.ScopeBaseObject, ldap.NeverDerefAliases,
 		1, 5, false, "(objectClass=computer)", []string{"objectGUID", "objectSid", "sAMAccountName"}, nil))
-	conn.Close()
+	if closeErr := conn.Close(); closeErr != nil {
+		t.Error("close dedicated LDAP proxy connection", closeErr)
+	}
 	if searchErr != nil || response == nil || len(response.Entries) != 1 || len(response.Referrals) != 0 {
 		t.Fatal("actual service protected directory proof failed", searchErr)
 	}

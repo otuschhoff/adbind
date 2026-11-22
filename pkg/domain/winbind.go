@@ -70,7 +70,7 @@ func (d *Domain) authenticateLDAPOnce(ctx context.Context, fn func(context.Conte
 	if err := ldapContextError(ctx); err != nil {
 		return err
 	}
-	return ldap.NewError(ldap.LDAPResultUnavailable, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain))
+	return &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)}
 }
 
 // GetUserByUID finds a user by explicit uidNumber, checking the cache before LDAP.

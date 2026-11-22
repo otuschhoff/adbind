@@ -334,7 +334,7 @@ func (d *Domain) Router() *dcrouter.Router { return d.router }
 
 // Start initializes routing and bindings, warms cached indexes, and starts
 // refresh and scanner workers. Use Close to stop the generation.
-func (d *Domain) Start(ctx context.Context, cfg Config) error {
+func (d *Domain) Start(_ context.Context, cfg Config) error {
 	if err := credentialbackend.RequireAvailable(cfg.CredentialBackend); err != nil {
 		return fmt.Errorf("start domain with configured credential backend: %w", err)
 	}
@@ -986,9 +986,10 @@ func healthRank(status dcrouter.HealthStatus) int {
 		return 0
 	case dcrouter.HealthUnknown:
 		return 1
-	default:
+	case dcrouter.HealthDegraded, dcrouter.HealthUnavailable, dcrouter.HealthStopped:
 		return 2
 	}
+	return 2
 }
 
 func isRetryableLDAPError(err error) bool {

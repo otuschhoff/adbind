@@ -2,6 +2,7 @@ package logging
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 
@@ -13,7 +14,7 @@ import (
 func openLogFile(path string, create bool) (*os.File, error) {
 	file, err := windowsplatform.OpenPrivateLogFile(path, create)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open private log file: %w", err)
 	}
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &info); err != nil {

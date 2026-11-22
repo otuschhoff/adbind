@@ -2,6 +2,7 @@ package windowsplatform
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"unsafe"
@@ -29,8 +30,8 @@ func OpenPrivateLogFile(path string, create bool) (*os.File, error) {
 }
 
 func openPrivateFile(path string, create, writable, logReaders bool) (*os.File, error) {
-	if err := ValidateLocalPath(path); err != nil {
-		return nil, err
+	if pathErr := ValidateLocalPath(path); pathErr != nil {
+		return nil, pathErr
 	}
 	sid, err := currentSID()
 	if err != nil {
@@ -51,10 +52,23 @@ func openPrivateFile(path string, create, writable, logReaders bool) (*os.File, 
 	if err != nil {
 		return nil, err
 	}
-	defer windows.CloseHandle(directory)
+	file, err := openPrivateFileRelative(directory, path, sid, create, writable, logReaders)
+	if closeErr := windows.CloseHandle(directory); closeErr != nil {
+		err = errors.Join(err, fmt.Errorf("close private file parent directory: %w", closeErr))
+		if file != nil {
+			if fileErr := file.Close(); fileErr != nil {
+				err = errors.Join(err, fmt.Errorf("close private file after directory cleanup failed: %w", fileErr))
+			}
+		}
+		return nil, err
+	}
+	return file, err
+}
+
+func openPrivateFileRelative(directory windows.Handle, path, sid string, create, writable, logReaders bool) (*os.File, error) {
 	name, err := windows.NewNTUnicodeString(filepath.Base(path))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode private file name: %w", err)
 	}
 	attributes := windows.OBJECT_ATTRIBUTES{
 		Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})), RootDirectory: directory,
@@ -68,7 +82,7 @@ func openPrivateFile(path string, create, writable, logReaders bool) (*os.File, 
 	if create {
 		descriptor, securityDescriptorErr := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + sid + ")")
 		if securityDescriptorErr != nil {
-			return nil, securityDescriptorErr
+			return nil, fmt.Errorf("build private file security descriptor: %w", securityDescriptorErr)
 		}
 		attributes.SecurityDescriptor = descriptor
 		access |= windows.GENERIC_WRITE
@@ -88,7 +102,7 @@ func openPrivateFile(path string, create, writable, logReaders bool) (*os.File, 
 		return nil, os.ErrNotExist
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open private file relative to parent directory: %w", err)
 	}
 	if err := validatePrivateHandleAccess(handle, sid, false, !writable); err != nil {
 		return nil, errors.Join(err, windows.CloseHandle(handle))

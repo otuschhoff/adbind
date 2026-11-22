@@ -54,7 +54,9 @@ func TestW14RemovalHonorsRollbackDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer windows.CloseHandle(handle)
+	defer checkFixtureClose(t, "close cleanup fixture handle", func() error {
+		return windows.CloseHandle(handle)
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -63,7 +65,15 @@ func TestW14RemovalHonorsRollbackDeadline(t *testing.T) {
 		!errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		t.Fatal("cleanup did not preserve lock and deadline errors", err)
 	}
+
 	if time.Since(start) > time.Second {
 		t.Fatal("cleanup exceeded the shared rollback deadline")
+	}
+}
+
+func checkFixtureClose(t *testing.T, operation string, cleanup func() error) {
+	t.Helper()
+	if err := cleanup(); err != nil {
+		t.Errorf("%s: %v", operation, err)
 	}
 }

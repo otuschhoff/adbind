@@ -21,17 +21,30 @@ import (
 // Decode independently: go-systemd's unescape helper uses signed 8-bit parsing
 // and cannot decode UTF-8 bytes above 127. Round-trip validation rejects aliases.
 func unitTarget(name string) (string, string, bool) {
-	kind := ""
-	for _, suffix := range []string{".automount", ".mount"} {
-		if strings.HasSuffix(name, suffix) {
-			kind = suffix
-			break
-		}
+	if len(name) > MaxUnitNameBytes {
+		return "", "", false
 	}
-	if kind == "" || len(name) > MaxUnitNameBytes {
+	var kind string
+	switch {
+	case strings.HasSuffix(name, ".automount"):
+		kind = ".automount"
+	case strings.HasSuffix(name, ".mount"):
+		kind = ".mount"
+	default:
 		return "", "", false
 	}
 	stem := strings.TrimSuffix(name, kind)
+	target, ok := decodeUnitStem(stem)
+	if !ok || (target != "/" && !canonicalAbsolute(target)) || unit.UnitNamePathEscape(target) != stem {
+		return "", "", false
+	}
+	return target, kind, true
+}
+
+func decodeUnitStem(stem string) (string, bool) {
+	if stem == "-" {
+		return "/", true
+	}
 	var decoded strings.Builder
 	decoded.WriteByte('/')
 	for i := 0; i < len(stem); i++ {
@@ -40,11 +53,11 @@ func unitTarget(name string) (string, string, bool) {
 			decoded.WriteByte('/')
 		case '\\':
 			if i+3 >= len(stem) || stem[i+1] != 'x' {
-				return "", "", false
+				return "", false
 			}
 			n, err := strconv.ParseUint(stem[i+2:i+4], 16, 8)
 			if err != nil {
-				return "", "", false
+				return "", false
 			}
 			decoded.WriteByte(byte(n))
 			i += 3
@@ -52,14 +65,7 @@ func unitTarget(name string) (string, string, bool) {
 			decoded.WriteByte(stem[i])
 		}
 	}
-	target := decoded.String()
-	if stem == "-" {
-		target = "/"
-	}
-	if (target != "/" && !canonicalAbsolute(target)) || unit.UnitNamePathEscape(target) != stem {
-		return "", "", false
-	}
-	return target, kind, true
+	return decoded.String(), true
 }
 
 func overlapsTargets(target string, targets []string) bool {

@@ -91,29 +91,10 @@ func NewCompiler(cfg *config.Config, verifier CredentialsVerifier, protectedPath
 		policy: policy, credentials: verifier,
 		protected: []string{"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys", "/run", "/root", "/var/run", "/var/lib/systemd", "/var/lib/dbus", "/var/lib/adbind", "/var/log/adbind"},
 	}
-	if cfg.Kerberos != nil {
-		c.protected = append(c.protected, cfg.Kerberos.Keytab, cfg.Kerberos.JoinIdentityFile)
-	}
-	c.protected = append(c.protected, cfg.LDAP.TLSCAFile)
-	if cfg.Logging != nil {
-		c.protected = append(c.protected, cfg.Logging.File.Path, cfg.Logging.Syslog.TLSCAFile, cfg.Logging.Syslog.TLSCertificate, cfg.Logging.Syslog.TLSPrivateKey)
-	}
-	if cfg.Listeners != nil && cfg.Listeners.LDAP != nil {
-		c.protected = append(c.protected, cfg.Listeners.LDAP.TLSCertificate, cfg.Listeners.LDAP.TLSPrivateKey)
-	}
+	c.protected = append(c.protected, configuredProtectedPaths(cfg)...)
 	c.protected = append(c.protected, protectedPaths...)
-	for i, resource := range c.protected {
-		if resource == "" {
-			continue
-		}
-		resolvedResource, absErr := filepath.Abs(resource)
-		if absErr != nil {
-			return nil, &operationError{"resolve protected resource path", absErr}
-		}
-		if !canonicalAbsolute(resolvedResource) {
-			return nil, errors.New("protected resource must be a canonical absolute non-root path of at most 4096 bytes")
-		}
-		c.protected[i] = resolvedResource
+	if resolveErr := resolveProtectedPaths(c.protected); resolveErr != nil {
+		return nil, resolveErr
 	}
 	body, err := json.Marshal(struct {
 		Policy    config.EffectiveAutomountSync
@@ -124,6 +105,38 @@ func NewCompiler(cfg *config.Config, verifier CredentialsVerifier, protectedPath
 	}
 	c.policyHash = sha256.Sum256(body)
 	return c, nil
+}
+
+func configuredProtectedPaths(cfg *config.Config) []string {
+	var paths []string
+	if cfg.Kerberos != nil {
+		paths = append(paths, cfg.Kerberos.Keytab, cfg.Kerberos.JoinIdentityFile)
+	}
+	paths = append(paths, cfg.LDAP.TLSCAFile)
+	if cfg.Logging != nil {
+		paths = append(paths, cfg.Logging.File.Path, cfg.Logging.Syslog.TLSCAFile, cfg.Logging.Syslog.TLSCertificate, cfg.Logging.Syslog.TLSPrivateKey)
+	}
+	if cfg.Listeners != nil && cfg.Listeners.LDAP != nil {
+		paths = append(paths, cfg.Listeners.LDAP.TLSCertificate, cfg.Listeners.LDAP.TLSPrivateKey)
+	}
+	return paths
+}
+
+func resolveProtectedPaths(paths []string) error {
+	for i, resource := range paths {
+		if resource == "" {
+			continue
+		}
+		resolvedResource, absErr := filepath.Abs(resource)
+		if absErr != nil {
+			return &operationError{"resolve protected resource path", absErr}
+		}
+		if !canonicalAbsolute(resolvedResource) {
+			return errors.New("protected resource must be a canonical absolute non-root path of at most 4096 bytes")
+		}
+		paths[i] = resolvedResource
+	}
+	return nil
 }
 
 func canonicalAbsolute(value string) bool {
@@ -194,15 +207,11 @@ func resolveReference(dn string, token Token, names, dns map[string]int, master 
 	}
 	index, found := names[ref]
 	if strings.HasPrefix(ref, "ldap:") || strings.HasPrefix(ref, "ldap,sun:") {
-		ref = ref[strings.IndexByte(ref, ':')+1:]
-		if strings.HasPrefix(ref, "//") {
-			return 0, parseError(dn, ErrUnsupported, "LDAP URLs and server selection are forbidden", token.Start)
+		key, err := ldapReferenceKey(dn, token)
+		if err != nil {
+			return 0, err
 		}
-		parsed, err := ldap.ParseDN(ref)
-		if err != nil || len(parsed.RDNs) == 0 {
-			return 0, parseError(dn, ErrReference, "LDAP reference must be an in-tree map DN", token.Start)
-		}
-		index, found = dns[ldapcache.CanonicalDNKey(parsed)]
+		index, found = dns[key]
 	} else if strings.Contains(ref, ":") || strings.HasPrefix(ref, "/") || strings.HasPrefix(ref, "+") ||
 		strings.HasPrefix(ref, "-") {
 		return 0, parseError(dn, ErrUnsupported, "external, executable, included or non-Sun map source", token.Start)
@@ -214,6 +223,18 @@ func resolveReference(dn string, token Token, names, dns map[string]int, master 
 		return 0, parseError(dn, ErrUnsupported, "recursive master reference", token.Start)
 	}
 	return index, nil
+}
+
+func ldapReferenceKey(dn string, token Token) (string, error) {
+	_, ref, _ := strings.Cut(token.Text, ":")
+	if strings.HasPrefix(ref, "//") {
+		return "", parseError(dn, ErrUnsupported, "LDAP URLs and server selection are forbidden", token.Start)
+	}
+	parsed, err := ldap.ParseDN(ref)
+	if err != nil || len(parsed.RDNs) == 0 {
+		return "", parseError(dn, ErrReference, "LDAP reference must be an in-tree map DN", token.Start)
+	}
+	return ldapcache.CanonicalDNKey(parsed), nil
 }
 
 func substitute(dn string, token Token, key string) (string, error) {
@@ -259,24 +280,7 @@ func location(dn, value, fstype string) (string, error) {
 	}
 	switch fstype {
 	case "nfs", "nfs4":
-		colon := strings.IndexByte(value, ':')
-		if strings.HasPrefix(value, "[") {
-			end := strings.Index(value, "]:")
-			if end >= 0 {
-				colon = end + 1
-			}
-		}
-		if colon < 0 {
-			return "", parseError(dn, ErrUnsupported, "NFS requires a single host:/export source", 0)
-		}
-		host, export := value[:colon], value[colon+1:]
-		if strings.ContainsAny(host, ",()") {
-			return "", parseError(dn, ErrUnsupported, "replicated or weighted NFS source", 0)
-		}
-		if !networkHost(host) || !strings.HasPrefix(export, "/") || !text(export, MaxValueBytes, true) {
-			return "", parseError(dn, ErrSyntax, "invalid NFS host or absolute export", 0)
-		}
-		return value, nil
+		return nfsLocation(dn, value)
 	case "cifs":
 		value = strings.TrimPrefix(value, ":")
 		if !strings.HasPrefix(value, "//") {
@@ -293,6 +297,26 @@ func location(dn, value, fstype string) (string, error) {
 		}
 		return value[1:], nil
 	}
+}
+
+func nfsLocation(dn, value string) (string, error) {
+	colon := strings.IndexByte(value, ':')
+	if strings.HasPrefix(value, "[") {
+		if end := strings.Index(value, "]:"); end >= 0 {
+			colon = end + 1
+		}
+	}
+	if colon < 0 {
+		return "", parseError(dn, ErrUnsupported, "NFS requires a single host:/export source", 0)
+	}
+	host, export := value[:colon], value[colon+1:]
+	if strings.ContainsAny(host, ",()") {
+		return "", parseError(dn, ErrUnsupported, "replicated or weighted NFS source", 0)
+	}
+	if !networkHost(host) || !strings.HasPrefix(export, "/") || !text(export, MaxValueBytes, true) {
+		return "", parseError(dn, ErrSyntax, "invalid NFS host or absolute export", 0)
+	}
+	return value, nil
 }
 
 func (c *Compiler) effectiveOptions(ctx context.Context, dn string, options []Option) (string, []Option, error) {
@@ -317,16 +341,24 @@ func (c *Compiler) effectiveOptions(ctx context.Context, dn string, options []Op
 		if option.Name == "username" && strings.Contains(option.Value, "%") {
 			return "", nil, parseError(dn, ErrPolicy, "legacy username/password combinations are forbidden", 0)
 		}
-		if option.Name == "credentials" || option.Name == "cred" {
-			if fstype != "cifs" || !option.HasValue || !canonicalAbsolute(option.Value) || !strings.HasPrefix(option.Value, "/etc/adbind/mount-credentials/") {
-				return "", nil, parseError(dn, ErrCredentials, "credentials require a canonical CIFS file beneath /etc/adbind/mount-credentials", 0)
-			}
-			if err := c.credentials(ctx, option.Value); err != nil {
-				return "", nil, sourceFailure(dn, errors.Join(ErrCredentials, &operationError{"credential metadata verification", err}))
-			}
+		if option.Name != "credentials" && option.Name != "cred" {
+			continue
+		}
+		if err := c.checkCredentialOption(ctx, dn, fstype, option); err != nil {
+			return "", nil, err
 		}
 	}
 	return fstype, forwarded, nil
+}
+
+func (c *Compiler) checkCredentialOption(ctx context.Context, dn, fstype string, option Option) error {
+	if fstype != "cifs" || !option.HasValue || !canonicalAbsolute(option.Value) || !strings.HasPrefix(option.Value, "/etc/adbind/mount-credentials/") {
+		return parseError(dn, ErrCredentials, "credentials require a canonical CIFS file beneath /etc/adbind/mount-credentials", 0)
+	}
+	if err := c.credentials(ctx, option.Value); err != nil {
+		return sourceFailure(dn, errors.Join(ErrCredentials, &operationError{"credential metadata verification", err}))
+	}
+	return nil
 }
 
 func (c *Compiler) mount(ctx context.Context, entry Entry, record *MountRecord, inherited []Option) (Mount, error) {

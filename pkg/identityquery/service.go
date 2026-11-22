@@ -95,19 +95,26 @@ func New(scopes []Scope) (*Service, error) {
 		}
 		scope.Aliases = slices.Clone(scope.Aliases)
 		s.scopes[i] = scope
-		for _, alias := range append([]string{scope.DNSName}, scope.Aliases...) {
-			key := strings.ToLower(strings.TrimSpace(alias))
-			if key == "" || strings.ContainsAny(key, "\\/@\x00\r\n") {
-				return nil, failure(InvalidRequest, errors.New("invalid query domain alias"))
-			}
-			if previous, ok := s.aliases[key]; ok && previous != i {
-				return nil, failure(Ambiguous, errors.New("query domain alias collision"))
-			}
-			s.aliases[key] = i
+		if err := s.registerAliases(i, scope); err != nil {
+			return nil, err
 		}
 	}
 	s.lifetime, s.retire = context.WithCancel(context.Background())
 	return s, nil
+}
+
+func (s *Service) registerAliases(index int, scope Scope) error {
+	for _, alias := range append([]string{scope.DNSName}, scope.Aliases...) {
+		key := strings.ToLower(strings.TrimSpace(alias))
+		if key == "" || strings.ContainsAny(key, "\\/@\x00\r\n") {
+			return failure(InvalidRequest, errors.New("invalid query domain alias"))
+		}
+		if previous, ok := s.aliases[key]; ok && previous != index {
+			return failure(Ambiguous, errors.New("query domain alias collision"))
+		}
+		s.aliases[key] = index
+	}
+	return nil
 }
 
 // Retire releases enumeration leases without retaining a generation borrow.
@@ -218,17 +225,9 @@ func execute[T any](ctx context.Context, s *Service, query func(session) (T, err
 		if err := ctx.Err(); err != nil {
 			return zero, classified(err)
 		}
-		view := session{}
-		for _, scope := range s.scopes {
-			backend, fence := scope.Open(ctx)
-			if err := ctx.Err(); err != nil {
-				return zero, classified(err)
-			}
-			if backend == nil || fence == nil {
-				return zero, failure(Unavailable, errors.New("query owner is unavailable"))
-			}
-			view.backends = append(view.backends, backend)
-			view.fences = append(view.fences, fence)
+		view, err := s.openSession(ctx)
+		if err != nil {
+			return zero, err
 		}
 		value, err := query(view)
 		if ctx.Err() != nil {
@@ -240,28 +239,46 @@ func execute[T any](ctx context.Context, s *Service, query func(session) (T, err
 			}
 			return zero, classified(err)
 		}
-		queryErr := err
-		var fenceErr error
-		for _, fence := range view.fences {
-			if check := fence(); check != nil {
-				fenceErr = check
-				break
-			}
+		fenceErr := view.checkFences()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return zero, classified(ctxErr)
 		}
-		if err := ctx.Err(); err != nil {
-			return zero, classified(err)
+		if fenceErr == nil && err == nil {
+			return value, nil
 		}
 		if fenceErr == nil {
-			if queryErr != nil {
-				return zero, classified(queryErr)
-			}
-			return value, nil
+			return zero, classified(err)
 		}
 		if !errors.Is(fenceErr, ldapattr.ErrIdentityChanged) || attempt == 1 {
 			return zero, classified(fenceErr)
 		}
 	}
 	panic("unreachable query retry")
+}
+
+func (s *Service) openSession(ctx context.Context) (session, error) {
+	view := session{}
+	for _, scope := range s.scopes {
+		backend, fence := scope.Open(ctx)
+		if err := ctx.Err(); err != nil {
+			return session{}, classified(err)
+		}
+		if backend == nil || fence == nil {
+			return session{}, failure(Unavailable, errors.New("query owner is unavailable"))
+		}
+		view.backends = append(view.backends, backend)
+		view.fences = append(view.fences, fence)
+	}
+	return view, nil
+}
+
+func (view session) checkFences() error {
+	for _, fence := range view.fences {
+		if err := fence(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func one[T any](indexes []int, query func(int) (T, error)) (T, int, error) {
@@ -456,26 +473,10 @@ func (s *Service) groupMembers(view session, group *ldapattr.GroupInfo, owner in
 	groupCopy.Domain = s.scopes[owner].DNSName
 	groupCopy.Members = nil
 	seen := make(map[string]bool)
-	for _, member := range group.Members {
-		if strings.Contains(member, "=") {
-			var resolved string
-			found := false
-			for i, scope := range s.scopes {
-				// The owner validates DN syntax, ancestry and object class.
-				if strings.EqualFold(ldapcache.DomainForDN(member), scope.DNSName) {
-					var err error
-					resolved, err = view.backends[i].ResolveMemberName(member)
-					if err != nil {
-						return nil, required(err)
-					}
-					member = resolved + "@" + scope.DNSName
-					found = true
-					break
-				}
-			}
-			if !found {
-				return nil, failure(InvalidMapping, errors.New("member belongs to an unselected domain"))
-			}
+	for _, rawMember := range group.Members {
+		member, err := s.resolveMemberName(view, rawMember)
+		if err != nil {
+			return nil, err
 		}
 		user, owner, err := s.userName(view, member)
 		if err != nil {
@@ -492,6 +493,25 @@ func (s *Service) groupMembers(view session, group *ldapattr.GroupInfo, owner in
 		}
 	}
 	return &groupCopy, nil
+}
+
+func (s *Service) resolveMemberName(view session, member string) (string, error) {
+	if !strings.Contains(member, "=") {
+		return member, nil
+	}
+	domain := ldapcache.DomainForDN(member)
+	for i, scope := range s.scopes {
+		if !strings.EqualFold(domain, scope.DNSName) {
+			continue
+		}
+		// The owner validates DN syntax, ancestry and object class.
+		name, err := view.backends[i].ResolveMemberName(member)
+		if err != nil {
+			return "", required(err)
+		}
+		return name + "@" + scope.DNSName, nil
+	}
+	return "", failure(InvalidMapping, errors.New("member belongs to an unselected domain"))
 }
 
 func (s *Service) groupName(view session, name string) (*ldapattr.GroupInfo, int, error) {
@@ -617,28 +637,34 @@ func (s *Service) groupMembership(ctx context.Context, name string, maxGroups in
 		}
 		result := &Membership{User: *user, Primary: user.GID}
 		result.User.Domain = s.scopes[owner].DNSName
-		seen := make(map[uint32]bool)
-		for _, gid := range append([]uint32{user.GID}, gids...) {
-			if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
-				return nil, fmt.Errorf("validate supplementary GID: %w", err)
-			}
-			if seen[gid] {
-				continue
-			}
-			if maxGroups > 0 && len(seen) >= maxGroups {
-				return nil, failure(TooLarge, errors.New("distinct group list exceeds query bound"))
-			}
-			seen[gid] = true
-			if _, _, err := s.groupID(view, gid); err != nil {
-				return nil, required(fmt.Errorf("membership GID resolution: %w", err))
-			}
-
-			if gid != user.GID {
-				result.Supplementary = append(result.Supplementary, gid)
-			}
+		if err := s.fillSupplementaryGroups(view, result, gids, maxGroups); err != nil {
+			return nil, err
 		}
 		return result, nil
 	})
+}
+
+func (s *Service) fillSupplementaryGroups(view session, result *Membership, gids []uint32, maxGroups int) error {
+	seen := make(map[uint32]bool)
+	for _, gid := range append([]uint32{result.Primary}, gids...) {
+		if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+			return fmt.Errorf("validate supplementary GID: %w", err)
+		}
+		if seen[gid] {
+			continue
+		}
+		if maxGroups > 0 && len(seen) >= maxGroups {
+			return failure(TooLarge, errors.New("distinct group list exceeds query bound"))
+		}
+		seen[gid] = true
+		if _, _, err := s.groupID(view, gid); err != nil {
+			return required(fmt.Errorf("membership GID resolution: %w", err))
+		}
+		if gid != result.Primary {
+			result.Supplementary = append(result.Supplementary, gid)
+		}
+	}
+	return nil
 }
 
 func required(err error) error {

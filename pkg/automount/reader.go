@@ -132,6 +132,10 @@ func (r *Reader) Read(ctx context.Context) (_ *Snapshot, err error) {
 		return nil, ErrSession
 	}
 	defer session.Close()
+	return r.readStable(ctx, session, sequence)
+}
+
+func (r *Reader) readStable(ctx context.Context, session Session, sequence uint64) (*Snapshot, error) {
 	dc, identity := session.DC(), session.Identity()
 	current := func() bool {
 		return session.IsMachine() && session.Current() && dc != "" && identity != "" && session.DC() == dc && session.Identity() == identity
@@ -171,29 +175,49 @@ func snapshotAttributes() []string {
 const snapshotFilter = "(|(objectClass=automountMap)(objectClass=automount)(objectClass=nisMap)(objectClass=nisObject))"
 
 func (r *Reader) scan(ctx context.Context, session Session, current func() bool) (*Snapshot, error) {
-	search := func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("begin automount LDAP search: %w", err)
-		}
-		if !current() {
-			return nil, ErrSession
-		}
-		result, err := session.Search(ctx, request)
-		if err != nil {
-			return nil, &operationError{"automount LDAP search", err}
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("finish automount LDAP search: %w", err)
-		}
-		if !current() {
-			return nil, ErrSession
-		}
-		if result == nil || len(result.Referrals) != 0 {
-			return nil, fmt.Errorf("%w: missing result or referral", ErrPaging)
-		}
-		return result, nil
+	search := snapshotSearch{session: session, current: current}
+	budget := 0
+	root, err := r.readSnapshotBase(ctx, search, &budget)
+	if err != nil {
+		return nil, err
 	}
-	root, err := search(ldap.NewSearchRequest(r.policy.BaseDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
+	entries, err := r.readSnapshotPages(ctx, search, &budget)
+	if err != nil {
+		return nil, err
+	}
+	return decodeSnapshotContext(ctx, r.policy, root, entries)
+}
+
+type snapshotSearch struct {
+	session Session
+	current func() bool
+}
+
+func (s snapshotSearch) search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("begin automount LDAP search: %w", err)
+	}
+	if !s.current() {
+		return nil, ErrSession
+	}
+	result, err := s.session.Search(ctx, request)
+	if err != nil {
+		return nil, &operationError{"automount LDAP search", err}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("finish automount LDAP search: %w", err)
+	}
+	if !s.current() {
+		return nil, ErrSession
+	}
+	if result == nil || len(result.Referrals) != 0 {
+		return nil, fmt.Errorf("%w: missing result or referral", ErrPaging)
+	}
+	return result, nil
+}
+
+func (r *Reader) readSnapshotBase(ctx context.Context, search snapshotSearch, budget *int) (*ldap.Entry, error) {
+	root, err := search.search(ctx, ldap.NewSearchRequest(r.policy.BaseDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
 		"(objectClass=*)", []string{"objectClass", "objectGUID", "uSNChanged"}, nil))
 	if err != nil {
 		return nil, err
@@ -202,12 +226,11 @@ func (r *Reader) scan(ctx context.Context, session Session, current func() bool)
 		return nil, fmt.Errorf("%w: selected OU is missing or ambiguous", ErrSchema)
 	}
 	// Validate the OU before accepting any subordinate search.
-	budget := 0
-	ou, err := record(root.Entries[0], &budget)
+	ou, err := record(root.Entries[0], budget)
 	if err != nil {
 		return nil, err
 	}
-	if budget > r.maxBytes {
+	if *budget > r.maxBytes {
 		return nil, ErrLimit
 	}
 	base, parseErr := ldap.ParseDN(r.policy.BaseDN)
@@ -218,6 +241,10 @@ func (r *Reader) scan(ctx context.Context, session Session, current func() bool)
 	if err := ou.identity(); err != nil {
 		return nil, err
 	}
+	return root.Entries[0], nil
+}
+
+func (r *Reader) readSnapshotPages(ctx context.Context, search snapshotSearch, budget *int) ([]*ldap.Entry, error) {
 	var entries []*ldap.Entry
 	var cookie []byte
 	cookies := make(map[[32]byte]bool)
@@ -226,31 +253,17 @@ func (r *Reader) scan(ctx context.Context, session Session, current func() bool)
 		control.Cookie = bytes.Clone(cookie)
 		request := ldap.NewSearchRequest(r.policy.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, r.maxObjects+1, 0, false,
 			snapshotFilter, snapshotAttributes(), []ldap.Control{control})
-		result, err := search(request)
+		result, err := search.search(ctx, request)
 		if err != nil {
 			return nil, err
 		}
-		if len(result.Controls) != 1 {
-			return nil, ErrPaging
-		}
-		paging, ok := result.Controls[0].(*ldap.ControlPaging)
-		if !ok || paging == nil || len(paging.Cookie) > 4096 || len(result.Entries) > int(r.pageSize) {
-			return nil, ErrPaging
-		}
-		if len(entries)+len(result.Entries) > r.maxObjects {
-			return nil, ErrLimit
-		}
-		for _, entry := range result.Entries {
-			if _, err := record(entry, &budget); err != nil {
-				return nil, err
-			}
-			if budget > r.maxBytes {
-				return nil, ErrLimit
-			}
+		paging, err := r.checkSnapshotPage(result, len(entries), budget)
+		if err != nil {
+			return nil, err
 		}
 		entries = append(entries, result.Entries...)
 		if len(paging.Cookie) == 0 {
-			return decodeSnapshotContext(ctx, r.policy, root.Entries[0], entries)
+			return entries, nil
 		}
 		cookieHash := sha256.Sum256(paging.Cookie)
 		if len(result.Entries) == 0 || cookies[cookieHash] {
@@ -260,6 +273,28 @@ func (r *Reader) scan(ctx context.Context, session Session, current func() bool)
 		cookies[cookieHash] = true
 	}
 	return nil, ErrLimit
+}
+
+func (r *Reader) checkSnapshotPage(result *ldap.SearchResult, prior int, budget *int) (*ldap.ControlPaging, error) {
+	if len(result.Controls) != 1 {
+		return nil, ErrPaging
+	}
+	paging, ok := result.Controls[0].(*ldap.ControlPaging)
+	if !ok || paging == nil || len(paging.Cookie) > 4096 || len(result.Entries) > int(r.pageSize) {
+		return nil, ErrPaging
+	}
+	if prior+len(result.Entries) > r.maxObjects {
+		return nil, ErrLimit
+	}
+	for _, entry := range result.Entries {
+		if _, err := record(entry, budget); err != nil {
+			return nil, err
+		}
+		if *budget > r.maxBytes {
+			return nil, ErrLimit
+		}
+	}
+	return paging, nil
 }
 
 type removalEvidence struct {

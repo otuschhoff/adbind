@@ -217,7 +217,7 @@ func (c *pausingCandidateContext) Err() error {
 		close(c.entered)
 		select {
 		case <-c.release:
-		case <-c.Context.Done():
+		case <-c.Done():
 		}
 	}
 	return c.Context.Err()
@@ -279,18 +279,18 @@ func TestIdentityCandidatesCoalesceAndCancelWaiters(t *testing.T) {
 				if err := <-waited; err != nil {
 					t.Fatalf("valid waiter poisoned: %v", err)
 				}
-			} else {
-				cancelWait()
-				if err := <-waited; !errors.Is(err, context.Canceled) {
-					t.Fatalf("waiter cancellation: %v", err)
-				}
-				close(builder.release)
-				if err := <-built; err != nil {
-					t.Fatal(err)
-				}
-				if got := d.IdentityCapacity().Builds; got != 1 {
-					t.Fatalf("builds=%d", got)
-				}
+				return
+			}
+			cancelWait()
+			if err := <-waited; !errors.Is(err, context.Canceled) {
+				t.Fatalf("waiter cancellation: %v", err)
+			}
+			close(builder.release)
+			if err := <-built; err != nil {
+				t.Fatal(err)
+			}
+			if got := d.IdentityCapacity().Builds; got != 1 {
+				t.Fatalf("builds=%d", got)
 			}
 		})
 	}

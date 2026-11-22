@@ -86,14 +86,15 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 	if o.User == "" || len(o.User) > 256 || strings.ContainsAny(o.User, "\x00\r\n") {
 		return Options{}, errors.New("a delegated authority username is required; use --user")
 	}
-	if !strings.ContainsAny(o.User, "@\\") {
+	switch {
+	case !strings.ContainsAny(o.User, "@\\"):
 		o.User += "@" + strings.ToUpper(o.Domain)
-	} else if strings.Contains(o.User, "@") {
+	case strings.Contains(o.User, "@"):
 		name, realm, _ := strings.Cut(o.User, "@")
 		if name == "" || realm == "" || strings.ContainsAny(realm, "@\\") || strings.Contains(name, "\\") {
 			return Options{}, errors.New("qualified username must have a nonempty name and realm")
 		}
-	} else {
+	default:
 		domain, name, _ := strings.Cut(o.User, "\\")
 		if domain == "" || name == "" || strings.Contains(name, "\\") {
 			return Options{}, errors.New("down-level username must have a nonempty domain and name")

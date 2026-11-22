@@ -117,59 +117,60 @@ func Lex(dn, value string) ([]Token, error) {
 		if len(tokens) == maxTokens {
 			return nil, sourceFailure(dn, ErrLimit)
 		}
-		t := Token{Start: i}
-		var bytes []byte
-		var quote byte
-		for i < len(value) {
-			ch := value[i]
-			if quote == 0 && (ch == ' ' || ch == '\t') {
-				break
-			}
-			switch ch {
-			case '\\':
-				if i+1 == len(value) {
-					return nil, parseError(dn, ErrSyntax, "dangling escape", i)
-				}
-				i++
-				bytes = append(bytes, value[i])
-				t.Escaped = append(t.Escaped, true)
-				t.Quotes = append(t.Quotes, quote)
-			case '\'', '"':
-				switch quote {
-				case 0:
-					quote = ch
-					t.Quoted = true
-				case ch:
-					quote = 0
-				default:
-					bytes = append(bytes, ch)
-					t.Escaped = append(t.Escaped, false)
-					t.Quotes = append(t.Quotes, quote)
-				}
-			default:
-				bytes = append(bytes, ch)
-				t.Escaped = append(t.Escaped, false)
-				t.Quotes = append(t.Quotes, quote)
-			}
-			i++
-		}
-		if quote != 0 {
-			return nil, parseError(dn, ErrSyntax, "unterminated quote", t.Start)
-		}
-		t.Text, t.End = string(bytes), i
-		t.Raw = strings.Clone(value[t.Start:t.End])
-		if t.Text == "" {
-			return nil, parseError(dn, ErrSyntax, "empty token", t.Start)
+		t, err := lexToken(dn, value, i)
+		if err != nil {
+			return nil, err
 		}
 		if t.Text[0] == '#' && !t.Escaped[0] {
 			return nil, parseError(dn, ErrUnsupported, "file comments are not LDAP map records", t.Start)
 		}
 		tokens = append(tokens, t)
+		i = t.End
 	}
 	if len(tokens) == 0 {
 		return nil, parseError(dn, ErrSyntax, "empty map record", 0)
 	}
 	return tokens, nil
+}
+
+func lexToken(dn, value string, start int) (Token, error) {
+	t := Token{Start: start}
+	var decoded []byte
+	var quote byte
+	i := start
+	for ; i < len(value); i++ {
+		ch := value[i]
+		if quote == 0 && (ch == ' ' || ch == '\t') {
+			break
+		}
+		escaped := ch == '\\'
+		switch {
+		case escaped:
+			if i+1 == len(value) {
+				return Token{}, parseError(dn, ErrSyntax, "dangling escape", i)
+			}
+			i++
+			ch = value[i]
+		case ch == quote:
+			quote = 0
+			continue
+		case quote == 0 && (ch == '\'' || ch == '"'):
+			quote = ch
+			t.Quoted = true
+			continue
+		}
+		decoded = append(decoded, ch)
+		t.Escaped = append(t.Escaped, escaped)
+		t.Quotes = append(t.Quotes, quote)
+	}
+	if quote != 0 {
+		return Token{}, parseError(dn, ErrSyntax, "unterminated quote", start)
+	}
+	if len(decoded) == 0 {
+		return Token{}, parseError(dn, ErrSyntax, "empty token", start)
+	}
+	t.Text, t.End, t.Raw = string(decoded), i, strings.Clone(value[start:i])
+	return t, nil
 }
 
 func optionName(value string) bool {

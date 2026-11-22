@@ -2,6 +2,7 @@ package windowsservice
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -65,8 +66,7 @@ func TestSCMProcess(t *testing.T) {
 			func(_ context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {
 				connection, listenErr := net.Listen("tcp", endpoint.Address.String())
 				if listenErr == nil {
-					connection.Close()
-					return nil, fmt.Errorf("qualification endpoint unexpectedly became available")
+					return nil, errors.Join(errors.New("qualification endpoint unexpectedly became available"), connection.Close())
 				}
 				return nil, listenErr
 			}, listeners.Options{})
@@ -123,7 +123,11 @@ func TestNativeSCMStopRecoveryDuplicateAndDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer manager.Disconnect()
+	defer func() {
+		if disconnectErr := manager.Disconnect(); disconnectErr != nil {
+			t.Errorf("disconnect fixture SCM manager: %v", disconnectErr)
+		}
+	}()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +136,11 @@ func TestNativeSCMStopRecoveryDuplicateAndDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer occupied.Close()
+	defer func() {
+		if closeErr := occupied.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			t.Errorf("close occupied endpoint fixture: %v", closeErr)
+		}
+	}()
 	root := t.TempDir()
 	makeService := func(suffix, state, mode string) *mgr.Service {
 		name := fmt.Sprintf("adbind-w13-%d-%d-%s", os.Getpid(), time.Now().UnixNano(), suffix)

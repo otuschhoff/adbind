@@ -200,8 +200,7 @@ func (r *Reconciler) checkPublication(ctx context.Context, c PublicationChanges)
 	for _, target := range c.Targets {
 		mount, auto, _ := unitNames(target)
 		m, a := view[mount], view[auto]
-		if mountBusy(m) || a.JobID != 0 || a.ActiveState != "active" && a.ActiveState != "inactive" && a.ActiveState != "failed" ||
-			r.quiescent && a.ActiveState != "inactive" && a.ActiveState != "failed" {
+		if mountBusy(m) || !automountReady(a, r.quiescent) {
 			pending = append(pending, target)
 		}
 	}
@@ -211,13 +210,27 @@ func (r *Reconciler) checkPublication(ctx context.Context, c PublicationChanges)
 	return nil
 }
 
+func automountReady(a UnitObservation, quiescent bool) bool {
+	if a.JobID != 0 {
+		return false
+	}
+	switch a.ActiveState {
+	case "inactive", "failed":
+		return true
+	case "active":
+		return !quiescent
+	default:
+		return false
+	}
+}
+
 func (r *Reconciler) publication() Manifest {
 	r.publisher.mu.Lock()
 	defer r.publisher.mu.Unlock()
 	return copyManifest(r.publisher.current)
 }
 
-func resultError(result *ReconcileResult, err error) {
+func resultError(result ReconcileResult, err error) ReconcileResult {
 	var pending *pendingActiveError
 	switch {
 	case errors.As(err, &pending):
@@ -230,50 +243,57 @@ func resultError(result *ReconcileResult, err error) {
 	default:
 		result.State = "conflict"
 	}
+	return result
 }
 
 // Reconcile recovers pending publication before deploying a generation and
 // commits only after systemd verification and trigger activation. When a
 // reader is configured, the snapshot must match the generation; scheduled
 // indicates whether the cycle can count toward removal confirmation.
-func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Snapshot, scheduled bool) (result ReconcileResult, err error) {
+func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Snapshot, scheduled bool) (ReconcileResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.reloads, r.reloadDuration = 0, 0
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	defer cancel()
-	defer func() {
-		err = r.end(err)
-		result.Reloads, result.ReloadDuration = r.reloads, r.reloadDuration
-		m := r.publication()
-		result.PublishedHash = m.Hash
-		result.PublishedSourceHash = m.SourceHash
-		result.PublishedPolicyHash = m.PolicyHash
-		r.publisher.mu.Lock()
-		result.RecoveryRequired = r.publisher.pending != nil || !r.recoveredFailure && errors.Is(err, ErrRecoveryRequired)
-		r.publisher.mu.Unlock()
-		if err != nil {
-			resultError(&result, err)
-			if r.recoveredFailure && result.State == "recovery_required" {
-				result.State = "degraded"
-			}
-			err = &operationError{"reconcile automount lifecycle", err}
+	var result ReconcileResult
+	err := r.reconcileLocked(ctx, g, snapshot, scheduled, &result)
+	r.recordLifecycleResult(&result, err)
+	if err != nil {
+		result = resultError(result, err)
+		if r.recoveredFailure && result.State == "recovery_required" {
+			result.State = "degraded"
 		}
-	}()
+		err = &operationError{"reconcile automount lifecycle", err}
+	}
+	return result, err
+}
+
+func (r *Reconciler) recordLifecycleResult(result *ReconcileResult, err error) {
+	result.Reloads, result.ReloadDuration = r.reloads, r.reloadDuration
+	m := r.publication()
+	result.PublishedHash, result.PublishedSourceHash, result.PublishedPolicyHash = m.Hash, m.SourceHash, m.PolicyHash
+	r.publisher.mu.Lock()
+	result.RecoveryRequired = r.publisher.pending != nil || !r.recoveredFailure && errors.Is(err, ErrRecoveryRequired)
+	r.publisher.mu.Unlock()
+}
+
+func (r *Reconciler) reconcileLocked(ctx context.Context, g *Generation, snapshot *Snapshot, scheduled bool, result *ReconcileResult) (err error) {
+	defer func() { err = r.end(err) }()
 	if err = validateGeneration(ctx, g); err != nil {
-		return result, err
+		return err
 	}
 	result.DesiredHash = g.Hash
 	result.DesiredSourceHash = g.SourceHash
 	result.DesiredPolicyHash = g.PolicyHash
 	if r.deps.Reader != nil && (snapshot == nil || snapshot.Hash != g.SnapshotHash || snapshot.SourceHash != g.SourceHash) {
-		return result, errors.New("reconciliation requires the matching complete reader snapshot")
+		return errors.New("reconciliation requires the matching complete reader snapshot")
 	}
 	if err = r.begin(ctx); err != nil {
-		return result, err
+		return err
 	}
 	if err = r.recover(ctx); err != nil {
-		return result, err
+		return err
 	}
 	r.recovering = false
 	r.quiescent = false
@@ -281,56 +301,66 @@ func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Sna
 	next := generationManifest(g, old.Serial+1, old)
 	diff := changes(old, next)
 	result.ChangedUnits = changedUnitCount(old, next)
-	if r.deps.Reader != nil {
-		r.confirmed, err = r.deps.Reader.ConfirmRemovals(snapshot, diff.RemovedUnits, scheduled)
-		if err != nil {
-			return result, err
-		}
-	} else {
-		r.confirmed = len(diff.RemovedUnits) == 0
-	}
-	if !r.confirmed {
-		return result, ErrPendingConfirmation
+	if err = r.confirmRemoval(snapshot, diff, scheduled); err != nil {
+		return err
 	}
 	plan, err := r.publisher.Plan(ctx, g)
 	if err != nil {
-		return result, err
+		return err
 	}
 	tx, err := r.publisher.Stage(ctx, plan)
 	if err != nil {
 		if tx != nil {
 			err = r.fail(ctx, err)
 		}
-		return result, err
+		return err
 	}
 	publishing := time.Now()
 	defer func() { result.PublicationDuration = time.Since(publishing) }()
+	return r.applyReconciliation(ctx, tx, diff, result)
+}
+
+func (r *Reconciler) confirmRemoval(snapshot *Snapshot, diff PublicationChanges, scheduled bool) error {
+	if r.deps.Reader == nil {
+		r.confirmed = len(diff.RemovedUnits) == 0
+	} else {
+		var err error
+		r.confirmed, err = r.deps.Reader.ConfirmRemovals(snapshot, diff.RemovedUnits, scheduled)
+		if err != nil {
+			return err
+		}
+	}
+	if !r.confirmed {
+		return ErrPendingConfirmation
+	}
+	return nil
+}
+
+func (r *Reconciler) applyReconciliation(ctx context.Context, tx *PublicationTransaction, diff PublicationChanges, result *ReconcileResult) error {
 	if diff.Changed {
-		if err = r.quiesce(ctx, tx.journal.Old, tx.journal.New, diff, false); err != nil {
-			return result, r.fail(ctx, err)
+		if err := r.quiesce(ctx, tx.journal.Old, tx.journal.New, diff, false); err != nil {
+			return r.fail(ctx, err)
 		}
 		r.quiescent = true
 	}
-	if err = tx.Apply(ctx); err != nil {
-		return result, r.fail(ctx, err)
+	if err := tx.Apply(ctx); err != nil {
+		return r.fail(ctx, err)
 	}
 	r.quiescent = false
 	if diff.Changed {
-		if err = r.reload(ctx); err != nil {
-			return result, r.fail(ctx, err)
-		}
-		if err = r.verifyRetired(ctx, diff.RemovedUnits); err != nil {
-			return result, r.fail(ctx, err)
+		if err := r.reloadAndVerifyRetired(ctx, diff.RemovedUnits); err != nil {
+			return r.fail(ctx, err)
 		}
 	}
-	result.Observed, err = r.activate(ctx, tx.journal.New, diff.Changed)
+	observed, err := r.activate(ctx, tx.journal.New, diff.Changed)
+	result.Observed = observed
 	if err != nil {
-		return result, r.fail(ctx, err)
+		return r.fail(ctx, err)
 	}
 	if err = tx.Commit(ctx); err != nil {
 		// Commit may have durably advanced the manifest before a cleanup error.
 		// Recovery, rather than blind rollback, resolves that uncertainty.
-		return result, r.fail(ctx, err)
+		return r.fail(ctx, err)
 	}
 	if !tx.noop {
 		result.Publications = 1
@@ -341,43 +371,47 @@ func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Sna
 			result.State = "degraded"
 		}
 	}
-	return result, nil
+	return nil
+}
+
+func (r *Reconciler) reloadAndVerifyRetired(ctx context.Context, names []string) error {
+	if err := r.reload(ctx); err != nil {
+		return err
+	}
+	return r.verifyRetired(ctx, names)
 }
 
 // Recover resolves an unfinished publication and verifies or restores
 // triggers for the durable manifest without reading the directory.
-func (r *Reconciler) Recover(ctx context.Context) (result ReconcileResult, err error) {
+func (r *Reconciler) Recover(ctx context.Context) (ReconcileResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.reloads, r.reloadDuration = 0, 0
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	defer cancel()
-	defer func() {
-		err = r.end(err)
-		result.Reloads, result.ReloadDuration = r.reloads, r.reloadDuration
-		m := r.publication()
-		result.PublishedHash = m.Hash
-		result.PublishedSourceHash = m.SourceHash
-		result.PublishedPolicyHash = m.PolicyHash
-		r.publisher.mu.Lock()
-		result.RecoveryRequired = r.publisher.pending != nil || !r.recoveredFailure && errors.Is(err, ErrRecoveryRequired)
-		r.publisher.mu.Unlock()
-		if err != nil {
-			resultError(&result, err)
-			err = &operationError{"recover automount lifecycle", err}
-		}
-	}()
+	var result ReconcileResult
+	err := r.recoverLocked(ctx, &result)
+	r.recordLifecycleResult(&result, err)
+	if err != nil {
+		result = resultError(result, err)
+		err = &operationError{"recover automount lifecycle", err}
+	}
+	return result, err
+}
+
+func (r *Reconciler) recoverLocked(ctx context.Context, result *ReconcileResult) (err error) {
+	defer func() { err = r.end(err) }()
 	if err = r.begin(ctx); err != nil {
-		return result, err
+		return err
 	}
 	if err = r.recover(ctx); err != nil {
-		return result, err
+		return err
 	}
 	result.Observed, err = r.activate(ctx, r.publication(), false)
 	if err == nil {
 		result.State = "recovered"
 	}
-	return result, err
+	return err
 }
 
 func (r *Reconciler) recover(ctx context.Context) error {
@@ -469,7 +503,8 @@ func effectiveMatches(u UnitObservation, f UnitFile, physical string) error {
 		return ErrConflict
 	}
 	timeout := p["TimeoutIdleSec"]
-	if strings.HasSuffix(f.Name, ".mount") {
+	isMount := strings.HasSuffix(f.Name, ".mount")
+	if isMount {
 		// Mounted What/Type/Options come from mountinfo and may include kernel
 		// normalization/defaults. Verify configuration while inactive, not
 		// by comparing runtime mount parameters with the fragment text.
@@ -483,14 +518,14 @@ func effectiveMatches(u UnitObservation, f UnitFile, physical string) error {
 		return ErrRecoveryRequired
 	}
 	wanted := uint64(d / time.Microsecond)
-	if strings.HasSuffix(f.Name, ".mount") {
-		if wanted == 0 {
-			wanted = ^uint64(0)
-		}
-		if u.TimeoutUSec != wanted {
-			return ErrConflict
-		}
-	} else if u.IdleUSec != wanted {
+	actual := u.IdleUSec
+	if isMount {
+		actual = u.TimeoutUSec
+	}
+	if isMount && wanted == 0 {
+		wanted = ^uint64(0)
+	}
+	if actual != wanted {
 		return ErrConflict
 	}
 	return nil
@@ -537,25 +572,34 @@ func (r *Reconciler) quiesce(ctx context.Context, old, next Manifest, diff Publi
 		if !matchesArtifact(actual, oldArtifacts[auto]) && (!recovery || !matchesArtifact(actual, newArtifacts[auto])) {
 			return ErrOwnership
 		}
-		if a.ActiveState == "active" {
-			if err := r.checkPublication(ctx, diff); err != nil {
-				return err
-			}
-			if err := r.manager.StopAutomount(ctx, auto); err != nil {
-				return &operationError{"stop superseded automount unit", err}
-			}
-			after, err := r.observe(ctx, []string{mount, auto}, false)
-			if err != nil {
-				return err
-			}
-			if mountBusy(after[mount]) || after[auto].JobID != 0 || after[auto].ActiveState != "inactive" {
-				return &pendingActiveError{[]string{target}}
-			}
-		} else if a.ActiveState != "inactive" && a.ActiveState != "failed" {
-			return &pendingActiveError{[]string{target}}
+		if stopErr := r.quiesceTrigger(ctx, diff, target, a); stopErr != nil {
+			return stopErr
 		}
 	}
 	return nil
+}
+
+func (r *Reconciler) quiesceTrigger(ctx context.Context, diff PublicationChanges, target string, a UnitObservation) error {
+	switch a.ActiveState {
+	case "inactive", "failed":
+		return nil
+	case "active":
+		mount, auto, _ := unitNames(target)
+		if err := r.checkPublication(ctx, diff); err != nil {
+			return err
+		}
+		if err := r.manager.StopAutomount(ctx, auto); err != nil {
+			return &operationError{"stop superseded automount unit", err}
+		}
+		after, err := r.observe(ctx, []string{mount, auto}, false)
+		if err != nil {
+			return err
+		}
+		if !mountBusy(after[mount]) && after[auto].JobID == 0 && after[auto].ActiveState == "inactive" {
+			return nil
+		}
+	}
+	return &pendingActiveError{[]string{target}}
 }
 
 func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]UnitHealth, error) {
@@ -565,20 +609,8 @@ func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]Uni
 		return nil, err
 	}
 	if !load {
-		var missing []string
-		for _, name := range names {
-			if view[name].LoadState == "not-found" {
-				missing = append(missing, name)
-			}
-		}
-		if len(missing) != 0 {
-			loaded, observeErr := r.observe(ctx, missing, true)
-			if observeErr != nil {
-				return nil, observeErr
-			}
-			for name, u := range loaded {
-				view[name] = u
-			}
+		if loadErr := r.loadMissingUnits(ctx, names, view); loadErr != nil {
+			return nil, loadErr
 		}
 	}
 	physical := r.publisher.physical(r.publisher.paths.units)
@@ -648,6 +680,26 @@ func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]Uni
 		health = append(health, UnitHealth{u.Name, u.LoadState, u.ActiveState, u.SubState, u.JobID})
 	}
 	return health, nil
+}
+
+func (r *Reconciler) loadMissingUnits(ctx context.Context, names []string, view map[string]UnitObservation) error {
+	var missing []string
+	for _, name := range names {
+		if view[name].LoadState == "not-found" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	loaded, err := r.observe(ctx, missing, true)
+	if err != nil {
+		return err
+	}
+	for name, u := range loaded {
+		view[name] = u
+	}
+	return nil
 }
 
 func (r *Reconciler) verifyRetired(ctx context.Context, names []string) error {

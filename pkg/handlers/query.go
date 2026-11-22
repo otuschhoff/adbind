@@ -159,7 +159,8 @@ func NewDomainIdentityQueries(owner *domain.Domain, cfg *config.Config) (*identi
 		return nil, fmt.Errorf("identity queries require a Domain owner and configuration")
 	}
 	var computerName string
-	if cfg.Kerberos != nil && cfg.Kerberos.JoinIdentity != nil {
+	switch {
+	case cfg.Kerberos != nil && cfg.Kerberos.JoinIdentity != nil:
 		identity := cfg.Kerberos.JoinIdentity
 		if err := identity.Validate(); err != nil {
 			return nil, fmt.Errorf("validate query computer identity: %w", err)
@@ -169,7 +170,7 @@ func NewDomainIdentityQueries(owner *domain.Domain, cfg *config.Config) (*identi
 			return nil, fmt.Errorf("parse query computer principal: %w", err)
 		}
 		computerName = strings.TrimSuffix(parts[0], "$")
-	} else {
+	default:
 		host, err := os.Hostname()
 		if err != nil {
 			return nil, fmt.Errorf("read native query computer identity: %w", err)
@@ -190,100 +191,10 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 	if cfg != nil && cfg.Domain.NetbiosName != "" {
 		aliases = append(aliases, cfg.Domain.NetbiosName)
 	}
-	var netgroups func(context.Context, string) ([]netgroup.Triple, error)
-	var services func(context.Context) ([]nssdb.Service, error)
-	var hosts func(context.Context) ([]nssdb.Host, error)
-	var networks func(context.Context) ([]nssdb.Network, error)
-	var automaps func(context.Context) ([]automountmap.Map, error)
-	var sshUsers, sshHosts func(context.Context) ([]sshkeys.Record, error)
-	var sudo func(context.Context) ([]sudorules.Rule, error)
-	var subids func(context.Context) ([]subidranges.Record, error)
-	var certificates func(context.Context) ([]certmapping.Record, error)
-	if cfg != nil {
-		policy, policyErr := cfg.EffectiveQueryNetgroups()
-		if policyErr != nil {
-			return nil, fmt.Errorf("configure netgroup queries: %w", policyErr)
-		}
-		if policy.Enabled {
-			netgroups = func(ctx context.Context, name string) ([]netgroup.Triple, error) {
-				session, err := owner.WithContext(ctx).BorrowMachineReadSession()
-				if err != nil {
-					return nil, fmt.Errorf("open netgroup query session: %w", err)
-				}
-				defer session.Close()
-				return netgroup.Read(ctx, session, policy.BaseDN, name)
-			}
-		}
-		databases, err := cfg.EffectiveQueryDatabases()
-		if err != nil {
-			return nil, fmt.Errorf("configure database queries: %w", err)
-		}
-		services = directoryProvider(owner, databases.Services, nssdb.ReadServices)
-		hosts = directoryProvider(owner, databases.Hosts, nssdb.ReadHosts)
-		networks = directoryProvider(owner, databases.Networks, nssdb.ReadNetworks)
-		sshPolicy, err := cfg.EffectiveQuerySSH()
-		if err != nil {
-			return nil, fmt.Errorf("configure SSH queries: %w", err)
-		}
-		sshUsers = directoryProvider(owner, sshPolicy.Users, sshkeys.ReadUsers)
-		sshHosts = directoryProvider(owner, sshPolicy.Hosts, sshkeys.ReadHosts)
-		sudoPolicy, err := cfg.EffectiveQuerySudo()
-		if err != nil {
-			return nil, fmt.Errorf("configure sudo queries: %w", err)
-		}
-		sudo = directoryProvider(owner, sudoPolicy, sudorules.Read)
-		subidPolicy, err := cfg.EffectiveQuerySubIDs()
-		if err != nil {
-			return nil, fmt.Errorf("configure subordinate ID queries: %w", err)
-		}
-		subids = directoryProvider(owner, subidPolicy, subidranges.Read)
-		certificatePolicy, err := cfg.EffectiveQueryCertificates()
-		if err != nil {
-			return nil, fmt.Errorf("configure certificate queries: %w", err)
-		}
-		certificates = directoryProvider(owner, certificatePolicy, certmapping.Read)
-		automountPolicy, err := cfg.EffectiveQueryAutomount()
-		if err != nil {
-			return nil, fmt.Errorf("configure automount queries: %w", err)
-		}
-		if automountPolicy.Enabled {
-			reader, err := automount.NewQueryReader(cfg, func(ctx context.Context) (automount.QuerySession, error) {
-				session, err := owner.WithContext(ctx).BorrowMachineReadSession()
-				if err != nil {
-					return nil, fmt.Errorf("open automount query session: %w", err)
-				}
-				return session, nil
-			})
-			if err != nil {
-				return nil, fmt.Errorf("initialize automount query reader: %w", err)
-			}
-			automaps = func(ctx context.Context) ([]automountmap.Map, error) {
-				maps, err := reader.Read(ctx)
-				switch {
-				case errors.Is(err, automount.ErrLimit):
-					return nil, &identityquery.Error{Code: identityquery.TooLarge, Cause: err}
-				case errors.Is(err, automount.ErrBusy), errors.Is(err, automount.ErrUnstable):
-					return nil, &identityquery.Error{Code: identityquery.Busy, Cause: err}
-				case errors.Is(err, automount.ErrSchema), errors.Is(err, automount.ErrScope):
-					return nil, &identityquery.Error{Code: identityquery.InvalidMapping, Cause: err}
-				default:
-					if err != nil {
-						return maps, fmt.Errorf("read automount maps: %w", err)
-					}
-					return maps, nil
-				}
-			}
-		}
-	}
-	service, err := identityquery.New([]identityquery.Scope{{
+	scope := identityquery.Scope{
 		DNSName: owner.DNSDomain(), Aliases: aliases, ComputerName: computerName, Primary: true,
-		Netgroups: netgroups,
-		Services:  services, Hosts: hosts, Networks: networks, Automount: automaps, DatabaseCheckpoint: owner.QueryDirectoryCheckpoint,
-		SSHUsers: sshUsers, SSHHosts: sshHosts,
-		Sudo:         sudo,
-		SubIDs:       subids,
-		Certificates: certificates,
-		Checkpoint:   owner.QueryCheckpoint,
+		DatabaseCheckpoint: owner.QueryDirectoryCheckpoint,
+		Checkpoint:         owner.QueryCheckpoint,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := owner.WithContext(ctx)
 			durations, _ := ctx.Value(queryDurationsKey{}).(*domain.CallDurations)
@@ -294,11 +205,99 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 				durations:             durations,
 			}, view.QueryFence()
 		},
-	}})
+	}
+	if cfg != nil {
+		if err := configureQueryProviders(&scope, owner, cfg); err != nil {
+			return nil, err
+		}
+	}
+	service, err := identityquery.New([]identityquery.Scope{scope})
 	if err != nil {
 		return nil, fmt.Errorf("initialize domain identity queries: %w", err)
 	}
 	return service, nil
+}
+
+func configureQueryProviders(scope *identityquery.Scope, owner *domain.Domain, cfg *config.Config) error {
+	policy, err := cfg.EffectiveQueryNetgroups()
+	if err != nil {
+		return fmt.Errorf("configure netgroup queries: %w", err)
+	}
+	if policy.Enabled {
+		scope.Netgroups = func(ctx context.Context, name string) ([]netgroup.Triple, error) {
+			session, borrowErr := owner.WithContext(ctx).BorrowMachineReadSession()
+			if borrowErr != nil {
+				return nil, fmt.Errorf("open netgroup query session: %w", borrowErr)
+			}
+			defer session.Close()
+			return netgroup.Read(ctx, session, policy.BaseDN, name)
+		}
+	}
+	databases, err := cfg.EffectiveQueryDatabases()
+	if err != nil {
+		return fmt.Errorf("configure database queries: %w", err)
+	}
+	scope.Services = directoryProvider(owner, databases.Services, nssdb.ReadServices)
+	scope.Hosts = directoryProvider(owner, databases.Hosts, nssdb.ReadHosts)
+	scope.Networks = directoryProvider(owner, databases.Networks, nssdb.ReadNetworks)
+	sshPolicy, err := cfg.EffectiveQuerySSH()
+	if err != nil {
+		return fmt.Errorf("configure SSH queries: %w", err)
+	}
+	scope.SSHUsers = directoryProvider(owner, sshPolicy.Users, sshkeys.ReadUsers)
+	scope.SSHHosts = directoryProvider(owner, sshPolicy.Hosts, sshkeys.ReadHosts)
+	sudoPolicy, err := cfg.EffectiveQuerySudo()
+	if err != nil {
+		return fmt.Errorf("configure sudo queries: %w", err)
+	}
+	scope.Sudo = directoryProvider(owner, sudoPolicy, sudorules.Read)
+	subidPolicy, err := cfg.EffectiveQuerySubIDs()
+	if err != nil {
+		return fmt.Errorf("configure subordinate ID queries: %w", err)
+	}
+	scope.SubIDs = directoryProvider(owner, subidPolicy, subidranges.Read)
+	certificatePolicy, err := cfg.EffectiveQueryCertificates()
+	if err != nil {
+		return fmt.Errorf("configure certificate queries: %w", err)
+	}
+	scope.Certificates = directoryProvider(owner, certificatePolicy, certmapping.Read)
+	scope.Automount, err = automountQueryProvider(owner, cfg)
+	return err
+}
+
+func automountQueryProvider(owner *domain.Domain, cfg *config.Config) (func(context.Context) ([]automountmap.Map, error), error) {
+	policy, err := cfg.EffectiveQueryAutomount()
+	if err != nil {
+		return nil, fmt.Errorf("configure automount queries: %w", err)
+	}
+	if !policy.Enabled {
+		return nil, nil
+	}
+	reader, err := automount.NewQueryReader(cfg, func(ctx context.Context) (automount.QuerySession, error) {
+		session, borrowErr := owner.WithContext(ctx).BorrowMachineReadSession()
+		if borrowErr != nil {
+			return nil, fmt.Errorf("open automount query session: %w", borrowErr)
+		}
+		return session, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initialize automount query reader: %w", err)
+	}
+	return func(ctx context.Context) ([]automountmap.Map, error) {
+		maps, err := reader.Read(ctx)
+		switch {
+		case errors.Is(err, automount.ErrLimit):
+			return nil, &identityquery.Error{Code: identityquery.TooLarge, Cause: err}
+		case errors.Is(err, automount.ErrBusy), errors.Is(err, automount.ErrUnstable):
+			return nil, &identityquery.Error{Code: identityquery.Busy, Cause: err}
+		case errors.Is(err, automount.ErrSchema), errors.Is(err, automount.ErrScope):
+			return nil, &identityquery.Error{Code: identityquery.InvalidMapping, Cause: err}
+		case err != nil:
+			return maps, fmt.Errorf("read automount maps: %w", err)
+		default:
+			return maps, nil
+		}
+	}, nil
 }
 
 func directoryProvider[T any](owner *domain.Domain, policy config.QueryDatabaseConfig, read func(context.Context, directoryquery.Session, string) ([]T, error)) func(context.Context) ([]T, error) {

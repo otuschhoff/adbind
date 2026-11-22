@@ -124,18 +124,22 @@ func encodeEventLimit(event Event, limit int) (Record, error) {
 		if err != nil {
 			return Record{}, fmt.Errorf("marshal structured log event: %w", err)
 		}
-		if len(data)+1 <= limit {
+		excess := len(data) + 1 - limit
+		if excess <= 0 {
 			return Record{Event: event, Line: string(data) + "\n"}, nil
 		}
-		excess := len(data) + 1 - limit
 		if len(event.Message) == 0 {
 			return Record{}, errors.New("event metadata exceeds serialization limit")
 		}
-		length := len(event.Message) - min(excess, (len(event.Message)+1)/2)
-		for length > 0 && !utf8.RuneStart(event.Message[length]) {
-			length--
-		}
-		event.Message = strings.Clone(event.Message[:length])
+		event.Message = shortenEventMessage(event.Message, excess)
 		event.Truncated, event.OriginalBytes = true, original
 	}
+}
+
+func shortenEventMessage(message string, excess int) string {
+	length := len(message) - min(excess, (len(message)+1)/2)
+	for length > 0 && !utf8.RuneStart(message[length]) {
+		length--
+	}
+	return strings.Clone(message[:length])
 }

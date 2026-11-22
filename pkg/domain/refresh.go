@@ -60,13 +60,15 @@ const (
 	refreshCreatedUSNAttribute   = "uSNCreated"
 )
 
-var refreshAttributes = []string{
-	dnClassAttribute, "objectCategory", dnVerifyGUIDAttribute, refreshSIDAttribute, dnSAMAttribute,
-	dnVerifyUIDAttribute, dnVerifyGIDAttribute, refreshGroupTypeAttribute, "cn", refreshDisplayNameAttribute,
-	"gecos", refreshHomeAttribute, refreshUnixHomeAttribute, refreshShellAttribute,
-	refreshMemberAttribute, "memberUid", "msSFU30MemberUid", "memberOf",
-	refreshPrimaryGroupAttribute, "userAccountControl", refreshWhenChangedAttribute,
-	refreshChangedUSNAttribute, refreshCreatedUSNAttribute, "isDeleted", "lastKnownParent",
+func refreshProjection() []string {
+	return []string{
+		dnClassAttribute, "objectCategory", dnVerifyGUIDAttribute, refreshSIDAttribute, dnSAMAttribute,
+		dnVerifyUIDAttribute, dnVerifyGIDAttribute, refreshGroupTypeAttribute, "cn", refreshDisplayNameAttribute,
+		"gecos", refreshHomeAttribute, refreshUnixHomeAttribute, refreshShellAttribute,
+		refreshMemberAttribute, "memberUid", "msSFU30MemberUid", "memberOf",
+		refreshPrimaryGroupAttribute, "userAccountControl", refreshWhenChangedAttribute,
+		refreshChangedUSNAttribute, refreshCreatedUSNAttribute, "isDeleted", "lastKnownParent",
+	}
 }
 
 func (d *Domain) refreshDC(ctx context.Context, host string, client *ldapclient.ADClient) error {
@@ -244,7 +246,7 @@ func validateRefreshPage(result *ldap.SearchResult, cookies map[string]bool) (*l
 	return paging, nil
 }
 
-func validateRefreshEntryDNs(entries []*ldap.Entry, base *ldap.DN, domain string) error {
+func validateRefreshEntryScope(entries []*ldap.Entry, base *ldap.DN, domain string) error {
 	for _, entry := range entries {
 		if entry == nil {
 			return errors.New("refresh page entry is nil")
@@ -330,7 +332,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		if !current() {
 			return fmt.Errorf("obsolete refresh connection")
 		}
-		request := ldap.NewSearchRequest(d.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 2, false, filter, refreshAttributes, []ldap.Control{paging, ldap.NewControlString("1.2.840.113556.1.4.417", true, "")})
+		request := ldap.NewSearchRequest(d.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 2, false, filter, refreshProjection(), []ldap.Control{paging, ldap.NewControlString("1.2.840.113556.1.4.417", true, "")})
 		result, searchErr := search(ctx, request)
 		if searchErr != nil {
 			return withIdentityStoreContextCause(ctx, searchErr)
@@ -351,7 +353,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		if validationErr != nil {
 			return validationErr
 		}
-		if validationErr := validateRefreshEntryDNs(result.Entries, base, d.dnsDomain); validationErr != nil {
+		if validationErr := validateRefreshEntryScope(result.Entries, base, d.dnsDomain); validationErr != nil {
 			return validationErr
 		}
 		if commitErr := commit(func() error {
@@ -376,7 +378,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 					live = append(live, entry)
 				}
 			}
-			if saveErr := ldapcache.SaveProjectedEntries(host, live, refreshAttributes); saveErr != nil {
+			if saveErr := ldapcache.SaveProjectedEntries(host, live, refreshProjection()); saveErr != nil {
 				return fmt.Errorf("store projected ldap refresh page: %w", saveErr)
 			}
 			return nil

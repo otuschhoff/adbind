@@ -3,6 +3,7 @@ package windowsservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"runtime"
@@ -65,7 +66,7 @@ func openPlatform(r *runtimeOwner) (io.Closer, error) {
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read control pipe process token user: %w", err)
 	}
 	owner := user.User.Sid.String()
 	readers := map[string]bool{owner: true}
@@ -84,7 +85,7 @@ func openPlatform(r *runtimeOwner) (io.Closer, error) {
 	}
 	state, err := windowsplatform.OpenState(r.opts.StateDirectory)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open control pipe state directory: %w", err)
 	}
 	listener, err := winio.ListenPipe(name, &winio.PipeConfig{
 		SecurityDescriptor: descriptor,
@@ -149,7 +150,7 @@ func pipeSubject(connection net.Conn, readers map[string]bool) (_ subject, err e
 	impersonate := windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
 	if success, _, callErr := impersonate.Call(file.Fd()); success == 0 {
 		runtime.UnlockOSThread()
-		return subject{}, callErr
+		return subject{}, fmt.Errorf("impersonate named pipe client: %w", callErr)
 	}
 	defer func() {
 		revertErr := windows.RevertToSelf()
@@ -165,20 +166,20 @@ func pipeSubject(connection net.Conn, readers map[string]bool) (_ subject, err e
 	}()
 	var token windows.Token
 	if openTokenErr := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &token); openTokenErr != nil {
-		return subject{}, openTokenErr
+		return subject{}, fmt.Errorf("open control client thread token: %w", openTokenErr)
 	}
 	defer func() { err = errors.Join(err, token.Close()) }()
 	user, err := token.GetTokenUser()
 	if err != nil {
-		return subject{}, err
+		return subject{}, fmt.Errorf("read control client token user: %w", err)
 	}
 	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if err != nil {
-		return subject{}, err
+		return subject{}, fmt.Errorf("resolve built-in administrators SID: %w", err)
 	}
 	admin, err := token.IsMember(admins)
 	if err != nil {
-		return subject{}, err
+		return subject{}, fmt.Errorf("check control client administrator membership: %w", err)
 	}
 	sid := user.User.Sid.String()
 	reader := readers[sid]
@@ -188,11 +189,11 @@ func pipeSubject(connection net.Conn, readers map[string]bool) (_ subject, err e
 		}
 		group, err := windows.StringToSid(raw)
 		if err != nil {
-			return subject{}, err
+			return subject{}, fmt.Errorf("decode control reader group SID: %w", err)
 		}
 		member, err := token.IsMember(group)
 		if err != nil {
-			return subject{}, err
+			return subject{}, fmt.Errorf("check control client reader group membership: %w", err)
 		}
 		reader = member
 	}
@@ -210,7 +211,7 @@ func Call(ctx context.Context, name string, expectedPID uint32, request Request)
 	defer cancel()
 	connection, err := winio.DialPipeAccessImpLevel(ctx, path, windows.FILE_GENERIC_READ|windows.FILE_WRITE_DATA, winio.PipeImpLevelIdentification)
 	if err != nil {
-		return Response{}, err
+		return Response{}, fmt.Errorf("dial local control pipe: %w", err)
 	}
 	defer func() { err = errors.Join(err, connection.Close()) }()
 	native, ok := connection.(interface{ Fd() uintptr })
@@ -223,7 +224,7 @@ func Call(ctx context.Context, name string, expectedPID uint32, request Request)
 	}
 	deadline, _ := ctx.Deadline()
 	if setDeadlineErr := connection.SetDeadline(deadline); setDeadlineErr != nil {
-		return Response{}, setDeadlineErr
+		return Response{}, fmt.Errorf("set control pipe deadline: %w", setDeadlineErr)
 	}
 	stopped := make(chan struct{})
 	var cancellationClose error

@@ -111,10 +111,10 @@ func TestCompatibilityPointLookupWireParity(t *testing.T) {
 		want uint32
 	}{
 		{name: "user name", call: (*Handler).handleGetPwNam, req: nameRequest("alice"), want: protocol.WINBINDD_OK},
-		{name: "user id", call: (*Handler).handleGetPwUid, req: protocol.WinbinddRequest{UID: 1001}, want: protocol.WINBINDD_OK},
+		{name: "user id", call: (*Handler).handleGetPwUID, req: protocol.WinbinddRequest{UID: 1001}, want: protocol.WINBINDD_OK},
 		{name: "group name", call: (*Handler).handleGetGrNam, req: nameRequest("primary"), want: protocol.WINBINDD_OK},
 		{name: "group id", call: (*Handler).handleGetGrGid, req: protocol.WinbinddRequest{GID: 2001}, want: protocol.WINBINDD_OK},
-		{name: "zero user id", call: (*Handler).handleGetPwUid, want: protocol.WINBINDD_ERROR},
+		{name: "zero user id", call: (*Handler).handleGetPwUID, want: protocol.WINBINDD_ERROR},
 		{name: "zero group id", call: (*Handler).handleGetGrGid, want: protocol.WINBINDD_ERROR},
 	} {
 		t.Run(trial.name, func(t *testing.T) {

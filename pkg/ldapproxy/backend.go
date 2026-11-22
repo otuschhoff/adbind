@@ -3,6 +3,7 @@ package ldapproxy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -96,7 +97,7 @@ func NewBackendWithCachePolicy(d *domain.Domain, policy ldapcache.Policy) (*Back
 	backend := &Backend{cacheGeneration: d.ProxyReadCacheGeneration, disableHedge: !d.ProxyReadHedgeEnabled(), machine: func() ([]readSession, error) {
 		sessions, err := d.BorrowProxyReadSessions()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("borrow protected LDAP read sessions: %w", err)
 		}
 		result := make([]readSession, len(sessions))
 		for i, session := range sessions {
@@ -114,7 +115,7 @@ func NewBackendWithCachePolicy(d *domain.Domain, policy ldapcache.Policy) (*Back
 			result = append(result, bindCandidate{dc: candidate.Host, id: candidate.ID, bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {
 				session, bindErr := candidate.Bind(ctx, identity, dn, password)
 				if bindErr != nil {
-					return nil, bindErr
+					return nil, fmt.Errorf("bind protected LDAP user session: %w", bindErr)
 				}
 				return session, nil
 			}})
@@ -253,8 +254,8 @@ func (b *Backend) read(ctx context.Context, q Query, user *authorization, pinned
 					return nil, err
 				}
 				result, err := lease.Search(ctx, request)
-				if ctx.Err() != nil {
-					err = ctx.Err()
+				if cancelErr := ctx.Err(); cancelErr != nil {
+					err = fmt.Errorf("search LDAP read lease: %w", cancelErr)
 				}
 				if err == nil && (result == nil || !lease.Current()) {
 					err = denied(52, "search did not complete on a current authorized session")
@@ -273,8 +274,8 @@ func (b *Backend) read(ctx context.Context, q Query, user *authorization, pinned
 				if err == nil && !lease.Current() {
 					err = denied(52, "search owner changed before complete result selection")
 				}
-				if ctx.Err() != nil {
-					err = ctx.Err()
+				if cancelErr := ctx.Err(); cancelErr != nil {
+					err = fmt.Errorf("finish LDAP read lease: %w", cancelErr)
 				}
 				if err != nil {
 					b.failures.Add(1)
@@ -304,7 +305,7 @@ func (b *Backend) read(ctx context.Context, q Query, user *authorization, pinned
 		b.hedges.Add(1)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select protected LDAP search result: %w", err)
 	}
 	winner = result.Value.lease
 	return result.Value, nil

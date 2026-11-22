@@ -25,11 +25,12 @@ const testProtocolVersion = 32
 
 func fixtureExtraLength(t *testing.T, data []byte) uint32 {
 	t.Helper()
-	if len(data) > protocol.WINBINDD_MAX_EXTRA_DATA {
+	size := len(data)
+	if size > protocol.WINBINDD_MAX_EXTRA_DATA {
 		t.Fatal("fixture extra data exceeds protocol limit")
 		return 0
 	}
-	return uint32(len(data))
+	return uint32(size)
 }
 
 type authSpy struct {

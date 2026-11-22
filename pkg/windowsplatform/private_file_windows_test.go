@@ -105,7 +105,9 @@ func TestPrivateFileExclusiveCreationReadOnlyInputAndUnsafeACL(t *testing.T) {
 	if _, writeErr := file.Write([]byte("must-not-write")); writeErr == nil {
 		t.Fatal("private input was opened for writing")
 	}
-	file.Close()
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatal("close read-only private input fixture", closeErr)
+	}
 	setFileDACL(t, path, "D:P(A;;FA;;;WD)")
 	before, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -140,13 +142,17 @@ func TestPrivateFileRepeatedOpenAndRejectionLeaksNoHandles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file.Close()
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatal("close private input fixture", closeErr)
+	}
 	rejected := filepath.Join(root, "unsafe.pem")
 	file, err = windowsplatform.OpenPrivateFile(rejected, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	file.Close()
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatal("close private input rejection fixture", closeErr)
+	}
 	setFileDACL(t, rejected, "D:P(A;;FA;;;WD)")
 	cycle := func() {
 		file, openFileErr := windowsplatform.OpenPrivateFile(path, false)
@@ -210,7 +216,9 @@ func TestPrivateWritableFileRestartExclusiveOwnerAndACL(t *testing.T) {
 		t.Fatal("restart owner could not write", err)
 	}
 	if second, err := windowsplatform.OpenPrivateWritableFile(path, false); err == nil {
-		second.Close()
+		if closeErr := second.Close(); closeErr != nil {
+			t.Error("close unexpected second file owner", closeErr)
+		}
 		t.Fatal("exclusive file owner bypassed")
 	}
 	if err := file.Close(); err != nil {
@@ -218,7 +226,9 @@ func TestPrivateWritableFileRestartExclusiveOwnerAndACL(t *testing.T) {
 	}
 	setFileDACL(t, path, "D:P(A;;FA;;;WD)")
 	if file, err := windowsplatform.OpenPrivateWritableFile(path, false); err == nil {
-		file.Close()
+		if closeErr := file.Close(); closeErr != nil {
+			t.Error("close unexpectedly accepted unsafe log file", closeErr)
+		}
 		t.Fatal("unsafe existing log ACL accepted")
 	}
 }

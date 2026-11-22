@@ -32,6 +32,10 @@ func (s *Service) Netgroup(ctx context.Context, name string) ([]netgroup.Triple,
 			return nil, failure(Unsupported, errors.New("netgroup directory provider is not configured for every requested domain"))
 		}
 	}
+	return s.readNetgroup(ctx, account, scopes)
+}
+
+func (s *Service) readNetgroup(ctx context.Context, account string, scopes []int) ([]netgroup.Triple, error) {
 	var result []netgroup.Triple
 	found := false
 	for _, index := range scopes {
@@ -43,31 +47,14 @@ func (s *Service) Netgroup(ctx context.Context, name string) ([]netgroup.Triple,
 			continue
 		}
 		if err != nil {
-			switch {
-			case errors.Is(err, netgroup.ErrSchema):
-				return nil, failure(Unsupported, err)
-			case errors.Is(err, netgroup.ErrTooLarge):
-				return nil, failure(TooLarge, err)
-			case errors.Is(err, netgroup.ErrUnstable):
-				return nil, failure(Busy, err)
-			case CodeOf(err) == NotFound || CodeOf(err) == EnumerationEnd:
-				return nil, failure(Unavailable, err)
-			default:
-				return nil, classified(err)
-			}
+			return nil, netgroupProviderError(err)
 		}
 		if found {
 			return nil, failure(Ambiguous, errors.New("netgroup exists in multiple query domains"))
 		}
-		if len(triples) > netgroup.MaxTriples {
-			return nil, failure(TooLarge, netgroup.ErrTooLarge)
-		}
-		triples, err = netgroup.Resolve([]netgroup.Definition{{Name: account, Triples: triples}}, account)
+		triples, err = validateNetgroup(account, triples)
 		if err != nil {
-			if errors.Is(err, netgroup.ErrTooLarge) {
-				return nil, failure(TooLarge, err)
-			}
-			return nil, classified(err)
+			return nil, err
 		}
 		result, found = triples, true
 	}
@@ -79,6 +66,35 @@ func (s *Service) Netgroup(ctx context.Context, name string) ([]netgroup.Triple,
 	}
 	if !found {
 		return nil, failure(NotFound, netgroup.ErrNotFound)
+	}
+	return result, nil
+}
+
+func netgroupProviderError(err error) error {
+	switch {
+	case errors.Is(err, netgroup.ErrSchema):
+		return failure(Unsupported, err)
+	case errors.Is(err, netgroup.ErrTooLarge):
+		return failure(TooLarge, err)
+	case errors.Is(err, netgroup.ErrUnstable):
+		return failure(Busy, err)
+	case CodeOf(err) == NotFound || CodeOf(err) == EnumerationEnd:
+		return failure(Unavailable, err)
+	default:
+		return classified(err)
+	}
+}
+
+func validateNetgroup(account string, triples []netgroup.Triple) ([]netgroup.Triple, error) {
+	if len(triples) > netgroup.MaxTriples {
+		return nil, failure(TooLarge, netgroup.ErrTooLarge)
+	}
+	result, err := netgroup.Resolve([]netgroup.Definition{{Name: account, Triples: triples}}, account)
+	if errors.Is(err, netgroup.ErrTooLarge) {
+		return nil, failure(TooLarge, err)
+	}
+	if err != nil {
+		return nil, classified(err)
 	}
 	return result, nil
 }

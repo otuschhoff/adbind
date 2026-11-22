@@ -3,6 +3,7 @@ package windowsservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -15,7 +16,13 @@ func RunForeground(ctx context.Context, opts Options, factory Factory) error {
 }
 
 // IsService reports whether the current process was launched as a Windows service.
-func IsService() (bool, error) { return svc.IsWindowsService() }
+func IsService() (bool, error) {
+	service, err := svc.IsWindowsService()
+	if err != nil {
+		return service, fmt.Errorf("check whether SCM launched the process: %w", err)
+	}
+	return service, nil
+}
 
 type scmHandler struct {
 	opts    Options
@@ -93,7 +100,7 @@ func RunSCM(opts Options, factory Factory) error {
 	}
 	handler := &scmHandler{opts: opts, factory: factory}
 	if err := svc.Run(opts.Name, handler); err != nil {
-		return err
+		return fmt.Errorf("dispatch service through SCM: %w", err)
 	}
 	handler.mu.Lock()
 	defer handler.mu.Unlock()

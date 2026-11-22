@@ -170,7 +170,7 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer manager.Disconnect()
+	defer checkFixtureClose(t, "disconnect fixture SCM manager", manager.Disconnect)
 	unrelatedName := strings.Replace(nativeName(t), "adbind-w14-", "adbind-w15-", 1)
 	unrelated, err := manager.CreateService(unrelatedName, *w15Binary, mgr.Config{
 		StartType: mgr.StartManual, Description: "W15 unrelated ownership fixture",
@@ -199,7 +199,7 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	defer checkFixtureClose(t, "close fixture service handle", service.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	err = stopService(ctx, service)
 	cancel()
@@ -210,7 +210,11 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { held.Close() })
+	t.Cleanup(func() {
+		if closeErr := held.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			t.Errorf("close listener-conflict fixture: %v", closeErr)
+		}
+	})
 	degraded := decode(run(0, "restart", "--name", name, "--json"))
 	if degraded.Readiness == "ready" {
 		t.Fatal("held listener became ready")

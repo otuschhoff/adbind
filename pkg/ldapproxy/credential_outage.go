@@ -29,36 +29,36 @@ func credentialOutage(err error) bool {
 		}
 		return true
 	}
+	// Inspect only this layer so a single wrapper cannot skip an aggregate.
 	if failure, ok := err.(*ldap.Error); ok {
-		switch failure.ResultCode {
-		case ldap.LDAPResultBusy, ldap.LDAPResultUnavailable, ldap.LDAPResultTimeLimitExceeded:
-			// A typed inner cause must not be hidden by an unavailable wrapper.
-			if cause := failure.Err; cause != nil {
-				if errors.Unwrap(cause) != nil {
-					return credentialOutage(cause)
-				}
-				var inner *ldap.Error
-				var network net.Error
-				if errors.As(cause, &inner) || errors.As(cause, &network) || errors.Is(cause, context.DeadlineExceeded) {
-					return credentialOutage(cause)
-				}
-				if _, ok := cause.(interface{ Unwrap() []error }); ok {
-					return credentialOutage(cause)
-				}
-			}
-			return true
-		case ldap.ErrorNetwork:
-			return credentialOutage(failure.Err)
-		default:
-			return false
-		}
+		return ldapCredentialOutage(failure)
 	}
 	if cause := errors.Unwrap(err); cause != nil {
 		return credentialOutage(cause)
 	}
-	switch dcrouter.ClassifyError(err) {
-	case dcrouter.FailureTransport, dcrouter.FailureTimeout:
+	kind := dcrouter.ClassifyError(err)
+	return kind == dcrouter.FailureTransport || kind == dcrouter.FailureTimeout || errors.Is(err, io.EOF)
+}
+
+func ldapCredentialOutage(failure *ldap.Error) bool {
+	switch failure.ResultCode {
+	case ldap.LDAPResultBusy, ldap.LDAPResultUnavailable, ldap.LDAPResultTimeLimitExceeded:
+		cause := failure.Err
+		if cause == nil {
+			return true
+		}
+		// A typed inner cause must not be hidden by an unavailable wrapper.
+		var inner *ldap.Error
+		var network net.Error
+		_, aggregate := cause.(interface{ Unwrap() []error })
+		if errors.Unwrap(cause) != nil || errors.As(cause, &inner) || errors.As(cause, &network) ||
+			errors.Is(cause, context.DeadlineExceeded) || aggregate {
+			return credentialOutage(cause)
+		}
 		return true
+	case ldap.ErrorNetwork:
+		return credentialOutage(failure.Err)
+	default:
+		return false
 	}
-	return errors.Is(err, io.EOF)
 }

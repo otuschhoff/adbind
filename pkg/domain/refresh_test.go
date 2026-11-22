@@ -167,7 +167,7 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 				t.Fatal(checkpointErr)
 			}
 			oldDN := "CN=old," + domain.baseDN
-			if saveErr := ldapcache.SaveProjectedEntry(host, ldap.NewEntry(oldDN, map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"old"}}), refreshAttributes); saveErr != nil {
+			if saveErr := ldapcache.SaveProjectedEntry(host, ldap.NewEntry(oldDN, map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"old"}}), refreshProjection()); saveErr != nil {
 				t.Fatal(saveErr)
 			}
 			if scenario == corruptTombstoneIndex {

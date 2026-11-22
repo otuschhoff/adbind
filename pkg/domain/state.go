@@ -196,23 +196,27 @@ func (d *Domain) WaitFor(ctx context.Context, target Target) error {
 		case <-ch:
 			continue
 		case <-ctx.Done():
-			d.stateMu.Lock()
-			waiters := d.targetWaiters[target]
-			for index, waiter := range waiters {
-				if waiter == ch {
-					waiters = append(waiters[:index], waiters[index+1:]...)
-					break
-				}
-			}
-			if len(waiters) == 0 {
-				delete(d.targetWaiters, target)
-			} else {
-				d.targetWaiters[target] = waiters
-			}
-			d.stateMu.Unlock()
+			d.removeTargetWaiter(target, ch)
 			return fmt.Errorf("wait for domain readiness: %w", ctx.Err())
 		}
 	}
+}
+
+func (d *Domain) removeTargetWaiter(target Target, ch chan struct{}) {
+	d.stateMu.Lock()
+	defer d.stateMu.Unlock()
+	waiters := d.targetWaiters[target]
+	for index, waiter := range waiters {
+		if waiter == ch {
+			waiters = append(waiters[:index], waiters[index+1:]...)
+			break
+		}
+	}
+	if len(waiters) == 0 {
+		delete(d.targetWaiters, target)
+		return
+	}
+	d.targetWaiters[target] = waiters
 }
 
 func (d *Domain) setState(state State) {
@@ -323,6 +327,8 @@ func (d *Domain) applyStateSignalLocked(state State) {
 		d.stateKRB = true
 	case StateLDAPOnline:
 		d.stateLDAP = true
+	case StateCreated, StateOnline:
+		// Neither state directly changes a readiness flag.
 	}
 }
 
@@ -473,43 +479,56 @@ func (d *Domain) serviceHealth(role dcrouter.DCRole) dcrouter.HealthSnapshot {
 }
 
 func (d *Domain) applyRuntimeHealth(generation uint64, snapshot dcrouter.HealthSnapshot) {
-	if snapshot.Role == dcrouter.DCRoleLDAP && (snapshot.Status == dcrouter.HealthHealthy || snapshot.Status == dcrouter.HealthDegraded) {
-		d.mu.RLock()
-		connected := false
-		for _, client := range d.dcClients {
-			if client != nil {
-				connected = true
-				break
-			}
-		}
-		d.mu.RUnlock()
-		if !connected {
-			snapshot.Status = dcrouter.HealthUnavailable
-			if snapshot.Reason == dcrouter.FailureNone {
-				snapshot.Reason = dcrouter.FailureUnavailable
-			}
+	snapshot = d.reconcileLDAPRuntimeHealth(snapshot)
+	d.updateState(StateCreated, func() bool {
+		return d.recordRuntimeHealthLocked(generation, snapshot)
+	})
+}
+
+func (d *Domain) reconcileLDAPRuntimeHealth(snapshot dcrouter.HealthSnapshot) dcrouter.HealthSnapshot {
+	ldapOnline := snapshot.Role == dcrouter.DCRoleLDAP &&
+		(snapshot.Status == dcrouter.HealthHealthy || snapshot.Status == dcrouter.HealthDegraded)
+	if ldapOnline && !d.hasConnectedLDAPClient() {
+		snapshot.Status = dcrouter.HealthUnavailable
+		if snapshot.Reason == dcrouter.FailureNone {
+			snapshot.Reason = dcrouter.FailureUnavailable
 		}
 	}
-	d.updateState(StateCreated, func() bool {
-		if d.stateStopped || generation != d.stateGeneration {
-			return false
+	return snapshot
+}
+
+func (d *Domain) recordRuntimeHealthLocked(generation uint64, snapshot dcrouter.HealthSnapshot) bool {
+	if d.stateStopped || generation != d.stateGeneration {
+		return false
+	}
+	if d.runtimeHealth == nil {
+		d.runtimeHealth = make(map[dcrouter.DCRole]dcrouter.HealthSnapshot)
+	}
+	if previous, ok := d.runtimeHealth[snapshot.Role]; ok && previous.Revision > snapshot.Revision {
+		return false
+	}
+	d.runtimeHealth[snapshot.Role] = snapshot
+	online := snapshot.Status == dcrouter.HealthHealthy || snapshot.Status == dcrouter.HealthDegraded
+	switch snapshot.Role {
+	case dcrouter.DCRoleDNS:
+		d.stateDNS = online
+	case dcrouter.DCRoleKRB:
+		d.stateKRB = online
+	case dcrouter.DCRoleLDAP:
+		d.stateLDAP = online
+	case dcrouter.DCRoleNTP, dcrouter.DCRoleReadOnly, dcrouter.DCRoleFSMO:
+		// Only DNS, Kerberos, and LDAP set readiness flags.
+	}
+	return true
+}
+
+func (d *Domain) hasConnectedLDAPClient() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	for _, client := range d.dcClients {
+		if client != nil {
+			return true
 		}
-		if d.runtimeHealth == nil {
-			d.runtimeHealth = make(map[dcrouter.DCRole]dcrouter.HealthSnapshot)
-		}
-		if previous, ok := d.runtimeHealth[snapshot.Role]; ok && previous.Revision > snapshot.Revision {
-			return false
-		}
-		d.runtimeHealth[snapshot.Role] = snapshot
-		online := snapshot.Status == dcrouter.HealthHealthy || snapshot.Status == dcrouter.HealthDegraded
-		switch snapshot.Role {
-		case dcrouter.DCRoleDNS:
-			d.stateDNS = online
-		case dcrouter.DCRoleKRB:
-			d.stateKRB = online
-		case dcrouter.DCRoleLDAP:
-			d.stateLDAP = online
-		}
-		return true
-	})
+	}
+	return false
 }

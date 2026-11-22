@@ -3,7 +3,6 @@
 package server
 
 import (
-	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -18,12 +17,12 @@ func requestSummaryWithProtocol(req *protocol.WinbinddRequest, protocolVersion i
 	b := strings.Builder{}
 
 	b.WriteString("WinbinddRequest {\n")
-	b.WriteString(fmt.Sprintf("  %-11s %d (0x%08x)\n", "Length:", req.Length, req.Length))
-	b.WriteString(fmt.Sprintf("  %-11s %d (%s)\n", "Cmd:", req.Cmd, cmdNameForRequestWithProtocol(req, protocolVersion)))
-	b.WriteString(fmt.Sprintf("  %-11s %d\n", "OrigCmd:", req.OrigCmd))
-	b.WriteString(fmt.Sprintf("  %-11s %d\n", "Pid:", req.Pid))
-	b.WriteString(fmt.Sprintf("  %-11s 0x%08x (%s)\n", "Flags:", req.Flags, formatFlags(req.Flags)))
-	b.WriteString(fmt.Sprintf("  %-11s %d\n", "ExtraLen:", req.ExtraLen))
+	fmt.Fprintf(&b, "  %-11s %d (0x%08x)\n", "Length:", req.Length, req.Length)
+	fmt.Fprintf(&b, "  %-11s %d (%s)\n", "Cmd:", req.Cmd, cmdNameForRequestWithProtocol(req, protocolVersion))
+	fmt.Fprintf(&b, "  %-11s %d\n", "OrigCmd:", req.OrigCmd)
+	fmt.Fprintf(&b, "  %-11s %d\n", "Pid:", req.Pid)
+	fmt.Fprintf(&b, "  %-11s 0x%08x (%s)\n", "Flags:", req.Flags, formatFlags(req.Flags))
+	fmt.Fprintf(&b, "  %-11s %d\n", "ExtraLen:", req.ExtraLen)
 
 	b.WriteString("  Payload:    omitted\n")
 	b.WriteString("}")
@@ -35,60 +34,14 @@ func responseSummary(resp *protocol.WinbinddResponse, respData []byte) string {
 	b := strings.Builder{}
 
 	b.WriteString("WinbinddResponse {\n")
-	b.WriteString(fmt.Sprintf("  %-11s %d (0x%08x)\n", "Length:", resp.Length, resp.Length))
-	b.WriteString(fmt.Sprintf("  %-11s %d (%s)\n", "Result:", resp.Result, resultName(resp.Result)))
-	b.WriteString(fmt.Sprintf("  %-11s %d\n", "ExtraLen:", resp.ExtraLen))
+	fmt.Fprintf(&b, "  %-11s %d (0x%08x)\n", "Length:", resp.Length, resp.Length)
+	fmt.Fprintf(&b, "  %-11s %d (%s)\n", "Result:", resp.Result, resultName(resp.Result))
+	fmt.Fprintf(&b, "  %-11s %d\n", "ExtraLen:", resp.ExtraLen)
 
-	b.WriteString(fmt.Sprintf("  RawLength:  %d\n  Payload:    omitted\n", len(respData)))
+	fmt.Fprintf(&b, "  RawLength:  %d\n  Payload:    omitted\n", len(respData))
 	b.WriteString("}")
 
 	return b.String()
-}
-
-func dumpBytes(data []byte) string {
-	// For passwd responses (1288+ bytes), show more detail
-	if len(data) > 1000 {
-		return fmt.Sprintf("%s...(%d bytes)\n         First 1300 bytes:\n%s",
-			hex.EncodeToString(data[:64]), len(data),
-			hexDumpFormatted(data[:min(1300, len(data))]))
-	}
-	const maxLen = 64
-	if len(data) <= maxLen {
-		return hex.EncodeToString(data)
-	}
-	return fmt.Sprintf("%s...(%d bytes)", hex.EncodeToString(data[:maxLen]), len(data))
-}
-
-func hexDumpFormatted(data []byte) string {
-	var b strings.Builder
-	for i := 0; i < len(data); i += 16 {
-		b.WriteString(fmt.Sprintf("         %04x: ", i))
-		end := min(i+16, len(data))
-		for j := i; j < end; j++ {
-			b.WriteString(fmt.Sprintf("%02x ", data[j]))
-		}
-		// Padding
-		for j := end; j < i+16; j++ {
-			b.WriteString("   ")
-		}
-		b.WriteString(" |")
-		for j := i; j < end; j++ {
-			if data[j] >= 32 && data[j] < 127 {
-				b.WriteByte(data[j])
-			} else {
-				b.WriteByte('.')
-			}
-		}
-		b.WriteString("|\n")
-	}
-	return b.String()
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 func cmdName(cmd uint32) string {
@@ -173,31 +126,21 @@ func cmdNameForRequest(req *protocol.WinbinddRequest) string {
 }
 
 func cmdNameForRequestWithProtocol(req *protocol.WinbinddRequest, protocolVersion int) string {
-	if req != nil && protocolVersion == 31 {
-		if req.Cmd == protocol.WINBINDD_PING {
-			if sidToUIDSideband(req.ExtraData) != "" {
-				return "WINBINDD_SID_TO_UID"
-			}
-		}
+	if req == nil {
+		return "UNKNOWN"
+	}
+	if req.Cmd == protocol.WINBINDD_PING && sidToUIDSideband(req.ExtraData) != "" {
+		return "WINBINDD_SID_TO_UID"
+	}
+	if protocolVersion == 31 {
 		return protocol.Proto31CommandName(req.Cmd)
 	}
 
-	if req != nil && req.Cmd == protocol.WINBINDD_LOOKUPNAME && protocolVersion == 31 {
-		return "WINBINDD_PAM_AUTH"
-	}
-	if req != nil && req.Cmd == protocol.WINBINDD_PING {
-		if sidToUIDSideband(req.ExtraData) != "" {
-			return "WINBINDD_SID_TO_UID"
-		}
-	}
-	if req != nil && req.Cmd == protocol.WINBINDD_ALLOCATE_UID {
+	if req.Cmd == protocol.WINBINDD_ALLOCATE_UID {
 		user := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
 		if user == "" || user == "wbinfo" {
 			return "WINBINDD_NETBIOS_NAME"
 		}
-	}
-	if req == nil {
-		return "UNKNOWN"
 	}
 	return cmdName(req.Cmd)
 }

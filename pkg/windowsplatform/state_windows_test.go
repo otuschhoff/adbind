@@ -53,7 +53,11 @@ func TestPrivateStateExcludesDuplicateOwnersAndLeaksNoHandles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer owner.Close()
+		defer func() {
+			if closeErr := owner.Close(); closeErr != nil {
+				t.Errorf("close state fixture: %v", closeErr)
+			}
+		}()
 		if duplicate, err := windowsplatform.OpenState(root); duplicate != nil || !errors.Is(err, windowsplatform.ErrAlreadyRunning) {
 			t.Fatal("duplicate state owner accepted", err)
 		}

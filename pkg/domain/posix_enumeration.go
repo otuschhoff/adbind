@@ -52,15 +52,9 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 			seenSIDs[sid] = struct{}{}
 		}
 		if class == "user" {
-			if !isEligibleListUserRecord(rec) {
-				return nil
-			}
-			if _, err := ldapattr.POSIXID(entry, "gidNumber"); err != nil {
-				if errors.Is(err, ldapattr.ErrMissingMapping) {
-					logging.Debugf("[DOMAIN] Excluding non-POSIX enumeration entry: %v", err)
-					return nil
-				}
-				return fmt.Errorf("check enumerated user's primary group ID: %w", err)
+			eligible, err := eligibleCachedPOSIXUser(rec, entry)
+			if err != nil || !eligible {
+				return err
 			}
 		}
 		entries = append(entries, entry)
@@ -73,6 +67,21 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 		return nil, found, &ldapattr.MappingError{Attribute: "enumeration", Kind: ldapattr.ErrInvalidMapping}
 	}
 	return entries, found, nil
+}
+
+func eligibleCachedPOSIXUser(rec ldapcache.ObjectRecord, entry *ldap.Entry) (bool, error) {
+	if !isEligibleListUserRecord(rec) {
+		return false, nil
+	}
+	_, err := ldapattr.POSIXID(entry, "gidNumber")
+	if errors.Is(err, ldapattr.ErrMissingMapping) {
+		logging.Debugf("[DOMAIN] Excluding non-POSIX enumeration entry: %v", err)
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check enumerated user's primary group ID: %w", err)
+	}
+	return true, nil
 }
 
 // ListPOSIXUsers is distinct from name-only AD enumeration.

@@ -110,12 +110,12 @@ func (d *Domain) GetQueryController() (identityquery.ControllerInfo, error) {
 			Hostname: strings.TrimSuffix(host, "."), Domain: d.dnsDomain,
 			Forest: forest, DomainGUID: ldapattr.FormatGUID(guids[0]),
 		}
-		serverDNs := root.GetAttributeValues("serverName")
-		if len(serverDNs) > 1 {
+		serverNames := root.GetAttributeValues("serverName")
+		if len(serverNames) > 1 {
 			return identityquery.ControllerInfo{}, errors.New("rootDSE server DN is ambiguous")
 		}
-		if len(serverDNs) == 1 {
-			info.ServerSite, err = queryServerSite(serverDNs[0])
+		if len(serverNames) == 1 {
+			info.ServerSite, err = queryServerSite(serverNames[0])
 			if err != nil {
 				return identityquery.ControllerInfo{}, err
 			}

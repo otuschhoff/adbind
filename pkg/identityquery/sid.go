@@ -37,17 +37,21 @@ type UnixID struct {
 
 const nativeMembershipLimit = 4096
 
-func validAccount(name, sid string, kind int) error {
+func validAccount(name, sid string, kind int) (Kind, error) {
 	if !validName(name) {
-		return failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+		return 0, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
 	}
 	if _, err := ldapattr.CanonicalSID(sid); err != nil {
-		return fmt.Errorf("validate account SID: %w", err)
+		return 0, fmt.Errorf("validate account SID: %w", err)
 	}
-	if kind != int(User) && kind != int(Group) {
-		return failure(Unsupported, ldapattr.ErrInvalidMapping)
+	switch kind {
+	case int(User):
+		return User, nil
+	case int(Group):
+		return Group, nil
+	default:
+		return 0, failure(Unsupported, ldapattr.ErrInvalidMapping)
 	}
-	return nil
 }
 
 func (s *Service) accountSID(view session, sid string) (Account, int, error) {
@@ -58,8 +62,9 @@ func (s *Service) accountSID(view session, sid string) (Account, int, error) {
 	return one(s.all(), func(i int) (Account, error) {
 		backend := view.backends[i]
 		name, kind, err := backend.LookupSID(canonical)
+		var accountKind Kind
 		if err == nil {
-			err = validAccount(name, canonical, kind)
+			accountKind, err = validAccount(name, canonical, kind)
 		}
 		if err == nil {
 			reverse, other, reverseErr := backend.LookupName(name)
@@ -69,7 +74,7 @@ func (s *Service) accountSID(view session, sid string) (Account, int, error) {
 				err = failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
 			}
 		}
-		return Account{Name: name, SID: canonical, Kind: Kind(kind), Domain: s.scopes[i].DNSName}, err
+		return Account{Name: name, SID: canonical, Kind: accountKind, Domain: s.scopes[i].DNSName}, err
 	})
 }
 
@@ -131,14 +136,7 @@ func (s *Service) lookupNameKind(ctx context.Context, name string, expected Kind
 			return Account{}, err
 		}
 		result, owner, err := one(indexes, func(i int) (Account, error) {
-			sid, kind, lookupErr := view.backends[i].LookupName(account)
-			if lookupErr == nil {
-				lookupErr = validAccount(account, sid, kind)
-			}
-			if lookupErr == nil && expected != 0 && Kind(kind) != expected {
-				lookupErr = failure(NotFound, ldapattr.ErrIdentityNotFound)
-			}
-			return Account{Name: account, SID: sid, Kind: Kind(kind), Domain: s.scopes[i].DNSName}, lookupErr
+			return s.accountByName(view, i, account, expected)
 		})
 		if err != nil {
 			return Account{}, err
@@ -154,6 +152,18 @@ func (s *Service) lookupNameKind(ctx context.Context, name string, expected Kind
 	})
 }
 
+func (s *Service) accountByName(view session, index int, name string, expected Kind) (Account, error) {
+	sid, kind, err := view.backends[index].LookupName(name)
+	var accountKind Kind
+	if err == nil {
+		accountKind, err = validAccount(name, sid, kind)
+	}
+	if err == nil && expected != 0 && accountKind != expected {
+		err = failure(NotFound, ldapattr.ErrIdentityNotFound)
+	}
+	return Account{Name: name, SID: sid, Kind: accountKind, Domain: s.scopes[index].DNSName}, err
+}
+
 // UserBySID returns a POSIX user after checking that the SID resolves to a
 // user and that the UID maps back to the same identity.
 func (s *Service) UserBySID(ctx context.Context, sid string) (*ldapattr.UserInfo, error) {
@@ -166,33 +176,37 @@ func (s *Service) UserBySID(ctx context.Context, sid string) (*ldapattr.UserInfo
 			return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
 		}
 		user, err := view.backends[owner].GetUserBySID(account.SID)
-		err = required(err)
-		if err == nil {
-			err = validUser(user)
-		}
 		if err != nil {
+			return nil, required(err)
+		}
+		if err := validUser(user); err != nil {
 			return nil, err
 		}
-		reverse, other, err := s.userID(view, user.UID)
-		err = required(err)
-		if err == nil {
-			err = sameUser(user, reverse, owner, other)
-		}
-		if err != nil {
+		if err := s.checkUserSIDMapping(view, user, account, owner); err != nil {
 			return nil, err
-		}
-		if user.SID != account.SID || !strings.EqualFold(user.Username, account.Name) {
-			return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
-		}
-		if len(s.scopes) > 1 {
-			if _, _, err := s.groupID(view, user.GID); err != nil {
-				return nil, required(err)
-			}
 		}
 		userCopy := *user
 		userCopy.Domain = s.scopes[owner].DNSName
 		return &userCopy, nil
 	})
+}
+
+func (s *Service) checkUserSIDMapping(view session, user *ldapattr.UserInfo, account Account, owner int) error {
+	reverse, other, err := s.userID(view, user.UID)
+	if err != nil {
+		return required(err)
+	}
+	if err := sameUser(user, reverse, owner, other); err != nil {
+		return err
+	}
+	if user.SID != account.SID || !strings.EqualFold(user.Username, account.Name) {
+		return failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+	}
+	if len(s.scopes) > 1 {
+		_, _, err := s.groupID(view, user.GID)
+		return required(err)
+	}
+	return nil
 }
 
 func validID(id UnixID) error {
@@ -283,15 +297,22 @@ func (s *Service) SIDToUnixID(ctx context.Context, sid string, kind Kind) (UnixI
 			return UnixID{}, required(err)
 		}
 		id := UnixID{Value: value, Kind: kind}
-		reverse, other, err := s.unixSID(view, id)
-		if err != nil {
-			return UnixID{}, required(err)
-		}
-		if owner != other || reverse != account.SID {
-			return UnixID{}, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
+		if err := s.checkUnixSIDMapping(view, id, account.SID, owner); err != nil {
+			return UnixID{}, err
 		}
 		return id, nil
 	})
+}
+
+func (s *Service) checkUnixSIDMapping(view session, id UnixID, sid string, owner int) error {
+	reverse, other, err := s.unixSID(view, id)
+	if err != nil {
+		return required(err)
+	}
+	if owner != other || reverse != sid {
+		return failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
+	}
+	return nil
 }
 
 // UnixIDsToSIDs preserves input positions (including duplicates). An empty SID
@@ -334,24 +355,29 @@ func (s *Service) SIDsToUnixIDs(ctx context.Context, sids []string) ([]UnixID, e
 		readCtx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
 		result := make([]UnixID, len(sids))
 		for i, sid := range canonical {
-			account, _, err := s.accountSID(view, sid)
-			if CodeOf(err) == NotFound {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			result[i], err = s.SIDToUnixID(readCtx, sid, account.Kind)
-			if missingUnixMapping(err, account.Kind) {
-				result[i] = UnixID{}
-				continue
-			}
+			var err error
+			result[i], err = s.optionalUnixID(readCtx, view, sid)
 			if err != nil {
 				return nil, err
 			}
 		}
 		return result, nil
 	})
+}
+
+func (s *Service) optionalUnixID(ctx context.Context, view session, sid string) (UnixID, error) {
+	account, _, err := s.accountSID(view, sid)
+	if CodeOf(err) == NotFound {
+		return UnixID{}, nil
+	}
+	if err != nil {
+		return UnixID{}, err
+	}
+	id, err := s.SIDToUnixID(ctx, sid, account.Kind)
+	if missingUnixMapping(err, account.Kind) {
+		return UnixID{}, nil
+	}
+	return id, err
 }
 
 func missingUnixMapping(err error, kind Kind) bool {
@@ -388,26 +414,31 @@ func (s *Service) NativeUserSIDs(ctx context.Context, sid string, domainGroupsOn
 		if err != nil {
 			return nil, required(err)
 		}
-		if len(candidates) > nativeMembershipLimit {
+		return nativeTokenSIDs(account.SID, candidates)
+	})
+}
+
+func nativeTokenSIDs(userSID string, candidates []string) ([]string, error) {
+	if len(candidates) > nativeMembershipLimit {
+		return nil, failure(TooLarge, errors.New("native token exceeds membership limit"))
+	}
+	result := []string{userSID}
+	seen := map[string]bool{userSID: true}
+	for _, candidate := range candidates {
+		canonical, err := ldapattr.CanonicalSID(candidate)
+		if err != nil {
+			return nil, fmt.Errorf("normalize membership SID: %w", err)
+		}
+		if seen[canonical] {
+			continue
+		}
+		if len(result) == nativeMembershipLimit {
 			return nil, failure(TooLarge, errors.New("native token exceeds membership limit"))
 		}
-		result := []string{account.SID}
-		seen := map[string]bool{account.SID: true}
-		for _, candidate := range candidates {
-			canonical, err := ldapattr.CanonicalSID(candidate)
-			if err != nil {
-				return nil, fmt.Errorf("normalize membership SID: %w", err)
-			}
-			if !seen[canonical] {
-				if len(result) == nativeMembershipLimit {
-					return nil, failure(TooLarge, errors.New("native token exceeds membership limit"))
-				}
-				result = append(result, canonical)
-				seen[canonical] = true
-			}
-		}
-		return result, nil
-	})
+		result = append(result, canonical)
+		seen[canonical] = true
+	}
+	return result, nil
 }
 
 // NativeGroups projects the computed nested token onto POSIX group mappings.
@@ -429,25 +460,32 @@ func (s *Service) NativeGroups(ctx context.Context, name string) (*Membership, e
 		}
 		result := &Membership{User: *user, Primary: user.GID}
 		result.User.Domain = s.scopes[owner].DNSName
-		seen := map[uint32]bool{user.GID: true}
-		for _, sid := range sids {
-			if sid == user.SID {
-				continue
-			}
-			id, err := s.SIDToUnixID(readCtx, sid, Group)
-			if missingUnixMapping(err, Group) {
-				continue
-			}
-			if err != nil {
-				return nil, required(err)
-			}
-			if !seen[id.Value] {
-				seen[id.Value] = true
-				result.Supplementary = append(result.Supplementary, id.Value)
-			}
+		if err := s.fillNativeSupplementaryGroups(readCtx, result, sids); err != nil {
+			return nil, err
 		}
 		return result, nil
 	})
+}
+
+func (s *Service) fillNativeSupplementaryGroups(ctx context.Context, result *Membership, sids []string) error {
+	seen := map[uint32]bool{result.Primary: true}
+	for _, sid := range sids {
+		if sid == result.User.SID {
+			continue
+		}
+		id, err := s.SIDToUnixID(ctx, sid, Group)
+		if missingUnixMapping(err, Group) {
+			continue
+		}
+		if err != nil {
+			return required(err)
+		}
+		if !seen[id.Value] {
+			seen[id.Value] = true
+			result.Supplementary = append(result.Supplementary, id.Value)
+		}
+	}
+	return nil
 }
 
 func (s *Service) nativeGroupMembers(view session, group *ldapattr.GroupInfo, owner int) (*ldapattr.GroupInfo, error) {
@@ -472,34 +510,42 @@ func (s *Service) nativeGroupMembers(view session, group *ldapattr.GroupInfo, ow
 	groupCopy.Domain, groupCopy.Members = s.scopes[owner].DNSName, nil
 	seen := make(map[string]bool)
 	for _, sid := range members {
-		canonical, err := ldapattr.CanonicalSID(sid)
+		name, err := s.nativeMemberName(view, sid)
 		if err != nil {
-			return nil, fmt.Errorf("normalize member SID: %w", err)
+			return nil, err
 		}
-		account, memberOwner, err := s.accountSID(view, canonical)
-		if err != nil {
-			return nil, required(err)
-		}
-		if account.Kind != User {
-			return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
-		}
-		user, actualOwner, err := s.userName(view, account.Name+"@"+account.Domain)
-		if err != nil {
-			return nil, required(err)
-		}
-		if actualOwner != memberOwner || user.SID != canonical {
-			return nil, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
-		}
-		name := user.Username
-		if len(s.scopes) > 1 {
-			name += "@" + s.scopes[memberOwner].DNSName
-		}
-		if !seen[strings.ToLower(name)] {
-			seen[strings.ToLower(name)] = true
+		key := strings.ToLower(name)
+		if !seen[key] {
+			seen[key] = true
 			groupCopy.Members = append(groupCopy.Members, name)
 		}
 	}
 	return &groupCopy, nil
+}
+
+func (s *Service) nativeMemberName(view session, sid string) (string, error) {
+	canonical, err := ldapattr.CanonicalSID(sid)
+	if err != nil {
+		return "", fmt.Errorf("normalize member SID: %w", err)
+	}
+	account, memberOwner, err := s.accountSID(view, canonical)
+	if err != nil {
+		return "", required(err)
+	}
+	if account.Kind != User {
+		return "", failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+	}
+	user, actualOwner, err := s.userName(view, account.Name+"@"+account.Domain)
+	if err != nil {
+		return "", required(err)
+	}
+	if actualOwner != memberOwner || user.SID != canonical {
+		return "", failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
+	}
+	if len(s.scopes) > 1 {
+		return user.Username + "@" + s.scopes[memberOwner].DNSName, nil
+	}
+	return user.Username, nil
 }
 
 // NativeGroupByName flattens nested directory membership for NSS records while
@@ -571,26 +617,30 @@ func (s *Service) NativeAliasSIDs(ctx context.Context, domainSID string, members
 		if err != nil {
 			return nil, fmt.Errorf("look up native alias SIDs: %w", err)
 		}
-		if len(candidates) > nativeMembershipLimit {
-			return nil, failure(TooLarge, errors.New("native aliases exceed membership limit"))
-		}
-		var result []string
-		seen := make(map[string]bool)
-		for _, candidate := range candidates {
-			sid, err := ldapattr.CanonicalSID(candidate)
-			if err != nil {
-				return nil, fmt.Errorf("normalize alias SID: %w", err)
-			}
-			if sid[:strings.LastIndexByte(sid, '-')] != info.SID {
-				return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
-			}
-			if !seen[sid] {
-				seen[sid] = true
-				result = append(result, sid)
-			}
-		}
-		return result, nil
+		return nativeAliasesInDomain(info.SID, candidates)
 	})
+}
+
+func nativeAliasesInDomain(domainSID string, candidates []string) ([]string, error) {
+	if len(candidates) > nativeMembershipLimit {
+		return nil, failure(TooLarge, errors.New("native aliases exceed membership limit"))
+	}
+	var result []string
+	seen := make(map[string]bool)
+	for _, candidate := range candidates {
+		sid, err := ldapattr.CanonicalSID(candidate)
+		if err != nil {
+			return nil, fmt.Errorf("normalize alias SID: %w", err)
+		}
+		if sid[:strings.LastIndexByte(sid, '-')] != domainSID {
+			return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+		}
+		if !seen[sid] {
+			seen[sid] = true
+			result = append(result, sid)
+		}
+	}
+	return result, nil
 }
 
 // SIDSetKind selects the membership projection returned by SIDs.
@@ -628,29 +678,33 @@ func (s *Service) SIDs(ctx context.Context, sid string, kind SIDSetKind) ([]stri
 		if err != nil {
 			return nil, required(err)
 		}
-		seen := make(map[string]bool)
-		var result []string
-		if kind == TokenSIDs {
-			result = append(result, account.SID)
-			seen[account.SID] = true
-		}
-		for _, candidate := range candidates {
-			canonical, err := ldapattr.CanonicalSID(candidate)
-			if err != nil {
-				return nil, fmt.Errorf("normalize group membership SID: %w", err)
-			}
-			if kind == AliasSIDs && canonical == account.SID {
-				return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
-			}
-			if kind == DomainGroupSIDs && (canonical == account.SID ||
-				canonical[:strings.LastIndexByte(canonical, '-')] != account.SID[:strings.LastIndexByte(account.SID, '-')]) {
-				continue
-			}
-			if !seen[canonical] {
-				seen[canonical] = true
-				result = append(result, canonical)
-			}
-		}
-		return result, nil
+		return projectSIDs(account.SID, kind, candidates)
 	})
+}
+
+func projectSIDs(userSID string, kind SIDSetKind, candidates []string) ([]string, error) {
+	seen := make(map[string]bool)
+	var result []string
+	if kind == TokenSIDs {
+		result = append(result, userSID)
+		seen[userSID] = true
+	}
+	for _, candidate := range candidates {
+		canonical, err := ldapattr.CanonicalSID(candidate)
+		if err != nil {
+			return nil, fmt.Errorf("normalize group membership SID: %w", err)
+		}
+		if kind == AliasSIDs && canonical == userSID {
+			return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+		}
+		if kind == DomainGroupSIDs && (canonical == userSID ||
+			canonical[:strings.LastIndexByte(canonical, '-')] != userSID[:strings.LastIndexByte(userSID, '-')]) {
+			continue
+		}
+		if !seen[canonical] {
+			seen[canonical] = true
+			result = append(result, canonical)
+		}
+	}
+	return result, nil
 }

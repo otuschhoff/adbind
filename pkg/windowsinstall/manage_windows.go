@@ -116,7 +116,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	}()
 	sid, err := windowsplatform.ServiceSID(name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve installed service SID: %w", err)
 	}
 	reader := nativeInstall{plan: &Plan{Name: name, Paths: paths}, next: installation{SID: sid}}
 	body, err := reader.readManaged(filepath.Join(paths.DataDir, "installation.json"), false)
@@ -144,7 +144,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	}
 	sc, err := service.Config()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read owned service configuration: %w", err)
 	}
 	if sc.Description != owner || sc.BinaryPathName != manifest.Command ||
 		!strings.EqualFold(sc.ServiceStartName, `NT SERVICE\`+name) ||
@@ -220,15 +220,15 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	}
 	shortName, err := os.Hostname()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read managed service host name: %w", err)
 	}
 	cfg, selection, err := cfg.ResolveWindowsPrincipal(shortName, keytabutil.Metadata(kt))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve managed service principal: %w", err)
 	}
 	settings, err := cfg.EffectiveWindowsSettings()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve managed service Windows settings: %w", err)
 	}
 	if settings.Logging.FilePath != paths.LogFile {
 		return nil, errors.New("managed log family differs from the owned log path")
@@ -260,7 +260,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 			return nil, fmt.Errorf("inspect managed directory %s: %w", item.path, openDirectoryErr)
 		}
 		if closeDirectoryErr := dir.Close(); closeDirectoryErr != nil {
-			return nil, closeDirectoryErr
+			return nil, fmt.Errorf("close owned service directory after validation: %w", closeDirectoryErr)
 		}
 		policy := "immutable-service-read"
 		if item.writable {
@@ -271,7 +271,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	recovery := &RecoveryPolicy{}
 	actions, err := service.RecoveryActions()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read managed service recovery actions: %w", err)
 	}
 	for _, action := range actions {
 		kind := "none"
@@ -284,11 +284,11 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	}
 	recovery.ResetSeconds, err = service.ResetPeriod()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read managed service recovery reset period: %w", err)
 	}
 	recovery.OnNonCrashFailures, err = service.RecoveryActionsOnNonCrashFailures()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read managed service non-crash recovery policy: %w", err)
 	}
 	recovery.Command, err = service.RecoveryCommand()
 	if err != nil || recovery.Command != "" {
@@ -296,7 +296,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	}
 	recovery.RebootMessage, err = service.RebootMessage()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read managed service reboot message: %w", err)
 	}
 	view.Recovery = recovery
 	sort.Slice(view.ACLs, func(i, j int) bool { return view.ACLs[i].Path < view.ACLs[j].Path })
@@ -306,11 +306,11 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 func openServiceAccess(name string, access uint32) (*mgr.Service, error) {
 	text, err := windows.UTF16PtrFromString(name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode managed service name: %w", err)
 	}
 	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open service control manager for managed service: %w", err)
 	}
 	handle, openErr := windows.OpenService(scm, text, access)
 	err = errors.Join(openErr, windows.CloseServiceHandle(scm))
@@ -377,7 +377,7 @@ func (s *ownedService) disable(ctx context.Context) error {
 	}
 	if err := windows.ChangeServiceConfig(s.service.Handle, windows.SERVICE_NO_CHANGE, mgr.StartDisabled,
 		windows.SERVICE_NO_CHANGE, nil, nil, nil, nil, nil, nil, nil); err != nil {
-		return err
+		return fmt.Errorf("disable managed service startup: %w", err)
 	}
 	s.base.Startup = "disabled"
 	return nil

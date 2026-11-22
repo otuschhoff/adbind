@@ -421,7 +421,7 @@ func waitFixtureRecordID(t *testing.T, ctx context.Context, source string, want 
 	}
 }
 
-func fixtureRecordID(ctx context.Context, source string, want logging.Event) (id uint64, err error) {
+func fixtureRecordID(ctx context.Context, source string, want logging.Event) (_ uint64, err error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	channel, err := windows.UTF16PtrFromString(logging.EventLogChannel)
@@ -432,22 +432,23 @@ func fixtureRecordID(ctx context.Context, source string, want logging.Event) (id
 	if err != nil {
 		return 0, err
 	}
-	query, _, callErr := evtQuery.Call(0, uintptr(unsafe.Pointer(channel)), uintptr(unsafe.Pointer(xpath)),
+	api := systemEventAPI()
+	query, _, callErr := api.query.Call(0, uintptr(unsafe.Pointer(channel)), uintptr(unsafe.Pointer(xpath)),
 		evtQueryChannelPath|evtQueryReverseDirection)
 	if query == 0 {
 		return 0, nativeError("fixture EvtQuery", callErr)
 	}
-	defer func() { err = errors.Join(err, closeEvent(query)) }()
+	defer func() { err = errors.Join(err, api.closeEvent(query)) }()
 	for range 16 {
-		handle, nextErr := nextEvent(ctx, query, true)
+		handle, nextErr := api.nextEvent(ctx, query, true)
 		if errors.Is(nextErr, errNativePending) {
 			continue
 		}
 		if nextErr != nil || handle == 0 {
 			return 0, nextErr
 		}
-		data, renderErr := renderXML(handle, evtRenderEventXML, maxRenderBytes)
-		if err := errors.Join(renderErr, closeEvent(handle)); err != nil {
+		data, renderErr := api.renderXML(handle, evtRenderEventXML, maxRenderBytes)
+		if err := errors.Join(renderErr, api.closeEvent(handle)); err != nil {
 			return 0, err
 		}
 		event, err := decodeEventXML(data, source)
@@ -477,14 +478,15 @@ func testExistingNativeRetentionGap(t *testing.T, ctx context.Context, source st
 	if err != nil {
 		t.Fatal(err)
 	}
-	open := wevtapi.NewProc("EvtOpenLog")
-	getInfo := wevtapi.NewProc("EvtGetLogInfo")
+	api := systemEventAPI()
+	open := api.dll.NewProc("EvtOpenLog")
+	getInfo := api.dll.NewProc("EvtGetLogInfo")
 	log, _, callErr := open.Call(0, uintptr(unsafe.Pointer(channel)), 1)
 	if log == 0 {
 		t.Fatal(nativeError("EvtOpenLog", callErr))
 	}
 	defer func() {
-		if err := closeEvent(log); err != nil {
+		if err := api.closeEvent(log); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -521,12 +523,13 @@ func testMissingNativeBookmark(t *testing.T, ctx context.Context, source string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	bookmark, _, callErr := evtCreateBookmark.Call(uintptr(unsafe.Pointer(text)))
+	api := systemEventAPI()
+	bookmark, _, callErr := api.createBookmark.Call(uintptr(unsafe.Pointer(text)))
 	if bookmark == 0 {
 		t.Fatal(nativeError("EvtCreateBookmark stale fixture", callErr))
 	}
 	defer func() {
-		if closeErr := closeEvent(bookmark); closeErr != nil {
+		if closeErr := api.closeEvent(bookmark); closeErr != nil {
 			t.Error(closeErr)
 		}
 	}()
@@ -543,7 +546,7 @@ func testMissingNativeBookmark(t *testing.T, ctx context.Context, source string,
 			t.Error(err)
 		}
 	}()
-	subscription, _, callErr := evtSubscribe.Call(0, uintptr(signal), uintptr(unsafe.Pointer(channel)),
+	subscription, _, callErr := api.subscribe.Call(0, uintptr(signal), uintptr(unsafe.Pointer(channel)),
 		uintptr(unsafe.Pointer(xpath)), bookmark, 0, 0, evtSubscribeAfterBookmark|evtSubscribeStrict)
 	if subscription == 0 {
 		if err := subscriptionError(callErr, true); !errors.Is(err, ErrGap) {
@@ -552,7 +555,7 @@ func testMissingNativeBookmark(t *testing.T, ctx context.Context, source string,
 		return
 	}
 	defer func() {
-		if err := closeEvent(subscription); err != nil {
+		if err := api.closeEvent(subscription); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -567,7 +570,7 @@ func testMissingNativeBookmark(t *testing.T, ctx context.Context, source string,
 			}
 			continue
 		}
-		event, err := nextEvent(ctx, subscription, false)
+		event, err := api.nextEvent(ctx, subscription, false)
 		if errors.Is(err, ErrGap) {
 			return
 		}
@@ -575,7 +578,7 @@ func testMissingNativeBookmark(t *testing.T, ctx context.Context, source string,
 			t.Fatal(err)
 		}
 		if event != 0 {
-			if err := closeEvent(event); err != nil {
+			if err := api.closeEvent(event); err != nil {
 				t.Fatal(err)
 			}
 			t.Fatalf("strict subscription accepted missing bookmark record %d", recordID)

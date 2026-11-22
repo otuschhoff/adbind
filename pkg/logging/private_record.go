@@ -55,6 +55,19 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 	}
 	recordMu.Lock()
 	defer recordMu.Unlock()
+	if pruneErr := pruneRecords(dir, prefix); pruneErr != nil {
+		return nil, pruneErr
+	}
+	file, err := os.CreateTemp(dir, prefix+"-"+time.Now().UTC().Format("20060102-150405.000000000")+"-*.log")
+	if err != nil {
+		return nil, fmt.Errorf("create private recording: %w", err)
+	}
+	activeRecords[file.Name()] = true
+	return &PrivateRecord{file: file}, nil
+}
+
+// pruneRecords must run with recordMu held.
+func pruneRecords(dir, prefix string) error {
 	active := 0
 	for path := range activeRecords {
 		if filepath.Dir(path) == dir && strings.HasPrefix(filepath.Base(path), prefix+"-") {
@@ -62,11 +75,11 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 		}
 	}
 	if active >= RecordMaxFiles {
-		return nil, fmt.Errorf("recording limit reached: %d active files", RecordMaxFiles)
+		return fmt.Errorf("recording limit reached: %d active files", RecordMaxFiles)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("list private recordings: %w", err)
+		return fmt.Errorf("list private recordings: %w", err)
 	}
 	var names []string
 	for _, entry := range entries {
@@ -75,30 +88,24 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 		}
 	}
 	sort.Strings(names)
-	for len(names) >= RecordMaxFiles {
-		removed := false
-		for index, name := range names {
-			path := filepath.Join(dir, name)
-			if activeRecords[path] {
-				continue
-			}
-			if removeErr := os.Remove(path); removeErr != nil {
-				return nil, fmt.Errorf("prune inactive private recording: %w", removeErr)
-			}
-			names = append(names[:index], names[index+1:]...)
-			removed = true
+	remove := len(names) - RecordMaxFiles + 1
+	for _, name := range names {
+		if remove <= 0 {
 			break
 		}
-		if !removed {
-			return nil, fmt.Errorf("recording limit reached: %d active files", RecordMaxFiles)
+		path := filepath.Join(dir, name)
+		if activeRecords[path] {
+			continue
 		}
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("prune inactive private recording: %w", err)
+		}
+		remove--
 	}
-	file, err := os.CreateTemp(dir, prefix+"-"+time.Now().UTC().Format("20060102-150405.000000000")+"-*.log")
-	if err != nil {
-		return nil, fmt.Errorf("create private recording: %w", err)
+	if remove > 0 {
+		return fmt.Errorf("recording limit reached: %d active files", RecordMaxFiles)
 	}
-	activeRecords[file.Name()] = true
-	return &PrivateRecord{file: file}, nil
+	return nil
 }
 
 func (record *PrivateRecord) Write(data []byte) (int, error) {

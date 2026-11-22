@@ -81,38 +81,9 @@ func (m *planManager) Observe(ctx context.Context, names []string, load bool) ([
 		}
 		wanted[name] = true
 	}
-	found := make(map[string]UnitObservation, len(names))
-	budget := 0
-	for _, row := range listed {
-		if !wanted[row.Name] {
-			continue
-		}
-		if _, duplicate := found[row.Name]; duplicate || !row.Path.IsValid() {
-			return nil, ErrConflict
-		}
-		u := UnitObservation{Name: row.Name, LoadState: row.LoadState, ActiveState: row.ActiveState, SubState: row.SubState, JobID: row.JobID}
-		if u.LoadState == "loaded" {
-			_, kind, _ := unitTarget(row.Name)
-			if kind == ".mount" {
-				kind = "Mount"
-			} else {
-				kind = "Automount"
-			}
-			var where dbus.Variant
-			if err := m.conn.Object(m.owner, row.Path).CallWithContext(ctx, propertiesInterface+".Get", 0, "org.freedesktop.systemd1."+kind, "Where").Store(&where); err != nil {
-				return nil, &operationError{"read loaded unit mount location", err}
-			}
-			var ok bool
-			u.Where, ok = where.Value().(string)
-			if !ok {
-				return nil, ErrConflict
-			}
-		}
-		budget += len(u.Name) + len(u.LoadState) + len(u.ActiveState) + len(u.SubState) + len(u.Where) + 128
-		if budget > MaxSnapshotBytes {
-			return nil, ErrLimit
-		}
-		found[u.Name] = u
+	found, err := m.observeListed(ctx, wanted, listed)
+	if err != nil {
+		return nil, err
 	}
 	result := make([]UnitObservation, 0, len(names))
 	for _, name := range names {
@@ -129,6 +100,48 @@ func (m *planManager) Observe(ctx context.Context, names []string, load bool) ([
 		return result, &operationError{"finish observing systemd plan units", err}
 	}
 	return result, nil
+}
+
+func (m *planManager) observeListed(ctx context.Context, wanted map[string]bool, listed []systemdListedUnit) (map[string]UnitObservation, error) {
+	found := make(map[string]UnitObservation, len(wanted))
+	budget := 0
+	for _, row := range listed {
+		if !wanted[row.Name] {
+			continue
+		}
+		if _, duplicate := found[row.Name]; duplicate || !row.Path.IsValid() {
+			return nil, ErrConflict
+		}
+		u, err := m.observeListedUnit(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		budget += len(u.Name) + len(u.LoadState) + len(u.ActiveState) + len(u.SubState) + len(u.Where) + 128
+		if budget > MaxSnapshotBytes {
+			return nil, ErrLimit
+		}
+		found[u.Name] = u
+	}
+	return found, nil
+}
+
+func (m *planManager) observeListedUnit(ctx context.Context, row systemdListedUnit) (UnitObservation, error) {
+	u := UnitObservation{Name: row.Name, LoadState: row.LoadState, ActiveState: row.ActiveState, SubState: row.SubState, JobID: row.JobID}
+	if u.LoadState != "loaded" {
+		return u, nil
+	}
+	_, suffix, _ := unitTarget(row.Name)
+	var where dbus.Variant
+	obj := m.conn.Object(m.owner, row.Path)
+	if err := obj.CallWithContext(ctx, propertiesInterface+".Get", 0, mountUnitInterface(suffix), "Where").Store(&where); err != nil {
+		return UnitObservation{}, &operationError{"read loaded unit mount location", err}
+	}
+	target, ok := where.Value().(string)
+	if !ok {
+		return UnitObservation{}, ErrConflict
+	}
+	u.Where = target
+	return u, nil
 }
 
 func (m *planManager) Reload(context.Context) error                 { return ErrUnsupported }

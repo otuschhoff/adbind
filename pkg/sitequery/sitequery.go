@@ -36,7 +36,7 @@ func NewSiteQuery(conn Searcher, baseDN string) *SiteQuery {
 func (sq *SiteQuery) GetClientSiteName() (string, error) {
 	rootEntry, err := sq.domainInfo.GetRootDSE([]string{"msDS-SiteName"})
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read site name from rootDSE: %w", err)
 	}
 
 	site := rootEntry.GetAttributeValue("msDS-SiteName")
@@ -51,12 +51,12 @@ func (sq *SiteQuery) GetClientSiteName() (string, error) {
 func (sq *SiteQuery) ListSites() ([]string, error) {
 	rootEntry, err := sq.domainInfo.GetRootDSE([]string{"configurationNamingContext"})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read site configuration from rootDSE: %w", err)
 	}
 
 	configNC, err := ldapattr.SingleAttribute(rootEntry, "configurationNamingContext")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode site configuration naming context: %w", err)
 	}
 
 	searchBase := "CN=Sites," + configNC
@@ -93,12 +93,12 @@ func (sq *SiteQuery) ListSites() ([]string, error) {
 func (sq *SiteQuery) ListSiteSubnets() ([]sitedetect.SiteSubnet, error) {
 	rootEntry, err := sq.domainInfo.GetRootDSE([]string{"configurationNamingContext"})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read subnet configuration from rootDSE: %w", err)
 	}
 
 	configNC, err := ldapattr.SingleAttribute(rootEntry, "configurationNamingContext")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode subnet configuration naming context: %w", err)
 	}
 
 	searchBase := "CN=Subnets,CN=Sites," + configNC
@@ -138,14 +138,18 @@ func (sq *SiteQuery) DetectClientSiteBySubnet(ip net.IP) (string, error) {
 		return "", err
 	}
 	detector := sitedetect.NewSubnetDetector(subnets)
-	return detector.DetectSite(ip)
+	site, err := detector.DetectSite(ip)
+	if err != nil {
+		return site, fmt.Errorf("match client address to a site subnet: %w", err)
+	}
+	return site, nil
 }
 
 // GetClientSiteWithFallback is the LDAP-only compatibility fallback. ADClient
 // owns the preceding CLDAP attempt. The host/address arguments are retained
 // for source compatibility; this searcher only queries rootDSE msDS-SiteName,
 // which describes the connection endpoint, not necessarily the client's site.
-func (sq *SiteQuery) GetClientSiteWithFallback(_, _ string) (method string, site string, err error) {
+func (sq *SiteQuery) GetClientSiteWithFallback(_, _ string) (string, string, error) {
 	detectedSite, err := sq.GetClientSiteName()
 	if err == nil && detectedSite != "" {
 		return "LDAP", detectedSite, nil

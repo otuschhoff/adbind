@@ -35,9 +35,9 @@ func TestCacheAuthoritativeNotFoundIsShortAndScoped(t *testing.T) {
 		t.Fatal(err, session.calls.Load())
 	}
 	options.generation++
-	b.cachedRead(context.Background(), backendQuery(), nil, nil, options)
-	if session.calls.Load() != 3 {
-		t.Fatal("not-found crossed policy generation")
+	_, err = b.cachedRead(context.Background(), backendQuery(), nil, nil, options)
+	if code, _ := proxyError(err); code != 32 || session.calls.Load() != 3 {
+		t.Fatal("not-found crossed policy generation", err)
 	}
 }
 

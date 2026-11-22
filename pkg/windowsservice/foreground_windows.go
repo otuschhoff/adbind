@@ -26,17 +26,17 @@ func ForegroundSource(path string, override func(*config.Config)) reconfigure.So
 		defer func() { err = errors.Join(err, file.Close()) }()
 		cfg, err := config.LoadConfigPlan(path)
 		if err != nil {
-			return reconfigure.Snapshot{}, err
+			return reconfigure.Snapshot{}, fmt.Errorf("load foreground config plan: %w", err)
 		}
 		if override != nil {
 			override(cfg)
 		}
 		if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
-			return reconfigure.Snapshot{}, credentialBackendErr
+			return reconfigure.Snapshot{}, fmt.Errorf("check foreground credential backend availability: %w", credentialBackendErr)
 		}
 		settings, err := cfg.EffectiveWindowsSettings()
 		if err != nil {
-			return reconfigure.Snapshot{}, err
+			return reconfigure.Snapshot{}, fmt.Errorf("resolve foreground Windows settings: %w", err)
 		}
 		seen := map[string]bool{path: true}
 		for _, path := range []string{
@@ -75,10 +75,10 @@ func RunProxyForeground(ctx context.Context, source reconfigure.Source, opts Ins
 		}
 		settings, err := snapshot.Config.EffectiveWindowsSettings()
 		if err != nil {
-			return reconfigure.Snapshot{}, err
+			return reconfigure.Snapshot{}, fmt.Errorf("resolve foreground proxy settings: %w", err)
 		}
 		if err := settings.CheckRiskAcknowledgments(opts.AcknowledgeAuthRaceRisk, opts.AcknowledgePasswordCacheRisk); err != nil {
-			return reconfigure.Snapshot{}, err
+			return reconfigure.Snapshot{}, fmt.Errorf("check foreground proxy risk acknowledgments: %w", err)
 		}
 		return snapshot, nil
 	}
@@ -90,10 +90,10 @@ func RunProxyForeground(ctx context.Context, source reconfigure.Source, opts Ins
 		return errors.New("foreground source returned no configuration")
 	}
 	if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
-		return err
+		return fmt.Errorf("check foreground proxy runtime support: %w", err)
 	}
 	if err := snapshot.Config.Validate(); err != nil {
-		return err
+		return fmt.Errorf("validate foreground proxy configuration: %w", err)
 	}
 	opts.Generation = 1
 	return RunForeground(ctx, Options{

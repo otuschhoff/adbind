@@ -51,7 +51,7 @@ func TestWithLDAPFailoverNoClients(t *testing.T) {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
 
-	_, gotErr := withLDAPFailover(d, "user lookup for tool", "tool", func(client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
+	_, gotErr := withLDAPFailover(d, "user lookup for tool", "tool", func(_ *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
 		return nil, nil
 	})
 	if gotErr == nil {

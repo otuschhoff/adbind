@@ -18,7 +18,7 @@ func TestWindowsLoggerIgnoresSystemdEnvironmentAndUsesBoundedMirror(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer logger.Close()
+	defer closeLoggingFixture(t, logger)
 	if logger.useJournal || logger.journalEnabled || logger.journalConnected || !logger.useStdout {
 		t.Fatal("Windows logger attempted systemd journal")
 	}
@@ -75,7 +75,7 @@ func TestWindowsActiveLogIsReadableAndRotatesWithReaderOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sink.Close()
+	defer closeLoggingFixture(t, sink)
 	record := fileRecord(t, MaxEventBytes)
 	if writeErr := sink.Write(context.Background(), record); writeErr != nil {
 		t.Fatal(writeErr)
@@ -91,7 +91,7 @@ func TestWindowsActiveLogIsReadableAndRotatesWithReaderOpen(t *testing.T) {
 		t.Fatal("active writer prevented local log inspection", err)
 	}
 	reader := os.NewFile(uintptr(handle), path)
-	defer reader.Close()
+	defer closeLoggingFixture(t, reader)
 	var first [1]byte
 	if _, err := reader.Read(first[:]); err != nil || first[0] != '{' {
 		t.Fatal("active log could not be read", err)

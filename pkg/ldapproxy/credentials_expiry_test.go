@@ -19,9 +19,7 @@ func TestCredentialStoreWipesIdleExpiredSecrets(t *testing.T) {
 	if !ok {
 		t.Fatal("insertion")
 	}
-	store.mu.Lock()
-	secret := store.records[match.token.key].Value.(*credentialRecord).password
-	store.mu.Unlock()
+	secret, _ := retainedCredential(t, store, match.token)
 	// Inspect without invoking lazy expiry: the timer must clear idle secrets.
 	deadline := time.Now().Add(2 * time.Second)
 	for {

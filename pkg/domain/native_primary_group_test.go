@@ -213,7 +213,11 @@ func TestNativeAliasProofSeparatesADDomainAndBuiltinNamespaces(t *testing.T) {
 	if got, err := readNativeAliases(t.Context(), nativeMemberBase, domainSID, []string{alice}, search); err != nil || len(got) != 1 {
 		t.Fatalf("ordinary AD-domain alias proof failed: %v %v", got, err)
 	}
-	directory.aliases[0] = aliasEntry("mis-scoped-builtin", "3001", "-2147483643", directory.objects[alice].DN)
+	member := directory.objects[alice]
+	if member == nil || len(directory.aliases) == 0 {
+		t.Fatal("missing AD-domain alias fixture")
+	}
+	directory.aliases[0] = aliasEntry("mis-scoped-builtin", "3001", "-2147483643", member.DN)
 	if got, err := readNativeAliases(t.Context(), nativeMemberBase, domainSID, []string{alice}, search); got != nil || err == nil {
 		t.Fatalf("BUILTIN flag was accepted as an AD-domain alias: %v %v", got, err)
 	}

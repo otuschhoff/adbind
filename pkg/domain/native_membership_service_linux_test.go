@@ -41,25 +41,28 @@ func (b nativeMembershipDomainBackend) GetDomainSID() (string, error) {
 }
 
 func nativeMembershipFilterMatches(entry *ldap.Entry, filter *ber.Packet) bool {
-	switch filter.Tag {
-	case ldap.FilterAnd:
+	if filter.Tag == ldap.FilterAnd {
 		for _, child := range filter.Children {
 			if !nativeMembershipFilterMatches(entry, child) {
 				return false
 			}
 		}
 		return true
-	case ldap.FilterOr:
+	}
+	if filter.Tag == ldap.FilterOr {
 		for _, child := range filter.Children {
 			if nativeMembershipFilterMatches(entry, child) {
 				return true
 			}
 		}
-	case ldap.FilterNot:
+	}
+	if filter.Tag == ldap.FilterNot {
 		return !nativeMembershipFilterMatches(entry, filter.Children[0])
-	case ldap.FilterPresent:
+	}
+	if filter.Tag == ldap.FilterPresent {
 		return len(entry.GetEqualFoldAttributeValues(filter.Data.String())) != 0
-	case ldap.FilterEqualityMatch:
+	}
+	if filter.Tag == ldap.FilterEqualityMatch {
 		attribute, ok := filter.Children[0].Value.(string)
 		if !ok {
 			return false

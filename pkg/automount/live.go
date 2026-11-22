@@ -56,26 +56,9 @@ func ReadLiveGeneration(ctx context.Context, cfg *config.Config, protectedPaths 
 	}
 	ctx, cancel := context.WithTimeout(ctx, CycleTimeout)
 	defer cancel()
-	server := cfg.LDAP.Server
-	if server == "" {
-		_, records, lookupSRVErr := net.DefaultResolver.LookupSRV(ctx, "ldap", "tcp", cfg.Domain.DNSDomain)
-		if lookupSRVErr != nil {
-			return nil, &operationError{"discover live automount LDAP controller", lookupSRVErr}
-		}
-		if len(records) == 0 || len(records) > 64 {
-			return nil, ErrLimit
-		}
-		for _, record := range records {
-			if record == nil || record.Target == "." || record.Port == 0 {
-				return nil, ErrSession
-			}
-		}
-		slices.SortStableFunc(records, func(a, b *net.SRV) int { return int(a.Priority) - int(b.Priority) })
-		controller := records[0]
-		if controller == nil || controller.Target == "." || controller.Port == 0 {
-			return nil, ErrSession
-		}
-		server = "ldap://" + net.JoinHostPort(strings.TrimSuffix(controller.Target, "."), strconv.Itoa(int(controller.Port)))
+	server, err := liveLDAPServer(ctx, cfg.LDAP.Server, cfg.Domain.DNSDomain)
+	if err != nil {
+		return nil, err
 	}
 	client, err := ldapclient.NewADClientContext(ctx, ldapclient.Config{
 		Server: server, BaseDN: cfg.LDAP.BaseDN, DNSDomain: cfg.Domain.DNSDomain, Domain: cfg.Domain.Name,
@@ -91,6 +74,34 @@ func ReadLiveGeneration(ctx context.Context, cfg *config.Config, protectedPaths 
 	}
 	session := &liveMachineSession{client: client, identity: cfg.Kerberos.Principal}
 	defer session.Close()
+	return compileLiveGeneration(ctx, cfg, session, protectedPaths)
+}
+
+func liveLDAPServer(ctx context.Context, configured, domain string) (string, error) {
+	if configured != "" {
+		return configured, nil
+	}
+	_, records, err := net.DefaultResolver.LookupSRV(ctx, "ldap", "tcp", domain)
+	if err != nil {
+		return "", &operationError{"discover live automount LDAP controller", err}
+	}
+	if len(records) == 0 || len(records) > 64 {
+		return "", ErrLimit
+	}
+	for _, record := range records {
+		if record == nil || record.Target == "." || record.Port == 0 {
+			return "", ErrSession
+		}
+	}
+	slices.SortStableFunc(records, func(a, b *net.SRV) int { return int(a.Priority) - int(b.Priority) })
+	controller := records[0]
+	if controller == nil {
+		return "", ErrSession
+	}
+	return "ldap://" + net.JoinHostPort(strings.TrimSuffix(controller.Target, "."), strconv.Itoa(int(controller.Port))), nil
+}
+
+func compileLiveGeneration(ctx context.Context, cfg *config.Config, session *liveMachineSession, protectedPaths []string) (*Generation, error) {
 	reader, err := NewReader(cfg, func(context.Context) (Session, error) { return heldSession{session}, nil })
 	if err != nil {
 		return nil, err

@@ -33,7 +33,7 @@ type EventLogSink struct {
 // executing provider code or modifying registration.
 func ValidateEventLogMessageFile(path string) (err error) {
 	if pathErr := windowsplatform.ValidateLocalPath(path); pathErr != nil {
-		return pathErr
+		return fmt.Errorf("validate Event Log message file path: %w", pathErr)
 	}
 	if filepath.Clean(path) != path || strings.Contains(path, ";") {
 		return errors.New("Event Log message file requires one canonical local path")
@@ -84,36 +84,15 @@ func InstallEventLogSource(source, messageFile string) (err error) {
 	}
 	key, existed, err := registry.CreateKey(registry.LOCAL_MACHINE, sourceKey(source), registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
-		return err
+		return fmt.Errorf("create Event Log source key: %w", err)
 	}
 	defer func() {
 		if key != 0 {
 			err = errors.Join(err, key.Close())
 		}
 	}()
-	var previous string
 	if existed {
-		if ownerErr := ownedSource(key); ownerErr != nil {
-			return ownerErr
-		}
-		var kind uint32
-		previous, kind, err = key.GetStringValue("EventMessageFile")
-		if err != nil || kind != registry.SZ {
-			return errors.Join(errors.New("owned Event Log source has invalid message-file metadata"), err)
-		}
-		types, kind, err := key.GetIntegerValue("TypesSupported")
-		if err != nil || kind != registry.DWORD || types != 7 {
-			return errors.Join(errors.New("owned Event Log source has invalid severity metadata"), err)
-		}
-		if strings.EqualFold(previous, messageFile) {
-			return nil
-		}
-		// An owned update changes only the message-file value, leaving source
-		// identity and host/channel policy intact.
-		if err := key.SetStringValue("EventMessageFile", messageFile); err != nil {
-			return errors.Join(err, key.SetStringValue("EventMessageFile", previous))
-		}
-		return nil
+		return updateOwnedEventLogSource(key, messageFile)
 	}
 	rollback := func(cause error) error {
 		closeErr := key.Close()
@@ -121,10 +100,10 @@ func InstallEventLogSource(source, messageFile string) (err error) {
 		return errors.Join(cause, closeErr, registry.DeleteKey(registry.LOCAL_MACHINE, sourceKey(source)))
 	}
 	for _, write := range []func() error{
-		func() error { return key.SetStringValue("EventMessageFile", messageFile) },
-		func() error { return key.SetDWordValue("TypesSupported", 7) },
-		func() error { return key.SetStringValue("AdbindOwner", sourceOwner) },
-		func() error { return key.SetDWordValue("AdbindSchemaVersion", 1) },
+		eventLogRegistryValue("EventMessageFile", key.SetStringValue, messageFile),
+		eventLogRegistryValue("TypesSupported", key.SetDWordValue, uint32(7)),
+		eventLogRegistryValue("AdbindOwner", key.SetStringValue, sourceOwner),
+		eventLogRegistryValue("AdbindSchemaVersion", key.SetDWordValue, uint32(1)),
 	} {
 		if err := write(); err != nil {
 			return rollback(err)
@@ -133,10 +112,42 @@ func InstallEventLogSource(source, messageFile string) (err error) {
 	return nil
 }
 
+func eventLogRegistryValue[T string | uint32](name string, set func(string, T) error, value T) func() error {
+	return func() error {
+		if err := set(name, value); err != nil {
+			return fmt.Errorf("write Event Log source value %s: %w", name, err)
+		}
+		return nil
+	}
+}
+
+func updateOwnedEventLogSource(key registry.Key, messageFile string) error {
+	if err := ownedSource(key); err != nil {
+		return err
+	}
+	previous, kind, err := key.GetStringValue("EventMessageFile")
+	if err != nil || kind != registry.SZ {
+		return errors.Join(errors.New("owned Event Log source has invalid message-file metadata"), err)
+	}
+	types, kind, err := key.GetIntegerValue("TypesSupported")
+	if err != nil || kind != registry.DWORD || types != 7 {
+		return errors.Join(errors.New("owned Event Log source has invalid severity metadata"), err)
+	}
+	if strings.EqualFold(previous, messageFile) {
+		return nil
+	}
+	// An owned update changes only the message-file value, leaving source
+	// identity and host/channel policy intact.
+	if err := key.SetStringValue("EventMessageFile", messageFile); err != nil {
+		return errors.Join(err, key.SetStringValue("EventMessageFile", previous))
+	}
+	return nil
+}
+
 // RemoveEventLogSource deletes only an adbind-owned source registration.
 // It requires an elevated process and does not clear existing channel entries.
-func RemoveEventLogSource(source string) (err error) {
-	source, err = eventSource(source)
+func RemoveEventLogSource(source string) error {
+	source, err := eventSource(source)
 	if err != nil {
 		return err
 	}
@@ -145,14 +156,17 @@ func RemoveEventLogSource(source string) (err error) {
 	}
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, sourceKey(source), registry.QUERY_VALUE)
 	if err != nil {
-		return err
+		return fmt.Errorf("open Event Log source key for removal: %w", err)
 	}
 	err = ownedSource(key)
 	err = errors.Join(err, key.Close())
 	if err != nil {
 		return err
 	}
-	return registry.DeleteKey(registry.LOCAL_MACHINE, sourceKey(source))
+	if err := registry.DeleteKey(registry.LOCAL_MACHINE, sourceKey(source)); err != nil {
+		return fmt.Errorf("delete Event Log source key: %w", err)
+	}
+	return nil
 }
 
 // InspectEventLogSource validates source ownership, message resources, and
@@ -165,7 +179,7 @@ func InspectEventLogSource(source string) (_ EventLogSourceInfo, err error) {
 	}
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, sourceKey(source), registry.QUERY_VALUE)
 	if err != nil {
-		return EventLogSourceInfo{}, err
+		return EventLogSourceInfo{}, fmt.Errorf("open Event Log source key: %w", err)
 	}
 	defer func() { err = errors.Join(err, key.Close()) }()
 	if ownerErr := ownedSource(key); ownerErr != nil {
@@ -184,21 +198,22 @@ func InspectEventLogSource(source string) (_ EventLogSourceInfo, err error) {
 	}
 	channel, err := registry.OpenKey(registry.LOCAL_MACHINE, applicationKey, registry.QUERY_VALUE)
 	if err != nil {
-		return EventLogSourceInfo{}, err
+		return EventLogSourceInfo{}, fmt.Errorf("open Application Event Log channel key: %w", err)
 	}
 	defer func() { err = errors.Join(err, channel.Close()) }()
 	capacity, _, err := channel.GetIntegerValue("MaxSize")
 	if err != nil {
-		return EventLogSourceInfo{}, err
+		return EventLogSourceInfo{}, fmt.Errorf("read Event Log channel capacity: %w", err)
 	}
 	retention, _, err := channel.GetIntegerValue("Retention")
 	if err != nil {
-		return EventLogSourceInfo{}, err
+		return EventLogSourceInfo{}, fmt.Errorf("read Event Log channel retention: %w", err)
 	}
 	policy := "overwrite_older_than_retention"
-	if retention == 0 {
+	switch retention {
+	case 0:
 		policy = "overwrite_as_needed"
-	} else if retention == 0xffffffff {
+	case 0xffffffff:
 		policy = "never_overwrite"
 	}
 	return EventLogSourceInfo{
@@ -217,11 +232,11 @@ func NewEventLogSink(opts EventLogOptions) (*EventLogSink, error) {
 	}
 	source, err := windows.UTF16PtrFromString(info.Source)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode Event Log source: %w", err)
 	}
 	handle, err := windows.RegisterEventSource(nil, source)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("register Event Log write handle: %w", err)
 	}
 	sink := &EventLogSink{source: info.Source, handle: handle}
 	sink.connected.Store(true)
@@ -241,7 +256,7 @@ func (s *EventLogSink) Write(ctx context.Context, record Record) error {
 		return os.ErrClosed
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("write Event Log record: %w", err)
 	}
 	bounded, err := eventLogRecord(record)
 	if err != nil {
@@ -254,17 +269,17 @@ func (s *EventLogSink) Write(ctx context.Context, record Record) error {
 	if s.handle == 0 {
 		sourcePointer, pointerErr := windows.UTF16PtrFromString(s.source)
 		if pointerErr != nil {
-			return pointerErr
+			return fmt.Errorf("encode Event Log source: %w", pointerErr)
 		}
 		s.handle, err = windows.RegisterEventSource(nil, sourcePointer)
 		if err != nil {
-			return err
+			return fmt.Errorf("reopen Event Log write handle: %w", err)
 		}
 		s.connected.Store(true)
 	}
 	message, err := windows.UTF16PtrFromString(strings.TrimSuffix(bounded.Line, "\n"))
 	if err != nil {
-		return err
+		return fmt.Errorf("encode Event Log record: %w", err)
 	}
 	err = windows.ReportEvent(s.handle, kind, 0, bounded.Event.ID, 0, 1, 0, &message, nil)
 	if err == nil {
@@ -288,5 +303,8 @@ func (s *EventLogSink) Close() error {
 	}
 	err := windows.DeregisterEventSource(s.handle)
 	s.handle = 0
-	return err
+	if err != nil {
+		return fmt.Errorf("close Event Log write handle: %w", err)
+	}
+	return nil
 }

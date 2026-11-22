@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"path/filepath"
 	"slices"
@@ -79,7 +80,7 @@ func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomi
 			return
 		}
 		idValue, ok := packet.Children[0].Value.(int64)
-		if !ok {
+		if !ok || idValue <= 0 || idValue > math.MaxInt32 {
 			t.Error("invalid message id")
 			return
 		}
@@ -105,7 +106,7 @@ func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomi
 		}
 		binds.Add(1)
 		bindID, ok := bind.Children[0].Value.(int64)
-		if !ok {
+		if !ok || bindID <= 0 || bindID > math.MaxInt32 {
 			t.Error("invalid bind message id")
 			return
 		}
@@ -131,7 +132,7 @@ func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomi
 		response := successfulEntry("visible")
 		response.Entries[0].Attributes[0].ByteValues = [][]byte{[]byte("visible")}
 		requestID, ok := request.Children[0].Value.(int64)
-		if !ok {
+		if !ok || requestID <= 0 || requestID > math.MaxInt32 {
 			t.Error("invalid search message id")
 			return
 		}

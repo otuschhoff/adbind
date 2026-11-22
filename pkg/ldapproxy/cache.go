@@ -193,7 +193,7 @@ func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, 
 		return b.authorizedRead(ctx, q, user, pinned, options.work)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start cached LDAP read: %w", err)
 	}
 	scope, generation, directoryRevision, err := b.cacheScope(options, user)
 	if err != nil {
@@ -248,7 +248,7 @@ func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, 
 			}
 		}
 		if workerErr := worker.Err(); workerErr != nil {
-			return nil, workerErr
+			return nil, fmt.Errorf("fill LDAP query cache: %w", workerErr)
 		}
 		current, currentGeneration, currentDirectoryRevision, scopeErr := b.cacheScope(options, user)
 		if scopeErr != nil || current != scope || currentGeneration != generation {
@@ -270,10 +270,10 @@ func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, 
 		b.cacheShared.Add(1)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve LDAP query cache miss: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("finish cached LDAP read: %w", err)
 	}
 	snapshot, ok := value.(ldapcache.QuerySnapshot)
 	if !ok {
@@ -284,7 +284,7 @@ func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, 
 
 func (b *Backend) checkedCachedResult(ctx context.Context, scope [32]byte, options cacheOptions, user *authorization, snapshot ldapcache.QuerySnapshot) (*readResult, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate cached LDAP result: %w", err)
 	}
 	current, _, _, err := b.cacheScope(options, user)
 	if err != nil || current != scope || b.cache.Revision() != snapshot.Revision {

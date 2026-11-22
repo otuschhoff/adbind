@@ -24,19 +24,11 @@ func verifyCredentials(ctx context.Context, path string) (err error) {
 	}
 	defer func() { err = errors.Join(err, unix.Close(fd)) }()
 	parts := strings.Split(path[1:], "/")
-	for i, part := range parts {
+	for _, part := range parts {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("inspect credential path components: %w", err)
 		}
-		var parent unix.Stat_t
-		if err := unix.Fstat(fd, &parent); err != nil {
-			return fmt.Errorf("inspect credential parent directory: %w", err)
-		}
-		var fs unix.Statfs_t
-		if err := unix.Fstatfs(fd, &fs); err != nil {
-			return fmt.Errorf("identify credential parent filesystem: %w", err)
-		}
-		if err := credentialDirectory(parent, fs); err != nil {
+		if err := inspectCredentialParent(fd); err != nil {
 			return err
 		}
 		next, err := unix.Openat(fd, part, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -48,17 +40,24 @@ func verifyCredentials(ctx context.Context, path string) (err error) {
 		if closeErr != nil {
 			return fmt.Errorf("close credential parent directory: %w", closeErr)
 		}
-		if i == len(parts)-1 {
-			var stat unix.Stat_t
-			if err := unix.Fstat(fd, &stat); err != nil {
-				return fmt.Errorf("inspect credential file metadata: %w", err)
-			}
-			if err := credentialFile(stat); err != nil {
-				return err
-			}
-		}
 	}
-	return nil
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return fmt.Errorf("inspect credential file metadata: %w", err)
+	}
+	return credentialFile(stat)
+}
+
+func inspectCredentialParent(fd int) error {
+	var parent unix.Stat_t
+	if err := unix.Fstat(fd, &parent); err != nil {
+		return fmt.Errorf("inspect credential parent directory: %w", err)
+	}
+	var fs unix.Statfs_t
+	if err := unix.Fstatfs(fd, &fs); err != nil {
+		return fmt.Errorf("identify credential parent filesystem: %w", err)
+	}
+	return credentialDirectory(parent, fs)
 }
 
 func credentialDirectory(stat unix.Stat_t, fs unix.Statfs_t) error {

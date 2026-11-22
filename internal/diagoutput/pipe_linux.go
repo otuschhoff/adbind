@@ -41,12 +41,12 @@ func openPipe(out io.Writer) (diagnosticPipe, error) {
 	}
 	raw, err := f.SyscallConn()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("access inherited diagnostic descriptor: %w", err)
 	}
 	var pipe *os.File
 	var openErr error
 	if err := raw.Control(func(fd uintptr) { pipe, openErr = reopenPipe(int(fd)) }); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("inspect inherited diagnostic descriptor: %w", err)
 	}
 	if pipe == nil {
 		return nil, openErr

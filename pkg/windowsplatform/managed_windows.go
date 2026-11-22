@@ -25,14 +25,14 @@ func ServiceSID(name string) (string, error) {
 	}
 	text, err := windows.NewNTUnicodeString(name)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("encode service name: %w", err)
 	}
 	buffer := make([]byte, 68)
 	size := uint32(len(buffer))
 	status, _, _ := windows.NewLazySystemDLL("ntdll.dll").NewProc("RtlCreateServiceSid").Call(
 		uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&size)))
 	if status != 0 {
-		return "", windows.NTStatus(status)
+		return "", fmt.Errorf("derive service SID: %w", windows.NTStatus(status))
 	}
 	sid := (*windows.SID)(unsafe.Pointer(&buffer[0]))
 	if !sid.IsValid() {
@@ -75,7 +75,7 @@ func ValidateManagedHandle(handle windows.Handle, sid string, directory, writabl
 func validateManagedHandle(handle windows.Handle, sid string, directory, writable, executable bool) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
-		return err
+		return fmt.Errorf("query managed object attributes: %w", err)
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
 		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory ||
@@ -88,7 +88,7 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 	}
 	actual, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
-		return err
+		return fmt.Errorf("read managed object security descriptor: %w", err)
 	}
 	owner, _, err := actual.Owner()
 	if err != nil || owner == nil || owner.String() != "S-1-5-32-544" && owner.String() != "S-1-5-18" {
@@ -100,11 +100,11 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 	}
 	acl, _, err := actual.DACL()
 	if err != nil {
-		return err
+		return fmt.Errorf("read managed object DACL: %w", err)
 	}
 	expected, _, err := want.DACL()
 	if err != nil {
-		return err
+		return fmt.Errorf("read expected managed object DACL: %w", err)
 	}
 	if acl == nil || acl.AceCount != expected.AceCount {
 		return errors.New("managed DACL must contain exactly the expected explicit grants")
@@ -113,7 +113,7 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 	for i := uint32(0); i < uint32(expected.AceCount); i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(acl, i, &ace); err != nil {
-			return err
+			return fmt.Errorf("read managed object ACE: %w", err)
 		}
 		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
 			return errors.New("managed DACL contains an unexpected ACE")
@@ -127,7 +127,7 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 		for j := uint32(0); j < uint32(expected.AceCount); j++ {
 			var other *windows.ACCESS_ALLOWED_ACE
 			if err := windows.GetAce(expected, j, &other); err != nil {
-				return err
+				return fmt.Errorf("read expected managed object ACE: %w", err)
 			}
 			otherSID := (*windows.SID)(unsafe.Pointer(&other.SidStart))
 			matched = matched || identity.Equals(otherSID) && ace.Mask == other.Mask && ace.Header.AceFlags == other.Header.AceFlags
@@ -165,13 +165,13 @@ func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDi
 	clean := filepath.Clean(path)
 	root, err := windows.UTF16PtrFromString(clean[:3])
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("encode managed directory volume root: %w", err)
 	}
 	handle, err := windows.CreateFile(root, windows.FILE_READ_ATTRIBUTES|windows.READ_CONTROL|windows.SYNCHRONIZE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("open managed directory volume root: %w", err)
 	}
 	dir := &ManagedDirectory{handles: []windows.Handle{handle}, sid: sid}
 	defer func() {
@@ -185,7 +185,7 @@ func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDi
 		current = filepath.Join(current, part)
 		name, nameErr := windows.NewNTUnicodeString(part)
 		if nameErr != nil {
-			return nil, created, nameErr
+			return nil, created, fmt.Errorf("encode managed directory component: %w", nameErr)
 		}
 		attributes := windows.OBJECT_ATTRIBUTES{
 			Length:        uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
@@ -202,7 +202,7 @@ func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDi
 			&attributes, &status, nil, windows.FILE_ATTRIBUTE_DIRECTORY, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
 			disposition, windows.FILE_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
 		if openErr != nil {
-			return nil, created, openErr
+			return nil, created, fmt.Errorf("open managed directory component: %w", openErr)
 		}
 		dir.handles = append(dir.handles, next)
 		if status.Information == 2 { // FILE_CREATED
@@ -210,7 +210,7 @@ func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDi
 		}
 		var info windows.ByHandleFileInformation
 		if err := windows.GetFileInformationByHandle(next, &info); err != nil {
-			return nil, created, err
+			return nil, created, fmt.Errorf("query managed directory component attributes: %w", err)
 		}
 		if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 			return nil, created, errors.New("managed directory traversal encountered a reparse point")
@@ -251,7 +251,7 @@ func (d *ManagedDirectory) openFile(name string, create, writable, executable bo
 	}
 	text, err := windows.NewNTUnicodeString(name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode managed file name: %w", err)
 	}
 	attributes := windows.OBJECT_ATTRIBUTES{
 		Length:        uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
@@ -270,7 +270,7 @@ func (d *ManagedDirectory) openFile(name string, create, writable, executable bo
 	err = windows.NtCreateFile(&handle, access, &attributes, &status, nil, windows.FILE_ATTRIBUTE_NORMAL,
 		windows.FILE_SHARE_READ, disposition, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open managed file: %w", err)
 	}
 	if err := validateManagedHandle(handle, d.sid, false, writable, executable); err != nil {
 		return nil, errors.Join(err, windows.CloseHandle(handle))

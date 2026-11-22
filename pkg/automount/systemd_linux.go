@@ -5,6 +5,7 @@ package automount
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"strconv"
@@ -31,7 +32,7 @@ type systemdListedUnit struct {
 
 // ReadSystemd performs only Properties.Get/GetAll and ListUnits. It does not
 // LoadUnit (even for absent units), reload, enable, start, stop or subscribe.
-func ReadSystemd(ctx context.Context) (view *SystemdView, err error) {
+func ReadSystemd(ctx context.Context) (*SystemdView, error) {
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	if contextErr := ctx.Err(); contextErr != nil {
@@ -41,13 +42,11 @@ func ReadSystemd(ctx context.Context) (view *SystemdView, err error) {
 	if err != nil {
 		return nil, &operationError{"connect to systemd system bus", err}
 	}
-	defer func() {
-		err = errors.Join(err, conn.Close())
-		if err != nil {
-			view = nil
-		}
-	}()
-	return readSystemdFromBus(ctx, conn)
+	view, readErr := readSystemdFromBus(ctx, conn)
+	if err := errors.Join(readErr, conn.Close()); err != nil {
+		return nil, err
+	}
+	return view, nil
 }
 
 // godbus's address-based dial does not apply context until after connecting.
@@ -61,7 +60,11 @@ func connectInspectionBus(ctx context.Context, socket string) (*dbus.Conn, error
 	if err != nil {
 		return nil, errors.Join(err, transport.Close())
 	}
-	context.AfterFunc(ctx, func() { conn.Close() })
+	context.AfterFunc(ctx, func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			slog.DebugContext(ctx, "close canceled systemd inspection connection", "error", closeErr)
+		}
+	})
 	err = conn.Auth([]dbus.Auth{dbus.AuthExternal(strconv.Itoa(os.Getuid()))})
 	if err == nil {
 		err = conn.Hello()
@@ -90,6 +93,15 @@ func readSystemdFromBus(ctx context.Context, conn *dbus.Conn) (*SystemdView, err
 		}
 		budget += len(p) + 16
 	}
+	units, err := inspectSystemdUnits(ctx, conn, manager, budget)
+	if err != nil {
+		return nil, err
+	}
+	view.Units = units
+	return view, nil
+}
+
+func inspectSystemdUnits(ctx context.Context, conn *dbus.Conn, manager dbus.BusObject, budget int) ([]SystemdUnit, error) {
 	var listed []systemdListedUnit
 	if err := manager.CallWithContext(ctx, systemdManagerInterface+".ListUnits", 0).Store(&listed); err != nil {
 		return nil, &operationError{"list loaded systemd units", err}
@@ -97,6 +109,7 @@ func readSystemdFromBus(ctx context.Context, conn *dbus.Conn) (*SystemdView, err
 	if len(listed) > MaxInspectionUnits {
 		return nil, ErrLimit
 	}
+	var units []SystemdUnit
 	for _, row := range listed {
 		if err := ctx.Err(); err != nil {
 			return nil, &operationError{"inspect listed systemd units", err}
@@ -104,46 +117,60 @@ func readSystemdFromBus(ctx context.Context, conn *dbus.Conn) (*SystemdView, err
 		if !strings.HasSuffix(row.Name, ".mount") && !strings.HasSuffix(row.Name, ".automount") {
 			continue
 		}
-		if _, _, valid := unitTarget(row.Name); !valid || !row.Path.IsValid() {
-			return nil, errors.New("invalid systemd mount inventory")
-		}
-		obj := conn.Object(systemdBusName, row.Path)
-		var properties map[string]dbus.Variant
-		if err := obj.CallWithContext(ctx, propertiesInterface+".GetAll", 0, "org.freedesktop.systemd1.Unit").Store(&properties); err != nil {
-			return nil, &operationError{"read effective systemd unit properties", err}
-		}
-		fragment, fragmentOK := properties["FragmentPath"].Value().(string)
-		load, loadOK := properties["LoadState"].Value().(string)
-		dropins, dropinsOK := properties["DropInPaths"].Value().([]string)
-		if !fragmentOK || !loadOK || !dropinsOK || len(dropins) > MaxInspectionEntries {
-			return nil, errors.New("invalid effective systemd unit properties")
-		}
-		u := SystemdUnit{Name: row.Name, LoadState: load, FragmentPath: fragment, DropInPaths: dropins}
-		if load == "loaded" {
-			kind := "Mount"
-			if strings.HasSuffix(row.Name, ".automount") {
-				kind = "Automount"
-			}
-			var where dbus.Variant
-			if err := obj.CallWithContext(ctx, propertiesInterface+".Get", 0, "org.freedesktop.systemd1."+kind, "Where").Store(&where); err != nil {
-				return nil, &operationError{"read effective systemd mount target", err}
-			}
-			u.Where, ok = where.Value().(string)
-			if !ok || u.Where == "" {
-				return nil, errors.New("invalid systemd mount target property")
-			}
+		u, err := inspectSystemdUnit(ctx, conn, row)
+		if err != nil {
+			return nil, err
 		}
 		budget += len(u.Name) + len(u.Where) + len(u.LoadState) + len(u.FragmentPath) + 128
-		for _, d := range dropins {
+		for _, d := range u.DropInPaths {
 			budget += len(d) + 16
 		}
 		if budget > MaxSnapshotBytes {
 			return nil, ErrLimit
 		}
-		view.Units = append(view.Units, u)
+		units = append(units, u)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, &operationError{"finish systemd inspection", err}
 	}
-	return view, nil
+	return units, nil
+}
+
+func inspectSystemdUnit(ctx context.Context, conn *dbus.Conn, row systemdListedUnit) (SystemdUnit, error) {
+	_, suffix, valid := unitTarget(row.Name)
+	if !valid || !row.Path.IsValid() {
+		return SystemdUnit{}, errors.New("invalid systemd mount inventory")
+	}
+	obj := conn.Object(systemdBusName, row.Path)
+	var properties map[string]dbus.Variant
+	if err := obj.CallWithContext(ctx, propertiesInterface+".GetAll", 0, "org.freedesktop.systemd1.Unit").Store(&properties); err != nil {
+		return SystemdUnit{}, &operationError{"read effective systemd unit properties", err}
+	}
+	fragment, fragmentOK := properties["FragmentPath"].Value().(string)
+	load, loadOK := properties["LoadState"].Value().(string)
+	dropins, dropinsOK := properties["DropInPaths"].Value().([]string)
+	if !fragmentOK || !loadOK || !dropinsOK || len(dropins) > MaxInspectionEntries {
+		return SystemdUnit{}, errors.New("invalid effective systemd unit properties")
+	}
+	u := SystemdUnit{Name: row.Name, LoadState: load, FragmentPath: fragment, DropInPaths: dropins}
+	if load != "loaded" {
+		return u, nil
+	}
+	var where dbus.Variant
+	if err := obj.CallWithContext(ctx, propertiesInterface+".Get", 0, mountUnitInterface(suffix), "Where").Store(&where); err != nil {
+		return SystemdUnit{}, &operationError{"read effective systemd mount target", err}
+	}
+	target, ok := where.Value().(string)
+	if !ok || target == "" {
+		return SystemdUnit{}, errors.New("invalid systemd mount target property")
+	}
+	u.Where = target
+	return u, nil
+}
+
+func mountUnitInterface(suffix string) string {
+	if suffix == ".automount" {
+		return "org.freedesktop.systemd1.Automount"
+	}
+	return "org.freedesktop.systemd1.Mount"
 }

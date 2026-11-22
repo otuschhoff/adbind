@@ -211,41 +211,48 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 		i.setDNGID(rec.DN, gid)
 	}
 
-	isUser := containsFold(objClasses, "user")
-	isGroup := containsFold(objClasses, "group")
 	canonicalSID := normalizeSIDKey(firstNonEmpty(attrs["objectsid"]))
-	if isUser {
-		i.set(idxUserSAMPrefix, sam, rec.DN)
-		i.setUserSID(canonicalSID, rec.DN)
-		if uid := recordPOSIXIDHint(rec, "uidNumber"); uid != 0 {
-			i.setUserUID(uid, rec.DN)
-		}
-		if isEligibleListUserRecord(rec) {
-			i.setListUserSAM(sam, rec.DN)
-		} else {
-			i.clearListUserSAM(sam)
-		}
+	if containsFold(objClasses, "user") {
+		i.indexUserRecord(rec, sam, canonicalSID)
 	}
-	if isGroup {
-		i.set(idxGroupSAMPrefix, sam, rec.DN)
-		i.setGroupSID(canonicalSID, rec.DN)
-		if gid := recordPOSIXIDHint(rec, "gidNumber"); gid != 0 {
-			members := attrs["member"]
-			if memberUIDs := attrs["memberuid"]; len(memberUIDs) > 0 {
-				members = memberUIDs
-			} else if sfuMemberUIDs := attrs["mssfu30memberuid"]; len(sfuMemberUIDs) > 0 {
-				members = sfuMemberUIDs
-			}
-			i.setGroupSAMGID(sam, gid)
-			i.setGroupGID(gid, rec.DN)
-			i.setGroupSummaryByGID(gid, sam, members, rec.DN)
-		}
-		if isEligibleListGroupRecord(rec) {
-			i.setListGroupSAM(sam, rec.DN)
-		} else {
-			i.clearListGroupSAM(sam)
-		}
+	if containsFold(objClasses, "group") {
+		i.indexGroupRecord(rec, sam, canonicalSID)
 	}
+}
+
+func (i *index) indexUserRecord(rec ldapcache.ObjectRecord, sam, sid string) {
+	i.set(idxUserSAMPrefix, sam, rec.DN)
+	i.setUserSID(sid, rec.DN)
+	if uid := recordPOSIXIDHint(rec, "uidNumber"); uid != 0 {
+		i.setUserUID(uid, rec.DN)
+	}
+	if isEligibleListUserRecord(rec) {
+		i.setListUserSAM(sam, rec.DN)
+		return
+	}
+	i.clearListUserSAM(sam)
+}
+
+func (i *index) indexGroupRecord(rec ldapcache.ObjectRecord, sam, sid string) {
+	i.set(idxGroupSAMPrefix, sam, rec.DN)
+	i.setGroupSID(sid, rec.DN)
+	if gid := recordPOSIXIDHint(rec, "gidNumber"); gid != 0 {
+		members := rec.Attributes["member"]
+		switch {
+		case len(rec.Attributes["memberuid"]) != 0:
+			members = rec.Attributes["memberuid"]
+		case len(rec.Attributes["mssfu30memberuid"]) != 0:
+			members = rec.Attributes["mssfu30memberuid"]
+		}
+		i.setGroupSAMGID(sam, gid)
+		i.setGroupGID(gid, rec.DN)
+		i.setGroupSummaryByGID(gid, sam, members, rec.DN)
+	}
+	if isEligibleListGroupRecord(rec) {
+		i.setListGroupSAM(sam, rec.DN)
+		return
+	}
+	i.clearListGroupSAM(sam)
 }
 
 func (i *index) normalizeMembersForSummary(members []string) []string {

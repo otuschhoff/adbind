@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,37 +30,18 @@ func TestNativePipeOwnerConcurrentShutdownReleasesResources(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			owner := resources.(*pipeOwner)
-			defer owner.Close()
+			t.Cleanup(func() {
+				if closeErr := resources.Close(); closeErr != nil {
+					t.Errorf("close fixture pipe owner: %v", closeErr)
+				}
+			})
+			owner, ok := resources.(*pipeOwner)
+			if !ok {
+				t.Fatalf("openPlatform returned %T, want *pipeOwner", resources)
+			}
 
 			if connected {
-				path, pipeNameErr := PipeName(opts.Name)
-				if pipeNameErr != nil {
-					t.Fatal(pipeNameErr)
-				}
-				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-				defer cancel()
-				client, dialErr := winio.DialPipeAccessImpLevel(ctx, path,
-					windows.FILE_GENERIC_READ|windows.FILE_WRITE_DATA, winio.PipeImpLevelIdentification)
-				if dialErr != nil {
-					t.Fatal(dialErr)
-				}
-				defer client.Close()
-				tick := time.NewTicker(time.Millisecond)
-				defer tick.Stop()
-				for {
-					owner.mu.Lock()
-					active := len(owner.active)
-					owner.mu.Unlock()
-					if active == 1 {
-						break
-					}
-					select {
-					case <-ctx.Done():
-						t.Fatal("idle connection was not admitted", ctx.Err())
-					case <-tick.C:
-					}
-				}
+				connectIdlePipeClient(t, opts.Name, owner)
 			}
 
 			const callers = 8
@@ -103,6 +85,41 @@ func TestNativePipeOwnerConcurrentShutdownReleasesResources(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func connectIdlePipeClient(t *testing.T, name string, owner *pipeOwner) {
+	t.Helper()
+	path, err := PipeName(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	client, err := winio.DialPipeAccessImpLevel(ctx, path,
+		windows.FILE_GENERIC_READ|windows.FILE_WRITE_DATA, winio.PipeImpLevelIdentification)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := client.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			t.Errorf("close fixture control client: %v", closeErr)
+		}
+	})
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		owner.mu.Lock()
+		active := len(owner.active)
+		owner.mu.Unlock()
+		if active == 1 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("idle connection was not admitted", ctx.Err())
+		case <-tick.C:
+		}
 	}
 }
 

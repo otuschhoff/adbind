@@ -88,10 +88,10 @@ func databaseRecords[T any](ctx context.Context, s *Service, indexes []int, prov
 		result = append(result, records...)
 	}
 	records, err := validate(result)
+	if errors.Is(err, nssdb.ErrInvalid) && len(indexes) > 1 {
+		return nil, failure(Ambiguous, err)
+	}
 	if err != nil {
-		if errors.Is(err, nssdb.ErrInvalid) && len(indexes) > 1 {
-			return nil, failure(Ambiguous, err)
-		}
 		return nil, databaseFailure(err)
 	}
 	if err := ctx.Err(); err != nil {

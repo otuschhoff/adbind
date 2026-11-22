@@ -72,12 +72,12 @@ func qualifyNativeNegativeInputs(t *testing.T, original Options, fixtureRoot, bo
 				if connectManagerErr != nil {
 					t.Fatal(connectManagerErr)
 				}
-				defer manager.Disconnect()
+				defer checkFixtureClose(t, "disconnect fixture SCM manager", manager.Disconnect)
 				service, createServiceErr := manager.CreateService(opts.Name, opts.Binary, mgr.Config{StartType: mgr.StartManual, Description: "isolated unrelated W14 fixture"})
 				if createServiceErr != nil {
 					t.Fatal(createServiceErr)
 				}
-				defer service.Close()
+				defer checkFixtureClose(t, "close fixture service handle", service.Close)
 				before, readConfigErr := service.Config()
 				if readConfigErr != nil {
 					t.Fatal(readConfigErr)

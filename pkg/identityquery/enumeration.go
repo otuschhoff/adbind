@@ -85,68 +85,28 @@ func (s *Service) Enumerate(ctx context.Context, encoder EnumerationEncoder) (*E
 	var records []EnumerationRecord
 	var checks []func(context.Context) error
 	size := 0
+	add := func(record EnumerationRecord, err error) error {
+		if err != nil {
+			return err
+		}
+		return appendEnumerationRecord(&records, &size, record)
+	}
 	err := s.Atomic(ctx, func(ctx context.Context) error {
 		records, checks, size = nil, nil, 0
-		for _, scope := range s.scopes {
-			if scope.Checkpoint == nil {
-				return failure(Unsupported, errors.New("enumeration source has no durable checkpoint"))
-			}
-			check, err := scope.Checkpoint(ctx)
-			if err != nil {
-				return err
-			}
-			if check == nil {
-				return failure(Unavailable, errors.New("enumeration checkpoint is unavailable"))
-			}
-			checks = append(checks, check)
+		var err error
+		checks, err = s.enumerationChecks(ctx)
+		if err != nil {
+			return err
 		}
-		add := func(record EnumerationRecord, err error) error {
-			if err != nil {
-				return err
-			}
-			n := len(record.Data) + len(record.Extra) + enumerationRecordOverhead
-			if n > EnumerationMaxBytes-size || len(records) >= EnumerationMaxRecords {
-				return failure(TooLarge, errors.New("enumeration exceeds snapshot budget"))
-			}
-			size += n
-			record.Data, record.Extra = bytes.Clone(record.Data), bytes.Clone(record.Extra)
-			records = append(records, record)
-			return nil
+		if err := s.encodeEnumeration(ctx, encoder, add); err != nil {
+			return err
 		}
-		if encoder.User != nil {
-			users, err := s.users(ctx, true, true)
-			if err != nil {
-				return err
-			}
-			sort.Slice(users, func(i, j int) bool { return users[i].UID < users[j].UID })
-			for _, user := range users {
-				if err := add(encoder.User(ctx, user)); err != nil {
-					return err
-				}
-			}
-		} else {
-			groups, err := s.groups(ctx, true, true)
-			if err != nil {
-				return err
-			}
-			sort.Slice(groups, func(i, j int) bool { return groups[i].GID < groups[j].GID })
-			for _, group := range groups {
-				if err := add(encoder.Group(ctx, group)); err != nil {
-					return err
-				}
-			}
-		}
-		for _, check := range checks {
-			if err := check(ctx); err != nil {
-				return err
-			}
-		}
-		return nil
+		return checkEnumerationSources(ctx, checks)
 	})
+	if code := CodeOf(err); code == NotFound || code == EnumerationEnd {
+		return nil, failure(Unavailable, errors.New("complete inventory source did not certify coverage"))
+	}
 	if err != nil {
-		if CodeOf(err) == NotFound || CodeOf(err) == EnumerationEnd {
-			return nil, failure(Unavailable, errors.New("complete inventory source did not certify coverage"))
-		}
 		return nil, err
 	}
 	if s.lifetime.Err() != nil {
@@ -160,6 +120,70 @@ func (s *Service) Enumerate(ctx context.Context, encoder EnumerationEncoder) (*E
 	e.stop = context.AfterFunc(s.lifetime, e.Close)
 	e.mu.Unlock()
 	return e, nil
+}
+
+func appendEnumerationRecord(records *[]EnumerationRecord, size *int, record EnumerationRecord) error {
+	n := len(record.Data) + len(record.Extra) + enumerationRecordOverhead
+	if n > EnumerationMaxBytes-*size || len(*records) >= EnumerationMaxRecords {
+		return failure(TooLarge, errors.New("enumeration exceeds snapshot budget"))
+	}
+	*size += n
+	record.Data, record.Extra = bytes.Clone(record.Data), bytes.Clone(record.Extra)
+	*records = append(*records, record)
+	return nil
+}
+
+func checkEnumerationSources(ctx context.Context, checks []func(context.Context) error) error {
+	for _, check := range checks {
+		if err := check(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) enumerationChecks(ctx context.Context) ([]func(context.Context) error, error) {
+	checks := make([]func(context.Context) error, 0, len(s.scopes))
+	for _, scope := range s.scopes {
+		if scope.Checkpoint == nil {
+			return nil, failure(Unsupported, errors.New("enumeration source has no durable checkpoint"))
+		}
+		check, err := scope.Checkpoint(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if check == nil {
+			return nil, failure(Unavailable, errors.New("enumeration checkpoint is unavailable"))
+		}
+		checks = append(checks, check)
+	}
+	return checks, nil
+}
+
+func (s *Service) encodeEnumeration(ctx context.Context, encoder EnumerationEncoder, add func(EnumerationRecord, error) error) error {
+	if encoder.User != nil {
+		users, err := s.users(ctx, true, true)
+		if err != nil {
+			return err
+		}
+		sort.Slice(users, func(i, j int) bool { return users[i].UID < users[j].UID })
+		return encodeEnumerationRecords(ctx, users, encoder.User, add)
+	}
+	groups, err := s.groups(ctx, true, true)
+	if err != nil {
+		return err
+	}
+	sort.Slice(groups, func(i, j int) bool { return groups[i].GID < groups[j].GID })
+	return encodeEnumerationRecords(ctx, groups, encoder.Group, add)
+}
+
+func encodeEnumerationRecords[T any](ctx context.Context, values []T, encode func(context.Context, T) (EnumerationRecord, error), add func(EnumerationRecord, error) error) error {
+	for _, value := range values {
+		if err := add(encode(ctx, value)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close releases the snapshot and its accounting. It is safe to call on a nil
@@ -226,11 +250,9 @@ func (e *Enumeration) page(ctx context.Context, owner *Service, index *uint32, c
 		e.close()
 		return nil, failure(Busy, errors.New("enumeration expired or generation retired; reset required"))
 	}
-	for _, check := range e.checks {
-		if err := check(ctx); err != nil {
-			e.close()
-			return nil, classified(err)
-		}
+	if err := checkEnumerationSources(ctx, e.checks); err != nil {
+		e.close()
+		return nil, classified(err)
 	}
 	start := e.offset
 	if index != nil {
@@ -243,16 +265,7 @@ func (e *Enumeration) page(ctx context.Context, owner *Service, index *uint32, c
 	if start == len(e.records) {
 		return nil, failure(EnumerationEnd, errors.New("enumeration exhausted"))
 	}
-	end, size := start, 0
-	for end < len(e.records) && int64(end-start) < int64(count) {
-		record := e.records[end]
-		n := len(record.Data) + len(record.Extra)
-		if n > maxBytes-size {
-			break
-		}
-		size += n
-		end++
-	}
+	end := e.pageEnd(start, count, maxBytes)
 	if end == start {
 		e.close()
 		return nil, failure(TooLarge, errors.New("enumeration record exceeds packet budget"))
@@ -261,11 +274,9 @@ func (e *Enumeration) page(ctx context.Context, owner *Service, index *uint32, c
 	for i, record := range e.records[start:end] {
 		result[i] = EnumerationRecord{Data: bytes.Clone(record.Data), Extra: bytes.Clone(record.Extra)}
 	}
-	for _, check := range e.checks {
-		if err := check(ctx); err != nil {
-			e.close()
-			return nil, classified(err)
-		}
+	if err := checkEnumerationSources(ctx, e.checks); err != nil {
+		e.close()
+		return nil, classified(err)
 	}
 	if err := ctx.Err(); err != nil {
 		e.close()
@@ -279,6 +290,20 @@ func (e *Enumeration) page(ctx context.Context, owner *Service, index *uint32, c
 		e.offset = end
 	}
 	return result, nil
+}
+
+func (e *Enumeration) pageEnd(start int, count uint32, maxBytes int) int {
+	end, size := start, 0
+	for end < len(e.records) && int64(end-start) < int64(count) {
+		record := e.records[end]
+		n := len(record.Data) + len(record.Extra)
+		if n > maxBytes-size {
+			break
+		}
+		size += n
+		end++
+	}
+	return end
 }
 
 type enumerationCursor struct {

@@ -2,6 +2,7 @@ package ldapproxy
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -256,9 +257,9 @@ func TestAuthAdmissionClockLimitsAliasesAndBoundedRateState(t *testing.T) {
 		t.Fatal("finished account did not recover")
 	}
 	next()
-	for len(a.rates) < authStateLimit {
+	for id := uint16(0); len(a.rates) < authStateLimit && id < authStateLimit; id++ {
 		key := [32]byte{}
-		key[0], key[1] = byte(len(a.rates)), byte(len(a.rates)>>8)
+		binary.LittleEndian.PutUint16(key[:], id)
 		a.rates[key] = authRate{expires: now.Add(time.Minute)}
 	}
 	if _, admitted := a.admit("new"); admitted || len(a.rates) != authStateLimit {

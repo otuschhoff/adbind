@@ -291,22 +291,7 @@ func (h *Handler) collectAliasSIDsFromLDAPClient(username, userSID string) []str
 		if group == nil {
 			continue
 		}
-		matched := false
-		for _, member := range group.Members {
-			member = strings.TrimSpace(member)
-			if member == "" {
-				continue
-			}
-			if strings.EqualFold(member, username) || strings.EqualFold(member, userSID) {
-				matched = true
-				break
-			}
-			if idx := strings.LastIndex(member, "\\"); idx >= 0 && idx+1 < len(member) && strings.EqualFold(member[idx+1:], username) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+		if !hasAliasMember(group.Members, username, userSID) {
 			continue
 		}
 		sid := strings.TrimSpace(group.SID)
@@ -321,6 +306,22 @@ func (h *Handler) collectAliasSIDsFromLDAPClient(username, userSID string) []str
 	}
 	sort.Strings(aliases)
 	return aliases
+}
+
+func hasAliasMember(members []string, username, userSID string) bool {
+	for _, raw := range members {
+		member := strings.TrimSpace(raw)
+		if member == "" {
+			continue
+		}
+		if strings.EqualFold(member, username) || strings.EqualFold(member, userSID) {
+			return true
+		}
+		if idx := strings.LastIndexByte(member, '\\'); idx >= 0 && idx+1 < len(member) && strings.EqualFold(member[idx+1:], username) {
+			return true
+		}
+	}
+	return false
 }
 
 func buildSIDListResponse(cmd uint32, sids []string) (*protocol.WinbinddResponse, error) {
@@ -415,17 +416,8 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 		name = protocol.ExtractString(req.CommandData[256:512])
 	}
 	if h.queries != nil {
-		domainName := protocol.ExtractString(req.Domain[:])
-		if len(req.CommandData) >= 512 {
-			domainName = protocol.ExtractString(req.CommandData[:256])
-		} else if protocol.ExtractString(req.AgentExtra[40:]) != "" {
-			agentDomain := protocol.ExtractString(req.Agent[40:])
-			if !isKnownWinbindClientTag(agentDomain) {
-				domainName = agentDomain
-			}
-		}
-		if domainName != "" {
-			qualified, err := h.queries.QualifiedName(domainName, name)
+		if selector := lookupNameDomainSelector(req); selector != "" {
+			qualified, err := h.queries.QualifiedName(selector, name)
 			if err != nil {
 				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve qualified account name: %w", err)
 			}
@@ -433,11 +425,8 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 		}
 	}
 
-	// Strip domain prefix if present
-	if idx := strings.Index(name, "\\"); h.queries == nil && idx != -1 {
-		name = name[idx+1:]
-	} else if idx := strings.Index(name, "@"); h.queries == nil && idx != -1 {
-		name = name[:idx]
+	if h.queries == nil {
+		name = unqualifiedLegacyName(name)
 	}
 
 	logging.Infof("Looking up name: %s", name)
@@ -467,6 +456,26 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 	return resp, nil
 }
 
+func lookupNameDomainSelector(req *protocol.WinbinddRequest) string {
+	if len(req.CommandData) >= 512 {
+		return protocol.ExtractString(req.CommandData[:256])
+	}
+	if protocol.ExtractString(req.AgentExtra[40:]) != "" {
+		if agent := protocol.ExtractString(req.Agent[40:]); !isKnownWinbindClientTag(agent) {
+			return agent
+		}
+	}
+	return protocol.ExtractString(req.Domain[:])
+}
+
+func unqualifiedLegacyName(name string) string {
+	if _, account, ok := strings.Cut(name, "\\"); ok {
+		return account
+	}
+	account, _, _ := strings.Cut(name, "@")
+	return account
+}
+
 func getLookupNameNotFoundResponse() *protocol.WinbinddResponse {
 	// Samba traces for LOOKUPNAME not-found use struct_version=0 with empty payload.
 	return &protocol.WinbinddResponse{
@@ -483,8 +492,8 @@ func getLookupSidNotFoundResponse() *protocol.WinbinddResponse {
 	}
 }
 
-// handleSidToUid converts a Windows SID to a Unix UID.
-func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+// handleSidToUID converts a Windows SID to a Unix UID.
+func (h *Handler) handleSidToUID(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	sid, compatCmd25 := sidToUIDSIDFromRequest(req)
 	if compatCmd25 {
 		return h.handleSidToXIDCompat(sid)
@@ -518,25 +527,7 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 // XID tokens in extra_data, preferring user identity and falling back to group.
 func (h *Handler) handleSidToXIDCompat(sid string) (*protocol.WinbinddResponse, error) {
 	if h.queries != nil {
-		account, err := h.queries.LookupSID(h.readContext(), sid)
-		if err != nil {
-			if identityquery.CodeOf(err) == identityquery.NotFound {
-				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: []byte("\n\x00")}, nil
-			}
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve account for SID-to-ID mapping: %w", err)
-		}
-		id, err := h.queries.SIDToUnixID(h.readContext(), account.SID, account.Kind)
-		if err != nil {
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve POSIX ID from SID: %w", err)
-		}
-		prefix := "U"
-		if id.Kind == identityquery.Group {
-			prefix = "G"
-		}
-		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_OK, StructVersion: 2,
-			ExtraData: fmt.Appendf(nil, "%s%d\n\x00", prefix, id.Value),
-		}, nil
+		return h.querySidToXIDCompat(sid)
 	}
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
@@ -550,21 +541,9 @@ func (h *Handler) handleSidToXIDCompat(sid string) (*protocol.WinbinddResponse, 
 		return resp, nil
 	}
 
-	if name, accountType, lookupErr := h.lookupSID(sid); lookupErr == nil {
-		if accountType == 1 {
-			if user, userErr := h.getUserByName(name); userErr == nil && user != nil {
-				resp.ExtraData = fmt.Appendf(nil, "U%d\n\x00", user.UID)
-				logging.Infof("SID %s converted to UID %d (cmd25 SID2XID compat extra-data format)", sid, user.UID)
-				return resp, nil
-			}
-		}
-		if accountType == 2 {
-			if group, groupErr := h.getGroupByName(name); groupErr == nil && group != nil {
-				resp.ExtraData = fmt.Appendf(nil, "G%d\n\x00", group.GID)
-				logging.Infof("SID %s converted to GID %d (cmd25 SID2XID compat extra-data format)", sid, group.GID)
-				return resp, nil
-			}
-		}
+	if data := h.legacySIDXIDByName(sid); data != nil {
+		resp.ExtraData = data
+		return resp, nil
 	}
 
 	if uid, uidErr := h.sidToUID(sid); uidErr == nil {
@@ -580,6 +559,48 @@ func (h *Handler) handleSidToXIDCompat(sid string) (*protocol.WinbinddResponse, 
 	}
 
 	return getSidToUIDCompatNotFoundResponse(), nil
+}
+
+func (h *Handler) legacySIDXIDByName(sid string) []byte {
+	name, accountType, err := h.lookupSID(sid)
+	if err != nil {
+		return nil
+	}
+	switch accountType {
+	case 1:
+		if user, err := h.getUserByName(name); err == nil && user != nil {
+			logging.Infof("SID %s converted to UID %d (cmd25 SID2XID compat extra-data format)", sid, user.UID)
+			return fmt.Appendf(nil, "U%d\n\x00", user.UID)
+		}
+	case 2:
+		if group, err := h.getGroupByName(name); err == nil && group != nil {
+			logging.Infof("SID %s converted to GID %d (cmd25 SID2XID compat extra-data format)", sid, group.GID)
+			return fmt.Appendf(nil, "G%d\n\x00", group.GID)
+		}
+	}
+	return nil
+}
+
+func (h *Handler) querySidToXIDCompat(sid string) (*protocol.WinbinddResponse, error) {
+	account, err := h.queries.LookupSID(h.readContext(), sid)
+	if identityquery.CodeOf(err) == identityquery.NotFound {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: []byte("\n\x00")}, nil
+	}
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve account for SID-to-ID mapping: %w", err)
+	}
+	id, err := h.queries.SIDToUnixID(h.readContext(), account.SID, account.Kind)
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve POSIX ID from SID: %w", err)
+	}
+	prefix := "U"
+	if id.Kind == identityquery.Group {
+		prefix = "G"
+	}
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK, StructVersion: 2,
+		ExtraData: fmt.Appendf(nil, "%s%d\n\x00", prefix, id.Value),
+	}, nil
 }
 
 func getSidToUIDCompatNotFoundResponse() *protocol.WinbinddResponse {
@@ -620,8 +641,8 @@ func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	return resp, nil
 }
 
-// handleUidToSid converts a Unix UID to a Windows SID.
-func (h *Handler) handleUidToSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+// handleUIDToSid converts a Unix UID to a Windows SID.
+func (h *Handler) handleUIDToSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	uid := req.UID
 
 	logging.Infof("Converting UID to SID: %d", uid)
@@ -842,23 +863,17 @@ func parseCmd23RIDList(req *protocol.WinbinddRequest) []uint32 {
 
 	if req.ExtraLen > 0 && len(req.ExtraData) > 0 {
 		payload := strings.TrimSpace(strings.TrimRight(string(req.ExtraData), "\x00"))
-		if payload != "" {
-			tokens := strings.FieldsFunc(payload, func(r rune) bool {
-				return r == '\n' || r == ',' || r == ' ' || r == '\t' || r == '\r'
-			})
-			for _, token := range tokens {
-				v, err := strconv.ParseUint(strings.TrimSpace(token), 10, 32)
-				if err != nil {
-					continue
-				}
+		tokens := strings.FieldsFuncSeq(payload, func(r rune) bool {
+			return r == '\n' || r == ',' || r == ' ' || r == '\t' || r == '\r'
+		})
+		for token := range tokens {
+			if v, err := strconv.ParseUint(strings.TrimSpace(token), 10, 32); err == nil {
 				appendRID(uint32(v))
 			}
 		}
 	}
 
-	if rid := binary.LittleEndian.Uint32(req.Data[:4]); rid != 0 {
-		appendRID(rid)
-	}
+	appendRID(binary.LittleEndian.Uint32(req.Data[:4]))
 
 	return rids
 }
@@ -867,15 +882,11 @@ func (h *Handler) lookupRIDsDomainName() string {
 	if name, err := h.getNetbiosName(); err == nil && strings.TrimSpace(name) != "" {
 		return strings.TrimSpace(name)
 	}
-	if h.config != nil {
-		if name := strings.TrimSpace(h.config.Domain.NetbiosName); name != "" {
-			return name
-		}
-		if !h.config.Domain.NameAuto {
-			if name := strings.TrimSpace(h.domain); name != "" {
-				return name
-			}
-		}
+	if h.config == nil {
+		return strings.TrimSpace(h.domain)
+	}
+	if name := strings.TrimSpace(h.config.Domain.NetbiosName); name != "" {
+		return name
 	}
 	return strings.TrimSpace(h.domain)
 }

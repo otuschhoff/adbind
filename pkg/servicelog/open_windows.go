@@ -2,6 +2,7 @@ package servicelog
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,22 +20,9 @@ func openRead(path string, directory bool) (*os.File, error) {
 	if err := windowsplatform.ValidateLocalPath(path); err != nil {
 		return nil, errors.Join(ErrUnsafe, err)
 	}
-	// Resolve only the drive root through Win32. OBJ_DONT_REPARSE on a full
-	// \??\C: path rejects the legitimate object-manager drive-letter link.
-	// Every filesystem component below that root is opened relative to a
-	// validated directory handle, with reparse traversal still prohibited.
-	root, err := windows.UTF16PtrFromString(path[:3])
+	handle, err := openReadDriveRoot(path[:3])
 	if err != nil {
 		return nil, err
-	}
-	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE)
-	handle, err := windows.CreateFile(root, windows.GENERIC_READ|windows.SYNCHRONIZE, share,
-		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateReadHandle(handle, true); err != nil {
-		return nil, errors.Join(err, windows.CloseHandle(handle))
 	}
 	parts := strings.Split(path[3:], string(filepath.Separator))
 	if path[3:] == "" {
@@ -57,14 +45,15 @@ func openRead(path string, directory bool) (*os.File, error) {
 		var next windows.Handle
 		var status windows.IO_STATUS_BLOCK
 		openErr := windows.NtCreateFile(&next, windows.GENERIC_READ|windows.SYNCHRONIZE, &attributes, &status, nil, 0,
-			share, windows.FILE_OPEN, flags, 0, 0)
+			logReadSharing, windows.FILE_OPEN, flags, 0, 0)
 		closeErr := windows.CloseHandle(handle)
 		if openErr != nil {
-			if errors.Is(openErr, windows.STATUS_OBJECT_NAME_NOT_FOUND) || errors.Is(openErr, windows.STATUS_OBJECT_PATH_NOT_FOUND) {
+			switch {
+			case errors.Is(openErr, windows.STATUS_OBJECT_NAME_NOT_FOUND), errors.Is(openErr, windows.STATUS_OBJECT_PATH_NOT_FOUND):
 				openErr = errors.Join(os.ErrNotExist, openErr)
-			} else if errors.Is(openErr, windows.STATUS_REPARSE_POINT_ENCOUNTERED) {
+			case errors.Is(openErr, windows.STATUS_REPARSE_POINT_ENCOUNTERED):
 				openErr = errors.Join(ErrUnsafe, openErr)
-			} else if errors.Is(openErr, windows.STATUS_ACCESS_DENIED) {
+			case errors.Is(openErr, windows.STATUS_ACCESS_DENIED):
 				openErr = errors.Join(os.ErrPermission, openErr)
 			}
 			return nil, errors.Join(openErr, closeErr)
@@ -83,10 +72,30 @@ func openRead(path string, directory bool) (*os.File, error) {
 	return os.NewFile(uintptr(handle), path), nil
 }
 
+const logReadSharing = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+
+func openReadDriveRoot(path string) (windows.Handle, error) {
+	// A full NT path would reject the legitimate drive-letter link as a
+	// reparse point. Use Win32 only for the root, then open descendants by handle.
+	root, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, fmt.Errorf("encode log drive root: %w", err)
+	}
+	handle, err := windows.CreateFile(root, windows.GENERIC_READ|windows.SYNCHRONIZE, logReadSharing,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return 0, fmt.Errorf("open log drive root: %w", err)
+	}
+	if err := validateReadHandle(handle, true); err != nil {
+		return 0, errors.Join(err, windows.CloseHandle(handle))
+	}
+	return handle, nil
+}
+
 func validateReadHandle(handle windows.Handle, directory bool) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
-		return err
+		return fmt.Errorf("inspect opened log path: %w", err)
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
 		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory ||

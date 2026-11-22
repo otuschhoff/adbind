@@ -38,7 +38,7 @@ func PrintError(ctx context.Context, stderr io.Writer, err error) {
 		return
 	}
 	if _, outputFailed := errors.AsType[*reportError](err); outputFailed {
-		_ = write(ctx, stderr, err.Error()+"\n") //nolint:errcheck // Exit status carries the failure.
+		_ = write(ctx, stderr, err.Error()+"\n") // Exit status carries the failure.
 		return
 	}
 	_ = printOrdinaryError(ctx, stderr, err)
@@ -108,17 +108,23 @@ func writePipe(ctx context.Context, pipe io.WriteCloser, text string) error {
 
 func writeString(out io.Writer, text string) error {
 	n, err := io.WriteString(out, text)
-	if err == nil && n != len(text) {
+	if err != nil {
+		return fmt.Errorf("write diagnostic output: %w", err)
+	}
+	if n != len(text) {
 		return io.ErrShortWrite
 	}
-	return err
+	return nil
 }
 
 func contextError(ctx context.Context) error {
 	err := ctx.Err()
+	if err == nil {
+		return nil
+	}
 	cause := context.Cause(ctx)
 	if errors.Is(cause, err) {
-		return cause
+		return fmt.Errorf("diagnostic output canceled: %w", cause)
 	}
 	return errors.Join(err, cause)
 }
