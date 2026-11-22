@@ -285,7 +285,9 @@ func localNames(opts Options) (string, []net.IP, error) {
 			return "", nil, errors.New("invalid local TLS hostname")
 		}
 		for _, char := range label {
-			if !(char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '-') {
+			letter := char >= 'a' && char <= 'z'
+			digit := char >= '0' && char <= '9'
+			if !letter && !digit && char != '-' {
 				return "", nil, errors.New("invalid local TLS hostname")
 			}
 		}

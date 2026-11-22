@@ -45,7 +45,9 @@ func eventSource(source string) (string, error) {
 		return "", errors.New("Event Log source must be adbind or an adbind-owned name")
 	}
 	for _, c := range source {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_':
+		default:
 			return "", errors.New("invalid Event Log source name")
 		}
 	}

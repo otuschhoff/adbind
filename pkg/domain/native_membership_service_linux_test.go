@@ -120,9 +120,9 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 		t.Fatal(err)
 	}
 	defer clear(body)
-	dir := t.TempDir()
-	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-		t.Fatal(chmodErr)
+	dir := filepath.Join(t.TempDir(), "keytabs")
+	if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	path := filepath.Join(dir, "machine.keytab")
 	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {

@@ -320,8 +320,11 @@ func (f *availabilityFixture) read(ctx context.Context, domainIndex, operation i
 		return "", errors.New("lookup returned an incorrect POSIX identity")
 	}
 	epoch, err := strconv.ParseUint(entry.GetAttributeValue("displayName"), 10, 64)
-	if err != nil || epoch < minimum || epoch > f.started[domainIndex].Load() {
-		return "", fmt.Errorf("lookup returned a stale/future identity epoch: %d minimum=%d error=%v", epoch, minimum, err)
+	if err != nil {
+		return "", fmt.Errorf("parse returned identity epoch: %w", err)
+	}
+	if epoch < minimum || epoch > f.started[domainIndex].Load() {
+		return "", fmt.Errorf("lookup returned a stale/future identity epoch: %d minimum=%d", epoch, minimum)
 	}
 	return "positive", nil
 }

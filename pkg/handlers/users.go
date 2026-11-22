@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"time"
 
@@ -178,7 +179,11 @@ func (h *Handler) handleGetPwEnt(_ *protocol.WinbinddRequest) (*protocol.Winbind
 
 func (h *Handler) enumerateUsers() ([]*ldapclient.UserInfo, error) {
 	if h.queries != nil {
-		return h.queries.POSIXUsers(h.readContext())
+		users, err := h.queries.POSIXUsers(h.readContext())
+		if err != nil {
+			return users, fmt.Errorf("query POSIX users: %w", err)
+		}
+		return users, nil
 	}
 	if h.domainObj != nil {
 		users, err := h.domainObj.ListPOSIXUsers()
@@ -198,10 +203,10 @@ func packUserEnumeration(users []*ldapclient.UserInfo) (*protocol.WinbinddRespon
 			return nil, err
 		}
 		if err := ldapattr.ValidatePOSIXID(user.UID, "uidNumber"); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("validate returned POSIX user ID: %w", err)
 		}
 		if err := ldapattr.ValidatePOSIXID(user.GID, "gidNumber"); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("validate returned POSIX primary group ID: %w", err)
 		}
 		if err := claimEnumerationID(seen, user.UID, "uidNumber"); err != nil {
 			return nil, err

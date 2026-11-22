@@ -14,7 +14,7 @@ import (
 
 func udpSource(t *testing.T, respond func([]byte) []byte) (netip.AddrPort, *atomic.Int32) {
 	t.Helper()
-	socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,11 @@ func udpSource(t *testing.T, respond func([]byte) []byte) (netip.AddrPort, *atom
 		}
 		<-done
 	})
-	return socket.LocalAddr().(*net.UDPAddr).AddrPort(), calls
+	address, ok := socket.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		t.Fatalf("expected UDP fixture address, got %T", socket.LocalAddr())
+	}
+	return address.AddrPort(), calls
 }
 
 func TestWINSRealUnicastForwardAndRestrictedDirectNodeStatus(t *testing.T) {
@@ -266,8 +270,12 @@ func TestWINSRejectsOtherwiseValidReplyFromWrongPeer(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
+	address, ok := source.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		t.Fatalf("expected UDP fixture address, got %T", source.LocalAddr())
+	}
 	client, err := New(Config{
-		Server:                 source.LocalAddr().(*net.UDPAddr).AddrPort(),
+		Server:                 address.AddrPort(),
 		AllowedReverseNetworks: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
 	})
 	if err != nil {

@@ -97,7 +97,11 @@ func TestFutureIndexTimestampIsNotACompletedRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close index fixture store: %v", closeErr)
+		}
+	}()
 	index := newIndex("example.test", store)
 	if err := store.SetJSON(index.metaKey(idxListUsersMetaKey), indexTimestampValue{Unix: time.Now().Add(time.Hour).Unix()}); err != nil {
 		t.Fatal(err)

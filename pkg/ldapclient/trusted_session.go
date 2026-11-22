@@ -45,7 +45,7 @@ func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return dcrouter.DC{}, err
+		return dcrouter.DC{}, fmt.Errorf("start trusted LDAP discovery: %w", err)
 	}
 	router := dcrouter.GetDomainRouter(domain)
 	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok && strings.TrimSpace(dc.FQDN) != "" {
@@ -76,11 +76,11 @@ func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
 	select {
 	case dc := <-ready:
 		if err := ctx.Err(); err != nil {
-			return dcrouter.DC{}, err
+			return dcrouter.DC{}, fmt.Errorf("wait for trusted LDAP controller: %w", err)
 		}
 		return dc, nil
 	case <-ctx.Done():
-		return dcrouter.DC{}, ctx.Err()
+		return dcrouter.DC{}, fmt.Errorf("wait for trusted LDAP controller: %w", ctx.Err())
 	}
 }
 

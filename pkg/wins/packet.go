@@ -53,18 +53,25 @@ func question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
 	}
 	encoded[32] = '.'
 	field, err := dnsmessage.NewName(string(encoded[:]))
-	return dnsmessage.Question{Name: field, Type: kind, Class: dnsmessage.ClassINET}, err
+	if err != nil {
+		return dnsmessage.Question{}, fmt.Errorf("encode WINS question name: %w", err)
+	}
+	return dnsmessage.Question{Name: field, Type: kind, Class: dnsmessage.ClassINET}, nil
 }
 
 func request(id uint16, query dnsmessage.Question) ([]byte, error) {
 	builder := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: id, RecursionDesired: query.Type == typeNB})
 	if err := builder.StartQuestions(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start WINS question section: %w", err)
 	}
 	if err := builder.Question(query); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("append WINS question: %w", err)
 	}
-	return builder.Finish()
+	data, err := builder.Finish()
+	if err != nil {
+		return nil, fmt.Errorf("finish WINS request: %w", err)
+	}
+	return data, nil
 }
 
 // DNS parsing owns decompression. This only measures the consumed wire bytes,

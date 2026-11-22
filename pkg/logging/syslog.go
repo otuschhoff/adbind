@@ -42,7 +42,9 @@ func syslogHostname(host string) bool {
 		return false
 	}
 	for _, c := range host {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.') {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '.':
+		default:
 			return false
 		}
 	}
@@ -91,7 +93,7 @@ func NewSyslogSink(opts SyslogOptions) (*SyslogSink, error) {
 	if opts.Hostname == "" {
 		opts.Hostname, err = os.Hostname()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("determine syslog host identity: %w", err)
 		}
 	}
 	if !syslogHostname(opts.Hostname) {
@@ -165,7 +167,10 @@ func (s *SyslogSink) disconnect() error {
 	}
 	err := s.conn.Close()
 	s.conn = nil
-	return err
+	if err != nil {
+		return fmt.Errorf("close syslog connection: %w", err)
+	}
+	return nil
 }
 
 func (s *SyslogSink) Write(ctx context.Context, record Record) error {
@@ -181,13 +186,13 @@ func (s *SyslogSink) Write(ctx context.Context, record Record) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	if contextErr := ctx.Err(); contextErr != nil {
-		return contextErr
+		return fmt.Errorf("before sending syslog frame: %w", contextErr)
 	}
 	if s.conn == nil {
 		dialer := &net.Dialer{KeepAlive: 30 * time.Second}
 		conn, dialErr := dialer.DialContext(ctx, "tcp", s.opts.Address)
 		if dialErr != nil {
-			return dialErr
+			return fmt.Errorf("connect syslog transport: %w", dialErr)
 		}
 		s.conn = conn
 		if s.opts.Transport == "tls" {

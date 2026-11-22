@@ -82,43 +82,64 @@ func (b queryBackend) record(durations domain.CallDurations) {
 func (b queryBackend) GetUserByName(name string) (*ldapattr.UserInfo, error) {
 	user, durations, err := b.domainObj.GetUserTimed(name)
 	b.record(durations)
-	return user, err
+	if err != nil {
+		return user, fmt.Errorf("read user by name: %w", err)
+	}
+	return user, nil
 }
 
 func (b queryBackend) GetUserByUID(id uint32) (*ldapattr.UserInfo, error) {
 	user, durations, err := b.domainObj.GetUserByUIDTimed(id)
 	b.record(durations)
-	return user, err
+	if err != nil {
+		return user, fmt.Errorf("read user by UID: %w", err)
+	}
+	return user, nil
 }
 
 func (b queryBackend) GetGroupByName(name string) (*ldapattr.GroupInfo, error) {
 	group, durations, err := b.domainObj.GetGroupTimed(name)
 	b.record(durations)
-	return group, err
+	if err != nil {
+		return group, fmt.Errorf("read group by name: %w", err)
+	}
+	return group, nil
 }
 
 func (b queryBackend) GetGroupByGID(id uint32) (*ldapattr.GroupInfo, error) {
 	group, durations, err := b.domainObj.GetGroupByGIDTimed(id)
 	b.record(durations)
-	return group, err
+	if err != nil {
+		return group, fmt.Errorf("read group by GID: %w", err)
+	}
+	return group, nil
 }
 
 func (b queryBackend) GetUserGroups(name string) ([]uint32, error) {
 	gids, durations, err := b.domainObj.GetUserGroupsTimed(name)
 	b.record(durations)
-	return gids, err
+	if err != nil {
+		return gids, fmt.Errorf("read user group IDs: %w", err)
+	}
+	return gids, nil
 }
 
 func (b queryBackend) ListUsers() ([]*ldapattr.UserInfo, error) {
 	users, durations, err := b.domainObj.ListUsersTimed()
 	b.record(durations)
-	return users, err
+	if err != nil {
+		return users, fmt.Errorf("read user list: %w", err)
+	}
+	return users, nil
 }
 
 func (b queryBackend) ListGroups() ([]*ldapattr.GroupInfo, error) {
 	groups, durations, err := b.domainObj.ListGroupsTimed()
 	b.record(durations)
-	return groups, err
+	if err != nil {
+		return groups, fmt.Errorf("read group list: %w", err)
+	}
+	return groups, nil
 }
 
 func (h *Handler) initializeQueryBoundary() error {
@@ -246,7 +267,10 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 				case errors.Is(err, automount.ErrSchema), errors.Is(err, automount.ErrScope):
 					return nil, &identityquery.Error{Code: identityquery.InvalidMapping, Cause: err}
 				default:
-					return maps, err
+					if err != nil {
+						return maps, fmt.Errorf("read automount maps: %w", err)
+					}
+					return maps, nil
 				}
 			}
 		}

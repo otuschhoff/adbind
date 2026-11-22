@@ -47,7 +47,10 @@ func TestNativeGroupPrimaryMembersIncludeNestedPrimaryOnlyUsersAndDeduplicatePag
 				control := ldap.NewControlPaging(256)
 				if strings.Contains(request.Filter, "(primaryGroupID=2001)") {
 					rootPages++
-					incoming := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+					incoming, ok := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+					if !ok {
+						return nil, errors.New("primary group fixture expected a paging control")
+					}
 					if rootPages == 1 {
 						control.SetCookie([]byte("next-primary-page"))
 					} else if string(incoming.Cookie) != "next-primary-page" {

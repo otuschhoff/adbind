@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"path/filepath"
@@ -82,7 +83,7 @@ func TestLinuxUserDBPublicProviderStatusAndCrossFamilyAdmission(t *testing.T) {
 	before := engine.observation().Admission.RejectedWork
 	rejected := dial(nss)
 	var one [1]byte
-	if n, err := rejected.Read(one[:]); n != 0 || err != io.EOF {
+	if n, err := rejected.Read(one[:]); n != 0 || !errors.Is(err, io.EOF) {
 		t.Fatal("shared admission did not reject before provider work", n, err)
 	}
 	waitLinux(t, func() bool { return engine.observation().Admission.RejectedWork > before }, "userdb cross-family rejection accounting")

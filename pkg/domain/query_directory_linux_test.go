@@ -30,9 +30,9 @@ func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(body)
-	dir := t.TempDir()
-	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-		t.Fatal(chmodErr)
+	dir := filepath.Join(t.TempDir(), "keytabs")
+	if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	path := filepath.Join(dir, "machine.keytab")
 	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
@@ -73,7 +73,12 @@ func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 			}
 			return ldaptest.Search(packet, entries...)
 		}
-		if request.Children[1].Value.(int64) == ldap.ScopeBaseObject {
+		scope, ok := request.Children[1].Value.(int64)
+		if !ok {
+			t.Error("directory search has an invalid scope")
+			return nil
+		}
+		if scope == ldap.ScopeBaseObject {
 			return ldaptest.Search(packet, ldap.NewEntry(base, map[string][]string{"objectClass": {"organizationalUnit"}}))
 		}
 		entry := ldap.NewEntry("CN=svc,"+base, map[string][]string{
@@ -94,7 +99,7 @@ func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	defer closeDomainFixture(t, d)
 	d.dcClients[client.ServerHost()] = client
 	revision := ldapcache.QueryRevision()
 	check, err := d.QueryDirectoryCheckpoint(t.Context())

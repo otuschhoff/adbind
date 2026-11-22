@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -31,11 +32,15 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 				workers.Wait()
 			})
 			reply := func(request dnsmessage.Message, truncated bool) []byte {
-				message := dnsmessage.Message{Header: dnsmessage.Header{ID: request.Header.ID, Response: true, Authoritative: true, Truncated: truncated}, Questions: request.Questions, Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 4}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 9}}}}}
+				message := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, Authoritative: true, Truncated: truncated}, Questions: request.Questions, Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 4}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 9}}}}}
 				if scenario == "wrong-id" {
-					message.Header.ID++
+					message.ID++
 				}
-				packet, _ := message.Pack()
+				packet, err := message.Pack()
+				if err != nil {
+					t.Errorf("pack DNS fixture reply: %v", err)
+					return nil
+				}
 				return packet
 			}
 			workers.Add(2)
@@ -79,7 +84,12 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 					return
 				}
 				packet := reply(request, scenario == "truncated-tcp")
-				binary.BigEndian.PutUint16(length[:], uint16(len(packet)))
+				size := len(packet)
+				if size == 0 || size > math.MaxUint16 {
+					t.Errorf("unexpected DNS fixture reply size %d", size)
+					return
+				}
+				binary.BigEndian.PutUint16(length[:], uint16(size))
 				framed := append(length[:], packet...)
 				if n, writeErr := connection.Write(framed); writeErr != nil || n != len(framed) {
 					t.Errorf("write TCP reply: wrote %d of %d bytes: %v", n, len(framed), writeErr)
@@ -138,7 +148,7 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 		}
 	}
 	zone, _ := dnsmessage.NewName("example.test.")
-	message.Header.RCode = dnsmessage.RCodeNameError
+	message.RCode = dnsmessage.RCodeNameError
 	message.Answers = nil
 	message.Authorities = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: zone, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 20}, Body: &dnsmessage.SOAResource{NS: zone, MBox: zone, MinTTL: 20}}}
 	cache.put(key, message, 20*time.Second)
@@ -310,7 +320,7 @@ func TestWireCacheTTLAuthorityAndBounds(t *testing.T) {
 		t.Fatal("zero TTL cached")
 	}
 	message.Answers = nil
-	message.Header.RCode = dnsmessage.RCodeNameError
+	message.RCode = dnsmessage.RCodeNameError
 	if wireTTL(message, time.Minute) != 0 {
 		t.Fatal("absence without SOA cached")
 	}
@@ -319,15 +329,15 @@ func TestWireCacheTTLAuthorityAndBounds(t *testing.T) {
 	if wireTTL(message, time.Minute) != 5*time.Second {
 		t.Fatal("SOA minimum ignored")
 	}
-	message.Header.RCode = dnsmessage.RCodeSuccess
+	message.RCode = dnsmessage.RCodeSuccess
 	if wireTTL(message, time.Minute) != 5*time.Second {
 		t.Fatal("NODATA TTL lost")
 	}
-	message.Header.RCode = dnsmessage.RCodeServerFailure
+	message.RCode = dnsmessage.RCodeServerFailure
 	if wireTTL(message, time.Minute) != 0 {
 		t.Fatal("SERVFAIL cached")
 	}
-	message.Header.RCode = dnsmessage.RCodeSuccess
+	message.RCode = dnsmessage.RCodeSuccess
 	if err := cache.core.SetLimits(2, cache.maxBytes); err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +394,7 @@ func TestResolverServiceCloseDrainsUDPAndTCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeDNSFixture(t, udp) })
-	writeDNSFixture(t, udp, makeQuery(t, "example.com.", dnsmessage.TypeA))
+	writeDNSFixture(t, udp, makeAQuery(t, "example.com."))
 	select {
 	case <-resolver.entered:
 	case <-time.After(time.Second):
@@ -494,10 +504,7 @@ func TestResolverServiceTCPDeadlineAndSuccess(t *testing.T) {
 	if deadlineErr := client.SetDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
 		t.Fatal(deadlineErr)
 	}
-	query := makeQuery(t, "example.com.", dnsmessage.TypeA)
-	frame := make([]byte, 2+len(query))
-	binary.BigEndian.PutUint16(frame, uint16(len(query)))
-	copy(frame[2:], query)
+	frame := frameDNSFixture(t, makeAQuery(t, "example.com."))
 	writeDNSFixture(t, client, frame)
 	if _, err := io.ReadFull(client, frame[:2]); err != nil {
 		t.Fatal(err)
@@ -522,10 +529,7 @@ func TestResolverServiceUnreadResponseExpires(t *testing.T) {
 	defer closeDNSFixture(t, right)
 	done := make(chan struct{})
 	go func() { defer close(done); defer closeDNSFixture(t, left); service.handleTCPConnection(left) }()
-	query := makeQuery(t, "example.com.", dnsmessage.TypeA)
-	frame := make([]byte, 2+len(query))
-	binary.BigEndian.PutUint16(frame, uint16(len(query)))
-	copy(frame[2:], query)
+	frame := frameDNSFixture(t, makeAQuery(t, "example.com."))
 	if err := right.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -586,7 +590,18 @@ func (s *stubResolver) LookupAddr(ctx context.Context, ipAddr string) ([]string,
 
 func (s *stubResolver) GetServerTierManager() ServerTierManager { return nil }
 
-func makeQuery(t *testing.T, qName string, qType dnsmessage.Type) []byte {
+func frameDNSFixture(t *testing.T, message []byte) []byte {
+	t.Helper()
+	size := len(message)
+	if size == 0 || size > math.MaxUint16 {
+		t.Fatalf("unexpected DNS fixture frame size %d", size)
+	}
+	var prefix [2]byte
+	binary.BigEndian.PutUint16(prefix[:], uint16(size))
+	return append(prefix[:], message...)
+}
+
+func makeAQuery(t *testing.T, qName string) []byte {
 	t.Helper()
 	name, err := dnsmessage.NewName(qName)
 	if err != nil {
@@ -597,7 +612,7 @@ func makeQuery(t *testing.T, qName string, qType dnsmessage.Type) []byte {
 	if startQuestionsErr := builder.StartQuestions(); startQuestionsErr != nil {
 		t.Fatalf("failed to start question section: %v", startQuestionsErr)
 	}
-	if questionErr := builder.Question(dnsmessage.Question{Name: name, Type: qType, Class: dnsmessage.ClassINET}); questionErr != nil {
+	if questionErr := builder.Question(dnsmessage.Question{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}); questionErr != nil {
 		t.Fatalf("failed to write question: %v", questionErr)
 	}
 	msg, err := builder.Finish()
@@ -619,7 +634,7 @@ func TestReverseLookupNameToIP(t *testing.T) {
 
 func TestHandleDNSQuery_A(t *testing.T) {
 	svc := &ResolverService{resolver: &stubResolver{}}
-	query := makeQuery(t, "example.com.", dnsmessage.TypeA)
+	query := makeAQuery(t, "example.com.")
 
 	respBytes, err := svc.handleDNSQuery(query)
 	if err != nil {
@@ -676,7 +691,7 @@ func TestHandleDNSQuery_A_ShortNameUsesPrimaryDomain(t *testing.T) {
 
 	stub := &stubResolver{}
 	svc := &ResolverService{resolver: stub}
-	query := makeQuery(t, "host.", dnsmessage.TypeA)
+	query := makeAQuery(t, "host.")
 
 	respBytes, err := svc.handleDNSQuery(query)
 	if err != nil {

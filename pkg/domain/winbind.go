@@ -270,7 +270,10 @@ func (d *Domain) LookupSID(sid string) (string, int, error) {
 	}
 	result, err := withLDAPFailover(d, "SID metadata lookup", canonical, func(client *ldapclient.ADClient) (accountResult, error) {
 		name, kind, lookupErr := client.LookupSID(canonical)
-		return accountResult{name, kind}, lookupErr
+		if lookupErr != nil {
+			return accountResult{name, kind}, fmt.Errorf("read account name and kind from LDAP: %w", lookupErr)
+		}
+		return accountResult{name, kind}, nil
 	})
 	return result.value, result.kind, err
 }
@@ -293,7 +296,10 @@ func (d *Domain) LookupName(name string) (string, int, error) {
 	}
 	result, err := withLDAPFailover(d, "name metadata lookup", name, func(client *ldapclient.ADClient) (accountResult, error) {
 		sid, kind, err := client.LookupName(name)
-		return accountResult{sid, kind}, err
+		if err != nil {
+			return accountResult{sid, kind}, fmt.Errorf("read account SID and kind from LDAP: %w", err)
+		}
+		return accountResult{sid, kind}, nil
 	})
 	return result.value, result.kind, err
 }

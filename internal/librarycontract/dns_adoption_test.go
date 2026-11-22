@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -319,8 +320,22 @@ func historicalOptionsDeclaration(declaration, fieldName, fieldType string) (str
 	if parseErr != nil {
 		return "", parseErr
 	}
-	spec := file.Decls[0].(*ast.GenDecl).Specs[0].(*ast.TypeSpec)
-	fields := spec.Type.(*ast.StructType).Fields
+	if len(file.Decls) != 1 {
+		return "", fmt.Errorf("expected one options declaration, got %d", len(file.Decls))
+	}
+	decl, ok := file.Decls[0].(*ast.GenDecl)
+	if !ok || decl.Tok != token.TYPE || len(decl.Specs) != 1 {
+		return "", errors.New("expected one options type specification")
+	}
+	spec, ok := decl.Specs[0].(*ast.TypeSpec)
+	if !ok {
+		return "", errors.New("expected options type specification")
+	}
+	structure, ok := spec.Type.(*ast.StructType)
+	if !ok {
+		return "", errors.New("expected options struct")
+	}
+	fields := structure.Fields
 	retained := make([]*ast.Field, 0, len(fields.List))
 	found := false
 	for _, field := range fields.List {

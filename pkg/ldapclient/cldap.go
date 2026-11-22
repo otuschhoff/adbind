@@ -3,6 +3,7 @@ package ldapclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 
@@ -45,9 +46,12 @@ func cldapPing(ctx context.Context, dcAddr, clientAddr string,
 	})
 	var result *netlogon.ResultError
 	if errors.As(err, &result) {
-		return nil, ldap.NewError(result.ResultCode, errors.New("CLDAP search failed"))
+		return nil, &ldap.Error{ResultCode: result.ResultCode, Err: errors.New("CLDAP search failed")}
 	}
-	return response, err
+	if err != nil {
+		return response, fmt.Errorf("query CLDAP site information: %w", err)
+	}
+	return response, nil
 }
 
 // GetClientSiteViaCLDAP uses the ADClient's context, or a bounded background

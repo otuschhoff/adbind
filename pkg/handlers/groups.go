@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"time"
 
@@ -299,7 +300,11 @@ func (h *Handler) handleGetGrEnt(_ *protocol.WinbinddRequest) (*protocol.Winbind
 
 func (h *Handler) enumerateGroups() ([]*ldapclient.GroupInfo, error) {
 	if h.queries != nil {
-		return h.queries.POSIXGroups(h.readContext())
+		groups, err := h.queries.POSIXGroups(h.readContext())
+		if err != nil {
+			return groups, fmt.Errorf("query POSIX groups: %w", err)
+		}
+		return groups, nil
 	}
 	if h.domainObj != nil {
 		groups, err := h.domainObj.ListPOSIXGroups()
@@ -319,7 +324,7 @@ func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddRes
 			return nil, err
 		}
 		if err := ldapattr.ValidatePOSIXID(group.GID, "gidNumber"); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("validate returned POSIX group ID: %w", err)
 		}
 		if err := claimEnumerationID(seen, group.GID, "gidNumber"); err != nil {
 			return nil, err

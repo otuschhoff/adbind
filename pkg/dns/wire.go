@@ -64,15 +64,25 @@ type wireCache struct {
 type wireStore struct{ cache *wireCache }
 
 func (store wireStore) GetJSON(key string, value any) (bool, error) {
-	return store.cache.store.GetJSON(key, value)
+	found, err := store.cache.store.GetJSON(key, value)
+	if err != nil {
+		return found, fmt.Errorf("read persisted DNS wire entry: %w", err)
+	}
+	return found, nil
 }
 
 func (store wireStore) DeletePrefix(prefix string) error {
-	return store.cache.store.DeletePrefix(prefix)
+	if err := store.cache.store.DeletePrefix(prefix); err != nil {
+		return fmt.Errorf("delete persisted DNS wire entries: %w", err)
+	}
+	return nil
 }
 
 func (store wireStore) SetJSONBounded(key, prefix string, value any, expiry time.Time, entries, bytes int) error {
-	return store.cache.store.SetJSONBounded(key, prefix, value, expiry, entries, bytes)
+	if err := store.cache.store.SetJSONBounded(key, prefix, value, expiry, entries, bytes); err != nil {
+		return fmt.Errorf("write bounded DNS wire entry: %w", err)
+	}
+	return nil
 }
 
 func newWireCache(store *persist.Store) *wireCache {
@@ -122,11 +132,19 @@ func (cache *wireCache) put(key string, message *dnsmessage.Message, ttl time.Du
 
 func guardedDNSDial(ctx context.Context, network, address string) (net.Conn, error) {
 	dialer := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
-	return dialer.DialContext(ctx, network, address)
+	conn, err := dialer.DialContext(ctx, network, address)
+	if err != nil {
+		return nil, fmt.Errorf("dial DNS upstream: %w", err)
+	}
+	return conn, nil
 }
 
 func exchangeWire(ctx context.Context, server string, question dnsmessage.Question) (*dnsmessage.Message, error) {
-	return core.Exchange(ctx, server, question, guardedDNSDial)
+	reply, err := core.Exchange(ctx, server, question, guardedDNSDial)
+	if err != nil {
+		return reply, fmt.Errorf("exchange DNS wire message: %w", err)
+	}
+	return reply, nil
 }
 
 func (r *resolver) dnsCore() *core.Resolver {
@@ -151,21 +169,41 @@ func (r *resolver) dnsCore() *core.Resolver {
 }
 
 func (r *resolver) ResolveDNS(ctx context.Context, question dnsmessage.Question) (*dnsmessage.Message, error) {
-	return r.dnsCore().ResolveDNS(ctx, question)
+	reply, err := r.dnsCore().ResolveDNS(ctx, question)
+	if err != nil {
+		return reply, fmt.Errorf("resolve DNS question: %w", err)
+	}
+	return reply, nil
 }
 
 func (r *resolver) resolveName(ctx context.Context, name string, kind dnsmessage.Type) (*dnsmessage.Message, error) {
-	return r.dnsCore().ResolveName(ctx, name, kind)
+	reply, err := r.dnsCore().ResolveName(ctx, name, kind)
+	if err != nil {
+		return reply, fmt.Errorf("resolve DNS name: %w", err)
+	}
+	return reply, nil
 }
 
 func (r *resolver) lookupWireSRV(ctx context.Context, name string) (string, []*net.SRV, error) {
-	return r.dnsCore().LookupSRV(ctx, name)
+	cname, records, err := r.dnsCore().LookupSRV(ctx, name)
+	if err != nil {
+		return cname, records, fmt.Errorf("look up DNS service records: %w", err)
+	}
+	return cname, records, nil
 }
 
 func (r *resolver) lookupWireHost(ctx context.Context, name string) ([]string, error) {
-	return r.dnsCore().LookupHost(ctx, name)
+	addrs, err := r.dnsCore().LookupHost(ctx, name)
+	if err != nil {
+		return addrs, fmt.Errorf("look up DNS address records: %w", err)
+	}
+	return addrs, nil
 }
 
 func (r *resolver) lookupWireAddr(ctx context.Context, address string) ([]string, error) {
-	return r.dnsCore().LookupAddr(ctx, address)
+	names, err := r.dnsCore().LookupAddr(ctx, address)
+	if err != nil {
+		return names, fmt.Errorf("look up DNS pointer records: %w", err)
+	}
+	return names, nil
 }

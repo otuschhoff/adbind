@@ -54,7 +54,12 @@ func startMachineServer(t testing.TB, m *Machine, host string, handler func(*ber
 							return
 						}
 						if sealed {
-							state, contextErr := krbgss.NewSecurityContext(negotiation.key, false, 24, uint64(negotiation.auth.SeqNumber)+1, true)
+							seq := negotiation.auth.SeqNumber
+							if seq < 0 {
+								t.Error("synthetic authenticator has a negative sequence number")
+								return
+							}
+							state, contextErr := krbgss.NewSecurityContext(negotiation.key, false, 24, uint64(seq)+1, true)
 							if contextErr != nil {
 								t.Error(contextErr)
 								return

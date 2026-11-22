@@ -125,6 +125,7 @@ func TestNativeWinbindStockFramingContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifyNativeClientBinaries(t, id)
+	interfaceVersion := fixtureUint32(t, profile.InterfaceVersion())
 	path := "/run/samba/winbindd/pipe"
 	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
 		t.Fatal(mkdirErr)
@@ -149,7 +150,11 @@ func TestNativeWinbindStockFramingContainer(t *testing.T) {
 			workers.Add(1)
 			go func() {
 				defer workers.Done()
-				defer conn.Close()
+				defer func() {
+					if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+						t.Error(closeErr)
+					}
+				}()
 				if deadlineErr := conn.SetDeadline(time.Now().Add(5 * time.Second)); deadlineErr != nil {
 					t.Error(deadlineErr)
 					return
@@ -170,7 +175,7 @@ func TestNativeWinbindStockFramingContainer(t *testing.T) {
 					case "INTERFACE_VERSION":
 						versions.Add(1)
 						ok, data = true, make([]byte, 4)
-						binary.LittleEndian.PutUint32(data, uint32(profile.InterfaceVersion()))
+						binary.LittleEndian.PutUint32(data, interfaceVersion)
 					case "PING":
 						pings.Add(1)
 						ok = true

@@ -227,7 +227,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 			return nil, fmt.Errorf("joined identity verification requires machine-key authentication, not an anonymous root session")
 		}
 		if err := config.JoinIdentity.Validate(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("validate joined LDAP identity: %w", err)
 		}
 		if !strings.EqualFold(config.KerberosPrincipal, config.JoinIdentity.Principal) ||
 			!strings.EqualFold(config.DNSDomain, config.JoinIdentity.Domain) {
@@ -235,20 +235,20 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		}
 	}
 	if err := credentialbackend.RequireAvailable(config.CredentialBackend); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select LDAP credential backend: %w", err)
 	}
 	if config.MachineService != nil {
 		if config.AllowAnonymousRootBind {
 			return nil, fmt.Errorf("anonymous LDAP cannot borrow a machine credential owner")
 		}
 		if err := config.MachineService.ValidateMachineConfig(toKrb5Config(config), config.KerberosKDCOverride); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("validate LDAP machine credential configuration: %w", err)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start LDAP client setup: %w", err)
 	}
 	if config.DNSDomain != "" {
 		dcrouter.SetPrimaryDomain(config.DNSDomain)
@@ -281,7 +281,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	server = ldaputil.NormalizeLDAPURL(server, false, true)
 	endpoint, err := ldaptransport.Endpoint(server)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve LDAP endpoint: %w", err)
 	}
 	serverHost := strings.TrimSuffix(endpoint.Hostname(), ".")
 	sealed := config.Protection == "gss_seal"
@@ -290,7 +290,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	}
 	policy := ldaptransport.Policy{Protection: config.Protection, CAFile: config.TLSCAFile, Revocation: config.TLSRevocation}
 	if policyErr := ldaptransport.ValidatePolicy(policy); policyErr != nil {
-		return nil, policyErr
+		return nil, fmt.Errorf("validate LDAP transport policy: %w", policyErr)
 	}
 	security := config.Trust
 	if security != nil && !security.Matches(policy) {
@@ -299,12 +299,12 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	if security == nil {
 		security, err = ldaptransport.NewTrust(policy)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("prepare LDAP transport trust: %w", err)
 		}
 	}
 	trust, err := security.TLSConfig(serverHost)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure LDAP TLS: %w", err)
 	}
 	if !config.AllowAnonymousRootBind {
 		if _, spnErr := validatedLDAPSPN(config, serverHost); spnErr != nil {
@@ -360,12 +360,13 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	}
 
 	// Authenticate: always use GSSAPI unless explicit anonymous root-context override is enabled.
-	if config.AllowAnonymousRootBind {
+	switch {
+	case config.AllowAnonymousRootBind:
 		if bindErr := conn.UnauthenticatedBind(""); bindErr != nil {
 			return nil, closeFailedLDAPSetup(conn, fmt.Errorf("failed anonymous LDAP bind: %w", bindErr))
 		}
 		logging.Infof("Authenticated to AD LDAP with anonymous bind override")
-	} else if !sealed {
+	case !sealed:
 		if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
 			credentialErr := errors.New("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
 			return nil, closeFailedLDAPSetup(conn, credentialErr)
@@ -378,7 +379,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 			return nil, closeFailedLDAPSetup(conn, fmt.Errorf("failed to bind with GSSAPI: %w", err))
 		}
 		logging.Infof("Authenticated to AD LDAP with GSSAPI (principal: %s)", config.KerberosPrincipal)
-	} else {
+	default:
 		logging.Infof("Authenticated to AD LDAP with mutual GSSAPI confidentiality (principal: %s)", config.KerberosPrincipal)
 	}
 	if !stop() || ctx.Err() != nil {
@@ -416,7 +417,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		debugLDAP:                 config.DebugLDAP,
 		proxySearch:               config.ProxySearch && !config.AllowAnonymousRootBind,
 		machineService:            config.MachineService,
-		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, serverHost, config.DebugLDAP), config.BaseDN, int(pageSize), config.HomeDirBasePath),
+		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, serverHost, config.DebugLDAP), config.BaseDN, pageSize, config.HomeDirBasePath),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN, config.HomeDirBasePath),
 		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
@@ -465,10 +466,10 @@ func bindGSSAPIContext(ctx context.Context, conn *ldap.Conn, config Config, host
 	}
 	probe, err := service.GetGSSAPIClientContext(ctx, spn)
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare LDAP GSSAPI client: %w", err)
 	}
 	if err := probe.DeleteSecContext(); err != nil {
-		return err
+		return fmt.Errorf("release LDAP GSSAPI probe context: %w", err)
 	}
 	return bindGSSAPIWithSPNCandidatesContext(ctx, conn, service, []string{spn}, config.DebugKrb5, config.DebugKrb5Cache, config.DebugGSSAPI, "Authenticated with scoped GSSAPI session")
 }
@@ -708,26 +709,30 @@ func (c *ADClient) Close() {
 // GetUserByName retrieves user information from Active Directory by username.
 // It searches for the user and returns POSIX attributes, generating defaults if needed.
 func (c *ADClient) GetUserByName(username string) (*UserInfo, error) {
-	return c.queryExecutor.GetUserByName(username)
+	user, err := c.queryExecutor.GetUserByName(username)
+	if err != nil {
+		return user, fmt.Errorf("look up user by name: %w", err)
+	}
+	return user, nil
 }
 
 // WithContext returns a query-scoped copy of the client. It shares the
 // existing LDAP connection; it does not open or own a separate session.
 func (c *ADClient) WithContext(ctx context.Context) *ADClient {
-	copy := *c
-	copy.ctx = ctx
+	scoped := *c
+	scoped.ctx = ctx
 	if c.queryExecutor != nil {
-		copy.queryExecutor = c.queryExecutor.WithContext(ctx)
+		scoped.queryExecutor = c.queryExecutor.WithContext(ctx)
 	}
 	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP)
 	searcher.ctx = ctx
-	copy.sidMapper = sidmapper.NewMapper(searcher, c.baseDN)
-	copy.sidLookup = sidlookup.NewLookup(searcher, c.baseDN, c.homeDirBasePath)
-	copy.domainInfo = domaininfo.NewDomainInfo(searcher, c.baseDN)
-	copy.siteQuery = sitequery.NewSiteQuery(searcher, c.baseDN)
-	copy.domainSID = domainsid.NewDomainSID(searcher, c.baseDN)
-	copy.trustDomain = trustdomain.NewTrustDomain(searcher, nil, c.baseDN, c.dnsDomain, c.kerberosKeytab, c.kerberosPrincipal, c.useTLS)
-	return &copy
+	scoped.sidMapper = sidmapper.NewMapper(searcher, c.baseDN)
+	scoped.sidLookup = sidlookup.NewLookup(searcher, c.baseDN, c.homeDirBasePath)
+	scoped.domainInfo = domaininfo.NewDomainInfo(searcher, c.baseDN)
+	scoped.siteQuery = sitequery.NewSiteQuery(searcher, c.baseDN)
+	scoped.domainSID = domainsid.NewDomainSID(searcher, c.baseDN)
+	scoped.trustDomain = trustdomain.NewTrustDomain(searcher, nil, c.baseDN, c.dnsDomain, c.kerberosKeytab, c.kerberosPrincipal, c.useTLS)
+	return &scoped
 }
 
 // Search runs a live query on the existing LDAP connection. Except for
@@ -742,19 +747,31 @@ func (c *ADClient) Search(request *ldap.SearchRequest) (*ldap.SearchResult, erro
 // GetUserByUID retrieves user information from Active Directory by POSIX UID.
 // Returns user details including username, home directory, and group memberships.
 func (c *ADClient) GetUserByUID(uid uint32) (*UserInfo, error) {
-	return c.queryExecutor.GetUserByUID(uid)
+	user, err := c.queryExecutor.GetUserByUID(uid)
+	if err != nil {
+		return user, fmt.Errorf("look up user by UID: %w", err)
+	}
+	return user, nil
 }
 
 // GetGroupByName retrieves group information from Active Directory by group name.
 // Returns group details including GID, SID, and member list.
 func (c *ADClient) GetGroupByName(groupname string) (*GroupInfo, error) {
-	return c.queryExecutor.GetGroupByName(groupname)
+	group, err := c.queryExecutor.GetGroupByName(groupname)
+	if err != nil {
+		return group, fmt.Errorf("look up group by name: %w", err)
+	}
+	return group, nil
 }
 
 // GetGroupByGID retrieves group information from Active Directory by POSIX GID.
 // Returns group details including name, SID, and member DNs.
 func (c *ADClient) GetGroupByGID(gid uint32) (*GroupInfo, error) {
-	return c.queryExecutor.GetGroupByGID(gid)
+	group, err := c.queryExecutor.GetGroupByGID(gid)
+	if err != nil {
+		return group, fmt.Errorf("look up group by GID: %w", err)
+	}
+	return group, nil
 }
 
 // AuthenticateUser performs PAM-style authentication against Active Directory.
@@ -782,7 +799,7 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
 			return withCancellationCause(ctx, err)
 		}
-		return err
+		return fmt.Errorf("look up authentication account: %w", err)
 	}
 	conn, err := c.openAuthBindConnContext(ctx)
 	if err != nil {
@@ -866,9 +883,13 @@ func ldapTLSConfig(host string) *tls.Config {
 func loadLDAPTLSConfig(host, path string) (*tls.Config, error) {
 	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: path})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("prepare LDAP authentication trust: %w", err)
 	}
-	return trust.TLSConfig(host)
+	config, err := trust.TLSConfig(host)
+	if err != nil {
+		return config, fmt.Errorf("configure LDAP authentication TLS: %w", err)
+	}
+	return config, nil
 }
 
 func dialAuthBindConn(server string, config *tls.Config) (*authBindConn, error) {
@@ -885,7 +906,7 @@ func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Con
 	}
 	conn, raw, err := ldaptransport.Dial(ctx, server, config, dialer, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open LDAP password bind connection: %w", err)
 	}
 	deadline := time.Now().Add(ldapIOTimeout)
 	if total, ok := ctx.Deadline(); ok && total.Before(deadline) {
@@ -903,13 +924,21 @@ func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Con
 // ListUsers retrieves all user accounts from Active Directory.
 // Returns a slice of UserInfo for all person objects with user class.
 func (c *ADClient) ListUsers() ([]*UserInfo, error) {
-	return c.queryExecutor.ListUsers()
+	users, err := c.queryExecutor.ListUsers()
+	if err != nil {
+		return users, fmt.Errorf("list directory users: %w", err)
+	}
+	return users, nil
 }
 
 // ListGroups retrieves all group objects from Active Directory.
 // Returns a slice of GroupInfo with name, GID, and member information.
 func (c *ADClient) ListGroups() ([]*GroupInfo, error) {
-	return c.queryExecutor.ListGroups()
+	groups, err := c.queryExecutor.ListGroups()
+	if err != nil {
+		return groups, fmt.Errorf("list directory groups: %w", err)
+	}
+	return groups, nil
 }
 
 // CompletePOSIXUsers enumerates POSIX users under the supplied record and byte
@@ -941,7 +970,11 @@ func (c *ADClient) completeInventoryExecutor(maxRecords, maxBytes int) *ldapquer
 }
 
 func (c *ADClient) searchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
-	return c.queryExecutor.SearchWithPaging(searchRequest)
+	entries, err := c.queryExecutor.SearchWithPaging(searchRequest)
+	if err != nil {
+		return entries, fmt.Errorf("page through directory search results: %w", err)
+	}
+	return entries, nil
 }
 
 // SearchWithPaging collects LDAP entries using the configured page size
@@ -951,11 +984,19 @@ func (c *ADClient) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.
 }
 
 func (c *ADClient) entryToUserInfo(entry *ldap.Entry) (*UserInfo, error) {
-	return ldapattr.EntryToUserInfo(entry)
+	user, err := ldapattr.EntryToUserInfo(entry)
+	if err != nil {
+		return user, fmt.Errorf("decode directory user entry: %w", err)
+	}
+	return user, nil
 }
 
 func (c *ADClient) entryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error) {
-	return ldapattr.EntryToGroupInfo(entry)
+	group, err := ldapattr.EntryToGroupInfo(entry)
+	if err != nil {
+		return group, fmt.Errorf("decode directory group entry: %w", err)
+	}
+	return group, nil
 }
 
 // GetNetbiosName retrieves the NetBIOS domain name from AD configuration.
@@ -1051,14 +1092,14 @@ func (c *ADClient) getClientSiteWithFallback(clientAddr string, ping func(contex
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("start client site detection: %w", err)
 	}
 	var cldapErr error
 	// Try CLDAP via the parent ADClient's connection to the server
 	if c.serverHost != "" {
 		response, err := ping(ctx, c.serverHost, clientAddr)
-		if ctx.Err() != nil {
-			return "", "", ctx.Err()
+		if canceled := ctx.Err(); canceled != nil {
+			return "", "", fmt.Errorf("detect client site through CLDAP: %w", canceled)
 		}
 		site := ""
 		if err == nil {
@@ -1077,8 +1118,8 @@ func (c *ADClient) getClientSiteWithFallback(clientAddr string, ping func(contex
 		return "", "", errors.Join(cldapErr, fmt.Errorf("LDAP site query unavailable"))
 	}
 	method, site, err := c.siteQuery.GetClientSiteWithFallback(c.serverHost, clientAddr)
-	if ctx.Err() != nil {
-		return "", "", ctx.Err()
+	if canceled := ctx.Err(); canceled != nil {
+		return "", "", fmt.Errorf("detect client site through LDAP: %w", canceled)
 	}
 	if err != nil {
 		return "", "", errors.Join(cldapErr, err)
@@ -1112,7 +1153,11 @@ func (c *ADClient) extractSID(sidBytes string) string {
 // GetUserGroups returns all groups that a user is a member of.
 // It queries the memberOf attribute and returns GIDs for POSIX-enabled groups only.
 func (c *ADClient) GetUserGroups(username string) ([]uint32, error) {
-	return c.sidLookup.GetUserGroups(username)
+	groups, err := c.sidLookup.GetUserGroups(username)
+	if err != nil {
+		return groups, fmt.Errorf("look up user group memberships: %w", err)
+	}
+	return groups, nil
 }
 
 // GetUserBySID looks up user information by Windows SID.
@@ -1126,48 +1171,80 @@ func (c *ADClient) GetUserBySID(sid string) (*UserInfo, error) {
 
 // GetUserSIDsBySID returns full SID membership for a user SID (user SID + token group SIDs).
 func (c *ADClient) GetUserSIDsBySID(sid string) ([]string, error) {
-	return c.sidLookup.GetUserSIDsBySID(sid)
+	sids, err := c.sidLookup.GetUserSIDsBySID(sid)
+	if err != nil {
+		return sids, fmt.Errorf("look up user SID memberships: %w", err)
+	}
+	return sids, nil
 }
 
 // GetUserAliasSIDsBySID returns only alias SID memberships for a user SID.
 func (c *ADClient) GetUserAliasSIDsBySID(sid string) ([]string, error) {
-	return c.sidLookup.GetUserAliasSIDsBySID(sid)
+	sids, err := c.sidLookup.GetUserAliasSIDsBySID(sid)
+	if err != nil {
+		return sids, fmt.Errorf("look up user alias SID memberships: %w", err)
+	}
+	return sids, nil
 }
 
 // LookupSID converts a Windows SID string to a name.
 // Returns the account name and type (1=user, 2=group).
-func (c *ADClient) LookupSID(sid string) (name string, accountType int, err error) {
-	return c.sidLookup.LookupSID(sid)
+func (c *ADClient) LookupSID(sid string) (string, int, error) {
+	name, accountType, err := c.sidLookup.LookupSID(sid)
+	if err != nil {
+		return name, accountType, fmt.Errorf("look up account by SID: %w", err)
+	}
+	return name, accountType, nil
 }
 
 // LookupName converts an account name to a Windows SID string.
 // Searches for both users and groups.
-func (c *ADClient) LookupName(name string) (sid string, accountType int, err error) {
-	return c.sidLookup.LookupName(name)
+func (c *ADClient) LookupName(name string) (string, int, error) {
+	sid, accountType, err := c.sidLookup.LookupName(name)
+	if err != nil {
+		return sid, accountType, fmt.Errorf("resolve account name to SID: %w", err)
+	}
+	return sid, accountType, nil
 }
 
 // SIDToUID converts a Windows SID to a Unix UID.
 // Requires an explicit, unique uidNumber attribute.
 func (c *ADClient) SIDToUID(sid string) (uint32, error) {
-	return c.sidMapper.SIDToUID(sid)
+	uid, err := c.sidMapper.SIDToUID(sid)
+	if err != nil {
+		return uid, fmt.Errorf("map SID to UID: %w", err)
+	}
+	return uid, nil
 }
 
 // SIDToGID converts a Windows SID to a Unix GID.
 // Requires an explicit, unique gidNumber attribute.
 func (c *ADClient) SIDToGID(sid string) (uint32, error) {
-	return c.sidMapper.SIDToGID(sid)
+	gid, err := c.sidMapper.SIDToGID(sid)
+	if err != nil {
+		return gid, fmt.Errorf("map SID to GID: %w", err)
+	}
+	return gid, nil
 }
 
 // UIDToSID converts a Unix UID to a Windows SID.
 // This looks up the user by uidNumber and returns their objectSid.
 func (c *ADClient) UIDToSID(uid uint32) (string, error) {
-	return c.sidMapper.UIDToSID(uid)
+	sid, err := c.sidMapper.UIDToSID(uid)
+	if err != nil {
+		return sid, fmt.Errorf("map UID to SID: %w", err)
+	}
+	return sid, nil
 }
 
 // GIDToSID converts a Unix GID to a Windows SID.
 // This looks up the group by gidNumber and returns their objectSid.
 func (c *ADClient) GIDToSID(gid uint32) (string, error) {
-	return c.sidMapper.GIDToSID(gid)
+	sid, err := c.sidMapper.GIDToSID(gid)
+	if err != nil {
+		return sid, fmt.Errorf("map GID to SID: %w", err)
+	}
+	return sid, nil
 }
 
 // ListTrustedDomains returns trusted domain details from Active Directory.

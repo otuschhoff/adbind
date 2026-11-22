@@ -29,7 +29,11 @@ func TestProtectedProxyWritableAndIdentityReads(t *testing.T) {
 					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 				}
 				op := packet.Children[1]
-				name := op.Children[7].Children[0].Value.(string)
+				name, ok := op.Children[7].Children[0].Value.(string)
+				if !ok {
+					t.Error("identity search has a non-string attribute projection")
+					return nil
+				}
 				switch name {
 				case "objectSid":
 					return ldaptest.Search(packet, ldap.NewEntry(dn, map[string][]string{"objectSid": {sid}}))
@@ -44,7 +48,12 @@ func TestProtectedProxyWritableAndIdentityReads(t *testing.T) {
 						values["msDS-isRODC"] = []string{rodc}
 					}
 					values["objectGUID"] = []string{strings.Repeat("g", 16)}
-					return ldaptest.Search(packet, ldap.NewEntry(op.Children[0].Value.(string), values))
+					base, ok := op.Children[0].Value.(string)
+					if !ok {
+						t.Error("capability search has a non-string base DN")
+						return nil
+					}
+					return ldaptest.Search(packet, ldap.NewEntry(base, values))
 				}
 				t.Error("unexpected identity/capability projection")
 				return nil
@@ -59,7 +68,11 @@ func TestProtectedProxyWritableAndIdentityReads(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Errorf("close fixture proxy connection: %v", closeErr)
+				}
+			}()
 			if bindErr := conn.Bind("CN=synthetic-machine", "fixture-only-machine"); bindErr != nil {
 				t.Fatal(bindErr)
 			}

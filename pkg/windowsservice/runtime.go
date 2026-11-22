@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -107,11 +108,11 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 		return errors.New("service lifecycle requires an engine factory and platform owner")
 	}
 	if contextErr := ctx.Err(); contextErr != nil {
-		return contextErr
+		return fmt.Errorf("before starting service runtime: %w", contextErr)
 	}
 	var id [16]byte
 	if _, randomErr := rand.Read(id[:]); randomErr != nil {
-		return randomErr
+		return fmt.Errorf("generate service instance identity: %w", randomErr)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -151,7 +152,7 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 	case <-startTimer.C:
 		err = context.DeadlineExceeded
 	case <-ctx.Done():
-		err = ctx.Err()
+		err = fmt.Errorf("wait for service engine startup: %w", ctx.Err())
 	}
 	if err != nil && result.engine == nil {
 		cancel()
@@ -163,7 +164,7 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 		go func() {
 			late := <-started
 			if late.engine != nil {
-				drain, stop := context.WithTimeout(context.Background(), opts.ShutdownTimeout)
+				drain, stop := context.WithTimeout(context.WithoutCancel(ctx), opts.ShutdownTimeout)
 				defer stop()
 				if closeEngineErr := late.engine.Close(drain); closeEngineErr != nil {
 					r.diagnostic("late_start_drain_failed")
@@ -187,11 +188,12 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 		select {
 		case <-ctx.Done():
 		case terminal, ok := <-result.engine.Done():
-			if ctx.Err() != nil {
+			switch {
+			case ctx.Err() != nil:
 				err = nil
-			} else if !ok || terminal == nil {
+			case !ok || terminal == nil:
 				err = errors.New("engine exited unexpectedly")
-			} else {
+			default:
 				err = terminal
 			}
 		}

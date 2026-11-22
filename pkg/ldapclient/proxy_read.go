@@ -53,7 +53,7 @@ func (c *ADClient) BoundedMachineReadContext(ctx context.Context, request *ldap.
 
 func (c *ADClient) machineReadContext(ctx context.Context, request *ldap.SearchRequest, maxBytes int, queryType, method string) (*ldap.SearchResult, error) {
 	if !c.ProxyReadReady() {
-		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("protected bounded machine session is unavailable"))
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("protected bounded machine session is unavailable")}
 	}
 	// SearchAsync can queue a request before observing context cancellation.
 	if err := ctx.Err(); err != nil {

@@ -129,9 +129,16 @@ func (p NativeWinbindProfile) ReadRequest(reader io.Reader) (*NativeWinbindReque
 	fixed := make([]byte, p.requestSize)
 	defer clear(fixed)
 	if _, lengthErr := io.ReadFull(reader, fixed[:4]); lengthErr != nil {
-		return nil, lengthErr
+		switch lengthErr {
+		case io.EOF:
+			return nil, io.EOF
+		case io.ErrUnexpectedEOF:
+			return nil, io.ErrUnexpectedEOF
+		default:
+			return nil, fmt.Errorf("read native winbind request length: %w", lengthErr)
+		}
 	}
-	if binary.LittleEndian.Uint32(fixed[:4]) != uint32(p.requestSize) {
+	if int64(binary.LittleEndian.Uint32(fixed[:4])) != int64(p.requestSize) {
 		return nil, errors.New("native winbind request length does not match configured profile")
 	}
 	if _, bodyErr := io.ReadFull(reader, fixed[4:]); bodyErr != nil {
@@ -173,14 +180,15 @@ func (p NativeWinbindProfile) ReadRequest(reader io.Reader) (*NativeWinbindReque
 // The pointer union, padding and unused command data never contain replay
 // overrides, preceding replies or process addresses.
 func MarshalNativeWinbindResponse(ok bool, data, extra []byte) ([]byte, error) {
-	if len(data) > NativeWinbindResponseData || len(extra) > NativeWinbindMaxExtra {
+	extraSize := len(extra)
+	if len(data) > NativeWinbindResponseData || extraSize > NativeWinbindMaxExtra {
 		return nil, errors.New("native winbind response exceeds profile limit")
 	}
 	if !ok && (len(data) != 0 || len(extra) != 0) {
 		return nil, errors.New("native winbind error response must not contain data")
 	}
-	response := make([]byte, NativeWinbindResponseSize+len(extra))
-	binary.LittleEndian.PutUint32(response, uint32(len(response)))
+	response := make([]byte, NativeWinbindResponseSize+extraSize)
+	binary.LittleEndian.PutUint32(response, NativeWinbindResponseSize+uint32(extraSize))
 	if ok {
 		binary.LittleEndian.PutUint32(response[4:], 2)
 	}

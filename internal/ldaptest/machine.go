@@ -149,7 +149,12 @@ func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey, observe
 					t.Error(err)
 					return
 				}
-				binary.BigEndian.PutUint32(header[:], uint32(len(response)))
+				responseLength, err := syntheticRecordLength(len(response))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				binary.BigEndian.PutUint32(header[:], responseLength)
 				payload := append(header[:], response...)
 				if n, err := conn.Write(payload); err != nil || n != len(payload) {
 					t.Error("synthetic KDC TCP response", n, err)
@@ -169,7 +174,18 @@ func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey, observe
 }
 
 func machineKDCReply(body []byte, clientKey, serviceKey types.EncryptionKey) ([]byte, error) {
-	return testkdc.Reply(body, clientKey, serviceKey, time.Hour)
+	response, err := testkdc.Reply(body, clientKey, serviceKey, time.Hour)
+	if err != nil {
+		return response, fmt.Errorf("build synthetic KDC reply: %w", err)
+	}
+	return response, nil
+}
+
+func syntheticRecordLength(size int) (uint32, error) {
+	if size < 1 || size > 1<<20 {
+		return 0, errors.New("synthetic record length is outside the supported range")
+	}
+	return uint32(size), nil
 }
 
 type machineNegotiation struct {
@@ -191,14 +207,14 @@ func (s *machineNegotiation) reply(m *Machine, request *ber.Packet) ([]byte, boo
 	case 0:
 		var ap spnego.KRB5Token
 		if err := ap.Unmarshal(token); err != nil {
-			return nil, false, err
+			return nil, false, fmt.Errorf("decode synthetic AP request: %w", err)
 		}
 		if err := ap.APReq.Ticket.Decrypt(m.serviceKey); err != nil {
-			return nil, false, err
+			return nil, false, fmt.Errorf("decrypt synthetic service ticket: %w", err)
 		}
 		s.key = ap.APReq.Ticket.DecryptedEncPart.Key
 		if err := ap.APReq.DecryptAuthenticator(s.key); err != nil {
-			return nil, false, err
+			return nil, false, fmt.Errorf("decrypt synthetic authenticator: %w", err)
 		}
 		s.auth = ap.APReq.Authenticator
 		confidential := len(s.auth.Cksum.Checksum) >= 24 &&
@@ -211,7 +227,7 @@ func (s *machineNegotiation) reply(m *Machine, request *ber.Packet) ([]byte, boo
 		subkey := types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{37}, 32)}
 		aprep, err := messages.NewAPRepFromAuthenticator(s.auth, s.key, subkey, 23)
 		if err != nil {
-			return nil, false, err
+			return nil, false, fmt.Errorf("build synthetic AP reply: %w", err)
 		}
 		s.key = subkey
 		encoded := spnego.NewKRB5TokenAPREP(aprep, false)
@@ -221,7 +237,7 @@ func (s *machineNegotiation) reply(m *Machine, request *ber.Packet) ([]byte, boo
 	case 1:
 		offer := krbgss.WrapToken{Flags: 5, EC: 12, SndSeqNum: 23, Payload: []byte{7, 16, 0, 0}}
 		if err := offer.SetCheckSum(s.key, keyusage.GSSAPI_ACCEPTOR_SEAL); err != nil {
-			return nil, false, err
+			return nil, false, fmt.Errorf("checksum synthetic SASL offer: %w", err)
 		}
 		body, err := offer.Marshal()
 		s.step++
@@ -229,7 +245,7 @@ func (s *machineNegotiation) reply(m *Machine, request *ber.Packet) ([]byte, boo
 	case 2:
 		var selection krbgss.WrapToken
 		if err := selection.Unmarshal(token, false); err != nil {
-			return nil, false, err
+			return nil, false, fmt.Errorf("decode synthetic SASL selection: %w", err)
 		}
 		ok, err := selection.Verify(s.key, keyusage.GSSAPI_INITIATOR_SEAL)
 		if err != nil || !ok || len(selection.Payload) != 4 {
@@ -299,9 +315,13 @@ func (c *machineSealedConn) Write(p []byte) (int, error) {
 			return written, err
 		}
 		header := make([]byte, 4)
-		binary.BigEndian.PutUint32(header, uint32(len(record)))
-		if _, err := c.Conn.Write(append(header, record...)); err != nil {
+		length, err := syntheticRecordLength(len(record))
+		if err != nil {
 			return written, err
+		}
+		binary.BigEndian.PutUint32(header, length)
+		if _, err := c.Conn.Write(append(header, record...)); err != nil {
+			return written, fmt.Errorf("write synthetic sealed record: %w", err)
 		}
 		written += len(chunk)
 		p = p[len(chunk):]

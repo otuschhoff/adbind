@@ -44,7 +44,8 @@ func TestResolverEndpointReportsUnexpectedSocketFailure(t *testing.T) {
 			if netutil.GuardLocalProxyDial(transport, address.String(), nil) == nil {
 				t.Fatal("standalone DNS ownership did not exclude recursive upstreams")
 			}
-			if fault.deadline {
+			switch {
+			case fault.deadline:
 				if transport == "tcp" {
 					tcp, ok := service.tcpLn.(*net.TCPListener)
 					if !ok {
@@ -54,9 +55,9 @@ func TestResolverEndpointReportsUnexpectedSocketFailure(t *testing.T) {
 				} else {
 					err = service.udpConn.SetReadDeadline(time.Now())
 				}
-			} else if transport == "tcp" {
+			case transport == "tcp":
 				err = service.tcpLn.Close()
-			} else {
+			default:
 				err = service.udpConn.Close()
 			}
 			if err != nil {

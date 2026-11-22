@@ -1,6 +1,7 @@
 package netutil
 
 import (
+	"fmt"
 	"net"
 )
 
@@ -13,10 +14,13 @@ func IsValidIP(s string) bool {
 func GetLocalIPv4() (net.IP, error) {
 	conn, err := net.Dial("udp", "8.8.8.8:80")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("determine outbound IPv4 address: %w", err)
 	}
 	defer conn.Close()
 
-	localAddr := conn.LocalAddr().(*net.UDPAddr)
+	localAddr, ok := conn.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		return nil, fmt.Errorf("outbound connection did not report a UDP address")
+	}
 	return localAddr.IP, nil
 }

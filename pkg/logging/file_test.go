@@ -72,14 +72,15 @@ func TestDefaultTenMiBFilesSevenCompressedArchives(t *testing.T) {
 		}
 		reader, err := gzip.NewReader(file)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal(errors.Join(err, file.Close()))
 		}
-		n, err := io.Copy(io.Discard, reader)
-		if err != nil || n != 10<<20 {
-			t.Fatal("archive corruption/size", n, err)
+		const archiveBytes = 10 << 20
+		n, readErr := io.Copy(io.Discard, io.LimitReader(reader, archiveBytes+1))
+		if closeErr := errors.Join(reader.Close(), file.Close()); closeErr != nil {
+			t.Error(closeErr)
 		}
-		if err := errors.Join(reader.Close(), file.Close()); err != nil {
-			t.Fatal(err)
+		if readErr != nil || n != archiveBytes {
+			t.Fatal("archive corruption/size", n, readErr)
 		}
 	}
 	if _, err := os.Stat(path + ".compressing"); !errors.Is(err, os.ErrNotExist) {

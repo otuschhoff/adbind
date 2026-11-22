@@ -2,6 +2,7 @@ package netutil
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -42,7 +43,11 @@ func (conn *WriteDeadlineConn) Write(payload []byte) (int, error) {
 	conn.mu.Lock()
 	defer conn.mu.Unlock()
 	if err := conn.SetWriteDeadline(time.Now().Add(conn.Timeout)); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("set connection write deadline: %w", err)
 	}
-	return conn.Conn.Write(payload)
+	n, err := conn.Conn.Write(payload)
+	if err != nil {
+		return n, fmt.Errorf("write connection payload: %w", err)
+	}
+	return n, nil
 }

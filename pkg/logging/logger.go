@@ -114,28 +114,15 @@ func newLoggerWithEnvironment(opts Options, underSystemd, journalAvailable bool)
 	// - If under systemd: journal-only (no stdout)
 	// - If journal available: dual output (stdout + journal)
 	// - Otherwise: stdout only
-	if underSystemd {
-		l.useStdout = false
-		l.useJournal = true
-		l.journalEnabled = true
-		l.journalConnected = true
-	} else if journalAvailable {
-		l.useStdout = true
-		l.useJournal = true
-		l.journalEnabled = true
-		l.journalConnected = true
-	} else {
-		l.useStdout = true
-		l.useJournal = false
-		l.journalEnabled = false
-		l.journalConnected = false
-	}
-	l.useStdout = l.useStdout && !opts.DisableConsole
+	l.useStdout = !underSystemd && !opts.DisableConsole
+	l.useJournal = underSystemd || journalAvailable
+	l.journalEnabled = l.useJournal
+	l.journalConnected = l.useJournal
 
 	var fileOptions *FileOptions
 	if opts.File != nil {
-		copy := *opts.File
-		fileOptions = &copy
+		options := *opts.File
+		fileOptions = &options
 	}
 	if strings.TrimSpace(opts.MirrorFilePath) != "" {
 		if fileOptions != nil {
@@ -431,7 +418,7 @@ type consoleSink struct{}
 
 func (consoleSink) Write(ctx context.Context, record Record) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("before writing console log: %w", err)
 	}
 	return writeLogLine(os.Stdout, record.Line)
 }
@@ -441,7 +428,7 @@ type journalSink struct{}
 
 func (journalSink) Write(ctx context.Context, record Record) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("before writing journal log: %w", err)
 	}
 	return sendJournal(strings.TrimSuffix(record.Line, "\n"), record.Event.Severity)
 }

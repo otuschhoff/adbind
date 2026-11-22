@@ -3,6 +3,7 @@ package netutil
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/readrace"
@@ -24,5 +25,9 @@ func Hedge[T any](ctx context.Context, next func() (func(context.Context) (T, er
 	retryable func(error) bool, discard func(T),
 ) (HedgeResult[T], error) {
 	result, err := readrace.Hedge(ctx, next, delay, retryable, discard)
-	return HedgeResult[T]{Value: result.Value, Attempts: result.Attempts}, err
+	outcome := HedgeResult[T]{Value: result.Value, Attempts: result.Attempts}
+	if err != nil {
+		return outcome, fmt.Errorf("complete hedged read: %w", err)
+	}
+	return outcome, nil
 }

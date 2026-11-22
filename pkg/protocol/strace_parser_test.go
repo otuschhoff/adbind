@@ -30,7 +30,7 @@ func TestParseAllStraceWrites(t *testing.T) {
 				testutil.TraceIO{Operation: "write", Data: frame[2:fixedRequestLen]},
 				testutil.TraceIO{Operation: "write", Data: frame[fixedRequestLen:]},
 				testutil.TraceIO{Operation: "write", Data: frame})
-			packets, err := loadStraceWrites(path)
+			packets, err := loadStraceWrites(t, path)
 			if err != nil {
 				t.Fatalf("failed to load writes from %s: %v", path, err)
 			}
@@ -70,7 +70,7 @@ func TestParseAllStraceWrites(t *testing.T) {
 func TestLoadStraceWritesRejectsTruncatedFrames(t *testing.T) {
 	for _, data := range [][]byte{{1, 2}, {24, 0, 0, 0}, {255, 255, 255, 255}} {
 		path := testutil.WriteSyntheticStrace(t, testutil.TraceIO{Operation: "write", Data: data})
-		if _, err := loadStraceWrites(path); err == nil {
+		if _, err := loadStraceWrites(t, path); err == nil {
 			t.Fatalf("accepted malformed frame %v", data)
 		}
 	}
@@ -81,29 +81,26 @@ type stracePacket struct {
 	line int
 }
 
-func listStraceFiles(root string) ([]string, error) {
-	var files []string
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		if filepath.Base(path) == "winbind-reference.strace" {
-			files = append(files, path)
-		}
-		return nil
-	})
-	return files, err
-}
-
-func loadStraceWrites(path string) ([]stracePacket, error) {
-	file, err := os.Open(path)
+func loadStraceWrites(t testing.TB, path string) ([]stracePacket, error) {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	file, err := root.Open(filepath.Base(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 
 	var packets []stracePacket
 	var pending []byte
@@ -125,10 +122,11 @@ func loadStraceWrites(path string) ([]stracePacket, error) {
 		}
 		pending = append(pending, data...)
 		for len(pending) >= 4 {
-			length := int(binary.LittleEndian.Uint32(pending[:4]))
-			if length < fixedRequestLen || length > 1<<20 {
-				return nil, fmt.Errorf("line %d: invalid frame length %d", firstLine, length)
+			wireLength := binary.LittleEndian.Uint32(pending[:4])
+			if wireLength < fixedRequestLen || wireLength > 1<<20 {
+				return nil, fmt.Errorf("line %d: invalid frame length %d", firstLine, wireLength)
 			}
+			length := int(wireLength)
 			if len(pending) < length {
 				break
 			}
@@ -213,21 +211,4 @@ func decodeStraceString(line string, start int) ([]byte, int, error) {
 		}
 	}
 	return nil, -1, errors.New("unterminated string")
-}
-
-func findProjectRoot() (string, error) {
-	wd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(wd, "go.mod")); err == nil {
-			return wd, nil
-		}
-		parent := filepath.Dir(wd)
-		if parent == wd {
-			return "", errors.New("project root not found")
-		}
-		wd = parent
-	}
 }

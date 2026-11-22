@@ -31,9 +31,9 @@ func TestNativeTokenProtectedMachineSessionFencesRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(body)
-	dir := t.TempDir()
-	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-		t.Fatal(chmodErr)
+	dir := filepath.Join(t.TempDir(), "keytabs")
+	if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	path := filepath.Join(dir, "machine.keytab")
 	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
@@ -52,8 +52,13 @@ func TestNativeTokenProtectedMachineSessionFencesRetirement(t *testing.T) {
 		}
 		reads.Add(1)
 		operation := packet.Children[1]
-		base := operation.Children[0].Value.(string)
-		if base == nativeMemberBase && operation.Children[1].Value.(int64) == ldap.ScopeBaseObject {
+		base, baseOK := operation.Children[0].Value.(string)
+		scope, scopeOK := operation.Children[1].Value.(int64)
+		if !baseOK || !scopeOK {
+			t.Error("membership search has an invalid base DN or scope")
+			return nil
+		}
+		if base == nativeMemberBase && scope == ldap.ScopeBaseObject {
 			return ldaptest.Search(packet, newAliasDirectory().root)
 		}
 		for _, attribute := range operation.Children[7].Children {
@@ -63,7 +68,11 @@ func TestNativeTokenProtectedMachineSessionFencesRetirement(t *testing.T) {
 		}
 		if operation.Children[6].Tag == ldap.FilterEqualityMatch && len(operation.Children[6].Children) == 2 &&
 			operation.Children[6].Children[0].Value == "objectSid" {
-			sid := operation.Children[6].Children[1].Value.(string)
+			sid, ok := operation.Children[6].Children[1].Value.(string)
+			if !ok {
+				t.Error("membership search has a non-string SID assertion")
+				return nil
+			}
 			entry := ldap.NewEntry("CN="+strings.ReplaceAll(sid, "-", "_")+","+nativeMemberBase,
 				map[string][]string{"objectClass": {"foreignSecurityPrincipal"}, "objectSid": {sid}})
 			return ldaptest.Search(packet, entry)
@@ -88,7 +97,7 @@ func TestNativeTokenProtectedMachineSessionFencesRetirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	defer closeDomainFixture(t, d)
 	d.dcClients[client.ServerHost()] = client
 	want := []string{nativeMemberSID, "S-1-5-21-5-7-6-513", "S-1-5-21-5-7-6-2001", "S-1-5-21-3-6-5-2002"}
 	for _, domainOnly := range []bool{false, true} {

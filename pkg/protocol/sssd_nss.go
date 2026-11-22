@@ -115,7 +115,14 @@ func (p SSSDProfile) ReadRequest(reader io.Reader) (*SSSDRequest, error) {
 	}
 	var header [SSSDHeaderSize]byte
 	if _, err := io.ReadFull(reader, header[:]); err != nil {
-		return nil, err
+		switch err {
+		case io.EOF:
+			return nil, io.EOF
+		case io.ErrUnexpectedEOF:
+			return nil, io.ErrUnexpectedEOF
+		default:
+			return nil, fmt.Errorf("read SSSD request header: %w", err)
+		}
 	}
 	length := binary.LittleEndian.Uint32(header[:])
 	if length < SSSDHeaderSize || length > SSSDMaxPacket {
@@ -138,14 +145,15 @@ func (p SSSDProfile) ReadRequest(reader io.Reader) (*SSSDRequest, error) {
 // MarshalSSSDResponse encodes the supplied command and status in a bounded
 // little-endian packet. A nonzero status requires an empty body.
 func MarshalSSSDResponse(command, status uint32, body []byte) ([]byte, error) {
-	if len(body) > SSSDMaxPacket-SSSDHeaderSize {
+	bodySize := len(body)
+	if bodySize > SSSDMaxPacket-SSSDHeaderSize {
 		return nil, errors.New("SSSD response exceeds packet limit")
 	}
 	if status != 0 && len(body) != 0 {
 		return nil, errors.New("SSSD error response must not contain data")
 	}
-	response := make([]byte, SSSDHeaderSize+len(body))
-	binary.LittleEndian.PutUint32(response, uint32(len(response)))
+	response := make([]byte, SSSDHeaderSize+bodySize)
+	binary.LittleEndian.PutUint32(response, SSSDHeaderSize+uint32(bodySize))
 	binary.LittleEndian.PutUint32(response[4:], command)
 	binary.LittleEndian.PutUint32(response[8:], status)
 	copy(response[SSSDHeaderSize:], body)

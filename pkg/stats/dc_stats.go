@@ -123,7 +123,7 @@ func recordDCOperation(dc, category, op, _ string, dur time.Duration, err error)
 		agg.Errors++
 	}
 	if dur > 0 {
-		agg.TotalNS += uint64(dur.Nanoseconds())
+		agg.TotalNS += uint64(dur)
 	}
 	bucket := 5
 	for index, limit := range []time.Duration{time.Millisecond, 10 * time.Millisecond, 100 * time.Millisecond, time.Second, 5 * time.Second} {
@@ -209,13 +209,13 @@ func ObserveDCTCPHandshake(dc, op string, dur time.Duration, err error) {
 
 // ObserveDCKRBAS records an authentication-service exchange under dc;
 // kdcAddr is not retained or used as a metric label.
-func ObserveDCKRBAS(dc, kdcAddr string, dur time.Duration, err error) {
+func ObserveDCKRBAS(dc, _ string, dur time.Duration, err error) {
 	recordDCOperation(dc, "krb", "as", "kerberos", dur, err)
 }
 
 // ObserveDCKRBTGS records a ticket-granting exchange under dc without labeling
 // the observation by service principal.
-func ObserveDCKRBTGS(dc, spn string, dur time.Duration, err error) {
+func ObserveDCKRBTGS(dc, _ string, dur time.Duration, err error) {
 	recordDCOperation(dc, "krb", "tgs", "kerberos", dur, err)
 }
 
@@ -356,13 +356,6 @@ func logDCStatsSnapshot() {
 		}
 	}
 	dcStatsMu.Unlock()
-}
-
-func formatDCStatError(dc, op string, err error) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("dc=%s op=%s: %w", dc, op, err)
 }
 
 func dcStatsHeaderLine(kind string) string {

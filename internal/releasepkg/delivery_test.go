@@ -349,29 +349,46 @@ func TestProductionDelivery(t *testing.T) {
 	}
 	version := os.Getenv("ADBIND_RELEASE_TEST_VERSION")
 	dir := t.TempDir()
+	fixture, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := fixture.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	inputRoot, err := os.OpenRoot(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := inputRoot.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	names, deliveryFilesErr := DeliveryFiles(version, "")
 	if deliveryFilesErr != nil {
 		t.Fatal(deliveryFilesErr)
 	}
 	for _, name := range names {
-		body, readErr := os.ReadFile(filepath.Join(input, name))
+		body, readErr := inputRoot.ReadFile(name)
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
-		if writeErr := os.WriteFile(filepath.Join(dir, name), body, 0o600); writeErr != nil {
+		if writeErr := fixture.WriteFile(name, body, 0o600); writeErr != nil {
 			t.Fatal(writeErr)
 		}
 	}
 	if verifyErr := VerifyDelivery(source, dir, version); verifyErr != nil {
 		t.Fatal(verifyErr)
 	}
-	before, beforeReadErr := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+	before, beforeReadErr := fixture.ReadFile("SHA256SUMS")
 	if beforeReadErr != nil {
 		t.Fatal(beforeReadErr)
 	}
 	for _, name := range names {
-		path := filepath.Join(dir, name)
-		if renameErr := os.Rename(path, path+".held"); renameErr != nil {
+		if renameErr := fixture.Rename(name, name+".held"); renameErr != nil {
 			t.Fatal(renameErr)
 		}
 		if verifyErr := VerifyDelivery(source, dir, version); verifyErr == nil || !strings.Contains(verifyErr.Error(), name) {
@@ -381,12 +398,12 @@ func TestProductionDelivery(t *testing.T) {
 			if finalizeErr := FinalizeDelivery(source, dir, version); finalizeErr == nil {
 				t.Fatal("incomplete real release finalized", name)
 			}
-			got, readErr := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+			got, readErr := fixture.ReadFile("SHA256SUMS")
 			if readErr != nil || !bytes.Equal(before, got) {
 				t.Fatal("failed finalization changed previous checksums", readErr)
 			}
 		}
-		if renameErr := os.Rename(path+".held", path); renameErr != nil {
+		if renameErr := fixture.Rename(name+".held", name); renameErr != nil {
 			t.Fatal(renameErr)
 		}
 	}
@@ -402,7 +419,7 @@ func TestProductionDelivery(t *testing.T) {
 		append(bytes.Clone(before), []byte(strings.Repeat("0", 64)+"  unlisted.zip\n")...),
 		append(bytes.Clone(before), before...),
 	} {
-		if writeErr := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), body, 0o600); writeErr != nil {
+		if writeErr := fixture.WriteFile("SHA256SUMS", body, 0o600); writeErr != nil {
 			t.Fatal(writeErr)
 		}
 		if verifyErr := VerifyDelivery(source, dir, version); verifyErr == nil {
@@ -412,12 +429,11 @@ func TestProductionDelivery(t *testing.T) {
 	if finalizeErr := FinalizeDelivery(source, dir, version); finalizeErr != nil {
 		t.Fatal(finalizeErr)
 	}
-	after, afterReadErr := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+	after, afterReadErr := fixture.ReadFile("SHA256SUMS")
 	if afterReadErr != nil || !bytes.Equal(before, after) {
 		t.Fatal("finalization did not reproduce exact checksum manifest", afterReadErr)
 	}
-	rawPath := filepath.Join(dir, "adctl")
-	raw, rawReadErr := os.ReadFile(rawPath)
+	raw, rawReadErr := fixture.ReadFile("adctl")
 	if rawReadErr != nil {
 		t.Fatal(rawReadErr)
 	}
@@ -437,7 +453,7 @@ func TestProductionDelivery(t *testing.T) {
 	if verifyErr := verifyLinuxExecutable(modified, "adctl", version, "linux-amd64"); verifyErr != nil {
 		t.Fatal("hash-link control must retain valid target, command and linked version", verifyErr)
 	}
-	if writeErr := os.WriteFile(rawPath, modified, 0o600); writeErr != nil {
+	if writeErr := fixture.WriteFile("adctl", modified, 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
 	if verifyErr := VerifyDelivery(source, dir, version); verifyErr == nil ||

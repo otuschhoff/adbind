@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -114,7 +115,7 @@ func TestLinuxNSLCDPublicQueriesStatusAndCrossFamilyAdmission(t *testing.T) {
 	before := engine.observation().Admission.RejectedWork
 	rejected := dial(nssSocket)
 	var one [1]byte
-	if n, err := rejected.Read(one[:]); n != 0 || err != io.EOF {
+	if n, err := rejected.Read(one[:]); n != 0 || !errors.Is(err, io.EOF) {
 		t.Fatal("shared exhaustion did not reject before reading NSS request", n, err)
 	}
 	waitLinux(t, func() bool { return engine.observation().Admission.RejectedWork > before }, "cross-family rejection accounting")

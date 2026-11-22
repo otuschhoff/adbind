@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"fmt"
 	"net"
 	"strings"
 	"time"
@@ -21,15 +22,17 @@ func FlushPersistentCaches(store *persist.Store) error {
 	}
 	if err := store.DeletePrefix(wirePrefix); err != nil {
 		persist.ReportFailure(persist.DNSWire, persist.Clear, err)
-		return err
+		return fmt.Errorf("clear persisted DNS wire cache: %w", err)
 	}
 	if err := store.DeletePrefix(dnsSRVPrefix); err != nil {
 		persist.ReportFailure(persist.DNSSRV, persist.Clear, err)
-		return err
+		return fmt.Errorf("clear persisted DNS service cache: %w", err)
 	}
-	err := store.DeletePrefix(dnsHostPrefix)
-	persist.ReportFailure(persist.DNSHost, persist.Clear, err)
-	return err
+	if err := store.DeletePrefix(dnsHostPrefix); err != nil {
+		persist.ReportFailure(persist.DNSHost, persist.Clear, err)
+		return fmt.Errorf("clear persisted DNS host cache: %w", err)
+	}
+	return nil
 }
 
 type persistedSRVRecord struct {
@@ -92,7 +95,7 @@ func (c *persistentSRVCache) Set(key string, records []*net.SRV, ttl time.Durati
 		}
 		entry.Records = append(entry.Records, persistedSRVRecord{
 			Target:   strings.TrimSuffix(strings.TrimSpace(rec.Target), "."),
-			Port:     uint16(rec.Port),
+			Port:     rec.Port,
 			Priority: rec.Priority,
 			Weight:   rec.Weight,
 		})

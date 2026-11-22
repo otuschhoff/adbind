@@ -148,7 +148,10 @@ func (d aliasDirectory) search(request *ldap.SearchRequest) (*ldap.SearchResult,
 		}
 	}
 	offset := 0
-	control := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+	control, ok := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+	if !ok {
+		return nil, errors.New("alias fixture expected a request paging control")
+	}
 	if len(control.Cookie) != 0 {
 		offset, _ = strconv.Atoi(string(control.Cookie))
 	}
@@ -200,7 +203,13 @@ func TestNativeAliasesRejectPartialWrongScopeDistributionAndMissingProof(t *test
 					if len(request.Controls) == 0 {
 						return result, err
 					}
-					page := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+					if err != nil {
+						return result, err
+					}
+					page, ok := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+					if !ok {
+						return nil, errors.New("alias fixture received an unexpected request control")
+					}
 					if len(page.Cookie) == 0 {
 						return result, err
 					}
@@ -213,7 +222,11 @@ func TestNativeAliasesRejectPartialWrongScopeDistributionAndMissingProof(t *test
 					case "duplicate-control":
 						result.Controls = append(result.Controls, ldap.NewControlPaging(256))
 					case "cookie-loop":
-						ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging).SetCookie([]byte("1"))
+						control, ok := ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+						if !ok {
+							return nil, errors.New("alias fixture did not produce a response paging control")
+						}
+						control.SetCookie([]byte("1"))
 					case "foreign-alias":
 						entry.GetAttributeValues("objectSid")[0] = "S-1-5-21-3-6-5-3002"
 					case "distribution":

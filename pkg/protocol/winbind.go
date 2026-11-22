@@ -267,7 +267,7 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 	}
 
 	// Read extra data if present
-	if req.ExtraLen > WINBINDD_MAX_EXTRA_DATA || uint64(req.ExtraLen) > uint64(len(data)-extraStart) {
+	if req.ExtraLen > WINBINDD_MAX_EXTRA_DATA || int64(req.ExtraLen) > int64(len(data)-extraStart) {
 		return nil, fmt.Errorf("declared request extra data is unavailable")
 	}
 	if req.ExtraLen > 0 {
@@ -300,20 +300,11 @@ func decodeRequestedID(req *WinbinddRequest, canonical uint32) uint32 {
 	// In the 2136-byte request layout, command-specific numeric arguments are at
 	// the start of command data, which maps to Agent[40:44] in this parser.
 	commandDataID := binary.LittleEndian.Uint32(req.Agent[40:44])
-	if req.Length >= 2136 {
-		if commandDataID != 0 {
-			return commandDataID
-		}
-		if canonical != 0 {
-			return canonical
-		}
-	} else {
-		if canonical != 0 {
-			return canonical
-		}
-		if commandDataID != 0 {
-			return commandDataID
-		}
+	if commandDataID != 0 && (req.Length >= 2136 || canonical == 0) {
+		return commandDataID
+	}
+	if canonical != 0 {
+		return canonical
 	}
 
 	if isNSSWinbindLayout(req) {
@@ -371,8 +362,8 @@ func (r *WinbinddResponse) Serialize() ([]byte, error) {
 // It returns the string up to the first null byte, or the entire array if no null byte is found.
 func ExtractString(b []byte) string {
 	n := bytes.IndexByte(b, 0)
-	if n == -1 {
-		n = len(b)
+	if n < 0 {
+		return string(b)
 	}
 	return string(b[:n])
 }

@@ -24,7 +24,7 @@ func privateDirectory(path string) error {
 		return fmt.Errorf("inspect certificate state directory: %w", err)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o700 || !ok || stat.Uid != uint32(os.Geteuid()) {
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o700 || !ok || int64(stat.Uid) != int64(os.Geteuid()) {
 		return errors.New("certificate state must be a private owned directory (0700), not a symlink")
 	}
 	return nil
@@ -48,7 +48,7 @@ func privateFile(path string, create bool) (*os.File, error) {
 		return nil, errors.Join(err, file.Close())
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || !ok || stat.Uid != uint32(os.Geteuid()) {
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || !ok || int64(stat.Uid) != int64(os.Geteuid()) {
 		return nil, errors.Join(errors.New("TLS private-key input must be an owned private regular file"), file.Close())
 	}
 	return file, nil

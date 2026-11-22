@@ -104,7 +104,7 @@ func TestAuthenticationFailureReleasesLeaseWithoutPasswordReplay(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer d.Close()
+			defer closeDomainFixture(t, d)
 			first, second := &ldapclient.ADClient{}, &ldapclient.ADClient{}
 			d.dcClients["a.test"], d.dcClients["b.test"] = first, second
 			calls := 0
@@ -141,7 +141,7 @@ func TestAuthenticationCancellationReleasesLease(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer d.Close()
+			defer closeDomainFixture(t, d)
 			d.dcClients["a.test"], d.dcClients["b.test"] = &ldapclient.ADClient{}, &ldapclient.ADClient{}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()

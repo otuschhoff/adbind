@@ -63,10 +63,13 @@ func (output *legacyOutput) snapshot(console, journal bool) LoggingHealth {
 
 func writeLogLine(writer io.Writer, line string) error {
 	n, err := io.WriteString(writer, line)
-	if err == nil && n != len(line) {
+	if err != nil {
+		return fmt.Errorf("write legacy log line: %w", err)
+	}
+	if n != len(line) {
 		return io.ErrShortWrite
 	}
-	return err
+	return nil
 }
 
 func (output *legacyOutput) diagnostic(name string, err error) error {

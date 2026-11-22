@@ -58,10 +58,10 @@ func addressData(values ...string) []byte {
 	return result
 }
 
-func nodeData(selected int) []byte {
-	result := make([]byte, 1+selected*18+46)
-	result[0] = byte(selected)
-	for index := range selected {
+func nodeData(selected byte) []byte {
+	result := make([]byte, 1+int(selected)*18+46)
+	result[0] = selected
+	for index := range int(selected) {
 		record := result[1+18*index : 1+18*(index+1)]
 		copy(record, "MiXeD          ")
 		record[15] = 0x20

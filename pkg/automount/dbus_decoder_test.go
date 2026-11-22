@@ -61,7 +61,7 @@ func TestDBusDecoderPaddingReadErrors(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%s/partial_%d", order, failure.name, prefix), func(t *testing.T) {
 					reader := io.MultiReader(bytes.NewReader(wire[:headerEnd+prefix]), dbusReadFailure{failure.err})
 					message, err := dbus.DecodeMessage(reader)
-					if message != nil || err != failure.err {
+					if message != nil || !errors.Is(err, failure.err) {
 						t.Fatalf("padding failure must return the original error and no message: message=%v err=%v", message, err)
 					}
 				})

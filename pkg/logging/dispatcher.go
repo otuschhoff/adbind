@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -173,7 +174,7 @@ func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, erro
 	if opts.Instance == "" {
 		var id [16]byte
 		if _, err := rand.Read(id[:]); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("generate logging service instance: %w", err)
 		}
 		opts.Instance = hex.EncodeToString(id[:])
 	}
@@ -387,7 +388,7 @@ func (d *Dispatcher) Close(ctx context.Context) error {
 			}
 			w.mu.Unlock()
 		}
-		return ctx.Err()
+		return fmt.Errorf("drain logging dispatcher: %w", ctx.Err())
 	}
 }
 
@@ -406,10 +407,13 @@ func (w *sinkWorker) write(ctx context.Context, record Record) error {
 	if !timer.Stop() {
 		<-timerDone
 	}
-	if err == nil {
-		err = ctx.Err()
+	if err != nil {
+		return err
 	}
-	return err
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("complete logging sink write: %w", err)
+	}
+	return nil
 }
 
 func (w *sinkWorker) run(ctx context.Context) {

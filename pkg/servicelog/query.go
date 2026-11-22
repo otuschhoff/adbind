@@ -209,7 +209,7 @@ func Query(ctx context.Context, source Source, opts Options, emit func(logging.E
 		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("before querying service logs: %w", err)
 	}
 	switch source.Kind {
 	case "file":
@@ -273,7 +273,7 @@ func (t *tail) emit(ctx context.Context, emit func(logging.Event) error) error {
 	}
 	for _, item := range t.items[t.head:] {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("emit selected log tail: %w", err)
 		}
 		if err := emit(item.event); err != nil {
 			return err

@@ -16,13 +16,20 @@ func TestMachineReadBorrowRejectsLegacyAndUnavailablePools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	defer closeDomainFixture(t, d)
 	d.dcClients["dc.test"] = &ldapclient.ADClient{}
 	for _, enabled := range []bool{false, true} {
 		d.cfg.LDAPProxyReads = enabled
 		if session, err := d.BorrowMachineReadSession(); session != nil || !ldap.IsErrorWithCode(err, ldap.LDAPResultUnavailable) || len(d.ldapBorrowers) != 0 {
 			t.Fatal("uncapped or unbound machine session borrowed", enabled, err)
 		}
+	}
+}
+
+func closeDomainFixture(t *testing.T, d *Domain) {
+	t.Helper()
+	if closeErr := d.Close(); closeErr != nil {
+		t.Errorf("close fixture domain: %v", closeErr)
 	}
 }
 

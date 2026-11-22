@@ -278,7 +278,7 @@ func (s *FileSink) adoptPreviousRuns(ctx context.Context) error {
 	sort.Strings(previous)
 	for _, path := range previous {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("recover previous log runs: %w", err)
 		}
 		// Validate/recover a previous active file before closing its handle and
 		// publishing it as an archive. Never adopt old plaintext diagnostics.
@@ -403,9 +403,17 @@ func (s *FileSink) validateCompressed(ctx context.Context, path string) (err err
 
 func (r contextLogReader) Read(data []byte) (int, error) {
 	if err := r.ctx.Err(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("before reading log archive: %w", err)
 	}
-	return r.reader.Read(data)
+	n, err := r.reader.Read(data)
+	switch err {
+	case nil:
+		return n, nil
+	case io.EOF:
+		return n, io.EOF
+	default:
+		return n, fmt.Errorf("read log archive data: %w", err)
+	}
 }
 
 func (s *FileSink) compress(ctx context.Context, source string) (err error) {
@@ -488,7 +496,7 @@ func (s *FileSink) Write(ctx context.Context, record Record) error {
 		return os.ErrClosed
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("before writing log file: %w", err)
 	}
 	if len(record.Line) == 0 || len(record.Line) > MaxEventBytes || int64(len(record.Line)) > s.opts.MaxBytes ||
 		!strings.HasSuffix(record.Line, "\n") || !json.Valid([]byte(record.Line)) {

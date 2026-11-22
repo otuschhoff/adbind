@@ -26,9 +26,9 @@ func TestMachineReadLeaseUsesProtectedPoolAndDefersRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(body)
-	dir := t.TempDir()
-	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-		t.Fatal(chmodErr)
+	dir := filepath.Join(t.TempDir(), "keytabs")
+	if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	path := filepath.Join(dir, "machine.keytab")
 	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
@@ -58,7 +58,7 @@ func TestMachineReadLeaseUsesProtectedPoolAndDefersRetirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	defer closeDomainFixture(t, d)
 	host := client.ServerHost()
 	d.dcClients[host] = client
 	session, err := d.BorrowMachineReadSession()

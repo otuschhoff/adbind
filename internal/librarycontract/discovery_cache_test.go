@@ -30,7 +30,10 @@ func TestSDKADCompositionDiscoveryCacheMeasuredWireWork(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			legacy, _ := combinedFixture(t)
-			resolver := legacy.Discovery.Resolver.(combinedResolver)
+			resolver, ok := legacy.Discovery.Resolver.(combinedResolver)
+			if !ok {
+				t.Fatalf("unexpected discovery fixture resolver %T", legacy.Discovery.Resolver)
+			}
 			var mu sync.Mutex
 			questions := make(map[dnsmessage.Type]int)
 			server := combinedDNSRepliesWithPolicy(t, func() combinedResolver { return resolver }, false, false,

@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -45,11 +46,11 @@ func (h *Handler) handleQuerySIDSet(req *protocol.WinbinddRequest, kind identity
 		account, err = h.queries.LookupName(h.readContext(), target)
 	}
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve account name for SID list: %w", err)
 	}
 	sids, err := h.queries.SIDs(h.readContext(), account.SID, kind)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("read account SID list: %w", err)
 	}
 	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
 	binary.LittleEndian.PutUint32(resp.Data[:4], uint32(len(sids)))

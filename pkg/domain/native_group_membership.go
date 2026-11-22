@@ -22,7 +22,7 @@ const nativeMembershipByteLimit = 512 << 10
 // over a pinned machine read session, rejecting results from a retired session.
 func (d *Domain) NativeSIDNameType(sid string) (uint32, error) {
 	if err := d.queryContext().Err(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("start native SID classification: %w", err)
 	}
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -48,7 +48,7 @@ func (d *Domain) NativeSIDNameType(sid string) (uint32, error) {
 
 func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeMembershipSearch) (uint32, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("classify native SID: %w", err)
 	}
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")",
@@ -115,7 +115,7 @@ func membershipTooLarge() error {
 // groupType does not turn an explicit distribution-group edge into absence.
 func (d *Domain) NativeGroupMemberSIDs(sid string) ([]string, error) {
 	if err := d.queryContext().Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start native group member lookup: %w", err)
 	}
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
@@ -167,7 +167,7 @@ func membershipEntry(result *ldap.SearchResult, expectedDN, base string) (*ldap.
 
 func readNativeGroupMembers(ctx context.Context, base, sid string, search nativeMembershipSearch) ([]string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read native group members: %w", err)
 	}
 	domainSID, err := readNativeMembershipDomainSID(base, search)
 	if err != nil {
@@ -197,7 +197,7 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 	var users []string
 	for index := 0; index < len(queue); index++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("resolve native group member SIDs: %w", err)
 		}
 		current := queue[index]
 		if current.depth > 32 || len(queue) > maxNativeMembershipSIDs {
@@ -293,7 +293,10 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 			return nil, err
 		}
 	}
-	return users, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return users, fmt.Errorf("finish native group member lookup: %w", err)
+	}
+	return users, nil
 }
 
 func readNativeMembershipDomainSID(base string, search nativeMembershipSearch) (string, error) {
@@ -326,7 +329,7 @@ func readNativePrimaryGroupMembers(ctx context.Context, base, domainSID, groupSI
 	var cookie []byte
 	for page := 0; page < 64; page++ {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("read next native group membership page: %w", err)
 		}
 		paging := ldap.NewControlPaging(256)
 		paging.SetCookie(cookie)
@@ -377,7 +380,10 @@ func readNativePrimaryGroupMembers(ctx context.Context, base, domainSID, groupSI
 			return membershipFailure("primary member paging control")
 		}
 		if len(control.Cookie) == 0 {
-			return ctx.Err()
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("finish native group membership paging: %w", err)
+			}
+			return nil
 		}
 		if len(control.Cookie) > 4096 || seenCookies[string(control.Cookie)] {
 			return membershipFailure("primary member paging cookie")
@@ -393,7 +399,7 @@ func readNativePrimaryGroupMembers(ctx context.Context, base, domainSID, groupSI
 // meaningful without pretending that a user token is an alias-set lookup.
 func (d *Domain) NativeAliasSIDs(domainSID string, members []string) ([]string, error) {
 	if err := d.queryContext().Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start native alias lookup: %w", err)
 	}
 	canonical, err := ldapattr.CanonicalSID(domainSID)
 	if err != nil {
@@ -419,7 +425,7 @@ func (d *Domain) NativeAliasSIDs(domainSID string, members []string) ([]string, 
 
 func readNativeAliases(ctx context.Context, base, domainSID string, members []string, search nativeMembershipSearch) ([]string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve native alias member SIDs: %w", err)
 	}
 	if len(members) > maxNativeMembershipSIDs {
 		return nil, membershipTooLarge()
@@ -436,7 +442,7 @@ func readNativeAliases(ctx context.Context, base, domainSID string, members []st
 	var filters strings.Builder
 	for _, member := range members {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("build native alias member filter: %w", err)
 		}
 		sid, err := ldapattr.CanonicalSID(member)
 		if err != nil {
@@ -469,7 +475,10 @@ func readNativeAliases(ctx context.Context, base, domainSID string, members []st
 		}
 	}
 	if len(dns) == 0 {
-		return nil, ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("finish native alias lookup without members: %w", err)
+		}
+		return nil, nil
 	}
 	filter := "(&(objectClass=group)(groupType:1.2.840.113556.1.4.803:=2147483648)(groupType:1.2.840.113556.1.4.803:=4)(!(groupType:1.2.840.113556.1.4.803:=1))(|" + filters.String() + "))"
 	var aliases []string
@@ -479,7 +488,7 @@ func readNativeAliases(ctx context.Context, base, domainSID string, members []st
 	bytes := 0
 	for page := 0; page < 64; page++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read native alias membership page: %w", err)
 		}
 		paging := ldap.NewControlPaging(256)
 		paging.SetCookie(cookie)
@@ -560,7 +569,10 @@ func readNativeAliases(ctx context.Context, base, domainSID string, members []st
 			return nil, membershipFailure("alias paging control")
 		}
 		if len(control.Cookie) == 0 {
-			return aliases, ctx.Err()
+			if err := ctx.Err(); err != nil {
+				return aliases, fmt.Errorf("finish native alias membership paging: %w", err)
+			}
+			return aliases, nil
 		}
 		if len(control.Cookie) > 4096 || seenCookies[string(control.Cookie)] {
 			return nil, membershipFailure("alias paging cookie")

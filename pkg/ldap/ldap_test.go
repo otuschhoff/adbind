@@ -45,7 +45,7 @@ func (m *mockConnProvider) GetPageSize() int {
 }
 
 // Helper function to create a mock connection provider
-func newMockConnProvider() ConnProvider {
+func newMockConnProvider() *mockConnProvider {
 	return &mockConnProvider{
 		baseDN:    "dc=example,dc=com",
 		domain:    "EXAMPLE",
@@ -123,14 +123,9 @@ func TestNewClient(t *testing.T) {
 // Test UserInfo structure
 func TestUserInfo(t *testing.T) {
 	user := &UserInfo{
-		Username:      "testuser",
-		UID:           1000,
-		GID:           1000,
-		Gecos:         "Test User",
-		HomeDirectory: "/home/testuser",
-		Shell:         "/bin/bash",
-		SID:           "S-1-5-21-3056770888-2586380019-87212792-1000",
-		DN:            "cn=testuser,cn=users,dc=example,dc=com",
+		Username: "testuser",
+		UID:      1000,
+		Shell:    "/bin/bash",
 	}
 
 	if user.Username != "testuser" {
@@ -151,9 +146,7 @@ func TestGroupInfo(t *testing.T) {
 	group := &GroupInfo{
 		Name:    "testgroup",
 		GID:     1000,
-		SID:     "S-1-5-21-3056770888-2586380019-87212792-1001",
 		Members: []string{"cn=user1,cn=users,dc=example,dc=com"},
-		DN:      "cn=testgroup,cn=groups,dc=example,dc=com",
 	}
 
 	if group.Name != "testgroup" {

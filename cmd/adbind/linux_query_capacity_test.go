@@ -289,7 +289,7 @@ func (c *capacityClient) receive() ([]byte, error) {
 				if err == nil {
 					break
 				}
-				if err != bufio.ErrBufferFull {
+				if !errors.Is(err, bufio.ErrBufferFull) {
 					return nil, err
 				}
 			}
@@ -755,7 +755,7 @@ func TestLinuxQueryCapacityAggregateLimits(t *testing.T) {
 				if closeErr := conn.Close(); closeErr != nil {
 					t.Fatal(closeErr)
 				}
-				if n != 0 || err != io.EOF {
+				if n != 0 || !errors.Is(err, io.EOF) {
 					t.Fatal("overload was queued or became a wire response", kind, n, err)
 				}
 			}

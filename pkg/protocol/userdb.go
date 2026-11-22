@@ -112,7 +112,9 @@ func UserDBValidService(value string) bool {
 			return false
 		}
 		for i, c := range part {
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && (c >= '0' && c <= '9' || c == '_')) {
+			letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+			suffix := c >= '0' && c <= '9' || c == '_'
+			if !letter && (i == 0 || !suffix) {
 				return false
 			}
 		}
@@ -157,7 +159,11 @@ func (p UserDBProfile) ReadRequest(reader *bufio.Reader) (*UserDBRequest, error)
 			return nil, err
 		}
 		defer clear(body)
-		return ParseUserDBRequest(body[:len(body)-1])
+		message, terminated := bytes.CutSuffix(body, []byte{0})
+		if !terminated {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return ParseUserDBRequest(message)
 	}
 }
 
@@ -242,10 +248,15 @@ func userDBUnicode(body []byte) bool {
 }
 
 func userDBBool(raw []byte, target *bool) error {
-	if !bytes.Equal(raw, []byte("true")) && !bytes.Equal(raw, []byte("false")) {
+	switch string(raw) {
+	case "true":
+		*target = true
+	case "false":
+		*target = false
+	default:
 		return errors.New("userdb flag must be boolean")
 	}
-	return json.Unmarshal(raw, target)
+	return nil
 }
 
 func userDBObject(body []byte) (map[string]json.RawMessage, error) {
@@ -258,7 +269,7 @@ func userDBObject(body []byte) (map[string]json.RawMessage, error) {
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read userdb object key: %w", err)
 		}
 		key, ok := token.(string)
 		if !ok {
@@ -269,12 +280,12 @@ func userDBObject(body []byte) (map[string]json.RawMessage, error) {
 		}
 		var value json.RawMessage
 		if err := decoder.Decode(&value); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read userdb object field: %w", err)
 		}
 		result[key] = value
 	}
 	if _, err := decoder.Token(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read userdb object terminator: %w", err)
 	}
 	if _, err := decoder.Token(); err != io.EOF {
 		return nil, errors.New("trailing userdb JSON value")

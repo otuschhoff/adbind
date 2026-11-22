@@ -139,7 +139,14 @@ func (p NSLCDProfile) ReadRequest(reader io.Reader) (*NSLCDRequest, error) {
 	}
 	var header [NSLCDHeaderSize]byte
 	if _, err := io.ReadFull(reader, header[:]); err != nil {
-		return nil, err
+		switch err {
+		case io.EOF:
+			return nil, io.EOF
+		case io.ErrUnexpectedEOF:
+			return nil, io.ErrUnexpectedEOF
+		default:
+			return nil, fmt.Errorf("read nslcd request header: %w", err)
+		}
 	}
 	if binary.BigEndian.Uint32(header[:4]) != NSLCDVersion {
 		return nil, errors.New("unsupported nslcd version")
@@ -164,7 +171,14 @@ func (p NSLCDProfile) ReadRequest(reader io.Reader) (*NSLCDRequest, error) {
 		}
 		data := make([]byte, int(length))
 		if _, err := io.ReadFull(reader, data); err != nil {
-			return "", err
+			switch err {
+			case io.EOF:
+				return "", io.EOF
+			case io.ErrUnexpectedEOF:
+				return "", io.ErrUnexpectedEOF
+			default:
+				return "", fmt.Errorf("read nslcd string: %w", err)
+			}
 		}
 		value := string(data)
 		if !NSLCDValidText(value) {

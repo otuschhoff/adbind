@@ -2,6 +2,7 @@ package dns
 
 import (
 	"context"
+	"fmt"
 	"net"
 )
 
@@ -17,9 +18,13 @@ func LookupHostCachedContext(parent context.Context, hostname string) ([]string,
 	ctx, cancel := context.WithTimeout(parent, LookupTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("before cached host lookup: %w", err)
 	}
-	return compatibilityResolver().LookupHost(ctx, hostname)
+	addrs, err := compatibilityResolver().LookupHost(ctx, hostname)
+	if err != nil {
+		return addrs, fmt.Errorf("look up cached host: %w", err)
+	}
+	return addrs, nil
 }
 
 // LookupAddrCached performs a reverse DNS lookup with caching.
@@ -27,7 +32,11 @@ func LookupHostCachedContext(parent context.Context, hostname string) ([]string,
 func LookupAddrCached(ipAddr string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
 	defer cancel()
-	return compatibilityResolver().LookupAddr(ctx, ipAddr)
+	names, err := compatibilityResolver().LookupAddr(ctx, ipAddr)
+	if err != nil {
+		return names, fmt.Errorf("look up cached reverse address: %w", err)
+	}
+	return names, nil
 }
 
 func compatibilityResolver() Resolver {

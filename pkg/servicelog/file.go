@@ -35,7 +35,7 @@ var errSnapshotChanged = errors.New("log family changed while being read")
 
 func family(ctx context.Context, path string) (_ []member, err error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
+		return nil, fmt.Errorf("before opening log family: %w", ctxErr)
 	}
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, fmt.Errorf("%w: file family must be a canonical absolute path", ErrUnsafe)
@@ -51,7 +51,7 @@ func family(ctx context.Context, path string) (_ []member, err error) {
 	files := make(map[string]member)
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("enumerate log family: %w", err)
 		}
 		entries, readErr := dir.ReadDir(128)
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
@@ -114,9 +114,17 @@ type contextReader struct {
 
 func (r contextReader) Read(p []byte) (int, error) {
 	if err := r.ctx.Err(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("before reading log data: %w", err)
 	}
-	return r.r.Read(p)
+	n, err := r.r.Read(p)
+	switch err {
+	case nil:
+		return n, nil
+	case io.EOF:
+		return n, io.EOF
+	default:
+		return n, fmt.Errorf("read log data: %w", err)
+	}
 }
 
 // scan hashes complete records, not JSON identities: equal legitimate events
@@ -185,7 +193,7 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 				return c, matched, nil, fmt.Errorf("%w: event exceeds 64KiB", ErrCorrupt)
 			}
 			if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
-				return c, matched, nil, readErr
+				return c, matched, nil, fmt.Errorf("read log record: %w", readErr)
 			}
 			return c, matched, nil, fmt.Errorf("%w: read: %w", ErrCorrupt, readErr)
 		}
@@ -384,7 +392,7 @@ func pause(ctx context.Context, duration time.Duration) error {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("wait for log changes: %w", ctx.Err())
 	case <-timer.C:
 		return nil
 	}

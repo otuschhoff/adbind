@@ -21,5 +21,8 @@ func isJournalAvailable() bool {
 }
 
 func sendJournal(msg string, severity Severity) error {
-	return journal.Send(msg, journal.Priority(severity), map[string]string{"PRIORITY": fmt.Sprintf("%d", severity)})
+	if err := journal.Send(msg, journal.Priority(severity), map[string]string{"PRIORITY": fmt.Sprintf("%d", severity)}); err != nil {
+		return fmt.Errorf("send journal entry: %w", err)
+	}
+	return nil
 }

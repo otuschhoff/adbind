@@ -375,11 +375,19 @@ func (b domainBackend) GetDomainSID() (string, error) {
 }
 
 func (b domainBackend) GetUserByName(username string) (*ldapclient.UserInfo, error) {
-	return b.domainObj.GetUser(username)
+	user, err := b.domainObj.GetUser(username)
+	if err != nil {
+		return user, fmt.Errorf("look up domain user by name: %w", err)
+	}
+	return user, nil
 }
 
 func (b domainBackend) GetGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
-	return b.domainObj.GetGroup(groupname)
+	group, err := b.domainObj.GetGroup(groupname)
+	if err != nil {
+		return group, fmt.Errorf("look up domain group by name: %w", err)
+	}
+	return group, nil
 }
 
 // Expose only reads, not the underlying client's authentication methods.
@@ -427,24 +435,40 @@ func (legacyBackend) GetUserAliasSIDsBySID(string) ([]string, error) {
 
 func (h *Handler) getNetbiosName() (string, error) {
 	if h.queries != nil {
-		return h.queries.NetbiosName(h.readContext(), h.dnsDomain)
+		name, err := h.queries.NetbiosName(h.readContext(), h.dnsDomain)
+		if err != nil {
+			return name, fmt.Errorf("query NetBIOS domain metadata: %w", err)
+		}
+		return name, nil
 	}
 	b, err := h.backend()
 	if err != nil {
 		return "", fmt.Errorf("neither ADClient nor ldapClient initialized")
 	}
-	return b.GetNetbiosName()
+	name, err := b.GetNetbiosName()
+	if err != nil {
+		return name, fmt.Errorf("read backend NetBIOS domain metadata: %w", err)
+	}
+	return name, nil
 }
 
 func (h *Handler) getDomainSID() (string, error) {
 	if h.queries != nil {
-		return h.queries.DomainSID(h.readContext(), h.dnsDomain)
+		sid, err := h.queries.DomainSID(h.readContext(), h.dnsDomain)
+		if err != nil {
+			return sid, fmt.Errorf("query domain SID metadata: %w", err)
+		}
+		return sid, nil
 	}
 	b, err := h.backend()
 	if err != nil {
 		return "", fmt.Errorf("neither ADClient nor ldapClient initialized")
 	}
-	return b.GetDomainSID()
+	sid, err := b.GetDomainSID()
+	if err != nil {
+		return sid, fmt.Errorf("read backend domain SID metadata: %w", err)
+	}
+	return sid, nil
 }
 
 func (h *Handler) getUserByName(username string) (*ldapclient.UserInfo, error) {
@@ -482,7 +506,7 @@ func (h *Handler) lookupUserByName(username string, dur *domain.CallDurations) (
 	}
 	user, err := b.GetUserByName(username)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve user by name: %w", err)
 	}
 	if isExcludedUserInfo(user) {
 		return nil, excludedUserNotFoundError()
@@ -497,7 +521,7 @@ func (h *Handler) legacyUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
 	}
 	user, err := b.GetUserByUID(uid)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve user by UID: %w", err)
 	}
 	if isExcludedUserInfo(user) {
 		return nil, excludedUserNotFoundError()
@@ -509,20 +533,26 @@ func (h *Handler) getUserByUIDTimed(uid uint32) (*ldapclient.UserInfo, time.Dura
 	if h.queries != nil && uid != 0 {
 		ctx, dur := h.timedQueryContext()
 		user, err := h.queries.UserByUID(ctx, uid)
-		return user, dur.Cache, dur.LDAP, err
+		if err != nil {
+			return user, dur.Cache, dur.LDAP, fmt.Errorf("query user by UID: %w", err)
+		}
+		return user, dur.Cache, dur.LDAP, nil
 	}
 	if uid == 0 {
 		return nil, 0, 0, excludedUserNotFoundError()
 	}
 	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, fmt.Errorf("validate user UID: %w", err)
 	}
 	if h.domainObj != nil {
 		user, dur, err := h.domainObj.GetUserByUIDTimed(uid)
 		if err == nil && isExcludedUserInfo(user) {
 			return nil, dur.Cache, dur.LDAP, excludedUserNotFoundError()
 		}
-		return user, dur.Cache, dur.LDAP, err
+		if err != nil {
+			return user, dur.Cache, dur.LDAP, fmt.Errorf("resolve user by UID with timings: %w", err)
+		}
+		return user, dur.Cache, dur.LDAP, nil
 	}
 	start := time.Now()
 	user, err := h.legacyUserByUID(uid)
@@ -564,7 +594,7 @@ func (h *Handler) lookupGroupByName(groupname string, dur *domain.CallDurations)
 	}
 	group, err := b.GetGroupByName(groupname)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve group by name: %w", err)
 	}
 	if isExcludedGroupInfo(group) {
 		return nil, excludedGroupNotFoundError()
@@ -579,7 +609,7 @@ func (h *Handler) legacyGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 	}
 	group, err := b.GetGroupByGID(gid)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve group by GID: %w", err)
 	}
 	if isExcludedGroupInfo(group) {
 		return nil, excludedGroupNotFoundError()
@@ -591,20 +621,26 @@ func (h *Handler) getGroupByGIDTimed(gid uint32) (*ldapclient.GroupInfo, time.Du
 	if h.queries != nil && gid != 0 {
 		ctx, dur := h.timedQueryContext()
 		group, err := h.queries.GroupByGID(ctx, gid)
-		return group, dur.Cache, dur.LDAP, err
+		if err != nil {
+			return group, dur.Cache, dur.LDAP, fmt.Errorf("query group by GID: %w", err)
+		}
+		return group, dur.Cache, dur.LDAP, nil
 	}
 	if gid == 0 {
 		return nil, 0, 0, excludedGroupNotFoundError()
 	}
 	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, fmt.Errorf("validate group GID: %w", err)
 	}
 	if h.domainObj != nil {
 		grp, dur, err := h.domainObj.GetGroupByGIDTimed(gid)
 		if err == nil && isExcludedGroupInfo(grp) {
 			return nil, dur.Cache, dur.LDAP, excludedGroupNotFoundError()
 		}
-		return grp, dur.Cache, dur.LDAP, err
+		if err != nil {
+			return grp, dur.Cache, dur.LDAP, fmt.Errorf("resolve group by GID with timings: %w", err)
+		}
+		return grp, dur.Cache, dur.LDAP, nil
 	}
 	start := time.Now()
 	grp, err := h.legacyGroupByGID(gid)
@@ -638,7 +674,7 @@ func (h *Handler) listUsers() ([]*ldapclient.UserInfo, error) {
 	}
 	users, err := b.ListUsers()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list backend users: %w", err)
 	}
 	return filterExcludedUsersForList(users), nil
 }
@@ -683,7 +719,7 @@ func (h *Handler) listGroups() ([]*ldapclient.GroupInfo, error) {
 	}
 	groups, err := b.ListGroups()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list backend groups: %w", err)
 	}
 	return filterExcludedGroupsForList(groups), nil
 }
@@ -721,7 +757,7 @@ func (h *Handler) getUserGroups(username string) ([]uint32, error) {
 	if h.queries != nil {
 		membership, err := h.queries.Groups(h.readContext(), username)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("query supplementary group IDs: %w", err)
 		}
 		return membership.Supplementary, nil
 	}
@@ -734,7 +770,7 @@ func (h *Handler) getUserGroups(username string) ([]uint32, error) {
 	}
 	gids, err := b.GetUserGroups(username)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read backend supplementary group IDs: %w", err)
 	}
 	return filterExcludedGIDs(gids), nil
 }
@@ -744,7 +780,7 @@ func (h *Handler) getUserGroupsTimed(username string) ([]uint32, time.Duration, 
 		ctx, dur := h.timedQueryContext()
 		membership, err := h.queries.Groups(ctx, username)
 		if err != nil {
-			return nil, dur.Cache, dur.LDAP, err
+			return nil, dur.Cache, dur.LDAP, fmt.Errorf("query supplementary group IDs with timings: %w", err)
 		}
 		return membership.Supplementary, dur.Cache, dur.LDAP, nil
 	}
@@ -762,7 +798,11 @@ func (h *Handler) getUserGroupsTimed(username string) ([]uint32, time.Duration, 
 
 func (h *Handler) getUserBySID(sid string) (*ldapclient.UserInfo, error) {
 	if h.queries != nil {
-		return h.queries.UserBySID(h.readContext(), sid)
+		user, err := h.queries.UserBySID(h.readContext(), sid)
+		if err != nil {
+			return user, fmt.Errorf("query user by SID: %w", err)
+		}
+		return user, nil
 	}
 	b, err := h.backend()
 	if err != nil {
@@ -770,7 +810,7 @@ func (h *Handler) getUserBySID(sid string) (*ldapclient.UserInfo, error) {
 	}
 	user, err := b.GetUserBySID(sid)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve backend user by SID: %w", err)
 	}
 	if isExcludedUserInfo(user) {
 		return nil, excludedUserNotFoundError()
@@ -780,35 +820,59 @@ func (h *Handler) getUserBySID(sid string) (*ldapclient.UserInfo, error) {
 
 func (h *Handler) getUserSIDsBySID(sid string) ([]string, error) {
 	if h.queries != nil {
-		return h.queries.SIDs(h.readContext(), sid, identityquery.TokenSIDs)
+		sids, err := h.queries.SIDs(h.readContext(), sid, identityquery.TokenSIDs)
+		if err != nil {
+			return sids, fmt.Errorf("query user token SIDs: %w", err)
+		}
+		return sids, nil
 	}
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.GetUserSIDsBySID(sid)
+	sids, err := b.GetUserSIDsBySID(sid)
+	if err != nil {
+		return sids, fmt.Errorf("read backend user token SIDs: %w", err)
+	}
+	return sids, nil
 }
 
 func (h *Handler) getUserAliasSIDsBySID(sid string) ([]string, error) {
 	if h.queries != nil {
-		return h.queries.SIDs(h.readContext(), sid, identityquery.AliasSIDs)
+		sids, err := h.queries.SIDs(h.readContext(), sid, identityquery.AliasSIDs)
+		if err != nil {
+			return sids, fmt.Errorf("query user alias SIDs: %w", err)
+		}
+		return sids, nil
 	}
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.GetUserAliasSIDsBySID(sid)
+	sids, err := b.GetUserAliasSIDsBySID(sid)
+	if err != nil {
+		return sids, fmt.Errorf("read backend user alias SIDs: %w", err)
+	}
+	return sids, nil
 }
 
 func (h *Handler) getComputerSID(hostname string) (string, error) {
 	if h.queries != nil {
-		return h.queries.ComputerSID(h.readContext(), h.dnsDomain, hostname)
+		sid, err := h.queries.ComputerSID(h.readContext(), h.dnsDomain, hostname)
+		if err != nil {
+			return sid, fmt.Errorf("query computer SID: %w", err)
+		}
+		return sid, nil
 	}
 	b, err := h.backend()
 	if err != nil {
 		return "", fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.GetComputerSID(hostname)
+	sid, err := b.GetComputerSID(hostname)
+	if err != nil {
+		return sid, fmt.Errorf("read backend computer SID: %w", err)
+	}
+	return sid, nil
 }
 
 func (h *Handler) lookupSID(sid string) (string, int, error) {
@@ -820,7 +884,11 @@ func (h *Handler) lookupSID(sid string) (string, int, error) {
 	if err != nil {
 		return "", 0, fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.LookupSID(sid)
+	name, kind, err := b.LookupSID(sid)
+	if err != nil {
+		return name, kind, fmt.Errorf("resolve account name from SID: %w", err)
+	}
+	return name, kind, nil
 }
 
 func (h *Handler) lookupName(name string) (string, int, error) {
@@ -832,13 +900,20 @@ func (h *Handler) lookupName(name string) (string, int, error) {
 	if err != nil {
 		return "", 0, fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.LookupName(name)
+	sid, kind, err := b.LookupName(name)
+	if err != nil {
+		return sid, kind, fmt.Errorf("resolve SID from account name: %w", err)
+	}
+	return sid, kind, nil
 }
 
 func (h *Handler) sidToUID(sid string) (uint32, error) {
 	if h.queries != nil {
 		id, err := h.queries.SIDToUnixID(h.readContext(), sid, identityquery.User)
-		return id.Value, err
+		if err != nil {
+			return id.Value, fmt.Errorf("query UID from SID: %w", err)
+		}
+		return id.Value, nil
 	}
 	b, err := h.backend()
 	if err != nil {
@@ -846,13 +921,13 @@ func (h *Handler) sidToUID(sid string) (uint32, error) {
 	}
 	uid, err := b.SIDToUID(sid)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("resolve backend UID from SID: %w", err)
 	}
 	if uid == 0 {
 		return 0, excludedUserNotFoundError()
 	}
 	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("validate UID resolved from SID: %w", err)
 	}
 	return uid, nil
 }
@@ -860,7 +935,10 @@ func (h *Handler) sidToUID(sid string) (uint32, error) {
 func (h *Handler) sidToGID(sid string) (uint32, error) {
 	if h.queries != nil {
 		id, err := h.queries.SIDToUnixID(h.readContext(), sid, identityquery.Group)
-		return id.Value, err
+		if err != nil {
+			return id.Value, fmt.Errorf("query GID from SID: %w", err)
+		}
+		return id.Value, nil
 	}
 	b, err := h.backend()
 	if err != nil {
@@ -868,49 +946,65 @@ func (h *Handler) sidToGID(sid string) (uint32, error) {
 	}
 	gid, err := b.SIDToGID(sid)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("resolve backend GID from SID: %w", err)
 	}
 	if gid == 0 {
 		return 0, excludedGroupNotFoundError()
 	}
 	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("validate GID resolved from SID: %w", err)
 	}
 	return gid, nil
 }
 
 func (h *Handler) uidToSID(uid uint32) (string, error) {
 	if h.queries != nil && uid != 0 {
-		return h.queries.UnixIDToSID(h.readContext(), identityquery.UnixID{Value: uid, Kind: identityquery.User})
+		sid, err := h.queries.UnixIDToSID(h.readContext(), identityquery.UnixID{Value: uid, Kind: identityquery.User})
+		if err != nil {
+			return sid, fmt.Errorf("query SID from UID: %w", err)
+		}
+		return sid, nil
 	}
 	if uid == 0 {
 		return "", excludedUserNotFoundError()
 	}
 	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
-		return "", err
+		return "", fmt.Errorf("validate UID for SID lookup: %w", err)
 	}
 	b, err := h.backend()
 	if err != nil {
 		return "", fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.UIDToSID(uid)
+	sid, err := b.UIDToSID(uid)
+	if err != nil {
+		return sid, fmt.Errorf("resolve backend SID from UID: %w", err)
+	}
+	return sid, nil
 }
 
 func (h *Handler) gidToSID(gid uint32) (string, error) {
 	if h.queries != nil && gid != 0 {
-		return h.queries.UnixIDToSID(h.readContext(), identityquery.UnixID{Value: gid, Kind: identityquery.Group})
+		sid, err := h.queries.UnixIDToSID(h.readContext(), identityquery.UnixID{Value: gid, Kind: identityquery.Group})
+		if err != nil {
+			return sid, fmt.Errorf("query SID from GID: %w", err)
+		}
+		return sid, nil
 	}
 	if gid == 0 {
 		return "", excludedGroupNotFoundError()
 	}
 	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
-		return "", err
+		return "", fmt.Errorf("validate GID for SID lookup: %w", err)
 	}
 	b, err := h.backend()
 	if err != nil {
 		return "", fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.GIDToSID(gid)
+	sid, err := b.GIDToSID(gid)
+	if err != nil {
+		return sid, fmt.Errorf("resolve backend SID from GID: %w", err)
+	}
+	return sid, nil
 }
 
 // NewHandler is the legacy/replay constructor. Production uses NewDomainHandler.

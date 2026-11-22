@@ -50,7 +50,11 @@ func TestMachineKDCServesBothTransports(t *testing.T) {
 			var header [4]byte
 			packet := body
 			if transport == "tcp" {
-				binary.BigEndian.PutUint32(header[:], uint32(len(body)))
+				length, err := syntheticRecordLength(len(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				binary.BigEndian.PutUint32(header[:], length)
 				packet = append(header[:], body...)
 			}
 			if n, err := conn.Write(packet); err != nil || n != len(packet) {
