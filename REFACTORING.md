@@ -2744,6 +2744,14 @@ and reject partial results on failure. All eight source findings cleared
 on Linux and Windows amd64; focused consumer tests, shuffled race tests,
 vet, and Windows test compilation passed.
 
+The `pkg/proxygeneration` batch cleared nine source lint findings on Linux
+and Windows amd64. The extracted forwarding callbacks still resolve
+controllers per request, and setup errors now retain their cause with
+stage context. Offline tests cover LDAP-disabled wiring, ownership on
+preparation failure, and closing a successful candidate. Reload and
+daemon short tests, focused race tests, vet, and Windows service test
+compilation passed.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
