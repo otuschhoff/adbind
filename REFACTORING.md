@@ -153,6 +153,17 @@ race tests, repeated fixture race tests and vet pass; Windows tests
 cross-compile but were not run natively. The disposable-container deployment
 matrix and live AD operations were not run. The wider lint backlog and
 baseline DNS contract failure remain open.
+The LDAP paging fixture batch removes **12 `forcetypeassert` occurrences on
+each of Linux and Windows**, substantially short of the requested approximately
+200. These platform inventories overlap and do not represent 24 independent
+sites. Paging test callbacks now report missing or wrong-type controls and
+return an error rather than panicking; test-thread assertions fail explicitly.
+New controls exercise missing, wrong-type and valid paging controls. Linux
+source findings fall from 4,595 to 4,583 and Windows from 3,894 to 3,882;
+variable `gomoddirectives` reports are excluded and no per-file analyzer count
+increased. LDAP proxy normal and race suites and vet pass; Windows tests
+cross-compile but were not run natively. No live AD operations were performed.
+The wider lint backlog and baseline DNS contract failure remain open.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

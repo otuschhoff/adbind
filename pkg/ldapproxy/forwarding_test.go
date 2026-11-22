@@ -45,14 +45,19 @@ func TestWirePagingPinsDCConnectionQueryAndGeneration(t *testing.T) {
 	var sourceCalls atomic.Int32
 	first := &fixtureSession{dc: "dc1", machine: true}
 	first.search = func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-		control := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+		control, err := fixturePagingControl(request.Controls)
+		if err != nil {
+			t.Error(err)
+			return nil, err
+		}
 		result := successfulEntry("first")
 		page := ldap.NewControlPaging(2)
 		if len(control.Cookie) == 0 {
 			page.SetCookie([]byte("upstream-opaque-state"))
 		} else {
 			if !slices.Equal(control.Cookie, []byte("upstream-opaque-state")) {
-				t.Fatal("client cookie forwarded instead of owning DC cookie", control.Cookie)
+				t.Error("client cookie forwarded instead of owning DC cookie", control.Cookie)
+				return nil, errors.New("unexpected paging cookie")
 			}
 			result = successfulEntry("last")
 			if control.PagingSize == 0 {
@@ -77,7 +82,7 @@ func TestWirePagingPinsDCConnectionQueryAndGeneration(t *testing.T) {
 	if err != nil || len(result.Entries) != 1 {
 		t.Fatal(result, err)
 	}
-	page := ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+	page := requireFixturePagingControl(t, result.Controls)
 	if len(page.Cookie) != 32 || slices.Equal(page.Cookie, []byte("upstream-opaque-state")) {
 		t.Fatal("upstream cursor was not wrapped", page.Cookie)
 	}
@@ -93,8 +98,11 @@ func TestWirePagingPinsDCConnectionQueryAndGeneration(t *testing.T) {
 	assertCode(t, err, 53)
 	request.Filter = "(cn=*)"
 	result, err = client.Search(request)
-	if err != nil || len(result.Entries) != 1 || result.Entries[0].GetAttributeValue("cn") != "last" || len(ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging).Cookie) != 0 {
+	if err != nil || len(result.Entries) != 1 || result.Entries[0].GetAttributeValue("cn") != "last" {
 		t.Fatal("pinned continuation failed", result, err)
+	}
+	if len(requireFixturePagingControl(t, result.Controls).Cookie) != 0 {
+		t.Fatal("pinned continuation returned a cookie")
 	}
 	_, err = client.Search(request)
 	assertCode(t, err, 53)
@@ -110,7 +118,11 @@ func TestPagingRebindAndDeadOwnerNeverFallBack(t *testing.T) {
 			server := prepare(t, "127.0.0.1", true)
 			session := &fixtureSession{dc: "dc1", machine: true, search: func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 				page := ldap.NewControlPaging(1)
-				control := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+				control, err := fixturePagingControl(request.Controls)
+				if err != nil {
+					t.Error(err)
+					return nil, err
+				}
 				if control.PagingSize != 0 {
 					page.SetCookie([]byte("cursor"))
 				}
@@ -125,7 +137,7 @@ func TestPagingRebindAndDeadOwnerNeverFallBack(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			control.SetCookie(ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging).Cookie)
+			control.SetCookie(requireFixturePagingControl(t, result.Controls).Cookie)
 			if rebind {
 				assertCode(t, client.Bind("user@example.test", "synthetic"), 52)
 				if anonymousBindErr := client.UnauthenticatedBind(""); anonymousBindErr != nil {
@@ -171,7 +183,11 @@ func TestWireUserFixtureDoesNotExposeMachineContextAfterFailedBind(t *testing.T)
 func TestWirePagingTotalsAndUnknownControlsFailExplicitly(t *testing.T) {
 	server := prepare(t, "127.0.0.1", true)
 	session := &fixtureSession{dc: "dc1", machine: true, search: func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-		control := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+		control, err := fixturePagingControl(request.Controls)
+		if err != nil {
+			t.Error(err)
+			return nil, err
+		}
 		page := ldap.NewControlPaging(2)
 		if len(control.Cookie) == 0 {
 			page.SetCookie([]byte("cursor"))
@@ -193,7 +209,7 @@ func TestWirePagingTotalsAndUnknownControlsFailExplicitly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page.SetCookie(ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging).Cookie)
+	page.SetCookie(requireFixturePagingControl(t, result.Controls).Cookie)
 	result, err = client.Search(request)
 	assertCode(t, err, 4)
 	if result != nil && len(result.Entries) != 0 {
