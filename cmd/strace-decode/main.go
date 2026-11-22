@@ -35,11 +35,16 @@ type stracePacket struct {
 
 // main wires the Cobra CLI and dispatches parsing/decoding.
 func main() {
+	os.Exit(decoderMain())
+}
+
+func decoderMain() int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := newCommand().ExecuteContext(ctx); err != nil {
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func newCommand() *decoderCommand {
@@ -328,7 +333,7 @@ func isValidWinbindResponse(data []byte) bool {
 
 	// The declared length should be close to the actual data length (allow some variance)
 	// Winbind responses should have declared length within reason of actual data
-	if declaredLen < 8 || declaredLen > uint32(len(data))+responseLengthSlackBytes {
+	if declaredLen < 8 || uint64(declaredLen) > uint64(len(data))+responseLengthSlackBytes {
 		return false
 	}
 

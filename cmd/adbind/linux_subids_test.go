@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"path/filepath"
@@ -96,7 +97,11 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+					t.Errorf("close connection: %v", closeErr)
+				}
+			}()
 			if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); connSetDeadlineErr != nil {
 				t.Fatal(connSetDeadlineErr)
 			}
@@ -122,7 +127,11 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer conn.Close()
+				defer func() {
+					if closeErr := conn.Close(); closeErr != nil {
+						t.Errorf("close connection: %v", closeErr)
+					}
+				}()
 				if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); connSetDeadlineErr != nil {
 					t.Fatal(connSetDeadlineErr)
 				}
@@ -163,7 +172,11 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer second.Close()
+			defer func() {
+				if err := second.Close(); err != nil {
+					t.Errorf("close second connection: %v", err)
+				}
+			}()
 			if err := second.SetDeadline(time.Now().Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}

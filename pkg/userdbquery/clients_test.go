@@ -274,6 +274,15 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 	if mkdirErr := os.MkdirAll(build, 0o755); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
+	outputRoot, openErr := os.OpenRoot(results)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	t.Cleanup(func() {
+		if closeErr := outputRoot.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	candidate := filepath.Join(results, "userdb-client.test")
 	args := []string{"test", "-c", "-o", candidate}
 	cgo := "0"
@@ -298,7 +307,7 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 	if builtRace != race {
 		t.Fatal("nested candidate race instrumentation mismatch")
 	}
-	binary, err := os.ReadFile(candidate)
+	binary, err := outputRoot.ReadFile("userdb-client.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,10 +337,20 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 			for _, library := range tuple.Libraries {
 				userdbClientHash(t, filepath.Join(root, "root", library.Path), library.SHA256, 0)
 			}
-			work := filepath.Join(results, tuple.ID+"-work")
-			if mkdirErr := os.MkdirAll(work, 0o755); mkdirErr != nil {
+			workName := tuple.ID + "-work"
+			work := filepath.Join(results, workName)
+			if mkdirErr := outputRoot.MkdirAll(workName, 0o755); mkdirErr != nil {
 				t.Fatal(mkdirErr)
 			}
+			workRoot, workErr := outputRoot.OpenRoot(workName)
+			if workErr != nil {
+				t.Fatal(workErr)
+			}
+			t.Cleanup(func() {
+				if closeErr := workRoot.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			})
 			ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 			defer cancel()
 			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none", "--read-only",
@@ -347,23 +366,27 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 			output, commandErr := command.CombinedOutput()
 			duration := time.Since(started)
 			t.Logf("native userdb profile=%s ELF=%d nested-race=%t\n%s", tuple.ID, tuple.ELFClass, race, output)
-			if writeErr := os.WriteFile(filepath.Join(results, tuple.ID+".log"), output, 0o644); writeErr != nil {
+			if writeErr := outputRoot.WriteFile(tuple.ID+".log", output, 0o644); writeErr != nil {
 				t.Fatal(writeErr)
 			}
 			digest := sha256.Sum256(output)
-			var summary userdbClientSummary
-			userdbClientReadJSON(t, filepath.Join(work, "summary.json"), &summary)
-			hashArtifact := func(name string) string {
-				data, artifactErr := os.ReadFile(filepath.Join(work, name))
+			readArtifact := func(name string) []byte {
+				t.Helper()
+				data, artifactErr := workRoot.ReadFile(name)
 				if artifactErr != nil {
 					t.Fatal(artifactErr)
 				}
-				hash := sha256.Sum256(data)
-				return hex.EncodeToString(hash[:])
+				return data
 			}
+			summaryData := readArtifact("summary.json")
+			var summary userdbClientSummary
+			if decodeErr := json.Unmarshal(summaryData, &summary); decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
+			wireHash, summaryHash := sha256.Sum256(readArtifact("wire.json")), sha256.Sum256(summaryData)
 			receipt.Clients = append(receipt.Clients, outcome{
 				ID: tuple.ID, ImageID: tuple.ImageID, LogSHA256: hex.EncodeToString(digest[:]),
-				WireSHA256: hashArtifact("wire.json"), SummarySHA256: hashArtifact("summary.json"),
+				WireSHA256: hex.EncodeToString(wireHash[:]), SummarySHA256: hex.EncodeToString(summaryHash[:]),
 				ELFClass: tuple.ELFClass, DurationMS: int(duration.Milliseconds()),
 				Passed: commandErr == nil && summary.Passed, Execution: summary,
 			})
@@ -376,8 +399,8 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(results, "receipt.json"), append(data, '\n'), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := outputRoot.WriteFile("receipt.json", append(data, '\n'), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 }
 
@@ -630,7 +653,11 @@ func TestStockUserDBClientContainer(t *testing.T) {
 			handlers.Add(1)
 			go func() {
 				defer handlers.Done()
-				defer recorded.Close()
+				defer func() {
+					if closeErr := recorded.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+						t.Errorf("close userdb fixture connection: %v", closeErr)
+					}
+				}()
 				if mode.Load() == noEnumeration {
 					_ = bounded.Serve(ctx, recorded)
 				} else {
@@ -1108,8 +1135,14 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		if dialErr != nil {
 			t.Fatal(dialErr)
 		}
-		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		defer func() {
+			if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+				t.Errorf("close userdb framing connection: %v", closeErr)
+			}
+		}()
+		if deadlineErr := conn.SetDeadline(time.Now().Add(5 * time.Second)); deadlineErr != nil {
+			t.Fatal(deadlineErr)
+		}
 		reader := bufio.NewReader(conn)
 		call := func(method string, p map[string]any, more, oneway bool) []map[string]any {
 			t.Helper()

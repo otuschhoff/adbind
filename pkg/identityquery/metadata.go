@@ -3,6 +3,7 @@ package identityquery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -64,18 +65,18 @@ func (s *Service) DomainInfo(ctx context.Context, selector string) (DomainInfo, 
 func (s *Service) domainInfo(view session, index int) (DomainInfo, error) {
 	name, err := view.backends[index].GetNetbiosName()
 	if err != nil {
-		return DomainInfo{}, err
+		return DomainInfo{}, fmt.Errorf("read domain NetBIOS name: %w", err)
 	}
 	if nameErr := validNetbiosName(name); nameErr != nil {
 		return DomainInfo{}, nameErr
 	}
 	sid, err := view.backends[index].GetDomainSID()
 	if err != nil {
-		return DomainInfo{}, err
+		return DomainInfo{}, fmt.Errorf("read domain SID: %w", err)
 	}
 	sid, err = ldapattr.CanonicalSID(sid)
 	if err != nil {
-		return DomainInfo{}, err
+		return DomainInfo{}, fmt.Errorf("validate domain SID: %w", err)
 	}
 	return DomainInfo{DNSName: s.scopes[index].DNSName, NetbiosName: name, SID: sid}, nil
 }

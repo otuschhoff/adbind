@@ -70,7 +70,11 @@ func TestLinuxSSSDOnlyMixedAndPendingEndpoints(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() {
+				if err := conn.Close(); err != nil {
+					t.Errorf("close connection: %v", err)
+				}
+			}()
 			if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}

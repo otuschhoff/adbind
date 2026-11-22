@@ -171,7 +171,7 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.UserDBRequest
 		return nil, queryError(identityquery.InvalidRequest, "userdb requires request and context")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("userdb query canceled: %w", err)
 	}
 	if request.Method == "" || !protocol.UserDBValidText(request.Method) || request.More && request.Oneway {
 		return nil, queryError(identityquery.InvalidRequest, "invalid userdb method or flags")
@@ -215,18 +215,21 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.UserDBRequest
 			return recordsErr
 		})
 		if currentErr := service.CheckCurrent(ctx); currentErr != nil {
-			return currentErr
+			return fmt.Errorf("check userdb query generation: %w", currentErr)
 		}
 		if identityquery.CodeOf(semantic) == identityquery.NotFound {
 			return nil
 		}
-		return semantic
+		if semantic != nil {
+			return fmt.Errorf("resolve userdb records: %w", semantic)
+		}
+		return nil
 	})
 	if !called && err == nil {
 		err = queryError(identityquery.Unavailable, "userdb provider did not invoke query")
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if canceled := ctx.Err(); canceled != nil {
+		return nil, fmt.Errorf("userdb generation borrow canceled: %w", canceled)
 	}
 	if err != nil {
 		if identityquery.CodeOf(err) == identityquery.NotFound {
@@ -299,15 +302,18 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	reader := bufio.NewReaderSize(conn, 4096)
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
+			if canceled := ctx.Err(); canceled != nil {
+				return fmt.Errorf("set userdb read deadline canceled: %w", canceled)
 			}
 			return fmt.Errorf("set userdb request read deadline: %w", err)
 		}
 		request, err := r.profile.ReadRequest(reader)
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, io.EOF) {
-				return ctx.Err()
+			if canceled := ctx.Err(); canceled != nil {
+				return fmt.Errorf("read userdb request canceled: %w", canceled)
+			}
+			if errors.Is(err, io.EOF) {
+				return nil
 			}
 			return fmt.Errorf("userdb framing: %w", err)
 		}
@@ -334,13 +340,16 @@ func (r *Responder) serveRequest(ctx context.Context, conn net.Conn, request *pr
 		stats.ObserveRequest("nss", time.Since(start), observed, observed != nil)
 	}()
 	if request.Oneway {
-		return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("userdb oneway request canceled: %w", err)
+		}
+		return nil
 	}
 	if reply == nil {
 		return queryErr
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("userdb request canceled before reply: %w", err)
 	}
 	deadline := time.Now().Add(r.limits.IOTimeout)
 	if requestDeadline, ok := ctx.Deadline(); ok && requestDeadline.Before(deadline) {
@@ -350,8 +359,8 @@ func (r *Responder) serveRequest(ctx context.Context, conn net.Conn, request *pr
 		return fmt.Errorf("set userdb reply write deadline: %w", err)
 	}
 	if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if canceled := ctx.Err(); canceled != nil {
+			return fmt.Errorf("write userdb reply canceled: %w", canceled)
 		}
 		var timeout net.Error
 		if errors.As(err, &timeout) && timeout.Timeout() {

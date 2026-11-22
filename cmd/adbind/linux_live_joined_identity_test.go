@@ -184,7 +184,9 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 						t.Fatal("SPN command did not retain the physical host's selected-account keys")
 					}
 				}
-				conn.Close()
+				if err := conn.Close(); err != nil {
+					t.Errorf("close connection: %v", err)
+				}
 				f.process.stop(t, syscall.SIGTERM)
 				t.Logf("mode=%s restart=%d protection=%s DC=%s principal=%s SID=%s GUID=%s; protected direct user/group reads and cache repeats; no AD mutation",
 					mode, restart, protection, dc, identity.Principal, identity.ObjectSID, identity.ObjectGUID)

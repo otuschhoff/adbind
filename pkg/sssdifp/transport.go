@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync/atomic"
@@ -71,10 +72,14 @@ func (c *boundedConn) Read(p []byte) (int, error) {
 		return n, nil
 	}
 	n, err := c.Conn.Read(p[:min(uint64(len(p)), c.left)])
+	if n < 0 || n > len(p) || uint64(n) > c.left {
+		return 0, errors.New("invalid InfoPipe frame read count")
+	}
 	c.left -= uint64(n)
 	if c.left == 0 {
 		c.offset = 0
 	}
+	// Preserve the exact EOF sentinels used by io.ReadFull and godbus.
 	return n, err
 }
 
@@ -86,11 +91,14 @@ func (c *boundedConn) Write(p []byte) (int, error) {
 		if c.failed != nil {
 			c.failed()
 		}
-		return 0, err
+		return 0, fmt.Errorf("set InfoPipe write deadline: %w", err)
 	}
 	n, err := c.Conn.Write(p)
-	if err != nil && c.failed != nil {
-		c.failed()
+	if err != nil {
+		if c.failed != nil {
+			c.failed()
+		}
+		return n, fmt.Errorf("write InfoPipe bus frame: %w", err)
 	}
-	return n, err
+	return n, nil
 }

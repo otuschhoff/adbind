@@ -25,10 +25,10 @@ func beginSPNTransaction(ctx context.Context, operation string, resolved *joined
 
 	path, err := filepath.Abs(resolved.KeytabPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve SPN keytab path: %w", err)
 	}
 	if err := netutil.ValidateRootControlledParents(path); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("check SPN keytab parents: %w", err)
 	}
 	return beginJoinTransaction(ctx, operation, resolved.ComputerAccount+"@"+resolved.Realm, path, "")
 }
@@ -63,7 +63,7 @@ func validatedSPN(spn, realm string) (string, error) {
 	return principal, nil
 }
 
-func verifySPNAccountOwnership(ctx context.Context, resolved *joinedHostConfig, ldapURL, ldapHost, baseDN string, expected *ldap.Entry) error {
+func verifySPNAccountOwnership(ctx context.Context, resolved *joinedHostConfig, ldapURL, ldapHost, baseDN string, expected *ldap.Entry) (resultErr error) {
 	hostname, err := hostnameFunc()
 	if err != nil {
 		return err
@@ -88,14 +88,14 @@ func verifySPNAccountOwnership(ctx context.Context, resolved *joinedHostConfig, 
 	}
 	body, err := kt.Marshal()
 	if err != nil {
-		return err
+		return fmt.Errorf("encode machine keytab for SPN ownership proof: %w", err)
 	}
 	candidate, stageErr := stageCandidateKeytab(resolved.KeytabPath, body)
 	clear(body)
 	if stageErr != nil {
 		return stageErr
 	}
-	defer os.Remove(candidate)
+	defer removeCandidate(candidate, &resultErr)
 	actual, err := verifyProtectedComputerIdentity(ctx, opts, ldapURL, ldapHost, candidate, baseDN)
 	if err != nil {
 		return fmt.Errorf("refuse SPN modification without machine-key ownership: %w", err)
@@ -152,7 +152,7 @@ func prepareSPNKeytab(resolved *joinedHostConfig, spn string, add bool) (candida
 	}
 	body, err := kt.Marshal()
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("encode candidate SPN keytab: %w", err)
 	}
 	defer clear(body)
 	candidate, err = stageCandidateKeytab(resolved.KeytabPath, body)

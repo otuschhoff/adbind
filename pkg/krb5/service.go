@@ -277,9 +277,9 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 			return nil, nil, fmt.Errorf("failed to load owned keytab: %w", keytabLoadErr)
 		}
 		defer keytabcompat.Erase(ownedKeytab)
-		body, keytabLoadErr := ownedKeytab.Marshal()
-		if keytabLoadErr != nil {
-			return nil, nil, fmt.Errorf("failed to fingerprint owned keytab: %w", keytabLoadErr)
+		body, marshalErr := ownedKeytab.Marshal()
+		if marshalErr != nil {
+			return nil, nil, fmt.Errorf("failed to fingerprint owned keytab: %w", marshalErr)
 		}
 		actual := sha256.Sum256(body)
 		clear(body)
@@ -287,11 +287,14 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 			return nil, nil, fmt.Errorf("keytab replaced during client creation: %w", context.Canceled)
 		}
 		transport := &leasedKDCTransport{ctx: work, override: override, homeRealm: realm}
-		value, control, keytabLoadErr := credential.Authenticate(username, realm, ownedKeytab, krbconf, transport)
-		if control == nil {
-			return value, nil, keytabLoadErr
+		value, control, authErr := credential.Authenticate(username, realm, ownedKeytab, krbconf, transport)
+		if authErr != nil {
+			authErr = fmt.Errorf("authenticate managed Kerberos client: %w", authErr)
 		}
-		return value, &clientControl{transport: control.Transport, snapshot: control.Snapshot, expires: control.Expires}, keytabLoadErr
+		if control == nil {
+			return value, nil, authErr
+		}
+		return value, &clientControl{transport: control.Transport, snapshot: control.Snapshot, expires: control.Expires}, authErr
 	})
 	if err == nil {
 		s.mu.Lock()
@@ -318,6 +321,10 @@ func (s *Service) recordKeytab(path string, digest [32]byte, readGeneration uint
 	if s.closed || readGeneration != s.credentialGeneration {
 		return 0, 0, context.Canceled
 	}
+	cache, ok := s.cache.(*memoryClientCache)
+	if !ok || cache == nil {
+		return 0, 0, fmt.Errorf("kerberos service requires a managed client cache")
+	}
 	if s.keytabDigests == nil {
 		s.keytabDigests = map[string][32]byte{}
 	}
@@ -335,7 +342,6 @@ func (s *Service) recordKeytab(path string, digest [32]byte, readGeneration uint
 		s.cache.Clear()
 	}
 	s.keytabDigests[path] = digest
-	cache := s.cache.(*memoryClientCache)
 	epoch := cache.Epoch()
 	return s.credentialGeneration, epoch, nil
 }
@@ -348,7 +354,7 @@ func (s *Service) EnsureLogin(value *client.Client, _, _, _, _ string, _ bool) (
 	}
 	defer lease.Release()
 	if err := lease.Use(s.requestContext(), func(value *client.Client) error { return value.AffirmLogin() }); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("affirm managed Kerberos login: %w", err)
 	}
 	s.setActiveClientWithCacheKey(value, lease.Identity())
 	return value, nil
@@ -412,13 +418,17 @@ func (s *Service) serviceTicket(ctx context.Context, lease *ClientLease, spn str
 	ctx, finish := s.operationContext(ctx)
 	defer finish()
 	stats.IncKRB()
-	return credential.ServiceTicketObserved(ctx, lease, spn, func(cached bool) {
+	ticket, key, cached, err := credential.ServiceTicketObserved(ctx, lease, spn, func(cached bool) {
 		if cached {
 			stats.IncKRBCacheHit()
 		} else {
 			stats.IncKRBCacheMiss()
 		}
 	})
+	if err != nil {
+		return ticket, key, cached, fmt.Errorf("select Kerberos service ticket: %w", err)
+	}
+	return ticket, key, cached, nil
 }
 
 func splitSPNRealm(spn string) (string, string) {

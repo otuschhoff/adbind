@@ -4,6 +4,7 @@ package ldapcert
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -16,11 +17,11 @@ func privateDirectory(path string) error {
 		return errors.New("certificate state directory must be absolute")
 	}
 	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
+		return fmt.Errorf("create certificate state directory: %w", err)
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("inspect certificate state directory: %w", err)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o700 || !ok || stat.Uid != uint32(os.Geteuid()) {
@@ -31,15 +32,16 @@ func privateDirectory(path string) error {
 
 func privateFile(path string, create bool) (*os.File, error) {
 	if !create {
-		return netutil.OpenPrivateInput(path)
+		file, err := netutil.OpenPrivateInput(path)
+		if err != nil {
+			return nil, fmt.Errorf("open certificate private input: %w", err)
+		}
+		return file, nil
 	}
-	flags := os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
-	if create {
-		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL | syscall.O_NOFOLLOW
-	}
+	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL | syscall.O_NOFOLLOW
 	file, err := os.OpenFile(path, flags, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create certificate private file: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {

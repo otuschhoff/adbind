@@ -13,6 +13,10 @@ import (
 var version = "v0.8.5+dev"
 
 func main() {
+	os.Exit(controlMain())
+}
+
+func controlMain() int {
 	if err := logging.Init(true); err != nil {
 		log.Printf("Warning: failed to initialize logging: %v", err)
 	}
@@ -21,8 +25,9 @@ func main() {
 	defer cancel()
 	if err := newControlCommand().ExecuteContext(ctx); err != nil {
 		log.Printf("Error: %v", err)
-		os.Exit(commandExitCode(err))
+		return commandExitCode(err)
 	}
+	return 0
 }
 
 func newControlCommand() *cobra.Command {

@@ -2,6 +2,7 @@ package netutil
 
 import (
 	"errors"
+	"fmt"
 	"os"
 
 	"github.com/otuschhoff/adbind/ad/compat/keytab"
@@ -16,7 +17,11 @@ func openRegularInput(path string) (*os.File, error) {
 // points and enforcing Windows owner and access-control rules. The caller
 // must close the returned file.
 func OpenPrivateInput(path string) (*os.File, error) {
-	return keytab.OpenPrivateInput(path)
+	file, err := keytab.OpenPrivateInput(path)
+	if err != nil {
+		return nil, fmt.Errorf("open private input: %w", err)
+	}
+	return file, nil
 }
 
 func openControlledInput(path string) (*os.File, error) {

@@ -3,6 +3,7 @@ package identityquery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -64,7 +65,7 @@ func (s *Service) users(ctx context.Context, posix, complete bool) ([]*ldapattr.
 				users, err = backend.ListUsers()
 			}
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("read user inventory: %w", err)
 			}
 			if complete && len(users) > EnumerationMaxRecords-len(result) {
 				return nil, failure(TooLarge, errors.New("user inventory exceeds record budget"))
@@ -164,7 +165,7 @@ func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr
 				groups, err = backend.ListGroups()
 			}
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("read group inventory: %w", err)
 			}
 			if complete && len(groups) > EnumerationMaxRecords-len(result) {
 				return nil, failure(TooLarge, errors.New("group inventory exceeds record budget"))

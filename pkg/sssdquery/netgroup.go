@@ -2,6 +2,7 @@ package sssdquery
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netgroup"
@@ -20,13 +21,13 @@ func (r *Responder) netgroup(ctx context.Context, name string) ([]byte, error) {
 		}
 		triples, err := service.Netgroup(ctx, name)
 		if err != nil {
-			return err
+			return fmt.Errorf("resolve SSSD netgroup: %w", err)
 		}
 		if len(triples) > netgroup.MaxTriples {
 			return queryError(identityquery.TooLarge, "netgroup triple count exceeds snapshot policy")
 		}
 		var e encoder
-		e.word(uint32(len(triples)) + 1) // Includes the upstream "group found" marker.
+		e.count(len(triples) + 1) // Includes the upstream "group found" marker.
 		e.word(0)
 		for _, triple := range triples {
 			e.word(1)

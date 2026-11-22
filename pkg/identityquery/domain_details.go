@@ -3,6 +3,7 @@ package identityquery
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // DomainProperties holds the backend's Active Directory and native-mode flags.
@@ -41,7 +42,7 @@ func (s *Service) DomainDetails(ctx context.Context, selector string) (DomainDet
 		}
 		properties, err := provider.GetDomainProperties()
 		if err != nil {
-			return DomainDetails{}, err
+			return DomainDetails{}, fmt.Errorf("read domain properties: %w", err)
 		}
 		return DomainDetails{DomainInfo: info, DomainProperties: properties, Primary: s.scopes[index].Primary}, nil
 	})

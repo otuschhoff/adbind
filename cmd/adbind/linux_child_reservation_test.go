@@ -53,7 +53,11 @@ func TestLinuxChildProxyReservationsExcludeForksUntilRelease(t *testing.T) {
 		if err != nil {
 			t.Fatal("released TCP reservation is still bound", name, err)
 		}
-		udp, err := net.ListenUDP("udp4", pair.udp.LocalAddr().(*net.UDPAddr))
+		udpAddress, ok := pair.udp.LocalAddr().(*net.UDPAddr)
+		if !ok {
+			t.Fatal("UDP reservation has unexpected address type")
+		}
+		udp, err := net.ListenUDP("udp4", udpAddress)
 		if err != nil {
 			t.Fatal("released UDP reservation is still bound", name, errors.Join(err, tcp.Close()))
 		}

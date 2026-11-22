@@ -92,12 +92,12 @@ func deploymentRuntime(t *testing.T, profile, kind, path string, conflict bool) 
 	return fixture
 }
 
-func deploymentWrite(t *testing.T, path, body string, mode os.FileMode) {
+func deploymentWrite(t *testing.T, path, body string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(body), mode); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -105,7 +105,7 @@ func deploymentWrite(t *testing.T, path, body string, mode os.FileMode) {
 func deploymentNSSConfig(t *testing.T, provider string) {
 	t.Helper()
 	deploymentWrite(t, "/etc/nsswitch.conf",
-		"passwd: "+provider+"\ngroup: "+provider+"\nshadow: files\nhosts: files\nservices: files\n", 0o644)
+		"passwd: "+provider+"\ngroup: "+provider+"\nshadow: files\nhosts: files\nservices: files\n")
 }
 
 func deploymentNSS(t *testing.T, kind, name string, uid uint32, bypass bool) deploymentNSSResult {
@@ -153,7 +153,7 @@ func deploymentStream(t *testing.T) func(string) deploymentNSSResult {
 	t.Cleanup(func() {
 		defer cancel()
 		if err := input.Close(); err != nil {
-			t.Error(err)
+			t.Errorf("close input: %v", err)
 		}
 		done := make(chan error, 1)
 		go func() { done <- command.Wait() }()
@@ -164,7 +164,9 @@ func deploymentStream(t *testing.T) func(string) deploymentNSSResult {
 			}
 		case <-time.After(2 * time.Second):
 			cancel()
-			<-done
+			if err := <-done; err != nil {
+				t.Error("persistent NSS caller after cancellation", err)
+			}
 			t.Error("persistent NSS caller failed to drain")
 		}
 	})
@@ -184,7 +186,9 @@ func deploymentStream(t *testing.T) func(string) deploymentNSSResult {
 			}
 		case <-time.After(3 * time.Second):
 			cancel()
-			<-done
+			if err := <-done; err != nil {
+				t.Error("persistent NSS result after cancellation", err)
+			}
 			t.Fatal("persistent NSS lookup exceeded its deadline")
 		}
 		return result
@@ -253,7 +257,7 @@ func deploymentOriginalDirectories(t *testing.T, id string) {
 		"/var/lib/sss", "/var/lib/sss/db", "/var/lib/sss/mc",
 		"/var/lib/sss/pipes", "/var/lib/sss/pipes/private", "/var/log/sssd", "/run/sssd",
 	} {
-		if err := os.MkdirAll(path, 0o755); err != nil {
+		if err := os.MkdirAll(path, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chown(path, uid, gid); err != nil {
@@ -275,7 +279,7 @@ func deploymentNSSRehearsal(t *testing.T, id, kind, provider, path string) {
 	t.Helper()
 	name, group := "alice@example.test", "extra@example.test"
 	members := []string{"alice@example.test", "bob@example.test"}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if kind == "winbind" {
@@ -563,7 +567,7 @@ func deploymentExtensions(t *testing.T, id string, receipt *deploymentReceipt) {
 		}
 		receipt.ExtensionHashes["userdbctl"] = tuple.UserDBCTL.SHA256
 		path := "/run/systemd/userdb/io.adbind.UserDatabase"
-		if mkdirAllErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirAllErr != nil {
+		if mkdirAllErr := os.MkdirAll(filepath.Dir(path), 0o700); mkdirAllErr != nil {
 			t.Fatal(mkdirAllErr)
 		}
 		deploymentSocketAbsent(t, path)
@@ -703,10 +707,10 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		"alice@example.test:x:40001:40002:local-collision:/nonexistent:/bin/false\n"+
 		"EXAMPLE\\alice:x:40001:40002:local-collision:/nonexistent:/bin/false\n"+
 		"lq-fallback@example.test:x:40003:40002:local-fallback:/nonexistent:/bin/false\n"+
-		"EXAMPLE\\lq-fallback:x:40003:40002:local-fallback:/nonexistent:/bin/false\n", 0o644)
+		"EXAMPLE\\lq-fallback:x:40003:40002:local-fallback:/nonexistent:/bin/false\n")
 	deploymentWrite(t, "/etc/group", string(originals["/etc/group"])+
 		"primary:x:21001:alice,bob\nextra:x:21002:alice,bob\nlq-local:x:30001:\n"+
-		"extra@example.test:x:40002:lq-local\nEXAMPLE\\extra:x:40002:lq-local\n", 0o644)
+		"extra@example.test:x:40002:lq-local\nEXAMPLE\\extra:x:40002:lq-local\n")
 	// Extracted vendor client images may lack the service account normally
 	// created by the original SSSD package's installation scripts.
 	for _, entry := range []struct{ path, line string }{
@@ -721,14 +725,14 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 			if bytes.Contains(current, []byte(":49000:")) {
 				t.Fatal("synthetic SSSD service ID conflicts with an image account")
 			}
-			deploymentWrite(t, entry.path, string(current)+entry.line, 0o644)
+			deploymentWrite(t, entry.path, string(current)+entry.line)
 		}
 	}
 	deploymentNSSConfig(t, "files")
 	configPath := "/run/lq082-original/sssd.conf"
 	deploymentWrite(t, configPath, "[sssd]\nconfig_file_version = 2\nuser = root\nservices = nss\ndomains = example.test\n"+
 		"[nss]\nmemcache_timeout = 600\n[domain/example.test]\nid_provider = proxy\nproxy_lib_name = files\n"+
-		"auth_provider = none\naccess_provider = permit\nresolver_provider = none\nuse_fully_qualified_names = true\n", 0o600)
+		"auth_provider = none\naccess_provider = permit\nresolver_provider = none\nuse_fully_qualified_names = true\n")
 	deploymentOriginalDirectories(t, id)
 	version := exec.CommandContext(t.Context(), frozen.Binaries["sssd"].Path, "--version")
 	output, err := version.CombinedOutput()
@@ -743,7 +747,7 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		if readFileErr != nil {
 			t.Fatal(readFileErr)
 		}
-		deploymentWrite(t, configPath, strings.ReplaceAll(string(body), "config_file_version = 2\n", ""), 0o600)
+		deploymentWrite(t, configPath, strings.ReplaceAll(string(body), "config_file_version = 2\n", ""))
 	}
 	original := launchLinuxProcess(t, frozen.Binaries["sssd"].Path,
 		[]string{"-i", "-c", configPath, "--logger=stderr"}, nil, "")
@@ -769,7 +773,7 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		if chownErr := os.Chown(path, 0, 0); chownErr != nil {
 			t.Fatal(chownErr)
 		}
-		if chmodErr := os.Chmod(path, 0o755); chmodErr != nil {
+		if chmodErr := os.Chmod(path, 0o700); chmodErr != nil {
 			t.Fatal(chmodErr)
 		}
 	}

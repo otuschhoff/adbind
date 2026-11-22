@@ -81,7 +81,11 @@ func TestLinuxNativeOnlyMixedAndPendingEndpoints(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Errorf("close connection: %v", closeErr)
+				}
+			}()
 			if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(time.Second)); connSetDeadlineErr != nil {
 				t.Fatal(connSetDeadlineErr)
 			}
@@ -236,7 +240,11 @@ func TestLinuxQueryTranslatedLegacyEndpointUsesSharedLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() {
+				if err := conn.Close(); err != nil {
+					t.Errorf("close connection: %v", err)
+				}
+			}()
 			waitLinux(t, func() bool { return engine.observation().Admission.Workers == 1 }, "shared query admission")
 			status := engine.Snapshot()
 			if len(status.IdentityQueries) != 1 || status.IdentityQueries[0].Name != config.LegacyQueryEndpoint ||

@@ -81,12 +81,12 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 	}
 	keytabPath, err = filepath.Abs(keytabPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve recovery keytab path: %w", err)
 	}
 	if confPath != "" {
 		confPath, err = filepath.Abs(confPath)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("resolve recovery configuration path: %w", err)
 		}
 	}
 	for _, path := range []string{keytabPath, confPath} {
@@ -119,7 +119,7 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 			return nil, errors.New("join artifact destinations must be distinct")
 		}
 		if parentErr := netutil.ValidateOwnedParents(path); parentErr != nil {
-			return nil, parentErr
+			return nil, fmt.Errorf("check recovery artifact parents: %w", parentErr)
 		}
 		parent, parentErr := os.Lstat(filepath.Dir(path))
 		if parentErr != nil || !parent.IsDir() || parent.Mode().Perm()&0o022 != 0 {
@@ -132,7 +132,7 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 		tx.locks = append(tx.locks, lock)
 		probe, createTempErr := os.CreateTemp(filepath.Dir(path), ".adjoin-preflight-*")
 		if createTempErr != nil {
-			return nil, createTempErr
+			return nil, fmt.Errorf("create join preflight probe: %w", createTempErr)
 		}
 		createTempErr = preserveArtifactOwner(probe, path)
 		createTempErr = errors.Join(createTempErr, probe.Close(), os.Remove(probe.Name()))
@@ -144,15 +144,15 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 		}
 	}
 	if pendingErr := keytabutil.CheckJoinPending(keytabPath); pendingErr != nil {
-		return nil, pendingErr
+		return nil, fmt.Errorf("check for pending join publication: %w", pendingErr)
 	}
 	var token [16]byte
 	if _, readErr := rand.Read(token[:]); readErr != nil {
-		return nil, readErr
+		return nil, fmt.Errorf("generate recovery directory token: %w", readErr)
 	}
 	dir := filepath.Join(filepath.Dir(keytabPath), ".adjoin-recovery-"+hex.EncodeToString(token[:]))
 	if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
-		return nil, mkdirErr
+		return nil, fmt.Errorf("create join recovery directory: %w", mkdirErr)
 	}
 	tx.dir = dir
 	if syncJoinDirectoryErr := syncJoinDirectory(filepath.Dir(dir)); syncJoinDirectoryErr != nil {
@@ -167,7 +167,7 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 			continue
 		}
 		if statErr != nil {
-			return nil, statErr
+			return nil, fmt.Errorf("inspect original join artifact: %w", statErr)
 		}
 		if !info.Mode().IsRegular() || info.Size() > 4<<20 {
 			return nil, errors.New("join artifact must be a bounded regular file")
@@ -229,7 +229,7 @@ func (tx *joinTransaction) save(stage string) error {
 	}
 	body, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
-		return err
+		return fmt.Errorf("encode join recovery journal: %w", err)
 	}
 	if err := tx.stage("journal.json", body); err != nil {
 		return err
@@ -255,7 +255,7 @@ func (tx *joinTransaction) intent(ctx context.Context, stage string) error {
 	if !tx.mutated {
 		body, err := json.Marshal(keytabutil.JoinPending{Version: 1, RecoveryDirectory: tx.dir})
 		if err != nil {
-			return err
+			return fmt.Errorf("encode join pending marker: %w", err)
 		}
 		if err := writeFileAtomically(tx.marker, body, 0o644); err != nil {
 			// A rename may have succeeded even when directory sync failed.
@@ -270,7 +270,7 @@ func (tx *joinTransaction) intent(ctx context.Context, stage string) error {
 func (tx *joinTransaction) publish(ctx context.Context, path, candidate, stage string, mode os.FileMode) error {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve join publication path: %w", err)
 	}
 	for _, original := range tx.record.Originals {
 		if original.Path == absolute {
@@ -284,7 +284,7 @@ func (tx *joinTransaction) publish(ctx context.Context, path, candidate, stage s
 	}
 	body, err := netutil.ReadPrivateFile(filepath.Join(tx.dir, candidate), 4<<20)
 	if err != nil {
-		return err
+		return fmt.Errorf("read staged join artifact for publication: %w", err)
 	}
 	defer clear(body)
 	if tx.hook != nil {
@@ -342,7 +342,7 @@ func (tx *joinTransaction) commit(ctx context.Context) error {
 		}
 	}
 	if err := os.Remove(tx.marker); err != nil {
-		return err
+		return fmt.Errorf("remove published join's pending marker: %w", err)
 	}
 	if err := syncJoinDirectory(filepath.Dir(tx.marker)); err != nil {
 		return err

@@ -93,7 +93,7 @@ func TestPublisherLateForeignAdditionPreserved(t *testing.T) {
 	p.fault = func(point string) error {
 		if !fired && point == "before:rename-install:srv-team.mount" {
 			fired = true
-			return os.WriteFile(p.physical(p.paths.units)+"/srv-team.mount", body, 0o644)
+			return os.WriteFile(p.physical(p.paths.units)+"/srv-team.mount", body, 0o600)
 		}
 		return nil
 	}
@@ -212,10 +212,10 @@ func TestPublisherLateDropInAndManifestEdits(t *testing.T) {
 			switch kind {
 			case "dropin":
 				dir := p.physical(p.paths.units) + "/srv-team.mount.d"
-				if err := os.Mkdir(dir, 0o755); err != nil {
+				if err := os.Mkdir(dir, 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(dir+"/external.conf", []byte("[Mount]\nOptions=external\n"), 0o644); err != nil {
+				if err := os.WriteFile(dir+"/external.conf", []byte("[Mount]\nOptions=external\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "manifest", "journal":
@@ -244,11 +244,11 @@ func TestPublisherLateDropInAndManifestEdits(t *testing.T) {
 				mode := os.FileMode(0o700)
 				if kind == "units-swap" {
 					dir = p.physical(p.paths.units)
-					mode = 0o755
+					mode = 0o700
 				}
 				if kind == "wants-swap" {
 					dir = p.physical(p.paths.units) + "/" + WantsDirectory
-					mode = 0o755
+					mode = 0o700
 				}
 				if err := os.Rename(dir, dir+".external"); err != nil {
 					t.Fatal(err)
@@ -264,7 +264,7 @@ func TestPublisherLateDropInAndManifestEdits(t *testing.T) {
 				if err := os.Mkdir(stage, 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(stage+"/srv-team.mount", []byte("foreign staged content"), 0o644); err != nil {
+				if err := os.WriteFile(stage+"/srv-team.mount", []byte("foreign staged content"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "lock-replacement":
@@ -307,7 +307,7 @@ func TestPublisherAtomicReplacementRacePreservesExternalBytes(t *testing.T) {
 		if !changed && point == "before:rename-install:srv-team.mount" {
 			changed = true
 			file := p.physical(p.paths.units) + "/srv-team.mount"
-			if writeFileErr := os.WriteFile(file+".external", foreign, 0o644); writeFileErr != nil {
+			if writeFileErr := os.WriteFile(file+".external", foreign, 0o600); writeFileErr != nil {
 				return writeFileErr
 			}
 			return os.Rename(file+".external", file)
@@ -337,7 +337,7 @@ func TestPublisherMountedNoopAndTargetAncestry(t *testing.T) {
 	}
 	for _, fs := range []string{"autofs", "nfs"} {
 		body := "1 0 0:1 / / rw - ext4 /dev/root rw\n2 1 0:2 / /srv/team rw - " + fs + " source rw\n"
-		if err := os.WriteFile(p.physical(p.paths.mountinfo), []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p.physical(p.paths.mountinfo), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		publishFixture(t, p, g)

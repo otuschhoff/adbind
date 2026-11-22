@@ -104,6 +104,8 @@ func TestQueryAccessRejectsUnsafeYAMLAndProgrammaticPolicies(t *testing.T) {
 				target = &next.IdentityQueries.Access.Sudo
 			case queryaccess.InfoPipe:
 				target = &next.IdentityQueries.Access.InfoPipe
+			case queryaccess.Winbind, queryaccess.NSS, queryaccess.NSLCD, queryaccess.UserDB, queryaccess.Autofs:
+				t.Fatalf("unexpected public query family %q", family)
 			}
 			for _, uids := range [][]uint32{{1, 1}, {queryaccess.MaxUID + 1}, make([]uint32, queryaccess.MaxAllowedUIDs+1)} {
 				target.AllowedUIDs = uids

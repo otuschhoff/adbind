@@ -32,7 +32,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 			t.Error(removeAllErr)
 		}
 	})
-	if chmodErr := os.Chmod(root, 0o755); chmodErr != nil {
+	if chmodErr := os.Chmod(root, 0o700); chmodErr != nil {
 		t.Fatal(chmodErr)
 	}
 	for _, dir := range []string{"credentials", "state"} {
@@ -61,7 +61,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if writeFileErr := os.WriteFile(metadata, body, 0o644); writeFileErr != nil {
+	if writeFileErr := os.WriteFile(metadata, body, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	executable := filepath.Join(root, "adbind")
@@ -69,11 +69,11 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if writeFileErr := os.WriteFile(executable, image, 0o755); writeFileErr != nil {
+	if writeFileErr := os.WriteFile(executable, image, 0o700); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	ca := filepath.Join(root, "ca.pem")
-	if writeFileErr := os.WriteFile(ca, f.upstream.CAPEM, 0o644); writeFileErr != nil {
+	if writeFileErr := os.WriteFile(ca, f.upstream.CAPEM, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	body, err = os.ReadFile(f.path)
@@ -118,7 +118,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 			if marshalErr != nil {
 				t.Fatal(marshalErr)
 			}
-			if writeFileErr := os.WriteFile(metadata, changedBody, 0o644); writeFileErr != nil {
+			if writeFileErr := os.WriteFile(metadata, changedBody, 0o600); writeFileErr != nil {
 				t.Fatal(writeFileErr)
 			}
 			if processSignalErr := f.process.cmd.Process.Signal(syscall.SIGHUP); processSignalErr != nil {
@@ -132,7 +132,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 			if marshalErr != nil {
 				t.Fatal(marshalErr)
 			}
-			if writeFileErr := os.WriteFile(metadata, original, 0o644); writeFileErr != nil {
+			if writeFileErr := os.WriteFile(metadata, original, 0o600); writeFileErr != nil {
 				t.Fatal(writeFileErr)
 			}
 		}

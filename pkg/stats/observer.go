@@ -3,7 +3,9 @@ package stats
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"runtime"
@@ -74,29 +76,36 @@ func ObserverHandler(snapshot func() Observation) http.Handler {
 				if !status.Live {
 					writer.WriteHeader(http.StatusServiceUnavailable)
 				}
-				json.NewEncoder(writer).Encode(map[string]bool{"live": status.Live})
+				writeObservation(writer, map[string]bool{"live": status.Live})
 				return
 			}
 			if route == "/readyz" {
 				if !status.Ready {
 					writer.WriteHeader(http.StatusServiceUnavailable)
 				}
-				json.NewEncoder(writer).Encode(map[string]bool{"ready": status.Ready})
+				writeObservation(writer, map[string]bool{"ready": status.Ready})
 				return
 			}
 			process, err := Process()
 			if err != nil {
 				writer.WriteHeader(http.StatusServiceUnavailable)
-				json.NewEncoder(writer).Encode(map[string]string{"error": "process accounting unavailable"})
+				writeObservation(writer, map[string]string{"error": "process accounting unavailable"})
 				return
 			}
 			status.Process, status.DCs = process, DCOperations()
 			status.Requests = Requests()
 			status.Persistence = persist.Health()
-			json.NewEncoder(writer).Encode(status)
+			writeObservation(writer, status)
 		})
 	}
 	return mux
+}
+
+func writeObservation(writer http.ResponseWriter, payload any) {
+	if err := json.NewEncoder(writer).Encode(payload); err != nil {
+		// Custom runtime marshalers may include sensitive values in their errors.
+		slog.Warn("write diagnostics response failed")
+	}
 }
 
 // ListenLoopback opens a TCP listener on a literal loopback IP and port.
@@ -104,7 +113,7 @@ func ObserverHandler(snapshot func() Observation) http.Handler {
 func ListenLoopback(address string) (net.Listener, error) {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse diagnostics listener address: %w", err)
 	}
 	parsed := net.ParseIP(host)
 	if parsed == nil || !parsed.IsLoopback() {
@@ -112,7 +121,7 @@ func ListenLoopback(address string) (net.Listener, error) {
 	}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listen for loopback diagnostics: %w", err)
 	}
 	return &diagnosticListener{Listener: listener, work: netutil.NewWork(netutil.Limits{MaxConnections: 16})}, nil
 }
@@ -130,25 +139,34 @@ type diagnosticConn struct {
 func (connection *diagnosticConn) Close() error {
 	var err error
 	connection.once.Do(func() { err = connection.Conn.Close(); connection.work.Remove(connection.Conn) })
-	return err
+	if err != nil {
+		return fmt.Errorf("close diagnostics connection: %w", err)
+	}
+	return nil
 }
 
 func (listener *diagnosticListener) Accept() (net.Conn, error) {
 	for {
 		connection, err := listener.Listener.Accept()
 		if err != nil {
+			// http.Server retries temporary net.Errors via a direct type assertion.
 			return nil, err
 		}
 		if listener.work.Add(connection) {
 			return &diagnosticConn{Conn: connection, work: listener.work}, nil
 		}
-		connection.Close()
+		if err := connection.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			slog.Warn("close excess diagnostics connection failed")
+		}
 	}
 }
 
 func (listener *diagnosticListener) Close() error {
 	listener.work.Stop()
-	return listener.Listener.Close()
+	if err := listener.Listener.Close(); err != nil {
+		return fmt.Errorf("close diagnostics listener: %w", err)
+	}
+	return nil
 }
 
 // StartObserver serves diagnostics on a loopback listener in the background.
@@ -163,7 +181,21 @@ func StartObserver(ctx context.Context, address string, snapshot func() Observat
 		return nil, err
 	}
 	service := &http.Server{Handler: ObserverHandler(snapshot), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
-	go service.Serve(listener)
-	stop := context.AfterFunc(ctx, func() { service.Close() })
-	return func() error { stop(); return service.Close() }, nil
+	go func() {
+		if err := service.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Warn("serve loopback diagnostics failed", "error", err)
+		}
+	}()
+	closeService := func() error {
+		if err := service.Close(); err != nil {
+			return fmt.Errorf("close diagnostics server: %w", err)
+		}
+		return nil
+	}
+	stop := context.AfterFunc(ctx, func() {
+		if err := closeService(); err != nil {
+			slog.Warn("stop loopback diagnostics failed", "error", err)
+		}
+	})
+	return func() error { stop(); return closeService() }, nil
 }

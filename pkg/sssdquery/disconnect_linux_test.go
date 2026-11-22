@@ -36,17 +36,17 @@ func TestSSSDPeerDisconnectCancelsDirectoryWorkAndReleasesCursors(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer closeSSSDFixture(t, listener)
 	client, err := net.DialUnix("unix", nil, address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer closeSSSDFixture(t, client)
 	conn, err := listener.AcceptUnix()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer closeSSSDFixture(t, conn)
 	done := make(chan error, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

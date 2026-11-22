@@ -1,6 +1,7 @@
 package krb5
 
 import (
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -61,7 +62,10 @@ type defaultDiscoveryProvider struct{}
 
 // EnsureDomainDiscovered refreshes discovery state for domain when needed.
 func (defaultDiscoveryProvider) EnsureDomainDiscovered(domain string) error {
-	return discovery.EnsureDomainDiscovered(domain)
+	if err := discovery.EnsureDomainDiscovered(domain); err != nil {
+		return fmt.Errorf("refresh Kerberos domain discovery: %w", err)
+	}
+	return nil
 }
 
 var (
@@ -121,5 +125,8 @@ func ensureDiscovered(domain string) error {
 	if p == nil {
 		return nil
 	}
-	return p.EnsureDomainDiscovered(domain)
+	if err := p.EnsureDomainDiscovered(domain); err != nil {
+		return fmt.Errorf("ensure Kerberos domain discovery: %w", err)
+	}
+	return nil
 }

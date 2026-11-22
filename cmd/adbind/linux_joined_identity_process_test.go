@@ -34,14 +34,20 @@ func startNativeJoinedIdentityFixture(t *testing.T, binary string) (*linuxDirect
 		func(packet *ber.Packet, authority string) []byte {
 			if packet.Children[1].Tag == ldap.ApplicationSearchRequest {
 				fields := packet.Children[1].Children
-				base := fields[0].Value.(string)
+				base, ok := fields[0].Value.(string)
+				if !ok {
+					return ldaptest.Result(packet, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+				}
 				if base == "<GUID="+identity.ObjectGUID+">" || strings.EqualFold(base, identity.ObjectDN) {
 					if authority != "machine" {
 						t.Error("selected identity used non-machine authority")
 					}
 					selected := make(map[string][]string)
 					for _, requested := range fields[7].Children {
-						name := requested.Value.(string)
+						name, ok := requested.Value.(string)
+						if !ok {
+							return ldaptest.Result(packet, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+						}
 						for attribute, value := range values {
 							if strings.EqualFold(attribute, name) {
 								selected[name] = value
@@ -72,7 +78,7 @@ func TestNativeRootLinuxJoinedIdentityRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if writeFileErr := os.WriteFile(keytabutil.JoinIdentityPath(filepath.Join(filepath.Dir(f.path), "machine.keytab")), encoded, 0o644); writeFileErr != nil {
+	if writeFileErr := os.WriteFile(keytabutil.JoinIdentityPath(filepath.Join(filepath.Dir(f.path), "machine.keytab")), encoded, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	body, err := os.ReadFile(f.path)
@@ -109,7 +115,7 @@ func TestNativeRootLinuxJoinedIdentityRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(keytabutil.JoinPendingPath(filepath.Join(filepath.Dir(f.path), "machine.keytab")), marker, 0o644); err != nil {
+	if err := os.WriteFile(keytabutil.JoinPendingPath(filepath.Join(filepath.Dir(f.path), "machine.keytab")), marker, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f.process = launchLinuxProcess(t, binary, args, nil, "")

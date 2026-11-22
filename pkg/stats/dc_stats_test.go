@@ -88,6 +88,14 @@ func TestFormatDCAvgDurationMs_AtThresholdFormatsMilliseconds(t *testing.T) {
 	}
 }
 
+func TestFormatDCAvgDurationMsAboveDurationRange(t *testing.T) {
+	t.Parallel()
+	const total = uint64(10_000_000_000_000_000_000)
+	if got := formatDCAvgDurationMs(total, 1); got != "10000000000000.0 ms" {
+		t.Fatalf("formatDCAvgDurationMs above signed duration range = %q", got)
+	}
+}
+
 func TestDCRatingScorePrefersLowerLatency(t *testing.T) {
 	fast := fmt.Sprintf("fast-%d.example.com", time.Now().UnixNano())
 	slow := fmt.Sprintf("slow-%d.example.com", time.Now().UnixNano())

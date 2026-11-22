@@ -144,7 +144,11 @@ func ticketMetadata(value *client.Client) ([]TicketInfo, error) {
 }
 
 func ticketMetadataSnapshot(value *client.Client) ([]TicketInfo, string, error) {
-	return credential.Metadata(value)
+	entries, realm, err := credential.Metadata(value)
+	if err != nil {
+		return entries, realm, fmt.Errorf("read Kerberos ticket metadata: %w", err)
+	}
+	return entries, realm, nil
 }
 
 func eraseCredentialExport(snapshot *credentials.CCache) {

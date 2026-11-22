@@ -52,7 +52,7 @@ This command requires the host to be already joined.`,
 				return fmt.Errorf("spn cannot be empty")
 			}
 			if err := cmd.Context().Err(); err != nil {
-				return err
+				return fmt.Errorf("add spn: %w", err)
 			}
 			if err := input.credentials(cmd, &opts.AdminUser, &opts.AdminPassword); err != nil {
 				return err
@@ -94,7 +94,7 @@ func newSPNListCmd(input spnCommandDependencies) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := cmd.Context().Err(); err != nil {
-				return err
+				return fmt.Errorf("list spns: %w", err)
 			}
 			result, err := input.list(cmd.Context(), opts)
 			if err != nil {
@@ -141,7 +141,7 @@ This command requires the host to be already joined.`,
 				return fmt.Errorf("spn cannot be empty")
 			}
 			if err := cmd.Context().Err(); err != nil {
-				return err
+				return fmt.Errorf("delete spn: %w", err)
 			}
 			if err := input.credentials(cmd, &opts.AdminUser, &opts.AdminPassword); err != nil {
 				return err
@@ -187,7 +187,7 @@ func writeSPNReport(out io.Writer, operation, report string) error {
 
 func ensureAdminCredsContext(cmd *cobra.Command, user *string, password *string) error {
 	if err := cmd.Context().Err(); err != nil {
-		return err
+		return fmt.Errorf("prepare admin credentials: %w", err)
 	}
 	input := joinCommandDependencies{terminal: isJoinTerminal, line: readJoinInputLine, password: readJoinPassword}
 	if strings.TrimSpace(*user) == "" {

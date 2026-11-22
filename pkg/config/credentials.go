@@ -1,6 +1,10 @@
 package config
 
-import "github.com/otuschhoff/adbind/pkg/credentialbackend"
+import (
+	"fmt"
+
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
+)
 
 // CredentialBackend returns the configured kind verbatim, defaulting to keytab
 // for an omitted setting or nil receiver; it does not validate availability.
@@ -17,7 +21,10 @@ func (c *Config) RequireCredentialBackend() error {
 	if err := c.validateProfile(); err != nil {
 		return err
 	}
-	return credentialbackend.RequireAvailable(c.CredentialBackend())
+	if err := credentialbackend.RequireAvailable(c.CredentialBackend()); err != nil {
+		return fmt.Errorf("check machine credential backend availability: %w", err)
+	}
+	return nil
 }
 
 // MachineIdentity exposes backend/principal metadata, not credential material;

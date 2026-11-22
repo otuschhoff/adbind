@@ -59,7 +59,7 @@ func (s *Service) query(ctx context.Context, fn func(context.Context, *identityq
 	err := s.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
 		invoked = true
 		if err := service.CheckCurrent(ctx); err != nil {
-			return err
+			return fmt.Errorf("check InfoPipe generation before query: %w", err)
 		}
 		err := service.Atomic(ctx, func(ctx context.Context) error {
 			result = nil
@@ -69,19 +69,22 @@ func (s *Service) query(ctx context.Context, fn func(context.Context, *identityq
 		})
 		if err == nil || identityquery.CodeOf(err) == identityquery.NotFound {
 			if current := service.CheckCurrent(ctx); current != nil {
-				return current
+				return fmt.Errorf("check InfoPipe generation after query: %w", current)
 			}
 		}
-		return err
+		if err != nil {
+			return fmt.Errorf("run atomic InfoPipe query: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("borrow InfoPipe query generation: %w", err)
 	}
 	if !invoked {
 		return nil, projectionError(identityquery.Unavailable)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("InfoPipe query canceled: %w", err)
 	}
 	return result, nil
 }
@@ -144,8 +147,8 @@ func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error
 		if err := signature(msg.Body, "s"); err != nil {
 			return nil, err
 		}
-		name := msg.Body[0].(string)
-		if !validName(name) {
+		name, ok := msg.Body[0].(string)
+		if !ok || !validName(name) {
 			return nil, dbusError("InvalidArgs", "invalid InfoPipe domain selector")
 		}
 		return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
@@ -166,32 +169,40 @@ func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error
 		if err := signature(msg.Body, want); err != nil {
 			return nil, err
 		}
-		if method == "FindByName" && !validName(msg.Body[0].(string)) {
-			return nil, dbusError("InvalidArgs", "invalid InfoPipe account name")
+		var name string
+		var id uint32
+		var ok bool
+		if method == "FindByName" {
+			name, ok = msg.Body[0].(string)
+			if !ok || !validName(name) {
+				return nil, dbusError("InvalidArgs", "invalid InfoPipe account name")
+			}
+		} else if id, ok = msg.Body[0].(uint32); !ok {
+			return nil, dbusError("InvalidArgs", "invalid InfoPipe account ID")
 		}
 		return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
 			if obj.kind == "Users" {
 				if method == "FindByName" {
-					u, err := service.UserByName(ctx, msg.Body[0].(string))
+					u, err := service.UserByName(ctx, name)
 					if err != nil {
 						return nil, fmt.Errorf("find InfoPipe user by name: %w", err)
 					}
 					return []any{userPath(u.Domain, u.UID)}, nil
 				}
-				u, err := service.UserByUID(ctx, msg.Body[0].(uint32))
+				u, err := service.UserByUID(ctx, id)
 				if err != nil {
 					return nil, fmt.Errorf("find InfoPipe user by UID: %w", err)
 				}
 				return []any{userPath(u.Domain, u.UID)}, nil
 			}
 			if method == "FindByName" {
-				g, err := service.GroupIdentityByName(ctx, msg.Body[0].(string))
+				g, err := service.GroupIdentityByName(ctx, name)
 				if err != nil {
 					return nil, fmt.Errorf("find InfoPipe group by name: %w", err)
 				}
 				return []any{groupPath(g.Domain, g.GID)}, nil
 			}
-			g, err := service.GroupIdentityByGID(ctx, msg.Body[0].(uint32))
+			g, err := service.GroupIdentityByGID(ctx, id)
 			if err != nil {
 				return nil, fmt.Errorf("find InfoPipe group by GID: %w", err)
 			}
@@ -216,12 +227,20 @@ func (s *Service) propertyCall(ctx context.Context, obj object, method string, b
 	if err := signature(body, want); err != nil {
 		return nil, err
 	}
-	if ifaceFor(obj) == "" || body[0].(string) != ifaceFor(obj) {
+	iface, ok := body[0].(string)
+	if !ok {
+		return nil, dbusError("InvalidArgs", "invalid InfoPipe property interface argument")
+	}
+	if ifaceFor(obj) == "" || iface != ifaceFor(obj) {
 		return nil, dbusError("UnknownInterface", "property interface is outside the public InfoPipe allowlist")
 	}
 	fields := fieldsFor(obj)
+	var field string
 	if method != "GetAll" {
-		field := body[1].(string)
+		field, ok = body[1].(string)
+		if !ok {
+			return nil, dbusError("InvalidArgs", "invalid InfoPipe property name argument")
+		}
 		if !slices.Contains(fields, field) {
 			return nil, dbusError("UnknownProperty", "property is outside the public InfoPipe allowlist")
 		}
@@ -235,7 +254,7 @@ func (s *Service) propertyCall(ctx context.Context, obj object, method string, b
 		return nil, err
 	}
 	if method == "Get" {
-		return []any{values[fields[0]]}, nil
+		return []any{values[field]}, nil
 	}
 	return []any{values}, nil
 }
@@ -279,5 +298,12 @@ func (s *Service) readProperties(ctx context.Context, obj object, fields []strin
 	if err != nil {
 		return nil, err
 	}
-	return results[0].(map[string]dbus.Variant), nil
+	if len(results) != 1 {
+		return nil, projectionError(identityquery.Unavailable)
+	}
+	values, ok := results[0].(map[string]dbus.Variant)
+	if !ok || values == nil {
+		return nil, projectionError(identityquery.Unavailable)
+	}
+	return values, nil
 }

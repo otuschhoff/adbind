@@ -1,6 +1,10 @@
 package sssdquery
 
-import "github.com/otuschhoff/adbind/pkg/protocol"
+import (
+	"fmt"
+
+	"github.com/otuschhoff/adbind/pkg/protocol"
+)
 
 // Capabilities returns the public SSSD commands enabled for the default options.
 func Capabilities(profileID string) ([]string, error) {
@@ -16,7 +20,7 @@ func EnabledCapabilities(profileID string, enumeration bool) ([]string, error) {
 func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load SSSD caller policy profile: %w", err)
 	}
 	if err := validateSubIDProfile(profileID, options.SubIDs); err != nil {
 		return nil, err

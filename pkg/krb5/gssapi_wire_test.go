@@ -184,7 +184,14 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 				if count == 0 {
 					cookie = []byte("page-two")
 				}
-				done := wireResult(request.Children[0].Value.(int64), 0, nil, ldap.ApplicationSearchResultDone, cookie)
+				if len(request.Children) == 0 {
+					return errors.New("sealed LDAP request has no message ID")
+				}
+				messageID, ok := request.Children[0].Value.(int64)
+				if !ok {
+					return errors.New("sealed LDAP request message ID is not an integer")
+				}
+				done := wireResult(messageID, 0, nil, ldap.ApplicationSearchResultDone, cookie)
 				// Split LDAP BER across sealed records and fragment record headers.
 				for _, part := range [][]byte{done[:3], done[3:]} {
 					encoded, wrapErr := context.Wrap(part, true)

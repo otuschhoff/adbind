@@ -3,6 +3,7 @@ package winbindquery
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -46,7 +47,7 @@ func (r *Responder) enumerate(ctx context.Context, command string, request *prot
 		}
 		records, err := session.Next(ctx, service, encoder, count, protocol.NativeWinbindMaxExtra)
 		if err != nil {
-			return err
+			return fmt.Errorf("read winbind enumeration batch: %w", err)
 		}
 		data = make([]byte, 4)
 		binary.LittleEndian.PutUint32(data, uint32(len(records)))

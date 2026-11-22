@@ -28,7 +28,11 @@ func TestAdminVerifiedTLSWritableMetadataAndNoSecretDowngrade(t *testing.T) {
 					submissions.Add(1)
 					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 				case ldap.ApplicationSearchRequest:
-					base := packet.Children[1].Children[0].Value.(string)
+					base, ok := packet.Children[1].Children[0].Value.(string)
+					if !ok {
+						t.Error("LDAP search base is not a string")
+						return ldaptest.Result(packet, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+					}
 					switch {
 					case base == "":
 						naming := "DC=example,DC=com"

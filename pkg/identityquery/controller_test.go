@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"os"
 	"testing"
 )
 
@@ -52,8 +53,11 @@ func TestControllerRequiresCompleteOwnedFactsAndAvailableProvider(t *testing.T) 
 		}
 	}
 	info = original
-	providerErr = errors.New("synthetic provider unavailable")
-	if _, err := service.Controller(t.Context(), "A"); CodeOf(err) != Unavailable {
-		t.Fatal("provider failure became discovery success", err)
+	cause := &os.PathError{Op: "read", Path: "fixture", Err: errors.New("synthetic provider unavailable")}
+	providerErr = cause
+	if got, err := service.Controller(t.Context(), "A"); got != (ControllerInfo{}) || CodeOf(err) != Unavailable {
+		t.Fatal("provider failure became discovery success", got, err)
+	} else if underlying, ok := errors.AsType[*os.PathError](err); !ok || underlying != cause {
+		t.Fatal("controller failure lost typed provider cause", err)
 	}
 }

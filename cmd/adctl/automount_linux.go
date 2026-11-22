@@ -23,7 +23,7 @@ func addPlatformCommands(root *cobra.Command) {
 		plan: func(ctx context.Context, cfg *config.Config, path string) (automount.LivePlanResult, error) {
 			g, err := automount.ReadLiveGeneration(ctx, cfg, path)
 			if err != nil {
-				return automount.LivePlanResult{}, err
+				return automount.LivePlanResult{}, fmt.Errorf("read automount generation: %w", err)
 			}
 			return automount.LivePlan(ctx, g)
 		},

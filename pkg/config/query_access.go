@@ -24,16 +24,24 @@ type QueryAccessConfig struct {
 // Policy constructs an immutable sensitive-family policy from copied UID data.
 // Public or unknown families are rejected rather than implicitly authorized.
 func (c QueryAccessConfig) Policy(family queryaccess.Family) (queryaccess.Policy, error) {
+	var allowed []uint32
 	switch family {
 	case queryaccess.SSH:
-		return queryaccess.NewPolicy(family, c.SSH.AllowedUIDs)
+		allowed = c.SSH.AllowedUIDs
 	case queryaccess.Sudo:
-		return queryaccess.NewPolicy(family, c.Sudo.AllowedUIDs)
+		allowed = c.Sudo.AllowedUIDs
 	case queryaccess.InfoPipe:
-		return queryaccess.NewPolicy(family, c.InfoPipe.AllowedUIDs)
+		allowed = c.InfoPipe.AllowedUIDs
+	case queryaccess.Winbind, queryaccess.NSS, queryaccess.NSLCD, queryaccess.UserDB, queryaccess.Autofs:
+		fallthrough
 	default:
 		return queryaccess.Policy{}, fmt.Errorf("no sensitive query access configuration for family %q", family)
 	}
+	policy, err := queryaccess.NewPolicy(family, allowed)
+	if err != nil {
+		return policy, fmt.Errorf("build %s query access policy: %w", family, err)
+	}
+	return policy, nil
 }
 
 func (c QueryAccessConfig) clone() QueryAccessConfig {

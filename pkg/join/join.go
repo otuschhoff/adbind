@@ -117,7 +117,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	}
 	identityPath, err := filepath.Abs(keytabutil.JoinIdentityPath(resolved.KeytabPath))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve join identity path: %w", err)
 	}
 	if parentErr := netutil.ValidateRootControlledParents(identityPath); parentErr != nil {
 		return nil, fmt.Errorf("join ownership path: %w", parentErr)
@@ -125,10 +125,10 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	for _, path := range []string{resolved.KeytabPath, resolved.Krb5ConfPath} {
 		absolute, absErr := filepath.Abs(path)
 		if absErr != nil {
-			return nil, absErr
+			return nil, fmt.Errorf("resolve join artifact path: %w", absErr)
 		}
 		if parentErr := netutil.ValidateRootControlledParents(absolute); parentErr != nil {
-			return nil, parentErr
+			return nil, fmt.Errorf("check join artifact parents: %w", parentErr)
 		}
 	}
 	tx, err := dependencies.transaction(ctx, "join", resolved.ComputerPrincipal, resolved.KeytabPath, resolved.Krb5ConfPath)
@@ -140,7 +140,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	}()
 	binding, err := keytabutil.ReadJoinIdentity(resolved.KeytabPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read existing join identity: %w", err)
 	}
 	verbosef(opts.Verbose, "resolved domain=%s computer=%s ldap_override=%q", resolved.Domain, resolved.ComputerShort, resolved.LDAPServer)
 
@@ -161,9 +161,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	if err != nil {
 		return nil, err
 	}
-	defer func() { resultErr = errors.Join(resultErr, conn.Close()) }()
-	stopCancel := closeOnCancel(ctx, conn)
-	defer stopCancel()
+	defer closeDirectoryOnExit(ctx, conn, &resultErr)()
 	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 	verbosef(opts.Verbose, "LDAP bind successful as %s", resolved.BindUser)
 
@@ -188,28 +186,28 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 		if loadExistingKeytabErr != nil {
 			return nil, loadExistingKeytabErr
 		}
-		currentBody, loadExistingKeytabErr := currentKeytab.Marshal()
-		if loadExistingKeytabErr != nil {
-			return nil, loadExistingKeytabErr
+		currentBody, marshalErr := currentKeytab.Marshal()
+		if marshalErr != nil {
+			return nil, fmt.Errorf("encode current machine keytab: %w", marshalErr)
 		}
 		currentCandidate, stageErr := stageCandidateKeytab(resolved.KeytabPath, currentBody)
 		clear(currentBody)
 		if stageErr != nil {
 			return nil, stageErr
 		}
-		defer os.Remove(currentCandidate)
-		identity, loadExistingKeytabErr := dependencies.identity(ctx, resolved, ldapURL, ldapHost, currentCandidate, baseDN)
-		if loadExistingKeytabErr != nil {
-			return nil, fmt.Errorf("refuse reset of existing %s without current machine-key ownership proof: %w", existing.DN, loadExistingKeytabErr)
+		defer removeCandidate(currentCandidate, &resultErr)
+		identity, proofErr := dependencies.identity(ctx, resolved, ldapURL, ldapHost, currentCandidate, baseDN)
+		if proofErr != nil {
+			return nil, fmt.Errorf("refuse reset of existing %s without current machine-key ownership proof: %w", existing.DN, proofErr)
 		}
 		if identityErr := sameComputerIdentity(existing, identity); identityErr != nil {
 			return nil, identityErr
 		}
 		resolved.ownedObject = identity
 		tx.record.ObjectDN = identity.DN
-		tx.record.ObjectSID, tx.record.ObjectGUID, loadExistingKeytabErr = computerIdentityValues(identity)
-		if loadExistingKeytabErr != nil {
-			return nil, loadExistingKeytabErr
+		tx.record.ObjectSID, tx.record.ObjectGUID, err = computerIdentityValues(identity)
+		if err != nil {
+			return nil, err
 		}
 		resolved.HostSPNs = mergeOwnedSPNs(existing.GetAttributeValues("servicePrincipalName"), resolved.HostSPNs)
 		resolved.KeytabPrincipals = uniqueKeytabPrincipals(append(resolved.KeytabPrincipals, existing.GetAttributeValues("servicePrincipalName")...))
@@ -310,11 +308,11 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 		ObjectDN: identity.DN, ObjectSID: sid, ObjectGUID: guid, FQDN: resolved.FQDN, KVNO: uint32(kvno),
 	}
 	if validateErr := joinedBinding.Validate(); validateErr != nil {
-		return nil, validateErr
+		return nil, fmt.Errorf("validate joined identity: %w", validateErr)
 	}
 	identityBody, err := json.MarshalIndent(joinedBinding, "", "  ")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode joined identity: %w", err)
 	}
 	if err := tx.stage("candidate.identity.json", identityBody); err != nil {
 		return nil, err
@@ -539,7 +537,7 @@ func connectAdminLDAP(ldapURL string, serverHost string, bindUser string, passwo
 	return connectAdminLDAPContext(context.Background(), ldapURL, serverHost, bindUser, password, tlsCAPath)
 }
 
-func connectAdminLDAPContext(ctx context.Context, ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string) (*ldap.Conn, error) {
+func connectAdminLDAPContext(ctx context.Context, ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string) (_ *ldap.Conn, resultErr error) {
 	tlsConfig, err := buildLDAPTLSConfig(serverHost, tlsCAPath)
 	if err != nil {
 		return nil, err
@@ -550,7 +548,11 @@ func connectAdminLDAPContext(ctx context.Context, ldapURL string, serverHost str
 	}
 	conn.SetTimeout(5 * time.Second)
 	stopCancel := closeOnCancel(ctx, conn)
-	defer stopCancel()
+	defer func() {
+		if closeErr := stopCancel(); closeErr != nil {
+			resultErr = errors.Join(resultErr, closeErr)
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return nil, errors.Join(err, conn.Close())
 	}
@@ -563,9 +565,13 @@ func connectAdminLDAPContext(ctx context.Context, ldapURL string, serverHost str
 func buildLDAPTLSConfig(serverHost string, tlsCAPath string) (*tls.Config, error) {
 	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: strings.TrimSpace(tlsCAPath)})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("initialize join LDAP trust: %w", err)
 	}
-	return trust.TLSConfig(serverHost)
+	config, err := trust.TLSConfig(serverHost)
+	if err != nil {
+		return config, fmt.Errorf("configure join LDAP server identity: %w", err)
+	}
+	return config, nil
 }
 
 func discoverDomainMetadata(conn interface {
@@ -921,12 +927,12 @@ func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
 func loadExistingKeytab(path string) (*keytab.Keytab, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve existing keytab path: %w", err)
 	}
 	read := netutil.ReadPrivateFile
 	if os.Geteuid() == 0 {
 		if _, lstatErr := os.Lstat(path); lstatErr != nil {
-			return nil, lstatErr
+			return nil, fmt.Errorf("inspect existing keytab: %w", lstatErr)
 		}
 		read = netutil.ReadRootPrivateFile
 	}
@@ -937,7 +943,7 @@ func loadExistingKeytab(path string) (*keytab.Keytab, error) {
 	defer clear(body)
 	kt := keytab.New()
 	if err := kt.Unmarshal(body); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode existing keytab: %w", err)
 	}
 	return kt, nil
 }

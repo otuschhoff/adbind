@@ -25,14 +25,14 @@ type joinDirectoryDialer struct{}
 func (joinDirectoryDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("split join LDAP address: %w", err)
 	}
 	addresses := []string{host}
 	if net.ParseIP(host) == nil {
 		ensureGlobalDNSResolver("")
 		addresses, err = dns.GetResolver().LookupHost(ctx, host)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("resolve join LDAP host: %w", err)
 		}
 	}
 	if len(addresses) == 0 || len(addresses) > 16 {
@@ -75,14 +75,18 @@ type operationDirectory struct {
 }
 
 func (d operationDirectory) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	copy := *request
-	if copy.SizeLimit == 0 || copy.SizeLimit > 256 {
-		copy.SizeLimit = 256
+	bounded := *request
+	if bounded.SizeLimit == 0 || bounded.SizeLimit > 256 {
+		bounded.SizeLimit = 256
 	}
-	if copy.TimeLimit == 0 || copy.TimeLimit > 5 {
-		copy.TimeLimit = 5
+	if bounded.TimeLimit == 0 || bounded.TimeLimit > 5 {
+		bounded.TimeLimit = 5
 	}
-	return ldaputil.SearchBounded(d.ctx, d.conn, &copy, ldaptransport.ProxyFrameLimit)
+	result, err := ldaputil.SearchBounded(d.ctx, d.conn, &bounded, ldaptransport.ProxyFrameLimit)
+	if err != nil {
+		return result, fmt.Errorf("search join directory: %w", err)
+	}
+	return result, nil
 }
 
 func (d operationDirectory) Add(request *ldap.AddRequest) error {
@@ -120,15 +124,34 @@ func (d operationDirectory) Modify(request *ldap.ModifyRequest) error {
 	return errors.Join(d.tx.save(stage+"_confirmed"), d.ctx.Err())
 }
 
-func closeOnCancel(ctx context.Context, conn *ldap.Conn) func() {
-	done := make(chan struct{})
+func closeOnCancel(ctx context.Context, conn *ldap.Conn) func() error {
+	done := make(chan error, 1)
 	stop := context.AfterFunc(ctx, func() {
-		defer close(done)
-		conn.Close()
+		done <- conn.Close()
 	})
+	return func() error {
+		if stop() {
+			return nil
+		}
+		closeErr := <-done
+		if closeErr != nil {
+			return fmt.Errorf("close canceled join LDAP connection: %w", closeErr)
+		}
+		return nil
+	}
+}
+
+// closeDirectoryOnExit starts watching ctx now. Defer its returned cleanup.
+func closeDirectoryOnExit(ctx context.Context, conn *ldap.Conn, resultErr *error) func() {
+	stopCancel := closeOnCancel(ctx, conn)
 	return func() {
-		if !stop() {
-			<-done
+		cancelCloseErr := stopCancel()
+		closeErr := conn.Close()
+		if closeErr != nil {
+			closeErr = fmt.Errorf("close join LDAP connection: %w", closeErr)
+		}
+		if cleanupErr := errors.Join(cancelCloseErr, closeErr); cleanupErr != nil {
+			*resultErr = errors.Join(*resultErr, cleanupErr)
 		}
 	}
 }
@@ -137,7 +160,7 @@ func verifyCandidateTGT(ctx context.Context, opts *resolvedOptions, candidate, p
 	cfg := krb5.Config{Keytab: candidate, Principal: opts.ComputerPrincipal, DNSDomain: opts.Domain}
 	service, err := krb5.NewMachineContextService(ctx, credentialbackend.Keytab, cfg, preferredKDC)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize candidate keytab verification: %w", err)
 	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -146,7 +169,7 @@ func verifyCandidateTGT(ctx context.Context, opts *resolvedOptions, candidate, p
 	}()
 	for attempt := 0; attempt < 5; attempt++ {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
+			return fmt.Errorf("verify candidate TGT: %w", ctxErr)
 		}
 		lease, _, acquireErr := service.AcquireClient(ctx, cfg, preferredKDC, true)
 		if acquireErr == nil {
@@ -159,7 +182,7 @@ func verifyCandidateTGT(ctx context.Context, opts *resolvedOptions, candidate, p
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return ctx.Err()
+				return fmt.Errorf("wait to retry candidate TGT verification: %w", ctx.Err())
 			case <-timer.C:
 			}
 		}

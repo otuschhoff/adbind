@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/subidranges"
@@ -37,14 +38,14 @@ func (r *Responder) subID(ctx context.Context, name string) ([]byte, error) {
 		}
 		record, err := service.SubIDRanges(ctx, name)
 		if err != nil {
-			return err
+			return fmt.Errorf("resolve SSSD subordinate ID ranges: %w", err)
 		}
 		e := new(encoder)
 		for _, word := range []uint32{1, 1, record.UID.Start, record.UID.Count, record.GID.Start, record.GID.Count} {
 			e.word(word)
 		}
 		if err := service.CheckCurrent(ctx); err != nil {
-			return err
+			return fmt.Errorf("check SSSD subordinate ID query generation: %w", err)
 		}
 		body = e.body
 		return e.err
@@ -52,8 +53,8 @@ func (r *Responder) subID(ctx context.Context, name string) ([]byte, error) {
 	if err == nil && !called {
 		err = queryError(identityquery.Unavailable, "subordinate ID generation borrow did not execute")
 	}
-	if ctx.Err() != nil {
-		err = ctx.Err()
+	if canceled := ctx.Err(); canceled != nil {
+		return body, fmt.Errorf("SSSD subordinate ID query canceled: %w", canceled)
 	}
 	return body, err
 }

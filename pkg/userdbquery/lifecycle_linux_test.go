@@ -18,12 +18,13 @@ import (
 
 func unixPair(t *testing.T) (*net.UnixConn, *net.UnixConn) {
 	t.Helper()
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(t.TempDir(), "s"), Net: "unix"})
+	address := &net.UnixAddr{Name: filepath.Join(t.TempDir(), "s"), Net: "unix"}
+	listener, err := net.ListenUnix("unix", address)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeLifecycleFixture(t, listener)
-	client, err := net.DialUnix("unix", nil, listener.Addr().(*net.UnixAddr))
+	client, err := net.DialUnix("unix", nil, address)
 	if err != nil {
 		t.Fatal(err)
 	}

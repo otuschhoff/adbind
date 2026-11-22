@@ -657,7 +657,7 @@ func dnsDomain(raw string) (string, error) {
 			return "", fmt.Errorf("domain.dns_domain has an invalid DNS label")
 		}
 		for _, char := range label {
-			if !((char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') || char == '-') {
+			if (char < 'a' || char > 'z') && (char < '0' || char > '9') && char != '-' {
 				return "", fmt.Errorf("domain.dns_domain has an invalid DNS label")
 			}
 		}
@@ -667,7 +667,7 @@ func dnsDomain(raw string) (string, error) {
 
 func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
 	if err := ldaptransport.ValidatePolicy(ldaptransport.Policy{Protection: p.Protection}); err != nil {
-		return err
+		return fmt.Errorf("validate ldap proxy protection: %w", err)
 	}
 	if c.Profile() == WindowsProxyProfile && c.LDAP.UseTLS != (p.Protection != "gss_seal") {
 		return fmt.Errorf("ldap.use_tls must match ldap.protection; TLS cannot be silently disabled")
@@ -1153,7 +1153,7 @@ func (c *Config) ResolveProxyPrincipal(shortName string, entries []keytabutil.En
 	}
 	selection, err := keytabutil.SelectPrincipal(entries, c.Kerberos.Principal, shortName, strings.ToUpper(strings.TrimSuffix(c.Domain.DNSDomain, ".")))
 	if err != nil {
-		return nil, keytabutil.Selection{}, err
+		return nil, keytabutil.Selection{}, fmt.Errorf("select proxy keytab principal: %w", err)
 	}
 	if c.principalSelection.Source == "hostname" {
 		selection.Source = "hostname"

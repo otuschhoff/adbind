@@ -14,6 +14,31 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
+func TestRemoveCandidatePreservesPrimaryError(t *testing.T) {
+	t.Parallel()
+
+	primary := errors.New("primary operation failed")
+	path := filepath.Join(t.TempDir(), "candidate")
+	var err error
+	removeCandidate(path, &err)
+	if err != nil {
+		t.Fatalf("absent candidate reported a cleanup error: %v", err)
+	}
+
+	if mkdirErr := os.Mkdir(path, 0o700); mkdirErr != nil {
+		t.Fatal(mkdirErr)
+	}
+	if writeErr := os.WriteFile(filepath.Join(path, "retained"), nil, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	err = primary
+	removeCandidate(path, &err)
+	var cause *os.PathError
+	if !errors.Is(err, primary) || !errors.As(err, &cause) || cause.Path != path {
+		t.Fatalf("want primary error and typed candidate removal error, got %v", err)
+	}
+}
+
 func testComputerEntry() *ldap.Entry {
 	sid := []byte{1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 5, 0, 0, 0, 7, 0, 0, 0, 6, 0, 0, 0, 232, 3, 0, 0}
 	guid := []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}

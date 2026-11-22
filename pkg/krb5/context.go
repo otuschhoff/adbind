@@ -69,7 +69,10 @@ func (s *Service) Shutdown(ctx context.Context) error {
 			value.Destroy()
 		}
 	})
-	return s.cache.Close(ctx)
+	if err := s.cache.Close(ctx); err != nil {
+		return fmt.Errorf("drain Kerberos client cache: %w", err)
+	}
+	return nil
 }
 
 type contextKDCTransport struct {
@@ -117,13 +120,17 @@ func (transport *leasedKDCTransport) RoundTrip(request *http.Request) (*http.Res
 
 // RoundTrip forwards a Kerberos request through the operation KDC context.
 func (transport contextKDCTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return kdc.ProxyRoundTrip(transport.ctx, request, func(ctx context.Context, realm string) ([]string, error) {
+	response, err := kdc.ProxyRoundTrip(transport.ctx, request, func(ctx context.Context, realm string) ([]string, error) {
 		override := transport.override
 		if transport.homeRealm != "" && !strings.EqualFold(realm, transport.homeRealm) {
 			override = ""
 		}
 		return kdcCandidatesContext(ctx, realm, override)
 	}, kdcTransportOptions())
+	if err != nil {
+		return response, fmt.Errorf("forward Kerberos proxy request: %w", err)
+	}
+	return response, nil
 }
 
 func kdcCandidatesContext(ctx context.Context, realm, override string) ([]string, error) {
@@ -147,7 +154,7 @@ func kdcCandidatesContext(ctx context.Context, realm, override string) ([]string
 	}
 	_, records, err := dns.GetResolver().LookupSRV(ctx, "_kerberos._tcp."+domain+".")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("look up Kerberos KDCs in DNS: %w", err)
 	}
 	for _, record := range records {
 		candidates = append(candidates, net.JoinHostPort(strings.TrimSuffix(record.Target, "."), strconv.Itoa(int(record.Port))))

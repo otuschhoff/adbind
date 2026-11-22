@@ -113,7 +113,7 @@ func (r *Responder) parseDatabase(command string, body []byte) (lookup, error) {
 		}
 		family, length := binary.LittleEndian.Uint32(body), binary.LittleEndian.Uint32(body[4:])
 		if family != inetFamily && family != inet6Family || family == inetFamily && length != 4 || family == inet6Family && length != 16 ||
-			command == "GETNETBYADDR" && family != inetFamily || uint32(len(body)-8) != length {
+			command == "GETNETBYADDR" && family != inetFamily || int64(len(body)-8) != int64(length) {
 			return query, queryError(identityquery.InvalidRequest, "invalid address family or length")
 		}
 		address, ok := netip.AddrFromSlice(body[8:])
@@ -130,7 +130,7 @@ func appendService(record nssdb.Service) ([]byte, error) {
 	var port [2]byte
 	binary.BigEndian.PutUint16(port[:], record.Port)
 	e.word(uint32(binary.LittleEndian.Uint16(port[:])))
-	e.word(uint32(len(record.Aliases)))
+	e.count(len(record.Aliases))
 	e.text(record.Name)
 	e.text(record.Protocol)
 	for _, alias := range record.Aliases {
@@ -141,8 +141,8 @@ func appendService(record nssdb.Service) ([]byte, error) {
 
 func appendHost(record nssdb.Host) ([]byte, error) {
 	var e encoder
-	e.word(uint32(len(record.Aliases)))
-	e.word(uint32(len(record.Addresses)))
+	e.count(len(record.Aliases))
+	e.count(len(record.Addresses))
 	e.text(record.Name)
 	for _, alias := range record.Aliases {
 		e.text(alias)
@@ -155,7 +155,7 @@ func appendHost(record nssdb.Host) ([]byte, error) {
 
 func appendNetwork(record nssdb.Network) ([]byte, error) {
 	var e encoder
-	e.word(uint32(len(record.Aliases)))
+	e.count(len(record.Aliases))
 	e.text(record.Name)
 	e.text(record.Address.String())
 	for _, alias := range record.Aliases {
@@ -170,20 +170,23 @@ func (r *Responder) database(ctx context.Context, query lookup, session *identit
 		return nil, queryError(identityquery.Unsupported, "database provider disabled")
 	}
 	recordEncoder := identityquery.DatabaseEncoder{Service: appendService, Host: appendHost, Network: appendNetwork}
-	if isDatabaseEnumeration(query.command) {
-		if session == nil {
+	enumerating := isDatabaseEnumeration(query.command)
+	if session == nil {
+		if enumerating {
 			return nil, queryError(identityquery.Unsupported, "database enumeration requires connection state")
 		}
-		if strings.HasPrefix(query.command, "END") {
-			return nil, session.EndDatabase(kind)
+	} else if enumerating && strings.HasPrefix(query.command, "END") {
+		if err := session.EndDatabase(kind); err != nil {
+			return nil, fmt.Errorf("end SSSD database enumeration: %w", err)
 		}
+		return nil, nil
 	}
 	var body []byte
 	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
 		if service == nil {
 			return queryError(identityquery.Unavailable, "database service unavailable")
 		}
-		if isDatabaseEnumeration(query.command) {
+		if enumerating {
 			if strings.HasPrefix(query.command, "SET") {
 				return session.ResetDatabase(ctx, service, kind, recordEncoder)
 			}
@@ -192,7 +195,7 @@ func (r *Responder) database(ctx context.Context, query lookup, session *identit
 				return fmt.Errorf("read NSS database enumeration page: %w", err)
 			}
 			var packet encoder
-			packet.word(uint32(len(records)))
+			packet.count(len(records))
 			packet.word(0)
 			for _, record := range records {
 				packet.append(record.Data)

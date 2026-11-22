@@ -395,14 +395,18 @@ func formatDCAvgDurationMs(totalNs uint64, count uint64) string {
 	if count == 0 {
 		return ""
 	}
-	avg := time.Duration(totalNs / count)
+	avg := totalNs / count
 	if avg == 0 {
 		return ""
 	}
-	if avg < 50*time.Microsecond {
+	if avg < uint64(50*time.Microsecond) {
 		return "  <   "
 	}
-	formatted := fmt.Sprintf("%.1f ms", avg.Seconds()*1000.0)
+	milliseconds := float64(avg) / float64(time.Millisecond)
+	if avg <= math.MaxInt64 {
+		milliseconds = time.Duration(avg).Seconds() * 1000
+	}
+	formatted := fmt.Sprintf("%.1f ms", milliseconds)
 	if strings.HasPrefix(formatted, "0.") {
 		formatted = " " + formatted[1:]
 	}

@@ -56,14 +56,21 @@ func capacityBus(b testing.TB) string {
 		go func() { done <- cmd.Wait() }()
 		select {
 		case clientExitErr := <-done:
-			var exit *exec.ExitError
-			if clientExitErr != nil && (!errors.As(clientExitErr, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT) {
-				b.Error(clientExitErr)
+			if clientExitErr != nil {
+				var exit *exec.ExitError
+				if !errors.As(clientExitErr, &exit) {
+					b.Error(clientExitErr)
+					break
+				}
+				if status, ok := exit.Sys().(syscall.WaitStatus); !ok || status.Signal() != syscall.SIGINT {
+					b.Error(clientExitErr)
+				}
 			}
 		case <-time.After(3 * time.Second):
-			_ = cmd.Process.Kill()
-			<-done
-			b.Error("private capacity bus did not stop")
+			if killErr := cmd.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+				b.Errorf("kill private capacity bus: %v", killErr)
+			}
+			b.Errorf("private capacity bus did not stop before deadline (wait: %v)", <-done)
 		}
 	})
 	reader, ok := stdout.(interface{ SetReadDeadline(time.Time) error })

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -1603,8 +1604,11 @@ func TestParseSID2XIDFromWbinfoSAndYReferenceStraces(t *testing.T) {
 
 func TestReadWinbindResponseReadsDeclaredLength(t *testing.T) {
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	t.Cleanup(func() {
+		if err := errors.Join(client.Close(), server.Close()); err != nil {
+			t.Errorf("close response test pipe: %v", err)
+		}
+	})
 
 	go func() {
 		buf := make([]byte, 4010)
@@ -1637,8 +1641,11 @@ func TestReadWinbindResponseReadsDeclaredLength(t *testing.T) {
 
 func TestWriteWinbindRequestSplitsTrailingSideband(t *testing.T) {
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	t.Cleanup(func() {
+		if err := errors.Join(client.Close(), server.Close()); err != nil {
+			t.Errorf("close request test pipe: %v", err)
+		}
+	})
 
 	recorder := &recordingConn{Conn: client}
 	raw := make([]byte, 2128+46)

@@ -359,7 +359,7 @@ func (c *Config) validateRuntimeTrust(checkFiles bool) error {
 	}
 	trust, err := ldaptransport.NewTrust(policy)
 	if err != nil {
-		return err
+		return fmt.Errorf("load ldap trust: %w", err)
 	}
 	c.ldapTrust = trust
 	return nil

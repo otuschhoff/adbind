@@ -161,7 +161,7 @@ func Provision(opts Options) (Material, error) {
 	if opts.Renew {
 		var random [16]byte
 		if _, randomErr := rand.Read(random[:]); randomErr != nil {
-			return Material{}, randomErr
+			return Material{}, fmt.Errorf("generate LDAP certificate staging suffix: %w", randomErr)
 		}
 		target = filepath.Join(opts.Directory, ".ldap-renew-"+hex.EncodeToString(random[:]))
 	}
@@ -188,15 +188,26 @@ func readPrivate(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || info.Size() > maxPEM {
-		return nil, errors.New("inbound LDAP private key must be a bounded regular file")
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("inspect inbound LDAP private key: %w", err), file.Close())
 	}
-	body, err := io.ReadAll(io.LimitReader(file, maxPEM+1))
-	if err != nil || len(body) > maxPEM {
+	if info.Size() > maxPEM {
+		return nil, errors.Join(errors.New("inbound LDAP private key must be a bounded regular file"), file.Close())
+	}
+	body, readErr := io.ReadAll(io.LimitReader(file, maxPEM+1))
+	closeErr := file.Close()
+	if readErr != nil || len(body) > maxPEM {
 		clear(body)
-		return nil, errors.Join(err, errors.New("inbound LDAP private key exceeds size limit"))
+		return nil, errors.Join(
+			errors.New("inbound LDAP private key exceeds size limit or could not be read"),
+			readErr,
+			closeErr,
+		)
+	}
+	if closeErr != nil {
+		clear(body)
+		return nil, fmt.Errorf("close inbound LDAP private key: %w", closeErr)
 	}
 	return body, nil
 }
@@ -262,7 +273,7 @@ func localNames(opts Options) (string, []net.IP, error) {
 		var err error
 		host, err = os.Hostname()
 		if err != nil {
-			return "", nil, err
+			return "", nil, fmt.Errorf("determine local TLS hostname: %w", err)
 		}
 	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
@@ -296,11 +307,11 @@ func generate(opts Options, now time.Time) ([]byte, []byte, error) {
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("generate LDAP certificate private key: %w", err)
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("generate LDAP certificate serial: %w", err)
 	}
 	template := &x509.Certificate{
 		SerialNumber: serial, Subject: pkix.Name{CommonName: "adbind local LDAP"}, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(90 * 24 * time.Hour),
@@ -309,11 +320,11 @@ func generate(opts Options, now time.Time) ([]byte, []byte, error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("create local LDAP certificate: %w", err)
 	}
 	encoded, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("encode LDAP certificate private key: %w", err)
 	}
 	defer clear(encoded)
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded}), nil

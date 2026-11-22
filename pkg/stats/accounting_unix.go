@@ -4,6 +4,7 @@ package stats
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -14,7 +15,7 @@ import (
 func processAccounting(result *ProcessSnapshot) error {
 	raw, err := os.ReadFile("/proc/self/statm")
 	if err != nil {
-		return err
+		return fmt.Errorf("read proc statm: %w", err)
 	}
 	fields := strings.Fields(string(raw))
 	if len(fields) < 2 {
@@ -22,17 +23,24 @@ func processAccounting(result *ProcessSnapshot) error {
 	}
 	pages, err := strconv.ParseUint(fields[1], 10, 64)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse resident page count: %w", err)
 	}
-	result.RSSBytes = pages * uint64(os.Getpagesize())
+	pageSize := os.Getpagesize()
+	if pageSize <= 0 {
+		return fmt.Errorf("invalid system page size")
+	}
+	if pages > math.MaxUint64/uint64(pageSize) {
+		return fmt.Errorf("resident byte count overflows uint64")
+	}
+	result.RSSBytes = pages * uint64(pageSize)
 	files, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
-		return err
+		return fmt.Errorf("read proc descriptor directory: %w", err)
 	}
 	result.FDs = len(files)
 	var usage unix.Rusage
 	if err := unix.Getrusage(unix.RUSAGE_SELF, &usage); err != nil {
-		return err
+		return fmt.Errorf("read process resource usage: %w", err)
 	}
 	result.UserCPUSeconds = float64(usage.Utime.Sec) + float64(usage.Utime.Usec)/1e6
 	result.SystemCPUSeconds = float64(usage.Stime.Sec) + float64(usage.Stime.Usec)/1e6

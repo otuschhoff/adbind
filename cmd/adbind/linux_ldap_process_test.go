@@ -60,8 +60,12 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 			t.Run(fmt.Sprintf("%s-winbind-%t", protection, winbind), func(t *testing.T) {
 				cfg, path := runtimeFixture(t, winbind, true)
 				ldapReservation, observeReservation, releaseReservations := reserveLinuxChildEndpoints(t)
-				ldapPort := ldapReservation.Addr().(*net.TCPAddr).Port
-				ldapHost := ldapReservation.Addr().(*net.TCPAddr).IP.String()
+				ldapAddress, ok := ldapReservation.Addr().(*net.TCPAddr)
+				if !ok {
+					t.Fatal("LDAP reservation has unexpected address type")
+				}
+				ldapPort := ldapAddress.Port
+				ldapHost := ldapAddress.IP.String()
 				cfg.Listeners.LDAP.Port = &ldapPort
 				cfg.Listeners.LDAP.Address = ldapHost
 				kt, err := keytab.Load(cfg.Kerberos.Keytab)
@@ -250,7 +254,10 @@ func protectedFixtureResponse(request *ber.Packet, identity string) []byte {
 		}
 		return ldaptest.Result(request, ldap.ApplicationBindResponse, 0)
 	case ldap.ApplicationSearchRequest:
-		base := request.Children[1].Children[0].Value.(string)
+		base, ok := request.Children[1].Children[0].Value.(string)
+		if !ok {
+			return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+		}
 		filter, _ := ldap.DecompileFilter(request.Children[1].Children[6])
 		if filter == "(cn=delayed)" {
 			time.Sleep(200 * time.Millisecond)

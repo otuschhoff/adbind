@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"math/bits"
@@ -28,9 +29,9 @@ type settings struct {
 type histogram struct{ buckets [64]atomic.Uint64 }
 
 func (hist *histogram) observe(duration time.Duration) {
-	bucket := bits.Len64(uint64(max(duration.Nanoseconds(), 1)))
-	if bucket > 63 {
-		bucket = 63
+	bucket := 1
+	if duration > 0 {
+		bucket = bits.Len64(uint64(duration))
 	}
 	hist.buckets[bucket].Add(1)
 }
@@ -51,7 +52,7 @@ func (hist *histogram) percentile(percent uint64) uint64 {
 	return 0
 }
 
-func run(ctx context.Context, config settings, encoder *json.Encoder) error {
+func run(ctx context.Context, config settings, encoder *json.Encoder) (err error) {
 	if config.Duration <= 0 || config.Duration > 48*time.Hour || config.Workers < 1 || config.Workers > 64 || config.Entries < 1 || config.Entries > 100000 || config.Warmup < 0 || config.Warmup >= config.Duration {
 		return fmt.Errorf("invalid bounded duration/workers/entries/warmup")
 	}
@@ -59,12 +60,20 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 	if err != nil {
 		return fmt.Errorf("create benchmark storage directory: %w", err)
 	}
-	defer os.RemoveAll(directory)
+	defer func() {
+		if cleanupErr := os.RemoveAll(directory); cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove benchmark storage: %w", cleanupErr))
+		}
+	}()
 	store, err := persist.Open(directory)
 	if err != nil {
 		return fmt.Errorf("open benchmark store: %w", err)
 	}
-	defer store.Close()
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close benchmark store: %w", closeErr))
+		}
+	}()
 	keys := make([]string, config.Entries)
 	for index := range keys {
 		keys[index] = fmt.Sprintf("fixture:%06d", index)
@@ -169,8 +178,8 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 			if err := encoder.Encode(summary); err != nil {
 				return fmt.Errorf("write benchmark summary: %w", err)
 			}
-			if ctx.Err() != nil {
-				return ctx.Err()
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("run benchmark: %w", err)
 			}
 			if !successful {
 				return fmt.Errorf("component latency/resource/cardinality checks failed")
@@ -198,10 +207,18 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 }
 
 func main() {
+	os.Exit(benchmarkMain())
+}
+
+func benchmarkMain() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if analyzeCommand(ctx, os.Args[1:]) {
-		return
+	if len(os.Args) > 1 && os.Args[1] == "analyze" {
+		if err := runAnalyzeCLI(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
 	}
 	duration := flag.Duration("duration", 10*time.Second, "Measured component run duration")
 	warmup := flag.Duration("warmup", time.Second, "Excluded latency warmup")
@@ -210,6 +227,7 @@ func main() {
 	flag.Parse()
 	if err := run(ctx, settings{Duration: *duration, Warmup: *warmup, Workers: *workers, Entries: *entries}, json.NewEncoder(os.Stdout)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }

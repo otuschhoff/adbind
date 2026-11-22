@@ -11,7 +11,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -154,11 +153,11 @@ func analyzeEvidence(ctx context.Context, input io.Reader, limits evidenceLimits
 	outage := false
 	findings := make(map[string]bool)
 	if err := ctx.Err(); err != nil {
-		return report, err
+		return report, fmt.Errorf("start reading daemon evidence: %w", err)
 	}
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
-			return report, err
+			return report, fmt.Errorf("read daemon evidence: %w", err)
 		}
 		if err := checkEvidenceBudget(report.Samples, len(scanner.Bytes())); err != nil {
 			return report, err
@@ -216,7 +215,7 @@ func analyzeEvidence(ctx context.Context, input io.Reader, limits evidenceLimits
 		return report, fmt.Errorf("cannot read bounded daemon evidence stream: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return report, err
+		return report, fmt.Errorf("finish reading daemon evidence: %w", err)
 	}
 	if report.Samples < 2 {
 		return report, errors.New("at least two daemon samples are required")
@@ -305,14 +304,14 @@ func runAnalyzeCLI(ctx context.Context, args []string, stdout, stderr io.Writer)
 	inputPath := flags.String("input", "", "Private JSONL daemon sample artifact (no network access)")
 	limitsPath := flags.String("limits", "", "Explicit JSON limits; no inferred capacity defaults")
 	if err := flags.Parse(args); err != nil {
-		return err
+		return fmt.Errorf("parse analyze flags: %w", err)
 	}
 	if *inputPath == "" || *limitsPath == "" || flags.NArg() != 0 {
 		return errors.New("analyze requires --input and --limits, with no positional arguments")
 	}
 	limitsFile, err := netutil.OpenPrivateInput(*limitsPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("open daemon evidence limits: %w", err)
 	}
 	body, readErr := io.ReadAll(io.LimitReader(limitsFile, maxLimitsBytes+1))
 	if joinErr := errors.Join(readErr, limitsFile.Close()); joinErr != nil {
@@ -327,7 +326,7 @@ func runAnalyzeCLI(ctx context.Context, args []string, stdout, stderr io.Writer)
 	}
 	input, err := netutil.OpenPrivateInput(*inputPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("open daemon evidence input: %w", err)
 	}
 	report, analyzeErr := analyzeEvidence(ctx, input, limits)
 	closeErr := input.Close()
@@ -343,15 +342,4 @@ func runAnalyzeCLI(ctx context.Context, args []string, stdout, stderr io.Writer)
 		return errors.Join(analyzeErr, err)
 	}
 	return analyzeErr
-}
-
-func analyzeCommand(ctx context.Context, args []string) bool {
-	if len(args) == 0 || args[0] != "analyze" {
-		return false
-	}
-	if err := runAnalyzeCLI(ctx, args[1:], os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	return true
 }

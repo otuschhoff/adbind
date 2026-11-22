@@ -1,6 +1,10 @@
 package winbindquery
 
-import "github.com/otuschhoff/adbind/pkg/protocol"
+import (
+	"fmt"
+
+	"github.com/otuschhoff/adbind/pkg/protocol"
+)
 
 // CommandPolicy describes whether a source-profiled command is exposed and why.
 type CommandPolicy struct {
@@ -32,11 +36,11 @@ func commandPolicy(name string) (bool, string) {
 func CommandPolicies(profileID string) ([]CommandPolicy, error) {
 	profile, err := protocol.NativeWinbindProfileByID(profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load winbind caller policy profile: %w", err)
 	}
 	commands, err := protocol.NativeCommands(profile.InterfaceVersion())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load winbind caller policy commands: %w", err)
 	}
 	result := make([]CommandPolicy, 0, len(commands))
 	for _, command := range commands {

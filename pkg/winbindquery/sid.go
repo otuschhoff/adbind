@@ -177,7 +177,10 @@ func resolveNativeSID(ctx context.Context, service *identityquery.Service, sid s
 		return "", 0, identityquery.DomainInfo{}, fmt.Errorf("look up SID account domain: %w", err)
 	}
 	kind, err := service.NativeSIDNameType(ctx, account.SID)
-	return account.Name, kind, info, err
+	if err != nil {
+		return account.Name, kind, info, fmt.Errorf("resolve winbind SID account type: %w", err)
+	}
+	return account.Name, kind, info, nil
 }
 
 func nativeLookupSID(domain, account string, kind uint32) ([]byte, []byte, error) {
@@ -299,12 +302,15 @@ func nativeSIDBatch(ctx context.Context, service *identityquery.Service, command
 	default:
 		return nil, nil, queryError(identityquery.Unsupported, "unsupported native SID batch")
 	}
+	if len(results) != len(lines) {
+		return nil, nil, queryError(identityquery.Unavailable, "inconsistent native SID batch result count")
+	}
 	var builder strings.Builder
 	for i, result := range results {
 		if result != "" && request.Domain != "" {
-			sid := lines[i]
-			if command == "XIDS_TO_SIDS" {
-				sid = result
+			sid := result
+			if command == "SIDS_TO_XIDS" {
+				sid = lines[i]
 			}
 			account, err := service.LookupSID(ctx, sid)
 			if err != nil {

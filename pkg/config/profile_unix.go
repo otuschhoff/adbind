@@ -4,6 +4,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 
@@ -19,8 +20,11 @@ func (c *Config) resolveJoinIdentity() error {
 		return nil
 	}
 	identity, err := keytabutil.ReadJoinIdentityFile(c.Kerberos.Keytab, c.Kerberos.JoinIdentityFile)
-	if err != nil || identity == nil {
-		return err
+	if err != nil {
+		return fmt.Errorf("read join identity metadata: %w", err)
+	}
+	if identity == nil {
+		return nil
 	}
 	if !strings.EqualFold(c.Domain.DNSDomain, identity.Domain) {
 		return errors.New("configured domain conflicts with root-controlled join identity")

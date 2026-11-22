@@ -19,7 +19,7 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, _ uint32, 
 	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
 	req, err := protocol.ParseRequest(data)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("decode winbind request: %w", err)
 	}
 
 	cmdName := commandNameForRequest(meta, req, data)
@@ -780,7 +780,7 @@ func (r *reportOutput) printResponseSubstructure(meta traceMetadata, cmd uint32,
 			}
 		}
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
-		if sid := protocol.ExtractString(payload[:]); sid != "" {
+		if sid := protocol.ExtractString(payload); sid != "" {
 			r.printf("  info: sid=%s\n", formatString(sid))
 		}
 		if len(payload) > 256 {
@@ -823,7 +823,7 @@ func (r *reportOutput) decodeDomainInfo(payload []byte) error {
 		return fmt.Errorf("need %d bytes, have %d", size, len(payload))
 	}
 	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &info); err != nil {
-		return err
+		return fmt.Errorf("decode domain info: %w", err)
 	}
 
 	r.printf("  domain_info:\n")
@@ -884,7 +884,7 @@ func decodeDCFlags(flags uint32) string {
 	}
 
 	var flagNames []string
-	var remainingFlags uint32 = flags
+	remainingFlags := flags
 
 	// Extract named flags
 	for _, f := range dcFlags {
@@ -997,7 +997,7 @@ func (r *reportOutput) decodeWinpasswd(payload []byte) error {
 	}
 
 	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &passwd); err != nil {
-		return err
+		return fmt.Errorf("decode passwd record: %w", err)
 	}
 
 	r.printf("  passwd:\n")
@@ -1029,7 +1029,7 @@ func (r *reportOutput) decodeWingroup(payload []byte, extra []byte) error {
 	}
 
 	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &grp); err != nil {
-		return err
+		return fmt.Errorf("decode group record: %w", err)
 	}
 
 	r.printf("  group:\n")

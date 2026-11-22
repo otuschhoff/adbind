@@ -146,10 +146,14 @@ func userRecord(info *ldapattr.UserInfo, provider string) (json.RawMessage, erro
 		Shell         string `json:"shell"`
 		Service       string `json:"service"`
 	}{name, info.UID, info.GID, info.Gecos, info.HomeDirectory, info.Shell, provider}
-	return json.Marshal(struct {
+	data, err := json.Marshal(struct {
 		Record     any  `json:"record"`
 		Incomplete bool `json:"incomplete"`
 	}{record, false})
+	if err != nil {
+		return data, fmt.Errorf("encode userdb user record: %w", err)
+	}
+	return data, nil
 }
 
 func groupRecord(ctx context.Context, service *identityquery.Service, info *ldapattr.GroupInfo, provider string) (json.RawMessage, error) {
@@ -197,10 +201,14 @@ func groupRecord(ctx context.Context, service *identityquery.Service, info *ldap
 		size += n
 		record.Members = append(record.Members, value)
 	}
-	return json.Marshal(struct {
+	data, encodeErr := json.Marshal(struct {
 		Record     any  `json:"record"`
 		Incomplete bool `json:"incomplete"`
 	}{record, false})
+	if encodeErr != nil {
+		return data, fmt.Errorf("encode userdb group record: %w", encodeErr)
+	}
+	return data, nil
 }
 
 func (r *Responder) records(ctx context.Context, service *identityquery.Service, method string, selected selectors) ([]json.RawMessage, error) {

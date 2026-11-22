@@ -73,7 +73,12 @@ func TestLinuxWINSUnicastSourceWithoutADAndSharedAdmission(t *testing.T) {
 			}
 		}
 	}()
-	t.Cleanup(func() { upstream.Close(); <-done })
+	t.Cleanup(func() {
+		if closeErr := upstream.Close(); closeErr != nil {
+			t.Errorf("close upstream: %v", closeErr)
+		}
+		<-done
+	})
 	cfg, path := runtimeFixture(t, false, false)
 	cfg.ServiceLimits.MaxBytes = netutil.FramedQueryConnectionBytes
 	cfg.ServiceLimits.IOTimeout = 3 * time.Second
@@ -114,7 +119,11 @@ func TestLinuxWINSUnicastSourceWithoutADAndSharedAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Errorf("close connection: %v", closeErr)
+		}
+	}()
 	if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); connSetDeadlineErr != nil {
 		t.Fatal(connSetDeadlineErr)
 	}
@@ -162,7 +171,11 @@ func TestLinuxWINSUnicastSourceWithoutADAndSharedAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer second.Close()
+	defer func() {
+		if err := second.Close(); err != nil {
+			t.Errorf("close second connection: %v", err)
+		}
+	}()
 	if err := second.SetDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}

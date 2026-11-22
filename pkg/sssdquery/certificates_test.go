@@ -105,6 +105,9 @@ func TestCertificateParserExactInclusiveBoundaryAndNoBorrowRefusals(t *testing.T
 		t.Fatal(err)
 	}
 	der := testcert.DER(t, certmapping.MaxDER)
+	if len(der) < 12 {
+		t.Fatal("certificate fixture is too short")
+	}
 	body := text(base64.StdEncoding.EncodeToString(der))
 	if len(body) != 10241 {
 		t.Fatal("not exact original inclusive ceiling", len(body))

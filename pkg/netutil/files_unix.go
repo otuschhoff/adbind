@@ -24,7 +24,7 @@ func ValidateOwnedParents(path string) error {
 			continue
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("inspect owned input ancestor: %w", err)
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ok ||
@@ -74,7 +74,7 @@ func openRootPrivateInput(path string) (*os.File, error) {
 	}
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open root private input: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {
@@ -97,7 +97,7 @@ func ValidateRootControlledParents(path string) error {
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		info, err := os.Lstat(dir)
 		if err != nil {
-			return err
+			return fmt.Errorf("inspect root-controlled ancestor: %w", err)
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		if !ok || stat.Uid != 0 || info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
@@ -115,7 +115,7 @@ func openOwnedInput(path string, permissions os.FileMode) (*os.File, error) {
 	}
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open controlled input: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {
@@ -137,5 +137,9 @@ func openRegularInput(path string) (*os.File, error) {
 // user, rejects a final symlink or any group or other permission bits, and
 // leaves closing the read-only file to the caller.
 func OpenPrivateInput(path string) (*os.File, error) {
-	return keytab.OpenPrivateInput(path)
+	file, err := keytab.OpenPrivateInput(path)
+	if err != nil {
+		return nil, fmt.Errorf("open private input: %w", err)
+	}
+	return file, nil
 }

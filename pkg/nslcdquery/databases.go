@@ -27,8 +27,9 @@ func (e *encoder) address(address netip.Addr) {
 		family = 2
 	}
 	e.word(family)
-	e.word(uint32(len(address.AsSlice())))
-	e.append(address.AsSlice())
+	raw := address.AsSlice()
+	e.count(len(raw))
+	e.append(raw)
 }
 
 func appendHost(record nssdb.Host) ([]byte, error) {
@@ -36,7 +37,7 @@ func appendHost(record nssdb.Host) ([]byte, error) {
 	e.word(protocol.NSLCDResultBegin)
 	e.text(record.Name)
 	e.texts(record.Aliases)
-	e.word(uint32(len(record.Addresses)))
+	e.count(len(record.Addresses))
 	for _, address := range record.Addresses {
 		e.address(address)
 	}

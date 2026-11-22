@@ -112,7 +112,7 @@ func TestInfoPipeRealBusIdentityPropertiesAndMembership(t *testing.T) {
 		t.Fatal(domains, err)
 	}
 	var domain dbus.ObjectPath
-	if err := rpc(t, client, Root, Name+".FindDomainByName", "EXAMPLE").Store(&domain); err != nil || domain != domains[0] {
+	if err := rpc(t, client, Root, Name+".FindDomainByName", "EXAMPLE").Store(&domain); err != nil || domain != domainPath("example.test") {
 		t.Fatal("configured alias", domain, err)
 	}
 	var value dbus.Variant

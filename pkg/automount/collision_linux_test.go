@@ -35,7 +35,7 @@ func installOwned(t *testing.T, c *CollisionChecker, g *Generation, view *System
 		view.Units = append(view.Units, SystemdUnit{Name: file.Name, Where: g.Metadata[0].Where, LoadState: "loaded", FragmentPath: path})
 	}
 	dir := filepath.Join(c.UnitDirectory, WantsDirectory)
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, link := range g.Links {
@@ -90,10 +90,10 @@ func TestCollisionLoadPathsMasksAndDropIns(t *testing.T) {
 			other := t.TempDir()
 			view.UnitPaths = append(view.UnitPaths, other)
 			p := filepath.Join(other, name)
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(p, []byte("[Unit]\nDescription=Administrator unit\n"), 0o644); err != nil {
+			if err := os.WriteFile(p, []byte("[Unit]\nDescription=Administrator unit\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if err := c.Check(t.Context(), g, owned); !errors.Is(err, ErrConflict) {
@@ -115,10 +115,10 @@ func TestCollisionLoadPathsMasksAndDropIns(t *testing.T) {
 	c, g, view, owned := collisionFixture(t)
 	for _, name := range []string{"srv.mount", "srv-teammate.automount", "srv-teammate-extra.mount", "srv-other.mount", "unrelated.mount.d/custom.conf", "mount.d/README"} {
 		p := filepath.Join(c.UnitDirectory, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte("unrelated"), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte("unrelated"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -144,7 +144,7 @@ func TestCollisionEffectivePropertiesAndExternalChanges(t *testing.T) {
 			v.Units[0].LoadState = "bad-setting"
 		}},
 		{"external bytes", func(c *CollisionChecker, g *Generation, v *SystemdView, _ Ownership) {
-			if err := os.WriteFile(filepath.Join(c.UnitDirectory, g.Files[0].Name), []byte("external edit"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(c.UnitDirectory, g.Files[0].Name), []byte("external edit"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -261,7 +261,7 @@ func TestCollisionNoFollowDirectoriesAndUnitFiles(t *testing.T) {
 				}
 			case "owned-file":
 				target := filepath.Join(other, "private-data")
-				if err := os.WriteFile(target, g.Files[0].Data, 0o644); err != nil {
+				if err := os.WriteFile(target, g.Files[0].Data, 0o600); err != nil {
 					t.Fatal(err)
 				}
 				p := filepath.Join(c.UnitDirectory, g.Files[0].Name)
@@ -314,7 +314,7 @@ func TestCollisionDecoderAndInventoryLimits(t *testing.T) {
 		t.Fatal("prefix/type-wide dropin coverage differs")
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("ignored"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("ignored"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f, err := inspectionDirectory(dir)

@@ -309,9 +309,12 @@ func validUser(user *ldapattr.UserInfo) error {
 		return failure(NotFound, ldapattr.ErrIdentityNotFound)
 	}
 	if err := ldapattr.ValidatePOSIXID(user.UID, "uidNumber"); err != nil {
-		return err
+		return fmt.Errorf("validate user UID: %w", err)
 	}
-	return ldapattr.ValidatePOSIXID(user.GID, "gidNumber")
+	if err := ldapattr.ValidatePOSIXID(user.GID, "gidNumber"); err != nil {
+		return fmt.Errorf("validate user primary GID: %w", err)
+	}
+	return nil
 }
 
 func validGroup(group *ldapattr.GroupInfo) error {
@@ -321,7 +324,10 @@ func validGroup(group *ldapattr.GroupInfo) error {
 	if strings.EqualFold(group.Name, "root") {
 		return failure(NotFound, ldapattr.ErrIdentityNotFound)
 	}
-	return ldapattr.ValidatePOSIXID(group.GID, "gidNumber")
+	if err := ldapattr.ValidatePOSIXID(group.GID, "gidNumber"); err != nil {
+		return fmt.Errorf("validate group GID: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) userID(view session, uid uint32) (*ldapattr.UserInfo, int, error) {
@@ -351,7 +357,7 @@ func (s *Service) groupID(view session, gid uint32) (*ldapattr.GroupInfo, int, e
 }
 
 func sameUser(a, b *ldapattr.UserInfo, owner, reverse int) error {
-	if owner != reverse || !strings.EqualFold(a.Username, b.Username) || a.UID != b.UID ||
+	if a == nil || b == nil || owner != reverse || !strings.EqualFold(a.Username, b.Username) || a.UID != b.UID ||
 		a.GID != b.GID || a.SID != b.SID || !strings.EqualFold(a.DN, b.DN) {
 		return failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
 	}
@@ -614,7 +620,7 @@ func (s *Service) groupMembership(ctx context.Context, name string, maxGroups in
 		seen := make(map[uint32]bool)
 		for _, gid := range append([]uint32{user.GID}, gids...) {
 			if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("validate supplementary GID: %w", err)
 			}
 			if seen[gid] {
 				continue

@@ -23,7 +23,7 @@ type AutomountDuration time.Duration
 // UnmarshalYAML accepts a scalar duration string or bare integer zero, leaving
 // the receiver unchanged when parsing fails.
 func (d *AutomountDuration) UnmarshalYAML(node *yaml.Node) error {
-	if node.Kind != yaml.ScalarNode || (node.Tag != "!!str" && !(node.Tag == "!!int" && node.Value == "0")) {
+	if node == nil || node.Kind != yaml.ScalarNode || (node.Tag != "!!str" && (node.Tag != "!!int" || node.Value != "0")) {
 		return errors.New("automount duration requires a duration string or zero")
 	}
 	value, err := time.ParseDuration(node.Value)

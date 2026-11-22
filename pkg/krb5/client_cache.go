@@ -2,6 +2,7 @@ package krb5
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	core "github.com/otuschhoff/adbind/ad/compat/credential"
@@ -39,9 +40,13 @@ func NewMemoryClientCache() ClientCache {
 func NewMemoryClientCacheWithOptions(options ClientCacheOptions) (ClientCache, error) {
 	value, err := core.NewMemoryClientCacheWithOptions(options)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("initialize Kerberos client cache: %w", err)
 	}
-	return &memoryClientCache{value.(*core.Cache)}, nil
+	cache, ok := value.(*core.Cache)
+	if !ok || cache == nil {
+		return nil, fmt.Errorf("expected a managed Kerberos client cache, got %T", value)
+	}
+	return &memoryClientCache{cache}, nil
 }
 
 func adaptCreator(creator func(context.Context) (*client.Client, *clientControl, error)) func(context.Context) (*client.Client, *core.Control, error) {

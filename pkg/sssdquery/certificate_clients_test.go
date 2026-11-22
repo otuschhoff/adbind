@@ -465,6 +465,9 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 		t.Fatal("certificate caller ELF mismatch", err)
 	}
 	der, maximum := testcert.DER(t, 0), testcert.DER(t, 7680)
+	if len(der) < 2 {
+		t.Fatal("certificate fixture is too short for prefix check")
+	}
 	if len(base64.StdEncoding.EncodeToString(maximum)) != 10240 {
 		t.Fatal("incorrect inclusive original request boundary")
 	}

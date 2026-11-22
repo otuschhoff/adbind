@@ -164,7 +164,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 		return nil, nil, queryError(identityquery.InvalidRequest, "invalid native winbind request")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("winbind request canceled: %w", err)
 	}
 	command, known := r.profile.Command(request.Command)
 	if !known {
@@ -264,7 +264,11 @@ func requestName(service *identityquery.Service, request *protocol.NativeWinbind
 		return "", &identityquery.Error{Code: identityquery.InvalidRequest, Cause: err}
 	}
 	if request.Domain != "" {
-		return service.QualifiedName(request.Domain, name)
+		qualified, err := service.QualifiedName(request.Domain, name)
+		if err != nil {
+			return qualified, fmt.Errorf("qualify winbind request name: %w", err)
+		}
+		return qualified, nil
 	}
 	return name, nil
 }

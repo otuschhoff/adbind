@@ -220,7 +220,10 @@ func (s *Service) unixSID(view session, id UnixID) (string, int, error) {
 		if err == nil {
 			sid, err = ldapattr.CanonicalSID(sid)
 		}
-		return sid, err
+		if err != nil {
+			return sid, fmt.Errorf("resolve identity SID: %w", err)
+		}
+		return sid, nil
 	})
 }
 
