@@ -86,7 +86,13 @@ func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		if closeErr := listener.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+		t.Fatal(err)
+	}
 	s := &Server{URL: "ldap://" + net.JoinHostPort(host, port), Trust: trust, CAPEM: authority.PEM(), Address: listener.Addr().String()}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -103,7 +109,7 @@ func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn
 			mu.Lock()
 			if stopped {
 				mu.Unlock()
-				raw.Close()
+				closeFixtureSocket(t, raw)
 				return
 			}
 			connections[raw] = true
@@ -113,24 +119,34 @@ func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn
 			go func() {
 				defer wg.Done()
 				defer func() {
-					raw.Close()
+					closeFixtureSocket(t, raw)
 					mu.Lock()
 					delete(connections, raw)
 					mu.Unlock()
 					s.Active.Add(-1)
 					s.Closed.Add(1)
 				}()
-				raw.SetDeadline(time.Now().Add(35 * time.Second))
+				if deadlineErr := raw.SetDeadline(time.Now().Add(35 * time.Second)); deadlineErr != nil {
+					mu.Lock()
+					closing := stopped
+					mu.Unlock()
+					if !closing || !errors.Is(deadlineErr, net.ErrClosed) {
+						t.Errorf("set LDAP fixture deadline: %v", deadlineErr)
+					}
+					return
+				}
 				serve(s, raw, certificate)
 			}()
 		}
 	}()
 	t.Cleanup(func() {
-		listener.Close()
 		mu.Lock()
 		stopped = true
+		mu.Unlock()
+		closeFixtureSocket(t, listener)
+		mu.Lock()
 		for raw := range connections {
-			raw.Close()
+			closeFixtureSocket(t, raw)
 		}
 		mu.Unlock()
 		done := make(chan struct{})
@@ -142,6 +158,13 @@ func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn
 		}
 	})
 	return s
+}
+
+func closeFixtureSocket(t testing.TB, socket interface{ Close() error }) {
+	t.Helper()
+	if err := socket.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Errorf("close LDAP fixture socket: %v", err)
+	}
 }
 
 // Result encodes an LDAP result using the request's message ID and an empty diagnostic.

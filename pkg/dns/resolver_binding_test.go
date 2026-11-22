@@ -11,6 +11,9 @@ import (
 
 func TestResolverRequiresBothTransports(t *testing.T) {
 	occupied, probe := nettest.ListenPair(t)
+	if occupied == nil || probe == nil {
+		t.Fatal("paired DNS reservation returned a nil socket")
+	}
 	address := occupied.Addr().String()
 	if err := probe.Close(); err != nil {
 		t.Fatal(err)

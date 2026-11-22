@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -109,7 +110,7 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 	if setupErr != nil {
 		t.Fatal(setupErr)
 	}
-	defer listener.Close()
+	defer closeProxyFixture(t, listener)
 	serverDone := make(chan error, 1)
 	var captured bytes.Buffer
 	var captureMu sync.Mutex
@@ -119,9 +120,10 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 			serverDone <- acceptErr
 			return
 		}
-		defer raw.Close()
-		raw.SetDeadline(time.Now().Add(5 * time.Second))
 		acceptErr = func() error {
+			if deadlineErr := raw.SetDeadline(time.Now().Add(5 * time.Second)); deadlineErr != nil {
+				return deadlineErr
+			}
 			request, readPacketErr := ber.ReadPacket(raw)
 			if readPacketErr != nil {
 				return readPacketErr
@@ -207,13 +209,13 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 			}
 			return nil
 		}()
-		serverDone <- acceptErr
+		serverDone <- errors.Join(acceptErr, raw.Close())
 	}()
 	conn, _, setupErr := ldaptransport.DialSealed(context.Background(), "ldap://dc.example.test:389", nil, sealedWireDialer{listener.Addr().String()}, nil, ldaptransport.SealedBind{Client: adapter, SPN: "ldap/dc.example.test@EXAMPLE.TEST"})
 	if setupErr != nil {
 		t.Fatal(setupErr)
 	}
-	defer conn.Close()
+	defer closeProxyFixture(t, conn)
 	request := ldap.NewSearchRequest("DC=example,DC=test", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 2, false, "(cn="+string(bytes.Repeat([]byte("private-marker-"), 30))+")", []string{"cn"}, nil)
 	if _, err := conn.SearchWithPaging(request, 1); err != nil {
 		t.Fatal("sealed paging", err)
@@ -237,7 +239,9 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 	if bytes.Contains(captured.Bytes(), []byte("page-two")) {
 		t.Fatal("paging cookie was visible on sealed wire")
 	}
-	conn.Close()
+	if closeErr := conn.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	if !adapter.Deleted() {
 		t.Fatal("LDAP close did not dispose the sealed context")
 	}

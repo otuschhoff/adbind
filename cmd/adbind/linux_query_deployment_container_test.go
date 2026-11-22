@@ -283,6 +283,9 @@ func deploymentNSSRehearsal(t *testing.T, id, kind, provider, path string) {
 		members = []string{`EXAMPLE\alice`, `EXAMPLE\bob`}
 	}
 	candidate := deploymentRuntime(t, id, kind, path, false)
+	if candidate == nil {
+		t.Fatal("deployment candidate fixture was not created")
+	}
 	deploymentNSSConfig(t, provider+" [UNAVAIL=return TRYAGAIN=return] files")
 	before := candidate.calls.Load()
 	deploymentExpectUser(t, deploymentNSS(t, "passwd", name, 65534, true), name, "adbind-candidate", 20001, 21001)
@@ -368,6 +371,9 @@ func deploymentNSSRehearsal(t *testing.T, id, kind, provider, path string) {
 	deploymentNSSConfig(t, provider+" files")
 	deploymentExpectUser(t, deploymentNSS(t, "passwd", name, 65534, true), name, "local-collision", 40001, 40002)
 	restarted := deploymentRuntime(t, id, kind, path, false)
+	if restarted == nil {
+		t.Fatal("restarted deployment fixture was not created")
+	}
 	deploymentNSSConfig(t, provider+" [!SUCCESS=return] files")
 	deploymentExpectUser(t, deploymentNSS(t, "passwd", name, 65534, true), name, "adbind-candidate", 20001, 21001)
 	if restarted.calls.Load() == 0 {
@@ -399,6 +405,9 @@ func TestLinuxQueryDeploymentProcess(t *testing.T) {
 	ctx, stop := signal.NotifyContext(t.Context(), syscall.SIGTERM)
 	defer stop()
 	fixture := deploymentRuntime(t, id, "sssd-nss", "/var/lib/sss/pipes/nss", false)
+	if fixture == nil {
+		t.Fatal("deployment fixture was not created")
+	}
 	ready := filepath.Join("/work", fmt.Sprintf("candidate-ready-%d", os.Getpid()))
 	file, err := os.OpenFile(ready, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -560,6 +569,9 @@ func deploymentExtensions(t *testing.T, id string, receipt *deploymentReceipt) {
 		deploymentSocketAbsent(t, path)
 		deploymentUserDB(t, tuple, "user", "alice@example.test", false)
 		candidate := deploymentRuntime(t, id, "userdb", path, false)
+		if candidate == nil {
+			t.Fatal("userdb candidate fixture was not created")
+		}
 		before := candidate.calls.Load()
 		deploymentUserDB(t, tuple, "user", "alice@example.test", true)
 		deploymentUserDB(t, tuple, "group", "extra@example.test", true)
@@ -578,6 +590,9 @@ func deploymentExtensions(t *testing.T, id string, receipt *deploymentReceipt) {
 		deploymentSocketAbsent(t, path)
 		deploymentUserDB(t, tuple, "user", "alice@example.test", false)
 		restarted := deploymentRuntime(t, id, "userdb", path, false)
+		if restarted == nil {
+			t.Fatal("restarted userdb fixture was not created")
+		}
 		deploymentUserDB(t, tuple, "user", "alice@example.test", true)
 		if restarted.calls.Load() == 0 {
 			t.Fatal("default discovery failed to rediscover the restarted candidate")
@@ -782,6 +797,9 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 	// Keep the original provider alive only for this isolated stale-cache control.
 	// Fresh processes cannot reach its renamed listener or inherit its connections.
 	cached := deploymentRuntime(t, id, "sssd-nss", stockPath, false)
+	if cached == nil {
+		t.Fatal("cached deployment fixture was not created")
+	}
 	deploymentExpectUser(t, deploymentNSS(t, "passwd", "alice@example.test", 65534, false),
 		"alice@example.test", "original-provider", 20001, 21001)
 	deploymentExpectUser(t, stream("lookup"), "alice@example.test", "original-provider", 20001, 21001)
