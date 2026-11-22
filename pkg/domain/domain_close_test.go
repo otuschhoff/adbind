@@ -597,6 +597,9 @@ func TestDomainCloseRetainsPhysicalLDAPRetirement(t *testing.T) {
 func domainDrainAddress(t *testing.T) netip.AddrPort {
 	t.Helper()
 	tcp, udp := nettest.ListenPair(t)
+	if tcp == nil || udp == nil {
+		t.Fatal("paired transport reservation returned a nil socket")
+	}
 	address := netip.MustParseAddrPort(tcp.Addr().String())
 	if err := tcp.Close(); err != nil {
 		t.Fatal(err)

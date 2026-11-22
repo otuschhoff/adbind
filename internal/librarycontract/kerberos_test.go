@@ -40,6 +40,9 @@ func consumerKDC(t *testing.T, path, realm string) string {
 		t.Fatal(err)
 	}
 	listener, packet := nettest.ListenPair(t)
+	if listener == nil || packet == nil {
+		t.Fatal("paired KDC fixture reservation returned a nil socket")
+	}
 	var workers sync.WaitGroup
 	workers.Go(func() {
 		buffer := make([]byte, 65535)

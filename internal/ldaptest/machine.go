@@ -86,6 +86,9 @@ func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey, observe
 		return response, err
 	}
 	listener, packet := nettest.ListenPair(t)
+	if listener == nil || packet == nil {
+		t.Fatal("paired KDC fixture reservation returned a nil socket")
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {

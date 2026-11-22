@@ -138,6 +138,21 @@ tests also pass on Linux 386; Windows tests cross-compile but were not run
 natively. Stock-client container matrices were not run, and no live AD
 operations were performed. The wider lint backlog and baseline DNS contract
 failure remain open.
+The fixture safety batch removes **70 Linux and 32 Windows source analyzer
+occurrences**, short of the requested approximately 200. Linux reductions
+comprise 53 `nilaway`, 10 `errcheck` and seven `gosec` G104; Windows
+reductions comprise 15 `nilaway`, 10 `errcheck` and seven G104. Analyzer and
+platform reports overlap and are not independent defect counts. Paired
+listener and deployment fixtures now guard failed prerequisites, while LDAP
+and sealed Kerberos fixtures report selected deadline and close failures.
+LDAP cleanup has a regression test for draining an open connection, including
+the shutdown/deadline race. Source totals fall from 4,665 to 4,595 on Linux and
+from 3,926 to 3,894 on Windows; variable `gomoddirectives` reports are excluded
+and no per-file analyzer count increased. Offline affected-package normal and
+race tests, repeated fixture race tests and vet pass; Windows tests
+cross-compile but were not run natively. The disposable-container deployment
+matrix and live AD operations were not run. The wider lint backlog and
+baseline DNS contract failure remain open.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

@@ -140,6 +140,9 @@ func TestProxyCloseDrainsUDPAndIdleTCP(t *testing.T) {
 		return nil, "EXAMPLE.COM", "AS-REQ", ctx.Err()
 	}
 	reservedTCP, reservedUDP := nettest.ListenPair(t)
+	if reservedTCP == nil || reservedUDP == nil {
+		t.Fatal("paired KDC reservation returned a nil socket")
+	}
 	address := reservedTCP.Addr().String()
 	if err := reservedTCP.Close(); err != nil {
 		t.Fatal(err)
@@ -261,6 +264,9 @@ func (transport *observedKDCTransport) RoundTrip(request *http.Request) (*http.R
 
 func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
 	listener, udp := nettest.ListenPair(t)
+	if listener == nil || udp == nil {
+		t.Fatal("paired KDC reservation returned a nil socket")
+	}
 	defer closeProxyFixture(t, listener)
 	defer closeProxyFixture(t, udp)
 	reply := messages.NewKRBError(types.PrincipalName{NameType: 2, NameString: []string{"krbtgt", "EXAMPLE.COM"}},

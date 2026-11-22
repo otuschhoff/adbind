@@ -425,6 +425,9 @@ func TestResolverServiceCloseDrainsUDPAndTCP(t *testing.T) {
 func startResolverTestService(t *testing.T, limits netutil.Limits, resolver Resolver) (*ResolverService, error) {
 	t.Helper()
 	tcp, udp := nettest.ListenPair(t)
+	if tcp == nil || udp == nil {
+		t.Fatal("paired DNS reservation returned a nil socket")
+	}
 	address := tcp.Addr().String()
 	if err := errors.Join(tcp.Close(), udp.Close()); err != nil {
 		t.Fatal("release paired DNS fixture reservation", err)
@@ -450,6 +453,9 @@ func TestResolverServiceActualPortSharedByBothTransports(t *testing.T) {
 
 func TestResolverServiceUDPBindFailureReleasesTCP(t *testing.T) {
 	tcp, _ := nettest.ListenPair(t)
+	if tcp == nil {
+		t.Fatal("paired DNS reservation returned a nil TCP socket")
+	}
 	address := tcp.Addr().String()
 	if err := tcp.Close(); err != nil {
 		t.Fatal(err)
