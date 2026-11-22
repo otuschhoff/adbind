@@ -11,9 +11,9 @@ func TestPolicyDefaultsAndBoundaries(t *testing.T) {
 	if got := DefaultPolicy(); got != defaults {
 		t.Fatalf("named defaults changed: %+v", got)
 	}
-	copy := DefaultPolicy()
-	copy.MaxEntries = 1
-	if copy.MaxEntries != 1 || DefaultPolicy() != defaults {
+	policyCopy := DefaultPolicy()
+	policyCopy.MaxEntries = 1
+	if policyCopy.MaxEntries != 1 || DefaultPolicy() != defaults {
 		t.Fatal("caller mutated shared defaults")
 	}
 	if got, err := NormalizePolicy(Policy{}); err != nil || got != defaults {

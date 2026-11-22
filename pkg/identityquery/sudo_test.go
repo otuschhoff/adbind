@@ -32,9 +32,9 @@ func sudoService(t *testing.T, change func(*Scope, *memoryBackend)) *Service {
 		},
 	}
 	scope.Open = func(ctx context.Context) (Backend, func() error) {
-		copy := *backend
-		copy.ctx = ctx
-		return &copy, func() error { return nil }
+		backendCopy := *backend
+		backendCopy.ctx = ctx
+		return &backendCopy, func() error { return nil }
 	}
 	if change != nil {
 		change(&scope, backend)

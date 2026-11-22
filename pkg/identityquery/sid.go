@@ -188,9 +188,9 @@ func (s *Service) UserBySID(ctx context.Context, sid string) (*ldapattr.UserInfo
 				return nil, required(err)
 			}
 		}
-		copy := *user
-		copy.Domain = s.scopes[owner].DNSName
-		return &copy, nil
+		userCopy := *user
+		userCopy.Domain = s.scopes[owner].DNSName
+		return &userCopy, nil
 	})
 }
 
@@ -464,8 +464,8 @@ func (s *Service) nativeGroupMembers(view session, group *ldapattr.GroupInfo, ow
 	if len(members) > nativeMembershipLimit {
 		return nil, failure(TooLarge, errors.New("native group exceeds membership limit"))
 	}
-	copy := *group
-	copy.Domain, copy.Members = s.scopes[owner].DNSName, nil
+	groupCopy := *group
+	groupCopy.Domain, groupCopy.Members = s.scopes[owner].DNSName, nil
 	seen := make(map[string]bool)
 	for _, sid := range members {
 		canonical, err := ldapattr.CanonicalSID(sid)
@@ -492,10 +492,10 @@ func (s *Service) nativeGroupMembers(view session, group *ldapattr.GroupInfo, ow
 		}
 		if !seen[strings.ToLower(name)] {
 			seen[strings.ToLower(name)] = true
-			copy.Members = append(copy.Members, name)
+			groupCopy.Members = append(groupCopy.Members, name)
 		}
 	}
-	return &copy, nil
+	return &groupCopy, nil
 }
 
 // NativeGroupByName flattens nested directory membership for NSS records while

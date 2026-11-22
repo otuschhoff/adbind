@@ -13,9 +13,9 @@ func (s *Service) GroupIdentityByName(ctx context.Context, name string) (*ldapat
 		if err != nil {
 			return nil, err
 		}
-		copy := *group
-		copy.Domain, copy.Members = s.scopes[owner].DNSName, nil
-		return &copy, nil
+		groupCopy := *group
+		groupCopy.Domain, groupCopy.Members = s.scopes[owner].DNSName, nil
+		return &groupCopy, nil
 	})
 }
 
@@ -37,8 +37,8 @@ func (s *Service) GroupIdentityByGID(ctx context.Context, gid uint32) (*ldapattr
 		if err := sameGroup(group, checked, owner, other); err != nil {
 			return nil, err
 		}
-		copy := *checked
-		copy.Domain, copy.Members = s.scopes[owner].DNSName, nil
-		return &copy, nil
+		groupCopy := *checked
+		groupCopy.Domain, groupCopy.Members = s.scopes[owner].DNSName, nil
+		return &groupCopy, nil
 	})
 }

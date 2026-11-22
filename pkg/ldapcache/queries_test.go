@@ -15,6 +15,18 @@ func querySnapshot(value string) QuerySnapshot {
 	}
 }
 
+func requireQueryCache(t *testing.T, policy Policy, now func() time.Time) *QueryCache {
+	t.Helper()
+	cache, err := NewQueryCache(policy, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cache == nil {
+		t.Fatal("query cache constructor returned nil")
+	}
+	return cache
+}
+
 func TestQueryMemoryCombinedEntryByteAndRecordLimits(t *testing.T) {
 	cache, err := NewQueryCache(Policy{MaxEntries: 3, MaxBytes: 4096, MaxRecordBytes: 2048}, nil)
 	if err != nil {
@@ -57,7 +69,7 @@ func TestQueryMemoryCombinedEntryByteAndRecordLimits(t *testing.T) {
 }
 
 func TestQueryMemoryObservedChangesDeletesAndFillFence(t *testing.T) {
-	cache, _ := NewQueryCache(Policy{}, nil)
+	cache := requireQueryCache(t, Policy{}, nil)
 	scope, first, second := [32]byte{1}, [32]byte{2}, [32]byte{3}
 	_, _, err := cache.Put(first, scope, querySnapshot("CN=alice,DC=example,DC=test"), time.Minute, 0)
 	if err != nil {
@@ -72,8 +84,8 @@ func TestQueryMemoryObservedChangesDeletesAndFillFence(t *testing.T) {
 	if _, found := cache.Get(first); found {
 		t.Fatal("old membership survived observation")
 	}
-	if stored, _, _ := cache.Put(first, scope, querySnapshot("CN=alice,DC=example,DC=test"), time.Minute, oldRevision); stored {
-		t.Fatal("obsolete flight resurrected invalidated membership")
+	if stored, _, putErr := cache.Put(first, scope, querySnapshot("CN=alice,DC=example,DC=test"), time.Minute, oldRevision); stored || putErr != nil {
+		t.Fatal("obsolete flight resurrected invalidated membership or failed", putErr)
 	}
 	omitted := QuerySnapshot{Result: &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=group,DC=example,DC=test", nil)}}, Projection: []string{"member"}, Reusable: true}
 	_, _, err = cache.Put(first, scope, omitted, time.Minute, cache.Revision())
@@ -92,19 +104,29 @@ func TestQueryMemoryObservedChangesDeletesAndFillFence(t *testing.T) {
 
 func TestQueryMemoryTTLCloneAndTypesOnlyDoNotInventChanges(t *testing.T) {
 	now := time.Now()
-	cache, _ := NewQueryCache(Policy{TTL: time.Second}, func() time.Time { return now })
+	cache := requireQueryCache(t, Policy{TTL: time.Second}, func() time.Time { return now })
 	key, scope := [32]byte{1}, [32]byte{2}
 	snapshot := querySnapshot("CN=alice,DC=example,DC=test")
-	cache.Put(key, scope, snapshot, time.Minute, 0)
+	if stored, _, err := cache.Put(key, scope, snapshot, time.Minute, 0); err != nil || !stored {
+		t.Fatal("initial snapshot not stored", err)
+	}
 	snapshot.Result.Entries[0].Attributes[0].Values[0] = "mutated"
-	first, _ := cache.Get(key)
+	first, found := cache.Get(key)
+	if !found || first.Result == nil {
+		t.Fatal("first snapshot unavailable")
+	}
 	first.Result.Entries[0].Attributes[0].ByteValues[0][0] = 'X'
-	second, _ := cache.Get(key)
+	second, found := cache.Get(key)
+	if !found || second.Result == nil {
+		t.Fatal("second snapshot unavailable")
+	}
 	if string(second.Result.Entries[0].GetRawAttributeValue("member")) != "CN=alice,DC=example,DC=test" {
 		t.Fatal("snapshot alias escaped")
 	}
 	typesOnly := QuerySnapshot{Result: &ldap.SearchResult{Entries: []*ldap.Entry{{DN: second.Result.Entries[0].DN, Attributes: []*ldap.EntryAttribute{{Name: "member"}}}}}, Projection: []string{"member"}}
-	cache.Put([32]byte{3}, scope, typesOnly, time.Minute, cache.Revision())
+	if _, _, err := cache.Put([32]byte{3}, scope, typesOnly, time.Minute, cache.Revision()); err != nil {
+		t.Fatal(err)
+	}
 	if _, found := cache.Get(key); !found {
 		t.Fatal("typesOnly response inferred membership deletion")
 	}
@@ -119,7 +141,7 @@ func TestQueryMemoryInvalidInputsFailExplicitly(t *testing.T) {
 		t.Fatal("invalid policy accepted")
 	}
 
-	cache, _ := NewQueryCache(Policy{}, nil)
+	cache := requireQueryCache(t, Policy{}, nil)
 	for _, snapshot := range []QuerySnapshot{{}, {Result: &ldap.SearchResult{Controls: []ldap.Control{ldap.NewControlPaging(1)}}}, {Result: &ldap.SearchResult{Entries: []*ldap.Entry{nil}}}} {
 		if _, _, err := cache.Put([32]byte{}, [32]byte{}, snapshot, time.Minute, 0); err == nil {
 			t.Fatal("invalid/incomplete snapshot accepted")
@@ -128,7 +150,7 @@ func TestQueryMemoryInvalidInputsFailExplicitly(t *testing.T) {
 }
 
 func TestQueryInvalidationUsesLDAPDNCaseAndMultiValueEquivalence(t *testing.T) {
-	cache, _ := NewQueryCache(Policy{}, nil)
+	cache := requireQueryCache(t, Policy{}, nil)
 	first := querySnapshot("CN=alice,DC=example,DC=test")
 	first.Result.Entries[0].DN = "CN=Σ+OU=People,DC=example,DC=test"
 	second := querySnapshot("CN=bob,DC=example,DC=test")
@@ -137,8 +159,12 @@ func TestQueryInvalidationUsesLDAPDNCaseAndMultiValueEquivalence(t *testing.T) {
 		t.Fatal("fixture is not LDAP DN-equivalent")
 	}
 	scope := [32]byte{1}
-	cache.Put([32]byte{2}, scope, first, time.Minute, cache.Revision())
-	cache.Put([32]byte{3}, scope, second, time.Minute, cache.Revision())
+	if stored, _, err := cache.Put([32]byte{2}, scope, first, time.Minute, cache.Revision()); err != nil || !stored {
+		t.Fatal("first snapshot not stored", err)
+	}
+	if stored, _, err := cache.Put([32]byte{3}, scope, second, time.Minute, cache.Revision()); err != nil || !stored {
+		t.Fatal("second snapshot not stored", err)
+	}
 	if _, found := cache.Get([32]byte{2}); found {
 		t.Fatal("case-equivalent changed object retained stale membership")
 	}

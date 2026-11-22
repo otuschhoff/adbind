@@ -46,9 +46,9 @@ func TestSudoCrossDomainIdentityOwnershipAndIncompleteCoverage(t *testing.T) {
 				scopes[i] = Scope{
 					DNSName: domain, Aliases: []string{strings.ToUpper(domain[:1])},
 					Open: func(ctx context.Context) (Backend, func() error) {
-						copy := *backend
-						copy.ctx = ctx
-						return &copy, func() error { return nil }
+						backendCopy := *backend
+						backendCopy.ctx = ctx
+						return &backendCopy, func() error { return nil }
 					},
 					DatabaseCheckpoint: func(context.Context) (func(context.Context) error, error) {
 						return func(context.Context) error { return nil }, nil

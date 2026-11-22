@@ -31,9 +31,9 @@ func subIDService(t *testing.T, change func(*Scope, *memoryBackend)) *Service {
 		},
 	}
 	scope.Open = func(ctx context.Context) (Backend, func() error) {
-		copy := *backend
-		copy.ctx = ctx
-		return &copy, func() error { return nil }
+		backendCopy := *backend
+		backendCopy.ctx = ctx
+		return &backendCopy, func() error { return nil }
 	}
 	if change != nil {
 		change(&scope, backend)
@@ -215,9 +215,9 @@ func TestSubIDCrossDomainCensusCollisionsAndBounds(t *testing.T) {
 			second.users = nil
 			second.groups = nil
 			scope := Scope{DNSName: "b.test", Open: func(ctx context.Context) (Backend, func() error) {
-				copy := *second
-				copy.ctx = ctx
-				return &copy, func() error { return nil }
+				backendCopy := *second
+				backendCopy.ctx = ctx
+				return &backendCopy, func() error { return nil }
 			}, DatabaseCheckpoint: s.scopes[0].DatabaseCheckpoint}
 			scope.SubIDs = func(context.Context) ([]subidranges.Record, error) {
 				if mode == "outage" {

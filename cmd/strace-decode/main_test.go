@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -17,6 +18,15 @@ import (
 	"github.com/otuschhoff/adbind/pkg/testutil"
 )
 
+func fixtureUint32(t *testing.T, value int) uint32 {
+	t.Helper()
+	if value < 0 || uint64(value) > math.MaxUint32 {
+		t.Fatalf("fixture value %d exceeds uint32", value)
+		return 0
+	}
+	return uint32(value)
+}
+
 func syntheticReferenceTrace(t *testing.T, scenario string) string {
 	t.Helper()
 	const domainSID = "S-1-5-21-647557796-3002075530-702996772"
@@ -28,7 +38,7 @@ func syntheticReferenceTrace(t *testing.T, scenario string) string {
 	case "wbinfo-r":
 		command = 6
 		gids := []uint32{5000, 7001, 7002}
-		binary.LittleEndian.PutUint32(payload[:4], uint32(len(gids)))
+		binary.LittleEndian.PutUint32(payload[:4], fixtureUint32(t, len(gids)))
 		extra = make([]byte, 4*len(gids))
 		for index, gid := range gids {
 			binary.LittleEndian.PutUint32(extra[index*4:], gid)
@@ -80,14 +90,14 @@ func syntheticReferenceTrace(t *testing.T, scenario string) string {
 		t.Fatalf("unknown synthetic trace scenario %q", scenario)
 	}
 	request := make([]byte, 2128)
-	binary.LittleEndian.PutUint32(request[:4], uint32(len(request)))
+	binary.LittleEndian.PutUint32(request[:4], fixtureUint32(t, len(request)))
 	binary.LittleEndian.PutUint32(request[4:8], command)
 	copy(request[280:], "wbinfo")
 	if len(sideband) == 0 {
 		copy(request[320:], sid)
 	}
 	response := make([]byte, 4008+len(extra))
-	binary.LittleEndian.PutUint32(response[:4], uint32(len(response)))
+	binary.LittleEndian.PutUint32(response[:4], fixtureUint32(t, len(response)))
 	binary.LittleEndian.PutUint32(response[4:8], 2)
 	copy(response[8:], payload)
 	copy(response[4008:], extra)
@@ -544,12 +554,12 @@ func TestParseGIDsFromGetGroupsResponseMatchesWbinfoOut(t *testing.T) {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
 
-	comparable := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
-	if len(comparable) == 0 {
+	comparablePackets := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
+	if len(comparablePackets) == 0 {
 		t.Fatalf("no comparable packets found in %s", stracePath)
 	}
 
-	respData, found := findGetGroupsResponse(comparable)
+	respData, found := findGetGroupsResponse(comparablePackets)
 	if !found {
 		t.Fatalf("GETGROUPS response packet not found in %s", stracePath)
 	}
@@ -671,7 +681,7 @@ func TestCommandNameLookupRIDs(t *testing.T) {
 
 func TestExtractResponseAttributesPingDC(t *testing.T) {
 	resp := make([]byte, 4008+29)
-	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	copy(resp[4008:], []byte("LABD1-SDC19.eu.example.com\x00"))
 
@@ -687,7 +697,7 @@ func TestExtractResponseAttributesPingDC(t *testing.T) {
 func TestExtractResponseAttributesXIDsToSIDs(t *testing.T) {
 	sid := "S-1-5-21-647557796-3002075530-702996772-20948"
 	resp := make([]byte, 4008+len(sid)+2)
-	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	copy(resp[4008:], []byte(sid+"\n\x00"))
 
@@ -716,7 +726,7 @@ func TestParseCheckMachAccExtra(t *testing.T) {
 
 func TestExtractResponseAttributesCheckMachAcc(t *testing.T) {
 	resp := make([]byte, 4008+10)
-	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	copy(resp[8:], []byte("LABD\x00"))
 	copy(resp[4008:], []byte("1 user01\n\x00"))
@@ -872,7 +882,7 @@ func TestCollectComparablePacketsPingSIDToUIDCommandName(t *testing.T) {
 	binary.LittleEndian.PutUint32(base[4:8], protocol.WINBINDD_PING)
 
 	resp := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 
 	packets := []stracePacket{
@@ -881,14 +891,14 @@ func TestCollectComparablePacketsPingSIDToUIDCommandName(t *testing.T) {
 		{op: "read", data: resp, line: 3},
 	}
 
-	comparable := collectComparablePackets(traceMetadata{}, packets, nil, nil, false, false)
-	if len(comparable) != 2 {
-		t.Fatalf("len(comparable) = %d, want 2", len(comparable))
+	comparablePackets := collectComparablePackets(traceMetadata{}, packets, nil, nil, false, false)
+	if len(comparablePackets) != 2 {
+		t.Fatalf("len(comparable) = %d, want 2", len(comparablePackets))
 	}
-	if got := comparable[0].cmdName; got != "WINBINDD_SID2XID" {
+	if got := comparablePackets[0].cmdName; got != "WINBINDD_SID2XID" {
 		t.Fatalf("write cmdName = %q, want %q", got, "WINBINDD_SID2XID")
 	}
-	if got := comparable[1].cmdName; got != "WINBINDD_SID2XID" {
+	if got := comparablePackets[1].cmdName; got != "WINBINDD_SID2XID" {
 		t.Fatalf("read cmdName = %q, want %q", got, "WINBINDD_SID2XID")
 	}
 }
@@ -909,18 +919,18 @@ func TestCollectComparablePacketsRetainsTruncatedReadAfterCheckMachAccSideband(t
 		{op: "read", data: resp, line: 3},
 	}
 
-	comparable := collectComparablePackets(traceMetadata{}, packets, nil, nil, false, false)
-	if len(comparable) != 2 {
-		t.Fatalf("len(comparable) = %d, want 2", len(comparable))
+	comparablePackets := collectComparablePackets(traceMetadata{}, packets, nil, nil, false, false)
+	if len(comparablePackets) != 2 {
+		t.Fatalf("len(comparable) = %d, want 2", len(comparablePackets))
 	}
-	if comparable[0].op != "write" || comparable[0].cmd != protocol.WINBINDD_CHECK_MACHACC {
-		t.Fatalf("first packet = op=%s cmd=%d, want write cmd=%d", comparable[0].op, comparable[0].cmd, protocol.WINBINDD_CHECK_MACHACC)
+	if comparablePackets[0].op != "write" || comparablePackets[0].cmd != protocol.WINBINDD_CHECK_MACHACC {
+		t.Fatalf("first packet = op=%s cmd=%d, want write cmd=%d", comparablePackets[0].op, comparablePackets[0].cmd, protocol.WINBINDD_CHECK_MACHACC)
 	}
-	if comparable[1].op != "read" {
-		t.Fatalf("second packet op = %s, want read", comparable[1].op)
+	if comparablePackets[1].op != "read" {
+		t.Fatalf("second packet op = %s, want read", comparablePackets[1].op)
 	}
-	if len(comparable[1].data) != len(resp) {
-		t.Fatalf("second packet len = %d, want %d", len(comparable[1].data), len(resp))
+	if len(comparablePackets[1].data) != len(resp) {
+		t.Fatalf("second packet len = %d, want %d", len(comparablePackets[1].data), len(resp))
 	}
 }
 
@@ -945,7 +955,7 @@ func TestExtractRequestAttributesCmd36GetDCNameCompat(t *testing.T) {
 func TestExtractResponseAttributesCmd36GetDCNamePayloadFQDN(t *testing.T) {
 	meta := recordingMetadata([]string{"wbinfo", "--getdcname=eu.example.com"}, nil)
 	resp := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	copy(resp[8:], []byte("LABD1-SDC19.eu.example.com\x00"))
 
@@ -965,7 +975,7 @@ func TestCollectComparablePacketsCmd36GetDCNameCommandName(t *testing.T) {
 	copy(req[800:], []byte("eu.example.com\x00"))
 
 	resp := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	copy(resp[8:], []byte("LABD1-SDC19.eu.example.com\x00"))
 
@@ -974,14 +984,14 @@ func TestCollectComparablePacketsCmd36GetDCNameCommandName(t *testing.T) {
 		{op: "read", data: resp, line: 2},
 	}
 
-	comparable := collectComparablePackets(meta, packets, nil, nil, false, false)
-	if len(comparable) != 2 {
-		t.Fatalf("len(comparable) = %d, want 2", len(comparable))
+	comparablePackets := collectComparablePackets(meta, packets, nil, nil, false, false)
+	if len(comparablePackets) != 2 {
+		t.Fatalf("len(comparable) = %d, want 2", len(comparablePackets))
 	}
-	if got := comparable[0].cmdName; got != "WINBINDD_GETDCNAME" {
+	if got := comparablePackets[0].cmdName; got != "WINBINDD_GETDCNAME" {
 		t.Fatalf("write cmdName = %q, want %q", got, "WINBINDD_GETDCNAME")
 	}
-	if got := comparable[1].cmdName; got != "WINBINDD_GETDCNAME" {
+	if got := comparablePackets[1].cmdName; got != "WINBINDD_GETDCNAME" {
 		t.Fatalf("read cmdName = %q, want %q", got, "WINBINDD_GETDCNAME")
 	}
 }
@@ -1092,7 +1102,7 @@ func TestParseXIDToken(t *testing.T) {
 
 func TestExtractResponseAttributesLookupNameCompat(t *testing.T) {
 	resp := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	copy(resp[8:], []byte("S-1-5-21-5-7-6-7507\x00"))
 	resp[8+256] = 1
@@ -1108,7 +1118,7 @@ func TestExtractResponseAttributesLookupNameCompat(t *testing.T) {
 
 func TestExtractResponseAttributesLookupSIDCompat(t *testing.T) {
 	resp := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	copy(resp[8:], []byte("LABD\x00"))
 	copy(resp[8+protocol.FSTRING_LEN:], []byte("user01\x00"))
@@ -1128,7 +1138,7 @@ func TestExtractResponseAttributesLookupSIDCompat(t *testing.T) {
 
 func TestExtractResponseAttributesPingSIDToUIDExtra(t *testing.T) {
 	resp := make([]byte, 4016)
-	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	binary.LittleEndian.PutUint32(resp[8:12], 33)
 	copy(resp[4008:], []byte("U10001\n\x00"))
@@ -1153,7 +1163,7 @@ func TestExtractResponseAttributesPingSIDToUIDExtra(t *testing.T) {
 
 func TestExtractResponseAttributesPingSID2XIDGroupExtra(t *testing.T) {
 	resp := make([]byte, 4015)
-	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	binary.LittleEndian.PutUint32(resp[8:12], 33)
 	copy(resp[4008:], []byte("G7001\n\x00"))
@@ -1175,7 +1185,7 @@ func TestExtractResponseAttributesPingSID2XIDGroupExtra(t *testing.T) {
 
 func TestExtractResponseAttributesPamAuth(t *testing.T) {
 	resp := make([]byte, 4096)
-	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	binary.LittleEndian.PutUint32(resp[8:12], 0)
 	copy(resp[12:12+protocol.FSTRING_LEN], []byte("NT_STATUS_OK\x00"))
@@ -1282,7 +1292,7 @@ func TestDescribePamAuthFieldValue(t *testing.T) {
 
 func TestAllowInterfaceVersionOnlyVariation_AllowsVersionDiff(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 2)
 	binary.LittleEndian.PutUint32(ref[8:12], 32)
 
@@ -1301,7 +1311,7 @@ func TestAllowInterfaceVersionOnlyVariation_AllowsVersionDiff(t *testing.T) {
 
 func TestAllowInterfaceVersionOnlyVariation_AllowsVersionDiffForNullCmd(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 2)
 	binary.LittleEndian.PutUint32(ref[8:12], 31)
 
@@ -1320,7 +1330,7 @@ func TestAllowInterfaceVersionOnlyVariation_AllowsVersionDiffForNullCmd(t *testi
 
 func TestAllowInterfaceVersionOnlyVariation_RejectsOtherFieldDiff(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 2)
 	binary.LittleEndian.PutUint32(ref[8:12], 32)
 
@@ -1337,7 +1347,7 @@ func TestAllowInterfaceVersionOnlyVariation_RejectsOtherFieldDiff(t *testing.T) 
 
 func TestAllowInterfaceVersionOnlyVariation_RejectsNonInterfaceCmd(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 2)
 	binary.LittleEndian.PutUint32(ref[8:12], 32)
 
@@ -1353,7 +1363,7 @@ func TestAllowInterfaceVersionOnlyVariation_RejectsNonInterfaceCmd(t *testing.T)
 
 func TestAllowInfoVersionOnlyVariation_AllowsVersionDiff(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 2)
 	ref[8] = '\\'
 	copy(ref[9:], []byte("4.22.6\x00"))
@@ -1373,7 +1383,7 @@ func TestAllowInfoVersionOnlyVariation_AllowsVersionDiff(t *testing.T) {
 
 func TestAllowInfoVersionOnlyVariation_RejectsOtherFieldDiff(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 2)
 	ref[8] = '\\'
 	copy(ref[9:], []byte("4.22.6\x00"))
@@ -1391,7 +1401,7 @@ func TestAllowInfoVersionOnlyVariation_RejectsOtherFieldDiff(t *testing.T) {
 
 func TestAllowInfoVersionOnlyVariation_RejectsNonInfoCmd(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 2)
 	ref[8] = '\\'
 	copy(ref[9:], []byte("4.22.6\x00"))
@@ -1408,7 +1418,7 @@ func TestAllowInfoVersionOnlyVariation_RejectsNonInfoCmd(t *testing.T) {
 
 func TestAllowLookupNameNotFoundStructVersionVariation_AllowsStructVersionOnlyDiff(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 0)
 	ref[8+256] = 0
 
@@ -1427,7 +1437,7 @@ func TestAllowLookupNameNotFoundStructVersionVariation_AllowsStructVersionOnlyDi
 
 func TestAllowLookupNameNotFoundStructVersionVariation_RejectsFoundResponse(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 0)
 	ref[8+256] = 1
 
@@ -1443,7 +1453,7 @@ func TestAllowLookupNameNotFoundStructVersionVariation_RejectsFoundResponse(t *t
 
 func TestAllowLookupNameNotFoundStructVersionVariation_RejectsOtherPayloadDiff(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 0)
 	ref[8+256] = 0
 
@@ -1460,7 +1470,7 @@ func TestAllowLookupNameNotFoundStructVersionVariation_RejectsOtherPayloadDiff(t
 
 func TestAllowCmd43ResponseMismatch_AllowsAndSummarizes(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 2)
 	copy(ref[8:], []byte("LABD1-TL1\x00"))
 
@@ -1494,7 +1504,7 @@ func TestAllowCmd43ResponseMismatch_RejectsNonCmd43(t *testing.T) {
 
 func TestAllowDomainInfoDNSCaseOnlyVariation_AllowsCaseOnlyDiff(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 2)
 	copy(ref[8:], []byte("LABD\x00"))
 	copy(ref[8+256:], []byte("eu.example.com\x00"))
@@ -1521,7 +1531,7 @@ func TestAllowDomainInfoDNSCaseOnlyVariation_AllowsCaseOnlyDiff(t *testing.T) {
 
 func TestAllowDomainInfoDNSCaseOnlyVariation_RejectsOtherFieldDiff(t *testing.T) {
 	ref := make([]byte, 4008)
-	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[0:4], fixtureUint32(t, len(ref)))
 	binary.LittleEndian.PutUint32(ref[4:8], 2)
 	copy(ref[8:], []byte("LABD\x00"))
 	copy(ref[8+256:], []byte("eu.example.com\x00"))
@@ -1571,8 +1581,8 @@ func TestParseSID2XIDFromWbinfoSAndYReferenceStraces(t *testing.T) {
 				t.Fatalf("parseStrace failed: %v", err)
 			}
 
-			comparable := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
-			respData, found := findSID2XIDResponse(comparable)
+			comparablePackets := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
+			respData, found := findSID2XIDResponse(comparablePackets)
 			if !found {
 				t.Fatalf("SID2XID response packet not found in %s", stracePath)
 			}
@@ -2217,13 +2227,13 @@ func TestParseGetUserSIDsFromReferenceStrace(t *testing.T) {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
 
-	comparable := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
+	comparablePackets := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
 	var reqData []byte
-	respData, found := findCompatGetUserSIDsResponse(comparable)
+	respData, found := findCompatGetUserSIDsResponse(comparablePackets)
 	if !found {
 		t.Fatalf("GETUSERSIDS response packet not found in %s", stracePath)
 	}
-	for _, packet := range comparable {
+	for _, packet := range comparablePackets {
 		if packet.op == "write" && packet.cmd == compatWinbinddGetUserSIDs {
 			reqData = packet.data
 			break
@@ -2266,9 +2276,9 @@ func TestParseGetUserSIDsFromFailReferenceStraceCmd45UsesFullSID(t *testing.T) {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
 
-	comparable := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
+	comparablePackets := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
 	var reqData []byte
-	for _, packet := range comparable {
+	for _, packet := range comparablePackets {
 		if packet.op == "write" && packet.cmd == compatWinbinddGetUserDomGroups {
 			reqData = packet.data
 			break
@@ -2297,13 +2307,13 @@ func TestParseGetPwSidFromReferenceStrace(t *testing.T) {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
 
-	comparable := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
+	comparablePackets := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
 	var reqData []byte
-	respData, found := findCompatGetPwSidResponse(comparable)
+	respData, found := findCompatGetPwSidResponse(comparablePackets)
 	if !found {
 		t.Fatalf("GETPWSID response packet not found in %s", stracePath)
 	}
-	for _, packet := range comparable {
+	for _, packet := range comparablePackets {
 		if packet.op == "write" && packet.cmd == compatWinbinddGetPwSid {
 			reqData = packet.data
 			break
@@ -2345,13 +2355,13 @@ func TestParseGetUserDomGroupsFromReferenceStrace(t *testing.T) {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
 
-	comparable := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
+	comparablePackets := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
 	var reqData []byte
-	respData, found := findCompatGetUserDomGroupsResponse(comparable)
+	respData, found := findCompatGetUserDomGroupsResponse(comparablePackets)
 	if !found {
 		t.Fatalf("GETUSERDOMGROUPS response packet not found in %s", stracePath)
 	}
-	for _, packet := range comparable {
+	for _, packet := range comparablePackets {
 		if packet.op == "write" && packet.cmd == compatWinbinddGetUserDomGroups {
 			reqData = packet.data
 			break
@@ -2395,13 +2405,13 @@ func TestParseGetSidAliasesFromReferenceStrace(t *testing.T) {
 		t.Fatalf("parseStrace failed: %v", err)
 	}
 
-	comparable := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
+	comparablePackets := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
 	var reqData []byte
-	respData, found := findCompatGetSidAliasesResponse(comparable)
+	respData, found := findCompatGetSidAliasesResponse(comparablePackets)
 	if !found {
 		t.Fatalf("GETSIDALIASES response packet not found in %s", stracePath)
 	}
-	for _, packet := range comparable {
+	for _, packet := range comparablePackets {
 		if packet.op == "write" && packet.cmd == compatWinbinddGetSidAliases {
 			reqData = packet.data
 			break
@@ -2442,9 +2452,9 @@ func TestCollectComparablePacketsGetSidAliasesRaw47KeepsSidebandAttached(t *test
 		t.Fatalf("parseStrace failed: %v", err)
 	}
 
-	comparable := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
-	for i := 0; i < len(comparable); i++ {
-		packet := comparable[i]
+	comparablePackets := collectComparablePackets(traceMetadata{}, packets, nil, nil, true, false)
+	for i := 0; i < len(comparablePackets); i++ {
+		packet := comparablePackets[i]
 		if packet.op != "write" || !isCompatGetSidAliasesCmd(packet.cmd) {
 			continue
 		}
@@ -2455,10 +2465,10 @@ func TestCollectComparablePacketsGetSidAliasesRaw47KeepsSidebandAttached(t *test
 		if got := reqAttrs["target_sid"]; got != strconv.Quote("S-1-5-21-647557796-3002075530-702996772-12749") {
 			t.Fatalf("target_sid attribute = %q, want %q", got, strconv.Quote("S-1-5-21-647557796-3002075530-702996772-12749"))
 		}
-		if i+1 >= len(comparable) || comparable[i+1].op != "read" {
+		if i+1 >= len(comparablePackets) || comparablePackets[i+1].op != "read" {
 			nextOp := "<end>"
-			if i+1 < len(comparable) {
-				nextOp = comparable[i+1].op
+			if i+1 < len(comparablePackets) {
+				nextOp = comparablePackets[i+1].op
 			}
 			t.Fatalf("next packet after GETSIDALIASES write is %q, want read", nextOp)
 		}

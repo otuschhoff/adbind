@@ -988,7 +988,7 @@ func TestHandlePamAuthPopulatesKrb5AndInfoFields(t *testing.T) {
 	protocol.SetString(req.Agent[40:], "user01")
 	protocol.SetString(req.Data[:], "secret")
 	req.ExtraData = []byte("\x00\x00FILE\x00")
-	req.ExtraLen = uint32(len(req.ExtraData))
+	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
