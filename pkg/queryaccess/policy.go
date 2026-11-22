@@ -9,8 +9,10 @@ import (
 	"slices"
 )
 
+// Family identifies a query surface with its own caller access rules.
 type Family string
 
+// Query surfaces and the limits on configured caller UIDs.
 const (
 	Winbind  Family = "winbind"
 	NSS      Family = "sssd-nss"
@@ -32,6 +34,8 @@ type Policy struct {
 	uids   []uint32
 }
 
+// NewPolicy validates and copies the UID allowlist for a sensitive family.
+// Public families require an empty allowlist.
 func NewPolicy(family Family, allowedUIDs []uint32) (Policy, error) {
 	switch family {
 	case Winbind, NSS, NSLCD, UserDB, Autofs:
@@ -58,8 +62,11 @@ func NewPolicy(family Family, allowedUIDs []uint32) (Policy, error) {
 	return Policy{family: family, uids: uids}, nil
 }
 
+// Family returns the query surface this policy was constructed for.
 func (p Policy) Family() Family { return p.family }
 
+// AuthorizeUID checks a transport-verified UID and returns an error matching
+// fs.ErrPermission when the policy denies access.
 func (p Policy) AuthorizeUID(uid uint32) error {
 	if uid <= MaxUID {
 		switch p.family {

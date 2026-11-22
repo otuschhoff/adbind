@@ -28,13 +28,13 @@ func TestSensitivePoliciesDenyByDefaultAndIsolateFamilies(t *testing.T) {
 			}
 			uids[0] = 4321
 			for _, uid := range []uint32{1234, 0, MaxUID} {
-				if err := policy.AuthorizeUID(uid); err != nil {
-					t.Fatal("explicit caller denied or configuration aliased", uid, err)
+				if authErr := policy.AuthorizeUID(uid); authErr != nil {
+					t.Fatal("explicit caller denied or configuration aliased", uid, authErr)
 				}
 			}
 			for _, uid := range []uint32{4321, MaxUID + 1} {
-				if err := policy.AuthorizeUID(uid); !errors.Is(err, fs.ErrPermission) {
-					t.Fatal("unlisted caller allowed", uid, err)
+				if authErr := policy.AuthorizeUID(uid); !errors.Is(authErr, fs.ErrPermission) {
+					t.Fatal("unlisted caller allowed", uid, authErr)
 				}
 			}
 			other, err := NewPolicy(family, []uint32{4321})

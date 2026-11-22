@@ -1,3 +1,4 @@
+// Package trustdomain enumerates trusted domains and handles trusted-domain lookups.
 package trustdomain
 
 import (

@@ -24,8 +24,8 @@ func TestTrustEnumerationFailures(t *testing.T) {
 		{Entries: []*ldap.Entry{nil}},
 		{Entries: []*ldap.Entry{ldap.NewEntry("CN=valid", map[string][]string{"flatName": {"VALID"}}), nil}},
 	} {
-		d := NewTrustDomain(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), nil, "DC=test", "", "", "", true)
-		if entries, err := d.ListTrustedDomains(); entries != nil || err == nil {
+		malformed := NewTrustDomain(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), nil, "DC=test", "", "", "", true)
+		if entries, err := malformed.ListTrustedDomains(); entries != nil || err == nil {
 			t.Fatalf("malformed enumeration returned partial success: %+v %v", entries, err)
 		}
 	}

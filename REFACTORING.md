@@ -2709,6 +2709,13 @@ of `pkg/automount` in 242 seconds. The earlier LDAP setup and DNS
 lifecycle failures did not recur in this run; their causes remain
 unconfirmed. Root lint still blocks `make check`.
 
+The next root lint batch removed three test variable shadowing findings
+and six documentation findings in `pkg/queryaccess` and `pkg/trustdomain`.
+Both packages had zero source findings on Linux and Windows amd64; the
+existing root SDK replacement was still reported. Focused normal and
+shuffled race tests, vet, and Windows test compilation passed. Production
+authorization and LDAP behavior did not change.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
