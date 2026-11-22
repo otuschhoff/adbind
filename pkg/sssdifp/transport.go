@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+// MaxPacket is the maximum incoming D-Bus message size, including headers and
+// padding, after bus authentication.
 const MaxPacket = 128 << 10
 
 // A generic transport disables Unix FD negotiation and bounds frames before

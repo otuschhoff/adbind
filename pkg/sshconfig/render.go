@@ -1,3 +1,4 @@
+// Package sshconfig renders OpenSSH Kerberos settings and rejects unowned writes.
 package sshconfig
 
 import (

@@ -18,6 +18,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// OpenPublisher requires root, an explicit guard, and exclusive ownership of
+// the host publication lock. The caller must close the publisher.
 func OpenPublisher(ctx context.Context, deps PublisherDependencies) (*Publisher, error) {
 	if os.Geteuid() != 0 {
 		return nil, errors.New("automount publication requires root")
@@ -187,6 +189,8 @@ func (p *Publisher) lease(ctx context.Context) error {
 	return nil
 }
 
+// Close releases the host lock and directory handles. It does not recover or
+// discard a pending journal.
 func (p *Publisher) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -203,6 +207,8 @@ func (p *Publisher) Close() error {
 	return err
 }
 
+// State rechecks durable publication metadata under the host lease and
+// returns the committed generation and whether recovery is pending.
 func (p *Publisher) State(ctx context.Context) (PublicationState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -495,6 +501,8 @@ func (p *Publisher) verifyOwned(ctx context.Context, m Manifest) error {
 	return nil
 }
 
+// Plan preflights a generation against the current manifest without exposing
+// artifacts. It refuses to proceed while a journal is pending.
 func (p *Publisher) Plan(ctx context.Context, g *Generation) (*PublicationPlan, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -557,6 +565,9 @@ func (p *Publisher) saveJournal(ctx context.Context, j publicationJournal) error
 	return err
 }
 
+// Stage rechecks an unmodified plan from this publisher and prepares verified
+// artifacts without exposing the final unit paths. It may return a transaction
+// alongside an error if a journal already needs recovery.
 func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (tx *PublicationTransaction, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -684,6 +695,9 @@ func (p *Publisher) guard(ctx context.Context, c PublicationChanges) error {
 	return p.deps.Guard.CheckPublication(ctx, PublicationChanges{slices.Clone(c.Targets), slices.Clone(c.RemovedUnits), c.Changed})
 }
 
+// Recover checks durable state under the host lease. It finalizes a verified
+// committed journal or returns an uncommitted transaction for the caller to
+// roll back. With no journal it verifies the manifest's owned artifacts.
 func (p *Publisher) Recover(ctx context.Context) (*PublicationTransaction, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -785,12 +799,17 @@ func (p *Publisher) transaction(ctx context.Context, tx *PublicationTransaction)
 	return nil
 }
 
+// Changes returns the affected targets and removals derived from the
+// transaction's old and new manifests.
 func (tx *PublicationTransaction) Changes() PublicationChanges {
 	tx.publisher.mu.Lock()
 	defer tx.publisher.mu.Unlock()
 	return changes(tx.journal.Old, tx.journal.New)
 }
 
+// Apply rechecks publication safety and exposes the verified candidate without
+// committing the manifest. The caller must arrange lifecycle completion
+// before committing.
 func (tx *PublicationTransaction) Apply(ctx context.Context) error {
 	p := tx.publisher
 	p.mu.Lock()
@@ -882,6 +901,8 @@ func (tx *PublicationTransaction) Commit(ctx context.Context) error {
 	return p.finish(ctx, tx)
 }
 
+// Rollback restores the prior artifacts if the candidate was exposed.
+// It leaves the journal for FinishRollback after any required lifecycle work.
 func (tx *PublicationTransaction) Rollback(ctx context.Context) error {
 	p := tx.publisher
 	p.mu.Lock()

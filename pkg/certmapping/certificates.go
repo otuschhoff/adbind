@@ -16,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
+// Limits bound certificate values, ownership records, and lookup results.
 const (
 	MaxDER          = 7680
 	MaxCertificates = 16
@@ -25,6 +26,7 @@ const (
 	MaxMatches      = 256
 )
 
+// Validation distinguishes malformed mappings from projections that exceed a bound.
 var (
 	ErrInvalid  = errors.New("invalid explicit certificate mapping")
 	ErrTooLarge = errors.New("certificate mapping exceeds bound")
@@ -45,12 +47,14 @@ func ValidateDER(der []byte) error {
 	return nil
 }
 
+// Record associates an account and its directory DN with explicit DER certificates.
 type Record struct {
 	Name         string
 	OwnerDN      string
 	Certificates [][]byte
 }
 
+// AccountedBytes includes the name, DN, certificate payloads, and fixed overhead.
 func (r Record) AccountedBytes() int {
 	size := len(r.Name) + len(r.OwnerDN) + 80
 	for _, der := range r.Certificates {
@@ -59,6 +63,8 @@ func (r Record) AccountedBytes() int {
 	return size
 }
 
+// Validate rejects malformed or duplicate ownership records and returns a
+// detached projection sorted by DN. It does not establish certificate trust.
 func Validate(records []Record) ([]Record, error) {
 	if len(records) > MaxRecords {
 		return nil, ErrTooLarge

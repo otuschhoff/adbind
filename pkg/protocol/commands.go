@@ -5,6 +5,8 @@ import (
 	"strings"
 )
 
+// CommandInfo describes a wire command, its statistics ID, and whether the
+// adapter implements it. Limitation explains known restrictions.
 type CommandInfo struct {
 	Wire       uint32
 	Name       string
@@ -13,6 +15,8 @@ type CommandInfo struct {
 	Limitation string
 }
 
+// NativeRequestLayout returns the byte offsets of command data and the
+// extra-data length field for a recognized native fixed request size.
 func NativeRequestLayout(size uint32) (dataOffset, extraOffset int, found bool) {
 	switch size {
 	case 2128:
@@ -72,6 +76,8 @@ var nativeCommandTables = func() map[int][]CommandInfo {
 	return tables
 }()
 
+// NativeCommands returns a copy of the native command table in wire enum order
+// for interface version 31, 32, or 33.
 func NativeCommands(version int) ([]CommandInfo, error) {
 	if version != 31 && version != 32 && version != 33 {
 		return nil, fmt.Errorf("unsupported protocol version %d", version)
@@ -79,6 +85,8 @@ func NativeCommands(version int) ([]CommandInfo, error) {
 	return append([]CommandInfo(nil), nativeCommandTables[version]...), nil
 }
 
+// NativeCommand looks up a wire enum in the specified native interface version.
+// The boolean indicates recognition, not whether the adapter implements it.
 func NativeCommand(version int, raw uint32) (CommandInfo, bool) {
 	commands := nativeCommandTables[version]
 	if uint64(raw) >= uint64(len(commands)) {
@@ -87,6 +95,9 @@ func NativeCommand(version int, raw uint32) (CommandInfo, bool) {
 	return commands[raw], true
 }
 
+// ResolveCommand interprets the command using the interface version and fixed
+// request length, including legacy compatibility aliases. A zero version uses
+// DefaultProtocolVersion.
 func ResolveCommand(version int, request *WinbinddRequest) (CommandInfo, error) {
 	if request == nil {
 		return CommandInfo{}, fmt.Errorf("nil request")

@@ -17,7 +17,9 @@ import (
 type NetlogonResponse = netlogon.Response
 
 var (
-	ErrCLDAPProtocol    = netlogon.ErrCLDAPProtocol
+	// ErrCLDAPProtocol identifies an invalid CLDAP discovery response.
+	ErrCLDAPProtocol = netlogon.ErrCLDAPProtocol
+	// ErrCLDAPUnsupported identifies a response outside the supported CLDAP profile.
 	ErrCLDAPUnsupported = netlogon.ErrCLDAPUnsupported
 )
 

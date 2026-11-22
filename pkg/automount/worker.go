@@ -12,6 +12,9 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 )
 
+// CycleLease pins the configuration revision and machine session provider for
+// a cycle. Its context signals retirement; Publish gates mutation on the pinned
+// revision, and Close releases the lease.
 type CycleLease struct {
 	Config   *config.Config
 	Revision uint64
@@ -21,6 +24,9 @@ type CycleLease struct {
 	Close    func()
 }
 
+// WorkerBackend is the worker's publication boundary. The worker recovers
+// before reconciling, supplies the current reader, and closes the backend
+// on shutdown.
 type WorkerBackend interface {
 	SetReader(*Reader)
 	Recover(context.Context) (ReconcileResult, error)
@@ -28,6 +34,8 @@ type WorkerBackend interface {
 	Close() error
 }
 
+// WorkerDependencies supplies cycle leases, configuration-change signals,
+// the lifecycle backend, and additional paths excluded from publication.
 type WorkerDependencies struct {
 	Borrow         func(context.Context) (*CycleLease, error)
 	Changes        func() <-chan struct{}
@@ -35,6 +43,8 @@ type WorkerDependencies struct {
 	ProtectedPaths []string
 }
 
+// HealthCounts summarizes systemd state and queued jobs for observed units.
+// Mount and automount counts are tracked separately.
 type HealthCounts struct {
 	Active        int `json:"active"`
 	Inactive      int `json:"inactive"`
@@ -43,6 +53,8 @@ type HealthCounts struct {
 	Jobs          int `json:"jobs"`
 }
 
+// WorkerStatus reports the latest attempt, desired and applied generations,
+// retry timing, and observed unit health.
 type WorkerStatus struct {
 	Enabled                    bool         `json:"enabled"`
 	State                      string       `json:"state"`
@@ -76,6 +88,8 @@ type WorkerStatus struct {
 	RecoveryRequired           bool         `json:"recovery_required"`
 }
 
+// Worker owns the background synchronization loop and its publication backend.
+// It serializes recovery and reconciliation across refresh cycles.
 type Worker struct {
 	mu       sync.Mutex
 	status   WorkerStatus
@@ -111,6 +125,8 @@ func StartWorker(ctx context.Context, deps WorkerDependencies) (*Worker, error) 
 	return w, nil
 }
 
+// Snapshot returns a synchronized copy of the current status, computing
+// success age at the time of the call.
 func (w *Worker) Snapshot() WorkerStatus {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -121,6 +137,8 @@ func (w *Worker) Snapshot() WorkerStatus {
 	return s
 }
 
+// Retry queues an unscheduled refresh without blocking. Multiple pending
+// requests coalesce and do not count as scheduled removal confirmations.
 func (w *Worker) Retry() {
 	select {
 	case w.retry <- struct{}{}:
@@ -128,6 +146,8 @@ func (w *Worker) Retry() {
 	}
 }
 
+// Close cancels the worker and waits for the backend close result. If ctx
+// expires, it stops waiting without reversing the cancellation.
 func (w *Worker) Close(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("automount shutdown context is required")

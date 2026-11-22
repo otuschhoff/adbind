@@ -1,3 +1,5 @@
+// Package stats collects request, cache, and domain-controller metrics and
+// exposes service diagnostics through periodic logs and a loopback HTTP observer.
 package stats
 
 import (
@@ -31,21 +33,41 @@ var (
 	ldapCacheMisses atomic.Uint64
 )
 
-func IncDNS()  { dnsRequests.Add(1) }
-func IncKRB()  { krbRequests.Add(1) }
+// IncDNS counts one DNS request for periodic rate reporting.
+func IncDNS() { dnsRequests.Add(1) }
+
+// IncKRB counts one Kerberos request for periodic rate reporting.
+func IncKRB() { krbRequests.Add(1) }
+
+// IncLDAP counts one LDAP request for periodic rate reporting.
 func IncLDAP() { ldapRequests.Add(1) }
 
-func IncDNSCacheHit()   { dnsCacheHits.Add(1) }
-func IncDNSCacheMiss()  { dnsCacheMisses.Add(1) }
-func IncKRBCacheHit()   { krbCacheHits.Add(1) }
-func IncKRBCacheMiss()  { krbCacheMisses.Add(1) }
-func IncLDAPCacheHit()  { ldapCacheHits.Add(1) }
+// IncDNSCacheHit records one DNS hit without changing the request total.
+func IncDNSCacheHit() { dnsCacheHits.Add(1) }
+
+// IncDNSCacheMiss records one DNS miss without changing the request total.
+func IncDNSCacheMiss() { dnsCacheMisses.Add(1) }
+
+// IncKRBCacheHit records one Kerberos hit without changing the request total.
+func IncKRBCacheHit() { krbCacheHits.Add(1) }
+
+// IncKRBCacheMiss records one Kerberos miss without changing the request total.
+func IncKRBCacheMiss() { krbCacheMisses.Add(1) }
+
+// IncLDAPCacheHit records one LDAP hit without changing the request total.
+func IncLDAPCacheHit() { ldapCacheHits.Add(1) }
+
+// IncLDAPCacheMiss records one LDAP miss without changing the request total.
 func IncLDAPCacheMiss() { ldapCacheMisses.Add(1) }
 
+// StartPeriodicStatsLogger logs request rates and cache statistics once a
+// minute, blocking until stop signals.
 func StartPeriodicStatsLogger(stop <-chan struct{}) {
 	StartPeriodicStatsLoggerWithInterval(time.Minute, stop)
 }
 
+// StartPeriodicStatsLoggerWithInterval logs request rates, cache hits and misses,
+// and persisted entry counts until stop signals. A nonpositive interval uses one minute.
 func StartPeriodicStatsLoggerWithInterval(interval time.Duration, stop <-chan struct{}) {
 	if interval <= 0 {
 		interval = time.Minute

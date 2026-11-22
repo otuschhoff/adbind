@@ -14,6 +14,10 @@ func normalizeDomain(domain string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
 }
 
+// WarmupTrustedDomain runs discovery and cross-realm TGT prefetch in parallel
+// and waits for both. LDAP service-ticket prefetch is triggered once per call
+// when both Kerberos and LDAP controllers are known, possibly by a later
+// discovery callback. Failures are logged, not returned.
 func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 	targetDomain = normalizeDomain(targetDomain)
 	if targetDomain == "" {

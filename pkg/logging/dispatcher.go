@@ -1,3 +1,5 @@
+// Package logging routes service diagnostics to local and remote sinks,
+// with bounded queues, versioned events, and per-sink health reporting.
 package logging
 
 import (
@@ -12,8 +14,10 @@ import (
 )
 
 var (
+	// ErrQueueFull means no sink queue accepted the event.
 	ErrQueueFull = errors.New("logging sink queue full")
-	ErrClosed    = errors.New("logging dispatcher closed")
+	// ErrClosed means the dispatcher has begun shutting down.
+	ErrClosed = errors.New("logging dispatcher closed")
 )
 
 // Sink must honor context deadlines where the operating system permits it.
@@ -23,12 +27,14 @@ type Sink interface {
 	Close() error
 }
 
+// SinkSpec names a sink and marks whether it can receive local emergency diagnostics.
 type SinkSpec struct {
 	Name  string
 	Local bool
 	Sink  Sink
 }
 
+// SinkDescription identifies the sink's destination and transport for health reporting.
 type SinkDescription struct {
 	Destination string
 	Transport   string
@@ -40,6 +46,8 @@ type (
 	connectedSink interface{ Connected() bool }
 )
 
+// DispatcherOptions controls event identity, per-sink queue limits, and write
+// retry policy. Zero queue bounds and timings select defaults.
 type DispatcherOptions struct {
 	Instance       string
 	Generation     uint64
@@ -54,6 +62,8 @@ type DispatcherOptions struct {
 	Emergency func(Event)
 }
 
+// SinkHealth reports one worker's queue depth, delivery and loss counters, and
+// connection state when the sink exposes it.
 type SinkHealth struct {
 	Name          string `json:"name"`
 	Local         bool   `json:"local"`
@@ -71,6 +81,8 @@ type SinkHealth struct {
 	Connected     *bool  `json:"connected,omitempty"`
 }
 
+// LoggingHealth combines per-sink status with dispatcher rejection and
+// emergency-drop counters.
 type LoggingHealth struct {
 	Sinks            []SinkHealth `json:"sinks"`
 	EmergencyDropped uint64       `json:"emergency_dropped"`
@@ -78,6 +90,8 @@ type LoggingHealth struct {
 	Closed           bool         `json:"closed"`
 }
 
+// Dispatcher delivers events asynchronously with one bounded queue and worker
+// per sink, so a slow sink does not block callers on I/O.
 type Dispatcher struct {
 	opts       DispatcherOptions
 	generation atomic.Uint64
@@ -123,6 +137,8 @@ func sinkErrorCode(err error) string {
 	}
 }
 
+// NewDispatcher validates queue bounds and sink names before starting workers.
+// It accepts one to eight sinks and requires a local sink if opts.RequireLocal is set.
 func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, error) {
 	if opts.MaxQueueEvents == 0 {
 		opts.MaxQueueEvents = 1024
@@ -251,6 +267,10 @@ func (d *Dispatcher) SetGeneration(generation uint64) error {
 	return nil
 }
 
+// Emit stamps the event with the dispatcher's instance and generation and
+// attempts to enqueue it for every sink. A nil result means at least one
+// queue accepted it, not that any sink completed the write. If all queues
+// reject the event, Emit returns ErrQueueFull.
 func (d *Dispatcher) Emit(event Event) error {
 	d.mu.Lock()
 	if d.closed {
@@ -318,6 +338,7 @@ func (w *sinkWorker) enqueue(record Record) bool {
 	return accepted
 }
 
+// Snapshot copies the current dispatcher and worker health without flushing queues.
 func (d *Dispatcher) Snapshot() LoggingHealth {
 	d.mu.Lock()
 	defer d.mu.Unlock()

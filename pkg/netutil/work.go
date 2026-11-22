@@ -28,6 +28,8 @@ const (
 	UserDBConnectionBytes            int64 = 8 << 20
 )
 
+// Limits sets connection, worker, and reserved-byte caps and the timeouts for
+// I/O, requests, and shutdown. Use [Limits.WithDefaults] for omitted values.
 type Limits struct {
 	MaxConnections  int           `yaml:"max_connections"`
 	MaxWorkers      int           `yaml:"max_workers"`
@@ -37,6 +39,7 @@ type Limits struct {
 	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
 }
 
+// WithDefaults returns a copy with package defaults for nonpositive fields.
 func (limits Limits) WithDefaults() Limits {
 	if limits.MaxConnections <= 0 {
 		limits.MaxConnections = 128
@@ -59,6 +62,9 @@ func (limits Limits) WithDefaults() Limits {
 	return limits
 }
 
+// Work tracks admitted connections and worker reservations through shutdown.
+// Construct it with [NewWork]. Stop cancels Context and closes tracked
+// connections, but callers still have to remove connections and release work.
 type Work struct {
 	Limits              Limits
 	Context             context.Context
@@ -75,11 +81,16 @@ type Work struct {
 	done                chan struct{}
 }
 
+// NewWork creates an empty tracker with defaulted limits and its own
+// cancellable shutdown context.
 func NewWork(limits Limits) *Work {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Work{Limits: limits.WithDefaults(), Context: ctx, cancel: cancel, connections: make(map[net.Conn]struct{}), done: make(chan struct{})}
 }
 
+// Add tracks conn for shutdown if admission is open, capacity remains, and
+// conn is not already tracked. After success, the caller must call [Work.Remove].
+// A rejection does not close conn.
 func (work *Work) Add(conn net.Conn) bool {
 	work.mu.Lock()
 	defer work.mu.Unlock()
@@ -95,6 +106,7 @@ func (work *Work) Add(conn net.Conn) bool {
 	return true
 }
 
+// Remove closes conn, ignoring close errors, and releases its slot if tracked.
 func (work *Work) Remove(conn net.Conn) {
 	conn.Close()
 	work.mu.Lock()
@@ -106,6 +118,9 @@ func (work *Work) Remove(conn net.Conn) {
 	}
 }
 
+// Acquire reserves a worker slot and size bytes without waiting. It returns
+// false after shutdown, for a negative size, or if either limit would be
+// exceeded. Pair each successful call with [Work.Release].
 func (work *Work) Acquire(size int64) bool {
 	work.mu.Lock()
 	defer work.mu.Unlock()
@@ -119,6 +134,8 @@ func (work *Work) Acquire(size int64) bool {
 	return true
 }
 
+// Release frees one worker slot and the bytes reserved by a successful
+// [Work.Acquire] call. Pass the same size exactly once.
 func (work *Work) Release(size int64) {
 	work.mu.Lock()
 	work.workers--
@@ -127,6 +144,9 @@ func (work *Work) Release(size int64) {
 	work.wg.Done()
 }
 
+// Stop rejects new admissions, cancels Context, and closes tracked
+// connections without waiting for connections and workers to drain.
+// It ignores close errors and can be called repeatedly.
 func (work *Work) Stop() {
 	work.stopOnce.Do(func() {
 		work.mu.Lock()
@@ -144,6 +164,8 @@ func (work *Work) Stop() {
 	})
 }
 
+// Wait calls [Work.Stop], then waits for all tracked connections and
+// reservations to drain. It returns an error if the shutdown timeout expires.
 func (work *Work) Wait() error {
 	work.Stop()
 	select {
@@ -161,6 +183,9 @@ func (work *Work) Wait() error {
 	}
 }
 
+// WaitContext calls [Work.Stop], then waits for the tracker to drain or ctx
+// to end, returning ctx.Err if the wait is interrupted. A nil ctx returns an
+// error without stopping work.
 func (work *Work) WaitContext(ctx context.Context) error {
 	if ctx == nil {
 		return fmt.Errorf("work shutdown requires context")
@@ -174,12 +199,16 @@ func (work *Work) WaitContext(ctx context.Context) error {
 	}
 }
 
+// Snapshot returns the current connection count, worker count, and reserved
+// bytes, in that order.
 func (work *Work) Snapshot() (int, int, int64) {
 	work.mu.Lock()
 	defer work.mu.Unlock()
 	return len(work.connections), work.workers, work.bytes
 }
 
+// AdmissionSnapshot records current usage, cumulative rejection counts, and
+// whether admission has stopped. QueueDepth is zero because Work does not queue.
 type AdmissionSnapshot struct {
 	Connections         int    `json:"connections"`
 	Workers             int    `json:"workers"`
@@ -190,6 +219,7 @@ type AdmissionSnapshot struct {
 	Stopped             bool   `json:"stopped"`
 }
 
+// Admission returns a consistent snapshot of usage and rejection counters.
 func (work *Work) Admission() AdmissionSnapshot {
 	work.mu.Lock()
 	defer work.mu.Unlock()

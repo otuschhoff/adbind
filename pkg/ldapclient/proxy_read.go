@@ -13,6 +13,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
+// ProxyCredentialTrustGeneration returns the trust snapshot's hexadecimal
+// fingerprint, or an empty string if the client has no trust snapshot.
 func (c *ADClient) ProxyCredentialTrustGeneration() string {
 	if c == nil || c.trust == nil {
 		return ""
@@ -20,6 +22,8 @@ func (c *ADClient) ProxyCredentialTrustGeneration() string {
 	return fmt.Sprintf("%x", c.trust.Fingerprint())
 }
 
+// ProxyReadReady reports whether bounded proxy reads are enabled and the
+// underlying connection exists and is not closing. It does not probe the DC.
 func (c *ADClient) ProxyReadReady() bool {
 	return c != nil && c.proxySearch && c.conn != nil && !c.conn.IsClosing()
 }
@@ -37,6 +41,9 @@ func (c *ADClient) MachineReadContext(ctx context.Context, request *ldap.SearchR
 	return c.BoundedMachineReadContext(ctx, request, 32<<20)
 }
 
+// BoundedMachineReadContext searches on the existing protected machine
+// connection, with a result budget from 1 byte through 32 MiB. The operation
+// requires ProxyReadReady and does not write persistent object hints.
 func (c *ADClient) BoundedMachineReadContext(ctx context.Context, request *ldap.SearchRequest, maxBytes int) (*ldap.SearchResult, error) {
 	if maxBytes < 1 || maxBytes > 32<<20 {
 		return nil, errors.New("machine read byte bound must be between 1 and 33554432")

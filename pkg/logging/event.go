@@ -8,8 +8,11 @@ import (
 	"unicode/utf8"
 )
 
+// MaxEventBytes limits a serialized JSON event including its trailing newline.
 const MaxEventBytes = 64 << 10
 
+// These stable event IDs identify legacy messages, listener events, queue
+// losses, and sink diagnostics in the structured schema and Windows provider.
 const (
 	EventLegacy   uint32 = 1000
 	EventListener uint32 = 1001
@@ -82,6 +85,9 @@ func safeCode(code string) string {
 	return code
 }
 
+// EncodeEvent validates the event and returns normalized metadata and a
+// newline-terminated JSON record. Text is bounded and screened for sensitive
+// markers; callers must still keep secrets out of events.
 func EncodeEvent(event Event) (Record, error) {
 	return encodeEventLimit(event, MaxEventBytes)
 }

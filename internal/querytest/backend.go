@@ -22,6 +22,8 @@ const (
 	GUID = "12345678-1234-5678-9abc-123456789abc"
 )
 
+// Backend serves in-memory identity fixtures and exposes controls for testing
+// cancellation, read failures, and changes to the identity revision.
 type Backend struct {
 	Context  context.Context
 	Users    []*ldapattr.UserInfo
@@ -32,6 +34,9 @@ type Backend struct {
 	Before   func(context.Context) error
 }
 
+// New creates a single-scope query service for example.test, seeded with two
+// users and two groups. The returned backend lets tests change the fixtures
+// and simulate a revision change during a read.
 func New(t testing.TB) (*identityquery.Service, *Backend) {
 	t.Helper()
 	backend := &Backend{
@@ -115,30 +120,44 @@ func (b *Backend) group(match func(*ldapattr.GroupInfo) bool) (*ldapattr.GroupIn
 	return nil, ldapattr.ErrIdentityNotFound
 }
 
+// GetUserByName returns a copy of the first case-insensitive username match,
+// or ldapattr.ErrIdentityNotFound if no user matches.
 func (b *Backend) GetUserByName(name string) (*ldapattr.UserInfo, error) {
 	return b.user(func(u *ldapattr.UserInfo) bool { return strings.EqualFold(name, u.Username) })
 }
 
+// GetUserByUID returns a copy of the first user with id,
+// or ldapattr.ErrIdentityNotFound if no user matches.
 func (b *Backend) GetUserByUID(id uint32) (*ldapattr.UserInfo, error) {
 	return b.user(func(u *ldapattr.UserInfo) bool { return id == u.UID })
 }
 
+// GetUserBySID returns a copy of the first user with an exact SID match,
+// or ldapattr.ErrIdentityNotFound if no user matches.
 func (b *Backend) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	return b.user(func(u *ldapattr.UserInfo) bool { return sid == u.SID })
 }
 
+// GetGroupByName returns the first case-insensitive group name match, with its
+// member slice copied. A miss returns ldapattr.ErrIdentityNotFound.
 func (b *Backend) GetGroupByName(name string) (*ldapattr.GroupInfo, error) {
 	return b.group(func(g *ldapattr.GroupInfo) bool { return strings.EqualFold(name, g.Name) })
 }
 
+// GetGroupByGID returns the first group with id, with its member slice copied.
+// A miss returns ldapattr.ErrIdentityNotFound.
 func (b *Backend) GetGroupByGID(id uint32) (*ldapattr.GroupInfo, error) {
 	return b.group(func(g *ldapattr.GroupInfo) bool { return id == g.GID })
 }
 
+// GetUserGroups ignores its argument and returns fixed primary and extra GIDs,
+// with the extra GID repeated so callers can exercise deduplication.
 func (b *Backend) GetUserGroups(string) ([]uint32, error) {
 	return []uint32{21001, 21002, 21002}, b.check()
 }
 
+// LookupName matches names case-insensitively, checking users before groups.
+// It returns the SID and type code 1 for a user or 2 for a group.
 func (b *Backend) LookupName(name string) (string, int, error) {
 	if err := b.check(); err != nil {
 		return "", 0, err
@@ -156,6 +175,8 @@ func (b *Backend) LookupName(name string) (string, int, error) {
 	return "", 0, ldapattr.ErrIdentityNotFound
 }
 
+// LookupSID matches SID strings exactly, checking users before groups.
+// It returns the account name and type code 1 for a user or 2 for a group.
 func (b *Backend) LookupSID(sid string) (string, int, error) {
 	if err := b.check(); err != nil {
 		return "", 0, err
@@ -173,14 +194,20 @@ func (b *Backend) LookupSID(sid string) (string, int, error) {
 	return "", 0, ldapattr.ErrIdentityNotFound
 }
 
+// GetUserSIDsBySID returns the seeded Alice SID followed by the primary and
+// extra group SIDs, regardless of the requested SID.
 func (b *Backend) GetUserSIDsBySID(string) ([]string, error) {
 	return []string{SID + "-1000", SID + "-2000", SID + "-2001"}, b.check()
 }
 
+// GetUserAliasSIDsBySID returns the seeded extra group's SID regardless of the
+// requested SID.
 func (b *Backend) GetUserAliasSIDsBySID(string) ([]string, error) {
 	return []string{SID + "-2001"}, b.check()
 }
 
+// NativeAliasSIDs returns the seeded extra group's SID only when members
+// includes Alice's SID. A domain other than SID returns an Unsupported error.
 func (b *Backend) NativeAliasSIDs(domainSID string, members []string) ([]string, error) {
 	if err := b.check(); err != nil {
 		return nil, err
@@ -194,6 +221,8 @@ func (b *Backend) NativeAliasSIDs(domainSID string, members []string) ([]string,
 	return nil, nil
 }
 
+// UIDToSID returns the SID of the first user with id and propagates lookup
+// errors, including ldapattr.ErrIdentityNotFound.
 func (b *Backend) UIDToSID(id uint32) (string, error) {
 	user, err := b.GetUserByUID(id)
 	if err != nil {
@@ -202,6 +231,8 @@ func (b *Backend) UIDToSID(id uint32) (string, error) {
 	return user.SID, nil
 }
 
+// GIDToSID returns the SID of the first group with id and propagates lookup
+// errors, including ldapattr.ErrIdentityNotFound.
 func (b *Backend) GIDToSID(id uint32) (string, error) {
 	group, err := b.GetGroupByGID(id)
 	if err != nil {
@@ -210,6 +241,8 @@ func (b *Backend) GIDToSID(id uint32) (string, error) {
 	return group.SID, nil
 }
 
+// SIDToUID returns the first user's UID for an exact SID match.
+// If no user matches, it returns ldapattr.ErrIdentityNotFound.
 func (b *Backend) SIDToUID(sid string) (uint32, error) {
 	user, err := b.GetUserBySID(sid)
 	if err != nil {
@@ -218,6 +251,8 @@ func (b *Backend) SIDToUID(sid string) (uint32, error) {
 	return user.UID, nil
 }
 
+// SIDToGID returns the first group's GID for an exact SID match.
+// If no group matches, it returns ldapattr.ErrIdentityNotFound.
 func (b *Backend) SIDToGID(sid string) (uint32, error) {
 	group, err := b.group(func(g *ldapattr.GroupInfo) bool { return g.SID == sid })
 	if err != nil {
@@ -226,14 +261,27 @@ func (b *Backend) SIDToGID(sid string) (uint32, error) {
 	return group.GID, nil
 }
 
+// ResolveMemberName always returns an Unsupported error because the fixture
+// does not resolve group member DNs.
 func (b *Backend) ResolveMemberName(string) (string, error) {
 	return "", &identityquery.Error{Code: identityquery.Unsupported, Cause: errors.New("fixture has no DN member lookup")}
 }
+
+// GetNetbiosName returns the fixture's short domain name, EXAMPLE.
 func (b *Backend) GetNetbiosName() (string, error) { return "EXAMPLE", b.check() }
+
+// GetDomainProperties identifies the fixture domain as native-mode Active
+// Directory and leaves all other properties at their zero values.
 func (b *Backend) GetDomainProperties() (identityquery.DomainProperties, error) {
 	return identityquery.DomainProperties{NativeMode: true, ActiveDirectory: true}, b.check()
 }
+
+// GetDomainSID returns the fixed domain SID used to construct fixture
+// account SIDs.
 func (b *Backend) GetDomainSID() (string, error) { return SID, b.check() }
+
+// GetQueryController returns metadata for dc.example.test, including its
+// documentation-range IP address and fixture site, without discovering a DC.
 func (b *Backend) GetQueryController() (identityquery.ControllerInfo, error) {
 	return identityquery.ControllerInfo{
 		Hostname: "dc.example.test", Domain: "example.test", Forest: "example.test",
@@ -241,29 +289,42 @@ func (b *Backend) GetQueryController() (identityquery.ControllerInfo, error) {
 	}, b.check()
 }
 
+// GetComputerSID returns the fixture computer SID regardless of the requested
+// computer name.
 func (b *Backend) GetComputerSID(string) (string, error) {
 	return SID + "-3000", b.check()
 }
 
+// ListUsers returns the fixture's user slice in its stored order without copying it.
 func (b *Backend) ListUsers() ([]*ldapattr.UserInfo, error) {
 	return b.Users, b.check()
 }
 
+// ListGroups returns the fixture's group slice in its stored order without copying it.
 func (b *Backend) ListGroups() ([]*ldapattr.GroupInfo, error) {
 	return b.Groups, b.check()
 }
 
+// ListPOSIXUsers returns the same unfiltered fixture slice as ListUsers.
 func (b *Backend) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
 	return b.ListUsers()
 }
 
+// ListPOSIXGroups returns the same unfiltered fixture slice as ListGroups.
 func (b *Backend) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 	return b.ListGroups()
 }
 
-func (b *Backend) CompletePOSIXUsers() ([]*ldapattr.UserInfo, error)   { return b.ListUsers() }
+// CompletePOSIXUsers returns all fixture users through ListUsers without
+// filtering or pagination.
+func (b *Backend) CompletePOSIXUsers() ([]*ldapattr.UserInfo, error) { return b.ListUsers() }
+
+// CompletePOSIXGroups returns all fixture groups through ListGroups without
+// filtering or pagination.
 func (b *Backend) CompletePOSIXGroups() ([]*ldapattr.GroupInfo, error) { return b.ListGroups() }
 
+// Borrow adapts an existing service to identityquery.Borrow. It calls the reader
+// with the supplied context and returns its error without managing the service's lifetime.
 func Borrow(service *identityquery.Service) identityquery.Borrow {
 	return func(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
 		return read(ctx, service)

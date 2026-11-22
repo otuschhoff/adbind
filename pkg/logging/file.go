@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+// FileOptions configures the active path, rotation size, and archive retention.
+// Zero MaxBytes and MaxRetainedFiles use 10 MiB and seven files; nil Compress enables gzip.
 type FileOptions struct {
 	Path string
 	// FamilyPath is the unsuffixed path for timestamped active files. All runs
@@ -43,6 +45,9 @@ type archive struct {
 	path     string
 }
 
+// OpenFileSink checks that the log path is canonical and absolute, prepares
+// its private directory, and acquires the log family's ownership lock before
+// recovering rotation state and opening the active file.
 func OpenFileSink(opts FileOptions) (_ *FileSink, err error) {
 	if opts.MaxBytes == 0 {
 		opts.MaxBytes = 10 << 20
@@ -507,6 +512,8 @@ func (s *FileSink) Write(ctx context.Context, record Record) error {
 	return err
 }
 
+// Close syncs and closes the active file and releases the ownership lock.
+// Subsequent calls do nothing.
 func (s *FileSink) Close() error {
 	if s.closed {
 		return nil

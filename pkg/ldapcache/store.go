@@ -1,3 +1,5 @@
+// Package ldapcache stores persistent LDAP object hints separately from
+// authorization-scoped query snapshots, which are kept only in memory.
 package ldapcache
 
 import (
@@ -22,6 +24,7 @@ const (
 	ldapIndexPrefix  = "ldap:idx:v2:"
 )
 
+// Default lifetime and minimum accepted limits for LDAP cache policies.
 const (
 	RecordTTL      = 5 * time.Minute
 	MinTTL         = time.Second
@@ -30,6 +33,8 @@ const (
 	MinRecordBytes = 1024
 )
 
+// Policy bounds the lifetime and storage of cached LDAP data.
+// A zero field selects its default when the policy is normalized.
 type Policy struct {
 	TTL                                  time.Duration
 	MaxEntries, MaxBytes, MaxRecordBytes int
@@ -37,12 +42,15 @@ type Policy struct {
 
 var cachePolicy atomic.Pointer[Policy]
 
+// DefaultPolicy returns the built-in limits, independent of process configuration.
 func DefaultPolicy() Policy {
 	return Policy{
 		TTL: RecordTTL, MaxEntries: 10000, MaxBytes: 64 << 20, MaxRecordBytes: 1 << 20,
 	}
 }
 
+// CurrentPolicy returns the active persistent-cache policy, or DefaultPolicy
+// if no policy has been configured.
 func CurrentPolicy() Policy {
 	if policy := cachePolicy.Load(); policy != nil {
 		return *policy
@@ -50,6 +58,8 @@ func CurrentPolicy() Policy {
 	return DefaultPolicy()
 }
 
+// ConfigurePolicy normalizes and sets the process-wide persistent-cache policy
+// and advances the query revision. An invalid policy leaves both unchanged.
 func ConfigurePolicy(policy Policy) error {
 	policy, err := NormalizePolicy(policy)
 	if err != nil {
@@ -60,6 +70,8 @@ func ConfigurePolicy(policy Policy) error {
 	return nil
 }
 
+// NormalizePolicy fills zero fields from DefaultPolicy and rejects limits below
+// the supported minimums or a per-record byte limit larger than the total.
 func NormalizePolicy(policy Policy) (Policy, error) {
 	defaults := DefaultPolicy()
 	if policy.TTL == 0 {
@@ -80,6 +92,8 @@ func NormalizePolicy(policy Policy) (Policy, error) {
 	return policy, nil
 }
 
+// DomainForDN joins the lowercase DC components of dn with dots.
+// It returns an empty string for an invalid DN or one with no DC components.
 func DomainForDN(dn string) string {
 	parsed, err := ldap.ParseDN(dn)
 	if err != nil {
@@ -115,6 +129,8 @@ func debugf(format string, args ...any) {
 	}
 }
 
+// ObjectRecord is the persisted state of a directory object, including
+// attribute expiry and values that vary by domain controller.
 type ObjectRecord struct {
 	AttributeExpiry map[string]time.Time           `json:"attribute_expiry,omitempty"`
 	Version         int                            `json:"version"`
@@ -235,6 +251,8 @@ func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefi
 	})
 }
 
+// SaveEntries attempts to cache each entry independently and does not report
+// persistence failures. Use SaveProjectedEntries when the batch must be atomic.
 func SaveEntries(dc string, entries []*ldap.Entry) {
 	for _, entry := range entries {
 		SaveEntry(dc, entry)
@@ -265,6 +283,9 @@ func SaveEntry(dc string, entry *ldap.Entry) {
 	_ = SaveProjectedEntry(dc, entry, nil)
 }
 
+// SaveProjectedEntry persists an observation of one object and returns any
+// write error. The projection lets the cache discard stale values for requested
+// attributes missing from the observation.
 func SaveProjectedEntry(dc string, entry *ldap.Entry, projection []string) error {
 	return SaveProjectedEntries(dc, []*ldap.Entry{entry}, projection)
 }
@@ -298,6 +319,9 @@ func clearProjectedAttributes(record *ObjectRecord, dc string, projection []stri
 	}
 }
 
+// SaveProjectedEntries persists observations and enforces cache limits in one
+// transaction. An empty projection merges observations without clearing
+// unreturned attributes. It returns persist.ErrUnavailable if there is no store.
 func SaveProjectedEntries(dc string, entries []*ldap.Entry, projection []string) (err error) {
 	defer func() { persist.ReportFailure(persist.LDAPObject, persist.Write, err) }()
 	defer InvalidateQueries()
@@ -518,6 +542,8 @@ func deleteRecordIndexes(tx *persist.Transaction, record ObjectRecord) error {
 	return nil
 }
 
+// DeleteRecord removes the persisted object and its index entries in one
+// transaction, returning any persistence failure.
 func DeleteRecord(dn string) error {
 	return DeleteRecords([]string{dn})
 }
@@ -550,6 +576,8 @@ func DeleteRecords(dns []string) (err error) {
 	})
 }
 
+// FindDN returns a case-insensitive index hint rechecked against the cached
+// object. It returns an empty string on a miss or persistence error.
 func FindDN(domain, attribute, value string) string {
 	dn, _ := FindDNWithError(domain, attribute, value)
 	return dn

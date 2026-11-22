@@ -8,11 +8,17 @@ import (
 	"testing"
 )
 
+// TraceIO describes one successful synthetic read or write. Operation must
+// be "read" or "write", and Data contains the bytes transferred.
 type TraceIO struct {
 	Operation string
 	Data      []byte
 }
 
+// WriteSyntheticStrace writes records in order to a file in the test's
+// temporary directory and returns its path. Each record uses descriptor 3
+// and octal-escaped bytes. It fails the test on an invalid operation or
+// file write error.
 func WriteSyntheticStrace(t testing.TB, records ...TraceIO) string {
 	t.Helper()
 	var trace strings.Builder

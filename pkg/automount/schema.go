@@ -23,18 +23,24 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldappolicy"
 )
 
+// Snapshot limits bound the number of directory objects and the bytes accepted
+// for an entire sync snapshot or an individual attribute value.
 const (
 	MaxObjects       = 10000
 	MaxSnapshotBytes = 32 << 20
 	MaxValueBytes    = 64 << 10
 )
 
+// Directory decoding errors distinguish invalid schema from objects outside
+// the selected hierarchy and data that exceeds resource limits.
 var (
 	ErrSchema = errors.New("invalid automount directory schema")
 	ErrScope  = errors.New("automount object is outside the selected hierarchy")
 	ErrLimit  = errors.New("automount snapshot resource limit exceeded")
 )
 
+// Entry holds a directory entry's identity, change sequence, and raw map key
+// and information string. It has not yet been checked against Sun map grammar.
 type Entry struct {
 	DN          string
 	GUID        [16]byte
@@ -43,6 +49,8 @@ type Entry struct {
 	Information string
 }
 
+// Map groups the entries of a decoded directory map with its directory
+// identity and change sequence.
 type Map struct {
 	DN      string
 	GUID    [16]byte

@@ -23,6 +23,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
+// Name and Root identify the InfoPipe service on D-Bus. Name is claimed
+// without queuing; Root is the base path for its identity objects.
 const (
 	Name                           = "org.freedesktop.sssd.infopipe"
 	Root           dbus.ObjectPath = "/org/freedesktop/sssd/infopipe"
@@ -30,6 +32,9 @@ const (
 	introspectable                 = "org.freedesktop.DBus.Introspectable"
 )
 
+// Options selects the local bus, SSSD compatibility profile, typed query
+// provider, and caller policy. Work optionally shares admission capacity with
+// other services; the InfoPipe-specific limits still apply.
 type Options struct {
 	Socket, Profile string
 	Borrow          identityquery.Borrow
@@ -37,6 +42,9 @@ type Options struct {
 	Limits          netutil.Limits
 	Work            *netutil.Work
 }
+
+// Service owns the InfoPipe bus connection and dispatches admitted read-only
+// calls under the configured Unix UID policy.
 type Service struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -60,6 +68,9 @@ type rejectedCall struct {
 	sender string
 	serial uint32
 }
+
+// Status reports whether the service is connected and owns its bus name,
+// along with caller denials and local admission usage.
 type Status struct {
 	Name          string                    `json:"name"`
 	Connected     bool                      `json:"connected"`
@@ -67,6 +78,9 @@ type Status struct {
 	Admission     netutil.AdmissionSnapshot `json:"admission"`
 }
 
+// Start connects to the configured absolute Unix socket, authenticates with
+// the process UID, and claims Name. It returns an error if it cannot become
+// the primary owner. Canceling ctx begins shutdown.
 func Start(ctx context.Context, opts Options) (*Service, error) {
 	if ctx == nil || opts.Borrow == nil {
 		return nil, errors.New("InfoPipe requires lifecycle and typed query generation")
@@ -138,11 +152,18 @@ func Start(ctx context.Context, opts Options) (*Service, error) {
 	return s, nil
 }
 
+// Done closes after the bus connection and rejection loop stop. Use Close to
+// also wait for admitted calls to drain.
 func (s *Service) Done() <-chan struct{} { return s.done }
+
+// Snapshot reads the current connection, authorization, and local admission
+// status without contacting the bus.
 func (s *Service) Snapshot() Status {
 	return Status{Name: Name, Connected: s.owned.Load() && s.ctx.Err() == nil && s.conn.Connected(), AccessDenials: s.denials.Load(), Admission: s.local.Admission()}
 }
 
+// Close stops admission and closes the bus connection once, then waits for
+// shutdown and in-flight calls within ctx and the configured shutdown timeout.
 func (s *Service) Close(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("InfoPipe shutdown requires context")
@@ -224,17 +245,41 @@ func (s *Service) rejectLoop() {
 		}
 	}
 }
+
+// LookupObject routes every path to the service so it can authorize the caller
+// before resolving the object.
 func (s *Service) LookupObject(dbus.ObjectPath) (dbus.ServerObject, bool) { return s, true }
-func (s *Service) LookupInterface(string) (dbus.Interface, bool)          { return s, true }
-func (s *Service) LookupMethod(string) (dbus.Method, bool)                { return s, true }
-func (s *Service) NumArguments() int                                      { return 0 }
-func (s *Service) NumReturns() int                                        { return 0 }
-func (s *Service) ArgumentValue(int) any                                  { return nil }
-func (s *Service) ReturnValue(int) any                                    { return nil }
+
+// LookupInterface defers interface selection to the authenticated dispatcher.
+func (s *Service) LookupInterface(string) (dbus.Interface, bool) { return s, true }
+
+// LookupMethod routes every method name to the same dispatcher, which checks
+// the allowlist after caller authorization.
+func (s *Service) LookupMethod(string) (dbus.Method, bool) { return s, true }
+
+// NumArguments reports zero reflected arguments because DecodeArguments
+// supplies the original D-Bus message instead.
+func (s *Service) NumArguments() int { return 0 }
+
+// NumReturns reports zero reflected return values because Call sends its own
+// reply for admitted requests.
+func (s *Service) NumReturns() int { return 0 }
+
+// ArgumentValue returns nil because the dispatcher has no reflected arguments.
+func (s *Service) ArgumentValue(int) any { return nil }
+
+// ReturnValue returns nil because replies are not produced by reflection.
+func (s *Service) ReturnValue(int) any { return nil }
+
+// DecodeArguments passes the original D-Bus message to Call so it can check
+// admission and authenticate the sender before interpreting the body.
 func (s *Service) DecodeArguments(_ *dbus.Conn, _ string, msg *dbus.Message, _ []any) ([]any, error) {
 	return []any{msg}, nil
 }
 
+// Call accepts one admitted D-Bus message, resolves and authorizes its sender's
+// Unix UID, and dispatches the request. For admitted messages it writes any
+// requested reply before releasing admission and returns no values to godbus.
 func (s *Service) Call(args ...any) (result []any, err error) {
 	if len(args) != 1 {
 		return nil, dbusError("InvalidArgs", "InfoPipe requires one authenticated message")

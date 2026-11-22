@@ -12,6 +12,9 @@ func openRegularInput(path string) (*os.File, error) {
 	return windowsplatform.OpenRegularFile(path)
 }
 
+// OpenPrivateInput opens a local file for reading after checking for reparse
+// points and enforcing Windows owner and access-control rules. The caller
+// must close the returned file.
 func OpenPrivateInput(path string) (*os.File, error) {
 	return keytab.OpenPrivateInput(path)
 }
@@ -32,10 +35,14 @@ func openRootPrivateInput(string) (*os.File, error) {
 	return nil, errors.New("Unix root-owned private-file access is unavailable on Windows")
 }
 
+// ValidateRootControlledParents always returns an error on Windows because
+// Unix root-controlled directory validation is unavailable.
 func ValidateRootControlledParents(string) error {
 	return errors.New("Unix root-controlled join metadata is unavailable on Windows")
 }
 
+// ValidateOwnedParents always returns an error on Windows because Unix
+// directory ownership validation is unavailable.
 func ValidateOwnedParents(string) error {
 	return errors.New("Unix directory ownership validation is unavailable on Windows")
 }

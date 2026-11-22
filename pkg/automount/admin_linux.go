@@ -13,6 +13,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// LivePlanResult compares a desired generation with the installed manifest,
+// including busy targets and whether removals require confirmation.
 type LivePlanResult struct {
 	DesiredHash                 string   `json:"desired_hash"`
 	AppliedHash                 string   `json:"applied_hash"`
@@ -76,6 +78,8 @@ func openInspectionPublisher(ctx context.Context, paths publisherPaths) (_ *Publ
 	return p, nil
 }
 
+// LivePlan checks a generation against the root user's live host state without
+// acquiring the publication lock, modifying artifacts, or recovering a journal.
 func LivePlan(ctx context.Context, g *Generation) (LivePlanResult, error) {
 	if os.Geteuid() != 0 {
 		return LivePlanResult{}, errors.New("live automount planning requires root")

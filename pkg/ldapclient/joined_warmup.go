@@ -10,6 +10,9 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
+// WarmupJoinedDomainLDAPTickets starts background discovery and service-ticket
+// prefetch for LDAP-capable controllers in the joined domain. It skips
+// prefetch when the domain, keytab, or principal is missing.
 func (c *ADClient) WarmupJoinedDomainLDAPTickets() {
 	joinedDomain := normalizeDomain(c.dnsDomain)
 	if joinedDomain == "" {

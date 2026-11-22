@@ -9,8 +9,8 @@ import (
 	"os/exec"
 )
 
-// The initial runtime qualification requires the host mount namespace.
-// Namespace-remapped service installations need separate live qualification.
+// CheckRuntimeAuthority requires root in the host mount namespace, an
+// installed systemd verifier, and a readable systemd manager inventory.
 func CheckRuntimeAuthority(ctx context.Context) error {
 	if os.Geteuid() != 0 {
 		return errors.New("automount sync requires explicit root authority")

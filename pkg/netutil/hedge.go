@@ -8,11 +8,14 @@ import (
 	"github.com/otuschhoff/adbind/ad/readrace"
 )
 
+// HedgeResult records how many attempts started and, on success, the winning
+// value, which belongs to the caller.
 type HedgeResult[T any] struct {
 	Value    T
 	Attempts int
 }
 
+// ErrReadAttemptTimeout marks cancellation caused by a read attempt's own deadline.
 var ErrReadAttemptTimeout = errors.New("read attempt deadline exceeded")
 
 // Hedge launches at most two admitted attempts, joining cancellation before

@@ -13,6 +13,8 @@ func newGSSAPITicketClient(value *client.Client, ticket messages.Ticket, key typ
 	return krb5.NewGSSAPIClient(value, ticket, key, debug)
 }
 
+// NewGSSAPITicketClient creates a GSSAPI bind context using an already acquired
+// service ticket and its session key instead of fetching credentials.
 func NewGSSAPITicketClient(value *client.Client, ticket messages.Ticket, key types.EncryptionKey, debug bool) *gssapiTicketClient {
 	return newGSSAPITicketClient(value, ticket, key, debug)
 }

@@ -7,6 +7,8 @@ import (
 	"io"
 )
 
+// SSSD NSS framing uses a fixed header included in the total packet byte limit.
+// SSSDNSSVersion is the wire version, independent of the client release.
 const (
 	SSSDHeaderSize = 16
 	SSSDMaxPacket  = 128 << 10
@@ -34,8 +36,10 @@ var sssdProfiles = []SSSDProfile{
 	{"debian12-i386", "i386", "2.8.2", true, false},
 }
 
+// SSSDProfiles returns a copy of the registered NSS/idmap client profiles.
 func SSSDProfiles() []SSSDProfile { return append([]SSSDProfile(nil), sssdProfiles...) }
 
+// SSSDProfileByID selects a registered client build by exact ID.
 func SSSDProfileByID(id string) (SSSDProfile, error) {
 	for _, profile := range sssdProfiles {
 		if profile.id == id {
@@ -45,9 +49,14 @@ func SSSDProfileByID(id string) (SSSDProfile, error) {
 	return SSSDProfile{}, fmt.Errorf("unknown SSSD NSS profile %q", id)
 }
 
-func (p SSSDProfile) ID() string        { return p.id }
+// ID returns the registry key for the pinned client build.
+func (p SSSDProfile) ID() string { return p.id }
+
+// ClientABI returns the client architecture, independent of packet layout.
 func (p SSSDProfile) ClientABI() string { return p.clientABI }
-func (p SSSDProfile) Version() string   { return p.version }
+
+// Version returns the pinned SSSD release, not the NSS wire version.
+func (p SSSDProfile) Version() string { return p.version }
 
 var sssdCommands = map[uint32]string{
 	0x001: "GET_VERSION",
@@ -72,6 +81,8 @@ var sssdCommands = map[uint32]string{
 	0x130: "GET_SUBID_RANGES",
 }
 
+// Command names a wire command if it is defined for the pinned client,
+// accounting for version-specific typed idmap commands.
 func (p SSSDProfile) Command(raw uint32) (string, bool) {
 	if (raw == 0x11a || raw == 0x11b) && !p.typedOrig ||
 		(raw == 0x11c || raw == 0x11d) && !p.typedSIDName {
@@ -81,11 +92,13 @@ func (p SSSDProfile) Command(raw uint32) (string, bool) {
 	return name, ok
 }
 
+// SSSDRequest holds the wire command and the uninterpreted packet body.
 type SSSDRequest struct {
 	Command uint32
 	Body    []byte
 }
 
+// Clear zeroes the body bytes and resets the request. A nil receiver is allowed.
 func (r *SSSDRequest) Clear() {
 	if r != nil {
 		clear(r.Body)
@@ -93,6 +106,8 @@ func (r *SSSDRequest) Clear() {
 	}
 }
 
+// ReadRequest reads one bounded little-endian packet for a registered profile.
+// It requires zero reserved header fields and leaves command validation to the caller.
 func (p SSSDProfile) ReadRequest(reader io.Reader) (*SSSDRequest, error) {
 	registered, err := SSSDProfileByID(p.id)
 	if err != nil || registered != p {
@@ -120,6 +135,8 @@ func (p SSSDProfile) ReadRequest(reader io.Reader) (*SSSDRequest, error) {
 	return request, nil
 }
 
+// MarshalSSSDResponse encodes the supplied command and status in a bounded
+// little-endian packet. A nonzero status requires an empty body.
 func MarshalSSSDResponse(command, status uint32, body []byte) ([]byte, error) {
 	if len(body) > SSSDMaxPacket-SSSDHeaderSize {
 		return nil, errors.New("SSSD response exceeds packet limit")

@@ -19,12 +19,17 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
+// MaxMountPairs bounds the compiled targets, each rendered as a mount and an
+// automount unit.
 const MaxMountPairs = 10000
 
+// Provenance identifies the directory map, entry, and key that supplied a record.
 type Provenance struct {
 	MapDN, EntryDN, Key string
 }
 
+// Mount describes one validated target and source with resolved options and
+// timeouts. It retains both mount-entry and master-entry provenance.
 type Mount struct {
 	Where, What, Type         string
 	Options                   []Option
@@ -32,6 +37,9 @@ type Mount struct {
 	Source, MasterSource      Provenance
 }
 
+// Compilation holds the validated mounts, unreferenced map names, and
+// fingerprints tying the result to its directory snapshot and source.
+// Do not modify it before passing it to Render, which verifies its seal.
 type Compilation struct {
 	Mounts       []Mount
 	Unreferenced []string
@@ -45,6 +53,8 @@ type Compilation struct {
 // CredentialsVerifier verifies metadata only; it must not read credential data.
 type CredentialsVerifier func(context.Context, string) error
 
+// Compiler applies a frozen synchronization policy and protected-path set
+// when compiling directory snapshots and rendering systemd units.
 type Compiler struct {
 	policy      config.EffectiveAutomountSync
 	protected   []string

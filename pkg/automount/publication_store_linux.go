@@ -27,6 +27,8 @@ type publisherPaths struct {
 	existing                             bool
 }
 
+// Publisher holds the exclusive lease and durable ownership state for
+// staging, publishing, and recovering systemd unit files and boot links.
 type Publisher struct {
 	mu                              sync.Mutex
 	paths                           publisherPaths

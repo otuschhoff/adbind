@@ -6,17 +6,25 @@ import (
 )
 
 const (
-	DefaultEventSource   = "adbind"
-	EventLogChannel      = "Application"
+	// DefaultEventSource is used when the caller leaves the source name empty.
+	DefaultEventSource = "adbind"
+	// EventLogChannel is the Windows channel used for all supported sources.
+	EventLogChannel = "Application"
+	// EventLogMessageLimit caps JSON size to leave room for UTF-16 and native record overhead.
 	EventLogMessageLimit = 24 << 10
 )
 
+// ErrEventLogUnsupported is returned by Event Log operations on non-Windows platforms.
 var ErrEventLogUnsupported = errors.New("Windows Event Log is unsupported on this platform")
 
+// EventLogOptions selects a pre-provisioned source in the Application channel.
+// An empty source uses DefaultEventSource.
 type EventLogOptions struct {
 	Source string
 }
 
+// EventLogSourceInfo describes a validated source registration and its channel's
+// capacity and retention policy.
 type EventLogSourceInfo struct {
 	Source           string   `json:"source"`
 	Channel          string   `json:"channel"`

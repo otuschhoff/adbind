@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 )
 
+// Map processing errors distinguish malformed Sun input from unsupported
+// constructs, policy violations, invalid references, and conflicting targets.
 var (
 	ErrSyntax      = errors.New("invalid Sun map syntax")
 	ErrUnsupported = errors.New("unsupported automount construct")
@@ -35,11 +37,15 @@ type Token struct {
 	Quoted     bool
 }
 
+// Option preserves whether an equals sign supplied a value, distinguishing
+// an argument-less flag from an explicitly empty value.
 type Option struct {
 	Name, Value string
 	HasValue    bool
 }
 
+// MasterRecord holds a parsed map reference and inherited options.
+// A nil IdleTimeout means the master entry did not specify an override.
 type MasterRecord struct {
 	DN          string
 	Reference   Token
@@ -47,6 +53,7 @@ type MasterRecord struct {
 	IdleTimeout *time.Duration
 }
 
+// MountRecord holds a single location token and any entry-level mount options.
 type MountRecord struct {
 	DN       string
 	Options  []Option
@@ -253,6 +260,9 @@ func containsOption(value string, names ...string) bool {
 	return false
 }
 
+// ParseMaster parses a Sun master entry's map reference and options.
+// It accepts --timeout=SECONDS from 0 to 86400 and leaves reference resolution
+// to the compiler.
 func ParseMaster(dn, value string) (*MasterRecord, error) {
 	tokens, err := Lex(dn, value)
 	if err != nil {
@@ -299,6 +309,8 @@ func ParseMaster(dn, value string) (*MasterRecord, error) {
 	return record, nil
 }
 
+// ParseMount parses optional leading mount options and one location token.
+// It rejects multiple locations and offsets without resolving the location.
 func ParseMount(dn, value string) (*MountRecord, error) {
 	tokens, err := Lex(dn, value)
 	if err != nil {

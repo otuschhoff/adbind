@@ -1,3 +1,4 @@
+// Package ldaptest provides loopback LDAP and Kerberos fixtures and LDAP response encoders for tests.
 package ldaptest
 
 import (
@@ -41,11 +42,19 @@ type Machine struct {
 	serviceKey   types.EncryptionKey
 }
 
+// StartMachine starts the machine fixture with 127.0.0.1 as its LDAP URL
+// and certificate host. See [StartMachineHost] for the keytab and handler contracts.
 func StartMachine(t testing.TB, kt *keytab.Keytab, handler func(*ber.Packet, string) []byte) *Machine {
 	t.Helper()
 	return StartMachineHost(t, kt, "127.0.0.1", handler)
 }
 
+// StartMachineHost starts loopback KDC and LDAP fixtures and registers test
+// cleanup. Host selects the LDAP URL and certificate name, not the bind address.
+// The keytab must contain the MACHINE$ key for EXAMPLE.TEST (KVNO 1, enctype 18);
+// setup failures fail the test. The handler receives the connection's current
+// identity (empty before bind) and may return nil to send no reply. It may be
+// called concurrently for different connections.
 func StartMachineHost(t testing.TB, kt *keytab.Keytab, host string, handler func(*ber.Packet, string) []byte) *Machine {
 	t.Helper()
 	m := &Machine{serviceKey: types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{19}, 32)}}

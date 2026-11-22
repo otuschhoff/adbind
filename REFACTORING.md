@@ -2768,6 +2768,14 @@ from 7,008 to 6,805 on Windows amd64. Both totals still include 18
 module-directive findings. Go token comparison confirmed that the code
 and directives did not change.
 
+The next documentation-only batch cleared 512 source findings on Linux
+amd64 and 515 on Windows amd64 across 18 root packages. Under the unchanged
+uncapped policy, source findings fell from 8,171 to 7,659 on Linux and from
+6,787 to 6,272 on Windows. The scanner also reported the existing root SDK
+replacement with varying duplicate counts; it was not credited toward the
+reduction. Go token comparison confirmed that code and directives did not
+change.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

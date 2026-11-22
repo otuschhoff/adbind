@@ -1,3 +1,5 @@
+// Package ldapattr validates LDAP attributes and converts directory entries
+// into application identity records.
 package ldapattr
 
 import (
@@ -9,6 +11,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
+// MaxPOSIXID excludes the reserved all-ones UID or GID.
 const MaxPOSIXID uint32 = 1<<32 - 2
 
 // IsSecurityEnabledGroupType reports whether a valid groupType has the security bit set.
@@ -39,6 +42,7 @@ func GroupTypeSecurityEnabled(raw string) (bool, error) {
 	return bits&0x80000000 != 0, nil
 }
 
+// These errors classify mapping and identity lookup failures without including LDAP values.
 var (
 	ErrMissingMapping   = errors.New("missing POSIX mapping")
 	ErrInvalidMapping   = errors.New("invalid identity mapping")
@@ -89,6 +93,7 @@ func RangedAttributeBase(description string) (string, bool) {
 	return name, false
 }
 
+// ValidatePOSIXID rejects root and out-of-range IDs with an attribute-specific MappingError.
 func ValidatePOSIXID(id uint32, attribute string) error {
 	if id == 0 || id > MaxPOSIXID {
 		return &MappingError{attribute, ErrInvalidMapping}
@@ -135,6 +140,8 @@ func UniqueAttributeDescription(entry *ldap.Entry, attribute string) (*ldap.Entr
 	return selected, nil
 }
 
+// SingleAttribute requires one nonempty value across case-insensitive exact
+// descriptions. It uses raw bytes as a string when decoded values are absent.
 func SingleAttribute(entry *ldap.Entry, attribute string) (string, error) {
 	if entry == nil {
 		return "", &MappingError{attribute, ErrInvalidMapping}
@@ -160,6 +167,7 @@ func SingleAttribute(entry *ldap.Entry, attribute string) (string, error) {
 	return values[0], nil
 }
 
+// POSIXID reads a single decimal attribute and validates it as a non-root Unix ID.
 func POSIXID(entry *ldap.Entry, attribute string) (uint32, error) {
 	raw, err := SingleAttribute(entry, attribute)
 	if err != nil {
@@ -168,6 +176,7 @@ func POSIXID(entry *ldap.Entry, attribute string) (uint32, error) {
 	return ParsePOSIXID(raw, attribute)
 }
 
+// SingleEntry distinguishes an empty result from ambiguity and rejects a nil entry.
 func SingleEntry(entries []*ldap.Entry, attribute string) (*ldap.Entry, error) {
 	if len(entries) == 0 {
 		return nil, &MappingError{attribute, ErrIdentityNotFound}
@@ -194,6 +203,8 @@ func EntryFromResult(result *ldap.SearchResult, attribute string) (*ldap.Entry, 
 	return SingleEntry(result.Entries, attribute)
 }
 
+// SameIdentity requires matching parsed DNs and, when both SIDs are
+// present, matching SIDs. A malformed SID is an error even if the other is absent.
 func SameIdentity(entry, other *ldap.Entry, attribute string) error {
 	if entry == nil || other == nil {
 		return &MappingError{attribute, ErrInvalidMapping}
@@ -247,6 +258,7 @@ func CanonicalSID(raw string) (string, error) {
 	return raw, nil
 }
 
+// EntrySID reads exactly one objectSid and returns its canonical text form.
 func EntrySID(entry *ldap.Entry) (string, error) {
 	raw, err := SingleAttribute(entry, "objectSid")
 	if err != nil {

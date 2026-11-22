@@ -15,6 +15,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
+// Limits bound key projections, names and aliases, and individual key encodings.
 const (
 	MaxRecords     = 4096
 	MaxBytes       = 512 << 10
@@ -27,17 +28,20 @@ const (
 	valueOverhead  = 32
 )
 
+// Validation distinguishes malformed projections from those that exceed a bound.
 var (
 	ErrInvalid  = errors.New("invalid SSH public key projection")
 	ErrTooLarge = errors.New("SSH public key projection exceeds bounds")
 )
 
+// Record holds a user or host name, its aliases, and SSH wire-format public keys.
 type Record struct {
 	Name    string
 	Aliases []string
 	Keys    [][]byte
 }
 
+// AccountedBytes includes name, alias, and key lengths plus fixed overhead.
 func (r Record) AccountedBytes() int {
 	size := len(r.Name) + recordOverhead + valueOverhead
 	for _, alias := range r.Aliases {
@@ -49,11 +53,15 @@ func (r Record) AccountedBytes() int {
 	return size
 }
 
+// ValidName checks that a projection identifier is bounded UTF-8 without
+// whitespace, control characters, or reserved separators.
 func ValidName(name string) bool {
 	return name != "" && len(name) <= MaxName && utf8.ValidString(name) && strings.TrimSpace(name) == name &&
 		!strings.ContainsAny(name, "\\/@,") && !strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) })
 }
 
+// ValidHost accepts unscoped IP addresses and host names whose labels meet
+// the projection's length and character rules.
 func ValidHost(name string) bool {
 	if !ValidName(name) {
 		return false
@@ -78,6 +86,7 @@ func ValidHost(name string) bool {
 	return true
 }
 
+// ValidateHosts applies Validate and requires host syntax for names and aliases.
 func ValidateHosts(records []Record) ([]Record, error) {
 	result, err := Validate(records)
 	if err != nil {
@@ -113,6 +122,9 @@ func Parse(text string) ([]byte, error) {
 	return data, nil
 }
 
+// Validate returns a sorted projection with independent alias and key slices.
+// It rejects overlapping names and aliases, duplicate keys within a record,
+// and projections that exceed any limit.
 func Validate(records []Record) ([]Record, error) {
 	if len(records) > MaxRecords {
 		return nil, ErrTooLarge

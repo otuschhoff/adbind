@@ -1,3 +1,5 @@
+// Package ldapquery executes LDAP searches and converts the results into
+// application identity records.
 package ldapquery
 
 import (
@@ -22,6 +24,7 @@ type Searcher interface {
 	Search(searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error)
 }
 
+// ContextSearcher is the optional search capability used to propagate request contexts.
 type ContextSearcher interface {
 	SearchContext(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)
 }
@@ -39,6 +42,8 @@ func (searcher scopedSearcher) SearchContext(ctx context.Context, request *ldap.
 	return searcher.searcher.SearchContext(ctx, request)
 }
 
+// WithContext returns a copy scoped to ctx without replacing the underlying
+// searcher. Only a ContextSearcher receives ctx in its search call.
 func (qe *QueryExecutor) WithContext(ctx context.Context) *QueryExecutor {
 	copy := *qe
 	copy.ctx = ctx
@@ -82,6 +87,8 @@ type dcNameProvider interface {
 	DCName() string
 }
 
+// WithSearcher returns a copy with the supplied searcher and unchanged query
+// settings, including the controller name used for metrics.
 func (qe *QueryExecutor) WithSearcher(searcher Searcher) *QueryExecutor {
 	copy := *qe
 	copy.searcher = searcher
@@ -99,10 +106,12 @@ type DefaultEntryConverter struct {
 	homeDirBasePath string
 }
 
+// UserFromEntry applies the configured fallback home-directory base when converting a user.
 func (d *DefaultEntryConverter) UserFromEntry(entry *ldap.Entry) (*ldapattr.UserInfo, error) {
 	return ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.homeDirBasePath)
 }
 
+// GroupFromEntry applies the standard LDAP group mapping without user-specific defaults.
 func (d *DefaultEntryConverter) GroupFromEntry(entry *ldap.Entry) (*ldapattr.GroupInfo, error) {
 	return ldapattr.EntryToGroupInfo(entry)
 }

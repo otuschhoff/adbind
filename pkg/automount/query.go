@@ -11,6 +11,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )
 
+// QuerySession is a protected session that can enforce a response byte cap
+// on each LDAP search used for query projection.
 type QuerySession interface {
 	Session
 	SearchBounded(context.Context, *ldap.SearchRequest, int) (*ldap.SearchResult, error)
@@ -29,8 +31,11 @@ type QueryReader struct {
 	domain string
 }
 
+// QuerySourceMaxBytes bounds the decoded source data before query projection.
 const QuerySourceMaxBytes = 2 << 20
 
+// NewQueryReader configures bounded reads for the enabled query provider.
+// It requires a protected session provider and does not set up synchronization.
 func NewQueryReader(cfg *config.Config, borrow func(context.Context) (QuerySession, error)) (*QueryReader, error) {
 	if cfg == nil || borrow == nil {
 		return nil, errors.New("automount query requires configuration and protected source")

@@ -16,8 +16,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 )
 
+// CycleTimeout caps the directory snapshot cycle, including lease acquisition
+// and the consecutive scans used to check stability.
 const CycleTimeout = 120 * time.Second
 
+// Read errors distinguish unusable machine leases, invalid paging, unstable
+// scans, and an overlapping read on the same reader.
 var (
 	ErrSession  = errors.New("automount protected machine session is unavailable or obsolete")
 	ErrPaging   = errors.New("automount LDAP paging is incomplete or invalid")
@@ -36,8 +40,12 @@ type Session interface {
 	Close()
 }
 
+// BorrowSession obtains a protected machine lease for one read cycle. The
+// reader closes any non-nil session it receives.
 type BorrowSession func(context.Context) (Session, error)
 
+// Reader obtains complete, stable snapshots using a single protected lease per
+// read. It also retains the evidence needed to confirm removals across cycles.
 type Reader struct {
 	policy     config.EffectiveAutomountSync
 	sourceHash [32]byte

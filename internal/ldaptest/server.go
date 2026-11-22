@@ -18,6 +18,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
 
+// Server describes a loopback LDAP test fixture, including its advertised URL,
+// dial address, TLS trust material, and connection and plaintext counters.
 type Server struct {
 	URL             string
 	Trust           *ldaptransport.Trust
@@ -27,10 +29,16 @@ type Server struct {
 	PlainOperations atomic.Int32
 }
 
+// DialContext ignores the supplied address and dials the fixture's address.
+// It returns dial errors unchanged; the caller must close a successful connection.
 func (s *Server) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
 	return (&net.Dialer{}).DialContext(ctx, network, s.Address)
 }
 
+// Start sets up a loopback LDAP fixture that expects a StartTLS exchange before
+// calling handler. Host sets the advertised URL and certificate name. Handlers
+// may run concurrently across connections and can return nil to send no reply.
+// Setup failures fail the test, and test cleanup closes the fixture.
 func Start(t testing.TB, host string, handler func(*ber.Packet) []byte) *Server {
 	return startProtocolServer(t, host, func(s *Server, raw net.Conn, certificate tls.Certificate) {
 		first, err := ber.ReadPacket(raw)
@@ -136,10 +144,13 @@ func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn
 	return s
 }
 
+// Result encodes an LDAP result using the request's message ID and an empty diagnostic.
 func Result(request *ber.Packet, tag ber.Tag, code uint16) []byte {
 	return ResultWithDiagnostic(request, tag, code, "")
 }
 
+// ResultWithDiagnostic encodes an LDAP result with the request's message ID,
+// the supplied application tag and result code, and diagnostic text.
 func ResultWithDiagnostic(request *ber.Packet, tag ber.Tag, code uint16, diagnostic string) []byte {
 	message := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
 	message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, request.Children[0].Value, ""))
@@ -151,10 +162,14 @@ func ResultWithDiagnostic(request *ber.Packet, tag ber.Tag, code uint16, diagnos
 	return message.Bytes()
 }
 
+// Search encodes the entries in order, followed by a successful SearchResultDone
+// without response controls. All messages reuse the request's message ID.
 func Search(request *ber.Packet, entries ...*ldap.Entry) []byte {
 	return SearchWithControls(request, nil, entries...)
 }
 
+// SearchWithControls encodes the entries and a successful SearchResultDone
+// with the request's message ID. Response controls go on the final message only.
 func SearchWithControls(request *ber.Packet, controls []ldap.Control, entries ...*ldap.Entry) []byte {
 	var response []byte
 	for _, entry := range entries {
@@ -195,6 +210,10 @@ func SearchWithControls(request *ber.Packet, controls []ldap.Control, entries ..
 	return append(response, envelope.Bytes()...)
 }
 
+// BindPassword extracts the name and password from a simple bind request.
+// It expects a decoded LDAP message with an operation and returns an error
+// for a non-simple bind or non-string name. The password aliases the packet
+// buffer; copy it if the buffer will be reused.
 func BindPassword(request *ber.Packet) (string, []byte, error) {
 	if request.Children[1].Tag != ldap.ApplicationBindRequest || len(request.Children[1].Children) != 3 {
 		return "", nil, errors.New("not a simple Bind")

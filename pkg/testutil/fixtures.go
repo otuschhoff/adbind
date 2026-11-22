@@ -21,6 +21,8 @@ type UserBuilder struct {
 	DN       string
 }
 
+// NewUserBuilder seeds an example.com user with UID 1000 plus the username's
+// byte length, primary GID 1000, and a fixed test SID.
 func NewUserBuilder(username string) *UserBuilder {
 	return &UserBuilder{
 		Username: username,
@@ -34,31 +36,39 @@ func NewUserBuilder(username string) *UserBuilder {
 	}
 }
 
+// WithUID overrides the length-derived UID without changing the SID and returns u.
 func (u *UserBuilder) WithUID(uid uint32) *UserBuilder {
 	u.UID = uid
 	return u
 }
 
+// WithGID overrides the primary group ID without changing the UID and returns u.
 func (u *UserBuilder) WithGID(gid uint32) *UserBuilder {
 	u.GID = gid
 	return u
 }
 
+// WithSID stores the supplied SID verbatim and returns u.
 func (u *UserBuilder) WithSID(sid string) *UserBuilder {
 	u.SID = sid
 	return u
 }
 
+// WithHome replaces the default /home/<username> path, including with an empty
+// value, and returns u.
 func (u *UserBuilder) WithHome(home string) *UserBuilder {
 	u.Home = home
 	return u
 }
 
+// WithShell replaces the default /bin/bash shell, including with an empty
+// value, and returns u.
 func (u *UserBuilder) WithShell(shell string) *UserBuilder {
 	u.Shell = shell
 	return u
 }
 
+// Build snapshots the builder's current fields into a new LDAP user fixture.
 func (u *UserBuilder) Build() *ldap.UserInfo {
 	return &ldap.UserInfo{
 		Username:      u.Username,
@@ -72,6 +82,8 @@ func (u *UserBuilder) Build() *ldap.UserInfo {
 	}
 }
 
+// BuildADClient snapshots the current fields into a new user fixture for
+// ldapclient-based tests.
 func (u *UserBuilder) BuildADClient() *ldapclient.UserInfo {
 	return &ldapclient.UserInfo{
 		Username:      u.Username,
@@ -94,6 +106,8 @@ type GroupBuilder struct {
 	DN      string
 }
 
+// NewGroupBuilder seeds an empty example.com group with GID 2000 plus the
+// name's byte length and a fixed test SID.
 func NewGroupBuilder(name string) *GroupBuilder {
 	return &GroupBuilder{
 		Name:    name,
@@ -104,21 +118,26 @@ func NewGroupBuilder(name string) *GroupBuilder {
 	}
 }
 
+// WithGID overrides the length-derived group ID without changing the SID and returns g.
 func (g *GroupBuilder) WithGID(gid uint32) *GroupBuilder {
 	g.GID = gid
 	return g
 }
 
+// WithSID stores the supplied SID verbatim and returns g.
 func (g *GroupBuilder) WithSID(sid string) *GroupBuilder {
 	g.SID = sid
 	return g
 }
 
+// WithMembers replaces, rather than appends to, the member list and returns g.
+// It does not copy the supplied slice.
 func (g *GroupBuilder) WithMembers(members ...string) *GroupBuilder {
 	g.Members = members
 	return g
 }
 
+// Build creates a new LDAP group fixture that shares the builder's member slice.
 func (g *GroupBuilder) Build() *ldap.GroupInfo {
 	return &ldap.GroupInfo{
 		Name:    g.Name,
@@ -129,6 +148,8 @@ func (g *GroupBuilder) Build() *ldap.GroupInfo {
 	}
 }
 
+// BuildADClient creates a group fixture for ldapclient-based tests without
+// copying the member slice.
 func (g *GroupBuilder) BuildADClient() *ldapclient.GroupInfo {
 	return &ldapclient.GroupInfo{
 		Name:    g.Name,
@@ -145,6 +166,7 @@ type LDAPEntryBuilder struct {
 	Attributes map[string][]string
 }
 
+// NewLDAPEntryBuilder starts a fixture with the supplied DN and no attributes.
 func NewLDAPEntryBuilder(dn string) *LDAPEntryBuilder {
 	return &LDAPEntryBuilder{
 		DN:         dn,
@@ -152,23 +174,30 @@ func NewLDAPEntryBuilder(dn string) *LDAPEntryBuilder {
 	}
 }
 
+// AddAttribute sets the values for the exact attribute name, replacing any
+// previous values without copying the slice, and returns e.
 func (e *LDAPEntryBuilder) AddAttribute(name string, values ...string) *LDAPEntryBuilder {
 	e.Attributes[name] = values
 	return e
 }
 
+// AddUIDNumber sets uidNumber to a single decimal string and returns e.
 func (e *LDAPEntryBuilder) AddUIDNumber(uid uint32) *LDAPEntryBuilder {
 	return e.AddAttribute("uidNumber", fmt.Sprintf("%d", uid))
 }
 
+// AddGIDNumber sets gidNumber to a single decimal string and returns e.
 func (e *LDAPEntryBuilder) AddGIDNumber(gid uint32) *LDAPEntryBuilder {
 	return e.AddAttribute("gidNumber", fmt.Sprintf("%d", gid))
 }
 
+// AddObjectSID sets objectSid to the supplied text, not a binary SID, and returns e.
 func (e *LDAPEntryBuilder) AddObjectSID(sid string) *LDAPEntryBuilder {
 	return e.AddAttribute("objectSid", sid)
 }
 
+// Build creates an entry with attributes in unspecified order. The attributes
+// share their value slices with the builder.
 func (e *LDAPEntryBuilder) Build() *goaldap.Entry {
 	entry := &goaldap.Entry{DN: e.DN}
 	for name, values := range e.Attributes {
