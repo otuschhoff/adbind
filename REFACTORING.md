@@ -2752,6 +2752,15 @@ preparation failure, and closing a successful candidate. Reload and
 daemon short tests, focused race tests, vet, and Windows service test
 compilation passed.
 
+The `cmd/lint-report` batch cleared five source lint findings on Linux and
+Windows amd64 by separating NilAway failure recognition from inventory
+counting, clarifying error propagation, and documenting the command.
+Report validation, summary order, and help behavior are unchanged; summary
+write failures retain their cause and identify the failed operation. The
+uncapped focused scans reported only the unchanged root SDK replacement.
+Offline command, quality-gate, and release-package tests, three shuffled
+command race runs, vet, and Windows command test compilation passed.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
