@@ -2724,6 +2724,11 @@ Focused race tests, vet, and Windows test compilation passed.
 The `pkg/sitedetect` batch cleared two documentation findings on Linux
 and Windows amd64 without changing site detection or sorting behavior.
 
+The next root lint batch cleared 13 source findings in
+`pkg/credentialbackend` and `pkg/sitemanager` on Linux and Windows amd64.
+Credential selection is unchanged. The site wrappers retain their existing
+function types and continue to ignore the legacy DNS arguments.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

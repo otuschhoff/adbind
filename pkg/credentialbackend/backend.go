@@ -7,15 +7,21 @@ import (
 	"fmt"
 )
 
+// Kind identifies the configured machine credential backend.
 type Kind string
 
 const (
+	// Keytab uses a Kerberos keytab and is the default backend.
 	Keytab Kind = "keytab"
-	SSPI   Kind = "sspi"
+	// SSPI selects native Windows machine credentials but is not yet available.
+	SSPI Kind = "sspi"
 )
 
+// ErrUnavailable indicates that the selected SSPI backend is not yet enabled.
 var ErrUnavailable = errors.New("SSPI machine credentials are unavailable pending W19 native qualification")
 
+// Parse validates a backend name, defaulting to Keytab when the value is empty.
+// A valid name does not imply that the backend is available.
 func Parse(value string) (Kind, error) {
 	switch Kind(value) {
 	case "", Keytab:
@@ -27,6 +33,7 @@ func Parse(value string) (Kind, error) {
 	}
 }
 
+// RequireAvailable rejects invalid backend names and returns ErrUnavailable for SSPI.
 func RequireAvailable(kind Kind) error {
 	parsed, err := Parse(string(kind))
 	if err != nil {
@@ -46,6 +53,7 @@ type Identity struct {
 	ObjectGUID string `json:"object_guid,omitempty"`
 }
 
+// Scope returns a deterministic identifier derived from the non-secret identity fields.
 func (i Identity) Scope() string {
 	body := []byte(fmt.Sprintf("%d:%s%d:%s", len(i.Backend), i.Backend, len(i.Principal), i.Principal))
 	if i.ObjectSID != "" || i.ObjectGUID != "" {
