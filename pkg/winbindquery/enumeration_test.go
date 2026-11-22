@@ -109,25 +109,25 @@ func TestNativeSessionEnumerationEveryProfile(t *testing.T) {
 				return r.respond(t.Context(), fixtureRequest(t, profile, name, "", count), s)
 			}
 			for _, s := range []*identityquery.EnumerationSession{&first, &second} {
-				if _, err := send(s, "SETPWENT", 0); err != nil {
-					t.Fatal(err)
+				if _, setErr := send(s, "SETPWENT", 0); setErr != nil {
+					t.Fatal(setErr)
 				}
-				row, err := send(s, "GETPWENT", 1)
-				if err != nil || binary.LittleEndian.Uint32(row[8:]) != 1 || !bytes.Contains(row[4008:], []byte("EXAMPLE\\alice\x00")) {
-					t.Fatal(row, err)
+				row, rowErr := send(s, "GETPWENT", 1)
+				if rowErr != nil || binary.LittleEndian.Uint32(row[8:]) != 1 || !bytes.Contains(row[4008:], []byte("EXAMPLE\\alice\x00")) {
+					t.Fatal(row, rowErr)
 				}
 			}
-			if _, err := send(&first, "SETGRENT", 0); err != nil {
-				t.Fatal(err)
+			if _, setErr := send(&first, "SETGRENT", 0); setErr != nil {
+				t.Fatal(setErr)
 			}
-			group, err := send(&first, "GETGRENT", 250)
-			if err != nil || binary.LittleEndian.Uint32(group[8:]) != 2 ||
+			group, groupErr := send(&first, "GETGRENT", 250)
+			if groupErr != nil || binary.LittleEndian.Uint32(group[8:]) != 2 ||
 				binary.LittleEndian.Uint32(group[4008+524+520:]) != uint32(len("EXAMPLE\\alice\x00")) ||
 				!bytes.Equal(group[4008+2*524:], []byte("EXAMPLE\\alice\x00EXAMPLE\\alice,EXAMPLE\\bob\x00")) {
-				t.Fatal("group offsets", group, err)
+				t.Fatal("group offsets", group, groupErr)
 			}
-			if _, err := send(&first, "SETGRENT", 0); err != nil {
-				t.Fatal(err)
+			if _, setErr := send(&first, "SETGRENT", 0); setErr != nil {
+				t.Fatal(setErr)
 			}
 			names, err := send(&first, "GETGRLST", 250)
 			if err != nil || binary.LittleEndian.Uint32(names[8:]) != 2 ||

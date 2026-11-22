@@ -111,16 +111,16 @@ func TestSSSDSessionEnumerationEveryProfile(t *testing.T) {
 				return r.respond(t.Context(), &protocol.SSSDRequest{Command: command, Body: body}, s)
 			}
 			for _, s := range []*identityquery.EnumerationSession{&first, &second} {
-				if _, err := send(s, 0x13, nil); err != nil {
-					t.Fatal(err)
+				if _, startErr := send(s, 0x13, nil); startErr != nil {
+					t.Fatal(startErr)
 				}
-				row, err := send(s, 0x14, word(1))
-				if err != nil || binary.LittleEndian.Uint32(row[16:]) != 1 || !bytes.Contains(row, text("alice@example.test")) {
-					t.Fatal(row, err)
+				row, rowErr := send(s, 0x14, word(1))
+				if rowErr != nil || binary.LittleEndian.Uint32(row[16:]) != 1 || !bytes.Contains(row, text("alice@example.test")) {
+					t.Fatal(row, rowErr)
 				}
 			}
-			if _, err := send(&first, 0x23, nil); err != nil {
-				t.Fatal(err)
+			if _, groupStartErr := send(&first, 0x23, nil); groupStartErr != nil {
+				t.Fatal(groupStartErr)
 			}
 			group, err := send(&first, 0x24, word(1))
 			if err != nil || !bytes.Contains(group, text("primary@example.test")) {

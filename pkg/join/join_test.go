@@ -75,8 +75,8 @@ func TestBuildMergedKeytabReplacesManagedPrincipals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal existing keytab: %v", err)
 	}
-	if err := os.WriteFile(keytabPath, data, 0o600); err != nil {
-		t.Fatalf("WriteFile existing keytab: %v", err)
+	if writeErr := os.WriteFile(keytabPath, data, 0o600); writeErr != nil {
+		t.Fatalf("WriteFile existing keytab: %v", writeErr)
 	}
 
 	opts := &resolvedOptions{

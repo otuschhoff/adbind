@@ -169,8 +169,8 @@ func captureReplayOutput(t *testing.T, action func() error) (string, error) {
 	os.Stdout = output
 	defer func() { os.Stdout = original }()
 	actionErr := action()
-	if _, err := output.Seek(0, io.SeekStart); err != nil {
-		t.Fatal(err)
+	if _, seekErr := output.Seek(0, io.SeekStart); seekErr != nil {
+		t.Fatal(seekErr)
 	}
 	body, err := io.ReadAll(output)
 	if err != nil {
@@ -310,24 +310,24 @@ func TestReplayCLIUsesOnlyExplicitPrivateSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	if err := listener.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-		t.Fatal(err)
+	if deadlineErr := listener.SetDeadline(time.Now().Add(3 * time.Second)); deadlineErr != nil {
+		t.Fatal(deadlineErr)
 	}
 	done := make(chan error, 1)
 	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			done <- err
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			done <- acceptErr
 			return
 		}
 		defer conn.Close()
-		if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
-			done <- err
+		if deadlineErr := conn.SetDeadline(time.Now().Add(2 * time.Second)); deadlineErr != nil {
+			done <- deadlineErr
 			return
 		}
 		got := make([]byte, len(request))
-		if _, err := io.ReadFull(conn, got); err != nil {
-			done <- err
+		if _, readErr := io.ReadFull(conn, got); readErr != nil {
+			done <- readErr
 			return
 		}
 		if !bytes.Equal(got, remapRequestForLiveCompat(traceMetadata{}, request)) {
@@ -335,16 +335,16 @@ func TestReplayCLIUsesOnlyExplicitPrivateSocket(t *testing.T) {
 			return
 		}
 		for _, fragment := range [][]byte{response[:3], response[3:8], response[8:]} {
-			if _, err := conn.Write(fragment); err != nil {
-				done <- err
+			if _, writeErr := conn.Write(fragment); writeErr != nil {
+				done <- writeErr
 				return
 			}
 		}
-		trailing, err := io.ReadAll(conn)
-		if err == nil && len(trailing) != 0 {
-			err = errors.New("unexpected duplicate request bytes")
+		trailing, trailingErr := io.ReadAll(conn)
+		if trailingErr == nil && len(trailing) != 0 {
+			trailingErr = errors.New("unexpected duplicate request bytes")
 		}
-		done <- err
+		done <- trailingErr
 	}()
 	output, err := captureReplayOutput(t, func() error {
 		command := newCommand()

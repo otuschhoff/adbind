@@ -116,8 +116,8 @@ func (r *Responder) enumerate(ctx context.Context, service *identityquery.Servic
 		lease, err = service.Enumerate(ctx, identityquery.EnumerationEncoder{
 			Group: func(ctx context.Context, group *ldapattr.GroupInfo) (identityquery.EnumerationRecord, error) {
 				var e encoder
-				err := appendGroup(ctx, service, &e, group)
-				return identityquery.EnumerationRecord{Data: e.body}, err
+				appendErr := appendGroup(ctx, service, &e, group)
+				return identityquery.EnumerationRecord{Data: e.body}, appendErr
 			},
 		})
 	default:

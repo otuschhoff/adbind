@@ -102,8 +102,8 @@ func TestSDKADCompositionExplicitDNSDiagnosticForwarding(t *testing.T) {
 			cleanupCombined(t, owner.Close)
 			options.DNS.Diagnostics.Observe = nil
 			options.DNS.Diagnostics.Enabled = false
-			if _, err := owner.Users().FindBySAM(t.Context(), "primary"); err != nil {
-				t.Fatal(err)
+			if _, searchErr := owner.Users().FindBySAM(t.Context(), "primary"); searchErr != nil {
+				t.Fatal(searchErr)
 			}
 			dnsOwner, err := owner.DNS()
 			if err != nil {

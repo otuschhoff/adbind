@@ -57,28 +57,28 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 		t.Log("explicit non-root/change qualification is Linux-only")
 		return
 	}
-	directory, err := os.MkdirTemp("", "adbind-combined-qualification-")
-	if err != nil {
-		t.Fatal(err)
+	directory, tempDirErr := os.MkdirTemp("", "adbind-combined-qualification-")
+	if tempDirErr != nil {
+		t.Fatal(tempDirErr)
 	}
 	t.Cleanup(func() {
-		if err := os.RemoveAll(directory); err != nil {
-			t.Error(err)
+		if removeErr := os.RemoveAll(directory); removeErr != nil {
+			t.Error(removeErr)
 		}
 	})
-	if err := os.Chmod(directory, 0o755); err != nil {
-		t.Fatal(err)
+	if chmodErr := os.Chmod(directory, 0o755); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	copyFile := func(source, name string, mode os.FileMode) string {
 		t.Helper()
-		body, err := os.ReadFile(source)
-		if err != nil {
-			t.Fatal(err)
+		body, readErr := os.ReadFile(source)
+		if readErr != nil {
+			t.Fatal(readErr)
 		}
 		defer clear(body)
 		destination := filepath.Join(directory, name)
-		if err := os.WriteFile(destination, body, mode); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(destination, body, mode); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 		return destination
 	}
@@ -86,8 +86,8 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 	key := copyFile(options.Keytab, "machine.keytab", 0o400)
 	certificate := copyFile(ca, "ca.pem", 0o444)
 	readonly := filepath.Join(directory, "readonly")
-	if err := os.Mkdir(readonly, 0o555); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.Mkdir(readonly, 0o555); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -98,95 +98,95 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 		"KRB5_CONFIG": filepath.Join(readonly, "must-not-read"), "KRB5_KTNAME": filepath.Join(readonly, "wrong-keytab"),
 		"GOWORK": "off", "GOCOVERDIR": "", "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1",
 	})
-	if err := configureCombinedNonRoot(command, key); err != nil {
-		t.Fatal(err)
+	if configureErr := configureCombinedNonRoot(command, key); configureErr != nil {
+		t.Fatal(configureErr)
 	}
-	input, err := command.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
+	input, inputErr := command.StdinPipe()
+	if inputErr != nil {
+		t.Fatal(inputErr)
 	}
-	output, err := command.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
+	output, outputErr := command.StdoutPipe()
+	if outputErr != nil {
+		t.Fatal(outputErr)
 	}
 	var diagnostic bytes.Buffer
 	command.Stderr = &diagnostic
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
+	if startErr := command.Start(); startErr != nil {
+		t.Fatal(startErr)
 	}
 	waited := false
 	defer func() {
 		cancel()
 		if !waited {
-			if err := command.Wait(); err != nil {
-				t.Logf("qualification cleanup: %v; %s", err, diagnostic.String())
+			if waitErr := command.Wait(); waitErr != nil {
+				t.Logf("qualification cleanup: %v; %s", waitErr, diagnostic.String())
 			}
 		}
 	}()
 	reader := bufio.NewReader(output)
-	ready, err := reader.ReadString('\n')
-	if err != nil || !strings.HasPrefix(ready, "combined qualification ready uid=") {
+	ready, readyErr := reader.ReadString('\n')
+	if readyErr != nil || !strings.HasPrefix(ready, "combined qualification ready uid=") {
 		cancel()
 		waitErr := command.Wait()
 		waited = true
-		t.Fatalf("qualification handoff: %v %v %q %s", err, waitErr, ready, diagnostic.String())
+		t.Fatalf("qualification handoff: %v %v %q %s", readyErr, waitErr, ready, diagnostic.String())
 	}
-	body, err := os.ReadFile(options.Keytab)
-	if err != nil {
-		t.Fatal(err)
+	body, readErr := os.ReadFile(options.Keytab)
+	if readErr != nil {
+		t.Fatal(readErr)
 	}
 	kt := keytab.New()
-	err = kt.Unmarshal(body)
+	unmarshalErr := kt.Unmarshal(body)
 	clear(body)
-	if err != nil {
-		t.Fatal(err)
+	if unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
 	}
 	// Keep the fixture's actual machine key unchanged; an unrelated entry
 	// makes a real byte-generation replacement without changing KDC secrets.
-	if err := kt.AddEntry("UNUSED", options.Realm, "synthetic rotation marker", time.Now(), 1, 18); err != nil {
-		t.Fatal(err)
+	if addErr := kt.AddEntry("UNUSED", options.Realm, "synthetic rotation marker", time.Now(), 1, 18); addErr != nil {
+		t.Fatal(addErr)
 	}
-	replacement, err := kt.Marshal()
-	if err != nil {
-		t.Fatal(err)
+	replacement, marshalErr := kt.Marshal()
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
 	}
 	next := filepath.Join(directory, "next.keytab")
 	replacementDigest := sha256.Sum256(replacement)
-	err = os.WriteFile(next, replacement, 0o400)
+	writeErr := os.WriteFile(next, replacement, 0o400)
 	clear(replacement)
-	if err != nil {
-		t.Fatal(err)
+	if writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if err := configureCombinedNonRoot(nil, next); err != nil {
-		t.Fatal(err)
+	if configureErr := configureCombinedNonRoot(nil, next); configureErr != nil {
+		t.Fatal(configureErr)
 	}
-	if err := os.Rename(next, key); err != nil {
-		t.Fatal(err)
+	if renameErr := os.Rename(next, key); renameErr != nil {
+		t.Fatal(renameErr)
 	}
 	switched()
-	if _, err := fmt.Fprintln(input, "continue"); err != nil {
-		t.Fatal(err)
+	if _, writeErr := fmt.Fprintln(input, "continue"); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if err := input.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := input.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
-	result, err := io.ReadAll(reader)
-	if err != nil {
-		t.Fatal(err)
+	result, readErr := io.ReadAll(reader)
+	if readErr != nil {
+		t.Fatal(readErr)
 	}
-	err = command.Wait()
+	waitErr := command.Wait()
 	waited = true
-	if err != nil || string(result) != "independent combined AD consumer passed\n" || diagnostic.Len() != 0 {
-		t.Fatalf("non-root/change qualification: %v %s %s", err, result, diagnostic.String())
+	if waitErr != nil || string(result) != "independent combined AD consumer passed\n" || diagnostic.Len() != 0 {
+		t.Fatalf("non-root/change qualification: %v %s %s", waitErr, result, diagnostic.String())
 	}
-	current, err := os.ReadFile(key)
-	if err != nil || sha256.Sum256(current) != replacementDigest {
-		t.Fatal("consumer altered externally provisioned replacement keytab", err)
+	current, keyReadErr := os.ReadFile(key)
+	if keyReadErr != nil || sha256.Sum256(current) != replacementDigest {
+		t.Fatal("consumer altered externally provisioned replacement keytab", keyReadErr)
 	}
 	clear(current)
-	entries, err := os.ReadDir(readonly)
-	if err != nil || len(entries) != 0 {
-		t.Fatal("consumer wrote into its read-only work directory", entries, err)
+	entries, directoryReadErr := os.ReadDir(readonly)
+	if directoryReadErr != nil || len(entries) != 0 {
+		t.Fatal("consumer wrote into its read-only work directory", entries, directoryReadErr)
 	}
 	t.Log(strings.TrimSpace(ready), "DNS/ticket/raw LDAP/Users/Groups/refresh/keytab replacement/Close passed")
 }

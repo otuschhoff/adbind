@@ -231,13 +231,13 @@ func TestSSSDExtendedReadOnlyAndPrivacy(t *testing.T) {
 		{0x22, 0x2a, word(21002)},
 		{0x26, 0x2e, text("alice")},
 	} {
-		a, err := response(t, responder, test.base, test.body)
-		if err != nil {
-			t.Fatal(err)
+		a, baseErr := response(t, responder, test.base, test.body)
+		if baseErr != nil {
+			t.Fatal(baseErr)
 		}
-		b, err := response(t, responder, test.ex, append(append([]byte{}, test.body...), word(0)...))
-		if err != nil {
-			t.Fatal(err)
+		b, extensionErr := response(t, responder, test.ex, append(append([]byte{}, test.body...), word(0)...))
+		if extensionErr != nil {
+			t.Fatal(extensionErr)
 		}
 		if !bytes.Equal(a[8:], b[8:]) {
 			t.Fatal("zero flags changed read semantics")

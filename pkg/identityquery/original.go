@@ -37,18 +37,18 @@ func (s *Service) OriginalIdentity(ctx context.Context, name string, kind Kind) 
 		}
 		var dn, sid string
 		if account.Kind == User {
-			user, err := s.UserByName(ctx, qualified)
-			if err != nil {
-				return err
+			user, userErr := s.UserByName(ctx, qualified)
+			if userErr != nil {
+				return userErr
 			}
 			dn, sid = user.DN, user.SID
 		} else {
-			group, err := execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
-				group, _, err := s.groupName(view, qualified)
-				return group, err
+			group, groupErr := execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+				group, _, lookupErr := s.groupName(view, qualified)
+				return group, lookupErr
 			})
-			if err != nil {
-				return err
+			if groupErr != nil {
+				return groupErr
 			}
 			dn, sid = group.DN, group.SID
 		}

@@ -30,8 +30,8 @@ func dialSealedAD(ctx context.Context, server string, trust *tls.Config, config 
 		return nil, nil, err
 	}
 	defer func() {
-		if err := cleanup(); err != nil {
-			resultErr = errors.Join(resultErr, err)
+		if cleanupErr := cleanup(); cleanupErr != nil {
+			resultErr = errors.Join(resultErr, cleanupErr)
 			if connection != nil {
 				resultErr = errors.Join(resultErr, connection.Close())
 				connection, rawConnection = nil, nil
@@ -43,8 +43,8 @@ func dialSealedAD(ctx context.Context, server string, trust *tls.Config, config 
 		stats.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
 		return nil, nil, err
 	}
-	if err := adapter.RequireConfidentiality(); err != nil {
-		return nil, nil, errors.Join(err, adapter.DeleteSecContext())
+	if confidentialityErr := adapter.RequireConfidentiality(); confidentialityErr != nil {
+		return nil, nil, errors.Join(confidentialityErr, adapter.DeleteSecContext())
 	}
 	tcpStart := time.Now()
 	conn, raw, err := ldaptransport.DialSealed(ctx, server, trust, config.Dialer, wrap, ldaptransport.SealedBind{Client: adapter, SPN: spn, Proxy: config.ProxySearch})

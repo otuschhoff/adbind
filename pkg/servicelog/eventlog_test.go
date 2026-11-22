@@ -17,8 +17,8 @@ func TestClassicApplicationInsertionShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	var escaped bytes.Buffer
-	if err := xml.EscapeText(&escaped, []byte(record.Line)); err != nil {
-		t.Fatal(err)
+	if escapeErr := xml.EscapeText(&escaped, []byte(record.Line)); escapeErr != nil {
+		t.Fatal(escapeErr)
 	}
 	data := fmt.Sprintf(`<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="adbind-demo"/><EventID Qualifiers="0">1000</EventID></System><EventData><Data>%s</Data></EventData></Event>`, escaped.String())
 	got, err := decodeEventXML([]byte(data), "adbind-demo")

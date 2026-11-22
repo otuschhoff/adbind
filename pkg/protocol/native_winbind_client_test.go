@@ -126,8 +126,8 @@ func TestNativeWinbindStockFramingContainer(t *testing.T) {
 	}
 	verifyNativeClientBinaries(t, id)
 	path := "/run/samba/winbindd/pipe"
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	listener, err := net.Listen("unix", path)
 	if err != nil {
@@ -139,10 +139,10 @@ func TestNativeWinbindStockFramingContainer(t *testing.T) {
 	go func() {
 		defer close(done)
 		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				if !errors.Is(err, net.ErrClosed) {
-					t.Error(err)
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				if !errors.Is(acceptErr, net.ErrClosed) {
+					t.Error(acceptErr)
 				}
 				return
 			}
@@ -150,15 +150,15 @@ func TestNativeWinbindStockFramingContainer(t *testing.T) {
 			go func() {
 				defer workers.Done()
 				defer conn.Close()
-				if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-					t.Error(err)
+				if deadlineErr := conn.SetDeadline(time.Now().Add(5 * time.Second)); deadlineErr != nil {
+					t.Error(deadlineErr)
 					return
 				}
 				for {
-					request, err := profile.ReadRequest(conn)
-					if err != nil {
-						if !errors.Is(err, io.EOF) {
-							t.Error(err)
+					request, readErr := profile.ReadRequest(conn)
+					if readErr != nil {
+						if !errors.Is(readErr, io.EOF) {
+							t.Error(readErr)
 						}
 						return
 					}
@@ -182,13 +182,13 @@ func TestNativeWinbindStockFramingContainer(t *testing.T) {
 						lookups.Add(1)
 					}
 					t.Logf("stock %s command=%s known=%v", id, name, known)
-					response, err := MarshalNativeWinbindResponse(ok, data, nil)
-					if err != nil {
-						t.Error(err)
+					response, responseErr := MarshalNativeWinbindResponse(ok, data, nil)
+					if responseErr != nil {
+						t.Error(responseErr)
 						return
 					}
-					if _, err := io.Copy(conn, bytes.NewReader(response)); err != nil {
-						t.Error(err)
+					if _, copyErr := io.Copy(conn, bytes.NewReader(response)); copyErr != nil {
+						t.Error(copyErr)
 						return
 					}
 				}
@@ -196,8 +196,8 @@ func TestNativeWinbindStockFramingContainer(t *testing.T) {
 		}
 	}()
 	defer func() {
-		if err := listener.Close(); err != nil {
-			t.Error(err)
+		if closeErr := listener.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 		<-done
 		workers.Wait()
@@ -225,8 +225,8 @@ func verifyNativeClientBinaries(t *testing.T, id string) {
 		t.Fatal(err)
 	}
 	var inventory nativeClientInventory
-	if err := json.Unmarshal(content, &inventory); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(content, &inventory); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	content, err = os.ReadFile("/frozen.json")
 	if err != nil {

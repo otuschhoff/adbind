@@ -36,8 +36,8 @@ func TestLDAPConflictRecoveryKeepsDNSAndKerberosReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := service.Close(); err != nil {
-			t.Error(err)
+		if closeErr := service.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	timer := c.next(t)

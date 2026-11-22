@@ -56,36 +56,36 @@ func (d *Domain) QueryCheckpoint(ctx context.Context) (func(context.Context) err
 // DN hint API. Nested groups and unresolved/foreign members are not dropped.
 func (d *Domain) ResolveMemberName(dn string) (string, error) {
 	ctx := d.queryContext()
-	if err := ldapContextError(ctx); err != nil {
-		return "", err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return "", contextErr
 	}
 	parsed, err := ldap.ParseDN(dn)
 	if err != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
 		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
 	}
 	validate := func(entry *ldap.Entry) (string, error) {
-		if err := ldapContextError(ctx); err != nil {
-			return "", err
+		if contextErr := ldapContextError(ctx); contextErr != nil {
+			return "", contextErr
 		}
 		if entry == nil {
 			return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
 		}
-		actual, err := ldap.ParseDN(entry.DN)
-		if err != nil || !actual.EqualFold(parsed) ||
+		actual, parseErr := ldap.ParseDN(entry.DN)
+		if parseErr != nil || !actual.EqualFold(parsed) ||
 			!containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "user") ||
 			containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "computer") {
 			return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
 		}
-		name, err := ldapattr.SingleAttribute(entry, "sAMAccountName")
-		if err != nil {
-			return "", err
+		name, attributeErr := ldapattr.SingleAttribute(entry, "sAMAccountName")
+		if attributeErr != nil {
+			return "", attributeErr
 		}
 		if strings.TrimSpace(name) == "" {
 			return "", &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
 		}
 		name = strings.ToLower(name)
-		if err := ldapContextError(ctx); err != nil {
-			return "", err
+		if contextErr := ldapContextError(ctx); contextErr != nil {
+			return "", contextErr
 		}
 		return name, nil
 	}

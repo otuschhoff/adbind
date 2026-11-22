@@ -155,9 +155,9 @@ func TestDatabaseFlagsReservationsAndWholeRecordCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, command := range []uint32{0xa1, 0x52, 0x71, 0xa3, 0x54, 0x73} {
-		reply, err := response(t, disabled, command, nil)
-		if identityquery.CodeOf(err) != identityquery.Unsupported || len(reply) != 16 || binary.LittleEndian.Uint32(reply[8:]) != errAgain {
-			t.Fatal(reply, err)
+		reply, responseErr := response(t, disabled, command, nil)
+		if identityquery.CodeOf(responseErr) != identityquery.Unsupported || len(reply) != 16 || binary.LittleEndian.Uint32(reply[8:]) != errAgain {
+			t.Fatal(reply, responseErr)
 		}
 	}
 	r := databaseResponder(t)

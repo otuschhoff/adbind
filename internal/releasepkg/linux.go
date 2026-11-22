@@ -156,17 +156,17 @@ func linuxOperatorFiles(source *os.Root) (map[string][]byte, error) {
 		}
 		files[name] = body
 	}
-	if _, err := source.Lstat("LICENSE"); err == nil {
-		body, err := read(source, "LICENSE", maxOperatorBytes)
-		if err != nil {
-			return nil, err
+	if _, licenseStatErr := source.Lstat("LICENSE"); licenseStatErr == nil {
+		body, readErr := read(source, "LICENSE", maxOperatorBytes)
+		if readErr != nil {
+			return nil, readErr
 		}
-		if err := safeText(body); err != nil {
-			return nil, err
+		if textErr := safeText(body); textErr != nil {
+			return nil, textErr
 		}
 		files["LICENSE"] = body
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	} else if !errors.Is(licenseStatErr, os.ErrNotExist) {
+		return nil, licenseStatErr
 	}
 	return files, nil
 }
@@ -190,8 +190,8 @@ func CollectLinux(sourceDir, artifactDir, version, target string) (map[string][]
 		return nil, err
 	}
 	defer source.Close()
-	if err := VerifyQuerySupport(sourceDir); err != nil {
-		return nil, err
+	if supportErr := VerifyQuerySupport(sourceDir); supportErr != nil {
+		return nil, supportErr
 	}
 	operator, err := linuxOperatorFiles(source)
 	if err != nil {

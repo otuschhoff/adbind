@@ -103,8 +103,8 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperationDependencies) (_ *Result, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
 	verbosef(opts.Verbose, "starting join")
 
@@ -119,16 +119,16 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	if err != nil {
 		return nil, err
 	}
-	if err := netutil.ValidateRootControlledParents(identityPath); err != nil {
-		return nil, fmt.Errorf("join ownership path: %w", err)
+	if parentErr := netutil.ValidateRootControlledParents(identityPath); parentErr != nil {
+		return nil, fmt.Errorf("join ownership path: %w", parentErr)
 	}
 	for _, path := range []string{resolved.KeytabPath, resolved.Krb5ConfPath} {
-		absolute, err := filepath.Abs(path)
-		if err != nil {
-			return nil, err
+		absolute, absErr := filepath.Abs(path)
+		if absErr != nil {
+			return nil, absErr
 		}
-		if err := netutil.ValidateRootControlledParents(absolute); err != nil {
-			return nil, err
+		if parentErr := netutil.ValidateRootControlledParents(absolute); parentErr != nil {
+			return nil, parentErr
 		}
 	}
 	tx, err := dependencies.transaction(ctx, "join", resolved.ComputerPrincipal, resolved.KeytabPath, resolved.Krb5ConfPath)
@@ -146,8 +146,8 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 
 	dcrouter.SetPrimaryDomain(resolved.Domain)
 	ensureGlobalDNSResolver(resolved.Domain)
-	if err := dependencies.discover(ctx, resolved.Domain); err != nil {
-		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
+	if discoverErr := dependencies.discover(ctx, resolved.Domain); discoverErr != nil {
+		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, discoverErr)
 	}
 
 	ldapURL, ldapHost, err := chooseLDAPServer(resolved.Domain, resolved.LDAPServer)
@@ -179,8 +179,8 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	}
 	if existing != nil {
 		if binding != nil && strings.EqualFold(binding.Principal, resolved.ComputerPrincipal) {
-			sid, guid, err := computerIdentityValues(existing)
-			if err != nil || sid != binding.ObjectSID || !strings.EqualFold(guid, binding.ObjectGUID) {
+			sid, guid, identityErr := computerIdentityValues(existing)
+			if identityErr != nil || sid != binding.ObjectSID || !strings.EqualFold(guid, binding.ObjectGUID) {
 				return nil, errors.New("existing account differs from durable join ownership; refuse reset")
 			}
 		}
@@ -202,8 +202,8 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 		if err != nil {
 			return nil, fmt.Errorf("refuse reset of existing %s without current machine-key ownership proof: %w", existing.DN, err)
 		}
-		if err := sameComputerIdentity(existing, identity); err != nil {
-			return nil, err
+		if identityErr := sameComputerIdentity(existing, identity); identityErr != nil {
+			return nil, identityErr
 		}
 		resolved.ownedObject = identity
 		tx.record.ObjectDN = identity.DN
@@ -229,8 +229,8 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	if err != nil {
 		return nil, err
 	}
-	if err := tx.stage("candidate.krb5.conf", []byte(krb5Conf)); err != nil {
-		return nil, err
+	if stageErr := tx.stage("candidate.krb5.conf", []byte(krb5Conf)); stageErr != nil {
+		return nil, stageErr
 	}
 	computerDN, err := ensureComputerAccount(directory, baseDN, resolved, netbiosName)
 	if err != nil {
@@ -386,8 +386,8 @@ func resolveOptions(opts Options) (*resolvedOptions, error) {
 }
 
 func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
 	domain := normalizeDomain(opts.Domain)
 	hostname, err := hostnameFunc()
@@ -398,8 +398,8 @@ func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions,
 	if hostname == "" {
 		return nil, fmt.Errorf("system hostname is empty")
 	}
-	if err := validateHostname(hostname); err != nil {
-		return nil, err
+	if hostnameErr := validateHostname(hostname); hostnameErr != nil {
+		return nil, hostnameErr
 	}
 	var computerShort string
 	if opts.ComputerName == "" {
@@ -423,18 +423,18 @@ func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions,
 	if domain == "" {
 		return nil, fmt.Errorf("could not determine Active Directory domain from host name or reverse DNS")
 	}
-	if err := validateHostname(domain); err != nil {
-		return nil, fmt.Errorf("AD DNS domain: %w", err)
+	if domainErr := validateHostname(domain); domainErr != nil {
+		return nil, fmt.Errorf("AD DNS domain: %w", domainErr)
 	}
 	if opts.LDAPServer != "" {
-		if _, _, err := normalizeLDAPURL(opts.LDAPServer); err != nil {
-			return nil, err
+		if _, _, urlErr := normalizeLDAPURL(opts.LDAPServer); urlErr != nil {
+			return nil, urlErr
 		}
 	}
 
 	fqdn := computeFQDN(hostname, domain)
-	if err := validateHostname(fqdn); err != nil {
-		return nil, fmt.Errorf("host FQDN: %w", err)
+	if fqdnErr := validateHostname(fqdn); fqdnErr != nil {
+		return nil, fmt.Errorf("host FQDN: %w", fqdnErr)
 	}
 	realm := strings.ToUpper(domain)
 	computerAccount := strings.ToUpper(computerShort) + "$"
@@ -586,7 +586,7 @@ func discoverDomainMetadata(conn interface {
 		return "", "", errors.New("verified LDAP naming context does not match the requested domain")
 	}
 	ntdsDN := rootDSE.GetAttributeValue("dsServiceName")
-	if _, err := ldap.ParseDN(ntdsDN); err != nil || ntdsDN == "" {
+	if _, dnErr := ldap.ParseDN(ntdsDN); dnErr != nil || ntdsDN == "" {
 		return "", "", errors.New("verified LDAP rootDSE lacks a valid controller identity")
 	}
 	controller, err := conn.Search(ldap.NewSearchRequest(ntdsDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
@@ -624,17 +624,17 @@ func ensureComputerAccount(conn computerDirectory, baseDN string, opts *resolved
 		if opts.ownedObject == nil {
 			return "", errors.New("existing account requires verified machine-key ownership before any modification")
 		}
-		if err := sameComputerIdentity(entry, opts.ownedObject); err != nil {
-			return "", err
+		if identityErr := sameComputerIdentity(entry, opts.ownedObject); identityErr != nil {
+			return "", identityErr
 		}
 	}
-	if err := refuseForeignSPNs(conn, baseDN, entry, opts.HostSPNs); err != nil {
-		return "", err
+	if spnErr := refuseForeignSPNs(conn, baseDN, entry, opts.HostSPNs); spnErr != nil {
+		return "", spnErr
 	}
 	if entry == nil {
 		var token [16]byte
-		if _, err := io.ReadFull(randomReader, token[:]); err != nil {
-			return "", fmt.Errorf("generate new-object ownership marker: %w", err)
+		if _, markerErr := io.ReadFull(randomReader, token[:]); markerErr != nil {
+			return "", fmt.Errorf("generate new-object ownership marker: %w", markerErr)
 		}
 		marker := fmt.Sprintf("adbind-join:%x", token)
 		// Phase 1: Create computer account WITHOUT SPNs (to avoid conflicts during creation)
@@ -652,8 +652,8 @@ func ensureComputerAccount(conn computerDirectory, baseDN string, opts *resolved
 			addReq.Attribute("displayName", []string{fmt.Sprintf("%s computer account", strings.ToUpper(opts.ComputerShort))})
 		}
 		verbosef(opts.Verbose, "creating computer account (phase 1) without SPNs")
-		if err := conn.Add(addReq); err != nil {
-			return "", fmt.Errorf("create computer account %s: %w", computerDN, err)
+		if addErr := conn.Add(addReq); addErr != nil {
+			return "", fmt.Errorf("create computer account %s: %w", computerDN, addErr)
 		}
 		verbosef(opts.Verbose, "phase 1 complete: computer account created")
 		entry, err = findExistingComputer(conn, baseDN, opts.ComputerAccount)
@@ -666,8 +666,8 @@ func ensureComputerAccount(conn computerDirectory, baseDN string, opts *resolved
 		if len(entry.GetAttributeValues("description")) != 1 || entry.GetAttributeValue("description") != marker {
 			return "", errors.New("new computer readback did not confirm this join's ownership marker")
 		}
-		if _, _, err := computerIdentityValues(entry); err != nil {
-			return "", err
+		if _, _, identityErr := computerIdentityValues(entry); identityErr != nil {
+			return "", identityErr
 		}
 	} else {
 		verbosef(opts.Verbose, "using existing computer account: %s", entry.DN)
@@ -927,8 +927,8 @@ func loadExistingKeytab(path string) (*keytab.Keytab, error) {
 	}
 	read := netutil.ReadPrivateFile
 	if os.Geteuid() == 0 {
-		if _, err := os.Lstat(path); err != nil {
-			return nil, err
+		if _, lstatErr := os.Lstat(path); lstatErr != nil {
+			return nil, lstatErr
 		}
 		read = netutil.ReadRootPrivateFile
 	}

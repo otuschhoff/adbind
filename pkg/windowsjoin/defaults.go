@@ -17,8 +17,8 @@ type optionSources struct {
 }
 
 func resolveOptions(ctx context.Context, o Options, sources optionSources) (Options, error) {
-	if err := ctx.Err(); err != nil {
-		return Options{}, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return Options{}, ctxErr
 	}
 	if o.Timeout != 0 && (o.Timeout < time.Second || o.Timeout > 5*time.Minute) {
 		return Options{}, errors.New("timeout must be between one second and five minutes")

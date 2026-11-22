@@ -221,8 +221,8 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		if snapshot.Config.Profile() == config.WindowsProxyProfile {
 			return config.ErrRuntimeUnsupported
 		}
-		if err := snapshot.Config.RequireLegacyRuntime(); err != nil {
-			return err
+		if runtimeErr := snapshot.Config.RequireLegacyRuntime(); runtimeErr != nil {
+			return runtimeErr
 		}
 	}
 	manager.mu.Lock()
@@ -236,8 +236,8 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	}
 	attempted = &snapshot
 	if current == nil && manager.linux && snapshot.Config.AutomountSyncEnabled() {
-		if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
-			return err
+		if runtimeErr := snapshot.Config.RequireSupportedRuntime(); runtimeErr != nil {
+			return runtimeErr
 		}
 	}
 	if current != nil {
@@ -247,14 +247,14 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		if !force && current.snapshot.Fingerprint == snapshot.Fingerprint {
 			return nil
 		}
-		if err := current.snapshot.Config.ValidateReload(snapshot.Config); err != nil {
-			return err
+		if validationErr := current.snapshot.Config.ValidateReload(snapshot.Config); validationErr != nil {
+			return validationErr
 		}
 		if current.snapshot.RestartFingerprint != snapshot.RestartFingerprint {
 			return errors.New("restart required for listener identity or logging TLS input changes")
 		}
-	} else if err := snapshot.Config.Validate(); err != nil {
-		return err
+	} else if validationErr := snapshot.Config.Validate(); validationErr != nil {
+		return validationErr
 	}
 	if !capacity {
 		return ErrCapacity

@@ -229,11 +229,11 @@ func TestAuthAdmissionClockLimitsAliasesAndBoundedRateState(t *testing.T) {
 	if !ok {
 		t.Fatal("initial caller denied")
 	}
-	if _, ok := a.admit("other"); ok {
+	if _, admitted := a.admit("other"); admitted {
 		t.Fatal("global cap exceeded")
 	}
 	release()
-	if _, ok := a.admit("caller"); ok {
+	if _, admitted := a.admit("caller"); admitted {
 		t.Fatal("caller burst exceeded one")
 	}
 	now = now.Add(100 * time.Millisecond)
@@ -247,7 +247,7 @@ func TestAuthAdmissionClockLimitsAliasesAndBoundedRateState(t *testing.T) {
 		t.Fatal("initial account denied")
 	}
 	now = now.Add(time.Second)
-	if _, ok := a.account("canonical-sid"); ok {
+	if _, admitted := a.account("canonical-sid"); admitted {
 		t.Fatal("same account concurrently admitted through an alias")
 	}
 	account()
@@ -261,7 +261,7 @@ func TestAuthAdmissionClockLimitsAliasesAndBoundedRateState(t *testing.T) {
 		key[0], key[1] = byte(len(a.rates)), byte(len(a.rates)>>8)
 		a.rates[key] = authRate{expires: now.Add(time.Minute)}
 	}
-	if _, ok := a.admit("new"); ok || len(a.rates) != authStateLimit {
+	if _, admitted := a.admit("new"); admitted || len(a.rates) != authStateLimit {
 		t.Fatal("rate-state bound exceeded")
 	}
 	now = now.Add(6 * time.Minute)

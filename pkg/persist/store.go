@@ -110,8 +110,8 @@ func Open(dir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve database path %s: %w", dbPath, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
-		return nil, fmt.Errorf("failed to create database directory %s: %w", filepath.Dir(absPath), err)
+	if mkdirErr := os.MkdirAll(filepath.Dir(absPath), 0o755); mkdirErr != nil {
+		return nil, fmt.Errorf("failed to create database directory %s: %w", filepath.Dir(absPath), mkdirErr)
 	}
 
 	db, err := bolt.Open(absPath, 0o600, &bolt.Options{Timeout: 1 * time.Second})
@@ -590,8 +590,8 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 			return ErrUnavailable
 		}
 		for _, key := range expired {
-			if err := bucket.Delete(key); err != nil {
-				return err
+			if deleteErr := bucket.Delete(key); deleteErr != nil {
+				return deleteErr
 			}
 			removed++
 		}

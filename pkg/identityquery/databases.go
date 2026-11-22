@@ -50,14 +50,14 @@ func (s *Service) databaseScopes(ctx context.Context, name string) (string, []in
 		return "", nil, failure(Busy, errors.New("database query generation retired"))
 	}
 	if name != "" {
-		name, indexes, err := s.parseName(name)
+		parsedName, indexes, err := s.parseName(name)
 		if err != nil {
 			return "", nil, err
 		}
-		if !nssdb.ValidName(name) {
+		if !nssdb.ValidName(parsedName) {
 			return "", nil, failure(InvalidRequest, nssdb.ErrInvalid)
 		}
-		return name, indexes, nil
+		return parsedName, indexes, nil
 	}
 	indexes := make([]int, len(s.scopes))
 	for i := range indexes {

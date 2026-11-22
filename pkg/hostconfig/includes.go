@@ -66,8 +66,8 @@ func ValidateAndReloadSSH(ctx context.Context) error {
 	if err != nil {
 		return errors.New("SSH integration requires sshd")
 	}
-	if err := exec.CommandContext(ctx, sshd, "-t").Run(); err != nil {
-		return fmt.Errorf("SSH configuration validation failed: %w", err)
+	if validationErr := exec.CommandContext(ctx, sshd, "-t").Run(); validationErr != nil {
+		return fmt.Errorf("SSH configuration validation failed: %w", validationErr)
 	}
 	control, err := exec.LookPath("systemctl")
 	if err != nil {

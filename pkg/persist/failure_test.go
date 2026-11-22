@@ -19,12 +19,12 @@ func TestIterationCorruptionCannotAppearComplete(t *testing.T) {
 	}
 	defer store.Close()
 	for index := 0; index < 130; index++ {
-		if err := store.SetJSON(fmt.Sprintf("scan:%03d", index), index); err != nil {
-			t.Fatal(err)
+		if recordErr := store.SetJSON(fmt.Sprintf("scan:%03d", index), index); recordErr != nil {
+			t.Fatal(recordErr)
 		}
 	}
-	if err := store.SetJSON("scan:secret-private-key", "not an integer"); err != nil {
-		t.Fatal(err)
+	if corruptErr := store.SetJSON("scan:secret-private-key", "not an integer"); corruptErr != nil {
+		t.Fatal(corruptErr)
 	}
 	count := 0
 	err = store.IterateJSONPrefix("scan:", func() any { return new(int) }, func(string, any) error {

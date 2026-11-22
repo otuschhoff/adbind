@@ -42,12 +42,12 @@ func TestWindowsFileSourceTracksResolvedIdentityPolicyAndTLSInputs(t *testing.T)
 	files := make([]string, 5)
 	for index, name := range []string{"ldap-ca.pem", "server.pem", "server-key.pem", "syslog-cert.pem", "syslog-key.pem"} {
 		files[index] = filepath.Join(root, name)
-		if err := os.WriteFile(files[index], []byte("synthetic-file-metadata-v1"), 0o600); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(files[index], []byte("synthetic-file-metadata-v1"), 0o600); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 	}
-	if err := os.WriteFile(files[0], testcert.NewAuthority(t, nil).PEM(), 0o600); err != nil {
-		t.Fatal(err)
+	if caWriteErr := os.WriteFile(files[0], testcert.NewAuthority(t, nil).PEM(), 0o600); caWriteErr != nil {
+		t.Fatal(caWriteErr)
 	}
 	writeWindowsTestKeytab(t, key, account, "synthetic-password-v1")
 	body := fmt.Sprintf(`runtime:
@@ -70,8 +70,8 @@ logging:
     tls_certificate: '%s'
     tls_private_key: '%s'
 `, key, files[0], files[1], files[2], files[0], files[3], files[4])
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
+	if configWriteErr := os.WriteFile(path, []byte(body), 0o600); configWriteErr != nil {
+		t.Fatal(configWriteErr)
 	}
 	topology := "synthetic-topology-v1"
 	source := FileSource(path, nil, func() any { return topology })

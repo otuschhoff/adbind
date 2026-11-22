@@ -40,8 +40,8 @@ func TestSSSDDatabaseSourceReceipt(t *testing.T) {
 			Files           []struct{ Path, SHA256 string }
 		}
 	}
-	if err := json.Unmarshal(data, &receipt); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &receipt); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	data, err = os.ReadFile(root + "catalog.json")
 	if err != nil {
@@ -129,8 +129,8 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 	var inventory struct {
 		Tuples []clientTuple `json:"tuples"`
 	}
-	if err := json.Unmarshal(data, &inventory); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &inventory); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	var tuple clientTuple
 	for _, candidate := range inventory.Tuples {
@@ -145,8 +145,8 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 	var frozen struct {
 		Binaries map[string]clientBinary `json:"binaries"`
 	}
-	if err := json.Unmarshal(data, &frozen); err != nil {
-		t.Fatal(err)
+	if frozenErr := json.Unmarshal(data, &frozen); frozenErr != nil {
+		t.Fatal(frozenErr)
 	}
 	client, pinned := tuple.Binaries["nss_sss"], frozen.Binaries["nss_sss"]
 	if tuple.ID == "" || client.Path != pinned.Path || client.SHA256 != pinned.SHA256 || client.ELFClass != pinned.ELFClass {
@@ -154,11 +154,11 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 	}
 	verifyDigest(t, client.Path, client.SHA256, client.ELFClass)
 	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes", "/work"} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
+		if mkdirErr := os.MkdirAll(dir, 0o755); mkdirErr != nil {
+			t.Fatal(mkdirErr)
 		}
-		if err := os.Chmod(dir, 0o755); err != nil {
-			t.Fatal(err)
+		if chmodErr := os.Chmod(dir, 0o755); chmodErr != nil {
+			t.Fatal(chmodErr)
 		}
 	}
 	args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd", "/database-client.c", "-ldl", "-o", "/work/database-client"}
@@ -167,8 +167,8 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 	}
 	compile := exec.CommandContext(t.Context(), "/usr/bin/gcc", args...)
 	compile.Env = append(os.Environ(), "TMPDIR=/work")
-	if output, err := compile.CombinedOutput(); err != nil {
-		t.Fatalf("compile independent database oracle: %v: %s", err, output)
+	if output, compileErr := compile.CombinedOutput(); compileErr != nil {
+		t.Fatalf("compile independent database oracle: %v: %s", compileErr, output)
 	}
 	executable, err := os.ReadFile("/work/database-client")
 	if err != nil || len(executable) < 5 || string(executable[:4]) != "\x7fELF" || int(executable[4]) != client.ELFClass {
@@ -199,15 +199,15 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 			return &view, func() error { return ctx.Err() }
 		},
 		DatabaseCheckpoint: func(ctx context.Context) (func(context.Context) error, error) {
-			if err := ctx.Err(); err != nil {
-				return nil, err
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
 			}
 			return func(ctx context.Context) error { return ctx.Err() }, nil
 		},
 		Services: func(ctx context.Context) ([]nssdb.Service, error) {
 			services.Add(1)
-			if err := providerError(ctx); err != nil {
-				return nil, err
+			if providerErr := providerError(ctx); providerErr != nil {
+				return nil, providerErr
 			}
 			if empty.Load() {
 				return []nssdb.Service{}, nil
@@ -226,8 +226,8 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 		},
 		Hosts: func(ctx context.Context) ([]nssdb.Host, error) {
 			hosts.Add(1)
-			if err := providerError(ctx); err != nil {
-				return nil, err
+			if providerErr := providerError(ctx); providerErr != nil {
+				return nil, providerErr
 			}
 			if empty.Load() {
 				return []nssdb.Host{}, nil
@@ -252,8 +252,8 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 		},
 		Networks: func(ctx context.Context) ([]nssdb.Network, error) {
 			networks.Add(1)
-			if err := providerError(ctx); err != nil {
-				return nil, err
+			if providerErr := providerError(ctx); providerErr != nil {
+				return nil, providerErr
 			}
 			if empty.Load() {
 				return []nssdb.Network{}, nil
@@ -309,8 +309,8 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 	go func() { done <- endpoints.Run(ctx) }()
 	defer func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
+		if runErr := <-done; runErr != nil {
+			t.Error(runErr)
 		}
 	}()
 	run := func(t *testing.T, uid uint32, mode string) {
@@ -320,10 +320,10 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 		if uid != 0 {
 			proc.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}
 		}
-		output, err := proc.CombinedOutput()
+		output, commandErr := proc.CombinedOutput()
 		t.Logf("official database uid=%d mode=%s: %s", uid, mode, output)
-		if err != nil {
-			t.Fatalf("official database oracle: %v", err)
+		if commandErr != nil {
+			t.Fatalf("official database oracle: %v", commandErr)
 		}
 	}
 	for _, uid := range []uint32{0, 65534} {

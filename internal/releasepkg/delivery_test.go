@@ -55,9 +55,9 @@ func TestDeliveryFileContract(t *testing.T) {
 }
 
 func TestEveryMissingOrInvalidDeliveryFileRefused(t *testing.T) {
-	names, err := DeliveryFiles("v1.2.3", "")
-	if err != nil {
-		t.Fatal(err)
+	names, namesErr := DeliveryFiles("v1.2.3", "")
+	if namesErr != nil {
+		t.Fatal(namesErr)
 	}
 	for _, name := range names {
 		for _, fault := range []string{"missing", "empty", "directory", "oversize", "symlink"} {
@@ -65,35 +65,36 @@ func TestEveryMissingOrInvalidDeliveryFileRefused(t *testing.T) {
 				dir := t.TempDir()
 				for _, other := range names {
 					if other != name {
-						if err := os.WriteFile(filepath.Join(dir, other), []byte("nonempty fixture"), 0o600); err != nil {
-							t.Fatal(err)
+						if writeErr := os.WriteFile(filepath.Join(dir, other), []byte("nonempty fixture"), 0o600); writeErr != nil {
+							t.Fatal(writeErr)
 						}
 					}
 				}
 				path := filepath.Join(dir, name)
+				var testErr error
 				switch fault {
 				case "empty":
-					err = os.WriteFile(path, nil, 0o600)
+					testErr = os.WriteFile(path, nil, 0o600)
 				case "directory":
-					err = os.Mkdir(path, 0o700)
+					testErr = os.Mkdir(path, 0o700)
 				case "oversize":
 					var file *os.File
-					file, err = os.Create(path)
-					if err == nil {
-						err = errors.Join(file.Truncate(inputLimit(name)+1), file.Close())
+					file, testErr = os.Create(path)
+					if testErr == nil {
+						testErr = errors.Join(file.Truncate(inputLimit(name)+1), file.Close())
 					}
 				case "symlink":
-					err = os.Symlink(names[(slices.Index(names, name)+1)%len(names)], path)
-					if err != nil {
-						t.Skipf("symlink unavailable: %v", err)
+					testErr = os.Symlink(names[(slices.Index(names, name)+1)%len(names)], path)
+					if testErr != nil {
+						t.Skipf("symlink unavailable: %v", testErr)
 					}
 				}
-				if err != nil {
-					t.Fatal(err)
+				if testErr != nil {
+					t.Fatal(testErr)
 				}
-				if err := VerifyDelivery(filepath.Join("..", ".."), dir, "v1.2.3"); err == nil ||
-					!strings.Contains(err.Error(), name) {
-					t.Fatal("did not identify individually invalid delivery file", name, err)
+				if verifyErr := VerifyDelivery(filepath.Join("..", ".."), dir, "v1.2.3"); verifyErr == nil ||
+					!strings.Contains(verifyErr.Error(), name) {
+					t.Fatal("did not identify individually invalid delivery file", name, verifyErr)
 				}
 			})
 		}
@@ -348,45 +349,45 @@ func TestProductionDelivery(t *testing.T) {
 	}
 	version := os.Getenv("ADBIND_RELEASE_TEST_VERSION")
 	dir := t.TempDir()
-	names, err := DeliveryFiles(version, "")
-	if err != nil {
-		t.Fatal(err)
+	names, deliveryFilesErr := DeliveryFiles(version, "")
+	if deliveryFilesErr != nil {
+		t.Fatal(deliveryFilesErr)
 	}
 	for _, name := range names {
-		body, err := os.ReadFile(filepath.Join(input, name))
-		if err != nil {
-			t.Fatal(err)
+		body, readErr := os.ReadFile(filepath.Join(input, name))
+		if readErr != nil {
+			t.Fatal(readErr)
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(filepath.Join(dir, name), body, 0o600); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 	}
-	if err := VerifyDelivery(source, dir, version); err != nil {
-		t.Fatal(err)
+	if verifyErr := VerifyDelivery(source, dir, version); verifyErr != nil {
+		t.Fatal(verifyErr)
 	}
-	before, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
-	if err != nil {
-		t.Fatal(err)
+	before, beforeReadErr := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+	if beforeReadErr != nil {
+		t.Fatal(beforeReadErr)
 	}
 	for _, name := range names {
 		path := filepath.Join(dir, name)
-		if err := os.Rename(path, path+".held"); err != nil {
-			t.Fatal(err)
+		if renameErr := os.Rename(path, path+".held"); renameErr != nil {
+			t.Fatal(renameErr)
 		}
-		if err := VerifyDelivery(source, dir, version); err == nil || !strings.Contains(err.Error(), name) {
-			t.Fatal("incomplete real release accepted", name, err)
+		if verifyErr := VerifyDelivery(source, dir, version); verifyErr == nil || !strings.Contains(verifyErr.Error(), name) {
+			t.Fatal("incomplete real release accepted", name, verifyErr)
 		}
 		if name != "SHA256SUMS" {
-			if err := FinalizeDelivery(source, dir, version); err == nil {
+			if finalizeErr := FinalizeDelivery(source, dir, version); finalizeErr == nil {
 				t.Fatal("incomplete real release finalized", name)
 			}
-			got, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
-			if err != nil || !bytes.Equal(before, got) {
-				t.Fatal("failed finalization changed previous checksums", err)
+			got, readErr := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+			if readErr != nil || !bytes.Equal(before, got) {
+				t.Fatal("failed finalization changed previous checksums", readErr)
 			}
 		}
-		if err := os.Rename(path+".held", path); err != nil {
-			t.Fatal(err)
+		if renameErr := os.Rename(path+".held", path); renameErr != nil {
+			t.Fatal(renameErr)
 		}
 	}
 	badDigest := bytes.Clone(before)
@@ -401,28 +402,28 @@ func TestProductionDelivery(t *testing.T) {
 		append(bytes.Clone(before), []byte(strings.Repeat("0", 64)+"  unlisted.zip\n")...),
 		append(bytes.Clone(before), before...),
 	} {
-		if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), body, 0o600); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), body, 0o600); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		if err := VerifyDelivery(source, dir, version); err == nil {
+		if verifyErr := VerifyDelivery(source, dir, version); verifyErr == nil {
 			t.Fatal("corrupt/extra/duplicate outer checksums accepted")
 		}
 	}
-	if err := FinalizeDelivery(source, dir, version); err != nil {
-		t.Fatal(err)
+	if finalizeErr := FinalizeDelivery(source, dir, version); finalizeErr != nil {
+		t.Fatal(finalizeErr)
 	}
-	after, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatal("finalization did not reproduce exact checksum manifest", err)
+	after, afterReadErr := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+	if afterReadErr != nil || !bytes.Equal(before, after) {
+		t.Fatal("finalization did not reproduce exact checksum manifest", afterReadErr)
 	}
 	rawPath := filepath.Join(dir, "adctl")
-	raw, err := os.ReadFile(rawPath)
-	if err != nil {
-		t.Fatal(err)
+	raw, rawReadErr := os.ReadFile(rawPath)
+	if rawReadErr != nil {
+		t.Fatal(rawReadErr)
 	}
-	image, err := elf.NewFile(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
+	image, imageErr := elf.NewFile(bytes.NewReader(raw))
+	if imageErr != nil {
+		t.Fatal(imageErr)
 	}
 	note := image.Section(".note.go.buildid")
 	if note == nil || note.Size == 0 {
@@ -430,17 +431,17 @@ func TestProductionDelivery(t *testing.T) {
 	}
 	modified := bytes.Clone(raw)
 	modified[note.Offset+note.Size-1] ^= 1
-	if err := image.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := image.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
-	if err := verifyLinuxExecutable(modified, "adctl", version, "linux-amd64"); err != nil {
-		t.Fatal("hash-link control must retain valid target, command and linked version", err)
+	if verifyErr := verifyLinuxExecutable(modified, "adctl", version, "linux-amd64"); verifyErr != nil {
+		t.Fatal("hash-link control must retain valid target, command and linked version", verifyErr)
 	}
-	if err := os.WriteFile(rawPath, modified, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(rawPath, modified, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if err := VerifyDelivery(source, dir, version); err == nil ||
-		!strings.Contains(err.Error(), "differs from the raw Linux amd64 executable") {
-		t.Fatal("valid but different raw executable accepted", err)
+	if verifyErr := VerifyDelivery(source, dir, version); verifyErr == nil ||
+		!strings.Contains(verifyErr.Error(), "differs from the raw Linux amd64 executable") {
+		t.Fatal("valid but different raw executable accepted", verifyErr)
 	}
 }

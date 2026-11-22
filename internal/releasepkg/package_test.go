@@ -185,43 +185,43 @@ func TestOperatorSourceWhitelist(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
+	root, rootOpenErr := os.OpenRoot(dir)
+	if rootOpenErr != nil {
+		t.Fatal(rootOpenErr)
 	}
 	defer root.Close()
-	if _, err := operatorFiles(root); err == nil {
+	if _, missingSourceErr := operatorFiles(root); missingSourceErr == nil {
 		t.Fatal("absent Windows source accepted")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "windows.yaml.example"), []byte("domain:\n  dns_domain: example.com\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeExampleErr := os.WriteFile(filepath.Join(dir, "windows.yaml.example"), []byte("domain:\n  dns_domain: example.com\n"), 0o600); writeExampleErr != nil {
+		t.Fatal(writeExampleErr)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "local.keytab"), []byte("never package"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeKeytabErr := os.WriteFile(filepath.Join(dir, "local.keytab"), []byte("never package"), 0o600); writeKeytabErr != nil {
+		t.Fatal(writeKeytabErr)
 	}
-	files, err := operatorFiles(root)
-	if err != nil {
-		t.Fatal(err)
+	files, operatorErr := operatorFiles(root)
+	if operatorErr != nil {
+		t.Fatal(operatorErr)
 	}
 	if len(files) != len(documents)+3 || files["windows.yaml.example"] == nil || files["config.yaml.example"] == nil ||
 		files["DEPLOYMENT_GUIDE.md"] == nil || files["README.md"] == nil || files["REFACTORING.md"] == nil {
 		t.Fatal("operator manifest incorrect", files)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("license fixture"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeLicenseErr := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("license fixture"), 0o600); writeLicenseErr != nil {
+		t.Fatal(writeLicenseErr)
 	}
-	files, err = operatorFiles(root)
-	if err != nil || files["LICENSE"] == nil {
-		t.Fatal("source license not included", err)
+	files, licenseOperatorErr := operatorFiles(root)
+	if licenseOperatorErr != nil || files["LICENSE"] == nil {
+		t.Fatal("source license not included", licenseOperatorErr)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("-----BEGIN PRIVATE KEY-----"), 0o600); err != nil {
-		t.Fatal(err)
+	if writePrivateKeyErr := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("-----BEGIN PRIVATE KEY-----"), 0o600); writePrivateKeyErr != nil {
+		t.Fatal(writePrivateKeyErr)
 	}
-	if _, err := operatorFiles(root); err == nil {
+	if _, sensitiveSourceErr := operatorFiles(root); sensitiveSourceErr == nil {
 		t.Fatal("sensitive optional source accepted")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("license fixture"), 0o600); err != nil {
-		t.Fatal(err)
+	if restoreLicenseErr := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("license fixture"), 0o600); restoreLicenseErr != nil {
+		t.Fatal(restoreLicenseErr)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "windows.yaml.example"), []byte("kerberos:\n  keytab: local.keytab\n"), 0o600); err != nil {
 		t.Fatal(err)

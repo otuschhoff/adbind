@@ -198,9 +198,9 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 	var subids func(context.Context) ([]subidranges.Record, error)
 	var certificates func(context.Context) ([]certmapping.Record, error)
 	if cfg != nil {
-		policy, err := cfg.EffectiveQueryNetgroups()
-		if err != nil {
-			return nil, err
+		policy, policyErr := cfg.EffectiveQueryNetgroups()
+		if policyErr != nil {
+			return nil, policyErr
 		}
 		if policy.Enabled {
 			netgroups = func(ctx context.Context, name string) ([]netgroup.Triple, error) {

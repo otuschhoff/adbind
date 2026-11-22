@@ -19,8 +19,8 @@ func TestLinuxQueryFileSourceFingerprintAndRestartOnlyPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(body+strings.Replace(policy, "frozen-test", "other-profile", 1)), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, []byte(body+strings.Replace(policy, "frozen-test", "other-profile", 1)), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	next, err := source(t.Context())
 	if err != nil || first.Fingerprint == next.Fingerprint {

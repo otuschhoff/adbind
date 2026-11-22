@@ -73,7 +73,7 @@ func validateComputerObject(entry *ldap.Entry, account string) error {
 	if !computer || err != nil || uac&workstationTrustAccountUAC == 0 || uac&(0x2000|0x800|2) != 0 {
 		return errors.New("same-name object is not a workstation computer account; refuse modification")
 	}
-	if _, err := ldap.ParseDN(entry.DN); err != nil || entry.DN == "" {
+	if _, dnErr := ldap.ParseDN(entry.DN); dnErr != nil || entry.DN == "" {
 		return errors.New("computer readback has an invalid object DN")
 	}
 	_, _, err = computerIdentityValues(entry)
@@ -246,8 +246,8 @@ func stageCandidateKeytab(path string, body []byte) (candidate string, err error
 	if err != nil {
 		return "", err
 	}
-	if err := netutil.ValidateOwnedParents(path); err != nil {
-		return "", err
+	if parentErr := netutil.ValidateOwnedParents(path); parentErr != nil {
+		return "", parentErr
 	}
 	file, err := os.CreateTemp(filepath.Dir(path), ".adjoin-candidate-*")
 	if err != nil {

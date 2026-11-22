@@ -64,18 +64,18 @@ func TestCacheRangedReadRejectsConcurrentLegacyMetadataObservation(t *testing.T)
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		read, err := backend.cachedRead(t.Context(), q, nil, nil, options)
-		done <- outcome{read, err}
+		read, readErr := backend.cachedRead(t.Context(), q, nil, nil, options)
+		done <- outcome{read, readErr}
 	}()
 	select {
 	case <-started:
 	case <-time.After(time.Second):
 		t.Fatal("second range did not reach the mutation boundary")
 	}
-	if err := ldapcache.SaveProjectedEntries("dc1", []*ldap.Entry{
+	if saveErr := ldapcache.SaveProjectedEntries("dc1", []*ldap.Entry{
 		ldap.NewEntry("CN=metadata,DC=example,DC=test", map[string][]string{"cn": {"metadata"}}),
-	}, []string{"cn"}); err != nil {
-		t.Fatal(err)
+	}, []string{"cn"}); saveErr != nil {
+		t.Fatal(saveErr)
 	}
 	current, currentPool, currentRevision, err := backend.cacheScope(options, nil)
 	if err != nil || pool != currentPool || revision >= currentRevision || scope == current {

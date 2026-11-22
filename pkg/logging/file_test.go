@@ -51,8 +51,8 @@ func TestDefaultTenMiBFilesSevenCompressedArchives(t *testing.T) {
 	}
 	// Exact 160 events fill 10 MiB. Eight rotations evict archive one.
 	for i := 0; i < 160*8+1; i++ {
-		if err := sink.Write(context.Background(), record); err != nil {
-			t.Fatal("rotation/compression failed", i, err)
+		if writeErr := sink.Write(context.Background(), record); writeErr != nil {
+			t.Fatal("rotation/compression failed", i, writeErr)
 		}
 		if sink.size > 10<<20 {
 			t.Fatal("file cap exceeded", sink.size)
@@ -103,8 +103,8 @@ func TestInterruptedCompressionRecoveryAndPartialActiveTail(t *testing.T) {
 	if sink.size != int64(len(record.Line)) {
 		t.Fatal("partial tail not rolled back", sink.size)
 	}
-	if err := sink.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := sink.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	files, err := sink.archives()
 	if err != nil || len(files) != 1 || !strings.HasSuffix(files[0].path, ".gz") {
@@ -116,8 +116,8 @@ func TestInterruptedCompressionRecoveryAndPartialActiveTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sink.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := sink.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	files, err = sink.archives()
 	if err != nil || len(files) != 1 {
@@ -137,25 +137,25 @@ func TestUncompressedRetentionOwnerAndFileCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if other, err := OpenFileSink(opts); err == nil {
+	if other, openErr := OpenFileSink(opts); openErr == nil {
 		other.Close()
 		t.Fatal("second writer acquired owned path")
 	}
 	record := fileRecord(t, MaxEventBytes)
 	for i := 0; i < 5; i++ {
-		if err := sink.Write(context.Background(), record); err != nil {
-			t.Fatal(err)
+		if writeErr := sink.Write(context.Background(), record); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 	}
 	files, err := sink.archives()
 	if err != nil || len(files) != 2 || files[0].sequence != 3 || strings.HasSuffix(files[0].path, ".gz") {
 		t.Fatal("uncompressed retention failed", files, err)
 	}
-	if err := sink.Write(context.Background(), Record{Line: strings.Repeat("a", MaxEventBytes+1)}); err == nil {
+	if writeErr := sink.Write(context.Background(), Record{Line: strings.Repeat("a", MaxEventBytes+1)}); writeErr == nil {
 		t.Fatal("oversized event accepted")
 	}
-	if err := sink.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := sink.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	sink, err = OpenFileSink(opts)
 	if err != nil {
@@ -267,15 +267,15 @@ func TestTimestampedRunsShareRetentionAndOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 		otherPath := withTimestampSuffix(base, start.Add(time.Duration(i+1)*time.Second))
-		if owner, err := OpenFileSink(FileOptions{Path: otherPath, FamilyPath: base}); err == nil {
+		if owner, openErr := OpenFileSink(FileOptions{Path: otherPath, FamilyPath: base}); openErr == nil {
 			owner.Close()
 			t.Fatal("another timestamped process bypassed family owner lock")
 		}
-		if err := sink.Write(context.Background(), record); err != nil {
-			t.Fatal(err)
+		if writeErr := sink.Write(context.Background(), record); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		if err := sink.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := sink.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 		files, err := sink.archives()
 		if err != nil || len(files) != min(i, 7) {
@@ -293,11 +293,11 @@ func TestTimestampedRunsShareRetentionAndOwnership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := sink.Write(context.Background(), record); err != nil {
-			t.Fatal(err)
+		if writeErr := sink.Write(context.Background(), record); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		if err := sink.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := sink.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 		entries, err := os.ReadDir(filepath.Dir(base))
 		if err != nil || len(entries) != 9 {

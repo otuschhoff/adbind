@@ -25,17 +25,17 @@ func Start(t testing.TB) string {
 		t.Fatal(err)
 	}
 	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+	if startErr := cmd.Start(); startErr != nil {
+		t.Fatal(startErr)
 	}
 	t.Cleanup(func() {
-		if err := cmd.Process.Signal(os.Interrupt); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			t.Error(err)
+		if signalErr := cmd.Process.Signal(os.Interrupt); signalErr != nil && !errors.Is(signalErr, os.ErrProcessDone) {
+			t.Error(signalErr)
 		}
-		if err := cmd.Wait(); err != nil {
+		if waitErr := cmd.Wait(); waitErr != nil {
 			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT {
-				t.Error(err)
+			if !errors.As(waitErr, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT {
+				t.Error(waitErr)
 			}
 		}
 	})
@@ -43,8 +43,8 @@ func Start(t testing.TB) string {
 	if !ok {
 		t.Fatal("private bus startup pipe does not support a deadline")
 	}
-	if err := reader.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatal(err)
+	if deadlineErr := reader.SetReadDeadline(time.Now().Add(5 * time.Second)); deadlineErr != nil {
+		t.Fatal(deadlineErr)
 	}
 	address, err := bufio.NewReader(stdout).ReadString('\n')
 	if err != nil || !strings.HasPrefix(address, "unix:path="+socket) {

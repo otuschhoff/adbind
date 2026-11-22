@@ -95,9 +95,9 @@ func TestNSLCDExactCoreProjectionAndAbsence(t *testing.T) {
 		{Action: 0x40001, Name: "missing"},
 		{Action: 0x40002, ID: 25000},
 	} {
-		reply, err := r.Respond(context.Background(), query)
-		if identityquery.CodeOf(err) != identityquery.NotFound || !bytes.Equal(reply, requestBytes(query.Action, word(2))) {
-			t.Fatal("absence was not explicit END", query, reply, err)
+		reply, responseErr := r.Respond(context.Background(), query)
+		if identityquery.CodeOf(responseErr) != identityquery.NotFound || !bytes.Equal(reply, requestBytes(query.Action, word(2))) {
+			t.Fatal("absence was not explicit END", query, reply, responseErr)
 		}
 	}
 	backend.Fail = errors.New("provider unavailable")

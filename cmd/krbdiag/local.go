@@ -20,8 +20,8 @@ func diagnosticLocal[T any](ctx context.Context, call func() (T, error)) (T, err
 		return zero, err
 	}
 	value, err := call()
-	if err := errors.Join(err, diagnosticContextError(ctx)); err != nil {
-		return zero, err
+	if joinedErr := errors.Join(err, diagnosticContextError(ctx)); joinedErr != nil {
+		return zero, joinedErr
 	}
 	return value, nil
 }
@@ -42,17 +42,17 @@ func loadDiagnosticKerberos(
 		return nil, err
 	}
 	cfg, err := diagnosticLocal(ctx, func() (*krbconfig.Config, error) {
-		value, err := krbconfig.Load(configPath)
-		if err != nil {
-			return nil, fmt.Errorf("load krb5.conf: %w", err)
+		value, configErr := krbconfig.Load(configPath)
+		if configErr != nil {
+			return nil, fmt.Errorf("load krb5.conf: %w", configErr)
 		}
 		return value, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := diagnosticContextError(ctx); err != nil {
-		return nil, err
+	if contextErr := diagnosticContextError(ctx); contextErr != nil {
+		return nil, contextErr
 	}
 	cl, err := newDiagnosticKerberos(user, realm, kt, cfg, logger)
 	if cancelErr := diagnosticContextError(ctx); cancelErr != nil {

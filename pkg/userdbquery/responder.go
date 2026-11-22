@@ -210,12 +210,12 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.UserDBRequest
 			return queryError(identityquery.Unavailable, "userdb generation unavailable")
 		}
 		semantic = service.Atomic(ctx, func(ctx context.Context) error {
-			var err error
-			records, err = r.records(ctx, service, method, selected)
-			return err
+			var recordsErr error
+			records, recordsErr = r.records(ctx, service, method, selected)
+			return recordsErr
 		})
-		if err := service.CheckCurrent(ctx); err != nil {
-			return err
+		if currentErr := service.CheckCurrent(ctx); currentErr != nil {
+			return currentErr
 		}
 		if identityquery.CodeOf(semantic) == identityquery.NotFound {
 			return nil

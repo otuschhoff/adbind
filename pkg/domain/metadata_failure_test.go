@@ -36,14 +36,14 @@ func TestCachedMetadataRejectsIncompleteScan(t *testing.T) {
 			if lookup == "name" || lookup == "sid" {
 				attrs["objectClass"] = []string{"user"}
 			}
-			if err := ldapcache.SaveProjectedEntry("dc.metadata.test", ldap.NewEntry("CN=aaa,"+d.baseDN, attrs), nil); err != nil {
-				t.Fatal(err)
+			if saveErr := ldapcache.SaveProjectedEntry("dc.metadata.test", ldap.NewEntry("CN=aaa,"+d.baseDN, attrs), nil); saveErr != nil {
+				t.Fatal(saveErr)
 			}
-			if err := store.DeletePrefix("ldap:idx:v2:"); err != nil {
-				t.Fatal(err)
+			if deleteErr := store.DeletePrefix("ldap:idx:v2:"); deleteErr != nil {
+				t.Fatal(deleteErr)
 			}
-			if err := store.SetJSON("ldap:obj:v2:metadata.test:cn=zzz,"+d.baseDN, "corrupt shape"); err != nil {
-				t.Fatal(err)
+			if corruptErr := store.SetJSON("ldap:obj:v2:metadata.test:cn=zzz,"+d.baseDN, "corrupt shape"); corruptErr != nil {
+				t.Fatal(corruptErr)
 			}
 			var value string
 			var kind int

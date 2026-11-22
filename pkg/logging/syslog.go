@@ -180,28 +180,28 @@ func (s *SyslogSink) Write(ctx context.Context, record Record) error {
 	// shorter one. The same budget covers resolution, connect, TLS and write.
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return contextErr
 	}
 	if s.conn == nil {
 		dialer := &net.Dialer{KeepAlive: 30 * time.Second}
-		conn, err := dialer.DialContext(ctx, "tcp", s.opts.Address)
-		if err != nil {
-			return err
+		conn, dialErr := dialer.DialContext(ctx, "tcp", s.opts.Address)
+		if dialErr != nil {
+			return dialErr
 		}
 		s.conn = conn
 		if s.opts.Transport == "tls" {
 			secured := tls.Client(conn, s.opts.TLS)
 			s.conn = secured
-			if err := secured.HandshakeContext(ctx); err != nil {
-				return errors.Join(ErrSyslogTLS, err, s.disconnect())
+			if handshakeErr := secured.HandshakeContext(ctx); handshakeErr != nil {
+				return errors.Join(ErrSyslogTLS, handshakeErr, s.disconnect())
 			}
 		}
 		s.connected.Store(true)
 	}
 	deadline, _ := ctx.Deadline()
-	if err := s.conn.SetWriteDeadline(deadline); err != nil {
-		return errors.Join(err, s.disconnect())
+	if deadlineErr := s.conn.SetWriteDeadline(deadline); deadlineErr != nil {
+		return errors.Join(deadlineErr, s.disconnect())
 	}
 	// Cancel active socket I/O even when the context ends before its deadline.
 	stopped := make(chan struct{})

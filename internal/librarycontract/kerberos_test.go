@@ -31,8 +31,8 @@ func consumerKDC(t *testing.T, path, realm string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, encoded, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	clear(encoded)
 	key, _, err := kt.GetEncryptionKey(types.NewPrincipalName(1, "mailer"), realm, 1, 18)

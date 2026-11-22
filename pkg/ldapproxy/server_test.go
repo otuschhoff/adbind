@@ -120,8 +120,8 @@ func TestLocalLDAPCapabilitiesAndExplicitPhaseBoundaries(t *testing.T) {
 	assertCode(t, conn.Bind("user@example.test", "synthetic-secret"), 52)
 	_, err = conn.Search(search("DC=example,DC=test", "(objectClass=*)", "cn"))
 	assertCode(t, err, 50)
-	if err := conn.UnauthenticatedBind(""); err != nil {
-		t.Fatal("trusted-local anonymous context", err)
+	if bindErr := conn.UnauthenticatedBind(""); bindErr != nil {
+		t.Fatal("trusted-local anonymous context", bindErr)
 	}
 	_, err = conn.Search(search("DC=example,DC=test", "(objectClass=*)", "cn"))
 	assertCode(t, err, 52)
@@ -169,8 +169,8 @@ func TestStartTLSVerifiedUpgradeAndNoRepeat(t *testing.T) {
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(certificate.Leaf)
-	if err := conn.StartTLS(&tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12}); err != nil {
-		t.Fatal("trusted generated certificate StartTLS", err)
+	if tlsErr := conn.StartTLS(&tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12}); tlsErr != nil {
+		t.Fatal("trusted generated certificate StartTLS", tlsErr)
 	}
 	if state, ok := conn.TLSConnectionState(); !ok || !state.HandshakeComplete || len(state.VerifiedChains) == 0 {
 		t.Fatal("TLS upgrade did not verify generated identity")

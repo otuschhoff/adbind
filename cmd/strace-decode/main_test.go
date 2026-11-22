@@ -415,7 +415,7 @@ func TestParseExecveArgs(t *testing.T) {
 	}
 
 	other := "execve(\"/usr/bin/id\", [\"id\"], 0x0) = 0"
-	if _, ok := parseExecveArgs(other); ok {
+	if _, otherOK := parseExecveArgs(other); otherOK {
 		t.Fatalf("expected non-wbinfo execve to be ignored")
 	}
 

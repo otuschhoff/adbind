@@ -51,13 +51,13 @@ func query(data []byte) (Query, error) {
 		if index < 2 {
 			tag = 10
 		}
-		value, next, err := expected(rest, tag)
-		if err != nil {
-			return q, err
+		value, next, fieldErr := expected(rest, tag)
+		if fieldErr != nil {
+			return q, fieldErr
 		}
-		*field, err = integer(value)
-		if err != nil {
-			return q, err
+		*field, fieldErr = integer(value)
+		if fieldErr != nil {
+			return q, fieldErr
 		}
 		rest = next
 	}
@@ -133,8 +133,8 @@ func (s *Server) restrict(q *Query) error {
 		case "+":
 			return denied(50, "operational wildcard attributes are not permitted")
 		default:
-			base, _, _, _, _, err := rangeAttribute(name)
-			if err != nil || !s.allowed[base] || ldappolicy.SensitiveAttribute(name) {
+			base, _, _, _, _, rangeErr := rangeAttribute(name)
+			if rangeErr != nil || !s.allowed[base] || ldappolicy.SensitiveAttribute(name) {
 				return denied(50, "requested attribute is not permitted")
 			}
 			restricted = append(restricted, name)
@@ -191,8 +191,8 @@ func validateFilter(filter element, depth int, nodes *int, allow func(string) bo
 		if err != nil {
 			return err
 		}
-		if err := attribute(name); err != nil {
-			return err
+		if attributeErr := attribute(name); attributeErr != nil {
+			return attributeErr
 		}
 		_, rest, err = expected(rest, 4)
 		if err != nil || len(rest) != 0 {
@@ -203,8 +203,8 @@ func validateFilter(filter element, depth int, nodes *int, allow func(string) bo
 		if err != nil {
 			return err
 		}
-		if err := attribute(name); err != nil {
-			return err
+		if attributeErr := attribute(name); attributeErr != nil {
+			return attributeErr
 		}
 		parts, rest, err := expected(rest, 0x30)
 		if err != nil || len(rest) != 0 || len(parts) == 0 {

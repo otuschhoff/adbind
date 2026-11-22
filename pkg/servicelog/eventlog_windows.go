@@ -248,12 +248,12 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 	history := &tail{lines: f.opts.Lines}
 	haveBookmark := false
 	for {
-		handle, err := nextEvent(ctx, query, true)
-		if errors.Is(err, errNativePending) {
+		handle, eventErr := nextEvent(ctx, query, true)
+		if errors.Is(eventErr, errNativePending) {
 			continue
 		}
-		if err != nil {
-			return err
+		if eventErr != nil {
+			return eventErr
 		}
 		if handle == 0 {
 			break
@@ -263,13 +263,13 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 			renderErr = updateBookmark(bookmark, handle)
 			haveBookmark = renderErr == nil
 		}
-		if err := errors.Join(renderErr, closeEvent(handle)); err != nil {
-			return err
+		if eventCloseErr := errors.Join(renderErr, closeEvent(handle)); eventCloseErr != nil {
+			return eventCloseErr
 		}
 		if f.match(e) && f.opts.Lines > 0 {
 			// The native query is newest-first; stop after the filtered tail.
-			if err := history.add(e, eventBytes(e)); err != nil {
-				return err
+			if historyErr := history.add(e, eventBytes(e)); historyErr != nil {
+				return historyErr
 			}
 		}
 		if f.opts.Lines == 0 || history.total == int64(f.opts.Lines) {

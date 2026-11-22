@@ -34,8 +34,8 @@ func TestClosedPersistenceKeepsDNSMemoryUsable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := store.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	assertPersistenceFailure(t, "dns_srv", "hydrate", func() {
 		cache := NewPersistentCache(store, time.Minute, false)
@@ -97,8 +97,8 @@ func TestFailedWireInvalidationCannotResurrectAfterDiskRecovery(t *testing.T) {
 		}},
 	}
 	cache.put(key, message, time.Minute)
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := store.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	assertPersistenceFailure(t, "dns_wire", "delete", func() { cache.removeName(name.String()) })
 	recovered, err := persist.Open(dir)

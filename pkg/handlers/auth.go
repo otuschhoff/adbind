@@ -60,14 +60,14 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 	}
 	setPamAuthResponseData(resp, 0, 0, "NT_STATUS_OK", "The operation completed successfully.")
 
-	var extraEntries []string
-	if extraEntries, err := h.buildPamAuthExtraEntries(username); err != nil {
-		logging.Infof("PAM auth SID expansion unavailable for %s: %v", username, err)
+	var pamExtraEntries []string
+	if extraEntries, extraEntriesErr := h.buildPamAuthExtraEntries(username); extraEntriesErr != nil {
+		logging.Infof("PAM auth SID expansion unavailable for %s: %v", username, extraEntriesErr)
 	} else if len(extraEntries) > 0 {
 		resp.ExtraData = formatPamAuthExtraData(extraEntries)
 	}
 
-	h.populatePamAuthResponseFields(resp, req, username, extraEntries)
+	h.populatePamAuthResponseFields(resp, req, username, pamExtraEntries)
 
 	return resp, nil
 }

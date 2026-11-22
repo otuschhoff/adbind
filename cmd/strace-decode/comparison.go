@@ -117,8 +117,8 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 		if refComparable[i].op != "write" || i+1 >= len(refComparable) || refComparable[i+1].op != "read" {
 			return fmt.Errorf("reference requires complete alternating request/response pairs")
 		}
-		if _, err := validateReplayRequest(remapRequestForLiveCompat(meta, refComparable[i].data)); err != nil {
-			return err
+		if _, validationErr := validateReplayRequest(remapRequestForLiveCompat(meta, refComparable[i].data)); validationErr != nil {
+			return validationErr
 		}
 		if sensitiveCommand(meta, refComparable[i].cmd, refComparable[i].cmdName) && !options.allowSensitive {
 			return fmt.Errorf("reference command %d may carry credentials; explicit --allow-sensitive-replay is required", refComparable[i].cmd)
@@ -131,8 +131,8 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, options.timeout)
 	defer cancel()
-	if err := dialCtx.Err(); err != nil {
-		return err
+	if ctxErr := dialCtx.Err(); ctxErr != nil {
+		return ctxErr
 	}
 	conn, err := dial(dialCtx, "unix", sockPath)
 	cancel()

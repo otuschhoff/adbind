@@ -33,8 +33,8 @@ func TestLiveJoinedHostOwnershipReadOnly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	ensureGlobalDNSResolver(domain)
-	if err := discovery.EnsureDomainDiscovered(domain); err != nil {
-		t.Fatal(err)
+	if discoveryErr := discovery.EnsureDomainDiscovered(domain); discoveryErr != nil {
+		t.Fatal(discoveryErr)
 	}
 	url, ldapHost, err := chooseLDAPServer(domain, os.Getenv("ADBIND_LIVE_LDAP_SERVER"))
 	if err != nil {

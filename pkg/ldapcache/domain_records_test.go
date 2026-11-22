@@ -15,21 +15,21 @@ func TestDomainRecordReadsAreScopedAndCancellable(t *testing.T) {
 	if err := persist.CloseGlobal(); err != nil {
 		t.Fatal(err)
 	}
-	store, err := persist.InitializeGlobal(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	store, initErr := persist.InitializeGlobal(t.TempDir())
+	if initErr != nil {
+		t.Fatal(initErr)
 	}
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
-			t.Error(err)
+		if closeErr := persist.CloseGlobal(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	entry := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"objectClass": {"user"}})
-	if err := SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); err != nil {
-		t.Fatal(err)
+	if saveErr := SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); saveErr != nil {
+		t.Fatal(saveErr)
 	}
-	if err := store.SetJSON(ldapObjectPrefix+"other.test:broken", "malformed foreign payload"); err != nil {
-		t.Fatal(err)
+	if corruptErr := store.SetJSON(ldapObjectPrefix+"other.test:broken", "malformed foreign payload"); corruptErr != nil {
+		t.Fatal(corruptErr)
 	}
 	calls := 0
 	read := func(record ObjectRecord) error {
@@ -39,19 +39,19 @@ func TestDomainRecordReadsAreScopedAndCancellable(t *testing.T) {
 		}
 		return nil
 	}
-	if err := IterateDomainObjectRecordsContext(t.Context(), store, "EXAMPLE.TEST.", read); err != nil || calls != 1 {
-		t.Fatalf("scoped read: calls=%d error=%v", calls, err)
+	if scopedReadErr := IterateDomainObjectRecordsContext(t.Context(), store, "EXAMPLE.TEST.", read); scopedReadErr != nil || calls != 1 {
+		t.Fatalf("scoped read: calls=%d error=%v", calls, scopedReadErr)
 	}
-	if err := IterateDomainObjectRecordsContext(t.Context(), store, "", read); err == nil {
+	if emptyDomainErr := IterateDomainObjectRecordsContext(t.Context(), store, "", read); emptyDomainErr == nil {
 		t.Fatal("empty domain accepted")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := IterateDomainObjectRecordsContext(ctx, store, "example.test", read); !errors.Is(err, context.Canceled) || calls != 1 {
-		t.Fatalf("cancelled scan: calls=%d error=%v", calls, err)
+	if scanErr := IterateDomainObjectRecordsContext(ctx, store, "example.test", read); !errors.Is(scanErr, context.Canceled) || calls != 1 {
+		t.Fatalf("cancelled scan: calls=%d error=%v", calls, scanErr)
 	}
-	if record, found, err := LoadObjectRecordByDNFromStoreContext(ctx, store, entry.DN); found || record.DN != "" || !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled point read: %v %t %v", record, found, err)
+	if record, found, readErr := LoadObjectRecordByDNFromStoreContext(ctx, store, entry.DN); found || record.DN != "" || !errors.Is(readErr, context.Canceled) {
+		t.Fatalf("cancelled point read: %v %t %v", record, found, readErr)
 	}
 	other, err := persist.Open(t.TempDir())
 	if err != nil {

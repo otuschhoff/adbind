@@ -27,12 +27,12 @@ func TestMachineReadLeaseUsesProtectedPoolAndDefersRetirement(t *testing.T) {
 	}
 	defer clear(body)
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
+	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	path := filepath.Join(dir, "machine.keytab")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	server := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
 		if packet.Children[1].Tag != ldap.ApplicationSearchRequest {

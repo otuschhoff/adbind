@@ -60,8 +60,8 @@ func TestAtomicProjectionRefusesPersistentChangeAndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	err = service.Atomic(ctx, func(ctx context.Context) error {
 		cancel()
-		_, err := service.UserByName(ctx, "alice")
-		return err
+		_, readErr := service.UserByName(ctx, "alice")
+		return readErr
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled nested read succeeded: %v", err)

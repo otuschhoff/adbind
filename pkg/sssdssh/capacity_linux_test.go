@@ -49,9 +49,9 @@ func BenchmarkQueryCapacity(b *testing.B) {
 		{name: "unavailable_records1", code: identityquery.Unavailable, status: 5},
 	} {
 		b.Run(scenario.name, func(b *testing.B) {
-			public, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32)).Public())
-			if err != nil {
-				b.Fatal(err)
+			public, keyErr := ssh.NewPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32)).Public())
+			if keyErr != nil {
+				b.Fatal(keyErr)
 			}
 			keys := [][]byte{public.Marshal()}
 			if scenario.large {

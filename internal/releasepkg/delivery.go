@@ -88,14 +88,14 @@ func validateArchive(body []byte, version, target string, operator map[string][]
 		if entry.UncompressedSize64 > uint64(limit) {
 			return fmt.Errorf("archive entry %s exceeds input limit", entry.Name)
 		}
-		file, err := entry.Open()
-		if err != nil {
-			return err
+		file, openErr := entry.Open()
+		if openErr != nil {
+			return openErr
 		}
 		content, readErr := io.ReadAll(io.LimitReader(file, limit+1))
 		closeErr := file.Close()
-		if err := errors.Join(readErr, closeErr); err != nil {
-			return fmt.Errorf("%s: %w", entry.Name, err)
+		if readCloseErr := errors.Join(readErr, closeErr); readCloseErr != nil {
+			return fmt.Errorf("%s: %w", entry.Name, readCloseErr)
 		}
 		if int64(len(content)) > limit {
 			return fmt.Errorf("archive entry %s exceeds input limit", entry.Name)
@@ -112,19 +112,19 @@ func validateArchive(body []byte, version, target string, operator map[string][]
 		if target == "windows-amd64" {
 			name += ".exe"
 		}
-		if err := verify(payload[name], name, version); err != nil {
-			return err
+		if verifyErr := verify(payload[name], name, version); verifyErr != nil {
+			return verifyErr
 		}
 		inventory := payload["sbom."+command+".cdx.json"]
-		canonical, err := canonicalSBOM(inventory)
-		if err != nil {
-			return err
+		canonical, canonicalErr := canonicalSBOM(inventory)
+		if canonicalErr != nil {
+			return canonicalErr
 		}
 		if !bytes.Equal(inventory, canonical) {
 			return fmt.Errorf("%s inventory is not canonical", name)
 		}
-		if err := verifyInventory(inventory, payload[name], name, version); err != nil {
-			return fmt.Errorf("%s inventory: %w", name, err)
+		if inventoryErr := verifyInventory(inventory, payload[name], name, version); inventoryErr != nil {
+			return fmt.Errorf("%s inventory: %w", name, inventoryErr)
 		}
 	}
 	delete(payload, "manifest.json")
@@ -151,16 +151,16 @@ func deliveryChecksums(sourceDir, artifactDir, version string) ([]byte, error) {
 		return nil, err
 	}
 	defer root.Close()
-	if err := checkDeliveryFiles(root, names[:len(names)-1]); err != nil {
-		return nil, err
+	if checkErr := checkDeliveryFiles(root, names[:len(names)-1]); checkErr != nil {
+		return nil, checkErr
 	}
 	source, err := os.OpenRoot(sourceDir)
 	if err != nil {
 		return nil, err
 	}
 	defer source.Close()
-	if err := VerifyQuerySupport(sourceDir); err != nil {
-		return nil, err
+	if supportErr := VerifyQuerySupport(sourceDir); supportErr != nil {
+		return nil, supportErr
 	}
 	windows, err := operatorFiles(source)
 	if err != nil {
@@ -191,8 +191,8 @@ func deliveryChecksums(sourceDir, artifactDir, version string) ([]byte, error) {
 				}
 				operator := linux
 				verify := func(body []byte, name, version string) error {
-					if err := verifyLinuxExecutable(body, name, version, target); err != nil {
-						return err
+					if verifyErr := verifyLinuxExecutable(body, name, version, target); verifyErr != nil {
+						return verifyErr
 					}
 					if target == "linux-amd64" && sha256.Sum256(body) != rawHashes[name] {
 						return fmt.Errorf("%s differs from the raw Linux amd64 executable", name)
@@ -257,8 +257,8 @@ func VerifyDelivery(sourceDir, artifactDir, version string) error {
 		return err
 	}
 	defer root.Close()
-	if err := checkDeliveryFiles(root, names); err != nil {
-		return err
+	if checkErr := checkDeliveryFiles(root, names); checkErr != nil {
+		return checkErr
 	}
 	want, err := deliveryChecksums(sourceDir, artifactDir, version)
 	if err != nil {

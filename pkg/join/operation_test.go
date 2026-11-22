@@ -292,7 +292,7 @@ func TestCandidateTGTDeadlineCancelsAndDrainsKDC(t *testing.T) {
 		defer conn.Close()
 		conn.SetDeadline(time.Now().Add(time.Second))
 		var prefix [4]byte
-		if _, err := io.ReadFull(conn, prefix[:]); err != nil {
+		if _, readErr := io.ReadFull(conn, prefix[:]); readErr != nil {
 			return
 		}
 		close(started)

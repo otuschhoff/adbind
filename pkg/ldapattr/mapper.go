@@ -145,9 +145,9 @@ func EntryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error) {
 	}
 
 	for _, field := range membershipFields {
-		attr, err := UniqueAttributeDescription(entry, field)
-		if err != nil {
-			return nil, err
+		attr, attributeErr := UniqueAttributeDescription(entry, field)
+		if attributeErr != nil {
+			return nil, attributeErr
 		}
 		if attr != nil && len(attr.Values) > 0 && len(groupInfo.Members) == 0 {
 			groupInfo.Members = attr.Values

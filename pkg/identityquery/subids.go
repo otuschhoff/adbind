@@ -47,8 +47,8 @@ func (s *Service) SubIDRanges(ctx context.Context, name string) (subidranges.Rec
 			return empty, userErr
 		}
 		if userErr == nil {
-			if err := directoryquery.ValidateBase(user.DN, s.scopes[ownerIndex].DNSName); err != nil {
-				return empty, failure(InvalidMapping, err)
+			if baseErr := directoryquery.ValidateBase(user.DN, s.scopes[ownerIndex].DNSName); baseErr != nil {
+				return empty, failure(InvalidMapping, baseErr)
 			}
 		}
 		var records []subidranges.Record
@@ -63,25 +63,25 @@ func (s *Service) SubIDRanges(ctx context.Context, name string) (subidranges.Rec
 			if scope.DatabaseCheckpoint == nil {
 				return empty, failure(Unsupported, errors.New("subordinate ID source checkpoint not configured"))
 			}
-			check, err := scope.DatabaseCheckpoint(ctx)
-			if err != nil {
-				return empty, subIDFailure(err)
+			check, checkpointErr := scope.DatabaseCheckpoint(ctx)
+			if checkpointErr != nil {
+				return empty, subIDFailure(checkpointErr)
 			}
 			if check == nil {
 				return empty, failure(Unavailable, errors.New("subordinate ID source checkpoint unavailable"))
 			}
 			checks = append(checks, check)
-			source, err := scope.SubIDs(ctx)
-			if err != nil {
-				return empty, subIDFailure(err)
+			source, sourceErr := scope.SubIDs(ctx)
+			if sourceErr != nil {
+				return empty, subIDFailure(sourceErr)
 			}
-			source, err = subidranges.Validate(source)
-			if err != nil {
-				return empty, subIDFailure(err)
+			source, sourceErr = subidranges.Validate(source)
+			if sourceErr != nil {
+				return empty, subIDFailure(sourceErr)
 			}
 			for _, record := range source {
-				if err := directoryquery.ValidateBase(record.OwnerDN, scope.DNSName); err != nil {
-					return empty, failure(InvalidMapping, err)
+				if baseErr := directoryquery.ValidateBase(record.OwnerDN, scope.DNSName); baseErr != nil {
+					return empty, failure(InvalidMapping, baseErr)
 				}
 				if len(records) >= subidranges.MaxRecords || record.AccountedBytes() > subidranges.MaxBytes-size {
 					return empty, failure(TooLarge, subidranges.ErrTooLarge)
@@ -90,21 +90,21 @@ func (s *Service) SubIDRanges(ctx context.Context, name string) (subidranges.Rec
 				records = append(records, record)
 			}
 		}
-		records, err := subidranges.Validate(records)
-		if err != nil {
-			return empty, subIDFailure(err)
+		records, validationErr := subidranges.Validate(records)
+		if validationErr != nil {
+			return empty, subIDFailure(validationErr)
 		}
 		var result subidranges.Record
 		found := false
 		if userErr == nil {
-			owner, err := ldap.ParseDN(user.DN)
-			if err != nil || len(owner.RDNs) == 0 {
+			owner, ownerErr := ldap.ParseDN(user.DN)
+			if ownerErr != nil || len(owner.RDNs) == 0 {
 				return empty, failure(InvalidMapping, subidranges.ErrInvalid)
 			}
 			for _, record := range records {
-				dn, err := ldap.ParseDN(record.OwnerDN)
-				if err != nil {
-					return empty, failure(InvalidMapping, err)
+				dn, recordErr := ldap.ParseDN(record.OwnerDN)
+				if recordErr != nil {
+					return empty, failure(InvalidMapping, recordErr)
 				}
 				if owner.EqualFold(dn) {
 					result, found = record, true
@@ -112,12 +112,12 @@ func (s *Service) SubIDRanges(ctx context.Context, name string) (subidranges.Rec
 			}
 		}
 		for _, check := range checks {
-			if err := check(ctx); err != nil {
-				return empty, subIDFailure(err)
+			if checkErr := check(ctx); checkErr != nil {
+				return empty, subIDFailure(checkErr)
 			}
 		}
-		if err := s.CheckCurrent(ctx); err != nil {
-			return empty, err
+		if currentErr := s.CheckCurrent(ctx); currentErr != nil {
+			return empty, currentErr
 		}
 		if !found {
 			return empty, failure(NotFound, errors.New("owner has no provisioned subordinate ID pair in complete inventory"))

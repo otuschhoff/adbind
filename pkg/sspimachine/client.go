@@ -143,8 +143,8 @@ func dnsName(name string) bool {
 }
 
 func acquire(ctx context.Context, opts Options, tlsState *tls.ConnectionState, source provider) (_ *Client, err error) {
-	if err := validateOptions(opts); err != nil {
-		return nil, err
+	if validateErr := validateOptions(opts); validateErr != nil {
+		return nil, validateErr
 	}
 	var binding []byte
 	if opts.Protection == "tls" {
@@ -163,8 +163,8 @@ func acquire(ctx context.Context, opts Options, tlsState *tls.ConnectionState, s
 			cancel()
 		}
 	}()
-	if err := bounded.Err(); err != nil {
-		return nil, err
+	if boundedErr := bounded.Err(); boundedErr != nil {
+		return nil, boundedErr
 	}
 	native, identity, err := source.acquire(bounded, opts)
 	if err != nil || native == nil {

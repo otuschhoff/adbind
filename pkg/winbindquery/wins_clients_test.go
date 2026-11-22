@@ -155,8 +155,8 @@ func TestWINSOriginalClientReceipts(t *testing.T) {
 			ResponseCap     int `json:"response_capacity"`
 		}
 	}
-	if err := json.Unmarshal(data, &sources); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &sources); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	var catalog struct {
 		Profiles []struct {
@@ -252,20 +252,20 @@ func TestStockWINSClientMatrix(t *testing.T) {
 		results, cgo = filepath.Join(results, "race"), "1"
 		args = append(args, "-race")
 	}
-	if err := os.MkdirAll(results, 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(results, 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	work := filepath.Join(results, "work")
-	if err := os.MkdirAll(work, 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(work, 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	binary := filepath.Join(results, "wins-client.test")
 	args = append(args, "-o", binary, ".")
 	command := exec.CommandContext(t.Context(), "go", args...)
 	command.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED="+cgo,
 		"GOTMPDIR="+work, "TMPDIR="+work)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("build original WINS nested fixture: %v: %s", err, output)
+	if output, buildErr := command.CombinedOutput(); buildErr != nil {
+		t.Fatalf("build original WINS nested fixture: %v: %s", buildErr, output)
 	}
 	info, err := buildinfo.ReadFile(binary)
 	if err != nil || winsRace(info.Settings) != race {
@@ -299,7 +299,7 @@ func TestStockWINSClientMatrix(t *testing.T) {
 				"--mount", "type=bind,src="+path+",dst=/wins-inventory.json,readonly",
 				"--mount", "type=bind,src="+filepath.Dir(tuple.Header.HostPath)+",dst=/headers,readonly",
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockWINSClientContainer$", "-test.v", "-test.timeout=100s")
-			output, err := cmd.CombinedOutput()
+			output, commandErr := cmd.CombinedOutput()
 			t.Logf("original WINS profile=%s library-ELF=%d nested-race=%t\n%s",
 				tuple.ID, tuple.Library.ELFClass, race, output)
 			log := filepath.Join(results, tuple.ID+".log")
@@ -309,10 +309,10 @@ func TestStockWINSClientMatrix(t *testing.T) {
 			digest := sha256.Sum256(output)
 			receipt.Clients = append(receipt.Clients, outcome{
 				tuple.ID, tuple.ImageID,
-				hex.EncodeToString(digest[:]), tuple.Library.ELFClass, err == nil,
+				hex.EncodeToString(digest[:]), tuple.Library.ELFClass, commandErr == nil,
 			})
-			if err != nil {
-				t.Errorf("original WINS client failed: %v", err)
+			if commandErr != nil {
+				t.Errorf("original WINS client failed: %v", commandErr)
 			}
 		})
 	}
@@ -451,8 +451,8 @@ func TestStockWINSClientContainer(t *testing.T) {
 	var current atomic.Pointer[Responder]
 	current.Store(enabled)
 	path := "/run/samba/winbindd/pipe"
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
 		Name: "original-wins", Kind: "winbind", Profile: id, Path: path, Mode: 0o666,
@@ -471,8 +471,8 @@ func TestStockWINSClientContainer(t *testing.T) {
 	stop := func() {
 		if !stopped {
 			cancel()
-			if err := <-done; err != nil {
-				t.Error(err)
+			if doneErr := <-done; doneErr != nil {
+				t.Error(doneErr)
 			}
 			stopped = true
 		}
@@ -483,11 +483,11 @@ func TestStockWINSClientContainer(t *testing.T) {
 		if recovery {
 			recoverArg = "1"
 		}
-		output, err := exec.CommandContext(t.Context(), "/work/wins-client", tuple.Library.Path,
+		output, commandErr := exec.CommandContext(t.Context(), "/work/wins-client", tuple.Library.Path,
 			name, ip, nameStatus, ipStatus, nameText, ipText, recoverArg).CombinedOutput()
 		t.Logf("original WINS API name=%q ip=%q: %s", name, ip, output)
-		if err != nil {
-			return fmt.Errorf("original WINS API: %w: %s", err, output)
+		if commandErr != nil {
+			return fmt.Errorf("original WINS API: %w: %s", commandErr, output)
 		}
 		return nil
 	}

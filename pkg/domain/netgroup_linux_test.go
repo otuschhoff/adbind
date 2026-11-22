@@ -32,12 +32,12 @@ func TestNetgroupProtectedMachineReadsDoNotCacheOrSurviveRetirement(t *testing.T
 	}
 	defer clear(body)
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
+	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	path := filepath.Join(dir, "machine.keytab")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	const base = "OU=Netgroups,DC=example,DC=test"
 	var d *Domain
@@ -105,9 +105,9 @@ func TestNetgroupProtectedMachineReadsDoNotCacheOrSurviveRetirement(t *testing.T
 	defer d.Close()
 	d.dcClients[client.ServerHost()] = client
 	read := func() ([]netgroup.Triple, error) {
-		session, err := d.BorrowMachineReadSession()
-		if err != nil {
-			return nil, err
+		session, sessionErr := d.BorrowMachineReadSession()
+		if sessionErr != nil {
+			return nil, sessionErr
 		}
 		defer session.Close()
 		return netgroup.Read(t.Context(), session, base, "root")

@@ -95,8 +95,8 @@ func (conn *sshObservedConn) Read(buffer []byte) (int, error) {
 		body := bytes.NewReader(packet[16:])
 		word := func() uint32 {
 			var value uint32
-			if err := binary.Read(body, binary.LittleEndian, &value); err != nil {
-				conn.t.Error("stock client sent truncated request", err)
+			if readErr := binary.Read(body, binary.LittleEndian, &value); readErr != nil {
+				conn.t.Error("stock client sent truncated request", readErr)
 			}
 			return value
 		}
@@ -276,8 +276,8 @@ func TestStockSSSDSSHMatrix(t *testing.T) {
 			ImageID string `json:"image_id"`
 		} `json:"tuples"`
 	}
-	if err := json.Unmarshal(data, &inventory); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &inventory); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	receiptPath, err := filepath.Abs("../protocol/testdata/query_profiles/sssd_ssh_sources.json")
 	if err != nil {
@@ -594,8 +594,8 @@ func TestStockSSSDSSHContainer(t *testing.T) {
 	if responder.ConnectionReservation() != 8<<20 {
 		t.Fatal("unexpected SSH reservation")
 	}
-	if err := os.MkdirAll("/var/lib/sss/pipes", 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll("/var/lib/sss/pipes", 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	listener, err := net.Listen("unix", "/var/lib/sss/pipes/ssh")
 	if err != nil {

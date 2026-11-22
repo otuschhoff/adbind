@@ -138,8 +138,8 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 
 	dcrouter.SetPrimaryDomain(resolved.Domain)
 	ensureGlobalDNSResolver(resolved.Domain)
-	if err := dcrouter.DiscoverDomainContext(ctx, resolved.Domain); err != nil {
-		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
+	if discoverErr := dcrouter.DiscoverDomainContext(ctx, resolved.Domain); discoverErr != nil {
+		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, discoverErr)
 	}
 
 	ldapCandidate := strings.TrimSpace(opts.LDAPServer)
@@ -173,15 +173,15 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 	if computerEntry == nil {
 		return nil, fmt.Errorf("host is not joined: computer account %s not found in AD", resolved.ComputerAccount)
 	}
-	if err := verifySPNAccountOwnership(ctx, resolved, ldapURL, ldapHost, baseDN, computerEntry); err != nil {
-		return nil, err
+	if ownershipErr := verifySPNAccountOwnership(ctx, resolved, ldapURL, ldapHost, baseDN, computerEntry); ownershipErr != nil {
+		return nil, ownershipErr
 	}
 	spnValue, err = validatedSPN(spnValue, resolved.Realm)
 	if err != nil {
 		return nil, err
 	}
-	if err := refuseForeignSPNs(directory, baseDN, computerEntry, []string{spnValue}); err != nil {
-		return nil, err
+	if spnErr := refuseForeignSPNs(directory, baseDN, computerEntry, []string{spnValue}); spnErr != nil {
+		return nil, spnErr
 	}
 	sid, guid, err := computerIdentityValues(computerEntry)
 	if err != nil {
@@ -270,8 +270,8 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr
 
 	dcrouter.SetPrimaryDomain(resolved.Domain)
 	ensureGlobalDNSResolver(resolved.Domain)
-	if err := dcrouter.DiscoverDomainContext(ctx, resolved.Domain); err != nil {
-		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
+	if discoverErr := dcrouter.DiscoverDomainContext(ctx, resolved.Domain); discoverErr != nil {
+		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, discoverErr)
 	}
 
 	ldapCandidate := strings.TrimSpace(opts.LDAPServer)
@@ -305,15 +305,15 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr
 	if computerEntry == nil {
 		return nil, fmt.Errorf("host is not joined: computer account %s not found in AD", resolved.ComputerAccount)
 	}
-	if err := verifySPNAccountOwnership(ctx, resolved, ldapURL, ldapHost, baseDN, computerEntry); err != nil {
-		return nil, err
+	if ownershipErr := verifySPNAccountOwnership(ctx, resolved, ldapURL, ldapHost, baseDN, computerEntry); ownershipErr != nil {
+		return nil, ownershipErr
 	}
 	spnValue, err = validatedSPN(spnValue, resolved.Realm)
 	if err != nil {
 		return nil, err
 	}
-	if err := refuseForeignSPNs(directory, baseDN, computerEntry, []string{spnValue}); err != nil {
-		return nil, err
+	if spnErr := refuseForeignSPNs(directory, baseDN, computerEntry, []string{spnValue}); spnErr != nil {
+		return nil, spnErr
 	}
 	sid, guid, err := computerIdentityValues(computerEntry)
 	if err != nil {

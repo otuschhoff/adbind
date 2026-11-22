@@ -28,8 +28,8 @@ func TestIPv6LoopbackAndCaseInsensitiveRootDSE(t *testing.T) {
 	client := dial(t, fixture(t, server))
 	request := root()
 	request.Filter = "(OBJECTCLASS=*)"
-	if _, err := client.Search(request); err != nil {
-		t.Fatal("IPv6/case-insensitive rootDSE failed", err)
+	if _, searchErr := client.Search(request); searchErr != nil {
+		t.Fatal("IPv6/case-insensitive rootDSE failed", searchErr)
 	}
 	_, err = client.Search(search("DC=example,DC=test", "(objectClass=*)", "cn"))
 	assertCode(t, err, 52)

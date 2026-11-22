@@ -352,18 +352,18 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 			return nil, &ldapattr.MappingError{Attribute: "uidNumber", Kind: ldapattr.ErrAmbiguousMapping}
 		}
 		seen[id] = struct{}{}
-		if err := checkEnumerationSID(entry, seenSIDs); err != nil {
-			return nil, err
+		if sidErr := checkEnumerationSID(entry, seenSIDs); sidErr != nil {
+			return nil, sidErr
 		}
 		if isNonPersonEntry(entry) {
 			continue
 		}
-		if _, err := ldapattr.POSIXID(entry, "gidNumber"); err != nil {
-			if errors.Is(err, ldapattr.ErrMissingMapping) {
-				logging.Debugf("[LDAP] Excluding non-POSIX enumeration entry: %v", err)
+		if _, gidErr := ldapattr.POSIXID(entry, "gidNumber"); gidErr != nil {
+			if errors.Is(gidErr, ldapattr.ErrMissingMapping) {
+				logging.Debugf("[LDAP] Excluding non-POSIX enumeration entry: %v", gidErr)
 				continue
 			}
-			return nil, err
+			return nil, gidErr
 		}
 		user, err := qe.converter.UserFromEntry(entry)
 		if err != nil {

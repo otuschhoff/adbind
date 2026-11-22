@@ -112,16 +112,16 @@ func assertConfiguredClientDenied(t *testing.T, transport, address string) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := conn.Close(); err != nil {
-			t.Error(err)
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
-	if err := conn.SetDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
-		t.Fatal(err)
+	if deadlineErr := conn.SetDeadline(time.Now().Add(100 * time.Millisecond)); deadlineErr != nil {
+		t.Fatal(deadlineErr)
 	}
 	if transport == "udp" {
-		if n, err := conn.Write([]byte{1}); err != nil || n != 1 {
-			t.Fatal("denial probe publication failed", n, err)
+		if n, writeErr := conn.Write([]byte{1}); writeErr != nil || n != 1 {
+			t.Fatal("denial probe publication failed", n, writeErr)
 		}
 	}
 	n, err := conn.Read(make([]byte, 1))

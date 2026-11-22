@@ -39,8 +39,8 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 	if len(sams) > 0 {
 		users := make([]*ldapattr.UserInfo, 0, len(sams))
 		for _, sam := range sams {
-			if err := ldapContextError(ctx); err != nil {
-				return nil, cacheBase, ldapBase, err
+			if contextErr := ldapContextError(ctx); contextErr != nil {
+				return nil, cacheBase, ldapBase, contextErr
 			}
 			if sam == "" {
 				continue
@@ -48,15 +48,15 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 			users = append(users, &ldapattr.UserInfo{Username: sam})
 		}
 		if len(users) > 0 {
-			if err := ldapContextError(ctx); err != nil {
-				return nil, cacheBase, ldapBase, err
+			if contextErr := ldapContextError(ctx); contextErr != nil {
+				return nil, cacheBase, ldapBase, contextErr
 			}
 			return users, cacheBase, ldapBase, nil
 		}
 	}
 
 	users := make([]*ldapattr.UserInfo, 0)
-	if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
+	if iterationErr := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], "user") {
 			return nil
 		}
@@ -75,28 +75,28 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 		d.idx.setListUserSAM(user.Username, rec.DN)
 		d.watchDN(rec.DN)
 		return nil
-	}); err != nil {
-		return nil, cacheBase, ldapBase, withIdentityStoreContextCause(ctx, err)
+	}); iterationErr != nil {
+		return nil, cacheBase, ldapBase, withIdentityStoreContextCause(ctx, iterationErr)
 	}
 	if len(users) > 0 {
 		sort.Slice(users, func(i, j int) bool {
 			return users[i].Username < users[j].Username
 		})
-		if err := ldapContextError(ctx); err != nil {
-			return nil, cacheBase, ldapBase, err
+		if contextErr := ldapContextError(ctx); contextErr != nil {
+			return nil, cacheBase, ldapBase, contextErr
 		}
 		return users, cacheBase, ldapBase, nil
 	}
 
 	cacheDur := cacheBase
 
-	if err := ldapContextError(ctx); err != nil {
-		return nil, cacheDur, ldapBase, err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return nil, cacheDur, ldapBase, contextErr
 	}
 	client, release := d.pickClient()
 	defer release()
-	if err := ldapContextError(ctx); err != nil {
-		return nil, cacheDur, ldapBase, err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return nil, cacheDur, ldapBase, contextErr
 	}
 	if client == nil {
 		return nil, cacheDur, ldapBase, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
@@ -247,8 +247,8 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 	if len(summaries) > 0 {
 		groups := make([]*ldapattr.GroupInfo, 0, len(summaries))
 		for _, summary := range summaries {
-			if err := ldapContextError(ctx); err != nil {
-				return nil, cacheBase, ldapBase, err
+			if contextErr := ldapContextError(ctx); contextErr != nil {
+				return nil, cacheBase, ldapBase, contextErr
 			}
 			if summary.SAM == "" {
 				continue
@@ -269,15 +269,15 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 			}
 		}
 		if len(groups) > 0 {
-			if err := ldapContextError(ctx); err != nil {
-				return nil, cacheBase, ldapBase, err
+			if contextErr := ldapContextError(ctx); contextErr != nil {
+				return nil, cacheBase, ldapBase, contextErr
 			}
 			return groups, cacheBase, ldapBase, nil
 		}
 	}
 
 	groups := make([]*ldapattr.GroupInfo, 0)
-	if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
+	if iterationErr := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], "group") {
 			return nil
 		}
@@ -296,28 +296,28 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 		d.idx.setListGroupSAM(group.Name, rec.DN)
 		d.watchDN(rec.DN)
 		return nil
-	}); err != nil {
-		return nil, cacheBase, ldapBase, withIdentityStoreContextCause(ctx, err)
+	}); iterationErr != nil {
+		return nil, cacheBase, ldapBase, withIdentityStoreContextCause(ctx, iterationErr)
 	}
 	if len(groups) > 0 {
 		sort.Slice(groups, func(i, j int) bool {
 			return groups[i].Name < groups[j].Name
 		})
-		if err := ldapContextError(ctx); err != nil {
-			return nil, cacheBase, ldapBase, err
+		if contextErr := ldapContextError(ctx); contextErr != nil {
+			return nil, cacheBase, ldapBase, contextErr
 		}
 		return groups, cacheBase, ldapBase, nil
 	}
 
 	cacheDur := cacheBase
 
-	if err := ldapContextError(ctx); err != nil {
-		return nil, cacheDur, ldapBase, err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return nil, cacheDur, ldapBase, contextErr
 	}
 	client, release := d.pickClient()
 	defer release()
-	if err := ldapContextError(ctx); err != nil {
-		return nil, cacheDur, ldapBase, err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return nil, cacheDur, ldapBase, contextErr
 	}
 	if client == nil {
 		return nil, cacheDur, ldapBase, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
@@ -375,8 +375,8 @@ func (d *Domain) ensureListUsersIndexFresh() (time.Duration, time.Duration, erro
 	if err != nil {
 		return time.Since(cacheStart), time.Since(ldapStart), err
 	}
-	if err := d.queryContext().Err(); err != nil {
-		return time.Since(cacheStart), time.Since(ldapStart), err
+	if contextErr := d.queryContext().Err(); contextErr != nil {
+		return time.Since(cacheStart), time.Since(ldapStart), contextErr
 	}
 	err = d.idx.SetListUsersRefreshedAt(fullAt)
 	return time.Since(cacheStart), time.Since(ldapStart), err
@@ -429,8 +429,8 @@ func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, err
 	if err != nil {
 		return time.Since(cacheStart), time.Since(ldapStart), err
 	}
-	if err := ctx.Err(); err != nil {
-		return time.Since(cacheStart), time.Since(ldapStart), err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return time.Since(cacheStart), time.Since(ldapStart), contextErr
 	}
 	err = d.idx.SetListGroupsRefreshedAt(fullAt)
 	if err == nil {

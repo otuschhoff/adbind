@@ -228,8 +228,8 @@ func TestStockSSSDSudoMatrix(t *testing.T) {
 			ImageID string `json:"image_id"`
 		} `json:"tuples"`
 	}
-	if err := json.Unmarshal(data, &inventory); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &inventory); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	receiptPath, err := filepath.Abs("../protocol/testdata/query_profiles/sssd_sudo_sources.json")
 	if err != nil {
@@ -583,8 +583,8 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 	if client.ELFClass == 1 {
 		compile = append([]string{"-m32"}, compile...)
 	}
-	if output, err := exec.CommandContext(t.Context(), "gcc", compile...).CombinedOutput(); err != nil {
-		t.Fatalf("compile original ABI-only oracle: %v: %s", err, output)
+	if output, compileErr := exec.CommandContext(t.Context(), "gcc", compile...).CombinedOutput(); compileErr != nil {
+		t.Fatalf("compile original ABI-only oracle: %v: %s", compileErr, output)
 	}
 	binaryData, err := os.ReadFile("/work/sudo-oracle")
 	if err != nil || len(binaryData) < 5 || int(binaryData[4]) != client.ELFClass {
@@ -593,14 +593,14 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 	invoke := func(kind, name string, uid uint32, domain string) (sudoOracleResult, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
-		output, err := exec.CommandContext(ctx, "/work/sudo-oracle", client.Module, kind,
+		output, commandErr := exec.CommandContext(ctx, "/work/sudo-oracle", client.Module, kind,
 			nameUID(uid), name, domain).CombinedOutput()
-		if err != nil {
-			return sudoOracleResult{}, fmt.Errorf("genuine %s ABI call failed: %w: %s", id, err, output)
+		if commandErr != nil {
+			return sudoOracleResult{}, fmt.Errorf("genuine %s ABI call failed: %w: %s", id, commandErr, output)
 		}
 		var result sudoOracleResult
-		if err := json.Unmarshal(output, &result); err != nil {
-			return result, fmt.Errorf("decode genuine ABI call: %w: %s", err, output)
+		if decodeErr := json.Unmarshal(output, &result); decodeErr != nil {
+			return result, fmt.Errorf("decode genuine ABI call: %w: %s", decodeErr, output)
 		}
 		pointerSize := 8
 		if client.ELFClass == 1 {
@@ -613,9 +613,9 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 	}
 	run := func(kind, name string, uid uint32, domain string) sudoOracleResult {
 		t.Helper()
-		result, err := invoke(kind, name, uid, domain)
-		if err != nil {
-			t.Fatal(err)
+		result, invokeErr := invoke(kind, name, uid, domain)
+		if invokeErr != nil {
+			t.Fatal(invokeErr)
 		}
 		return result
 	}
@@ -713,9 +713,9 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 				}
 			}
 		}
-		service, err := identityquery.New([]identityquery.Scope{scope})
-		if err != nil {
-			t.Fatal(err)
+		service, serviceErr := identityquery.New([]identityquery.Scope{scope})
+		if serviceErr != nil {
+			t.Fatal(serviceErr)
 		}
 		t.Cleanup(service.Retire)
 		return service
@@ -735,8 +735,8 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 	if responder.ConnectionReservation() != 8<<20 {
 		t.Fatal("unexpected sudo per-connection reservation")
 	}
-	if err := os.MkdirAll("/var/lib/sss/pipes", 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll("/var/lib/sss/pipes", 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	listener, err := net.Listen("unix", "/var/lib/sss/pipes/sudo")
 	if err != nil {

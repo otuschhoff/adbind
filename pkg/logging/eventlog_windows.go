@@ -32,8 +32,8 @@ type EventLogSink struct {
 // ValidateEventLogMessageFile checks the stable insertion resources without
 // executing provider code or modifying registration.
 func ValidateEventLogMessageFile(path string) (err error) {
-	if err := windowsplatform.ValidateLocalPath(path); err != nil {
-		return err
+	if pathErr := windowsplatform.ValidateLocalPath(path); pathErr != nil {
+		return pathErr
 	}
 	if filepath.Clean(path) != path || strings.Contains(path, ";") {
 		return errors.New("Event Log message file requires one canonical local path")
@@ -46,10 +46,10 @@ func ValidateEventLogMessageFile(path string) (err error) {
 	defer func() { err = errors.Join(err, windows.FreeLibrary(module)) }()
 	for id := EventLegacy; id <= EventSink; id++ {
 		buffer := make([]uint16, 128)
-		n, err := windows.FormatMessage(windows.FORMAT_MESSAGE_FROM_HMODULE|windows.FORMAT_MESSAGE_IGNORE_INSERTS,
+		n, formatErr := windows.FormatMessage(windows.FORMAT_MESSAGE_FROM_HMODULE|windows.FORMAT_MESSAGE_IGNORE_INSERTS,
 			uintptr(module), id, 1033, buffer, nil)
-		if err != nil || strings.TrimSpace(windows.UTF16ToString(buffer[:n])) != "%1" {
-			return errors.Join(errors.New("provider lacks the expected stable Event Log insertion resources"), err)
+		if formatErr != nil || strings.TrimSpace(windows.UTF16ToString(buffer[:n])) != "%1" {
+			return errors.Join(errors.New("provider lacks the expected stable Event Log insertion resources"), formatErr)
 		}
 	}
 	return nil
@@ -79,8 +79,8 @@ func InstallEventLogSource(source, messageFile string) (err error) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return errors.New("Event Log source registration requires elevation")
 	}
-	if err := ValidateEventLogMessageFile(messageFile); err != nil {
-		return err
+	if validateErr := ValidateEventLogMessageFile(messageFile); validateErr != nil {
+		return validateErr
 	}
 	key, existed, err := registry.CreateKey(registry.LOCAL_MACHINE, sourceKey(source), registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
@@ -93,8 +93,8 @@ func InstallEventLogSource(source, messageFile string) (err error) {
 	}()
 	var previous string
 	if existed {
-		if err := ownedSource(key); err != nil {
-			return err
+		if ownerErr := ownedSource(key); ownerErr != nil {
+			return ownerErr
 		}
 		var kind uint32
 		previous, kind, err = key.GetStringValue("EventMessageFile")
@@ -168,15 +168,15 @@ func InspectEventLogSource(source string) (_ EventLogSourceInfo, err error) {
 		return EventLogSourceInfo{}, err
 	}
 	defer func() { err = errors.Join(err, key.Close()) }()
-	if err := ownedSource(key); err != nil {
-		return EventLogSourceInfo{}, err
+	if ownerErr := ownedSource(key); ownerErr != nil {
+		return EventLogSourceInfo{}, ownerErr
 	}
 	path, kind, err := key.GetStringValue("EventMessageFile")
 	if err != nil || kind != registry.SZ {
 		return EventLogSourceInfo{}, errors.Join(errors.New("invalid Event Log message-file registration"), err)
 	}
-	if err := ValidateEventLogMessageFile(path); err != nil {
-		return EventLogSourceInfo{}, err
+	if validateErr := ValidateEventLogMessageFile(path); validateErr != nil {
+		return EventLogSourceInfo{}, validateErr
 	}
 	types, kind, err := key.GetIntegerValue("TypesSupported")
 	if err != nil || kind != registry.DWORD || types != 7 {
@@ -252,11 +252,11 @@ func (s *EventLogSink) Write(ctx context.Context, record Record) error {
 		return err
 	}
 	if s.handle == 0 {
-		source, err := windows.UTF16PtrFromString(s.source)
-		if err != nil {
-			return err
+		sourcePointer, pointerErr := windows.UTF16PtrFromString(s.source)
+		if pointerErr != nil {
+			return pointerErr
 		}
-		s.handle, err = windows.RegisterEventSource(nil, source)
+		s.handle, err = windows.RegisterEventSource(nil, sourcePointer)
 		if err != nil {
 			return err
 		}

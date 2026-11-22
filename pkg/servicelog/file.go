@@ -34,8 +34,8 @@ type cursor struct {
 var errSnapshotChanged = errors.New("log family changed while being read")
 
 func family(ctx context.Context, path string) (_ []member, err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, fmt.Errorf("%w: file family must be a canonical absolute path", ErrUnsafe)
@@ -200,8 +200,8 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 		size := eventBytes(e)
 		if initial {
 			if f.match(e) {
-				if err := history.add(e, size); err != nil {
-					return c, matched, nil, err
+				if historyErr := history.add(e, size); historyErr != nil {
+					return c, matched, nil, historyErr
 				}
 			}
 			continue
@@ -302,17 +302,17 @@ func snapshot(ctx context.Context, path string, f filter, previous []cursor, ini
 				indices = append(indices, i)
 			}
 		}
-		c, matched, pending, err := scan(ctx, m, available, f, initial, history)
-		if err != nil {
-			return nil, nil, fmt.Errorf("read %s: %w", m.path, err)
+		c, matched, pending, scanErr := scan(ctx, m, available, f, initial, history)
+		if scanErr != nil {
+			return nil, nil, fmt.Errorf("read %s: %w", m.path, scanErr)
 		}
 		next = append(next, c)
 		if matched >= 0 {
 			seen[indices[matched]] = true
 		}
 		for _, e := range pending {
-			if err := history.add(e.event, e.bytes); err != nil {
-				return nil, nil, err
+			if historyErr := history.add(e.event, e.bytes); historyErr != nil {
+				return nil, nil, historyErr
 			}
 		}
 	}
@@ -351,8 +351,8 @@ func queryFiles(ctx context.Context, path string, f filter, emit func(logging.Ev
 				(!f.opts.Follow || !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrGap)) {
 				break
 			}
-			if err := pause(ctx, 25*time.Millisecond); err != nil {
-				return err
+			if pauseErr := pause(ctx, 25*time.Millisecond); pauseErr != nil {
+				return pauseErr
 			}
 		}
 		if err != nil {

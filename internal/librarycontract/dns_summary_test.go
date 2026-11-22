@@ -119,8 +119,8 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if value, err := user.CanonicalMail(); err != nil || value != "Primary@example.test" {
-				t.Fatal(value, err)
+			if value, mailErr := user.CanonicalMail(); mailErr != nil || value != "Primary@example.test" {
+				t.Fatal(value, mailErr)
 			}
 			dnsOwner, err := owner.DNS()
 			if err != nil {

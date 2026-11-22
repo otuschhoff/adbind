@@ -34,17 +34,17 @@ func Read(ctx context.Context, session directoryquery.Session, base string) ([]R
 		if err != nil {
 			return Record{}, err
 		}
-		if err := directoryquery.ValidateBase(owner, ldapcache.DomainForDN(base)); err != nil {
+		if validationErr := directoryquery.ValidateBase(owner, ldapcache.DomainForDN(base)); validationErr != nil {
 			return Record{}, ErrInvalid
 		}
 		values := make([]uint32, 0, 4)
 		for _, attribute := range []string{"ipaSubUidNumber", "ipaSubUidCount", "ipaSubGidNumber", "ipaSubGidCount"} {
-			text, err := ldapattr.SingleAttribute(entry, attribute)
-			if err != nil {
-				return Record{}, err
+			text, attributeErr := ldapattr.SingleAttribute(entry, attribute)
+			if attributeErr != nil {
+				return Record{}, attributeErr
 			}
-			value, err := strconv.ParseUint(text, 10, 32)
-			if err != nil || strconv.FormatUint(value, 10) != text {
+			value, parseErr := strconv.ParseUint(text, 10, 32)
+			if parseErr != nil || strconv.FormatUint(value, 10) != text {
 				return Record{}, ErrInvalid
 			}
 			values = append(values, uint32(value))

@@ -146,8 +146,8 @@ func TestRemoveSPNFromKeytab(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal keytab: %v", err)
 	}
-	if err := os.WriteFile(keytabPath, data, 0o600); err != nil {
-		t.Fatalf("Write keytab: %v", err)
+	if writeErr := os.WriteFile(keytabPath, data, 0o600); writeErr != nil {
+		t.Fatalf("Write keytab: %v", writeErr)
 	}
 
 	removed, err := removeSPNFromKeytab(keytabPath, "EXAMPLE.COM", "HTTP/web01.example.com")
@@ -185,8 +185,8 @@ func TestAddSPNToKeytabPreservesKeysAndKVNO(t *testing.T) {
 	keytabPath := filepath.Join(t.TempDir(), "krb5.keytab")
 	original := keytab.New()
 	for _, enctype := range []int32{18, 17} {
-		if err := original.AddEntry("HOST1$", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 263, enctype); err != nil {
-			t.Fatal(err)
+		if addErr := original.AddEntry("HOST1$", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 263, enctype); addErr != nil {
+			t.Fatal(addErr)
 		}
 	}
 	data, err := original.Marshal()

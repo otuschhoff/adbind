@@ -221,12 +221,12 @@ func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, 
 		worker, cancel := context.WithTimeout(worker, min(5*time.Second, time.Duration(q.Time)*time.Second))
 		defer cancel()
 		started := b.cacheNow()
-		read, err := b.authorizedRead(worker, q, user, nil, options.work)
+		read, readErr := b.authorizedRead(worker, q, user, nil, options.work)
 		snapshot := ldapcache.QuerySnapshot{Result: &ldap.SearchResult{}, Projection: q.Attributes, Reusable: !q.TypesOnly, ObservedAt: started}
 		ttl := b.cacheTTL
-		if err != nil {
-			if !ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
-				return nil, err
+		if readErr != nil {
+			if !ldap.IsErrorWithCode(readErr, ldap.LDAPResultNoSuchObject) {
+				return nil, readErr
 			}
 			snapshot.Code = ldap.LDAPResultNoSuchObject
 			snapshot.Reusable = false
@@ -242,23 +242,23 @@ func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, 
 					snapshot.MissingDN = q.BaseDN
 				}
 			}
-			if _, err := searchResult(0x7fffffff, read.result, nil); err != nil {
+			if _, encodeErr := searchResult(0x7fffffff, read.result, nil); encodeErr != nil {
 				snapshot.Revision = revision
 				return snapshot, nil
 			}
 		}
-		if err := worker.Err(); err != nil {
-			return nil, err
+		if workerErr := worker.Err(); workerErr != nil {
+			return nil, workerErr
 		}
-		current, currentGeneration, currentDirectoryRevision, err := b.cacheScope(options, user)
-		if err != nil || current != scope || currentGeneration != generation {
+		current, currentGeneration, currentDirectoryRevision, scopeErr := b.cacheScope(options, user)
+		if scopeErr != nil || current != scope || currentGeneration != generation {
 			logging.Warnf("[LDAP-PROXY] Directory lookup invalidated: pool_changed=%t directory_revision=%d->%d policy_generation=%d authority_invalid=%t",
-				currentGeneration != generation, directoryRevision, currentDirectoryRevision, options.generation, err != nil)
+				currentGeneration != generation, directoryRevision, currentDirectoryRevision, options.generation, scopeErr != nil)
 			return nil, denied(52, "directory cache generation changed during lookup")
 		}
-		inserted, currentRevision, err := b.cache.Put(key, scope, snapshot, ttl-b.cacheNow().Sub(started), revision)
-		if err != nil {
-			return nil, fmt.Errorf("store bounded directory query: %w", err)
+		inserted, currentRevision, putErr := b.cache.Put(key, scope, snapshot, ttl-b.cacheNow().Sub(started), revision)
+		if putErr != nil {
+			return nil, fmt.Errorf("store bounded directory query: %w", putErr)
 		}
 		if inserted {
 			b.cacheFills.Add(1)

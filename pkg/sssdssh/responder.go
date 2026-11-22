@@ -178,17 +178,17 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) (
 			return problem(identityquery.Unavailable, "SSH query generation unavailable")
 		}
 		var record sshkeys.Record
-		var err error
+		var queryErr error
 		if request.Command == userKeys {
-			record, err = service.SSHUserKeys(ctx, name, domain)
+			record, queryErr = service.SSHUserKeys(ctx, name, domain)
 		} else {
-			record, err = service.SSHHostKeys(ctx, name, alias, domain)
+			record, queryErr = service.SSHHostKeys(ctx, name, alias, domain)
 		}
-		if err != nil {
-			return err
+		if queryErr != nil {
+			return queryErr
 		}
-		body, err = encode(record)
-		return err
+		body, queryErr = encode(record)
+		return queryErr
 	})
 	return body, err
 }

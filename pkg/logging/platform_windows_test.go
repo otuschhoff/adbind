@@ -41,26 +41,26 @@ func TestWindowsPrivateRecordsUseProtectedACLsAndRetainBounds(t *testing.T) {
 	if err := windowsplatform.PreparePrivateDirectory(dir); err != nil {
 		t.Fatal(err)
 	}
-	record, err := NewPrivateRecord(dir, "fixture")
-	if err != nil {
-		t.Fatal(err)
+	record, createErr := NewPrivateRecord(dir, "fixture")
+	if createErr != nil {
+		t.Fatal(createErr)
 	}
-	if _, err := record.Write(make([]byte, RecordMaxBytes)); err != nil {
-		t.Fatal(err)
+	if _, writeErr := record.Write(make([]byte, RecordMaxBytes)); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if _, err := record.Write([]byte{1}); err == nil {
+	if _, overflowErr := record.Write([]byte{1}); overflowErr == nil {
 		t.Fatal("record byte limit bypassed")
 	}
-	if err := record.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := record.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	for index := 0; index < RecordMaxFiles+3; index++ {
-		record, err := NewPrivateRecord(dir, "fixture")
-		if err != nil {
-			t.Fatal(err)
+		record, createErr := NewPrivateRecord(dir, "fixture")
+		if createErr != nil {
+			t.Fatal(createErr)
 		}
-		if err := record.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := record.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 	}
 	files, err := os.ReadDir(dir)
@@ -77,8 +77,8 @@ func TestWindowsActiveLogIsReadableAndRotatesWithReaderOpen(t *testing.T) {
 	}
 	defer sink.Close()
 	record := fileRecord(t, MaxEventBytes)
-	if err := sink.Write(context.Background(), record); err != nil {
-		t.Fatal(err)
+	if writeErr := sink.Write(context.Background(), record); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	pointer, err := windows.UTF16PtrFromString(path)
 	if err != nil {

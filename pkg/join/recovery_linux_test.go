@@ -157,9 +157,9 @@ func TestNativeRootJoinOperationFaultsThroughAdministrativeWire(t *testing.T) {
 					t.Fatal("actual shared operation did not complete", err)
 				}
 				kt := keytab.New()
-				body, err := os.ReadFile(result.KeytabPath)
-				if err != nil || kt.Unmarshal(body) != nil {
-					t.Fatal("completed operation published invalid keytab", err)
+				body, readErr := os.ReadFile(result.KeytabPath)
+				if readErr != nil || kt.Unmarshal(body) != nil {
+					t.Fatal("completed operation published invalid keytab", readErr)
 				}
 				return
 			}

@@ -378,13 +378,13 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 		ResolveDNS(context.Context, dnsmessage.Question) (*dnsmessage.Message, error)
 	}); ok && len(questions) == 1 {
 		question := questions[0]
-		qualified, err := dnsmessage.NewName(ensureTrailingDot(qualifyQueryName(strings.TrimSuffix(question.Name.String(), "."))))
-		if err != nil {
-			return nil, err
+		qualified, nameErr := dnsmessage.NewName(ensureTrailingDot(qualifyQueryName(strings.TrimSuffix(question.Name.String(), "."))))
+		if nameErr != nil {
+			return nil, nameErr
 		}
 		question.Name = qualified
-		message, err := wire.ResolveDNS(ctx, question)
-		if err != nil {
+		message, resolveErr := wire.ResolveDNS(ctx, question)
+		if resolveErr != nil {
 			message = &dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeServerFailure}}
 		}
 		message.Header.ID = header.ID
@@ -404,16 +404,16 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 
 	builder := dnsmessage.NewBuilder(nil, responseHeader)
 	builder.EnableCompression()
-	if err := builder.StartQuestions(); err != nil {
-		return nil, err
+	if startQuestionsErr := builder.StartQuestions(); startQuestionsErr != nil {
+		return nil, startQuestionsErr
 	}
 	for _, q := range questions {
-		if err := builder.Question(q); err != nil {
-			return nil, err
+		if questionErr := builder.Question(q); questionErr != nil {
+			return nil, questionErr
 		}
 	}
-	if err := builder.StartAnswers(); err != nil {
-		return nil, err
+	if startAnswersErr := builder.StartAnswers(); startAnswersErr != nil {
+		return nil, startAnswersErr
 	}
 
 	rcode := dnsmessage.RCodeSuccess

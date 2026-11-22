@@ -130,14 +130,14 @@ func (s *Service) lookupNameKind(ctx context.Context, name string, expected Kind
 			return Account{}, err
 		}
 		result, owner, err := one(indexes, func(i int) (Account, error) {
-			sid, kind, err := view.backends[i].LookupName(account)
-			if err == nil {
-				err = validAccount(account, sid, kind)
+			sid, kind, lookupErr := view.backends[i].LookupName(account)
+			if lookupErr == nil {
+				lookupErr = validAccount(account, sid, kind)
 			}
-			if err == nil && expected != 0 && Kind(kind) != expected {
-				err = failure(NotFound, ldapattr.ErrIdentityNotFound)
+			if lookupErr == nil && expected != 0 && Kind(kind) != expected {
+				lookupErr = failure(NotFound, ldapattr.ErrIdentityNotFound)
 			}
-			return Account{Name: account, SID: sid, Kind: Kind(kind), Domain: s.scopes[i].DNSName}, err
+			return Account{Name: account, SID: sid, Kind: Kind(kind), Domain: s.scopes[i].DNSName}, lookupErr
 		})
 		if err != nil {
 			return Account{}, err
@@ -299,10 +299,10 @@ func (s *Service) UnixIDsToSIDs(ctx context.Context, ids []UnixID) ([]string, er
 				return nil, err
 			}
 		}
-		ctx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
+		readCtx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
 		result := make([]string, len(ids))
 		for i, id := range ids {
-			sid, err := s.UnixIDToSID(ctx, id)
+			sid, err := s.UnixIDToSID(readCtx, id)
 			if CodeOf(err) == NotFound {
 				continue
 			}
@@ -327,7 +327,7 @@ func (s *Service) SIDsToUnixIDs(ctx context.Context, sids []string) ([]UnixID, e
 				return nil, failure(InvalidRequest, err)
 			}
 		}
-		ctx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
+		readCtx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
 		result := make([]UnixID, len(sids))
 		for i, sid := range canonical {
 			account, _, err := s.accountSID(view, sid)
@@ -337,7 +337,7 @@ func (s *Service) SIDsToUnixIDs(ctx context.Context, sids []string) ([]UnixID, e
 			if err != nil {
 				return nil, err
 			}
-			result[i], err = s.SIDToUnixID(ctx, sid, account.Kind)
+			result[i], err = s.SIDToUnixID(readCtx, sid, account.Kind)
 			if missingUnixMapping(err, account.Kind) {
 				result[i] = UnixID{}
 				continue
@@ -415,8 +415,8 @@ func (s *Service) NativeGroups(ctx context.Context, name string) (*Membership, e
 		if err != nil {
 			return nil, err
 		}
-		ctx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
-		sids, err := s.NativeUserSIDs(ctx, user.SID, false)
+		readCtx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
+		sids, err := s.NativeUserSIDs(readCtx, user.SID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -430,7 +430,7 @@ func (s *Service) NativeGroups(ctx context.Context, name string) (*Membership, e
 			if sid == user.SID {
 				continue
 			}
-			id, err := s.SIDToUnixID(ctx, sid, Group)
+			id, err := s.SIDToUnixID(readCtx, sid, Group)
 			if missingUnixMapping(err, Group) {
 				continue
 			}
@@ -551,8 +551,8 @@ func (s *Service) NativeAliasSIDs(ctx context.Context, domainSID string, members
 				return nil, failure(InvalidRequest, err)
 			}
 		}
-		ctx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
-		info, err := s.DomainBySID(ctx, domainSID)
+		readCtx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
+		info, err := s.DomainBySID(readCtx, domainSID)
 		if err != nil {
 			return nil, err
 		}

@@ -209,8 +209,8 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 	if !filepath.IsAbs(inventory.ResultsDirectory) {
 		t.Fatal("external evidence/results directory must be absolute")
 	}
-	if err := os.MkdirAll(inventory.ResultsDirectory, 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(inventory.ResultsDirectory, 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	race := os.Getenv("ADBIND_SSSD_SUBID_RACE") == "1"
 	name, cgo, raceEnv := "sssd-subid.test", "0", "0"
@@ -225,8 +225,8 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 	buildArgs = append(buildArgs, "-o", binary, ".")
 	build := exec.CommandContext(t.Context(), "go", buildArgs...)
 	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED="+cgo)
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build isolated subid fixture: %v: %s", err, output)
+	if output, buildErr := build.CombinedOutput(); buildErr != nil {
+		t.Fatalf("build isolated subid fixture: %v: %s", buildErr, output)
 	}
 	buildInfo, err := buildinfo.ReadFile(binary)
 	if err != nil || subIDRaceSetting(buildInfo.Settings) != race {
@@ -323,25 +323,25 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 				}
 				verifyDigest(t, proof.Evidence.HostPath, expected.Evidence.SHA256, 0)
 			}
-			frozen, err := filepath.Abs(filepath.Join("../protocol/testdata/query_profiles", tuple.ID+".json"))
-			if err != nil {
-				t.Fatal(err)
+			frozen, receiptPathErr := filepath.Abs(filepath.Join("../protocol/testdata/query_profiles", tuple.ID+".json"))
+			if receiptPathErr != nil {
+				t.Fatal(receiptPathErr)
 			}
 			result := filepath.Join(resultsDirectory, tuple.ID)
-			if err := os.MkdirAll(result, 0o755); err != nil {
-				t.Fatal(err)
+			if mkdirErr := os.MkdirAll(result, 0o755); mkdirErr != nil {
+				t.Fatal(mkdirErr)
 			}
-			if err := os.Chmod(result, 0o755); err != nil {
-				t.Fatal(err)
+			if chmodErr := os.Chmod(result, 0o755); chmodErr != nil {
+				t.Fatal(chmodErr)
 			}
 			nsswitch := filepath.Join(result, "nsswitch.conf")
 			// A second files token must not become per-query error fallback.
-			if err := os.WriteFile(nsswitch, []byte("passwd: files\ngroup: files\nsubid: sss files\n"), 0o644); err != nil {
-				t.Fatal(err)
+			if writeErr := os.WriteFile(nsswitch, []byte("passwd: files\ngroup: files\nsubid: sss files\n"), 0o644); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 			for _, name := range []string{"subuid", "subgid"} {
-				if err := os.WriteFile(filepath.Join(result, name), nil, 0o644); err != nil {
-					t.Fatal(err)
+				if writeErr := os.WriteFile(filepath.Join(result, name), nil, 0o644); writeErr != nil {
+					t.Fatal(writeErr)
 				}
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -414,8 +414,8 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 	var frozen struct {
 		Packages []struct{ File, SHA256 string } `json:"package_archives"`
 	}
-	if err := json.Unmarshal(data, &frozen); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &frozen); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	if !slices.ContainsFunc(frozen.Packages, func(p struct{ File, SHA256 string }) bool {
 		return p.File == tuple.Packages[0].Archive && p.SHA256 == tuple.Packages[0].SHA256
@@ -427,12 +427,12 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 		verifyDigest(t, actual.Path, actual.SHA256, actual.ELFClass)
 	}
 	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes"} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
+		if mkdirErr := os.MkdirAll(dir, 0o755); mkdirErr != nil {
+			t.Fatal(mkdirErr)
 		}
 	}
-	if err := os.WriteFile("/work/subid-client.c", []byte(stockSubIDClient), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile("/work/subid-client.c", []byte(stockSubIDClient), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd", "-I/headers", "/work/subid-client.c", "-ldl", "-o", "/work/subid-client"}
 	if tuple.Binaries["plugin"].ELFClass == 1 {
@@ -443,8 +443,8 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 	}
 	compile := exec.CommandContext(t.Context(), "/usr/bin/gcc", args...)
 	compile.Env = append(os.Environ(), "TMPDIR=/work")
-	if output, err := compile.CombinedOutput(); err != nil {
-		t.Fatalf("compile released-header subid caller: %v: %s", err, output)
+	if output, compileErr := compile.CombinedOutput(); compileErr != nil {
+		t.Fatalf("compile released-header subid caller: %v: %s", compileErr, output)
 	}
 	executable, err := os.ReadFile("/work/subid-client")
 	if err != nil || len(executable) < 5 || int(executable[4]) != tuple.Binaries["plugin"].ELFClass {
@@ -532,8 +532,8 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 	go func() { done <- endpoints.Run(ctx) }()
 	defer func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
+		if serveErr := <-done; serveErr != nil {
+			t.Error(serveErr)
 		}
 	}()
 	run := func(t *testing.T, uid uint32, mode string, status int) {
@@ -545,10 +545,10 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 		if uid != 0 {
 			proc.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}
 		}
-		output, err := proc.CombinedOutput()
+		output, commandErr := proc.CombinedOutput()
 		t.Logf("genuine subid uid=%d mode=%s: %s", uid, mode, output)
-		if err != nil {
-			t.Fatalf("stock subid oracle: %v", err)
+		if commandErr != nil {
+			t.Fatalf("stock subid oracle: %v", commandErr)
 		}
 	}
 	for _, uid := range []uint32{0, 65534} {
@@ -634,8 +634,8 @@ func TestSSSDSubIDSourceReceipt(t *testing.T) {
 		SchemaSource struct{ Commit, SHA256 string } `json:"schema_source"`
 		OIDs         map[string]string               `json:"schema_oids"`
 	}
-	if err := json.Unmarshal(data, &receipt); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &receipt); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	data, err = os.ReadFile(root + "catalog.json")
 	if err != nil {
@@ -650,8 +650,8 @@ func TestSSSDSubIDSourceReceipt(t *testing.T) {
 			} `json:"sssd_source"`
 		}
 	}
-	if err := json.Unmarshal(data, &catalog); err != nil {
-		t.Fatal(err)
+	if catalogErr := json.Unmarshal(data, &catalog); catalogErr != nil {
+		t.Fatal(catalogErr)
 	}
 	seen, commits := make(map[string]bool), make(map[string]bool)
 	for _, source := range receipt.Sources {

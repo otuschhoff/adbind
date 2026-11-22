@@ -180,9 +180,9 @@ func TestLDAPCache_PersistsVariantAttrsPerDC(t *testing.T) {
 
 func TestAtomicProjectionRenameDeletionAndFreshness(t *testing.T) {
 	persist.CloseGlobal()
-	store, err := persist.InitializeGlobal(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	store, initErr := persist.InitializeGlobal(t.TempDir())
+	if initErr != nil {
+		t.Fatal(initErr)
 	}
 	t.Cleanup(func() { persist.CloseGlobal() })
 	dn := "CN=old,DC=example,DC=test"
@@ -195,8 +195,8 @@ func TestAtomicProjectionRenameDeletionAndFreshness(t *testing.T) {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			if err := SaveProjectedEntry(fmt.Sprintf("dc%d", index), ldap.NewEntry(dn, map[string][]string{"uSNChanged": {fmt.Sprint(index)}}), nil); err != nil {
-				t.Error(err)
+			if saveErr := SaveProjectedEntry(fmt.Sprintf("dc%d", index), ldap.NewEntry(dn, map[string][]string{"uSNChanged": {fmt.Sprint(index)}}), nil); saveErr != nil {
+				t.Error(saveErr)
 			}
 		}()
 	}
@@ -317,8 +317,8 @@ func TestCorruptRecordFreshnessFailsClosed(t *testing.T) {
 	dn := "CN=group,DC=example,DC=test"
 	entry := ldap.NewEntry(dn, map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"group"}, "gidNumber": {"1001"}, "member": {"CN=alice,DC=example,DC=test"}})
 	for _, scenario := range []string{"future-update", "excessive-expiry", "wrong-dn", "legacy", "attribute-expiry"} {
-		if err := SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
-			t.Fatal(err)
+		if saveErr := SaveProjectedEntry("dc.example.test", entry, []string{"*"}); saveErr != nil {
+			t.Fatal(saveErr)
 		}
 		record, found, err := LoadObjectRecordByDN(dn)
 		if err != nil || !found {
@@ -336,8 +336,8 @@ func TestCorruptRecordFreshnessFailsClosed(t *testing.T) {
 		case "attribute-expiry":
 			record.AttributeExpiry["member"] = record.ExpiresAt.Add(time.Hour)
 		}
-		if err := store.SetJSON(keyForDN(dn), record); err != nil {
-			t.Fatal(err)
+		if writeErr := store.SetJSON(keyForDN(dn), record); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 		actual, found, err := LoadObjectRecordByDN(dn)
 		corrupt := scenario != "legacy"

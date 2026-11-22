@@ -70,48 +70,48 @@ func TestCredentialsWireHundredChecksNoNewSubmissionsPersistenceOrMachineRights(
 	}
 	before := credentialDiskSnapshot(t, directory)
 	client := dial(t, fixture(t, server))
-	if err := client.Bind("user@example.test", secret); err != nil {
-		t.Fatal(err)
+	if bindErr := client.Bind("user@example.test", secret); bindErr != nil {
+		t.Fatal(bindErr)
 	}
 	waitCache(t, func() bool { return b.AuthSnapshot().Active == 0 })
-	if _, err := client.Search(search("DC=example,DC=test", "(cn=*)", "cn")); err != nil {
-		t.Fatal(err)
+	if _, searchErr := client.Search(search("DC=example,DC=test", "(cn=*)", "cn")); searchErr != nil {
+		t.Fatal(searchErr)
 	}
 	for range 100 {
 		clock.advance(2 * time.Millisecond)
-		if err := client.Bind("user@example.test", secret); err != nil {
-			t.Fatal("permitted fresh Bind", err)
+		if bindErr := client.Bind("user@example.test", secret); bindErr != nil {
+			t.Fatal("permitted fresh Bind", bindErr)
 		}
 	}
-	if _, err := client.Search(search("DC=example,DC=test", "(cn=*)", "cn")); err != nil {
-		t.Fatal("cached identity query", err)
+	if _, searchErr := client.Search(search("DC=example,DC=test", "(cn=*)", "cn")); searchErr != nil {
+		t.Fatal("cached identity query", searchErr)
 	}
 	if submissions.Load() != 1 || searches.Load() != 1 || b.CredentialSnapshot().Fresh != 100 || dc.PlainOperations.Load() != 0 {
 		t.Fatal("wire gate failed", submissions.Load(), searches.Load(), b.CredentialSnapshot())
 	}
 	clock.advance(6 * time.Minute)
 	b.credentialOutageState = func() bool { return true }
-	if err := client.Bind("user@example.test", secret); err != nil || submissions.Load() != 1 {
-		t.Fatal("verifier-only outage Bind submitted a password", err, submissions.Load())
+	if bindErr := client.Bind("user@example.test", secret); bindErr != nil || submissions.Load() != 1 {
+		t.Fatal("verifier-only outage Bind submitted a password", bindErr, submissions.Load())
 	}
 	cold := search("DC=example,DC=test", "(cn=*)", "cn")
 	cold.SizeLimit = 999
-	if _, err := client.Search(cold); !ldap.IsErrorWithCode(err, 52) || !strings.Contains(err.Error(), "live rebind required") {
-		t.Fatal("verifier-only query miss did not request protected rebind", err)
+	if _, searchErr := client.Search(cold); !ldap.IsErrorWithCode(searchErr, 52) || !strings.Contains(searchErr.Error(), "live rebind required") {
+		t.Fatal("verifier-only query miss did not request protected rebind", searchErr)
 	}
 	clock.advance(2 * time.Millisecond)
-	if err := client.Bind("user@example.test", secret); err != nil || submissions.Load() != 2 {
-		t.Fatal("requested rebind was answered from cache", err, submissions.Load())
+	if bindErr := client.Bind("user@example.test", secret); bindErr != nil || submissions.Load() != 2 {
+		t.Fatal("requested rebind was answered from cache", bindErr, submissions.Load())
 	}
-	if _, err := client.Search(cold); err != nil || searches.Load() != 2 {
-		t.Fatal("protected rebind did not restore user-only search", err, searches.Load())
+	if _, searchErr := client.Search(cold); searchErr != nil || searches.Load() != 2 {
+		t.Fatal("protected rebind did not restore user-only search", searchErr, searches.Load())
 	}
 	// A successful Bind can precede release of its account admission reservation.
 	waitCache(t, func() bool { return b.AuthSnapshot().Active == 0 })
 	clock.advance(2 * time.Millisecond)
 	assertCode(t, client.Bind("user@example.test", "different-password"), 49)
-	if _, err := client.Search(search("DC=example,DC=test", "(cn=*)", "cn")); !ldap.IsErrorWithCode(err, 50) {
-		t.Fatal("failed rebind retained authority", err)
+	if _, searchErr := client.Search(search("DC=example,DC=test", "(cn=*)", "cn")); !ldap.IsErrorWithCode(searchErr, 50) {
+		t.Fatal("failed rebind retained authority", searchErr)
 	}
 	after := credentialDiskSnapshot(t, directory)
 	if len(before) != len(after) {

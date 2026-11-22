@@ -119,12 +119,12 @@ func (discover kdcDiscovery) legacy(
 	if err != nil {
 		return "", fmt.Errorf("failed to discover KDC: %w", err)
 	}
-	if err := progress.printf("KDC: %s", kdcAddr); err != nil {
-		return "", err
+	if progressErr := progress.printf("KDC: %s", kdcAddr); progressErr != nil {
+		return "", progressErr
 	}
 
-	if err := diagnosticContextError(ctx); err != nil {
-		return "", err
+	if contextErr := diagnosticContextError(ctx); contextErr != nil {
+		return "", contextErr
 	}
 	krb5confPath, cleanup, err := writeTempKrb5Conf(realm, kdcAddr)
 	if err != nil {
@@ -134,13 +134,13 @@ func (discover kdcDiscovery) legacy(
 
 	username, principalRealm := splitPrincipal(cfg.Kerberos.Principal, realm)
 	spnCandidates := buildSPNCandidates(cfg, realm)
-	if err := progress.printf(
+	if principalProgressErr := progress.printf(
 		"Using principal: %s (user=%s realm=%s)", cfg.Kerberos.Principal, username, principalRealm,
-	); err != nil {
-		return "", err
+	); principalProgressErr != nil {
+		return "", principalProgressErr
 	}
-	if err := progress.printf("SPN candidates: %s", strings.Join(spnCandidates, ", ")); err != nil {
-		return "", err
+	if candidatesProgressErr := progress.printf("SPN candidates: %s", strings.Join(spnCandidates, ", ")); candidatesProgressErr != nil {
+		return "", candidatesProgressErr
 	}
 
 	krbClient, err := loadDiagnosticKerberos(
@@ -151,16 +151,16 @@ func (discover kdcDiscovery) legacy(
 	}
 	defer krbClient.Destroy()
 
-	if err := progress.printf("[STEP 1] gokrb5 Login + GetServiceTicket"); err != nil {
-		return "", err
+	if loginProgressErr := progress.printf("[STEP 1] gokrb5 Login + GetServiceTicket"); loginProgressErr != nil {
+		return "", loginProgressErr
 	}
 	if loginErr := krbClient.login(ctx); loginErr != nil {
 		return "", fmt.Errorf("login failed: %w", loginErr)
 	}
 	selectedSPN, err := trySPNCandidates(ctx, spnCandidates, "GetServiceTicket failed for all SPN candidates", func(spn string) error {
 		ticketSPN := stripSPNRealm(spn)
-		if err := progress.printf("Attempting GetServiceTicket for %s", ticketSPN); err != nil {
-			return err
+		if ticketProgressErr := progress.printf("Attempting GetServiceTicket for %s", ticketSPN); ticketProgressErr != nil {
+			return ticketProgressErr
 		}
 		if _, _, ticketErr := krbClient.serviceTicket(ctx, ticketSPN); ticketErr != nil {
 			return errors.Join(fmt.Errorf("GetServiceTicket: %w", ticketErr),
@@ -368,8 +368,8 @@ func (discover kdcDiscovery) tgs(
 		return "", identityErr
 	}
 
-	if err := progress.printf("Target SPN: %s", spn); err != nil {
-		return "", err
+	if progressErr := progress.printf("Target SPN: %s", spn); progressErr != nil {
+		return "", progressErr
 	}
 
 	spnRealm := diagnosticTargetRealm(spn, cfg.Domain.DNSDomain)
@@ -380,16 +380,16 @@ func (discover kdcDiscovery) tgs(
 	// Determine if this is a cross-realm request
 	isCrossRealm := !strings.EqualFold(spnRealm, principalRealm)
 
-	if err := progress.printf("Joined realm: %s", joinedRealm); err != nil {
-		return "", err
+	if progressErr := progress.printf("Joined realm: %s", joinedRealm); progressErr != nil {
+		return "", progressErr
 	}
-	if err := progress.printf(
+	if principalProgressErr := progress.printf(
 		"Principal: %s (user=%s realm=%s)", cfg.Kerberos.Principal, username, principalRealm,
-	); err != nil {
-		return "", err
+	); principalProgressErr != nil {
+		return "", principalProgressErr
 	}
-	if err := progress.printf("Target realm: %s (cross-realm: %v)", spnRealm, isCrossRealm); err != nil {
-		return "", err
+	if realmProgressErr := progress.printf("Target realm: %s (cross-realm: %v)", spnRealm, isCrossRealm); realmProgressErr != nil {
+		return "", realmProgressErr
 	}
 
 	// Discover KDCs
@@ -397,8 +397,8 @@ func (discover kdcDiscovery) tgs(
 	if err != nil {
 		return "", fmt.Errorf("failed to discover KDC for %s: %w", cfg.Domain.DNSDomain, err)
 	}
-	if err := progress.printf("KDC for %s: %s", cfg.Domain.DNSDomain, kdcJoined); err != nil {
-		return "", err
+	if joinedKDCProgressErr := progress.printf("KDC for %s: %s", cfg.Domain.DNSDomain, kdcJoined); joinedKDCProgressErr != nil {
+		return "", joinedKDCProgressErr
 	}
 
 	krb5confContent := fmt.Sprintf(`[libdefaults]
@@ -417,8 +417,8 @@ func (discover kdcDiscovery) tgs(
 		if err != nil {
 			return "", fmt.Errorf("failed to discover KDC for %s: %w", spnRealm, err)
 		}
-		if err := progress.printf("KDC for %s: %s", spnRealm, kdcTarget); err != nil {
-			return "", err
+		if targetKDCProgressErr := progress.printf("KDC for %s: %s", spnRealm, kdcTarget); targetKDCProgressErr != nil {
+			return "", targetKDCProgressErr
 		}
 
 		krb5confContent += fmt.Sprintf(`    %s = {
@@ -428,8 +428,8 @@ func (discover kdcDiscovery) tgs(
 	}
 
 	// Write krb5.conf with both realms if cross-realm
-	if err := diagnosticContextError(ctx); err != nil {
-		return "", err
+	if contextErr := diagnosticContextError(ctx); contextErr != nil {
+		return "", contextErr
 	}
 	krb5confPath, cleanup, err := writeKrb5Conf(krb5confContent)
 	if err != nil {
@@ -448,13 +448,13 @@ func (discover kdcDiscovery) tgs(
 	ticketCache := krb5.NewTicketCache()
 
 	// Step 1: Get TGT for joined realm
-	if err := progress.printf("[STEP 1] Getting TGT for joined realm"); err != nil {
-		return "", err
+	if tgtProgressErr := progress.printf("[STEP 1] Getting TGT for joined realm"); tgtProgressErr != nil {
+		return "", tgtProgressErr
 	}
-	if err := progress.printf(
+	if asRequestProgressErr := progress.printf(
 		"[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Kerberos.Principal, principalRealm, kdcJoined,
-	); err != nil {
-		return "", err
+	); asRequestProgressErr != nil {
+		return "", asRequestProgressErr
 	}
 	if loginErr := krbClient.login(ctx); loginErr != nil {
 		return "", fmt.Errorf("login failed: %w", loginErr)
@@ -466,24 +466,24 @@ func (discover kdcDiscovery) tgs(
 	if err != nil {
 		return "", err
 	}
-	if err := progress.printf(
+	if tgtProgressErr := progress.printf(
 		"[KRB5] AS-REP principal=%s realm=%s (expires: %s)",
 		cfg.Kerberos.Principal,
 		principalRealm,
 		tgtExpiry,
-	); err != nil {
-		return "", err
+	); tgtProgressErr != nil {
+		return "", tgtProgressErr
 	}
 
 	// Step 2: If cross-realm, get cross-realm TGT
 	if isCrossRealm {
-		if err := progress.printf("[STEP 2] Getting cross-realm TGT"); err != nil {
-			return "", err
+		if crossRealmProgressErr := progress.printf("[STEP 2] Getting cross-realm TGT"); crossRealmProgressErr != nil {
+			return "", crossRealmProgressErr
 		}
 		crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", spnRealm, principalRealm)
 		crossRealmSPN := stripSPNRealm(crossRealmTGT)
-		if err := progress.printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined); err != nil {
-			return "", err
+		if tgsProgressErr := progress.printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined); tgsProgressErr != nil {
+			return "", tgsProgressErr
 		}
 		if _, _, ticketErr := krbClient.serviceTicket(ctx, crossRealmSPN); ticketErr != nil {
 			return "", fmt.Errorf("failed to get cross-realm TGT %s: %w", crossRealmTGT, ticketErr)
@@ -495,31 +495,31 @@ func (discover kdcDiscovery) tgs(
 		if expiryErr != nil {
 			return "", expiryErr
 		}
-		if err := progress.printf(
+		if tgsReplyProgressErr := progress.printf(
 			"[KRB5] TGS-REP spn=%s realm=%s (expires: %s)",
 			crossRealmSPN,
 			principalRealm,
 			crossRealmExpiry,
-		); err != nil {
-			return "", err
+		); tgsReplyProgressErr != nil {
+			return "", tgsReplyProgressErr
 		}
 
 		// Step 3: Get TGS ticket from target realm KDC
-		if err := progress.printf("[STEP 3] Getting TGS ticket from target realm"); err != nil {
-			return "", err
+		if targetTicketProgressErr := progress.printf("[STEP 3] Getting TGS ticket from target realm"); targetTicketProgressErr != nil {
+			return "", targetTicketProgressErr
 		}
 	} else {
 		// Step 2: Get TGS ticket (same realm)
-		if err := progress.printf("[STEP 2] Getting TGS ticket"); err != nil {
-			return "", err
+		if ticketProgressErr := progress.printf("[STEP 2] Getting TGS ticket"); ticketProgressErr != nil {
+			return "", ticketProgressErr
 		}
 	}
 	requestKDC := kdcJoined
 	if isCrossRealm {
 		requestKDC = kdcTarget
 	}
-	if err := progress.printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, requestKDC); err != nil {
-		return "", err
+	if tgsRequestProgressErr := progress.printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, requestKDC); tgsRequestProgressErr != nil {
+		return "", tgsRequestProgressErr
 	}
 
 	ticketSPN := stripSPNRealm(spn)

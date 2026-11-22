@@ -60,14 +60,14 @@ func TestProtectedProxyWritableAndIdentityReads(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			if err := conn.Bind("CN=synthetic-machine", "fixture-only-machine"); err != nil {
-				t.Fatal(err)
+			if bindErr := conn.Bind("CN=synthetic-machine", "fixture-only-machine"); bindErr != nil {
+				t.Fatal(bindErr)
 			}
 			search := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 				return ldaputil.SearchBounded(ctx, conn, request, ldaptransport.ProxyFrameLimit)
 			}
-			if _, err := probeProxyWritable(ctx, search); (err == nil) != (rodc == "FALSE") {
-				t.Fatal("unknown/RODC entered electorate", err)
+			if _, probeErr := probeProxyWritable(ctx, search); (probeErr == nil) != (rodc == "FALSE") {
+				t.Fatal("unknown/RODC entered electorate", probeErr)
 			}
 			result, err := search(ctx, ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 2, 2,
 				false, "(objectClass=user)", []string{"objectSid"}, nil))

@@ -87,9 +87,9 @@ func ReadJoinIdentityFile(keytabPath, identityPath string) (*JoinIdentity, error
 	} else if err != nil {
 		return nil, err
 	}
-	body, err := netutil.ReadRootControlledFile(path, 16<<10)
-	if err != nil {
-		return nil, fmt.Errorf("read root-controlled join identity %s: %w", path, err)
+	body, readErr := netutil.ReadRootControlledFile(path, 16<<10)
+	if readErr != nil {
+		return nil, fmt.Errorf("read root-controlled join identity %s: %w", path, readErr)
 	}
 	var identity JoinIdentity
 	decoder := json.NewDecoder(bytes.NewReader(body))

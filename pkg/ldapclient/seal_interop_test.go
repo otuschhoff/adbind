@@ -32,8 +32,8 @@ func TestLiveADSealedClientReadOnly(t *testing.T) {
 		t.Fatal("default naming context missing")
 	}
 	query := ldap.NewSearchRequest(base, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 2, false, "(objectClass=domainDNS)", []string{"distinguishedName"}, nil)
-	if entries, err := client.WithContext(ctx).SearchWithPaging(query); err != nil || len(entries) != 1 {
-		t.Fatal("production sealed paging", err)
+	if entries, searchErr := client.WithContext(ctx).SearchWithPaging(query); searchErr != nil || len(entries) != 1 {
+		t.Fatal("production sealed paging", searchErr)
 	}
 	auth, err := client.openAuthBindConnContext(ctx)
 	if err != nil {

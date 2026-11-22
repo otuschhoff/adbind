@@ -225,8 +225,8 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, writeErr := file.WriteString("\n// deliberate local integrity-control mutation\n")
-		if err := errors.Join(writeErr, file.Close()); err != nil {
-			t.Fatal(err)
+		if writeCloseErr := errors.Join(writeErr, file.Close()); writeCloseErr != nil {
+			t.Fatal(writeCloseErr)
 		}
 		command := exec.CommandContext(t.Context(), "go", "mod", "verify")
 		command.Dir, command.Env = directory, libraryEnvironment(fresh.environment(runtime.GOOS))
@@ -352,8 +352,8 @@ func archiveCombinedRuntime(t *testing.T, proxy archiveProxy, directory string) 
 	digest := sha256.Sum256(key)
 	clear(key)
 	readonly := t.TempDir()
-	if err := os.Chmod(readonly, 0o500); err != nil {
-		t.Fatal(err)
+	if chmodErr := os.Chmod(readonly, 0o500); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	run := func(binary string, args ...string) ([]byte, []byte, error) {
 		command := exec.CommandContext(t.Context(), binary, args...)
@@ -365,8 +365,8 @@ func archiveCombinedRuntime(t *testing.T, proxy archiveProxy, directory string) 
 		})
 		var stdout, stderr bytes.Buffer
 		command.Stdout, command.Stderr = &stdout, &stderr
-		err := command.Run()
-		return stdout.Bytes(), stderr.Bytes(), err
+		commandErr := command.Run()
+		return stdout.Bytes(), stderr.Bytes(), commandErr
 	}
 	output, diagnostic, err := run(filepath.Join(directory, "consumer-"+runtime.GOOS+".exe"), options.Keytab, ca, dns)
 	if err != nil || strings.TrimSpace(string(output)) != "independent combined AD consumer passed" || len(diagnostic) != 0 {
@@ -379,13 +379,13 @@ func archiveCombinedRuntime(t *testing.T, proxy archiveProxy, directory string) 
 		account string
 		code    int
 	}{{"alice", 0}, {"missing", 3}, {"duplicate", 4}, {"missingmail", 5}, {"multimail", 6}, {"injection", 7}, {"outage", 75}} {
-		output, diagnostic, err := run(example, "-domain", "example.test", "-dns", dns,
+		output, diagnostic, runErr := run(example, "-domain", "example.test", "-dns", dns,
 			"-realm", options.Realm, "-principal", options.Principal, "-keytab", options.Keytab, "-ca", ca, scenario.account)
 		code := 0
-		if err != nil {
+		if runErr != nil {
 			var failure *exec.ExitError
-			if !errors.As(err, &failure) {
-				t.Fatal(err)
+			if !errors.As(runErr, &failure) {
+				t.Fatal(runErr)
 			}
 			code = failure.ExitCode()
 		}

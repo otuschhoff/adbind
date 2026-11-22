@@ -122,9 +122,9 @@ func TestCertificateParserExactInclusiveBoundaryAndNoBorrowRefusals(t *testing.T
 		text(strings.Repeat("A", maxCertificateText+1)), append(bytes.Clone(body), 0),
 		text(base64.StdEncoding.EncodeToString(der[:12]) + "\n"), text(base64.RawStdEncoding.EncodeToString(testcert.DER(t, 7679))),
 	} {
-		reply, err := response(t, r, 0x116, body)
-		if identityquery.CodeOf(err) != identityquery.InvalidRequest || len(reply) != 16 {
-			t.Fatal("malformed certificate accepted", len(body), reply, err)
+		reply, responseErr := response(t, r, 0x116, body)
+		if identityquery.CodeOf(responseErr) != identityquery.InvalidRequest || len(reply) != 16 {
+			t.Fatal("malformed certificate accepted", len(body), reply, responseErr)
 		}
 	}
 	if calls.Load() != 0 {

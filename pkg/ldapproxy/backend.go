@@ -112,9 +112,9 @@ func NewBackendWithCachePolicy(d *domain.Domain, policy ldapcache.Policy) (*Back
 		result := make([]bindCandidate, 0, len(candidates))
 		for _, candidate := range candidates {
 			result = append(result, bindCandidate{dc: candidate.Host, id: candidate.ID, bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {
-				session, err := candidate.Bind(ctx, identity, dn, password)
-				if err != nil {
-					return nil, err
+				session, bindErr := candidate.Bind(ctx, identity, dn, password)
+				if bindErr != nil {
+					return nil, bindErr
 				}
 				return session, nil
 			}})

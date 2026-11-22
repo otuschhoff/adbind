@@ -36,13 +36,13 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 				"GOOS": platform, "CGO_ENABLED": "0",
 				"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off",
 			})
-			body, err := command.CombinedOutput()
-			if err != nil {
-				t.Fatalf("exported DNS inventory: %v\n%s", err, body)
+			body, commandErr := command.CombinedOutput()
+			if commandErr != nil {
+				t.Fatalf("exported DNS inventory: %v\n%s", commandErr, body)
 			}
-			packages, err := readPackageStream(body)
-			if err != nil {
-				t.Fatal(err)
+			packages, parseErr := readPackageStream(body)
+			if parseErr != nil {
+				t.Fatal(parseErr)
 			}
 			if len(packages) != 6 {
 				t.Fatal("incomplete frozen DNS/discovery package inventory", len(packages))
@@ -56,9 +56,9 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 					key = sdkModule + "/dns/" + "ad"
 				}
 				for _, name := range pkg.GoFiles {
-					source, err := inspectSource(filepath.Join(pkg.Dir, name), name)
-					if err != nil {
-						t.Fatal(err)
+					source, sourceErr := inspectSource(filepath.Join(pkg.Dir, name), name)
+					if sourceErr != nil {
+						t.Fatal(sourceErr)
 					}
 					for _, declaration := range source.API {
 						if pkg.ImportPath == dcrouterImportPath {
@@ -66,29 +66,30 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 								siteRefreshDeclarations++
 								continue
 							}
-							declarations, err := historicalDCRouterDeclarations(declaration)
-							if err != nil {
-								t.Fatal(err)
+							declarations, declarationErr := historicalDCRouterDeclarations(declaration)
+							if declarationErr != nil {
+								t.Fatal(declarationErr)
 							}
 							surface[key] = append(surface[key], declarations...)
 							continue
 						}
 						if pkg.ImportPath == sdkModule+"/dns" {
-							declaration, err = historicalDNSDeclaration(declaration)
-							if err != nil {
-								t.Fatal(err)
+							normalizedDeclaration, normalizationErr := historicalDNSDeclaration(declaration)
+							if normalizationErr != nil {
+								t.Fatal(normalizationErr)
 							}
+							declaration = normalizedDeclaration
 						}
 						if pkg.ImportPath == sdkModule+"/discovery" {
 							declaration = historicalDiscoveryDeclaration(declaration)
 						}
 						if pkg.ImportPath == sdkModule+"/addns" {
-							var omit bool
-							declaration, omit, err = historicalADNSDeclaration(declaration)
-							if err != nil {
-								t.Fatal(err)
+							normalizedDeclaration, omitDeclaration, adnsErr := historicalADNSDeclaration(declaration)
+							if adnsErr != nil {
+								t.Fatal(adnsErr)
 							}
-							if omit {
+							declaration = normalizedDeclaration
+							if omitDeclaration {
 								continue
 							}
 						}
@@ -100,9 +101,9 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 			if siteRefreshDeclarations != 1 {
 				t.Fatalf("expected one approved context-aware site refresh declaration, got %d", siteRefreshDeclarations)
 			}
-			body, err = json.Marshal(surface)
-			if err != nil {
-				t.Fatal(err)
+			body, marshalErr := json.Marshal(surface)
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
 			}
 			digest := sha256.Sum256(body)
 			got := hex.EncodeToString(digest[:])
@@ -314,9 +315,9 @@ func TestDNSHistoricalDeclarationsPreserveTypeChanges(t *testing.T) {
 
 func historicalOptionsDeclaration(declaration, fieldName, fieldType string) (string, error) {
 	set := token.NewFileSet()
-	file, err := parser.ParseFile(set, "", "package facade\n"+declaration, 0)
-	if err != nil {
-		return "", err
+	file, parseErr := parser.ParseFile(set, "", "package facade\n"+declaration, 0)
+	if parseErr != nil {
+		return "", parseErr
 	}
 	spec := file.Decls[0].(*ast.GenDecl).Specs[0].(*ast.TypeSpec)
 	fields := spec.Type.(*ast.StructType).Fields
@@ -332,8 +333,8 @@ func historicalOptionsDeclaration(declaration, fieldName, fieldType string) (str
 			return "", fmt.Errorf("approved %s field must occur exactly once and be ungrouped", fieldName)
 		}
 		var actualType bytes.Buffer
-		if err := format.Node(&actualType, set, field.Type); err != nil {
-			return "", err
+		if nodeErr := format.Node(&actualType, set, field.Type); nodeErr != nil {
+			return "", nodeErr
 		}
 		if actualType.String() != fieldType {
 			return "", fmt.Errorf("unexpected approved %s field type: %s", fieldName, actualType.String())
@@ -345,12 +346,12 @@ func historicalOptionsDeclaration(declaration, fieldName, fieldType string) (str
 	}
 	fields.List = retained
 	var output bytes.Buffer
-	if err := format.Node(&output, set, file.Decls[0]); err != nil {
-		return "", err
+	if nodeErr := format.Node(&output, set, file.Decls[0]); nodeErr != nil {
+		return "", nodeErr
 	}
-	body, err := format.Source([]byte("package facade\n" + strings.ReplaceAll(output.String(), "\n\n", "\n")))
-	if err != nil {
-		return "", err
+	body, sourceErr := format.Source([]byte("package facade\n" + strings.ReplaceAll(output.String(), "\n\n", "\n")))
+	if sourceErr != nil {
+		return "", sourceErr
 	}
 	return strings.TrimSpace(strings.TrimPrefix(string(body), "package facade")), nil
 }

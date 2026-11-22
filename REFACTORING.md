@@ -35,6 +35,14 @@ trust/credential side effects through private stages. This closes the tagged
 owner's parser/validator complexity contract, not all configuration lint debt.
 The following local-shadowing phase closes 23 Linux occurrences and 13 Windows
 occurrences without changing configuration or test behavior.
+The subsequent root-wide shadow-renaming batch removes **718 Linux and 545
+Windows baseline `govet` shadow findings** across 200 files, with no new shadow
+findings or lint suppressions. The uncapped root inventory falls from 7,119 to
+6,401 Linux findings and 5,754 to 5,210 Windows findings; 509 Linux and 339
+Windows shadow findings remain. Root vet and Windows test compilation pass.
+Root tests pass except the already-reproduced `TestDNSCompatibleExportedSurface`
+digest mismatch at baseline `24b9c4e`; this batch does not change the exported
+surface.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -5982,6 +5990,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | Windows named-pipe shutdown | `23f522d`: go-winio v0.6.3 / x/sync v0.23.0; close/drain/reacquisition/failed-factory regressions; full hosted Linux + native 2022/2025 pass |
 | Requested analyzer automation | All 23 enabled, official NilAway module plugin pinned/built, both-module Linux/Windows reports and completeness/typecheck guards; findings remain report-only and R4 remains open |
 | Legacy drain R15 | Retained DNS/Kerberos failures/retry handles, tracked physical LDAP retirement and bounded lease drain, typed causes, shared-view serialization and credential-release ordering; no forced/background cleanup or global deadline |
+| Root-wide shadow cleanup | 718 Linux / 545 Windows baseline `govet` shadow findings removed across 200 files; zero new shadow findings or suppressions; 509 Linux / 339 Windows shadow findings remain |
 
 ### Suspicions explicitly rejected during this review
 

@@ -107,8 +107,8 @@ func TestCanonicalPlanningLinksAndStableAnchors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := checkPlanningLinks(root); err != nil {
-		t.Fatal(err)
+	if checkErr := checkPlanningLinks(root); checkErr != nil {
+		t.Fatal(checkErr)
 	}
 	body, err := read(root, "REFACTORING.md", maxOperatorBytes)
 	if err != nil {

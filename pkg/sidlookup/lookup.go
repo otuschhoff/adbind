@@ -134,12 +134,12 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 	}
 	userDN := strings.TrimSpace(entry.DN)
 	if userDN == "" {
-		if err := ldapattr.RejectRangedAttributes(entry, dnAttr); err != nil {
-			return nil, err
+		if rangeErr := ldapattr.RejectRangedAttributes(entry, dnAttr); rangeErr != nil {
+			return nil, rangeErr
 		}
-		value, err := ldapattr.SingleAttribute(entry, dnAttr)
-		if err != nil {
-			return nil, err
+		value, attributeErr := ldapattr.SingleAttribute(entry, dnAttr)
+		if attributeErr != nil {
+			return nil, attributeErr
 		}
 		userDN = strings.TrimSpace(value)
 	}
@@ -519,8 +519,8 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 		if err != nil || !memberDN.EqualFold(replyDN) {
 			return nil, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
 		}
-		if err := ldapattr.RejectRangedAttributes(entry, "groupType", "gidNumber"); err != nil {
-			return nil, err
+		if rangeErr := ldapattr.RejectRangedAttributes(entry, "groupType", "gidNumber"); rangeErr != nil {
+			return nil, rangeErr
 		}
 		groupType, err := ldapattr.SingleAttribute(entry, "groupType")
 		if errors.Is(err, ldapattr.ErrMissingMapping) {

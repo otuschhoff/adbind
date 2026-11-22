@@ -116,9 +116,9 @@ func TestSudoNegotiationExactLayoutsAndIdentityErrors(t *testing.T) {
 			name        string
 			uid, status uint32
 		}{{"missing", 20001, 2}, {"alice", 20002, 13}} {
-			reply, err := call(t, r, state, cmd, requestBody(query.name, query.uid))
-			if err == nil || len(reply) != 20 || binary.LittleEndian.Uint32(reply[8:]) != 0 || binary.LittleEndian.Uint32(reply[16:]) != query.status {
-				t.Fatal("transport and operation errno conflated", reply, err)
+			queryReply, queryErr := call(t, r, state, cmd, requestBody(query.name, query.uid))
+			if queryErr == nil || len(queryReply) != 20 || binary.LittleEndian.Uint32(queryReply[8:]) != 0 || binary.LittleEndian.Uint32(queryReply[16:]) != query.status {
+				t.Fatal("transport and operation errno conflated", queryReply, queryErr)
 			}
 		}
 	}
