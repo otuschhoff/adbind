@@ -4,12 +4,47 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
+
+func fixturePagingControl(controls []ldap.Control) (*ldap.ControlPaging, error) {
+	control := ldap.FindControl(controls, ldap.ControlTypePaging)
+	page, ok := control.(*ldap.ControlPaging)
+	if !ok || page == nil {
+		return nil, fmt.Errorf("expected paging control, got %T", control)
+	}
+	return page, nil
+}
+
+func requireFixturePagingControl(t *testing.T, controls []ldap.Control) *ldap.ControlPaging {
+	t.Helper()
+	page, err := fixturePagingControl(controls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page
+}
+
+func TestFixturePagingControl(t *testing.T) {
+	for _, controls := range [][]ldap.Control{
+		nil,
+		{ldap.NewControlString(ldap.ControlTypePaging, false, "unexpected")},
+	} {
+		if _, err := fixturePagingControl(controls); err == nil {
+			t.Fatal("invalid paging control was accepted")
+		}
+	}
+	want := ldap.NewControlPaging(2)
+	got, err := fixturePagingControl([]ldap.Control{want})
+	if err != nil || got != want {
+		t.Fatal("valid paging control was not preserved", got, err)
+	}
+}
 
 func TestPagingExpiryAdmissionAndCreditOwnership(t *testing.T) {
 	q := backendQuery()
@@ -18,7 +53,11 @@ func TestPagingExpiryAdmissionAndCreditOwnership(t *testing.T) {
 		work := netutil.NewWork(netutil.Limits{MaxWorkers: 32, MaxBytes: int64(limit * pageCredit)})
 		c := &connection{work: work, pages: make(map[[32]byte]*pagePin)}
 		session := &fixtureSession{dc: "dc1", machine: true, search: func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-			page := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+			page, err := fixturePagingControl(request.Controls)
+			if err != nil {
+				t.Error(err)
+				return nil, err
+			}
 			if page.PagingSize != 0 || string(page.Cookie) != "cursor" {
 				t.Error("expiry did not abandon its owning cursor")
 			}
@@ -39,8 +78,9 @@ func TestPagingExpiryAdmissionAndCreditOwnership(t *testing.T) {
 		if workers != limit || bytes != int64(limit*pageCredit) {
 			t.Fatal("pin state was uncharged", workers, bytes)
 		}
-		read := &readResult{query: q, result: &ldap.SearchResult{Controls: []ldap.Control{ldap.NewControlPaging(1)}}}
-		read.result.Controls[0].(*ldap.ControlPaging).SetCookie([]byte("cursor"))
+		page := ldap.NewControlPaging(1)
+		page.SetCookie([]byte("cursor"))
+		read := &readResult{query: q, result: &ldap.SearchResult{Controls: []ldap.Control{page}}}
 		if _, err := c.pinPageLocked(q, read, 0); err == nil {
 			t.Fatal("pin admission exceeded worker/byte or count ceiling")
 		}
@@ -67,7 +107,12 @@ func TestWireExplicitAbandonAndStartTLSInvalidatePaging(t *testing.T) {
 		server := prepare(t, "127.0.0.1", true)
 		session := &fixtureSession{dc: "dc1", machine: true, search: func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 			page := ldap.NewControlPaging(1)
-			if ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging).PagingSize != 0 {
+			requestPage, err := fixturePagingControl(request.Controls)
+			if err != nil {
+				t.Error(err)
+				return nil, err
+			}
+			if requestPage.PagingSize != 0 {
 				page.SetCookie([]byte("cursor"))
 			}
 			return &ldap.SearchResult{Controls: []ldap.Control{page}}, nil
@@ -81,7 +126,7 @@ func TestWireExplicitAbandonAndStartTLSInvalidatePaging(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		page.SetCookie(ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging).Cookie)
+		page.SetCookie(requireFixturePagingControl(t, result.Controls).Cookie)
 		if startTLS {
 			certificate, certificateErr := server.tls.GetCertificate(&tls.ClientHelloInfo{})
 			if certificateErr != nil {
@@ -97,8 +142,11 @@ func TestWireExplicitAbandonAndStartTLSInvalidatePaging(t *testing.T) {
 		} else {
 			page.PagingSize = 0
 			result, err = client.Search(request)
-			if err != nil || len(result.Entries) != 0 || len(ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging).Cookie) != 0 {
+			if err != nil || len(result.Entries) != 0 {
 				t.Fatal("explicit paging abandonment failed", result, err)
+			}
+			if len(requireFixturePagingControl(t, result.Controls).Cookie) != 0 {
+				t.Fatal("explicit paging abandonment returned a cookie")
 			}
 			_, err = client.Search(request)
 			assertCode(t, err, 53)
