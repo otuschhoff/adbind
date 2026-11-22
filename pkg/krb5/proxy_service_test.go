@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"sync"
@@ -113,6 +115,21 @@ func TestTCPFrameRejectsOversizedLength(t *testing.T) {
 	}
 }
 
+func closeProxyFixture(t *testing.T, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Error(err)
+	}
+}
+
+func writeProxyFixture(t *testing.T, writer io.Writer, data []byte) {
+	t.Helper()
+	n, err := writer.Write(data)
+	if err != nil || n != len(data) {
+		t.Fatalf("write proxy fixture: wrote %d of %d bytes: %v", n, len(data), err)
+	}
+}
+
 func TestProxyCloseDrainsUDPAndIdleTCP(t *testing.T) {
 	entered := make(chan struct{})
 	exited := make(chan struct{})
@@ -134,19 +151,19 @@ func TestProxyCloseDrainsUDPAndIdleTCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	t.Cleanup(func() { closeProxyFixture(t, service) })
 	tcp, err := net.Dial("tcp", service.tcpLn.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tcp.Close()
-	tcp.Write([]byte{0, 0})
+	t.Cleanup(func() { closeProxyFixture(t, tcp) })
+	writeProxyFixture(t, tcp, []byte{0, 0})
 	udp, err := net.Dial("udp", service.udpConn.LocalAddr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer udp.Close()
-	udp.Write([]byte{1})
+	t.Cleanup(func() { closeProxyFixture(t, udp) })
+	writeProxyFixture(t, udp, []byte{1})
 	select {
 	case <-entered:
 	case <-time.After(time.Second):
@@ -160,7 +177,9 @@ func TestProxyCloseDrainsUDPAndIdleTCP(t *testing.T) {
 	default:
 		t.Fatal("worker leaked")
 	}
-	tcp.SetReadDeadline(time.Now().Add(time.Second))
+	if deadlineErr := tcp.SetReadDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+		t.Fatal(deadlineErr)
+	}
 	if _, err := tcp.Read(make([]byte, 1)); err == nil {
 		t.Fatal("idle connection leaked")
 	}
@@ -188,10 +207,18 @@ func TestForwardContextCancelsHungKDC(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		readTCPFrame(bufio.NewReader(conn))
+		if _, frameErr := readTCPFrame(bufio.NewReader(conn)); frameErr != nil {
+			t.Errorf("read upstream request: %v", frameErr)
+			return
+		}
 		close(entered)
-		conn.SetReadDeadline(time.Now().Add(time.Second))
-		conn.Read(make([]byte, 1))
+		if deadlineErr := conn.SetReadDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+			t.Errorf("set upstream read deadline: %v", deadlineErr)
+			return
+		}
+		if _, readErr := conn.Read(make([]byte, 1)); !errors.Is(readErr, io.EOF) {
+			t.Errorf("upstream read after cancellation: %v", readErr)
+		}
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

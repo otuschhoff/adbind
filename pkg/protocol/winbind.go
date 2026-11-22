@@ -237,15 +237,14 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 		return nil, fmt.Errorf("invalid fixed request frame size")
 	}
 
-	req := &WinbinddRequest{}
-	buf := bytes.NewReader(data)
-
-	binary.Read(buf, binary.LittleEndian, &req.Length)
-	binary.Read(buf, binary.LittleEndian, &req.Cmd)
-	binary.Read(buf, binary.LittleEndian, &req.OrigCmd)
-	binary.Read(buf, binary.LittleEndian, &req.Pid)
-	binary.Read(buf, binary.LittleEndian, &req.Flags)
-	binary.Read(buf, binary.LittleEndian, &req.ExtraLen)
+	req := &WinbinddRequest{
+		Length:   binary.LittleEndian.Uint32(data[0:4]),
+		Cmd:      binary.LittleEndian.Uint32(data[4:8]),
+		OrigCmd:  binary.LittleEndian.Uint32(data[8:12]),
+		Pid:      binary.LittleEndian.Uint32(data[12:16]),
+		Flags:    binary.LittleEndian.Uint32(data[16:20]),
+		ExtraLen: binary.LittleEndian.Uint32(data[20:24]),
+	}
 	if req.Length != 0 && (req.Length < 1824 || uint64(req.Length) > uint64(len(data))) {
 		return nil, fmt.Errorf("declared request frame is unavailable")
 	}
@@ -256,24 +255,23 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 		req.CommandData = append([]byte(nil), data[dataOffset:extraOffset]...)
 	}
 
-	// Read fixed-size fields
-	buf.Read(req.Domain[:])
-	buf.Read(req.Agent[:])
-	buf.Read(req.AgentExtra[:])
-	binary.Read(buf, binary.LittleEndian, &req.UID)
-	binary.Read(buf, binary.LittleEndian, &req.GID)
-	buf.Read(req.Data[:])
+	copy(req.Domain[:], data[24:280])
+	copy(req.Agent[:], data[280:536])
+	copy(req.AgentExtra[:], data[536:792])
+	req.UID = binary.LittleEndian.Uint32(data[792:796])
+	req.GID = binary.LittleEndian.Uint32(data[796:800])
+	copy(req.Data[:], data[800:1824])
+	extraStart := 1824
 	if native {
-		buf.Seek(int64(req.Length), 0)
+		extraStart = int(req.Length)
 	}
 
 	// Read extra data if present
-	if req.ExtraLen > WINBINDD_MAX_EXTRA_DATA || uint64(req.ExtraLen) > uint64(buf.Len()) {
+	if req.ExtraLen > WINBINDD_MAX_EXTRA_DATA || uint64(req.ExtraLen) > uint64(len(data)-extraStart) {
 		return nil, fmt.Errorf("declared request extra data is unavailable")
 	}
 	if req.ExtraLen > 0 {
-		req.ExtraData = make([]byte, req.ExtraLen)
-		buf.Read(req.ExtraData)
+		req.ExtraData = append([]byte(nil), data[extraStart:extraStart+int(req.ExtraLen)]...)
 	}
 
 	decodeCommandOverlayFields(req)
@@ -345,8 +343,6 @@ func isNSSWinbindLayout(req *WinbinddRequest) bool {
 // Serialize converts the response structure to bytes for transmission.
 // It calculates lengths automatically and returns the serialized data.
 func (r *WinbinddResponse) Serialize() ([]byte, error) {
-	buf := new(bytes.Buffer)
-
 	// Native Samba responses use an 8-byte length/result header in versions 31-33.
 	dataSize := len(r.Data)
 	extraLen := len(r.ExtraData)
@@ -363,15 +359,12 @@ func (r *WinbinddResponse) Serialize() ([]byte, error) {
 		wireLength = r.WireLengthOverride
 	}
 
-	binary.Write(buf, binary.LittleEndian, wireLength)
-	binary.Write(buf, binary.LittleEndian, r.Result)
-	buf.Write(r.Data[:])
-
-	if extraLen > 0 {
-		buf.Write(r.ExtraData)
-	}
-
-	return buf.Bytes(), nil
+	wire := make([]byte, 0, r.Length)
+	wire = binary.LittleEndian.AppendUint32(wire, wireLength)
+	wire = binary.LittleEndian.AppendUint32(wire, r.Result)
+	wire = append(wire, r.Data[:]...)
+	wire = append(wire, r.ExtraData...)
+	return wire, nil
 }
 
 // ExtractString extracts a null-terminated string from a fixed-size byte array.

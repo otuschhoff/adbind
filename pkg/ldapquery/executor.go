@@ -45,12 +45,12 @@ func (searcher scopedSearcher) SearchContext(ctx context.Context, request *ldap.
 // WithContext returns a copy scoped to ctx without replacing the underlying
 // searcher. Only a ContextSearcher receives ctx in its search call.
 func (qe *QueryExecutor) WithContext(ctx context.Context) *QueryExecutor {
-	copy := *qe
-	copy.ctx = ctx
+	scoped := *qe
+	scoped.ctx = ctx
 	if searcher, ok := qe.searcher.(ContextSearcher); ok {
-		copy.searcher = scopedSearcher{ctx, searcher}
+		scoped.searcher = scopedSearcher{ctx, searcher}
 	}
-	return &copy
+	return &scoped
 }
 
 // QueryExecutor handles LDAP searches with pagination and result processing.
@@ -68,19 +68,19 @@ type QueryExecutor struct {
 // WithStrictPaging requires a terminal server paging receipt and rejects
 // stalled/repeated cookies. It is opt-in for schema-specific complete reads.
 func (qe *QueryExecutor) WithStrictPaging() *QueryExecutor {
-	copy := *qe
-	copy.strictPaging = true
-	return &copy
+	strict := *qe
+	strict.strictPaging = true
+	return &strict
 }
 
 // WithInventoryBounds limits complete enumeration before accumulating pages.
 func (qe *QueryExecutor) WithInventoryBounds(entries, bytes int) *QueryExecutor {
-	copy := *qe
-	copy.maxEntries, copy.maxBytes = entries, bytes
-	if entries > 0 && copy.pageSize > entries {
-		copy.pageSize = entries
+	bounded := *qe
+	bounded.maxEntries, bounded.maxBytes = entries, bytes
+	if entries > 0 && bounded.pageSize > entries {
+		bounded.pageSize = entries
 	}
-	return &copy
+	return &bounded
 }
 
 type dcNameProvider interface {
@@ -90,9 +90,9 @@ type dcNameProvider interface {
 // WithSearcher returns a copy with the supplied searcher and unchanged query
 // settings, including the controller name used for metrics.
 func (qe *QueryExecutor) WithSearcher(searcher Searcher) *QueryExecutor {
-	copy := *qe
-	copy.searcher = searcher
-	return &copy
+	updated := *qe
+	updated.searcher = searcher
+	return &updated
 }
 
 // EntryConverter defines how LDAP entries are converted to application types.
@@ -158,7 +158,7 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) (en
 	method := "QueryExecutor.SearchWithPaging"
 	queryType := "search.paged"
 	defer func() { qe.observe(queryType, method, start, err) }()
-	entries, err = ldapread.Paging(ctx, func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	entries, err = ldapread.Paging(ctx, func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		return qe.searcher.Search(request)
 	}, searchRequest, ldapread.PagingOptions{PageSize: qe.pageSize, MaxEntries: qe.maxEntries, MaxBytes: qe.maxBytes, Strict: qe.strictPaging})
 	if errors.Is(err, ldapread.ErrMalformed) {

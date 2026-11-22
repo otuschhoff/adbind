@@ -77,8 +77,17 @@ func TestClientLeaseExpiryCapacityAndDrain(t *testing.T) {
 	}
 }
 
+func requireMemoryClientCache(t *testing.T) *memoryClientCache {
+	t.Helper()
+	cache, ok := NewMemoryClientCache().(*memoryClientCache)
+	if !ok || cache == nil {
+		t.Fatal("default client cache constructor returned an invalid cache")
+	}
+	return cache
+}
+
 func TestClientCreationFailureCancellationAndClear(t *testing.T) {
-	cache := NewMemoryClientCache()
+	cache := requireMemoryClientCache(t)
 	t.Cleanup(func() {
 		if err := cache.Close(context.Background()); err != nil {
 			t.Error(err)
@@ -120,7 +129,7 @@ func TestClientCreationFailureCancellationAndClear(t *testing.T) {
 	if err := <-result; !errors.Is(err, context.Canceled) {
 		t.Fatal("late creation published", err)
 	}
-	if stale.Credentials.UserName() != "" {
+	if stale == nil || stale.Credentials.UserName() != "" {
 		t.Fatal("stale client not destroyed")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -131,7 +140,7 @@ func TestClientCreationFailureCancellationAndClear(t *testing.T) {
 }
 
 func TestClientCacheCoalescesWithoutBlockingOtherKeys(t *testing.T) {
-	cache := NewMemoryClientCache()
+	cache := requireMemoryClientCache(t)
 	t.Cleanup(func() {
 		if err := cache.Close(context.Background()); err != nil {
 			t.Error(err)
@@ -181,15 +190,22 @@ func TestClientCacheCoalescesWithoutBlockingOtherKeys(t *testing.T) {
 }
 
 func TestMemoryClientCache_Clear(t *testing.T) {
-	cache := NewMemoryClientCache()
-	t.Cleanup(func() { _ = cache.Close(context.Background()) })
+	cache := requireMemoryClientCache(t)
+	t.Cleanup(func() {
+		if err := cache.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
 	callCount := 0
 
 	// Add to cache
-	cache.GetOrCreate("key1", func() (*client.Client, error) {
+	_, _, err := cache.GetOrCreate("key1", func() (*client.Client, error) {
 		callCount++
 		return nil, nil
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if callCount != 1 {
 		t.Fatalf("expected 1 creator call, got %d", callCount)
 	}
@@ -198,10 +214,13 @@ func TestMemoryClientCache_Clear(t *testing.T) {
 	cache.Clear()
 
 	// Should recreate after clear
-	cache.GetOrCreate("key1", func() (*client.Client, error) {
+	_, _, err = cache.GetOrCreate("key1", func() (*client.Client, error) {
 		callCount++
 		return nil, nil
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if callCount != 2 {
 		t.Fatalf("expected 2 creator calls after clear, got %d", callCount)
 	}
@@ -314,7 +333,7 @@ func TestConfigBuilder_MakeCacheKey(t *testing.T) {
 
 // TestAuthenticator_StripSPNRealm tests SPN realm stripping.
 func TestAuthenticator_StripSPNRealm(t *testing.T) {
-	cache := NewMemoryClientCache()
+	cache := requireMemoryClientCache(t)
 	t.Cleanup(func() { _ = cache.Close(context.Background()) })
 	auth := NewAuthenticator(
 		cache,
@@ -342,7 +361,7 @@ func TestAuthenticator_StripSPNRealm(t *testing.T) {
 
 // TestAuthenticator_SetDebug tests debug flag configuration.
 func TestAuthenticator_SetDebug(t *testing.T) {
-	cache := NewMemoryClientCache()
+	cache := requireMemoryClientCache(t)
 	t.Cleanup(func() { _ = cache.Close(context.Background()) })
 	config := NewConfigBuilder()
 	auth := NewAuthenticator(cache, config, NewTicketCache())
@@ -378,14 +397,23 @@ func TestTicketCache_FormatExpiry(t *testing.T) {
 // BenchmarkClientCache_GetOrCreate benchmarks cache operations.
 func BenchmarkClientCache_GetOrCreate(b *testing.B) {
 	cache := NewMemoryClientCache()
-	b.Cleanup(func() { _ = cache.Close(context.Background()) })
+	if cache == nil {
+		b.Fatal("default client cache constructor returned nil")
+	}
+	b.Cleanup(func() {
+		if err := cache.Close(context.Background()); err != nil {
+			b.Error(err)
+		}
+	})
 	creator := func() (*client.Client, error) {
 		return nil, nil
 	}
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		cache.GetOrCreate("key", creator)
+		if _, _, err := cache.GetOrCreate("key", creator); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -404,7 +432,14 @@ func BenchmarkConfigBuilder_MakeCacheKey(b *testing.B) {
 // BenchmarkAuthenticator_StripSPNRealm benchmarks SPN processing.
 func BenchmarkAuthenticator_StripSPNRealm(b *testing.B) {
 	cache := NewMemoryClientCache()
-	b.Cleanup(func() { _ = cache.Close(context.Background()) })
+	if cache == nil {
+		b.Fatal("default client cache constructor returned nil")
+	}
+	b.Cleanup(func() {
+		if err := cache.Close(context.Background()); err != nil {
+			b.Error(err)
+		}
+	})
 	auth := NewAuthenticator(
 		cache,
 		NewConfigBuilder(),
@@ -515,7 +550,7 @@ func TestClientIdentityIncludesRotationAndPolicy(t *testing.T) {
 }
 
 func TestClientLeaseSerializesAndProtectsActiveOperation(t *testing.T) {
-	cache := NewMemoryClientCache()
+	cache := requireMemoryClientCache(t)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -651,7 +686,11 @@ func TestClientCreationIndependentWaitersAndRecovery(t *testing.T) {
 
 func TestKeytabHistoryIsBoundedWithoutLosingRetirement(t *testing.T) {
 	cache := NewMemoryClientCache().(*memoryClientCache)
-	defer cache.Close(context.Background())
+	t.Cleanup(func() {
+		if err := cache.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
 	service := &Service{cache: cache}
 	digest := sha256.Sum256([]byte("fixture"))
 	for index := 0; index < 16; index++ {
@@ -713,7 +752,11 @@ func TestSnapshotClientHasNoRenewalWorkerAndServiceDrains(t *testing.T) {
 
 func TestClientRejectsExpiredPublicationAndInvalidRequests(t *testing.T) {
 	cache := NewMemoryClientCache().(*memoryClientCache)
-	defer cache.Close(context.Background())
+	t.Cleanup(func() {
+		if err := cache.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
 	value, snapshot := testCredentialClient(t, "expired", time.Now().Add(-time.Second))
 	if _, _, err := cache.acquire(context.Background(), "expired", func(context.Context) (*client.Client, *clientControl, error) {
 		return value, &clientControl{snapshot: snapshot, expires: time.Now().Add(-time.Second)}, nil
@@ -742,7 +785,11 @@ func TestClientRejectsExpiredPublicationAndInvalidRequests(t *testing.T) {
 
 func TestKeytabRotationRetiresFlightsAndRejectsOldReaders(t *testing.T) {
 	cache := NewMemoryClientCache().(*memoryClientCache)
-	defer cache.Close(context.Background())
+	t.Cleanup(func() {
+		if err := cache.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
 	service := &Service{cache: cache}
 	oldDigest, newDigest := sha256.Sum256([]byte("old-version")), sha256.Sum256([]byte("new-version"))
 	_, oldEpoch, err := service.recordKeytab("fixture.keytab", oldDigest, 0)
@@ -771,7 +818,7 @@ func TestKeytabRotationRetiresFlightsAndRejectsOldReaders(t *testing.T) {
 		t.Fatal("rotation did not advance generations", err)
 	}
 	close(finish)
-	if factoryErr := <-result; !errors.Is(factoryErr, context.Canceled) || obsolete.Credentials.UserName() != "" {
+	if factoryErr := <-result; !errors.Is(factoryErr, context.Canceled) || obsolete == nil || obsolete.Credentials.UserName() != "" {
 		t.Fatal("obsolete factory published or retained client", factoryErr)
 	}
 	if _, _, recordKeytabErr := service.recordKeytab("fixture.keytab", oldDigest, 0); !errors.Is(recordKeytabErr, context.Canceled) || service.keytabDigests["fixture.keytab"] != newDigest {

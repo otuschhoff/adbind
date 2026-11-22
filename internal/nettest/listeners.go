@@ -3,7 +3,9 @@ package nettest
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"testing"
@@ -42,14 +44,27 @@ func listenPair(t testing.TB, host net.IP) (net.Listener, *net.UDPConn) {
 		}
 		tcp, err := net.Listen(tcpNetwork, net.JoinHostPort(host.String(), fmt.Sprint(port)))
 		if err != nil {
-			udp.Close()
+			if closeErr := udp.Close(); closeErr != nil {
+				t.Fatalf("close failed UDP reservation: %v", closeErr)
+			}
 			last = err
 			t.Logf("retrying paired fixture TCP reservation: %v", err)
 			continue
 		}
-		t.Cleanup(func() { tcp.Close(); udp.Close() })
+		t.Cleanup(func() {
+			closeReservation(t, tcp, "TCP")
+			closeReservation(t, udp, "UDP")
+		})
 		return tcp, udp
 	}
+
 	t.Fatalf("no common loopback TCP/UDP port after 64 randomized attempts: %v", last)
 	return nil, nil
+}
+
+func closeReservation(t testing.TB, closer io.Closer, transport string) {
+	t.Helper()
+	if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Errorf("close %s reservation: %v", transport, err)
+	}
 }

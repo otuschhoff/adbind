@@ -61,8 +61,8 @@ func (b *memoryBackend) findUser(match func(*ldapattr.UserInfo) bool) (*ldapattr
 	}
 	for _, user := range b.users {
 		if match(user) {
-			copy := *user
-			return &copy, nil
+			result := *user
+			return &result, nil
 		}
 	}
 	return nil, ldapattr.ErrIdentityNotFound
@@ -86,9 +86,9 @@ func (b *memoryBackend) findGroup(match func(*ldapattr.GroupInfo) bool) (*ldapat
 	}
 	for _, group := range b.groups {
 		if match(group) {
-			copy := *group
-			copy.Members = slices.Clone(group.Members)
-			return &copy, nil
+			result := *group
+			result.Members = slices.Clone(group.Members)
+			return &result, nil
 		}
 	}
 	return nil, ldapattr.ErrIdentityNotFound
@@ -206,10 +206,10 @@ func serviceFor(t *testing.T, backends ...*memoryBackend) *Service {
 		scopes[i] = Scope{
 			DNSName: fmt.Sprintf("%c.test", 'a'+i), Aliases: []string{fmt.Sprintf("%c", 'A'+i)},
 			Open: func(ctx context.Context) (Backend, func() error) {
-				copy := *backend
-				copy.ctx = ctx
+				scoped := *backend
+				scoped.ctx = ctx
 				before := backend.revision.Load()
-				return &copy, func() error {
+				return &scoped, func() error {
 					if before != backend.revision.Load() {
 						return ldapattr.ErrIdentityChanged
 					}
@@ -529,10 +529,10 @@ func TestMandatoryReverseAbsenceIsNotAuthoritativeObjectAbsence(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			source := fixtureBackend()
 			s, err := New([]Scope{{DNSName: "a.test", Open: func(ctx context.Context) (Backend, func() error) {
-				copy := *source
-				copy.ctx = ctx
+				scoped := *source
+				scoped.ctx = ctx
 				backend := test.broken
-				backend.Backend = &copy
+				backend.Backend = &scoped
 				return backend, func() error { return nil }
 			}}})
 			if err != nil {
@@ -590,9 +590,9 @@ func TestFinalFenceCancellationAndConcurrentReadOwnership(t *testing.T) {
 	owner := s.scopes[0]
 	ctx, cancel := context.WithCancel(t.Context())
 	owner.Open = func(ctx context.Context) (Backend, func() error) {
-		copy := *b
-		copy.ctx = ctx
-		return &copy, func() error { cancel(); return nil }
+		scoped := *b
+		scoped.ctx = ctx
+		return &scoped, func() error { cancel(); return nil }
 	}
 	fenced, err := New([]Scope{owner})
 	if err != nil {

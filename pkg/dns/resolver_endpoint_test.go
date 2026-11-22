@@ -26,13 +26,21 @@ func TestResolverEndpointReportsUnexpectedSocketFailure(t *testing.T) {
 			transport := fault.transport
 			reservation, udp := nettest.ListenPair(t)
 			address := netip.MustParseAddrPort(reservation.Addr().String())
-			reservation.Close()
-			udp.Close()
+			if err := reservation.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := udp.Close(); err != nil {
+				t.Fatal(err)
+			}
 			service, err := StartResolverEndpoint(context.Background(), listeners.Endpoint{Service: "dns", Transport: transport, Address: address, Enabled: true}, netutil.Limits{}, func(context.Context, []byte) ([]byte, error) { return nil, nil })
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer service.Close()
+			t.Cleanup(func() {
+				if closeErr := service.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			})
 			if netutil.GuardLocalProxyDial(transport, address.String(), nil) == nil {
 				t.Fatal("standalone DNS ownership did not exclude recursive upstreams")
 			}

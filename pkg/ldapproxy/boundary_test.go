@@ -23,7 +23,9 @@ func TestIPv6LoopbackAndCaseInsensitiveRootDSE(t *testing.T) {
 	if err != nil {
 		t.Skipf("IPv6 loopback unavailable: %v", err)
 	}
-	probe.Close()
+	if closeErr := probe.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	server := prepare(t, "::1", true)
 	client := dial(t, fixture(t, server))
 	request := root()
@@ -114,7 +116,7 @@ func TestRepeatedStartTLSIsRefusedOnActualTLSStream(t *testing.T) {
 	raw := rawDial(t, fixture(t, server))
 	extended := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 23, nil, "extended")
 	extended.AppendChild(ber.NewString(ber.ClassContext, ber.TypePrimitive, 0, StartTLSOID, "OID"))
-	raw.Write(envelope(1, extended).Bytes())
+	writeWire(t, raw, envelope(1, extended).Bytes())
 	reply(t, raw, 1, 0)
 	cert, err := server.tls.GetCertificate(&tls.ClientHelloInfo{})
 	if err != nil {
@@ -126,9 +128,9 @@ func TestRepeatedStartTLSIsRefusedOnActualTLSStream(t *testing.T) {
 	if err := secure.Handshake(); err != nil {
 		t.Fatal(err)
 	}
-	secure.Write(envelope(2, extended).Bytes())
+	writeWire(t, secure, envelope(2, extended).Bytes())
 	reply(t, secure, 2, 1)
-	secure.Write(wireSearch(t, 3))
+	writeWire(t, secure, wireSearch(t, 3))
 	reply(t, secure, 3, 52)
 }
 
@@ -159,9 +161,9 @@ func TestAllFailedBindFormsRemoveLocalAuthorization(t *testing.T) {
 			} else {
 				bind.AppendChild(ber.NewString(ber.ClassContext, ber.TypePrimitive, 0, test.password, "password"))
 			}
-			conn.Write(envelope(1, bind).Bytes())
+			writeWire(t, conn, envelope(1, bind).Bytes())
 			reply(t, conn, 1, test.code)
-			conn.Write(wireSearch(t, 2))
+			writeWire(t, conn, wireSearch(t, 2))
 			reply(t, conn, 2, 50)
 		})
 	}
@@ -173,7 +175,7 @@ func TestRequestDeadlineUnbindAndAdmission(t *testing.T) {
 		server.limits.RequestTimeout = 40 * time.Millisecond
 		server.search = func(ctx context.Context, _ Query) error { <-ctx.Done(); return ctx.Err() }
 		conn := rawDial(t, fixture(t, server))
-		conn.Write(wireSearch(t, 1))
+		writeWire(t, conn, wireSearch(t, 1))
 		reply(t, conn, 1, 3)
 	})
 	t.Run("unbind", func(t *testing.T) {
@@ -186,9 +188,9 @@ func TestRequestDeadlineUnbindAndAdmission(t *testing.T) {
 			return ctx.Err()
 		}
 		conn := rawDial(t, fixture(t, server))
-		conn.Write(wireSearch(t, 1))
+		writeWire(t, conn, wireSearch(t, 1))
 		<-started
-		conn.Write(envelope(2, ber.Encode(ber.ClassApplication, ber.TypePrimitive, 2, nil, "unbind")).Bytes())
+		writeWire(t, conn, envelope(2, ber.Encode(ber.ClassApplication, ber.TypePrimitive, 2, nil, "unbind")).Bytes())
 		select {
 		case <-canceled:
 		case <-time.After(time.Second):
@@ -228,16 +230,18 @@ func TestRequestDeadlineUnbindAndAdmission(t *testing.T) {
 		server.search = func(ctx context.Context, _ Query) error { started <- struct{}{}; <-ctx.Done(); return ctx.Err() }
 		conn := rawDial(t, fixture(t, server))
 		for id := int32(1); id <= 16; id++ {
-			conn.Write(wireSearch(t, id))
+			writeWire(t, conn, wireSearch(t, id))
 			select {
 			case <-started:
 			case <-time.After(time.Second):
 				t.Fatal("bounded operation was not admitted", id)
 			}
 		}
-		conn.Write(wireSearch(t, 17))
+		writeWire(t, conn, wireSearch(t, 17))
 		reply(t, conn, 17, 51)
-		conn.Close()
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
 	})
 }
 
@@ -248,7 +252,9 @@ func TestEndpointCIDRRejectsActualLoopbackPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	address := probe.Addr().String()
-	probe.Close()
+	if closeErr := probe.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	endpoint := listeners.Endpoint{Service: "ldap", Address: netip.MustParseAddrPort(address), Transport: "tcp", Enabled: true}
 	endpoint.AllowedClients = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
 	bound, err := server.StartEndpoint(context.Background(), endpoint)

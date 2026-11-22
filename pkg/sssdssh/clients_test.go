@@ -483,6 +483,9 @@ func TestStockSSSDSSHContainer(t *testing.T) {
 	}
 	keys := sshFixtureKeys(t)
 	maximumKeys := sshMaximumKeys(t)
+	if len(keys) != 2 {
+		t.Fatalf("SSH fixture key count = %d, want 2", len(keys))
+	}
 	unused, backend := querytest.New(t)
 	unused.Retire()
 	var reads atomic.Int64

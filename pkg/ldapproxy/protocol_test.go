@@ -43,9 +43,23 @@ func rawDial(t *testing.T, address string) net.Conn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn.SetDeadline(time.Now().Add(time.Second))
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Error(err)
+		}
+	})
+	if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	return conn
+}
+
+func writeWire(t *testing.T, writer io.Writer, data []byte) {
+	t.Helper()
+	n, err := writer.Write(data)
+	if err != nil || n != len(data) {
+		t.Fatalf("write LDAP fixture: wrote %d of %d bytes: %v", n, len(data), err)
+	}
 }
 
 func reply(t *testing.T, conn net.Conn, id int64, code int64) {
@@ -95,21 +109,21 @@ func TestAbandonAndFailedRebindCancelOldOperations(t *testing.T) {
 				return ctx.Err()
 			}
 			conn := rawDial(t, fixture(t, server))
-			conn.Write(wireSearch(t, 1))
+			writeWire(t, conn, wireSearch(t, 1))
 			<-started
 			if rebind {
 				bind := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 0, nil, "bind")
 				bind.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, 2, int64(3), "version"))
 				bind.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, 4, "user", "name"))
 				bind.AppendChild(ber.NewString(ber.ClassContext, ber.TypePrimitive, 0, "synthetic", "password"))
-				conn.Write(envelope(2, bind).Bytes())
+				writeWire(t, conn, envelope(2, bind).Bytes())
 				reply(t, conn, 2, 52)
-				conn.Write(wireSearch(t, 3))
+				writeWire(t, conn, wireSearch(t, 3))
 				reply(t, conn, 3, 50)
 			} else {
 				abandon := ber.Encode(ber.ClassApplication, ber.TypePrimitive, 16, nil, "abandon")
 				abandon.Data.Write([]byte{1})
-				conn.Write(envelope(2, abandon).Bytes())
+				writeWire(t, conn, envelope(2, abandon).Bytes())
 			}
 			select {
 			case <-canceled:
@@ -117,7 +131,9 @@ func TestAbandonAndFailedRebindCancelOldOperations(t *testing.T) {
 				t.Fatal("old operation was not canceled")
 			}
 			// A completed Abandon does not produce a response under either ID.
-			conn.SetReadDeadline(time.Now().Add(30 * time.Millisecond))
+			if err := conn.SetReadDeadline(time.Now().Add(30 * time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
 			var byte [1]byte
 			if n, err := conn.Read(byte[:]); n != 0 || err == nil {
 				t.Fatal("abandoned/old-identity operation emitted a response")
@@ -132,18 +148,20 @@ func TestStartTLSAndDuplicateIDsCannotCrossOutstandingOperations(t *testing.T) {
 		started := make(chan struct{})
 		server.search = func(ctx context.Context, _ Query) error { close(started); <-ctx.Done(); return ctx.Err() }
 		conn := rawDial(t, fixture(t, server))
-		conn.Write(wireSearch(t, 1))
+		writeWire(t, conn, wireSearch(t, 1))
 		<-started
 		if duplicate {
-			conn.Write(wireSearch(t, 1))
+			writeWire(t, conn, wireSearch(t, 1))
 			reply(t, conn, 0, 2)
 		} else {
 			extended := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 23, nil, "extended")
 			extended.AppendChild(ber.NewString(ber.ClassContext, ber.TypePrimitive, 0, StartTLSOID, "OID"))
-			conn.Write(envelope(2, extended).Bytes())
+			writeWire(t, conn, envelope(2, extended).Bytes())
 			reply(t, conn, 2, 1)
 		}
-		conn.Close()
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

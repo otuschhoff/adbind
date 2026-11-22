@@ -15,13 +15,16 @@ import (
 
 func TestProxyRequiresBothTransports(t *testing.T) {
 	occupied, probe := nettest.ListenPair(t)
-	probe.Close()
-	defer occupied.Close()
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
 	address := occupied.Addr().String()
 	service, err := startProxyService(address, netutil.Limits{}, nil)
 	if err == nil || service != nil {
 		if service != nil {
-			service.Close()
+			if closeErr := service.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
 		}
 		t.Fatal("partial proxy bind reported success")
 	}
@@ -29,12 +32,20 @@ func TestProxyRequiresBothTransports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed startup leaked UDP listener: %v", err)
 	}
-	defer udp.Close()
-	occupied.Close()
+	t.Cleanup(func() {
+		if closeErr := udp.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	if closeErr := occupied.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	service, err = startProxyService(address, netutil.Limits{}, nil)
 	if err == nil || service != nil {
 		if service != nil {
-			service.Close()
+			if closeErr := service.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
 		}
 		t.Fatal("occupied UDP reported success")
 	}
@@ -42,7 +53,9 @@ func TestProxyRequiresBothTransports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed startup leaked TCP listener: %v", err)
 	}
-	tcp.Close()
+	if err := tcp.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSnapshotKDCForwarderRetainsExplicitRoutes(t *testing.T) {
@@ -50,15 +63,21 @@ func TestSnapshotKDCForwarderRetainsExplicitRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer upstream.Close()
-	done := make(chan struct{})
+	t.Cleanup(func() {
+		if closeErr := upstream.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
 		buffer := make([]byte, 65535)
 		_, peer, readFromErr := upstream.ReadFrom(buffer)
-		if readFromErr == nil {
-			upstream.WriteTo([]byte("synthetic KDC response"), peer)
+		if readFromErr != nil {
+			done <- readFromErr
+			return
 		}
+		_, writeErr := upstream.WriteTo([]byte("synthetic KDC response"), peer)
+		done <- writeErr
 	}()
 	routes := map[string][]string{"EXAMPLE.TEST": {upstream.LocalAddr().String()}}
 	forward, err := SnapshotForwarder(routes)
@@ -81,10 +100,11 @@ func TestSnapshotKDCForwarderRetainsExplicitRoutes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	response, realm, kind, err := forward(ctx, packet, "udp")
-	upstream.Close()
-	<-done
 	if err != nil || string(response) != "synthetic KDC response" || realm != "EXAMPLE.TEST" || kind != "AS-REQ" {
 		t.Fatalf("snapshot route changed: realm=%s type=%s error=%v", realm, kind, err)
+	}
+	if serverErr := <-done; serverErr != nil {
+		t.Fatal(serverErr)
 	}
 	if _, err := SnapshotForwarder(map[string][]string{"EXAMPLE.TEST": {"127.0.0.1:88"}}); err == nil {
 		t.Fatal("recursive proxy route accepted")

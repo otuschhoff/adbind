@@ -63,9 +63,9 @@ func TestSIDBatchesRejectAmbiguityProviderFailureAndBrokenReverse(t *testing.T) 
 		edit func(*memoryBackend, *memoryBackend)
 		code Code
 	}{
-		{"SID-collision", func(a, b *memoryBackend) { b.users[0].UID = 1002 }, Ambiguous},
-		{"ID-collision", func(a, b *memoryBackend) { b.users[0].SID = "S-1-5-21-3-6-5-1001" }, Ambiguous},
-		{"provider-failure", func(a, b *memoryBackend) { b.err = errors.New("provider failed") }, Unavailable},
+		{"SID-collision", func(_, b *memoryBackend) { b.users[0].UID = 1002 }, Ambiguous},
+		{"ID-collision", func(_, b *memoryBackend) { b.users[0].SID = "S-1-5-21-3-6-5-1001" }, Ambiguous},
+		{"provider-failure", func(_, b *memoryBackend) { b.err = errors.New("provider failed") }, Unavailable},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			a, b := fixtureBackend(), fixtureBackend()

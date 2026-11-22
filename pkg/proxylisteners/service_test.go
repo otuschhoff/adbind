@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -132,8 +133,10 @@ func request(t *testing.T, service, transport, address string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	t.Cleanup(func() { closeSocket(t, conn) })
+	if deadlineErr := conn.SetDeadline(time.Now().Add(2 * time.Second)); deadlineErr != nil {
+		t.Fatal(deadlineErr)
+	}
 	var response []byte
 	if transport == "tcp" {
 		size := 2
@@ -193,13 +196,22 @@ func reserve(t *testing.T, transport, address string) io.Closer {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { closeSocket(t, ln) })
 		return ln
 	}
 	udp, err := net.ListenPacket("udp", address)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeSocket(t, udp) })
 	return udp
+}
+
+func closeSocket(t *testing.T, socket io.Closer) {
+	t.Helper()
+	if err := socket.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Error(err)
+	}
 }
 
 func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
@@ -207,8 +219,6 @@ func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
 		t.Run(conflict, func(t *testing.T) {
 			dnsAddr, krbAddr := "127.0.0.1:1053", "127.0.0.1:1088"
 			first, second := reserve(t, conflict, dnsAddr), reserve(t, conflict, krbAddr)
-			defer first.Close()
-			defer second.Close()
 			c := clock()
 			s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088, ""), forwarders(), listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
 			if err != nil {
@@ -243,8 +253,8 @@ func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
 			}
 			request(t, "dns", working, dnsAddr)
 			request(t, "kerberos", working, krbAddr)
-			first.Close()
-			second.Close()
+			closeSocket(t, first)
+			closeSocket(t, second)
 			for _, timer := range timers {
 				if timer.delay != 5*time.Second {
 					t.Fatalf("initial retry not five seconds: %s", timer.delay)
@@ -261,7 +271,7 @@ func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
 			}
 			for _, addr := range []string{dnsAddr, krbAddr} {
 				for _, transport := range []string{"tcp", "udp"} {
-					reserve(t, transport, addr).Close()
+					closeSocket(t, reserve(t, transport, addr))
 				}
 			}
 			for _, timer := range timers {
@@ -277,17 +287,11 @@ func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
 }
 
 func TestAllPortsOccupiedCancellationIsResponsive(t *testing.T) {
-	var occupied []io.Closer
 	for _, addr := range []string{"127.0.0.1:1053", "127.0.0.1:1088"} {
 		for _, transport := range []string{"tcp", "udp"} {
-			occupied = append(occupied, reserve(t, transport, addr))
+			reserve(t, transport, addr)
 		}
 	}
-	defer func() {
-		for _, owned := range occupied {
-			owned.Close()
-		}
-	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := clock()
@@ -373,13 +377,17 @@ func TestConfiguredCustomPortRecursionIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	defer s.Close()
+	t.Cleanup(func() {
+		if closeErr := s.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	waitHealth(t, s, "ready")
 	for _, address := range []string{"127.0.0.1:1053", "127.0.0.1:1088", "localhost:1053"} {
 		dialer := net.Dialer{Timeout: time.Second, Control: netutil.GuardLocalProxyDial}
 		conn, err := dialer.DialContext(context.Background(), "tcp4", address)
 		if conn != nil {
-			conn.Close()
+			closeSocket(t, conn)
 		}
 		if err == nil || !strings.Contains(err.Error(), "recurse") {
 			t.Fatalf("recursion was not rejected after resolution: %s %v", address, err)
@@ -392,7 +400,7 @@ func TestRealClockBindRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer occupied.Close()
+	t.Cleanup(func() { closeSocket(t, occupied) })
 	port := occupied.Addr().(*net.TCPAddr).Port
 	cfg := plan(t, "127.0.0.1", port, 1088, "")
 	cfg.Listeners.DNS.Transports = []string{"tcp"}
@@ -403,7 +411,11 @@ func TestRealClockBindRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(func() {
+		if closeErr := s.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	select {
 	case event := <-events:
 		if event.Kind != "bind_failed" || event.ErrorCode == 0 || time.Until(event.NextRetry) > 6*time.Second {
@@ -413,7 +425,7 @@ func TestRealClockBindRecovery(t *testing.T) {
 		t.Fatal("initial occupied bind was not reported")
 	}
 	started := time.Now()
-	occupied.Close()
+	closeSocket(t, occupied)
 	select {
 	case event := <-events:
 		if event.Kind != "recovered" {

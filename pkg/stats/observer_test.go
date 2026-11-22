@@ -2,6 +2,7 @@ package stats
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -40,7 +41,9 @@ func TestDiagnosticsRejectNonLoopback(t *testing.T) {
 	for _, address := range []string{"0.0.0.0:0", ":0", "localhost:0", "[::]:0", "192.0.2.1:0"} {
 		listener, err := ListenLoopback(address)
 		if err == nil {
-			listener.Close()
+			if closeErr := listener.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
 			t.Fatalf("accepted %q", address)
 		}
 	}
@@ -48,7 +51,9 @@ func TestDiagnosticsRejectNonLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener.Close()
+	if closeErr := listener.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 }
 
 func TestDiagnosticListenerAdmissionAndDrain(t *testing.T) {
@@ -57,38 +62,71 @@ func TestDiagnosticListenerAdmissionAndDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	listener := raw.(*diagnosticListener)
-	defer listener.Close()
+	t.Cleanup(func() {
+		if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			t.Error(closeErr)
+		}
+	})
 	listener.work.Limits.MaxConnections = 1
 	first, err := net.Dial("tcp", listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer first.Close()
+	t.Cleanup(func() {
+		if closeErr := first.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	accepted, err := listener.Accept()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer accepted.Close()
+	t.Cleanup(func() {
+		if closeErr := accepted.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			t.Error(closeErr)
+		}
+	})
 	second, err := net.Dial("tcp", listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer second.Close()
+	t.Cleanup(func() {
+		if closeErr := second.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		connection, _ := listener.Accept()
+		connection, acceptErr := listener.Accept()
 		if connection != nil {
-			connection.Close()
+			if closeErr := connection.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+			t.Error("over-capacity connection was accepted")
+		} else if !errors.Is(acceptErr, net.ErrClosed) {
+			t.Errorf("accept returned unexpected error: %v", acceptErr)
 		}
 	}()
-	second.SetReadDeadline(time.Now().Add(time.Second))
+	t.Cleanup(func() {
+		if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			t.Error(closeErr)
+		}
+		<-done
+	})
+	if deadlineErr := second.SetReadDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+		t.Fatal(deadlineErr)
+	}
 	var buffer [1]byte
 	if _, err := second.Read(buffer[:]); err == nil {
 		t.Fatal("over-capacity diagnostic connection accepted")
 	}
-	listener.Close()
-	accepted.Close()
+	if closeErr := listener.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if closeErr := accepted.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+		t.Fatal(closeErr)
+	}
 	select {
 	case <-done:
 	case <-time.After(time.Second):
@@ -106,5 +144,7 @@ func TestObserverOwnsLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop()
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
 }

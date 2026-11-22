@@ -12,12 +12,15 @@ import (
 func TestResolverRequiresBothTransports(t *testing.T) {
 	occupied, probe := nettest.ListenPair(t)
 	address := occupied.Addr().String()
-	probe.Close()
-	defer occupied.Close()
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
 	service, err := startResolverService(address, netutil.Limits{}, nil)
 	if err == nil || service != nil {
 		if service != nil {
-			service.Close()
+			if closeErr := service.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
 		}
 		t.Fatal("partial resolver bind reported success")
 	}
@@ -25,12 +28,20 @@ func TestResolverRequiresBothTransports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed startup leaked UDP listener: %v", err)
 	}
-	defer udp.Close()
-	occupied.Close()
+	t.Cleanup(func() {
+		if closeErr := udp.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	if closeErr := occupied.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	service, err = startResolverService(address, netutil.Limits{}, nil)
 	if err == nil || service != nil {
 		if service != nil {
-			service.Close()
+			if closeErr := service.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
 		}
 		t.Fatal("occupied UDP reported success")
 	}
@@ -38,7 +49,9 @@ func TestResolverRequiresBothTransports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed startup leaked TCP listener: %v", err)
 	}
-	tcp.Close()
+	if err := tcp.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestPrivateDNSResolverRetainsTopologySnapshot(t *testing.T) {
