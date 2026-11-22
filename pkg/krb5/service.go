@@ -261,7 +261,7 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 	s.config.EnsureTGSOptions(krbconf)
 	s.mu.Unlock()
 	krbconf.LibDefaults.DefaultRealm = realm
-	ensureRealmKDCs(krbconf, realm, []string{contextKDCURL}, true)
+	ensureRealmKDCs(krbconf, realm, []string{contextKDCURL})
 	restrictContextKDCs(krbconf)
 	override := s.kdcOverride
 	if override == "" {
@@ -435,7 +435,6 @@ func splitSPNRealm(spn string) (string, string) {
 	return credential.SplitSPNRealm(spn)
 }
 
-func (s *Service) setActiveClient(value *client.Client) { s.setActiveClientWithCacheKey(value, "") }
 func (s *Service) setActiveClientWithCacheKey(value *client.Client, key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -518,7 +517,7 @@ func (s *Service) EnsureRealmKDC(realm, kdcAddr string, _ bool) {
 		if len(value.Config.Realms) >= 64 {
 			return fmt.Errorf("kerberos realm capacity exhausted")
 		}
-		ensureRealmKDCs(value.Config, realm, []string{contextKDCURL}, true)
+		ensureRealmKDCs(value.Config, realm, []string{contextKDCURL})
 		return nil
 	})
 }
@@ -537,7 +536,7 @@ func (s *Service) EnsureRealmKDCsFromDomain(realm string, _ bool) int {
 		if len(value.Config.Realms) >= 64 {
 			return fmt.Errorf("Kerberos realm capacity exhausted")
 		}
-		ensureRealmKDCs(value.Config, realm, []string{contextKDCURL}, true)
+		ensureRealmKDCs(value.Config, realm, []string{contextKDCURL})
 		return nil
 	}); err != nil {
 		return 0
@@ -545,8 +544,8 @@ func (s *Service) EnsureRealmKDCsFromDomain(realm string, _ bool) int {
 	return 1
 }
 
-func ensureRealmKDCs(cfg *krbconfig.Config, realm string, kdcs []string, replace bool) {
-	credential.EnsureRealmKDCs(cfg, realm, kdcs, replace)
+func ensureRealmKDCs(cfg *krbconfig.Config, realm string, kdcs []string) {
+	credential.EnsureRealmKDCs(cfg, realm, kdcs, true)
 }
 
 var keytabLoad = func(path string) (*keytab.Keytab, error) { return keytabcompat.Load(path) }

@@ -7,14 +7,14 @@ import (
 	"testing"
 )
 
-func assertGenerationRecord(t *testing.T, record Record, generation uint64, instance string) {
+func assertGenerationRecord(t *testing.T, record Record, generation uint64) {
 	t.Helper()
 	var encoded Event
 	if err := json.Unmarshal([]byte(record.Line), &encoded); err != nil {
 		t.Fatal(err)
 	}
 	if record.Event.Generation != generation || encoded.Generation != generation ||
-		record.Event.Instance != instance || encoded.Instance != instance {
+		record.Event.Instance != "fixture-instance" || encoded.Instance != "fixture-instance" {
 		t.Fatalf("record and encoded metadata differ: %+v / %+v", record.Event, encoded)
 	}
 }
@@ -54,8 +54,8 @@ func TestLoggerGenerationPreservesQueuedAndInflightRecords(t *testing.T) {
 	if len(queued) != 2 {
 		t.Fatal("unexpected queued records", len(queued))
 	}
-	assertGenerationRecord(t, queued[0], 7, "fixture-instance")
-	assertGenerationRecord(t, queued[1], 8, "fixture-instance")
+	assertGenerationRecord(t, queued[0], 7)
+	assertGenerationRecord(t, queued[1], 8)
 	if dispatcher.opts.Generation != 7 {
 		t.Fatal("generation setter mutated shared immutable options")
 	}
@@ -66,9 +66,9 @@ func TestLoggerGenerationPreservesQueuedAndInflightRecords(t *testing.T) {
 	if len(sink.records) != 3 {
 		t.Fatal("publication lost an in-flight or queued record")
 	}
-	assertGenerationRecord(t, sink.records[0], 7, "fixture-instance")
-	assertGenerationRecord(t, sink.records[1], 7, "fixture-instance")
-	assertGenerationRecord(t, sink.records[2], 8, "fixture-instance")
+	assertGenerationRecord(t, sink.records[0], 7)
+	assertGenerationRecord(t, sink.records[1], 7)
+	assertGenerationRecord(t, sink.records[2], 8)
 }
 
 func TestDispatcherGenerationConcurrentEmissionAndDiagnostics(t *testing.T) {
@@ -139,6 +139,6 @@ func TestDispatcherGenerationConcurrentEmissionAndDiagnostics(t *testing.T) {
 		} else if generation < 1 || generation > 100 {
 			t.Fatal("event has an uninitialized or caller-supplied generation", generation)
 		}
-		assertGenerationRecord(t, record, generation, "fixture-instance")
+		assertGenerationRecord(t, record, generation)
 	}
 }

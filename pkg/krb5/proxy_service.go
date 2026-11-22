@@ -357,12 +357,6 @@ func (s *ProxyService) forwardRequest(ctx context.Context, payload []byte, trans
 	return response, realm, kind, nil
 }
 
-func (s *ProxyService) forwardKerberosRequest(payload []byte, transport string) ([]byte, string, string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), kdcRequestTimeout)
-	defer cancel()
-	return s.forwardKerberosRequestContext(ctx, payload, transport)
-}
-
 func (s *ProxyService) forwardKerberosRequestContext(ctx context.Context, payload []byte, transport string) ([]byte, string, string, error) {
 	realm, reqType, err := extractRealmFromKRBRequest(payload)
 	if err != nil {

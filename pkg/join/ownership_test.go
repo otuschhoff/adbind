@@ -223,7 +223,7 @@ func TestComputerContainersRequireVerifiedDomainAndValidDN(t *testing.T) {
 
 func TestMachineKeysUseOneADHostSaltForEveryAlias(t *testing.T) {
 	options := &resolvedOptions{
-		Realm: "EXAMPLE.COM", FQDN: "physical-host.example.com", ComputerPassword: " \tfixture-password \t ",
+		Realm: "EXAMPLE.COM", FQDN: "physical-host.example.com", ComputerPassword: " \t" + strings.Repeat("x", 15) + " \t ",
 		KeytabPath:       filepath.Join(t.TempDir(), "missing.keytab"),
 		KeytabPrincipals: buildKeytabPrincipals("alt", "physical-host.example.com"),
 	}

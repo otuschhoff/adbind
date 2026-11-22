@@ -55,7 +55,7 @@ func dnsName(name string) bool {
 	if len(name) > 253 || !strings.Contains(name, ".") || net.ParseIP(name) != nil {
 		return false
 	}
-	for _, label := range strings.Split(name, ".") {
+	for label := range strings.SplitSeq(name, ".") {
 		if !dnsLabel.MatchString(label) {
 			return false
 		}
@@ -75,7 +75,7 @@ func BuildPlan(o Options, hostShort string) (Plan, error) {
 		return Plan{}, errors.New("explicit AD DNS domain and an exact DC DNS name in that domain are required")
 	}
 	p.Realm = strings.ToUpper(p.Domain)
-	for _, label := range strings.Split(p.Domain, ".") {
+	for label := range strings.SplitSeq(p.Domain, ".") {
 		if p.BaseDN != "" {
 			p.BaseDN += ","
 		}

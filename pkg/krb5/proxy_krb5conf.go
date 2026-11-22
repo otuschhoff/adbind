@@ -7,12 +7,9 @@ import (
 	"sync"
 )
 
-const defaultLocalKrb5ConfPath = "/etc/krb5.conf"
-
 var (
 	proxyConfigMu       sync.Mutex
 	proxyServiceRunning bool
-	localKrb5ConfPath   = defaultLocalKrb5ConfPath
 )
 
 func setProxyServiceRunning(running bool) {

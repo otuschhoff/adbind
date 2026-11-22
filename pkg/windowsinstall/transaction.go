@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -63,9 +64,9 @@ func (t Transaction) Run(ctx context.Context) error {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
 		var failures []error
-		for i := len(undos) - 1; i >= 0; i-- {
-			if err := undos[i].undo(cleanup); err != nil {
-				failures = append(failures, fmt.Errorf("undo %s: %w", undos[i].name, err))
+		for _, undo := range slices.Backward(undos) {
+			if err := undo.undo(cleanup); err != nil {
+				failures = append(failures, fmt.Errorf("undo %s: %w", undo.name, err))
 			}
 		}
 		if len(failures) != 0 {

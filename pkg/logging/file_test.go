@@ -124,7 +124,14 @@ func TestInterruptedCompressionRecoveryAndPartialActiveTail(t *testing.T) {
 	if err != nil || len(files) != 1 {
 		t.Fatal("published/source pair not recovered", files, err)
 	}
-	data, err := os.ReadFile(path)
+	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(file)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
 	if err != nil || !json.Valid(data) {
 		t.Fatal("partial active file recovery failed", err)
 	}

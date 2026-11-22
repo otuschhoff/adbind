@@ -59,7 +59,7 @@ func qualificationWarmup(ctx context.Context, domain string, dcs []string,
 	var records []qualificationRecord
 	var counts []uint32
 	var authority credentialbackend.Identity
-	for cycle := 0; cycle < 3; cycle++ {
+	for cycle := range 3 {
 		for _, dc := range dcs {
 			for _, transport := range []string{"starttls", "ldaps", "gss_seal"} {
 				if err := ctx.Err(); err != nil {
@@ -111,7 +111,7 @@ func qualificationPlan(domain, name string, dcs []string) ([]qualificationCase, 
 		}
 		seen[dc] = true
 		for _, transport := range []string{"starttls", "ldaps", "gss_seal"} {
-			for repeat := 0; repeat < 3; repeat++ {
+			for repeat := range 3 {
 				probe := ""
 				if transport == "gss_seal" {
 					probe = []string{"", "replay", "tamper"}[repeat]

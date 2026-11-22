@@ -323,7 +323,7 @@ func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
 	config := krbconfig.New()
 	config.LibDefaults.DNSLookupKDC = false
 	config.LibDefaults.DefaultRealm = "EXAMPLE.COM"
-	ensureRealmKDCs(config, "EXAMPLE.COM", []string{contextKDCURL}, true)
+	ensureRealmKDCs(config, "EXAMPLE.COM", []string{contextKDCURL})
 	transport := &observedKDCTransport{transport: contextKDCTransport{ctx: ctx, override: listener.Addr().String()}, entered: make(chan struct{})}
 	kerberos := client.NewWithPassword("user", "EXAMPLE.COM", "synthetic-secret", config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
 	defer kerberos.Destroy()
@@ -416,8 +416,8 @@ func TestContextServiceDestroysOwnedClients(t *testing.T) {
 
 func TestContextConfigCannotEscapeThroughOtherRealms(t *testing.T) {
 	config := krbconfig.New()
-	ensureRealmKDCs(config, "EXAMPLE.COM", []string{"must-not-dial.invalid:88"}, true)
-	ensureRealmKDCs(config, "CHILD.EXAMPLE.COM", []string{"must-not-dial-child.invalid:88"}, true)
+	ensureRealmKDCs(config, "EXAMPLE.COM", []string{"must-not-dial.invalid:88"})
+	ensureRealmKDCs(config, "CHILD.EXAMPLE.COM", []string{"must-not-dial-child.invalid:88"})
 	restrictContextKDCs(config)
 	if config.LibDefaults.DNSLookupKDC {
 		t.Fatal("native DNS KDC discovery left enabled")

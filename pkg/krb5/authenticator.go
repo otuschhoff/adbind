@@ -15,15 +15,14 @@ import (
 
 // authenticator implements Authenticator for GSSAPI-based authentication.
 type authenticator struct {
-	cache        ClientCache
-	config       ConfigBuilder
-	ticketCache  TicketCache
-	service      *Service
-	debugKrb5    bool
-	debugGSSAPI  bool
-	debugSPN     bool
-	loadKeytab   LoadKeytabFunc
-	createGSSAPI func(*client.Client, interface{}, interface{}) interface{}
+	cache       ClientCache
+	config      ConfigBuilder
+	ticketCache TicketCache
+	service     *Service
+	debugKrb5   bool
+	debugGSSAPI bool
+	debugSPN    bool
+	loadKeytab  LoadKeytabFunc
 }
 
 // NewAuthenticator creates a new GSSAPI authenticator.
@@ -39,7 +38,7 @@ func NewAuthenticator(cache ClientCache, config ConfigBuilder, ticketCache Ticke
 // AuthenticateToServer performs GSSAPI authentication to an LDAP server.
 // It handles KDC discovery, SPN generation, service ticket acquisition,
 // and SASL GSSAPI bind attempts.
-func (a *authenticator) AuthenticateToServer(_ interface{}, cfg Config, serverHost, kdcAddr string) error {
+func (a *authenticator) AuthenticateToServer(_ any, cfg Config, serverHost, kdcAddr string) error {
 	if a.debugGSSAPI {
 		logging.Infof("[GSSAPI] Starting authentication for %s (KDC: %s)", serverHost, kdcAddr)
 	}
@@ -216,7 +215,7 @@ func (a *authenticator) generateSPNCandidates(cfg Config, serverHost, realm stri
 	}
 
 	// Generate standard LDAP SPN candidates
-	shortHost := strings.Split(serverHost, ".")[0]
+	shortHost, _, _ := strings.Cut(serverHost, ".")
 
 	// Add DNS-based SPNs
 	spnCandidates = append(spnCandidates,

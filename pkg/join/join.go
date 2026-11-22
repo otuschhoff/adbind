@@ -719,8 +719,7 @@ func ensureComputerAccount(conn computerDirectory, baseDN string, opts *resolved
 }
 
 func annotateLDAPObjectWriteError(err error, action string, objectDN string, attemptedSPNs []string, conn computerDirectory, baseDN string, verbose bool) error {
-	var ldapErr *ldap.Error
-	if errors.As(err, &ldapErr) {
+	if ldapErr, ok := errors.AsType[*ldap.Error](err); ok {
 		switch ldapErr.ResultCode {
 		case ldap.LDAPResultAttributeOrValueExists:
 			detail := strings.ToLower(err.Error())
@@ -797,7 +796,7 @@ func findObjectsWithSPNs(conn computerDirectory, baseDN string, spns []string, v
 	return strings.Join(results, "\n")
 }
 
-func verbosef(enabled bool, format string, args ...interface{}) {
+func verbosef(enabled bool, format string, args ...any) {
 	if !enabled {
 		return
 	}
@@ -970,12 +969,6 @@ func detectDomainFromHostname(hostname string) string {
 	return normalizeDomain(strings.Join(parts[1:], "."))
 }
 
-func detectDomainFromReverseDNS() string {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return detectDomainFromReverseDNSContext(ctx)
-}
-
 func detectDomainFromReverseDNSContext(ctx context.Context) string {
 	addrs, err := interfaceAddrsFunc()
 	if err != nil {
@@ -1021,17 +1014,9 @@ func computeFQDN(hostname string, domain string) string {
 	return hostname + "." + domain
 }
 
-func buildComputerDN(computerShort string, computerOU string, baseDN string) string {
-	container := strings.TrimSpace(computerOU)
-	if !strings.Contains(strings.ToUpper(container), "DC=") {
-		container = container + "," + baseDN
-	}
-	return fmt.Sprintf("CN=%s,%s", strings.ToUpper(computerShort), container)
-}
-
 func buildComputerSPNs(_ string, fqdn string) []string {
 	fqdnLower := strings.ToLower(strings.TrimSpace(fqdn))
-	shortLower := strings.Split(fqdnLower, ".")[0]
+	shortLower, _, _ := strings.Cut(fqdnLower, ".")
 
 	// Use only AD-safe canonical host SPNs for join writes.
 	// AD treats SPNs case-insensitively, so keep a deduped lowercase set.
@@ -1064,7 +1049,7 @@ func uniqueSPNsCaseInsensitive(spns []string) []string {
 func buildKeytabPrincipals(computerShort string, fqdn string) []string {
 	accountUpper := strings.ToUpper(strings.TrimSpace(computerShort))
 	fqdnLower := strings.ToLower(strings.TrimSpace(fqdn))
-	shortLower := strings.Split(fqdnLower, ".")[0]
+	shortLower, _, _ := strings.Cut(fqdnLower, ".")
 	shortUpper := strings.ToUpper(shortLower)
 	return []string{
 		accountUpper + "$",

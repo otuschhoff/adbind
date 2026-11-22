@@ -29,7 +29,7 @@ func preserveArtifactOwner(candidate *os.File, path string) error {
 	if !ok || !info.Mode().IsRegular() || stat.Nlink != 1 {
 		return errors.New("artifact destination must be a non-linked regular file")
 	}
-	if stat.Uid == uint32(os.Geteuid()) && stat.Gid == uint32(os.Getegid()) {
+	if int64(stat.Uid) == int64(os.Geteuid()) && int64(stat.Gid) == int64(os.Getegid()) {
 		return nil
 	}
 	if err := candidate.Chown(int(stat.Uid), int(stat.Gid)); err != nil {

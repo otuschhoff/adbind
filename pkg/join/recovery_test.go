@@ -47,7 +47,7 @@ func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {
 	}
 	opts := &resolvedOptions{
 		KeytabPath: path, Realm: "EXAMPLE.COM", FQDN: "host1.example.com",
-		ComputerPassword: "new fixture secret", KeytabPrincipals: []string{"HOST1$", "host/host1.example.com"},
+		ComputerPassword: strings.Repeat("x", 16), KeytabPrincipals: []string{"HOST1$", "host/host1.example.com"},
 	}
 	candidate, err := buildMergedKeytab(opts, 263)
 	if err != nil {
@@ -238,7 +238,7 @@ func TestRecoveryProvisionalKeysSurviveUnknownKVNOWithoutPasswordEscrow(t *testi
 	}()
 	opts := &resolvedOptions{
 		KeytabPath: tx.record.Keytab, Realm: "EXAMPLE.COM", FQDN: "host1.example.com",
-		ComputerPassword: "new fixture secret", KeytabPrincipals: []string{"HOST1$", "host/host1.example.com"},
+		ComputerPassword: strings.Repeat("x", 16), KeytabPrincipals: []string{"HOST1$", "host/host1.example.com"},
 	}
 	provisional, err := buildMergedKeytab(opts, 1)
 	if err != nil {

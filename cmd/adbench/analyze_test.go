@@ -69,6 +69,9 @@ func evidenceStream(t *testing.T, samples []evidenceSample) []byte {
 
 func changeJSONField(t *testing.T, body []byte, path []string, value any, remove bool) []byte {
 	t.Helper()
+	if len(path) == 0 {
+		t.Fatal("empty JSON path")
+	}
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(body, &object); err != nil {
 		t.Fatal(err)
@@ -79,9 +82,13 @@ func changeJSONField(t *testing.T, body []byte, path []string, value any, remove
 		} else {
 			object[path[0]] = encodeEvidence(t, value)
 		}
-	} else {
-		object[path[0]] = changeJSONField(t, object[path[0]], path[1:], value, remove)
+		return encodeEvidence(t, object)
 	}
+	child, ok := object[path[0]]
+	if !ok {
+		t.Fatalf("missing JSON path component %q", path[0])
+	}
+	object[path[0]] = changeJSONField(t, child, path[1:], value, remove)
 	return encodeEvidence(t, object)
 }
 

@@ -32,12 +32,38 @@ func testDir(t *testing.T) string {
 	return absolute
 }
 
-func writeEvents(t *testing.T, path string, compressed bool, events ...logging.Event) {
+func openFixtureRoot(t *testing.T, dir string) *os.Root {
 	t.Helper()
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return root
+}
+
+func openFixtureFile(t *testing.T, path string, flags int) *os.File {
+	t.Helper()
+	root := openFixtureRoot(t, filepath.Dir(path))
+	file, err := root.OpenFile(filepath.Base(path), flags, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func writeEvents(t *testing.T, path string, compressed bool, events ...logging.Event) {
+	t.Helper()
+	file := openFixtureFile(t, path, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if compressed {
 		writer := gzip.NewWriter(file)
 		for _, e := range events {
@@ -62,9 +88,6 @@ func writeEvents(t *testing.T, path string, compressed bool, events ...logging.E
 				t.Fatal(err)
 			}
 		}
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -226,10 +249,7 @@ func TestFollowZeroHistoryAndPartialAppend(t *testing.T) {
 	if err != nil || len(history.items) != 0 {
 		t.Fatalf("zero history: %v %v", history, err)
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	file := openFixtureFile(t, path, os.O_APPEND|os.O_WRONLY)
 	defer func() {
 		if closeErr := file.Close(); closeErr != nil {
 			t.Error(closeErr)
@@ -293,12 +313,14 @@ func TestRealFileTailByteCapAndCorruptGzipTrailer(t *testing.T) {
 	}
 	archive := fmt.Sprintf("%s.%020d.gz", path, 1)
 	writeEvents(t, archive, true, testEvent("valid record"))
-	data, err := os.ReadFile(archive)
+	root := openFixtureRoot(t, dir)
+	archiveName := filepath.Base(archive)
+	data, err := root.ReadFile(archiveName)
 	if err != nil {
 		t.Fatal(err)
 	}
 	data[len(data)-1] ^= 0xff
-	if err := os.WriteFile(archive, data, 0o600); err != nil {
+	if err := root.WriteFile(archiveName, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := Query(context.Background(), Source{Kind: "file", Path: path}, Options{Lines: 1}, emit); !errors.Is(err, ErrCorrupt) {
@@ -358,10 +380,7 @@ func TestByteIdenticalAppendPreservedAcrossCompressionMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	file := openFixtureFile(t, path, os.O_APPEND|os.O_WRONLY)
 	if _, writeErr := file.WriteString(record.Line + record.Line); writeErr != nil {
 		t.Fatal(errors.Join(writeErr, file.Close()))
 	}
