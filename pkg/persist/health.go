@@ -95,7 +95,7 @@ func ReportFailure(area Area, operation Operation, err error) {
 }
 
 func (tracker *healthTracker) record(area Area, operation Operation, err error, now time.Time) (logging.Event, bool) {
-	if err == nil || err == context.Canceled || err == context.DeadlineExceeded {
+	if err == nil || cancellationOnly(err) {
 		return logging.Event{}, false
 	}
 	if area >= areaCount {
@@ -127,6 +127,17 @@ func (tracker *healthTracker) record(area Area, operation Operation, err error, 
 		ErrorCode: errorNames[category],
 		Message:   "Persistent cache operation failed; consult persistence failure counters. Cache-backed completeness or durability is not assured.",
 	}, emit
+}
+
+func cancellationOnly(err error) bool {
+	// Follow single-cause wrappers, not joins: a cancellation joined with a
+	// storage failure must not hide the failure.
+	for ; err != nil; err = errors.Unwrap(err) {
+		if err == context.Canceled || err == context.DeadlineExceeded {
+			return true
+		}
+	}
+	return false
 }
 
 func (tracker *healthTracker) snapshot() []FailureSnapshot {

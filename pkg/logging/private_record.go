@@ -47,11 +47,11 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 	}
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve private recording directory: %w", err)
 	}
 	dir, err = filepath.Abs(dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("absolutize private recording directory: %w", err)
 	}
 	recordMu.Lock()
 	defer recordMu.Unlock()
@@ -66,7 +66,7 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list private recordings: %w", err)
 	}
 	var names []string
 	for _, entry := range entries {
@@ -83,7 +83,7 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 				continue
 			}
 			if removeErr := os.Remove(path); removeErr != nil {
-				return nil, removeErr
+				return nil, fmt.Errorf("prune inactive private recording: %w", removeErr)
 			}
 			names = append(names[:index], names[index+1:]...)
 			removed = true
@@ -95,7 +95,7 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 	}
 	file, err := os.CreateTemp(dir, prefix+"-"+time.Now().UTC().Format("20060102-150405.000000000")+"-*.log")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create private recording: %w", err)
 	}
 	activeRecords[file.Name()] = true
 	return &PrivateRecord{file: file}, nil
@@ -112,7 +112,10 @@ func (record *PrivateRecord) Write(data []byte) (int, error) {
 	}
 	written, err := record.file.Write(data)
 	record.size += written
-	return written, err
+	if err != nil {
+		return written, fmt.Errorf("write private recording: %w", err)
+	}
+	return written, nil
 }
 
 // Close closes the file and makes it eligible for retention cleanup.
@@ -128,5 +131,8 @@ func (record *PrivateRecord) Close() error {
 	err := record.file.Close()
 	delete(activeRecords, record.file.Name())
 	record.file = nil
-	return err
+	if err != nil {
+		return fmt.Errorf("close private recording: %w", err)
+	}
+	return nil
 }

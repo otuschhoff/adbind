@@ -294,7 +294,7 @@ func inspectDirectory(ctx context.Context, dir *os.File, directory string, names
 		}
 		entries, err := dir.ReadDir(128)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return err
+			return &operationError{"list systemd unit directory", err}
 		}
 		for _, entry := range entries {
 			*count++
@@ -340,7 +340,7 @@ func inspectDropIns(ctx context.Context, dir *os.File, count *int) error {
 		}
 		entries, err := dir.ReadDir(128)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return err
+			return &operationError{"list systemd drop-ins", err}
 		}
 		for _, entry := range entries {
 			*count++
@@ -360,13 +360,13 @@ func inspectDropIns(ctx context.Context, dir *os.File, count *int) error {
 func inspectOwnedFile(ctx context.Context, dir *os.File, name string, expected [32]byte, budget *int) (result error) {
 	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return err
+		return fmt.Errorf("open owned unit for inspection: %w", err)
 	}
 	metadata := os.NewFile(uintptr(fd), name)
 	defer func() { result = errors.Join(result, metadata.Close()) }()
 	info, err := metadata.Stat()
 	if err != nil {
-		return err
+		return &operationError{"inspect owned unit metadata", err}
 	}
 	if info.Mode() != 0o644 || info.Size() > MaxUnitBytes {
 		return collision("owned unit is not a bounded regular 0644 file")
@@ -377,14 +377,14 @@ func inspectOwnedFile(ctx context.Context, dir *os.File, name string, expected [
 	}
 	var stat unix.Stat_t
 	if fstatErr := unix.Fstat(fd, &stat); fstatErr != nil {
-		return fstatErr
+		return fmt.Errorf("inspect owned unit link count: %w", fstatErr)
 	}
 	if stat.Nlink != 1 {
 		return collision("owned unit has additional hard links")
 	}
 	var filesystem unix.Statfs_t
 	if fstatfsErr := unix.Fstatfs(fd, &filesystem); fstatfsErr != nil {
-		return fstatfsErr
+		return fmt.Errorf("identify owned unit filesystem: %w", fstatfsErr)
 	}
 	if filesystem.Type == unix.AUTOFS_SUPER_MAGIC {
 		return collision("owned unit resides on autofs")
@@ -393,14 +393,14 @@ func inspectOwnedFile(ctx context.Context, dir *os.File, name string, expected [
 	// kernel-owned magic link avoids following an attacker-replaced path.
 	readFD, err := unix.Open("/proc/self/fd/"+strconv.Itoa(fd), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return err
+		return fmt.Errorf("reopen pinned unit for hashing: %w", err)
 	}
 	f := os.NewFile(uintptr(readFD), name)
 	defer func() { result = errors.Join(result, f.Close()) }()
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, MaxUnitBytes+1))
 	if err != nil {
-		return err
+		return &operationError{"hash owned unit contents", err}
 	}
 	if n != info.Size() || [32]byte(h.Sum(nil)) != expected {
 		return collision("owned unit bytes changed outside adbind")
@@ -423,7 +423,7 @@ func inspectLinks(ctx context.Context, dir *os.File, directory string, links []B
 			continue
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("inspect boot link metadata: %w", err)
 		}
 		expected, ok := owned.Links[directory+"/"+WantsDirectory+"/"+name]
 		if !ok || stat.Mode&unix.S_IFMT != unix.S_IFLNK {
@@ -432,7 +432,7 @@ func inspectLinks(ctx context.Context, dir *os.File, directory string, links []B
 		buf := make([]byte, 4096)
 		n, err := unix.Readlinkat(int(dir.Fd()), name, buf)
 		if err != nil {
-			return err
+			return fmt.Errorf("read owned boot link target: %w", err)
 		}
 		if n == len(buf) || string(buf[:n]) != expected {
 			return collision("owned boot-link target changed")
@@ -444,14 +444,14 @@ func inspectLinks(ctx context.Context, dir *os.File, directory string, links []B
 func inspectionChildDirectory(parent *os.File, name string) (*os.File, error) {
 	var stat unix.Statfs_t
 	if err := unix.Fstatfs(int(parent.Fd()), &stat); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("identify unit directory filesystem: %w", err)
 	}
 	if stat.Type == unix.AUTOFS_SUPER_MAGIC {
 		return nil, collision("inspection would traverse autofs")
 	}
 	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open unit inspection directory component: %w", err)
 	}
 	f := os.NewFile(uintptr(fd), name)
 	if filesystemErr := unix.Fstatfs(fd, &stat); filesystemErr != nil || stat.Type == unix.AUTOFS_SUPER_MAGIC {
@@ -476,7 +476,7 @@ var errMissingInspectionDirectory = errors.New("optional unit inspection directo
 func inspectionDirectory(value string) (*os.File, error) {
 	root, err := os.Open("/")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open root for unit inspection: %w", err)
 	}
 	for _, component := range strings.Split(strings.TrimPrefix(value, "/"), "/") {
 		next, err := inspectionChildDirectory(root, component)

@@ -32,7 +32,7 @@ func TestPrivateLogRejectsSymlinkHardlinkAndBroadMode(t *testing.T) {
 				t.Fatal(err)
 			}
 			if sink, err := OpenFileSink(FileOptions{Path: path}); err == nil {
-				sink.Close()
+				closeLoggingFixture(t, sink)
 				t.Fatal("unsafe private file accepted")
 			}
 		})

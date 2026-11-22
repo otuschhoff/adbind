@@ -4,6 +4,7 @@ package logging
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -22,7 +23,7 @@ func openLogFile(path string, create bool) (*os.File, error) {
 	}
 	fd, err := syscall.Open(path, flags, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open private log file: %w", err)
 	}
 	file := os.NewFile(uintptr(fd), path)
 	info, err := file.Stat()

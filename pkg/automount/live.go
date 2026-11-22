@@ -43,11 +43,11 @@ func ReadLiveGeneration(ctx context.Context, cfg *config.Config, protectedPaths 
 	}
 	settings, err := cfg.EffectiveProxySettings()
 	if err != nil {
-		return nil, err
+		return nil, &operationError{"resolve live LDAP proxy settings", err}
 	}
 	trust, err := cfg.LDAPTrust().WithProtection(settings.LDAPProxy.Protection)
 	if err != nil {
-		return nil, err
+		return nil, &operationError{"configure live LDAP transport protection", err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, CycleTimeout)
 	defer cancel()
@@ -82,7 +82,7 @@ func ReadLiveGeneration(ctx context.Context, cfg *config.Config, protectedPaths 
 		KerberosKrbtgtKDCOverride: cfg.Kerberos.KrbtgtKDCOverride,
 	})
 	if err != nil {
-		return nil, err
+		return nil, &operationError{"establish live automount machine session", err}
 	}
 	session := &liveMachineSession{client: client, identity: cfg.Kerberos.Principal}
 	defer session.Close()

@@ -66,7 +66,7 @@ func checkDeliveryFiles(root *os.Root, names []string) error {
 func validateArchive(body []byte, version, target string, operator map[string][]byte, verify func([]byte, string, string) error) error {
 	reader, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
-		return err
+		return fmt.Errorf("open delivery archive: %w", err)
 	}
 	allowed := map[string]bool{"manifest.json": true, "SHA256SUMS": true}
 	for _, name := range archiveNames(target) {
@@ -90,7 +90,7 @@ func validateArchive(body []byte, version, target string, operator map[string][]
 		}
 		file, openErr := entry.Open()
 		if openErr != nil {
-			return openErr
+			return fmt.Errorf("open delivery archive entry %q: %w", entry.Name, openErr)
 		}
 		content, readErr := io.ReadAll(io.LimitReader(file, limit+1))
 		closeErr := file.Close()
@@ -148,7 +148,7 @@ func deliveryChecksums(sourceDir, artifactDir, version string) ([]byte, error) {
 	}
 	root, err := os.OpenRoot(artifactDir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open artifacts for checksumming: %w", err)
 	}
 	defer root.Close()
 	if checkErr := checkDeliveryFiles(root, names[:len(names)-1]); checkErr != nil {
@@ -156,7 +156,7 @@ func deliveryChecksums(sourceDir, artifactDir, version string) ([]byte, error) {
 	}
 	source, err := os.OpenRoot(sourceDir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open source for delivery validation: %w", err)
 	}
 	defer source.Close()
 	if supportErr := VerifyQuerySupport(sourceDir); supportErr != nil {
@@ -227,7 +227,7 @@ func verifyModuleInventory(body []byte) error {
 		Components []json.RawMessage `json:"components"`
 	}
 	if err := json.Unmarshal(body, &inventory); err != nil {
-		return err
+		return fmt.Errorf("decode module inventory: %w", err)
 	}
 	// Module versions describe the source revision, not -X main.version.
 	if inventory.Metadata.Component.Name != "github.com/otuschhoff/adbind" || len(inventory.Components) == 0 {
@@ -254,7 +254,7 @@ func VerifyDelivery(sourceDir, artifactDir, version string) error {
 	}
 	root, err := os.OpenRoot(artifactDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("open artifacts for delivery verification: %w", err)
 	}
 	defer root.Close()
 	if checkErr := checkDeliveryFiles(root, names); checkErr != nil {

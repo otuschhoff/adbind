@@ -4,6 +4,7 @@ package servicelog
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +18,7 @@ func openRead(path string, directory bool) (*os.File, error) {
 	}
 	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open filesystem root for log query: %w", err)
 	}
 	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	if path == "/" {
@@ -31,17 +32,17 @@ func openRead(path string, directory bool) (*os.File, error) {
 		next, openErr := unix.Openat(fd, part, flags, 0)
 		closeErr := unix.Close(fd)
 		if openErr != nil {
-			return nil, errors.Join(openErr, closeErr)
+			return nil, fmt.Errorf("open log path component: %w", errors.Join(openErr, closeErr))
 		}
 		if closeErr != nil {
-			return nil, errors.Join(closeErr, unix.Close(next))
+			return nil, fmt.Errorf("close parent log directory: %w", errors.Join(closeErr, unix.Close(next)))
 		}
 		fd = next
 	}
 	file := os.NewFile(uintptr(fd), path)
 	var info unix.Stat_t
 	if err := unix.Fstat(fd, &info); err != nil {
-		return nil, errors.Join(err, file.Close())
+		return nil, fmt.Errorf("inspect opened log path: %w", errors.Join(err, file.Close()))
 	}
 	if directory && info.Mode&unix.S_IFMT != unix.S_IFDIR ||
 		!directory && (info.Mode&unix.S_IFMT != unix.S_IFREG || info.Nlink != 1) {

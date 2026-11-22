@@ -149,13 +149,13 @@ func newLoggerWithEnvironment(opts Options, underSystemd, journalAvailable bool)
 		}
 		resolvedPath, err := filepath.Abs(resolvedPath)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("resolve active mirror log path: %w", err)
 		}
 		fileOptions = &FileOptions{Path: resolvedPath}
 		if familyPath != "" {
 			fileOptions.FamilyPath, err = filepath.Abs(familyPath)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("resolve mirror log family path: %w", err)
 			}
 		}
 	}

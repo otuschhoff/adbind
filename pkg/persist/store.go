@@ -118,10 +118,7 @@ func Open(dir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open bbolt db %s: %w", absPath, err)
 	}
-	if err := db.Update(func(tx *bolt.Tx) error {
-		_, cErr := tx.CreateBucketIfNotExists(bucketKV)
-		return cErr
-	}); err != nil {
+	if err := db.Update(initRecordBucket); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("failed to initialize bbolt buckets: %w", err)
 	}
@@ -143,6 +140,13 @@ func Open(dir string) (*Store, error) {
 		}
 	}()
 	return store, nil
+}
+
+func initRecordBucket(tx *bolt.Tx) error {
+	if _, err := tx.CreateBucketIfNotExists(bucketKV); err != nil {
+		return fmt.Errorf("create cache record bucket: %w", err)
+	}
+	return nil
 }
 
 // Close stops background pruning and closes the database. Repeated calls
@@ -228,7 +232,7 @@ func (s *Store) SetJSON(key string, value any) error {
 	}
 	body, err := json.Marshal(value)
 	if err != nil {
-		return fmt.Errorf("failed to marshal value for key %s: %w", key, err)
+		return fmt.Errorf("encode cache record: %w", err)
 	}
 	return s.update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
@@ -248,7 +252,7 @@ func (s *Store) SetJSONWithExpiry(key string, value any, expiry time.Time) error
 	}
 	body, err := json.Marshal(value)
 	if err != nil {
-		return fmt.Errorf("failed to marshal value for key %s: %w", key, err)
+		return fmt.Errorf("encode expiring cache record: %w", err)
 	}
 	if isExpired(expiry) {
 		return s.Delete(key)
@@ -288,7 +292,7 @@ func (s *Store) GetJSON(key string, out any) (bool, error) {
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("read cache record: %w", err)
 	}
 	if !found {
 		return false, nil
@@ -328,7 +332,7 @@ func (s *Store) DeletePrefix(prefix string) error {
 		c := b.Cursor()
 		for k, _ := c.Seek(prefixBytes); k != nil && bytes.HasPrefix(k, prefixBytes); k, _ = c.Next() {
 			if err := c.Delete(); err != nil {
-				return err
+				return fmt.Errorf("delete matching cache record: %w", err)
 			}
 		}
 		return nil
@@ -342,9 +346,16 @@ func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem f
 	return s.IterateJSONPrefixContext(context.Background(), prefix, dstFactory, onItem)
 }
 
+func scanContextErr(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("scan cache records: %w", err)
+	}
+	return nil
+}
+
 // IterateJSONPrefixContext checks cancellation between transactions and records.
 func (s *Store) IterateJSONPrefixContext(ctx context.Context, prefix string, dstFactory func() any, onItem func(key string, value any) error) error {
-	if err := ctx.Err(); err != nil {
+	if err := scanContextErr(ctx); err != nil {
 		return err
 	}
 	if s == nil || s.db == nil {
@@ -357,7 +368,7 @@ func (s *Store) IterateJSONPrefixContext(ctx context.Context, prefix string, dst
 	}
 	var after []byte
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := scanContextErr(ctx); err != nil {
 			return err
 		}
 		items := make([]kv, 0, 128)
@@ -393,11 +404,11 @@ func (s *Store) IterateJSONPrefixContext(ctx context.Context, prefix string, dst
 			exhausted = key == nil || !bytes.HasPrefix(key, prefixBytes)
 			return nil
 		}); err != nil {
-			return err
+			return fmt.Errorf("read cache scan page: %w", err)
 		}
 
 		for _, it := range items {
-			if err := ctx.Err(); err != nil {
+			if err := scanContextErr(ctx); err != nil {
 				return err
 			}
 			obj := dstFactory()
@@ -407,12 +418,12 @@ func (s *Store) IterateJSONPrefixContext(ctx context.Context, prefix string, dst
 			if err := onItem(it.key, obj); err != nil {
 				return err
 			}
-			if err := ctx.Err(); err != nil {
+			if err := scanContextErr(ctx); err != nil {
 				return err
 			}
 		}
 		if exhausted {
-			return ctx.Err()
+			return scanContextErr(ctx)
 		}
 	}
 }
@@ -440,7 +451,10 @@ func (s *Store) CountPrefix(prefix string) (int, error) {
 		}
 		return nil
 	})
-	return count, err
+	if err != nil {
+		return count, fmt.Errorf("count live cache records: %w", err)
+	}
+	return count, nil
 }
 
 // Transaction is the writable cache view passed to an Update callback.
@@ -483,13 +497,21 @@ func (tx *Transaction) GetJSON(key string, out any) (bool, error) {
 func (tx *Transaction) SetJSONWithExpiry(key string, value any, expiry time.Time) error {
 	body, err := json.Marshal(value)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode transactional cache record: %w", err)
 	}
-	return tx.tx.Bucket(bucketKV).Put([]byte(key), encodeValue(expiry, body))
+	if err := tx.tx.Bucket(bucketKV).Put([]byte(key), encodeValue(expiry, body)); err != nil {
+		return fmt.Errorf("write transactional cache record: %w", err)
+	}
+	return nil
 }
 
 // Delete removes key, if present, from the transaction's view.
-func (tx *Transaction) Delete(key string) error { return tx.tx.Bucket(bucketKV).Delete([]byte(key)) }
+func (tx *Transaction) Delete(key string) error {
+	if err := tx.tx.Bucket(bucketKV).Delete([]byte(key)); err != nil {
+		return fmt.Errorf("delete transactional cache record: %w", err)
+	}
+	return nil
+}
 
 // EnforceLimits removes expired records under prefix, then evicts records in
 // ascending expiry order until both positive limits are met. The byte limit
@@ -510,7 +532,7 @@ func (tx *Transaction) EnforceLimits(prefix string, maxEntries, maxBytes int) er
 		expiry, _ := decodeValue(value)
 		if isExpired(expiry) {
 			if err := cursor.Delete(); err != nil {
-				return err
+				return fmt.Errorf("remove expired record while enforcing cache limits: %w", err)
 			}
 			continue
 		}
@@ -581,8 +603,11 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 		}
 		return nil
 	})
-	if err != nil || len(expired) == 0 {
-		return 0, err
+	if err != nil {
+		return 0, fmt.Errorf("scan for expired cache records: %w", err)
+	}
+	if len(expired) == 0 {
+		return 0, nil
 	}
 	err = s.updateLocked(func(tx *bolt.Tx) error {
 		bucket := tx.Bucket(bucketKV)
@@ -591,7 +616,7 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 		}
 		for _, key := range expired {
 			if deleteErr := bucket.Delete(key); deleteErr != nil {
-				return deleteErr
+				return fmt.Errorf("prune expired cache record: %w", deleteErr)
 			}
 			removed++
 		}

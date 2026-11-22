@@ -106,7 +106,7 @@ func TestCanonicalPlanningLinksAndStableAnchors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer closePackageFixture(t, root)
 	if checkErr := checkPlanningLinks(root); checkErr != nil {
 		t.Fatal(checkErr)
 	}
@@ -137,7 +137,7 @@ func TestPlanningLinkFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer closePackageFixture(t, root)
 	for _, test := range []struct {
 		body string
 		good bool

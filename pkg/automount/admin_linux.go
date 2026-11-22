@@ -5,6 +5,7 @@ package automount
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -231,7 +232,7 @@ func cleanupPaths(ctx context.Context, deps LifecycleDependencies, paths publish
 	defer func() { err = errors.Join(err, r.Close()) }()
 	var actual unix.Stat_t
 	if err := unix.Fstat(int(r.publisher.state.Fd()), &actual); err != nil {
-		return result, err
+		return result, fmt.Errorf("verify automount state directory identity: %w", err)
 	}
 	if expected.Dev != actual.Dev || expected.Ino != actual.Ino {
 		return result, ErrOwnership

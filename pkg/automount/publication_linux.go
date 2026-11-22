@@ -69,7 +69,10 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 			flags |= unix.O_CREAT
 		}
 		fd, operationErr = unix.Openat(int(p.state.Fd()), "host.lock", flags, 0o600)
-		return operationErr
+		if operationErr != nil {
+			return fmt.Errorf("open publication host lock: %w", operationErr)
+		}
+		return nil
 	})
 	if fd >= 0 {
 		p.lock = os.NewFile(uintptr(fd), "automount host lock")
@@ -79,7 +82,7 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 	}
 	var stat unix.Stat_t
 	if fstatErr := unix.Fstat(fd, &stat); fstatErr != nil {
-		return nil, fstatErr
+		return nil, fmt.Errorf("inspect publication host lock metadata: %w", fstatErr)
 	}
 	if stat.Uid != paths.uid || stat.Mode != unix.S_IFREG|0o600 || stat.Nlink != 1 {
 		return nil, ErrOwnership
@@ -88,7 +91,7 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 		if errors.Is(flockErr, unix.EWOULDBLOCK) {
 			return nil, ErrPublisherBusy
 		}
-		return nil, flockErr
+		return nil, fmt.Errorf("acquire publication host lock: %w", flockErr)
 	}
 	if syncErr := p.sync(ctx, p.lock, "host-lock"); syncErr != nil {
 		return nil, syncErr
@@ -157,7 +160,7 @@ func (p *Publisher) lease(ctx context.Context) error {
 	}
 	var held, visible unix.Stat_t
 	if err := unix.Fstat(int(p.lock.Fd()), &held); err != nil {
-		return err
+		return fmt.Errorf("verify held publication lock identity: %w", err)
 	}
 	if err := unix.Fstatat(int(p.state.Fd()), "host.lock", &visible, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return errors.Join(ErrOwnership, err)
@@ -626,7 +629,7 @@ func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (tx *Publi
 	defer func() { err = errors.Join(err, stage.Close()) }()
 	var stageStat unix.Stat_t
 	if err := unix.Fstat(int(stage.Fd()), &stageStat); err != nil {
-		return tx, err
+		return tx, fmt.Errorf("record publication staging directory identity: %w", err)
 	}
 	tx.journal.Stage = ArtifactIdentity{Path: UnitDirectory + "/" + stageName(j.ID), Device: stageStat.Dev, Inode: stageStat.Ino}
 	if err := p.saveJournal(ctx, tx.journal); err != nil {
@@ -1059,7 +1062,7 @@ func (p *Publisher) cleanStage(ctx context.Context, tx *PublicationTransaction) 
 	for {
 		entries, readErr := stage.ReadDir(128)
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) && !errors.Is(readErr, io.EOF) {
-			return readErr
+			return &operationError{"list staging directory for cleanup", readErr}
 		}
 		for _, entry := range entries {
 			if !expected[entry.Name()] {
@@ -1067,7 +1070,7 @@ func (p *Publisher) cleanStage(ctx context.Context, tx *PublicationTransaction) 
 			}
 			var stat unix.Stat_t
 			if err := unix.Fstatat(int(stage.Fd()), entry.Name(), &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-				return err
+				return fmt.Errorf("inspect staging entry before removal: %w", err)
 			}
 			if stat.Uid != p.paths.uid || stat.Nlink != 1 || stat.Mode&unix.S_IFMT != unix.S_IFREG && stat.Mode&unix.S_IFMT != unix.S_IFLNK {
 				return ErrOwnership

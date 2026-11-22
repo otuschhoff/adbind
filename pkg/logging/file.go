@@ -106,7 +106,7 @@ func openExistingOrCreate(path string) (*os.File, error) {
 func (s *FileSink) archives() ([]archive, error) {
 	entries, err := os.ReadDir(filepath.Dir(s.opts.Path))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list log archives: %w", err)
 	}
 	prefix := filepath.Base(s.archiveBase()) + "."
 	var result []archive
@@ -129,9 +129,12 @@ func (s *FileSink) archives() ([]archive, error) {
 			return nil, err
 		}
 		info, statErr := file.Stat()
-		err = errors.Join(statErr, file.Close())
-		if err != nil {
-			return nil, err
+		closeErr := file.Close()
+		if statErr != nil {
+			return nil, fmt.Errorf("inspect log archive: %w", errors.Join(statErr, closeErr))
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("close inspected log archive: %w", closeErr)
 		}
 		// gzip overhead is bounded by the writer limit, not the input file cap.
 		limit := s.opts.MaxBytes
@@ -154,31 +157,44 @@ func (s *FileSink) archives() ([]archive, error) {
 }
 
 func (s *FileSink) retain() error {
+	return s.trimArchives(s.opts.MaxRetainedFiles)
+}
+
+func (s *FileSink) trimArchives(keep int) error {
 	files, err := s.archives()
 	if err != nil {
 		return err
 	}
-	for len(files) > s.opts.MaxRetainedFiles {
+	for len(files) > keep {
 		if err := os.Remove(files[0].path); err != nil {
-			return err
+			return fmt.Errorf("remove oldest log archive: %w", err)
 		}
 		files = files[1:]
 	}
 	return nil
 }
 
-func (s *FileSink) recover(ctx context.Context) error {
-	scratch := s.archiveBase() + ".compressing"
-	file, err := openLogFile(scratch, false)
-	if err == nil {
-		if closeErr := file.Close(); closeErr != nil {
-			return closeErr
-		}
-		if removeErr := os.Remove(scratch); removeErr != nil {
-			return removeErr
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+// Remove only a family member that passed the normal private-file checks.
+func removeStaleLog(path string) error {
+	file, err := openLogFile(path, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return err
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close stale log before removal: %w", err)
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("remove stale log: %w", err)
+	}
+	return nil
+}
+
+func (s *FileSink) recover(ctx context.Context) error {
+	if err := removeStaleLog(s.archiveBase() + ".compressing"); err != nil {
+		return fmt.Errorf("clean compression scratch file: %w", err)
 	}
 	files, err := s.archives()
 	if err != nil {
@@ -192,16 +208,8 @@ func (s *FileSink) recover(ctx context.Context) error {
 				return validateErr
 			}
 			source := strings.TrimSuffix(item.path, ".gz")
-			file, openErr := openLogFile(source, false)
-			if openErr == nil {
-				if closeErr := file.Close(); closeErr != nil {
-					return closeErr
-				}
-				if removeErr := os.Remove(source); removeErr != nil {
-					return removeErr
-				}
-			} else if !errors.Is(openErr, os.ErrNotExist) {
-				return openErr
+			if cleanupErr := removeStaleLog(source); cleanupErr != nil {
+				return fmt.Errorf("clean published archive source: %w", cleanupErr)
 			}
 		}
 	}
@@ -225,17 +233,7 @@ func (s *FileSink) recover(ctx context.Context) error {
 }
 
 func (s *FileSink) makeArchiveRoom() error {
-	files, err := s.archives()
-	if err != nil {
-		return err
-	}
-	for len(files) >= s.opts.MaxRetainedFiles {
-		if err := os.Remove(files[0].path); err != nil {
-			return err
-		}
-		files = files[1:]
-	}
-	return nil
+	return s.trimArchives(s.opts.MaxRetainedFiles - 1)
 }
 
 func (s *FileSink) nextArchive() (string, error) {
@@ -252,7 +250,7 @@ func (s *FileSink) adoptPreviousRuns(ctx context.Context) error {
 	prefix := strings.TrimSuffix(base, extension) + "-"
 	entries, err := os.ReadDir(filepath.Dir(s.opts.Path))
 	if err != nil {
-		return err
+		return fmt.Errorf("list previous log runs: %w", err)
 	}
 	var previous []string
 	for _, entry := range entries {
@@ -299,7 +297,7 @@ func (s *FileSink) adoptPreviousRuns(ctx context.Context) error {
 			return err
 		}
 		if err := os.Rename(path, archive); err != nil {
-			return err
+			return fmt.Errorf("archive previous log run: %w", err)
 		}
 		if s.compressed {
 			if err := s.compress(ctx, archive); err != nil {
@@ -368,7 +366,13 @@ func (w *limitedLogWriter) Write(data []byte) (int, error) {
 	}
 	n, err := w.writer.Write(data)
 	w.left -= int64(n)
-	return n, err
+	if err != nil {
+		return n, fmt.Errorf("write compression scratch file: %w", err)
+	}
+	if n != len(data) {
+		return n, io.ErrShortWrite
+	}
+	return n, nil
 }
 
 type contextLogReader struct {
@@ -384,12 +388,12 @@ func (s *FileSink) validateCompressed(ctx context.Context, path string) (err err
 	defer func() { err = errors.Join(err, file.Close()) }()
 	reader, err := gzip.NewReader(file)
 	if err != nil {
-		return err
+		return fmt.Errorf("read log archive gzip header: %w", err)
 	}
 	defer func() { err = errors.Join(err, reader.Close()) }()
 	n, err := io.CopyBuffer(io.Discard, contextLogReader{ctx, io.LimitReader(reader, s.opts.MaxBytes+1)}, make([]byte, 32<<10))
 	if err != nil {
-		return err
+		return fmt.Errorf("validate compressed log data: %w", err)
 	}
 	if n > s.opts.MaxBytes {
 		return errors.New("compressed log expands beyond file cap")
@@ -416,7 +420,7 @@ func (s *FileSink) compress(ctx context.Context, source string) (err error) {
 	}()
 	info, err := input.Stat()
 	if err != nil {
-		return err
+		return fmt.Errorf("inspect log compression source: %w", err)
 	}
 	if info.Size() > s.opts.MaxBytes {
 		return errors.New("uncompressed archive exceeds file cap")
@@ -430,7 +434,7 @@ func (s *FileSink) compress(ctx context.Context, source string) (err error) {
 	_, copyErr := io.CopyBuffer(writer, contextLogReader{ctx, io.LimitReader(input, s.opts.MaxBytes+1)}, make([]byte, 32<<10))
 	err = errors.Join(copyErr, writer.Close(), output.Sync(), output.Close())
 	if err != nil {
-		return errors.Join(err, os.Remove(scratch))
+		return fmt.Errorf("finish compressed log: %w", errors.Join(err, os.Remove(scratch)))
 	}
 	if err := ctx.Err(); err != nil {
 		return errors.Join(err, os.Remove(scratch))
@@ -440,14 +444,18 @@ func (s *FileSink) compress(ctx context.Context, source string) (err error) {
 		return errors.Join(errors.New("compression destination already exists or cannot be inspected"), err, os.Remove(scratch))
 	}
 	if err := os.Rename(scratch, destination); err != nil {
-		return errors.Join(err, os.Remove(scratch))
+		return fmt.Errorf("publish compressed log: %w", errors.Join(err, os.Remove(scratch)))
 	}
 	// Close the source before removal, including on Windows.
-	if err := input.Close(); err != nil {
-		return err
-	}
+	closeErr := input.Close()
 	input = nil
-	return os.Remove(source)
+	if closeErr != nil {
+		return fmt.Errorf("close log compression source: %w", closeErr)
+	}
+	if err := os.Remove(source); err != nil {
+		return fmt.Errorf("remove log compression source: %w", err)
+	}
+	return nil
 }
 
 func (s *FileSink) rotate(ctx context.Context) error {
@@ -465,7 +473,7 @@ func (s *FileSink) rotate(ctx context.Context) error {
 		return err
 	}
 	if err := os.Rename(s.opts.Path, archive); err != nil {
-		return err
+		return fmt.Errorf("publish rotated log: %w", err)
 	}
 	if s.compressed {
 		if err := s.compress(ctx, archive); err != nil {

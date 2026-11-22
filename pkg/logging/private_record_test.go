@@ -66,7 +66,11 @@ func TestPrivateRecordBoundsActiveFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { record.Close() })
+		t.Cleanup(func() {
+			if err := record.Close(); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 	if _, err := NewPrivateRecord(dir, "test"); err == nil {
 		t.Fatal("active recording cap bypassed")

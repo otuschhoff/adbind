@@ -358,8 +358,7 @@ func TestLegacyStandardDescriptors(t *testing.T) {
 	}
 	emergency, err := os.CreateTemp(t.TempDir(), "emergency")
 	if err != nil {
-		console.Close()
-		t.Fatal(err)
+		t.Fatal(errors.Join(err, console.Close()))
 	}
 	stdout, stderr := os.Stdout, os.Stderr
 	defer func() { os.Stdout, os.Stderr = stdout, stderr }()
@@ -421,8 +420,7 @@ func TestLegacyEmergencyDoesNotPreemptPrimaryDestinations(t *testing.T) {
 	case <-entered:
 	case <-time.After(time.Second):
 		close(release)
-		<-done
-		t.Fatal("emergency not attempted")
+		t.Fatalf("emergency not attempted; write returned %v", <-done)
 	}
 	health := logger.Health()
 	close(release)
