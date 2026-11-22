@@ -53,9 +53,9 @@ func TestMembershipPairsRequireCompleteInventoryAndDurableCheckpoint(t *testing.
 			scope := identityquery.Scope{
 				DNSName: "example.test",
 				Open: func(ctx context.Context) (identityquery.Backend, func() error) {
-					copy := *backend
-					copy.Context = ctx
-					return &copy, func() error { return nil }
+					backendCopy := *backend
+					backendCopy.Context = ctx
+					return &backendCopy, func() error { return nil }
 				},
 				Checkpoint: func(context.Context) (func(context.Context) error, error) {
 					if scenario == "missing-checkpoint" {

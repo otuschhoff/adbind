@@ -23,6 +23,15 @@ import (
 
 const testProtocolVersion = 32
 
+func fixtureExtraLength(t *testing.T, data []byte) uint32 {
+	t.Helper()
+	if len(data) > protocol.WINBINDD_MAX_EXTRA_DATA {
+		t.Fatal("fixture extra data exceeds protocol limit")
+		return 0
+	}
+	return uint32(len(data))
+}
+
 type authSpy struct {
 	calls int
 	err   error
@@ -757,7 +766,7 @@ func TestHandleRequestCmd23LookupRIDsFromExtraData(t *testing.T) {
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	req.ExtraData = []byte("7507\n\x00")
-	req.ExtraLen = uint32(len(req.ExtraData))
+	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -802,7 +811,7 @@ func TestHandleRequestCmd23LookupRIDsUserAndGroup(t *testing.T) {
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	req.ExtraData = []byte("7507\n8888\n\x00")
-	req.ExtraLen = uint32(len(req.ExtraData))
+	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1241,7 +1250,7 @@ func TestHandleRequestLookupSidCompatNotFoundUsesSambaShape(t *testing.T) {
 func TestSidToUIDSIDFromRequestCmd25CompatSideband(t *testing.T) {
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
 	req.ExtraData = []byte("S-1-5-21-749-139-949-7507\n\x00")
-	req.ExtraLen = uint32(len(req.ExtraData))
+	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
 	sid, compat := sidToUIDSIDFromRequest(req)
 	if sid != "S-1-5-21-749-139-949-7507" {
@@ -1268,7 +1277,7 @@ func TestSidToUIDSIDFromRequestCmd14UsesDataField(t *testing.T) {
 func TestHandleSidToUidCmd25CompatIncludesSambaTail(t *testing.T) {
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
 	req.ExtraData = []byte("S-1-5-21-749-139-949-7507\n\x00")
-	req.ExtraLen = uint32(len(req.ExtraData))
+	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
 	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
 	copy(resp.Data[3992:4000], sidToUIDCompatDataTail[:])
@@ -1296,7 +1305,7 @@ func TestHandleRequestCmd25CompatSID2XIDUserResponse(t *testing.T) {
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
 	req.ExtraData = []byte(user.SID + "\n\x00")
-	req.ExtraLen = uint32(len(req.ExtraData))
+	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1325,7 +1334,7 @@ func TestHandleRequestCmd25CompatSID2XIDGroupResponse(t *testing.T) {
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
 	req.ExtraData = []byte(group.SID + "\n\x00")
-	req.ExtraLen = uint32(len(req.ExtraData))
+	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1366,7 +1375,7 @@ func TestHandleRequestCmd25CompatSID2XIDNotFoundMatchesSambaShape(t *testing.T) 
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
 	req.ExtraData = []byte("S-1-5-21-647557796-3002075530-702996772-12749\n\x00")
-	req.ExtraLen = uint32(len(req.ExtraData))
+	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1575,7 +1584,7 @@ func TestHandleRequestCmd46CompatGetSidAliasesBySID(t *testing.T) {
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	req.ExtraData = []byte(user.SID + "\n\x00")
-	req.ExtraLen = uint32(len(req.ExtraData))
+	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1692,7 +1701,7 @@ func TestHandleRequestCmd47CompatGetSidAliasesBySID(t *testing.T) {
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	req.ExtraData = []byte(user.SID + "\n\x00")
-	req.ExtraLen = uint32(len(req.ExtraData))
+	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {

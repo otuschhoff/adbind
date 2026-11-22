@@ -492,10 +492,7 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	// Store UID in data field as uint32
-	resp.Data[0] = byte(uid)
-	resp.Data[1] = byte(uid >> 8)
-	resp.Data[2] = byte(uid >> 16)
-	resp.Data[3] = byte(uid >> 24)
+	binary.LittleEndian.PutUint32(resp.Data[:4], uid)
 
 	logging.Infof("SID %s converted to UID %d", sid, uid)
 
@@ -601,10 +598,7 @@ func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	// Store GID in data field as uint32
-	resp.Data[0] = byte(gid)
-	resp.Data[1] = byte(gid >> 8)
-	resp.Data[2] = byte(gid >> 16)
-	resp.Data[3] = byte(gid >> 24)
+	binary.LittleEndian.PutUint32(resp.Data[:4], gid)
 
 	logging.Infof("SID %s converted to GID %d", sid, gid)
 

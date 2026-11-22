@@ -82,7 +82,7 @@ func (s *Service) users(ctx context.Context, posix, complete bool) ([]*ldapattr.
 					return nil, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
 				}
 				names[key] = true
-				copy := &ldapattr.UserInfo{Username: user.Username}
+				userCopy := &ldapattr.UserInfo{Username: user.Username}
 				if posix {
 					if err := validUser(user); err != nil {
 						return nil, err
@@ -108,13 +108,13 @@ func (s *Service) users(ctx context.Context, posix, complete bool) ([]*ldapattr.
 							return nil, required(err)
 						}
 					}
-					*copy = *user
+					*userCopy = *user
 				}
-				copy.Domain = s.scopes[i].DNSName
+				userCopy.Domain = s.scopes[i].DNSName
 				if len(s.scopes) > 1 && !complete {
-					copy.Username += "@" + s.scopes[i].DNSName
+					userCopy.Username += "@" + s.scopes[i].DNSName
 				}
-				result = append(result, copy)
+				result = append(result, userCopy)
 				if complete && len(result) > EnumerationMaxRecords {
 					return nil, failure(TooLarge, errors.New("user inventory exceeds record budget"))
 				}
@@ -183,7 +183,7 @@ func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr
 				}
 
 				names[key] = true
-				copy := &ldapattr.GroupInfo{Name: group.Name}
+				groupCopy := &ldapattr.GroupInfo{Name: group.Name}
 				if posix {
 					if err := validGroup(group); err != nil {
 						return nil, err
@@ -205,21 +205,21 @@ func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr
 						}
 					}
 					if complete {
-						copy, err = s.nativeGroupMembers(view, group, i)
+						groupCopy, err = s.nativeGroupMembers(view, group, i)
 					} else {
-						copy, err = s.groupMembers(view, group, i)
+						groupCopy, err = s.groupMembers(view, group, i)
 					}
 					if err != nil {
 						return nil, err
 					}
-					copy.Domain = s.scopes[i].DNSName
+					groupCopy.Domain = s.scopes[i].DNSName
 				}
 				if len(s.scopes) > 1 && !complete {
-					copy.Name += "@" + s.scopes[i].DNSName
+					groupCopy.Name += "@" + s.scopes[i].DNSName
 				}
 				if complete {
-					n := enumerationRecordOverhead + len(copy.Name) + len(copy.Domain) + len(copy.SID) + len(copy.DN)
-					for _, member := range copy.Members {
+					n := enumerationRecordOverhead + len(groupCopy.Name) + len(groupCopy.Domain) + len(groupCopy.SID) + len(groupCopy.DN)
+					for _, member := range groupCopy.Members {
 						n += 16 + len(member)
 						if n > EnumerationMaxBytes-size {
 							return nil, failure(TooLarge, errors.New("group inventory exceeds snapshot budget"))
@@ -230,7 +230,7 @@ func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr
 					}
 					size += n
 				}
-				result = append(result, copy)
+				result = append(result, groupCopy)
 				if complete && len(result) > EnumerationMaxRecords {
 					return nil, failure(TooLarge, errors.New("group inventory exceeds record budget"))
 				}

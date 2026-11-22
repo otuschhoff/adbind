@@ -24,9 +24,9 @@ func certificateScope(der []byte, backend *memoryBackend, domain string) Scope {
 			return func(context.Context) error { return nil }, nil
 		},
 		Open: func(ctx context.Context) (Backend, func() error) {
-			copy := *backend
-			copy.ctx = ctx
-			return &copy, func() error { return nil }
+			backendCopy := *backend
+			backendCopy.ctx = ctx
+			return &backendCopy, func() error { return nil }
 		},
 	}
 }

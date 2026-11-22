@@ -268,9 +268,9 @@ func TestEnumerationMultiDomainNamesAndNumericCollisions(t *testing.T) {
 			}
 			scope := func(domain string, backend *querytest.Backend) identityquery.Scope {
 				return identityquery.Scope{DNSName: domain, Open: func(ctx context.Context) (identityquery.Backend, func() error) {
-					copy := *backend
-					copy.Context = ctx
-					return &copy, func() error { return ctx.Err() }
+					backendCopy := *backend
+					backendCopy.Context = ctx
+					return &backendCopy, func() error { return ctx.Err() }
 				}, Checkpoint: func(context.Context) (func(context.Context) error, error) {
 					return func(ctx context.Context) error { return ctx.Err() }, nil
 				}}

@@ -8,12 +8,19 @@ import (
 	"time"
 )
 
+func closeTestStore(t testing.TB, store *Store) {
+	t.Helper()
+	if err := store.Close(); err != nil {
+		t.Errorf("close store: %v", err)
+	}
+}
+
 func TestReadOnlyHitsAndAtomicBoundedWrites(t *testing.T) {
 	store, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer closeTestStore(t, store)
 	if initialWriteErr := store.SetJSON("hit", "old"); initialWriteErr != nil {
 		t.Fatal(initialWriteErr)
 	}
@@ -29,10 +36,14 @@ func TestReadOnlyHitsAndAtomicBoundedWrites(t *testing.T) {
 			t.Fatal(readErr)
 		}
 	case <-time.After(time.Second):
-		writer.Rollback()
+		if rollbackErr := writer.Rollback(); rollbackErr != nil {
+			t.Error(rollbackErr)
+		}
 		t.Fatal("hit requires writer lock")
 	}
-	writer.Rollback()
+	if rollbackErr := writer.Rollback(); rollbackErr != nil {
+		t.Fatal(rollbackErr)
+	}
 	failure := errors.New("injected write failure")
 	err = store.Update(func(tx *Transaction) error {
 		if setErr := tx.SetJSONWithExpiry("hit", "new", time.Time{}); setErr != nil {
@@ -52,14 +63,14 @@ func TestReadOnlyHitsAndAtomicBoundedWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if count, _ := store.CountPrefix("cache:"); count != 3 {
-		t.Fatalf("entries=%d", count)
+	if count, countErr := store.CountPrefix("cache:"); countErr != nil || count != 3 {
+		t.Fatalf("entries=%d, error=%v", count, countErr)
 	}
 	if err := store.SetJSONBounded("cache:large", "cache:", make([]byte, 2048), time.Now().Add(time.Minute), 3, 1024); err == nil {
 		t.Fatal("oversized record admitted")
 	}
-	if count, _ := store.CountPrefix("cache:"); count != 3 {
-		t.Fatal("failed admission damaged cache")
+	if count, countErr := store.CountPrefix("cache:"); countErr != nil || count != 3 {
+		t.Fatalf("failed admission damaged cache: entries=%d, error=%v", count, countErr)
 	}
 }
 
@@ -70,7 +81,7 @@ func BenchmarkStoreLookup(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			defer store.Close()
+			defer closeTestStore(b, store)
 			payload := map[string]any{"username": "fixture", "uid": 40123, "groups": []int{40124, 40125}}
 			if err := store.Update(func(transaction *Transaction) error {
 				for index := 0; index < 10000; index++ {
@@ -107,7 +118,7 @@ func BenchmarkStoreConcurrent(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer store.Close()
+	defer closeTestStore(b, store)
 	if err := store.SetJSON("shared", uint64(1)); err != nil {
 		b.Fatal(err)
 	}
@@ -137,7 +148,7 @@ func BenchmarkStorePagedWrite(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer store.Close()
+	defer closeTestStore(b, store)
 	keys := make([]string, 500)
 	for index := range keys {
 		keys[index] = fmt.Sprintf("refresh:%03d", index)
@@ -176,7 +187,7 @@ func TestPagedIterationRestartAndCorruption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer closeTestStore(t, store)
 	count := 0
 	if err := store.IterateJSONPrefix("page:", func() any { return new(int) }, func(key string, _ any) error { count++; return store.SetJSON("callback", key) }); err != nil {
 		t.Fatal(err)

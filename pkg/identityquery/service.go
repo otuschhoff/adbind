@@ -407,9 +407,9 @@ func (s *Service) UserByName(ctx context.Context, name string) (*ldapattr.UserIn
 		if err != nil {
 			return nil, err
 		}
-		copy := *user
-		copy.Domain = s.scopes[owner].DNSName
-		return &copy, nil
+		userCopy := *user
+		userCopy.Domain = s.scopes[owner].DNSName
+		return &userCopy, nil
 	})
 }
 
@@ -439,16 +439,16 @@ func (s *Service) UserByUID(ctx context.Context, uid uint32) (*ldapattr.UserInfo
 				return nil, required(err)
 			}
 		}
-		copy := *user
-		copy.Domain = s.scopes[owner].DNSName
-		return &copy, nil
+		userCopy := *user
+		userCopy.Domain = s.scopes[owner].DNSName
+		return &userCopy, nil
 	})
 }
 
 func (s *Service) groupMembers(view session, group *ldapattr.GroupInfo, owner int) (*ldapattr.GroupInfo, error) {
-	copy := *group
-	copy.Domain = s.scopes[owner].DNSName
-	copy.Members = nil
+	groupCopy := *group
+	groupCopy.Domain = s.scopes[owner].DNSName
+	groupCopy.Members = nil
 	seen := make(map[string]bool)
 	for _, member := range group.Members {
 		if strings.Contains(member, "=") {
@@ -482,10 +482,10 @@ func (s *Service) groupMembers(view session, group *ldapattr.GroupInfo, owner in
 		key := strings.ToLower(name)
 		if !seen[key] {
 			seen[key] = true
-			copy.Members = append(copy.Members, name)
+			groupCopy.Members = append(groupCopy.Members, name)
 		}
 	}
-	return &copy, nil
+	return &groupCopy, nil
 }
 
 func (s *Service) groupName(view session, name string) (*ldapattr.GroupInfo, int, error) {

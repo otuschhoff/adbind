@@ -127,7 +127,7 @@ func (c *QueryCache) Stats() QueryCacheStats {
 // CloneResult copies the entries of a non-nil LDAP result, representing
 // attribute values as independent byte slices. It omits controls and referrals.
 func CloneResult(result *ldap.SearchResult) *ldap.SearchResult {
-	copy := &ldap.SearchResult{}
+	clonedResult := &ldap.SearchResult{}
 	for _, entry := range result.Entries {
 		cloned := &ldap.Entry{DN: entry.DN}
 		for _, attribute := range entry.Attributes {
@@ -137,9 +137,9 @@ func CloneResult(result *ldap.SearchResult) *ldap.SearchResult {
 			}
 			cloned.Attributes = append(cloned.Attributes, attr)
 		}
-		copy.Entries = append(copy.Entries, cloned)
+		clonedResult.Entries = append(clonedResult.Entries, cloned)
 	}
-	return copy
+	return clonedResult
 }
 
 func rawValues(attribute *ldap.EntryAttribute) [][]byte {

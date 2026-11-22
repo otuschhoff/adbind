@@ -75,6 +75,19 @@ inventories change from 5,394 to 5,278 Linux and 4,374 to 4,272 Windows;
 variable `gomoddirectives` reports account for the Windows difference between
 raw totals and source reductions. No other per-file analyzer count increased.
 The broader lint backlog and baseline DNS contract failure remain open.
+The next cleanup removes **126 source analyzer occurrences on each target**,
+short of the requested 200: 55 `gosec`, 31 `revive`, 25 `nilaway` and 15
+`errcheck`. The 25 nil-flow reports arise from a smaller number of unchecked
+test constructors; `errcheck` and `gosec` reports also overlap, and Linux and
+Windows inventories overlap. These are not 252 independent defects.
+Fixtures now validate numeric lengths, cache construction and cleanup errors;
+identity/cache locals no longer shadow built-ins, and handler ID encoding uses
+the equivalent little-endian primitive. Affected package race tests, vet and
+Windows test compilation pass. Uncapped inventories fall from 5,278 to 5,150
+Linux and 4,272 to 4,146 Windows; the Linux raw difference includes variable
+`gomoddirectives` reports. No other per-file analyzer count increased. Native
+Windows execution and live AD operations were not performed. The lint backlog
+and baseline DNS contract failure remain open.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

@@ -257,10 +257,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	extraData := make([]byte, len(gids)*4)
 	for i, gid := range gids {
 		offset := i * 4
-		extraData[offset] = byte(gid)
-		extraData[offset+1] = byte(gid >> 8)
-		extraData[offset+2] = byte(gid >> 16)
-		extraData[offset+3] = byte(gid >> 24)
+		binary.LittleEndian.PutUint32(extraData[offset:offset+4], gid)
 	}
 
 	structVersion := uint32(2)

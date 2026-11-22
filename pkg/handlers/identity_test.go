@@ -142,11 +142,17 @@ func TestEnumerationPackingRetainsFull32BitIDs(t *testing.T) {
 func TestInvalidIdentityCannotBecomeWireSuccess(t *testing.T) {
 	for _, raw := range []string{"", "broken", "1001tail", "0", "4294967295"} {
 		t.Run(raw, func(t *testing.T) {
-			persist.CloseGlobal()
+			if err := persist.CloseGlobal(); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { persist.CloseGlobal() })
+			t.Cleanup(func() {
+				if err := persist.CloseGlobal(); err != nil {
+					t.Error(err)
+				}
+			})
 			entry := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{
 				"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {raw},
 				"gidNumber": {"1002"}, "objectSid": {"S-1-5-21-5-7-6-1001"},
@@ -201,11 +207,17 @@ func TestInvalidIdentityCannotBecomeWireSuccess(t *testing.T) {
 }
 
 func TestWireConversionRetainsFull32BitID(t *testing.T) {
-	persist.CloseGlobal()
+	if err := persist.CloseGlobal(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { persist.CloseGlobal() })
+	t.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			t.Error(err)
+		}
+	})
 	entry := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{
 		"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {"4294967294"},
 		"gidNumber": {"65536"}, "objectSid": {"S-1-5-21-5-7-6-1001"},
