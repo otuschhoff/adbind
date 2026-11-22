@@ -78,7 +78,7 @@ func queryDial(t *testing.T, path string) net.Conn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() { closeSocketFixture(t, conn) })
 	return conn
 }
 
@@ -154,9 +154,11 @@ func TestQueryEndpointPreflightRefusesUnsafePaths(t *testing.T) {
 					t.Fatal(err)
 				}
 				foreign.SetUnlinkOnClose(false)
-				t.Cleanup(func() { foreign.Close() })
+				t.Cleanup(func() { closeSocketFixture(t, foreign) })
 				if name == "stale" {
-					foreign.Close()
+					if closeErr := foreign.Close(); closeErr != nil {
+						t.Fatal(closeErr)
+					}
 				}
 			case "regular":
 				if err := os.WriteFile(endpoints[1].Path, []byte("foreign"), 0o600); err != nil {
@@ -180,7 +182,9 @@ func TestQueryEndpointPreflightRefusesUnsafePaths(t *testing.T) {
 			}
 			before, _ := os.Lstat(endpoints[1].Path)
 			if set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil {
-				set.Stop()
+				if stopErr := set.Stop(); stopErr != nil {
+					t.Error(stopErr)
+				}
 				t.Fatal("unsafe endpoint plan was accepted")
 			}
 			if _, err := os.Lstat(endpoints[0].Path); !errors.Is(err, os.ErrNotExist) {
@@ -194,7 +198,9 @@ func TestQueryEndpointPreflightRefusesUnsafePaths(t *testing.T) {
 			}
 			if name == "foreign-active" {
 				conn := queryDial(t, endpoints[1].Path)
-				conn.Close()
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Fatal(closeErr)
+				}
 			}
 		})
 	}
@@ -209,7 +215,11 @@ func TestQueryEndpointPermissionFailureRollsBackOwnedSocket(t *testing.T) {
 	if err := os.Mkdir(parent, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(parent, 0o700) })
+	t.Cleanup(func() {
+		if chmodErr := os.Chmod(parent, 0o700); chmodErr != nil {
+			t.Error(chmodErr)
+		}
+	})
 	endpoints[1].Path = filepath.Join(parent, "query")
 	before, err := os.Stat(parent)
 	if err != nil {
@@ -217,7 +227,9 @@ func TestQueryEndpointPermissionFailureRollsBackOwnedSocket(t *testing.T) {
 	}
 	if set, prepareQueryEndpointsErr := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); prepareQueryEndpointsErr == nil || !errors.Is(prepareQueryEndpointsErr, os.ErrPermission) {
 		if set != nil {
-			set.Stop()
+			if stopErr := set.Stop(); stopErr != nil {
+				t.Error(stopErr)
+			}
 		}
 		t.Fatal("permission failure was hidden", prepareQueryEndpointsErr)
 	}
@@ -238,14 +250,23 @@ func TestQueryEndpointCleanupPreservesReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { set.Stop() })
+	stopped := false
+	t.Cleanup(func() {
+		if !stopped {
+			if stopErr := set.Stop(); stopErr != nil {
+				t.Error(stopErr)
+			}
+		}
+	})
 	if renameErr := os.Rename(endpoints[0].Path, endpoints[0].Path+".owned"); renameErr != nil {
 		t.Fatal(renameErr)
 	}
 	if writeFileErr := os.WriteFile(endpoints[0].Path, []byte("replacement"), 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
-	if stopErr := set.Stop(); stopErr == nil || !strings.Contains(stopErr.Error(), "inode replaced") {
+	stopErr := set.Stop()
+	stopped = true
+	if stopErr == nil || !strings.Contains(stopErr.Error(), "inode replaced") {
 		t.Fatal("replaced-inode diagnostic missing", stopErr)
 	}
 	body, err := os.ReadFile(endpoints[0].Path)
@@ -336,7 +357,7 @@ func TestQueryEndpointActivationValidationAndOwnership(t *testing.T) {
 			}
 
 			listener.SetUnlinkOnClose(false)
-			t.Cleanup(func() { listener.Close() })
+			t.Cleanup(func() { closeSocketFixture(t, listener) })
 			if chmodErr := os.Chmod(endpoints[0].Path, 0o600); chmodErr != nil {
 				t.Fatal(chmodErr)
 			}
@@ -375,7 +396,9 @@ func TestQueryEndpointActivationValidationAndOwnership(t *testing.T) {
 					t.Fatal(stopEndpointsErr)
 				}
 			} else if err == nil {
-				set.Stop()
+				if stopErr := set.Stop(); stopErr != nil {
+					t.Error(stopErr)
+				}
 				t.Fatal("invalid activation accepted")
 			}
 			if _, err := os.Lstat(originalPath); err != nil {

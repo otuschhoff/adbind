@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -40,10 +41,25 @@ func TestLinuxActivationExecHelper(t *testing.T) {
 }
 
 type linuxProcess struct {
-	cmd    *exec.Cmd
-	done   chan struct{}
-	err    error
-	output string
+	cmd      *exec.Cmd
+	done     chan struct{}
+	err      error
+	closeErr error
+	output   string
+}
+
+func closeLinuxFixture(t testing.TB, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+func closeLinuxSocketFixture(t testing.TB, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Error(err)
+	}
 }
 
 func launchLinuxProcess(t testing.TB, binary string, args []string, activation *os.File, count string) *linuxProcess {
@@ -85,26 +101,33 @@ func launchLinuxProcessAs(t testing.TB, binary string, args []string, activation
 	cmd.Stdout, cmd.Stderr = output, output
 	process := &linuxProcess{cmd: cmd, done: make(chan struct{}), output: path}
 	if err := cmd.Start(); err != nil {
-		output.Close()
+		closeLinuxFixture(t, output)
 		t.Fatal(err)
 	}
 	go func() {
 		process.err = cmd.Wait()
-		output.Close()
+		process.closeErr = output.Close()
 		close(process.done)
 	}()
 	t.Cleanup(func() {
 		select {
 		case <-process.done:
 		default:
-			cmd.Process.Signal(syscall.SIGTERM)
+			if signalErr := cmd.Process.Signal(syscall.SIGTERM); signalErr != nil && !errors.Is(signalErr, os.ErrProcessDone) {
+				t.Error(signalErr)
+			}
 			select {
 			case <-process.done:
 			case <-time.After(5 * time.Second):
-				cmd.Process.Kill()
+				if killErr := cmd.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+					t.Error(killErr)
+				}
 				<-process.done
 				t.Error("daemon required forced cleanup")
 			}
+		}
+		if process.closeErr != nil {
+			t.Error(process.closeErr)
 		}
 		if t.Failed() {
 			body, _ := os.ReadFile(path)
@@ -252,11 +275,11 @@ func TestLinuxFixturePairedPortsUnderPressure(t *testing.T) {
 				t.Fatal("reservation namespaces disagree")
 			}
 			if duplicate, err := net.ListenPacket("udp4", tcp.Addr().String()); err == nil {
-				duplicate.Close()
+				closeLinuxFixture(t, duplicate)
 				t.Fatal("paired fixture did not retain UDP ownership")
 			}
 			if duplicate, err := net.Listen("tcp4", tcp.Addr().String()); err == nil {
-				duplicate.Close()
+				closeLinuxFixture(t, duplicate)
 				t.Fatal("paired fixture did not retain TCP ownership")
 			}
 		})
@@ -288,7 +311,7 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 				if err != nil {
 					return linuxRuntimeSnapshot{}
 				}
-				defer response.Body.Close()
+				defer closeLinuxFixture(t, response.Body)
 				var status struct {
 					Runtime linuxRuntimeSnapshot `json:"runtime"`
 				}
@@ -311,7 +334,9 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				response.Body.Close()
+				if closeErr := response.Body.Close(); closeErr != nil {
+					t.Fatal(closeErr)
+				}
 				if response.StatusCode != route.code {
 					t.Fatal("incorrect health endpoint", route.path, response.StatusCode)
 				}
@@ -329,14 +354,16 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 				if err := connection.UnauthenticatedBind(""); err != nil {
 					t.Fatal("shipped LDAP boundary unavailable", err)
 				}
-				connection.Close()
+				closeLinuxFixture(t, connection)
 			}
 			duplicate := launchLinuxProcess(t, binary, args, nil, "")
 			duplicate.rejects(t, "instance is already owned")
 			if err := os.WriteFile(path, append(body, []byte("logging: {max_queue_events: 23}\n")...), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			process.cmd.Process.Signal(syscall.SIGHUP)
+			if signalErr := process.cmd.Process.Signal(syscall.SIGHUP); signalErr != nil {
+				t.Fatal(signalErr)
+			}
 			waitLinux(t, func() bool { return strings.Contains(metrics().ReloadError, "restart required") }, "SIGHUP static-policy refusal")
 			if metrics().Generation != 1 {
 				t.Fatal("failed reload replaced outage generation")
@@ -371,12 +398,12 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer listener.Close()
+		defer closeLinuxFixture(t, listener)
 		file, err := listener.File()
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer file.Close()
+		defer closeLinuxFixture(t, file)
 		state := filepath.Join(filepath.Dir(path), "state")
 		args := []string{"--config", path, "--state-directory", state}
 		invalid := launchLinuxProcess(t, binary, args, file, "2")
@@ -390,7 +417,7 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		connection.Close()
+		closeLinuxFixture(t, connection)
 		process.stop(t, syscall.SIGTERM)
 		if _, lstatErr := os.Lstat(cfg.SocketPath); lstatErr != nil {
 			t.Fatal("daemon unlinked unit-owned socket", lstatErr)
@@ -406,12 +433,12 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer tcp.Close()
+		defer closeLinuxFixture(t, tcp)
 		tcpFile, err := tcp.File()
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer tcpFile.Close()
+		defer closeLinuxFixture(t, tcpFile)
 		wrongType := launchLinuxProcess(t, binary, args, tcpFile, "1")
 		wrongType.rejects(t, "Unix stream socket")
 	})

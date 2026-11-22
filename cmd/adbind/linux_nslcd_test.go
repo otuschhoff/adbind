@@ -103,7 +103,7 @@ func TestLinuxNSLCDPublicQueriesStatusAndCrossFamilyAdmission(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { conn.Close() })
+		t.Cleanup(func() { closeLinuxSocketFixture(t, conn) })
 		if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +121,7 @@ func TestLinuxNSLCDPublicQueriesStatusAndCrossFamilyAdmission(t *testing.T) {
 	if backend.Calls.Load() != 0 || hosts.Load() != 0 {
 		t.Fatal("admission rejection performed provider work")
 	}
-	held.Close()
+	closeLinuxSocketFixture(t, held)
 	waitLinux(t, func() bool { return engine.observation().Admission.ReservedBytes == 0 }, "nslcd abandoned framing drain")
 	for _, action := range []uint32{0x80001, 0x40006, 0x50001, 0x80008, 0x40008, 0xb0008, 0x70008, 0x60001} {
 		conn := dial(socket)
@@ -142,7 +142,7 @@ func TestLinuxNSLCDPublicQueriesStatusAndCrossFamilyAdmission(t *testing.T) {
 			t.Fatal(err)
 		}
 		reply, err := io.ReadAll(conn)
-		conn.Close()
+		closeLinuxSocketFixture(t, conn)
 		if err != nil || len(reply) <= 12 || binary.BigEndian.Uint32(reply) != 2 || binary.BigEndian.Uint32(reply[4:]) != action ||
 			binary.BigEndian.Uint32(reply[len(reply)-4:]) != 2 {
 			t.Fatal("daemon did not dispatch bounded nslcd stream", action, reply, err)

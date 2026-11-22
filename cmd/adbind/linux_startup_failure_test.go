@@ -85,13 +85,13 @@ func TestLinuxPartialStartupRollsBackOwnedResources(t *testing.T) {
 						if err != nil {
 							t.Fatalf("failed startup retained TCP %s: %v", address, err)
 						}
-						listener.Close()
+						closeLinuxFixture(t, listener)
 					} else {
 						listener, err := net.ListenPacket("udp", address)
 						if err != nil {
 							t.Fatalf("failed startup retained UDP %s: %v", address, err)
 						}
-						listener.Close()
+						closeLinuxFixture(t, listener)
 					}
 				}
 			}
@@ -104,7 +104,7 @@ func TestLinuxPartialStartupRollsBackOwnedResources(t *testing.T) {
 				if err != nil {
 					t.Fatalf("failed startup retained winbind socket: %v", err)
 				}
-				listener.Close()
+				closeLinuxFixture(t, listener)
 			}
 		})
 	}
@@ -116,7 +116,11 @@ func TestLinuxRejectedStartupPreservesForeignPersistenceOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer persist.CloseGlobal()
+	defer func() {
+		if closeErr := persist.CloseGlobal(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	engine, err := startLinuxEngine(t.Context(), cfg, linuxRuntimeOptions{
 		StateDirectory: filepath.Join(privateFixtureDirectory(t), "instance"),
 		Source: func(context.Context) (reconfigure.Snapshot, error) {

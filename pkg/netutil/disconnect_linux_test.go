@@ -2,11 +2,20 @@ package netutil
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func closeDisconnectFixture(t *testing.T, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Error(err)
+	}
+}
 
 func TestQueryConnectionDetectsFullCloseButPreservesHalfClose(t *testing.T) {
 	for _, half := range []bool{false, true} {
@@ -17,17 +26,17 @@ func TestQueryConnectionDetectsFullCloseButPreservesHalfClose(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			defer listener.Close()
+			defer closeDisconnectFixture(t, listener)
 			client, err := net.DialUnix("unix", nil, address)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer client.Close()
+			defer closeDisconnectFixture(t, client)
 			server, err := listener.AcceptUnix()
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer server.Close()
+			defer closeDisconnectFixture(t, server)
 			ctx, stop, err := QueryConnectionContext(t.Context(), server)
 			if err != nil {
 				t.Fatal(err)
@@ -80,7 +89,7 @@ func TestQueryConnectionStopDoesNotWaitForPoll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer closeDisconnectFixture(t, listener)
 	var elapsed time.Duration
 	for range 20 {
 		client, err := net.DialUnix("unix", nil, address)
@@ -89,14 +98,14 @@ func TestQueryConnectionStopDoesNotWaitForPoll(t *testing.T) {
 		}
 		server, err := listener.AcceptUnix()
 		if err != nil {
-			client.Close()
+			closeDisconnectFixture(t, client)
 			t.Fatal(err)
 		}
 		parent, cancel := context.WithCancel(t.Context())
 		ctx, stop, err := QueryConnectionContext(parent, server)
 		if err != nil {
-			client.Close()
-			server.Close()
+			closeDisconnectFixture(t, client)
+			closeDisconnectFixture(t, server)
 			cancel()
 			t.Fatal(err)
 		}
@@ -110,8 +119,8 @@ func TestQueryConnectionStopDoesNotWaitForPoll(t *testing.T) {
 		if err := stop(); err != nil || ctx.Err() != context.Canceled {
 			t.Error("monitor stop was not idempotent", err, ctx.Err())
 		}
-		client.Close()
-		server.Close()
+		closeDisconnectFixture(t, client)
+		closeDisconnectFixture(t, server)
 	}
 	if elapsed >= 500*time.Millisecond {
 		t.Fatalf("twenty canceled monitors retained their polling delay: %s", elapsed)

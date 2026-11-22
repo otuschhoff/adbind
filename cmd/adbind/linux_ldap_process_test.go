@@ -116,7 +116,11 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 					if httpClientGetErr != nil {
 						return linuxRuntimeSnapshot{}
 					}
-					defer response.Body.Close()
+					defer func() {
+						if closeErr := response.Body.Close(); closeErr != nil {
+							t.Error(closeErr)
+						}
+					}()
 					var status struct {
 						Runtime linuxRuntimeSnapshot `json:"runtime"`
 					}
@@ -129,7 +133,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				var conn *ldap.Conn
 				waitLinux(t, func() bool {
 					if conn != nil {
-						conn.Close()
+						closeLinuxFixture(t, conn)
 					}
 					conn, err = ldap.DialURL("ldap://" + address)
 					if err != nil {
@@ -140,7 +144,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 						0, 1, false, "(objectClass=*)", []string{"cn"}, nil))
 					return err == nil
 				}, "shipped protected machine directory")
-				conn.Close()
+				closeLinuxFixture(t, conn)
 				initialScans := 1
 				if protection == "gss_seal" && winbind {
 					initialScans = 2
@@ -162,7 +166,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 					t.Fatal("connect after initial metadata scans", err)
 				}
 				conn.SetTimeout(time.Second)
-				defer conn.Close()
+				defer closeLinuxFixture(t, conn)
 				if protection == "gss_seal" {
 					if upstream.SealMachines.Load() == 0 || upstream.SealedReads.Load() == 0 {
 						t.Fatal("machine Search was not encrypted with GSS")

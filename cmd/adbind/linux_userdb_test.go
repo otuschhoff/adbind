@@ -71,7 +71,7 @@ func TestLinuxUserDBPublicProviderStatusAndCrossFamilyAdmission(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { conn.Close() })
+		t.Cleanup(func() { closeLinuxSocketFixture(t, conn) })
 		if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +89,7 @@ func TestLinuxUserDBPublicProviderStatusAndCrossFamilyAdmission(t *testing.T) {
 	if backend.Calls.Load() != 0 {
 		t.Fatal("admission rejection borrowed identity source")
 	}
-	held.Close()
+	closeLinuxSocketFixture(t, held)
 	waitLinux(t, func() bool { return engine.observation().Admission.ReservedBytes == 0 }, "abandoned userdb framing drain")
 	conn := dial(socket)
 	reader := bufio.NewReader(conn)
@@ -132,7 +132,7 @@ func TestLinuxUserDBPublicProviderStatusAndCrossFamilyAdmission(t *testing.T) {
 			}
 		}
 	}
-	conn.Close()
+	closeLinuxSocketFixture(t, conn)
 	waitLinux(t, func() bool { return engine.observation().Admission.ReservedBytes == 0 }, "persistent userdb peer drain")
 	closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
