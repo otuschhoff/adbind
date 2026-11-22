@@ -321,7 +321,7 @@ func TestCollisionDecoderAndInventoryLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer closeAutomountFixture(t, f)
 	count := MaxInspectionEntries
 	if err := inspectDropIns(t.Context(), f, &count); !errors.Is(err, ErrLimit) {
 		t.Fatal("exact inventory resource threshold not enforced", err)

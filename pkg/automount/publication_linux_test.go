@@ -117,7 +117,7 @@ func TestPublisherLifecycleNoopCloseAndSourceSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer p.Close()
+	defer closeAutomountFixture(t, p)
 	assertPublished(t, p, g)
 	// A source-only change commits ownership identity without touching units.
 	next := *g
@@ -168,7 +168,7 @@ func TestPublisherReplaceRemoveAndCrashRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer p.Close()
+			defer closeAutomountFixture(t, p)
 			tx, err = p.Recover(t.Context())
 			if err != nil || tx == nil {
 				t.Fatal("pending transaction lost", err)

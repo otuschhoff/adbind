@@ -164,6 +164,20 @@ variable `gomoddirectives` reports are excluded and no per-file analyzer count
 increased. LDAP proxy normal and race suites and vet pass; Windows tests
 cross-compile but were not run natively. No live AD operations were performed.
 The wider lint backlog and baseline DNS contract failure remain open.
+The automount safety batch removes **58 Linux and 34 Windows source analyzer
+occurrences**, short of the requested approximately 200. Linux reductions
+comprise 34 `nilaway`, 12 `errcheck`, 11 `forcetypeassert` and one `gosec`
+G104; Windows reductions comprise 34 `nilaway`. Analyzer and platform
+inventories overlap and are not independent defect counts. Configuration is
+snapshotted before its availability is checked, missing parsed mount records
+fail explicitly, and test fixtures check paging inputs, bus types and close
+errors. New controls cover nil or disabled live policy, a missing mount record
+and malformed paging controls and cookies. Source totals fall from 4,583 to
+4,525 on Linux and from 3,882 to 3,848 on Windows; variable `gomoddirectives`
+reports are excluded and no per-file analyzer count increased. Automount normal
+and race suites and vet pass; Windows tests cross-compile but were not run
+natively. No live AD operations were performed. The wider lint backlog and
+baseline DNS contract failure remain open.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

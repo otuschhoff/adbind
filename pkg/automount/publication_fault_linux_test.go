@@ -56,7 +56,7 @@ func TestPublisherEveryBootstrapBoundary(t *testing.T) {
 				}
 				return
 			}
-			defer p.Close()
+			defer closeAutomountFixture(t, p)
 			state, err := p.State(t.Context())
 			if err != nil || state.Serial != 0 || state.Pending {
 				t.Fatal("bootstrap falsely committed state", point, state, err)
@@ -122,7 +122,7 @@ func TestPublisherEveryNativeFixtureBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer p.Close()
+			defer closeAutomountFixture(t, p)
 			tx, err = p.Recover(t.Context())
 			if err != nil {
 				t.Fatal("fixture fault lost recovery journal", err)
@@ -204,7 +204,7 @@ func TestPublisherEveryPersistenceBoundaryRecovery(t *testing.T) {
 					if err != nil {
 						t.Fatal("restart rejected recoverable state:", point, err)
 					}
-					defer reopened.Close()
+					defer closeAutomountFixture(t, reopened)
 					pending, err := reopened.Recover(t.Context())
 					if err != nil {
 						t.Fatal("recovery discovery failed:", point, err)
@@ -278,7 +278,7 @@ func TestPublisherRollbackFailureRetainsJournalAndPriorInodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer p.Close()
+	defer closeAutomountFixture(t, p)
 	tx, err = p.Recover(t.Context())
 	if err != nil || tx == nil {
 		t.Fatal("failed recovery journal lost", err)
@@ -312,7 +312,7 @@ func TestPublisherVerificationFailureAndCrashBeforeVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer p.Close()
+	defer closeAutomountFixture(t, p)
 	tx, err = p.Recover(t.Context())
 	if err != nil || tx == nil {
 		t.Fatal(err)

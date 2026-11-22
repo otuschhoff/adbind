@@ -66,10 +66,10 @@ type Compiler struct {
 // verifier. Additional protected paths cover the active configuration file and
 // alternate instance state. Compilation never traverses a target mountpoint.
 func NewCompiler(cfg *config.Config, verifier CredentialsVerifier, protectedPaths ...string) (*Compiler, error) {
+	cfg = cfg.Snapshot()
 	if cfg == nil {
 		return nil, errors.New("automount compilation requires configuration")
 	}
-	cfg = cfg.Snapshot()
 	if err := cfg.ValidatePlan(); err != nil {
 		return nil, err
 	}
@@ -327,6 +327,9 @@ func (c *Compiler) effectiveOptions(ctx context.Context, dn string, options []Op
 }
 
 func (c *Compiler) mount(ctx context.Context, entry Entry, record *MountRecord, inherited []Option) (Mount, error) {
+	if record == nil {
+		return Mount{}, sourceFailure(entry.DN, ErrSchema)
+	}
 	options := append(slices.Clone(inherited), record.Options...)
 	m := Mount{MountTimeout: c.policy.MountTimeout, IdleTimeout: c.policy.IdleTimeout}
 	var err error

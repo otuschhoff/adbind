@@ -470,7 +470,7 @@ func TestLifecycleRestartAndRecoveryReloadFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer closeAutomountFixture(t, r)
 	h.fail["reload"] = errors.New("recovery reload unavailable")
 	if _, err := r.Recover(t.Context()); !errors.Is(err, ErrRecoveryRequired) || r.publisher.pending == nil {
 		t.Fatal("recovery reload falsely acknowledged", err)

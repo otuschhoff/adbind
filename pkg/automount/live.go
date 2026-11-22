@@ -31,10 +31,10 @@ func (s *liveMachineSession) Search(ctx context.Context, r *ldap.SearchRequest) 
 // ReadLiveGeneration uses isolated protected machine authentication, without
 // starting listeners, persistent caches, discovery owners or host integration.
 func ReadLiveGeneration(ctx context.Context, cfg *config.Config, protectedPaths ...string) (*Generation, error) {
+	cfg = cfg.Snapshot()
 	if cfg == nil || !cfg.AutomountSyncEnabled() {
 		return nil, errors.New("live automount plan requires enabled policy")
 	}
-	cfg = cfg.Snapshot()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}

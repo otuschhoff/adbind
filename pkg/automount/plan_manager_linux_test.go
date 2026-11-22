@@ -19,7 +19,7 @@ func TestPlanManagerWireNeverSubscribesLoadsOrMutates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer manager.Close()
+	defer closeAutomountFixture(t, manager)
 	if _, inspectErr := manager.Inspect(t.Context()); inspectErr != nil {
 		t.Fatal(inspectErr)
 	}
