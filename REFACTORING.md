@@ -2732,6 +2732,11 @@ function types and continue to ignore the legacy DNS arguments.
 The `internal/testcert` batch cleared five documentation findings on Linux
 and Windows amd64. Certificate generation and trust behavior did not change.
 
+The `pkg/domaininfo` batch removed eight source lint findings. Metadata
+mapping failures now identify the failed lookup stage while preserving
+typed causes. Synthetic tests check the cause and search count for each
+updated error path; LDAP requests and successful results are unchanged.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

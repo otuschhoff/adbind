@@ -1,3 +1,4 @@
+// Package domaininfo reads Active Directory domain and forest metadata over LDAP.
 package domaininfo
 
 import (
@@ -60,11 +61,11 @@ func (d *DomainInfo) GetNetBIOSName() (string, error) {
 
 	defaultNC, err := ldapattr.SingleAttribute(rootEntry, "defaultNamingContext")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read default naming context from root DSE: %w", err)
 	}
 	configNC, err := ldapattr.SingleAttribute(rootEntry, "configurationNamingContext")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read configuration naming context from root DSE: %w", err)
 	}
 
 	partitionsDN := "CN=Partitions," + configNC
@@ -83,9 +84,13 @@ func (d *DomainInfo) GetNetBIOSName() (string, error) {
 	}
 	entry, err := ldapattr.EntryFromResult(partitionsRes, "crossRef")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read partitions search result: %w", err)
 	}
-	return ldapattr.SingleAttribute(entry, "nETBIOSName")
+	name, err := ldapattr.SingleAttribute(entry, "nETBIOSName")
+	if err != nil {
+		return "", fmt.Errorf("read NetBIOS name from partitions cross-reference: %w", err)
+	}
+	return name, nil
 }
 
 // GetDomainGUID retrieves the objectGUID for the domain.
@@ -117,11 +122,11 @@ func (d *DomainInfo) GetDomainGUID(baseDNOverride string) (string, error) {
 	}
 	entry, err := ldapattr.EntryFromResult(result, "objectGUID")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read domain GUID search result: %w", err)
 	}
 	guidRaw, err := ldapattr.SingleAttribute(entry, "objectGUID")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read domain GUID attribute: %w", err)
 	}
 	guid := ldapattr.FormatGUID([]byte(guidRaw))
 	if guid == "" {
@@ -140,7 +145,7 @@ func (d *DomainInfo) GetForestName() (string, error) {
 
 	rootNC, err := ldapattr.SingleAttribute(rootEntry, "rootDomainNamingContext")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read forest naming context from root DSE: %w", err)
 	}
 	forest := DNToDomain(rootNC)
 	if forest == "" {
