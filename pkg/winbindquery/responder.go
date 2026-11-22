@@ -301,6 +301,9 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 		if err != nil {
 			return nil, nil, err
 		}
+		if user == nil {
+			return nil, nil, queryError(identityquery.InvalidMapping, "user lookup returned no identity")
+		}
 		if domainErr := checkDomain(ctx, service, request.Domain, user.Domain); domainErr != nil {
 			return nil, nil, domainErr
 		}
@@ -320,6 +323,9 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 		}
 		if err != nil {
 			return nil, nil, err
+		}
+		if group == nil {
+			return nil, nil, queryError(identityquery.InvalidMapping, "group lookup returned no identity")
 		}
 		if domainErr := checkDomain(ctx, service, request.Domain, group.Domain); domainErr != nil {
 			return nil, nil, domainErr

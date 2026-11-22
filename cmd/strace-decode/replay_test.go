@@ -30,7 +30,9 @@ func TestReplayRejectsInvalidResponseLength(t *testing.T) {
 			_, _ = server.Write(header)
 		}()
 		body, err := readWinbindResponse(client)
-		client.Close()
+		if closeErr := client.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
 		if err == nil || body != nil {
 			t.Fatalf("invalid declared length %d accepted: bytes=%d err=%v", length, len(body), err)
 		}
@@ -64,7 +66,9 @@ func TestReplayResponseBoundsAndTruncation(t *testing.T) {
 			done <- nil
 		}()
 		got, err := readWinbindResponse(client)
-		client.Close()
+		if closeErr := client.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("size %d: bytes=%d err=%v", size, len(got), err)
 		}
@@ -80,7 +84,9 @@ func TestReplayResponseBoundsAndTruncation(t *testing.T) {
 			_, _ = server.Write(replayFrame(16)[:size])
 		}()
 		got, err := readWinbindResponse(client)
-		client.Close()
+		if closeErr := client.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
 		if err == nil || got != nil {
 			t.Fatalf("truncated at %d accepted: bytes=%d err=%v", size, len(got), err)
 		}
@@ -106,8 +112,14 @@ func TestReplayCancellationAndStalls(t *testing.T) {
 		for _, cancelEarly := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/cancel=%v", stage, cancelEarly), func(t *testing.T) {
 				client, server := net.Pipe()
-				defer client.Close()
-				defer server.Close()
+				t.Cleanup(func() {
+					if err := client.Close(); err != nil {
+						t.Error(err)
+					}
+					if err := server.Close(); err != nil {
+						t.Error(err)
+					}
+				})
 				raw := makeRequestWithCmdAndUser(25, "synthetic")
 				started := make(chan struct{})
 				finished := make(chan struct{})
@@ -144,8 +156,12 @@ func TestReplayCancellationAndStalls(t *testing.T) {
 				if !errors.Is(err, expected) || time.Since(start) > 2*time.Second {
 					t.Fatalf("bounded %s: elapsed=%s err=%v", stage, time.Since(start), err)
 				}
-				client.Close()
-				server.Close()
+				if err := client.Close(); err != nil {
+					t.Error(err)
+				}
+				if err := server.Close(); err != nil {
+					t.Error(err)
+				}
 				<-finished
 			})
 		}
@@ -164,7 +180,11 @@ func captureReplayOutput(t *testing.T, action func() error) (string, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer output.Close()
+	defer func() {
+		if closeErr := output.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	original := os.Stdout
 	os.Stdout = output
 	defer func() { os.Stdout = original }()
@@ -309,7 +329,11 @@ func TestReplayCLIUsesOnlyExplicitPrivateSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() {
+		if closeErr := listener.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	if deadlineErr := listener.SetDeadline(time.Now().Add(3 * time.Second)); deadlineErr != nil {
 		t.Fatal(deadlineErr)
 	}

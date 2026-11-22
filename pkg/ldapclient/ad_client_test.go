@@ -111,8 +111,7 @@ func replyToSiteServerSearch(peer net.Conn) error {
 	if _, err := peer.Write(entryMessage.Bytes()); err != nil {
 		return err
 	}
-	writeTestLDAPResult(peer, id, ldap.ApplicationSearchResultDone, 0)
-	return nil
+	return writeTestLDAPResult(peer, id, ldap.ApplicationSearchResultDone, 0)
 }
 
 func TestPasswordAuthenticationRequiresTLS(t *testing.T) {
@@ -140,8 +139,14 @@ func TestSearchCancellationLeavesSharedLDAPConnectionUsable(t *testing.T) {
 	left, right := net.Pipe()
 	conn := ldap.NewConn(left, false)
 	conn.Start()
-	defer conn.Close()
-	defer right.Close()
+	t.Cleanup(func() {
+		if closeErr := right.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	entered := make(chan struct{})
 	serverDone := make(chan error, 1)
 	go func() {
@@ -593,7 +598,11 @@ func TestAuthBindTLSVerification(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { listener.Close() })
+			t.Cleanup(func() {
+				if closeErr := listener.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			})
 			bound := make(chan bool, 1)
 			go func() {
 				wasBound := false
@@ -602,8 +611,15 @@ func TestAuthBindTLSVerification(t *testing.T) {
 				if acceptErr != nil {
 					return
 				}
-				defer raw.Close()
-				raw.SetDeadline(time.Now().Add(5 * time.Second))
+				defer func() {
+					if closeErr := raw.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+						t.Error(closeErr)
+					}
+				}()
+				if deadlineErr := raw.SetDeadline(time.Now().Add(5 * time.Second)); deadlineErr != nil {
+					t.Error(deadlineErr)
+					return
+				}
 				request, readErr := ber.ReadPacket(raw)
 				if readErr != nil || len(request.Children) < 2 || request.Children[1].Tag != ldap.ApplicationExtendedRequest {
 					return
@@ -612,7 +628,10 @@ func TestAuthBindTLSVerification(t *testing.T) {
 				if scenario == "refused" {
 					resultCode = 53
 				}
-				writeTestLDAPResult(raw, request.Children[0].Value.(int64), ldap.ApplicationExtendedResponse, resultCode)
+				if writeErr := writeTestLDAPResult(raw, request.Children[0].Value.(int64), ldap.ApplicationExtendedResponse, resultCode); writeErr != nil {
+					t.Error(writeErr)
+					return
+				}
 				if scenario == "refused" {
 					return
 				}
@@ -628,7 +647,9 @@ func TestAuthBindTLSVerification(t *testing.T) {
 				if scenario == "wrong-password" {
 					resultCode = ldap.LDAPResultInvalidCredentials
 				}
-				writeTestLDAPResult(secure, request.Children[0].Value.(int64), ldap.ApplicationBindResponse, resultCode)
+				if writeErr := writeTestLDAPResult(secure, request.Children[0].Value.(int64), ldap.ApplicationBindResponse, resultCode); writeErr != nil {
+					t.Error(writeErr)
+				}
 			}()
 			if scenario == "wrong-host" {
 				host = "other.example.test"
@@ -639,7 +660,11 @@ func TestAuthBindTLSVerification(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer conn.Close()
+				defer func() {
+					if closeErr := conn.Close(); closeErr != nil {
+						t.Error(closeErr)
+					}
+				}()
 				state, ok := conn.TLSConnectionState()
 				if !ok || !state.HandshakeComplete || len(state.VerifiedChains) == 0 {
 					t.Fatal("connection lacks verified TLS")
@@ -662,7 +687,7 @@ func TestAuthBindTLSVerification(t *testing.T) {
 	}
 }
 
-func writeTestLDAPResult(conn net.Conn, messageID int64, tag ber.Tag, code int64) {
+func writeTestLDAPResult(conn net.Conn, messageID int64, tag ber.Tag, code int64) error {
 	packet := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
 	packet.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, messageID, ""))
 	result := ber.Encode(ber.ClassApplication, ber.TypeConstructed, tag, nil, "")
@@ -670,7 +695,8 @@ func writeTestLDAPResult(conn net.Conn, messageID int64, tag ber.Tag, code int64
 	result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
 	result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
 	packet.AppendChild(result)
-	conn.Write(packet.Bytes())
+	_, err := conn.Write(packet.Bytes())
+	return err
 }
 
 // TestEntryToUserInfo tests the entryToUserInfo helper method

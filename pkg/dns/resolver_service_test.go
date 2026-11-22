@@ -25,7 +25,11 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			tcp, udp := nettest.ListenPair(t)
 			var workers sync.WaitGroup
-			t.Cleanup(func() { tcp.Close(); udp.Close(); workers.Wait() })
+			t.Cleanup(func() {
+				closeDNSFixture(t, tcp)
+				closeDNSFixture(t, udp)
+				workers.Wait()
+			})
 			reply := func(request dnsmessage.Message, truncated bool) []byte {
 				message := dnsmessage.Message{Header: dnsmessage.Header{ID: request.Header.ID, Response: true, Authoritative: true, Truncated: truncated}, Questions: request.Questions, Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 4}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 9}}}}}
 				if scenario == "wrong-id" {
@@ -47,7 +51,9 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 					return
 				}
 				packet := reply(request, true)
-				udp.WriteTo(packet[:len(packet)-2], address)
+				if n, writeErr := udp.WriteTo(packet[:len(packet)-2], address); writeErr != nil || n != len(packet)-2 {
+					t.Errorf("write truncated UDP reply: wrote %d bytes: %v", n, writeErr)
+				}
 			}()
 			go func() {
 				defer workers.Done()
@@ -55,8 +61,11 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 				if err != nil {
 					return
 				}
-				defer connection.Close()
-				connection.SetDeadline(time.Now().Add(2 * time.Second))
+				defer closeDNSFixture(t, connection)
+				if deadlineErr := connection.SetDeadline(time.Now().Add(2 * time.Second)); deadlineErr != nil {
+					t.Error(deadlineErr)
+					return
+				}
 				var length [2]byte
 				if _, err := io.ReadFull(connection, length[:]); err != nil {
 					return
@@ -71,7 +80,10 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 				}
 				packet := reply(request, scenario == "truncated-tcp")
 				binary.BigEndian.PutUint16(length[:], uint16(len(packet)))
-				connection.Write(append(length[:], packet...))
+				framed := append(length[:], packet...)
+				if n, writeErr := connection.Write(framed); writeErr != nil || n != len(framed) {
+					t.Errorf("write TCP reply: wrote %d of %d bytes: %v", n, len(framed), writeErr)
+				}
 			}()
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
@@ -103,7 +115,7 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer closeDNSFixture(t, store)
 	cache = newWireCache(store)
 	cache.now = func() time.Time { return now.Add(3 * time.Second) }
 	if reply, found := cache.get(key); !found || reply == nil || len(reply.Answers) == 0 || reply.Answers[0].Header.TTL != 27 {
@@ -181,7 +193,7 @@ func TestZeroDelayFallbackStillResolves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	defer closeDNSFixture(t, service)
 	tiers := fallbackTestTiers{NewServerTierManager(0), []string{"127.0.0.1:1"}, []string{service.udpConn.LocalAddr().String()}}
 	resolver := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -204,7 +216,7 @@ func TestSERVFAILFeedbackAndRecoveryAreNotNegativeCached(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	defer closeDNSFixture(t, service)
 	prior := getTopologyDNSProvider()
 	outcomes := make(chan error, 4)
 	SetTopologyDNSProvider(outcomeDNSProvider{outcomes})
@@ -501,9 +513,9 @@ func TestResolverServiceTCPDeadlineAndSuccess(t *testing.T) {
 func TestResolverServiceUnreadResponseExpires(t *testing.T) {
 	service := &ResolverService{resolver: &stubResolver{}, work: netutil.NewWork(netutil.Limits{IOTimeout: 20 * time.Millisecond})}
 	left, right := net.Pipe()
-	defer right.Close()
+	defer closeDNSFixture(t, right)
 	done := make(chan struct{})
-	go func() { defer close(done); defer left.Close(); service.handleTCPConnection(left) }()
+	go func() { defer close(done); defer closeDNSFixture(t, left); service.handleTCPConnection(left) }()
 	query := makeQuery(t, "example.com.", dnsmessage.TypeA)
 	frame := make([]byte, 2+len(query))
 	binary.BigEndian.PutUint16(frame, uint16(len(query)))
@@ -528,9 +540,9 @@ func TestResolverServiceUnreadResponseExpires(t *testing.T) {
 func TestResolverServiceRejectsOverloadBeforeFrame(t *testing.T) {
 	service := &ResolverService{work: netutil.NewWork(netutil.Limits{MaxBytes: 1})}
 	left, right := net.Pipe()
-	defer right.Close()
+	defer closeDNSFixture(t, right)
 	done := make(chan struct{})
-	go func() { defer close(done); defer left.Close(); service.handleTCPConnection(left) }()
+	go func() { defer close(done); defer closeDNSFixture(t, left); service.handleTCPConnection(left) }()
 	select {
 	case <-done:
 	case <-time.After(time.Second):

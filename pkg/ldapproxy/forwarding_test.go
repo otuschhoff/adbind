@@ -85,7 +85,9 @@ func TestWirePagingPinsDCConnectionQueryAndGeneration(t *testing.T) {
 	other := dial(t, address)
 	_, err = other.Search(request)
 	assertCode(t, err, 53)
-	other.Close()
+	if closeErr := other.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	request.Filter = "(cn=changed)"
 	_, err = client.Search(request)
 	assertCode(t, err, 53)
@@ -226,13 +228,13 @@ func TestWiredBackendAbandonRebindAndDeadlineJoin(t *testing.T) {
 			case "abandon":
 				op := ber.Encode(ber.ClassApplication, ber.TypePrimitive, 16, nil, "abandon")
 				op.Data.Write([]byte{1})
-				conn.Write(envelope(2, op).Bytes())
+				writeWire(t, conn, envelope(2, op).Bytes())
 			case "rebind":
 				op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 0, nil, "bind")
 				op.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, 2, 3, "version"))
 				op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, 4, "user", "name"))
 				op.AppendChild(ber.NewString(ber.ClassContext, ber.TypePrimitive, 0, "synthetic", "password"))
-				conn.Write(envelope(2, op).Bytes())
+				writeWire(t, conn, envelope(2, op).Bytes())
 				reply(t, conn, 2, 52)
 			case "deadline":
 				reply(t, conn, 1, 3)
@@ -242,7 +244,9 @@ func TestWiredBackendAbandonRebindAndDeadlineJoin(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("cancellation did not join the wired producer")
 			}
-			conn.SetReadDeadline(time.Now().Add(30 * time.Millisecond))
+			if deadlineErr := conn.SetReadDeadline(time.Now().Add(30 * time.Millisecond)); deadlineErr != nil {
+				t.Fatal(deadlineErr)
+			}
 			var output [1]byte
 			if n, err := conn.Read(output[:]); n != 0 || err == nil {
 				t.Fatal("canceled or partial wired result leaked")

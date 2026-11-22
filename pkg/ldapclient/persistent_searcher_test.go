@@ -165,7 +165,9 @@ func servePersistentTestSearch(conn net.Conn, referrals, memberNames []string) e
 			return err
 		}
 	}
-	writeTestLDAPResult(conn, messageID, ldap.ApplicationSearchResultDone, ldap.LDAPResultSuccess)
+	if err := writeTestLDAPResult(conn, messageID, ldap.ApplicationSearchResultDone, ldap.LDAPResultSuccess); err != nil {
+		return err
+	}
 	if _, err := ber.ReadPacket(conn); errors.Is(err, io.EOF) {
 		return nil
 	} else if err != nil {

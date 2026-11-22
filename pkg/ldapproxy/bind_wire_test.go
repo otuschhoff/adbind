@@ -159,7 +159,11 @@ func TestWireBindAbandonDisconnectAndRebindFenceLateVerdicts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer raw.Close()
+			t.Cleanup(func() {
+				if closeErr := raw.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+					t.Error(closeErr)
+				}
+			})
 			// Build a simple Bind without relying on a synchronous client API.
 			message := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
 			message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, int64(1), ""))
@@ -178,12 +182,14 @@ func TestWireBindAbandonDisconnectAndRebindFenceLateVerdicts(t *testing.T) {
 			}
 			switch action {
 			case "disconnect":
-				raw.Close()
+				if closeErr := raw.Close(); closeErr != nil {
+					t.Fatal(closeErr)
+				}
 			case "abandon":
 				abandon := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
 				abandon.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, int64(2), ""))
 				abandon.AppendChild(ber.NewInteger(ber.ClassApplication, ber.TypePrimitive, ldap.ApplicationAbandonRequest, int64(1), ""))
-				raw.Write(abandon.Bytes())
+				writeWire(t, raw, abandon.Bytes())
 			case "rebind":
 				message.Children[0].Value = int64(2)
 				message.Children[0] = ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, int64(2), "")
@@ -197,8 +203,10 @@ func TestWireBindAbandonDisconnectAndRebindFenceLateVerdicts(t *testing.T) {
 					anonymous.AppendChild(field)
 				}
 				rebind.AppendChild(anonymous)
-				raw.Write(rebind.Bytes())
-				raw.SetReadDeadline(time.Now().Add(time.Second))
+				writeWire(t, raw, rebind.Bytes())
+				if deadlineErr := raw.SetReadDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+					t.Fatal(deadlineErr)
+				}
 				response, err := ber.ReadPacket(raw)
 				if err != nil || response.Children[0].Value != int64(2) || response.Children[1].Children[0].Value != int64(0) {
 					t.Fatal("new Bind did not fence old verdict", response, err)
@@ -206,7 +214,9 @@ func TestWireBindAbandonDisconnectAndRebindFenceLateVerdicts(t *testing.T) {
 			}
 			waitCache(t, func() bool { return backend.AuthSnapshot().Active == 0 && session.releases.Load() == 1 })
 			if action != "disconnect" {
-				raw.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+				if deadlineErr := raw.SetReadDeadline(time.Now().Add(50 * time.Millisecond)); deadlineErr != nil {
+					t.Fatal(deadlineErr)
+				}
 				if packet, err := ber.ReadPacket(raw); err == nil {
 					t.Fatal("late or duplicate Bind verdict", packet)
 				}

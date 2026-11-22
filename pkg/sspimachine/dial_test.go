@@ -169,6 +169,9 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 		if err != nil {
 			return err
 		}
+		if request == nil {
+			return errors.New("LDAP decoder returned no request")
+		}
 		expected := 2
 		if query == 1 {
 			expected = 3
@@ -242,7 +245,14 @@ func TestSSPIMachineLDAPTLSAndSealedTransport(t *testing.T) {
 					source.session.closeErr = cleanup
 				}
 				local, remote := net.Pipe()
-				t.Cleanup(func() { local.Close(); remote.Close() })
+				t.Cleanup(func() {
+					if err := local.Close(); err != nil {
+						t.Error(err)
+					}
+					if err := remote.Close(); err != nil {
+						t.Error(err)
+					}
+				})
 				if err := remote.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
 					t.Fatal(err)
 				}
@@ -303,9 +313,17 @@ func TestSSPIMachineBindFailuresNeverExposeConnection(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			opts, source := fakeMachine(t)
 			local, remote := net.Pipe()
-			defer local.Close()
-			defer remote.Close()
-			remote.SetDeadline(time.Now().Add(3 * time.Second))
+			t.Cleanup(func() {
+				if err := local.Close(); err != nil {
+					t.Error(err)
+				}
+				if err := remote.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			if err := remote.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
 			done := make(chan error, 1)
 			go func() { done <- serveFakeMachine(remote, source, "gss_seal", failure) }()
 			conn, raw, err := dialWithFactory(t.Context(), opts, "ldap://dc.example.test", nil, &pipeDialer{conn: local}, true,

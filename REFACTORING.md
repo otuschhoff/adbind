@@ -88,6 +88,18 @@ Linux and 4,272 to 4,146 Windows; the Linux raw difference includes variable
 `gomoddirectives` reports. No other per-file analyzer count increased. Native
 Windows execution and live AD operations were not performed. The lint backlog
 and baseline DNS contract failure remain open.
+The next cleanup removes **217 Linux and 165 Windows source analyzer
+occurrences**: respectively 129 / 88 `errcheck`, 68 / 58 `gosec`, 19 / 18
+`nilaway`, and one `revive` on each target. Overlapping analyzers and platform
+inventories are not independent defects. The work checks fixture I/O,
+cleanup and bounded conversions, and rejects nil POSIX identity results in
+native Winbind. Affected-package normal and race tests, vet, and Windows test
+cross-compilation pass; Windows tests were not run natively. Uncapped raw
+inventories fall from 5,150 to 4,933 on Linux and 4,146 to 3,982 on Windows;
+the existing local SDK replacement causes variable `gomoddirectives`
+reporting, excluded from source counts. No per-file analyzer count increased.
+The broader lint backlog and baseline DNS contract failure remain open; no
+live AD operations were performed.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

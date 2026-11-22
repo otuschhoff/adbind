@@ -202,7 +202,7 @@ func TestFrozenQueryProfileSourceAndNativeABI(t *testing.T) {
 				layout.MaxExtra != 128*1024 || layout.Offsets["WINBINDD_GR.gr_mem_ofs"] != 520 {
 				t.Fatalf("unexpected independent C layout: %+v", layout)
 			}
-			data, extra, found := NativeRequestLayout(uint32(layout.Sizes["struct winbindd_request"]))
+			data, extra, found := NativeRequestLayout(fixtureUint32(t, layout.Sizes["struct winbindd_request"]))
 			if !found || data != layout.Offsets["struct winbindd_request.data"] || extra != layout.Offsets["struct winbindd_request.extra_len"] {
 				t.Fatalf("native registry disagrees with source probe: %d/%d/%v, %+v", data, extra, found, layout)
 			}
@@ -221,7 +221,7 @@ func TestFrozenQueryProfileSourceAndNativeABI(t *testing.T) {
 			}
 			packet, err := hex.DecodeString(layout.VersionPacket)
 			if err != nil || len(packet) != layout.Sizes["struct winbindd_request"] ||
-				binary.LittleEndian.Uint32(packet[:4]) != uint32(len(packet)) || !bytes.Equal(packet[4:], make([]byte, len(packet)-4)) {
+				binary.LittleEndian.Uint32(packet[:4]) != fixtureUint32(t, len(packet)) || !bytes.Equal(packet[4:], make([]byte, len(packet)-4)) {
 				t.Fatal("independent version-query fixture is not deterministic and padding-zeroed")
 			}
 			if layout.Interface == 32 {

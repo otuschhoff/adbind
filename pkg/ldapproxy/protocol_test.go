@@ -134,8 +134,8 @@ func TestAbandonAndFailedRebindCancelOldOperations(t *testing.T) {
 			if err := conn.SetReadDeadline(time.Now().Add(30 * time.Millisecond)); err != nil {
 				t.Fatal(err)
 			}
-			var byte [1]byte
-			if n, err := conn.Read(byte[:]); n != 0 || err == nil {
+			var data [1]byte
+			if n, err := conn.Read(data[:]); n != 0 || err == nil {
 				t.Fatal("abandoned/old-identity operation emitted a response")
 			}
 		})
@@ -172,10 +172,14 @@ func TestOversizedAndMalformedFramesNeverReachBackend(t *testing.T) {
 	address := fixture(t, server)
 	for _, invalid := range [][]byte{{0x30, 0x84, 0, 16, 0, 0}, {0x30, 0x84, 255, 255, 255, 255}, {0x30, 0x80}, {0x30, 0x85, 0, 0, 0, 0, 1}, {0x31, 1, 0}, {0x30, 3, 2, 1, 0}} {
 		conn := rawDial(t, address)
-		conn.Write(invalid)
+		writeWire(t, conn, invalid)
 		var output [256]byte
-		conn.Read(output[:])
-		conn.Close()
+		if _, readErr := conn.Read(output[:]); readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, net.ErrClosed) {
+			t.Fatalf("malformed frame response: %v", readErr)
+		}
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
 	}
 	if calls.Load() != 0 {
 		t.Fatal("malformed or oversized frames reached a directory backend")
@@ -203,7 +207,7 @@ func TestFilterComplexityAndAdmissionAreBounded(t *testing.T) {
 	}
 	server.limits.MaxBytes = bufferCredit - 1
 	conn := rawDial(t, fixture(t, server))
-	conn.Write(wireSearch(t, 1))
+	writeWire(t, conn, wireSearch(t, 1))
 	var output [1]byte
 	if _, err := conn.Read(output[:]); err == nil {
 		t.Fatal("connection admitted without frame memory credit")

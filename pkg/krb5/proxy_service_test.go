@@ -197,7 +197,7 @@ func TestForwardContextCancelsHungKDC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer closeProxyFixture(t, listener)
 	entered := make(chan struct{})
 	drained := make(chan struct{})
 	go func() {
@@ -206,7 +206,7 @@ func TestForwardContextCancelsHungKDC(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer closeProxyFixture(t, conn)
 		if _, frameErr := readTCPFrame(bufio.NewReader(conn)); frameErr != nil {
 			t.Errorf("read upstream request: %v", frameErr)
 			return
@@ -261,8 +261,8 @@ func (transport *observedKDCTransport) RoundTrip(request *http.Request) (*http.R
 
 func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
 	listener, udp := nettest.ListenPair(t)
-	defer listener.Close()
-	defer udp.Close()
+	defer closeProxyFixture(t, listener)
+	defer closeProxyFixture(t, udp)
 	reply := messages.NewKRBError(types.PrincipalName{NameType: 2, NameString: []string{"krbtgt", "EXAMPLE.COM"}},
 		"EXAMPLE.COM", errorcode.KRB_ERR_RESPONSE_TOO_BIG, "synthetic TCP fallback")
 	response, err := reply.Marshal()
@@ -271,7 +271,10 @@ func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
 	}
 	udpResult := make(chan error, 1)
 	go func() {
-		udp.SetReadDeadline(time.Now().Add(time.Second))
+		if deadlineErr := udp.SetReadDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+			udpResult <- deadlineErr
+			return
+		}
 		payload := make([]byte, 65535)
 		count, remote, err := udp.ReadFromUDP(payload)
 		if err == nil {
@@ -295,11 +298,19 @@ func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
-		readTCPFrame(bufio.NewReader(conn))
+		defer closeProxyFixture(t, conn)
+		if _, frameErr := readTCPFrame(bufio.NewReader(conn)); frameErr != nil {
+			t.Errorf("read upstream request: %v", frameErr)
+			return
+		}
 		close(entered)
-		conn.SetReadDeadline(time.Now().Add(time.Second))
-		conn.Read(make([]byte, 1))
+		if deadlineErr := conn.SetReadDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+			t.Errorf("set upstream read deadline: %v", deadlineErr)
+			return
+		}
+		if _, readErr := conn.Read(make([]byte, 1)); !errors.Is(readErr, io.EOF) {
+			t.Errorf("upstream read after cancellation: %v", readErr)
+		}
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -350,10 +361,12 @@ func TestProxyTCPUnreadResponseExpires(t *testing.T) {
 		return []byte{1}, "EXAMPLE.COM", "AS-REQ", nil
 	}}
 	left, right := net.Pipe()
-	defer right.Close()
+	defer closeProxyFixture(t, right)
 	done := make(chan struct{})
-	go func() { defer close(done); defer left.Close(); service.handleTCPConnection(left) }()
-	right.SetWriteDeadline(time.Now().Add(time.Second))
+	go func() { defer close(done); defer closeProxyFixture(t, left); service.handleTCPConnection(left) }()
+	if deadlineErr := right.SetWriteDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+		t.Fatal(deadlineErr)
+	}
 	if err := writeTCPFrame(right, []byte{1}); err != nil {
 		t.Fatal(err)
 	}
@@ -371,9 +384,9 @@ func TestProxyTCPUnreadResponseExpires(t *testing.T) {
 func TestProxyRejectsByteOverloadBeforeFrame(t *testing.T) {
 	service := &ProxyService{work: netutil.NewWork(netutil.Limits{MaxBytes: 1})}
 	left, right := net.Pipe()
-	defer right.Close()
+	defer closeProxyFixture(t, right)
 	done := make(chan struct{})
-	go func() { defer close(done); defer left.Close(); service.handleTCPConnection(left) }()
+	go func() { defer close(done); defer closeProxyFixture(t, left); service.handleTCPConnection(left) }()
 	select {
 	case <-done:
 	case <-time.After(time.Second):
