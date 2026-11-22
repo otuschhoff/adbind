@@ -144,7 +144,7 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 
 	entries, err := client.SearchWithPaging(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("page through directory users: %w", err)
 	}
 	if len(entries) == 0 {
 		return nil, nil
@@ -454,7 +454,7 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 
 	entries, err := client.SearchWithPaging(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("page through directory groups: %w", err)
 	}
 	if len(entries) == 0 {
 		return nil, nil
@@ -482,7 +482,7 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 
 		group, err := ldapattr.EntryToGroupInfo(entry)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode directory group during enumeration: %w", err)
 		}
 		if strings.TrimSpace(group.Name) == "" {
 			continue

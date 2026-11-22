@@ -92,7 +92,9 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 		t.Fatal(err)
 	}
 	address := listener.Addr().String()
-	listener.Close()
+	if closeErr := listener.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	endpoint, err := first.StartEndpointWithHandler(t.Context(), listeners.Endpoint{
 		Service: "ldap",
 		Address: mustAddrPort(t, address), Transport: "tcp", Enabled: true,
@@ -109,7 +111,11 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() {
+		if err := client.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	client.SetTimeout(time.Second)
 	if err := client.UnauthenticatedBind(""); err != nil {
 		t.Fatal(err)

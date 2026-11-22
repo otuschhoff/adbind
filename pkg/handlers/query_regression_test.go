@@ -36,6 +36,9 @@ func TestProductionNativeCoreQueriesAcrossExistingVersions(t *testing.T) {
 					t.Fatal(err)
 				}
 				response, err := h.HandleRequestContext(t.Context(), request)
+				if response == nil {
+					t.Fatalf("native v%d returned no response: %v", version, err)
+				}
 				if target == "FOREIGN\\alice" {
 					if response.Result != protocol.WINBINDD_ERROR || identityquery.CodeOf(err) != identityquery.InvalidRequest {
 						t.Fatalf("native v%d lost domain: %+v %v", version, response, err)
@@ -64,6 +67,9 @@ func TestProductionLookupNameSeparateDomainCannotBecomeClientTagFallback(t *test
 		copy(req.CommandData, selector)
 		copy(req.CommandData[256:], "alice")
 		response, err := h.handleLookupName(req)
+		if response == nil {
+			t.Fatalf("selector %q returned no response: %v", selector, err)
+		}
 		if selector == "EXAMPLE" {
 			if err != nil || response.Result != protocol.WINBINDD_OK || protocol.ExtractString(response.Data[:256]) != "S-1-5-21-5-7-6-1001" {
 				t.Fatalf("valid separate domain rejected: %+v %v", response, err)
@@ -84,7 +90,7 @@ func TestProductionGroupCannotDropAnUnresolvedMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	response, err := h.handleGetGrGid(&protocol.WinbinddRequest{GID: 2002})
-	if response.Result != protocol.WINBINDD_ERROR || len(response.ExtraData) != 0 || identityquery.CodeOf(err) != identityquery.Unavailable {
+	if response == nil || response.Result != protocol.WINBINDD_ERROR || len(response.ExtraData) != 0 || identityquery.CodeOf(err) != identityquery.Unavailable {
 		t.Fatalf("unresolved member became partial success: %+v %v", response, err)
 	}
 }

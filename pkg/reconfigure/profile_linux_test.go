@@ -23,7 +23,11 @@ func TestLegacyReconcilerRejectsOptionalLinuxPolicyBeforePreparing(t *testing.T)
 		calls++
 		return Candidate{}, errors.New("must not prepare an optional runtime")
 	})
-	defer manager.Close(context.Background())
+	defer func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	source := func(context.Context) (Snapshot, error) { return Snapshot{Config: cfg}, nil }
 	if err := manager.Reload(context.Background(), source, false); !errors.Is(err, config.ErrLinuxProxyRuntimeUnavailable) || calls != 0 {
 		t.Fatal("legacy reload attempted to prepare an optional runtime", err, calls)
@@ -50,7 +54,9 @@ func TestReconcilerRoutesAutomountOnlyToSharedRuntime(t *testing.T) {
 		})
 		source := func(context.Context) (Snapshot, error) { return Snapshot{Config: cfg}, nil }
 		err := manager.Reload(t.Context(), source, false)
-		manager.Close(context.Background())
+		if closeErr := manager.Close(context.Background()); closeErr != nil {
+			t.Fatal(closeErr)
+		}
 		if index == 0 && (calls != 0 || err == nil || !strings.Contains(err.Error(), "shared Linux runtime")) ||
 			index == 1 && (calls != 1 || !errors.Is(err, failure)) {
 			t.Fatal("reload did not preserve legacy/runtime input gates", err, calls)

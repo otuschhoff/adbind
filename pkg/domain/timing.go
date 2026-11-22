@@ -95,7 +95,7 @@ func (d *Domain) GetUserTimed(name string) (*ldapattr.UserInfo, CallDurations, e
 // cache lookup and any LDAP fallback separately.
 func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDurations, error) {
 	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
-		return nil, CallDurations{}, err
+		return nil, CallDurations{}, fmt.Errorf("validate numeric user lookup: %w", err)
 	}
 	start := time.Now()
 	user, found, err := d.cachedUser("uidNumber", strconv.FormatUint(uint64(uid), 10))
@@ -122,7 +122,7 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 // cache lookup and any LDAP fallback separately.
 func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurations, error) {
 	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
-		return nil, CallDurations{}, err
+		return nil, CallDurations{}, fmt.Errorf("validate numeric group lookup: %w", err)
 	}
 	start := time.Now()
 	group, found, err := d.cachedGroup("gidNumber", strconv.FormatUint(uint64(gid), 10))
@@ -183,10 +183,10 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	}
 	user, entryErr := ldapattr.SingleEntry(users, "sAMAccountName")
 	if entryErr != nil {
-		return nil, true, entryErr
+		return nil, true, fmt.Errorf("select cached user for group lookup: %w", entryErr)
 	}
 	if rangeErr := ldapattr.RejectRangedAttributes(user, memberAttribute); rangeErr != nil {
-		return nil, true, rangeErr
+		return nil, true, fmt.Errorf("check cached user membership completeness: %w", rangeErr)
 	}
 	memberOf := user.GetEqualFoldAttributeValues(memberAttribute)
 	if memberOf == nil {
@@ -218,7 +218,7 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 		}
 		entry := recordToEntry(rec)
 		if rangeErr := ldapattr.RejectRangedAttributes(entry, "groupType", "gidNumber"); rangeErr != nil {
-			return nil, true, rangeErr
+			return nil, true, fmt.Errorf("check cached group attribute completeness: %w", rangeErr)
 		}
 		securityEnabled, err := cachedMembershipGroupType(entry)
 		if err != nil {
@@ -233,7 +233,7 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 			continue
 		}
 		if err != nil {
-			return nil, true, err
+			return nil, true, fmt.Errorf("read GID from cached membership: %w", err)
 		}
 		if other, exists := seen[gid]; exists {
 			if !other.EqualFold(memberDNs[i]) {
@@ -249,7 +249,7 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 			return nil, false, nil
 		}
 		if err := ldapattr.SameIdentity(entry, mapped, "gidNumber"); err != nil {
-			return nil, true, err
+			return nil, true, fmt.Errorf("verify cached membership GID mapping: %w", err)
 		}
 		seen[gid] = memberDNs[i]
 		gids = append(gids, gid)
@@ -283,7 +283,11 @@ func cachedMembershipGroupType(entry *ldap.Entry) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("read cached membership group type: %w", err)
 	}
-	return ldapattr.GroupTypeSecurityEnabled(value)
+	enabled, err := ldapattr.GroupTypeSecurityEnabled(value)
+	if err != nil {
+		return enabled, fmt.Errorf("decode cached group's security flag: %w", err)
+	}
+	return enabled, nil
 }

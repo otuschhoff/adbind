@@ -15,7 +15,11 @@ func TestPersistentSRVCache_HydratesEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	defer store.Close()
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close: %v", closeErr)
+		}
+	}()
 
 	cache := NewPersistentCache(store, time.Hour, false)
 	records := []*net.SRV{{Target: "dc1.example.com.", Port: 389, Priority: 0, Weight: 100}}
@@ -49,7 +53,11 @@ func TestPersistentHostCache_HydratesNegative(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	defer store.Close()
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 
 	hostCache := NewPersistentHostCache(store, time.Hour, false)
 	hostCache.SetNegative("missing.example.com", 5*time.Minute)

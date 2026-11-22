@@ -98,7 +98,7 @@ func isSecurityEnabledGroupType(raw string) bool { return ldapattr.IsSecurityEna
 func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate user lookup SID: %w", err)
 	}
 	if user, found, err := d.cachedUser("objectSid", canonical); found || err != nil {
 		return user, err
@@ -112,7 +112,7 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 func (d *Domain) GetUserSIDsBySID(sid string) ([]string, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate membership lookup SID: %w", err)
 	}
 	return withLDAPFailover(d, "user SID expansion", canonical, func(client *ldapclient.ADClient) ([]string, error) {
 		return client.GetUserSIDsBySID(canonical)
@@ -123,7 +123,7 @@ func (d *Domain) GetUserSIDsBySID(sid string) ([]string, error) {
 func (d *Domain) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate alias lookup SID: %w", err)
 	}
 	return withLDAPFailover(d, "user alias SID expansion", canonical, func(client *ldapclient.ADClient) ([]string, error) {
 		return client.GetUserAliasSIDsBySID(canonical)
@@ -170,11 +170,11 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 	if len(entries) != 0 {
 		entry, err := ldapattr.SingleEntry(entries, "sAMAccountName")
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("select cached computer account: %w", err)
 		}
 		sid, err := ldapattr.EntrySID(entry)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("decode cached computer SID: %w", err)
 		}
 		if err := check(); err != nil {
 			return "", err
@@ -207,7 +207,7 @@ func (d *Domain) cachedAccount(attribute, value string) (*ldap.Entry, bool, erro
 	}
 	entry, err := ldapattr.SingleEntry(entries, attribute)
 	if err != nil {
-		return nil, true, err
+		return nil, true, fmt.Errorf("select cached account: %w", err)
 	}
 	name, err := ldapattr.SingleAttribute(entry, "sAMAccountName")
 	if err != nil || strings.TrimSpace(name) == "" {
@@ -218,7 +218,7 @@ func (d *Domain) cachedAccount(attribute, value string) (*ldap.Entry, bool, erro
 	}
 	sid, err := ldapattr.EntrySID(entry)
 	if err != nil {
-		return nil, true, err
+		return nil, true, fmt.Errorf("decode cached account SID: %w", err)
 	}
 	reverseAttribute, reverseValue := "objectSid", sid
 	if attribute == "objectSid" {
@@ -233,7 +233,7 @@ func (d *Domain) cachedAccount(attribute, value string) (*ldap.Entry, bool, erro
 		err = ldapattr.SameIdentity(entry, reverse, reverseAttribute)
 	}
 	if err != nil {
-		return nil, true, err
+		return nil, true, fmt.Errorf("verify reverse account mapping: %w", err)
 	}
 	if err := check(); err != nil {
 		return nil, true, err
@@ -261,7 +261,7 @@ func (d *Domain) LookupSID(sid string) (string, int, error) {
 	}
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
-		return "", 0, err
+		return "", 0, fmt.Errorf("validate SID for account name lookup: %w", err)
 	}
 	if entry, found, cacheErr := d.cachedAccount("objectSid", canonical); cacheErr != nil {
 		return "", 0, cacheErr
@@ -310,14 +310,18 @@ func recordSIDString(rec ldapcache.ObjectRecord) string {
 func (d *Domain) SIDToUID(sid string) (uint32, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("validate SID for UID mapping: %w", err)
 	}
 	entry, found, err := d.cachedMappedEntry("user", "objectSid", canonical)
 	if err != nil {
 		return 0, err
 	}
 	if found {
-		return ldapattr.POSIXID(entry, "uidNumber")
+		uid, err := ldapattr.POSIXID(entry, "uidNumber")
+		if err != nil {
+			return uid, fmt.Errorf("decode UID from cached SID mapping: %w", err)
+		}
+		return uid, nil
 	}
 	return withLDAPFailover(d, "SID UID lookup", canonical, func(client *ldapclient.ADClient) (uint32, error) {
 		return client.SIDToUID(canonical)
@@ -328,14 +332,18 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 func (d *Domain) SIDToGID(sid string) (uint32, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("validate SID for GID mapping: %w", err)
 	}
 	entry, found, err := d.cachedMappedEntry("group", "objectSid", canonical)
 	if err != nil {
 		return 0, err
 	}
 	if found {
-		return ldapattr.POSIXID(entry, "gidNumber")
+		gid, err := ldapattr.POSIXID(entry, "gidNumber")
+		if err != nil {
+			return gid, fmt.Errorf("decode GID from cached SID mapping: %w", err)
+		}
+		return gid, nil
 	}
 	return withLDAPFailover(d, "SID GID lookup", canonical, func(client *ldapclient.ADClient) (uint32, error) {
 		return client.SIDToGID(canonical)
@@ -345,14 +353,18 @@ func (d *Domain) SIDToGID(sid string) (uint32, error) {
 // UIDToSID resolves a valid POSIX UID to the SID of the user with that uidNumber.
 func (d *Domain) UIDToSID(uid uint32) (string, error) {
 	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
-		return "", err
+		return "", fmt.Errorf("validate UID for SID mapping: %w", err)
 	}
 	entry, found, err := d.cachedMappedEntry("user", "uidNumber", strconv.FormatUint(uint64(uid), 10))
 	if err != nil {
 		return "", err
 	}
 	if found {
-		return ldapattr.EntrySID(entry)
+		sid, err := ldapattr.EntrySID(entry)
+		if err != nil {
+			return sid, fmt.Errorf("decode SID from cached UID mapping: %w", err)
+		}
+		return sid, nil
 	}
 	return withLDAPFailover(d, "UID SID lookup", fmt.Sprint(uid), func(client *ldapclient.ADClient) (string, error) {
 		return client.UIDToSID(uid)
@@ -362,14 +374,18 @@ func (d *Domain) UIDToSID(uid uint32) (string, error) {
 // GIDToSID resolves a valid POSIX GID to the SID of the group with that gidNumber.
 func (d *Domain) GIDToSID(gid uint32) (string, error) {
 	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
-		return "", err
+		return "", fmt.Errorf("validate GID for SID mapping: %w", err)
 	}
 	entry, found, err := d.cachedMappedEntry("group", "gidNumber", strconv.FormatUint(uint64(gid), 10))
 	if err != nil {
 		return "", err
 	}
 	if found {
-		return ldapattr.EntrySID(entry)
+		sid, err := ldapattr.EntrySID(entry)
+		if err != nil {
+			return sid, fmt.Errorf("decode SID from cached GID mapping: %w", err)
+		}
+		return sid, nil
 	}
 	return withLDAPFailover(d, "GID SID lookup", fmt.Sprint(gid), func(client *ldapclient.ADClient) (string, error) {
 		return client.GIDToSID(gid)

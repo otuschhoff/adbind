@@ -73,7 +73,7 @@ func TestQueryConnectionDetectsFullCloseButPreservesHalfClose(t *testing.T) {
 			}
 			select {
 			case <-ctx.Done():
-				if context.Cause(ctx) != net.ErrClosed {
+				if !errors.Is(context.Cause(ctx), net.ErrClosed) {
 					t.Fatal(context.Cause(ctx))
 				}
 			case <-time.After(time.Second):

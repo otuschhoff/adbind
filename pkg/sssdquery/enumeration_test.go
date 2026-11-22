@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -22,12 +23,16 @@ func TestSSSDEnumerationEOFIsNotRequestFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn, client := net.Pipe()
-	defer client.Close()
+	defer func() {
+		if err := client.Close(); err != nil {
+			t.Errorf("close enumeration test client: %v", err)
+		}
+	}()
 	done := make(chan error, 1)
 	before := stats.Requests()[0]
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go func() { defer conn.Close(); done <- r.Serve(ctx, conn) }()
+	go func() { done <- errors.Join(r.Serve(ctx, conn), conn.Close()) }()
 	for _, command := range []uint32{0x13, 0x14, 0x14} {
 		var body []byte
 		if command == 0x14 {
@@ -49,7 +54,9 @@ func TestSSSDEnumerationEOFIsNotRequestFailure(t *testing.T) {
 		}
 	}
 	cancel()
-	client.Close()
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

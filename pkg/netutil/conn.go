@@ -13,7 +13,10 @@ import (
 // for the close to finish. A successful stop leaves closing to the caller.
 func CloseOnCancel(ctx context.Context, closer io.Closer) func() bool {
 	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { defer close(done); closer.Close() })
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		closer.Close()
+	})
 	var once sync.Once
 	var stopped bool
 	return func() bool {
@@ -38,7 +41,7 @@ type WriteDeadlineConn struct {
 func (conn *WriteDeadlineConn) Write(payload []byte) (int, error) {
 	conn.mu.Lock()
 	defer conn.mu.Unlock()
-	if err := conn.Conn.SetWriteDeadline(time.Now().Add(conn.Timeout)); err != nil {
+	if err := conn.SetWriteDeadline(time.Now().Add(conn.Timeout)); err != nil {
 		return 0, err
 	}
 	return conn.Conn.Write(payload)

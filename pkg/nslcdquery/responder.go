@@ -47,14 +47,14 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netutil.Limits, options Options) (*Responder, error) {
 	profile, err := protocol.NSLCDProfileByID(profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select nslcd responder profile: %w", err)
 	}
 	if borrow == nil {
 		return nil, errors.New("nslcd requires a read-only generation provider")
 	}
 	limits, err = netutil.ChildLimits(limits, netutil.Limits{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure nslcd responder limits: %w", err)
 	}
 	r := &Responder{profile: profile, borrow: borrow, limits: limits, options: options}
 	if limits.MaxBytes < r.ConnectionReservation() {
@@ -106,7 +106,7 @@ func (r *Responder) enabled(command string) bool {
 func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	profile, err := protocol.NSLCDProfileByID(profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select nslcd capability profile: %w", err)
 	}
 	r := Responder{options: options}
 	var result []string
@@ -126,13 +126,13 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	}
 	ctx, stopMonitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
-		return err
+		return fmt.Errorf("monitor nslcd connection: %w", err)
 	}
 	defer func() { serveErr = errors.Join(serveErr, stopMonitor()) }()
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer stop()
 	if deadlineErr := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); deadlineErr != nil {
-		return deadlineErr
+		return fmt.Errorf("set nslcd request read deadline: %w", deadlineErr)
 	}
 	request, err := r.profile.ReadRequest(conn)
 	if err != nil {
@@ -166,7 +166,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 		return err
 	}
 	if err := conn.SetWriteDeadline(deadline); err != nil {
-		return err
+		return fmt.Errorf("set nslcd reply write deadline: %w", err)
 	}
 	if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
 		if requestCtx.Err() != nil {

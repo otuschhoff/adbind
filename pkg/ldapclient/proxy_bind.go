@@ -12,6 +12,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
@@ -55,7 +56,11 @@ func (s *ProxyUserSession) Current() bool {
 func (s *ProxyUserSession) Close() {
 	s.once.Do(func() {
 		s.closed.Store(true)
-		s.connection.Close()
+		if err := s.connection.Close(); err != nil {
+			// The session is already retired; preserve the idempotent API while
+			// keeping close failures visible to the bounded logger.
+			logging.Warnf("Failed to close proxy user LDAP session")
+		}
 	})
 }
 

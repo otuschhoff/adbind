@@ -76,7 +76,11 @@ func TestLiveADSealedReadOnly(t *testing.T) {
 			if err != nil {
 				t.Fatal("live confidentiality negotiation failed", err)
 			}
-			defer conn.Close()
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Errorf("close: %v", closeErr)
+				}
+			}()
 			service.Close()
 			root := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false, "(objectClass=*)", []string{"defaultNamingContext"}, nil)
 			found, err := conn.Search(root)

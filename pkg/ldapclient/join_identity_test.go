@@ -70,7 +70,11 @@ func TestJoinedIdentityProtectedReadRejectsChangedAuthority(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Errorf("close LDAP connection: %v", closeErr)
+				}
+			}()
 			err = verifyJoinedIdentity(ctx, conn, identity)
 			if (err == nil) != (kind == "matching") || server.PlainOperations.Load() != 0 {
 				t.Fatal("protected changed/missing identity was accepted", err)

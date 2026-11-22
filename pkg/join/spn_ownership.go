@@ -22,6 +22,7 @@ func beginSPNTransaction(ctx context.Context, operation string, resolved *joined
 	if os.Geteuid() != 0 {
 		return nil, errors.New("SPN mutation requires root for controlled recoverable keytab publication")
 	}
+
 	path, err := filepath.Abs(resolved.KeytabPath)
 	if err != nil {
 		return nil, err

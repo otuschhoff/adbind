@@ -50,7 +50,7 @@ type Service struct {
 }
 
 var (
-	defaultService *Service
+	defaultService = new(Service)
 	serviceOnce    sync.Once
 )
 
@@ -148,7 +148,7 @@ func (s *Service) GetGSSAPIClientContext(ctx context.Context, desiredSPN string)
 	}
 	cfg, ok := s.getClientConfig()
 	if !ok {
-		return nil, fmt.Errorf("Kerberos service client config not set")
+		return nil, fmt.Errorf("kerberos service client config not set")
 	}
 	lease, _, err := s.AcquireClient(ctx, cfg, "", false)
 	if err != nil {
@@ -203,7 +203,7 @@ func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool)
 // AcquireClient returns a bounded lease for a configured Kerberos client.
 func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string, replaceKDC bool) (*ClientLease, bool, error) {
 	if ctx == nil {
-		return nil, false, fmt.Errorf("Kerberos context is nil")
+		return nil, false, fmt.Errorf("kerberos context is nil")
 	}
 	ctx, finish := s.operationContext(ctx)
 	defer finish()
@@ -215,7 +215,7 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 	}
 	cache, ok := s.cache.(*memoryClientCache)
 	if !ok {
-		return nil, false, fmt.Errorf("Kerberos service requires a managed client cache")
+		return nil, false, fmt.Errorf("kerberos service requires a managed client cache")
 	}
 	s.mu.Lock()
 	readGeneration := s.credentialGeneration
@@ -385,7 +385,7 @@ func (s *Service) operationContext(ctx context.Context) (context.Context, func()
 func (s *Service) borrowClient(value *client.Client) (*ClientLease, error) {
 	cache, ok := s.cache.(*memoryClientCache)
 	if !ok || value == nil {
-		return nil, fmt.Errorf("Kerberos client unavailable")
+		return nil, fmt.Errorf("kerberos client unavailable")
 	}
 	return cache.borrowExisting(value)
 }
@@ -506,7 +506,7 @@ func (s *Service) EnsureRealmKDC(realm, kdcAddr string, _ bool) {
 	defer lease.Release()
 	_ = lease.Use(s.requestContext(), func(value *client.Client) error {
 		if len(value.Config.Realms) >= 64 {
-			return fmt.Errorf("Kerberos realm capacity exhausted")
+			return fmt.Errorf("kerberos realm capacity exhausted")
 		}
 		ensureRealmKDCs(value.Config, realm, []string{contextKDCURL}, true)
 		return nil

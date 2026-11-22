@@ -39,14 +39,14 @@ type session struct{ negotiated bool }
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select sudo responder profile: %w", err)
 	}
 	if borrow == nil {
 		return nil, errors.New("SSSD sudo requires a read-only query generation")
 	}
 	limits, err = netutil.ChildLimits(limits, netutil.Limits{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure sudo responder limits: %w", err)
 	}
 	if limits.MaxBytes < netutil.FramedQuerySudoConnectionBytes {
 		return nil, errors.New("SSSD sudo byte budget is smaller than its connection reservation")
@@ -60,7 +60,7 @@ func (r *Responder) ConnectionReservation() int64 { return netutil.FramedQuerySu
 // Capabilities reports the SSSD sudo commands supported by profileID.
 func Capabilities(profileID string) ([]string, error) {
 	if _, err := protocol.SSSDProfileByID(profileID); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select sudo capability profile: %w", err)
 	}
 	return []string{"GET_VERSION", "SUDO_GET_SUDORULES", "SUDO_GET_DEFAULTS"}, nil
 }
@@ -165,7 +165,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 		}
 		records, queryErr := service.SudoRules(ctx, name, uid, request.Command == getDefaults)
 		if queryErr != nil {
-			return queryErr
+			return fmt.Errorf("look up sudo rules: %w", queryErr)
 		}
 		body, queryErr = encode(records)
 		return queryErr
@@ -223,7 +223,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	}
 	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
-		return err
+		return fmt.Errorf("monitor sudo connection: %w", err)
 	}
 	defer func() { serveErr = errors.Join(serveErr, monitor()) }()
 	stop := netutil.CloseOnCancel(ctx, conn)
@@ -234,7 +234,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
 				return nil
 			}
-			return err
+			return fmt.Errorf("set sudo request read deadline: %w", err)
 		}
 		request, err := r.profile.ReadRequest(conn)
 		if err != nil {
@@ -254,7 +254,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 		}
 		stats.ObserveRequest("sudo", time.Since(start), observed, observed != nil)
 		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-			return err
+			return fmt.Errorf("set sudo reply write deadline: %w", err)
 		}
 		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
 			if ctx.Err() != nil {

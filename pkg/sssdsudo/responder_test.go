@@ -207,9 +207,13 @@ func TestSudoConstructionPacketBoundsAndFailedSocketMetrics(t *testing.T) {
 		}
 	})
 	server, client := net.Pipe()
-	defer client.Close()
+	defer func() {
+		if err := client.Close(); err != nil {
+			t.Errorf("close sudo test client: %v", err)
+		}
+	}()
 	done := make(chan error, 1)
-	go func() { defer server.Close(); done <- r.Serve(t.Context(), server) }()
+	go func() { done <- errors.Join(r.Serve(t.Context(), server), server.Close()) }()
 	if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}

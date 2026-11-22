@@ -224,7 +224,11 @@ func TestStockSSSDAutofsMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(work)
+	defer func() {
+		if removeErr := os.RemoveAll(work); removeErr != nil {
+			t.Errorf("remove autofs fixture directory: %v", removeErr)
+		}
+	}()
 	binary := filepath.Join(work, "sssd-autofs.test")
 	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", binary, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOTMPDIR="+work)

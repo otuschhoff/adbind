@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"unicode/utf8"
@@ -78,14 +79,14 @@ func (r *Responder) ConnectionReservation() int64 {
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
 	profile, err := protocol.NativeWinbindProfileByID(profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select winbind responder profile: %w", err)
 	}
 	if borrow == nil {
 		return nil, errors.New("native winbind requires a read-only generation provider")
 	}
 	limits, err = netutil.ChildLimits(limits, netutil.Limits{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure winbind responder limits: %w", err)
 	}
 	if limits.MaxBytes < ConnectionBytes {
 		return nil, errors.New("native winbind byte budget is smaller than its connection reservation")
@@ -271,7 +272,7 @@ func requestName(service *identityquery.Service, request *protocol.NativeWinbind
 func nativeName(ctx context.Context, service *identityquery.Service, domain, account string) (string, error) {
 	netbios, err := service.NetbiosName(ctx, domain)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve NetBIOS domain name: %w", err)
 	}
 	return netbios + "\\" + account, nil
 }
@@ -299,7 +300,7 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 			}
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("look up winbind passwd entry: %w", err)
 		}
 		if user == nil {
 			return nil, nil, queryError(identityquery.InvalidMapping, "user lookup returned no identity")
@@ -322,7 +323,7 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 			}
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("look up winbind group entry: %w", err)
 		}
 		if group == nil {
 			return nil, nil, queryError(identityquery.InvalidMapping, "group lookup returned no identity")
@@ -339,7 +340,7 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 		}
 		membership, err := service.NativeGroups(ctx, name)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("look up winbind user groups: %w", err)
 		}
 		count := 1 + len(membership.Supplementary)
 		if count > protocol.NativeWinbindMaxExtra/4 {
@@ -394,7 +395,7 @@ func nativeGroupRecord(ctx context.Context, service *identityquery.Service, grou
 	for i, member := range group.Members {
 		user, err := service.UserByName(ctx, member)
 		if err != nil {
-			return identityquery.EnumerationRecord{}, err
+			return identityquery.EnumerationRecord{}, fmt.Errorf("resolve winbind group member: %w", err)
 		}
 		qualified, err := nativeName(ctx, service, user.Domain, user.Username)
 		if err != nil {
@@ -425,7 +426,7 @@ func checkDomain(ctx context.Context, service *identityquery.Service, selector, 
 	}
 	info, err := service.DomainInfo(ctx, selector)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve requested winbind domain: %w", err)
 	}
 	if !strings.EqualFold(info.DNSName, actual) {
 		return queryError(identityquery.InvalidRequest, "native request domain does not own result")

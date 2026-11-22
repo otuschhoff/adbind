@@ -38,14 +38,14 @@ type Responder struct {
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select SSH responder profile: %w", err)
 	}
 	if borrow == nil {
 		return nil, errors.New("SSSD SSH requires a read-only query generation")
 	}
 	limits, err = netutil.ChildLimits(limits, netutil.Limits{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure SSH responder limits: %w", err)
 	}
 	if limits.MaxBytes < netutil.FramedQuerySSHConnectionBytes {
 		return nil, errors.New("SSSD SSH byte budget is smaller than its connection reservation")
@@ -59,7 +59,7 @@ func (r *Responder) ConnectionReservation() int64 { return netutil.FramedQuerySS
 // Capabilities reports the SSH commands enabled for profileID.
 func Capabilities(profileID string, userEnabled, hostEnabled bool) ([]string, error) {
 	if _, err := protocol.SSSDProfileByID(profileID); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select SSH capability profile: %w", err)
 	}
 	result := []string{"GET_VERSION"}
 	if userEnabled {
@@ -185,7 +185,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) (
 			record, queryErr = service.SSHHostKeys(ctx, name, alias, domain)
 		}
 		if queryErr != nil {
-			return queryErr
+			return fmt.Errorf("look up SSH keys: %w", queryErr)
 		}
 		body, queryErr = encode(record)
 		return queryErr
@@ -239,7 +239,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	}
 	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
-		return err
+		return fmt.Errorf("monitor SSH responder connection: %w", err)
 	}
 	defer func() { serveErr = errors.Join(serveErr, monitor()) }()
 	stop := netutil.CloseOnCancel(ctx, conn)
@@ -249,7 +249,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
 				return nil
 			}
-			return err
+			return fmt.Errorf("set SSH request read deadline: %w", err)
 		}
 		request, err := r.profile.ReadRequest(conn)
 		if err != nil {
@@ -269,7 +269,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 		}
 		stats.ObserveRequest("ssh", time.Since(start), observed, observed != nil)
 		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-			return err
+			return fmt.Errorf("set SSH reply write deadline: %w", err)
 		}
 		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
 			if ctx.Err() != nil {

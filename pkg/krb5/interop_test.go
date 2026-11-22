@@ -172,7 +172,11 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	if err != nil {
 		t.Fatal("live LDAP dial failed", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Errorf("close: %v", closeErr)
+		}
+	}()
 	conn.SetTimeout(5 * time.Second)
 	_, bindKey, _, err := service.serviceTicket(ctx, lease, spn)
 	if err != nil {
@@ -182,7 +186,11 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	for index := range bindKey.KeyValue {
 		bindKey.KeyValue[index] = 0
 	}
-	defer adapter.DeleteSecContext()
+	defer func() {
+		if deleteErr := adapter.DeleteSecContext(); deleteErr != nil {
+			t.Errorf("delete security context: %v", deleteErr)
+		}
+	}()
 	if bindErr := conn.GSSAPIBindRequestWithAPOptions(adapter, &ldap.GSSAPIBindRequest{ServicePrincipalName: spn}, []int{flags.APOptionMutualRequired}); bindErr != nil {
 		t.Fatal("live mutual SASL bind failed", bindErr)
 	}
@@ -259,14 +267,20 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 			}
 			foreignConn, serviceTicketErr := dialLDAP(host)
 			if serviceTicketErr != nil {
-				foreignAdapter.DeleteSecContext()
+				if deleteErr := foreignAdapter.DeleteSecContext(); deleteErr != nil {
+					t.Logf("foreign security context cleanup failed: %v", deleteErr)
+				}
 				t.Logf("foreign LDAP candidate rejected: %v", serviceTicketErr)
 				continue
 			}
 			foreignConn.SetTimeout(5 * time.Second)
 			serviceTicketErr = foreignConn.GSSAPIBindRequestWithAPOptions(foreignAdapter, &ldap.GSSAPIBindRequest{ServicePrincipalName: foreignSPN}, []int{flags.APOptionMutualRequired})
-			foreignAdapter.DeleteSecContext()
-			foreignConn.Close()
+			if deleteErr := foreignAdapter.DeleteSecContext(); deleteErr != nil {
+				t.Logf("foreign security context cleanup failed: %v", deleteErr)
+			}
+			if closeErr := foreignConn.Close(); closeErr != nil {
+				t.Logf("foreign LDAP cleanup failed: %v", closeErr)
+			}
 			if serviceTicketErr != nil {
 				t.Logf("foreign mutual SASL candidate rejected: %v", serviceTicketErr)
 			} else {

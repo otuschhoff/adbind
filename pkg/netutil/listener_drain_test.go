@@ -49,7 +49,7 @@ func TestListenerDrainConcurrentClosePreservesCauses(t *testing.T) {
 			for range callers {
 				select {
 				case err := <-results:
-					if closeErr == cause {
+					if errors.Is(closeErr, cause) {
 						if !errors.Is(err, cause) {
 							t.Fatal("close cause lost", err)
 						}
@@ -61,7 +61,7 @@ func TestListenerDrainConcurrentClosePreservesCauses(t *testing.T) {
 				}
 			}
 			wantRelease := int32(1)
-			if closeErr == cause {
+			if errors.Is(closeErr, cause) {
 				wantRelease = 0
 			}
 			if closes.Load() != 1 || releases.Load() != wantRelease || !work.Admission().Stopped {

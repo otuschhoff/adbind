@@ -2,6 +2,7 @@ package nslcdquery
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -36,7 +37,7 @@ func appendGroup(ctx context.Context, service *identityquery.Service, e *encoder
 		}
 		user, err := service.UserByName(ctx, member)
 		if err != nil {
-			return err
+			return fmt.Errorf("resolve nslcd group member: %w", err)
 		}
 		e.text(qualified(user.Username, user.Domain))
 	}
@@ -55,7 +56,7 @@ func posix(ctx context.Context, service *identityquery.Service, command string, 
 			user, err = service.UserByUID(ctx, request.ID)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up nslcd passwd entry: %w", err)
 		}
 		appendUser(&e, user)
 	case "GROUP_BYNAME", "GROUP_BYGID":
@@ -67,7 +68,7 @@ func posix(ctx context.Context, service *identityquery.Service, command string, 
 			group, err = service.NativeGroupByGID(ctx, request.ID)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up nslcd group entry: %w", err)
 		}
 		if err := appendGroup(ctx, service, &e, group); err != nil {
 			return nil, err
@@ -75,7 +76,7 @@ func posix(ctx context.Context, service *identityquery.Service, command string, 
 	case "GROUP_BYMEMBER":
 		membership, err := service.NativeGroups(ctx, request.Name)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up groups for nslcd membership: %w", err)
 		}
 		if len(membership.Supplementary) >= identityquery.EnumerationMaxRecords {
 			return nil, queryError(identityquery.TooLarge, "nslcd supplementary group count exceeds budget")
@@ -85,11 +86,11 @@ func posix(ctx context.Context, service *identityquery.Service, command string, 
 		for _, gid := range gids {
 			sid, err := service.UnixIDToSID(ctx, identityquery.UnixID{Kind: identityquery.Group, Value: gid})
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("resolve membership GID to SID: %w", err)
 			}
 			account, err := service.LookupSID(ctx, sid)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("look up membership account by SID: %w", err)
 			}
 			group := &ldapattr.GroupInfo{Name: account.Name, Domain: account.Domain, GID: gid}
 			if err := appendGroup(ctx, service, &e, group); err != nil {
@@ -126,7 +127,7 @@ func (r *Responder) enumerate(ctx context.Context, service *identityquery.Servic
 		})
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open nslcd enumeration: %w", err)
 	}
 	defer lease.Close()
 	records, err := lease.Page(ctx, service, identityquery.EnumerationMaxRecords, maxBodySize)
@@ -134,7 +135,7 @@ func (r *Responder) enumerate(ctx context.Context, service *identityquery.Servic
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read nslcd enumeration page: %w", err)
 	}
 	var e encoder
 	for _, record := range records {

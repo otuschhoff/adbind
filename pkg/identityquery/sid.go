@@ -3,6 +3,7 @@ package identityquery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -41,7 +42,7 @@ func validAccount(name, sid string, kind int) error {
 		return failure(InvalidMapping, ldapattr.ErrInvalidMapping)
 	}
 	if _, err := ldapattr.CanonicalSID(sid); err != nil {
-		return err
+		return fmt.Errorf("validate account SID: %w", err)
 	}
 	if kind != int(User) && kind != int(Group) {
 		return failure(Unsupported, ldapattr.ErrInvalidMapping)
@@ -392,7 +393,7 @@ func (s *Service) NativeUserSIDs(ctx context.Context, sid string, domainGroupsOn
 		for _, candidate := range candidates {
 			canonical, err := ldapattr.CanonicalSID(candidate)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("normalize membership SID: %w", err)
 			}
 			if !seen[canonical] {
 				if len(result) == nativeMembershipLimit {
@@ -455,7 +456,7 @@ func (s *Service) nativeGroupMembers(view session, group *ldapattr.GroupInfo, ow
 	}
 	sid, err := ldapattr.CanonicalSID(group.SID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("normalize group SID: %w", err)
 	}
 	members, err := provider.NativeGroupMemberSIDs(sid)
 	if err != nil {
@@ -470,7 +471,7 @@ func (s *Service) nativeGroupMembers(view session, group *ldapattr.GroupInfo, ow
 	for _, sid := range members {
 		canonical, err := ldapattr.CanonicalSID(sid)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("normalize member SID: %w", err)
 		}
 		account, memberOwner, err := s.accountSID(view, canonical)
 		if err != nil {
@@ -565,7 +566,7 @@ func (s *Service) NativeAliasSIDs(ctx context.Context, domainSID string, members
 		}
 		candidates, err := provider.NativeAliasSIDs(info.SID, canonical)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up native alias SIDs: %w", err)
 		}
 		if len(candidates) > nativeMembershipLimit {
 			return nil, failure(TooLarge, errors.New("native aliases exceed membership limit"))
@@ -575,7 +576,7 @@ func (s *Service) NativeAliasSIDs(ctx context.Context, domainSID string, members
 		for _, candidate := range candidates {
 			sid, err := ldapattr.CanonicalSID(candidate)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("normalize alias SID: %w", err)
 			}
 			if sid[:strings.LastIndexByte(sid, '-')] != info.SID {
 				return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
@@ -633,7 +634,7 @@ func (s *Service) SIDs(ctx context.Context, sid string, kind SIDSetKind) ([]stri
 		for _, candidate := range candidates {
 			canonical, err := ldapattr.CanonicalSID(candidate)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("normalize group membership SID: %w", err)
 			}
 			if kind == AliasSIDs && canonical == account.SID {
 				return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)

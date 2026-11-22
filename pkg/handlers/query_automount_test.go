@@ -13,7 +13,7 @@ func TestProductionAutomountProviderIndependentOfSynchronization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer owner.Close()
+	defer closeHandlerFixture(t, owner.Close)
 	for _, enabled := range []bool{false, true} {
 		cfg := &config.Config{Domain: config.DomainConfig{DNSDomain: "example.test"}, IdentityQueries: &config.IdentityQueriesConfig{
 			Automount: config.QueryAutomountConfig{Enabled: enabled, Schema: "rfc2307bis", BaseDN: "OU=Maps,DC=example,DC=test", MasterMap: "auto.master"},

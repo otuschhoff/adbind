@@ -63,25 +63,6 @@ type groupGIDSummary struct {
 	DN          string
 }
 
-type indexValue struct {
-	DN string `json:"dn"`
-}
-
-type numericIndexValue struct {
-	Value uint32 `json:"value"`
-}
-
-type uint32ListValue struct {
-	Values []uint32 `json:"values"`
-}
-
-type groupGIDSummaryValue struct {
-	SAM         string   `json:"sam"`
-	Members     []string `json:"members,omitempty"`
-	MemberCount uint32   `json:"member_count"`
-	DN          string   `json:"dn,omitempty"`
-}
-
 type indexTimestampValue struct {
 	Unix int64 `json:"unix"`
 }
@@ -128,26 +109,11 @@ func normalizeSIDKey(sid string) string {
 	return strings.ToLower(sid)
 }
 
-func (i *index) numericKey(prefix string, n uint32) string {
-	if n == 0 {
-		return ""
-	}
-	return prefix + i.dnsDomain + ":" + strconv.FormatUint(uint64(n), 10)
-}
-
 func (i *index) metaKey(prefix string) string {
 	if strings.TrimSpace(i.dnsDomain) == "" {
 		return ""
 	}
 	return prefix + i.dnsDomain
-}
-
-func (i *index) dnKey(prefix, dn string) string {
-	dn = strings.ToLower(strings.TrimSpace(dn))
-	if dn == "" {
-		return ""
-	}
-	return prefix + i.dnsDomain + ":" + dn
 }
 
 func (i *index) GetUserDNBySAM(sam string) string {
@@ -466,7 +432,6 @@ func (i *index) setListUserSAM(sam string, dn string) {
 		return
 	}
 	sam = strings.ToLower(strings.TrimSpace(sam))
-	dn = strings.TrimSpace(dn)
 	if sam == "" {
 		return
 	}
@@ -474,11 +439,6 @@ func (i *index) setListUserSAM(sam string, dn string) {
 	i.mu.Lock()
 	i.listUserSAM[sam] = struct{}{}
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.key(idxListUserSAMPrefix, sam), indexValue{DN: dn})
 }
 
 func (i *index) clearListUserSAM(sam string) {
@@ -490,11 +450,9 @@ func (i *index) clearListUserSAM(sam string) {
 	i.mu.Lock()
 	delete(i.listUserSAM, sam)
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
+	if i.store != nil {
+		persist.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListUserSAMPrefix, sam)))
 	}
-	persist.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListUserSAMPrefix, sam)))
 }
 
 func (i *index) setListGroupSAM(sam string, dn string) {
@@ -502,7 +460,6 @@ func (i *index) setListGroupSAM(sam string, dn string) {
 		return
 	}
 	sam = strings.ToLower(strings.TrimSpace(sam))
-	dn = strings.TrimSpace(dn)
 	if sam == "" {
 		return
 	}
@@ -510,11 +467,6 @@ func (i *index) setListGroupSAM(sam string, dn string) {
 	i.mu.Lock()
 	i.listGroupSAM[sam] = struct{}{}
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.key(idxListGroupSAMPrefix, sam), indexValue{DN: dn})
 }
 
 func (i *index) clearListGroupSAM(sam string) {
@@ -526,11 +478,9 @@ func (i *index) clearListGroupSAM(sam string) {
 	i.mu.Lock()
 	delete(i.listGroupSAM, sam)
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
+	if i.store != nil {
+		persist.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListGroupSAMPrefix, sam)))
 	}
-	persist.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListGroupSAMPrefix, sam)))
 }
 
 func (i *index) GetListUsersRefreshedAt() time.Time {

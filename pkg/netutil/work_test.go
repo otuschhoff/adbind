@@ -2,6 +2,7 @@ package netutil
 
 import (
 	"context"
+	"errors"
 	"net"
 	"runtime"
 	"testing"
@@ -11,7 +12,11 @@ import (
 func TestWorkBoundsAndDrain(t *testing.T) {
 	work := NewWork(Limits{MaxConnections: 1, MaxWorkers: 1, MaxBytes: 4, ShutdownTimeout: time.Second})
 	left, right := net.Pipe()
-	defer right.Close()
+	defer func() {
+		if err := right.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	if !work.Add(left) || work.Add(right) {
 		t.Fatal("connection limit")
 	}
@@ -109,7 +114,7 @@ func TestFlightsCancelOnlyLastWaiterAndDrain(t *testing.T) {
 	cancelFirst()
 	select {
 	case err := <-first:
-		if err != context.Canceled {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 	case <-budget.Done():
@@ -123,7 +128,7 @@ func TestFlightsCancelOnlyLastWaiterAndDrain(t *testing.T) {
 	cancelSecond()
 	select {
 	case err := <-second:
-		if err != context.Canceled {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 	case <-budget.Done():

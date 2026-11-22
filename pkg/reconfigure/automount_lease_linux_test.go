@@ -33,7 +33,11 @@ func TestAutomountLeaseFencesPublicationWithoutBlockingIdentity(t *testing.T) {
 			ForwardKRB:  func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil },
 		}, nil
 	})
-	defer manager.Close(context.Background())
+	defer func() {
+		if closeErr := manager.Close(context.Background()); closeErr != nil {
+			t.Errorf("close: %v", closeErr)
+		}
+	}()
 	source := func(context.Context) (Snapshot, error) { return snapshot, nil }
 	if reloadErr := manager.Reload(t.Context(), source, false); reloadErr != nil {
 		t.Fatal(reloadErr)
@@ -56,8 +60,8 @@ func TestAutomountLeaseFencesPublicationWithoutBlockingIdentity(t *testing.T) {
 		t.Fatal("publication blocked identity", err)
 	}
 	select {
-	case <-reloaded:
-		t.Fatal("reload bypassed publication fence")
+	case reloadErr := <-reloaded:
+		t.Fatal("reload bypassed publication fence", reloadErr)
 	default:
 	}
 	close(finish)

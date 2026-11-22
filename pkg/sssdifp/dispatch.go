@@ -2,6 +2,7 @@ package sssdifp
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -125,7 +126,7 @@ func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error
 		return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
 			names, err := service.DomainNames(ctx)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("list InfoPipe domains: %w", err)
 			}
 			if len(names) > maxDomains {
 				return nil, projectionError(identityquery.TooLarge)
@@ -153,7 +154,7 @@ func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error
 				return nil, &responseError{name: "sbus.Error.Errno", message: "domain is not configured"}
 			}
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("resolve InfoPipe domain by name: %w", err)
 			}
 			return []any{domainPath(domain)}, nil
 		})
@@ -173,26 +174,26 @@ func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error
 				if method == "FindByName" {
 					u, err := service.UserByName(ctx, msg.Body[0].(string))
 					if err != nil {
-						return nil, err
+						return nil, fmt.Errorf("find InfoPipe user by name: %w", err)
 					}
 					return []any{userPath(u.Domain, u.UID)}, nil
 				}
 				u, err := service.UserByUID(ctx, msg.Body[0].(uint32))
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("find InfoPipe user by UID: %w", err)
 				}
 				return []any{userPath(u.Domain, u.UID)}, nil
 			}
 			if method == "FindByName" {
 				g, err := service.GroupIdentityByName(ctx, msg.Body[0].(string))
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("find InfoPipe group by name: %w", err)
 				}
 				return []any{groupPath(g.Domain, g.GID)}, nil
 			}
 			g, err := service.GroupIdentityByGID(ctx, msg.Body[0].(uint32))
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("find InfoPipe group by GID: %w", err)
 			}
 			return []any{groupPath(g.Domain, g.GID)}, nil
 		})
@@ -248,7 +249,7 @@ func (s *Service) readProperties(ctx context.Context, obj object, fields []strin
 				return nil, &responseError{name: "sbus.Error.Errno", message: "domain is not configured"}
 			}
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("resolve InfoPipe property domain: %w", err)
 			}
 			domain = resolved
 		}

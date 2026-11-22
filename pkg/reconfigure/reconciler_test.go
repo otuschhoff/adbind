@@ -120,7 +120,12 @@ func TestFailedReloadPreservesGenerationAndBorrowersDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
-	go func() { defer close(done); manager.HandleRequest(&protocol.WinbinddRequest{}) }()
+	go func() {
+		defer close(done)
+		if _, err := manager.HandleRequest(&protocol.WinbinddRequest{}); err != nil {
+			t.Errorf("handle request: %v", err)
+		}
+	}()
 	<-blocked.entered
 	version.Store(2)
 	if err := manager.Reload(context.Background(), source, false); err == nil || manager.Status().Generation != 1 || closed.Load() != 0 {
@@ -191,7 +196,9 @@ func TestStalePreparationAndCommitFailureCannotPublish(t *testing.T) {
 		if err := manager.Reload(context.Background(), testSource(&version), false); err == nil || closed.Load() != 1 || manager.Status().Generation != 0 {
 			t.Fatal("failed or stale preparation published")
 		}
-		manager.Close(context.Background())
+		if err := manager.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -207,7 +214,11 @@ func TestProxyRoutingRemainsOnValidatedGeneration(t *testing.T) {
 			return []byte{value}, "EXAMPLE.TEST", "AS-REQ", nil
 		}}, nil
 	})
-	defer manager.Close(context.Background())
+	defer func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	source := testSource(&version)
 	for _, next := range []uint32{1, 2, 3} {
 		version.Store(next)
@@ -235,7 +246,11 @@ func TestRequestCancellationWhilePublicationIsBlocked(t *testing.T) {
 	manager := New(func(context.Context, *config.Config) (Candidate, error) {
 		return Candidate{Handler: &testHandler{}}, nil
 	})
-	defer manager.Close(context.Background())
+	defer func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	if err := manager.Reload(context.Background(), testSource(&version), false); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +286,11 @@ func TestFailedHostCommitIsLatchedUntilExplicitReload(t *testing.T) {
 			return nil
 		}}, nil
 	})
-	defer manager.Close(context.Background())
+	defer func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	source := testSource(&version)
 	if err := manager.Reload(context.Background(), source, false); err != nil {
 		t.Fatal(err)
@@ -306,7 +325,11 @@ func TestRetiredGenerationCapacityIsBounded(t *testing.T) {
 		}
 		return Candidate{Handler: handler}, nil
 	})
-	defer manager.Close(context.Background())
+	defer func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	source := testSource(&version)
 	var requests []chan struct{}
 	for _, next := range []uint32{1, 2, 3} {
@@ -317,7 +340,12 @@ func TestRetiredGenerationCapacityIsBounded(t *testing.T) {
 		if handler := blocked[next]; handler != nil {
 			done := make(chan struct{})
 			requests = append(requests, done)
-			go func() { defer close(done); manager.HandleRequest(&protocol.WinbinddRequest{}) }()
+			go func() {
+				defer close(done)
+				if _, err := manager.HandleRequest(&protocol.WinbinddRequest{}); err != nil {
+					t.Errorf("handle request: %v", err)
+				}
+			}()
 			<-handler.entered
 		}
 	}
@@ -358,7 +386,12 @@ func TestShutdownCancelsPreparationAndReportsBorrowedTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	requestDone := make(chan struct{})
-	go func() { defer close(requestDone); manager.HandleRequest(&protocol.WinbinddRequest{}) }()
+	go func() {
+		defer close(requestDone)
+		if _, err := manager.HandleRequest(&protocol.WinbinddRequest{}); err != nil {
+			t.Errorf("handle request: %v", err)
+		}
+	}()
 	<-blocked.entered
 	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
 	defer cancel()

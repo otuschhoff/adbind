@@ -17,14 +17,14 @@ func queryMetadataEntry(client *ldapclient.ADClient, base string, attributes []s
 	result, err := client.Search(ldap.NewSearchRequest(base, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
 		1, 0, false, "(objectClass=*)", attributes, nil))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("search metadata base object: %w", err)
 	}
 	if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil {
 		return nil, errors.New("directory metadata requires exactly one base entry")
 	}
 	expected, err := ldap.ParseDN(base)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse expected metadata base DN: %w", err)
 	}
 	actual, err := ldap.ParseDN(result.Entries[0].DN)
 	if err != nil || !actual.EqualFold(expected) {
@@ -43,11 +43,11 @@ func readQueryDomain(client *ldapclient.ADClient, dnsName string) (*ldap.Entry, 
 	}
 	base, err := ldapattr.SingleAttribute(root, "defaultNamingContext")
 	if err != nil {
-		return nil, nil, identityquery.DomainProperties{}, err
+		return nil, nil, identityquery.DomainProperties{}, fmt.Errorf("read default naming context: %w", err)
 	}
 	actual, err := ldap.ParseDN(base)
 	if err != nil {
-		return nil, nil, identityquery.DomainProperties{}, err
+		return nil, nil, identityquery.DomainProperties{}, fmt.Errorf("parse default naming context: %w", err)
 	}
 	expected, err := ldap.ParseDN(domaininfo.DomainToBaseDN(dnsName))
 	if err != nil || !actual.EqualFold(expected) {
@@ -66,7 +66,7 @@ func readQueryDomain(client *ldapclient.ADClient, dnsName string) (*ldap.Entry, 
 	}
 	mixed, err := ldapattr.SingleAttribute(entry, "nTMixedDomain")
 	if err != nil {
-		return nil, nil, identityquery.DomainProperties{}, err
+		return nil, nil, identityquery.DomainProperties{}, fmt.Errorf("read domain mode: %w", err)
 	}
 	if !containsFold(entry.GetAttributeValues("objectClass"), "domainDNS") || mixed != "0" && mixed != "1" {
 		return nil, nil, identityquery.DomainProperties{}, errors.New("domain object has invalid class or native-mode fact")
@@ -92,11 +92,11 @@ func (d *Domain) GetQueryController() (identityquery.ControllerInfo, error) {
 		}
 		host, err := ldapattr.SingleAttribute(root, "dnsHostName")
 		if err != nil {
-			return identityquery.ControllerInfo{}, err
+			return identityquery.ControllerInfo{}, fmt.Errorf("read controller hostname: %w", err)
 		}
 		forestDN, err := ldapattr.SingleAttribute(root, "rootDomainNamingContext")
 		if err != nil {
-			return identityquery.ControllerInfo{}, err
+			return identityquery.ControllerInfo{}, fmt.Errorf("read controller forest root: %w", err)
 		}
 		forest, err := queryDNSFromDN(forestDN)
 		if err != nil {
@@ -137,7 +137,7 @@ func (d *Domain) GetQueryController() (identityquery.ControllerInfo, error) {
 func queryDNSFromDN(raw string) (string, error) {
 	dn, err := ldap.ParseDN(raw)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("parse forest root DN: %w", err)
 	}
 	var labels []string
 	for _, rdn := range dn.RDNs {
@@ -155,7 +155,7 @@ func queryDNSFromDN(raw string) (string, error) {
 func queryServerSite(raw string) (string, error) {
 	dn, err := ldap.ParseDN(raw)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("parse server site DN: %w", err)
 	}
 	if len(dn.RDNs) < 4 {
 		return "", errors.New("server DN has no directory site")

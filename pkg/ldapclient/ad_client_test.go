@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
+	"io"
 	"math/big"
 	"net"
 	"os"
@@ -183,7 +184,7 @@ func TestSearchCancellationLeavesSharedLDAPConnectionUsable(t *testing.T) {
 	cancel()
 	select {
 	case err := <-done:
-		if err != context.Canceled {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancel error: %v", err)
 		}
 	case <-time.After(time.Second):
@@ -225,11 +226,19 @@ func TestADClientSetupCancellation(t *testing.T) {
 				}
 				left, right := net.Pipe()
 				go func() {
-					defer right.Close()
+					defer func() {
+						if err := right.Close(); err != nil {
+							t.Errorf("close fixture pipe: %v", err)
+						}
+					}()
 					defer close(drained)
-					ber.ReadPacket(right)
+					if _, err := ber.ReadPacket(right); err != nil {
+						t.Errorf("read fixture bind packet: %v", err)
+					}
 					close(entered)
-					right.Read(make([]byte, 1))
+					if _, err := right.Read(make([]byte, 1)); err != nil && !errors.Is(err, io.EOF) {
+						t.Errorf("read fixture bind drain: %v", err)
+					}
 				}()
 				return left, nil
 			})
@@ -497,13 +506,21 @@ func (conn *writeSignalConn) Write(data []byte) (int, error) {
 
 func TestOwnedAuthCloseInterruptsBlockedBindWrite(t *testing.T) {
 	left, right := net.Pipe()
-	defer right.Close()
+	defer func() {
+		if err := right.Close(); err != nil {
+			t.Errorf("close fixture pipe: %v", err)
+		}
+	}()
 	raw := &writeSignalConn{Conn: left, entered: make(chan struct{})}
 	ldapConn := ldap.NewConn(raw, false)
 	ldapConn.Start()
 	ldapConn.SetTimeout(2 * time.Second)
 	conn := &authBindConn{Conn: ldapConn, raw: raw}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close LDAP connection: %v", err)
+		}
+	}()
 	bound := make(chan error, 1)
 	go func() { bound <- conn.Bind("CN=synthetic", "synthetic-secret") }()
 	select {
@@ -512,7 +529,12 @@ func TestOwnedAuthCloseInterruptsBlockedBindWrite(t *testing.T) {
 		t.Fatal("bind write not started")
 	}
 	closed := make(chan struct{})
-	go func() { conn.Close(); close(closed) }()
+	go func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close LDAP connection: %v", err)
+		}
+		close(closed)
+	}()
 	select {
 	case <-closed:
 	case <-time.After(time.Second):
@@ -532,8 +554,15 @@ func TestLDAPPacketCaptureOmitsPayloadAndCloses(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private")
 	secret := []byte("synthetic-password-and-SASL-token")
 	left, right := net.Pipe()
-	defer right.Close()
-	conn := newLoggingConn(left, dir).(*loggingConn)
+	defer func() {
+		if err := right.Close(); err != nil {
+			t.Errorf("close fixture pipe: %v", err)
+		}
+	}()
+	conn, ok := newLoggingConn(left, dir).(*loggingConn)
+	if !ok {
+		t.Fatal("logging connection has unexpected type")
+	}
 	for split := 1; split < len(secret); split++ {
 		conn.rx.Log(secret[:split])
 		conn.rx.Log(secret[split:])
@@ -549,8 +578,24 @@ func TestLDAPPacketCaptureOmitsPayloadAndCloses(t *testing.T) {
 	if err != nil || len(files) != 2 {
 		t.Fatalf("capture files: %v, %v", files, err)
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Errorf("close capture root: %v", err)
+		}
+	}()
 	for _, file := range files {
-		data, err := os.ReadFile(file)
+		handle, err := root.Open(filepath.Base(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(handle)
+		if closeErr := handle.Close(); closeErr != nil {
+			t.Errorf("close capture file: %v", closeErr)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -564,7 +609,9 @@ func TestLDAPPacketCaptureOmitsPayloadAndCloses(t *testing.T) {
 		t.Fatal("unsafe directory must disable capture, not fall back to stdout")
 	}
 	failed.Log(secret)
-	failed.Close()
+	if err := failed.Close(); err != nil {
+		t.Errorf("close failed capture: %v", err)
+	}
 }
 
 func TestAuthBindTLSVerification(t *testing.T) {
@@ -628,7 +675,12 @@ func TestAuthBindTLSVerification(t *testing.T) {
 				if scenario == "refused" {
 					resultCode = 53
 				}
-				if writeErr := writeTestLDAPResult(raw, request.Children[0].Value.(int64), ldap.ApplicationExtendedResponse, resultCode); writeErr != nil {
+				messageID, ok := request.Children[0].Value.(int64)
+				if !ok {
+					t.Error("extended request has invalid message ID")
+					return
+				}
+				if writeErr := writeTestLDAPResult(raw, messageID, ldap.ApplicationExtendedResponse, resultCode); writeErr != nil {
 					t.Error(writeErr)
 					return
 				}
@@ -647,7 +699,12 @@ func TestAuthBindTLSVerification(t *testing.T) {
 				if scenario == "wrong-password" {
 					resultCode = ldap.LDAPResultInvalidCredentials
 				}
-				if writeErr := writeTestLDAPResult(secure, request.Children[0].Value.(int64), ldap.ApplicationBindResponse, resultCode); writeErr != nil {
+				messageID, ok = request.Children[0].Value.(int64)
+				if !ok {
+					t.Error("bind request has invalid message ID")
+					return
+				}
+				if writeErr := writeTestLDAPResult(secure, messageID, ldap.ApplicationBindResponse, resultCode); writeErr != nil {
 					t.Error(writeErr)
 				}
 			}()
@@ -656,29 +713,34 @@ func TestAuthBindTLSVerification(t *testing.T) {
 			}
 			conn, err := dialAuthBindConn("ldap://"+listener.Addr().String(), &tls.Config{ServerName: host, RootCAs: roots, MinVersion: tls.VersionTLS12})
 			wantSuccess := scenario == "trusted" || scenario == "trusted-domain" || scenario == "wrong-password"
-			if wantSuccess {
-				if err != nil {
-					t.Fatal(err)
+			if !wantSuccess {
+				if err == nil || conn != nil {
+					t.Fatalf("insecure endpoint accepted: %v", err)
 				}
-				defer func() {
-					if closeErr := conn.Close(); closeErr != nil {
-						t.Error(closeErr)
-					}
-				}()
-				state, ok := conn.TLSConnectionState()
-				if !ok || !state.HandshakeComplete || len(state.VerifiedChains) == 0 {
-					t.Fatal("connection lacks verified TLS")
+				if got := <-bound; got != wantSuccess {
+					t.Fatalf("password bind observed = %v, want %v", got, wantSuccess)
 				}
-				bindErr := conn.Bind("cn=user", "test-secret")
-				if scenario == "wrong-password" {
-					if !ldap.IsErrorWithCode(bindErr, ldap.LDAPResultInvalidCredentials) {
-						t.Fatalf("lost invalid-credentials status: %v", bindErr)
-					}
-				} else if bindErr != nil {
-					t.Fatal(bindErr)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+					t.Error(closeErr)
 				}
-			} else if err == nil || conn != nil {
-				t.Fatalf("insecure endpoint accepted: %v", err)
+			}()
+			state, ok := conn.TLSConnectionState()
+			if !ok || !state.HandshakeComplete || len(state.VerifiedChains) == 0 {
+				t.Fatal("connection lacks verified TLS")
+			}
+			bindErr := conn.Bind("cn=user", "test-secret")
+			if scenario == "wrong-password" {
+				if !ldap.IsErrorWithCode(bindErr, ldap.LDAPResultInvalidCredentials) {
+					t.Fatalf("lost invalid-credentials status: %v", bindErr)
+				}
+			} else if bindErr != nil {
+				t.Fatal(bindErr)
 			}
 			if got := <-bound; got != wantSuccess {
 				t.Fatalf("password bind observed = %v, want %v", got, wantSuccess)

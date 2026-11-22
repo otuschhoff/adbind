@@ -470,8 +470,12 @@ func TestUserDBPersistentPipeliningAndOneway(t *testing.T) {
 	defer cancel()
 	server, client := net.Pipe()
 	done := make(chan error, 1)
-	go func() { defer server.Close(); done <- r.Serve(ctx, server) }()
-	defer client.Close()
+	go func() { done <- errors.Join(r.Serve(ctx, server), server.Close()) }()
+	defer func() {
+		if err := client.Close(); err != nil {
+			t.Errorf("close userdb test client: %v", err)
+		}
+	}()
 	if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}

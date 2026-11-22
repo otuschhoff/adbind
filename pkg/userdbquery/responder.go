@@ -43,7 +43,7 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netutil.Limits, options Options) (*Responder, error) {
 	profile, err := protocol.UserDBProfileByID(profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select userdb responder profile: %w", err)
 	}
 	if borrow == nil {
 		return nil, errors.New("userdb requires a read-only generation provider")
@@ -56,7 +56,7 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 	}
 	limits, err = netutil.ChildLimits(limits, netutil.Limits{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure userdb responder limits: %w", err)
 	}
 	if limits.MaxBytes < netutil.UserDBConnectionBytes {
 		return nil, errors.New("userdb byte budget is smaller than its connection reservation")
@@ -70,7 +70,7 @@ func (r *Responder) ConnectionReservation() int64 { return netutil.UserDBConnect
 // OptionsCapabilities returns Varlink methods enabled by options.
 func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	if _, err := protocol.UserDBProfileByID(profileID); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select userdb capability profile: %w", err)
 	}
 	if options.Service != "" && !protocol.UserDBValidService(options.Service) {
 		return nil, errors.New("userdb capabilities require an owned provider service")
@@ -291,7 +291,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	}
 	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
-		return err
+		return fmt.Errorf("monitor userdb connection: %w", err)
 	}
 	defer func() { serveErr = errors.Join(serveErr, monitor()) }()
 	stop := netutil.CloseOnCancel(ctx, conn)
@@ -302,7 +302,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return err
+			return fmt.Errorf("set userdb request read deadline: %w", err)
 		}
 		request, err := r.profile.ReadRequest(reader)
 		if err != nil {
@@ -347,7 +347,7 @@ func (r *Responder) serveRequest(ctx context.Context, conn net.Conn, request *pr
 		deadline = requestDeadline
 	}
 	if err := conn.SetWriteDeadline(deadline); err != nil {
-		return err
+		return fmt.Errorf("set userdb reply write deadline: %w", err)
 	}
 	if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
 		if ctx.Err() != nil {

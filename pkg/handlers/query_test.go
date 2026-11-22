@@ -16,6 +16,13 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
+func closeHandlerFixture(t *testing.T, closeResource func() error) {
+	t.Helper()
+	if err := closeResource(); err != nil {
+		t.Errorf("close handler fixture: %v", err)
+	}
+}
+
 func productionQueryHandler(t *testing.T) *Handler {
 	t.Helper()
 	if err := persist.CloseGlobal(); err != nil {
@@ -24,7 +31,7 @@ func productionQueryHandler(t *testing.T) *Handler {
 	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { persist.CloseGlobal() })
+	t.Cleanup(func() { closeHandlerFixture(t, persist.CloseGlobal) })
 	entries := []*ldap.Entry{
 		ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{
 			"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {"1001"}, "gidNumber": {"2001"},
@@ -71,12 +78,12 @@ func TestProductionQueryRoutingPreservesQualifiersAndMemberships(t *testing.T) {
 	request := &protocol.WinbinddRequest{Length: 2136, CommandData: make([]byte, 512)}
 	copy(request.CommandData, "FOREIGN")
 	copy(request.CommandData[256:], "alice")
-	if resp, err := h.handleLookupName(request); resp.Result != protocol.WINBINDD_ERROR || identityquery.CodeOf(err) != identityquery.InvalidRequest {
+	if resp, err := h.handleLookupName(request); resp == nil || resp.Result != protocol.WINBINDD_ERROR || identityquery.CodeOf(err) != identityquery.InvalidRequest {
 		t.Fatalf("LOOKUPNAME separate domain ignored: %+v %v", resp, err)
 	}
 	request = &protocol.WinbinddRequest{GID: 2002}
 	resp, err := h.handleGetGrGid(request)
-	if err != nil || string(resp.ExtraData) != "alice\x00" || !bytes.Equal(resp.Data[3992:4000], make([]byte, 8)) {
+	if err != nil || resp == nil || string(resp.ExtraData) != "alice\x00" || !bytes.Equal(resp.Data[3992:4000], make([]byte, 8)) {
 		t.Fatalf("production group kept raw DNs/replay residue: %+v %v", resp, err)
 	}
 	gids, _, _, err := h.getUserGroupsTimed("EXAMPLE\\alice")

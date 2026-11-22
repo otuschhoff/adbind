@@ -2,6 +2,7 @@ package windowsjoin
 
 import (
 	"encoding/binary"
+	"errors"
 	"strings"
 	"testing"
 
@@ -78,7 +79,7 @@ func TestComputerObjectAuthorityProof(t *testing.T) {
 }
 
 func TestAdapterNeverSubstitutesReadThenDelete(t *testing.T) {
-	if err := (*ldapRemote)(nil).CompareDelete(t.Context(), Plan{}, Identity{}, ""); err != ErrConditionalCleanupUnavailable {
+	if err := (*ldapRemote)(nil).CompareDelete(t.Context(), Plan{}, Identity{}, ""); !errors.Is(err, ErrConditionalCleanupUnavailable) {
 		t.Fatal("unsupported conditional deletion did not explicitly require administrator cleanup", err)
 	}
 }

@@ -30,16 +30,12 @@ type ContextSearcher interface {
 }
 
 type scopedSearcher struct {
-	ctx      context.Context
-	searcher ContextSearcher
+	ctx context.Context
+	ContextSearcher
 }
 
 func (searcher scopedSearcher) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	return searcher.searcher.SearchContext(searcher.ctx, request)
-}
-
-func (searcher scopedSearcher) SearchContext(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	return searcher.searcher.SearchContext(ctx, request)
+	return searcher.SearchContext(searcher.ctx, request)
 }
 
 // WithContext returns a copy scoped to ctx without replacing the underlying
@@ -190,17 +186,17 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 
 	entry, err := ldapattr.EntryFromResult(sr, "sAMAccountName")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select user by account name: %w", err)
 	}
 	user, err := qe.converter.UserFromEntry(entry)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("map user by account name: %w", err)
 	}
 	if !strings.EqualFold(strings.TrimSpace(user.Username), strings.TrimSpace(username)) {
 		return nil, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := sidmapper.NewMapper(qe.searcher, qe.baseDN).ValidateID(entry, "user", "uidNumber"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("verify account UID: %w", err)
 	}
 	return user, nil
 }
@@ -209,7 +205,7 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 // Rejects duplicate UID mappings instead of choosing the first match.
 func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate lookup UID: %w", err)
 	}
 	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
@@ -231,17 +227,17 @@ func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 
 	entry, err := ldapattr.EntryFromResult(sr, "uidNumber")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select user by UID: %w", err)
 	}
 	user, err := qe.converter.UserFromEntry(entry)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("map user by UID: %w", err)
 	}
 	if user.UID != uid {
 		return nil, &ldapattr.MappingError{Attribute: "uidNumber", Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := sidmapper.NewMapper(qe.searcher, qe.baseDN).ValidateSID(entry, "user", "uidNumber"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("verify user SID for UID: %w", err)
 	}
 	return user, nil
 }
@@ -266,17 +262,17 @@ func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, 
 
 	entry, err := ldapattr.EntryFromResult(sr, "sAMAccountName")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select group by account name: %w", err)
 	}
 	group, err := qe.converter.GroupFromEntry(entry)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("map group by account name: %w", err)
 	}
 	if !strings.EqualFold(strings.TrimSpace(group.Name), strings.TrimSpace(groupname)) {
 		return nil, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := sidmapper.NewMapper(qe.searcher, qe.baseDN).ValidateID(entry, "group", "gidNumber"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("verify account GID: %w", err)
 	}
 	return group, nil
 }
@@ -285,7 +281,7 @@ func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, 
 // Rejects duplicate GID mappings instead of choosing the first match.
 func (qe *QueryExecutor) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate lookup GID: %w", err)
 	}
 	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
@@ -304,17 +300,17 @@ func (qe *QueryExecutor) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) 
 
 	entry, err := ldapattr.EntryFromResult(sr, "gidNumber")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select group by GID: %w", err)
 	}
 	group, err := qe.converter.GroupFromEntry(entry)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("map group by GID: %w", err)
 	}
 	if group.GID != gid {
 		return nil, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := sidmapper.NewMapper(qe.searcher, qe.baseDN).ValidateSID(entry, "group", "gidNumber"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("verify group SID for GID: %w", err)
 	}
 	return group, nil
 }
@@ -346,7 +342,7 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 	for _, entry := range entries {
 		id, err := ldapattr.POSIXID(entry, "uidNumber")
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read enumerated user UID: %w", err)
 		}
 		if _, duplicate := seen[id]; duplicate {
 			return nil, &ldapattr.MappingError{Attribute: "uidNumber", Kind: ldapattr.ErrAmbiguousMapping}
@@ -363,11 +359,11 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 				logging.Debugf("[LDAP] Excluding non-POSIX enumeration entry: %v", gidErr)
 				continue
 			}
-			return nil, gidErr
+			return nil, fmt.Errorf("read enumerated user GID: %w", gidErr)
 		}
 		user, err := qe.converter.UserFromEntry(entry)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("map enumerated user: %w", err)
 		}
 		users = append(users, user)
 	}
@@ -399,7 +395,7 @@ func (qe *QueryExecutor) ListGroups() ([]*ldapattr.GroupInfo, error) {
 	for _, entry := range entries {
 		group, err := qe.converter.GroupFromEntry(entry)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("map enumerated group: %w", err)
 		}
 		if _, duplicate := seen[group.GID]; duplicate {
 			return nil, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrAmbiguousMapping}
@@ -420,7 +416,7 @@ func checkEnumerationSID(entry *ldap.Entry, seen map[string]struct{}) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("read enumerated object SID: %w", err)
 	}
 	if _, duplicate := seen[sid]; duplicate {
 		return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
@@ -459,7 +455,7 @@ func (qe *QueryExecutor) UserDNByName(username string) (string, error) {
 	}
 	entry, err := ldapattr.EntryFromResult(result, "sAMAccountName")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("select bind target: %w", err)
 	}
 	dn, err := ldap.ParseDN(entry.DN)
 	if err != nil || len(dn.RDNs) == 0 {

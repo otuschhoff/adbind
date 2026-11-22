@@ -2,6 +2,7 @@ package nslcdquery
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"strings"
 
@@ -67,43 +68,43 @@ func database(ctx context.Context, service *identityquery.Service, command strin
 	case "HOST_BYNAME":
 		record, err := service.HostByName(ctx, request.Name)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up host by name: %w", err)
 		}
 		return appendHost(record)
 	case "HOST_BYADDR":
 		record, err := service.HostByAddress(ctx, request.Address)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up host by address: %w", err)
 		}
 		return appendHost(record)
 	case "NETWORK_BYNAME":
 		record, err := service.NetworkByName(ctx, request.Name)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up network by name: %w", err)
 		}
 		return appendNetwork(record)
 	case "NETWORK_BYADDR":
 		record, err := service.NetworkByAddress(ctx, request.Address)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up network by address: %w", err)
 		}
 		return appendNetwork(record)
 	case "SERVICE_BYNAME":
 		record, err := service.ServiceByName(ctx, request.Name, request.Protocol)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up service by name: %w", err)
 		}
 		return appendService(record)
 	case "SERVICE_BYNUMBER":
 		record, err := service.ServiceByPort(ctx, uint16(request.ID), request.Protocol)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up service by port: %w", err)
 		}
 		return appendService(record)
 	case "NETGROUP_BYNAME":
 		triples, err := service.Netgroup(ctx, request.Name)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up netgroup triples: %w", err)
 		}
 		var e encoder
 		e.word(protocol.NSLCDResultBegin)

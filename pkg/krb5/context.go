@@ -2,6 +2,7 @@ package krb5
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -108,8 +109,8 @@ func (transport *leasedKDCTransport) RoundTrip(request *http.Request) (*http.Res
 	ctx := transport.ctx
 	transport.mu.RUnlock()
 	if ctx == nil {
-		request.Body.Close()
-		return nil, fmt.Errorf("Kerberos client operation requires a lease")
+		closeErr := request.Body.Close()
+		return nil, errors.Join(fmt.Errorf("kerberos client operation requires a lease"), closeErr)
 	}
 	return (contextKDCTransport{ctx: ctx, override: transport.override, homeRealm: transport.homeRealm}).RoundTrip(request)
 }

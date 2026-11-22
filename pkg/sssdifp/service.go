@@ -114,7 +114,8 @@ func Start(ctx context.Context, opts Options) (*Service, error) {
 		return nil, fmt.Errorf("connect InfoPipe bus: %w", err)
 	}
 	s.wire = wire
-	context.AfterFunc(lifecycle, func() { s.closeWire() })
+	// closeWire retains the first close error for startup failure or Close.
+	context.AfterFunc(lifecycle, func() { _ = s.closeWire() })
 	wireBound := &boundedConn{Conn: wire, timeout: limits.IOTimeout, failed: s.cancel}
 	if setDeadlineErr := wire.SetDeadline(time.Now().Add(limits.IOTimeout)); setDeadlineErr != nil {
 		cancel()

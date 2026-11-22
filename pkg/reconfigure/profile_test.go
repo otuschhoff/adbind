@@ -2,6 +2,7 @@ package reconfigure
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -140,7 +141,7 @@ logging:
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := source(cancelled); err != context.Canceled {
+	if _, err := source(cancelled); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled source read inputs", err)
 	}
 }

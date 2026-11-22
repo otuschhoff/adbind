@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 
 	"github.com/go-ldap/ldap/v3"
@@ -34,7 +35,7 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 			return nil
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("read POSIX ID during cache enumeration: %w", err)
 		}
 		if _, duplicate := seen[id]; duplicate {
 			return &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrAmbiguousMapping}
@@ -42,7 +43,7 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 		seen[id] = struct{}{}
 		sid, err := ldapattr.EntrySID(entry)
 		if err != nil && !errors.Is(err, ldapattr.ErrMissingMapping) {
-			return err
+			return fmt.Errorf("read SID during cache enumeration: %w", err)
 		}
 		if err == nil {
 			if _, duplicate := seenSIDs[sid]; duplicate {
@@ -59,7 +60,7 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 					logging.Debugf("[DOMAIN] Excluding non-POSIX enumeration entry: %v", err)
 					return nil
 				}
-				return err
+				return fmt.Errorf("check enumerated user's primary group ID: %w", err)
 			}
 		}
 		entries = append(entries, entry)
@@ -96,7 +97,7 @@ func (d *Domain) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
 		}
 		user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.cfg.HomeDirBasePath)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode enumerated POSIX user: %w", err)
 		}
 		users = append(users, normalizeUserInfoCase(user))
 	}
@@ -130,7 +131,7 @@ func (d *Domain) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 		}
 		group, err := ldapattr.EntryToGroupInfo(entry)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode enumerated POSIX group: %w", err)
 		}
 		groups = append(groups, normalizeGroupInfoCase(group))
 	}

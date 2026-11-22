@@ -298,7 +298,11 @@ func TestCandidateTGTDeadlineCancelsAndDrainsKDC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() {
+		if closeErr := listener.Close(); closeErr != nil {
+			t.Errorf("close: %v", closeErr)
+		}
+	}()
 	started := make(chan struct{})
 	drained := make(chan struct{})
 	go func() {
@@ -307,14 +311,23 @@ func TestCandidateTGTDeadlineCancelsAndDrainsKDC(t *testing.T) {
 		if acceptErr != nil {
 			return
 		}
-		defer conn.Close()
-		conn.SetDeadline(time.Now().Add(time.Second))
+		defer func() {
+			if closeErr := conn.Close(); closeErr != nil {
+				t.Errorf("close: %v", closeErr)
+			}
+		}()
+		if deadlineErr := conn.SetDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+			t.Errorf("set deadline: %v", deadlineErr)
+			return
+		}
 		var prefix [4]byte
 		if _, readErr := io.ReadFull(conn, prefix[:]); readErr != nil {
 			return
 		}
 		close(started)
-		io.Copy(io.Discard, conn)
+		if _, copyErr := io.Copy(io.Discard, conn); copyErr != nil {
+			t.Errorf("copy: %v", copyErr)
+		}
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 	defer cancel()

@@ -31,7 +31,7 @@ type provisioningTransport struct {
 
 // ValidateProvisioningLDAP independently logs in with candidate keys and runs
 // the directory proof over mutually authenticated AES GSS confidentiality.
-func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, data []byte, proof func(*ldap.Conn) error) error {
+func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, data []byte, proof func(*ldap.Conn) error) (retErr error) {
 	if ctx == nil || proof == nil || len(data) == 0 || len(data) > 65536 {
 		return errors.New("bounded candidate keys and directory proof required")
 	}
@@ -83,7 +83,7 @@ func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, da
 	if err != nil {
 		return errors.New("candidate protected machine LDAP bind failed")
 	}
-	defer conn.Close()
+	defer func() { retErr = errors.Join(retErr, conn.Close()) }()
 	stop := netutil.CloseOnCancel(ctx, raw)
 	defer stop()
 	if err := proof(conn); err != nil {
@@ -99,8 +99,8 @@ func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, da
 func (t *provisioningTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	t.requests++
 	if t.requests > 2 {
-		request.Body.Close()
-		return nil, errors.New("provisioning permits one KDC hint and one password proof on the selected DC")
+		closeErr := request.Body.Close()
+		return nil, errors.Join(errors.New("provisioning permits one KDC hint and one password proof on the selected DC"), closeErr)
 	}
 	response, err := t.transport.RoundTrip(request)
 	if err != nil {
