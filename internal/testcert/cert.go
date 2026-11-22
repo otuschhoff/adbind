@@ -1,3 +1,5 @@
+// Package testcert creates synthetic certificates for tests without relying on
+// the host trust store.
 package testcert
 
 import (
@@ -13,11 +15,14 @@ import (
 	"time"
 )
 
+// Authority holds a test CA certificate and its signing key.
 type Authority struct {
 	Certificate *x509.Certificate
 	Key         *ecdsa.PrivateKey
 }
 
+// NewAuthority creates a self-signed test CA if parent is nil, or a test CA
+// signed by parent otherwise. It fails the test if certificate creation fails.
 func NewAuthority(t testing.TB, parent *Authority) *Authority {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -45,10 +50,14 @@ func NewAuthority(t testing.TB, parent *Authority) *Authority {
 	return &Authority{Certificate: cert, Key: key}
 }
 
+// PEM encodes the CA certificate without its private key.
 func (a *Authority) PEM() []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.Certificate.Raw})
 }
 
+// Server issues a TLS server certificate for the DNS name host and includes
+// the issuing CA certificate. If mutate is non-nil, it edits the leaf template
+// before signing. Certificate creation errors fail the test.
 func (a *Authority) Server(t testing.TB, host string, mutate func(*x509.Certificate)) tls.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
