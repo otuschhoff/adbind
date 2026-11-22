@@ -158,7 +158,7 @@ func TestReadSystemdDialAndAuthenticationDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { listener.Close() })
+	t.Cleanup(func() { closeAutomountFixture(t, listener) })
 	done := make(chan error, 1)
 	go func() {
 		conn, acceptErr := listener.Accept()
@@ -166,11 +166,10 @@ func TestReadSystemdDialAndAuthenticationDeadline(t *testing.T) {
 			done <- acceptErr
 			return
 		}
-		defer conn.Close()
 		buf := make([]byte, 1024)
 		for {
 			if _, readErr := conn.Read(buf); readErr != nil {
-				done <- nil
+				done <- conn.Close()
 				return
 			}
 		}
@@ -202,9 +201,12 @@ func TestReadSystemdPrivateBusWirePropertiesAndReadOnlyCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.mu.Lock()
-	paths := f.unitPaths.Value().([]string)
+	paths, ok := f.unitPaths.Value().([]string)
 	calls := slices.Clone(f.calls)
 	f.mu.Unlock()
+	if !ok || len(paths) == 0 {
+		t.Fatal("fixture has invalid unit paths")
+	}
 	want := &SystemdView{UnitPaths: paths, Units: []SystemdUnit{{
 		Name: "srv-team.automount", Where: "/srv/team", LoadState: "loaded",
 		FragmentPath: paths[0] + "/srv-team.automount", DropInPaths: []string{"/other/prefix.conf"},

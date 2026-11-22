@@ -288,6 +288,9 @@ func TestCompilerCredentialsAndEmptyMapPolicy(t *testing.T) {
 
 func TestCompilerValidationCancellationAndLimits(t *testing.T) {
 	c, root, entries := compilerFixture(t, "rfc2307bis", nil)
+	if _, err := c.mount(t.Context(), Entry{DN: "CN=missing"}, nil, nil); !errors.Is(err, ErrSchema) {
+		t.Fatal("missing parsed mount record was not rejected", err)
+	}
 	snapshot, err := decodeSnapshot(c.policy, root, entries)
 	if err != nil {
 		t.Fatal(err)

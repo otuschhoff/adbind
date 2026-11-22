@@ -54,8 +54,11 @@ func TestQueryCompleteBoundedProtectedReader(t *testing.T) {
 				t.Fatal("incomplete protected query", len(maps), err, s.scans)
 			}
 			for _, request := range s.requests {
-				if request.Scope == ldap.ScopeWholeSubtree && (request.SizeLimit != automountmap.MaxObjects+1 || request.Controls[0].(*ldap.ControlPaging).PagingSize != 128) {
-					t.Fatal("query limits lost", request)
+				if request.Scope == ldap.ScopeWholeSubtree {
+					page, pageErr := fixturePage(request.Controls)
+					if pageErr != nil || request.SizeLimit != automountmap.MaxObjects+1 || page.PagingSize != 128 {
+						t.Fatal("query limits lost", request, pageErr)
+					}
 				}
 			}
 		})

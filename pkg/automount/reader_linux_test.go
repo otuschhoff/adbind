@@ -43,6 +43,17 @@ func (s *sessionFixture) IsMachine() bool  { return s.machine }
 func (s *sessionFixture) Current() bool    { return s.current.Load() }
 func (s *sessionFixture) Close()           { s.closed.Add(1) }
 
+func fixturePage(controls []ldap.Control) (*ldap.ControlPaging, error) {
+	if len(controls) != 1 {
+		return nil, fmt.Errorf("expected one paging control, got %d", len(controls))
+	}
+	page, ok := controls[0].(*ldap.ControlPaging)
+	if !ok || page == nil {
+		return nil, fmt.Errorf("expected paging control, got %T", controls[0])
+	}
+	return page, nil
+}
+
 func (s *sessionFixture) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	s.requests = append(s.requests, request)
 	result := &ldap.SearchResult{}
@@ -50,23 +61,59 @@ func (s *sessionFixture) Search(ctx context.Context, request *ldap.SearchRequest
 		s.scans++
 		result.Entries = []*ldap.Entry{s.root}
 	} else {
-		page := request.Controls[0].(*ldap.ControlPaging)
-		offset := 0
-		if len(page.Cookie) != 0 {
-			offset, _ = strconv.Atoi(string(page.Cookie))
+		pageResult, err := s.pageResult(request.Controls)
+		if err != nil {
+			return nil, err
 		}
-		end := min(offset+int(page.PagingSize), len(s.entries))
-		result.Entries = s.entries[offset:end]
-		response := ldap.NewControlPaging(uint32(len(s.entries)))
-		if end < len(s.entries) {
-			response.Cookie = []byte(strconv.Itoa(end))
-		}
-		result.Controls = []ldap.Control{response}
+		result = pageResult
 	}
 	if s.hook != nil {
 		return s.hook(ctx, request, result)
 	}
 	return result, nil
+}
+
+func (s *sessionFixture) pageResult(controls []ldap.Control) (*ldap.SearchResult, error) {
+	page, err := fixturePage(controls)
+	if err != nil {
+		return nil, err
+	}
+	offset := 0
+	if len(page.Cookie) != 0 {
+		offset, err = strconv.Atoi(string(page.Cookie))
+		if err != nil || offset < 0 || offset > len(s.entries) {
+			return nil, fmt.Errorf("invalid fixture paging offset %q", page.Cookie)
+		}
+	}
+	end := len(s.entries)
+	if uint64(page.PagingSize) < uint64(end-offset) {
+		end = offset + int(page.PagingSize)
+	}
+	response := ldap.NewControlPaging(uint32(len(s.entries)))
+	if end < len(s.entries) {
+		response.Cookie = []byte(strconv.Itoa(end))
+	}
+	return &ldap.SearchResult{Entries: s.entries[offset:end], Controls: []ldap.Control{response}}, nil
+}
+
+func TestFixtureSessionRejectsMalformedPaging(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		controls []ldap.Control
+	}{
+		{"missing", nil},
+		{"wrong-type", []ldap.Control{ldap.NewControlString("1.2.3", false, "")}},
+		{"negative-offset", []ldap.Control{&ldap.ControlPaging{PagingSize: 1, Cookie: []byte("-1")}}},
+		{"invalid-offset", []ldap.Control{&ldap.ControlPaging{PagingSize: 1, Cookie: []byte("bad")}}},
+		{"out-of-range", []ldap.Control{&ldap.ControlPaging{PagingSize: 1, Cookie: []byte("100000")}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := &ldap.SearchRequest{Scope: ldap.ScopeWholeSubtree, Controls: test.controls}
+			if result, err := fixtureSession(1).Search(t.Context(), request); result != nil || err == nil {
+				t.Fatal("invalid paging accepted", result, err)
+			}
+		})
+	}
 }
 
 func readerConfig(t *testing.T, fields string) *config.Config {
@@ -114,8 +161,9 @@ func TestReaderCompleteDoubleScansMoreThanOneThousandEntries(t *testing.T) {
 					t.Fatal("read escaped policy scope or dereferenced aliases")
 				}
 				if request.Scope == ldap.ScopeWholeSubtree {
-					if request.Filter != snapshotFilter || !slices.Equal(request.Attributes, snapshotAttributes) ||
-						len(request.Controls) != 1 || request.Controls[0].(*ldap.ControlPaging).PagingSize != uint32(test.size) ||
+					page, pageErr := fixturePage(request.Controls)
+					if pageErr != nil || request.Filter != snapshotFilter || !slices.Equal(request.Attributes, snapshotAttributes) ||
+						page.PagingSize != uint32(test.size) ||
 						request.SizeLimit != MaxObjects+1 {
 						t.Fatal("request lost bounding, projection or incompatible-profile detection", request)
 					}
@@ -172,20 +220,32 @@ func TestReaderDiscardsAllPartialOperationalFailures(t *testing.T) {
 		},
 		"long-cookie": func(_ context.Context, q *ldap.SearchRequest, r *ldap.SearchResult) (*ldap.SearchResult, error) {
 			if q.Scope == ldap.ScopeWholeSubtree {
-				r.Controls[0].(*ldap.ControlPaging).Cookie = make([]byte, 4097)
+				page, err := fixturePage(r.Controls)
+				if err != nil {
+					return nil, err
+				}
+				page.Cookie = make([]byte, 4097)
 			}
 			return r, nil
 		},
 		"repeated-cookie": func(_ context.Context, q *ldap.SearchRequest, r *ldap.SearchResult) (*ldap.SearchResult, error) {
 			if q.Scope == ldap.ScopeWholeSubtree {
-				r.Controls[0].(*ldap.ControlPaging).Cookie = []byte("500")
+				page, err := fixturePage(r.Controls)
+				if err != nil {
+					return nil, err
+				}
+				page.Cookie = []byte("500")
 			}
 			return r, nil
 		},
 		"no-progress": func(_ context.Context, q *ldap.SearchRequest, r *ldap.SearchResult) (*ldap.SearchResult, error) {
 			if q.Scope == ldap.ScopeWholeSubtree {
 				r.Entries = nil
-				r.Controls[0].(*ldap.ControlPaging).Cookie = []byte("next")
+				page, err := fixturePage(r.Controls)
+				if err != nil {
+					return nil, err
+				}
+				page.Cookie = []byte("next")
 			}
 			return r, nil
 		},
@@ -246,8 +306,12 @@ func TestReaderRetirementFailoverAndCancellationNeverContinueCookies(t *testing.
 			}
 			fresh := fixtureSession(1001)
 			r.borrow = func(context.Context) (Session, error) { return fresh, nil }
-			if _, err := r.Read(t.Context()); err != nil || len(fresh.requests[1].Controls[0].(*ldap.ControlPaging).Cookie) != 0 {
+			if _, err := r.Read(t.Context()); err != nil {
 				t.Fatal("new cycle retained old connection cookie", err)
+			}
+			page, pageErr := fixturePage(fresh.requests[1].Controls)
+			if pageErr != nil || len(page.Cookie) != 0 {
+				t.Fatal("new cycle retained old connection cookie", pageErr)
 			}
 		})
 	}

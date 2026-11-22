@@ -162,8 +162,13 @@ func TestLifecycleWireMountProperties(t *testing.T) {
 	m, f := lifecycleWireFixture(t)
 	object := dbus.ObjectPath("/org/freedesktop/systemd1/unit/srv_2dteam_2emount")
 	f.mu.Lock()
+	paths, ok := f.unitPaths.Value().([]string)
+	if !ok || len(paths) == 0 {
+		f.mu.Unlock()
+		t.Fatal("fixture has invalid unit paths")
+	}
 	f.listed = append(f.listed, systemdListedUnit{Name: "srv-team.mount", LoadState: "loaded", Path: object, JobPath: "/"})
-	f.properties["FragmentPath"] = dbus.MakeVariant(f.unitPaths.Value().([]string)[0] + "/srv-team.mount")
+	f.properties["FragmentPath"] = dbus.MakeVariant(paths[0] + "/srv-team.mount")
 	f.properties["What"] = dbus.MakeVariant("host:/export")
 	f.properties["Type"] = dbus.MakeVariant("nfs")
 	f.properties["Options"] = dbus.MakeVariant("ro,vers=4")
@@ -258,6 +263,10 @@ func TestLifecycleWireUnrelatedSenderCannotCompleteJob(t *testing.T) {
 	f.mu.Unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
+	native, ok := m.(*nativeLifecycleManager)
+	if !ok {
+		t.Fatalf("unexpected lifecycle manager %T", m)
+	}
 	sent := make(chan error, 1)
 	go func() {
 		select {
@@ -266,7 +275,7 @@ func TestLifecycleWireUnrelatedSenderCannotCompleteJob(t *testing.T) {
 			sent <- ctx.Err()
 			return
 		}
-		sent <- m.(*nativeLifecycleManager).buses[0].Emit(systemdManagerPath, systemdManagerInterface+".JobRemoved",
+		sent <- native.buses[0].Emit(systemdManagerPath, systemdManagerInterface+".JobRemoved",
 			uint32(7), dbus.ObjectPath("/org/freedesktop/systemd1/job/7"), "srv-team.automount", "done")
 	}()
 	if err := m.StartAutomount(ctx, "srv-team.automount"); !errors.Is(err, context.DeadlineExceeded) {
@@ -293,7 +302,10 @@ func TestLifecycleWireMalformedPropertiesAndBusLoss(t *testing.T) {
 	f.mu.Lock()
 	f.emitJobs = false
 	f.mu.Unlock()
-	native := m.(*nativeLifecycleManager)
+	native, ok := m.(*nativeLifecycleManager)
+	if !ok {
+		t.Fatalf("unexpected lifecycle manager %T", m)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	if err := native.buses[1].Close(); err != nil {
