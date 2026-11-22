@@ -86,6 +86,7 @@ func StartProxyEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits
 	return s, nil
 }
 
+// Done reports terminal listener failures from the proxy service.
 func (s *ProxyService) Done() <-chan error { return s.failed }
 
 func (s *ProxyService) terminal(err error) bool {
@@ -111,10 +112,12 @@ func StartProxyServiceWithAddr(addr string) (*ProxyService, error) {
 	return StartProxyServiceWithLimits(addr, netutil.Limits{})
 }
 
+// StartProxyServiceWithLimits starts a proxy with explicit admission limits.
 func StartProxyServiceWithLimits(addr string, limits netutil.Limits) (*ProxyService, error) {
 	return startProxyService(addr, limits, nil)
 }
 
+// StartProxyServiceWithForwarder starts a proxy using an explicit forwarding function.
 func StartProxyServiceWithForwarder(addr string, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
 	if forward == nil {
 		return nil, fmt.Errorf("Kerberos forwarder is required")
@@ -122,6 +125,7 @@ func StartProxyServiceWithForwarder(addr string, limits netutil.Limits, forward 
 	return startProxyService(addr, limits, forward)
 }
 
+// SnapshotForwarder validates and snapshots realm-to-KDC proxy routes.
 func SnapshotForwarder(routes map[string][]string) (func(context.Context, []byte, string) ([]byte, string, string, error), error) {
 	if len(routes) > 64 {
 		return nil, fmt.Errorf("too many Kerberos realms")

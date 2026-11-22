@@ -16,21 +16,31 @@ import (
 )
 
 const (
+	// DefaultLines is the CLI default number of history records to request.
 	DefaultLines = 100
+	// MaxTailBytes limits the retained tail buffer for one query.
 	MaxTailBytes = 8 << 20
-	MaxFiles     = 1002
+	// MaxFiles limits retained files examined across rotations.
+	MaxFiles = 1002
+	// MaxFileBytes limits the input read from an individual log file.
 	MaxFileBytes = 1 << 30
 	pollInterval = 250 * time.Millisecond
 )
 
 var (
-	ErrCorrupt     = errors.New("corrupt structured log")
-	ErrLimit       = errors.New("log query resource limit exceeded")
-	ErrGap         = errors.New("log retention or continuity gap")
-	ErrUnsafe      = errors.New("unsafe log path")
+	// ErrCorrupt reports malformed structured-log data.
+	ErrCorrupt = errors.New("corrupt structured log")
+	// ErrLimit reports a configured log-query resource bound violation.
+	ErrLimit = errors.New("log query resource limit exceeded")
+	// ErrGap reports missing records in a source’s retention or sequence.
+	ErrGap = errors.New("log retention or continuity gap")
+	// ErrUnsafe reports a log path outside the accepted local roots.
+	ErrUnsafe = errors.New("unsafe log path")
+	// ErrUnsupported reports that the requested backend is unavailable on this platform.
 	ErrUnsupported = errors.New("log source unsupported on this platform")
 )
 
+// Source selects a local structured-log backend and its platform-specific location.
 type Source struct {
 	Kind        string
 	Path        string
@@ -59,6 +69,7 @@ type filter struct {
 	re           *regexp.Regexp
 }
 
+// ValidateOptions verifies query filters and resolves relative times against now.
 func ValidateOptions(opts Options, now time.Time) error {
 	_, err := compile(opts, now)
 	return err
@@ -188,6 +199,7 @@ func eventBytes(e logging.Event) int {
 	return len(r.Line)
 }
 
+// Query validates and reads a bounded log source, passing each matching event to emit.
 func Query(ctx context.Context, source Source, opts Options, emit func(logging.Event) error) error {
 	if ctx == nil || emit == nil {
 		return errors.New("log query requires a context and callback")

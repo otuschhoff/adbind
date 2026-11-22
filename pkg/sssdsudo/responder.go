@@ -27,6 +27,7 @@ const (
 	maxBody     = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
 )
 
+// Responder serves bounded SSSD sudo requests from a read-only query generation.
 type Responder struct {
 	profile protocol.SSSDProfile
 	borrow  identityquery.Borrow
@@ -34,6 +35,7 @@ type Responder struct {
 }
 type session struct{ negotiated bool }
 
+// New constructs a sudo responder for profileID with the supplied resource limits.
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {
@@ -51,7 +53,11 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 	}
 	return &Responder{profile: profile, borrow: borrow, limits: limits}, nil
 }
+
+// ConnectionReservation returns the bytes reserved for one sudo connection.
 func (r *Responder) ConnectionReservation() int64 { return netutil.FramedQuerySudoConnectionBytes }
+
+// Capabilities reports the SSSD sudo commands supported by profileID.
 func Capabilities(profileID string) ([]string, error) {
 	if _, err := protocol.SSSDProfileByID(profileID); err != nil {
 		return nil, err
@@ -210,6 +216,7 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	return reply, errors.Join(err, encodeErr)
 }
 
+// Serve handles framed sudo requests until the connection or context ends.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	if ctx == nil || conn == nil {
 		return errors.New("SSSD sudo requires lifecycle and connection")

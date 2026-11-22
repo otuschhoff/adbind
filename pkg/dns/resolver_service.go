@@ -87,6 +87,7 @@ func StartResolverEndpoint(ctx context.Context, endpoint listeners.Endpoint, lim
 	return s, nil
 }
 
+// Done returns the endpoint failure channel, or nil for a legacy dual-listener service.
 func (s *ResolverService) Done() <-chan error { return s.failed }
 
 func (s *ResolverService) terminal(err error) bool {
@@ -112,6 +113,7 @@ func StartLocalResolverServiceWithAddr(addr string) (*ResolverService, error) {
 	return StartLocalResolverServiceWithLimits(addr, netutil.Limits{})
 }
 
+// StartLocalResolverServiceWithLimits starts the legacy UDP/TCP resolver with the supplied admission limits.
 func StartLocalResolverServiceWithLimits(addr string, limits netutil.Limits) (*ResolverService, error) {
 	return startResolverService(addr, limits, GetResolver())
 }
@@ -120,6 +122,7 @@ func startResolverService(addr string, limits netutil.Limits, resolver Resolver)
 	return startResolverServiceWithHandler(addr, limits, resolver, nil)
 }
 
+// StartResolverServiceWithHandler starts UDP and TCP listeners backed by query.
 func StartResolverServiceWithHandler(addr string, limits netutil.Limits, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
 	if query == nil {
 		return nil, fmt.Errorf("DNS packet handler is required")
@@ -339,6 +342,7 @@ func (s *ResolverService) handleDNSQuery(query []byte) ([]byte, error) {
 	return s.handleDNSQueryContext(ctx, query)
 }
 
+// QueryWithResolver decodes a DNS wire request and answers it with resolver.
 func QueryWithResolver(ctx context.Context, resolver Resolver, query []byte) ([]byte, error) {
 	if resolver == nil {
 		return nil, fmt.Errorf("validated DNS resolver is required")

@@ -1,3 +1,4 @@
+// Package main provides the adctl administration command.
 package main
 
 import (

@@ -14,16 +14,19 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
+// Resolver performs bounded NetBIOS name-service lookups.
 type Resolver interface {
 	LookupName(context.Context, string) ([]netip.Addr, error)
 	LookupAddress(context.Context, netip.Addr) ([]string, error)
 }
 
+// Client owns validated configuration and the transport used for WINS requests.
 type Client struct {
 	config Config
 	dial   func(context.Context, string, string) (net.Conn, error)
 }
 
+// New validates and owns a defensive copy of WINS client configuration.
 func New(config Config) (*Client, error) {
 	if err := ValidateConfig(config); err != nil {
 		return nil, err
@@ -32,6 +35,7 @@ func New(config Config) (*Client, error) {
 	return &Client{config: config, dial: new(net.Dialer).DialContext}, nil
 }
 
+// LookupName resolves a NetBIOS name through the configured WINS server.
 func (client *Client) LookupName(ctx context.Context, name string) ([]netip.Addr, error) {
 	query, err := question(name, typeNB)
 	if err != nil {
@@ -47,6 +51,7 @@ func (client *Client) LookupName(ctx context.Context, name string) ([]netip.Addr
 	return addresses(data)
 }
 
+// LookupAddress resolves names from an explicitly permitted unicast IPv4 target.
 func (client *Client) LookupAddress(ctx context.Context, address netip.Addr) ([]string, error) {
 	if client == nil || ctx == nil || !address.Is4() || !unicast(address) {
 		return nil, ErrInvalid

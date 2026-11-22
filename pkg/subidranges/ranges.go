@@ -15,6 +15,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
+// MaxRecords is the maximum number of subordinate ID records accepted.
 const (
 	MaxRecords = directoryquery.MaxRecords
 	MaxBytes   = directoryquery.MaxBytes
@@ -22,34 +23,42 @@ const (
 )
 
 var (
-	ErrInvalid  = errors.New("invalid provisioned subordinate ID inventory")
+	// ErrInvalid reports a malformed or overlapping subordinate ID inventory.
+	ErrInvalid = errors.New("invalid provisioned subordinate ID inventory")
+	// ErrTooLarge reports an inventory that exceeds the record or byte bound.
 	ErrTooLarge = errors.New("subordinate ID inventory exceeds bound")
 )
 
+// ValidOwnerName reports whether name is a bounded, nonblank owner identifier.
 func ValidOwnerName(name string) bool {
 	return name != "" && len(name) <= MaxName && utf8.ValidString(name) &&
 		!strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 }
 
+// Range is a nonzero subordinate ID interval with an exclusive end.
 type Range struct {
 	Start uint32
 	Count uint32
 }
 
+// Valid reports whether the range fits the frozen unsigned 32-bit containment policy.
 func (r Range) Valid() bool {
 	// Exclude root and the all-ones POSIX sentinel. The exclusive end must
 	// also fit the genuine ILP32 plugin's unsigned-long containment check.
 	return r.Start != 0 && r.Count != 0 && uint64(r.Start)+uint64(r.Count) <= uint64(^uint32(0))
 }
 
+// Record associates an LDAP owner with its UID and GID subordinate ranges.
 type Record struct {
 	OwnerDN string
 	UID     Range
 	GID     Range
 }
 
+// AccountedBytes estimates the bounded-memory cost of a record.
 func (r Record) AccountedBytes() int { return len(r.OwnerDN) + 80 }
 
+// Validate canonicalizes a complete nonoverlapping subordinate ID inventory.
 func Validate(records []Record) ([]Record, error) {
 	if len(records) > MaxRecords {
 		return nil, ErrTooLarge

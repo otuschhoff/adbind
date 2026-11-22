@@ -35,6 +35,7 @@ type credentialRecord struct {
 	bytes                   int64
 }
 
+// CredentialStats summarizes bounded password and authorization cache state.
 type CredentialStats struct {
 	Entries                                                                                int
 	Bytes                                                                                  int64

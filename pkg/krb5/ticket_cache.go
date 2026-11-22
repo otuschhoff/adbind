@@ -25,9 +25,13 @@ type persistedKrbExpiry struct {
 
 type ticketCacheImpl struct{}
 
-func NewTicketCache() TicketCache                 { return &ticketCacheImpl{} }
-func (tc *ticketCacheImpl) SetDebug(enabled bool) {}
+// NewTicketCache creates the Kerberos ticket metadata cache.
+func NewTicketCache() TicketCache { return &ticketCacheImpl{} }
 
+// SetDebug is retained for the ticket-cache interface; diagnostics are external.
+func (tc *ticketCacheImpl) SetDebug(_ bool) {}
+
+// GetTicketExpiry returns the unexpired service-ticket expiry for spn.
 func (tc *ticketCacheImpl) GetTicketExpiry(value *client.Client, spn string) (time.Time, bool) {
 	if value == nil {
 		return time.Time{}, false
@@ -46,6 +50,7 @@ func (tc *ticketCacheImpl) GetTicketExpiry(value *client.Client, spn string) (ti
 	return time.Time{}, false
 }
 
+// GetTGTExpiry returns the unexpired ticket-granting-ticket expiry for realm.
 func (tc *ticketCacheImpl) GetTGTExpiry(value *client.Client, realm string) (time.Time, bool) {
 	if value == nil {
 		return time.Time{}, false
@@ -93,6 +98,7 @@ func getDisplayExpiry(store *persist.Store, identity, spn, realm string) (time.T
 	return record.ExpiresAt, true
 }
 
+// GetCacheJSON serializes the client's cached ticket metadata.
 func (tc *ticketCacheImpl) GetCacheJSON(value *client.Client) (string, error) {
 	if value == nil {
 		return "", nil
@@ -100,6 +106,7 @@ func (tc *ticketCacheImpl) GetCacheJSON(value *client.Client) (string, error) {
 	return getKrbCacheJSON(value)
 }
 
+// FormatExpiry formats a ticket expiry for diagnostics.
 func (tc *ticketCacheImpl) FormatExpiry(expiry time.Time) string {
 	if expiry.IsZero() {
 		return "unknown"

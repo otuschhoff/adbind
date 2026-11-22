@@ -54,10 +54,12 @@ func NewMachineContextService(ctx context.Context, backend credentialbackend.Kin
 	return NewContextService(ctx, cfg, kdcOverride), nil
 }
 
+// MachineSecurityContext creates a machine LDAP security context for spn.
 func (s *Service) MachineSecurityContext(spn string) (MachineSecurityContext, error) {
 	return s.MachineSecurityContextContext(s.requestContext(), spn)
 }
 
+// MachineSecurityContextContext creates a machine LDAP security context within ctx.
 func (s *Service) MachineSecurityContextContext(ctx context.Context, spn string) (MachineSecurityContext, error) {
 	client, err := s.GetGSSAPIClientContext(ctx, spn)
 	if err != nil {

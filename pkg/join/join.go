@@ -1,3 +1,4 @@
+// Package join implements Active Directory host join and machine credential ownership operations.
 package join
 
 import (
@@ -38,6 +39,7 @@ const (
 	generatedMachinePasswordLength  = 32
 )
 
+// Options contains administrator and target-file inputs for a host join.
 type Options struct {
 	Domain           string
 	AdminUser        string
@@ -52,6 +54,7 @@ type Options struct {
 	Krb5ConfPath     string
 }
 
+// Result reports the directory identities and local artifacts created by a join.
 type Result struct {
 	Domain            string
 	Realm             string
@@ -89,6 +92,7 @@ type joinOperationDependencies struct {
 	transaction func(context.Context, string, string, string, string) (*joinTransaction, error)
 }
 
+// Run joins a host using the supplied administrative credentials and publishes owned machine artifacts.
 func Run(ctx context.Context, opts Options) (*Result, error) {
 	return runJoinOperation(ctx, opts, joinOperationDependencies{
 		dcrouter.DiscoverDomainContext, krb5.BuildDirectKrb5ConfFromTopology,

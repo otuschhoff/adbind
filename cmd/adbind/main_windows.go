@@ -37,7 +37,7 @@ func newWindowsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "adbind", Short: "Windows Active Directory proxy service",
 		Version: version, SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if service {
 				native, err := windowsservice.IsService()
 				if err != nil || !native {

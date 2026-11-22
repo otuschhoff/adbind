@@ -10,7 +10,9 @@ import (
 )
 
 const (
-	MaxFrame      = 1 << 20
+	// MaxFrame is the maximum accepted LDAP BER message size.
+	MaxFrame = 1 << 20
+	// StartTLSOID identifies the LDAP StartTLS extended request and response.
 	StartTLSOID   = "1.3.6.1.4.1.1466.20037"
 	disconnectOID = "1.3.6.1.4.1.1466.20036"
 )
@@ -208,6 +210,7 @@ type refusal struct {
 	message string
 }
 
+// Error returns the policy refusal text sent in an LDAP result.
 func (e *refusal) Error() string               { return e.message }
 func denied(code uint16, message string) error { return &refusal{code: code, message: message} }
 

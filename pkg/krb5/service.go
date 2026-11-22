@@ -21,10 +21,12 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
+// ServiceOptions controls diagnostic output from Kerberos service operations.
 type ServiceOptions struct {
 	DebugKrb5, DebugKrb5Cache, DebugGSSAPI, DebugGSSAPISPNCandidates bool
 }
 
+// Service owns Kerberos configuration, client caching, and ticket operations.
 type Service struct {
 	mu                                           sync.Mutex
 	cache                                        ClientCache
@@ -52,6 +54,7 @@ var (
 	serviceOnce    sync.Once
 )
 
+// DefaultService returns the process-wide Kerberos service.
 func DefaultService() *Service {
 	serviceOnce.Do(func() {
 		defaultService = &Service{cache: NewMemoryClientCache(), config: NewConfigBuilder(), ticketCache: NewTicketCache(), cacheKeys: map[string]string{}}
@@ -59,17 +62,20 @@ func DefaultService() *Service {
 	return defaultService
 }
 
+// PrepareDefaultService configures and returns the process-wide service.
 func PrepareDefaultService(cfg Config) *Service {
 	value := DefaultService()
 	value.Prepare(cfg)
 	return value
 }
 
+// Prepare applies client identity and diagnostic configuration to the service.
 func (s *Service) Prepare(cfg Config) {
 	s.Configure(ServiceOptions{cfg.DebugKrb5, cfg.DebugKrb5Cache, cfg.DebugGSSAPI, cfg.DebugGSSAPISPNCandidates})
 	s.SetClientConfig(cfg)
 }
 
+// Configure applies diagnostic options to the service and its caches.
 func (s *Service) Configure(opts ServiceOptions) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -85,6 +91,7 @@ func (s *Service) Configure(opts ServiceOptions) {
 	}
 }
 
+// NewAuthenticator creates an authenticator bound to this service.
 func (s *Service) NewAuthenticator() Authenticator {
 	auth := NewAuthenticator(s.cache, s.config, s.ticketCache)
 	if impl, ok := auth.(*authenticator); ok {
@@ -96,6 +103,7 @@ func (s *Service) NewAuthenticator() Authenticator {
 	return auth
 }
 
+// GetCacheKey returns the stable cache key for principal.
 func (s *Service) GetCacheKey(principal string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -105,8 +113,10 @@ func (s *Service) GetCacheKey(principal string) string {
 	return s.config.MakeCacheKey(principal)
 }
 
+// SetCacheKey returns the retained cache key for principal.
 func (s *Service) SetCacheKey(principal string) string { return s.GetCacheKey(principal) }
 
+// SetClientConfig records the identity used for future client acquisitions.
 func (s *Service) SetClientConfig(cfg Config) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -126,10 +136,12 @@ func (s *Service) getClientConfig() (Config, bool) {
 	return s.clientCfg, s.hasClientCfg
 }
 
+// GetGSSAPIClient acquires a GSSAPI client for desiredSPN.
 func (s *Service) GetGSSAPIClient(desiredSPN string) (*gssapiClient, error) {
 	return s.GetGSSAPIClientContext(s.requestContext(), desiredSPN)
 }
 
+// GetGSSAPIClientContext acquires a GSSAPI client for desiredSPN within ctx.
 func (s *Service) GetGSSAPIClientContext(ctx context.Context, desiredSPN string) (*gssapiClient, error) {
 	if request, _ := splitSPNRealm(desiredSPN); request == "" || len(desiredSPN) > 1024 {
 		return nil, fmt.Errorf("invalid service principal name")
@@ -159,6 +171,7 @@ func (s *Service) GetGSSAPIClientContext(ctx context.Context, desiredSPN string)
 	return value, nil
 }
 
+// GetOrCreateClient borrows or creates a raw client owned by the service.
 func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool) (*client.Client, bool, error) {
 	if s.operationCtx == nil {
 		return nil, false, fmt.Errorf("raw Kerberos clients require an operation-owned service; use AcquireClient")
@@ -187,6 +200,7 @@ func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool)
 	return lease.Client, cached, nil
 }
 
+// AcquireClient returns a bounded lease for a configured Kerberos client.
 func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string, replaceKDC bool) (*ClientLease, bool, error) {
 	if ctx == nil {
 		return nil, false, fmt.Errorf("Kerberos context is nil")
@@ -326,7 +340,8 @@ func (s *Service) recordKeytab(path string, digest [32]byte, readGeneration uint
 	return s.credentialGeneration, epoch, nil
 }
 
-func (s *Service) EnsureLogin(value *client.Client, cacheKey, principal, realm, kdcAddr string, fromCache bool) (*client.Client, error) {
+// EnsureLogin affirms login for a borrowed managed client.
+func (s *Service) EnsureLogin(value *client.Client, _, _, _, _ string, _ bool) (*client.Client, error) {
 	lease, err := s.borrowClient(value)
 	if err != nil {
 		return nil, err
@@ -375,10 +390,12 @@ func (s *Service) borrowClient(value *client.Client) (*ClientLease, error) {
 	return cache.borrowExisting(value)
 }
 
+// GetServiceTicket acquires a ticket for spn using the active client.
 func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.EncryptionKey, bool, error) {
 	return s.GetServiceTicketContext(s.requestContext(), spn)
 }
 
+// GetServiceTicketContext acquires a ticket for spn within ctx.
 func (s *Service) GetServiceTicketContext(ctx context.Context, spn string) (messages.Ticket, types.EncryptionKey, bool, error) {
 	lease, err := s.borrowClient(s.getActiveClient())
 	if err != nil {
@@ -431,6 +448,7 @@ func (s *Service) getActiveCacheKey() string {
 	return s.activeCacheKey
 }
 
+// GetExpiry returns the active client's valid ticket expiry for spn.
 func (s *Service) GetExpiry(spn string) (time.Time, bool) {
 	lease, err := s.borrowClient(s.getActiveClient())
 	if err != nil {
@@ -476,7 +494,8 @@ func normalizeKDCAddress(kdc string) string {
 	return net.JoinHostPort(strings.Trim(kdc, "[]"), "88")
 }
 
-func (s *Service) EnsureRealmKDC(realm, kdcAddr string, replace bool) {
+// EnsureRealmKDC configures the active client for a realm's proxy endpoint.
+func (s *Service) EnsureRealmKDC(realm, kdcAddr string, _ bool) {
 	if realm == "" || kdcAddr == "" {
 		return
 	}
@@ -494,7 +513,8 @@ func (s *Service) EnsureRealmKDC(realm, kdcAddr string, replace bool) {
 	})
 }
 
-func (s *Service) EnsureRealmKDCsFromDomain(realm string, replace bool) int {
+// EnsureRealmKDCsFromDomain configures the active client using discovered KDCs.
+func (s *Service) EnsureRealmKDCsFromDomain(realm string, _ bool) int {
 	if realm == "" {
 		return 0
 	}

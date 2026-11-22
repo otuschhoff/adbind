@@ -2,6 +2,7 @@ package winbindquery
 
 import "github.com/otuschhoff/adbind/pkg/protocol"
 
+// CommandPolicy describes whether a source-profiled command is exposed and why.
 type CommandPolicy struct {
 	Number    uint32
 	Name      string
@@ -45,14 +46,17 @@ func CommandPolicies(profileID string) ([]CommandPolicy, error) {
 	return result, nil
 }
 
+// Capabilities returns supported commands with optional features disabled.
 func Capabilities(profileID string) ([]string, error) {
 	return EnabledCapabilities(profileID, false)
 }
 
+// EnabledCapabilities returns supported commands with enumeration controlled by enabled.
 func EnabledCapabilities(profileID string, enumeration bool) ([]string, error) {
 	return OptionsCapabilities(profileID, Options{Enumeration: enumeration})
 }
 
+// OptionsCapabilities returns commands enabled by the responder options.
 func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	policies, err := CommandPolicies(profileID)
 	if err != nil {

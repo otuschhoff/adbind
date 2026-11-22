@@ -146,6 +146,7 @@ func validatePrivateHandleAccess(handle windows.Handle, sid string, directory, a
 	return nil
 }
 
+// PreparePrivateDirectory creates or validates a private state directory.
 func PreparePrivateDirectory(path string) error {
 	handle, err := privateDirectory(path)
 	if err != nil {
@@ -154,6 +155,7 @@ func PreparePrivateDirectory(path string) error {
 	return windows.CloseHandle(handle)
 }
 
+// OpenState exclusively owns a validated private instance lock.
 func OpenState(path string) (State, error) {
 	directory, err := privateDirectory(path)
 	if err != nil {
@@ -194,6 +196,7 @@ func (s *state) Close() error {
 	return s.err
 }
 
+// OpenRegularFile opens an existing validated regular file without following reparses.
 func OpenRegularFile(path string) (*os.File, error) {
 	if err := ValidateLocalPath(path); err != nil {
 		return nil, err

@@ -27,6 +27,7 @@ var profile = directoryquery.Profile{
 	},
 }
 
+// Read loads and validates the complete subordinate ID inventory beneath base.
 func Read(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
 	records, err := directoryquery.Read(ctx, session, base, profile, func(entry *ldap.Entry) (Record, error) {
 		owner, err := ldapattr.SingleAttribute(entry, "ipaOwner")

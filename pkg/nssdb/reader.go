@@ -42,6 +42,7 @@ func entryNames(entry *ldap.Entry) (string, []string, error) {
 	return name, aliases, err
 }
 
+// ReadServices reads and validates all services beneath base from one protected census.
 func ReadServices(ctx context.Context, session directoryquery.Session, base string) ([]Service, error) {
 	groups, err := directoryquery.Read(ctx, session, base, serviceProfile, func(entry *ldap.Entry) ([]Service, error) {
 		name, aliases, err := entryNames(entry)
@@ -82,6 +83,7 @@ func ReadServices(ctx context.Context, session directoryquery.Session, base stri
 	return ValidateServices(result)
 }
 
+// ReadHosts reads and validates all hosts beneath base from one protected census.
 func ReadHosts(ctx context.Context, session directoryquery.Session, base string) ([]Host, error) {
 	records, err := directoryquery.Read(ctx, session, base, hostProfile, func(entry *ldap.Entry) (Host, error) {
 		name, aliases, err := entryNames(entry)
@@ -105,6 +107,7 @@ func ReadHosts(ctx context.Context, session directoryquery.Session, base string)
 	return ValidateHosts(records)
 }
 
+// ReadNetworks reads and validates all networks beneath base from one protected census.
 func ReadNetworks(ctx context.Context, session directoryquery.Session, base string) ([]Network, error) {
 	records, err := directoryquery.Read(ctx, session, base, networkProfile, func(entry *ldap.Entry) (Network, error) {
 		name, aliases, err := entryNames(entry)

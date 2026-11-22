@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// Packet, result, and timing bounds for NetBIOS requests.
 const (
 	MaxPacket          = 8192
 	MaxAddresses       = 16
@@ -19,14 +20,21 @@ const (
 )
 
 var (
-	ErrInvalid     = errors.New("invalid NetBIOS query")
-	ErrMalformed   = errors.New("invalid NetBIOS provider response")
-	ErrNotFound    = errors.New("NetBIOS name-service result absent")
-	ErrDenied      = errors.New("NetBIOS query target or source denied")
-	ErrTooLarge    = errors.New("NetBIOS result exceeds bound")
+	// ErrInvalid reports a malformed or disallowed WINS query input.
+	ErrInvalid = errors.New("invalid NetBIOS query")
+	// ErrMalformed reports a malformed response from the NetBIOS provider.
+	ErrMalformed = errors.New("invalid NetBIOS provider response")
+	// ErrNotFound reports that the provider returned no matching record.
+	ErrNotFound = errors.New("NetBIOS name-service result absent")
+	// ErrDenied reports that local policy does not permit the requested target.
+	ErrDenied = errors.New("NetBIOS query target or source denied")
+	// ErrTooLarge reports that a configured or returned result exceeds a protocol bound.
+	ErrTooLarge = errors.New("NetBIOS result exceeds bound")
+	// ErrUnavailable reports a transport or provider availability failure.
 	ErrUnavailable = errors.New("NetBIOS provider unavailable")
 )
 
+// Config identifies the WINS server and permitted reverse-lookup networks.
 type Config struct {
 	Server                 netip.AddrPort
 	AllowedReverseNetworks []netip.Prefix
@@ -37,6 +45,7 @@ func unicast(address netip.Addr) bool {
 		address != netip.AddrFrom4([4]byte{255, 255, 255, 255})
 }
 
+// ValidateAddress checks that an address is a unicast IPv4 address.
 func ValidateAddress(address netip.Addr) error {
 	if !unicast(address) {
 		return ErrInvalid
@@ -44,6 +53,7 @@ func ValidateAddress(address netip.Addr) error {
 	return nil
 }
 
+// ParseConfig parses and validates literal server and reverse-network configuration.
 func ParseConfig(server string, networks []string) (Config, error) {
 	address, err := netip.ParseAddrPort(server)
 	if err != nil {
@@ -63,6 +73,7 @@ func ParseConfig(server string, networks []string) (Config, error) {
 	return config, ValidateConfig(config)
 }
 
+// ValidateConfig checks the server and explicit reverse-network allowlist bounds.
 func ValidateConfig(config Config) error {
 	if !unicast(config.Server.Addr()) || config.Server.Port() == 0 {
 		return fmt.Errorf("%w: server requires an explicit unicast IPv4 address and nonzero UDP port", ErrInvalid)

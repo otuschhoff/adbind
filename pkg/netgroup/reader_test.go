@@ -104,7 +104,7 @@ func TestReadRejectsIncompleteCorruptAndRetiredSources(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			iteration := 0
 			session := &fixtureSession{}
-			session.search = func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+			session.search = func(_ *ldap.SearchRequest) (*ldap.SearchResult, error) {
 				iteration++
 				entry := sourceRecord("root", 1, []string{"(host,user,domain)"}, nil)
 				result := terminal(entry)

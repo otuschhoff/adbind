@@ -1,3 +1,4 @@
+// Package ldapcert provisions and validates bounded local TLS identity material for LDAP.
 package ldapcert
 
 import (
@@ -29,6 +30,7 @@ import (
 
 const maxPEM = 1 << 20
 
+// Options selects certificate paths, local names, time, and renewal policy.
 type Options struct {
 	Directory, CertificateFile, KeyFile, Hostname string
 	LoopbackAddresses                             []netip.Addr
@@ -36,6 +38,7 @@ type Options struct {
 	Renew                                         bool
 }
 
+// Material contains a validated LDAP certificate and its publication metadata.
 type Material struct {
 	Certificate tls.Certificate
 	PublicPEM   []byte
@@ -46,6 +49,7 @@ type Material struct {
 	Path        string
 }
 
+// TLSConfig returns a server configuration that rechecks certificate validity at handshake.
 func (m Material) TLSConfig() *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		if m.Certificate.Leaf == nil || time.Now().Before(m.Certificate.Leaf.NotBefore) || !time.Now().Before(m.Certificate.Leaf.NotAfter) {
@@ -100,6 +104,7 @@ func validateLocalNames(material Material, opts Options) error {
 	return nil
 }
 
+// Provision loads or generates local LDAP TLS material and validates its required names.
 func Provision(opts Options) (Material, error) {
 	now := opts.Now
 	if now.IsZero() {

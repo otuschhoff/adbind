@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// StatusOptions identifies protected local join evidence to inspect.
 type StatusOptions struct {
 	OwnershipRecord string
 	OperationID     string

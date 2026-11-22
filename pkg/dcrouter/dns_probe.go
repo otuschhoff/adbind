@@ -1,3 +1,4 @@
+// Package dcrouter discovers domain controllers and routes operations across them.
 package dcrouter
 
 import (
@@ -33,7 +34,7 @@ func probeDNSCapability(ctx context.Context, r *Router, host string, dc *DC) {
 		// Create a direct resolver to the DC's IP
 		directResolver := &net.Resolver{
 			PreferGo: true,
-			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				d := net.Dialer{Timeout: 2 * time.Second}
 				return d.DialContext(ctx, network, net.JoinHostPort(dcIP.String(), "53"))
 			},

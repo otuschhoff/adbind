@@ -1,3 +1,4 @@
+// Package reconfigure manages immutable runtime configuration generations.
 package reconfigure
 
 import (
@@ -7,6 +8,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/automount"
 )
 
+// AutomountChanges reports validated generation changes to automount consumers.
 func (manager *Manager) AutomountChanges() <-chan struct{} {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()

@@ -39,6 +39,7 @@ type Server struct {
 	restoreDir  string
 }
 
+// Admission returns the server's current request admission counters.
 func (s *Server) Admission() netutil.AdmissionSnapshot { return s.work.Admission() }
 
 // NewServer creates a new Unix domain socket server.
@@ -48,6 +49,7 @@ func NewServer(socketPath string, handler RequestHandler) (*Server, error) {
 	return NewServerWithLimits(socketPath, handler, netutil.Limits{})
 }
 
+// NewServerWithLimits creates an unbound Unix server with explicit admission limits.
 func NewServerWithLimits(socketPath string, handler RequestHandler, limits netutil.Limits) (*Server, error) {
 	return &Server{
 		socketPath: socketPath,
@@ -62,6 +64,7 @@ func NewServerWithListener(socketPath string, handler RequestHandler, listener n
 	return NewServerWithListenerAndLimits(socketPath, handler, listener, netutil.Limits{})
 }
 
+// NewServerWithListenerAndLimits creates a Unix server from a pre-bound listener with explicit limits.
 func NewServerWithListenerAndLimits(socketPath string, handler RequestHandler, listener net.Listener, limits netutil.Limits) (*Server, error) {
 	return &Server{
 		socketPath: socketPath,

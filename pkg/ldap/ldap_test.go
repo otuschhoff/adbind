@@ -227,7 +227,7 @@ func TestDomainInfo(t *testing.T) {
 }
 
 // Test SetDebug enables debug mode
-func TestSetDebug(t *testing.T) {
+func TestSetDebug(_ *testing.T) {
 	conn := newMockConnProvider()
 	client := NewClient(conn)
 

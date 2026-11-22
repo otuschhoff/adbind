@@ -24,6 +24,7 @@ import (
 
 const owner = "github.com/otuschhoff/adbind/windows-install/v1"
 
+// Result reports the outcome of preparing or applying an installation.
 type Result struct {
 	SchemaVersion int                    `json:"schema_version"`
 	DryRun        bool                   `json:"dry_run"`
@@ -31,6 +32,7 @@ type Result struct {
 	Status        *windowsservice.Status `json:"status,omitempty"`
 }
 
+// Options defines the explicit inputs and safety acknowledgements for installation.
 type Options struct {
 	Name, Config, Binary, Keytab, Principal string
 	AcknowledgeAuthRaceRisk                 bool
@@ -39,6 +41,7 @@ type Options struct {
 	Timeout                                 time.Duration
 }
 
+// Plan contains immutable, credential-free installation inputs prepared for application.
 type Plan struct {
 	SchemaVersion int                    `json:"schema_version"`
 	Name          string                 `json:"name"`
@@ -56,6 +59,7 @@ type inputFile struct {
 	executable bool
 }
 
+// Close clears sensitive input copies retained by the plan.
 func (p *Plan) Close() {
 	for _, file := range p.files {
 		clear(file.body)
@@ -63,6 +67,7 @@ func (p *Plan) Close() {
 	p.files = nil
 }
 
+// ValidateOptions checks installation identifiers, required inputs, and timeout bounds.
 func ValidateOptions(opts Options) error {
 	if opts.Name == "" || len(opts.Name) > 64 || opts.Name != "adbind" && !strings.HasPrefix(opts.Name, "adbind-") {
 		return errors.New("service name must be adbind or a bounded adbind- instance")

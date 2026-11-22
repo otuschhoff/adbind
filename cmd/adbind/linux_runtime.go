@@ -592,7 +592,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		if err := engine.manager.Reload(engine.ctx, opts.Source, false); err != nil && engine.ctx.Err() == nil {
 			engine.logger.Warn("Protected generation preparation failed; pending generation remains unavailable")
 		}
-		engine.manager.Run(engine.ctx, opts.Source, opts.Reload, func(status reconfigure.Status, err error) {
+		engine.manager.Run(engine.ctx, opts.Source, opts.Reload, func(_ reconfigure.Status, err error) {
 			severity, outcome := logging.SevInfo, "published"
 			if err != nil {
 				severity, outcome = logging.SevWarn, "rejected"

@@ -285,7 +285,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 
 // handleGetGrEnt returns the next group entry for enumeration.
 // This is used by getgrent() to iterate through all groups.
-func (h *Handler) handleGetGrEnt(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handleGetGrEnt(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("Group enumeration requested (use LIST_GROUPS instead)")
 
 	groups, err := h.enumerateGroups()

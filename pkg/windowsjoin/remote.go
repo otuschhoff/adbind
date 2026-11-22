@@ -18,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+// ErrConditionalCleanupUnavailable indicates that compensation cannot prove an atomic conditional delete.
 var ErrConditionalCleanupUnavailable = errors.New("AD does not provide proven atomic identity/version conditional deletion; administrator cleanup required")
 
 type ldapRemote struct {

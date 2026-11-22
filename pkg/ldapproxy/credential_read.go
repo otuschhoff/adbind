@@ -16,10 +16,12 @@ type credentialReadSession struct {
 	authority *credentialAuthority
 }
 
+// Current reports whether cached credential authority and the session remain valid.
 func (s *credentialReadSession) Current() bool {
 	return s.authority.valid() && s.readSession.Current()
 }
 
+// Search executes a query before the credential authority's absolute deadline.
 func (s *credentialReadSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	if !s.Current() {
 		return nil, denied(52, "cached credential authority expired or invalidated")

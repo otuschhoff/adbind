@@ -12,6 +12,7 @@ type groupSearcher struct {
 	debug    bool
 }
 
+// NewGroupSearcher creates a group query facade over the supplied connection and searcher.
 func NewGroupSearcher(conn ConnProvider, searcher Searcher) GroupSearcher {
 	return &groupSearcher{conn: conn, searcher: searcher}
 }

@@ -94,7 +94,7 @@ func checkPipeSuffix(t *testing.T, r, w *os.File) {
 	}
 }
 
-func TestInheritedPipeReportChild(t *testing.T) {
+func TestInheritedPipeReportChild(_ *testing.T) {
 	mode := os.Getenv(reportChildEnv)
 	if mode == "" {
 		return

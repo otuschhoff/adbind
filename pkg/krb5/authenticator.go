@@ -1,3 +1,4 @@
+// Package krb5 manages Kerberos clients, service tickets, and proxy integration.
 package krb5
 
 import (
@@ -38,7 +39,7 @@ func NewAuthenticator(cache ClientCache, config ConfigBuilder, ticketCache Ticke
 // AuthenticateToServer performs GSSAPI authentication to an LDAP server.
 // It handles KDC discovery, SPN generation, service ticket acquisition,
 // and SASL GSSAPI bind attempts.
-func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serverHost, kdcAddr string) error {
+func (a *authenticator) AuthenticateToServer(_ interface{}, cfg Config, serverHost, kdcAddr string) error {
 	if a.debugGSSAPI {
 		logging.Infof("[GSSAPI] Starting authentication for %s (KDC: %s)", serverHost, kdcAddr)
 	}

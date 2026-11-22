@@ -10,6 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/queryaccess"
 )
 
+// QueryPeer records the process identity supplied by a Unix socket peer credential check.
 type QueryPeer struct {
 	PID int32
 	UID uint32

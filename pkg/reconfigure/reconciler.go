@@ -19,19 +19,25 @@ import (
 )
 
 var (
-	ErrClosed   = errors.New("reconfiguration owner is closed")
-	ErrChanged  = errors.New("configuration or topology changed during preparation")
+	// ErrClosed reports that the reconfiguration owner has shut down.
+	ErrClosed = errors.New("reconfiguration owner is closed")
+	// ErrChanged reports that inputs changed while a generation was being prepared.
+	ErrChanged = errors.New("configuration or topology changed during preparation")
+	// ErrCapacity reports that retired generations remain borrowed during shutdown.
 	ErrCapacity = errors.New("retired configuration generations are still borrowed")
 )
 
+// Snapshot captures validated configuration identity for a prepared generation.
 type Snapshot struct {
 	Config             *config.Config
 	Fingerprint        [32]byte
 	RestartFingerprint [32]byte
 }
 
+// Source reads and fingerprints a candidate runtime configuration.
 type Source func(context.Context) (Snapshot, error)
 
+// Candidate contains the independently owned resources of one generation.
 type Candidate struct {
 	Handler     server.RequestHandler
 	Queries     *identityquery.Service
@@ -46,8 +52,10 @@ type Candidate struct {
 	MachineRead automount.BorrowSession
 }
 
+// Prepare constructs an unpublished generation from validated configuration.
 type Prepare func(context.Context, *config.Config) (Candidate, error)
 
+// Status summarizes reconfiguration progress and lifecycle state.
 type Status struct {
 	Generation uint64
 	Retired    int
@@ -69,6 +77,7 @@ type generation struct {
 	cancel    context.CancelFunc
 }
 
+// Manager serializes publication and retires borrowed configuration generations.
 type Manager struct {
 	mu                sync.Mutex
 	gate              chan struct{}
@@ -92,6 +101,7 @@ type Manager struct {
 	linux             bool
 }
 
+// New creates a reconfiguration manager using prepare to build generations.
 func New(prepare Prepare) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Manager{gate: make(chan struct{}, 1), ready: make(chan struct{}), changed: make(chan struct{}), generationChanged: make(chan struct{}), lifecycle: ctx, cancel: cancel, prepare: prepare, retired: make(map[*generation]bool)}
@@ -112,6 +122,7 @@ func NewLinux(prepare Prepare) *Manager {
 	return manager
 }
 
+// Status returns a consistent snapshot of manager state.
 func (manager *Manager) Status() Status {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
@@ -121,6 +132,7 @@ func (manager *Manager) Status() Status {
 	return status
 }
 
+// Ready reports whether the current generation is available and healthy.
 func (manager *Manager) Ready() bool {
 	manager.mu.Lock()
 	if manager.closed || manager.current == nil {
@@ -137,6 +149,7 @@ func (manager *Manager) notifyLocked() {
 	manager.changed = make(chan struct{})
 }
 
+// Reload validates, prepares, and atomically publishes changed configuration.
 func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (err error) {
 	if ctx == nil || source == nil || manager.prepare == nil {
 		return errors.New("reload requires context, source and resource factory")
@@ -372,12 +385,14 @@ func (manager *Manager) dispose(entry *generation) {
 	manager.mu.Unlock()
 }
 
+// HandleRequest dispatches a winbind request through the validated generation.
 func (manager *Manager) HandleRequest(request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return manager.HandleRequestContext(ctx, request)
 }
 
+// HandleRequestContext dispatches a winbind request within ctx.
 func (manager *Manager) HandleRequestContext(ctx context.Context, request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	entry, release, err := manager.acquire(ctx)
 	if err != nil {
@@ -444,6 +459,7 @@ func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error
 	}, nil
 }
 
+// ForwardDNS routes a DNS payload through the current validated generation.
 func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) (response []byte, err error) {
 	started := time.Now()
 	defer func() { stats.ObserveRequest("dns", time.Since(started), err, len(response) == 0) }()
@@ -458,6 +474,7 @@ func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) (respons
 	return entry.candidate.ForwardDNS(ctx, payload)
 }
 
+// ForwardKRB routes a Kerberos payload through the current validated generation.
 func (manager *Manager) ForwardKRB(ctx context.Context, payload []byte, transport string) (response []byte, dc, realm string, err error) {
 	started := time.Now()
 	defer func() { stats.ObserveRequest("kerberos", time.Since(started), err, len(response) == 0) }()
@@ -472,6 +489,7 @@ func (manager *Manager) ForwardKRB(ctx context.Context, payload []byte, transpor
 	return entry.candidate.ForwardKRB(ctx, payload, transport)
 }
 
+// Close stops publication and waits for retired generations to drain.
 func (manager *Manager) Close(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("shutdown context is required")
@@ -527,6 +545,7 @@ func (manager *Manager) Close(ctx context.Context) error {
 	}
 }
 
+// ServeLDAP handles a connection through the current validated LDAP generation.
 func (manager *Manager) ServeLDAP(conn net.Conn, work *netutil.Work) {
 	entry, release, err := manager.acquire(work.Context)
 	if err != nil {
@@ -541,6 +560,7 @@ func (manager *Manager) ServeLDAP(conn net.Conn, work *netutil.Work) {
 	entry.candidate.LDAP.ServeConnection(conn, work)
 }
 
+// InspectProxy pins and exposes proxy generation state to inspect.
 func (manager *Manager) InspectProxy(ctx context.Context, inspect func(*config.Config, Candidate, uint64)) error {
 	if !manager.proxy || inspect == nil {
 		return errors.New("proxy inspection requires a proxy manager and callback")
@@ -554,6 +574,7 @@ func (manager *Manager) InspectProxy(ctx context.Context, inspect func(*config.C
 	return nil
 }
 
+// Run polls source and reload signals until the manager lifecycle ends.
 func (manager *Manager) Run(ctx context.Context, source Source, reload <-chan struct{}, report func(Status, error)) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()

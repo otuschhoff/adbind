@@ -20,6 +20,7 @@ const (
 	nodeStatisticsBytes                 = 46
 )
 
+// ValidateName checks that a NetBIOS query name fits the wire format.
 func ValidateName(name string) error {
 	if len(name) == 0 || len(name) > baseNameBytes || strings.TrimSpace(name) != name || name == "*" {
 		return ErrInvalid

@@ -12,6 +12,7 @@ import (
 	"time"
 )
 
+// ValidateIncludes verifies that enabled parent configurations include the files managed by adbind.
 func ValidateIncludes(policy Policy) error {
 	policy = policy.WithDefaults()
 	if policy.Kerberos {
@@ -57,6 +58,7 @@ func validateInclude(parent, include string, ssh bool) error {
 	return fmt.Errorf("administrator must enable the owned include %s in %s", include, parent)
 }
 
+// ValidateAndReloadSSH validates sshd configuration and reloads the SSH service.
 func ValidateAndReloadSSH(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

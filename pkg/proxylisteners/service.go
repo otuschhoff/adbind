@@ -1,3 +1,4 @@
+// Package proxylisteners owns the supervised DNS, Kerberos, and LDAP proxy listeners.
 package proxylisteners
 
 import (
@@ -20,6 +21,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+// Forwarders supplies generation-aware DNS, Kerberos, and LDAP proxy behavior.
 type Forwarders struct {
 	DNS                func(context.Context, []byte) ([]byte, error)
 	Kerberos           func(context.Context, []byte, string) ([]byte, string, string, error)
@@ -29,6 +31,7 @@ type Forwarders struct {
 	LDAPMetrics        func() *LDAPMetrics
 }
 
+// Service owns a supervised proxy listener group and its optional LDAP backend.
 type Service struct {
 	supervisor *listeners.Supervisor
 	unregister func()
@@ -37,8 +40,10 @@ type Service struct {
 	metrics    func() *LDAPMetrics
 }
 
+// Snapshot returns the listener supervisor's current aggregate health.
 func (s *Service) Snapshot() listeners.Health { return s.supervisor.Snapshot() }
 
+// Wait blocks until the listener supervisor stops and then releases owned resources.
 func (s *Service) Wait() error {
 	err := s.supervisor.Wait()
 	if s.backend != nil {
@@ -50,6 +55,7 @@ func (s *Service) Wait() error {
 	return err
 }
 
+// Close stops the listener supervisor and releases owned resources.
 func (s *Service) Close() error {
 	if s.backend != nil {
 		s.backend.Close()

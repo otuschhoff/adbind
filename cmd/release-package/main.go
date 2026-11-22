@@ -1,3 +1,4 @@
+// Package main assembles and verifies platform release archives.
 package main
 
 import (

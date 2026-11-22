@@ -71,7 +71,7 @@ func plan(t *testing.T, host string, dnsPort, krbPort int, extra string) *config
 
 func forwarders() Forwarders {
 	return Forwarders{
-		DNS: func(ctx context.Context, packet []byte) ([]byte, error) {
+		DNS: func(_ context.Context, packet []byte) ([]byte, error) {
 			var request dnsmessage.Message
 			if err := request.Unpack(packet); err != nil {
 				return nil, err
@@ -83,7 +83,7 @@ func forwarders() Forwarders {
 			request.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: request.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 30}, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 10}}}}
 			return request.Pack()
 		},
-		Kerberos: func(ctx context.Context, packet []byte, transport string) ([]byte, string, string, error) {
+		Kerberos: func(_ context.Context, packet []byte, _ string) ([]byte, string, string, error) {
 			var request messages.ASReq
 			if err := request.Unmarshal(packet); err != nil {
 				return nil, "", "", err

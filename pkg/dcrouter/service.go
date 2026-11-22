@@ -13,6 +13,7 @@ import (
 
 type dnsProvider struct{}
 
+// BeginDNSAttempt starts routing health accounting for a DNS query endpoint.
 func (dnsProvider) BeginDNSAttempt(query, server string) (func(error), bool) {
 	domain := dns.GetPrimaryDNSDomain()
 	matchedLength := 0
@@ -86,6 +87,7 @@ func DNSProvider() dns.TopologyDNSProvider {
 	return dnsProvider{}
 }
 
+// Domains returns the normalized domains with registered routers.
 func (dnsProvider) Domains() []string {
 	routerMu.RLock()
 	defer routerMu.RUnlock()
@@ -97,6 +99,7 @@ func (dnsProvider) Domains() []string {
 	return domains
 }
 
+// DNSServers returns the DNS-capable controller addresses for domain.
 func (dnsProvider) DNSServers(domain string) []string {
 	normalizedDomain := strings.TrimSuffix(strings.ToLower(domain), ".")
 	if normalizedDomain == "" {

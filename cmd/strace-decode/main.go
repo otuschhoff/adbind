@@ -1,4 +1,5 @@
 // Command strace-decode parses wbinfo strace logs and prints decoded packets.
+// Package main decodes and compares wbinfo strace recordings.
 package main
 
 import (
@@ -61,7 +62,7 @@ func newCommand() *decoderCommand {
 	showCmd := &cobra.Command{
 		Use:   "show",
 		Short: "Show decoded strace recording",
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(filePath) == "" {
 				return errors.New("--file is required")
 			}
@@ -88,7 +89,7 @@ func newCommand() *decoderCommand {
 	compareCmd := &cobra.Command{
 		Use:   "compare",
 		Short: "Compare two strace recordings",
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(filePath) == "" {
 				return errors.New("--file is required")
 			}
@@ -120,7 +121,7 @@ func newCommand() *decoderCommand {
 		Short:        "Test live winbind against reference strace",
 		Long:         "Send requests from strace to the live winbind pipe and compare responses against the reference strace",
 		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(filePath) == "" {
 				return errors.New("--file is required")
 			}

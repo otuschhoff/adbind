@@ -44,7 +44,7 @@ func newJoinCommand(input joinCommandDependencies) *cobra.Command {
 creates or updates the corresponding computer account, writes a matching
 machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 <SHORTNAME>$@<REALM>.`,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			opts.Verbose = verbose
 			if verbose {
 				dcrouter.SetDCRouterDebug(true)

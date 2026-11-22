@@ -1,3 +1,4 @@
+// Package nettest provides isolated-network and listener lifecycle test fixtures.
 package nettest
 
 import (
@@ -12,6 +13,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+// ListenerDrainFixture captures one adapter listener lifecycle for contract tests.
 type ListenerDrainFixture struct {
 	Address      string
 	Close        func() error

@@ -105,7 +105,7 @@ func TestCappedRetryIsolationLoggingAndRecovery(t *testing.T) {
 	tcp, udp := &testBound{fail: make(chan error, 1)}, &testBound{fail: make(chan error, 1)}
 	var mu sync.Mutex
 	var events []Event
-	s, err := Start(context.Background(), []Endpoint{endpoint("udp"), endpoint("tcp")}, func(ctx context.Context, e Endpoint) (Bound, error) {
+	s, err := Start(context.Background(), []Endpoint{endpoint("udp"), endpoint("tcp")}, func(_ context.Context, e Endpoint) (Bound, error) {
 		if e.Transport == "tcp" {
 			tcpAttempts.Add(1)
 			return tcp, nil

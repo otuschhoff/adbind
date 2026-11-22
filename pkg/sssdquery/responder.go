@@ -18,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
+// ConnectionBytes reserves the bounded resources for a public SSSD connection.
 const (
 	ConnectionBytes            int64 = netutil.FramedQueryConnectionBytes
 	EnumerationConnectionBytes int64 = netutil.FramedQueryEnumerationConnectionBytes
@@ -37,6 +38,7 @@ const (
 	errCancelled   uint32 = 125
 )
 
+// Responder serves bounded SSSD NSS and idmap queries against shared identity data.
 type Responder struct {
 	profile                   protocol.SSSDProfile
 	borrow                    identityquery.Borrow
@@ -48,6 +50,7 @@ type Responder struct {
 	certificates              bool
 }
 
+// Options enables optional SSSD query families on a responder.
 type Options struct {
 	Enumeration               bool
 	Netgroups                 bool
@@ -56,10 +59,12 @@ type Options struct {
 	Certificates              bool
 }
 
+// NewWithEnumeration constructs an SSSD responder with enumeration controlled by enabled.
 func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits netutil.Limits, enabled bool) (*Responder, error) {
 	return NewWithOptions(profileID, borrow, limits, Options{Enumeration: enabled})
 }
 
+// NewWithOptions constructs an SSSD responder with the requested optional query families.
 func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netutil.Limits, options Options) (*Responder, error) {
 	r, err := New(profileID, borrow, limits)
 	if err == nil {
@@ -77,6 +82,7 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 	return r, err
 }
 
+// ConnectionReservation reports the maximum working-memory reservation for one connection.
 func (r *Responder) ConnectionReservation() int64 {
 	reservation := ConnectionBytes
 	if r.enumeration {
@@ -99,6 +105,7 @@ func (r *Responder) ConnectionReservation() int64 {
 	return reservation
 }
 
+// New constructs an SSSD responder with point lookups and idmap queries enabled.
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {
@@ -163,6 +170,7 @@ func statusFor(err error) uint32 {
 	}
 }
 
+// Respond processes one decoded SSSD request without requiring a persistent connection.
 func (r *Responder) Respond(ctx context.Context, request *protocol.SSSDRequest) ([]byte, error) {
 	return r.respond(ctx, request, nil)
 }

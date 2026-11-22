@@ -13,6 +13,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/proxylisteners"
 )
 
+// Report contains internal health observed by an engine owner.
 type Report struct {
 	Generation          uint64
 	Listeners           listeners.Health
@@ -28,6 +29,7 @@ type Report struct {
 	RetiredGenerations  int
 }
 
+// EndpointStatus describes one published listener health record.
 type EndpointStatus struct {
 	Service    string         `json:"service"`
 	Address    netip.AddrPort `json:"address"`
@@ -38,6 +40,7 @@ type EndpointStatus struct {
 	NextRetry  time.Time      `json:"next_retry"`
 }
 
+// DCStatus describes bounded health evidence for one domain-controller role.
 type DCStatus struct {
 	Host       string                `json:"host"`
 	Role       dcrouter.DCRole       `json:"role"`
@@ -49,6 +52,7 @@ type DCStatus struct {
 	NextProbe  time.Time             `json:"next_probe"`
 }
 
+// Status is the versioned service health exposed through control queries.
 type Status struct {
 	SchemaVersion       int                         `json:"schema_version"`
 	Name                string                      `json:"name"`

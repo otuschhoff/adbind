@@ -6,6 +6,7 @@ import (
 	"sync"
 )
 
+// DCRouterDNSProvider exposes the domain DNS topology required by the legacy router integration.
 type DCRouterDNSProvider interface {
 	Domains() []string
 	DNSServers(domain string) []string
@@ -17,6 +18,7 @@ type TopologyDNSProvider interface {
 	DNSServers(domain string) []string
 }
 
+// DNSHealthProvider can record the outcome and admission of DNS lookup attempts.
 type DNSHealthProvider interface {
 	BeginDNSAttempt(query, server string) (func(error), bool)
 }
@@ -54,6 +56,7 @@ func DefaultDNSServers() []string {
 	return servers
 }
 
+// SetTopologyDNSProvider replaces the domain DNS topology and health provider used for lookup planning.
 func SetTopologyDNSProvider(provider TopologyDNSProvider) {
 	dnsServerMu.Lock()
 	topologyProvider = provider

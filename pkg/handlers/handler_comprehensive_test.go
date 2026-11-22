@@ -935,7 +935,7 @@ type rejectingAuthClient struct {
 	calls int
 }
 
-func (client *rejectingAuthClient) Authenticate(username, password string) error {
+func (client *rejectingAuthClient) Authenticate(_, _ string) error {
 	client.calls++
 	return client.err
 }

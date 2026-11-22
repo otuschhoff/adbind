@@ -24,6 +24,7 @@ import (
 
 const bufferCredit = 2*MaxFrame + 16384
 
+// Server validates and serves protected LDAP proxy connections.
 type Server struct {
 	bound         netip.Addr
 	trusted       bool
@@ -45,12 +46,15 @@ type Server struct {
 	search func(context.Context, Query) error
 }
 
+// HasBackend reports whether the server has a directory read backend.
 func (s *Server) HasBackend() bool { return s != nil && s.backend != nil }
 
+// Prepare validates listener and proxy policy and creates an LDAP server.
 func Prepare(listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits) (*Server, error) {
 	return PrepareWithBackend(listener, policy, directory, limits, nil)
 }
 
+// PrepareWithBackend creates an LDAP server using an explicit read backend.
 func PrepareWithBackend(listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits, backend *Backend) (*Server, error) {
 	address, err := netip.ParseAddr(listener.Address)
 	if err != nil || len(listener.Transports) != 1 || listener.Transports[0] != "tcp" || listener.TrustedLocal && !address.IsLoopback() {
@@ -145,6 +149,7 @@ func (s *Server) Retire() {
 	}
 }
 
+// ServeConnection handles one admitted LDAP connection under bounded work.
 func (s *Server) ServeConnection(raw net.Conn, work *netutil.Work) {
 	s.serve(raw, work)
 }

@@ -24,6 +24,7 @@ func restrictContextKDCs(config *krbconfig.Config) {
 	}
 }
 
+// NewContextService creates a bounded operation-owned Kerberos service.
 func NewContextService(ctx context.Context, cfg Config, kdcOverride string) *Service {
 	ctx, cancel := context.WithTimeout(ctx, kdcRequestTimeout)
 	return newOwnedService(ctx, cancel, cfg, kdcOverride)
@@ -39,12 +40,14 @@ func newOwnedService(ctx context.Context, cancel context.CancelFunc, cfg Config,
 	return service
 }
 
+// Close shuts down an owned service and waits for its cache to drain.
 func (s *Service) Close() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = s.Shutdown(ctx)
 }
 
+// Shutdown releases owned clients and closes the service cache within ctx.
 func (s *Service) Shutdown(ctx context.Context) error {
 	s.ownedClose.Do(func() {
 		if s.operationCancel != nil {
@@ -93,10 +96,13 @@ func (transport *leasedKDCTransport) clearContext() {
 	transport.mu.Unlock()
 }
 
+// SetContext assigns the lease context used by Kerberos HTTP requests.
 func (transport *leasedKDCTransport) SetContext(ctx context.Context) { transport.setContext(ctx) }
 
+// ClearContext detaches the operation context from the transport lease.
 func (transport *leasedKDCTransport) ClearContext() { transport.clearContext() }
 
+// RoundTrip forwards a Kerberos request while the transport lease is active.
 func (transport *leasedKDCTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	transport.mu.RLock()
 	ctx := transport.ctx
@@ -108,6 +114,7 @@ func (transport *leasedKDCTransport) RoundTrip(request *http.Request) (*http.Res
 	return (contextKDCTransport{ctx: ctx, override: transport.override, homeRealm: transport.homeRealm}).RoundTrip(request)
 }
 
+// RoundTrip forwards a Kerberos request through the operation KDC context.
 func (transport contextKDCTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	return kdc.ProxyRoundTrip(transport.ctx, request, func(ctx context.Context, realm string) ([]string, error) {
 		override := transport.override

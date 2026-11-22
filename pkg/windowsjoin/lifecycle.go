@@ -15,10 +15,13 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
+// ErrRecoveryRequired indicates that protected operation evidence needs explicit recovery.
 var ErrRecoveryRequired = errors.New("dedicated account recovery required")
 
+// Stage records the durable phase of a dedicated-account lifecycle operation.
 type Stage string
 
+// Lifecycle stages.
 const (
 	Planned            Stage = "planned"
 	Creating           Stage = "creating"
@@ -74,11 +77,13 @@ type Store interface {
 	Publish(context.Context, Record, []byte, *Record) error
 }
 
+// Lifecycle coordinates the remote and durable-store capabilities for one account operation.
 type Lifecycle struct {
 	Remote Remote
 	Store  Store
 }
 
+// Result summarizes a lifecycle operation without disclosing credential material.
 type Result struct {
 	SchemaVersion int    `json:"schema_version"`
 	Status        string `json:"status"`
@@ -93,6 +98,7 @@ type Result struct {
 	ServiceAction string `json:"service_action"`
 }
 
+// Failure records the last durable stage and whether recovery requires operator action.
 type Failure struct {
 	Stage            Stage
 	RecoveryRequired bool
@@ -225,6 +231,7 @@ func validateJournalRecord(r Record) error {
 	return nil
 }
 
+// Run executes a validated live create, adopt, or rotate operation with compensation safeguards.
 func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error) {
 	if p.DryRun || p.Mode == "resume" || l.Remote == nil || l.Store == nil {
 		return Result{}, errors.New("lifecycle requires validated live options and owned remote/local capabilities")

@@ -14,6 +14,7 @@ import (
 	"syscall"
 )
 
+// ErrConflict reports that a managed host file no longer matches journaled ownership state.
 var ErrConflict = errors.New("host configuration changed outside adbind ownership")
 
 type record struct {
@@ -33,6 +34,7 @@ type journal struct {
 	Records []record
 }
 
+// Manager journals and rolls back a set of owned host configuration files.
 type Manager struct {
 	mu       sync.Mutex
 	dir      string
@@ -43,6 +45,7 @@ type Manager struct {
 	publish  func(string, []byte, os.FileMode, int, int) error
 }
 
+// Open acquires the host ownership journal lock and completes any pending recovery.
 func Open(dir string) (*Manager, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, errors.New("host journal directory must be absolute")
@@ -102,10 +105,12 @@ func (manager *Manager) validateJournal() error {
 	return nil
 }
 
+// Apply atomically publishes a host configuration plan with journaled rollback.
 func (manager *Manager) Apply(changes []Change) error {
 	return manager.ApplyValidated(changes, nil)
 }
 
+// ApplyValidated publishes a plan and rolls it back if post-publication validation fails.
 func (manager *Manager) ApplyValidated(changes []Change, validate func() error) error {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
@@ -178,6 +183,7 @@ func (manager *Manager) ApplyValidated(changes []Change, validate func() error) 
 	return nil
 }
 
+// Baseline returns the original content for a managed path, or its current content if unmanaged.
 func (manager *Manager) Baseline(path string) ([]byte, error) {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
@@ -260,6 +266,7 @@ func (manager *Manager) restoreLocked() error {
 	return nil
 }
 
+// Close restores original host files, persists the cleared journal, and releases the ownership lock.
 func (manager *Manager) Close() error {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()

@@ -1,5 +1,6 @@
 //go:build !windows
 
+// Package main runs the adbind Active Directory integration service.
 package main
 
 import (
@@ -95,7 +96,7 @@ func newLinuxCommand() *cobra.Command {
 		SilenceErrors: true,
 		Version:       version,
 		Args:          cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
+		RunE: func(cmd *cobra.Command, _ []string) (runErr error) {
 			if checkConfig {
 				var incompatible string
 				cmd.Flags().Visit(func(flag *pflag.Flag) {

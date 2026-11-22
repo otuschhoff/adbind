@@ -6,10 +6,13 @@ import (
 	"strings"
 )
 
+// MaxComputerNameLength is the NetBIOS computer-account name limit supported by the join workflow.
 const MaxComputerNameLength = 15
 
+// ErrComputerNameTooLong marks a computer name that exceeds the AD NetBIOS limit.
 var ErrComputerNameTooLong = errors.New("computer name exceeds AD NetBIOS limit")
 
+// ValidateComputerName normalizes and validates an AD computer-account base name.
 func ValidateComputerName(name string) (string, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if name == "" {
@@ -29,6 +32,7 @@ func ValidateComputerName(name string) (string, error) {
 	return name, nil
 }
 
+// HostComputerName derives and validates a computer name from the first label of a host name.
 func HostComputerName(hostname string) (string, error) {
 	if err := validateHostname(hostname); err != nil {
 		return "", err

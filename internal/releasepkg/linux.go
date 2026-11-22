@@ -58,6 +58,7 @@ func safeLinuxExample(body []byte) error {
 	return err
 }
 
+// ValidateTarget accepts the supported Windows and Linux release target names.
 func ValidateTarget(target string) error {
 	if target != "windows-amd64" && target != "linux-amd64" && target != "linux-arm64" {
 		return errors.New("package target must be windows-amd64, linux-amd64 or linux-arm64")
@@ -170,6 +171,7 @@ func linuxOperatorFiles(source *os.Root) (map[string][]byte, error) {
 	return files, nil
 }
 
+// CollectLinux validates and gathers Linux executables, SBOMs, and operator documents.
 func CollectLinux(sourceDir, artifactDir, version, target string) (map[string][]byte, error) {
 	if err := ValidateVersion(version); err != nil {
 		return nil, err
@@ -208,6 +210,7 @@ func archiveLinux(files map[string][]byte, version, target string) ([]byte, erro
 	return archivePayload(files, version, target, archiveNames(target))
 }
 
+// BuildLinux collects, manifests, and writes a reproducible Linux release archive.
 func BuildLinux(sourceDir, artifactDir, outputDir, version, target string) (string, error) {
 	files, err := CollectLinux(sourceDir, artifactDir, version, target)
 	if err != nil {

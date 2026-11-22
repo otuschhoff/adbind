@@ -145,7 +145,7 @@ func (sq *SiteQuery) DetectClientSiteBySubnet(ip net.IP) (string, error) {
 // owns the preceding CLDAP attempt. The host/address arguments are retained
 // for source compatibility; this searcher only queries rootDSE msDS-SiteName,
 // which describes the connection endpoint, not necessarily the client's site.
-func (sq *SiteQuery) GetClientSiteWithFallback(serverHost, clientAddr string) (method string, site string, err error) {
+func (sq *SiteQuery) GetClientSiteWithFallback(_, _ string) (method string, site string, err error) {
 	detectedSite, err := sq.GetClientSiteName()
 	if err == nil && detectedSite != "" {
 		return "LDAP", detectedSite, nil

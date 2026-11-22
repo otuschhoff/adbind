@@ -1,3 +1,4 @@
+// Package sidmapper verifies reversible SID and POSIX ID mappings in LDAP.
 package sidmapper
 
 import (
@@ -9,6 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
+// Searcher executes LDAP requests used to verify identity mappings.
 type Searcher interface {
 	Search(*ldap.SearchRequest) (*ldap.SearchResult, error)
 }
@@ -19,6 +21,7 @@ type Mapper struct {
 	baseDN   string
 }
 
+// NewMapper creates a mapper constrained to baseDN.
 func NewMapper(searcher Searcher, baseDN string) *Mapper {
 	return &Mapper{searcher: searcher, baseDN: baseDN}
 }
@@ -124,18 +127,22 @@ func (m *Mapper) fromSID(sid, class, attribute string) (uint32, error) {
 	return ldapattr.POSIXID(entry, attribute)
 }
 
+// SIDToUID resolves and verifies a user SID to its POSIX UID.
 func (m *Mapper) SIDToUID(sid string) (uint32, error) {
 	return m.fromSID(sid, "user", "uidNumber")
 }
 
+// SIDToGID resolves and verifies a group SID to its POSIX GID.
 func (m *Mapper) SIDToGID(sid string) (uint32, error) {
 	return m.fromSID(sid, "group", "gidNumber")
 }
 
+// UIDToSID verifies a user UID and returns its canonical SID.
 func (m *Mapper) UIDToSID(uid uint32) (string, error) {
 	return m.toSID(uid, "user", "uidNumber")
 }
 
+// GIDToSID verifies a group GID and returns its canonical SID.
 func (m *Mapper) GIDToSID(gid uint32) (string, error) {
 	return m.toSID(gid, "group", "gidNumber")
 }

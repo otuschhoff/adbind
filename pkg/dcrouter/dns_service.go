@@ -315,6 +315,7 @@ func DiscoverDomain(dnsDomain string) error {
 	return DiscoverDomainContext(context.Background(), dnsDomain)
 }
 
+// DiscoverDomainContext refreshes the LDAP and Kerberos topology for a domain.
 func DiscoverDomainContext(ctx context.Context, domain string) error {
 	domain = normalizeDomain(domain)
 	if domain == "" {

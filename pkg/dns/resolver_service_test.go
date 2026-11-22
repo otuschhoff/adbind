@@ -325,7 +325,7 @@ func TestWireCacheTTLAuthorityAndBounds(t *testing.T) {
 	}
 }
 
-func (resolver *blockingResolver) LookupHost(ctx context.Context, hostname string) ([]string, error) {
+func (resolver *blockingResolver) LookupHost(ctx context.Context, _ string) ([]string, error) {
 	close(resolver.entered)
 	defer close(resolver.exited)
 	<-ctx.Done()

@@ -1,3 +1,4 @@
+// Package dns provides DNS discovery, lookup, caching, and local resolver services.
 package dns
 
 import (

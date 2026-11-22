@@ -161,7 +161,7 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 
 // handleGetPwEnt returns the next passwd entry for enumeration.
 // This is used by getpwent() to iterate through all users.
-func (h *Handler) handleGetPwEnt(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handleGetPwEnt(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("User enumeration requested (use LIST_USERS instead)")
 
 	users, err := h.enumerateUsers()

@@ -35,6 +35,7 @@ type Handler struct {
 	semantic    bool
 }
 
+// AuthBackend authenticates credentials against the handler's read-owned domain.
 type AuthBackend interface {
 	AuthenticateUser(username, password string) error
 }
@@ -60,6 +61,7 @@ type handlerState struct {
 	groupListCache listReplyCache
 }
 
+// SetDomainObject updates the production handler's domain owner and query boundary.
 func (h *Handler) SetDomainObject(d *domain.Domain) {
 	h.domainObj = d
 	if h.semantic {
@@ -67,10 +69,12 @@ func (h *Handler) SetDomainObject(d *domain.Domain) {
 	}
 }
 
+// SetLogCallDuration controls per-call duration suffixes in diagnostic replies.
 func (h *Handler) SetLogCallDuration(enabled bool) {
 	h.logCallDuration = enabled
 }
 
+// EffectiveProtocolVersion returns the configured version or the wire-protocol default.
 func (h *Handler) EffectiveProtocolVersion() int {
 	if h == nil || h.protocolVersion == 0 {
 		return int(protocol.DefaultProtocolVersion)
@@ -1019,6 +1023,7 @@ func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protoco
 	return h
 }
 
+// NewDomainHandler constructs a production handler owned by a protected domain and authentication backend.
 func NewDomainHandler(owner *domain.Domain, auth AuthBackend, netbios, dnsDomain string, version int, cfg *config.Config) (*Handler, error) {
 	if owner == nil || auth == nil {
 		return nil, fmt.Errorf("production handler requires Domain read ownership and an auth backend")
@@ -1036,6 +1041,7 @@ func NewDomainHandler(owner *domain.Domain, auth AuthBackend, netbios, dnsDomain
 	return handler, nil
 }
 
+// HandleRequestContext dispatches one request using a deadline-bound domain and client scope.
 func (h *Handler) HandleRequestContext(ctx context.Context, request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("request context is required")

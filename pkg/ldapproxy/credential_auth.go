@@ -37,6 +37,7 @@ func (b *Backend) credentialGeneration() string {
 	return fmt.Sprintf("%s:%d", generation, ldapcache.QueryRevision())
 }
 
+// CredentialSnapshot returns a point-in-time copy of credential-cache metrics.
 func (b *Backend) CredentialSnapshot() CredentialStats {
 	b.authMu.Lock()
 	auth := b.auth
@@ -47,6 +48,7 @@ func (b *Backend) CredentialSnapshot() CredentialStats {
 	return auth.credentials.snapshot(b.credentialGeneration())
 }
 
+// InvalidateCredentials clears all cached authorization retained by the backend.
 func (b *Backend) InvalidateCredentials() {
 	b.authMu.Lock()
 	defer b.authMu.Unlock()
@@ -64,6 +66,7 @@ func (b *Backend) observeCredentialsDirectory(result *ldap.SearchResult) {
 	}
 }
 
+// Close invalidates backend credentials and cached query state.
 func (b *Backend) Close() {
 	b.authMu.Lock()
 	b.closed = true

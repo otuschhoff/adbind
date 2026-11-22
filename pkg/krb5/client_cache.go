@@ -10,26 +10,32 @@ import (
 )
 
 var (
+	// ErrClientCapacity reports that the client cache cannot admit another entry.
 	ErrClientCapacity = core.ErrClientCapacity
-	ErrClientExpired  = core.ErrClientExpired
+	// ErrClientExpired reports that a cached client no longer owns a usable credential.
+	ErrClientExpired = core.ErrClientExpired
 )
 
 type (
+	// ClientCacheOptions controls managed Kerberos client cache limits.
 	ClientCacheOptions = core.ClientCacheOptions
-	ClientLease        = core.Lease
-	memoryClientCache  struct{ *core.Cache }
-	clientControl      struct {
+	// ClientLease pins a cached client until the borrower releases it.
+	ClientLease       = core.Lease
+	memoryClientCache struct{ *core.Cache }
+	clientControl     struct {
 		transport core.Transport
 		snapshot  *credentials.CCache
 		expires   time.Time
 	}
 )
 
+// NewMemoryClientCache creates a Kerberos client cache with default limits.
 func NewMemoryClientCache() ClientCache {
 	cache, _ := NewMemoryClientCacheWithOptions(ClientCacheOptions{})
 	return cache
 }
 
+// NewMemoryClientCacheWithOptions creates a client cache with explicit limits.
 func NewMemoryClientCacheWithOptions(options ClientCacheOptions) (ClientCache, error) {
 	value, err := core.NewMemoryClientCacheWithOptions(options)
 	if err != nil {

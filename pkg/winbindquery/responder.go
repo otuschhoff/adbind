@@ -30,6 +30,7 @@ const (
 	fromNSS     = 0x20000
 )
 
+// Responder serves public native-winbind queries from a source-profiled identity service.
 type Responder struct {
 	profile     protocol.NativeWinbindProfile
 	borrow      identityquery.Borrow
@@ -38,11 +39,13 @@ type Responder struct {
 	wins        wins.Resolver
 }
 
+// Options enables native enumeration and a WINS resolver.
 type Options struct {
 	Enumeration bool
 	WINS        wins.Resolver
 }
 
+// NewWithOptions constructs a native-winbind responder with optional enumeration and WINS.
 func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netutil.Limits, options Options) (*Responder, error) {
 	r, err := NewWithEnumeration(profileID, borrow, limits, options.Enumeration)
 	if err == nil {
@@ -51,6 +54,7 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 	return r, err
 }
 
+// NewWithEnumeration constructs a native-winbind responder with enumeration controlled by enabled.
 func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits netutil.Limits, enabled bool) (*Responder, error) {
 	r, err := New(profileID, borrow, limits)
 	if err == nil {
@@ -62,6 +66,7 @@ func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits ne
 	return r, err
 }
 
+// ConnectionReservation reports the byte reservation required for one connection.
 func (r *Responder) ConnectionReservation() int64 {
 	if r.enumeration {
 		return EnumerationConnectionBytes
@@ -69,6 +74,7 @@ func (r *Responder) ConnectionReservation() int64 {
 	return ConnectionBytes
 }
 
+// New constructs a native-winbind responder with enumeration and WINS disabled.
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
 	profile, err := protocol.NativeWinbindProfileByID(profileID)
 	if err != nil {
@@ -123,6 +129,7 @@ func queryError(code identityquery.Code, message string) error {
 	return &identityquery.Error{Code: code, Cause: errors.New(message)}
 }
 
+// Respond processes one decoded public native-winbind request.
 func (r *Responder) Respond(ctx context.Context, request *protocol.NativeWinbindRequest) ([]byte, error) {
 	return r.respond(ctx, request, nil)
 }

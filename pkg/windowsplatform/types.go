@@ -1,12 +1,16 @@
+// Package windowsplatform anchors Windows filesystem and state operations to private handles.
 package windowsplatform
 
 import "errors"
 
 var (
-	ErrUnsupported    = errors.New("Windows platform operations are unavailable on this operating system")
+	// ErrUnsupported reports that a Windows-specific operation is unavailable on the current platform.
+	ErrUnsupported = errors.New("Windows platform operations are unavailable on this operating system")
+	// ErrAlreadyRunning reports that another process owns the private state lock.
 	ErrAlreadyRunning = errors.New("another adbind process owns this state directory")
 )
 
+// Paths contains the managed installation, configuration, state, secret, and log locations.
 type Paths struct {
 	InstallDir string
 	DataDir    string
@@ -16,6 +20,7 @@ type Paths struct {
 	LogFile    string
 }
 
+// State owns an exclusive private-state handle until Close is called.
 type State interface {
 	Close() error
 }

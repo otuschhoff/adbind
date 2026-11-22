@@ -259,7 +259,7 @@ func TestWindowsJoinOperatorOrderingAndSecretClearing(t *testing.T) {
 			secret := []byte(" authority secret ")
 			var events []string
 			cmd := newWindowsJoinOperatorCommand(
-				func(o windowsjoin.Options) (windowsjoin.Plan, error) {
+				func(_ windowsjoin.Options) (windowsjoin.Plan, error) {
 					events = append(events, "validate")
 					if kind == "validation" {
 						return windowsjoin.Plan{}, errors.New("invalid options")

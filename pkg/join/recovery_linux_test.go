@@ -115,7 +115,7 @@ func TestNativeRootJoinOperationFaultsThroughAdministrativeWire(t *testing.T) {
 			dependencies := joinOperationDependencies{
 				discover: func(context.Context, string) error { return nil },
 				conf:     func(string) (string, error) { return "[libdefaults]\n default_realm = EXAMPLE.COM\n", nil },
-				tgt: func(ctx context.Context, opts *resolvedOptions, candidate, dc string) error {
+				tgt: func(_ context.Context, _ *resolvedOptions, candidate, _ string) error {
 					if fault == "tgt" {
 						return injected
 					}

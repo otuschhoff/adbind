@@ -26,12 +26,14 @@ type cacheOptions struct {
 
 var policyGeneration atomic.Uint64
 
+// CacheStats summarizes query-cache outcomes, storage, and in-flight work.
 type CacheStats struct {
 	Hits, ObjectHits, Misses, Shared, Bypasses, Fills, Invalidations uint64
 	Storage                                                          ldapcache.QueryCacheStats
 	Flights, Waiters                                                 int
 }
 
+// CacheSnapshot returns a point-in-time copy of query-cache metrics.
 func (b *Backend) CacheSnapshot() CacheStats {
 	stats := CacheStats{
 		Hits: b.cacheHits.Load(), ObjectHits: b.objectHits.Load(), Misses: b.cacheMisses.Load(),
@@ -45,6 +47,7 @@ func (b *Backend) CacheSnapshot() CacheStats {
 	return stats
 }
 
+// InvalidateCache clears query and credential cache state for the backend.
 func (b *Backend) InvalidateCache() {
 	b.InvalidateCredentials()
 	if b.cache != nil {

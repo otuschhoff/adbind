@@ -7,14 +7,16 @@ import (
 	"time"
 )
 
+// Undo compensates one successfully or partially applied transaction action.
 type Undo func(context.Context) error
 
-// An action must return its undo even when a mutation only partially succeeds.
+// Action is a named mutation; Apply must return undo even after a partial mutation.
 type Action struct {
 	Name  string
 	Apply func(context.Context) (Undo, error)
 }
 
+// Transaction applies bounded installation actions with reverse-order rollback.
 type Transaction struct {
 	Actions         []Action
 	Verify          func(context.Context) error
@@ -22,6 +24,7 @@ type Transaction struct {
 	AfterMutation   func(string) error
 }
 
+// RollbackError reports an installation failure and any incomplete compensation.
 type RollbackError struct {
 	Cause    error
 	Failures []error
@@ -35,6 +38,7 @@ func (e *RollbackError) Unwrap() []error {
 	return append([]error{e.Cause}, e.Failures...)
 }
 
+// Run validates, applies, and verifies the transaction, rolling back on failure.
 func (t Transaction) Run(ctx context.Context) error {
 	if t.Verify == nil || len(t.Actions) == 0 || len(t.Actions) > 64 ||
 		t.RollbackTimeout < 0 || t.RollbackTimeout > time.Minute {
