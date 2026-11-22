@@ -63,8 +63,8 @@ func TestLiveADSealedReadOnly(t *testing.T) {
 			if err != nil {
 				t.Fatal("live service ticket unavailable", err)
 			}
-			if err := adapter.RequireConfidentiality(); err != nil {
-				t.Fatal(err)
+			if requireConfidentialityErr := adapter.RequireConfidentiality(); requireConfidentialityErr != nil {
+				t.Fatal(requireConfidentialityErr)
 			}
 			conn, _, err := ldaptransport.DialSealed(ctx, "ldap://"+net.JoinHostPort(host, "389"), tlsConfig, nil, nil, ldaptransport.SealedBind{Client: adapter, SPN: spn, TLS: useTLS})
 			if useTLS {

@@ -43,12 +43,12 @@ func TestAutofsProtectedWireCensusWithoutPublicationOrIdentityCache(t *testing.T
 			}
 			defer clear(body)
 			dir := t.TempDir()
-			if err := os.Chmod(dir, 0o700); err != nil {
-				t.Fatal(err)
+			if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
+				t.Fatal(chmodErr)
 			}
 			path := filepath.Join(dir, "machine.keytab")
-			if err := os.WriteFile(path, body, 0o600); err != nil {
-				t.Fatal(err)
+			if writeFileErr := os.WriteFile(path, body, 0o600); writeFileErr != nil {
+				t.Fatal(writeFileErr)
 			}
 			root, objects := hierarchy("nis", fixtureBase, 520)
 			var searches atomic.Int32
@@ -67,9 +67,9 @@ func TestAutofsProtectedWireCensusWithoutPublicationOrIdentityCache(t *testing.T
 				if query.Children[1].Value == int64(ldap.ScopeBaseObject) {
 					return ldaptest.Search(packet, root)
 				}
-				control, err := ldap.DecodeControl(packet.Children[2].Children[0])
-				if err != nil {
-					t.Error(err)
+				control, decodeControlErr := ldap.DecodeControl(packet.Children[2].Children[0])
+				if decodeControlErr != nil {
+					t.Error(decodeControlErr)
 					return nil
 				}
 				paging, ok := control.(*ldap.ControlPaging)

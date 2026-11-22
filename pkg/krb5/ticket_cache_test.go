@@ -47,8 +47,8 @@ func TestTicketMetadataSchemaIsolationAndErasure(t *testing.T) {
 		t.Fatal(err)
 	}
 	var records []map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(encoded), &records); err != nil {
-		t.Fatal(err)
+	if unmarshalErr := json.Unmarshal([]byte(encoded), &records); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
 	}
 	if len(records) != 3 {
 		t.Fatalf("metadata entries=%d", len(records))

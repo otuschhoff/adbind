@@ -21,8 +21,8 @@ func TestNativeManifestCredentialOwnershipAndLegacyDecoder(t *testing.T) {
 	var decoded installation
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&decoded); err != nil || decoded.Credentials == nil || *decoded.Credentials != identity {
-		t.Fatal("native manifest lost credential ownership", err)
+	if decodeErr := decoder.Decode(&decoded); decodeErr != nil || decoded.Credentials == nil || *decoded.Credentials != identity {
+		t.Fatal("native manifest lost credential ownership", decodeErr)
 	}
 	var legacy struct {
 		Owner      string            `json:"owner"`
@@ -34,7 +34,7 @@ func TestNativeManifestCredentialOwnershipAndLegacyDecoder(t *testing.T) {
 	}
 	oldDecoder := json.NewDecoder(bytes.NewReader(body))
 	oldDecoder.DisallowUnknownFields()
-	if err := oldDecoder.Decode(&legacy); err == nil {
+	if decodeLegacyErr := oldDecoder.Decode(&legacy); decodeLegacyErr == nil {
 		t.Fatal("pre-backend manifest decoder silently ignored credential ownership")
 	}
 	current.Credentials = nil

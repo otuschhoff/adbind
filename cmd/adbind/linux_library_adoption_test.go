@@ -36,8 +36,8 @@ func TestLinuxGenerationCredentialOwnersAreSharedAndRetiredIndependently(t *test
 	}
 	cleanup := func(candidate reconfigure.Candidate) {
 		t.Cleanup(func() {
-			if err := candidate.Close(); err != nil {
-				t.Error(err)
+			if candidateCloseErr := candidate.Close(); candidateCloseErr != nil {
+				t.Error(candidateCloseErr)
 			}
 		})
 	}

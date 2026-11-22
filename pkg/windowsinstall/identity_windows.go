@@ -39,15 +39,15 @@ func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) 
 		return nil, "", err
 	}
 	read := func(name string) ([]byte, error) {
-		file, err := dir.OpenFile(name, false, false)
-		if err != nil {
-			return nil, err
+		file, openFileErr := dir.OpenFile(name, false, false)
+		if openFileErr != nil {
+			return nil, openFileErr
 		}
 		data, readErr := io.ReadAll(io.LimitReader(file, (1<<20)+1))
-		err = errors.Join(readErr, file.Close())
-		if err != nil || len(data) > 1<<20 {
+		readCloseErr := errors.Join(readErr, file.Close())
+		if readCloseErr != nil || len(data) > 1<<20 {
 			clear(data)
-			return nil, errors.Join(errors.New("managed metadata exceeds its read bound"), err)
+			return nil, errors.Join(errors.New("managed metadata exceeds its read bound"), readCloseErr)
 		}
 		return data, nil
 	}
@@ -59,12 +59,12 @@ func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) 
 	var manifest installation
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&manifest); err != nil || decoder.Decode(new(any)) != io.EOF ||
+	if decodeManifestErr := decoder.Decode(&manifest); decodeManifestErr != nil || decoder.Decode(new(any)) != io.EOF ||
 		manifest.Owner != owner || manifest.Name != name || manifest.SID != sid || manifest.Generation != generation {
 		return nil, "", errors.Join(errors.New("managed service ownership or generation is invalid"), dir.Close())
 	}
-	if err := validateStoredCredentials(manifest.Credentials); err != nil {
-		return nil, "", errors.Join(err, dir.Close())
+	if credentialsErr := validateStoredCredentials(manifest.Credentials); credentialsErr != nil {
+		return nil, "", errors.Join(credentialsErr, dir.Close())
 	}
 	body, err := read(filepath.Base(paths.Config))
 	if err != nil {
@@ -74,8 +74,8 @@ func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) 
 	if digest(body) != manifest.Files[paths.Config] {
 		return nil, "", errors.Join(errors.New("managed configuration changed outside enable"), dir.Close())
 	}
-	if err := dir.Close(); err != nil {
-		return nil, "", err
+	if closeDirErr := dir.Close(); closeDirErr != nil {
+		return nil, "", closeDirErr
 	}
 	cfg, err := config.ParseConfigPlan(body)
 	if err != nil {

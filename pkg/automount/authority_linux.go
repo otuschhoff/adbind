@@ -26,8 +26,8 @@ func CheckRuntimeAuthority(ctx context.Context) error {
 	if local != host {
 		return errors.New("automount sync requires the host mount namespace")
 	}
-	if _, err := exec.LookPath("systemd-analyze"); err != nil {
-		return &operationError{"locate native systemd verifier", err}
+	if _, lookPathErr := exec.LookPath("systemd-analyze"); lookPathErr != nil {
+		return &operationError{"locate native systemd verifier", lookPathErr}
 	}
 	_, err = ReadSystemd(ctx)
 	return err

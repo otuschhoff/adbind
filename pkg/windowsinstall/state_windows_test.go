@@ -39,13 +39,13 @@ func captureNativeInstallation(t *testing.T, name string, paths windowsplatform.
 	defer clear(body)
 	state := nativeInstallationState{Manifest: digest(body), Files: make(map[string]string)}
 	var manifest installation
-	if err := json.Unmarshal(body, &manifest); err != nil {
-		t.Fatal(err)
+	if decodeManifestErr := json.Unmarshal(body, &manifest); decodeManifestErr != nil {
+		t.Fatal(decodeManifestErr)
 	}
 	for path := range manifest.Files {
-		input, err := n.readManaged(path, path == filepath.Join(paths.InstallDir, "adbind.exe"))
-		if err != nil {
-			t.Fatal(err)
+		input, readManagedErr := n.readManaged(path, path == filepath.Join(paths.InstallDir, "adbind.exe"))
+		if readManagedErr != nil {
+			t.Fatal(readManagedErr)
 		}
 		state.Files[path] = digest(input)
 		clear(input)

@@ -55,14 +55,14 @@ func TestJoinPromptFailuresAndRedirectedInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer input.Close()
-	if _, err := input.WriteString("delegate\nmust-not-consume"); err != nil {
-		t.Fatal(err)
+	if _, writeInputErr := input.WriteString("delegate\nmust-not-consume"); writeInputErr != nil {
+		t.Fatal(writeInputErr)
 	}
-	if _, err := input.Seek(0, io.SeekStart); err != nil {
-		t.Fatal(err)
+	if _, seekInputErr := input.Seek(0, io.SeekStart); seekInputErr != nil {
+		t.Fatal(seekInputErr)
 	}
 	var output bytes.Buffer
-	if _, err := ReadJoinValue(input, &output, "Username: "); err == nil || output.Len() != 0 {
+	if _, readJoinErr := ReadJoinValue(input, &output, "Username: "); readJoinErr == nil || output.Len() != 0 {
 		t.Fatal("redirected input accepted or prompted")
 	}
 	position, err := input.Seek(0, io.SeekCurrent)

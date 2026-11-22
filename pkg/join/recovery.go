@@ -130,14 +130,14 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 			return nil, lockErr
 		}
 		tx.locks = append(tx.locks, lock)
-		probe, err := os.CreateTemp(filepath.Dir(path), ".adjoin-preflight-*")
-		if err != nil {
-			return nil, err
+		probe, createTempErr := os.CreateTemp(filepath.Dir(path), ".adjoin-preflight-*")
+		if createTempErr != nil {
+			return nil, createTempErr
 		}
-		err = preserveArtifactOwner(probe, path)
-		err = errors.Join(err, probe.Close(), os.Remove(probe.Name()))
-		if err != nil {
-			return nil, err
+		createTempErr = preserveArtifactOwner(probe, path)
+		createTempErr = errors.Join(createTempErr, probe.Close(), os.Remove(probe.Name()))
+		if createTempErr != nil {
+			return nil, createTempErr
 		}
 		if syncErr := syncJoinDirectory(filepath.Dir(path)); syncErr != nil {
 			return nil, syncErr
@@ -147,16 +147,16 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 		return nil, pendingErr
 	}
 	var token [16]byte
-	if _, err := rand.Read(token[:]); err != nil {
-		return nil, err
+	if _, readErr := rand.Read(token[:]); readErr != nil {
+		return nil, readErr
 	}
 	dir := filepath.Join(filepath.Dir(keytabPath), ".adjoin-recovery-"+hex.EncodeToString(token[:]))
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return nil, err
+	if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+		return nil, mkdirErr
 	}
 	tx.dir = dir
-	if err := syncJoinDirectory(filepath.Dir(dir)); err != nil {
-		return nil, err
+	if syncJoinDirectoryErr := syncJoinDirectory(filepath.Dir(dir)); syncJoinDirectoryErr != nil {
+		return nil, syncJoinDirectoryErr
 	}
 	// Backups are private even when the active krb5.conf/identity is public.
 	for index, path := range paths {

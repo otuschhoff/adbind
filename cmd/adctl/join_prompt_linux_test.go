@@ -23,8 +23,8 @@ func joinTerminalFixture(t *testing.T) (*os.File, *os.File) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { master.Close() })
-	if err := unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0); err != nil {
-		t.Fatal(err)
+	if ioctlSetPointerIntErr := unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0); ioctlSetPointerIntErr != nil {
+		t.Fatal(ioctlSetPointerIntErr)
 	}
 	number, err := unix.IoctlGetInt(int(master.Fd()), unix.TIOCGPTN)
 	if err != nil {
@@ -63,14 +63,14 @@ func TestLinuxJoinNativePasswordBytesNoEchoAndRestore(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		value, err := readJoinPassword(t.Context(), slave)
-		done <- result{value, err}
+		value, readJoinPasswordErr := readJoinPassword(t.Context(), slave)
+		done <- result{value, readJoinPasswordErr}
 	}()
 	deadline := time.Now().Add(time.Second)
 	for {
-		state, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
-		if err != nil {
-			t.Fatal(err)
+		state, ioctlGetTermiosErr := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
+		if ioctlGetTermiosErr != nil {
+			t.Fatal(ioctlGetTermiosErr)
 		}
 		if state.Lflag&unix.ECHO == 0 {
 			break
@@ -81,8 +81,8 @@ func TestLinuxJoinNativePasswordBytesNoEchoAndRestore(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	password := " \tfixture secret \t "
-	if _, err := master.Write([]byte(password + "\r")); err != nil {
-		t.Fatal(err)
+	if _, masterWriteErr := master.Write([]byte(password + "\r")); masterWriteErr != nil {
+		t.Fatal(masterWriteErr)
 	}
 	selected := <-done
 	if selected.err != nil || selected.value != password {
@@ -120,19 +120,19 @@ func TestLinuxJoinNativePromptCancellationEOFAndNonTTY(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() {
-				var err error
+				var readJoinPasswordErr error
 				if password {
-					_, err = readJoinPassword(ctx, slave)
+					_, readJoinPasswordErr = readJoinPassword(ctx, slave)
 				} else {
-					_, err = readJoinInputLine(ctx, slave)
+					_, readJoinPasswordErr = readJoinInputLine(ctx, slave)
 				}
-				done <- err
+				done <- readJoinPasswordErr
 			}()
 			cancel()
 			select {
-			case err := <-done:
-				if !errors.Is(err, context.Canceled) {
-					t.Fatal("pending native prompt did not honor cancellation", err)
+			case doneErr := <-done:
+				if !errors.Is(doneErr, context.Canceled) {
+					t.Fatal("pending native prompt did not honor cancellation", doneErr)
 				}
 			case <-time.After(250 * time.Millisecond):
 				t.Fatal("native prompt cancellation leaked a blocked reader")

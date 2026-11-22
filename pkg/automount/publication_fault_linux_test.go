@@ -115,8 +115,8 @@ func TestPublisherEveryNativeFixtureBoundary(t *testing.T) {
 			if !errors.Is(err, unix.ENOSPC) {
 				t.Fatal("native fixture fault did not propagate", point, err)
 			}
-			if err := p.Close(); err != nil {
-				t.Fatal(err)
+			if closeErr := p.Close(); closeErr != nil {
+				t.Fatal(closeErr)
 			}
 			p, err = openPublisherPaths(t.Context(), deps, paths)
 			if err != nil {
@@ -197,8 +197,8 @@ func TestPublisherEveryPersistenceBoundaryRecovery(t *testing.T) {
 					if !injected || err == nil || !errors.Is(err, unix.ENOSPC) {
 						t.Fatal("fault did not propagate", point, injected, err)
 					}
-					if err := p.Close(); err != nil {
-						t.Fatal(err)
+					if publisherCloseErr := p.Close(); publisherCloseErr != nil {
+						t.Fatal(publisherCloseErr)
 					}
 					reopened, err := openPublisherPaths(t.Context(), deps, paths)
 					if err != nil {
@@ -210,11 +210,11 @@ func TestPublisherEveryPersistenceBoundaryRecovery(t *testing.T) {
 						t.Fatal("recovery discovery failed:", point, err)
 					}
 					if pending != nil {
-						if err := pending.Rollback(t.Context()); err != nil {
-							t.Fatal("rollback failed:", point, err)
+						if rollbackErr := pending.Rollback(t.Context()); rollbackErr != nil {
+							t.Fatal("rollback failed:", point, rollbackErr)
 						}
-						if err := pending.FinishRollback(t.Context()); err != nil {
-							t.Fatal("rollback acknowledgement failed:", point, err)
+						if finishRollbackErr := pending.FinishRollback(t.Context()); finishRollbackErr != nil {
+							t.Fatal("rollback acknowledgement failed:", point, finishRollbackErr)
 						}
 					}
 					switch reopened.current.Hash {
@@ -267,12 +267,12 @@ func TestPublisherRollbackFailureRetainsJournalAndPriorInodes(t *testing.T) {
 		}
 		return nil
 	}
-	if err := tx.Apply(t.Context()); err == nil || !errors.Is(err, ErrRecoveryRequired) || !errors.Is(err, unix.ENOSPC) || !errors.Is(err, unix.EIO) {
-		t.Fatal("publication failure falsely succeeded", err)
+	if applyErr := tx.Apply(t.Context()); applyErr == nil || !errors.Is(applyErr, ErrRecoveryRequired) || !errors.Is(applyErr, unix.ENOSPC) || !errors.Is(applyErr, unix.EIO) {
+		t.Fatal("publication failure falsely succeeded", applyErr)
 	}
 	p.fault = nil
-	if err := p.Close(); err != nil {
-		t.Fatal(err)
+	if publisherCloseErr := p.Close(); publisherCloseErr != nil {
+		t.Fatal(publisherCloseErr)
 	}
 	p, err = openPublisherPaths(t.Context(), deps, paths)
 	if err != nil {
@@ -305,8 +305,8 @@ func TestPublisherVerificationFailureAndCrashBeforeVerification(t *testing.T) {
 	if tx == nil || !errors.Is(err, bad) || strings.Contains(err.Error(), bad.Error()) {
 		t.Fatal("verification failure was lost/disclosed", err)
 	}
-	if err := p.Close(); err != nil {
-		t.Fatal(err)
+	if publisherCloseErr := p.Close(); publisherCloseErr != nil {
+		t.Fatal(publisherCloseErr)
 	}
 	p, err = openPublisherPaths(t.Context(), deps, paths)
 	if err != nil {

@@ -89,16 +89,16 @@ func TestRedirectedAuthorityInputIsNotConsumed(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer input.Close()
-	if _, err := output.Write([]byte("DO-NOT-CONSUME")); err != nil {
+	if _, writeOutputErr := output.Write([]byte("DO-NOT-CONSUME")); writeOutputErr != nil {
 		output.Close()
-		t.Fatal(err)
+		t.Fatal(writeOutputErr)
 	}
-	if err := output.Close(); err != nil {
-		t.Fatal(err)
+	if closeOutputErr := output.Close(); closeOutputErr != nil {
+		t.Fatal(closeOutputErr)
 	}
 	var prompt bytes.Buffer
-	if password, err := ReadAuthorityPassword(input, &prompt); err == nil || password != nil || prompt.Len() != 0 {
-		t.Fatal("redirected input accepted or prompted", err)
+	if password, readPasswordErr := ReadAuthorityPassword(input, &prompt); readPasswordErr == nil || password != nil || prompt.Len() != 0 {
+		t.Fatal("redirected input accepted or prompted", readPasswordErr)
 	}
 	remaining, err := io.ReadAll(input)
 	if err != nil || string(remaining) != "DO-NOT-CONSUME" {

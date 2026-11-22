@@ -25,8 +25,8 @@ func TestLinuxDaemonPublicationExcludesForkWhileWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := reader.Close(); err != nil {
-			t.Error("close publication reader", err)
+		if readerCloseErr := reader.Close(); readerCloseErr != nil {
+			t.Error("close publication reader", readerCloseErr)
 		}
 	})
 	raw, err := reader.SyscallConn()
@@ -109,8 +109,8 @@ func TestLinuxDaemonPublicationInheritedWriterBlocksExec(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := reader.Close(); err != nil {
-			t.Error("close read-only executable owner", err)
+		if readerCloseErr := reader.Close(); readerCloseErr != nil {
+			t.Error("close read-only executable owner", readerCloseErr)
 		}
 	})
 	writer, err := os.OpenFile(binary, os.O_WRONLY, 0)
@@ -120,8 +120,8 @@ func TestLinuxDaemonPublicationInheritedWriterBlocksExec(t *testing.T) {
 	writerClosed := false
 	t.Cleanup(func() {
 		if !writerClosed {
-			if err := writer.Close(); err != nil {
-				t.Error("close executable writer", err)
+			if writerCloseErr := writer.Close(); writerCloseErr != nil {
+				t.Error("close executable writer", writerCloseErr)
 			}
 		}
 	})
@@ -141,8 +141,8 @@ func TestLinuxDaemonPublicationInheritedWriterBlocksExec(t *testing.T) {
 	inputClosed := false
 	t.Cleanup(func() {
 		if !inputClosed {
-			if err := input.Close(); err != nil {
-				t.Error("close inherited writer input", err)
+			if inputCloseErr := input.Close(); inputCloseErr != nil {
+				t.Error("close inherited writer input", inputCloseErr)
 			}
 		}
 	})
@@ -152,20 +152,20 @@ func TestLinuxDaemonPublicationInheritedWriterBlocksExec(t *testing.T) {
 	}
 	var diagnostics bytes.Buffer
 	holder.Stderr = &diagnostics
-	if err := holder.Start(); err != nil {
-		t.Fatal(err)
+	if holderStartErr := holder.Start(); holderStartErr != nil {
+		t.Fatal(holderStartErr)
 	}
 	waited := false
 	t.Cleanup(func() {
 		if !inputClosed {
 			inputClosed = true
-			if err := input.Close(); err != nil {
-				t.Error("release inherited writer input", err)
+			if inputCloseErr := input.Close(); inputCloseErr != nil {
+				t.Error("release inherited writer input", inputCloseErr)
 			}
 		}
 		if !waited {
-			if err := holder.Wait(); err != nil {
-				t.Errorf("reap inherited writer: %v\n%s", err, diagnostics.Bytes())
+			if holderWaitErr := holder.Wait(); holderWaitErr != nil {
+				t.Errorf("reap inherited writer: %v\n%s", holderWaitErr, diagnostics.Bytes())
 			}
 		}
 	})
@@ -174,11 +174,11 @@ func TestLinuxDaemonPublicationInheritedWriterBlocksExec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.ReadFull(output, make([]byte, 1)); err != nil {
-		t.Fatalf("inherited writer readiness: %v", err)
+	if _, readFullErr := io.ReadFull(output, make([]byte, 1)); readFullErr != nil {
+		t.Fatalf("inherited writer readiness: %v", readFullErr)
 	}
-	if err := exec.CommandContext(ctx, binary, "--version").Run(); !errors.Is(err, syscall.ETXTBSY) {
-		t.Fatalf("exec with only a child's writable owner = %v, want ETXTBSY", err)
+	if commandContextRunErr := exec.CommandContext(ctx, binary, "--version").Run(); !errors.Is(commandContextRunErr, syscall.ETXTBSY) {
+		t.Fatalf("exec with only a child's writable owner = %v, want ETXTBSY", commandContextRunErr)
 	}
 	err = input.Close()
 	inputClosed = true

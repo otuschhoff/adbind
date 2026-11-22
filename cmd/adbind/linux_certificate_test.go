@@ -83,13 +83,13 @@ func TestLinuxOfflineCertificateOwnershipAndExplicitRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, renew := range []bool{false, true} {
-		out, _, err := certificateCommand(t, path, state, renew, "")
-		if err == nil || len(out) != 0 || !strings.Contains(err.Error(), "already owned") {
-			t.Fatal("management bypassed running instance ownership", err)
+		out, _, certificateCommandErr := certificateCommand(t, path, state, renew, "")
+		if certificateCommandErr == nil || len(out) != 0 || !strings.Contains(certificateCommandErr.Error(), "already owned") {
+			t.Fatal("management bypassed running instance ownership", certificateCommandErr)
 		}
 	}
-	if err := lock.Close(); err != nil {
-		t.Fatal(err)
+	if lockCloseErr := lock.Close(); lockCloseErr != nil {
+		t.Fatal(lockCloseErr)
 	}
 	third, _, err := certificateCommand(t, path, state, true, "")
 	if err != nil || bytes.Equal(first, third) {
@@ -108,13 +108,13 @@ func TestLinuxSuppliedCertificateManagementFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicPath := filepath.Join(root, "public.pem")
-	if err := os.WriteFile(publicPath, material.PublicPEM, 0o644); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(publicPath, material.PublicPEM, 0o644); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	body := []byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\nlisteners:\n" +
 		"  ldap:\n    enabled: true\n    tls_certificate: " + publicPath + "\n    tls_private_key: " + material.Path + "\n")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(path, body, 0o600); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	state := filepath.Join(root, "state")
 	out, _, err := certificateCommand(t, path, state, false, "")
@@ -161,8 +161,8 @@ func TestLinuxExpiredIdentityRequiresExplicitRenewal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, _, err := certificateCommand(t, path, state, false, ""); err == nil || len(out) != 0 {
-		t.Fatal("expired identity exported as usable", err)
+	if out, _, certificateCommandErr := certificateCommand(t, path, state, false, ""); certificateCommandErr == nil || len(out) != 0 {
+		t.Fatal("expired identity exported as usable", certificateCommandErr)
 	}
 	unchanged, err := os.ReadFile(expired.Path)
 	if err != nil || !bytes.Equal(old, unchanged) {

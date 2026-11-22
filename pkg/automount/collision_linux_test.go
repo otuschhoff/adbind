@@ -57,8 +57,8 @@ func TestCollisionEmptyAndExactPrivateOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Check(t.Context(), g, owned); err != nil {
-		t.Fatal("unchanged owned units rejected", err)
+	if checkErr := c.Check(t.Context(), g, owned); checkErr != nil {
+		t.Fatal("unchanged owned units rejected", checkErr)
 	}
 	after, err := os.ReadDir(c.UnitDirectory)
 	if err != nil || len(before) != len(after) {

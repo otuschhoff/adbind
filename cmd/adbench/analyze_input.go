@@ -71,23 +71,23 @@ func checkJSON(decoder *json.Decoder, depth int) error {
 	case '{':
 		keys := make(map[string]bool)
 		for decoder.More() {
-			value, err := decoder.Token()
-			if err != nil {
-				return err
+			value, decoderTokenErr := decoder.Token()
+			if decoderTokenErr != nil {
+				return decoderTokenErr
 			}
 			key, ok := value.(string)
 			if !ok || keys[key] {
 				return errors.New("duplicate or invalid JSON key")
 			}
 			keys[key] = true
-			if err := checkJSON(decoder, depth+1); err != nil {
-				return err
+			if checkJSONErr := checkJSON(decoder, depth+1); checkJSONErr != nil {
+				return checkJSONErr
 			}
 		}
 	case '[':
 		for decoder.More() {
-			if err := checkJSON(decoder, depth+1); err != nil {
-				return err
+			if checkJSONErr := checkJSON(decoder, depth+1); checkJSONErr != nil {
+				return checkJSONErr
 			}
 		}
 	default:

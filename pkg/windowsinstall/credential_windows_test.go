@@ -29,7 +29,7 @@ func TestW14CurrentUserMachineTGT(t *testing.T) {
 	}
 	defer clear(body)
 	kt := keytab.New()
-	if err := kt.Unmarshal(body); err != nil {
+	if unmarshalErr := kt.Unmarshal(body); unmarshalErr != nil {
 		t.Fatal("invalid test input")
 	}
 	defer func() {

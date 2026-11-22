@@ -35,11 +35,11 @@ func openLifecycleBus(ctx context.Context, socket string) (result LifecycleManag
 		}
 	}()
 	m.conn, err = systemdbus.NewConnection(func() (*dbus.Conn, error) {
-		bus, err := connectInspectionBus(ctx, socket)
-		if err == nil {
+		bus, connectInspectionBusErr := connectInspectionBus(ctx, socket)
+		if connectInspectionBusErr == nil {
 			m.buses = append(m.buses, bus)
 		}
-		return bus, err
+		return bus, connectInspectionBusErr
 	})
 	if err != nil {
 		return nil, &operationError{"connect lifecycle system bus", err}

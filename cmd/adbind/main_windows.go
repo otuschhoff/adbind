@@ -146,11 +146,11 @@ func (e *qualificationEngine) Done() <-chan error            { return e.done }
 func (*qualificationEngine) Close(context.Context) error     { return nil }
 
 func runQualification(ctx context.Context, stateDir string, cfg *config.Config, output io.Writer, name string, service bool) (err error) {
-	if err := ctx.Err(); err != nil {
-		return err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
 	}
-	if err := cfg.ValidatePlan(); err != nil {
-		return err
+	if cfgValidatePlanErr := cfg.ValidatePlan(); cfgValidatePlanErr != nil {
+		return cfgValidatePlanErr
 	}
 	settings, err := cfg.EffectiveWindowsSettings()
 	if err != nil {
@@ -159,8 +159,8 @@ func runQualification(ctx context.Context, stateDir string, cfg *config.Config, 
 	opts := windowsservice.Options{Name: name, StateDirectory: stateDir, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout}
 	factory := func(context.Context) (windowsservice.Engine, error) {
 		if !service {
-			if _, err := fmt.Fprintf(output, "W02 platform-check running: readiness=unavailable; state=%s; keytab=%s\nNo proxy listeners, AD operations, or configured log sinks are active. Ctrl+C or authenticated service stop ends qualification.\n", stateDir, settings.KeytabPath); err != nil {
-				return nil, err
+			if _, fprintfErr := fmt.Fprintf(output, "W02 platform-check running: readiness=unavailable; state=%s; keytab=%s\nNo proxy listeners, AD operations, or configured log sinks are active. Ctrl+C or authenticated service stop ends qualification.\n", stateDir, settings.KeytabPath); fprintfErr != nil {
+				return nil, fprintfErr
 			}
 		}
 		return &qualificationEngine{done: make(chan error)}, nil
@@ -168,8 +168,8 @@ func runQualification(ctx context.Context, stateDir string, cfg *config.Config, 
 	if service {
 		return windowsservice.RunSCM(opts, factory)
 	}
-	if err := windowsservice.RunForeground(ctx, opts, factory); err != nil {
-		return err
+	if windowsserviceRunForegroundErr := windowsservice.RunForeground(ctx, opts, factory); windowsserviceRunForegroundErr != nil {
+		return windowsserviceRunForegroundErr
 	}
 	_, err = fmt.Fprintln(output, "W02 platform-check stopped; state handles released")
 	return err

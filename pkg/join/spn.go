@@ -201,8 +201,8 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 	}
 	defer clear(encoded)
 	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID, tx.record.SPN = computerEntry.DN, sid, guid, spnValue
-	if err := tx.stage("candidate.keytab", encoded); err != nil {
-		return nil, err
+	if stageErr := tx.stage("candidate.keytab", encoded); stageErr != nil {
+		return nil, stageErr
 	}
 	removedFromAD, err := deleteSPNFromComputer(directory, "<GUID="+guid+">", spnValue)
 	if err != nil {

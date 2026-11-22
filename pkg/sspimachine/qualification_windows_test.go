@@ -389,15 +389,15 @@ func qualificationProcess(pid uint32, image, sid string) (_ windows.Handle, err 
 	}()
 	var path [1024]uint16
 	size := uint32(len(path))
-	if err := windows.QueryFullProcessImageName(process, 0, &path[0], &size); err != nil {
-		return 0, err
+	if imageNameErr := windows.QueryFullProcessImageName(process, 0, &path[0], &size); imageNameErr != nil {
+		return 0, imageNameErr
 	}
 	if !strings.EqualFold(windows.UTF16ToString(path[:size]), image) {
 		return 0, errors.New("SCM PID image differs from the task-owned executable")
 	}
 	var token windows.Token
-	if err := windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token); err != nil {
-		return 0, err
+	if openTokenErr := windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token); openTokenErr != nil {
+		return 0, openTokenErr
 	}
 	user, userErr := token.GetTokenUser()
 	err = errors.Join(userErr, token.Close())
@@ -424,8 +424,8 @@ func TestQualificationProcessOwnershipRefusesOtherImageAndToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{image + "-other", image} {
-		process, err := qualificationProcess(windows.GetCurrentProcessId(), path, sid)
-		if err == nil || process != 0 {
+		process, processErr := qualificationProcess(windows.GetCurrentProcessId(), path, sid)
+		if processErr == nil || process != 0 {
 			if process != 0 {
 				if closeErr := windows.CloseHandle(process); closeErr != nil {
 					t.Error(closeErr)
@@ -470,8 +470,8 @@ func TestW19NativeMachineQualification(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := dir.Close(); err != nil {
-			t.Error(err)
+		if closeDirErr := dir.Close(); closeDirErr != nil {
+			t.Error(closeDirErr)
 		}
 	})
 	if len(created) != 1 || created[0] != root {
@@ -482,16 +482,16 @@ func TestW19NativeMachineQualification(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := data.Close(); err != nil {
-			t.Error(err)
+		if closeDataErr := data.Close(); closeDataErr != nil {
+			t.Error(closeDataErr)
 		}
 	})
 	reportFile, err := data.OpenFile("report.json", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := reportFile.Close(); err != nil {
-		t.Fatal(err)
+	if closeReportErr := reportFile.Close(); closeReportErr != nil {
+		t.Fatal(closeReportErr)
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -514,12 +514,12 @@ func TestW19NativeMachineQualification(t *testing.T) {
 		}
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			err := os.Remove(image)
-			if err == nil || errors.Is(err, os.ErrNotExist) {
+			removeImageErr := os.Remove(image)
+			if removeImageErr == nil || errors.Is(removeImageErr, os.ErrNotExist) {
 				return
 			}
-			if (!errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED)) || time.Now().After(deadline) {
-				t.Error("owned executable cleanup", image, err)
+			if (!errors.Is(removeImageErr, windows.ERROR_SHARING_VIOLATION) && !errors.Is(removeImageErr, windows.ERROR_ACCESS_DENIED)) || time.Now().After(deadline) {
+				t.Error("owned executable cleanup", image, removeImageErr)
 				return
 			}
 			time.Sleep(25 * time.Millisecond)
@@ -536,8 +536,8 @@ func TestW19NativeMachineQualification(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := manager.Disconnect(); err != nil {
-			t.Error(err)
+		if disconnectErr := manager.Disconnect(); disconnectErr != nil {
+			t.Error(disconnectErr)
 		}
 	})
 	service, err := manager.CreateService(name, image, mgr.Config{
@@ -556,15 +556,16 @@ func TestW19NativeMachineQualification(t *testing.T) {
 		deadline := time.Now().Add(10 * time.Second)
 		stopped := false
 		for time.Now().Before(deadline) {
-			status, err := qualificationStatus(service)
-			if err != nil {
-				t.Error("cleanup SCM query", name, err)
+			status, statusErr := qualificationStatus(service)
+			if statusErr != nil {
+				t.Error("cleanup SCM query", name, statusErr)
 				break
 			}
 			if process == 0 && status.ProcessId != 0 && status.CurrentState != uint32(svc.Stopped) {
-				process, err = qualificationProcess(status.ProcessId, image, sid)
-				if err != nil {
-					t.Error("refusing cleanup of an unverified SCM PID", err)
+				var processErr error
+				process, processErr = qualificationProcess(status.ProcessId, image, sid)
+				if processErr != nil {
+					t.Error("refusing cleanup of an unverified SCM PID", processErr)
 					break
 				}
 			}
@@ -573,8 +574,8 @@ func TestW19NativeMachineQualification(t *testing.T) {
 				break
 			}
 			if status.CurrentState == uint32(svc.Running) {
-				if _, err := service.Control(svc.Stop); err != nil {
-					t.Error("cleanup SCM stop", name, err)
+				if _, stopErr := service.Control(svc.Stop); stopErr != nil {
+					t.Error("cleanup SCM stop", name, stopErr)
 					break
 				}
 			}
@@ -582,20 +583,20 @@ func TestW19NativeMachineQualification(t *testing.T) {
 		}
 		if !stopped && process != 0 {
 			t.Error("qualification watchdog required forced termination; native shutdown is not qualified")
-			if err := windows.TerminateProcess(process, 1); err != nil {
-				t.Error(err)
+			if terminateErr := windows.TerminateProcess(process, 1); terminateErr != nil {
+				t.Error(terminateErr)
 			}
-			if result, err := windows.WaitForSingleObject(process, 5000); err != nil || result != windows.WAIT_OBJECT_0 {
-				t.Error("forced owned-process shutdown failed", result, err)
+			if result, waitErr := windows.WaitForSingleObject(process, 5000); waitErr != nil || result != windows.WAIT_OBJECT_0 {
+				t.Error("forced owned-process shutdown failed", result, waitErr)
 			}
 		}
 		if !stopped {
-			status, err := qualificationStatus(service)
-			stopped = err == nil && status.CurrentState == uint32(svc.Stopped)
+			status, statusAfterStopErr := qualificationStatus(service)
+			stopped = statusAfterStopErr == nil && status.CurrentState == uint32(svc.Stopped)
 		}
 		if stopped {
-			if err := service.Delete(); err != nil {
-				t.Error("cleanup SCM delete", name, err)
+			if deleteServiceErr := service.Delete(); deleteServiceErr != nil {
+				t.Error("cleanup SCM delete", name, deleteServiceErr)
 			} else {
 				safeImageCleanup = true
 			}
@@ -603,30 +604,30 @@ func TestW19NativeMachineQualification(t *testing.T) {
 			t.Error("SCM recovery required; preserve evidence and remove only this instance", name)
 		}
 		if process != 0 {
-			if result, err := windows.WaitForSingleObject(process, 5000); err != nil || result != windows.WAIT_OBJECT_0 {
-				t.Error("owned service process did not exit", result, err)
+			if result, waitProcessErr := windows.WaitForSingleObject(process, 5000); waitProcessErr != nil || result != windows.WAIT_OBJECT_0 {
+				t.Error("owned service process did not exit", result, waitProcessErr)
 			}
-			if err := windows.CloseHandle(process); err != nil {
-				t.Error(err)
+			if closeProcessErr := windows.CloseHandle(process); closeProcessErr != nil {
+				t.Error(closeProcessErr)
 			}
 		}
-		if err := service.Close(); err != nil {
-			t.Error(err)
+		if closeServiceErr := service.Close(); closeServiceErr != nil {
+			t.Error(closeServiceErr)
 		}
 		if safeImageCleanup {
 			deadline := time.Now().Add(5 * time.Second)
 			for {
-				check, err := manager.OpenService(name)
-				if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+				check, openServiceErr := manager.OpenService(name)
+				if errors.Is(openServiceErr, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 					break
 				}
 				if check != nil {
-					if err := check.Close(); err != nil {
-						t.Error(err)
+					if closeCheckErr := check.Close(); closeCheckErr != nil {
+						t.Error(closeCheckErr)
 					}
 				}
-				if (err != nil && !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE)) || time.Now().After(deadline) {
-					t.Error("SCM deletion not confirmed", name, err)
+				if (openServiceErr != nil && !errors.Is(openServiceErr, windows.ERROR_SERVICE_MARKED_FOR_DELETE)) || time.Now().After(deadline) {
+					t.Error("SCM deletion not confirmed", name, openServiceErr)
 					break
 				}
 				time.Sleep(25 * time.Millisecond)
@@ -640,23 +641,24 @@ func TestW19NativeMachineQualification(t *testing.T) {
 	}
 	config.SidType = windows.SERVICE_SID_TYPE_UNRESTRICTED
 	config.Description = "adbind W19 isolated read-only qualification"
-	if err := service.UpdateConfig(config); err != nil {
-		t.Fatal(err)
+	if updateConfigErr := service.UpdateConfig(config); updateConfigErr != nil {
+		t.Fatal(updateConfigErr)
 	}
-	if err := service.Start(); err != nil {
-		t.Fatal(err)
+	if startServiceErr := service.Start(); startServiceErr != nil {
+		t.Fatal(startServiceErr)
 	}
 	deadline := time.Now().Add(150 * time.Second)
 	var finalStatus windows.SERVICE_STATUS_PROCESS
 	for {
-		status, err := qualificationStatus(service)
-		if err != nil {
-			t.Fatal(err)
+		status, startStatusErr := qualificationStatus(service)
+		if startStatusErr != nil {
+			t.Fatal(startStatusErr)
 		}
 		if status.ProcessId != 0 && process == 0 && status.CurrentState != uint32(svc.Stopped) {
-			process, err = qualificationProcess(status.ProcessId, image, sid)
-			if err != nil {
-				t.Fatal(err)
+			var processErr error
+			process, processErr = qualificationProcess(status.ProcessId, image, sid)
+			if processErr != nil {
+				t.Fatal(processErr)
 			}
 		}
 		if status.CurrentState == uint32(svc.Stopped) {
@@ -681,12 +683,12 @@ func TestW19NativeMachineQualification(t *testing.T) {
 	decodeErr := decoder.Decode(&report)
 	if decodeErr == nil {
 		var extra json.RawMessage
-		if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-			decodeErr = errors.Join(err, errors.New("native evidence contains trailing data"))
+		if decodeExtraErr := decoder.Decode(&extra); !errors.Is(decodeExtraErr, io.EOF) {
+			decodeErr = errors.Join(decodeExtraErr, errors.New("native evidence contains trailing data"))
 		}
 	}
-	if err := errors.Join(decodeErr, file.Close()); err != nil {
-		t.Fatal("native evidence unavailable", err)
+	if closeReportErr := errors.Join(decodeErr, file.Close()); closeReportErr != nil {
+		t.Fatal("native evidence unavailable", closeReportErr)
 	}
 	body, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {

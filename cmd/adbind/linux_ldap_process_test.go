@@ -70,8 +70,8 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				}
 				upstream := ldaptest.StartMachine(t, kt, protectedFixtureResponse)
 				caPath := filepath.Join(filepath.Dir(path), "ca.pem")
-				if err := os.WriteFile(caPath, upstream.CAPEM, 0o600); err != nil {
-					t.Fatal(err)
+				if writeFileErr := os.WriteFile(caPath, upstream.CAPEM, 0o600); writeFileErr != nil {
+					t.Fatal(writeFileErr)
 				}
 				preflight, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
 					Server: upstream.URL, DNSDomain: "example.test", BaseDN: "dc=example,dc=test",
@@ -103,8 +103,8 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				lines = append(lines,
 					fmt.Sprintf("ldap: {server: '%s', tls_ca_file: '%s'}", upstream.URL, caPath),
 					fmt.Sprintf("ldap_proxy: {machine_protection: %s, auth: {caller_rate_per_second: 100, account_rate_per_second: 100}}", protection))
-				if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
-					t.Fatal(err)
+				if writeFileErr := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); writeFileErr != nil {
+					t.Fatal(writeFileErr)
 				}
 				state := filepath.Join(filepath.Dir(path), "state")
 				observe := observeReservation.Addr().String()
@@ -112,16 +112,16 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				process := launchLinuxProcess(t, binary, []string{"--config", path, "--state-directory", state, "--observe-addr", observe}, nil, "")
 				httpClient := &http.Client{Timeout: time.Second}
 				snapshot := func() linuxRuntimeSnapshot {
-					response, err := httpClient.Get("http://" + observe + "/metrics")
-					if err != nil {
+					response, httpClientGetErr := httpClient.Get("http://" + observe + "/metrics")
+					if httpClientGetErr != nil {
 						return linuxRuntimeSnapshot{}
 					}
 					defer response.Body.Close()
 					var status struct {
 						Runtime linuxRuntimeSnapshot `json:"runtime"`
 					}
-					if err := json.NewDecoder(response.Body).Decode(&status); err != nil {
-						t.Fatal(err)
+					if newDecoderDecodeErr := json.NewDecoder(response.Body).Decode(&status); newDecoderDecodeErr != nil {
+						t.Fatal(newDecoderDecodeErr)
 					}
 					return status.Runtime
 				}
@@ -146,9 +146,9 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 					initialScans = 2
 				}
 				waitLinux(t, func() bool {
-					body, err := os.ReadFile(process.output)
-					if err != nil {
-						t.Fatal("read initial metadata scan progress", err)
+					body, readFileErr := os.ReadFile(process.output)
+					if readFileErr != nil {
+						t.Fatal("read initial metadata scan progress", readFileErr)
 					}
 					for _, scan := range []string{"trust domain", "DC lookup", "domain info"} {
 						if strings.Count(string(body), "[DOMAIN] Initial "+scan+" scan completed") < initialScans {
@@ -184,11 +184,11 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				if !roots.AppendCertsFromPEM(cert) {
 					t.Fatal("generated proxy certificate unavailable")
 				}
-				if err := conn.StartTLS(&tls.Config{RootCAs: roots, ServerName: ldapHost, MinVersion: tls.VersionTLS12}); err != nil {
-					t.Fatal("shipped StartTLS", err)
+				if connStartTLSErr := conn.StartTLS(&tls.Config{RootCAs: roots, ServerName: ldapHost, MinVersion: tls.VersionTLS12}); connStartTLSErr != nil {
+					t.Fatal("shipped StartTLS", connStartTLSErr)
 				}
-				if err := conn.Bind("alice@example.test", "fixture-valid"); err != nil {
-					t.Fatal("verified-TLS user Bind", err)
+				if connBindErr := conn.Bind("alice@example.test", "fixture-valid"); connBindErr != nil {
+					t.Fatal("verified-TLS user Bind", connBindErr)
 				}
 				result, err := conn.Search(ldap.NewSearchRequest("dc=example,dc=test", ldap.ScopeWholeSubtree,
 					ldap.NeverDerefAliases, 0, 1, false, "(objectClass=*)", []string{"cn"}, nil))

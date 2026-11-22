@@ -119,8 +119,8 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 	if failure == "tamper-offer" {
 		offer[len(offer)-1] ^= 1
 	}
-	if _, err := conn.Write(bindReply(final, 14, offer)); err != nil {
-		return err
+	if _, writeOfferErr := conn.Write(bindReply(final, 14, offer)); writeOfferErr != nil {
+		return writeOfferErr
 	}
 	if failure == "tamper-offer" {
 		return nil
@@ -137,8 +137,8 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 	if failure == "negative-final" {
 		code = 49
 	}
-	if _, err := conn.Write(bindReply(final+1, code, nil)); err != nil {
-		return err
+	if _, writeReplyErr := conn.Write(bindReply(final+1, code, nil)); writeReplyErr != nil {
+		return writeReplyErr
 	}
 	if failure == "negative-final" {
 		return nil
@@ -205,9 +205,9 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 			reply = append(searchEntry(id, entry), reply...)
 		}
 		if protection == "gss_seal" {
-			token, err := source.session.peer.Wrap(reply, true)
-			if err != nil {
-				return err
+			token, wrapErr := source.session.peer.Wrap(reply, true)
+			if wrapErr != nil {
+				return wrapErr
 			}
 			reply = make([]byte, 4+len(token))
 			binary.BigEndian.PutUint32(reply, uint32(len(token)))
@@ -273,8 +273,8 @@ func TestSSPIMachineLDAPTLSAndSealedTransport(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := owner.Identity(); err != nil {
-					t.Fatal("successful machine bind did not confirm identity", err)
+				if _, identityErr := owner.Identity(); identityErr != nil {
+					t.Fatal("successful machine bind did not confirm identity", identityErr)
 				}
 				result, err := conn.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 1,
 					false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))

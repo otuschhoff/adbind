@@ -35,13 +35,13 @@ func TestForegroundSourcePrivateIdentityAndRejectedCredentialReplacement(t *test
 	}
 	_, writeErr := file.Write(body)
 	clear(body)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		t.Fatal(err)
+	if writeCloseErr := errors.Join(writeErr, file.Close()); writeCloseErr != nil {
+		t.Fatal(writeCloseErr)
 	}
 	path := filepath.Join(root, "config.yaml")
 	yaml := fmt.Sprintf("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {keytab: '%s'}\n", key)
-	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(path, []byte(yaml), 0o600); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	source := ForegroundSource(path, nil)
 	original, err := source(t.Context())

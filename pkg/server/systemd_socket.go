@@ -42,11 +42,11 @@ func SystemdListenerWithGuard(guard func() error) (net.Listener, bool, error) {
 	if file == nil {
 		return nil, false, fmt.Errorf("failed to open systemd socket fd")
 	}
-	if _, err := file.Stat(); err != nil {
-		return nil, false, errors.Join(err, file.Close())
+	if _, statErr := file.Stat(); statErr != nil {
+		return nil, false, errors.Join(statErr, file.Close())
 	}
-	if err := acquireActivationGuard(guard); err != nil {
-		return nil, false, errors.Join(err, file.Close())
+	if acquireActivationGuardErr := acquireActivationGuard(guard); acquireActivationGuardErr != nil {
+		return nil, false, errors.Join(acquireActivationGuardErr, file.Close())
 	}
 	listener, err := net.FileListener(file)
 	closeErr := file.Close()

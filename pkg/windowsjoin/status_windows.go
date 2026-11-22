@@ -17,13 +17,13 @@ func InspectWindows(parent context.Context, opts StatusOptions) (_ LocalStatus, 
 	if opts.Timeout == 0 {
 		opts.Timeout = 10 * time.Second
 	}
-	if err := opts.validate(); err != nil {
-		return LocalStatus{}, err
+	if validateOptionsErr := opts.validate(); validateOptionsErr != nil {
+		return LocalStatus{}, validateOptionsErr
 	}
 	ctx, cancel := context.WithTimeout(parent, opts.Timeout)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return LocalStatus{}, err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return LocalStatus{}, contextErr
 	}
 	store, err := openDiskStoreMode(Options{OwnershipRecord: opts.OwnershipRecord}, false, true)
 	if err != nil {

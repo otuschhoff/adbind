@@ -37,8 +37,8 @@ func TestWorkerRealPublicationPreservesUnitsThroughOutageDisableAndSourceRestart
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := w.Close(context.Background()); err != nil {
-			t.Error(err)
+		if closeErr := w.Close(context.Background()); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	first := awaitWorker(t, w, func(s WorkerStatus) bool { return s.Publications == 1 && !s.LastSuccess.IsZero() })
@@ -49,8 +49,8 @@ func TestWorkerRealPublicationPreservesUnitsThroughOutageDisableAndSourceRestart
 	if failed.AppliedHash != first.AppliedHash || failed.Publications != 1 || failed.Reloads != 1 {
 		t.Fatal("outage changed applied identity or lifecycle counters", failed)
 	}
-	if err := w.Close(t.Context()); err != nil {
-		t.Fatal(err)
+	if workerCloseErr := w.Close(t.Context()); workerCloseErr != nil {
+		t.Fatal(workerCloseErr)
 	}
 	if !slices.Equal(before, treeDigest(t, paths.root)) {
 		t.Fatal("outage/shutdown removed or rewrote units")

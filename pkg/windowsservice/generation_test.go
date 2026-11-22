@@ -83,27 +83,27 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 					releaseOwner()
 					releaseWatcher()
 					if engine != nil {
-						if err := engine.Close(context.Background()); err != nil &&
-							!errors.Is(err, closeCause) && !errors.Is(err, restoreCause) {
-							t.Error(err)
+						if closeEngineErr := engine.Close(context.Background()); closeEngineErr != nil &&
+							!errors.Is(closeEngineErr, closeCause) && !errors.Is(closeEngineErr, restoreCause) {
+							t.Error(closeEngineErr)
 						}
 						<-engine.watching
 					}
-					if err := manager.Close(context.Background()); err != nil && !errors.Is(err, closeCause) {
-						t.Error(err)
+					if closeManagerErr := manager.Close(context.Background()); closeManagerErr != nil && !errors.Is(closeManagerErr, closeCause) {
+						t.Error(closeManagerErr)
 					}
-					if err := restore(); err != nil {
-						t.Error(err)
+					if restoreErr := restore(); restoreErr != nil {
+						t.Error(restoreErr)
 					}
-					if err := logger.CloseContext(context.Background()); err != nil {
-						t.Error(err)
+					if closeLoggerErr := logger.CloseContext(context.Background()); closeLoggerErr != nil {
+						t.Error(closeLoggerErr)
 					}
 				}()
 				source := func(context.Context) (reconfigure.Snapshot, error) {
 					return reconfigure.Snapshot{Config: cfg, Fingerprint: [32]byte{1}}, nil
 				}
-				if err := manager.Reload(t.Context(), source, false); err != nil {
-					t.Fatal(err)
+				if reloadErr := manager.Reload(t.Context(), source, false); reloadErr != nil {
+					t.Fatal(reloadErr)
 				}
 				service, err := proxylisteners.Start(t.Context(), cfg, proxylisteners.Forwarders{}, listeners.Options{})
 				if err != nil {
@@ -117,9 +117,9 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 					return errors.Join(restore(), restoreCause)
 				})
 				var missingContext context.Context
-				if err := engine.Close(missingContext); err == nil || engine.monitor.Err() != nil ||
+				if closeEngineErr := engine.Close(missingContext); closeEngineErr == nil || engine.monitor.Err() != nil ||
 					manager.Status().Closed || logger.Health().Closed {
-					t.Fatal("invalid context changed lifecycle ownership", err)
+					t.Fatal("invalid context changed lifecycle ownership", closeEngineErr)
 				}
 				go func() {
 					defer close(engine.watching)
@@ -127,11 +127,11 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 					if logging.Default() != logger {
 						t.Error("returning watcher lost its diagnostic binding")
 					}
-					if err := logger.Emit(logging.Event{
+					if emitErr := logger.Emit(logging.Event{
 						ID: logging.EventLegacy, Severity: logging.SevInfo,
 						Component: "configuration", Message: "late watcher diagnostic",
-					}); err != nil {
-						t.Error("returning watcher lost its diagnostic logger", err)
+					}); emitErr != nil {
+						t.Error("returning watcher lost its diagnostic logger", emitErr)
 					}
 				}()
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -142,8 +142,8 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 					wantError, wantElapsed = context.Canceled, 0
 				}
 				started := time.Now()
-				if err := engine.Close(ctx); !errors.Is(err, wantError) || time.Since(started) != wantElapsed {
-					t.Fatal("caller shutdown was not bounded", err, time.Since(started))
+				if closeEngineErr := engine.Close(ctx); !errors.Is(closeEngineErr, wantError) || time.Since(started) != wantElapsed {
+					t.Fatal("caller shutdown was not bounded", closeEngineErr, time.Since(started))
 				}
 
 				synctest.Wait()
@@ -161,8 +161,8 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 				assertRetained()
 				canceled, stop := context.WithCancel(t.Context())
 				stop()
-				if err := engine.Close(canceled); !errors.Is(err, context.Canceled) {
-					t.Fatal("another caller could not cancel its wait independently", err)
+				if closeEngineErr := engine.Close(canceled); !errors.Is(closeEngineErr, context.Canceled) {
+					t.Fatal("another caller could not cancel its wait independently", closeEngineErr)
 				}
 				done := make(chan error, 1)
 				go func() { done <- engine.Close(t.Context()) }()
@@ -230,8 +230,8 @@ func TestGenerationEngineLateReloadRetainsDiagnosticsAndInstanceGuard(t *testing
 		initial := func(context.Context) (reconfigure.Snapshot, error) {
 			return reconfigure.Snapshot{Config: cfg, Fingerprint: [32]byte{1}}, nil
 		}
-		if err := manager.Reload(t.Context(), initial, false); err != nil {
-			t.Fatal(err)
+		if reloadErr := manager.Reload(t.Context(), initial, false); reloadErr != nil {
+			t.Fatal(reloadErr)
 		}
 		service, err := proxylisteners.Start(t.Context(), cfg, proxylisteners.Forwarders{}, listeners.Options{})
 		if err != nil {
@@ -248,8 +248,8 @@ func TestGenerationEngineLateReloadRetainsDiagnosticsAndInstanceGuard(t *testing
 		})
 		defer func() {
 			unblock()
-			if err := engine.Close(context.Background()); err != nil {
-				t.Error(err)
+			if closeEngineErr := engine.Close(context.Background()); closeEngineErr != nil {
+				t.Error(closeEngineErr)
 			}
 		}()
 		resource := &testResource{}
@@ -269,16 +269,16 @@ func TestGenerationEngineLateReloadRetainsDiagnosticsAndInstanceGuard(t *testing
 		time.Sleep(2 * time.Second)
 		<-entered
 		cancel()
-		if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatal("late source did not produce bounded shutdown timeout", err)
+		if waitErr := <-done; !errors.Is(waitErr, context.DeadlineExceeded) {
+			t.Fatal("late source did not produce bounded shutdown timeout", waitErr)
 		}
 		synctest.Wait()
 		if logger.Health().Closed || logging.Default() != logger || resource.isClosed() {
 			t.Fatal("incomplete shutdown released diagnostics or duplicate-instance protection")
 		}
 		unblock()
-		if err := engine.Close(t.Context()); err != nil {
-			t.Fatal("completed watcher could not rejoin final cleanup", err)
+		if closeEngineErr := engine.Close(t.Context()); closeEngineErr != nil {
+			t.Fatal("completed watcher could not rejoin final cleanup", closeEngineErr)
 		}
 		body, err := os.ReadFile(path)
 		if err != nil || !bytes.Contains(body, []byte("reload_rejected")) ||

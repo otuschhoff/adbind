@@ -71,15 +71,15 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 	}
 	for first := 0; first < len(keys); first += 500 {
 		end := min(first+500, len(keys))
-		if err := store.Update(func(transaction *persist.Transaction) error {
+		if storeUpdateErr := store.Update(func(transaction *persist.Transaction) error {
 			for _, key := range keys[first:end] {
-				if err := transaction.SetJSONWithExpiry(key, uint64(1), time.Time{}); err != nil {
-					return err
+				if transactionSetJSONWithExpiryErr := transaction.SetJSONWithExpiry(key, uint64(1), time.Time{}); transactionSetJSONWithExpiryErr != nil {
+					return transactionSetJSONWithExpiryErr
 				}
 			}
 			return nil
-		}); err != nil {
-			return err
+		}); storeUpdateErr != nil {
+			return storeUpdateErr
 		}
 	}
 	information, _ := debug.ReadBuildInfo()
@@ -95,8 +95,8 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 	if err != nil {
 		return err
 	}
-	if err := encoder.Encode(map[string]any{"kind": "manifest", "schema": "r8-storage-v1", "toolchain": runtime.Version(), "build": build, "cpu_info": string(cpu), "ram_info": string(memory), "gomaxprocs": runtime.GOMAXPROCS(0), "config": config, "dataset": "synthetic bounded integer records", "mix": "95% reads (including misses), 5% fixed-key writes; DC telemetry churn per 1000 requests", "cache_state": "seeded bbolt; Go JSON decode each hit; OS page cache not flushed", "queue_depth": 0}); err != nil {
-		return err
+	if encoderEncodeErr := encoder.Encode(map[string]any{"kind": "manifest", "schema": "r8-storage-v1", "toolchain": runtime.Version(), "build": build, "cpu_info": string(cpu), "ram_info": string(memory), "gomaxprocs": runtime.GOMAXPROCS(0), "config": config, "dataset": "synthetic bounded integer records", "mix": "95% reads (including misses), 5% fixed-key writes; DC telemetry churn per 1000 requests", "cache_state": "seeded bbolt; Go JSON decode each hit; OS page cache not flushed", "queue_depth": 0}); encoderEncodeErr != nil {
+		return encoderEncodeErr
 	}
 	before, err := stats.Process()
 	if err != nil {

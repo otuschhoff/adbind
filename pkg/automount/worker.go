@@ -277,9 +277,9 @@ func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
 				if !session.Current() || lease.Context.Err() != nil {
 					return ErrSession
 				}
-				var err error
-				result, err = backend.Reconcile(ctx, generation, snapshot, scheduled)
-				return err
+				var operationErr error
+				result, operationErr = backend.Reconcile(ctx, generation, snapshot, scheduled)
+				return operationErr
 			})
 			return result, err
 		}()

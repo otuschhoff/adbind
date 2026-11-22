@@ -121,11 +121,11 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 	}()
 	parts := strings.Split(logical[1:], "/")
 	for i, part := range parts {
-		if err := ctx.Err(); err != nil {
-			return nil, false, err
+		if contextErr := ctx.Err(); contextErr != nil {
+			return nil, false, contextErr
 		}
-		if err := checkPublisherDirectory(fd, p.paths.uid, false); err != nil {
-			return nil, false, err
+		if checkPublisherDirectoryErr := checkPublisherDirectory(fd, p.paths.uid, false); checkPublisherDirectoryErr != nil {
+			return nil, false, checkPublisherDirectoryErr
 		}
 		next, openErr := unix.Openat(fd, part, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 		if errors.Is(openErr, unix.ENOENT) && create {
@@ -133,20 +133,20 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 			if private && i == len(parts)-1 {
 				mode = 0o700
 			}
-			if err := p.boundary(ctx, "mkdir:"+logical, func() error { return unix.Mkdirat(fd, part, mode) }); err != nil {
-				return nil, false, err
+			if boundaryErr := p.boundary(ctx, "mkdir:"+logical, func() error { return unix.Mkdirat(fd, part, mode) }); boundaryErr != nil {
+				return nil, false, boundaryErr
 			}
 			if i == len(parts)-1 {
 				created = true
 			}
-			readParent, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-			if err != nil {
-				return nil, false, err
+			readParent, openatErr := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+			if openatErr != nil {
+				return nil, false, openatErr
 			}
 			parent := os.NewFile(uintptr(readParent), part)
-			err = errors.Join(p.sync(ctx, parent, logical+":parent"), parent.Close())
-			if err != nil {
-				return nil, false, err
+			openatErr = errors.Join(p.sync(ctx, parent, logical+":parent"), parent.Close())
+			if openatErr != nil {
+				return nil, false, openatErr
 			}
 			next, openErr = unix.Openat(fd, part, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 		}
@@ -159,8 +159,8 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 			return nil, false, closeErr
 		}
 	}
-	if err := checkPublisherDirectory(fd, p.paths.uid, private); err != nil {
-		return nil, false, err
+	if directoryCheckErr := checkPublisherDirectory(fd, p.paths.uid, private); directoryCheckErr != nil {
+		return nil, false, directoryCheckErr
 	}
 	readFD, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -191,8 +191,8 @@ func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode ui
 		return result, err
 	}
 	defer func() { err = errors.Join(err, unix.Close(fd)) }()
-	if err := unix.Fstat(fd, &result.stat); err != nil {
-		return result, err
+	if fstatErr := unix.Fstat(fd, &result.stat); fstatErr != nil {
+		return result, fstatErr
 	}
 	if result.stat.Uid != p.paths.uid || result.stat.Nlink != 1 {
 		return result, ErrOwnership
@@ -203,9 +203,9 @@ func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode ui
 			return result, ErrOwnership
 		}
 		buf := make([]byte, 4096)
-		n, err := unix.Readlinkat(fd, "", buf)
-		if err != nil {
-			return result, err
+		n, readlinkatErr := unix.Readlinkat(fd, "", buf)
+		if readlinkatErr != nil {
+			return result, readlinkatErr
 		}
 		if n == len(buf) {
 			return result, ErrLimit
@@ -217,8 +217,8 @@ func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode ui
 		return result, ErrOwnership
 	}
 	var fs unix.Statfs_t
-	if err := unix.Fstatfs(fd, &fs); err != nil {
-		return result, err
+	if fstatfsErr := unix.Fstatfs(fd, &fs); fstatfsErr != nil {
+		return result, fstatfsErr
 	}
 	if fs.Type == unix.AUTOFS_SUPER_MAGIC {
 		return result, ErrOwnership
@@ -254,9 +254,9 @@ func (p *Publisher) exists(dir *os.File, name string) (bool, error) {
 func (p *Publisher) write(ctx context.Context, dir *os.File, name string, body []byte, mode uint32) (err error) {
 	fd := -1
 	err = p.boundary(ctx, "create:"+name, func() error {
-		var err error
-		fd, err = unix.Openat(int(dir.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, mode)
-		return err
+		var operationErr error
+		fd, operationErr = unix.Openat(int(dir.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, mode)
+		return operationErr
 	})
 	if fd < 0 {
 		return err
@@ -272,11 +272,11 @@ func (p *Publisher) write(ctx context.Context, dir *os.File, name string, body [
 	for len(body) != 0 {
 		n := min(len(body), 32768)
 		err = p.boundary(ctx, "write:"+name, func() error {
-			written, err := file.Write(body[:n])
-			if err == nil && written != n {
-				err = io.ErrShortWrite
+			written, writeErr := file.Write(body[:n])
+			if writeErr == nil && written != n {
+				writeErr = io.ErrShortWrite
 			}
-			return err
+			return writeErr
 		})
 		if err != nil {
 			return err
@@ -443,8 +443,8 @@ func (p *Publisher) loadManifest(ctx context.Context) (Manifest, error) {
 		return Manifest{}, errors.Join(ErrRecoveryRequired, err)
 	}
 	var doc manifestDocument
-	if err := strictJSON(entry.data, &doc); err != nil {
-		return Manifest{}, errors.Join(ErrRecoveryRequired, &operationError{"decode private manifest", err})
+	if strictJSONErr := strictJSON(entry.data, &doc); strictJSONErr != nil {
+		return Manifest{}, errors.Join(ErrRecoveryRequired, &operationError{"decode private manifest", strictJSONErr})
 	}
 	sum, err := digest(doc.Manifest)
 	if err != nil || sum != doc.Checksum {
@@ -465,8 +465,8 @@ func (p *Publisher) loadJournal(ctx context.Context) (*publicationJournal, error
 		return nil, nil
 	}
 	var doc journalDocument
-	if err := strictJSON(entry.data, &doc); err != nil {
-		return nil, errors.Join(ErrRecoveryRequired, &operationError{"decode private journal", err})
+	if journalDecodeErr := strictJSON(entry.data, &doc); journalDecodeErr != nil {
+		return nil, errors.Join(ErrRecoveryRequired, &operationError{"decode private journal", journalDecodeErr})
 	}
 	sum, err := digest(doc.Journal)
 	if err != nil || sum != doc.Checksum || doc.Journal.Version != 1 || !validTransactionID(doc.Journal.ID) {

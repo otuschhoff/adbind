@@ -285,8 +285,8 @@ func TestCandidateTGTDeadlineCancelsAndDrainsKDC(t *testing.T) {
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
-		conn, err := listener.Accept()
-		if err != nil {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
 			return
 		}
 		defer conn.Close()

@@ -308,8 +308,8 @@ func TestSocketProbeCancellationInterruptsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	if err := listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatal(err)
+	if setDeadlineErr := listener.SetDeadline(time.Now().Add(5 * time.Second)); setDeadlineErr != nil {
+		t.Fatal(setDeadlineErr)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -320,8 +320,8 @@ func TestSocketProbeCancellationInterruptsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatal(err)
+	if setProbeDeadlineErr := conn.SetDeadline(time.Now().Add(5 * time.Second)); setProbeDeadlineErr != nil {
+		t.Fatal(setProbeDeadlineErr)
 	}
 	request, err := buildNullRequest(1)
 	if err != nil {
@@ -356,8 +356,8 @@ func TestSocketSetupSuccessAndPreboundCompatibility(t *testing.T) {
 	if got := strings.Join(commands, "|"); got != "chown 1001:0 /fixture|chown 0:0 /fixture|chown 0:0 /fixture/winbind" {
 		t.Fatalf("temporary grant/restore order changed: %q", got)
 	}
-	if err := s.Stop(); err != nil || files[s.socketPath] || !files["/fixture"] {
-		t.Fatalf("cleanup removed unowned directory or retained socket: %v %v", err, files)
+	if stopErr := s.Stop(); stopErr != nil || files[s.socketPath] || !files["/fixture"] {
+		t.Fatalf("cleanup removed unowned directory or retained socket: %v %v", stopErr, files)
 	}
 	prebound, err := NewServerWithListener("", &mockHandler{}, &setupTestListener{})
 	if err != nil {

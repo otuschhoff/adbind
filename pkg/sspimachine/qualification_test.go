@@ -324,7 +324,7 @@ func TestQualificationCampaignRequiresEveryCaseAndSameAuthority(t *testing.T) {
 	}
 	for _, mode := range []string{"network refusal", "wrong result", "changed object", "accepted replay", "no encryption", "wrong case"} {
 		t.Run(mode, func(t *testing.T) {
-			report := runQualification(t.Context(), "example.test", "adbind-w19-test", dcs,
+			localReport := runQualification(t.Context(), "example.test", "adbind-w19-test", dcs,
 				func(_ context.Context, test qualificationCase) qualificationRecord {
 					record := syntheticQualificationRecord(test)
 					switch mode {
@@ -353,7 +353,7 @@ func TestQualificationCampaignRequiresEveryCaseAndSameAuthority(t *testing.T) {
 					}
 					return record
 				})
-			if report.Passed || report.Error == "" {
+			if localReport.Passed || localReport.Error == "" {
 				t.Fatal("incomplete campaign accepted", mode)
 			}
 		})

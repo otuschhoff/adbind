@@ -43,8 +43,8 @@ func runLinuxTests(run func() int) (code int, err error) {
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(root)) }()
 	// Public CA material must also be readable by privilege-drop fixture children.
-	if err := os.Chmod(root, 0o755); err != nil {
-		return 1, err
+	if chmodErr := os.Chmod(root, 0o755); chmodErr != nil {
+		return 1, chmodErr
 	}
 	for _, name := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR"} {
 		value, set := os.LookupEnv(name)
@@ -145,8 +145,8 @@ func TestLinuxOfflineHostTrustLifecycle(t *testing.T) {
 	if err != nil || code != 23 {
 		t.Fatalf("test exit status lost: %d %v", code, err)
 	}
-	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("private trust survived its owner: %v", err)
+	if _, statErr := os.Stat(root); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("private trust survived its owner: %v", statErr)
 	}
 	if os.Getenv("SSL_CERT_FILE") != originalBundle || os.Getenv("SSL_CERT_DIR") != originalDirectory {
 		t.Fatal("offline run failed to restore inherited trust inputs")

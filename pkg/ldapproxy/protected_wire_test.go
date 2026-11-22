@@ -80,8 +80,8 @@ func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomi
 		}
 		binds.Add(1)
 		secure.Write(result(int32(bind.Children[0].Value.(int64)), 0x61, 0, "", ""))
-		request, err := ber.ReadPacket(secure)
-		if err != nil {
+		request, readPacketErr := ber.ReadPacket(secure)
+		if readPacketErr != nil {
 			return
 		}
 		if request.Children[1].Tag != ldap.ApplicationSearchRequest {
@@ -97,9 +97,9 @@ func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomi
 		}
 		response := successfulEntry("visible")
 		response.Entries[0].Attributes[0].ByteValues = [][]byte{[]byte("visible")}
-		body, err := searchResult(int32(request.Children[0].Value.(int64)), response, nil)
-		if err != nil {
-			t.Error(err)
+		body, readPacketErr := searchResult(int32(request.Children[0].Value.(int64)), response, nil)
+		if readPacketErr != nil {
+			t.Error(readPacketErr)
 			return
 		}
 		secure.Write(body)

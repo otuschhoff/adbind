@@ -56,16 +56,16 @@ func newAutomountCommand(deps automountCommandDependencies) *cobra.Command {
 				}
 				defer clear(body)
 				if operation == "cleanup" {
-					cfg, err := config.ParseOfflineConfigPlan(body)
-					if err != nil {
-						return err
+					cfg, depsCleanupErr := config.ParseOfflineConfigPlan(body)
+					if depsCleanupErr != nil {
+						return depsCleanupErr
 					}
 					if cfg.Profile() != config.LinuxWinbindProfile {
 						return config.ErrRuntimeUnsupported
 					}
-					result, err := deps.cleanup(cmd.Context())
-					if err != nil {
-						return err
+					result, depsCleanupErr := deps.cleanup(cmd.Context())
+					if depsCleanupErr != nil {
+						return depsCleanupErr
 					}
 					// Do not export private manifest data or raw effective properties.
 					return json.NewEncoder(cmd.OutOrStdout()).Encode(struct {

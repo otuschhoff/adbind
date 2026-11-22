@@ -67,8 +67,8 @@ func TestLinuxPartialStartupRollsBackOwnedResources(t *testing.T) {
 			if err != nil {
 				t.Fatalf("failed startup retained instance lock: %v", err)
 			}
-			if err := lock.Close(); err != nil {
-				t.Fatal(err)
+			if lockCloseErr := lock.Close(); lockCloseErr != nil {
+				t.Fatal(lockCloseErr)
 			}
 			settings, err := cfg.EffectiveProxySettings()
 			if err != nil {

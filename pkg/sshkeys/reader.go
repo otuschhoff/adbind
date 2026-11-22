@@ -89,9 +89,9 @@ func read(ctx context.Context, session directoryquery.Session, base string, host
 			return nil, ErrTooLarge
 		}
 		for _, value := range values {
-			key, err := Parse(value)
-			if err != nil {
-				return nil, err
+			key, parseErr := Parse(value)
+			if parseErr != nil {
+				return nil, parseErr
 			}
 			item.Keys = append(item.Keys, key)
 		}

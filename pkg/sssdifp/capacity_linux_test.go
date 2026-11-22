@@ -31,8 +31,8 @@ func capacityBus(b testing.TB) string {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() {
-		if err := os.RemoveAll(dir); err != nil {
-			b.Error(err)
+		if removeAllErr := os.RemoveAll(dir); removeAllErr != nil {
+			b.Error(removeAllErr)
 		}
 	})
 	socket, err := filepath.Abs(filepath.Join(dir, "bus"))
@@ -45,20 +45,20 @@ func capacityBus(b testing.TB) string {
 		b.Fatal(err)
 	}
 	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		b.Fatal(err)
+	if startErr := cmd.Start(); startErr != nil {
+		b.Fatal(startErr)
 	}
 	b.Cleanup(func() {
-		if err := cmd.Process.Signal(os.Interrupt); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			b.Error(err)
+		if signalErr := cmd.Process.Signal(os.Interrupt); signalErr != nil && !errors.Is(signalErr, os.ErrProcessDone) {
+			b.Error(signalErr)
 		}
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
 		select {
-		case err := <-done:
+		case clientExitErr := <-done:
 			var exit *exec.ExitError
-			if err != nil && (!errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT) {
-				b.Error(err)
+			if clientExitErr != nil && (!errors.As(clientExitErr, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT) {
+				b.Error(clientExitErr)
 			}
 		case <-time.After(3 * time.Second):
 			_ = cmd.Process.Kill()
@@ -70,8 +70,8 @@ func capacityBus(b testing.TB) string {
 	if !ok {
 		b.Fatal("private bus startup pipe has no deadline")
 	}
-	if err := reader.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
-		b.Fatal(err)
+	if setReadDeadlineErr := reader.SetReadDeadline(time.Now().Add(3 * time.Second)); setReadDeadlineErr != nil {
+		b.Fatal(setReadDeadlineErr)
 	}
 	address, err := bufio.NewReader(stdout).ReadString('\n')
 	if err != nil || !strings.HasPrefix(address, "unix:path="+socket) {
@@ -142,8 +142,8 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			b.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
-				if err := service.Close(ctx); err != nil {
-					b.Error(err)
+				if closeErr := service.Close(ctx); closeErr != nil {
+					b.Error(closeErr)
 				}
 			})
 			client, err := dbus.Connect("unix:path=" + socket)

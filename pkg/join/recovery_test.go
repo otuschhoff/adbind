@@ -55,8 +55,8 @@ func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {
 	if stageErr := tx.stage("candidate.keytab", candidate); stageErr != nil {
 		t.Fatal(stageErr)
 	}
-	if err := tx.stage("candidate.krb5.conf", []byte("candidate config\n")); err != nil {
-		t.Fatal(err)
+	if stageConfigErr := tx.stage("candidate.krb5.conf", []byte("candidate config\n")); stageConfigErr != nil {
+		t.Fatal(stageConfigErr)
 	}
 	identity := keytabutil.JoinIdentity{
 		Version: 1, Domain: "example.com", Principal: "HOST1$@EXAMPLE.COM",
@@ -240,8 +240,8 @@ func TestRecoveryProvisionalKeysSurviveUnknownKVNOWithoutPasswordEscrow(t *testi
 	if unmarshalErr := first.Unmarshal(provisional); unmarshalErr != nil {
 		t.Fatal(unmarshalErr)
 	}
-	if err := second.Unmarshal(actual); err != nil {
-		t.Fatal(err)
+	if unmarshalRecoveredErr := second.Unmarshal(actual); unmarshalRecoveredErr != nil {
+		t.Fatal(unmarshalRecoveredErr)
 	}
 	for index, entry := range first.Entries {
 		if entry.KVNO != 1 || second.Entries[index].KVNO != 263 ||

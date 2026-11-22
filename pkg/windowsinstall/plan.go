@@ -89,8 +89,8 @@ func ValidateOptions(opts Options) error {
 // Prepare reads bounded snapshots. It does not mutate the host or contact AD.
 // The caller owns Close, including on a later inspection or installation error.
 func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPrivate func(string, int64) ([]byte, error)) (_ *Plan, err error) {
-	if err := ValidateOptions(opts); err != nil {
-		return nil, err
+	if optionsErr := ValidateOptions(opts); optionsErr != nil {
+		return nil, optionsErr
 	}
 	if readPrivate == nil {
 		return nil, errors.New("private-input reader is required")
@@ -105,8 +105,8 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 	if cfg.CredentialBackend() == "sspi" && (opts.Keytab != "" || opts.Principal != "") {
 		return nil, errors.New("SSPI credentials do not accept --keytab or --principal")
 	}
-	if err := cfg.RequireCredentialBackend(); err != nil {
-		return nil, err
+	if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
+		return nil, credentialBackendErr
 	}
 	if cfg.LDAP.BindPassword != "" || cfg.LDAP.BindDN != "" {
 		return nil, errors.New("managed service uses machine GSSAPI, not simple-bind credentials")
@@ -129,7 +129,7 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 			clear(kt.Entries[i].Key.KeyValue)
 		}
 	}()
-	if err := kt.Unmarshal(body); err != nil {
+	if unmarshalKeytabErr := kt.Unmarshal(body); unmarshalKeytabErr != nil {
 		return nil, errors.New("provisioning keytab is corrupt or unsupported")
 	}
 	if opts.Principal != "" {
@@ -148,8 +148,8 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 	if err != nil {
 		return nil, err
 	}
-	if err := settings.CheckRiskAcknowledgments(opts.AcknowledgeAuthRaceRisk, opts.AcknowledgePasswordCacheRisk); err != nil {
-		return nil, err
+	if riskAcknowledgmentErr := settings.CheckRiskAcknowledgments(opts.AcknowledgeAuthRaceRisk, opts.AcknowledgePasswordCacheRisk); riskAcknowledgmentErr != nil {
+		return nil, riskAcknowledgmentErr
 	}
 	p := &Plan{
 		SchemaVersion: 1, Name: opts.Name, Paths: paths, Principal: selection, Firewall: opts.Firewall,
@@ -183,9 +183,9 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 		if private {
 			reader = readPrivate
 		}
-		data, err := reader(*source, 1<<20)
-		if err != nil {
-			return fmt.Errorf("read %s input: %w", name, err)
+		data, readInputErr := reader(*source, 1<<20)
+		if readInputErr != nil {
+			return fmt.Errorf("read %s input: %w", name, readInputErr)
 		}
 		*source = filepath.Join(filepath.Dir(paths.Keytab), name)
 		p.files = append(p.files, inputFile{path: *source, body: data})
@@ -201,16 +201,16 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 		{&cfg.Logging.Syslog.TLSCertificate, "syslog-client.pem", false},
 		{&cfg.Logging.Syslog.TLSPrivateKey, "syslog-client.key", true},
 	} {
-		if err := addInput(item.path, item.name, item.private); err != nil {
-			return nil, err
+		if addInputErr := addInput(item.path, item.name, item.private); addInputErr != nil {
+			return nil, addInputErr
 		}
 	}
 	if cfg.Listeners != nil && cfg.Listeners.LDAP != nil {
-		if err := addInput(&cfg.Listeners.LDAP.TLSCertificate, "ldap-server.crt", false); err != nil {
-			return nil, err
+		if addCertificateErr := addInput(&cfg.Listeners.LDAP.TLSCertificate, "ldap-server.crt", false); addCertificateErr != nil {
+			return nil, addCertificateErr
 		}
-		if err := addInput(&cfg.Listeners.LDAP.TLSPrivateKey, "ldap-server.key", true); err != nil {
-			return nil, err
+		if addPrivateKeyErr := addInput(&cfg.Listeners.LDAP.TLSPrivateKey, "ldap-server.key", true); addPrivateKeyErr != nil {
+			return nil, addPrivateKeyErr
 		}
 		if cfg.Listeners.LDAP.TLSCertificate != "" {
 			var public, private []byte
@@ -222,10 +222,10 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 					private = file.body
 				}
 			}
-			if err := ldapcert.ValidatePEM(public, private, ldapcert.Options{
+			if validateCertificateErr := ldapcert.ValidatePEM(public, private, ldapcert.Options{
 				CertificateFile: cfg.Listeners.LDAP.TLSCertificate, KeyFile: cfg.Listeners.LDAP.TLSPrivateKey,
-			}); err != nil {
-				return nil, err
+			}); validateCertificateErr != nil {
+				return nil, validateCertificateErr
 			}
 		}
 	}

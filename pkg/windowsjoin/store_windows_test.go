@@ -27,11 +27,11 @@ func TestAdminPublicationNativePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := s.Close(); err != nil {
-			t.Error(err)
+		if closeStoreErr := s.Close(); closeStoreErr != nil {
+			t.Error(closeStoreErr)
 		}
 	}()
-	if second, err := openDiskStore(o, false); err == nil {
+	if second, openStoreErr := openDiskStore(o, false); openStoreErr == nil {
 		second.Close()
 		t.Fatal("concurrent local provisioning obtained the same directory")
 	}
@@ -49,8 +49,8 @@ func TestAdminPublicationNativePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal("native service-enable source compatibility failed", err)
 	}
-	if err := input.Close(); err != nil {
-		t.Fatal(err)
+	if closeInputErr := input.Close(); closeInputErr != nil {
+		t.Fatal(closeInputErr)
 	}
 	encoded, err := s.read(s.keytab, 65536)
 	if err != nil || validateCandidate(p, *f.object, encoded) != nil {
@@ -152,24 +152,24 @@ func TestNativeReadOnlyDedicatedStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := StatusOptions{OwnershipRecord: o.OwnershipRecord}
-	if view, err := InspectWindows(t.Context(), opts); err == nil || view.SchemaVersion != 0 {
+	if view, inspectErr := InspectWindows(t.Context(), opts); inspectErr == nil || view.SchemaVersion != 0 {
 		s.Close()
-		t.Fatal("inspection ignored active lifecycle lock", view, err)
+		t.Fatal("inspection ignored active lifecycle lock", view, inspectErr)
 	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
+	if closeStoreErr := s.Close(); closeStoreErr != nil {
+		t.Fatal(closeStoreErr)
 	}
 	snapshot := func() map[string]time.Time {
 		t.Helper()
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			t.Fatal(err)
+		entries, readDirectoryErr := os.ReadDir(root)
+		if readDirectoryErr != nil {
+			t.Fatal(readDirectoryErr)
 		}
 		states := make(map[string]time.Time)
 		for _, entry := range entries {
-			info, err := entry.Info()
-			if err != nil {
-				t.Fatal(err)
+			info, entryInfoErr := entry.Info()
+			if entryInfoErr != nil {
+				t.Fatal(entryInfoErr)
 			}
 			states[entry.Name()] = info.ModTime()
 		}
@@ -178,10 +178,10 @@ func TestNativeReadOnlyDedicatedStatus(t *testing.T) {
 	before := snapshot()
 	for _, operation := range []string{"", res.OperationID} {
 		opts.OperationID = operation
-		view, err := InspectWindows(t.Context(), opts)
-		if err != nil || view.Status != "published_local" || view.KeytabState != "valid_aes_local" ||
+		view, inspectErr := InspectWindows(t.Context(), opts)
+		if inspectErr != nil || view.Status != "published_local" || view.KeytabState != "valid_aes_local" ||
 			view.Object.KVNO != res.KVNO || view.RemoteState != "not_checked" || !view.ReadOnly {
-			t.Fatal("local status failed", view, err)
+			t.Fatal("local status failed", view, inspectErr)
 		}
 		if operation != "" && view.CandidateState != "valid_aes_local" {
 			t.Fatal("operation candidate was not validated", view)
@@ -219,20 +219,20 @@ func TestNativeReadOnlyDedicatedStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := readOnly.write("unexpected", []byte("data")); err == nil {
+	if writeErr := readOnly.write("unexpected", []byte("data")); writeErr == nil {
 		readOnly.Close()
 		t.Fatal("inspection store allowed writes")
 	}
-	if err := readOnly.replace("unexpected", "ownership.json"); err == nil {
+	if replaceErr := readOnly.replace("unexpected", "ownership.json"); replaceErr == nil {
 		readOnly.Close()
 		t.Fatal("inspection store allowed replacement")
 	}
-	if err := readOnly.Close(); err != nil {
-		t.Fatal(err)
+	if closeReadOnlyErr := readOnly.Close(); closeReadOnlyErr != nil {
+		t.Fatal(closeReadOnlyErr)
 	}
 	candidateName := filepath.Join(root, "w20-"+res.OperationID+".candidate")
-	if err := os.Remove(candidateName); err != nil {
-		t.Fatal(err)
+	if removeCandidateErr := os.Remove(candidateName); removeCandidateErr != nil {
+		t.Fatal(removeCandidateErr)
 	}
 	view, err = InspectWindows(t.Context(), opts)
 	if err == nil || view.CandidateState != "missing" || view.Status != "invalid_local_evidence" {
@@ -266,8 +266,8 @@ func TestNativePartialPublicationRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := s.Close(); err != nil {
-			t.Error(err)
+		if closeStoreErr := s.Close(); closeStoreErr != nil {
+			t.Error(closeStoreErr)
 		}
 	}()
 	f, _ := newFixture(t)
@@ -276,8 +276,8 @@ func TestNativePartialPublicationRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := Lifecycle{Remote: f, Store: s}
-	if _, err := l.Run(t.Context(), p, o); err != nil {
-		t.Fatal(err)
+	if _, runLifecycleErr := l.Run(t.Context(), p, o); runLifecycleErr != nil {
+		t.Fatal(runLifecycleErr)
 	}
 	previous, err := s.Ownership(t.Context())
 	if err != nil {

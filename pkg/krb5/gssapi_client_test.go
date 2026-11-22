@@ -17,8 +17,8 @@ func testSASLOffer(t *testing.T, key types.EncryptionKey, flags byte, sequence u
 		t.Fatal(err)
 	}
 	token := krb5gssapi.WrapToken{Flags: flags, EC: uint16(etype.GetHMACBitLength() / 8), SndSeqNum: sequence, Payload: payload}
-	if err := token.SetCheckSum(key, keyusage.GSSAPI_ACCEPTOR_SEAL); err != nil {
-		t.Fatal(err)
+	if setCheckSumErr := token.SetCheckSum(key, keyusage.GSSAPI_ACCEPTOR_SEAL); setCheckSumErr != nil {
+		t.Fatal(setCheckSumErr)
 	}
 	encoded, err := token.Marshal()
 	if err != nil {

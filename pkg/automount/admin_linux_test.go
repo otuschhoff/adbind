@@ -94,14 +94,14 @@ func TestCleanupRecoversPreparedJournalBeforeRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.publisher.Stage(t.Context(), plan); err != nil {
-		t.Fatal(err)
+	if _, stageErr := r.publisher.Stage(t.Context(), plan); stageErr != nil {
+		t.Fatal(stageErr)
 	}
-	if err := r.end(nil); err != nil {
-		t.Fatal(err)
+	if endErr := r.end(nil); endErr != nil {
+		t.Fatal(endErr)
 	}
-	if err := r.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := r.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	h.calls = nil
 	result, err := cleanupPaths(t.Context(), r.deps, paths)
@@ -158,13 +158,13 @@ func TestCleanupPreflightsWholeOwnedSetAndPreservesResources(t *testing.T) {
 				t.Fatal("cleanup did not remove exact generation", result, err, h.calls)
 			}
 			for _, f := range g.Files {
-				if _, err := os.Stat(paths.root + f.Path); !errors.Is(err, os.ErrNotExist) {
-					t.Fatal("owned file remains", err)
+				if _, statErr := os.Stat(paths.root + f.Path); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatal("owned file remains", statErr)
 				}
 			}
 			for _, path := range []string{target, credential} {
-				if _, err := os.Stat(path); err != nil {
-					t.Fatal("cleanup removed non-unit resource", err)
+				if _, resourceStatErr := os.Stat(path); resourceStatErr != nil {
+					t.Fatal("cleanup removed non-unit resource", resourceStatErr)
 				}
 			}
 			h.calls = nil

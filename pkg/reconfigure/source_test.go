@@ -54,21 +54,21 @@ func TestPinnedTrustAndInvalidTrustReloadPreserveActiveGeneration(t *testing.T) 
 		return Candidate{Handler: &testHandler{value: 17}}, nil
 	})
 	t.Cleanup(func() {
-		if err := manager.Close(context.Background()); err != nil {
-			t.Error(err)
+		if closeErr := manager.Close(context.Background()); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
-	if err := os.WriteFile(ca, authority.PEM(), 0o600); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(ca, authority.PEM(), 0o600); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
-	if err := manager.Reload(context.Background(), source, false); err != nil {
-		t.Fatal(err)
+	if reloadErr := manager.Reload(context.Background(), source, false); reloadErr != nil {
+		t.Fatal(reloadErr)
 	}
-	if err := os.WriteFile(ca, []byte("invalid replacement"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeInvalidCAErr := os.WriteFile(ca, []byte("invalid replacement"), 0o600); writeInvalidCAErr != nil {
+		t.Fatal(writeInvalidCAErr)
 	}
-	if err := manager.Reload(context.Background(), source, false); err == nil || prepares != 1 || manager.Status().Generation != 1 {
-		t.Fatal("invalid trust entered preparation or replaced active generation", err)
+	if reloadInvalidCAErr := manager.Reload(context.Background(), source, false); reloadInvalidCAErr == nil || prepares != 1 || manager.Status().Generation != 1 {
+		t.Fatal("invalid trust entered preparation or replaced active generation", reloadInvalidCAErr)
 	}
 	response, err := manager.HandleRequest(&protocol.WinbinddRequest{})
 	if err != nil || response.Result != 17 {
@@ -121,8 +121,8 @@ func TestFileSourceTracksCredentialCertificateAndTopologyContent(t *testing.T) {
 		}
 		previous = next
 	}
-	if err := os.WriteFile(path, []byte(yaml+"# formatting only\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeFormattingErr := os.WriteFile(path, []byte(yaml+"# formatting only\n"), 0o600); writeFormattingErr != nil {
+		t.Fatal(writeFormattingErr)
 	}
 	next, err := source(context.Background())
 	if err != nil || next.Fingerprint != previous.Fingerprint {

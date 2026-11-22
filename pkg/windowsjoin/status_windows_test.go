@@ -35,12 +35,12 @@ func TestNativeIncompleteDedicatedStatus(t *testing.T) {
 				SchemaVersion: 1, OperationID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 				Stage: stage, Plan: p, Host: f.host, Generation: 1, NewObject: true,
 			}
-			if err := s.Begin(t.Context(), r); err != nil {
+			if beginErr := s.Begin(t.Context(), r); beginErr != nil {
 				s.Close()
-				t.Fatal(err)
+				t.Fatal(beginErr)
 			}
-			if err := s.Close(); err != nil {
-				t.Fatal(err)
+			if closeStoreErr := s.Close(); closeStoreErr != nil {
+				t.Fatal(closeStoreErr)
 			}
 			view, err := InspectWindows(t.Context(), StatusOptions{OwnershipRecord: o.OwnershipRecord, OperationID: r.OperationID})
 			if stage == Planned {
@@ -71,13 +71,13 @@ func TestNativeStatusRefusesUnsafeOrMissingLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := StatusOptions{OwnershipRecord: filepath.Join(root, "ownership.json")}
-	if _, err := InspectWindows(t.Context(), opts); err == nil {
+	if _, inspectErr := InspectWindows(t.Context(), opts); inspectErr == nil {
 		dir.Close()
 		t.Fatal("inspection invented an absent lifecycle lock")
 	}
-	if _, err := os.Stat(filepath.Join(root, "w20-lock")); !errors.Is(err, os.ErrNotExist) {
+	if _, statLockErr := os.Stat(filepath.Join(root, "w20-lock")); !errors.Is(statLockErr, os.ErrNotExist) {
 		dir.Close()
-		t.Fatal("inspection created a lifecycle lock", err)
+		t.Fatal("inspection created a lifecycle lock", statLockErr)
 	}
 	file, err := dir.OpenFile("w20-lock", true, false)
 	if err != nil {

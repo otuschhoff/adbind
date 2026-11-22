@@ -75,9 +75,9 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 			source := &linuxFixtureSource{cfg: cfg.Snapshot(), version: 1}
 			engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
 				return func(_ context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
-					result, err := fixtureGeneration(engine, candidate, true)
+					result, fixtureGenerationErr := fixtureGeneration(engine, candidate, true)
 					result.Queries = service
-					return result, err
+					return result, fixtureGenerationErr
 				}
 			})
 			waitLinux(t, func() bool { return engine.Snapshot().Readiness == "ready" }, "subID NSS readiness")
@@ -97,51 +97,51 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-				t.Fatal(err)
+			if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); connSetDeadlineErr != nil {
+				t.Fatal(connSetDeadlineErr)
 			}
 			frame, err := protocol.MarshalSSSDResponse(0x130, 0, []byte("alice\x00"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := conn.Write(frame); err != nil {
-				t.Fatal(err)
+			if _, connWriteErr := conn.Write(frame); connWriteErr != nil {
+				t.Fatal(connWriteErr)
 			}
 			var header [16]byte
-			if _, err := io.ReadFull(conn, header[:]); err != nil {
-				t.Fatal(err)
+			if _, readFullErr := io.ReadFull(conn, header[:]); readFullErr != nil {
+				t.Fatal(readFullErr)
 			}
 			if !enabled {
 				if binary.LittleEndian.Uint32(header[8:]) != 95 || binary.LittleEndian.Uint32(header[:]) != 16 || calls.Load() != 0 || backend.Calls.Load() != 0 {
 					t.Fatal("disabled subID performed work or became absence", header, calls.Load())
 				}
-				if err := conn.Close(); err != nil {
-					t.Fatal(err)
+				if connCloseErr := conn.Close(); connCloseErr != nil {
+					t.Fatal(connCloseErr)
 				}
 				conn, err = net.DialTimeout("unix", socket, time.Second)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer conn.Close()
-				if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-					t.Fatal(err)
+				if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); connSetDeadlineErr != nil {
+					t.Fatal(connSetDeadlineErr)
 				}
 			} else {
 				var body [24]byte
-				if _, err := io.ReadFull(conn, body[:]); err != nil || binary.LittleEndian.Uint32(header[8:]) != 0 ||
+				if _, readFullErr := io.ReadFull(conn, body[:]); readFullErr != nil || binary.LittleEndian.Uint32(header[8:]) != 0 ||
 					binary.LittleEndian.Uint32(body[8:]) != 2147483648 || binary.LittleEndian.Uint32(body[16:]) != 3000000000 || calls.Load() != 1 {
-					t.Fatal("public NSS subordinate IDs failed", header, body, err, calls.Load())
+					t.Fatal("public NSS subordinate IDs failed", header, body, readFullErr, calls.Load())
 				}
 			}
 			frame, err = protocol.MarshalSSSDResponse(0x116, 0, append([]byte(base64.StdEncoding.EncodeToString(der)), 0))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := conn.Write(frame); err != nil {
-				t.Fatal(err)
+			if _, connWriteErr := conn.Write(frame); connWriteErr != nil {
+				t.Fatal(connWriteErr)
 			}
-			if _, err := io.ReadFull(conn, header[:]); err != nil {
-				t.Fatal(err)
+			if _, readFullErr := io.ReadFull(conn, header[:]); readFullErr != nil {
+				t.Fatal(readFullErr)
 			}
 			if !enabled {
 				if binary.LittleEndian.Uint32(header[8:]) != 95 || binary.LittleEndian.Uint32(header[:]) != 16 ||
@@ -151,10 +151,10 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 				return
 			}
 			var certificateBody [31]byte
-			if _, err := io.ReadFull(conn, certificateBody[:]); err != nil || binary.LittleEndian.Uint32(header[8:]) != 0 || binary.LittleEndian.Uint32(header[:]) != 47 ||
+			if _, readFullErr := io.ReadFull(conn, certificateBody[:]); readFullErr != nil || binary.LittleEndian.Uint32(header[8:]) != 0 || binary.LittleEndian.Uint32(header[:]) != 47 ||
 				binary.LittleEndian.Uint32(certificateBody[:]) != 1 || binary.LittleEndian.Uint32(certificateBody[4:]) != 0 || binary.LittleEndian.Uint32(certificateBody[8:]) != 1 ||
 				!bytes.Equal(certificateBody[12:], []byte("alice@example.test\x00")) || certificateCalls.Load() != 1 {
-				t.Fatal("public NSS certificate mapping failed", header, certificateBody, err, certificateCalls.Load())
+				t.Fatal("public NSS certificate mapping failed", header, certificateBody, readFullErr, certificateCalls.Load())
 			}
 			waitLinux(t, func() bool {
 				return engine.observation().Admission.ReservedBytes == cfg.ServiceLimits.MaxBytes

@@ -162,8 +162,8 @@ func newLinuxCommand() *cobra.Command {
 			defer func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				if err := krb5.DefaultService().Shutdown(ctx); err != nil {
-					log.Printf("Kerberos resource drain failed: %v", err)
+				if defaultServiceShutdownErr := krb5.DefaultService().Shutdown(ctx); defaultServiceShutdownErr != nil {
+					log.Printf("Kerberos resource drain failed: %v", defaultServiceShutdownErr)
 				}
 			}()
 			if flushCache {
@@ -173,12 +173,12 @@ func newLinuxCommand() *cobra.Command {
 
 			// Initialize logger with debug flag
 			debugEnabled := debugKrb5 || debugKrb5Cache || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugLDAPCache || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter
-			if err := logging.InitWithOptions(logging.Options{
+			if loggingInitWithOptionsErr := logging.InitWithOptions(logging.Options{
 				Debug:          debugEnabled,
 				MirrorFilePath: logFile,
 				AutoSuffixFile: logFileAutoSuffix,
-			}); err != nil {
-				return fmt.Errorf("initialize logging: %w", err)
+			}); loggingInitWithOptionsErr != nil {
+				return fmt.Errorf("initialize logging: %w", loggingInitWithOptionsErr)
 			}
 			logger := logging.Default()
 			defer func() { runErr = errors.Join(runErr, logger.Close()) }()
@@ -200,9 +200,9 @@ func newLinuxCommand() *cobra.Command {
 					runtime.SetMutexProfileFraction(pprofMutexFrac)
 					logger.Infof("pprof mutex profiling enabled (fraction=%d)", pprofMutexFrac)
 				}
-				listener, err := stats.ListenLoopback(addr)
-				if err != nil {
-					return fmt.Errorf("pprof listener: %w", err)
+				listener, statsListenLoopbackErr := stats.ListenLoopback(addr)
+				if statsListenLoopbackErr != nil {
+					return fmt.Errorf("pprof listener: %w", statsListenLoopbackErr)
 				}
 				profiler := &http.Server{Handler: http.DefaultServeMux, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
 				defer profiler.Close()
@@ -215,8 +215,8 @@ func newLinuxCommand() *cobra.Command {
 				cfg.Kerberos.ServiceSPN = gssapiSPN
 			}
 
-			if err := cfg.Validate(); err != nil {
-				return fmt.Errorf("invalid configuration: %w", err)
+			if cfgValidateErr := cfg.Validate(); cfgValidateErr != nil {
+				return fmt.Errorf("invalid configuration: %w", cfgValidateErr)
 			}
 			runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stopSignals()
@@ -226,32 +226,32 @@ func newLinuxCommand() *cobra.Command {
 				effectiveDNSFallback = strings.TrimSpace(cfg.DNSCache.DNSFallback)
 			}
 
-			if store, err := persist.InitializeGlobal(""); err != nil {
-				logger.Warnf("Persistent cache disabled: %v", err)
+			if store, persistInitializeGlobalErr := persist.InitializeGlobal(""); persistInitializeGlobalErr != nil {
+				logger.Warnf("Persistent cache disabled: %v", persistInitializeGlobalErr)
 			} else {
 				logger.Infof("Persistent cache enabled at %s", store.Dir())
 				if flushLDAPCache {
-					if err := ldapcache.FlushAll(); err != nil {
-						logger.Warnf("Failed to flush LDAP cache at startup: %v", err)
+					if ldapcacheFlushAllErr := ldapcache.FlushAll(); ldapcacheFlushAllErr != nil {
+						logger.Warnf("Failed to flush LDAP cache at startup: %v", ldapcacheFlushAllErr)
 					} else {
 						logger.Infof("Flushed LDAP object cache at startup")
 					}
-					if err := store.DeletePrefix("domain:idx:"); err != nil {
-						logger.Warnf("Failed to flush domain index cache at startup: %v", err)
+					if storeDeletePrefixErr := store.DeletePrefix("domain:idx:"); storeDeletePrefixErr != nil {
+						logger.Warnf("Failed to flush domain index cache at startup: %v", storeDeletePrefixErr)
 					} else {
 						logger.Infof("Flushed domain index cache at startup")
 					}
 				}
 				if flushDNSCache {
-					if err := dns.FlushPersistentCaches(store); err != nil {
-						logger.Warnf("Failed to flush DNS cache at startup: %v", err)
+					if dnsFlushPersistentCachesErr := dns.FlushPersistentCaches(store); dnsFlushPersistentCachesErr != nil {
+						logger.Warnf("Failed to flush DNS cache at startup: %v", dnsFlushPersistentCachesErr)
 					} else {
 						logger.Infof("Flushed DNS cache at startup")
 					}
 				}
 				defer func() {
-					if err := persist.CloseGlobal(); err != nil {
-						logger.Warnf("Persistent cache close failed: %v", err)
+					if persistCloseGlobalErr := persist.CloseGlobal(); persistCloseGlobalErr != nil {
+						logger.Warnf("Persistent cache close failed: %v", persistCloseGlobalErr)
 					}
 				}()
 			}
@@ -277,8 +277,8 @@ func newLinuxCommand() *cobra.Command {
 			}
 
 			if !usingSystemd {
-				if _, err := os.Stat(cfg.SocketPath); err != nil && !os.IsNotExist(err) {
-					return fmt.Errorf("failed to check socket path: %w", err)
+				if _, statErr := os.Stat(cfg.SocketPath); statErr != nil && !os.IsNotExist(statErr) {
+					return fmt.Errorf("failed to check socket path: %w", statErr)
 				}
 			}
 
@@ -329,8 +329,8 @@ func newLinuxCommand() *cobra.Command {
 					return err
 				}
 				defer func() {
-					if err := hostOwner.Close(); err != nil {
-						logger.Warnf("Host ownership restore failed; administrator changes preserved: %v", err)
+					if hostOwnerCloseErr := hostOwner.Close(); hostOwnerCloseErr != nil {
+						logger.Warnf("Host ownership restore failed; administrator changes preserved: %v", hostOwnerCloseErr)
 					}
 				}()
 			}
@@ -341,8 +341,8 @@ func newLinuxCommand() *cobra.Command {
 			defer func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
-				if err := manager.Close(ctx); err != nil {
-					logger.Warnf("Generation owner close failed: %v", err)
+				if managerCloseErr := manager.Close(ctx); managerCloseErr != nil {
+					logger.Warnf("Generation owner close failed: %v", managerCloseErr)
 				}
 			}()
 			infrastructure, err = domain.StartInfrastructureWithForwarders(cfg, bootstrapOptions, domain.InfrastructureForwarders{DNS: manager.ForwardDNS, Kerberos: manager.ForwardKRB})
@@ -350,8 +350,8 @@ func newLinuxCommand() *cobra.Command {
 				return err
 			}
 			defer func() {
-				if err := infrastructure.Close(); err != nil {
-					logger.Warnf("Infrastructure drain failed: %v", err)
+				if infrastructureCloseErr := infrastructure.Close(); infrastructureCloseErr != nil {
+					logger.Warnf("Infrastructure drain failed: %v", infrastructureCloseErr)
 				}
 			}()
 
@@ -368,8 +368,8 @@ func newLinuxCommand() *cobra.Command {
 			defer srv.Stop()
 			srv.SetDebugSocketSetup(debugSocket)
 			srv.SetDebugSocketRequests(debugSockRq)
-			if err := srv.SetRecordSocketDir(recordSocketDir); err != nil {
-				return fmt.Errorf("failed to initialize socket recording: %w", err)
+			if srvSetRecordSocketDirErr := srv.SetRecordSocketDir(recordSocketDir); srvSetRecordSocketDirErr != nil {
+				return fmt.Errorf("failed to initialize socket recording: %w", srvSetRecordSocketDirErr)
 			}
 			if strings.TrimSpace(recordSocketDir) != "" {
 				logger.Infof("Socket conversation recording enabled: %s", recordSocketDir)
@@ -413,8 +413,8 @@ func newLinuxCommand() *cobra.Command {
 			}()
 
 			select {
-			case err := <-errCh:
-				return fmt.Errorf("server error: %w", err)
+			case serverErr := <-errCh:
+				return fmt.Errorf("server error: %w", serverErr)
 			default:
 			}
 
@@ -425,14 +425,14 @@ func newLinuxCommand() *cobra.Command {
 			}, runtimeTopology)
 			deferredHandler.SetHandler(manager)
 			if observeAddr != "" {
-				stop, err := stats.StartObserver(runCtx, observeAddr, func() stats.Observation {
+				stop, statsStartObserverErr := stats.StartObserver(runCtx, observeAddr, func() stats.Observation {
 					status := manager.Status()
 					admission := srv.Admission()
 					live := runCtx.Err() == nil && !status.Closed && !admission.Stopped
 					return stats.Observation{Live: live, Ready: live && manager.Ready(), Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing, ReloadFailed: status.LastError != "", Admission: admission}
 				})
-				if err != nil {
-					return fmt.Errorf("observability listener: %w", err)
+				if statsStartObserverErr != nil {
+					return fmt.Errorf("observability listener: %w", statsStartObserverErr)
 				}
 				defer stop()
 			}
@@ -446,22 +446,22 @@ func newLinuxCommand() *cobra.Command {
 				srv.Stop()
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
-				if err := manager.Close(ctx); err != nil {
-					logger.Warnf("Generation drain failed: %v", err)
+				if managerCloseErr := manager.Close(ctx); managerCloseErr != nil {
+					logger.Warnf("Generation drain failed: %v", managerCloseErr)
 				}
 				if hostOwner != nil {
-					if err := hostOwner.Close(); err != nil {
-						logger.Warnf("Host restore conflict; journal retained and external edits preserved: %v", err)
+					if hostOwnerCloseErr := hostOwner.Close(); hostOwnerCloseErr != nil {
+						logger.Warnf("Host restore conflict; journal retained and external edits preserved: %v", hostOwnerCloseErr)
 					} else if cfg.HostIntegration.SSH {
-						if err := hostconfig.ValidateAndReloadSSH(ctx); err != nil {
-							logger.Warnf("Restored SSH configuration reload failed: %v", err)
+						if hostconfigValidateAndReloadSSHErr := hostconfig.ValidateAndReloadSSH(ctx); hostconfigValidateAndReloadSSHErr != nil {
+							logger.Warnf("Restored SSH configuration reload failed: %v", hostconfigValidateAndReloadSSHErr)
 						}
 					}
 				}
 			}()
 			discoveryCtx, cancelDiscovery := context.WithTimeout(runCtx, 5*time.Second)
-			if err := dcrouter.DiscoverDomainContext(discoveryCtx, cfg.Domain.DNSDomain); err != nil {
-				logger.Warnf("Bootstrap discovery failed; retaining restored topology: %v", err)
+			if dcrouterDiscoverDomainContextErr := dcrouter.DiscoverDomainContext(discoveryCtx, cfg.Domain.DNSDomain); dcrouterDiscoverDomainContextErr != nil {
+				logger.Warnf("Bootstrap discovery failed; retaining restored topology: %v", dcrouterDiscoverDomainContextErr)
 			}
 			cancelDiscovery()
 			for attempt := 0; attempt < 3; attempt++ {

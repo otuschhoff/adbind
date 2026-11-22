@@ -43,6 +43,14 @@ Windows shadow findings remain. Root vet and Windows test compilation pass.
 Root tests pass except the already-reproduced `TestDNSCompatibleExportedSurface`
 digest mismatch at baseline `24b9c4e`; this batch does not change the exported
 surface.
+The next root-wide shadow batch removes all **509 remaining Linux and 339
+Windows baseline `govet` shadow findings** across 125 Linux / 75 Windows
+files, with no shadow regressions or suppressions. The
+uncapped root inventory falls from 6,401 to 5,892 Linux findings and 5,210 to
+4,870 Windows findings. Per-file/per-linter totals do not increase; diagnostic
+wording changes where the renamed local appears in an analyzer trace. Root vet
+and Windows test compilation pass. Root tests again fail only at the baseline-
+reproduced `TestDNSCompatibleExportedSurface` inventory digest.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
@@ -5991,6 +5999,7 @@ NSCD remains deferred pending a complete host aggregation contract.
 | Requested analyzer automation | All 23 enabled, official NilAway module plugin pinned/built, both-module Linux/Windows reports and completeness/typecheck guards; findings remain report-only and R4 remains open |
 | Legacy drain R15 | Retained DNS/Kerberos failures/retry handles, tracked physical LDAP retirement and bounded lease drain, typed causes, shared-view serialization and credential-release ordering; no forced/background cleanup or global deadline |
 | Root-wide shadow cleanup | 718 Linux / 545 Windows baseline `govet` shadow findings removed across 200 files; zero new shadow findings or suppressions; 509 Linux / 339 Windows shadow findings remain |
+| Root-wide shadow cleanup, continuation | Remaining 509 Linux / 339 Windows baseline `govet` shadow findings removed; zero shadow findings remain on either platform, no per-file/per-linter count increases or suppressions; root totals 6,401→5,892 Linux and 5,210→4,870 Windows |
 
 ### Suspicions explicitly rejected during this review
 

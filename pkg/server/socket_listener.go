@@ -38,8 +38,8 @@ type socketHolder struct {
 func (s *Server) prepareListener() (listener net.Listener, err error) {
 	s.setupMu.Lock()
 	defer s.setupMu.Unlock()
-	if err := s.work.Context.Err(); err != nil {
-		return nil, err
+	if cancelErr := s.work.Context.Err(); cancelErr != nil {
+		return nil, cancelErr
 	}
 	if s.listener != nil {
 		if s.debugSetup {
@@ -67,14 +67,14 @@ func (s *Server) prepareListener() (listener net.Listener, err error) {
 	}()
 
 	dir := filepath.Dir(s.socketPath)
-	if err := s.ensureSocketDir(ctx, dir); err != nil {
-		return nil, fmt.Errorf("failed to setup socket directory: %w", err)
+	if ensureSocketDirErr := s.ensureSocketDir(ctx, dir); ensureSocketDirErr != nil {
+		return nil, fmt.Errorf("failed to setup socket directory: %w", ensureSocketDirErr)
 	}
-	if err := s.handleExistingSocket(ctx); err != nil {
-		return nil, err
+	if handleExistingSocketErr := s.handleExistingSocket(ctx); handleExistingSocketErr != nil {
+		return nil, handleExistingSocketErr
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return nil, cancelErr
 	}
 
 	// Create Unix socket listener
@@ -90,13 +90,13 @@ func (s *Server) prepareListener() (listener net.Listener, err error) {
 		}
 		// A failed command may have changed ownership before reporting failure.
 		s.restoreDir = dir
-		if err := s.socketCommand(ctx, "chown", fmt.Sprintf("%d:0", currentUID), dir); err != nil {
-			return nil, fmt.Errorf("failed to grant temporary directory access: %w", err)
+		if socketCommandErr := s.socketCommand(ctx, "chown", fmt.Sprintf("%d:0", currentUID), dir); socketCommandErr != nil {
+			return nil, fmt.Errorf("failed to grant temporary directory access: %w", socketCommandErr)
 		}
 	}
 
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return nil, cancelErr
 	}
 	listener, err = s.ops.listen("unix", s.socketPath)
 	if listener != nil {
@@ -368,8 +368,8 @@ func probeWinbinddNull(ctx context.Context, socketPath string) (err error) {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	if err := conn.SetDeadline(time.Now().Add(socketProbeIOTimeout)); err != nil {
-		return err
+	if setDeadlineErr := conn.SetDeadline(time.Now().Add(socketProbeIOTimeout)); setDeadlineErr != nil {
+		return setDeadlineErr
 	}
 
 	req, err := buildNullRequest(uint32(os.Getpid()))
@@ -550,8 +550,8 @@ func (s *Server) ensureSocketDir(ctx context.Context, dir string) error {
 			if s.debugSetup {
 				logging.Infof("[SOCK-SETUP] mkdir %s (0755, root:root)", dir)
 			}
-			if err := s.ops.mkdirAll(dir, 0o755); err != nil {
-				return fmt.Errorf("failed to create directory: %w", err)
+			if mkdirAllErr := s.ops.mkdirAll(dir, 0o755); mkdirAllErr != nil {
+				return fmt.Errorf("failed to create directory: %w", mkdirAllErr)
 			}
 			s.createdDir = true
 			return nil
@@ -561,22 +561,22 @@ func (s *Server) ensureSocketDir(ctx context.Context, dir string) error {
 		if s.debugSetup {
 			logging.Infof("[SOCK-SETUP] sudo mkdir -p %s", dir)
 		}
-		if err := s.socketCommand(ctx, "mkdir", "-p", dir); err != nil {
-			return fmt.Errorf("failed to create directory via sudo (passwordless sudo required): %w", err)
+		if mkdirSudoErr := s.socketCommand(ctx, "mkdir", "-p", dir); mkdirSudoErr != nil {
+			return fmt.Errorf("failed to create directory via sudo (passwordless sudo required): %w", mkdirSudoErr)
 		}
 
 		if s.debugSetup {
 			logging.Infof("[SOCK-SETUP] sudo chmod 0755 %s", dir)
 		}
-		if err := s.socketCommand(ctx, "chmod", "0755", dir); err != nil {
-			return fmt.Errorf("failed to set directory permissions via sudo: %w", err)
+		if chmodSudoErr := s.socketCommand(ctx, "chmod", "0755", dir); chmodSudoErr != nil {
+			return fmt.Errorf("failed to set directory permissions via sudo: %w", chmodSudoErr)
 		}
 
 		if s.debugSetup {
 			logging.Infof("[SOCK-SETUP] sudo chown 0:0 %s", dir)
 		}
-		if err := s.socketCommand(ctx, "chown", "0:0", dir); err != nil {
-			return fmt.Errorf("failed to set directory ownership via sudo: %w", err)
+		if chownSudoErr := s.socketCommand(ctx, "chown", "0:0", dir); chownSudoErr != nil {
+			return fmt.Errorf("failed to set directory ownership via sudo: %w", chownSudoErr)
 		}
 
 		s.createdDir = true

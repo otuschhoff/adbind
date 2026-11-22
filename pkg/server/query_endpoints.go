@@ -144,8 +144,8 @@ func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netuti
 			return nil, errors.New("query endpoint name/path collision")
 		}
 		names[endpoint.Name], paths[endpoint.Path] = true, true
-		if err := netutil.ValidateUnixSocketPath(endpoint.Path); err != nil {
-			return nil, fmt.Errorf("query endpoint %s: %w", endpoint.Name, err)
+		if validateUnixSocketPathErr := netutil.ValidateUnixSocketPath(endpoint.Path); validateUnixSocketPathErr != nil {
+			return nil, fmt.Errorf("query endpoint %s: %w", endpoint.Name, validateUnixSocketPathErr)
 		}
 		if endpoint.Mode&^0o666 != 0 || endpoint.Mode&0o600 != 0o600 {
 			return nil, fmt.Errorf("query endpoint %s requires a read/write socket mode", endpoint.Name)

@@ -21,8 +21,8 @@ func TestLinuxCachePeerRefusesUnimplementedMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			t.Error(err)
+		if connCloseErr := conn.Close(); connCloseErr != nil {
+			t.Error(connCloseErr)
 		}
 	})
 	config, err := server.Trust.TLSConfig("127.0.0.1")

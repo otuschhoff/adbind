@@ -48,8 +48,8 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 	}
 	var joinedName *uint16
 	var joinStatus uint32
-	if err := windows.NetGetJoinInformation(nil, &joinedName, &joinStatus); err != nil {
-		return Identity{}, err
+	if joinInfoErr := windows.NetGetJoinInformation(nil, &joinedName, &joinStatus); joinInfoErr != nil {
+		return Identity{}, joinInfoErr
 	}
 	defer func() { err = errors.Join(err, windows.NetApiBufferFree((*byte)(unsafe.Pointer(joinedName)))) }()
 	if joinStatus != 3 {
@@ -57,8 +57,8 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 	}
 	var domain *primaryDomain
 	result, _, _ := domainInformation.Call(0, 1, uintptr(unsafe.Pointer(&domain)))
-	if err := nativeStatus("domain_identity", result); err != nil {
-		return Identity{}, err
+	if domainIdentityErr := nativeStatus("domain_identity", result); domainIdentityErr != nil {
+		return Identity{}, domainIdentityErr
 	}
 	if domain == nil {
 		return Identity{}, errors.New("SSPI domain API returned no machine membership")
@@ -90,11 +90,11 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 }
 
 func (nativeProvider) acquire(ctx context.Context, opts Options) (_ session, _ Identity, err error) {
-	if err := validateOptions(opts); err != nil {
-		return nil, Identity{}, err
+	if validateErr := validateOptions(opts); validateErr != nil {
+		return nil, Identity{}, validateErr
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, Identity{}, err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return nil, Identity{}, contextErr
 	}
 
 	runtime.LockOSThread()
@@ -103,8 +103,8 @@ func (nativeProvider) acquire(ctx context.Context, opts Options) (_ session, _ I
 	if err != nil {
 		return nil, Identity{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, Identity{}, err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return nil, Identity{}, contextErr
 	}
 	owner, err := acquireNativeSession(ctx)
 	if err != nil {

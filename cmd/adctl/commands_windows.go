@@ -82,21 +82,21 @@ func newWindowsJoinResolvedCommand(
 			if err != nil {
 				return err
 			}
-			if err := cmd.Context().Err(); err != nil {
-				return err
+			if contextErr := cmd.Context().Err(); contextErr != nil {
+				return contextErr
 			}
 			plan, err := validate(resolved)
 			if err != nil {
 				return err
 			}
-			if err := cmd.Context().Err(); err != nil {
-				return err
+			if contextErr := cmd.Context().Err(); contextErr != nil {
+				return contextErr
 			}
 			if opts.DryRun {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(plan)
 			}
-			if err := cmd.Context().Err(); err != nil {
-				return err
+			if contextErr := cmd.Context().Err(); contextErr != nil {
+				return contextErr
 			}
 			secret, err := password(cmd.ErrOrStderr())
 			defer clear(secret)

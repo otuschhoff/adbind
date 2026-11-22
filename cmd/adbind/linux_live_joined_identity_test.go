@@ -72,8 +72,8 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := validateLiveJoinedHost(*identity, hostname, mode); err != nil {
-		t.Fatal(err)
+	if validateLiveJoinedHostErr := validateLiveJoinedHost(*identity, hostname, mode); validateLiveJoinedHostErr != nil {
+		t.Fatal(validateLiveJoinedHostErr)
 	}
 	if domain == "" || !strings.EqualFold(identity.Domain, domain) {
 		t.Fatal("explicit live domain differs from joined identity")

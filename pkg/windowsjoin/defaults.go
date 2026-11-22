@@ -28,8 +28,8 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 		if err != nil {
 			return Options{}, err
 		}
-		if err := ctx.Err(); err != nil {
-			return Options{}, err
+		if contextErr := ctx.Err(); contextErr != nil {
+			return Options{}, contextErr
 		}
 		o.Domain = strings.ToLower(strings.TrimSuffix(domain, "."))
 		if !dnsName(o.Domain) {

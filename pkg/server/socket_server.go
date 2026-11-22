@@ -209,7 +209,7 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 			}
 			if extraLen > 0 {
 				extra := make([]byte, extraLen)
-				if _, err := io.ReadFull(reader, extra); err != nil {
+				if _, readFullErr := io.ReadFull(reader, extra); readFullErr != nil {
 					return
 				}
 				requestData = append(requestData, extra...)
@@ -232,8 +232,8 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 			}
 		}
 		if recorder != nil {
-			if err := recorder.RecordRequest(responseCounter, req, requestOnWire); err != nil {
-				logging.Infof("Socket recorder write request failed, disabling recorder: %v", err)
+			if recordRequestErr := recorder.RecordRequest(responseCounter, req, requestOnWire); recordRequestErr != nil {
+				logging.Infof("Socket recorder write request failed, disabling recorder: %v", recordRequestErr)
 				_ = recorder.Close()
 				recorder = nil
 			}

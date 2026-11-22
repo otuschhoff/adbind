@@ -355,8 +355,8 @@ func TestSSPIRejectsReplayTamperSigningOnlyAndExpiredSequences(t *testing.T) {
 			case "tamper":
 				token[len(token)-1] ^= 1
 			case "replay":
-				if _, err := client.Unwrap(token); err != nil {
-					t.Fatal(err)
+				if _, unwrapErr := client.Unwrap(token); unwrapErr != nil {
+					t.Fatal(unwrapErr)
 				}
 			case "receiver-exhaustion":
 				client.receiver = math.MaxUint32 + 1
@@ -408,8 +408,8 @@ func TestSSPIAcquisitionCancellationAndFailureCleanup(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := client.RequireConfidentiality(); err != nil {
-					t.Fatal(err)
+				if confidentialityErr := client.RequireConfidentiality(); confidentialityErr != nil {
+					t.Fatal(confidentialityErr)
 				}
 				_, _, err = client.InitSecContext("ldap/dc.example.test@EXAMPLE.TEST", nil)
 			}
@@ -458,15 +458,15 @@ func TestSSPIProviderFailureAndCleanupErrorsRemainVisible(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := client.RequireConfidentiality(); err != nil {
-				t.Fatal(err)
+			if confidentialityErr := client.RequireConfidentiality(); confidentialityErr != nil {
+				t.Fatal(confidentialityErr)
 			}
 			if stage == "initialize" {
 				source.session.initErr = failure
 			} else {
 				source.session.proofErr = failure
-				if _, _, err := client.InitSecContext("ldap/dc.example.test@EXAMPLE.TEST", nil); err != nil {
-					t.Fatal(err)
+				if _, _, initContextErr := client.InitSecContext("ldap/dc.example.test@EXAMPLE.TEST", nil); initContextErr != nil {
+					t.Fatal(initContextErr)
 				}
 			}
 			source.session.closeErr = cleanup

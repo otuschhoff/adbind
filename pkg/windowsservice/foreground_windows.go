@@ -16,8 +16,8 @@ import (
 func ForegroundSource(path string, override func(*config.Config)) reconfigure.Source {
 	source := reconfigure.FileSource(path, override, nil)
 	return func(ctx context.Context) (_ reconfigure.Snapshot, err error) {
-		if err := ctx.Err(); err != nil {
-			return reconfigure.Snapshot{}, err
+		if contextErr := ctx.Err(); contextErr != nil {
+			return reconfigure.Snapshot{}, contextErr
 		}
 		file, err := windowsplatform.OpenPrivateFile(path, false)
 		if err != nil {
@@ -31,8 +31,8 @@ func ForegroundSource(path string, override func(*config.Config)) reconfigure.So
 		if override != nil {
 			override(cfg)
 		}
-		if err := cfg.RequireCredentialBackend(); err != nil {
-			return reconfigure.Snapshot{}, err
+		if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
+			return reconfigure.Snapshot{}, credentialBackendErr
 		}
 		settings, err := cfg.EffectiveWindowsSettings()
 		if err != nil {

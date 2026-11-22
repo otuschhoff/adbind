@@ -37,13 +37,13 @@ func openPrivateFile(path string, create, writable, logReaders bool) (*os.File, 
 		return nil, err
 	}
 	if !create && !writable {
-		handle, err := openAnchoredPrivateInput(path)
-		if err != nil {
-			return nil, err
+		handle, openInputErr := openAnchoredPrivateInput(path)
+		if openInputErr != nil {
+			return nil, openInputErr
 		}
 
-		if err := validatePrivateHandleAccess(handle, sid, false, true); err != nil {
-			return nil, errors.Join(err, windows.CloseHandle(handle))
+		if validateAccessErr := validatePrivateHandleAccess(handle, sid, false, true); validateAccessErr != nil {
+			return nil, errors.Join(validateAccessErr, windows.CloseHandle(handle))
 		}
 		return os.NewFile(uintptr(handle), path), nil
 	}
@@ -66,9 +66,9 @@ func openPrivateFile(path string, create, writable, logReaders bool) (*os.File, 
 		share = 0
 	}
 	if create {
-		descriptor, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + sid + ")")
-		if err != nil {
-			return nil, err
+		descriptor, securityDescriptorErr := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + sid + ")")
+		if securityDescriptorErr != nil {
+			return nil, securityDescriptorErr
 		}
 		attributes.SecurityDescriptor = descriptor
 		access |= windows.GENERIC_WRITE

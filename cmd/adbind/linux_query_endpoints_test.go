@@ -48,11 +48,11 @@ func TestLinuxNativeOnlyMixedAndPendingEndpoints(t *testing.T) {
 			source := &linuxFixtureSource{cfg: cfg.Snapshot(), version: 1}
 			engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
 				return func(_ context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
-					result, err := fixtureGeneration(engine, candidate, ready)
+					result, fixtureGenerationErr := fixtureGeneration(engine, candidate, ready)
 					if ready && mode != "missing-provider" {
 						result.Queries = service
 					}
-					return result, err
+					return result, fixtureGenerationErr
 				}
 			})
 			if mode == "missing-provider" {
@@ -82,8 +82,8 @@ func TestLinuxNativeOnlyMixedAndPendingEndpoints(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
-				t.Fatal(err)
+			if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(time.Second)); connSetDeadlineErr != nil {
+				t.Fatal(connSetDeadlineErr)
 			}
 			profile, err := protocol.NativeWinbindProfileByID("debian12-amd64")
 			if err != nil {

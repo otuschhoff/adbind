@@ -120,8 +120,8 @@ func livePlanPaths(ctx context.Context, g *Generation, open func(context.Context
 	result.Additions, result.Changes, result.Removals, result.PendingTargets = []string{}, []string{}, []string{}, []string{}
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	defer cancel()
-	if err := validateGeneration(ctx, g); err != nil {
-		return result, err
+	if validateGenerationErr := validateGeneration(ctx, g); validateGenerationErr != nil {
+		return result, validateGenerationErr
 	}
 	p, err := openInspectionPublisher(ctx, paths)
 	if err != nil {
@@ -213,12 +213,12 @@ func cleanupPaths(ctx context.Context, deps LifecycleDependencies, paths publish
 	exists := inspection.state != nil
 	var expected unix.Stat_t
 	if exists {
-		if err := unix.Fstat(int(inspection.state.Fd()), &expected); err != nil {
-			return result, errors.Join(err, inspection.Close())
+		if fstatErr := unix.Fstat(int(inspection.state.Fd()), &expected); fstatErr != nil {
+			return result, errors.Join(fstatErr, inspection.Close())
 		}
 	}
-	if err := inspection.Close(); err != nil {
-		return result, err
+	if closeErr := inspection.Close(); closeErr != nil {
+		return result, closeErr
 	}
 	if !exists {
 		return ReconcileResult{State: "clean"}, nil
@@ -269,9 +269,9 @@ func (r *Reconciler) cleanup(ctx context.Context) (result ReconcileResult, err e
 		names = append(names, manifestNames(journal.New)...)
 		slices.Sort(names)
 		names = slices.Compact(names)
-		observed, err := r.observe(ctx, names, false)
-		if err != nil {
-			return result, err
+		observed, observeErr := r.observe(ctx, names, false)
+		if observeErr != nil {
+			return result, observeErr
 		}
 		retired := changes(journal.Old, journal.New).RemovedUnits
 		committed := r.publication().Serial == journal.New.Serial
@@ -285,12 +285,12 @@ func (r *Reconciler) cleanup(ctx context.Context) (result ReconcileResult, err e
 				return result, ErrConflict
 			}
 		}
-		if err = r.recover(ctx); err != nil {
-			return result, err
+		if observeErr = r.recover(ctx); observeErr != nil {
+			return result, observeErr
 		}
 		r.recovering, r.quiescent = false, false
-		if _, err = r.publisher.State(ctx); err != nil {
-			return result, err
+		if _, observeErr = r.publisher.State(ctx); observeErr != nil {
+			return result, observeErr
 		}
 	}
 	old := r.publication()

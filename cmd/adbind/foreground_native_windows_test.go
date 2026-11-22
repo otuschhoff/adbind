@@ -84,16 +84,16 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	child := exec.Command(*foregroundBinary, arguments...)
 	child.Stdout, child.Stderr = output, output
 	child.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
+	if childStartErr := child.Start(); childStartErr != nil {
+		t.Fatal(childStartErr)
 	}
 	done := make(chan error, 1)
 	go func() { done <- child.Wait() }()
 	finished := false
 	defer func() {
 		if !finished {
-			if err := child.Process.Kill(); err != nil {
-				t.Error(err)
+			if processKillErr := child.Process.Kill(); processKillErr != nil {
+				t.Error(processKillErr)
 			}
 			<-done
 		}
@@ -105,20 +105,20 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 		var lastError error
 		for time.Now().Before(deadline) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			response, err := windowsservice.Call(ctx, name, uint32(child.Process.Pid), windowsservice.Request{SchemaVersion: 1, Operation: "status"})
+			response, windowsserviceCallErr := windowsservice.Call(ctx, name, uint32(child.Process.Pid), windowsservice.Request{SchemaVersion: 1, Operation: "status"})
 			cancel()
-			lastError = err
-			if err == nil && response.OK && response.Status != nil {
+			lastError = windowsserviceCallErr
+			if windowsserviceCallErr == nil && response.OK && response.Status != nil {
 				last = *response.Status
 				if predicate(last) {
 					return last
 				}
 			}
 			select {
-			case err := <-done:
+			case doneErr := <-done:
 				finished = true
 				body, readErr := os.ReadFile(output.Name())
-				t.Fatalf("foreground exited unexpectedly: %v; diagnostics=%s; read=%v", err, body, readErr)
+				t.Fatalf("foreground exited unexpectedly: %v; diagnostics=%s; read=%v", doneErr, body, readErr)
 			default:
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -148,8 +148,8 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	if bound != 4 || !failedLDAP {
 		t.Fatal("LDAP conflict disrupted independent DNS/Kerberos listeners", degraded.Listeners)
 	}
-	if err := held.Close(); err != nil {
-		t.Fatal(err)
+	if heldCloseErr := held.Close(); heldCloseErr != nil {
+		t.Fatal(heldCloseErr)
 	}
 	waitStatus(9*time.Second, func(status windowsservice.Status) bool { return status.Readiness == "ready" })
 	duplicateCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -168,9 +168,9 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	base := "DC=" + strings.Join(strings.Split(strings.TrimSuffix(*foregroundDomain, "."), "."), ",DC=")
 	request := ldap.NewSearchRequest(base, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 3, false, "(objectClass=*)", []string{"objectClass"}, nil)
 	for range 3 {
-		result, err := client.Search(request)
-		if err != nil || len(result.Entries) != 1 {
-			t.Fatal("unbound local/protected upstream LDAP query failed", result, err)
+		result, clientSearchErr := client.Search(request)
+		if clientSearchErr != nil || len(result.Entries) != 1 {
+			t.Fatal("unbound local/protected upstream LDAP query failed", result, clientSearchErr)
 		}
 	}
 	waitStatus(time.Second, func(status windowsservice.Status) bool {
@@ -181,15 +181,15 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	if rejected.Revision != 1 || rejected.Readiness != "ready" {
 		t.Fatal("restart-only rejection replaced active policy", rejected)
 	}
-	if _, err := client.Search(request); err != nil {
-		t.Fatal("rejected reload interrupted the active connection", err)
+	if _, clientSearchErr := client.Search(request); clientSearchErr != nil {
+		t.Fatal("rejected reload interrupted the active connection", clientSearchErr)
 	}
 	writeConfig(ports[2], false)
 	published := waitStatus(25*time.Second, func(status windowsservice.Status) bool { return status.Revision == 2 && !status.ReloadFailed })
 	if published.Policy == nil || published.Policy.QueryCache {
 		t.Fatal("validated reload status did not publish effective policy", published)
 	}
-	if _, err := client.Search(request); err == nil {
+	if _, clientSearchErr := client.Search(request); clientSearchErr == nil {
 		t.Fatal("retired LDAP session survived policy publication")
 	}
 	reconnected, err := ldap.DialURL(fmt.Sprintf("ldap://127.0.0.1:%d", ports[2]))
@@ -198,17 +198,17 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	}
 	defer reconnected.Close()
 	reconnected.SetTimeout(5 * time.Second)
-	if _, err := reconnected.Search(request); err != nil {
-		t.Fatal("replacement LDAP generation did not serve traffic", err)
+	if _, reconnectedSearchErr := reconnected.Search(request); reconnectedSearchErr != nil {
+		t.Fatal("replacement LDAP generation did not serve traffic", reconnectedSearchErr)
 	}
 	waitStatus(2*time.Second, func(status windowsservice.Status) bool { return status.RetiredGenerations == 0 })
 	started := time.Now()
 	signalForegroundCtrlC(t, child.Process.Pid)
 	select {
-	case err := <-done:
+	case doneErr := <-done:
 		finished = true
-		if err != nil {
-			t.Fatal("normal foreground Ctrl+C failed", err)
+		if doneErr != nil {
+			t.Fatal("normal foreground Ctrl+C failed", doneErr)
 		}
 	case <-time.After(12 * time.Second):
 		t.Fatal("normal foreground drain exceeded its 10s budget plus 2s allowance")

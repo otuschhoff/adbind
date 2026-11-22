@@ -60,9 +60,9 @@ func TestLinuxSudoKernelPeerDefaultDenyAndExplicitAdmission(t *testing.T) {
 			source := &linuxFixtureSource{cfg: cfg.Snapshot(), version: 1}
 			engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
 				return func(_ context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
-					result, err := fixtureGeneration(engine, candidate, true)
+					result, fixtureGenerationErr := fixtureGeneration(engine, candidate, true)
 					result.Queries = service
-					return result, err
+					return result, fixtureGenerationErr
 				}
 			})
 			waitLinux(t, func() bool { return engine.Snapshot().Readiness == "ready" }, "sudo endpoint readiness")
@@ -79,8 +79,8 @@ func TestLinuxSudoKernelPeerDefaultDenyAndExplicitAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-				t.Fatal(err)
+			if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); connSetDeadlineErr != nil {
+				t.Fatal(connSetDeadlineErr)
 			}
 			frame, err := protocol.MarshalSSSDResponse(1, 0, []byte{1, 0, 0, 0})
 			if err != nil {
@@ -103,8 +103,8 @@ func TestLinuxSudoKernelPeerDefaultDenyAndExplicitAdmission(t *testing.T) {
 				t.Fatal(writeErr, readErr)
 			}
 			var version [4]byte
-			if _, err := io.ReadFull(conn, version[:]); err != nil || binary.LittleEndian.Uint32(version[:]) != 1 {
-				t.Fatal("version negotiation", version, err)
+			if _, readFullErr := io.ReadFull(conn, version[:]); readFullErr != nil || binary.LittleEndian.Uint32(version[:]) != 1 {
+				t.Fatal("version negotiation", version, readFullErr)
 			}
 			body := binary.LittleEndian.AppendUint32(nil, 20001)
 			body = append(body, []byte("alice\x00")...)

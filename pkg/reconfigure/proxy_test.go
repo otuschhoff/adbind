@@ -101,8 +101,8 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := endpoint.Close(); err != nil {
-			t.Error(err)
+		if closeEndpointErr := endpoint.Close(); closeEndpointErr != nil {
+			t.Error(closeEndpointErr)
 		}
 	})
 	client, err := ldap.DialURL("ldap://" + address)
@@ -325,8 +325,8 @@ func TestProxyRetirementIsTrackedWithoutBlockingReloadOrRelease(t *testing.T) {
 				if manager.Status().Retired != 1 {
 					t.Fatal("completed disposal did not release its capacity", manager.Status())
 				}
-				if err := reload(4); err != nil || prepared.Load() != 4 {
-					t.Fatal("reload gate/capacity did not recover", err)
+				if recoveryReloadErr := reload(4); recoveryReloadErr != nil || prepared.Load() != 4 {
+					t.Fatal("reload gate/capacity did not recover", recoveryReloadErr)
 				}
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()

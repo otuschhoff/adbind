@@ -53,9 +53,9 @@ func ReadLiveGeneration(ctx context.Context, cfg *config.Config, protectedPaths 
 	defer cancel()
 	server := cfg.LDAP.Server
 	if server == "" {
-		_, records, err := net.DefaultResolver.LookupSRV(ctx, "ldap", "tcp", cfg.Domain.DNSDomain)
-		if err != nil {
-			return nil, &operationError{"discover live automount LDAP controller", err}
+		_, records, lookupSRVErr := net.DefaultResolver.LookupSRV(ctx, "ldap", "tcp", cfg.Domain.DNSDomain)
+		if lookupSRVErr != nil {
+			return nil, &operationError{"discover live automount LDAP controller", lookupSRVErr}
 		}
 		if len(records) == 0 || len(records) > 64 {
 			return nil, ErrLimit
