@@ -44,7 +44,7 @@ func (h *Handler) handlePingDC(req *protocol.WinbinddRequest) (*protocol.Winbind
 }
 
 // handleInterfaceVersion returns the winbind interface version
-func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handleInterfaceVersion(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
@@ -63,7 +63,7 @@ func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protoc
 
 // handlePing responds to ping requests
 // For WINBINDD_NULL (cmd=0), the protocol version is returned in the first 4 bytes of Data
-func (h *Handler) handlePing(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handlePing(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	version := h.protocolVersion
 	if version == 0 {
 		version = int(protocol.DefaultProtocolVersion)
@@ -81,7 +81,7 @@ func (h *Handler) handlePing(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 }
 
 // handleInfo returns server information
-func (h *Handler) handleInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handleInfo(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
@@ -106,7 +106,7 @@ func adbindInfoVersionString() string {
 }
 
 // handleDomainName returns the NetBIOS domain name fetched from AD
-func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handleDomainName(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
@@ -144,7 +144,7 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 }
 
 // handleNetbiosName returns the NetBIOS name (machine/computer name)
-func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handleNetbiosName(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
@@ -410,7 +410,7 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 // 3. Domain we're joined to (configured domain)
 // 4. Online trusted/routed domains
 // 5. Offline trusted/routed domains
-func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handleListTrustDom(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("Listing trusted domains")
 	if h.domainObj == nil {
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("domain object is required")

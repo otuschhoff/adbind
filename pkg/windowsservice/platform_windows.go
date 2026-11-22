@@ -9,10 +9,12 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
+// RunForeground runs the service engine under a caller-managed context.
 func RunForeground(ctx context.Context, opts Options, factory Factory) error {
 	return run(ctx, opts, factory, openPlatform, nil)
 }
 
+// IsService reports whether the current process was launched as a Windows service.
 func IsService() (bool, error) { return svc.IsWindowsService() }
 
 type scmHandler struct {
@@ -78,6 +80,7 @@ func (h *scmHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, upda
 	}
 }
 
+// RunSCM registers and runs the process with the Windows Service Control Manager.
 func RunSCM(opts Options, factory Factory) error {
 	var err error
 	opts, err = normalize(opts)

@@ -1,3 +1,4 @@
+// Package ldapproxy implements the bounded protected LDAP proxy service.
 package ldapproxy
 
 import (
@@ -44,6 +45,7 @@ type authCounters struct {
 	reasons                                                                                             [9]atomic.Uint64
 }
 
+// AuthStats summarizes admission, authentication, and cleanup activity.
 type AuthStats struct {
 	Started, Rejected, Selected, Excluded, Attempts, Successes, Negatives, Unavailable, CleanupFailures uint64
 	Active, RateEntries                                                                                 int
@@ -64,6 +66,7 @@ func (a *authenticator) snapshot() AuthStats {
 	return stats
 }
 
+// AuthSnapshot returns a point-in-time copy of backend authentication counters.
 func (b *Backend) AuthSnapshot() AuthStats {
 	b.authMu.Lock()
 	defer b.authMu.Unlock()

@@ -816,7 +816,7 @@ func parseXIDToken(token string) (xidToken, bool) {
 // handleAllocateUid allocates a new UID from the ID pool.
 // This is typically used when creating new users dynamically.
 // For now, we return an error as dynamic UID allocation is not supported.
-func (h *Handler) handleAllocateUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handleAllocateUid(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("UID allocation requested (not supported)")
 
 	return &protocol.WinbinddResponse{
@@ -828,7 +828,7 @@ func (h *Handler) handleAllocateUid(req *protocol.WinbinddRequest) (*protocol.Wi
 // handleAllocateGid allocates a new GID from the ID pool.
 // This is typically used when creating new groups dynamically.
 // For now, we return an error as dynamic GID allocation is not supported.
-func (h *Handler) handleAllocateGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handleAllocateGid(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("GID allocation requested (not supported)")
 
 	return &protocol.WinbinddResponse{

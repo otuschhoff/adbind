@@ -30,14 +30,17 @@ type ownedService struct {
 	base    ServiceView
 }
 
+// Inspect returns a bounded snapshot of the owned Windows service.
 func Inspect(ctx context.Context, opts ManageOptions) (ServiceView, error) {
 	return manageNative(ctx, opts, "")
 }
 
+// Disable stops and disables the owned Windows service.
 func Disable(ctx context.Context, opts ManageOptions) (ServiceView, error) {
 	return manageNative(ctx, opts, "disable")
 }
 
+// Restart restarts the owned Windows service and verifies its resulting state.
 func Restart(ctx context.Context, opts ManageOptions) (ServiceView, error) {
 	return manageNative(ctx, opts, "restart")
 }

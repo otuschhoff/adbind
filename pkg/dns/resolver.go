@@ -48,8 +48,10 @@ func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, err
 }
 
 var (
+	// LookupTimeout limits each DNS lookup operation.
 	LookupTimeout = defaultLookupTimeout
-	FallbackWait  = defaultFallbackWait
+	// FallbackWait delays fallback DNS attempts after the primary request begins.
+	FallbackWait = defaultFallbackWait
 )
 
 const (

@@ -21,6 +21,8 @@ func setProxyServiceRunning(running bool) {
 	proxyConfigMu.Unlock()
 }
 
+// SyncLocalKrb5ConfForProxy rejects unowned proxy Kerberos configuration writes.
+//
 // Deprecated: configure explicit host_integration.kerberos ownership instead.
 func SyncLocalKrb5ConfForProxy(primaryDomain string) error {
 	primary := normalizeDomainForConf(primaryDomain)
@@ -38,8 +40,10 @@ func SyncLocalKrb5ConfForProxy(primaryDomain string) error {
 	return fmt.Errorf("unowned Kerberos writes disabled; configure host_integration.kerberos")
 }
 
+// RestoreLocalKrb5ConfAfterProxy rejects unowned proxy Kerberos restoration.
+//
 // Deprecated: the explicit host ownership manager restores its exact baseline.
-func RestoreLocalKrb5ConfAfterProxy(primaryDomain string) error {
+func RestoreLocalKrb5ConfAfterProxy(_ string) error {
 	return fmt.Errorf("unowned Kerberos restore disabled; use the host ownership journal")
 }
 
@@ -76,7 +80,7 @@ func BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, error) {
 
 // WriteDirectKrb5ConfFromTopology writes a best-effort direct krb5.conf using
 // the discovered KDC topology.
-func WriteDirectKrb5ConfFromTopology(primaryDomain string, path string) error {
+func WriteDirectKrb5ConfFromTopology(_ string, _ string) error {
 	return fmt.Errorf("unowned Kerberos writes disabled; render BuildDirectKrb5ConfFromTopology and apply with explicit ownership")
 }
 

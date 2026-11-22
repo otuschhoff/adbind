@@ -1,3 +1,4 @@
+// Package main provides offline release-evidence analysis for the adbench command.
 package main
 
 import (

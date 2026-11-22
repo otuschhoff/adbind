@@ -20,10 +20,12 @@ type Engine interface {
 	Close(context.Context) error
 }
 
+// Factory creates one engine owned by a single service lifecycle.
 type Factory func(context.Context) (Engine, error)
 
 type instanceContextKey struct{}
 
+// Options configures service identity, lifecycle timeouts, access, and diagnostics.
 type Options struct {
 	Name            string
 	StateDirectory  string

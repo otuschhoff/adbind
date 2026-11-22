@@ -12,6 +12,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
+// SchemaVersion identifies the on-disk and result schema emitted by this package.
 const SchemaVersion = 1
 
 var (
@@ -21,6 +22,7 @@ var (
 	operationID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
+// Options defines explicit delegated-authority and account lifecycle inputs.
 type Options struct {
 	Domain, Account, OU, Server, Keytab, User, CAFile string
 	OwnershipRecord, AccountGUID, AccountSID, Resume  string
@@ -164,6 +166,7 @@ func validSID(value string) bool {
 	return true
 }
 
+// Identity records the exact Active Directory object fields required for safe ownership checks.
 type Identity struct {
 	GUID    string `json:"guid"`
 	SID     string `json:"sid"`
@@ -173,6 +176,7 @@ type Identity struct {
 	KVNO    uint32 `json:"kvno"`
 }
 
+// Validate checks that the object belongs to the approved container and is not the host account.
 func (i Identity) Validate(p Plan, host Identity) error {
 	if !guidText.MatchString(i.GUID) || !validSID(i.SID) || !decimalVersion(i.USN) ||
 		!strings.EqualFold(i.Account, p.Account) || i.GUID == host.GUID || i.SID == host.SID ||

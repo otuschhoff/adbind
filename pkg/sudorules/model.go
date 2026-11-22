@@ -14,6 +14,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
+// MaxRecords is the maximum number of sudo candidate rules accepted.
 const (
 	MaxRecords     = 4096
 	MaxBytes       = 512 << 10
@@ -25,20 +26,26 @@ const (
 )
 
 var (
-	ErrInvalid  = errors.New("invalid sudo rule projection")
+	// ErrInvalid reports a malformed, conflicting, or unsupported sudo rule projection.
+	ErrInvalid = errors.New("invalid sudo rule projection")
+	// ErrTooLarge reports a sudo rule projection that exceeds its record or byte bound.
 	ErrTooLarge = errors.New("sudo rule projection exceeds bounds")
 	timeShape   = regexp.MustCompile(`^[0-9]{10}([0-9]{2}){0,2}([.,]0)?(Z|[+-][0-9]{4})$`)
 )
 
+// Attribute is one canonical sudo attribute and its ordered values.
 type Attribute struct {
 	Name   string
 	Values []string
 }
+
+// Rule is a validated sudo candidate policy and its canonical attributes.
 type Rule struct {
 	Name       string
 	Attributes []Attribute
 }
 
+// Values returns the values of the case-insensitively matched attribute.
 func (r Rule) Values(name string) []string {
 	for _, attr := range r.Attributes {
 		if strings.EqualFold(attr.Name, name) {
@@ -48,6 +55,7 @@ func (r Rule) Values(name string) []string {
 	return nil
 }
 
+// AccountedBytes estimates the bounded-memory cost of a rule.
 func (r Rule) AccountedBytes() int {
 	size := recordOverhead + len(r.Name)
 	for _, attr := range r.Attributes {
@@ -59,6 +67,7 @@ func (r Rule) AccountedBytes() int {
 	return size
 }
 
+// ValidText reports whether text is nonblank, bounded, trimmed UTF-8 without controls.
 func ValidText(text string, max int) bool {
 	return text != "" && len(text) <= max && utf8.ValidString(text) && strings.TrimSpace(text) == text && !strings.ContainsFunc(text, unicode.IsControl)
 }
@@ -109,6 +118,7 @@ func bound(values []string, earliest bool) (string, error) {
 	return selected.Format("20060102150405Z"), nil
 }
 
+// Validate canonicalizes and bounds a complete sudo candidate projection.
 func Validate(records []Rule) ([]Rule, error) {
 	if len(records) > MaxRecords {
 		return nil, ErrTooLarge

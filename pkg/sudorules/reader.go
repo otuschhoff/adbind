@@ -16,6 +16,7 @@ var profile = directoryquery.Profile{Class: "sudoRole", ClassOID: "1.3.6.1.4.1.1
 	"sudoNotBefore": "1.3.6.1.4.1.15953.9.1.8", "sudoNotAfter": "1.3.6.1.4.1.15953.9.1.9", "sudoOrder": "1.3.6.1.4.1.15953.9.1.10",
 }}
 
+// Read loads and validates the complete sudo candidate projection beneath base.
 func Read(ctx context.Context, session directoryquery.Session, base string) ([]Rule, error) {
 	records, err := directoryquery.Read(ctx, session, base, profile, func(entry *ldap.Entry) (Rule, error) {
 		name, err := ldapattr.SingleAttribute(entry, "cn")

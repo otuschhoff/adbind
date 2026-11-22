@@ -2,6 +2,7 @@ package netgroup
 
 import "github.com/otuschhoff/adbind/pkg/directoryquery"
 
+// ErrSchema reports a protected source schema mismatch.
 var ErrSchema = directoryquery.ErrSchema
 
 var sourceProfile = directoryquery.Profile{

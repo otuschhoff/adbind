@@ -14,6 +14,7 @@ type userSearcher struct {
 	debug    bool
 }
 
+// NewUserSearcher creates a user query facade over the supplied connection and searcher.
 func NewUserSearcher(conn ConnProvider, searcher Searcher) UserSearcher {
 	return &userSearcher{conn: conn, searcher: searcher}
 }
@@ -50,7 +51,7 @@ func (u *userSearcher) ListUsers() ([]*UserInfo, error) {
 	return u.queries().ListUsers()
 }
 
-func (u *userSearcher) Authenticate(username, password string) error {
+func (u *userSearcher) Authenticate(_, _ string) error {
 	return fmt.Errorf("password authentication requires the ADClient verified TLS backend; LDAP query facade does not own an authentication endpoint")
 }
 

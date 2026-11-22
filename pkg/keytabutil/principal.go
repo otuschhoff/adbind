@@ -8,28 +8,35 @@ import (
 )
 
 type (
+	// EntryMetadata describes a keytab principal entry without exposing the key material.
 	EntryMetadata = compat.EntryMetadata
-	Selection     = compat.Selection
+	// Selection identifies a principal and its matching keytab entries.
+	Selection = compat.Selection
 )
 
+// Metadata returns non-secret principal and key descriptors for keytab entries.
 func Metadata(kt *keytab.Keytab) []EntryMetadata {
 	return compat.Metadata(kt)
 }
 
+// Matches reports whether two principal identities have equal realm and component values.
 func Matches(realm string, components []string, otherRealm string, otherComponents []string) bool {
 	return compat.Matches(realm, components, otherRealm, otherComponents)
 }
 
+// SelectPrincipal resolves an explicit or short machine name to one principal selection.
 func SelectPrincipal(entries []EntryMetadata, explicit, shortName, realm string) (Selection, error) {
 	return compat.SelectPrincipal(entries, explicit, shortName, realm)
 }
 
+// ParsePrincipal validates a principal string or short machine name and returns its components.
 func ParsePrincipal(explicit, realm string) ([]string, error) {
 	return compat.ParsePrincipal(explicit, realm)
 }
 
 func usableKey(entry EntryMetadata) bool { return compat.UsableKey(entry) }
 
+// MachineEntryIndexes returns the distinct KVNO/key-type indexes for a machine principal.
 func MachineEntryIndexes(kt *keytab.Keytab, realm, account string) []int {
 	indexes := make([]int, 0)
 	seen := make(map[string]struct{})

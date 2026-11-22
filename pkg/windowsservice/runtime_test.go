@@ -92,7 +92,7 @@ func TestLifecycleCancellationFailureAndBoundedDrain(t *testing.T) {
 						return nil, ctx.Err()
 					}
 					return engine, nil
-				}, func(r *runtimeOwner) (io.Closer, error) { close(entered); return resource, nil },
+				}, func(_ *runtimeOwner) (io.Closer, error) { close(entered); return resource, nil },
 				func(phase string) {
 					if phase == "running" && scenario != "engine-failure" {
 						cancel()

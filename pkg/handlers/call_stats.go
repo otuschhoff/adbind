@@ -30,6 +30,7 @@ type callAggregate struct {
 	lastAppNs   uint64
 }
 
+// SetLogCallStats configures periodic aggregate call statistics reporting.
 func (h *Handler) SetLogCallStats(enabled bool, interval time.Duration) {
 	if interval <= 0 {
 		interval = 60 * time.Second

@@ -1,3 +1,4 @@
+// Package sidlookup resolves directory names, SIDs, and POSIX identities.
 package sidlookup
 
 import (
@@ -29,6 +30,7 @@ type DefaultEntryConverter struct {
 	homeDirBasePath string
 }
 
+// UserFromEntry converts an LDAP user entry with the converter's configured home path.
 func (d *DefaultEntryConverter) UserFromEntry(entry *ldap.Entry) (*ldapattr.UserInfo, error) {
 	return ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.homeDirBasePath)
 }

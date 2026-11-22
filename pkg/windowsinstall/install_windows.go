@@ -773,7 +773,7 @@ func (n *nativeInstall) manifestAction() Action {
 }
 
 func (n *nativeInstall) startAction() Action {
-	return Action{Name: "start-and-verify-service", Apply: func(ctx context.Context) (Undo, error) {
+	return Action{Name: "start-and-verify-service", Apply: func(_ context.Context) (Undo, error) {
 		undo := func(ctx context.Context) error { return stopService(ctx, n.service) }
 		return undo, n.service.Start()
 	}}

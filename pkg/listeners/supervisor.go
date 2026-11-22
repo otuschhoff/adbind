@@ -1,3 +1,4 @@
+// Package listeners validates and supervises bounded network and query listener endpoints.
 package listeners
 
 import (
@@ -13,6 +14,7 @@ import (
 	"time"
 )
 
+// Endpoint describes one named listener transport, address, and client policy.
 type Endpoint struct {
 	Service        string
 	Address        netip.AddrPort
@@ -21,6 +23,7 @@ type Endpoint struct {
 	AllowedClients []netip.Prefix
 }
 
+// Network returns the address-family-specific network name for the endpoint transport.
 func (e Endpoint) Network() string {
 	if e.Address.Addr().Is4() {
 		return e.Transport + "4"
@@ -28,6 +31,7 @@ func (e Endpoint) Network() string {
 	return e.Transport + "6"
 }
 
+// Allows reports whether address satisfies the endpoint's explicit or loopback client policy.
 func (e Endpoint) Allows(address net.Addr) bool {
 	if address == nil {
 		return false
@@ -52,6 +56,7 @@ func (e Endpoint) Allows(address net.Addr) bool {
 	return false
 }
 
+// Validate checks endpoint bounds, transport/address combinations, client policy, and conflicts.
 func Validate(endpoints []Endpoint) error {
 	if len(endpoints) == 0 || len(endpoints) > 32 {
 		return errors.New("listener supervision requires 1-32 endpoints")
@@ -106,11 +111,13 @@ type Bound interface {
 // Configuration, credentials, and policy are validated before Start.
 type Binder func(context.Context, Endpoint) (Bound, error)
 
+// Timer exposes the retry timer operations required by Supervisor.
 type Timer interface {
 	C() <-chan time.Time
 	Stop() bool
 }
 
+// Clock provides current time and retry timers for deterministic supervision.
 type Clock interface {
 	Now() time.Time
 	NewTimer(time.Duration) Timer
@@ -125,6 +132,7 @@ func (realClock) Now() time.Time                 { return time.Now() }
 func (realClock) NewTimer(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
 func (t realTimer) C() <-chan time.Time          { return t.Timer.C }
 
+// Snapshot records the current binding and retry state of one listener endpoint.
 type Snapshot struct {
 	Service    string         `json:"service"`
 	Address    netip.AddrPort `json:"address"`
@@ -136,16 +144,19 @@ type Snapshot struct {
 	NextRetry  time.Time      `json:"next_retry,omitempty"`
 }
 
+// Health summarizes supervisor readiness and all endpoint snapshots.
 type Health struct {
 	Readiness string     `json:"readiness"`
 	Endpoints []Snapshot `json:"endpoints"`
 }
 
+// Event announces a typed transition with the endpoint state at that point.
 type Event struct {
 	Kind string
 	Snapshot
 }
 
+// Options supplies retry-clock behavior and non-blocking state event reporting.
 type Options struct {
 	Clock Clock
 	// Jitter returns a value in [0,1]. Event callbacks must not block.
@@ -153,6 +164,7 @@ type Options struct {
 	Event  func(Event)
 }
 
+// Supervisor owns endpoint binding retries, snapshots, cancellation, and drain completion.
 type Supervisor struct {
 	mu        sync.Mutex
 	snapshots []Snapshot
@@ -161,6 +173,7 @@ type Supervisor struct {
 	done      chan struct{}
 }
 
+// Start validates endpoints and begins supervising each enabled listener with bounded retries.
 func Start(ctx context.Context, endpoints []Endpoint, bind Binder, opts Options) (*Supervisor, error) {
 	if err := Validate(endpoints); err != nil {
 		return nil, err
@@ -322,6 +335,7 @@ func (s *Supervisor) run(ctx context.Context, index int, e Endpoint, bind Binder
 	}
 }
 
+// Snapshot returns a consistent copy of current endpoint and aggregate readiness state.
 func (s *Supervisor) Snapshot() Health {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -344,11 +358,13 @@ func (s *Supervisor) Snapshot() Health {
 	return health
 }
 
+// Close cancels endpoint supervision and waits for all bound listeners to drain.
 func (s *Supervisor) Close() error {
 	s.cancel()
 	return s.Wait()
 }
 
+// Wait blocks until all endpoint workers stop and returns any drain errors.
 func (s *Supervisor) Wait() error {
 	<-s.done
 	s.mu.Lock()

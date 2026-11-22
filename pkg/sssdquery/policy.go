@@ -2,14 +2,17 @@ package sssdquery
 
 import "github.com/otuschhoff/adbind/pkg/protocol"
 
+// Capabilities returns the public SSSD commands enabled for the default options.
 func Capabilities(profileID string) ([]string, error) {
 	return EnabledCapabilities(profileID, false)
 }
 
+// EnabledCapabilities returns public SSSD commands with optional enumeration.
 func EnabledCapabilities(profileID string, enumeration bool) ([]string, error) {
 	return OptionsCapabilities(profileID, Options{Enumeration: enumeration})
 }
 
+// OptionsCapabilities returns public SSSD commands enabled by options.
 func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {

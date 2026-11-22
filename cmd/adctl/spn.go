@@ -92,7 +92,7 @@ func newSPNListCmd(input spnCommandDependencies) *cobra.Command {
 		Short: "List SPNs present in the local keytab",
 		Long:  "Lists all SPN-style principals currently present in the joined host keytab.",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := cmd.Context().Err(); err != nil {
 				return err
 			}

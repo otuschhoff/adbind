@@ -8,6 +8,7 @@ import (
 	"strings"
 )
 
+// Policy selects the host integrations and paths managed by adbind.
 type Policy struct {
 	Resolver         bool   `yaml:"resolver"`
 	Kerberos         bool   `yaml:"kerberos"`
@@ -19,8 +20,10 @@ type Policy struct {
 	SSHServerInclude string `yaml:"ssh_server_include"`
 }
 
+// Enabled reports whether at least one host integration is selected.
 func (policy Policy) Enabled() bool { return policy.Resolver || policy.Kerberos || policy.SSH }
 
+// WithDefaults fills unset host paths with platform defaults.
 func (policy Policy) WithDefaults() Policy {
 	if hostPlatformError() != nil {
 		return policy
@@ -43,6 +46,7 @@ func (policy Policy) WithDefaults() Policy {
 	return policy
 }
 
+// Validate checks that enabled host paths are distinct, absolute, and clean.
 func (policy Policy) Validate() error {
 	if !policy.Enabled() {
 		return nil
@@ -61,6 +65,7 @@ func (policy Policy) Validate() error {
 	return nil
 }
 
+// RenderInput supplies discovery state and baseline content for host configuration rendering.
 type RenderInput struct {
 	Domain           string
 	TrustedDomains   []string
@@ -69,6 +74,7 @@ type RenderInput struct {
 	KerberosReady    bool
 }
 
+// Render builds the bounded host file changes required by policy and the supplied discovery state.
 func Render(policy Policy, input RenderInput) ([]Change, error) {
 	if err := policy.Validate(); err != nil {
 		return nil, err

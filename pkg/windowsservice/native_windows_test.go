@@ -62,7 +62,7 @@ func TestSCMProcess(t *testing.T) {
 			return nil, err
 		}
 		supervisor, err := listeners.Start(ctx, []listeners.Endpoint{{Service: "dns", Transport: "tcp", Enabled: true, Address: address}},
-			func(ctx context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {
+			func(_ context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {
 				connection, err := net.Listen("tcp", endpoint.Address.String())
 				if err == nil {
 					connection.Close()

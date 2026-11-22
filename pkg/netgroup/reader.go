@@ -12,6 +12,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
+// Session exposes the protected directory lifecycle needed for a netgroup census.
 type Session = directoryquery.Session
 
 type sourceEntry struct {

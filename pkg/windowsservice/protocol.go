@@ -10,13 +10,16 @@ import (
 	"time"
 )
 
+// MaxControlBytes bounds a single service control request or response frame.
 const MaxControlBytes = 64 << 10
 
+// Request is a versioned operation sent to the local service control endpoint.
 type Request struct {
 	SchemaVersion int    `json:"schema_version"`
 	Operation     string `json:"operation"`
 }
 
+// Response is a versioned result returned by the local service control endpoint.
 type Response struct {
 	SchemaVersion int     `json:"schema_version"`
 	OK            bool    `json:"ok"`

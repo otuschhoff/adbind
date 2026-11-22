@@ -12,6 +12,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
+// MaxDefinitions is the maximum complete definition census accepted by the resolver.
 const (
 	MaxDefinitions = directoryquery.MaxRecords
 	MaxTriples     = 4096
@@ -22,21 +23,27 @@ const (
 )
 
 var (
+	// ErrNotFound reports authoritative absence of the requested definition.
 	ErrNotFound = errors.New("netgroup is authoritatively absent")
+	// ErrTooLarge reports a netgroup projection or closure that exceeds capacity.
 	ErrTooLarge = errors.New("netgroup exceeds its capacity policy")
+	// ErrUnstable reports that the protected netgroup source changed during its census.
 	ErrUnstable = directoryquery.ErrUnstable
 )
 
+// Triple represents one RFC 2307 host, user, and domain tuple.
 type Triple struct {
 	Host, User, Domain string
 }
 
+// Definition contains a netgroup's direct triples and nested member names.
 type Definition struct {
 	Name    string
 	Triples []Triple
 	Members []string
 }
 
+// ValidName reports whether name fits the netgroup wire and capacity policy.
 func ValidName(name string) bool {
 	if name == "" || len(name) > MaxNameBytes {
 		return false
@@ -83,6 +90,7 @@ func ParseTriple(value string) (Triple, error) {
 	return Triple{fields[0], fields[1], fields[2]}, nil
 }
 
+// ValidateBase verifies that baseDN belongs to the explicit domain search authority.
 func ValidateBase(baseDN, domain string) error {
 	return directoryquery.ValidateBase(baseDN, domain)
 }

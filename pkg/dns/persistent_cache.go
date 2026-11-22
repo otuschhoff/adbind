@@ -58,6 +58,7 @@ type persistentHostCache struct {
 	store *persist.Store
 }
 
+// NewPersistentCache creates an SRV cache that persists entries in store and hydrates them into memory.
 func NewPersistentCache(store *persist.Store, negativeTTL time.Duration, debug bool) Cache {
 	mem := &memoryCache{data: make(map[string]*cacheEntry), ttl: negativeTTL, debug: debug}
 	pc := &persistentSRVCache{mem: mem, store: store}
@@ -65,6 +66,7 @@ func NewPersistentCache(store *persist.Store, negativeTTL time.Duration, debug b
 	return pc
 }
 
+// NewPersistentHostCache creates an address cache that persists entries in store and hydrates them into memory.
 func NewPersistentHostCache(store *persist.Store, negativeTTL time.Duration, debug bool) HostCache {
 	mem := &memoryHostCache{data: make(map[string]*hostCacheEntry), ttl: negativeTTL, debug: debug}
 	ph := &persistentHostCache{mem: mem, store: store}

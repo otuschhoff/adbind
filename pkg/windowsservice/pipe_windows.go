@@ -15,6 +15,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
+// PipeName derives the versioned local control-pipe name for a service instance.
 func PipeName(name string) (string, error) {
 	if err := validName(name); err != nil {
 		return "", err

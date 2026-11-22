@@ -24,6 +24,7 @@ type DiscoveryProvider interface {
 
 type defaultTopologyProvider struct{}
 
+// BeginKRBAttempt records a Kerberos endpoint attempt for routing health.
 func (defaultTopologyProvider) BeginKRBAttempt(domain, endpoint string) (func(error), bool) {
 	router := dcrouter.GetDomainRouter(domain)
 	host := endpoint
@@ -46,16 +47,19 @@ func beginKRBAttempt(domain, endpoint string) (func(error), bool) {
 	return func(error) {}, true
 }
 
+// KRBServersForDomain returns discovered Kerberos endpoints for domain.
 func (defaultTopologyProvider) KRBServersForDomain(domain string) []string {
 	return dcrouter.GetKRBServersForDomain(domain)
 }
 
+// KnownDomains returns domains represented in the discovered topology.
 func (defaultTopologyProvider) KnownDomains() []string {
 	return dcrouter.GetKnownDomains()
 }
 
 type defaultDiscoveryProvider struct{}
 
+// EnsureDomainDiscovered refreshes discovery state for domain when needed.
 func (defaultDiscoveryProvider) EnsureDomainDiscovered(domain string) error {
 	return discovery.EnsureDomainDiscovered(domain)
 }

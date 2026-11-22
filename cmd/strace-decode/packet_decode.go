@@ -15,7 +15,7 @@ import (
 )
 
 // decodeRequest prints a field-by-field request breakdown and returns cmd.
-func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, cmd uint32, commonIDs *uidGidInfo, showSensitive ...bool) (uint32, error) {
+func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, _ uint32, commonIDs *uidGidInfo, showSensitive ...bool) (uint32, error) {
 	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
 	req, err := protocol.ParseRequest(data)
 	if err != nil {
@@ -1063,7 +1063,7 @@ func decodePingDCAttributes(payload []byte, extra []byte) map[string]string {
 	return attrs
 }
 
-func (r *reportOutput) decodePingDC(payload []byte, extra []byte) error {
+func (r *reportOutput) decodePingDC(_ []byte, extra []byte) error {
 	dcs := parseStringList(extra)
 	if len(dcs) == 0 {
 		r.printf("  dc_info: connected_dc=%s\n", formatString(""))

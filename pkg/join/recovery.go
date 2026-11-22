@@ -17,8 +17,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+// ErrRecoveryRequired marks a mutation that must be recovered from its durable journal before retrying.
 var ErrRecoveryRequired = errors.New("host join or SPN recovery required")
 
+// RecoveryFailure identifies the durable join or SPN recovery journal that requires operator action.
 type RecoveryFailure struct {
 	Stage     string
 	Directory string

@@ -60,14 +60,14 @@ func (f *fixture) step(ctx context.Context, name string) error {
 	return nil
 }
 
-func (f *fixture) Preflight(ctx context.Context, p Plan) (Identity, *Identity, error) {
+func (f *fixture) Preflight(ctx context.Context, _ Plan) (Identity, *Identity, error) {
 	if err := f.step(ctx, "preflight"); err != nil {
 		return Identity{}, nil, err
 	}
 	return f.host, f.object, nil
 }
 
-func (f *fixture) Create(ctx context.Context, p Plan, id string) (Identity, error) {
+func (f *fixture) Create(ctx context.Context, p Plan, _ string) (Identity, error) {
 	err := f.step(ctx, "create")
 	if err != nil {
 		if f.ambiguous {
@@ -85,7 +85,7 @@ func (f *fixture) Create(ctx context.Context, p Plan, id string) (Identity, erro
 	return *f.object, nil
 }
 
-func (f *fixture) SetPassword(ctx context.Context, p Plan, identity Identity, secret []byte) (Identity, error) {
+func (f *fixture) SetPassword(ctx context.Context, _ Plan, _ Identity, secret []byte) (Identity, error) {
 	f.observedKey = secret
 	if len(secret) < 32 {
 		return Identity{}, errors.New("weak generated password")
@@ -114,7 +114,7 @@ func fixtureKeytab(p Plan, object Identity) []byte {
 	return data
 }
 
-func (f *fixture) DeriveKeytab(ctx context.Context, p Plan, object Identity, secret []byte) ([]byte, error) {
+func (f *fixture) DeriveKeytab(ctx context.Context, p Plan, object Identity, _ []byte) ([]byte, error) {
 	if err := f.step(ctx, "derive"); err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (f *fixture) DeriveKeytab(ctx context.Context, p Plan, object Identity, sec
 	return fixtureKeytab(p, object), nil
 }
 
-func (f *fixture) Validate(ctx context.Context, p Plan, object Identity, candidate []byte) (Identity, error) {
+func (f *fixture) Validate(ctx context.Context, _ Plan, object Identity, _ []byte) (Identity, error) {
 	if err := f.step(ctx, "validate"); err != nil {
 		return Identity{}, err
 	}
@@ -172,7 +172,7 @@ func TestResumeAuthenticationAdvance(t *testing.T) {
 	}
 }
 
-func (f *fixture) ReadIdentity(ctx context.Context, p Plan, identity Identity) (Identity, error) {
+func (f *fixture) ReadIdentity(ctx context.Context, _ Plan, _ Identity) (Identity, error) {
 	if err := f.step(ctx, "read"); err != nil {
 		return Identity{}, err
 	}
@@ -186,7 +186,7 @@ func (f *fixture) ReadIdentity(ctx context.Context, p Plan, identity Identity) (
 	return current, nil
 }
 
-func (f *fixture) CompareDelete(ctx context.Context, p Plan, identity Identity, id string) error {
+func (f *fixture) CompareDelete(ctx context.Context, _ Plan, identity Identity, id string) error {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return errors.New("compensation is unbounded")
@@ -233,14 +233,14 @@ func (f *fixture) Ownership(ctx context.Context) (Record, error) {
 	return *f.prior, nil
 }
 
-func (f *fixture) Load(ctx context.Context, id string) (Record, []byte, error) {
+func (f *fixture) Load(ctx context.Context, _ string) (Record, []byte, error) {
 	if err := f.step(ctx, "load"); err != nil {
 		return Record{}, nil, err
 	}
 	return f.record, append([]byte(nil), f.candidate...), nil
 }
 
-func (f *fixture) StageCandidate(ctx context.Context, r Record, candidate []byte) error {
+func (f *fixture) StageCandidate(ctx context.Context, _ Record, candidate []byte) error {
 	if err := f.step(ctx, "stage"); err != nil {
 		return err
 	}

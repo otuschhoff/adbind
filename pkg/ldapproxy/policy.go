@@ -13,6 +13,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldappolicy"
 )
 
+// Query is a validated, bounded LDAP search request.
 type Query struct {
 	BaseDN                   string
 	Scope, Deref, Size, Time int32

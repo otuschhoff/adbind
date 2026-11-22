@@ -9,6 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// DefaultPaths resolves adbind's managed paths beneath Windows known folders.
 func DefaultPaths() (Paths, error) {
 	data, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
 	if err != nil {
@@ -32,6 +33,7 @@ func DefaultPaths() (Paths, error) {
 	}, nil
 }
 
+// ValidateLocalPath accepts only canonical non-reparse paths on a local fixed drive.
 func ValidateLocalPath(path string) error {
 	volume := filepath.VolumeName(path)
 	if !filepath.IsAbs(path) || len(volume) != 2 || volume[1] != ':' ||

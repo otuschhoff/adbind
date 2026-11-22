@@ -9,6 +9,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
+// PageRequest contains a bounded LDAP paging size and continuation cookie.
 type PageRequest struct {
 	Size   uint32
 	Cookie []byte

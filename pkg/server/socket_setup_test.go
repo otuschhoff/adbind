@@ -83,7 +83,7 @@ func TestSocketSetupRestorationFailureCannotSucceed(t *testing.T) {
 	s, listener, files := fakeSocketSetup(t, netutil.Limits{})
 	cause := errors.New("synthetic restoration failure")
 	restores := 0
-	s.ops.command = func(ctx context.Context, args ...string) ([]byte, error) {
+	s.ops.command = func(_ context.Context, args ...string) ([]byte, error) {
 		if args[0] == "chown" && args[1] == "0:0" && args[2] == "/fixture" {
 			restores++
 			if restores == 1 {

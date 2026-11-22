@@ -20,11 +20,13 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
+// Options configures the owned provider service and optional enumeration.
 type Options struct {
 	Service     string
 	Enumeration bool
 }
 
+// Responder implements the owned systemd userdb Varlink provider.
 type Responder struct {
 	profile protocol.UserDBProfile
 	borrow  identityquery.Borrow
@@ -32,10 +34,12 @@ type Responder struct {
 	options Options
 }
 
+// New constructs a userdb responder with enumeration disabled.
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
 	return NewWithOptions(profileID, borrow, limits, Options{})
 }
 
+// NewWithOptions constructs a userdb responder with the requested provider options.
 func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netutil.Limits, options Options) (*Responder, error) {
 	profile, err := protocol.UserDBProfileByID(profileID)
 	if err != nil {
@@ -60,8 +64,10 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 	return &Responder{profile, borrow, limits, options}, nil
 }
 
+// ConnectionReservation returns the fixed byte reservation for one userdb connection.
 func (r *Responder) ConnectionReservation() int64 { return netutil.UserDBConnectionBytes }
 
+// OptionsCapabilities returns Varlink methods enabled by options.
 func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	if _, err := protocol.UserDBProfileByID(profileID); err != nil {
 		return nil, err
@@ -159,6 +165,7 @@ func (r *Responder) selectors(request *protocol.UserDBRequest) (selectors, error
 	return selected, nil
 }
 
+// Respond validates and processes one decoded userdb Varlink request.
 func (r *Responder) Respond(ctx context.Context, request *protocol.UserDBRequest) ([]byte, error) {
 	if ctx == nil || request == nil {
 		return nil, queryError(identityquery.InvalidRequest, "userdb requires request and context")
@@ -277,6 +284,7 @@ func errorReply(err error) ([]byte, error) {
 	return append(reply, 0), err
 }
 
+// Serve owns and processes a framed stream of userdb Varlink requests.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	if ctx == nil || conn == nil {
 		return errors.New("userdb requires lifecycle and connection")

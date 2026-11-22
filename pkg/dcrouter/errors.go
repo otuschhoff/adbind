@@ -14,6 +14,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
+// ClassifyError categorizes an operation error for routing and health decisions.
 func ClassifyError(err error) FailureKind {
 	if err == nil {
 		return FailureNone
@@ -107,6 +108,7 @@ func classifyKRBCode(code int32) FailureKind {
 	}
 }
 
+// Retryable reports whether an error category can be retried on another endpoint.
 func Retryable(err error) bool {
 	switch ClassifyError(err) {
 	case FailureTransport, FailureTimeout, FailureUnavailable:

@@ -7,6 +7,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 )
 
+// WithIdentityQueries pins a validated identity-query generation for read.
 func (manager *Manager) WithIdentityQueries(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
 	if read == nil {
 		return &identityquery.Error{Code: identityquery.InvalidRequest, Cause: errors.New("identity query callback is required")}

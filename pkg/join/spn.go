@@ -20,6 +20,7 @@ import (
 
 const defaultConfigPath = "config.yaml"
 
+// AddSPNOptions configures publication of an additional service principal name.
 type AddSPNOptions struct {
 	SPN           string
 	ConfigPath    string
@@ -29,6 +30,7 @@ type AddSPNOptions struct {
 	KeytabPath    string
 }
 
+// AddSPNResult reports the directory and keytab effects of an added service principal.
 type AddSPNResult struct {
 	SPN               string
 	ComputerAccount   string
@@ -42,16 +44,19 @@ type AddSPNResult struct {
 	AddedToKeytab     bool
 }
 
+// ListSPNOptions selects the joined-host configuration and keytab to inspect.
 type ListSPNOptions struct {
 	ConfigPath string
 	KeytabPath string
 }
 
+// ListSPNResult contains the machine SPNs found in a selected keytab.
 type ListSPNResult struct {
 	KeytabPath string
 	SPNs       []string
 }
 
+// DeleteSPNOptions configures removal of a service principal from AD and the local keytab.
 type DeleteSPNOptions struct {
 	SPN           string
 	ConfigPath    string
@@ -61,6 +66,7 @@ type DeleteSPNOptions struct {
 	KeytabPath    string
 }
 
+// DeleteSPNResult reports the directory and keytab effects of a removed service principal.
 type DeleteSPNResult struct {
 	SPN               string
 	ComputerAccount   string
@@ -74,6 +80,7 @@ type DeleteSPNResult struct {
 	RemovedFromKeytab bool
 }
 
+// ListSPNs returns machine service principals from the joined host's keytab.
 func ListSPNs(ctx context.Context, opts ListSPNOptions) (*ListSPNResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -96,6 +103,7 @@ func ListSPNs(ctx context.Context, opts ListSPNOptions) (*ListSPNResult, error) 
 	return &ListSPNResult{KeytabPath: resolved.KeytabPath, SPNs: spns}, nil
 }
 
+// DeleteSPN removes a service principal from the machine account and local keytab transactionally.
 func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
@@ -227,6 +235,7 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 	}, nil
 }
 
+// AddSPN publishes a service principal to the machine account and local keytab transactionally.
 func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()

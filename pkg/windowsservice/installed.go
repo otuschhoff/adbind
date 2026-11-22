@@ -1,3 +1,4 @@
+// Package windowsservice runs and exposes bounded adbind service lifecycles on Windows.
 package windowsservice
 
 import (
@@ -25,6 +26,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
+// InstalledOptions identifies immutable installation inputs used to start the service engine.
 type InstalledOptions struct {
 	Name, StateDirectory, ServiceSID string
 	Generation                       uint64

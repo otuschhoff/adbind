@@ -28,6 +28,7 @@ import (
 
 var versionPattern = regexp.MustCompile(`^(dev|v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?(\+[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?)$`)
 
+// ValidateVersion accepts dev or a bounded semantic release version.
 func ValidateVersion(version string) error {
 	if len(version) > 64 || !versionPattern.MatchString(version) {
 		return errors.New("release version must be dev or a bounded semantic version")
@@ -74,12 +75,14 @@ bound to their executable hashes. Validate the externally supplied release
 checksum/provenance before execution.
 `
 
+// Entry records the size and SHA-256 digest of one archive payload file.
 type Entry struct {
 	Name   string `json:"name"`
 	Size   int    `json:"size"`
 	SHA256 string `json:"sha256"`
 }
 
+// Manifest binds a release version and target to its payload entries.
 type Manifest struct {
 	Version string  `json:"version"`
 	Target  string  `json:"target"`
@@ -495,6 +498,7 @@ func archivePayload(files map[string][]byte, version, target string, expected []
 	return output.Bytes(), nil
 }
 
+// Build collects, manifests, and writes a reproducible Windows amd64 release archive.
 func Build(sourceDir, artifactDir, outputDir, version string) (string, error) {
 	files, err := Collect(sourceDir, artifactDir, version)
 	if err != nil {

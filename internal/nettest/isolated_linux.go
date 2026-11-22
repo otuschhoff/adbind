@@ -13,6 +13,7 @@ func ListenIsolatedPair(t testing.TB) (net.Listener, *net.UDPConn) {
 	return listenPair(t, isolatedAddress(t))
 }
 
+// ListenIsolatedTCP opens a TCP listener on a randomized loopback alias.
 func ListenIsolatedTCP(t testing.TB) net.Listener {
 	t.Helper()
 	listener, err := net.Listen("tcp4", net.JoinHostPort(isolatedAddress(t).String(), "0"))

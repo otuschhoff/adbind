@@ -374,7 +374,7 @@ func testReplayLivePrivacy(t *testing.T, secret string, response []byte, path st
 		for _, ignored := range []bool{false, true} {
 			received := make(chan []byte, 1)
 			dialCalls := 0
-			dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+			dial := func(_ context.Context, network, address string) (net.Conn, error) {
 				dialCalls++
 				if network != "unix" || address != socket {
 					return nil, errors.New("unexpected target")

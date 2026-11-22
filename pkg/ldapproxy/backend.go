@@ -52,6 +52,7 @@ func (a *authorization) close() {
 	})
 }
 
+// Backend coordinates protected LDAP reads, caching, and authentication.
 type Backend struct {
 	machine                                                                    func() ([]readSession, error)
 	disableHedge                                                               bool
@@ -72,18 +73,22 @@ type Backend struct {
 	credentialOutageState                                                      func() bool
 }
 
+// ReadStats summarizes LDAP read routing and cache-admission outcomes.
 type ReadStats struct {
 	Reads, Attempts, Hedges, HedgeIneligible, Failures uint64
 }
 
+// Snapshot returns a point-in-time copy of backend read counters.
 func (b *Backend) Snapshot() ReadStats {
 	return ReadStats{b.reads.Load(), b.attempts.Load(), b.hedges.Load(), b.ineligible.Load(), b.failures.Load()}
 }
 
+// NewBackend creates a proxy backend using the current cache policy.
 func NewBackend(d *domain.Domain) (*Backend, error) {
 	return NewBackendWithCachePolicy(d, ldapcache.CurrentPolicy())
 }
 
+// NewBackendWithCachePolicy creates a backend with an explicit cache policy.
 func NewBackendWithCachePolicy(d *domain.Domain, policy ldapcache.Policy) (*Backend, error) {
 	if d == nil || !d.ProxyReadsEnabled() {
 		return nil, errors.New("LDAP proxy backend requires a domain configured with LDAPProxyReads")
@@ -128,6 +133,7 @@ type readLease struct {
 	once    sync.Once
 }
 
+// Close releases the borrowed read session exactly once.
 func (s *readLease) Close() { s.once.Do(s.release) }
 
 type readResult struct {

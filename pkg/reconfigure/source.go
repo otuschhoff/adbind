@@ -15,6 +15,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
+// FileSource creates a source that validates configuration on each read.
 func FileSource(path string, override func(*config.Config), topology func() any) Source {
 	return fileSource(path, override, topology, false)
 }

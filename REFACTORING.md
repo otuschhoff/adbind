@@ -2776,6 +2776,14 @@ replacement with varying duplicate counts; it was not credited toward the
 reduction. Go token comparison confirmed that code and directives did not
 change.
 
+The following Revive cleanup closed 542 Linux-baseline occurrences and
+518 Windows-baseline occurrences. It documented exported API and package
+comments and renamed genuinely unused parameters to `_`, with no lint-policy
+or suppression changes. Fresh uncapped scans fell from 7,672 to 7,119 on
+Linux amd64 and from 6,284 to 5,754 on Windows amd64. The existing root SDK
+replacement remained excluded from the credited reduction. Scoped package
+tests and Windows cross-compilation passed for the changed packages.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline

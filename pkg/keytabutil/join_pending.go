@@ -10,13 +10,16 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+// JoinPending records the durable recovery directory for an incomplete join or SPN publication.
 type JoinPending struct {
 	Version           int    `json:"version"`
 	RecoveryDirectory string `json:"recovery_directory"`
 }
 
+// JoinPendingPath returns the pending-publication marker path adjacent to a keytab.
 func JoinPendingPath(keytabPath string) string { return keytabPath + ".join-pending.json" }
 
+// CheckJoinPending rejects use of a keytab while an adjacent recovery marker is present.
 func CheckJoinPending(keytabPath string) error {
 	path, err := filepath.Abs(JoinPendingPath(keytabPath))
 	if err != nil {

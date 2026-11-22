@@ -24,6 +24,7 @@ type QueryAdapter struct {
 	Serve           func(context.Context, net.Conn) error
 }
 
+// QueryEndpoint describes the ownership, admission, access, and adapter policy for one query socket.
 type QueryEndpoint struct {
 	Name, Kind, Profile, Path string
 	Service                   string
@@ -46,6 +47,7 @@ type QueryEndpoint struct {
 	Access                    queryaccess.Policy
 }
 
+// QueryEndpointStatus is a public snapshot of a prepared query endpoint.
 type QueryEndpointStatus struct {
 	Name          string                    `json:"name"`
 	Kind          string                    `json:"kind"`
@@ -83,6 +85,7 @@ type queryListener struct {
 	serveErrors   atomic.Uint64
 }
 
+// QueryEndpoints owns prepared query listeners and their aggregate admission lifecycle.
 type QueryEndpoints struct {
 	listeners []*queryListener
 	work      *netutil.Work
@@ -246,8 +249,10 @@ func validateQuerySocket(endpoint QueryEndpoint) error {
 	return validateQuerySocketOwner(info, endpoint.UID, endpoint.GID)
 }
 
+// Admission returns the aggregate admission counters shared by the endpoint set.
 func (set *QueryEndpoints) Admission() netutil.AdmissionSnapshot { return set.work.Admission() }
 
+// Snapshot returns current listener state and per-endpoint failure counters.
 func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 	result := make([]QueryEndpointStatus, 0, len(set.listeners))
 	for _, item := range set.listeners {
@@ -269,6 +274,7 @@ func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 	return result
 }
 
+// Run accepts and serves requests until context cancellation, admission shutdown, or a listener failure.
 func (set *QueryEndpoints) Run(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("query endpoints require a lifecycle context")
@@ -362,6 +368,7 @@ func (set *QueryEndpoints) accept(item *queryListener) error {
 	}
 }
 
+// Stop closes listeners, drains admitted work, and removes sockets owned by this set.
 func (set *QueryEndpoints) Stop() error {
 	set.stopOnce.Do(func() {
 		set.mu.Lock()

@@ -1,3 +1,4 @@
+// Package windowsinstall plans and manages bounded adbind installations on Windows.
 package windowsinstall
 
 import (

@@ -21,18 +21,26 @@ import (
 )
 
 const (
+	// MaxRecords bounds the number of entries accepted from one query.
 	MaxRecords = 4096
-	MaxBytes   = 512 << 10
-	PageSize   = 128
-	MaxScans   = 4
+	// MaxBytes bounds the encoded result data retained by one query.
+	MaxBytes = 512 << 10
+	// PageSize is the maximum LDAP page size used for bounded enumeration.
+	PageSize = 128
+	// MaxScans bounds the consecutive snapshots used to certify query stability.
+	MaxScans = 4
+	// MaxDNBytes bounds directory names accepted from LDAP responses and configuration.
 	MaxDNBytes = 4096
 )
 
 var (
-	ErrSchema   = errors.New("configured directory query schema could not be certified")
+	// ErrSchema reports that the server schema does not match the certified profile.
+	ErrSchema = errors.New("configured directory query schema could not be certified")
+	// ErrUnstable reports that a directory changed between certification scans.
 	ErrUnstable = errors.New("directory query source changed during consecutive scans")
 )
 
+// Session provides bounded searches on one stable, authenticated directory session.
 type Session interface {
 	DC() string
 	Identity() string
@@ -41,6 +49,7 @@ type Session interface {
 	SearchBounded(context.Context, *ldap.SearchRequest, int) (*ldap.SearchResult, error)
 }
 
+// Profile declares the class, attributes, and optional storage types certified for a query.
 type Profile struct {
 	Class      string
 	ClassOID   string
@@ -82,6 +91,7 @@ func (s searcher) SearchContext(ctx context.Context, request *ldap.SearchRequest
 	return s.session.SearchBounded(ctx, request, MaxBytes)
 }
 
+// ValidateBase verifies that baseDN is a bounded LDAP DN inside the configured AD domain.
 func ValidateBase(baseDN, domain string) error {
 	if len(baseDN) > MaxDNBytes || strings.ContainsAny(baseDN, "\x00\r\n") {
 		return errors.New("directory query base_dn must be an explicit bounded LDAP DN")
@@ -105,6 +115,7 @@ func ValidateBase(baseDN, domain string) error {
 	return nil
 }
 
+// VerifySchema certifies that the directory schema matches profile before a query runs.
 func VerifySchema(ctx context.Context, session Session, profile Profile) error {
 	if ctx == nil || session == nil || profile.Class == "" || profile.ClassOID == "" {
 		return ErrSchema
@@ -205,11 +216,13 @@ func VerifySchema(ctx context.Context, session Session, profile Profile) error {
 	return nil
 }
 
+// Identity is the minimal stable identity extracted from a certified directory entry.
 type Identity struct {
 	DN, GUID, USN string
 	key           string
 }
 
+// ValidateEntry certifies an LDAP entry and extracts its stable identity and scan key.
 func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity, error) {
 	invalid := func() (Identity, error) {
 		return Identity{}, &ldapattr.MappingError{Attribute: "directory query source", Kind: ldapattr.ErrInvalidMapping}

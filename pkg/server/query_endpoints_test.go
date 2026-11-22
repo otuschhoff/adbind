@@ -258,7 +258,7 @@ func TestQueryEndpointsAggregateAndPerEndpointAdmission(t *testing.T) {
 	for _, resource := range []string{"workers", "bytes", "connections", "endpoint"} {
 		t.Run(resource, func(t *testing.T) {
 			started := make(chan struct{}, 3)
-			endpoints := queryFixture(t, 2, func(ctx context.Context, conn net.Conn) error {
+			endpoints := queryFixture(t, 2, func(ctx context.Context, _ net.Conn) error {
 				started <- struct{}{}
 				<-ctx.Done()
 				return nil

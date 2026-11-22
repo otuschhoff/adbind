@@ -210,7 +210,7 @@ func TestWINSClipsDeadlineWithoutExtendingCaller(t *testing.T) {
 			defer cancel()
 			callerDeadline, _ := ctx.Deadline()
 			started := time.Now()
-			client.dial = func(child context.Context, network, target string) (net.Conn, error) {
+			client.dial = func(child context.Context, _, _ string) (net.Conn, error) {
 				deadline, ok := child.Deadline()
 				if !ok || deadline.After(callerDeadline) || deadline.After(time.Now().Add(MaxQueryDuration)) || !deadline.After(started) {
 					t.Error("unbounded or extended source deadline", deadline, callerDeadline)

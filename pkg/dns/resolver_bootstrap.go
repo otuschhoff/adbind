@@ -64,6 +64,7 @@ func RefreshGlobalResolverDomainServersFromTopology() {
 	seedTierManagerFromTopology(current.GetServerTierManager())
 }
 
+// InvalidateDiscoveryRecords removes cached service and host records associated with discovery attempts.
 func InvalidateDiscoveryRecords(queries, hosts []string) {
 	if current, ok := initializedResolver().(*resolver); ok {
 		current.invalidateDiscoveryRecords(queries, hosts)
@@ -120,6 +121,7 @@ func GetResolver() Resolver {
 	return current
 }
 
+// IsResolverInitialized reports whether the process-wide resolver has been initialized.
 func IsResolverInitialized() bool {
 	return initializedResolver() != nil
 }

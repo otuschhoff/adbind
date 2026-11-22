@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	// QuerySupportFile names the generated offline client-support qualification document.
 	QuerySupportFile   = "LINUX_QUERY_SUPPORT.json"
 	queryReferenceRoot = "pkg/protocol/testdata/query_profiles/"
 	querySupportStatus = "offline-original-client-query-support-not-live-certification"
@@ -281,6 +282,7 @@ func validateQuerySupport(body []byte) error {
 	return nil
 }
 
+// VerifyQuerySupport checks that the generated client-support document matches the source tree.
 func VerifyQuerySupport(sourceDir string) error {
 	expected, err := QuerySupport(sourceDir)
 	if err != nil {

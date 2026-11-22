@@ -1,3 +1,4 @@
+// Package main verifies the Windows native foreground service command.
 package main
 
 import (

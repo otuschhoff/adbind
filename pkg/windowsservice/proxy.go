@@ -25,6 +25,7 @@ type ProxyEngine struct {
 	afterClose func() error
 }
 
+// NewProxyEngine takes ownership of prepared proxy resources for service operation.
 func NewProxyEngine(service *proxylisteners.Service, logger *logging.Logger, generation func() uint64, domains ...*domain.Domain) (*ProxyEngine, error) {
 	if service == nil || logger == nil || generation == nil || len(domains) == 0 || len(domains) > 64 {
 		return nil, errors.New("proxy engine requires prepared listeners, logging, generation and protected domains")
@@ -44,6 +45,7 @@ func NewProxyEngine(service *proxylisteners.Service, logger *logging.Logger, gen
 	return engine, nil
 }
 
+// Snapshot captures current listener, domain, logging, and generation health.
 func (e *ProxyEngine) Snapshot() Report {
 	report := Report{
 		Generation: e.generation(), Listeners: e.service.Snapshot(), Logging: e.logger.Health(),
@@ -57,9 +59,13 @@ func (e *ProxyEngine) Snapshot() Report {
 	return report
 }
 
-func (e *ProxyEngine) Done() <-chan error                { return e.done }
+// Done returns the channel closed with the listener service's terminal result.
+func (e *ProxyEngine) Done() <-chan error { return e.done }
+
+// DiagnosticLogger returns the logger retained for lifecycle diagnostics.
 func (e *ProxyEngine) DiagnosticLogger() *logging.Logger { return e.logger }
 
+// Close drains the engine's owned resources, subject to the supplied context.
 func (e *ProxyEngine) Close(ctx context.Context) error {
 	e.once.Do(func() {
 		go func() {

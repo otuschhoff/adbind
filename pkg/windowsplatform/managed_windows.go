@@ -18,6 +18,7 @@ type ManagedDirectory struct {
 	sid     string
 }
 
+// ServiceSID derives the restricted service SID for a valid service name.
 func ServiceSID(name string) (string, error) {
 	if name == "" || len(name) > 64 || strings.ContainsAny(name, `/\`+"\x00") {
 		return "", errors.New("invalid service name")
@@ -66,6 +67,7 @@ func managedDescriptor(sid string, directory, writable, executable bool) (*windo
 		";FA;;;BA)(A;" + flags + ";" + access + ";;;" + sid + ")")
 }
 
+// ValidateManagedHandle verifies type, link, owner, and DACL policy on an open handle.
 func ValidateManagedHandle(handle windows.Handle, sid string, directory, writable bool) error {
 	return validateManagedHandle(handle, sid, directory, writable, false)
 }
@@ -220,8 +222,10 @@ func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDi
 	return dir, created, nil
 }
 
+// Handle returns the final directory handle owned by the anchored chain.
 func (d *ManagedDirectory) Handle() windows.Handle { return d.handles[len(d.handles)-1] }
 
+// Close releases every anchored handle in reverse traversal order.
 func (d *ManagedDirectory) Close() error {
 	var err error
 	for i := len(d.handles) - 1; i >= 0; i-- {
@@ -231,10 +235,12 @@ func (d *ManagedDirectory) Close() error {
 	return err
 }
 
+// OpenFile opens a simple child name relative to the anchored directory.
 func (d *ManagedDirectory) OpenFile(name string, create, writable bool) (*os.File, error) {
 	return d.openFile(name, create, writable, false)
 }
 
+// OpenExecutable opens a simple executable child with the required execute policy.
 func (d *ManagedDirectory) OpenExecutable(name string, create bool) (*os.File, error) {
 	return d.openFile(name, create, false, true)
 }

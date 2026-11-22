@@ -14,17 +14,20 @@ import (
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
 )
 
+// ManageOptions controls bounded inspection and mutation of an installed service.
 type ManageOptions struct {
 	Name         string
 	Timeout      time.Duration
 	RequireReady bool
 }
 
+// RecoveryStep describes one Service Control Manager recovery action.
 type RecoveryStep struct {
 	Action string        `json:"action"`
 	Delay  time.Duration `json:"delay_ns"`
 }
 
+// RecoveryPolicy describes the configured Service Control Manager recovery behavior.
 type RecoveryPolicy struct {
 	Steps              []RecoveryStep `json:"steps"`
 	ResetSeconds       uint32         `json:"reset_seconds"`
@@ -33,17 +36,20 @@ type RecoveryPolicy struct {
 	RebootMessage      string         `json:"reboot_message"`
 }
 
+// ACLCheck reports whether a managed path has the required access policy.
 type ACLCheck struct {
 	Path     string `json:"path"`
 	Policy   string `json:"policy"`
 	Verified bool   `json:"verified"`
 }
 
+// KeytabSummary reports credential artifact validation without exposing key material.
 type KeytabSummary struct {
 	State    string               `json:"state"`
 	Identity keytabutil.Selection `json:"identity"`
 }
 
+// UpstreamSettings reports non-secret LDAP upstream configuration.
 type UpstreamSettings struct {
 	Server           string `json:"server"`
 	BaseDN           string `json:"base_dn"`
@@ -55,6 +61,7 @@ type UpstreamSettings struct {
 	PageSize         int    `json:"page_size"`
 }
 
+// NonSecretConfig is the configuration portion safe to expose in installation status.
 type NonSecretConfig struct {
 	Domain        config.DomainConfig      `json:"domain"`
 	CacheLimits   config.CacheLimitsConfig `json:"cache_limits"`
@@ -75,6 +82,7 @@ func nonSecretConfig(cfg *config.Config) *NonSecretConfig {
 	}
 }
 
+// ServiceView describes the current owned service installation and readiness.
 type ServiceView struct {
 	SchemaVersion   int                         `json:"schema_version"`
 	Name            string                      `json:"name"`

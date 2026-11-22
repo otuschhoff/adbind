@@ -20,15 +20,18 @@ import (
 
 const maxToken = 1 << 20
 
+// Options identifies the Windows domain, service account, DC, and required protection.
 type Options struct {
 	Domain, ServiceName, DC string
 	Protection              string
 }
 
+// Identity records the machine and service identities confirmed by SSPI acquisition.
 type Identity struct {
 	Domain, FlatDomain, Computer, ServiceSID string
 }
 
+// Principal returns the Kerberos principal represented by the confirmed machine identity.
 func (i Identity) Principal() string {
 	return strings.ToUpper(i.Computer) + "$@" + strings.ToUpper(i.Domain)
 }
@@ -69,6 +72,7 @@ const (
 	disposed
 )
 
+// Client owns a bounded native SSPI context and its SASL sealing state.
 type Client struct {
 	mu                    sync.Mutex
 	session               session
@@ -93,7 +97,7 @@ var _ ldaptransport.MachineClient = (*Client)(nil)
 
 // New remains fail-closed until actual-identity W19 qualification is recorded.
 // There is deliberately no runtime flag that bypasses this release gate.
-func New(ctx context.Context, opts Options, tlsState *tls.ConnectionState) (*Client, error) {
+func New(ctx context.Context, opts Options, _ *tls.ConnectionState) (*Client, error) {
 	if err := validateOptions(opts); err != nil {
 		return nil, err
 	}
@@ -184,6 +188,7 @@ func acquire(ctx context.Context, opts Options, tlsState *tls.ConnectionState, s
 	return &Client{session: native, identity: identity, options: opts, ctx: bounded, cancel: cancel, bindings: bytes.Clone(binding)}, nil
 }
 
+// RequireConfidentiality requests GSS confidentiality before context initialization.
 func (c *Client) RequireConfidentiality() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -194,10 +199,12 @@ func (c *Client) RequireConfidentiality() error {
 	return nil
 }
 
+// InitSecContext performs one mutual Kerberos SSPI token exchange step.
 func (c *Client) InitSecContext(target string, input []byte) ([]byte, bool, error) {
 	return c.InitSecContextWithOptions(target, input, []int{flags.APOptionMutualRequired})
 }
 
+// InitSecContextWithOptions performs a bounded token exchange with explicit mutual-auth options.
 func (c *Client) InitSecContextWithOptions(target string, input []byte, options []int) ([]byte, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -260,6 +267,7 @@ func (c *Client) InitSecContextWithOptions(target string, input []byte, options 
 	return output, more, nil
 }
 
+// NegotiateSaslAuth selects the required SASL protection layer from a server offer.
 func (c *Client) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -308,6 +316,7 @@ func (c *Client) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error)
 	return output, nil
 }
 
+// ConfirmBind completes SASL negotiation and marks the bind as protected.
 func (c *Client) ConfirmBind() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -322,6 +331,7 @@ func (c *Client) ConfirmBind() error {
 	return nil
 }
 
+// SealLimits returns the negotiated send and receive confidentiality payload limits.
 func (c *Client) SealLimits() (int, int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -331,6 +341,7 @@ func (c *Client) SealLimits() (int, int, error) {
 	return c.sendLimit - c.overhead, maxToken, nil
 }
 
+// Wrap encrypts and integrity-protects a message within negotiated bounds.
 func (c *Client) Wrap(message []byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -347,6 +358,7 @@ func (c *Client) Wrap(message []byte) ([]byte, error) {
 	return output, nil
 }
 
+// Unwrap verifies and decrypts a message while enforcing negotiated bounds.
 func (c *Client) Unwrap(token []byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -384,12 +396,14 @@ func (c *Client) dispose() error {
 	return c.closeErr
 }
 
+// DeleteSecContext releases the native SSPI credential context.
 func (c *Client) DeleteSecContext() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.dispose()
 }
 
+// Identity returns the machine identity proven by the completed protected bind.
 func (c *Client) Identity() (credentialbackend.Identity, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

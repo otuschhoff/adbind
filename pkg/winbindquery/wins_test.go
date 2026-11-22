@@ -24,7 +24,7 @@ type winsFixture struct {
 	cancel    context.CancelFunc
 }
 
-func (f *winsFixture) LookupName(_ context.Context, name string) ([]netip.Addr, error) {
+func (f *winsFixture) LookupName(_ context.Context, _ string) ([]netip.Addr, error) {
 	f.calls++
 	if f.cancel != nil {
 		f.cancel()
@@ -32,7 +32,7 @@ func (f *winsFixture) LookupName(_ context.Context, name string) ([]netip.Addr, 
 	return f.addresses, f.cause
 }
 
-func (f *winsFixture) LookupAddress(_ context.Context, address netip.Addr) ([]string, error) {
+func (f *winsFixture) LookupAddress(_ context.Context, _ netip.Addr) ([]string, error) {
 	f.calls++
 	if f.cancel != nil {
 		f.cancel()

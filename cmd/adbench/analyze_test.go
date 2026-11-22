@@ -650,7 +650,7 @@ func TestEvidenceDocumentationExamples(t *testing.T) {
 func FuzzEvidenceSample(f *testing.F) {
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`{"schema":"adbind-daemon-sample-v1","instance_id":"fixture","elapsed_ns":0,"observation":{}}`))
-	f.Fuzz(func(t *testing.T, body []byte) {
+	f.Fuzz(func(_ *testing.T, body []byte) {
 		if len(body) > maxLimitsBytes {
 			return
 		}

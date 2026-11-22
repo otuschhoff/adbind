@@ -1,3 +1,4 @@
+// Package main regenerates or verifies the Windows event-log message resources.
 package main
 
 import (

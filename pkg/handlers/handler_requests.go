@@ -41,6 +41,7 @@ var (
 	getGrGidCompatDataTail           = [8]byte{0x00, 0xb5, 0xc6, 0xa8, 0x8d, 0x55, 0x00, 0x00}
 )
 
+// HandleRequest dispatches one legacy winbindd request without creating a request scope.
 func (h *Handler) HandleRequest(request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	if h.queryErr != nil {
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, h.queryErr
@@ -215,7 +216,7 @@ func isKnownWinbindClientTag(tag string) bool {
 }
 
 // handleNoop returns success for commands that expect an empty response.
-func (h *Handler) handleNoop(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func (h *Handler) handleNoop(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	return &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,

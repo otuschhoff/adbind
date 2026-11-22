@@ -1,3 +1,4 @@
+// Package keytabutil manages Kerberos keytab principals and joined-host identity markers.
 package keytabutil
 
 import (
@@ -17,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+// JoinIdentity records the verified directory identity and key version of a joined host.
 type JoinIdentity struct {
 	Version    int    `json:"version"`
 	Domain     string `json:"domain"`
@@ -28,10 +30,12 @@ type JoinIdentity struct {
 	KVNO       uint32 `json:"kvno"`
 }
 
+// JoinIdentityPath returns the ownership metadata path associated with a keytab.
 func JoinIdentityPath(keytabPath string) string {
 	return keytabPath + ".identity.json"
 }
 
+// Validate verifies the identity schema, machine principal, SID, GUID, and key version.
 func (identity JoinIdentity) Validate() error {
 	parts, err := ParsePrincipal(identity.Principal, strings.ToUpper(identity.Domain))
 	guid, guidErr := hex.DecodeString(strings.ReplaceAll(identity.ObjectGUID, "-", ""))
@@ -51,10 +55,12 @@ func (identity JoinIdentity) Validate() error {
 	return nil
 }
 
+// ReadJoinIdentity reads validated ownership metadata adjacent to a keytab.
 func ReadJoinIdentity(keytabPath string) (*JoinIdentity, error) {
 	return ReadJoinIdentityFile(keytabPath, "")
 }
 
+// ReadJoinIdentityFile reads validated ownership metadata from an optional explicit root-controlled path.
 func ReadJoinIdentityFile(keytabPath, identityPath string) (*JoinIdentity, error) {
 	if keytabPath == "" {
 		return nil, errors.New("join identity requires a keytab path")

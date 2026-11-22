@@ -14,6 +14,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+// Endpoint owns a configured LDAP listener and its admitted connections.
 type Endpoint struct {
 	listener   net.Listener
 	work       *netutil.Work
@@ -24,6 +25,7 @@ type Endpoint struct {
 	unregister func()
 }
 
+// StartEndpoint starts an LDAP endpoint using the server's connection handler.
 func (s *Server) StartEndpoint(ctx context.Context, endpoint listeners.Endpoint) (*Endpoint, error) {
 	return s.StartEndpointWithHandler(ctx, endpoint, s.ServeConnection)
 }
@@ -80,8 +82,10 @@ func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listener
 	return e, nil
 }
 
+// Done reports terminal listener failures for the endpoint.
 func (e *Endpoint) Done() <-chan error { return e.failed }
 
+// Close stops endpoint admission and drains all owned connection work.
 func (e *Endpoint) Close() error {
 	e.closeOnce.Do(func() {
 		e.work.Stop()

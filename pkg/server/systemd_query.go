@@ -11,6 +11,7 @@ import (
 	"strings"
 )
 
+// QueryActivation describes one named systemd query-listener descriptor and whether it is required.
 type QueryActivation struct {
 	Path     string
 	Required bool

@@ -52,7 +52,7 @@ func (r *Responder) enumerate(ctx context.Context, query lookup, session *identi
 		}
 		var recordEncoder identityquery.EnumerationEncoder
 		if users {
-			recordEncoder.User = func(ctx context.Context, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
+			recordEncoder.User = func(_ context.Context, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
 				var e encoder
 				appendUser(&e, user)
 				return identityquery.EnumerationRecord{Data: e.body}, e.err

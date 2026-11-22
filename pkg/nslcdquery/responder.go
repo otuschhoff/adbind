@@ -18,16 +18,19 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
+// ConnectionBytes reserves the bounded resources for an nslcd query connection.
 const (
 	ConnectionBytes            = netutil.FramedQueryConnectionBytes
 	EnumerationConnectionBytes = netutil.FramedQueryEnumerationConnectionBytes
 	maxBodySize                = protocol.NSLCDMaxResponse - protocol.NSLCDHeaderSize - 4
 )
 
+// Options enables optional nslcd enumeration and directory-backed query families.
 type Options struct {
 	Enumeration, Netgroups, Services, Hosts, Networks bool
 }
 
+// Responder serves one bounded nslcd request and response stream.
 type Responder struct {
 	profile protocol.NSLCDProfile
 	borrow  identityquery.Borrow
@@ -35,10 +38,12 @@ type Responder struct {
 	options Options
 }
 
+// New constructs an nslcd responder with only default point lookups enabled.
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
 	return NewWithOptions(profileID, borrow, limits, Options{})
 }
 
+// NewWithOptions constructs an nslcd responder with the requested optional query families.
 func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netutil.Limits, options Options) (*Responder, error) {
 	profile, err := protocol.NSLCDProfileByID(profileID)
 	if err != nil {
@@ -58,6 +63,7 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 	return r, nil
 }
 
+// ConnectionReservation reports the maximum working-memory reservation for one connection.
 func (r *Responder) ConnectionReservation() int64 {
 	reservation := ConnectionBytes
 	if r.options.Enumeration {
@@ -96,6 +102,7 @@ func (r *Responder) enabled(command string) bool {
 	}
 }
 
+// OptionsCapabilities returns the nslcd commands enabled by options.
 func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	profile, err := protocol.NSLCDProfileByID(profileID)
 	if err != nil {
@@ -176,6 +183,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	return nil
 }
 
+// Respond processes one validated nslcd request and encodes its complete response.
 func (r *Responder) Respond(ctx context.Context, request *protocol.NSLCDRequest) ([]byte, error) {
 	if ctx == nil || request == nil {
 		return nil, queryError(identityquery.InvalidRequest, "nslcd requires request and context")

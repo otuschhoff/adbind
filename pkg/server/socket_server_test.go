@@ -415,7 +415,7 @@ func TestServer_Stop_NoListener(t *testing.T) {
 	}
 }
 
-func TestRequestHandler_Interface(t *testing.T) {
+func TestRequestHandler_Interface(_ *testing.T) {
 	// Verify mockHandler implements RequestHandler interface
 	var _ RequestHandler = (*mockHandler)(nil)
 }
@@ -440,7 +440,7 @@ func TestMockHandler_ReturnsOK(t *testing.T) {
 func TestMockHandler_CustomFunction(t *testing.T) {
 	called := false
 	handler := &mockHandler{
-		handleFunc: func(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+		handleFunc: func(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 			called = true
 			return &protocol.WinbinddResponse{
 				Result: protocol.WINBINDD_ERROR,

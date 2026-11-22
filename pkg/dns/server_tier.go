@@ -7,6 +7,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
+// NewServerTierManager creates a server-tier manager using the package logger and fallback delay.
 func NewServerTierManager(fallbackWait time.Duration) ServerTierManager {
 	return core.NewTiers(fallbackWait, func(level, format string, args ...any) {
 		if level == "debug" {

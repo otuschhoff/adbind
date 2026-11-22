@@ -95,6 +95,7 @@ func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, da
 	return nil
 }
 
+// RoundTrip limits provisioning exchanges to the selected bounded KDC path.
 func (t *provisioningTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	t.requests++
 	if t.requests > 2 {

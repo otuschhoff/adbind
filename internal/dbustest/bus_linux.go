@@ -15,6 +15,7 @@ import (
 	"time"
 )
 
+// Start launches an isolated private D-Bus and returns its socket path.
 func Start(t testing.TB) string {
 	t.Helper()
 	socket := filepath.Join(SocketDirectory(t), "bus")
@@ -52,6 +53,7 @@ func Start(t testing.TB) string {
 	return socket
 }
 
+// SocketDirectory creates a short temporary directory for an isolated Unix socket.
 func SocketDirectory(t testing.TB) string {
 	t.Helper()
 	// Unix socket paths must stay short even with a deeply nested TMPDIR.

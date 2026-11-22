@@ -19,18 +19,25 @@ import (
 const wirePrefix = core.Prefix
 
 const (
+	// DefaultCacheMaxEntries is the default maximum number of persisted wire-cache entries.
 	DefaultCacheMaxEntries = core.DefaultCacheMaxEntries
-	DefaultCacheMaxBytes   = core.DefaultCacheMaxBytes
-	MinCacheEntries        = core.MinCacheEntries
-	MaxCacheEntries        = core.MaxCacheEntries
-	MinCacheBytes          = core.MinCacheBytes
-	MaxCacheBytes          = core.MaxCacheBytes
+	// DefaultCacheMaxBytes is the default aggregate byte capacity of the wire cache.
+	DefaultCacheMaxBytes = core.DefaultCacheMaxBytes
+	// MinCacheEntries is the minimum configurable wire-cache entry capacity.
+	MinCacheEntries = core.MinCacheEntries
+	// MaxCacheEntries is the maximum configurable wire-cache entry capacity.
+	MaxCacheEntries = core.MaxCacheEntries
+	// MinCacheBytes is the minimum configurable wire-cache byte capacity.
+	MinCacheBytes = core.MinCacheBytes
+	// MaxCacheBytes is the maximum configurable wire-cache byte capacity.
+	MaxCacheBytes = core.MaxCacheBytes
 )
 
 type wireLimits struct{ entries, bytes int }
 
 var configuredWireLimits atomic.Pointer[wireLimits]
 
+// ConfigureCacheLimits sets bounded wire-cache entry and byte capacities for subsequently created caches.
 func ConfigureCacheLimits(entries, bytes int) error {
 	if entries == 0 {
 		entries = DefaultCacheMaxEntries

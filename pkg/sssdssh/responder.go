@@ -27,12 +27,14 @@ const (
 	maxBody  = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
 )
 
+// Responder serves bounded SSSD SSH key requests from a read-only query generation.
 type Responder struct {
 	profile protocol.SSSDProfile
 	borrow  identityquery.Borrow
 	limits  netutil.Limits
 }
 
+// New constructs an SSH responder for profileID with the supplied resource limits.
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {
@@ -50,8 +52,11 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 	}
 	return &Responder{profile: profile, borrow: borrow, limits: limits}, nil
 }
+
+// ConnectionReservation returns the bytes reserved for one SSH connection.
 func (r *Responder) ConnectionReservation() int64 { return netutil.FramedQuerySSHConnectionBytes }
 
+// Capabilities reports the SSH commands enabled for profileID.
 func Capabilities(profileID string, userEnabled, hostEnabled bool) ([]string, error) {
 	if _, err := protocol.SSSDProfileByID(profileID); err != nil {
 		return nil, err
@@ -227,6 +232,7 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest) 
 	return reply, errors.Join(err, encodeErr)
 }
 
+// Serve handles framed SSH key requests until the connection or context ends.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	if ctx == nil || conn == nil {
 		return errors.New("SSSD SSH requires lifecycle and connection")

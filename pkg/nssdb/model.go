@@ -12,6 +12,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 )
 
+// MaxRecords is the maximum number of records accepted in an NSS projection.
 const (
 	MaxRecords   = directoryquery.MaxRecords
 	MaxBytes     = directoryquery.MaxBytes
@@ -19,10 +20,13 @@ const (
 )
 
 var (
+	// ErrTooLarge reports a projection that exceeds its configured capacity.
 	ErrTooLarge = errors.New("NSS database exceeds capacity")
-	ErrInvalid  = errors.New("invalid NSS database projection")
+	// ErrInvalid reports a malformed or conflicting NSS database projection.
+	ErrInvalid = errors.New("invalid NSS database projection")
 )
 
+// Service describes one protocol-specific IP service and its aliases.
 type Service struct {
 	Name     string
 	Aliases  []string
@@ -30,18 +34,21 @@ type Service struct {
 	Protocol string
 }
 
+// Host describes a DNS-independent host name, aliases, and IP addresses.
 type Host struct {
 	Name      string
 	Aliases   []string
 	Addresses []netip.Addr
 }
 
+// Network describes an IPv4 network name, aliases, and address.
 type Network struct {
 	Name    string
 	Aliases []string
 	Address netip.Addr
 }
 
+// ValidName reports whether name fits the bounded NSS name policy.
 func ValidName(name string) bool {
 	if name == "" || len(name) > MaxNameBytes {
 		return false
@@ -124,6 +131,7 @@ func ValidateServices(records []Service) ([]Service, error) {
 	return result, nil
 }
 
+// ValidateHosts validates, clones, and sorts a complete host projection.
 func ValidateHosts(records []Host) ([]Host, error) {
 	if len(records) > MaxRecords {
 		return nil, ErrTooLarge
@@ -170,6 +178,7 @@ func ValidateHosts(records []Host) ([]Host, error) {
 	return result, nil
 }
 
+// ValidateNetworks validates, clones, and sorts a complete IPv4 network projection.
 func ValidateNetworks(records []Network) ([]Network, error) {
 	if len(records) > MaxRecords {
 		return nil, ErrTooLarge

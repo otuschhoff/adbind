@@ -12,6 +12,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
+// ErrUnqualified indicates that native mutation is blocked pending qualification.
 var ErrUnqualified = errors.New("Windows dedicated-account mutation is unavailable pending W20 native lifecycle qualification")
 
 type primaryDomainInfo struct {
@@ -92,6 +93,7 @@ func hostNames(domain string) (_ string, _ string, err error) {
 	return short, dns, nil
 }
 
+// ValidateWindowsOptions validates join inputs against local Windows path constraints.
 func ValidateWindowsOptions(o Options) (Plan, error) {
 	short, err := localHostName(windows.ComputerNamePhysicalNetBIOS)
 	if err != nil {
