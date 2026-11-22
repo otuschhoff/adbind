@@ -18,12 +18,18 @@ import (
 )
 
 func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
-	persist.CloseGlobal()
-	store, err := persist.InitializeGlobal(t.TempDir())
-	if err != nil {
+	if err := persist.CloseGlobal(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { persist.CloseGlobal() })
+	store, initErr := persist.InitializeGlobal(t.TempDir())
+	if initErr != nil {
+		t.Fatal(initErr)
+	}
+	t.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			t.Error(err)
+		}
+	})
 	domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +42,7 @@ func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
 		t.Fatal(checkpointErr)
 	}
 	highest, fullExpected := 2, false
-	search := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	search := func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		if request.BaseDN == "" {
 			return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"highestCommittedUSN": {fmt.Sprint(highest)}, "defaultNamingContext": {domain.baseDN}, "invocationId": {"inv"}})}}, nil
 		}
@@ -137,13 +143,19 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 		writeFailure, "rename", tombstone, corruptTombstoneIndex,
 	} {
 		t.Run(scenario, func(t *testing.T) {
-			persist.CloseGlobal()
-			directory := t.TempDir()
-			store, err := persist.InitializeGlobal(directory)
-			if err != nil {
+			if err := persist.CloseGlobal(); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { persist.CloseGlobal() })
+			directory := t.TempDir()
+			store, initErr := persist.InitializeGlobal(directory)
+			if initErr != nil {
+				t.Fatal(initErr)
+			}
+			t.Cleanup(func() {
+				if err := persist.CloseGlobal(); err != nil {
+					t.Error(err)
+				}
+			})
 			domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 			if err != nil {
 				t.Fatal(err)
@@ -167,7 +179,7 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
 			active, roots := true, 0
-			search := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+			search := func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 				if request.BaseDN == "" {
 					roots++
 					invocation := "inv-a"
@@ -205,8 +217,14 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 				t.Fatalf("corrupt tombstone index appeared to resolve: %v", err)
 			}
 			if scenario == writeFailure {
-				persist.CloseGlobal()
-				store, _ = persist.InitializeGlobal(directory)
+				if closeErr := persist.CloseGlobal(); closeErr != nil {
+					t.Fatal(closeErr)
+				}
+				var reopenErr error
+				store, reopenErr = persist.InitializeGlobal(directory)
+				if reopenErr != nil {
+					t.Fatal(reopenErr)
+				}
 			}
 			var actual refreshCheckpoint
 			if _, readErr := store.GetJSON(key, &actual); readErr != nil {
@@ -216,8 +234,8 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 				if err != nil || actual.USN != 2 {
 					t.Fatalf("successful refresh: checkpoint=%v err=%v", actual, err)
 				}
-				if _, found, _ := ldapcache.LoadObjectRecordByDN(oldDN); found {
-					t.Fatal("removed identity retained")
+				if _, found, readErr := ldapcache.LoadObjectRecordByDN(oldDN); readErr != nil || found {
+					t.Fatalf("removed identity retained: found = %t, error = %v", found, readErr)
 				}
 				if dn := ldapcache.FindDN(domain.dnsDomain, "samaccountname", "old"); dn != "" {
 					t.Fatal("old index retained")
@@ -544,12 +562,18 @@ func checkRefreshPageRecord(t *testing.T, dn string, want bool) {
 }
 
 func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
-	persist.CloseGlobal()
-	store, err := persist.InitializeGlobal(t.TempDir())
-	if err != nil {
+	if err := persist.CloseGlobal(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { persist.CloseGlobal() })
+	store, initErr := persist.InitializeGlobal(t.TempDir())
+	if initErr != nil {
+		t.Fatal(initErr)
+	}
+	t.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			t.Error(err)
+		}
+	})
 	domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
@@ -564,7 +588,7 @@ func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
 	failure := errors.New("page two unavailable")
 	failSecond := true
 	pages := 0
-	search := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	search := func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		if request.BaseDN == "" {
 			return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"highestCommittedUSN": {"1200"}, "defaultNamingContext": {domain.baseDN}, "invocationId": {"inv-a"}})}}, nil
 		}
@@ -606,11 +630,11 @@ func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
 	if pages != 3 || domain.lastUSN[host] != 1200 {
 		t.Fatal("multi-page refresh incomplete")
 	}
-	count, _ := store.CountPrefix("ldap:obj:v2:example.test:")
-	if count != 1101 {
-		t.Fatalf("changes=%d", count)
+	count, countErr := store.CountPrefix("ldap:obj:v2:example.test:")
+	if countErr != nil || count != 1101 {
+		t.Fatalf("changes=%d, error=%v", count, countErr)
 	}
-	resetSearch := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	resetSearch := func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		if request.BaseDN == "" {
 			return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"highestCommittedUSN": {"5"}, "defaultNamingContext": {domain.baseDN}, "invocationId": {"inv-b"}})}}, nil
 		}

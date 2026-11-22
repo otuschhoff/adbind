@@ -30,7 +30,7 @@ func NewMockDNSResolver() *MockDNSResolver {
 
 // LookupSRV returns the stored slice for the exact service key without copying
 // it. An unseeded key returns a not-found net.DNSError.
-func (m *MockDNSResolver) LookupSRV(ctx context.Context, service string) ([]*net.SRV, error) {
+func (m *MockDNSResolver) LookupSRV(_ context.Context, service string) ([]*net.SRV, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if records, ok := m.Records[service]; ok {
@@ -69,7 +69,7 @@ func (m *MockDNSCache) Get(key string) (interface{}, bool) {
 }
 
 // Set replaces the value for key and ignores ttl; entries do not expire.
-func (m *MockDNSCache) Set(key string, value interface{}, ttl time.Duration) {
+func (m *MockDNSCache) Set(key string, value interface{}, _ time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Cache[key] = value
@@ -94,7 +94,7 @@ func NewMockKrb5Client() *MockKrb5Client {
 
 // GetCachedClient returns no real Kerberos client. It ignores the password
 // and returns a Krb5Error only when ShouldFail is set.
-func (m *MockKrb5Client) GetCachedClient(ctx context.Context, password string) (*gokrb5.Client, error) {
+func (m *MockKrb5Client) GetCachedClient(_ context.Context, _ string) (*gokrb5.Client, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if m.ShouldFail {
@@ -105,7 +105,7 @@ func (m *MockKrb5Client) GetCachedClient(ctx context.Context, password string) (
 
 // GetServiceTicket returns the fixed bytes "mock-ticket" regardless of
 // client or SPN, or a Krb5Error when ShouldFail is set.
-func (m *MockKrb5Client) GetServiceTicket(ctx context.Context, krb5Client *gokrb5.Client, spn string) ([]byte, error) {
+func (m *MockKrb5Client) GetServiceTicket(_ context.Context, _ *gokrb5.Client, _ string) ([]byte, error) {
 	if m.ShouldFail {
 		return nil, Krb5Error{Msg: "mock: ticket generation failed"}
 	}
@@ -135,7 +135,7 @@ func NewMockLDAPSearcher() *MockLDAPSearcher {
 
 // SearchWithContext selects a response by exact base DN only, ignoring filters
 // and cancellation. It returns an empty result without error for unseeded DNs.
-func (m *MockLDAPSearcher) SearchWithContext(ctx context.Context, req *goaldap.SearchRequest) (*goaldap.SearchResult, error) {
+func (m *MockLDAPSearcher) SearchWithContext(_ context.Context, req *goaldap.SearchRequest) (*goaldap.SearchResult, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -168,7 +168,7 @@ func NewMockLDAPUserSearcher() *MockLDAPUserSearcher {
 
 // GetUserByName uses an exact username key and returns the stored pointer,
 // or ErrNotFound if the key is absent.
-func (m *MockLDAPUserSearcher) GetUserByName(ctx context.Context, username string) (*ldap.UserInfo, error) {
+func (m *MockLDAPUserSearcher) GetUserByName(_ context.Context, username string) (*ldap.UserInfo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if user, ok := m.Users[username]; ok {
@@ -179,7 +179,7 @@ func (m *MockLDAPUserSearcher) GetUserByName(ctx context.Context, username strin
 
 // GetUserByUID scans the seeded users for uid and returns ErrNotFound on a miss.
 // If multiple users have uid, the selected user is unspecified.
-func (m *MockLDAPUserSearcher) GetUserByUID(ctx context.Context, uid uint32) (*ldap.UserInfo, error) {
+func (m *MockLDAPUserSearcher) GetUserByUID(_ context.Context, uid uint32) (*ldap.UserInfo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for _, user := range m.Users {
@@ -192,7 +192,7 @@ func (m *MockLDAPUserSearcher) GetUserByUID(ctx context.Context, uid uint32) (*l
 
 // GetUserBySID scans seeded users for an exact SID match or returns ErrNotFound.
 // If multiple users have sid, the selected user is unspecified.
-func (m *MockLDAPUserSearcher) GetUserBySID(ctx context.Context, sid string) (*ldap.UserInfo, error) {
+func (m *MockLDAPUserSearcher) GetUserBySID(_ context.Context, sid string) (*ldap.UserInfo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for _, user := range m.Users {
@@ -205,7 +205,7 @@ func (m *MockLDAPUserSearcher) GetUserBySID(ctx context.Context, sid string) (*l
 
 // Authenticate ignores the password and succeeds if the exact username key
 // is seeded. An absent key returns ErrNotFound.
-func (m *MockLDAPUserSearcher) Authenticate(ctx context.Context, username, password string) (*ldap.UserInfo, error) {
+func (m *MockLDAPUserSearcher) Authenticate(_ context.Context, username, _ string) (*ldap.UserInfo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if user, ok := m.Users[username]; ok {
@@ -237,7 +237,7 @@ func NewMockLDAPGroupSearcher() *MockLDAPGroupSearcher {
 
 // GetGroupByName uses an exact group name key and returns the stored pointer,
 // or ErrNotFound if the key is absent.
-func (m *MockLDAPGroupSearcher) GetGroupByName(ctx context.Context, groupname string) (*ldap.GroupInfo, error) {
+func (m *MockLDAPGroupSearcher) GetGroupByName(_ context.Context, groupname string) (*ldap.GroupInfo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if group, ok := m.Groups[groupname]; ok {
@@ -248,7 +248,7 @@ func (m *MockLDAPGroupSearcher) GetGroupByName(ctx context.Context, groupname st
 
 // GetGroupByGID scans the seeded groups for gid and returns ErrNotFound on a miss.
 // If multiple groups have gid, the selected group is unspecified.
-func (m *MockLDAPGroupSearcher) GetGroupByGID(ctx context.Context, gid uint32) (*ldap.GroupInfo, error) {
+func (m *MockLDAPGroupSearcher) GetGroupByGID(_ context.Context, gid uint32) (*ldap.GroupInfo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for _, group := range m.Groups {
@@ -292,7 +292,7 @@ func NewMockLDAPSIDResolver() *MockLDAPSIDResolver {
 }
 
 // LookupSID returns the seeded name for an exact SID key, or ErrNotFound.
-func (m *MockLDAPSIDResolver) LookupSID(ctx context.Context, sid string) (string, error) {
+func (m *MockLDAPSIDResolver) LookupSID(_ context.Context, sid string) (string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if name, ok := m.SIDToNameMap[sid]; ok {
@@ -302,7 +302,7 @@ func (m *MockLDAPSIDResolver) LookupSID(ctx context.Context, sid string) (string
 }
 
 // LookupName returns the seeded SID for an exact name key, or ErrNotFound.
-func (m *MockLDAPSIDResolver) LookupName(ctx context.Context, name string) (string, error) {
+func (m *MockLDAPSIDResolver) LookupName(_ context.Context, name string) (string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if sid, ok := m.NameToSIDMap[name]; ok {
@@ -313,7 +313,7 @@ func (m *MockLDAPSIDResolver) LookupName(ctx context.Context, name string) (stri
 
 // SIDToUID consults only the user ID mapping for sid and returns ErrNotFound
 // even if sid has a name or a GID but no UID.
-func (m *MockLDAPSIDResolver) SIDToUID(ctx context.Context, sid string) (uint32, error) {
+func (m *MockLDAPSIDResolver) SIDToUID(_ context.Context, sid string) (uint32, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if uid, ok := m.SIDToUIDMap[sid]; ok {
@@ -324,7 +324,7 @@ func (m *MockLDAPSIDResolver) SIDToUID(ctx context.Context, sid string) (uint32,
 
 // SIDToGID consults only the group ID mapping for sid and returns ErrNotFound
 // even if sid has a name or a UID but no GID.
-func (m *MockLDAPSIDResolver) SIDToGID(ctx context.Context, sid string) (uint32, error) {
+func (m *MockLDAPSIDResolver) SIDToGID(_ context.Context, sid string) (uint32, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if gid, ok := m.SIDToGIDMap[sid]; ok {
@@ -335,7 +335,7 @@ func (m *MockLDAPSIDResolver) SIDToGID(ctx context.Context, sid string) (uint32,
 
 // UIDToSID returns the explicitly seeded SID for uid, or ErrNotFound; it
 // does not derive a SID from the numeric ID.
-func (m *MockLDAPSIDResolver) UIDToSID(ctx context.Context, uid uint32) (string, error) {
+func (m *MockLDAPSIDResolver) UIDToSID(_ context.Context, uid uint32) (string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if sid, ok := m.UIDToSIDMap[uid]; ok {
@@ -346,7 +346,7 @@ func (m *MockLDAPSIDResolver) UIDToSID(ctx context.Context, uid uint32) (string,
 
 // GIDToSID returns the explicitly seeded SID for gid, or ErrNotFound; it
 // does not derive a SID from the numeric ID.
-func (m *MockLDAPSIDResolver) GIDToSID(ctx context.Context, gid uint32) (string, error) {
+func (m *MockLDAPSIDResolver) GIDToSID(_ context.Context, gid uint32) (string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if sid, ok := m.GIDToSIDMap[gid]; ok {
@@ -466,7 +466,7 @@ func (m *MockADClient) GetGrGid(gid uint32) (*ldapclient.GroupInfo, error) {
 // Authenticate ignores the password. It returns ErrInvalidCredentials when
 // AuthShouldFail is set; otherwise it returns the user for the exact username
 // key or ErrNotFound.
-func (m *MockADClient) Authenticate(username, password string) (*ldapclient.UserInfo, error) {
+func (m *MockADClient) Authenticate(username, _ string) (*ldapclient.UserInfo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if m.AuthShouldFail {
@@ -659,17 +659,17 @@ func (m *MockLDAPClient) GetDNSDomain() string {
 }
 
 // SetDebug enables/disables debug logging
-func (m *MockLDAPClient) SetDebug(enabled bool) {
+func (m *MockLDAPClient) SetDebug(_ bool) {
 	// stub
 }
 
 // Search executes a search request (stub)
-func (m *MockLDAPClient) Search(req *goaldap.SearchRequest) ([]*goaldap.Entry, error) {
+func (m *MockLDAPClient) Search(_ *goaldap.SearchRequest) ([]*goaldap.Entry, error) {
 	return []*goaldap.Entry{}, nil
 }
 
 // SearchWithContext executes a search with context (stub)
-func (m *MockLDAPClient) SearchWithContext(req *goaldap.SearchRequest, timeout time.Duration) ([]*goaldap.Entry, error) {
+func (m *MockLDAPClient) SearchWithContext(_ *goaldap.SearchRequest, _ time.Duration) ([]*goaldap.Entry, error) {
 	return []*goaldap.Entry{}, nil
 }
 
@@ -679,7 +679,7 @@ func (m *MockLDAPClient) GetForestName() (string, error) {
 }
 
 // GetDomainGUID returns the same fixture GUID for any domain name.
-func (m *MockLDAPClient) GetDomainGUID(dnsDomain string) (string, error) {
+func (m *MockLDAPClient) GetDomainGUID(_ string) (string, error) {
 	return "12345678-1234-1234-1234-123456789012", nil
 }
 
@@ -700,12 +700,12 @@ func (m *MockLDAPClient) ListTrustedDomains() ([]ldap.TrustedDomainInfo, error) 
 
 // GetTrustedDomainGUID returns the same fixture GUID as GetDomainGUID, even
 // for domains not listed as trusted.
-func (m *MockLDAPClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
+func (m *MockLDAPClient) GetTrustedDomainGUID(_ string) (string, error) {
 	return "12345678-1234-1234-1234-123456789012", nil
 }
 
 // GetTrustedDomainSites returns an empty site list for any domain name.
-func (m *MockLDAPClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
+func (m *MockLDAPClient) GetTrustedDomainSites(_ string) ([]string, error) {
 	return []string{}, nil
 }
 
@@ -721,7 +721,7 @@ func (m *MockLDAPClient) ListSiteSubnets() ([]ldap.SiteSubnet, error) {
 
 // DetectClientSiteBySubnet reports no match (an empty name and nil error)
 // for every IP address.
-func (m *MockLDAPClient) DetectClientSiteBySubnet(ip net.IP) (string, error) {
+func (m *MockLDAPClient) DetectClientSiteBySubnet(_ net.IP) (string, error) {
 	return "", nil
 }
 
@@ -732,11 +732,11 @@ func (m *MockLDAPClient) GetClientSiteName() (string, error) {
 
 // GetClientSiteWithFallback ignores the address and always returns
 // Default-First-Site-Name with the source "default".
-func (m *MockLDAPClient) GetClientSiteWithFallback(clientAddr string) (string, string, error) {
+func (m *MockLDAPClient) GetClientSiteWithFallback(_ string) (string, string, error) {
 	return "Default-First-Site-Name", "default", nil
 }
 
 // GetComputerSID returns a fixed fixture SID regardless of the hostname.
-func (m *MockLDAPClient) GetComputerSID(hostname string) (string, error) {
+func (m *MockLDAPClient) GetComputerSID(_ string) (string, error) {
 	return "S-1-5-21-921433537-112512025-969971156-1001", nil
 }

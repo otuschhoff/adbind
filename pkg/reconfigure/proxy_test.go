@@ -116,6 +116,9 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 	}
 	for _, backend := range []string{"sspi", "unknown"} {
 		replacement := cfg.Snapshot()
+		if replacement == nil {
+			t.Fatal("snapshot of proxy plan is nil")
+		}
 		replacement.Kerberos.CredentialBackend = backend
 		replacement.Kerberos.Keytab, replacement.Kerberos.Principal = "", ""
 		current = Snapshot{Config: replacement, Fingerprint: [32]byte{9}}
@@ -127,6 +130,9 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 		}
 	}
 	invalid := cfg.Snapshot()
+	if invalid == nil {
+		t.Fatal("snapshot of proxy plan is nil")
+	}
 	port := 1390
 	invalid.Listeners = &config.ListenersConfig{LDAP: &config.ListenerConfig{Port: &port}}
 	current = Snapshot{Config: invalid, Fingerprint: [32]byte{2}}
@@ -137,6 +143,9 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 		t.Fatal("invalid replacement broke the active connection", err)
 	}
 	replacement := cfg.Snapshot()
+	if replacement == nil {
+		t.Fatal("snapshot of proxy plan is nil")
+	}
 	replacement.LDAPProxy = &config.LDAPProxyConfig{}
 	enabled := false
 	replacement.LDAPProxy.CacheEnabled = &enabled

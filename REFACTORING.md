@@ -51,6 +51,20 @@ uncapped root inventory falls from 6,401 to 5,892 Linux findings and 5,210 to
 wording changes where the renamed local appears in an analyzer trace. Root vet
 and Windows test compilation pass. Root tests again fail only at the baseline-
 reproduced `TestDNSCompatibleExportedSurface` inventory digest.
+The next 500-finding batch removes **507 Linux and 502 Windows source analyzer
+occurrences**: 195 `errcheck`, 166 `gosec` G104, 50 `revive`, and respectively
+96 / 91 `nilaway`. Many unchecked sites were reported by both `errcheck` and
+G104, not independent defects; the platform totals also overlap. Fixed-width
+Winbind parsing and serialization use bounded byte operations, fixture I/O and
+cleanup errors are checked, and test prerequisites and local names are
+clarified. Affected package race tests, vet and Windows test compilation pass;
+short protocol parser and serializer fuzz runs pass. The uncapped inventories
+change from 5,892 to 5,394 on Linux and 4,871 to 4,374 on Windows. The
+difference from the source reduction is variable `gomoddirectives` reporting
+for the existing local SDK replacement; no other per-file analyzer count
+increased. Root normal tests still fail at the baseline-reproduced
+`TestDNSCompatibleExportedSurface` digest mismatch. This batch does not clear
+root lint or qualify a live AD deployment.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

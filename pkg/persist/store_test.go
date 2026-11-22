@@ -178,7 +178,7 @@ func TestPagedIterationRestartAndCorruption(t *testing.T) {
 	}
 	defer store.Close()
 	count := 0
-	if err := store.IterateJSONPrefix("page:", func() any { return new(int) }, func(key string, value any) error { count++; return store.SetJSON("callback", key) }); err != nil {
+	if err := store.IterateJSONPrefix("page:", func() any { return new(int) }, func(key string, _ any) error { count++; return store.SetJSON("callback", key) }); err != nil {
 		t.Fatal(err)
 	}
 	if count != 300 {

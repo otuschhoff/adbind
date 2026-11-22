@@ -106,10 +106,13 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 	defer store.Close()
 	cache = newWireCache(store)
 	cache.now = func() time.Time { return now.Add(3 * time.Second) }
-	if reply, found := cache.get(key); !found || reply.Answers[0].Header.TTL != 27 {
+	if reply, found := cache.get(key); !found || reply == nil || len(reply.Answers) == 0 || reply.Answers[0].Header.TTL != 27 {
 		t.Fatal("restart lost TTL")
 	}
-	packet, _ := message.Pack()
+	packet, err := message.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, invalid := range []wireEntry{
 		{Version: 1, Packet: []byte{1, 2, 3}, StoredAt: now, ExpiresAt: now.Add(30 * time.Second)},
 		{Version: 1, Packet: packet, StoredAt: now, ExpiresAt: now.Add(time.Hour)},
@@ -277,12 +280,12 @@ func TestWireCacheTTLAuthorityAndBounds(t *testing.T) {
 	cache.put(key, message, wireTTL(message, time.Minute))
 	now = now.Add(4 * time.Second)
 	got, found := cache.get(key)
-	if !found || got.Answers[0].Header.TTL != 6 || !got.Header.Authoritative {
+	if !found || got == nil || len(got.Answers) == 0 || got.Answers[0].Header.TTL != 6 || !got.Header.Authoritative {
 		t.Fatalf("TTL/authority lost: %+v", got)
 	}
 	got.Answers[0].Header.TTL = 100
-	got, _ = cache.get(key)
-	if got.Answers[0].Header.TTL != 6 {
+	got, found = cache.get(key)
+	if !found || got == nil || len(got.Answers) == 0 || got.Answers[0].Header.TTL != 6 {
 		t.Fatal("caller mutated cache")
 	}
 	now = now.Add(6 * time.Second)
@@ -332,29 +335,44 @@ func (resolver *blockingResolver) LookupHost(ctx context.Context, _ string) ([]s
 	return nil, ctx.Err()
 }
 
+func closeDNSFixture(t *testing.T, closer io.Closer) {
+	t.Helper()
+	if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Error(err)
+	}
+}
+
+func writeDNSFixture(t *testing.T, writer io.Writer, data []byte) {
+	t.Helper()
+	n, err := writer.Write(data)
+	if err != nil || n != len(data) {
+		t.Fatalf("write DNS fixture: wrote %d of %d bytes: %v", n, len(data), err)
+	}
+}
+
 func TestResolverServiceCloseDrainsUDPAndTCP(t *testing.T) {
 	resolver := &blockingResolver{entered: make(chan struct{}), exited: make(chan struct{})}
 	service, err := startResolverTestService(t, netutil.Limits{MaxConnections: 2, MaxWorkers: 3, ShutdownTimeout: time.Second}, resolver)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { service.Close() })
+	t.Cleanup(func() { closeDNSFixture(t, service) })
 	clients := make([]net.Conn, 0, 2)
 	for index := 0; index < 2; index++ {
 		client, dialErr := net.Dial("tcp", service.tcpLn.Addr().String())
 		if dialErr != nil {
 			t.Fatal(dialErr)
 		}
-		t.Cleanup(func() { client.Close() })
+		t.Cleanup(func() { closeDNSFixture(t, client) })
 		clients = append(clients, client)
 	}
-	clients[1].Write([]byte{0})
+	writeDNSFixture(t, clients[1], []byte{0})
 	udp, err := net.Dial("udp", service.udpConn.LocalAddr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer udp.Close()
-	udp.Write(makeQuery(t, "example.com.", dnsmessage.TypeA))
+	t.Cleanup(func() { closeDNSFixture(t, udp) })
+	writeDNSFixture(t, udp, makeQuery(t, "example.com.", dnsmessage.TypeA))
 	select {
 	case <-resolver.entered:
 	case <-time.After(time.Second):
@@ -376,7 +394,9 @@ func TestResolverServiceCloseDrainsUDPAndTCP(t *testing.T) {
 		t.Fatal("UDP worker leaked")
 	}
 	for _, client := range clients {
-		client.SetReadDeadline(time.Now().Add(time.Second))
+		if deadlineErr := client.SetReadDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+			t.Fatal(deadlineErr)
+		}
 		if _, err := client.Read(make([]byte, 1)); err == nil {
 			t.Fatal("accepted client leaked")
 		}
@@ -405,7 +425,7 @@ func TestResolverServiceActualPortSharedByBothTransports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	t.Cleanup(func() { closeDNSFixture(t, service) })
 	_, tcpPort, err := net.SplitHostPort(service.tcpLn.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -417,8 +437,7 @@ func TestResolverServiceActualPortSharedByBothTransports(t *testing.T) {
 }
 
 func TestResolverServiceUDPBindFailureReleasesTCP(t *testing.T) {
-	tcp, udp := nettest.ListenPair(t)
-	defer udp.Close()
+	tcp, _ := nettest.ListenPair(t)
 	address := tcp.Addr().String()
 	if err := tcp.Close(); err != nil {
 		t.Fatal(err)
@@ -426,7 +445,7 @@ func TestResolverServiceUDPBindFailureReleasesTCP(t *testing.T) {
 	service, err := startResolverService(address, netutil.Limits{}, &stubResolver{})
 	if service != nil || err == nil {
 		if service != nil {
-			service.Close()
+			closeDNSFixture(t, service)
 		}
 		t.Fatal("occupied UDP port accepted", err)
 	}
@@ -448,18 +467,20 @@ func TestResolverServiceTCPDeadlineAndSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	t.Cleanup(func() { closeDNSFixture(t, service) })
 	client, err := net.Dial("tcp", service.tcpLn.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
-	client.SetDeadline(time.Now().Add(time.Second))
+	t.Cleanup(func() { closeDNSFixture(t, client) })
+	if deadlineErr := client.SetDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+		t.Fatal(deadlineErr)
+	}
 	query := makeQuery(t, "example.com.", dnsmessage.TypeA)
 	frame := make([]byte, 2+len(query))
 	binary.BigEndian.PutUint16(frame, uint16(len(query)))
 	copy(frame[2:], query)
-	client.Write(frame)
+	writeDNSFixture(t, client, frame)
 	if _, err := io.ReadFull(client, frame[:2]); err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +492,7 @@ func TestResolverServiceTCPDeadlineAndSuccess(t *testing.T) {
 	if err := message.Unpack(response); err != nil || len(message.Answers) != 1 {
 		t.Fatalf("TCP response: %v", err)
 	}
-	client.Write([]byte{0})
+	writeDNSFixture(t, client, []byte{0})
 	if _, err := client.Read(make([]byte, 1)); err == nil {
 		t.Fatal("partial header never expired")
 	}
@@ -487,7 +508,9 @@ func TestResolverServiceUnreadResponseExpires(t *testing.T) {
 	frame := make([]byte, 2+len(query))
 	binary.BigEndian.PutUint16(frame, uint16(len(query)))
 	copy(frame[2:], query)
-	right.SetWriteDeadline(time.Now().Add(time.Second))
+	if err := right.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := right.Write(frame); err != nil {
 		t.Fatal(err)
 	}

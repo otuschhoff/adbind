@@ -209,7 +209,9 @@ func TestServerTierManager_LookupPlan_WithSite(t *testing.T) {
 	tm.SetOSServers(osServers)
 	tm.SetDomainServers("example.com", domainServers)
 	tm.SetSiteServers("example.com", "SITE-A", siteServers)
-	tm.SetSitePreference("example.com", "SITE-A")
+	if err := tm.SetSitePreference("example.com", "SITE-A"); err != nil {
+		t.Fatal(err)
+	}
 
 	preferred, fallback := tm.LookupPlan("example.com")
 
@@ -374,7 +376,9 @@ func BenchmarkServerTierManager_LookupPlan(b *testing.B) {
 	tm.SetOSServers([]string{"8.8.8.8"})
 	tm.SetDomainServers("example.com", []string{"192.168.1.10", "192.168.1.11"})
 	tm.SetSiteServers("example.com", "SITE-A", []string{"192.168.1.5"})
-	tm.SetSitePreference("example.com", "SITE-A")
+	if err := tm.SetSitePreference("example.com", "SITE-A"); err != nil {
+		b.Fatal(err)
+	}
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -414,7 +418,9 @@ func TestServerTierManager_LookupPlan_SitePreferenceNonExistent(t *testing.T) {
 	tm.SetOSServers(osServers)
 	tm.SetDomainServers("example.com", domainServers)
 	// Set preference to non-existent site
-	tm.SetSitePreference("example.com", "NON-EXISTENT")
+	if err := tm.SetSitePreference("example.com", "NON-EXISTENT"); err != nil {
+		t.Fatal(err)
+	}
 
 	preferred, _ := tm.LookupPlan("example.com")
 
@@ -967,7 +973,9 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 	// === STAGE 3: Site Detection & Preference ===
 	// Site metadata can still be recorded, but default lookup remains domain-wide.
 	tm.SetSiteServers(joinedDomain, localSite, siteLocalDCs)
-	tm.SetSitePreference(joinedDomain, localSite)
+	if err := tm.SetSitePreference(joinedDomain, localSite); err != nil {
+		t.Fatal(err)
+	}
 
 	preferred, fallback = tm.LookupPlan(joinedDomain)
 
@@ -1088,7 +1096,9 @@ func TestDNSLookupPlan_Site_DoesNotOverrideDomain(t *testing.T) {
 	}
 
 	// After setting site preference, default behavior should still use all domain servers
-	tm.SetSitePreference("example.com", "SITE-A")
+	if err := tm.SetSitePreference("example.com", "SITE-A"); err != nil {
+		t.Fatal(err)
+	}
 	preferred, fallback := tm.LookupPlan("example.com")
 
 	if len(preferred) != 3 {

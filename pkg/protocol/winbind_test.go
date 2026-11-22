@@ -208,6 +208,67 @@ func TestNativeRequestFlagsAndTrailingExtraLength(t *testing.T) {
 	}
 }
 
+func TestParseRequestCopiesFixedFieldsAndExtraData(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		length uint32
+	}{
+		{name: "legacy", length: 0},
+		{name: "native 2128", length: 2128},
+		{name: "native 2136", length: 2136},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixedLength := 1824
+			if test.length != 0 {
+				fixedLength = int(test.length)
+			}
+			packet := make([]byte, fixedLength+3)
+			binary.LittleEndian.PutUint32(packet[0:4], test.length)
+			binary.LittleEndian.PutUint32(packet[4:8], WINBINDD_PING)
+			binary.LittleEndian.PutUint32(packet[8:12], 17)
+			binary.LittleEndian.PutUint32(packet[12:16], 42)
+			binary.LittleEndian.PutUint32(packet[16:20], 23)
+			binary.LittleEndian.PutUint32(packet[20:24], 3)
+			packet[24], packet[280], packet[536], packet[800] = 1, 2, 3, 4
+			binary.LittleEndian.PutUint32(packet[792:796], 123)
+			binary.LittleEndian.PutUint32(packet[796:800], 456)
+			expectedFlags := uint32(23)
+			dataOffset, extraOffset, native := NativeRequestLayout(test.length)
+			if native {
+				expectedFlags = 3
+				binary.LittleEndian.PutUint32(packet[extraOffset:], 3)
+			}
+			copy(packet[fixedLength:], []byte{0, 0x80, 0xff})
+
+			request, err := ParseRequest(packet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if request.Length != test.length || request.Cmd != WINBINDD_PING || request.OrigCmd != 17 ||
+				request.Pid != 42 || request.Flags != expectedFlags ||
+				request.Domain[0] != 1 || request.Agent[0] != 2 || request.AgentExtra[0] != 3 ||
+				request.UID != 123 || request.GID != 456 || request.Data[0] != 4 ||
+				!bytes.Equal(request.ExtraData, []byte{0, 0x80, 0xff}) {
+				t.Fatalf("unexpected decoded request: %+v", request)
+			}
+			if native && !bytes.Equal(request.CommandData, packet[dataOffset:extraOffset]) {
+				t.Fatal("native command data differs from input")
+			}
+			packet[24], packet[280], packet[536], packet[800], packet[fixedLength+1] = 0, 0, 0, 0, 0
+			if native {
+				packet[dataOffset] ^= 0xff
+				if bytes.Equal(request.CommandData, packet[dataOffset:extraOffset]) {
+					t.Fatal("command data retained caller-owned input")
+				}
+			}
+			if request.Domain[0] != 1 || request.Agent[0] != 2 || request.AgentExtra[0] != 3 ||
+				request.Data[0] != 4 || request.ExtraData[1] != 0x80 {
+				t.Fatal("request retained caller-owned input")
+			}
+		})
+	}
+}
+
 func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte{})
 	f.Add(make([]byte, 1824))
@@ -246,6 +307,36 @@ func FuzzResponseSerialization(f *testing.F) {
 	})
 }
 
+func TestResponseSerializationWireLengthOverride(t *testing.T) {
+	for _, override := range []uint32{0, 123} {
+		response := &WinbinddResponse{
+			Result:             WINBINDD_ERROR,
+			WireLengthOverride: override,
+			ExtraData:          []byte{0, 0x80, 0xff},
+		}
+		response.Data[0] = 0xfe
+		wire, err := response.Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		const actualLength = 4011
+		wantLength := uint32(actualLength)
+		if override != 0 {
+			wantLength = override
+		}
+		if len(wire) != actualLength || response.Length != actualLength || binary.LittleEndian.Uint32(wire[:4]) != wantLength ||
+			binary.LittleEndian.Uint32(wire[4:8]) != WINBINDD_ERROR ||
+			!bytes.Equal(wire[8:4008], response.Data[:]) ||
+			!bytes.Equal(wire[4008:], response.ExtraData) {
+			t.Fatal("response wire layout does not match the requested override")
+		}
+		response.Data[0], response.ExtraData[1] = 0, 0
+		if wire[8] != 0xfe || wire[4009] != 0x80 {
+			t.Fatal("response wire aliases caller data")
+		}
+	}
+}
+
 func TestParseRequestRejectsTruncationAndForgedExtraLength(t *testing.T) {
 	for _, size := range []int{24, 280, 800, 1823} {
 		if _, err := ParseRequest(make([]byte, size)); err == nil {
@@ -261,22 +352,29 @@ func TestParseRequestRejectsTruncationAndForgedExtraLength(t *testing.T) {
 	}
 }
 
+func writeRequestUint32(t *testing.T, buf *bytes.Buffer, value uint32) {
+	t.Helper()
+	if err := binary.Write(buf, binary.LittleEndian, value); err != nil {
+		t.Fatalf("write request fixture: %v", err)
+	}
+}
+
 func TestParseRequestDecodesGetPwUidFromNSSWinbindOverlay(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETPWUID))
-	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETPWUID))
-	binary.Write(buf, binary.LittleEndian, uint32(1))
-	binary.Write(buf, binary.LittleEndian, uint32(0x00020000))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(WINBINDD_GETPWUID))
+	writeRequestUint32(t, buf, uint32(WINBINDD_GETPWUID))
+	writeRequestUint32(t, buf, uint32(1))
+	writeRequestUint32(t, buf, uint32(0x00020000))
+	writeRequestUint32(t, buf, uint32(0))
 	buf.Write(make([]byte, 256))
 	agent := make([]byte, 256)
 	SetString(agent, "nss_winbind")
 	binary.LittleEndian.PutUint32(agent[32:36], 5018)
 	buf.Write(agent)
 	buf.Write(make([]byte, 256))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
 	buf.Write(make([]byte, 1024))
 
 	req, err := ParseRequest(buf.Bytes())
@@ -290,20 +388,20 @@ func TestParseRequestDecodesGetPwUidFromNSSWinbindOverlay(t *testing.T) {
 
 func TestParseRequestDecodesGetGrGidFromNSSWinbindOverlay(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETGRGID))
-	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETGRGID))
-	binary.Write(buf, binary.LittleEndian, uint32(1))
-	binary.Write(buf, binary.LittleEndian, uint32(0x00020000))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(WINBINDD_GETGRGID))
+	writeRequestUint32(t, buf, uint32(WINBINDD_GETGRGID))
+	writeRequestUint32(t, buf, uint32(1))
+	writeRequestUint32(t, buf, uint32(0x00020000))
+	writeRequestUint32(t, buf, uint32(0))
 	buf.Write(make([]byte, 256))
 	agent := make([]byte, 256)
 	SetString(agent, "nss_winbind")
 	binary.LittleEndian.PutUint32(agent[32:36], 5032)
 	buf.Write(agent)
 	buf.Write(make([]byte, 256))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
 	buf.Write(make([]byte, 1024))
 
 	req, err := ParseRequest(buf.Bytes())
@@ -317,17 +415,17 @@ func TestParseRequestDecodesGetGrGidFromNSSWinbindOverlay(t *testing.T) {
 
 func TestParseRequestKeepsCanonicalGetGrGidWhenOverlayEmpty(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETGRGID))
-	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETGRGID))
-	binary.Write(buf, binary.LittleEndian, uint32(1))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(WINBINDD_GETGRGID))
+	writeRequestUint32(t, buf, uint32(WINBINDD_GETGRGID))
+	writeRequestUint32(t, buf, uint32(1))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
 	buf.Write(make([]byte, 256))
 	buf.Write(make([]byte, 256))
 	buf.Write(make([]byte, 256))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(4001))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(4001))
 	buf.Write(make([]byte, 1024))
 
 	req, err := ParseRequest(buf.Bytes())
@@ -341,17 +439,17 @@ func TestParseRequestKeepsCanonicalGetGrGidWhenOverlayEmpty(t *testing.T) {
 
 func TestParseRequestKeepsCanonicalGetPwUidWhenOverlayEmpty(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETPWUID))
-	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETPWUID))
-	binary.Write(buf, binary.LittleEndian, uint32(1))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(WINBINDD_GETPWUID))
+	writeRequestUint32(t, buf, uint32(WINBINDD_GETPWUID))
+	writeRequestUint32(t, buf, uint32(1))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
 	buf.Write(make([]byte, 256))
 	buf.Write(make([]byte, 256))
 	buf.Write(make([]byte, 256))
-	binary.Write(buf, binary.LittleEndian, uint32(2001))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
+	writeRequestUint32(t, buf, uint32(2001))
+	writeRequestUint32(t, buf, uint32(0))
 	buf.Write(make([]byte, 1024))
 
 	req, err := ParseRequest(buf.Bytes())
@@ -365,20 +463,20 @@ func TestParseRequestKeepsCanonicalGetPwUidWhenOverlayEmpty(t *testing.T) {
 
 func TestParseRequestDecodesGetGrGidFrom2136NSSLayoutCommandData(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
-	binary.Write(buf, binary.LittleEndian, uint32(2136))
-	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETGRGID))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(492099))
-	binary.Write(buf, binary.LittleEndian, uint32(0x00020000))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
+	writeRequestUint32(t, buf, uint32(2136))
+	writeRequestUint32(t, buf, uint32(WINBINDD_GETGRGID))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(492099))
+	writeRequestUint32(t, buf, uint32(0x00020000))
+	writeRequestUint32(t, buf, uint32(0))
 	buf.Write(make([]byte, 256))
 	agent := make([]byte, 256)
 	SetString(agent, "nss_winbind")
 	binary.LittleEndian.PutUint32(agent[40:44], 5032)
 	buf.Write(agent)
 	buf.Write(make([]byte, 256))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
 	buf.Write(make([]byte, 1024))
 	buf.Write(make([]byte, 312))
 
@@ -393,20 +491,20 @@ func TestParseRequestDecodesGetGrGidFrom2136NSSLayoutCommandData(t *testing.T) {
 
 func TestParseRequestDecodesGetPwUidFrom2136NSSLayoutCommandData(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
-	binary.Write(buf, binary.LittleEndian, uint32(2136))
-	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETPWUID))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(492099))
-	binary.Write(buf, binary.LittleEndian, uint32(0x00020000))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
+	writeRequestUint32(t, buf, uint32(2136))
+	writeRequestUint32(t, buf, uint32(WINBINDD_GETPWUID))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(492099))
+	writeRequestUint32(t, buf, uint32(0x00020000))
+	writeRequestUint32(t, buf, uint32(0))
 	buf.Write(make([]byte, 256))
 	agent := make([]byte, 256)
 	SetString(agent, "nss_winbind")
 	binary.LittleEndian.PutUint32(agent[40:44], 5018)
 	buf.Write(agent)
 	buf.Write(make([]byte, 256))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-	binary.Write(buf, binary.LittleEndian, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
+	writeRequestUint32(t, buf, uint32(0))
 	buf.Write(make([]byte, 1024))
 	buf.Write(make([]byte, 312))
 

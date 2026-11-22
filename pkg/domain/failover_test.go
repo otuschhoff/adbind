@@ -142,6 +142,18 @@ func newFailoverDomain() (*Domain, error) {
 	return d, err
 }
 
+func requireFailoverDomain(t *testing.T) *Domain {
+	t.Helper()
+	d, err := newFailoverDomain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d == nil {
+		t.Fatal("failover domain constructor returned nil")
+	}
+	return d
+}
+
 func TestLDAPFailoverCanceledBeforeAdmission(t *testing.T) {
 	t.Parallel()
 	d := setupFailoverCancellationDomain(t)
@@ -400,7 +412,7 @@ func (e errString) Error() string {
 }
 
 func TestPreferredLDAPReadDoesNotFanOut(t *testing.T) {
-	d, _ := newFailoverDomain()
+	d := requireFailoverDomain(t)
 	for index := 0; index < 8; index++ {
 		d.dcClients[fmt.Sprintf("dc%d.test", index)] = &ldapclient.ADClient{}
 	}
@@ -412,7 +424,7 @@ func TestPreferredLDAPReadDoesNotFanOut(t *testing.T) {
 }
 
 func TestLDAPFailoverHasTwoAttemptLimitAndRetainsCauses(t *testing.T) {
-	d, _ := newFailoverDomain()
+	d := requireFailoverDomain(t)
 	for index := 0; index < 8; index++ {
 		d.dcClients[fmt.Sprintf("dc%d.test", index)] = &ldapclient.ADClient{}
 	}
@@ -427,7 +439,7 @@ func TestLDAPFailoverHasTwoAttemptLimitAndRetainsCauses(t *testing.T) {
 
 func TestSemanticLDAPFailuresDoNotRetry(t *testing.T) {
 	for _, code := range []uint16{ldap.LDAPResultInvalidCredentials, ldap.LDAPResultNoSuchObject, ldap.LDAPResultInsufficientAccessRights} {
-		d, _ := newFailoverDomain()
+		d := requireFailoverDomain(t)
 		d.dcClients["dc1.test"] = &ldapclient.ADClient{}
 		d.dcClients["dc2.test"] = &ldapclient.ADClient{}
 		var calls atomic.Int32
@@ -440,7 +452,7 @@ func TestSemanticLDAPFailuresDoNotRetry(t *testing.T) {
 }
 
 func TestCoalescedLDAPSetupAndLateTopologyReplacement(t *testing.T) {
-	d, _ := newFailoverDomain()
+	d := requireFailoverDomain(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var calls atomic.Int32
@@ -487,7 +499,7 @@ func TestCoalescedLDAPSetupAndLateTopologyReplacement(t *testing.T) {
 }
 
 func TestLDAPEndpointReplacementPreservesWorkingClientOnFailure(t *testing.T) {
-	d, _ := newFailoverDomain()
+	d := requireFailoverDomain(t)
 	previous := &ldapclient.ADClient{}
 	d.dcClients["dc.test"] = previous
 	d.ldapEndpoints = map[string]string{"dc.test": "127.0.0.1"}
@@ -511,7 +523,7 @@ func TestLDAPEndpointReplacementPreservesWorkingClientOnFailure(t *testing.T) {
 }
 
 func TestLDAPBorrowSurvivesRetirementAndReleasesOnce(t *testing.T) {
-	d, _ := newFailoverDomain()
+	d := requireFailoverDomain(t)
 	client := &ldapclient.ADClient{}
 	d.dcClients["dc.test"] = client
 	release, ok := d.borrowLDAPClient(ldapClientCandidate{fqdn: "dc.test", client: client})
@@ -533,7 +545,7 @@ func TestLDAPBorrowSurvivesRetirementAndReleasesOnce(t *testing.T) {
 }
 
 func TestPrivateGenerationRouterDoesNotAdoptUnvalidatedTopology(t *testing.T) {
-	d, _ := newFailoverDomain()
+	d := requireFailoverDomain(t)
 	router := d.router
 	router.UpdateDomainSRV([]*net.SRV{{Target: "dc.old.test.", Port: 389}}, func(string) ([]string, error) { return []string{"127.0.0.1"}, nil })
 	d.router = router.Fork()
@@ -551,7 +563,7 @@ func TestPrivateGenerationRouterDoesNotAdoptUnvalidatedTopology(t *testing.T) {
 
 func TestPendingBindCannotPublishAfterTopologyChangeOrStop(t *testing.T) {
 	for _, stopDomain := range []bool{false, true} {
-		d, _ := newFailoverDomain()
+		d := requireFailoverDomain(t)
 		entered := make(chan struct{})
 		release := make(chan struct{})
 		d.newLDAPClient = func(ctx context.Context, _ ldapclient.Config) (*ldapclient.ADClient, error) {
@@ -607,7 +619,7 @@ func TestDirectoryDialerUsesSnapshotAddress(t *testing.T) {
 
 func TestPasswordAuthenticationIsSingleAttempt(t *testing.T) {
 	for _, cause := range []error{ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("invalid")), syscall.ECONNRESET} {
-		d, _ := newFailoverDomain()
+		d := requireFailoverDomain(t)
 		d.dcClients["dc1.test"] = &ldapclient.ADClient{}
 		d.dcClients["dc2.test"] = &ldapclient.ADClient{}
 		var calls atomic.Int32
@@ -622,7 +634,7 @@ func TestPasswordAuthenticationIsSingleAttempt(t *testing.T) {
 }
 
 func TestDisablingHedgeKeepsSequentialFailover(t *testing.T) {
-	d, _ := newFailoverDomain()
+	d := requireFailoverDomain(t)
 	d.cfg.DisableLDAPReadHedge = true
 	first, second := &ldapclient.ADClient{}, &ldapclient.ADClient{}
 	d.dcClients["dc1.test"], d.dcClients["dc2.test"] = first, second
@@ -646,7 +658,7 @@ func TestConfiguredHedgeRollbackDoesNotStartDelayedAttempt(t *testing.T) {
 	if !enabled || !cfg.DisableLDAPReadHedge {
 		t.Fatal("hedge rollback not propagated")
 	}
-	d, _ := newFailoverDomain()
+	d := requireFailoverDomain(t)
 	d.cfg = cfg
 	d.dcClients["dc1.test"] = &ldapclient.ADClient{}
 	d.dcClients["dc2.test"] = &ldapclient.ADClient{}
@@ -664,7 +676,7 @@ func TestConfiguredHedgeRollbackDoesNotStartDelayedAttempt(t *testing.T) {
 }
 
 func TestRecoveryRemainsEnabledWithHealthySurvivor(t *testing.T) {
-	d, _ := newFailoverDomain()
+	d := requireFailoverDomain(t)
 	good, _ := d.router.BeginAttempt("good.test", dcrouter.DCRoleLDAP)
 	d.router.FinishAttempt(good, nil)
 	bad, _ := d.router.BeginAttempt("bad.test", dcrouter.DCRoleLDAP)

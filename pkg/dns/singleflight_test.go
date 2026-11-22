@@ -26,6 +26,9 @@ func scriptedWireServer(t *testing.T, respond func(dnsmessage.Question) *dnsmess
 		for {
 			count, peer, err := conn.ReadFrom(buffer)
 			if err != nil {
+				if !errors.Is(err, net.ErrClosed) {
+					t.Errorf("read DNS fixture request: %v", err)
+				}
 				return
 			}
 			var request dnsmessage.Message
@@ -41,12 +44,22 @@ func scriptedWireServer(t *testing.T, respond func(dnsmessage.Question) *dnsmess
 			response.Header.Response = true
 			response.Questions = request.Questions
 			packet, err := response.Pack()
-			if err == nil {
-				conn.WriteTo(packet, peer)
+			if err != nil {
+				t.Errorf("pack DNS fixture response: %v", err)
+				return
+			}
+			if _, err := conn.WriteTo(packet, peer); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Errorf("write DNS fixture response: %v", err)
+				return
 			}
 		}
 	}()
-	t.Cleanup(func() { conn.Close(); <-done })
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+		<-done
+	})
 	return conn.LocalAddr().String(), &calls
 }
 
@@ -213,6 +226,9 @@ func singleflightDNSServer(t *testing.T) (string, *atomic.Int64) {
 		for {
 			count, peer, err := conn.ReadFrom(buffer)
 			if err != nil {
+				if !errors.Is(err, net.ErrClosed) {
+					t.Errorf("read DNS fixture request: %v", err)
+				}
 				return
 			}
 			var request dnsmessage.Message
@@ -230,12 +246,22 @@ func singleflightDNSServer(t *testing.T) (string, *atomic.Int64) {
 				response.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: question.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 10}}}}
 			}
 			data, err := response.Pack()
-			if err == nil {
-				conn.WriteTo(data, peer)
+			if err != nil {
+				t.Errorf("pack DNS fixture response: %v", err)
+				return
+			}
+			if _, err := conn.WriteTo(data, peer); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Errorf("write DNS fixture response: %v", err)
+				return
 			}
 		}
 	}()
-	t.Cleanup(func() { conn.Close(); <-done })
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+		<-done
+	})
 	return conn.LocalAddr().String(), &queries
 }
 
