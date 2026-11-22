@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
 type searchFunc func(*ldap.SearchRequest) (*ldap.SearchResult, error)
@@ -165,6 +167,77 @@ func TestNetBIOSPartitionsFailures(t *testing.T) {
 	}), "")
 	if _, err := d.GetNetBIOSName(); !errors.Is(err, cause) {
 		t.Fatalf("partitions lost cause: %v", err)
+	}
+}
+
+func TestMetadataPreservesMappingErrors(t *testing.T) {
+	t.Parallel()
+	validRoot := ldap.NewEntry("", map[string][]string{
+		"defaultNamingContext":       {"DC=test"},
+		"configurationNamingContext": {"CN=Configuration,DC=test"},
+	})
+	emptyEntry := ldap.NewEntry("", nil)
+	for _, tc := range []struct {
+		name, attribute string
+		kind            error
+		query           func(*DomainInfo) (string, error)
+		entries         []*ldap.Entry
+	}{
+		{
+			name: "default context", attribute: "defaultNamingContext", kind: ldapattr.ErrMissingMapping,
+			query: (*DomainInfo).GetNetBIOSName, entries: []*ldap.Entry{emptyEntry},
+		},
+		{
+			name: "configuration context", attribute: "configurationNamingContext", kind: ldapattr.ErrMissingMapping,
+			query: (*DomainInfo).GetNetBIOSName, entries: []*ldap.Entry{
+				ldap.NewEntry("", map[string][]string{"defaultNamingContext": {"DC=test"}}),
+			},
+		},
+		{
+			name: "missing cross reference", attribute: "crossRef", kind: ldapattr.ErrIdentityNotFound,
+			query: (*DomainInfo).GetNetBIOSName, entries: []*ldap.Entry{validRoot, nil},
+		},
+		{
+			name: "missing netbios name", attribute: "nETBIOSName", kind: ldapattr.ErrMissingMapping,
+			query: (*DomainInfo).GetNetBIOSName, entries: []*ldap.Entry{validRoot, emptyEntry},
+		},
+		{
+			name: "missing guid entry", attribute: "objectGUID", kind: ldapattr.ErrIdentityNotFound,
+			query: func(d *DomainInfo) (string, error) { return d.GetDomainGUID("") }, entries: []*ldap.Entry{nil},
+		},
+		{
+			name: "missing guid attribute", attribute: "objectGUID", kind: ldapattr.ErrMissingMapping,
+			query: func(d *DomainInfo) (string, error) { return d.GetDomainGUID("") }, entries: []*ldap.Entry{emptyEntry},
+		},
+		{
+			name: "forest context", attribute: "rootDomainNamingContext", kind: ldapattr.ErrMissingMapping,
+			query: (*DomainInfo).GetForestName, entries: []*ldap.Entry{emptyEntry},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var calls int
+			d := NewDomainInfo(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				if calls >= len(tc.entries) {
+					t.Fatal("unexpected LDAP search")
+				}
+				entry := tc.entries[calls]
+				calls++
+				if entry == nil {
+					return &ldap.SearchResult{}, nil
+				}
+				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}}, nil
+			}), "DC=test")
+			value, err := tc.query(d)
+			if value != "" || calls != len(tc.entries) || !errors.Is(err, tc.kind) {
+				t.Fatalf("got value %q, %d searches, error %v; want no value, %d searches, cause %v",
+					value, calls, err, len(tc.entries), tc.kind)
+			}
+			mapping, ok := errors.AsType[*ldapattr.MappingError](err)
+			if !ok || mapping.Attribute != tc.attribute {
+				t.Fatalf("mapping error = %v; want attribute %q", mapping, tc.attribute)
+			}
+		})
 	}
 }
 
