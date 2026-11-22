@@ -168,9 +168,9 @@ func TestW20ManualLifecycle(t *testing.T) {
 			t.Fatal(connectErr)
 		}
 		_, existing, preflightErr := remote.Preflight(ctx, p)
-		remote.conn.Close()
-		if preflightErr != nil || existing != nil {
-			t.Fatal("account B must be absent before continuing; no mutation permitted", preflightErr)
+		closeRemoteErr := remote.conn.Close()
+		if preflightErr != nil || closeRemoteErr != nil || existing != nil {
+			t.Fatal("account B must be absent before continuing; no mutation permitted", preflightErr, closeRemoteErr)
 		}
 		created = result(prior, "published")
 		report.Cases = append(report.Cases, nativeCase{Name: "retained-published-account-a", Result: created})
@@ -216,11 +216,11 @@ func TestW20ManualLifecycle(t *testing.T) {
 		t.Fatal(errors.Join(err, store.Close()))
 	}
 	refused, refuseErr := (Lifecycle{Remote: remote, Store: failedPublication{Store: store}}).Run(ctx, p, b)
-	remote.conn.Close()
+	closeRemoteErr := remote.conn.Close()
 	closeErr := store.Close()
 	report.Cases = append(report.Cases, nativeCase{Name: "client-publication-refusal-b", Result: refused})
-	if !errors.Is(refuseErr, ErrRecoveryRequired) || refused.Status != "recovery_required" || closeErr != nil {
-		t.Fatal("client publication refusal did not retain explicit recovery", refuseErr, closeErr)
+	if !errors.Is(refuseErr, ErrRecoveryRequired) || refused.Status != "recovery_required" || closeRemoteErr != nil || closeErr != nil {
+		t.Fatal("client publication refusal did not retain explicit recovery", refuseErr, closeRemoteErr, closeErr)
 	}
 	b.Resume = refused.OperationID
 	b.Account, b.OU, b.Keytab = "", "", ""

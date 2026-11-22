@@ -27,7 +27,7 @@ func TestNativeIncompleteDedicatedStatus(t *testing.T) {
 			}
 			p, err := BuildPlan(o, "HOST")
 			if err != nil {
-				s.Close()
+				closeProvisioningFixture(t, s)
 				t.Fatal(err)
 			}
 			f, _ := newFixture(t)
@@ -36,7 +36,7 @@ func TestNativeIncompleteDedicatedStatus(t *testing.T) {
 				Stage: stage, Plan: p, Host: f.host, Generation: 1, NewObject: true,
 			}
 			if beginErr := s.Begin(t.Context(), r); beginErr != nil {
-				s.Close()
+				closeProvisioningFixture(t, s)
 				t.Fatal(beginErr)
 			}
 			if closeStoreErr := s.Close(); closeStoreErr != nil {
@@ -72,20 +72,20 @@ func TestNativeStatusRefusesUnsafeOrMissingLock(t *testing.T) {
 	}
 	opts := StatusOptions{OwnershipRecord: filepath.Join(root, "ownership.json")}
 	if _, inspectErr := InspectWindows(t.Context(), opts); inspectErr == nil {
-		dir.Close()
+		closeProvisioningFixture(t, dir)
 		t.Fatal("inspection invented an absent lifecycle lock")
 	}
 	if _, statLockErr := os.Stat(filepath.Join(root, "w20-lock")); !errors.Is(statLockErr, os.ErrNotExist) {
-		dir.Close()
+		closeProvisioningFixture(t, dir)
 		t.Fatal("inspection created a lifecycle lock", statLockErr)
 	}
 	file, err := dir.OpenFile("w20-lock", true, false)
 	if err != nil {
-		dir.Close()
+		closeProvisioningFixture(t, dir)
 		t.Fatal(err)
 	}
 	if err := file.Close(); err != nil {
-		dir.Close()
+		closeProvisioningFixture(t, dir)
 		t.Fatal(err)
 	}
 	if err := dir.Close(); err != nil {

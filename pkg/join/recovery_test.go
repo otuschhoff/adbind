@@ -64,7 +64,10 @@ func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {
 		ObjectGUID: "04030201-0605-0807-090a-0b0c0d0e0f10", FQDN: "host1.example.com", KVNO: 263,
 	}
 	body, err := json.Marshal(identity)
-	if err != nil || tx.stage("candidate.identity.json", body) != nil {
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.stage("candidate.identity.json", body); err != nil {
 		t.Fatal(err)
 	}
 	tx.record.KVNO, tx.record.KVNOConfirmed = 263, true
@@ -148,7 +151,9 @@ func TestRecoveryFaultEveryVerificationAndPublicationStage(t *testing.T) {
 				t.Fatal("partial publication admitted a machine runtime")
 			}
 			if second, secondErr := beginJoinTransaction(t.Context(), "join", tx.record.Principal, tx.record.Keytab, tx.record.Krb5Conf); secondErr == nil {
-				second.finish()
+				if finishErr := second.finish(); finishErr != nil {
+					t.Error(finishErr)
+				}
 				t.Fatal("unresolved recovery allowed another destructive operation")
 			}
 		})
@@ -189,20 +194,28 @@ func TestRecoveryRefusesWritableStickyDirectParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if tx, err := beginJoinTransaction(t.Context(), "join", "HOST1$@EXAMPLE.COM", filepath.Join(dir, "machine.keytab"), ""); err == nil {
-		tx.finish()
+		if finishErr := tx.finish(); finishErr != nil {
+			t.Error(finishErr)
+		}
 		t.Fatal("shared writable parent allowed precreated credential destination ownership")
 	}
 }
 
 func TestRecoveryExclusiveSharedDestinationsAndOutsideChange(t *testing.T) {
 	tx, original := recoveryFixture(t)
-	defer tx.finish()
+	defer func() {
+		if finishErr := tx.finish(); finishErr != nil {
+			t.Error(finishErr)
+		}
+	}()
 	for _, paths := range [][2]string{
 		{tx.record.Keytab, tx.record.Krb5Conf},
 		{filepath.Join(filepath.Dir(tx.record.Keytab), "another.keytab"), tx.record.Krb5Conf},
 	} {
 		if second, err := beginJoinTransaction(t.Context(), "join", tx.record.Principal, paths[0], paths[1]); err == nil {
-			second.finish()
+			if finishErr := second.finish(); finishErr != nil {
+				t.Error(finishErr)
+			}
 			t.Fatal("shared active artifact had two owners")
 		}
 	}
@@ -216,7 +229,11 @@ func TestRecoveryExclusiveSharedDestinationsAndOutsideChange(t *testing.T) {
 
 func TestRecoveryProvisionalKeysSurviveUnknownKVNOWithoutPasswordEscrow(t *testing.T) {
 	tx, _ := recoveryFixture(t)
-	defer tx.finish()
+	defer func() {
+		if finishErr := tx.finish(); finishErr != nil {
+			t.Error(finishErr)
+		}
+	}()
 	opts := &resolvedOptions{
 		KeytabPath: tx.record.Keytab, Realm: "EXAMPLE.COM", FQDN: "host1.example.com",
 		ComputerPassword: "new fixture secret", KeytabPrincipals: []string{"HOST1$", "host/host1.example.com"},

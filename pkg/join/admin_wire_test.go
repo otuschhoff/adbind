@@ -85,7 +85,11 @@ func TestAdminVerifiedTLSWritableMetadataAndNoSecretDowngrade(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			}()
 			base, name, err := discoverDomainMetadata(conn, "example.com")
 			if (err == nil) != (kind == "writable") {
 				t.Fatal("read-only/unknown/foreign/ambiguous metadata was accepted", kind, err)

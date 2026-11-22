@@ -113,6 +113,18 @@ Linux-specific. Affected-package normal and race tests and vet pass; Windows
 tests cross-compile but were not executed natively. No production behavior or
 live AD operations changed. The wider lint backlog and baseline DNS contract
 failure remain open.
+The provisioning fixture cleanup removes **35 Linux and 38 Windows source
+analyzer occurrences**, short of the requested approximately 200. Linux
+reductions comprise 23 `errcheck`, 11 `gosec` G104 and one `nilaway`; Windows
+reductions comprise 21 `errcheck` and 17 G104. Analyzer and platform reports
+overlap and are not independent defect counts. Ownership, recovery, protected
+bind and Windows provisioning fixtures now report selected setup and cleanup
+errors without hiding them behind expected operation failures. Source totals
+fall from 4,722 to 4,687 on Linux and from 3,964 to 3,926 on Windows; variable
+`gomoddirectives` reports are excluded. No per-file analyzer count increased.
+Affected-package normal and race tests and vet pass; Windows tests compile but
+were not run natively. No live AD operations were performed. The wider lint
+backlog and baseline DNS contract failure remain open.
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
