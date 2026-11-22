@@ -1,3 +1,4 @@
+// Package sitemanager exposes domain controller routing and site preferences.
 package sitemanager
 
 import "github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -14,12 +15,19 @@ func GetDomainSite(dnsDomain string) string {
 
 // UpdateRouterSite discovers site-scoped DCs and adds them to the router.
 // The site is determined by the domain's site preference.
-func UpdateRouterSite(dnsDomain string, router *dcrouter.Router, resolveDCIPs func(string) ([]string, error), getDNSServersForName func(string) []string) {
+// The resolver callbacks are retained for compatibility and are not called.
+func UpdateRouterSite(
+	dnsDomain string,
+	router *dcrouter.Router,
+	_ func(string) ([]string, error),
+	_ func(string) []string,
+) {
 	dcrouter.UpdateRouterSite(dnsDomain, router)
 }
 
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
-func SetDomainSitePreference(domain string, site string, defaultDNSServers []string, getDNSServersForName func(string) []string) {
+// The DNS server list and resolver callback are ignored.
+func SetDomainSitePreference(domain string, site string, _ []string, _ func(string) []string) {
 	dcrouter.SetDomainSitePreference(domain, site)
 }
 
@@ -29,7 +37,8 @@ func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP 
 }
 
 // UpdateSiteDNSServersFromSRV discovers DNS servers for a site and caches them.
-func UpdateSiteDNSServersFromSRV(dnsDomain string, site string, defaultDNSServers []string, getDNSServersForName func(string) []string) {
+// The DNS server list and resolver callback are ignored.
+func UpdateSiteDNSServersFromSRV(dnsDomain string, site string, _ []string, _ func(string) []string) {
 	dcrouter.UpdateSiteDNSServersFromSRV(dnsDomain, site)
 }
 
