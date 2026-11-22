@@ -20,6 +20,8 @@ type nativeLifecycleManager struct {
 	owner  string
 }
 
+// OpenLifecycleManager connects to the host system bus and subscribes to
+// systemd job completion signals before returning. The caller must close it.
 func OpenLifecycleManager(ctx context.Context) (LifecycleManager, error) {
 	return openLifecycleBus(ctx, "/run/dbus/system_bus_socket")
 }

@@ -13,12 +13,16 @@ import (
 )
 
 var (
-	ErrCorrupt     = errors.New("persisted cache record is corrupt")
+	// ErrCorrupt identifies failures to decode a persisted JSON value.
+	ErrCorrupt = errors.New("persisted cache record is corrupt")
+	// ErrUnavailable indicates that an operation requiring persistence has no usable store or bucket.
 	ErrUnavailable = errors.New("cache persistence unavailable")
 )
 
+// Area identifies the cache subsystem used to group persistence failures.
 type Area uint8
 
+// These areas classify cache data and store maintenance in diagnostics.
 const (
 	UnknownArea Area = iota
 	DNSSRV
@@ -31,8 +35,10 @@ const (
 	areaCount
 )
 
+// Operation identifies the kind of work that failed in a cache area.
 type Operation uint8
 
+// These operations classify failures without exposing cache keys or values.
 const (
 	UnknownOperation Operation = iota
 	Read
@@ -54,6 +60,7 @@ var (
 
 const warningInterval = time.Minute
 
+// FailureSnapshot counts process-lifetime failures for one area, operation, and error code.
 type FailureSnapshot struct {
 	Area      string `json:"area"`
 	Operation string `json:"operation"`
@@ -61,6 +68,7 @@ type FailureSnapshot struct {
 	Failures  uint64 `json:"failures"`
 }
 
+// HealthSnapshot reports whether the global store is configured and lists nonzero historical failure counts.
 type HealthSnapshot struct {
 	Enabled  bool              `json:"enabled"`
 	Failures []FailureSnapshot `json:"failures"`

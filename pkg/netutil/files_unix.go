@@ -87,6 +87,9 @@ func openRootPrivateInput(path string) (*os.File, error) {
 	return file, nil
 }
 
+// ValidateRootControlledParents requires an absolute path whose ancestors
+// are real, root-owned directories. Group- or other-writable directories
+// must have the sticky bit set. It does not check the file itself.
 func ValidateRootControlledParents(path string) error {
 	if err := ValidateOwnedParents(path); err != nil {
 		return err
@@ -130,6 +133,9 @@ func openRegularInput(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 }
 
+// OpenPrivateInput opens a single-link regular file owned by the effective
+// user, rejects a final symlink or any group or other permission bits, and
+// leaves closing the read-only file to the caller.
 func OpenPrivateInput(path string) (*os.File, error) {
 	return keytab.OpenPrivateInput(path)
 }

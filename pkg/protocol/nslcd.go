@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 )
 
+// NSLCDVersion selects the accepted nss-pam-ldapd wire format. The remaining
+// constants define framing bounds and result and netgroup markers.
 const (
 	NSLCDVersion        = 2
 	NSLCDHeaderSize     = 8
@@ -37,7 +39,10 @@ var nslcdProfiles = []NSLCDProfile{
 	{"debian12-i386", "i386", "0.9.12-4"},
 }
 
+// NSLCDProfiles returns a copy of the registered nss-pam-ldapd client profiles.
 func NSLCDProfiles() []NSLCDProfile { return append([]NSLCDProfile(nil), nslcdProfiles...) }
+
+// NSLCDProfileByID selects a registered client build by exact ID.
 func NSLCDProfileByID(id string) (NSLCDProfile, error) {
 	for _, profile := range nslcdProfiles {
 		if profile.id == id {
@@ -46,9 +51,15 @@ func NSLCDProfileByID(id string) (NSLCDProfile, error) {
 	}
 	return NSLCDProfile{}, fmt.Errorf("unknown nslcd profile %q", id)
 }
-func (p NSLCDProfile) ID() string        { return p.id }
+
+// ID returns the registry key for the pinned client build.
+func (p NSLCDProfile) ID() string { return p.id }
+
+// ClientABI returns the client architecture, independent of wire byte order.
 func (p NSLCDProfile) ClientABI() string { return p.clientABI }
-func (p NSLCDProfile) Version() string   { return p.version }
+
+// Version returns the pinned nss-pam-ldapd package version, not the wire version.
+func (p NSLCDProfile) Version() string { return p.version }
 
 var nslcdCommands = map[uint32]string{
 	0x00080001: "PASSWD_BYNAME", 0x00080002: "PASSWD_BYUID", 0x00080008: "PASSWD_ALL",
@@ -59,11 +70,13 @@ var nslcdCommands = map[uint32]string{
 	0x00060001: "NETGROUP_BYNAME",
 }
 
+// Command maps an action code to a name in the implemented NSS query subset.
 func (p NSLCDProfile) Command(action uint32) (string, bool) {
 	name, ok := nslcdCommands[action]
 	return name, ok
 }
 
+// Commands returns the names of recognized query actions in alphabetical order.
 func (p NSLCDProfile) Commands() []string {
 	commands := make([]string, 0, len(nslcdCommands))
 	for _, command := range nslcdCommands {
@@ -73,6 +86,8 @@ func (p NSLCDProfile) Commands() []string {
 	return commands
 }
 
+// NSLCDRequest holds an action code and the query parameters applicable to it.
+// An unrecognized action read from the wire has no decoded parameters.
 type NSLCDRequest struct {
 	Action   uint32
 	Name     string
@@ -81,13 +96,18 @@ type NSLCDRequest struct {
 	Address  netip.Addr
 }
 
+// Clear resets the request and drops its references to query strings.
 func (r *NSLCDRequest) Clear() { *r = NSLCDRequest{} }
 
+// NSLCDValidText accepts UTF-8 query text within the byte limit and without
+// control characters. It also accepts empty strings.
 func NSLCDValidText(text string) bool {
 	return len(text) <= NSLCDMaxString && utf8.ValidString(text) &&
 		!strings.ContainsFunc(text, unicode.IsControl)
 }
 
+// Validate checks that the parameters match a recognized action. The caller
+// must reject unknown actions separately.
 func (r *NSLCDRequest) Validate() error {
 	if r == nil {
 		return errors.New("missing nslcd request")
@@ -110,6 +130,9 @@ func (r *NSLCDRequest) Validate() error {
 	return nil
 }
 
+// ReadRequest checks the network-byte-order header and decodes and validates
+// parameters for recognized actions. For an unknown action it returns after
+// reading only the header.
 func (p NSLCDProfile) ReadRequest(reader io.Reader) (*NSLCDRequest, error) {
 	if registered, err := NSLCDProfileByID(p.id); err != nil || registered != p {
 		return nil, errors.New("invalid nslcd profile")

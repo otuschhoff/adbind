@@ -11,6 +11,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 )
 
+// Limits on membership list length, aggregate projection size, and text bytes.
 const (
 	MaxMembers         = 4096
 	MaxProjectionBytes = 64 << 10

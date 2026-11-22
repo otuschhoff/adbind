@@ -15,6 +15,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+// ProxyUserSession owns a dedicated LDAP connection bound as the proxy user.
+// It is not shared with machine reads and must be closed when no longer used.
 type ProxyUserSession struct {
 	connection *authBindConn
 	host       string
@@ -23,6 +25,9 @@ type ProxyUserSession struct {
 	once       sync.Once
 }
 
+// BindProxyUser opens a separate verified TLS connection to this client's
+// controller and binds as dn. It returns LDAP Unavailable if the protected
+// machine connection is not ready for proxy reads.
 func (c *ADClient) BindProxyUser(ctx context.Context, identity, dn string, password []byte) (*ProxyUserSession, error) {
 	if !c.ProxyReadReady() {
 		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("protected machine generation unavailable"))
@@ -30,13 +35,23 @@ func (c *ADClient) BindProxyUser(ctx context.Context, identity, dn string, passw
 	return BindProxyUser(ctx, Config{Server: c.serverURL, Trust: c.trust, Dialer: c.dialer}, identity, dn, password)
 }
 
-func (s *ProxyUserSession) DC() string       { return s.host }
+// DC returns the host of the controller used for the user bind.
+func (s *ProxyUserSession) DC() string { return s.host }
+
+// Identity returns the caller-supplied identity associated with the session,
+// which need not be the DN sent in the bind.
 func (s *ProxyUserSession) Identity() string { return s.identity }
-func (s *ProxyUserSession) IsMachine() bool  { return false }
+
+// IsMachine reports false because the session is bound as a user.
+func (s *ProxyUserSession) IsMachine() bool { return false }
+
+// Current reports whether the session and its connection are not closing.
+// It does not probe the server.
 func (s *ProxyUserSession) Current() bool {
 	return !s.closed.Load() && !s.connection.IsClosing()
 }
 
+// Close retires the session and closes its connection once.
 func (s *ProxyUserSession) Close() {
 	s.once.Do(func() {
 		s.closed.Store(true)

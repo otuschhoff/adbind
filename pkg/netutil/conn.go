@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// CloseOnCancel schedules closer.Close on context cancellation and ignores its error.
+// The returned function reports whether it prevented the close; otherwise it waits
+// for the close to finish. A successful stop leaves closing to the caller.
 func CloseOnCancel(ctx context.Context, closer io.Closer) func() bool {
 	done := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() { defer close(done); closer.Close() })
@@ -24,6 +27,8 @@ func CloseOnCancel(ctx context.Context, closer io.Closer) func() bool {
 	}
 }
 
+// WriteDeadlineConn serializes writes and sets a fresh write deadline before
+// each one. It leaves the deadline in place on the underlying connection.
 type WriteDeadlineConn struct {
 	net.Conn
 	Timeout time.Duration

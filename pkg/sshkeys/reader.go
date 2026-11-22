@@ -32,10 +32,14 @@ var hostProfile = directoryquery.Profile{
 	},
 }
 
+// ReadUsers reads explicit keys under base through a current protected
+// machine session, excluding computer entries from the user projection.
 func ReadUsers(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
 	return read(ctx, session, base, false)
 }
 
+// ReadHosts reads explicit keys and aliases from computer entries under
+// base through a current protected machine session.
 func ReadHosts(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
 	return read(ctx, session, base, true)
 }

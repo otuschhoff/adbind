@@ -5,12 +5,16 @@ import (
 	"errors"
 )
 
+// StateDirectory holds the host publication lock and private state documents.
+// The size bounds apply to those durable manifest and journal documents.
 const (
 	StateDirectory   = "/var/lib/adbind/automount-sync"
 	MaxManifestBytes = 64 * 1024 * 1024
 	MaxJournalBytes  = 2*MaxManifestBytes + 4096
 )
 
+// Publication errors distinguish uncertain durable state that requires
+// recovery from host lock contention or lost ownership.
 var (
 	ErrRecoveryRequired = errors.New("automount publication requires recovery")
 	ErrPublisherBusy    = errors.New("automount publication host lock is held")
@@ -25,12 +29,16 @@ type PublicationChanges struct {
 	Changed               bool
 }
 
+// PublicationGuard enforces lifecycle and removal constraints for the entire
+// affected set before the publisher proceeds.
 type PublicationGuard interface {
 	CheckPublication(context.Context, PublicationChanges) error
 }
 
+// PublicationGuardFunc adapts a check function to PublicationGuard.
 type PublicationGuardFunc func(context.Context, PublicationChanges) error
 
+// CheckPublication passes the context and affected set to the wrapped check.
 func (f PublicationGuardFunc) CheckPublication(ctx context.Context, c PublicationChanges) error {
 	return f(ctx, c)
 }
@@ -39,12 +47,16 @@ func (f PublicationGuardFunc) CheckPublication(ctx context.Context, c Publicatio
 // helpers or system-manager mutations. Nil selects the native verifier.
 type StagedVerifier func(context.Context, string, []string) error
 
+// PublisherDependencies configures the publication safety checks. Guard is
+// mandatory; nil Systemd and Verify select native inspection and verification.
 type PublisherDependencies struct {
 	Systemd ReadOnlySystemd
 	Guard   PublicationGuard
 	Verify  StagedVerifier
 }
 
+// PublicationState summarizes the committed manifest without exposing its
+// private contents. Pending indicates that a journal still exists.
 type PublicationState struct {
 	Serial                       uint64
 	Hash, PolicyHash, SourceHash [32]byte
@@ -64,6 +76,8 @@ type Manifest struct {
 	Identities                                                  []ArtifactIdentity
 }
 
+// ArtifactIdentity records the device and inode expected at a publication
+// path so that replacement can be detected independently of contents.
 type ArtifactIdentity struct {
 	Path          string
 	Device, Inode uint64
@@ -78,6 +92,8 @@ type publicationJournal struct {
 	Old, New Manifest
 }
 
+// PublicationPlan contains a preflighted change set tied to its publisher and
+// current manifest. Do not mutate Changes before staging the plan.
 type PublicationPlan struct {
 	Changes   PublicationChanges
 	publisher *Publisher
@@ -85,6 +101,8 @@ type PublicationPlan struct {
 	seal      [32]byte
 }
 
+// PublicationTransaction separates exposing files from acknowledging lifecycle
+// success. A journaled change stays pending until commit or completed rollback.
 type PublicationTransaction struct {
 	publisher           *Publisher
 	journal             publicationJournal

@@ -7,8 +7,8 @@ import (
 	"net"
 )
 
-// Query protocols are qualified only on Linux. Other builds retain the parent
-// lifecycle for compilation and in-memory transport tests.
+// QueryConnectionContext returns parent and a no-op cleanup on non-Linux
+// builds. It does not monitor the connection for peer closure.
 func QueryConnectionContext(parent context.Context, conn net.Conn) (context.Context, func() error, error) {
 	return parent, func() error { return nil }, nil
 }

@@ -11,7 +11,9 @@ import (
 )
 
 const (
+	// RecordMaxBytes is the write limit for one private recording.
 	RecordMaxBytes = 1 << 20
+	// RecordMaxFiles bounds retained recordings for a directory and prefix.
 	RecordMaxFiles = 32
 )
 
@@ -20,16 +22,22 @@ var (
 	activeRecords = make(map[string]bool)
 )
 
+// PrivateRecord is a size-limited recording file. Writes exceeding the
+// remaining capacity are rejected rather than truncated.
 type PrivateRecord struct {
 	file *os.File
 	size int
 	mu   sync.Mutex
 }
 
+// PrepareRecordDir ensures dir meets the platform's private-directory requirements.
 func PrepareRecordDir(dir string) error {
 	return prepareRecordDir(dir)
 }
 
+// NewPrivateRecord creates a timestamped recording in a private directory.
+// It removes older inactive files with the same prefix to enforce RecordMaxFiles
+// and fails if no space can be made without removing an active file.
 func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 	if prefix == "" || strings.ContainsAny(prefix, `/\`) {
 		return nil, fmt.Errorf("invalid record prefix")
@@ -107,6 +115,8 @@ func (record *PrivateRecord) Write(data []byte) (int, error) {
 	return written, err
 }
 
+// Close closes the file and makes it eligible for retention cleanup.
+// Repeated calls do nothing.
 func (record *PrivateRecord) Close() error {
 	record.mu.Lock()
 	defer record.mu.Unlock()

@@ -102,6 +102,8 @@ func collision(what string) error {
 	return fmt.Errorf("%w: %s", ErrConflict, what)
 }
 
+// Check rejects conflicting host units, paths, and mount state. It permits
+// existing publication artifacts only when they match verified ownership.
 func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned Ownership) error {
 	if err := ctx.Err(); err != nil {
 		return err

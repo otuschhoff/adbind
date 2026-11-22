@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+// SyslogOptions selects a host:port destination and TCP or verified TLS
+// transport. Empty Transport uses TCP; empty Hostname uses the OS hostname.
 type SyslogOptions struct {
 	Address   string
 	Transport string
@@ -22,6 +24,7 @@ type SyslogOptions struct {
 	TLS       *tls.Config
 }
 
+// ErrSyslogTLS identifies a failed TLS handshake. The sink does not retry over plaintext.
 var ErrSyslogTLS = errors.New("syslog TLS handshake failed; plaintext fallback is prohibited")
 
 // SyslogSink owns one connection on its dispatcher worker. It never registers
@@ -46,6 +49,8 @@ func syslogHostname(host string) bool {
 	return true
 }
 
+// ValidateSyslogAddress checks a bounded host:port destination without DNS
+// resolution and returns the host without port or IPv6 brackets.
 func ValidateSyslogAddress(address string) (string, error) {
 	host, port, err := net.SplitHostPort(address)
 	number, numberErr := strconv.Atoi(port)
@@ -70,6 +75,8 @@ func ValidateSyslogAddress(address string) (string, error) {
 	return host, nil
 }
 
+// NewSyslogSink validates the destination, sender identity, and TLS settings.
+// It opens no connection until the first write.
 func NewSyslogSink(opts SyslogOptions) (*SyslogSink, error) {
 	host, err := ValidateSyslogAddress(opts.Address)
 	if err != nil {
@@ -114,11 +121,17 @@ func NewSyslogSink(opts SyslogOptions) (*SyslogSink, error) {
 	return &SyslogSink{opts: opts, procid: strconv.Itoa(os.Getpid())}, nil
 }
 
+// Description reports the configured destination and whether it uses plaintext TCP.
 func (s *SyslogSink) Description() SinkDescription {
 	return SinkDescription{Destination: s.opts.Address, Transport: s.opts.Transport, Plaintext: s.opts.Transport == "tcp"}
 }
+
+// Connected reports whether the sink has an open connection, not whether the
+// peer is reachable or has received a record.
 func (s *SyslogSink) Connected() bool { return s.connected.Load() }
 
+// FormatSyslog encodes the event as an octet-counted RFC 5424 frame with a
+// JSON message. It requires an ASCII hostname and a numeric process ID.
 func FormatSyslog(record Record, hostname, procid string) (string, error) {
 	if !syslogHostname(hostname) || procid == "" || len(procid) > 32 {
 		return "", errors.New("invalid syslog header identity")
@@ -212,6 +225,7 @@ func (s *SyslogSink) Write(ctx context.Context, record Record) error {
 	return nil
 }
 
+// Close closes any active connection and prevents future writes from reconnecting.
 func (s *SyslogSink) Close() error {
 	s.closed = true
 	return s.disconnect()

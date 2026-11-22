@@ -42,6 +42,7 @@ func (e TestError) Error() string {
 	return e.Message
 }
 
+// NewTestError returns a TestError whose Error method returns msg unchanged.
 func NewTestError(msg string) error {
 	return TestError{Message: msg}
 }

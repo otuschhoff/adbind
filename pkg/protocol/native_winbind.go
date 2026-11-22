@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 )
 
+// Native winbind frame sizes are in bytes. NativeWinbindMaxExtra bounds the
+// trailing payload in either direction, separately from the fixed frame.
 const (
 	NativeWinbindMaxExtra     = 128 << 10
 	NativeWinbindResponseSize = 4008
@@ -38,10 +40,13 @@ var nativeWinbindProfiles = []NativeWinbindProfile{
 	{"debian12-i386", "i386", 32, 2136, 320, 2128},
 }
 
+// NativeWinbindProfiles returns a copy of the registered native client profiles.
 func NativeWinbindProfiles() []NativeWinbindProfile {
 	return append([]NativeWinbindProfile(nil), nativeWinbindProfiles...)
 }
 
+// NativeWinbindProfileByID selects a registered profile by exact ID, rather
+// than inferring the client layout from a packet.
 func NativeWinbindProfileByID(id string) (NativeWinbindProfile, error) {
 	for _, profile := range nativeWinbindProfiles {
 		if profile.id == id {
@@ -51,12 +56,23 @@ func NativeWinbindProfileByID(id string) (NativeWinbindProfile, error) {
 	return NativeWinbindProfile{}, fmt.Errorf("unknown native winbind profile %q", id)
 }
 
-func (p NativeWinbindProfile) ID() string            { return p.id }
-func (p NativeWinbindProfile) ClientABI() string     { return p.clientABI }
+// ID returns the registry key for the pinned client build.
+func (p NativeWinbindProfile) ID() string { return p.id }
+
+// ClientABI returns the client architecture, which need not match the server.
+func (p NativeWinbindProfile) ClientABI() string { return p.clientABI }
+
+// InterfaceVersion returns the winbind interface version that defines the command enum.
 func (p NativeWinbindProfile) InterfaceVersion() int { return p.version }
-func (p NativeWinbindProfile) RequestSize() int      { return p.requestSize }
-func (p NativeWinbindProfile) DataOffset() int       { return p.dataOffset }
-func (p NativeWinbindProfile) ExtraLenOffset() int   { return p.extraLenOffset }
+
+// RequestSize returns the fixed frame size in bytes, excluding trailing data.
+func (p NativeWinbindProfile) RequestSize() int { return p.requestSize }
+
+// DataOffset returns the byte offset of the command data union in the fixed frame.
+func (p NativeWinbindProfile) DataOffset() int { return p.dataOffset }
+
+// ExtraLenOffset returns the byte offset of the trailing payload's length field.
+func (p NativeWinbindProfile) ExtraLenOffset() int { return p.extraLenOffset }
 
 // Command returns only the source-derived enum name. Legacy support flags,
 // replay aliases and length-based command resolution do not apply here.
@@ -65,6 +81,8 @@ func (p NativeWinbindProfile) Command(raw uint32) (string, bool) {
 	return command.Name, found
 }
 
+// NativeWinbindRequest holds decoded header fields, the fixed command data
+// union, and any separately framed trailing payload.
 type NativeWinbindRequest struct {
 	Command    uint32
 	PID        uint32
@@ -100,6 +118,9 @@ func NativeWinbindString(field []byte) (string, error) {
 	return string(field[:end]), nil
 }
 
+// ReadRequest reads one little-endian request for the registered layout. It
+// validates framing, text fields, and the trailing payload size without
+// interpreting command data.
 func (p NativeWinbindProfile) ReadRequest(reader io.Reader) (*NativeWinbindRequest, error) {
 	registered, err := NativeWinbindProfileByID(p.id)
 	if err != nil || registered != p {

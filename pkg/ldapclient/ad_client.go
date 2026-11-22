@@ -51,6 +51,8 @@ const (
 	topologyQuerySeconds = 10
 )
 
+// FormatKrbExpiry displays a Kerberos expiry in UTC RFC 3339 format, or
+// "unknown" for a zero timestamp.
 func FormatKrbExpiry(expiry time.Time) string {
 	if expiry.IsZero() {
 		return "unknown"
@@ -133,6 +135,8 @@ func (c *ADClient) LDAPConn() *ldap.Conn {
 	return c.conn
 }
 
+// ServerHost returns the host of the selected LDAP endpoint without its port.
+// It returns an empty string on a nil client.
 func (c *ADClient) ServerHost() string {
 	if c == nil {
 		return ""
@@ -214,6 +218,9 @@ func NewADClient(config Config) (*ADClient, error) {
 	return NewADClientContext(context.Background(), config)
 }
 
+// NewADClientContext establishes a protected LDAP session, selects the server
+// from the configured domain when omitted, and initializes directory queries.
+// The context bounds setup; use WithContext to scope subsequent queries.
 func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	if config.JoinIdentity != nil {
 		if config.AllowAnonymousRootBind || config.KerberosKeytab == "" {
@@ -440,6 +447,8 @@ func closeFailedLDAPSetup(conn *ldap.Conn, setupErr error) error {
 	return setupErr
 }
 
+// ContextDialer provides the underlying socket for an LDAP connection.
+// The LDAP transport negotiates protection after dialing.
 type ContextDialer interface {
 	DialContext(context.Context, string, string) (net.Conn, error)
 }
@@ -700,6 +709,8 @@ func (c *ADClient) GetUserByName(username string) (*UserInfo, error) {
 	return c.queryExecutor.GetUserByName(username)
 }
 
+// WithContext returns a query-scoped copy of the client. It shares the
+// existing LDAP connection; it does not open or own a separate session.
 func (c *ADClient) WithContext(ctx context.Context) *ADClient {
 	copy := *c
 	copy.ctx = ctx
@@ -717,6 +728,9 @@ func (c *ADClient) WithContext(ctx context.Context) *ADClient {
 	return &copy
 }
 
+// Search runs a live query on the existing LDAP connection. Except for
+// no-attribute requests, it requests objectClass and objectGUID and can update
+// persistent object hints from successful results without referrals.
 func (c *ADClient) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP)
 	searcher.ctx = c.ctx
@@ -897,10 +911,14 @@ func (c *ADClient) ListGroups() ([]*GroupInfo, error) {
 	return c.queryExecutor.ListGroups()
 }
 
+// CompletePOSIXUsers enumerates POSIX users under the supplied record and byte
+// bounds without updating persistent object hints during the census.
 func (c *ADClient) CompletePOSIXUsers(maxRecords, maxBytes int) ([]*UserInfo, error) {
 	return c.completeInventoryExecutor(maxRecords, maxBytes).ListUsers()
 }
 
+// CompletePOSIXGroups enumerates POSIX groups under the supplied record and
+// byte bounds without updating persistent object hints during the census.
 func (c *ADClient) CompletePOSIXGroups(maxRecords, maxBytes int) ([]*GroupInfo, error) {
 	return c.completeInventoryExecutor(maxRecords, maxBytes).ListGroups()
 }
@@ -917,6 +935,8 @@ func (c *ADClient) searchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.
 	return c.queryExecutor.SearchWithPaging(searchRequest)
 }
 
+// SearchWithPaging collects LDAP entries using the configured page size
+// under one operation timeout for the entire search.
 func (c *ADClient) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
 	return c.searchWithPaging(searchRequest)
 }

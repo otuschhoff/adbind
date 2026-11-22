@@ -19,8 +19,13 @@ var queryRevision atomic.Uint64
 // QueryRevision fences proxy snapshots when existing directory storage observes
 // updates/deletes. Authorization-scoped snapshots never enter that persistence.
 func QueryRevision() uint64 { return queryRevision.Load() }
-func InvalidateQueries()    { queryRevision.Add(1) }
 
+// InvalidateQueries advances the process-wide revision used to fence query
+// snapshots after directory storage changes.
+func InvalidateQueries() { queryRevision.Add(1) }
+
+// QuerySnapshot holds an LDAP search result and the metadata used to decide
+// whether it can answer another query within the same authorization scope.
 type QuerySnapshot struct {
 	Result     *ldap.SearchResult
 	Code       uint16
@@ -38,6 +43,8 @@ type queryRecord struct {
 	bytes, count int
 }
 
+// QueryCacheStats reports current cache usage and cumulative event counts.
+// Entries counts both LDAP entries and one metadata entry per snapshot.
 type QueryCacheStats struct {
 	Entries, Bytes               int
 	Evictions, Expired, Rejected uint64
@@ -57,6 +64,8 @@ type QueryCache struct {
 	evictions, expired, rejected uint64
 }
 
+// NewQueryCache creates an empty memory-only cache after normalizing policy.
+// If now is nil, it uses time.Now to determine snapshot expiry.
 func NewQueryCache(policy Policy, now func() time.Time) (*QueryCache, error) {
 	policy, err := NormalizePolicy(policy)
 	if err != nil {
@@ -68,12 +77,16 @@ func NewQueryCache(policy Policy, now func() time.Time) (*QueryCache, error) {
 	return &QueryCache{policy: policy, now: now, records: make(map[[32]byte]*list.Element)}, nil
 }
 
+// Revision returns the cache-local revision to capture before a query intended
+// to populate the cache. It is independent of QueryRevision.
 func (c *QueryCache) Revision() uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.revision
 }
 
+// Clear discards all snapshots and advances the revision so in-flight queries
+// cannot repopulate the cache using the previous revision.
 func (c *QueryCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -103,6 +116,7 @@ func (c *QueryCache) prune() {
 	}
 }
 
+// Stats prunes expired snapshots before reporting current usage and counters.
 func (c *QueryCache) Stats() QueryCacheStats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -110,6 +124,8 @@ func (c *QueryCache) Stats() QueryCacheStats {
 	return QueryCacheStats{c.count, c.bytes, c.evictions, c.expired, c.rejected, c.revision}
 }
 
+// CloneResult copies the entries of a non-nil LDAP result, representing
+// attribute values as independent byte slices. It omits controls and referrals.
 func CloneResult(result *ldap.SearchResult) *ldap.SearchResult {
 	copy := &ldap.SearchResult{}
 	for _, entry := range result.Entries {
@@ -214,6 +230,12 @@ func dnKey(dn *ldap.DN) string {
 	return key.String()
 }
 
+// Put attempts to store a copy of a complete result without controls or
+// referrals, with a lifetime capped by policy. A stale revision prevents the
+// store and is returned unchanged. Otherwise Put reports whether it stored
+// the snapshot and returns the resulting cache revision. Observations that
+// contradict cached data in the same scope can advance the revision even
+// when the new snapshot is not stored.
 func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.Duration, revision uint64) (bool, uint64, error) {
 	size, err := snapshotBytes(snapshot)
 	if err != nil {
@@ -291,6 +313,8 @@ func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.D
 	return true, c.revision, nil
 }
 
+// Get returns an independent copy of the unexpired snapshot at key, tagged
+// with the current cache revision, and marks it as recently used.
 func (c *QueryCache) Get(key [32]byte) (QuerySnapshot, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -13,6 +13,8 @@ import (
 	"github.com/coreos/go-systemd/v22/unit"
 )
 
+// UnitDirectory and WantsDirectory identify the destinations for generated
+// units and boot links. The size limits apply before publication.
 const (
 	UnitDirectory    = "/etc/systemd/system"
 	WantsDirectory   = "multi-user.target.wants"
@@ -20,8 +22,12 @@ const (
 	MaxUnitBytes     = 512 * 1024
 )
 
+// ErrRepresentation indicates that a desired value cannot be encoded safely
+// in a systemd unit or mount option.
 var ErrRepresentation = errors.New("automount value cannot be represented safely by systemd or mount")
 
+// UnitFile describes a desired unit's filename, absolute path, contents,
+// permissions, and SHA-256 content digest.
 type UnitFile struct {
 	Name, Path string
 	Data       []byte
@@ -29,10 +35,14 @@ type UnitFile struct {
 	Hash       [32]byte
 }
 
+// BootLink describes a desired symlink from the boot target's wants directory
+// to an automount unit, using a relative target.
 type BootLink struct {
 	Path, Target string
 }
 
+// UnitMetadata associates a mount target and its unit pair with directory
+// provenance kept in the private manifest rather than the unit files.
 type UnitMetadata struct {
 	Where, MountUnit, AutomountUnit string
 	Source, MasterSource            Provenance

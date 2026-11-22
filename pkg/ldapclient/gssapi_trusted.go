@@ -1,4 +1,3 @@
-// Package ldapclient provides LDAP client functionality for Active Directory queries.
 package ldapclient
 
 import (

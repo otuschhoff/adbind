@@ -1,3 +1,5 @@
+// Package testutil provides assertions, synthetic identity fixtures, and
+// in-memory substitutes for DNS, Kerberos, and LDAP in tests.
 package testutil
 
 import (

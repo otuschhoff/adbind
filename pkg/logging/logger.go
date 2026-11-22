@@ -55,6 +55,7 @@ type Options struct {
 	ShutdownTimeout time.Duration
 }
 
+// These severities use syslog priority values, where lower values are more urgent.
 const (
 	SevDebug Severity = 7
 	SevInfo  Severity = 6
@@ -240,6 +241,8 @@ func withTimestampSuffix(path string, ts time.Time) string {
 	return TimestampedPath(path, ts)
 }
 
+// TimestampedPath inserts a date and time suffix before the final extension
+// (or appends it when there is none), using ts's own time zone.
 func TimestampedPath(path string, ts time.Time) string {
 	ext := filepath.Ext(path)
 	base := strings.TrimSuffix(path, ext)
@@ -379,6 +382,8 @@ func (l *Logger) Close() error {
 	return l.CloseContext(ctx)
 }
 
+// CloseContext stops structured dispatch and waits for workers to drain
+// within ctx's budget. It does nothing for a legacy logger.
 func (l *Logger) CloseContext(ctx context.Context) error {
 	if l.dispatcher != nil {
 		return l.dispatcher.Close(ctx)
@@ -386,6 +391,7 @@ func (l *Logger) CloseContext(ctx context.Context) error {
 	return nil
 }
 
+// Health reports the current state of configured outputs without writing a probe.
 func (l *Logger) Health() LoggingHealth {
 	if l.dispatcher != nil {
 		return l.dispatcher.Snapshot()
@@ -402,6 +408,8 @@ func (l *Logger) SetGeneration(generation uint64) error {
 	return l.dispatcher.SetGeneration(generation)
 }
 
+// Emit ignores debug events when debug logging is disabled. Otherwise it
+// queues the event for structured dispatch or writes its JSON to legacy outputs.
 func (l *Logger) Emit(event Event) error {
 	if event.Severity == SevDebug && !l.debugEnabled {
 		return nil
@@ -416,6 +424,7 @@ func (l *Logger) Emit(event Event) error {
 	return l.writeLegacy(strings.TrimSuffix(record.Line, "\n"), event.Severity)
 }
 
+// Emit routes an event through the default logger and its current output policy.
 func Emit(event Event) error { return Default().Emit(event) }
 
 type consoleSink struct{}

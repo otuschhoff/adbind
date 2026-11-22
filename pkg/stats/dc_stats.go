@@ -43,6 +43,7 @@ var (
 )
 
 const (
+	// MaxObservedDCs bounds retained controllers; a new controller displaces the least recently observed one.
 	MaxObservedDCs       = 64
 	dcRatingLatencyAlpha = 0.35
 	dcRatingPenaltyAlpha = 0.45
@@ -188,6 +189,8 @@ func scoreDCRating(rating dcRating) float64 {
 	return base + penalty
 }
 
+// DCRatingScore returns a latency-based score with failure penalties; lower
+// scores are better. The boolean is false if no observations are retained for dc.
 func DCRatingScore(dc string) (float64, bool) {
 	dcStatsMu.Lock()
 	defer dcStatsMu.Unlock()
@@ -198,18 +201,27 @@ func DCRatingScore(dc string) (float64, bool) {
 	return scoreDCRating(rating), true
 }
 
+// ObserveDCTCPHandshake records a connection attempt and updates the
+// controller's rating. All attempts share the same connect bucket regardless of op.
 func ObserveDCTCPHandshake(dc, op string, dur time.Duration, err error) {
 	recordDCOperation(dc, "tcp", op, "network", dur, err)
 }
 
+// ObserveDCKRBAS records an authentication-service exchange under dc;
+// kdcAddr is not retained or used as a metric label.
 func ObserveDCKRBAS(dc, kdcAddr string, dur time.Duration, err error) {
 	recordDCOperation(dc, "krb", "as", "kerberos", dur, err)
 }
 
+// ObserveDCKRBTGS records a ticket-granting exchange under dc without labeling
+// the observation by service principal.
 func ObserveDCKRBTGS(dc, spn string, dur time.Duration, err error) {
 	recordDCOperation(dc, "krb", "tgs", "kerberos", dur, err)
 }
 
+// DCOperationSnapshot holds cumulative counts and timings for one controller,
+// service, and operation. Latency buckets have upper bounds of 1 ms, 10 ms,
+// 100 ms, 1 s, and 5 s, followed by an overflow bucket.
 type DCOperationSnapshot struct {
 	DC        string    `json:"dc"`
 	Service   string    `json:"service"`
@@ -220,6 +232,8 @@ type DCOperationSnapshot struct {
 	Latency   [6]uint64 `json:"latency_buckets"`
 }
 
+// DCOperations copies the retained operation totals, sorted by controller,
+// service, then operation.
 func DCOperations() []DCOperationSnapshot {
 	dcStatsMu.Lock()
 	defer dcStatsMu.Unlock()
@@ -239,14 +253,20 @@ func DCOperations() []DCOperationSnapshot {
 	return result
 }
 
+// ObserveDCDNSQuery records discovery timing and failures under dc without
+// retaining the query or method as a metric label.
 func ObserveDCDNSQuery(dc, query, method string, dur time.Duration, err error) {
 	recordDCOperation(dc, "dns", query, method, dur, err)
 }
 
+// ObserveDCLDAPQuery records an LDAP search under dc, grouping all query types
+// and methods into one search bucket.
 func ObserveDCLDAPQuery(dc, queryType, method string, dur time.Duration, err error) {
 	recordDCOperation(dc, "ldap", queryType, method, dur, err)
 }
 
+// StartPeriodicDCStatsLoggerWithInterval logs cumulative and interval
+// controller statistics until stop signals. A nonpositive interval uses one minute.
 func StartPeriodicDCStatsLoggerWithInterval(interval time.Duration, stop <-chan struct{}) {
 	if interval <= 0 {
 		interval = time.Minute

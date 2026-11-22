@@ -20,6 +20,8 @@ const (
 	sourceOwner    = "otuschhoff/adbind"
 )
 
+// EventLogSink writes structured records to a registered Windows Application
+// log source. A single sink worker owns its native handle.
 type EventLogSink struct {
 	source    string
 	handle    windows.Handle
@@ -131,6 +133,8 @@ func InstallEventLogSource(source, messageFile string) (err error) {
 	return nil
 }
 
+// RemoveEventLogSource deletes only an adbind-owned source registration.
+// It requires an elevated process and does not clear existing channel entries.
 func RemoveEventLogSource(source string) (err error) {
 	source, err = eventSource(source)
 	if err != nil {
@@ -151,6 +155,9 @@ func RemoveEventLogSource(source string) (err error) {
 	return registry.DeleteKey(registry.LOCAL_MACHINE, sourceKey(source))
 }
 
+// InspectEventLogSource validates source ownership, message resources, and
+// severity registration, then reads channel capacity and retention settings.
+// It does not change the registry.
 func InspectEventLogSource(source string) (_ EventLogSourceInfo, err error) {
 	source, err = eventSource(source)
 	if err != nil {
@@ -201,6 +208,8 @@ func InspectEventLogSource(source string) (_ EventLogSourceInfo, err error) {
 	}, nil
 }
 
+// NewEventLogSink opens a write handle for an already provisioned and
+// validated source. It does not install or repair the source registration.
 func NewEventLogSink(opts EventLogOptions) (*EventLogSink, error) {
 	info, err := InspectEventLogSource(opts.Source)
 	if err != nil {
@@ -219,9 +228,12 @@ func NewEventLogSink(opts EventLogOptions) (*EventLogSink, error) {
 	return sink, nil
 }
 
+// Description identifies the Application channel and registered source.
 func (s *EventLogSink) Description() SinkDescription {
 	return SinkDescription{Destination: EventLogChannel + "/" + s.source, Transport: "eventlog"}
 }
+
+// Connected reports whether the sink currently has a registered write handle.
 func (s *EventLogSink) Connected() bool { return s.connected.Load() }
 
 func (s *EventLogSink) Write(ctx context.Context, record Record) error {
@@ -266,6 +278,8 @@ func (s *EventLogSink) Write(ctx context.Context, record Record) error {
 	return err
 }
 
+// Close releases the native write handle and prevents further writes without
+// removing the source registration.
 func (s *EventLogSink) Close() error {
 	s.closed = true
 	s.connected.Store(false)

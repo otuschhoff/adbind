@@ -18,6 +18,8 @@ var profile = directoryquery.Profile{
 	PublishedAttribute: "userCertificate", BinaryAttributes: map[string]bool{"usercertificate": true},
 }
 
+// Read projects explicit user certificate mappings under base, rejecting
+// computer entries and returning no inventory if validation fails.
 func Read(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
 	records, err := directoryquery.Read(ctx, session, base, profile, func(entry *ldap.Entry) (Record, error) {
 		classes := entry.GetEqualFoldAttributeValues("objectClass")

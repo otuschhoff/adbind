@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 )
 
+// User database Varlink names identify lookup and introspection interfaces
+// separately from the adbind service. The framing and text limits are in bytes.
 const (
 	UserDBInterface     = "io.systemd.UserDatabase"
 	UserDBCoreInterface = "org.varlink.service"
@@ -22,6 +24,8 @@ const (
 	UserDBMaxString     = 1024
 )
 
+// UserDBInterfaceDescription is the Varlink introspection schema for the
+// supported systemd user database methods and errors.
 const UserDBInterfaceDescription = `interface io.systemd.UserDatabase
 
 method GetUserRecord(uid: ?int, userName: ?string, service: string) -> (record: object, incomplete: ?bool)
@@ -35,6 +39,8 @@ error ConflictingRecordFound()
 error EnumerationNotSupported()
 `
 
+// UserDBCoreInterfaceDescription is the Varlink introspection schema for
+// service metadata and interface discovery.
 const UserDBCoreInterfaceDescription = `interface org.varlink.service
 
 method GetInfo() -> (vendor: string, product: string, version: string, url: string, interfaces: []string)
@@ -48,6 +54,8 @@ error PermissionDenied()
 error ExpectedMore()
 `
 
+// UserDBProfile identifies a pinned systemd user database client build,
+// including its treatment of null numeric selectors.
 type UserDBProfile struct{ id, clientABI, version string }
 
 var userDBProfiles = []UserDBProfile{
@@ -59,7 +67,10 @@ var userDBProfiles = []UserDBProfile{
 	{"debian12-i386", "i386", "252.39-1~deb12u2"},
 }
 
+// UserDBProfiles returns a copy of the registered systemd client profiles.
 func UserDBProfiles() []UserDBProfile { return append([]UserDBProfile(nil), userDBProfiles...) }
+
+// UserDBProfileByID selects a registered client build by exact ID.
 func UserDBProfileByID(id string) (UserDBProfile, error) {
 	for _, profile := range userDBProfiles {
 		if profile.id == id {
@@ -68,19 +79,30 @@ func UserDBProfileByID(id string) (UserDBProfile, error) {
 	}
 	return UserDBProfile{}, fmt.Errorf("unknown userdb profile %q", id)
 }
-func (p UserDBProfile) ID() string        { return p.id }
-func (p UserDBProfile) ClientABI() string { return p.clientABI }
-func (p UserDBProfile) Version() string   { return p.version }
 
-// The frozen 259 worker accepts numeric null as omission; older workers reject
-// it despite their nullable IDL declarations. Name null remains invalid.
+// ID returns the registry key for the pinned client build.
+func (p UserDBProfile) ID() string { return p.id }
+
+// ClientABI returns the architecture of the pinned systemd client.
+func (p UserDBProfile) ClientABI() string { return p.clientABI }
+
+// Version returns the pinned systemd package version.
+func (p UserDBProfile) Version() string { return p.version }
+
+// NumericNullAsOmitted reports whether the pinned worker treats a null numeric
+// selector as omitted. Older workers reject it despite the nullable IDL
+// declarations, and null name selectors remain invalid.
 func (p UserDBProfile) NumericNullAsOmitted() bool { return p.id == "fedora44-amd64" }
 
+// UserDBValidText accepts UTF-8 text within the byte limit and without control
+// characters. Callers must check nonemptiness where the method requires it.
 func UserDBValidText(value string) bool {
 	return len(value) <= UserDBMaxString && utf8.ValidString(value) &&
 		!strings.ContainsFunc(value, unicode.IsControl)
 }
 
+// UserDBValidService checks the syntax of a service name under io.adbind.
+// It does not check whether that service is registered.
 func UserDBValidService(value string) bool {
 	if !strings.HasPrefix(value, "io.adbind.") || len(value) > 96 {
 		return false
@@ -98,6 +120,8 @@ func UserDBValidService(value string) bool {
 	return true
 }
 
+// UserDBRequest holds a Varlink call envelope with parameters left as raw JSON
+// for method-specific validation.
 type UserDBRequest struct {
 	Method     string
 	Parameters map[string]json.RawMessage
@@ -105,6 +129,7 @@ type UserDBRequest struct {
 	Oneway     bool
 }
 
+// Clear zeroes and removes the raw parameter values and resets the envelope.
 func (r *UserDBRequest) Clear() {
 	for key, value := range r.Parameters {
 		clear(value)
@@ -136,6 +161,9 @@ func (p UserDBProfile) ReadRequest(reader *bufio.Reader) (*UserDBRequest, error)
 	}
 }
 
+// ParseUserDBRequest validates one bounded Varlink JSON call without its NUL
+// terminator. It rejects duplicate envelope or parameter keys and conflicting
+// flags, but does not validate method-specific parameters.
 func ParseUserDBRequest(body []byte) (*UserDBRequest, error) {
 	if len(body) >= UserDBMaxRequest || !utf8.Valid(body) || !userDBUnicode(body) {
 		return nil, errors.New("invalid userdb JSON frame")

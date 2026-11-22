@@ -1,3 +1,4 @@
+// Package netutil provides network lifecycle, work admission, and bounded file input helpers.
 package netutil
 
 import "fmt"

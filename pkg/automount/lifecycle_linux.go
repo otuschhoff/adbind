@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+// Reconciler owns the publisher and serializes unit deployment and recovery.
+// It manages automount triggers but does not start or stop mount units.
 type Reconciler struct {
 	mu                                       sync.Mutex
 	deps                                     LifecycleDependencies
@@ -23,6 +25,8 @@ type Reconciler struct {
 	reloadDuration                           time.Duration
 }
 
+// OpenReconciler requires root and acquires the exclusive host publication
+// lock. It opens a lifecycle manager later, for each operation.
 func OpenReconciler(ctx context.Context, deps LifecycleDependencies) (*Reconciler, error) {
 	if os.Geteuid() != 0 {
 		return nil, errors.New("automount reconciliation requires root")
@@ -51,6 +55,7 @@ func openReconcilerPaths(ctx context.Context, deps LifecycleDependencies, paths 
 	return r, nil
 }
 
+// Close releases the publisher and its host lock after any in-flight operation.
 func (r *Reconciler) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -61,6 +66,8 @@ func (r *Reconciler) Close() error {
 	return r.publisher.Close()
 }
 
+// SetReader replaces the source of removal evidence for subsequent
+// reconciliations. Passing nil denies removal during reconciliation.
 func (r *Reconciler) SetReader(reader *Reader) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -222,6 +229,10 @@ func resultError(result *ReconcileResult, err error) {
 	}
 }
 
+// Reconcile recovers pending publication before deploying a generation and
+// commits only after systemd verification and trigger activation. When a
+// reader is configured, the snapshot must match the generation; scheduled
+// indicates whether the cycle can count toward removal confirmation.
 func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Snapshot, scheduled bool) (result ReconcileResult, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -330,6 +341,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Sna
 	return result, nil
 }
 
+// Recover resolves an unfinished publication and verifies or restores
+// triggers for the durable manifest without reading the directory.
 func (r *Reconciler) Recover(ctx context.Context) (result ReconcileResult, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

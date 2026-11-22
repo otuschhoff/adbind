@@ -14,6 +14,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
+// ProcessSnapshot combines Go runtime metrics with OS resource accounting,
+// including CPU seconds and platform-specific descriptor or handle counts.
 type ProcessSnapshot struct {
 	HeapBytes        uint64  `json:"go_heap_bytes"`
 	HeapObjects      uint64  `json:"go_heap_objects"`
@@ -26,6 +28,8 @@ type ProcessSnapshot struct {
 	SystemCPUSeconds float64 `json:"system_cpu_seconds"`
 }
 
+// Process samples Go runtime and OS resource usage. If OS accounting fails,
+// the returned snapshot still contains the Go runtime metrics.
 func Process() (ProcessSnapshot, error) {
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
@@ -34,6 +38,8 @@ func Process() (ProcessSnapshot, error) {
 	return result, err
 }
 
+// Observation is the JSON metrics response, combining caller-supplied service
+// state with process, request, controller, and persistence snapshots.
 type Observation struct {
 	Requests     []RequestSnapshot         `json:"requests"`
 	Live         bool                      `json:"live"`
@@ -49,6 +55,9 @@ type Observation struct {
 	Runtime      any                       `json:"runtime,omitempty"`
 }
 
+// ObserverHandler serves GET /livez, /readyz, and /metrics as uncached JSON.
+// The probe endpoints return HTTP 503 when their corresponding flag is false;
+// /metrics returns HTTP 503 if process accounting fails.
 func ObserverHandler(snapshot func() Observation) http.Handler {
 	mux := http.NewServeMux()
 	for _, path := range []string{"/livez", "/readyz", "/metrics"} {
@@ -90,6 +99,8 @@ func ObserverHandler(snapshot func() Observation) http.Handler {
 	return mux
 }
 
+// ListenLoopback opens a TCP listener on a literal loopback IP and port.
+// The listener closes excess connections once 16 are active.
 func ListenLoopback(address string) (net.Listener, error) {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
@@ -140,6 +151,9 @@ func (listener *diagnosticListener) Close() error {
 	return listener.Listener.Close()
 }
 
+// StartObserver serves diagnostics on a loopback listener in the background.
+// It requires a context and snapshot callback. Canceling ctx or calling the
+// returned stop function closes the server.
 func StartObserver(ctx context.Context, address string, snapshot func() Observation) (func() error, error) {
 	if ctx == nil || snapshot == nil {
 		return nil, fmt.Errorf("observer requires lifecycle and snapshot")

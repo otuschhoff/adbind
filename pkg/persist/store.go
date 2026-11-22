@@ -1,3 +1,5 @@
+// Package persist stores cached JSON values in bbolt, with optional expiry,
+// transactional updates, and process-lifetime failure counters.
 package persist
 
 import (
@@ -25,6 +27,7 @@ const defaultBoltFilename = "adbind.db"
 
 var bucketKV = []byte("kv")
 
+// Store is a bbolt-backed cache with expiry-aware reads and background pruning.
 type Store struct {
 	db         *bolt.DB
 	path       string
@@ -42,6 +45,8 @@ var (
 	globalStore *Store
 )
 
+// InitializeGlobal opens and publishes the process-wide store, using DefaultBadgerDir
+// if dir is empty. If already initialized, it returns the existing store regardless of dir.
 func InitializeGlobal(dir string) (*Store, error) {
 	if dir == "" {
 		dir = DefaultBadgerDir
@@ -62,12 +67,14 @@ func InitializeGlobal(dir string) (*Store, error) {
 	return store, nil
 }
 
+// Global returns the process-wide store, or nil if none is configured.
 func Global() *Store {
 	globalMu.RLock()
 	defer globalMu.RUnlock()
 	return globalStore
 }
 
+// CloseGlobal closes and clears the process-wide store. It returns nil if none is configured.
 func CloseGlobal() error {
 	globalMu.Lock()
 	defer globalMu.Unlock()
@@ -79,6 +86,8 @@ func CloseGlobal() error {
 	return err
 }
 
+// Open opens or creates a cache and starts its expiry pruner. Paths ending in
+// .db or .bolt name the database file; other paths name its directory.
 func Open(dir string) (*Store, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, fmt.Errorf("database path is required")
@@ -136,6 +145,8 @@ func Open(dir string) (*Store, error) {
 	return store, nil
 }
 
+// Close stops background pruning and closes the database. Repeated calls
+// return the original close result, and closing a nil Store is a no-op.
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
@@ -173,6 +184,8 @@ func (s *Store) updateLocked(fn func(*bolt.Tx) error) error {
 	return s.db.Update(fn)
 }
 
+// Dir returns the absolute database file path, not its containing directory.
+// It returns an empty string for a nil Store.
 func (s *Store) Dir() string {
 	if s == nil {
 		return ""
@@ -207,6 +220,8 @@ func isExpired(expiry time.Time) bool {
 	return !expiry.IsZero() && time.Now().UTC().After(expiry)
 }
 
+// SetJSON replaces key with a JSON value that does not expire.
+// It does nothing on a nil or uninitialized Store.
 func (s *Store) SetJSON(key string, value any) error {
 	if s == nil || s.db == nil {
 		return nil
@@ -224,6 +239,9 @@ func (s *Store) SetJSON(key string, value any) error {
 	})
 }
 
+// SetJSONWithExpiry marshals value and replaces key with an expiring record.
+// A zero expiry means no expiration; an elapsed expiry causes deletion instead.
+// It does nothing on a nil or uninitialized Store.
 func (s *Store) SetJSONWithExpiry(key string, value any, expiry time.Time) error {
 	if s == nil || s.db == nil {
 		return nil
@@ -244,6 +262,8 @@ func (s *Store) SetJSONWithExpiry(key string, value any, expiry time.Time) error
 	})
 }
 
+// GetJSON decodes a live record into out. It returns false and no error for a
+// missing or expired key or an uninitialized Store, and wraps ErrCorrupt on decode failure.
 func (s *Store) GetJSON(key string, out any) (bool, error) {
 	if s == nil || s.db == nil {
 		return false, nil
@@ -279,6 +299,7 @@ func (s *Store) GetJSON(key string, out any) (bool, error) {
 	return true, nil
 }
 
+// Delete removes key if present. It does nothing on a nil or uninitialized Store.
 func (s *Store) Delete(key string) error {
 	if s == nil || s.db == nil {
 		return nil
@@ -292,6 +313,8 @@ func (s *Store) Delete(key string) error {
 	})
 }
 
+// DeletePrefix removes keys with the given byte prefix in one write transaction,
+// including expired records. An empty prefix selects all keys.
 func (s *Store) DeletePrefix(prefix string) error {
 	if s == nil || s.db == nil {
 		return nil
@@ -394,6 +417,8 @@ func (s *Store) IterateJSONPrefixContext(ctx context.Context, prefix string, dst
 	}
 }
 
+// CountPrefix counts unexpired records whose keys have the given byte prefix,
+// without decoding their JSON payloads.
 func (s *Store) CountPrefix(prefix string) (int, error) {
 	if s == nil || s.db == nil {
 		return 0, nil
@@ -418,8 +443,12 @@ func (s *Store) CountPrefix(prefix string) (int, error) {
 	return count, err
 }
 
+// Transaction is the writable cache view passed to an Update callback.
+// It is valid only for the duration of that callback.
 type Transaction struct{ tx *bolt.Tx }
 
+// Update runs update in a serialized write transaction. A callback error rolls
+// back all changes; the callback must use the supplied Transaction for writes.
 func (s *Store) Update(update func(*Transaction) error) error {
 	if s == nil || s.db == nil {
 		return ErrUnavailable
@@ -432,6 +461,8 @@ func (s *Store) Update(update func(*Transaction) error) error {
 	})
 }
 
+// GetJSON decodes a live record from the transaction's view, including changes
+// made in the same transaction. Missing and expired records are cache misses.
 func (tx *Transaction) GetJSON(key string, out any) (bool, error) {
 	value := tx.tx.Bucket(bucketKV).Get([]byte(key))
 	if value == nil {
@@ -447,6 +478,8 @@ func (tx *Transaction) GetJSON(key string, out any) (bool, error) {
 	return true, nil
 }
 
+// SetJSONWithExpiry replaces key in the transaction. Zero expiry means no
+// expiration; an already-expired record is stored but hidden from reads.
 func (tx *Transaction) SetJSONWithExpiry(key string, value any, expiry time.Time) error {
 	body, err := json.Marshal(value)
 	if err != nil {
@@ -455,8 +488,12 @@ func (tx *Transaction) SetJSONWithExpiry(key string, value any, expiry time.Time
 	return tx.tx.Bucket(bucketKV).Put([]byte(key), encodeValue(expiry, body))
 }
 
+// Delete removes key, if present, from the transaction's view.
 func (tx *Transaction) Delete(key string) error { return tx.tx.Bucket(bucketKV).Delete([]byte(key)) }
 
+// EnforceLimits removes expired records under prefix, then evicts records in
+// ascending expiry order until both positive limits are met. The byte limit
+// includes keys and encoded values; an individually oversized live record is an error.
 func (tx *Transaction) EnforceLimits(prefix string, maxEntries, maxBytes int) error {
 	if maxEntries <= 0 || maxBytes <= 0 {
 		return fmt.Errorf("invalid cache limits")
@@ -495,6 +532,8 @@ func (tx *Transaction) EnforceLimits(prefix string, maxEntries, maxBytes int) er
 	return nil
 }
 
+// SetJSONBounded writes key and enforces limits on prefix in a single transaction.
+// Use a prefix matching key to include the new record in the limits.
 func (s *Store) SetJSONBounded(key, prefix string, value any, expiry time.Time, maxEntries, maxBytes int) error {
 	return s.Update(func(tx *Transaction) error {
 		if err := tx.SetJSONWithExpiry(key, value, expiry); err != nil {
@@ -504,6 +543,8 @@ func (s *Store) SetJSONBounded(key, prefix string, value any, expiry time.Time, 
 	})
 }
 
+// PruneExpired examines up to limit keys, resuming the scan from the last
+// batch, and deletes expired records it finds. A nonpositive limit does no work.
 func (s *Store) PruneExpired(limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil
