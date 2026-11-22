@@ -2716,6 +2716,11 @@ existing root SDK replacement was still reported. Focused normal and
 shuffled race tests, vet, and Windows test compilation passed. Production
 authorization and LDAP behavior did not change.
 
+The domain discovery adapter cleared two source lint findings on Linux
+and Windows amd64. Offline tests verify normalized input, no discovery
+for empty domains, and preservation of the router error text and cause.
+Focused race tests, vet, and Windows test compilation passed.
+
 #### DNS TCP listener deadline setup
 
 At `7177cea`, the DNS TCP listener continued after either deadline
