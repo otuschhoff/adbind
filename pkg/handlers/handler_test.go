@@ -184,7 +184,7 @@ func TestStandaloneLegacyReadBackendSelected(t *testing.T) {
 	if _, ok := backend.(legacyBackend); !ok {
 		t.Fatalf("backend=%T", backend)
 	}
-	if _, err := backend.GetDomainSID(); err == nil {
+	if _, domainErr := backend.GetDomainSID(); domainErr == nil {
 		t.Fatal("legacy metadata fabricated success")
 	}
 	user, err := handler.getUserByName("fixture")

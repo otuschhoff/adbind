@@ -211,17 +211,17 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	if err != nil {
 		return nil, err
 	}
-	if err := ldapcache.ConfigurePolicy(policy); err != nil {
-		return nil, err
+	if policyErr := ldapcache.ConfigurePolicy(policy); policyErr != nil {
+		return nil, policyErr
 	}
-	if err := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); err != nil {
-		return nil, err
+	if dnsLimitsErr := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); dnsLimitsErr != nil {
+		return nil, dnsLimitsErr
 	}
 	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
 	dns.InitializeGlobalResolver(dns.ResolverOptions{NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, DebugCache: opts.DebugDNSCache, DebugLookups: opts.DebugDNSLookups, DebugManager: opts.DebugDNSMgr, PrimaryDomain: cfg.Domain.DNSDomain, BootstrapFallbackDNS: opts.DNSBootstrapFallback})
 	if persist.Global() != nil {
-		if err := dcrouter.RestoreStateFromPersist(); err != nil {
-			logging.Warnf("[DOMAIN] DC restore skipped: %v", err)
+		if restoreErr := dcrouter.RestoreStateFromPersist(); restoreErr != nil {
+			logging.Warnf("[DOMAIN] DC restore skipped: %v", restoreErr)
 		}
 		dns.RefreshGlobalResolverDomainServersFromTopology()
 	}

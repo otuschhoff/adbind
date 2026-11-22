@@ -137,12 +137,12 @@ func Provision(opts Options) (Material, error) {
 		body, err := readPrivate(path)
 		if err == nil {
 			defer clear(body)
-			material, err := parse(body, body, now, true, path)
-			if err != nil {
-				return Material{}, err
+			material, parseErr := parse(body, body, now, true, path)
+			if parseErr != nil {
+				return Material{}, parseErr
 			}
-			if err := validateLocalNames(material, opts); err != nil {
-				return Material{}, err
+			if validationErr := validateLocalNames(material, opts); validationErr != nil {
+				return Material{}, validationErr
 			}
 			return material, nil
 		}
@@ -160,8 +160,8 @@ func Provision(opts Options) (Material, error) {
 	target := path
 	if opts.Renew {
 		var random [16]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			return Material{}, err
+		if _, randomErr := rand.Read(random[:]); randomErr != nil {
+			return Material{}, randomErr
 		}
 		target = filepath.Join(opts.Directory, ".ldap-renew-"+hex.EncodeToString(random[:]))
 	}

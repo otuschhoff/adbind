@@ -32,9 +32,9 @@ func Read(ctx context.Context, session Session, baseDN, name string) ([]Triple, 
 	}
 	dc, identity := session.DC(), session.Identity()
 	records, err := directoryquery.Read(ctx, session, baseDN, sourceProfile, func(entry *ldap.Entry) (sourceEntry, error) {
-		records, err := parseEntries([]*ldap.Entry{entry}, base)
-		if err != nil {
-			return sourceEntry{}, err
+		records, parseErr := parseEntries([]*ldap.Entry{entry}, base)
+		if parseErr != nil {
+			return sourceEntry{}, parseErr
 		}
 		return records[0], nil
 	})

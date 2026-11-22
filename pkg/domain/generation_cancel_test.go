@@ -24,16 +24,16 @@ func TestDomainCloseCancelsAndJoinsVerificationWithoutClosingBorrowedOwner(t *te
 	}
 	defer clear(body)
 	path := filepath.Join(t.TempDir(), "machine.keytab")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	peer, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	peer, listenErr := net.ListenPacket("udp", "127.0.0.1:0")
+	if listenErr != nil {
+		t.Fatal(listenErr)
 	}
 	t.Cleanup(func() {
-		if err := peer.Close(); err != nil {
-			t.Error(err)
+		if closeErr := peer.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	cfg := Config{
@@ -48,8 +48,8 @@ func TestDomainCloseCancelsAndJoinsVerificationWithoutClosingBorrowedOwner(t *te
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if err := owner.Shutdown(ctx); err != nil {
-			t.Error(err)
+		if shutdownErr := owner.Shutdown(ctx); shutdownErr != nil {
+			t.Error(shutdownErr)
 		}
 	})
 	cfg.MachineService = owner

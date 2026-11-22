@@ -126,8 +126,8 @@ func TestPagingRebindAndDeadOwnerNeverFallBack(t *testing.T) {
 			control.SetCookie(ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging).Cookie)
 			if rebind {
 				assertCode(t, client.Bind("user@example.test", "synthetic"), 52)
-				if err := client.UnauthenticatedBind(""); err != nil {
-					t.Fatal(err)
+				if anonymousBindErr := client.UnauthenticatedBind(""); anonymousBindErr != nil {
+					t.Fatal(anonymousBindErr)
 				}
 			} else {
 				session.stale.Store(true)

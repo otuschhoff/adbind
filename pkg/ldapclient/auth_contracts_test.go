@@ -74,9 +74,9 @@ func TestAuthenticationPublicContracts(t *testing.T) {
 			}
 			dials, closes := countAuthenticationBindSockets(client, server, closeErr)
 			if scenario == "trust" {
-				trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{}, testcert.NewAuthority(t, nil).PEM())
-				if err != nil {
-					t.Fatal(err)
+				trust, trustErr := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{}, testcert.NewAuthority(t, nil).PEM())
+				if trustErr != nil {
+					t.Fatal(trustErr)
 				}
 				client.tlsConfig, err = trust.TLSConfig("127.0.0.1")
 				if err != nil {
@@ -288,9 +288,9 @@ func checkAuthenticationCanceledDuringDeadlineSetup(t *testing.T, deadlineErr er
 	var dials int
 	client.dialer = dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
 		dials++
-		conn, err := peer.DialContext(ctx, network, address)
-		if err != nil {
-			return nil, err
+		conn, dialErr := peer.DialContext(ctx, network, address)
+		if dialErr != nil {
+			return nil, dialErr
 		}
 		raw.Conn = conn
 		return raw, nil

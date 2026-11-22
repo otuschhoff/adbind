@@ -84,7 +84,7 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 	if err := manager.Reload(t.Context(), source, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.HandleRequest(nil); err == nil {
+	if _, requestErr := manager.HandleRequest(nil); requestErr == nil {
 		t.Fatal("proxy generation advertised winbind")
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -313,8 +313,8 @@ func TestProxyRetirementIsTrackedWithoutBlockingReloadOrRelease(t *testing.T) {
 				if err := reload(3); err != nil {
 					t.Fatal(err)
 				}
-				if err := reload(4); !errors.Is(err, ErrCapacity) || prepared.Load() != 3 {
-					t.Fatal("blocked destructors did not consume retirement capacity", err, prepared.Load())
+				if reloadErr := reload(4); !errors.Is(reloadErr, ErrCapacity) || prepared.Load() != 3 {
+					t.Fatal("blocked destructors did not consume retirement capacity", reloadErr, prepared.Load())
 				}
 				response, err := manager.ForwardDNS(t.Context(), nil)
 				if err != nil || len(response) != 1 || response[0] != 3 {
@@ -331,8 +331,8 @@ func TestProxyRetirementIsTrackedWithoutBlockingReloadOrRelease(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
 				started := time.Now()
-				if err := manager.Close(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(started) != time.Second {
-					t.Fatal("shutdown exceeded its exact caller budget", err, time.Since(started))
+				if closeErr := manager.Close(ctx); !errors.Is(closeErr, context.DeadlineExceeded) || time.Since(started) != time.Second {
+					t.Fatal("shutdown exceeded its exact caller budget", closeErr, time.Since(started))
 				}
 				if !manager.Status().Closed || manager.Status().Retired != 1 {
 					t.Fatal("shutdown forgot the remaining blocked owner", manager.Status())

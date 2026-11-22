@@ -433,9 +433,9 @@ func dialAuthWithDeadlineFixture(t *testing.T, raw *setupDeadlineConn, wantBinds
 	var dials int
 	dialer := dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
 		dials++
-		conn, err := peer.DialContext(ctx, network, address)
-		if err != nil {
-			return nil, err
+		conn, dialErr := peer.DialContext(ctx, network, address)
+		if dialErr != nil {
+			return nil, dialErr
 		}
 		raw.Conn = conn
 		return raw, nil
@@ -445,8 +445,8 @@ func dialAuthWithDeadlineFixture(t *testing.T, raw *setupDeadlineConn, wantBinds
 	after := time.Now()
 	if auth != nil {
 		t.Cleanup(func() {
-			if err := auth.Conn.Close(); err != nil {
-				t.Error(err)
+			if closeErr := auth.Conn.Close(); closeErr != nil {
+				t.Error(closeErr)
 			}
 		})
 	}
@@ -598,14 +598,14 @@ func TestAuthBindTLSVerification(t *testing.T) {
 			go func() {
 				wasBound := false
 				defer func() { bound <- wasBound }()
-				raw, err := listener.Accept()
-				if err != nil {
+				raw, acceptErr := listener.Accept()
+				if acceptErr != nil {
 					return
 				}
 				defer raw.Close()
 				raw.SetDeadline(time.Now().Add(5 * time.Second))
-				request, err := ber.ReadPacket(raw)
-				if err != nil || len(request.Children) < 2 || request.Children[1].Tag != ldap.ApplicationExtendedRequest {
+				request, readErr := ber.ReadPacket(raw)
+				if readErr != nil || len(request.Children) < 2 || request.Children[1].Tag != ldap.ApplicationExtendedRequest {
 					return
 				}
 				resultCode := int64(0)

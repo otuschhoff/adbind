@@ -66,7 +66,7 @@ func Open(dir string) (*Manager, error) {
 		return nil, err
 	}
 	lock := os.NewFile(uintptr(fd), "host configuration lock")
-	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if lockErr := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); lockErr != nil {
 		lock.Close()
 		return nil, errors.New("host configuration is owned by another process")
 	}

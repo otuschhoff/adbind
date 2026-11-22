@@ -121,11 +121,11 @@ func TestGroupInventoryDoesNotDependOnOptionalDiskHints(t *testing.T) {
 	entry := ldap.NewEntry("CN=group,"+domain.baseDN, map[string][]string{
 		"objectClass": {"group"}, "sAMAccountName": {"group"}, "gidNumber": {"1002"},
 	})
-	if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, nil); err != nil {
-		t.Fatal(err)
+	if saveErr := ldapcache.SaveProjectedEntry("dc.example.test", entry, nil); saveErr != nil {
+		t.Fatal(saveErr)
 	}
-	if err := store.DeletePrefix("ldap:idx:v2:"); err != nil {
-		t.Fatal(err)
+	if deleteErr := store.DeletePrefix("ldap:idx:v2:"); deleteErr != nil {
+		t.Fatal(deleteErr)
 	}
 	groups, err := domain.ListGroups()
 	if err != nil || len(groups) != 1 || groups[0].Name != "group" || groups[0].GID != 1002 {

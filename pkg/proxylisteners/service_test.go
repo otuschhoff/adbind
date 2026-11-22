@@ -322,16 +322,16 @@ func TestIPv6ExplicitTransportWire(t *testing.T) {
 	if err != nil {
 		t.Skipf("IPv6 loopback unavailable: %v", err)
 	}
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := ln.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	dnsTCP, dnsUDP := nettest.ListenPairIPv6(t)
 	krbTCP, krbUDP := nettest.ListenPairIPv6(t)
 	dnsPort := dnsUDP.LocalAddr().(*net.UDPAddr).Port
 	krbPort := krbUDP.LocalAddr().(*net.UDPAddr).Port
 	for _, socket := range []io.Closer{dnsTCP, dnsUDP, krbTCP, krbUDP} {
-		if err := socket.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := socket.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 	}
 	s, err := Start(context.Background(), plan(t, "::1", dnsPort, krbPort, ""), forwarders(), listeners.Options{})

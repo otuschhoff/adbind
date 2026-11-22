@@ -24,16 +24,16 @@ func TestSDKOptionalGSSAPIBinderProtectedRead(t *testing.T) {
 	for _, protection := range []string{"tls", "gss_seal"} {
 		t.Run(protection, func(t *testing.T) {
 			kt := keytab.New()
-			if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic machine credential", time.Now(), 1, 18); err != nil {
-				t.Fatal(err)
+			if addErr := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic machine credential", time.Now(), 1, 18); addErr != nil {
+				t.Fatal(addErr)
 			}
-			body, err := kt.Marshal()
-			if err != nil {
-				t.Fatal(err)
+			body, marshalErr := kt.Marshal()
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
 			}
 			path := filepath.Join(t.TempDir(), "machine.keytab")
-			if err := os.WriteFile(path, body, 0o600); err != nil {
-				t.Fatal(err)
+			if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 			clear(body)
 			machine := ldaptest.StartMachine(t, kt, func(request *ber.Packet, principal string) []byte {
@@ -43,16 +43,16 @@ func TestSDKOptionalGSSAPIBinderProtectedRead(t *testing.T) {
 				if principal == "" {
 					t.Error("search before machine authentication")
 				}
-				id, err := testldap.RequestID(request)
-				if err != nil {
-					t.Error(err)
+				id, requestErr := testldap.RequestID(request)
+				if requestErr != nil {
+					t.Error(requestErr)
 					return nil
 				}
 				entry := testldap.Entry(id, "CN=alice,DC=example,DC=test", map[string][]string{"mail": {"alice@example.test"}})
 				done := ldaptest.Result(request, ldap.ApplicationSearchResultDone, 0)
-				packet, err := ber.DecodePacketErr(done)
-				if err != nil {
-					t.Error(err)
+				packet, decodeErr := ber.DecodePacketErr(done)
+				if decodeErr != nil {
+					t.Error(decodeErr)
 					return nil
 				}
 				controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
@@ -79,8 +79,8 @@ func TestSDKOptionalGSSAPIBinderProtectedRead(t *testing.T) {
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 				defer cancel()
-				if err := errors.Join(client.Close(ctx), owner.Close(ctx)); err != nil {
-					t.Error(err)
+				if closeErr := errors.Join(client.Close(ctx), owner.Close(ctx)); closeErr != nil {
+					t.Error(closeErr)
 				}
 			})
 			request := ldap.NewSearchRequest("DC=example,DC=test", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 0, false, "(objectClass=person)", []string{"mail"}, nil)

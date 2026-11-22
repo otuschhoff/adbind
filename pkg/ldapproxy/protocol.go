@@ -166,8 +166,8 @@ func validateControls(body []byte) error {
 			}
 		}
 		if len(data) > 0 && data[0] == 1 {
-			critical, next, err := expected(data, 1)
-			if err != nil || len(critical) != 1 {
+			critical, next, criticalErr := expected(data, 1)
+			if criticalErr != nil || len(critical) != 1 {
 				return errors.New("invalid control criticality")
 			}
 			data = next

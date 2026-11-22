@@ -22,13 +22,13 @@ func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second, err := Open(dir); err == nil {
+	if second, openErr := Open(dir); openErr == nil {
 		second.Close()
 		t.Fatal("second process acquired host ownership")
 	}
 	plan := []Change{{Path: path, Content: []byte("generation one"), Mode: 0o644}, {Path: include, Content: []byte("owned include"), Mode: 0o644, Exclusive: true}}
-	if err := manager.Apply(plan); err != nil {
-		t.Fatal(err)
+	if applyErr := manager.Apply(plan); applyErr != nil {
+		t.Fatal(applyErr)
 	}
 	info, _ := os.Stat(path)
 	if info.Mode().Perm() != 0o640 {
@@ -43,7 +43,7 @@ func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
 		return atomicWrite(path, content, mode, uid, gid)
 	}
 	plan[0].Content, plan[1].Content = []byte("generation two"), []byte("include two")
-	if err := manager.Apply(plan); err == nil {
+	if rollbackErr := manager.Apply(plan); rollbackErr == nil {
 		t.Fatal("write failure was hidden")
 	}
 	body, _ := os.ReadFile(path)
@@ -121,11 +121,11 @@ func TestOwnershipRecoversPendingCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager.state.Records = []record{{Path: path, Original: []byte("administrator"), Exists: true, Mode: 0o644, UID: os.Geteuid(), GID: os.Getegid(), Pending: []byte("pending generation"), PendingExists: true}}
-	if err := manager.save(); err != nil {
-		t.Fatal(err)
+	if saveErr := manager.save(); saveErr != nil {
+		t.Fatal(saveErr)
 	}
-	if err := atomicWrite(path, []byte("pending generation"), 0o644, os.Geteuid(), os.Getegid()); err != nil {
-		t.Fatal(err)
+	if writeErr := atomicWrite(path, []byte("pending generation"), 0o644, os.Geteuid(), os.Getegid()); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	manager.lock.Close()
 	manager.closed = true
@@ -181,10 +181,10 @@ func TestValidationFailureRestoresAllPriorFiles(t *testing.T) {
 	}
 	defer owner.Close()
 	path := filepath.Join(root, "owned.conf")
-	if err := owner.Apply([]Change{{Path: path, Content: []byte("generation one"), Mode: 0o644, Exclusive: true}}); err != nil {
-		t.Fatal(err)
+	if applyErr := owner.Apply([]Change{{Path: path, Content: []byte("generation one"), Mode: 0o644, Exclusive: true}}); applyErr != nil {
+		t.Fatal(applyErr)
 	}
-	if err := owner.ApplyValidated([]Change{{Path: path, Content: []byte("generation two"), Mode: 0o644, Exclusive: true}}, func() error { return errors.New("injected service validation failure") }); err == nil {
+	if validationErr := owner.ApplyValidated([]Change{{Path: path, Content: []byte("generation two"), Mode: 0o644, Exclusive: true}}, func() error { return errors.New("injected service validation failure") }); validationErr == nil {
 		t.Fatal("service validation failure hidden")
 	}
 	body, _ := os.ReadFile(path)

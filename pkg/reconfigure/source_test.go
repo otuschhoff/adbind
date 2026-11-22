@@ -31,19 +31,19 @@ func TestPinnedTrustAndInvalidTrustReloadPreserveActiveGeneration(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(ca, []byte("invalid replacement"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(ca, []byte("invalid replacement"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if err := pinned.Config.Validate(); err != nil {
-		t.Fatal("validated snapshot reread replaced CA bytes", err)
+	if validateErr := pinned.Config.Validate(); validateErr != nil {
+		t.Fatal("validated snapshot reread replaced CA bytes", validateErr)
 	}
 	tlsConfig, err := pinned.Config.LDAPTrust().TLSConfig("dc.example.test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	leaf := authority.Server(t, "dc.example.test", nil).Leaf
-	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: tlsConfig.ServerName, Roots: tlsConfig.RootCAs}); err != nil {
-		t.Fatal("pinned generation lost validated CA", err)
+	if _, verifyErr := leaf.Verify(x509.VerifyOptions{DNSName: tlsConfig.ServerName, Roots: tlsConfig.RootCAs}); verifyErr != nil {
+		t.Fatal("pinned generation lost validated CA", verifyErr)
 	}
 	prepares := 0
 	manager := New(func(_ context.Context, cfg *config.Config) (Candidate, error) {
@@ -103,21 +103,21 @@ func TestFileSourceTracksCredentialCertificateAndTopologyContent(t *testing.T) {
 	}
 	for _, change := range []func(){
 		func() {
-			if err := os.WriteFile(keytab, []byte("synthetic generation two"), 0o600); err != nil {
-				t.Fatal(err)
+			if writeErr := os.WriteFile(keytab, []byte("synthetic generation two"), 0o600); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 		},
 		func() {
-			if err := os.WriteFile(ca, testcert.NewAuthority(t, nil).PEM(), 0o600); err != nil {
-				t.Fatal(err)
+			if writeErr := os.WriteFile(ca, testcert.NewAuthority(t, nil).PEM(), 0o600); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 		},
 		func() { topology = "dc1/192.0.2.2/site2/trusted.test" },
 	} {
 		change()
-		next, err := source(context.Background())
-		if err != nil || next.Fingerprint == previous.Fingerprint {
-			t.Fatal("changed input retained stale generation identity", err)
+		next, sourceErr := source(context.Background())
+		if sourceErr != nil || next.Fingerprint == previous.Fingerprint {
+			t.Fatal("changed input retained stale generation identity", sourceErr)
 		}
 		previous = next
 	}

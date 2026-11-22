@@ -30,9 +30,9 @@ func CheckJoinPending(keytabPath string) error {
 	} else if err != nil {
 		return err
 	}
-	body, err := netutil.ReadRootControlledFile(path, 16<<10)
-	if err != nil {
-		return fmt.Errorf("unsafe pending join marker; refuse machine startup: %w", err)
+	body, readErr := netutil.ReadRootControlledFile(path, 16<<10)
+	if readErr != nil {
+		return fmt.Errorf("unsafe pending join marker; refuse machine startup: %w", readErr)
 	}
 	var pending JoinPending
 	if err := json.Unmarshal(body, &pending); err != nil || pending.Version != 1 ||

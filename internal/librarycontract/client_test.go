@@ -101,8 +101,8 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "machine.keytab")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	clear(body)
 	machine := ldaptest.StartMachineHost(t, kt, host, func(request *ber.Packet, principal string) []byte {
@@ -112,9 +112,9 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 		if principal == "" {
 			t.Error("combined query was not authenticated")
 		}
-		id, err := testldap.RequestID(request)
-		if err != nil {
-			t.Error(err)
+		id, requestErr := testldap.RequestID(request)
+		if requestErr != nil {
+			t.Error(requestErr)
 			return nil
 		}
 		query := request.Children[1]
@@ -127,9 +127,9 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 			}
 			if len(request.Children) == 3 {
 				for _, packet := range request.Children[2].Children {
-					control, err := ldap.DecodeControl(packet)
-					if err != nil || control.GetControlType() == ldap.ControlTypePaging || control.GetControlType() == "1.2.840.113556.1.4.1339" {
-						t.Error("RootDSE requested irrelevant paging or naming-context policy", err)
+					control, controlErr := ldap.DecodeControl(packet)
+					if controlErr != nil || control.GetControlType() == ldap.ControlTypePaging || control.GetControlType() == "1.2.840.113556.1.4.1339" {
+						t.Error("RootDSE requested irrelevant paging or naming-context policy", controlErr)
 					}
 				}
 			}
@@ -230,8 +230,8 @@ func TestSDKCombinedOwnedAndBorrowedReads(t *testing.T) {
 			}
 			cleanupCombined(t, owner.Close)
 			for _, account := range []string{"alice", "a*)(mail=*)"} {
-				if value, err := readRecipient(t.Context(), owner, account); err != nil || value != "alice@example.test" {
-					t.Fatal(account, value, err)
+				if value, readErr := readRecipient(t.Context(), owner, account); readErr != nil || value != "alice@example.test" {
+					t.Fatal(account, value, readErr)
 				}
 			}
 			for _, scenario := range []struct {
@@ -240,15 +240,15 @@ func TestSDKCombinedOwnedAndBorrowedReads(t *testing.T) {
 			}{
 				{"missing", directory.ErrNotFound}, {"duplicate", directory.ErrAmbiguous}, {"missingmail", directory.ErrMissingAttribute}, {"multimail", directory.ErrAmbiguousAttribute},
 			} {
-				if _, err := readRecipient(t.Context(), owner, scenario.name); !errors.Is(err, scenario.want) {
-					t.Fatal(scenario.name, err)
+				if _, readErr := readRecipient(t.Context(), owner, scenario.name); !errors.Is(readErr, scenario.want) {
+					t.Fatal(scenario.name, readErr)
 				}
 			}
-			if _, err := readRecipient(t.Context(), owner, "outage"); !ldap.IsErrorWithCode(err, ldap.LDAPResultUnavailable) || errors.Is(err, directory.ErrNotFound) {
-				t.Fatal("partial outage became success/not-found", err)
+			if _, readErr := readRecipient(t.Context(), owner, "outage"); !ldap.IsErrorWithCode(readErr, ldap.LDAPResultUnavailable) || errors.Is(readErr, directory.ErrNotFound) {
+				t.Fatal("partial outage became success/not-found", readErr)
 			}
-			if err := owner.Close(t.Context()); err != nil {
-				t.Fatal(err)
+			if closeErr := owner.Close(t.Context()); closeErr != nil {
+				t.Fatal(closeErr)
 			}
 			if protection == "tls" && machine.TLSMachines.Load() != 1 || protection == "gss_seal" && machine.SealMachines.Load() != 1 {
 				t.Fatal("session was not authenticated/reused")
@@ -271,21 +271,21 @@ func TestSDKCombinedOwnedAndBorrowedReads(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if value, err := readRecipient(t.Context(), borrowed, "alice"); err != nil || value == "" {
-				t.Fatal(value, err)
+			if value, readErr := readRecipient(t.Context(), borrowed, "alice"); readErr != nil || value == "" {
+				t.Fatal(value, readErr)
 			}
-			if _, err := readRecipient(t.Context(), borrowed, "missing"); !errors.Is(err, directory.ErrNotFound) {
-				t.Fatal(err)
+			if _, readErr := readRecipient(t.Context(), borrowed, "missing"); !errors.Is(readErr, directory.ErrNotFound) {
+				t.Fatal(readErr)
 			}
 			snapshot, err := locator.Snapshot(discovery.RoleLDAP)
 			if err != nil || len(snapshot.Candidates) != 1 || snapshot.Candidates[0].Health.Status != discovery.HealthHealthy {
 				t.Fatal("absence polluted endpoint health", snapshot, err)
 			}
-			if err := borrowed.Close(t.Context()); err != nil {
-				t.Fatal(err)
+			if closeErr := borrowed.Close(t.Context()); closeErr != nil {
+				t.Fatal(closeErr)
 			}
-			if _, err := locator.Locate(t.Context(), discovery.Request{}); err != nil {
-				t.Fatal("borrowed locator was closed", err)
+			if _, locateErr := locator.Locate(t.Context(), discovery.Request{}); locateErr != nil {
+				t.Fatal("borrowed locator was closed", locateErr)
 			}
 			lease, err := credentials.Acquire(t.Context())
 			if err != nil {
@@ -322,11 +322,11 @@ func TestSDKCombinedNoReplayAndCleanupFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readRecipient(t.Context(), owner, "alice"); err != nil {
-		t.Fatal(err)
+	if _, readErr := readRecipient(t.Context(), owner, "alice"); readErr != nil {
+		t.Fatal(readErr)
 	}
-	if err := owner.Close(t.Context()); !errors.Is(err, cause) {
-		t.Fatal("cleanup failure hidden", err)
+	if closeErr := owner.Close(t.Context()); !errors.Is(closeErr, cause) {
+		t.Fatal("cleanup failure hidden", closeErr)
 	}
 
 	var calls atomic.Int32

@@ -54,8 +54,8 @@ func TestStockSSSDQueryMatrix(t *testing.T) {
 	var inventory struct {
 		Tuples []clientTuple `json:"tuples"`
 	}
-	if err := json.Unmarshal(data, &inventory); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &inventory); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	if len(inventory.Tuples) != len(protocol.SSSDProfiles()) {
 		t.Fatal("incomplete official SSSD matrix")
@@ -168,8 +168,8 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	var inventory struct {
 		Tuples []clientTuple `json:"tuples"`
 	}
-	if err := json.Unmarshal(data, &inventory); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &inventory); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	var tuple clientTuple
 	for _, candidate := range inventory.Tuples {
@@ -191,8 +191,8 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 			Result       struct{ Errno int }
 		} `json:"client_controls"`
 	}
-	if err := json.Unmarshal(data, &frozen); err != nil {
-		t.Fatal(err)
+	if frozenErr := json.Unmarshal(data, &frozen); frozenErr != nil {
+		t.Fatal(frozenErr)
 	}
 	controlFound, normalizesUnavailable := false, false
 	for _, control := range frozen.Controls {
@@ -247,11 +247,11 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	current.Store(responder)
 	path := "/var/lib/sss/pipes/nss"
 	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes", "/work"} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
+		if mkdirErr := os.MkdirAll(dir, 0o755); mkdirErr != nil {
+			t.Fatal(mkdirErr)
 		}
-		if err := os.Chmod(dir, 0o755); err != nil {
-			t.Fatal(err)
+		if chmodErr := os.Chmod(dir, 0o755); chmodErr != nil {
+			t.Fatal(chmodErr)
 		}
 	}
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
@@ -267,8 +267,8 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	go func() { done <- endpoints.Run(ctx) }()
 	defer func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
+		if runErr := <-done; runErr != nil {
+			t.Error(runErr)
 		}
 	}()
 	run := func(uid uint32, command string, args ...string) []byte {
@@ -278,9 +278,9 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		if uid != 0 {
 			proc.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}
 		}
-		output, err := proc.CombinedOutput()
-		if err != nil {
-			t.Fatalf("official uid=%d %s %v: %v: %s", uid, command, args, err, output)
+		output, commandErr := proc.CombinedOutput()
+		if commandErr != nil {
+			t.Fatalf("official uid=%d %s %v: %v: %s", uid, command, args, commandErr, output)
 		}
 		return output
 	}
@@ -307,8 +307,8 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		before := backend.Calls.Load()
 		output := run(0, "/lq03/nss-client", "sss", test.op, test.key, test.size)
 		var value result
-		if err := json.Unmarshal(output, &value); err != nil {
-			t.Fatal(err)
+		if decodeErr := json.Unmarshal(output, &value); decodeErr != nil {
+			t.Fatal(decodeErr)
 		}
 		t.Logf("official NSS %s %s buffer=%s: %s", test.op, test.key, test.size, output)
 		if backend.Calls.Load() <= before {
@@ -361,8 +361,8 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	}
 	compile := exec.CommandContext(ctx, "/usr/bin/gcc", args...)
 	compile.Env = append(os.Environ(), "TMPDIR=/work")
-	if output, err := compile.CombinedOutput(); err != nil {
-		t.Fatalf("compile official-header caller: %v: %s", err, output)
+	if output, compileErr := compile.CombinedOutput(); compileErr != nil {
+		t.Fatalf("compile official-header caller: %v: %s", compileErr, output)
 	}
 	executable, err := os.ReadFile("/work/sss-client")
 	if err != nil || len(executable) < 5 || int(executable[4]) != client.ELFClass {
@@ -383,8 +383,8 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	if tuple.Binaries["nss_sss"].ELFClass == 1 {
 		enumArgs = append([]string{"-m32"}, enumArgs...)
 	}
-	if output, err := exec.CommandContext(ctx, "/usr/bin/gcc", enumArgs...).CombinedOutput(); err != nil {
-		t.Fatalf("compile NSS enumeration oracle: %v: %s", err, output)
+	if output, compileErr := exec.CommandContext(ctx, "/usr/bin/gcc", enumArgs...).CombinedOutput(); compileErr != nil {
+		t.Fatalf("compile NSS enumeration oracle: %v: %s", compileErr, output)
 	}
 	t.Run("concurrent-enumerations", func(t *testing.T) {
 		for range 3 {
@@ -392,9 +392,9 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 				t.Parallel()
 				proc := exec.CommandContext(ctx, "/work/enum-client", "sss")
 				proc.Env = append(os.Environ(), "SSS_NSS_USE_MEMCACHE=NO")
-				output, err := proc.CombinedOutput()
-				if err != nil {
-					t.Fatalf("official complete enumeration: %v: %s", err, output)
+				output, commandErr := proc.CombinedOutput()
+				if commandErr != nil {
+					t.Fatalf("official complete enumeration: %v: %s", commandErr, output)
 				}
 				t.Logf("official complete enumeration: %s", output)
 			})
@@ -414,8 +414,8 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		run(0, "/work/enum-client", "sss", "failure")
 		output := run(0, "/work/sss-client", "errors")
 		var value struct{ Posix, IDMap int }
-		if err := json.Unmarshal(output, &value); err != nil {
-			t.Fatal(err)
+		if decodeErr := json.Unmarshal(output, &value); decodeErr != nil {
+			t.Fatal(decodeErr)
 		}
 		t.Logf("official errors %s: %s", test.name, output)
 		wantPosix := test.want
@@ -427,8 +427,8 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		}
 		output = run(0, "/lq03/nss-client", "sss", "pwnam", "alice", "65536")
 		var nss result
-		if err := json.Unmarshal(output, &nss); err != nil {
-			t.Fatal(err)
+		if decodeErr := json.Unmarshal(output, &nss); decodeErr != nil {
+			t.Fatal(decodeErr)
 		}
 		wantErrno := test.want
 		if test.name != "busy" && normalizesUnavailable {

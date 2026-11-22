@@ -131,8 +131,8 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	defer func() { serveErr = errors.Join(serveErr, stopMonitor()) }()
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer stop()
-	if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-		return err
+	if deadlineErr := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); deadlineErr != nil {
+		return deadlineErr
 	}
 	request, err := r.profile.ReadRequest(conn)
 	if err != nil {

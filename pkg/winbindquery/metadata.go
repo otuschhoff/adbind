@@ -95,8 +95,8 @@ func nativeController(ctx context.Context, service *identityquery.Service, reque
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := checkDomain(ctx, service, request.Domain, info.Domain); err != nil {
-		return nil, nil, err
+	if domainErr := checkDomain(ctx, service, request.Domain, info.Domain); domainErr != nil {
+		return nil, nil, domainErr
 	}
 	domain, err := service.DomainInfo(ctx, info.Domain)
 	if err != nil {

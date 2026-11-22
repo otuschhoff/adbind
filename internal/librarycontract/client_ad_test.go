@@ -36,8 +36,8 @@ func combinedExternalCache(t *testing.T, legacy adclient.KeytabOptions, kdc stri
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if err := owner.Shutdown(ctx); err != nil {
-			t.Error(err)
+		if shutdownErr := owner.Shutdown(ctx); shutdownErr != nil {
+			t.Error(shutdownErr)
 		}
 	})
 	lease, _, err := owner.AcquireClient(t.Context(), config, kdc, false)
@@ -46,12 +46,12 @@ func combinedExternalCache(t *testing.T, legacy adclient.KeytabOptions, kdc stri
 	}
 	defer lease.Release()
 	var snapshot *credentials.CCache
-	if err := lease.Use(t.Context(), func(value *client.Client) error {
-		var err error
-		snapshot, err = value.CCache()
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	if useErr := lease.Use(t.Context(), func(value *client.Client) error {
+		var cacheErr error
+		snapshot, cacheErr = value.CCache()
+		return cacheErr
+	}); useErr != nil {
+		t.Fatal(useErr)
 	}
 	defer func() {
 		for _, entry := range snapshot.GetEntries() {
@@ -134,8 +134,8 @@ func TestSDKADCompositionSharesAuthenticatedRawAndTypedReads(t *testing.T) {
 						t.Fatal("composed fallback diagnostics lost", status)
 					}
 				}
-				if value, err := user.CanonicalMail(); err != nil || value != "Primary@example.test" {
-					t.Fatal(value, err)
+				if value, mailErr := user.CanonicalMail(); mailErr != nil || value != "Primary@example.test" {
+					t.Fatal(value, mailErr)
 				}
 				group, err := owner.Groups().FindBySAM(t.Context(), "admins")
 				if err != nil || group.SAMAccountName != "admins" {

@@ -145,8 +145,8 @@ func verifyCandidateTGT(ctx context.Context, opts *resolvedOptions, candidate, p
 		err = errors.Join(err, service.Shutdown(cleanup))
 	}()
 	for attempt := 0; attempt < 5; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return err
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
 		}
 		lease, _, acquireErr := service.AcquireClient(ctx, cfg, preferredKDC, true)
 		if acquireErr == nil {

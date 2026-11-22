@@ -16,8 +16,8 @@ func TestNativeReadDriveRootAndWriterSharing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("legitimate drive root refused: %v", err)
 	}
-	if err := rootReader.Close(); err != nil {
-		t.Fatal(err)
+	if rootCloseErr := rootReader.Close(); rootCloseErr != nil {
+		t.Fatal(rootCloseErr)
 	}
 	path := filepath.Join(dir, "active.jsonl")
 	text, err := windows.UTF16PtrFromString(path)
@@ -31,8 +31,8 @@ func TestNativeReadDriveRootAndWriterSharing(t *testing.T) {
 	}
 	defer func() {
 		if writer != 0 {
-			if err := windows.CloseHandle(writer); err != nil {
-				t.Error(err)
+			if closeHandleErr := windows.CloseHandle(writer); closeHandleErr != nil {
+				t.Error(closeHandleErr)
 			}
 		}
 	}()

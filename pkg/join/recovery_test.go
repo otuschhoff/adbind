@@ -34,11 +34,11 @@ func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, original, 0o600); err != nil {
-		t.Fatal(err)
+	if writeKeytabErr := os.WriteFile(path, original, 0o600); writeKeytabErr != nil {
+		t.Fatal(writeKeytabErr)
 	}
-	if err := os.WriteFile(conf, []byte("original config\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeConfigErr := os.WriteFile(conf, []byte("original config\n"), 0o644); writeConfigErr != nil {
+		t.Fatal(writeConfigErr)
 	}
 	tx, err := beginJoinTransaction(t.Context(), "join", "HOST1$@EXAMPLE.COM", path, conf)
 	if err != nil {
@@ -52,8 +52,8 @@ func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.stage("candidate.keytab", candidate); err != nil {
-		t.Fatal(err)
+	if stageErr := tx.stage("candidate.keytab", candidate); stageErr != nil {
+		t.Fatal(stageErr)
 	}
 	if err := tx.stage("candidate.krb5.conf", []byte("candidate config\n")); err != nil {
 		t.Fatal(err)
@@ -225,20 +225,20 @@ func TestRecoveryProvisionalKeysSurviveUnknownKVNOWithoutPasswordEscrow(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.stage("candidate.keytab", provisional); err != nil {
-		t.Fatal(err)
+	if stageErr := tx.stage("candidate.keytab", provisional); stageErr != nil {
+		t.Fatal(stageErr)
 	}
 	tx.record.KVNO, tx.record.KVNOConfirmed = 0, false
-	if err := tx.intent(t.Context(), "password_attempted"); err != nil {
-		t.Fatal(err)
+	if intentErr := tx.intent(t.Context(), "password_attempted"); intentErr != nil {
+		t.Fatal(intentErr)
 	}
 	actual, err := buildMergedKeytab(opts, 263)
 	if err != nil {
 		t.Fatal(err)
 	}
 	first, second := keytab.New(), keytab.New()
-	if err := first.Unmarshal(provisional); err != nil {
-		t.Fatal(err)
+	if unmarshalErr := first.Unmarshal(provisional); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
 	}
 	if err := second.Unmarshal(actual); err != nil {
 		t.Fatal(err)

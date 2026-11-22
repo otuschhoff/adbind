@@ -203,8 +203,8 @@ func TestCacheUserSnapshotsNeverEnterPersistentObjectOrIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
-			t.Error(err)
+		if closeErr := persist.CloseGlobal(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	session := &fixtureSession{dc: "dc1", identity: "alice", search: func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error) {

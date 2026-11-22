@@ -35,8 +35,8 @@ func TestAutomountLeaseFencesPublicationWithoutBlockingIdentity(t *testing.T) {
 	})
 	defer manager.Close(context.Background())
 	source := func(context.Context) (Snapshot, error) { return snapshot, nil }
-	if err := manager.Reload(t.Context(), source, false); err != nil {
-		t.Fatal(err)
+	if reloadErr := manager.Reload(t.Context(), source, false); reloadErr != nil {
+		t.Fatal(reloadErr)
 	}
 	lease, err := manager.BorrowAutomount(t.Context())
 	if err != nil {

@@ -197,8 +197,8 @@ func TestStockSSSDAutofsMatrix(t *testing.T) {
 			ImageID string `json:"image_id"`
 		} `json:"tuples"`
 	}
-	if err := json.Unmarshal(data, &inventory); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &inventory); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	receiptPath, err := filepath.Abs("../protocol/testdata/query_profiles/sssd_autofs_sources.json")
 	if err != nil {
@@ -228,8 +228,8 @@ func TestStockSSSDAutofsMatrix(t *testing.T) {
 	binary := filepath.Join(work, "sssd-autofs.test")
 	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", binary, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOTMPDIR="+work)
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build isolated autofs fixture: %v: %s", err, output)
+	if output, buildErr := build.CombinedOutput(); buildErr != nil {
+		t.Fatalf("build isolated autofs fixture: %v: %s", buildErr, output)
 	}
 	source, err := filepath.Abs("testdata/sss_autofs_client.c")
 	if err != nil {
@@ -348,8 +348,8 @@ func TestStockSSSDAutofsContainer(t *testing.T) {
 			DatabaseCheckpoint: func(ctx context.Context) (func(context.Context) error, error) {
 				start := epoch.Load()
 				return func(ctx context.Context) error {
-					if err := ctx.Err(); err != nil {
-						return err
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						return ctxErr
 					}
 					if epoch.Load() != start {
 						return ldapattr.ErrIdentityChanged
@@ -388,9 +388,9 @@ func TestStockSSSDAutofsContainer(t *testing.T) {
 				return maps, ctx.Err()
 			}
 		}
-		service, err := identityquery.New([]identityquery.Scope{scope})
-		if err != nil {
-			t.Fatal(err)
+		service, serviceErr := identityquery.New([]identityquery.Scope{scope})
+		if serviceErr != nil {
+			t.Fatal(serviceErr)
 		}
 		t.Cleanup(service.Retire)
 		return service

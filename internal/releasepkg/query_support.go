@@ -74,8 +74,8 @@ func queryReadJSON(root *os.Root, name string, value any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(body, value); err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
+	if jsonErr := json.Unmarshal(body, value); jsonErr != nil {
+		return nil, fmt.Errorf("%s: %w", name, jsonErr)
 	}
 	return body, nil
 }
@@ -142,8 +142,8 @@ func QuerySupport(sourceDir string) ([]byte, error) {
 			NSSErrorMode                 string `json:"nss_error_mode"`
 		}
 	}
-	if _, err := queryReadJSON(root, queryReferenceRoot+"catalog.json", &catalog); err != nil {
-		return nil, err
+	if _, catalogErr := queryReadJSON(root, queryReferenceRoot+"catalog.json", &catalog); catalogErr != nil {
+		return nil, catalogErr
 	}
 	if catalog.Schema != 1 || catalog.Status != "frozen-query-fixtures-not-runtime-support" ||
 		len(catalog.Profiles) != len(protocol.NativeWinbindProfiles()) {
@@ -163,9 +163,9 @@ func QuerySupport(sourceDir string) ([]byte, error) {
 	}
 	seen := make(map[string]bool)
 	for _, entry := range catalog.Profiles {
-		profile, err := protocol.NativeWinbindProfileByID(entry.ID)
-		if err != nil {
-			return nil, err
+		profile, profileErr := protocol.NativeWinbindProfileByID(entry.ID)
+		if profileErr != nil {
+			return nil, profileErr
 		}
 		if seen[entry.ID] || entry.ClientABI != profile.ClientABI() || entry.ServerABI != "amd64" ||
 			entry.Distro == "" || entry.Artifact != entry.ID+".json" || path.Base(entry.Artifact) != entry.Artifact ||
@@ -177,11 +177,11 @@ func QuerySupport(sourceDir string) ([]byte, error) {
 			Libc, Samba, SSSD string
 			Binaries          map[string]struct{ SHA256 string }
 		}
-		body, err := queryReadJSON(root, queryReferenceRoot+entry.Artifact, &reference)
-		if err != nil {
-			return nil, err
+		referenceBody, referenceErr := queryReadJSON(root, queryReferenceRoot+entry.Artifact, &reference)
+		if referenceErr != nil {
+			return nil, referenceErr
 		}
-		if fmt.Sprintf("%x", sha256.Sum256(body)) != entry.SHA256 {
+		if fmt.Sprintf("%x", sha256.Sum256(referenceBody)) != entry.SHA256 {
 			return nil, fmt.Errorf("frozen query reference digest mismatch: %s", entry.ID)
 		}
 		binaries := make(map[string]string)

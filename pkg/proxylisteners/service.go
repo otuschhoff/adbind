@@ -94,9 +94,9 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 	}()
 	if settings.LDAP.Enabled {
 		if forwarders.LDAPDomain != nil {
-			policy, err := cfg.CacheLimits.LDAPPolicy()
-			if err != nil {
-				return nil, err
+			policy, policyErr := cfg.CacheLimits.LDAPPolicy()
+			if policyErr != nil {
+				return nil, policyErr
 			}
 			backend, err = ldapproxy.NewBackendWithCachePolicy(forwarders.LDAPDomain, policy)
 			if err != nil {
@@ -114,9 +114,9 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 		name string
 		config.EffectiveListener
 	}{{"dns", settings.DNS}, {"kerberos", settings.Kerberos}, {"ldap", settings.LDAP}} {
-		address, err := netip.ParseAddr(item.Address)
-		if err != nil {
-			return nil, err
+		address, addressErr := netip.ParseAddr(item.Address)
+		if addressErr != nil {
+			return nil, addressErr
 		}
 		addr := netip.AddrPortFrom(address, uint16(item.Port))
 		if item.Enabled {
@@ -124,9 +124,9 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 		}
 		var allowed []netip.Prefix
 		for _, client := range item.AllowedClients {
-			prefix, err := netip.ParsePrefix(client)
-			if err != nil {
-				return nil, err
+			prefix, prefixErr := netip.ParsePrefix(client)
+			if prefixErr != nil {
+				return nil, prefixErr
 			}
 			allowed = append(allowed, prefix)
 		}
@@ -134,8 +134,8 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 			endpoints = append(endpoints, listeners.Endpoint{Service: item.name, Address: addr, Transport: transport, Enabled: item.Enabled, AllowedClients: allowed})
 		}
 	}
-	if err := listeners.Validate(endpoints); err != nil {
-		return nil, err
+	if validationErr := listeners.Validate(endpoints); validationErr != nil {
+		return nil, validationErr
 	}
 	unregister := netutil.RegisterLocalEndpoints(excluded)
 	limits := cfg.ServiceLimits
@@ -155,15 +155,15 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 	bind := func(ctx context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {
 		switch endpoint.Service {
 		case "dns":
-			bound, err := dns.StartResolverEndpoint(ctx, endpoint, limits, forwarders.DNS)
-			if err != nil {
-				return nil, err
+			bound, startErr := dns.StartResolverEndpoint(ctx, endpoint, limits, forwarders.DNS)
+			if startErr != nil {
+				return nil, startErr
 			}
 			return bound, nil
 		case "kerberos":
-			bound, err := krb5.StartProxyEndpoint(ctx, endpoint, limits, forwarders.Kerberos)
-			if err != nil {
-				return nil, err
+			bound, startErr := krb5.StartProxyEndpoint(ctx, endpoint, limits, forwarders.Kerberos)
+			if startErr != nil {
+				return nil, startErr
 			}
 			return bound, nil
 		case "ldap":
@@ -171,9 +171,9 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 			if serve == nil {
 				serve = ldapServer.ServeConnection
 			}
-			bound, err := ldapServer.StartEndpointWithHandler(ctx, endpoint, serve)
-			if err != nil {
-				return nil, err
+			bound, startErr := ldapServer.StartEndpointWithHandler(ctx, endpoint, serve)
+			if startErr != nil {
+				return nil, startErr
 			}
 			return bound, nil
 		default:

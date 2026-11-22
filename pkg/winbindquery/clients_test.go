@@ -51,8 +51,8 @@ func TestStockNativeQueryMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 	var inventory clientInventory
-	if err := json.Unmarshal(data, &inventory); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &inventory); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	if len(inventory.Tuples) != len(protocol.NativeWinbindProfiles()) {
 		t.Fatal("official-client inventory does not cover every frozen native profile")
@@ -138,8 +138,8 @@ func verifyClient(t *testing.T, id string) clientBinary {
 		t.Fatal(err)
 	}
 	var inventory clientInventory
-	if err := json.Unmarshal(data, &inventory); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &inventory); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	data, err = os.ReadFile("/frozen.json")
 	if err != nil {
@@ -217,17 +217,17 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
 	path := "/run/samba/winbindd/pipe"
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
 		Name: "native", Kind: "winbind", Profile: id, Path: path, Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
-			err := current.Load().Serve(ctx, conn)
-			if err != nil {
-				t.Logf("synthetic native transport failure: %v", err)
+			serveErr := current.Load().Serve(ctx, conn)
+			if serveErr != nil {
+				t.Logf("synthetic native transport failure: %v", serveErr)
 			}
-			return err
+			return serveErr
 		}},
 	}}, netutil.Limits{}, nil)
 	if err != nil {
@@ -238,8 +238,8 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	go func() { done <- endpoints.Run(ctx) }()
 	defer func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
+		if doneErr := <-done; doneErr != nil {
+			t.Error(doneErr)
 		}
 	}()
 	type result struct {
@@ -263,14 +263,14 @@ func TestStockNativeQueryContainer(t *testing.T) {
 		{"grnam", "absent", "65536"},
 		{"initgroups", "EXAMPLE\\alice", "65536"},
 	} {
-		output, err := exec.CommandContext(ctx, "/lq03/nss-client", "winbind", test.op, test.key, test.size).CombinedOutput()
+		output, commandErr := exec.CommandContext(ctx, "/lq03/nss-client", "winbind", test.op, test.key, test.size).CombinedOutput()
 		var value struct {
 			result
 			FirstStatus int `json:"first_status"`
 			FirstErrno  int `json:"first_errno"`
 		}
-		if err != nil || json.Unmarshal(output, &value) != nil {
-			t.Fatalf("official NSS %s %s: %v: %s", test.op, test.key, err, output)
+		if commandErr != nil || json.Unmarshal(output, &value) != nil {
+			t.Fatalf("official NSS %s %s: %v: %s", test.op, test.key, commandErr, output)
 		}
 		t.Logf("official NSS %s %s buffer=%s: %s", test.op, test.key, test.size, output)
 		if test.key == "absent" {
@@ -320,15 +320,15 @@ func TestStockNativeQueryContainer(t *testing.T) {
 		{"--user-sids", fixtureSID + "-1000"},
 		{"--user-domgroups", fixtureSID + "-1000"},
 	} {
-		output, err := exec.CommandContext(ctx, "/usr/bin/wbinfo", args...).CombinedOutput()
+		output, wbinfoErr := exec.CommandContext(ctx, "/usr/bin/wbinfo", args...).CombinedOutput()
 		t.Logf("official wbinfo/libwbclient %v: %s", args, output)
-		if err != nil {
-			t.Fatalf("official libwbclient rejected query: %v", err)
+		if wbinfoErr != nil {
+			t.Fatalf("official libwbclient rejected query: %v", wbinfoErr)
 		}
 		assertOfficialOutput(t, args[0], strings.TrimSpace(string(output)))
 	}
-	if err := os.Mkdir("/work", 0o700); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.Mkdir("/work", 0o700); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	// LOOKUPSIDS uses the official C API: frozen wbinfo reads an unassigned
 	// domain-count output, and 4.23+ additionally writes through a freed SID buffer.
@@ -341,8 +341,8 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	}
 	compile := exec.CommandContext(ctx, "/usr/bin/gcc", compileArgs...)
 	compile.Env = append(os.Environ(), "TMPDIR=/work")
-	if output, err := compile.CombinedOutput(); err != nil {
-		t.Fatalf("compile real libwbclient caller: %v: %s", err, output)
+	if output, compileErr := compile.CombinedOutput(); compileErr != nil {
+		t.Fatalf("compile real libwbclient caller: %v: %s", compileErr, output)
 	}
 	binary, err := os.ReadFile("/work/wbc-client")
 	if err != nil || len(binary) < 5 || int(binary[4]) != client.ELFClass {
@@ -360,11 +360,11 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	if client.ELFClass == 1 {
 		sidArgs = append([]string{"-m32"}, sidArgs...)
 	}
-	if output, err := exec.CommandContext(ctx, "/usr/bin/gcc", sidArgs...).CombinedOutput(); err != nil {
-		t.Fatalf("compile SID/membership oracle: %v: %s", err, output)
+	if output, compileErr := exec.CommandContext(ctx, "/usr/bin/gcc", sidArgs...).CombinedOutput(); compileErr != nil {
+		t.Fatalf("compile SID/membership oracle: %v: %s", compileErr, output)
 	}
-	if output, err := exec.CommandContext(ctx, "/work/wbc-sid-batch-membership").CombinedOutput(); err != nil {
-		t.Fatalf("official SID/membership queries: %v: %s", err, output)
+	if output, queryErr := exec.CommandContext(ctx, "/work/wbc-sid-batch-membership").CombinedOutput(); queryErr != nil {
+		t.Fatalf("official SID/membership queries: %v: %s", queryErr, output)
 	} else {
 		t.Logf("official SID/membership queries: %s", output)
 	}
@@ -372,16 +372,16 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	if client.ELFClass == 1 {
 		enumArgs = append([]string{"-m32"}, enumArgs...)
 	}
-	if output, err := exec.CommandContext(ctx, "/usr/bin/gcc", enumArgs...).CombinedOutput(); err != nil {
-		t.Fatalf("compile NSS enumeration oracle: %v: %s", err, output)
+	if output, compileErr := exec.CommandContext(ctx, "/usr/bin/gcc", enumArgs...).CombinedOutput(); compileErr != nil {
+		t.Fatalf("compile NSS enumeration oracle: %v: %s", compileErr, output)
 	}
 	t.Run("concurrent-enumerations", func(t *testing.T) {
 		for range 3 {
 			t.Run("client", func(t *testing.T) {
 				t.Parallel()
-				output, err := exec.CommandContext(ctx, "/work/enum-client", "winbind").CombinedOutput()
-				if err != nil {
-					t.Fatalf("official complete enumeration: %v: %s", err, output)
+				output, commandErr := exec.CommandContext(ctx, "/work/enum-client", "winbind").CombinedOutput()
+				if commandErr != nil {
+					t.Fatalf("official complete enumeration: %v: %s", commandErr, output)
 				}
 				t.Logf("official complete enumeration: %s", output)
 			})
@@ -389,9 +389,9 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	})
 	for _, code := range []identityquery.Code{identityquery.Unavailable, identityquery.Denied, identityquery.Busy, identityquery.TooLarge, identityquery.Deadline} {
 		failure.Store(&identityquery.Error{Code: code, Cause: errors.New("synthetic enumeration failure")})
-		output, err := exec.CommandContext(ctx, "/work/enum-client", "winbind", "failure").CombinedOutput()
-		if err != nil {
-			t.Fatalf("enumeration %s became EOF: %v: %s", code, err, output)
+		output, commandErr := exec.CommandContext(ctx, "/work/enum-client", "winbind", "failure").CombinedOutput()
+		if commandErr != nil {
+			t.Fatalf("enumeration %s became EOF: %v: %s", code, commandErr, output)
 		}
 		t.Logf("official enumeration %s: %s", code, output)
 	}

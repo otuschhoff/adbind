@@ -42,8 +42,8 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 	if prefix == "" || strings.ContainsAny(prefix, `/\`) {
 		return nil, fmt.Errorf("invalid record prefix")
 	}
-	if err := PrepareRecordDir(dir); err != nil {
-		return nil, err
+	if prepareErr := PrepareRecordDir(dir); prepareErr != nil {
+		return nil, prepareErr
 	}
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -82,8 +82,8 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 			if activeRecords[path] {
 				continue
 			}
-			if err := os.Remove(path); err != nil {
-				return nil, err
+			if removeErr := os.Remove(path); removeErr != nil {
+				return nil, removeErr
 			}
 			names = append(names[:index], names[index+1:]...)
 			removed = true

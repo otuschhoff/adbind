@@ -127,9 +127,9 @@ func TestSSHExactPublicBinaryLayoutsAndDefaultDomain(t *testing.T) {
 			t.Fatal("SSH version zero", reply, err)
 		}
 	}
-	caps, err := Capabilities("debian12-amd64", true, false)
-	if err != nil || !slices.Equal(caps, []string{"GET_VERSION", "SSH_GET_USER_PUBKEYS"}) {
-		t.Fatal(caps, err)
+	caps, capsErr := Capabilities("debian12-amd64", true, false)
+	if capsErr != nil || !slices.Equal(caps, []string{"GET_VERSION", "SSH_GET_USER_PUBKEYS"}) {
+		t.Fatal(caps, capsErr)
 	}
 }
 

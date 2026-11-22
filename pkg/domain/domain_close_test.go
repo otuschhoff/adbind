@@ -71,8 +71,8 @@ func TestDomainCloseRetainsBlockedInfrastructure(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				unblockDNS()
-				if err := resolver.Close(); err != nil {
-					t.Error(err)
+				if closeErr := resolver.Close(); closeErr != nil {
+					t.Error(closeErr)
 				}
 			})
 			var proxy *krb5.ProxyService
@@ -310,8 +310,8 @@ func TestDomainCloseSerializesSharedViewsAndPreservesCauses(t *testing.T) {
 			t.Error("drain callback observed unexpected LDAP admission")
 		}
 		d.mu.Unlock()
-		if err := d.EnsureDNS(t.Context()); !errors.Is(err, ErrStopped) {
-			t.Error("drain callback could restart DNS", err)
+		if dnsErr := d.EnsureDNS(t.Context()); !errors.Is(dnsErr, ErrStopped) {
+			t.Error("drain callback could restart DNS", dnsErr)
 		}
 		if dnsCalls == 1 {
 			close(entered)
@@ -322,11 +322,11 @@ func TestDomainCloseSerializesSharedViewsAndPreservesCauses(t *testing.T) {
 	})
 	d.krbProxySvc = domainCloseFunc(func() error {
 		krbCalls++
-		if err := d.machineService.ValidateMachineConfig(d.machineConfig(), ""); err != nil {
-			t.Error("child drain lost its credential owner", err)
+		if validationErr := d.machineService.ValidateMachineConfig(d.machineConfig(), ""); validationErr != nil {
+			t.Error("child drain lost its credential owner", validationErr)
 		}
-		if err := d.EnsureKRB(t.Context()); !errors.Is(err, ErrStopped) {
-			t.Error("drain callback could restart Kerberos", err)
+		if krbErr := d.EnsureKRB(t.Context()); !errors.Is(krbErr, ErrStopped) {
+			t.Error("drain callback could restart Kerberos", krbErr)
 		}
 		if krbCalls == 1 {
 			return krbCause
@@ -450,8 +450,8 @@ func TestDomainClosePreservesBorrowedCredentialsAfterChildRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := owner.Close(); err != nil {
-			t.Error(err)
+		if closeErr := owner.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	cfg := owner.cfg

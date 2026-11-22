@@ -213,9 +213,9 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 			return problem(identityquery.Unavailable, "autofs query generation is unavailable")
 		}
 		if request.Command == getKey {
-			value, err := service.AutomountByName(ctx, mapname, key)
-			if err != nil {
-				return err
+			value, lookupErr := service.AutomountByName(ctx, mapname, key)
+			if lookupErr != nil {
+				return lookupErr
 			}
 			body = append(word(uint32(8+len(value)+1)), word(uint32(len(value)+1))...)
 			body = append(body, value...)
@@ -225,17 +225,17 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 		if request.Command == getMap && index != 0 && state.maps[mapname] == nil {
 			return problem(identityquery.Busy, "autofs indexed continuation lost its snapshot; SET/reset required")
 		}
-		lease, err := state.lease(ctx, service, mapname, request.Command == setMap)
-		if err != nil {
-			return err
+		lease, leaseErr := state.lease(ctx, service, mapname, request.Command == setMap)
+		if leaseErr != nil {
+			return leaseErr
 		}
 		if request.Command == setMap {
 			body = append(word(1), word(0)...)
 			return nil
 		}
-		records, err := lease.PageAt(ctx, service, index, count, maxBody-4)
-		if err != nil {
-			return err
+		records, pageErr := lease.PageAt(ctx, service, index, count, maxBody-4)
+		if pageErr != nil {
+			return pageErr
 		}
 		body = word(uint32(len(records)))
 		for _, record := range records {

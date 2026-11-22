@@ -244,20 +244,20 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 		}
 		proof := filepath.Join(root, unavailable.BuildProof.Path)
 		userdbClientHash(t, proof, unavailable.BuildProof.SHA256, 0)
-		data, err := os.ReadFile(proof)
-		if err != nil || !bytes.Contains(data, []byte("-Duserdb=false")) {
-			t.Fatal("missing actual vendor userdb-disable proof", unavailable.ID, err)
+		data, readErr := os.ReadFile(proof)
+		if readErr != nil || !bytes.Contains(data, []byte("-Duserdb=false")) {
+			t.Fatal("missing actual vendor userdb-disable proof", unavailable.ID, readErr)
 		}
 	}
 	var sources userdbSourceReceipt
 	userdbClientReadJSON(t, "../protocol/testdata/query_profiles/userdb_sources.json", &sources)
 	for _, source := range sources.Sources {
 		for _, file := range source.Files {
-			path := filepath.Join(inventory.EvidenceDirectory, "source-"+source.Version, file.Path)
-			userdbClientHash(t, path, file.SHA256, 0)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
+			sourcePath := filepath.Join(inventory.EvidenceDirectory, "source-"+source.Version, file.Path)
+			userdbClientHash(t, sourcePath, file.SHA256, 0)
+			data, readErr := os.ReadFile(sourcePath)
+			if readErr != nil {
+				t.Fatal(readErr)
 			}
 			blob := sha1.Sum(append(fmt.Appendf(nil, "blob %d\x00", len(data)), data...))
 			if hex.EncodeToString(blob[:]) != file.GitBlobSHA1 {
@@ -271,8 +271,8 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 		results = filepath.Join(results, "race")
 	}
 	build := filepath.Join(results, "build")
-	if err := os.MkdirAll(build, 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(build, 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	candidate := filepath.Join(results, "userdb-client.test")
 	args := []string{"test", "-c", "-o", candidate}
@@ -282,8 +282,8 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 	}
 	compile := exec.CommandContext(t.Context(), "go", append(args, ".")...)
 	compile.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED="+cgo, "GOTMPDIR="+build, "TMPDIR="+build)
-	if output, err := compile.CombinedOutput(); err != nil {
-		t.Fatalf("compile nested userdb responder: %v\n%s", err, output)
+	if output, compileErr := compile.CombinedOutput(); compileErr != nil {
+		t.Fatalf("compile nested userdb responder: %v\n%s", compileErr, output)
 	}
 	info, err := buildinfo.ReadFile(candidate)
 	if err != nil {
@@ -329,8 +329,8 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 				userdbClientHash(t, filepath.Join(root, "root", library.Path), library.SHA256, 0)
 			}
 			work := filepath.Join(results, tuple.ID+"-work")
-			if err := os.MkdirAll(work, 0o755); err != nil {
-				t.Fatal(err)
+			if mkdirErr := os.MkdirAll(work, 0o755); mkdirErr != nil {
+				t.Fatal(mkdirErr)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 			defer cancel()
@@ -344,19 +344,19 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 				"--mount", "type=bind,src="+work+",dst=/work",
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockUserDBClientContainer$", "-test.v", "-test.timeout=160s")
 			started := time.Now()
-			output, err := command.CombinedOutput()
+			output, commandErr := command.CombinedOutput()
 			duration := time.Since(started)
 			t.Logf("native userdb profile=%s ELF=%d nested-race=%t\n%s", tuple.ID, tuple.ELFClass, race, output)
-			if err := os.WriteFile(filepath.Join(results, tuple.ID+".log"), output, 0o644); err != nil {
-				t.Fatal(err)
+			if writeErr := os.WriteFile(filepath.Join(results, tuple.ID+".log"), output, 0o644); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 			digest := sha256.Sum256(output)
 			var summary userdbClientSummary
 			userdbClientReadJSON(t, filepath.Join(work, "summary.json"), &summary)
 			hashArtifact := func(name string) string {
-				data, err := os.ReadFile(filepath.Join(work, name))
-				if err != nil {
-					t.Fatal(err)
+				data, artifactErr := os.ReadFile(filepath.Join(work, name))
+				if artifactErr != nil {
+					t.Fatal(artifactErr)
 				}
 				hash := sha256.Sum256(data)
 				return hex.EncodeToString(hash[:])
@@ -365,10 +365,10 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 				ID: tuple.ID, ImageID: tuple.ImageID, LogSHA256: hex.EncodeToString(digest[:]),
 				WireSHA256: hashArtifact("wire.json"), SummarySHA256: hashArtifact("summary.json"),
 				ELFClass: tuple.ELFClass, DurationMS: int(duration.Milliseconds()),
-				Passed: err == nil && summary.Passed, Execution: summary,
+				Passed: commandErr == nil && summary.Passed, Execution: summary,
 			})
-			if err != nil {
-				t.Errorf("original userdb clients failed: %v", err)
+			if commandErr != nil {
+				t.Errorf("original userdb clients failed: %v", commandErr)
 			}
 		})
 	}
@@ -558,16 +558,16 @@ func TestStockUserDBClientContainer(t *testing.T) {
 	}
 	pathServices := make(map[int32]*identityquery.Service)
 	for i, variant := range pathCases {
-		service, backend := querytest.New(t)
+		pathService, pathBackend := querytest.New(t)
 		userIndex := 0
 		if variant.name == "late-colon-realName" {
 			userIndex = 1
 		}
-		user := *backend.Users[userIndex]
+		user := *pathBackend.Users[userIndex]
 		user.HomeDirectory, user.Shell, user.Gecos = variant.home, variant.shell, variant.gecos
-		backend.Users[userIndex] = &user
-		pathServices[pathModeBase+int32(i)] = service
-		defer service.Retire()
+		pathBackend.Users[userIndex] = &user
+		pathServices[pathModeBase+int32(i)] = pathService
+		defer pathService.Retire()
 	}
 	var borrows atomic.Int64
 	var rootCalls, ordinaryCalls, userdbCalls, varlinkCalls atomic.Int64
@@ -585,11 +585,11 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		} else if alternate := pathServices[state]; alternate != nil {
 			selected = alternate
 		}
-		err := read(ctx, selected)
+		readErr := read(ctx, selected)
 		if state == lateFailure {
 			return errors.New("native-client fixture lost final checkpoint")
 		}
-		return err
+		return readErr
 	}
 	responder, err := NewWithOptions(id, borrow, netutil.Limits{RequestTimeout: time.Second}, Options{Service: userdbNativeService, Enumeration: true})
 	if err != nil {
@@ -602,15 +602,15 @@ func TestStockUserDBClientContainer(t *testing.T) {
 	if responder.ConnectionReservation() <= 0 {
 		t.Fatal("missing owned-provider connection reservation")
 	}
-	if err := os.MkdirAll(filepath.Dir(userdbNativeSocket), 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(filepath.Dir(userdbNativeSocket), 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	listener, err := net.Listen("unix", userdbNativeSocket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(userdbNativeSocket, 0o666); err != nil {
-		t.Fatal(err)
+	if chmodErr := os.Chmod(userdbNativeSocket, 0o666); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	trace := &userdbClientTrace{}
@@ -619,8 +619,8 @@ func TestStockUserDBClientContainer(t *testing.T) {
 	go func() {
 		defer close(accepted)
 		for {
-			conn, err := listener.Accept()
-			if err != nil {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
 				return
 			}
 			recorded := &userdbClientTraceConn{Conn: conn, trace: trace}
@@ -656,11 +656,11 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		for i, conn := range trace.Conns {
 			artifact = append(artifact, map[string]any{"connection": i, "requests": string(conn.ReadBytes), "responses": string(conn.WrittenBytes)})
 		}
-		data, err := json.MarshalIndent(artifact, "", "  ")
-		if err != nil {
-			t.Error(err)
-		} else if err := os.WriteFile("/work/wire.json", append(data, '\n'), 0o644); err != nil {
-			t.Error(err)
+		data, marshalErr := json.MarshalIndent(artifact, "", "  ")
+		if marshalErr != nil {
+			t.Error(marshalErr)
+		} else if writeErr := os.WriteFile("/work/wire.json", append(data, '\n'), 0o644); writeErr != nil {
+			t.Error(writeErr)
 		}
 	}()
 	run := func(t *testing.T, ordinary bool, binary string, args ...string) ([]byte, []byte, error) {
@@ -685,18 +685,18 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		}
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		err := cmd.Run()
-		t.Logf("original client ordinary=%t %s %q exit=%v stdout=%s stderr=%s", ordinary, binary, args, err, stdout.Bytes(), stderr.Bytes())
-		return stdout.Bytes(), stderr.Bytes(), err
+		runErr := cmd.Run()
+		t.Logf("original client ordinary=%t %s %q exit=%v stdout=%s stderr=%s", ordinary, binary, args, runErr, stdout.Bytes(), stderr.Bytes())
+		return stdout.Bytes(), stderr.Bytes(), runErr
 	}
 	userdb := func(t *testing.T, ordinary bool, args ...string) ([]map[string]any, error) {
 		t.Helper()
 		base := []string{"--no-pager", "--no-legend", "--output=json", "-N", "--with-dropin=no", "--multiplexer=no", "--service=" + userdbNativeService}
-		out, _, err := run(t, ordinary, tuple.UserDBCTL.Path, append(base, args...)...)
+		out, _, runErr := run(t, ordinary, tuple.UserDBCTL.Path, append(base, args...)...)
 		if len(bytes.TrimSpace(out)) == 0 {
-			return nil, err
+			return nil, runErr
 		}
-		return userdbClientDecode(t, out), err
+		return userdbClientDecode(t, out), runErr
 	}
 	for _, ordinary := range []bool{false, true} {
 		t.Run(fmt.Sprintf("ordinary-%t", ordinary), func(t *testing.T) {
@@ -709,11 +709,11 @@ func TestStockUserDBClientContainer(t *testing.T) {
 				{"group", "primary@example.test", "groupName", "primary@example.test", 21001},
 				{"group", "21002", "groupName", "extra@example.test", 21002},
 			} {
-				records, err := userdb(t, ordinary, query.kind, query.selector)
-				if err != nil || len(records) != 1 || records[0][query.field] != query.name ||
+				records, queryErr := userdb(t, ordinary, query.kind, query.selector)
+				if queryErr != nil || len(records) != 1 || records[0][query.field] != query.name ||
 					records[0]["service"] != userdbNativeService || records[0]["realm"] != nil ||
 					records[0]["privileged"] != nil || records[0]["secret"] != nil {
-					t.Fatalf("canonical public-only native lookup mismatch: %v %v", records, err)
+					t.Fatalf("canonical public-only native lookup mismatch: %v %v", records, queryErr)
 				}
 				idField := "uid"
 				if query.kind == "group" {
@@ -724,9 +724,9 @@ func TestStockUserDBClientContainer(t *testing.T) {
 				}
 			}
 			for _, kind := range []string{"user", "group"} {
-				records, err := userdb(t, ordinary, kind)
-				if err != nil || len(records) != 2 {
-					t.Fatalf("native enumeration stream mismatch: %s %v %v", kind, records, err)
+				records, queryErr := userdb(t, ordinary, kind)
+				if queryErr != nil || len(records) != 2 {
+					t.Fatalf("native enumeration stream mismatch: %s %v %v", kind, records, queryErr)
 				}
 			}
 			for _, query := range []struct {
@@ -743,20 +743,20 @@ func TestStockUserDBClientContainer(t *testing.T) {
 				if query.selector != "" {
 					args = append(args, query.selector)
 				}
-				records, err := userdb(t, ordinary, args...)
+				records, queryErr := userdb(t, ordinary, args...)
 				var edges []string
 				for _, record := range records {
 					edges = append(edges, fmt.Sprint(record["user"])+"/"+fmt.Sprint(record["group"]))
 				}
 				slices.Sort(edges)
-				if err != nil || !reflect.DeepEqual(edges, query.edges) {
-					t.Fatalf("native authoritative memberships mismatch: %v want %v: %v", edges, query.edges, err)
+				if queryErr != nil || !reflect.DeepEqual(edges, query.edges) {
+					t.Fatalf("native authoritative memberships mismatch: %v want %v: %v", edges, query.edges, queryErr)
 				}
 			}
 			for _, selector := range []string{"alice", "missing@example.test", "root", "nobody"} {
-				records, err := userdb(t, ordinary, "user", selector)
-				if err == nil || len(records) != 0 {
-					t.Fatalf("NSS/synthesized/bare-name fallback must not claim owned namespace: %q %v %v", selector, records, err)
+				records, queryErr := userdb(t, ordinary, "user", selector)
+				if queryErr == nil || len(records) != 0 {
+					t.Fatalf("NSS/synthesized/bare-name fallback must not claim owned namespace: %q %v %v", selector, records, queryErr)
 				}
 			}
 		})
@@ -766,9 +766,9 @@ func TestStockUserDBClientContainer(t *testing.T) {
 			t.Skip("secondary Varlink filters added after this original client version")
 		}
 		beforeRequests, beforeResponses := trace.frames()
-		records, err := userdb(t, false, "--uid-min=20002", "--uid-max=20002", "user")
-		if err != nil || len(records) != 1 || records[0]["userName"] != "bob@example.test" {
-			t.Fatalf("original client's unsupported-filter retry/local filter mismatch: %v %v", records, err)
+		records, filterErr := userdb(t, false, "--uid-min=20002", "--uid-max=20002", "user")
+		if filterErr != nil || len(records) != 1 || records[0]["userName"] != "bob@example.test" {
+			t.Fatalf("original client's unsupported-filter retry/local filter mismatch: %v %v", records, filterErr)
 		}
 		requests, responses := trace.frames()
 		seenFilter, seenRetry, invalidParameter := false, false, false
@@ -791,24 +791,24 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		defer mode.Store(normal)
 		for _, phase := range []int32{outage, lateFailure, collisions} {
 			mode.Store(phase)
-			records, err := userdb(t, false, "user", "20001")
-			if err == nil || len(records) != 0 {
-				t.Fatalf("unavailable/late-failure/ambiguous native lookup leaked records phase=%d: %v %v", phase, records, err)
+			records, queryErr := userdb(t, false, "user", "20001")
+			if queryErr == nil || len(records) != 0 {
+				t.Fatalf("unavailable/late-failure/ambiguous native lookup leaked records phase=%d: %v %v", phase, records, queryErr)
 			}
 		}
 		mode.Store(emptyRecords)
-		records, err := userdb(t, false, "user")
-		if err != nil || len(records) != 0 {
-			t.Fatalf("empty owned provider enumeration mismatch: %v %v", records, err)
+		records, emptyErr := userdb(t, false, "user")
+		if emptyErr != nil || len(records) != 0 {
+			t.Fatalf("empty owned provider enumeration mismatch: %v %v", records, emptyErr)
 		}
 		mode.Store(noEnumeration)
-		records, err = userdb(t, false, "user")
-		if err == nil || len(records) != 0 {
-			t.Fatalf("unsupported native enumeration must not become empty success: %v %v", records, err)
+		records, enumerationErr := userdb(t, false, "user")
+		if enumerationErr == nil || len(records) != 0 {
+			t.Fatalf("unsupported native enumeration must not become empty success: %v %v", records, enumerationErr)
 		}
-		records, err = userdb(t, false, "groups-of-user", "alice@example.test")
-		if err != nil || len(records) != 2 {
-			t.Fatalf("point memberships must not require global enumeration: %v %v", records, err)
+		records, membershipErr := userdb(t, false, "groups-of-user", "alice@example.test")
+		if membershipErr != nil || len(records) != 2 {
+			t.Fatalf("point memberships must not require global enumeration: %v %v", records, membershipErr)
 		}
 		mode.Store(normal)
 	})
@@ -821,31 +821,31 @@ func TestStockUserDBClientContainer(t *testing.T) {
 				if variant.name == "late-colon-realName" {
 					name = "bob@example.test"
 				}
-				records, err := userdb(t, ordinary, "user", name)
+				records, queryErr := userdb(t, ordinary, "user", name)
 				if variant.valid {
-					if err != nil || len(records) != 1 ||
+					if queryErr != nil || len(records) != 1 ||
 						records[0]["homeDirectory"] != variant.home || records[0]["shell"] != variant.shell ||
 						records[0]["realName"] != variant.gecos {
-						t.Fatalf("native field fidelity %s ordinary=%t: %v %v", variant.name, ordinary, records, err)
+						t.Fatalf("native field fidelity %s ordinary=%t: %v %v", variant.name, ordinary, records, queryErr)
 					}
-				} else if err == nil || len(records) != 0 {
-					t.Fatalf("unrepresentable %s emitted positive record ordinary=%t: %v %v", variant.name, ordinary, records, err)
+				} else if queryErr == nil || len(records) != 0 {
+					t.Fatalf("unrepresentable %s emitted positive record ordinary=%t: %v %v", variant.name, ordinary, records, queryErr)
 				}
 				base := []string{"--no-pager", "--no-legend", "--output=classic", "-N", "--with-dropin=no", "--multiplexer=no", "--service=" + userdbNativeService}
-				out, stderr, err := run(t, ordinary, tuple.UserDBCTL.Path, append(base, "user", name)...)
+				out, stderr, runErr := run(t, ordinary, tuple.UserDBCTL.Path, append(base, "user", name)...)
 				if variant.valid {
 					want := fmt.Sprintf("alice@example.test:x:20001:21001:%s:%s:%s\n", variant.gecos, variant.home, variant.shell)
-					if err != nil || string(out) != want {
-						t.Fatalf("native effective passwd fidelity %s ordinary=%t: got=%q want=%q err=%v", variant.name, ordinary, out, want, err)
+					if runErr != nil || string(out) != want {
+						t.Fatalf("native effective passwd fidelity %s ordinary=%t: got=%q want=%q err=%v", variant.name, ordinary, out, want, runErr)
 					}
-				} else if err == nil || len(out) != 0 || !bytes.Contains(stderr, []byte("io.systemd.UserDatabase.ServiceNotAvailable")) {
-					t.Fatalf("unrepresentable %s did not fail closed before native defaulting: out=%q stderr=%s err=%v", variant.name, out, stderr, err)
+				} else if runErr == nil || len(out) != 0 || !bytes.Contains(stderr, []byte("io.systemd.UserDatabase.ServiceNotAvailable")) {
+					t.Fatalf("unrepresentable %s did not fail closed before native defaulting: out=%q stderr=%s err=%v", variant.name, out, stderr, runErr)
 				}
 				if !variant.valid && (!ordinary || variant.name == "colon-realName" || variant.name == "late-colon-realName") {
 					_, before := trace.frames()
-					records, err := userdb(t, ordinary, "user")
-					if err == nil || len(records) != 0 {
-						t.Fatalf("unrepresentable %s leaked partial enumeration: %v %v", variant.name, records, err)
+					records, queryErr := userdb(t, ordinary, "user")
+					if queryErr == nil || len(records) != 0 {
+						t.Fatalf("unrepresentable %s leaked partial enumeration: %v %v", variant.name, records, queryErr)
 					}
 					_, after := trace.frames()
 					if len(after) != len(before)+1 || after[len(after)-1]["error"] != "io.systemd.UserDatabase.ServiceNotAvailable" ||
@@ -871,25 +871,25 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		if tuple.VarlinkCTL == nil {
 			t.Skip("vendor has no original varlinkctl")
 		}
-		body, err := json.Marshal(parameters)
-		if err != nil {
-			t.Fatal(err)
+		body, marshalErr := json.Marshal(parameters)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
 		}
 		args := append([]string{"--no-pager", "--json=short"}, flags...)
 		args = append(args, "call", userdbNativeSocket, method, string(body))
-		out, stderr, err := run(t, ordinary, tuple.VarlinkCTL.Path, args...)
+		out, stderr, runErr := run(t, ordinary, tuple.VarlinkCTL.Path, args...)
 		if len(bytes.TrimSpace(out)) == 0 {
-			return nil, stderr, err
+			return nil, stderr, runErr
 		}
 		records := userdbClientDecode(t, out)
-		if err != nil {
+		if runErr != nil {
 			// varlinkctl prints error parameters (often {}) on stdout too.
 			for _, record := range records {
 				if record["record"] != nil || record["userName"] != nil || record["groupName"] != nil {
 					t.Fatal("failed original Varlink call leaked a successful record", records)
 				}
 			}
-			return nil, stderr, err
+			return nil, stderr, runErr
 		}
 		return records, stderr, nil
 	}
@@ -899,11 +899,11 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		}
 		before := borrows.Load()
 		for _, ordinary := range []bool{false, true} {
-			out, _, err := run(t, ordinary, tuple.VarlinkCTL.Path, "--no-pager", "--json=short", "info", userdbNativeSocket)
+			out, _, runErr := run(t, ordinary, tuple.VarlinkCTL.Path, "--no-pager", "--json=short", "info", userdbNativeSocket)
 			info := userdbClientDecode(t, out)
-			if err != nil || len(info) != 1 ||
+			if runErr != nil || len(info) != 1 ||
 				!reflect.DeepEqual(info[0]["interfaces"], []any{"io.systemd.UserDatabase", "org.varlink.service"}) {
-				t.Fatalf("native core GetInfo mismatch: %v %v", info, err)
+				t.Fatalf("native core GetInfo mismatch: %v %v", info, runErr)
 			}
 			for _, field := range []string{"vendor", "product", "version", "url"} {
 				if _, ok := info[0][field].(string); !ok {
@@ -917,9 +917,9 @@ func TestStockUserDBClientContainer(t *testing.T) {
 				t.Fatalf("native interface discovery mismatch: %v %v", interfaces, err)
 			}
 			for _, name := range []string{"org.varlink.service", "io.systemd.UserDatabase"} {
-				out, _, err := run(t, ordinary, tuple.VarlinkCTL.Path, "--no-pager", "introspect", userdbNativeSocket, name)
-				if err != nil || !bytes.Contains(out, []byte("interface "+name)) {
-					t.Fatalf("native IDL introspection mismatch: %s %q %v", name, out, err)
+				out, _, introspectErr := run(t, ordinary, tuple.VarlinkCTL.Path, "--no-pager", "introspect", userdbNativeSocket, name)
+				if introspectErr != nil || !bytes.Contains(out, []byte("interface "+name)) {
+					t.Fatalf("native IDL introspection mismatch: %s %q %v", name, out, introspectErr)
 				}
 				methods := []string{"GetInfo", "GetInterfaceDescription"}
 				if name == "io.systemd.UserDatabase" {
@@ -931,11 +931,11 @@ func TestStockUserDBClientContainer(t *testing.T) {
 					}
 				}
 				file := "/work/" + name + ".varlink"
-				if err := os.WriteFile(file, out, 0o644); err != nil {
-					t.Fatal(err)
+				if writeErr := os.WriteFile(file, out, 0o644); writeErr != nil {
+					t.Fatal(writeErr)
 				}
-				if output, stderr, err := run(t, ordinary, tuple.VarlinkCTL.Path, "--no-pager", "validate-idl", file); err != nil {
-					t.Fatalf("original IDL parser rejected public contract: %s %s %v", output, stderr, err)
+				if output, stderr, validateErr := run(t, ordinary, tuple.VarlinkCTL.Path, "--no-pager", "validate-idl", file); validateErr != nil {
+					t.Fatalf("original IDL parser rejected public contract: %s %s %v", output, stderr, validateErr)
 				}
 			}
 			for _, query := range []struct {
@@ -946,9 +946,9 @@ func TestStockUserDBClientContainer(t *testing.T) {
 				{"org.varlink.service.GetInterfaceDescription", "InvalidParameter", map[string]any{}},
 				{"org.varlink.service.UnknownMethod", "MethodNotFound", map[string]any{}},
 			} {
-				records, stderr, err := varlink(t, ordinary, query.method, query.parameters)
-				if err == nil || len(records) != 0 || !bytes.Contains(stderr, []byte("org.varlink.service."+query.errorID)) {
-					t.Fatalf("native core exact error mismatch: %v %s %v", records, stderr, err)
+				records, stderr, callErr := varlink(t, ordinary, query.method, query.parameters)
+				if callErr == nil || len(records) != 0 || !bytes.Contains(stderr, []byte("org.varlink.service."+query.errorID)) {
+					t.Fatalf("native core exact error mismatch: %v %s %v", records, stderr, callErr)
 				}
 			}
 		}
@@ -968,16 +968,16 @@ func TestStockUserDBClientContainer(t *testing.T) {
 					flags = append(flags, "--more")
 				}
 				_, before := trace.frames()
-				records, stderr, err := varlink(t, ordinary, "io.systemd.UserDatabase."+query.method, query.parameters, flags...)
+				records, stderr, callErr := varlink(t, ordinary, "io.systemd.UserDatabase."+query.method, query.parameters, flags...)
 				_, after := trace.frames()
 				if query.count > 0 {
-					if err != nil || len(records) != query.count || len(after)-len(before) != query.count {
-						t.Fatalf("native numeric null must mean omitted only on Fedora259: %v %v %s %v", query, records, stderr, err)
+					if callErr != nil || len(records) != query.count || len(after)-len(before) != query.count {
+						t.Fatalf("native numeric null must mean omitted only on Fedora259: %v %v %s %v", query, records, stderr, callErr)
 					}
 					continue
 				}
 				legacyExit := query.more && strings.HasPrefix(tuple.Version, "255.")
-				if (err == nil) != legacyExit || len(after)-len(before) != 1 {
+				if (callErr == nil) != legacyExit || len(after)-len(before) != 1 {
 					t.Fatalf("native invalid null did not fail once: %v %v %s %v", query, records, stderr, err)
 				}
 				reply := after[len(after)-1]
@@ -1011,9 +1011,9 @@ func TestStockUserDBClientContainer(t *testing.T) {
 				if query.count > 1 {
 					flags = append(flags, "--more")
 				}
-				records, _, err := varlink(t, ordinary, "io.systemd.UserDatabase."+query.method, query.p, flags...)
-				if err != nil || len(records) != query.count {
-					t.Fatalf("original varlinkctl stream mismatch %s %v: %v %v", query.method, query.p, records, err)
+				records, _, callErr := varlink(t, ordinary, "io.systemd.UserDatabase."+query.method, query.p, flags...)
+				if callErr != nil || len(records) != query.count {
+					t.Fatalf("original varlinkctl stream mismatch %s %v: %v %v", query.method, query.p, records, callErr)
 				}
 				for _, record := range records {
 					if query.method != "GetMemberships" && (record["incomplete"] != false || record["record"] == nil) {
@@ -1043,13 +1043,13 @@ func TestStockUserDBClientContainer(t *testing.T) {
 				if query.p["service"] == nil {
 					query.p["service"] = userdbNativeService
 				}
-				records, stderr, err := varlink(t, ordinary, "io.systemd.UserDatabase."+query.method, query.p)
+				records, stderr, callErr := varlink(t, ordinary, "io.systemd.UserDatabase."+query.method, query.p)
 				want := query.errorID
 				if !strings.Contains(want, ".") {
 					want = "io.systemd.UserDatabase." + want
 				}
-				if err == nil || len(records) != 0 || !bytes.Contains(stderr, []byte(want)) {
-					t.Fatalf("native exact Varlink error mismatch want=%s records=%v stderr=%s err=%v", want, records, stderr, err)
+				if callErr == nil || len(records) != 0 || !bytes.Contains(stderr, []byte(want)) {
+					t.Fatalf("native exact Varlink error mismatch want=%s records=%v stderr=%s err=%v", want, records, stderr, callErr)
 				}
 			}
 		}
@@ -1064,14 +1064,14 @@ func TestStockUserDBClientContainer(t *testing.T) {
 				want = "ConflictingRecordFound"
 			}
 			_, before := trace.frames()
-			records, stderr, err := varlink(t, false, "io.systemd.UserDatabase.GetUserRecord", p, "--more")
+			records, stderr, callErr := varlink(t, false, "io.systemd.UserDatabase.GetUserRecord", p, "--more")
 			legacyExit := strings.HasPrefix(tuple.Version, "255.")
 			validOutput := len(records) == 0
 			if legacyExit {
 				validOutput = len(records) == 1 && len(records[0]) == 0
 			}
-			if (err == nil) != legacyExit || !validOutput || !bytes.Contains(stderr, []byte("io.systemd.UserDatabase."+want)) {
-				t.Fatalf("native availability/unsupported distinction mismatch: %v %s %v", records, stderr, err)
+			if (callErr == nil) != legacyExit || !validOutput || !bytes.Contains(stderr, []byte("io.systemd.UserDatabase."+want)) {
+				t.Fatalf("native availability/unsupported distinction mismatch: %v %s %v", records, stderr, callErr)
 			}
 			_, after := trace.frames()
 			if len(after) != len(before)+1 || after[len(after)-1]["error"] != "io.systemd.UserDatabase."+want ||
@@ -1083,16 +1083,16 @@ func TestStockUserDBClientContainer(t *testing.T) {
 			}
 		}
 		mode.Store(normal)
-		records, stderr, err := varlink(t, false, "io.systemd.UserDatabase.GetMemberships",
+		records, stderr, membershipErr := varlink(t, false, "io.systemd.UserDatabase.GetMemberships",
 			map[string]any{"service": userdbNativeService})
-		if err == nil || len(records) != 0 || !bytes.Contains(stderr, []byte("org.varlink.service.ExpectedMore")) {
-			t.Fatalf("native non-stream membership enumeration must fail ExpectedMore: %v %s %v", records, stderr, err)
+		if membershipErr == nil || len(records) != 0 || !bytes.Contains(stderr, []byte("org.varlink.service.ExpectedMore")) {
+			t.Fatalf("native non-stream membership enumeration must fail ExpectedMore: %v %s %v", records, stderr, membershipErr)
 		}
 		before, _ := trace.frames()
-		records, _, err = varlink(t, false, "io.systemd.UserDatabase.GetUserRecord",
+		records, _, onewayErr := varlink(t, false, "io.systemd.UserDatabase.GetUserRecord",
 			map[string]any{"service": userdbNativeService, "userName": "alice@example.test"}, "--oneway")
-		if err != nil || len(records) != 0 {
-			t.Fatalf("native oneway emitted a response: %v %v", records, err)
+		if onewayErr != nil || len(records) != 0 {
+			t.Fatalf("native oneway emitted a response: %v %v", records, onewayErr)
 		}
 		requests, _ := trace.frames()
 		for deadline := time.Now().Add(time.Second); len(requests) <= len(before) && time.Now().Before(deadline); {
@@ -1104,9 +1104,9 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		}
 	})
 	t.Run("supplemental-same-connection-stream-framing", func(t *testing.T) {
-		conn, err := net.Dial("unix", userdbNativeSocket)
-		if err != nil {
-			t.Fatal(err)
+		conn, dialErr := net.Dial("unix", userdbNativeSocket)
+		if dialErr != nil {
+			t.Fatal(dialErr)
 		}
 		defer conn.Close()
 		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
@@ -1116,25 +1116,25 @@ func TestStockUserDBClientContainer(t *testing.T) {
 			if !strings.Contains(method, ".") {
 				method = "io.systemd.UserDatabase." + method
 			}
-			body, err := json.Marshal(map[string]any{"method": method, "parameters": p, "more": more, "oneway": oneway})
-			if err != nil {
-				t.Fatal(err)
+			body, marshalErr := json.Marshal(map[string]any{"method": method, "parameters": p, "more": more, "oneway": oneway})
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
 			}
-			if _, err := conn.Write(append(body, 0)); err != nil {
-				t.Fatal(err)
+			if _, writeErr := conn.Write(append(body, 0)); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 			if oneway {
 				return nil
 			}
 			var replies []map[string]any
 			for {
-				body, err := reader.ReadBytes(0)
-				if err != nil {
-					t.Fatal(err)
+				body, readErr := reader.ReadBytes(0)
+				if readErr != nil {
+					t.Fatal(readErr)
 				}
 				var response map[string]any
-				if err := json.Unmarshal(body[:len(body)-1], &response); err != nil {
-					t.Fatal(err)
+				if decodeErr := json.Unmarshal(body[:len(body)-1], &response); decodeErr != nil {
+					t.Fatal(decodeErr)
 				}
 				replies = append(replies, response)
 				if response["continues"] != true {
@@ -1193,13 +1193,13 @@ func TestStockUserDBClientContainer(t *testing.T) {
 			method string
 			count  int
 		}{{"GetUserRecord", 2}, {"GetGroupRecord", 2}, {"GetMemberships", 3}} {
-			replies := call(query.method, map[string]any{"service": userdbNativeService}, true, false)
-			if len(replies) != query.count {
-				t.Fatal("stream result count", query.method, replies)
+			streamReplies := call(query.method, map[string]any{"service": userdbNativeService}, true, false)
+			if len(streamReplies) != query.count {
+				t.Fatal("stream result count", query.method, streamReplies)
 			}
-			for i, reply := range replies {
-				if reply["error"] != nil || reply["parameters"] == nil || (reply["continues"] == true) != (i < len(replies)-1) {
-					t.Fatal("last actual item must finalize stream without empty terminator", replies)
+			for i, reply := range streamReplies {
+				if reply["error"] != nil || reply["parameters"] == nil || (reply["continues"] == true) != (i < len(streamReplies)-1) {
+					t.Fatal("last actual item must finalize stream without empty terminator", streamReplies)
 				}
 			}
 		}

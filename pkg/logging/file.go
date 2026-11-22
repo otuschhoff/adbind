@@ -63,8 +63,8 @@ func OpenFileSink(opts FileOptions) (_ *FileSink, err error) {
 		filepath.Dir(opts.FamilyPath) != filepath.Dir(opts.Path)) {
 		return nil, errors.New("log family requires a canonical absolute path in the same private directory")
 	}
-	if err := PrepareRecordDir(filepath.Dir(opts.Path)); err != nil {
-		return nil, err
+	if prepareErr := PrepareRecordDir(filepath.Dir(opts.Path)); prepareErr != nil {
+		return nil, prepareErr
 	}
 	sink := &FileSink{opts: opts, compressed: opts.Compress == nil || *opts.Compress}
 	defer func() {
@@ -171,11 +171,11 @@ func (s *FileSink) recover(ctx context.Context) error {
 	scratch := s.archiveBase() + ".compressing"
 	file, err := openLogFile(scratch, false)
 	if err == nil {
-		if err := file.Close(); err != nil {
-			return err
+		if closeErr := file.Close(); closeErr != nil {
+			return closeErr
 		}
-		if err := os.Remove(scratch); err != nil {
-			return err
+		if removeErr := os.Remove(scratch); removeErr != nil {
+			return removeErr
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -188,25 +188,25 @@ func (s *FileSink) recover(ctx context.Context) error {
 	// occurs only after a successful compressor close, file sync and handle close.
 	for _, item := range files {
 		if strings.HasSuffix(item.path, ".gz") {
-			if err := s.validateCompressed(ctx, item.path); err != nil {
-				return err
+			if validateErr := s.validateCompressed(ctx, item.path); validateErr != nil {
+				return validateErr
 			}
 			source := strings.TrimSuffix(item.path, ".gz")
-			file, err := openLogFile(source, false)
-			if err == nil {
-				if err := file.Close(); err != nil {
-					return err
+			file, openErr := openLogFile(source, false)
+			if openErr == nil {
+				if closeErr := file.Close(); closeErr != nil {
+					return closeErr
 				}
-				if err := os.Remove(source); err != nil {
-					return err
+				if removeErr := os.Remove(source); removeErr != nil {
+					return removeErr
 				}
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return err
+			} else if !errors.Is(openErr, os.ErrNotExist) {
+				return openErr
 			}
 		}
 	}
-	if err := s.retain(); err != nil {
-		return err
+	if retainErr := s.retain(); retainErr != nil {
+		return retainErr
 	}
 	files, err = s.archives()
 	if err != nil {
@@ -326,22 +326,22 @@ func (s *FileSink) openActive() error {
 	reader := bufio.NewReaderSize(file, MaxEventBytes)
 	var complete int64
 	for {
-		line, err := reader.ReadSlice('\n')
-		if errors.Is(err, io.EOF) {
+		line, readErr := reader.ReadSlice('\n')
+		if errors.Is(readErr, io.EOF) {
 			if len(line) > 0 {
 				if !strings.HasPrefix(strings.TrimSpace(string(line)), "{") {
 					return fail(errors.New("active log is not JSON-lines; explicitly migrate legacy logs"))
 				}
-				if err := file.Truncate(complete); err != nil {
-					return fail(err)
+				if truncateErr := file.Truncate(complete); truncateErr != nil {
+					return fail(truncateErr)
 				}
-				if err := file.Sync(); err != nil {
-					return fail(err)
+				if syncErr := file.Sync(); syncErr != nil {
+					return fail(syncErr)
 				}
 			}
 			break
 		}
-		if err != nil {
+		if readErr != nil {
 			return fail(errors.New("active log contains an oversized or unreadable event"))
 		}
 		var event Event

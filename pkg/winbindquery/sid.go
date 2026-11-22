@@ -95,8 +95,8 @@ func (r *Responder) sid(ctx context.Context, service *identityquery.Service, com
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := checkDomain(ctx, service, request.Domain, info.DNSName); err != nil {
-			return nil, nil, err
+		if domainErr := checkDomain(ctx, service, request.Domain, info.DNSName); domainErr != nil {
+			return nil, nil, domainErr
 		}
 		return nativeLookupSID(info.NetbiosName, name, kind)
 	case "GETSIDALIASES":
@@ -115,8 +115,8 @@ func (r *Responder) sid(ctx context.Context, service *identityquery.Service, com
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := checkDomain(ctx, service, request.Domain, info.DNSName); err != nil {
-			return nil, nil, err
+		if domainErr := checkDomain(ctx, service, request.Domain, info.DNSName); domainErr != nil {
+			return nil, nil, domainErr
 		}
 		sids, err := service.NativeAliasSIDs(ctx, domainSID, members)
 		if err != nil {
@@ -129,12 +129,12 @@ func (r *Responder) sid(ctx context.Context, service *identityquery.Service, com
 			return nil, nil, err
 		}
 		if request.Domain != "" {
-			account, err := service.LookupSID(ctx, sid)
-			if err != nil {
-				return nil, nil, err
+			account, accountErr := service.LookupSID(ctx, sid)
+			if accountErr != nil {
+				return nil, nil, accountErr
 			}
-			if err := checkDomain(ctx, service, request.Domain, account.Domain); err != nil {
-				return nil, nil, err
+			if domainErr := checkDomain(ctx, service, request.Domain, account.Domain); domainErr != nil {
+				return nil, nil, domainErr
 			}
 		}
 		sids, err := service.NativeUserSIDs(ctx, sid, command == "GETUSERDOMGROUPS")
@@ -203,20 +203,20 @@ func lookupName(ctx context.Context, service *identityquery.Service, request *pr
 	if selector == "" {
 		selector = request.Domain
 	} else if request.Domain != "" {
-		info, err := service.DomainInfo(ctx, selector)
-		if err != nil {
-			return nil, nil, err
+		info, domainInfoErr := service.DomainInfo(ctx, selector)
+		if domainInfoErr != nil {
+			return nil, nil, domainInfoErr
 		}
-		if err := checkDomain(ctx, service, request.Domain, info.DNSName); err != nil {
-			return nil, nil, err
+		if domainErr := checkDomain(ctx, service, request.Domain, info.DNSName); domainErr != nil {
+			return nil, nil, domainErr
 		}
 	}
 	var sid string
 	var kind uint32
 	if name == "" {
-		info, err := service.DomainInfo(ctx, selector)
-		if err != nil {
-			return nil, nil, err
+		info, domainInfoErr := service.DomainInfo(ctx, selector)
+		if domainInfoErr != nil {
+			return nil, nil, domainInfoErr
 		}
 		sid, kind = info.SID, sidTypeDomain
 	} else {
@@ -250,8 +250,8 @@ func nativeSIDBatch(ctx context.Context, service *identityquery.Service, command
 		return nil, nil, err
 	}
 	if request.Domain != "" {
-		if _, err := service.DomainInfo(ctx, request.Domain); err != nil {
-			return nil, nil, err
+		if _, domainErr := service.DomainInfo(ctx, request.Domain); domainErr != nil {
+			return nil, nil, domainErr
 		}
 	}
 	if command == "LOOKUPSIDS" || command == "LOOKUPRIDS" {
@@ -265,9 +265,9 @@ func nativeSIDBatch(ctx context.Context, service *identityquery.Service, command
 			if len(token) < 2 || token[0] != 'U' && token[0] != 'G' {
 				return nil, nil, queryError(identityquery.InvalidRequest, "invalid typed native Unix ID")
 			}
-			value, err := nativeNumber(token[1:])
-			if err != nil {
-				return nil, nil, err
+			value, numberErr := nativeNumber(token[1:])
+			if numberErr != nil {
+				return nil, nil, numberErr
 			}
 			kind := identityquery.User
 			if token[0] == 'G' {

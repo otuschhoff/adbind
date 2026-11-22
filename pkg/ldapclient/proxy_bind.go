@@ -117,8 +117,8 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 	}
 	session := &ProxyUserSession{connection: &authBindConn{Conn: conn, raw: raw}, host: endpoint.Hostname(), identity: identity}
 	conn.SetTimeout(30 * time.Second)
-	if err := installProxyBindDeadline(ctx, raw); err != nil {
-		return nil, closeFailedLDAPSetup(conn, err)
+	if deadlineErr := installProxyBindDeadline(ctx, raw); deadlineErr != nil {
+		return nil, closeFailedLDAPSetup(conn, deadlineErr)
 	}
 	stop := netutil.CloseOnCancel(ctx, session.connection)
 	err = conn.Bind(dn, string(password))

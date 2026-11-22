@@ -47,8 +47,8 @@ func testInheritedProgress(t *testing.T, mode string) {
 	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestInheritedPipeProgressChild$")
 	child.Env = append(os.Environ(), progressChildEnv+"="+mode)
 	child.Stdout, child.Stderr = w, w
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
+	if startErr := child.Start(); startErr != nil {
+		t.Fatal(startErr)
 	}
 	t.Cleanup(func() {
 		cancel()
@@ -58,8 +58,8 @@ func testInheritedProgress(t *testing.T, mode string) {
 	})
 	expectProgressPrefix(t, r, mode)
 	checkProgressPipeFlags(t, w, before)
-	if err := child.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
+	if signalErr := child.Process.Signal(syscall.SIGTERM); signalErr != nil {
+		t.Fatal(signalErr)
 	}
 	err = child.Wait() // Do not drain even when stdout and stderr alias.
 	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 1 || ctx.Err() != nil {

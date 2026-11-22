@@ -113,12 +113,12 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 	}
 	defer clear(body)
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
+	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	path := filepath.Join(dir, "machine.keytab")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	var reads atomic.Int32
 	var invalidate atomic.Bool
@@ -135,9 +135,9 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 		}
 		operation := packet.Children[1]
 		base := operation.Children[0].Value.(string)
-		filter, err := ldap.DecompileFilter(operation.Children[6])
-		if err != nil {
-			t.Error(err)
+		filter, filterErr := ldap.DecompileFilter(operation.Children[6])
+		if filterErr != nil {
+			t.Error(filterErr)
 		}
 		var selected []*ldap.Entry
 		for _, entry := range entries {
@@ -186,9 +186,9 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 	}
 	defer service.Retire()
 	read := func(ctx context.Context) error {
-		membership, err := service.NativeGroups(ctx, "alice")
-		if err != nil {
-			return err
+		membership, membershipErr := service.NativeGroups(ctx, "alice")
+		if membershipErr != nil {
+			return membershipErr
 		}
 		if membership.Primary != 21001 || !slices.Equal(membership.Supplementary, []uint32{21002}) {
 			t.Fatalf("native POSIX token projection: %+v", membership)
@@ -197,69 +197,69 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 			func() (*ldapattr.GroupInfo, error) { return service.NativeGroupByName(ctx, "alias") },
 			func() (*ldapattr.GroupInfo, error) { return service.NativeGroupByGID(ctx, 21002) },
 		} {
-			group, err := lookup()
-			if err != nil {
-				return err
+			group, lookupErr := lookup()
+			if lookupErr != nil {
+				return lookupErr
 			}
 			if !slices.Equal(group.Members, []string{"alice", "bob"}) {
 				t.Fatalf("nested/primary-only group projection: %+v", group)
 			}
 		}
-		aliases, err := service.NativeAliasSIDs(ctx, domainSID, []string{domainSID + "-2002"})
-		if err != nil {
-			return err
+		aliases, aliasErr := service.NativeAliasSIDs(ctx, domainSID, []string{domainSID + "-2002"})
+		if aliasErr != nil {
+			return aliasErr
 		}
 		if !slices.Equal(aliases, []string{domainSID + "-2001"}) {
 			t.Fatalf("direct group alias proof: %v", aliases)
 		}
-		aliases, err = service.NativeAliasSIDs(ctx, domainSID, []string{domainSID + "-1000"})
-		if err != nil {
-			return err
+		aliases, aliasErr = service.NativeAliasSIDs(ctx, domainSID, []string{domainSID + "-1000"})
+		if aliasErr != nil {
+			return aliasErr
 		}
 		if len(aliases) != 0 {
 			t.Fatalf("user-token aliases replaced direct SID-set membership: %v", aliases)
 		}
-		kind, err := service.NativeSIDNameType(ctx, domainSID+"-2001")
-		if err == nil && kind != 4 {
+		kind, aliasErr := service.NativeSIDNameType(ctx, domainSID+"-2001")
+		if aliasErr == nil && kind != 4 {
 			t.Fatalf("native alias metadata lost: %d", kind)
 		}
-		return err
+		return aliasErr
 	}
 	for i := 0; i < 3; i++ {
-		check, err := d.QueryCheckpoint(t.Context())
-		if err != nil {
-			t.Fatal(err)
+		check, checkpointErr := d.QueryCheckpoint(t.Context())
+		if checkpointErr != nil {
+			t.Fatal(checkpointErr)
 		}
 		revision, policy, before := d.identityStore().Revision(), ldapcache.QueryRevision(), reads.Load()
 		attempts := 0
-		if err := service.Atomic(t.Context(), func(ctx context.Context) error { attempts++; return read(ctx) }); err != nil {
-			t.Fatalf("real membership census self-invalidated: %v", err)
+		if atomicErr := service.Atomic(t.Context(), func(ctx context.Context) error { attempts++; return read(ctx) }); atomicErr != nil {
+			t.Fatalf("real membership census self-invalidated: %v", atomicErr)
 		}
 		if attempts != 1 || reads.Load() <= before || revision != d.identityStore().Revision() || policy != ldapcache.QueryRevision() {
 			t.Fatalf("bounded census wrote cache or retried: attempts=%d reads=%d revision=%d/%d policy=%d/%d",
 				attempts, reads.Load()-before, revision, d.identityStore().Revision(), policy, ldapcache.QueryRevision())
 		}
-		if err := check(t.Context()); err != nil {
-			t.Fatalf("membership reads invalidated lifetime checkpoint: %v", err)
+		if checkpointErr := check(t.Context()); checkpointErr != nil {
+			t.Fatalf("membership reads invalidated lifetime checkpoint: %v", checkpointErr)
 		}
 	}
 	check, err := d.QueryCheckpoint(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Search(ldap.NewSearchRequest(alias.DN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-		1, 0, false, "(objectClass=*)", []string{"*"}, nil)); err != nil {
-		t.Fatal(err)
+	if _, searchErr := client.Search(ldap.NewSearchRequest(alias.DN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		1, 0, false, "(objectClass=*)", []string{"*"}, nil)); searchErr != nil {
+		t.Fatal(searchErr)
 	}
-	if err := check(t.Context()); !errors.Is(err, ldapattr.ErrIdentityChanged) {
-		t.Fatalf("ordinary persistent search stopped invalidating source checkpoint: %v", err)
+	if checkpointErr := check(t.Context()); !errors.Is(checkpointErr, ldapattr.ErrIdentityChanged) {
+		t.Fatalf("ordinary persistent search stopped invalidating source checkpoint: %v", checkpointErr)
 	}
-	if err := ldapcache.DeleteRecord(alice.DN); err != nil {
-		t.Fatal(err)
+	if deleteErr := ldapcache.DeleteRecord(alice.DN); deleteErr != nil {
+		t.Fatal(deleteErr)
 	}
 	attempts := 0
-	if err := service.Atomic(t.Context(), func(ctx context.Context) error { attempts++; return read(ctx) }); err != nil || attempts != 2 {
-		t.Fatalf("cold point read did not warm once and stabilize: attempts=%d err=%v", attempts, err)
+	if atomicErr := service.Atomic(t.Context(), func(ctx context.Context) error { attempts++; return read(ctx) }); atomicErr != nil || attempts != 2 {
+		t.Fatalf("cold point read did not warm once and stabilize: attempts=%d err=%v", attempts, atomicErr)
 	}
 	invalidate.Store(true)
 	attempts = 0

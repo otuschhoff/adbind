@@ -68,8 +68,8 @@ func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits ne
 func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netutil.Limits, options Options) (*Responder, error) {
 	r, err := New(profileID, borrow, limits)
 	if err == nil {
-		if err := validateSubIDProfile(profileID, options.SubIDs); err != nil {
-			return nil, err
+		if profileErr := validateSubIDProfile(profileID, options.SubIDs); profileErr != nil {
+			return nil, profileErr
 		}
 		r.enumeration, r.netgroups = options.Enumeration, options.Netgroups
 		r.services, r.hosts, r.networks = options.Services, options.Hosts, options.Networks
@@ -315,14 +315,14 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, e
 			return queryError(identityquery.Unavailable, "identity query service is not ready")
 		}
 		return service.Atomic(ctx, func(ctx context.Context) error {
-			var err error
+			var operationErr error
 			switch query.command {
 			case "GETPWNAM", "GETPWUID", "GETGRNAM", "GETGRGID", "INITGR":
-				body, err = posix(ctx, service, query)
+				body, operationErr = posix(ctx, service, query)
 			default:
-				body, err = idmap(ctx, service, query)
+				body, operationErr = idmap(ctx, service, query)
 			}
-			return err
+			return operationErr
 		})
 	})
 	return body, err

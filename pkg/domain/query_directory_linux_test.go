@@ -31,12 +31,12 @@ func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 	}
 	defer clear(body)
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
+	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	path := filepath.Join(dir, "machine.keytab")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	const base = "OU=Services,DC=example,DC=test"
 	var changed atomic.Bool
@@ -110,11 +110,11 @@ func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 	if readErr != nil || len(records) != 2 || records[0].Aliases[0] != "svc-alias" {
 		t.Fatal(records, readErr)
 	}
-	if err := check(t.Context()); err != nil {
-		t.Fatal("stable checkpoint rejected", err)
+	if checkpointErr := check(t.Context()); checkpointErr != nil {
+		t.Fatal("stable checkpoint rejected", checkpointErr)
 	}
 	changed.Store(true)
-	if err := check(t.Context()); err == nil {
+	if checkpointErr := check(t.Context()); checkpointErr == nil {
 		t.Fatal("changed USN did not invalidate census")
 	}
 	changed.Store(false)

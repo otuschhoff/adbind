@@ -236,20 +236,20 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 		args = append(args, "-race")
 	}
 	work := filepath.Join(results, "build")
-	if err := os.MkdirAll(work, 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(work, 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	for name, contents := range nslcdClientFiles {
-		if err := os.WriteFile(filepath.Join(results, "fixture-"+name), []byte(contents), 0o644); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(filepath.Join(results, "fixture-"+name), []byte(contents), 0o644); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 	}
 	candidate := filepath.Join(results, "nslcd-client.test")
 	args = append(args, "-o", candidate, ".")
 	compile := exec.CommandContext(t.Context(), "go", args...)
 	compile.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED="+cgo, "GOTMPDIR="+work, "TMPDIR="+work)
-	if output, err := compile.CombinedOutput(); err != nil {
-		t.Fatalf("compile nested nslcd responder: %v\n%s", err, output)
+	if output, compileErr := compile.CombinedOutput(); compileErr != nil {
+		t.Fatalf("compile nested nslcd responder: %v\n%s", compileErr, output)
 	}
 	info, err := buildinfo.ReadFile(candidate)
 	if err != nil || nslcdHasRace(info.Settings) != race {
@@ -277,8 +277,8 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 			nslcdHash(t, filepath.Join(root, "root", tuple.ModulePath), tuple.ModuleSHA256, tuple.ELFClass)
 			nslcdHash(t, filepath.Join(root, filepath.Base(tuple.Origin)), tuple.PackageSHA256, 0)
 			clientWork := filepath.Join(results, tuple.ID+"-work")
-			if err := os.MkdirAll(clientWork, 0o755); err != nil {
-				t.Fatal(err)
+			if mkdirErr := os.MkdirAll(clientWork, 0o755); mkdirErr != nil {
+				t.Fatal(mkdirErr)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
 			defer cancel()
@@ -298,15 +298,15 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 				"--mount", "type=bind,src="+filepath.Join(results, "fixture-hosts")+",dst=/etc/hosts,readonly",
 				"--mount", "type=bind,src="+filepath.Join(results, "fixture-networks")+",dst=/etc/networks,readonly",
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockNSLCDClientContainer$", "-test.v", "-test.timeout=130s")
-			output, err := command.CombinedOutput()
+			output, commandErr := command.CombinedOutput()
 			t.Logf("native nslcd profile=%s ELF=%d nested-race=%t\n%s", tuple.ID, tuple.ELFClass, race, output)
-			if err := os.WriteFile(filepath.Join(results, tuple.ID+".log"), output, 0o644); err != nil {
-				t.Fatal(err)
+			if writeErr := os.WriteFile(filepath.Join(results, tuple.ID+".log"), output, 0o644); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 			digest := sha256.Sum256(output)
-			receipt.Clients = append(receipt.Clients, outcome{tuple.ID, tuple.ImageID, hex.EncodeToString(digest[:]), tuple.ELFClass, err == nil})
-			if err != nil {
-				t.Errorf("original nslcd public client failed: %v", err)
+			receipt.Clients = append(receipt.Clients, outcome{tuple.ID, tuple.ImageID, hex.EncodeToString(digest[:]), tuple.ELFClass, commandErr == nil})
+			if commandErr != nil {
+				t.Errorf("original nslcd public client failed: %v", commandErr)
 			}
 		})
 	}
@@ -612,11 +612,11 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 	var borrows atomic.Int64
 	borrow := func(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
 		borrows.Add(1)
-		if err := failure(ctx); err != nil {
-			return err
+		if failureErr := failure(ctx); failureErr != nil {
+			return failureErr
 		}
-		if err := read(ctx, service); err != nil {
-			return err
+		if readErr := read(ctx, service); readErr != nil {
+			return readErr
 		}
 		if phase.Load() == lateMissing {
 			return errors.New("borrow generation/request fence failed after semantic absence")
@@ -633,15 +633,15 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 	}
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
-	if err := os.MkdirAll("/run/nslcd", 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll("/run/nslcd", 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	listener, err := net.Listen("unix", "/run/nslcd/socket")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod("/run/nslcd/socket", 0o666); err != nil {
-		t.Fatal(err)
+	if chmodErr := os.Chmod("/run/nslcd/socket", 0o666); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	var wg sync.WaitGroup
@@ -652,8 +652,8 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 	go func() {
 		defer close(done)
 		for {
-			conn, err := listener.Accept()
-			if err != nil {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
 				return
 			}
 			p := phase.Load()
@@ -665,8 +665,8 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 				tracked := &nslcdClientConn{Conn: conn, requests: &actions, writes: &writes[p]}
 				_ = current.Load().Serve(ctx, tracked)
 				if len(tracked.membership) > 0 {
-					if err := nslcdCheckMembership(tracked.membership); err != nil {
-						t.Error(err)
+					if membershipErr := nslcdCheckMembership(tracked.membership); membershipErr != nil {
+						t.Error(membershipErr)
 					}
 				}
 			}()
@@ -680,10 +680,10 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 		if uid != 0 {
 			command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}
 		}
-		output, err := command.CombinedOutput()
+		output, commandErr := command.CombinedOutput()
 		t.Logf("profile=%s uid=%d mode=%s nested-race=%t\n%s", id, uid, mode, nslcdHasRace(info.Settings), output)
-		if err != nil {
-			t.Fatalf("original public nslcd libc client: %v", err)
+		if commandErr != nil {
+			t.Fatalf("original public nslcd libc client: %v", commandErr)
 		}
 	}
 	t.Run("alternate-caller-primary", func(t *testing.T) {

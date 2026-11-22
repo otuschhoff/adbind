@@ -27,11 +27,11 @@ func TestLinuxAutomountFileSourceRotationAndRestartPolicy(t *testing.T) {
 	if err != nil || first.Fingerprint == second.Fingerprint || first.RestartFingerprint != second.RestartFingerprint {
 		t.Fatal("same-account keytab rotation lost generation tracking", err)
 	}
-	if err := first.Config.ValidateReload(second.Config); err != nil {
-		t.Fatal("unchanged automount policy blocked protected credential rotation", err)
+	if validationErr := first.Config.ValidateReload(second.Config); validationErr != nil {
+		t.Fatal("unchanged automount policy blocked protected credential rotation", validationErr)
 	}
-	if err := os.WriteFile(path, []byte(body+strings.Replace(policy, "OU=Linux,", "OU=Other,", 1)), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, []byte(body+strings.Replace(policy, "OU=Linux,", "OU=Other,", 1)), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	replacement, err := source(t.Context())
 	if err != nil || second.Fingerprint == replacement.Fingerprint {
@@ -70,19 +70,19 @@ func TestLinuxFileSourceValidatesPrivateIdentityAndRotation(t *testing.T) {
 	if err != nil || second.Fingerprint == first.Fingerprint || second.RestartFingerprint != first.RestartFingerprint {
 		t.Fatal("same-account rotation not eligible", err)
 	}
-	if err := first.Config.ValidateReload(second.Config); err != nil {
-		t.Fatal(err)
+	if validationErr := first.Config.ValidateReload(second.Config); validationErr != nil {
+		t.Fatal(validationErr)
 	}
 	writeWindowsTestKeytab(t, key, "OTHER$", "synthetic-third")
-	if _, err := source(t.Context()); err == nil {
+	if _, sourceErr := source(t.Context()); sourceErr == nil {
 		t.Fatal("keytab lacking the approved principal accepted")
 	}
 	writeWindowsTestKeytab(t, key, "MACHINE$", "synthetic-first")
 	for _, mode := range []os.FileMode{0o640, 0o644, 0o660} {
-		if err := os.Chmod(key, mode); err != nil {
-			t.Fatal(err)
+		if chmodErr := os.Chmod(key, mode); chmodErr != nil {
+			t.Fatal(chmodErr)
 		}
-		if _, err := source(t.Context()); err == nil {
+		if _, sourceErr := source(t.Context()); sourceErr == nil {
 			t.Fatal("excessive keytab permissions accepted", mode)
 		}
 	}

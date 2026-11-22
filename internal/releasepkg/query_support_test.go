@@ -17,8 +17,8 @@ func TestQuerySupportCanonicalSanitizedAndComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyQuerySupport(source); err != nil {
-		t.Fatal(err)
+	if verifyErr := VerifyQuerySupport(source); verifyErr != nil {
+		t.Fatal(verifyErr)
 	}
 	again, err := QuerySupport(source)
 	if err != nil || !bytes.Equal(body, again) {
@@ -100,47 +100,47 @@ func TestQuerySupportSourceAndPublishedDigestFailures(t *testing.T) {
 	}
 	for _, name := range names {
 		source := filepath.Join("..", "..", queryReferenceRoot, name)
-		body, err := os.ReadFile(source)
-		if err != nil {
-			t.Fatal(err)
+		body, readErr := os.ReadFile(source)
+		if readErr != nil {
+			t.Fatal(readErr)
 		}
 		destination := filepath.Join(root, queryReferenceRoot, name)
-		if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
-			t.Fatal(err)
+		if mkdirErr := os.MkdirAll(filepath.Dir(destination), 0o700); mkdirErr != nil {
+			t.Fatal(mkdirErr)
 		}
-		if err := os.WriteFile(destination, body, 0o600); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(destination, body, 0o600); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 	}
-	body, err := QuerySupport(root)
-	if err != nil {
-		t.Fatal(err)
+	body, queryErr := QuerySupport(root)
+	if queryErr != nil {
+		t.Fatal(queryErr)
 	}
 	file := filepath.Join(root, QuerySupportFile)
-	if err := VerifyQuerySupport(root); err == nil {
+	if verifyMissingErr := VerifyQuerySupport(root); verifyMissingErr == nil {
 		t.Fatal("missing published support accepted")
 	}
-	if err := os.WriteFile(file, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writePublishedErr := os.WriteFile(file, body, 0o600); writePublishedErr != nil {
+		t.Fatal(writePublishedErr)
 	}
-	if err := VerifyQuerySupport(root); err != nil {
-		t.Fatal(err)
+	if verifyPublishedErr := VerifyQuerySupport(root); verifyPublishedErr != nil {
+		t.Fatal(verifyPublishedErr)
 	}
-	if err := os.WriteFile(file, append(bytes.Clone(body), ' '), 0o600); err != nil {
-		t.Fatal(err)
+	if writeStaleErr := os.WriteFile(file, append(bytes.Clone(body), ' '), 0o600); writeStaleErr != nil {
+		t.Fatal(writeStaleErr)
 	}
-	if err := VerifyQuerySupport(root); err == nil {
+	if verifyStaleErr := VerifyQuerySupport(root); verifyStaleErr == nil {
 		t.Fatal("stale published support accepted")
 	}
 	reference := filepath.Join(root, queryReferenceRoot, "debian12-amd64.json")
-	data, err := os.ReadFile(reference)
-	if err != nil {
-		t.Fatal(err)
+	data, readReferenceErr := os.ReadFile(reference)
+	if readReferenceErr != nil {
+		t.Fatal(readReferenceErr)
 	}
-	if err := os.WriteFile(reference, append(data, '\n'), 0o600); err != nil {
-		t.Fatal(err)
+	if writeReferenceErr := os.WriteFile(reference, append(data, '\n'), 0o600); writeReferenceErr != nil {
+		t.Fatal(writeReferenceErr)
 	}
-	if _, err := QuerySupport(root); err == nil || !strings.Contains(err.Error(), "digest mismatch") {
-		t.Fatal("modified original reference accepted", err)
+	if _, modifiedQueryErr := QuerySupport(root); modifiedQueryErr == nil || !strings.Contains(modifiedQueryErr.Error(), "digest mismatch") {
+		t.Fatal("modified original reference accepted", modifiedQueryErr)
 	}
 }

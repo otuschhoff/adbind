@@ -56,9 +56,9 @@ func TestSSSDFraming(t *testing.T) {
 	}
 	reader := bytes.NewReader(append(append([]byte{}, packet...), packet...))
 	for range 2 {
-		request, err := profile.ReadRequest(reader)
-		if err != nil || request.Command != 1 || !bytes.Equal(request.Body, []byte{1, 0, 0, 0}) {
-			t.Fatalf("coalesced request: %v %v", request, err)
+		request, requestErr := profile.ReadRequest(reader)
+		if requestErr != nil || request.Command != 1 || !bytes.Equal(request.Body, []byte{1, 0, 0, 0}) {
+			t.Fatalf("coalesced request: %v %v", request, requestErr)
 		}
 		body := request.Body
 		request.Clear()
@@ -68,7 +68,7 @@ func TestSSSDFraming(t *testing.T) {
 	}
 	for n := 0; n < len(packet); n++ {
 		t.Run(fmt.Sprint("truncated-", n), func(t *testing.T) {
-			if _, err := profile.ReadRequest(bytes.NewReader(packet[:n])); err == nil {
+			if _, readErr := profile.ReadRequest(bytes.NewReader(packet[:n])); readErr == nil {
 				t.Fatal("truncated packet accepted")
 			}
 		})
@@ -76,24 +76,24 @@ func TestSSSDFraming(t *testing.T) {
 	for _, length := range []uint32{0, 15, SSSDMaxPacket + 1, ^uint32(0)} {
 		header := make([]byte, SSSDHeaderSize)
 		binary.LittleEndian.PutUint32(header, length)
-		if _, err := profile.ReadRequest(bytes.NewReader(header)); err == nil {
+		if _, readErr := profile.ReadRequest(bytes.NewReader(header)); readErr == nil {
 			t.Fatal("invalid length accepted")
 		}
 	}
 	for _, offset := range []int{8, 12} {
 		bad := append([]byte{}, packet...)
 		bad[offset] = 1
-		if _, err := profile.ReadRequest(bytes.NewReader(bad)); err == nil {
+		if _, reservedErr := profile.ReadRequest(bytes.NewReader(bad)); reservedErr == nil {
 			t.Fatal("unknown reserved field accepted")
 		}
 	}
-	if _, err := (SSSDProfile{}).ReadRequest(bytes.NewReader(packet)); err == nil {
+	if _, profileErr := (SSSDProfile{}).ReadRequest(bytes.NewReader(packet)); profileErr == nil {
 		t.Fatal("zero profile accepted")
 	}
-	if _, err := MarshalSSSDResponse(17, 5, []byte{1}); err == nil {
+	if _, marshalErr := MarshalSSSDResponse(17, 5, []byte{1}); marshalErr == nil {
 		t.Fatal("error body accepted")
 	}
-	if _, err := MarshalSSSDResponse(17, 0, make([]byte, SSSDMaxPacket)); err == nil {
+	if _, sizeErr := MarshalSSSDResponse(17, 0, make([]byte, SSSDMaxPacket)); sizeErr == nil {
 		t.Fatal("oversized response accepted")
 	}
 	request, err := profile.ReadRequest(&oneByteReader{reader: bytes.NewReader(packet)})

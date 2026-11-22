@@ -48,14 +48,14 @@ func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomi
 	t.Cleanup(func() { listener.Close(); wg.Wait() })
 	go func() {
 		defer wg.Done()
-		raw, err := listener.Accept()
-		if err != nil {
+		raw, acceptErr := listener.Accept()
+		if acceptErr != nil {
 			return
 		}
 		defer raw.Close()
 		raw.SetDeadline(time.Now().Add(3 * time.Second))
-		packet, err := ber.ReadPacket(raw)
-		if err != nil {
+		packet, readErr := ber.ReadPacket(raw)
+		if readErr != nil {
 			return
 		}
 		id := int32(packet.Children[0].Value.(int64))
@@ -63,15 +63,15 @@ func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomi
 			t.Error("application request preceded StartTLS")
 			return
 		}
-		if _, err := raw.Write(result(id, 0x78, 0, "", StartTLSOID)); err != nil {
+		if _, writeErr := raw.Write(result(id, 0x78, 0, "", StartTLSOID)); writeErr != nil {
 			return
 		}
 		secure := tls.Server(raw, material.TLSConfig())
-		if err := secure.Handshake(); err != nil {
+		if handshakeErr := secure.Handshake(); handshakeErr != nil {
 			return
 		}
-		bind, err := ber.ReadPacket(secure)
-		if err != nil {
+		bind, bindErr := ber.ReadPacket(secure)
+		if bindErr != nil {
 			return
 		}
 		if bind.Children[1].Tag != ldap.ApplicationBindRequest || bind.Children[1].Children[1].Value != "user-one" {

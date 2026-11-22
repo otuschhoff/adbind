@@ -76,8 +76,8 @@ type joinTransaction struct {
 }
 
 func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath, confPath string) (_ *joinTransaction, err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
 	keytabPath, err = filepath.Abs(keytabPath)
 	if err != nil {
@@ -118,16 +118,16 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 		if index > 0 && paths[index-1] == path {
 			return nil, errors.New("join artifact destinations must be distinct")
 		}
-		if err := netutil.ValidateOwnedParents(path); err != nil {
-			return nil, err
+		if parentErr := netutil.ValidateOwnedParents(path); parentErr != nil {
+			return nil, parentErr
 		}
-		parent, err := os.Lstat(filepath.Dir(path))
-		if err != nil || !parent.IsDir() || parent.Mode().Perm()&0o022 != 0 {
-			return nil, errors.Join(errors.New("join artifact's direct parent must not be group/world writable, including sticky directories"), err)
+		parent, parentErr := os.Lstat(filepath.Dir(path))
+		if parentErr != nil || !parent.IsDir() || parent.Mode().Perm()&0o022 != 0 {
+			return nil, errors.Join(errors.New("join artifact's direct parent must not be group/world writable, including sticky directories"), parentErr)
 		}
-		lock, err := lockJoinArtifact(path + ".adbind-join.lock")
-		if err != nil {
-			return nil, err
+		lock, lockErr := lockJoinArtifact(path + ".adbind-join.lock")
+		if lockErr != nil {
+			return nil, lockErr
 		}
 		tx.locks = append(tx.locks, lock)
 		probe, err := os.CreateTemp(filepath.Dir(path), ".adjoin-preflight-*")
@@ -139,12 +139,12 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 		if err != nil {
 			return nil, err
 		}
-		if err := syncJoinDirectory(filepath.Dir(path)); err != nil {
-			return nil, err
+		if syncErr := syncJoinDirectory(filepath.Dir(path)); syncErr != nil {
+			return nil, syncErr
 		}
 	}
-	if err := keytabutil.CheckJoinPending(keytabPath); err != nil {
-		return nil, err
+	if pendingErr := keytabutil.CheckJoinPending(keytabPath); pendingErr != nil {
+		return nil, pendingErr
 	}
 	var token [16]byte
 	if _, err := rand.Read(token[:]); err != nil {
@@ -244,8 +244,8 @@ func (tx *joinTransaction) intent(ctx context.Context, stage string) error {
 	}
 	if !tx.mutated {
 		for _, original := range tx.record.Originals {
-			if err := tx.checkOriginal(original); err != nil {
-				return err
+			if originalErr := tx.checkOriginal(original); originalErr != nil {
+				return originalErr
 			}
 		}
 	}
@@ -274,13 +274,13 @@ func (tx *joinTransaction) publish(ctx context.Context, path, candidate, stage s
 	}
 	for _, original := range tx.record.Originals {
 		if original.Path == absolute {
-			if err := tx.checkOriginal(original); err != nil {
-				return err
+			if originalErr := tx.checkOriginal(original); originalErr != nil {
+				return originalErr
 			}
 		}
 	}
-	if err := tx.intent(ctx, "publishing_"+stage); err != nil {
-		return err
+	if intentErr := tx.intent(ctx, "publishing_"+stage); intentErr != nil {
+		return intentErr
 	}
 	body, err := netutil.ReadPrivateFile(filepath.Join(tx.dir, candidate), 4<<20)
 	if err != nil {

@@ -19,8 +19,8 @@ func TestLegacyClosedConsoleIsNotHealthy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := closed.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := closed.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	logger := &Logger{useStdout: true, legacy: legacyOutput{console: closed, emergency: &bytes.Buffer{}}}
 	err = logger.Emit(Event{ID: EventLegacy, Severity: SevInfo, Component: "legacy", Message: "private failure control"})
@@ -68,8 +68,8 @@ func TestLegacyDestinationSelectionAndPresentation(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() {
-				if err := logger.Close(); err != nil {
-					t.Error(err)
+				if closeErr := logger.Close(); closeErr != nil {
+					t.Error(closeErr)
 				}
 			}()
 			if logger.dispatcher != nil {
@@ -238,8 +238,8 @@ func TestLegacyWriterVoidMethodsAndPrivacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := logger.Close(); err != nil {
-			t.Error(err)
+		if closeErr := logger.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
 	if logger.dispatcher != nil {
@@ -252,8 +252,8 @@ func TestLegacyWriterVoidMethodsAndPrivacy(t *testing.T) {
 	}
 	before := legacySink(t, logger, "console").Written
 	logger.Debug("disabled")
-	if err := logger.Emit(Event{ID: EventLegacy, Severity: SevDebug, Message: "disabled"}); err != nil {
-		t.Fatal(err)
+	if emitErr := logger.Emit(Event{ID: EventLegacy, Severity: SevDebug, Message: "disabled"}); emitErr != nil {
+		t.Fatal(emitErr)
 	}
 	if sink := legacySink(t, logger, "console"); sink.Written != before {
 		t.Fatal("debug filtering changed")

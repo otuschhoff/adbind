@@ -263,14 +263,14 @@ func (d *Domain) LookupSID(sid string) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	if entry, found, err := d.cachedAccount("objectSid", canonical); err != nil {
-		return "", 0, err
+	if entry, found, cacheErr := d.cachedAccount("objectSid", canonical); cacheErr != nil {
+		return "", 0, cacheErr
 	} else if found {
 		return strings.TrimSpace(entry.GetEqualFoldAttributeValue("sAMAccountName")), accountKind(entry), nil
 	}
 	result, err := withLDAPFailover(d, "SID metadata lookup", canonical, func(client *ldapclient.ADClient) (accountResult, error) {
-		name, kind, err := client.LookupSID(canonical)
-		return accountResult{name, kind}, err
+		name, kind, lookupErr := client.LookupSID(canonical)
+		return accountResult{name, kind}, lookupErr
 	})
 	return result.value, result.kind, err
 }

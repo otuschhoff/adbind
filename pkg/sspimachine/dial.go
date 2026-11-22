@@ -35,9 +35,9 @@ func dialWithFactory(ctx context.Context, opts Options, server string, trust *tl
 	if err := validateOptions(opts); err != nil {
 		return nil, nil, err
 	}
-	endpoint, err := ldaptransport.Endpoint(server)
-	if err != nil {
-		return nil, nil, err
+	endpoint, endpointErr := ldaptransport.Endpoint(server)
+	if endpointErr != nil {
+		return nil, nil, endpointErr
 	}
 	if endpoint.Hostname() != opts.DC {
 		return nil, nil, &ldaptransport.ProtectionError{Host: endpoint.Hostname(), Err: errors.New("SSPI target differs from the pinned DC")}

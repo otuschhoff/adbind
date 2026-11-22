@@ -73,8 +73,8 @@ func PrepareWithBackend(listener config.EffectiveListener, policy config.Effecti
 		return nil, err
 	}
 	for _, value := range policy.SearchBases {
-		dn, err := ldap.ParseDN(value)
-		if err != nil || len(value) > 4096 || len(dn.RDNs) == 0 || len(dn.RDNs) > 64 {
+		dn, parseErr := ldap.ParseDN(value)
+		if parseErr != nil || len(value) > 4096 || len(dn.RDNs) == 0 || len(dn.RDNs) > 64 {
 			return nil, errors.New("invalid LDAP search base")
 		}
 		s.bases = append(s.bases, dn)
@@ -444,8 +444,8 @@ func (c *connection) searchRequest(req request) bool {
 	if !c.trusted && user == nil {
 		return c.write(result(req.id, 0x65, 50, "no authorized directory-query context", ""))
 	}
-	if err := c.server.restrict(&q); err != nil {
-		code, diagnostic := errorResult(err)
+	if restrictErr := c.server.restrict(&q); restrictErr != nil {
+		code, diagnostic := errorResult(restrictErr)
 		return c.write(result(req.id, 0x65, code, diagnostic, ""))
 	}
 	pin, err := c.takePage(&q)

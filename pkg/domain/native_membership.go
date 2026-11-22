@@ -86,11 +86,11 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 	if err != nil {
 		return nil, err
 	}
-	if err := nativeTokenIdentity(user, sid, base); err != nil {
-		return nil, err
+	if identityErr := nativeTokenIdentity(user, sid, base); identityErr != nil {
+		return nil, identityErr
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return nil, contextErr
 	}
 	result, err = search(ldap.NewSearchRequest(user.DN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(objectClass=*)",
@@ -102,16 +102,16 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 	if err != nil {
 		return nil, err
 	}
-	if err := nativeTokenIdentity(token, sid, base); err != nil {
-		return nil, err
+	if identityErr := nativeTokenIdentity(token, sid, base); identityErr != nil {
+		return nil, identityErr
 	}
 	expected, _ := ldap.ParseDN(user.DN)
 	actual, _ := ldap.ParseDN(token.DN)
 	if !expected.EqualFold(actual) {
 		return nil, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
 	}
-	if err := ldapattr.RejectRangedAttributes(token, "tokenGroups", "primaryGroupID"); err != nil {
-		return nil, err
+	if rangeErr := ldapattr.RejectRangedAttributes(token, "tokenGroups", "primaryGroupID"); rangeErr != nil {
+		return nil, rangeErr
 	}
 	primary, err := ldapattr.SingleAttribute(token, "primaryGroupID")
 	if err != nil {

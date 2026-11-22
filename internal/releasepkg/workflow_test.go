@@ -185,12 +185,12 @@ func TestOfflineWorkflowTidyPreparation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := checkOfflineTidyPreparation(body, test.job, test.sdk); err != nil {
-				t.Fatal(err)
+			if checkErr := checkOfflineTidyPreparation(body, test.job, test.sdk); checkErr != nil {
+				t.Fatal(checkErr)
 			}
 			var workflow releaseWorkflow
-			if err := yaml.Unmarshal(body, &workflow); err != nil {
-				t.Fatal(err)
+			if unmarshalErr := yaml.Unmarshal(body, &workflow); unmarshalErr != nil {
+				t.Fatal(unmarshalErr)
 			}
 			job := workflow.Jobs[test.job]
 			for i, step := range job.Steps {
@@ -464,9 +464,9 @@ func TestProductionWorkflowPublication(t *testing.T) {
 		}
 		return output, nil
 	}
-	output, err := run(t)
-	if err != nil {
-		t.Fatal(err)
+	output, runErr := run(t)
+	if runErr != nil {
+		t.Fatal(runErr)
 	}
 	var want bytes.Buffer
 	for _, target := range []string{"", "linux-amd64", "linux-arm64", "windows-amd64"} {
@@ -475,9 +475,9 @@ func TestProductionWorkflowPublication(t *testing.T) {
 			key = "all"
 		}
 		fmt.Fprintf(&want, "%s<<ADBIND_RELEASE_PATHS\n", key)
-		names, err := DeliveryFiles(version, target)
-		if err != nil {
-			t.Fatal(err)
+		names, groupFilesErr := DeliveryFiles(version, target)
+		if groupFilesErr != nil {
+			t.Fatal(groupFilesErr)
 		}
 		for _, name := range names {
 			fmt.Fprintf(&want, "dist/%s\n", name)
@@ -487,9 +487,9 @@ func TestProductionWorkflowPublication(t *testing.T) {
 	if !bytes.Equal(output, want.Bytes()) {
 		t.Fatalf("actual workflow did not publish the exact complete/group path outputs:\n%s", output)
 	}
-	names, err := DeliveryFiles(version, "")
-	if err != nil {
-		t.Fatal(err)
+	names, deliveryFilesErr := DeliveryFiles(version, "")
+	if deliveryFilesErr != nil {
+		t.Fatal(deliveryFilesErr)
 	}
 	for _, name := range names {
 		t.Run("missing/"+name, func(t *testing.T) {
@@ -502,9 +502,9 @@ func TestProductionWorkflowPublication(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			output, err := run(t)
-			if err == nil || len(output) != 0 || !strings.Contains(err.Error(), name) {
-				t.Fatal("incomplete workflow emitted publication paths or lost the missing filename", name, err, string(output))
+			output, runErr := run(t)
+			if runErr == nil || len(output) != 0 || !strings.Contains(runErr.Error(), name) {
+				t.Fatal("incomplete workflow emitted publication paths or lost the missing filename", name, runErr, string(output))
 			}
 		})
 	}

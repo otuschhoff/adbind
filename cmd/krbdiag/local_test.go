@@ -139,8 +139,8 @@ func runLocalBindCase(t *testing.T, test localBindCase) {
 	err := <-done
 	closeErr := conn.Close()
 	peer := <-peerDone
-	if err := errors.Join(closeErr, peer.err); err != nil {
-		t.Errorf("bind fixture failure: %v", err)
+	if fixtureErr := errors.Join(closeErr, peer.err); fixtureErr != nil {
+		t.Errorf("bind fixture failure: %v", fixtureErr)
 	}
 	if peer.packets != test.wantPackets || counts.calls != test.wantCalls || counts.deletes != 1 {
 		t.Errorf("bind lifecycle: packets=%d counts=%+v", peer.packets, counts)

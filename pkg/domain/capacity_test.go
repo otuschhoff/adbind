@@ -76,7 +76,7 @@ func capacityDomainWithEntries(tb testing.TB, entries []*ldap.Entry, policy ldap
 	// Bounded transactions keep large fixture setup outside bbolt's dirty-node
 	// bulk-insertion cost; setup is excluded from every measurement.
 	for start := 0; start < len(entries); start += 128 {
-		if err := store.Update(func(tx *persist.Transaction) error {
+		if updateErr := store.Update(func(tx *persist.Transaction) error {
 			for _, entry := range entries[start:min(start+128, len(entries))] {
 				now := time.Now().UTC()
 				record := ldapcache.ObjectRecord{
@@ -89,13 +89,13 @@ func capacityDomainWithEntries(tb testing.TB, entries []*ldap.Entry, policy ldap
 					record.AttributeExpiry[name] = record.ExpiresAt
 				}
 				key := "ldap:obj:v2:" + ldapcache.DomainForDN(entry.DN) + ":" + strings.ToLower(entry.DN)
-				if err := tx.SetJSONWithExpiry(key, record, record.ExpiresAt); err != nil {
-					return err
+				if recordErr := tx.SetJSONWithExpiry(key, record, record.ExpiresAt); recordErr != nil {
+					return recordErr
 				}
 			}
 			return nil
-		}); err != nil {
-			tb.Fatal(err)
+		}); updateErr != nil {
+			tb.Fatal(updateErr)
 		}
 	}
 	d, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused", ExternalInfrastructure: true})

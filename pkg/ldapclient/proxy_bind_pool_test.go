@@ -38,8 +38,8 @@ func TestProxyBindNeverRebindsOrClosesTheExistingMachineConnection(t *testing.T)
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if err := conn.Bind("CN=machine", "machine-fixture"); err != nil {
-		t.Fatal(err)
+	if bindErr := conn.Bind("CN=machine", "machine-fixture"); bindErr != nil {
+		t.Fatal(bindErr)
 	}
 	machine := &ADClient{conn: conn, serverURL: server.URL, trust: server.Trust, dialer: server, proxySearch: true}
 	user, err := machine.BindProxyUser(context.Background(), "canonical-user", "CN=user", []byte("user-fixture"))

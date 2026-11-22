@@ -88,8 +88,8 @@ func nativeSourceEvents(source string) (events map[Severity]Event, err error) {
 					return nil, err
 				}
 				var event Event
-				if err := json.Unmarshal([]byte(message), &event); err != nil {
-					return nil, err
+				if unmarshalErr := json.Unmarshal([]byte(message), &event); unmarshalErr != nil {
+					return nil, unmarshalErr
 				}
 				kind, err := eventLogType(event.Severity)
 				if err != nil || event.ID != binary.LittleEndian.Uint32(record[20:]) ||
@@ -123,19 +123,19 @@ func TestNativeRegisteredSourceResourcesAndSeverityRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewEventLogSink(EventLogOptions{Source: source}); err == nil {
+	if _, sinkErr := NewEventLogSink(EventLogOptions{Source: source}); sinkErr == nil {
 		t.Fatal("missing source was silently registered")
 	}
-	if err := InstallEventLogSource(source, executable); err != nil {
-		t.Fatal(err)
+	if installErr := InstallEventLogSource(source, executable); installErr != nil {
+		t.Fatal(installErr)
 	}
 	defer func() {
-		if err := RemoveEventLogSource(source); err != nil {
-			t.Error("temporary source cleanup failed", err)
+		if removeErr := RemoveEventLogSource(source); removeErr != nil {
+			t.Error("temporary source cleanup failed", removeErr)
 		}
 	}()
-	if err := InstallEventLogSource(source, executable); err != nil {
-		t.Fatal("owned source install not idempotent", err)
+	if reinstallErr := InstallEventLogSource(source, executable); reinstallErr != nil {
+		t.Fatal("owned source install not idempotent", reinstallErr)
 	}
 	info, err := InspectEventLogSource(source)
 	if err != nil || info.Source != source || info.Channel != EventLogChannel || len(info.EventIDs) != 4 ||
@@ -148,25 +148,25 @@ func TestNativeRegisteredSourceResourcesAndSeverityRoundTrip(t *testing.T) {
 	}
 	defer sink.Close()
 	for severity := SevEmerg; severity <= SevDebug; severity++ {
-		record, err := EncodeEvent(Event{
+		record, encodeErr := EncodeEvent(Event{
 			ID: EventLegacy + uint32(severity)%4, Severity: severity, Component: "native-qualification",
 			CorrelationID: source, Instance: "temporary-native-test", Generation: 12, Message: strings.Repeat("a", MaxEventBytes),
 		})
-		if err != nil {
-			t.Fatal(err)
+		if encodeErr != nil {
+			t.Fatal(encodeErr)
 		}
-		if err := sink.Write(context.Background(), record); err != nil {
-			t.Fatal("ReportEvent failed", severity, err)
+		if writeErr := sink.Write(context.Background(), record); writeErr != nil {
+			t.Fatal("ReportEvent failed", severity, writeErr)
 		}
 	}
-	if err := sink.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := sink.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		events, err := nativeSourceEvents(source)
-		if err != nil {
-			t.Fatal(err)
+		events, scanErr := nativeSourceEvents(source)
+		if scanErr != nil {
+			t.Fatal(scanErr)
 		}
 		if len(events) == 8 {
 			for _, event := range events {
@@ -200,8 +200,8 @@ func TestNativeRegistrationRefusesUnownedSource(t *testing.T) {
 	}
 	key.Close()
 	defer func() {
-		if err := registry.DeleteKey(registry.LOCAL_MACHINE, sourceKey(source)); err != nil {
-			t.Error(err)
+		if deleteErr := registry.DeleteKey(registry.LOCAL_MACHINE, sourceKey(source)); deleteErr != nil {
+			t.Error(deleteErr)
 		}
 	}()
 	executable, err := os.Executable()

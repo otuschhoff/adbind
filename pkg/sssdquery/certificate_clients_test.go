@@ -145,8 +145,8 @@ func TestSSSDCertificateSourceReceipt(t *testing.T) {
 			EvidenceSHA256  string `json:"evidence_sha256"`
 		} `json:"normative_schema"`
 	}
-	if err := json.Unmarshal(data, &receipt); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(data, &receipt); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	if receipt.Schema != 1 || receipt.Contract.Name != 0x116 || receipt.Contract.List != 0x117 ||
 		receipt.Contract.Base64Max != 10240 || receipt.Contract.DERMax != 7680 ||
@@ -253,15 +253,15 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 		results, cgo = filepath.Join(results, "race"), "1"
 		args = append(args, "-race")
 	}
-	if err := os.MkdirAll(results, 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(results, 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	binaryPath := filepath.Join(results, "sssd-certificate.test")
 	args = append(args, "-o", binaryPath, ".")
 	build := exec.CommandContext(t.Context(), "go", args...)
 	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED="+cgo)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build nested certificate fixture: %v: %s", err, out)
+	if out, buildErr := build.CombinedOutput(); buildErr != nil {
+		t.Fatalf("build nested certificate fixture: %v: %s", buildErr, out)
 	}
 	info, err := buildinfo.ReadFile(binaryPath)
 	if err != nil || subIDRaceSetting(info.Settings) != race {
@@ -575,8 +575,8 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	go func() { done <- endpoints.Run(ctx) }()
 	defer func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
+		if runErr := <-done; runErr != nil {
+			t.Error(runErr)
 		}
 	}()
 	position := func() int { wire.Lock(); defer wire.Unlock(); return len(wire.frames) }
@@ -644,10 +644,10 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 		if uid != 0 {
 			proc.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}
 		}
-		out, err := proc.CombinedOutput()
+		out, procErr := proc.CombinedOutput()
 		t.Logf("original four certificate APIs uid=%d: %s", uid, out)
-		if err != nil {
-			t.Fatalf("original certificate client failed: %v", err)
+		if procErr != nil {
+			t.Fatalf("original certificate client failed: %v", procErr)
 		}
 	}
 	cert := base64.StdEncoding.EncodeToString(der)
@@ -685,9 +685,9 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			mode.Store(test.mode)
-			start := position()
+			singleStart := position()
 			run(t, 65534, cert, test.singleStatus, 0, test.single, test.names...)
-			verifyFrames(t, start, cert, test.singleWire, 0, test.single, test.names, 4)
+			verifyFrames(t, singleStart, cert, test.singleWire, 0, test.single, test.names, 4)
 		})
 	}
 	mode.Store(0)
@@ -708,9 +708,9 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 		{"DER-trailing-byte", base64.StdEncoding.EncodeToString(append(bytes.Clone(der), 0)), 22},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			before, start := borrows.Load(), position()
+			before, malformedStart := borrows.Load(), position()
 			run(t, 65534, test.cert, 2, 2, "")
-			verifyFrames(t, start, test.cert, test.err, test.err, "", nil, 4)
+			verifyFrames(t, malformedStart, test.cert, test.err, test.err, "", nil, 4)
 			if test.err != 0 && borrows.Load() != before {
 				t.Fatal("malformed certificate borrowed provider")
 			}
@@ -723,9 +723,9 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	mode.Store(0)
 	for _, m := range []int32{5, 7} {
 		mode.Store(m)
-		start := position()
+		modeStart := position()
 		run(t, 0, cert, 2, 2, "")
-		verifyFrames(t, start, cert, -1, -1, "", nil, 4)
+		verifyFrames(t, modeStart, cert, -1, -1, "", nil, 4)
 	}
 	mode.Store(1)
 	for _, test := range []struct {
@@ -742,9 +742,9 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			failure.Store(&test.fail)
-			start := position()
+			failureStart := position()
 			run(t, 65534, cert, test.status, test.status, "")
-			verifyFrames(t, start, cert, -1, -1, "", nil, 4)
+			verifyFrames(t, failureStart, cert, -1, -1, "", nil, 4)
 		})
 	}
 	failure.Store(nil)

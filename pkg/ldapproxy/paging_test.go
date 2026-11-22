@@ -83,14 +83,14 @@ func TestWireExplicitAbandonAndStartTLSInvalidatePaging(t *testing.T) {
 		}
 		page.SetCookie(ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging).Cookie)
 		if startTLS {
-			certificate, err := server.tls.GetCertificate(&tls.ClientHelloInfo{})
-			if err != nil {
-				t.Fatal(err)
+			certificate, certificateErr := server.tls.GetCertificate(&tls.ClientHelloInfo{})
+			if certificateErr != nil {
+				t.Fatal(certificateErr)
 			}
 			roots := x509.NewCertPool()
 			roots.AddCert(certificate.Leaf)
-			if err := client.StartTLS(&tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12}); err != nil {
-				t.Fatal(err)
+			if tlsErr := client.StartTLS(&tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12}); tlsErr != nil {
+				t.Fatal(tlsErr)
 			}
 			_, err = client.Search(request)
 			assertCode(t, err, 53)

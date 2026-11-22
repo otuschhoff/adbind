@@ -198,22 +198,22 @@ func TestCaptureLibraryBaseline(t *testing.T) {
 		t.Skip("explicit source/API/Linux+Windows graph receipt; set absolute new output path and source commit")
 	}
 	source := os.Getenv("ADBIND_LIBRARY_BASELINE_SOURCE")
-	commit, err := hex.DecodeString(source)
-	if err != nil || len(commit) != 20 || !filepath.IsAbs(path) {
+	commit, decodeErr := hex.DecodeString(source)
+	if decodeErr != nil || len(commit) != 20 || !filepath.IsAbs(path) {
 		t.Fatal("baseline requires exact source commit and absolute output path")
 	}
 	root := libraryRoot(t)
 	head := exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD")
 	head.Dir = root
-	current, err := head.Output()
-	if err != nil || strings.TrimSpace(string(current)) != source {
-		t.Fatal("baseline source does not identify HEAD", string(current), err)
+	current, headErr := head.Output()
+	if headErr != nil || strings.TrimSpace(string(current)) != source {
+		t.Fatal("baseline source does not identify HEAD", string(current), headErr)
 	}
 	status := exec.CommandContext(t.Context(), "git", "status", "--porcelain", "--untracked-files=all")
 	status.Dir = root
-	dirty, err := status.Output()
-	if err != nil {
-		t.Fatal(err)
+	dirty, statusErr := status.Output()
+	if statusErr != nil {
+		t.Fatal(statusErr)
 	}
 	result := libraryInventory{
 		SchemaVersion: 1, SourceCommit: source, WorktreeDirty: len(dirty) != 0, GoVersion: runtime.Version(),
@@ -232,29 +232,29 @@ func TestCaptureLibraryBaseline(t *testing.T) {
 		})
 		var stderr bytes.Buffer
 		command.Stderr = &stderr
-		output, err := command.Output()
-		if err != nil {
+		output, outputErr := command.Output()
+		if outputErr != nil {
 			cancel()
-			t.Fatalf("%s dependency selection: %v\n%s", platform, err, stderr.String())
+			t.Fatalf("%s dependency selection: %v\n%s", platform, outputErr, stderr.String())
 		}
-		packages, err := readPackageStream(output)
-		if err != nil {
+		packages, packageErr := readPackageStream(output)
+		if packageErr != nil {
 			cancel()
-			t.Fatal(err)
+			t.Fatal(packageErr)
 		}
 		selection := platformContract{GOOS: platform, GOARCH: "amd64"}
 		callers := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-json", "./pkg/...", "./cmd/...", "./internal/...")
 		callers.Dir, callers.Env = root, command.Env
 		stderr.Reset()
 		callers.Stderr = &stderr
-		body, err := callers.Output()
+		body, callerErr := callers.Output()
 		cancel()
-		if err != nil {
-			t.Fatalf("%s maintained caller selection: %v\n%s", platform, err, stderr.String())
+		if callerErr != nil {
+			t.Fatalf("%s maintained caller selection: %v\n%s", platform, callerErr, stderr.String())
 		}
-		maintained, err := readPackageStream(body)
-		if err != nil {
-			t.Fatal(err)
+		maintained, maintainedErr := readPackageStream(body)
+		if maintainedErr != nil {
+			t.Fatal(maintainedErr)
 		}
 		selection.MaintainedPackages = len(maintained)
 		selection.Callers = directCallers(maintained, baselinePackages)

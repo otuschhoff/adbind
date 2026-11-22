@@ -128,14 +128,14 @@ func (p NativeWinbindProfile) ReadRequest(reader io.Reader) (*NativeWinbindReque
 	}
 	fixed := make([]byte, p.requestSize)
 	defer clear(fixed)
-	if _, err := io.ReadFull(reader, fixed[:4]); err != nil {
-		return nil, err
+	if _, lengthErr := io.ReadFull(reader, fixed[:4]); lengthErr != nil {
+		return nil, lengthErr
 	}
 	if binary.LittleEndian.Uint32(fixed[:4]) != uint32(p.requestSize) {
 		return nil, errors.New("native winbind request length does not match configured profile")
 	}
-	if _, err := io.ReadFull(reader, fixed[4:]); err != nil {
-		return nil, fmt.Errorf("native winbind fixed request: %w", err)
+	if _, bodyErr := io.ReadFull(reader, fixed[4:]); bodyErr != nil {
+		return nil, fmt.Errorf("native winbind fixed request: %w", bodyErr)
 	}
 	extraLength := binary.LittleEndian.Uint32(fixed[p.extraLenOffset:])
 	if extraLength > NativeWinbindMaxExtra {

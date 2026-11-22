@@ -110,8 +110,8 @@ func combinedDNSRepliesWithPolicy(t *testing.T, current func() combinedResolver,
 				return
 			}
 			var request dnsmessage.Message
-			if err := request.Unpack(body[:count]); err != nil {
-				t.Error(err)
+			if unpackErr := request.Unpack(body[:count]); unpackErr != nil {
+				t.Error(unpackErr)
 				return
 			}
 			resolver := current()
@@ -253,15 +253,15 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 	if err := os.WriteFile(ca, machine.CAPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	original, err := os.ReadFile(options.Keytab)
-	if err != nil {
-		t.Fatal(err)
+	original, readErr := os.ReadFile(options.Keytab)
+	if readErr != nil {
+		t.Fatal(readErr)
 	}
 	keyDigest, caDigest := sha256.Sum256(original), sha256.Sum256(machine.CAPEM)
 	clear(original)
 	readonly := filepath.Join(directory, "readonly")
-	if err := os.Mkdir(readonly, 0o500); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.Mkdir(readonly, 0o500); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	coverDir := ""
 	execute := func(binary string, arguments ...string) ([]byte, []byte, error) {
@@ -270,12 +270,12 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 		command.Env = libraryEnvironment(map[string]string{"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly, "KRB5_CONFIG": filepath.Join(readonly, "must-not-read"), "KRB5_KTNAME": filepath.Join(readonly, "wrong-keytab"), "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1", "GOWORK": "off", "GOCOVERDIR": coverDir})
 		var output, diagnostic bytes.Buffer
 		command.Stdout, command.Stderr = &output, &diagnostic
-		err := command.Run()
-		return output.Bytes(), diagnostic.Bytes(), err
+		commandErr := command.Run()
+		return output.Bytes(), diagnostic.Bytes(), commandErr
 	}
-	output, diagnostic, err := execute(native, options.Keytab, ca, dns)
-	if err != nil || strings.TrimSpace(string(output)) != "independent combined AD consumer passed" || len(diagnostic) != 0 {
-		t.Fatalf("combined read-only runtime: %v\n%s\n%s", err, output, diagnostic)
+	output, diagnostic, runErr := execute(native, options.Keytab, ca, dns)
+	if runErr != nil || strings.TrimSpace(string(output)) != "independent combined AD consumer passed" || len(diagnostic) != 0 {
+		t.Fatalf("combined read-only runtime: %v\n%s\n%s", runErr, output, diagnostic)
 	}
 	qualifyCombinedReplacementRuntime(t, native, options, machine)
 	arguments := []string{"-domain", "example.test", "-dns", dns, "-realm", options.Realm, "-principal", options.Principal, "-keytab", options.Keytab, "-ca", ca}
@@ -291,17 +291,17 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 			coverDir = t.TempDir()
 		}
 		for _, scenario := range scenarios {
-			output, diagnostic, err := execute(binary, append(append([]string(nil), arguments...), scenario.name)...)
+			output, diagnostic, scenarioErr := execute(binary, append(append([]string(nil), arguments...), scenario.name)...)
 			code := 0
-			if err != nil {
+			if scenarioErr != nil {
 				var exit *exec.ExitError
-				if !errors.As(err, &exit) {
-					t.Fatal(err)
+				if !errors.As(scenarioErr, &exit) {
+					t.Fatal(scenarioErr)
 				}
 				code = exit.ExitCode()
 			}
 			if code != scenario.code || scenario.code == 0 && string(output) != scenario.text+"\n" || scenario.code != 0 && !strings.Contains(string(diagnostic), scenario.text) {
-				t.Fatalf("example %s: code=%d error=%v output=%s diagnostic=%s", scenario.name, code, err, output, diagnostic)
+				t.Fatalf("example %s: code=%d error=%v output=%s diagnostic=%s", scenario.name, code, scenarioErr, output, diagnostic)
 			}
 			if scenario.code != 0 && (len(output) != 0 || strings.Contains(string(diagnostic), "alice@example.test")) || scenario.code == 0 && len(diagnostic) != 0 {
 				t.Fatal("recipient output/diagnostic separation failed", scenario.name)
@@ -310,13 +310,13 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 	}
 	profile := filepath.Join(directory, "admail.out")
 	if output := os.Getenv("ADBIND_LIBRARY_EXAMPLE_COVERAGE_DIR"); output != "" {
-		file, err := os.CreateTemp(output, "admail-*.out")
-		if err != nil {
-			t.Fatal(err)
+		file, createErr := os.CreateTemp(output, "admail-*.out")
+		if createErr != nil {
+			t.Fatal(createErr)
 		}
 		profile = file.Name()
-		if err := file.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := file.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 	}
 	run(runtime.GOOS, "tool", "covdata", "textfmt", "-i="+coverDir, "-o="+profile)

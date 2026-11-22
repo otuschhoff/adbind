@@ -62,7 +62,7 @@ func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, da
 	c := client.NewWithKeytab(account, realm, k, config, client.DisablePAReqEncPARep(true),
 		client.KKDCPClient(&http.Client{Transport: contextKDCTransport{ctx: ctx, override: dc, homeRealm: realm}}))
 	defer c.Destroy()
-	if err := c.Login(); err != nil {
+	if loginErr := c.Login(); loginErr != nil {
 		return errors.New("selected DC did not validate candidate machine TGT")
 	}
 	spn := "ldap/" + dc

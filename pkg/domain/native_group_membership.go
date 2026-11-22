@@ -152,8 +152,8 @@ func membershipEntry(result *ldap.SearchResult, expectedDN, base string) (*ldap.
 		return nil, "", membershipFailure("member DN")
 	}
 	if expectedDN != "" {
-		expected, err := ldap.ParseDN(expectedDN)
-		if err != nil || !actual.EqualFold(expected) {
+		expected, expectedErr := ldap.ParseDN(expectedDN)
+		if expectedErr != nil || !actual.EqualFold(expected) {
 			return nil, "", membershipFailure("member DN")
 		}
 	}
@@ -243,30 +243,30 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 			if memberSID[:strings.LastIndexByte(memberSID, '-')] != "S-1-5-32" {
 				return nil, membershipFailure("group SID domain")
 			}
-			raw, err := ldapattr.SingleAttribute(entry, "groupType")
-			if err != nil {
-				return nil, err
+			raw, groupTypeErr := ldapattr.SingleAttribute(entry, "groupType")
+			if groupTypeErr != nil {
+				return nil, groupTypeErr
 			}
-			value, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil || value < -1<<31 || value > 1<<32-1 ||
+			value, parseErr := strconv.ParseInt(raw, 10, 64)
+			if parseErr != nil || value < -1<<31 || value > 1<<32-1 ||
 				uint32(value)&0x8000000F != 0x80000005 {
 				return nil, membershipFailure("group SID domain")
 			}
 		}
-		if err := ldapattr.RejectRangedAttributes(entry, "member"); err != nil {
-			return nil, err
+		if rangeErr := ldapattr.RejectRangedAttributes(entry, "member"); rangeErr != nil {
+			return nil, rangeErr
 		}
 		members := entry.GetEqualFoldAttributeValues("member")
-		if _, err := membershipAttribute(entry, "member"); err != nil {
-			return nil, err
+		if _, attributeErr := membershipAttribute(entry, "member"); attributeErr != nil {
+			return nil, attributeErr
 		}
 		if len(members) > maxNativeMembershipSIDs-len(queue) {
 			return nil, membershipTooLarge()
 		}
 		for _, member := range members {
-			dn, err := ldap.ParseDN(member)
+			dn, parseErr := ldap.ParseDN(member)
 			owner, _ := ldap.ParseDN(base)
-			if err != nil || !owner.AncestorOfFold(dn) {
+			if parseErr != nil || !owner.AncestorOfFold(dn) {
 				return nil, membershipFailure("member DN")
 			}
 			queueBytes += len(member) + 64

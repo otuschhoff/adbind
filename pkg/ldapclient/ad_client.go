@@ -289,8 +289,8 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		return nil, fmt.Errorf("gss_seal requires machine GSSAPI authentication; anonymous root bind is incompatible")
 	}
 	policy := ldaptransport.Policy{Protection: config.Protection, CAFile: config.TLSCAFile, Revocation: config.TLSRevocation}
-	if err := ldaptransport.ValidatePolicy(policy); err != nil {
-		return nil, err
+	if policyErr := ldaptransport.ValidatePolicy(policy); policyErr != nil {
+		return nil, policyErr
 	}
 	security := config.Trust
 	if security != nil && !security.Matches(policy) {
@@ -307,8 +307,8 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		return nil, err
 	}
 	if !config.AllowAnonymousRootBind {
-		if _, err := validatedLDAPSPN(config, serverHost); err != nil {
-			return nil, err
+		if _, spnErr := validatedLDAPSPN(config, serverHost); spnErr != nil {
+			return nil, spnErr
 		}
 	}
 
@@ -361,14 +361,14 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 
 	// Authenticate: always use GSSAPI unless explicit anonymous root-context override is enabled.
 	if config.AllowAnonymousRootBind {
-		if err := conn.UnauthenticatedBind(""); err != nil {
-			return nil, closeFailedLDAPSetup(conn, fmt.Errorf("failed anonymous LDAP bind: %w", err))
+		if bindErr := conn.UnauthenticatedBind(""); bindErr != nil {
+			return nil, closeFailedLDAPSetup(conn, fmt.Errorf("failed anonymous LDAP bind: %w", bindErr))
 		}
 		logging.Infof("Authenticated to AD LDAP with anonymous bind override")
 	} else if !sealed {
 		if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
-			err := errors.New("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
-			return nil, closeFailedLDAPSetup(conn, err)
+			credentialErr := errors.New("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
+			return nil, closeFailedLDAPSetup(conn, credentialErr)
 		}
 
 		krbAuthStart := time.Now()
@@ -795,7 +795,7 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 		if !stop() {
 			return
 		}
-		if err := conn.Conn.Close(); err != nil {
+		if closeErr := conn.Conn.Close(); closeErr != nil {
 			// A teardown error must not change the bind verdict or DC health feedback.
 			logging.Warnf("Failed to close dedicated LDAP password bind connection")
 		}

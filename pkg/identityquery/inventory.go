@@ -196,12 +196,12 @@ func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr
 					if err != nil {
 						return nil, required(err)
 					}
-					if err := sameGroup(group, reverse, i, owner); err != nil {
-						return nil, err
+					if groupErr := sameGroup(group, reverse, i, owner); groupErr != nil {
+						return nil, groupErr
 					}
 					if complete {
-						if err := s.validInventoryIdentity(ctx, s.scopes[i].DNSName, group.Name, group.SID, group.DN, Group); err != nil {
-							return nil, err
+						if identityErr := s.validInventoryIdentity(ctx, s.scopes[i].DNSName, group.Name, group.SID, group.DN, Group); identityErr != nil {
+							return nil, identityErr
 						}
 					}
 					if complete {

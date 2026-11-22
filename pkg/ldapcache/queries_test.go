@@ -22,9 +22,9 @@ func TestQueryMemoryCombinedEntryByteAndRecordLimits(t *testing.T) {
 	}
 	scope := [32]byte{1}
 	for i := byte(0); i < 20; i++ {
-		inserted, _, err := cache.Put([32]byte{i}, scope, querySnapshot("CN=alice,DC=example,DC=test"), time.Minute, cache.Revision())
-		if err != nil || !inserted {
-			t.Fatal(inserted, err)
+		inserted, _, putErr := cache.Put([32]byte{i}, scope, querySnapshot("CN=alice,DC=example,DC=test"), time.Minute, cache.Revision())
+		if putErr != nil || !inserted {
+			t.Fatal(inserted, putErr)
 		}
 		stats := cache.Stats()
 		if stats.Entries > 3 || stats.Bytes > 4096 {
@@ -35,8 +35,8 @@ func TestQueryMemoryCombinedEntryByteAndRecordLimits(t *testing.T) {
 		t.Fatal(cache.Stats())
 	}
 	large := querySnapshot(string(bytes.Repeat([]byte{'x'}, 3000)))
-	if stored, _, err := cache.Put([32]byte{99}, scope, large, time.Minute, cache.Revision()); stored || err != nil {
-		t.Fatal("oversized cache record admitted", stored, err)
+	if stored, _, putErr := cache.Put([32]byte{99}, scope, large, time.Minute, cache.Revision()); stored || putErr != nil {
+		t.Fatal("oversized cache record admitted", stored, putErr)
 	}
 	if cache.Stats().Rejected != 1 {
 		t.Fatal("oversize bypass was not observable")

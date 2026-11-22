@@ -73,8 +73,8 @@ func verifySPNAccountOwnership(ctx context.Context, resolved *joinedHostConfig, 
 		FQDN:              computeFQDN(hostname, resolved.Domain), TLSCAPath: resolved.TLSCAPath,
 	}
 	if resolved.JoinIdentity != nil {
-		sid, guid, err := computerIdentityValues(expected)
-		if err != nil || sid != resolved.JoinIdentity.ObjectSID || !strings.EqualFold(guid, resolved.JoinIdentity.ObjectGUID) {
+		sid, guid, identityErr := computerIdentityValues(expected)
+		if identityErr != nil || sid != resolved.JoinIdentity.ObjectSID || !strings.EqualFold(guid, resolved.JoinIdentity.ObjectGUID) {
 			return errors.New("SPN target no longer matches root-controlled join ownership")
 		}
 		if !strings.EqualFold(opts.FQDN, resolved.JoinIdentity.FQDN) {

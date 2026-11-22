@@ -105,8 +105,8 @@ const (
 )
 
 func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN string) (string, uint64, error) {
-	if err := ldapContextError(ctx); err != nil {
-		return "", 0, err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return "", 0, contextErr
 	}
 	request := ldap.NewSearchRequest(
 		"", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, refreshIdentityLimit, false, "(objectClass=*)",
@@ -116,8 +116,8 @@ func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN strin
 	if err != nil {
 		return "", 0, withIdentityStoreContextCause(ctx, err)
 	}
-	if err := ldapContextError(ctx); err != nil {
-		return "", 0, err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return "", 0, contextErr
 	}
 	root, err := refreshIdentityEntry(result, "")
 	if err != nil {
@@ -168,8 +168,8 @@ func readRefreshServiceInvocation(ctx context.Context, search refreshSearch, roo
 	if err != nil {
 		return "", withIdentityStoreContextCause(ctx, err)
 	}
-	if err := ldapContextError(ctx); err != nil {
-		return "", err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return "", contextErr
 	}
 	entry, err := refreshIdentityEntry(result, service)
 	if err != nil {
@@ -269,8 +269,8 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		return errors.New("empty refresh search base")
 	}
 	commit := func(operation func() error) error {
-		if err := ldapContextError(ctx); err != nil {
-			return err
+		if contextErr := ldapContextError(ctx); contextErr != nil {
+			return contextErr
 		}
 		if !current() {
 			return fmt.Errorf("obsolete refresh connection")
@@ -280,8 +280,8 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		if err := ldapContextError(ctx); err != nil {
-			return err
+		if contextErr := ldapContextError(ctx); contextErr != nil {
+			return contextErr
 		}
 		return operation()
 	}
@@ -300,8 +300,8 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	if err != nil {
 		return err
 	}
-	if err := ldapContextError(ctx); err != nil {
-		return err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return contextErr
 	}
 	if !current() {
 		return fmt.Errorf("obsolete refresh connection")
@@ -320,19 +320,19 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	cookies := make(map[string]bool)
 	complete := false
 	for page := 0; page < 100; page++ {
-		if err := ldapContextError(ctx); err != nil {
-			return err
+		if contextErr := ldapContextError(ctx); contextErr != nil {
+			return contextErr
 		}
 		if !current() {
 			return fmt.Errorf("obsolete refresh connection")
 		}
 		request := ldap.NewSearchRequest(d.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 2, false, filter, refreshAttributes, []ldap.Control{paging, ldap.NewControlString("1.2.840.113556.1.4.417", true, "")})
-		result, err := search(ctx, request)
-		if err != nil {
-			return withIdentityStoreContextCause(ctx, err)
+		result, searchErr := search(ctx, request)
+		if searchErr != nil {
+			return withIdentityStoreContextCause(ctx, searchErr)
 		}
-		if err := ldapContextError(ctx); err != nil {
-			return err
+		if contextErr := ldapContextError(ctx); contextErr != nil {
+			return contextErr
 		}
 		if !current() {
 			return fmt.Errorf("obsolete refresh connection")
@@ -343,41 +343,41 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		if len(result.Entries) > 500 {
 			return fmt.Errorf("refresh page exceeds entry budget")
 		}
-		control, err := validateRefreshPage(result, cookies)
-		if err != nil {
-			return err
+		control, validationErr := validateRefreshPage(result, cookies)
+		if validationErr != nil {
+			return validationErr
 		}
-		if err := validateRefreshEntryDNs(result.Entries, base, d.dnsDomain); err != nil {
-			return err
+		if validationErr := validateRefreshEntryDNs(result.Entries, base, d.dnsDomain); validationErr != nil {
+			return validationErr
 		}
-		if err := commit(func() error {
+		if commitErr := commit(func() error {
 			var live []*ldap.Entry
 			for _, entry := range result.Entries {
 				seen[strings.ToLower(entry.DN)] = true
 				if strings.EqualFold(entry.GetAttributeValue("isDeleted"), "TRUE") {
 					guid := hex.EncodeToString(entry.GetRawAttributeValue("objectGUID"))
-					dn, err := ldapcache.FindDNWithError(d.dnsDomain, "objectguid", guid)
-					if err != nil {
-						return err
+					dn, lookupErr := ldapcache.FindDNWithError(d.dnsDomain, "objectguid", guid)
+					if lookupErr != nil {
+						return lookupErr
 					}
 					if dn != "" {
-						if err := ldapcache.DeleteRecord(dn); err != nil {
-							return err
+						if deleteErr := ldapcache.DeleteRecord(dn); deleteErr != nil {
+							return deleteErr
 						}
 					}
-					if err := ldapcache.DeleteRecord(entry.DN); err != nil {
-						return err
+					if deleteErr := ldapcache.DeleteRecord(entry.DN); deleteErr != nil {
+						return deleteErr
 					}
 				} else {
 					live = append(live, entry)
 				}
 			}
-			if err := ldapcache.SaveProjectedEntries(host, live, refreshAttributes); err != nil {
-				return err
+			if saveErr := ldapcache.SaveProjectedEntries(host, live, refreshAttributes); saveErr != nil {
+				return saveErr
 			}
 			return nil
-		}); err != nil {
-			return err
+		}); commitErr != nil {
+			return commitErr
 		}
 		if len(control.Cookie) == 0 {
 			complete = true
@@ -389,8 +389,8 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	if !complete {
 		return fmt.Errorf("refresh page budget exceeded")
 	}
-	if err := ldapContextError(ctx); err != nil {
-		return err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return contextErr
 	}
 	if !current() {
 		return fmt.Errorf("obsolete refresh connection")

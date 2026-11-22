@@ -82,8 +82,8 @@ func (s searcher) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error
 }
 
 func (s searcher) SearchContext(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
 	if !s.session.Current() {
 		return nil, errors.New("protected directory query session retired")
@@ -296,8 +296,8 @@ func Read[T any](ctx context.Context, session Session, baseDN string, profile Pr
 	if ctx == nil || session == nil || project == nil {
 		return nil, errors.New("directory query requires context, session and projection")
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
 	dc, identity := session.DC(), session.Identity()
 	current := func() bool {
@@ -313,8 +313,8 @@ func Read[T any](ctx context.Context, session Session, baseDN string, profile Pr
 	if err != nil || len(base.RDNs) == 0 {
 		return nil, errors.New("invalid directory query base_dn")
 	}
-	if err := VerifySchema(ctx, session, profile); err != nil {
-		return nil, err
+	if schemaErr := VerifySchema(ctx, session, profile); schemaErr != nil {
+		return nil, schemaErr
 	}
 	search := searcher{ctx, session}
 	probe, err := search.Search(ldap.NewSearchRequest(baseDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
@@ -360,17 +360,17 @@ func Read[T any](ctx context.Context, session Session, baseDN string, profile Pr
 		records := make([]record[T], 0, len(entries))
 		dns, guids := map[string]bool{}, map[string]bool{}
 		for _, entry := range entries {
-			id, err := ValidateEntry(entry, base, profile)
-			if err != nil {
-				return nil, err
+			id, validationErr := ValidateEntry(entry, base, profile)
+			if validationErr != nil {
+				return nil, validationErr
 			}
 			if dns[id.key] || guids[id.GUID] {
 				return nil, fmt.Errorf("duplicate directory query source identity")
 			}
 			dns[id.key], guids[id.GUID] = true, true
-			value, err := project(entry)
-			if err != nil {
-				return nil, err
+			value, projectErr := project(entry)
+			if projectErr != nil {
+				return nil, projectErr
 			}
 			records = append(records, record[T]{id, value})
 		}

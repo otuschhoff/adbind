@@ -26,8 +26,8 @@ func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 	}
 	defer clear(body)
 	path := filepath.Join(t.TempDir(), "machine.keytab")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	peer := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
 		if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
@@ -49,8 +49,8 @@ func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if err := owner.Shutdown(ctx); err != nil {
-			t.Error(err)
+		if shutdownErr := owner.Shutdown(ctx); shutdownErr != nil {
+			t.Error(shutdownErr)
 		}
 	})
 	cfg.MachineService = owner
@@ -60,22 +60,22 @@ func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		client, err := NewADClientContext(t.Context(), cfg)
-		if err != nil {
-			t.Fatal(protection, err)
+		client, clientErr := NewADClientContext(t.Context(), cfg)
+		if clientErr != nil {
+			t.Fatal(protection, clientErr)
 		}
 		if client.credentialService() != owner {
 			t.Fatal("warmup selected a second credential owner")
 		}
 		root := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
 			"(objectClass=*)", []string{"defaultNamingContext"}, nil)
-		result, err := client.ProxyReadContext(t.Context(), root)
+		result, readErr := client.ProxyReadContext(t.Context(), root)
 		client.Close()
-		if err != nil || len(result.Entries) != 1 {
-			t.Fatal("borrowed protected LDAP read failed", protection, err)
+		if readErr != nil || len(result.Entries) != 1 {
+			t.Fatal("borrowed protected LDAP read failed", protection, readErr)
 		}
-		if err := owner.ValidateMachineConfig(toKrb5Config(cfg), peer.KDC); err != nil {
-			t.Fatal("LDAP shutdown closed borrowed owner", err)
+		if validateErr := owner.ValidateMachineConfig(toKrb5Config(cfg), peer.KDC); validateErr != nil {
+			t.Fatal("LDAP shutdown closed borrowed owner", validateErr)
 		}
 	}
 	if peer.ASRequests.Load() != 1 || peer.TGSRequests.Load() != 1 ||
@@ -84,15 +84,15 @@ func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 			peer.ASRequests.Load(), peer.TGSRequests.Load(), peer.TLSMachines.Load(), peer.SealMachines.Load())
 	}
 	cfg.KerberosPrincipal = "OTHER$@EXAMPLE.TEST"
-	if service, _, err := machineServiceForBind(t.Context(), cfg); service != nil || err == nil {
+	if service, _, bindingErr := machineServiceForBind(t.Context(), cfg); service != nil || bindingErr == nil {
 		t.Fatal("private binding helper accepted another machine identity")
 	}
-	if client, err := NewADClientContext(t.Context(), cfg); client != nil || err == nil {
+	if client, clientErr := NewADClientContext(t.Context(), cfg); client != nil || clientErr == nil {
 		t.Fatal("mismatched borrowed machine identity was accepted")
 	}
 	cfg.KerberosPrincipal = "MACHINE$@EXAMPLE.TEST"
 	cfg.AllowAnonymousRootBind = true
-	if client, err := NewADClientContext(t.Context(), cfg); client != nil || err == nil {
+	if client, clientErr := NewADClientContext(t.Context(), cfg); client != nil || clientErr == nil {
 		t.Fatal("anonymous root scope borrowed authenticated owner")
 	}
 	cfg.AllowAnonymousRootBind, cfg.MachineService = false, nil

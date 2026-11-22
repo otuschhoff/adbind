@@ -383,8 +383,8 @@ func (f *availabilityFixture) refresh(ctx context.Context, domainIndex, count in
 		}
 	}
 	search := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		if contextErr := ctx.Err(); contextErr != nil {
+			return nil, contextErr
 		}
 		if request.BaseDN == "" {
 			return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{
@@ -404,9 +404,9 @@ func (f *availabilityFixture) refresh(ctx context.Context, domainIndex, count in
 		}
 		start := 0
 		if len(control.Cookie) != 0 {
-			var err error
-			start, err = strconv.Atoi(string(control.Cookie))
-			if err != nil || start < 0 || start >= len(entries) {
+			var parseErr error
+			start, parseErr = strconv.Atoi(string(control.Cookie))
+			if parseErr != nil || start < 0 || start >= len(entries) {
 				return nil, errors.New("invalid synthetic paging position")
 			}
 		}
@@ -770,8 +770,8 @@ func TestIdentityAvailabilityEnvelope(t *testing.T) {
 	if err != nil || len(commit) != 20 || !filepath.IsAbs(path) {
 		t.Fatal("qualification requires exact source commit and absolute receipt path")
 	}
-	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("receipt path must not already exist", err)
+	if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatal("receipt path must not already exist", statErr)
 	}
 	dirty := os.Getenv("ADBIND_IDENTITY_AVAILABILITY_DIRTY")
 	if dirty != "true" && dirty != "false" {

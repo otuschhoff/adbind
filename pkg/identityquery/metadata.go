@@ -66,8 +66,8 @@ func (s *Service) domainInfo(view session, index int) (DomainInfo, error) {
 	if err != nil {
 		return DomainInfo{}, err
 	}
-	if err := validNetbiosName(name); err != nil {
-		return DomainInfo{}, err
+	if nameErr := validNetbiosName(name); nameErr != nil {
+		return DomainInfo{}, nameErr
 	}
 	sid, err := view.backends[index].GetDomainSID()
 	if err != nil {

@@ -163,12 +163,12 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 		if service == nil {
 			return problem(identityquery.Unavailable, "sudo query generation unavailable")
 		}
-		records, err := service.SudoRules(ctx, name, uid, request.Command == getDefaults)
-		if err != nil {
-			return err
+		records, queryErr := service.SudoRules(ctx, name, uid, request.Command == getDefaults)
+		if queryErr != nil {
+			return queryErr
 		}
-		body, err = encode(records)
-		return err
+		body, queryErr = encode(records)
+		return queryErr
 	})
 	return body, err
 }

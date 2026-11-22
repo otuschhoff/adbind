@@ -101,16 +101,16 @@ func (client *Client) lookup(ctx context.Context, target netip.AddrPort, query d
 	if err != nil {
 		return nil, errors.Join(ErrInvalid, err)
 	}
-	conn, err := client.dial(ctx, "udp4", target.String())
-	if err != nil {
-		return nil, networkFailure(ctx, err)
+	conn, dialErr := client.dial(ctx, "udp4", target.String())
+	if dialErr != nil {
+		return nil, networkFailure(ctx, dialErr)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	deadline, _ := ctx.Deadline()
-	if err := conn.SetDeadline(deadline); err != nil {
-		return nil, networkFailure(ctx, err)
+	if deadlineErr := conn.SetDeadline(deadline); deadlineErr != nil {
+		return nil, networkFailure(ctx, deadlineErr)
 	}
 	count, err := conn.Write(packet)
 	if err != nil {

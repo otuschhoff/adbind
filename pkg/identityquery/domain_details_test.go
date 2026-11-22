@@ -22,14 +22,14 @@ func TestDomainBySIDAndExplicitProperties(t *testing.T) {
 	if err != nil || info.DNSName != "a.test" || info.NetbiosName != "A" {
 		t.Fatal("domain SID lost its configured owner", info, err)
 	}
-	if _, err := service.DomainBySID(t.Context(), "S-1-5-21-2-2-71"); CodeOf(err) != NotFound {
-		t.Fatal("unselected domain SID was fabricated", err)
+	if _, lookupErr := service.DomainBySID(t.Context(), "S-1-5-21-2-2-71"); CodeOf(lookupErr) != NotFound {
+		t.Fatal("unselected domain SID was fabricated", lookupErr)
 	}
-	if _, err := service.DomainBySID(t.Context(), "invalid"); CodeOf(err) != InvalidRequest {
-		t.Fatal("invalid domain SID accepted", err)
+	if _, lookupErr := service.DomainBySID(t.Context(), "invalid"); CodeOf(lookupErr) != InvalidRequest {
+		t.Fatal("invalid domain SID accepted", lookupErr)
 	}
-	if _, err := service.DomainDetails(t.Context(), "A"); CodeOf(err) != Unsupported {
-		t.Fatal("missing native-mode/AD facts became implicit flags", err)
+	if _, detailsErr := service.DomainDetails(t.Context(), "A"); CodeOf(detailsErr) != Unsupported {
+		t.Fatal("missing native-mode/AD facts became implicit flags", detailsErr)
 	}
 	open := service.scopes[0].Open
 	failure := error(nil)

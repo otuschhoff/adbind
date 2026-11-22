@@ -168,12 +168,12 @@ func clientPolicyExchange(t *testing.T, network string, address netip.AddrPort, 
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := conn.Close(); err != nil {
-			t.Error(err)
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
-	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-		t.Fatal(err)
+	if deadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); deadlineErr != nil {
+		t.Fatal(deadlineErr)
 	}
 	wire := packet
 	if tcp {
@@ -189,13 +189,13 @@ func clientPolicyExchange(t *testing.T, network string, address netip.AddrPort, 
 		wire = append(header[:frameBytes:frameBytes], packet...)
 	}
 	if packet != nil {
-		n, err := conn.Write(wire)
+		n, writeErr := conn.Write(wire)
 		if accept || !tcp {
-			if err != nil || n != len(wire) {
-				t.Fatal("request publication failed", n, err)
+			if writeErr != nil || n != len(wire) {
+				t.Fatal("request publication failed", n, writeErr)
 			}
-		} else if err != nil && !clientPolicyClosed(err) {
-			t.Fatal("unexpected denied TCP write error", err)
+		} else if writeErr != nil && !clientPolicyClosed(writeErr) {
+			t.Fatal("unexpected denied TCP write error", writeErr)
 		}
 	}
 	reply := make([]byte, len(wire)+1)
@@ -211,8 +211,8 @@ func clientPolicyExchange(t *testing.T, network string, address netip.AddrPort, 
 		}
 		return
 	}
-	if err := conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
-		t.Fatal(err)
+	if readDeadlineErr := conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); readDeadlineErr != nil {
+		t.Fatal(readDeadlineErr)
 	}
 	n, err := conn.Read(reply)
 	if tcp {

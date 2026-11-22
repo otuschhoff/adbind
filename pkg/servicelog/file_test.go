@@ -123,26 +123,26 @@ func TestRealWriterFollowRotationAndRestart(t *testing.T) {
 	dir := filepath.Join(testDir(t), "private")
 	path := filepath.Join(dir, "adbind.jsonl")
 	active := filepath.Join(dir, "adbind-20261009-060000.jsonl")
-	sink, err := logging.OpenFileSink(logging.FileOptions{
+	sink, openErr := logging.OpenFileSink(logging.FileOptions{
 		Path: active, FamilyPath: path,
 		MaxBytes: logging.MaxEventBytes, MaxRetainedFiles: 20,
 	})
-	if err != nil {
-		t.Fatal(err)
+	if openErr != nil {
+		t.Fatal(openErr)
 	}
 	defer func() {
-		if err := sink.Close(); err != nil {
-			t.Error(err)
+		if closeErr := sink.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
 	write := func(message string) {
 		t.Helper()
-		record, err := logging.EncodeEvent(testEvent(message))
-		if err != nil {
-			t.Fatal(err)
+		record, encodeErr := logging.EncodeEvent(testEvent(message))
+		if encodeErr != nil {
+			t.Fatal(encodeErr)
 		}
-		if err := sink.Write(context.Background(), record); err != nil {
-			t.Fatal(err)
+		if writeErr := sink.Write(context.Background(), record); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 	}
 	write("initial")
@@ -161,8 +161,8 @@ func TestRealWriterFollowRotationAndRestart(t *testing.T) {
 			if got != message {
 				t.Fatalf("got %q, want %q", got[:min(60, len(got))], message[:min(60, len(message))])
 			}
-		case err := <-done:
-			t.Fatalf("query terminated: %v", err)
+		case queryErr := <-done:
+			t.Fatalf("query terminated: %v", queryErr)
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
@@ -177,15 +177,15 @@ func TestRealWriterFollowRotationAndRestart(t *testing.T) {
 	write("identical")
 	expect("identical")
 	expect("identical")
-	if err := sink.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := sink.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
-	sink, err = logging.OpenFileSink(logging.FileOptions{
+	sink, openErr = logging.OpenFileSink(logging.FileOptions{
 		Path:       filepath.Join(dir, "adbind-20261009-060001.jsonl"),
 		FamilyPath: path, MaxBytes: logging.MaxEventBytes, MaxRetainedFiles: 20,
 	})
-	if err != nil {
-		t.Fatal(err)
+	if openErr != nil {
+		t.Fatal(openErr)
 	}
 	write("after-restart")
 	expect("after-restart")
@@ -221,15 +221,15 @@ func TestFollowZeroHistoryAndPartialAppend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := file.WriteString(record.Line[:10]); err != nil {
-		t.Fatal(err)
+	if _, writeErr := file.WriteString(record.Line[:10]); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	previous, history, err = snapshot(ctx, path, f, previous, false)
 	if err != nil || len(history.items) != 0 {
 		t.Fatalf("partial append: %v %v", history, err)
 	}
-	if _, err := file.WriteString(record.Line[10:]); err != nil {
-		t.Fatal(err)
+	if _, writeErr := file.WriteString(record.Line[10:]); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	_, history, err = snapshot(ctx, path, f, previous, false)
 	if err != nil || len(history.items) != 1 || history.items[0].event.Message != "new" {
@@ -344,12 +344,12 @@ func TestByteIdenticalAppendPreservedAcrossCompressionMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := file.WriteString(record.Line + record.Line); err != nil {
+	if _, writeErr := file.WriteString(record.Line + record.Line); writeErr != nil {
 		file.Close()
-		t.Fatal(err)
+		t.Fatal(writeErr)
 	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	previous, history, err := snapshot(context.Background(), path, f, previous, false)
 	if err != nil || len(history.items) != 2 ||
@@ -357,12 +357,12 @@ func TestByteIdenticalAppendPreservedAcrossCompressionMigration(t *testing.T) {
 		t.Fatalf("two truly byte-identical appends were deduplicated: %+v %v", history, err)
 	}
 	plain := fmt.Sprintf("%s.%020d", path, 1)
-	if err := os.Rename(path, plain); err != nil {
-		t.Fatal(err)
+	if renameErr := os.Rename(path, plain); renameErr != nil {
+		t.Fatal(renameErr)
 	}
 	writeEvents(t, plain+".gz", true, identical, identical, identical, identical)
-	if err := os.Remove(plain); err != nil {
-		t.Fatal(err)
+	if removeErr := os.Remove(plain); removeErr != nil {
+		t.Fatal(removeErr)
 	}
 	writeEvents(t, path, false)
 	_, history, err = snapshot(context.Background(), path, f, previous, false)

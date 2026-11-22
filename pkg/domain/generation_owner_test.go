@@ -27,8 +27,8 @@ func TestDomainsOwnOrBorrowOneGenerationCredentialOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := first.Close(); err != nil {
-			t.Error(err)
+		if closeErr := first.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	if !first.ownsMachineService || first.machineService == nil {
@@ -119,8 +119,8 @@ func TestDomainVerificationReusesBorrowedGenerationCredentials(t *testing.T) {
 	}
 	defer clear(body)
 	path := filepath.Join(t.TempDir(), "machine.keytab")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	peer := ldaptest.StartMachine(t, kt, nil)
 	cfg := Config{
@@ -135,8 +135,8 @@ func TestDomainVerificationReusesBorrowedGenerationCredentials(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if err := owner.Shutdown(ctx); err != nil {
-			t.Error(err)
+		if shutdownErr := owner.Shutdown(ctx); shutdownErr != nil {
+			t.Error(shutdownErr)
 		}
 	})
 	cfg.MachineService = owner
@@ -145,8 +145,8 @@ func TestDomainVerificationReusesBorrowedGenerationCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := first.Close(); err != nil {
-			t.Error(err)
+		if closeErr := first.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	second, err := New(cfg)

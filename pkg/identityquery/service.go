@@ -375,14 +375,14 @@ func (s *Service) userName(view session, name string) (*ldapattr.UserInfo, int, 
 		return nil, -1, failure(NotFound, ldapattr.ErrIdentityNotFound)
 	}
 	user, owner, err := one(indexes, func(i int) (*ldapattr.UserInfo, error) {
-		user, err := view.backends[i].GetUserByName(account)
-		if err == nil {
-			err = validUser(user)
-			if err == nil && !strings.EqualFold(user.Username, account) {
-				err = failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+		user, lookupErr := view.backends[i].GetUserByName(account)
+		if lookupErr == nil {
+			lookupErr = validUser(user)
+			if lookupErr == nil && !strings.EqualFold(user.Username, account) {
+				lookupErr = failure(InvalidMapping, ldapattr.ErrInvalidMapping)
 			}
 		}
-		return user, err
+		return user, lookupErr
 	})
 	if err != nil {
 		return nil, -1, err
@@ -497,14 +497,14 @@ func (s *Service) groupName(view session, name string) (*ldapattr.GroupInfo, int
 		return nil, -1, failure(NotFound, ldapattr.ErrIdentityNotFound)
 	}
 	group, owner, err := one(indexes, func(i int) (*ldapattr.GroupInfo, error) {
-		group, err := view.backends[i].GetGroupByName(account)
-		if err == nil {
-			err = validGroup(group)
-			if err == nil && !strings.EqualFold(group.Name, account) {
-				err = failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+		group, lookupErr := view.backends[i].GetGroupByName(account)
+		if lookupErr == nil {
+			lookupErr = validGroup(group)
+			if lookupErr == nil && !strings.EqualFold(group.Name, account) {
+				lookupErr = failure(InvalidMapping, ldapattr.ErrInvalidMapping)
 			}
 		}
-		return group, err
+		return group, lookupErr
 	})
 	if err != nil {
 		return nil, -1, err

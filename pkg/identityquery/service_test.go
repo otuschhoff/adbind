@@ -368,8 +368,8 @@ func TestMembershipsAreOwnedCompleteAndTyped(t *testing.T) {
 		t.Fatalf("missing user became empty success: %v", err)
 	}
 	b.gids = []uint32{2002, 9999}
-	if result, err := s.Groups(t.Context(), "alice"); result != nil || CodeOf(err) != InvalidMapping {
-		t.Fatalf("partial memberships escaped: %+v %v", result, err)
+	if result, queryErr := s.Groups(t.Context(), "alice"); result != nil || CodeOf(queryErr) != InvalidMapping {
+		t.Fatalf("partial memberships escaped: %+v %v", result, queryErr)
 	}
 	b.groups[1].Members = []string{b.users[0].DN, "alice", "alice"}
 	group, err := s.GroupByGID(t.Context(), 2002)

@@ -79,9 +79,9 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 					}
 				}
 				submissions.Add(1)
-				_, password, err := ldaptest.BindPassword(packet)
-				if err != nil || string(password) != "fixture-only-password" {
-					t.Error("incorrect password submission", err)
+				_, password, passwordErr := ldaptest.BindPassword(packet)
+				if passwordErr != nil || string(password) != "fixture-only-password" {
+					t.Error("incorrect password submission", passwordErr)
 				}
 				if index == 2 {
 					return nil
@@ -110,12 +110,12 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 		})
 		controllers = append(controllers, controller)
 		candidates = append(candidates, bindCandidate{dc: host, bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {
-			session, err := ldapclient.BindProxyUser(ctx, ldapclient.Config{Server: controller.URL, Trust: controller.Trust, Dialer: controller}, identity, dn, password)
-			if index == 1 && ldap.IsErrorWithCode(err, 49) && !replicated.Load() {
+			session, bindErr := ldapclient.BindProxyUser(ctx, ldapclient.Config{Server: controller.URL, Trust: controller.Trust, Dialer: controller}, identity, dn, password)
+			if index == 1 && ldap.IsErrorWithCode(bindErr, 49) && !replicated.Load() {
 				close(negativeConfirmed)
 			}
-			if err != nil {
-				return nil, err
+			if bindErr != nil {
+				return nil, bindErr
 			}
 			return session, nil
 		}})

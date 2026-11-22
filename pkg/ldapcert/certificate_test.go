@@ -38,19 +38,19 @@ func TestGeneratedCertificatePersistsAndHasExplicitTrust(t *testing.T) {
 		t.Fatal("generated key is not P-256")
 	}
 	for _, name := range []string{"localhost", "host.example.test", "127.0.0.1", "::1"} {
-		if err := leaf.VerifyHostname(name); err != nil {
-			t.Fatal("missing local SAN", name, err)
+		if verifyErr := leaf.VerifyHostname(name); verifyErr != nil {
+			t.Fatal("missing local SAN", name, verifyErr)
 		}
 	}
-	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "localhost", Roots: x509.NewCertPool(), CurrentTime: opts.Now}); err == nil {
+	if _, untrustedErr := leaf.Verify(x509.VerifyOptions{DNSName: "localhost", Roots: x509.NewCertPool(), CurrentTime: opts.Now}); untrustedErr == nil {
 		t.Fatal("self-signed certificate became globally trusted")
 	}
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(first.PublicPEM) {
 		t.Fatal("public certificate unavailable for explicit trust")
 	}
-	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "localhost", Roots: roots, CurrentTime: opts.Now}); err != nil {
-		t.Fatal("explicit certificate trust failed", err)
+	if _, trustedErr := leaf.Verify(x509.VerifyOptions{DNSName: "localhost", Roots: roots, CurrentTime: opts.Now}); trustedErr != nil {
+		t.Fatal("explicit certificate trust failed", trustedErr)
 	}
 	private, err := readPrivate(first.Path)
 	if err != nil {
@@ -71,7 +71,7 @@ func TestRetainedCertificateExpiryRequiresExplicitRenewal(t *testing.T) {
 		t.Fatal("14-day warning threshold", err)
 	}
 	opts.Now = opts.Now.Add(11 * 24 * time.Hour)
-	if _, err := Provision(opts); err == nil {
+	if _, expiredErr := Provision(opts); expiredErr == nil {
 		t.Fatal("expired retained certificate silently regenerated")
 	}
 	bodyBefore, err := readPrivate(original.Path)
@@ -79,7 +79,7 @@ func TestRetainedCertificateExpiryRequiresExplicitRenewal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(bodyBefore)
-	if _, err := Provision(opts); err == nil {
+	if _, repeatedExpiredErr := Provision(opts); repeatedExpiredErr == nil {
 		t.Fatal("expired certificate accepted")
 	}
 	bodyAfter, err := readPrivate(original.Path)
@@ -182,7 +182,7 @@ func TestRetainedSANChangesRequireExplicitRenewal(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts.Hostname = "changed.example.test"
-	if _, err := Provision(opts); err == nil {
+	if _, hostnameErr := Provision(opts); hostnameErr == nil {
 		t.Fatal("changed hostname silently retained unusable certificate")
 	}
 	opts.Renew = true
@@ -192,7 +192,7 @@ func TestRetainedSANChangesRequireExplicitRenewal(t *testing.T) {
 	}
 	opts.Renew = false
 	opts.LoopbackAddresses = []netip.Addr{netip.MustParseAddr("127.0.0.2")}
-	if _, err := Provision(opts); err == nil {
+	if _, addressErr := Provision(opts); addressErr == nil {
 		t.Fatal("new loopback address silently lacked certificate SAN")
 	}
 	opts.Renew = true

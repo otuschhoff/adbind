@@ -143,22 +143,22 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("cached DN mapping: %w", withIdentityStoreContextCause(ctx, err))
 	}
-	if err := ldapContextError(ctx); err != nil {
-		return 0, err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return 0, contextErr
 	}
 	if found {
 		entry := recordToEntry(rec)
-		id, err := ldapattr.POSIXID(entry, attribute)
-		if err != nil {
-			return 0, err
+		id, mappingErr := ldapattr.POSIXID(entry, attribute)
+		if mappingErr != nil {
+			return 0, mappingErr
 		}
 		class := "user"
 		if attribute == "gidNumber" {
 			if containsFold(rec.Attributes["objectclass"], "group") {
 				class = "group"
 			} else if containsFold(rec.Attributes["objectclass"], "user") {
-				if err := ldapContextError(ctx); err != nil {
-					return 0, err
+				if contextErr := ldapContextError(ctx); contextErr != nil {
+					return 0, contextErr
 				}
 				return id, nil
 			} else {
@@ -167,25 +167,25 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 		} else if !containsFold(rec.Attributes["objectclass"], "user") {
 			return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
 		}
-		mapped, matched, err := d.cachedMappedEntry(class, attribute, fmt.Sprint(id))
-		if err != nil {
-			return 0, err
+		mapped, matched, mappingErr := d.cachedMappedEntry(class, attribute, fmt.Sprint(id))
+		if mappingErr != nil {
+			return 0, mappingErr
 		}
 		if !matched {
 			return 0, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrIdentityNotFound}
 		}
-		if err := ldapattr.SameIdentity(entry, mapped, attribute); err != nil {
-			return 0, err
+		if identityErr := ldapattr.SameIdentity(entry, mapped, attribute); identityErr != nil {
+			return 0, identityErr
 		}
-		if err := ldapContextError(ctx); err != nil {
-			return 0, err
+		if contextErr := ldapContextError(ctx); contextErr != nil {
+			return 0, contextErr
 		}
 		return id, nil
 	}
 	client, release := d.pickClient()
 	defer release()
-	if err := ldapContextError(ctx); err != nil {
-		return 0, err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return 0, contextErr
 	}
 	if client == nil || client.LDAPConn() == nil {
 		return 0, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrIdentityNotFound}
@@ -414,8 +414,8 @@ func searchMatchingDN(
 	if err != nil {
 		return nil, fmt.Errorf("DN mapping search: %w", withIdentityStoreContextCause(ctx, err))
 	}
-	if err := ldapContextError(ctx); err != nil {
-		return nil, err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return nil, contextErr
 	}
 	if sr != nil && len(sr.Referrals) != 0 {
 		return nil, fmt.Errorf("DN mapping search returned a referral: %w",

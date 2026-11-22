@@ -74,8 +74,8 @@ func TestPolicyPublicationAndQueryCacheShareNormalization(t *testing.T) {
 			t.Fatal(err)
 		}
 		revision := QueryRevision()
-		if err := ConfigurePolicy(requested); err != nil || CurrentPolicy() != want || QueryRevision() != revision+1 {
-			t.Fatalf("published policy/fence differs: %+v %v", CurrentPolicy(), err)
+		if configureErr := ConfigurePolicy(requested); configureErr != nil || CurrentPolicy() != want || QueryRevision() != revision+1 {
+			t.Fatalf("published policy/fence differs: %+v %v", CurrentPolicy(), configureErr)
 		}
 		cache, err := NewQueryCache(requested, nil)
 		if err != nil || cache.policy != want {

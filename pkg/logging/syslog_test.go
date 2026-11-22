@@ -65,65 +65,65 @@ func TestSyslogRFC5424OctetFramingAndLimit(t *testing.T) {
 }
 
 func TestSyslogTCPConnectionReuseAndReconnect(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+	if listenErr != nil {
+		t.Fatal(listenErr)
 	}
 	defer listener.Close()
 	result := make(chan error, 1)
 	go func() {
-		connection, err := listener.Accept()
-		if err != nil {
-			result <- err
+		connection, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			result <- acceptErr
 			return
 		}
 		defer connection.Close()
 		reader := bufio.NewReader(connection)
 		for i := 0; i < 2; i++ {
-			if _, err := readSyslogFrame(reader); err != nil {
-				result <- err
+			if _, frameErr := readSyslogFrame(reader); frameErr != nil {
+				result <- frameErr
 				return
 			}
 		}
 		result <- nil
 	}()
-	sink, err := NewSyslogSink(SyslogOptions{Address: listener.Addr().String(), Transport: "tcp"})
-	if err != nil {
-		t.Fatal(err)
+	sink, sinkErr := NewSyslogSink(SyslogOptions{Address: listener.Addr().String(), Transport: "tcp"})
+	if sinkErr != nil {
+		t.Fatal(sinkErr)
 	}
 	defer sink.Close()
 	record := fileRecord(t, 100)
 	for i := 0; i < 2; i++ {
-		if err := sink.Write(context.Background(), record); err != nil {
-			t.Fatal(err)
+		if writeErr := sink.Write(context.Background(), record); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 	}
-	if err := <-result; err != nil || !sink.Connected() {
-		t.Fatal("TCP connection/framing", err)
+	if resultErr := <-result; resultErr != nil || !sink.Connected() {
+		t.Fatal("TCP connection/framing", resultErr)
 	}
 	// A failed local socket write must retire, not keep, a poisoned connection.
-	if err := sink.conn.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := sink.conn.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
-	if err := sink.Write(context.Background(), record); err == nil || sink.Connected() || sink.conn != nil {
-		t.Fatal("failed connection retained", err)
+	if writeErr := sink.Write(context.Background(), record); writeErr == nil || sink.Connected() || sink.conn != nil {
+		t.Fatal("failed connection retained", writeErr)
 	}
 	result = make(chan error, 1)
 	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			result <- err
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			result <- acceptErr
 			return
 		}
 		defer conn.Close()
-		_, err = readSyslogFrame(bufio.NewReader(conn))
-		result <- err
+		_, frameErr := readSyslogFrame(bufio.NewReader(conn))
+		result <- frameErr
 	}()
-	if err := sink.Write(context.Background(), record); err != nil {
-		t.Fatal("reconnect failed", err)
+	if writeErr := sink.Write(context.Background(), record); writeErr != nil {
+		t.Fatal("reconnect failed", writeErr)
 	}
-	if err := <-result; err != nil {
-		t.Fatal(err)
+	if resultErr := <-result; resultErr != nil {
+		t.Fatal(resultErr)
 	}
 }
 
@@ -150,19 +150,19 @@ func TestSyslogVerifiedTLSAndNoDowngrade(t *testing.T) {
 			defer listener.Close()
 			result := make(chan error, 1)
 			go func() {
-				conn, err := listener.Accept()
-				if err != nil {
-					result <- err
+				conn, acceptErr := listener.Accept()
+				if acceptErr != nil {
+					result <- acceptErr
 					return
 				}
 				defer conn.Close()
 				tlsConn := tls.Server(conn, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}})
-				if err := tlsConn.Handshake(); err != nil {
-					result <- err
+				if handshakeErr := tlsConn.Handshake(); handshakeErr != nil {
+					result <- handshakeErr
 					return
 				}
-				_, err = readSyslogFrame(bufio.NewReader(tlsConn))
-				result <- err
+				_, frameErr := readSyslogFrame(bufio.NewReader(tlsConn))
+				result <- frameErr
 			}()
 			_, port, _ := net.SplitHostPort(listener.Addr().String())
 			sink, err := NewSyslogSink(SyslogOptions{
@@ -178,8 +178,8 @@ func TestSyslogVerifiedTLSAndNoDowngrade(t *testing.T) {
 				if err != nil || !sink.Connected() {
 					t.Fatal("verified TLS rejected", err)
 				}
-				if err := <-result; err != nil {
-					t.Fatal(err)
+				if resultErr := <-result; resultErr != nil {
+					t.Fatal(resultErr)
 				}
 			} else {
 				if !errors.Is(err, ErrSyslogTLS) || sink.Connected() || sink.conn != nil {
@@ -200,8 +200,8 @@ func TestSyslogStalledHandshakeHonorsContext(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		conn, err := listener.Accept()
-		if err == nil {
+		conn, acceptErr := listener.Accept()
+		if acceptErr == nil {
 			defer conn.Close()
 			io.Copy(io.Discard, conn)
 		}

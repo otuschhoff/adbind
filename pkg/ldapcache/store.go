@@ -158,8 +158,8 @@ func LoadObjectRecordByDN(dn string) (ObjectRecord, bool, error) {
 
 // LoadObjectRecordByDNFromStoreContext keeps point reads on the scan owner's store.
 func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.Store, dn string) (ObjectRecord, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return ObjectRecord{}, false, err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return ObjectRecord{}, false, contextErr
 	}
 	if store == nil {
 		debugf("read miss dn=%q reason=no-store", dn)
@@ -178,17 +178,17 @@ func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.St
 		persist.ReportFailure(persist.LDAPObject, persist.Read, err)
 		return ObjectRecord{}, false, err
 	}
-	if err := ctx.Err(); err != nil {
-		return ObjectRecord{}, false, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ObjectRecord{}, false, ctxErr
 	}
 	if !found {
 		debugf("read miss dn=%q", dn)
 		stats.IncLDAPCacheMiss()
 		return record, found, err
 	}
-	if err := validatePersistedRecord(record, key); err != nil {
+	if validationErr := validatePersistedRecord(record, key); validationErr != nil {
 		persist.ReportFailure(persist.LDAPObject, persist.Read, persist.ErrCorrupt)
-		return ObjectRecord{}, false, err
+		return ObjectRecord{}, false, validationErr
 	}
 	if !freshRecord(record) {
 		return ObjectRecord{}, false, nil
@@ -225,8 +225,8 @@ func IterateDomainObjectRecordsContext(ctx context.Context, store *persist.Store
 }
 
 func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefix string, onRecord func(ObjectRecord) error) (err error) {
-	if err := ctx.Err(); err != nil {
-		return err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return contextErr
 	}
 	if store == nil {
 		debugf("iterate skipped reason=no-store")
@@ -371,8 +371,8 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 		return err
 	}
 	if foundExisting && strings.EqualFold(record.DN, dn) {
-		if err := deleteRecordIndexes(tx, record); err != nil {
-			return err
+		if deleteErr := deleteRecordIndexes(tx, record); deleteErr != nil {
+			return deleteErr
 		}
 	}
 	if foundExisting && (!freshRecord(record) || !strings.EqualFold(record.DN, dn)) {
@@ -482,23 +482,23 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 	for _, index := range recordIndexes(record) {
 		if strings.Contains(index, ":objectguid:") {
 			var oldDN string
-			if found, err := tx.GetJSON(index, &oldDN); err != nil {
-				return err
+			if found, lookupErr := tx.GetJSON(index, &oldDN); lookupErr != nil {
+				return lookupErr
 			} else if found && !strings.EqualFold(oldDN, dn) {
 				var old ObjectRecord
-				if _, err := tx.GetJSON(keyForDN(oldDN), &old); err != nil {
-					return err
+				if _, lookupErr := tx.GetJSON(keyForDN(oldDN), &old); lookupErr != nil {
+					return lookupErr
 				}
-				if err := deleteRecordIndexes(tx, old); err != nil {
-					return err
+				if deleteErr := deleteRecordIndexes(tx, old); deleteErr != nil {
+					return deleteErr
 				}
-				if err := tx.Delete(keyForDN(oldDN)); err != nil {
-					return err
+				if deleteErr := tx.Delete(keyForDN(oldDN)); deleteErr != nil {
+					return deleteErr
 				}
 			}
 		}
-		if err := tx.SetJSONWithExpiry(index, dn, record.ExpiresAt); err != nil {
-			return err
+		if setIndexErr := tx.SetJSONWithExpiry(index, dn, record.ExpiresAt); setIndexErr != nil {
+			return setIndexErr
 		}
 	}
 	body, err := json.Marshal(record)

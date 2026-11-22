@@ -32,8 +32,8 @@ func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
 	key := checkpointPrefix + domain.dnsDomain + ":" + host + ":" + strings.ToLower(domain.baseDN)
 	initialFull := time.Now().UTC().Add(-ldapcache.CurrentPolicy().TTL / 2)
 	checkpoint := refreshCheckpoint{2, host, domain.baseDN, hex.EncodeToString([]byte("inv")), 1, initialFull}
-	if err := store.SetJSON(key, checkpoint); err != nil {
-		t.Fatal(err)
+	if checkpointErr := store.SetJSON(key, checkpoint); checkpointErr != nil {
+		t.Fatal(checkpointErr)
 	}
 	highest, fullExpected := 2, false
 	search := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
@@ -55,8 +55,8 @@ func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
 		t.Fatal("delta renewed full snapshot age")
 	}
 	checkpoint.LastFullAt = time.Now().UTC().Add(-2 * ldapcache.CurrentPolicy().TTL)
-	if err := store.SetJSON(key, checkpoint); err != nil {
-		t.Fatal(err)
+	if checkpointErr := store.SetJSON(key, checkpoint); checkpointErr != nil {
+		t.Fatal(checkpointErr)
 	}
 	highest, fullExpected = 3, true
 	if err := domain.refreshWithSearcher(context.Background(), host, search, func() bool { return true }); err != nil {
@@ -151,16 +151,16 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 			host := "dc.example.test"
 			key := checkpointPrefix + domain.dnsDomain + ":" + host + ":" + strings.ToLower(domain.baseDN)
 			checkpoint := refreshCheckpoint{2, host, domain.baseDN, hex.EncodeToString([]byte("inv-a")), 1, time.Now()}
-			if err := store.SetJSON(key, checkpoint); err != nil {
-				t.Fatal(err)
+			if checkpointErr := store.SetJSON(key, checkpoint); checkpointErr != nil {
+				t.Fatal(checkpointErr)
 			}
 			oldDN := "CN=old," + domain.baseDN
-			if err := ldapcache.SaveProjectedEntry(host, ldap.NewEntry(oldDN, map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"old"}}), refreshAttributes); err != nil {
-				t.Fatal(err)
+			if saveErr := ldapcache.SaveProjectedEntry(host, ldap.NewEntry(oldDN, map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"old"}}), refreshAttributes); saveErr != nil {
+				t.Fatal(saveErr)
 			}
 			if scenario == corruptTombstoneIndex {
-				if err := store.SetJSON("ldap:idx:v2:example.test:objectguid:"+hex.EncodeToString([]byte("guid")), 42); err != nil {
-					t.Fatal(err)
+				if corruptErr := store.SetJSON("ldap:idx:v2:example.test:objectguid:"+hex.EncodeToString([]byte("guid")), 42); corruptErr != nil {
+					t.Fatal(corruptErr)
 				}
 			}
 			cause := errors.New("caller stopped refresh")
@@ -183,8 +183,8 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 					active = false
 				}
 				if scenario == writeFailure {
-					if err := store.Close(); err != nil {
-						t.Fatal(err)
+					if closeErr := store.Close(); closeErr != nil {
+						t.Fatal(closeErr)
 					}
 				}
 				attributes := map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"new"}, "uSNChanged": {"2"}}

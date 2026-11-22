@@ -301,8 +301,8 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := checkDomain(ctx, service, request.Domain, user.Domain); err != nil {
-			return nil, nil, err
+		if domainErr := checkDomain(ctx, service, request.Domain, user.Domain); domainErr != nil {
+			return nil, nil, domainErr
 		}
 		record, err := nativeUserRecord(ctx, service, user)
 		return record.Data, record.Extra, err
@@ -321,8 +321,8 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := checkDomain(ctx, service, request.Domain, group.Domain); err != nil {
-			return nil, nil, err
+		if domainErr := checkDomain(ctx, service, request.Domain, group.Domain); domainErr != nil {
+			return nil, nil, domainErr
 		}
 		record, err := nativeGroupRecord(ctx, service, group)
 		return record.Data, record.Extra, err

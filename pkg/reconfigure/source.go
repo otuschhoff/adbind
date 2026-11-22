@@ -49,8 +49,8 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 		if override != nil {
 			override(cfg)
 		}
-		if err := cfg.RequireCredentialBackend(); err != nil {
-			return Snapshot{}, err
+		if credentialErr := cfg.RequireCredentialBackend(); credentialErr != nil {
+			return Snapshot{}, credentialErr
 		}
 		hash := sha256.New()
 		restartHash := sha256.New()
@@ -61,20 +61,20 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 		}
 		hash.Write(body)
 		if cfg.AutomountSyncEnabled() {
-			policy, err := cfg.EffectiveAutomountSync()
-			if err != nil {
-				return Snapshot{}, err
+			policy, policyErr := cfg.EffectiveAutomountSync()
+			if policyErr != nil {
+				return Snapshot{}, policyErr
 			}
-			policyBody, err := json.Marshal(policy)
-			if err != nil {
-				return Snapshot{}, err
+			policyBody, policyMarshalErr := json.Marshal(policy)
+			if policyMarshalErr != nil {
+				return Snapshot{}, policyMarshalErr
 			}
 			hash.Write(policyBody)
 		}
 		if cfg.Kerberos != nil && cfg.Kerberos.JoinIdentity != nil {
-			binding, err := json.Marshal(cfg.Kerberos.JoinIdentity)
-			if err != nil {
-				return Snapshot{}, err
+			binding, bindingErr := json.Marshal(cfg.Kerberos.JoinIdentity)
+			if bindingErr != nil {
+				return Snapshot{}, bindingErr
 			}
 			hash.Write(binding)
 		}
@@ -90,9 +90,9 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 		}
 		privateInputs := make(map[string]bool)
 		if linux || cfg.Profile() == config.WindowsProxyProfile {
-			settings, err := cfg.EffectiveProxySettings()
-			if err != nil {
-				return Snapshot{}, err
+			settings, settingsErr := cfg.EffectiveProxySettings()
+			if settingsErr != nil {
+				return Snapshot{}, settingsErr
 			}
 			if settings.KeytabPath == "" && !linux {
 				return Snapshot{}, errors.New("Windows reload requires a provisioned keytab path")
@@ -124,8 +124,8 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 				continue
 			}
 			seenPaths[filePath] = true
-			if err := ctx.Err(); err != nil {
-				return Snapshot{}, err
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return Snapshot{}, ctxErr
 			}
 			read := netutil.ReadRegularFile
 			if linux {
@@ -164,18 +164,18 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 				if parseErr != nil {
 					return Snapshot{}, errors.New("proxy reload keytab has invalid format")
 				}
-				hostname, err := os.Hostname()
-				if err != nil {
-					return Snapshot{}, fmt.Errorf("cannot determine machine principal hostname: %w", err)
+				hostname, proxyErr := os.Hostname()
+				if proxyErr != nil {
+					return Snapshot{}, fmt.Errorf("cannot determine machine principal hostname: %w", proxyErr)
 				}
-				resolved, selection, err := cfg.ResolveProxyPrincipal(hostname, metadata)
-				if err != nil {
-					return Snapshot{}, err
+				resolved, selection, proxyErr := cfg.ResolveProxyPrincipal(hostname, metadata)
+				if proxyErr != nil {
+					return Snapshot{}, proxyErr
 				}
 				cfg = resolved
-				identity, err := json.Marshal(selection)
-				if err != nil {
-					return Snapshot{}, err
+				identity, proxyErr := json.Marshal(selection)
+				if proxyErr != nil {
+					return Snapshot{}, proxyErr
 				}
 				hash.Write(identity)
 			}

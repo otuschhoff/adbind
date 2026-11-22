@@ -22,8 +22,8 @@ func TestPrivateRecordLimits(t *testing.T) {
 		if _, err := record.Write([]byte("overflow")); err == nil {
 			t.Fatal("record exceeded size limit")
 		}
-		if err := record.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := record.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 	}
 	entries, err := os.ReadDir(dir)
@@ -31,9 +31,9 @@ func TestPrivateRecordLimits(t *testing.T) {
 		t.Fatalf("retention: %d entries, %v", len(entries), err)
 	}
 	for _, entry := range entries {
-		info, err := entry.Info()
-		if err != nil || info.Mode().Perm() != 0o600 || info.Size() > RecordMaxBytes {
-			t.Fatalf("unsafe record: %v, %v", info, err)
+		info, infoErr := entry.Info()
+		if infoErr != nil || info.Mode().Perm() != 0o600 || info.Size() > RecordMaxBytes {
+			t.Fatalf("unsafe record: %v, %v", info, infoErr)
 		}
 	}
 	info, err := os.Stat(dir)

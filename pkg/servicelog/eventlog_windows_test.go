@@ -157,8 +157,8 @@ func TestNativeEventLogOwnedFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := native.Close(); err != nil {
-			t.Error(err)
+		if closeErr := native.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	dir, err := os.MkdirTemp(".", "adbind-w15-")
@@ -170,8 +170,8 @@ func TestNativeEventLogOwnedFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.RemoveAll(dir); err != nil {
-			t.Error(err)
+		if removeErr := os.RemoveAll(dir); removeErr != nil {
+			t.Error(removeErr)
 		}
 	})
 	privateDir := filepath.Join(dir, "private")
@@ -526,8 +526,8 @@ func testMissingNativeBookmark(t *testing.T, ctx context.Context, source string,
 		t.Fatal(nativeError("EvtCreateBookmark stale fixture", callErr))
 	}
 	defer func() {
-		if err := closeEvent(bookmark); err != nil {
-			t.Error(err)
+		if closeErr := closeEvent(bookmark); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
 	xpath, err := windows.UTF16PtrFromString("*[System[Provider[@Name='" + source + "']]]")
@@ -562,8 +562,8 @@ func testMissingNativeBookmark(t *testing.T, ctx context.Context, source string,
 			t.Fatal(err)
 		}
 		if !ready {
-			if err := pause(ctx, pollInterval); err != nil {
-				t.Fatalf("strict subscription did not signal missing bookmark record %d: %v", recordID, err)
+			if pauseErr := pause(ctx, pollInterval); pauseErr != nil {
+				t.Fatalf("strict subscription did not signal missing bookmark record %d: %v", recordID, pauseErr)
 			}
 			continue
 		}

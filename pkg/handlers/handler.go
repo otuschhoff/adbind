@@ -910,8 +910,8 @@ func (h *Handler) getComputerSID(hostname string) (string, error) {
 
 func (h *Handler) lookupSID(sid string) (name string, accountType int, err error) {
 	if h.queries != nil {
-		account, err := h.queries.LookupSID(h.readContext(), sid)
-		return account.Name, int(account.Kind), err
+		account, lookupErr := h.queries.LookupSID(h.readContext(), sid)
+		return account.Name, int(account.Kind), lookupErr
 	}
 	b, err := h.backend()
 	if err != nil {
@@ -922,8 +922,8 @@ func (h *Handler) lookupSID(sid string) (name string, accountType int, err error
 
 func (h *Handler) lookupName(name string) (sid string, accountType int, err error) {
 	if h.queries != nil {
-		account, err := h.queries.LookupName(h.readContext(), name)
-		return account.SID, int(account.Kind), err
+		account, lookupErr := h.queries.LookupName(h.readContext(), name)
+		return account.SID, int(account.Kind), lookupErr
 	}
 	b, err := h.backend()
 	if err != nil {

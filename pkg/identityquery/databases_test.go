@@ -173,8 +173,8 @@ func TestDatabaseEnumerationOwnsDetachedFencedLeases(t *testing.T) {
 		t.Fatal(records, err)
 	}
 	records[0].Data[0] = 'X'
-	if err := session.ResetDatabase(t.Context(), service, ServicesDatabase, encoder); err != nil {
-		t.Fatal(err)
+	if resetErr := session.ResetDatabase(t.Context(), service, ServicesDatabase, encoder); resetErr != nil {
+		t.Fatal(resetErr)
 	}
 	records, err = session.NextDatabase(t.Context(), service, ServicesDatabase, encoder, 10, 1024)
 	if err != nil || len(records) != 2 || string(records[0].Data) != "svc/tcp" {
@@ -225,8 +225,8 @@ func TestDatabaseEnumerationCheckpointAndCapacityFailures(t *testing.T) {
 	}
 	defer lease.Close()
 	invalid = true
-	if records, err := lease.Page(t.Context(), service, 1, 1024); records != nil || err == nil || CodeOf(err) == EnumerationEnd {
-		t.Fatal(records, err)
+	if records, pageErr := lease.Page(t.Context(), service, 1, 1024); records != nil || pageErr == nil || CodeOf(pageErr) == EnumerationEnd {
+		t.Fatal(records, pageErr)
 	}
 	invalid = false
 	lease, err = service.EnumerateDatabase(t.Context(), HostsDatabase, encoder)

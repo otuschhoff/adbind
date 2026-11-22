@@ -242,15 +242,15 @@ func TestAutofsServeReleasesLeasesOnDisconnectAndFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-				t.Fatal(err)
+			if deadlineErr := client.SetDeadline(time.Now().Add(3 * time.Second)); deadlineErr != nil {
+				t.Fatal(deadlineErr)
 			}
-			if _, err := client.Write(packet); err != nil {
-				t.Fatal(err)
+			if _, writeErr := client.Write(packet); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 			response := make([]byte, 24)
-			if _, err := io.ReadFull(client, response); err != nil {
-				t.Fatal(err)
+			if _, readErr := io.ReadFull(client, response); readErr != nil {
+				t.Fatal(readErr)
 			}
 			if failure {
 				packet, err = protocol.MarshalSSSDResponse(0xf1, 0, nil)

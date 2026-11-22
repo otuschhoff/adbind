@@ -120,8 +120,8 @@ func TestEnumerationPackingRetainsFull32BitIDs(t *testing.T) {
 		t.Fatalf("users sharing a primary GID: record count = %d, want 2", count)
 	}
 	var passwd protocol.Winpasswd
-	if err := binary.Read(bytes.NewReader(resp.ExtraData), binary.LittleEndian, &passwd); err != nil {
-		t.Fatal(err)
+	if readErr := binary.Read(bytes.NewReader(resp.ExtraData), binary.LittleEndian, &passwd); readErr != nil {
+		t.Fatal(readErr)
 	}
 	if passwd.PWUID != ldapattr.MaxPOSIXID || passwd.PWGID != 65536 {
 		t.Fatalf("enumerated IDs truncated: %+v", passwd)
@@ -175,13 +175,13 @@ func TestInvalidIdentityCannotBecomeWireSuccess(t *testing.T) {
 				}
 				offset, _, _ := protocol.NativeRequestLayout(size)
 				copy(packet[offset:], "alice")
-				request, err := protocol.ParseRequest(packet)
-				if err != nil {
-					t.Fatal(err)
+				request, parseErr := protocol.ParseRequest(packet)
+				if parseErr != nil {
+					t.Fatal(parseErr)
 				}
-				resp, err := h.HandleRequest(request)
-				if err == nil || resp == nil || resp.Result != protocol.WINBINDD_ERROR {
-					t.Fatalf("v%d invalid identity serialized as success: %+v %v", version, resp, err)
+				resp, requestErr := h.HandleRequest(request)
+				if requestErr == nil || resp == nil || resp.Result != protocol.WINBINDD_ERROR {
+					t.Fatalf("v%d invalid identity serialized as success: %+v %v", version, resp, requestErr)
 				}
 			}
 			h := NewHandler(nil, "EXAMPLE", "example.test", 32, nil)

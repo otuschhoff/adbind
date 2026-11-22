@@ -96,8 +96,8 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 	key := wireKey(name.String(), dnsmessage.TypeA)
 	cache.put(key, message, 30*time.Second)
 	directory := store.Dir()
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := store.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	store, err = persist.Open(directory)
 	if err != nil {
@@ -341,9 +341,9 @@ func TestResolverServiceCloseDrainsUDPAndTCP(t *testing.T) {
 	t.Cleanup(func() { service.Close() })
 	clients := make([]net.Conn, 0, 2)
 	for index := 0; index < 2; index++ {
-		client, err := net.Dial("tcp", service.tcpLn.Addr().String())
-		if err != nil {
-			t.Fatal(err)
+		client, dialErr := net.Dial("tcp", service.tcpLn.Addr().String())
+		if dialErr != nil {
+			t.Fatal(dialErr)
 		}
 		t.Cleanup(func() { client.Close() })
 		clients = append(clients, client)
@@ -553,11 +553,11 @@ func makeQuery(t *testing.T, qName string, qType dnsmessage.Type) []byte {
 	}
 	builder := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 1234, RecursionDesired: true})
 	builder.EnableCompression()
-	if err := builder.StartQuestions(); err != nil {
-		t.Fatalf("failed to start question section: %v", err)
+	if startQuestionsErr := builder.StartQuestions(); startQuestionsErr != nil {
+		t.Fatalf("failed to start question section: %v", startQuestionsErr)
 	}
-	if err := builder.Question(dnsmessage.Question{Name: name, Type: qType, Class: dnsmessage.ClassINET}); err != nil {
-		t.Fatalf("failed to write question: %v", err)
+	if questionErr := builder.Question(dnsmessage.Question{Name: name, Type: qType, Class: dnsmessage.ClassINET}); questionErr != nil {
+		t.Fatalf("failed to write question: %v", questionErr)
 	}
 	msg, err := builder.Finish()
 	if err != nil {

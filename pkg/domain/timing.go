@@ -157,8 +157,8 @@ func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, e
 	if found || err != nil {
 		return gids, dur, err
 	}
-	if err := ldapContextError(ctx); err != nil {
-		return nil, dur, err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return nil, dur, contextErr
 	}
 	gids, dur.LDAP, err = withLDAPFailoverTimed(d, "user group lookup for "+username, username, func(client *ldapclient.ADClient) ([]uint32, error) {
 		return client.GetUserGroups(username)
@@ -166,8 +166,8 @@ func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, e
 	if err != nil {
 		return gids, dur, err
 	}
-	if err := ldapContextError(ctx); err != nil {
-		return nil, dur, err
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return nil, dur, contextErr
 	}
 	d.idx.setUserGroupsBySAM(username, gids)
 	return gids, dur, nil
@@ -181,12 +181,12 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	if err != nil || len(users) == 0 {
 		return nil, false, err
 	}
-	user, err := ldapattr.SingleEntry(users, "sAMAccountName")
-	if err != nil {
-		return nil, true, err
+	user, entryErr := ldapattr.SingleEntry(users, "sAMAccountName")
+	if entryErr != nil {
+		return nil, true, entryErr
 	}
-	if err := ldapattr.RejectRangedAttributes(user, memberAttribute); err != nil {
-		return nil, true, err
+	if rangeErr := ldapattr.RejectRangedAttributes(user, memberAttribute); rangeErr != nil {
+		return nil, true, rangeErr
 	}
 	memberOf := user.GetEqualFoldAttributeValues(memberAttribute)
 	if memberOf == nil {
@@ -217,8 +217,8 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 			return nil, true, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
 		}
 		entry := recordToEntry(rec)
-		if err := ldapattr.RejectRangedAttributes(entry, "groupType", "gidNumber"); err != nil {
-			return nil, true, err
+		if rangeErr := ldapattr.RejectRangedAttributes(entry, "groupType", "gidNumber"); rangeErr != nil {
+			return nil, true, rangeErr
 		}
 		securityEnabled, err := cachedMembershipGroupType(entry)
 		if err != nil {
