@@ -238,16 +238,16 @@ func TestWINSRejectsOtherwiseValidReplyFromWrongPeer(t *testing.T) {
 	go func() {
 		defer close(done)
 		var packet [MaxPacket]byte
-		count, peer, err := source.ReadFrom(packet[:])
-		if err != nil {
-			if !errors.Is(err, net.ErrClosed) {
-				t.Error(err)
+		count, peer, readFromErr := source.ReadFrom(packet[:])
+		if readFromErr != nil {
+			if !errors.Is(readFromErr, net.ErrClosed) {
+				t.Error(readFromErr)
 			}
 			return
 		}
 		reply := answer(t, packet[:count], addressData("192.0.2.7"), 0, true)
-		if _, err := rogue.WriteTo(reply, peer); err != nil {
-			t.Error(err)
+		if _, writeToErr := rogue.WriteTo(reply, peer); writeToErr != nil {
+			t.Error(writeToErr)
 		}
 	}()
 	t.Cleanup(func() { source.Close(); <-done; rogue.Close() })

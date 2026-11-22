@@ -53,8 +53,8 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 	if err != nil {
 		return nil, err
 	}
-	if err := checkPublisherDirectory(int(p.root.Fd()), paths.uid, false); err != nil {
-		return nil, err
+	if checkPublisherDirectoryErr := checkPublisherDirectory(int(p.root.Fd()), paths.uid, false); checkPublisherDirectoryErr != nil {
+		return nil, checkPublisherDirectoryErr
 	}
 	var created bool
 	p.state, created, err = p.directory(ctx, paths.state, !paths.existing, true)
@@ -63,13 +63,13 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 	}
 	fd := -1
 	err = p.boundary(ctx, "create:host.lock", func() error {
-		var err error
+		var operationErr error
 		flags := unix.O_RDWR | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
 		if !paths.existing {
 			flags |= unix.O_CREAT
 		}
-		fd, err = unix.Openat(int(p.state.Fd()), "host.lock", flags, 0o600)
-		return err
+		fd, operationErr = unix.Openat(int(p.state.Fd()), "host.lock", flags, 0o600)
+		return operationErr
 	})
 	if fd >= 0 {
 		p.lock = os.NewFile(uintptr(fd), "automount host lock")
@@ -78,23 +78,23 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 		return nil, err
 	}
 	var stat unix.Stat_t
-	if err := unix.Fstat(fd, &stat); err != nil {
-		return nil, err
+	if fstatErr := unix.Fstat(fd, &stat); fstatErr != nil {
+		return nil, fstatErr
 	}
 	if stat.Uid != paths.uid || stat.Mode != unix.S_IFREG|0o600 || stat.Nlink != 1 {
 		return nil, ErrOwnership
 	}
-	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		if errors.Is(err, unix.EWOULDBLOCK) {
+	if flockErr := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); flockErr != nil {
+		if errors.Is(flockErr, unix.EWOULDBLOCK) {
 			return nil, ErrPublisherBusy
 		}
-		return nil, err
+		return nil, flockErr
 	}
-	if err := p.sync(ctx, p.lock, "host-lock"); err != nil {
-		return nil, err
+	if syncErr := p.sync(ctx, p.lock, "host-lock"); syncErr != nil {
+		return nil, syncErr
 	}
-	if err := p.sync(ctx, p.state, "lock-directory"); err != nil {
-		return nil, err
+	if lockDirectorySyncErr := p.sync(ctx, p.state, "lock-directory"); lockDirectorySyncErr != nil {
+		return nil, lockDirectorySyncErr
 	}
 	p.units, _, err = p.directory(ctx, paths.units, false, false)
 	if err != nil {
@@ -106,12 +106,12 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 	}
 	if created {
 		initial := Manifest{Version: 1}
-		sum, err := digest(initial)
-		if err != nil {
-			return nil, err
+		sum, digestErr := digest(initial)
+		if digestErr != nil {
+			return nil, digestErr
 		}
-		if err := p.privateWrite(ctx, "manifest.json", manifestDocument{initial, sum}, MaxManifestBytes); err != nil {
-			return nil, err
+		if privateWriteErr := p.privateWrite(ctx, "manifest.json", manifestDocument{initial, sum}, MaxManifestBytes); privateWriteErr != nil {
+			return nil, privateWriteErr
 		}
 	}
 	p.current, err = p.loadManifest(ctx)
@@ -520,8 +520,8 @@ func (p *Publisher) Plan(ctx context.Context, g *Generation) (*PublicationPlan, 
 		p.pending = onDisk
 		return nil, ErrRecoveryRequired
 	}
-	if err := validateGeneration(ctx, g); err != nil {
-		return nil, err
+	if validateGenerationErr := validateGeneration(ctx, g); validateGenerationErr != nil {
+		return nil, validateGenerationErr
 	}
 	current, err := p.loadManifest(ctx)
 	if err != nil {
@@ -536,11 +536,11 @@ func (p *Publisher) Plan(ctx context.Context, g *Generation) (*PublicationPlan, 
 		return nil, ErrLimit
 	}
 	next := generationManifest(g, current.Serial+1, current)
-	if err := validatePendingManifest(ctx, next, true); err != nil {
-		return nil, err
+	if validatePendingManifestErr := validatePendingManifest(ctx, next, true); validatePendingManifestErr != nil {
+		return nil, validatePendingManifestErr
 	}
-	if err := p.preflight(ctx, g, current, next); err != nil {
-		return nil, err
+	if preflightErr := p.preflight(ctx, g, current, next); preflightErr != nil {
+		return nil, preflightErr
 	}
 	plan := &PublicationPlan{publisher: p, old: copyManifest(current), next: next, Changes: changes(current, next)}
 	plan.seal, err = digest(struct {
@@ -571,8 +571,8 @@ func (p *Publisher) saveJournal(ctx context.Context, j publicationJournal) error
 func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (tx *PublicationTransaction, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err := p.lease(ctx); err != nil {
-		return nil, err
+	if leaseErr := p.lease(ctx); leaseErr != nil {
+		return nil, leaseErr
 	}
 	if plan == nil || plan.publisher != p || p.pending != nil {
 		return nil, ErrRecoveryRequired
@@ -593,29 +593,29 @@ func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (tx *Publi
 	if oldSum != currentSum {
 		return nil, ErrOwnership
 	}
-	if err := p.verifyOwned(ctx, current); err != nil {
-		return nil, err
+	if verifyOwnedErr := p.verifyOwned(ctx, current); verifyOwnedErr != nil {
+		return nil, verifyOwnedErr
 	}
 	if !plan.Changes.Changed && plan.old.PolicyHash == plan.next.PolicyHash && plan.old.SourceHash == plan.next.SourceHash &&
 		slices.Equal(plan.old.Metadata, plan.next.Metadata) && slices.Equal(plan.old.Credentials, plan.next.Credentials) {
 		return &PublicationTransaction{publisher: p, journal: publicationJournal{Old: plan.old, New: plan.old}, noop: true}, nil
 	}
-	if err := p.guard(ctx, changes(plan.old, plan.next)); err != nil {
-		return nil, err
+	if guardErr := p.guard(ctx, changes(plan.old, plan.next)); guardErr != nil {
+		return nil, guardErr
 	}
 	id, err := transactionID()
 	if err != nil {
 		return nil, err
 	}
 	j := publicationJournal{Version: 1, ID: id, Old: copyManifest(plan.old), New: copyManifest(plan.next)}
-	if err := p.saveJournal(ctx, j); err != nil {
-		return nil, errors.Join(ErrRecoveryRequired, err)
+	if saveJournalErr := p.saveJournal(ctx, j); saveJournalErr != nil {
+		return nil, errors.Join(ErrRecoveryRequired, saveJournalErr)
 	}
 	tx = &PublicationTransaction{publisher: p, journal: j}
 	if !plan.Changes.Changed {
 		tx.journal.Verified = true
-		if err := p.saveJournal(ctx, tx.journal); err != nil {
-			return tx, errors.Join(ErrRecoveryRequired, err)
+		if verifiedJournalErr := p.saveJournal(ctx, tx.journal); verifiedJournalErr != nil {
+			return tx, errors.Join(ErrRecoveryRequired, verifiedJournalErr)
 		}
 		return tx, nil
 	}

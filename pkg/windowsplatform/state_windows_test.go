@@ -108,14 +108,14 @@ func TestPrivateStateRejectsPermissiveACLWithoutRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := windows.SetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
-		t.Fatal(err)
+	if setSecurityErr := windows.SetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); setSecurityErr != nil {
+		t.Fatal(setSecurityErr)
 	}
 	before, err := windows.GetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if owner, err := windowsplatform.OpenState(root); owner != nil || err == nil {
+	if owner, openStateErr := windowsplatform.OpenState(root); owner != nil || openStateErr == nil {
 		t.Fatal("permissive existing state accepted")
 	}
 	actual, err := windows.GetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)

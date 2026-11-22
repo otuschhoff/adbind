@@ -48,12 +48,12 @@ func TestProtectedWireSnapshotPagingAndLargePageWithoutProxyListener(t *testing.
 			}
 			defer clear(body)
 			dir := t.TempDir()
-			if err := os.Chmod(dir, 0o700); err != nil {
-				t.Fatal(err)
+			if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
+				t.Fatal(chmodErr)
 			}
 			keyPath := filepath.Join(dir, "machine.keytab")
-			if err := os.WriteFile(keyPath, body, 0o600); err != nil {
-				t.Fatal(err)
+			if writeFileErr := os.WriteFile(keyPath, body, 0o600); writeFileErr != nil {
+				t.Fatal(writeFileErr)
 			}
 			root, objects := hierarchy("rfc2307bis", fixtureBase, 30)
 			for _, entry := range objects[3:] {
@@ -75,9 +75,9 @@ func TestProtectedWireSnapshotPagingAndLargePageWithoutProxyListener(t *testing.
 				if query.Children[1].Value == int64(ldap.ScopeBaseObject) {
 					return ldaptest.Search(packet, root)
 				}
-				page, err := ldap.DecodeControl(packet.Children[2].Children[0])
-				if err != nil {
-					t.Error(err)
+				page, decodeControlErr := ldap.DecodeControl(packet.Children[2].Children[0])
+				if decodeControlErr != nil {
+					t.Error(decodeControlErr)
 					return nil
 				}
 				paging, ok := page.(*ldap.ControlPaging)

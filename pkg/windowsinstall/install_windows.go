@@ -80,8 +80,8 @@ func Enable(ctx context.Context, opts Options) (_ Result, err error) {
 	if opts.Name == "" {
 		opts.Name = "adbind"
 	}
-	if err := ValidateOptions(opts); err != nil {
-		return Result{}, err
+	if optionsErr := ValidateOptions(opts); optionsErr != nil {
+		return Result{}, optionsErr
 	}
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return Result{}, errors.New("service enable, including ownership inspection, requires elevation")
@@ -102,8 +102,8 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 	defer cancel()
 	for _, path := range []string{opts.Config, opts.Binary, opts.Keytab} {
 		if path != "" {
-			if err := windowsplatform.ValidateLocalPath(path); err != nil {
-				return Result{}, err
+			if pathErr := windowsplatform.ValidateLocalPath(path); pathErr != nil {
+				return Result{}, pathErr
 			}
 		}
 	}
@@ -128,19 +128,19 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 			strings.EqualFold(clean, filepath.Join(filepath.Dir(paths.Keytab), "ldap-server.key")) ||
 			strings.EqualFold(clean, filepath.Join(filepath.Dir(paths.Keytab), "syslog-client.key"))
 		if managedPrivate {
-			dir, _, err := windowsplatform.OpenManagedDirectory(filepath.Dir(path), sid, false, false)
-			if err != nil {
-				return nil, err
+			dir, _, openDirectoryErr := windowsplatform.OpenManagedDirectory(filepath.Dir(path), sid, false, false)
+			if openDirectoryErr != nil {
+				return nil, openDirectoryErr
 			}
 			file, openErr := dir.OpenFile(filepath.Base(path), false, false)
 			if openErr != nil {
 				return nil, errors.Join(openErr, dir.Close())
 			}
 			body, readErr := io.ReadAll(io.LimitReader(file, limit+1))
-			err = errors.Join(readErr, file.Close(), dir.Close())
-			if err != nil || int64(len(body)) > limit {
+			readCloseErr := errors.Join(readErr, file.Close(), dir.Close())
+			if readCloseErr != nil || int64(len(body)) > limit {
 				clear(body)
-				return nil, errors.Join(errors.New("managed keytab exceeds its read bound or cannot be read"), err)
+				return nil, errors.Join(errors.New("managed keytab exceeds its read bound or cannot be read"), readCloseErr)
 			}
 			return body, nil
 		}
@@ -175,17 +175,17 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 			err = errors.Join(err, n.service.Close())
 		}
 	}()
-	if err := n.inspect(ctx); err != nil {
-		return Result{}, err
+	if inspectErr := n.inspect(ctx); inspectErr != nil {
+		return Result{}, inspectErr
 	}
 	if n.prior != nil && len(n.prior.Firewall) != 0 {
 		plan.Firewall = true
 	}
-	if err := logging.ValidateEventLogMessageFile(opts.Binary); err != nil {
-		return Result{}, err
+	if eventLogErr := logging.ValidateEventLogMessageFile(opts.Binary); eventLogErr != nil {
+		return Result{}, eventLogErr
 	}
-	if err := n.certificate(shortName); err != nil {
-		return Result{}, err
+	if certificateErr := n.certificate(shortName); certificateErr != nil {
+		return Result{}, certificateErr
 	}
 	input, err := plan.configInput()
 	if err != nil {
@@ -309,9 +309,9 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 	marker := filepath.Join(n.plan.Paths.DataDir, "installation.json")
 	_, err := os.Lstat(marker)
 	if err == nil {
-		data, err := n.readManaged(marker, false)
-		if err != nil {
-			return err
+		data, readMarkerErr := n.readManaged(marker, false)
+		if readMarkerErr != nil {
+			return readMarkerErr
 		}
 		defer clear(data)
 		if len(data) > 64<<10 {
@@ -320,15 +320,15 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 		decoder := json.NewDecoder(bytes.NewReader(data))
 		decoder.DisallowUnknownFields()
 		var previous installation
-		if err := decoder.Decode(&previous); err != nil {
+		if decodeManifestErr := decoder.Decode(&previous); decodeManifestErr != nil {
 			return errors.New("invalid installation ownership manifest")
 		}
 		if decoder.Decode(new(any)) != io.EOF || previous.Owner != owner || previous.Name != n.plan.Name ||
 			previous.SID != n.next.SID || previous.Generation == 0 || len(previous.Files) < 3 || len(previous.Files) > 12 {
 			return errors.New("refusing an unrelated or invalid installation manifest")
 		}
-		if err := validateStoredCredentials(previous.Credentials); err != nil {
-			return err
+		if storedCredentialsErr := validateStoredCredentials(previous.Credentials); storedCredentialsErr != nil {
+			return storedCredentialsErr
 		}
 		for _, required := range []string{n.plan.Paths.Config, n.plan.Paths.Keytab, filepath.Join(n.plan.Paths.InstallDir, "adbind.exe")} {
 			if previous.Files[required] == "" {
@@ -343,20 +343,20 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 			if !n.allowedFile(path) || len(expected) != 64 {
 				return errors.New("installation manifest contains an unmanaged file")
 			}
-			body, err := n.readManaged(path, strings.EqualFold(path, filepath.Join(n.plan.Paths.InstallDir, "adbind.exe")))
-			if err != nil {
-				return err
+			body, readManagedErr := n.readManaged(path, strings.EqualFold(path, filepath.Join(n.plan.Paths.InstallDir, "adbind.exe")))
+			if readManagedErr != nil {
+				return readManagedErr
 			}
 			actual := digest(body)
 			if path == n.plan.Paths.Config {
-				cfg, err := config.ParseConfigPlan(body)
-				if err != nil {
+				cfg, parseConfigErr := config.ParseConfigPlan(body)
+				if parseConfigErr != nil {
 					clear(body)
-					return err
+					return parseConfigErr
 				}
-				if err := validateCredentialManifest(previous.Credentials, cfg); err != nil {
+				if credentialManifestErr := validateCredentialManifest(previous.Credentials, cfg); credentialManifestErr != nil {
 					clear(body)
-					return err
+					return credentialManifestErr
 				}
 			}
 			clear(body)
@@ -368,8 +368,8 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 		return fmt.Errorf("inspect installation ownership: %w", err)
 	} else {
 		for _, path := range []string{n.plan.Paths.DataDir, n.plan.Paths.InstallDir} {
-			if _, err := os.Lstat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
-				return errors.Join(errors.New("refusing an existing root without installation ownership"), err)
+			if _, statErr := os.Lstat(path); statErr == nil || !errors.Is(statErr, os.ErrNotExist) {
+				return errors.Join(errors.New("refusing an existing root without installation ownership"), statErr)
 			}
 		}
 	}
@@ -551,8 +551,8 @@ func (n *nativeInstall) publish(file inputFile) (err error) {
 		return errors.New("publication parent is not anchored")
 	}
 	var random [16]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return err
+	if _, randomErr := rand.Read(random[:]); randomErr != nil {
+		return randomErr
 	}
 	name := ".adbind-stage-" + hex.EncodeToString(random[:])
 	stage := filepath.Join(filepath.Dir(file.path), name)
@@ -585,8 +585,8 @@ func (n *nativeInstall) publish(file inputFile) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := windows.MoveFileEx(source, target, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
-		return err
+	if moveErr := windows.MoveFileEx(source, target, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); moveErr != nil {
+		return moveErr
 	}
 	body, err := n.readManaged(file.path, file.executable)
 	if err != nil {

@@ -283,9 +283,9 @@ func TestLinuxQueryDeploymentMatrix(t *testing.T) {
 					t.Fatal("original extension uses a different frozen image", extension.kind)
 				}
 				root := filepath.Join(extension.inventory.EvidenceDirectory, profile.ID(), "root")
-				pin, err := filepath.Abs("../../pkg/protocol/testdata/query_profiles/" + extension.kind + "_clients.json")
-				if err != nil {
-					t.Fatal(err)
+				pin, absErr := filepath.Abs("../../pkg/protocol/testdata/query_profiles/" + extension.kind + "_clients.json")
+				if absErr != nil {
+					t.Fatal(absErr)
 				}
 				mounts = append(mounts, "--mount", "type=bind,src="+root+",dst="+extension.destination+",readonly",
 					"--mount", "type=bind,src="+pin+",dst=/"+extension.kind+"-profile.json,readonly")
@@ -294,9 +294,9 @@ func TestLinuxQueryDeploymentMatrix(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
 				command := exec.CommandContext(ctx, "sudo", "-n", "docker", "rm", "--force", name)
-				output, err := command.CombinedOutput()
-				if err != nil && strings.TrimSpace(string(output)) != "Error response from daemon: No such container: "+name {
-					t.Errorf("remove owned deployment container %s: %v\n%s", name, err, output)
+				output, commandCombinedOutputErr := command.CombinedOutput()
+				if commandCombinedOutputErr != nil && strings.TrimSpace(string(output)) != "Error response from daemon: No such container: "+name {
+					t.Errorf("remove owned deployment container %s: %v\n%s", name, commandCombinedOutputErr, output)
 				}
 			})
 			ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)

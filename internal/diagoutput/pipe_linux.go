@@ -81,8 +81,8 @@ func openPrivatePipe(fd int) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pin diagnostic pipe: %w", err)
 	}
-	if err := verifyPipe(fd, pinned); err != nil {
-		return nil, errors.Join(err, unix.Close(pinned))
+	if verifyPipeErr := verifyPipe(fd, pinned); verifyPipeErr != nil {
+		return nil, errors.Join(verifyPipeErr, unix.Close(pinned))
 	}
 	pinnedPath := "/proc/self/fd/" + strconv.Itoa(pinned)
 	private, err := unix.Open(pinnedPath, unix.O_WRONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
@@ -115,11 +115,11 @@ func pollablePipe(fd, private int) (*os.File, error) {
 	if private < firstNonStandardFD {
 		// os.File treats EPIPE on descriptors 1 and 2 as a process signal.
 		high, err := unix.FcntlInt(uintptr(private), unix.F_DUPFD_CLOEXEC, firstNonStandardFD)
-		if err := errors.Join(err, unix.Close(private)); err != nil {
+		if joinErr := errors.Join(err, unix.Close(private)); joinErr != nil {
 			if high >= 0 {
-				err = errors.Join(err, unix.Close(high))
+				joinErr = errors.Join(joinErr, unix.Close(high))
 			}
-			return nil, fmt.Errorf("move diagnostic pipe above standard descriptors: %w", err)
+			return nil, fmt.Errorf("move diagnostic pipe above standard descriptors: %w", joinErr)
 		}
 		private = high
 	}

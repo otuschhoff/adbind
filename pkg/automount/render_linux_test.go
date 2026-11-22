@@ -205,8 +205,8 @@ func TestRendererNativeSystemdTools(t *testing.T) {
 	}
 	dir := t.TempDir()
 	for _, name := range []string{"default.target", "basic.target", "sysinit.target", "local-fs.target", "remote-fs.target", "umount.target", "network.target", "network-online.target", "multi-user.target", "shutdown.target"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("[Unit]\nDescription=Isolated verification target\n"), 0o644); err != nil {
-			t.Fatal(err)
+		if writeFileErr := os.WriteFile(filepath.Join(dir, name), []byte("[Unit]\nDescription=Isolated verification target\n"), 0o644); writeFileErr != nil {
+			t.Fatal(writeFileErr)
 		}
 	}
 	var files []string
@@ -215,13 +215,13 @@ func TestRendererNativeSystemdTools(t *testing.T) {
 		for _, file := range g.Files {
 			suffix := strings.TrimPrefix(filepath.Ext(file.Name), ".")
 			cmd := exec.CommandContext(t.Context(), escape, "--path", "--suffix="+suffix, "--", g.Metadata[0].Where)
-			out, err := cmd.CombinedOutput()
-			if err != nil || strings.TrimSpace(string(out)) != file.Name {
-				t.Fatalf("systemd-escape disagreement for %q: %s %v", key, out, err)
+			out, combinedOutputErr := cmd.CombinedOutput()
+			if combinedOutputErr != nil || strings.TrimSpace(string(out)) != file.Name {
+				t.Fatalf("systemd-escape disagreement for %q: %s %v", key, out, combinedOutputErr)
 			}
 			name := filepath.Join(dir, file.Name)
-			if err := os.WriteFile(name, file.Data, 0o644); err != nil {
-				t.Fatal(err)
+			if unitWriteErr := os.WriteFile(name, file.Data, 0o644); unitWriteErr != nil {
+				t.Fatal(unitWriteErr)
 			}
 			files = append(files, name)
 		}
@@ -252,8 +252,8 @@ func TestRendererNativeSystemdTools(t *testing.T) {
 	for _, g := range []*Generation{direct, bind, cifs, hidden, maxSource} {
 		for _, file := range g.Files {
 			name := filepath.Join(dir, file.Name)
-			if err := os.WriteFile(name, file.Data, 0o644); err != nil {
-				t.Fatal(err)
+			if unitWriteErr := os.WriteFile(name, file.Data, 0o644); unitWriteErr != nil {
+				t.Fatal(unitWriteErr)
 			}
 			files = append(files, name)
 		}

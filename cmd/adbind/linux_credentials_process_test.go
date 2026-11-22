@@ -37,8 +37,8 @@ func TestLinuxShippedCredentialCache(t *testing.T) {
 		fresh := f.dial(t)
 		f.startTLS(t, fresh)
 		time.Sleep(2 * time.Millisecond) // Refill the configured 1000/s caller and account admission.
-		if err := fresh.Bind("alice@example.test", "fixture-valid"); err != nil {
-			t.Fatal("fresh same-identity verifier Bind", err)
+		if freshBindErr := fresh.Bind("alice@example.test", "fixture-valid"); freshBindErr != nil {
+			t.Fatal("fresh same-identity verifier Bind", freshBindErr)
 		}
 		repeated, err := fresh.Search(query)
 		if err != nil || len(repeated.Entries) != 1 || repeated.Entries[0].GetAttributeValue("cn") != original.Entries[0].GetAttributeValue("cn") {

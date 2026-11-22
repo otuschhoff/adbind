@@ -38,12 +38,12 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 		t.Fatal("live LDAP trust unavailable", err)
 	}
 	dialLDAP := func(host string) (*ldap.Conn, error) {
-		tlsConfig, err := trust.TLSConfig(host)
-		if err != nil {
-			return nil, err
+		tlsConfig, configErr := trust.TLSConfig(host)
+		if configErr != nil {
+			return nil, configErr
 		}
-		conn, _, err := ldaptransport.Dial(ctx, "ldap://"+net.JoinHostPort(host, "389"), tlsConfig, nil, nil)
-		return conn, err
+		conn, _, dialErr := ldaptransport.Dial(ctx, "ldap://"+net.JoinHostPort(host, "389"), tlsConfig, nil, nil)
+		return conn, dialErr
 	}
 	kt, err := keytab.Load(path)
 	if err != nil {
@@ -68,8 +68,8 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	discover := func(target string) []string {
 		lookup, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
-		_, records, err := net.DefaultResolver.LookupSRV(lookup, "kerberos", "tcp", target)
-		if err != nil || len(records) == 0 {
+		_, records, lookupSRVErr := net.DefaultResolver.LookupSRV(lookup, "kerberos", "tcp", target)
+		if lookupSRVErr != nil || len(records) == 0 {
 			return nil
 		}
 		sort.Slice(records, func(first, second int) bool { return records[first].Priority < records[second].Priority })
@@ -98,8 +98,8 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	t.Cleanup(func() {
 		drain, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		if err := service.Shutdown(drain); err != nil {
-			t.Error("live service did not drain", err)
+		if shutdownErr := service.Shutdown(drain); shutdownErr != nil {
+			t.Error("live service did not drain", shutdownErr)
 		}
 	})
 	var workers sync.WaitGroup
@@ -109,9 +109,9 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			lease, _, err := service.AcquireClient(ctx, cfg, hosts[0], true)
-			if err != nil {
-				failures <- err
+			lease, _, acquireClientErr := service.AcquireClient(ctx, cfg, hosts[0], true)
+			if acquireClientErr != nil {
+				failures <- acquireClientErr
 				return
 			}
 			leases <- lease
@@ -141,15 +141,15 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	}
 	t.Cleanup(lease.Release)
 	var expiry time.Time
-	if err := lease.Use(ctx, func(value *client.Client) error {
+	if useErr := lease.Use(ctx, func(value *client.Client) error {
 		var ok bool
 		expiry, ok = service.ticketCache.GetTGTExpiry(value, strings.ToUpper(domain))
 		if !ok {
 			return fmt.Errorf("live TGT metadata unavailable")
 		}
 		return nil
-	}); err != nil {
-		t.Fatal(err)
+	}); useErr != nil {
+		t.Fatal(useErr)
 	}
 	t.Logf("machine TGT/burst: PASS; OS=%s/%s toolchain=%s expiry=%s", runtime.GOOS, runtime.GOARCH, runtime.Version(), expiry.UTC().Format(time.RFC3339))
 	spn := "ldap/" + hosts[0] + "@" + strings.ToUpper(domain)
@@ -183,13 +183,13 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 		bindKey.KeyValue[index] = 0
 	}
 	defer adapter.DeleteSecContext()
-	if err := conn.GSSAPIBindRequestWithAPOptions(adapter, &ldap.GSSAPIBindRequest{ServicePrincipalName: spn}, []int{flags.APOptionMutualRequired}); err != nil {
-		t.Fatal("live mutual SASL bind failed", err)
+	if bindErr := conn.GSSAPIBindRequestWithAPOptions(adapter, &ldap.GSSAPIBindRequest{ServicePrincipalName: spn}, []int{flags.APOptionMutualRequired}); bindErr != nil {
+		t.Fatal("live mutual SASL bind failed", bindErr)
 	}
 	search := func(base string, scope int, filter string, attrs []string) *ldap.SearchResult {
-		result, err := conn.Search(ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 32, 5, false, filter, attrs, nil))
-		if err != nil {
-			t.Fatal("read-only LDAP metadata search failed", err)
+		result, searchErr := conn.Search(ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 32, 5, false, filter, attrs, nil))
+		if searchErr != nil {
+			t.Fatal("read-only LDAP metadata search failed", searchErr)
 		}
 		return result
 	}
@@ -210,7 +210,7 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	}
 	var targets []string
 	forestDN := entry.GetAttributeValue("rootDomainNamingContext")
-	if parsed, err := ldap.ParseDN(forestDN); err == nil {
+	if parsed, parseDNErr := ldap.ParseDN(forestDN); parseDNErr == nil {
 		var components []string
 		for _, rdn := range parsed.RDNs {
 			for _, attribute := range rdn.Attributes {
@@ -248,27 +248,27 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 				break
 			}
 			foreignSPN := "ldap/" + host + "@" + strings.ToUpper(target)
-			foreignTicket, foreignKey, _, err := service.serviceTicket(ctx, lease, foreignSPN)
-			if err != nil {
-				t.Logf("cross-realm referral candidate %s rejected: %v", target, err)
+			foreignTicket, foreignKey, _, serviceTicketErr := service.serviceTicket(ctx, lease, foreignSPN)
+			if serviceTicketErr != nil {
+				t.Logf("cross-realm referral candidate %s rejected: %v", target, serviceTicketErr)
 				continue
 			}
 			foreignAdapter := NewGSSAPIClient(lease.Client, foreignTicket, foreignKey, false)
 			for index := range foreignKey.KeyValue {
 				foreignKey.KeyValue[index] = 0
 			}
-			foreignConn, err := dialLDAP(host)
-			if err != nil {
+			foreignConn, serviceTicketErr := dialLDAP(host)
+			if serviceTicketErr != nil {
 				foreignAdapter.DeleteSecContext()
-				t.Logf("foreign LDAP candidate rejected: %v", err)
+				t.Logf("foreign LDAP candidate rejected: %v", serviceTicketErr)
 				continue
 			}
 			foreignConn.SetTimeout(5 * time.Second)
-			err = foreignConn.GSSAPIBindRequestWithAPOptions(foreignAdapter, &ldap.GSSAPIBindRequest{ServicePrincipalName: foreignSPN}, []int{flags.APOptionMutualRequired})
+			serviceTicketErr = foreignConn.GSSAPIBindRequestWithAPOptions(foreignAdapter, &ldap.GSSAPIBindRequest{ServicePrincipalName: foreignSPN}, []int{flags.APOptionMutualRequired})
 			foreignAdapter.DeleteSecContext()
 			foreignConn.Close()
-			if err != nil {
-				t.Logf("foreign mutual SASL candidate rejected: %v", err)
+			if serviceTicketErr != nil {
+				t.Logf("foreign mutual SASL candidate rejected: %v", serviceTicketErr)
 			} else {
 				crossRealm = true
 				qualified = true

@@ -42,9 +42,9 @@ func TestLinuxNetgroupOptInWiresPolicyCapabilitiesAndResponder(t *testing.T) {
 	source := &linuxFixtureSource{cfg: cfg.Snapshot(), version: 1}
 	engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
 		return func(_ context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
-			result, err := fixtureGeneration(engine, candidate, true)
+			result, fixtureGenerationErr := fixtureGeneration(engine, candidate, true)
 			result.Queries = service
-			return result, err
+			return result, fixtureGenerationErr
 		}
 	})
 	waitLinux(t, func() bool { return engine.Snapshot().Readiness == "ready" }, "netgroup endpoint readiness")
@@ -59,8 +59,8 @@ func TestLinuxNetgroupOptInWiresPolicyCapabilitiesAndResponder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
-		t.Fatal(err)
+	if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(time.Second)); connSetDeadlineErr != nil {
+		t.Fatal(connSetDeadlineErr)
 	}
 	packet, err := protocol.MarshalSSSDResponse(0x61, 0, []byte("root\x00"))
 	if err != nil {

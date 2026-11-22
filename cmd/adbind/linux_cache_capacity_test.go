@@ -56,8 +56,8 @@ func BenchmarkProtectedCacheCapacity(b *testing.B) {
 					version := peer.version.Add(1)
 					from, to := 250+index%2, 250+(index+1)%2
 					f.replace(b, fmt.Sprintf("negative_ttl: %dms", from), fmt.Sprintf("negative_ttl: %dms", to))
-					if err := conn.Close(); err != nil {
-						b.Fatal(err)
+					if connCloseErr := conn.Close(); connCloseErr != nil {
+						b.Fatal(connCloseErr)
 					}
 					conn, err = ldap.DialURL(f.url)
 					if err != nil {

@@ -97,21 +97,21 @@ logging:
 			if file == files[0] {
 				body = testcert.NewAuthority(t, nil).PEM()
 			}
-			if err := os.WriteFile(file, body, 0o600); err != nil {
-				t.Fatal(err)
+			if writeFileErr := os.WriteFile(file, body, 0o600); writeFileErr != nil {
+				t.Fatal(writeFileErr)
 			}
 		})
 	}
 	changes = append(changes, func() {
-		if err := os.WriteFile(path, []byte(body+"ldap_proxy:\n  auth:\n    deadline: 20s\n"), 0o600); err != nil {
-			t.Fatal(err)
+		if writeDeadlineErr := os.WriteFile(path, []byte(body+"ldap_proxy:\n  auth:\n    deadline: 20s\n"), 0o600); writeDeadlineErr != nil {
+			t.Fatal(writeDeadlineErr)
 		}
 	}, func() { topology = "synthetic-topology-v2" })
 	for index, change := range changes {
 		change()
-		next, err := source(context.Background())
-		if err != nil || next.Fingerprint == previous.Fingerprint {
-			t.Fatalf("generation input %d ignored: %v", index, err)
+		next, sourceErr := source(context.Background())
+		if sourceErr != nil || next.Fingerprint == previous.Fingerprint {
+			t.Fatalf("generation input %d ignored: %v", index, sourceErr)
 		}
 		restartChanged := next.RestartFingerprint != previous.RestartFingerprint
 		if restartChanged != (index >= 2 && index < 2+len(files)) {
@@ -125,8 +125,8 @@ logging:
 	if previous.Config.Kerberos.Principal != secondAccount+"@EXAMPLE.TEST" {
 		t.Fatal("new keytab identity not selected")
 	}
-	if err := os.WriteFile(path, []byte(body+"ldap_proxy:\n  auth:\n    deadline: 20s\n# formatting only\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeFormattingErr := os.WriteFile(path, []byte(body+"ldap_proxy:\n  auth:\n    deadline: 20s\n# formatting only\n"), 0o600); writeFormattingErr != nil {
+		t.Fatal(writeFormattingErr)
 	}
 	next, err := source(context.Background())
 	if err != nil || previous.Fingerprint != next.Fingerprint {

@@ -112,8 +112,8 @@ func (r *Reader) Read(ctx context.Context) (snapshot *Snapshot, err error) {
 	defer r.active.Store(false)
 	ctx, cancel := context.WithTimeout(ctx, CycleTimeout)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return nil, contextErr
 	}
 	session, err := r.borrow(ctx)
 	if err != nil {

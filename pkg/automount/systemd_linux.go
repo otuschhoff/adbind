@@ -34,8 +34,8 @@ type systemdListedUnit struct {
 func ReadSystemd(ctx context.Context) (view *SystemdView, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return nil, contextErr
 	}
 	conn, err := connectInspectionBus(ctx, "/run/dbus/system_bus_socket")
 	if err != nil {

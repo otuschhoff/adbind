@@ -85,8 +85,8 @@ func TestPlanIsImmutableBoundedAndSecretFree(t *testing.T) {
 	}
 	defer clear(file.body)
 	path := filepath.Join(t.TempDir(), "managed.yaml")
-	if err := os.WriteFile(path, file.body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(path, file.body, 0o600); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	cfg, err := config.LoadConfigPlan(path)
 	if err != nil || cfg.Kerberos.Keytab != paths.Keytab || cfg.Kerberos.Principal != "HOST$@EXAMPLE.TEST" ||

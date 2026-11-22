@@ -55,8 +55,8 @@ func TestSnapshotKDCForwarderRetainsExplicitRoutes(t *testing.T) {
 	go func() {
 		defer close(done)
 		buffer := make([]byte, 65535)
-		_, peer, err := upstream.ReadFrom(buffer)
-		if err == nil {
+		_, peer, readFromErr := upstream.ReadFrom(buffer)
+		if readFromErr == nil {
 			upstream.WriteTo([]byte("synthetic KDC response"), peer)
 		}
 	}()

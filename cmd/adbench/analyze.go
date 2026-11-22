@@ -315,8 +315,8 @@ func runAnalyzeCLI(ctx context.Context, args []string, stdout, stderr io.Writer)
 		return err
 	}
 	body, readErr := io.ReadAll(io.LimitReader(limitsFile, maxLimitsBytes+1))
-	if err := errors.Join(readErr, limitsFile.Close()); err != nil {
-		return err
+	if joinErr := errors.Join(readErr, limitsFile.Close()); joinErr != nil {
+		return joinErr
 	}
 	if len(body) > maxLimitsBytes {
 		return errors.New("limits exceed bounded JSON size")

@@ -74,7 +74,7 @@ func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, da
 	}
 	defer clear(key.KeyValue)
 	context := NewGSSAPIClient(c, ticket, key, false)
-	if err := context.RequireConfidentiality(); err != nil {
+	if requireConfidentialityErr := context.RequireConfidentiality(); requireConfidentialityErr != nil {
 		_ = context.DeleteSecContext()
 		return errors.New("candidate machine LDAP confidentiality is unavailable")
 	}
@@ -112,7 +112,7 @@ func (t *provisioningTransport) RoundTrip(request *http.Request) (*http.Response
 		return nil, errors.New("invalid bounded provisioning KDC response")
 	}
 	var proxy types.KDCProxyMessage
-	if err := proxy.Unmarshal(encoded); err != nil {
+	if unmarshalErr := proxy.Unmarshal(encoded); unmarshalErr != nil {
 		return nil, errors.New("invalid provisioning KDC envelope")
 	}
 	payload, err := proxy.KerberosMessage()

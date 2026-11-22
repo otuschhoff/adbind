@@ -51,9 +51,9 @@ func TestLinuxDatabaseOptInsWirePolicyCapabilitiesAndSockets(t *testing.T) {
 	source := &linuxFixtureSource{cfg: cfg.Snapshot(), version: 1}
 	engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
 		return func(_ context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
-			result, err := fixtureGeneration(engine, candidate, true)
+			result, fixtureGenerationErr := fixtureGeneration(engine, candidate, true)
 			result.Queries = service
-			return result, err
+			return result, fixtureGenerationErr
 		}
 	})
 	waitLinux(t, func() bool { return engine.Snapshot().Readiness == "ready" }, "database endpoint readiness")

@@ -63,12 +63,12 @@ func TestSCMProcess(t *testing.T) {
 		}
 		supervisor, err := listeners.Start(ctx, []listeners.Endpoint{{Service: "dns", Transport: "tcp", Enabled: true, Address: address}},
 			func(_ context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {
-				connection, err := net.Listen("tcp", endpoint.Address.String())
-				if err == nil {
+				connection, listenErr := net.Listen("tcp", endpoint.Address.String())
+				if listenErr == nil {
 					connection.Close()
 					return nil, fmt.Errorf("qualification endpoint unexpectedly became available")
 				}
-				return nil, err
+				return nil, listenErr
 			}, listeners.Options{})
 		if err != nil {
 			return nil, err
@@ -136,19 +136,19 @@ func TestNativeSCMStopRecoveryDuplicateAndDrain(t *testing.T) {
 	root := t.TempDir()
 	makeService := func(suffix, state, mode string) *mgr.Service {
 		name := fmt.Sprintf("adbind-w13-%d-%d-%s", os.Getpid(), time.Now().UnixNano(), suffix)
-		service, err := manager.CreateService(name, executable, mgr.Config{StartType: mgr.StartManual},
+		service, createServiceErr := manager.CreateService(name, executable, mgr.Config{StartType: mgr.StartManual},
 			"-test.run=^TestSCMProcess$", "-adbind-w13-name="+name, "-adbind-w13-state="+state,
 			"-adbind-w13-mode="+mode, "-adbind-w13-endpoint="+occupied.Addr().String())
-		if err != nil {
-			t.Fatal(err)
+		if createServiceErr != nil {
+			t.Fatal(createServiceErr)
 		}
 		t.Cleanup(func() {
 			deadline := time.Now().Add(15 * time.Second)
 			stopped := false
 			for time.Now().Before(deadline) {
-				status, err := service.Query()
-				if err != nil {
-					t.Error("query temporary service for cleanup", name, err)
+				status, queryServiceErr := service.Query()
+				if queryServiceErr != nil {
+					t.Error("query temporary service for cleanup", name, queryServiceErr)
 					break
 				}
 				if status.State == svc.Stopped {
@@ -156,8 +156,8 @@ func TestNativeSCMStopRecoveryDuplicateAndDrain(t *testing.T) {
 					break
 				}
 				if status.State == svc.Running {
-					if _, err := service.Control(svc.Stop); err != nil {
-						t.Error("stop temporary service", name, err)
+					if _, stopServiceErr := service.Control(svc.Stop); stopServiceErr != nil {
+						t.Error("stop temporary service", name, stopServiceErr)
 						break
 					}
 				}
@@ -165,22 +165,22 @@ func TestNativeSCMStopRecoveryDuplicateAndDrain(t *testing.T) {
 			}
 			if !stopped {
 				t.Error("temporary service did not stop for cleanup", name)
-			} else if err := service.Delete(); err != nil {
-				t.Error("temporary SCM cleanup", name, err)
+			} else if deleteServiceErr := service.Delete(); deleteServiceErr != nil {
+				t.Error("temporary SCM cleanup", name, deleteServiceErr)
 			}
-			if err := service.Close(); err != nil {
-				t.Error(err)
+			if closeServiceErr := service.Close(); closeServiceErr != nil {
+				t.Error(closeServiceErr)
 			}
 		})
 		return service
 	}
 	state := filepath.Join(root, "state")
 	primary := makeService("primary", state, "slow-start")
-	if err := primary.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: time.Second}, {Type: mgr.NoAction}}, 60); err != nil {
-		t.Fatal(err)
+	if recoveryActionsErr := primary.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: time.Second}, {Type: mgr.NoAction}}, 60); recoveryActionsErr != nil {
+		t.Fatal(recoveryActionsErr)
 	}
-	if err := primary.Start(); err != nil {
-		t.Fatal(err)
+	if startPrimaryErr := primary.Start(); startPrimaryErr != nil {
+		t.Fatal(startPrimaryErr)
 	}
 	pending := waitSCM(t, primary, svc.StartPending)
 	deadline := time.Now().Add(3 * time.Second)
@@ -212,8 +212,8 @@ func TestNativeSCMStopRecoveryDuplicateAndDrain(t *testing.T) {
 		t.Fatal("retry schedule missing")
 	}
 	duplicate := makeService("duplicate", state, "")
-	if err := duplicate.Start(); err != nil {
-		t.Fatal(err)
+	if startDuplicateErr := duplicate.Start(); startDuplicateErr != nil {
+		t.Fatal(startDuplicateErr)
 	}
 	stopped := waitSCM(t, duplicate, svc.Stopped)
 	if stopped.ServiceSpecificExitCode == 0 {
@@ -230,9 +230,9 @@ func TestNativeSCMStopRecoveryDuplicateAndDrain(t *testing.T) {
 	}
 	deadline = time.Now().Add(10 * time.Second)
 	for {
-		status, err := primary.Query()
-		if err != nil {
-			t.Fatal(err)
+		status, queryPrimaryErr := primary.Query()
+		if queryPrimaryErr != nil {
+			t.Fatal(queryPrimaryErr)
 		}
 		if status.State == svc.Running && status.ProcessId != running.ProcessId {
 			running = status

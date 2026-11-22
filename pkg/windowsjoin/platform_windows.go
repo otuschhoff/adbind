@@ -54,8 +54,8 @@ func localHostName(format uint32) (string, error) {
 func hostNames(domain string) (_ string, _ string, err error) {
 	var joinedName *uint16
 	var status uint32
-	if err := windows.NetGetJoinInformation(nil, &joinedName, &status); err != nil {
-		return "", "", err
+	if joinInfoErr := windows.NetGetJoinInformation(nil, &joinedName, &status); joinInfoErr != nil {
+		return "", "", joinInfoErr
 	}
 	defer func() { err = errors.Join(err, windows.NetApiBufferFree((*byte)(unsafe.Pointer(joinedName)))) }()
 	if status != 3 {

@@ -46,8 +46,8 @@ func TestSystemdQueryActivationDescriptors(t *testing.T) {
 		}
 		if guard != nil {
 			defer guard.Close()
-			if _, err := guard.Stat(); err != nil {
-				t.Fatal("activation consumed the guard's descriptor", err)
+			if _, statErr := guard.Stat(); statErr != nil {
+				t.Fatal("activation consumed the guard's descriptor", statErr)
 			}
 		}
 		wantError := os.Getenv("ADBIND_QUERY_ERROR") == "1"

@@ -57,31 +57,31 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 		return err
 	}
 	checkRisk := func(cfg *config.Config) error {
-		settings, err := cfg.EffectiveLinuxSettings()
-		if err != nil {
-			return err
+		riskSettings, cfgEffectiveLinuxSettingsErr := cfg.EffectiveLinuxSettings()
+		if cfgEffectiveLinuxSettingsErr != nil {
+			return cfgEffectiveLinuxSettingsErr
 		}
-		if settings.Proxy.LDAP.Enabled {
-			return settings.Proxy.CheckRiskAcknowledgments(authRace, passwordCache)
+		if riskSettings.Proxy.LDAP.Enabled {
+			return riskSettings.Proxy.CheckRiskAcknowledgments(authRace, passwordCache)
 		}
 		return nil
 	}
-	if err := checkRisk(cfg); err != nil {
-		return err
+	if checkRiskErr := checkRisk(cfg); checkRiskErr != nil {
+		return checkRiskErr
 	}
 	runCtx, stopSignals := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	fileSource := reconfigure.LinuxFileSource(path, override, runtimeTopology)
 	opts.Source = func(ctx context.Context) (reconfigure.Snapshot, error) {
-		snapshot, err := fileSource(ctx)
-		if err != nil {
-			return reconfigure.Snapshot{}, err
+		snapshot, fileSourceErr := fileSource(ctx)
+		if fileSourceErr != nil {
+			return reconfigure.Snapshot{}, fileSourceErr
 		}
-		if err := checkRisk(snapshot.Config); err != nil {
-			return reconfigure.Snapshot{}, err
+		if checkRiskErr := checkRisk(snapshot.Config); checkRiskErr != nil {
+			return reconfigure.Snapshot{}, checkRiskErr
 		}
-		if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
-			return reconfigure.Snapshot{}, err
+		if configRequireSupportedRuntimeErr := snapshot.Config.RequireSupportedRuntime(); configRequireSupportedRuntimeErr != nil {
+			return reconfigure.Snapshot{}, configRequireSupportedRuntimeErr
 		}
 		return snapshot, nil
 	}
@@ -89,8 +89,8 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	if err != nil {
 		return fmt.Errorf("Linux runtime input validation: %w", err)
 	}
-	if err := cfg.ValidateReload(initial.Config); err != nil {
-		return err
+	if cfgValidateReloadErr := cfg.ValidateReload(initial.Config); cfgValidateReloadErr != nil {
+		return cfgValidateReloadErr
 	}
 	cfg = initial.Config
 	bootstrap.DNSBootstrapFallback = cfg.DNSCache.DNSFallback

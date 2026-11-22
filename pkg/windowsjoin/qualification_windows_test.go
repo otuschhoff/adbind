@@ -71,8 +71,8 @@ func TestW20ManualLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Close(); err != nil {
-		t.Fatal(err)
+	if closeDirectoryErr := dir.Close(); closeDirectoryErr != nil {
+		t.Fatal(closeDirectoryErr)
 	}
 	report := struct {
 		SchemaVersion int          `json:"schema_version"`
@@ -87,36 +87,36 @@ func TestW20ManualLifecycle(t *testing.T) {
 		Root: root, Cleanup: "administrator_cleanup_required; no automatic account deletion",
 	}
 	defer func() {
-		encoded, err := json.MarshalIndent(report, "", "  ")
-		if err != nil {
-			t.Error("native report encoding failed", err)
+		encoded, marshalReportErr := json.MarshalIndent(report, "", "  ")
+		if marshalReportErr != nil {
+			t.Error("native report encoding failed", marshalReportErr)
 			return
 		}
-		dir, _, err := windowsplatform.OpenAdminDirectory(root, false)
-		if err != nil {
-			t.Error("native report directory validation failed", err)
+		dir, _, openDirectoryErr := windowsplatform.OpenAdminDirectory(root, false)
+		if openDirectoryErr != nil {
+			t.Error("native report directory validation failed", openDirectoryErr)
 			return
 		}
 		reportName := "report.json"
 		if *w20ContinueRetained {
 			reportName = "continuation-report.json"
 		}
-		file, err := dir.OpenFile(reportName, true, false)
-		if err != nil {
-			t.Error("native report creation failed", err)
+		file, openReportErr := dir.OpenFile(reportName, true, false)
+		if openReportErr != nil {
+			t.Error("native report creation failed", openReportErr)
 		} else {
-			if n, err := file.Write(encoded); err != nil || n != len(encoded) {
-				t.Error("native report write failed", err)
+			if n, writeReportErr := file.Write(encoded); writeReportErr != nil || n != len(encoded) {
+				t.Error("native report write failed", writeReportErr)
 			}
-			if err := file.Sync(); err != nil {
-				t.Error("native report flush failed", err)
+			if syncReportErr := file.Sync(); syncReportErr != nil {
+				t.Error("native report flush failed", syncReportErr)
 			}
-			if err := file.Close(); err != nil {
-				t.Error("native report close failed", err)
+			if closeReportErr := file.Close(); closeReportErr != nil {
+				t.Error("native report close failed", closeReportErr)
 			}
 		}
-		if err := dir.Close(); err != nil {
-			t.Error("native report anchor cleanup failed", err)
+		if closeDirectoryErr := dir.Close(); closeDirectoryErr != nil {
+			t.Error("native report anchor cleanup failed", closeDirectoryErr)
 		}
 		fmt.Println(string(encoded))
 	}()
@@ -130,20 +130,20 @@ func TestW20ManualLifecycle(t *testing.T) {
 	}
 	run := func(name string, o Options, expected string) Result {
 		t.Helper()
-		result, err := runNative(ctx, o, password)
+		result, runNativeErr := runNative(ctx, o, password)
 		report.Cases = append(report.Cases, nativeCase{Name: name, Result: result})
-		if result.Status != expected || expected == "published" && err != nil ||
-			expected != "published" && err == nil {
-			t.Fatalf("%s: expected %s, got %+v; %v", name, expected, result, err)
+		if result.Status != expected || expected == "published" && runNativeErr != nil ||
+			expected != "published" && runNativeErr == nil {
+			t.Fatalf("%s: expected %s, got %+v; %v", name, expected, result, runNativeErr)
 		}
 		return result
 	}
 	a := options("ADBW20T01$")
 	var created Result
 	if *w20ContinueRetained {
-		store, err := openDiskStore(a, false)
-		if err != nil {
-			t.Fatal("retained publication directory unavailable", err)
+		store, openStoreErr := openDiskStore(a, false)
+		if openStoreErr != nil {
+			t.Fatal("retained publication directory unavailable", openStoreErr)
 		}
 		prior, readErr := store.Ownership(ctx)
 		closeErr := store.Close()
@@ -155,17 +155,17 @@ func TestW20ManualLifecycle(t *testing.T) {
 			t.Fatal("exact retained published operation cannot be proven", readErr, closeErr)
 		}
 		b := options("ADBW20T02$")
-		p, err := ValidateWindowsOptions(b)
-		if err != nil {
-			t.Fatal(err)
+		p, validateOptionsErr := ValidateWindowsOptions(b)
+		if validateOptionsErr != nil {
+			t.Fatal(validateOptionsErr)
 		}
-		short, dns, err := hostNames(p.Domain)
-		if err != nil {
-			t.Fatal(err)
+		short, dns, hostNamesErr := hostNames(p.Domain)
+		if hostNamesErr != nil {
+			t.Fatal(hostNamesErr)
 		}
-		remote, err := connectAuthority(ctx, p, "", short, dns, password)
-		if err != nil {
-			t.Fatal(err)
+		remote, connectErr := connectAuthority(ctx, p, "", short, dns, password)
+		if connectErr != nil {
+			t.Fatal(connectErr)
 		}
 		_, existing, preflightErr := remote.Preflight(ctx, p)
 		remote.conn.Close()
@@ -183,8 +183,8 @@ func TestW20ManualLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal("published keytab is not readable through the protected installer input API", err)
 	}
-	if err := input.Close(); err != nil {
-		t.Fatal(err)
+	if closeInputErr := input.Close(); closeInputErr != nil {
+		t.Fatal(closeInputErr)
 	}
 	run("duplicate-a-refused", a, "failed")
 	a.Rotate, a.AcknowledgeAccountChange = true, true

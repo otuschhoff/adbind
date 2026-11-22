@@ -258,11 +258,11 @@ func (p *Publisher) moveArtifact(ctx context.Context, stage, destination *os.Fil
 			visible, checkErr := p.read(ctx, destination, name, mode, maximum)
 			if checkErr == nil && matchesArtifact(visible, next) {
 				checkErr = p.boundary(ctx, "rename-restore:"+name, func() error {
-					if err := p.lease(ctx); err != nil {
-						return err
+					if leaseErr := p.lease(ctx); leaseErr != nil {
+						return leaseErr
 					}
-					if err := p.checkStage(ctx, stage); err != nil {
-						return err
+					if checkStageErr := p.checkStage(ctx, stage); checkStageErr != nil {
+						return checkStageErr
 					}
 					return unix.Renameat2(int(stage.Fd()), source, int(destination.Fd()), name, unix.RENAME_EXCHANGE)
 				})

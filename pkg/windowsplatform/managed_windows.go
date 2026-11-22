@@ -155,8 +155,8 @@ func OpenAdminDirectory(path string, create bool) (*ManagedDirectory, []string, 
 }
 
 func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDirectory, created []string, err error) {
-	if err := ValidateLocalPath(path); err != nil {
-		return nil, nil, err
+	if validatePathErr := ValidateLocalPath(path); validatePathErr != nil {
+		return nil, nil, validatePathErr
 	}
 	descriptor, err := managedDescriptor(sid, true, writable, false)
 	if err != nil {

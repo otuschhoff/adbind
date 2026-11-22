@@ -452,18 +452,18 @@ func TestLifecycleRestartAndRecoveryReloadFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.quiesce(t.Context(), tx.journal.Old, tx.journal.New, tx.Changes(), false); err != nil {
-		t.Fatal(err)
+	if quiesceErr := r.quiesce(t.Context(), tx.journal.Old, tx.journal.New, tx.Changes(), false); quiesceErr != nil {
+		t.Fatal(quiesceErr)
 	}
 	r.quiescent = true
-	if err := tx.Apply(t.Context()); err != nil {
-		t.Fatal(err)
+	if applyErr := tx.Apply(t.Context()); applyErr != nil {
+		t.Fatal(applyErr)
 	}
-	if err := r.end(nil); err != nil {
-		t.Fatal(err)
+	if endErr := r.end(nil); endErr != nil {
+		t.Fatal(endErr)
 	}
-	if err := r.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := r.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	deps := r.deps
 	r, err = openReconcilerPaths(t.Context(), deps, paths)

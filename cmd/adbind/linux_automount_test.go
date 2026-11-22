@@ -49,8 +49,8 @@ func TestLinuxAutomountOutageDoesNotChangeIdentityAvailability(t *testing.T) {
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			if err := engine.Close(ctx); err != nil {
-				t.Error(err)
+			if engineCloseErr := engine.Close(ctx); engineCloseErr != nil {
+				t.Error(engineCloseErr)
 			}
 		})
 		waitLinux(t, func() bool {

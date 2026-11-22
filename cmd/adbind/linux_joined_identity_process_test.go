@@ -72,16 +72,16 @@ func TestNativeRootLinuxJoinedIdentityRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(keytabutil.JoinIdentityPath(filepath.Join(filepath.Dir(f.path), "machine.keytab")), encoded, 0o644); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(keytabutil.JoinIdentityPath(filepath.Join(filepath.Dir(f.path), "machine.keytab")), encoded, 0o644); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	body, err := os.ReadFile(f.path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	body = []byte(strings.Replace(string(body), ", principal: 'MACHINE$@EXAMPLE.TEST'", "", 1))
-	if err := os.WriteFile(f.path, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(f.path, body, 0o600); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	args := []string{"--config", f.path, "--state-directory", f.state, "--observe-addr", f.observe, "--no-ldap-auto-refresh"}
 	for restart := 0; restart < 2; restart++ {
@@ -100,8 +100,8 @@ func TestNativeRootLinuxJoinedIdentityRestart(t *testing.T) {
 		if after.Hits <= before.Hits || after.Fills != before.Fills {
 			t.Fatal("selected joined-account repeat did not hit", before, after)
 		}
-		if err := conn.Close(); err != nil {
-			t.Fatal(err)
+		if connCloseErr := conn.Close(); connCloseErr != nil {
+			t.Fatal(connCloseErr)
 		}
 		f.process.stop(t, syscall.SIGTERM)
 	}

@@ -702,14 +702,14 @@ func TestSocketConversationRecorderWritesConversationFile(t *testing.T) {
 		t.Fatalf("Serialize() error: %v", err)
 	}
 
-	if err := recorder.RecordRequest(1, req, []byte{0x01, 0x02, 0x03}); err != nil {
-		t.Fatalf("RecordRequest() error: %v", err)
+	if recordRequestErr := recorder.RecordRequest(1, req, []byte{0x01, 0x02, 0x03}); recordRequestErr != nil {
+		t.Fatalf("RecordRequest() error: %v", recordRequestErr)
 	}
-	if err := recorder.RecordResponse(1, resp, respRaw); err != nil {
-		t.Fatalf("RecordResponse() error: %v", err)
+	if recordResponseErr := recorder.RecordResponse(1, resp, respRaw); recordResponseErr != nil {
+		t.Fatalf("RecordResponse() error: %v", recordResponseErr)
 	}
-	if err := recorder.Close(); err != nil {
-		t.Fatalf("Close() error: %v", err)
+	if closeErr := recorder.Close(); closeErr != nil {
+		t.Fatalf("Close() error: %v", closeErr)
 	}
 
 	matches, err := filepath.Glob(filepath.Join(dir, "conversation-*.log"))
@@ -757,15 +757,15 @@ func TestSocketDiagnosticsNeverRecordPayloads(t *testing.T) {
 				t.Fatalf("command %d leaked payload in summary", command)
 			}
 		}
-		if err := recorder.RecordRequest(int(command), req, secret); err != nil {
-			t.Fatal(err)
+		if recordSecretRequestErr := recorder.RecordRequest(int(command), req, secret); recordSecretRequestErr != nil {
+			t.Fatal(recordSecretRequestErr)
 		}
-		if err := recorder.RecordResponse(int(command), resp, secret); err != nil {
-			t.Fatal(err)
+		if recordSecretResponseErr := recorder.RecordResponse(int(command), resp, secret); recordSecretResponseErr != nil {
+			t.Fatal(recordSecretResponseErr)
 		}
 	}
-	if err := recorder.Close(); err != nil {
-		t.Fatal(err)
+	if closeRecorderErr := recorder.Close(); closeRecorderErr != nil {
+		t.Fatal(closeRecorderErr)
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.log"))
 	if err != nil || len(files) != 1 {
@@ -814,16 +814,16 @@ func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
 	binary.LittleEndian.PutUint32(request[:4], uint32(len(request)))
 	binary.LittleEndian.PutUint32(request[4:8], protocol.WINBINDD_PAM_AUTH)
 	copy(request[800:], secret)
-	if _, err := client.Write(request); err != nil {
-		t.Fatal(err)
+	if _, writeErr := client.Write(request); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if _, err := io.ReadFull(client, make([]byte, 4008+len(secret))); err != nil {
-		t.Fatal(err)
+	if _, readFullErr := io.ReadFull(client, make([]byte, 4008+len(secret))); readFullErr != nil {
+		t.Fatal(readFullErr)
 	}
 	client.Close()
 	<-done
-	if err := logger.Close(); err != nil {
-		t.Fatal(err)
+	if closeLoggerErr := logger.Close(); closeLoggerErr != nil {
+		t.Fatal(closeLoggerErr)
 	}
 	data, err := os.ReadFile(output)
 	if err != nil {

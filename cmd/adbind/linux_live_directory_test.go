@@ -71,8 +71,8 @@ func TestLinuxLiveDirectoryReadOnly(t *testing.T) {
 				"ldap_proxy: {machine_protection: %s, allowed_attributes: [objectClass, distinguishedName, objectSid, objectGUID, sAMAccountName]}\n"+
 				"service_limits: {shutdown_timeout: 2s, request_timeout: 5s, io_timeout: 5s}\n",
 				domain, keyPath, principal, dc, dc, caOption, port, protection)
-			if err := os.WriteFile(f.path, []byte(body), 0o600); err != nil {
-				t.Fatal(err)
+			if writeFileErr := os.WriteFile(f.path, []byte(body), 0o600); writeFileErr != nil {
+				t.Fatal(writeFileErr)
 			}
 			f.process = launchLinuxProcess(t, binary, []string{
 				"--config", f.path, "--state-directory", f.state,

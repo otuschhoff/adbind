@@ -75,13 +75,13 @@ func nativeCleanup(t *testing.T, name string) {
 		t.Error(err)
 		return
 	}
-	if _, err := logging.InspectEventLogSource(name); err == nil {
-		if err := logging.RemoveEventLogSource(name); err != nil {
-			t.Error(err)
+	if _, inspectEventLogErr := logging.InspectEventLogSource(name); inspectEventLogErr == nil {
+		if removeEventLogErr := logging.RemoveEventLogSource(name); removeEventLogErr != nil {
+			t.Error(removeEventLogErr)
 			return
 		}
-	} else if !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
-		t.Error(err)
+	} else if !errors.Is(inspectEventLogErr, windows.ERROR_FILE_NOT_FOUND) {
+		t.Error(inspectEventLogErr)
 		return
 	}
 	paths, err := instancePaths(name)
@@ -128,10 +128,10 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := windows.SetNamedSecurityInfo(*nativeKeytab, windows.SE_FILE_OBJECT,
+	if setSecurityErr := windows.SetNamedSecurityInfo(*nativeKeytab, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		ownerSID, nil, acl, nil); err != nil {
-		t.Fatal("secure qualification source copy", err)
+		ownerSID, nil, acl, nil); setSecurityErr != nil {
+		t.Fatal("secure qualification source copy", setSecurityErr)
 	}
 	source, err := netutil.ReadPrivateFile(*nativeKeytab, 1<<20)
 	if err != nil {
@@ -139,14 +139,14 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 	}
 	defer clear(source)
 	root := filepath.Join(t.TempDir(), "private")
-	if err := windowsplatform.PreparePrivateDirectory(root); err != nil {
-		t.Fatal(err)
+	if prepareDirectoryErr := windowsplatform.PreparePrivateDirectory(root); prepareDirectoryErr != nil {
+		t.Fatal(prepareDirectoryErr)
 	}
 	path := filepath.Join(root, "source.yaml")
 	body := "runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: " + *nativeDomain +
 		"\nldap:\n  use_tls: false\n  protection: gss_seal\nlisteners:\n  dns:\n    port: 10053\n  kerberos:\n    port: 10088\n  ldap:\n    port: 10389\n"
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(path, []byte(body), 0o600); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	name := nativeName(t)
 	originalName := name
@@ -175,11 +175,11 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 	if err != nil || result.Status.ServiceSID != sid {
 		t.Fatal("wrong actual virtual-account SID", err)
 	}
-	if err := ordinaryReadDenied([]string{
+	if readDeniedErr := ordinaryReadDenied([]string{
 		paths.Config, paths.Keytab, filepath.Join(paths.InstallDir, "adbind.exe"),
 		filepath.Join(filepath.Dir(paths.Keytab), "ldap-server.key"), paths.DataDir, paths.InstallDir, filepath.Dir(paths.Keytab),
-	}); err != nil {
-		t.Fatal("ordinary-user ACL qualification", err)
+	}); readDeniedErr != nil {
+		t.Fatal("ordinary-user ACL qualification", readDeniedErr)
 	}
 	opts.Keytab = ""
 	opts.Config = paths.Config
@@ -197,19 +197,19 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 	cause := errors.New("native injected mutation failure")
 	for _, stage := range stages {
 		t.Run("update-rollback-"+filepath.Base(stage), func(t *testing.T) {
-			_, err := enableNative(t.Context(), opts, paths, func(current string) error {
+			_, enableErr := enableNative(t.Context(), opts, paths, func(current string) error {
 				if current == stage {
 					return cause
 				}
 				return nil
 			})
 			var incomplete *RollbackError
-			if !errors.Is(err, cause) || errors.As(err, &incomplete) {
-				t.Fatalf("incomplete native update rollback: %v", err)
+			if !errors.Is(enableErr, cause) || errors.As(enableErr, &incomplete) {
+				t.Fatalf("incomplete native update rollback: %v", enableErr)
 			}
-			actual, err := netutil.ReadRegularFile(paths.Config, 1<<20)
-			if err != nil {
-				t.Fatal(err)
+			actual, readConfigErr := netutil.ReadRegularFile(paths.Config, 1<<20)
+			if readConfigErr != nil {
+				t.Fatal(readConfigErr)
 			}
 			defer clear(actual)
 			if !bytes.Equal(actual, priorConfig) {
@@ -225,25 +225,25 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 			name := nativeName(t)
 			t.Cleanup(func() { nativeCleanup(t, name) })
 			opts := Options{Name: name, Config: path, Binary: *nativeBinary, Keytab: *nativeKeytab, Timeout: 30 * time.Second}
-			paths, err := instancePaths(name)
-			if err != nil {
-				t.Fatal(err)
+			paths, instancePathsErr := instancePaths(name)
+			if instancePathsErr != nil {
+				t.Fatal(instancePathsErr)
 			}
 			// Directory stage names include the instance root; match their suffix.
 			point := strings.Replace(stage, originalName, name, 1)
-			_, err = enableNative(t.Context(), opts, paths, func(current string) error {
+			_, enableErr := enableNative(t.Context(), opts, paths, func(current string) error {
 				if current == point {
 					return cause
 				}
 				return nil
 			})
 			var incomplete *RollbackError
-			if !errors.Is(err, cause) || errors.As(err, &incomplete) {
-				t.Fatalf("incomplete new-install rollback at %s: %v", point, err)
+			if !errors.Is(enableErr, cause) || errors.As(enableErr, &incomplete) {
+				t.Fatalf("incomplete new-install rollback at %s: %v", point, enableErr)
 			}
 			for _, root := range []string{paths.InstallDir, paths.DataDir} {
-				if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
-					t.Fatal("new root survived rollback", root, err)
+				if _, statRootErr := os.Lstat(root); !errors.Is(statRootErr, os.ErrNotExist) {
+					t.Fatal("new root survived rollback", root, statRootErr)
 				}
 			}
 		})

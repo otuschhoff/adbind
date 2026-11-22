@@ -155,8 +155,8 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 					t.Fatal(err)
 				}
 				var settings map[string]any
-				if err := yaml.Unmarshal(body, &settings); err != nil {
-					t.Fatal(err)
+				if yamlUnmarshalErr := yaml.Unmarshal(body, &settings); yamlUnmarshalErr != nil {
+					t.Fatal(yamlUnmarshalErr)
 				}
 				rawListeners := make(map[string]any)
 				pairs, release := reserveLinuxChildProxyEndpoints(t)
@@ -392,8 +392,8 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 		}
 		connection.Close()
 		process.stop(t, syscall.SIGTERM)
-		if _, err := os.Lstat(cfg.SocketPath); err != nil {
-			t.Fatal("daemon unlinked unit-owned socket", err)
+		if _, lstatErr := os.Lstat(cfg.SocketPath); lstatErr != nil {
+			t.Fatal("daemon unlinked unit-owned socket", lstatErr)
 		}
 		_, disabledPath := runtimeFixture(t, false, false)
 		disabledArgs := []string{"--config", disabledPath, "--state-directory", state}

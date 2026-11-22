@@ -331,24 +331,24 @@ func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second, err := lockLinuxInstance(state); err == nil {
+	if second, lockLinuxInstanceErr := lockLinuxInstance(state); lockLinuxInstanceErr == nil {
 		second.Close()
 		t.Fatal("duplicate instance lock accepted")
 	}
 	first.Close()
 	for _, mode := range []os.FileMode{0o755, 0o777} {
 		os.Chmod(state, mode)
-		if lock, err := lockLinuxInstance(state); err == nil {
+		if lock, lockLinuxInstanceErr := lockLinuxInstance(state); lockLinuxInstanceErr == nil {
 			lock.Close()
 			t.Fatal("non-private state accepted")
 		}
 	}
 	os.Chmod(state, 0o700)
 	redirect := filepath.Join(root, "redirect")
-	if err := os.Symlink(state, redirect); err != nil {
-		t.Fatal(err)
+	if symlinkErr := os.Symlink(state, redirect); symlinkErr != nil {
+		t.Fatal(symlinkErr)
 	}
-	if lock, err := lockLinuxInstance(redirect); err == nil {
+	if lock, lockLinuxInstanceErr := lockLinuxInstance(redirect); lockLinuxInstanceErr == nil {
 		lock.Close()
 		t.Fatal("redirected state accepted")
 	}

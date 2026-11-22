@@ -193,8 +193,8 @@ func TestAddSPNToKeytabPreservesKeysAndKVNO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(keytabPath, data, 0o600); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(keytabPath, data, 0o600); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	added, err := addSPNToKeytab(keytabPath, "EXAMPLE.COM", "HOST1$", "HTTP/web01.example.com")
 	if assertWindowsSPNRefusal(t, keytabPath, data, added, err) {

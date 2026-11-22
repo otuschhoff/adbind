@@ -25,20 +25,20 @@ func answer(t testing.TB, packet []byte, data []byte, code dnsmessage.RCode, ech
 	builder := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: header.ID, Response: true, Authoritative: true, RCode: code})
 	builder.EnableCompression()
 	if echo {
-		if err := builder.StartQuestions(); err != nil {
-			t.Fatal(err)
+		if startQuestionsErr := builder.StartQuestions(); startQuestionsErr != nil {
+			t.Fatal(startQuestionsErr)
 		}
-		if err := builder.Question(query); err != nil {
-			t.Fatal(err)
+		if questionErr := builder.Question(query); questionErr != nil {
+			t.Fatal(questionErr)
 		}
 	}
-	if err := builder.StartAnswers(); err != nil {
-		t.Fatal(err)
+	if startAnswersErr := builder.StartAnswers(); startAnswersErr != nil {
+		t.Fatal(startAnswersErr)
 	}
 	if code == 0 {
-		if err := builder.UnknownResource(dnsmessage.ResourceHeader{Name: query.Name, Type: query.Type, Class: dnsmessage.ClassINET, TTL: 30},
-			dnsmessage.UnknownResource{Type: query.Type, Data: data}); err != nil {
-			t.Fatal(err)
+		if unknownResourceErr := builder.UnknownResource(dnsmessage.ResourceHeader{Name: query.Name, Type: query.Type, Class: dnsmessage.ClassINET, TTL: 30},
+			dnsmessage.UnknownResource{Type: query.Type, Data: data}); unknownResourceErr != nil {
+			t.Fatal(unknownResourceErr)
 		}
 	}
 	result, err := builder.Finish()
@@ -192,23 +192,23 @@ func TestNetBIOSAddressesAndNodeStatusSemantics(t *testing.T) {
 	if err != nil || len(result) != 2 || result[0].String() != "192.0.2.8" || result[1].String() != "192.0.2.7" {
 		t.Fatal("zero/deduplication or source order changed", result, err)
 	}
-	if _, err := addresses(addressData("0.0.0.0")); !errors.Is(err, ErrNotFound) {
-		t.Fatal(err)
+	if _, addressesErr := addresses(addressData("0.0.0.0")); !errors.Is(addressesErr, ErrNotFound) {
+		t.Fatal(addressesErr)
 	}
 	for _, malformed := range [][]byte{nil, {0}, addressData("224.0.0.1"), addressData("255.255.255.255"), {0, 1, 192, 0, 2, 7}} {
-		if _, err := addresses(malformed); !errors.Is(err, ErrMalformed) {
-			t.Fatal("malformed NB result", err)
+		if _, malformedAddressErr := addresses(malformed); !errors.Is(malformedAddressErr, ErrMalformed) {
+			t.Fatal("malformed NB result", malformedAddressErr)
 		}
 	}
 	var maximum []string
 	for index := range MaxAddresses + 1 {
 		maximum = append(maximum, netip.AddrFrom4([4]byte{192, 0, 2, byte(index + 1)}).String())
 	}
-	if result, err := addresses(addressData(maximum[:MaxAddresses]...)); err != nil || len(result) != MaxAddresses {
-		t.Fatal("exact address bound", result, err)
+	if result, boundedAddressErr := addresses(addressData(maximum[:MaxAddresses]...)); boundedAddressErr != nil || len(result) != MaxAddresses {
+		t.Fatal("exact address bound", result, boundedAddressErr)
 	}
-	if _, err := addresses(addressData(maximum...)); !errors.Is(err, ErrTooLarge) {
-		t.Fatal(err)
+	if _, oversizedAddressErr := addresses(addressData(maximum...)); !errors.Is(oversizedAddressErr, ErrTooLarge) {
+		t.Fatal(oversizedAddressErr)
 	}
 	table := nodeData(4)
 	table[1+18+15] = 0

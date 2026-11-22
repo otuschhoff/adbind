@@ -434,11 +434,11 @@ func capacityNames(kind string, reply []byte, group bool) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			if _, err := text(); err != nil {
-				return nil, err
+			if _, textErr := text(); textErr != nil {
+				return nil, textErr
 			}
-			if _, err := word(); err != nil {
-				return nil, err
+			if _, wordErr := word(); wordErr != nil {
+				return nil, wordErr
 			}
 			count, err := word()
 			if err != nil {
@@ -571,9 +571,9 @@ func (c *capacityClient) enumerate(records int) (int, error) {
 		responseBytes = len(start)
 		count := 0
 		for {
-			page, err := c.exchange("page", 32)
-			if err != nil {
-				return 0, err
+			page, capacityNamesErr := c.exchange("page", 32)
+			if capacityNamesErr != nil {
+				return 0, capacityNamesErr
 			}
 			responseBytes += len(page)
 			offset := 16
@@ -594,9 +594,9 @@ func (c *capacityClient) enumerate(records int) (int, error) {
 			if count > records {
 				return 0, errors.New("enumeration exceeded dataset")
 			}
-			pageNames, err := capacityNames(c.kind, page, false)
-			if err != nil {
-				return 0, err
+			pageNames, capacityNamesErr := capacityNames(c.kind, page, false)
+			if capacityNamesErr != nil {
+				return 0, capacityNamesErr
 			}
 			names = append(names, pageNames...)
 		}
@@ -740,8 +740,8 @@ func TestLinuxQueryCapacityAggregateLimits(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
-					t.Fatal(err)
+				if connSetReadDeadlineErr := conn.SetReadDeadline(time.Now().Add(time.Second)); connSetReadDeadlineErr != nil {
+					t.Fatal(connSetReadDeadlineErr)
 				}
 				var byte [1]byte
 				n, err := conn.Read(byte[:])
@@ -1012,9 +1012,9 @@ func BenchmarkQueryCapacityParallel(b *testing.B) {
 			defer client.close()
 			for index := worker; index < b.N; index += len(capacityKinds) {
 				start := time.Now()
-				size, err := client.lookup(false, 16, f.generation.Load())
-				if err != nil {
-					results[worker].err = err
+				size, clientLookupErr := client.lookup(false, 16, f.generation.Load())
+				if clientLookupErr != nil {
+					results[worker].err = clientLookupErr
 					return
 				}
 				results[worker].bytes += size
@@ -1088,12 +1088,12 @@ func BenchmarkQueryCapacity(b *testing.B) {
 				for index := 0; index < b.N; index++ {
 					start := time.Now()
 					if scenario.name == "refresh" {
-						if err := f.refresh(b.Context()); err != nil {
-							b.Fatal(err)
+						if fRefreshErr := f.refresh(b.Context()); fRefreshErr != nil {
+							b.Fatal(fRefreshErr)
 						}
 					} else if scenario.name == "reconnect" {
-						if err := client.close(); err != nil {
-							b.Fatal(err)
+						if clientCloseErr := client.close(); clientCloseErr != nil {
+							b.Fatal(clientCloseErr)
 						}
 					}
 					if strings.HasPrefix(scenario.name, "enumeration") {
@@ -1106,9 +1106,9 @@ func BenchmarkQueryCapacity(b *testing.B) {
 					}
 					buckets[min(bits.Len64(uint64(max(time.Since(start).Nanoseconds(), 1))), 63)]++
 					if index%64 == 0 {
-						sample, err := stats.Process()
-						if err != nil {
-							b.Fatal(err)
+						sample, statsProcessErr := stats.Process()
+						if statsProcessErr != nil {
+							b.Fatal(statsProcessErr)
 						}
 						peak.RSSBytes = max(peak.RSSBytes, sample.RSSBytes)
 						peak.HeapBytes = max(peak.HeapBytes, sample.HeapBytes)
@@ -1120,8 +1120,8 @@ func BenchmarkQueryCapacity(b *testing.B) {
 					}
 				}
 				b.StopTimer()
-				if err := client.close(); err != nil {
-					b.Fatal(err)
+				if clientCloseErr := client.close(); clientCloseErr != nil {
+					b.Fatal(clientCloseErr)
 				}
 				waitLinux(b, func() bool {
 					usage := f.engine.observation().Admission

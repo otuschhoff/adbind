@@ -184,13 +184,13 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 				return nil, errors.New("existing account differs from durable join ownership; refuse reset")
 			}
 		}
-		currentKeytab, err := loadExistingKeytab(resolved.KeytabPath)
-		if err != nil {
-			return nil, err
+		currentKeytab, loadExistingKeytabErr := loadExistingKeytab(resolved.KeytabPath)
+		if loadExistingKeytabErr != nil {
+			return nil, loadExistingKeytabErr
 		}
-		currentBody, err := currentKeytab.Marshal()
-		if err != nil {
-			return nil, err
+		currentBody, loadExistingKeytabErr := currentKeytab.Marshal()
+		if loadExistingKeytabErr != nil {
+			return nil, loadExistingKeytabErr
 		}
 		currentCandidate, stageErr := stageCandidateKeytab(resolved.KeytabPath, currentBody)
 		clear(currentBody)
@@ -198,18 +198,18 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 			return nil, stageErr
 		}
 		defer os.Remove(currentCandidate)
-		identity, err := dependencies.identity(ctx, resolved, ldapURL, ldapHost, currentCandidate, baseDN)
-		if err != nil {
-			return nil, fmt.Errorf("refuse reset of existing %s without current machine-key ownership proof: %w", existing.DN, err)
+		identity, loadExistingKeytabErr := dependencies.identity(ctx, resolved, ldapURL, ldapHost, currentCandidate, baseDN)
+		if loadExistingKeytabErr != nil {
+			return nil, fmt.Errorf("refuse reset of existing %s without current machine-key ownership proof: %w", existing.DN, loadExistingKeytabErr)
 		}
 		if identityErr := sameComputerIdentity(existing, identity); identityErr != nil {
 			return nil, identityErr
 		}
 		resolved.ownedObject = identity
 		tx.record.ObjectDN = identity.DN
-		tx.record.ObjectSID, tx.record.ObjectGUID, err = computerIdentityValues(identity)
-		if err != nil {
-			return nil, err
+		tx.record.ObjectSID, tx.record.ObjectGUID, loadExistingKeytabErr = computerIdentityValues(identity)
+		if loadExistingKeytabErr != nil {
+			return nil, loadExistingKeytabErr
 		}
 		resolved.HostSPNs = mergeOwnedSPNs(existing.GetAttributeValues("servicePrincipalName"), resolved.HostSPNs)
 		resolved.KeytabPrincipals = uniqueKeytabPrincipals(append(resolved.KeytabPrincipals, existing.GetAttributeValues("servicePrincipalName")...))
@@ -243,17 +243,17 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 		return nil, err
 	}
 	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID = computerDN, objectSID, objectGUID
-	if err := tx.save("account_confirmed"); err != nil {
-		return nil, err
+	if saveErr := tx.save("account_confirmed"); saveErr != nil {
+		return nil, saveErr
 	}
 	target := "<GUID=" + objectGUID + ">"
-	if err := setComputerPassword(directory, target, resolved.ComputerPassword); err != nil {
-		return nil, err
+	if setComputerPasswordErr := setComputerPassword(directory, target, resolved.ComputerPassword); setComputerPasswordErr != nil {
+		return nil, setComputerPasswordErr
 	}
 	verbosef(opts.Verbose, "computer password updated")
 
-	if err := updatePostPasswordAttributes(directory, target); err != nil {
-		return nil, err
+	if updatePostPasswordAttributesErr := updatePostPasswordAttributes(directory, target); updatePostPasswordAttributesErr != nil {
+		return nil, updatePostPasswordAttributesErr
 	}
 	verbosef(opts.Verbose, "post-password attributes updated")
 
@@ -266,26 +266,26 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 		return nil, err
 	}
 	defer clear(keytabBytes)
-	if err := tx.stage("candidate.keytab", keytabBytes); err != nil {
-		return nil, err
+	if stageKeytabErr := tx.stage("candidate.keytab", keytabBytes); stageKeytabErr != nil {
+		return nil, stageKeytabErr
 	}
 	tx.record.KVNO, tx.record.KVNOConfirmed = uint32(kvno), true
-	if err := tx.save("kvno_confirmed"); err != nil {
-		return nil, err
+	if saveKVNOErr := tx.save("kvno_confirmed"); saveKVNOErr != nil {
+		return nil, saveKVNOErr
 	}
 	verbosef(opts.Verbose, "keytab built with kvno=%d", kvno)
 
-	if err := tx.save("verifying_tgt"); err != nil {
-		return nil, err
+	if saveTGTVerificationErr := tx.save("verifying_tgt"); saveTGTVerificationErr != nil {
+		return nil, saveTGTVerificationErr
 	}
 	candidate := filepath.Join(tx.dir, "candidate.keytab")
-	if err := dependencies.tgt(ctx, resolved, candidate, ldapHost); err != nil {
-		return nil, err
+	if tgtErr := dependencies.tgt(ctx, resolved, candidate, ldapHost); tgtErr != nil {
+		return nil, tgtErr
 	}
 	verbosef(opts.Verbose, "machine TGT verification successful")
 
-	if err := tx.save("verifying_identity"); err != nil {
-		return nil, err
+	if saveIdentityVerificationErr := tx.save("verifying_identity"); saveIdentityVerificationErr != nil {
+		return nil, saveIdentityVerificationErr
 	}
 	identity, err := dependencies.identity(ctx, resolved, ldapURL, ldapHost, candidate, baseDN)
 	if err != nil {
@@ -298,8 +298,8 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	if adminIdentity == nil || !sameDistinguishedName(adminIdentity.DN, computerDN) {
 		return nil, errors.New("computer object changed during join; refuse publication")
 	}
-	if err := sameComputerIdentity(adminIdentity, identity); err != nil {
-		return nil, err
+	if sameComputerIdentityErr := sameComputerIdentity(adminIdentity, identity); sameComputerIdentityErr != nil {
+		return nil, sameComputerIdentityErr
 	}
 	sid, guid, err := computerIdentityValues(identity)
 	if err != nil {
@@ -309,8 +309,8 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 		Version: 1, Domain: resolved.Domain, Principal: resolved.ComputerPrincipal,
 		ObjectDN: identity.DN, ObjectSID: sid, ObjectGUID: guid, FQDN: resolved.FQDN, KVNO: uint32(kvno),
 	}
-	if err := joinedBinding.Validate(); err != nil {
-		return nil, err
+	if validateErr := joinedBinding.Validate(); validateErr != nil {
+		return nil, validateErr
 	}
 	identityBody, err := json.MarshalIndent(joinedBinding, "", "  ")
 	if err != nil {
@@ -417,8 +417,8 @@ func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions,
 	if domain == "" {
 		domain = detectDomainFromReverseDNSContext(ctx)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return nil, cancelErr
 	}
 	if domain == "" {
 		return nil, fmt.Errorf("could not determine Active Directory domain from host name or reverse DNS")

@@ -52,8 +52,8 @@ func manageNative(ctx context.Context, opts ManageOptions, operation string) (_ 
 	}
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return ServiceView{}, err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return ServiceView{}, contextErr
 	}
 	mutating := operation != ""
 	if mutating {
@@ -130,14 +130,14 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	var manifest installation
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&manifest); err != nil || decoder.Decode(new(any)) != io.EOF ||
+	if decodeManifestErr := decoder.Decode(&manifest); decodeManifestErr != nil || decoder.Decode(new(any)) != io.EOF ||
 		manifest.Owner != owner || manifest.Name != name || manifest.SID != sid || manifest.Generation == 0 ||
 		len(manifest.Files) < 3 || len(manifest.Files) > 12 {
 		return nil, errors.New("invalid or unrelated managed installation ownership")
 	}
 	reader.next.Generation = manifest.Generation
-	if err := validateStoredCredentials(manifest.Credentials); err != nil {
-		return nil, err
+	if storedCredentialsErr := validateStoredCredentials(manifest.Credentials); storedCredentialsErr != nil {
+		return nil, storedCredentialsErr
 	}
 	if manifest.Command != reader.command(false) {
 		return nil, errors.New("managed command does not match the owned paths and generation")
@@ -173,15 +173,15 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	var configBody, keytabBody []byte
 	defer func() { clear(configBody); clear(keytabBody) }()
 	for path, expected := range manifest.Files {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		if contextErr := ctx.Err(); contextErr != nil {
+			return nil, contextErr
 		}
 		if !reader.allowedFile(path) || len(expected) != 64 {
 			return nil, errors.New("ownership manifest contains an unmanaged input")
 		}
-		data, err := reader.readManaged(path, path == view.Executable)
-		if err != nil {
-			return nil, fmt.Errorf("inspect managed input %s: %w", path, err)
+		data, readManagedErr := reader.readManaged(path, path == view.Executable)
+		if readManagedErr != nil {
+			return nil, fmt.Errorf("inspect managed input %s: %w", path, readManagedErr)
 		}
 		actual := digest(data)
 		switch path {
@@ -203,8 +203,8 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	if err != nil {
 		return nil, err
 	}
-	if err := validateCredentialManifest(manifest.Credentials, cfg); err != nil {
-		return nil, err
+	if credentialManifestErr := validateCredentialManifest(manifest.Credentials, cfg); credentialManifestErr != nil {
+		return nil, credentialManifestErr
 	}
 	if cfg.Kerberos == nil || cfg.Kerberos.Keytab != paths.Keytab || cfg.Kerberos.Principal == "" {
 		return nil, errors.New("managed configuration does not identify the owned keytab and principal")
@@ -215,7 +215,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 			clear(kt.Entries[i].Key.KeyValue)
 		}
 	}()
-	if err := kt.Unmarshal(keytabBody); err != nil {
+	if unmarshalKeytabErr := kt.Unmarshal(keytabBody); unmarshalKeytabErr != nil {
 		return nil, errors.New("managed keytab is corrupt or unsupported")
 	}
 	shortName, err := os.Hostname()
@@ -236,9 +236,9 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	view.Settings, view.Keytab = &settings, &KeytabSummary{State: "valid-aes", Identity: selection}
 	view.Configuration = nonSecretConfig(cfg)
 	if settings.Logging.EventLogEnabled {
-		info, err := logging.InspectEventLogSource(name)
-		if err != nil {
-			return nil, fmt.Errorf("inspect configured Event Log source: %w", err)
+		info, inspectEventLogErr := logging.InspectEventLogSource(name)
+		if inspectEventLogErr != nil {
+			return nil, fmt.Errorf("inspect configured Event Log source: %w", inspectEventLogErr)
 		}
 		if !strings.EqualFold(info.MessageFile, view.Executable) {
 			return nil, errors.New("Event Log provider points outside the owned executable")
@@ -255,12 +255,12 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 		{paths.StateDir, true},
 		{filepath.Dir(paths.LogFile), true},
 	} {
-		dir, _, err := windowsplatform.OpenManagedDirectory(item.path, sid, item.writable, false)
-		if err != nil {
-			return nil, fmt.Errorf("inspect managed directory %s: %w", item.path, err)
+		dir, _, openDirectoryErr := windowsplatform.OpenManagedDirectory(item.path, sid, item.writable, false)
+		if openDirectoryErr != nil {
+			return nil, fmt.Errorf("inspect managed directory %s: %w", item.path, openDirectoryErr)
 		}
-		if err := dir.Close(); err != nil {
-			return nil, err
+		if closeDirectoryErr := dir.Close(); closeDirectoryErr != nil {
+			return nil, closeDirectoryErr
 		}
 		policy := "immutable-service-read"
 		if item.writable {

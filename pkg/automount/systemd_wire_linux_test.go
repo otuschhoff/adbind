@@ -161,15 +161,15 @@ func TestReadSystemdDialAndAuthenticationDeadline(t *testing.T) {
 	t.Cleanup(func() { listener.Close() })
 	done := make(chan error, 1)
 	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			done <- err
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			done <- acceptErr
 			return
 		}
 		defer conn.Close()
 		buf := make([]byte, 1024)
 		for {
-			if _, err := conn.Read(buf); err != nil {
+			if _, readErr := conn.Read(buf); readErr != nil {
 				done <- nil
 				return
 			}

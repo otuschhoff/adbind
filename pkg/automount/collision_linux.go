@@ -203,8 +203,8 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 	}
 	seen := make(map[string]bool)
 	for _, u := range view.Units {
-		if err := ctx.Err(); err != nil {
-			return err
+		if contextErr := ctx.Err(); contextErr != nil {
+			return contextErr
 		}
 		budget += len(u.Name) + len(u.Where) + len(u.LoadState) + len(u.FragmentPath) + 128
 		if len(u.DropInPaths) > MaxInspectionEntries {
@@ -252,23 +252,23 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 	verified := make(map[string]bool)
 	entries := 0
 	for _, p := range paths {
-		if err := ctx.Err(); err != nil {
-			return err
+		if pathContextErr := ctx.Err(); pathContextErr != nil {
+			return pathContextErr
 		}
 		if !canonicalAbsolute(p) {
 			return errors.New("systemd returned a noncanonical unit load path")
 		}
-		dir, err := inspectionDirectory(p)
-		if err == errMissingInspectionDirectory {
+		dir, inspectionDirectoryErr := inspectionDirectory(p)
+		if inspectionDirectoryErr == errMissingInspectionDirectory {
 			continue
 		}
-		if err != nil {
-			return &operationError{"open systemd unit load path", err}
+		if inspectionDirectoryErr != nil {
+			return &operationError{"open systemd unit load path", inspectionDirectoryErr}
 		}
-		err = inspectDirectory(ctx, dir, p, names, targets, dropins, owned, verified, &entries, &budget)
-		err = errors.Join(err, dir.Close())
-		if err != nil {
-			return &operationError{"inspect systemd unit load path", err}
+		inspectionDirectoryErr = inspectDirectory(ctx, dir, p, names, targets, dropins, owned, verified, &entries, &budget)
+		inspectionDirectoryErr = errors.Join(inspectionDirectoryErr, dir.Close())
+		if inspectionDirectoryErr != nil {
+			return &operationError{"inspect systemd unit load path", inspectionDirectoryErr}
 		}
 	}
 	for _, u := range view.Units {
@@ -310,20 +310,20 @@ func inspectDirectory(ctx context.Context, dir *os.File, directory string, names
 				if !ok || !names[name] {
 					return collision("unowned unit or ancestor/descendant automount in the load path")
 				}
-				if err := inspectOwnedFile(ctx, dir, name, hash, budget); err != nil {
-					return err
+				if inspectOwnedFileErr := inspectOwnedFile(ctx, dir, name, hash, budget); inspectOwnedFileErr != nil {
+					return inspectOwnedFileErr
 				}
 				verified[file] = true
 			}
 			if dropins[name] {
-				subdir, err := inspectionChildDirectory(dir, name)
-				if err != nil {
-					return err
+				subdir, inspectionChildDirectoryErr := inspectionChildDirectory(dir, name)
+				if inspectionChildDirectoryErr != nil {
+					return inspectionChildDirectoryErr
 				}
-				err = inspectDropIns(ctx, subdir, count)
-				err = errors.Join(err, subdir.Close())
-				if err != nil {
-					return err
+				inspectionChildDirectoryErr = inspectDropIns(ctx, subdir, count)
+				inspectionChildDirectoryErr = errors.Join(inspectionChildDirectoryErr, subdir.Close())
+				if inspectionChildDirectoryErr != nil {
+					return inspectionChildDirectoryErr
 				}
 			}
 		}
@@ -376,15 +376,15 @@ func inspectOwnedFile(ctx context.Context, dir *os.File, name string, expected [
 		return ErrLimit
 	}
 	var stat unix.Stat_t
-	if err := unix.Fstat(fd, &stat); err != nil {
-		return err
+	if fstatErr := unix.Fstat(fd, &stat); fstatErr != nil {
+		return fstatErr
 	}
 	if stat.Nlink != 1 {
 		return collision("owned unit has additional hard links")
 	}
 	var filesystem unix.Statfs_t
-	if err := unix.Fstatfs(fd, &filesystem); err != nil {
-		return err
+	if fstatfsErr := unix.Fstatfs(fd, &filesystem); fstatfsErr != nil {
+		return fstatfsErr
 	}
 	if filesystem.Type == unix.AUTOFS_SUPER_MAGIC {
 		return collision("owned unit resides on autofs")
@@ -454,11 +454,11 @@ func inspectionChildDirectory(parent *os.File, name string) (*os.File, error) {
 		return nil, err
 	}
 	f := os.NewFile(uintptr(fd), name)
-	if err := unix.Fstatfs(fd, &stat); err != nil || stat.Type == unix.AUTOFS_SUPER_MAGIC {
-		if err == nil {
-			err = collision("inspection encountered autofs")
+	if filesystemErr := unix.Fstatfs(fd, &stat); filesystemErr != nil || stat.Type == unix.AUTOFS_SUPER_MAGIC {
+		if filesystemErr == nil {
+			filesystemErr = collision("inspection encountered autofs")
 		}
-		return nil, errors.Join(err, f.Close())
+		return nil, errors.Join(filesystemErr, f.Close())
 	}
 	readFD, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	closeErr := f.Close()

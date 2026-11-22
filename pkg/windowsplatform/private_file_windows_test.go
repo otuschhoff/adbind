@@ -75,14 +75,14 @@ func TestPrivateFileExclusiveCreationReadOnlyInputAndUnsafeACL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := file.Write([]byte("synthetic-private-input")); err != nil {
-		t.Fatal(err)
+	if _, writeFileErr := file.Write([]byte("synthetic-private-input")); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
+	if closeFileErr := file.Close(); closeFileErr != nil {
+		t.Fatal(closeFileErr)
 	}
-	if file, err := windowsplatform.OpenPrivateFile(path, true); file != nil || !errors.Is(err, os.ErrExist) {
-		t.Fatal("private creation overwrote an existing identity", err)
+	if localFile, openExistingErr := windowsplatform.OpenPrivateFile(path, true); localFile != nil || !errors.Is(openExistingErr, os.ErrExist) {
+		t.Fatal("private creation overwrote an existing identity", openExistingErr)
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -92,8 +92,8 @@ func TestPrivateFileExclusiveCreationReadOnlyInputAndUnsafeACL(t *testing.T) {
 	full := "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + sid + ")"
 	// Supplied keys may be read-only inputs in an ordinary configuration folder.
 	destination := filepath.Join(base, "supplied-key.pem")
-	if err := os.Rename(path, destination); err != nil {
-		t.Fatal(err)
+	if renameErr := os.Rename(path, destination); renameErr != nil {
+		t.Fatal(renameErr)
 	}
 	path = destination
 	defer setFileDACL(t, path, full)
@@ -102,7 +102,7 @@ func TestPrivateFileExclusiveCreationReadOnlyInputAndUnsafeACL(t *testing.T) {
 	if err != nil {
 		t.Fatal("read-only supplied key required writable/private parent", err)
 	}
-	if _, err := file.Write([]byte("must-not-write")); err == nil {
+	if _, writeErr := file.Write([]byte("must-not-write")); writeErr == nil {
 		t.Fatal("private input was opened for writing")
 	}
 	file.Close()
@@ -111,7 +111,7 @@ func TestPrivateFileExclusiveCreationReadOnlyInputAndUnsafeACL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if file, err := windowsplatform.OpenPrivateFile(path, false); file != nil || err == nil {
+	if file, openFileErr := windowsplatform.OpenPrivateFile(path, false); file != nil || openFileErr == nil {
 		t.Fatal("world-readable private input accepted")
 	}
 	after, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
@@ -149,17 +149,17 @@ func TestPrivateFileRepeatedOpenAndRejectionLeaksNoHandles(t *testing.T) {
 	file.Close()
 	setFileDACL(t, rejected, "D:P(A;;FA;;;WD)")
 	cycle := func() {
-		file, err := windowsplatform.OpenPrivateFile(path, false)
-		if err != nil {
-			t.Fatal(err)
+		file, openFileErr := windowsplatform.OpenPrivateFile(path, false)
+		if openFileErr != nil {
+			t.Fatal(openFileErr)
 		}
-		if err := file.Close(); err != nil {
-			t.Fatal(err)
+		if closeFileErr := file.Close(); closeFileErr != nil {
+			t.Fatal(closeFileErr)
 		}
-		if file, err := windowsplatform.OpenPrivateFile(root, false); file != nil || err == nil {
+		if file, openDirectoryErr := windowsplatform.OpenPrivateFile(root, false); file != nil || openDirectoryErr == nil {
 			t.Fatal("unexpected file type accepted")
 		}
-		if file, err := windowsplatform.OpenPrivateFile(rejected, false); file != nil || err == nil {
+		if file, openRejectedErr := windowsplatform.OpenPrivateFile(rejected, false); file != nil || openRejectedErr == nil {
 			t.Fatal("unsafe file accepted")
 		}
 		// Opens omit FILE_SHARE_DELETE. Renaming both files proves that accepted
@@ -167,11 +167,11 @@ func TestPrivateFileRepeatedOpenAndRejectionLeaksNoHandles(t *testing.T) {
 		// process-wide runtime event/thread handle growth.
 		for _, candidate := range []string{path, rejected} {
 			moved := candidate + "-moved"
-			if err := os.Rename(candidate, moved); err != nil {
-				t.Fatal("private file handle survived close/rejection", err)
+			if renameCandidateErr := os.Rename(candidate, moved); renameCandidateErr != nil {
+				t.Fatal("private file handle survived close/rejection", renameCandidateErr)
 			}
-			if err := os.Rename(moved, candidate); err != nil {
-				t.Fatal(err)
+			if restoreCandidateErr := os.Rename(moved, candidate); restoreCandidateErr != nil {
+				t.Fatal(restoreCandidateErr)
 			}
 		}
 	}
@@ -199,8 +199,8 @@ func TestPrivateWritableFileRestartExclusiveOwnerAndACL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
+	if closeFileErr := file.Close(); closeFileErr != nil {
+		t.Fatal(closeFileErr)
 	}
 	file, err = windowsplatform.OpenPrivateWritableFile(path, false)
 	if err != nil {

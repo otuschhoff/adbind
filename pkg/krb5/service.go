@@ -272,14 +272,14 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 		return nil, false, err
 	}
 	lease, cached, err := cache.acquireEpoch(ctx, cacheKey, epoch, func(work context.Context) (*client.Client, *clientControl, error) {
-		ownedKeytab, err := keytabLoad(cfg.Keytab)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to load owned keytab: %w", err)
+		ownedKeytab, keytabLoadErr := keytabLoad(cfg.Keytab)
+		if keytabLoadErr != nil {
+			return nil, nil, fmt.Errorf("failed to load owned keytab: %w", keytabLoadErr)
 		}
 		defer keytabcompat.Erase(ownedKeytab)
-		body, err := ownedKeytab.Marshal()
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to fingerprint owned keytab: %w", err)
+		body, keytabLoadErr := ownedKeytab.Marshal()
+		if keytabLoadErr != nil {
+			return nil, nil, fmt.Errorf("failed to fingerprint owned keytab: %w", keytabLoadErr)
 		}
 		actual := sha256.Sum256(body)
 		clear(body)
@@ -287,11 +287,11 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 			return nil, nil, fmt.Errorf("keytab replaced during client creation: %w", context.Canceled)
 		}
 		transport := &leasedKDCTransport{ctx: work, override: override, homeRealm: realm}
-		value, control, err := credential.Authenticate(username, realm, ownedKeytab, krbconf, transport)
+		value, control, keytabLoadErr := credential.Authenticate(username, realm, ownedKeytab, krbconf, transport)
 		if control == nil {
-			return value, nil, err
+			return value, nil, keytabLoadErr
 		}
-		return value, &clientControl{transport: control.Transport, snapshot: control.Snapshot, expires: control.Expires}, err
+		return value, &clientControl{transport: control.Transport, snapshot: control.Snapshot, expires: control.Expires}, keytabLoadErr
 	})
 	if err == nil {
 		s.mu.Lock()

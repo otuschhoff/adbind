@@ -28,20 +28,20 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.RemoveAll(root); err != nil {
-			t.Error(err)
+		if removeAllErr := os.RemoveAll(root); removeAllErr != nil {
+			t.Error(removeAllErr)
 		}
 	})
-	if err := os.Chmod(root, 0o755); err != nil {
-		t.Fatal(err)
+	if chmodErr := os.Chmod(root, 0o755); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	for _, dir := range []string{"credentials", "state"} {
 		path := filepath.Join(root, dir)
-		if err := os.Mkdir(path, 0o700); err != nil {
-			t.Fatal(err)
+		if mkdirErr := os.Mkdir(path, 0o700); mkdirErr != nil {
+			t.Fatal(mkdirErr)
 		}
-		if err := os.Chown(path, 65534, 65534); err != nil {
-			t.Fatal(err)
+		if chownErr := os.Chown(path, 65534, 65534); chownErr != nil {
+			t.Fatal(chownErr)
 		}
 	}
 	keyPath := filepath.Join(root, "credentials", "machine.keytab")
@@ -50,39 +50,39 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(keys)
-	if err := os.WriteFile(keyPath, keys, 0o600); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(keyPath, keys, 0o600); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
-	if err := os.Chown(keyPath, 65534, 65534); err != nil {
-		t.Fatal(err)
+	if chownErr := os.Chown(keyPath, 65534, 65534); chownErr != nil {
+		t.Fatal(chownErr)
 	}
 	metadata := filepath.Join(root, "machine.identity.json")
 	body, err := json.Marshal(identity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(metadata, body, 0o644); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(metadata, body, 0o644); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	executable := filepath.Join(root, "adbind")
 	image, err := os.ReadFile(binary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(executable, image, 0o755); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(executable, image, 0o755); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	ca := filepath.Join(root, "ca.pem")
-	if err := os.WriteFile(ca, f.upstream.CAPEM, 0o644); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(ca, f.upstream.CAPEM, 0o644); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	body, err = os.ReadFile(f.path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var settings map[string]any
-	if err := yaml.Unmarshal(body, &settings); err != nil {
-		t.Fatal(err)
+	if yamlUnmarshalErr := yaml.Unmarshal(body, &settings); yamlUnmarshalErr != nil {
+		t.Fatal(yamlUnmarshalErr)
 	}
 	settings["kerberos"] = map[string]any{"keytab": keyPath, "join_identity_file": metadata, "kdc_override": f.upstream.KDC}
 	settings["ldap"] = map[string]any{"server": f.upstream.URL, "tls_ca_file": ca}
@@ -91,11 +91,11 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.path, f.state = filepath.Join(root, "config.yaml"), filepath.Join(root, "state")
-	if err := os.WriteFile(f.path, body, 0o640); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(f.path, body, 0o640); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
-	if err := os.Chown(f.path, 0, 65534); err != nil {
-		t.Fatal(err)
+	if chownErr := os.Chown(f.path, 0, 65534); chownErr != nil {
+		t.Fatal(chownErr)
 	}
 	args := []string{"--config", f.path, "--state-directory", f.state, "--observe-addr", f.observe, "--no-ldap-auto-refresh"}
 	for restart := 0; restart < 2; restart++ {
@@ -107,45 +107,45 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 		if len(result.Entries) != 1 || result.Entries[0].GetEqualFoldAttributeValue("sAMAccountName") != "MACHINE$" {
 			t.Fatal("service identity did not use the controlled external join binding")
 		}
-		if err := conn.Close(); err != nil {
-			t.Fatal(err)
+		if connCloseErr := conn.Close(); connCloseErr != nil {
+			t.Fatal(connCloseErr)
 		}
 		if restart == 0 {
 			generation := f.snapshot(t).Generation
 			changed := identity
 			changed.ObjectSID = "S-1-5-21-5-7-6-1001"
-			changedBody, err := json.Marshal(changed)
-			if err != nil {
-				t.Fatal(err)
+			changedBody, marshalErr := json.Marshal(changed)
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
 			}
-			if err := os.WriteFile(metadata, changedBody, 0o644); err != nil {
-				t.Fatal(err)
+			if writeFileErr := os.WriteFile(metadata, changedBody, 0o644); writeFileErr != nil {
+				t.Fatal(writeFileErr)
 			}
-			if err := f.process.cmd.Process.Signal(syscall.SIGHUP); err != nil {
-				t.Fatal(err)
+			if processSignalErr := f.process.cmd.Process.Signal(syscall.SIGHUP); processSignalErr != nil {
+				t.Fatal(processSignalErr)
 			}
 			waitLinux(t, func() bool { return strings.Contains(f.snapshot(t).ReloadError, "restart required") }, "metadata-only ownership reload refusal")
 			if f.snapshot(t).Generation != generation || !f.snapshot(t).DirectoryReady {
 				t.Fatal("rejected ownership replacement changed the active generation")
 			}
-			original, err := json.Marshal(identity)
-			if err != nil {
-				t.Fatal(err)
+			original, marshalErr := json.Marshal(identity)
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
 			}
-			if err := os.WriteFile(metadata, original, 0o644); err != nil {
-				t.Fatal(err)
+			if writeFileErr := os.WriteFile(metadata, original, 0o644); writeFileErr != nil {
+				t.Fatal(writeFileErr)
 			}
 		}
 		f.process.stop(t, syscall.SIGTERM)
 	}
-	if err := os.Chown(metadata, 65534, 65534); err != nil {
-		t.Fatal(err)
+	if chownErr := os.Chown(metadata, 65534, 65534); chownErr != nil {
+		t.Fatal(chownErr)
 	}
 	f.process = launchLinuxProcessAs(t, executable, args, nil, "", &syscall.Credential{Uid: 65534, Gid: 65534})
 	f.process.rejects(t, "owned by root")
 	// An explicit anchor must never fall back to a keytab/hostname identity.
-	if err := os.Remove(metadata); err != nil {
-		t.Fatal(err)
+	if removeErr := os.Remove(metadata); removeErr != nil {
+		t.Fatal(removeErr)
 	}
 	f.process = launchLinuxProcessAs(t, executable, args, nil, "", &syscall.Credential{Uid: 65534, Gid: 65534})
 	f.process.rejects(t, "identity file is missing")

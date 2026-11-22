@@ -669,12 +669,12 @@ func TestStockInfoPipeContainer(t *testing.T) {
 	ifpStockFindPaths(t, client)
 	ifpStockErrors(t, client)
 	if client.Module != "" {
-		before := calls.Load()
+		localBefore := calls.Load()
 		output, err := ifpStockCommand(t, client, 0, "user-id", "20001")
 		if err == nil || !bytes.Contains(output, []byte("org.freedesktop.DBus.Error.InvalidArgs")) {
 			t.Fatal("original uint64 UID convenience helper was not rejected against XML uint32 ABI", string(output), err)
 		}
-		if calls.Load() != before {
+		if calls.Load() != localBefore {
 			t.Fatal("original convenience helper's incorrect uint64 signature reached provider")
 		}
 	}

@@ -270,13 +270,13 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 		r.Object, r.Generation = *existing, prior.Generation+1
 	}
 	id := make([]byte, 16)
-	if _, err := io.ReadFull(rand.Reader, id); err != nil {
-		return failBeforeWrite(Planned, err)
+	if _, readOperationIDErr := io.ReadFull(rand.Reader, id); readOperationIDErr != nil {
+		return failBeforeWrite(Planned, readOperationIDErr)
 	}
 	r.OperationID = hex.EncodeToString(id)
 	clear(id)
-	if err := l.Store.Begin(ctx, r); err != nil {
-		return failBeforeWrite(Planned, err)
+	if beginErr := l.Store.Begin(ctx, r); beginErr != nil {
+		return failBeforeWrite(Planned, beginErr)
 	}
 	save := func(stage Stage) error {
 		r.Stage = stage
@@ -294,10 +294,10 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 				if saveErr := l.Store.Save(cleanup, r); saveErr == nil {
 					if deleteErr := l.Remote.CompareDelete(cleanup, p, r.Object, r.OperationID); deleteErr == nil {
 						r.Stage = Compensated
-						if saveErr := l.Store.Save(cleanup, r); saveErr == nil {
+						if saveCompensatedErr := l.Store.Save(cleanup, r); saveCompensatedErr == nil {
 							return result(r, "failed"), &Failure{Stage: failedStage, cause: cause}
 						} else {
-							cause = errors.Join(cause, saveErr)
+							cause = errors.Join(cause, saveCompensatedErr)
 						}
 					} else {
 						cause = errors.Join(cause, deleteErr)
@@ -320,32 +320,32 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 		return failBeforeWrite(r.Stage, cause)
 	}
 	if r.NewObject {
-		if err := save(Creating); err != nil {
-			return fail(err)
+		if saveCreatingErr := save(Creating); saveCreatingErr != nil {
+			return fail(saveCreatingErr)
 		}
 		mutationAttempted = true
-		created, err := l.Remote.Create(ctx, p, r.OperationID)
-		if err != nil || created.Validate(p, host) != nil {
+		created, createErr := l.Remote.Create(ctx, p, r.OperationID)
+		if createErr != nil || created.Validate(p, host) != nil {
 			// Failed writes never transfer an unconfirmed object to rollback.
-			return recover(errors.Join(err, errors.New("creation identity unconfirmed")))
+			return recover(errors.Join(createErr, errors.New("creation identity unconfirmed")))
 		}
 		r.Object = created
-		if err := save(Created); err != nil {
-			return recover(err)
+		if saveCreatedErr := save(Created); saveCreatedErr != nil {
+			return recover(saveCreatedErr)
 		}
 	}
 	secretBytes := make([]byte, 48)
-	if _, err := io.ReadFull(rand.Reader, secretBytes); err != nil {
+	if _, readSecretErr := io.ReadFull(rand.Reader, secretBytes); readSecretErr != nil {
 		clear(secretBytes)
-		return fail(err)
+		return fail(readSecretErr)
 	}
 	secret := make([]byte, 4+base64.RawStdEncoding.EncodedLen(len(secretBytes)))
 	copy(secret, "Aa1!")
 	base64.RawStdEncoding.Encode(secret[4:], secretBytes)
 	clear(secretBytes)
 	defer clear(secret)
-	if err := save(PasswordChanging); err != nil {
-		return fail(err)
+	if savePasswordChangingErr := save(PasswordChanging); savePasswordChangingErr != nil {
+		return fail(savePasswordChangingErr)
 	}
 	mutationAttempted = true
 	changed, err := l.Remote.SetPassword(ctx, p, r.Object, secret)
@@ -354,8 +354,8 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 		return recover(errors.Join(err, errors.New("password write/version unconfirmed")))
 	}
 	r.Object = changed
-	if err := save(PasswordChanged); err != nil {
-		return recover(err)
+	if savePasswordChangedErr := save(PasswordChanged); savePasswordChangedErr != nil {
+		return recover(savePasswordChangedErr)
 	}
 	candidate, err := l.Remote.DeriveKeytab(ctx, p, r.Object, secret)
 	clear(secret)
@@ -365,8 +365,8 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 	}
 	digest := sha256.Sum256(candidate)
 	r.KeytabSHA256 = hex.EncodeToString(digest[:])
-	if err := l.Store.StageCandidate(ctx, r, candidate); err != nil {
-		return recover(err)
+	if stageCandidateErr := l.Store.StageCandidate(ctx, r, candidate); stageCandidateErr != nil {
+		return recover(stageCandidateErr)
 	}
 	proven, err := l.Remote.Validate(ctx, p, r.Object, candidate)
 	if err != nil || proven.Validate(p, host) != nil || !sameObject(proven, r.Object) ||

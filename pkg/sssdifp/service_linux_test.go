@@ -47,8 +47,8 @@ func fixture(t *testing.T, allowed bool, change func(*Options, *querytest.Backen
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if err := service.Close(ctx); err != nil {
-			t.Error(err)
+		if closeErr := service.Close(ctx); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	client, err := dbus.Connect("unix:path=" + socket)

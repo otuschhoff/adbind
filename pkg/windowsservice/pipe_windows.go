@@ -71,8 +71,8 @@ func openPlatform(r *runtimeOwner) (io.Closer, error) {
 	readers := map[string]bool{owner: true}
 	descriptor := "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + owner + ")"
 	for _, raw := range r.opts.ReaderSIDs {
-		sid, err := windows.StringToSid(raw)
-		if err != nil || sid.String() != raw {
+		sid, parseSIDErr := windows.StringToSid(raw)
+		if parseSIDErr != nil || sid.String() != raw {
 			return nil, errors.New("control reader requires a canonical Windows SID")
 		}
 		if !readers[raw] {
@@ -164,8 +164,8 @@ func pipeSubject(connection net.Conn, readers map[string]bool) (_ subject, err e
 		}
 	}()
 	var token windows.Token
-	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &token); err != nil {
-		return subject{}, err
+	if openTokenErr := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &token); openTokenErr != nil {
+		return subject{}, openTokenErr
 	}
 	defer func() { err = errors.Join(err, token.Close()) }()
 	user, err := token.GetTokenUser()
@@ -218,12 +218,12 @@ func Call(ctx context.Context, name string, expectedPID uint32, request Request)
 		return Response{}, errors.New("control client lacks a native handle")
 	}
 	var pid uint32
-	if err := windows.GetNamedPipeServerProcessId(windows.Handle(native.Fd()), &pid); err != nil || pid != expectedPID {
-		return Response{}, errors.Join(errors.New("control server process identity mismatch"), err)
+	if serverProcessErr := windows.GetNamedPipeServerProcessId(windows.Handle(native.Fd()), &pid); serverProcessErr != nil || pid != expectedPID {
+		return Response{}, errors.Join(errors.New("control server process identity mismatch"), serverProcessErr)
 	}
 	deadline, _ := ctx.Deadline()
-	if err := connection.SetDeadline(deadline); err != nil {
-		return Response{}, err
+	if setDeadlineErr := connection.SetDeadline(deadline); setDeadlineErr != nil {
+		return Response{}, setDeadlineErr
 	}
 	stopped := make(chan struct{})
 	var cancellationClose error

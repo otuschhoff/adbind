@@ -29,8 +29,8 @@ func TestClientLeaseExpiryCapacityAndDrain(t *testing.T) {
 	}
 	cache := cacheAPI.(*memoryClientCache)
 	t.Cleanup(func() {
-		if err := cache.Close(context.Background()); err != nil {
-			t.Error(err)
+		if closeErr := cache.Close(context.Background()); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	creator := func(context.Context) (*client.Client, error) {
@@ -40,8 +40,8 @@ func TestClientLeaseExpiryCapacityAndDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := cache.Acquire(context.Background(), "other", creator); !errors.Is(err, ErrClientCapacity) {
-		t.Fatalf("unbounded active clients: %v", err)
+	if _, _, acquireErr := cache.Acquire(context.Background(), "other", creator); !errors.Is(acquireErr, ErrClientCapacity) {
+		t.Fatalf("unbounded active clients: %v", acquireErr)
 	}
 	clock.Add(int64(time.Minute))
 	cache.prune()
@@ -753,7 +753,7 @@ func TestKeytabRotationRetiresFlightsAndRejectsOldReaders(t *testing.T) {
 	result := make(chan error, 1)
 	var obsolete *client.Client
 	go func() {
-		lease, _, err := cache.acquireEpoch(context.Background(), "old", oldEpoch, func(context.Context) (*client.Client, *clientControl, error) {
+		lease, _, acquireEpochErr := cache.acquireEpoch(context.Background(), "old", oldEpoch, func(context.Context) (*client.Client, *clientControl, error) {
 			close(entered)
 			<-finish
 			obsolete = client.NewWithKeytab("old", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
@@ -762,7 +762,7 @@ func TestKeytabRotationRetiresFlightsAndRejectsOldReaders(t *testing.T) {
 		if lease != nil {
 			lease.Release()
 		}
-		result <- err
+		result <- acquireEpochErr
 	}()
 	<-entered
 	generation, epoch, err := service.recordKeytab("fixture.keytab", newDigest, 0)
@@ -771,17 +771,17 @@ func TestKeytabRotationRetiresFlightsAndRejectsOldReaders(t *testing.T) {
 		t.Fatal("rotation did not advance generations", err)
 	}
 	close(finish)
-	if err := <-result; !errors.Is(err, context.Canceled) || obsolete.Credentials.UserName() != "" {
-		t.Fatal("obsolete factory published or retained client", err)
+	if factoryErr := <-result; !errors.Is(factoryErr, context.Canceled) || obsolete.Credentials.UserName() != "" {
+		t.Fatal("obsolete factory published or retained client", factoryErr)
 	}
-	if _, _, err := service.recordKeytab("fixture.keytab", oldDigest, 0); !errors.Is(err, context.Canceled) || service.keytabDigests["fixture.keytab"] != newDigest {
-		t.Fatal("old reader rolled generation back", err)
+	if _, _, recordKeytabErr := service.recordKeytab("fixture.keytab", oldDigest, 0); !errors.Is(recordKeytabErr, context.Canceled) || service.keytabDigests["fixture.keytab"] != newDigest {
+		t.Fatal("old reader rolled generation back", recordKeytabErr)
 	}
 	creator := func(context.Context) (*client.Client, *clientControl, error) {
 		return client.NewWithKeytab("new", "EXAMPLE.TEST", keytab.New(), krbconfig.New()), nil, nil
 	}
-	if _, _, err := cache.acquireEpoch(context.Background(), "late", oldEpoch, creator); !errors.Is(err, context.Canceled) {
-		t.Fatal("stale delayed acquire accepted", err)
+	if _, _, staleAcquireErr := cache.acquireEpoch(context.Background(), "late", oldEpoch, creator); !errors.Is(staleAcquireErr, context.Canceled) {
+		t.Fatal("stale delayed acquire accepted", staleAcquireErr)
 	}
 	lease, _, err := cache.acquireEpoch(context.Background(), "new", epoch, creator)
 	if err != nil {

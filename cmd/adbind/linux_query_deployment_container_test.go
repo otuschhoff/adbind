@@ -554,8 +554,8 @@ func deploymentExtensions(t *testing.T, id string, receipt *deploymentReceipt) {
 		}
 		receipt.ExtensionHashes["userdbctl"] = tuple.UserDBCTL.SHA256
 		path := "/run/systemd/userdb/io.adbind.UserDatabase"
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
+		if mkdirAllErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirAllErr != nil {
+			t.Fatal(mkdirAllErr)
 		}
 		deploymentSocketAbsent(t, path)
 		deploymentUserDB(t, tuple, "user", "alice@example.test", false)
@@ -724,16 +724,16 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 	if !strings.HasPrefix(receipt.OriginalVersion, "2.6.") &&
 		!strings.HasPrefix(receipt.OriginalVersion, "2.8.") &&
 		!strings.HasPrefix(receipt.OriginalVersion, "2.9.") {
-		body, err := os.ReadFile(configPath)
-		if err != nil {
-			t.Fatal(err)
+		body, readFileErr := os.ReadFile(configPath)
+		if readFileErr != nil {
+			t.Fatal(readFileErr)
 		}
 		deploymentWrite(t, configPath, strings.ReplaceAll(string(body), "config_file_version = 2\n", ""), 0o600)
 	}
 	original := launchLinuxProcess(t, frozen.Binaries["sssd"].Path,
 		[]string{"-i", "-c", configPath, "--logger=stderr"}, nil, "")
 	waitLinux(t, func() bool {
-		if _, err := os.Stat("/var/lib/sss/pipes/nss"); err == nil {
+		if _, statErr := os.Stat("/var/lib/sss/pipes/nss"); statErr == nil {
 			return true
 		}
 		select {
@@ -751,11 +751,11 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 	receipt.Checks = append(receipt.Checks, "original-sssd-public-libc")
 	stockPath := "/var/lib/sss/pipes/nss"
 	for _, path := range []string{"/var/lib/sss", filepath.Dir(stockPath)} {
-		if err := os.Chown(path, 0, 0); err != nil {
-			t.Fatal(err)
+		if chownErr := os.Chown(path, 0, 0); chownErr != nil {
+			t.Fatal(chownErr)
 		}
-		if err := os.Chmod(path, 0o755); err != nil {
-			t.Fatal(err)
+		if chmodErr := os.Chmod(path, 0o755); chmodErr != nil {
+			t.Fatal(chmodErr)
 		}
 	}
 	owned, err := os.Lstat(stockPath)
@@ -776,8 +776,8 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 	deploymentExpectUser(t, stream("lookup"), "alice@example.test", "original-provider", 20001, 21001)
 	parked := stockPath + ".lq082-original"
 	deploymentSocketAbsent(t, parked)
-	if err := os.Rename(stockPath, parked); err != nil {
-		t.Fatal(err)
+	if renameErr := os.Rename(stockPath, parked); renameErr != nil {
+		t.Fatal(renameErr)
 	}
 	// Keep the original provider alive only for this isolated stale-cache control.
 	// Fresh processes cannot reach its renamed listener or inherit its connections.
@@ -813,16 +813,16 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 	receipt.Checks = append(receipt.Checks, "positive-mmap-cache", "fresh-process-cache-bypass", "persistent-client-bypass-observed")
 	original.stop(t, syscall.SIGTERM)
 	parkedSocket := false
-	if after, err := os.Lstat(stockPath); err == nil {
+	if after, lstatErr := os.Lstat(stockPath); lstatErr == nil {
 		if !os.SameFile(owned, after) || after.Mode()&os.ModeSocket == 0 {
 			t.Fatal("original socket changed before authorized handoff")
 		}
-		if err := os.Rename(stockPath, parked); err != nil {
-			t.Fatal(err)
+		if renameErr := os.Rename(stockPath, parked); renameErr != nil {
+			t.Fatal(renameErr)
 		}
 		parkedSocket = true
-	} else if !os.IsNotExist(err) {
-		t.Fatal(err)
+	} else if !os.IsNotExist(lstatErr) {
+		t.Fatal(lstatErr)
 	}
 	deploymentNSSRehearsal(t, id, "sssd-nss", "sss", stockPath)
 	receipt.Checks = append(receipt.Checks, "sssd-nss-order-failure-restart")
@@ -850,10 +850,10 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 			deploymentSocketAbsent(t, path)
 			continue
 		}
-		actual, err := os.ReadFile(path)
+		actual, readFileErr := os.ReadFile(path)
 		info, statErr := os.Stat(path)
-		if err != nil || statErr != nil || !bytes.Equal(actual, expected) || info.Mode().Perm() != modes[path] {
-			t.Fatal("disposable configuration rollback was not exact", path, err, statErr)
+		if readFileErr != nil || statErr != nil || !bytes.Equal(actual, expected) || info.Mode().Perm() != modes[path] {
+			t.Fatal("disposable configuration rollback was not exact", path, readFileErr, statErr)
 		}
 	}
 	receipt.Checks = append(receipt.Checks, "exact-container-configuration-rollback")

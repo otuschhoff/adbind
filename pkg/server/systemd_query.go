@@ -39,8 +39,8 @@ func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLe
 	}
 	pidText, countText := os.Getenv("LISTEN_PID"), os.Getenv("LISTEN_FDS")
 	if pidText == "" && countText == "" {
-		if err := acquireActivationGuard(guard); err != nil {
-			return nil, err
+		if acquireActivationGuardErr := acquireActivationGuard(guard); acquireActivationGuardErr != nil {
+			return nil, acquireActivationGuardErr
 		}
 		return listeners, checkRequired()
 	}
@@ -49,8 +49,8 @@ func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLe
 		return nil, errors.New("invalid systemd LISTEN_PID")
 	}
 	if pid != os.Getpid() {
-		if err := acquireActivationGuard(guard); err != nil {
-			return nil, err
+		if reacquireGuardErr := acquireActivationGuard(guard); reacquireGuardErr != nil {
+			return nil, reacquireGuardErr
 		}
 		return listeners, checkRequired()
 	}
@@ -119,8 +119,8 @@ func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLe
 			}
 		}
 		descriptorInfo = append(descriptorInfo, info)
-		if err := validateActivatedStream(int(files[index].Fd())); err != nil {
-			return listeners, err
+		if validateActivatedStreamErr := validateActivatedStream(int(files[index].Fd())); validateActivatedStreamErr != nil {
+			return listeners, validateActivatedStreamErr
 		}
 		listener, err := net.FileListener(files[index])
 		if err != nil {

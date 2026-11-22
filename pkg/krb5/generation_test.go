@@ -61,9 +61,9 @@ func TestGenerationMachineServiceSharesOneCredentialCacheAndClosesIndependently(
 	failures := make(chan error, callers)
 	for range callers {
 		work.Go(func() {
-			lease, _, err := owner.AcquireClient(t.Context(), cfg, "", false)
-			if err != nil {
-				failures <- err
+			lease, _, acquireClientErr := owner.AcquireClient(t.Context(), cfg, "", false)
+			if acquireClientErr != nil {
+				failures <- acquireClientErr
 				return
 			}
 			leases <- lease
@@ -100,8 +100,8 @@ func TestGenerationMachineServiceSharesOneCredentialCacheAndClosesIndependently(
 		t.Error("generations share a credential client")
 	}
 	second.Release()
-	if err := owner.Shutdown(t.Context()); err != nil {
-		t.Fatal(err)
+	if shutdownErr := owner.Shutdown(t.Context()); shutdownErr != nil {
+		t.Fatal(shutdownErr)
 	}
 	second, hit, err = other.AcquireClient(t.Context(), cfg, "", false)
 	if err != nil || !hit {

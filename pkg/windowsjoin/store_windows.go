@@ -40,13 +40,13 @@ func openDiskStoreMode(o Options, create, readOnly bool) (_ *diskStore, err erro
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return nil, errors.New("dedicated keytab publication requires elevation, not merely AD authority")
 	}
-	if err := windowsplatform.ValidateLocalPath(o.OwnershipRecord); err != nil {
-		return nil, err
+	if ownershipPathErr := windowsplatform.ValidateLocalPath(o.OwnershipRecord); ownershipPathErr != nil {
+		return nil, ownershipPathErr
 	}
 	root := filepath.Dir(o.OwnershipRecord)
 	if o.Resume == "" && !readOnly {
-		if err := windowsplatform.ValidateLocalPath(o.Keytab); err != nil {
-			return nil, err
+		if keytabPathErr := windowsplatform.ValidateLocalPath(o.Keytab); keytabPathErr != nil {
+			return nil, keytabPathErr
 		}
 		if !strings.EqualFold(filepath.Dir(o.Keytab), root) {
 			return nil, errors.New("keytab and ownership record must share one private publication directory")
@@ -116,14 +116,14 @@ func (s *diskStore) write(name string, data []byte) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	if n, err := file.Write(data); err != nil || n != len(data) {
-		return errors.Join(err, io.ErrShortWrite)
+	if n, writeErr := file.Write(data); writeErr != nil || n != len(data) {
+		return errors.Join(writeErr, io.ErrShortWrite)
 	}
-	if err := file.Sync(); err != nil {
-		return err
+	if syncErr := file.Sync(); syncErr != nil {
+		return syncErr
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return err
+	if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil {
+		return seekErr
 	}
 	actual, err := io.ReadAll(io.LimitReader(file, int64(len(data)+1)))
 	defer clear(actual)
@@ -195,8 +195,8 @@ func (s *diskStore) Load(ctx context.Context, id string) (Record, []byte, error)
 	if err != nil {
 		return Record{}, nil, err
 	}
-	if err := validateRecord(record); err != nil {
-		return Record{}, nil, err
+	if validateRecordErr := validateRecord(record); validateRecordErr != nil {
+		return Record{}, nil, validateRecordErr
 	}
 	candidate, err := s.read("w20-"+id+".candidate", 65536)
 	return record, candidate, err
@@ -333,29 +333,29 @@ func (s *diskStore) Publish(ctx context.Context, r Record, candidate []byte, pre
 				return errors.New("destination keytab generation changed")
 			}
 			backup := "w20-" + r.OperationID + ".previous-keytab"
-			saved, err := s.read(backup, 65536)
-			if errors.Is(err, os.ErrNotExist) {
-				err = s.write(backup, actual)
-			} else if err == nil && !bytes.Equal(saved, actual) {
-				err = errors.New("existing private backup differs from prior keytab")
+			saved, backupErr := s.read(backup, 65536)
+			if errors.Is(backupErr, os.ErrNotExist) {
+				backupErr = s.write(backup, actual)
+			} else if backupErr == nil && !bytes.Equal(saved, actual) {
+				backupErr = errors.New("existing private backup differs from prior keytab")
 			}
 			clear(saved)
-			if err != nil {
-				return err
+			if backupErr != nil {
+				return backupErr
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) || previous != nil {
 		return errors.Join(errors.New("destination generation cannot be proven"), err)
 	}
 	next := "w20-" + r.OperationID + ".publication"
-	if err := s.immutable(next, candidate); err != nil {
-		return err
+	if writeCandidateErr := s.immutable(next, candidate); writeCandidateErr != nil {
+		return writeCandidateErr
 	}
-	if err := ctx.Err(); err != nil {
-		return err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return contextErr
 	}
-	if err := s.replace(next, s.keytab); err != nil {
-		return err
+	if replaceKeytabErr := s.replace(next, s.keytab); replaceKeytabErr != nil {
+		return replaceKeytabErr
 	}
 	metadata := r
 	metadata.Stage = Published

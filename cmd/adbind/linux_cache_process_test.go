@@ -221,8 +221,8 @@ func TestLinuxShippedCacheCorrectness(t *testing.T) {
 	peer.version.Store(3)
 	secondUser := f.dial(t)
 	f.startTLS(t, secondUser)
-	if err := secondUser.Bind("alice@example.test", "fixture-valid"); err != nil {
-		t.Fatal(err)
+	if secondUserBindErr := secondUser.Bind("alice@example.test", "fixture-valid"); secondUserBindErr != nil {
+		t.Fatal(secondUserBindErr)
 	}
 	secondResult, err := secondUser.Search(query)
 	if err != nil || secondResult.Entries[0].GetAttributeValue("cn") == userResult.Entries[0].GetAttributeValue("cn") {

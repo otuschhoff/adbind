@@ -33,42 +33,42 @@ func TestLinuxWINSUnicastSourceWithoutADAndSharedAdmission(t *testing.T) {
 		defer close(done)
 		var packet [512]byte
 		for {
-			count, peer, err := upstream.ReadFrom(packet[:])
-			if err != nil {
-				if !errors.Is(err, net.ErrClosed) {
-					t.Error(err)
+			count, peer, builderFinishErr := upstream.ReadFrom(packet[:])
+			if builderFinishErr != nil {
+				if !errors.Is(builderFinishErr, net.ErrClosed) {
+					t.Error(builderFinishErr)
 				}
 				return
 			}
 			calls.Add(1)
 			var parser dnsmessage.Parser
-			header, err := parser.Start(packet[:count])
-			if err != nil {
-				t.Error(err)
+			header, builderFinishErr := parser.Start(packet[:count])
+			if builderFinishErr != nil {
+				t.Error(builderFinishErr)
 				return
 			}
-			query, err := parser.Question()
-			if err != nil || query.Type != 0x20 || header.Response || !header.RecursionDesired {
-				t.Error("runtime WINS request not NB<20> unicast recursive query", query, header, err)
+			query, builderFinishErr := parser.Question()
+			if builderFinishErr != nil || query.Type != 0x20 || header.Response || !header.RecursionDesired {
+				t.Error("runtime WINS request not NB<20> unicast recursive query", query, header, builderFinishErr)
 				return
 			}
 			builder := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: header.ID, Response: true, Authoritative: true})
-			if err := builder.StartAnswers(); err != nil {
-				t.Error(err)
+			if builderStartAnswersErr := builder.StartAnswers(); builderStartAnswersErr != nil {
+				t.Error(builderStartAnswersErr)
 				return
 			}
-			if err := builder.UnknownResource(dnsmessage.ResourceHeader{Name: query.Name, Type: query.Type, Class: dnsmessage.ClassINET},
-				dnsmessage.UnknownResource{Type: query.Type, Data: []byte{0, 0, 192, 0, 2, 7}}); err != nil {
-				t.Error(err)
+			if builderUnknownResourceErr := builder.UnknownResource(dnsmessage.ResourceHeader{Name: query.Name, Type: query.Type, Class: dnsmessage.ClassINET},
+				dnsmessage.UnknownResource{Type: query.Type, Data: []byte{0, 0, 192, 0, 2, 7}}); builderUnknownResourceErr != nil {
+				t.Error(builderUnknownResourceErr)
 				return
 			}
-			reply, err := builder.Finish()
-			if err != nil {
-				t.Error(err)
+			reply, builderFinishErr := builder.Finish()
+			if builderFinishErr != nil {
+				t.Error(builderFinishErr)
 				return
 			}
-			if _, err := upstream.WriteTo(reply, peer); err != nil {
-				t.Error(err)
+			if _, upstreamWriteToErr := upstream.WriteTo(reply, peer); upstreamWriteToErr != nil {
+				t.Error(upstreamWriteToErr)
 				return
 			}
 		}
@@ -115,8 +115,8 @@ func TestLinuxWINSUnicastSourceWithoutADAndSharedAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-		t.Fatal(err)
+	if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); connSetDeadlineErr != nil {
+		t.Fatal(connSetDeadlineErr)
 	}
 	exchange := func(command, text string) []byte {
 		t.Helper()
@@ -134,12 +134,12 @@ func TestLinuxWINSUnicastSourceWithoutADAndSharedAdmission(t *testing.T) {
 		binary.LittleEndian.PutUint32(request, uint32(len(request)))
 		binary.LittleEndian.PutUint32(request[4:], number)
 		copy(request[profile.DataOffset():], text)
-		if _, err := conn.Write(request); err != nil {
-			t.Fatal(err)
+		if _, connWriteErr := conn.Write(request); connWriteErr != nil {
+			t.Fatal(connWriteErr)
 		}
 		reply := make([]byte, protocol.NativeWinbindResponseSize)
-		if _, err := io.ReadFull(conn, reply); err != nil {
-			t.Fatal(err)
+		if _, readFullErr := io.ReadFull(conn, reply); readFullErr != nil {
+			t.Fatal(readFullErr)
 		}
 		return reply
 	}

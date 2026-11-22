@@ -226,11 +226,11 @@ func TestFullNativePipeDeadline(t *testing.T) {
 	}
 	// A leaked private writer prevents EOF. The external test timeout is not
 	// the mechanism that unblocks the report itself.
-	if err := r.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
-		t.Fatal(err)
+	if setReadDeadlineErr := r.SetReadDeadline(time.Now().Add(time.Second)); setReadDeadlineErr != nil {
+		t.Fatal(setReadDeadlineErr)
 	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := w.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	data, err := io.ReadAll(r)
 	if err != nil || string(data) != filler {

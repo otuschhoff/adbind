@@ -144,9 +144,9 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 				if output == "json" {
 					return json.NewEncoder(cmd.OutOrStdout()).Encode(event)
 				}
-				_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s priority=%d %s[%d] %s\n",
+				_, fprintfErr := fmt.Fprintf(cmd.OutOrStdout(), "%s priority=%d %s[%d] %s\n",
 					event.Timestamp.UTC().Format(time.RFC3339Nano), event.Severity, event.Component, event.ID, strconv.Quote(event.Message))
-				return err
+				return fprintfErr
 			})
 			if errors.Is(err, context.Canceled) && cmd.Context().Err() == context.Canceled {
 				return nil

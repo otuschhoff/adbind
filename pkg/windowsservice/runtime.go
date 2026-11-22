@@ -106,12 +106,12 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 	if factory == nil || open == nil {
 		return errors.New("service lifecycle requires an engine factory and platform owner")
 	}
-	if err := ctx.Err(); err != nil {
-		return err
+	if contextErr := ctx.Err(); contextErr != nil {
+		return contextErr
 	}
 	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return err
+	if _, randomErr := rand.Read(id[:]); randomErr != nil {
+		return randomErr
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -136,11 +136,11 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 	}
 	started := make(chan prepared, 1)
 	go func() {
-		engine, err := factory(ctx)
-		if engine == nil && err == nil {
-			err = errors.New("engine factory returned no owner")
+		engine, createEngineErr := factory(ctx)
+		if engine == nil && createEngineErr == nil {
+			createEngineErr = errors.New("engine factory returned no owner")
 		}
-		started <- prepared{engine, err}
+		started <- prepared{engine, createEngineErr}
 	}()
 	startTimer := time.NewTimer(opts.StartTimeout)
 	defer startTimer.Stop()
@@ -165,12 +165,12 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 			if late.engine != nil {
 				drain, stop := context.WithTimeout(context.Background(), opts.ShutdownTimeout)
 				defer stop()
-				if err := late.engine.Close(drain); err != nil {
+				if closeEngineErr := late.engine.Close(drain); closeEngineErr != nil {
 					r.diagnostic("late_start_drain_failed")
 					return
 				}
 			}
-			if err := resources.Close(); err != nil {
+			if closeResourcesErr := resources.Close(); closeResourcesErr != nil {
 				r.diagnostic("late_start_release_failed")
 			}
 		}()

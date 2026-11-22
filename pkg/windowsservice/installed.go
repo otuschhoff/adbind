@@ -45,23 +45,23 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 }
 
 func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions, reload reconfigure.Source) (_ Engine, err error) {
-	if err := cfg.RequireCredentialBackend(); err != nil {
-		return nil, err
+	if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
+		return nil, credentialBackendErr
 	}
-	if err := cfg.ValidatePlan(); err != nil {
-		return nil, err
+	if validatePlanErr := cfg.ValidatePlan(); validatePlanErr != nil {
+		return nil, validatePlanErr
 	}
 	settings, err := cfg.EffectiveWindowsSettings()
 	if err != nil {
 		return nil, err
 	}
 	if cfg.LDAPTrust() == nil {
-		trust, err := ldaptransport.NewTrust(ldaptransport.Policy{
+		trust, createTrustErr := ldaptransport.NewTrust(ldaptransport.Policy{
 			Protection: settings.LDAPProxy.Protection,
 			CAFile:     cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation,
 		})
-		if err != nil {
-			return nil, err
+		if createTrustErr != nil {
+			return nil, createTrustErr
 		}
 		cfg = cfg.WithLDAPTrust(trust)
 	}
@@ -92,8 +92,8 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 			err = errors.Join(err, noticeErr, restore(), logger.CloseContext(cleanup))
 		}
 	}()
-	if err := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); err != nil {
-		return nil, err
+	if configureCacheErr := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); configureCacheErr != nil {
+		return nil, configureCacheErr
 	}
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
 		PrimaryDomain:        cfg.Domain.DNSDomain,
@@ -115,25 +115,25 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	var manager *reconfigure.Manager
 	manager = reconfigure.NewProxy(func(ctx context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
 		if first {
-			if err := cfg.ValidateReload(candidate); err != nil {
-				return reconfigure.Candidate{}, err
+			if validateReloadErr := cfg.ValidateReload(candidate); validateReloadErr != nil {
+				return reconfigure.Candidate{}, validateReloadErr
 			}
 		}
 		verify := opts.VerifyCredentials || !first
-		prepared, err := prepareProxyGeneration(ctx, candidate, opts.StateDirectory, verify)
-		if err == nil {
+		prepared, prepareGenerationErr := prepareProxyGeneration(ctx, candidate, opts.StateDirectory, verify)
+		if prepareGenerationErr == nil {
 			first = false
 			if opts.ServiceSID == "" {
 				revision := manager.Status().Generation + 1
 				prepared.Commit = func(ctx context.Context) error {
-					if err := ctx.Err(); err != nil {
-						return err
+					if contextErr := ctx.Err(); contextErr != nil {
+						return contextErr
 					}
 					return logger.SetGeneration(revision)
 				}
 			}
 		}
-		return prepared, err
+		return prepared, prepareGenerationErr
 	})
 	defer func() {
 		if err != nil {
@@ -142,8 +142,8 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 			err = errors.Join(err, manager.Close(cleanup))
 		}
 	}()
-	if err := manager.Reload(ctx, source, false); err != nil {
-		return nil, err
+	if reloadErr := manager.Reload(ctx, source, false); reloadErr != nil {
+		return nil, reloadErr
 	}
 	forwarders := proxylisteners.Forwarders{
 		LDAPStateDirectory: filepath.Join(opts.StateDirectory, "ldap"),
@@ -152,9 +152,9 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 			var metrics *proxylisteners.LDAPMetrics
 			inspection, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 			defer cancel()
-			if err := manager.InspectProxy(inspection, func(_ *config.Config, candidate reconfigure.Candidate, _ uint64) {
+			if inspectProxyErr := manager.InspectProxy(inspection, func(_ *config.Config, candidate reconfigure.Candidate, _ uint64) {
 				_, metrics = candidate.ProxyHealth()
-			}); err != nil && !errors.Is(err, reconfigure.ErrClosed) {
+			}); inspectProxyErr != nil && !errors.Is(inspectProxyErr, reconfigure.ErrClosed) {
 				diagnosticTo(logger, "proxy_metrics_inspection_failed")
 			}
 			return metrics
@@ -181,8 +181,8 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 }
 
 func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirectory string, verify bool) (_ reconfigure.Candidate, err error) {
-	if err := cfg.RequireCredentialBackend(); err != nil {
-		return reconfigure.Candidate{}, err
+	if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
+		return reconfigure.Candidate{}, credentialBackendErr
 	}
 	settings, err := cfg.EffectiveWindowsSettings()
 	if err != nil {

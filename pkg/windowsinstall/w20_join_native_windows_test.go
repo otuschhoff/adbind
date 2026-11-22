@@ -44,8 +44,8 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 		t.Fatal("exact host, elevation and isolated service consent required", err)
 	}
 	for _, path := range []string{*w20ServiceBinary, *w20ServiceControl} {
-		if err := windowsplatform.ValidateLocalPath(path); err != nil {
-			t.Fatal("explicit local qualification executables required", err)
+		if validatePathErr := windowsplatform.ValidateLocalPath(path); validatePathErr != nil {
+			t.Fatal("explicit local qualification executables required", validatePathErr)
 		}
 	}
 	const name = "adbind-w20-t01"
@@ -88,9 +88,9 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
 		defer stop()
-		view, err := Inspect(cleanup, ManageOptions{Name: name, Timeout: 10 * time.Second})
-		if err != nil {
-			t.Error("cannot prove isolated installation ownership; preserve evidence rather than delete", err)
+		view, inspectErr := Inspect(cleanup, ManageOptions{Name: name, Timeout: 10 * time.Second})
+		if inspectErr != nil {
+			t.Error("cannot prove isolated installation ownership; preserve evidence rather than delete", inspectErr)
 			return
 		}
 		if view.Installed {
@@ -100,15 +100,15 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 				t.Error("isolated cleanup identity changed; no deletion permitted")
 				return
 			}
-			if _, err := Disable(cleanup, ManageOptions{Name: name, Timeout: 30 * time.Second}); err != nil {
-				t.Error("isolated service cleanup stop/disable failed", err)
+			if _, disableErr := Disable(cleanup, ManageOptions{Name: name, Timeout: 30 * time.Second}); disableErr != nil {
+				t.Error("isolated service cleanup stop/disable failed", disableErr)
 				return
 			}
 			nativeCleanup(t, name)
 		}
-		key, err := netutil.ReadPrivateFile(source, 65536)
-		if err != nil {
-			t.Error("service qualification changed or removed the provisioning source", err)
+		key, readKeyErr := netutil.ReadPrivateFile(source, 65536)
+		if readKeyErr != nil {
+			t.Error("service qualification changed or removed the provisioning source", readKeyErr)
 			return
 		}
 		hash := sha256.Sum256(key)
@@ -118,8 +118,8 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 		}
 	})
 	root := filepath.Join(t.TempDir(), "private")
-	if err := windowsplatform.PreparePrivateDirectory(root); err != nil {
-		t.Fatal(err)
+	if prepareDirectoryErr := windowsplatform.PreparePrivateDirectory(root); prepareDirectoryErr != nil {
+		t.Fatal(prepareDirectoryErr)
 	}
 	cfg := filepath.Join(root, "source.yaml")
 	body = []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: eu.example.com}\n" +
@@ -131,8 +131,8 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 		"ldap_proxy:\n  search_bases: ['CN=Computers,DC=eu,DC=example,DC=com']\n" +
 		"  allowed_attributes: [objectGUID, objectSid, sAMAccountName, objectClass]\n" +
 		"logging:\n  file: {enabled: true}\n")
-	if err := os.WriteFile(cfg, body, 0o600); err != nil {
-		t.Fatal(err)
+	if writeConfigErr := os.WriteFile(cfg, body, 0o600); writeConfigErr != nil {
+		t.Fatal(writeConfigErr)
 	}
 	run := func(arguments ...string) []byte {
 		t.Helper()
@@ -141,26 +141,26 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 		cmd := exec.CommandContext(step, *w20ServiceControl, arguments...)
 		var output, diagnostics bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &output, &diagnostics
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("isolated command %s failed: %v; diagnostics=%s", arguments[0], err, diagnostics.String())
+		if runCommandErr := cmd.Run(); runCommandErr != nil {
+			t.Fatalf("isolated command %s failed: %v; diagnostics=%s", arguments[0], runCommandErr, diagnostics.String())
 		}
 		return output.Bytes()
 	}
 	var installed Result
-	if err := json.Unmarshal(run("service", "enable", "--name", name, "--config", cfg,
+	if decodeInstalledErr := json.Unmarshal(run("service", "enable", "--name", name, "--config", cfg,
 		"--binary", *w20ServiceBinary, "--keytab", source, "--principal", principal,
-		"--require-ready", "--json"), &installed); err != nil || installed.Status == nil ||
+		"--require-ready", "--json"), &installed); decodeInstalledErr != nil || installed.Status == nil ||
 		installed.Status.Readiness != "ready" || !installed.Status.CredentialsVerified ||
 		installed.Status.Policy == nil || installed.Status.Policy.Protection != "gss_seal" {
-		t.Fatal("actual isolated service did not verify dedicated machine credentials", err)
+		t.Fatal("actual isolated service did not verify dedicated machine credentials", decodeInstalledErr)
 	}
 	var shown ServiceView
-	if err := json.Unmarshal(run("service", "show", "--name", name, "--json"), &shown); err != nil ||
+	if decodeShownErr := json.Unmarshal(run("service", "show", "--name", name, "--json"), &shown); decodeShownErr != nil ||
 		!strings.EqualFold(shown.Account, `NT SERVICE\`+name) || shown.Keytab == nil ||
 		shown.Keytab.State != "valid-aes" || shown.Keytab.Identity.Principal != principal ||
 		shown.Daemon == nil || !shown.Daemon.CredentialsVerified || shown.ServiceSID == "" ||
 		shown.ServiceSID != shown.Daemon.ServiceSID {
-		t.Fatal("actual service identity/status does not match the dedicated principal", err)
+		t.Fatal("actual service identity/status does not match the dedicated principal", decodeShownErr)
 	}
 	for _, listener := range shown.Daemon.Listeners {
 		if !listener.Address.Addr().IsLoopback() || listener.State != "bound" {

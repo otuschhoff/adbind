@@ -33,16 +33,16 @@ func TestNativePipeOwnerConcurrentShutdownReleasesResources(t *testing.T) {
 			defer owner.Close()
 
 			if connected {
-				path, err := PipeName(opts.Name)
-				if err != nil {
-					t.Fatal(err)
+				path, pipeNameErr := PipeName(opts.Name)
+				if pipeNameErr != nil {
+					t.Fatal(pipeNameErr)
 				}
 				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 				defer cancel()
-				client, err := winio.DialPipeAccessImpLevel(ctx, path,
+				client, dialErr := winio.DialPipeAccessImpLevel(ctx, path,
 					windows.FILE_GENERIC_READ|windows.FILE_WRITE_DATA, winio.PipeImpLevelIdentification)
-				if err != nil {
-					t.Fatal(err)
+				if dialErr != nil {
+					t.Fatal(dialErr)
 				}
 				defer client.Close()
 				tick := time.NewTicker(time.Millisecond)
@@ -76,9 +76,9 @@ func TestNativePipeOwnerConcurrentShutdownReleasesResources(t *testing.T) {
 			defer cancel()
 			for range callers {
 				select {
-				case err := <-results:
-					if err != nil {
-						t.Error(err)
+				case resultErr := <-results:
+					if resultErr != nil {
+						t.Error(resultErr)
 					}
 				case <-drain.Done():
 					t.Fatal("concurrent pipe shutdown did not join all callers", drain.Err())

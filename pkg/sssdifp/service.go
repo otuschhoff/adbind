@@ -116,9 +116,9 @@ func Start(ctx context.Context, opts Options) (*Service, error) {
 	s.wire = wire
 	context.AfterFunc(lifecycle, func() { s.closeWire() })
 	wireBound := &boundedConn{Conn: wire, timeout: limits.IOTimeout, failed: s.cancel}
-	if err := wire.SetDeadline(time.Now().Add(limits.IOTimeout)); err != nil {
+	if setDeadlineErr := wire.SetDeadline(time.Now().Add(limits.IOTimeout)); setDeadlineErr != nil {
 		cancel()
-		return nil, errors.Join(err, wire.Close())
+		return nil, errors.Join(setDeadlineErr, wire.Close())
 	}
 	s.conn, err = dbus.NewConn(wireBound, dbus.WithContext(lifecycle), dbus.WithHandler(s), dbus.WithIncomingInterceptor(s.incoming))
 	if err == nil {

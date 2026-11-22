@@ -63,9 +63,9 @@ func TestLinuxSSHKernelPeerDefaultDenyAndExplicitAdmission(t *testing.T) {
 			source := &linuxFixtureSource{cfg: cfg.Snapshot(), version: 1}
 			engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
 				return func(_ context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
-					result, err := fixtureGeneration(engine, candidate, true)
+					result, fixtureGenerationErr := fixtureGeneration(engine, candidate, true)
 					result.Queries = service
-					return result, err
+					return result, fixtureGenerationErr
 				}
 			})
 			waitLinux(t, func() bool { return engine.Snapshot().Readiness == "ready" }, "SSH endpoint readiness")
@@ -83,8 +83,8 @@ func TestLinuxSSHKernelPeerDefaultDenyAndExplicitAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-				t.Fatal(err)
+			if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); connSetDeadlineErr != nil {
+				t.Fatal(connSetDeadlineErr)
 			}
 			body := append([]byte{2, 0, 0, 0, 6, 0, 0, 0}, []byte("alice\x00")...)
 			body = append(body, 0, 0, 0, 0)

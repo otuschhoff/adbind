@@ -32,62 +32,62 @@ func qualifyNativeNegativeInputs(t *testing.T, original Options, fixtureRoot, bo
 				opts.Principal = "ABSENT-W14$@" + strings.ToUpper(*nativeDomain)
 			case "corrupt-keytab":
 				opts.Keytab = filepath.Join(fixtureRoot, "corrupt.keytab")
-				if err := os.WriteFile(opts.Keytab, []byte("not a keytab"), 0o600); err != nil {
-					t.Fatal(err)
+				if writeKeytabErr := os.WriteFile(opts.Keytab, []byte("not a keytab"), 0o600); writeKeytabErr != nil {
+					t.Fatal(writeKeytabErr)
 				}
 			case "deadline":
 				opts.Timeout = time.Nanosecond
 			case "unreachable-kdc":
 				opts.Config = filepath.Join(fixtureRoot, "unreachable.yaml")
-				if err := os.WriteFile(opts.Config, []byte(body+"kerberos:\n  kdc_override: 127.0.0.1:1\n"), 0o600); err != nil {
-					t.Fatal(err)
+				if writeConfigErr := os.WriteFile(opts.Config, []byte(body+"kerberos:\n  kdc_override: 127.0.0.1:1\n"), 0o600); writeConfigErr != nil {
+					t.Fatal(writeConfigErr)
 				}
 				opts.Timeout = 5 * time.Second
 			case "unowned-root":
-				if err := os.Mkdir(paths.DataDir, 0o700); err != nil {
-					t.Fatal(err)
+				if mkdirErr := os.Mkdir(paths.DataDir, 0o700); mkdirErr != nil {
+					t.Fatal(mkdirErr)
 				}
 			case "reparse-root":
-				link, err := windows.UTF16PtrFromString(paths.DataDir)
-				if err != nil {
-					t.Fatal(err)
+				link, linkPathErr := windows.UTF16PtrFromString(paths.DataDir)
+				if linkPathErr != nil {
+					t.Fatal(linkPathErr)
 				}
-				target, err := windows.UTF16PtrFromString(fixtureRoot)
-				if err != nil {
-					t.Fatal(err)
+				target, targetPathErr := windows.UTF16PtrFromString(fixtureRoot)
+				if targetPathErr != nil {
+					t.Fatal(targetPathErr)
 				}
-				if err := windows.CreateSymbolicLink(link, target, windows.SYMBOLIC_LINK_FLAG_DIRECTORY); err != nil {
-					t.Fatal(err)
+				if createLinkErr := windows.CreateSymbolicLink(link, target, windows.SYMBOLIC_LINK_FLAG_DIRECTORY); createLinkErr != nil {
+					t.Fatal(createLinkErr)
 				}
 				defer func() {
-					if err := os.Remove(paths.DataDir); err != nil {
-						t.Error(err)
+					if removeDirectoryErr := os.Remove(paths.DataDir); removeDirectoryErr != nil {
+						t.Error(removeDirectoryErr)
 					}
 				}()
-				if err := removeCreatedDirectory(t.Context(), paths.DataDir); err == nil {
+				if cleanupDirectoryErr := removeCreatedDirectory(t.Context(), paths.DataDir); cleanupDirectoryErr == nil {
 					t.Fatal("owned-root cleanup followed a hostile reparse point")
 				}
 			case "unrelated-service":
-				manager, err := mgr.Connect()
-				if err != nil {
-					t.Fatal(err)
+				manager, connectManagerErr := mgr.Connect()
+				if connectManagerErr != nil {
+					t.Fatal(connectManagerErr)
 				}
 				defer manager.Disconnect()
-				service, err := manager.CreateService(opts.Name, opts.Binary, mgr.Config{StartType: mgr.StartManual, Description: "isolated unrelated W14 fixture"})
-				if err != nil {
-					t.Fatal(err)
+				service, createServiceErr := manager.CreateService(opts.Name, opts.Binary, mgr.Config{StartType: mgr.StartManual, Description: "isolated unrelated W14 fixture"})
+				if createServiceErr != nil {
+					t.Fatal(createServiceErr)
 				}
 				defer service.Close()
-				before, err := service.Config()
-				if err != nil {
-					t.Fatal(err)
+				before, readConfigErr := service.Config()
+				if readConfigErr != nil {
+					t.Fatal(readConfigErr)
 				}
-				if _, err := enableNative(t.Context(), opts, paths, nil); err == nil || !strings.Contains(err.Error(), "unrelated existing service") {
-					t.Fatal("unrelated service was not refused", err)
+				if _, enableErr := enableNative(t.Context(), opts, paths, nil); enableErr == nil || !strings.Contains(enableErr.Error(), "unrelated existing service") {
+					t.Fatal("unrelated service was not refused", enableErr)
 				}
-				after, err := service.Config()
-				if err != nil || !reflect.DeepEqual(before, after) {
-					t.Fatal("unrelated service changed", err)
+				after, readAfterErr := service.Config()
+				if readAfterErr != nil || !reflect.DeepEqual(before, after) {
+					t.Fatal("unrelated service changed", readAfterErr)
 				}
 				return
 			}

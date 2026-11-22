@@ -28,8 +28,8 @@ func TestInfoPipeNameCollisionDoesNotReplaceExistingOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer owner.Close()
-	if reply, err := owner.RequestName(Name, dbus.NameFlagDoNotQueue); err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
-		t.Fatal(reply, err)
+	if reply, requestNameErr := owner.RequestName(Name, dbus.NameFlagDoNotQueue); requestNameErr != nil || reply != dbus.RequestNameReplyPrimaryOwner {
+		t.Fatal(reply, requestNameErr)
 	}
 	source, _ := querytest.New(t)
 	defer source.Retire()

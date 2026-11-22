@@ -133,13 +133,13 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 				if privateInputs[filePath] {
 					read = netutil.ReadPrivateFile
 				}
-				if err := netutil.ValidateOwnedParents(filePath); err != nil {
-					return Snapshot{}, err
+				if validateOwnedParentsErr := netutil.ValidateOwnedParents(filePath); validateOwnedParentsErr != nil {
+					return Snapshot{}, validateOwnedParentsErr
 				}
 			}
-			body, err := read(filePath, 1<<20)
-			if err != nil {
-				return Snapshot{}, fmt.Errorf("reload input unavailable: %w", err)
+			body, readInputErr := read(filePath, 1<<20)
+			if readInputErr != nil {
+				return Snapshot{}, fmt.Errorf("reload input unavailable: %w", readInputErr)
 			}
 			fileHash := sha256.Sum256(body)
 			hash.Write(fileHash[:])

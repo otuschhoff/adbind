@@ -20,8 +20,8 @@ func TestPlanManagerWireNeverSubscribesLoadsOrMutates(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	if _, err := manager.Inspect(t.Context()); err != nil {
-		t.Fatal(err)
+	if _, inspectErr := manager.Inspect(t.Context()); inspectErr != nil {
+		t.Fatal(inspectErr)
 	}
 	observed, err := manager.Observe(t.Context(), []string{"srv-team.automount", "srv-team.mount"}, false)
 	if err != nil || len(observed) != 2 || observed[0].JobID != 17 || observed[1].LoadState != "not-found" {

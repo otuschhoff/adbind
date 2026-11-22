@@ -56,8 +56,8 @@ func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bo
 		if target == "" {
 			target = filepath.Join(state, "ldap", "ldap-server.pem")
 		}
-		if _, err := os.Lstat(target); err != nil {
-			return fmt.Errorf("LDAP certificate does not exist; start the instance or explicitly renew its generated identity: %w", err)
+		if _, lstatErr := os.Lstat(target); lstatErr != nil {
+			return fmt.Errorf("LDAP certificate does not exist; start the instance or explicitly renew its generated identity: %w", lstatErr)
 		}
 	}
 	lock, err := lockLinuxInstance(state)
@@ -77,30 +77,30 @@ func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bo
 		opts.LoopbackAddresses = []netip.Addr{address}
 	}
 	if opts.CertificateFile != "" {
-		if err := netutil.ValidateOwnedParents(opts.KeyFile); err != nil {
-			return err
+		if netutilValidateOwnedParentsErr := netutil.ValidateOwnedParents(opts.KeyFile); netutilValidateOwnedParentsErr != nil {
+			return netutilValidateOwnedParentsErr
 		}
-		public, err := netutil.ReadTrustedFile(opts.CertificateFile, 1<<20)
-		if err != nil {
-			return err
+		public, netutilReadPrivateFileErr := netutil.ReadTrustedFile(opts.CertificateFile, 1<<20)
+		if netutilReadPrivateFileErr != nil {
+			return netutilReadPrivateFileErr
 		}
 		defer clear(public)
-		private, err := netutil.ReadPrivateFile(opts.KeyFile, 1<<20)
-		if err != nil {
-			return err
+		private, netutilReadPrivateFileErr := netutil.ReadPrivateFile(opts.KeyFile, 1<<20)
+		if netutilReadPrivateFileErr != nil {
+			return netutilReadPrivateFileErr
 		}
 		defer clear(private)
-		if err := ldapcert.ValidatePEM(public, private, opts); err != nil {
-			return err
+		if ldapcertValidatePEMErr := ldapcert.ValidatePEM(public, private, opts); ldapcertValidatePEMErr != nil {
+			return ldapcertValidatePEMErr
 		}
 	}
 	material, err := ldapcert.Provision(opts)
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "LDAP certificate SHA256=%s expires=%s renewal_due=%t; client trust/pins require explicit approval\n",
-		material.Fingerprint, material.Expires.UTC().Format("2006-01-02T15:04:05Z"), material.RenewalDue); err != nil {
-		return err
+	if _, fprintfErr := fmt.Fprintf(cmd.ErrOrStderr(), "LDAP certificate SHA256=%s expires=%s renewal_due=%t; client trust/pins require explicit approval\n",
+		material.Fingerprint, material.Expires.UTC().Format("2006-01-02T15:04:05Z"), material.RenewalDue); fprintfErr != nil {
+		return fprintfErr
 	}
 	_, err = cmd.OutOrStdout().Write(material.PublicPEM)
 	return err

@@ -524,8 +524,8 @@ func (r *Reconciler) quiesce(ctx context.Context, old, next Manifest, diff Publi
 		if a.LoadState == "not-found" && a.ActiveState == "inactive" {
 			continue
 		}
-		if err := checkOrigin(a, files[auto], physical); err != nil {
-			return err
+		if checkOriginErr := checkOrigin(a, files[auto], physical); checkOriginErr != nil {
+			return checkOriginErr
 		}
 		actual, err := r.publisher.read(ctx, r.publisher.units, auto, 0o644, MaxUnitBytes)
 		if err != nil {
@@ -569,9 +569,9 @@ func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]Uni
 			}
 		}
 		if len(missing) != 0 {
-			loaded, err := r.observe(ctx, missing, true)
-			if err != nil {
-				return nil, err
+			loaded, observeErr := r.observe(ctx, missing, true)
+			if observeErr != nil {
+				return nil, observeErr
 			}
 			for name, u := range loaded {
 				view[name] = u
@@ -582,21 +582,21 @@ func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]Uni
 	files := make(map[string]UnitFile, len(m.Files))
 	for _, f := range m.Files {
 		files[f.Name] = f
-		if err := effectiveMatches(view[f.Name], f, physical); err != nil {
-			return nil, err
+		if effectiveMatchesErr := effectiveMatches(view[f.Name], f, physical); effectiveMatchesErr != nil {
+			return nil, effectiveMatchesErr
 		}
 	}
 	for _, meta := range m.Metadata {
-		pair, err := r.observe(ctx, []string{meta.MountUnit, meta.AutomountUnit}, false)
-		if err != nil {
-			return nil, err
+		pair, observePairErr := r.observe(ctx, []string{meta.MountUnit, meta.AutomountUnit}, false)
+		if observePairErr != nil {
+			return nil, observePairErr
 		}
 		mount, auto := pair[meta.MountUnit], pair[meta.AutomountUnit]
-		if err := effectiveMatches(mount, files[meta.MountUnit], physical); err != nil {
-			return nil, err
+		if mountMatchErr := effectiveMatches(mount, files[meta.MountUnit], physical); mountMatchErr != nil {
+			return nil, mountMatchErr
 		}
-		if err := effectiveMatches(auto, files[meta.AutomountUnit], physical); err != nil {
-			return nil, err
+		if automountMatchErr := effectiveMatches(auto, files[meta.AutomountUnit], physical); automountMatchErr != nil {
+			return nil, automountMatchErr
 		}
 		if auto.ActiveState == "active" && auto.JobID == 0 {
 			continue
@@ -609,18 +609,18 @@ func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]Uni
 		if mountBusy(mount) || mount.ActiveState == "failed" {
 			continue
 		}
-		if err := r.publisher.lease(ctx); err != nil {
-			return nil, err
+		if leaseErr := r.publisher.lease(ctx); leaseErr != nil {
+			return nil, leaseErr
 		}
-		if err := r.publisher.verifyOwned(ctx, m); err != nil {
-			return nil, err
+		if verifyOwnedErr := r.publisher.verifyOwned(ctx, m); verifyOwnedErr != nil {
+			return nil, verifyOwnedErr
 		}
-		if err := r.manager.StartAutomount(ctx, meta.AutomountUnit); err != nil {
-			return nil, err
+		if startAutomountErr := r.manager.StartAutomount(ctx, meta.AutomountUnit); startAutomountErr != nil {
+			return nil, startAutomountErr
 		}
-		pair, err = r.observe(ctx, []string{meta.MountUnit, meta.AutomountUnit}, false)
-		if err != nil {
-			return nil, err
+		pair, observePairErr = r.observe(ctx, []string{meta.MountUnit, meta.AutomountUnit}, false)
+		if observePairErr != nil {
+			return nil, observePairErr
 		}
 		view[meta.MountUnit], view[meta.AutomountUnit] = pair[meta.MountUnit], pair[meta.AutomountUnit]
 		if view[meta.AutomountUnit].ActiveState != "active" || view[meta.AutomountUnit].JobID != 0 {

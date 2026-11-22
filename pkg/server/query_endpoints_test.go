@@ -215,15 +215,15 @@ func TestQueryEndpointPermissionFailureRollsBackOwnedSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil || !errors.Is(err, os.ErrPermission) {
+	if set, prepareQueryEndpointsErr := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); prepareQueryEndpointsErr == nil || !errors.Is(prepareQueryEndpointsErr, os.ErrPermission) {
 		if set != nil {
 			set.Stop()
 		}
-		t.Fatal("permission failure was hidden", err)
+		t.Fatal("permission failure was hidden", prepareQueryEndpointsErr)
 	}
 	for _, endpoint := range endpoints {
-		if _, err := os.Lstat(endpoint.Path); !errors.Is(err, os.ErrNotExist) {
-			t.Fatal("partial startup left an owned socket", endpoint.Name, err)
+		if _, lstatErr := os.Lstat(endpoint.Path); !errors.Is(lstatErr, os.ErrNotExist) {
+			t.Fatal("partial startup left an owned socket", endpoint.Name, lstatErr)
 		}
 	}
 	after, err := os.Stat(parent)
@@ -239,14 +239,14 @@ func TestQueryEndpointCleanupPreservesReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { set.Stop() })
-	if err := os.Rename(endpoints[0].Path, endpoints[0].Path+".owned"); err != nil {
-		t.Fatal(err)
+	if renameErr := os.Rename(endpoints[0].Path, endpoints[0].Path+".owned"); renameErr != nil {
+		t.Fatal(renameErr)
 	}
-	if err := os.WriteFile(endpoints[0].Path, []byte("replacement"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(endpoints[0].Path, []byte("replacement"), 0o600); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
-	if err := set.Stop(); err == nil || !strings.Contains(err.Error(), "inode replaced") {
-		t.Fatal("replaced-inode diagnostic missing", err)
+	if stopErr := set.Stop(); stopErr == nil || !strings.Contains(stopErr.Error(), "inode replaced") {
+		t.Fatal("replaced-inode diagnostic missing", stopErr)
 	}
 	body, err := os.ReadFile(endpoints[0].Path)
 	if err != nil || string(body) != "replacement" {
@@ -337,8 +337,8 @@ func TestQueryEndpointActivationValidationAndOwnership(t *testing.T) {
 
 			listener.SetUnlinkOnClose(false)
 			t.Cleanup(func() { listener.Close() })
-			if err := os.Chmod(endpoints[0].Path, 0o600); err != nil {
-				t.Fatal(err)
+			if chmodErr := os.Chmod(endpoints[0].Path, 0o600); chmodErr != nil {
+				t.Fatal(chmodErr)
 			}
 			originalPath := endpoints[0].Path
 			activated := map[string]net.Listener{"first": listener}
@@ -349,16 +349,16 @@ func TestQueryEndpointActivationValidationAndOwnership(t *testing.T) {
 				endpoints[0].ActivationName = "absent"
 			case "address":
 				endpoints[0].Path += "-wrong"
-				if err := os.Link(originalPath, endpoints[0].Path); err != nil {
-					t.Fatal(err)
+				if linkErr := os.Link(originalPath, endpoints[0].Path); linkErr != nil {
+					t.Fatal(linkErr)
 				}
 			case "mode":
 				endpoints[0].Mode = 0o666
 			case "inode-alias":
 				second := endpoints[0]
 				second.Name, second.Path, second.ActivationName = "second", originalPath+"-alias", "second"
-				if err := os.Link(originalPath, second.Path); err != nil {
-					t.Fatal(err)
+				if linkReplacementErr := os.Link(originalPath, second.Path); linkReplacementErr != nil {
+					t.Fatal(linkReplacementErr)
 				}
 				activated["second"] = listener
 				endpoints = append(endpoints, second)
@@ -371,8 +371,8 @@ func TestQueryEndpointActivationValidationAndOwnership(t *testing.T) {
 				if !set.Snapshot()[0].Activated {
 					t.Fatal("activation not reported")
 				}
-				if err := set.Stop(); err != nil {
-					t.Fatal(err)
+				if stopEndpointsErr := set.Stop(); stopEndpointsErr != nil {
+					t.Fatal(stopEndpointsErr)
 				}
 			} else if err == nil {
 				set.Stop()

@@ -49,16 +49,16 @@ func privateDirectory(path string) (windows.Handle, error) {
 			continue
 		}
 		current = filepath.Join(current, part)
-		pointer, err := windows.UTF16PtrFromString(current)
-		if err != nil {
-			return windows.InvalidHandle, err
+		pointer, pathPointerErr := windows.UTF16PtrFromString(current)
+		if pathPointerErr != nil {
+			return windows.InvalidHandle, pathPointerErr
 		}
-		if err := windows.CreateDirectory(pointer, &security); err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-			return windows.InvalidHandle, err
+		if createDirectoryErr := windows.CreateDirectory(pointer, &security); createDirectoryErr != nil && !errors.Is(createDirectoryErr, windows.ERROR_ALREADY_EXISTS) {
+			return windows.InvalidHandle, createDirectoryErr
 		}
-		attributes, err := windows.GetFileAttributes(pointer)
-		if err != nil || attributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return windows.InvalidHandle, errors.Join(errors.New("state path must contain only real directories"), err)
+		attributes, attributesErr := windows.GetFileAttributes(pointer)
+		if attributesErr != nil || attributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return windows.InvalidHandle, errors.Join(errors.New("state path must contain only real directories"), attributesErr)
 		}
 	}
 	pointer, err := windows.UTF16PtrFromString(clean)

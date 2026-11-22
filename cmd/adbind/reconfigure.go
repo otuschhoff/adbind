@@ -195,8 +195,8 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			return reconfigure.Candidate{}, errors.Join(err, closeMachine())
 		}
 		closeClient := reconfigure.Candidate{Close: func() error { client.Close(); return closeMachine() }}
-		if _, err := client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext"}, nil)); err != nil {
-			return closeClient, err
+		if _, withContextSearchErr := client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext"}, nil)); withContextSearchErr != nil {
+			return closeClient, withContextSearchErr
 		}
 		generationOptions.ExternalInfrastructure = true
 		privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, BootstrapFallbackDNS: options.DNSBootstrapFallback, PrimaryDomain: cfg.Domain.DNSDomain, DebugCache: template.DebugDNSCache, DebugLookups: template.DebugDNSLookups, DebugManager: options.DebugDNSMgr})
@@ -205,8 +205,8 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			if site := dcrouter.GetDomainSite(name); site != "" {
 				if servers := dcrouter.GetSiteDNSServers(name); len(servers) > 0 {
 					privateDNS.GetServerTierManager().SetSiteServers(name, site, servers)
-					if err := privateDNS.GetServerTierManager().SetSitePreference(name, site); err != nil {
-						return closeClient, err
+					if getServerTierManagerSetSitePreferenceErr := privateDNS.GetServerTierManager().SetSitePreference(name, site); getServerTierManagerSetSitePreferenceErr != nil {
+						return closeClient, getServerTierManagerSetSitePreferenceErr
 					}
 				}
 			}
@@ -264,36 +264,36 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			if handler != nil {
 				handler.SetLogCallStats(false, statsInterval)
 			}
-			var err error
+			var currentDomainCloseErr error
 			if currentDomain != nil {
-				err = currentDomain.Close()
+				currentDomainCloseErr = currentDomain.Close()
 			}
 			client.Close()
-			return err
+			return currentDomainCloseErr
 		}}
 		if proxyState != "" {
 			if currentDomain != nil {
 				proxyDomain := currentDomain
 				if separateProxy {
-					proxyConfig, err := linuxProxyMachineConfig(cfg, ldapConfig)
-					if err != nil {
-						return closeClient, errors.Join(err, currentDomain.Close())
+					proxyConfig, ldapclientNewADClientContextErr := linuxProxyMachineConfig(cfg, ldapConfig)
+					if ldapclientNewADClientContextErr != nil {
+						return closeClient, errors.Join(ldapclientNewADClientContextErr, currentDomain.Close())
 					}
-					proxyClient, err := ldapclient.NewADClientContext(ctx, proxyConfig)
-					if err != nil {
-						return closeClient, errors.Join(err, currentDomain.Close())
+					proxyClient, ldapclientNewADClientContextErr := ldapclient.NewADClientContext(ctx, proxyConfig)
+					if ldapclientNewADClientContextErr != nil {
+						return closeClient, errors.Join(ldapclientNewADClientContextErr, currentDomain.Close())
 					}
-					if _, err := proxyClient.ProxyReadContext(ctx, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
-						"(objectClass=*)", []string{"defaultNamingContext"}, nil)); err != nil {
+					if _, proxyClientProxyReadContextErr := proxyClient.ProxyReadContext(ctx, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
+						"(objectClass=*)", []string{"defaultNamingContext"}, nil)); proxyClientProxyReadContextErr != nil {
 						proxyClient.Close()
-						return closeClient, errors.Join(err, currentDomain.Close())
+						return closeClient, errors.Join(proxyClientProxyReadContextErr, currentDomain.Close())
 					}
 					proxyOptions := generationOptions
 					proxyOptions.ProxyMachine = true
-					proxyDomain, err = domain.StartProtectedGeneration(ctx, cfg, proxyOptions, proxyClient, selected)
-					if err != nil {
+					proxyDomain, ldapclientNewADClientContextErr = domain.StartProtectedGeneration(ctx, cfg, proxyOptions, proxyClient, selected)
+					if ldapclientNewADClientContextErr != nil {
 						proxyClient.Close()
-						return closeClient, errors.Join(err, currentDomain.Close())
+						return closeClient, errors.Join(ldapclientNewADClientContextErr, currentDomain.Close())
 					}
 				}
 				candidate, err = proxygeneration.Wire(cfg, proxyDomain, proxyState)

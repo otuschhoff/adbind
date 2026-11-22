@@ -48,12 +48,12 @@ func TestCertificateRealProtectedBinaryPagedSourceWithoutIdentityCacheWrites(t *
 			}
 			defer clear(body)
 			dir := t.TempDir()
-			if err := os.Chmod(dir, 0o700); err != nil {
-				t.Fatal(err)
+			if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
+				t.Fatal(chmodErr)
 			}
 			path := filepath.Join(dir, "machine.keytab")
-			if err := os.WriteFile(path, body, 0o600); err != nil {
-				t.Fatal(err)
+			if writeFileErr := os.WriteFile(path, body, 0o600); writeFileErr != nil {
+				t.Fatal(writeFileErr)
 			}
 			var pages atomic.Int32
 			server := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
@@ -88,9 +88,9 @@ func TestCertificateRealProtectedBinaryPagedSourceWithoutIdentityCacheWrites(t *
 				if !binary {
 					t.Error("missing explicit binary transfer")
 				}
-				control, err := ldap.DecodeControl(packet.Children[2].Children[0])
-				if err != nil {
-					t.Error(err)
+				control, decodeControlErr := ldap.DecodeControl(packet.Children[2].Children[0])
+				if decodeControlErr != nil {
+					t.Error(decodeControlErr)
 					return nil
 				}
 				paging, ok := control.(*ldap.ControlPaging)
@@ -100,9 +100,9 @@ func TestCertificateRealProtectedBinaryPagedSourceWithoutIdentityCacheWrites(t *
 				}
 				offset := 0
 				if len(paging.Cookie) > 0 {
-					offset, err = strconv.Atoi(string(paging.Cookie))
-					if err != nil {
-						t.Error(err)
+					offset, decodeControlErr = strconv.Atoi(string(paging.Cookie))
+					if decodeControlErr != nil {
+						t.Error(decodeControlErr)
 						return nil
 					}
 				}

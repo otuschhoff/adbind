@@ -105,14 +105,14 @@ func NewCompiler(cfg *config.Config, verifier CredentialsVerifier, protectedPath
 		if resource == "" {
 			continue
 		}
-		resource, err := filepath.Abs(resource)
-		if err != nil {
-			return nil, &operationError{"resolve protected resource path", err}
+		resolvedResource, absErr := filepath.Abs(resource)
+		if absErr != nil {
+			return nil, &operationError{"resolve protected resource path", absErr}
 		}
-		if !canonicalAbsolute(resource) {
+		if !canonicalAbsolute(resolvedResource) {
 			return nil, errors.New("protected resource must be a canonical absolute non-root path of at most 4096 bytes")
 		}
-		c.protected[i] = resource
+		c.protected[i] = resolvedResource
 	}
 	body, err := json.Marshal(struct {
 		Policy    config.EffectiveAutomountSync
@@ -357,9 +357,9 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 	if snapshot.BaseDN != c.policy.BaseDN || snapshot.Schema != c.policy.Schema || snapshot.MasterMap != c.policy.MasterMap {
 		return nil, sourceFailure(snapshot.BaseDN, ErrScope)
 	}
-	snapshot, err := c.validatedSnapshot(ctx, snapshot)
-	if err != nil {
-		return nil, err
+	snapshot, compileErr := c.validatedSnapshot(ctx, snapshot)
+	if compileErr != nil {
+		return nil, compileErr
 	}
 	names, dns := make(map[string]int), make(map[string]int)
 	master := -1
@@ -515,9 +515,9 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 	}
 	copy(result.Hash[:], h.Sum(nil))
 	result.compiler = c
-	result.seal, err = compilationSeal(ctx, result)
-	if err != nil {
-		return nil, err
+	result.seal, compileErr = compilationSeal(ctx, result)
+	if compileErr != nil {
+		return nil, compileErr
 	}
 	return result, nil
 }

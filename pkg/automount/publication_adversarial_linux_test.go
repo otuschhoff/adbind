@@ -97,7 +97,7 @@ func TestPublisherLateForeignAdditionPreserved(t *testing.T) {
 		}
 		return nil
 	}
-	if err := tx.Apply(t.Context()); err == nil {
+	if applyErr := tx.Apply(t.Context()); applyErr == nil {
 		t.Fatal("identical unowned raced file adopted")
 	}
 	actual, err := os.ReadFile(p.physical(p.paths.units) + "/srv-team.mount")
@@ -123,19 +123,19 @@ func TestPublisherLostJournalAndGenesisManifest(t *testing.T) {
 				t.Fatal(err)
 			}
 			if kind == "journal" {
-				if err := os.Remove(p.physical(p.paths.state) + "/pending.json"); err != nil {
-					t.Fatal(err)
+				if removeErr := os.Remove(p.physical(p.paths.state) + "/pending.json"); removeErr != nil {
+					t.Fatal(removeErr)
 				}
-				if _, err := p.Recover(t.Context()); !errors.Is(err, ErrRecoveryRequired) {
-					t.Fatal("lost pending state silently accepted", err)
+				if _, recoverErr := p.Recover(t.Context()); !errors.Is(recoverErr, ErrRecoveryRequired) {
+					t.Fatal("lost pending state silently accepted", recoverErr)
 				}
-				if _, err := p.State(t.Context()); !errors.Is(err, ErrRecoveryRequired) {
-					t.Fatal("lost pending state silently reported", err)
+				if _, stateErr := p.State(t.Context()); !errors.Is(stateErr, ErrRecoveryRequired) {
+					t.Fatal("lost pending state silently reported", stateErr)
 				}
 				return
 			}
-			if err := tx.Apply(t.Context()); err != nil {
-				t.Fatal(err)
+			if applyErr := tx.Apply(t.Context()); applyErr != nil {
+				t.Fatal(applyErr)
 			}
 			point := "before:rename:manifest.json"
 			name := "manifest.json"
@@ -154,7 +154,7 @@ func TestPublisherLostJournalAndGenesisManifest(t *testing.T) {
 				}
 				return nil
 			}
-			if err := tx.Commit(t.Context()); err == nil {
+			if commitErr := tx.Commit(t.Context()); commitErr == nil {
 				t.Fatal("private edit at commit boundary accepted")
 			}
 			body, err := os.ReadFile(p.physical(p.paths.state) + "/" + name)
@@ -307,15 +307,15 @@ func TestPublisherAtomicReplacementRacePreservesExternalBytes(t *testing.T) {
 		if !changed && point == "before:rename-install:srv-team.mount" {
 			changed = true
 			file := p.physical(p.paths.units) + "/srv-team.mount"
-			if err := os.WriteFile(file+".external", foreign, 0o644); err != nil {
-				return err
+			if writeFileErr := os.WriteFile(file+".external", foreign, 0o644); writeFileErr != nil {
+				return writeFileErr
 			}
 			return os.Rename(file+".external", file)
 		}
 		return nil
 	}
-	if err := tx.Apply(t.Context()); err == nil || !errors.Is(err, ErrOwnership) {
-		t.Fatal("administrative replacement race was not detected", err)
+	if ownershipErr := tx.Apply(t.Context()); ownershipErr == nil || !errors.Is(ownershipErr, ErrOwnership) {
+		t.Fatal("administrative replacement race was not detected", ownershipErr)
 	}
 	body, err := os.ReadFile(p.physical(p.paths.units) + "/srv-team.mount")
 	if err != nil || !bytes.Equal(body, foreign) {

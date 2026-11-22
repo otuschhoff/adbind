@@ -105,78 +105,78 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 	if err := adapter.RequireConfidentiality(); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	listener, setupErr := net.Listen("tcp4", "127.0.0.1:0")
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	defer listener.Close()
 	serverDone := make(chan error, 1)
 	var captured bytes.Buffer
 	var captureMu sync.Mutex
 	go func() {
-		raw, err := listener.Accept()
-		if err != nil {
-			serverDone <- err
+		raw, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			serverDone <- acceptErr
 			return
 		}
 		defer raw.Close()
 		raw.SetDeadline(time.Now().Add(5 * time.Second))
-		err = func() error {
-			request, err := ber.ReadPacket(raw)
-			if err != nil {
-				return err
+		acceptErr = func() error {
+			request, readPacketErr := ber.ReadPacket(raw)
+			if readPacketErr != nil {
+				return readPacketErr
 			}
 			var ap spnego.KRB5Token
-			if err := ap.Unmarshal(request.Children[1].Children[2].Children[1].Data.Bytes()); err != nil {
-				return err
+			if unmarshalErr := ap.Unmarshal(request.Children[1].Children[2].Children[1].Data.Bytes()); unmarshalErr != nil {
+				return unmarshalErr
 			}
-			if err := ap.APReq.DecryptAuthenticator(key); err != nil {
-				return err
+			if decryptAuthenticatorErr := ap.APReq.DecryptAuthenticator(key); decryptAuthenticatorErr != nil {
+				return decryptAuthenticatorErr
 			}
 			auth := ap.APReq.Authenticator
 			if len(auth.Cksum.Checksum) < 24 || binary.LittleEndian.Uint32(auth.Cksum.Checksum[20:24])&uint32(krb5gssapi.ContextFlagConf) == 0 {
 				return fmt.Errorf("AP-REQ did not request confidentiality")
 			}
 			subkey := types.EncryptionKey{KeyType: 17, KeyValue: bytes.Repeat([]byte{21}, 16)}
-			reply, err := messages.NewAPRepFromAuthenticator(auth, key, subkey, 23)
-			if err != nil {
-				return err
+			reply, readPacketErr := messages.NewAPRepFromAuthenticator(auth, key, subkey, 23)
+			if readPacketErr != nil {
+				return readPacketErr
 			}
 			replyToken := spnego.NewKRB5TokenAPREP(reply, false)
-			token, err := replyToken.Marshal()
-			if err != nil {
-				return err
+			token, readPacketErr := replyToken.Marshal()
+			if readPacketErr != nil {
+				return readPacketErr
 			}
-			if _, err := raw.Write(wireResult(1, 14, token, ldap.ApplicationBindResponse, nil)); err != nil {
-				return err
+			if _, writeErr := raw.Write(wireResult(1, 14, token, ldap.ApplicationBindResponse, nil)); writeErr != nil {
+				return writeErr
 			}
-			if _, err := ber.ReadPacket(raw); err != nil {
-				return err
+			if _, readBindRequestErr := ber.ReadPacket(raw); readBindRequestErr != nil {
+				return readBindRequestErr
 			}
 			offer := testSASLOffer(t, subkey, 5, 23, []byte{7, 0, 0, 128}, 12)
-			if _, err := raw.Write(wireResult(2, 14, offer, ldap.ApplicationBindResponse, nil)); err != nil {
-				return err
+			if _, writeOfferErr := raw.Write(wireResult(2, 14, offer, ldap.ApplicationBindResponse, nil)); writeOfferErr != nil {
+				return writeOfferErr
 			}
-			selection, err := ber.ReadPacket(raw)
-			if err != nil {
-				return err
+			selection, readPacketErr := ber.ReadPacket(raw)
+			if readPacketErr != nil {
+				return readPacketErr
 			}
 			var selected krb5gssapi.WrapToken
-			if err := selected.Unmarshal(selection.Children[1].Children[2].Children[1].Data.Bytes(), false); err != nil || !bytes.Equal(selected.Payload, []byte{4, 16, 0, 0}) {
-				return fmt.Errorf("invalid confidentiality selection: %v", err)
+			if unmarshalSelectionErr := selected.Unmarshal(selection.Children[1].Children[2].Children[1].Data.Bytes(), false); unmarshalSelectionErr != nil || !bytes.Equal(selected.Payload, []byte{4, 16, 0, 0}) {
+				return fmt.Errorf("invalid confidentiality selection: %v", unmarshalSelectionErr)
 			}
-			context, err := krb5gssapi.NewSecurityContext(subkey, false, 24, uint64(auth.SeqNumber)+1, true)
-			if err != nil {
-				return err
+			context, readPacketErr := krb5gssapi.NewSecurityContext(subkey, false, 24, uint64(auth.SeqNumber)+1, true)
+			if readPacketErr != nil {
+				return readPacketErr
 			}
-			if _, err := raw.Write(wireResult(3, 0, nil, ldap.ApplicationBindResponse, nil)); err != nil {
-				return err
+			if _, writeBindResultErr := raw.Write(wireResult(3, 0, nil, ldap.ApplicationBindResponse, nil)); writeBindResultErr != nil {
+				return writeBindResultErr
 			}
 			reader := &serverSealedReader{raw: raw, context: context}
 			for count := 0; count < 7; count++ {
-				request, err := ber.ReadPacket(reader)
-				if err != nil {
-					return err
+				request, readSealedRequestErr := ber.ReadPacket(reader)
+				if readSealedRequestErr != nil {
+					return readSealedRequestErr
 				}
 				cookie := []byte{}
 				if count == 0 {
@@ -185,9 +185,9 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 				done := wireResult(request.Children[0].Value.(int64), 0, nil, ldap.ApplicationSearchResultDone, cookie)
 				// Split LDAP BER across sealed records and fragment record headers.
 				for _, part := range [][]byte{done[:3], done[3:]} {
-					encoded, err := context.Wrap(part, true)
-					if err != nil {
-						return err
+					encoded, wrapErr := context.Wrap(part, true)
+					if wrapErr != nil {
+						return wrapErr
 					}
 					header := make([]byte, 4)
 					binary.BigEndian.PutUint32(header, uint32(len(encoded)))
@@ -207,11 +207,11 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 			}
 			return nil
 		}()
-		serverDone <- err
+		serverDone <- acceptErr
 	}()
-	conn, _, err := ldaptransport.DialSealed(context.Background(), "ldap://dc.example.test:389", nil, sealedWireDialer{listener.Addr().String()}, nil, ldaptransport.SealedBind{Client: adapter, SPN: "ldap/dc.example.test@EXAMPLE.TEST"})
-	if err != nil {
-		t.Fatal(err)
+	conn, _, setupErr := ldaptransport.DialSealed(context.Background(), "ldap://dc.example.test:389", nil, sealedWireDialer{listener.Addr().String()}, nil, ldaptransport.SealedBind{Client: adapter, SPN: "ldap/dc.example.test@EXAMPLE.TEST"})
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	defer conn.Close()
 	request := ldap.NewSearchRequest("DC=example,DC=test", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 2, false, "(cn="+string(bytes.Repeat([]byte("private-marker-"), 30))+")", []string{"cn"}, nil)

@@ -54,14 +54,14 @@ func TestForegroundFailureAndCancellationReleaseResources(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := runPlatformCheck(cancelled, state, cfg, io.Discard); !errors.Is(err, context.Canceled) {
-		t.Fatal("pre-cancelled startup was accepted", err)
+	if runPlatformCheckErr := runPlatformCheck(cancelled, state, cfg, io.Discard); !errors.Is(runPlatformCheckErr, context.Canceled) {
+		t.Fatal("pre-cancelled startup was accepted", runPlatformCheckErr)
 	}
-	if _, err := os.Stat(state); !os.IsNotExist(err) {
-		t.Fatal("pre-cancelled startup created state", err)
+	if _, statErr := os.Stat(state); !os.IsNotExist(statErr) {
+		t.Fatal("pre-cancelled startup created state", statErr)
 	}
-	if err := runPlatformCheck(context.Background(), state, cfg, failingWriter{}); err == nil || !strings.Contains(err.Error(), "synthetic output failure") {
-		t.Fatal("output failure ignored", err)
+	if runPlatformCheckErr := runPlatformCheck(context.Background(), state, cfg, failingWriter{}); runPlatformCheckErr == nil || !strings.Contains(runPlatformCheckErr.Error(), "synthetic output failure") {
+		t.Fatal("output failure ignored", runPlatformCheckErr)
 	}
 	owner, err := windowsplatform.OpenState(state)
 	if err != nil {
@@ -104,33 +104,33 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	child.Env = append(os.Environ(), "ADBIND_W02_HELPER=1", "ADBIND_W02_CONFIG="+path, "ADBIND_W02_STATE="+state)
 	child.Stdout, child.Stderr = file, file
 	child.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
+	if childStartErr := child.Start(); childStartErr != nil {
+		t.Fatal(childStartErr)
 	}
 	done := make(chan error, 1)
 	go func() { done <- child.Wait() }()
 	finished := false
 	defer func() {
 		if !finished {
-			if err := child.Process.Kill(); err != nil {
-				t.Error(err)
+			if processKillErr := child.Process.Kill(); processKillErr != nil {
+				t.Error(processKillErr)
 			}
 			<-done
 		}
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		body, err := os.ReadFile(output)
-		if err != nil {
-			t.Fatal(err)
+		body, readFileErr := os.ReadFile(output)
+		if readFileErr != nil {
+			t.Fatal(readFileErr)
 		}
 		if bytes.Contains(body, []byte("readiness=unavailable")) {
 			break
 		}
 		select {
-		case err := <-done:
+		case doneErr := <-done:
 			finished = true
-			t.Fatalf("foreground exited before readiness metadata: %v: %s", err, body)
+			t.Fatalf("foreground exited before readiness metadata: %v: %s", doneErr, body)
 		default:
 		}
 		if time.Now().After(deadline) {
@@ -149,10 +149,10 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	started := time.Now()
 	signalForegroundCtrlC(t, child.Process.Pid)
 	select {
-	case err := <-done:
+	case doneErr := <-done:
 		finished = true
-		if err != nil {
-			t.Fatal("foreground Ctrl+C failed", err)
+		if doneErr != nil {
+			t.Fatal("foreground Ctrl+C failed", doneErr)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("foreground Ctrl+C exceeded 5s")
@@ -162,8 +162,8 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	if err != nil {
 		t.Fatal("Ctrl+C leaked state/instance handles", err)
 	}
-	if err := owner.Close(); err != nil {
-		t.Fatal(err)
+	if ownerCloseErr := owner.Close(); ownerCloseErr != nil {
+		t.Fatal(ownerCloseErr)
 	}
 	body, err = os.ReadFile(output)
 	if err != nil || !bytes.Contains(body, []byte("state handles released")) {

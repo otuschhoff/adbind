@@ -54,12 +54,12 @@ func TestJoinDefaultsAndMachinePrincipal(t *testing.T) {
 	object := Identity{KVNO: 2}
 	data := fixtureKeytab(p, object)
 	defer clear(data)
-	if err := validateCandidate(p, object, data); err != nil {
-		t.Fatal("underscored principal not usable by provisioning", err)
+	if validateCandidateErr := validateCandidate(p, object, data); validateCandidateErr != nil {
+		t.Fatal("underscored principal not usable by provisioning", validateCandidateErr)
 	}
 	k := keytab.New()
-	if err := k.Unmarshal(data); err != nil {
-		t.Fatal(err)
+	if unmarshalKeytabErr := k.Unmarshal(data); unmarshalKeytabErr != nil {
+		t.Fatal(unmarshalKeytabErr)
 	}
 	defer func() {
 		for _, entry := range k.Entries {

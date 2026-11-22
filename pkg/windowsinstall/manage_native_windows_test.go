@@ -67,10 +67,10 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := windows.SetNamedSecurityInfo(*w15Keytab, windows.SE_FILE_OBJECT,
+	if setSecurityErr := windows.SetNamedSecurityInfo(*w15Keytab, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		ownerSID, nil, acl, nil); err != nil {
-		t.Fatal("secure temporary source", err)
+		ownerSID, nil, acl, nil); setSecurityErr != nil {
+		t.Fatal("secure temporary source", setSecurityErr)
 	}
 	source, err := netutil.ReadPrivateFile(*w15Keytab, 1<<20)
 	if err != nil {
@@ -84,14 +84,14 @@ func TestW15NativeCommandSequence(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := filepath.Join(t.TempDir(), "private")
-	if err := windowsplatform.PreparePrivateDirectory(root); err != nil {
-		t.Fatal(err)
+	if prepareDirectoryErr := windowsplatform.PreparePrivateDirectory(root); prepareDirectoryErr != nil {
+		t.Fatal(prepareDirectoryErr)
 	}
 	cfg := filepath.Join(root, "source.yaml")
 	body := "runtime: {profile: windows_proxy}\ndomain: {dns_domain: " + *w15Domain +
 		"}\nldap: {use_tls: false, protection: gss_seal}\nlisteners:\n  dns: {port: 11553}\n  kerberos: {port: 11588}\n  ldap: {port: 11389}\nlogging:\n  file: {enabled: true}\n"
-	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
+	if writeConfigErr := os.WriteFile(cfg, []byte(body), 0o600); writeConfigErr != nil {
+		t.Fatal(writeConfigErr)
 	}
 	run := func(wantExit int, args ...string) []byte {
 		t.Helper()
@@ -100,12 +100,12 @@ func TestW15NativeCommandSequence(t *testing.T) {
 		cmd := exec.CommandContext(ctx, *w15Control, append([]string{"service"}, args...)...)
 		var out, diagnostics bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &diagnostics
-		err := cmd.Run()
+		runCommandErr := cmd.Run()
 		exit := 0
-		if err != nil {
+		if runCommandErr != nil {
 			var failure *exec.ExitError
-			if !errors.As(err, &failure) {
-				t.Fatal("execute qualifier command", err)
+			if !errors.As(runCommandErr, &failure) {
+				t.Fatal("execute qualifier command", runCommandErr)
 			}
 			exit = failure.ExitCode()
 		}
@@ -117,8 +117,8 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	decode := func(data []byte) ServiceView {
 		t.Helper()
 		var view ServiceView
-		if err := json.Unmarshal(data, &view); err != nil || view.SchemaVersion != 1 || view.Name != name {
-			t.Fatal("command did not output the expected schema", err)
+		if decodeViewErr := json.Unmarshal(data, &view); decodeViewErr != nil || view.SchemaVersion != 1 || view.Name != name {
+			t.Fatal("command did not output the expected schema", decodeViewErr)
 		}
 		return view
 	}
@@ -127,10 +127,10 @@ func TestW15NativeCommandSequence(t *testing.T) {
 		t.Fatal("not-installed state", missing)
 	}
 	var enabled Result
-	if err := json.Unmarshal(run(0, "enable", "--name", name, "--config", cfg, "--binary", *w15Binary,
-		"--keytab", *w15Keytab, "--require-ready", "--json"), &enabled); err != nil ||
+	if decodeEnabledErr := json.Unmarshal(run(0, "enable", "--name", name, "--config", cfg, "--binary", *w15Binary,
+		"--keytab", *w15Keytab, "--require-ready", "--json"), &enabled); decodeEnabledErr != nil ||
 		enabled.Status == nil || enabled.Status.Readiness != "ready" {
-		t.Fatal("initial enable", err)
+		t.Fatal("initial enable", decodeEnabledErr)
 	}
 	initial := decode(run(0, "show", "--name", name, "--json"))
 	if initial.Settings == nil || initial.Keytab == nil || initial.Keytab.State != "valid-aes" ||
@@ -159,9 +159,9 @@ func TestW15NativeCommandSequence(t *testing.T) {
 		paths.Config, paths.Keytab, filepath.Join(paths.DataDir, "installation.json"),
 		filepath.Join(filepath.Dir(paths.Keytab), "ldap-server.crt"), filepath.Join(filepath.Dir(paths.Keytab), "ldap-server.key"),
 	} {
-		data, err := reader.readManaged(path, false)
-		if err != nil {
-			t.Fatal(err)
+		data, readManagedErr := reader.readManaged(path, false)
+		if readManagedErr != nil {
+			t.Fatal(readManagedErr)
 		}
 		before[path] = digest(data)
 		clear(data)
@@ -179,8 +179,8 @@ func TestW15NativeCommandSequence(t *testing.T) {
 		t.Fatal("create isolated unrelated ownership fixture", err)
 	}
 	t.Cleanup(func() {
-		if err := errors.Join(unrelated.Delete(), unrelated.Close()); err != nil {
-			t.Error("cleanup unrelated fixture", err)
+		if deleteAndCloseErr := errors.Join(unrelated.Delete(), unrelated.Close()); deleteAndCloseErr != nil {
+			t.Error("cleanup unrelated fixture", deleteAndCloseErr)
 		}
 	})
 	beforeUnrelated, err := unrelated.Config()
@@ -217,8 +217,8 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	}
 	decode(run(2, "status", "--name", name, "--json", "--require-ready", "--timeout", "2s"))
 	run(1, "restart", "--name", name, "--require-ready", "--timeout", "5s", "--json")
-	if err := held.Close(); err != nil {
-		t.Fatal(err)
+	if closeHeldErr := held.Close(); closeHeldErr != nil {
+		t.Fatal(closeHeldErr)
 	}
 	decode(run(0, "restart", "--name", name, "--require-ready", "--json"))
 	disabled := decode(run(0, "disable", "--name", name, "--json"))
@@ -226,9 +226,9 @@ func TestW15NativeCommandSequence(t *testing.T) {
 		t.Fatal("disable removed installation or retained startup", disabled)
 	}
 	for path, expected := range before {
-		data, err := reader.readManaged(path, false)
-		if err != nil {
-			t.Fatal("disable removed a managed input", path, err)
+		data, readManagedErr := reader.readManaged(path, false)
+		if readManagedErr != nil {
+			t.Fatal("disable removed a managed input", path, readManagedErr)
 		}
 		actual := digest(data)
 		clear(data)

@@ -70,8 +70,8 @@ func bindQuerySocket(endpoint QueryEndpoint) (listener net.Listener, owned os.Fi
 	defer func() {
 		err = errors.Join(err, file.Close())
 	}()
-	if err := syscall.Bind(fd, &syscall.SockaddrUnix{Name: endpoint.Path}); err != nil {
-		return nil, nil, err
+	if bindErr := syscall.Bind(fd, &syscall.SockaddrUnix{Name: endpoint.Path}); bindErr != nil {
+		return nil, nil, bindErr
 	}
 	owned, err = os.Lstat(endpoint.Path)
 	if err != nil {
@@ -85,18 +85,18 @@ func bindQuerySocket(endpoint QueryEndpoint) (listener net.Listener, owned os.Fi
 		gid = *endpoint.GID
 	}
 	if uid != -1 || gid != -1 {
-		if err := os.Chown(endpoint.Path, uid, gid); err != nil {
-			return nil, owned, err
+		if chownErr := os.Chown(endpoint.Path, uid, gid); chownErr != nil {
+			return nil, owned, chownErr
 		}
 	}
-	if err := os.Chmod(endpoint.Path, endpoint.Mode); err != nil {
-		return nil, owned, err
+	if chmodErr := os.Chmod(endpoint.Path, endpoint.Mode); chmodErr != nil {
+		return nil, owned, chmodErr
 	}
-	if err := validateQuerySocket(endpoint); err != nil {
-		return nil, owned, err
+	if validateQuerySocketErr := validateQuerySocket(endpoint); validateQuerySocketErr != nil {
+		return nil, owned, validateQuerySocketErr
 	}
-	if err := syscall.Listen(fd, endpoint.Limits.MaxConnections); err != nil {
-		return nil, owned, err
+	if listenErr := syscall.Listen(fd, endpoint.Limits.MaxConnections); listenErr != nil {
+		return nil, owned, listenErr
 	}
 	listener, err = net.FileListener(file)
 	if unix, ok := listener.(*net.UnixListener); ok {

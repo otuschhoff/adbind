@@ -138,18 +138,18 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	if cfg.Profile() != config.LinuxWinbindProfile {
 		return nil, config.ErrRuntimeUnsupported
 	}
-	if err := cfg.RequireSupportedRuntime(); err != nil {
-		return nil, err
+	if cfgRequireSupportedRuntimeErr := cfg.RequireSupportedRuntime(); cfgRequireSupportedRuntimeErr != nil {
+		return nil, cfgRequireSupportedRuntimeErr
 	}
-	if err := cfg.Validate(); err != nil {
-		return nil, err
+	if cfgValidateErr := cfg.Validate(); cfgValidateErr != nil {
+		return nil, cfgValidateErr
 	}
 	if cfg.AutomountSyncEnabled() && opts.Automount == nil {
 		check, cancel := context.WithTimeout(ctx, linuxAuthorityTimeout)
-		err := automount.CheckRuntimeAuthority(check)
+		automountCheckRuntimeAuthorityErr := automount.CheckRuntimeAuthority(check)
 		cancel()
-		if err != nil {
-			return nil, err
+		if automountCheckRuntimeAuthorityErr != nil {
+			return nil, automountCheckRuntimeAuthorityErr
 		}
 	}
 	settings, err := cfg.EffectiveLinuxSettings()
@@ -164,8 +164,8 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			return nil, errors.New("InfoPipe server is qualified only on Linux amd64")
 		}
 	}
-	if err := validateLinuxHostListeners(cfg, settings); err != nil {
-		return nil, err
+	if validateLinuxHostListenersErr := validateLinuxHostListeners(cfg, settings); validateLinuxHostListenersErr != nil {
+		return nil, validateLinuxHostListenersErr
 	}
 	engine := &linuxEngine{
 		cfg: cfg.Snapshot(), settings: settings, state: opts.StateDirectory,
@@ -223,19 +223,19 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		return nil, errors.New("persistent cache is already owned by another runtime")
 	}
 	cacheDirectory := filepath.Join(engine.state, "db")
-	if err := privateLinuxDirectory(cacheDirectory); err != nil {
-		return nil, err
+	if privateLinuxDirectoryErr := privateLinuxDirectory(cacheDirectory); privateLinuxDirectoryErr != nil {
+		return nil, privateLinuxDirectoryErr
 	}
-	if _, err := os.Lstat(filepath.Join(cacheDirectory, "adbind.db")); err == nil {
-		file, err := netutil.OpenPrivateInput(filepath.Join(cacheDirectory, "adbind.db"))
-		if err != nil {
-			return nil, err
+	if _, lstatErr := os.Lstat(filepath.Join(cacheDirectory, "adbind.db")); lstatErr == nil {
+		file, netutilOpenPrivateInputErr := netutil.OpenPrivateInput(filepath.Join(cacheDirectory, "adbind.db"))
+		if netutilOpenPrivateInputErr != nil {
+			return nil, netutilOpenPrivateInputErr
 		}
-		if err := file.Close(); err != nil {
-			return nil, err
+		if fileCloseErr := file.Close(); fileCloseErr != nil {
+			return nil, fileCloseErr
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	} else if !errors.Is(lstatErr, os.ErrNotExist) {
+		return nil, lstatErr
 	}
 	engine.store, err = persist.InitializeGlobal(cacheDirectory)
 	if err != nil {
@@ -246,11 +246,11 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	if err != nil {
 		return nil, err
 	}
-	if err := ldapcache.ConfigurePolicy(cachePolicy); err != nil {
-		return nil, err
+	if ldapcacheConfigurePolicyErr := ldapcache.ConfigurePolicy(cachePolicy); ldapcacheConfigurePolicyErr != nil {
+		return nil, ldapcacheConfigurePolicyErr
 	}
-	if err := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); err != nil {
-		return nil, err
+	if dnsConfigureCacheLimitsErr := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); dnsConfigureCacheLimitsErr != nil {
+		return nil, dnsConfigureCacheLimitsErr
 	}
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
 		PrimaryDomain:        cfg.Domain.DNSDomain,
@@ -258,20 +258,20 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 	})
 	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
-	if err := dcrouter.RestoreStateFromPersist(); err != nil {
-		return nil, fmt.Errorf("restore instance topology: %w", err)
+	if dcrouterRestoreStateFromPersistErr := dcrouter.RestoreStateFromPersist(); dcrouterRestoreStateFromPersistErr != nil {
+		return nil, fmt.Errorf("restore instance topology: %w", dcrouterRestoreStateFromPersistErr)
 	}
 	if opts.FlushLDAP {
-		if err := ldapcache.FlushAll(); err != nil {
-			return nil, err
+		if ldapcacheFlushAllErr := ldapcache.FlushAll(); ldapcacheFlushAllErr != nil {
+			return nil, ldapcacheFlushAllErr
 		}
-		if err := engine.store.DeletePrefix("domain:idx:"); err != nil {
-			return nil, err
+		if storeDeletePrefixErr := engine.store.DeletePrefix("domain:idx:"); storeDeletePrefixErr != nil {
+			return nil, storeDeletePrefixErr
 		}
 	}
 	if opts.FlushDNS {
-		if err := dns.FlushPersistentCaches(engine.store); err != nil {
-			return nil, err
+		if dnsFlushPersistentCachesErr := dns.FlushPersistentCaches(engine.store); dnsFlushPersistentCachesErr != nil {
+			return nil, dnsFlushPersistentCachesErr
 		}
 	}
 	if cfg.HostIntegration.Enabled() {
@@ -286,16 +286,16 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		if initial {
 			return engine.pendingGeneration(next)
 		}
-		candidate, err := prepare(ctx, next)
-		if err != nil {
-			return candidate, err
+		candidate, prepareErr := prepare(ctx, next)
+		if prepareErr != nil {
+			return candidate, prepareErr
 		}
 		commit := candidate.Commit
 		revision := engine.manager.Status().Generation + 1
 		candidate.Commit = func(ctx context.Context) error {
 			if commit != nil {
-				if err := commit(ctx); err != nil {
-					return err
+				if commitErr := commit(ctx); commitErr != nil {
+					return commitErr
 				}
 			}
 			return engine.logger.SetGeneration(revision)
@@ -336,12 +336,12 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	if err != nil {
 		return nil, err
 	}
-	if err := cfg.ValidateReload(inputs.Config); err != nil {
-		return nil, err
+	if cfgValidateReloadErr := cfg.ValidateReload(inputs.Config); cfgValidateReloadErr != nil {
+		return nil, cfgValidateReloadErr
 	}
 	pending := reconfigure.Snapshot{Config: cfg.Snapshot(), RestartFingerprint: inputs.RestartFingerprint}
-	if err := engine.manager.Reload(engine.ctx, func(context.Context) (reconfigure.Snapshot, error) { return pending, nil }, false); err != nil {
-		return nil, err
+	if managerReloadErr := engine.manager.Reload(engine.ctx, func(context.Context) (reconfigure.Snapshot, error) { return pending, nil }, false); managerReloadErr != nil {
+		return nil, managerReloadErr
 	}
 	initial = false
 	if settings.WinbindEnabled {
@@ -351,8 +351,8 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		}
 		engine.winbind.SetDebugSocketSetup(opts.DebugSocket)
 		engine.winbind.SetDebugSocketRequests(opts.DebugRequests)
-		if err := engine.winbind.SetRecordSocketDir(opts.RecordSocketDirectory); err != nil {
-			return nil, err
+		if winbindSetRecordSocketDirErr := engine.winbind.SetRecordSocketDir(opts.RecordSocketDirectory); winbindSetRecordSocketDirErr != nil {
+			return nil, winbindSetRecordSocketDirErr
 		}
 	}
 	var endpoints []server.QueryEndpoint
@@ -367,111 +367,111 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		if endpoint.Legacy {
 			adapter = engine.winbind.QueryAdapter()
 		} else if endpoint.Kind == "sssd-sudo" {
-			responder, err := sssdsudo.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
-			if err != nil {
-				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			responder, sssdsudoNewErr := sssdsudo.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+			if sssdsudoNewErr != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, sssdsudoNewErr)
 			}
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
-			capabilities, err = sssdsudo.Capabilities(endpoint.Profile)
-			if err != nil {
-				return nil, err
+			capabilities, sssdsudoNewErr = sssdsudo.Capabilities(endpoint.Profile)
+			if sssdsudoNewErr != nil {
+				return nil, sssdsudoNewErr
 			}
-			access, err = settings.QueryAccess.Policy(queryaccess.Sudo)
-			if err != nil {
-				return nil, err
+			access, sssdsudoNewErr = settings.QueryAccess.Policy(queryaccess.Sudo)
+			if sssdsudoNewErr != nil {
+				return nil, sssdsudoNewErr
 			}
 		} else if endpoint.Kind == "sssd-ssh" {
-			responder, err := sssdssh.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
-			if err != nil {
-				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			responder, sssdsshNewErr := sssdssh.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+			if sssdsshNewErr != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, sssdsshNewErr)
 			}
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
-			capabilities, err = sssdssh.Capabilities(endpoint.Profile, endpoint.SSHUsers, endpoint.SSHHosts)
-			if err != nil {
-				return nil, err
+			capabilities, sssdsshNewErr = sssdssh.Capabilities(endpoint.Profile, endpoint.SSHUsers, endpoint.SSHHosts)
+			if sssdsshNewErr != nil {
+				return nil, sssdsshNewErr
 			}
-			access, err = settings.QueryAccess.Policy(queryaccess.SSH)
-			if err != nil {
-				return nil, err
+			access, sssdsshNewErr = settings.QueryAccess.Policy(queryaccess.SSH)
+			if sssdsshNewErr != nil {
+				return nil, sssdsshNewErr
 			}
 		} else if endpoint.Kind == "sssd-autofs" {
-			responder, err := sssdautofs.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
-			if err != nil {
-				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			responder, sssdautofsNewErr := sssdautofs.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+			if sssdautofsNewErr != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, sssdautofsNewErr)
 			}
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
-			capabilities, err = sssdautofs.Capabilities(endpoint.Profile)
-			if err != nil {
-				return nil, err
+			capabilities, sssdautofsNewErr = sssdautofs.Capabilities(endpoint.Profile)
+			if sssdautofsNewErr != nil {
+				return nil, sssdautofsNewErr
 			}
 		} else if endpoint.Kind == "userdb" {
 			options := userdbquery.Options{Service: endpoint.Service, Enumeration: enumeration}
-			responder, err := userdbquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
-			if err != nil {
-				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			responder, userdbqueryNewWithOptionsErr := userdbquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
+			if userdbqueryNewWithOptionsErr != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, userdbqueryNewWithOptionsErr)
 			}
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
-			capabilities, err = userdbquery.OptionsCapabilities(endpoint.Profile, options)
-			if err != nil {
-				return nil, err
+			capabilities, userdbqueryNewWithOptionsErr = userdbquery.OptionsCapabilities(endpoint.Profile, options)
+			if userdbqueryNewWithOptionsErr != nil {
+				return nil, userdbqueryNewWithOptionsErr
 			}
 		} else if endpoint.Kind == "nslcd" {
 			options := nslcdquery.Options{
 				Enumeration: enumeration, Netgroups: endpoint.Netgroups,
 				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks,
 			}
-			responder, err := nslcdquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
-			if err != nil {
-				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			responder, nslcdqueryNewWithOptionsErr := nslcdquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
+			if nslcdqueryNewWithOptionsErr != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, nslcdqueryNewWithOptionsErr)
 			}
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
-			capabilities, err = nslcdquery.OptionsCapabilities(endpoint.Profile, options)
-			if err != nil {
-				return nil, err
+			capabilities, nslcdqueryNewWithOptionsErr = nslcdquery.OptionsCapabilities(endpoint.Profile, options)
+			if nslcdqueryNewWithOptionsErr != nil {
+				return nil, nslcdqueryNewWithOptionsErr
 			}
 		} else if endpoint.Kind == "sssd-nss" {
 			options := sssdquery.Options{
 				Enumeration: enumeration, Netgroups: endpoint.Netgroups,
 				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks, SubIDs: endpoint.SubIDs, Certificates: endpoint.Certificates,
 			}
-			responder, err := sssdquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
-			if err != nil {
-				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			responder, sssdqueryNewWithOptionsErr := sssdquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
+			if sssdqueryNewWithOptionsErr != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, sssdqueryNewWithOptionsErr)
 			}
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
-			capabilities, err = sssdquery.OptionsCapabilities(endpoint.Profile, options)
-			if err != nil {
-				return nil, err
+			capabilities, sssdqueryNewWithOptionsErr = sssdquery.OptionsCapabilities(endpoint.Profile, options)
+			if sssdqueryNewWithOptionsErr != nil {
+				return nil, sssdqueryNewWithOptionsErr
 			}
 		} else {
 			options := winbindquery.Options{Enumeration: enumeration}
 			if endpoint.WINS {
-				policy, err := cfg.EffectiveQueryWINS()
-				if err != nil {
-					return nil, err
+				policy, winsParseConfigErr := cfg.EffectiveQueryWINS()
+				if winsParseConfigErr != nil {
+					return nil, winsParseConfigErr
 				}
-				provider, err := wins.ParseConfig(policy.Server, policy.AllowedReverseNetworks)
-				if err != nil {
-					return nil, err
+				provider, winsParseConfigErr := wins.ParseConfig(policy.Server, policy.AllowedReverseNetworks)
+				if winsParseConfigErr != nil {
+					return nil, winsParseConfigErr
 				}
-				options.WINS, err = wins.New(provider)
-				if err != nil {
-					return nil, err
+				options.WINS, winsParseConfigErr = wins.New(provider)
+				if winsParseConfigErr != nil {
+					return nil, winsParseConfigErr
 				}
 			}
-			responder, err := winbindquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
-			if err != nil {
-				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			responder, winbindqueryNewWithOptionsErr := winbindquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
+			if winbindqueryNewWithOptionsErr != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, winbindqueryNewWithOptionsErr)
 			}
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
-			capabilities, err = winbindquery.OptionsCapabilities(endpoint.Profile, options)
-			if err != nil {
-				return nil, err
+			capabilities, winbindqueryNewWithOptionsErr = winbindquery.OptionsCapabilities(endpoint.Profile, options)
+			if winbindqueryNewWithOptionsErr != nil {
+				return nil, winbindqueryNewWithOptionsErr
 			}
 		}
-		mode, err := strconv.ParseUint(endpoint.Mode, 8, 12)
-		if err != nil {
-			return nil, err
+		mode, parseUintErr := strconv.ParseUint(endpoint.Mode, 8, 12)
+		if parseUintErr != nil {
+			return nil, parseUintErr
 		}
 		activationName := endpoint.ActivationName
 		if endpoint.Legacy && engine.activations[endpoint.Name] != nil {
@@ -503,9 +503,9 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		engine.background = append(engine.background, done)
 		go func() {
 			defer close(done)
-			err := engine.queries.Run(engine.ctx)
+			queriesRunErr := engine.queries.Run(engine.ctx)
 			engine.bound.Store(false)
-			engine.socketDone <- err
+			engine.socketDone <- queriesRunErr
 			engine.cancel()
 		}()
 	}

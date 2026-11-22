@@ -110,8 +110,8 @@ func TestPublisherLifecycleNoopCloseAndSourceSwitch(t *testing.T) {
 		t.Fatal("no-op wrote persistent state or units", points)
 	}
 	p.fault = nil
-	if err := p.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := p.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	p, err = openPublisherPaths(t.Context(), deps, paths)
 	if err != nil {
@@ -154,15 +154,15 @@ func TestPublisherReplaceRemoveAndCrashRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := tx.Commit(t.Context()); !errors.Is(err, ErrRecoveryRequired) {
-				t.Fatal("commit before publication succeeded", err)
+			if commitErr := tx.Commit(t.Context()); !errors.Is(commitErr, ErrRecoveryRequired) {
+				t.Fatal("commit before publication succeeded", commitErr)
 			}
-			if err := tx.Apply(t.Context()); err != nil {
-				t.Fatal(err)
+			if applyErr := tx.Apply(t.Context()); applyErr != nil {
+				t.Fatal(applyErr)
 			}
 			// Close never restores units; unfinished work remains journaled.
-			if err := p.Close(); err != nil {
-				t.Fatal(err)
+			if publisherCloseErr := p.Close(); publisherCloseErr != nil {
+				t.Fatal(publisherCloseErr)
 			}
 			p, err = openPublisherPaths(t.Context(), deps, paths)
 			if err != nil {
@@ -268,10 +268,10 @@ func TestPublisherUnownedIdenticalFileAndGuardRechecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := p.physical(p.paths.units) + "/" + g.Files[0].Name
-	if err := os.WriteFile(file, g.Files[0].Data, 0o644); err != nil {
-		t.Fatal(err)
+	if writeFileErr := os.WriteFile(file, g.Files[0].Data, 0o644); writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
-	if err := tx.Apply(t.Context()); err == nil {
+	if applyErr := tx.Apply(t.Context()); applyErr == nil {
 		t.Fatal("identical unowned file adopted after staging")
 	}
 	body, err := os.ReadFile(file)
@@ -322,8 +322,8 @@ func TestPublisherPrivateManifestValidation(t *testing.T) {
 				err = os.WriteFile(file, []byte(`{"Manifest":{},"Manifest":{},"Checksum":[]}`), 0o600)
 			case "checksum":
 				var doc manifestDocument
-				if err := json.Unmarshal(body, &doc); err != nil {
-					t.Fatal(err)
+				if unmarshalErr := json.Unmarshal(body, &doc); unmarshalErr != nil {
+					t.Fatal(unmarshalErr)
 				}
 				doc.Checksum = sha256.Sum256([]byte("wrong"))
 				body, _ = json.Marshal(doc)
@@ -442,7 +442,7 @@ func TestPublisherCredentialRevalidationAndImmutablePlan(t *testing.T) {
 	}
 	copy := *plan
 	copy.Changes.Targets = []string{"/tampered"}
-	if _, err := p.Stage(t.Context(), &copy); err == nil {
+	if _, stageErr := p.Stage(t.Context(), &copy); stageErr == nil {
 		t.Fatal("mutated public plan accepted")
 	}
 	tx, err := p.Stage(t.Context(), plan)
