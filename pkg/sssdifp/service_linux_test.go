@@ -100,7 +100,7 @@ func TestInfoPipeRealBusIdentityPropertiesAndMembership(t *testing.T) {
 	if err := rpc(t, client, userPath("example.test", 20001), properties+".GetAll", Name+".Users.User").Store(&user); err != nil {
 		t.Fatal(err)
 	}
-	if len(user) != len(userFields) || user["uidNumber"].Value() != uint32(20001) || user["name"].Value() != "alice@example.test" || user["domain"].Signature().String() != "o" || !reflect.DeepEqual(user["groups"].Value(), []dbus.ObjectPath{groupPath("example.test", 21001), groupPath("example.test", 21002)}) {
+	if len(user) != len(fieldsFor(object{kind: "user"})) || user["uidNumber"].Value() != uint32(20001) || user["name"].Value() != "alice@example.test" || user["domain"].Signature().String() != "o" || !reflect.DeepEqual(user["groups"].Value(), []dbus.ObjectPath{groupPath("example.test", 21001), groupPath("example.test", 21002)}) {
 		t.Fatal(user)
 	}
 	var users dbus.Variant

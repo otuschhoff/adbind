@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -111,7 +112,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	resp := groupPointReply(groupInfo, normalizedMembers)
 	if h.queries == nil {
-		copy(resp.Data[3992:4000], getGrGidCompatDataTail[:])
+		copy(resp.Data[3992:4000], getGrGidCompatDataTail)
 	}
 
 	logging.Infof("Group found: %s (GID: %d, members: %d)%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
@@ -186,6 +187,10 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 		}, err
 	}
 
+	count, err := wireCount(len(groups))
+	if err != nil {
+		return nil, err
+	}
 	// Build comma-separated list of group names
 	var groupList strings.Builder
 	for i, group := range groups {
@@ -201,8 +206,8 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 		ExtraData:     []byte(groupList.String()),
 	}
 
-	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(groups)))
-	h.listGroupsCacheSet(resp.ExtraData, uint32(len(groups)))
+	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
+	h.listGroupsCacheSet(resp.ExtraData, count)
 
 	logging.Infof("Listed %d groups%s", len(groups), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
@@ -254,7 +259,22 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 		}, err
 	}
 
-	// Pack GIDs into extra data as uint32 array (little-endian)
+	resp, err := packUserGroupIDs(gids)
+	if err != nil {
+		return nil, err
+	}
+	logging.Infof("Found %d groups for user %s: %v%s", len(gids), username, gids, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
+	return resp, nil
+}
+
+func packUserGroupIDs(gids []uint32) (*protocol.WinbinddResponse, error) {
+	count, err := wireCount(len(gids))
+	if err != nil {
+		return nil, err
+	}
+	if len(gids) > math.MaxInt/4 || count > math.MaxUint32/4 {
+		return nil, fmt.Errorf("group ID list exceeds the wire size limit")
+	}
 	extraData := make([]byte, len(gids)*4)
 	for i, gid := range gids {
 		offset := i * 4
@@ -270,13 +290,11 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: structVersion,
 		ExtraData:     extraData,
-		ExtraLen:      uint32(len(extraData)),
+		ExtraLen:      count * 4,
 	}
 
 	// Store count in first 4 bytes of Data as uint32 (little-endian)
-	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(gids)))
-
-	logging.Infof("Found %d groups for user %s: %v%s", len(gids), username, gids, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
+	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
 
 	return resp, nil
 }
@@ -314,6 +332,10 @@ func (h *Handler) enumerateGroups() ([]*ldapclient.GroupInfo, error) {
 }
 
 func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddResponse, error) {
+	count, err := wireCount(len(groups))
+	if err != nil {
+		return nil, err
+	}
 	var records []byte // Preserve nil extra data for an empty snapshot.
 	seen := make(map[uint32]struct{}, len(groups))
 	for _, group := range groups {
@@ -334,7 +356,7 @@ func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddRes
 	}
 
 	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: records}
-	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(groups)))
+	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
 	return resp, nil
 }
 

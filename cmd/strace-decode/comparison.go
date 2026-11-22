@@ -224,7 +224,7 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 			}
 
 			r.printf("\n  reference request:\n")
-			if _, err := r.decodeRequest(meta, refPkt.data, refPkt.cmd, nil); err != nil {
+			if err := r.decodeRequest(meta, refPkt.data, nil); err != nil {
 				r.printf("    error decoding: %v\n", err)
 			}
 
@@ -552,10 +552,8 @@ func parseGetDCNameResult(payload []byte, extra []byte) (string, string) {
 	var dcName string
 	var dcIP string
 
-	if len(payload) >= protocol.FSTRING_LEN {
-		dcName = strings.TrimSpace(protocol.ExtractString(payload[:protocol.FSTRING_LEN]))
-	} else {
-		dcName = strings.TrimSpace(protocol.ExtractString(payload))
+	if len(payload) > 0 {
+		dcName = strings.TrimSpace(protocol.ExtractString(payload[:min(len(payload), protocol.FSTRING_LEN)]))
 	}
 
 	if len(payload) >= 2*protocol.FSTRING_LEN {

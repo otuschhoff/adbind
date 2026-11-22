@@ -19,10 +19,25 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func qualityFixtureRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return root
+}
+
 func TestRequestedAnalyzerConfiguration(t *testing.T) {
+	repo := qualityFixtureRoot(t, "../..")
 	read := func(name string) []byte {
 		t.Helper()
-		body, err := os.ReadFile(filepath.Join("..", "..", name))
+		body, err := repo.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,13 +207,14 @@ func TestAnalyzerReportControls(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
+			fixture := qualityFixtureRoot(t, root)
+			repo := qualityFixtureRoot(t, "../..")
 			write := func(name, body string, mode os.FileMode) {
 				t.Helper()
-				full := filepath.Join(root, name)
-				if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+				if err := fixture.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(full, []byte(body), mode); err != nil {
+				if err := fixture.WriteFile(name, []byte(body), mode); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -207,7 +223,7 @@ func TestAnalyzerReportControls(t *testing.T) {
 			write(".golangci-report.yml", string(config), 0o600)
 			write("go.mod", "module example.test/reportfixture\n\ngo 1.26.0\n\nrequire gopkg.in/yaml.v3 v3.0.1\n", 0o600)
 			for _, name := range []string{"go.sum", "cmd/lint-report/main.go"} {
-				body, err := os.ReadFile(filepath.Join("..", "..", name))
+				body, err := repo.ReadFile(name)
 				if err != nil {
 					t.Fatal(err)
 				}

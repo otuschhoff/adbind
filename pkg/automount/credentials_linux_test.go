@@ -32,9 +32,11 @@ func TestCredentialMetadataRequiresRootPrivateRegularFileAndSafeAncestry(t *test
 		t.Fatal(err)
 	}
 	for _, mutate := range []func(*unix.Stat_t, *unix.Statfs_t){
-		func(s *unix.Stat_t, f *unix.Statfs_t) { s.Uid = 1000 }, func(s *unix.Stat_t, f *unix.Statfs_t) { s.Mode = unix.S_IFDIR | 0o775 },
-		func(s *unix.Stat_t, f *unix.Statfs_t) { s.Mode = unix.S_IFDIR | 0o1777 }, func(s *unix.Stat_t, f *unix.Statfs_t) { s.Mode = unix.S_IFLNK | 0o755 },
-		func(s *unix.Stat_t, f *unix.Statfs_t) { f.Type = unix.AUTOFS_SUPER_MAGIC },
+		func(s *unix.Stat_t, _ *unix.Statfs_t) { s.Uid = 1000 },
+		func(s *unix.Stat_t, _ *unix.Statfs_t) { s.Mode = unix.S_IFDIR | 0o775 },
+		func(s *unix.Stat_t, _ *unix.Statfs_t) { s.Mode = unix.S_IFDIR | 0o1777 },
+		func(s *unix.Stat_t, _ *unix.Statfs_t) { s.Mode = unix.S_IFLNK | 0o755 },
+		func(_ *unix.Stat_t, f *unix.Statfs_t) { f.Type = unix.AUTOFS_SUPER_MAGIC },
 	} {
 		next, volume := dir, fs
 		mutate(&next, &volume)

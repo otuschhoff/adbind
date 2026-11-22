@@ -29,16 +29,16 @@ const (
 // Samba 4.22 captured traces include non-zero bytes in Data[3992:4000] for
 // some compatibility responses. Keep these trailers to preserve byte parity in
 // strict replay tests.
-var (
-	lookupRIDsCompatDataTail         = [8]byte{0xe0, 0xbc, 0x5c, 0x90, 0xef, 0x55, 0x00, 0x00}
-	lookupRIDsCompatNotFoundDataTail = [8]byte{0xf0, 0x0f, 0xc8, 0xa8, 0x8d, 0x55, 0x00, 0x00}
-	sidToUIDCompatDataTail           = [8]byte{0x50, 0x37, 0x56, 0x90, 0xef, 0x55, 0x00, 0x00}
-	sidToUIDCompatNotFoundDataTail   = [8]byte{0xc0, 0x7f, 0xc6, 0xa8, 0x8d, 0x55, 0x00, 0x00}
-	getUserSIDsCompatDataTail        = [8]byte{0xe0, 0x65, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
-	getUserDomGroupsCompatDataTail   = [8]byte{0x40, 0x69, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
-	getSidAliasesCompatDataTail      = [8]byte{0xa0, 0xdc, 0x4f, 0x90, 0xef, 0x55, 0x00, 0x00}
-	getSidAliasesCompatV2DataTail    = [8]byte{0x80, 0xe9, 0xc4, 0xa8, 0x8d, 0x55, 0x00, 0x00}
-	getGrGidCompatDataTail           = [8]byte{0x00, 0xb5, 0xc6, 0xa8, 0x8d, 0x55, 0x00, 0x00}
+const (
+	lookupRIDsCompatDataTail         = "\xe0\xbc\x5c\x90\xef\x55\x00\x00"
+	lookupRIDsCompatNotFoundDataTail = "\xf0\x0f\xc8\xa8\x8d\x55\x00\x00"
+	sidToUIDCompatDataTail           = "\x50\x37\x56\x90\xef\x55\x00\x00"
+	sidToUIDCompatNotFoundDataTail   = "\xc0\x7f\xc6\xa8\x8d\x55\x00\x00"
+	getUserSIDsCompatDataTail        = "\xe0\x65\x58\x90\xef\x55\x00\x00"
+	getUserDomGroupsCompatDataTail   = "\x40\x69\x58\x90\xef\x55\x00\x00"
+	getSidAliasesCompatDataTail      = "\xa0\xdc\x4f\x90\xef\x55\x00\x00"
+	getSidAliasesCompatV2DataTail    = "\x80\xe9\xc4\xa8\x8d\x55\x00\x00"
+	getGrGidCompatDataTail           = "\x00\xb5\xc6\xa8\x8d\x55\x00\x00"
 )
 
 // HandleRequest dispatches one legacy winbindd request without creating a request scope.
@@ -119,18 +119,13 @@ func isNotFoundLookupError(err error) bool {
 		strings.Contains(msg, "ldap error 32")
 }
 
-func extractGetGroupsUsername(req *protocol.WinbinddRequest) (username string, callerTag string) {
+func extractGetGroupsUsername(req *protocol.WinbinddRequest) (string, string) {
 	if req == nil {
 		return "", ""
 	}
 
-	callerTag = strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
-	username = extractTargetNameFromRequest(req)
-	if username != "" {
-		return username, callerTag
-	}
-
-	return "", callerTag
+	callerTag := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
+	return extractTargetNameFromRequest(req), callerTag
 }
 
 func extractTargetNameFromRequest(req *protocol.WinbinddRequest) string {

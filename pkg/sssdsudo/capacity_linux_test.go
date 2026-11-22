@@ -54,7 +54,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 				}
 			}
 			var calls atomic.Int64
-			r, _ := sudoResponder(b, func(scope *identityquery.Scope) {
+			r := sudoResponder(b, func(scope *identityquery.Scope) {
 				scope.Sudo = func(context.Context) ([]sudorules.Rule, error) {
 					calls.Add(1)
 					if scenario.code == identityquery.Unavailable {
@@ -94,7 +94,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			want := append(append([]byte(nil), negotiation...), wantQuery...)
 			conn := &capacityConn{Reader: bytes.NewReader(frame)}
 			run := func() {
-				conn.Reader.Reset(frame)
+				conn.Reset(frame)
 				conn.output.Reset()
 				err := r.Serve(b.Context(), conn)
 				if scenario.code == "" && err != nil || scenario.code != "" && identityquery.CodeOf(err) != scenario.code {

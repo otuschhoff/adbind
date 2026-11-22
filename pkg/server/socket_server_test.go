@@ -282,8 +282,9 @@ func TestServerStopDrainsContextHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeSocketFixture(t, client)
-	data := make([]byte, 2128)
-	binary.LittleEndian.PutUint32(data[:4], uint32(len(data)))
+	const frameSize = 2128
+	data := make([]byte, frameSize)
+	binary.LittleEndian.PutUint32(data[:4], frameSize)
 	binary.LittleEndian.PutUint32(data[4:8], protocol.WINBINDD_PING)
 	if _, writeErr := client.Write(data); writeErr != nil {
 		t.Fatal(writeErr)
@@ -319,8 +320,10 @@ func TestServerStopDrainsContextHandler(t *testing.T) {
 }
 
 func TestServerExpiresPartialClient(t *testing.T) {
-	service, _ := NewServer("", &mockHandler{})
-	service.work = netutil.NewWork(netutil.Limits{IOTimeout: 20 * time.Millisecond})
+	service, err := NewServerWithLimits("", &mockHandler{}, netutil.Limits{IOTimeout: 20 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
 	left, right := net.Pipe()
 	defer closeSocketFixture(t, right)
 	done := make(chan struct{})
@@ -339,14 +342,17 @@ func TestServerExpiresPartialClient(t *testing.T) {
 }
 
 func TestServerUnreadResponseExpires(t *testing.T) {
-	service, _ := NewServer("", &mockHandler{})
-	service.work = netutil.NewWork(netutil.Limits{IOTimeout: 20 * time.Millisecond})
+	service, err := NewServerWithLimits("", &mockHandler{}, netutil.Limits{IOTimeout: 20 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
 	left, right := net.Pipe()
 	defer closeSocketFixture(t, right)
 	done := make(chan struct{})
 	go func() { defer close(done); service.handleConnection(left) }()
-	request := make([]byte, 2128)
-	binary.LittleEndian.PutUint32(request[:4], uint32(len(request)))
+	const frameSize = 2128
+	request := make([]byte, frameSize)
+	binary.LittleEndian.PutUint32(request[:4], frameSize)
 	binary.LittleEndian.PutUint32(request[4:8], protocol.WINBINDD_PING)
 	if err := right.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -832,7 +838,13 @@ func TestSocketDiagnosticsNeverRecordPayloads(t *testing.T) {
 }
 
 func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
-	output := filepath.Join(t.TempDir(), "private", "debug.jsonl")
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSocketFixture(t, root)
+	const name = "private/debug.jsonl"
+	output := filepath.Join(root.Name(), name)
 	logger, err := logging.NewLoggerWithOptions(logging.Options{
 		DisableConsole: true,
 		File:           &logging.FileOptions{Path: output},
@@ -866,8 +878,9 @@ func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() { defer close(done); server.handleConnection(peer) }()
-	request := make([]byte, 2128)
-	binary.LittleEndian.PutUint32(request[:4], uint32(len(request)))
+	const frameSize = 2128
+	request := make([]byte, frameSize)
+	binary.LittleEndian.PutUint32(request[:4], frameSize)
 	binary.LittleEndian.PutUint32(request[4:8], protocol.WINBINDD_PAM_AUTH)
 	copy(request[800:], secret)
 	if _, writeErr := client.Write(request); writeErr != nil {
@@ -883,7 +896,7 @@ func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
 	if closeLoggerErr := logger.Close(); closeLoggerErr != nil {
 		t.Fatal(closeLoggerErr)
 	}
-	data, err := os.ReadFile(output)
+	data, err := root.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}

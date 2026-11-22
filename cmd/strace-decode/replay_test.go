@@ -540,7 +540,7 @@ func TestReplayNativeCredentialCommandsAreRedacted(t *testing.T) {
 				response := replayFrame(4008)
 				copy(response[8:], secret)
 				output, err := captureReplayOutput(t, func() error {
-					if _, err := (&reportOutput{out: os.Stdout}).decodeRequest(traceMetadata{}, request, command.Wire, nil); err != nil {
+					if err := (&reportOutput{out: os.Stdout}).decodeRequest(traceMetadata{}, request, nil); err != nil {
 						return err
 					}
 					return (&reportOutput{out: os.Stdout}).decodeResponse(traceMetadata{}, response, command.Wire, commandName(command.Wire))
@@ -624,8 +624,7 @@ func TestReplayPreservesTransportErrors(t *testing.T) {
 func TestReplayOrdinaryDecodeStillShowsFields(t *testing.T) {
 	raw := makeRequestWithCmdAndUser(protocol.WINBINDD_GETPWNAM, "ordinary-query")
 	output, err := captureReplayOutput(t, func() error {
-		_, err := (&reportOutput{out: os.Stdout, dumpPacketHex: true}).decodeRequest(traceMetadata{}, raw, protocol.WINBINDD_GETPWNAM, nil)
-		return err
+		return (&reportOutput{out: os.Stdout, dumpPacketHex: true}).decodeRequest(traceMetadata{}, raw, nil)
 	})
 	if err != nil || !strings.Contains(output, "ordinary-query") || strings.Contains(output, "redacted") {
 		t.Fatalf("noncredential rendering changed unexpectedly: err=%v output=%q", err, output)

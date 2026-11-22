@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -61,20 +62,24 @@ func sshResponder(t testing.TB, change func(*identityquery.Scope)) (*Responder, 
 	}
 	return r, key
 }
-func sshText(value string) []byte { return append(append(word(uint32(len(value)+1)), value...), 0) }
-func sshRequest(name, alias, domain string) []byte {
+
+func sshText(t testing.TB, value string) []byte {
+	return append(append(word(querytest.WireSize32(t, len(value), 1)), value...), 0)
+}
+
+func sshRequest(t testing.TB, name, alias, domain string) []byte {
 	flags := uint32(2)
 	if alias != "" {
 		flags |= 1
 	}
-	body := append(word(flags), sshText(name)...)
+	body := append(word(flags), sshText(t, name)...)
 	if alias != "" {
-		body = append(body, sshText(alias)...)
+		body = append(body, sshText(t, alias)...)
 	}
 	if domain == "" {
 		return append(body, word(0)...)
 	}
-	return append(body, sshText(domain)...)
+	return append(body, sshText(t, domain)...)
 }
 
 func sshCall(t *testing.T, r *Responder, command uint32, body []byte) ([]byte, error) {
@@ -97,7 +102,7 @@ func TestSSHExactPublicBinaryLayoutsAndDefaultDomain(t *testing.T) {
 		{userKeys, "alice", "", "EXAMPLE", "alice@example.test"},
 		{hostKeys, "host.example.test", "alias", "", "host.example.test"},
 	} {
-		reply, err := sshCall(t, r, query.cmd, sshRequest(query.name, query.alias, query.domain))
+		reply, err := sshCall(t, r, query.cmd, sshRequest(t, query.name, query.alias, query.domain))
 		body := reply[16:]
 		if err != nil || binary.LittleEndian.Uint32(reply[8:]) != 0 || len(body) < 16 || binary.LittleEndian.Uint32(body) != 1 || binary.LittleEndian.Uint32(body[4:]) != 0 || binary.LittleEndian.Uint32(body[8:]) != 0 {
 			t.Fatal("SSH header", reply, err)
@@ -112,12 +117,12 @@ func TestSSHExactPublicBinaryLayoutsAndDefaultDomain(t *testing.T) {
 		}
 	}
 	for _, cmd := range []uint32{userKeys, hostKeys} {
-		reply, err := sshCall(t, r, cmd, sshRequest("missing", "", ""))
+		reply, err := sshCall(t, r, cmd, sshRequest(t, "missing", "", ""))
 		if identityquery.CodeOf(err) != identityquery.NotFound || binary.LittleEndian.Uint32(reply[8:]) != 2 || len(reply) != 16 {
 			t.Fatal("absent identity shape", reply, err)
 		}
 	}
-	reply, err := sshCall(t, r, userKeys, sshRequest("keyless", "", ""))
+	reply, err := sshCall(t, r, userKeys, sshRequest(t, "keyless", "", ""))
 	if err != nil || !bytes.Equal(reply[16:], make([]byte, 8)) {
 		t.Fatal("known keyless identity is not absence", reply, err)
 	}
@@ -141,10 +146,10 @@ func TestSSHStrictParsingIsolationAndExactErrors(t *testing.T) {
 		}
 	})
 	for _, body := range [][]byte{
-		nil, word(3), append(word(4), sshText("alice")...), append(word(0), word(^uint32(0))...),
-		append(word(0), sshText(" alice")...), append(word(0), sshText("a\x00b")...), append(word(0), sshText("a\nb")...),
-		append(word(0), sshText(string([]byte{0xff}))...), append(word(0), sshText(strings.Repeat("a", sshkeys.MaxName+1))...),
-		append(sshRequest("alice", "", ""), 0), sshRequest("alice", "alias", ""), append(append(word(2), sshText("alice")...), word(1)...),
+		nil, word(3), append(word(4), sshText(t, "alice")...), append(word(0), word(^uint32(0))...),
+		append(word(0), sshText(t, " alice")...), append(word(0), sshText(t, "a\x00b")...), append(word(0), sshText(t, "a\nb")...),
+		append(word(0), sshText(t, string([]byte{0xff}))...), append(word(0), sshText(t, strings.Repeat("a", sshkeys.MaxName+1))...),
+		append(sshRequest(t, "alice", "", ""), 0), sshRequest(t, "alice", "alias", ""), append(append(word(2), sshText(t, "alice")...), word(1)...),
 	} {
 		reply, err := sshCall(t, r, userKeys, body)
 		if identityquery.CodeOf(err) != identityquery.InvalidRequest || len(reply) != 16 || binary.LittleEndian.Uint32(reply[8:]) != 22 {
@@ -166,7 +171,7 @@ func TestSSHStrictParsingIsolationAndExactErrors(t *testing.T) {
 				return nil, &identityquery.Error{Code: code, Cause: errors.New("source failure")}
 			}
 		})
-		reply, err := sshCall(t, r, userKeys, sshRequest("alice", "", ""))
+		reply, err := sshCall(t, r, userKeys, sshRequest(t, "alice", "", ""))
 		if err == nil || binary.LittleEndian.Uint32(reply[8:]) != status || len(reply) != 16 {
 			t.Fatal(code, reply, err)
 		}
@@ -200,7 +205,7 @@ func TestSSHConstructionBudgetsServeMetricsAndCancellation(t *testing.T) {
 	if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	frame, err := protocol.MarshalSSSDResponse(userKeys, 0, sshRequest("alice", "", ""))
+	frame, err := protocol.MarshalSSSDResponse(userKeys, 0, sshRequest(t, "alice", "", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,8 +242,8 @@ func TestSSHConstructionBudgetsServeMetricsAndCancellation(t *testing.T) {
 }
 
 func FuzzSSHRequests(f *testing.F) {
-	f.Add(uint32(userKeys), sshRequest("alice", "", ""))
-	f.Add(uint32(hostKeys), sshRequest("host.example.test", "alias", "example.test"))
+	f.Add(uint32(userKeys), sshRequest(f, "alice", "", ""))
+	f.Add(uint32(hostKeys), sshRequest(f, "host.example.test", "alias", "example.test"))
 	f.Add(uint32(1), word(0))
 	f.Fuzz(func(t *testing.T, command uint32, body []byte) {
 		r := &Responder{borrow: func(context.Context, func(context.Context, *identityquery.Service) error) error {
@@ -272,7 +277,7 @@ func TestSSHFailedSocketReturnsExactErrorThenClosesAndCounts(t *testing.T) {
 	if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	frame, err := protocol.MarshalSSSDResponse(userKeys, 0, sshRequest("alice", "", ""))
+	frame, err := protocol.MarshalSSSDResponse(userKeys, 0, sshRequest(t, "alice", "", ""))
 	if err != nil {
 		t.Fatal(err)
 	}

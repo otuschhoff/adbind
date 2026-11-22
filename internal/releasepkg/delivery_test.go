@@ -63,28 +63,28 @@ func TestEveryMissingOrInvalidDeliveryFileRefused(t *testing.T) {
 		for _, fault := range []string{"missing", "empty", "directory", "oversize", "symlink"} {
 			t.Run(name+"/"+fault, func(t *testing.T) {
 				dir := t.TempDir()
+				root := openReleaseFixtureRoot(t, dir)
 				for _, other := range names {
 					if other != name {
-						if writeErr := os.WriteFile(filepath.Join(dir, other), []byte("nonempty fixture"), 0o600); writeErr != nil {
+						if writeErr := root.WriteFile(other, []byte("nonempty fixture"), 0o600); writeErr != nil {
 							t.Fatal(writeErr)
 						}
 					}
 				}
-				path := filepath.Join(dir, name)
 				var testErr error
 				switch fault {
 				case "empty":
-					testErr = os.WriteFile(path, nil, 0o600)
+					testErr = root.WriteFile(name, nil, 0o600)
 				case "directory":
-					testErr = os.Mkdir(path, 0o700)
+					testErr = root.Mkdir(name, 0o700)
 				case "oversize":
 					var file *os.File
-					file, testErr = os.Create(path)
+					file, testErr = root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 					if testErr == nil {
 						testErr = errors.Join(file.Truncate(inputLimit(name)+1), file.Close())
 					}
 				case "symlink":
-					testErr = os.Symlink(names[(slices.Index(names, name)+1)%len(names)], path)
+					testErr = root.Symlink(names[(slices.Index(names, name)+1)%len(names)], name)
 					if testErr != nil {
 						t.Skipf("symlink unavailable: %v", testErr)
 					}

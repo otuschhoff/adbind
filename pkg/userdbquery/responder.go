@@ -270,6 +270,9 @@ func errorReply(err error) ([]byte, error) {
 			name = "NoRecordFound"
 		case identityquery.Ambiguous:
 			name = "ConflictingRecordFound"
+		case identityquery.Found, identityquery.Unsupported, identityquery.InvalidRequest,
+			identityquery.InvalidMapping, identityquery.Unavailable, identityquery.Busy, identityquery.TooLarge,
+			identityquery.Cancelled, identityquery.Deadline, identityquery.Denied, identityquery.EnumerationEnd:
 		}
 		wire = &wireError{name: protocol.UserDBInterface + "." + name}
 	}
@@ -358,17 +361,18 @@ func (r *Responder) serveRequest(ctx context.Context, conn net.Conn, request *pr
 	if err := conn.SetWriteDeadline(deadline); err != nil {
 		return fmt.Errorf("set userdb reply write deadline: %w", err)
 	}
-	if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
-		if canceled := ctx.Err(); canceled != nil {
-			return fmt.Errorf("write userdb reply canceled: %w", canceled)
-		}
-		var timeout net.Error
-		if errors.As(err, &timeout) && timeout.Timeout() {
-			if requestDeadline, ok := ctx.Deadline(); ok && !time.Now().Before(requestDeadline) {
-				return context.DeadlineExceeded
-			}
-		}
-		return fmt.Errorf("userdb response: %w", err)
+	_, writeErr := io.Copy(conn, bytes.NewReader(reply))
+	if writeErr == nil {
+		return nil
 	}
-	return nil
+	if canceled := ctx.Err(); canceled != nil {
+		return fmt.Errorf("write userdb reply canceled: %w", canceled)
+	}
+	var timeout net.Error
+	if errors.As(writeErr, &timeout) && timeout.Timeout() {
+		if requestDeadline, ok := ctx.Deadline(); ok && !time.Now().Before(requestDeadline) {
+			return context.DeadlineExceeded
+		}
+	}
+	return fmt.Errorf("userdb response: %w", writeErr)
 }

@@ -381,7 +381,7 @@ func TestPublisherVerifierDiagnosticBoundAndArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	stage := p.physical(p.paths.units) + "/" + stageName(tx.journal.ID)
-	for _, name := range verificationTargets {
+	for _, name := range verificationTargets() {
 		if err := os.Symlink("/dev/null", filepath.Join(stage, name)); err != nil {
 			t.Fatal(err)
 		}

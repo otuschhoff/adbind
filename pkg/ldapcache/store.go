@@ -224,7 +224,7 @@ func IterateDomainObjectRecordsContext(ctx context.Context, store *persist.Store
 	return iterateObjectRecordsPrefix(ctx, store, ldapObjectPrefix+domain+":", onRecord)
 }
 
-func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefix string, onRecord func(ObjectRecord) error) (err error) {
+func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefix string, onRecord func(ObjectRecord) error) error {
 	if contextErr := ctx.Err(); contextErr != nil {
 		return fmt.Errorf("scan LDAP objects: %w", contextErr)
 	}
@@ -232,9 +232,8 @@ func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefi
 		debugf("iterate skipped reason=no-store")
 		return nil
 	}
-	defer func() { persist.ReportFailure(persist.LDAPObject, persist.Iterate, err) }()
 	debugf("iterate start prefix=%q", prefix)
-	return store.IterateJSONPrefixContext(ctx, prefix, func() any { return &ObjectRecord{} }, func(key string, value any) error {
+	err := store.IterateJSONPrefixContext(ctx, prefix, func() any { return &ObjectRecord{} }, func(key string, value any) error {
 		rec, ok := value.(*ObjectRecord)
 		if !ok || rec == nil {
 			return persist.ErrCorrupt
@@ -249,6 +248,8 @@ func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefi
 		debugf("iterate read dn=%q attrs=%d seenByDC=%d", rec.DN, len(rec.Attributes), len(rec.SeenByDC))
 		return onRecord(*rec)
 	})
+	persist.ReportFailure(persist.LDAPObject, persist.Iterate, err)
+	return err
 }
 
 // SaveEntries attempts to cache each entry independently and does not report
@@ -595,8 +596,13 @@ func FindDN(domain, attribute, value string) string {
 }
 
 // FindDNWithError distinguishes an ordinary hint miss from failed persistence.
-func FindDNWithError(domain, attribute, value string) (result string, err error) {
-	defer func() { persist.ReportFailure(persist.LDAPIndex, persist.Read, err) }()
+func FindDNWithError(domain, attribute, value string) (string, error) {
+	result, err := findDN(domain, attribute, value)
+	persist.ReportFailure(persist.LDAPIndex, persist.Read, err)
+	return result, err
+}
+
+func findDN(domain, attribute, value string) (string, error) {
 	store := persist.Global()
 	if store == nil {
 		return "", nil

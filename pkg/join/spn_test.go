@@ -224,6 +224,20 @@ func TestAddSPNToKeytabPreservesKeysAndKVNO(t *testing.T) {
 	}
 }
 
+func openJoinFixtureRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return root
+}
+
 func assertWindowsSPNRefusal(t *testing.T, path string, original []byte, changed bool, err error) bool {
 	t.Helper()
 	if runtime.GOOS != "windows" {
@@ -232,7 +246,8 @@ func assertWindowsSPNRefusal(t *testing.T, path string, original []byte, changed
 	if changed || err == nil || !strings.Contains(err.Error(), "unavailable on Windows") {
 		t.Fatalf("unsupported Linux host join operation was not refused: changed=%t err=%v", changed, err)
 	}
-	active, readErr := os.ReadFile(path)
+	root := openJoinFixtureRoot(t, filepath.Dir(path))
+	active, readErr := root.ReadFile(filepath.Base(path))
 	if readErr != nil || !bytes.Equal(active, original) {
 		t.Fatalf("refused operation modified its active keytab: %v", readErr)
 	}

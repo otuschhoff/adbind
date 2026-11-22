@@ -213,7 +213,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 				b.Fatal("denial accounting mismatch")
 			}
 			b.ReportMetric(float64(work), "backend_calls/op")
-			properties, records := len(userFields), 1
+			properties, records := len(fieldsFor(object{kind: "user"})), 1
 			if large {
 				properties = 1
 				b.ReportMetric(float64(len(wantPaths)), "members/op")

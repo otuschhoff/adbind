@@ -4,6 +4,7 @@ package reconfigure
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -30,7 +31,9 @@ func (handler *testHandler) HandleRequest(*protocol.WinbinddRequest) (*protocol.
 
 func testSource(version *atomic.Uint32) Source {
 	return func(context.Context) (Snapshot, error) {
-		return Snapshot{Config: &config.Config{ProtocolVersion: 33, Domain: config.DomainConfig{DNSDomain: "example.test"}, LDAP: config.LDAPConfig{UseTLS: true, BindDN: "synthetic", BindPassword: "synthetic"}}, Fingerprint: [32]byte{byte(version.Load())}}, nil
+		var fingerprint [32]byte
+		binary.LittleEndian.PutUint32(fingerprint[:], version.Load())
+		return Snapshot{Config: &config.Config{ProtocolVersion: 33, Domain: config.DomainConfig{DNSDomain: "example.test"}, LDAP: config.LDAPConfig{UseTLS: true, BindDN: "synthetic", BindPassword: "synthetic"}}, Fingerprint: fingerprint}, nil
 	}
 }
 
@@ -207,12 +210,14 @@ func TestProxyRoutingRemainsOnValidatedGeneration(t *testing.T) {
 	var version atomic.Uint32
 	version.Store(1)
 	manager := New(func(context.Context, *config.Config) (Candidate, error) {
-		value := byte(version.Load())
+		value := version.Load()
 		if value == 2 {
 			return Candidate{}, errors.New("replacement probe failed")
 		}
-		return Candidate{Handler: &testHandler{}, ForwardDNS: func(context.Context, []byte) ([]byte, error) { return []byte{value}, nil }, ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) {
-			return []byte{value}, "EXAMPLE.TEST", "AS-REQ", nil
+		return Candidate{Handler: &testHandler{}, ForwardDNS: func(context.Context, []byte) ([]byte, error) {
+			return binary.LittleEndian.AppendUint32(nil, value), nil
+		}, ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) {
+			return binary.LittleEndian.AppendUint32(nil, value), "EXAMPLE.TEST", "AS-REQ", nil
 		}}, nil
 	})
 	defer func() {
@@ -227,16 +232,16 @@ func TestProxyRoutingRemainsOnValidatedGeneration(t *testing.T) {
 		if (err != nil) != (next == 2) {
 			t.Fatal("unexpected reload outcome", err)
 		}
-		want := byte(next)
+		want := next
 		if next == 2 {
 			want = 1
 		}
 		dns, err := manager.ForwardDNS(context.Background(), nil)
-		if err != nil || dns[0] != want {
+		if err != nil || len(dns) != 4 || binary.LittleEndian.Uint32(dns) != want {
 			t.Fatal("DNS adopted unvalidated topology", err)
 		}
 		krb, _, _, err := manager.ForwardKRB(context.Background(), nil, "udp")
-		if err != nil || krb[0] != want {
+		if err != nil || len(krb) != 4 || binary.LittleEndian.Uint32(krb) != want {
 			t.Fatal("Kerberos adopted unvalidated topology", err)
 		}
 	}

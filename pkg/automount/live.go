@@ -26,7 +26,11 @@ func (s *liveMachineSession) IsMachine() bool  { return true }
 func (s *liveMachineSession) Current() bool    { return s.client.ProxyReadReady() }
 func (s *liveMachineSession) Close()           { s.client.Close() }
 func (s *liveMachineSession) Search(ctx context.Context, r *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	return s.client.MachineReadContext(ctx, r)
+	result, err := s.client.MachineReadContext(ctx, r)
+	if err != nil {
+		return result, &operationError{"read live automount LDAP page", err}
+	}
+	return result, nil
 }
 
 // ReadLiveGeneration uses isolated protected machine authentication, without

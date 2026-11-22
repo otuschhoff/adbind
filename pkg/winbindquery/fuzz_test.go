@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"testing"
 
+	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -27,7 +28,7 @@ func FuzzNativeSIDBatch(f *testing.F) {
 		response, err := responder.Respond(t.Context(), request)
 		if len(response) < protocol.NativeWinbindResponseSize ||
 			len(response) > protocol.NativeWinbindResponseSize+protocol.NativeWinbindMaxExtra ||
-			binary.LittleEndian.Uint32(response) != uint32(len(response)) {
+			binary.LittleEndian.Uint32(response) != querytest.WireSize32(t, len(response), 0) {
 			t.Fatal("native SID batch escaped response bounds")
 		}
 		if err != nil && (len(response) != protocol.NativeWinbindResponseSize ||
@@ -53,7 +54,7 @@ func FuzzNativeControllerMetadata(f *testing.F) {
 		request.Flags = flags
 		response, err := responder.Respond(t.Context(), request)
 		if len(response) != protocol.NativeWinbindResponseSize ||
-			binary.LittleEndian.Uint32(response) != uint32(len(response)) ||
+			binary.LittleEndian.Uint32(response) != querytest.WireSize32(t, len(response), 0) ||
 			!bytes.Equal(response[4000:], make([]byte, 8)) {
 			t.Fatal("native metadata escaped fixed response/pointer bounds")
 		}

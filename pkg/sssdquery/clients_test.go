@@ -47,7 +47,7 @@ func TestStockSSSDQueryMatrix(t *testing.T) {
 	if path == "" {
 		t.Skip("requires restored hash-pinned isolated stock SSSD clients")
 	}
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestStockSSSDQueryMatrix(t *testing.T) {
 
 func verifyDigest(t *testing.T, path, digest string, elf int) {
 	t.Helper()
-	content, err := os.ReadFile(path)
+	content, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,9 +226,10 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		if !ok || peer.PID <= 0 {
 			t.Error("SSSD lost kernel peer context")
 		}
-		if peer.UID == 0 {
+		switch peer.UID {
+		case 0:
 			rootPeers.Add(1)
-		} else if peer.UID == 65534 {
+		case 65534:
 			userPeers.Add(1)
 		}
 		if failed := failure.Load(); failed != nil {
@@ -458,4 +459,20 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	if borrows.Load() != before {
 		t.Fatal("disabled enumeration borrowed a provider")
 	}
+}
+
+// readFixtureFile lets the test select its fixture directory explicitly without
+// letting the filename resolve outside that directory through a symlink.
+func readFixtureFile(t testing.TB, path string) ([]byte, error) {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	return root.ReadFile(filepath.Base(path))
 }

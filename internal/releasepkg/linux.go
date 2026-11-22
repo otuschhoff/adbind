@@ -146,11 +146,12 @@ func linuxOperatorFiles(source *os.Root) (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if name == "linux-proxy.yaml.example" {
+		switch name {
+		case "linux-proxy.yaml.example":
 			err = safeLinuxExample(body)
-		} else if name == QuerySupportFile {
+		case QuerySupportFile:
 			err = validateQuerySupport(body)
-		} else {
+		default:
 			err = safeText(body)
 		}
 		if err != nil {
@@ -179,7 +180,7 @@ func CollectLinux(sourceDir, artifactDir, version, target string) (map[string][]
 		return nil, err
 	}
 	if err := ValidateTarget(target); err != nil || target == "windows-amd64" {
-		return nil, errors.New("Linux collection requires linux-amd64 or linux-arm64")
+		return nil, errors.New("collection requires linux-amd64 or linux-arm64")
 	}
 	files, err := collectArtifacts(artifactDir, linuxArtifacts, version, "", func(body []byte, name, version string) error {
 		return verifyLinuxExecutable(body, name, version, target)
@@ -206,7 +207,7 @@ func CollectLinux(sourceDir, artifactDir, version, target string) (map[string][]
 
 func archiveLinux(files map[string][]byte, version, target string) ([]byte, error) {
 	if err := ValidateTarget(target); err != nil || target == "windows-amd64" {
-		return nil, errors.New("Linux archive requires linux-amd64 or linux-arm64")
+		return nil, errors.New("archive requires linux-amd64 or linux-arm64")
 	}
 	return archivePayload(files, version, target, archiveNames(target))
 }

@@ -27,7 +27,7 @@ func OpenPublisher(ctx context.Context, deps PublisherDependencies) (*Publisher,
 	return openPublisherPaths(ctx, deps, publisherPaths{root: "/", state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab"})
 }
 
-func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths publisherPaths) (result *Publisher, err error) {
+func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths publisherPaths) (_ *Publisher, err error) {
 	if deps.Guard == nil {
 		return nil, errors.New("publication requires an explicit lifecycle/removal guard")
 	}
@@ -560,10 +560,10 @@ func (p *Publisher) saveJournal(ctx context.Context, j publicationJournal) error
 	}
 	err = p.privateWrite(ctx, "pending.json", journalDocument{j, sum}, MaxJournalBytes)
 	if err == nil {
-		copy := j
-		copy.Old.Identities = slices.Clone(j.Old.Identities)
-		copy.New.Identities = slices.Clone(j.New.Identities)
-		p.pending = &copy
+		saved := j
+		saved.Old.Identities = slices.Clone(j.Old.Identities)
+		saved.New.Identities = slices.Clone(j.New.Identities)
+		p.pending = &saved
 	}
 	return err
 }
@@ -571,7 +571,7 @@ func (p *Publisher) saveJournal(ctx context.Context, j publicationJournal) error
 // Stage rechecks an unmodified plan from this publisher and prepares verified
 // artifacts without exposing the final unit paths. It may return a transaction
 // alongside an error if a journal already needs recovery.
-func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (tx *PublicationTransaction, err error) {
+func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (_ *PublicationTransaction, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if leaseErr := p.lease(ctx); leaseErr != nil {
@@ -614,7 +614,7 @@ func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (tx *Publi
 	if saveJournalErr := p.saveJournal(ctx, j); saveJournalErr != nil {
 		return nil, errors.Join(ErrRecoveryRequired, saveJournalErr)
 	}
-	tx = &PublicationTransaction{publisher: p, journal: j}
+	tx := &PublicationTransaction{publisher: p, journal: j}
 	if !plan.Changes.Changed {
 		tx.journal.Verified = true
 		if verifiedJournalErr := p.saveJournal(ctx, tx.journal); verifiedJournalErr != nil {
@@ -695,7 +695,12 @@ func setPreparedIdentity(m *Manifest, index int, stat unix.Stat_t) {
 func stageName(id string) string { return ".adbind-automount-stage-" + id }
 
 func (p *Publisher) guard(ctx context.Context, c PublicationChanges) error {
-	return p.deps.Guard.CheckPublication(ctx, PublicationChanges{slices.Clone(c.Targets), slices.Clone(c.RemovedUnits), c.Changed})
+	if err := p.deps.Guard.CheckPublication(ctx, PublicationChanges{
+		Targets: slices.Clone(c.Targets), RemovedUnits: slices.Clone(c.RemovedUnits), Changed: c.Changed,
+	}); err != nil {
+		return &operationError{"check automount publication guard", err}
+	}
+	return nil
 }
 
 // Recover checks durable state under the host lease. It finalizes a verified
@@ -1048,7 +1053,7 @@ func (p *Publisher) cleanStage(ctx context.Context, tx *PublicationTransaction) 
 	for _, f := range tx.journal.New.Files {
 		expected[f.Name] = true
 	}
-	for _, name := range verificationTargets {
+	for _, name := range verificationTargets() {
 		expected[name] = true
 	}
 	for i := range append(slices.Clone(tx.journal.Old.Files), tx.journal.New.Files...) {

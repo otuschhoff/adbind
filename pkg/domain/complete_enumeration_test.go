@@ -73,9 +73,9 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 			service, err := identityquery.New([]identityquery.Scope{{
 				DNSName: "example.test", Checkpoint: d.QueryCheckpoint,
 				Open: func(ctx context.Context) (identityquery.Backend, func() error) {
-					copy := *fixture
-					copy.Context = ctx
-					return &copy, d.WithContext(ctx).QueryFence()
+					scoped := *fixture
+					scoped.Context = ctx
+					return &scoped, d.WithContext(ctx).QueryFence()
 				},
 			}})
 			if err != nil {
@@ -176,10 +176,10 @@ func TestCompleteInventoryColdReadThroughCanPublishStableSnapshot(t *testing.T) 
 	service, err := identityquery.New([]identityquery.Scope{{
 		DNSName: "example.test", Checkpoint: d.QueryCheckpoint,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
-			copy := *fixture
-			copy.Context = ctx
+			scoped := *fixture
+			scoped.Context = ctx
 			view := d.WithContext(ctx)
-			return completeReadBackend{&copy, view}, view.QueryFence()
+			return completeReadBackend{&scoped, view}, view.QueryFence()
 		},
 	}})
 	if err != nil {

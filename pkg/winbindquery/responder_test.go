@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -52,7 +53,7 @@ func successReply(t *testing.T, responder *Responder, request *protocol.NativeWi
 	if err != nil || len(reply) < protocol.NativeWinbindResponseSize || binary.LittleEndian.Uint32(reply[4:]) != 2 {
 		t.Fatalf("native query failed: %v", err)
 	}
-	if binary.LittleEndian.Uint32(reply) != uint32(len(reply)) || !bytes.Equal(reply[4000:4008], make([]byte, 8)) {
+	if binary.LittleEndian.Uint32(reply) != querytest.WireSize32(t, len(reply), 0) || !bytes.Equal(reply[4000:4008], make([]byte, 8)) {
 		t.Fatal("native reply length/pointer invalid")
 	}
 	return reply
@@ -73,9 +74,10 @@ func TestNativePOSIXQueriesEveryFrozenProfile(t *testing.T) {
 			responder, backend := mustResponder(t, p.ID())
 			for _, command := range []string{"GETPWNAM", "GETPWUID", "GETPWSID"} {
 				name, id := "", uint32(20001)
-				if command == "GETPWNAM" {
+				switch command {
+				case "GETPWNAM":
 					name = "EXAMPLE\\alice"
-				} else if command == "GETPWSID" {
+				case "GETPWSID":
 					name = fixtureSID + "-1000"
 				}
 				request := fixtureRequest(t, p, command, name, id)
@@ -194,15 +196,15 @@ func TestNativeQueryValidationAndUnavailableProvider(t *testing.T) {
 	}
 }
 
-func requestPacket(p protocol.NativeWinbindProfile, request *protocol.NativeWinbindRequest) []byte {
+func requestPacket(t testing.TB, p protocol.NativeWinbindProfile, request *protocol.NativeWinbindRequest) []byte {
 	packet := make([]byte, p.RequestSize()+len(request.Extra))
-	binary.LittleEndian.PutUint32(packet, uint32(p.RequestSize()))
+	binary.LittleEndian.PutUint32(packet, querytest.WireSize32(t, p.RequestSize(), 0))
 	binary.LittleEndian.PutUint32(packet[4:], request.Command)
 	binary.LittleEndian.PutUint32(packet[16:], request.WBFlags)
 	binary.LittleEndian.PutUint32(packet[20:], request.Flags)
 	copy(packet[24:280], request.Domain)
 	copy(packet[p.DataOffset():], request.Data)
-	binary.LittleEndian.PutUint32(packet[p.ExtraLenOffset():], uint32(len(request.Extra)))
+	binary.LittleEndian.PutUint32(packet[p.ExtraLenOffset():], querytest.WireSize32(t, len(request.Extra), 0))
 	copy(packet[p.RequestSize():], request.Extra)
 	return packet
 }
@@ -242,9 +244,9 @@ func TestNativeServeNegotiationPrecedesAnyProviderWork(t *testing.T) {
 		})
 		var packets []byte
 		if negotiate {
-			packets = requestPacket(responder.profile, fixtureRequest(t, responder.profile, "INTERFACE_VERSION", "", 0))
+			packets = requestPacket(t, responder.profile, fixtureRequest(t, responder.profile, "INTERFACE_VERSION", "", 0))
 		}
-		packets = append(packets, requestPacket(responder.profile, fixtureRequest(t, responder.profile, "GETPWNAM", "alice", 0))...)
+		packets = append(packets, requestPacket(t, responder.profile, fixtureRequest(t, responder.profile, "GETPWNAM", "alice", 0))...)
 		written := make(chan error, 1)
 		go func() {
 			_, err := client.Write(packets)

@@ -144,7 +144,7 @@ func (conn *sshObservedConn) Read(buffer []byte) (int, error) {
 
 func sshReadReceipt(t *testing.T, path string) sshSourceReceipt {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestStockSSSDSSHMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +613,11 @@ func TestStockSSSDSSHContainer(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	defer listener.Close()
+	defer func() {
+		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Error(err)
+		}
+	}()
 	observed := make(chan sshStockRequest, 64)
 	go func() {
 		for {
@@ -622,7 +626,11 @@ func TestStockSSSDSSHContainer(t *testing.T) {
 				return
 			}
 			go func() {
-				defer conn.Close()
+				defer func() {
+					if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+						t.Error(err)
+					}
+				}()
 				_ = responder.Serve(ctx, &sshObservedConn{Conn: conn, observed: observed, t: t})
 			}()
 		}
@@ -854,8 +862,16 @@ func sshIndependentWireControls(t *testing.T, responder *Responder, keys [][]byt
 		left, right := net.Pipe()
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
-		defer left.Close()
-		defer right.Close()
+		defer func() {
+			if err := left.Close(); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+				t.Error(err)
+			}
+		}()
+		defer func() {
+			if err := right.Close(); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+				t.Error(err)
+			}
+		}()
 		go func() { _ = responder.Serve(ctx, right) }()
 		_ = left.SetDeadline(time.Now().Add(3 * time.Second))
 		frame := func(cmd uint32, data []byte) (uint32, []byte) {
@@ -956,4 +972,20 @@ func sshIndependentWireControls(t *testing.T, responder *Responder, keys [][]byt
 		call(0xe1, request(2, "alice", "", ""), errno)
 	}
 	failure.Store(nil)
+}
+
+// readFixtureFile lets the test select its fixture directory explicitly without
+// letting the filename resolve outside that directory through a symlink.
+func readFixtureFile(t testing.TB, path string) ([]byte, error) {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	return root.ReadFile(filepath.Base(path))
 }

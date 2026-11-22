@@ -244,7 +244,9 @@ func networkHost(value string) bool {
 		return false
 	}
 	for _, ch := range value {
-		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '.' || ch == '-' || ch == '_') {
+		letter := ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z'
+		digit := ch >= '0' && ch <= '9'
+		if !letter && !digit && ch != '.' && ch != '-' && ch != '_' {
 			return false
 		}
 	}
@@ -369,7 +371,10 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 	master := -1
 	for i, m := range snapshot.Maps {
 		names[m.Name] = i
-		dn, _ := ldap.ParseDN(m.DN)
+		dn, err := ldap.ParseDN(m.DN)
+		if err != nil || dn == nil {
+			return nil, sourceFailure(m.DN, ErrSchema)
+		}
 		dns[ldapcache.CanonicalDNKey(dn)] = i
 		if m.Name == c.policy.MasterMap {
 			master = i

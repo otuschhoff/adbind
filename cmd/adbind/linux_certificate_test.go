@@ -38,6 +38,7 @@ func certificateCommand(t *testing.T, path, state string, renew bool, flag strin
 
 func TestLinuxOfflineCertificateOwnershipAndExplicitRotation(t *testing.T) {
 	cfg, path := runtimeFixture(t, false, true)
+	root := openLinuxFixtureRoot(t, filepath.Dir(path))
 	state := filepath.Join(filepath.Dir(path), "state")
 	if out, _, err := certificateCommand(t, path, state, false, ""); err == nil || len(out) != 0 {
 		t.Fatal("export implicitly created an identity", err)
@@ -61,12 +62,12 @@ func TestLinuxOfflineCertificateOwnershipAndExplicitRotation(t *testing.T) {
 		!strings.Contains(diagnostics, "SHA256=") || strings.Contains(string(first), "PRIVATE") {
 		t.Fatal("certificate export included non-public material", diagnostics)
 	}
-	target := filepath.Join(state, "ldap", "ldap-server.pem")
-	retained, err := os.ReadFile(target)
+	const target = "state/ldap/ldap-server.pem"
+	retained, err := root.ReadFile(target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(target)
+	info, err := root.Stat(target)
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatal("identity is not private", err)
 	}
@@ -74,7 +75,7 @@ func TestLinuxOfflineCertificateOwnershipAndExplicitRotation(t *testing.T) {
 	if err != nil || !bytes.Equal(first, second) {
 		t.Fatal("export changed retained identity", err)
 	}
-	after, err := os.ReadFile(target)
+	after, err := root.ReadFile(target)
 	if err != nil || !bytes.Equal(retained, after) {
 		t.Fatal("ordinary export rewrote private identity", err)
 	}
@@ -103,17 +104,18 @@ func TestLinuxOfflineCertificateOwnershipAndExplicitRotation(t *testing.T) {
 func TestLinuxSuppliedCertificateManagementFailsClosed(t *testing.T) {
 	_, path := runtimeFixture(t, false, true)
 	root := filepath.Dir(path)
+	fixture := openLinuxFixtureRoot(t, root)
 	material, err := ldapcert.Provision(ldapcert.Options{Directory: filepath.Join(root, "supplied"), Hostname: "localhost"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	publicPath := filepath.Join(root, "public.pem")
-	if writeFileErr := os.WriteFile(publicPath, material.PublicPEM, 0o600); writeFileErr != nil {
+	if writeFileErr := fixture.WriteFile("public.pem", material.PublicPEM, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	body := []byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\nlisteners:\n" +
 		"  ldap:\n    enabled: true\n    tls_certificate: " + publicPath + "\n    tls_private_key: " + material.Path + "\n")
-	if writeFileErr := os.WriteFile(path, body, 0o600); writeFileErr != nil {
+	if writeFileErr := fixture.WriteFile(filepath.Base(path), body, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	state := filepath.Join(root, "state")
@@ -121,16 +123,20 @@ func TestLinuxSuppliedCertificateManagementFailsClosed(t *testing.T) {
 	if err != nil || !bytes.Equal(out, material.PublicPEM) {
 		t.Fatal("valid supplied pair could not be exported", err)
 	}
-	if out, _, err := certificateCommand(t, path, state, true, ""); err == nil || len(out) != 0 {
-		t.Fatal("supplied identity was implicitly renewed", err)
+	if out, _, renewErr := certificateCommand(t, path, state, true, ""); renewErr == nil || len(out) != 0 {
+		t.Fatal("supplied identity was implicitly renewed", renewErr)
 	}
-	if err := os.Chmod(material.Path, 0o644); err != nil {
+	keyName, err := filepath.Rel(root, material.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.Chmod(keyName, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if out, _, err := certificateCommand(t, path, state, false, ""); err == nil || len(out) != 0 {
 		t.Fatal("non-private supplied key accepted", err)
 	}
-	if err := os.Chmod(material.Path, 0o600); err != nil {
+	if err := fixture.Chmod(keyName, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	symlink := filepath.Join(root, "redirect.pem")

@@ -11,12 +11,13 @@ import (
 )
 
 func TestJoinArtifactRefusesRedirectAndPreservesRuntimeOwner(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
+	root := openJoinFixtureRoot(t, t.TempDir())
+	if err := root.Chmod(".", 0o700); err != nil {
 		t.Fatal(err)
 	}
+	dir := root.Name()
 	path := filepath.Join(dir, "keytab")
-	if err := os.WriteFile(path, []byte("before"), 0o600); err != nil {
+	if err := root.WriteFile("keytab", []byte("before"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	redirect := filepath.Join(dir, "redirect")
@@ -46,7 +47,7 @@ func TestJoinArtifactRefusesRedirectAndPreservesRuntimeOwner(t *testing.T) {
 	if !ok || stat == nil {
 		t.Fatalf("expected Unix file metadata, got %T", info.Sys())
 	}
-	body, err := os.ReadFile(path)
+	body, err := root.ReadFile("keytab")
 	if err != nil || !bytes.Equal(body, []byte("after")) || stat.Uid != 65534 || stat.Gid != 65534 || info.Mode().Perm() != 0o600 {
 		t.Fatal("publication broke runtime owner or private permissions", err)
 	}

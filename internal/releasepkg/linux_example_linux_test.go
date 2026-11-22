@@ -34,31 +34,28 @@ func TestLinuxExampleCredentialPlaceholdersAndSchema(t *testing.T) {
 
 func TestLinuxOperatorAllowlistAndLicense(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "deploy"), 0o700); err != nil {
+	source := openReleaseFixtureRoot(t, filepath.Join("..", ".."))
+	root := openReleaseFixtureRoot(t, dir)
+	if err := root.Mkdir("deploy", 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range linuxDocuments {
-		body, err := os.ReadFile(filepath.Join("..", "..", name))
+		body, err := source.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
+		if err := root.WriteFile(name, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "local.keytab"), []byte("private fixture"), 0o600); err != nil {
+	if err := root.WriteFile("local.keytab", []byte("private fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closePackageFixture(t, root)
 	files, err := linuxOperatorFiles(root)
 	if err != nil || len(files) != len(linuxDocuments)+1 || files["local.keytab"] != nil || files["REFACTORING.md"] == nil {
 		t.Fatal("Linux operator allowlist failed", err)
 	}
-	if writeLicenseErr := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("public license fixture"), 0o600); writeLicenseErr != nil {
+	if writeLicenseErr := root.WriteFile("LICENSE", []byte("public license fixture"), 0o600); writeLicenseErr != nil {
 		t.Fatal(writeLicenseErr)
 	}
 	files, err = linuxOperatorFiles(root)

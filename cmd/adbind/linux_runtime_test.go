@@ -30,11 +30,15 @@ import (
 
 func privateFixtureDirectory(t testing.TB) string {
 	t.Helper()
-	root := t.TempDir()
-	if err := os.Chmod(root, 0o700); err != nil {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
-	return root
+	defer closeLinuxFixture(t, root)
+	if err := root.Chmod(".", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return root.Name()
 }
 
 var runtimeMachineKeytab = sync.OnceValues(func() ([]byte, error) {
@@ -330,6 +334,7 @@ func TestLinuxRuntimeShutdownRetainsOwnershipUntilDisposal(t *testing.T) {
 
 func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
 	root := privateFixtureDirectory(t)
+	fixture := openLinuxFixtureRoot(t, root)
 	state := filepath.Join(root, "instance")
 	first, err := lockLinuxInstance(state)
 	if err != nil {
@@ -341,7 +346,7 @@ func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
 	}
 	closeLinuxFixture(t, first)
 	for _, mode := range []os.FileMode{0o755, 0o777} {
-		if chmodErr := os.Chmod(state, mode); chmodErr != nil {
+		if chmodErr := fixture.Chmod("instance", mode); chmodErr != nil {
 			t.Fatal(chmodErr)
 		}
 		if lock, lockLinuxInstanceErr := lockLinuxInstance(state); lockLinuxInstanceErr == nil {
@@ -349,7 +354,7 @@ func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
 			t.Fatal("non-private state accepted")
 		}
 	}
-	if chmodErr := os.Chmod(state, 0o700); chmodErr != nil {
+	if chmodErr := fixture.Chmod("instance", 0o700); chmodErr != nil {
 		t.Fatal(chmodErr)
 	}
 	redirect := filepath.Join(root, "redirect")

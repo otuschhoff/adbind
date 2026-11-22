@@ -1302,9 +1302,9 @@ func TestHandleSidToUidCmd25CompatIncludesSambaTail(t *testing.T) {
 	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
 	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
-	copy(resp.Data[3992:4000], sidToUIDCompatDataTail[:])
+	copy(resp.Data[3992:4000], sidToUIDCompatDataTail)
 
-	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, sidToUIDCompatDataTail[:]) {
+	if got := string(resp.Data[3992:4000]); got != sidToUIDCompatDataTail {
 		t.Fatalf("cmd25 compat data tail = %v, want %v", got, sidToUIDCompatDataTail)
 	}
 	if sid, compat := sidToUIDSIDFromRequest(req); sid == "" || !compat {
@@ -1339,7 +1339,7 @@ func TestHandleRequestCmd25CompatSID2XIDUserResponse(t *testing.T) {
 	if got := string(resp.ExtraData); got != "U1001\n\x00" {
 		t.Fatalf("cmd25 SID2XID user extra_data = %q, want %q", got, "U1001\\n\\x00")
 	}
-	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, sidToUIDCompatDataTail[:]) {
+	if got := string(resp.Data[3992:4000]); got != sidToUIDCompatDataTail {
 		t.Fatalf("cmd25 SID2XID user data tail = %v, want %v", got, sidToUIDCompatDataTail)
 	}
 }
@@ -1368,7 +1368,7 @@ func TestHandleRequestCmd25CompatSID2XIDGroupResponse(t *testing.T) {
 	if got := string(resp.ExtraData); got != "G7001\n\x00" {
 		t.Fatalf("cmd25 SID2XID group extra_data = %q, want %q", got, "G7001\\n\\x00")
 	}
-	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, sidToUIDCompatDataTail[:]) {
+	if got := string(resp.Data[3992:4000]); got != sidToUIDCompatDataTail {
 		t.Fatalf("cmd25 SID2XID group data tail = %v, want %v", got, sidToUIDCompatDataTail)
 	}
 }
@@ -1384,7 +1384,7 @@ func TestGetSidToUIDCompatNotFoundResponseUsesSambaShape(t *testing.T) {
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd25 not-found structVersion = %d, want 2", resp.StructVersion)
 	}
-	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, sidToUIDCompatNotFoundDataTail[:]) {
+	if got := string(resp.Data[3992:4000]); got != sidToUIDCompatNotFoundDataTail {
 		t.Fatalf("cmd25 not-found data tail = %v, want %v", got, sidToUIDCompatNotFoundDataTail)
 	}
 	if got := string(resp.ExtraData); got != "\n\x00" {
@@ -1412,7 +1412,7 @@ func TestHandleRequestCmd25CompatSID2XIDNotFoundMatchesSambaShape(t *testing.T) 
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd25 SID2XID not-found structVersion = %d, want 2", resp.StructVersion)
 	}
-	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, sidToUIDCompatNotFoundDataTail[:]) {
+	if got := string(resp.Data[3992:4000]); got != sidToUIDCompatNotFoundDataTail {
 		t.Fatalf("cmd25 SID2XID not-found data tail = %v, want %v", got, sidToUIDCompatNotFoundDataTail)
 	}
 	if got := string(resp.ExtraData); got != "\n\x00" {
@@ -1488,7 +1488,7 @@ func TestHandleRequestCmd44CompatGetUserSIDsBySID(t *testing.T) {
 	if got := string(resp.ExtraData); got != user.SID {
 		t.Fatalf("cmd44 GETUSERSIDS compat extra_data = %q, want %q", got, user.SID)
 	}
-	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, getUserSIDsCompatDataTail[:]) {
+	if got := string(resp.Data[3992:4000]); got != getUserSIDsCompatDataTail {
 		t.Fatalf("cmd44 GETUSERSIDS compat data tail = %v, want %v", got, getUserSIDsCompatDataTail)
 	}
 }
@@ -1526,7 +1526,7 @@ func TestHandleRequestCmd45CompatGetUserDomGroupsBySID(t *testing.T) {
 	if got := string(resp.ExtraData); got != user.SID {
 		t.Fatalf("cmd45 GETUSERDOMGROUPS compat extra_data = %q, want %q", got, user.SID)
 	}
-	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, getUserDomGroupsCompatDataTail[:]) {
+	if got := string(resp.Data[3992:4000]); got != getUserDomGroupsCompatDataTail {
 		t.Fatalf("cmd45 GETUSERDOMGROUPS compat data tail = %v, want %v", got, getUserDomGroupsCompatDataTail)
 	}
 }
@@ -1643,7 +1643,7 @@ func TestHandleRequestCmd46CompatGetSidAliasesBySID(t *testing.T) {
 	if strings.Contains(string(resp.ExtraData), user.SID) {
 		t.Fatalf("cmd46 GETSIDALIASES compat extra_data unexpectedly contains source SID %q", user.SID)
 	}
-	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, getSidAliasesCompatDataTail[:]) {
+	if got := string(resp.Data[3992:4000]); got != getSidAliasesCompatDataTail {
 		t.Fatalf("cmd46 GETSIDALIASES compat data tail = %v, want %v", got, getSidAliasesCompatDataTail)
 	}
 }
@@ -1760,7 +1760,7 @@ func TestHandleRequestCmd47CompatGetSidAliasesBySID(t *testing.T) {
 	if strings.Contains(string(resp.ExtraData), user.SID) {
 		t.Fatalf("cmd47 GETSIDALIASES compat extra_data unexpectedly contains source SID %q", user.SID)
 	}
-	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, getSidAliasesCompatV2DataTail[:]) {
+	if got := string(resp.Data[3992:4000]); got != getSidAliasesCompatV2DataTail {
 		t.Fatalf("cmd47 GETSIDALIASES compat data tail = %v, want %v", got, getSidAliasesCompatV2DataTail)
 	}
 }
@@ -1787,7 +1787,7 @@ func TestHandleRequestCmd47CompatGetSidAliasesNotFoundUsesSambaShape(t *testing.
 	if got := len(resp.ExtraData); got != 1 || resp.ExtraData[0] != 0 {
 		t.Fatalf("cmd47 GETSIDALIASES not-found extra_data = %v, want [0]", resp.ExtraData)
 	}
-	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, getSidAliasesCompatV2DataTail[:]) {
+	if got := string(resp.Data[3992:4000]); got != getSidAliasesCompatV2DataTail {
 		t.Fatalf("cmd47 GETSIDALIASES not-found data tail = %v, want %v", got, getSidAliasesCompatV2DataTail)
 	}
 }

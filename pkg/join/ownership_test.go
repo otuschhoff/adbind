@@ -270,11 +270,11 @@ func TestMachinePasswordRejectsBiasedTailAndRandomFailure(t *testing.T) {
 }
 
 func TestSPNPreflightPreservesUnrelatedActiveKeys(t *testing.T) {
-	directory := t.TempDir()
-	if err := os.Chmod(directory, 0o700); err != nil {
+	root := openJoinFixtureRoot(t, t.TempDir())
+	if err := root.Chmod(".", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(directory, "machine.keytab")
+	path := filepath.Join(root.Name(), "machine.keytab")
 	options := &resolvedOptions{
 		Realm: "EXAMPLE.COM", FQDN: "physical.example.com", ComputerPassword: "fixture",
 		KeytabPath: path, KeytabPrincipals: buildKeytabPrincipals("alt", "physical.example.com"),
@@ -283,7 +283,7 @@ func TestSPNPreflightPreservesUnrelatedActiveKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+	if writeErr := root.WriteFile("machine.keytab", body, 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
 	resolved := &joinedHostConfig{Realm: "EXAMPLE.COM", ComputerAccount: "ALT$", KeytabPath: path}
@@ -301,7 +301,7 @@ func TestSPNPreflightPreservesUnrelatedActiveKeys(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatal(err)
 	}
-	active, err := os.ReadFile(path)
+	active, err := root.ReadFile("machine.keytab")
 	if err != nil || !bytes.Equal(active, body) {
 		t.Fatal("SPN preflight modified the active keytab", err)
 	}

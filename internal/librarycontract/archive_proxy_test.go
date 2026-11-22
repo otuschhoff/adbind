@@ -56,12 +56,17 @@ func archiveProxyURL(directory string) string {
 	return (&url.URL{Scheme: "file", Path: path}).String()
 }
 
-func writeArchiveFile(t *testing.T, name string, body []byte) {
+func writeArchiveFile(t *testing.T, path string, body []byte) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+	writeRootedArchiveFile(t, openFixtureRoot(t, filepath.Dir(path)), filepath.Base(path), body)
+}
+
+func writeRootedArchiveFile(t *testing.T, root *os.Root, name string, body []byte) {
+	t.Helper()
+	if err := root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +94,7 @@ func candidateSources(t *testing.T, root string, sdk bool) map[string][]byte {
 		}
 	}
 	result := make(map[string][]byte)
+	tree := openFixtureRoot(t, root)
 	for _, name := range names {
 		source := name
 		if sdk {
@@ -96,20 +102,19 @@ func candidateSources(t *testing.T, root string, sdk bool) map[string][]byte {
 				continue
 			}
 			name = strings.TrimPrefix(name, "ad/")
-		} else {
-			if slices.ContainsFunc(nested, func(prefix string) bool { return strings.HasPrefix(name, prefix+"/") }) ||
-				strings.HasPrefix(name, ".git") || strings.HasPrefix(name, "vendor/") {
-				continue
-			}
+		} else if slices.ContainsFunc(nested, func(prefix string) bool { return strings.HasPrefix(name, prefix+"/") }) ||
+			strings.HasPrefix(name, ".git") || strings.HasPrefix(name, "vendor/") {
+			continue
 		}
-		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(source)))
+		source = filepath.FromSlash(source)
+		info, err := tree.Lstat(source)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !info.Mode().IsRegular() {
 			t.Fatal("candidate contains a nonregular tracked source", source)
 		}
-		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(source)))
+		body, err := tree.ReadFile(source)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,11 +128,12 @@ func candidateSources(t *testing.T, root string, sdk bool) map[string][]byte {
 
 func createCandidateArchive(t *testing.T, proxy, module, version string, sources map[string][]byte) {
 	t.Helper()
-	directory := filepath.Join(proxy, filepath.FromSlash(module), "@v")
-	writeArchiveFile(t, filepath.Join(directory, version+".mod"), sources["go.mod"])
-	writeArchiveFile(t, filepath.Join(directory, version+".info"),
+	root := openFixtureRoot(t, proxy)
+	directory := filepath.Join(filepath.FromSlash(module), "@v")
+	writeRootedArchiveFile(t, root, filepath.Join(directory, version+".mod"), sources["go.mod"])
+	writeRootedArchiveFile(t, root, filepath.Join(directory, version+".info"),
 		[]byte(fmt.Sprintf("{\"Version\":%q,\"Time\":\"2026-01-01T00:00:00Z\"}\n", version)))
-	writeArchiveFile(t, filepath.Join(directory, "list"), []byte(version+"\n"))
+	writeRootedArchiveFile(t, root, filepath.Join(directory, "list"), []byte(version+"\n"))
 	var body bytes.Buffer
 	writer := zip.NewWriter(&body)
 	names := make([]string, 0, len(sources))
@@ -152,7 +158,7 @@ func createCandidateArchive(t *testing.T, proxy, module, version string, sources
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	writeArchiveFile(t, filepath.Join(directory, version+".zip"), body.Bytes())
+	writeRootedArchiveFile(t, root, filepath.Join(directory, version+".zip"), body.Bytes())
 }
 
 func prepareArchiveProxy(t *testing.T) archiveProxy {
@@ -169,14 +175,15 @@ func prepareArchiveProxy(t *testing.T) archiveProxy {
 	if err := os.Mkdir(manifest, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	manifestRoot := openFixtureRoot(t, manifest)
 	for name, body := range app {
-		writeArchiveFile(t, filepath.Join(manifest, filepath.FromSlash(name)), body)
+		writeRootedArchiveFile(t, manifestRoot, filepath.FromSlash(name), body)
 	}
 	archiveCommand(t, manifest, proxy.environment("linux"), "mod", "edit",
 		"-dropreplace="+sdkModule, "-require="+sdkModule+"@"+candidateSDKVersion)
 	archiveCommand(t, manifest, proxy.environment("linux"), "mod", "tidy")
 	for _, name := range []string{"go.mod", "go.sum"} {
-		body, err := os.ReadFile(filepath.Join(manifest, name))
+		body, err := manifestRoot.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,6 +199,7 @@ func prepareArchiveProxy(t *testing.T) archiveProxy {
 
 func seedArchiveProxy(t *testing.T, directory string, outputs [][]byte) {
 	t.Helper()
+	proxy := openFixtureRoot(t, directory)
 	// Only upstream dependency archives are seeded. Neither candidate is copied
 	// into the consumer cache; Go must fetch and validate both from the proxy.
 	lists := make(map[string][]string)
@@ -225,12 +233,12 @@ func seedArchiveProxy(t *testing.T, directory string, outputs [][]byte) {
 				if download < 0 {
 					t.Fatal("unexpected module cache archive path", source)
 				}
-				destination := filepath.Join(directory, filepath.FromSlash(filepath.ToSlash(source)[download+len("/cache/download/"):]))
+				destination := filepath.FromSlash(filepath.ToSlash(source)[download+len("/cache/download/"):])
 				body, err := os.ReadFile(source)
 				if err != nil {
 					t.Fatal(err)
 				}
-				existing, err := os.ReadFile(destination)
+				existing, err := proxy.ReadFile(destination)
 				if err == nil {
 					if !bytes.Equal(existing, body) {
 						t.Fatal("conflicting prerequisite archive", destination)
@@ -240,13 +248,13 @@ func seedArchiveProxy(t *testing.T, directory string, outputs [][]byte) {
 				if !os.IsNotExist(err) {
 					t.Fatal(err)
 				}
-				writeArchiveFile(t, destination, body)
+				writeRootedArchiveFile(t, proxy, destination, body)
 			}
 		}
 	}
 	for module, versions := range lists {
 		slices.Sort(versions)
-		writeArchiveFile(t, filepath.Join(directory, filepath.FromSlash(module), "@v", "list"),
+		writeRootedArchiveFile(t, proxy, filepath.Join(filepath.FromSlash(module), "@v", "list"),
 			[]byte(strings.Join(versions, "\n")+"\n"))
 	}
 }
@@ -266,12 +274,14 @@ func archivePrerequisites(t *testing.T, root string, offline bool) [][]byte {
 	var outputs [][]byte
 	for _, cwd := range []string{root, filepath.Join(root, "ad")} {
 		manifest := t.TempDir()
+		source := openFixtureRoot(t, cwd)
+		destination := openFixtureRoot(t, manifest)
 		for _, name := range []string{"go.mod", "go.sum"} {
-			body, err := os.ReadFile(filepath.Join(cwd, name))
+			body, err := source.ReadFile(name)
 			if err != nil {
 				t.Fatal(err)
 			}
-			writeArchiveFile(t, filepath.Join(manifest, name), body)
+			writeRootedArchiveFile(t, destination, name, body)
 		}
 		if cwd == root {
 			archiveCommand(t, manifest, environment,

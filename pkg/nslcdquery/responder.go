@@ -172,19 +172,20 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	if err := conn.SetWriteDeadline(deadline); err != nil {
 		return fmt.Errorf("set nslcd reply write deadline: %w", err)
 	}
-	if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
-		if canceled := requestCtx.Err(); canceled != nil {
-			return fmt.Errorf("write nslcd reply canceled: %w", canceled)
-		}
-		var timeout net.Error
-		if errors.As(err, &timeout) && timeout.Timeout() {
-			if requestDeadline, ok := requestCtx.Deadline(); ok && !time.Now().Before(requestDeadline) {
-				return context.DeadlineExceeded
-			}
-		}
-		return fmt.Errorf("nslcd response: %w", err)
+	_, writeErr := io.Copy(conn, bytes.NewReader(reply))
+	if writeErr == nil {
+		return nil
 	}
-	return nil
+	if canceled := requestCtx.Err(); canceled != nil {
+		return fmt.Errorf("write nslcd reply canceled: %w", canceled)
+	}
+	var timeout net.Error
+	if errors.As(writeErr, &timeout) && timeout.Timeout() {
+		if requestDeadline, ok := requestCtx.Deadline(); ok && !time.Now().Before(requestDeadline) {
+			return context.DeadlineExceeded
+		}
+	}
+	return fmt.Errorf("nslcd response: %w", writeErr)
 }
 
 // Respond processes one validated nslcd request and encodes its complete response.
@@ -211,18 +212,19 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.NSLCDRequest)
 			return queryError(identityquery.Unavailable, "nslcd generation unavailable")
 		}
 		var err error
-		if strings.HasSuffix(command, "_ALL") {
+		switch {
+		case strings.HasSuffix(command, "_ALL"):
 			body, err = r.enumerate(ctx, service, command)
 			if identityquery.CodeOf(err) == identityquery.NotFound {
 				err = &identityquery.Error{Code: identityquery.Unavailable, Cause: err}
 			}
-		} else if strings.HasPrefix(command, "PASSWD_") || strings.HasPrefix(command, "GROUP_") {
+		case strings.HasPrefix(command, "PASSWD_") || strings.HasPrefix(command, "GROUP_"):
 			err = service.Atomic(ctx, func(ctx context.Context) error {
 				var projectionErr error
 				body, projectionErr = posix(ctx, service, command, request)
 				return projectionErr
 			})
-		} else {
+		default:
 			body, err = database(ctx, service, command, request)
 		}
 		if fenceErr := service.CheckCurrent(ctx); fenceErr != nil {

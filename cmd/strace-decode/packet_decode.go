@@ -15,11 +15,10 @@ import (
 )
 
 // decodeRequest prints a field-by-field request breakdown and returns cmd.
-func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, _ uint32, commonIDs *uidGidInfo, showSensitive ...bool) (uint32, error) {
-	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
+func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, commonIDs *uidGidInfo) error {
 	req, err := protocol.ParseRequest(data)
 	if err != nil {
-		return 0, fmt.Errorf("decode winbind request: %w", err)
+		return fmt.Errorf("decode winbind request: %w", err)
 	}
 
 	cmdName := commandNameForRequest(meta, req, data)
@@ -27,7 +26,7 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, _ uint32, 
 	r.printf("  request: cmd=%d (%s)\n", req.Cmd, cmdNameStyled)
 	if sensitiveCommand(meta, req.Cmd, cmdName) {
 		r.printf("  credential-bearing or unclassified request: %d bytes [payload redacted]\n", len(data))
-		return req.Cmd, nil
+		return nil
 	}
 
 	if int(req.Length) == len(data) {
@@ -74,10 +73,7 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, _ uint32, 
 				r.printSubField(24+protocol.FSTRING_LEN+40, "Username", "string", len(user)+1, formatString(user))
 			}
 			if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
-				value := pass
-				if !showSensitiveOutput {
-					value = maskAuthPassword(pass)
-				}
+				value := maskAuthPassword(pass)
 				r.printSubField(24+protocol.FSTRING_LEN*3+8, "Password", "string", len(value)+1, formatString(value))
 			}
 		} else {
@@ -161,13 +157,12 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, _ uint32, 
 		r.printPacketHexDump("request", data)
 	}
 
-	r.printRequestDerived(meta, req, data, showSensitiveOutput)
+	r.printRequestDerived(meta, req, data)
 
-	return req.Cmd, nil
+	return nil
 }
 
-func (r *reportOutput) printRequestDerived(meta traceMetadata, req *protocol.WinbinddRequest, raw []byte, showSensitive ...bool) {
-	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
+func (r *reportOutput) printRequestDerived(meta traceMetadata, req *protocol.WinbinddRequest, raw []byte) {
 	switch req.Cmd {
 	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
 		name := extractRequestTargetName(meta, req)
@@ -194,11 +189,7 @@ func (r *reportOutput) printRequestDerived(meta traceMetadata, req *protocol.Win
 				r.printf("  derived: auth_username=%s\n", formatString(user))
 			}
 			if pass := extractCompatCmd13AuthPassword(req, raw); pass != "" {
-				if showSensitiveOutput {
-					r.printf("  derived: auth_password=%s\n", formatString(pass))
-				} else {
-					r.printf("  derived: auth_password=%s\n", formatString(maskAuthPassword(pass)))
-				}
+				r.printf("  derived: auth_password=%s\n", formatString(maskAuthPassword(pass)))
 			}
 			break
 		}
@@ -678,9 +669,7 @@ func (r *reportOutput) printResponseSubstructure(meta traceMetadata, cmd uint32,
 		}
 		r.printPamAuthDataNonZeroRegions(payload)
 	case compatWinbinddPingDC:
-		if err := r.decodePingDC(payload, extra); err != nil {
-			r.printf("  info: ping_dc decode failed: %v\n", err)
-		}
+		r.decodePingDC(extra)
 	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS:
 		if len(extra) > 0 {
 			list := parseStringList(extra)
@@ -1063,16 +1052,15 @@ func decodePingDCAttributes(payload []byte, extra []byte) map[string]string {
 	return attrs
 }
 
-func (r *reportOutput) decodePingDC(_ []byte, extra []byte) error {
+func (r *reportOutput) decodePingDC(extra []byte) {
 	dcs := parseStringList(extra)
 	if len(dcs) == 0 {
 		r.printf("  dc_info: connected_dc=%s\n", formatString(""))
-		return nil
+		return
 	}
 
 	r.printf("  dc_info: connected_dc=%s\n", formatString(dcs[0]))
 	r.printf("  dc_list: count=%d sample=%s\n", len(dcs), formatListSample(dcs, 5))
-	return nil
 }
 
 func parseStringList(data []byte) []string {

@@ -64,24 +64,26 @@ func TestExternalConsumerLDAPSelection(t *testing.T) {
 		// application/SDK requirements that now select the corrected version.
 		module = "module example.test/adbind-consumer\n\ngo 1.26.0\n\nrequire github.com/go-ldap/ldap/v3 " + version + "\n"
 	}
-	if err := os.WriteFile(filepath.Join(directory, "go.mod"), []byte(module), 0o600); err != nil {
+	destination := openFixtureRoot(t, directory)
+	if err := destination.WriteFile("go.mod", []byte(module), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	tree := openFixtureRoot(t, root)
 	for name, source := range map[string]string{
-		"main.go": filepath.Join("testdata", "consumer", "main.go"),
-		"go.sum":  filepath.Join(root, "go.sum"),
+		"main.go": filepath.Join("internal", "librarycontract", "testdata", "consumer", "main.go"),
+		"go.sum":  "go.sum",
 	} {
-		body, err := os.ReadFile(source)
+		body, err := tree.ReadFile(source)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(directory, name), body, 0o600); err != nil {
+		if err := destination.WriteFile(name, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if expect == "missing-ap-options" {
 		source := "package main\nimport \"github.com/go-ldap/ldap/v3\"\nvar _ = (*ldap.Conn).GSSAPIBindRequestWithAPOptions\nfunc main() {}\n"
-		if err := os.WriteFile(filepath.Join(directory, "main.go"), []byte(source), 0o600); err != nil {
+		if err := destination.WriteFile("main.go", []byte(source), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

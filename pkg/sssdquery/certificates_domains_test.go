@@ -24,13 +24,13 @@ func certificateDomain(t *testing.T, der []byte, domain string, offset uint32, c
 	backend.Users = backend.Users[:count]
 	var records []certmapping.Record
 	for index, user := range backend.Users {
-		copy := *user
-		copy.UID += offset
-		copy.GID += offset
-		copy.SID = fmt.Sprintf("S-1-5-21-%d-2-3-%d", offset+1, copy.UID)
-		copy.DN = "CN=" + copy.Username + ",DC=" + strings.ReplaceAll(domain, ".", ",DC=")
-		backend.Users[index] = &copy
-		records = append(records, certmapping.Record{Name: copy.Username, OwnerDN: copy.DN, Certificates: [][]byte{der}})
+		scoped := *user
+		scoped.UID += offset
+		scoped.GID += offset
+		scoped.SID = fmt.Sprintf("S-1-5-21-%d-2-3-%d", offset+1, scoped.UID)
+		scoped.DN = "CN=" + scoped.Username + ",DC=" + strings.ReplaceAll(domain, ".", ",DC=")
+		backend.Users[index] = &scoped
+		records = append(records, certmapping.Record{Name: scoped.Username, OwnerDN: scoped.DN, Certificates: [][]byte{der}})
 	}
 	group := *backend.Groups[0]
 	group.GID += offset
@@ -44,9 +44,9 @@ func certificateDomain(t *testing.T, der []byte, domain string, offset uint32, c
 			return func(context.Context) error { return nil }, nil
 		},
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
-			copy := *backend
-			copy.Context = ctx
-			return &copy, func() error { return nil }
+			scoped := *backend
+			scoped.Context = ctx
+			return &scoped, func() error { return nil }
 		},
 	}
 }
@@ -76,7 +76,7 @@ func TestCertificateSingleUsesFirstMatchingDomainNotGlobalUniqueness(t *testing.
 			t.Fatal("single certificate used lexical order or global uniqueness", reply, err)
 		}
 		reply, err = response(t, r, 0x117, input)
-		if err != nil || binary.LittleEndian.Uint32(reply[16:]) != uint32(firstMatches+2) || !bytes.Contains(reply, []byte("alice@a.test")) {
+		if err != nil || binary.LittleEndian.Uint32(reply[16:]) != querytest.WireSize32(t, firstMatches, 2) || !bytes.Contains(reply, []byte("alice@a.test")) {
 			t.Fatal("list did not retain all domain associations", reply, err)
 		}
 	}

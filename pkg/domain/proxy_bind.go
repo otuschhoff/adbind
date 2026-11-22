@@ -52,7 +52,10 @@ func (s *ProxyUserSession) Search(ctx context.Context, request *ldap.SearchReque
 	result, err := s.ProxyUserSession.Search(worker, request)
 	feedback := proxyReadFeedback(ctx, s.candidate.current(), err)
 	s.candidate.domain.router.FinishAttempt(attempt, feedback)
-	return result, err
+	if err != nil {
+		return result, fmt.Errorf("search with bound user session: %w", err)
+	}
+	return result, nil
 }
 
 func (c ProxyBindCandidate) current() bool {
@@ -86,7 +89,7 @@ func (c ProxyBindCandidate) Bind(ctx context.Context, identity, dn string, passw
 	}
 	c.domain.router.FinishAttempt(attempt, feedback)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("bind user on selected controller: %w", err)
 	}
 	if !c.current() {
 		session.Close()
@@ -137,7 +140,7 @@ func (d *Domain) proxyBindIdentityResult(result *ldap.SearchResult) (string, str
 	dn, err := ldap.ParseDN(entry.DN)
 	root, rootErr := ldap.ParseDN(d.baseDN)
 	sid := singleProxyAttribute(entry, "objectSid")
-	if err != nil || rootErr != nil || !(root.EqualFold(dn) || root.AncestorOfFold(dn)) || len(sid) < 8 ||
+	if err != nil || rootErr != nil || !root.EqualFold(dn) && !root.AncestorOfFold(dn) || len(sid) < 8 ||
 		sid[0] != 1 || sid[1] > 15 || len(sid) != 8+4*int(sid[1]) {
 		return "", "", ldap.NewError(ldap.LDAPResultUnavailable, errors.New("invalid authoritative identity"))
 	}
@@ -219,7 +222,7 @@ func proxyIdentityQuery(name, domain, base string) (string, int, string, error) 
 	if strings.Contains(name, "=") {
 		dn, err := ldap.ParseDN(name)
 		root, rootErr := ldap.ParseDN(base)
-		if err != nil || rootErr != nil || !(root.EqualFold(dn) || root.AncestorOfFold(dn)) {
+		if err != nil || rootErr != nil || !root.EqualFold(dn) && !root.AncestorOfFold(dn) {
 			return reject()
 		}
 		return name, ldap.ScopeBaseObject, "(objectClass=user)", nil
@@ -321,7 +324,7 @@ func (d *Domain) ProxyBindCandidates(ctx context.Context, limit int) ([]ProxyBin
 	}
 	excluded += len(candidates) - offset
 	if err := ctx.Err(); err != nil {
-		return nil, excluded, err
+		return nil, excluded, fmt.Errorf("select proxy bind controllers: %w", err)
 	}
 	d.mu.RLock()
 	current := generation == d.ldapTopologyGeneration

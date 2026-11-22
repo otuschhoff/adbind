@@ -245,6 +245,17 @@ baseline-reproduced `TestDNSCompatibleExportedSurface` digest mismatch
 from the test runs. Windows tests cross-compiled but were not run natively.
 No live AD operations were performed.
 
+The fifth batch reduces the root Linux amd64 inventory from 2,368 to 1,923
+(-445) and the Windows amd64 inventory from 2,132 to 1,897 (-235). The
+inventories overlap and exclude variable `gomoddirectives` reports. No
+per-file analyzer count increased, and no lint suppressions were added.
+
+The changes cover local query adapters, automount, directory and cache
+lifecycle, and offline fixtures. Normal and race tests and vet passed across
+24 affected packages, excluding the existing DNS export digest mismatch
+from the test runs. The 23 Windows-supported packages cross-compiled but
+were not run natively. No live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

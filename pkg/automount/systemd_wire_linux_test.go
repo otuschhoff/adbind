@@ -64,11 +64,11 @@ func (f *inspectionBusFixture) GetAll(iface string) (map[string]dbus.Variant, *d
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "GetAll:"+iface)
-	copy := make(map[string]dbus.Variant, len(f.properties))
+	properties := make(map[string]dbus.Variant, len(f.properties))
 	for k, v := range f.properties {
-		copy[k] = v
+		properties[k] = v
 	}
-	return copy, nil
+	return properties, nil
 }
 
 func privateInspectionBus(t *testing.T) (*dbus.Conn, *inspectionBusFixture) {

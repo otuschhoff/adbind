@@ -119,12 +119,12 @@ func (d *Domain) GetDomainSID() (SID, error) {
 }
 
 // CheckMachineAccount is discovery metadata, not a machine-password check.
-func (d *Domain) CheckMachineAccount(hostnameFallback string) (domainSID, computerSID string, err error) {
+func (d *Domain) CheckMachineAccount(hostnameFallback string) (string, string, error) {
 	sid, err := d.GetDomainSID()
 	if err != nil {
 		return "", "", fmt.Errorf("domain SID unavailable: %w", err)
 	}
-	domainSID = string(sid)
+	domainSID := string(sid)
 	hostname, hostErr := os.Hostname()
 	if hostErr != nil || strings.TrimSpace(hostname) == "" {
 		hostname = strings.TrimSpace(hostnameFallback)
@@ -135,7 +135,7 @@ func (d *Domain) CheckMachineAccount(hostnameFallback string) (domainSID, comput
 	if idx := strings.Index(hostname, "."); idx != -1 {
 		hostname = hostname[:idx]
 	}
-	computerSID, err = d.GetComputerSID(strings.ToUpper(hostname))
+	computerSID, err := d.GetComputerSID(strings.ToUpper(hostname))
 	if err != nil {
 		return domainSID, "", fmt.Errorf("computer SID unavailable: %w", err)
 	}

@@ -417,6 +417,10 @@ func (h *Handler) handleListTrustDom(_ *protocol.WinbinddRequest) (*protocol.Win
 	}
 
 	entries := h.domainObj.ListTrustedDomainsForWinbind(h.config.Domain.NetbiosName, h.config.Domain.LocalSID)
+	count, err := wireCount(len(entries))
+	if err != nil {
+		return nil, err
+	}
 
 	var domainList strings.Builder
 	for i, entry := range entries {
@@ -438,7 +442,7 @@ func (h *Handler) handleListTrustDom(_ *protocol.WinbinddRequest) (*protocol.Win
 	// Encode TrustdomCnt as first 4 bytes of Data (little-endian uint32)
 	// This matches the protocol: Data[0:4] contains count, remaining Data is padding
 	// The trust domain entries are encoded in ExtraData as newline-separated, backslash-delimited strings
-	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(entries)))
+	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
 
 	logging.Infof("Listed %d trusted domains", len(entries))
 

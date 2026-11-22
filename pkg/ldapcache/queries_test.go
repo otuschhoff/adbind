@@ -8,6 +8,41 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
+func TestQueryCacheRecencyExpiryAndRevision(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(10, 0)
+	cache := requireQueryCache(t, Policy{MaxEntries: 2}, func() time.Time { return now })
+	first, second, third := [32]byte{1}, [32]byte{2}, [32]byte{3}
+	snapshot := QuerySnapshot{Result: &ldap.SearchResult{}}
+	revision := cache.Revision()
+	put := func(key [32]byte, ttl time.Duration) {
+		t.Helper()
+		if stored, gotRevision, err := cache.Put(key, [32]byte{}, snapshot, ttl, revision); err != nil || !stored || gotRevision != revision {
+			t.Fatalf("store %d: stored=%t, revision=%d, error=%v", key[0], stored, gotRevision, err)
+		}
+	}
+	put(first, time.Second)
+	put(second, time.Hour)
+	if _, ok := cache.Get(first); !ok {
+		t.Fatal("first snapshot not found")
+	}
+	put(third, time.Hour)
+	if _, ok := cache.Get(second); ok {
+		t.Fatal("cache retained the oldest snapshot")
+	}
+	now = now.Add(time.Second)
+	if stats := cache.Stats(); stats.Entries != 1 || stats.Expired != 1 || stats.Evictions != 1 {
+		t.Fatalf("unexpected usage after prune: %+v", stats)
+	}
+	cache.Clear()
+	if stored, returned, err := cache.Put(first, [32]byte{}, snapshot, time.Second, revision); err != nil || stored || returned != revision {
+		t.Fatalf("clear did not fence stale fill: stored=%t, revision=%d, error=%v", stored, returned, err)
+	}
+	if cache.Revision() == revision {
+		t.Fatal("clear did not advance the cache revision")
+	}
+}
+
 func querySnapshot(value string) QuerySnapshot {
 	return QuerySnapshot{
 		Result:     &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=group,DC=example,DC=test", map[string][]string{"member": {value}})}},

@@ -117,8 +117,8 @@ func (p *Publisher) inspectDirectories(ctx context.Context) error {
 	return nil
 }
 
-func livePlanPaths(ctx context.Context, g *Generation, open func(context.Context) (LifecycleManager, error), paths publisherPaths) (result LivePlanResult, err error) {
-	result.Additions, result.Changes, result.Removals, result.PendingTargets = []string{}, []string{}, []string{}, []string{}
+func livePlanPaths(ctx context.Context, g *Generation, open func(context.Context) (LifecycleManager, error), paths publisherPaths) (_ LivePlanResult, err error) {
+	result := LivePlanResult{Additions: []string{}, Changes: []string{}, Removals: []string{}, PendingTargets: []string{}}
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	defer cancel()
 	if validateGenerationErr := validateGeneration(ctx, g); validateGenerationErr != nil {
@@ -199,14 +199,15 @@ func livePlanPaths(ctx context.Context, g *Generation, open func(context.Context
 
 // Cleanup grants administrative removal authority only after acquiring the
 // same daemon-owned host lock. It never reads AD or credential contents.
-func Cleanup(ctx context.Context) (result ReconcileResult, err error) {
+func Cleanup(ctx context.Context) (ReconcileResult, error) {
 	if err := CheckRuntimeAuthority(ctx); err != nil {
-		return result, err
+		return ReconcileResult{}, err
 	}
 	return cleanupPaths(ctx, LifecycleDependencies{}, hostPublisherPaths())
 }
 
-func cleanupPaths(ctx context.Context, deps LifecycleDependencies, paths publisherPaths) (result ReconcileResult, err error) {
+func cleanupPaths(ctx context.Context, deps LifecycleDependencies, paths publisherPaths) (_ ReconcileResult, err error) {
+	var result ReconcileResult
 	inspection, err := openInspectionPublisher(ctx, paths)
 	if err != nil {
 		return result, err

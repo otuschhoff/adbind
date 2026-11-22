@@ -58,6 +58,9 @@ func TestWorkerRealPublicationPreservesUnitsThroughOutageDisableAndSourceRestart
 	// Disabled startup never opens an automount owner. Starting a new enabled
 	// source must validate it before it may replace this preserved generation.
 	cfg = cfg.Snapshot()
+	if cfg == nil {
+		t.Fatal("missing configuration snapshot")
+	}
 	cfg.AutomountSync.BaseDN = "OU=Other,DC=example,DC=test"
 	outage.Store(false)
 	restarted, err := StartWorker(t.Context(), WorkerDependencies{Open: open, Borrow: borrow, Changes: func() <-chan struct{} { return nil }})

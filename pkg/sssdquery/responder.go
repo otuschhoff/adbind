@@ -167,6 +167,8 @@ func statusFor(err error) uint32 {
 		return errCancelled
 	case identityquery.TooLarge:
 		return errMessageSize
+	case identityquery.InvalidMapping, identityquery.Ambiguous, identityquery.Unavailable:
+		return errIO
 	default:
 		return errIO
 	}

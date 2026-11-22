@@ -452,7 +452,7 @@ func TestParseStraceCapturesWbinfoArgsFromSudoStyleTrace(t *testing.T) {
 		"[pid 1001] write(3, \"\\10\\0\\0\\0\", 4) = 4",
 		"[pid 1001] read(3, \"\\10\\0\\0\\0\", 4) = 4",
 	}, "\n") + "\n"
-	if err := os.WriteFile(stracePath, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(stracePath, []byte(content), 0o600); err != nil {
 		t.Fatalf("WriteFile() failed: %v", err)
 	}
 
@@ -600,27 +600,6 @@ func findGetGroupsResponse(packets []comparePacket) ([]byte, bool) {
 		}
 	}
 	return nil, false
-}
-
-func loadExpectedGIDs(path string) ([]uint32, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	gids := make([]uint32, 0, len(lines))
-	for idx, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		value, err := strconv.ParseUint(line, 10, 32)
-		if err != nil {
-			return nil, fmt.Errorf("%s:%d: parse gid %q: %w", path, idx+1, line, err)
-		}
-		gids = append(gids, uint32(value))
-	}
-	return gids, nil
 }
 
 func TestExtractTrailingNonZeroSuffix(t *testing.T) {
@@ -817,8 +796,19 @@ func TestExtractRIDFromWbinfoArgsSIDValueEqualsForm(t *testing.T) {
 	if !ok {
 		t.Fatal("extractRIDFromWbinfoArgs returned ok=false")
 	}
+
 	if rid != 1 {
 		t.Fatalf("extractRIDFromWbinfoArgs rid = %d, want %d", rid, 1)
+	}
+}
+
+func TestExtractRIDFromWbinfoArgsMissingValue(t *testing.T) {
+	for _, flag := range []string{"-R", "--lookup-rids", "--rid-to-name"} {
+		t.Run(flag, func(t *testing.T) {
+			if rid, ok := extractRIDFromWbinfoArgs([]string{"wbinfo", flag}); ok || rid != 0 {
+				t.Fatalf("flag without a value produced RID %d (ok=%v)", rid, ok)
+			}
+		})
 	}
 }
 

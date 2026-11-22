@@ -396,6 +396,7 @@ func nativeGroupRecord(ctx context.Context, service *identityquery.Service, grou
 	}
 	binary.LittleEndian.PutUint32(data[512:], group.GID)
 	var members strings.Builder
+	var memberCount uint32
 	for i, member := range group.Members {
 		user, err := service.UserByName(ctx, member)
 		if err != nil {
@@ -419,8 +420,9 @@ func nativeGroupRecord(ctx context.Context, service *identityquery.Service, grou
 			members.WriteByte(',')
 		}
 		members.WriteString(qualified)
+		memberCount++
 	}
-	binary.LittleEndian.PutUint32(data[516:], uint32(len(group.Members)))
+	binary.LittleEndian.PutUint32(data[516:], memberCount)
 	return identityquery.EnumerationRecord{Data: data, Extra: append([]byte(members.String()), 0)}, nil
 }
 

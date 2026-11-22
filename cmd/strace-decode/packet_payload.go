@@ -144,18 +144,16 @@ func extractRIDFromSID(sid string) (uint32, bool) {
 }
 
 func extractRIDFromWbinfoArgs(args []string) (uint32, bool) {
-	if len(args) == 0 {
-		return 0, false
-	}
-	for i := 0; i < len(args); i++ {
-		arg := strings.TrimSpace(args[i])
+	for len(args) > 0 {
+		arg := strings.TrimSpace(args[0])
+		args = args[1:]
 		value := ""
 		switch {
 		case arg == "-R" || arg == "--lookup-rids" || arg == "--rid-to-name":
-			if i+1 >= len(args) {
+			if len(args) == 0 {
 				return 0, false
 			}
-			value = strings.TrimSpace(args[i+1])
+			value = strings.TrimSpace(args[0])
 		case strings.HasPrefix(arg, "--lookup-rids="):
 			value = strings.TrimSpace(strings.TrimPrefix(arg, "--lookup-rids="))
 		case strings.HasPrefix(arg, "--rid-to-name="):

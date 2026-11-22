@@ -33,7 +33,7 @@ func text(value string) []byte { return append([]byte(value), 0) }
 func response(t *testing.T, responder *Responder, command uint32, body []byte) ([]byte, error) {
 	t.Helper()
 	reply, err := responder.Respond(t.Context(), &protocol.SSSDRequest{Command: command, Body: body})
-	if len(reply) < 16 || binary.LittleEndian.Uint32(reply) != uint32(len(reply)) ||
+	if len(reply) < 16 || binary.LittleEndian.Uint32(reply) != querytest.WireSize32(t, len(reply), 0) ||
 		binary.LittleEndian.Uint32(reply[4:]) != command || binary.LittleEndian.Uint32(reply[12:]) != 0 {
 		t.Fatalf("invalid response envelope: %x %v", reply, err)
 	}

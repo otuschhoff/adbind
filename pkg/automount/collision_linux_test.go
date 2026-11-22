@@ -133,37 +133,37 @@ func TestCollisionEffectivePropertiesAndExternalChanges(t *testing.T) {
 		name string
 		edit func(*CollisionChecker, *Generation, *SystemdView, Ownership)
 	}{
-		{"alternate fragment", func(c *CollisionChecker, _ *Generation, v *SystemdView, _ Ownership) {
+		{"alternate fragment", func(_ *CollisionChecker, _ *Generation, v *SystemdView, _ Ownership) {
 			v.Units[0].FragmentPath = "/run/systemd/generator/srv-team.automount"
 		}},
-		{"effective dropin", func(c *CollisionChecker, _ *Generation, v *SystemdView, _ Ownership) {
+		{"effective dropin", func(_ *CollisionChecker, _ *Generation, v *SystemdView, _ Ownership) {
 			v.Units[0].DropInPaths = []string{"/elsewhere/custom.conf"}
 		}},
-		{"masked", func(c *CollisionChecker, _ *Generation, v *SystemdView, _ Ownership) { v.Units[0].LoadState = "masked" }},
-		{"bad-setting", func(c *CollisionChecker, _ *Generation, v *SystemdView, _ Ownership) {
+		{"masked", func(_ *CollisionChecker, _ *Generation, v *SystemdView, _ Ownership) { v.Units[0].LoadState = "masked" }},
+		{"bad-setting", func(_ *CollisionChecker, _ *Generation, v *SystemdView, _ Ownership) {
 			v.Units[0].LoadState = "bad-setting"
 		}},
-		{"external bytes", func(c *CollisionChecker, g *Generation, v *SystemdView, _ Ownership) {
+		{"external bytes", func(c *CollisionChecker, g *Generation, _ *SystemdView, _ Ownership) {
 			if err := os.WriteFile(filepath.Join(c.UnitDirectory, g.Files[0].Name), []byte("external edit"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"missing effective fragment", func(c *CollisionChecker, g *Generation, v *SystemdView, _ Ownership) {
+		{"missing effective fragment", func(c *CollisionChecker, g *Generation, _ *SystemdView, _ Ownership) {
 			if err := os.Remove(filepath.Join(c.UnitDirectory, g.Files[0].Name)); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"hard link", func(c *CollisionChecker, g *Generation, v *SystemdView, _ Ownership) {
+		{"hard link", func(c *CollisionChecker, g *Generation, _ *SystemdView, _ Ownership) {
 			if err := os.Link(filepath.Join(c.UnitDirectory, g.Files[0].Name), filepath.Join(c.UnitDirectory, "alias")); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"permissions", func(c *CollisionChecker, g *Generation, v *SystemdView, _ Ownership) {
+		{"permissions", func(c *CollisionChecker, g *Generation, _ *SystemdView, _ Ownership) {
 			if err := os.Chmod(filepath.Join(c.UnitDirectory, g.Files[0].Name), 0o664); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"changed link", func(c *CollisionChecker, g *Generation, v *SystemdView, _ Ownership) {
+		{"changed link", func(c *CollisionChecker, g *Generation, _ *SystemdView, _ Ownership) {
 			p := filepath.Join(c.UnitDirectory, WantsDirectory, filepath.Base(g.Links[0].Path))
 			if err := os.Remove(p); err != nil {
 				t.Fatal(err)
@@ -190,7 +190,7 @@ func TestCollisionFailClosedBoundariesAndCancellation(t *testing.T) {
 	sentinel := errors.New("private systemd failure")
 	c.Systemd = SystemdReadFunc(func(context.Context) (*SystemdView, error) { return nil, sentinel })
 	err := c.Check(t.Context(), g, owned)
-	if !errors.Is(err, sentinel) || strings.Contains(err.Error(), sentinel.Error()) {
+	if err == nil || !errors.Is(err, sentinel) || strings.Contains(err.Error(), sentinel.Error()) {
 		t.Fatal("manager failure lost or untrusted diagnostic exposed", err)
 	}
 	for _, v := range []*SystemdView{

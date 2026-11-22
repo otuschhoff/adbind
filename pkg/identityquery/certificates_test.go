@@ -137,11 +137,12 @@ func TestCertificateFailureClassificationAndAbsentFences(t *testing.T) {
 						backend := fixtureBackend()
 						backend.ctx = ctx
 						return backend, func() error {
-							if mode == "final-retirement" {
+							switch mode {
+							case "final-retirement":
 								s.Retire()
-							} else if mode == "final-cancel" {
+							case "final-cancel":
 								cancel()
-							} else {
+							default:
 								return ldapattr.ErrIdentityChanged
 							}
 							return nil

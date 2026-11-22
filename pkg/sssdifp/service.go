@@ -389,6 +389,7 @@ func publicError(err error) *dbus.Error {
 		name, message = "Disconnected", "identity query cancelled"
 	case identityquery.Deadline:
 		name, message = "Timeout", "identity query timed out"
+	case identityquery.Found, identityquery.InvalidMapping, identityquery.Ambiguous, identityquery.Unavailable, identityquery.EnumerationEnd:
 	}
 	return dbus.NewError("org.freedesktop.DBus.Error."+name, []any{message})
 }

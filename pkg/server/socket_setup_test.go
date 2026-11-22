@@ -307,7 +307,7 @@ func TestSocketProbeCancellationInterruptsRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer closeSocketFixture(t, listener)
 	if setDeadlineErr := listener.SetDeadline(time.Now().Add(5 * time.Second)); setDeadlineErr != nil {
 		t.Fatal(setDeadlineErr)
 	}
@@ -319,7 +319,7 @@ func TestSocketProbeCancellationInterruptsRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer closeSocketFixture(t, conn)
 	if setProbeDeadlineErr := conn.SetDeadline(time.Now().Add(5 * time.Second)); setProbeDeadlineErr != nil {
 		t.Fatal(setProbeDeadlineErr)
 	}

@@ -107,7 +107,7 @@ type userdbClientSummary struct {
 
 func userdbClientReadJSON(t *testing.T, path string, value any) {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func userdbClientReadJSON(t *testing.T, path string, value any) {
 
 func userdbClientHash(t *testing.T, path, expected string, elf int) {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readFixtureFile(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,8 @@ func (c *userdbClientTraceConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (trace *userdbClientTrace) frames() (requests, responses []map[string]any) {
+func (trace *userdbClientTrace) frames() ([]map[string]any, []map[string]any) {
+	var requests, responses []map[string]any
 	trace.mu.Lock()
 	defer trace.mu.Unlock()
 	for _, conn := range trace.Conns {
@@ -449,7 +450,7 @@ func (trace *userdbClientTrace) frames() (requests, responses []map[string]any) 
 			}
 		}
 	}
-	return
+	return requests, responses
 }
 
 func userdbClientDecode(t *testing.T, data []byte) []map[string]any {
@@ -1265,4 +1266,20 @@ func TestStockUserDBClientContainer(t *testing.T) {
 	if _, err := protocol.UserDBProfileByID(id); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// readFixtureFile lets the test select its fixture directory explicitly without
+// letting the filename resolve outside that directory through a symlink.
+func readFixtureFile(t testing.TB, path string) ([]byte, error) {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	return root.ReadFile(filepath.Base(path))
 }

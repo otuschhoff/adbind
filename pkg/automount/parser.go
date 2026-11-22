@@ -125,7 +125,8 @@ func Lex(dn, value string) ([]Token, error) {
 			if quote == 0 && (ch == ' ' || ch == '\t') {
 				break
 			}
-			if ch == '\\' {
+			switch ch {
+			case '\\':
 				if i+1 == len(value) {
 					return nil, parseError(dn, ErrSyntax, "dangling escape", i)
 				}
@@ -133,18 +134,19 @@ func Lex(dn, value string) ([]Token, error) {
 				bytes = append(bytes, value[i])
 				t.Escaped = append(t.Escaped, true)
 				t.Quotes = append(t.Quotes, quote)
-			} else if ch == '\'' || ch == '"' {
-				if quote == 0 {
+			case '\'', '"':
+				switch quote {
+				case 0:
 					quote = ch
 					t.Quoted = true
-				} else if quote == ch {
+				case ch:
 					quote = 0
-				} else {
+				default:
 					bytes = append(bytes, ch)
 					t.Escaped = append(t.Escaped, false)
 					t.Quotes = append(t.Quotes, quote)
 				}
-			} else {
+			default:
 				bytes = append(bytes, ch)
 				t.Escaped = append(t.Escaped, false)
 				t.Quotes = append(t.Quotes, quote)
@@ -175,7 +177,9 @@ func optionName(value string) bool {
 		return false
 	}
 	for i, ch := range value {
-		if !(ch >= 'a' && ch <= 'z' || i > 0 && (ch >= '0' && ch <= '9' || ch == '_' || ch == '-' || ch == '.')) {
+		letter := ch >= 'a' && ch <= 'z'
+		suffix := i > 0 && (ch >= '0' && ch <= '9' || ch == '_' || ch == '-' || ch == '.')
+		if !letter && !suffix {
 			return false
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go/version"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -362,8 +363,8 @@ func checkReleaseWorkflow(body []byte) error {
 }
 
 func TestMaintainedToolchainConsistency(t *testing.T) {
-	root := filepath.Join("..", "..")
-	makefile, err := os.ReadFile(filepath.Join(root, "Makefile"))
+	root := openReleaseFixtureRoot(t, filepath.Join("..", ".."))
+	makefile, err := root.ReadFile("Makefile")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +372,7 @@ func TestMaintainedToolchainConsistency(t *testing.T) {
 	if len(pin) != 2 {
 		t.Fatal("Makefile must pin an explicit patch toolchain")
 	}
-	module, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	module, err := root.ReadFile("go.mod")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,12 +381,12 @@ func TestMaintainedToolchainConsistency(t *testing.T) {
 		version.Compare("go"+string(minimum[1]), string(pin[1])) > 0 {
 		t.Fatal("module minimum exceeds or does not identify the selected toolchain")
 	}
-	paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+	paths, err := fs.Glob(root.FS(), ".github/workflows/*.yml")
 	if err != nil || len(paths) == 0 {
 		t.Fatal("missing maintained workflows", err)
 	}
 	for _, path := range paths {
-		body, err := os.ReadFile(path)
+		body, err := root.ReadFile(filepath.FromSlash(path))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -450,12 +451,14 @@ func TestProductionWorkflowPublication(t *testing.T) {
 	script := workflowDeliveryScript(t, source)
 	run := func(t *testing.T) ([]byte, error) {
 		t.Helper()
-		outputPath := filepath.Join(t.TempDir(), "github-output")
+		dir := t.TempDir()
+		outputRoot := openReleaseFixtureRoot(t, dir)
+		outputPath := filepath.Join(dir, "github-output")
 		command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail", "-c", script)
 		command.Dir = source
 		command.Env = append(os.Environ(), "RELEASE_VERSION="+version, "GITHUB_OUTPUT="+outputPath)
 		diagnostic, runErr := command.CombinedOutput()
-		output, readErr := os.ReadFile(outputPath)
+		output, readErr := outputRoot.ReadFile("github-output")
 		if readErr != nil && !os.IsNotExist(readErr) {
 			t.Fatal(readErr)
 		}
@@ -493,12 +496,12 @@ func TestProductionWorkflowPublication(t *testing.T) {
 	}
 	for _, name := range names {
 		t.Run("missing/"+name, func(t *testing.T) {
-			path := filepath.Join(input, name)
-			if err := os.Rename(path, path+".held"); err != nil {
+			root := openReleaseFixtureRoot(t, input)
+			if err := root.Rename(name, name+".held"); err != nil {
 				t.Fatal(err)
 			}
 			defer func() {
-				if err := os.Rename(path+".held", path); err != nil {
+				if err := root.Rename(name+".held", name); err != nil {
 					t.Error(err)
 				}
 			}()
@@ -512,7 +515,8 @@ func TestProductionWorkflowPublication(t *testing.T) {
 
 func workflowDeliveryScript(t *testing.T, source string) string {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(source, ".github", "workflows", "release.yml"))
+	root := openReleaseFixtureRoot(t, source)
+	body, err := root.ReadFile(filepath.Join(".github", "workflows", "release.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +554,11 @@ case "$*" in
   *) exit 90 ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(stub), 0o700); err != nil {
+	root := openReleaseFixtureRoot(t, dir)
+	if err := root.WriteFile("go", []byte(stub), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Chmod("go", 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, target := range []string{"all", "linux-amd64", "linux-arm64", "windows-amd64"} {

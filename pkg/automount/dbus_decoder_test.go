@@ -19,10 +19,11 @@ type dbusReadFailure struct {
 
 func (reader dbusReadFailure) Read([]byte) (int, error) { return 0, reader.err }
 
-func dbusPaddingFixture(order binary.ByteOrder, member string) (wire []byte, headerEnd int) {
+func dbusPaddingFixture(order binary.ByteOrder, memberLength uint8) ([]byte, int) {
+	member := strings.Repeat("M", int(memberLength))
 	// A method call needs only Path and Member. Keep their wire order fixed so
 	// the final padding does not depend on Go map iteration in the encoder.
-	wire = make([]byte, 16)
+	wire := make([]byte, 16)
 	wire[0], wire[1], wire[3] = 'l', byte(dbus.TypeMethodCall), 1
 	if order == binary.BigEndian {
 		wire[0] = 'B'
@@ -34,19 +35,20 @@ func dbusPaddingFixture(order binary.ByteOrder, member string) (wire []byte, hea
 		byte(dbus.FieldMember), 1, 's', 0, 0, 0, 0, 0,
 	}
 	order.PutUint32(headers[4:8], 1)
-	order.PutUint32(headers[20:24], uint32(len(member)))
+	order.PutUint32(headers[20:24], uint32(memberLength))
 	headers = append(headers, member...)
 	headers = append(headers, 0)
-	order.PutUint32(wire[12:16], uint32(len(headers)))
+	const memberHeaderLength = 25 // fixed headers plus the member string terminator
+	order.PutUint32(wire[12:16], memberHeaderLength+uint32(memberLength))
 	wire = append(wire, headers...)
-	headerEnd = len(wire)
+	headerEnd := len(wire)
 	wire = append(wire, make([]byte, (8-headerEnd%8)%8)...)
 	return wire, headerEnd
 }
 
 func TestDBusDecoderPaddingReadErrors(t *testing.T) {
 	for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
-		wire, headerEnd := dbusPaddingFixture(order, "M")
+		wire, headerEnd := dbusPaddingFixture(order, 1)
 		for _, failure := range []struct {
 			name string
 			err  error
@@ -72,10 +74,10 @@ func TestDBusDecoderPaddingReadErrors(t *testing.T) {
 
 func TestDBusDecoderPaddingAndStreamBoundaries(t *testing.T) {
 	for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
-		for length := 1; length <= 8; length++ {
+		for length := uint8(1); length <= 8; length++ {
 			t.Run(fmt.Sprintf("%s/member_%d", order, length), func(t *testing.T) {
-				member := strings.Repeat("M", length)
-				wire, _ := dbusPaddingFixture(order, member)
+				member := strings.Repeat("M", int(length))
+				wire, _ := dbusPaddingFixture(order, length)
 				reader := bytes.NewReader(append(bytes.Clone(wire), wire...))
 				for range 2 {
 					message, err := dbus.DecodeMessage(reader)

@@ -32,11 +32,11 @@ func ifaceFor(obj object) string {
 func fieldsFor(obj object) []string {
 	switch obj.kind {
 	case "user":
-		return userFields
+		return []string{"name", "uidNumber", "gidNumber", "gecos", "homeDirectory", "loginShell", "groups", "domain", "domainname"}
 	case "group":
-		return groupFields
+		return []string{"name", "gidNumber", "users"}
 	case "domain":
-		return domainFields
+		return []string{"name"}
 	default:
 		return nil
 	}

@@ -41,27 +41,9 @@ func (c *boundedConn) Read(p []byte) (int, error) {
 		return n, err
 	}
 	if c.offset == 0 && c.left == 0 {
-		if _, err := io.ReadFull(c.Conn, c.header[:]); err != nil {
+		if err := c.readHeader(); err != nil {
 			return 0, err
 		}
-		var order binary.ByteOrder
-		switch c.header[0] {
-		case 'l':
-			order = binary.LittleEndian
-		case 'B':
-			order = binary.BigEndian
-		default:
-			return 0, errors.New("invalid InfoPipe bus byte order")
-		}
-		if c.header[3] != 1 {
-			return 0, errors.New("unsupported InfoPipe bus wire version")
-		}
-		total := (uint64(16) + uint64(order.Uint32(c.header[12:])) + 7) &^ uint64(7)
-		total += uint64(order.Uint32(c.header[4:]))
-		if total > MaxPacket {
-			return 0, errors.New("InfoPipe bus frame exceeds bound")
-		}
-		c.left = total - 16
 	}
 	if c.offset < 16 {
 		n := copy(p, c.header[c.offset:])
@@ -83,11 +65,36 @@ func (c *boundedConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
+func (c *boundedConn) readHeader() error {
+	if _, err := io.ReadFull(c.Conn, c.header[:]); err != nil {
+		return err
+	}
+	var order binary.ByteOrder
+	switch c.header[0] {
+	case 'l':
+		order = binary.LittleEndian
+	case 'B':
+		order = binary.BigEndian
+	default:
+		return errors.New("invalid InfoPipe bus byte order")
+	}
+	if c.header[3] != 1 {
+		return errors.New("unsupported InfoPipe bus wire version")
+	}
+	total := (uint64(16) + uint64(order.Uint32(c.header[12:])) + 7) &^ uint64(7)
+	total += uint64(order.Uint32(c.header[4:]))
+	if total > MaxPacket {
+		return errors.New("InfoPipe bus frame exceeds bound")
+	}
+	c.left = total - 16
+	return nil
+}
+
 func (c *boundedConn) Write(p []byte) (int, error) {
 	if bytes.Equal(p, []byte("BEGIN\r\n")) {
 		c.binary.Store(true)
 	}
-	if err := c.Conn.SetWriteDeadline(time.Now().Add(c.timeout)); err != nil {
+	if err := c.SetWriteDeadline(time.Now().Add(c.timeout)); err != nil {
 		if c.failed != nil {
 			c.failed()
 		}
