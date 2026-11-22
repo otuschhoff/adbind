@@ -1,6 +1,8 @@
 package ldap
 
 import (
+	"fmt"
+
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/sidlookup"
@@ -25,28 +27,44 @@ func (g *groupSearcher) GetGroupByName(name string) (*GroupInfo, error) {
 	if g.debug {
 		logging.Infof("[LDAP-GROUP] Getting group by name: %s", name)
 	}
-	return g.queries().GetGroupByName(name)
+	group, err := g.queries().GetGroupByName(name)
+	if err != nil {
+		return group, fmt.Errorf("lookup ldap group by name: %w", err)
+	}
+	return group, nil
 }
 
 func (g *groupSearcher) GetGroupByGID(gid uint32) (*GroupInfo, error) {
 	if g.debug {
 		logging.Infof("[LDAP-GROUP] Getting group by GID: %d", gid)
 	}
-	return g.queries().GetGroupByGID(gid)
+	group, err := g.queries().GetGroupByGID(gid)
+	if err != nil {
+		return group, fmt.Errorf("lookup ldap group by gid: %w", err)
+	}
+	return group, nil
 }
 
 func (g *groupSearcher) ListGroups() ([]*GroupInfo, error) {
 	if g.debug {
 		logging.Infof("[LDAP-GROUP] Listing POSIX groups")
 	}
-	return g.queries().ListGroups()
+	groups, err := g.queries().ListGroups()
+	if err != nil {
+		return groups, fmt.Errorf("list ldap posix groups: %w", err)
+	}
+	return groups, nil
 }
 
 func (g *groupSearcher) GetUserGroups(username string) ([]uint32, error) {
 	if g.debug {
 		logging.Infof("[LDAP-GROUP] Getting POSIX groups for user: %s", username)
 	}
-	return sidlookup.NewLookup(mappingSearcher{g.searcher}, g.conn.GetBaseDN(), "").GetUserGroups(username)
+	gids, err := sidlookup.NewLookup(mappingSearcher{g.searcher}, g.conn.GetBaseDN(), "").GetUserGroups(username)
+	if err != nil {
+		return gids, fmt.Errorf("lookup ldap user group ids: %w", err)
+	}
+	return gids, nil
 }
 
 func (g *groupSearcher) SetDebug(enabled bool) { g.debug = enabled }

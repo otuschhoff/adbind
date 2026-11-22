@@ -54,14 +54,18 @@ func fixtureAuthorized(t *testing.T, server *Server, user *authorization) string
 				return
 			}
 			if !work.Add(conn) {
-				conn.Close()
+				if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+					t.Error(err)
+				}
 				continue
 			}
 			go func() { defer work.Remove(conn); server.serveAuthorized(conn, work, user) }()
 		}
 	}()
 	t.Cleanup(func() {
-		listener.Close()
+		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Error(err)
+		}
 		if err := work.Wait(); err != nil {
 			t.Error(err)
 		}
@@ -70,7 +74,10 @@ func fixtureAuthorized(t *testing.T, server *Server, user *authorization) string
 			t.Errorf("endpoint resources retained: %d/%d/%d", connections, workers, bytes)
 		}
 	})
-	address := listener.Addr().(*net.TCPAddr)
+	address, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatal("expected TCP listener address")
+	}
 	if address.IP.IsUnspecified() {
 		if server.bound.Is6() {
 			return "ldap://" + net.JoinHostPort("::1", strconv.Itoa(address.Port))
@@ -87,7 +94,11 @@ func dial(t *testing.T, address string) *ldap.Conn {
 		t.Fatal(err)
 	}
 	conn.SetTimeout(time.Second)
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	return conn
 }
 

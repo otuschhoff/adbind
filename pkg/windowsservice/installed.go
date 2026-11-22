@@ -46,14 +46,14 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 
 func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions, reload reconfigure.Source) (_ Engine, err error) {
 	if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
-		return nil, credentialBackendErr
+		return nil, fmt.Errorf("check installed credential backend: %w", credentialBackendErr)
 	}
 	if validatePlanErr := cfg.ValidatePlan(); validatePlanErr != nil {
-		return nil, validatePlanErr
+		return nil, fmt.Errorf("validate installed proxy plan: %w", validatePlanErr)
 	}
 	settings, err := cfg.EffectiveWindowsSettings()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve installed proxy settings: %w", err)
 	}
 	if cfg.LDAPTrust() == nil {
 		trust, createTrustErr := ldaptransport.NewTrust(ldaptransport.Policy{
@@ -61,7 +61,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 			CAFile:     cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation,
 		})
 		if createTrustErr != nil {
-			return nil, createTrustErr
+			return nil, fmt.Errorf("initialize installed LDAP trust: %w", createTrustErr)
 		}
 		cfg = cfg.WithLDAPTrust(trust)
 	}
@@ -72,7 +72,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	}
 	logger, err := settings.Logging.NewLogger(loggerOptions)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("initialize installed proxy logger: %w", err)
 	}
 	restore, err := logging.BindDefault(logger)
 	if err != nil {
@@ -93,7 +93,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 		}
 	}()
 	if configureCacheErr := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); configureCacheErr != nil {
-		return nil, configureCacheErr
+		return nil, fmt.Errorf("configure installed DNS cache limits: %w", configureCacheErr)
 	}
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
 		PrimaryDomain:        cfg.Domain.DNSDomain,
@@ -103,7 +103,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	})
 	body, err := json.Marshal(cfg)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode installed configuration for revision digest: %w", err)
 	}
 	initial := reconfigure.Snapshot{Config: cfg.Snapshot(), Fingerprint: sha256.Sum256(body)}
 	clear(body)
@@ -116,7 +116,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	manager = reconfigure.NewProxy(func(ctx context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
 		if first {
 			if validateReloadErr := cfg.ValidateReload(candidate); validateReloadErr != nil {
-				return reconfigure.Candidate{}, validateReloadErr
+				return reconfigure.Candidate{}, fmt.Errorf("validate installed proxy reload: %w", validateReloadErr)
 			}
 		}
 		verify := opts.VerifyCredentials || !first
@@ -173,7 +173,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start installed proxy listeners: %w", err)
 	}
 	engine := newGenerationEngine(proxy, logger, manager, opts, restore)
 	engine.watch(reload)
@@ -182,11 +182,11 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 
 func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirectory string, verify bool) (_ reconfigure.Candidate, err error) {
 	if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
-		return reconfigure.Candidate{}, credentialBackendErr
+		return reconfigure.Candidate{}, fmt.Errorf("check generation credential backend: %w", credentialBackendErr)
 	}
 	settings, err := cfg.EffectiveWindowsSettings()
 	if err != nil {
-		return reconfigure.Candidate{}, err
+		return reconfigure.Candidate{}, fmt.Errorf("resolve proxy generation settings: %w", err)
 	}
 	domainConfig, enabled := domain.BuildConfigFromApp(cfg, domain.BootstrapOptions{
 		ExternalInfrastructure: true, DNSBootstrapFallback: cfg.DNSCache.DNSFallback,
@@ -198,15 +198,15 @@ func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirect
 	domainConfig.FollowDiscovery = true
 	current, err := domain.New(domainConfig)
 	if err != nil {
-		return reconfigure.Candidate{}, err
+		return reconfigure.Candidate{}, fmt.Errorf("initialize proxy generation domain: %w", err)
 	}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, current.Close())
 		}
 	}()
-	if err := current.Start(ctx, domainConfig); err != nil {
-		return reconfigure.Candidate{}, err
+	if startErr := current.Start(ctx, domainConfig); startErr != nil {
+		return reconfigure.Candidate{}, fmt.Errorf("start proxy generation domain: %w", startErr)
 	}
 	if verify {
 		verification, cancel := context.WithTimeout(ctx, 18*time.Second)
@@ -218,7 +218,11 @@ func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirect
 			return reconfigure.Candidate{}, errors.New("proxy identity could not complete a protected LDAP machine bind")
 		}
 	}
-	return proxygeneration.Wire(cfg, current, stateDirectory)
+	candidate, wireErr := proxygeneration.Wire(cfg, current, stateDirectory)
+	if wireErr != nil {
+		return candidate, fmt.Errorf("wire installed proxy generation: %w", wireErr)
+	}
+	return candidate, nil
 }
 
 type credentialFailure struct {

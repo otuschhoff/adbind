@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"path"
 	"path/filepath"
@@ -71,11 +72,11 @@ func NewCompiler(cfg *config.Config, verifier CredentialsVerifier, protectedPath
 		return nil, errors.New("automount compilation requires configuration")
 	}
 	if err := cfg.ValidatePlan(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate automount compiler configuration: %w", err)
 	}
 	policy, err := cfg.EffectiveAutomountSync()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve automount compiler policy: %w", err)
 	}
 	if !policy.Enabled {
 		return nil, errors.New("automount compilation requires enabled policy")
@@ -355,7 +356,7 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 		return nil, errors.New("automount compilation requires compiler, context and snapshot")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("begin automount compilation: %w", err)
 	}
 	if snapshot.BaseDN != c.policy.BaseDN || snapshot.Schema != c.policy.Schema || snapshot.MasterMap != c.policy.MasterMap {
 		return nil, sourceFailure(snapshot.BaseDN, ErrScope)
@@ -382,7 +383,7 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 		}
 		for _, entry := range m.Entries {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("validate automount map entries: %w", err)
 			}
 			if err := validateKey(entry.DN, entry.Key, strings.HasPrefix(entry.Key, "/")); err != nil {
 				return nil, err
@@ -406,7 +407,7 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 	bytes := 0
 	for _, entry := range snapshot.Maps[master].Entries {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("compile master map entries: %w", err)
 		}
 		if entry.Key != "/-" {
 			if err := validateKey(entry.DN, entry.Key, true); err != nil {
@@ -432,7 +433,7 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 		referenced[index] = true
 		for _, child := range snapshot.Maps[index].Entries {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("compile referenced map entries: %w", err)
 			}
 			direct := entry.Key == "/-"
 			if err := validateKey(child.DN, child.Key, direct); err != nil {
@@ -471,7 +472,7 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 		result.Unreferenced = append(result.Unreferenced, m.Name)
 		for _, entry := range m.Entries {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("check automount map entry coverage: %w", err)
 			}
 			if _, err := c.mount(ctx, entry, mountRecords[entry.DN], nil); err != nil {
 				return nil, err
@@ -489,7 +490,7 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 	writeHash(h, "automount-compiler-v1")
 	for _, mount := range result.Mounts {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("check compiled mount targets: %w", err)
 		}
 		if ancestors[mount.Where] {
 			return nil, parseError(mount.Source.EntryDN, ErrConflict, "duplicate target", 0)
@@ -501,7 +502,7 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 			}
 			parent = parent[:end]
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("check compiled mount ancestors: %w", err)
 			}
 			if ancestors[parent] {
 				return nil, parseError(mount.Source.EntryDN, ErrConflict, "nested automount target", 0)
@@ -514,7 +515,7 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("finish automount compilation: %w", err)
 	}
 	copy(result.Hash[:], h.Sum(nil))
 	result.compiler = c

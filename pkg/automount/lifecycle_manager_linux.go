@@ -148,7 +148,7 @@ func (m *nativeLifecycleManager) job(ctx context.Context, name string, start boo
 			}
 			return errors.Join(ctx.Err(), m.checkOwner(ctx))
 		case <-ctx.Done():
-			return ctx.Err()
+			return &operationError{"wait for systemd automount job", ctx.Err()}
 		case <-ticker.C:
 			if !m.conn.Connected() {
 				return errors.New("systemd lifecycle bus disconnected before job completion")
@@ -311,5 +311,8 @@ func (m *nativeLifecycleManager) Observe(ctx context.Context, names []string, lo
 	if err := m.checkOwner(ctx); err != nil {
 		return nil, err
 	}
-	return result, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return result, &operationError{"finish observing systemd units", err}
+	}
+	return result, nil
 }

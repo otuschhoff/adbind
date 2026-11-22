@@ -3,6 +3,7 @@ package reconfigure
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 )
@@ -24,10 +25,10 @@ func (manager *Manager) WithIdentityQueries(ctx context.Context, read func(conte
 	stop := context.AfterFunc(entry.context, cancel)
 	defer func() { stop(); cancel() }()
 	if err := entry.context.Err(); err != nil {
-		return err
+		return fmt.Errorf("identity query generation retired: %w", err)
 	}
 	if err := request.Err(); err != nil {
-		return err
+		return fmt.Errorf("begin identity query: %w", err)
 	}
 	if err := read(request, entry.candidate.Queries); err != nil {
 		return err

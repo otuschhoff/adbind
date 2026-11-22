@@ -97,7 +97,7 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 	}
 	cfg, err := config.LoadConfigPlan(opts.Config)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load installation configuration: %w", err)
 	}
 	if cfg.Profile() != config.WindowsProxyProfile || cfg.Kerberos == nil {
 		return nil, errors.New("enable requires windows_proxy with a machine keytab")
@@ -106,7 +106,7 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 		return nil, errors.New("SSPI credentials do not accept --keytab or --principal")
 	}
 	if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
-		return nil, credentialBackendErr
+		return nil, fmt.Errorf("check installation credential backend: %w", credentialBackendErr)
 	}
 	if cfg.LDAP.BindPassword != "" || cfg.LDAP.BindDN != "" {
 		return nil, errors.New("managed service uses machine GSSAPI, not simple-bind credentials")
@@ -137,7 +137,7 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 	}
 	cfg, selection, err := cfg.ResolveWindowsPrincipal(shortName, keytabutil.Metadata(kt))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select Windows machine principal: %w", err)
 	}
 	cfg.Kerberos.Keytab = paths.Keytab
 	if cfg.Logging == nil {
@@ -146,10 +146,10 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 	cfg.Logging.File.Path = paths.LogFile
 	settings, err := cfg.EffectiveWindowsSettings()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve Windows installation settings: %w", err)
 	}
 	if riskAcknowledgmentErr := settings.CheckRiskAcknowledgments(opts.AcknowledgeAuthRaceRisk, opts.AcknowledgePasswordCacheRisk); riskAcknowledgmentErr != nil {
-		return nil, riskAcknowledgmentErr
+		return nil, fmt.Errorf("check installation risk acknowledgments: %w", riskAcknowledgmentErr)
 	}
 	p := &Plan{
 		SchemaVersion: 1, Name: opts.Name, Paths: paths, Principal: selection, Firewall: opts.Firewall,
@@ -170,7 +170,6 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 	if err != nil {
 		return nil, errors.New("service binary must be a Windows PE executable")
 	}
-	defer image.Close()
 	if image.Characteristics&pe.IMAGE_FILE_EXECUTABLE_IMAGE == 0 || image.Characteristics&pe.IMAGE_FILE_DLL != 0 ||
 		image.Section(".rsrc") == nil {
 		return nil, errors.New("service binary must include the Windows message resources and cannot be a DLL")
@@ -225,13 +224,13 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 			if validateCertificateErr := ldapcert.ValidatePEM(public, private, ldapcert.Options{
 				CertificateFile: cfg.Listeners.LDAP.TLSCertificate, KeyFile: cfg.Listeners.LDAP.TLSPrivateKey,
 			}); validateCertificateErr != nil {
-				return nil, validateCertificateErr
+				return nil, fmt.Errorf("validate installation LDAP certificate: %w", validateCertificateErr)
 			}
 		}
 	}
 	p.Settings, err = cfg.EffectiveWindowsSettings()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve staged Windows settings: %w", err)
 	}
 	return p, nil
 }

@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -105,7 +106,7 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 			return nil, config.ErrRuntimeUnsupported
 		}
 		if err := cfg.RequireLegacyRuntime(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("start domain from app configuration: %w", err)
 		}
 	}
 	if opts.ExternalInfrastructure {
@@ -126,13 +127,13 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 		limits := cfg.CacheLimits
 		policy, err := limits.LDAPPolicy()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read ldap cache limits: %w", err)
 		}
 		if err := ldapcache.ConfigurePolicy(policy); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("configure ldap cache: %w", err)
 		}
 		if err := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("configure dns cache: %w", err)
 		}
 	}
 	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
@@ -204,18 +205,18 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 		return nil, config.ErrRuntimeUnsupported
 	}
 	if err := cfg.RequireLegacyRuntime(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start domain infrastructure: %w", err)
 	}
 	limits := cfg.CacheLimits
 	policy, err := limits.LDAPPolicy()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read infrastructure ldap cache limits: %w", err)
 	}
 	if policyErr := ldapcache.ConfigurePolicy(policy); policyErr != nil {
-		return nil, policyErr
+		return nil, fmt.Errorf("configure infrastructure ldap cache: %w", policyErr)
 	}
 	if dnsLimitsErr := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); dnsLimitsErr != nil {
-		return nil, dnsLimitsErr
+		return nil, fmt.Errorf("configure infrastructure dns cache: %w", dnsLimitsErr)
 	}
 	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
 	dns.InitializeGlobalResolver(dns.ResolverOptions{NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, DebugCache: opts.DebugDNSCache, DebugLookups: opts.DebugDNSLookups, DebugManager: opts.DebugDNSMgr, PrimaryDomain: cfg.Domain.DNSDomain, BootstrapFallbackDNS: opts.DNSBootstrapFallback})
@@ -270,7 +271,7 @@ func StartGenerationFromApp(ctx context.Context, cfg *config.Config, opts Bootst
 			return nil, config.ErrRuntimeUnsupported
 		}
 		if err := cfg.RequireLegacyRuntime(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("start legacy domain generation: %w", err)
 		}
 	}
 	return StartProtectedGeneration(ctx, cfg, opts, client, dcrouter.DC{})
@@ -283,7 +284,7 @@ func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts Boot
 		return nil, errors.New("protected generation requires configuration")
 	}
 	if err := cfg.RequireSupportedRuntime(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start protected domain generation: %w", err)
 	}
 	if client == nil || client.ServerHost() == "" {
 		return nil, errors.New("generation requires a probed LDAP client")
@@ -296,13 +297,13 @@ func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts Boot
 	if opts.ProxyMachine {
 		settings, err := cfg.EffectiveProxySettings()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("resolve machine proxy settings: %w", err)
 		}
 		domainCfg.Protection = settings.LDAPProxy.Protection
 		domainCfg.UseTLS = domainCfg.Protection != "gss_seal"
 		domainCfg.LDAPTrust, err = cfg.LDAPTrust().WithProtection(domainCfg.Protection)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("apply machine proxy ldap protection: %w", err)
 		}
 		domainCfg.LDAPProxyReads = true
 	}

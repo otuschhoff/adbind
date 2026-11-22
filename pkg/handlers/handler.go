@@ -327,36 +327,49 @@ func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
 }
 
 type handlerBackend interface {
-	GetNetbiosName() (string, error)
+	domainReads
 	GetDomainSID() (string, error)
 	GetUserByName(username string) (*ldapclient.UserInfo, error)
-	GetUserByUID(uid uint32) (*ldapclient.UserInfo, error)
 	GetGroupByName(groupname string) (*ldapclient.GroupInfo, error)
-	GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error)
+}
+
+type domainUserReads interface {
+	GetUserByUID(uid uint32) (*ldapclient.UserInfo, error)
 	ListUsers() ([]*ldapclient.UserInfo, error)
-	ListGroups() ([]*ldapclient.GroupInfo, error)
-	GetUserGroups(username string) ([]uint32, error)
 	GetUserBySID(sid string) (*ldapclient.UserInfo, error)
 	GetUserSIDsBySID(sid string) ([]string, error)
 	GetUserAliasSIDsBySID(sid string) ([]string, error)
+}
+
+type domainGroupReads interface {
+	GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error)
+	ListGroups() ([]*ldapclient.GroupInfo, error)
+	GetUserGroups(username string) ([]uint32, error)
+}
+
+// These reads forward unchanged. Keep the full Domain out of the promoted
+// method set so backend assertions cannot discover additional capabilities.
+type domainReads interface {
+	domainUserReads
+	domainGroupReads
+	adldap.SIDResolver
+	GetNetbiosName() (string, error)
 	GetComputerSID(hostname string) (string, error)
-	LookupSID(sid string) (name string, accountType int, err error)
-	LookupName(name string) (sid string, accountType int, err error)
-	SIDToUID(sid string) (uint32, error)
-	SIDToGID(sid string) (uint32, error)
-	UIDToSID(uid uint32) (string, error)
-	GIDToSID(gid uint32) (string, error)
 }
 
 type domainBackend struct {
+	domainReads
 	domainObj *domain.Domain
 }
 
-func (b domainBackend) GetNetbiosName() (string, error) { return b.domainObj.GetNetbiosName() }
+func newDomainBackend(d *domain.Domain) domainBackend {
+	return domainBackend{domainReads: d, domainObj: d}
+}
+
 func (b domainBackend) GetDomainSID() (string, error) {
 	sid, err := b.domainObj.GetDomainSID()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read domain sid metadata: %w", err)
 	}
 	return string(sid), nil
 }
@@ -365,55 +378,9 @@ func (b domainBackend) GetUserByName(username string) (*ldapclient.UserInfo, err
 	return b.domainObj.GetUser(username)
 }
 
-func (b domainBackend) GetUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
-	return b.domainObj.GetUserByUID(uid)
-}
-
 func (b domainBackend) GetGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
 	return b.domainObj.GetGroup(groupname)
 }
-
-func (b domainBackend) GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
-	return b.domainObj.GetGroupByGID(gid)
-}
-
-func (b domainBackend) ListUsers() ([]*ldapclient.UserInfo, error) { return b.domainObj.ListUsers() }
-
-func (b domainBackend) ListGroups() ([]*ldapclient.GroupInfo, error) {
-	return b.domainObj.ListGroups()
-}
-
-func (b domainBackend) GetUserGroups(username string) ([]uint32, error) {
-	return b.domainObj.GetUserGroups(username)
-}
-
-func (b domainBackend) GetUserBySID(sid string) (*ldapclient.UserInfo, error) {
-	return b.domainObj.GetUserBySID(sid)
-}
-
-func (b domainBackend) GetUserSIDsBySID(sid string) ([]string, error) {
-	return b.domainObj.GetUserSIDsBySID(sid)
-}
-
-func (b domainBackend) GetUserAliasSIDsBySID(sid string) ([]string, error) {
-	return b.domainObj.GetUserAliasSIDsBySID(sid)
-}
-
-func (b domainBackend) GetComputerSID(hostname string) (string, error) {
-	return b.domainObj.GetComputerSID(hostname)
-}
-
-func (b domainBackend) LookupSID(sid string) (string, int, error) {
-	return b.domainObj.LookupSID(sid)
-}
-
-func (b domainBackend) LookupName(name string) (string, int, error) {
-	return b.domainObj.LookupName(name)
-}
-func (b domainBackend) SIDToUID(sid string) (uint32, error) { return b.domainObj.SIDToUID(sid) }
-func (b domainBackend) SIDToGID(sid string) (uint32, error) { return b.domainObj.SIDToGID(sid) }
-func (b domainBackend) UIDToSID(uid uint32) (string, error) { return b.domainObj.UIDToSID(uid) }
-func (b domainBackend) GIDToSID(gid uint32) (string, error) { return b.domainObj.GIDToSID(gid) }
 
 // Expose only reads, not the underlying client's authentication methods.
 type adBackend struct{ handlerBackend }
@@ -423,7 +390,7 @@ func (h *Handler) backend() (handlerBackend, error) {
 		return nil, h.queryErr
 	}
 	if h.domainObj != nil {
-		return domainBackend{domainObj: h.domainObj}, nil
+		return newDomainBackend(h.domainObj), nil
 	}
 	if h.adClient != nil {
 		return adBackend{h.adClient}, nil

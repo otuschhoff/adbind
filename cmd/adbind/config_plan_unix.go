@@ -35,7 +35,7 @@ func checkLinuxProxyConfig(path string, output io.Writer) error {
 	}
 	settings, err := cfg.EffectiveLinuxSettings()
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve Linux policy settings: %w", err)
 	}
 	available, gate := true, ""
 	if settings.InfoPipe != nil && !config.InfoPipeRuntimeAvailable() {
@@ -66,10 +66,14 @@ func checkLinuxProxyConfig(path string, output io.Writer) error {
 func loadOfflineConfigPlan(path string) (*config.Config, error) {
 	body, err := netutil.ReadRegularFile(path, 1<<20)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read offline configuration: %w", err)
 	}
 	defer clear(body)
-	return config.ParseOfflineConfigPlan(body)
+	cfg, err := config.ParseOfflineConfigPlan(body)
+	if err != nil {
+		return nil, fmt.Errorf("parse offline configuration: %w", err)
+	}
+	return cfg, nil
 }
 
 func previewHostConfig(path string, output io.Writer) error {
@@ -82,14 +86,14 @@ func previewHostConfig(path string, output io.Writer) error {
 	if policy.Resolver {
 		baseline, err = netutil.ReadRegularFile(policy.ResolverPath, 1<<20)
 		if err != nil {
-			return err
+			return fmt.Errorf("read resolver baseline: %w", err)
 		}
 	}
 	plan, err := hostconfig.Render(policy, hostconfig.RenderInput{
 		Domain: cfg.Domain.DNSDomain, ResolverBaseline: baseline, DNSReady: true, KerberosReady: true,
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("render host configuration preview: %w", err)
 	}
 	return writeHostConfigPlan(output, plan)
 }

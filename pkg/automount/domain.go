@@ -2,6 +2,7 @@ package automount
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/domain"
 )
@@ -11,11 +12,11 @@ import (
 func DomainSessions(d *domain.Domain) BorrowSession {
 	return func(ctx context.Context) (Session, error) {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("begin borrowing automount directory session: %w", err)
 		}
 		session, err := d.BorrowMachineReadSession()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("borrow automount machine read session: %w", err)
 		}
 		return session, nil
 	}

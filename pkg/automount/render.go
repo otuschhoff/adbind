@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strconv"
@@ -68,7 +69,7 @@ func compilationSeal(ctx context.Context, c *Compilation) ([32]byte, error) {
 	writeHash(h, "automount-compilation-seal-v1", string(c.Hash[:]), string(c.SnapshotHash[:]), string(c.SourceHash[:]), strconv.Itoa(len(c.Mounts)))
 	for _, m := range c.Mounts {
 		if err := ctx.Err(); err != nil {
-			return [32]byte{}, err
+			return [32]byte{}, fmt.Errorf("hash compiled automount mounts: %w", err)
 		}
 		bytes += len(m.Where) + len(m.What) + len(m.Type) + len(m.Source.MapDN) + len(m.Source.EntryDN) + len(m.Source.Key) +
 			len(m.MasterSource.MapDN) + len(m.MasterSource.EntryDN) + len(m.MasterSource.Key) + 256
@@ -162,7 +163,7 @@ func mountOptions(m Mount) (string, error) {
 // It neither traverses targets nor reopens credential files nor contacts systemd.
 func (c *Compiler) Render(ctx context.Context, compiled *Compilation) (*Generation, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("begin rendering automount units: %w", err)
 	}
 	if c == nil || compiled == nil || compiled.compiler != c {
 		return nil, errors.New("rendering requires this compiler's validated compilation")
@@ -180,7 +181,7 @@ func (c *Compiler) Render(ctx context.Context, compiled *Compilation) (*Generati
 	names := make(map[string]bool)
 	for _, m := range compiled.Mounts {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("render compiled automount mount: %w", err)
 		}
 		bytes += len(m.Where) + len(m.Source.MapDN) + len(m.Source.EntryDN) + len(m.Source.Key) +
 			len(m.MasterSource.MapDN) + len(m.MasterSource.EntryDN) + len(m.MasterSource.Key) + 256
@@ -248,7 +249,7 @@ func (c *Compiler) Render(ctx context.Context, compiled *Compilation) (*Generati
 	result.Hash = generationHash(result, false)
 	result.seal = generationHash(result, true)
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("finish rendering automount units: %w", err)
 	}
 	return result, nil
 }
@@ -260,7 +261,7 @@ func validateGeneration(ctx context.Context, g *Generation) error {
 	bytes := 0
 	for _, f := range g.Files {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("validate rendered automount files: %w", err)
 		}
 		bytes += len(f.Name) + len(f.Path) + len(f.Data) + 128
 		if len(f.Data) > MaxUnitBytes || bytes > MaxSnapshotBytes {
@@ -289,7 +290,10 @@ func validateGeneration(ctx context.Context, g *Generation) error {
 	if g.seal == ([32]byte{}) || generationHash(g, true) != g.seal {
 		return errors.New("rendered automount generation was modified")
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("finish validating rendered generation: %w", err)
+	}
+	return nil
 }
 
 func generationHash(g *Generation, private bool) [32]byte {

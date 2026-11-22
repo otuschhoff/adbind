@@ -106,7 +106,7 @@ func collision(what string) error {
 // existing publication artifacts only when they match verified ownership.
 func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned Ownership) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("begin automount collision check: %w", err)
 	}
 	if c == nil || c.Systemd == nil {
 		return errors.New("collision checking requires a read-only systemd boundary")
@@ -168,7 +168,7 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 	}
 	for _, file := range desired.Files {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("check generated unit collisions: %w", err)
 		}
 		names[file.Name] = true
 		budget += len(file.Name) + 64
@@ -204,7 +204,7 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 	seen := make(map[string]bool)
 	for _, u := range view.Units {
 		if contextErr := ctx.Err(); contextErr != nil {
-			return contextErr
+			return fmt.Errorf("check loaded unit collisions: %w", contextErr)
 		}
 		budget += len(u.Name) + len(u.Where) + len(u.LoadState) + len(u.FragmentPath) + 128
 		if len(u.DropInPaths) > MaxInspectionEntries {
@@ -253,13 +253,13 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 	entries := 0
 	for _, p := range paths {
 		if pathContextErr := ctx.Err(); pathContextErr != nil {
-			return pathContextErr
+			return fmt.Errorf("inspect systemd unit paths: %w", pathContextErr)
 		}
 		if !canonicalAbsolute(p) {
 			return errors.New("systemd returned a noncanonical unit load path")
 		}
 		dir, inspectionDirectoryErr := inspectionDirectory(p)
-		if inspectionDirectoryErr == errMissingInspectionDirectory {
+		if errors.Is(inspectionDirectoryErr, errMissingInspectionDirectory) {
 			continue
 		}
 		if inspectionDirectoryErr != nil {
@@ -277,7 +277,7 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 		}
 	}
 	wants, err := inspectionDirectory(directory + "/" + WantsDirectory)
-	if err == errMissingInspectionDirectory {
+	if errors.Is(err, errMissingInspectionDirectory) {
 		return ctx.Err()
 	}
 	if err != nil {
@@ -290,7 +290,7 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 func inspectDirectory(ctx context.Context, dir *os.File, directory string, names map[string]bool, targets []string, dropins map[string]bool, owned Ownership, verified map[string]bool, count, budget *int) error {
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("scan systemd unit directory: %w", err)
 		}
 		entries, err := dir.ReadDir(128)
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -336,7 +336,7 @@ func inspectDirectory(ctx context.Context, dir *os.File, directory string, names
 func inspectDropIns(ctx context.Context, dir *os.File, count *int) error {
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("scan systemd wants directory: %w", err)
 		}
 		entries, err := dir.ReadDir(128)
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -406,7 +406,7 @@ func inspectOwnedFile(ctx context.Context, dir *os.File, name string, expected [
 		return collision("owned unit bytes changed outside adbind")
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("inspect desired automount links: %w", err)
 	}
 	return nil
 }
@@ -414,7 +414,7 @@ func inspectOwnedFile(ctx context.Context, dir *os.File, name string, expected [
 func inspectLinks(ctx context.Context, dir *os.File, directory string, links []BootLink, owned Ownership) error {
 	for _, link := range links {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("check desired automount link collision: %w", err)
 		}
 		name := path.Base(link.Path)
 		var stat unix.Stat_t

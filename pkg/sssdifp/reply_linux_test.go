@@ -115,16 +115,32 @@ func replyProxy(t *testing.T, destination string, blocked *atomic.Bool, entered 
 		if err != nil {
 			return
 		}
-		defer client.Close()
+		defer func() {
+			if closeErr := client.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+				t.Error(closeErr)
+			}
+		}()
 		bus, err := net.Dial("unix", destination)
 		if err != nil {
 			t.Error(err)
 			return
 		}
-		defer bus.Close()
+		defer func() {
+			if err := bus.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Error(err)
+			}
+		}()
 		reverse := make(chan struct{})
 		go func() { defer close(reverse); _, _ = io.Copy(client, bus) }()
-		defer func() { client.Close(); bus.Close(); <-reverse }()
+		defer func() {
+			if err := client.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Error(err)
+			}
+			if err := bus.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Error(err)
+			}
+			<-reverse
+		}()
 		var once sync.Once
 		buffer := make([]byte, 4096)
 		for {

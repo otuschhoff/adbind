@@ -123,6 +123,9 @@ func (d *Domain) cachedUser(attribute, value string) (*ldapattr.UserInfo, bool, 
 	if err != nil || !found {
 		return nil, found, err
 	}
+	if entry == nil {
+		return nil, true, identityChanged()
+	}
 	user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.cfg.HomeDirBasePath)
 	if err != nil {
 		return nil, true, fmt.Errorf("decode cached POSIX user: %w", err)
@@ -138,6 +141,9 @@ func (d *Domain) cachedGroup(attribute, value string) (*ldapattr.GroupInfo, bool
 	entry, found, err := d.cachedMappedEntry("group", attribute, value)
 	if err != nil || !found {
 		return nil, found, err
+	}
+	if entry == nil {
+		return nil, true, identityChanged()
 	}
 	group, err := ldapattr.EntryToGroupInfo(entry)
 	if err != nil {

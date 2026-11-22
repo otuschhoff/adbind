@@ -27,7 +27,10 @@ func TestClientLeaseExpiryCapacityAndDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache := cacheAPI.(*memoryClientCache)
+	cache, ok := cacheAPI.(*memoryClientCache)
+	if !ok {
+		t.Fatal("expected memory client cache")
+	}
 	t.Cleanup(func() {
 		if closeErr := cache.Close(context.Background()); closeErr != nil {
 			t.Error(closeErr)
@@ -601,7 +604,7 @@ func TestClientLeaseSerializesAndProtectsActiveOperation(t *testing.T) {
 }
 
 func TestClientCreationIndependentWaitersAndRecovery(t *testing.T) {
-	cache := NewMemoryClientCache().(*memoryClientCache)
+	cache := requireMemoryClientCache(t)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -685,7 +688,7 @@ func TestClientCreationIndependentWaitersAndRecovery(t *testing.T) {
 }
 
 func TestKeytabHistoryIsBoundedWithoutLosingRetirement(t *testing.T) {
-	cache := NewMemoryClientCache().(*memoryClientCache)
+	cache := requireMemoryClientCache(t)
 	t.Cleanup(func() {
 		if err := cache.Close(context.Background()); err != nil {
 			t.Error(err)
@@ -709,7 +712,7 @@ func TestKeytabHistoryIsBoundedWithoutLosingRetirement(t *testing.T) {
 
 func TestSnapshotClientHasNoRenewalWorkerAndServiceDrains(t *testing.T) {
 	value, snapshot := testCredentialClient(t, "owned$", time.Now().Add(time.Hour))
-	cache := NewMemoryClientCache().(*memoryClientCache)
+	cache := requireMemoryClientCache(t)
 	lease, _, err := cache.acquire(context.Background(), "owned", func(context.Context) (*client.Client, *clientControl, error) {
 		return value, &clientControl{snapshot: snapshot}, nil
 	})
@@ -751,7 +754,7 @@ func TestSnapshotClientHasNoRenewalWorkerAndServiceDrains(t *testing.T) {
 }
 
 func TestClientRejectsExpiredPublicationAndInvalidRequests(t *testing.T) {
-	cache := NewMemoryClientCache().(*memoryClientCache)
+	cache := requireMemoryClientCache(t)
 	t.Cleanup(func() {
 		if err := cache.Close(context.Background()); err != nil {
 			t.Error(err)
@@ -784,7 +787,7 @@ func TestClientRejectsExpiredPublicationAndInvalidRequests(t *testing.T) {
 }
 
 func TestKeytabRotationRetiresFlightsAndRejectsOldReaders(t *testing.T) {
-	cache := NewMemoryClientCache().(*memoryClientCache)
+	cache := requireMemoryClientCache(t)
 	t.Cleanup(func() {
 		if err := cache.Close(context.Background()); err != nil {
 			t.Error(err)

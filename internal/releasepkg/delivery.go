@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 )
@@ -85,7 +86,7 @@ func validateArchive(body []byte, version, target string, operator map[string][]
 			return fmt.Errorf("unexpected, duplicate or nonregular archive entry %s", entry.Name)
 		}
 		limit := inputLimit(entry.Name)
-		if entry.UncompressedSize64 > uint64(limit) {
+		if entry.UncompressedSize64 > math.MaxInt64 || int64(entry.UncompressedSize64) > limit {
 			return fmt.Errorf("archive entry %s exceeds input limit", entry.Name)
 		}
 		file, openErr := entry.Open()
@@ -150,29 +151,32 @@ func deliveryChecksums(sourceDir, artifactDir, version string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open artifacts for checksumming: %w", err)
 	}
-	defer root.Close()
-	if checkErr := checkDeliveryFiles(root, names[:len(names)-1]); checkErr != nil {
+	body, err := checksumArtifacts(root, names[:len(names)-1], sourceDir, version)
+	return body, finishReleaseRoot(root, "artifacts for checksumming", err)
+}
+
+func checksumArtifacts(root *os.Root, names []string, sourceDir, version string) ([]byte, error) {
+	if checkErr := checkDeliveryFiles(root, names); checkErr != nil {
 		return nil, checkErr
 	}
 	source, err := os.OpenRoot(sourceDir)
 	if err != nil {
 		return nil, fmt.Errorf("open source for delivery validation: %w", err)
 	}
-	defer source.Close()
 	if supportErr := VerifyQuerySupport(sourceDir); supportErr != nil {
-		return nil, supportErr
+		return nil, finishReleaseRoot(source, "delivery validation source", supportErr)
 	}
 	windows, err := operatorFiles(source)
 	if err != nil {
-		return nil, err
+		return nil, finishReleaseRoot(source, "delivery validation source", err)
 	}
 	linux, err := linuxOperatorFiles(source)
-	if err != nil {
+	if err = finishReleaseRoot(source, "delivery validation source", err); err != nil {
 		return nil, err
 	}
 	var sums strings.Builder
 	rawHashes := make(map[string][sha256.Size]byte)
-	for _, name := range names[:len(names)-1] {
+	for _, name := range names {
 		body, err := read(root, name, inputLimit(name))
 		if err != nil {
 			return nil, fmt.Errorf("delivery %s: %w", name, err)
@@ -256,7 +260,10 @@ func VerifyDelivery(sourceDir, artifactDir, version string) error {
 	if err != nil {
 		return fmt.Errorf("open artifacts for delivery verification: %w", err)
 	}
-	defer root.Close()
+	return finishReleaseRoot(root, "delivery verification artifacts", verifyDelivery(root, names, sourceDir, artifactDir, version))
+}
+
+func verifyDelivery(root *os.Root, names []string, sourceDir, artifactDir, version string) error {
 	if checkErr := checkDeliveryFiles(root, names); checkErr != nil {
 		return checkErr
 	}

@@ -3,6 +3,7 @@ package windowsinstall
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
@@ -15,7 +16,10 @@ func validateStoredCredentials(identity *credentialbackend.Identity) error {
 	if identity.Backend == "" || identity.Principal == "" {
 		return errors.New("installation credential ownership requires an explicit backend and principal")
 	}
-	return credentialbackend.RequireAvailable(identity.Backend)
+	if err := credentialbackend.RequireAvailable(identity.Backend); err != nil {
+		return fmt.Errorf("check stored credential backend availability: %w", err)
+	}
+	return nil
 }
 
 func validateCredentialManifest(identity *credentialbackend.Identity, cfg *config.Config) error {
@@ -23,7 +27,7 @@ func validateCredentialManifest(identity *credentialbackend.Identity, cfg *confi
 		return err
 	}
 	if err := cfg.RequireCredentialBackend(); err != nil {
-		return err
+		return fmt.Errorf("check configured credential backend: %w", err)
 	}
 	if identity != nil && *identity != cfg.MachineIdentity() {
 		return errors.New("managed credential backend or identity differs from installation ownership")

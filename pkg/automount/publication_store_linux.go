@@ -68,7 +68,7 @@ func digest(value any) ([32]byte, error) {
 
 func (p *Publisher) boundary(ctx context.Context, name string, run func() error) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("before publication %s: %w", name, err)
 	}
 	if p.fault != nil {
 		if err := p.fault("before:" + name); err != nil {
@@ -83,7 +83,10 @@ func (p *Publisher) boundary(ctx context.Context, name string, run func() error)
 			return err
 		}
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("after publication %s: %w", name, err)
+	}
+	return nil
 }
 
 func (p *Publisher) sync(ctx context.Context, dir *os.File, label string) error {
@@ -122,7 +125,7 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 	parts := strings.Split(logical[1:], "/")
 	for i, part := range parts {
 		if contextErr := ctx.Err(); contextErr != nil {
-			return nil, false, contextErr
+			return nil, false, fmt.Errorf("walk publication directory: %w", contextErr)
 		}
 		if checkPublisherDirectoryErr := checkPublisherDirectory(fd, p.paths.uid, false); checkPublisherDirectoryErr != nil {
 			return nil, false, checkPublisherDirectoryErr
@@ -177,8 +180,9 @@ type contextReader struct {
 
 func (r contextReader) Read(b []byte) (int, error) {
 	if err := r.ctx.Err(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("read publication data: %w", err)
 	}
+	// Preserve the underlying Reader's EOF and partial-read contract.
 	return r.reader.Read(b)
 }
 

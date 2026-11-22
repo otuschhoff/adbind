@@ -11,7 +11,10 @@ func TestIsolatedPairHandoffCannotBeStolenOnDefaultLoopback(t *testing.T) {
 	if competingTCP == nil || competingUDP == nil || tcp == nil || udp == nil {
 		t.Fatal("paired reservation returned a nil socket")
 	}
-	address := tcp.Addr().(*net.TCPAddr)
+	address, ok := tcp.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatal("expected TCP listener address")
+	}
 	if !address.IP.IsLoopback() || address.IP.Equal(net.IPv4(127, 0, 0, 1)) {
 		t.Fatal("fixture did not select isolated loopback", address)
 	}
@@ -21,8 +24,16 @@ func TestIsolatedPairHandoffCannotBeStolenOnDefaultLoopback(t *testing.T) {
 	if err := udp.Close(); err != nil {
 		t.Fatal(err)
 	}
-	address.Port = competingTCP.Addr().(*net.TCPAddr).Port
-	if address.Port != competingUDP.LocalAddr().(*net.UDPAddr).Port {
+	competingTCPAddress, ok := competingTCP.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatal("expected competing TCP listener address")
+	}
+	competingUDPAddress, ok := competingUDP.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		t.Fatal("expected competing UDP listener address")
+	}
+	address.Port = competingTCPAddress.Port
+	if address.Port != competingUDPAddress.Port {
 		t.Fatal("competing transport namespaces differ")
 	}
 	replacementTCP, err := net.Listen("tcp4", address.String())
@@ -43,14 +54,21 @@ func TestIsolatedTCPHandoffCannotBeStolenOnDefaultLoopback(t *testing.T) {
 	if competing == nil || listener == nil {
 		t.Fatal("TCP reservation returned a nil listener")
 	}
-	address := listener.Addr().(*net.TCPAddr)
+	address, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatal("expected TCP listener address")
+	}
 	if !address.IP.IsLoopback() || address.IP.Equal(net.IPv4(127, 0, 0, 1)) {
 		t.Fatal("fixture did not select isolated loopback", address)
 	}
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	address.Port = competing.Addr().(*net.TCPAddr).Port
+	competingAddress, ok := competing.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatal("expected competing TCP listener address")
+	}
+	address.Port = competingAddress.Port
 	replacement, err := net.Listen("tcp4", address.String())
 	if err != nil {
 		t.Fatal("default-loopback competitor stole TCP handoff", err)

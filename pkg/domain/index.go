@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -289,7 +290,7 @@ func (i *index) ListGroupSummaries() ([]groupGIDSummary, error) {
 
 func (i *index) listGroupSummariesContext(ctx context.Context) ([]groupGIDSummary, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start listing group summaries: %w", err)
 	}
 	i.expireHints()
 	if i.store != nil {
@@ -307,7 +308,7 @@ func (i *index) listGroupSummariesContext(ctx context.Context) ([]groupGIDSummar
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan stored group summaries: %w", err)
 		}
 		sort.Slice(summaries, func(left, right int) bool { return summaries[left].SAM < summaries[right].SAM })
 		return summaries, nil
@@ -318,7 +319,7 @@ func (i *index) listGroupSummariesContext(ctx context.Context) ([]groupGIDSummar
 		for _, summary := range i.groupGIDHot {
 			if err := ctx.Err(); err != nil {
 				i.mu.RUnlock()
-				return nil, err
+				return nil, fmt.Errorf("scan in-memory group summaries: %w", err)
 			}
 			if summary.SAM == "" {
 				continue
@@ -365,7 +366,7 @@ func (i *index) ListEligibleUserSAMs() ([]string, error) {
 
 func (i *index) listEligibleUserSAMsContext(ctx context.Context) ([]string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start listing eligible user names: %w", err)
 	}
 	i.expireHints()
 	if i.store != nil {
@@ -377,7 +378,7 @@ func (i *index) listEligibleUserSAMsContext(ctx context.Context) ([]string, erro
 		for sam := range i.listUserSAM {
 			if err := ctx.Err(); err != nil {
 				i.mu.RUnlock()
-				return nil, err
+				return nil, fmt.Errorf("scan in-memory eligible user names: %w", err)
 			}
 			if sam == "" {
 				continue
@@ -399,7 +400,7 @@ func (i *index) ListEligibleGroupSAMs() ([]string, error) {
 
 func (i *index) listEligibleGroupSAMsContext(ctx context.Context) ([]string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start listing eligible group names: %w", err)
 	}
 	i.expireHints()
 	if i.store != nil {
@@ -411,7 +412,7 @@ func (i *index) listEligibleGroupSAMsContext(ctx context.Context) ([]string, err
 		for sam := range i.listGroupSAM {
 			if err := ctx.Err(); err != nil {
 				i.mu.RUnlock()
-				return nil, err
+				return nil, fmt.Errorf("scan in-memory eligible group names: %w", err)
 			}
 			if sam == "" {
 				continue
@@ -533,7 +534,10 @@ func (i *index) setMetaTimestamp(prefix string, ts time.Time) error {
 	if ts.IsZero() {
 		err := i.store.Delete(key)
 		persist.ReportFailure(persist.DomainIndex, persist.Delete, err)
-		return err
+		if err != nil {
+			return fmt.Errorf("delete index freshness timestamp: %w", err)
+		}
+		return nil
 	}
 	return i.persistHint(key, indexTimestampValue{Unix: ts.UTC().Unix()})
 }
@@ -652,7 +656,7 @@ func (i *index) freshSAMs(ctx context.Context, groups, eligible bool) ([]string,
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("scan stored account names: %w", err)
 	}
 	sort.Strings(names)
 	return names, nil

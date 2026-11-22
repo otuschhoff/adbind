@@ -138,23 +138,23 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	if cfg.Profile() != config.LinuxWinbindProfile {
 		return nil, config.ErrRuntimeUnsupported
 	}
-	if cfgRequireSupportedRuntimeErr := cfg.RequireSupportedRuntime(); cfgRequireSupportedRuntimeErr != nil {
-		return nil, cfgRequireSupportedRuntimeErr
+	if supportErr := cfg.RequireSupportedRuntime(); supportErr != nil {
+		return nil, fmt.Errorf("check Linux runtime support: %w", supportErr)
 	}
-	if cfgValidateErr := cfg.Validate(); cfgValidateErr != nil {
-		return nil, cfgValidateErr
+	if validationErr := cfg.Validate(); validationErr != nil {
+		return nil, fmt.Errorf("validate Linux runtime configuration: %w", validationErr)
 	}
 	if cfg.AutomountSyncEnabled() && opts.Automount == nil {
 		check, cancel := context.WithTimeout(ctx, linuxAuthorityTimeout)
-		automountCheckRuntimeAuthorityErr := automount.CheckRuntimeAuthority(check)
+		authorityErr := automount.CheckRuntimeAuthority(check)
 		cancel()
-		if automountCheckRuntimeAuthorityErr != nil {
-			return nil, automountCheckRuntimeAuthorityErr
+		if authorityErr != nil {
+			return nil, fmt.Errorf("verify automount runtime authority: %w", authorityErr)
 		}
 	}
 	settings, err := cfg.EffectiveLinuxSettings()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve Linux engine settings: %w", err)
 	}
 	for _, endpoint := range settings.IdentityQueries {
 		if endpoint.Enabled && !endpoint.CodecAvailable {
@@ -188,7 +188,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	if cfg.IdentityQueries == nil {
 		listener, activated, activationErr := server.SystemdListenerWithGuard(acquireGuard)
 		if activationErr != nil {
-			return nil, activationErr
+			return nil, fmt.Errorf("acquire activated winbind listener: %w", activationErr)
 		}
 		if activated {
 			engine.activations[config.LegacyQueryEndpoint] = listener
@@ -207,17 +207,17 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		}
 		engine.activations, err = server.SystemdQueryListenersWithGuard(expected, false, acquireGuard)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("acquire activated query listeners: %w", err)
 		}
 	}
 	engine.activated = len(engine.activations) != 0
 	engine.logger, err = settings.Proxy.Logging.NewLogger(opts.Logger)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("initialize Linux engine logger: %w", err)
 	}
 	engine.restore, err = logging.BindDefault(engine.logger)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("bind Linux engine default logger: %w", err)
 	}
 	if persist.Global() != nil {
 		return nil, errors.New("persistent cache is already owned by another runtime")
@@ -227,30 +227,30 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		return nil, privateLinuxDirectoryErr
 	}
 	if _, lstatErr := os.Lstat(filepath.Join(cacheDirectory, "adbind.db")); lstatErr == nil {
-		file, netutilOpenPrivateInputErr := netutil.OpenPrivateInput(filepath.Join(cacheDirectory, "adbind.db"))
-		if netutilOpenPrivateInputErr != nil {
-			return nil, netutilOpenPrivateInputErr
+		file, openErr := netutil.OpenPrivateInput(filepath.Join(cacheDirectory, "adbind.db"))
+		if openErr != nil {
+			return nil, fmt.Errorf("verify existing persistent cache file: %w", openErr)
 		}
-		if fileCloseErr := file.Close(); fileCloseErr != nil {
-			return nil, fileCloseErr
+		if closeErr := file.Close(); closeErr != nil {
+			return nil, fmt.Errorf("close persistent cache verification handle: %w", closeErr)
 		}
 	} else if !errors.Is(lstatErr, os.ErrNotExist) {
-		return nil, lstatErr
+		return nil, fmt.Errorf("stat persistent cache file: %w", lstatErr)
 	}
 	engine.store, err = persist.InitializeGlobal(cacheDirectory)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("initialize Linux persistent cache: %w", err)
 	}
 	ldapcache.SetDebug(opts.DebugLDAPCache)
 	cachePolicy, err := cfg.CacheLimits.LDAPPolicy()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve Linux LDAP cache limits: %w", err)
 	}
-	if ldapcacheConfigurePolicyErr := ldapcache.ConfigurePolicy(cachePolicy); ldapcacheConfigurePolicyErr != nil {
-		return nil, ldapcacheConfigurePolicyErr
+	if policyErr := ldapcache.ConfigurePolicy(cachePolicy); policyErr != nil {
+		return nil, fmt.Errorf("configure Linux LDAP cache policy: %w", policyErr)
 	}
-	if dnsConfigureCacheLimitsErr := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); dnsConfigureCacheLimitsErr != nil {
-		return nil, dnsConfigureCacheLimitsErr
+	if limitsErr := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); limitsErr != nil {
+		return nil, fmt.Errorf("configure Linux DNS cache limits: %w", limitsErr)
 	}
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
 		PrimaryDomain:        cfg.Domain.DNSDomain,
@@ -262,22 +262,22 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		return nil, fmt.Errorf("restore instance topology: %w", dcrouterRestoreStateFromPersistErr)
 	}
 	if opts.FlushLDAP {
-		if ldapcacheFlushAllErr := ldapcache.FlushAll(); ldapcacheFlushAllErr != nil {
-			return nil, ldapcacheFlushAllErr
+		if flushErr := ldapcache.FlushAll(); flushErr != nil {
+			return nil, fmt.Errorf("flush Linux LDAP cache: %w", flushErr)
 		}
-		if storeDeletePrefixErr := engine.store.DeletePrefix("domain:idx:"); storeDeletePrefixErr != nil {
-			return nil, storeDeletePrefixErr
+		if indexesErr := engine.store.DeletePrefix("domain:idx:"); indexesErr != nil {
+			return nil, fmt.Errorf("flush Linux domain indexes: %w", indexesErr)
 		}
 	}
 	if opts.FlushDNS {
-		if dnsFlushPersistentCachesErr := dns.FlushPersistentCaches(engine.store); dnsFlushPersistentCachesErr != nil {
-			return nil, dnsFlushPersistentCachesErr
+		if flushErr := dns.FlushPersistentCaches(engine.store); flushErr != nil {
+			return nil, fmt.Errorf("flush Linux persistent DNS cache: %w", flushErr)
 		}
 	}
 	if cfg.HostIntegration.Enabled() {
 		engine.host, err = hostconfig.Open(cfg.HostIntegration.WithDefaults().StateDir)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("open Linux host integration state: %w", err)
 		}
 	}
 	initial := true
@@ -317,7 +317,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			Open: open, Borrow: engine.manager.BorrowAutomount, Changes: engine.manager.AutomountChanges, ProtectedPaths: paths,
 		})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("start Linux automount worker: %w", err)
 		}
 	}
 	forwarders := proxylisteners.Forwarders{
@@ -326,7 +326,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	}
 	engine.proxy, err = proxylisteners.Start(engine.ctx, cfg, forwarders, opts.Listeners)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start Linux proxy listeners: %w", err)
 	}
 	prepare = opts.Factory(engine)
 	if prepare == nil {

@@ -88,7 +88,7 @@ func promptLine(label string) (string, error) {
 		return "", errors.New("username input requires an interactive terminal; supply --user explicitly")
 	}
 	if _, err := fmt.Fprint(os.Stdout, label); err != nil {
-		return "", err
+		return "", fmt.Errorf("write join input prompt: %w", err)
 	}
 	value, err := readJoinInputLine(context.Background(), os.Stdin)
 	if err != nil {
@@ -106,7 +106,7 @@ func promptPassword(label string) (string, error) {
 		return "", errors.New("password input requires an interactive terminal")
 	}
 	if _, err := fmt.Fprint(os.Stdout, label); err != nil {
-		return "", err
+		return "", fmt.Errorf("write join password prompt: %w", err)
 	}
 	value, err := readJoinPassword(context.Background(), os.Stdin)
 	_, newlineErr := fmt.Fprintln(os.Stdout)

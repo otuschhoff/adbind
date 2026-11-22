@@ -57,12 +57,12 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 	}
 	directory, err := os.MkdirTemp("", "adbind-capacity-")
 	if err != nil {
-		return err
+		return fmt.Errorf("create benchmark storage directory: %w", err)
 	}
 	defer os.RemoveAll(directory)
 	store, err := persist.Open(directory)
 	if err != nil {
-		return err
+		return fmt.Errorf("open benchmark store: %w", err)
 	}
 	defer store.Close()
 	keys := make([]string, config.Entries)
@@ -73,13 +73,13 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 		end := min(first+500, len(keys))
 		if storeUpdateErr := store.Update(func(transaction *persist.Transaction) error {
 			for _, key := range keys[first:end] {
-				if transactionSetJSONWithExpiryErr := transaction.SetJSONWithExpiry(key, uint64(1), time.Time{}); transactionSetJSONWithExpiryErr != nil {
-					return transactionSetJSONWithExpiryErr
+				if writeErr := transaction.SetJSONWithExpiry(key, uint64(1), time.Time{}); writeErr != nil {
+					return fmt.Errorf("write benchmark fixture record: %w", writeErr)
 				}
 			}
 			return nil
 		}); storeUpdateErr != nil {
-			return storeUpdateErr
+			return fmt.Errorf("seed benchmark store: %w", storeUpdateErr)
 		}
 	}
 	information, _ := debug.ReadBuildInfo()
@@ -89,18 +89,18 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 	}
 	cpu, err := os.ReadFile("/proc/cpuinfo")
 	if err != nil {
-		return err
+		return fmt.Errorf("read benchmark CPU information: %w", err)
 	}
 	memory, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
-		return err
+		return fmt.Errorf("read benchmark memory information: %w", err)
 	}
 	if encoderEncodeErr := encoder.Encode(map[string]any{"kind": "manifest", "schema": "r8-storage-v1", "toolchain": runtime.Version(), "build": build, "cpu_info": string(cpu), "ram_info": string(memory), "gomaxprocs": runtime.GOMAXPROCS(0), "config": config, "dataset": "synthetic bounded integer records", "mix": "95% reads (including misses), 5% fixed-key writes; DC telemetry churn per 1000 requests", "cache_state": "seeded bbolt; Go JSON decode each hit; OS page cache not flushed", "queue_depth": 0}); encoderEncodeErr != nil {
-		return encoderEncodeErr
+		return fmt.Errorf("write benchmark manifest: %w", encoderEncodeErr)
 	}
 	before, err := stats.Process()
 	if err != nil {
-		return err
+		return fmt.Errorf("capture initial benchmark process metrics: %w", err)
 	}
 	var initial runtime.MemStats
 	runtime.ReadMemStats(&initial)
@@ -155,19 +155,19 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 		case <-done:
 			final, err := stats.Process()
 			if err != nil {
-				return err
+				return fmt.Errorf("capture final benchmark process metrics: %w", err)
 			}
 			var current runtime.MemStats
 			runtime.ReadMemStats(&current)
 			count, err := store.CountPrefix("fixture:")
 			if err != nil {
-				return err
+				return fmt.Errorf("count benchmark fixture records: %w", err)
 			}
 			p50, p95, p99 := latencies.percentile(50), latencies.percentile(95), latencies.percentile(99)
 			successful := failures.Load() == 0 && count == config.Entries && p99 > 0 && p99 <= uint64(10*time.Millisecond) && final.FDs <= before.FDs+4 && final.Goroutines <= before.Goroutines+4
 			summary := map[string]any{"kind": "summary", "elapsed_ns": time.Since(started).Nanoseconds(), "requests": requests.Load(), "measured_requests": measured.Load(), "errors": failures.Load(), "p50_upper_ns": p50, "p95_upper_ns": p95, "p99_upper_ns": p99, "process_before": before, "process_after": final, "alloc_bytes": current.TotalAlloc - initial.TotalAlloc, "alloc_objects": current.Mallocs - initial.Mallocs, "cache_entries": count, "queue_depth": 0, "samples_retained": len(samples), "component_checks_pass": successful, "full_daemon_soak": false}
 			if err := encoder.Encode(summary); err != nil {
-				return err
+				return fmt.Errorf("write benchmark summary: %w", err)
 			}
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -181,7 +181,7 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 			if err != nil {
 				cancel()
 				<-done
-				return err
+				return fmt.Errorf("sample benchmark process metrics: %w", err)
 			}
 			if len(samples) == 128 {
 				copy(samples, samples[1:])
@@ -191,7 +191,7 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 			if err := encoder.Encode(map[string]any{"kind": "sample", "elapsed_ns": time.Since(started).Nanoseconds(), "requests": requests.Load(), "errors": failures.Load(), "process": process, "dc_series": len(stats.DCOperations())}); err != nil {
 				cancel()
 				<-done
-				return err
+				return fmt.Errorf("write benchmark sample: %w", err)
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package automount
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/go-ldap/ldap/v3"
 
@@ -42,7 +43,7 @@ func NewQueryReader(cfg *config.Config, borrow func(context.Context) (QuerySessi
 	}
 	policy, err := cfg.EffectiveQueryAutomount()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve automount query policy: %w", err)
 	}
 	if !policy.Enabled {
 		return nil, errors.New("automount query provider is disabled")
@@ -86,5 +87,9 @@ func (r *QueryReader) Read(ctx context.Context) ([]automountmap.Map, error) {
 		}
 		result = append(result, projection)
 	}
-	return automountmap.Validate(result)
+	maps, validationErr := automountmap.Validate(result)
+	if validationErr != nil {
+		return maps, fmt.Errorf("validate projected automount maps: %w", validationErr)
+	}
+	return maps, nil
 }

@@ -3,6 +3,7 @@ package reconfigure
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"time"
@@ -162,7 +163,7 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	case manager.gate <- struct{}{}:
 		defer func() { <-manager.gate }()
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("wait for reload gate: %w", ctx.Err())
 	}
 	manager.mu.Lock()
 	if manager.closed {
@@ -222,7 +223,7 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 			return config.ErrRuntimeUnsupported
 		}
 		if runtimeErr := snapshot.Config.RequireLegacyRuntime(); runtimeErr != nil {
-			return runtimeErr
+			return fmt.Errorf("validate legacy reload runtime: %w", runtimeErr)
 		}
 	}
 	manager.mu.Lock()
@@ -237,7 +238,7 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	attempted = &snapshot
 	if current == nil && manager.linux && snapshot.Config.AutomountSyncEnabled() {
 		if runtimeErr := snapshot.Config.RequireSupportedRuntime(); runtimeErr != nil {
-			return runtimeErr
+			return fmt.Errorf("validate initial automount runtime: %w", runtimeErr)
 		}
 	}
 	if current != nil {
@@ -248,13 +249,13 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 			return nil
 		}
 		if validationErr := current.snapshot.Config.ValidateReload(snapshot.Config); validationErr != nil {
-			return validationErr
+			return fmt.Errorf("validate configuration changes: %w", validationErr)
 		}
 		if current.snapshot.RestartFingerprint != snapshot.RestartFingerprint {
 			return errors.New("restart required for listener identity or logging TLS input changes")
 		}
 	} else if validationErr := snapshot.Config.Validate(); validationErr != nil {
-		return validationErr
+		return fmt.Errorf("validate initial configuration: %w", validationErr)
 	}
 	if !capacity {
 		return ErrCapacity
@@ -291,7 +292,7 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	if manager.proxy {
 		settings, settingsErr := snapshot.Config.EffectiveProxySettings()
 		if settingsErr != nil {
-			return settingsErr
+			return fmt.Errorf("validate prepared proxy generation settings: %w", settingsErr)
 		}
 		winbind := manager.linux && snapshot.Config.WinbindEnabled()
 		if (candidate.Handler != nil) != winbind || candidate.ProxyHealth == nil || candidate.Retire == nil ||
@@ -312,8 +313,8 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	manager.mu.Lock()
 	if manager.closed || ctx.Err() != nil {
 		manager.mu.Unlock()
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("publish reload generation: %w", err)
 		}
 		return ErrClosed
 	}
@@ -415,7 +416,7 @@ func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error
 	select {
 	case <-manager.ready:
 	case <-ctx.Done():
-		return nil, nil, ctx.Err()
+		return nil, nil, fmt.Errorf("wait for a ready generation: %w", ctx.Err())
 	case <-manager.lifecycle.Done():
 		return nil, nil, ErrClosed
 	}
@@ -425,7 +426,7 @@ func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, nil, ctx.Err()
+			return nil, nil, fmt.Errorf("wait for generation lock: %w", ctx.Err())
 		case <-manager.lifecycle.Done():
 			timer.Stop()
 			return nil, nil, ErrClosed
@@ -433,7 +434,7 @@ func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error
 	}
 	if err := ctx.Err(); err != nil {
 		manager.mu.Unlock()
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("pin active generation: %w", err)
 	}
 	entry := manager.current
 	if manager.closed || entry == nil {
@@ -503,7 +504,7 @@ func (manager *Manager) Close(ctx context.Context) error {
 	case manager.gate <- struct{}{}:
 		defer func() { <-manager.gate }()
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("wait for reload to stop before closing: %w", ctx.Err())
 	}
 	manager.mu.Lock()
 	entry := manager.current
@@ -540,7 +541,7 @@ func (manager *Manager) Close(ctx context.Context) error {
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("drain retired generations: %w", ctx.Err())
 		}
 	}
 }

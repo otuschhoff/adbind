@@ -79,7 +79,10 @@ func (r *Reconciler) reload(ctx context.Context) error {
 	err := r.manager.Reload(ctx)
 	r.reloads++
 	r.reloadDuration += time.Since(started)
-	return err
+	if err != nil {
+		return &operationError{"reload systemd manager", err}
+	}
+	return nil
 }
 
 func (r *Reconciler) begin(ctx context.Context) error {
@@ -166,7 +169,7 @@ func mountBusy(u UnitObservation) bool {
 func (r *Reconciler) observe(ctx context.Context, names []string, load bool) (map[string]UnitObservation, error) {
 	units, err := r.manager.Observe(ctx, slices.Clone(names), load)
 	if err != nil {
-		return nil, err
+		return nil, &operationError{"observe systemd units", err}
 	}
 	return observeMap(units, names)
 }
@@ -539,7 +542,7 @@ func (r *Reconciler) quiesce(ctx context.Context, old, next Manifest, diff Publi
 				return err
 			}
 			if err := r.manager.StopAutomount(ctx, auto); err != nil {
-				return err
+				return &operationError{"stop superseded automount unit", err}
 			}
 			after, err := r.observe(ctx, []string{mount, auto}, false)
 			if err != nil {
@@ -616,7 +619,7 @@ func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]Uni
 			return nil, verifyOwnedErr
 		}
 		if startAutomountErr := r.manager.StartAutomount(ctx, meta.AutomountUnit); startAutomountErr != nil {
-			return nil, startAutomountErr
+			return nil, &operationError{"start published automount unit", startAutomountErr}
 		}
 		pair, observePairErr = r.observe(ctx, []string{meta.MountUnit, meta.AutomountUnit}, false)
 		if observePairErr != nil {

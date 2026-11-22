@@ -33,20 +33,20 @@ func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bo
 	}
 	path, err = filepath.Abs(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve certificate configuration path: %w", err)
 	}
 	body, err := netutil.ReadControlledFile(path, 1<<20)
 	if err != nil {
-		return err
+		return fmt.Errorf("read certificate configuration: %w", err)
 	}
 	cfg, err := config.ParseOfflineConfigPlan(body)
 	clear(body)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse certificate configuration: %w", err)
 	}
 	settings, err := cfg.EffectiveLinuxSettings()
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve certificate listener settings: %w", err)
 	}
 	if !settings.Proxy.LDAP.Enabled {
 		return errors.New("LDAP certificate management requires an enabled Linux LDAP listener")
@@ -71,37 +71,39 @@ func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bo
 	}
 	address, err := netip.ParseAddr(settings.Proxy.LDAP.Address)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse LDAP certificate listener address: %w", err)
 	}
 	if address.IsLoopback() {
 		opts.LoopbackAddresses = []netip.Addr{address}
 	}
 	if opts.CertificateFile != "" {
-		if netutilValidateOwnedParentsErr := netutil.ValidateOwnedParents(opts.KeyFile); netutilValidateOwnedParentsErr != nil {
-			return netutilValidateOwnedParentsErr
+		if ownershipErr := netutil.ValidateOwnedParents(opts.KeyFile); ownershipErr != nil {
+			return fmt.Errorf("validate LDAP private key directory ownership: %w", ownershipErr)
 		}
-		public, netutilReadPrivateFileErr := netutil.ReadTrustedFile(opts.CertificateFile, 1<<20)
-		if netutilReadPrivateFileErr != nil {
-			return netutilReadPrivateFileErr
+		public, readErr := netutil.ReadTrustedFile(opts.CertificateFile, 1<<20)
+		if readErr != nil {
+			return fmt.Errorf("read LDAP certificate: %w", readErr)
 		}
 		defer clear(public)
-		private, netutilReadPrivateFileErr := netutil.ReadPrivateFile(opts.KeyFile, 1<<20)
-		if netutilReadPrivateFileErr != nil {
-			return netutilReadPrivateFileErr
+		private, readErr := netutil.ReadPrivateFile(opts.KeyFile, 1<<20)
+		if readErr != nil {
+			return fmt.Errorf("read LDAP private key: %w", readErr)
 		}
 		defer clear(private)
-		if ldapcertValidatePEMErr := ldapcert.ValidatePEM(public, private, opts); ldapcertValidatePEMErr != nil {
-			return ldapcertValidatePEMErr
+		if validationErr := ldapcert.ValidatePEM(public, private, opts); validationErr != nil {
+			return fmt.Errorf("validate existing LDAP certificate and key: %w", validationErr)
 		}
 	}
 	material, err := ldapcert.Provision(opts)
 	if err != nil {
-		return err
+		return fmt.Errorf("provision LDAP certificate: %w", err)
 	}
 	if _, fprintfErr := fmt.Fprintf(cmd.ErrOrStderr(), "LDAP certificate SHA256=%s expires=%s renewal_due=%t; client trust/pins require explicit approval\n",
 		material.Fingerprint, material.Expires.UTC().Format("2006-01-02T15:04:05Z"), material.RenewalDue); fprintfErr != nil {
-		return fprintfErr
+		return fmt.Errorf("write LDAP certificate summary: %w", fprintfErr)
 	}
-	_, err = cmd.OutOrStdout().Write(material.PublicPEM)
-	return err
+	if _, writeErr := cmd.OutOrStdout().Write(material.PublicPEM); writeErr != nil {
+		return fmt.Errorf("write LDAP public certificate: %w", writeErr)
+	}
+	return nil
 }
