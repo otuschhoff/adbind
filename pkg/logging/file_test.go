@@ -44,7 +44,7 @@ func TestDefaultTenMiBFilesSevenCompressedArchives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sink.Close()
+	defer closeLoggingFixture(t, sink)
 	record := fileRecord(t, MaxEventBytes)
 	if len(record.Line) != MaxEventBytes {
 		t.Fatal("fixture does not exercise exact cap")
@@ -138,7 +138,7 @@ func TestUncompressedRetentionOwnerAndFileCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	if other, openErr := OpenFileSink(opts); openErr == nil {
-		other.Close()
+		closeLoggingFixture(t, other)
 		t.Fatal("second writer acquired owned path")
 	}
 	record := fileRecord(t, MaxEventBytes)
@@ -172,7 +172,7 @@ func TestFileSinkFailureVisibleAndRetryWithoutPartialRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sink.Close()
+	defer closeLoggingFixture(t, sink)
 	// A closed descriptor produces a real OS write failure without altering
 	// host quotas, permissions, or filling a shared filesystem.
 	if err := sink.file.Close(); err != nil {
@@ -199,7 +199,7 @@ func TestFileSinkRejectsLegacyOversizeAndUnsafePaths(t *testing.T) {
 
 		privateFixtureFile(t, path, contents)
 		if sink, err := OpenFileSink(FileOptions{Path: path, MaxBytes: MaxEventBytes}); err == nil {
-			sink.Close()
+			closeLoggingFixture(t, sink)
 			t.Fatal("legacy/oversized file silently adopted")
 		}
 	}
@@ -221,7 +221,7 @@ func TestPendingArchivesCountAndScratchBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sink.Close()
+	defer closeLoggingFixture(t, sink)
 	files, err := sink.archives()
 	if err != nil || len(files) != 7 || files[0].sequence != 3 {
 		t.Fatal("pending archives did not count toward retention", files, err)
@@ -245,7 +245,7 @@ func TestCorruptPublishedArchiveDoesNotDiscardSource(t *testing.T) {
 	privateFixtureFile(t, source, fileRecord(t, 10).Line)
 	privateFixtureFile(t, source+".gz", "corrupt published archive")
 	if sink, err := OpenFileSink(FileOptions{Path: path}); err == nil {
-		sink.Close()
+		closeLoggingFixture(t, sink)
 		t.Fatal("corrupt archive silently accepted")
 	}
 	if _, err := os.Stat(source); err != nil {
@@ -268,7 +268,7 @@ func TestTimestampedRunsShareRetentionAndOwnership(t *testing.T) {
 		}
 		otherPath := withTimestampSuffix(base, start.Add(time.Duration(i+1)*time.Second))
 		if owner, openErr := OpenFileSink(FileOptions{Path: otherPath, FamilyPath: base}); openErr == nil {
-			owner.Close()
+			closeLoggingFixture(t, owner)
 			t.Fatal("another timestamped process bypassed family owner lock")
 		}
 		if writeErr := sink.Write(context.Background(), record); writeErr != nil {

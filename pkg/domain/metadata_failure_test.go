@@ -20,7 +20,7 @@ func TestCachedMetadataRejectsIncompleteScan(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { persist.CloseGlobal() })
+			t.Cleanup(func() { closeFixtureGlobalStore(t) })
 			d, err := New(Config{DNSDomain: "metadata.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 			if err != nil {
 				t.Fatal(err)

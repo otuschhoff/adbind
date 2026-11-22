@@ -40,7 +40,11 @@ func TestLegacyDirectoryObserversFenceQueryScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { persist.CloseGlobal() })
+	t.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			t.Error(err)
+		}
+	})
 	prior := CurrentPolicy()
 	t.Cleanup(func() {
 		if err := ConfigurePolicy(prior); err != nil {

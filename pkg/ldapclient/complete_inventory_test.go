@@ -17,7 +17,11 @@ func TestCompleteInventoryDoesNotInvalidateItselfOrPersistPartialCoverage(t *tes
 	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { persist.CloseGlobal() })
+	t.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			t.Error(err)
+		}
+	})
 	client := contractReadClient(t, func(packet *ber.Packet) []byte { return contractReadResponse(t, packet) })
 	revision, query := persist.Global().Revision(), ldapcache.QueryRevision()
 	for range 2 {
