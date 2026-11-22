@@ -62,7 +62,9 @@ func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listener
 			}
 			if !endpoint.Allows(conn.RemoteAddr()) || !e.work.Add(conn) {
 				logging.Debugf("[LDAP-SVC] peer or connection admission rejected")
-				conn.Close()
+				if err := conn.Close(); err != nil {
+					logging.Debugf("[LDAP-SVC] rejected connection close failed")
+				}
 				continue
 			}
 			go func() { defer e.work.Remove(conn); serve(conn, e.work) }()

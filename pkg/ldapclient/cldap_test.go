@@ -37,19 +37,35 @@ func cldapEXFixture(t testing.TB) []byte {
 func TestCLDAPFixtureCompressionWithIndependentDNSDecoder(t *testing.T) {
 	fixture := cldapEXFixture(t)
 	expected := []string{"example.invalid", "example.invalid", "dc1.example.invalid", "EXAMPLE", "DC1", "", "Site-A", "Site-A"}
-	for index, offset := range []int{24, 41, 43, 49, 58, 63, 64, 72} {
+	offsets := []struct {
+		value   int
+		pointer byte
+	}{
+		{24, 24},
+		{41, 41},
+		{43, 43},
+		{49, 49},
+		{58, 58},
+		{63, 63},
+		{64, 64},
+		{72, 72},
+	}
+	for index, item := range offsets {
 		// Only unused header/GUID bytes change, not names or their pointers.
 		wire := bytes.Clone(fixture)
 		clear(wire[:24])
 		binary.BigEndian.PutUint16(wire[4:6], 1)
-		copy(wire[12:], []byte{0xc0, byte(offset), 0, 1, 0, 1})
+		if item.value > 255 {
+			t.Fatalf("fixture compression offset %d exceeds wire byte", item.value)
+		}
+		copy(wire[12:], []byte{0xc0, item.pointer, 0, 1, 0, 1})
 		var parser dnsmessage.Parser
 		if _, err := parser.Start(wire); err != nil {
 			t.Fatal(err)
 		}
 		question, err := parser.Question()
 		if err != nil || strings.TrimSuffix(question.Name.String(), ".") != expected[index] {
-			t.Fatalf("name at %d: question=%+v err=%v", offset, question, err)
+			t.Fatalf("name at %d: question=%+v err=%v", item.value, question, err)
 		}
 	}
 }
@@ -179,7 +195,7 @@ func TestCLDAPFacadeCompatibility(t *testing.T) {
 			t.Fatal("empty client site accepted")
 		}
 	}
-	if ErrCLDAPProtocol != netlogon.ErrCLDAPProtocol || ErrCLDAPUnsupported != netlogon.ErrCLDAPUnsupported {
+	if !errors.Is(ErrCLDAPProtocol, netlogon.ErrCLDAPProtocol) || !errors.Is(ErrCLDAPUnsupported, netlogon.ErrCLDAPUnsupported) {
 		t.Fatal("sentinel error identities changed")
 	}
 	fixture := append([]byte{0x30, 0x6b, 2, 1, 1, 0x64, 0x66, 4, 0, 0x30, 0x62, 0x30, 0x60, 4, 8}, []byte("Netlogon")...)

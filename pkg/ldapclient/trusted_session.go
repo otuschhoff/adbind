@@ -2,6 +2,7 @@ package ldapclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -22,13 +23,13 @@ type trustedDomainSession struct {
 }
 
 func (s *trustedDomainSession) domainGUID() (string, error) {
-	defer s.searcher.conn.Close()
-	return domaininfo.NewDomainInfo(s.searcher, s.baseDN).GetDomainGUID("")
+	guid, err := domaininfo.NewDomainInfo(s.searcher, s.baseDN).GetDomainGUID("")
+	return guid, errors.Join(err, s.searcher.conn.Close())
 }
 
 func (s *trustedDomainSession) sites() ([]string, error) {
-	defer s.searcher.conn.Close()
-	return sitequery.NewSiteQuery(s.searcher, s.baseDN).ListSites()
+	sites, err := sitequery.NewSiteQuery(s.searcher, s.baseDN).ListSites()
+	return sites, errors.Join(err, s.searcher.conn.Close())
 }
 
 // waitForTrustedLDAPDC requires a concrete LDAP-enabled DC, never a bare domain.

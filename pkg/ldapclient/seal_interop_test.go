@@ -39,7 +39,11 @@ func TestLiveADSealedClientReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal("separate password transport must still verify TLS", err)
 	}
-	defer auth.Close()
+	defer func() {
+		if err := auth.Close(); err != nil {
+			t.Errorf("close authenticated connection: %v", err)
+		}
+	}()
 	if state, ok := auth.TLSConnectionState(); !ok || !state.HandshakeComplete || len(state.VerifiedChains) == 0 {
 		t.Fatal("password transport inherited machine sealing instead of verified TLS")
 	}

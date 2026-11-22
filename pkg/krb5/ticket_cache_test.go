@@ -104,7 +104,11 @@ func TestTicketDisplayMetadataVersionIdentityAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close: %v", closeErr)
+		}
+	}()
 	first, _ := testCredentialClient(t, "first", time.Now().Add(time.Hour))
 	second, _ := testCredentialClient(t, "second", time.Now().Add(time.Hour))
 	entries, identity, err := ticketMetadataSnapshot(first)
@@ -156,7 +160,11 @@ func TestTicketDisplayMetadataVersionIdentityAndBounds(t *testing.T) {
 
 func TestServiceTicketsStayCredentialScopedAndIndependent(t *testing.T) {
 	cache := NewMemoryClientCache()
-	defer cache.Close(context.Background())
+	defer func() {
+		if err := cache.Close(context.Background()); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	service := &Service{cache: cache}
 	first, _ := testCredentialClient(t, "first", time.Now().Add(time.Hour))
 	second, _ := testCredentialClient(t, "second", time.Now().Add(time.Hour))

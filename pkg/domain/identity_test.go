@@ -199,8 +199,13 @@ func TestCachedEnumerationRejectsPartialAndAmbiguousMappings(t *testing.T) {
 				setValues("objectSid", "S-1-5-21-5-7-6-1001")
 			}
 			d := identityDomain(t, alice, bob)
-			if users, err := d.ListPOSIXUsers(); err == nil || users != nil {
-				t.Fatalf("ambiguous or partial enumeration succeeded: %+v %v", users, err)
+			users, err := d.ListPOSIXUsers()
+			want := ldapattr.ErrAmbiguousMapping
+			if variant == "invalid" {
+				want = ldapattr.ErrInvalidMapping
+			}
+			if !errors.Is(err, want) || users != nil {
+				t.Fatalf("got users=%v, err=%v; want no partial inventory and cause %v", users, err, want)
 			}
 		})
 	}

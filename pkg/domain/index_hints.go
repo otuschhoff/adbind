@@ -39,11 +39,6 @@ func (i *index) set(prefix string, sam string, dn string) {
 		i.groupSAM[sam] = dn
 		i.mu.Unlock()
 	}
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.key(prefix, sam), indexValue{DN: dn})
 }
 
 func (i *index) setUserSID(sid, dn string) {
@@ -59,11 +54,6 @@ func (i *index) setUserSID(sid, dn string) {
 	i.mu.Lock()
 	i.userSID[sid] = dn
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.key(idxUserSIDPrefix, sid), indexValue{DN: dn})
 }
 
 func (i *index) setGroupSID(sid, dn string) {
@@ -79,11 +69,6 @@ func (i *index) setGroupSID(sid, dn string) {
 	i.mu.Lock()
 	i.groupSID[sid] = dn
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.key(idxGroupSIDPrefix, sid), indexValue{DN: dn})
 }
 
 func (i *index) setGroupSAMGID(sam string, gid uint32) {
@@ -98,11 +83,6 @@ func (i *index) setGroupSAMGID(sam string, gid uint32) {
 	i.mu.Lock()
 	i.groupSAMGID[sam] = gid
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.key(idxGroupSAMGIDPrefix, sam), numericIndexValue{Value: gid})
 }
 
 func (i *index) setUserUID(uid uint32, dn string) {
@@ -116,11 +96,6 @@ func (i *index) setUserUID(uid uint32, dn string) {
 	i.mu.Lock()
 	i.userUID[uid] = dn
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.numericKey(idxUserUIDPrefix, uid), indexValue{DN: dn})
 }
 
 func (i *index) setGroupGID(gid uint32, dn string) {
@@ -134,11 +109,6 @@ func (i *index) setGroupGID(gid uint32, dn string) {
 	i.mu.Lock()
 	i.groupGID[gid] = dn
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.numericKey(idxGroupGIDPrefix, gid), indexValue{DN: dn})
 }
 
 func (i *index) setGroupSummaryByGID(gid uint32, sam string, members []string, dn string) {
@@ -157,16 +127,6 @@ func (i *index) setGroupSummaryByGID(gid uint32, sam string, members []string, d
 	i.mu.Lock()
 	i.groupGIDHot[gid] = s
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.numericKey(idxGroupGIDHotPrefix, gid), groupGIDSummaryValue{
-		SAM:         sam,
-		Members:     append([]string(nil), memberSAMs...),
-		MemberCount: uint32(memberCount),
-		DN:          dn,
-	})
 }
 
 func (i *index) setDNSAM(dn, sam string) {
@@ -182,11 +142,6 @@ func (i *index) setDNSAM(dn, sam string) {
 	i.mu.Lock()
 	i.dnSAM[dn] = sam
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.dnKey(idxDNSAMPrefix, dn), indexValue{DN: sam})
 }
 
 func (i *index) setDNUID(dn string, uid uint32) {
@@ -201,11 +156,6 @@ func (i *index) setDNUID(dn string, uid uint32) {
 	i.mu.Lock()
 	i.dnUID[dn] = uid
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.dnKey(idxDNUIDPrefix, dn), numericIndexValue{Value: uid})
 }
 
 func (i *index) setDNGID(dn string, gid uint32) {
@@ -220,11 +170,6 @@ func (i *index) setDNGID(dn string, gid uint32) {
 	i.mu.Lock()
 	i.dnGID[dn] = gid
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.dnKey(idxDNGIDPrefix, dn), numericIndexValue{Value: gid})
 }
 
 func (i *index) setUserGroupsBySAM(sam string, gids []uint32) {
@@ -240,11 +185,6 @@ func (i *index) setUserGroupsBySAM(sam string, gids []uint32) {
 	i.mu.Lock()
 	i.userGroups[sam] = cloned
 	i.mu.Unlock()
-
-	if i.store == nil {
-		return
-	}
-	i.persistHint(i.key(idxUserGroupsPrefix, sam), uint32ListValue{Values: cloned})
 }
 
 func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {

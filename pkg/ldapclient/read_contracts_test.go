@@ -51,7 +51,10 @@ func contractReadClient(t *testing.T, handler func(*ber.Packet) []byte) *ADClien
 
 func contractReadResponse(t *testing.T, packet *ber.Packet) []byte {
 	t.Helper()
-	base := packet.Children[1].Children[0].Value.(string)
+	base, ok := packet.Children[1].Children[0].Value.(string)
+	if !ok {
+		t.Fatal("search base has invalid type")
+	}
 	filter, err := ldap.DecompileFilter(packet.Children[1].Children[6])
 	if err != nil {
 		t.Error(err)

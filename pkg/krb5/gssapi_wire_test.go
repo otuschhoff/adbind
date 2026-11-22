@@ -86,7 +86,7 @@ func (r *serverSealedReader) Read(p []byte) (int, error) {
 		}
 		plaintext, confidential, err := r.context.Unwrap(token)
 		if err != nil || !confidential {
-			return 0, fmt.Errorf("client did not seal: %v", err)
+			return 0, fmt.Errorf("client did not seal: %w", err)
 		}
 		r.pending = plaintext
 		r.records++
@@ -165,7 +165,7 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 			}
 			var selected krb5gssapi.WrapToken
 			if unmarshalSelectionErr := selected.Unmarshal(selection.Children[1].Children[2].Children[1].Data.Bytes(), false); unmarshalSelectionErr != nil || !bytes.Equal(selected.Payload, []byte{4, 16, 0, 0}) {
-				return fmt.Errorf("invalid confidentiality selection: %v", unmarshalSelectionErr)
+				return fmt.Errorf("invalid confidentiality selection: %w", unmarshalSelectionErr)
 			}
 			context, readPacketErr := krb5gssapi.NewSecurityContext(subkey, false, 24, uint64(auth.SeqNumber)+1, true)
 			if readPacketErr != nil {

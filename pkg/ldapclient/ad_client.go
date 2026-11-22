@@ -699,7 +699,9 @@ func resolveSiteDNS(ctx context.Context, domain string, servers map[string]struc
 // Close closes the LDAP connection and releases associated resources.
 func (c *ADClient) Close() {
 	if c.conn != nil {
-		c.conn.Close()
+		if err := c.conn.Close(); err != nil {
+			logging.Warnf("Failed to close LDAP connection")
+		}
 	}
 }
 
@@ -827,8 +829,7 @@ type authBindConn struct {
 }
 
 func (conn *authBindConn) Close() error {
-	conn.raw.Close()
-	return conn.Conn.Close()
+	return errors.Join(conn.raw.Close(), conn.Conn.Close())
 }
 
 func (c *ADClient) openAuthBindConn() (*authBindConn, error) {
@@ -914,13 +915,21 @@ func (c *ADClient) ListGroups() ([]*GroupInfo, error) {
 // CompletePOSIXUsers enumerates POSIX users under the supplied record and byte
 // bounds without updating persistent object hints during the census.
 func (c *ADClient) CompletePOSIXUsers(maxRecords, maxBytes int) ([]*UserInfo, error) {
-	return c.completeInventoryExecutor(maxRecords, maxBytes).ListUsers()
+	users, err := c.completeInventoryExecutor(maxRecords, maxBytes).ListUsers()
+	if err != nil {
+		return users, fmt.Errorf("enumerate bounded POSIX user inventory: %w", err)
+	}
+	return users, nil
 }
 
 // CompletePOSIXGroups enumerates POSIX groups under the supplied record and
 // byte bounds without updating persistent object hints during the census.
 func (c *ADClient) CompletePOSIXGroups(maxRecords, maxBytes int) ([]*GroupInfo, error) {
-	return c.completeInventoryExecutor(maxRecords, maxBytes).ListGroups()
+	groups, err := c.completeInventoryExecutor(maxRecords, maxBytes).ListGroups()
+	if err != nil {
+		return groups, fmt.Errorf("enumerate bounded POSIX group inventory: %w", err)
+	}
+	return groups, nil
 }
 
 func (c *ADClient) completeInventoryExecutor(maxRecords, maxBytes int) *ldapquery.QueryExecutor {
@@ -1046,7 +1055,7 @@ func (c *ADClient) getClientSiteWithFallback(clientAddr string, ping func(contex
 	if err != nil {
 		return "", "", errors.Join(cldapErr, err)
 	}
-	return method, site, err
+	return method, site, nil
 }
 
 // GetDomainSID retrieves the domain SID from the base DN entry.
@@ -1130,7 +1139,7 @@ func (c *ADClient) GIDToSID(gid uint32) (string, error) {
 func (c *ADClient) ListTrustedDomains() ([]TrustedDomainInfo, error) {
 	trustedDomains, err := c.trustDomain.ListTrustedDomains()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read directory trusts for domain inventory: %w", err)
 	}
 	// Convert trustdomain.TrustedDomainInfo to ldapclient.TrustedDomainInfo
 	result := make([]TrustedDomainInfo, len(trustedDomains))

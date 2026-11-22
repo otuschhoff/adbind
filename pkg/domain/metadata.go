@@ -35,7 +35,7 @@ func (d *Domain) cachedDomainMetadata(attribute string) (string, bool, error) {
 			current, err = ldapattr.SingleAttribute(entry, attribute)
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("decode cached domain metadata: %w", err)
 		}
 		if found {
 			return &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrAmbiguousMapping}
@@ -107,7 +107,7 @@ func (d *Domain) GetDomainSID() (SID, error) {
 	}
 	sid, err = ldapattr.CanonicalSID(strings.TrimSpace(sid))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("validate domain metadata SID: %w", err)
 	}
 	d.domainMetaMu.Lock()
 	defer d.domainMetaMu.Unlock()

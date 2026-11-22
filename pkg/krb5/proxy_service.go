@@ -69,7 +69,7 @@ func StartProxyEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits
 		}
 		udp, ok := packet.(*net.UDPConn)
 		if !ok {
-			return fail(errors.Join(errors.New("Kerberos endpoint requires a UDP socket"), packet.Close()))
+			return fail(errors.Join(errors.New("kerberos endpoint requires a UDP socket"), packet.Close()))
 		}
 		s.udpConn = udp
 		s.wg.Add(1)
@@ -120,7 +120,7 @@ func StartProxyServiceWithLimits(addr string, limits netutil.Limits) (*ProxyServ
 // StartProxyServiceWithForwarder starts a proxy using an explicit forwarding function.
 func StartProxyServiceWithForwarder(addr string, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
 	if forward == nil {
-		return nil, fmt.Errorf("Kerberos forwarder is required")
+		return nil, fmt.Errorf("kerberos forwarder is required")
 	}
 	return startProxyService(addr, limits, forward)
 }
@@ -139,7 +139,7 @@ func SnapshotForwarder(routes map[string][]string) (func(context.Context, []byte
 			host, port, err := net.SplitHostPort(candidate)
 			ip := net.ParseIP(host)
 			if err != nil || ip == nil || ip.IsUnspecified() || (ip.IsLoopback() && port == "88") {
-				return nil, fmt.Errorf("Kerberos snapshot requires non-recursive explicit KDC endpoints")
+				return nil, fmt.Errorf("kerberos snapshot requires non-recursive explicit KDC endpoints")
 			}
 		}
 		snapshot[strings.ToUpper(strings.TrimSpace(realm))] = append([]string(nil), candidates...)
@@ -180,7 +180,9 @@ func startProxyService(addr string, limits netutil.Limits, forward func(context.
 	var tcpErr error
 	service.tcpLn, tcpErr = net.Listen("tcp", service.udpConn.LocalAddr().String())
 	if tcpErr != nil {
-		service.udpConn.Close()
+		if err := service.udpConn.Close(); err != nil && !isClosedNetErr(err) {
+			logging.Warnf("[KRB5-PROXY] UDP socket close failed: %v", err)
+		}
 		service.work.Stop()
 		return nil, fmt.Errorf("failed to bind KRB5 TCP on %s: %w", addr, tcpErr)
 	}
@@ -280,7 +282,9 @@ func (s *ProxyService) serveTCP() {
 		}
 
 		if !s.work.Add(conn) {
-			conn.Close()
+			if err := conn.Close(); err != nil && !isClosedNetErr(err) {
+				logging.Warnf("[KRB5-PROXY] rejected TCP client close failed: %v", err)
+			}
 			continue
 		}
 		go func(c net.Conn) {
@@ -310,7 +314,7 @@ func (s *ProxyService) handleTCPConnection(conn net.Conn) {
 func (s *ProxyService) handleTCPRequest(conn net.Conn, reader *bufio.Reader) bool {
 	payload, err := readTCPFrame(reader)
 	if err != nil {
-		if err != io.EOF && !isClosedNetErr(err) {
+		if !errors.Is(err, io.EOF) && !isClosedNetErr(err) {
 			logging.Debugf("[KRB5-PROXY] TCP read error: %v", err)
 		}
 		return false
@@ -411,7 +415,7 @@ func isClosedNetErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	if err == net.ErrClosed {
+	if errors.Is(err, net.ErrClosed) {
 		return true
 	}
 	errText := strings.ToLower(err.Error())

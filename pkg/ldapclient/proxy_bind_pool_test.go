@@ -37,7 +37,11 @@ func TestProxyBindNeverRebindsOrClosesTheExistingMachineConnection(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Errorf("close LDAP connection: %v", closeErr)
+		}
+	}()
 	if bindErr := conn.Bind("CN=machine", "machine-fixture"); bindErr != nil {
 		t.Fatal(bindErr)
 	}

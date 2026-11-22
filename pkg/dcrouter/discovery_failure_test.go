@@ -85,7 +85,11 @@ func TestSuccessfulDiscoveryMarksOnlyReachableService(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer listener.Close()
+			defer func() {
+				if err := listener.Close(); err != nil {
+					t.Errorf("close: %v", err)
+				}
+			}()
 			port := listener.Addr().(*net.TCPAddr).Port
 			domain := "phase4-" + roleName(role) + "-" + strconv.Itoa(port) + ".invalid"
 			record := &net.SRV{Target: "127.0.0.1.", Port: uint16(port)}

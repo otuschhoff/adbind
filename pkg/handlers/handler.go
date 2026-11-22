@@ -361,10 +361,6 @@ func (b domainBackend) GetDomainSID() (string, error) {
 	return string(sid), nil
 }
 
-func (b domainBackend) AuthenticateUser(username, password string) error {
-	return b.domainObj.AuthenticateUser(username, password)
-}
-
 func (b domainBackend) GetUserByName(username string) (*ldapclient.UserInfo, error) {
 	return b.domainObj.GetUser(username)
 }
@@ -407,11 +403,11 @@ func (b domainBackend) GetComputerSID(hostname string) (string, error) {
 	return b.domainObj.GetComputerSID(hostname)
 }
 
-func (b domainBackend) LookupSID(sid string) (name string, accountType int, err error) {
+func (b domainBackend) LookupSID(sid string) (string, int, error) {
 	return b.domainObj.LookupSID(sid)
 }
 
-func (b domainBackend) LookupName(name string) (sid string, accountType int, err error) {
+func (b domainBackend) LookupName(name string) (string, int, error) {
 	return b.domainObj.LookupName(name)
 }
 func (b domainBackend) SIDToUID(sid string) (uint32, error) { return b.domainObj.SIDToUID(sid) }
@@ -419,68 +415,8 @@ func (b domainBackend) SIDToGID(sid string) (uint32, error) { return b.domainObj
 func (b domainBackend) UIDToSID(uid uint32) (string, error) { return b.domainObj.UIDToSID(uid) }
 func (b domainBackend) GIDToSID(gid uint32) (string, error) { return b.domainObj.GIDToSID(gid) }
 
-type adBackend struct {
-	adClient   *ldapclient.ADClient
-	ldapClient adldap.Client
-}
-
-func (b adBackend) GetNetbiosName() (string, error) { return b.adClient.GetNetbiosName() }
-func (b adBackend) GetDomainSID() (string, error)   { return b.adClient.GetDomainSID() }
-func (b adBackend) AuthenticateUser(username, password string) error {
-	if b.ldapClient != nil {
-		return b.ldapClient.Authenticate(username, password)
-	}
-	return b.adClient.AuthenticateUser(username, password)
-}
-
-func (b adBackend) GetUserByName(username string) (*ldapclient.UserInfo, error) {
-	return b.adClient.GetUserByName(username)
-}
-
-func (b adBackend) GetUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
-	return b.adClient.GetUserByUID(uid)
-}
-
-func (b adBackend) GetGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
-	return b.adClient.GetGroupByName(groupname)
-}
-
-func (b adBackend) GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
-	return b.adClient.GetGroupByGID(gid)
-}
-func (b adBackend) ListUsers() ([]*ldapclient.UserInfo, error)   { return b.adClient.ListUsers() }
-func (b adBackend) ListGroups() ([]*ldapclient.GroupInfo, error) { return b.adClient.ListGroups() }
-func (b adBackend) GetUserGroups(username string) ([]uint32, error) {
-	return b.adClient.GetUserGroups(username)
-}
-
-func (b adBackend) GetUserBySID(sid string) (*ldapclient.UserInfo, error) {
-	return b.adClient.GetUserBySID(sid)
-}
-
-func (b adBackend) GetUserSIDsBySID(sid string) ([]string, error) {
-	return b.adClient.GetUserSIDsBySID(sid)
-}
-
-func (b adBackend) GetUserAliasSIDsBySID(sid string) ([]string, error) {
-	return b.adClient.GetUserAliasSIDsBySID(sid)
-}
-
-func (b adBackend) GetComputerSID(hostname string) (string, error) {
-	return b.adClient.GetComputerSID(hostname)
-}
-
-func (b adBackend) LookupSID(sid string) (name string, accountType int, err error) {
-	return b.adClient.LookupSID(sid)
-}
-
-func (b adBackend) LookupName(name string) (sid string, accountType int, err error) {
-	return b.adClient.LookupName(name)
-}
-func (b adBackend) SIDToUID(sid string) (uint32, error) { return b.adClient.SIDToUID(sid) }
-func (b adBackend) SIDToGID(sid string) (uint32, error) { return b.adClient.SIDToGID(sid) }
-func (b adBackend) UIDToSID(uid uint32) (string, error) { return b.adClient.UIDToSID(uid) }
-func (b adBackend) GIDToSID(gid uint32) (string, error) { return b.adClient.GIDToSID(gid) }
+// Expose only reads, not the underlying client's authentication methods.
+type adBackend struct{ handlerBackend }
 
 func (h *Handler) backend() (handlerBackend, error) {
 	if h.queryErr != nil {
@@ -490,7 +426,7 @@ func (h *Handler) backend() (handlerBackend, error) {
 		return domainBackend{domainObj: h.domainObj}, nil
 	}
 	if h.adClient != nil {
-		return adBackend{adClient: h.adClient, ldapClient: h.ldapClient}, nil
+		return adBackend{h.adClient}, nil
 	}
 	if h.ldapClient != nil {
 		return legacyBackend{Client: h.ldapClient}, nil
@@ -908,7 +844,7 @@ func (h *Handler) getComputerSID(hostname string) (string, error) {
 	return b.GetComputerSID(hostname)
 }
 
-func (h *Handler) lookupSID(sid string) (name string, accountType int, err error) {
+func (h *Handler) lookupSID(sid string) (string, int, error) {
 	if h.queries != nil {
 		account, lookupErr := h.queries.LookupSID(h.readContext(), sid)
 		return account.Name, int(account.Kind), lookupErr
@@ -920,7 +856,7 @@ func (h *Handler) lookupSID(sid string) (name string, accountType int, err error
 	return b.LookupSID(sid)
 }
 
-func (h *Handler) lookupName(name string) (sid string, accountType int, err error) {
+func (h *Handler) lookupName(name string) (string, int, error) {
 	if h.queries != nil {
 		account, lookupErr := h.queries.LookupName(h.readContext(), name)
 		return account.SID, int(account.Kind), lookupErr

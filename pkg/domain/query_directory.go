@@ -30,7 +30,7 @@ func (d *Domain) QueryDirectoryCheckpoint(ctx context.Context) (func(context.Con
 		}
 		usn, err := ldapattr.SingleAttribute(result.Entries[0], "highestCommittedUSN")
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", fmt.Errorf("read directory checkpoint USN: %w", err)
 		}
 		if value, err := strconv.ParseUint(usn, 10, 64); err != nil || value == 0 || !session.Current() || generation != d.ProxyReadCacheGeneration() {
 			return "", "", "", identityChanged()

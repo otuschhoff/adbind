@@ -406,7 +406,7 @@ func TestContextServiceDestroysOwnedClients(t *testing.T) {
 	service.ownedClients = append(service.ownedClients, owned)
 	service.Close()
 	service.Close()
-	if _, _, err := service.GetOrCreateClient(Config{}, "", false); err != context.Canceled {
+	if _, _, err := service.GetOrCreateClient(Config{}, "", false); !errors.Is(err, context.Canceled) {
 		t.Fatal("closed session admitted client creation", err)
 	}
 	if service.operationCtx.Err() != context.Canceled || len(service.ownedClients) != 0 || owned.Credentials.UserName() != "" {

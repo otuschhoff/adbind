@@ -3,6 +3,7 @@ package userdbquery
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -170,13 +171,13 @@ func groupRecord(ctx context.Context, service *identityquery.Service, info *ldap
 		Incomplete bool `json:"incomplete"`
 	}{record, false})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("measure userdb group record: %w", err)
 	}
 	size := len(base)
 	for _, member := range info.Members {
 		entry, err := service.UserByName(ctx, member)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("resolve userdb group member: %w", err)
 		}
 		value := canonicalName(entry.Username, entry.Domain)
 		if !publicName(value) {
@@ -184,7 +185,7 @@ func groupRecord(ctx context.Context, service *identityquery.Service, info *ldap
 		}
 		encoded, err := json.Marshal(value)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encode userdb group member: %w", err)
 		}
 		n := len(encoded)
 		if len(record.Members) != 0 {
@@ -221,7 +222,7 @@ func (r *Responder) records(ctx context.Context, service *identityquery.Service,
 		}
 		pairs, err := service.Memberships(ctx, selected.name, selected.group)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("look up userdb memberships: %w", err)
 		}
 		result := make([]json.RawMessage, 0, len(pairs))
 		size := 0
@@ -234,7 +235,7 @@ func (r *Responder) records(ctx context.Context, service *identityquery.Service,
 				GroupName string `json:"groupName"`
 			}{pair.UserName, pair.GroupName})
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("encode userdb membership record: %w", err)
 			}
 			if len(record) > protocol.UserDBMaxResponse-size {
 				return nil, queryError(identityquery.TooLarge, "userdb memberships exceed response budget")
@@ -283,7 +284,7 @@ func (r *Responder) enumerate(ctx context.Context, service *identityquery.Servic
 	}
 	lease, err := service.Enumerate(ctx, encoder)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open userdb record enumeration: %w", err)
 	}
 	defer lease.Close()
 	rows, err := lease.Page(ctx, service, identityquery.EnumerationMaxRecords, protocol.UserDBMaxResponse)

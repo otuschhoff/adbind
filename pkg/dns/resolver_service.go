@@ -246,7 +246,9 @@ func (s *ResolverService) serveTCP() {
 		}
 
 		if !s.work.Add(conn) {
-			conn.Close()
+			if err := conn.Close(); err != nil && !isClosedNetErr(err) {
+				logging.Warnf("[DNS-SVC] rejected TCP client close failed: %v", err)
+			}
 			continue
 		}
 		go func(c net.Conn) {
@@ -365,7 +367,7 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 	questions := make([]dnsmessage.Question, 0, 1)
 	for {
 		q, qErr := parser.Question()
-		if qErr == dnsmessage.ErrSectionDone {
+		if errors.Is(qErr, dnsmessage.ErrSectionDone) {
 			break
 		}
 		if qErr != nil {
@@ -422,7 +424,8 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 	for _, q := range questions {
 		written, rErr := s.answerQuestionContext(ctx, &builder, q)
 		if rErr != nil {
-			if dnsErr, ok := rErr.(*net.DNSError); ok && dnsErr.IsNotFound {
+			var dnsErr *net.DNSError
+			if errors.As(rErr, &dnsErr) && dnsErr.IsNotFound {
 				rcode = dnsmessage.RCodeNameError
 				continue
 			}
@@ -676,7 +679,7 @@ func isClosedNetErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	if err == net.ErrClosed {
+	if errors.Is(err, net.ErrClosed) {
 		return true
 	}
 	errText := strings.ToLower(err.Error())

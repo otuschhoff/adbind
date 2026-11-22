@@ -39,14 +39,14 @@ type Responder struct {
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select autofs responder profile: %w", err)
 	}
 	if borrow == nil {
 		return nil, errors.New("SSSD autofs requires a read-only query generation")
 	}
 	limits, err = netutil.ChildLimits(limits, netutil.Limits{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("configure autofs responder limits: %w", err)
 	}
 	if limits.MaxBytes < netutil.FramedQueryAutofsConnectionBytes {
 		return nil, errors.New("SSSD autofs byte budget is smaller than its connection reservation")
@@ -60,7 +60,7 @@ func (r *Responder) ConnectionReservation() int64 { return netutil.FramedQueryAu
 // Capabilities reports the SSSD autofs commands supported by profileID.
 func Capabilities(profileID string) ([]string, error) {
 	if _, err := protocol.SSSDProfileByID(profileID); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select autofs capability profile: %w", err)
 	}
 	return []string{"GET_VERSION", "SETAUTOMNTENT", "GETAUTOMNTENT", "GETAUTOMNTBYNAME", "ENDAUTOMNTENT"}, nil
 }
@@ -137,7 +137,7 @@ func (s *session) lease(ctx context.Context, service *identityquery.Service, map
 	}
 	lease, err := service.EnumerateAutomount(ctx, mapname, encodeEntry)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open automount map enumeration: %w", err)
 	}
 	size := lease.AccountedBytes()
 	for _, previous := range s.maps {
@@ -215,7 +215,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 		if request.Command == getKey {
 			value, lookupErr := service.AutomountByName(ctx, mapname, key)
 			if lookupErr != nil {
-				return lookupErr
+				return fmt.Errorf("look up automount map entry: %w", lookupErr)
 			}
 			body = append(word(uint32(8+len(value)+1)), word(uint32(len(value)+1))...)
 			body = append(body, value...)
@@ -235,7 +235,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 		}
 		records, pageErr := lease.PageAt(ctx, service, index, count, maxBody-4)
 		if pageErr != nil {
-			return pageErr
+			return fmt.Errorf("read automount map page: %w", pageErr)
 		}
 		body = word(uint32(len(records)))
 		for _, record := range records {
@@ -291,7 +291,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	}
 	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
-		return err
+		return fmt.Errorf("monitor autofs connection: %w", err)
 	}
 	defer func() { serveErr = errors.Join(serveErr, monitor()) }()
 	stop := netutil.CloseOnCancel(ctx, conn)
@@ -303,7 +303,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
 				return nil
 			}
-			return err
+			return fmt.Errorf("set autofs request read deadline: %w", err)
 		}
 		request, err := r.profile.ReadRequest(conn)
 		if err != nil {
@@ -325,7 +325,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 		}
 		stats.ObserveRequest("autofs", time.Since(start), observed, failed)
 		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-			return err
+			return fmt.Errorf("set autofs reply write deadline: %w", err)
 		}
 		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
 			if ctx.Err() != nil {

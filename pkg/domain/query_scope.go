@@ -78,7 +78,7 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 		}
 		name, attributeErr := ldapattr.SingleAttribute(entry, "sAMAccountName")
 		if attributeErr != nil {
-			return "", attributeErr
+			return "", fmt.Errorf("read member account name: %w", attributeErr)
 		}
 		if strings.TrimSpace(name) == "" {
 			return "", &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
@@ -100,11 +100,11 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 		result, err := client.Search(ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
 			0, 0, false, "(objectClass=*)", []string{"objectClass", "sAMAccountName"}, nil))
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("query group member by DN: %w", err)
 		}
 		entry, err := ldapattr.EntryFromResult(result, "member")
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("select group member from DN lookup: %w", err)
 		}
 		return validate(entry)
 	})

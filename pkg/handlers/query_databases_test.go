@@ -13,7 +13,7 @@ func TestProductionDatabaseProvidersDistinguishUnconfiguredFromOffline(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer owner.Close()
+	defer closeHandlerFixture(t, owner.Close)
 	for _, enabled := range []bool{false, true} {
 		policy := config.QueryDatabaseConfig{Enabled: enabled, Schema: "rfc2307-ad", BaseDN: "OU=DB,DC=example,DC=test"}
 		cfg := &config.Config{Domain: config.DomainConfig{DNSDomain: "example.test"}, IdentityQueries: &config.IdentityQueriesConfig{Services: policy, Hosts: policy, Networks: policy}}

@@ -81,6 +81,9 @@ func validateComputerObject(entry *ldap.Entry, account string) error {
 }
 
 func sameComputerIdentity(expected, observed *ldap.Entry) error {
+	if expected == nil || observed == nil {
+		return errors.New("protected machine identity is missing")
+	}
 	sid, guid, err := computerIdentityValues(expected)
 	if err != nil {
 		return err
@@ -108,7 +111,7 @@ func sameDistinguishedName(first, second string) bool {
 		return false
 	}
 	b, err := ldap.ParseDN(second)
-	return err == nil && len(b.RDNs) != 0 && a.EqualFold(b)
+	return err == nil && b != nil && len(b.RDNs) != 0 && a.EqualFold(b)
 }
 
 func uniqueKeytabPrincipals(principals []string) []string {

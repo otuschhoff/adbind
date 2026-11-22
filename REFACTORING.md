@@ -192,6 +192,19 @@ cross-compiled, not run natively. Production delivery fixtures were not
 supplied; no live AD operations were performed. The unrelated baseline DNS
 contract failure remains open.
 
+The directory-read and fixture lifecycle batch removes **493 Linux and 457
+Windows source analyzer occurrences** across 22 packages. Linux falls from
+4,303 to 3,810; Windows from 3,696 to 3,239. The largest reductions are
+`wrapcheck` (261 on each), `errcheck` (109/83), and `gosec` (55/46).
+The inventories overlap and exclude variable `gomoddirectives` reports. No
+file/analyzer count increased, and no lint suppressions were added. The
+regression tests cover LDAP errors on a later page without partial inventory,
+typed SID lookup failures without wire disclosure, and read-only handler
+selection. Offline normal and race tests and vet passed for the affected
+packages; Windows tests cross-compiled but were not run natively. No live AD
+operations were performed. The unrelated baseline DNS contract failure remains
+open.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

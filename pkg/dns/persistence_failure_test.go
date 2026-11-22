@@ -105,7 +105,11 @@ func TestFailedWireInvalidationCannotResurrectAfterDiskRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer recovered.Close()
+	defer func() {
+		if err := recovered.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	var stale wireEntry
 	if found, err := recovered.GetJSON(wirePrefix+key, &stale); err != nil || !found {
 		t.Fatal("test did not retain stale disk answer after failed deletion", err)
@@ -125,7 +129,11 @@ func TestWireCorruptDiskReadIsObservable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	key := wireKey("example.test", dnsmessage.TypeA)
 	for _, value := range []any{"invalid JSON shape", wireEntry{Version: 1, Packet: []byte{1}, StoredAt: time.Now(), ExpiresAt: time.Now().Add(time.Minute)}} {
 		if err := store.SetJSON(wirePrefix+key, value); err != nil {
@@ -144,7 +152,11 @@ func TestCorruptDNSHydrationIsObservable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	for _, prefix := range []string{dnsSRVPrefix, dnsHostPrefix} {
 		if err := store.SetJSON(prefix+"private-key", "wrong shape"); err != nil {
 			t.Fatal(err)

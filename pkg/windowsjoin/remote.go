@@ -49,8 +49,7 @@ func connectAuthority(ctx context.Context, p Plan, caFile, hostShort, hostDNS st
 	defer stop()
 	conn.SetTimeout(10 * time.Second)
 	if err := conn.Bind(p.Authority, string(password)); err != nil || bounded.Err() != nil {
-		conn.Close()
-		return nil, errors.New("explicit delegated authority bind failed")
+		return nil, errors.Join(errors.New("explicit delegated authority bind failed"), conn.Close())
 	}
 	return &ldapRemote{conn: conn, raw: raw, hostShort: hostShort, hostDNS: hostDNS, plan: p}, nil
 }
@@ -131,6 +130,9 @@ func confirmRoot(conn *ldap.Conn, p Plan) error {
 		[]string{"defaultNamingContext", "dnsHostName"}, false)
 	if err != nil {
 		return err
+	}
+	if root == nil {
+		return errors.New("verified DC rootDSE is missing")
 	}
 	naming, err := oneValue(root, "defaultNamingContext")
 	if err != nil {

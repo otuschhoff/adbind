@@ -1,6 +1,7 @@
 package winbindquery
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -93,7 +94,15 @@ func TestNativeSIDBatchRefusesMalformedPartialAndForeignResults(t *testing.T) {
 	failureReply(t, responder, request, identityquery.InvalidRequest)
 	backend.Fail = errors.New("synthetic provider unavailable")
 	request.Domain = ""
-	failureReply(t, responder, request, identityquery.Unavailable)
+	reply, err := responder.Respond(t.Context(), request)
+	if !errors.Is(err, backend.Fail) || identityquery.CodeOf(err) != identityquery.Unavailable ||
+		!strings.Contains(err.Error(), "map Unix IDs to SIDs") {
+		t.Fatalf("SID batch failure lost its operation, classification or cause: %v", err)
+	}
+	if len(reply) != protocol.NativeWinbindResponseSize ||
+		!bytes.Equal(reply[4:], make([]byte, protocol.NativeWinbindResponseSize-4)) {
+		t.Fatal("SID batch failure exposed data on the wire")
+	}
 }
 
 func TestNativeSIDBatchAtomicFenceDiscardsEncodedResults(t *testing.T) {

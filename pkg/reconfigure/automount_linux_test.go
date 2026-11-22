@@ -23,7 +23,11 @@ func TestLinuxReloadPreservesGenerationOnAutomountPolicyChange(t *testing.T) {
 			ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil },
 		}, nil
 	})
-	defer manager.Close(context.Background())
+	defer func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 	path, _, _ := linuxSourceFixture(t)
 	initial, err := LinuxFileSource(path, nil, nil)(t.Context())
 	if err != nil {

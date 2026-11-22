@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -25,7 +26,7 @@ func (d *Domain) NativeSIDNameType(sid string) (uint32, error) {
 	}
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("validate SID for account classification: %w", err)
 	}
 	session, err := d.BorrowMachineReadSession()
 	if err != nil {
@@ -72,7 +73,7 @@ func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeM
 	}
 	raw, err := ldapattr.SingleAttribute(entry, "groupType")
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("read group type for SID classification: %w", err)
 	}
 	value, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || value < -1<<31 || value > 1<<32-1 {
@@ -118,7 +119,7 @@ func (d *Domain) NativeGroupMemberSIDs(sid string) ([]string, error) {
 	}
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate group SID for member lookup: %w", err)
 	}
 	session, err := d.BorrowMachineReadSession()
 	if err != nil {
@@ -141,7 +142,7 @@ func (d *Domain) NativeGroupMemberSIDs(sid string) ([]string, error) {
 func membershipEntry(result *ldap.SearchResult, expectedDN, base string) (*ldap.Entry, string, error) {
 	entry, err := ldapattr.EntryFromResult(result, "member")
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("select membership entry: %w", err)
 	}
 	if len(result.Referrals) != 0 {
 		return nil, "", membershipFailure("member referral")
@@ -216,11 +217,11 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 		}
 		memberSID, err := ldapattr.EntrySID(entry)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode group member SID: %w", err)
 		}
 		dn, err := ldap.ParseDN(entry.DN)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("parse group member DN: %w", err)
 		}
 		if other, exists := seen[memberSID]; exists {
 			if !other.EqualFold(dn) {
@@ -245,7 +246,7 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 			}
 			raw, groupTypeErr := ldapattr.SingleAttribute(entry, "groupType")
 			if groupTypeErr != nil {
-				return nil, groupTypeErr
+				return nil, fmt.Errorf("read nested group type: %w", groupTypeErr)
 			}
 			value, parseErr := strconv.ParseInt(raw, 10, 64)
 			if parseErr != nil || value < -1<<31 || value > 1<<32-1 ||
@@ -254,7 +255,7 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 			}
 		}
 		if rangeErr := ldapattr.RejectRangedAttributes(entry, "member"); rangeErr != nil {
-			return nil, rangeErr
+			return nil, fmt.Errorf("check group member list completeness: %w", rangeErr)
 		}
 		members := entry.GetEqualFoldAttributeValues("member")
 		if _, attributeErr := membershipAttribute(entry, "member"); attributeErr != nil {
@@ -303,7 +304,7 @@ func readNativeMembershipDomainSID(base string, search nativeMembershipSearch) (
 	}
 	root, err := ldapattr.EntryFromResult(result, "domain SID")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("select domain root for membership lookup: %w", err)
 	}
 	actual, dnErr := ldap.ParseDN(root.DN)
 	expected, _ := ldap.ParseDN(base)
@@ -349,14 +350,14 @@ func readNativePrimaryGroupMembers(ctx context.Context, base, domainSID, groupSI
 			}
 			primary, err := ldapattr.SingleAttribute(entry, "primaryGroupID")
 			if err != nil {
-				return err
+				return fmt.Errorf("read primary group of candidate member: %w", err)
 			}
 			value, err := strconv.ParseUint(primary, 10, 32)
 			if err != nil || strconv.FormatUint(value, 10) != rid {
 				return membershipFailure("primaryGroupID")
 			}
 			if _, err := ldapattr.POSIXID(entry, "uidNumber"); err != nil {
-				return err
+				return fmt.Errorf("validate primary group member's UID: %w", err)
 			}
 			if err := add(entry); err != nil {
 				return err
@@ -396,7 +397,7 @@ func (d *Domain) NativeAliasSIDs(domainSID string, members []string) ([]string, 
 	}
 	canonical, err := ldapattr.CanonicalSID(domainSID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate domain SID for alias lookup: %w", err)
 	}
 	session, err := d.BorrowMachineReadSession()
 	if err != nil {
@@ -439,7 +440,7 @@ func readNativeAliases(ctx context.Context, base, domainSID string, members []st
 		}
 		sid, err := ldapattr.CanonicalSID(member)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("validate member SID for alias lookup: %w", err)
 		}
 		if seenSID[sid] {
 			continue
@@ -504,7 +505,7 @@ func readNativeAliases(ctx context.Context, base, domainSID string, members []st
 			}
 			rawType, err := ldapattr.SingleAttribute(entry, "groupType")
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("read candidate alias group type: %w", err)
 			}
 			value, err := strconv.ParseInt(rawType, 10, 64)
 			if err != nil || value < -1<<31 || value > 1<<32-1 ||
@@ -512,7 +513,7 @@ func readNativeAliases(ctx context.Context, base, domainSID string, members []st
 				return nil, membershipFailure("alias groupType")
 			}
 			if err := ldapattr.RejectRangedAttributes(entry, "member"); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("check alias member list completeness: %w", err)
 			}
 			if _, err := membershipAttribute(entry, "member"); err != nil {
 				return nil, err
@@ -521,7 +522,7 @@ func readNativeAliases(ctx context.Context, base, domainSID string, members []st
 			for _, raw := range entry.GetEqualFoldAttributeValues("member") {
 				dn, err := ldap.ParseDN(raw)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("parse alias member DN: %w", err)
 				}
 				for _, input := range dns {
 					matched = matched || input.EqualFold(dn)

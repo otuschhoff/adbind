@@ -97,7 +97,11 @@ func (d *Domain) GetForestName() (string, error) {
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.GetForestName()
+	forest, err := client.GetForestName()
+	if err != nil {
+		return forest, fmt.Errorf("read forest name from LDAP after snapshot miss: %w", err)
+	}
+	return forest, nil
 }
 
 // GetDomainGUID returns the joined domain's GUID, preferring a non-empty
@@ -118,7 +122,7 @@ func (d *Domain) GetDomainGUID() (GUID, error) {
 	}
 	guid, err := client.GetDomainGUID(d.dnsDomain)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read local domain GUID from LDAP: %w", err)
 	}
 	return GUID(strings.TrimSpace(guid)), nil
 }
@@ -154,7 +158,11 @@ func (d *Domain) ListSites() ([]string, error) {
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.ListSites()
+	sites, err := client.ListSites()
+	if err != nil {
+		return sites, fmt.Errorf("read unscanned domain sites from LDAP: %w", err)
+	}
+	return sites, nil
 }
 
 // GetTrustedDomainGUID resolves a trusted domain's GUID by DNS name, preferring
@@ -180,7 +188,7 @@ func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (GUID, error) {
 	}
 	guid, err := client.GetTrustedDomainGUID(key)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read trusted domain GUID from LDAP: %w", err)
 	}
 	return GUID(strings.TrimSpace(guid)), nil
 }
@@ -204,7 +212,11 @@ func (d *Domain) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.GetTrustedDomainSites(key)
+	sites, err := client.GetTrustedDomainSites(key)
+	if err != nil {
+		return sites, fmt.Errorf("read unscanned trusted domain sites from LDAP: %w", err)
+	}
+	return sites, nil
 }
 
 // GetDomainInfo reads a metadata snapshot and tries to fill missing GUID,

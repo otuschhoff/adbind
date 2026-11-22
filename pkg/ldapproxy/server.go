@@ -245,12 +245,16 @@ func (c *connection) write(packet []byte) bool {
 
 func (c *connection) writeLocked(packet []byte) bool {
 	if err := c.conn.SetWriteDeadline(time.Now().Add(c.work.Limits.IOTimeout)); err != nil {
-		c.raw.Close()
+		if closeErr := c.raw.Close(); closeErr != nil {
+			logging.Warnf("Failed to close LDAP connection after write deadline failure")
+		}
 		return false
 	}
 	n, err := c.conn.Write(packet)
 	if err != nil || n != len(packet) {
-		c.raw.Close()
+		if closeErr := c.raw.Close(); closeErr != nil {
+			logging.Warnf("Failed to close LDAP connection after write failure")
+		}
 		return false
 	}
 	return true

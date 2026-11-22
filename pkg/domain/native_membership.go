@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -27,7 +28,7 @@ func (d *Domain) NativeUserSIDs(sid string, domainGroupsOnly bool) ([]string, er
 	}
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate user SID for membership lookup: %w", err)
 	}
 	session, err := d.BorrowMachineReadSession()
 	if err != nil {
@@ -84,7 +85,7 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 	}
 	user, err := ldapattr.EntryFromResult(result, "objectSid")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select user for token lookup: %w", err)
 	}
 	if identityErr := nativeTokenIdentity(user, sid, base); identityErr != nil {
 		return nil, identityErr
@@ -100,7 +101,7 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 	}
 	token, err := ldapattr.EntryFromResult(result, "tokenGroups")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select user token entry: %w", err)
 	}
 	if identityErr := nativeTokenIdentity(token, sid, base); identityErr != nil {
 		return nil, identityErr
@@ -111,11 +112,11 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 		return nil, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
 	}
 	if rangeErr := ldapattr.RejectRangedAttributes(token, "tokenGroups", "primaryGroupID"); rangeErr != nil {
-		return nil, rangeErr
+		return nil, fmt.Errorf("check membership token completeness: %w", rangeErr)
 	}
 	primary, err := ldapattr.SingleAttribute(token, "primaryGroupID")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read primary group from user token: %w", err)
 	}
 	for _, ch := range primary {
 		if ch < '0' || ch > '9' {
@@ -154,7 +155,7 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 	for _, value := range values {
 		canonical, err := ldapattr.CanonicalSID(value)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode group SID in user token: %w", err)
 		}
 		if !seen[canonical] {
 			seen[canonical] = true
@@ -173,7 +174,7 @@ func nativeTokenIdentity(entry *ldap.Entry, sid, base string) error {
 	}
 	actualSID, err := ldapattr.EntrySID(entry)
 	if err != nil {
-		return err
+		return fmt.Errorf("verify token owner's SID: %w", err)
 	}
 	dn, dnErr := ldap.ParseDN(entry.DN)
 	owner, ownerErr := ldap.ParseDN(base)

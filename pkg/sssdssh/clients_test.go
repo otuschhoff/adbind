@@ -302,7 +302,11 @@ func TestStockSSSDSSHMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(work)
+	defer func(dir string) {
+		if removeErr := os.RemoveAll(dir); removeErr != nil {
+			t.Errorf("remove SSH fixture directory: %v", removeErr)
+		}
+	}(work)
 	work, err = filepath.Abs(work)
 	if err != nil {
 		t.Fatal(err)

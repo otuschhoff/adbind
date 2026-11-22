@@ -13,7 +13,7 @@ func TestProductionNetgroupBoundaryDoesNotInventOrCacheAnUnconfiguredProvider(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer owner.Close()
+	defer closeHandlerFixture(t, owner.Close)
 	for _, enabled := range []bool{false, true} {
 		cfg := &config.Config{Domain: config.DomainConfig{DNSDomain: "example.test"}, IdentityQueries: &config.IdentityQueriesConfig{
 			Netgroups: config.QueryNetgroupsConfig{Enabled: enabled, Schema: "rfc2307", BaseDN: "OU=Netgroups,DC=example,DC=test"},

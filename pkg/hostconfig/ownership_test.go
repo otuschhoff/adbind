@@ -277,7 +277,7 @@ func TestHostUpdatesAvoidNoopWritesAndPreserveExternalBaselineEdits(t *testing.T
 		t.Fatal(err)
 	}
 	defer closeOwnershipFixture(t, owner)
-	plan := []Change{{Path: path, Content: []byte("managed"), Mode: 0o644}}
+	plan := []Change{{Path: path, Content: []byte("managed"), Mode: 0o600}}
 	if applyErr := owner.Apply(plan); applyErr != nil {
 		t.Fatal(applyErr)
 	}

@@ -71,7 +71,7 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.
 	}
 	entry, err = ldapattr.SingleEntry(entries, attribute)
 	if err != nil {
-		return nil, true, err
+		return nil, true, fmt.Errorf("select cached identity: %w", err)
 	}
 	idAttribute := "uidNumber"
 	if class == "group" {
@@ -79,7 +79,7 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.
 	}
 	id, err := ldapattr.POSIXID(entry, idAttribute)
 	if err != nil {
-		return nil, true, err
+		return nil, true, fmt.Errorf("read cached identity's POSIX ID: %w", err)
 	}
 	matches, err := d.cachedIdentityEntries(class, idAttribute, strconv.FormatUint(uint64(id), 10))
 	if err != nil {
@@ -87,14 +87,14 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.
 	}
 	reverse, err := ldapattr.SingleEntry(matches, idAttribute)
 	if err != nil {
-		return nil, true, err
+		return nil, true, fmt.Errorf("select reverse POSIX mapping: %w", err)
 	}
 	if err := ldapattr.SameIdentity(entry, reverse, idAttribute); err != nil {
-		return nil, true, err
+		return nil, true, fmt.Errorf("verify reverse POSIX mapping: %w", err)
 	}
 	sid, sidErr := ldapattr.EntrySID(entry)
 	if sidErr != nil && !errors.Is(sidErr, ldapattr.ErrMissingMapping) {
-		return nil, true, sidErr
+		return nil, true, fmt.Errorf("read cached identity's SID: %w", sidErr)
 	}
 	if sidErr == nil {
 		sidMatches, err := d.cachedIdentityEntries(class, "objectSid", sid)
@@ -103,10 +103,10 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.
 		}
 		forward, err := ldapattr.SingleEntry(sidMatches, "objectSid")
 		if err != nil {
-			return nil, true, err
+			return nil, true, fmt.Errorf("select cached SID mapping: %w", err)
 		}
 		if err := ldapattr.SameIdentity(entry, forward, idAttribute); err != nil {
-			return nil, true, err
+			return nil, true, fmt.Errorf("verify cached SID mapping: %w", err)
 		}
 	}
 	if revision != ldapcache.QueryRevision() {
@@ -125,7 +125,7 @@ func (d *Domain) cachedUser(attribute, value string) (*ldapattr.UserInfo, bool, 
 	}
 	user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.cfg.HomeDirBasePath)
 	if err != nil {
-		return nil, true, err
+		return nil, true, fmt.Errorf("decode cached POSIX user: %w", err)
 	}
 	d.watchDN(entry.DN)
 	if err := ldapContextError(d.queryContext()); err != nil {
@@ -141,7 +141,7 @@ func (d *Domain) cachedGroup(attribute, value string) (*ldapattr.GroupInfo, bool
 	}
 	group, err := ldapattr.EntryToGroupInfo(entry)
 	if err != nil {
-		return nil, true, err
+		return nil, true, fmt.Errorf("decode cached POSIX group: %w", err)
 	}
 	d.watchDN(entry.DN)
 	if err := ldapContextError(d.queryContext()); err != nil {

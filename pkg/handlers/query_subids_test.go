@@ -13,7 +13,7 @@ func TestProductionSubIDProviderDistinguishesDisabledFromOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer owner.Close()
+	defer closeHandlerFixture(t, owner.Close)
 	for _, enabled := range []bool{false, true} {
 		cfg := &config.Config{Domain: config.DomainConfig{DNSDomain: "example.test"}, IdentityQueries: &config.IdentityQueriesConfig{
 			SubIDs: config.QueryDatabaseConfig{Enabled: enabled, Schema: "ipa-subid-ad", BaseDN: "OU=SubIDs,DC=example,DC=test"},

@@ -60,7 +60,7 @@ func (a *authenticator) AuthenticateToServer(_ interface{}, cfg Config, serverHo
 	lease, fromCache, err := svc.AcquireClient(svc.requestContext(), cfg, kdcAddr, true)
 	stats.ObserveDCKRBAS(serverHost, kdcAddr, time.Since(asStart), err)
 	if err != nil {
-		return fmt.Errorf("failed to initialize kerberos client: %v", err)
+		return fmt.Errorf("failed to initialize kerberos client: %w", err)
 	}
 	defer lease.Release()
 	krbClient := lease.Client

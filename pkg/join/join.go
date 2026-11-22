@@ -161,7 +161,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
+	defer func() { resultErr = errors.Join(resultErr, conn.Close()) }()
 	stopCancel := closeOnCancel(ctx, conn)
 	defer stopCancel()
 	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
@@ -552,12 +552,10 @@ func connectAdminLDAPContext(ctx context.Context, ldapURL string, serverHost str
 	stopCancel := closeOnCancel(ctx, conn)
 	defer stopCancel()
 	if err := ctx.Err(); err != nil {
-		conn.Close()
-		return nil, err
+		return nil, errors.Join(err, conn.Close())
 	}
 	if err := conn.Bind(bindUser, password); err != nil {
-		conn.Close()
-		return nil, errors.Join(ctx.Err(), &administrativeBindFailure{cause: err})
+		return nil, errors.Join(ctx.Err(), &administrativeBindFailure{cause: err}, conn.Close())
 	}
 	return conn, nil
 }
@@ -1104,25 +1102,28 @@ func generateMachinePassword(length int) (string, error) {
 	return string(raw), nil
 }
 
-func writeFileAtomically(path string, data []byte, mode os.FileMode) error {
+func writeFileAtomically(path string, data []byte, mode os.FileMode) (retErr error) {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".adjoin-*")
 	if err != nil {
 		return fmt.Errorf("create temp file for %s: %w", path, err)
 	}
 	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
+	renamed := false
+	defer func() {
+		if !renamed {
+			removeErr := os.Remove(tmpPath)
+			retErr = errors.Join(retErr, removeErr)
+		}
+	}()
 	if err := preserveArtifactOwner(tmp, path); err != nil {
-		tmp.Close()
-		return fmt.Errorf("preserve artifact owner for %s: %w", path, err)
+		return errors.Join(fmt.Errorf("preserve artifact owner for %s: %w", path, err), tmp.Close())
 	}
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write temp file for %s: %w", path, err)
+		return errors.Join(fmt.Errorf("write temp file for %s: %w", path, err), tmp.Close())
 	}
 	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return fmt.Errorf("chmod temp file for %s: %w", path, err)
+		return errors.Join(fmt.Errorf("chmod temp file for %s: %w", path, err), tmp.Close())
 	}
 	if err := tmp.Sync(); err != nil {
 		return errors.Join(fmt.Errorf("sync candidate for %s: %w", path, err), tmp.Close())
@@ -1133,6 +1134,7 @@ func writeFileAtomically(path string, data []byte, mode os.FileMode) error {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
+	renamed = true
 	return syncJoinDirectory(dir)
 }
 

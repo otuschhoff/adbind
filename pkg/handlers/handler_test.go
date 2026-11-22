@@ -143,6 +143,9 @@ func TestProductionHandlerRequiresOwners(t *testing.T) {
 	if _, ok := backend.(domainBackend); !ok {
 		t.Fatal("production reads do not use Domain")
 	}
+	if _, ok := backend.(AuthBackend); ok {
+		t.Fatal("production read backend exposes authentication")
+	}
 	if err := handler.authenticateUser("alice", "synthetic"); !errors.Is(err, rejection) || auth.calls != 1 {
 		t.Fatalf("auth rejection retried or replaced: err=%v calls=%d", err, auth.calls)
 	}
@@ -190,6 +193,7 @@ func TestStandaloneLegacyReadBackendSelected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if _, ok := backend.(legacyBackend); !ok {
 		t.Fatalf("backend=%T", backend)
 	}
@@ -199,6 +203,24 @@ func TestStandaloneLegacyReadBackendSelected(t *testing.T) {
 	user, err := handler.getUserByName("fixture")
 	if err != nil || user.UID != 40123 {
 		t.Fatalf("injected read=%+v %v", user, err)
+	}
+}
+
+func TestStandaloneADReadBackendSelection(t *testing.T) {
+	client := new(ldapclient.ADClient)
+	h := NewHandlerWithLDAP(nil, nil, "TEST", "test.invalid", 33, nil)
+	h.adClient = client
+	h.ldapClient = legacyReadFixture{}
+	backend, err := h.backend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, ok := backend.(adBackend)
+	if !ok || adapter.handlerBackend != client {
+		t.Fatal("standalone AD reads did not retain the selected client")
+	}
+	if _, ok := backend.(AuthBackend); ok {
+		t.Fatal("standalone AD read backend exposes authentication")
 	}
 }
 
@@ -284,7 +306,7 @@ func TestNativeUnsupportedCommandsNeverSucceed(t *testing.T) {
 			}
 		}
 	}
-	if response, err := newTestHandler("EXAMPLE", "example.com").HandleRequest(nil); err == nil || response.Result != protocol.WINBINDD_ERROR {
+	if response, err := newTestHandler("EXAMPLE", "example.com").HandleRequest(nil); err == nil || response == nil || response.Result != protocol.WINBINDD_ERROR {
 		t.Fatal("nil request did not fail safely")
 	}
 }
@@ -2593,8 +2615,10 @@ func TestFilterExcludedGroupsForList(t *testing.T) {
 }
 
 func TestHandleRequestGetGrEnt(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	if err := persist.CloseGlobal(); err != nil {
+		t.Fatal(err)
+	}
+	defer closeHandlerFixture(t, persist.CloseGlobal)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
@@ -2652,8 +2676,10 @@ func TestHandleRequestGetGrEnt(t *testing.T) {
 }
 
 func TestHandleRequestGetPwEnt(t *testing.T) {
-	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	if err := persist.CloseGlobal(); err != nil {
+		t.Fatal(err)
+	}
+	defer closeHandlerFixture(t, persist.CloseGlobal)
 	storeDir := t.TempDir()
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)

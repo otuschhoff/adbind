@@ -67,8 +67,7 @@ func Open(dir string) (*Manager, error) {
 	}
 	lock := os.NewFile(uintptr(fd), "host configuration lock")
 	if lockErr := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); lockErr != nil {
-		lock.Close()
-		return nil, errors.New("host configuration is owned by another process")
+		return nil, errors.Join(errors.New("host configuration is owned by another process"), lock.Close())
 	}
 	manager := &Manager{dir: dir, lock: lock, state: journal{Version: 1}, publish: atomicWrite}
 	body, _, _, _, err := readFile(filepath.Join(dir, "journal.json"))
@@ -85,8 +84,7 @@ func Open(dir string) (*Manager, error) {
 		manager.recovery = false
 	}
 	if err != nil {
-		lock.Close()
-		return nil, fmt.Errorf("host ownership recovery failed: %w", err)
+		return nil, errors.Join(fmt.Errorf("host ownership recovery failed: %w", err), lock.Close())
 	}
 	return manager, nil
 }
@@ -295,29 +293,38 @@ func readFile(path string) ([]byte, os.FileMode, int, int, error) {
 		return nil, 0, 0, 0, err
 	}
 	file := os.NewFile(uintptr(fd), path)
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 32*maxFileBytes {
-		return nil, 0, 0, 0, errors.New("host configuration must be a bounded regular file")
+	readBody := func() ([]byte, os.FileMode, int, int, error) {
+		info, statErr := file.Stat()
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() > 32*maxFileBytes {
+			return nil, 0, 0, 0, errors.New("host configuration must be a bounded regular file")
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return nil, 0, 0, 0, errors.New("host file ownership unavailable")
+		}
+		body, readErr := io.ReadAll(io.LimitReader(file, 32*maxFileBytes+1))
+		if len(body) > 32*maxFileBytes {
+			readErr = errors.New("host file exceeds size limit")
+		}
+		return body, info.Mode().Perm(), int(stat.Uid), int(stat.Gid), readErr
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return nil, 0, 0, 0, errors.New("host file ownership unavailable")
-	}
-	body, err := io.ReadAll(io.LimitReader(file, 32*maxFileBytes+1))
-	if len(body) > 32*maxFileBytes {
-		err = errors.New("host file exceeds size limit")
-	}
-	return body, info.Mode().Perm(), int(stat.Uid), int(stat.Gid), err
+	body, mode, uid, gid, readErr := readBody()
+	return body, mode, uid, gid, errors.Join(readErr, file.Close())
 }
 
-func atomicWrite(path string, body []byte, mode os.FileMode, uid, gid int) error {
+func atomicWrite(path string, body []byte, mode os.FileMode, uid, gid int) (retErr error) {
 	dir := filepath.Dir(path)
 	file, err := os.CreateTemp(dir, ".adbind-*")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	temporaryPath := file.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			retErr = errors.Join(retErr, os.Remove(temporaryPath))
+		}
+	}()
 	if err = file.Chmod(mode); err == nil {
 		err = file.Chown(uid, gid)
 	}
@@ -329,7 +336,8 @@ func atomicWrite(path string, body []byte, mode os.FileMode, uid, gid int) error
 	}
 	err = errors.Join(err, file.Close())
 	if err == nil {
-		err = os.Rename(file.Name(), path)
+		err = os.Rename(temporaryPath, path)
+		renamed = err == nil
 	}
 	if err != nil {
 		return err
@@ -337,11 +345,11 @@ func atomicWrite(path string, body []byte, mode os.FileMode, uid, gid int) error
 	return syncDir(dir)
 }
 
-func syncDir(path string) error {
+func syncDir(path string) (retErr error) {
 	dir, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
+	defer func() { retErr = errors.Join(retErr, dir.Close()) }()
 	return dir.Sync()
 }

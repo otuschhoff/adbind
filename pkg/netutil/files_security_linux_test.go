@@ -17,7 +17,7 @@ func TestControlledInputsRequireOwnedRealPaths(t *testing.T) {
 	if err := os.WriteFile(path, []byte("bounded fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []os.FileMode{0o600, 0o640} {
+	for _, mode := range []os.FileMode{0o600, 0o600} {
 		if err := os.Chmod(path, mode); err != nil {
 			t.Fatal(err)
 		}

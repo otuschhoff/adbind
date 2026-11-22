@@ -139,9 +139,9 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	if parseErr != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
 		return 0, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
 	}
-	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
-	if err != nil {
-		return 0, fmt.Errorf("cached DN mapping: %w", withIdentityStoreContextCause(ctx, err))
+	rec, found, loadErr := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
+	if loadErr != nil {
+		return 0, fmt.Errorf("cached DN mapping: %w", withIdentityStoreContextCause(ctx, loadErr))
 	}
 	if contextErr := ldapContextError(ctx); contextErr != nil {
 		return 0, contextErr
@@ -150,7 +150,7 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 		entry := recordToEntry(rec)
 		id, mappingErr := ldapattr.POSIXID(entry, attribute)
 		if mappingErr != nil {
-			return 0, mappingErr
+			return 0, fmt.Errorf("decode POSIX ID from cached member: %w", mappingErr)
 		}
 		class := "user"
 		if attribute == "gidNumber" {
@@ -175,7 +175,7 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 			return 0, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrIdentityNotFound}
 		}
 		if identityErr := ldapattr.SameIdentity(entry, mapped, attribute); identityErr != nil {
-			return 0, identityErr
+			return 0, fmt.Errorf("verify cached member's numeric mapping: %w", identityErr)
 		}
 		if contextErr := ldapContextError(ctx); contextErr != nil {
 			return 0, contextErr
@@ -194,9 +194,9 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 		dn, gldap.ScopeBaseObject, gldap.NeverDerefAliases, 0, 5, false,
 		"(objectClass=*)", []string{attribute, dnClassAttribute, dnVerifyGUIDAttribute}, nil,
 	)
-	entry, err := searchMatchingDN(ctx, client, req, attribute)
-	if err != nil {
-		return 0, err
+	entry, searchErr := searchMatchingDN(ctx, client, req, attribute)
+	if searchErr != nil {
+		return 0, searchErr
 	}
 	if err := ldapContextError(ctx); err != nil {
 		return 0, err
@@ -208,7 +208,11 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 			if err := ldapContextError(ctx); err != nil {
 				return 0, err
 			}
-			return ldapattr.POSIXID(entry, attribute)
+			gid, err := ldapattr.POSIXID(entry, attribute)
+			if err != nil {
+				return gid, fmt.Errorf("decode member user's primary GID: %w", err)
+			}
+			return gid, nil
 		}
 		if !containsFold(classes, "group") {
 			return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
@@ -223,7 +227,11 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	if err := ldapContextError(ctx); err != nil {
 		return 0, err
 	}
-	return ldapattr.POSIXID(entry, attribute)
+	id, err := ldapattr.POSIXID(entry, attribute)
+	if err != nil {
+		return id, fmt.Errorf("decode numeric ID for resolved member: %w", err)
+	}
+	return id, nil
 }
 
 func (d *Domain) startDNSAMVerificationLoop() {
@@ -423,10 +431,10 @@ func searchMatchingDN(
 	}
 	entry, err := ldapattr.EntryFromResult(sr, attribute)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("select entry for member DN lookup: %w", err)
 	}
 	if err := ldapattr.SameIdentity(entry, gldap.NewEntry(req.BaseDN, nil), "distinguishedName"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("verify member lookup returned the requested DN: %w", err)
 	}
 	if err := ldapContextError(ctx); err != nil {
 		return nil, err

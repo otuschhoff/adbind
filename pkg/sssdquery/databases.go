@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 
@@ -188,7 +189,7 @@ func (r *Responder) database(ctx context.Context, query lookup, session *identit
 			}
 			records, err := session.NextDatabase(ctx, service, kind, recordEncoder, query.id, maxBodySize-8)
 			if err != nil {
-				return err
+				return fmt.Errorf("read NSS database enumeration page: %w", err)
 			}
 			var packet encoder
 			packet.word(uint32(len(records)))
@@ -205,37 +206,37 @@ func (r *Responder) database(ctx context.Context, query lookup, session *identit
 		case "GETSERVBYNAME":
 			entry, lookupErr := service.ServiceByName(ctx, query.name, query.protocol)
 			if lookupErr != nil {
-				return lookupErr
+				return fmt.Errorf("look up NSS service by name: %w", lookupErr)
 			}
 			record, err = appendService(entry)
 		case "GETSERVBYPORT":
 			entry, lookupErr := service.ServiceByPort(ctx, uint16(query.id), query.protocol)
 			if lookupErr != nil {
-				return lookupErr
+				return fmt.Errorf("look up NSS service by port: %w", lookupErr)
 			}
 			record, err = appendService(entry)
 		case "GETHOSTBYNAME2":
 			entry, lookupErr := service.HostByName(ctx, query.name)
 			if lookupErr != nil {
-				return lookupErr
+				return fmt.Errorf("look up NSS host by name: %w", lookupErr)
 			}
 			record, err = appendHost(entry)
 		case "GETHOSTBYADDR":
 			entry, lookupErr := service.HostByAddress(ctx, query.address)
 			if lookupErr != nil {
-				return lookupErr
+				return fmt.Errorf("look up NSS host by address: %w", lookupErr)
 			}
 			record, err = appendHost(entry)
 		case "GETNETBYNAME":
 			entry, lookupErr := service.NetworkByName(ctx, query.name)
 			if lookupErr != nil {
-				return lookupErr
+				return fmt.Errorf("look up NSS network by name: %w", lookupErr)
 			}
 			record, err = appendNetwork(entry)
 		case "GETNETBYADDR":
 			entry, lookupErr := service.NetworkByAddress(ctx, query.address)
 			if lookupErr != nil {
-				return lookupErr
+				return fmt.Errorf("look up NSS network by address: %w", lookupErr)
 			}
 			record, err = appendNetwork(entry)
 		}

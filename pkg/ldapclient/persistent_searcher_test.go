@@ -3,6 +3,7 @@ package ldapclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"slices"
@@ -92,8 +93,16 @@ func runPersistentTestSearch(t *testing.T, referrals, memberNames []string) {
 	left, right := net.Pipe()
 	connection := ldap.NewConn(left, false)
 	connection.Start()
-	defer connection.Close()
-	defer right.Close()
+	defer func() {
+		if err := connection.Close(); err != nil {
+			t.Errorf("close LDAP connection: %v", err)
+		}
+	}()
+	defer func() {
+		if err := right.Close(); err != nil {
+			t.Errorf("close fixture pipe: %v", err)
+		}
+	}()
 	if err := right.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +161,10 @@ func servePersistentTestSearch(conn net.Conn, referrals, memberNames []string) e
 	if err != nil {
 		return err
 	}
-	messageID := request.Children[0].Value.(int64)
+	messageID, ok := request.Children[0].Value.(int64)
+	if !ok {
+		return fmt.Errorf("invalid LDAP message ID type")
+	}
 	if _, err := conn.Write(persistentTestReply(messageID, persistentTestEntry(memberNames))); err != nil {
 		return err
 	}

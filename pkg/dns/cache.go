@@ -321,7 +321,7 @@ func GetSRV(queryType string, domain string) ([]*net.SRV, bool) {
 	entry, exists := cache[key]
 	if exists && entry.isValid() {
 		if debugCache {
-			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
+			expiryIn := time.Until(entry.lastRefreshed.Add(entry.ttl))
 			if entry.negative {
 				logging.Infof("[DNS-CACHE] Negative cache hit (SRV): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
 			} else {
@@ -352,7 +352,7 @@ func GetAddresses(domain string) ([]string, bool) {
 	entry, exists := cache[key]
 	if exists && entry.isValid() {
 		if debugCache {
-			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
+			expiryIn := time.Until(entry.lastRefreshed.Add(entry.ttl))
 			if entry.negative {
 				logging.Infof("[DNS-CACHE] Negative cache hit (A): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
 			} else {
@@ -383,7 +383,7 @@ func GetPTR(ipAddr string) ([]string, bool) {
 	entry, exists := cache[key]
 	if exists && entry.isValid() {
 		if debugCache {
-			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
+			expiryIn := time.Until(entry.lastRefreshed.Add(entry.ttl))
 			if entry.negative {
 				logging.Infof("[DNS-CACHE] Negative cache hit (PTR): %s (TTL: %v) %s", ipAddr, entry.ttl, formatExpiryDuration(expiryIn))
 			} else {

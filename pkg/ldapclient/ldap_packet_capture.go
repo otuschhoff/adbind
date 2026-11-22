@@ -1,6 +1,7 @@
 package ldapclient
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -26,10 +27,7 @@ func newLoggingConn(conn net.Conn, dir string) net.Conn {
 }
 
 func (c *loggingConn) Close() error {
-	err := c.Conn.Close()
-	c.rx.Close()
-	c.tx.Close()
-	return err
+	return errors.Join(c.Conn.Close(), c.rx.Close(), c.tx.Close())
 }
 
 func (c *loggingConn) Read(b []byte) (int, error) {
@@ -66,18 +64,22 @@ func (p *packetCapture) Log(data []byte) {
 		return
 	}
 	if _, err := fmt.Fprintf(p.file, "[%s] %s len=%d payload=omitted\n", time.Now().UTC().Format(time.RFC3339Nano), p.direction, len(data)); err != nil {
-		p.file.Close()
+		if err := p.file.Close(); err != nil {
+			logging.Warnf("Failed to close LDAP packet capture")
+		}
 		p.file = nil
 	}
 }
 
-func (p *packetCapture) Close() {
+func (p *packetCapture) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.file != nil {
-		p.file.Close()
+		err := p.file.Close()
 		p.file = nil
+		return err
 	}
+	return nil
 }
 
 func captureDir() string {
