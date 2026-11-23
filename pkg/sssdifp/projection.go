@@ -45,11 +45,8 @@ func boundedProperties(values map[string]dbus.Variant) error {
 		size += len(name) + 64
 		switch value := variant.Value().(type) {
 		case string:
-			if !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
-				return projectionError(identityquery.InvalidMapping)
-			}
-			if len(value) > MaxText {
-				return projectionError(identityquery.TooLarge)
+			if err := validateProjectionText(value); err != nil {
+				return err
 			}
 			size += len(value)
 		case uint32:
@@ -60,17 +57,10 @@ func boundedProperties(values map[string]dbus.Variant) error {
 			}
 			size += len(value)
 		case []dbus.ObjectPath:
-			if len(value) > MaxMembers {
-				return projectionError(identityquery.TooLarge)
-			}
-			for _, path := range value {
-				if !validPublicPath(path) {
-					return projectionError(identityquery.InvalidMapping)
-				}
-				size += len(path) + 16
-				if size > MaxProjectionBytes {
-					return projectionError(identityquery.TooLarge)
-				}
+			var err error
+			size, err = boundedPathListSize(value, size)
+			if err != nil {
+				return err
 			}
 		default:
 			return projectionError(identityquery.InvalidMapping)
@@ -80,6 +70,32 @@ func boundedProperties(values map[string]dbus.Variant) error {
 		}
 	}
 	return nil
+}
+
+func validateProjectionText(value string) error {
+	if !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
+		return projectionError(identityquery.InvalidMapping)
+	}
+	if len(value) > MaxText {
+		return projectionError(identityquery.TooLarge)
+	}
+	return nil
+}
+
+func boundedPathListSize(paths []dbus.ObjectPath, size int) (int, error) {
+	if len(paths) > MaxMembers {
+		return 0, projectionError(identityquery.TooLarge)
+	}
+	for _, path := range paths {
+		if !validPublicPath(path) {
+			return 0, projectionError(identityquery.InvalidMapping)
+		}
+		size += len(path) + 16
+		if size > MaxProjectionBytes {
+			return 0, projectionError(identityquery.TooLarge)
+		}
+	}
+	return size, nil
 }
 
 func validPublicPath(path dbus.ObjectPath) bool {
@@ -119,27 +135,9 @@ func userProperties(ctx context.Context, s *identityquery.Service, domain string
 		case "domainname":
 			value = user.Domain
 		case "groups":
-			membership, e := s.GroupsBounded(ctx, user.Username+"@"+user.Domain, MaxMembers)
-			if e != nil {
-				return nil, fmt.Errorf("resolve InfoPipe user memberships: %w", e)
-			}
-			ids := append([]uint32{membership.Primary}, membership.Supplementary...)
-			if len(ids) > MaxMembers {
-				return nil, projectionError(identityquery.TooLarge)
-			}
-			paths := make([]dbus.ObjectPath, 0, len(ids))
-			size := len("groups") + 64
-			for _, gid := range ids {
-				group, e := s.GroupIdentityByGID(ctx, gid)
-				if e != nil {
-					return nil, fmt.Errorf("resolve InfoPipe membership group: %w", e)
-				}
-				path := groupPath(group.Domain, group.GID)
-				size += len(path) + 16
-				if size > MaxProjectionBytes {
-					return nil, projectionError(identityquery.TooLarge)
-				}
-				paths = append(paths, path)
+			paths, err := userGroupPaths(ctx, s, user.Username+"@"+user.Domain)
+			if err != nil {
+				return nil, err
 			}
 			value = paths
 		default:
@@ -151,6 +149,32 @@ func userProperties(ctx context.Context, s *identityquery.Service, domain string
 		return nil, err
 	}
 	return result, nil
+}
+
+func userGroupPaths(ctx context.Context, s *identityquery.Service, name string) ([]dbus.ObjectPath, error) {
+	membership, err := s.GroupsBounded(ctx, name, MaxMembers)
+	if err != nil {
+		return nil, fmt.Errorf("resolve InfoPipe user memberships: %w", err)
+	}
+	ids := append([]uint32{membership.Primary}, membership.Supplementary...)
+	if len(ids) > MaxMembers {
+		return nil, projectionError(identityquery.TooLarge)
+	}
+	paths := make([]dbus.ObjectPath, 0, len(ids))
+	size := len("groups") + 64
+	for _, gid := range ids {
+		group, err := s.GroupIdentityByGID(ctx, gid)
+		if err != nil {
+			return nil, fmt.Errorf("resolve InfoPipe membership group: %w", err)
+		}
+		path := groupPath(group.Domain, group.GID)
+		size += len(path) + 16
+		if size > MaxProjectionBytes {
+			return nil, projectionError(identityquery.TooLarge)
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
 }
 
 func groupProperties(ctx context.Context, s *identityquery.Service, domain string, id uint32, fields []string) (map[string]dbus.Variant, error) {
@@ -170,26 +194,9 @@ func groupProperties(ctx context.Context, s *identityquery.Service, domain strin
 		case "gidNumber":
 			value = group.GID
 		case "users":
-			full, e := s.GroupByGIDBounded(ctx, id, MaxMembers)
-			if e != nil {
-				return nil, fmt.Errorf("resolve InfoPipe group memberships: %w", e)
-			}
-			if len(full.Members) > MaxMembers {
-				return nil, projectionError(identityquery.TooLarge)
-			}
-			paths := make([]dbus.ObjectPath, 0, len(full.Members))
-			size := len("users") + 64
-			for _, member := range full.Members {
-				user, e := s.UserByName(ctx, member)
-				if e != nil {
-					return nil, fmt.Errorf("resolve InfoPipe member user: %w", e)
-				}
-				path := userPath(user.Domain, user.UID)
-				size += len(path) + 16
-				if size > MaxProjectionBytes {
-					return nil, projectionError(identityquery.TooLarge)
-				}
-				paths = append(paths, path)
+			paths, err := groupUserPaths(ctx, s, id)
+			if err != nil {
+				return nil, err
 			}
 			value = paths
 		default:
@@ -201,4 +208,29 @@ func groupProperties(ctx context.Context, s *identityquery.Service, domain strin
 		return nil, err
 	}
 	return result, nil
+}
+
+func groupUserPaths(ctx context.Context, s *identityquery.Service, id uint32) ([]dbus.ObjectPath, error) {
+	full, err := s.GroupByGIDBounded(ctx, id, MaxMembers)
+	if err != nil {
+		return nil, fmt.Errorf("resolve InfoPipe group memberships: %w", err)
+	}
+	if len(full.Members) > MaxMembers {
+		return nil, projectionError(identityquery.TooLarge)
+	}
+	paths := make([]dbus.ObjectPath, 0, len(full.Members))
+	size := len("users") + 64
+	for _, member := range full.Members {
+		user, err := s.UserByName(ctx, member)
+		if err != nil {
+			return nil, fmt.Errorf("resolve InfoPipe member user: %w", err)
+		}
+		path := userPath(user.Domain, user.UID)
+		size += len(path) + 16
+		if size > MaxProjectionBytes {
+			return nil, projectionError(identityquery.TooLarge)
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
 }

@@ -24,16 +24,16 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 	defer cancel()
 	stop := netutil.CloseOnCancel(bounded, raw)
 	defer stop()
-	search := func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	search := func(request *ldap.SearchRequest) (*ldap.Entry, error) {
 		if err := bounded.Err(); err != nil {
 			return nil, err
 		}
 		result, err := conn.Search(request)
-		if bounded.Err() != nil {
-			return nil, bounded.Err()
+		if contextErr := bounded.Err(); contextErr != nil {
+			return nil, contextErr
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("search SSPI directory: %w", err)
 		}
 		if result == nil {
 			return nil, &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI directory verification requires exactly one local authoritative object")}
@@ -46,21 +46,24 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 		if err := validateIdentityAttributes(result.Entries[0]); err != nil {
 			return nil, &ldaptransport.ProtectionError{Host: owner.options.DC, Err: err}
 		}
-		return result, nil
+		return result.Entries[0], nil
 	}
 	root, err := search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
 		"(objectClass=*)", []string{"defaultNamingContext", "dnsHostName"}, nil))
 	if err != nil {
 		return err
 	}
+	if root == nil {
+		return &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI directory verification returned no root DSE")}
+	}
 	base := domaininfo.DomainToBaseDN(owner.options.Domain)
 	dn, err := ldap.ParseDN(base)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse expected SSPI directory naming context: %w", err)
 	}
-	namingContexts := root.Entries[0].GetEqualFoldAttributeValues("defaultNamingContext")
-	hosts := root.Entries[0].GetEqualFoldAttributeValues("dnsHostName")
-	if root.Entries[0].DN != "" || len(namingContexts) != 1 || len(hosts) != 1 || len(namingContexts[0]) > 2048 || !strings.EqualFold(hosts[0], owner.options.DC) {
+	namingContexts := root.GetEqualFoldAttributeValues("defaultNamingContext")
+	hosts := root.GetEqualFoldAttributeValues("dnsHostName")
+	if root.DN != "" || len(namingContexts) != 1 || len(hosts) != 1 || len(namingContexts[0]) > 2048 || !strings.EqualFold(hosts[0], owner.options.DC) {
 		return &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI root DSE did not confirm the pinned DC and domain")}
 	}
 	actualDN, err := ldap.ParseDN(namingContexts[0])
@@ -71,7 +74,7 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 	if err != nil {
 		return err
 	}
-	if err := owner.confirmDirectory(result.Entries[0]); err != nil {
+	if err := owner.confirmDirectory(result); err != nil {
 		return err
 	}
 	if !stop() || bounded.Err() != nil {

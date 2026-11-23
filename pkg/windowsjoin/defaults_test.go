@@ -12,6 +12,20 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
+func TestResolveOptionsPreservesDiscoveryErrorCause(t *testing.T) {
+	t.Parallel()
+
+	sources := defaultSources(t)
+	cause := errors.New("lookup unavailable")
+	sources.server = func(context.Context, string) (string, error) {
+		return "", cause
+	}
+	opts, err := resolveOptions(t.Context(), Options{Domain: "example.test", User: "operator"}, sources)
+	if opts != (Options{}) || !errors.Is(err, cause) {
+		t.Fatalf("discovery error did not retain its cause: options=%+v, error=%v", opts, err)
+	}
+}
+
 func TestResolveOptionsPreservesPromptErrorCause(t *testing.T) {
 	t.Parallel()
 

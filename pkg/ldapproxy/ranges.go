@@ -188,28 +188,9 @@ func (b *rangeBudget) finishRange(ctx context.Context, session *readLease, q Que
 		return nil, denied(2, "incomplete initial attribute range")
 	}
 	for !r.terminal {
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("complete LDAP attribute range: %w", err)
-		}
-		b.requests++
-		if b.requests > 32 || r.end >= 8192 {
-			return nil, denied(11, "attribute range request limit exceeded")
-		}
-		next := r.end + 1
-		name := r.base + ";range=" + strconv.Itoa(next) + "-*"
-		request := ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, int(q.Time), false, "(objectClass=*)", []string{name}, nil)
-		page, err := session.Search(ctx, request)
+		actual, added, err := b.nextRange(ctx, session, q.Time, dn, r)
 		if err != nil {
 			return nil, err
-		}
-		chunk, err := rangeContinuation(page, dn)
-		if err != nil {
-			return nil, err
-		}
-		actual, err := rangeAttribute(chunk.Name)
-		added := attrValues(chunk)
-		if err != nil || !actual.continues(r.base, next, len(added)) {
-			return nil, denied(2, "attribute range gap or malformed continuation")
 		}
 		if err := b.account(added); err != nil {
 			return nil, err
@@ -218,6 +199,33 @@ func (b *rangeBudget) finishRange(ctx context.Context, session *readLease, q Que
 		r = actual
 	}
 	return current, nil
+}
+
+func (b *rangeBudget) nextRange(ctx context.Context, session *readLease, timeout int32, dn string, r attributeRange) (attributeRange, [][]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return attributeRange{}, nil, fmt.Errorf("complete LDAP attribute range: %w", err)
+	}
+	b.requests++
+	if b.requests > 32 || r.end >= 8192 {
+		return attributeRange{}, nil, denied(11, "attribute range request limit exceeded")
+	}
+	next := r.end + 1
+	name := r.base + ";range=" + strconv.Itoa(next) + "-*"
+	request := ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, int(timeout), false, "(objectClass=*)", []string{name}, nil)
+	page, err := session.Search(ctx, request)
+	if err != nil {
+		return attributeRange{}, nil, err
+	}
+	chunk, err := rangeContinuation(page, dn)
+	if err != nil {
+		return attributeRange{}, nil, err
+	}
+	actual, err := rangeAttribute(chunk.Name)
+	added := attrValues(chunk)
+	if err != nil || !actual.continues(r.base, next, len(added)) {
+		return attributeRange{}, nil, denied(2, "attribute range gap or malformed continuation")
+	}
+	return actual, added, nil
 }
 
 func rangeContinuation(page *ldap.SearchResult, owner string) (*ldap.EntryAttribute, error) {

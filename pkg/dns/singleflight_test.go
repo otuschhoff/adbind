@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	core "github.com/otuschhoff/adbind/ad/compat/dns"
 )
 
 func scriptedWireServer(t *testing.T, respond func(dnsmessage.Question) *dnsmessage.Message) (string, *atomic.Int64) {
@@ -156,7 +158,7 @@ func TestWireResolutionSemantics(t *testing.T) {
 		t.Fatal("changed DC address not adopted")
 	}
 	message, err = resolver.resolveName(context.Background(), "alias.example.test", dnsmessage.TypeA)
-	if err != nil || message == nil || len(message.Answers) != 2 || wireTTL(message, time.Minute) != 3*time.Second {
+	if err != nil || message == nil || len(message.Answers) != 2 || core.TTL(message, time.Minute) != 3*time.Second {
 		t.Fatalf("CNAME lost: %+v %v", message, err)
 	}
 	if _, err := resolver.resolveName(context.Background(), "loop.example.test", dnsmessage.TypeA); err == nil {
@@ -224,7 +226,7 @@ func TestWireInvalidationRejectsLatePublication(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if _, found := resolver.wire.get(wireKey("dc.example.test", dnsmessage.TypeA)); found {
+	if _, found := resolver.wire.get(core.Key("dc.example.test", dnsmessage.TypeA)); found {
 		t.Fatal("obsolete flight republished address")
 	}
 	message, err := resolver.resolveName(ctx, "dc.example.test", dnsmessage.TypeA)

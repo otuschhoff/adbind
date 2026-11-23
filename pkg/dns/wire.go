@@ -115,19 +115,14 @@ func newWireCache(store *persist.Store) *wireCache {
 	return cache
 }
 
-func wireKey(name string, kind dnsmessage.Type) string { return core.Key(name, kind) }
-func wireTTL(message *dnsmessage.Message, limit time.Duration) time.Duration {
-	return core.TTL(message, limit)
-}
-
 func negativeCacheable(err error) bool          { return core.NegativeCacheable(err) }
 func (cache *wireCache) removeName(name string) { cache.core.Invalidate(name) }
 func (cache *wireCache) get(key string, limits ...time.Duration) (*dnsmessage.Message, bool) {
 	return cache.core.Get(key, limits...)
 }
 
-func (cache *wireCache) put(key string, message *dnsmessage.Message, ttl time.Duration, generation ...uint64) {
-	cache.core.Put(key, message, ttl, generation...)
+func (cache *wireCache) put(key string, message *dnsmessage.Message, ttl time.Duration) {
+	cache.core.Put(key, message, ttl)
 }
 
 func guardedDNSDial(ctx context.Context, network, address string) (net.Conn, error) {

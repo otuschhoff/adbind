@@ -60,7 +60,11 @@ func (a *authenticator) snapshot() AuthStats {
 		Attempts: a.stats.attempts.Load(), Successes: a.stats.successes.Load(), Negatives: a.stats.negatives.Load(), Unavailable: a.stats.unavailable.Load(),
 		CleanupFailures: a.stats.cleanupFailures.Load(), Active: a.active, RateEntries: len(a.rates), CredentialReasons: make(map[string]uint64),
 	}
-	for index, reason := range credentialReasons {
+	reasons := [...]string{
+		"credentials", "unknown_account", "bad_password", "logon_restriction",
+		"password_expired", "account_disabled", "account_expired", "password_reset_required", "account_locked",
+	}
+	for index, reason := range reasons {
 		stats.CredentialReasons[reason] = a.stats.reasons[index].Load()
 	}
 	return stats
@@ -300,11 +304,6 @@ func credentialRejection(err error) bool {
 	return ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials)
 }
 
-var credentialReasons = [...]string{
-	"credentials", "unknown_account", "bad_password", "logon_restriction",
-	"password_expired", "account_disabled", "account_expired", "password_reset_required", "account_locked",
-}
-
 func credentialReason(err error) int {
 	var failure *ldap.Error
 	if !errors.As(err, &failure) || failure.Err == nil {
@@ -443,15 +442,7 @@ decided:
 	var user *authorization
 	if code == 0 && winner != nil {
 		user = &authorization{identity: identity, sessions: []readSession{winner}}
-		if hooks != nil && hooks.insert && (ctx.Err() == nil || errors.Is(ctx.Err(), context.DeadlineExceeded)) && hooks.backend.credentialGeneration() == hooks.generation {
-			pool := ""
-			if hooks.backend.cacheGeneration != nil {
-				pool = hooks.backend.cacheGeneration()
-			}
-			if match, ok := hooks.store.put(identity, dn, hooks.name, pool, password, hooks.generation, hooks.revision); ok {
-				user.credential = &credentialAuthority{match: match, store: hooks.store, backend: hooks.backend}
-			}
-		}
+		user.credential = hooks.cacheWinningBind(ctx, identity, dn, password)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -491,4 +482,20 @@ decided:
 		a.stats.unavailable.Add(1)
 	}
 	return bindDecision{code: code, cleanup: done, outageOnly: outageOnly}
+}
+
+func (hooks *credentialHooks) cacheWinningBind(ctx context.Context, identity, dn string, password []byte) *credentialAuthority {
+	if hooks == nil || !hooks.insert || (ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded)) ||
+		hooks.backend.credentialGeneration() != hooks.generation {
+		return nil
+	}
+	pool := ""
+	if hooks.backend.cacheGeneration != nil {
+		pool = hooks.backend.cacheGeneration()
+	}
+	match, ok := hooks.store.put(identity, dn, hooks.name, pool, password, hooks.generation, hooks.revision)
+	if !ok {
+		return nil
+	}
+	return &credentialAuthority{match: match, store: hooks.store, backend: hooks.backend}
 }

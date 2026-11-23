@@ -36,15 +36,14 @@ func normalizedPath(value string) bool {
 func user(ctx context.Context, service *identityquery.Service, name string, id *uint32) (*ldapattr.UserInfo, error) {
 	var byName, byID *ldapattr.UserInfo
 	var nameErr, idErr error
-	if name != "" {
-		if publicName(name) {
-			byName, nameErr = service.UserByName(ctx, name)
-			if nameErr == nil && canonicalName(byName.Username, byName.Domain) != name {
-				byName, nameErr = nil, absence()
-			}
-		} else {
-			nameErr = absence()
+	switch {
+	case publicName(name):
+		byName, nameErr = service.UserByName(ctx, name)
+		if nameErr == nil && canonicalName(byName.Username, byName.Domain) != name {
+			byName, nameErr = nil, absence()
 		}
+	case name != "":
+		nameErr = absence()
 	}
 	if id != nil {
 		if *id == 0 {
@@ -53,43 +52,35 @@ func user(ctx context.Context, service *identityquery.Service, name string, id *
 			byID, idErr = service.UserByUID(ctx, *id)
 		}
 	}
-	for _, err := range []error{nameErr, idErr} {
-		if err != nil && identityquery.CodeOf(err) != identityquery.NotFound {
-			if identityquery.CodeOf(err) == identityquery.InvalidRequest {
-				return nil, invalidParameter("userName")
-			}
-			return nil, err
-		}
+	if err := recordSelectorError("userName", nameErr, idErr); err != nil {
+		return nil, err
 	}
-	if name != "" && id != nil {
-		if byName == nil && byID == nil {
-			return nil, absence()
-		}
-		if byName == nil || byID == nil || byName.UID != byID.UID {
-			return nil, queryError(identityquery.Ambiguous, "userdb user selectors conflict")
-		}
-	}
-	if byName != nil {
+	switch {
+	case (byName != nil || byID != nil) && userSelectorsConflict(name, id, byName, byID):
+		return nil, queryError(identityquery.Ambiguous, "userdb user selectors conflict")
+	case byName != nil:
 		return byName, nil
-	}
-	if byID != nil {
+	case byID != nil:
 		return byID, nil
 	}
 	return nil, absence()
 }
 
+func userSelectorsConflict(name string, id *uint32, byName, byID *ldapattr.UserInfo) bool {
+	return name != "" && id != nil && (byName == nil || byID == nil || byName.UID != byID.UID)
+}
+
 func group(ctx context.Context, service *identityquery.Service, name string, id *uint32) (*ldapattr.GroupInfo, error) {
 	var byName, byID *ldapattr.GroupInfo
 	var nameErr, idErr error
-	if name != "" {
-		if publicName(name) {
-			byName, nameErr = service.NativeGroupByName(ctx, name)
-			if nameErr == nil && canonicalName(byName.Name, byName.Domain) != name {
-				byName, nameErr = nil, absence()
-			}
-		} else {
-			nameErr = absence()
+	switch {
+	case publicName(name):
+		byName, nameErr = service.NativeGroupByName(ctx, name)
+		if nameErr == nil && canonicalName(byName.Name, byName.Domain) != name {
+			byName, nameErr = nil, absence()
 		}
+	case name != "":
+		nameErr = absence()
 	}
 	if id != nil {
 		if *id == 0 {
@@ -98,29 +89,35 @@ func group(ctx context.Context, service *identityquery.Service, name string, id 
 			byID, idErr = service.NativeGroupByGID(ctx, *id)
 		}
 	}
-	for _, err := range []error{nameErr, idErr} {
-		if err != nil && identityquery.CodeOf(err) != identityquery.NotFound {
-			if identityquery.CodeOf(err) == identityquery.InvalidRequest {
-				return nil, invalidParameter("groupName")
-			}
-			return nil, err
-		}
+	if err := recordSelectorError("groupName", nameErr, idErr); err != nil {
+		return nil, err
 	}
-	if name != "" && id != nil {
-		if byName == nil && byID == nil {
-			return nil, absence()
-		}
-		if byName == nil || byID == nil || byName.GID != byID.GID {
-			return nil, queryError(identityquery.Ambiguous, "userdb group selectors conflict")
-		}
-	}
-	if byName != nil {
+	switch {
+	case (byName != nil || byID != nil) && groupSelectorsConflict(name, id, byName, byID):
+		return nil, queryError(identityquery.Ambiguous, "userdb group selectors conflict")
+	case byName != nil:
 		return byName, nil
-	}
-	if byID != nil {
+	case byID != nil:
 		return byID, nil
 	}
 	return nil, absence()
+}
+
+func groupSelectorsConflict(name string, id *uint32, byName, byID *ldapattr.GroupInfo) bool {
+	return name != "" && id != nil && (byName == nil || byID == nil || byName.GID != byID.GID)
+}
+
+func recordSelectorError(parameter string, errs ...error) error {
+	for _, err := range errs {
+		if err == nil || identityquery.CodeOf(err) == identityquery.NotFound {
+			continue
+		}
+		if identityquery.CodeOf(err) == identityquery.InvalidRequest {
+			return invalidParameter(parameter)
+		}
+		return err
+	}
+	return nil
 }
 
 func userRecord(info *ldapattr.UserInfo, provider string) (json.RawMessage, error) {
@@ -213,45 +210,7 @@ func groupRecord(ctx context.Context, service *identityquery.Service, info *ldap
 
 func (r *Responder) records(ctx context.Context, service *identityquery.Service, method string, selected selectors) ([]json.RawMessage, error) {
 	if method == "GetMemberships" {
-		for _, name := range []string{selected.name, selected.group} {
-			if name != "" && !publicName(name) {
-				return nil, absence()
-			}
-		}
-		if selected.name != "" {
-			if _, err := user(ctx, service, selected.name, nil); err != nil {
-				return nil, err
-			}
-		}
-		if selected.group != "" {
-			if _, err := group(ctx, service, selected.group, nil); err != nil {
-				return nil, err
-			}
-		}
-		pairs, err := service.Memberships(ctx, selected.name, selected.group)
-		if err != nil {
-			return nil, fmt.Errorf("look up userdb memberships: %w", err)
-		}
-		result := make([]json.RawMessage, 0, len(pairs))
-		size := 0
-		for _, pair := range pairs {
-			if !publicName(pair.UserName) || !publicName(pair.GroupName) {
-				return nil, queryError(identityquery.InvalidMapping, "invalid userdb membership name")
-			}
-			record, err := json.Marshal(struct {
-				UserName  string `json:"userName"`
-				GroupName string `json:"groupName"`
-			}{pair.UserName, pair.GroupName})
-			if err != nil {
-				return nil, fmt.Errorf("encode userdb membership record: %w", err)
-			}
-			if len(record) > protocol.UserDBMaxResponse-size {
-				return nil, queryError(identityquery.TooLarge, "userdb memberships exceed response budget")
-			}
-			size += len(record)
-			result = append(result, record)
-		}
-		return result, nil
+		return membershipRecords(ctx, service, selected)
 	}
 	if selected.name == "" && selected.id == nil {
 		return r.enumerate(ctx, service, method)
@@ -275,6 +234,52 @@ func (r *Responder) records(ctx context.Context, service *identityquery.Service,
 		return nil, err
 	}
 	return []json.RawMessage{record}, nil
+}
+
+func membershipRecords(ctx context.Context, service *identityquery.Service, selected selectors) ([]json.RawMessage, error) {
+	for _, name := range []string{selected.name, selected.group} {
+		if name != "" && !publicName(name) {
+			return nil, absence()
+		}
+	}
+	if selected.name != "" {
+		if _, err := user(ctx, service, selected.name, nil); err != nil {
+			return nil, err
+		}
+	}
+	if selected.group != "" {
+		if _, err := group(ctx, service, selected.group, nil); err != nil {
+			return nil, err
+		}
+	}
+	pairs, err := service.Memberships(ctx, selected.name, selected.group)
+	if err != nil {
+		return nil, fmt.Errorf("look up userdb memberships: %w", err)
+	}
+	return encodeMembershipRecords(pairs)
+}
+
+func encodeMembershipRecords(pairs []identityquery.MembershipPair) ([]json.RawMessage, error) {
+	result := make([]json.RawMessage, 0, len(pairs))
+	size := 0
+	for _, pair := range pairs {
+		if !publicName(pair.UserName) || !publicName(pair.GroupName) {
+			return nil, queryError(identityquery.InvalidMapping, "invalid userdb membership name")
+		}
+		record, err := json.Marshal(struct {
+			UserName  string `json:"userName"`
+			GroupName string `json:"groupName"`
+		}{pair.UserName, pair.GroupName})
+		if err != nil {
+			return nil, fmt.Errorf("encode userdb membership record: %w", err)
+		}
+		if len(record) > protocol.UserDBMaxResponse-size {
+			return nil, queryError(identityquery.TooLarge, "userdb memberships exceed response budget")
+		}
+		size += len(record)
+		result = append(result, record)
+	}
+	return result, nil
 }
 
 func (r *Responder) enumerate(ctx context.Context, service *identityquery.Service, method string) ([]json.RawMessage, error) {

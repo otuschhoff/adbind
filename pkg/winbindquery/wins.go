@@ -46,51 +46,12 @@ func (r *Responder) winsQuery(ctx context.Context, command string, request *prot
 	}
 	var text string
 	if command == "WINS_BYNAME" {
-		if err := wins.ValidateName(input); err != nil {
-			return nil, nil, winsFailure(err)
-		}
-		addresses, err := r.wins.LookupName(ctx, input)
-		if err != nil {
-			return nil, nil, winsFailure(err)
-		}
-		if len(addresses) == 0 {
-			return nil, nil, queryError(identityquery.InvalidMapping, "successful NetBIOS provider returned no addresses")
-		}
-		if len(addresses) > wins.MaxAddresses {
-			return nil, nil, queryError(identityquery.TooLarge, "NetBIOS provider returned too many addresses")
-		}
-		var values []string
-		seen := make(map[netip.Addr]bool)
-		for _, address := range addresses {
-			if wins.ValidateAddress(address) != nil || seen[address] {
-				return nil, nil, queryError(identityquery.InvalidMapping, "invalid or duplicate NetBIOS address")
-			}
-			seen[address] = true
-			values = append(values, address.String())
-		}
-		text = strings.Join(values, " ") + "\t" + input + "\n"
+		text, err = r.winsByName(ctx, input)
 	} else {
-		address, err := netip.ParseAddr(input)
-		if err != nil || wins.ValidateAddress(address) != nil {
-			return nil, nil, queryError(identityquery.InvalidRequest, "reverse NetBIOS query requires unicast IPv4")
-		}
-		names, err := r.wins.LookupAddress(ctx, address)
-		if err != nil {
-			return nil, nil, winsFailure(err)
-		}
-		if len(names) > wins.MaxNames {
-			return nil, nil, queryError(identityquery.TooLarge, "NetBIOS provider returned too many names")
-		}
-		for _, name := range names {
-			if wins.ValidateName(name) != nil {
-				return nil, nil, queryError(identityquery.InvalidMapping, "invalid NetBIOS node-status name")
-			}
-		}
-		text = input
-		if len(names) > 0 {
-			text += "\t" + strings.Join(names, " ")
-		}
-		text += "\n"
+		text, err = r.winsByAddress(ctx, input)
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, fmt.Errorf("winbind WINS request canceled: %w", err)
@@ -101,4 +62,53 @@ func (r *Responder) winsQuery(ctx context.Context, command string, request *prot
 	data := make([]byte, fstringSize)
 	copy(data, text)
 	return data, nil, nil
+}
+
+func (r *Responder) winsByName(ctx context.Context, input string) (string, error) {
+	if err := wins.ValidateName(input); err != nil {
+		return "", winsFailure(err)
+	}
+	addresses, err := r.wins.LookupName(ctx, input)
+	if err != nil {
+		return "", winsFailure(err)
+	}
+	if len(addresses) == 0 {
+		return "", queryError(identityquery.InvalidMapping, "successful NetBIOS provider returned no addresses")
+	}
+	if len(addresses) > wins.MaxAddresses {
+		return "", queryError(identityquery.TooLarge, "NetBIOS provider returned too many addresses")
+	}
+	values := make([]string, 0, len(addresses))
+	seen := make(map[netip.Addr]bool)
+	for _, address := range addresses {
+		if wins.ValidateAddress(address) != nil || seen[address] {
+			return "", queryError(identityquery.InvalidMapping, "invalid or duplicate NetBIOS address")
+		}
+		seen[address] = true
+		values = append(values, address.String())
+	}
+	return strings.Join(values, " ") + "\t" + input + "\n", nil
+}
+
+func (r *Responder) winsByAddress(ctx context.Context, input string) (string, error) {
+	address, err := netip.ParseAddr(input)
+	if err != nil || wins.ValidateAddress(address) != nil {
+		return "", queryError(identityquery.InvalidRequest, "reverse NetBIOS query requires unicast IPv4")
+	}
+	names, err := r.wins.LookupAddress(ctx, address)
+	if err != nil {
+		return "", winsFailure(err)
+	}
+	if len(names) > wins.MaxNames {
+		return "", queryError(identityquery.TooLarge, "NetBIOS provider returned too many names")
+	}
+	for _, name := range names {
+		if wins.ValidateName(name) != nil {
+			return "", queryError(identityquery.InvalidMapping, "invalid NetBIOS node-status name")
+		}
+	}
+	if len(names) == 0 {
+		return input + "\n", nil
+	}
+	return input + "\t" + strings.Join(names, " ") + "\n", nil
 }

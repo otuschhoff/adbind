@@ -51,20 +51,7 @@ func (r *Responder) enumerate(ctx context.Context, query lookup, session *identi
 		if service == nil {
 			return queryError(identityquery.Unavailable, "identity query service is not ready")
 		}
-		var recordEncoder identityquery.EnumerationEncoder
-		if users {
-			recordEncoder.User = func(_ context.Context, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
-				var e encoder
-				appendUser(&e, user)
-				return identityquery.EnumerationRecord{Data: e.body}, e.err
-			}
-		} else {
-			recordEncoder.Group = func(ctx context.Context, group *ldapattr.GroupInfo) (identityquery.EnumerationRecord, error) {
-				var e encoder
-				err := appendGroup(ctx, service, &e, group)
-				return identityquery.EnumerationRecord{Data: e.body}, err
-			}
-		}
+		recordEncoder := enumerationEncoder(service, users)
 		if strings.HasPrefix(query.command, "SET") {
 			return session.Reset(ctx, service, recordEncoder)
 		}
@@ -85,4 +72,23 @@ func (r *Responder) enumerate(ctx context.Context, query lookup, session *identi
 		session.Fail(users)
 	}
 	return body, err
+}
+
+func enumerationEncoder(service *identityquery.Service, users bool) identityquery.EnumerationEncoder {
+	if users {
+		return identityquery.EnumerationEncoder{
+			User: func(_ context.Context, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
+				var e encoder
+				appendUser(&e, user)
+				return identityquery.EnumerationRecord{Data: e.body}, e.err
+			},
+		}
+	}
+	return identityquery.EnumerationEncoder{
+		Group: func(ctx context.Context, group *ldapattr.GroupInfo) (identityquery.EnumerationRecord, error) {
+			var e encoder
+			err := appendGroup(ctx, service, &e, group)
+			return identityquery.EnumerationRecord{Data: e.body}, err
+		},
+	}
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"strings"
 	"sync"
@@ -68,9 +70,11 @@ func dialWithFactory(ctx context.Context, opts Options, server string, trust *tl
 	if err != nil {
 		return nil, nil, err
 	}
+	if owner == nil {
+		return nil, nil, errors.Join(errors.New("SSPI bind completed without a machine context"), closeLDAP(conn))
+	}
 	if err := verifyDirectory(ctx, conn, raw, owner); err != nil {
-		conn.Close()
-		return nil, nil, errors.Join(err, owner.DeleteSecContext())
+		return nil, nil, errors.Join(err, closeLDAP(conn), owner.DeleteSecContext())
 	}
 	return conn, &ownedConnection{Conn: raw, ldap: conn, owner: owner}, nil
 }
@@ -86,11 +90,20 @@ type ownedConnection struct {
 func (c *ownedConnection) Close() error {
 	c.once.Do(func() {
 		err := c.Conn.Close()
-		if errors.Is(err, net.ErrClosed) {
+		if errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
 			err = nil
 		}
-		c.ldap.Close()
-		c.err = errors.Join(err, c.owner.DeleteSecContext())
+		c.err = errors.Join(err, closeLDAP(c.ldap), c.owner.DeleteSecContext())
 	})
 	return c.err
+}
+
+func closeLDAP(conn *ldap.Conn) error {
+	if err := conn.Close(); err != nil {
+		// The transport may already be closed by cancellation or the connection owner.
+		if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
+			return fmt.Errorf("close SSPI LDAP connection: %w", err)
+		}
+	}
+	return nil
 }

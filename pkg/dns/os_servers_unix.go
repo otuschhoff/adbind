@@ -2,4 +2,21 @@
 
 package dns
 
-func loadOSDNSServers() []string { return loadOSDNSServersFromResolvConf() }
+import (
+	"errors"
+	"io"
+	"os"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
+)
+
+func loadOSDNSServers() []string {
+	return loadResolverConfig(func() (io.ReadCloser, error) { return os.Open("/etc/resolv.conf") }, func(err error) {
+		var failure *resolverConfigError
+		stage := "read"
+		if errors.As(err, &failure) {
+			stage = failure.stage
+		}
+		logging.Warnf("[DNS-SERVERS] OS resolver configuration unavailable (stage=%s); using topology/configured fallback where available", stage)
+	})
+}

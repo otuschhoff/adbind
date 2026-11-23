@@ -39,9 +39,9 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 	return names, nil
 }
 
-func compatibilityResolver() Resolver {
-	if IsResolverInitialized() {
-		return GetResolver()
+func compatibilityResolver() *resolver {
+	if current := initializedResolver(); current != nil {
+		return current
 	}
 	tiers := NewServerTierManager(0)
 	tiers.SetOSServers(DefaultDNSServers())
@@ -49,7 +49,8 @@ func compatibilityResolver() Resolver {
 		tiers.SetDomainServers(domain, servers)
 	}
 	tiers.SetDefaultLookupDomain(GetDefaultLookupDomain())
-	return NewResolver(NewMemoryCache(negativeTTL), NewMemoryHostCache(negativeTTL), tiers, &Config{NegativeTTL: negativeTTL})
+	ttl := legacyCache.negativeTTL
+	return newResolver(NewMemoryCache(ttl), NewMemoryHostCache(ttl), tiers, &Config{NegativeTTL: ttl})
 }
 
 // GetDNSLookupPlanForName returns preferred/fallback DNS servers for a name lookup.

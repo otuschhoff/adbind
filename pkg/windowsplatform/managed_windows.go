@@ -27,7 +27,7 @@ func ServiceSID(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("encode service name: %w", err)
 	}
-	buffer := make([]byte, 68)
+	var buffer [68]byte
 	size := uint32(len(buffer))
 	status, _, _ := windows.NewLazySystemDLL("ntdll.dll").NewProc("RtlCreateServiceSid").Call(
 		uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&size)))
@@ -36,35 +36,40 @@ func ServiceSID(name string) (string, error) {
 	}
 	sid := (*windows.SID)(unsafe.Pointer(&buffer[0]))
 	if !sid.IsValid() {
-		return "", errors.New("Windows returned an invalid service SID")
+		return "", errors.New("invalid service SID returned by Windows")
 	}
 	return sid.String(), nil
 }
 
 func managedDescriptor(sid string, directory, writable, executable bool) (*windows.SECURITY_DESCRIPTOR, error) {
+	flags := ""
+	if directory {
+		flags = "OICI"
+	}
+	sddl := "O:BAD:P(A;" + flags + ";FA;;;SY)(A;" + flags + ";FA;;;BA)"
 	if sid == "" {
-		flags := ""
-		if directory {
-			flags = "OICI"
-		}
-		return windows.SecurityDescriptorFromString("O:BAD:P(A;" + flags + ";FA;;;SY)(A;" + flags + ";FA;;;BA)")
+		return parseManagedDescriptor(sddl)
 	}
 	parsed, err := windows.StringToSid(sid)
 	if err != nil || !parsed.IsValid() || !strings.HasPrefix(sid, "S-1-5-80-") {
 		return nil, errors.Join(errors.New("managed access requires a service SID"), err)
 	}
-	flags, access := "", "FR"
+	access := "FR"
 	if directory || executable {
 		access = "0x1200a9"
-	}
-	if directory {
-		flags = "OICI"
 	}
 	if writable {
 		access = "FA"
 	}
-	return windows.SecurityDescriptorFromString("O:BAD:P(A;" + flags + ";FA;;;SY)(A;" + flags +
-		";FA;;;BA)(A;" + flags + ";" + access + ";;;" + sid + ")")
+	return parseManagedDescriptor(sddl + "(A;" + flags + ";" + access + ";;;" + sid + ")")
+}
+
+func parseManagedDescriptor(sddl string) (*windows.SECURITY_DESCRIPTOR, error) {
+	descriptor, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return nil, fmt.Errorf("build managed object security descriptor: %w", err)
+	}
+	return descriptor, nil
 }
 
 // ValidateManagedHandle verifies type, link, owner, and DACL policy on an open handle.
@@ -106,7 +111,7 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 	if err != nil {
 		return fmt.Errorf("read expected managed object DACL: %w", err)
 	}
-	if acl == nil || acl.AceCount != expected.AceCount {
+	if acl == nil || expected == nil || acl.AceCount != expected.AceCount {
 		return errors.New("managed DACL must contain exactly the expected explicit grants")
 	}
 	seen := make(map[string]bool, int(expected.AceCount))
@@ -115,7 +120,7 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 		if err := windows.GetAce(acl, i, &ace); err != nil {
 			return fmt.Errorf("read managed object ACE: %w", err)
 		}
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
 			return errors.New("managed DACL contains an unexpected ACE")
 		}
 		identity := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
@@ -128,6 +133,9 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 			var other *windows.ACCESS_ALLOWED_ACE
 			if err := windows.GetAce(expected, j, &other); err != nil {
 				return fmt.Errorf("read expected managed object ACE: %w", err)
+			}
+			if other == nil {
+				return errors.New("expected managed object ACE is unavailable")
 			}
 			otherSID := (*windows.SID)(unsafe.Pointer(&other.SidStart))
 			matched = matched || identity.Equals(otherSID) && ace.Mask == other.Mask && ace.Header.AceFlags == other.Header.AceFlags

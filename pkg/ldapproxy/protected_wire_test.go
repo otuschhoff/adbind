@@ -42,7 +42,7 @@ func (s *protectedFixtureSession) Close() {
 	}
 }
 
-func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomic.Int32) readSession {
+func protectedSessionFixture(t *testing.T, dc string, delayed bool, binds *atomic.Int32) *protectedFixtureSession {
 	t.Helper()
 	material, err := ldapcert.Provision(ldapcert.Options{Directory: filepath.Join(t.TempDir(), "private"), Hostname: "localhost"})
 	if err != nil {

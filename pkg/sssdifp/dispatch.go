@@ -261,19 +261,11 @@ func (s *Service) propertyCall(ctx context.Context, obj object, method string, b
 
 func (s *Service) readProperties(ctx context.Context, obj object, fields []string) (map[string]dbus.Variant, error) {
 	results, err := s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
-		domain := obj.domain
-		if domain != "" {
-			resolved, err := service.DomainName(ctx, domain)
-			if identityquery.CodeOf(err) == identityquery.InvalidRequest {
-				return nil, &responseError{name: "sbus.Error.Errno", message: "domain is not configured"}
-			}
-			if err != nil {
-				return nil, fmt.Errorf("resolve InfoPipe property domain: %w", err)
-			}
-			domain = resolved
+		domain, err := resolvePropertyDomain(ctx, service, obj.domain)
+		if err != nil {
+			return nil, err
 		}
 		var values map[string]dbus.Variant
-		var err error
 		switch obj.kind {
 		case "user":
 			values, err = userProperties(ctx, service, domain, obj.id, fields)
@@ -306,4 +298,18 @@ func (s *Service) readProperties(ctx context.Context, obj object, fields []strin
 		return nil, projectionError(identityquery.Unavailable)
 	}
 	return values, nil
+}
+
+func resolvePropertyDomain(ctx context.Context, service *identityquery.Service, domain string) (string, error) {
+	if domain == "" {
+		return "", nil
+	}
+	resolved, err := service.DomainName(ctx, domain)
+	if identityquery.CodeOf(err) == identityquery.InvalidRequest {
+		return "", &responseError{name: "sbus.Error.Errno", message: "domain is not configured"}
+	}
+	if err != nil {
+		return "", fmt.Errorf("resolve InfoPipe property domain: %w", err)
+	}
+	return resolved, nil
 }

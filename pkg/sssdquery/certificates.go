@@ -45,12 +45,9 @@ func (r *Responder) certificate(ctx context.Context, query lookup) ([]byte, erro
 		if err != nil {
 			return fmt.Errorf("resolve SSSD certificate users: %w", err)
 		}
-		if query.command == "GETNAMEBYCERT" {
-			first := accounts[0].Domain
-			if len(accounts) > 1 && accounts[1].Domain == first {
-				return queryError(identityquery.Ambiguous, "certificate matches multiple users in the selected domain")
-			}
-			accounts = accounts[:1]
+		accounts, err = certificateResponseAccounts(query.command, accounts)
+		if err != nil {
+			return err
 		}
 		e := new(encoder)
 		e.count(len(accounts))
@@ -72,4 +69,15 @@ func (r *Responder) certificate(ctx context.Context, query lookup) ([]byte, erro
 		return body, fmt.Errorf("SSSD certificate query canceled: %w", canceled)
 	}
 	return body, err
+}
+
+func certificateResponseAccounts(command string, accounts []identityquery.Account) ([]identityquery.Account, error) {
+	if command != "GETNAMEBYCERT" {
+		return accounts, nil
+	}
+	first := accounts[0].Domain
+	if len(accounts) > 1 && accounts[1].Domain == first {
+		return nil, queryError(identityquery.Ambiguous, "certificate matches multiple users in the selected domain")
+	}
+	return accounts[:1], nil
 }

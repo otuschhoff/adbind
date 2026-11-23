@@ -6,10 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
-
-	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 const maximumResolverConfigBytes = 1 << 20
@@ -23,17 +20,6 @@ func (err *resolverConfigError) Error() string {
 	return fmt.Sprintf("OS resolver %s: %v", err.stage, err.err)
 }
 func (err *resolverConfigError) Unwrap() error { return err.err }
-
-func loadOSDNSServersFromResolvConf() []string {
-	return loadResolverConfig(func() (io.ReadCloser, error) { return os.Open("/etc/resolv.conf") }, func(err error) {
-		var failure *resolverConfigError
-		stage := "read"
-		if errors.As(err, &failure) {
-			stage = failure.stage
-		}
-		logging.Warnf("[DNS-SERVERS] OS resolver configuration unavailable (stage=%s); using topology/configured fallback where available", stage)
-	})
-}
 
 func loadResolverConfig(open func() (io.ReadCloser, error), report func(error)) []string {
 	servers, err := readResolverConfig(open)

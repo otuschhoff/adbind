@@ -2,6 +2,7 @@ package windowsjoin
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,7 +66,7 @@ func TestWindowsJoinExplicitResolutionIsLocalAndResumePinned(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := ResolveWindowsOptions(ctx, Options{}, nil); err != context.Canceled {
+	if _, err := ResolveWindowsOptions(ctx, Options{}, nil); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancelled resolution continued", err)
 	}
 }

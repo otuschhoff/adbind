@@ -254,14 +254,7 @@ func (e *Enumeration) page(ctx context.Context, owner *Service, index *uint32, c
 		e.close()
 		return nil, classified(err)
 	}
-	start := e.offset
-	if index != nil {
-		if uint64(*index) >= uint64(len(e.records)) {
-			start = len(e.records)
-		} else {
-			start = int(*index)
-		}
-	}
+	start := e.pageStart(index)
 	if start == len(e.records) {
 		return nil, failure(EnumerationEnd, errors.New("enumeration exhausted"))
 	}
@@ -290,6 +283,16 @@ func (e *Enumeration) page(ctx context.Context, owner *Service, index *uint32, c
 		e.offset = end
 	}
 	return result, nil
+}
+
+func (e *Enumeration) pageStart(index *uint32) int {
+	if index == nil {
+		return e.offset
+	}
+	if uint64(*index) >= uint64(len(e.records)) {
+		return len(e.records)
+	}
+	return int(*index)
 }
 
 func (e *Enumeration) pageEnd(start int, count uint32, maxBytes int) int {

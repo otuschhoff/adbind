@@ -117,7 +117,7 @@ func validatePrivateHandleAccess(handle windows.Handle, sid string, directory, a
 		if err := windows.GetAce(acl, index, &ace); err != nil {
 			return fmt.Errorf("read state object ACE: %w", err)
 		}
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
 			return errors.New("private state permits only explicit allow grants to trusted identities")
 		}
 		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {

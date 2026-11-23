@@ -30,17 +30,15 @@ func beginDNSAttempt(query, server string) (func(error), bool) {
 	return func(error) {}, true
 }
 
-var (
-	dnsServerMu         sync.RWMutex
+type dnsServerState struct {
+	mu                  sync.RWMutex
 	defaultDNSServers   []string
 	primaryDNSDomain    string
 	defaultLookupDomain string
 	topologyProvider    TopologyDNSProvider
-)
-
-func init() {
-	defaultDNSServers = LoadOSDNSServers()
 }
+
+var dnsServers = dnsServerState{defaultDNSServers: LoadOSDNSServers()}
 
 // LoadOSDNSServers reads the platform resolver configuration.
 func LoadOSDNSServers() []string {
@@ -49,24 +47,24 @@ func LoadOSDNSServers() []string {
 
 // DefaultDNSServers returns the configured OS DNS servers.
 func DefaultDNSServers() []string {
-	dnsServerMu.RLock()
-	defer dnsServerMu.RUnlock()
-	servers := make([]string, 0, len(defaultDNSServers))
-	servers = append(servers, defaultDNSServers...)
+	dnsServers.mu.RLock()
+	defer dnsServers.mu.RUnlock()
+	servers := make([]string, 0, len(dnsServers.defaultDNSServers))
+	servers = append(servers, dnsServers.defaultDNSServers...)
 	return servers
 }
 
 // SetTopologyDNSProvider replaces the domain DNS topology and health provider used for lookup planning.
 func SetTopologyDNSProvider(provider TopologyDNSProvider) {
-	dnsServerMu.Lock()
-	topologyProvider = provider
-	dnsServerMu.Unlock()
+	dnsServers.mu.Lock()
+	dnsServers.topologyProvider = provider
+	dnsServers.mu.Unlock()
 }
 
 func getTopologyDNSProvider() TopologyDNSProvider {
-	dnsServerMu.RLock()
-	provider := topologyProvider
-	dnsServerMu.RUnlock()
+	dnsServers.mu.RLock()
+	provider := dnsServers.topologyProvider
+	dnsServers.mu.RUnlock()
 	return provider
 }
 
@@ -77,30 +75,30 @@ func SetDCRouterDNSProvider(provider DCRouterDNSProvider) {
 
 // SetPrimaryDNSDomain sets the primary DNS domain used for PTR lookups.
 func SetPrimaryDNSDomain(domain string) {
-	dnsServerMu.Lock()
-	primaryDNSDomain = strings.ToLower(domain)
-	dnsServerMu.Unlock()
+	dnsServers.mu.Lock()
+	dnsServers.primaryDNSDomain = strings.ToLower(domain)
+	dnsServers.mu.Unlock()
 }
 
 // GetPrimaryDNSDomain returns the primary DNS domain.
 func GetPrimaryDNSDomain() string {
-	dnsServerMu.RLock()
-	defer dnsServerMu.RUnlock()
-	return primaryDNSDomain
+	dnsServers.mu.RLock()
+	defer dnsServers.mu.RUnlock()
+	return dnsServers.primaryDNSDomain
 }
 
 // SetDefaultLookupDomain sets a default domain for lookups without a domain match.
 func SetDefaultLookupDomain(domain string) {
-	dnsServerMu.Lock()
-	defaultLookupDomain = strings.TrimSuffix(strings.ToLower(domain), ".")
-	dnsServerMu.Unlock()
+	dnsServers.mu.Lock()
+	dnsServers.defaultLookupDomain = strings.TrimSuffix(strings.ToLower(domain), ".")
+	dnsServers.mu.Unlock()
 }
 
 // GetDefaultLookupDomain returns the default lookup domain.
 func GetDefaultLookupDomain() string {
-	dnsServerMu.RLock()
-	defer dnsServerMu.RUnlock()
-	return defaultLookupDomain
+	dnsServers.mu.RLock()
+	defer dnsServers.mu.RUnlock()
+	return dnsServers.defaultLookupDomain
 }
 
 // SetDomainDNSServers sets DNS servers for a specific domain.

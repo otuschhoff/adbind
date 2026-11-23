@@ -15,7 +15,7 @@ func NewResolverWithOptions(opts ResolverOptions) Resolver {
 	return newResolverWithOSLoader(opts, loadOSDNSServers)
 }
 
-func newResolverWithOSLoader(opts ResolverOptions, load func() []string) Resolver {
+func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *resolver {
 	// Create caches
 	srvCache := NewMemoryCache(opts.NegativeTTL)
 	hostCache := NewMemoryHostCache(opts.NegativeTTL)
@@ -30,14 +30,8 @@ func newResolverWithOSLoader(opts ResolverOptions, load func() []string) Resolve
 	// Load usable OS DNS servers.
 	osServers := sanitizeBootstrapDNSServers(load())
 	if len(osServers) == 0 && domainServerCount == 0 {
-		fallback := strings.TrimSpace(opts.BootstrapFallbackDNS)
-		if fallback != "" {
-			if !isUsableBootstrapDNSServer(fallback) {
-				logging.Warnf("[DNS-SERVERS] Ignoring invalid --dns-fallback value %q", fallback)
-			} else {
-				osServers = []string{fallback}
-				logging.Infof("[DNS-SERVERS] Using configured DNS bootstrap fallback server: %s", fallback)
-			}
+		if fallback := bootstrapFallbackDNSServers(opts.BootstrapFallbackDNS); fallback != nil {
+			osServers = fallback
 		}
 	}
 	tierManager.SetOSServers(osServers)
@@ -51,7 +45,20 @@ func newResolverWithOSLoader(opts ResolverOptions, load func() []string) Resolve
 		PrimaryDomain:  opts.PrimaryDomain,
 	}
 
-	return NewResolver(srvCache, hostCache, tierManager, cfg)
+	return newResolver(srvCache, hostCache, tierManager, cfg)
+}
+
+func bootstrapFallbackDNSServers(configured string) []string {
+	fallback := strings.TrimSpace(configured)
+	if fallback == "" {
+		return nil
+	}
+	if !isUsableBootstrapDNSServer(fallback) {
+		logging.Warnf("[DNS-SERVERS] Ignoring invalid --dns-fallback value %q", fallback)
+		return nil
+	}
+	logging.Infof("[DNS-SERVERS] Using configured DNS bootstrap fallback server: %s", fallback)
+	return []string{fallback}
 }
 
 // RefreshGlobalResolverDomainServersFromTopology reloads resolver domain-server tiers
@@ -66,7 +73,7 @@ func RefreshGlobalResolverDomainServersFromTopology() {
 
 // InvalidateDiscoveryRecords removes cached service and host records associated with discovery attempts.
 func InvalidateDiscoveryRecords(queries, hosts []string) {
-	if current, ok := initializedResolver().(*resolver); ok {
+	if current := initializedResolver(); current != nil {
 		current.invalidateDiscoveryRecords(queries, hosts)
 	}
 }
@@ -87,27 +94,30 @@ func (r *resolver) invalidateDiscoveryRecords(queries, hosts []string) {
 	}
 }
 
-var (
-	globalResolver   Resolver
-	globalResolverMu sync.RWMutex
-	initOnce         sync.Once
-	ipv6DetectOnce   sync.Once
-	hasIPv6Cached    bool
-)
+var sharedResolver struct {
+	mu      sync.RWMutex
+	current *resolver
+	init    sync.Once
+}
+
+var ipv6Interfaces struct {
+	once sync.Once
+	has  bool
+}
 
 // InitializeGlobalResolver sets up the singleton DNS resolver for the entire application.
 // This should be called exactly once during application startup with configuration.
 // Subsequent calls are safe (no-op) but only the first call's config is used.
 func InitializeGlobalResolver(opts ResolverOptions) {
-	initOnce.Do(func() {
+	sharedResolver.init.Do(func() {
 		if opts.PrimaryDomain != "" {
 			SetPrimaryDNSDomain(opts.PrimaryDomain)
 			SetDefaultLookupDomain(opts.PrimaryDomain)
 		}
-		current := NewResolverWithOptions(opts)
-		globalResolverMu.Lock()
-		globalResolver = current
-		globalResolverMu.Unlock()
+		current := newResolverWithOSLoader(opts, loadOSDNSServers)
+		sharedResolver.mu.Lock()
+		sharedResolver.current = current
+		sharedResolver.mu.Unlock()
 	})
 }
 
@@ -126,10 +136,10 @@ func IsResolverInitialized() bool {
 	return initializedResolver() != nil
 }
 
-func initializedResolver() Resolver {
-	globalResolverMu.RLock()
-	defer globalResolverMu.RUnlock()
-	return globalResolver
+func initializedResolver() *resolver {
+	sharedResolver.mu.RLock()
+	defer sharedResolver.mu.RUnlock()
+	return sharedResolver.current
 }
 
 // GetServerTierManager returns the ServerTierManager from the resolver.

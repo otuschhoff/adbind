@@ -24,20 +24,20 @@ type primaryDomainInfo struct {
 
 func boundedNativeName(pointer *uint16) (string, error) {
 	if pointer == nil {
-		return "", errors.New("Windows returned no domain name")
+		return "", errors.New("no domain name returned by Windows")
 	}
 	var units []uint16
 	for index := uintptr(0); index < 256; index++ {
 		value := *(*uint16)(unsafe.Add(unsafe.Pointer(pointer), index*2))
 		if value == 0 {
 			if len(units) == 0 {
-				return "", errors.New("Windows returned an empty domain name")
+				return "", errors.New("empty domain name returned by Windows")
 			}
 			return windows.UTF16ToString(units), nil
 		}
 		units = append(units, value)
 	}
-	return "", errors.New("Windows domain name exceeds its bound")
+	return "", errors.New("domain name returned by Windows exceeds its bound")
 }
 
 func localHostName(format uint32) (string, error) {
@@ -47,7 +47,7 @@ func localHostName(format uint32) (string, error) {
 		return "", fmt.Errorf("query computer name: %w", err)
 	}
 	if length == 0 || length >= uint32(len(buffer)) {
-		return "", errors.New("Windows host identity is unavailable")
+		return "", errors.New("host identity is unavailable from Windows")
 	}
 	return windows.UTF16ToString(buffer[:length]), nil
 }
@@ -60,7 +60,7 @@ func hostNames(domain string) (_ string, _ string, err error) {
 	}
 	defer func() { err = errors.Join(err, windows.NetApiBufferFree((*byte)(unsafe.Pointer(joinedName)))) }()
 	if status != 3 {
-		return "", "", errors.New("Windows host must be joined to the explicitly selected AD DNS domain")
+		return "", "", errors.New("host must be joined to the explicitly selected AD DNS domain")
 	}
 	joined, err := boundedNativeName(joinedName)
 	if err != nil {
@@ -73,7 +73,7 @@ func hostNames(domain string) (_ string, _ string, err error) {
 		return "", "", fmt.Errorf("query computer primary domain role: %w", windows.Errno(code))
 	}
 	if info == nil {
-		return "", "", errors.New("Windows primary-domain information is unavailable")
+		return "", "", errors.New("primary-domain information is unavailable from Windows")
 	}
 	defer api.NewProc("DsRoleFreeMemory").Call(uintptr(unsafe.Pointer(info)))
 	flat, flatErr := boundedNativeName(info.flat)
@@ -81,7 +81,7 @@ func hostNames(domain string) (_ string, _ string, err error) {
 	if flatErr != nil || dnsErr != nil || info.role != 1 && info.role != 3 && info.role != 4 && info.role != 5 ||
 		!strings.EqualFold(dnsDomain, domain) ||
 		!strings.EqualFold(joined, flat) && !strings.EqualFold(joined, dnsDomain) {
-		return "", "", errors.New("Windows joined NetBIOS/DNS domain proof differs from the selected AD authority")
+		return "", "", errors.New("joined NetBIOS/DNS domain proof differs from the selected AD authority")
 	}
 	short, err := localHostName(windows.ComputerNamePhysicalNetBIOS)
 	if err != nil {
@@ -89,7 +89,7 @@ func hostNames(domain string) (_ string, _ string, err error) {
 	}
 	dns, err := localHostName(windows.ComputerNamePhysicalDnsFullyQualified)
 	if err != nil || !strings.HasSuffix(strings.ToLower(dns), "."+domain) {
-		return "", "", errors.Join(errors.New("Windows host DNS identity differs from selected AD domain"), err)
+		return "", "", errors.Join(errors.New("host DNS identity differs from selected AD domain"), err)
 	}
 	return short, dns, nil
 }

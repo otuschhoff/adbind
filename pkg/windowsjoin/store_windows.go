@@ -364,7 +364,7 @@ func (s *diskStore) Publish(ctx context.Context, r Record, candidate []byte, pre
 	metadata.Stage = Published
 	encoded, err := json.Marshal(metadata)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode published ownership metadata: %w", err)
 	}
 	nextMetadata := fmt.Sprintf("w20-%s-%010d.ownership", r.OperationID, s.sequence)
 	if err := s.immutable(nextMetadata, encoded); err != nil {

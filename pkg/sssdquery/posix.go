@@ -9,54 +9,70 @@ import (
 )
 
 func posix(ctx context.Context, service *identityquery.Service, query lookup) ([]byte, error) {
-	var e encoder
 	switch query.command {
 	case "GETPWNAM", "GETPWUID":
-		var user *ldapattr.UserInfo
-		var err error
-		if query.command == "GETPWUID" {
-			user, err = service.UserByUID(ctx, query.id)
-		} else {
-			user, err = service.UserByName(ctx, query.name)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("resolve SSSD passwd record: %w", err)
-		}
-		e.word(1)
-		e.word(0)
-		appendUser(&e, user)
+		return passwdResponse(ctx, service, query)
 	case "GETGRNAM", "GETGRGID":
-		var group *ldapattr.GroupInfo
-		var err error
-		if query.command == "GETGRGID" {
-			group, err = service.NativeGroupByGID(ctx, query.id)
-		} else {
-			group, err = service.NativeGroupByName(ctx, query.name)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("resolve SSSD group record: %w", err)
-		}
-		e.word(1)
-		e.word(0)
-		if err := appendGroup(ctx, service, &e, group); err != nil {
-			return nil, err
-		}
+		return groupResponse(ctx, service, query)
 	case "INITGR":
-		membership, err := service.NativeGroups(ctx, query.name)
-		if err != nil {
-			return nil, fmt.Errorf("resolve SSSD supplementary groups: %w", err)
-		}
-		if len(membership.Supplementary)+1 > (maxBodySize-8)/4 {
-			return nil, queryError(identityquery.TooLarge, "SSSD membership exceeds packet limit")
-		}
-		e.count(len(membership.Supplementary) + 1)
-		e.word(0)
-		e.word(membership.Primary)
-		for _, gid := range membership.Supplementary {
-			e.word(gid)
-		}
+		return membershipResponse(ctx, service, query.name)
 	default:
 		return nil, queryError(identityquery.Unsupported, "unsupported SSSD POSIX query")
+	}
+}
+
+func passwdResponse(ctx context.Context, service *identityquery.Service, query lookup) ([]byte, error) {
+	var user *ldapattr.UserInfo
+	var err error
+	if query.command == "GETPWUID" {
+		user, err = service.UserByUID(ctx, query.id)
+	} else {
+		user, err = service.UserByName(ctx, query.name)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("resolve SSSD passwd record: %w", err)
+	}
+	var e encoder
+	e.word(1)
+	e.word(0)
+	appendUser(&e, user)
+	return e.body, e.err
+}
+
+func groupResponse(ctx context.Context, service *identityquery.Service, query lookup) ([]byte, error) {
+	var group *ldapattr.GroupInfo
+	var err error
+	if query.command == "GETGRGID" {
+		group, err = service.NativeGroupByGID(ctx, query.id)
+	} else {
+		group, err = service.NativeGroupByName(ctx, query.name)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("resolve SSSD group record: %w", err)
+	}
+	var e encoder
+	e.word(1)
+	e.word(0)
+	if err := appendGroup(ctx, service, &e, group); err != nil {
+		return nil, err
+	}
+	return e.body, e.err
+}
+
+func membershipResponse(ctx context.Context, service *identityquery.Service, name string) ([]byte, error) {
+	membership, err := service.NativeGroups(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("resolve SSSD supplementary groups: %w", err)
+	}
+	if len(membership.Supplementary)+1 > (maxBodySize-8)/4 {
+		return nil, queryError(identityquery.TooLarge, "SSSD membership exceeds packet limit")
+	}
+	var e encoder
+	e.count(len(membership.Supplementary) + 1)
+	e.word(0)
+	e.word(membership.Primary)
+	for _, gid := range membership.Supplementary {
+		e.word(gid)
 	}
 	return e.body, e.err
 }

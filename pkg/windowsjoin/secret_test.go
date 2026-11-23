@@ -23,11 +23,12 @@ func TestSecureAuthorityInput(t *testing.T) {
 	for _, kind := range []string{"valid", "maximum", "redirected", "empty", "oversized", "read failure", "prompt failure", "newline failure"} {
 		t.Run(kind, func(t *testing.T) {
 			secret := []byte(" leading and trailing whitespace ")
-			if kind == "empty" {
+			switch kind {
+			case "empty":
 				secret = nil
-			} else if kind == "maximum" {
+			case "maximum":
 				secret = bytes.Repeat([]byte("s"), 4096)
-			} else if kind == "oversized" {
+			case "oversized":
 				secret = bytes.Repeat([]byte("s"), 4097)
 			}
 			var output bytes.Buffer

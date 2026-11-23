@@ -241,7 +241,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 			return nil, fmt.Errorf("inspect configured Event Log source: %w", inspectEventLogErr)
 		}
 		if !strings.EqualFold(info.MessageFile, view.Executable) {
-			return nil, errors.New("Event Log provider points outside the owned executable")
+			return nil, errors.New("configured Event Log provider points outside the owned executable")
 		}
 		view.EventLog = &info
 	}
@@ -357,6 +357,8 @@ func (s *ownedService) snapshot(ctx context.Context) (ServiceView, error) {
 			return ServiceView{}, errors.New("control status returned an invalid readiness state")
 		}
 		view.Daemon, view.Readiness = status, status.Readiness
+	case svc.ContinuePending, svc.PausePending, svc.Paused:
+		return ServiceView{}, fmt.Errorf("unexpected owned SCM state %d", native.CurrentState)
 	default:
 		return ServiceView{}, fmt.Errorf("unexpected owned SCM state %d", native.CurrentState)
 	}
@@ -368,7 +370,10 @@ func (s *ownedService) start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.service.Start()
+	if err := s.service.Start(); err != nil {
+		return fmt.Errorf("start owned Windows service: %w", err)
+	}
+	return nil
 }
 
 func (s *ownedService) disable(ctx context.Context) error {
