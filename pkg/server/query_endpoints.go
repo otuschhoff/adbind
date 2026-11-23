@@ -101,7 +101,7 @@ const maxQueryListeners = 17 // Sixteen explicit endpoints plus the legacy liste
 
 // PrepareQueryEndpoints takes ownership of every activated listener, including
 // on failure. No accept loop starts until the entire set is prepared.
-func PrepareQueryEndpoints(endpoints []QueryEndpoint, limits netutil.Limits, activated map[string]net.Listener) (_ *QueryEndpoints, err error) {
+func PrepareQueryEndpoints(endpoints []QueryEndpoint, limits netutil.Limits, activated map[string]net.Listener) (*QueryEndpoints, error) {
 	return PrepareQueryEndpointsWithAdmission(endpoints, limits, activated, nil)
 }
 
@@ -120,6 +120,9 @@ func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netuti
 	defer func() {
 		for _, listener := range activated {
 			if listener != nil {
+				if unix, ok := listener.(*net.UnixListener); ok && unix == nil {
+					continue
+				}
 				err = errors.Join(err, listener.Close())
 			}
 		}
@@ -127,42 +130,58 @@ func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netuti
 			err = errors.Join(err, set.Stop())
 		}
 	}()
-	if work.Limits != limits.WithDefaults() {
-		return nil, errors.New("shared query admission limits differ from aggregate limits")
+	if err := set.planListeners(endpoints, limits, activated); err != nil {
+		return nil, err
+	}
+	if err := set.preflightPaths(); err != nil {
+		return nil, err
+	}
+	for _, item := range set.listeners {
+		if err := item.prepare(activated); err != nil {
+			return nil, err
+		}
+		item.bound.Store(true)
+	}
+	return set, nil
+}
+
+func (set *QueryEndpoints) planListeners(endpoints []QueryEndpoint, limits netutil.Limits, activated map[string]net.Listener) error {
+	if set.work.Limits != limits.WithDefaults() {
+		return errors.New("shared query admission limits differ from aggregate limits")
 	}
 	if len(endpoints) > maxQueryListeners {
-		return nil, fmt.Errorf("query listener set exceeds %d endpoints", maxQueryListeners)
+		return fmt.Errorf("query listener set exceeds %d endpoints", maxQueryListeners)
 	}
 	names, paths, activationNames := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, endpoint := range endpoints {
 		access, err := endpoint.Access.ForEndpoint(endpoint.Kind)
 		if err != nil {
-			return nil, fmt.Errorf("query endpoint %s access: %w", endpoint.Name, err)
+			return fmt.Errorf("query endpoint %s access: %w", endpoint.Name, err)
 		}
 		endpoint.Access = access
 		if endpoint.Name == "" || names[endpoint.Name] || paths[endpoint.Path] {
-			return nil, errors.New("query endpoint name/path collision")
+			return errors.New("query endpoint name/path collision")
 		}
 		names[endpoint.Name], paths[endpoint.Path] = true, true
 		if validateUnixSocketPathErr := netutil.ValidateUnixSocketPath(endpoint.Path); validateUnixSocketPathErr != nil {
-			return nil, fmt.Errorf("query endpoint %s: %w", endpoint.Name, validateUnixSocketPathErr)
+			return fmt.Errorf("query endpoint %s: %w", endpoint.Name, validateUnixSocketPathErr)
 		}
 		if endpoint.Mode&^0o666 != 0 || endpoint.Mode&0o600 != 0o600 {
-			return nil, fmt.Errorf("query endpoint %s requires a read/write socket mode", endpoint.Name)
+			return fmt.Errorf("query endpoint %s requires a read/write socket mode", endpoint.Name)
 		}
 		effective, err := netutil.ChildLimits(limits, endpoint.Limits)
 		if err != nil {
-			return nil, fmt.Errorf("resolve query endpoint %s limits: %w", endpoint.Name, err)
+			return fmt.Errorf("resolve query endpoint %s limits: %w", endpoint.Name, err)
 		}
 		if endpoint.Adapter.Serve == nil || endpoint.Adapter.ConnectionBytes <= 0 ||
 			endpoint.Adapter.ConnectionBytes > effective.MaxBytes {
-			return nil, fmt.Errorf("query endpoint %s has no adapter or insufficient working-set budget", endpoint.Name)
+			return fmt.Errorf("query endpoint %s has no adapter or insufficient working-set budget", endpoint.Name)
 		}
 		endpoint.Limits = effective
 		endpoint.Capabilities = append([]string(nil), endpoint.Capabilities...)
 		if endpoint.ActivationName != "" {
 			if activationNames[endpoint.ActivationName] || activated[endpoint.ActivationName] == nil {
-				return nil, fmt.Errorf("query endpoint %s has duplicate or missing activation descriptor", endpoint.Name)
+				return fmt.Errorf("query endpoint %s has duplicate or missing activation descriptor", endpoint.Name)
 			}
 			activationNames[endpoint.ActivationName] = true
 		}
@@ -170,78 +189,101 @@ func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netuti
 	}
 	for name := range activated {
 		if !activationNames[name] {
-			return nil, fmt.Errorf("unmatched activation descriptor %q", name)
+			return fmt.Errorf("unmatched activation descriptor %q", name)
 		}
 	}
+	return nil
+}
+
+func (set *QueryEndpoints) preflightPaths() error {
 	// Preflight every path before creating any socket. Existing paths, including
 	// stale sockets and hard-linked aliases, are never taken over.
 	var existing []os.FileInfo
 	for _, item := range set.listeners {
 		endpoint := item.endpoint
 		if err := netutil.ValidateOwnedParents(endpoint.Path); err != nil {
-			return nil, fmt.Errorf("validate query endpoint %s directory ownership: %w", endpoint.Name, err)
+			return fmt.Errorf("validate query endpoint %s directory ownership: %w", endpoint.Name, err)
 		}
 		info, statErr := os.Lstat(endpoint.Path)
-		if statErr == nil {
+		if statErr == nil && info != nil {
 			for _, previous := range existing {
 				if os.SameFile(previous, info) {
-					return nil, fmt.Errorf("query endpoint %s aliases another socket inode", endpoint.Name)
+					return fmt.Errorf("query endpoint %s aliases another socket inode", endpoint.Name)
 				}
 			}
 			existing = append(existing, info)
 		}
-		if endpoint.ActivationName == "" {
-			if !errors.Is(statErr, os.ErrNotExist) {
-				return nil, errors.Join(fmt.Errorf("query endpoint %s path already exists; refusing ownership", endpoint.Name), statErr)
-			}
-			if !endpoint.Legacy {
-				parent, err := os.Stat(filepath.Dir(endpoint.Path))
-				if err != nil || !parent.IsDir() {
-					return nil, errors.Join(fmt.Errorf("query endpoint %s requires an operator-provisioned parent", endpoint.Name), err)
-				}
-			}
-		} else if statErr != nil || info.Mode()&os.ModeSocket == 0 {
-			return nil, errors.Join(fmt.Errorf("query endpoint %s activation path is not a socket", endpoint.Name), statErr)
+		if err := endpoint.validatePreflightPath(info, statErr); err != nil {
+			return err
 		}
 	}
-	for _, item := range set.listeners {
-		endpoint := item.endpoint
-		if endpoint.ActivationName != "" {
-			listener := activated[endpoint.ActivationName]
-			unix, ok := listener.(*net.UnixListener)
-			if !ok || unix == nil || listener.Addr().Network() != "unix" || listener.Addr().String() != endpoint.Path {
-				return nil, fmt.Errorf("query endpoint %s descriptor type/address mismatch", endpoint.Name)
-			}
-			if err := validateQuerySocket(endpoint); err != nil {
-				return nil, err
-			}
-			unix.SetUnlinkOnClose(false)
-			item.listener = listener
-			delete(activated, endpoint.ActivationName)
-		} else {
-			if endpoint.Legacy {
-				if err := os.MkdirAll(filepath.Dir(endpoint.Path), 0o755); err != nil {
-					return nil, fmt.Errorf("create legacy query endpoint directory: %w", err)
-				}
-				if err := netutil.ValidateOwnedParents(endpoint.Path); err != nil {
-					return nil, fmt.Errorf("recheck legacy query endpoint directory ownership: %w", err)
-				}
-			}
-			var bindErr error
-			item.listener, item.owned, bindErr = bindQuerySocket(endpoint)
-			if bindErr != nil {
-				return nil, fmt.Errorf("bind query endpoint %s: %w", endpoint.Name, bindErr)
-			}
+	return nil
+}
+
+func (endpoint QueryEndpoint) validatePreflightPath(info os.FileInfo, statErr error) error {
+	if endpoint.ActivationName != "" {
+		if statErr != nil || info == nil || info.Mode()&os.ModeSocket == 0 {
+			return errors.Join(fmt.Errorf("query endpoint %s activation path is not a socket", endpoint.Name), statErr)
 		}
-		item.bound.Store(true)
+		return nil
 	}
-	return set, nil
+	if !errors.Is(statErr, os.ErrNotExist) {
+		return errors.Join(fmt.Errorf("query endpoint %s path already exists; refusing ownership", endpoint.Name), statErr)
+	}
+	if endpoint.Legacy {
+		return nil
+	}
+	parent, err := os.Stat(filepath.Dir(endpoint.Path))
+	if err != nil || parent == nil || !parent.IsDir() {
+		return errors.Join(fmt.Errorf("query endpoint %s requires an operator-provisioned parent", endpoint.Name), err)
+	}
+	return nil
+}
+
+func (item *queryListener) prepare(activated map[string]net.Listener) error {
+	endpoint := item.endpoint
+	if endpoint.ActivationName != "" {
+		return item.adopt(activated)
+	}
+	if endpoint.Legacy {
+		if err := os.MkdirAll(filepath.Dir(endpoint.Path), 0o755); err != nil {
+			return fmt.Errorf("create legacy query endpoint directory: %w", err)
+		}
+		if err := netutil.ValidateOwnedParents(endpoint.Path); err != nil {
+			return fmt.Errorf("recheck legacy query endpoint directory ownership: %w", err)
+		}
+	}
+	var err error
+	item.listener, item.owned, err = bindQuerySocket(endpoint)
+	if err != nil {
+		return fmt.Errorf("bind query endpoint %s: %w", endpoint.Name, err)
+	}
+	return nil
+}
+
+func (item *queryListener) adopt(activated map[string]net.Listener) error {
+	endpoint := item.endpoint
+	unix, ok := activated[endpoint.ActivationName].(*net.UnixListener)
+	if !ok || unix == nil {
+		return fmt.Errorf("query endpoint %s descriptor type/address mismatch", endpoint.Name)
+	}
+	addr := unix.Addr()
+	if addr == nil || addr.Network() != "unix" || addr.String() != endpoint.Path {
+		return fmt.Errorf("query endpoint %s descriptor type/address mismatch", endpoint.Name)
+	}
+	if err := validateQuerySocket(endpoint); err != nil {
+		return err
+	}
+	unix.SetUnlinkOnClose(false)
+	item.listener = unix
+	delete(activated, endpoint.ActivationName)
+	return nil
 }
 
 func validateQuerySocket(endpoint QueryEndpoint) error {
 	info, err := os.Lstat(endpoint.Path)
 	if err != nil {
-		return err
+		return fmt.Errorf("inspect query endpoint %s socket: %w", endpoint.Name, err)
 	}
 	if info.Mode()&os.ModeSocket == 0 || !endpoint.Legacy && info.Mode().Perm() != endpoint.Mode {
 		return fmt.Errorf("query endpoint %s socket type/mode mismatch", endpoint.Name)
@@ -324,7 +366,7 @@ func (set *QueryEndpoints) accept(item *queryListener) error {
 			return fmt.Errorf("accept query endpoint %s: %w", item.endpoint.Name, err)
 		}
 		if !set.work.Add(conn) {
-			conn.Close()
+			closeSocketConnection(conn)
 			continue
 		}
 		if !item.work.Add(conn) {
@@ -343,28 +385,30 @@ func (set *QueryEndpoints) accept(item *queryListener) error {
 			set.work.Remove(conn)
 			continue
 		}
-		go func() {
-			defer set.work.Remove(conn)
-			defer item.work.Remove(conn)
-			defer set.work.Release(bytes)
-			defer item.work.Release(bytes)
-			peer, err := queryPeer(conn)
-			if err != nil {
-				item.peerFailures.Add(1)
-				logging.Infof("Query endpoint %s: kernel peer metadata unavailable: %v", item.endpoint.Name, err)
-				return
-			}
-			ctx := context.WithValue(set.work.Context, queryPeerKey{}, peer)
-			if err := AuthorizeQueryPeer(ctx, item.endpoint.Access); err != nil {
-				item.accessDenials.Add(1)
-				logging.Infof("Query endpoint %s: caller access denied", item.endpoint.Name)
-				return
-			}
-			if err := item.endpoint.Adapter.Serve(ctx, conn); err != nil {
-				item.serveErrors.Add(1)
-				logging.Infof("Query endpoint %s: adapter failed", item.endpoint.Name)
-			}
-		}()
+		go set.serve(item, conn, bytes)
+	}
+}
+
+func (set *QueryEndpoints) serve(item *queryListener, conn net.Conn, bytes int64) {
+	defer set.work.Remove(conn)
+	defer item.work.Remove(conn)
+	defer set.work.Release(bytes)
+	defer item.work.Release(bytes)
+	peer, err := queryPeer(conn)
+	if err != nil {
+		item.peerFailures.Add(1)
+		logging.Infof("Query endpoint %s: kernel peer metadata unavailable: %v", item.endpoint.Name, err)
+		return
+	}
+	ctx := context.WithValue(set.work.Context, queryPeerKey{}, peer)
+	if err := AuthorizeQueryPeer(ctx, item.endpoint.Access); err != nil {
+		item.accessDenials.Add(1)
+		logging.Infof("Query endpoint %s: caller access denied", item.endpoint.Name)
+		return
+	}
+	if err := item.endpoint.Adapter.Serve(ctx, conn); err != nil {
+		item.serveErrors.Add(1)
+		logging.Infof("Query endpoint %s: adapter failed", item.endpoint.Name)
 	}
 }
 
@@ -387,21 +431,31 @@ func (set *QueryEndpoints) Stop() error {
 		set.accepts.Wait()
 		set.stopErr = errors.Join(set.stopErr, set.work.Wait())
 		for _, item := range set.listeners {
-			if item.owned == nil {
-				continue
+			if err := item.removeOwnedSocket(); err != nil {
+				set.stopErr = errors.Join(set.stopErr, err)
 			}
-			info, err := os.Lstat(item.endpoint.Path)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err == nil && !os.SameFile(info, item.owned) {
-				err = fmt.Errorf("query endpoint %s inode replaced; leaving replacement untouched", item.endpoint.Name)
-			}
-			if err == nil {
-				err = os.Remove(item.endpoint.Path)
-			}
-			set.stopErr = errors.Join(set.stopErr, err)
 		}
 	})
 	return set.stopErr
+}
+
+func (item *queryListener) removeOwnedSocket() error {
+	if item.owned == nil {
+		return nil
+	}
+	path := item.endpoint.Path
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect owned query socket %s: %w", path, err)
+	}
+	if !os.SameFile(info, item.owned) {
+		return fmt.Errorf("query endpoint %s inode replaced; leaving replacement untouched", item.endpoint.Name)
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("remove owned query socket %s: %w", path, err)
+	}
+	return nil
 }

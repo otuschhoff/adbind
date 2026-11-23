@@ -133,7 +133,7 @@ func newWindowsCommand() *cobra.Command {
 	return cmd
 }
 
-func runPlatformCheck(ctx context.Context, stateDir string, cfg *config.Config, output io.Writer) (err error) {
+func runPlatformCheck(ctx context.Context, stateDir string, cfg *config.Config, output io.Writer) error {
 	return runQualification(ctx, stateDir, cfg, output, "adbind", false)
 }
 
@@ -145,32 +145,37 @@ func (*qualificationEngine) Snapshot() windowsservice.Report { return windowsser
 func (e *qualificationEngine) Done() <-chan error            { return e.done }
 func (*qualificationEngine) Close(context.Context) error     { return nil }
 
-func runQualification(ctx context.Context, stateDir string, cfg *config.Config, output io.Writer, name string, service bool) (err error) {
+func runQualification(ctx context.Context, stateDir string, cfg *config.Config, output io.Writer, name string, service bool) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
+		return fmt.Errorf("start platform qualification: %w", ctxErr)
 	}
 	if cfgValidatePlanErr := cfg.ValidatePlan(); cfgValidatePlanErr != nil {
-		return cfgValidatePlanErr
+		return fmt.Errorf("validate qualification plan: %w", cfgValidatePlanErr)
 	}
 	settings, err := cfg.EffectiveWindowsSettings()
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve qualification settings: %w", err)
 	}
 	opts := windowsservice.Options{Name: name, StateDirectory: stateDir, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout}
 	factory := func(context.Context) (windowsservice.Engine, error) {
 		if !service {
 			if _, fprintfErr := fmt.Fprintf(output, "W02 platform-check running: readiness=unavailable; state=%s; keytab=%s\nNo proxy listeners, AD operations, or configured log sinks are active. Ctrl+C or authenticated service stop ends qualification.\n", stateDir, settings.KeytabPath); fprintfErr != nil {
-				return nil, fprintfErr
+				return nil, fmt.Errorf("write platform qualification status: %w", fprintfErr)
 			}
 		}
 		return &qualificationEngine{done: make(chan error)}, nil
 	}
 	if service {
-		return windowsservice.RunSCM(opts, factory)
+		if err := windowsservice.RunSCM(opts, factory); err != nil {
+			return fmt.Errorf("run SCM platform qualification: %w", err)
+		}
+		return nil
 	}
 	if windowsserviceRunForegroundErr := windowsservice.RunForeground(ctx, opts, factory); windowsserviceRunForegroundErr != nil {
-		return windowsserviceRunForegroundErr
+		return fmt.Errorf("run foreground platform qualification: %w", windowsserviceRunForegroundErr)
 	}
-	_, err = fmt.Fprintln(output, "W02 platform-check stopped; state handles released")
-	return err
+	if _, err := fmt.Fprintln(output, "W02 platform-check stopped; state handles released"); err != nil {
+		return fmt.Errorf("write platform qualification shutdown status: %w", err)
+	}
+	return nil
 }

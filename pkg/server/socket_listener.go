@@ -377,14 +377,18 @@ func exchangeWinbinddNull(ctx context.Context, socketPath string) error {
 	if err != nil {
 		return fmt.Errorf("dial winbind probe socket: %w", err)
 	}
-	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer closeSocketConnection(conn)
+	stop := context.AfterFunc(ctx, func() { closeSocketConnection(conn) })
 	defer stop()
 	if setDeadlineErr := conn.SetDeadline(time.Now().Add(socketProbeIOTimeout)); setDeadlineErr != nil {
 		return fmt.Errorf("set winbind probe deadline: %w", setDeadlineErr)
 	}
 
-	req, err := buildNullRequest(uint32(os.Getpid()))
+	pid := os.Getpid()
+	if pid <= 0 || uint64(pid) > uint64(^uint32(0)) {
+		return fmt.Errorf("winbind probe process id %d is out of range", pid)
+	}
+	req, err := buildNullRequest(uint32(pid))
 	if err != nil {
 		return err
 	}
@@ -496,7 +500,7 @@ func (s *Server) acceptLoop(listener net.Listener) error {
 			return fmt.Errorf("accept winbind connection: %w", err)
 		}
 		if !s.work.Add(conn) {
-			conn.Close()
+			closeSocketConnection(conn)
 			continue
 		}
 		go func() { defer s.work.Remove(conn); s.handleConnection(conn) }()

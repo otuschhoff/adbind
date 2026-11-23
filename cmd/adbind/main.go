@@ -205,8 +205,16 @@ func newLinuxCommand() *cobra.Command {
 					return fmt.Errorf("pprof listener: %w", statsListenLoopbackErr)
 				}
 				profiler := &http.Server{Handler: http.DefaultServeMux, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
-				defer profiler.Close()
-				go profiler.Serve(listener)
+				defer func() {
+					if closeErr := profiler.Close(); closeErr != nil {
+						logger.Warnf("Profiler close failed: %v", closeErr)
+					}
+				}()
+				go func() {
+					if serveErr := profiler.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+						logger.Warnf("Profiler stopped unexpectedly: %v", serveErr)
+					}
+				}()
 				logger.Infof("pprof enabled on http://%s/debug/pprof/", addr)
 			}
 
@@ -365,7 +373,12 @@ func newLinuxCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("failed to create server: %w", err)
 			}
-			defer srv.Stop()
+			stopSocket := func() {
+				if stopErr := srv.Stop(); stopErr != nil {
+					logger.Warnf("Winbind socket stop failed: %v", stopErr)
+				}
+			}
+			defer stopSocket()
 			srv.SetDebugSocketSetup(debugSocket)
 			srv.SetDebugSocketRequests(debugSockRq)
 			if srvSetRecordSocketDirErr := srv.SetRecordSocketDir(recordSocketDir); srvSetRecordSocketDirErr != nil {
@@ -434,7 +447,11 @@ func newLinuxCommand() *cobra.Command {
 				if statsStartObserverErr != nil {
 					return fmt.Errorf("observability listener: %w", statsStartObserverErr)
 				}
-				defer stop()
+				defer func() {
+					if stopErr := stop(); stopErr != nil {
+						logger.Warnf("Observer stop failed: %v", stopErr)
+					}
+				}()
 			}
 			reloadCtx, cancelReload := context.WithCancel(runCtx)
 			var reloadDone chan struct{}
@@ -443,7 +460,7 @@ func newLinuxCommand() *cobra.Command {
 				if reloadDone != nil {
 					<-reloadDone
 				}
-				srv.Stop()
+				stopSocket()
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
 				if managerCloseErr := manager.Close(ctx); managerCloseErr != nil {

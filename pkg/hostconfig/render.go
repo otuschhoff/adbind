@@ -87,9 +87,41 @@ func Render(policy Policy, input RenderInput) ([]Change, error) {
 	if !validDomain(domain) || len(input.TrustedDomains) > 64 || len(input.ResolverBaseline) > maxFileBytes {
 		return nil, errors.New("invalid bounded host render input")
 	}
+	domains, err := renderDomains(domain, input.TrustedDomains)
+	if err != nil {
+		return nil, err
+	}
+	var changes []Change
+	if policy.Resolver {
+		content, err := renderResolver(input, domains)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, Change{Path: policy.ResolverPath, Content: content, Mode: 0o644})
+	}
+	if policy.Kerberos {
+		if !input.KerberosReady {
+			return nil, errors.New("host Kerberos integration requires UDP and TCP readiness")
+		}
+		changes = append(changes, Change{
+			Path: policy.KerberosInclude, Content: renderKerberos(domain, domains), Mode: 0o644, Exclusive: true,
+		})
+	}
+	if policy.SSH {
+		if !input.KerberosReady {
+			return nil, errors.New("SSH host integration requires Kerberos readiness")
+		}
+		changes = append(changes,
+			Change{Path: policy.SSHClientInclude, Content: []byte("# Managed by adbind\nHost *\n GSSAPIAuthentication yes\n GSSAPIDelegateCredentials no\n"), Mode: 0o644, Exclusive: true},
+			Change{Path: policy.SSHServerInclude, Content: []byte("# Managed by adbind\nGSSAPIAuthentication yes\nGSSAPICleanupCredentials yes\n"), Mode: 0o644, Exclusive: true})
+	}
+	return changes, nil
+}
+
+func renderDomains(domain string, trustedDomains []string) ([]string, error) {
 	domains := []string{domain}
 	seen := map[string]bool{domain: true}
-	trusted := append([]string(nil), input.TrustedDomains...)
+	trusted := append([]string(nil), trustedDomains...)
 	sort.Strings(trusted)
 	for _, raw := range trusted {
 		normalized := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
@@ -101,69 +133,50 @@ func Render(policy Policy, input RenderInput) ([]Change, error) {
 			domains = append(domains, normalized)
 		}
 	}
-	var changes []Change
-	if policy.Resolver {
-		if !input.DNSReady {
-			return nil, errors.New("resolver host integration requires UDP and TCP readiness")
+	return domains, nil
+}
+
+func renderResolver(input RenderInput, domains []string) ([]byte, error) {
+	if !input.DNSReady {
+		return nil, errors.New("resolver host integration requires UDP and TCP readiness")
+	}
+	bootstrap := false
+	var preserved []string
+	for line := range strings.SplitSeq(string(input.ResolverBaseline), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 0 && (fields[0] == "search" || fields[0] == "domain") {
+			continue
 		}
-		bootstrap := false
-		var preserved []string
-		for _, line := range strings.Split(string(input.ResolverBaseline), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) > 0 && (fields[0] == "search" || fields[0] == "domain") {
+		if len(fields) >= 2 && fields[0] == "nameserver" {
+			address, err := netip.ParseAddr(fields[1])
+			if err != nil || address.IsLoopback() || address.IsUnspecified() {
 				continue
 			}
-			if len(fields) >= 2 && fields[0] == "nameserver" {
-				address, err := netip.ParseAddr(fields[1])
-				if err != nil || address.IsLoopback() || address.IsUnspecified() {
-					continue
-				}
-				bootstrap = true
-			}
-			preserved = append(preserved, line)
+			bootstrap = true
 		}
-		if !bootstrap {
-			return nil, errors.New("resolver integration requires an administrator-owned non-loopback bootstrap nameserver")
-		}
-		content := "# Managed by adbind; original retained in private ownership journal\nnameserver 127.0.0.1\nsearch " + strings.Join(domains, " ") + "\n" + strings.Join(preserved, "\n")
-		changes = append(changes, Change{Path: policy.ResolverPath, Content: []byte(content), Mode: 0o644})
+		preserved = append(preserved, line)
 	}
-	if policy.Kerberos {
-		if !input.KerberosReady {
-			return nil, errors.New("Kerberos host integration requires UDP and TCP readiness")
-		}
-		var content strings.Builder
-		content.WriteString("# Managed by adbind\n[libdefaults]\n default_realm = ")
-		content.WriteString(strings.ToUpper(domain))
-		content.WriteString("\n dns_lookup_kdc = false\n rdns = false\n[realms]\n")
-		for _, realm := range domains {
-			content.WriteString(" ")
-			content.WriteString(strings.ToUpper(realm))
-			content.WriteString(" = {\n  kdc = 127.0.0.1\n }\n")
-		}
-		content.WriteString("[domain_realm]\n")
-		for _, realm := range domains {
-			content.WriteString(" .")
-			content.WriteString(realm)
-			content.WriteString(" = ")
-			content.WriteString(strings.ToUpper(realm))
-			content.WriteString("\n ")
-			content.WriteString(realm)
-			content.WriteString(" = ")
-			content.WriteString(strings.ToUpper(realm))
-			content.WriteString("\n")
-		}
-		changes = append(changes, Change{Path: policy.KerberosInclude, Content: []byte(content.String()), Mode: 0o644, Exclusive: true})
+	if !bootstrap {
+		return nil, errors.New("resolver integration requires an administrator-owned non-loopback bootstrap nameserver")
 	}
-	if policy.SSH {
-		if !input.KerberosReady {
-			return nil, errors.New("SSH host integration requires Kerberos readiness")
-		}
-		changes = append(changes,
-			Change{Path: policy.SSHClientInclude, Content: []byte("# Managed by adbind\nHost *\n GSSAPIAuthentication yes\n GSSAPIDelegateCredentials no\n"), Mode: 0o644, Exclusive: true},
-			Change{Path: policy.SSHServerInclude, Content: []byte("# Managed by adbind\nGSSAPIAuthentication yes\nGSSAPICleanupCredentials yes\n"), Mode: 0o644, Exclusive: true})
+	const header = "# Managed by adbind; original retained in private ownership journal\nnameserver 127.0.0.1\nsearch "
+	return []byte(header + strings.Join(domains, " ") + "\n" + strings.Join(preserved, "\n")), nil
+}
+
+func renderKerberos(domain string, domains []string) []byte {
+	var content strings.Builder
+	content.WriteString("# Managed by adbind\n[libdefaults]\n default_realm = ")
+	content.WriteString(strings.ToUpper(domain))
+	content.WriteString("\n dns_lookup_kdc = false\n rdns = false\n[realms]\n")
+	for _, realm := range domains {
+		content.WriteString(" " + strings.ToUpper(realm) + " = {\n  kdc = 127.0.0.1\n }\n")
 	}
-	return changes, nil
+	content.WriteString("[domain_realm]\n")
+	for _, realm := range domains {
+		upper := strings.ToUpper(realm)
+		content.WriteString(" ." + realm + " = " + upper + "\n " + realm + " = " + upper + "\n")
+	}
+	return []byte(content.String())
 }
 
 func validDomain(domain string) bool {

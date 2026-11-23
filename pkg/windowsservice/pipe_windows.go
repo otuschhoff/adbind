@@ -160,7 +160,7 @@ func pipeSubject(connection net.Conn, readers map[string]bool) (_ subject, err e
 		if revertErr == nil {
 			runtime.UnlockOSThread()
 		} else {
-			diagnostic("control_impersonation_revert_failed")
+			diagnosticTo(nil, "control_impersonation_revert_failed")
 			runtime.Goexit()
 		}
 	}()
@@ -248,4 +248,11 @@ func Call(ctx context.Context, name string, expectedPID uint32, request Request)
 		return Response{}, err
 	}
 	return response, nil
+}
+
+func (r *runtimeOwner) fail(err error) {
+	r.mu.Lock()
+	r.failure = errors.Join(r.failure, err)
+	r.mu.Unlock()
+	r.cancel()
 }

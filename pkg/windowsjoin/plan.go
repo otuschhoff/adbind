@@ -149,21 +149,25 @@ func validSID(value string) bool {
 		return false
 	}
 	for _, part := range parts[4:] {
-		if part == "" || len(part) > 10 {
-			return false
-		}
-		var n uint64
-		for _, digit := range part {
-			if digit < '0' || digit > '9' || len(part) > 1 && part[0] == '0' {
-				return false
-			}
-			n = n*10 + uint64(digit-'0')
-		}
-		if n == 0 || n > 0xffffffff {
+		if !validSIDComponent(part) {
 			return false
 		}
 	}
 	return true
+}
+
+func validSIDComponent(part string) bool {
+	if part == "" || len(part) > 10 || part[0] == '0' {
+		return false
+	}
+	var n uint64
+	for _, digit := range part {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+		n = n*10 + uint64(digit-'0')
+	}
+	return n <= 0xffffffff
 }
 
 // Identity records the exact Active Directory object fields required for safe ownership checks.

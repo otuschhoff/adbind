@@ -32,41 +32,13 @@ func (s *Service) Memberships(ctx context.Context, userName, groupName string) (
 			}
 			selected = user.Username + "@" + user.Domain
 		}
-		seen := make(map[MembershipPair]bool)
-		size := 0
+		projection := membershipProjection{selected: selected, seen: make(map[MembershipPair]bool)}
 		add := func(ctx context.Context, group *ldapattr.GroupInfo) error {
-			for _, member := range group.Members {
-				user, err := s.UserByName(ctx, member)
-				if err != nil {
-					return required(err)
-				}
-				pair := MembershipPair{user.Username + "@" + user.Domain, group.Name + "@" + group.Domain}
-				if selected != "" && pair.UserName != selected || seen[pair] {
-					continue
-				}
-				n := enumerationRecordOverhead + len(pair.UserName) + len(pair.GroupName)
-				if len(result) == EnumerationMaxRecords || n > EnumerationMaxBytes-size {
-					return failure(TooLarge, errors.New("membership projection exceeds snapshot budget"))
-				}
-				size += n
-				seen[pair] = true
-				result = append(result, pair)
-			}
-			return nil
+			return projection.addGroup(ctx, s, group)
 		}
-		switch {
-		case groupName != "":
-			group, err := s.NativeGroupByName(ctx, groupName)
-			if err != nil {
-				return err
-			}
-			if err := add(ctx, group); err != nil {
-				return err
-			}
-		default:
-			return s.enumerateMembershipGroups(ctx, add)
-		}
-		return s.CheckCurrent(ctx)
+		err := s.projectMembershipGroups(ctx, groupName, add)
+		result = projection.pairs
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -78,6 +50,48 @@ func (s *Service) Memberships(ctx context.Context, userName, groupName string) (
 		return result[i].GroupName < result[j].GroupName
 	})
 	return result, nil
+}
+
+type membershipProjection struct {
+	selected string
+	seen     map[MembershipPair]bool
+	size     int
+	pairs    []MembershipPair
+}
+
+func (p *membershipProjection) addGroup(ctx context.Context, s *Service, group *ldapattr.GroupInfo) error {
+	for _, member := range group.Members {
+		user, err := s.UserByName(ctx, member)
+		if err != nil {
+			return required(err)
+		}
+		pair := MembershipPair{UserName: user.Username + "@" + user.Domain, GroupName: group.Name + "@" + group.Domain}
+		if p.selected != "" && pair.UserName != p.selected || p.seen[pair] {
+			continue
+		}
+		n := enumerationRecordOverhead + len(pair.UserName) + len(pair.GroupName)
+		if len(p.pairs) == EnumerationMaxRecords || n > EnumerationMaxBytes-p.size {
+			return failure(TooLarge, errors.New("membership projection exceeds snapshot budget"))
+		}
+		p.size += n
+		p.seen[pair] = true
+		p.pairs = append(p.pairs, pair)
+	}
+	return nil
+}
+
+func (s *Service) projectMembershipGroups(ctx context.Context, name string, add func(context.Context, *ldapattr.GroupInfo) error) error {
+	if name == "" {
+		return s.enumerateMembershipGroups(ctx, add)
+	}
+	group, err := s.NativeGroupByName(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := add(ctx, group); err != nil {
+		return err
+	}
+	return s.CheckCurrent(ctx)
 }
 
 func (s *Service) enumerateMembershipGroups(ctx context.Context, add func(context.Context, *ldapattr.GroupInfo) error) error {

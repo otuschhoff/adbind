@@ -52,7 +52,7 @@ func waitQuery(t *testing.T, condition func() bool) {
 	}
 }
 
-func runQueryFixture(t *testing.T, endpoints []QueryEndpoint, limits netutil.Limits) (*QueryEndpoints, <-chan error) {
+func runQueryFixture(t *testing.T, endpoints []QueryEndpoint, limits netutil.Limits) *QueryEndpoints {
 	t.Helper()
 	set, err := PrepareQueryEndpoints(endpoints, limits, nil)
 	if err != nil {
@@ -73,7 +73,7 @@ func runQueryFixture(t *testing.T, endpoints []QueryEndpoint, limits netutil.Lim
 			t.Error("query accept loops did not join")
 		}
 	})
-	return set, done
+	return set
 }
 
 func queryDial(t *testing.T, path string) net.Conn {
@@ -101,7 +101,7 @@ func TestQueryEndpointsMultipleSocketsAndKernelPeer(t *testing.T) {
 		_, err := conn.Write(body)
 		return err
 	})
-	set, _ := runQueryFixture(t, endpoints, netutil.Limits{})
+	set := runQueryFixture(t, endpoints, netutil.Limits{})
 	for _, endpoint := range endpoints {
 		conn := queryDial(t, endpoint.Path)
 		if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
@@ -309,7 +309,7 @@ func TestQueryEndpointsAggregateAndPerEndpointAdmission(t *testing.T) {
 			case "endpoint":
 				endpoints[0].Limits.MaxWorkers = 1
 			}
-			set, _ := runQueryFixture(t, endpoints, limits)
+			set := runQueryFixture(t, endpoints, limits)
 			queryDial(t, endpoints[0].Path)
 			select {
 			case <-started:
@@ -324,7 +324,7 @@ func TestQueryEndpointsAggregateAndPerEndpointAdmission(t *testing.T) {
 			if err := rejected.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := rejected.Read(make([]byte, 1)); err != io.EOF {
+			if _, err := rejected.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 				t.Fatal("excess work was queued instead of closed", err)
 			}
 			waitQuery(t, func() bool {

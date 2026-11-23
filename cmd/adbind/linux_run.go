@@ -36,58 +36,22 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	if !cfg.WinbindEnabled() && (logDuration || logStats || opts.RecordSocketDirectory != "" || opts.DebugSocket || opts.DebugRequests) {
 		return errors.New("winbind debug, recording and statistics flags require winbind.enabled: true")
 	}
-	override := func(next *config.Config) {
-		if next.Kerberos != nil && spn != "" {
-			next.Kerberos.ServiceSPN = spn
-		}
-		if strings.TrimSpace(fallback) != "" {
-			next.DNSCache.DNSFallback = strings.TrimSpace(fallback)
-		}
-		if opts.Logger.MirrorFilePath != "" {
-			if next.Logging == nil {
-				next.Logging = &config.LoggingConfig{}
-			}
-			enabled := true
-			next.Logging.File.Enabled, next.Logging.File.Path = &enabled, opts.Logger.MirrorFilePath
-		}
-	}
+	override := linuxRuntimeOverrides(spn, fallback, opts.Logger.MirrorFilePath)
 	override(cfg)
 	settings, err := cfg.EffectiveLinuxSettings()
 	if err != nil {
 		return fmt.Errorf("resolve Linux runtime settings: %w", err)
 	}
-	checkRisk := func(cfg *config.Config) error {
-		riskSettings, settingsErr := cfg.EffectiveLinuxSettings()
-		if settingsErr != nil {
-			return fmt.Errorf("resolve Linux settings for risk checks: %w", settingsErr)
-		}
-		if riskSettings.Proxy.LDAP.Enabled {
-			return riskSettings.Proxy.CheckRiskAcknowledgments(authRace, passwordCache)
-		}
-		return nil
-	}
+	checkRisk := linuxRuntimeRiskCheck(authRace, passwordCache)
 	if checkRiskErr := checkRisk(cfg); checkRiskErr != nil {
 		return checkRiskErr
 	}
 	runCtx, stopSignals := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	fileSource := reconfigure.LinuxFileSource(path, override, runtimeTopology)
-	opts.Source = func(ctx context.Context) (reconfigure.Snapshot, error) {
-		snapshot, fileSourceErr := fileSource(ctx)
-		if fileSourceErr != nil {
-			return reconfigure.Snapshot{}, fileSourceErr
-		}
-		if checkRiskErr := checkRisk(snapshot.Config); checkRiskErr != nil {
-			return reconfigure.Snapshot{}, checkRiskErr
-		}
-		if supportErr := snapshot.Config.RequireSupportedRuntime(); supportErr != nil {
-			return reconfigure.Snapshot{}, fmt.Errorf("check reload runtime support: %w", supportErr)
-		}
-		return snapshot, nil
-	}
+	opts.Source = checkedLinuxRuntimeSource(reconfigure.LinuxFileSource(path, override, runtimeTopology), checkRisk)
 	initial, err := opts.Source(runCtx)
 	if err != nil {
-		return fmt.Errorf("Linux runtime input validation: %w", err)
+		return fmt.Errorf("validate Linux runtime input: %w", err)
 	}
 	if snapshotErr := cfg.ValidateReload(initial.Config); snapshotErr != nil {
 		return fmt.Errorf("validate initial reload snapshot: %w", snapshotErr)
@@ -115,6 +79,59 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	}()
 	engine.logger.Infof("Linux effective policy: winbind=%t native_winbind=%t sssd_nss=%t nslcd=%t userdb=%t ldap=%t; state=%s",
 		settings.WinbindEnabled, cfg.NativeWinbindEnabled(), cfg.SSSDNSSEnabled(), cfg.NSLCDEnabled(), cfg.UserDBEnabled(), settings.Proxy.LDAP.Enabled, engine.state)
+	return waitLinuxRuntime(runCtx, engine, hup, reload)
+}
+
+func linuxRuntimeOverrides(spn, fallback, mirror string) func(*config.Config) {
+	fallback = strings.TrimSpace(fallback)
+	return func(next *config.Config) {
+		if next.Kerberos != nil && spn != "" {
+			next.Kerberos.ServiceSPN = spn
+		}
+		if fallback != "" {
+			next.DNSCache.DNSFallback = fallback
+		}
+		if mirror == "" {
+			return
+		}
+		if next.Logging == nil {
+			next.Logging = &config.LoggingConfig{}
+		}
+		enabled := true
+		next.Logging.File.Enabled, next.Logging.File.Path = &enabled, mirror
+	}
+}
+
+func linuxRuntimeRiskCheck(authRace, passwordCache bool) func(*config.Config) error {
+	return func(cfg *config.Config) error {
+		settings, err := cfg.EffectiveLinuxSettings()
+		if err != nil {
+			return fmt.Errorf("resolve Linux settings for risk checks: %w", err)
+		}
+		if settings.Proxy.LDAP.Enabled {
+			return settings.Proxy.CheckRiskAcknowledgments(authRace, passwordCache)
+		}
+		return nil
+	}
+}
+
+func checkedLinuxRuntimeSource(source reconfigure.Source, checkRisk func(*config.Config) error) reconfigure.Source {
+	return func(ctx context.Context) (reconfigure.Snapshot, error) {
+		snapshot, err := source(ctx)
+		if err != nil {
+			return reconfigure.Snapshot{}, err
+		}
+		if err := checkRisk(snapshot.Config); err != nil {
+			return reconfigure.Snapshot{}, err
+		}
+		if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
+			return reconfigure.Snapshot{}, fmt.Errorf("check reload runtime support: %w", err)
+		}
+		return snapshot, nil
+	}
+}
+
+func waitLinuxRuntime(runCtx context.Context, engine *linuxEngine, hup <-chan os.Signal, reload chan<- struct{}) error {
 	for {
 		select {
 		case <-runCtx.Done():
@@ -128,7 +145,7 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 			default:
 			}
 			if runCtx.Err() == nil {
-				return errors.New("Linux runtime terminated unexpectedly")
+				return errors.New("linux runtime terminated unexpectedly")
 			}
 			return nil
 		case <-hup:

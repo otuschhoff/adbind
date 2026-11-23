@@ -25,7 +25,7 @@ func TestQueryEndpointStopInterruptsIOAndJoinsWorker(t *testing.T) {
 		close(drained)
 		return nil
 	})
-	set, _ := runQueryFixture(t, endpoints, netutil.Limits{})
+	set := runQueryFixture(t, endpoints, netutil.Limits{})
 	queryDial(t, endpoints[0].Path)
 	select {
 	case <-entered:

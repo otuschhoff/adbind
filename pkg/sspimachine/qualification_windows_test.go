@@ -166,9 +166,10 @@ func runNativeQualificationCase(ctx context.Context, domain, name string, baseli
 	var failure error
 	opts := Options{Domain: domain, DC: test.DC, ServiceName: name, Protection: "tls"}
 	server := "ldap://" + test.DC + ":389"
-	if test.Transport == "gss_seal" {
+	switch test.Transport {
+	case "gss_seal":
 		opts.Protection = "gss_seal"
-	} else if test.Transport == "ldaps" {
+	case "ldaps":
 		server = "ldaps://" + test.DC + ":636"
 	}
 	var trust *tls.Config
@@ -193,15 +194,17 @@ func runNativeQualificationCase(ctx context.Context, domain, name string, baseli
 				owner = client
 				return client, err
 			})
-		if test.Binding != "valid" {
+		switch {
+		case test.Binding != "valid":
 			var refusal *ldaptransport.SASLResultError
-			if errors.As(failure, &refusal) && refusal.ResultCode == 49 {
+			switch {
+			case errors.As(failure, &refusal) && refusal.ResultCode == 49:
 				observer.record.RefusalCode = refusal.ResultCode
 				failure = nil
-			} else if failure == nil {
+			case failure == nil:
 				failure = errors.New("DC accepted absent or incorrect TLS channel binding")
 			}
-		} else if failure == nil {
+		case failure == nil && owner != nil && connection != nil:
 			observer.record.Identity, failure = owner.Identity()
 			if failure == nil {
 				stop := context.AfterFunc(bounded, func() { connection.Close() })
@@ -238,6 +241,8 @@ func runNativeQualificationCase(ctx context.Context, domain, name string, baseli
 				}
 				clear(token)
 			}
+		case failure == nil:
+			failure = errors.New("native dial did not return its context owner and LDAP connection")
 		}
 	}
 	if raw != nil {

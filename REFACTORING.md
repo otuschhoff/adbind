@@ -345,6 +345,21 @@ Go packages. Windows amd64 build, test cross-compilation, and vet passed
 where applicable; no Windows tests ran natively. No live AD or trace
 operations were performed.
 
+The thirteenth batch reduces the root Linux amd64 inventory from 1,059 to
+1,001 (-58) and the Windows amd64 inventory from 826 to 789 (-37), short
+of the 200-finding target. The inventories overlap and exclude variable
+`gomoddirectives` reports. Neither had type-check errors or an increased
+per-file analyzer count. No lint configuration changes or new suppressions
+were added.
+
+The changes cover daemon and socket lifecycle, Windows join, installation,
+services and SSPI, and automount, identity-query, and host configuration
+helpers. Regression coverage checks duplicate JSON members, trailing values,
+and bounded nesting in automount publication state. Offline Linux normal
+tests, race tests, and vet passed for all 10 changed Go packages. Windows
+amd64 build, test cross-compilation, and vet passed; no Windows tests ran
+natively. No live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

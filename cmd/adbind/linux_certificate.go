@@ -77,23 +77,11 @@ func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bo
 		opts.LoopbackAddresses = []netip.Addr{address}
 	}
 	if opts.CertificateFile != "" {
-		if ownershipErr := netutil.ValidateOwnedParents(opts.KeyFile); ownershipErr != nil {
-			return fmt.Errorf("validate LDAP private key directory ownership: %w", ownershipErr)
-		}
-		public, readErr := netutil.ReadTrustedFile(opts.CertificateFile, 1<<20)
-		if readErr != nil {
-			return fmt.Errorf("read LDAP certificate: %w", readErr)
-		}
-		defer clear(public)
-		private, readErr := netutil.ReadPrivateFile(opts.KeyFile, 1<<20)
-		if readErr != nil {
-			return fmt.Errorf("read LDAP private key: %w", readErr)
-		}
-		defer clear(private)
-		if validationErr := ldapcert.ValidatePEM(public, private, opts); validationErr != nil {
-			return fmt.Errorf("validate existing LDAP certificate and key: %w", validationErr)
+		if validationErr := validateSuppliedLDAPCertificate(opts); validationErr != nil {
+			return validationErr
 		}
 	}
+
 	material, err := ldapcert.Provision(opts)
 	if err != nil {
 		return fmt.Errorf("provision LDAP certificate: %w", err)
@@ -104,6 +92,26 @@ func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bo
 	}
 	if _, writeErr := cmd.OutOrStdout().Write(material.PublicPEM); writeErr != nil {
 		return fmt.Errorf("write LDAP public certificate: %w", writeErr)
+	}
+	return nil
+}
+
+func validateSuppliedLDAPCertificate(opts ldapcert.Options) error {
+	if err := netutil.ValidateOwnedParents(opts.KeyFile); err != nil {
+		return fmt.Errorf("validate LDAP private key directory ownership: %w", err)
+	}
+	public, err := netutil.ReadTrustedFile(opts.CertificateFile, 1<<20)
+	if err != nil {
+		return fmt.Errorf("read LDAP certificate: %w", err)
+	}
+	defer clear(public)
+	private, err := netutil.ReadPrivateFile(opts.KeyFile, 1<<20)
+	if err != nil {
+		return fmt.Errorf("read LDAP private key: %w", err)
+	}
+	defer clear(private)
+	if err := ldapcert.ValidatePEM(public, private, opts); err != nil {
+		return fmt.Errorf("validate existing LDAP certificate and key: %w", err)
 	}
 	return nil
 }

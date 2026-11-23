@@ -398,54 +398,10 @@ func (p *Publisher) privateWrite(ctx context.Context, name string, value any, ma
 func strictJSON(body []byte, out any) error {
 	// Token traversal catches duplicate members that DisallowUnknownFields
 	// alone accepts. State decoding is bounded before either pass.
-	type frame struct {
-		object, key bool
-		names       map[string]bool
+	if err := checkJSONMembers(json.NewDecoder(bytes.NewReader(body))); err != nil {
+		return err
 	}
-	stack := []frame{}
 	d := json.NewDecoder(bytes.NewReader(body))
-	for {
-		token, err := d.Token()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return &operationError{"parse publication state JSON", err}
-		}
-		if len(stack) > 64 {
-			return ErrLimit
-		}
-		if delim, ok := token.(json.Delim); ok {
-			switch delim {
-			case '{', '[':
-				if len(stack) > 0 && stack[len(stack)-1].object {
-					stack[len(stack)-1].key = true
-				}
-				stack = append(stack, frame{object: delim == '{', key: delim == '{', names: make(map[string]bool)})
-			case '}', ']':
-				if len(stack) == 0 {
-					return ErrRecoveryRequired
-				}
-				stack = stack[:len(stack)-1]
-			}
-			continue
-		}
-		if len(stack) > 0 && stack[len(stack)-1].object {
-			f := &stack[len(stack)-1]
-			if f.key {
-				name, ok := token.(string)
-				if !ok || f.names[name] {
-					return ErrRecoveryRequired
-				}
-				if len(f.names) >= 64 {
-					return ErrLimit
-				}
-				f.names[name] = true
-			}
-			f.key = !f.key
-		}
-	}
-	d = json.NewDecoder(bytes.NewReader(body))
 	d.DisallowUnknownFields()
 	if err := d.Decode(out); err != nil {
 		return &operationError{"decode publication state fields", err}
@@ -453,6 +409,71 @@ func strictJSON(body []byte, out any) error {
 	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return ErrRecoveryRequired
 	}
+	return nil
+}
+
+type jsonMemberFrame struct {
+	object, key bool
+	names       map[string]bool
+}
+
+func checkJSONMembers(d *json.Decoder) error {
+	stack := []jsonMemberFrame{}
+	for {
+		token, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return &operationError{"parse publication state JSON", err}
+		}
+		if len(stack) > 64 {
+			return ErrLimit
+		}
+		stack, err = trackJSONMember(stack, token)
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func trackJSONMember(stack []jsonMemberFrame, token json.Token) ([]jsonMemberFrame, error) {
+	inObject := len(stack) > 0 && stack[len(stack)-1].object
+	if delim, ok := token.(json.Delim); ok {
+		switch delim {
+		case '{', '[':
+			if inObject {
+				stack[len(stack)-1].key = true
+			}
+			return append(stack, jsonMemberFrame{object: delim == '{', key: delim == '{', names: make(map[string]bool)}), nil
+		case '}', ']':
+			if len(stack) == 0 {
+				return nil, ErrRecoveryRequired
+			}
+			return stack[:len(stack)-1], nil
+		}
+		return stack, nil
+	}
+	if !inObject {
+		return stack, nil
+	}
+	return stack, stack[len(stack)-1].accept(token)
+}
+
+func (f *jsonMemberFrame) accept(token json.Token) error {
+	if !f.key {
+		f.key = true
+		return nil
+	}
+	name, ok := token.(string)
+	if !ok || f.names[name] {
+		return ErrRecoveryRequired
+	}
+	if len(f.names) >= 64 {
+		return ErrLimit
+	}
+	f.names[name] = true
+	f.key = false
 	return nil
 }
 

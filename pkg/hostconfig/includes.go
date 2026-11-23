@@ -36,26 +36,46 @@ func validateInclude(parent, include string, ssh bool) error {
 	if err != nil {
 		return err
 	}
-	for _, line := range strings.Split(string(body), "\n") {
+	for line := range strings.SplitSeq(string(body), "\n") {
 		fields := strings.Fields(strings.SplitN(line, "#", 2)[0])
-		if ssh && len(fields) > 0 && (strings.EqualFold(fields[0], "host") || strings.EqualFold(fields[0], "match")) {
+		if ssh && len(fields) > 0 && sshSection(fields[0]) {
 			break
 		}
 		if len(fields) < 2 {
 			continue
 		}
-		if ssh && strings.EqualFold(fields[0], "include") {
-			for _, pattern := range fields[1:] {
-				if matches, _ := filepath.Match(pattern, include); matches {
-					return nil
-				}
-			}
-		}
-		if !ssh && ((fields[0] == "includedir" && filepath.Clean(fields[1]) == filepath.Dir(include)) || (fields[0] == "include" && filepath.Clean(fields[1]) == include)) {
+		if matchesInclude(fields, include, ssh) {
 			return nil
 		}
 	}
 	return fmt.Errorf("administrator must enable the owned include %s in %s", include, parent)
+}
+
+func sshSection(directive string) bool {
+	return strings.EqualFold(directive, "host") || strings.EqualFold(directive, "match")
+}
+
+func matchesInclude(fields []string, include string, ssh bool) bool {
+	if !ssh {
+		switch fields[0] {
+		case "includedir":
+			return filepath.Clean(fields[1]) == filepath.Dir(include)
+		case "include":
+			return filepath.Clean(fields[1]) == include
+		default:
+			return false
+		}
+	}
+	if !strings.EqualFold(fields[0], "include") {
+		return false
+	}
+	for _, pattern := range fields[1:] {
+		matches, err := filepath.Match(pattern, include)
+		if err == nil && matches {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateAndReloadSSH validates sshd configuration and reloads the SSH service.

@@ -49,16 +49,8 @@ func privateDirectory(path string) (windows.Handle, error) {
 			continue
 		}
 		current = filepath.Join(current, part)
-		pointer, pathPointerErr := windows.UTF16PtrFromString(current)
-		if pathPointerErr != nil {
-			return windows.InvalidHandle, fmt.Errorf("encode state directory component: %w", pathPointerErr)
-		}
-		if createDirectoryErr := windows.CreateDirectory(pointer, &security); createDirectoryErr != nil && !errors.Is(createDirectoryErr, windows.ERROR_ALREADY_EXISTS) {
-			return windows.InvalidHandle, fmt.Errorf("create state directory component: %w", createDirectoryErr)
-		}
-		attributes, attributesErr := windows.GetFileAttributes(pointer)
-		if attributesErr != nil || attributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return windows.InvalidHandle, errors.Join(errors.New("state path must contain only real directories"), attributesErr)
+		if componentErr := ensureStateDirectoryComponent(current, &security); componentErr != nil {
+			return windows.InvalidHandle, componentErr
 		}
 	}
 	pointer, err := windows.UTF16PtrFromString(clean)
@@ -74,6 +66,21 @@ func privateDirectory(path string) (windows.Handle, error) {
 		return windows.InvalidHandle, errors.Join(err, windows.CloseHandle(handle))
 	}
 	return handle, nil
+}
+
+func ensureStateDirectoryComponent(path string, security *windows.SecurityAttributes) error {
+	pointer, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return fmt.Errorf("encode state directory component: %w", err)
+	}
+	if createErr := windows.CreateDirectory(pointer, security); createErr != nil && !errors.Is(createErr, windows.ERROR_ALREADY_EXISTS) {
+		return fmt.Errorf("create state directory component: %w", createErr)
+	}
+	attributes, err := windows.GetFileAttributes(pointer)
+	if err != nil || attributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return errors.Join(errors.New("state path must contain only real directories"), err)
+	}
+	return nil
 }
 
 func validatePrivateHandle(handle windows.Handle, sid string, directory bool) error {

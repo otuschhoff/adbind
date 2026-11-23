@@ -78,7 +78,8 @@ func firewallHRESULT(err error) (uint32, bool) {
 	if !errors.As(err, &native) {
 		return 0, false
 	}
-	code := uint32(native.Code())
+	// HRESULT is a 32-bit value even though go-ole exposes the syscall word.
+	code := uint32(native.Code() & 0xffffffff)
 	var exception ole.EXCEPINFO
 	if code == 0x80020009 && errors.As(native.SubError(), &exception) {
 		code = exception.SCODE()
@@ -116,26 +117,34 @@ func checkFirewallRule(item *ole.IDispatch, expected firewallRule) error {
 		if err != nil {
 			return fmt.Errorf("read firewall rule property %s: %w", property.name, err)
 		}
-		matches := false
-		switch want := property.value.(type) {
-		case string:
-			matches = value.VT == ole.VT_BSTR && value.ToString() == want
-			if value.VT == ole.VT_BSTR && (property.name == "LocalAddresses" || property.name == "RemoteAddresses") {
-				actual, actualErr := canonicalFirewallAddresses(value.ToString())
-				expected, expectedErr := canonicalFirewallAddresses(want)
-				matches = actualErr == nil && expectedErr == nil && actual == expected
-			}
-		case int32:
-			matches = value.VT == ole.VT_I4 && value.Val == int64(want)
-		case bool:
-			matches = value.VT == ole.VT_BOOL && (value.Val != 0) == want
-		}
+		matches := firewallPropertyMatches(property.name, value, property.value)
 		clearErr := value.Clear()
 		if !matches || clearErr != nil {
 			return errors.Join(fmt.Errorf("firewall rule %s differs from owned property %s", expected.Name, property.name), clearErr)
 		}
 	}
 	return nil
+}
+
+func firewallPropertyMatches(name string, value *ole.VARIANT, expected any) bool {
+	switch want := expected.(type) {
+	case string:
+		if value.VT != ole.VT_BSTR {
+			return false
+		}
+		if name == "LocalAddresses" || name == "RemoteAddresses" {
+			actual, actualErr := canonicalFirewallAddresses(value.ToString())
+			expected, expectedErr := canonicalFirewallAddresses(want)
+			return actualErr == nil && expectedErr == nil && actual == expected
+		}
+		return value.ToString() == want
+	case int32:
+		return value.VT == ole.VT_I4 && value.Val == int64(want)
+	case bool:
+		return value.VT == ole.VT_BOOL && (value.Val != 0) == want
+	default:
+		return false
+	}
 }
 
 func removeFirewallRule(rules *ole.IDispatch, name string) error {

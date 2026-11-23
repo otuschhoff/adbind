@@ -938,7 +938,7 @@ func removeManagedFile(ctx context.Context, path string) error {
 }
 
 func removeCreatedDirectory(ctx context.Context, path string) error {
-	var paths []string
+	paths := []string{}
 	var bytes int64
 	err := filepath.WalkDir(path, func(current string, entry os.DirEntry, err error) error {
 		if contextErr := ctx.Err(); contextErr != nil {

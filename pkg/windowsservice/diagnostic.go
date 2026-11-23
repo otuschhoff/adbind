@@ -7,10 +7,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-func diagnostic(code string) {
-	diagnosticTo(nil, code)
-}
-
 func diagnosticTo(logger *logging.Logger, code string) {
 	fmt.Fprintf(os.Stderr, "adbind service diagnostic: code=%s\n", code)
 	event := logging.Event{
