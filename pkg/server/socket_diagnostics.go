@@ -149,7 +149,7 @@ func (s *Server) effectiveProtocolVersion() int {
 	if s == nil || s.handler == nil {
 		return 0
 	}
-	if provider, ok := s.handler.(protocolVersionProvider); ok {
+	if provider, ok := s.handler.(interface{ EffectiveProtocolVersion() int }); ok {
 		return provider.EffectiveProtocolVersion()
 	}
 	return 0

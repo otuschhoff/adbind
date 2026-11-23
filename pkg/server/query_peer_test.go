@@ -42,7 +42,7 @@ func TestQueryPeerSurvivesLegacyCodecRequestContext(t *testing.T) {
 	})
 	endpoints := queryFixture(t, 1, func(context.Context, net.Conn) error { return nil })
 	endpoints[0].Adapter = codec.QueryAdapter()
-	set, _ := runQueryFixture(t, endpoints, netutil.Limits{})
+	set := runQueryFixture(t, endpoints, netutil.Limits{})
 	conn := queryDial(t, endpoints[0].Path)
 	const packetSize = 2136
 	packet := make([]byte, packetSize)

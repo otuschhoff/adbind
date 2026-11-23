@@ -223,21 +223,8 @@ func (c *Client) InitSecContextWithOptions(target string, input []byte, options 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	fail := func(err error) ([]byte, bool, error) { return nil, false, c.fail(err) }
-	if c.session == nil || c.ctx == nil {
-		return fail(errors.New("SSPI context has no acquired credential owner"))
-	}
-	expected := "ldap/" + c.options.DC + "@" + strings.ToUpper(c.options.Domain)
-	mutual := false
-	for _, option := range options {
-		if option != flags.APOptionMutualRequired {
-			return fail(errors.New("SSPI accepts only explicitly mutual Kerberos contexts"))
-		}
-		mutual = true
-	}
-	if !mutual || target != expected || len(input) > maxToken || c.steps >= 8 ||
-		(c.state != fresh && c.state != continuing) || (c.state == fresh && len(input) != 0) ||
-		(c.state == continuing && len(input) == 0) || (c.options.Protection == "gss_seal" && !c.confidential) {
-		return fail(errors.New("invalid SSPI target, options, token, state or continuation limit"))
+	if err := c.validateContextStep(target, input, options); err != nil {
+		return fail(err)
 	}
 	if err := c.ctx.Err(); err != nil {
 		return fail(err)
@@ -258,27 +245,51 @@ func (c *Client) InitSecContextWithOptions(target string, input []byte, options 
 	}
 	c.state = continuing
 	if !more {
-		proof, err := c.session.attributes(c.ctx)
-		if err != nil {
+		if err := c.establishContext(); err != nil {
 			clear(output)
 			return fail(err)
 		}
-		if err := c.ctx.Err(); err != nil {
-			clear(output)
-			return fail(err)
-		}
-		server := strings.TrimSuffix(strings.ToLower(proof.Server), "@"+c.options.Domain)
-		if !strings.EqualFold(proof.Package, "Kerberos") || !c.identity.matches(proof.Client) ||
-			server != "ldap/"+c.options.DC || proof.Delegated || !proof.Mutual || !proof.Replay || !proof.Sequence || !proof.Integrity ||
-			(c.confidential && !proof.Confidential) || !proof.Expires.After(time.Now()) ||
-			(proof.KeyBits != 128 && proof.KeyBits != 256) ||
-			proof.Trailer <= 0 || proof.Block < 0 || proof.Trailer > maxToken/2 || proof.Block > maxToken/2 {
-			clear(output)
-			return fail(errors.New("SSPI context did not prove Kerberos machine identity, mutual target and required protection"))
-		}
-		c.expires, c.overhead, c.state = proof.Expires, proof.Trailer+proof.Block, established
 	}
 	return output, more, nil
+}
+
+// validateContextStep and establishContext require c.mu to be held.
+func (c *Client) validateContextStep(target string, input []byte, options []int) error {
+	if c.session == nil || c.ctx == nil {
+		return errors.New("SSPI context has no acquired credential owner")
+	}
+	expected := "ldap/" + c.options.DC + "@" + strings.ToUpper(c.options.Domain)
+	for _, option := range options {
+		if option != flags.APOptionMutualRequired {
+			return errors.New("SSPI accepts only explicitly mutual Kerberos contexts")
+		}
+	}
+	if len(options) == 0 || target != expected || len(input) > maxToken || c.steps >= 8 ||
+		(c.state != fresh && c.state != continuing) || (c.state == fresh && len(input) != 0) ||
+		(c.state == continuing && len(input) == 0) || (c.options.Protection == "gss_seal" && !c.confidential) {
+		return errors.New("invalid SSPI target, options, token, state or continuation limit")
+	}
+	return nil
+}
+
+func (c *Client) establishContext() error {
+	proof, err := c.session.attributes(c.ctx)
+	if err != nil {
+		return err
+	}
+	if err := c.ctx.Err(); err != nil {
+		return fmt.Errorf("verify SSPI context attributes: %w", err)
+	}
+	server := strings.TrimSuffix(strings.ToLower(proof.Server), "@"+c.options.Domain)
+	if !strings.EqualFold(proof.Package, "Kerberos") || !c.identity.matches(proof.Client) ||
+		server != "ldap/"+c.options.DC || proof.Delegated || !proof.Mutual || !proof.Replay || !proof.Sequence || !proof.Integrity ||
+		(c.confidential && !proof.Confidential) || !proof.Expires.After(time.Now()) ||
+		(proof.KeyBits != 128 && proof.KeyBits != 256) ||
+		proof.Trailer <= 0 || proof.Block < 0 || proof.Trailer > maxToken/2 || proof.Block > maxToken/2 {
+		return errors.New("SSPI context did not prove Kerberos machine identity, mutual target and required protection")
+	}
+	c.expires, c.overhead, c.state = proof.Expires, proof.Trailer+proof.Block, established
+	return nil
 }
 
 // NegotiateSaslAuth selects the required SASL protection layer from a server offer.

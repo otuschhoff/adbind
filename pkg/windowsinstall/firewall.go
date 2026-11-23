@@ -77,39 +77,56 @@ func firewallPlan(p *Plan) (map[string]firewallRule, error) {
 		if !listener.enabled || address.IsLoopback() {
 			continue
 		}
-		if len(listener.clients) == 0 {
-			return nil, errors.New("firewall requires explicit allowed-client networks for nonloopback listeners")
-		}
-		for _, network := range listener.clients {
-			prefix, err := netip.ParsePrefix(network)
-			if err != nil || prefix.Bits() == 0 {
-				return nil, errors.New("firewall refuses malformed or unrestricted client networks")
-			}
-		}
-		local := address.String()
-		if address.IsUnspecified() {
-			local = "*"
+		base, err := firewallRuleForListener(p, address, listener.port, listener.clients)
+		if err != nil {
+			return nil, err
 		}
 		for _, transport := range listener.transports {
-			protocol := int32(6)
-			if transport == "udp" {
-				protocol = 17
-			} else if transport != "tcp" {
-				return nil, errors.New("firewall supports only TCP and UDP")
-			}
-			rule := firewallRule{
-				Description: owner, Grouping: owner + ":" + p.Name,
-				ApplicationName: filepath.Join(p.Paths.InstallDir, "adbind.exe"), ServiceName: p.Name,
-				LocalAddresses: local, RemoteAddresses: strings.Join(listener.clients, ","), LocalPorts: strconv.Itoa(listener.port),
-				Protocol: protocol, Direction: 1, Action: 1, Profiles: 0x7fffffff, Enabled: true,
-			}
-			body, err := json.Marshal(rule)
+			rule, err := namedFirewallRule(base, transport)
 			if err != nil {
-				return nil, fmt.Errorf("encode firewall rule: %w", err)
+				return nil, err
 			}
-			rule.Name = p.Name + "-in-" + digest(body)[:16]
 			rules[rule.Name] = rule
 		}
 	}
 	return rules, nil
+}
+
+func namedFirewallRule(rule firewallRule, transport string) (firewallRule, error) {
+	switch transport {
+	case "tcp":
+		rule.Protocol = 6
+	case "udp":
+		rule.Protocol = 17
+	default:
+		return firewallRule{}, errors.New("firewall supports only TCP and UDP")
+	}
+	body, err := json.Marshal(rule)
+	if err != nil {
+		return firewallRule{}, fmt.Errorf("encode firewall rule: %w", err)
+	}
+	rule.Name = rule.ServiceName + "-in-" + digest(body)[:16]
+	return rule, nil
+}
+
+func firewallRuleForListener(p *Plan, address netip.Addr, port int, clients []string) (firewallRule, error) {
+	if len(clients) == 0 {
+		return firewallRule{}, errors.New("firewall requires explicit allowed-client networks for nonloopback listeners")
+	}
+	for _, network := range clients {
+		prefix, err := netip.ParsePrefix(network)
+		if err != nil || prefix.Bits() == 0 {
+			return firewallRule{}, errors.New("firewall refuses malformed or unrestricted client networks")
+		}
+	}
+	local := address.String()
+	if address.IsUnspecified() {
+		local = "*"
+	}
+	return firewallRule{
+		Description: owner, Grouping: owner + ":" + p.Name,
+		ApplicationName: filepath.Join(p.Paths.InstallDir, "adbind.exe"), ServiceName: p.Name,
+		LocalAddresses: local, RemoteAddresses: strings.Join(clients, ","), LocalPorts: strconv.Itoa(port),
+		Direction: 1, Action: 1, Profiles: 0x7fffffff, Enabled: true,
+	}, nil
 }

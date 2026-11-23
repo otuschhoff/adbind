@@ -67,7 +67,7 @@ func TestQueryEndpointCallerAuthorizationBeforeAdapter(t *testing.T) {
 					}
 					endpoints[0].Access = policy
 				}
-				set, _ := runQueryFixture(t, endpoints, netutil.Limits{})
+				set := runQueryFixture(t, endpoints, netutil.Limits{})
 				conn := queryDial(t, endpoints[0].Path)
 				if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 					t.Fatal(err)

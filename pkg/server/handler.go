@@ -21,10 +21,6 @@ type ContextRequestHandler interface {
 	HandleRequestContext(context.Context, *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
 }
 
-type protocolVersionProvider interface {
-	EffectiveProtocolVersion() int
-}
-
 // DeferredHandler waits for a request handler to become available after server startup.
 type DeferredHandler struct {
 	mu      sync.RWMutex
@@ -32,18 +28,26 @@ type DeferredHandler struct {
 	ready   chan struct{}
 }
 
-func handleRequestContext(ctx context.Context, handler RequestHandler, req *protocol.WinbinddRequest) (response *protocol.WinbinddResponse, err error) {
+func handleRequestContext(ctx context.Context, handler RequestHandler, req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	started := time.Now()
+	var response *protocol.WinbinddResponse
+	var err error
 	defer func() {
 		stats.ObserveRequest("nss", time.Since(started), err, response == nil || response.Result != protocol.WINBINDD_OK)
 	}()
-	if err := ctx.Err(); err != nil {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		err = fmt.Errorf("before handling winbind request: %w", ctxErr)
 		return nil, err
 	}
 	if contextual, ok := handler.(ContextRequestHandler); ok {
-		return contextual.HandleRequestContext(ctx, req)
+		response, err = contextual.HandleRequestContext(ctx, req)
+	} else {
+		response, err = handler.HandleRequest(req)
 	}
-	return handler.HandleRequest(req)
+	if err != nil {
+		err = fmt.Errorf("handle winbind request: %w", err)
+	}
+	return response, err
 }
 
 // NewDeferredHandler creates an unconfigured handler whose requests wait until SetHandler succeeds.
@@ -87,7 +91,7 @@ func (d *DeferredHandler) HandleRequestContext(ctx context.Context, req *protoco
 			return handleRequestContext(ctx, h, req)
 		}
 	case <-ctx.Done():
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, ctx.Err()
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("wait for winbind handler: %w", ctx.Err())
 	}
 	return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("handler not ready")
 }

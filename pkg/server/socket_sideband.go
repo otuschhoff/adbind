@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -34,36 +35,31 @@ func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte
 	if conn == nil || reader == nil {
 		return nil
 	}
-	if cmd != protocol.WINBINDD_XIDS_TO_SIDS && cmd != protocol.WINBINDD_CHECK_MACHACC && cmd != protocol.WINBINDD_PING && cmd != compatWinbinddGetSidAliasesCmd && cmd != compatWinbinddGetSidAliasesCmdV2 {
+	var hasPrefix func(byte) bool
+	var valid func([]byte) bool
+	switch cmd {
+	case protocol.WINBINDD_XIDS_TO_SIDS:
+		hasPrefix, valid = isXIDPrefix, isValidXIDsToSIDsSideband
+	case protocol.WINBINDD_CHECK_MACHACC:
+		hasPrefix, valid = isRIDPrefix, isValidLookupRIDSSideband
+	case protocol.WINBINDD_PING, compatWinbinddGetSidAliasesCmd, compatWinbinddGetSidAliasesCmdV2:
+		hasPrefix, valid = isSIDPrefix, isValidSIDToUIDSideband
+	default:
 		return nil
 	}
 
 	if err := conn.SetReadDeadline(time.Now().Add(sidebandProbeTimeout)); err != nil {
 		return nil
 	}
-	defer conn.SetReadDeadline(time.Time{})
+	defer func() {
+		if err := conn.SetReadDeadline(time.Time{}); err != nil {
+			logging.Debugf("Error clearing winbind sideband read deadline: %v", err)
+		}
+	}()
 
 	first, err := reader.Peek(1)
-	if err != nil || len(first) == 0 {
+	if err != nil || len(first) == 0 || !hasPrefix(first[0]) {
 		return nil
-	}
-	switch cmd {
-	case protocol.WINBINDD_XIDS_TO_SIDS:
-		if !isXIDPrefix(first[0]) {
-			return nil
-		}
-	case protocol.WINBINDD_CHECK_MACHACC:
-		if !isRIDPrefix(first[0]) {
-			return nil
-		}
-	case protocol.WINBINDD_PING:
-		if first[0] != 'S' {
-			return nil
-		}
-	case compatWinbinddGetSidAliasesCmd, compatWinbinddGetSidAliasesCmdV2:
-		if first[0] != 'S' {
-			return nil
-		}
 	}
 
 	sideband := make([]byte, 0, 64)
@@ -74,32 +70,17 @@ func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte
 		}
 		sideband = append(sideband, b)
 		if b == 0 {
-			break
+			if valid(sideband) {
+				return sideband
+			}
+			return nil
 		}
 	}
+	return nil
+}
 
-	if len(sideband) == 0 || sideband[len(sideband)-1] != 0 {
-		return nil
-	}
-	switch cmd {
-	case protocol.WINBINDD_XIDS_TO_SIDS:
-		if !isValidXIDsToSIDsSideband(sideband) {
-			return nil
-		}
-	case protocol.WINBINDD_CHECK_MACHACC:
-		if !isValidLookupRIDSSideband(sideband) {
-			return nil
-		}
-	case protocol.WINBINDD_PING:
-		if !isValidSIDToUIDSideband(sideband) {
-			return nil
-		}
-	case compatWinbinddGetSidAliasesCmd, compatWinbinddGetSidAliasesCmdV2:
-		if !isValidSIDToUIDSideband(sideband) {
-			return nil
-		}
-	}
-	return sideband
+func isSIDPrefix(b byte) bool {
+	return b == 'S'
 }
 
 func isValidSIDToUIDSideband(data []byte) bool {

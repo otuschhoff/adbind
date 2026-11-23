@@ -32,7 +32,9 @@ func ServiceSID(name string) (string, error) {
 	status, _, _ := windows.NewLazySystemDLL("ntdll.dll").NewProc("RtlCreateServiceSid").Call(
 		uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&size)))
 	if status != 0 {
-		return "", fmt.Errorf("derive service SID: %w", windows.NTStatus(status))
+		// NTSTATUS occupies only the low 32 bits of the syscall result.
+		code := windows.NTStatus(status & 0xffffffff)
+		return "", fmt.Errorf("derive service SID: %w", code)
 	}
 	sid := (*windows.SID)(unsafe.Pointer(&buffer[0]))
 	if !sid.IsValid() {

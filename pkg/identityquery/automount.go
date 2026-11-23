@@ -33,69 +33,103 @@ func (s *Service) automountMap(ctx context.Context, name string) (automountmap.M
 	if !automountmap.ValidText(local, automountmap.MaxName, false) {
 		return automountmap.Map{}, nil, failure(InvalidRequest, automountmap.ErrInvalid)
 	}
-	if err := ctx.Err(); err != nil {
-		return automountmap.Map{}, nil, classified(err)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return automountmap.Map{}, nil, classified(ctxErr)
 	}
 	if s.lifetime.Err() != nil {
 		return automountmap.Map{}, nil, failure(Busy, errors.New("automount generation retired"))
 	}
-	for _, index := range indexes {
-		scope := s.scopes[index]
-		if scope.Automount == nil || scope.DatabaseCheckpoint == nil {
-			return automountmap.Map{}, nil, failure(Unsupported, errors.New("automount provider/checkpoint not configured for every selected domain"))
-		}
+	if providerErr := s.checkAutomountProviders(indexes); providerErr != nil {
+		return automountmap.Map{}, nil, providerErr
 	}
-	var checks []func(context.Context) error
-	var result automountmap.Map
-	found := false
-	for _, index := range indexes {
-		if err := ctx.Err(); err != nil {
-			return automountmap.Map{}, nil, classified(err)
-		}
-		if s.lifetime.Err() != nil {
-			return automountmap.Map{}, nil, failure(Busy, errors.New("automount generation retired"))
-		}
-		scope := s.scopes[index]
-		check, err := scope.DatabaseCheckpoint(ctx)
-		if err != nil {
-			return automountmap.Map{}, nil, automountFailure(err)
-		}
-		if check == nil {
-			return automountmap.Map{}, nil, failure(Unavailable, errors.New("automount source checkpoint unavailable"))
-		}
-		checks = append(checks, check)
-		maps, err := scope.Automount(ctx)
-		if err != nil {
-			return automountmap.Map{}, nil, automountFailure(err)
-		}
-		maps, err = automountmap.Validate(maps)
-		if err != nil {
-			return automountmap.Map{}, nil, automountFailure(err)
-		}
-		for _, m := range maps {
-			if m.Name == local {
-				if found {
-					return automountmap.Map{}, nil, failure(Ambiguous, errors.New("automount map exists in multiple selected domains"))
-				}
-				result, found = m, true
-			}
-		}
+	result, checks, found, err := s.collectAutomountMap(ctx, local, indexes)
+	if err != nil {
+		return automountmap.Map{}, nil, err
 	}
-	for _, check := range checks {
-		if err := check(ctx); err != nil {
-			return automountmap.Map{}, nil, automountFailure(err)
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return automountmap.Map{}, nil, classified(err)
-	}
-	if s.lifetime.Err() != nil {
-		return automountmap.Map{}, nil, failure(Busy, errors.New("automount generation retired before publication"))
+	if publicationErr := s.checkAutomountPublication(ctx, checks); publicationErr != nil {
+		return automountmap.Map{}, nil, publicationErr
 	}
 	if !found {
 		return automountmap.Map{}, nil, failure(NotFound, errors.New("map absent from complete automount inventory"))
 	}
 	return result, checks, nil
+}
+
+func (s *Service) checkAutomountProviders(indexes []int) error {
+	for _, index := range indexes {
+		scope := s.scopes[index]
+		if scope.Automount == nil || scope.DatabaseCheckpoint == nil {
+			return failure(Unsupported, errors.New("automount provider/checkpoint not configured for every selected domain"))
+		}
+	}
+	return nil
+}
+
+func (s *Service) collectAutomountMap(
+	ctx context.Context,
+	local string,
+	indexes []int,
+) (automountmap.Map, []func(context.Context) error, bool, error) {
+	var checks []func(context.Context) error
+	var result automountmap.Map
+	found := false
+	for _, index := range indexes {
+		if err := ctx.Err(); err != nil {
+			return automountmap.Map{}, nil, false, classified(err)
+		}
+		if s.lifetime.Err() != nil {
+			return automountmap.Map{}, nil, false, failure(Busy, errors.New("automount generation retired"))
+		}
+		maps, check, err := readAutomountScope(ctx, s.scopes[index])
+		if err != nil {
+			return automountmap.Map{}, nil, false, err
+		}
+		checks = append(checks, check)
+		for _, m := range maps {
+			if m.Name != local {
+				continue
+			}
+			if found {
+				return automountmap.Map{}, nil, false, failure(Ambiguous, errors.New("automount map exists in multiple selected domains"))
+			}
+			result, found = m, true
+		}
+	}
+	return result, checks, found, nil
+}
+
+func (s *Service) checkAutomountPublication(ctx context.Context, checks []func(context.Context) error) error {
+	for _, check := range checks {
+		if err := check(ctx); err != nil {
+			return automountFailure(err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return classified(err)
+	}
+	if s.lifetime.Err() != nil {
+		return failure(Busy, errors.New("automount generation retired before publication"))
+	}
+	return nil
+}
+
+func readAutomountScope(ctx context.Context, scope Scope) ([]automountmap.Map, func(context.Context) error, error) {
+	check, err := scope.DatabaseCheckpoint(ctx)
+	if err != nil {
+		return nil, nil, automountFailure(err)
+	}
+	if check == nil {
+		return nil, nil, failure(Unavailable, errors.New("automount source checkpoint unavailable"))
+	}
+	maps, err := scope.Automount(ctx)
+	if err != nil {
+		return nil, nil, automountFailure(err)
+	}
+	maps, err = automountmap.Validate(maps)
+	if err != nil {
+		return nil, nil, automountFailure(err)
+	}
+	return maps, check, nil
 }
 
 // AutomountByName returns the value of a case-sensitive key in a

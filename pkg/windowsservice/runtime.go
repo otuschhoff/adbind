@@ -84,13 +84,6 @@ func (r *runtimeOwner) diagnostic(code string) {
 	diagnosticTo(logger, code)
 }
 
-func (r *runtimeOwner) fail(err error) {
-	r.mu.Lock()
-	r.failure = errors.Join(r.failure, err)
-	r.mu.Unlock()
-	r.cancel()
-}
-
 func (r *runtimeOwner) snapshot() Status {
 	r.mu.Lock()
 	engine, phase := r.engine, r.phase

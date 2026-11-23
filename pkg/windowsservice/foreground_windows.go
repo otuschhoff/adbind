@@ -24,26 +24,12 @@ func ForegroundSource(path string, override func(*config.Config)) reconfigure.So
 			return reconfigure.Snapshot{}, fmt.Errorf("foreground config requires private local access: %w", err)
 		}
 		defer func() { err = errors.Join(err, file.Close()) }()
-		cfg, err := config.LoadConfigPlan(path)
+		inputs, err := foregroundInputs(path, override)
 		if err != nil {
-			return reconfigure.Snapshot{}, fmt.Errorf("load foreground config plan: %w", err)
-		}
-		if override != nil {
-			override(cfg)
-		}
-		if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
-			return reconfigure.Snapshot{}, fmt.Errorf("check foreground credential backend availability: %w", credentialBackendErr)
-		}
-		settings, err := cfg.EffectiveWindowsSettings()
-		if err != nil {
-			return reconfigure.Snapshot{}, fmt.Errorf("resolve foreground Windows settings: %w", err)
+			return reconfigure.Snapshot{}, err
 		}
 		seen := map[string]bool{path: true}
-		for _, path := range []string{
-			settings.KeytabPath, cfg.LDAP.TLSCAFile,
-			settings.LDAP.TLSCertificate, settings.LDAP.TLSPrivateKey,
-			settings.Logging.SyslogCAFile, settings.Logging.SyslogCertFile, settings.Logging.SyslogKeyFile,
-		} {
+		for _, path := range inputs {
 			if path == "" || seen[path] {
 				continue
 			}
@@ -56,6 +42,28 @@ func ForegroundSource(path string, override func(*config.Config)) reconfigure.So
 		}
 		return source(ctx)
 	}
+}
+
+func foregroundInputs(path string, override func(*config.Config)) ([]string, error) {
+	cfg, err := config.LoadConfigPlan(path)
+	if err != nil {
+		return nil, fmt.Errorf("load foreground config plan: %w", err)
+	}
+	if override != nil {
+		override(cfg)
+	}
+	if backendErr := cfg.RequireCredentialBackend(); backendErr != nil {
+		return nil, fmt.Errorf("check foreground credential backend availability: %w", backendErr)
+	}
+	settings, err := cfg.EffectiveWindowsSettings()
+	if err != nil {
+		return nil, fmt.Errorf("resolve foreground Windows settings: %w", err)
+	}
+	return []string{
+		settings.KeytabPath, cfg.LDAP.TLSCAFile,
+		settings.LDAP.TLSCertificate, settings.LDAP.TLSPrivateKey,
+		settings.Logging.SyslogCAFile, settings.Logging.SyslogCertFile, settings.Logging.SyslogKeyFile,
+	}, nil
 }
 
 // RunProxyForeground runs the same proxy/logging/lifecycle owners as SCM. Only

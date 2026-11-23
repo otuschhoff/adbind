@@ -192,7 +192,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		}
 		if activated {
 			engine.activations[config.LegacyQueryEndpoint] = listener
-			if !settings.WinbindEnabled || listener.Addr().String() != settings.SocketPath {
+			if !settings.WinbindEnabled || listener == nil || listener.Addr().String() != settings.SocketPath {
 				return nil, errors.New("activated winbind socket is disabled or does not match socket_path")
 			}
 		}
@@ -797,87 +797,94 @@ func (engine *linuxEngine) observation() stats.Observation {
 
 func (engine *linuxEngine) Close(ctx context.Context) error {
 	if ctx == nil {
-		return errors.New("Linux shutdown requires a deadline context")
+		return errors.New("linux shutdown requires a deadline context")
 	}
 	engine.closeOnce.Do(func() {
 		engine.cancel()
-		go func() {
-			defer close(engine.closed)
-			var wait sync.WaitGroup
-			var mu sync.Mutex
-			closeResource := func(close func() error) {
-				wait.Add(1)
-				go func() {
-					defer wait.Done()
-					err := close()
-					mu.Lock()
-					engine.closeErr = errors.Join(engine.closeErr, err)
-					mu.Unlock()
-				}()
-			}
-			if engine.proxy != nil {
-				closeResource(engine.proxy.Close)
-			}
-			for _, listener := range engine.activations {
-				closeResource(listener.Close)
-			}
-			if engine.queries != nil {
-				closeResource(engine.queries.Stop)
-			}
-			if engine.infopipe != nil {
-				closeResource(func() error { return engine.infopipe.Close(context.Background()) })
-			}
-			if engine.queryWork != nil {
-				closeResource(engine.queryWork.Wait)
-			}
-			if engine.winbind != nil {
-				closeResource(engine.winbind.Stop)
-			}
-			if engine.manager != nil {
-				closeResource(func() error { return engine.manager.Close(context.Background()) })
-			}
-			if engine.automount != nil {
-				closeResource(func() error { return engine.automount.Close(context.Background()) })
-			}
-			if engine.observer != nil {
-				closeResource(engine.observer)
-			}
-			if engine.profiler != nil {
-				closeResource(engine.profiler.Close)
-			}
-			if engine.watching {
-				closeResource(func() error { <-engine.watchDone; return nil })
-			}
-			for _, done := range engine.background {
-				closeResource(func() error { <-done; return nil })
-			}
-			wait.Wait()
-			if engine.host != nil {
-				restoreErr := engine.host.Close()
-				engine.closeErr = errors.Join(engine.closeErr, restoreErr)
-				if restoreErr == nil && engine.cfg.HostIntegration.SSH {
-					engine.closeErr = errors.Join(engine.closeErr, hostconfig.ValidateAndReloadSSH(ctx))
-				}
-			}
-			if engine.store != nil {
-				engine.closeErr = errors.Join(engine.closeErr, persist.CloseGlobal())
-			}
-			if engine.restore != nil {
-				engine.closeErr = errors.Join(engine.closeErr, engine.restore())
-			}
-			if engine.logger != nil {
-				engine.closeErr = errors.Join(engine.closeErr, engine.logger.CloseContext(context.Background()))
-			}
-			if engine.lock != nil {
-				engine.closeErr = errors.Join(engine.closeErr, engine.lock.Close())
-			}
-		}()
+		go engine.drainAndRelease(ctx)
 	})
 	select {
 	case <-engine.closed:
 		return engine.closeErr
 	case <-ctx.Done():
 		engine.overrun.Store(true)
-		return fmt.Errorf("Linux runtime drain exceeded its shutdown budget: %w", ctx.Err())
+		return fmt.Errorf("linux runtime drain exceeded its shutdown budget: %w", ctx.Err())
+	}
+}
+
+func (engine *linuxEngine) drainAndRelease(ctx context.Context) {
+	defer close(engine.closed)
+	var wait sync.WaitGroup
+	var mu sync.Mutex
+	engine.startDrain(func(cleanup func() error) {
+		wait.Go(func() {
+			err := cleanup()
+			mu.Lock()
+			engine.closeErr = errors.Join(engine.closeErr, err)
+			mu.Unlock()
+		})
+	})
+	wait.Wait()
+	engine.releaseOwnership(ctx)
+}
+
+func (engine *linuxEngine) startDrain(closeResource func(func() error)) {
+	if engine.proxy != nil {
+		closeResource(engine.proxy.Close)
+	}
+	for _, listener := range engine.activations {
+		closeResource(listener.Close)
+	}
+	if engine.queries != nil {
+		closeResource(engine.queries.Stop)
+	}
+	if engine.infopipe != nil {
+		closeResource(func() error { return engine.infopipe.Close(context.Background()) })
+	}
+	if engine.queryWork != nil {
+		closeResource(engine.queryWork.Wait)
+	}
+	if engine.winbind != nil {
+		closeResource(engine.winbind.Stop)
+	}
+	if engine.manager != nil {
+		closeResource(func() error { return engine.manager.Close(context.Background()) })
+	}
+	if engine.automount != nil {
+		closeResource(func() error { return engine.automount.Close(context.Background()) })
+	}
+	if engine.observer != nil {
+		closeResource(engine.observer)
+	}
+	if engine.profiler != nil {
+		closeResource(engine.profiler.Close)
+	}
+	if engine.watching {
+		closeResource(func() error { <-engine.watchDone; return nil })
+	}
+	for _, done := range engine.background {
+		closeResource(func() error { <-done; return nil })
+	}
+}
+
+func (engine *linuxEngine) releaseOwnership(ctx context.Context) {
+	if engine.host != nil {
+		restoreErr := engine.host.Close()
+		engine.closeErr = errors.Join(engine.closeErr, restoreErr)
+		if restoreErr == nil && engine.cfg.HostIntegration.SSH {
+			engine.closeErr = errors.Join(engine.closeErr, hostconfig.ValidateAndReloadSSH(ctx))
+		}
+	}
+	if engine.store != nil {
+		engine.closeErr = errors.Join(engine.closeErr, persist.CloseGlobal())
+	}
+	if engine.restore != nil {
+		engine.closeErr = errors.Join(engine.closeErr, engine.restore())
+	}
+	if engine.logger != nil {
+		engine.closeErr = errors.Join(engine.closeErr, engine.logger.CloseContext(context.Background()))
+	}
+	if engine.lock != nil {
+		engine.closeErr = errors.Join(engine.closeErr, engine.lock.Close())
 	}
 }

@@ -136,6 +136,26 @@ func sameVersion(a, b Identity) bool {
 	return sameObject(a, b) && a.USN == b.USN && a.KVNO == b.KVNO
 }
 
+// compensateCreation returns nil only after both the deletion and its journal update succeed.
+func (l Lifecycle) compensateCreation(ctx context.Context, p Plan, r *Record, cause error) error {
+	current, err := l.Remote.ReadIdentity(ctx, p, r.Object)
+	if err != nil || !sameVersion(current, r.Object) {
+		return errors.Join(cause, err, errors.New("object version no longer proven"))
+	}
+	r.Stage = Compensating
+	if err := l.Store.Save(ctx, *r); err != nil {
+		return errors.Join(cause, err)
+	}
+	if err := l.Remote.CompareDelete(ctx, p, r.Object, r.OperationID); err != nil {
+		return errors.Join(cause, err)
+	}
+	r.Stage = Compensated
+	if err := l.Store.Save(ctx, *r); err != nil {
+		return errors.Join(cause, err)
+	}
+	return nil
+}
+
 func validateCandidate(p Plan, object Identity, data []byte) error {
 	if len(data) == 0 || len(data) > 65536 || object.KVNO == 0 {
 		return errors.New("candidate requires a bounded keytab and confirmed nonzero KVNO")
@@ -288,31 +308,16 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 		return l.Store.Save(ctx, r)
 	}
 	mutationAttempted := false
-	recover := func(cause error) (Result, error) {
+	recoverOperation := func(cause error) (Result, error) {
 		failedStage := r.Stage
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 		defer stop()
 		if r.NewObject && r.Object.Validate(p, host) == nil {
-			current, readErr := l.Remote.ReadIdentity(cleanup, p, r.Object)
-			if readErr == nil && sameVersion(current, r.Object) {
-				r.Stage = Compensating
-				if saveErr := l.Store.Save(cleanup, r); saveErr == nil {
-					if deleteErr := l.Remote.CompareDelete(cleanup, p, r.Object, r.OperationID); deleteErr == nil {
-						r.Stage = Compensated
-						if saveCompensatedErr := l.Store.Save(cleanup, r); saveCompensatedErr == nil {
-							return result(r, "failed"), &Failure{Stage: failedStage, cause: cause}
-						} else {
-							cause = errors.Join(cause, saveCompensatedErr)
-						}
-					} else {
-						cause = errors.Join(cause, deleteErr)
-					}
-				} else {
-					cause = errors.Join(cause, saveErr)
-				}
-			} else {
-				cause = errors.Join(cause, readErr, errors.New("object version no longer proven"))
+			compensationErr := l.compensateCreation(cleanup, p, &r, cause)
+			if compensationErr == nil {
+				return result(r, "failed"), &Failure{Stage: failedStage, cause: cause}
 			}
+			cause = compensationErr
 		}
 		r.Stage = RecoveryRequired
 		cause = errors.Join(cause, l.Store.Save(cleanup, r))
@@ -320,7 +325,7 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 	}
 	fail := func(cause error) (Result, error) {
 		if mutationAttempted {
-			return recover(cause)
+			return recoverOperation(cause)
 		}
 		return failBeforeWrite(r.Stage, cause)
 	}
@@ -332,11 +337,11 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 		created, createErr := l.Remote.Create(ctx, p, r.OperationID)
 		if createErr != nil || created.Validate(p, host) != nil {
 			// Failed writes never transfer an unconfirmed object to rollback.
-			return recover(errors.Join(createErr, errors.New("creation identity unconfirmed")))
+			return recoverOperation(errors.Join(createErr, errors.New("creation identity unconfirmed")))
 		}
 		r.Object = created
 		if saveCreatedErr := save(Created); saveCreatedErr != nil {
-			return recover(saveCreatedErr)
+			return recoverOperation(saveCreatedErr)
 		}
 	}
 	secretBytes := make([]byte, 48)
@@ -356,38 +361,38 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 	changed, err := l.Remote.SetPassword(ctx, p, r.Object, secret)
 	if err != nil || changed.Validate(p, host) != nil || !sameObject(r.Object, changed) ||
 		changed.KVNO == 0 || changed.KVNO <= r.Object.KVNO {
-		return recover(errors.Join(err, errors.New("password write/version unconfirmed")))
+		return recoverOperation(errors.Join(err, errors.New("password write/version unconfirmed")))
 	}
 	r.Object = changed
 	if savePasswordChangedErr := save(PasswordChanged); savePasswordChangedErr != nil {
-		return recover(savePasswordChangedErr)
+		return recoverOperation(savePasswordChangedErr)
 	}
 	candidate, err := l.Remote.DeriveKeytab(ctx, p, r.Object, secret)
 	clear(secret)
 	defer clear(candidate)
 	if err != nil || validateCandidate(p, r.Object, candidate) != nil {
-		return recover(errors.Join(err, errors.New("AES candidate derivation failed")))
+		return recoverOperation(errors.Join(err, errors.New("AES candidate derivation failed")))
 	}
 	digest := sha256.Sum256(candidate)
 	r.KeytabSHA256 = hex.EncodeToString(digest[:])
 	if stageCandidateErr := l.Store.StageCandidate(ctx, r, candidate); stageCandidateErr != nil {
-		return recover(stageCandidateErr)
+		return recoverOperation(stageCandidateErr)
 	}
 	proven, err := l.Remote.Validate(ctx, p, r.Object, candidate)
 	if err != nil || proven.Validate(p, host) != nil || !sameObject(proven, r.Object) ||
 		proven.KVNO != r.Object.KVNO {
-		return recover(errors.Join(err, errors.New("authenticated candidate identity unconfirmed")))
+		return recoverOperation(errors.Join(err, errors.New("authenticated candidate identity unconfirmed")))
 	}
 	r.Object = proven
 	current, err := l.Remote.ReadIdentity(ctx, p, r.Object)
 	if err != nil || !sameVersion(current, r.Object) {
-		return recover(errors.Join(err, errors.New("account changed during positive validation")))
+		return recoverOperation(errors.Join(err, errors.New("account changed during positive validation")))
 	}
 	if err := save(CandidateValidated); err != nil {
-		return recover(err)
+		return recoverOperation(err)
 	}
 	if err := save(Publishing); err != nil {
-		return recover(err)
+		return recoverOperation(err)
 	}
 	// Once publication is attempted, deleting even a new remote account could
 	// strand usable local artifacts. Reconciliation, never deletion, is required.
