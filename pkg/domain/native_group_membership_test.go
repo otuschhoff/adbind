@@ -271,7 +271,7 @@ func TestNativeUserMembershipDomainOnlyAndProvenAliasExpansionDiffer(t *testing.
 	search := func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		if strings.Contains(request.Filter, "(&(objectClass=user)") || request.BaseDN == "CN=alice,"+nativeMemberBase {
 			return &ldap.SearchResult{Entries: []*ldap.Entry{
-				nativeTokenEntry("513", "S-1-5-21-5-7-6-2000", "S-1-5-21-3-6-5-1001"),
+				nativeTokenEntry("S-1-5-21-5-7-6-2000", "S-1-5-21-3-6-5-1001"),
 			}}, nil
 		}
 		return directory.search(request)

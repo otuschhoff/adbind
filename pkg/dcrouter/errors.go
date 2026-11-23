@@ -16,16 +16,14 @@ import (
 
 // ClassifyError categorizes an operation error for routing and health decisions.
 func ClassifyError(err error) FailureKind {
-	if err == nil {
+	switch {
+	case err == nil:
 		return FailureNone
-	}
-	if errors.Is(err, context.Canceled) {
+	case errors.Is(err, context.Canceled):
 		return FailureCanceled
-	}
-	if errors.Is(err, ldaptransport.ErrProtection) || errors.Is(err, ldaptransport.ErrProxyProtocol) {
+	case errors.Is(err, ldaptransport.ErrProtection) || errors.Is(err, ldaptransport.ErrProxyProtocol):
 		return FailureProtection
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	case errors.Is(err, context.DeadlineExceeded):
 		return FailureTimeout
 	}
 	var aggregate interface{ Unwrap() []error }
@@ -42,6 +40,10 @@ func ClassifyError(err error) FailureKind {
 			return kind
 		}
 	}
+	return classifyProtocolOrTransportError(err)
+}
+
+func classifyProtocolOrTransportError(err error) FailureKind {
 	var dnsErr *net.DNSError
 	var krbErr messages.KRBError
 	if errors.As(err, &krbErr) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math"
 	"net"
 	"sync"
 	"testing"
@@ -12,6 +13,30 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
+
+func frameFixturePacket(t *testing.T, packet []byte, headerBytes int) []byte {
+	t.Helper()
+	var header [4]byte
+	size := len(packet)
+	switch headerBytes {
+	case 2:
+		if size > math.MaxUint16 {
+			t.Fatalf("fixture payload too large for 16-bit framing: %d bytes", size)
+			return nil
+		}
+		binary.BigEndian.PutUint16(header[:2], uint16(size))
+	case 4:
+		if uint64(size) > math.MaxUint32 {
+			t.Fatalf("fixture payload too large for 32-bit framing: %d bytes", size)
+			return nil
+		}
+		binary.BigEndian.PutUint32(header[:], uint32(size))
+	default:
+		t.Fatal("unsupported fixture framing")
+		return nil
+	}
+	return append(header[:headerBytes:headerBytes], packet...)
+}
 
 // ListenerDrainFixture captures one adapter listener lifecycle for contract tests.
 type ListenerDrainFixture struct {
@@ -70,16 +95,7 @@ func CheckListenerDrain(t *testing.T, start func(*testing.T, string, netutil.Lim
 				}
 				packet := []byte{1}
 				if network == "tcp" {
-					var header [4]byte
-					switch fixture.FrameBytes {
-					case 2:
-						binary.BigEndian.PutUint16(header[:2], uint16(len(packet)))
-					case 4:
-						binary.BigEndian.PutUint32(header[:], uint32(len(packet)))
-					default:
-						t.Fatal("unsupported fixture framing")
-					}
-					packet = append(header[:fixture.FrameBytes:fixture.FrameBytes], packet...)
+					packet = frameFixturePacket(t, packet, fixture.FrameBytes)
 				}
 				if n, err := conn.Write(packet); err != nil || n != len(packet) {
 					t.Fatal("request publication failed", n, err)

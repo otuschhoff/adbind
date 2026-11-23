@@ -135,7 +135,7 @@ func (transport contextKDCTransport) RoundTrip(request *http.Request) (*http.Res
 
 func kdcCandidatesContext(ctx context.Context, realm, override string) ([]string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("discover Kerberos KDC candidates: %w", err)
 	}
 	if override != "" {
 		return []string{normalizeKDCAddress(override)}, nil

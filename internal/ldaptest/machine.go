@@ -282,28 +282,38 @@ type machineSealedConn struct {
 
 func (c *machineSealedConn) Read(p []byte) (int, error) {
 	if len(c.pending) == 0 {
-		var header [4]byte
-		if _, err := io.ReadFull(c.Conn, header[:]); err != nil {
+		if err := c.readRecord(); err != nil {
 			return 0, err
 		}
-		length := binary.BigEndian.Uint32(header[:])
-		if length == 0 || length > 1<<20 {
-			return 0, errors.New("oversized synthetic sealed record")
-		}
-		record := make([]byte, length)
-		if _, err := io.ReadFull(c.Conn, record); err != nil {
-			return 0, err
-		}
-		plain, confidential, err := c.context.Unwrap(record)
-		if err != nil || !confidential {
-			return 0, errors.Join(err, errors.New("LDAP request was not confidential"))
-		}
-		c.pending = plain
-		c.machine.SealedReads.Add(1)
 	}
 	n := copy(p, c.pending)
 	c.pending = c.pending[n:]
 	return n, nil
+}
+
+func (c *machineSealedConn) readRecord() error {
+	var header [4]byte
+	if _, err := io.ReadFull(c.Conn, header[:]); err != nil {
+		if errors.Is(err, io.EOF) {
+			return io.EOF // Preserve the Reader contract at a record boundary.
+		}
+		return fmt.Errorf("read synthetic sealed record header: %w", err)
+	}
+	length := binary.BigEndian.Uint32(header[:])
+	if length == 0 || length > 1<<20 {
+		return errors.New("oversized synthetic sealed record")
+	}
+	record := make([]byte, length)
+	if _, err := io.ReadFull(c.Conn, record); err != nil {
+		return fmt.Errorf("read synthetic sealed record body: %w", err)
+	}
+	plain, confidential, err := c.context.Unwrap(record)
+	if err != nil || !confidential {
+		return errors.Join(err, errors.New("LDAP request was not confidential"))
+	}
+	c.pending = plain
+	c.machine.SealedReads.Add(1)
+	return nil
 }
 
 func (c *machineSealedConn) Write(p []byte) (int, error) {

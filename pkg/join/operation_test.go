@@ -199,11 +199,12 @@ func TestPasswordWireIntentAndAmbiguousFailureRetainKeys(t *testing.T) {
 			}
 			directory := operationDirectory{ctx: t.Context(), conn: conn, tx: tx}
 			err = setComputerPassword(directory, "<GUID=04030201-0605-0807-090a-0b0c0d0e0f10>", "new fixture secret")
-			if failure == "none" {
+			switch failure {
+			case "none":
 				if err != nil || tx.record.Stage != "password_confirmed" || submissions.Load() != 1 {
 					t.Fatal("confirmed reply lost durable stage", err)
 				}
-			} else {
+			default:
 				err = tx.failure(err)
 				if err == nil || errors.Is(err, ErrRecoveryRequired) != (failure != "before_submission") ||
 					failure != "before_submission" && strings.Contains(err.Error(), "new fixture secret") {

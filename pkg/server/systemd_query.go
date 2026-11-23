@@ -83,7 +83,7 @@ func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLe
 			return listeners, errors.New("invalid systemd query descriptor")
 		}
 		if _, err := file.Stat(); err != nil {
-			return listeners, err
+			return listeners, fmt.Errorf("stat systemd query descriptor: %w", err)
 		}
 	}
 	if err := acquireActivationGuard(guard); err != nil {
@@ -111,7 +111,7 @@ func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLe
 		}
 		info, err := files[index].Stat()
 		if err != nil {
-			return listeners, err
+			return listeners, fmt.Errorf("stat systemd query descriptor %q: %w", name, err)
 		}
 		for _, previous := range descriptorInfo {
 			if os.SameFile(previous, info) {
@@ -124,7 +124,7 @@ func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLe
 		}
 		listener, err := net.FileListener(files[index])
 		if err != nil {
-			return listeners, err
+			return listeners, fmt.Errorf("open systemd query listener %q: %w", name, err)
 		}
 		listeners[name] = listener
 		unix, ok := listener.(*net.UnixListener)

@@ -132,7 +132,7 @@ func TestTrustedSessionRoutingCancellationAndTransport(t *testing.T) {
 	var dials atomic.Int32
 	client := &ADClient{
 		dnsDomain: "joined.invalid", kerberosKeytab: "unused", kerberosPrincipal: "MACHINE$@JOINED.INVALID",
-		dialer: dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+		dialer: dialFunc(func(_ context.Context, network, address string) (net.Conn, error) {
 			dials.Add(1)
 			if network != "tcp" || address != "dc.phase9-trusted.invalid:389" {
 				t.Errorf("trusted endpoint = %q %q", network, address)

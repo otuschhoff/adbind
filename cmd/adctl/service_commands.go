@@ -148,17 +148,7 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 				return err
 			}
 			err = query(cmd.Context(), source, opts, func(event logging.Event) error {
-				if output == "json" {
-					if encodeErr := json.NewEncoder(cmd.OutOrStdout()).Encode(event); encodeErr != nil {
-						return fmt.Errorf("write json log event: %w", encodeErr)
-					}
-					return nil
-				}
-				if _, writeErr := fmt.Fprintf(cmd.OutOrStdout(), "%s priority=%d %s[%d] %s\n",
-					event.Timestamp.UTC().Format(time.RFC3339Nano), event.Severity, event.Component, event.ID, strconv.Quote(event.Message)); writeErr != nil {
-					return fmt.Errorf("write text log event: %w", writeErr)
-				}
-				return nil
+				return writeLogEvent(cmd.OutOrStdout(), output, event)
 			})
 			if errors.Is(err, context.Canceled) && cmd.Context().Err() == context.Canceled {
 				return nil
@@ -181,6 +171,25 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 	flags.StringVar(&sourceKind, "source", "auto", "Local source: auto, eventlog or file")
 	flags.BoolVar(&noPager, "no-pager", false, "Explicitly disable paging (output is never paged)")
 	return cmd
+}
+
+func writeLogEvent(w io.Writer, output string, event logging.Event) error {
+	if output == "json" {
+		if err := json.NewEncoder(w).Encode(event); err != nil {
+			return fmt.Errorf("write json log event: %w", err)
+		}
+		return nil
+	}
+	if _, err := fmt.Fprintf(w, "%s priority=%d %s[%d] %s\n",
+		event.Timestamp.UTC().Format(time.RFC3339Nano),
+		event.Severity,
+		event.Component,
+		event.ID,
+		strconv.Quote(event.Message),
+	); err != nil {
+		return fmt.Errorf("write text log event: %w", err)
+	}
+	return nil
 }
 
 func localLogSource(view windowsinstall.ServiceView, kind string) (servicelog.Source, error) {

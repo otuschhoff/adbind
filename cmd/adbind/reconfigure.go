@@ -240,7 +240,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			currentDomain, err = domain.StartGenerationFromApp(ctx, cfg, generationOptions, client)
 		}
 		if err != nil {
-			return closeClient, err
+			return closeClient, fmt.Errorf("start reload domain generation: %w", err)
 		}
 		var handler *handlers.Handler
 		if proxyState == "" || cfg.WinbindEnabled() {
@@ -248,9 +248,9 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		}
 		if err != nil {
 			if currentDomain != nil {
-				currentDomain.Close()
+				err = errors.Join(err, currentDomain.Close())
 			}
-			return closeClient, err
+			return closeClient, fmt.Errorf("prepare reload domain handler: %w", err)
 		}
 		if handler != nil {
 			handler.SetLogCallDuration(logDuration)
@@ -370,7 +370,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		}
 		candidate.Commit = func(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
-				return err
+				return fmt.Errorf("commit reload generation: %w", err)
 			}
 			var plan []hostconfig.Change
 			var err error
@@ -386,7 +386,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			if len(plan) > 0 {
 				validate := func() error {
 					if err := ctx.Err(); err != nil {
-						return err
+						return fmt.Errorf("validate reload host configuration: %w", err)
 					}
 					if cfg.HostIntegration.SSH {
 						return hostconfig.ValidateAndReloadSSH(ctx)
@@ -394,12 +394,13 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 					return nil
 				}
 				if err := owner.ApplyValidated(plan, validate); err != nil {
+					applyErr := fmt.Errorf("apply reload host configuration: %w", err)
 					if cfg.HostIntegration.SSH {
 						recoveryCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 						defer cancel()
-						return errors.Join(err, hostconfig.ValidateAndReloadSSH(recoveryCtx))
+						return errors.Join(applyErr, hostconfig.ValidateAndReloadSSH(recoveryCtx))
 					}
-					return err
+					return applyErr
 				}
 			}
 			if handler != nil {

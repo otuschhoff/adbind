@@ -103,14 +103,23 @@ func validateSequence(previous, current evidenceSample) error {
 			value.Canceled < old.Canceled || value.TotalNS < old.TotalNS {
 			return errors.New("request series disappeared or counters decreased")
 		}
-		for index, count := range old.Latency {
-			if value.Latency[index] < count {
-				return errors.New("latency counters decreased")
-			}
-			count, failures := value.Count-old.Count, value.Errors-old.Errors
-			if failures > count || value.Timeouts-old.Timeouts > failures || value.Canceled-old.Canceled > failures {
-				return errors.New("request outcome deltas exceed interval counts")
-			}
+		if err := validateRequestDeltas(old, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateRequestDeltas(old, current stats.RequestSnapshot) error {
+	requests, failures := current.Count-old.Count, current.Errors-old.Errors
+	invalidOutcomes := failures > requests ||
+		current.Timeouts-old.Timeouts > failures || current.Canceled-old.Canceled > failures
+	for index, count := range old.Latency {
+		if current.Latency[index] < count {
+			return errors.New("latency counters decreased")
+		}
+		if invalidOutcomes {
+			return errors.New("request outcome deltas exceed interval counts")
 		}
 	}
 	return nil
@@ -172,7 +181,8 @@ func analyzeEvidence(ctx context.Context, input io.Reader, limits evidenceLimits
 				findings["initial_readiness_unbounded"] = true
 				outage, outageStart = true, current.ElapsedNS
 			}
-		} else {
+		}
+		if report.Samples != 0 {
 			if err := validateSequence(last, current); err != nil {
 				return report, fmt.Errorf("invalid daemon evidence at sample %d: %w", report.Samples+1, err)
 			}
@@ -221,10 +231,16 @@ func analyzeEvidence(ctx context.Context, input io.Reader, limits evidenceLimits
 		return report, errors.New("at least two daemon samples are required")
 	}
 	report.EvidenceSHA256 = hex.EncodeToString(hash.Sum(nil))
-	report.ElapsedNS = last.ElapsedNS - first.ElapsedNS
 	report.Unrecovered = outage
-	report.RejectedConnections = last.Observation.Admission.RejectedConnections - first.Observation.Admission.RejectedConnections
-	report.RejectedWork = last.Observation.Admission.RejectedWork - first.Observation.Admission.RejectedWork
+	return finishEvidence(report, first, last, findings)
+}
+
+func finishEvidence(report evidenceReport, first, last evidenceSample, findings map[string]bool) (evidenceReport, error) {
+	limits := report.Limits
+	report.ElapsedNS = last.ElapsedNS - first.ElapsedNS
+	beforeAdmission, afterAdmission := first.Observation.Admission, last.Observation.Admission
+	report.RejectedConnections = afterAdmission.RejectedConnections - beforeAdmission.RejectedConnections
+	report.RejectedWork = afterAdmission.RejectedWork - beforeAdmission.RejectedWork
 	report.CPU = ((last.Observation.Process.UserCPUSeconds - first.Observation.Process.UserCPUSeconds) +
 		(last.Observation.Process.SystemCPUSeconds - first.Observation.Process.SystemCPUSeconds)) /
 		(float64(report.ElapsedNS) / 1e9)

@@ -186,7 +186,11 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 	}
 
 	dns.InitializeGlobalResolver(dns.ResolverOptions{PrimaryDomain: "example.com"})
-	dns.GetResolver().GetServerTierManager().SetOSServers(nil)
+	tiers := dns.GetResolver().GetServerTierManager()
+	if tiers == nil {
+		t.Fatal("initialized resolver has no server tier manager")
+	}
+	tiers.SetOSServers(nil)
 
 	SetDomainSitePreferenceWithMatchedIP("EXAMPLE.COM", "Site-A", "192.0.2.55")
 	if got := GetDomainSite("example.com"); got != "Site-A" {

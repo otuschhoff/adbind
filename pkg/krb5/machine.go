@@ -20,7 +20,7 @@ type MachineSecurityContext interface {
 // cache. Operations supply their own contexts; Shutdown owns the final drain.
 func NewMachineService(backend credentialbackend.Kind, cfg Config, kdcOverride string) (*Service, error) {
 	if err := credentialbackend.RequireAvailable(backend); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create machine credential service: %w", err)
 	}
 	if cfg.Keytab == "" || cfg.Principal == "" {
 		return nil, errors.New("keytab machine credentials require a keytab and principal")
@@ -46,7 +46,7 @@ func (s *Service) ValidateMachineConfig(cfg Config, kdcOverride string) error {
 // Unsupported backends are rejected before any credentials are acquired.
 func NewMachineContextService(ctx context.Context, backend credentialbackend.Kind, cfg Config, kdcOverride string) (*Service, error) {
 	if err := credentialbackend.RequireAvailable(backend); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create operation-scoped machine credential service: %w", err)
 	}
 	if cfg.Keytab == "" || cfg.Principal == "" {
 		return nil, errors.New("keytab machine credentials require a keytab and principal")

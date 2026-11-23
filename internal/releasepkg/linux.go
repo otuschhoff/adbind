@@ -11,13 +11,16 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 )
 
-var (
-	linuxArtifacts = []string{"adbind", "adctl", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
-	linuxDocuments = []string{
+func linuxArtifacts() []string {
+	return []string{"adbind", "adctl", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
+}
+
+func linuxDocuments() []string {
+	return []string{
 		"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md",
 		"REFACTORING.md", "LINUX_QUERY_PROTOCOL_DESIGN.md", QuerySupportFile, "linux-proxy.yaml.example", "deploy/adbind-shared.service",
 	}
-)
+}
 
 const linuxPackageReadme = `adbind Linux release
 
@@ -95,6 +98,10 @@ func verifyLinuxExecutable(body []byte, name, version, target string) error {
 	if info.Path != "github.com/otuschhoff/adbind/cmd/"+name {
 		return fmt.Errorf("%s does not contain the expected command", name)
 	}
+	return verifyELFLinkedVersion(image, version)
+}
+
+func verifyELFLinkedVersion(image *elf.File, version string) error {
 	symbols, err := image.Symbols()
 	if err != nil {
 		return fmt.Errorf("linked version symbols unavailable: %w", err)
@@ -120,28 +127,33 @@ func verifyLinuxExecutable(body []byte, name, version, target string) error {
 		if length != uint64(len(version)) {
 			break
 		}
-		for _, section := range image.Sections {
-			if address < section.Addr || address-section.Addr > section.Size {
-				continue
-			}
-			data, err := section.Data()
-			if err != nil {
-				return fmt.Errorf("read linked ELF version string: %w", err)
-			}
-			offset := address - section.Addr
-			if offset <= uint64(len(data)) && length <= uint64(len(data))-offset &&
-				string(data[offset:offset+length]) == version {
-				return nil
-			}
+		return verifyELFVersionString(image.Sections, address, version)
+	}
+	return errors.New("linked main.version does not match requested release version")
+}
+
+func verifyELFVersionString(sections []*elf.Section, address uint64, version string) error {
+	length := uint64(len(version))
+	for _, section := range sections {
+		if address < section.Addr || address-section.Addr > section.Size {
+			continue
 		}
-		break
+		data, err := section.Data()
+		if err != nil {
+			return fmt.Errorf("read linked ELF version string: %w", err)
+		}
+		offset := address - section.Addr
+		if offset <= uint64(len(data)) && length <= uint64(len(data))-offset &&
+			string(data[offset:offset+length]) == version {
+			return nil
+		}
 	}
 	return errors.New("linked main.version does not match requested release version")
 }
 
 func linuxOperatorFiles(source *os.Root) (map[string][]byte, error) {
 	files := map[string][]byte{"README.txt": []byte(linuxPackageReadme)}
-	for _, name := range linuxDocuments {
+	for _, name := range linuxDocuments() {
 		body, err := read(source, name, maxOperatorBytes)
 		if err != nil {
 			return nil, err
@@ -182,7 +194,7 @@ func CollectLinux(sourceDir, artifactDir, version, target string) (map[string][]
 	if err := ValidateTarget(target); err != nil || target == "windows-amd64" {
 		return nil, errors.New("collection requires linux-amd64 or linux-arm64")
 	}
-	files, err := collectArtifacts(artifactDir, linuxArtifacts, version, "", func(body []byte, name, version string) error {
+	files, err := collectArtifacts(artifactDir, linuxArtifacts(), version, "", func(body []byte, name, version string) error {
 		return verifyLinuxExecutable(body, name, version, target)
 	})
 	if err != nil {

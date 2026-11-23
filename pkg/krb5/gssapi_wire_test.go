@@ -76,21 +76,9 @@ type serverSealedReader struct {
 
 func (r *serverSealedReader) Read(p []byte) (int, error) {
 	if len(r.pending) == 0 {
-		var header [4]byte
-		if _, err := io.ReadFull(r.raw, header[:]); err != nil {
+		plaintext, err := r.readRecord()
+		if err != nil {
 			return 0, err
-		}
-		length := binary.BigEndian.Uint32(header[:])
-		if length <= 60 || length > 128 {
-			return 0, fmt.Errorf("client exceeded negotiated send record limit: %d", length)
-		}
-		token := make([]byte, length)
-		if _, err := io.ReadFull(r.raw, token); err != nil {
-			return 0, err
-		}
-		plaintext, confidential, err := r.context.Unwrap(token)
-		if err != nil || !confidential {
-			return 0, fmt.Errorf("client did not seal: %w", err)
 		}
 		r.pending = plaintext
 		r.records++
@@ -98,6 +86,26 @@ func (r *serverSealedReader) Read(p []byte) (int, error) {
 	n := copy(p, r.pending)
 	r.pending = r.pending[n:]
 	return n, nil
+}
+
+func (r *serverSealedReader) readRecord() ([]byte, error) {
+	var header [4]byte
+	if _, err := io.ReadFull(r.raw, header[:]); err != nil {
+		return nil, err
+	}
+	length := binary.BigEndian.Uint32(header[:])
+	if length <= 60 || length > 128 {
+		return nil, fmt.Errorf("client exceeded negotiated send record limit: %d", length)
+	}
+	token := make([]byte, length)
+	if _, err := io.ReadFull(r.raw, token); err != nil {
+		return nil, err
+	}
+	plaintext, confidential, err := r.context.Unwrap(token)
+	if err != nil || !confidential {
+		return nil, fmt.Errorf("client did not seal: %w", err)
+	}
+	return plaintext, nil
 }
 
 func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {

@@ -6,9 +6,9 @@ import (
 )
 
 func artifactOwner(os.FileInfo) (int, int, error) {
-	return 0, 0, errors.New("Linux artifact ownership is unavailable on Windows")
+	return 0, 0, errors.New("artifact ownership is unavailable on Windows")
 }
 
 func preserveArtifactOwner(*os.File, string) error {
-	return errors.New("Linux artifact ownership is unavailable on Windows")
+	return errors.New("artifact ownership is unavailable on Windows")
 }

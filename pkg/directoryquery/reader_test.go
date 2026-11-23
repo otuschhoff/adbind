@@ -61,11 +61,12 @@ func TestSourceMetadataAndExactNamingContext(t *testing.T) {
 				entry.GetEqualFoldAttributeValues("uSNChanged")[0] = ""
 			}
 			id, err := ValidateEntry(entry, actualBase, profile)
-			if mode == "valid" {
+			switch mode {
+			case "valid":
 				if err != nil || id.DN == "" || id.GUID != "30313233343536373839616263646566" || id.USN != "1" {
 					t.Fatal(id, err)
 				}
-			} else {
+			default:
 				want := ldapattr.ErrInvalidMapping
 				if mode == "missing-usn" {
 					want = ldapattr.ErrMissingMapping

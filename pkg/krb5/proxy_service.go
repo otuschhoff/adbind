@@ -51,7 +51,7 @@ func StartProxyEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits
 		return nil, errors.New("enabled Kerberos endpoint and forwarder are required")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start Kerberos proxy endpoint: %w", err)
 	}
 	endpoint.AllowedClients = slices.Clone(endpoint.AllowedClients)
 	s := &ProxyService{forward: forward, endpoint: &endpoint, failed: make(chan error, 1), work: netutil.NewWork(limits)}
@@ -62,10 +62,11 @@ func StartProxyEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits
 		return nil, err
 	}
 	lc := net.ListenConfig{}
-	if endpoint.Transport == "udp" {
+	switch endpoint.Transport {
+	case "udp":
 		packet, err := lc.ListenPacket(ctx, endpoint.Network(), endpoint.Address.String())
 		if err != nil {
-			return fail(err)
+			return fail(fmt.Errorf("listen for Kerberos proxy datagrams: %w", err))
 		}
 		udp, ok := packet.(*net.UDPConn)
 		if !ok {
@@ -74,10 +75,10 @@ func StartProxyEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits
 		s.udpConn = udp
 		s.wg.Add(1)
 		go s.serveUDP()
-	} else {
+	default:
 		tcp, err := lc.Listen(ctx, endpoint.Network(), endpoint.Address.String())
 		if err != nil {
-			return fail(err)
+			return fail(fmt.Errorf("listen for Kerberos proxy streams: %w", err))
 		}
 		s.tcpLn = tcp
 		s.wg.Add(1)

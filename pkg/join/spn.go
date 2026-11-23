@@ -82,7 +82,7 @@ type DeleteSPNResult struct {
 // ListSPNs returns machine service principals from the joined host's keytab.
 func ListSPNs(ctx context.Context, opts ListSPNOptions) (*ListSPNResult, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list machine SPNs: %w", err)
 	}
 
 	resolved, err := resolveJoinedHostConfig(opts.ConfigPath, opts.KeytabPath)
@@ -107,7 +107,7 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start machine SPN removal: %w", err)
 	}
 
 	spnValue := strings.TrimSpace(opts.SPN)
@@ -237,7 +237,7 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start machine SPN addition: %w", err)
 	}
 
 	spnValue := strings.TrimSpace(opts.SPN)

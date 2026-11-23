@@ -104,7 +104,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
+		return nil, fmt.Errorf("start domain join: %w", ctxErr)
 	}
 	verbosef(opts.Verbose, "starting join")
 
@@ -385,7 +385,7 @@ func resolveOptions(opts Options) (*resolvedOptions, error) {
 
 func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
+		return nil, fmt.Errorf("resolve join options: %w", ctxErr)
 	}
 	domain := normalizeDomain(opts.Domain)
 	hostname, err := hostnameFunc()
@@ -409,20 +409,9 @@ func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions,
 		return nil, err
 	}
 
-	if domain == "" {
-		domain = detectDomainFromHostname(hostname)
-	}
-	if domain == "" {
-		domain = detectDomainFromReverseDNSContext(ctx)
-	}
-	if cancelErr := ctx.Err(); cancelErr != nil {
-		return nil, cancelErr
-	}
-	if domain == "" {
-		return nil, fmt.Errorf("could not determine Active Directory domain from host name or reverse DNS")
-	}
-	if domainErr := validateHostname(domain); domainErr != nil {
-		return nil, fmt.Errorf("AD DNS domain: %w", domainErr)
+	domain, err = resolveJoinDomain(ctx, hostname, domain)
+	if err != nil {
+		return nil, err
 	}
 	if opts.LDAPServer != "" {
 		if _, _, urlErr := normalizeLDAPURL(opts.LDAPServer); urlErr != nil {
@@ -490,6 +479,25 @@ func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions,
 		KeytabPrincipals:  buildKeytabPrincipals(computerShort, fqdn),
 		Verbose:           opts.Verbose,
 	}, nil
+}
+
+func resolveJoinDomain(ctx context.Context, hostname, domain string) (string, error) {
+	if domain == "" {
+		domain = detectDomainFromHostname(hostname)
+	}
+	if domain == "" {
+		domain = detectDomainFromReverseDNSContext(ctx)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("discover join domain: %w", err)
+	}
+	if domain == "" {
+		return "", fmt.Errorf("could not determine Active Directory domain from host name or reverse DNS")
+	}
+	if err := validateHostname(domain); err != nil {
+		return "", fmt.Errorf("AD DNS domain: %w", err)
+	}
+	return domain, nil
 }
 
 func chooseLDAPServer(domain string, configured string) (string, string, error) {

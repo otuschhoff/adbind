@@ -80,7 +80,7 @@ func TestNativeTokenProtectedMachineSessionFencesRetirement(t *testing.T) {
 		if base == "CN=alice,"+nativeMemberBase && retire.Load() {
 			d.retireLDAPCandidate(ldapClientCandidate{fqdn: client.ServerHost(), client: client})
 		}
-		return ldaptest.Search(packet, nativeTokenEntry("513", "S-1-5-21-5-7-6-2001", "S-1-5-21-3-6-5-2002"))
+		return ldaptest.Search(packet, nativeTokenEntry("S-1-5-21-5-7-6-2001", "S-1-5-21-3-6-5-2002"))
 	})
 	client, err = ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
 		Server: server.URL, Dialer: server, Trust: server.Trust, Isolated: true, ProxySearch: true,

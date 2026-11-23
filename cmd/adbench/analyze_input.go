@@ -69,20 +69,8 @@ func checkJSON(decoder *json.Decoder, depth int) error {
 	}
 	switch delim {
 	case '{':
-		keys := make(map[string]bool)
-		for decoder.More() {
-			value, err := decoder.Token()
-			if err != nil {
-				return fmt.Errorf("read evidence JSON object key: %w", err)
-			}
-			key, ok := value.(string)
-			if !ok || keys[key] {
-				return errors.New("duplicate or invalid JSON key")
-			}
-			keys[key] = true
-			if checkJSONErr := checkJSON(decoder, depth+1); checkJSONErr != nil {
-				return checkJSONErr
-			}
+		if err := checkJSONObject(decoder, depth); err != nil {
+			return err
 		}
 	case '[':
 		for decoder.More() {
@@ -95,6 +83,25 @@ func checkJSON(decoder *json.Decoder, depth int) error {
 	}
 	if _, err := decoder.Token(); err != nil {
 		return fmt.Errorf("read evidence JSON closing delimiter: %w", err)
+	}
+	return nil
+}
+
+func checkJSONObject(decoder *json.Decoder, depth int) error {
+	keys := make(map[string]bool)
+	for decoder.More() {
+		value, err := decoder.Token()
+		if err != nil {
+			return fmt.Errorf("read evidence JSON object key: %w", err)
+		}
+		key, ok := value.(string)
+		if !ok || keys[key] {
+			return errors.New("duplicate or invalid JSON key")
+		}
+		keys[key] = true
+		if err := checkJSON(decoder, depth+1); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -150,15 +157,7 @@ func parseLimits(body []byte) (evidenceLimits, error) {
 	if err != nil {
 		return limits, err
 	}
-	if limits.Schema != "adbind-daemon-limits-v1" ||
-		(limits.Platform != "linux" && limits.Platform != "windows") ||
-		limits.MinDurationNS <= 0 || limits.MaxSampleGapNS <= 0 ||
-		limits.MaxRSSBytes == 0 || limits.MaxHeapBytes == 0 || !finiteNonnegative(limits.MaxCPU) || limits.MaxCPU == 0 ||
-		limits.MaxGoroutines <= 0 || limits.MaxConnections <= 0 || limits.MaxWorkers <= 0 ||
-		limits.MaxReservedBytes <= 0 || limits.MaxRetired < 0 || limits.MaxRecoveryNS <= 0 ||
-		limits.MaxFDs < 0 || (limits.Platform == "linux" && (limits.MaxFDs == 0 || limits.MaxHandles != 0)) ||
-		(limits.Platform == "windows" && (limits.MaxHandles == 0 || limits.MaxFDs != 0)) ||
-		len(limits.Services) == 0 || len(limits.Services) > 3 {
+	if !limits.valid() {
 		return limits, errors.New("invalid explicit daemon evidence limits")
 	}
 	var services map[string]json.RawMessage
@@ -174,6 +173,25 @@ func parseLimits(body []byte) (evidenceLimits, error) {
 		}
 	}
 	return limits, nil
+}
+
+func (limits evidenceLimits) valid() bool {
+	if limits.Schema != "adbind-daemon-limits-v1" ||
+		limits.MinDurationNS <= 0 || limits.MaxSampleGapNS <= 0 ||
+		limits.MaxRSSBytes == 0 || limits.MaxHeapBytes == 0 || !finiteNonnegative(limits.MaxCPU) || limits.MaxCPU == 0 ||
+		limits.MaxGoroutines <= 0 || limits.MaxConnections <= 0 || limits.MaxWorkers <= 0 ||
+		limits.MaxReservedBytes <= 0 || limits.MaxRetired < 0 || limits.MaxRecoveryNS <= 0 ||
+		len(limits.Services) == 0 || len(limits.Services) > 3 {
+		return false
+	}
+	switch limits.Platform {
+	case "linux":
+		return limits.MaxFDs > 0 && limits.MaxHandles == 0
+	case "windows":
+		return limits.MaxFDs == 0 && limits.MaxHandles != 0
+	default:
+		return false
+	}
 }
 
 func finiteNonnegative(value float64) bool {
@@ -206,56 +224,78 @@ func parseSample(body []byte, limits evidenceLimits) (evidenceSample, error) {
 		"queue_depth", "rejected_connections", "rejected_work", "stopped"); err != nil {
 		return sample, err
 	}
+	if !sample.valid(limits.Platform) {
+		return sample, errors.New("invalid daemon evidence sample")
+	}
+	return sample, checkSampleRequests(sample, observation["requests"], limits)
+}
+
+func (sample evidenceSample) valid(platform string) bool {
 	status := sample.Observation
 	process, admission := status.Process, status.Admission
 	if sample.Schema != "adbind-daemon-sample-v1" || len(sample.Instance) < 1 || len(sample.Instance) > 128 ||
 		sample.ElapsedNS < 0 || process.RSSBytes == 0 || process.HeapBytes == 0 || process.Goroutines <= 0 ||
-		process.FDs < 0 || (limits.Platform == "linux" && process.FDs == 0) ||
-		(limits.Platform == "windows" && process.Handles == 0) ||
-		(limits.Platform == "linux" && process.Handles != 0) || (limits.Platform == "windows" && process.FDs != 0) ||
 		!finiteNonnegative(process.UserCPUSeconds) || !finiteNonnegative(process.SystemCPUSeconds) ||
 		admission.Connections < 0 || admission.Workers < 0 || admission.ReservedBytes < 0 || admission.QueueDepth < 0 ||
 		status.Retired < 0 || len(status.Requests) > 3 {
-		return sample, errors.New("invalid daemon evidence sample")
+		return false
 	}
+	switch platform {
+	case "linux":
+		return process.FDs > 0 && process.Handles == 0
+	case "windows":
+		return process.FDs == 0 && process.Handles != 0
+	default:
+		return process.FDs >= 0
+	}
+}
+
+func checkSampleRequests(sample evidenceSample, raw json.RawMessage, limits evidenceLimits) error {
 	var requests []json.RawMessage
-	if err := json.Unmarshal(observation["requests"], &requests); err != nil {
-		return sample, errors.New("invalid request evidence")
+	if err := json.Unmarshal(raw, &requests); err != nil {
+		return errors.New("invalid request evidence")
 	}
 	seen := make(map[string]bool)
-	for index, request := range status.Requests {
+	for index, request := range sample.Observation.Requests {
 		fields, err := requiredFields(requests[index], "service", "count", "errors", "timeouts", "canceled", "total_ns", "latency_buckets")
 		if err != nil {
-			return sample, err
+			return err
 		}
 		var buckets []json.RawMessage
 		if err := json.Unmarshal(fields["latency_buckets"], &buckets); err != nil || len(buckets) != 6 {
-			return sample, errors.New("expected six non-cumulative latency buckets")
+			return errors.New("expected six non-cumulative latency buckets")
 		}
 		if !knownEvidenceService(request.Service) || seen[request.Service] ||
 			request.Errors > request.Count || request.Timeouts > request.Errors || request.Canceled > request.Errors {
-			return sample, errors.New("invalid or duplicate request series")
+			return errors.New("invalid or duplicate request series")
 		}
 		seen[request.Service] = true
-		var count uint64
-		for index, raw := range buckets {
-			if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-				return sample, errors.New("latency buckets must be explicit unsigned integers")
-			}
-			bucket := request.Latency[index]
-			if ^uint64(0)-count < bucket {
-				return sample, errors.New("latency histogram overflow")
-			}
-			count += bucket
-		}
-		if count != request.Count {
-			return sample, errors.New("latency histogram does not match request count")
+		if err := checkLatencyBuckets(buckets, request.Latency[:], request.Count); err != nil {
+			return err
 		}
 	}
 	for service := range limits.Services {
 		if !seen[service] {
-			return sample, fmt.Errorf("configured %s service has no request evidence", service)
+			return fmt.Errorf("configured %s service has no request evidence", service)
 		}
 	}
-	return sample, nil
+	return nil
+}
+
+func checkLatencyBuckets(rawBuckets []json.RawMessage, buckets []uint64, requests uint64) error {
+	var count uint64
+	for index, raw := range rawBuckets {
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return errors.New("latency buckets must be explicit unsigned integers")
+		}
+		bucket := buckets[index]
+		if ^uint64(0)-count < bucket {
+			return errors.New("latency histogram overflow")
+		}
+		count += bucket
+	}
+	if count != requests {
+		return errors.New("latency histogram does not match request count")
+	}
+	return nil
 }
