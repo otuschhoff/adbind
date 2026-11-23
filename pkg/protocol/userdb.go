@@ -58,21 +58,21 @@ error ExpectedMore()
 // including its treatment of null numeric selectors.
 type UserDBProfile struct{ id, clientABI, version string }
 
-var userDBProfiles = []UserDBProfile{
-	{"ubuntu2404-amd64", "amd64", "255.4-1ubuntu8.17"},
-	{"debian12-amd64", "amd64", "252.39-1~deb12u2"},
-	{"debian13-amd64", "amd64", "257.13-1~deb13u1"},
-	{"leap16-amd64", "amd64", "257.13-160000.4.1"},
-	{"fedora44-amd64", "amd64", "259.9-1.fc44"},
-	{"debian12-i386", "i386", "252.39-1~deb12u2"},
+// UserDBProfiles returns the registered profiles in a caller-owned slice.
+func UserDBProfiles() []UserDBProfile {
+	return []UserDBProfile{
+		{"ubuntu2404-amd64", "amd64", "255.4-1ubuntu8.17"},
+		{"debian12-amd64", "amd64", "252.39-1~deb12u2"},
+		{"debian13-amd64", "amd64", "257.13-1~deb13u1"},
+		{"leap16-amd64", "amd64", "257.13-160000.4.1"},
+		{"fedora44-amd64", "amd64", "259.9-1.fc44"},
+		{"debian12-i386", "i386", "252.39-1~deb12u2"},
+	}
 }
-
-// UserDBProfiles returns a copy of the registered systemd client profiles.
-func UserDBProfiles() []UserDBProfile { return append([]UserDBProfile(nil), userDBProfiles...) }
 
 // UserDBProfileByID selects a registered client build by exact ID.
 func UserDBProfileByID(id string) (UserDBProfile, error) {
-	for _, profile := range userDBProfiles {
+	for _, profile := range UserDBProfiles() {
 		if profile.id == id {
 			return profile, nil
 		}

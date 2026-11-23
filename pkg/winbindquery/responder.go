@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"strings"
 	"unicode/utf8"
@@ -182,6 +183,10 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 	if request.WBFlags & ^allowedFlags != 0 || request.Flags != 0 && command != "DSGETDCNAME" {
 		return nil, nil, queryError(identityquery.Unsupported, "unsupported public request flags")
 	}
+	return r.dispatch(ctx, command, request, enumeration)
+}
+
+func (r *Responder) dispatch(ctx context.Context, command string, request *protocol.NativeWinbindRequest, enumeration *identityquery.EnumerationSession) ([]byte, []byte, error) {
 	switch command {
 	case "WINS_BYNAME", "WINS_BYIP":
 		return r.winsQuery(ctx, command, request)
@@ -190,25 +195,8 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected enumeration selector or extra data")
 		}
 		return r.enumerate(ctx, command, request, enumeration)
-	case "INTERFACE_VERSION":
-		if len(request.Extra) != 0 {
-			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected version request data")
-		}
-		data := make([]byte, 4)
-		binary.LittleEndian.PutUint32(data, uint32(r.profile.InterfaceVersion()))
-		return data, nil, nil
-	case "INFO":
-		if len(request.Extra) != 0 {
-			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected info request data")
-		}
-		data := make([]byte, 1+fstringSize)
-		data[0] = '\\'
-		return data, nil, putString(data[1:], "adbind")
-	case "PING":
-		if len(request.Extra) != 0 {
-			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected ping request data")
-		}
-		return nil, nil, nil
+	case "INTERFACE_VERSION", "INFO", "PING":
+		return r.bootstrapReply(command, request.Extra)
 	case "GETPWNAM", "GETPWUID", "GETPWSID", "GETGRNAM", "GETGRGID", "GETGROUPS":
 		if len(request.Extra) != 0 {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected lookup extra data")
@@ -229,6 +217,44 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 	default:
 		return nil, nil, queryError(identityquery.Unsupported, "command is not a public native identity query")
 	}
+	return r.borrowIdentityReply(ctx, command, request)
+}
+
+func (r *Responder) bootstrapReply(command string, extra []byte) ([]byte, []byte, error) {
+	switch command {
+	case "INTERFACE_VERSION":
+		if len(extra) != 0 {
+			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected version request data")
+		}
+		return nativeVersionReply(r.profile.InterfaceVersion())
+	case "INFO":
+		if len(extra) != 0 {
+			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected info request data")
+		}
+		data := make([]byte, 1+fstringSize)
+		data[0] = '\\'
+		return data, nil, putString(data[1:], "adbind")
+	case "PING":
+		if len(extra) != 0 {
+			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected ping request data")
+		}
+		return nil, nil, nil
+	default:
+		return nil, nil, queryError(identityquery.Unsupported, "command is not a public native identity query")
+	}
+}
+
+func nativeVersionReply(version int) ([]byte, []byte, error) {
+	value := int64(version)
+	if value < 0 || value > math.MaxUint32 {
+		return nil, nil, queryError(identityquery.InvalidMapping, "interface version is outside the native uint32 range")
+	}
+	data := make([]byte, 4)
+	binary.LittleEndian.PutUint32(data, uint32(value))
+	return data, nil, nil
+}
+
+func (r *Responder) borrowIdentityReply(ctx context.Context, command string, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
 	var data, extra []byte
 	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
 		if service == nil {

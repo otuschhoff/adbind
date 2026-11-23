@@ -349,16 +349,8 @@ func (s *FileSink) openActive() error {
 	for {
 		line, readErr := reader.ReadSlice('\n')
 		if errors.Is(readErr, io.EOF) {
-			if len(line) > 0 {
-				if !strings.HasPrefix(strings.TrimSpace(string(line)), "{") {
-					return fail(errors.New("active log is not JSON-lines; explicitly migrate legacy logs"))
-				}
-				if truncateErr := file.Truncate(complete); truncateErr != nil {
-					return fail(truncateErr)
-				}
-				if syncErr := file.Sync(); syncErr != nil {
-					return fail(syncErr)
-				}
+			if err := discardPartialEvent(file, line, complete); err != nil {
+				return fail(err)
 			}
 			break
 		}
@@ -375,6 +367,22 @@ func (s *FileSink) openActive() error {
 		return fail(err)
 	}
 	s.file, s.size = file, complete
+	return nil
+}
+
+func discardPartialEvent(file *os.File, line []byte, complete int64) error {
+	if len(line) == 0 {
+		return nil
+	}
+	if !strings.HasPrefix(strings.TrimSpace(string(line)), "{") {
+		return errors.New("active log is not JSON-lines; explicitly migrate legacy logs")
+	}
+	if err := file.Truncate(complete); err != nil {
+		return fmt.Errorf("truncate partial active log event: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		return fmt.Errorf("sync truncated active log: %w", err)
+	}
 	return nil
 }
 

@@ -25,23 +25,23 @@ type SSSDProfile struct {
 	typedSIDName bool
 }
 
-var sssdProfiles = []SSSDProfile{
-	{"ubuntu2204-amd64", "amd64", "2.6.3", false, false},
-	{"ubuntu2404-amd64", "amd64", "2.9.4", true, true},
-	{"debian12-amd64", "amd64", "2.8.2", true, false},
-	{"debian13-amd64", "amd64", "2.10.1", true, true},
-	{"rocky9-amd64", "amd64", "2.9.8", true, true},
-	{"leap16-amd64", "amd64", "2.10.2", true, true},
-	{"fedora44-amd64", "amd64", "2.13.1", true, true},
-	{"debian12-i386", "i386", "2.8.2", true, false},
+// SSSDProfiles returns the registered profiles in a caller-owned slice.
+func SSSDProfiles() []SSSDProfile {
+	return []SSSDProfile{
+		{"ubuntu2204-amd64", "amd64", "2.6.3", false, false},
+		{"ubuntu2404-amd64", "amd64", "2.9.4", true, true},
+		{"debian12-amd64", "amd64", "2.8.2", true, false},
+		{"debian13-amd64", "amd64", "2.10.1", true, true},
+		{"rocky9-amd64", "amd64", "2.9.8", true, true},
+		{"leap16-amd64", "amd64", "2.10.2", true, true},
+		{"fedora44-amd64", "amd64", "2.13.1", true, true},
+		{"debian12-i386", "i386", "2.8.2", true, false},
+	}
 }
-
-// SSSDProfiles returns a copy of the registered NSS/idmap client profiles.
-func SSSDProfiles() []SSSDProfile { return append([]SSSDProfile(nil), sssdProfiles...) }
 
 // SSSDProfileByID selects a registered client build by exact ID.
 func SSSDProfileByID(id string) (SSSDProfile, error) {
-	for _, profile := range sssdProfiles {
+	for _, profile := range SSSDProfiles() {
 		if profile.id == id {
 			return profile, nil
 		}

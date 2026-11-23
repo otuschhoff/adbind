@@ -20,34 +20,33 @@ func confirmAuthenticationAdvance(before, after string, values []string) error {
 		return fail
 	}
 	current, err := strconv.ParseUint(after, 10, 64)
-	if err != nil || current <= old {
+	if err != nil || current <= old || !authenticationMetadataOnly(old, current, values) {
 		return fail
 	}
+	return nil
+}
+
+func authenticationMetadataOnly(old, current uint64, values []string) bool {
 	seen := make(map[string]bool)
 	var maximum uint64
 	total := 0
 	for _, value := range values {
 		total += len(value)
 		if len(value) > 16384 || total > 1048576 {
-			return fail
+			return false
 		}
 		name, local, err := parseReplicationMetadata(value)
 		name = strings.ToLower(name)
 		if err != nil || seen[name] || local > current {
-			return fail
+			return false
 		}
 		seen[name] = true
-		if local > maximum {
-			maximum = local
-		}
+		maximum = max(maximum, local)
 		if local > old && name != "lastlogontimestamp" {
-			return fail
+			return false
 		}
 	}
-	if maximum != current || !seen["lastlogontimestamp"] {
-		return fail
-	}
-	return nil
+	return maximum == current && seen["lastlogontimestamp"]
 }
 
 func parseReplicationMetadata(value string) (string, uint64, error) {
@@ -109,16 +108,23 @@ func parseReplicationMetadata(value string) (string, uint64, error) {
 	if !root || !closed || len(name) == 0 || len(name) > 128 || !decimalVersion(version) {
 		return "", 0, fail
 	}
-	for _, char := range name {
-		if char < 'A' || char > 'Z' && char < 'a' || char > 'z' {
-			if char != '-' && (char < '0' || char > '9') {
-				return "", 0, fail
-			}
-		}
+	if !validReplicationAttribute(name) {
+		return "", 0, fail
 	}
 	local, err := strconv.ParseUint(version, 10, 64)
 	if err != nil {
 		return "", 0, fail
 	}
 	return name, local, nil
+}
+
+func validReplicationAttribute(name string) bool {
+	for _, char := range name {
+		switch {
+		case char >= 'A' && char <= 'Z', char >= 'a' && char <= 'z', char >= '0' && char <= '9', char == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }

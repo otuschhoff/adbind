@@ -13,7 +13,9 @@ import (
 	"strings"
 )
 
-var deliveryTargets = []string{"windows-amd64", "linux-amd64", "linux-arm64"}
+func deliveryTargets() []string {
+	return []string{"windows-amd64", "linux-amd64", "linux-arm64"}
+}
 
 // DeliveryFiles is the exact publication/attestation allowlist. An empty target
 // selects the complete release; target groups retain the legacy raw amd64 files.
@@ -25,7 +27,7 @@ func DeliveryFiles(version, target string) ([]string, error) {
 	if target == "" || target == "linux-amd64" {
 		names = []string{"adbind", "adctl", "sbom.cdx.json"}
 	}
-	targets := deliveryTargets
+	targets := deliveryTargets()
 	if target != "" {
 		if err := ValidateTarget(target); err != nil {
 			return nil, err
@@ -69,51 +71,13 @@ func validateArchive(body []byte, version, target string, operator map[string][]
 	if err != nil {
 		return fmt.Errorf("open delivery archive: %w", err)
 	}
-	allowed := map[string]bool{"manifest.json": true, "SHA256SUMS": true}
-	for _, name := range archiveNames(target) {
-		allowed[name] = true
-	}
-	if _, ok := operator["LICENSE"]; ok {
-		allowed["LICENSE"] = true
-	}
-	if len(reader.File) != len(allowed) {
-		return errors.New("archive must contain exactly the required payload and metadata")
-	}
-	payload := make(map[string][]byte, len(allowed))
-	for _, entry := range reader.File {
-		_, duplicate := payload[entry.Name]
-		if !allowed[entry.Name] || duplicate || !entry.Mode().IsRegular() {
-			return fmt.Errorf("unexpected, duplicate or nonregular archive entry %s", entry.Name)
-		}
-		content, readErr := readArchiveEntry(entry)
-		if readErr != nil {
-			return readErr
-		}
-		payload[entry.Name] = content
-	}
-	for name, want := range operator {
-		if !bytes.Equal(payload[name], want) {
-			return fmt.Errorf("archive operator document %s differs from canonical source", name)
-		}
+	payload, err := readDeliveryZIP(reader, target, operator)
+	if err != nil {
+		return err
 	}
 	for _, command := range []string{"adbind", "adctl"} {
-		name := command
-		if target == "windows-amd64" {
-			name += ".exe"
-		}
-		if verifyErr := verify(payload[name], name, version); verifyErr != nil {
-			return verifyErr
-		}
-		inventory := payload["sbom."+command+".cdx.json"]
-		canonical, canonicalErr := canonicalSBOM(inventory)
-		if canonicalErr != nil {
-			return canonicalErr
-		}
-		if !bytes.Equal(inventory, canonical) {
-			return fmt.Errorf("%s inventory is not canonical", name)
-		}
-		if inventoryErr := verifyInventory(inventory, payload[name], name, version); inventoryErr != nil {
-			return fmt.Errorf("%s inventory: %w", name, inventoryErr)
+		if commandErr := validateArchivedCommand(payload, command, target, version, verify); commandErr != nil {
+			return commandErr
 		}
 	}
 	delete(payload, "manifest.json")
@@ -126,6 +90,59 @@ func validateArchive(body []byte, version, target string, operator map[string][]
 	// timestamp, rather than accepting a self-consistent but noncanonical ZIP.
 	if !bytes.Equal(body, canonical) {
 		return errors.New("archive checksum, manifest or reproducibility mismatch")
+	}
+	return nil
+}
+
+func readDeliveryZIP(reader *zip.Reader, target string, operator map[string][]byte) (map[string][]byte, error) {
+	allowed := map[string]bool{"manifest.json": true, "SHA256SUMS": true}
+	for _, name := range archiveNames(target) {
+		allowed[name] = true
+	}
+	if _, ok := operator["LICENSE"]; ok {
+		allowed["LICENSE"] = true
+	}
+	if len(reader.File) != len(allowed) {
+		return nil, errors.New("archive must contain exactly the required payload and metadata")
+	}
+	payload := make(map[string][]byte, len(allowed))
+	for _, entry := range reader.File {
+		_, duplicate := payload[entry.Name]
+		if !allowed[entry.Name] || duplicate || !entry.Mode().IsRegular() {
+			return nil, fmt.Errorf("unexpected, duplicate or nonregular archive entry %s", entry.Name)
+		}
+		content, readErr := readArchiveEntry(entry)
+		if readErr != nil {
+			return nil, readErr
+		}
+		payload[entry.Name] = content
+	}
+	for name, want := range operator {
+		if !bytes.Equal(payload[name], want) {
+			return nil, fmt.Errorf("archive operator document %s differs from canonical source", name)
+		}
+	}
+	return payload, nil
+}
+
+func validateArchivedCommand(payload map[string][]byte, command, target, version string, verify func([]byte, string, string) error) error {
+	name := command
+	if target == "windows-amd64" {
+		name += ".exe"
+	}
+	if err := verify(payload[name], name, version); err != nil {
+		return err
+	}
+	inventory := payload["sbom."+command+".cdx.json"]
+	canonical, err := canonicalSBOM(inventory)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(inventory, canonical) {
+		return fmt.Errorf("%s inventory is not canonical", name)
+	}
+	if err := verifyInventory(inventory, payload[name], name, version); err != nil {
+		return fmt.Errorf("%s inventory: %w", name, err)
 	}
 	return nil
 }
@@ -196,27 +213,7 @@ func checksumArtifacts(root *os.Root, names []string, sourceDir, version string)
 		case "sbom.cdx.json":
 			err = verifyModuleInventory(body)
 		default:
-			err = fmt.Errorf("unexpected release payload %s", name)
-			for _, target := range deliveryTargets {
-				if name != "adbind-"+version+"-"+target+".zip" {
-					continue
-				}
-				operator := linux
-				verify := func(body []byte, name, version string) error {
-					if verifyErr := verifyLinuxExecutable(body, name, version, target); verifyErr != nil {
-						return verifyErr
-					}
-					if target == "linux-amd64" && sha256.Sum256(body) != rawHashes[name] {
-						return fmt.Errorf("%s differs from the raw Linux amd64 executable", name)
-					}
-					return nil
-				}
-				if target == "windows-amd64" {
-					operator, verify = windows, verifyExecutable
-				}
-				err = validateArchive(body, version, target, operator, verify)
-				break
-			}
+			err = validateDeliveryZIP(body, name, version, windows, linux, rawHashes)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("delivery %s: %w", name, err)
@@ -224,6 +221,28 @@ func checksumArtifacts(root *os.Root, names []string, sourceDir, version string)
 		appendChecksum(&sums, name, digestHex(body))
 	}
 	return []byte(sums.String()), nil
+}
+
+func validateDeliveryZIP(body []byte, name, version string, windows, linux map[string][]byte, rawHashes map[string][sha256.Size]byte) error {
+	for _, target := range deliveryTargets() {
+		if name != "adbind-"+version+"-"+target+".zip" {
+			continue
+		}
+		if target == "windows-amd64" {
+			return validateArchive(body, version, target, windows, verifyExecutable)
+		}
+		verify := func(body []byte, name, version string) error {
+			if err := verifyLinuxExecutable(body, name, version, target); err != nil {
+				return err
+			}
+			if target == "linux-amd64" && sha256.Sum256(body) != rawHashes[name] {
+				return fmt.Errorf("%s differs from the raw Linux amd64 executable", name)
+			}
+			return nil
+		}
+		return validateArchive(body, version, target, linux, verify)
+	}
+	return fmt.Errorf("unexpected release payload %s", name)
 }
 
 func verifyModuleInventory(body []byte) error {

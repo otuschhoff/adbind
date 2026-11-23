@@ -491,38 +491,8 @@ func (w *sinkWorker) run(ctx context.Context) {
 		w.health.QueueBytes -= int64(len(record.Line))
 		lost := w.health.Dropped - w.health.LossReported
 		w.mu.Unlock()
-		var err error
-		if lost > 0 {
-			summary, encodeErr := EncodeEvent(Event{
-				ID: EventLoss, Severity: SevWarn, Component: "logging", Endpoint: w.spec.Name,
-				Instance: w.dispatcher.opts.Instance, Generation: w.dispatcher.generation.Load(), Dropped: lost, Message: "logging events lost",
-			})
-			if encodeErr != nil {
-				err = encodeErr
-			} else {
-				err = w.write(ctx, summary)
-			}
-			if err == nil {
-				w.mu.Lock()
-				w.health.LossReported += lost
-				w.mu.Unlock()
-			}
-		}
-		if err == nil {
-			err = w.write(ctx, record)
-		}
-		w.mu.Lock()
-		if err != nil {
-			w.health.Failures++
-			w.health.Dropped++
-			w.health.State, w.health.LastErrorCode = "degraded", sinkErrorCode(err)
-		} else {
-			w.health.Written++
-			if w.health.Dropped == w.health.LossReported {
-				w.health.State, w.health.LastErrorCode = "healthy", ""
-			}
-		}
-		w.mu.Unlock()
+		err := w.deliver(ctx, record, lost)
+		w.recordDelivery(err)
 		if err != nil {
 			w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", Endpoint: w.spec.Name, ErrorCode: sinkErrorCode(err)})
 			timer := time.NewTimer(backoff)
@@ -536,5 +506,40 @@ func (w *sinkWorker) run(ctx context.Context) {
 		} else {
 			backoff = w.dispatcher.opts.RetryMin
 		}
+	}
+}
+
+func (w *sinkWorker) deliver(ctx context.Context, record Record, lost uint64) error {
+	if lost == 0 {
+		return w.write(ctx, record)
+	}
+	summary, err := EncodeEvent(Event{
+		ID: EventLoss, Severity: SevWarn, Component: "logging", Endpoint: w.spec.Name,
+		Instance: w.dispatcher.opts.Instance, Generation: w.dispatcher.generation.Load(), Dropped: lost, Message: "logging events lost",
+	})
+	if err != nil {
+		return err
+	}
+	if err := w.write(ctx, summary); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	w.health.LossReported += lost
+	w.mu.Unlock()
+	return w.write(ctx, record)
+}
+
+func (w *sinkWorker) recordDelivery(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err != nil {
+		w.health.Failures++
+		w.health.Dropped++
+		w.health.State, w.health.LastErrorCode = "degraded", sinkErrorCode(err)
+		return
+	}
+	w.health.Written++
+	if w.health.Dropped == w.health.LossReported {
+		w.health.State, w.health.LastErrorCode = "healthy", ""
 	}
 }

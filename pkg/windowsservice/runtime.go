@@ -67,6 +67,11 @@ type runtimeOwner struct {
 	failure  error
 }
 
+type preparedEngine struct {
+	engine Engine
+	err    error
+}
+
 func (r *runtimeOwner) diagnostic(code string) {
 	logger := r.opts.Logger
 	if logger == nil {
@@ -131,21 +136,10 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 	if err != nil {
 		return err
 	}
-	type prepared struct {
-		engine Engine
-		err    error
-	}
-	started := make(chan prepared, 1)
-	go func() {
-		engine, createEngineErr := factory(ctx)
-		if engine == nil && createEngineErr == nil {
-			createEngineErr = errors.New("engine factory returned no owner")
-		}
-		started <- prepared{engine, createEngineErr}
-	}()
+	started := startEngine(ctx, factory)
 	startTimer := time.NewTimer(opts.StartTimeout)
 	defer startTimer.Stop()
-	var result prepared
+	var result preparedEngine
 	select {
 	case result = <-started:
 		err = result.err
@@ -156,29 +150,46 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 	}
 	if err != nil && result.engine == nil {
 		cancel()
-		// Keep state/control ownership until a late factory has relinquished
-		// its resources; never permit a duplicate to overlap surviving work.
 		if result.err != nil {
 			return errors.Join(err, resources.Close())
 		}
-		go func() {
-			late := <-started
-			if late.engine != nil {
-				drain, stop := context.WithTimeout(context.WithoutCancel(ctx), opts.ShutdownTimeout)
-				defer stop()
-				if closeEngineErr := late.engine.Close(drain); closeEngineErr != nil {
-					r.diagnostic("late_start_drain_failed")
-					return
-				}
-			}
-			if closeResourcesErr := resources.Close(); closeResourcesErr != nil {
-				r.diagnostic("late_start_release_failed")
-			}
-		}()
+		go r.drainLateStart(ctx, started, resources.Close)
 		return err
 	}
+	return r.serveEngine(ctx, result.engine, err, publish, resources.Close)
+}
+
+func startEngine(ctx context.Context, factory Factory) <-chan preparedEngine {
+	started := make(chan preparedEngine, 1)
+	go func() {
+		engine, err := factory(ctx)
+		if engine == nil && err == nil {
+			err = errors.New("engine factory returned no owner")
+		}
+		started <- preparedEngine{engine: engine, err: err}
+	}()
+	return started
+}
+
+// Keep platform ownership until the late factory relinquishes its resources.
+func (r *runtimeOwner) drainLateStart(ctx context.Context, started <-chan preparedEngine, release func() error) {
+	late := <-started
+	if late.engine != nil {
+		drain, stop := context.WithTimeout(context.WithoutCancel(ctx), r.opts.ShutdownTimeout)
+		defer stop()
+		if err := late.engine.Close(drain); err != nil {
+			r.diagnostic("late_start_drain_failed")
+			return
+		}
+	}
+	if err := release(); err != nil {
+		r.diagnostic("late_start_release_failed")
+	}
+}
+
+func (r *runtimeOwner) serveEngine(ctx context.Context, engine Engine, err error, publish func(string), release func() error) error {
 	r.mu.Lock()
-	r.engine = result.engine
+	r.engine = engine
 	r.mu.Unlock()
 	if err == nil {
 		err = ctx.Err()
@@ -187,7 +198,7 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 		publish("running")
 		select {
 		case <-ctx.Done():
-		case terminal, ok := <-result.engine.Done():
+		case terminal, ok := <-engine.Done():
 			switch {
 			case ctx.Err() != nil:
 				err = nil
@@ -199,17 +210,17 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 		}
 	}
 	publish("stopping")
-	cancel()
+	r.cancel()
 	r.mu.Lock()
 	err = errors.Join(err, r.failure)
 	r.mu.Unlock()
-	drain, stop := context.WithTimeout(context.Background(), opts.ShutdownTimeout)
+	drain, stop := context.WithTimeout(context.Background(), r.opts.ShutdownTimeout)
 	defer stop()
 	closed := make(chan error, 1)
 	go func() {
-		closeErr := result.engine.Close(drain)
+		closeErr := engine.Close(drain)
 		if closeErr == nil {
-			closeErr = resources.Close()
+			closeErr = release()
 			publish("stopped")
 		} else {
 			r.diagnostic("engine_drain_failed")

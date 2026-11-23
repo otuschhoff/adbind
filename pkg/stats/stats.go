@@ -20,45 +20,44 @@ const (
 	ldapObjPrefix = "ldap:obj:v2:"
 )
 
-var (
-	dnsRequests  atomic.Uint64
-	krbRequests  atomic.Uint64
-	ldapRequests atomic.Uint64
+type protocolTotals struct {
+	requests atomic.Uint64
+	hits     atomic.Uint64
+	misses   atomic.Uint64
+}
 
-	dnsCacheHits    atomic.Uint64
-	dnsCacheMisses  atomic.Uint64
-	krbCacheHits    atomic.Uint64
-	krbCacheMisses  atomic.Uint64
-	ldapCacheHits   atomic.Uint64
-	ldapCacheMisses atomic.Uint64
-)
+// These counters accumulate for the lifetime of the process, independent of
+// the lifetime of any individual periodic logger.
+var totals struct {
+	dns, kerberos, ldap protocolTotals
+}
 
 // IncDNS counts one DNS request for periodic rate reporting.
-func IncDNS() { dnsRequests.Add(1) }
+func IncDNS() { totals.dns.requests.Add(1) }
 
 // IncKRB counts one Kerberos request for periodic rate reporting.
-func IncKRB() { krbRequests.Add(1) }
+func IncKRB() { totals.kerberos.requests.Add(1) }
 
 // IncLDAP counts one LDAP request for periodic rate reporting.
-func IncLDAP() { ldapRequests.Add(1) }
+func IncLDAP() { totals.ldap.requests.Add(1) }
 
 // IncDNSCacheHit records one DNS hit without changing the request total.
-func IncDNSCacheHit() { dnsCacheHits.Add(1) }
+func IncDNSCacheHit() { totals.dns.hits.Add(1) }
 
 // IncDNSCacheMiss records one DNS miss without changing the request total.
-func IncDNSCacheMiss() { dnsCacheMisses.Add(1) }
+func IncDNSCacheMiss() { totals.dns.misses.Add(1) }
 
 // IncKRBCacheHit records one Kerberos hit without changing the request total.
-func IncKRBCacheHit() { krbCacheHits.Add(1) }
+func IncKRBCacheHit() { totals.kerberos.hits.Add(1) }
 
 // IncKRBCacheMiss records one Kerberos miss without changing the request total.
-func IncKRBCacheMiss() { krbCacheMisses.Add(1) }
+func IncKRBCacheMiss() { totals.kerberos.misses.Add(1) }
 
 // IncLDAPCacheHit records one LDAP hit without changing the request total.
-func IncLDAPCacheHit() { ldapCacheHits.Add(1) }
+func IncLDAPCacheHit() { totals.ldap.hits.Add(1) }
 
 // IncLDAPCacheMiss records one LDAP miss without changing the request total.
-func IncLDAPCacheMiss() { ldapCacheMisses.Add(1) }
+func IncLDAPCacheMiss() { totals.ldap.misses.Add(1) }
 
 // StartPeriodicStatsLogger logs request rates and cache statistics once a
 // minute, blocking until stop signals.
@@ -90,9 +89,9 @@ func StartPeriodicStatsLoggerWithInterval(interval time.Duration, stop <-chan st
 		case now := <-ticker.C:
 			store := persist.Global()
 
-			dnsTotal := dnsRequests.Load()
-			krbTotal := krbRequests.Load()
-			ldapTotal := ldapRequests.Load()
+			dnsTotal := totals.dns.requests.Load()
+			krbTotal := totals.kerberos.requests.Load()
+			ldapTotal := totals.ldap.requests.Load()
 
 			intervalSec := now.Sub(lastAt).Seconds()
 			if intervalSec <= 0 {
@@ -121,12 +120,12 @@ func StartPeriodicStatsLoggerWithInterval(interval time.Duration, stop <-chan st
 			dnsEntries := persistedEntryCount(store, dnsSRVPrefix, dnsHostPrefix, dnsWirePrefix)
 			krbEntries := persistedEntryCount(store, krbTicketPref, krbTGTPref)
 			ldapEntries := persistedEntryCount(store, ldapObjPrefix)
-			dnsHits := dnsCacheHits.Load()
-			dnsMisses := dnsCacheMisses.Load()
-			krbHits := krbCacheHits.Load()
-			krbMisses := krbCacheMisses.Load()
-			ldapHits := ldapCacheHits.Load()
-			ldapMisses := ldapCacheMisses.Load()
+			dnsHits := totals.dns.hits.Load()
+			dnsMisses := totals.dns.misses.Load()
+			krbHits := totals.kerberos.hits.Load()
+			krbMisses := totals.kerberos.misses.Load()
+			ldapHits := totals.ldap.hits.Load()
+			ldapMisses := totals.ldap.misses.Load()
 			logger.Infof("[STATS] cache_entries dns=%s krb=%s ldap=%s | cache_hm dns=%d/%d krb=%d/%d ldap=%d/%d | rps_60s dns=%.2f krb=%.2f ldap=%.2f | rps_avg dns=%.2f krb=%.2f ldap=%.2f",
 				dnsEntries, krbEntries, ldapEntries,
 				dnsHits, dnsMisses, krbHits, krbMisses, ldapHits, ldapMisses,

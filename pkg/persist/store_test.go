@@ -1,12 +1,37 @@
 package persist
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestExpiryEncoding(t *testing.T) {
+	t.Parallel()
+	payload := []byte(`"cached"`)
+	for _, tc := range []struct {
+		name   string
+		expiry time.Time
+	}{
+		{name: "no expiry"},
+		{name: "earliest signed nanosecond", expiry: time.Unix(0, math.MinInt64)},
+		{name: "before epoch", expiry: time.Unix(0, -1)},
+		{name: "after epoch", expiry: time.Unix(0, 1)},
+		{name: "latest signed nanosecond", expiry: time.Unix(0, math.MaxInt64)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, body := decodeValue(encodeValue(tc.expiry, payload))
+			if !got.Equal(tc.expiry) || !bytes.Equal(body, payload) {
+				t.Fatalf("decoded (%s, %q), want (%s, %q)", got, body, tc.expiry, payload)
+			}
+		})
+	}
+}
 
 func closeTestStore(t testing.TB, store *Store) {
 	t.Helper()

@@ -62,20 +62,8 @@ func family(ctx context.Context, path string) (_ []member, err error) {
 			return nil, fmt.Errorf("enumerate log family: %w", readErr)
 		}
 		for _, entry := range entries {
-			name := entry.Name()
-			m, ok := classifyMember(name, base, prefix, ext)
-			if !ok {
-				continue
-			}
-			m.path = filepath.Join(dirPath, name)
-			// A crash can leave both representations; gzip publication occurs
-			// only after the complete source has been synced and compressed.
-			old, exists := files[m.key]
-			if !exists || strings.HasSuffix(m.path, ".gz") || !strings.HasSuffix(old.path, ".gz") {
-				files[m.key] = m
-			}
-			if len(files) > MaxFiles {
-				return nil, fmt.Errorf("%w: too many files", ErrLimit)
+			if memberErr := collectMember(files, dirPath, entry.Name(), base, prefix, ext); memberErr != nil {
+				return nil, memberErr
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
@@ -91,6 +79,24 @@ func family(ctx context.Context, path string) (_ []member, err error) {
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].key < result[j].key })
 	return result, nil
+}
+
+func collectMember(files map[string]member, dirPath, name, base, prefix, ext string) error {
+	m, ok := classifyMember(name, base, prefix, ext)
+	if !ok {
+		return nil
+	}
+	m.path = filepath.Join(dirPath, name)
+	// A crash can leave both representations; gzip publication occurs
+	// only after the complete source has been synced and compressed.
+	old, exists := files[m.key]
+	if !exists || strings.HasSuffix(m.path, ".gz") || !strings.HasSuffix(old.path, ".gz") {
+		files[m.key] = m
+	}
+	if len(files) > MaxFiles {
+		return fmt.Errorf("%w: too many files", ErrLimit)
+	}
+	return nil
 }
 
 func classifyMember(name, base, timestampPrefix, ext string) (member, bool) {
@@ -143,8 +149,7 @@ func (r contextReader) Read(p []byte) (int, error) {
 // scan hashes complete records, not JSON identities: equal legitimate events
 // are never globally deduplicated. Prefix hashes bridge rename/compression and
 // adoption of timestamped active files after a writer restart.
-func scan(ctx context.Context, m member, previous []cursor, f filter, initial bool, history *tail) (_ cursor, matched int, pending []selected, err error) {
-	matched = -1
+func scan(ctx context.Context, m member, previous []cursor, f filter, initial bool, history *tail) (_ cursor, _ int, _ []selected, err error) {
 	file, err := openRead(m.path, false)
 	if err != nil {
 		return cursor{}, -1, nil, err
@@ -163,23 +168,14 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 		return cursor{}, -1, nil, ErrLimit
 	}
 	c := cursor{member: m, info: info}
-	exact := -1
-	for i, old := range previous {
-		same := os.SameFile(old.info, info)
-		sameMember := old.key == m.key && (old.isArchive() || same)
-		renamedActive := !old.isArchive() && !compressed && same
-		if !sameMember && !renamedActive {
-			continue
-		}
-		exact = i
-		if same && info.Size() == old.info.Size() && info.ModTime().Equal(old.info.ModTime()) {
-			c.bytes, c.digest = old.bytes, old.digest
-			return c, exact, nil, nil
-		}
-		if old.bytes == 0 {
-			matched = exact
-		}
-		break
+	exact, old, unchanged := priorMember(m, info, previous, compressed)
+	if unchanged {
+		c.bytes, c.digest = old.bytes, old.digest
+		return c, exact, nil, nil
+	}
+	matched := -1
+	if exact >= 0 && old.bytes == 0 {
+		matched = exact
 	}
 	var r io.Reader = file
 	if compressed {
@@ -192,6 +188,7 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 	}
 	reader := bufio.NewReaderSize(contextReader{ctx, io.LimitReader(r, MaxFileBytes+1)}, logging.MaxEventBytes)
 	hash := sha256.New()
+	var pending []selected
 	pendingBytes := 0
 	for {
 		line, readErr := reader.ReadSlice('\n')
@@ -202,13 +199,7 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 			break
 		}
 		if readErr != nil {
-			if errors.Is(readErr, bufio.ErrBufferFull) {
-				return c, matched, nil, fmt.Errorf("%w: event exceeds 64KiB", ErrCorrupt)
-			}
-			if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
-				return c, matched, nil, fmt.Errorf("read log record: %w", readErr)
-			}
-			return c, matched, nil, fmt.Errorf("%w: read: %w", ErrCorrupt, readErr)
+			return c, matched, nil, logRecordReadError(readErr)
 		}
 		c.bytes += int64(len(line))
 		if c.bytes > MaxFileBytes {
@@ -230,13 +221,9 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 			continue
 		}
 		if matched < 0 {
-			for i, old := range previous {
-				if (exact < 0 && !old.isArchive() || i == exact) && old.bytes == c.bytes && old.digest == c.digest {
-					if matched >= 0 {
-						return c, matched, nil, fmt.Errorf("%w: ambiguous identical file prefixes", ErrGap)
-					}
-					matched = i
-				}
+			matched, err = matchPriorPrefix(c, previous, exact)
+			if err != nil {
+				return c, matched, nil, err
 			}
 			if matched >= 0 {
 				pending, pendingBytes = nil, 0
@@ -269,6 +256,44 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 		}
 	}
 	return c, matched, pending, nil
+}
+
+func priorMember(m member, info os.FileInfo, previous []cursor, compressed bool) (int, cursor, bool) {
+	for i, old := range previous {
+		same := os.SameFile(old.info, info)
+		sameMember := old.key == m.key && (old.isArchive() || same)
+		renamedActive := !old.isArchive() && !compressed && same
+		if sameMember || renamedActive {
+			return i, old, same && info.Size() == old.info.Size() && info.ModTime().Equal(old.info.ModTime())
+		}
+	}
+	return -1, cursor{}, false
+}
+
+func matchPriorPrefix(current cursor, previous []cursor, exact int) (int, error) {
+	matched := -1
+	for i, old := range previous {
+		eligible := i == exact || (exact < 0 && !old.isArchive())
+		if !eligible || old.bytes != current.bytes || old.digest != current.digest {
+			continue
+		}
+		if matched >= 0 {
+			return matched, fmt.Errorf("%w: ambiguous identical file prefixes", ErrGap)
+		}
+		matched = i
+	}
+	return matched, nil
+}
+
+func logRecordReadError(err error) error {
+	switch {
+	case errors.Is(err, bufio.ErrBufferFull):
+		return fmt.Errorf("%w: event exceeds 64KiB", ErrCorrupt)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("read log record: %w", err)
+	default:
+		return fmt.Errorf("%w: read: %w", ErrCorrupt, err)
+	}
 }
 
 func checkArchiveContinuity(files []member, previous []cursor) error {
@@ -364,7 +389,7 @@ func emitSnapshot(ctx context.Context, path string, f filter, previous []cursor,
 			}
 			return next, nil
 		}
-		if !errors.Is(err, errSnapshotChanged) && (!f.opts.Follow || !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrGap)) {
+		if !retrySnapshot(err, f.opts.Follow) {
 			return nil, err
 		}
 		if pauseErr := pause(ctx, 25*time.Millisecond); pauseErr != nil {
@@ -377,6 +402,10 @@ func emitSnapshot(ctx context.Context, path string, f filter, previous []cursor,
 			return nil, err
 		}
 	}
+}
+
+func retrySnapshot(err error, follow bool) bool {
+	return errors.Is(err, errSnapshotChanged) || (follow && (errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrGap)))
 }
 
 func queryFiles(ctx context.Context, path string, f filter, emit func(logging.Event) error) error {

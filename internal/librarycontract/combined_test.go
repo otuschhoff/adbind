@@ -134,17 +134,18 @@ func combinedDNSRepliesWithPolicy(t *testing.T, current func() combinedResolver,
 					}
 					response.Answers = append(response.Answers, dnsmessage.Resource{Header: header, Body: &dnsmessage.SRVResource{Port: port, Target: dnsmessage.MustNewName(resolver.hostname() + ".")}})
 				case dnsmessage.TypeA:
-					if strings.HasSuffix(name, ".external.test.") {
+					switch {
+					case strings.HasSuffix(name, ".external.test."):
 						if !recursion {
 							t.Error("namespace-only composition issued external probe", name)
 							return
 						}
 						response.Authoritative = false
 						response.RecursionAvailable = true
-					} else if partial && name == "unavailable.example.test." {
+					case partial && name == "unavailable.example.test.":
 						response.Answers = append(response.Answers, dnsmessage.Resource{Header: header, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 2}}})
 						continue
-					} else if name != resolver.hostname()+"." {
+					case name != resolver.hostname()+".":
 						t.Error("unexpected host lookup", name)
 						return
 					}

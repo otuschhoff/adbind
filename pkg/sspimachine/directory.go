@@ -24,31 +24,7 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 	defer cancel()
 	stop := netutil.CloseOnCancel(bounded, raw)
 	defer stop()
-	search := func(request *ldap.SearchRequest) (*ldap.Entry, error) {
-		if err := bounded.Err(); err != nil {
-			return nil, fmt.Errorf("start SSPI directory search: %w", err)
-		}
-		result, err := conn.Search(request)
-		if contextErr := bounded.Err(); contextErr != nil {
-			return nil, fmt.Errorf("finish SSPI directory search: %w", contextErr)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("search SSPI directory: %w", err)
-		}
-		if result == nil {
-			return nil, &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI directory verification requires exactly one local authoritative object")}
-		}
-		if len(result.Entries) != 1 || result.Entries[0] == nil || len(result.Referrals) != 0 {
-			return nil, &ldaptransport.ProtectionError{Host: owner.options.DC, Err: fmt.Errorf(
-				"SSPI directory verification requires exactly one local authoritative object (base_scope=%t entries=%d referrals=%d)",
-				request.Scope == ldap.ScopeBaseObject, len(result.Entries), len(result.Referrals))}
-		}
-		if err := validateIdentityAttributes(result.Entries[0]); err != nil {
-			return nil, &ldaptransport.ProtectionError{Host: owner.options.DC, Err: err}
-		}
-		return result.Entries[0], nil
-	}
-	root, err := search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
+	root, err := searchDirectory(bounded, conn, owner.options.DC, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
 		"(objectClass=*)", []string{"defaultNamingContext", "dnsHostName"}, nil))
 	if err != nil {
 		return err
@@ -70,7 +46,7 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 	if err != nil || !dn.EqualFold(actualDN) {
 		return &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI directory naming context differs from machine authority")}
 	}
-	result, err := search(machineAccountSearch(base, owner.identity.Computer))
+	result, err := searchDirectory(bounded, conn, owner.options.DC, machineAccountSearch(base, owner.identity.Computer))
 	if err != nil {
 		return err
 	}
@@ -82,6 +58,31 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 		return fmt.Errorf("finish verifying SSPI directory identity: %w", err)
 	}
 	return nil
+}
+
+func searchDirectory(ctx context.Context, conn *ldap.Conn, dc string, request *ldap.SearchRequest) (*ldap.Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("start SSPI directory search: %w", err)
+	}
+	result, err := conn.Search(request)
+	if contextErr := ctx.Err(); contextErr != nil {
+		return nil, fmt.Errorf("finish SSPI directory search: %w", contextErr)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("search SSPI directory: %w", err)
+	}
+	if result == nil {
+		return nil, &ldaptransport.ProtectionError{Host: dc, Err: errors.New("SSPI directory verification requires exactly one local authoritative object")}
+	}
+	if len(result.Entries) != 1 || result.Entries[0] == nil || len(result.Referrals) != 0 {
+		return nil, &ldaptransport.ProtectionError{Host: dc, Err: fmt.Errorf(
+			"SSPI directory verification requires exactly one local authoritative object (base_scope=%t entries=%d referrals=%d)",
+			request.Scope == ldap.ScopeBaseObject, len(result.Entries), len(result.Referrals))}
+	}
+	if err := validateIdentityAttributes(result.Entries[0]); err != nil {
+		return nil, &ldaptransport.ProtectionError{Host: dc, Err: err}
+	}
+	return result.Entries[0], nil
 }
 
 func machineAccountSearch(base, computer string) *ldap.SearchRequest {

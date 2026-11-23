@@ -155,6 +155,17 @@ func TestNativePOSIXRepresentationLimits(t *testing.T) {
 	}
 }
 
+func TestNativeVersionReply(t *testing.T) {
+	data, extra, err := nativeVersionReply(32)
+	if err != nil || len(extra) != 0 || !bytes.Equal(data, []byte{32, 0, 0, 0}) {
+		t.Fatalf("nativeVersionReply(32) = %x, %x, %v; want a uint32 version and no extra data", data, extra, err)
+	}
+	data, extra, err = nativeVersionReply(-1)
+	if data != nil || extra != nil || identityquery.CodeOf(err) != identityquery.InvalidMapping {
+		t.Fatalf("nativeVersionReply(-1) = %x, %x, %v; want InvalidMapping and no data", data, extra, err)
+	}
+}
+
 func TestNativeQueryValidationAndUnavailableProvider(t *testing.T) {
 	responder, _ := mustResponder(t, "debian12-amd64")
 	bootstrap := fixtureRequest(t, responder.profile, "INTERFACE_VERSION", "", 0)

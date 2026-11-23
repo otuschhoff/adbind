@@ -15,7 +15,6 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
-	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
@@ -27,32 +26,7 @@ type ldapRemote struct {
 	raw         net.Conn
 	hostShort   string
 	hostDNS     string
-	plan        Plan
 	createdGUID string
-}
-
-func connectAuthority(ctx context.Context, p Plan, caFile, hostShort, hostDNS string, password []byte) (*ldapRemote, error) {
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: caFile})
-	if err != nil {
-		return nil, errors.New("provisioning TLS trust is unavailable")
-	}
-	tlsConfig, err := trust.TLSConfig(p.Server)
-	if err != nil {
-		return nil, errors.New("provisioning DC TLS identity is invalid")
-	}
-	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	conn, raw, err := ldaptransport.Dial(bounded, "ldap://"+p.Server, tlsConfig, nil, nil)
-	if err != nil {
-		return nil, errors.New("provisioning verified StartTLS connection failed")
-	}
-	stop := netutil.CloseOnCancel(bounded, raw)
-	defer stop()
-	conn.SetTimeout(10 * time.Second)
-	if err := conn.Bind(p.Authority, string(password)); err != nil || bounded.Err() != nil {
-		return nil, errors.Join(errors.New("explicit delegated authority bind failed"), conn.Close())
-	}
-	return &ldapRemote{conn: conn, raw: raw, hostShort: hostShort, hostDNS: hostDNS, plan: p}, nil
 }
 
 func (r *ldapRemote) bounded(ctx context.Context, operation func() error) error {
@@ -70,9 +44,11 @@ func (r *ldapRemote) bounded(ctx context.Context, operation func() error) error 
 	return err
 }
 
-var objectAttributes = []string{
-	"objectClass", "objectGUID", "objectSid", "sAMAccountName", "userAccountControl",
-	"uSNChanged", "msDS-KeyVersionNumber", "msDS-SupportedEncryptionTypes", "description",
+func objectAttributes() []string {
+	return []string{
+		"objectClass", "objectGUID", "objectSid", "sAMAccountName", "userAccountControl",
+		"uSNChanged", "msDS-KeyVersionNumber", "msDS-SupportedEncryptionTypes", "description",
+	}
 }
 
 func directorySearch(conn *ldap.Conn, base, filter string, scope int, attributes []string, optional bool) (*ldap.Entry, error) {
@@ -92,13 +68,20 @@ func directorySearch(conn *ldap.Conn, base, filter string, scope int, attributes
 		return nil, errors.New("required directory object not found")
 	}
 	entry := result.Entries[0]
+	if err := validateProofEntry(entry); err != nil {
+		return nil, err
+	}
+	return entry, nil
+}
+
+func validateProofEntry(entry *ldap.Entry) error {
 	if entry == nil || len(entry.Attributes) > 16 || len(entry.DN) > 2048 {
-		return nil, errors.New("directory proof exceeds its bounds")
+		return errors.New("directory proof exceeds its bounds")
 	}
 	seen := make(map[string]bool)
 	for _, attribute := range entry.Attributes {
 		if attribute == nil {
-			return nil, errors.New("directory proof has a missing attribute")
+			return errors.New("directory proof has a missing attribute")
 		}
 		maxValues, maxBytes := 16, 2048
 		if strings.EqualFold(attribute.Name, "msDS-ReplAttributeMetaData") {
@@ -106,16 +89,16 @@ func directorySearch(conn *ldap.Conn, base, filter string, scope int, attributes
 		}
 		if len(attribute.Name) > 128 || len(attribute.Values) > maxValues ||
 			len(attribute.ByteValues) > maxValues || seen[strings.ToLower(attribute.Name)] {
-			return nil, errors.New("directory proof has malformed/duplicate attributes")
+			return errors.New("directory proof has malformed/duplicate attributes")
 		}
 		seen[strings.ToLower(attribute.Name)] = true
 		for _, value := range attribute.ByteValues {
 			if len(value) > maxBytes {
-				return nil, errors.New("directory proof attribute exceeds its bound")
+				return errors.New("directory proof attribute exceeds its bound")
 			}
 		}
 	}
-	return entry, nil
+	return nil
 }
 
 func oneValue(entry *ldap.Entry, name string) (string, error) {
@@ -186,18 +169,44 @@ func parseObject(entry *ldap.Entry, allowDisabled bool) (Identity, error) {
 		return Identity{}, errors.New("computer object class, enabled state or version is invalid")
 	}
 	i.DN, i.Account, i.USN = entry.DN, strings.ToUpper(account), usn
-	versions := entry.GetEqualFoldAttributeValues("msDS-KeyVersionNumber")
-	if len(versions) != 0 {
-		if len(versions) != 1 {
-			return Identity{}, errors.New("computer key version is ambiguous")
-		}
-		n, err := strconv.ParseUint(versions[0], 10, 32)
-		if err != nil || n == 0 {
-			return Identity{}, errors.New("computer key version is invalid")
-		}
-		i.KVNO = uint32(n)
+	var err error
+	i.KVNO, err = parseObjectKeyVersion(entry.GetEqualFoldAttributeValues("msDS-KeyVersionNumber"))
+	if err != nil {
+		return Identity{}, err
 	}
 	return i, nil
+}
+
+func parseObjectKeyVersion(versions []string) (uint32, error) {
+	switch len(versions) {
+	case 0:
+		return 0, nil
+	case 1:
+		n, err := strconv.ParseUint(versions[0], 10, 32)
+		if err != nil || n == 0 {
+			return 0, errors.New("computer key version is invalid")
+		}
+		return uint32(n), nil
+	default:
+		return 0, errors.New("computer key version is ambiguous")
+	}
+}
+
+func (r *ldapRemote) preflightHost(p Plan) (Identity, error) {
+	entry, err := directorySearch(r.conn, p.BaseDN,
+		"(&(objectClass=computer)(|(sAMAccountName="+ldap.EscapeFilter(r.hostShort+"$")+
+			")(dNSHostName="+ldap.EscapeFilter(r.hostDNS)+")))", ldap.ScopeWholeSubtree, objectAttributes(), false)
+	if err != nil {
+		return Identity{}, err
+	}
+	host, err := parseObject(entry, false)
+	if err != nil {
+		return host, err
+	}
+	if !strings.EqualFold(host.Account, r.hostShort+"$") {
+		return host, errors.New("renamed Windows host identity is ambiguous; no mutation permitted")
+	}
+	return host, nil
 }
 
 func (r *ldapRemote) Preflight(ctx context.Context, p Plan) (Identity, *Identity, error) {
@@ -207,18 +216,10 @@ func (r *ldapRemote) Preflight(ctx context.Context, p Plan) (Identity, *Identity
 		if err := confirmRoot(r.conn, p); err != nil {
 			return err
 		}
-		hostEntry, err := directorySearch(r.conn, p.BaseDN,
-			"(&(objectClass=computer)(|(sAMAccountName="+ldap.EscapeFilter(r.hostShort+"$")+
-				")(dNSHostName="+ldap.EscapeFilter(r.hostDNS)+")))", ldap.ScopeWholeSubtree, objectAttributes, false)
+		var err error
+		host, err = r.preflightHost(p)
 		if err != nil {
 			return err
-		}
-		host, err = parseObject(hostEntry, false)
-		if err != nil {
-			return err
-		}
-		if !strings.EqualFold(host.Account, r.hostShort+"$") {
-			return errors.New("renamed Windows host identity is ambiguous; no mutation permitted")
 		}
 		container, err := directorySearch(r.conn, p.OU, "(|(objectClass=container)(objectClass=organizationalUnit))",
 			ldap.ScopeBaseObject, []string{"objectClass"}, false)
@@ -226,7 +227,7 @@ func (r *ldapRemote) Preflight(ctx context.Context, p Plan) (Identity, *Identity
 			return errors.New("approved OU/container could not be confirmed")
 		}
 		object, err := directorySearch(r.conn, p.BaseDN, "(sAMAccountName="+ldap.EscapeFilter(p.Account)+")",
-			ldap.ScopeWholeSubtree, objectAttributes, true)
+			ldap.ScopeWholeSubtree, objectAttributes(), true)
 		if err != nil || object == nil {
 			return err
 		}
@@ -254,7 +255,7 @@ func (r *ldapRemote) Create(ctx context.Context, p Plan, id string) (Identity, e
 		if err := r.conn.Add(request); err != nil {
 			return errors.New("single-attempt dedicated account creation failed or is ambiguous")
 		}
-		entry, err := directorySearch(r.conn, request.DN, "(objectClass=computer)", ldap.ScopeBaseObject, objectAttributes, false)
+		entry, err := directorySearch(r.conn, request.DN, "(objectClass=computer)", ldap.ScopeBaseObject, objectAttributes(), false)
 		if err != nil {
 			return err
 		}
@@ -275,7 +276,7 @@ func (r *ldapRemote) ReadIdentity(ctx context.Context, p Plan, i Identity) (Iden
 	var current Identity
 	err := r.bounded(ctx, func() error {
 		entry, err := directorySearch(r.conn, "<GUID="+i.GUID+">", "(objectClass=computer)",
-			ldap.ScopeBaseObject, objectAttributes, false)
+			ldap.ScopeBaseObject, objectAttributes(), false)
 		if err != nil {
 			return err
 		}
@@ -308,7 +309,7 @@ func (r *ldapRemote) SetPassword(ctx context.Context, p Plan, i Identity, passwo
 			return errors.New("single-attempt dedicated password write failed or is ambiguous")
 		}
 		entry, err := directorySearch(r.conn, "<GUID="+i.GUID+">", "(objectClass=computer)",
-			ldap.ScopeBaseObject, objectAttributes, false)
+			ldap.ScopeBaseObject, objectAttributes(), false)
 		if err != nil {
 			return err
 		}
@@ -322,7 +323,11 @@ func (r *ldapRemote) SetPassword(ctx context.Context, p Plan, i Identity, passwo
 }
 
 func (r *ldapRemote) DeriveKeytab(ctx context.Context, p Plan, i Identity, password []byte) ([]byte, error) {
-	return krb5.DeriveProvisioningKeytab(ctx, p.Account, p.Realm, p.Server, i.KVNO, password)
+	data, err := krb5.DeriveProvisioningKeytab(ctx, p.Account, p.Realm, p.Server, i.KVNO, password)
+	if err != nil {
+		return data, fmt.Errorf("derive provisioning keytab: %w", err)
+	}
+	return data, nil
 }
 
 func (r *ldapRemote) Validate(ctx context.Context, p Plan, i Identity, candidate []byte) (Identity, error) {
@@ -332,7 +337,7 @@ func (r *ldapRemote) Validate(ctx context.Context, p Plan, i Identity, candidate
 			return err
 		}
 		entry, err := directorySearch(conn, "<GUID="+i.GUID+">", "(objectClass=computer)",
-			ldap.ScopeBaseObject, append(append([]string(nil), objectAttributes...), "msDS-ReplAttributeMetaData"), false)
+			ldap.ScopeBaseObject, append(objectAttributes(), "msDS-ReplAttributeMetaData"), false)
 		if err != nil {
 			return err
 		}
@@ -350,7 +355,7 @@ func (r *ldapRemote) Validate(ctx context.Context, p Plan, i Identity, candidate
 		return nil
 	})
 	if err != nil {
-		return Identity{}, err
+		return Identity{}, fmt.Errorf("validate provisioning keytab over protected LDAP: %w", err)
 	}
 	return proven, nil
 }

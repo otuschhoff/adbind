@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -71,7 +72,7 @@ func fmtCase(partial bool, fail int) string {
 	if partial {
 		prefix = "partial-"
 	}
-	return prefix + string(rune('0'+fail))
+	return prefix + strconv.Itoa(fail)
 }
 
 func TestTransactionCancellationAndIncompleteRollback(t *testing.T) {

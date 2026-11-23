@@ -29,26 +29,24 @@ type NativeWinbindProfile struct {
 	extraLenOffset int
 }
 
-var nativeWinbindProfiles = []NativeWinbindProfile{
-	{"ubuntu2204-amd64", "amd64", 31, 2128, 312, 2120},
-	{"ubuntu2404-amd64", "amd64", 32, 2136, 320, 2128},
-	{"debian12-amd64", "amd64", 32, 2136, 320, 2128},
-	{"debian13-amd64", "amd64", 33, 2136, 320, 2128},
-	{"rocky9-amd64", "amd64", 33, 2136, 320, 2128},
-	{"leap16-amd64", "amd64", 33, 2136, 320, 2128},
-	{"fedora44-amd64", "amd64", 33, 2136, 320, 2128},
-	{"debian12-i386", "i386", 32, 2136, 320, 2128},
-}
-
-// NativeWinbindProfiles returns a copy of the registered native client profiles.
+// NativeWinbindProfiles returns the registered profiles in a caller-owned slice.
 func NativeWinbindProfiles() []NativeWinbindProfile {
-	return append([]NativeWinbindProfile(nil), nativeWinbindProfiles...)
+	return []NativeWinbindProfile{
+		{"ubuntu2204-amd64", "amd64", 31, 2128, 312, 2120},
+		{"ubuntu2404-amd64", "amd64", 32, 2136, 320, 2128},
+		{"debian12-amd64", "amd64", 32, 2136, 320, 2128},
+		{"debian13-amd64", "amd64", 33, 2136, 320, 2128},
+		{"rocky9-amd64", "amd64", 33, 2136, 320, 2128},
+		{"leap16-amd64", "amd64", 33, 2136, 320, 2128},
+		{"fedora44-amd64", "amd64", 33, 2136, 320, 2128},
+		{"debian12-i386", "i386", 32, 2136, 320, 2128},
+	}
 }
 
 // NativeWinbindProfileByID selects a registered profile by exact ID, rather
 // than inferring the client layout from a packet.
 func NativeWinbindProfileByID(id string) (NativeWinbindProfile, error) {
-	for _, profile := range nativeWinbindProfiles {
+	for _, profile := range NativeWinbindProfiles() {
 		if profile.id == id {
 			return profile, nil
 		}

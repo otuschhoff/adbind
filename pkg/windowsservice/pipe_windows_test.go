@@ -193,8 +193,9 @@ func TestNativeForegroundPipeIdentityAuthorizationAndDuplicateOwners(t *testing.
 	defer stopStatus()
 	var response Response
 	var err error
+	pid := windows.GetCurrentProcessId()
 	for {
-		response, err = Call(statusCtx, name, uint32(os.Getpid()), Request{1, "status"})
+		response, err = Call(statusCtx, name, pid, Request{1, "status"})
 		if err != nil || !response.OK || response.Status == nil {
 			t.Fatal("authenticated local status failed", response, err)
 		}
@@ -214,7 +215,7 @@ func TestNativeForegroundPipeIdentityAuthorizationAndDuplicateOwners(t *testing.
 	if response.Status.Readiness != "unavailable" {
 		t.Fatalf("foreground running state conflated with readiness: %+v", response.Status)
 	}
-	if _, err := Call(context.Background(), name, uint32(os.Getpid()+1), Request{1, "stop"}); err == nil {
+	if _, err := Call(context.Background(), name, pid^1, Request{1, "stop"}); err == nil {
 		t.Fatal("untrusted server identity accepted")
 	}
 	duplicate := opts
@@ -228,7 +229,7 @@ func TestNativeForegroundPipeIdentityAuthorizationAndDuplicateOwners(t *testing.
 		t.Fatal("duplicate pipe server accepted")
 	}
 	if !windows.GetCurrentProcessToken().IsElevated() {
-		response, err := Call(context.Background(), name, uint32(os.Getpid()), Request{1, "stop"})
+		response, err := Call(context.Background(), name, pid, Request{1, "stop"})
 		if err != nil || response.OK || response.ErrorCode != "access_denied" {
 			t.Fatal("unelevated mutation accepted", response, err)
 		}

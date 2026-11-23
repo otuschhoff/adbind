@@ -12,7 +12,7 @@ import (
 
 func validateSubIDProfile(profileID string, enabled bool) error {
 	if enabled && profileID == "ubuntu2204-amd64" {
-		return errors.New("Ubuntu 22.04 frozen packages have no native libsubid/SSSD subid client pair")
+		return errors.New("frozen Ubuntu 22.04 packages have no native libsubid/SSSD subid client pair")
 	}
 	return nil
 }

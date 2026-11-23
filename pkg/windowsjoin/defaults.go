@@ -38,36 +38,10 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 	if !dnsName(o.Domain) {
 		return Options{}, errors.New("a valid AD DNS domain is required; use --domain")
 	}
-	if o.Resume == "" {
-		if err := setNewAccountDefaults(&o, sources); err != nil {
-			return Options{}, err
-		}
+	if err := resolveArtifactOptions(ctx, &o, sources); err != nil {
+		return Options{}, err
 	}
-	if o.OwnershipRecord == "" || o.Resume == "" && o.Keytab == "" {
-		if err := ctx.Err(); err != nil {
-			return Options{}, fmt.Errorf("resolve Windows provisioning artifact paths: %w", err)
-		}
-		keytab, ownership, err := sources.paths(o)
-		if err != nil {
-			return Options{}, fmt.Errorf("resolve Windows provisioning artifact paths: %w", err)
-		}
-		o.Keytab, o.OwnershipRecord = keytab, ownership
-	}
-	if o.User == "" {
-		if err := ctx.Err(); err != nil {
-			return Options{}, fmt.Errorf("prompt for delegated authority username: %w", err)
-		}
-		var err error
-		o.User, err = sources.prompt("Delegated AD authority username (not a password): ")
-		if err != nil {
-			return Options{}, fmt.Errorf("read delegated authority username: %w", err)
-		}
-	}
-	o.User = strings.TrimSpace(o.User)
-	if o.User == "" || len(o.User) > 256 || strings.ContainsAny(o.User, "\x00\r\n") {
-		return Options{}, errors.New("a delegated authority username is required; use --user")
-	}
-	if err := qualifyAuthority(&o); err != nil {
+	if err := resolveAuthorityOption(ctx, &o, sources); err != nil {
 		return Options{}, err
 	}
 	if o.Server == "" {
@@ -82,6 +56,43 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 		return Options{}, fmt.Errorf("finish Windows join option resolution: %w", err)
 	}
 	return o, nil
+}
+
+func resolveArtifactOptions(ctx context.Context, o *Options, sources optionSources) error {
+	if o.Resume == "" {
+		if err := setNewAccountDefaults(o, sources); err != nil {
+			return err
+		}
+	}
+	if o.OwnershipRecord == "" || o.Resume == "" && o.Keytab == "" {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("resolve Windows provisioning artifact paths: %w", err)
+		}
+		keytab, ownership, err := sources.paths(*o)
+		if err != nil {
+			return fmt.Errorf("resolve Windows provisioning artifact paths: %w", err)
+		}
+		o.Keytab, o.OwnershipRecord = keytab, ownership
+	}
+	return nil
+}
+
+func resolveAuthorityOption(ctx context.Context, o *Options, sources optionSources) error {
+	if o.User == "" {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("prompt for delegated authority username: %w", err)
+		}
+		var err error
+		o.User, err = sources.prompt("Delegated AD authority username (not a password): ")
+		if err != nil {
+			return fmt.Errorf("read delegated authority username: %w", err)
+		}
+	}
+	o.User = strings.TrimSpace(o.User)
+	if o.User == "" || len(o.User) > 256 || strings.ContainsAny(o.User, "\x00\r\n") {
+		return errors.New("a delegated authority username is required; use --user")
+	}
+	return qualifyAuthority(o)
 }
 
 func qualifyAuthority(o *Options) error {

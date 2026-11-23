@@ -79,8 +79,9 @@ type Status struct {
 }
 
 // Start connects to the configured absolute Unix socket, authenticates with
-// the process UID, and claims Name. It returns an error if it cannot become
-// the primary owner. Canceling ctx begins shutdown.
+// the effective process UID, and claims [Name] without queuing. It returns an
+// error if it cannot become the primary owner. Canceling ctx begins shutdown;
+// use [Service.Close] to wait for admitted calls to drain.
 func Start(ctx context.Context, opts Options) (*Service, error) {
 	if ctx == nil || opts.Borrow == nil {
 		return nil, errors.New("InfoPipe requires lifecycle and typed query generation")
@@ -119,26 +120,9 @@ func Start(ctx context.Context, opts Options) (*Service, error) {
 	wireBound := &boundedConn{Conn: wire, timeout: limits.IOTimeout, failed: s.cancel}
 	if setDeadlineErr := wire.SetDeadline(time.Now().Add(limits.IOTimeout)); setDeadlineErr != nil {
 		cancel()
-		return nil, errors.Join(setDeadlineErr, wire.Close())
+		return nil, errors.Join(fmt.Errorf("set InfoPipe startup deadline: %w", setDeadlineErr), wire.Close())
 	}
-	s.conn, err = dbus.NewConn(wireBound, dbus.WithContext(lifecycle), dbus.WithHandler(s), dbus.WithIncomingInterceptor(s.incoming))
-	if err == nil {
-		err = s.conn.Auth([]dbus.Auth{dbus.AuthExternal(strconv.Itoa(os.Geteuid()))})
-	}
-	if err == nil {
-		err = s.conn.Hello()
-	}
-	if err == nil {
-		err = wire.SetReadDeadline(time.Time{})
-	}
-	var owner uint32
-	if err == nil {
-		err = s.conn.BusObject().CallWithContext(start, "org.freedesktop.DBus.RequestName", 0, Name, uint32(dbus.NameFlagDoNotQueue)).Store(&owner)
-	}
-	if err == nil && owner != uint32(dbus.RequestNameReplyPrimaryOwner) {
-		err = errors.New("InfoPipe bus name is already owned or unavailable")
-	}
-	if err != nil {
+	if err := s.initializeBus(start, wireBound); err != nil {
 		cancel()
 		err = errors.Join(err, s.closeWire())
 		if s.conn != nil {
@@ -151,6 +135,31 @@ func Start(ctx context.Context, opts Options) (*Service, error) {
 	go func() { defer close(rejectDone); s.rejectLoop() }()
 	go func() { defer close(s.done); <-s.conn.Context().Done(); s.cancel(); <-rejectDone }()
 	return s, nil
+}
+
+func (s *Service) initializeBus(start context.Context, wire *boundedConn) error {
+	var err error
+	s.conn, err = dbus.NewConn(wire, dbus.WithContext(s.ctx), dbus.WithHandler(s), dbus.WithIncomingInterceptor(s.incoming))
+	if err != nil {
+		return fmt.Errorf("create D-Bus connection: %w", err)
+	}
+	if err := s.conn.Auth([]dbus.Auth{dbus.AuthExternal(strconv.Itoa(os.Geteuid()))}); err != nil {
+		return fmt.Errorf("authenticate to D-Bus: %w", err)
+	}
+	if err := s.conn.Hello(); err != nil {
+		return fmt.Errorf("register D-Bus connection: %w", err)
+	}
+	if err := wire.SetReadDeadline(time.Time{}); err != nil {
+		return fmt.Errorf("clear D-Bus startup read deadline: %w", err)
+	}
+	var owner uint32
+	if err := s.conn.BusObject().CallWithContext(start, "org.freedesktop.DBus.RequestName", 0, Name, uint32(dbus.NameFlagDoNotQueue)).Store(&owner); err != nil {
+		return fmt.Errorf("request InfoPipe bus name: %w", err)
+	}
+	if owner != uint32(dbus.RequestNameReplyPrimaryOwner) {
+		return errors.New("InfoPipe bus name is already owned or unavailable")
+	}
+	return nil
 }
 
 // Done closes after the bus connection and rejection loop stop. Use Close to

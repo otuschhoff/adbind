@@ -27,18 +27,11 @@ func readJoinLine(input io.Reader) (string, error) {
 	// Do not buffer ahead into the following prompt or secure password input.
 	for {
 		n, err := input.Read(unit[:])
-		if n == 1 {
-			if unit[0] == '\n' {
-				value := strings.TrimSpace(string(data))
-				if value == "" {
-					return "", errors.New("domain/username input cannot be empty")
-				}
-				return value, nil
-			}
-			data = append(data, unit[0])
-			if len(data) > 257 || len(data) == 257 && unit[0] != '\r' {
-				return "", errors.New("domain/username input exceeds 256 bytes")
-			}
+		if n == 1 && unit[0] == '\n' {
+			return finishJoinLine(data)
+		}
+		if n == 1 && (len(data) > 256 || len(data) == 256 && unit[0] != '\r') {
+			return "", errors.New("domain/username input exceeds 256 bytes")
 		}
 		if err != nil {
 			return "", errors.New("domain/username input failed; supply explicit flags")
@@ -46,5 +39,16 @@ func readJoinLine(input io.Reader) (string, error) {
 		if n == 0 {
 			return "", errors.New("domain/username input made no progress")
 		}
+		if n == 1 {
+			data = append(data, unit[0])
+		}
 	}
+}
+
+func finishJoinLine(data []byte) (string, error) {
+	value := strings.TrimSpace(string(data))
+	if value == "" {
+		return "", errors.New("domain/username input cannot be empty")
+	}
+	return value, nil
 }

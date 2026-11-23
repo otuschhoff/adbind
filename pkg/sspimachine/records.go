@@ -1,7 +1,14 @@
 package sspimachine
 
-import core "github.com/otuschhoff/adbind/ad/compat/sspi"
+import (
+	"fmt"
+
+	core "github.com/otuschhoff/adbind/ad/compat/sspi"
+)
 
 func validateCFXToken(token []byte, acceptor bool) error {
-	return core.ValidateCFXToken(token, acceptor)
+	if err := core.ValidateCFXToken(token, acceptor); err != nil {
+		return fmt.Errorf("validate SSPI CFX token: %w", err)
+	}
+	return nil
 }

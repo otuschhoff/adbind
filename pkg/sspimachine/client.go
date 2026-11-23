@@ -102,7 +102,7 @@ func New(ctx context.Context, opts Options, _ *tls.ConnectionState) (*Client, er
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start SSPI client: %w", err)
 	}
 	return nil, credentialbackend.ErrUnavailable
 }
@@ -146,18 +146,13 @@ func dnsName(name string) bool {
 	return true
 }
 
-func acquire(ctx context.Context, opts Options, tlsState *tls.ConnectionState, source provider) (_ *Client, err error) {
+func acquire(ctx context.Context, opts Options, tlsState *tls.ConnectionState, source provider) (*Client, error) {
 	if validateErr := validateOptions(opts); validateErr != nil {
 		return nil, validateErr
 	}
-	var binding []byte
-	if opts.Protection == "tls" {
-		binding, err = channelBindings(tlsState, opts.DC)
-		if err != nil {
-			return nil, err
-		}
-	} else if tlsState != nil {
-		return nil, errors.New("SSPI GSS sealing cannot be layered over TLS")
+	binding, err := machineBindings(opts, tlsState)
+	if err != nil {
+		return nil, err
 	}
 	defer clear(binding)
 	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -167,6 +162,22 @@ func acquire(ctx context.Context, opts Options, tlsState *tls.ConnectionState, s
 			cancel()
 		}
 	}()
+	client, err := acquireBounded(bounded, cancel, opts, binding, source)
+	owned = err == nil
+	return client, err
+}
+
+func machineBindings(opts Options, tlsState *tls.ConnectionState) ([]byte, error) {
+	if opts.Protection == "tls" {
+		return channelBindings(tlsState, opts.DC)
+	}
+	if tlsState != nil {
+		return nil, errors.New("SSPI GSS sealing cannot be layered over TLS")
+	}
+	return nil, nil
+}
+
+func acquireBounded(bounded context.Context, cancel context.CancelFunc, opts Options, binding []byte, source provider) (*Client, error) {
 	if boundedErr := bounded.Err(); boundedErr != nil {
 		return nil, fmt.Errorf("start SSPI machine credential acquisition: %w", boundedErr)
 	}
@@ -188,7 +199,6 @@ func acquire(ctx context.Context, opts Options, tlsState *tls.ConnectionState, s
 		identity.ServiceSID == "" {
 		return fail(errors.New("SSPI provider did not confirm the intended machine and service identity"))
 	}
-	owned = true
 	return &Client{session: native, identity: identity, options: opts, ctx: bounded, cancel: cancel, bindings: bytes.Clone(binding)}, nil
 }
 
@@ -390,19 +400,20 @@ func (c *Client) fail(err error) error {
 }
 
 func (c *Client) dispose() error {
-	if c.state != disposed {
-		c.state = disposed
-		if c.cancel != nil {
-			c.cancel()
-		}
-		clear(c.bindings)
-		c.bindings = nil
-		if acquired := c.session; acquired == nil {
-			c.closeErr = errors.New("SSPI context has no acquired credential owner")
-		} else {
-			c.closeErr = acquired.close()
-		}
+	if c.state == disposed {
+		return c.closeErr
 	}
+	c.state = disposed
+	if c.cancel != nil {
+		c.cancel()
+	}
+	clear(c.bindings)
+	c.bindings = nil
+	if c.session == nil {
+		c.closeErr = errors.New("SSPI context has no acquired credential owner")
+		return c.closeErr
+	}
+	c.closeErr = c.session.close()
 	return c.closeErr
 }
 

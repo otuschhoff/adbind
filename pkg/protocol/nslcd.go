@@ -31,20 +31,20 @@ type NSLCDProfile struct {
 	id, clientABI, version string
 }
 
-var nslcdProfiles = []NSLCDProfile{
-	{"ubuntu2204-amd64", "amd64", "0.9.12-2"},
-	{"ubuntu2404-amd64", "amd64", "0.9.12-4build1"},
-	{"debian12-amd64", "amd64", "0.9.12-4"},
-	{"debian13-amd64", "amd64", "0.9.13-1"},
-	{"debian12-i386", "i386", "0.9.12-4"},
+// NSLCDProfiles returns the registered profiles in a caller-owned slice.
+func NSLCDProfiles() []NSLCDProfile {
+	return []NSLCDProfile{
+		{"ubuntu2204-amd64", "amd64", "0.9.12-2"},
+		{"ubuntu2404-amd64", "amd64", "0.9.12-4build1"},
+		{"debian12-amd64", "amd64", "0.9.12-4"},
+		{"debian13-amd64", "amd64", "0.9.13-1"},
+		{"debian12-i386", "i386", "0.9.12-4"},
+	}
 }
-
-// NSLCDProfiles returns a copy of the registered nss-pam-ldapd client profiles.
-func NSLCDProfiles() []NSLCDProfile { return append([]NSLCDProfile(nil), nslcdProfiles...) }
 
 // NSLCDProfileByID selects a registered client build by exact ID.
 func NSLCDProfileByID(id string) (NSLCDProfile, error) {
-	for _, profile := range nslcdProfiles {
+	for _, profile := range NSLCDProfiles() {
 		if profile.id == id {
 			return profile, nil
 		}

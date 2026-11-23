@@ -317,6 +317,20 @@ decoding. Offline Linux normal tests, race tests, and vet passed for all
 vet passed for the same package set; no Windows tests ran natively. No live
 AD operations or live trace checks were performed.
 
+The eleventh batch reduces the root Linux amd64 inventory from 1,239 to
+1,166 (-73) and the Windows amd64 inventory from 1,012 to 921 (-91), short
+of the 200-finding target. The inventories overlap and exclude variable
+`gomoddirectives` reports. Neither had type-check errors or an increased
+per-file analyzer count. Lint configuration and suppressions are unchanged.
+
+The changes cover Windows join and service code, protocol profile ownership,
+query clients, logging and persistence, and release and contract tooling.
+Offline Linux normal and race tests and vet passed for the 16 changed Go
+packages, excluding the existing DNS exported-surface mismatch. The network
+utility file fixture passed separately under a trusted temporary directory.
+Windows amd64 build, test cross-compilation, and vet passed where applicable;
+no Windows tests ran natively. No live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

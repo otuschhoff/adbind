@@ -212,8 +212,12 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 			if wrapErr != nil {
 				return wrapErr
 			}
+			size := len(token)
+			if size > maxToken {
+				return errors.New("sealed directory fixture exceeds the SSPI token bound")
+			}
 			reply = make([]byte, 4+len(token))
-			binary.BigEndian.PutUint32(reply, uint32(len(token)))
+			binary.BigEndian.PutUint32(reply, uint32(size))
 			copy(reply[4:], token)
 		}
 		_, err = conn.Write(reply)

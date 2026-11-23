@@ -108,9 +108,21 @@ func makeStatus(name, instance, phase string, report Report) Status {
 			Generation: dc.Generation, Revision: dc.Revision, At: dc.At.UTC(), NextProbe: dc.NextProbe.UTC(),
 		})
 	}
+	bound, enabled, roles := appendListenerStatus(&status, report.Listeners)
+	if phase != "running" || bound == 0 {
+		return status
+	}
+	status.Readiness = "degraded"
+	if bound == enabled && rolesHealthy(roles, report.DCs) && localLoggingHealthy(report.Logging) {
+		status.Readiness = "ready"
+	}
+	return status
+}
+
+func appendListenerStatus(status *Status, health listeners.Health) (int, int, map[dcrouter.DCRole]bool) {
 	bound, enabled := 0, 0
 	roles := make(map[dcrouter.DCRole]bool)
-	for _, endpoint := range report.Listeners.Endpoints {
+	for _, endpoint := range health.Endpoints {
 		status.Listeners = append(status.Listeners, EndpointStatus{
 			Service: endpoint.Service, Address: endpoint.Address,
 			Transport: endpoint.Transport, State: endpoint.State, RetryCount: endpoint.RetryCount,
@@ -131,11 +143,11 @@ func makeStatus(name, instance, phase string, report Report) Status {
 			bound++
 		}
 	}
-	if phase != "running" || bound == 0 {
-		return status
-	}
-	status.Readiness = "degraded"
-	for _, dc := range report.DCs {
+	return bound, enabled, roles
+}
+
+func rolesHealthy(roles map[dcrouter.DCRole]bool, dcs []dcrouter.HealthSnapshot) bool {
+	for _, dc := range dcs {
 		if dc.Status == dcrouter.HealthHealthy {
 			for role := range roles {
 				if dc.Role&role != 0 {
@@ -144,17 +156,20 @@ func makeStatus(name, instance, phase string, report Report) Status {
 			}
 		}
 	}
-	healthy := bound == enabled && len(roles) > 0
+	healthy := len(roles) > 0
 	for _, ready := range roles {
 		healthy = healthy && ready
 	}
+	return healthy
+}
+
+func localLoggingHealthy(health logging.LoggingHealth) bool {
 	local := false
-	for _, sink := range report.Logging.Sinks {
-		healthy = healthy && sink.State == "healthy"
-		local = local || sink.Local && sink.State == "healthy"
+	for _, sink := range health.Sinks {
+		if sink.State != "healthy" {
+			return false
+		}
+		local = local || sink.Local
 	}
-	if healthy && local {
-		status.Readiness = "ready"
-	}
-	return status
+	return local
 }
