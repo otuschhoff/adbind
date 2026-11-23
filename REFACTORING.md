@@ -291,6 +291,18 @@ The separate DNS exported-surface guard still reports the baseline digest
 mismatch for both targets; its golden was left unchanged. No live AD
 operations were performed.
 
+The partial ninth batch reduces the root Linux amd64 inventory from 1,406
+to 1,368 (-38) and the Windows amd64 inventory from 1,148 to 1,117 (-31).
+The inventories overlap and exclude variable `gomoddirectives` reports.
+Neither inventory had type-check errors or an increased per-file analyzer
+count. No lint configuration changes or suppressions were added.
+
+The changes cover query and protocol validation, shared application code,
+trace and release tooling, daemon and server fixtures, and service-log
+archive handling. Offline Linux normal and race tests and vet passed for
+all 18 changed Go packages. Windows amd64 test cross-compilation and vet
+passed; no Windows tests ran natively. No live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

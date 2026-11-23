@@ -47,26 +47,7 @@ func TestQueryConnectionDetectsFullCloseButPreservesHalfClose(t *testing.T) {
 				}
 			}()
 			if half {
-				if err := client.CloseWrite(); err != nil {
-					t.Fatal(err)
-				}
-				select {
-				case <-ctx.Done():
-					t.Fatal("half close discarded pending response")
-				case <-time.After(2 * disconnectPollMilliseconds * time.Millisecond):
-				}
-				written := make(chan error, 1)
-				go func() { _, err := server.Write([]byte{42}); written <- err }()
-				if err := client.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
-					t.Fatal(err)
-				}
-				var reply [1]byte
-				if _, err := client.Read(reply[:]); err != nil || reply[0] != 42 {
-					t.Fatal(reply, err)
-				}
-				if err := <-written; err != nil {
-					t.Fatal(err)
-				}
+				checkHalfClosedReply(ctx, t, client, server)
 			}
 			if err := client.Close(); err != nil {
 				t.Fatal(err)
@@ -80,6 +61,30 @@ func TestQueryConnectionDetectsFullCloseButPreservesHalfClose(t *testing.T) {
 				t.Fatal("full peer close did not cancel directory work")
 			}
 		})
+	}
+}
+
+func checkHalfClosedReply(ctx context.Context, t *testing.T, client, server *net.UnixConn) {
+	t.Helper()
+	if err := client.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+		t.Fatal("half close discarded pending response")
+	case <-time.After(2 * disconnectPollMilliseconds * time.Millisecond):
+	}
+	written := make(chan error, 1)
+	go func() { _, err := server.Write([]byte{42}); written <- err }()
+	if err := client.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var reply [1]byte
+	if _, err := client.Read(reply[:]); err != nil || reply[0] != 42 {
+		t.Fatal(reply, err)
+	}
+	if err := <-written; err != nil {
+		t.Fatal(err)
 	}
 }
 

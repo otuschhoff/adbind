@@ -221,33 +221,40 @@ func TestLinuxRuntimeCombinations(t *testing.T) {
 				}
 				closeLinuxFixture(t, conn)
 			}
-			if pair[1] {
-				waitLinux(t, func() bool {
-					for _, endpoint := range engine.proxy.Snapshot().Endpoints {
-						if endpoint.Service == "ldap" && endpoint.State == "bound" {
-							return true
-						}
-					}
-					return false
-				}, "LDAP binding")
-				settings, _ := cfg.EffectiveProxySettings()
-				client, err := ldap.DialURL(fmt.Sprintf("ldap://127.0.0.1:%d", settings.LDAP.Port))
-				if err != nil {
-					t.Fatal(err)
-				}
-				client.SetTimeout(time.Second)
-				if err := client.UnauthenticatedBind(""); err != nil {
-					t.Fatal("pending LDAP boundary does not speak LDAP", err)
-				}
-				closeLinuxFixture(t, client)
-				if engine.Snapshot().DirectoryReady || engine.Snapshot().Readiness == "ready" {
-					t.Fatal("a boundary without a backend was reported directory-ready")
-				}
-			} else if _, err := os.Stat(filepath.Join(engine.state, "ldap")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("disabled LDAP allocated a TLS identity", err)
-			}
 			if !pair[0] && engine.winbind != nil {
 				t.Fatal("disabled winbind allocated a handler/socket owner")
+			}
+			if !pair[1] {
+				if _, err := os.Stat(filepath.Join(engine.state, "ldap")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("disabled LDAP allocated a TLS identity", err)
+				}
+				return
+			}
+			waitLinux(t, func() bool {
+				for _, endpoint := range engine.proxy.Snapshot().Endpoints {
+					if endpoint.Service == "ldap" && endpoint.State == "bound" {
+						return true
+					}
+				}
+				return false
+			}, "LDAP binding")
+			settings, err := cfg.EffectiveProxySettings()
+			if err != nil {
+				t.Fatal("resolve fixture proxy settings:", err)
+			}
+			client, err := ldap.DialURL(fmt.Sprintf("ldap://127.0.0.1:%d", settings.LDAP.Port))
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.SetTimeout(time.Second)
+			bindErr := client.UnauthenticatedBind("")
+			closeLinuxFixture(t, client)
+			if bindErr != nil {
+				t.Fatal("pending LDAP boundary does not speak LDAP", bindErr)
+			}
+			snapshot = engine.Snapshot()
+			if snapshot.DirectoryReady || snapshot.Readiness == "ready" {
+				t.Fatal("a boundary without a backend was reported directory-ready")
 			}
 		})
 	}
@@ -274,7 +281,10 @@ func TestLinuxRuntimeOutageReloadAndSessionRetirement(t *testing.T) {
 	if err := engine.manager.Reload(t.Context(), source.read, true); err != nil {
 		t.Fatal("outage recovery failed", err)
 	}
-	settings, _ := cfg.EffectiveProxySettings()
+	settings, err := cfg.EffectiveProxySettings()
+	if err != nil {
+		t.Fatal("resolve fixture proxy settings:", err)
+	}
 	waitLinux(t, func() bool { return engine.proxy.Snapshot().Readiness == "ready" }, "physical endpoints")
 	client, err := ldap.DialURL(fmt.Sprintf("ldap://127.0.0.1:%d", settings.LDAP.Port))
 	if err != nil {

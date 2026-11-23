@@ -24,15 +24,15 @@ func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...
 		attrs["error"] = err.Error()
 		return attrs
 	}
-	attrs["length"] = fmt.Sprintf("%d", req.Length)
+	attrs["length"] = strconv.FormatUint(uint64(req.Length), 10)
 	attrs["cmd"] = fmt.Sprintf("%d (%s)", req.Cmd, commandNameForRequest(meta, req, data))
 	attrs["orig_cmd"] = fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd))
-	attrs["pid"] = fmt.Sprintf("%d", req.Pid)
+	attrs["pid"] = strconv.FormatUint(uint64(req.Pid), 10)
 	attrs["flags"] = fmt.Sprintf("0x%08x", req.Flags)
 	if flagsText := formatWinbindFlags(req.Flags); flagsText != "" {
 		attrs["flags"] = fmt.Sprintf("%s (%s)", attrs["flags"], flagsText)
 	}
-	attrs["extra_len"] = fmt.Sprintf("%d", req.ExtraLen)
+	attrs["extra_len"] = strconv.FormatUint(uint64(req.ExtraLen), 10)
 	attrs["domain"] = formatString(protocol.ExtractString(req.Domain[:]))
 	attrs["agent"] = formatString(protocol.ExtractString(req.Agent[:]))
 	if req.Cmd != protocol.WINBINDD_LOOKUPSID && req.Cmd != compatWinbinddLookupSid {
@@ -41,8 +41,8 @@ func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...
 		}
 	}
 	attrs["agent_extra"] = formatString(protocol.ExtractString(req.AgentExtra[:]))
-	attrs["uid"] = fmt.Sprintf("%d", req.UID)
-	attrs["gid"] = fmt.Sprintf("%d", req.GID)
+	attrs["uid"] = strconv.FormatUint(uint64(req.UID), 10)
+	attrs["gid"] = strconv.FormatUint(uint64(req.GID), 10)
 	attrs["data_preview"] = formatDataValue(req.Data[:])
 	if req.ExtraLen > 0 {
 		attrs["extra_preview"] = formatBytesPreview(req.ExtraData, 64)
@@ -133,29 +133,29 @@ func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...
 		if uid == 0 {
 			uid = req.UID
 		}
-		attrs["target_id"] = fmt.Sprintf("%d", uid)
+		attrs["target_id"] = strconv.FormatUint(uint64(uid), 10)
 	case protocol.WINBINDD_CHECK_MACHACC:
 		domainSID := extractCheckMachAccDomainSID(req)
 		if domainSID != "" {
 			attrs["request_domain_sid"] = formatString(domainSID)
 		}
 		if rid, ok := extractCheckMachAccRID(req, data); ok {
-			attrs["target_rid"] = fmt.Sprintf("%d", rid)
+			attrs["target_rid"] = strconv.FormatUint(uint64(rid), 10)
 		}
 	case compatWinbinddXIDsToSIDs:
 		xids := parseXIDList(sideband)
 		if len(xids) > 0 {
-			attrs["xid_count"] = fmt.Sprintf("%d", len(xids))
+			attrs["xid_count"] = strconv.Itoa(len(xids))
 			attrs["xid_sample"] = formatListSample(xids, 5)
 			if len(xids) == 1 {
 				if kind, id, ok := parseXIDToken(xids[0]); ok {
 					switch kind {
 					case 'G':
-						attrs["target_gid"] = fmt.Sprintf("%d", id)
+						attrs["target_gid"] = strconv.FormatUint(uint64(id), 10)
 					case 'U':
-						attrs["target_uid"] = fmt.Sprintf("%d", id)
+						attrs["target_uid"] = strconv.FormatUint(uint64(id), 10)
 					case 'B':
-						attrs["target_uid_gid"] = fmt.Sprintf("%d", id)
+						attrs["target_uid_gid"] = strconv.FormatUint(uint64(id), 10)
 					}
 				}
 			}
@@ -178,8 +178,8 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 	effectiveCmd := resolveEffectiveResponseCmd(meta, cmd, cmdName)
 	length := binary.LittleEndian.Uint32(data[0:4])
 	structVersion := binary.LittleEndian.Uint32(data[4:8])
-	attrs["length"] = fmt.Sprintf("%d", length)
-	attrs["struct_version"] = fmt.Sprintf("%d", structVersion)
+	attrs["length"] = strconv.FormatUint(uint64(length), 10)
+	attrs["struct_version"] = strconv.FormatUint(uint64(structVersion), 10)
 
 	dataStart := 8
 	dataEnd := dataStart + 4000
@@ -193,7 +193,7 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 	}
 	attrs["data_preview"] = formatBytesPreview(payload, 64)
 	if len(extra) > 0 {
-		attrs["extra_len"] = fmt.Sprintf("%d", len(extra))
+		attrs["extra_len"] = strconv.Itoa(len(extra))
 		attrs["extra_preview"] = formatBytesPreview(extra, 64)
 	}
 
@@ -233,14 +233,15 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 		if cmd == protocol.WINBINDD_PING {
 			if kind, xid, ok := parseSID2XIDExtra(extra); ok {
 				attrs["xid_type_abbrev"] = string(kind)
-				attrs["xid"] = fmt.Sprintf("%d", xid)
+				id := strconv.FormatUint(uint64(xid), 10)
+				attrs["xid"] = id
 				switch kind {
 				case 'U':
 					attrs["xid_type"] = "user"
-					attrs["uid"] = fmt.Sprintf("%d", xid)
+					attrs["uid"] = id
 				case 'G':
 					attrs["xid_type"] = "group"
-					attrs["gid"] = fmt.Sprintf("%d", xid)
+					attrs["gid"] = id
 				default:
 					attrs["xid_type"] = "unknown"
 				}
@@ -249,7 +250,7 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 		}
 		if len(payload) >= 4 {
 			ver := binary.LittleEndian.Uint32(payload[:4])
-			attrs["interface_version"] = fmt.Sprintf("%d", ver)
+			attrs["interface_version"] = strconv.FormatUint(uint64(ver), 10)
 		}
 	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID:
 		for key, value := range decodeWingroupAttributes(payload, extra) {
@@ -266,7 +267,7 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS:
 		if len(extra) > 0 {
 			list := parseStringList(extra)
-			attrs["list_count"] = fmt.Sprintf("%d", len(list))
+			attrs["list_count"] = strconv.Itoa(len(list))
 			attrs["list_sample"] = formatListSample(list, 5)
 		}
 	case protocol.WINBINDD_CHECK_MACHACC:
@@ -278,7 +279,7 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 		}
 		entries := parseCheckMachAccExtra(extra)
 		if len(entries) > 0 {
-			attrs["machine_account_entries"] = fmt.Sprintf("%d", len(entries))
+			attrs["machine_account_entries"] = strconv.Itoa(len(entries))
 			sample := make([]string, 0, len(entries))
 			for _, entry := range entries {
 				sample = append(sample, entry.summary())
@@ -288,16 +289,16 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 	case compatWinbinddXIDsToSIDs:
 		if len(extra) > 0 {
 			sids := parseStringList(extra)
-			attrs["sid_count"] = fmt.Sprintf("%d", len(sids))
+			attrs["sid_count"] = strconv.Itoa(len(sids))
 			attrs["sid_sample"] = formatListSample(sids, 5)
 		}
 	case protocol.WINBINDD_GETUSERSIDS:
 		if len(payload) >= 4 {
-			attrs["sid_count_header"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+			attrs["sid_count_header"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
 		}
 		if len(extra) > 0 {
 			sids := parseStringList(extra)
-			attrs["sid_count"] = fmt.Sprintf("%d", len(sids))
+			attrs["sid_count"] = strconv.Itoa(len(sids))
 			attrs["sid_sample"] = formatListSample(sids, 5)
 			if len(sids) > 0 {
 				attrs["user_sid"] = formatString(sids[0])
@@ -305,11 +306,11 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 		}
 	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		if len(payload) >= 4 {
-			attrs["sid_count_header"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+			attrs["sid_count_header"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
 		}
 		if len(extra) > 0 {
 			sids := parseStringList(extra)
-			attrs["sid_count"] = fmt.Sprintf("%d", len(sids))
+			attrs["sid_count"] = strconv.Itoa(len(sids))
 			attrs["sid_sample"] = formatListSample(sids, 5)
 			if len(sids) > 0 {
 				attrs["alias_sid"] = formatString(sids[0])
@@ -320,8 +321,8 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 			headerCount := int(binary.LittleEndian.Uint32(payload[:4]))
 			offset, tail := extractTrailingNonZeroSuffix(payload, 4)
 			if len(tail) > 0 {
-				attrs["data_tail_offset"] = fmt.Sprintf("%d", offset)
-				attrs["data_tail_len"] = fmt.Sprintf("%d", len(tail))
+				attrs["data_tail_offset"] = strconv.Itoa(offset)
+				attrs["data_tail_len"] = strconv.Itoa(len(tail))
 				attrs["data_tail_hex"] = formatBytesPreview(tail, 0)
 				if len(tail)%4 == 0 {
 					tailU32 := parseUint32ListLE(tail)
@@ -336,23 +337,23 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 			}
 		}
 		if len(payload) >= 4 {
-			attrs["gid_count_header"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+			attrs["gid_count_header"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
 		}
 		gids, err := parseGIDsFromExtra(extra)
 		if err != nil {
 			attrs["gid_parse_error"] = err.Error()
 		} else {
-			attrs["gid_count_extra"] = fmt.Sprintf("%d", len(gids))
+			attrs["gid_count_extra"] = strconv.Itoa(len(gids))
 			attrs["gids"] = formatUint32List(gids)
 		}
 	case protocol.WINBINDD_LIST_TRUSTDOM:
 		if len(payload) >= 4 {
 			trustdomCnt := binary.LittleEndian.Uint32(payload[:4])
-			attrs["TrustdomCnt"] = fmt.Sprintf("%d", trustdomCnt)
+			attrs["TrustdomCnt"] = strconv.FormatUint(uint64(trustdomCnt), 10)
 		}
 		if len(extra) > 0 {
 			entries := parseTrustDomEntries(extra)
-			attrs["trustdom_entries"] = fmt.Sprintf("%d", len(entries))
+			attrs["trustdom_entries"] = strconv.Itoa(len(entries))
 			names := make([]string, 0, len(entries))
 			summaries := make([]string, 0, len(entries))
 			for _, entry := range entries {
@@ -375,7 +376,7 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 			attrs["sid"] = formatString(sid)
 		}
 		if len(payload) > 256 {
-			attrs["account_type"] = fmt.Sprintf("%d", payload[256])
+			attrs["account_type"] = strconv.FormatUint(uint64(payload[256]), 10)
 		}
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
 		if len(payload) >= protocol.FSTRING_LEN {
@@ -391,7 +392,8 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 			}
 		}
 		if len(payload) >= protocol.FSTRING_LEN*2+4 {
-			attrs["account_type"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[protocol.FSTRING_LEN*2:protocol.FSTRING_LEN*2+4]))
+			accountType := binary.LittleEndian.Uint32(payload[protocol.FSTRING_LEN*2 : protocol.FSTRING_LEN*2+4])
+			attrs["account_type"] = strconv.FormatUint(uint64(accountType), 10)
 		}
 	}
 
@@ -414,9 +416,9 @@ func decodeDomainInfoAttributes(payload []byte) map[string]string {
 	attrs["name"] = formatString(protocol.ExtractString(info.Name[:]))
 	attrs["dns_domain"] = formatString(protocol.ExtractString(info.AltName[:]))
 	attrs["sid"] = formatString(protocol.ExtractString(info.SID[:]))
-	attrs["native_mode"] = fmt.Sprintf("%d", info.NativeMode)
-	attrs["active_directory"] = fmt.Sprintf("%d", info.ActiveDirectory)
-	attrs["primary"] = fmt.Sprintf("%d", info.Primary)
+	attrs["native_mode"] = strconv.FormatUint(uint64(info.NativeMode), 10)
+	attrs["active_directory"] = strconv.FormatUint(uint64(info.ActiveDirectory), 10)
+	attrs["primary"] = strconv.FormatUint(uint64(info.Primary), 10)
 
 	return attrs
 }
@@ -439,7 +441,7 @@ func decodeGetDCNameAttributes(payload []byte, extra []byte) map[string]string {
 func decodePamAuthResponseAttributes(payload []byte, extra []byte) map[string]string {
 	attrs := make(map[string]string)
 	if len(payload) >= 4 {
-		attrs["nt_status_code"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+		attrs["nt_status_code"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
 	}
 	statusOffset := 4
 	if len(payload) >= statusOffset+protocol.FSTRING_LEN {
@@ -455,16 +457,17 @@ func decodePamAuthResponseAttributes(payload []byte, extra []byte) map[string]st
 	}
 	pamErrorOffset := messageOffset + protocol.FSTRING_LEN
 	if len(payload) >= pamErrorOffset+4 {
-		attrs["pam_error"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[pamErrorOffset:pamErrorOffset+4]))
+		pamError := binary.LittleEndian.Uint32(payload[pamErrorOffset : pamErrorOffset+4])
+		attrs["pam_error"] = strconv.FormatUint(uint64(pamError), 10)
 	}
 	regions := findNonZeroRegions(payload, 0)
-	attrs["pam_data_nonzero_regions"] = fmt.Sprintf("%d", len(regions))
+	attrs["pam_data_nonzero_regions"] = strconv.Itoa(len(regions))
 	tailStart := pamErrorOffset
 	tailRegions := findNonZeroRegions(payload, tailStart)
-	attrs["pam_data_tail_nonzero_regions"] = fmt.Sprintf("%d", len(tailRegions))
+	attrs["pam_data_tail_nonzero_regions"] = strconv.Itoa(len(tailRegions))
 	if len(extra) > 0 {
 		entries := parseStringList(extra)
-		attrs["pam_extra_entries"] = fmt.Sprintf("%d", len(entries))
+		attrs["pam_extra_entries"] = strconv.Itoa(len(entries))
 		if len(entries) > 0 {
 			attrs["pam_extra_sample"] = formatListSample(entries, 5)
 		}
@@ -474,7 +477,7 @@ func decodePamAuthResponseAttributes(payload []byte, extra []byte) map[string]st
 			attrs["pam_extra_decoded_sample"] = formatPamAuthDecodedSample(decodedEntries, 5)
 		}
 		if malformedCount > 0 {
-			attrs["pam_extra_malformed"] = fmt.Sprintf("%d", malformedCount)
+			attrs["pam_extra_malformed"] = strconv.Itoa(malformedCount)
 		}
 	}
 	return attrs
@@ -816,8 +819,8 @@ func decodeWinpasswdAttributes(payload []byte) map[string]string {
 		return attrs
 	}
 	attrs["pw_name"] = formatString(protocol.ExtractString(passwd.PWName[:]))
-	attrs["pw_uid"] = fmt.Sprintf("%d", passwd.PWUID)
-	attrs["pw_gid"] = fmt.Sprintf("%d", passwd.PWGID)
+	attrs["pw_uid"] = strconv.FormatUint(uint64(passwd.PWUID), 10)
+	attrs["pw_gid"] = strconv.FormatUint(uint64(passwd.PWGID), 10)
 	attrs["pw_gecos"] = formatString(protocol.ExtractString(passwd.PWGecos[:]))
 	attrs["pw_dir"] = formatString(protocol.ExtractString(passwd.PWDir[:]))
 	attrs["pw_shell"] = formatString(protocol.ExtractString(passwd.PWShell[:]))
@@ -846,8 +849,8 @@ func decodeWingroupAttributes(payload []byte, extra []byte) map[string]string {
 		return attrs
 	}
 	attrs["gr_name"] = formatString(protocol.ExtractString(grp.GRName[:]))
-	attrs["gr_gid"] = fmt.Sprintf("%d", grp.GRGID)
-	attrs["gr_members"] = fmt.Sprintf("%d", grp.NumGrMem)
+	attrs["gr_gid"] = strconv.FormatUint(uint64(grp.GRGID), 10)
+	attrs["gr_members"] = strconv.FormatUint(uint64(grp.NumGrMem), 10)
 	if len(extra) > 0 {
 		list := parseStringList(extra)
 		attrs["gr_members_sample"] = formatListSample(list, 5)

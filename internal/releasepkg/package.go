@@ -13,10 +13,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -201,7 +202,7 @@ func verifyInventory(body, executable []byte, name, version string) error {
 	if inventory.Metadata.Component.Version != version {
 		return errors.New("inventory component does not match requested version")
 	}
-	want := fmt.Sprintf("%x", sha256.Sum256(executable))
+	want := digestHex(executable)
 	hashOK, nameOK := false, false
 	hashes, names := 0, 0
 	for _, property := range inventory.Metadata.Properties {
@@ -461,6 +462,18 @@ func archiveNames(target string) []string {
 	return append(expected, linuxDocuments...)
 }
 
+func digestHex(body []byte) string {
+	hash := sha256.Sum256(body)
+	return hex.EncodeToString(hash[:])
+}
+
+func appendChecksum(sums *strings.Builder, name, digest string) {
+	sums.WriteString(digest)
+	sums.WriteString("  ")
+	sums.WriteString(name)
+	sums.WriteByte('\n')
+}
+
 func archivePayload(files map[string][]byte, version, target string, expected []string) ([]byte, error) {
 	if _, ok := files["LICENSE"]; ok {
 		expected = append(expected, "LICENSE")
@@ -468,35 +481,27 @@ func archivePayload(files map[string][]byte, version, target string, expected []
 	if len(files) != len(expected) {
 		return nil, errors.New("archive does not match explicit manifest")
 	}
-	manifest := Manifest{Version: version, Target: target}
+	manifest := Manifest{Version: version, Target: target, Files: nil}
 	var sums strings.Builder
 	for _, name := range expected {
 		body, ok := files[name]
 		if !ok {
 			return nil, fmt.Errorf("missing manifest entry %s", name)
 		}
-		hash := sha256.Sum256(body)
-		sum := hex.EncodeToString(hash[:])
-		manifest.Files = append(manifest.Files, Entry{name, len(body), sum})
-		fmt.Fprintf(&sums, "%s  %s\n", sum, name)
+		sum := digestHex(body)
+		manifest.Files = append(manifest.Files, Entry{Name: name, Size: len(body), SHA256: sum})
+		appendChecksum(&sums, name, sum)
 	}
 	manifestBody, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("encode release manifest: %w", err)
 	}
 	payload := make(map[string][]byte, len(files)+2)
-	for name, body := range files {
-		payload[name] = body
-	}
+	maps.Copy(payload, files)
 	payload["manifest.json"] = append(manifestBody, '\n')
-	hash := sha256.Sum256(payload["manifest.json"])
-	fmt.Fprintf(&sums, "%x  manifest.json\n", hash)
+	appendChecksum(&sums, "manifest.json", digestHex(payload["manifest.json"]))
 	payload["SHA256SUMS"] = []byte(sums.String())
-	names := make([]string, 0, len(payload))
-	for name := range payload {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(payload))
 	var output bytes.Buffer
 	writer := zip.NewWriter(&output)
 	for _, name := range names {

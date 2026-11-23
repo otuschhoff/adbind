@@ -128,7 +128,7 @@ func collectMachineSPNPrincipals(kt *keytab.Keytab, realm, account string) []str
 	return values
 }
 
-func prepareSPNKeytab(resolved *joinedHostConfig, spn string, add bool) (candidate string, changed bool, err error) {
+func prepareSPNKeytab(resolved *joinedHostConfig, spn string, add bool) (string, bool, error) {
 	kt, err := loadExistingKeytab(resolved.KeytabPath)
 	if err != nil {
 		return "", false, err
@@ -155,10 +155,11 @@ func prepareSPNKeytab(resolved *joinedHostConfig, spn string, add bool) (candida
 		return "", false, fmt.Errorf("encode candidate SPN keytab: %w", err)
 	}
 	defer clear(body)
-	candidate, err = stageCandidateKeytab(resolved.KeytabPath, body)
+	candidate, err := stageCandidateKeytab(resolved.KeytabPath, body)
 	if err != nil {
 		return "", false, err
 	}
+	var changed bool
 	if add {
 		changed, err = addSPNToKeytab(candidate, resolved.Realm, resolved.ComputerAccount, spn)
 	} else {

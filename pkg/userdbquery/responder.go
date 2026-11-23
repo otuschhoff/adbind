@@ -132,34 +132,43 @@ func (r *Responder) selectors(request *protocol.UserDBRequest) (selectors, error
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		raw := request.Parameters[key]
 		if key == "service" {
 			continue
 		}
-		var target *string
-		switch {
-		case key == "userName" && (request.Method == protocol.UserDBInterface+".GetUserRecord" || request.Method == protocol.UserDBInterface+".GetMemberships"):
-			target = &selected.name
-		case key == "groupName" && request.Method == protocol.UserDBInterface+".GetGroupRecord":
-			target = &selected.name
-		case key == "groupName" && request.Method == protocol.UserDBInterface+".GetMemberships":
-			target = &selected.group
-		case key == "uid" && request.Method == protocol.UserDBInterface+".GetUserRecord" ||
-			key == "gid" && request.Method == protocol.UserDBInterface+".GetGroupRecord":
-			id, err := parseNumericSelector(key, raw, r.profile.NumericNullAsOmitted())
-			if err != nil {
-				return selected, err
-			}
-			selected.id = id
-			continue
-		default:
-			return selected, invalidParameter(key)
-		}
-		if json.Unmarshal(raw, target) != nil || *target == "" || !protocol.UserDBValidText(*target) {
-			return selected, invalidParameter(key)
+		if err := r.decodeSelector(request.Method, key, request.Parameters[key], &selected); err != nil {
+			return selected, err
 		}
 	}
 	return selected, nil
+}
+
+func (r *Responder) decodeSelector(method, key string, raw json.RawMessage, selected *selectors) error {
+	const (
+		userRecord  = protocol.UserDBInterface + ".GetUserRecord"
+		groupRecord = protocol.UserDBInterface + ".GetGroupRecord"
+		memberships = protocol.UserDBInterface + ".GetMemberships"
+	)
+	var target *string
+	switch {
+	case key == "userName" && (method == userRecord || method == memberships),
+		key == "groupName" && method == groupRecord:
+		target = &selected.name
+	case key == "groupName" && method == memberships:
+		target = &selected.group
+	case key == "uid" && method == userRecord, key == "gid" && method == groupRecord:
+		id, err := parseNumericSelector(key, raw, r.profile.NumericNullAsOmitted())
+		if err != nil {
+			return err
+		}
+		selected.id = id
+		return nil
+	default:
+		return invalidParameter(key)
+	}
+	if json.Unmarshal(raw, target) != nil || *target == "" || !protocol.UserDBValidText(*target) {
+		return invalidParameter(key)
+	}
+	return nil
 }
 
 func parseNumericSelector(key string, raw json.RawMessage, nullAsOmitted bool) (*uint32, error) {
@@ -200,7 +209,8 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.UserDBRequest
 	if all && !r.options.Enumeration {
 		return errorReply(applicationError("EnumerationNotSupported"))
 	}
-	if (all || method == "GetMemberships" && (selected.name == "" || selected.group == "")) && !request.More {
+	partialMembership := method == "GetMemberships" && (selected.name == "" || selected.group == "")
+	if !request.More && (all || partialMembership) {
 		return errorReply(&wireError{name: "org.varlink.service.ExpectedMore"})
 	}
 	return r.respondWithRecords(ctx, method, selected)

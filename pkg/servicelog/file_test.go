@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -325,6 +327,67 @@ func TestRealFileTailByteCapAndCorruptGzipTrailer(t *testing.T) {
 	}
 	if err := Query(context.Background(), Source{Kind: "file", Path: path}, Options{Lines: 1}, emit); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("gzip checksum not checked: %v", err)
+	}
+}
+
+func TestLogFamilyUsesCanonicalNames(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(testDir(t), "adbind.jsonl")
+	archive := fmt.Sprintf("%s.%020d", path, uint64(math.MaxUint64))
+	writeEvents(t, archive, false, testEvent("uncompressed duplicate"))
+	writeEvents(t, archive+".gz", true, testEvent("archive"))
+	writeEvents(t, filepath.Join(filepath.Dir(path), "adbind-20261123-090844.jsonl"), false, testEvent("timestamped"))
+	writeEvents(t, path, false, testEvent("active"))
+	for _, name := range []string{
+		"adbind.jsonl.1",
+		"adbind.jsonl.00000000000000000000",
+		"adbind.jsonl.18446744073709551616",
+		"adbind-20260230-090844.jsonl",
+	} {
+		writeEvents(t, filepath.Join(filepath.Dir(path), name), false, testEvent(name))
+	}
+
+	var got []string
+	err := Query(t.Context(), Source{Kind: "file", Path: path}, Options{Lines: 10}, func(e logging.Event) error {
+		got = append(got, e.Message)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"archive", "active", "timestamped"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("log records = %q, want %q", got, want)
+	}
+}
+
+func TestSnapshotArchiveSequenceAtUint64Limit(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(testDir(t), "adbind.jsonl")
+	archive := func(n uint64) string { return fmt.Sprintf("%s.%020d.gz", path, n) }
+	writeEvents(t, archive(math.MaxUint64-1), true, testEvent("old"))
+	f, err := compile(Options{Lines: 10, Follow: true}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, _, err := snapshot(t.Context(), path, f, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := archive(math.MaxUint64)
+	writeEvents(t, last, true, testEvent("new"))
+	previous, history, err := snapshot(t.Context(), path, f, previous, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history.items) != 1 || history.items[0].event.Message != "new" {
+		t.Fatalf("follow history = %v, want only the new record", history.items)
+	}
+	if err := os.Remove(last); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := snapshot(t.Context(), path, f, previous, false); !errors.Is(err, ErrGap) {
+		t.Fatalf("archive sequence reset: got %v, want ErrGap", err)
 	}
 }
 

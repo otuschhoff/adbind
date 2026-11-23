@@ -105,7 +105,7 @@ func Lex(dn, value string) ([]Token, error) {
 	if len(value) > MaxValueBytes {
 		return nil, sourceFailure(dn, ErrLimit)
 	}
-	if !utf8.ValidString(value) || strings.ContainsFunc(value, func(r rune) bool { return unicode.IsControl(r) && r != '\t' }) {
+	if !utf8.ValidString(value) || strings.ContainsFunc(value, invalidRecordRune) {
 		return nil, parseError(dn, ErrSyntax, "invalid encoding or control character", 0)
 	}
 	var tokens []Token
@@ -131,6 +131,10 @@ func Lex(dn, value string) ([]Token, error) {
 		return nil, parseError(dn, ErrSyntax, "empty map record", 0)
 	}
 	return tokens, nil
+}
+
+func invalidRecordRune(r rune) bool {
+	return unicode.IsControl(r) && r != '\t'
 }
 
 func lexToken(dn, value string, start int) (Token, error) {
@@ -199,52 +203,13 @@ func parseOptions(dn string, token Token, dash bool) ([]Option, error) {
 			if token.Text[end] == '=' && !token.Escaped[end] && optionEqual < 0 {
 				optionEqual = end
 			}
-			if token.Text[end] != ',' || token.Escaped[end] || token.Quotes[end] != 0 && optionEqual >= 0 && token.Quotes[optionEqual] == 0 {
+			if !optionSeparator(token, end, optionEqual) {
 				continue
 			}
 		}
-		if end == start {
-			return nil, parseError(dn, ErrSyntax, "empty mount option", token.offset(start))
-		}
-		equal := -1
-		for i := start; i < end; i++ {
-			if token.Text[i] == '=' && !token.Escaped[i] {
-				equal = i
-				break
-			}
-		}
-		option := Option{Name: token.Text[start:end]}
-		if equal >= 0 {
-			option.Name, option.Value, option.HasValue = token.Text[start:equal], token.Text[equal+1:end], true
-			if option.Value == "" {
-				return nil, parseError(dn, ErrSyntax, "empty option value", token.offset(equal))
-			}
-		}
-		if !optionName(option.Name) {
-			return nil, parseError(dn, ErrSyntax, "invalid option name", token.offset(start))
-		}
-		lower := strings.ToLower(option.Name)
-		if containsOption(lower, "password", "passwd", "pass", "pwd", "password2", "passwd2", "pass2") {
-			return nil, parseError(dn, ErrPolicy, "embedded passwords are forbidden; provision a credential file", token.offset(start))
-		}
-		for i := equal + 1; equal >= 0 && i < end; i++ {
-			if strings.ContainsAny(token.Text[i:i+1], "$`") && !token.Escaped[i] {
-				return nil, parseError(dn, ErrUnsupported, "variable or executable option expansion", token.offset(i))
-			}
-		}
-		if strings.HasPrefix(lower, "x-systemd.") || strings.HasPrefix(lower, "x-mount.") ||
-			strings.HasPrefix(lower, "x-autofs.") || strings.HasPrefix(lower, "x-") ||
-			containsOption(lower, "user", "users", "owner", "group", "auto", "noauto", "nofail", "_netdev",
-				"strict", "browse", "nobrowse", "ghost", "nobind", "symlink", "strictexpire", "timeout", "use-weight-only", "use-random-multimount", "weight", "weighted", "random",
-				"rbind", "move", "remount", "shared", "rshared", "slave", "rslave", "private", "rprivate", "unbindable", "runbindable",
-				"offset", "bg", "helper", "uhelper", "loop", "sizelimit", "encryption", "comment", "sloppy") {
-			return nil, parseError(dn, ErrUnsupported, "option requires autofs, fstab or lifecycle semantics", token.offset(start))
-		}
-		if lower == "fstype" && (!option.HasValue || !containsOption(option.Value, "nfs", "nfs4", "cifs", "ext4", "xfs", "btrfs", "iso9660", "none")) {
-			return nil, parseError(dn, ErrUnsupported, "filesystem type is not implemented", token.offset(start))
-		}
-		if containsOption(lower, "ro", "rw", "suid", "nosuid", "dev", "nodev", "exec", "noexec", "sync", "async", "bind", "hard", "soft", "intr", "nointr") && option.HasValue {
-			return nil, parseError(dn, ErrSyntax, "flag option cannot have a value", token.offset(start))
+		option, err := parseOption(dn, token, start, end, optionEqual)
+		if err != nil {
+			return nil, err
 		}
 		options = append(options, option)
 		if len(options) > maxOptions {
@@ -254,6 +219,60 @@ func parseOptions(dn string, token Token, dash bool) ([]Option, error) {
 		optionEqual = -1
 	}
 	return options, nil
+}
+
+func optionSeparator(token Token, index, equal int) bool {
+	if token.Text[index] != ',' || token.Escaped[index] {
+		return false
+	}
+	return token.Quotes[index] == 0 || equal < 0 || token.Quotes[equal] != 0
+}
+
+func parseOption(dn string, token Token, start, end, equal int) (Option, error) {
+	if end == start {
+		return Option{}, parseError(dn, ErrSyntax, "empty mount option", token.offset(start))
+	}
+	option := Option{Name: token.Text[start:end]}
+	if equal >= 0 {
+		option.Name, option.Value, option.HasValue = token.Text[start:equal], token.Text[equal+1:end], true
+		if option.Value == "" {
+			return Option{}, parseError(dn, ErrSyntax, "empty option value", token.offset(equal))
+		}
+	}
+	if !optionName(option.Name) {
+		return Option{}, parseError(dn, ErrSyntax, "invalid option name", token.offset(start))
+	}
+	lower := strings.ToLower(option.Name)
+	if containsOption(lower, "password", "passwd", "pass", "pwd", "password2", "passwd2", "pass2") {
+		return Option{}, parseError(dn, ErrPolicy, "embedded passwords are forbidden; provision a credential file", token.offset(start))
+	}
+	for i := equal + 1; equal >= 0 && i < end; i++ {
+		if strings.ContainsAny(token.Text[i:i+1], "$`") && !token.Escaped[i] {
+			return Option{}, parseError(dn, ErrUnsupported, "variable or executable option expansion", token.offset(i))
+		}
+	}
+	if err := validateOptionKind(dn, lower, option, token, start); err != nil {
+		return Option{}, err
+	}
+	return option, nil
+}
+
+func validateOptionKind(dn, lower string, option Option, token Token, start int) error {
+	if strings.HasPrefix(lower, "x-systemd.") || strings.HasPrefix(lower, "x-mount.") ||
+		strings.HasPrefix(lower, "x-autofs.") || strings.HasPrefix(lower, "x-") ||
+		containsOption(lower, "user", "users", "owner", "group", "auto", "noauto", "nofail", "_netdev",
+			"strict", "browse", "nobrowse", "ghost", "nobind", "symlink", "strictexpire", "timeout", "use-weight-only", "use-random-multimount", "weight", "weighted", "random",
+			"rbind", "move", "remount", "shared", "rshared", "slave", "rslave", "private", "rprivate", "unbindable", "runbindable",
+			"offset", "bg", "helper", "uhelper", "loop", "sizelimit", "encryption", "comment", "sloppy") {
+		return parseError(dn, ErrUnsupported, "option requires autofs, fstab or lifecycle semantics", token.offset(start))
+	}
+	if lower == "fstype" && (!option.HasValue || !containsOption(option.Value, "nfs", "nfs4", "cifs", "ext4", "xfs", "btrfs", "iso9660", "none")) {
+		return parseError(dn, ErrUnsupported, "filesystem type is not implemented", token.offset(start))
+	}
+	if containsOption(lower, "ro", "rw", "suid", "nosuid", "dev", "nodev", "exec", "noexec", "sync", "async", "bind", "hard", "soft", "intr", "nointr") && option.HasValue {
+		return parseError(dn, ErrSyntax, "flag option cannot have a value", token.offset(start))
+	}
+	return nil
 }
 
 func containsOption(value string, names ...string) bool {
@@ -282,20 +301,10 @@ func ParseMaster(dn, value string) (*MasterRecord, error) {
 			return nil, parseError(dn, ErrUnsupported, "untranslated short master-map option", token.Start)
 		}
 		if strings.HasPrefix(token.Text, "--timeout=") {
-			value := strings.TrimPrefix(token.Text, "--timeout=")
-			if value == "" {
-				return nil, parseError(dn, ErrSyntax, "missing timeout seconds", token.Start)
+			timeout, err := parseMasterTimeout(dn, token)
+			if err != nil {
+				return nil, err
 			}
-			for _, ch := range value {
-				if ch < '0' || ch > '9' {
-					return nil, parseError(dn, ErrSyntax, "timeout must be nonnegative decimal seconds", token.Start)
-				}
-			}
-			seconds, err := strconv.ParseUint(value, 10, 64)
-			if err != nil || seconds > 86400 {
-				return nil, parseError(dn, ErrPolicy, "timeout must be between zero and 86400 seconds", token.Start)
-			}
-			timeout := time.Duration(seconds) * time.Second
 			record.IdleTimeout = &timeout
 			continue
 		}
@@ -312,6 +321,23 @@ func ParseMaster(dn, value string) (*MasterRecord, error) {
 		}
 	}
 	return record, nil
+}
+
+func parseMasterTimeout(dn string, token Token) (time.Duration, error) {
+	value := strings.TrimPrefix(token.Text, "--timeout=")
+	if value == "" {
+		return 0, parseError(dn, ErrSyntax, "missing timeout seconds", token.Start)
+	}
+	for _, ch := range value {
+		if ch < '0' || ch > '9' {
+			return 0, parseError(dn, ErrSyntax, "timeout must be nonnegative decimal seconds", token.Start)
+		}
+	}
+	seconds, err := strconv.ParseUint(value, 10, 64)
+	if err != nil || seconds > 86400 {
+		return 0, parseError(dn, ErrPolicy, "timeout must be between zero and 86400 seconds", token.Start)
+	}
+	return time.Duration(seconds) * time.Second, nil
 }
 
 // ParseMount parses optional leading mount options and one location token.

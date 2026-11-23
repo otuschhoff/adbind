@@ -120,14 +120,20 @@ func (r *NSLCDRequest) Validate() error {
 	numbered := command == "PASSWD_BYUID" || command == "GROUP_BYGID" || command == "SERVICE_BYNUMBER"
 	addressed := strings.HasSuffix(command, "_BYADDR")
 	service := strings.HasPrefix(command, "SERVICE_") && command != "SERVICE_ALL"
-	if named && (r.Name == "" || !NSLCDValidText(r.Name)) || !named && r.Name != "" ||
-		!numbered && r.ID != 0 || !service && r.Protocol != "" || !NSLCDValidText(r.Protocol) ||
-		!addressed && r.Address.IsValid() ||
-		addressed && (!r.Address.IsValid() || r.Address.Zone() != "" || command == "NETWORK_BYADDR" && !r.Address.Is4()) ||
-		command == "SERVICE_BYNUMBER" && r.ID > 65535 {
+	invalidName := named && (r.Name == "" || !NSLCDValidText(r.Name)) || !named && r.Name != ""
+	invalidID := !numbered && r.ID != 0 || command == "SERVICE_BYNUMBER" && r.ID > 65535
+	invalidProtocol := !service && r.Protocol != "" || !NSLCDValidText(r.Protocol)
+	if invalidName || invalidID || invalidProtocol || !validNSLCDAddress(command, addressed, r.Address) {
 		return errors.New("invalid nslcd query parameters")
 	}
 	return nil
+}
+
+func validNSLCDAddress(command string, addressed bool, address netip.Addr) bool {
+	if !addressed {
+		return !address.IsValid()
+	}
+	return address.IsValid() && address.Zone() == "" && (command != "NETWORK_BYADDR" || address.Is4())
 }
 
 // ReadRequest checks the network-byte-order header and decodes and validates
@@ -137,22 +143,12 @@ func (p NSLCDProfile) ReadRequest(reader io.Reader) (*NSLCDRequest, error) {
 	if registered, err := NSLCDProfileByID(p.id); err != nil || registered != p {
 		return nil, errors.New("invalid nslcd profile")
 	}
-	var header [NSLCDHeaderSize]byte
-	if _, err := io.ReadFull(reader, header[:]); err != nil {
-		switch err {
-		case io.EOF:
-			return nil, io.EOF
-		case io.ErrUnexpectedEOF:
-			return nil, io.ErrUnexpectedEOF
-		default:
-			return nil, fmt.Errorf("read nslcd request header: %w", err)
-		}
+	action, headerErr := readNSLCDAction(reader)
+	if headerErr != nil {
+		return nil, headerErr
 	}
-	if binary.BigEndian.Uint32(header[:4]) != NSLCDVersion {
-		return nil, errors.New("unsupported nslcd version")
-	}
-	request := &NSLCDRequest{Action: binary.BigEndian.Uint32(header[4:])}
-	command, known := p.Command(request.Action)
+	request := &NSLCDRequest{Action: action}
+	command, known := p.Command(action)
 	if !known {
 		return request, nil
 	}
@@ -161,57 +157,21 @@ func (p NSLCDProfile) ReadRequest(reader io.Reader) (*NSLCDRequest, error) {
 		_, err := io.ReadFull(reader, data[:])
 		return binary.BigEndian.Uint32(data[:]), err
 	}
-	text := func() (string, error) {
-		length, err := word()
-		if err != nil {
-			return "", err
-		}
-		if length > NSLCDMaxString {
-			return "", errors.New("nslcd string exceeds query bound")
-		}
-		data := make([]byte, int(length))
-		if _, err := io.ReadFull(reader, data); err != nil {
-			switch err {
-			case io.EOF:
-				return "", io.EOF
-			case io.ErrUnexpectedEOF:
-				return "", io.ErrUnexpectedEOF
-			default:
-				return "", fmt.Errorf("read nslcd string: %w", err)
-			}
-		}
-		value := string(data)
-		if !NSLCDValidText(value) {
-			return "", errors.New("invalid nslcd string")
-		}
-		return value, nil
-	}
 	var err error
 	switch {
 	case strings.HasSuffix(command, "_BYNAME") || command == "GROUP_BYMEMBER":
-		request.Name, err = text()
+		request.Name, err = readNSLCDText(reader, word)
 	case command == "PASSWD_BYUID" || command == "GROUP_BYGID" || command == "SERVICE_BYNUMBER":
 		request.ID, err = word()
 	case strings.HasSuffix(command, "_BYADDR"):
-		var family, length uint32
-		family, err = word()
-		if err == nil {
-			length, err = word()
-		}
-		if err == nil && (family != 2 && family != 10 || family == 2 && length != 4 || family == 10 && length != 16 ||
-			command == "NETWORK_BYADDR" && family != 2) {
-			err = errors.New("invalid nslcd address family/length")
-		}
-		if err == nil {
-			var data [16]byte
-			_, err = io.ReadFull(reader, data[:length])
-			if err == nil {
-				request.Address, _ = netip.AddrFromSlice(data[:length])
-			}
+		request.Address, err = readNSLCDAddress(reader, word, command == "NETWORK_BYADDR")
+		if err != nil {
+			request.Clear()
+			return nil, err
 		}
 	}
 	if err == nil && (command == "SERVICE_BYNAME" || command == "SERVICE_BYNUMBER") {
-		request.Protocol, err = text()
+		request.Protocol, err = readNSLCDText(reader, word)
 	}
 	if err == nil {
 		err = request.Validate()
@@ -221,4 +181,68 @@ func (p NSLCDProfile) ReadRequest(reader io.Reader) (*NSLCDRequest, error) {
 		return nil, fmt.Errorf("nslcd request: %w", err)
 	}
 	return request, nil
+}
+
+func readNSLCDAction(reader io.Reader) (uint32, error) {
+	var header [NSLCDHeaderSize]byte
+	if _, err := io.ReadFull(reader, header[:]); err != nil {
+		switch err {
+		case io.EOF:
+			return 0, io.EOF
+		case io.ErrUnexpectedEOF:
+			return 0, io.ErrUnexpectedEOF
+		default:
+			return 0, fmt.Errorf("read nslcd request header: %w", err)
+		}
+	}
+	if binary.BigEndian.Uint32(header[:4]) != NSLCDVersion {
+		return 0, errors.New("unsupported nslcd version")
+	}
+	return binary.BigEndian.Uint32(header[4:]), nil
+}
+
+func readNSLCDText(reader io.Reader, word func() (uint32, error)) (string, error) {
+	length, err := word()
+	if err != nil {
+		return "", err
+	}
+	if length > NSLCDMaxString {
+		return "", errors.New("nslcd string exceeds query bound")
+	}
+	data := make([]byte, int(length))
+	if _, err := io.ReadFull(reader, data); err != nil {
+		switch err {
+		case io.EOF:
+			return "", io.EOF
+		case io.ErrUnexpectedEOF:
+			return "", io.ErrUnexpectedEOF
+		default:
+			return "", fmt.Errorf("read nslcd string: %w", err)
+		}
+	}
+	value := string(data)
+	if !NSLCDValidText(value) {
+		return "", errors.New("invalid nslcd string")
+	}
+	return value, nil
+}
+
+func readNSLCDAddress(reader io.Reader, word func() (uint32, error), ipv4Only bool) (netip.Addr, error) {
+	family, err := word()
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("nslcd request: %w", err)
+	}
+	length, err := word()
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("nslcd request: %w", err)
+	}
+	if (family != 2 || length != 4) && (family != 10 || length != 16 || ipv4Only) {
+		return netip.Addr{}, fmt.Errorf("nslcd request: %w", errors.New("invalid nslcd address family/length"))
+	}
+	var data [16]byte
+	if _, err := io.ReadFull(reader, data[:length]); err != nil {
+		return netip.Addr{}, fmt.Errorf("nslcd request: %w", err)
+	}
+	address, _ := netip.AddrFromSlice(data[:length])
+	return address, nil
 }

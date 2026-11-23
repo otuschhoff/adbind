@@ -72,33 +72,36 @@ func ObserverHandler(snapshot func() Observation) http.Handler {
 			status := snapshot()
 			writer.Header().Set("Content-Type", "application/json")
 			writer.Header().Set("Cache-Control", "no-store")
-			if route == "/livez" {
+			switch route {
+			case "/livez":
 				if !status.Live {
 					writer.WriteHeader(http.StatusServiceUnavailable)
 				}
 				writeObservation(writer, map[string]bool{"live": status.Live})
-				return
-			}
-			if route == "/readyz" {
+			case "/readyz":
 				if !status.Ready {
 					writer.WriteHeader(http.StatusServiceUnavailable)
 				}
 				writeObservation(writer, map[string]bool{"ready": status.Ready})
-				return
+			case "/metrics":
+				writeMetrics(writer, status)
 			}
-			process, err := Process()
-			if err != nil {
-				writer.WriteHeader(http.StatusServiceUnavailable)
-				writeObservation(writer, map[string]string{"error": "process accounting unavailable"})
-				return
-			}
-			status.Process, status.DCs = process, DCOperations()
-			status.Requests = Requests()
-			status.Persistence = persist.Health()
-			writeObservation(writer, status)
 		})
 	}
 	return mux
+}
+
+func writeMetrics(writer http.ResponseWriter, status Observation) {
+	process, err := Process()
+	if err != nil {
+		writer.WriteHeader(http.StatusServiceUnavailable)
+		writeObservation(writer, map[string]string{"error": "process accounting unavailable"})
+		return
+	}
+	status.Process, status.DCs = process, DCOperations()
+	status.Requests = Requests()
+	status.Persistence = persist.Health()
+	writeObservation(writer, status)
 }
 
 func writeObservation(writer http.ResponseWriter, payload any) {

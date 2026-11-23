@@ -22,23 +22,28 @@ import (
 	"github.com/otuschhoff/adbind/pkg/queryaccess"
 )
 
-// Unlike dbustest.Start's fixed /tmp location, the benchmark bus lives beneath
-// this package directory. It is private, bounded, and always reaped.
-func capacityBus(b testing.TB) string {
-	b.Helper()
-	dir, err := os.MkdirTemp(".", ".lq081-bus-")
+// socketDirectory keeps local Unix socket paths short, regardless of TMPDIR.
+func socketDirectory(t testing.TB) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(".", ".ifp-")
 	if err != nil {
-		b.Fatal(err)
+		t.Fatal(err)
 	}
-	b.Cleanup(func() {
+	t.Cleanup(func() {
 		if removeAllErr := os.RemoveAll(dir); removeAllErr != nil {
-			b.Error(removeAllErr)
+			t.Error(removeAllErr)
 		}
 	})
-	socket, err := filepath.Abs(filepath.Join(dir, "bus"))
+	path, err := filepath.Abs(dir)
 	if err != nil {
-		b.Fatal(err)
+		t.Fatal(err)
 	}
+	return path
+}
+
+func privateBus(b testing.TB) string {
+	b.Helper()
+	socket := filepath.Join(socketDirectory(b), "bus")
 	cmd := exec.Command("dbus-daemon", "--session", "--nofork", "--address=unix:path="+socket, "--print-address=1")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -135,13 +140,13 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			}
 			uids := []uint32{}
 			if scenario != "denied_users2_groups2" {
-				uids = append(uids, uint32(os.Geteuid()))
+				uids = append(uids, effectiveUID(b))
 			}
 			policy, err := queryaccess.NewPolicy(queryaccess.InfoPipe, uids)
 			if err != nil {
 				b.Fatal(err)
 			}
-			socket := capacityBus(b)
+			socket := privateBus(b)
 			service, err := Start(b.Context(), Options{Socket: socket, Profile: "debian12-amd64", Policy: policy, Borrow: querytest.Borrow(source)})
 			if err != nil {
 				b.Fatal(err)

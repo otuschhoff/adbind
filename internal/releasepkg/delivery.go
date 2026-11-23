@@ -85,21 +85,9 @@ func validateArchive(body []byte, version, target string, operator map[string][]
 		if !allowed[entry.Name] || duplicate || !entry.Mode().IsRegular() {
 			return fmt.Errorf("unexpected, duplicate or nonregular archive entry %s", entry.Name)
 		}
-		limit := inputLimit(entry.Name)
-		if entry.UncompressedSize64 > math.MaxInt64 || int64(entry.UncompressedSize64) > limit {
-			return fmt.Errorf("archive entry %s exceeds input limit", entry.Name)
-		}
-		file, openErr := entry.Open()
-		if openErr != nil {
-			return fmt.Errorf("open delivery archive entry %q: %w", entry.Name, openErr)
-		}
-		content, readErr := io.ReadAll(io.LimitReader(file, limit+1))
-		closeErr := file.Close()
-		if readCloseErr := errors.Join(readErr, closeErr); readCloseErr != nil {
-			return fmt.Errorf("%s: %w", entry.Name, readCloseErr)
-		}
-		if int64(len(content)) > limit {
-			return fmt.Errorf("archive entry %s exceeds input limit", entry.Name)
+		content, readErr := readArchiveEntry(entry)
+		if readErr != nil {
+			return readErr
 		}
 		payload[entry.Name] = content
 	}
@@ -140,6 +128,26 @@ func validateArchive(body []byte, version, target string, operator map[string][]
 		return errors.New("archive checksum, manifest or reproducibility mismatch")
 	}
 	return nil
+}
+
+func readArchiveEntry(entry *zip.File) ([]byte, error) {
+	limit := inputLimit(entry.Name)
+	if entry.UncompressedSize64 > math.MaxInt64 || int64(entry.UncompressedSize64) > limit {
+		return nil, fmt.Errorf("archive entry %s exceeds input limit", entry.Name)
+	}
+	file, err := entry.Open()
+	if err != nil {
+		return nil, fmt.Errorf("open delivery archive entry %q: %w", entry.Name, err)
+	}
+	content, readErr := io.ReadAll(io.LimitReader(file, limit+1))
+	closeErr := file.Close()
+	if err := errors.Join(readErr, closeErr); err != nil {
+		return nil, fmt.Errorf("%s: %w", entry.Name, err)
+	}
+	if int64(len(content)) > limit {
+		return nil, fmt.Errorf("archive entry %s exceeds input limit", entry.Name)
+	}
+	return content, nil
 }
 
 func deliveryChecksums(sourceDir, artifactDir, version string) ([]byte, error) {
@@ -213,7 +221,7 @@ func checksumArtifacts(root *os.Root, names []string, sourceDir, version string)
 		if err != nil {
 			return nil, fmt.Errorf("delivery %s: %w", name, err)
 		}
-		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(body), name)
+		appendChecksum(&sums, name, digestHex(body))
 	}
 	return []byte(sums.String()), nil
 }

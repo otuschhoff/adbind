@@ -202,9 +202,9 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 					if wrapErr != nil {
 						return wrapErr
 					}
-					header := make([]byte, 4)
-					binary.BigEndian.PutUint32(header, uint32(len(encoded)))
-					frame := append(header, encoded...)
+					frame := make([]byte, 4+len(encoded))
+					binary.BigEndian.PutUint32(frame, uint32(len(encoded)))
+					copy(frame[4:], encoded)
 					captureMu.Lock()
 					captured.Write(frame)
 					captureMu.Unlock()

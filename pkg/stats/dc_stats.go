@@ -101,22 +101,7 @@ func recordDCOperation(dc, category, op, _ string, dur time.Duration, err error)
 	}
 
 	dcStatsMu.Lock()
-	if _, exists := dcRatings[normalizedDC]; !exists && len(dcRatings) >= MaxObservedDCs {
-		oldest := ""
-		var updated time.Time
-		for name, rating := range dcRatings {
-			if oldest == "" || rating.UpdatedAt.Before(updated) {
-				oldest, updated = name, rating.UpdatedAt
-			}
-		}
-		delete(dcRatings, oldest)
-		for key := range dcStats {
-			if key.DC == oldest {
-				delete(dcStats, key)
-				delete(dcStatsLast, key)
-			}
-		}
-	}
+	evictOldestDCLocked(normalizedDC)
 	agg := dcStats[key]
 	agg.Count++
 	if err != nil {
@@ -136,6 +121,26 @@ func recordDCOperation(dc, category, op, _ string, dur time.Duration, err error)
 	dcStats[key] = agg
 	updateDCRatingLocked(normalizedDC, key.Category, dur, err)
 	dcStatsMu.Unlock()
+}
+
+func evictOldestDCLocked(dc string) {
+	if _, exists := dcRatings[dc]; exists || len(dcRatings) < MaxObservedDCs {
+		return
+	}
+	oldest := ""
+	var updated time.Time
+	for name, rating := range dcRatings {
+		if oldest == "" || rating.UpdatedAt.Before(updated) {
+			oldest, updated = name, rating.UpdatedAt
+		}
+	}
+	delete(dcRatings, oldest)
+	for key := range dcStats {
+		if key.DC == oldest {
+			delete(dcStats, key)
+			delete(dcStatsLast, key)
+		}
+	}
 }
 
 func updateEMA(current *float64, sample, alpha float64) {

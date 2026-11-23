@@ -217,30 +217,9 @@ func lookupName(ctx context.Context, service *identityquery.Service, request *pr
 			return nil, nil, domainErr
 		}
 	}
-	var sid string
-	var kind uint32
-	if name == "" {
-		info, domainInfoErr := service.DomainInfo(ctx, selector)
-		if domainInfoErr != nil {
-			return nil, nil, fmt.Errorf("look up domain SID: %w", domainInfoErr)
-		}
-		sid, kind = info.SID, sidTypeDomain
-	} else {
-		if selector != "" {
-			name, err = service.QualifiedName(selector, name)
-			if err != nil {
-				return nil, nil, fmt.Errorf("qualify account name: %w", err)
-			}
-		}
-		account, err := service.LookupName(ctx, name)
-		if err != nil {
-			return nil, nil, fmt.Errorf("look up account SID by name: %w", err)
-		}
-		sid = account.SID
-		kind, err = service.NativeSIDNameType(ctx, account.SID)
-		if err != nil {
-			return nil, nil, fmt.Errorf("determine account SID type: %w", err)
-		}
+	sid, kind, err := lookupNameSID(ctx, service, selector, name)
+	if err != nil {
+		return nil, nil, err
 	}
 	data := make([]byte, fstringSize+4)
 	if err := putString(data[:fstringSize], sid); err != nil {
@@ -248,6 +227,32 @@ func lookupName(ctx context.Context, service *identityquery.Service, request *pr
 	}
 	binary.LittleEndian.PutUint32(data[fstringSize:], kind)
 	return data, nil, nil
+}
+
+func lookupNameSID(ctx context.Context, service *identityquery.Service, selector, name string) (string, uint32, error) {
+	if name == "" {
+		info, err := service.DomainInfo(ctx, selector)
+		if err != nil {
+			return "", 0, fmt.Errorf("look up domain SID: %w", err)
+		}
+		return info.SID, sidTypeDomain, nil
+	}
+	if selector != "" {
+		qualified, err := service.QualifiedName(selector, name)
+		if err != nil {
+			return "", 0, fmt.Errorf("qualify account name: %w", err)
+		}
+		name = qualified
+	}
+	account, err := service.LookupName(ctx, name)
+	if err != nil {
+		return "", 0, fmt.Errorf("look up account SID by name: %w", err)
+	}
+	kind, err := service.NativeSIDNameType(ctx, account.SID)
+	if err != nil {
+		return "", 0, fmt.Errorf("determine account SID type: %w", err)
+	}
+	return account.SID, kind, nil
 }
 
 func nativeSIDBatch(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {

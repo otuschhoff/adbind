@@ -74,25 +74,8 @@ func (r *Responder) parseDatabase(command string, body []byte) (lookup, error) {
 		return parseDatabaseEnumeration(query, body)
 	}
 	switch command {
-	case "GETSERVBYNAME":
-		name, rest, err := parseTerminated(body)
-		if err != nil || name == "" {
-			return query, queryError(identityquery.InvalidRequest, "invalid service name")
-		}
-		proto, err := parseServiceProtocol(rest)
-		if err != nil {
-			return query, err
-		}
-		query.name, query.protocol = name, proto
-	case "GETSERVBYPORT":
-		if len(body) < 9 || !bytes.Equal(body[2:8], make([]byte, 6)) {
-			return query, queryError(identityquery.InvalidRequest, "invalid service port request")
-		}
-		proto, err := parseServiceProtocol(body[8:])
-		if err != nil {
-			return query, err
-		}
-		query.port, query.protocol = binary.BigEndian.Uint16(body[:2]), proto
+	case "GETSERVBYNAME", "GETSERVBYPORT":
+		return parseServiceSelector(query, body)
 	case "GETHOSTBYNAME2", "GETNETBYNAME":
 		name, rest, err := parseTerminated(body)
 		if err != nil || name == "" || len(rest) != 0 {
@@ -104,6 +87,30 @@ func (r *Responder) parseDatabase(command string, body []byte) (lookup, error) {
 		query.address = address
 		return query, err
 	}
+	return query, nil
+}
+
+func parseServiceSelector(query lookup, body []byte) (lookup, error) {
+	if query.command == "GETSERVBYNAME" {
+		name, rest, err := parseTerminated(body)
+		if err != nil || name == "" {
+			return query, queryError(identityquery.InvalidRequest, "invalid service name")
+		}
+		proto, err := parseServiceProtocol(rest)
+		if err != nil {
+			return query, err
+		}
+		query.name, query.protocol = name, proto
+		return query, nil
+	}
+	if len(body) < 9 || !bytes.Equal(body[2:8], make([]byte, 6)) {
+		return query, queryError(identityquery.InvalidRequest, "invalid service port request")
+	}
+	proto, err := parseServiceProtocol(body[8:])
+	if err != nil {
+		return query, err
+	}
+	query.port, query.protocol = binary.BigEndian.Uint16(body[:2]), proto
 	return query, nil
 }
 

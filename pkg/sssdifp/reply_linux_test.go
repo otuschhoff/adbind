@@ -16,7 +16,6 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/otuschhoff/adbind/internal/dbustest"
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -98,7 +97,7 @@ func TestInfoPipeReplyKeepsAdmissionUntilWriteCompletes(t *testing.T) {
 
 func replyProxy(t *testing.T, destination string, blocked *atomic.Bool, entered chan struct{}, release <-chan struct{}) string {
 	t.Helper()
-	path := filepath.Join(dbustest.SocketDirectory(t), "proxy")
+	path := filepath.Join(socketDirectory(t), "proxy")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)

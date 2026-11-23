@@ -160,6 +160,9 @@ func TestTicketDisplayMetadataVersionIdentityAndBounds(t *testing.T) {
 
 func TestServiceTicketsStayCredentialScopedAndIndependent(t *testing.T) {
 	cache := NewMemoryClientCache()
+	if cache == nil {
+		t.Fatal("create memory client cache")
+	}
 	defer func() {
 		if err := cache.Close(context.Background()); err != nil {
 			t.Errorf("close: %v", err)

@@ -229,7 +229,10 @@ func TestNativeDeclaredExtraDataAtSocket(t *testing.T) {
 			}
 			packet := make([]byte, size+3)
 			binary.LittleEndian.PutUint32(packet, size)
-			_, offset, _ := protocol.NativeRequestLayout(size)
+			_, offset, ok := protocol.NativeRequestLayout(size)
+			if !ok {
+				t.Fatalf("unsupported fixture request size: %d", size)
+			}
 			binary.LittleEndian.PutUint32(packet[offset:], 3)
 			copy(packet[size:], "ok\x00")
 			if _, err := client.Write(packet); err != nil {
@@ -452,10 +455,11 @@ func TestNewServer(t *testing.T) {
 
 func TestServer_Stop_NoListener(t *testing.T) {
 	handler := &mockHandler{}
-	server, _ := NewServer("/tmp/test.sock", handler)
-
-	err := server.Stop()
+	server, err := NewServer("", handler)
 	if err != nil {
+		t.Fatal("construct server fixture:", err)
+	}
+	if err := server.Stop(); err != nil {
 		t.Errorf("Stop() with no listener unexpected error: %v", err)
 	}
 }

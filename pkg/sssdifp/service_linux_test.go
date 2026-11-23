@@ -5,6 +5,7 @@ package sssdifp
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"reflect"
 	"strings"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/otuschhoff/adbind/internal/dbustest"
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -21,14 +21,24 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
+func effectiveUID(t testing.TB) uint32 {
+	t.Helper()
+	uid := int64(os.Geteuid())
+	if uid >= 0 && uid <= math.MaxUint32 {
+		return uint32(uid)
+	}
+	t.Fatalf("effective UID %d is outside the D-Bus uint32 range", uid)
+	return 0
+}
+
 func fixture(t *testing.T, allowed bool, change func(*Options, *querytest.Backend)) (*Service, *dbus.Conn, *identityquery.Service, *querytest.Backend) {
 	t.Helper()
-	socket := dbustest.Start(t)
+	socket := privateBus(t)
 	source, backend := querytest.New(t)
 	t.Cleanup(source.Retire)
 	uids := []uint32{}
 	if allowed {
-		uids = append(uids, uint32(os.Geteuid()))
+		uids = append(uids, effectiveUID(t))
 	}
 	policy, err := queryaccess.NewPolicy(queryaccess.InfoPipe, uids)
 	if err != nil {

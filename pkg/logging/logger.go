@@ -189,13 +189,32 @@ func (l *Logger) configureDispatcher(opts Options, fileOptions *FileOptions) err
 			fmt.Fprintf(os.Stderr, "adbind logging emergency: event=%d sink=%s code=%s\n", event.ID, safeCode(event.Endpoint), safeCode(event.ErrorCode))
 		}
 	}
-	var specs []SinkSpec
-	cleanup := func(cause error) error {
-		for _, spec := range specs {
-			cause = errors.Join(cause, spec.Sink.Close())
-		}
-		return cause
+	specs, err := l.openSinkSpecs(opts, fileOptions)
+	if err != nil {
+		return closeSinkSpecs(specs, err)
 	}
+	// Disabling the only default output is a valid silent logger. Explicit
+	// dispatcher policies still require sinks and retain their validation.
+	if len(specs) == 0 && opts.Structured == nil {
+		return nil
+	}
+	dispatcher, err := NewDispatcher(policy, specs...)
+	if err != nil {
+		return closeSinkSpecs(specs, err)
+	}
+	l.dispatcher = dispatcher
+	return nil
+}
+
+func closeSinkSpecs(specs []SinkSpec, cause error) error {
+	for _, spec := range specs {
+		cause = errors.Join(cause, spec.Sink.Close())
+	}
+	return cause
+}
+
+func (l *Logger) openSinkSpecs(opts Options, fileOptions *FileOptions) ([]SinkSpec, error) {
+	var specs []SinkSpec
 	if l.useStdout && !opts.DisableConsole {
 		specs = append(specs, SinkSpec{Name: "console", Local: opts.NativeLocal, Sink: consoleSink{}})
 	}
@@ -205,7 +224,7 @@ func (l *Logger) configureDispatcher(opts Options, fileOptions *FileOptions) err
 	if fileOptions != nil {
 		file, err := OpenFileSink(*fileOptions)
 		if err != nil {
-			return cleanup(err)
+			return specs, err
 		}
 		specs = append(specs, SinkSpec{Name: "file", Local: true, Sink: file})
 		l.mirrorFilePath, l.useFile = fileOptions.Path, true
@@ -213,28 +232,18 @@ func (l *Logger) configureDispatcher(opts Options, fileOptions *FileOptions) err
 	if opts.EventLog != nil {
 		sink, err := NewEventLogSink(*opts.EventLog)
 		if err != nil {
-			return cleanup(err)
+			return specs, err
 		}
 		specs = append(specs, SinkSpec{Name: "eventlog", Local: true, Sink: sink})
 	}
 	if opts.Syslog != nil {
 		sink, err := NewSyslogSink(*opts.Syslog)
 		if err != nil {
-			return cleanup(err)
+			return specs, err
 		}
 		specs = append(specs, SinkSpec{Name: "syslog", Sink: sink})
 	}
-	// Disabling the only default output is a valid silent logger. Explicit
-	// dispatcher policies still require sinks and retain their validation.
-	if len(specs) == 0 && opts.Structured == nil {
-		return nil
-	}
-	dispatcher, err := NewDispatcher(policy, specs...)
-	if err != nil {
-		return cleanup(err)
-	}
-	l.dispatcher = dispatcher
-	return nil
+	return specs, nil
 }
 
 func (l *Logger) initLogWriters() {

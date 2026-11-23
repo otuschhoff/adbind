@@ -5,7 +5,6 @@ package sssdifp
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/otuschhoff/adbind/internal/dbustest"
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -22,7 +20,7 @@ import (
 )
 
 func TestInfoPipeNameCollisionDoesNotReplaceExistingOwner(t *testing.T) {
-	socket := dbustest.Start(t)
+	socket := privateBus(t)
 	owner, err := dbus.Connect("unix:path=" + socket)
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +35,7 @@ func TestInfoPipeNameCollisionDoesNotReplaceExistingOwner(t *testing.T) {
 	}
 	source, _ := querytest.New(t)
 	defer source.Retire()
-	policy, err := queryaccess.NewPolicy(queryaccess.InfoPipe, []uint32{uint32(os.Geteuid())})
+	policy, err := queryaccess.NewPolicy(queryaccess.InfoPipe, []uint32{effectiveUID(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

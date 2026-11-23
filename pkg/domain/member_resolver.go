@@ -154,14 +154,15 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 		}
 		class := "user"
 		if attribute == "gidNumber" {
-			if containsFold(rec.Attributes["objectclass"], "group") {
+			switch {
+			case containsFold(rec.Attributes["objectclass"], "group"):
 				class = "group"
-			} else if containsFold(rec.Attributes["objectclass"], "user") {
+			case containsFold(rec.Attributes["objectclass"], "user"):
 				if contextErr := ldapContextError(ctx); contextErr != nil {
 					return 0, contextErr
 				}
 				return id, nil
-			} else {
+			default:
 				return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
 			}
 		} else if !containsFold(rec.Attributes["objectclass"], "user") {
