@@ -206,12 +206,12 @@ func IterateObjectRecords(onRecord func(record ObjectRecord) error) error {
 }
 
 // IterateObjectRecordsFromStore binds a scan to its owner's store lifetime.
-func IterateObjectRecordsFromStore(store *persist.Store, onRecord func(record ObjectRecord) error) (err error) {
+func IterateObjectRecordsFromStore(store *persist.Store, onRecord func(record ObjectRecord) error) error {
 	return IterateObjectRecordsFromStoreContext(context.Background(), store, onRecord)
 }
 
 // IterateObjectRecordsFromStoreContext binds a cancellable scan to its owner's store.
-func IterateObjectRecordsFromStoreContext(ctx context.Context, store *persist.Store, onRecord func(record ObjectRecord) error) (err error) {
+func IterateObjectRecordsFromStoreContext(ctx context.Context, store *persist.Store, onRecord func(record ObjectRecord) error) error {
 	return iterateObjectRecordsPrefix(ctx, store, ldapObjectPrefix, onRecord)
 }
 
@@ -448,18 +448,8 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 			}
 		}
 		if name == "objectsid" {
-			rawValues := entry.GetRawAttributeValues(attr.Name)
-			if len(rawValues) > 0 {
-				canonical := make([]string, 0, len(rawValues))
-				for _, raw := range rawValues {
-					sid := strings.TrimSpace(ldapattr.ExtractSID(string(raw)))
-					if sid != "" {
-						canonical = append(canonical, sid)
-					}
-				}
-				if len(canonical) > 0 {
-					values = canonical
-				}
+			if canonical := canonicalSIDs(entry.GetRawAttributeValues(attr.Name)); len(canonical) > 0 {
+				values = canonical
 			}
 		}
 		if _, variant := variantAttrs[name]; variant {
@@ -489,20 +479,8 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 	}
 	for _, index := range recordIndexes(record) {
 		if strings.Contains(index, ":objectguid:") {
-			var oldDN string
-			if found, lookupErr := tx.GetJSON(index, &oldDN); lookupErr != nil {
-				return fmt.Errorf("look up LDAP object GUID index: %w", lookupErr)
-			} else if found && !strings.EqualFold(oldDN, dn) {
-				var old ObjectRecord
-				if _, lookupErr := tx.GetJSON(keyForDN(oldDN), &old); lookupErr != nil {
-					return fmt.Errorf("load displaced LDAP object: %w", lookupErr)
-				}
-				if deleteErr := deleteRecordIndexes(tx, old); deleteErr != nil {
-					return deleteErr
-				}
-				if deleteErr := tx.Delete(keyForDN(oldDN)); deleteErr != nil {
-					return fmt.Errorf("remove displaced LDAP object: %w", deleteErr)
-				}
+			if removeErr := removeDisplacedObject(tx, index, dn); removeErr != nil {
+				return removeErr
 			}
 		}
 		if setIndexErr := tx.SetJSONWithExpiry(index, dn, record.ExpiresAt); setIndexErr != nil {
@@ -534,6 +512,39 @@ func recordIndexes(record ObjectRecord) []string {
 		}
 	}
 	return keys
+}
+
+func canonicalSIDs(rawValues [][]byte) []string {
+	canonical := make([]string, 0, len(rawValues))
+	for _, raw := range rawValues {
+		if sid := strings.TrimSpace(ldapattr.ExtractSID(string(raw))); sid != "" {
+			canonical = append(canonical, sid)
+		}
+	}
+	return canonical
+}
+
+func removeDisplacedObject(tx *persist.Transaction, index, dn string) error {
+	var oldDN string
+	found, err := tx.GetJSON(index, &oldDN)
+	if err != nil {
+		return fmt.Errorf("look up LDAP object GUID index: %w", err)
+	}
+	if !found || strings.EqualFold(oldDN, dn) {
+		return nil
+	}
+	oldKey := keyForDN(oldDN)
+	var old ObjectRecord
+	if _, err := tx.GetJSON(oldKey, &old); err != nil {
+		return fmt.Errorf("load displaced LDAP object: %w", err)
+	}
+	if err := deleteRecordIndexes(tx, old); err != nil {
+		return err
+	}
+	if err := tx.Delete(oldKey); err != nil {
+		return fmt.Errorf("remove displaced LDAP object: %w", err)
+	}
+	return nil
 }
 
 func deleteRecordIndexes(tx *persist.Transaction, record ObjectRecord) error {

@@ -113,32 +113,13 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 	// Update domain servers and router from SRV records
 	UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
 
-	// Set as default lookup domain if this is the primary/joined domain
-	if strings.EqualFold(dnsDomain, dns.GetPrimaryDNSDomain()) {
-		if tiers := resolver.GetServerTierManager(); tiers != nil {
-			tiers.SetDefaultLookupDomain(dnsDomain)
-		}
-	}
+	setPrimaryLookupDomain(resolver, dnsDomain)
 
 	router := GetDomainRouter(dnsDomain)
 	resolve := func(host string) ([]string, error) { return resolver.LookupHost(ctx, host) }
 	router.UpdateDomainSRV(addrs, resolve)
-	// Mark all discovered DCs as LDAP-capable
-	for _, addr := range addrs {
-		host := strings.TrimSuffix(addr.Target, ".")
-		if host == "" {
-			continue
-		}
-
-		port := uint16(389)
-		if addr.Port != 0 {
-			port = addr.Port
-		}
-
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("finish LDAP controller candidate resolution: %w", ctx.Err())
-		}
-		markRoleAfterTCPCheck(router, host, port, DCRoleLDAP, func(host string, port uint16) bool { return canDialTCPContext(ctx, host, port) })
+	if err := markLDAPCandidates(ctx, router, addrs); err != nil {
+		return "", err
 	}
 	if site := GetDomainSite(dnsDomain); site != "" {
 		answer, siteErr := lookupSite(ctx, dnsDomain, site, resolver)
@@ -154,13 +135,39 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 	if !ok {
 		selected, ok = router.GetDC()
 	}
-	if !ok || selected.FQDN == "" {
-		// Fallback to domain name on port 389
-		return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
+	if ok && selected.FQDN != "" {
+		dnsDomain = selected.FQDN
 	}
+	return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
+}
 
-	serverURL := fmt.Sprintf("ldap://%s:389", selected.FQDN)
-	return serverURL, nil
+func setPrimaryLookupDomain(resolver dns.Resolver, domain string) {
+	if !strings.EqualFold(domain, dns.GetPrimaryDNSDomain()) {
+		return
+	}
+	if tiers := resolver.GetServerTierManager(); tiers != nil {
+		tiers.SetDefaultLookupDomain(domain)
+	}
+}
+
+func markLDAPCandidates(ctx context.Context, router *Router, addrs []*net.SRV) error {
+	for _, addr := range addrs {
+		host := strings.TrimSuffix(addr.Target, ".")
+		if host == "" {
+			continue
+		}
+
+		port := uint16(389)
+		if addr.Port != 0 {
+			port = addr.Port
+		}
+
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("finish LDAP controller candidate resolution: %w", err)
+		}
+		markRoleAfterTCPCheck(router, host, port, DCRoleLDAP, func(host string, port uint16) bool { return canDialTCPContext(ctx, host, port) })
+	}
+	return nil
 }
 
 // DiscoverKDC attempts to discover a Kerberos KDC via DNS SRV records.

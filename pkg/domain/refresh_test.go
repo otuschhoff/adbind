@@ -230,7 +230,8 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 			if _, readErr := store.GetJSON(key, &actual); readErr != nil {
 				t.Fatal(readErr)
 			}
-			if scenario == "rename" || scenario == tombstone {
+			switch scenario {
+			case "rename", tombstone:
 				if err != nil || actual.USN != 2 {
 					t.Fatalf("successful refresh: checkpoint=%v err=%v", actual, err)
 				}
@@ -240,8 +241,10 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 				if dn := ldapcache.FindDN(domain.dnsDomain, "samaccountname", "old"); dn != "" {
 					t.Fatal("old index retained")
 				}
-			} else if err == nil || actual.USN != 1 || domain.lastUSN[host] != 0 {
-				t.Fatalf("failed refresh advanced: checkpoint=%v err=%v", actual, err)
+			default:
+				if err == nil || actual.USN != 1 || domain.lastUSN[host] != 0 {
+					t.Fatalf("failed refresh advanced: checkpoint=%v err=%v", actual, err)
+				}
 			}
 		})
 	}

@@ -280,37 +280,11 @@ func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.D
 	}
 	// An observed conflicting projection invalidates complete query dependencies,
 	// not just a group's member list. In-flight fills carry the prior revision.
-	changed := false
-	freshEntries := make(map[string]*ldap.Entry)
-	for _, entry := range snapshot.Result.Entries {
-		dn, err := ldap.ParseDN(entry.DN)
-		if err != nil {
-			return false, c.revision, fmt.Errorf("query cache received invalid DN")
-		}
-		key := dnKey(dn)
-		if freshEntries[key] != nil {
-			return false, c.revision, fmt.Errorf("query cache received duplicate object DN")
-		}
-		freshEntries[key] = entry
+	freshEntries, err := indexSnapshotEntries(snapshot.Result.Entries)
+	if err != nil {
+		return false, c.revision, err
 	}
-	for _, record := range c.records {
-		if record.scope != scope {
-			continue
-		}
-		for _, old := range record.snapshot.Result.Entries {
-			dn, err := ldap.ParseDN(old.DN)
-			if err != nil {
-				continue
-			}
-			if fresh := freshEntries[dnKey(dn)]; fresh != nil && record.snapshot.Reusable && snapshot.Reusable && !equalAttributes(old, fresh, record.snapshot.Projection, snapshot.Projection) {
-				changed = true
-			}
-			if snapshot.MissingDN != "" && sameDN(old.DN, snapshot.MissingDN) {
-				changed = true
-			}
-		}
-	}
-	if changed {
+	if c.conflictsWithSnapshot(scope, snapshot, freshEntries) {
 		for _, record := range c.records {
 			c.remove(record)
 		}
@@ -343,6 +317,51 @@ func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.D
 	return true, c.revision, nil
 }
 
+func indexSnapshotEntries(entries []*ldap.Entry) (map[string]*ldap.Entry, error) {
+	index := make(map[string]*ldap.Entry, len(entries))
+	for _, entry := range entries {
+		dn, err := ldap.ParseDN(entry.DN)
+		if err != nil {
+			return nil, fmt.Errorf("query cache received invalid DN")
+		}
+		key := dnKey(dn)
+		if index[key] != nil {
+			return nil, fmt.Errorf("query cache received duplicate object DN")
+		}
+		index[key] = entry
+	}
+	return index, nil
+}
+
+func (c *QueryCache) conflictsWithSnapshot(scope [32]byte, snapshot QuerySnapshot, freshEntries map[string]*ldap.Entry) bool {
+	for _, record := range c.records {
+		if record.scope != scope {
+			continue
+		}
+		if snapshotsConflict(record.snapshot, snapshot, freshEntries) {
+			return true
+		}
+	}
+	return false
+}
+
+func snapshotsConflict(cached, snapshot QuerySnapshot, freshEntries map[string]*ldap.Entry) bool {
+	for _, old := range cached.Result.Entries {
+		dn, err := ldap.ParseDN(old.DN)
+		if err != nil {
+			continue
+		}
+		if snapshot.MissingDN != "" && sameDN(old.DN, snapshot.MissingDN) {
+			return true
+		}
+		fresh := freshEntries[dnKey(dn)]
+		if fresh != nil && cached.Reusable && snapshot.Reusable && !equalAttributes(old, fresh, cached.Projection, snapshot.Projection) {
+			return true
+		}
+	}
+	return false
+}
+
 // Get returns an independent copy of the unexpired snapshot at key, tagged
 // with the current cache revision, and marks it as recently used.
 func (c *QueryCache) Get(key [32]byte) (QuerySnapshot, bool) {
@@ -369,49 +388,66 @@ func (c *QueryCache) Reuse(scope [32]byte, dn string, projection, predicates []s
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.prune()
+	required := append(slices.Clone(projection), predicates...)
 	for record := c.newest; record != nil; record = record.older {
 		if record.scope != scope || !record.snapshot.Reusable || record.snapshot.Code != 0 {
 			continue
 		}
-		covered := true
-		for _, name := range append(slices.Clone(projection), predicates...) {
-			if name != "1.1" && !slices.Contains(record.snapshot.Projection, name) {
-				covered = false
-			}
-		}
-		if !covered {
+		if !coversProjection(record.snapshot.Projection, required) {
 			continue
 		}
-		for _, entry := range record.snapshot.Result.Entries {
-			if !sameDN(entry.DN, dn) {
-				continue
-			}
-			matches, known := match(entry)
-			if !known {
-				continue
-			}
-			if !matches && (negativeTTL <= 0 || !c.now().Before(record.snapshot.ObservedAt.Add(negativeTTL))) {
-				continue
-			}
-			result := &ldap.SearchResult{}
-			if matches {
-				selected := &ldap.Entry{DN: entry.DN}
-				for _, attr := range entry.Attributes {
-					if slices.Contains(projection, strings.ToLower(attr.Name)) {
-						cloned := &ldap.EntryAttribute{Name: attr.Name}
-						if !typesOnly {
-							for _, value := range rawValues(attr) {
-								cloned.ByteValues = append(cloned.ByteValues, bytes.Clone(value))
-							}
-						}
-						selected.Attributes = append(selected.Attributes, cloned)
-					}
-				}
-				result.Entries = []*ldap.Entry{selected}
-			}
+		if result := c.reuseEntry(record.snapshot, dn, projection, match, typesOnly, negativeTTL); result != nil {
 			c.touch(record)
 			return QuerySnapshot{Result: result, Revision: c.revision}, true
 		}
 	}
 	return QuerySnapshot{}, false
+}
+
+func coversProjection(available, required []string) bool {
+	for _, name := range required {
+		if name != "1.1" && !slices.Contains(available, name) {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *QueryCache) reuseEntry(snapshot QuerySnapshot, dn string, projection []string,
+	match func(*ldap.Entry) (bool, bool), typesOnly bool, negativeTTL time.Duration,
+) *ldap.SearchResult {
+	for _, entry := range snapshot.Result.Entries {
+		if !sameDN(entry.DN, dn) {
+			continue
+		}
+		matches, known := match(entry)
+		if !known {
+			continue
+		}
+		if matches {
+			selected := projectCachedEntry(entry, projection, typesOnly)
+			return &ldap.SearchResult{Entries: []*ldap.Entry{selected}}
+		}
+		if negativeTTL > 0 && c.now().Before(snapshot.ObservedAt.Add(negativeTTL)) {
+			return &ldap.SearchResult{}
+		}
+	}
+	return nil
+}
+
+func projectCachedEntry(entry *ldap.Entry, projection []string, typesOnly bool) *ldap.Entry {
+	selected := &ldap.Entry{DN: entry.DN}
+	for _, attr := range entry.Attributes {
+		if !slices.Contains(projection, strings.ToLower(attr.Name)) {
+			continue
+		}
+		cloned := &ldap.EntryAttribute{Name: attr.Name}
+		if !typesOnly {
+			for _, value := range rawValues(attr) {
+				cloned.ByteValues = append(cloned.ByteValues, bytes.Clone(value))
+			}
+		}
+		selected.Attributes = append(selected.Attributes, cloned)
+	}
+	return selected
 }

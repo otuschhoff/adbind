@@ -63,18 +63,18 @@ func TestProxyUserSessionSearchPreCanceled(t *testing.T) {
 		cause := errors.New("caller stopped proxy search")
 		ctx, cancel := context.WithCancelCause(t.Context())
 		cancel(cause)
-		checkPreCanceledProxySearch(t, ctx, cause)
+		checkPreCanceledProxySearch(ctx, t, cause)
 	})
 	t.Run("already expired", func(t *testing.T) {
 		t.Parallel()
 		cause := errors.New("proxy search ran out of time")
 		ctx, cancel := context.WithDeadlineCause(t.Context(), time.Now().Add(-time.Second), cause)
 		defer cancel()
-		checkPreCanceledProxySearch(t, ctx, cause)
+		checkPreCanceledProxySearch(ctx, t, cause)
 	})
 }
 
-func checkPreCanceledProxySearch(t *testing.T, ctx context.Context, cause error) {
+func checkPreCanceledProxySearch(ctx context.Context, t *testing.T, cause error) {
 	t.Helper()
 	user, raw, searches := startProxySearchSession(t, nil)
 	request := proxySessionSearchRequest()
@@ -365,7 +365,7 @@ func TestProxyUserBindCanceledBeforeDial(t *testing.T) {
 	cause := errors.New("caller deadline cause")
 	ctx, cancel := context.WithDeadlineCause(t.Context(), time.Now().Add(-time.Second), cause)
 	defer cancel()
-	err := failedProxyBindDial(t, ctx, 0, func(context.Context, string, string) (net.Conn, error) {
+	err := failedProxyBindDial(ctx, t, 0, func(context.Context, string, string) (net.Conn, error) {
 		t.Error("expired proxy bind reached the dialer")
 		return nil, context.DeadlineExceeded
 	})
@@ -377,7 +377,7 @@ func TestProxyUserBindCanceledDuringDial(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
 	cause := errors.New("caller withdrew during dial")
-	err := failedProxyBindDial(t, ctx, 1, func(ctx context.Context, _, _ string) (net.Conn, error) {
+	err := failedProxyBindDial(ctx, t, 1, func(ctx context.Context, _, _ string) (net.Conn, error) {
 		cancel(cause)
 		return nil, ctx.Err()
 	})
@@ -399,7 +399,7 @@ func TestProxyUserBindCanceledDuringStartTLS(t *testing.T) {
 	raw.Conn = left
 	raw.closeErr = errors.New("injected transport close failure")
 	raw.cancel = func() { cancel(cause) }
-	err := failedProxyBindDial(t, ctx, 1, func(context.Context, string, string) (net.Conn, error) {
+	err := failedProxyBindDial(ctx, t, 1, func(context.Context, string, string) (net.Conn, error) {
 		return raw, nil
 	})
 	checkProxyBindCancellation(t, err, context.Canceled, cause)
@@ -425,7 +425,7 @@ func TestProxyUserBindPreservesIndependentDialError(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cause := errors.New("independent dial failure")
-	err := failedProxyBindDial(t, ctx, 1, func(context.Context, string, string) (net.Conn, error) {
+	err := failedProxyBindDial(ctx, t, 1, func(context.Context, string, string) (net.Conn, error) {
 		cancel()
 		return nil, cause
 	})
@@ -441,7 +441,7 @@ func checkProxyBindCancellation(t *testing.T, err, status, cause error) {
 	}
 }
 
-func failedProxyBindDial(t *testing.T, ctx context.Context, wantDials int, dial dialFunc) error {
+func failedProxyBindDial(ctx context.Context, t *testing.T, wantDials int, dial dialFunc) error {
 	t.Helper()
 	const host = "proxy-dial.example.test"
 	peer := startAuthDeadlinePeer(t, host, 0)

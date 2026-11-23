@@ -5,6 +5,7 @@ package ldaptransport
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net"
 	"net/url"
 	"time"
@@ -76,58 +77,102 @@ func legacyContext(ctx context.Context) context.Context {
 // Endpoint parses an LDAP or LDAPS URL with a required host and optional
 // port. It rejects credentials, query, fragment, and non-root paths without
 // opening a connection.
-func Endpoint(server string) (*url.URL, error) { return core.Endpoint(server) }
+func Endpoint(server string) (*url.URL, error) {
+	endpoint, err := core.Endpoint(server)
+	if err != nil {
+		return endpoint, fmt.Errorf("parse LDAP endpoint: %w", err)
+	}
+	return endpoint, nil
+}
 
 // Dial opens an unbound LDAP connection only after verifying TLS, using
 // StartTLS for ldap URLs and implicit TLS for ldaps URLs.
 func Dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
-	return core.Dial(legacyContext(ctx), server, trust, dialer, wrap)
+	conn, raw, err := core.Dial(legacyContext(ctx), server, trust, dialer, wrap)
+	if err != nil {
+		return conn, raw, fmt.Errorf("open TLS-protected LDAP connection: %w", err)
+	}
+	return conn, raw, nil
 }
 
 // DialSealed completes mutual GSSAPI authentication and confidentiality
 // negotiation on an ldap endpoint before starting the LDAP reader. It does
 // not combine SASL sealing with TLS.
 func DialSealed(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind SealedBind) (*ldap.Conn, net.Conn, error) {
-	return core.DialSealed(legacyContext(ctx), server, trust, dialer, wrap, bind)
+	conn, raw, err := core.DialSealed(legacyContext(ctx), server, trust, dialer, wrap, bind)
+	if err != nil {
+		return conn, raw, fmt.Errorf("open GSSAPI-sealed LDAP connection: %w", err)
+	}
+	return conn, raw, nil
 }
 
 // DialMachine completes a machine bind before starting the LDAP reader. The
 // bind must explicitly select native SASL over verified TLS or GSS-only sealing.
 func DialMachine(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind MachineBind) (*ldap.Conn, net.Conn, error) {
-	return core.DialMachine(legacyContext(ctx), server, trust, dialer, wrap, bind)
+	conn, raw, err := core.DialMachine(legacyContext(ctx), server, trust, dialer, wrap, bind)
+	if err != nil {
+		return conn, raw, fmt.Errorf("open authenticated machine LDAP connection: %w", err)
+	}
+	return conn, raw, nil
 }
 
 // DialProxy opens an unbound LDAP connection over verified TLS and checks
 // incoming frames against the proxy protocol and size limits.
 func DialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
-	return core.DialProxy(legacyContext(ctx), server, trust, dialer, wrap)
+	conn, raw, err := core.DialProxy(legacyContext(ctx), server, trust, dialer, wrap)
+	if err != nil {
+		return conn, raw, fmt.Errorf("open LDAP proxy connection: %w", err)
+	}
+	return conn, raw, nil
 }
 
 // DialAdministrative opens an unbound LDAP connection over verified TLS with
 // bounded framing that also admits Add and Modify responses for provisioning.
 func DialAdministrative(ctx context.Context, server string, trust *tls.Config, dialer Dialer) (*ldap.Conn, net.Conn, error) {
-	return core.DialAdministrative(legacyContext(ctx), server, trust, dialer)
+	conn, raw, err := core.DialAdministrative(legacyContext(ctx), server, trust, dialer)
+	if err != nil {
+		return conn, raw, fmt.Errorf("open administrative LDAP connection: %w", err)
+	}
+	return conn, raw, nil
 }
 
 // ValidatePolicy rejects unsupported protection or revocation modes. It does
 // not load certificate material or open a connection.
-func ValidatePolicy(policy Policy) error { return core.ValidatePolicy(policy) }
+func ValidatePolicy(policy Policy) error {
+	if err := core.ValidatePolicy(policy); err != nil {
+		return fmt.Errorf("validate LDAP transport policy: %w", err)
+	}
+	return nil
+}
 
 // NewTrust snapshots host trust and loads the optional CA file specified by
 // policy. It logs host trust warnings and returns configuration or load errors.
 func NewTrust(policy Policy) (*Trust, error) {
-	return core.NewTrustWithDiagnostics(policy, logging.Warnf)
+	trust, err := core.NewTrustWithDiagnostics(policy, logging.Warnf)
+	if err != nil {
+		return trust, fmt.Errorf("load LDAP trust: %w", err)
+	}
+	return trust, nil
 }
 
 // NewTrustFromPEM snapshots host trust and uses the supplied CA bytes instead
 // of opening the policy's CA file. The bytes contribute to the trust fingerprint.
 func NewTrustFromPEM(policy Policy, body []byte) (*Trust, error) {
-	return core.NewTrustFromPEMWithDiagnostics(policy, body, logging.Warnf)
+	trust, err := core.NewTrustFromPEMWithDiagnostics(policy, body, logging.Warnf)
+	if err != nil {
+		return trust, fmt.Errorf("load LDAP trust from PEM: %w", err)
+	}
+	return trust, nil
 }
 
 // ValidateBER checks size and structure before decoding a complete BER
 // snapshot, which may contain concatenated LDAP messages.
-func ValidateBER(frame []byte) error { return core.ValidateBER(frame) }
+func ValidateBER(frame []byte) error {
+	if err := core.ValidateBER(frame); err != nil {
+		return fmt.Errorf("validate LDAP BER snapshot: %w", err)
+	}
+	return nil
+}
 
 // ProxyFrames checks incoming LDAP frames for protocol and size violations
 // before handing their bytes to the LDAP decoder.

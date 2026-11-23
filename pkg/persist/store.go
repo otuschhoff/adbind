@@ -356,6 +356,67 @@ func scanContextErr(ctx context.Context) error {
 	return nil
 }
 
+const cacheScanPageSize = 128
+
+type cacheScanItem struct {
+	key  string
+	body []byte
+}
+
+type cacheScan struct {
+	prefix []byte
+	after  []byte
+}
+
+func (scan *cacheScan) readPage(ctx context.Context, tx *bolt.Tx) ([]cacheScanItem, bool, error) {
+	bucket := tx.Bucket(bucketKV)
+	if bucket == nil {
+		return nil, false, ErrUnavailable
+	}
+	start := scan.prefix
+	if scan.after != nil {
+		start = scan.after
+	}
+	cursor := bucket.Cursor()
+	items := make([]cacheScanItem, 0, cacheScanPageSize)
+	examined := 0
+	key, value := cursor.Seek(start)
+	for ; key != nil && bytes.HasPrefix(key, scan.prefix) && examined < cacheScanPageSize; key, value = cursor.Next() {
+		if err := scanContextErr(ctx); err != nil {
+			return nil, false, err
+		}
+		if scan.after != nil && bytes.Equal(key, scan.after) {
+			continue
+		}
+		scan.after = append(scan.after[:0], key...)
+		examined++
+		expiry, body := decodeValue(value)
+		if !isExpired(expiry) {
+			items = append(items, cacheScanItem{key: string(key), body: append([]byte(nil), body...)})
+		}
+	}
+	return items, key == nil || !bytes.HasPrefix(key, scan.prefix), nil
+}
+
+func deliverCachePage(ctx context.Context, items []cacheScanItem, dstFactory func() any, onItem func(string, any) error) error {
+	for _, item := range items {
+		if err := scanContextErr(ctx); err != nil {
+			return err
+		}
+		obj := dstFactory()
+		if err := json.Unmarshal(item.body, obj); err != nil {
+			return fmt.Errorf("%w: %w", ErrCorrupt, err)
+		}
+		if err := onItem(item.key, obj); err != nil {
+			return err
+		}
+		if err := scanContextErr(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // IterateJSONPrefixContext checks cancellation between transactions and records.
 func (s *Store) IterateJSONPrefixContext(ctx context.Context, prefix string, dstFactory func() any, onItem func(key string, value any) error) error {
 	if err := scanContextErr(ctx); err != nil {
@@ -364,66 +425,23 @@ func (s *Store) IterateJSONPrefixContext(ctx context.Context, prefix string, dst
 	if s == nil || s.db == nil {
 		return nil
 	}
-	prefixBytes := []byte(prefix)
-	type kv struct {
-		key  string
-		body []byte
-	}
-	var after []byte
+	scan := cacheScan{prefix: []byte(prefix)}
 	for {
 		if err := scanContextErr(ctx); err != nil {
 			return err
 		}
-		items := make([]kv, 0, 128)
-		exhausted := false
+		var items []cacheScanItem
+		var exhausted bool
 		if err := s.db.View(func(tx *bolt.Tx) error {
-			b := tx.Bucket(bucketKV)
-			if b == nil {
-				return ErrUnavailable
-			}
-			c := b.Cursor()
-			start := prefixBytes
-			if after != nil {
-				start = after
-			}
-			examined := 0
-			key, value := c.Seek(start)
-			for ; key != nil && bytes.HasPrefix(key, prefixBytes) && examined < 128; key, value = c.Next() {
-				if err := scanContextErr(ctx); err != nil {
-					return err
-				}
-				k, v := key, value
-				if after != nil && bytes.Equal(k, after) {
-					continue
-				}
-				after = append(after[:0], k...)
-				examined++
-				expiry, body := decodeValue(v)
-				if isExpired(expiry) {
-					continue
-				}
-				items = append(items, kv{key: string(k), body: append([]byte(nil), body...)})
-			}
-			exhausted = key == nil || !bytes.HasPrefix(key, prefixBytes)
-			return nil
+			var err error
+			items, exhausted, err = scan.readPage(ctx, tx)
+			return err
 		}); err != nil {
 			return fmt.Errorf("read cache scan page: %w", err)
 		}
 
-		for _, it := range items {
-			if err := scanContextErr(ctx); err != nil {
-				return err
-			}
-			obj := dstFactory()
-			if err := json.Unmarshal(it.body, obj); err != nil {
-				return fmt.Errorf("%w: %w", ErrCorrupt, err)
-			}
-			if err := onItem(it.key, obj); err != nil {
-				return err
-			}
-			if err := scanContextErr(ctx); err != nil {
-				return err
-			}
+		if err := deliverCachePage(ctx, items, dstFactory, onItem); err != nil {
+			return err
 		}
 		if exhausted {
 			return scanContextErr(ctx)
@@ -589,28 +607,11 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 	defer s.writeMu.Unlock()
 	var expired [][]byte
 	err := s.db.View(func(tx *bolt.Tx) error {
-		if tx.Bucket(bucketKV) == nil {
+		bucket := tx.Bucket(bucketKV)
+		if bucket == nil {
 			return ErrUnavailable
 		}
-		cursor := tx.Bucket(bucketKV).Cursor()
-		key, value := cursor.First()
-		if s.pruneAfter != nil {
-			key, value = cursor.Seek(s.pruneAfter)
-			if bytes.Equal(key, s.pruneAfter) {
-				key, value = cursor.Next()
-			}
-		}
-		for examined := 0; key != nil && examined < limit; examined++ {
-			s.pruneAfter = append(s.pruneAfter[:0], key...)
-			expiry, _ := decodeValue(value)
-			if isExpired(expiry) {
-				expired = append(expired, bytes.Clone(key))
-			}
-			key, value = cursor.Next()
-		}
-		if key == nil {
-			s.pruneAfter = nil
-		}
+		expired = s.findExpired(bucket.Cursor(), limit)
 		return nil
 	})
 	if err != nil {
@@ -633,4 +634,27 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 		return nil
 	})
 	return removed, err
+}
+
+func (s *Store) findExpired(cursor *bolt.Cursor, limit int) [][]byte {
+	key, value := cursor.First()
+	if s.pruneAfter != nil {
+		key, value = cursor.Seek(s.pruneAfter)
+		if bytes.Equal(key, s.pruneAfter) {
+			key, value = cursor.Next()
+		}
+	}
+	var expired [][]byte
+	for examined := 0; key != nil && examined < limit; examined++ {
+		s.pruneAfter = append(s.pruneAfter[:0], key...)
+		expiry, _ := decodeValue(value)
+		if isExpired(expiry) {
+			expired = append(expired, bytes.Clone(key))
+		}
+		key, value = cursor.Next()
+	}
+	if key == nil {
+		s.pruneAfter = nil
+	}
+	return expired
 }

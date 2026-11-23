@@ -90,8 +90,8 @@ func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, da
 	if err := proof(conn); err != nil {
 		return errors.New("candidate protected machine LDAP identity proof failed")
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("finish provisioning LDAP verification: %w", err)
 	}
 	return nil
 }

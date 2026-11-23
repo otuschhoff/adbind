@@ -195,22 +195,29 @@ func refuseForeignSPNs(conn computerDirectory, baseDN string, own *ldap.Entry, s
 		if result == nil || len(result.Referrals) != 0 || len(result.Entries) > 1 {
 			return errors.New("SPN ownership is ambiguous or referred; refuse mutation")
 		}
-		for _, entry := range result.Entries {
-			if entry == nil {
-				return errors.New("SPN ownership entry is missing; refuse mutation")
-			}
-			dn, err := ldap.ParseDN(entry.DN)
-			if err != nil || own == nil {
-				return fmt.Errorf("SPN %q belongs to another object; refuse reassignment", spn)
-			}
-			ownDN, err := ldap.ParseDN(own.DN)
-			if err != nil || !dn.EqualFold(ownDN) ||
-				!strings.EqualFold(hex.EncodeToString(entry.GetRawAttributeValue("objectGUID")), hex.EncodeToString(own.GetRawAttributeValue("objectGUID"))) {
-				return fmt.Errorf("SPN %q belongs to another object; refuse reassignment", spn)
-			}
+		if len(result.Entries) == 0 {
+			continue
+		}
+		entry := result.Entries[0]
+		if entry == nil {
+			return errors.New("SPN ownership entry is missing; refuse mutation")
+		}
+		if !sameSPNOwner(entry, own) {
+			return fmt.Errorf("SPN %q belongs to another object; refuse reassignment", spn)
 		}
 	}
+
 	return nil
+}
+
+func sameSPNOwner(entry, own *ldap.Entry) bool {
+	dn, err := ldap.ParseDN(entry.DN)
+	if err != nil || own == nil {
+		return false
+	}
+	ownDN, err := ldap.ParseDN(own.DN)
+	return err == nil && dn.EqualFold(ownDN) &&
+		strings.EqualFold(hex.EncodeToString(entry.GetRawAttributeValue("objectGUID")), hex.EncodeToString(own.GetRawAttributeValue("objectGUID")))
 }
 
 func verifyProtectedComputerIdentity(ctx context.Context, opts *resolvedOptions, ldapURL, ldapHost, keytabPath, baseDN string) (*ldap.Entry, error) {

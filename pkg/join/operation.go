@@ -49,8 +49,8 @@ func (joinDirectoryDialer) DialContext(ctx context.Context, network, address str
 			return conn, nil
 		}
 		failures = errors.Join(failures, err)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("dial join LDAP endpoint: %w", ctxErr)
 		}
 	}
 	return nil, failures

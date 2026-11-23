@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -36,26 +37,14 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 	if err != nil {
 		return nil, cacheBase, ldapBase, withIdentityStoreContextCause(ctx, err)
 	}
-	if len(sams) > 0 {
-		users := make([]*ldapattr.UserInfo, 0, len(sams))
-		for _, sam := range sams {
-			if contextErr := ldapContextError(ctx); contextErr != nil {
-				return nil, cacheBase, ldapBase, contextErr
-			}
-			if sam == "" {
-				continue
-			}
-			users = append(users, &ldapattr.UserInfo{Username: sam})
-		}
-		if len(users) > 0 {
-			if contextErr := ldapContextError(ctx); contextErr != nil {
-				return nil, cacheBase, ldapBase, contextErr
-			}
-			return users, cacheBase, ldapBase, nil
-		}
+	users, err := cachedEnumerationNames(ctx, sams, func(sam string) *ldapattr.UserInfo {
+		return &ldapattr.UserInfo{Username: sam}
+	})
+	if err != nil || len(users) != 0 {
+		return users, cacheBase, ldapBase, err
 	}
 
-	users := make([]*ldapattr.UserInfo, 0)
+	users = make([]*ldapattr.UserInfo, 0)
 	if iterationErr := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], "user") {
 			return nil
@@ -210,6 +199,72 @@ func (d *Domain) ListGroups() ([]*ldapattr.GroupInfo, error) {
 	return groups, err
 }
 
+func cachedEnumerationNames[T any](ctx context.Context, sams []string, project func(string) T) ([]T, error) {
+	if len(sams) == 0 {
+		return nil, nil
+	}
+	entries := make([]T, 0, len(sams))
+	for _, sam := range sams {
+		if err := ldapContextError(ctx); err != nil {
+			return nil, err
+		}
+		if sam != "" {
+			entries = append(entries, project(sam))
+		}
+	}
+	return finishCachedEnumeration(ctx, entries)
+}
+
+func finishCachedEnumeration[T any](ctx context.Context, entries []T) ([]T, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	if err := ldapContextError(ctx); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func (d *Domain) enumerateMemoryGroupNames(ctx context.Context) ([]*ldapattr.GroupInfo, error) {
+	if d.idx.store != nil {
+		return nil, nil
+	}
+	sams, err := d.idx.listEligibleGroupSAMsContext(ctx)
+	if err != nil {
+		return nil, withIdentityStoreContextCause(ctx, err)
+	}
+	return cachedEnumerationNames(ctx, sams, func(sam string) *ldapattr.GroupInfo {
+		return &ldapattr.GroupInfo{Name: sam}
+	})
+}
+
+func (d *Domain) enumerateGroupSummaries(ctx context.Context, summaries []groupGIDSummary) ([]*ldapattr.GroupInfo, error) {
+	groups := make([]*ldapattr.GroupInfo, 0, len(summaries))
+	for _, summary := range summaries {
+		if err := ldapContextError(ctx); err != nil {
+			return nil, err
+		}
+		if summary.SAM == "" {
+			continue
+		}
+		members := summary.Members
+		if len(members) == 0 && summary.MemberCount > 0 {
+			members = make([]string, summary.MemberCount)
+		}
+		groups = append(groups, &ldapattr.GroupInfo{
+			Name:    summary.SAM,
+			GID:     summary.GID,
+			Members: append([]string(nil), members...),
+			DN:      summary.DN,
+		})
+		if summary.DN != "" {
+			d.idx.set(idxGroupSAMPrefix, summary.SAM, summary.DN)
+			d.watchDN(summary.DN)
+		}
+	}
+	return finishCachedEnumeration(ctx, groups)
+}
+
 func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration, time.Duration, error) {
 	ctx := d.queryContext()
 	refreshCacheDur, refreshLDAPDur, refreshErr := d.ensureListGroupsIndexFresh()
@@ -219,67 +274,21 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 	cacheBase := refreshCacheDur
 	ldapBase := refreshLDAPDur
 
-	if d.idx.store == nil {
-		sams, err := d.idx.listEligibleGroupSAMsContext(ctx)
-		if err != nil {
-			return nil, cacheBase, ldapBase, withIdentityStoreContextCause(ctx, err)
-		}
-		if len(sams) > 0 {
-			groups := make([]*ldapattr.GroupInfo, 0, len(sams))
-			for _, sam := range sams {
-				if err := ldapContextError(ctx); err != nil {
-					return nil, cacheBase, ldapBase, err
-				}
-				if sam != "" {
-					groups = append(groups, &ldapattr.GroupInfo{Name: sam})
-				}
-			}
-			if len(groups) > 0 {
-				if err := ldapContextError(ctx); err != nil {
-					return nil, cacheBase, ldapBase, err
-				}
-				return groups, cacheBase, ldapBase, nil
-			}
-		}
+	groups, err := d.enumerateMemoryGroupNames(ctx)
+	if err != nil || len(groups) != 0 {
+		return groups, cacheBase, ldapBase, err
 	}
 
 	summaries, err := d.idx.listGroupSummariesContext(ctx)
 	if err != nil {
 		return nil, cacheBase, ldapBase, withIdentityStoreContextCause(ctx, err)
 	}
-	if len(summaries) > 0 {
-		groups := make([]*ldapattr.GroupInfo, 0, len(summaries))
-		for _, summary := range summaries {
-			if contextErr := ldapContextError(ctx); contextErr != nil {
-				return nil, cacheBase, ldapBase, contextErr
-			}
-			if summary.SAM == "" {
-				continue
-			}
-			members := summary.Members
-			if len(members) == 0 && summary.MemberCount > 0 {
-				members = make([]string, summary.MemberCount)
-			}
-			groups = append(groups, &ldapattr.GroupInfo{
-				Name:    summary.SAM,
-				GID:     summary.GID,
-				Members: append([]string(nil), members...),
-				DN:      summary.DN,
-			})
-			if summary.DN != "" {
-				d.idx.set(idxGroupSAMPrefix, summary.SAM, summary.DN)
-				d.watchDN(summary.DN)
-			}
-		}
-		if len(groups) > 0 {
-			if contextErr := ldapContextError(ctx); contextErr != nil {
-				return nil, cacheBase, ldapBase, contextErr
-			}
-			return groups, cacheBase, ldapBase, nil
-		}
+	groups, err = d.enumerateGroupSummaries(ctx, summaries)
+	if err != nil || len(groups) != 0 {
+		return groups, cacheBase, ldapBase, err
 	}
 
-	groups := make([]*ldapattr.GroupInfo, 0)
+	groups = make([]*ldapattr.GroupInfo, 0)
 	if iterationErr := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], "group") {
 			return nil

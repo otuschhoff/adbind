@@ -216,7 +216,7 @@ func TestWindowsExampleRequiredAndLicenseManifest(t *testing.T) {
 
 func TestOperatorSourceWhitelist(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range append(append([]string{}, documents...), "config.yaml.example") {
+	for _, name := range append(documents(), "config.yaml.example") {
 		body := []byte("# public fixture\n")
 		if name == QuerySupportFile {
 			var err error
@@ -247,7 +247,7 @@ func TestOperatorSourceWhitelist(t *testing.T) {
 	if operatorErr != nil {
 		t.Fatal(operatorErr)
 	}
-	if len(files) != len(documents)+3 || files["windows.yaml.example"] == nil || files["config.yaml.example"] == nil ||
+	if len(files) != len(documents())+3 || files["windows.yaml.example"] == nil || files["config.yaml.example"] == nil ||
 		files["DEPLOYMENT_GUIDE.md"] == nil || files["README.md"] == nil || files["REFACTORING.md"] == nil {
 		t.Fatal("operator manifest incorrect", files)
 	}
@@ -277,7 +277,7 @@ func TestOperatorSourceWhitelist(t *testing.T) {
 
 func TestLinkedOperatorDocumentsRequiredAndBounded(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range append(append([]string{}, documents...), "config.yaml.example", "windows.yaml.example") {
+	for _, name := range append(documents(), "config.yaml.example", "windows.yaml.example") {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("# public fixture\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -386,7 +386,7 @@ func TestRejectUnlistedAssets(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	for _, name := range append(append([]string{}, artifacts...), "local.keytab") {
+	for _, name := range append(artifacts(), "local.keytab") {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0o600); err != nil {
 			t.Fatal(err)
 		}

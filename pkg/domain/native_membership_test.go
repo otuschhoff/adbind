@@ -21,17 +21,17 @@ const (
 	nativeMemberBase = "DC=example,DC=test"
 )
 
-func nativeTokenEntry(primary string, tokens ...string) *ldap.Entry {
+func nativeTokenEntry(tokens ...string) *ldap.Entry {
 	return ldap.NewEntry("CN=alice,"+nativeMemberBase, map[string][]string{
 		"objectClass": {"top", "person", "user"}, "objectSid": {nativeMemberSID},
-		"primaryGroupID": {primary}, "tokenGroups": tokens,
+		"primaryGroupID": {"513"}, "tokenGroups": tokens,
 	})
 }
 
 func TestNativeTokenUsesComputedNestedMembershipAndWindowsPrimaryRID(t *testing.T) {
 	foreign := "S-1-5-21-3-6-5-2002"
 	nested := "S-1-5-21-5-7-6-2003"
-	entry := nativeTokenEntry("513", nested, foreign, nativeMemberSID, nested, "S-1-5-21-5-7-6-513")
+	entry := nativeTokenEntry(nested, foreign, nativeMemberSID, nested, "S-1-5-21-5-7-6-513")
 	entry.Attributes = append(entry.Attributes, &ldap.EntryAttribute{Name: "gidNumber", Values: []string{"99001"}})
 	var requests []*ldap.SearchRequest
 	result, err := readNativeUserToken(t.Context(), nativeMemberBase, nativeMemberSID,
@@ -70,7 +70,7 @@ func TestNativeTokenRejectsPartialMalformedAndForeignSourceResults(t *testing.T)
 			result, err := readNativeUserToken(t.Context(), nativeMemberBase, nativeMemberSID,
 				func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 					calls++
-					entry := nativeTokenEntry("513", "S-1-5-21-5-7-6-2001")
+					entry := nativeTokenEntry("S-1-5-21-5-7-6-2001")
 					response := &ldap.SearchResult{Entries: []*ldap.Entry{entry}}
 					if calls == 1 {
 						if failure == "first-error" {
@@ -150,7 +150,7 @@ func TestNativeTokenCancellationEmptyComputedAttributeAndBounds(t *testing.T) {
 	calls := 0
 	search := func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 		calls++
-		return &ldap.SearchResult{Entries: []*ldap.Entry{nativeTokenEntry("513")}}, nil
+		return &ldap.SearchResult{Entries: []*ldap.Entry{nativeTokenEntry()}}, nil
 	}
 	if got, err := readNativeUserToken(ctx, nativeMemberBase, nativeMemberSID, search); got != nil || !errors.Is(err, context.Canceled) || calls != 0 {
 		t.Fatalf("cancelled token read reached provider: %v %v calls=%d", got, err, calls)
@@ -174,7 +174,7 @@ func TestNativeTokenCancellationEmptyComputedAttributeAndBounds(t *testing.T) {
 			tokens[i] = "S-1-5-21-5-7-6-" + strconv.Itoa(10000+i)
 		}
 		search := func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
-			return &ldap.SearchResult{Entries: []*ldap.Entry{nativeTokenEntry("513", tokens...)}}, nil
+			return &ldap.SearchResult{Entries: []*ldap.Entry{nativeTokenEntry(tokens...)}}, nil
 		}
 		got, err := readNativeUserToken(t.Context(), nativeMemberBase, nativeMemberSID, search)
 		if count == maxNativeMembershipSIDs-2 {
@@ -193,7 +193,7 @@ func TestNativeTokenCanonicalizesAndDeduplicatesBinaryNestedSIDs(t *testing.T) {
 	for i, value := range []uint32{21, 5, 7, 6, 2003} {
 		binary.LittleEndian.PutUint32(raw[8+i*4:], value)
 	}
-	entry := nativeTokenEntry("513")
+	entry := nativeTokenEntry()
 	for _, attr := range entry.Attributes {
 		if attr.Name == "tokenGroups" {
 			attr.Values, attr.ByteValues = nil, [][]byte{raw, raw}

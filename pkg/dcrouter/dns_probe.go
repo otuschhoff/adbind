@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,10 +66,8 @@ func probeDNSCapability(ctx context.Context, r *Router, host string, dc *DC) {
 
 		// Compare results - if they have at least one address in common, DC is likely DNS-capable
 		for _, daddr := range directAddrs {
-			for _, saddr := range singletonAddrs {
-				if daddr == saddr {
-					return true, nil
-				}
+			if slices.Contains(singletonAddrs, daddr) {
+				return true, nil
 			}
 		}
 

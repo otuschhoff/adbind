@@ -37,7 +37,10 @@ func TestLegacyDialGuardsDefaultAndCustomDialers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = listener.Close() }()
-	endpoint := listener.Addr().(*net.TCPAddr)
+	endpoint, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("TCP listener address has type %T", listener.Addr())
+	}
 	unregister := netutil.RegisterLocalEndpoints([]netip.AddrPort{endpoint.AddrPort()})
 	defer unregister()
 	config := &tls.Config{ServerName: "dc.example.test", MinVersion: tls.VersionTLS12}

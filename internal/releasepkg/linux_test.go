@@ -17,7 +17,7 @@ import (
 
 func linuxFixtureFiles() map[string][]byte {
 	files := map[string][]byte{"README.txt": []byte(linuxPackageReadme)}
-	for _, name := range append(append([]string{}, linuxArtifacts...), linuxDocuments...) {
+	for _, name := range append(linuxArtifacts(), linuxDocuments()...) {
 		files[name] = []byte("public fixture")
 	}
 	return files
@@ -85,7 +85,7 @@ func TestLinuxArchiveManifestAndReproducibility(t *testing.T) {
 }
 
 func TestLinuxPackageRejectsMissingExtraAndWrongTarget(t *testing.T) {
-	for _, name := range append(append([]string{}, linuxArtifacts...), linuxDocuments...) {
+	for _, name := range append(linuxArtifacts(), linuxDocuments()...) {
 		files := linuxFixtureFiles()
 		delete(files, name)
 		if _, err := archiveLinux(files, "dev", "linux-amd64"); err == nil {
@@ -108,7 +108,7 @@ func TestLinuxPackageRejectsMissingExtraAndWrongTarget(t *testing.T) {
 		t.Fatal("non-ELF executable accepted")
 	}
 	dir := t.TempDir()
-	for _, name := range append(append([]string{}, linuxArtifacts...), "private.key") {
+	for _, name := range append(linuxArtifacts(), "private.key") {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0o600); err != nil {
 			t.Fatal(err)
 		}

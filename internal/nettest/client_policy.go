@@ -3,7 +3,6 @@ package nettest
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -177,26 +176,10 @@ func clientPolicyExchange(t *testing.T, network string, address netip.AddrPort, 
 	}
 	wire := packet
 	if tcp {
-		var header [4]byte
-		switch frameBytes {
-		case 2:
-			binary.BigEndian.PutUint16(header[:2], uint16(len(packet)))
-		case 4:
-			binary.BigEndian.PutUint32(header[:], uint32(len(packet)))
-		default:
-			t.Fatal("unsupported policy fixture framing")
-		}
-		wire = append(header[:frameBytes:frameBytes], packet...)
+		wire = frameFixturePacket(t, packet, frameBytes)
 	}
 	if packet != nil {
-		n, writeErr := conn.Write(wire)
-		if accept || !tcp {
-			if writeErr != nil || n != len(wire) {
-				t.Fatal("request publication failed", n, writeErr)
-			}
-		} else if writeErr != nil && !clientPolicyClosed(writeErr) {
-			t.Fatal("unexpected denied TCP write error", writeErr)
-		}
+		writeClientPolicyPacket(t, conn, wire, !accept && tcp)
 	}
 	reply := make([]byte, len(wire)+1)
 	if accept {
@@ -227,30 +210,48 @@ func clientPolicyExchange(t *testing.T, network string, address netip.AddrPort, 
 	}
 }
 
+func writeClientPolicyPacket(t *testing.T, conn net.Conn, wire []byte, deniedTCP bool) {
+	t.Helper()
+	n, err := conn.Write(wire)
+	if deniedTCP {
+		if err != nil && !clientPolicyClosed(err) {
+			t.Fatal("unexpected denied TCP write error", err)
+		}
+		return
+	}
+	if err != nil || n != len(wire) {
+		t.Fatal("request publication failed", n, err)
+	}
+}
+
 func reserveClientPolicyAddress(t *testing.T, network, host string) netip.AddrPort {
 	t.Helper()
-	var address net.Addr
-	var closer io.Closer
-	var err error
 	if network == "tcp4" || network == "tcp6" {
-		var listener net.Listener
-		listener, err = net.Listen(network, net.JoinHostPort(host, "0"))
-		if err == nil {
-			address, closer = listener.Addr(), listener
+		listener, err := net.Listen(network, net.JoinHostPort(host, "0"))
+		if err != nil {
+			failClientPolicyReservation(t, host, err)
+			return netip.AddrPort{}
 		}
-	} else {
-		var packet net.PacketConn
-		packet, err = net.ListenPacket(network, net.JoinHostPort(host, "0"))
-		if err == nil {
-			address, closer = packet.LocalAddr(), packet
-		}
+		return releaseClientPolicyAddress(t, listener.Addr(), listener)
 	}
+	packet, err := net.ListenPacket(network, net.JoinHostPort(host, "0"))
 	if err != nil {
-		if host == "::1" && (errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EADDRNOTAVAIL) || errors.Is(err, syscall.EPROTONOSUPPORT)) {
-			t.Skipf("IPv6 loopback unavailable: %v", err)
-		}
-		t.Fatal(err)
+		failClientPolicyReservation(t, host, err)
+		return netip.AddrPort{}
 	}
+	return releaseClientPolicyAddress(t, packet.LocalAddr(), packet)
+}
+
+func failClientPolicyReservation(t *testing.T, host string, err error) {
+	t.Helper()
+	if host == "::1" && (errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EADDRNOTAVAIL) || errors.Is(err, syscall.EPROTONOSUPPORT)) {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	t.Fatal(err)
+}
+
+func releaseClientPolicyAddress(t *testing.T, address net.Addr, closer io.Closer) netip.AddrPort {
+	t.Helper()
 	target, err := netip.ParseAddrPort(address.String())
 	closeErr := closer.Close()
 	if err != nil || closeErr != nil {

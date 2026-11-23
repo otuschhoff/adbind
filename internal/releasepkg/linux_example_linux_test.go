@@ -39,7 +39,7 @@ func TestLinuxOperatorAllowlistAndLicense(t *testing.T) {
 	if err := root.Mkdir("deploy", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range linuxDocuments {
+	for _, name := range linuxDocuments() {
 		body, err := source.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -52,7 +52,7 @@ func TestLinuxOperatorAllowlistAndLicense(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, err := linuxOperatorFiles(root)
-	if err != nil || len(files) != len(linuxDocuments)+1 || files["local.keytab"] != nil || files["REFACTORING.md"] == nil {
+	if err != nil || len(files) != len(linuxDocuments())+1 || files["local.keytab"] != nil || files["REFACTORING.md"] == nil {
 		t.Fatal("Linux operator allowlist failed", err)
 	}
 	if writeLicenseErr := root.WriteFile("LICENSE", []byte("public license fixture"), 0o600); writeLicenseErr != nil {

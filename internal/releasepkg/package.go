@@ -48,11 +48,16 @@ func ValidateVersion(version string) error {
 
 // Source names are deliberately not caller configurable. Never recursively copy
 // a checkout, dist directory, installed configuration, or developer credentials.
-var documents = []string{
-	"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "REFACTORING.md",
-	"LINUX_QUERY_PROTOCOL_DESIGN.md", QuerySupportFile,
+func documents() []string {
+	return []string{
+		"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "REFACTORING.md",
+		"LINUX_QUERY_PROTOCOL_DESIGN.md", QuerySupportFile,
+	}
 }
-var artifacts = []string{"adbind.exe", "adctl.exe", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
+
+func artifacts() []string {
+	return []string{"adbind.exe", "adctl.exe", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
+}
 
 const maxOperatorBytes = 8 << 20
 
@@ -132,38 +137,46 @@ func safeExampleWithKeytab(body []byte, approvedKeytab string) error {
 	if err := yaml.Unmarshal(body, &node); err != nil {
 		return fmt.Errorf("decode example configuration: %w", err)
 	}
-	var walk func(*yaml.Node) error
-	walk = func(n *yaml.Node) error {
-		if n.Kind == yaml.AliasNode {
-			return errors.New("aliases are not allowed in release examples")
-		}
-		if n.Kind == yaml.MappingNode {
-			for i := 0; i < len(n.Content); i += 2 {
-				key, value := strings.ToLower(n.Content[i].Value), n.Content[i+1]
-				if key == "keytab" && approvedKeytab != "" && value.Kind == yaml.ScalarNode && value.Value == approvedKeytab {
-					continue
-				}
-				if key == "password" || strings.HasSuffix(key, "_password") ||
-					key == "secret" || strings.HasSuffix(key, "_secret") ||
-					key == "token" || strings.HasSuffix(key, "_token") ||
-					strings.Contains(key, "keytab") || strings.Contains(key, "private_key") ||
-					strings.Contains(key, "key_file") || strings.Contains(key, "cert_file") ||
-					strings.Contains(key, "certificate") || key == "cert" ||
-					strings.Contains(key, "ca_file") {
-					if value.Kind != yaml.ScalarNode || (value.Value != "" && value.Tag != "!!null") {
-						return fmt.Errorf("credential field %s is not empty", key)
-					}
-				}
-			}
-		}
-		for _, child := range n.Content {
-			if err := walk(child); err != nil {
-				return err
-			}
-		}
-		return nil
+	return verifyExampleNode(&node, approvedKeytab)
+}
+
+func verifyExampleNode(node *yaml.Node, approvedKeytab string) error {
+	if node.Kind == yaml.AliasNode {
+		return errors.New("aliases are not allowed in release examples")
 	}
-	return walk(&node)
+	if node.Kind == yaml.MappingNode {
+		if err := verifyExampleMapping(node.Content, approvedKeytab); err != nil {
+			return err
+		}
+	}
+	for _, child := range node.Content {
+		if err := verifyExampleNode(child, approvedKeytab); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyExampleMapping(entries []*yaml.Node, approvedKeytab string) error {
+	for i := 0; i < len(entries); i += 2 {
+		key, value := strings.ToLower(entries[i].Value), entries[i+1]
+		if key == "keytab" && approvedKeytab != "" && value.Kind == yaml.ScalarNode && value.Value == approvedKeytab {
+			continue
+		}
+		if exampleCredentialField(key) && (value.Kind != yaml.ScalarNode || (value.Value != "" && value.Tag != "!!null")) {
+			return fmt.Errorf("credential field %s is not empty", key)
+		}
+	}
+	return nil
+}
+
+func exampleCredentialField(key string) bool {
+	return key == "password" || strings.HasSuffix(key, "_password") ||
+		key == "secret" || strings.HasSuffix(key, "_secret") ||
+		key == "token" || strings.HasSuffix(key, "_token") ||
+		strings.Contains(key, "keytab") || strings.Contains(key, "private_key") ||
+		strings.Contains(key, "key_file") || strings.Contains(key, "cert_file") ||
+		strings.Contains(key, "certificate") || key == "cert" || strings.Contains(key, "ca_file")
 }
 
 func canonicalSBOM(body []byte) ([]byte, error) {
@@ -295,23 +308,27 @@ func linkedVersion(image *pe.File, version string) error {
 		if address < header.ImageBase || length != uint64(len(version)) {
 			break
 		}
-		rva := address - header.ImageBase
-		for _, section := range image.Sections {
-			start := uint64(section.VirtualAddress)
-			if rva < start || rva-start > uint64(section.Size) {
-				continue
-			}
-			body, err := section.Data()
-			if err != nil {
-				return fmt.Errorf("read linked version string section: %w", err)
-			}
-			offset := rva - start
-			if offset <= uint64(len(body)) && length <= uint64(len(body))-offset &&
-				string(body[offset:offset+length]) == version {
-				return nil
-			}
+		return verifyPEVersionString(image.Sections, address-header.ImageBase, version)
+	}
+	return errors.New("linked main.version does not match requested release version")
+}
+
+func verifyPEVersionString(sections []*pe.Section, rva uint64, version string) error {
+	length := uint64(len(version))
+	for _, section := range sections {
+		start := uint64(section.VirtualAddress)
+		if rva < start || rva-start > uint64(section.Size) {
+			continue
 		}
-		break
+		body, err := section.Data()
+		if err != nil {
+			return fmt.Errorf("read linked version string section: %w", err)
+		}
+		offset := rva - start
+		if offset <= uint64(len(body)) && length <= uint64(len(body))-offset &&
+			string(body[offset:offset+length]) == version {
+			return nil
+		}
 	}
 	return errors.New("linked main.version does not match requested release version")
 }
@@ -339,7 +356,7 @@ func finishReleaseRoot(root *os.Root, label string, err error) error {
 }
 
 func collectWindows(source *os.Root, sourceDir, artifactDir, version string) (map[string][]byte, error) {
-	files, err := collectArtifacts(artifactDir, artifacts, version, ".exe", verifyExecutable)
+	files, err := collectArtifacts(artifactDir, artifacts(), version, ".exe", verifyExecutable)
 	if err != nil {
 		return nil, err
 	}
@@ -392,20 +409,7 @@ func readArtifacts(staging *os.Root, names []string, version, suffix string, ver
 	}
 	files := make(map[string][]byte)
 	for _, name := range names {
-		executable := !strings.HasPrefix(name, "sbom.")
-		body, err := read(staging, name, inputLimit(name))
-		if err != nil {
-			return nil, err
-		}
-		if executable {
-			err = verify(body, name, version)
-		} else {
-			body, err = canonicalSBOM(body)
-			if err == nil {
-				binary := strings.TrimSuffix(strings.TrimPrefix(name, "sbom."), ".cdx.json") + suffix
-				err = verifyInventory(body, files[binary], binary, version)
-			}
-		}
+		body, err := readArtifact(staging, name, version, suffix, verify, files)
 		if err != nil {
 			return nil, err
 		}
@@ -414,9 +418,26 @@ func readArtifacts(staging *os.Root, names []string, version, suffix string, ver
 	return files, nil
 }
 
+func readArtifact(staging *os.Root, name, version, suffix string, verify func([]byte, string, string) error, files map[string][]byte) ([]byte, error) {
+	body, err := read(staging, name, inputLimit(name))
+	if err != nil {
+		return nil, err
+	}
+	stem, isSBOM := strings.CutPrefix(name, "sbom.")
+	if !isSBOM {
+		return body, verify(body, name, version)
+	}
+	body, err = canonicalSBOM(body)
+	if err != nil {
+		return nil, err
+	}
+	executable := strings.TrimSuffix(stem, ".cdx.json") + suffix
+	return body, verifyInventory(body, files[executable], executable, version)
+}
+
 func operatorFiles(source *os.Root) (map[string][]byte, error) {
 	files := map[string][]byte{"README.txt": []byte(packageReadme)}
-	for _, name := range append(append([]string{}, documents...), "config.yaml.example", "windows.yaml.example") {
+	for _, name := range append(documents(), "config.yaml.example", "windows.yaml.example") {
 		body, err := read(source, name, maxOperatorBytes)
 		if err != nil {
 			return nil, err
@@ -455,11 +476,11 @@ func archive(files map[string][]byte, version string) ([]byte, error) {
 
 func archiveNames(target string) []string {
 	if target == "windows-amd64" {
-		expected := append([]string{"README.txt", "adbind.exe", "adctl.exe", "windows.yaml.example", "config.yaml.example"}, documents...)
+		expected := append([]string{"README.txt", "adbind.exe", "adctl.exe", "windows.yaml.example", "config.yaml.example"}, documents()...)
 		return append(expected, "sbom.adbind.cdx.json", "sbom.adctl.cdx.json")
 	}
-	expected := append([]string{"README.txt"}, linuxArtifacts...)
-	return append(expected, linuxDocuments...)
+	expected := append([]string{"README.txt"}, linuxArtifacts()...)
+	return append(expected, linuxDocuments()...)
 }
 
 func digestHex(body []byte) string {
@@ -501,6 +522,10 @@ func archivePayload(files map[string][]byte, version, target string, expected []
 	payload["manifest.json"] = append(manifestBody, '\n')
 	appendChecksum(&sums, "manifest.json", digestHex(payload["manifest.json"]))
 	payload["SHA256SUMS"] = []byte(sums.String())
+	return zipPayload(payload, target)
+}
+
+func zipPayload(payload map[string][]byte, target string) ([]byte, error) {
 	names := slices.Sorted(maps.Keys(payload))
 	var output bytes.Buffer
 	writer := zip.NewWriter(&output)

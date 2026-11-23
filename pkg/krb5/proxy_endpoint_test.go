@@ -44,19 +44,18 @@ func TestProxyEndpointReportsUnexpectedSocketFailure(t *testing.T) {
 			if netutil.GuardLocalProxyDial(transport, address.String(), nil) == nil {
 				t.Fatal("standalone Kerberos ownership did not exclude recursive upstreams")
 			}
-			if fault.deadline {
-				if transport == "tcp" {
-					tcp, ok := service.tcpLn.(*net.TCPListener)
-					if !ok {
-						t.Fatal("expected a TCP listener")
-					}
-					err = tcp.SetDeadline(time.Now())
-				} else {
-					err = service.udpConn.SetReadDeadline(time.Now())
+			switch {
+			case fault.deadline && transport == "tcp":
+				tcp, ok := service.tcpLn.(*net.TCPListener)
+				if !ok {
+					t.Fatal("expected a TCP listener")
 				}
-			} else if transport == "tcp" {
+				err = tcp.SetDeadline(time.Now())
+			case fault.deadline:
+				err = service.udpConn.SetReadDeadline(time.Now())
+			case transport == "tcp":
 				err = service.tcpLn.Close()
-			} else {
+			default:
 				err = service.udpConn.Close()
 			}
 			if err != nil {

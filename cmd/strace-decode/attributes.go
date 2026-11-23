@@ -317,28 +317,7 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 			}
 		}
 	case protocol.WINBINDD_GETGROUPS:
-		if len(payload) >= 4 {
-			headerCount := int(binary.LittleEndian.Uint32(payload[:4]))
-			offset, tail := extractTrailingNonZeroSuffix(payload, 4)
-			if len(tail) > 0 {
-				attrs["data_tail_offset"] = strconv.Itoa(offset)
-				attrs["data_tail_len"] = strconv.Itoa(len(tail))
-				attrs["data_tail_hex"] = formatBytesPreview(tail, 0)
-				if len(tail)%4 == 0 {
-					tailU32 := parseUint32ListLE(tail)
-					attrs["data_tail_u32"] = formatUint32List(tailU32)
-					if headerCount > 0 && len(tailU32) == headerCount {
-						attrs["gids_from_data_tail"] = formatUint32List(tailU32)
-					}
-				}
-				if len(tail) == 8 {
-					attrs["data_tail_u64_le"] = fmt.Sprintf("0x%016x", binary.LittleEndian.Uint64(tail))
-				}
-			}
-		}
-		if len(payload) >= 4 {
-			attrs["gid_count_header"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
-		}
+		addGIDPayloadAttributes(attrs, payload)
 		gids, err := parseGIDsFromExtra(extra)
 		if err != nil {
 			attrs["gid_parse_error"] = err.Error()
@@ -497,6 +476,32 @@ type nonZeroRegion struct {
 	data   []byte
 }
 
+func addGIDPayloadAttributes(attrs map[string]string, payload []byte) {
+	if len(payload) < 4 {
+		return
+	}
+	headerCount := binary.LittleEndian.Uint32(payload[:4])
+	attrs["gid_count_header"] = strconv.FormatUint(uint64(headerCount), 10)
+	offset, tail := extractTrailingNonZeroSuffix(payload, 4)
+	if len(tail) == 0 {
+		return
+	}
+	attrs["data_tail_offset"] = strconv.Itoa(offset)
+	attrs["data_tail_len"] = strconv.Itoa(len(tail))
+	attrs["data_tail_hex"] = formatBytesPreview(tail, 0)
+	if len(tail)%4 == 0 {
+		tailU32 := parseUint32ListLE(tail)
+		formatted := formatUint32List(tailU32)
+		attrs["data_tail_u32"] = formatted
+		if uint64(len(tailU32)) == uint64(headerCount) {
+			attrs["gids_from_data_tail"] = formatted
+		}
+	}
+	if len(tail) == 8 {
+		attrs["data_tail_u64_le"] = fmt.Sprintf("0x%016x", binary.LittleEndian.Uint64(tail))
+	}
+}
+
 type pamAuthFieldDef struct {
 	name   string
 	offset int
@@ -504,9 +509,7 @@ type pamAuthFieldDef struct {
 	kind   string
 }
 
-var pamAuthResponseFieldDefs = buildPamAuthResponseFieldDefs()
-
-func buildPamAuthResponseFieldDefs() []pamAuthFieldDef {
+func pamAuthResponseFieldDefs() []pamAuthFieldDef {
 	f := protocol.FSTRING_LEN
 	defs := []pamAuthFieldDef{
 		{name: "auth.nt_status", offset: 0, size: 4, kind: "u32"},
@@ -556,7 +559,7 @@ func buildPamAuthResponseFieldDefs() []pamAuthFieldDef {
 }
 
 func pamAuthFieldForOffset(offset int) (pamAuthFieldDef, bool) {
-	for _, field := range pamAuthResponseFieldDefs {
+	for _, field := range pamAuthResponseFieldDefs() {
 		if offset >= field.offset && offset < field.offset+field.size {
 			return field, true
 		}
@@ -617,14 +620,10 @@ func parsePamAuthExtraEntries(lines []string) ([]pamAuthExtraEntry, int) {
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, ":", 2)
-		if len(parts) != 2 {
-			malformed++
-			continue
-		}
-		principal := strings.TrimSpace(parts[0])
-		maskText := strings.TrimSpace(parts[1])
-		if principal == "" || maskText == "" {
+		principal, maskText, found := strings.Cut(line, ":")
+		principal = strings.TrimSpace(principal)
+		maskText = strings.TrimSpace(maskText)
+		if !found || principal == "" {
 			malformed++
 			continue
 		}
@@ -633,27 +632,25 @@ func parsePamAuthExtraEntries(lines []string) ([]pamAuthExtraEntry, int) {
 			malformed++
 			continue
 		}
-		entry := pamAuthExtraEntry{
-			principal: principal,
-			attrMask:  uint32(mask64),
-			flags:     decodeTokenGroupAttrFlags(uint32(mask64)),
-		}
-		if strings.HasPrefix(principal, "0x") || strings.HasPrefix(principal, "0X") {
-			if rid64, err := strconv.ParseUint(principal, 0, 32); err == nil {
-				entry.principalType = "rid"
-				entry.rid = uint32(rid64)
-				entry.hasRID = true
-			} else {
-				entry.principalType = "hex"
-			}
-		} else if strings.HasPrefix(principal, "S-") {
-			entry.principalType = "sid"
-		} else {
-			entry.principalType = "unknown"
-		}
-		decoded = append(decoded, entry)
+		decoded = append(decoded, classifyPamAuthPrincipal(principal, uint32(mask64)))
 	}
 	return decoded, malformed
+}
+
+func classifyPamAuthPrincipal(principal string, mask uint32) pamAuthExtraEntry {
+	entry := pamAuthExtraEntry{principal: principal, attrMask: mask, flags: decodeTokenGroupAttrFlags(mask)}
+	switch {
+	case strings.HasPrefix(principal, "0x"), strings.HasPrefix(principal, "0X"):
+		entry.principalType = "hex"
+		if rid, err := strconv.ParseUint(principal, 0, 32); err == nil {
+			entry.principalType, entry.rid, entry.hasRID = "rid", uint32(rid), true
+		}
+	case strings.HasPrefix(principal, "S-"):
+		entry.principalType = "sid"
+	default:
+		entry.principalType = "unknown"
+	}
+	return entry
 }
 
 func decodeTokenGroupAttrFlags(mask uint32) []string {
@@ -741,67 +738,24 @@ func decodeDsGetDCNameAttributes(payload []byte) map[string]string {
 		return attrs
 	}
 
-	// Field 0: dc_unc at offset 0, fixed 256-byte field
-	if len(payload) > 0 {
-		unc := protocol.ExtractString(payload[0:256])
-		if unc != "" {
-			attrs["dc_unc"] = unc
+	for _, field := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "dc_unc", data: payload[:256]},
+		{name: "dc_address", data: payload[256:512]},
+		{name: "dc_address_type", data: payload[512:768]},
+		{name: "domain_guid", data: payload[516:]},
+		{name: "domain_name", data: payload[772:]},
+		{name: "forest_name", data: payload[1028:]},
+		{name: "dc_site_name", data: payload[1544:]},
+	} {
+		if value := protocol.ExtractString(field.data); value != "" {
+			attrs[field.name] = value
 		}
 	}
-
-	// Field 1: dc_address at offset 256, fixed 256-byte field
-	if len(payload) > 256 {
-		addr := protocol.ExtractString(payload[256:512])
-		if addr != "" {
-			attrs["dc_address"] = addr
-		}
-	}
-
-	// Field 2: dc_address_type at offset 512, fixed 256-byte field (1-byte value)
-	if len(payload) > 512 {
-		addrType := protocol.ExtractString(payload[512:768])
-		if addrType != "" {
-			attrs["dc_address_type"] = addrType
-		}
-	}
-
-	// Field 3: domain_guid at offset 516, variable-length
-	if len(payload) > 516 {
-		guid := protocol.ExtractString(payload[516:])
-		if guid != "" {
-			attrs["domain_guid"] = guid
-		}
-	}
-
-	// Field 4: domain_name at offset 772, variable-length
-	if len(payload) > 772 {
-		domain := protocol.ExtractString(payload[772:])
-		if domain != "" {
-			attrs["domain_name"] = domain
-		}
-	}
-
-	// Field 5: forest_name at offset 1028, variable-length
-	if len(payload) > 1028 {
-		forest := protocol.ExtractString(payload[1028:])
-		if forest != "" {
-			attrs["forest_name"] = forest
-		}
-	}
-
-	// Field 6: dc_flags at offset 1284, uint32 little-endian
-	if len(payload) > 1288 {
-		flags := binary.LittleEndian.Uint32(payload[1284:1288])
-		attrs["dc_flags"] = fmt.Sprintf("0x%08x", flags)
-	}
-
-	// Field 7: dc_site_name at offset 1544, variable-length
-	if len(payload) > 1544 {
-		site := protocol.ExtractString(payload[1544:])
-		if site != "" {
-			attrs["dc_site_name"] = site
-		}
-	}
+	flags := binary.LittleEndian.Uint32(payload[1284:1288])
+	attrs["dc_flags"] = fmt.Sprintf("0x%08x", flags)
 
 	return attrs
 }

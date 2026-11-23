@@ -20,7 +20,7 @@ func ListenIsolatedTCP(t testing.TB) net.Listener {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { listener.Close() })
+	t.Cleanup(func() { closeReservation(t, listener, "TCP") })
 	return listener
 }
 

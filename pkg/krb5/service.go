@@ -16,7 +16,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
@@ -208,7 +207,7 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 	ctx, finish := s.operationContext(ctx)
 	defer finish()
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("acquire Kerberos client: %w", err)
 	}
 	if cfg.Keytab == "" || cfg.Principal == "" || len(cfg.Principal) > 1024 || len(cfg.DNSDomain) > 254 {
 		return nil, false, fmt.Errorf("invalid keytab or principal configuration")
@@ -534,7 +533,7 @@ func (s *Service) EnsureRealmKDCsFromDomain(realm string, _ bool) int {
 	defer lease.Release()
 	if err := lease.Use(s.requestContext(), func(value *client.Client) error {
 		if len(value.Config.Realms) >= 64 {
-			return fmt.Errorf("Kerberos realm capacity exhausted")
+			return fmt.Errorf("kerberos realm capacity exhausted")
 		}
 		ensureRealmKDCs(value.Config, realm, []string{contextKDCURL})
 		return nil
@@ -548,7 +547,7 @@ func ensureRealmKDCs(cfg *krbconfig.Config, realm string, kdcs []string) {
 	credential.EnsureRealmKDCs(cfg, realm, kdcs, true)
 }
 
-var keytabLoad = func(path string) (*keytab.Keytab, error) { return keytabcompat.Load(path) }
+var keytabLoad = keytabcompat.Load
 
 type clientIdentityPolicy struct {
 	Principal, Realm, Domain, SPN, KDC string

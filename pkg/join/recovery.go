@@ -77,7 +77,7 @@ type joinTransaction struct {
 
 func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath, confPath string) (_ *joinTransaction, err error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
+		return nil, fmt.Errorf("start join recovery transaction: %w", ctxErr)
 	}
 	keytabPath, err = filepath.Abs(keytabPath)
 	if err != nil {
@@ -240,7 +240,7 @@ func (tx *joinTransaction) save(stage string) error {
 
 func (tx *joinTransaction) intent(ctx context.Context, stage string) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("prepare join recovery intent: %w", err)
 	}
 	if !tx.mutated {
 		for _, original := range tx.record.Originals {
@@ -264,7 +264,10 @@ func (tx *joinTransaction) intent(ctx context.Context, stage string) error {
 		}
 		tx.mutated = true
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("finish recording join recovery intent: %w", err)
+	}
+	return nil
 }
 
 func (tx *joinTransaction) publish(ctx context.Context, path, candidate, stage string, mode os.FileMode) error {
@@ -331,7 +334,7 @@ func readJoinOriginal(path, keytabPath string) ([]byte, error) {
 
 func (tx *joinTransaction) commit(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("commit join recovery transaction: %w", err)
 	}
 	if err := tx.save("published"); err != nil {
 		return err
