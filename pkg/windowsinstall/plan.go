@@ -207,27 +207,15 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 		}
 	}
 	if cfg.Listeners != nil && cfg.Listeners.LDAP != nil {
-		if addCertificateErr := addInput(&cfg.Listeners.LDAP.TLSCertificate, "ldap-server.crt", false); addCertificateErr != nil {
+		listener := cfg.Listeners.LDAP
+		if addCertificateErr := addInput(&listener.TLSCertificate, "ldap-server.crt", false); addCertificateErr != nil {
 			return nil, addCertificateErr
 		}
-		if addPrivateKeyErr := addInput(&cfg.Listeners.LDAP.TLSPrivateKey, "ldap-server.key", true); addPrivateKeyErr != nil {
+		if addPrivateKeyErr := addInput(&listener.TLSPrivateKey, "ldap-server.key", true); addPrivateKeyErr != nil {
 			return nil, addPrivateKeyErr
 		}
-		if cfg.Listeners.LDAP.TLSCertificate != "" {
-			var public, private []byte
-			for _, file := range p.files {
-				switch file.path {
-				case cfg.Listeners.LDAP.TLSCertificate:
-					public = file.body
-				case cfg.Listeners.LDAP.TLSPrivateKey:
-					private = file.body
-				}
-			}
-			if validateCertificateErr := ldapcert.ValidatePEM(public, private, ldapcert.Options{
-				CertificateFile: cfg.Listeners.LDAP.TLSCertificate, KeyFile: cfg.Listeners.LDAP.TLSPrivateKey,
-			}); validateCertificateErr != nil {
-				return nil, fmt.Errorf("validate installation LDAP certificate: %w", validateCertificateErr)
-			}
+		if certificateErr := p.validateLDAPCertificate(listener.TLSCertificate, listener.TLSPrivateKey); certificateErr != nil {
+			return nil, certificateErr
 		}
 	}
 	p.Settings, err = cfg.EffectiveWindowsSettings()
@@ -235,6 +223,27 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 		return nil, fmt.Errorf("resolve staged Windows settings: %w", err)
 	}
 	return p, nil
+}
+
+func (p *Plan) validateLDAPCertificate(certPath, keyPath string) error {
+	if certPath == "" {
+		return nil
+	}
+	var public, private []byte
+	for _, file := range p.files {
+		switch file.path {
+		case certPath:
+			public = file.body
+		case keyPath:
+			private = file.body
+		}
+	}
+	if err := ldapcert.ValidatePEM(public, private, ldapcert.Options{
+		CertificateFile: certPath, KeyFile: keyPath,
+	}); err != nil {
+		return fmt.Errorf("validate installation LDAP certificate: %w", err)
+	}
+	return nil
 }
 
 func (p *Plan) configInput() (inputFile, error) {

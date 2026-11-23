@@ -53,14 +53,14 @@ func ValidateLocalPath(path string) error {
 	}
 	parts := strings.Split(clean[3:], string(filepath.Separator))
 	for _, part := range parts {
-		if part == "" {
-			continue
-		}
-		if strings.TrimRight(part, ". ") != part || deviceName(part) {
+		if part != "" && (strings.TrimRight(part, ". ") != part || deviceName(part)) {
 			return errors.New("ambiguous or reserved device names are not permitted in Windows paths")
 		}
 	}
-	current := clean[:3]
+	return rejectReparseComponents(clean[:3], parts)
+}
+
+func rejectReparseComponents(current string, parts []string) error {
 	for _, part := range parts {
 		current = filepath.Join(current, part)
 		pointer, err := windows.UTF16PtrFromString(current)

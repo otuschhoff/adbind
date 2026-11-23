@@ -142,19 +142,7 @@ func (p *Publisher) checkTarget(ctx context.Context, target string, covered bool
 
 func (p *Publisher) readInventory(ctx context.Context, logical string, optional bool) (_ []byte, result error) {
 	if logical == "/proc/self/mountinfo" && p.paths.root == "/" {
-		file, err := os.Open("/proc/self/mountinfo")
-		if err != nil {
-			return nil, fmt.Errorf("open kernel mount inventory: %w", err)
-		}
-		defer func() { result = errors.Join(result, file.Close()) }()
-		body, err := io.ReadAll(io.LimitReader(contextReader{ctx, file}, MaxSnapshotBytes+1))
-		if len(body) > MaxSnapshotBytes {
-			return nil, ErrLimit
-		}
-		if err != nil {
-			return body, fmt.Errorf("read kernel mount inventory: %w", err)
-		}
-		return body, nil
+		return readKernelMountInventory(ctx)
 	}
 	dir, _, err := p.directory(ctx, path.Dir(logical), false, false)
 	if errors.Is(err, unix.ENOENT) && optional {
@@ -184,6 +172,22 @@ func (p *Publisher) readInventory(ctx context.Context, logical string, optional 
 		return nil, errors.New("required mount inventory disappeared")
 	}
 	return entry.data, nil
+}
+
+func readKernelMountInventory(ctx context.Context) (_ []byte, result error) {
+	file, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return nil, fmt.Errorf("open kernel mount inventory: %w", err)
+	}
+	defer func() { result = errors.Join(result, file.Close()) }()
+	body, err := io.ReadAll(io.LimitReader(contextReader{ctx, file}, MaxSnapshotBytes+1))
+	if len(body) > MaxSnapshotBytes {
+		return nil, ErrLimit
+	}
+	if err != nil {
+		return body, fmt.Errorf("read kernel mount inventory: %w", err)
+	}
+	return body, nil
 }
 
 type mountRecord struct {
@@ -254,33 +258,14 @@ func parseFstab(ctx context.Context, body []byte) ([]mountRecord, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("scan filesystem table: %w", err)
 		}
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Fields(line)
-		for i, f := range fields {
-			if i >= 4 && strings.HasPrefix(f, "#") {
-				fields = fields[:i]
-				break
-			}
-		}
-		if len(fields) < 4 || len(fields) > 6 {
-			return nil, errors.New("invalid fstab record")
-		}
-		if fields[1] == "none" || fields[1] == "swap" {
-			continue
-		}
-		target, err := unescapeMountPath(fields[1])
+		record, include, err := parseFstabRecord(scanner.Text())
 		if err != nil {
 			return nil, err
 		}
-		auto := fields[2] == "autofs"
-		for _, o := range strings.Split(fields[3], ",") {
-			name, _, _ := strings.Cut(o, "=")
-			auto = auto || name == "x-systemd.automount"
+		if !include {
+			continue
 		}
-		result = append(result, mountRecord{target: target, kind: fields[2], automount: auto})
+		result = append(result, record)
 		if len(result) > MaxInspectionEntries {
 			return nil, ErrLimit
 		}
@@ -289,6 +274,36 @@ func parseFstab(ctx context.Context, body []byte) ([]mountRecord, error) {
 		return result, fmt.Errorf("read filesystem table: %w", err)
 	}
 	return result, nil
+}
+
+func parseFstabRecord(raw string) (mountRecord, bool, error) {
+	line := strings.TrimSpace(raw)
+	if line == "" || strings.HasPrefix(line, "#") {
+		return mountRecord{}, false, nil
+	}
+	fields := strings.Fields(line)
+	for i := 4; i < len(fields); i++ {
+		if strings.HasPrefix(fields[i], "#") {
+			fields = fields[:i]
+			break
+		}
+	}
+	if len(fields) < 4 || len(fields) > 6 {
+		return mountRecord{}, false, errors.New("invalid fstab record")
+	}
+	if fields[1] == "none" || fields[1] == "swap" {
+		return mountRecord{}, false, nil
+	}
+	target, err := unescapeMountPath(fields[1])
+	if err != nil {
+		return mountRecord{}, false, err
+	}
+	auto := fields[2] == "autofs"
+	for _, o := range strings.Split(fields[3], ",") {
+		name, _, _ := strings.Cut(o, "=")
+		auto = auto || name == "x-systemd.automount"
+	}
+	return mountRecord{target: target, kind: fields[2], automount: auto}, true, nil
 }
 
 type boundedDiagnostic struct{ bytes int }

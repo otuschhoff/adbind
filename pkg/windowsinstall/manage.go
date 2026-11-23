@@ -139,7 +139,7 @@ func inspectService(ctx context.Context, opts ManageOptions, control serviceCont
 			if opts.RequireReady && last.SchemaVersion == 1 && errors.Is(err, context.DeadlineExceeded) {
 				return last, nil
 			}
-			return last, err
+			return last, fmt.Errorf("inspect Windows service readiness: %w", err)
 		}
 		view, err := control.snapshot(ctx)
 		if err != nil {
@@ -168,7 +168,7 @@ func mutateService(ctx context.Context, opts ManageOptions, operation string, co
 		return ServiceView{}, errors.New("unsupported service mutation")
 	}
 	if err := ctx.Err(); err != nil {
-		return ServiceView{}, err
+		return ServiceView{}, fmt.Errorf("begin Windows service %s: %w", operation, err)
 	}
 	if err := control.stop(ctx); err != nil {
 		return ServiceView{}, fmt.Errorf("%s stop failed: %w", operation, err)
@@ -220,7 +220,7 @@ func waitInspection(ctx context.Context) error {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("wait to poll Windows service status: %w", ctx.Err())
 	case <-timer.C:
 		return nil
 	}

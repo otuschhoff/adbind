@@ -168,17 +168,17 @@ func acquire(ctx context.Context, opts Options, tlsState *tls.ConnectionState, s
 		}
 	}()
 	if boundedErr := bounded.Err(); boundedErr != nil {
-		return nil, boundedErr
+		return nil, fmt.Errorf("start SSPI machine credential acquisition: %w", boundedErr)
 	}
 	native, identity, err := source.acquire(bounded, opts)
-	if err != nil || native == nil {
+	if err != nil {
 		if native != nil {
 			err = errors.Join(err, native.close())
 		}
-		if err == nil {
-			err = errors.New("SSPI provider returned no credential owner")
-		}
 		return nil, err
+	}
+	if native == nil {
+		return nil, errors.New("SSPI provider returned no credential owner")
 	}
 	fail := func(err error) (*Client, error) { return nil, errors.Join(err, native.close()) }
 	if err := bounded.Err(); err != nil {

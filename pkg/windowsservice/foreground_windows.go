@@ -17,7 +17,7 @@ func ForegroundSource(path string, override func(*config.Config)) reconfigure.So
 	source := reconfigure.FileSource(path, override, nil)
 	return func(ctx context.Context) (_ reconfigure.Snapshot, err error) {
 		if contextErr := ctx.Err(); contextErr != nil {
-			return reconfigure.Snapshot{}, contextErr
+			return reconfigure.Snapshot{}, fmt.Errorf("load Windows service configuration snapshot: %w", contextErr)
 		}
 		file, err := windowsplatform.OpenPrivateFile(path, false)
 		if err != nil {

@@ -149,7 +149,7 @@ func decodeRecord(data []byte) (Record, error) {
 
 func (s *diskStore) Begin(ctx context.Context, r Record) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("begin protected join operation: %w", err)
 	}
 	if r.NewObject {
 		for _, name := range []string{s.keytab, s.ownership} {
@@ -166,7 +166,7 @@ func (s *diskStore) Begin(ctx context.Context, r Record) error {
 
 func (s *diskStore) Save(ctx context.Context, r Record) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("save protected join operation: %w", err)
 	}
 	if s.sequence == ^uint32(0) {
 		return errors.New("operation journal sequence exhausted")
@@ -181,7 +181,7 @@ func (s *diskStore) Save(ctx context.Context, r Record) error {
 
 func (s *diskStore) Ownership(ctx context.Context) (Record, error) {
 	if err := ctx.Err(); err != nil {
-		return Record{}, err
+		return Record{}, fmt.Errorf("read protected join ownership record: %w", err)
 	}
 	data, err := s.read(s.ownership, 16384)
 	if err != nil {
@@ -204,7 +204,7 @@ func (s *diskStore) Load(ctx context.Context, id string) (Record, []byte, error)
 
 func (s *diskStore) loadRecord(ctx context.Context, id string) (Record, error) {
 	if err := ctx.Err(); err != nil {
-		return Record{}, err
+		return Record{}, fmt.Errorf("load protected join operation record: %w", err)
 	}
 	if !operationID.MatchString(id) {
 		return Record{}, errors.New("invalid operation ID")
@@ -277,7 +277,7 @@ func strconvSequence(value string) (uint32, error) {
 
 func (s *diskStore) StageCandidate(ctx context.Context, r Record, candidate []byte) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("stage candidate keytab: %w", err)
 	}
 	return s.write("w20-"+r.OperationID+".candidate", candidate)
 }
@@ -317,7 +317,7 @@ func (s *diskStore) replace(source, destination string) error {
 
 func (s *diskStore) Publish(ctx context.Context, r Record, candidate []byte, previous *Record) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("start join artifact publication: %w", err)
 	}
 	if validateRecord(r) != nil || r.Stage != Publishing || validateCandidate(r.Plan, r.Object, candidate) != nil {
 		return errors.New("unproven candidate publication refused")
@@ -355,7 +355,7 @@ func (s *diskStore) Publish(ctx context.Context, r Record, candidate []byte, pre
 		return writeCandidateErr
 	}
 	if contextErr := ctx.Err(); contextErr != nil {
-		return contextErr
+		return fmt.Errorf("publish replacement keytab: %w", contextErr)
 	}
 	if replaceKeytabErr := s.replace(next, s.keytab); replaceKeytabErr != nil {
 		return replaceKeytabErr

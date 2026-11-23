@@ -231,13 +231,7 @@ func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
 	joined := key == normalizeDomainKey(d.dnsDomain)
 
 	if !info.GUIDFetched || strings.TrimSpace(info.GUID) == "" {
-		var guid GUID
-		var err error
-		if joined {
-			guid, err = d.GetDomainGUID()
-		} else {
-			guid, err = d.GetTrustedDomainGUID(key)
-		}
+		guid, err := d.domainInfoGUID(key, joined)
 		if err == nil && guid != "" {
 			info.GUID = string(guid)
 			info.GUIDFetched = true
@@ -253,13 +247,7 @@ func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
 	}
 
 	if info.SitesLastScan.IsZero() {
-		var sites []string
-		var err error
-		if joined {
-			sites, err = d.ListSites()
-		} else {
-			sites, err = d.GetTrustedDomainSites(key)
-		}
+		sites, err := d.domainInfoSites(key, joined)
 		if err == nil && len(sites) > 0 {
 			info.Sites = sites
 			info.SitesLastScan = time.Now().UTC()
@@ -267,6 +255,20 @@ func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
 	}
 
 	return info
+}
+
+func (d *Domain) domainInfoGUID(key string, joined bool) (GUID, error) {
+	if joined {
+		return d.GetDomainGUID()
+	}
+	return d.GetTrustedDomainGUID(key)
+}
+
+func (d *Domain) domainInfoSites(key string, joined bool) ([]string, error) {
+	if joined {
+		return d.ListSites()
+	}
+	return d.GetTrustedDomainSites(key)
 }
 
 func (d *Domain) domainInfoForest(key string, joined bool) string {

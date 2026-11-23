@@ -43,6 +43,17 @@ type traceReadFunc func([]byte) (int, error)
 
 func (read traceReadFunc) Read(p []byte) (int, error) { return read(p) }
 
+func TestDecodeStraceStringOctalBounds(t *testing.T) {
+	t.Parallel()
+
+	input := `"\777\12\1Z\1234\q"suffix`
+	got, end, err := decodeStraceString(input, 1)
+	const want = "\xff\n\x01ZS4q"
+	if err != nil || string(got) != want || end != len(input)-len("suffix")-1 {
+		t.Fatalf("decodeStraceString() = %q, %d, %v; want %q at closing quote", got, end, err, want)
+	}
+}
+
 func TestScanStraceCancellation(t *testing.T) {
 	t.Parallel()
 

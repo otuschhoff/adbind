@@ -141,6 +141,30 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 		return "", &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
 	}
 	check := d.QueryFence()
+	entries, err := d.cachedComputerCandidates(host)
+	if err != nil {
+		return "", fmt.Errorf("cached computer SID: %w", withIdentityStoreContextCause(d.queryContext(), err))
+	}
+	if len(entries) == 0 {
+		return withLDAPFailover(d, "computer SID lookup", host, func(client *ldapclient.ADClient) (string, error) {
+			return client.GetComputerSID(hostname)
+		})
+	}
+	entry, err := ldapattr.SingleEntry(entries, "sAMAccountName")
+	if err != nil {
+		return "", fmt.Errorf("select cached computer account: %w", err)
+	}
+	sid, err := ldapattr.EntrySID(entry)
+	if err != nil {
+		return "", fmt.Errorf("decode cached computer SID: %w", err)
+	}
+	if err := check(); err != nil {
+		return "", err
+	}
+	return sid, nil
+}
+
+func (d *Domain) cachedComputerCandidates(host string) ([]*ldap.Entry, error) {
 	var entries []*ldap.Entry
 	err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], "computer") {
@@ -164,44 +188,14 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 		entries = append(entries, recordToEntry(rec))
 		return nil
 	})
-	if err != nil {
-		return "", fmt.Errorf("cached computer SID: %w", withIdentityStoreContextCause(d.queryContext(), err))
-	}
-	if len(entries) != 0 {
-		entry, err := ldapattr.SingleEntry(entries, "sAMAccountName")
-		if err != nil {
-			return "", fmt.Errorf("select cached computer account: %w", err)
-		}
-		sid, err := ldapattr.EntrySID(entry)
-		if err != nil {
-			return "", fmt.Errorf("decode cached computer SID: %w", err)
-		}
-		if err := check(); err != nil {
-			return "", err
-		}
-		return sid, nil
-	}
-	return withLDAPFailover(d, "computer SID lookup", host, func(client *ldapclient.ADClient) (string, error) {
-		return client.GetComputerSID(hostname)
-	})
+	return entries, err
 }
 
 // Metadata identity does not require POSIX attributes, but does require a
 // unique name/SID pair across both account classes. Hints are not authority.
 func (d *Domain) cachedAccount(attribute, value string) (*ldap.Entry, bool, error) {
 	check := d.QueryFence()
-	lookup := func(attr, target string) ([]*ldap.Entry, error) {
-		var entries []*ldap.Entry
-		for _, class := range []string{"user", "group"} {
-			found, err := d.cachedIdentityEntries(class, attr, target)
-			if err != nil {
-				return nil, err
-			}
-			entries = append(entries, found...)
-		}
-		return entries, nil
-	}
-	entries, err := lookup(attribute, value)
+	entries, err := d.cachedAccountCandidates(attribute, value)
 	if err != nil || len(entries) == 0 {
 		return nil, false, err
 	}
@@ -224,7 +218,7 @@ func (d *Domain) cachedAccount(attribute, value string) (*ldap.Entry, bool, erro
 	if attribute == "objectSid" {
 		reverseAttribute, reverseValue = "sAMAccountName", name
 	}
-	reverseEntries, err := lookup(reverseAttribute, reverseValue)
+	reverseEntries, err := d.cachedAccountCandidates(reverseAttribute, reverseValue)
 	if err != nil {
 		return nil, true, err
 	}
@@ -239,6 +233,18 @@ func (d *Domain) cachedAccount(attribute, value string) (*ldap.Entry, bool, erro
 		return nil, true, err
 	}
 	return entry, true, nil
+}
+
+func (d *Domain) cachedAccountCandidates(attribute, value string) ([]*ldap.Entry, error) {
+	var entries []*ldap.Entry
+	for _, class := range []string{"user", "group"} {
+		found, err := d.cachedIdentityEntries(class, attribute, value)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, found...)
+	}
+	return entries, nil
 }
 
 type accountResult struct {

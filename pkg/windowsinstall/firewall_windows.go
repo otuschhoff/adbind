@@ -51,21 +51,15 @@ func withFirewall(operation func(*ole.IDispatch) error) error {
 func firewallItem(rules *ole.IDispatch, name string) (*ole.IDispatch, bool, error) {
 	value, err := oleutil.CallMethod(rules, "Item", name)
 	if err != nil {
-		var native *ole.OleError
-		if errors.As(err, &native) {
-			code := uint32(native.Code())
-			if code == 0x80020009 {
-				var exception ole.EXCEPINFO
-				if errors.As(native.SubError(), &exception) {
-					code = exception.SCODE()
-				}
-			}
-			if code == 0x80070002 {
-				return nil, false, nil
-			}
+		code, ok := firewallHRESULT(err)
+		switch {
+		case !ok:
+			return nil, false, fmt.Errorf("read firewall rule: %w", err)
+		case code == 0x80070002:
+			return nil, false, nil
+		default:
 			return nil, false, fmt.Errorf("read firewall rule (HRESULT=%#x): %w", code, err)
 		}
-		return nil, false, fmt.Errorf("read firewall rule: %w", err)
 	}
 	item := value.ToIDispatch()
 	if item == nil {
@@ -77,6 +71,19 @@ func firewallItem(rules *ole.IDispatch, name string) (*ole.IDispatch, bool, erro
 		return nil, false, fmt.Errorf("clear firewall rule lookup variant: %w", err)
 	}
 	return item, true, nil
+}
+
+func firewallHRESULT(err error) (uint32, bool) {
+	var native *ole.OleError
+	if !errors.As(err, &native) {
+		return 0, false
+	}
+	code := uint32(native.Code())
+	var exception ole.EXCEPINFO
+	if code == 0x80020009 && errors.As(native.SubError(), &exception) {
+		code = exception.SCODE()
+	}
+	return code, true
 }
 
 func ruleProperties(rule firewallRule) []struct {
@@ -214,7 +221,7 @@ func (n *nativeInstall) firewallActions() ([]Action, error) {
 					return nil
 				}
 				if err := ctx.Err(); err != nil {
-					return err
+					return fmt.Errorf("roll back Windows firewall rule: %w", err)
 				}
 				return withFirewall(func(rules *ole.IDispatch) error {
 					item, found, err := firewallItem(rules, name)
@@ -242,7 +249,7 @@ func (n *nativeInstall) firewallActions() ([]Action, error) {
 				})
 			}
 			if err := ctx.Err(); err != nil {
-				return undo, err
+				return undo, fmt.Errorf("apply Windows firewall rule: %w", err)
 			}
 			err := withFirewall(func(rules *ole.IDispatch) error {
 				item, found, err := firewallItem(rules, name)

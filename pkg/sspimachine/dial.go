@@ -39,7 +39,7 @@ func dialWithFactory(ctx context.Context, opts Options, server string, trust *tl
 	}
 	endpoint, endpointErr := ldaptransport.Endpoint(server)
 	if endpointErr != nil {
-		return nil, nil, endpointErr
+		return nil, nil, fmt.Errorf("parse SSPI LDAP endpoint: %w", endpointErr)
 	}
 	if endpoint.Hostname() != opts.DC {
 		return nil, nil, &ldaptransport.ProtectionError{Host: endpoint.Hostname(), Err: errors.New("SSPI target differs from the pinned DC")}
@@ -50,10 +50,10 @@ func dialWithFactory(ctx context.Context, opts Options, server string, trust *tl
 		NewContext: func(ctx context.Context, state *tls.ConnectionState) (ldaptransport.MachineClient, error) {
 			client, err := factory(ctx, opts, state)
 			if err != nil {
-				if client != nil {
-					err = errors.Join(err, client.DeleteSecContext())
+				if client == nil {
+					return nil, err
 				}
-				return nil, err
+				return nil, errors.Join(err, client.DeleteSecContext())
 			}
 			if client == nil {
 				return nil, errors.New("SSPI factory returned no machine context")

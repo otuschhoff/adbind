@@ -294,34 +294,18 @@ func extractLookupNameComponents(meta traceMetadata, req *protocol.WinbinddReque
 		return domain, ""
 	}
 
-	searchFrom := len(first) + 1
-	if searchFrom < len(buf) {
-		for i := searchFrom; i < len(buf); {
-			if buf[i] == 0 {
-				i++
-				continue
-			}
-			second := protocol.ExtractString(buf[i:])
-			if second != "" && second != "wbinfo" {
-				return first, second
-			}
-			for i < len(buf) && buf[i] != 0 {
-				i++
+	if rest, ok := bytes.CutPrefix(buf[len(first):], []byte{0}); ok {
+		for field := range bytes.SplitSeq(rest, []byte{0}) {
+			if len(field) != 0 && !bytes.Equal(field, []byte("wbinfo")) {
+				return first, string(field)
 			}
 		}
 	}
 
 	if idx := strings.LastIndex(first, "\\"); idx >= 0 {
-		if idx+1 < len(first) {
-			return first[:idx], first[idx+1:]
-		}
-		return first[:idx], ""
+		return first[:idx], first[idx+1:]
 	}
-
-	if domain != "" {
-		return domain, first
-	}
-	return "", first
+	return domain, first
 }
 
 func parseXIDList(data []byte) []string {
@@ -330,7 +314,7 @@ func parseXIDList(data []byte) []string {
 		return nil
 	}
 
-	parts := splitNonEmpty(string(trimmed), "\n")
+	parts := splitNonEmptyLines(string(trimmed))
 	out := make([]string, 0, len(parts))
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
@@ -431,7 +415,7 @@ func parseRIDList(data []byte) []uint32 {
 		return nil
 	}
 
-	parts := splitNonEmpty(string(trimmed), "\n")
+	parts := splitNonEmptyLines(string(trimmed))
 	out := make([]uint32, 0, len(parts))
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
@@ -484,16 +468,9 @@ func (r *reportOutput) decodeResponse(meta traceMetadata, data []byte, lastCmd u
 	length := binary.LittleEndian.Uint32(data[0:4])
 	structVersion := binary.LittleEndian.Uint32(data[4:8])
 
-	dataStart := 8
-	dataEnd := dataStart + 4000
-	if dataEnd > len(data) {
-		dataEnd = len(data)
-	}
-	payload := data[dataStart:dataEnd]
-	var extra []byte
-	if len(data) > dataStart+4000 {
-		extra = data[dataStart+4000:]
-	}
+	const dataStart, dataSize = 8, 4000
+	dataEnd := min(dataStart+dataSize, len(data))
+	payload, extra := data[dataStart:dataEnd], data[dataEnd:]
 
 	cmdName := cmdNameOverride
 	if cmdName == "" {
@@ -508,7 +485,7 @@ func (r *reportOutput) decodeResponse(meta traceMetadata, data []byte, lastCmd u
 	}
 
 	// Check for length mismatch and apply styling accordingly
-	hasLengthMismatch := int(length) != len(data)
+	hasLengthMismatch := uint64(length) != uint64(len(data))
 	if hasLengthMismatch {
 		lengthStr := strconv.FormatUint(uint64(length), 10)
 		lengthStyled := color.New(color.Bold, color.Underline, color.FgRed).Sprint(lengthStr)
@@ -527,35 +504,7 @@ func (r *reportOutput) decodeResponse(meta traceMetadata, data []byte, lastCmd u
 		r.printFieldGrey(4, "StructVersion", "uint32", 4, structValue)
 	}
 
-	// Special handling for WINBINDD_LIST_TRUSTDOM: extract TrustdomCnt from first 4 bytes
-	if lastCmd == protocol.WINBINDD_LIST_TRUSTDOM && len(payload) >= 4 {
-		trustdomCnt := binary.LittleEndian.Uint32(payload[:4])
-		r.printField(8, "TrustdomCnt", "uint32", 4, strconv.FormatUint(uint64(trustdomCnt), 10))
-		// Print remaining Data bytes
-		remainingData := payload[4:]
-		dataValue := formatBytesPreview(remainingData, 64)
-		if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
-			if allZeros {
-				r.printFieldGrey(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), styledValue)
-			} else {
-				r.printField(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), styledValue)
-			}
-		} else {
-			r.printField(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), dataValue)
-		}
-	} else {
-		// Standard Data field for other commands
-		dataValue := formatBytesPreview(payload, 64)
-		if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
-			if allZeros {
-				r.printFieldGrey(8, "Data", "byte[4000]", len(payload), styledValue)
-			} else {
-				r.printField(8, "Data", "byte[4000]", len(payload), styledValue)
-			}
-		} else {
-			r.printField(8, "Data", "byte[4000]", len(payload), dataValue)
-		}
-	}
+	r.printResponseData(lastCmd, payload)
 
 	if len(extra) > 0 {
 		r.printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 64))
@@ -568,6 +517,26 @@ func (r *reportOutput) decodeResponse(meta traceMetadata, data []byte, lastCmd u
 	r.printResponseSubstructure(meta, effectiveCmd, payload, extra)
 
 	return nil
+}
+
+func (r *reportOutput) printResponseData(cmd uint32, payload []byte) {
+	offset, fieldType := 8, "byte[4000]"
+	if cmd == protocol.WINBINDD_LIST_TRUSTDOM && len(payload) >= 4 {
+		count := binary.LittleEndian.Uint32(payload[:4])
+		r.printField(8, "TrustdomCnt", "uint32", 4, strconv.FormatUint(uint64(count), 10))
+		payload = payload[4:]
+		offset, fieldType = 12, fmt.Sprintf("byte[%d]", len(payload))
+	}
+
+	value := formatBytesPreview(payload, 64)
+	if styled, allZeros, ok := styleDataZeros(value); ok {
+		if allZeros {
+			r.printFieldGrey(offset, "Data", fieldType, len(payload), styled)
+			return
+		}
+		value = styled
+	}
+	r.printField(offset, "Data", fieldType, len(payload), value)
 }
 
 func (r *reportOutput) printResponseSubstructure(meta traceMetadata, cmd uint32, payload []byte, extra []byte) {
@@ -722,31 +691,7 @@ func (r *reportOutput) printResponseSubstructure(meta traceMetadata, cmd uint32,
 			}
 		}
 	case protocol.WINBINDD_GETGROUPS:
-		headerCount := 0
-		if len(payload) >= 4 {
-			headerCount = int(binary.LittleEndian.Uint32(payload[:4]))
-			r.printf("  info: gid_count_header=%d\n", headerCount)
-			offset, tail := extractTrailingNonZeroSuffix(payload, 4)
-			if len(tail) > 0 {
-				r.printf("  info: data_tail_nonzero offset=%d len=%d hex=%s\n", offset, len(tail), formatBytesPreview(tail, 0))
-				if len(tail)%4 == 0 {
-					tailU32 := parseUint32ListLE(tail)
-					r.printf("  info: data_tail_u32=%s\n", formatUint32List(tailU32))
-					if headerCount > 0 && len(tailU32) == headerCount {
-						r.printf("  info: gids_from_data_tail=%s\n", formatUint32List(tailU32))
-					}
-				}
-				if len(tail) == 8 {
-					r.printf("  info: data_tail_u64_le=0x%016x\n", binary.LittleEndian.Uint64(tail))
-				}
-			}
-		}
-		gids, err := parseGIDsFromExtra(extra)
-		if err != nil {
-			r.printf("  info: gid parse failed: %v\n", err)
-		} else {
-			r.printf("  info: gid_count_extra=%d gids=%s\n", len(gids), formatUint32List(gids))
-		}
+		r.printGroupResponse(payload, extra)
 	case protocol.WINBINDD_LIST_TRUSTDOM:
 		if len(payload) >= 4 {
 			count := binary.LittleEndian.Uint32(payload[:4])
@@ -791,6 +736,39 @@ func (r *reportOutput) printResponseSubstructure(meta traceMetadata, cmd uint32,
 		if len(payload) >= protocol.FSTRING_LEN*2+4 {
 			r.printf("  info: account_type=%d\n", binary.LittleEndian.Uint32(payload[protocol.FSTRING_LEN*2:protocol.FSTRING_LEN*2+4]))
 		}
+	}
+}
+
+func (r *reportOutput) printGroupResponse(payload, extra []byte) {
+	r.printGroupPayload(payload)
+	gids, err := parseGIDsFromExtra(extra)
+	if err != nil {
+		r.printf("  info: gid parse failed: %v\n", err)
+		return
+	}
+	r.printf("  info: gid_count_extra=%d gids=%s\n", len(gids), formatUint32List(gids))
+}
+
+func (r *reportOutput) printGroupPayload(payload []byte) {
+	if len(payload) < 4 {
+		return
+	}
+	headerCount := int(binary.LittleEndian.Uint32(payload[:4]))
+	r.printf("  info: gid_count_header=%d\n", headerCount)
+	offset, tail := extractTrailingNonZeroSuffix(payload, 4)
+	if len(tail) == 0 {
+		return
+	}
+	r.printf("  info: data_tail_nonzero offset=%d len=%d hex=%s\n", offset, len(tail), formatBytesPreview(tail, 0))
+	if len(tail)%4 == 0 {
+		formatted := formatUint32List(parseUint32ListLE(tail))
+		r.printf("  info: data_tail_u32=%s\n", formatted)
+		if len(tail)/4 == headerCount {
+			r.printf("  info: gids_from_data_tail=%s\n", formatted)
+		}
+	}
+	if len(tail) == 8 {
+		r.printf("  info: data_tail_u64_le=0x%016x\n", binary.LittleEndian.Uint64(tail))
 	}
 }
 
@@ -1077,17 +1055,16 @@ func parseStringList(data []byte) []string {
 		list = append(list, string(p))
 	}
 	if len(list) == 1 && strings.Contains(list[0], "\n") {
-		return splitNonEmpty(list[0], "\n")
+		return splitNonEmptyLines(list[0])
 	}
 	return list
 }
 
-func splitNonEmpty(value string, sep string) []string {
-	parts := strings.Split(value, sep)
+func splitNonEmptyLines(value string) []string {
 	var out []string
-	for _, p := range parts {
-		if p != "" {
-			out = append(out, p)
+	for line := range strings.SplitSeq(value, "\n") {
+		if line != "" {
+			out = append(out, line)
 		}
 	}
 	return out

@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
@@ -110,28 +111,41 @@ func (d *Domain) GetQueryController() (identityquery.ControllerInfo, error) {
 			Hostname: strings.TrimSuffix(host, "."), Domain: d.dnsDomain,
 			Forest: forest, DomainGUID: ldapattr.FormatGUID(guids[0]),
 		}
-		serverNames := root.GetAttributeValues("serverName")
-		if len(serverNames) > 1 {
-			return identityquery.ControllerInfo{}, errors.New("rootDSE server DN is ambiguous")
-		}
-		if len(serverNames) == 1 {
-			info.ServerSite, err = queryServerSite(serverNames[0])
-			if err != nil {
-				return identityquery.ControllerInfo{}, err
-			}
-		}
-		controllers, err := d.GetLdapDCs()
+		info.ServerSite, err = queryRootDSESite(root)
 		if err != nil {
 			return identityquery.ControllerInfo{}, err
 		}
-		for _, controller := range controllers {
-			if strings.EqualFold(strings.TrimSuffix(controller.FQDN, "."), info.Hostname) && len(controller.IPs) > 0 {
-				info.Address = controller.IPs[0]
-				return info, nil
-			}
+		info.Address, err = d.queryControllerAddress(info.Hostname)
+		if err != nil {
+			return identityquery.ControllerInfo{}, err
 		}
-		return identityquery.ControllerInfo{}, fmt.Errorf("LDAP controller %q has no owned discovery address", info.Hostname)
+		return info, nil
 	})
+}
+
+func queryRootDSESite(root *ldap.Entry) (string, error) {
+	serverNames := root.GetAttributeValues("serverName")
+	switch len(serverNames) {
+	case 0:
+		return "", nil
+	case 1:
+		return queryServerSite(serverNames[0])
+	default:
+		return "", errors.New("rootDSE server DN is ambiguous")
+	}
+}
+
+func (d *Domain) queryControllerAddress(host string) (netip.Addr, error) {
+	controllers, err := d.GetLdapDCs()
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	for _, controller := range controllers {
+		if strings.EqualFold(strings.TrimSuffix(controller.FQDN, "."), host) && len(controller.IPs) > 0 {
+			return controller.IPs[0], nil
+		}
+	}
+	return netip.Addr{}, fmt.Errorf("LDAP controller %q has no owned discovery address", host)
 }
 
 func queryDNSFromDN(raw string) (string, error) {

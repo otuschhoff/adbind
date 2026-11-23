@@ -303,6 +303,20 @@ archive handling. Offline Linux normal and race tests and vet passed for
 all 18 changed Go packages. Windows amd64 test cross-compilation and vet
 passed; no Windows tests ran natively. No live AD operations were performed.
 
+The tenth batch reduces the root Linux amd64 inventory from 1,368 to 1,239
+(-129) and the Windows amd64 inventory from 1,117 to 1,012 (-105), short of
+the 200-finding target. The inventories overlap and exclude variable
+`gomoddirectives` reports. Neither inventory had type-check errors or an
+increased per-file analyzer count. No lint configuration changes or
+suppressions were added.
+
+The changes cover daemon and server error handling, Windows installation
+and join diagnostics, domain and automount control flow, and offline trace
+decoding. Offline Linux normal tests, race tests, and vet passed for all
+10 changed Go packages. Windows amd64 build, test cross-compilation, and
+vet passed for the same package set; no Windows tests ran natively. No live
+AD operations or live trace checks were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

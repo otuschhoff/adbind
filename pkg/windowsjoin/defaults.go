@@ -19,7 +19,7 @@ type optionSources struct {
 
 func resolveOptions(ctx context.Context, o Options, sources optionSources) (Options, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return Options{}, ctxErr
+		return Options{}, fmt.Errorf("start Windows join option resolution: %w", ctxErr)
 	}
 	if o.Timeout != 0 && (o.Timeout < time.Second || o.Timeout > 5*time.Minute) {
 		return Options{}, errors.New("timeout must be between one second and five minutes")
@@ -33,7 +33,7 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 	}
 	o.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(o.Domain), "."))
 	if err := ctx.Err(); err != nil {
-		return Options{}, err
+		return Options{}, fmt.Errorf("resolve Windows join domain: %w", err)
 	}
 	if !dnsName(o.Domain) {
 		return Options{}, errors.New("a valid AD DNS domain is required; use --domain")
@@ -45,7 +45,7 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 	}
 	if o.OwnershipRecord == "" || o.Resume == "" && o.Keytab == "" {
 		if err := ctx.Err(); err != nil {
-			return Options{}, err
+			return Options{}, fmt.Errorf("resolve Windows provisioning artifact paths: %w", err)
 		}
 		keytab, ownership, err := sources.paths(o)
 		if err != nil {
@@ -55,7 +55,7 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 	}
 	if o.User == "" {
 		if err := ctx.Err(); err != nil {
-			return Options{}, err
+			return Options{}, fmt.Errorf("prompt for delegated authority username: %w", err)
 		}
 		var err error
 		o.User, err = sources.prompt("Delegated AD authority username (not a password): ")
@@ -67,22 +67,8 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 	if o.User == "" || len(o.User) > 256 || strings.ContainsAny(o.User, "\x00\r\n") {
 		return Options{}, errors.New("a delegated authority username is required; use --user")
 	}
-	switch {
-	case !strings.ContainsAny(o.User, "@\\"):
-		o.User += "@" + strings.ToUpper(o.Domain)
-	case strings.Contains(o.User, "@"):
-		name, realm, _ := strings.Cut(o.User, "@")
-		if name == "" || realm == "" || strings.ContainsAny(realm, "@\\") || strings.Contains(name, "\\") {
-			return Options{}, errors.New("qualified username must have a nonempty name and realm")
-		}
-	default:
-		domain, name, _ := strings.Cut(o.User, "\\")
-		if domain == "" || name == "" || strings.Contains(name, "\\") {
-			return Options{}, errors.New("down-level username must have a nonempty domain and name")
-		}
-	}
-	if len(o.User) > 256 {
-		return Options{}, errors.New("qualified authority username exceeds 256 bytes; specify --user")
+	if err := qualifyAuthority(&o); err != nil {
+		return Options{}, err
 	}
 	if o.Server == "" {
 		server, err := defaultServer(ctx, o, sources)
@@ -93,9 +79,30 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 	}
 	o.Server = strings.ToLower(strings.TrimSuffix(o.Server, "."))
 	if err := ctx.Err(); err != nil {
-		return Options{}, err
+		return Options{}, fmt.Errorf("finish Windows join option resolution: %w", err)
 	}
 	return o, nil
+}
+
+func qualifyAuthority(o *Options) error {
+	switch {
+	case !strings.ContainsAny(o.User, "@\\"):
+		o.User += "@" + strings.ToUpper(o.Domain)
+	case strings.Contains(o.User, "@"):
+		name, realm, _ := strings.Cut(o.User, "@")
+		if name == "" || realm == "" || strings.ContainsAny(realm, "@\\") || strings.Contains(name, "\\") {
+			return errors.New("qualified username must have a nonempty name and realm")
+		}
+	default:
+		domain, name, _ := strings.Cut(o.User, "\\")
+		if domain == "" || name == "" || strings.Contains(name, "\\") {
+			return errors.New("down-level username must have a nonempty domain and name")
+		}
+	}
+	if len(o.User) > 256 {
+		return errors.New("qualified authority username exceeds 256 bytes; specify --user")
+	}
+	return nil
 }
 
 func defaultDomain(ctx context.Context, sources optionSources) (string, error) {
@@ -104,7 +111,7 @@ func defaultDomain(ctx context.Context, sources optionSources) (string, error) {
 		return "", fmt.Errorf("read Windows host DNS domain: %w", err)
 	}
 	if contextErr := ctx.Err(); contextErr != nil {
-		return "", contextErr
+		return "", fmt.Errorf("check Windows host DNS domain: %w", contextErr)
 	}
 	domain = strings.ToLower(strings.TrimSuffix(domain, "."))
 	if dnsName(domain) {
@@ -136,7 +143,7 @@ func setNewAccountDefaults(o *Options, sources optionSources) error {
 
 func defaultServer(ctx context.Context, o Options, sources optionSources) (string, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", fmt.Errorf("start Windows join server discovery: %w", err)
 	}
 	wait := 10 * time.Second
 	if o.Timeout != 0 && o.Timeout < wait {
@@ -149,21 +156,21 @@ func defaultServer(ctx context.Context, o Options, sources optionSources) (strin
 		return "", fmt.Errorf("discover Windows join server: %w", err)
 	}
 	if deadlineErr := discovery.Err(); deadlineErr != nil {
-		return "", deadlineErr
+		return "", fmt.Errorf("finish Windows join server discovery: %w", deadlineErr)
 	}
 	return server, nil
 }
 
 func discoverServer(ctx context.Context, domain string, lookup func(context.Context, string, string, string) (string, []*net.SRV, error)) (string, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", fmt.Errorf("look up domain controller SRV records: %w", err)
 	}
 	_, records, err := lookup(ctx, "ldap", "tcp", "dc._msdcs."+domain)
 	if err != nil {
 		return "", errors.Join(errors.New("DC DNS discovery failed; specify --server"), err)
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", fmt.Errorf("process domain controller SRV records: %w", err)
 	}
 	if len(records) > 128 {
 		return "", errors.New("DC DNS discovery exceeds its record bound; specify --server")

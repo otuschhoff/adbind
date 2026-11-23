@@ -12,6 +12,11 @@ import (
 	"time"
 )
 
+type pendingActiveError struct{ targets []string }
+
+func (e *pendingActiveError) Error() string { return ErrPendingActive.Error() }
+func (e *pendingActiveError) Unwrap() error { return ErrPendingActive }
+
 // Reconciler owns the publisher and serializes unit deployment and recovery.
 // It manages automount triggers but does not start or stop mount units.
 type Reconciler struct {

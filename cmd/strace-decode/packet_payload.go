@@ -179,39 +179,24 @@ func parseTrustDomEntries(data []byte) []trustDomEntry {
 	if len(trimmed) == 0 {
 		return nil
 	}
-	lines := splitNonEmpty(string(trimmed), "\n")
-	entries := make([]trustDomEntry, 0, len(lines))
-	for _, line := range lines {
-		parts := strings.Split(line, "\\")
-		if len(parts) < 3 {
+	entries := make([]trustDomEntry, 0)
+	for line := range strings.SplitSeq(string(trimmed), "\n") {
+		var fields [8]string
+		count := 0
+		for part := range strings.SplitSeq(line, "\\") {
+			fields[count] = part
+			count++
+			if count == len(fields) {
+				break
+			}
+		}
+		if count < 3 {
 			continue
 		}
-		entry := trustDomEntry{}
-		if len(parts) > 0 {
-			entry.Domain = parts[0]
-		}
-		if len(parts) > 1 {
-			entry.DNSDomain = parts[1]
-		}
-		if len(parts) > 2 {
-			entry.SID = parts[2]
-		}
-		if len(parts) > 3 {
-			entry.TrustType = parts[3]
-		}
-		if len(parts) > 4 {
-			entry.Inbound = parts[4]
-		}
-		if len(parts) > 5 {
-			entry.Outbound = parts[5]
-		}
-		if len(parts) > 6 {
-			entry.Forest = parts[6]
-		}
-		if len(parts) > 7 {
-			entry.Status = parts[7]
-		}
-		entries = append(entries, entry)
+		entries = append(entries, trustDomEntry{
+			Domain: fields[0], DNSDomain: fields[1], SID: fields[2], TrustType: fields[3],
+			Inbound: fields[4], Outbound: fields[5], Forest: fields[6], Status: fields[7],
+		})
 	}
 	return entries
 }

@@ -441,11 +441,11 @@ func (d *Domain) ProxyRuntimeHealth(role dcrouter.DCRole) dcrouter.HealthSnapsho
 			result.At, result.Reason = state.At, state.Reason
 		}
 	}
-	if healthy {
+	switch {
+	case healthy && failed:
+		result.Status = dcrouter.HealthDegraded
+	case healthy:
 		result.Status = dcrouter.HealthHealthy
-		if failed {
-			result.Status = dcrouter.HealthDegraded
-		}
 	}
 	return result
 }

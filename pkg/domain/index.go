@@ -314,27 +314,26 @@ func (i *index) listGroupSummariesContext(ctx context.Context) ([]groupGIDSummar
 		return summaries, nil
 	}
 	i.mu.RLock()
-	if len(i.groupGIDHot) > 0 {
-		summaries := make([]groupGIDSummary, 0, len(i.groupGIDHot))
-		for _, summary := range i.groupGIDHot {
-			if err := ctx.Err(); err != nil {
-				i.mu.RUnlock()
-				return nil, fmt.Errorf("scan in-memory group summaries: %w", err)
-			}
-			if summary.SAM == "" {
-				continue
-			}
-			summaries = append(summaries, cloneGroupGIDSummary(summary))
-		}
+	if len(i.groupGIDHot) == 0 {
 		i.mu.RUnlock()
-		sort.Slice(summaries, func(a, b int) bool {
-			return summaries[a].SAM < summaries[b].SAM
-		})
-		return summaries, nil
+		return nil, nil
+	}
+	summaries := make([]groupGIDSummary, 0, len(i.groupGIDHot))
+	for _, summary := range i.groupGIDHot {
+		if err := ctx.Err(); err != nil {
+			i.mu.RUnlock()
+			return nil, fmt.Errorf("scan in-memory group summaries: %w", err)
+		}
+		if summary.SAM == "" {
+			continue
+		}
+		summaries = append(summaries, cloneGroupGIDSummary(summary))
 	}
 	i.mu.RUnlock()
-
-	return nil, nil
+	sort.Slice(summaries, func(a, b int) bool {
+		return summaries[a].SAM < summaries[b].SAM
+	})
+	return summaries, nil
 }
 
 func (i *index) ListUserSAMs() ([]string, error) {

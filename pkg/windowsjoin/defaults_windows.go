@@ -65,7 +65,7 @@ func ResolveWindowsOptions(ctx context.Context, o Options, prompt func(string) (
 		},
 		prompt: func(label string) (string, error) {
 			if err := ctx.Err(); err != nil {
-				return "", err
+				return "", fmt.Errorf("prompt for Windows join options: %w", err)
 			}
 			if prompt == nil {
 				return "", errors.New("missing domain/username requires an interactive prompt or explicit flags")

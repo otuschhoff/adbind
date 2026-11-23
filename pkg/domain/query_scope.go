@@ -66,38 +66,12 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 	if err != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
 		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
 	}
-	validate := func(entry *ldap.Entry) (string, error) {
-		if contextErr := ldapContextError(ctx); contextErr != nil {
-			return "", contextErr
-		}
-		if entry == nil {
-			return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
-		}
-		actual, parseErr := ldap.ParseDN(entry.DN)
-		if parseErr != nil || !actual.EqualFold(parsed) ||
-			!containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "user") ||
-			containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "computer") {
-			return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
-		}
-		name, attributeErr := ldapattr.SingleAttribute(entry, "sAMAccountName")
-		if attributeErr != nil {
-			return "", fmt.Errorf("read member account name: %w", attributeErr)
-		}
-		if strings.TrimSpace(name) == "" {
-			return "", &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
-		}
-		name = strings.ToLower(name)
-		if contextErr := ldapContextError(ctx); contextErr != nil {
-			return "", contextErr
-		}
-		return name, nil
-	}
 	record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
 	if err != nil {
 		return "", fmt.Errorf("member record: %w", withIdentityStoreContextCause(ctx, err))
 	}
 	if found {
-		return validate(recordToEntry(record))
+		return validatedMemberName(ctx, parsed, recordToEntry(record))
 	}
 	return withLDAPFailover(d, "member name lookup", "", func(client *ldapclient.ADClient) (string, error) {
 		result, err := client.Search(ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
@@ -109,6 +83,33 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("select group member from DN lookup: %w", err)
 		}
-		return validate(entry)
+		return validatedMemberName(ctx, parsed, entry)
 	})
+}
+
+func validatedMemberName(ctx context.Context, parsed *ldap.DN, entry *ldap.Entry) (string, error) {
+	if err := ldapContextError(ctx); err != nil {
+		return "", err
+	}
+	if entry == nil {
+		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
+	}
+	actual, err := ldap.ParseDN(entry.DN)
+	if err != nil || !actual.EqualFold(parsed) ||
+		!containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "user") ||
+		containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "computer") {
+		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
+	}
+	name, err := ldapattr.SingleAttribute(entry, "sAMAccountName")
+	if err != nil {
+		return "", fmt.Errorf("read member account name: %w", err)
+	}
+	if strings.TrimSpace(name) == "" {
+		return "", &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+	}
+	name = strings.ToLower(name)
+	if err := ldapContextError(ctx); err != nil {
+		return "", err
+	}
+	return name, nil
 }
