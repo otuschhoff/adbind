@@ -351,36 +351,13 @@ func isValidWinbindResponse(data []byte) bool {
 func collectCommonUIDGID(meta traceMetadata, packets []stracePacket) *uidGidInfo {
 	var common *uidGidInfo
 	for i := 0; i < len(packets); i++ {
-		pkt := packets[i]
-		if pkt.op != "write" {
+		if packets[i].op != "write" {
 			continue
 		}
-		data := pkt.data
-		declaredLen, ok := packetDeclaredLength(data)
-		consumedUntil := i
-		if ok && int(declaredLen) > len(data) {
-			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
-			if len(data) != int(declaredLen) {
-				i = consumedUntil
-				continue
-			}
-		}
-		if consumedUntil > i {
-			i = consumedUntil
-		}
-
-		req, err := protocol.ParseRequest(data)
-		if err != nil {
+		req, consumedUntil := readIdentityRequest(meta, packets, i)
+		i = consumedUntil
+		if req == nil {
 			continue
-		}
-		if merged, sidebandUntil := appendRequestSideband(meta, packets, i, data, req); sidebandUntil > consumedUntil {
-			data = merged
-			consumedUntil = sidebandUntil
-			i = consumedUntil
-			req, err = protocol.ParseRequest(data)
-			if err != nil {
-				continue
-			}
 		}
 		if common == nil {
 			common = &uidGidInfo{uid: req.UID, gid: req.GID}
@@ -391,6 +368,30 @@ func collectCommonUIDGID(meta traceMetadata, packets []stracePacket) *uidGidInfo
 		}
 	}
 	return common
+}
+
+func readIdentityRequest(meta traceMetadata, packets []stracePacket, start int) (*protocol.WinbinddRequest, int) {
+	data := packets[start].data
+	consumedUntil := start
+	if declaredLen, ok := packetDeclaredLength(data); ok && int(declaredLen) > len(data) {
+		data, consumedUntil = appendFollowingPackets(packets, start, int(declaredLen))
+		if len(data) != int(declaredLen) {
+			return nil, consumedUntil
+		}
+	}
+	req, err := protocol.ParseRequest(data)
+	if err != nil {
+		return nil, consumedUntil
+	}
+	merged, sidebandUntil := appendRequestSideband(meta, packets, consumedUntil, data, req)
+	if sidebandUntil <= consumedUntil {
+		return req, consumedUntil
+	}
+	req, err = protocol.ParseRequest(merged)
+	if err != nil {
+		return nil, sidebandUntil
+	}
+	return req, sidebandUntil
 }
 
 func packetDeclaredLength(data []byte) (uint32, bool) {

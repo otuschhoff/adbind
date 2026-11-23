@@ -67,29 +67,34 @@ func writeEvents(t *testing.T, path string, compressed bool, events ...logging.E
 		}
 	}()
 	if compressed {
-		writer := gzip.NewWriter(file)
-		for _, e := range events {
-			record, err := logging.EncodeEvent(e)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := writer.Write([]byte(record.Line)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := writer.Close(); err != nil {
+		writeGzipEvents(t, file, events)
+		return
+	}
+	for _, e := range events {
+		record, err := logging.EncodeEvent(e)
+		if err != nil {
 			t.Fatal(err)
 		}
-	} else {
-		for _, e := range events {
-			record, err := logging.EncodeEvent(e)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := file.WriteString(record.Line); err != nil {
-				t.Fatal(err)
-			}
+		if _, err := file.WriteString(record.Line); err != nil {
+			t.Fatal(err)
 		}
+	}
+}
+
+func writeGzipEvents(t *testing.T, file *os.File, events []logging.Event) {
+	t.Helper()
+	writer := gzip.NewWriter(file)
+	for _, e := range events {
+		record, err := logging.EncodeEvent(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(record.Line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

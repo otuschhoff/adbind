@@ -388,6 +388,22 @@ test failures also reproduced on the unchanged baseline. Windows amd64
 builds, test cross-compilation, and vet passed for all 27 packages. No
 Windows tests ran natively, and no live AD operations were performed.
 
+The sixteenth batch reduces the root Linux amd64 inventory from 886 to
+865 (-21) and the Windows amd64 inventory from 678 to 654 (-24), short of
+the 100-finding target. The inventories overlap and exclude variable
+`gomoddirectives` reports. Neither had type-check errors or an increased
+per-file analyzer count. Lint configuration and suppressions are unchanged.
+
+The changes simplify offline trace decoding, contract and release test
+fixtures, logging, and Windows service and join helpers. Capture and
+replay code is unchanged. Offline Linux vet passed for all 10 changed Go
+packages. The normal test run failed only at the DNS exported-surface
+check, which reproduced the same digest mismatch on the unchanged
+baseline. Race tests passed with that one test excluded; its golden
+digest is unchanged. Windows amd64 builds passed for all nine buildable
+packages; test cross-compilation and vet passed for all 10. No Windows
+tests ran natively, and no live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

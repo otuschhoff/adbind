@@ -135,6 +135,31 @@ func QuerySupport(sourceDir string) ([]byte, error) {
 	return body, finishReleaseRoot(root, "query catalog source", err)
 }
 
+type queryReference struct {
+	Libc, Samba, SSSD string
+	Binaries          map[string]struct{ SHA256 string }
+}
+
+func readQueryReference(root *os.Root, id, artifact, digest string) (queryReference, map[string]string, error) {
+	var reference queryReference
+	body, err := queryReadJSON(root, queryReferenceRoot+artifact, &reference)
+	if err != nil {
+		return queryReference{}, nil, err
+	}
+	if digestHex(body) != digest {
+		return queryReference{}, nil, fmt.Errorf("frozen query reference digest mismatch: %s", id)
+	}
+	binaries := make(map[string]string)
+	for _, name := range []string{"libc", "nss_sss", "nss_winbind", "sssd", "wbinfo", "winbindd"} {
+		digest := reference.Binaries[name].SHA256
+		if !queryDigest(digest) {
+			return queryReference{}, nil, fmt.Errorf("missing original %s digest for %s", name, id)
+		}
+		binaries[name] = digest
+	}
+	return reference, binaries, nil
+}
+
 func buildQuerySupport(root *os.Root) ([]byte, error) {
 	var catalog struct {
 		Schema   int
@@ -177,24 +202,9 @@ func buildQuerySupport(root *os.Root) ([]byte, error) {
 			return nil, fmt.Errorf("invalid frozen query profile %s", entry.ID)
 		}
 		seen[entry.ID] = true
-		var reference struct {
-			Libc, Samba, SSSD string
-			Binaries          map[string]struct{ SHA256 string }
-		}
-		referenceBody, referenceErr := queryReadJSON(root, queryReferenceRoot+entry.Artifact, &reference)
+		reference, binaries, referenceErr := readQueryReference(root, entry.ID, entry.Artifact, entry.SHA256)
 		if referenceErr != nil {
 			return nil, referenceErr
-		}
-		if digestHex(referenceBody) != entry.SHA256 {
-			return nil, fmt.Errorf("frozen query reference digest mismatch: %s", entry.ID)
-		}
-		binaries := make(map[string]string)
-		for _, name := range []string{"libc", "nss_sss", "nss_winbind", "sssd", "wbinfo", "winbindd"} {
-			digest := reference.Binaries[name].SHA256
-			if !queryDigest(digest) {
-				return nil, fmt.Errorf("missing original %s digest for %s", name, entry.ID)
-			}
-			binaries[name] = digest
 		}
 		result.Tuples = append(result.Tuples, queryTuple{
 			ID: entry.ID, Distro: entry.Distro, ClientABI: entry.ClientABI,
@@ -241,40 +251,10 @@ func validateQuerySupport(body []byte) error {
 	}
 	previous := ""
 	for _, tuple := range result.Tuples {
-		profile, err := protocol.NativeWinbindProfileByID(tuple.ID)
-		if err != nil {
-			return fmt.Errorf("verify catalog winbind profile: %w", err)
-		}
-		sssd, err := protocol.SSSDProfileByID(tuple.ID)
-		if err != nil {
-			return fmt.Errorf("verify catalog SSSD profile: %w", err)
-		}
-		if tuple.ID <= previous || tuple.ClientABI != profile.ClientABI() ||
-			tuple.WinbindInterface != profile.InterfaceVersion() || tuple.SSSD != sssd.Version() ||
-			!slices.Contains([]string{"errno-preserving", "default-nss-plugin"}, tuple.NSSErrorMode) ||
-			tuple.Distro == "" || tuple.Libc == "" || tuple.Samba == "" || !queryDigest(tuple.ReferenceSHA256) ||
-			len(tuple.BinarySHA256) != 6 {
-			return fmt.Errorf("invalid published query tuple %s", tuple.ID)
+		if err := validateQueryTuple(tuple, previous); err != nil {
+			return err
 		}
 		previous = tuple.ID
-		for _, name := range []string{"libc", "nss_sss", "nss_winbind", "sssd", "wbinfo", "winbindd"} {
-			if !queryDigest(tuple.BinarySHA256[name]) {
-				return fmt.Errorf("missing published artifact digest %s/%s", tuple.ID, name)
-			}
-		}
-		nslcd, nslcdErr := protocol.NSLCDProfileByID(tuple.ID)
-		userdb, userdbErr := protocol.UserDBProfileByID(tuple.ID)
-		for _, expected := range []struct {
-			client  queryClient
-			version string
-			known   bool
-		}{{tuple.NSLCD, nslcd.Version(), nslcdErr == nil}, {tuple.UserDB, userdb.Version(), userdbErr == nil}} {
-			if expected.client.Available != expected.known ||
-				(expected.known && (expected.client.Version != expected.version || !queryDigest(expected.client.SHA256))) ||
-				(!expected.known && expected.client != (queryClient{})) {
-				return fmt.Errorf("incorrect extension qualification for %s", tuple.ID)
-			}
-		}
 	}
 	canonical, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
@@ -284,6 +264,43 @@ func validateQuerySupport(body []byte) error {
 		return errors.New("query support must be canonical JSON")
 	}
 	return nil
+}
+
+func validateQueryTuple(tuple queryTuple, previous string) error {
+	profile, err := protocol.NativeWinbindProfileByID(tuple.ID)
+	if err != nil {
+		return fmt.Errorf("verify catalog winbind profile: %w", err)
+	}
+	sssd, err := protocol.SSSDProfileByID(tuple.ID)
+	if err != nil {
+		return fmt.Errorf("verify catalog SSSD profile: %w", err)
+	}
+	if tuple.ID <= previous || tuple.ClientABI != profile.ClientABI() ||
+		tuple.WinbindInterface != profile.InterfaceVersion() || tuple.SSSD != sssd.Version() ||
+		!slices.Contains([]string{"errno-preserving", "default-nss-plugin"}, tuple.NSSErrorMode) ||
+		tuple.Distro == "" || tuple.Libc == "" || tuple.Samba == "" || !queryDigest(tuple.ReferenceSHA256) ||
+		len(tuple.BinarySHA256) != 6 {
+		return fmt.Errorf("invalid published query tuple %s", tuple.ID)
+	}
+	for _, name := range []string{"libc", "nss_sss", "nss_winbind", "sssd", "wbinfo", "winbindd"} {
+		if !queryDigest(tuple.BinarySHA256[name]) {
+			return fmt.Errorf("missing published artifact digest %s/%s", tuple.ID, name)
+		}
+	}
+	nslcd, nslcdErr := protocol.NSLCDProfileByID(tuple.ID)
+	userdb, userdbErr := protocol.UserDBProfileByID(tuple.ID)
+	if !validQueryClient(tuple.NSLCD, nslcd.Version(), nslcdErr == nil) ||
+		!validQueryClient(tuple.UserDB, userdb.Version(), userdbErr == nil) {
+		return fmt.Errorf("incorrect extension qualification for %s", tuple.ID)
+	}
+	return nil
+}
+
+func validQueryClient(client queryClient, version string, known bool) bool {
+	if !known {
+		return client == (queryClient{})
+	}
+	return client.Available && client.Version == version && queryDigest(client.SHA256)
 }
 
 // VerifyQuerySupport checks that the generated client-support document matches the source tree.

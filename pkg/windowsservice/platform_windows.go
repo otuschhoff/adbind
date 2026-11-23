@@ -66,29 +66,38 @@ func (h *scmHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, upda
 				updates <- current
 			}
 		case request := <-requests:
-			switch request.Cmd {
-			case svc.Stop, svc.Shutdown:
-				cancel()
-				current = pendingSCMStatus(svc.StopPending, h.opts.ShutdownTimeout)
-				updates <- current
-			case svc.Interrogate:
-				updates <- current
-			case svc.Pause, svc.Continue, svc.ParamChange, svc.NetBindAdd, svc.NetBindRemove,
-				svc.NetBindEnable, svc.NetBindDisable, svc.DeviceEvent, svc.HardwareProfileChange,
-				svc.PowerEvent, svc.SessionChange, svc.PreShutdown:
-				// This service does not advertise or handle these controls.
-			}
+			current = h.handleSCMControl(request.Cmd, current, updates, cancel)
 		case err := <-done:
-			h.mu.Lock()
-			h.err = err
-			h.mu.Unlock()
-			if err != nil {
-				diagnosticTo(h.opts.Logger, "service_lifecycle_failed")
-				return true, 1
-			}
-			return false, 0
+			return h.complete(err)
 		}
 	}
+}
+
+func (h *scmHandler) complete(err error) (bool, uint32) {
+	h.mu.Lock()
+	h.err = err
+	h.mu.Unlock()
+	if err != nil {
+		diagnosticTo(h.opts.Logger, "service_lifecycle_failed")
+		return true, 1
+	}
+	return false, 0
+}
+
+func (h *scmHandler) handleSCMControl(cmd svc.Cmd, current svc.Status, updates chan<- svc.Status, cancel context.CancelFunc) svc.Status {
+	switch cmd {
+	case svc.Stop, svc.Shutdown:
+		cancel()
+		current = pendingSCMStatus(svc.StopPending, h.opts.ShutdownTimeout)
+		updates <- current
+	case svc.Interrogate:
+		updates <- current
+	case svc.Pause, svc.Continue, svc.ParamChange, svc.NetBindAdd, svc.NetBindRemove,
+		svc.NetBindEnable, svc.NetBindDisable, svc.DeviceEvent, svc.HardwareProfileChange,
+		svc.PowerEvent, svc.SessionChange, svc.PreShutdown:
+		// This service does not advertise or handle these controls.
+	}
+	return current
 }
 
 func pendingSCMStatus(state svc.State, timeout time.Duration) svc.Status {

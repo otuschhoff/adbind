@@ -54,17 +54,20 @@ func inferProtocolVersionFromPackets(packets []stracePacket) (uint32, bool) {
 			lastWriteWasELF = false
 			continue
 		}
-		if isEmptyRead(data) || !isInterfaceVersionResponseCommand(lastCmd) || len(data) < 12 {
-			continue
-		}
-
-		ver := binary.LittleEndian.Uint32(data[8:12])
-		if ver >= 31 && ver <= 33 {
+		if ver, ok := readInterfaceVersion(lastCmd, data); ok {
 			return ver, true
 		}
 	}
 
 	return 0, false
+}
+
+func readInterfaceVersion(cmd uint32, data []byte) (uint32, bool) {
+	if isEmptyRead(data) || !isInterfaceVersionResponseCommand(cmd) || len(data) < 12 {
+		return 0, false
+	}
+	version := binary.LittleEndian.Uint32(data[8:12])
+	return version, version >= 31 && version <= 33
 }
 
 func requestCommandOr(data []byte, fallback uint32) uint32 {

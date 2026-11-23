@@ -25,19 +25,10 @@ func openRead(path string, directory bool) (*os.File, error) {
 		parts = nil
 	}
 	for i, part := range parts {
-		flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
-		if i < len(parts)-1 || directory {
-			flags |= unix.O_DIRECTORY
+		fd, err = openReadChild(fd, part, i < len(parts)-1 || directory)
+		if err != nil {
+			return nil, err
 		}
-		next, openErr := unix.Openat(fd, part, flags, 0)
-		closeErr := unix.Close(fd)
-		if openErr != nil {
-			return nil, fmt.Errorf("open log path component: %w", errors.Join(openErr, closeErr))
-		}
-		if closeErr != nil {
-			return nil, fmt.Errorf("close parent log directory: %w", errors.Join(closeErr, unix.Close(next)))
-		}
-		fd = next
 	}
 	file := os.NewFile(uintptr(fd), path)
 	var info unix.Stat_t
@@ -49,4 +40,21 @@ func openRead(path string, directory bool) (*os.File, error) {
 		return nil, errors.Join(ErrUnsafe, file.Close())
 	}
 	return file, nil
+}
+
+// openReadChild consumes parent even if opening the child fails.
+func openReadChild(parent int, part string, directory bool) (int, error) {
+	flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
+	if directory {
+		flags |= unix.O_DIRECTORY
+	}
+	next, openErr := unix.Openat(parent, part, flags, 0)
+	closeErr := unix.Close(parent)
+	if openErr != nil {
+		return -1, fmt.Errorf("open log path component: %w", errors.Join(openErr, closeErr))
+	}
+	if closeErr != nil {
+		return -1, fmt.Errorf("close parent log directory: %w", errors.Join(closeErr, unix.Close(next)))
+	}
+	return next, nil
 }

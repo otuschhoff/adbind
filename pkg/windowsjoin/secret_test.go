@@ -52,21 +52,25 @@ func TestSecureAuthorityInput(t *testing.T) {
 				}
 				return secret, nil
 			})
-			if kind == "valid" || kind == "maximum" {
+			switch kind {
+			case "valid", "maximum":
 				if err != nil || !bytes.Equal(result, secret) || kind == "maximum" && len(result) != 4096 ||
 					kind == "valid" && string(result) != " leading and trailing whitespace " {
 					t.Fatal("input modified the authority password", err)
 				}
 				clear(result)
-			} else {
+			case "redirected", "prompt failure":
 				if err == nil || result != nil || strings.Contains(err.Error(), "DO-NOT-LOG") {
 					t.Fatal("invalid input succeeded or leaked diagnostics", err)
 				}
-				if kind == "redirected" || kind == "prompt failure" {
-					if read {
-						t.Fatal("input consumed before terminal/prompt validation")
-					}
-				} else if len(bytes.Trim(secret, "\x00")) != 0 {
+				if read {
+					t.Fatal("input consumed before terminal/prompt validation")
+				}
+			default:
+				if err == nil || result != nil || strings.Contains(err.Error(), "DO-NOT-LOG") {
+					t.Fatal("invalid input succeeded or leaked diagnostics", err)
+				}
+				if len(bytes.Trim(secret, "\x00")) != 0 {
 					t.Fatal("failed secret input retained plaintext")
 				}
 			}

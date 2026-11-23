@@ -52,6 +52,22 @@ func family(ctx context.Context, path string) (_ []member, err error) {
 	base := filepath.Base(path)
 	ext := filepath.Ext(base)
 	prefix := strings.TrimSuffix(base, ext) + "-"
+	files, err := readFamily(ctx, dir, dirPath, base, prefix, ext)
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("log family %s: %w", path, os.ErrNotExist)
+	}
+	result := make([]member, 0, len(files))
+	for _, m := range files {
+		result = append(result, m)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].key < result[j].key })
+	return result, nil
+}
+
+func readFamily(ctx context.Context, dir *os.File, dirPath, base, prefix, ext string) (map[string]member, error) {
 	files := make(map[string]member)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -67,18 +83,9 @@ func family(ctx context.Context, path string) (_ []member, err error) {
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
-			break
+			return files, nil
 		}
 	}
-	if len(files) == 0 {
-		return nil, fmt.Errorf("log family %s: %w", path, os.ErrNotExist)
-	}
-	result := make([]member, 0, len(files))
-	for _, m := range files {
-		result = append(result, m)
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].key < result[j].key })
-	return result, nil
 }
 
 func collectMember(files map[string]member, dirPath, name, base, prefix, ext string) error {
@@ -341,27 +348,11 @@ func snapshot(ctx context.Context, path string, f filter, previous []cursor, ini
 	next := make([]cursor, 0, len(files))
 	seen := make([]bool, len(previous))
 	for _, m := range files {
-		available := make([]cursor, 0, len(previous))
-		indices := make([]int, 0, len(previous))
-		for i, old := range previous {
-			if !seen[i] {
-				available = append(available, old)
-				indices = append(indices, i)
-			}
-		}
-		c, matched, pending, scanErr := scan(ctx, m, available, f, initial, history)
+		c, scanErr := reconcileMember(ctx, m, f, previous, seen, initial, history)
 		if scanErr != nil {
-			return nil, nil, fmt.Errorf("read %s: %w", m.path, scanErr)
+			return nil, nil, scanErr
 		}
 		next = append(next, c)
-		if matched >= 0 {
-			seen[indices[matched]] = true
-		}
-		for _, e := range pending {
-			if historyErr := history.add(e.event, e.bytes); historyErr != nil {
-				return nil, nil, historyErr
-			}
-		}
 	}
 	for i, old := range previous {
 		if !seen[i] && !old.isArchive() && old.bytes != 0 {
@@ -376,6 +367,30 @@ func snapshot(ctx context.Context, path string, f filter, previous []cursor, ini
 		return nil, nil, errSnapshotChanged
 	}
 	return next, history, nil
+}
+
+func reconcileMember(ctx context.Context, m member, f filter, previous []cursor, seen []bool, initial bool, history *tail) (cursor, error) {
+	available := make([]cursor, 0, len(previous))
+	indices := make([]int, 0, len(previous))
+	for i, old := range previous {
+		if !seen[i] {
+			available = append(available, old)
+			indices = append(indices, i)
+		}
+	}
+	c, matched, pending, err := scan(ctx, m, available, f, initial, history)
+	if err != nil {
+		return cursor{}, fmt.Errorf("read %s: %w", m.path, err)
+	}
+	if matched >= 0 {
+		seen[indices[matched]] = true
+	}
+	for _, e := range pending {
+		if err := history.add(e.event, e.bytes); err != nil {
+			return cursor{}, err
+		}
+	}
+	return c, nil
 }
 
 // A writer may rename/remove between enumeration and open. Never emit from a

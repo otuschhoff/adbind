@@ -29,47 +29,54 @@ func openRead(path string, directory bool) (*os.File, error) {
 		parts = nil
 	}
 	for i, part := range parts {
-		name, err := windows.NewNTUnicodeString(part)
+		handle, err = openReadChild(handle, part, i < len(parts)-1 || directory)
 		if err != nil {
-			return nil, errors.Join(err, windows.CloseHandle(handle))
-		}
-		childDirectory := i < len(parts)-1 || directory
-		flags := uint32(windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_NON_DIRECTORY_FILE)
-		if childDirectory {
-			flags = windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_DIRECTORY_FILE
-		}
-		attributes := windows.OBJECT_ATTRIBUTES{
-			Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})), RootDirectory: handle, ObjectName: name,
-			Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE,
-		}
-		var next windows.Handle
-		var status windows.IO_STATUS_BLOCK
-		openErr := windows.NtCreateFile(&next, windows.GENERIC_READ|windows.SYNCHRONIZE, &attributes, &status, nil, 0,
-			logReadSharing, windows.FILE_OPEN, flags, 0, 0)
-		closeErr := windows.CloseHandle(handle)
-		if openErr != nil {
-			switch {
-			case errors.Is(openErr, windows.STATUS_OBJECT_NAME_NOT_FOUND), errors.Is(openErr, windows.STATUS_OBJECT_PATH_NOT_FOUND):
-				openErr = errors.Join(os.ErrNotExist, openErr)
-			case errors.Is(openErr, windows.STATUS_REPARSE_POINT_ENCOUNTERED):
-				openErr = errors.Join(ErrUnsafe, openErr)
-			case errors.Is(openErr, windows.STATUS_ACCESS_DENIED):
-				openErr = errors.Join(os.ErrPermission, openErr)
-			}
-			return nil, errors.Join(openErr, closeErr)
-		}
-		if closeErr != nil {
-			return nil, errors.Join(closeErr, windows.CloseHandle(next))
-		}
-		handle = next
-		if err := validateReadHandle(handle, childDirectory); err != nil {
-			return nil, errors.Join(err, windows.CloseHandle(handle))
+			return nil, err
 		}
 	}
 	if len(parts) == 0 && !directory {
 		return nil, errors.Join(ErrUnsafe, windows.CloseHandle(handle))
 	}
 	return os.NewFile(uintptr(handle), path), nil
+}
+
+// openReadChild consumes parent even if opening or validating the child fails.
+func openReadChild(parent windows.Handle, part string, directory bool) (windows.Handle, error) {
+	name, err := windows.NewNTUnicodeString(part)
+	if err != nil {
+		return 0, errors.Join(err, windows.CloseHandle(parent))
+	}
+	flags := uint32(windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_NON_DIRECTORY_FILE)
+	if directory {
+		flags = windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_DIRECTORY_FILE
+	}
+	attributes := windows.OBJECT_ATTRIBUTES{
+		Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})), RootDirectory: parent, ObjectName: name,
+		Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE,
+	}
+	var next windows.Handle
+	var status windows.IO_STATUS_BLOCK
+	openErr := windows.NtCreateFile(&next, windows.GENERIC_READ|windows.SYNCHRONIZE, &attributes, &status, nil, 0,
+		logReadSharing, windows.FILE_OPEN, flags, 0, 0)
+	closeErr := windows.CloseHandle(parent)
+	if openErr != nil {
+		switch {
+		case errors.Is(openErr, windows.STATUS_OBJECT_NAME_NOT_FOUND), errors.Is(openErr, windows.STATUS_OBJECT_PATH_NOT_FOUND):
+			openErr = errors.Join(os.ErrNotExist, openErr)
+		case errors.Is(openErr, windows.STATUS_REPARSE_POINT_ENCOUNTERED):
+			openErr = errors.Join(ErrUnsafe, openErr)
+		case errors.Is(openErr, windows.STATUS_ACCESS_DENIED):
+			openErr = errors.Join(os.ErrPermission, openErr)
+		}
+		return 0, errors.Join(openErr, closeErr)
+	}
+	if closeErr != nil {
+		return 0, errors.Join(closeErr, windows.CloseHandle(next))
+	}
+	if err := validateReadHandle(next, directory); err != nil {
+		return 0, errors.Join(err, windows.CloseHandle(next))
+	}
+	return next, nil
 }
 
 const logReadSharing = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE

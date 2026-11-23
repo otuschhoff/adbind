@@ -125,16 +125,10 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 			if query.Children[1].Value != int64(ldap.ScopeBaseObject) {
 				t.Error("RootDSE did not use base-object scope")
 			}
-			if len(request.Children) == 3 {
-				for _, packet := range request.Children[2].Children {
-					control, controlErr := ldap.DecodeControl(packet)
-					if controlErr != nil || control.GetControlType() == ldap.ControlTypePaging || control.GetControlType() == "1.2.840.113556.1.4.1339" {
-						t.Error("RootDSE requested irrelevant paging or naming-context policy", controlErr)
-					}
-				}
-			}
+			checkRootDSEControls(t, request)
 			return append(testldap.Entry(id, "", map[string][]string{"defaultNamingContext": {namingContext}}), testldap.Done(id, 0, nil)...)
 		}
+
 		if handler != nil {
 			return handler(request)
 		}
@@ -375,5 +369,18 @@ func TestSDKCombinedIndependentConcurrentOwners(t *testing.T) {
 	}
 	if _, err := readRecipient(t.Context(), second, "alice"); err != nil {
 		t.Fatal("one owner closed another", err)
+	}
+}
+
+func checkRootDSEControls(t *testing.T, request *ber.Packet) {
+	t.Helper()
+	if len(request.Children) != 3 {
+		return
+	}
+	for _, packet := range request.Children[2].Children {
+		control, controlErr := ldap.DecodeControl(packet)
+		if controlErr != nil || control.GetControlType() == ldap.ControlTypePaging || control.GetControlType() == "1.2.840.113556.1.4.1339" {
+			t.Error("RootDSE requested irrelevant paging or naming-context policy", controlErr)
+		}
 	}
 }

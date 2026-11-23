@@ -73,24 +73,25 @@ func policyRequest(t *testing.T, request *ber.Packet) (int64, bool, *ldap.Contro
 		t.Error(err)
 		return 0, false, nil
 	}
+	if len(request.Children) != 3 {
+		return id, false, nil
+	}
 	scoped := false
 	var page *ldap.ControlPaging
-	if len(request.Children) == 3 {
-		for _, packet := range request.Children[2].Children {
-			control, err := ldap.DecodeControl(packet)
-			if err != nil {
-				t.Error(err)
-				continue
+	for _, packet := range request.Children[2].Children {
+		control, err := ldap.DecodeControl(packet)
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		if control.GetControlType() == domainScopeControl {
+			if scoped || len(packet.Children) != 2 || packet.Children[1].Tag != ber.TagBoolean || packet.Children[1].Value != true {
+				t.Error("domain scope not unique, critical and value-less")
 			}
-			if control.GetControlType() == domainScopeControl {
-				if scoped || len(packet.Children) != 2 || packet.Children[1].Tag != ber.TagBoolean || packet.Children[1].Value != true {
-					t.Error("domain scope not unique, critical and value-less")
-				}
-				scoped = true
-			}
-			if paging, ok := control.(*ldap.ControlPaging); ok {
-				page = paging
-			}
+			scoped = true
+		}
+		if paging, ok := control.(*ldap.ControlPaging); ok {
+			page = paging
 		}
 	}
 	return id, scoped, page
