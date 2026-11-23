@@ -81,7 +81,7 @@ var (
 		ensureGlobalDNSResolver("")
 		return dns.GetResolver().LookupAddr(ctx, address)
 	}
-	randomReader io.Reader = rand.Reader
+	randomReader = rand.Reader
 )
 
 type joinOperationDependencies struct {

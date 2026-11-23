@@ -430,12 +430,15 @@ func TestFrozenQueryClientOutcomesAndSSSDWire(t *testing.T) {
 						(len(result.Groups) != 1 || result.Groups[0] != 20002) {
 						t.Fatalf("initgroups lost supplementary/primary distinction: %+v", result)
 					}
-					if wantStatus == 1 && !strings.HasPrefix(call.Name, "sss-initgroups") {
-						if strings.HasPrefix(call.Name, "sss-pw") {
-							if result.Name != "lqfixture" || result.UID != 20001 || result.GID != 20001 {
-								t.Fatalf("reference passwd record decoded incorrectly: %+v", result)
-							}
-						} else if result.Name != "lqextra" || result.GID != 20002 ||
+					switch {
+					case wantStatus != 1 || strings.HasPrefix(call.Name, "sss-initgroups"):
+						// Neither a passwd nor a group record.
+					case strings.HasPrefix(call.Name, "sss-pw"):
+						if result.Name != "lqfixture" || result.UID != 20001 || result.GID != 20001 {
+							t.Fatalf("reference passwd record decoded incorrectly: %+v", result)
+						}
+					default:
+						if result.Name != "lqextra" || result.GID != 20002 ||
 							len(result.Members) != 1 || result.Members[0] != "lqfixture" {
 							t.Fatalf("reference group record decoded incorrectly: %+v", result)
 						}

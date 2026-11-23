@@ -86,29 +86,8 @@ func (s *Service) users(ctx context.Context, posix, complete bool) ([]*ldapattr.
 				names[key] = true
 				userCopy := &ldapattr.UserInfo{Username: user.Username}
 				if posix {
-					if err := validUser(user); err != nil {
+					if err := s.validateInventoryUser(ctx, view, user, i, seen, complete); err != nil {
 						return nil, err
-					}
-					if seen[user.UID] {
-						return nil, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
-					}
-					seen[user.UID] = true
-					reverse, owner, err := s.userID(view, user.UID)
-					if err != nil {
-						return nil, required(err)
-					}
-					if err := sameUser(user, reverse, i, owner); err != nil {
-						return nil, err
-					}
-					if complete {
-						if err := s.validInventoryIdentity(ctx, s.scopes[i].DNSName, user.Username, user.SID, user.DN, User); err != nil {
-							return nil, err
-						}
-					}
-					if len(s.scopes) > 1 {
-						if _, _, err := s.groupID(view, user.GID); err != nil {
-							return nil, required(err)
-						}
 					}
 					*userCopy = *user
 				}
@@ -124,6 +103,34 @@ func (s *Service) users(ctx context.Context, posix, complete bool) ([]*ldapattr.
 		}
 		return result, nil
 	})
+}
+
+func (s *Service) validateInventoryUser(ctx context.Context, view session, user *ldapattr.UserInfo, scope int, seen map[uint32]bool, complete bool) error {
+	if err := validUser(user); err != nil {
+		return err
+	}
+	if seen[user.UID] {
+		return failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
+	}
+	seen[user.UID] = true
+	reverse, owner, err := s.userID(view, user.UID)
+	if err != nil {
+		return required(err)
+	}
+	if err := sameUser(user, reverse, scope, owner); err != nil {
+		return err
+	}
+	if complete {
+		if err := s.validInventoryIdentity(ctx, s.scopes[scope].DNSName, user.Username, user.SID, user.DN, User); err != nil {
+			return err
+		}
+	}
+	if len(s.scopes) > 1 {
+		if _, _, err := s.groupID(view, user.GID); err != nil {
+			return required(err)
+		}
+	}
+	return nil
 }
 
 // POSIXGroups returns a stateless batch of validated POSIX group records with
@@ -188,33 +195,11 @@ func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr
 				names[key] = true
 				groupCopy := &ldapattr.GroupInfo{Name: group.Name}
 				if posix {
-					if err := validGroup(group); err != nil {
-						return nil, err
-					}
-					if seen[group.GID] {
-						return nil, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
-					}
-					seen[group.GID] = true
-					reverse, owner, err := s.groupID(view, group.GID)
-					if err != nil {
-						return nil, required(err)
-					}
-					if groupErr := sameGroup(group, reverse, i, owner); groupErr != nil {
-						return nil, groupErr
-					}
-					if complete {
-						if identityErr := s.validInventoryIdentity(ctx, s.scopes[i].DNSName, group.Name, group.SID, group.DN, Group); identityErr != nil {
-							return nil, identityErr
-						}
-					}
-					if complete {
-						groupCopy, err = s.nativeGroupMembers(view, group, i)
-					} else {
-						groupCopy, err = s.groupMembers(view, group, i)
-					}
+					groupCopy, err = s.inventoryGroup(ctx, view, group, i, seen, complete)
 					if err != nil {
 						return nil, err
 					}
+
 					groupCopy.Domain = s.scopes[i].DNSName
 				}
 				if len(s.scopes) > 1 && !complete {
@@ -241,4 +226,28 @@ func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr
 		}
 		return result, nil
 	})
+}
+
+func (s *Service) inventoryGroup(ctx context.Context, view session, group *ldapattr.GroupInfo, scope int, seen map[uint32]bool, complete bool) (*ldapattr.GroupInfo, error) {
+	if err := validGroup(group); err != nil {
+		return nil, err
+	}
+	if seen[group.GID] {
+		return nil, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
+	}
+	seen[group.GID] = true
+	reverse, owner, err := s.groupID(view, group.GID)
+	if err != nil {
+		return nil, required(err)
+	}
+	if err := sameGroup(group, reverse, scope, owner); err != nil {
+		return nil, err
+	}
+	if !complete {
+		return s.groupMembers(view, group, scope)
+	}
+	if err := s.validInventoryIdentity(ctx, s.scopes[scope].DNSName, group.Name, group.SID, group.DN, Group); err != nil {
+		return nil, err
+	}
+	return s.nativeGroupMembers(view, group, scope)
 }

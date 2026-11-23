@@ -207,18 +207,9 @@ func (s *FileSink) recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// A published gzip and its source can coexist after a crash. Publication
-	// occurs only after a successful compressor close, file sync and handle close.
 	for _, item := range files {
-		if !strings.HasSuffix(item.path, ".gz") {
-			continue
-		}
-		if validateErr := s.validateCompressed(ctx, item.path); validateErr != nil {
-			return validateErr
-		}
-		source := strings.TrimSuffix(item.path, ".gz")
-		if cleanupErr := removeStaleLog(source); cleanupErr != nil {
-			return fmt.Errorf("clean published archive source: %w", cleanupErr)
+		if cleanupErr := s.cleanPublishedArchiveSource(ctx, item.path); cleanupErr != nil {
+			return cleanupErr
 		}
 	}
 	if retainErr := s.retain(); retainErr != nil {
@@ -237,6 +228,22 @@ func (s *FileSink) recover(ctx context.Context) error {
 		}
 	}
 	return s.adoptPreviousRuns(ctx)
+}
+
+// A published gzip and its source can coexist after a crash. Publication
+// occurs only after a successful compressor close, file sync and handle close.
+func (s *FileSink) cleanPublishedArchiveSource(ctx context.Context, path string) error {
+	source, compressed := strings.CutSuffix(path, ".gz")
+	if !compressed {
+		return nil
+	}
+	if err := s.validateCompressed(ctx, path); err != nil {
+		return err
+	}
+	if err := removeStaleLog(source); err != nil {
+		return fmt.Errorf("clean published archive source: %w", err)
+	}
+	return nil
 }
 
 func (s *FileSink) makeArchiveRoom() error {
@@ -270,17 +277,9 @@ func (s *FileSink) adoptPreviousRuns(ctx context.Context) error {
 			previous = append(previous, path)
 			continue
 		}
-		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, extension) {
-			continue
+		if isPreviousRun(name, prefix, extension) {
+			previous = append(previous, path)
 		}
-		stamp := strings.TrimSuffix(strings.TrimPrefix(name, prefix), extension)
-		if len(stamp) != 15 {
-			continue
-		}
-		if _, err := time.Parse("20060102-150405", stamp); err != nil {
-			continue
-		}
-		previous = append(previous, path)
 	}
 	sort.Strings(previous)
 	for _, path := range previous {
@@ -289,6 +288,18 @@ func (s *FileSink) adoptPreviousRuns(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func isPreviousRun(name, prefix, extension string) bool {
+	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, extension) {
+		return false
+	}
+	stamp := strings.TrimSuffix(strings.TrimPrefix(name, prefix), extension)
+	if len(stamp) != 15 {
+		return false
+	}
+	_, err := time.Parse("20060102-150405", stamp)
+	return err == nil
 }
 
 func (s *FileSink) archivePreviousRun(ctx context.Context, path string) error {

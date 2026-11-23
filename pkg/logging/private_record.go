@@ -77,17 +77,10 @@ func pruneRecords(dir, prefix string) error {
 	if active >= RecordMaxFiles {
 		return fmt.Errorf("recording limit reached: %d active files", RecordMaxFiles)
 	}
-	entries, err := os.ReadDir(dir)
+	names, err := recordingNames(dir, prefix)
 	if err != nil {
-		return fmt.Errorf("list private recordings: %w", err)
+		return err
 	}
-	var names []string
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), prefix+"-") && strings.HasSuffix(entry.Name(), ".log") {
-			names = append(names, entry.Name())
-		}
-	}
-	sort.Strings(names)
 	remove := len(names) - RecordMaxFiles + 1
 	for _, name := range names {
 		if remove <= 0 {
@@ -106,6 +99,22 @@ func pruneRecords(dir, prefix string) error {
 		return fmt.Errorf("recording limit reached: %d active files", RecordMaxFiles)
 	}
 	return nil
+}
+
+func recordingNames(dir, prefix string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("list private recordings: %w", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, prefix+"-") && strings.HasSuffix(name, ".log") {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 func (record *PrivateRecord) Write(data []byte) (int, error) {

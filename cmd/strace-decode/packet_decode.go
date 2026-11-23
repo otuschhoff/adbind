@@ -30,13 +30,13 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, commonIDs 
 	}
 
 	if int(req.Length) == len(data) {
-		r.printFieldGrey(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
+		r.printFieldGrey(0, "Length", "uint32", 4, strconv.FormatUint(uint64(req.Length), 10))
 	} else {
-		r.printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
+		r.printField(0, "Length", "uint32", 4, strconv.FormatUint(uint64(req.Length), 10))
 	}
 	r.printField(4, "Cmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.Cmd, cmdNameStyled))
 	r.printFieldConditional(8, "OrigCmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd)), req.OrigCmd == 0)
-	r.printFieldGrey(12, "Pid", "uint32", 4, fmt.Sprintf("%d", req.Pid))
+	r.printFieldGrey(12, "Pid", "uint32", 4, strconv.FormatUint(uint64(req.Pid), 10))
 	flagsHex := fmt.Sprintf("0x%08x", req.Flags)
 	if req.Flags == 0 {
 		r.printFieldGrey(16, "Flags", "uint32", 4, flagsHex)
@@ -48,7 +48,7 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, commonIDs 
 		}
 		r.printField(16, "Flags", "uint32", 4, value)
 	}
-	r.printFieldConditional(20, "ExtraLen", "uint32", 4, fmt.Sprintf("%d", req.ExtraLen), req.ExtraLen == 0)
+	r.printFieldConditional(20, "ExtraLen", "uint32", 4, strconv.FormatUint(uint64(req.ExtraLen), 10), req.ExtraLen == 0)
 
 	domain := protocol.ExtractString(req.Domain[:])
 	agent := protocol.ExtractString(req.Agent[:])
@@ -129,11 +129,11 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, commonIDs 
 		r.printField(24+protocol.FSTRING_LEN*2, "AgentExtra", "fstring[256]", 256, groupValue)
 	}
 	if commonIDs != nil {
-		r.printFieldGrey(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
-		r.printFieldGrey(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, fmt.Sprintf("%d", req.GID))
+		r.printFieldGrey(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, strconv.FormatUint(uint64(req.UID), 10))
+		r.printFieldGrey(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, strconv.FormatUint(uint64(req.GID), 10))
 	} else {
-		r.printField(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
-		r.printField(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, fmt.Sprintf("%d", req.GID))
+		r.printField(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, strconv.FormatUint(uint64(req.UID), 10))
+		r.printField(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, strconv.FormatUint(uint64(req.GID), 10))
 	}
 
 	dataOffset := 24 + protocol.FSTRING_LEN*3 + 8
@@ -510,16 +510,16 @@ func (r *reportOutput) decodeResponse(meta traceMetadata, data []byte, lastCmd u
 	// Check for length mismatch and apply styling accordingly
 	hasLengthMismatch := int(length) != len(data)
 	if hasLengthMismatch {
-		lengthStr := fmt.Sprintf("%d", length)
+		lengthStr := strconv.FormatUint(uint64(length), 10)
 		lengthStyled := color.New(color.Bold, color.Underline, color.FgRed).Sprint(lengthStr)
-		lenDataStr := fmt.Sprintf("%d", len(data))
+		lenDataStr := strconv.Itoa(len(data))
 		lenDataStyled := color.New(color.Bold, color.Underline, color.FgRed).Sprint(lenDataStr)
 		r.printf("  "+color.New(color.Bold, color.Underline, color.FgRed).Sprint("LENGTH MISMATCH")+" header=%s actual=%s\n", lengthStyled, lenDataStyled)
 		r.printField(0, "Length", "uint32", 4, lengthStyled)
 	} else {
-		r.printFieldGrey(0, "Length", "uint32", 4, fmt.Sprintf("%d", length))
+		r.printFieldGrey(0, "Length", "uint32", 4, strconv.FormatUint(uint64(length), 10))
 	}
-	structValue := fmt.Sprintf("%d", structVersion)
+	structValue := strconv.FormatUint(uint64(structVersion), 10)
 	if structVersion != 2 {
 		yellow := color.New(color.FgYellow, color.Bold, color.Underline)
 		r.printFieldStyled(4, "StructVersion", "uint32", 4, structValue, yellow)
@@ -530,7 +530,7 @@ func (r *reportOutput) decodeResponse(meta traceMetadata, data []byte, lastCmd u
 	// Special handling for WINBINDD_LIST_TRUSTDOM: extract TrustdomCnt from first 4 bytes
 	if lastCmd == protocol.WINBINDD_LIST_TRUSTDOM && len(payload) >= 4 {
 		trustdomCnt := binary.LittleEndian.Uint32(payload[:4])
-		r.printField(8, "TrustdomCnt", "uint32", 4, fmt.Sprintf("%d", trustdomCnt))
+		r.printField(8, "TrustdomCnt", "uint32", 4, strconv.FormatUint(uint64(trustdomCnt), 10))
 		// Print remaining Data bytes
 		remainingData := payload[4:]
 		dataValue := formatBytesPreview(remainingData, 64)
@@ -819,9 +819,9 @@ func (r *reportOutput) decodeDomainInfo(payload []byte) error {
 	r.printSubField(0, "Name", "fstring[256]", 256, formatString(protocol.ExtractString(info.Name[:])))
 	r.printSubField(256, "AltName", "fstring[256]", 256, formatString(protocol.ExtractString(info.AltName[:])))
 	r.printSubField(512, "SID", "fstring[256]", 256, formatString(protocol.ExtractString(info.SID[:])))
-	r.printSubField(768, "NativeMode", "uint8", 1, fmt.Sprintf("%d", info.NativeMode))
-	r.printSubField(769, "ActiveDirectory", "uint8", 1, fmt.Sprintf("%d", info.ActiveDirectory))
-	r.printSubField(770, "Primary", "uint8", 1, fmt.Sprintf("%d", info.Primary))
+	r.printSubField(768, "NativeMode", "uint8", 1, strconv.FormatUint(uint64(info.NativeMode), 10))
+	r.printSubField(769, "ActiveDirectory", "uint8", 1, strconv.FormatUint(uint64(info.ActiveDirectory), 10))
+	r.printSubField(770, "Primary", "uint8", 1, strconv.FormatUint(uint64(info.Primary), 10))
 
 	return nil
 }
@@ -992,8 +992,8 @@ func (r *reportOutput) decodeWinpasswd(payload []byte) error {
 	r.printf("  passwd:\n")
 	r.printSubField(0, "PWName", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWName[:])))
 	r.printSubField(256, "PWPasswd", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWPasswd[:])))
-	r.printSubField(512, "PWUID", "uint32", 4, fmt.Sprintf("%d", passwd.PWUID))
-	r.printSubField(516, "PWGID", "uint32", 4, fmt.Sprintf("%d", passwd.PWGID))
+	r.printSubField(512, "PWUID", "uint32", 4, strconv.FormatUint(uint64(passwd.PWUID), 10))
+	r.printSubField(516, "PWGID", "uint32", 4, strconv.FormatUint(uint64(passwd.PWGID), 10))
 	r.printSubField(520, "PWGecos", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWGecos[:])))
 	r.printSubField(776, "PWDir", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWDir[:])))
 	r.printSubField(1032, "PWShell", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWShell[:])))
@@ -1024,8 +1024,8 @@ func (r *reportOutput) decodeWingroup(payload []byte, extra []byte) error {
 	r.printf("  group:\n")
 	r.printSubField(0, "GRName", "fstring[256]", 256, formatString(protocol.ExtractString(grp.GRName[:])))
 	r.printSubField(256, "GRPasswd", "fstring[256]", 256, formatString(protocol.ExtractString(grp.GRPasswd[:])))
-	r.printSubField(512, "GRGID", "uint32", 4, fmt.Sprintf("%d", grp.GRGID))
-	r.printSubField(516, "NumGrMem", "uint32", 4, fmt.Sprintf("%d", grp.NumGrMem))
+	r.printSubField(512, "GRGID", "uint32", 4, strconv.FormatUint(uint64(grp.GRGID), 10))
+	r.printSubField(516, "NumGrMem", "uint32", 4, strconv.FormatUint(uint64(grp.NumGrMem), 10))
 
 	if len(extra) > 0 {
 		list := parseStringList(extra)
@@ -1039,12 +1039,12 @@ func decodePingDCAttributes(payload []byte, extra []byte) map[string]string {
 	attrs := make(map[string]string)
 
 	if len(payload) >= 4 {
-		attrs["dc_count_header"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+		attrs["dc_count_header"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
 	}
 
 	dcs := parseStringList(extra)
 	if len(dcs) > 0 {
-		attrs["dc_count"] = fmt.Sprintf("%d", len(dcs))
+		attrs["dc_count"] = strconv.Itoa(len(dcs))
 		attrs["dc_sample"] = formatListSample(dcs, 5)
 		attrs["connected_dc"] = formatString(dcs[0])
 	}
@@ -1292,7 +1292,7 @@ func formatBytesPreview(data []byte, limit int) string {
 	if limit > 0 && len(data) > limit {
 		data = data[:limit]
 	}
-	return fmt.Sprintf("%x", data)
+	return hex.EncodeToString(data)
 }
 
 func (r *reportOutput) printPacketHexDump(label string, data []byte) {

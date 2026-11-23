@@ -186,14 +186,9 @@ func (s *Service) Close(ctx context.Context) error {
 
 func (s *Service) incoming(msg *dbus.Message) {
 	if msg.Type == dbus.TypeSignal {
-		sender, _ := msg.Headers[dbus.FieldSender].Value().(string)
-		iface, _ := msg.Headers[dbus.FieldInterface].Value().(string)
-		member, _ := msg.Headers[dbus.FieldMember].Value().(string)
-		if sender == "org.freedesktop.DBus" && iface == "org.freedesktop.DBus" && member == "NameLost" && len(msg.Body) == 1 {
-			if lost, ok := msg.Body[0].(string); ok && lost == Name {
-				s.owned.Store(false)
-				s.cancel()
-			}
+		if lostServiceName(msg) {
+			s.owned.Store(false)
+			s.cancel()
 		}
 		return
 	}
@@ -221,6 +216,17 @@ func (s *Service) incoming(msg *dbus.Message) {
 	*msg = dbus.Message{Type: dbus.TypeSignal, Headers: map[dbus.HeaderField]dbus.Variant{
 		dbus.FieldInterface: dbus.MakeVariant(Name + ".Discarded"), dbus.FieldMember: dbus.MakeVariant("Discarded"), dbus.FieldPath: dbus.MakeVariant(Root),
 	}}
+}
+
+func lostServiceName(msg *dbus.Message) bool {
+	sender, _ := msg.Headers[dbus.FieldSender].Value().(string)
+	iface, _ := msg.Headers[dbus.FieldInterface].Value().(string)
+	member, _ := msg.Headers[dbus.FieldMember].Value().(string)
+	if sender != "org.freedesktop.DBus" || iface != "org.freedesktop.DBus" || member != "NameLost" || len(msg.Body) != 1 {
+		return false
+	}
+	lost, ok := msg.Body[0].(string)
+	return ok && lost == Name
 }
 
 func (s *Service) rejectLoop() {

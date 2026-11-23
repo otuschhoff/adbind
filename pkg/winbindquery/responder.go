@@ -284,59 +284,9 @@ func nativeName(ctx context.Context, service *identityquery.Service, domain, acc
 func (r *Responder) posix(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
 	switch command {
 	case "GETPWNAM", "GETPWUID", "GETPWSID":
-		var user *ldapattr.UserInfo
-		var err error
-		if command == "GETPWUID" {
-			user, err = service.UserByUID(ctx, binary.LittleEndian.Uint32(request.Data))
-		} else {
-			var name string
-			if command == "GETPWSID" {
-				name, err = protocol.NativeWinbindString(request.Data[:fstringSize])
-			} else {
-				name, err = requestName(service, request)
-			}
-			if err == nil {
-				if command == "GETPWSID" {
-					user, err = service.UserBySID(ctx, name)
-				} else {
-					user, err = service.UserByName(ctx, name)
-				}
-			}
-		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("look up winbind passwd entry: %w", err)
-		}
-		if user == nil {
-			return nil, nil, queryError(identityquery.InvalidMapping, "user lookup returned no identity")
-		}
-		if domainErr := checkDomain(ctx, service, request.Domain, user.Domain); domainErr != nil {
-			return nil, nil, domainErr
-		}
-		record, err := nativeUserRecord(ctx, service, user)
-		return record.Data, record.Extra, err
+		return nativePasswdReply(ctx, service, command, request)
 	case "GETGRNAM", "GETGRGID":
-		var group *ldapattr.GroupInfo
-		var err error
-		if command == "GETGRGID" {
-			group, err = service.NativeGroupByGID(ctx, binary.LittleEndian.Uint32(request.Data))
-		} else {
-			var name string
-			name, err = requestName(service, request)
-			if err == nil {
-				group, err = service.NativeGroupByName(ctx, name)
-			}
-		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("look up winbind group entry: %w", err)
-		}
-		if group == nil {
-			return nil, nil, queryError(identityquery.InvalidMapping, "group lookup returned no identity")
-		}
-		if domainErr := checkDomain(ctx, service, request.Domain, group.Domain); domainErr != nil {
-			return nil, nil, domainErr
-		}
-		record, err := nativeGroupRecord(ctx, service, group)
-		return record.Data, record.Extra, err
+		return nativeGroupReply(ctx, service, command, request)
 	case "GETGROUPS":
 		name, err := requestName(service, request)
 		if err != nil {
@@ -359,6 +309,63 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 		return data, extra, nil
 	}
 	return nil, nil, queryError(identityquery.Unsupported, "unsupported native POSIX query")
+}
+
+func nativePasswdReply(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
+	var user *ldapattr.UserInfo
+	var err error
+	switch command {
+	case "GETPWUID":
+		user, err = service.UserByUID(ctx, binary.LittleEndian.Uint32(request.Data))
+	case "GETPWSID":
+		sid, parseErr := protocol.NativeWinbindString(request.Data[:fstringSize])
+		if parseErr != nil {
+			return nil, nil, fmt.Errorf("look up winbind passwd entry: %w", parseErr)
+		}
+		user, err = service.UserBySID(ctx, sid)
+	default:
+		name, nameErr := requestName(service, request)
+		if nameErr != nil {
+			return nil, nil, fmt.Errorf("look up winbind passwd entry: %w", nameErr)
+		}
+		user, err = service.UserByName(ctx, name)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("look up winbind passwd entry: %w", err)
+	}
+	if user == nil {
+		return nil, nil, queryError(identityquery.InvalidMapping, "user lookup returned no identity")
+	}
+	if domainErr := checkDomain(ctx, service, request.Domain, user.Domain); domainErr != nil {
+		return nil, nil, domainErr
+	}
+	record, err := nativeUserRecord(ctx, service, user)
+	return record.Data, record.Extra, err
+}
+
+func nativeGroupReply(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
+	var group *ldapattr.GroupInfo
+	var err error
+	if command == "GETGRGID" {
+		group, err = service.NativeGroupByGID(ctx, binary.LittleEndian.Uint32(request.Data))
+	} else {
+		name, nameErr := requestName(service, request)
+		if nameErr != nil {
+			return nil, nil, fmt.Errorf("look up winbind group entry: %w", nameErr)
+		}
+		group, err = service.NativeGroupByName(ctx, name)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("look up winbind group entry: %w", err)
+	}
+	if group == nil {
+		return nil, nil, queryError(identityquery.InvalidMapping, "group lookup returned no identity")
+	}
+	if domainErr := checkDomain(ctx, service, request.Domain, group.Domain); domainErr != nil {
+		return nil, nil, domainErr
+	}
+	record, err := nativeGroupRecord(ctx, service, group)
+	return record.Data, record.Extra, err
 }
 
 func nativeUserRecord(ctx context.Context, service *identityquery.Service, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {

@@ -1600,15 +1600,19 @@ func TestReadWinbindResponseReadsDeclaredLength(t *testing.T) {
 		}
 	})
 
+	fixtureErr := make(chan error, 1)
 	go func() {
 		buf := make([]byte, 4010)
 		binary.LittleEndian.PutUint32(buf[0:4], 4010)
 		binary.LittleEndian.PutUint32(buf[4:8], 2)
 		buf[4008] = 0x0a
-		_, _ = server.Write(buf[:8])
-		_, _ = server.Write(buf[8:4008])
-		_, _ = server.Write(buf[4008:])
-		_ = server.Close()
+		for _, chunk := range [][]byte{buf[:8], buf[8:4008], buf[4008:]} {
+			if _, err := writeFull(server, chunk); err != nil {
+				fixtureErr <- errors.Join(err, server.Close())
+				return
+			}
+		}
+		fixtureErr <- server.Close()
 	}()
 
 	resp, err := readWinbindResponse(client)
@@ -1626,6 +1630,9 @@ func TestReadWinbindResponseReadsDeclaredLength(t *testing.T) {
 	}
 	if resp[4008] != 0x0a {
 		t.Fatalf("readWinbindResponse() extra byte = 0x%02x, want 0x0a", resp[4008])
+	}
+	if err := <-fixtureErr; err != nil {
+		t.Fatalf("write response test fixture: %v", err)
 	}
 }
 

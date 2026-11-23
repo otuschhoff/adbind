@@ -25,7 +25,7 @@ func ValidateComputerName(name string) (string, error) {
 		return "", fmt.Errorf("%w of %d characters: %q; supply --computer-name without $ or explicit shortening rules", ErrComputerNameTooLong, MaxComputerNameLength, name)
 	}
 	for _, character := range []byte(name) {
-		if !(character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-' || character == '_') {
+		if !isDNSLabelByte(character) && character != '_' {
 			return "", errors.New("computer name permits only ASCII letters, digits, hyphens and underscores; supply a base name without DNS labels or $")
 		}
 	}
@@ -50,10 +50,14 @@ func validateHostname(hostname string) error {
 			return errors.New("local hostname contains an invalid DNS label")
 		}
 		for _, character := range []byte(strings.ToLower(label)) {
-			if !(character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-') {
+			if !isDNSLabelByte(character) {
 				return errors.New("local hostname contains unsupported DNS characters")
 			}
 		}
 	}
 	return nil
+}
+
+func isDNSLabelByte(character byte) bool {
+	return character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-'
 }

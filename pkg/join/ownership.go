@@ -244,7 +244,7 @@ func verifyProtectedComputerIdentity(ctx context.Context, opts *resolvedOptions,
 	return entry, nil
 }
 
-func stageCandidateKeytab(path string, body []byte) (candidate string, err error) {
+func stageCandidateKeytab(path string, body []byte) (_ string, err error) {
 	path, err = filepath.Abs(path)
 	if err != nil {
 		return "", fmt.Errorf("resolve candidate keytab destination: %w", err)

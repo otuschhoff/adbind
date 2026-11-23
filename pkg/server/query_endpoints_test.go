@@ -191,7 +191,10 @@ func TestQueryEndpointPreflightRefusesUnsafePaths(t *testing.T) {
 			case "small-budget":
 				endpoints[1].Limits.MaxBytes = 127
 			}
-			before, _ := os.Lstat(endpoints[1].Path)
+			before, err := os.Lstat(endpoints[1].Path)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("inspect fixture endpoint before preflight:", err)
+			}
 			if set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil {
 				if stopErr := set.Stop(); stopErr != nil {
 					t.Error(stopErr)
@@ -396,17 +399,19 @@ func TestQueryEndpointActivationValidationAndOwnership(t *testing.T) {
 				endpoints = append(endpoints, second)
 			}
 			set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, activated)
-			if variant == "valid" {
+			switch {
+			case variant == "valid":
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !set.Snapshot()[0].Activated {
-					t.Fatal("activation not reported")
-				}
+				status := set.Snapshot()
 				if stopEndpointsErr := set.Stop(); stopEndpointsErr != nil {
-					t.Fatal(stopEndpointsErr)
+					t.Error(stopEndpointsErr)
 				}
-			} else if err == nil {
+				if len(status) != 1 || !status[0].Activated {
+					t.Fatal("expected exactly one activated endpoint", status)
+				}
+			case err == nil:
 				if stopErr := set.Stop(); stopErr != nil {
 					t.Error(stopErr)
 				}

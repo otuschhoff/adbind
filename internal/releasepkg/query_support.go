@@ -185,7 +185,7 @@ func buildQuerySupport(root *os.Root) ([]byte, error) {
 		if referenceErr != nil {
 			return nil, referenceErr
 		}
-		if fmt.Sprintf("%x", sha256.Sum256(referenceBody)) != entry.SHA256 {
+		if digestHex(referenceBody) != entry.SHA256 {
 			return nil, fmt.Errorf("frozen query reference digest mismatch: %s", entry.ID)
 		}
 		binaries := make(map[string]string)

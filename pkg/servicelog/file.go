@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,10 +20,12 @@ import (
 )
 
 type member struct {
-	path    string
-	key     string
-	archive bool
+	path            string
+	key             string
+	archiveSequence uint64 // Zero denotes an active file.
 }
+
+func (m member) isArchive() bool { return m.archiveSequence != 0 }
 
 type cursor struct {
 	member
@@ -40,7 +43,8 @@ func family(ctx context.Context, path string) (_ []member, err error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, fmt.Errorf("%w: file family must be a canonical absolute path", ErrUnsafe)
 	}
-	dir, err := openRead(filepath.Dir(path), true)
+	dirPath := filepath.Dir(path)
+	dir, err := openRead(dirPath, true)
 	if err != nil {
 		return nil, err
 	}
@@ -59,29 +63,11 @@ func family(ctx context.Context, path string) (_ []member, err error) {
 		}
 		for _, entry := range entries {
 			name := entry.Name()
-			m := member{path: filepath.Join(filepath.Dir(path), name)}
-			switch {
-			case name == base:
-				m.key = "b:" + name
-			case strings.HasPrefix(name, base+"."):
-				number := strings.TrimSuffix(strings.TrimPrefix(name, base+"."), ".gz")
-				n, parseErr := strconv.ParseUint(number, 10, 64)
-				if parseErr != nil || n == 0 || fmt.Sprintf("%020d", n) != number {
-					continue
-				}
-				m.key, m.archive = "a:"+number, true
-			case strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ext):
-				stamp := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ext)
-				if len(stamp) != 15 {
-					continue
-				}
-				if _, err := time.Parse("20060102-150405", stamp); err != nil {
-					continue
-				}
-				m.key = "c:" + stamp
-			default:
+			m, ok := classifyMember(name, base, prefix, ext)
+			if !ok {
 				continue
 			}
+			m.path = filepath.Join(dirPath, name)
 			// A crash can leave both representations; gzip publication occurs
 			// only after the complete source has been synced and compressed.
 			old, exists := files[m.key]
@@ -105,6 +91,33 @@ func family(ctx context.Context, path string) (_ []member, err error) {
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].key < result[j].key })
 	return result, nil
+}
+
+func classifyMember(name, base, timestampPrefix, ext string) (member, bool) {
+	if name == base {
+		return member{key: "b:" + name}, true
+	}
+	if suffix, ok := strings.CutPrefix(name, base+"."); ok {
+		number := strings.TrimSuffix(suffix, ".gz")
+		n, err := strconv.ParseUint(number, 10, 64)
+		if err != nil || n == 0 || fmt.Sprintf("%020d", n) != number {
+			return member{}, false
+		}
+		return member{key: "a:" + number, archiveSequence: n}, true
+	}
+	stamp, ok := strings.CutPrefix(name, timestampPrefix)
+	if !ok || !strings.HasSuffix(name, ext) {
+		return member{}, false
+	}
+	stamp = strings.TrimSuffix(stamp, ext)
+	const timestampLayout = "20060102-150405"
+	if len(stamp) != len(timestampLayout) {
+		return member{}, false
+	}
+	if _, err := time.Parse(timestampLayout, stamp); err != nil {
+		return member{}, false
+	}
+	return member{key: "c:" + stamp}, true
 }
 
 type contextReader struct {
@@ -153,8 +166,8 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 	exact := -1
 	for i, old := range previous {
 		same := os.SameFile(old.info, info)
-		sameMember := old.key == m.key && (old.archive || same)
-		renamedActive := !old.archive && !compressed && same
+		sameMember := old.key == m.key && (old.isArchive() || same)
+		renamedActive := !old.isArchive() && !compressed && same
 		if !sameMember && !renamedActive {
 			continue
 		}
@@ -183,7 +196,7 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 	for {
 		line, readErr := reader.ReadSlice('\n')
 		if errors.Is(readErr, io.EOF) {
-			if len(line) > 0 && (m.archive || !f.opts.Follow) {
+			if len(line) > 0 && (m.isArchive() || !f.opts.Follow) {
 				return c, matched, nil, fmt.Errorf("%w: incomplete final record", ErrCorrupt)
 			}
 			break
@@ -218,7 +231,7 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 		}
 		if matched < 0 {
 			for i, old := range previous {
-				if (exact < 0 && !old.archive || i == exact) && old.bytes == c.bytes && old.digest == c.digest {
+				if (exact < 0 && !old.isArchive() || i == exact) && old.bytes == c.bytes && old.digest == c.digest {
 					if matched >= 0 {
 						return c, matched, nil, fmt.Errorf("%w: ambiguous identical file prefixes", ErrGap)
 					}
@@ -258,43 +271,45 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 	return c, matched, pending, nil
 }
 
+func checkArchiveContinuity(files []member, previous []cursor) error {
+	var priorSequence, currentSequence uint64
+	for _, old := range previous {
+		priorSequence = max(priorSequence, old.archiveSequence)
+	}
+	sequences := make(map[uint64]bool)
+	for _, m := range files {
+		if !m.isArchive() {
+			continue
+		}
+		currentSequence = max(currentSequence, m.archiveSequence)
+		sequences[m.archiveSequence] = true
+	}
+	if currentSequence < priorSequence {
+		return fmt.Errorf("%w: archive sequence reset", ErrGap)
+	}
+	// Check boundedly: a huge sequence jump must not create a huge loop.
+	if currentSequence-priorSequence > MaxFiles {
+		return fmt.Errorf("%w: archive retention overtook follow", ErrGap)
+	}
+	for n := priorSequence; n < currentSequence; {
+		n++
+		if !sequences[n] {
+			return fmt.Errorf("%w: archive sequence %d was lost", ErrGap, n)
+		}
+	}
+	return nil
+}
+
 func snapshot(ctx context.Context, path string, f filter, previous []cursor, initial bool) ([]cursor, *tail, error) {
 	files, err := family(ctx, path)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !initial {
-		var priorSequence, currentSequence uint64
-		sequences := make(map[uint64]bool)
-		for _, old := range previous {
-			if old.archive {
-				n, _ := strconv.ParseUint(strings.TrimPrefix(old.key, "a:"), 10, 64)
-				priorSequence = max(priorSequence, n)
-			}
-		}
-		for _, m := range files {
-			if m.archive {
-				n, _ := strconv.ParseUint(strings.TrimPrefix(m.key, "a:"), 10, 64)
-				currentSequence = max(currentSequence, n)
-				sequences[n] = true
-			}
-		}
-		if currentSequence < priorSequence {
-			return nil, nil, fmt.Errorf("%w: archive sequence reset", ErrGap)
-		}
-		// Check boundedly: a huge sequence jump must not create a huge loop.
-		if currentSequence-priorSequence > MaxFiles {
-			return nil, nil, fmt.Errorf("%w: archive retention overtook follow", ErrGap)
-		}
-		for n := priorSequence; n < currentSequence; {
-			n++
-			if !sequences[n] {
-				return nil, nil, fmt.Errorf("%w: archive sequence %d was lost", ErrGap, n)
-			}
-		}
-	}
 	history := &tail{lines: f.opts.Lines}
 	if !initial {
+		if continuityErr := checkArchiveContinuity(files, previous); continuityErr != nil {
+			return nil, nil, continuityErr
+		}
 		history.lines = MaxTailBytes
 		history.strict = true
 	}
@@ -324,7 +339,7 @@ func snapshot(ctx context.Context, path string, f filter, previous []cursor, ini
 		}
 	}
 	for i, old := range previous {
-		if !seen[i] && !old.archive && old.bytes != 0 {
+		if !seen[i] && !old.isArchive() && old.bytes != 0 {
 			return nil, nil, fmt.Errorf("%w: previous active file disappeared before it could be reconciled", ErrGap)
 		}
 	}
@@ -332,13 +347,8 @@ func snapshot(ctx context.Context, path string, f filter, previous []cursor, ini
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(after) != len(files) {
+	if !slices.Equal(after, files) {
 		return nil, nil, errSnapshotChanged
-	}
-	for i := range files {
-		if after[i] != files[i] {
-			return nil, nil, errSnapshotChanged
-		}
 	}
 	return next, history, nil
 }

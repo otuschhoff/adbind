@@ -181,32 +181,32 @@ func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error
 			return nil, dbusError("InvalidArgs", "invalid InfoPipe account ID")
 		}
 		return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
-			if obj.kind == "Users" {
-				if method == "FindByName" {
-					u, err := service.UserByName(ctx, name)
-					if err != nil {
-						return nil, fmt.Errorf("find InfoPipe user by name: %w", err)
-					}
-					return []any{userPath(u.Domain, u.UID)}, nil
+			switch {
+			case obj.kind == "Users" && method == "FindByName":
+				u, err := service.UserByName(ctx, name)
+				if err != nil {
+					return nil, fmt.Errorf("find InfoPipe user by name: %w", err)
 				}
+				return []any{userPath(u.Domain, u.UID)}, nil
+			case obj.kind == "Users":
 				u, err := service.UserByUID(ctx, id)
 				if err != nil {
 					return nil, fmt.Errorf("find InfoPipe user by UID: %w", err)
 				}
 				return []any{userPath(u.Domain, u.UID)}, nil
-			}
-			if method == "FindByName" {
+			case method == "FindByName":
 				g, err := service.GroupIdentityByName(ctx, name)
 				if err != nil {
 					return nil, fmt.Errorf("find InfoPipe group by name: %w", err)
 				}
 				return []any{groupPath(g.Domain, g.GID)}, nil
+			default:
+				g, err := service.GroupIdentityByGID(ctx, id)
+				if err != nil {
+					return nil, fmt.Errorf("find InfoPipe group by GID: %w", err)
+				}
+				return []any{groupPath(g.Domain, g.GID)}, nil
 			}
-			g, err := service.GroupIdentityByGID(ctx, id)
-			if err != nil {
-				return nil, fmt.Errorf("find InfoPipe group by GID: %w", err)
-			}
-			return []any{groupPath(g.Domain, g.GID)}, nil
 		})
 	default:
 		return nil, dbusError("UnknownMethod", "method is outside the public InfoPipe allowlist")
