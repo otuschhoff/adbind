@@ -112,18 +112,30 @@ func (c *Client) confirmDirectory(entry *ldap.Entry) error {
 	if err != nil || !base.AncestorOfFold(dn) {
 		return fail()
 	}
+	sid, guid, ok := confirmedMachineIDs(entry, c.identity.Computer)
+	if !ok {
+		return fail()
+	}
+	if c.objectSID != "" && (c.objectSID != sid || c.objectGUID != guid) {
+		return fail()
+	}
+	c.objectSID, c.objectGUID = sid, guid
+	return nil
+}
+
+func confirmedMachineIDs(entry *ldap.Entry, computerName string) (string, string, bool) {
 	accounts := entry.GetEqualFoldAttributeValues("sAMAccountName")
 	uac := entry.GetEqualFoldAttributeValues("userAccountControl")
 	guids := entry.GetEqualFoldRawAttributeValues("objectGUID")
 	sids := entry.GetEqualFoldRawAttributeValues("objectSid")
-	if len(accounts) != 1 || !strings.EqualFold(accounts[0], c.identity.Computer+"$") || len(uac) != 1 || len(uac[0]) > 10 ||
+	if len(accounts) != 1 || !strings.EqualFold(accounts[0], computerName+"$") || len(uac) != 1 || len(uac[0]) > 10 ||
 		len(guids) != 1 || len(guids[0]) != 16 || bytes.Equal(guids[0], make([]byte, 16)) || len(sids) != 1 || len(sids[0]) != 28 {
-		return fail()
+		return "", "", false
 	}
 	flags, err := strconv.ParseUint(uac[0], 10, 32)
 	trust := flags & (0x1000 | 0x2000)
 	if err != nil || flags&2 != 0 || (trust != 0x1000 && trust != 0x2000) || flags&0x200 != 0 {
-		return fail()
+		return "", "", false
 	}
 	computer := false
 	for _, class := range entry.GetEqualFoldAttributeValues("objectClass") {
@@ -131,14 +143,9 @@ func (c *Client) confirmDirectory(entry *ldap.Entry) error {
 	}
 	sid := ldapattr.ExtractSID(string(sids[0]))
 	if !computer || !strings.HasPrefix(sid, "S-1-5-21-") {
-		return fail()
+		return "", "", false
 	}
-	guid := hex.EncodeToString(guids[0])
-	if c.objectSID != "" && (c.objectSID != sid || c.objectGUID != guid) {
-		return fail()
-	}
-	c.objectSID, c.objectGUID = sid, guid
-	return nil
+	return sid, hex.EncodeToString(guids[0]), true
 }
 
 func validateIdentityAttributes(entry *ldap.Entry) error {

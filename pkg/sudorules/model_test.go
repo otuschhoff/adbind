@@ -18,11 +18,16 @@ func TestSudoProjectionDetachesPreservesPolicyAndOrdersRules(t *testing.T) {
 	a.Attributes = append(a.Attributes, Attribute{Name: "SUDOORDER", Values: []string{"42"}}, Attribute{Name: "sudoOption", Values: []string{"!authenticate", "env_keep+=EXAMPLE"}})
 	b.Attributes = append(b.Attributes, Attribute{Name: "sudoOrder", Values: []string{"1"}})
 	records, err := Validate([]Rule{b, a})
-	if err != nil || records[0].Name != "a" || records[0].Values("cn")[0] != "a" || records[0].Values("sudoOrder")[0] != "42" {
+	if err != nil || len(records) != 2 {
+		t.Fatal(records, err)
+	}
+	if records[0].Name != "a" || !reflect.DeepEqual(records[0].Values("cn"), []string{"a"}) ||
+		!reflect.DeepEqual(records[0].Values("sudoOrder"), []string{"42"}) {
 		t.Fatal(records, err)
 	}
 	a.Attributes[0].Values[0] = "changed"
-	if records[0].Values("sudoUser")[0] != "alice" || !reflect.DeepEqual(records[0].Values("sudoCommand"), []string{"/usr/bin/id", "!/usr/bin/id --unsafe"}) {
+	if !reflect.DeepEqual(records[0].Values("sudoUser"), []string{"alice", "!bob"}) ||
+		!reflect.DeepEqual(records[0].Values("sudoCommand"), []string{"/usr/bin/id", "!/usr/bin/id --unsafe"}) {
 		t.Fatal("policy reordered or source memory retained", records)
 	}
 	for _, record := range records {

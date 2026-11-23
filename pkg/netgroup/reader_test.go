@@ -62,7 +62,13 @@ func sourceRecord(name string, id byte, triples, members []string) *ldap.Entry {
 }
 
 func terminal(entries ...*ldap.Entry) *ldap.SearchResult {
-	return &ldap.SearchResult{Entries: entries, Controls: []ldap.Control{ldap.NewControlPaging(PageSize)}}
+	return &ldap.SearchResult{Entries: entries, Controls: []ldap.Control{pagingWithCookie(nil)}}
+}
+
+func pagingWithCookie(cookie []byte) *ldap.ControlPaging {
+	control := ldap.NewControlPaging(PageSize)
+	control.Cookie = cookie
+	return control
 }
 
 func TestProtectedReadRequiresCompleteStableInventories(t *testing.T) {
@@ -102,7 +108,7 @@ func TestReadRejectsIncompleteCorruptAndRetiredSources(t *testing.T) {
 		"cycle", "retired", "unstable", "bytes", "nil-entry", "nil-attribute",
 	} {
 		t.Run(mode, func(t *testing.T) {
-			iteration := 0
+			var iteration byte
 			session := &fixtureSession{}
 			session.search = func(_ *ldap.SearchRequest) (*ldap.SearchResult, error) {
 				iteration++
@@ -121,13 +127,13 @@ func TestReadRejectsIncompleteCorruptAndRetiredSources(t *testing.T) {
 					result.Controls = nil
 				case "stalled":
 					result.Entries = nil
-					result.Controls[0].(*ldap.ControlPaging).Cookie = []byte("pending")
+					result.Controls = []ldap.Control{pagingWithCookie([]byte("pending"))}
 				case "repeated":
-					entry = sourceRecord(fmt.Sprintf("root%d", iteration), byte(iteration), nil, nil)
+					entry = sourceRecord(fmt.Sprintf("root%d", iteration), iteration, nil, nil)
 					result.Entries = []*ldap.Entry{entry}
-					result.Controls[0].(*ldap.ControlPaging).Cookie = []byte("same-cookie")
+					result.Controls = []ldap.Control{pagingWithCookie([]byte("same-cookie"))}
 				case "oversized-cookie":
-					result.Controls[0].(*ldap.ControlPaging).Cookie = make([]byte, 4097)
+					result.Controls = []ldap.Control{pagingWithCookie(make([]byte, 4097))}
 				case "wrong-class":
 					entry.GetAttributeValues("objectClass")[1] = "user"
 				case "missing-cn":
@@ -216,7 +222,7 @@ func TestSourceEntriesStayWithinExactDomainAuthority(t *testing.T) {
 		}
 		entry := sourceRecord("root", 1, []string{"(,,)"}, nil)
 		entry.DN = test.entry
-		records, err := parseEntries([]*ldap.Entry{entry}, base)
+		records, err := parseEntries([]*ldap.Entry{entry}, base, sourceProfile())
 		if test.valid {
 			if err != nil || len(records) != 1 {
 				t.Fatal("owned source rejected", test, records, err)

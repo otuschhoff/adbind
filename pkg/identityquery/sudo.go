@@ -44,44 +44,7 @@ func (s *Service) SudoRules(ctx context.Context, name string, uid uint32, defaul
 		}
 	}
 	records, err := execute(ctx, s, func(view session) ([]sudorules.Rule, error) {
-		user, owner, userErr := s.userName(view, name)
-		if userErr != nil {
-			return nil, userErr
-		}
-		if user.UID != uid {
-			return nil, failure(Denied, errors.New("sudo invoking UID does not match the named directory identity"))
-		}
-		scope := s.scopes[owner]
-		check, checkpointErr := scope.DatabaseCheckpoint(ctx)
-		if checkpointErr != nil {
-			return nil, sudoFailure(checkpointErr)
-		}
-		if check == nil {
-			return nil, failure(Unavailable, errors.New("sudo source checkpoint unavailable"))
-		}
-		records, rulesErr := scope.Sudo(ctx)
-		if rulesErr != nil {
-			return nil, sudoFailure(rulesErr)
-		}
-		records, rulesErr = sudorules.Validate(records)
-		if rulesErr != nil {
-			return nil, sudoFailure(rulesErr)
-		}
-		names := []string{user.Username, name}
-		for _, alias := range append([]string{scope.DNSName}, scope.Aliases...) {
-			names = append(names, alias+"\\"+user.Username, user.Username+"@"+alias)
-		}
-		records = sudorules.Candidates(records, names, uid, defaults, time.Now())
-		if checkErr := check(ctx); checkErr != nil {
-			return nil, sudoFailure(checkErr)
-		}
-		if contextErr := ctx.Err(); contextErr != nil {
-			return nil, classified(contextErr)
-		}
-		if s.lifetime.Err() != nil {
-			return nil, failure(Busy, errors.New("sudo generation retired before publication"))
-		}
-		return records, nil
+		return s.readSudoCandidates(ctx, view, name, uid, defaults)
 	})
 	if err != nil && CodeOf(err) != NotFound {
 		return nil, err
@@ -93,4 +56,51 @@ func (s *Service) SudoRules(ctx context.Context, name string, uid uint32, defaul
 		return nil, failure(Busy, errors.New("sudo generation retired during final identity fence"))
 	}
 	return records, err
+}
+
+func (s *Service) readSudoCandidates(
+	ctx context.Context,
+	view session,
+	name string,
+	uid uint32,
+	defaults bool,
+) ([]sudorules.Rule, error) {
+	user, owner, err := s.userName(view, name)
+	if err != nil {
+		return nil, err
+	}
+	if user.UID != uid {
+		return nil, failure(Denied, errors.New("sudo invoking UID does not match the named directory identity"))
+	}
+	scope := s.scopes[owner]
+	check, err := scope.DatabaseCheckpoint(ctx)
+	if err != nil {
+		return nil, sudoFailure(err)
+	}
+	if check == nil {
+		return nil, failure(Unavailable, errors.New("sudo source checkpoint unavailable"))
+	}
+	records, err := scope.Sudo(ctx)
+	if err != nil {
+		return nil, sudoFailure(err)
+	}
+	records, err = sudorules.Validate(records)
+	if err != nil {
+		return nil, sudoFailure(err)
+	}
+	names := []string{user.Username, name}
+	for _, alias := range append([]string{scope.DNSName}, scope.Aliases...) {
+		names = append(names, alias+"\\"+user.Username, user.Username+"@"+alias)
+	}
+	records = sudorules.Candidates(records, names, uid, defaults, time.Now())
+	if err := check(ctx); err != nil {
+		return nil, sudoFailure(err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, classified(err)
+	}
+	if s.lifetime.Err() != nil {
+		return nil, failure(Busy, errors.New("sudo generation retired before publication"))
+	}
+	return records, nil
 }

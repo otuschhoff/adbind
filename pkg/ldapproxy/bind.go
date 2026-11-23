@@ -64,48 +64,56 @@ func (c *connection) passwordBind(id int32, name string, password []byte) bool {
 				c.work.Release(userSessionCredit)
 			}
 		}()
-		c.writeMu.Lock()
-		defer c.writeMu.Unlock()
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.ops[id] != op || ctx.Err() == context.Canceled {
-			if decision.user != nil {
-				decision.user.close()
-			}
-			return
-		}
-		delete(c.ops, id)
-		if decision.user != nil && !b.credentialStillValid(decision.user) {
-			decision.user.close()
-			decision.user = nil
-			decision.code = 52
-		}
-		diagnostic := ""
-		switch decision.code {
-		case 49:
-			diagnostic = "credentials not confirmed"
-		case 51:
-			diagnostic = "authentication admission limit exceeded"
-		case 52:
-			diagnostic = "protected authentication unavailable"
-		}
-		if !c.writeLocked(result(id, 0x61, decision.code, diagnostic, "")) {
-			if decision.user != nil {
-				decision.user.close()
-			}
-			return
-		}
-		c.user = decision.user
-		if decision.user != nil && !decision.user.cached {
-			c.forceLive = false
-		}
-		// A Bind can take longer than the ordinary five-second request budget;
-		// subsequent idle reads return to the listener's ordinary deadline.
-		if err := c.conn.SetReadDeadline(time.Now().Add(c.work.Limits.IOTimeout)); err != nil {
-			if closeErr := c.raw.Close(); closeErr != nil {
-				logging.Warnf("Failed to close LDAP connection after deadline failure")
-			}
-		}
+		c.finishPasswordBind(ctx, id, op, decision, b)
 	}()
 	return true
+}
+
+func (c *connection) finishPasswordBind(ctx context.Context, id int32, op *operation, decision bindDecision, b *Backend) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ops[id] != op || ctx.Err() == context.Canceled {
+		if decision.user != nil {
+			decision.user.close()
+		}
+		return
+	}
+	delete(c.ops, id)
+	if decision.user != nil && !b.credentialStillValid(decision.user) {
+		decision.user.close()
+		decision.user = nil
+		decision.code = 52
+	}
+	if !c.writeLocked(result(id, 0x61, decision.code, bindDiagnostic(decision.code), "")) {
+		if decision.user != nil {
+			decision.user.close()
+		}
+		return
+	}
+	c.user = decision.user
+	if decision.user != nil && !decision.user.cached {
+		c.forceLive = false
+	}
+	// A Bind can take longer than the ordinary five-second request budget;
+	// subsequent idle reads return to the listener's ordinary deadline.
+	if err := c.conn.SetReadDeadline(time.Now().Add(c.work.Limits.IOTimeout)); err != nil {
+		if closeErr := c.raw.Close(); closeErr != nil {
+			logging.Warnf("Failed to close LDAP connection after deadline failure")
+		}
+	}
+}
+
+func bindDiagnostic(code uint16) string {
+	switch code {
+	case 49:
+		return "credentials not confirmed"
+	case 51:
+		return "authentication admission limit exceeded"
+	case 52:
+		return "protected authentication unavailable"
+	default:
+		return ""
+	}
 }

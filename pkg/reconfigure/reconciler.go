@@ -210,21 +210,8 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	if snapshot.Config == nil {
 		return errors.New("source returned no configuration")
 	}
-	if manager.proxy {
-		profile := config.WindowsProxyProfile
-		if manager.linux {
-			profile = config.LinuxWinbindProfile
-		}
-		if snapshot.Config.Profile() != profile {
-			return config.ErrRuntimeUnsupported
-		}
-	} else {
-		if snapshot.Config.Profile() == config.WindowsProxyProfile {
-			return config.ErrRuntimeUnsupported
-		}
-		if runtimeErr := snapshot.Config.RequireLegacyRuntime(); runtimeErr != nil {
-			return fmt.Errorf("validate legacy reload runtime: %w", runtimeErr)
-		}
+	if profileErr := manager.validateReloadProfile(snapshot.Config); profileErr != nil {
+		return profileErr
 	}
 	manager.mu.Lock()
 	current := manager.current
@@ -248,11 +235,8 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		if !force && current.snapshot.Fingerprint == snapshot.Fingerprint {
 			return nil
 		}
-		if validationErr := current.snapshot.Config.ValidateReload(snapshot.Config); validationErr != nil {
-			return fmt.Errorf("validate configuration changes: %w", validationErr)
-		}
-		if current.snapshot.RestartFingerprint != snapshot.RestartFingerprint {
-			return errors.New("restart required for listener identity or logging TLS input changes")
+		if validationErr := validateReplacement(current.snapshot, snapshot); validationErr != nil {
+			return validationErr
 		}
 	} else if validationErr := snapshot.Config.Validate(); validationErr != nil {
 		return fmt.Errorf("validate initial configuration: %w", validationErr)
@@ -286,22 +270,8 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	if manager.linux && snapshot.Config.ReadOnlyQueriesEnabled() && candidate.Ready != nil && candidate.Ready() && candidate.Queries == nil {
 		return errors.New("factory returned no read-only identity query provider")
 	}
-	if !manager.proxy && candidate.Handler == nil {
-		return errors.New("factory returned no request handler")
-	}
-	if manager.proxy {
-		settings, settingsErr := snapshot.Config.EffectiveProxySettings()
-		if settingsErr != nil {
-			return fmt.Errorf("validate prepared proxy generation settings: %w", settingsErr)
-		}
-		winbind := manager.linux && snapshot.Config.WinbindEnabled()
-		if (candidate.Handler != nil) != winbind || candidate.ProxyHealth == nil || candidate.Retire == nil ||
-			manager.linux && candidate.Ready == nil ||
-			settings.DNS.Enabled && candidate.ForwardDNS == nil ||
-			settings.Kerberos.Enabled && candidate.ForwardKRB == nil ||
-			settings.LDAP.Enabled && candidate.LDAP == nil {
-			return errors.New("factory returned an incomplete proxy generation")
-		}
+	if validationErr := manager.validatePreparedCandidate(snapshot.Config, candidate); validationErr != nil {
+		return validationErr
 	}
 	latest, err := source(ctx)
 	if err != nil {
@@ -357,6 +327,58 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	manager.mu.Unlock()
 	if closePrevious != nil {
 		manager.retire(closePrevious)
+	}
+	return nil
+}
+
+func (manager *Manager) validateReloadProfile(cfg *config.Config) error {
+	if manager.proxy {
+		profile := config.WindowsProxyProfile
+		if manager.linux {
+			profile = config.LinuxWinbindProfile
+		}
+		if cfg.Profile() != profile {
+			return config.ErrRuntimeUnsupported
+		}
+		return nil
+	}
+	if cfg.Profile() == config.WindowsProxyProfile {
+		return config.ErrRuntimeUnsupported
+	}
+	if err := cfg.RequireLegacyRuntime(); err != nil {
+		return fmt.Errorf("validate legacy reload runtime: %w", err)
+	}
+	return nil
+}
+
+func validateReplacement(current, next Snapshot) error {
+	if err := current.Config.ValidateReload(next.Config); err != nil {
+		return fmt.Errorf("validate configuration changes: %w", err)
+	}
+	if current.RestartFingerprint != next.RestartFingerprint {
+		return errors.New("restart required for listener identity or logging TLS input changes")
+	}
+	return nil
+}
+
+func (manager *Manager) validatePreparedCandidate(cfg *config.Config, candidate Candidate) error {
+	if !manager.proxy {
+		if candidate.Handler == nil {
+			return errors.New("factory returned no request handler")
+		}
+		return nil
+	}
+	settings, err := cfg.EffectiveProxySettings()
+	if err != nil {
+		return fmt.Errorf("validate prepared proxy generation settings: %w", err)
+	}
+	winbind := manager.linux && cfg.WinbindEnabled()
+	if (candidate.Handler != nil) != winbind || candidate.ProxyHealth == nil || candidate.Retire == nil ||
+		manager.linux && candidate.Ready == nil ||
+		settings.DNS.Enabled && candidate.ForwardDNS == nil ||
+		settings.Kerberos.Enabled && candidate.ForwardKRB == nil ||
+		settings.LDAP.Enabled && candidate.LDAP == nil {
+		return errors.New("factory returned an incomplete proxy generation")
 	}
 	return nil
 }
@@ -467,8 +489,10 @@ func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error
 }
 
 // ForwardDNS routes a DNS payload through the current validated generation.
-func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) (response []byte, err error) {
+func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) ([]byte, error) {
 	started := time.Now()
+	var response []byte
+	var err error
 	defer func() { stats.ObserveRequest("dns", time.Since(started), err, len(response) == 0) }()
 	entry, release, err := manager.acquire(ctx)
 	if err != nil {
@@ -476,14 +500,18 @@ func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) (respons
 	}
 	defer release()
 	if entry.candidate.ForwardDNS == nil {
-		return nil, errors.New("validated DNS forwarding unavailable")
+		err = errors.New("validated DNS forwarding unavailable")
+		return nil, err
 	}
-	return entry.candidate.ForwardDNS(ctx, payload)
+	response, err = entry.candidate.ForwardDNS(ctx, payload)
+	return response, err
 }
 
 // ForwardKRB routes a Kerberos payload through the current validated generation.
-func (manager *Manager) ForwardKRB(ctx context.Context, payload []byte, transport string) (response []byte, dc, realm string, err error) {
+func (manager *Manager) ForwardKRB(ctx context.Context, payload []byte, transport string) ([]byte, string, string, error) {
 	started := time.Now()
+	var response []byte
+	var err error
 	defer func() { stats.ObserveRequest("kerberos", time.Since(started), err, len(response) == 0) }()
 	entry, release, err := manager.acquire(ctx)
 	if err != nil {
@@ -491,9 +519,12 @@ func (manager *Manager) ForwardKRB(ctx context.Context, payload []byte, transpor
 	}
 	defer release()
 	if entry.candidate.ForwardKRB == nil {
-		return nil, "", "", errors.New("validated Kerberos forwarding unavailable")
+		err = errors.New("validated Kerberos forwarding unavailable")
+		return nil, "", "", err
 	}
-	return entry.candidate.ForwardKRB(ctx, payload, transport)
+	var dc, realm string
+	response, dc, realm, err = entry.candidate.ForwardKRB(ctx, payload, transport)
+	return response, dc, realm, err
 }
 
 // Close stops publication and waits for retired generations to drain.

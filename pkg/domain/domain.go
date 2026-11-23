@@ -556,23 +556,7 @@ func (d *Domain) startLDAPPool(cfg Config) error {
 		}
 	})
 	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-d.stopCh:
-				return
-			case <-d.poolWake:
-				d.recoverLDAPContext(d.lifecycleCtx)
-			case <-ticker.C:
-				if d.ldapRecoveryNeeded() {
-					d.recoverLDAPContext(d.lifecycleCtx)
-				}
-			}
-		}
-	}()
+	go d.runLDAPPoolRecovery()
 	// Connect to already-known LDAP DCs.
 	dcs, _ := d.GetLdapDCs()
 	for _, dc := range dcs {
@@ -590,6 +574,24 @@ func (d *Domain) startLDAPPool(cfg Config) error {
 		d.connectLDAPDC(cfg, toAdDC(*dc, ""))
 	})
 	return nil
+}
+
+func (d *Domain) runLDAPPoolRecovery() {
+	defer d.wg.Done()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-d.stopCh:
+			return
+		case <-d.poolWake:
+			d.recoverLDAPContext(d.lifecycleCtx)
+		case <-ticker.C:
+			if d.ldapRecoveryNeeded() {
+				d.recoverLDAPContext(d.lifecycleCtx)
+			}
+		}
+	}
 }
 
 func (d *Domain) startCacheRefresh(interval time.Duration) error {

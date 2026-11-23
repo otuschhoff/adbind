@@ -32,7 +32,7 @@ func TestLDAPConflictRecoveryKeepsDNSAndKerberosReady(t *testing.T) {
 		}
 	})
 	cfg := plan(t, "127.0.0.1", 1053, 1088, "")
-	enableLDAP(cfg, occupied.Addr().(*net.TCPAddr).Port)
+	enableLDAP(cfg, socketPort(t, occupied.Addr()))
 	fwd := forwarders()
 	fwd.LDAPStateDirectory = filepath.Join(t.TempDir(), "private")
 	c := clock()

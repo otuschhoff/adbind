@@ -101,7 +101,7 @@ func await(t *testing.T, condition func() bool) {
 func TestCappedRetryIsolationLoggingAndRecovery(t *testing.T) {
 	clock := newClock()
 	var udpAttempts, tcpAttempts atomic.Int32
-	var recover atomic.Bool
+	var canRecover atomic.Bool
 	tcp, udp := &testBound{fail: make(chan error, 1)}, &testBound{fail: make(chan error, 1)}
 	var mu sync.Mutex
 	var events []Event
@@ -111,7 +111,7 @@ func TestCappedRetryIsolationLoggingAndRecovery(t *testing.T) {
 			return tcp, nil
 		}
 		n := udpAttempts.Add(1)
-		if recover.Load() {
+		if canRecover.Load() {
 			return udp, nil
 		}
 		code := syscall.EADDRINUSE
@@ -147,7 +147,7 @@ func TestCappedRetryIsolationLoggingAndRecovery(t *testing.T) {
 	if tcpAttempts.Load() != 1 || tcp.closes.Load() != 0 {
 		t.Fatal("working endpoint retried/closed")
 	}
-	recover.Store(true)
+	canRecover.Store(true)
 	timer.fire()
 	await(t, func() bool { return s.Snapshot().Readiness == "ready" })
 	if clock.active.Load() != 0 {

@@ -31,8 +31,9 @@ func Read(ctx context.Context, session Session, baseDN, name string) ([]Triple, 
 		return nil, invalid("netgroup base_dn")
 	}
 	dc, identity := session.DC(), session.Identity()
-	records, err := directoryquery.Read(ctx, session, baseDN, sourceProfile, func(entry *ldap.Entry) (sourceEntry, error) {
-		records, parseErr := parseEntries([]*ldap.Entry{entry}, base)
+	profile := sourceProfile()
+	records, err := directoryquery.Read(ctx, session, baseDN, profile, func(entry *ldap.Entry) (sourceEntry, error) {
+		records, parseErr := parseEntries([]*ldap.Entry{entry}, base, profile)
 		if parseErr != nil {
 			return sourceEntry{}, parseErr
 		}
@@ -55,11 +56,11 @@ func Read(ctx context.Context, session Session, baseDN, name string) ([]Triple, 
 	return result, err
 }
 
-func parseEntries(entries []*ldap.Entry, base *ldap.DN) ([]sourceEntry, error) {
+func parseEntries(entries []*ldap.Entry, base *ldap.DN, profile directoryquery.Profile) ([]sourceEntry, error) {
 	result := make([]sourceEntry, 0, len(entries))
 	dns, guids := map[string]bool{}, map[string]bool{}
 	for _, entry := range entries {
-		id, err := directoryquery.ValidateEntry(entry, base, sourceProfile)
+		id, err := directoryquery.ValidateEntry(entry, base, profile)
 		if err != nil {
 			return nil, err
 		}

@@ -59,11 +59,8 @@ func inspectArtifacts(ctx context.Context, r Record, ownership bool, published *
 	if err := validateJournalRecord(r); err != nil {
 		return LocalStatus{}, err
 	}
-	if ownership && (r.Stage != Published || validateRecord(r) != nil) {
-		return LocalStatus{}, errors.New("ownership metadata must describe a proven published generation")
-	}
-	if published != nil && !matchesInspectedRecord(*published, r) {
-		return LocalStatus{}, errors.New("published ownership conflicts with the inspected operation")
+	if err := validateInspectedOwnership(r, ownership, published); err != nil {
+		return LocalStatus{}, err
 	}
 	v := LocalStatus{
 		SchemaVersion: SchemaVersion, Scope: "operation", Status: "local_evidence",
@@ -95,6 +92,16 @@ func inspectArtifacts(ctx context.Context, r Record, ownership bool, published *
 		return v, ErrRecoveryRequired
 	}
 	return v, nil
+}
+
+func validateInspectedOwnership(r Record, ownership bool, published *Record) error {
+	if ownership && (r.Stage != Published || validateRecord(r) != nil) {
+		return errors.New("ownership metadata must describe a proven published generation")
+	}
+	if published != nil && !matchesInspectedRecord(*published, r) {
+		return errors.New("published ownership conflicts with the inspected operation")
+	}
+	return nil
 }
 
 func matchesInspectedRecord(published, r Record) bool {

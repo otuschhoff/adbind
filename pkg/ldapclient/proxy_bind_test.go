@@ -19,15 +19,16 @@ import (
 func TestProxyUserBindVerifiedTLSExactPasswordAndRetainedSearch(t *testing.T) {
 	var binds, searches atomic.Int32
 	server := ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
-		switch packet.Children[1].Tag {
-		case ldap.ApplicationBindRequest:
+		operation := packet.Children[1].Tag
+		if operation == ldap.ApplicationBindRequest {
 			_, password, err := ldaptest.BindPassword(packet)
 			if err != nil || string(password) != "  exact Fixture Password  " {
 				t.Error("password was trimmed or normalized")
 			}
 			binds.Add(1)
 			return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
-		case ldap.ApplicationSearchRequest:
+		}
+		if operation == ldap.ApplicationSearchRequest {
 			searches.Add(1)
 			return ldaptest.Search(packet, ldap.NewEntry("CN=user,DC=example,DC=test", map[string][]string{"cn": {"user"}}))
 		}

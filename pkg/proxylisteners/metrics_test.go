@@ -21,7 +21,11 @@ func TestLDAPMetricsUseRealBackendAggregatesAndOmitDisabledBackend(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer account.Close()
+	defer func() {
+		if closeErr := account.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	backend, err := ldapproxy.NewBackendWithCachePolicy(account, ldapcache.CurrentPolicy())
 	if err != nil {
 		t.Fatal(err)

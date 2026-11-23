@@ -68,8 +68,8 @@ func (r Rule) AccountedBytes() int {
 }
 
 // ValidText reports whether text is nonblank, bounded, trimmed UTF-8 without controls.
-func ValidText(text string, max int) bool {
-	return text != "" && len(text) <= max && utf8.ValidString(text) && strings.TrimSpace(text) == text && !strings.ContainsFunc(text, unicode.IsControl)
+func ValidText(text string, limit int) bool {
+	return text != "" && len(text) <= limit && utf8.ValidString(text) && strings.TrimSpace(text) == text && !strings.ContainsFunc(text, unicode.IsControl)
 }
 
 var attributeNames = [...]string{"cn", "sudoUser", "sudoHost", "sudoCommand", "sudoRunAs", "sudoOption", "sudoRunAsUser", "sudoRunAsGroup", "sudoNotBefore", "sudoNotAfter", "sudoOrder"}
@@ -240,20 +240,12 @@ func Candidates(records []Rule, names []string, uid uint32, defaults bool, now t
 		if len(before) > 0 && stamp < before[0] || len(after) > 0 && stamp > after[0] {
 			continue
 		}
-		include := defaults
-		for _, value := range record.Values("sudoUser") {
+		if defaults || slices.ContainsFunc(record.Values("sudoUser"), func(value string) bool {
 			if value == "ALL" || value == numeric || strings.ContainsAny(value, "%+!*?[") {
-				include = true
-				break
+				return true
 			}
-			for _, name := range names {
-				if strings.EqualFold(value, name) {
-					include = true
-					break
-				}
-			}
-		}
-		if include {
+			return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(value, name) })
+		}) {
 			result = append(result, record)
 		}
 	}

@@ -746,38 +746,21 @@ func (r *reportOutput) printCompareAttribute(name string, refVal string, targetV
 func highlightDiffValues(refVal string, targetVal string) (string, string) {
 	base := color.New(color.FgHiBlack)
 	diff := color.New(color.Bold, color.Underline, color.FgRed)
-	maxLen := len(refVal)
-	if len(targetVal) > maxLen {
-		maxLen = len(targetVal)
-	}
 
 	var refBuf strings.Builder
 	var targetBuf strings.Builder
-	for i := 0; i < maxLen; i++ {
-		var refCh byte
-		var targetCh byte
+	for i := range max(len(refVal), len(targetVal)) {
 		haveRef := i < len(refVal)
 		haveTarget := i < len(targetVal)
+		style := diff
+		if haveRef && haveTarget && refVal[i] == targetVal[i] {
+			style = base
+		}
 		if haveRef {
-			refCh = refVal[i]
+			refBuf.WriteString(style.Sprintf("%c", refVal[i]))
 		}
 		if haveTarget {
-			targetCh = targetVal[i]
-		}
-		same := haveRef && haveTarget && refCh == targetCh
-		if haveRef {
-			if same {
-				refBuf.WriteString(base.Sprintf("%c", refCh))
-			} else {
-				refBuf.WriteString(diff.Sprintf("%c", refCh))
-			}
-		}
-		if haveTarget {
-			if same {
-				targetBuf.WriteString(base.Sprintf("%c", targetCh))
-			} else {
-				targetBuf.WriteString(diff.Sprintf("%c", targetCh))
-			}
+			targetBuf.WriteString(style.Sprintf("%c", targetVal[i]))
 		}
 	}
 
@@ -819,26 +802,16 @@ func highlightPIDHexBytes(refData []byte, targetData []byte, limit int) (string,
 
 	var refBuf strings.Builder
 	var targetBuf strings.Builder
-	maxLen := len(ref)
-	if len(target) > maxLen {
-		maxLen = len(target)
-	}
-	for i := 0; i < maxLen; i++ {
+	for i := range max(len(ref), len(target)) {
+		style := base
+		if i >= 12 && i < 16 {
+			style = pidStyle
+		}
 		if i < len(ref) {
-			chunk := fmt.Sprintf("%02x", ref[i])
-			if i >= 12 && i < 16 {
-				refBuf.WriteString(pidStyle.Sprint(chunk))
-			} else {
-				refBuf.WriteString(base.Sprint(chunk))
-			}
+			refBuf.WriteString(style.Sprint(fmt.Sprintf("%02x", ref[i])))
 		}
 		if i < len(target) {
-			chunk := fmt.Sprintf("%02x", target[i])
-			if i >= 12 && i < 16 {
-				targetBuf.WriteString(pidStyle.Sprint(chunk))
-			} else {
-				targetBuf.WriteString(base.Sprint(chunk))
-			}
+			targetBuf.WriteString(style.Sprint(fmt.Sprintf("%02x", target[i])))
 		}
 	}
 	return refBuf.String(), targetBuf.String()
@@ -859,37 +832,18 @@ func highlightHexByteDiff(refData []byte, targetData []byte, limit int) (string,
 
 	var refBuf strings.Builder
 	var targetBuf strings.Builder
-	maxLen := len(ref)
-	if len(target) > maxLen {
-		maxLen = len(target)
-	}
-	for i := 0; i < maxLen; i++ {
-		var refByte byte
-		var targetByte byte
+	for i := range max(len(ref), len(target)) {
 		haveRef := i < len(ref)
 		haveTarget := i < len(target)
+		style := diff
+		if haveRef && haveTarget && ref[i] == target[i] {
+			style = base
+		}
 		if haveRef {
-			refByte = ref[i]
+			refBuf.WriteString(style.Sprint(fmt.Sprintf("%02x", ref[i])))
 		}
 		if haveTarget {
-			targetByte = target[i]
-		}
-		same := haveRef && haveTarget && refByte == targetByte
-		if haveRef {
-			chunk := fmt.Sprintf("%02x", refByte)
-			if same {
-				refBuf.WriteString(base.Sprint(chunk))
-			} else {
-				refBuf.WriteString(diff.Sprint(chunk))
-			}
-		}
-		if haveTarget {
-			chunk := fmt.Sprintf("%02x", targetByte)
-			if same {
-				targetBuf.WriteString(base.Sprint(chunk))
-			} else {
-				targetBuf.WriteString(diff.Sprint(chunk))
-			}
+			targetBuf.WriteString(style.Sprint(fmt.Sprintf("%02x", target[i])))
 		}
 	}
 	return refBuf.String(), targetBuf.String()

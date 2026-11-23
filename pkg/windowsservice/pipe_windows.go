@@ -69,19 +69,9 @@ func openPlatform(r *runtimeOwner) (io.Closer, error) {
 		return nil, fmt.Errorf("read control pipe process token user: %w", err)
 	}
 	owner := user.User.Sid.String()
-	readers := map[string]bool{owner: true}
-	descriptor := "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + owner + ")"
-	for _, raw := range r.opts.ReaderSIDs {
-		sid, parseSIDErr := windows.StringToSid(raw)
-		if parseSIDErr != nil || sid.String() != raw {
-			return nil, errors.New("control reader requires a canonical Windows SID")
-		}
-		if !readers[raw] {
-			// Grant data I/O, not GENERIC_WRITE (which includes permission
-			// to create additional server instances of a named pipe).
-			descriptor += "(A;;0x0012008b;;;" + raw + ")"
-			readers[raw] = true
-		}
+	descriptor, readers, err := pipeSecurity(owner, r.opts.ReaderSIDs)
+	if err != nil {
+		return nil, err
 	}
 	state, err := windowsplatform.OpenState(r.opts.StateDirectory)
 	if err != nil {
@@ -96,49 +86,73 @@ func openPlatform(r *runtimeOwner) (io.Closer, error) {
 	}
 	p := &pipeOwner{state: state, listener: listener, active: make(map[net.Conn]bool), done: make(chan struct{})}
 	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
-		for {
-			connection, err := listener.Accept()
-			if err != nil {
-				p.mu.Lock()
-				closed := p.closed
-				p.mu.Unlock()
-				if !closed {
-					r.diagnostic("control_accept_failed")
-					r.fail(errors.New("control listener failed"))
-				}
-				return
-			}
-			p.mu.Lock()
-			if p.closed || len(p.active) >= 16 {
-				p.mu.Unlock()
-				if err := connection.Close(); err != nil {
-					r.diagnostic("control_close_failed")
-				}
-				continue
-			}
-			p.active[connection] = true
-			p.wg.Add(1)
-			p.mu.Unlock()
-			go func() {
-				defer p.wg.Done()
-				defer func() {
-					p.mu.Lock()
-					delete(p.active, connection)
-					p.mu.Unlock()
-					if err := connection.Close(); err != nil {
-						r.diagnostic("control_close_failed")
-					}
-				}()
-				err := r.handle(connection, func(conn net.Conn) (subject, error) { return pipeSubject(conn, readers) })
-				if err != nil {
-					r.diagnostic("control_request_failed")
-				}
-			}()
-		}
-	}()
+	go p.accept(r, readers)
 	return p, nil
+}
+
+func pipeSecurity(owner string, readerSIDs []string) (string, map[string]bool, error) {
+	readers := map[string]bool{owner: true}
+	descriptor := "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + owner + ")"
+	for _, raw := range readerSIDs {
+		sid, err := windows.StringToSid(raw)
+		if err != nil || sid.String() != raw {
+			return "", nil, errors.New("control reader requires a canonical Windows SID")
+		}
+		if readers[raw] {
+			continue
+		}
+		// GENERIC_WRITE would allow creating additional server instances.
+		descriptor += "(A;;0x0012008b;;;" + raw + ")"
+		readers[raw] = true
+	}
+	return descriptor, readers, nil
+}
+
+func (p *pipeOwner) accept(r *runtimeOwner, readers map[string]bool) {
+	defer p.wg.Done()
+	for {
+		connection, err := p.listener.Accept()
+		if err != nil {
+			p.mu.Lock()
+			closed := p.closed
+			p.mu.Unlock()
+			if !closed {
+				r.diagnostic("control_accept_failed")
+				r.fail(errors.New("control listener failed"))
+			}
+			return
+		}
+		p.mu.Lock()
+		if p.closed || len(p.active) >= 16 {
+			p.mu.Unlock()
+			closePipeConnection(r, connection)
+			continue
+		}
+		p.active[connection] = true
+		p.wg.Add(1)
+		p.mu.Unlock()
+		go p.serve(r, connection, readers)
+	}
+}
+
+func (p *pipeOwner) serve(r *runtimeOwner, connection net.Conn, readers map[string]bool) {
+	defer p.wg.Done()
+	defer func() {
+		p.mu.Lock()
+		delete(p.active, connection)
+		p.mu.Unlock()
+		closePipeConnection(r, connection)
+	}()
+	resolve := func(conn net.Conn) (subject, error) { return pipeSubject(conn, readers) }
+	if err := r.handle(connection, resolve); err != nil {
+		r.diagnostic("control_request_failed")
+	}
+}
+
+func closePipeConnection(r *runtimeOwner, connection net.Conn) {
+	if err := connection.Close(); err != nil {
+		r.diagnostic("control_close_failed")
+	}
 }
 
 func pipeSubject(connection net.Conn, readers map[string]bool) (_ subject, err error) {
@@ -169,6 +183,10 @@ func pipeSubject(connection net.Conn, readers map[string]bool) (_ subject, err e
 		return subject{}, fmt.Errorf("open control client thread token: %w", openTokenErr)
 	}
 	defer func() { err = errors.Join(err, token.Close()) }()
+	return readPipeSubject(token, readers)
+}
+
+func readPipeSubject(token windows.Token, readers map[string]bool) (subject, error) {
 	user, err := token.GetTokenUser()
 	if err != nil {
 		return subject{}, fmt.Errorf("read control client token user: %w", err)
@@ -202,7 +220,7 @@ func pipeSubject(connection net.Conn, readers map[string]bool) (_ subject, err e
 
 // Call authenticates the server PID against a separately trusted SCM/process
 // observation before sending data. No unauthenticated pipe-name-only client.
-func Call(ctx context.Context, name string, expectedPID uint32, request Request) (response Response, err error) {
+func Call(ctx context.Context, name string, expectedPID uint32, request Request) (_ Response, err error) {
 	path, err := PipeName(name)
 	if err != nil || expectedPID == 0 {
 		return Response{}, errors.Join(errors.New("control call requires a valid name and trusted server PID"), err)
@@ -241,6 +259,7 @@ func Call(ctx context.Context, name string, expectedPID uint32, request Request)
 	if err := writeFrame(connection, request); err != nil {
 		return Response{}, err
 	}
+	var response Response
 	if err := readFrame(connection, &response); err != nil {
 		return Response{}, err
 	}

@@ -48,25 +48,35 @@ func openAnchoredPrivateInput(path string) (windows.Handle, error) {
 			share, windows.FILE_OPEN, options, 0, 0)
 		closeErr := windows.CloseHandle(parent)
 		if openErr != nil || closeErr != nil {
-			if openErr == nil {
-				closeErr = errors.Join(closeErr, windows.CloseHandle(handle))
-			}
-			if errors.Is(openErr, windows.STATUS_OBJECT_NAME_NOT_FOUND) || errors.Is(openErr, windows.STATUS_OBJECT_PATH_NOT_FOUND) {
-				openErr = os.ErrNotExist
-			}
-			return windows.InvalidHandle, errors.Join(openErr, closeErr)
+			return windows.InvalidHandle, privateInputOpenError(handle, openErr, closeErr)
 		}
 		if leaf {
-			var info windows.ByHandleFileInformation
-			if err := windows.GetFileInformationByHandle(handle, &info); err != nil || info.NumberOfLinks != 1 {
-				if err == nil {
-					err = errors.New("private input must have exactly one hard link")
-				}
-				return windows.InvalidHandle, errors.Join(err, windows.CloseHandle(handle))
-			}
-			return handle, nil
+			return checkPrivateInputLeaf(handle)
 		}
 		parent = handle
 	}
 	return windows.InvalidHandle, errors.Join(errors.New("private input requires a file component"), windows.CloseHandle(parent))
+}
+
+func privateInputOpenError(handle windows.Handle, openErr, closeErr error) error {
+	if openErr == nil {
+		closeErr = errors.Join(closeErr, windows.CloseHandle(handle))
+	}
+	if errors.Is(openErr, windows.STATUS_OBJECT_NAME_NOT_FOUND) || errors.Is(openErr, windows.STATUS_OBJECT_PATH_NOT_FOUND) {
+		openErr = os.ErrNotExist
+	}
+	return errors.Join(openErr, closeErr)
+}
+
+func checkPrivateInputLeaf(handle windows.Handle) (windows.Handle, error) {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return windows.InvalidHandle, errors.Join(err, windows.CloseHandle(handle))
+	}
+	if info.NumberOfLinks != 1 {
+		return windows.InvalidHandle, errors.Join(
+			errors.New("private input must have exactly one hard link"), windows.CloseHandle(handle),
+		)
+	}
+	return handle, nil
 }
