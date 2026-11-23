@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	core "github.com/otuschhoff/adbind/ad/compat/dns"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -87,7 +88,7 @@ func TestFailedWireInvalidationCannotResurrectAfterDiskRecovery(t *testing.T) {
 	}
 	cache := newWireCache(store)
 	name := dnsmessage.MustNewName("example.test.")
-	key := wireKey(name.String(), dnsmessage.TypeA)
+	key := core.Key(name.String(), dnsmessage.TypeA)
 	message := &dnsmessage.Message{
 		Header:    dnsmessage.Header{Response: true},
 		Questions: []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
@@ -134,7 +135,7 @@ func TestWireCorruptDiskReadIsObservable(t *testing.T) {
 			t.Errorf("close: %v", err)
 		}
 	}()
-	key := wireKey("example.test", dnsmessage.TypeA)
+	key := core.Key("example.test", dnsmessage.TypeA)
 	for _, value := range []any{"invalid JSON shape", wireEntry{Version: 1, Packet: []byte{1}, StoredAt: time.Now(), ExpiresAt: time.Now().Add(time.Minute)}} {
 		if err := store.SetJSON(wirePrefix+key, value); err != nil {
 			t.Fatal(err)
@@ -176,7 +177,7 @@ func TestWirePersistenceFailureKeepsMemoryAndReportsMiss(t *testing.T) {
 	}
 	cache := newWireCache(store)
 	name := dnsmessage.MustNewName("example.test.")
-	key := wireKey(name.String(), dnsmessage.TypeA)
+	key := core.Key(name.String(), dnsmessage.TypeA)
 	message := &dnsmessage.Message{
 		Header:    dnsmessage.Header{Response: true},
 		Questions: []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},

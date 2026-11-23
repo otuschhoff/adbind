@@ -395,26 +395,35 @@ func nativeGroupRecord(ctx context.Context, service *identityquery.Service, grou
 		return identityquery.EnumerationRecord{}, err
 	}
 	binary.LittleEndian.PutUint32(data[512:], group.GID)
+	members, memberCount, memberErr := nativeGroupMembers(ctx, service, group.Members)
+	if memberErr != nil {
+		return identityquery.EnumerationRecord{}, memberErr
+	}
+	binary.LittleEndian.PutUint32(data[516:], memberCount)
+	return identityquery.EnumerationRecord{Data: data, Extra: members}, nil
+}
+
+func nativeGroupMembers(ctx context.Context, service *identityquery.Service, names []string) ([]byte, uint32, error) {
 	var members strings.Builder
 	var memberCount uint32
-	for i, member := range group.Members {
+	for i, member := range names {
 		user, err := service.UserByName(ctx, member)
 		if err != nil {
-			return identityquery.EnumerationRecord{}, fmt.Errorf("resolve winbind group member: %w", err)
+			return nil, 0, fmt.Errorf("resolve winbind group member: %w", err)
 		}
 		qualified, err := nativeName(ctx, service, user.Domain, user.Username)
 		if err != nil {
-			return identityquery.EnumerationRecord{}, err
+			return nil, 0, err
 		}
 		if !utf8.ValidString(qualified) || strings.ContainsAny(qualified, ",\x00\r\n") {
-			return identityquery.EnumerationRecord{}, queryError(identityquery.InvalidMapping, "invalid native group member")
+			return nil, 0, queryError(identityquery.InvalidMapping, "invalid native group member")
 		}
 		separator := 0
 		if i > 0 {
 			separator = 1
 		}
 		if len(qualified) > protocol.NativeWinbindMaxExtra-members.Len()-separator-1 {
-			return identityquery.EnumerationRecord{}, queryError(identityquery.TooLarge, "native group member payload exceeds profile limit")
+			return nil, 0, queryError(identityquery.TooLarge, "native group member payload exceeds profile limit")
 		}
 		if i > 0 {
 			members.WriteByte(',')
@@ -422,8 +431,7 @@ func nativeGroupRecord(ctx context.Context, service *identityquery.Service, grou
 		members.WriteString(qualified)
 		memberCount++
 	}
-	binary.LittleEndian.PutUint32(data[516:], memberCount)
-	return identityquery.EnumerationRecord{Data: data, Extra: append([]byte(members.String()), 0)}, nil
+	return append([]byte(members.String()), 0), memberCount, nil
 }
 
 func checkDomain(ctx context.Context, service *identityquery.Service, selector, actual string) error {

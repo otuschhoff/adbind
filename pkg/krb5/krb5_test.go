@@ -711,7 +711,7 @@ func TestKeytabHistoryIsBoundedWithoutLosingRetirement(t *testing.T) {
 func TestSnapshotClientHasNoRenewalWorkerAndServiceDrains(t *testing.T) {
 	value, snapshot := testCredentialClient(t, "owned$", time.Now().Add(time.Hour))
 	cache := requireMemoryClientCache(t)
-	lease, _, err := cache.acquire(context.Background(), "owned", func(context.Context) (*client.Client, *clientControl, error) {
+	lease, err := cache.acquire(context.Background(), "owned", func(context.Context) (*client.Client, *clientControl, error) {
 		return value, &clientControl{snapshot: snapshot}, nil
 	})
 	if err != nil {
@@ -759,7 +759,7 @@ func TestClientRejectsExpiredPublicationAndInvalidRequests(t *testing.T) {
 		}
 	})
 	value, snapshot := testCredentialClient(t, "expired", time.Now().Add(-time.Second))
-	if _, _, err := cache.acquire(context.Background(), "expired", func(context.Context) (*client.Client, *clientControl, error) {
+	if _, err := cache.acquire(context.Background(), "expired", func(context.Context) (*client.Client, *clientControl, error) {
 		return value, &clientControl{snapshot: snapshot, expires: time.Now().Add(-time.Second)}, nil
 	}); !errors.Is(err, ErrClientExpired) {
 		t.Fatal("expired client published", err)

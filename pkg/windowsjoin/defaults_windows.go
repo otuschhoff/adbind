@@ -19,7 +19,7 @@ func hostDNSDomain() (string, error) {
 		return "", fmt.Errorf("query physical DNS domain: %w", err)
 	}
 	if length >= uint32(len(buffer)) {
-		return "", errors.New("Windows host DNS domain exceeds its bound")
+		return "", errors.New("host DNS domain returned by Windows exceeds its bound")
 	}
 	return windows.UTF16ToString(buffer[:length]), nil
 }

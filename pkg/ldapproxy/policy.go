@@ -45,21 +45,9 @@ func query(data []byte) (Query, error) {
 	if err != nil {
 		return q, err
 	}
-	fields := []*int32{&q.Scope, &q.Deref, &q.Size, &q.Time}
-	for index, field := range fields {
-		tag := byte(2)
-		if index < 2 {
-			tag = 10
-		}
-		value, next, fieldErr := expected(rest, tag)
-		if fieldErr != nil {
-			return q, fieldErr
-		}
-		*field, fieldErr = integer(value)
-		if fieldErr != nil {
-			return q, fieldErr
-		}
-		rest = next
+	rest, err = parseSearchLimits(rest, &q)
+	if err != nil {
+		return q, err
 	}
 	if q.Scope > 2 || q.Deref > 3 {
 		return q, errors.New("unsupported search scope or dereferencing")
@@ -78,22 +66,48 @@ func query(data []byte) (Query, error) {
 	if err != nil || len(rest) != 0 {
 		return q, errors.New("invalid search attributes")
 	}
+	q.Attributes, err = parseSearchAttributes(attributes)
+	return q, err
+}
+
+func parseSearchLimits(rest []byte, q *Query) ([]byte, error) {
+	fields := []*int32{&q.Scope, &q.Deref, &q.Size, &q.Time}
+	for index, field := range fields {
+		tag := byte(2)
+		if index < 2 {
+			tag = 10
+		}
+		value, next, err := expected(rest, tag)
+		if err != nil {
+			return nil, err
+		}
+		*field, err = integer(value)
+		if err != nil {
+			return nil, err
+		}
+		rest = next
+	}
+	return rest, nil
+}
+
+func parseSearchAttributes(attributes []byte) ([]string, error) {
+	var names []string
 	for len(attributes) > 0 {
-		if len(q.Attributes) >= 128 {
-			return q, denied(11, "search attribute limit exceeded")
+		if len(names) >= 128 {
+			return names, denied(11, "search attribute limit exceeded")
 		}
 		value, next, err := expected(attributes, 4)
 		if err != nil {
-			return q, err
+			return names, err
 		}
 		name, err := text(value, 128)
 		if err != nil {
-			return q, err
+			return names, err
 		}
-		q.Attributes = append(q.Attributes, name)
+		names = append(names, name)
 		attributes = next
 	}
-	return q, nil
+	return names, nil
 }
 
 func (s *Server) restrict(q *Query) error {
@@ -120,6 +134,18 @@ func (s *Server) restrict(q *Query) error {
 	if q.Time == 0 {
 		q.Time = 5
 	}
+	if attrErr := s.restrictAttributes(q); attrErr != nil {
+		return attrErr
+	}
+	filter, rest, err := take(q.Filter)
+	if err != nil || len(rest) != 0 {
+		return errors.New("invalid search filter")
+	}
+	nodes := 0
+	return validateFilter(filter, 0, &nodes, func(name string) bool { return s.allowed[name] && !ldappolicy.SensitiveAttribute(name) })
+}
+
+func (s *Server) restrictAttributes(q *Query) error {
 	var restricted []string
 	if len(q.Attributes) == 0 {
 		restricted = slices.Clone(s.attributes)
@@ -146,12 +172,7 @@ func (s *Server) restrict(q *Query) error {
 	if len(q.Attributes) == 0 {
 		q.Attributes = []string{"1.1"}
 	}
-	filter, rest, err := take(q.Filter)
-	if err != nil || len(rest) != 0 {
-		return errors.New("invalid search filter")
-	}
-	nodes := 0
-	return validateFilter(filter, 0, &nodes, func(name string) bool { return s.allowed[name] && !ldappolicy.SensitiveAttribute(name) })
+	return nil
 }
 
 func validateFilter(filter element, depth int, nodes *int, allow func(string) bool) error {
@@ -171,23 +192,10 @@ func validateFilter(filter element, depth int, nodes *int, allow func(string) bo
 	}
 	switch filter.tag {
 	case 0xa0, 0xa1, 0xa2:
-		rest, count := filter.data, 0
-		for len(rest) > 0 {
-			child, next, err := take(rest)
-			if err != nil {
-				return err
-			}
-			if err := validateFilter(child, depth+1, nodes, allow); err != nil {
-				return err
-			}
-			rest, count = next, count+1
-		}
-		if count == 0 || filter.tag == 0xa2 && count != 1 {
-			return errors.New("invalid boolean filter")
-		}
+		return validateBooleanFilter(filter, depth, nodes, allow)
 	case 0x87:
 		return attribute(filter.data)
-	case 0xa3, 0xa5, 0xa6, 0xa8:
+	case 0xa3, 0xa5, 0xa6, 0xa8, 0xa4:
 		name, rest, err := expected(filter.data, 4)
 		if err != nil {
 			return err
@@ -195,33 +203,54 @@ func validateFilter(filter element, depth int, nodes *int, allow func(string) bo
 		if attributeErr := attribute(name); attributeErr != nil {
 			return attributeErr
 		}
-		_, rest, err = expected(rest, 4)
-		if err != nil || len(rest) != 0 {
-			return errors.New("invalid assertion filter")
+		if filter.tag == 0xa4 {
+			return validateSubstringFilter(rest)
 		}
-	case 0xa4:
-		name, rest, err := expected(filter.data, 4)
-		if err != nil {
-			return err
-		}
-		if attributeErr := attribute(name); attributeErr != nil {
-			return attributeErr
-		}
-		parts, rest, err := expected(rest, 0x30)
-		if err != nil || len(rest) != 0 || len(parts) == 0 {
-			return errors.New("invalid substring filter")
-		}
-		initial, final := false, false
-		for len(parts) > 0 {
-			part, next, err := take(parts)
-			if err != nil || part.tag < 0x80 || part.tag > 0x82 || final || part.tag == 0x80 && initial {
-				return errors.New("invalid substring components")
-			}
-			initial, final = true, part.tag == 0x82
-			parts = next
-		}
+		return validateAssertionValue(rest)
 	default:
 		return denied(53, "unsupported LDAP filter")
+	}
+}
+
+func validateBooleanFilter(filter element, depth int, nodes *int, allow func(string) bool) error {
+	rest, count := filter.data, 0
+	for len(rest) > 0 {
+		child, next, err := take(rest)
+		if err != nil {
+			return err
+		}
+		if err := validateFilter(child, depth+1, nodes, allow); err != nil {
+			return err
+		}
+		rest, count = next, count+1
+	}
+	if count == 0 || filter.tag == 0xa2 && count != 1 {
+		return errors.New("invalid boolean filter")
+	}
+	return nil
+}
+
+func validateAssertionValue(rest []byte) error {
+	_, rest, err := expected(rest, 4)
+	if err != nil || len(rest) != 0 {
+		return errors.New("invalid assertion filter")
+	}
+	return nil
+}
+
+func validateSubstringFilter(rest []byte) error {
+	parts, rest, err := expected(rest, 0x30)
+	if err != nil || len(rest) != 0 || len(parts) == 0 {
+		return errors.New("invalid substring filter")
+	}
+	initial, final := false, false
+	for len(parts) > 0 {
+		part, next, err := take(parts)
+		if err != nil || part.tag < 0x80 || part.tag > 0x82 || final || part.tag == 0x80 && initial {
+			return errors.New("invalid substring components")
+		}
+		initial, final = true, part.tag == 0x82
+		parts = next
 	}
 	return nil
 }

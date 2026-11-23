@@ -43,10 +43,10 @@ func extractDNSHost(server string) string {
 }
 
 func hasIPv6Interfaces() bool {
-	ipv6DetectOnce.Do(func() {
-		hasIPv6Cached = detectHasIPv6Interfaces()
+	ipv6Interfaces.once.Do(func() {
+		ipv6Interfaces.has = detectHasIPv6Interfaces()
 	})
-	return hasIPv6Cached
+	return ipv6Interfaces.has
 }
 
 func detectHasIPv6Interfaces() bool {
@@ -59,25 +59,31 @@ func detectHasIPv6Interfaces() bool {
 		if (iface.Flags&net.FlagUp) == 0 || (iface.Flags&net.FlagLoopback) != 0 {
 			continue
 		}
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, addr := range addrs {
-			var ip net.IP
-			switch value := addr.(type) {
-			case *net.IPNet:
-				ip = value.IP
-			case *net.IPAddr:
-				ip = value.IP
-			}
-			if ip == nil || ip.To4() != nil || ip.IsLoopback() {
-				continue
-			}
+		if interfaceHasIPv6(iface) {
 			return true
 		}
 	}
 
+	return false
+}
+
+func interfaceHasIPv6(iface net.Interface) bool {
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		var ip net.IP
+		switch value := addr.(type) {
+		case *net.IPNet:
+			ip = value.IP
+		case *net.IPAddr:
+			ip = value.IP
+		}
+		if ip != nil && ip.To4() == nil && !ip.IsLoopback() {
+			return true
+		}
+	}
 	return false
 }
 

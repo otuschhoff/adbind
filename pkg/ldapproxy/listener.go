@@ -52,24 +52,7 @@ func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listener
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				select {
-				case e.failed <- err:
-				default:
-				}
-				return
-			}
-			if !endpoint.Allows(conn.RemoteAddr()) || !e.work.Add(conn) {
-				logging.Debugf("[LDAP-SVC] peer or connection admission rejected")
-				if err := conn.Close(); err != nil {
-					logging.Debugf("[LDAP-SVC] rejected connection close failed")
-				}
-				continue
-			}
-			go func() { defer e.work.Remove(conn); serve(conn, e.work) }()
-		}
+		e.accept(endpoint, serve)
 	}()
 	e.wg.Add(1)
 	go func() {
@@ -83,6 +66,27 @@ func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listener
 		}
 	}()
 	return e, nil
+}
+
+func (e *Endpoint) accept(endpoint listeners.Endpoint, serve func(net.Conn, *netutil.Work)) {
+	for {
+		conn, err := e.listener.Accept()
+		if err != nil {
+			select {
+			case e.failed <- err:
+			default:
+			}
+			return
+		}
+		if !endpoint.Allows(conn.RemoteAddr()) || !e.work.Add(conn) {
+			logging.Debugf("[LDAP-SVC] peer or connection admission rejected")
+			if err := conn.Close(); err != nil {
+				logging.Debugf("[LDAP-SVC] rejected connection close failed")
+			}
+			continue
+		}
+		go func() { defer e.work.Remove(conn); serve(conn, e.work) }()
+	}
 }
 
 // Done reports terminal listener failures for the endpoint.

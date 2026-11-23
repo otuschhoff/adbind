@@ -31,43 +31,41 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 		if !known {
 			continue
 		}
-		switch command {
-		case "GETNAMEBYCERT", "GETLISTBYCERT":
-			if options.Certificates {
-				result = append(result, command)
-			}
-		case "GET_SUBID_RANGES":
-			if options.SubIDs {
-				result = append(result, command)
-			}
-		case "GETSERVBYNAME", "GETSERVBYPORT", "SETSERVENT", "GETSERVENT", "ENDSERVENT":
-			if options.Services {
-				result = append(result, command)
-			}
-		case "GETHOSTBYNAME2", "GETHOSTBYADDR", "SETHOSTENT", "GETHOSTENT", "ENDHOSTENT":
-			if options.Hosts {
-				result = append(result, command)
-			}
-		case "GETNETBYNAME", "GETNETBYADDR", "SETNETENT", "GETNETENT", "ENDNETENT":
-			if options.Networks {
-				result = append(result, command)
-			}
-		case "GET_VERSION", "GETPWNAM", "GETPWUID", "GETGRNAM", "GETGRGID", "INITGR",
-			"GETSIDBYNAME", "GETSIDBYID", "GETSIDBYUID", "GETSIDBYGID",
-			"GETNAMEBYSID", "GETIDBYSID", "GETORIGBYNAME",
-			"GETORIGBYUSERNAME", "GETORIGBYGROUPNAME", "GETSIDBYUSERNAME", "GETSIDBYGROUPNAME":
-			result = append(result, command)
-		case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT":
-			if options.Enumeration {
-				result = append(result, command)
-			}
-		case "SETNETGRENT":
-			if options.Netgroups {
-				result = append(result, command)
-			}
-		case "GETPWNAM_EX", "GETPWUID_EX", "GETGRNAM_EX", "GETGRGID_EX", "INITGR_EX":
-			result = append(result, command+"(flags=0)")
+		if !capabilityEnabled(command, options) {
+			continue
 		}
+		switch command {
+		case "GETPWNAM_EX", "GETPWUID_EX", "GETGRNAM_EX", "GETGRGID_EX", "INITGR_EX":
+			command += "(flags=0)"
+		}
+		result = append(result, command)
 	}
 	return result, nil
+}
+
+func capabilityEnabled(command string, options Options) bool {
+	switch command {
+	case "GETNAMEBYCERT", "GETLISTBYCERT":
+		return options.Certificates
+	case "GET_SUBID_RANGES":
+		return options.SubIDs
+	case "GETSERVBYNAME", "GETSERVBYPORT", "SETSERVENT", "GETSERVENT", "ENDSERVENT":
+		return options.Services
+	case "GETHOSTBYNAME2", "GETHOSTBYADDR", "SETHOSTENT", "GETHOSTENT", "ENDHOSTENT":
+		return options.Hosts
+	case "GETNETBYNAME", "GETNETBYADDR", "SETNETENT", "GETNETENT", "ENDNETENT":
+		return options.Networks
+	case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT":
+		return options.Enumeration
+	case "SETNETGRENT":
+		return options.Netgroups
+	case "GET_VERSION", "GETPWNAM", "GETPWUID", "GETGRNAM", "GETGRGID", "INITGR",
+		"GETSIDBYNAME", "GETSIDBYID", "GETSIDBYUID", "GETSIDBYGID",
+		"GETNAMEBYSID", "GETIDBYSID", "GETORIGBYNAME",
+		"GETORIGBYUSERNAME", "GETORIGBYGROUPNAME", "GETSIDBYUSERNAME", "GETSIDBYGROUPNAME",
+		"GETPWNAM_EX", "GETPWUID_EX", "GETGRNAM_EX", "GETGRGID_EX", "INITGR_EX":
+		return true
+	default:
+		return false
+	}
 }

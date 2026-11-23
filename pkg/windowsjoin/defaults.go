@@ -25,20 +25,11 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 		return Options{}, errors.New("timeout must be between one second and five minutes")
 	}
 	if o.Domain == "" {
-		domain, err := sources.domain()
+		domain, err := defaultDomain(ctx, sources)
 		if err != nil {
-			return Options{}, fmt.Errorf("read Windows host DNS domain: %w", err)
+			return Options{}, err
 		}
-		if contextErr := ctx.Err(); contextErr != nil {
-			return Options{}, contextErr
-		}
-		o.Domain = strings.ToLower(strings.TrimSuffix(domain, "."))
-		if !dnsName(o.Domain) {
-			o.Domain, err = sources.prompt("AD DNS domain (host DNS domain unavailable or unsuitable): ")
-			if err != nil {
-				return Options{}, fmt.Errorf("read AD DNS domain: %w", err)
-			}
-		}
+		o.Domain = domain
 	}
 	o.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(o.Domain), "."))
 	if err := ctx.Err(); err != nil {
@@ -48,18 +39,8 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 		return Options{}, errors.New("a valid AD DNS domain is required; use --domain")
 	}
 	if o.Resume == "" {
-		if o.Account == "" {
-			short, err := sources.short()
-			if err != nil {
-				return Options{}, fmt.Errorf("read Windows host short name: %w", err)
-			}
-			o.Account = "_" + strings.ToUpper(short) + "$"
-			if short == "" || !accountName.MatchString(o.Account) {
-				return Options{}, errors.New("default _SHORTNAME$ account is unavailable, exceeds 15 characters before $ or has unsupported characters; specify --account without truncating the host identity")
-			}
-		}
-		if o.OU == "" {
-			o.OU = "CN=Computers,DC=" + strings.ReplaceAll(o.Domain, ".", ",DC=")
+		if err := setNewAccountDefaults(&o, sources); err != nil {
+			return Options{}, err
 		}
 	}
 	if o.OwnershipRecord == "" || o.Resume == "" && o.Keytab == "" {
@@ -104,22 +85,9 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 		return Options{}, errors.New("qualified authority username exceeds 256 bytes; specify --user")
 	}
 	if o.Server == "" {
-		if err := ctx.Err(); err != nil {
-			return Options{}, err
-		}
-		wait := 10 * time.Second
-		if o.Timeout != 0 && o.Timeout < wait {
-			wait = o.Timeout
-		}
-		discovery, cancel := context.WithTimeout(ctx, wait)
-		server, err := sources.server(discovery, o.Domain)
-		deadlineErr := discovery.Err()
-		cancel()
+		server, err := defaultServer(ctx, o, sources)
 		if err != nil {
 			return Options{}, err
-		}
-		if deadlineErr != nil {
-			return Options{}, deadlineErr
 		}
 		o.Server = server
 	}
@@ -128,6 +96,62 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 		return Options{}, err
 	}
 	return o, nil
+}
+
+func defaultDomain(ctx context.Context, sources optionSources) (string, error) {
+	domain, err := sources.domain()
+	if err != nil {
+		return "", fmt.Errorf("read Windows host DNS domain: %w", err)
+	}
+	if contextErr := ctx.Err(); contextErr != nil {
+		return "", contextErr
+	}
+	domain = strings.ToLower(strings.TrimSuffix(domain, "."))
+	if dnsName(domain) {
+		return domain, nil
+	}
+	domain, err = sources.prompt("AD DNS domain (host DNS domain unavailable or unsuitable): ")
+	if err != nil {
+		return "", fmt.Errorf("read AD DNS domain: %w", err)
+	}
+	return domain, nil
+}
+
+func setNewAccountDefaults(o *Options, sources optionSources) error {
+	if o.Account == "" {
+		short, err := sources.short()
+		if err != nil {
+			return fmt.Errorf("read Windows host short name: %w", err)
+		}
+		o.Account = "_" + strings.ToUpper(short) + "$"
+		if short == "" || !accountName.MatchString(o.Account) {
+			return errors.New("default _SHORTNAME$ account is unavailable, exceeds 15 characters before $ or has unsupported characters; specify --account without truncating the host identity")
+		}
+	}
+	if o.OU == "" {
+		o.OU = "CN=Computers,DC=" + strings.ReplaceAll(o.Domain, ".", ",DC=")
+	}
+	return nil
+}
+
+func defaultServer(ctx context.Context, o Options, sources optionSources) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	wait := 10 * time.Second
+	if o.Timeout != 0 && o.Timeout < wait {
+		wait = o.Timeout
+	}
+	discovery, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	server, err := sources.server(discovery, o.Domain)
+	if err != nil {
+		return "", fmt.Errorf("discover Windows join server: %w", err)
+	}
+	if deadlineErr := discovery.Err(); deadlineErr != nil {
+		return "", deadlineErr
+	}
+	return server, nil
 }
 
 func discoverServer(ctx context.Context, domain string, lookup func(context.Context, string, string, string) (string, []*net.SRV, error)) (string, error) {

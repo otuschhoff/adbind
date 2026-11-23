@@ -146,14 +146,11 @@ func (r *Responder) selectors(request *protocol.UserDBRequest) (selectors, error
 			target = &selected.group
 		case key == "uid" && request.Method == protocol.UserDBInterface+".GetUserRecord" ||
 			key == "gid" && request.Method == protocol.UserDBInterface+".GetGroupRecord":
-			var id uint32
-			if bytes.Equal(raw, []byte("null")) && r.profile.NumericNullAsOmitted() {
-				continue
+			id, err := parseNumericSelector(key, raw, r.profile.NumericNullAsOmitted())
+			if err != nil {
+				return selected, err
 			}
-			if bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, &id) != nil || id == ^uint32(0) {
-				return selected, invalidParameter(key)
-			}
-			selected.id = &id
+			selected.id = id
 			continue
 		default:
 			return selected, invalidParameter(key)
@@ -163,6 +160,18 @@ func (r *Responder) selectors(request *protocol.UserDBRequest) (selectors, error
 		}
 	}
 	return selected, nil
+}
+
+func parseNumericSelector(key string, raw json.RawMessage, nullAsOmitted bool) (*uint32, error) {
+	isNull := bytes.Equal(raw, []byte("null"))
+	if isNull && nullAsOmitted {
+		return nil, nil
+	}
+	var id uint32
+	if isNull || json.Unmarshal(raw, &id) != nil || id == ^uint32(0) {
+		return nil, invalidParameter(key)
+	}
+	return &id, nil
 }
 
 // Respond validates and processes one decoded userdb Varlink request.
@@ -180,15 +189,8 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.UserDBRequest
 		return coreReply(request)
 	}
 	method := strings.TrimPrefix(request.Method, protocol.UserDBInterface+".")
-	if method == request.Method || method != "GetUserRecord" && method != "GetGroupRecord" && method != "GetMemberships" {
-		field, name, value := "method", "MethodNotFound", request.Method
-		if !strings.HasPrefix(request.Method, protocol.UserDBInterface+".") {
-			field, name = "interface", "InterfaceNotFound"
-			if before := strings.LastIndex(request.Method, "."); before >= 0 {
-				value = request.Method[:before]
-			}
-		}
-		return errorReply(&wireError{"org.varlink.service." + name, field, value})
+	if !isRecordMethod(request.Method, method) {
+		return unknownMethodReply(request.Method)
 	}
 	selected, err := r.selectors(request)
 	if err != nil {
@@ -201,10 +203,36 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.UserDBRequest
 	if (all || method == "GetMemberships" && (selected.name == "" || selected.group == "")) && !request.More {
 		return errorReply(&wireError{name: "org.varlink.service.ExpectedMore"})
 	}
+	return r.respondWithRecords(ctx, method, selected)
+}
+
+func isRecordMethod(qualified, method string) bool {
+	if qualified == method {
+		return false
+	}
+	switch method {
+	case "GetUserRecord", "GetGroupRecord", "GetMemberships":
+		return true
+	default:
+		return false
+	}
+}
+
+func unknownMethodReply(method string) ([]byte, error) {
+	if strings.HasPrefix(method, protocol.UserDBInterface+".") {
+		return errorReply(&wireError{"org.varlink.service.MethodNotFound", "method", method})
+	}
+	if before := strings.LastIndex(method, "."); before >= 0 {
+		method = method[:before]
+	}
+	return errorReply(&wireError{"org.varlink.service.InterfaceNotFound", "interface", method})
+}
+
+func (r *Responder) respondWithRecords(ctx context.Context, method string, selected selectors) ([]byte, error) {
 	var records []json.RawMessage
 	var semantic error
 	called := false
-	err = r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
 		called = true
 		if service == nil {
 			return queryError(identityquery.Unavailable, "userdb generation unavailable")
@@ -217,10 +245,7 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.UserDBRequest
 		if currentErr := service.CheckCurrent(ctx); currentErr != nil {
 			return fmt.Errorf("check userdb query generation: %w", currentErr)
 		}
-		if identityquery.CodeOf(semantic) == identityquery.NotFound {
-			return nil
-		}
-		if semantic != nil {
+		if semantic != nil && identityquery.CodeOf(semantic) != identityquery.NotFound {
 			return fmt.Errorf("resolve userdb records: %w", semantic)
 		}
 		return nil
@@ -243,6 +268,10 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.UserDBRequest
 	if len(records) == 0 {
 		return errorReply(applicationError("NoRecordFound"))
 	}
+	return encodeRecordsReply(records)
+}
+
+func encodeRecordsReply(records []json.RawMessage) ([]byte, error) {
 	var reply []byte
 	for i, record := range records {
 		frame, err := json.Marshal(struct {
@@ -303,12 +332,13 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer stop()
 	reader := bufio.NewReaderSize(conn, 4096)
+	return r.serveStream(ctx, conn, reader)
+}
+
+func (r *Responder) serveStream(ctx context.Context, conn net.Conn, reader *bufio.Reader) error {
 	for {
-		if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-			if canceled := ctx.Err(); canceled != nil {
-				return fmt.Errorf("set userdb read deadline canceled: %w", canceled)
-			}
-			return fmt.Errorf("set userdb request read deadline: %w", err)
+		if err := r.setReadDeadline(ctx, conn); err != nil {
+			return err
 		}
 		request, err := r.profile.ReadRequest(reader)
 		if err != nil {
@@ -326,6 +356,16 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 			return err
 		}
 	}
+}
+
+func (r *Responder) setReadDeadline(ctx context.Context, conn net.Conn) error {
+	if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+		if canceled := ctx.Err(); canceled != nil {
+			return fmt.Errorf("set userdb read deadline canceled: %w", canceled)
+		}
+		return fmt.Errorf("set userdb request read deadline: %w", err)
+	}
+	return nil
 }
 
 func (r *Responder) serveRequest(ctx context.Context, conn net.Conn, request *protocol.UserDBRequest) (serveErr error) {
@@ -351,6 +391,10 @@ func (r *Responder) serveRequest(ctx context.Context, conn net.Conn, request *pr
 	if reply == nil {
 		return queryErr
 	}
+	return r.writeReply(ctx, conn, reply)
+}
+
+func (r *Responder) writeReply(ctx context.Context, conn net.Conn, reply []byte) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("userdb request canceled before reply: %w", err)
 	}

@@ -220,6 +220,7 @@ type lookup struct {
 	command  string
 	name     string
 	id       uint32
+	port     uint16
 	protocol string
 	address  netip.Addr
 }
@@ -241,17 +242,27 @@ func (r *Responder) parse(request *protocol.SSSDRequest) (lookup, error) {
 	if command == "SETNETGRENT" && !r.netgroups {
 		return lookup{}, queryError(identityquery.Unsupported, "SSSD netgroup provider is disabled")
 	}
-	body := request.Body
-	if strings.HasSuffix(command, "_EX") {
-		if len(body) < 4 {
-			return lookup{}, queryError(identityquery.InvalidRequest, "missing SSSD extended flags")
-		}
-		if binary.LittleEndian.Uint32(body[len(body)-4:]) != 0 {
-			return lookup{}, queryError(identityquery.Unsupported, "SSSD refresh/invalidation flags are not enabled")
-		}
-		body = body[:len(body)-4]
-		command = strings.TrimSuffix(command, "_EX")
+	command, body, err := parseExtendedFlags(command, request.Body)
+	if err != nil {
+		return lookup{}, err
 	}
+	return parseNSSLookup(command, body)
+}
+
+func parseExtendedFlags(command string, body []byte) (string, []byte, error) {
+	if !strings.HasSuffix(command, "_EX") {
+		return command, body, nil
+	}
+	if len(body) < 4 {
+		return "", nil, queryError(identityquery.InvalidRequest, "missing SSSD extended flags")
+	}
+	if binary.LittleEndian.Uint32(body[len(body)-4:]) != 0 {
+		return "", nil, queryError(identityquery.Unsupported, "SSSD refresh/invalidation flags are not enabled")
+	}
+	return strings.TrimSuffix(command, "_EX"), body[:len(body)-4], nil
+}
+
+func parseNSSLookup(command string, body []byte) (lookup, error) {
 	result := lookup{command: command}
 	switch command {
 	case "GET_VERSION", "GETPWUID", "GETGRGID", "GETSIDBYID", "GETSIDBYUID", "GETSIDBYGID", "GETPWENT", "GETGRENT":
@@ -291,20 +302,22 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, e
 	if err != nil {
 		return nil, err
 	}
-	if query.command == "GET_VERSION" {
+	return r.handleLookup(ctx, query, enumeration)
+}
+
+func (r *Responder) handleLookup(ctx context.Context, query lookup, enumeration *identityquery.EnumerationSession) ([]byte, error) {
+	switch query.command {
+	case "GET_VERSION":
 		body := make([]byte, 4)
 		if query.id == protocol.SSSDNSSVersion {
 			binary.LittleEndian.PutUint32(body, protocol.SSSDNSSVersion)
 		}
 		return body, nil
-	}
-	if query.command == "SETNETGRENT" {
+	case "SETNETGRENT":
 		return r.netgroup(ctx, query.name)
-	}
-	if query.command == "GET_SUBID_RANGES" {
+	case "GET_SUBID_RANGES":
 		return r.subID(ctx, query.name)
-	}
-	if query.command == "GETNAMEBYCERT" || query.command == "GETLISTBYCERT" {
+	case "GETNAMEBYCERT", "GETLISTBYCERT":
 		return r.certificate(ctx, query)
 	}
 	if _, known := databaseKind(query.command); known {
@@ -314,7 +327,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, e
 		return r.enumerate(ctx, query, enumeration)
 	}
 	var body []byte
-	err = r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
 		if service == nil {
 			return queryError(identityquery.Unavailable, "identity query service is not ready")
 		}

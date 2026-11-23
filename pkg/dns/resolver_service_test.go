@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	core "github.com/otuschhoff/adbind/ad/compat/dns"
 	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
@@ -115,7 +116,7 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 	now := time.Now().UTC()
 	cache.now = func() time.Time { return now }
 	message := &dnsmessage.Message{Header: dnsmessage.Header{Response: true}, Questions: []dnsmessage.Question{question}, Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 30}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 9}}}}}
-	key := wireKey(name.String(), dnsmessage.TypeA)
+	key := core.Key(name.String(), dnsmessage.TypeA)
 	cache.put(key, message, 30*time.Second)
 	directory := store.Dir()
 	if closeErr := store.Close(); closeErr != nil {
@@ -298,8 +299,8 @@ func TestWireCacheTTLAuthorityAndBounds(t *testing.T) {
 		Questions: []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
 		Answers:   []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 10}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 9}}}},
 	}
-	key := wireKey(name.String(), dnsmessage.TypeA)
-	cache.put(key, message, wireTTL(message, time.Minute))
+	key := core.Key(name.String(), dnsmessage.TypeA)
+	cache.put(key, message, core.TTL(message, time.Minute))
 	now = now.Add(4 * time.Second)
 	got, found := cache.get(key)
 	if !found || got == nil || len(got.Answers) == 0 || got.Answers[0].Header.TTL != 6 || !got.Authoritative {
@@ -315,26 +316,26 @@ func TestWireCacheTTLAuthorityAndBounds(t *testing.T) {
 		t.Fatal("expired answer trusted")
 	}
 	message.Answers[0].Header.TTL = 0
-	cache.put(key, message, wireTTL(message, time.Minute))
+	cache.put(key, message, core.TTL(message, time.Minute))
 	if _, found := cache.get(key); found {
 		t.Fatal("zero TTL cached")
 	}
 	message.Answers = nil
 	message.RCode = dnsmessage.RCodeNameError
-	if wireTTL(message, time.Minute) != 0 {
+	if core.TTL(message, time.Minute) != 0 {
 		t.Fatal("absence without SOA cached")
 	}
 	zone, _ := dnsmessage.NewName("example.test.")
 	message.Authorities = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: zone, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 30}, Body: &dnsmessage.SOAResource{NS: zone, MBox: zone, MinTTL: 5}}}
-	if wireTTL(message, time.Minute) != 5*time.Second {
+	if core.TTL(message, time.Minute) != 5*time.Second {
 		t.Fatal("SOA minimum ignored")
 	}
 	message.RCode = dnsmessage.RCodeSuccess
-	if wireTTL(message, time.Minute) != 5*time.Second {
+	if core.TTL(message, time.Minute) != 5*time.Second {
 		t.Fatal("NODATA TTL lost")
 	}
 	message.RCode = dnsmessage.RCodeServerFailure
-	if wireTTL(message, time.Minute) != 0 {
+	if core.TTL(message, time.Minute) != 0 {
 		t.Fatal("SERVFAIL cached")
 	}
 	message.RCode = dnsmessage.RCodeSuccess

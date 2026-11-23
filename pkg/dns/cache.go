@@ -239,18 +239,19 @@ type Entry struct {
 	negative      bool
 }
 
-var (
-	// cacheMu protects all global cache state
-	cacheMu     sync.Mutex
-	cache       = make(map[string]*Entry)
-	negativeTTL = time.Hour
+type legacyCacheState struct {
+	mu          sync.Mutex
+	entries     map[string]*Entry
+	negativeTTL time.Duration
 	debugCache  bool
 	debugLookup bool
-)
+}
+
+var legacyCache = legacyCacheState{entries: make(map[string]*Entry), negativeTTL: time.Hour}
 
 // SetDebugCache enables or disables DNS cache debug logging.
 func SetDebugCache(enabled bool) {
-	debugCache = enabled
+	legacyCache.debugCache = enabled
 	if enabled {
 		logging.Infof("[DNS-CACHE] Debug logging enabled")
 	}
@@ -258,7 +259,7 @@ func SetDebugCache(enabled bool) {
 
 // SetDebugLookup enables or disables DNS lookup debug logging.
 func SetDebugLookup(enabled bool) {
-	debugLookup = enabled
+	legacyCache.debugLookup = enabled
 	if enabled {
 		logging.Infof("[DNS-LOOKUP] Debug logging enabled")
 	}
@@ -270,17 +271,17 @@ func SetNegativeTTL(ttl time.Duration) {
 	if ttl <= 0 {
 		ttl = time.Hour
 	}
-	negativeTTL = ttl
+	legacyCache.negativeTTL = ttl
 }
 
 // GetDebugCache returns the current debug cache setting.
 func GetDebugCache() bool {
-	return debugCache
+	return legacyCache.debugCache
 }
 
 // GetDebugLookup returns the current debug lookup setting.
 func GetDebugLookup() bool {
-	return debugLookup
+	return legacyCache.debugLookup
 }
 
 // isValid checks if a DNS cache entry should be refreshed.
@@ -314,104 +315,69 @@ func formatExpiryDuration(d time.Duration) string {
 
 // GetSRV returns cached SRV records if still valid.
 func GetSRV(queryType string, domain string) ([]*net.SRV, bool) {
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
-
-	key := cacheKey(queryType, domain)
-	entry, exists := cache[key]
-	if exists && entry.isValid() {
-		if debugCache {
-			expiryIn := time.Until(entry.lastRefreshed.Add(entry.ttl))
-			if entry.negative {
-				logging.Infof("[DNS-CACHE] Negative cache hit (SRV): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
-			} else {
-				logging.Infof("[DNS-CACHE] Cache hit (SRV): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
-			}
-		}
-		if entry.negative {
-			return nil, true
-		}
-		return entry.records, false
+	legacyCache.mu.Lock()
+	defer legacyCache.mu.Unlock()
+	entry := legacyCache.validEntry(queryType, domain, "SRV")
+	if entry == nil || entry.negative {
+		return nil, entry != nil
 	}
-	if debugCache && exists {
-		if entry.negative {
-			logging.Infof("[DNS-CACHE] Negative cache expired (SRV): %s (was TTL: %v)", domain, entry.ttl)
-		} else {
-			logging.Infof("[DNS-CACHE] Cache expired (SRV): %s (was TTL: %v)", domain, entry.ttl)
-		}
-	}
-	return nil, false
+	return entry.records, false
 }
 
 // GetAddresses returns cached A/AAAA records if still valid.
 func GetAddresses(domain string) ([]string, bool) {
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
-
-	key := cacheKey("A", domain)
-	entry, exists := cache[key]
-	if exists && entry.isValid() {
-		if debugCache {
-			expiryIn := time.Until(entry.lastRefreshed.Add(entry.ttl))
-			if entry.negative {
-				logging.Infof("[DNS-CACHE] Negative cache hit (A): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
-			} else {
-				logging.Infof("[DNS-CACHE] Cache hit (A): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
-			}
-		}
-		if entry.negative {
-			return nil, true
-		}
-		return entry.addresses, false
+	legacyCache.mu.Lock()
+	defer legacyCache.mu.Unlock()
+	entry := legacyCache.validEntry("A", domain, "A")
+	if entry == nil || entry.negative {
+		return nil, entry != nil
 	}
-	if debugCache && exists {
-		if entry.negative {
-			logging.Infof("[DNS-CACHE] Negative cache expired (A): %s (was TTL: %v)", domain, entry.ttl)
-		} else {
-			logging.Infof("[DNS-CACHE] Cache expired (A): %s (was TTL: %v)", domain, entry.ttl)
-		}
-	}
-	return nil, false
+	return entry.addresses, false
 }
 
 // GetPTR returns cached PTR records if still valid.
 func GetPTR(ipAddr string) ([]string, bool) {
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
+	legacyCache.mu.Lock()
+	defer legacyCache.mu.Unlock()
+	entry := legacyCache.validEntry("PTR", ipAddr, "PTR")
+	if entry == nil || entry.negative {
+		return nil, entry != nil
+	}
+	return entry.ptrRecords, false
+}
 
-	key := cacheKey("PTR", ipAddr)
-	entry, exists := cache[key]
-	if exists && entry.isValid() {
-		if debugCache {
+// validEntry requires c.mu to be held by the caller.
+func (c *legacyCacheState) validEntry(queryType, name, label string) *Entry {
+	entry, exists := c.entries[cacheKey(queryType, name)]
+	if !exists {
+		return nil
+	}
+	valid := entry.isValid()
+	if c.debugCache {
+		prefix := "Cache"
+		if entry.negative {
+			prefix = "Negative cache"
+		}
+		if valid {
 			expiryIn := time.Until(entry.lastRefreshed.Add(entry.ttl))
-			if entry.negative {
-				logging.Infof("[DNS-CACHE] Negative cache hit (PTR): %s (TTL: %v) %s", ipAddr, entry.ttl, formatExpiryDuration(expiryIn))
-			} else {
-				logging.Infof("[DNS-CACHE] Cache hit (PTR): %s (TTL: %v) %s", ipAddr, entry.ttl, formatExpiryDuration(expiryIn))
-			}
-		}
-		if entry.negative {
-			return nil, true
-		}
-		return entry.ptrRecords, false
-	}
-	if debugCache && exists {
-		if entry.negative {
-			logging.Infof("[DNS-CACHE] Negative cache expired (PTR): %s (was TTL: %v)", ipAddr, entry.ttl)
+			logging.Infof("[DNS-CACHE] %s hit (%s): %s (TTL: %v) %s", prefix, label, name, entry.ttl, formatExpiryDuration(expiryIn))
 		} else {
-			logging.Infof("[DNS-CACHE] Cache expired (PTR): %s (was TTL: %v)", ipAddr, entry.ttl)
+			logging.Infof("[DNS-CACHE] %s expired (%s): %s (was TTL: %v)", prefix, label, name, entry.ttl)
 		}
 	}
-	return nil, false
+	if !valid {
+		return nil
+	}
+	return entry
 }
 
 // Set stores a DNS query result in the global cache with TTL.
 func Set(queryType string, domain string, records []*net.SRV, addresses []string, ptrRecords []string, ttl time.Duration, negative bool) {
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
+	legacyCache.mu.Lock()
+	defer legacyCache.mu.Unlock()
 
 	key := cacheKey(queryType, domain)
-	cache[key] = &Entry{
+	legacyCache.entries[key] = &Entry{
 		records:       records,
 		addresses:     addresses,
 		ptrRecords:    ptrRecords,
@@ -419,7 +385,7 @@ func Set(queryType string, domain string, records []*net.SRV, addresses []string
 		lastRefreshed: time.Now(),
 		negative:      negative,
 	}
-	if debugCache {
+	if legacyCache.debugCache {
 		expiresAt := time.Now().Add(ttl)
 		if negative {
 			logging.Infof("[DNS-CACHE] Negative cache updated (%s): %s (TTL: %v) expires at %s", queryType, domain, ttl, expiresAt.Format("2006-01-02 15:04:05"))
@@ -431,5 +397,5 @@ func Set(queryType string, domain string, records []*net.SRV, addresses []string
 
 // SetNegative stores a negative (no results) cache entry with default TTL.
 func SetNegative(queryType string, domain string) {
-	Set(queryType, domain, nil, nil, nil, negativeTTL, true)
+	Set(queryType, domain, nil, nil, nil, legacyCache.negativeTTL, true)
 }

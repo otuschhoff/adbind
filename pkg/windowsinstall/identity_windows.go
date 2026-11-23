@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 
@@ -18,11 +19,11 @@ import (
 func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) (*config.Config, string, error) {
 	sid, err := windowsplatform.ServiceSID(name)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("derive managed service identity: %w", err)
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("read managed service process token: %w", err)
 	}
 	if user.User.Sid.String() != sid {
 		return nil, "", errors.New("managed service must run as its own virtual service account")
@@ -36,12 +37,12 @@ func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) 
 	}
 	dir, _, err := windowsplatform.OpenManagedDirectory(paths.DataDir, sid, false, false)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("open managed service data directory: %w", err)
 	}
 	read := func(name string) ([]byte, error) {
 		file, openFileErr := dir.OpenFile(name, false, false)
 		if openFileErr != nil {
-			return nil, openFileErr
+			return nil, fmt.Errorf("open managed service metadata: %w", openFileErr)
 		}
 		data, readErr := io.ReadAll(io.LimitReader(file, (1<<20)+1))
 		readCloseErr := errors.Join(readErr, file.Close())
@@ -75,11 +76,11 @@ func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) 
 		return nil, "", errors.Join(errors.New("managed configuration changed outside enable"), dir.Close())
 	}
 	if closeDirErr := dir.Close(); closeDirErr != nil {
-		return nil, "", closeDirErr
+		return nil, "", fmt.Errorf("close managed service data directory: %w", closeDirErr)
 	}
 	cfg, err := config.ParseConfigPlan(body)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("parse managed service configuration: %w", err)
 	}
 	if err := validateCredentialManifest(manifest.Credentials, cfg); err != nil {
 		return nil, "", err
@@ -95,7 +96,7 @@ func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) 
 		}
 		input, err := inspection.readManaged(path, path == filepath.Join(paths.InstallDir, "adbind.exe"))
 		if err != nil {
-			return nil, "", err
+			return nil, "", fmt.Errorf("encode immutable service input path: %w", err)
 		}
 		actual := digest(input)
 		clear(input)

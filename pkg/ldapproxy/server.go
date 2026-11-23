@@ -73,20 +73,8 @@ func PrepareWithBackend(listener config.EffectiveListener, policy config.Effecti
 	if err != nil {
 		return nil, err
 	}
-	for _, value := range policy.SearchBases {
-		dn, parseErr := ldap.ParseDN(value)
-		if parseErr != nil || len(value) > 4096 || len(dn.RDNs) == 0 || len(dn.RDNs) > 64 {
-			return nil, errors.New("invalid LDAP search base")
-		}
-		s.bases = append(s.bases, dn)
-	}
-	for _, value := range policy.AllowedAttributes {
-		name := strings.ToLower(value)
-		if !ldappolicy.AttributeName(name) || ldappolicy.SensitiveAttribute(name) || s.allowed[name] {
-			return nil, errors.New("invalid, duplicate or sensitive LDAP attribute policy")
-		}
-		s.attributes = append(s.attributes, name)
-		s.allowed[name] = true
+	if policyErr := s.setSearchPolicy(policy); policyErr != nil {
+		return nil, policyErr
 	}
 	opts := ldapcert.Options{Directory: directory, CertificateFile: listener.TLSCertificate, KeyFile: listener.TLSPrivateKey}
 	if address.IsLoopback() {
@@ -109,6 +97,25 @@ func PrepareWithBackend(listener config.EffectiveListener, policy config.Effecti
 		s.warnRenewal()
 	}
 	return s, nil
+}
+
+func (s *Server) setSearchPolicy(policy config.EffectiveLDAPProxy) error {
+	for _, value := range policy.SearchBases {
+		dn, parseErr := ldap.ParseDN(value)
+		if parseErr != nil || len(value) > 4096 || len(dn.RDNs) == 0 || len(dn.RDNs) > 64 {
+			return errors.New("invalid LDAP search base")
+		}
+		s.bases = append(s.bases, dn)
+	}
+	for _, value := range policy.AllowedAttributes {
+		name := strings.ToLower(value)
+		if !ldappolicy.AttributeName(name) || ldappolicy.SensitiveAttribute(name) || s.allowed[name] {
+			return errors.New("invalid, duplicate or sensitive LDAP attribute policy")
+		}
+		s.attributes = append(s.attributes, name)
+		s.allowed[name] = true
+	}
+	return nil
 }
 
 func (s *Server) warnRenewal() {
@@ -192,28 +199,18 @@ func (s *Server) serveAuthorized(raw net.Conn, work *netutil.Work, user *authori
 		return
 	}
 	defer work.Release(bufferCredit)
+	c.serveRequests()
+}
+
+func (c *connection) serveRequests() {
 	for {
-		idle := work.Limits.IOTimeout
-		c.mu.Lock()
-		for _, op := range c.ops {
-			if op.bind {
-				idle += s.auth.policy.Deadline
-				break
-			}
-		}
-		c.mu.Unlock()
+		idle := c.readIdleTimeout()
 		if err := c.conn.SetReadDeadline(time.Now().Add(idle)); err != nil {
 			return
 		}
 		frame, err := readFrame(c.conn)
 		if err != nil {
-			var network net.Error
-			if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, net.ErrClosed) && !errors.As(err, &network) {
-				c.write(result(0, 0x78, 2, "malformed or oversized LDAP frame", disconnectOID))
-			}
-			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-				logging.Debugf("[LDAP-SVC] bounded frame read failed: %v", err)
-			}
+			c.reportFrameError(err)
 			return
 		}
 		req, err := message(frame)
@@ -236,6 +233,29 @@ func (s *Server) serveAuthorized(raw net.Conn, work *netutil.Work, user *authori
 			return
 		}
 	}
+}
+
+func (c *connection) reportFrameError(err error) {
+	var network net.Error
+	if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, net.ErrClosed) && !errors.As(err, &network) {
+		c.write(result(0, 0x78, 2, "malformed or oversized LDAP frame", disconnectOID))
+	}
+	if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+		logging.Debugf("[LDAP-SVC] bounded frame read failed: %v", err)
+	}
+}
+
+func (c *connection) readIdleTimeout() time.Duration {
+	idle := c.work.Limits.IOTimeout
+	c.mu.Lock()
+	for _, op := range c.ops {
+		if op.bind {
+			idle += c.server.auth.policy.Deadline
+			break
+		}
+	}
+	c.mu.Unlock()
+	return idle
 }
 
 func (c *connection) write(packet []byte) bool {
@@ -300,32 +320,13 @@ func (c *connection) dispatch(req request) bool {
 		return false
 	}
 	if req.op.tag == 0x50 {
-		id, err := integer(req.op.data)
-		if err != nil || id == 0 || req.controls {
-			c.write(result(0, 0x78, 2, "invalid Abandon request", disconnectOID))
-			return false
-		}
-		c.mu.Lock()
-		if op := c.ops[id]; op != nil {
-			op.cancel()
-			delete(c.ops, id)
-		}
-		c.mu.Unlock()
-		return true
+		return c.abandon(req)
 	}
-	if req.op.tag != 0x60 {
-		c.mu.Lock()
-		pending := false
-		for _, op := range c.ops {
-			pending = pending || op.bind
+	if req.op.tag != 0x60 && c.bindPending() {
+		if req.op.tag == 0x63 {
+			return c.write(result(req.id, 0x65, 51, "Bind is still pending", ""))
 		}
-		c.mu.Unlock()
-		if pending {
-			if req.op.tag == 0x63 {
-				return c.write(result(req.id, 0x65, 51, "Bind is still pending", ""))
-			}
-			return c.write(result(req.id, 0x78, 1, "Bind is still pending", ""))
-		}
+		return c.write(result(req.id, 0x78, 1, "Bind is still pending", ""))
 	}
 	responseTag := byte(0)
 	switch req.op.tag {
@@ -359,6 +360,31 @@ func (c *connection) dispatch(req request) bool {
 	default:
 		return c.write(result(req.id, responseTag, 53, "LDAP writes and administrative operations are not supported", ""))
 	}
+}
+
+func (c *connection) abandon(req request) bool {
+	id, err := integer(req.op.data)
+	if err != nil || id == 0 || req.controls {
+		c.write(result(0, 0x78, 2, "invalid Abandon request", disconnectOID))
+		return false
+	}
+	c.mu.Lock()
+	if op := c.ops[id]; op != nil {
+		op.cancel()
+		delete(c.ops, id)
+	}
+	c.mu.Unlock()
+	return true
+}
+
+func (c *connection) bindPending() bool {
+	c.mu.Lock()
+	pending := false
+	for _, op := range c.ops {
+		pending = pending || op.bind
+	}
+	c.mu.Unlock()
+	return pending
 }
 
 func (c *connection) bind(req request) bool {
@@ -425,22 +451,12 @@ func (c *connection) extended(req request) bool {
 }
 
 func (c *connection) searchRequest(req request) bool {
-	q, err := query(req.op.data)
+	q, err := decodeSearch(req)
 	if err != nil {
 		code, diagnostic := errorResult(err)
 		return c.write(result(req.id, 0x65, code, diagnostic, ""))
 	}
-	if req.controls {
-		q.Page, err = pageControl(req.controlData)
-		if err != nil {
-			code, diagnostic := errorResult(err)
-			return c.write(result(req.id, 0x65, code, diagnostic, ""))
-		}
-	}
 	if q.BaseDN == "" && q.Scope == 0 {
-		if q.Page != nil {
-			return c.write(result(req.id, 0x65, 12, "rootDSE does not support paging", ""))
-		}
 		return c.rootDSE(req.id, q)
 	}
 	c.mu.Lock()
@@ -482,95 +498,129 @@ func (c *connection) searchRequest(req request) bool {
 		defer c.workers.Done()
 		defer c.work.Release(credit)
 		defer cancel()
-		code, diagnostic := uint16(52), "directory search forwarding is not implemented (W07)"
-		var read *readResult
-		requireLive := false
-		total := 0
-		if pin != nil {
-			total = pin.total
-		}
-		if c.server.backend != nil {
-			var owner *readLease
-			if pin != nil {
-				owner = pin.result.lease
-			}
-			var err error
-			options := c.server.cacheOptions
-			options.work = c.work
-			read, err = c.server.backend.cachedRead(ctx, q, user, owner, options)
-			code, diagnostic = 0, ""
-			if err != nil {
-				requireLive = errors.Is(err, errCredentialRebind)
-				code, diagnostic = proxyError(err)
-				if requireLive {
-					code, diagnostic = 52, errCredentialRebind.Error()
-				}
-			} else {
-				total += len(read.result.Entries)
-				if total > int(q.Size) {
-					code, diagnostic = 4, "paged result exceeds total requested size limit"
-				}
-			}
-		}
-		retained := false
-		defer func() {
-			if read != nil && !retained {
-				read.close()
-			} else if read == nil && pin != nil {
-				pin.result.close()
-			}
-		}()
-		if c.server.search != nil {
-			err := c.server.search(ctx, q)
-			code, diagnostic = 0, ""
-			if err != nil {
-				code, diagnostic = errorResult(err)
-			}
-		}
-		c.writeMu.Lock()
-		defer c.writeMu.Unlock()
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.ops[req.id] != op {
-			return
-		}
-		delete(c.ops, req.id)
-		if requireLive {
-			c.forceLive = true
-		}
-		if ctx.Err() != nil {
-			code, diagnostic = 3, "directory request deadline exceeded"
-		}
-		if code != 0 || read == nil {
-			c.writeLocked(result(req.id, 0x65, code, diagnostic, ""))
-			return
-		}
-		cookie, err := c.pinPageLocked(q, read, total)
-		if err != nil {
-			code, diagnostic := proxyError(err)
-			c.writeLocked(result(req.id, 0x65, code, diagnostic, ""))
-			return
-		}
-		packet, err := searchResult(req.id, read.result, cookie)
-		if err != nil {
-			if len(cookie) != 0 {
-				var token [32]byte
-				copy(token[:], cookie)
-				c.pages[token].timer.Stop()
-				delete(c.pages, token)
-				c.work.Release(pageCredit)
-			}
-			code, diagnostic := proxyError(err)
-			c.writeLocked(result(req.id, 0x65, code, diagnostic, ""))
-			return
-		}
-		retained = len(cookie) != 0
-		c.writeLocked(packet)
+		c.completeSearch(ctx, req.id, op, q, user, pin)
 	}()
 	return true
 }
 
+func decodeSearch(req request) (Query, error) {
+	q, err := query(req.op.data)
+	if err == nil && req.controls {
+		q.Page, err = pageControl(req.controlData)
+	}
+	return q, err
+}
+
+type searchOutcome struct {
+	read        *readResult
+	total       int
+	code        uint16
+	diagnostic  string
+	requireLive bool
+}
+
+func (c *connection) forwardSearch(ctx context.Context, q Query, user *authorization, pin *pagePin) searchOutcome {
+	var outcome searchOutcome
+	if pin != nil {
+		outcome.total = pin.total
+	}
+	if c.server.backend == nil {
+		outcome.code, outcome.diagnostic = 52, "directory search forwarding is not implemented (W07)"
+		return outcome
+	}
+	var owner *readLease
+	if pin != nil {
+		owner = pin.result.lease
+	}
+	options := c.server.cacheOptions
+	options.work = c.work
+	read, err := c.server.backend.cachedRead(ctx, q, user, owner, options)
+	outcome.read = read
+	if err != nil {
+		outcome.requireLive = errors.Is(err, errCredentialRebind)
+		outcome.code, outcome.diagnostic = proxyError(err)
+		if outcome.requireLive {
+			outcome.code, outcome.diagnostic = 52, errCredentialRebind.Error()
+		}
+		return outcome
+	}
+	outcome.total += len(read.result.Entries)
+	if outcome.total > int(q.Size) {
+		outcome.code, outcome.diagnostic = 4, "paged result exceeds total requested size limit"
+	}
+	return outcome
+}
+
+func (c *connection) completeSearch(ctx context.Context, id int32, op *operation, q Query, user *authorization, pin *pagePin) {
+	outcome := c.forwardSearch(ctx, q, user, pin)
+	read, code, diagnostic := outcome.read, outcome.code, outcome.diagnostic
+	retained := false
+	defer func() {
+		if read != nil && !retained {
+			read.close()
+		} else if read == nil && pin != nil {
+			pin.result.close()
+		}
+	}()
+	if c.server.search != nil {
+		err := c.server.search(ctx, q)
+		code, diagnostic = 0, ""
+		if err != nil {
+			code, diagnostic = errorResult(err)
+		}
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ops[id] != op {
+		return
+	}
+	delete(c.ops, id)
+	if outcome.requireLive {
+		c.forceLive = true
+	}
+	if ctx.Err() != nil {
+		code, diagnostic = 3, "directory request deadline exceeded"
+	}
+	if code != 0 || read == nil {
+		c.writeLocked(result(id, 0x65, code, diagnostic, ""))
+		return
+	}
+	packet, pinned := c.encodeSearchPageLocked(id, q, read, outcome.total)
+	if packet != nil {
+		retained = pinned
+		c.writeLocked(packet)
+	}
+}
+
+func (c *connection) encodeSearchPageLocked(id int32, q Query, read *readResult, total int) ([]byte, bool) {
+	cookie, err := c.pinPageLocked(q, read, total)
+	if err != nil {
+		code, diagnostic := proxyError(err)
+		c.writeLocked(result(id, 0x65, code, diagnostic, ""))
+		return nil, false
+	}
+	packet, err := searchResult(id, read.result, cookie)
+	if err != nil {
+		var token [32]byte
+		copy(token[:], cookie)
+		if pin := c.pages[token]; len(cookie) != 0 && pin != nil {
+			pin.timer.Stop()
+			delete(c.pages, token)
+			c.work.Release(pageCredit)
+		}
+		code, diagnostic := proxyError(err)
+		c.writeLocked(result(id, 0x65, code, diagnostic, ""))
+		return nil, false
+	}
+	return packet, len(cookie) != 0
+}
+
 func (c *connection) rootDSE(id int32, q Query) bool {
+	if q.Page != nil {
+		return c.write(result(id, 0x65, 12, "rootDSE does not support paging", ""))
+	}
 	filter, rest, err := take(q.Filter)
 	if err != nil || len(rest) != 0 || filter.tag != 0x87 || !strings.EqualFold(string(filter.data), "objectClass") {
 		return c.write(result(id, 0x65, 53, "rootDSE supports the objectClass presence filter only", ""))
@@ -591,6 +641,15 @@ func (c *connection) rootDSE(id int32, q Query) bool {
 	}
 	op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 4, nil, "SearchResultEntry")
 	op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "objectName"))
+	op.AppendChild(rootDSEAttributes(names, attrs, q.TypesOnly))
+	packet := append(envelope(id, op).Bytes(), result(id, 0x65, 0, "", "")...)
+	if len(packet) > MaxFrame {
+		return c.write(result(id, 0x65, 11, "rootDSE response size limit exceeded", ""))
+	}
+	return c.write(packet)
+}
+
+func rootDSEAttributes(names []string, attrs map[string][]string, typesOnly bool) *ber.Packet {
 	list := ber.NewSequence("attributes")
 	seen := make(map[string]bool)
 	for _, name := range names {
@@ -599,14 +658,14 @@ func (c *connection) rootDSE(id int32, q Query) bool {
 			continue
 		}
 		seen[canonical] = true
-		values, ok := attrs[strings.ToLower(name)]
+		values, ok := attrs[canonical]
 		if !ok {
 			continue
 		}
 		attribute := ber.NewSequence("attribute")
 		attribute.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, name, "type"))
 		set := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "values")
-		if !q.TypesOnly {
+		if !typesOnly {
 			for _, value := range values {
 				set.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, value, "value"))
 			}
@@ -614,10 +673,5 @@ func (c *connection) rootDSE(id int32, q Query) bool {
 		attribute.AppendChild(set)
 		list.AppendChild(attribute)
 	}
-	op.AppendChild(list)
-	packet := append(envelope(id, op).Bytes(), result(id, 0x65, 0, "", "")...)
-	if len(packet) > MaxFrame {
-		return c.write(result(id, 0x65, 11, "rootDSE response size limit exceeded", ""))
-	}
-	return c.write(packet)
+	return list
 }

@@ -4,21 +4,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
+	"sync/atomic"
 )
 
-const defaultResolvConfPath = "/etc/resolv.conf"
-
-var (
-	resolvConfMu            sync.Mutex
-	resolverServiceRunning  bool
-	localResolvConfFilePath = defaultResolvConfPath
-)
+var resolverServiceRunning atomic.Bool
 
 func setResolverServiceRunning(running bool) {
-	resolvConfMu.Lock()
-	resolverServiceRunning = running
-	resolvConfMu.Unlock()
+	resolverServiceRunning.Store(running)
 }
 
 // SyncLocalResolvConfForResolver is retained for callers migrating to host_integration ownership.
@@ -30,89 +22,11 @@ func SyncLocalResolvConfForResolver(primaryDomain string) error {
 		return fmt.Errorf("primary domain is required")
 	}
 
-	resolvConfMu.Lock()
-	defer resolvConfMu.Unlock()
-
-	if !resolverServiceRunning {
+	if !resolverServiceRunning.Load() {
 		return fmt.Errorf("dns resolver service is not running")
 	}
 
 	return fmt.Errorf("unowned resolver writes disabled; configure host_integration.resolver")
-}
-
-func parseResolvConf(content string) (nameservers []string, searchDomains []string, passthrough []string) {
-	seenNS := make(map[string]struct{})
-	seenSearch := make(map[string]struct{})
-
-	lines := strings.Split(content, "\n")
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
-			if isGeneratedByLine(trimmed) {
-				continue
-			}
-			passthrough = append(passthrough, line)
-			continue
-		}
-
-		fields := strings.Fields(trimmed)
-		if len(fields) == 0 {
-			passthrough = append(passthrough, line)
-			continue
-		}
-
-		switch fields[0] {
-		case "nameserver":
-			if len(fields) < 2 {
-				continue
-			}
-			ns := strings.TrimSpace(fields[1])
-			if ns == "" {
-				continue
-			}
-			key := strings.ToLower(ns)
-			if _, ok := seenNS[key]; ok {
-				continue
-			}
-			seenNS[key] = struct{}{}
-			nameservers = append(nameservers, ns)
-
-		case "search":
-			for _, domain := range fields[1:] {
-				normalized := normalizeResolvDomain(domain)
-				if normalized == "" {
-					continue
-				}
-				if _, ok := seenSearch[normalized]; ok {
-					continue
-				}
-				seenSearch[normalized] = struct{}{}
-				searchDomains = append(searchDomains, normalized)
-			}
-
-		case "domain":
-			if len(fields) < 2 {
-				continue
-			}
-			normalized := normalizeResolvDomain(fields[1])
-			if normalized == "" {
-				continue
-			}
-			if _, ok := seenSearch[normalized]; ok {
-				continue
-			}
-			seenSearch[normalized] = struct{}{}
-			searchDomains = append(searchDomains, normalized)
-
-		default:
-			passthrough = append(passthrough, line)
-		}
-	}
-
-	return nameservers, searchDomains, passthrough
 }
 
 func prependProxyNameserver(existing []string) []string {

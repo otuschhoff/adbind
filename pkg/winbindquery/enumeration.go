@@ -32,16 +32,7 @@ func (r *Responder) enumerate(ctx context.Context, command string, request *prot
 		if service == nil {
 			return queryError(identityquery.Unavailable, "identity query service is not ready")
 		}
-		var encoder identityquery.EnumerationEncoder
-		if users {
-			encoder.User = func(ctx context.Context, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
-				return nativeUserRecord(ctx, service, user)
-			}
-		} else {
-			encoder.Group = func(ctx context.Context, group *ldapattr.GroupInfo) (identityquery.EnumerationRecord, error) {
-				return nativeGroupRecord(ctx, service, group)
-			}
-		}
+		encoder := nativeEnumerationEncoder(service, users)
 		if strings.HasPrefix(command, "SET") {
 			return session.Reset(ctx, service, encoder)
 		}
@@ -49,35 +40,56 @@ func (r *Responder) enumerate(ctx context.Context, command string, request *prot
 		if err != nil {
 			return fmt.Errorf("read winbind enumeration batch: %w", err)
 		}
-		recordCount := len(records)
-		if recordCount > identityquery.EnumerationMaxRecords {
-			return queryError(identityquery.TooLarge, "native enumeration exceeds record budget")
-		}
-		data = make([]byte, 4)
-		binary.LittleEndian.PutUint32(data, uint32(recordCount))
-		var members []byte
-		for _, record := range records {
-			row := append([]byte(nil), record.Data...)
-			if !users {
-				offset := len(members)
-				if offset > protocol.NativeWinbindMaxExtra {
-					return queryError(identityquery.TooLarge, "native enumeration exceeds member payload budget")
-				}
-				binary.LittleEndian.PutUint32(row[520:], uint32(offset))
-				if command == "GETGRLST" {
-					binary.LittleEndian.PutUint32(row[516:], 0)
-					members = append(members, 0)
-				} else {
-					members = append(members, record.Extra...)
-				}
-			}
-			extra = append(extra, row...)
-		}
-		extra = append(extra, members...)
-		return nil
+		data, extra, err = appendNativeEnumerationPage(command, users, records, data, extra)
+		return err
 	})
 	if err != nil && identityquery.CodeOf(err) != identityquery.EnumerationEnd {
 		session.Fail(users)
 	}
 	return data, extra, err
+}
+
+func nativeEnumerationEncoder(service *identityquery.Service, users bool) identityquery.EnumerationEncoder {
+	if users {
+		return identityquery.EnumerationEncoder{
+			User: func(ctx context.Context, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
+				return nativeUserRecord(ctx, service, user)
+			},
+		}
+	}
+	return identityquery.EnumerationEncoder{
+		Group: func(ctx context.Context, group *ldapattr.GroupInfo) (identityquery.EnumerationRecord, error) {
+			return nativeGroupRecord(ctx, service, group)
+		},
+	}
+}
+
+func appendNativeEnumerationPage(command string, users bool, records []identityquery.EnumerationRecord, data, extra []byte) ([]byte, []byte, error) {
+	recordCount := len(records)
+	if recordCount > identityquery.EnumerationMaxRecords {
+		return data, extra, queryError(identityquery.TooLarge, "native enumeration exceeds record budget")
+	}
+	data = make([]byte, 4)
+	binary.LittleEndian.PutUint32(data, uint32(recordCount))
+	var members []byte
+	for _, record := range records {
+		row := append([]byte(nil), record.Data...)
+		if users {
+			extra = append(extra, row...)
+			continue
+		}
+		offset := len(members)
+		if offset > protocol.NativeWinbindMaxExtra {
+			return data, extra, queryError(identityquery.TooLarge, "native enumeration exceeds member payload budget")
+		}
+		binary.LittleEndian.PutUint32(row[520:], uint32(offset))
+		if command == "GETGRLST" {
+			binary.LittleEndian.PutUint32(row[516:], 0)
+			members = append(members, 0)
+		} else {
+			members = append(members, record.Extra...)
+		}
+		extra = append(extra, row...)
+	}
+	return data, append(extra, members...), nil
 }

@@ -57,32 +57,42 @@ func collectAdapterDNS(first *windows.IpAdapterAddresses) ([]string, error) {
 		if adapter.OperStatus != windows.IfOperStatusUp {
 			continue
 		}
-		seenAddresses := make(map[*windows.IpAdapterDnsServerAdapter]bool)
-		for server := adapter.FirstDnsServerAddress; server != nil; server = server.Next {
-			if seenAddresses[server] || len(seenAddresses) >= 64 {
-				return nil, errors.New("native adapter DNS chain is cyclic or exceeds its bound")
-			}
-			seenAddresses[server] = true
-			if server.Address.Sockaddr == nil {
-				continue
-			}
-			address := server.Address.IP()
-			if address == nil || address.IsUnspecified() || address.IsLoopback() || address.IsMulticast() ||
-				address.IsLinkLocalUnicast() {
-				continue
-			}
-			text := address.String()
-			if !seenServers[text] {
-				seenServers[text] = true
-				result = append(result, text)
-			}
-			if len(result) > 64 {
-				return nil, errors.New("native DNS server set exceeds its bound")
-			}
+		var err error
+		result, err = appendAdapterDNS(result, seenServers, adapter.FirstDnsServerAddress)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if len(result) == 0 {
 		return nil, errors.New("no active native adapter has a usable nonrecursive DNS server")
+	}
+	return result, nil
+}
+
+func appendAdapterDNS(result []string, seenServers map[string]bool, first *windows.IpAdapterDnsServerAdapter) ([]string, error) {
+	seenAddresses := make(map[*windows.IpAdapterDnsServerAdapter]bool)
+	for server := first; server != nil; server = server.Next {
+		if seenAddresses[server] || len(seenAddresses) >= 64 {
+			return nil, errors.New("native adapter DNS chain is cyclic or exceeds its bound")
+		}
+		seenAddresses[server] = true
+		if server.Address.Sockaddr == nil {
+			continue
+		}
+		address := server.Address.IP()
+		if address == nil || address.IsUnspecified() || address.IsLoopback() || address.IsMulticast() ||
+			address.IsLinkLocalUnicast() {
+			continue
+		}
+		text := address.String()
+		if seenServers[text] {
+			continue
+		}
+		seenServers[text] = true
+		result = append(result, text)
+		if len(result) > 64 {
+			return nil, errors.New("native DNS server set exceeds its bound")
+		}
 	}
 	return result, nil
 }

@@ -21,6 +21,10 @@ type resolver struct {
 
 // NewResolver creates a new DNS resolver with caching and fallback timing.
 func NewResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg *Config) Resolver {
+	return newResolver(cache, hostCache, tiers, cfg)
+}
+
+func newResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg *Config) *resolver {
 	return &resolver{
 		wire:      newWireCache(persist.Global()),
 		cache:     cache,

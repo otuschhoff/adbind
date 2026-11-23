@@ -115,7 +115,9 @@ func validateOptions(opts Options) error {
 		return errors.New("SSPI requires an explicit virtual service account")
 	}
 	for _, char := range opts.ServiceName {
-		if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '-' || char == '_') {
+		switch {
+		case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z', char >= '0' && char <= '9', char == '-', char == '_':
+		default:
 			return errors.New("SSPI service name contains invalid characters")
 		}
 	}
@@ -134,7 +136,9 @@ func dnsName(name string) bool {
 			return false
 		}
 		for _, char := range label {
-			if !(char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '-') {
+			switch {
+			case char >= 'a' && char <= 'z', char >= '0' && char <= '9', char == '-':
+			default:
 				return false
 			}
 		}
@@ -351,7 +355,7 @@ func (c *Client) SealLimits() (int, int, error) {
 func (c *Client) Wrap(message []byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.state != negotiated || !c.confidential || !time.Now().Before(c.expires) || c.sender > math.MaxUint32 ||
+	if c.session == nil || c.state != negotiated || !c.confidential || !time.Now().Before(c.expires) || c.sender > math.MaxUint32 ||
 		len(message) == 0 || len(message) > c.sendLimit-c.overhead {
 		return nil, c.fail(errors.New("invalid or expired SSPI confidentiality context, payload or sender sequence"))
 	}
@@ -368,7 +372,7 @@ func (c *Client) Wrap(message []byte) ([]byte, error) {
 func (c *Client) Unwrap(token []byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.state != negotiated || !c.confidential || !time.Now().Before(c.expires) || c.receiver > math.MaxUint32 ||
+	if c.session == nil || c.state != negotiated || !c.confidential || !time.Now().Before(c.expires) || c.receiver > math.MaxUint32 ||
 		len(token) == 0 || len(token) > maxToken {
 		return nil, c.fail(errors.New("invalid or expired SSPI confidentiality context, token or receiver sequence"))
 	}
@@ -393,10 +397,10 @@ func (c *Client) dispose() error {
 		}
 		clear(c.bindings)
 		c.bindings = nil
-		if c.session == nil {
+		if acquired := c.session; acquired == nil {
 			c.closeErr = errors.New("SSPI context has no acquired credential owner")
 		} else {
-			c.closeErr = c.session.close()
+			c.closeErr = acquired.close()
 		}
 	}
 	return c.closeErr

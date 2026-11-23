@@ -73,7 +73,9 @@ func ValidateOptions(opts Options) error {
 		return errors.New("service name must be adbind or a bounded adbind- instance")
 	}
 	for _, char := range opts.Name {
-		if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '-' || char == '_') {
+		switch {
+		case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z', char >= '0' && char <= '9', char == '-', char == '_':
+		default:
 			return errors.New("invalid service name")
 		}
 	}
@@ -263,10 +265,11 @@ func omitUnset(node *yaml.Node) {
 	var fields []*yaml.Node
 	for i := 0; i < len(node.Content); i += 2 {
 		value := node.Content[i+1]
-		if value.Tag != "!!null" && !(value.Tag == "!!str" && value.Value == "") &&
-			!(value.Kind == yaml.SequenceNode && len(value.Content) == 0) {
-			fields = append(fields, node.Content[i], node.Content[i+1])
+		switch {
+		case value.Tag == "!!null", value.Tag == "!!str" && value.Value == "", value.Kind == yaml.SequenceNode && len(value.Content) == 0:
+			continue
 		}
+		fields = append(fields, node.Content[i], value)
 	}
 	node.Content = fields
 }

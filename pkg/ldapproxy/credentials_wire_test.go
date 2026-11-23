@@ -134,17 +134,26 @@ func TestCredentialsWireHundredChecksNoNewSubmissionsPersistenceOrMachineRights(
 
 func credentialDiskSnapshot(t *testing.T, directory string) map[string][]byte {
 	t.Helper()
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	files := make(map[string][]byte)
-	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
 			return nil
 		}
-		contents, err := os.ReadFile(path)
+		contents, err := root.ReadFile(path)
 		if err == nil {
-			files[path] = contents
+			files[filepath.Join(directory, filepath.FromSlash(path))] = contents
 		}
 		return err
 	})

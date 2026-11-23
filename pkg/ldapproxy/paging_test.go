@@ -148,17 +148,7 @@ func TestWireExplicitAbandonAndStartTLSInvalidatePaging(t *testing.T) {
 		}
 		page.SetCookie(requireFixturePagingControl(t, result.Controls).Cookie)
 		if startTLS {
-			certificate, certificateErr := server.tls.GetCertificate(&tls.ClientHelloInfo{})
-			if certificateErr != nil {
-				t.Fatal(certificateErr)
-			}
-			roots := x509.NewCertPool()
-			roots.AddCert(certificate.Leaf)
-			if tlsErr := client.StartTLS(&tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12}); tlsErr != nil {
-				t.Fatal(tlsErr)
-			}
-			_, err = client.Search(request)
-			assertCode(t, err, 53)
+			startPagingFixtureTLS(t, client, server)
 		} else {
 			page.PagingSize = 0
 			result, err = client.Search(request)
@@ -168,12 +158,25 @@ func TestWireExplicitAbandonAndStartTLSInvalidatePaging(t *testing.T) {
 			if len(requireFixturePagingControl(t, result.Controls).Cookie) != 0 {
 				t.Fatal("explicit paging abandonment returned a cookie")
 			}
-			_, err = client.Search(request)
-			assertCode(t, err, 53)
 		}
+		_, err = client.Search(request)
+		assertCode(t, err, 53)
 		waitCache(t, func() bool { return session.releases.Load() != 0 })
 		if session.calls.Load() != 2 || session.releases.Load() != 1 {
 			t.Fatal("abandon/StartTLS retained state or changed owner", session.calls.Load(), session.releases.Load())
 		}
+	}
+}
+
+func startPagingFixtureTLS(t *testing.T, client *ldap.Conn, server *Server) {
+	t.Helper()
+	certificate, err := server.tls.GetCertificate(&tls.ClientHelloInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(certificate.Leaf)
+	if tlsErr := client.StartTLS(&tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12}); tlsErr != nil {
+		t.Fatal(tlsErr)
 	}
 }

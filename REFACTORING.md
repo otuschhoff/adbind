@@ -277,6 +277,20 @@ Offline Linux tests, race tests, and vet passed in all 17 changed Go packages.
 Windows amd64 builds and vet passed for the same package set, but Windows
 tests were not run natively. No live AD operations were performed.
 
+The partial eighth batch reduces the root Linux amd64 inventory from 1,548 to
+1,406 (-142) and the Windows amd64 inventory from 1,353 to 1,148 (-205).
+The inventories overlap and exclude variable `gomoddirectives` reports.
+Neither inventory had type-check errors or an increased per-file analyzer
+count. No lint configuration changes or suppressions were added.
+
+The changes cover LDAP proxy and cache handling, Windows join and install,
+SSPI, DNS and Kerberos, and identity query responders. Offline Linux normal
+and race tests and vet passed in all 12 changed Go packages. Windows amd64
+builds, test cross-compilation, and vet passed; no Windows tests ran natively.
+The separate DNS exported-surface guard still reports the baseline digest
+mismatch for both targets; its golden was left unchanged. No live AD
+operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

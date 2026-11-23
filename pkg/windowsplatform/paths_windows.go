@@ -36,12 +36,11 @@ func DefaultPaths() (Paths, error) {
 // ValidateLocalPath accepts only canonical non-reparse paths on a local fixed drive.
 func ValidateLocalPath(path string) error {
 	volume := filepath.VolumeName(path)
-	if !filepath.IsAbs(path) || len(volume) != 2 || volume[1] != ':' ||
-		!((volume[0] >= 'A' && volume[0] <= 'Z') || (volume[0] >= 'a' && volume[0] <= 'z')) {
-		return errors.New("Windows paths must be absolute local-drive paths, not UNC or device paths")
+	if !filepath.IsAbs(path) || !isDriveVolume(volume) {
+		return errors.New("expected an absolute Windows local-drive path, not a UNC or device path")
 	}
 	if strings.ContainsAny(path[2:], ":\x00\r\n") {
-		return errors.New("Windows paths cannot contain alternate streams or control characters")
+		return errors.New("alternate streams or control characters are not permitted in Windows paths")
 	}
 	clean := filepath.Clean(path)
 	root, err := windows.UTF16PtrFromString(clean[:3])
@@ -50,7 +49,7 @@ func ValidateLocalPath(path string) error {
 	}
 	drive := windows.GetDriveType(root)
 	if drive != windows.DRIVE_FIXED && drive != windows.DRIVE_RAMDISK {
-		return errors.New("Windows private paths require a fixed local drive or RAM disk")
+		return errors.New("private Windows paths require a fixed local drive or RAM disk")
 	}
 	parts := strings.Split(clean[3:], string(filepath.Separator))
 	for _, part := range parts {
@@ -58,7 +57,7 @@ func ValidateLocalPath(path string) error {
 			continue
 		}
 		if strings.TrimRight(part, ". ") != part || deviceName(part) {
-			return errors.New("Windows paths cannot contain ambiguous or reserved device names")
+			return errors.New("ambiguous or reserved device names are not permitted in Windows paths")
 		}
 	}
 	current := clean[:3]
@@ -76,10 +75,18 @@ func ValidateLocalPath(path string) error {
 			return fmt.Errorf("query local path component attributes: %w", err)
 		}
 		if attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return errors.New("Windows paths cannot traverse reparse points")
+			return errors.New("reparse points are not permitted in Windows paths")
 		}
 	}
 	return nil
+}
+
+func isDriveVolume(volume string) bool {
+	if len(volume) != 2 || volume[1] != ':' {
+		return false
+	}
+	letter := volume[0]
+	return letter >= 'A' && letter <= 'Z' || letter >= 'a' && letter <= 'z'
 }
 
 func deviceName(part string) bool {

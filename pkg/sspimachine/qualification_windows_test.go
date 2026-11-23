@@ -404,7 +404,7 @@ func qualificationProcess(pid uint32, image, sid string) (_ windows.Handle, err 
 	if err != nil {
 		return 0, err
 	}
-	if user.User.Sid.String() != sid {
+	if user == nil || user.User.Sid == nil || user.User.Sid.String() != sid {
 		return 0, errors.New("SCM PID token is not the exact virtual service account")
 	}
 	return process, nil

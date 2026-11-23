@@ -38,21 +38,20 @@ func (cb *configBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc string) {
 
 	// Look for existing realm
 	for i := range cfg.Realms {
-		if strings.EqualFold(cfg.Realms[i].Realm, upperRealm) {
-			// Check if KDC already exists
-			if slices.Contains(cfg.Realms[i].KDC, kdc) {
-				if cb.debug.Load() {
-					logging.Infof("[KRB5-CONFIG] KDC %s already in realm %s", kdc, upperRealm)
-				}
-				return
-			}
-			// Add KDC to existing realm
-			cfg.Realms[i].KDC = append(cfg.Realms[i].KDC, kdc)
+		if !strings.EqualFold(cfg.Realms[i].Realm, upperRealm) {
+			continue
+		}
+		if slices.Contains(cfg.Realms[i].KDC, kdc) {
 			if cb.debug.Load() {
-				logging.Infof("[KRB5-CONFIG] Added KDC %s to realm %s", kdc, upperRealm)
+				logging.Infof("[KRB5-CONFIG] KDC %s already in realm %s", kdc, upperRealm)
 			}
 			return
 		}
+		cfg.Realms[i].KDC = append(cfg.Realms[i].KDC, kdc)
+		if cb.debug.Load() {
+			logging.Infof("[KRB5-CONFIG] Added KDC %s to realm %s", kdc, upperRealm)
+		}
+		return
 	}
 
 	// Create new realm with KDC

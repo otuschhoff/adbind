@@ -237,17 +237,8 @@ func (s *credentialStore) put(identity, dn, name, pool string, password []byte, 
 		return credentialMatch{}, false
 	}
 	s.invalidateConflictingAliases(key, aliases)
-	for s.stats.Entries >= s.policy.MaxEntries || s.stats.Bytes+size > s.policy.MaxBytes {
-		tail := s.lru.Back()
-		if tail == nil {
-			return credentialMatch{}, false
-		}
-		record, ok := tail.Value.(*credentialRecord)
-		if !ok || record == nil {
-			return credentialMatch{}, false
-		}
-		s.remove(record)
-		s.stats.Evicted++
+	if !s.makeRoomLocked(size) {
+		return credentialMatch{}, false
 	}
 	s.next++
 	now := s.now()
@@ -269,6 +260,22 @@ func (s *credentialStore) put(identity, dn, name, pool string, password []byte, 
 	s.stats.Live++
 	s.scheduleExpiry()
 	return credentialMatch{record.token, identity, dn, pool, record.absolute, s.now().Before(record.fresh)}, true
+}
+
+func (s *credentialStore) makeRoomLocked(size int64) bool {
+	for s.stats.Entries >= s.policy.MaxEntries || s.stats.Bytes+size > s.policy.MaxBytes {
+		tail := s.lru.Back()
+		if tail == nil {
+			return false
+		}
+		record, ok := tail.Value.(*credentialRecord)
+		if !ok || record == nil {
+			return false
+		}
+		s.remove(record)
+		s.stats.Evicted++
+	}
+	return true
 }
 
 func (s *credentialStore) invalidateConflictingAliases(key [32]byte, aliases [][32]byte) {

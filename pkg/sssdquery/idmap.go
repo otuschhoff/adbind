@@ -31,25 +31,10 @@ func idmap(ctx context.Context, service *identityquery.Service, query lookup) ([
 			account, err = service.LookupName(ctx, query.name)
 		}
 	case "GETSIDBYID", "GETSIDBYUID", "GETSIDBYGID":
-		kind := identityquery.User
-		if query.command == "GETSIDBYGID" {
-			kind = identityquery.Group
-		}
-		var sid string
-		sid, err = service.UnixIDToSID(ctx, identityquery.UnixID{Value: query.id, Kind: kind})
-		if query.command == "GETSIDBYID" {
-			groupSID, groupErr := service.UnixIDToSID(ctx, identityquery.UnixID{Value: query.id, Kind: identityquery.Group})
-			switch {
-			case err == nil && groupErr == nil:
-				return nil, queryError(identityquery.Ambiguous, "UID/GID collision is not a proven SSSD BOTH mapping")
-			case groupErr != nil && identityquery.CodeOf(groupErr) != identityquery.NotFound:
-				return nil, fmt.Errorf("check SSSD ID mapping for group collision: %w", groupErr)
-			case identityquery.CodeOf(err) == identityquery.NotFound && groupErr == nil:
-				sid, err = groupSID, nil
-			}
-		}
-		if err == nil {
-			account, err = service.LookupSID(ctx, sid)
+		var lookupErr error
+		account, lookupErr = lookupNumericAccount(ctx, service, query)
+		if lookupErr != nil {
+			return nil, lookupErr
 		}
 	case "GETNAMEBYSID", "GETIDBYSID":
 		account, err = service.LookupSID(ctx, query.name)
@@ -92,4 +77,31 @@ func idmap(ctx context.Context, service *identityquery.Service, query lookup) ([
 		e.text(account.SID)
 	}
 	return e.body, e.err
+}
+
+func lookupNumericAccount(ctx context.Context, service *identityquery.Service, query lookup) (identityquery.Account, error) {
+	kind := identityquery.User
+	if query.command == "GETSIDBYGID" {
+		kind = identityquery.Group
+	}
+	sid, err := service.UnixIDToSID(ctx, identityquery.UnixID{Value: query.id, Kind: kind})
+	if query.command == "GETSIDBYID" {
+		groupSID, groupErr := service.UnixIDToSID(ctx, identityquery.UnixID{Value: query.id, Kind: identityquery.Group})
+		switch {
+		case err == nil && groupErr == nil:
+			return identityquery.Account{}, queryError(identityquery.Ambiguous, "UID/GID collision is not a proven SSSD BOTH mapping")
+		case groupErr != nil && identityquery.CodeOf(groupErr) != identityquery.NotFound:
+			return identityquery.Account{}, fmt.Errorf("check SSSD ID mapping for group collision: %w", groupErr)
+		case identityquery.CodeOf(err) == identityquery.NotFound && groupErr == nil:
+			sid, err = groupSID, nil
+		}
+	}
+	if err != nil {
+		return identityquery.Account{}, fmt.Errorf("resolve SSSD ID mapping: %w", err)
+	}
+	account, err := service.LookupSID(ctx, sid)
+	if err != nil {
+		return identityquery.Account{}, fmt.Errorf("resolve SSSD ID mapping: %w", err)
+	}
+	return account, nil
 }

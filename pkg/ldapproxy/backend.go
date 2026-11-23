@@ -147,23 +147,31 @@ func (r *readResult) close() {
 	if r == nil || r.lease == nil {
 		return
 	}
-	if page, ok := ldap.FindControl(r.result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging); ok && r.query.Page != nil {
-		if cookie := page.Cookie; len(cookie) != 0 && len(cookie) <= 4096 && r.lease.Current() {
-			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-			request, err := upstreamRequest(r.query)
-			if err == nil {
-				control := ldap.NewControlPaging(0)
-				control.SetCookie(slices.Clone(cookie))
-				request.Controls = []ldap.Control{control}
-				_, err = r.lease.Search(ctx, request)
-			}
-			cancel()
-			if err != nil {
-				logging.Warnf("[LDAP-SVC] paging cleanup failed kind=%s", dcrouter.ClassifyError(err))
-			}
-		}
-	}
+	r.abandonUpstreamPage()
 	r.lease.Close()
+}
+
+func (r *readResult) abandonUpstreamPage() {
+	page, ok := ldap.FindControl(r.result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+	if !ok || r.query.Page == nil {
+		return
+	}
+	cookie := page.Cookie
+	if len(cookie) == 0 || len(cookie) > 4096 || !r.lease.Current() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	request, err := upstreamRequest(r.query)
+	if err == nil {
+		control := ldap.NewControlPaging(0)
+		control.SetCookie(slices.Clone(cookie))
+		request.Controls = []ldap.Control{control}
+		_, err = r.lease.Search(ctx, request)
+	}
+	cancel()
+	if err != nil {
+		logging.Warnf("[LDAP-SVC] paging cleanup failed kind=%s", dcrouter.ClassifyError(err))
+	}
 }
 
 func upstreamRequest(q Query) (*ldap.SearchRequest, error) {
@@ -189,106 +197,18 @@ func (b *Backend) read(ctx context.Context, q Query, user *authorization, pinned
 		return nil, denied(52, "LDAP backend is closed")
 	}
 	b.reads.Add(1)
-	var leases []*readLease
-	if pinned != nil {
-		leases = []*readLease{pinned}
-	} else if user != nil {
-		if user.identity == "" {
-			return nil, denied(50, "authenticated session identity is unavailable")
-		}
-		for _, session := range user.sessions {
-			if session != nil && session.Current() && !session.IsMachine() && session.Identity() == user.identity {
-				leases = append(leases, &readLease{readSession: session, release: func() {}})
-			}
-		}
-	} else {
-		if b.machine == nil {
-			return nil, denied(52, "machine read provider is unavailable")
-		}
-		sessions, err := b.machine()
-		if err != nil {
-			return nil, err
-		}
-		for _, session := range sessions {
-			if session != nil && session.IsMachine() {
-				leases = append(leases, &readLease{readSession: session, release: session.Close})
-			} else if session != nil {
-				session.Close()
-			}
-		}
+	leases, err := b.readLeases(user, pinned)
+	if err != nil {
+		return nil, err
 	}
 	if len(leases) == 0 {
 		b.failures.Add(1)
 		return nil, denied(52, "no authorized LDAP session is available")
 	}
 	var winner *readLease
-	defer func() {
-		for _, lease := range leases {
-			if lease != winner {
-				lease.Close()
-			}
-		}
-	}()
-	seen := make(map[string]bool)
-	eligible := make(map[string]bool)
-	for _, lease := range leases {
-		if lease.Current() && lease.DC() != "" {
-			eligible[lease.DC()] = true
-		}
-	}
-	next := 0
-	admit := func() (func(context.Context) (*readResult, error), bool) {
-		for next < len(leases) {
-			lease := leases[next]
-			next++
-			if !lease.Current() || lease.DC() == "" || seen[lease.DC()] {
-				continue
-			}
-			seen[lease.DC()] = true
-			return func(ctx context.Context) (*readResult, error) {
-				b.attempts.Add(1)
-				ctx, cancel := context.WithTimeoutCause(ctx, 2*time.Second, netutil.ErrReadAttemptTimeout)
-				defer cancel()
-				request, err := upstreamRequest(q)
-				if err != nil {
-					return nil, err
-				}
-				result, err := lease.Search(ctx, request)
-				if cancelErr := ctx.Err(); cancelErr != nil {
-					err = fmt.Errorf("search LDAP read lease: %w", cancelErr)
-				}
-				if err == nil && (result == nil || !lease.Current()) {
-					err = denied(52, "search did not complete on a current authorized session")
-				}
-				if err == nil {
-					err = completeRanges(ctx, lease, q, result)
-				}
-				if user != nil && user.credential != nil {
-					if err != nil && !ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) && !credentialOutage(err) && ctx.Err() == nil {
-						user.credential.store.observe(user.identity, nil, true)
-					}
-				}
-				if err == nil {
-					b.observeCredentialsDirectory(result)
-				}
-				if err == nil && !lease.Current() {
-					err = denied(52, "search owner changed before complete result selection")
-				}
-				if cancelErr := ctx.Err(); cancelErr != nil {
-					err = fmt.Errorf("finish LDAP read lease: %w", cancelErr)
-				}
-				if err != nil {
-					b.failures.Add(1)
-					if result != nil {
-						return &readResult{result: result, lease: lease, query: q}, err
-					}
-					return nil, err
-				}
-				return &readResult{result: result, lease: lease, query: q}, nil
-			}, true
-		}
-		return nil, false
-	}
+	defer func() { closeLosingLeases(leases, winner) }()
+	eligible := eligibleReadDCs(leases)
+	admit := b.readAdmission(leases, q, user)
 	if pinned == nil && (b.disableHedge || len(eligible) < 2) {
 		b.ineligible.Add(1)
 	}
@@ -309,4 +229,131 @@ func (b *Backend) read(ctx context.Context, q Query, user *authorization, pinned
 	}
 	winner = result.Value.lease
 	return result.Value, nil
+}
+
+func closeLosingLeases(leases []*readLease, winner *readLease) {
+	for _, lease := range leases {
+		if lease != winner {
+			lease.Close()
+		}
+	}
+}
+
+func eligibleReadDCs(leases []*readLease) map[string]bool {
+	eligible := make(map[string]bool)
+	for _, lease := range leases {
+		if lease.Current() && lease.DC() != "" {
+			eligible[lease.DC()] = true
+		}
+	}
+	return eligible
+}
+
+func (b *Backend) readLeases(user *authorization, pinned *readLease) ([]*readLease, error) {
+	switch {
+	case pinned != nil:
+		return []*readLease{pinned}, nil
+	case user != nil:
+		return userReadLeases(user)
+	default:
+		return b.machineReadLeases()
+	}
+}
+
+func userReadLeases(user *authorization) ([]*readLease, error) {
+	if user.identity == "" {
+		return nil, denied(50, "authenticated session identity is unavailable")
+	}
+	var leases []*readLease
+	for _, session := range user.sessions {
+		if session != nil && session.Current() && !session.IsMachine() && session.Identity() == user.identity {
+			leases = append(leases, &readLease{readSession: session, release: func() {}})
+		}
+	}
+	return leases, nil
+}
+
+func (b *Backend) machineReadLeases() ([]*readLease, error) {
+	if b.machine == nil {
+		return nil, denied(52, "machine read provider is unavailable")
+	}
+	sessions, err := b.machine()
+	if err != nil {
+		return nil, err
+	}
+	var leases []*readLease
+	for _, session := range sessions {
+		if session == nil {
+			continue
+		}
+		if session.IsMachine() {
+			leases = append(leases, &readLease{readSession: session, release: session.Close})
+		} else {
+			session.Close()
+		}
+	}
+	return leases, nil
+}
+
+func (b *Backend) readAdmission(leases []*readLease, q Query, user *authorization) func() (func(context.Context) (*readResult, error), bool) {
+	seen := make(map[string]bool)
+	next := 0
+	return func() (func(context.Context) (*readResult, error), bool) {
+		for next < len(leases) {
+			lease := leases[next]
+			next++
+			if !lease.Current() || lease.DC() == "" || seen[lease.DC()] {
+				continue
+			}
+			seen[lease.DC()] = true
+			return func(ctx context.Context) (*readResult, error) {
+				return b.searchLease(ctx, lease, q, user)
+			}, true
+		}
+		return nil, false
+	}
+}
+
+func (b *Backend) searchLease(ctx context.Context, lease *readLease, q Query, user *authorization) (*readResult, error) {
+	b.attempts.Add(1)
+	ctx, cancel := context.WithTimeoutCause(ctx, 2*time.Second, netutil.ErrReadAttemptTimeout)
+	defer cancel()
+	request, err := upstreamRequest(q)
+	if err != nil {
+		return nil, err
+	}
+	result, err := lease.Search(ctx, request)
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		err = fmt.Errorf("search LDAP read lease: %w", cancelErr)
+	}
+	if err == nil {
+		err = completeLeaseResult(ctx, lease, q, result)
+	}
+	if user != nil && user.credential != nil &&
+		err != nil && !ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) && !credentialOutage(err) && ctx.Err() == nil {
+		user.credential.store.observe(user.identity, nil, true)
+	}
+	if err == nil && result != nil {
+		b.observeCredentialsDirectory(result)
+	}
+	if err == nil && !lease.Current() {
+		err = denied(52, "search owner changed before complete result selection")
+	}
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		err = fmt.Errorf("finish LDAP read lease: %w", cancelErr)
+	}
+	if err != nil {
+		b.failures.Add(1)
+		if result == nil {
+			return nil, err
+		}
+	}
+	return &readResult{result: result, lease: lease, query: q}, err
+}
+
+func completeLeaseResult(ctx context.Context, lease *readLease, q Query, result *ldap.SearchResult) error {
+	if result == nil || !lease.Current() {
+		return denied(52, "search did not complete on a current authorized session")
+	}
+	return completeRanges(ctx, lease, q, result)
 }

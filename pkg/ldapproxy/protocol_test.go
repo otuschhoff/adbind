@@ -230,20 +230,24 @@ func FuzzBoundedLDAPMessage(f *testing.F) {
 			_, _ = pageControl(request.controlData)
 		}
 		_, _ = readFrame(bytes.NewReader(input))
-		if err == nil && request.op.tag == 0x63 {
-			q, err := query(request.op.data)
-			if err == nil {
-				filter, rest, err := take(q.Filter)
-				if err == nil && len(rest) == 0 {
-					nodes := 0
-					if validateFilter(filter, 0, &nodes, func(string) bool { return true }) == nil {
-						cacheEligible(q)
-						objectPredicate(q)
-						queryKey(q)
-					}
-				}
-			}
+		if err != nil || request.op.tag != 0x63 {
+			return
 		}
+		q, err := query(request.op.data)
+		if err != nil {
+			return
+		}
+		filter, rest, err := take(q.Filter)
+		if err != nil || len(rest) != 0 {
+			return
+		}
+		nodes := 0
+		if validateFilter(filter, 0, &nodes, func(string) bool { return true }) != nil {
+			return
+		}
+		cacheEligible(q)
+		objectPredicate(q)
+		queryKey(q)
 	})
 }
 

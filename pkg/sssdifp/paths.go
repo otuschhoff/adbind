@@ -84,8 +84,11 @@ func parseObject(path dbus.ObjectPath) (object, error) {
 		return object{}, dbusError("UnknownObject", "unknown InfoPipe object")
 	}
 	parts := strings.Split(strings.TrimPrefix(string(path), string(Root)+"/"), "/")
-	if len(parts) == 1 && (parts[0] == "Users" || parts[0] == "Groups" || parts[0] == "Domains") {
-		return object{kind: parts[0]}, nil
+	if len(parts) == 1 {
+		switch parts[0] {
+		case "Users", "Groups", "Domains":
+			return object{kind: parts[0]}, nil
+		}
 	}
 	if len(parts) != 2 && len(parts) != 3 {
 		return object{}, dbusError("UnknownObject", "unknown InfoPipe object")
@@ -100,6 +103,10 @@ func parseObject(path dbus.ObjectPath) (object, error) {
 	if parts[0] == "Domains" && len(parts) == 2 {
 		return object{kind: "domain", domain: domain}, nil
 	}
+	return parseIdentityObject(parts, domain)
+}
+
+func parseIdentityObject(parts []string, domain string) (object, error) {
 	if len(parts) != 3 || (parts[0] != "Users" && parts[0] != "Groups") {
 		return object{}, dbusError("UnknownObject", "unknown InfoPipe object")
 	}

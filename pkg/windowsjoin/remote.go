@@ -199,8 +199,10 @@ func parseObject(entry *ldap.Entry, allowDisabled bool) (Identity, error) {
 	return i, nil
 }
 
-func (r *ldapRemote) Preflight(ctx context.Context, p Plan) (host Identity, existing *Identity, err error) {
-	err = r.bounded(ctx, func() error {
+func (r *ldapRemote) Preflight(ctx context.Context, p Plan) (Identity, *Identity, error) {
+	var host Identity
+	var existing *Identity
+	err := r.bounded(ctx, func() error {
 		if err := confirmRoot(r.conn, p); err != nil {
 			return err
 		}
@@ -234,11 +236,12 @@ func (r *ldapRemote) Preflight(ctx context.Context, p Plan) (host Identity, exis
 		existing = &identity
 		return nil
 	})
-	return
+	return host, existing, err
 }
 
-func (r *ldapRemote) Create(ctx context.Context, p Plan, id string) (i Identity, err error) {
-	err = r.bounded(ctx, func() error {
+func (r *ldapRemote) Create(ctx context.Context, p Plan, id string) (Identity, error) {
+	var i Identity
+	err := r.bounded(ctx, func() error {
 		request := ldap.NewAddRequest("CN="+ldap.EscapeDN(strings.TrimSuffix(p.Account, "$"))+","+p.OU, nil)
 		request.Attribute("objectClass", []string{"top", "person", "organizationalPerson", "user", "computer"})
 		request.Attribute("cn", []string{strings.TrimSuffix(p.Account, "$")})
@@ -264,11 +267,12 @@ func (r *ldapRemote) Create(ctx context.Context, p Plan, id string) (i Identity,
 		}
 		return err
 	})
-	return
+	return i, err
 }
 
-func (r *ldapRemote) ReadIdentity(ctx context.Context, p Plan, i Identity) (current Identity, err error) {
-	err = r.bounded(ctx, func() error {
+func (r *ldapRemote) ReadIdentity(ctx context.Context, p Plan, i Identity) (Identity, error) {
+	var current Identity
+	err := r.bounded(ctx, func() error {
 		entry, err := directorySearch(r.conn, "<GUID="+i.GUID+">", "(objectClass=computer)",
 			ldap.ScopeBaseObject, objectAttributes, false)
 		if err != nil {
@@ -277,15 +281,16 @@ func (r *ldapRemote) ReadIdentity(ctx context.Context, p Plan, i Identity) (curr
 		current, err = parseObject(entry, p.Mode == "create" && r.createdGUID == i.GUID)
 		return err
 	})
-	return
+	return current, err
 }
 
-func (r *ldapRemote) SetPassword(ctx context.Context, p Plan, i Identity, password []byte) (changed Identity, err error) {
-	current, err := r.ReadIdentity(ctx, p, i)
-	if err != nil || !sameVersion(i, current) {
+func (r *ldapRemote) SetPassword(ctx context.Context, p Plan, i Identity, password []byte) (Identity, error) {
+	current, readErr := r.ReadIdentity(ctx, p, i)
+	if readErr != nil || !sameVersion(i, current) {
 		return Identity{}, errors.New("dedicated account version changed before explicit password mutation")
 	}
-	err = r.bounded(ctx, func() error {
+	var changed Identity
+	err := r.bounded(ctx, func() error {
 		encoded := make([]byte, 2*len(password)+4)
 		binary.LittleEndian.PutUint16(encoded[:2], '"')
 		for index, char := range password {
@@ -312,7 +317,7 @@ func (r *ldapRemote) SetPassword(ctx context.Context, p Plan, i Identity, passwo
 		}
 		return err
 	})
-	return
+	return changed, err
 }
 
 func (r *ldapRemote) DeriveKeytab(ctx context.Context, p Plan, i Identity, password []byte) ([]byte, error) {

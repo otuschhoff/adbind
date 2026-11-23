@@ -311,7 +311,8 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 	}
 	marker := filepath.Join(n.plan.Paths.DataDir, "installation.json")
 	_, err := os.Lstat(marker)
-	if err == nil {
+	switch {
+	case err == nil:
 		data, readMarkerErr := n.readManaged(marker, false)
 		if readMarkerErr != nil {
 			return readMarkerErr
@@ -355,7 +356,7 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 				cfg, parseConfigErr := config.ParseConfigPlan(body)
 				if parseConfigErr != nil {
 					clear(body)
-					return parseConfigErr
+					return fmt.Errorf("parse previously installed configuration: %w", parseConfigErr)
 				}
 				if credentialManifestErr := validateCredentialManifest(previous.Credentials, cfg); credentialManifestErr != nil {
 					clear(body)
@@ -367,9 +368,9 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 				return errors.New("managed file differs from the owned installation generation")
 			}
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	case !errors.Is(err, os.ErrNotExist):
 		return fmt.Errorf("inspect installation ownership: %w", err)
-	} else {
+	default:
 		for _, path := range []string{n.plan.Paths.DataDir, n.plan.Paths.InstallDir} {
 			if _, statErr := os.Lstat(path); statErr == nil || !errors.Is(statErr, os.ErrNotExist) {
 				return errors.Join(errors.New("refusing an existing root without installation ownership"), statErr)
@@ -392,7 +393,7 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("open installed service for inspection: %w", err)
 	}
 	n.service = service
 	if n.prior == nil {
@@ -484,8 +485,11 @@ func (n *nativeInstall) readManaged(path string, executable bool) ([]byte, error
 func (n *nativeInstall) certificate(hostname string) error {
 	cfg := n.plan.config
 	settings, err := cfg.EffectiveWindowsSettings()
-	if err != nil || !settings.LDAP.Enabled || settings.LDAP.TLSCertificate != "" {
-		return err
+	if err != nil {
+		return fmt.Errorf("resolve LDAP certificate settings: %w", err)
+	}
+	if !settings.LDAP.Enabled || settings.LDAP.TLSCertificate != "" {
+		return nil
 	}
 	certPath, keyPath := filepath.Join(filepath.Dir(n.plan.Paths.Keytab), "ldap-server.crt"),
 		filepath.Join(filepath.Dir(n.plan.Paths.Keytab), "ldap-server.key")
@@ -547,7 +551,10 @@ func (n *nativeInstall) directoryAction(path string, writable bool) Action {
 			}
 			return cleanup
 		}
-		return undo, err
+		if err != nil {
+			return undo, fmt.Errorf("prepare managed installation directory: %w", err)
+		}
+		return undo, nil
 	}}
 }
 
@@ -569,7 +576,7 @@ func (n *nativeInstall) publish(file inputFile) (err error) {
 		handle, err = dir.OpenFile(name, true, false)
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("open staged installation file: %w", err)
 	}
 	defer func() {
 		if _, statErr := os.Lstat(stage); statErr == nil {
@@ -625,12 +632,21 @@ func (n *nativeInstall) fileAction(file inputFile) Action {
 			}
 			return removeManagedFile(ctx, file.path)
 		}
-		err := n.publish(file)
-		if err == nil && file.executable {
-			err = logging.ValidateEventLogMessageFile(file.path)
-		}
-		return undo, err
+		return undo, n.publishAndCheckMessageFile(file)
 	}}
+}
+
+func (n *nativeInstall) publishAndCheckMessageFile(file inputFile) error {
+	if err := n.publish(file); err != nil {
+		return err
+	}
+	if !file.executable {
+		return nil
+	}
+	if err := logging.ValidateEventLogMessageFile(file.path); err != nil {
+		return fmt.Errorf("validate published event log message file: %w", err)
+	}
+	return nil
 }
 
 func (n *nativeInstall) providerAction() Action {
@@ -646,8 +662,10 @@ func (n *nativeInstall) providerAction() Action {
 			}
 			return logging.RemoveEventLogSource(n.plan.Name)
 		}
-		err = logging.InstallEventLogSource(n.plan.Name, filepath.Join(n.plan.Paths.InstallDir, "adbind.exe"))
-		return undo, err
+		if err := logging.InstallEventLogSource(n.plan.Name, filepath.Join(n.plan.Paths.InstallDir, "adbind.exe")); err != nil {
+			return undo, fmt.Errorf("install event log source: %w", err)
+		}
+		return undo, nil
 	}}
 }
 
@@ -691,20 +709,7 @@ func (n *nativeInstall) serviceAction() Action {
 			ErrorControl: mgr.ErrorNormal, BinaryPathName: n.command(true), ServiceStartName: `NT SERVICE\` + n.plan.Name,
 			DisplayName: n.plan.Name, Description: owner, SidType: windows.SERVICE_SID_TYPE_UNRESTRICTED, DelayedAutoStart: true,
 		}
-		undo := func(ctx context.Context) error {
-			if n.prior != nil {
-				return n.service.UpdateConfig(n.oldConfig)
-			}
-			if n.service == nil {
-				return nil
-			}
-			if err := stopService(ctx, n.service); err != nil {
-				return err
-			}
-			err := errors.Join(n.service.Delete(), n.service.Close())
-			n.service = nil
-			return err
-		}
+		undo := n.undoServiceConfig
 		if n.prior != nil {
 			return undo, n.service.UpdateConfig(desired)
 		}
@@ -714,11 +719,32 @@ func (n *nativeInstall) serviceAction() Action {
 		if service != nil {
 			n.service = service
 		}
-		if err == nil {
-			err = service.UpdateConfig(desired)
+		if err != nil {
+			return undo, fmt.Errorf("create managed Windows service: %w", err)
 		}
-		return undo, err
+		if err := service.UpdateConfig(desired); err != nil {
+			return undo, fmt.Errorf("configure newly created Windows service: %w", err)
+		}
+		return undo, nil
 	}}
+}
+
+func (n *nativeInstall) undoServiceConfig(ctx context.Context) error {
+	if n.prior != nil {
+		if err := n.service.UpdateConfig(n.oldConfig); err != nil {
+			return fmt.Errorf("restore prior Windows service configuration: %w", err)
+		}
+		return nil
+	}
+	if n.service == nil {
+		return nil
+	}
+	if err := stopService(ctx, n.service); err != nil {
+		return err
+	}
+	err := errors.Join(n.service.Delete(), n.service.Close())
+	n.service = nil
+	return err
 }
 
 func (n *nativeInstall) recoveryAction() Action {
@@ -740,10 +766,13 @@ func (n *nativeInstall) recoveryAction() Action {
 			{Type: mgr.ServiceRestart, Delay: 30 * time.Second},
 			{Type: mgr.ServiceRestart, Delay: 60 * time.Second},
 		}, 86400)
-		if err == nil {
-			err = n.service.SetRecoveryActionsOnNonCrashFailures(false)
+		if err != nil {
+			return undo, fmt.Errorf("configure Windows service recovery actions: %w", err)
 		}
-		return undo, err
+		if err := n.service.SetRecoveryActionsOnNonCrashFailures(false); err != nil {
+			return undo, fmt.Errorf("restrict Windows service recovery to crashes: %w", err)
+		}
+		return undo, nil
 	}}
 }
 
@@ -852,9 +881,11 @@ func installationLock(ctx context.Context, name string) (func() error, error) {
 		if err := windows.GetAce(acl, i, &ace); err != nil {
 			return nil, errors.Join(err, windows.CloseHandle(handle))
 		}
+		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return nil, errors.Join(errors.New("installer mutex grants unexpected access"), windows.CloseHandle(handle))
+		}
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || !sid.IsValid() ||
-			ace.Header.AceFlags != 0 || ace.Mask != windows.GENERIC_ALL && ace.Mask != 0x1f0001 ||
+		if !sid.IsValid() || ace.Header.AceFlags != 0 || ace.Mask != windows.GENERIC_ALL && ace.Mask != 0x1f0001 ||
 			sid.String() != "S-1-5-18" && sid.String() != "S-1-5-32-544" || seen[sid.String()] {
 			return nil, errors.Join(errors.New("installer mutex grants unexpected access"), windows.CloseHandle(handle))
 		}
