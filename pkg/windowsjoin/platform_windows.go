@@ -167,12 +167,11 @@ func runNative(ctx context.Context, o Options, password []byte) (_ Result, err e
 	}
 	defer remote.conn.Close()
 	if p.Mode == "resume" {
-		record, candidate, err := store.Load(ctx, o.Resume)
+		_, candidate, err := store.Load(ctx, o.Resume)
 		clear(candidate)
 		if err != nil {
 			return Result{}, err
 		}
-		remote.plan = record.Plan
 		return (Lifecycle{Remote: remote, Store: store}).Resume(ctx, p, o.Resume)
 	}
 	return (Lifecycle{Remote: remote, Store: store}).Run(ctx, p, o)

@@ -41,6 +41,38 @@ func (e *RollbackError) Unwrap() []error {
 
 // Run validates, applies, and verifies the transaction, rolling back on failure.
 func (t Transaction) Run(ctx context.Context) error {
+	if err := t.validate(); err != nil {
+		return err
+	}
+	var undos []namedUndo
+	rollback := func(cause error) error { return t.rollback(ctx, undos, cause) }
+	for _, action := range t.Actions {
+		if err := ctx.Err(); err != nil {
+			return rollback(err)
+		}
+		undo, err := t.apply(ctx, action)
+		if undo != nil {
+			undos = append(undos, namedUndo{name: action.Name, undo: undo})
+		}
+		if err != nil {
+			return rollback(err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return rollback(err)
+	}
+	if err := t.Verify(ctx); err != nil {
+		return rollback(fmt.Errorf("installation verification: %w", err))
+	}
+	return nil
+}
+
+type namedUndo struct {
+	name string
+	undo Undo
+}
+
+func (t Transaction) validate() error {
 	if t.Verify == nil || len(t.Actions) == 0 || len(t.Actions) > 64 ||
 		t.RollbackTimeout < 0 || t.RollbackTimeout > time.Minute {
 		return errors.New("invalid installation transaction")
@@ -52,56 +84,40 @@ func (t Transaction) Run(ctx context.Context) error {
 		}
 		seen[action.Name] = true
 	}
-	var undos []struct {
-		name string
-		undo Undo
-	}
-	rollback := func(cause error) error {
-		timeout := t.RollbackTimeout
-		if timeout == 0 {
-			timeout = 30 * time.Second
-		}
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-		defer cancel()
-		var failures []error
-		for _, undo := range slices.Backward(undos) {
-			if err := undo.undo(cleanup); err != nil {
-				failures = append(failures, fmt.Errorf("undo %s: %w", undo.name, err))
-			}
-		}
-		if len(failures) != 0 {
-			return &RollbackError{Cause: cause, Failures: failures}
-		}
-		return cause
-	}
-	for _, action := range t.Actions {
-		if err := ctx.Err(); err != nil {
-			return rollback(err)
-		}
-		undo, err := action.Apply(ctx)
-		if undo != nil {
-			undos = append(undos, struct {
-				name string
-				undo Undo
-			}{action.Name, undo})
-		}
-		if err != nil {
-			return rollback(fmt.Errorf("installation stage %s: %w", action.Name, err))
-		}
-		if undo == nil {
-			return rollback(fmt.Errorf("installation stage %s did not provide rollback", action.Name))
-		}
-		if t.AfterMutation != nil {
-			if err := t.AfterMutation(action.Name); err != nil {
-				return rollback(fmt.Errorf("after %s: %w", action.Name, err))
-			}
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return rollback(err)
-	}
-	if err := t.Verify(ctx); err != nil {
-		return rollback(fmt.Errorf("installation verification: %w", err))
-	}
 	return nil
+}
+
+func (t Transaction) apply(ctx context.Context, action Action) (Undo, error) {
+	undo, err := action.Apply(ctx)
+	if err != nil {
+		return undo, fmt.Errorf("installation stage %s: %w", action.Name, err)
+	}
+	if undo == nil {
+		return nil, fmt.Errorf("installation stage %s did not provide rollback", action.Name)
+	}
+	if t.AfterMutation != nil {
+		if err := t.AfterMutation(action.Name); err != nil {
+			return undo, fmt.Errorf("after %s: %w", action.Name, err)
+		}
+	}
+	return undo, nil
+}
+
+func (t Transaction) rollback(ctx context.Context, undos []namedUndo, cause error) error {
+	timeout := t.RollbackTimeout
+	if timeout == 0 {
+		timeout = 30 * time.Second
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	var failures []error
+	for _, undo := range slices.Backward(undos) {
+		if err := undo.undo(cleanup); err != nil {
+			failures = append(failures, fmt.Errorf("undo %s: %w", undo.name, err))
+		}
+	}
+	if len(failures) != 0 {
+		return &RollbackError{Cause: cause, Failures: failures}
+	}
+	return cause
 }

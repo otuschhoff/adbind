@@ -80,16 +80,19 @@ func TestLocalStatusBoundaries(t *testing.T) {
 				buffers = append(buffers, data)
 				return data, nil
 			})
-			if kind == "ownership" || kind == "operation" {
+			switch kind {
+			case "ownership", "operation":
 				if err != nil || view.Status != "published_local" || view.KeytabState != "valid_aes_local" {
 					t.Fatal("valid local publication not confirmed", view, err)
 				}
-			} else if kind == "planned" || kind == "compensated" {
+			case "planned", "compensated":
 				if err != nil || view.CandidateState != "not_staged" || view.KeytabState != "not_checked" {
 					t.Fatal("pre-write or compensated record invented credential validity", view, err)
 				}
-			} else if err == nil {
-				t.Fatal("unproven evidence became success", view)
+			default:
+				if err == nil {
+					t.Fatal("unproven evidence became success", view)
+				}
 			}
 			if kind == "ambiguous creation" || kind == "recovery" {
 				if !errors.Is(err, ErrRecoveryRequired) || view.Status != "recovery_required" {
@@ -180,18 +183,21 @@ func TestHistoricalStatusAndPublishedOwnershipConflicts(t *testing.T) {
 				}
 				return bytes.Clone(oldKeys), nil
 			})
-			if kind == "superseded" {
+			switch kind {
+			case "superseded":
 				if err != nil || view.Status != "superseded_local" || view.CandidateState != "valid_aes_local" ||
 					view.KeytabState != "newer_published_generation" || view.PublishedGeneration != 2 ||
 					view.PublishedOperationID != current.OperationID {
 					t.Fatal("historical valid rotation treated as corruption", view, err)
 				}
-			} else if kind == "same" {
+			case "same":
 				if err != nil || view.Status != "published_local" {
 					t.Fatal("matching ownership failed", view, err)
 				}
-			} else if err == nil || reads != 0 || view.SchemaVersion != 0 {
-				t.Fatal("conflicting published evidence reached credential validation", view, err)
+			default:
+				if err == nil || reads != 0 || view.SchemaVersion != 0 {
+					t.Fatal("conflicting published evidence reached credential validation", view, err)
+				}
 			}
 		})
 	}

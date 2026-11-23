@@ -28,12 +28,12 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
-func cleanupCombined(t *testing.T, close func(context.Context) error) {
+func cleanupCombined(t *testing.T, shutdown func(context.Context) error) {
 	t.Helper()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if err := close(ctx); err != nil {
+		if err := shutdown(ctx); err != nil {
 			t.Error(err)
 		}
 	})

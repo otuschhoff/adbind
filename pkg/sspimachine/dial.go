@@ -23,7 +23,7 @@ func Dial(ctx context.Context, opts Options, server string, trust *tls.Config, d
 		return nil, nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("start SSPI LDAP dial: %w", err)
 	}
 	if err := credentialbackend.RequireAvailable(credentialbackend.SSPI); err != nil {
 		return nil, nil, err
@@ -48,27 +48,16 @@ func dialWithFactory(ctx context.Context, opts Options, server string, trust *tl
 	conn, raw, err := ldaptransport.DialMachine(ctx, server, trust, dialer, nil, ldaptransport.MachineBind{
 		SPN: "ldap/" + opts.DC + "@" + strings.ToUpper(opts.Domain), Protection: opts.Protection, Proxy: proxy,
 		NewContext: func(ctx context.Context, state *tls.ConnectionState) (ldaptransport.MachineClient, error) {
-			client, err := factory(ctx, opts, state)
+			var err error
+			owner, err = prepareMachineContext(ctx, opts, state, factory)
 			if err != nil {
-				if client == nil {
-					return nil, err
-				}
-				return nil, errors.Join(err, client.DeleteSecContext())
+				return nil, err
 			}
-			if client == nil {
-				return nil, errors.New("SSPI factory returned no machine context")
-			}
-			owner = client
-			if opts.Protection == "gss_seal" {
-				if err := client.RequireConfidentiality(); err != nil {
-					return nil, errors.Join(err, client.DeleteSecContext())
-				}
-			}
-			return client, nil
+			return owner, nil
 		},
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("bind SSPI LDAP machine context: %w", err)
 	}
 	if owner == nil {
 		return nil, nil, errors.Join(errors.New("SSPI bind completed without a machine context"), closeLDAP(conn))
@@ -77,6 +66,27 @@ func dialWithFactory(ctx context.Context, opts Options, server string, trust *tl
 		return nil, nil, errors.Join(err, closeLDAP(conn), owner.DeleteSecContext())
 	}
 	return conn, &ownedConnection{Conn: raw, ldap: conn, owner: owner}, nil
+}
+
+func prepareMachineContext(ctx context.Context, opts Options, state *tls.ConnectionState,
+	factory func(context.Context, Options, *tls.ConnectionState) (*Client, error),
+) (*Client, error) {
+	client, err := factory(ctx, opts, state)
+	if err != nil {
+		if client != nil {
+			err = errors.Join(err, client.DeleteSecContext())
+		}
+		return nil, err
+	}
+	if client == nil {
+		return nil, errors.New("SSPI factory returned no machine context")
+	}
+	if opts.Protection == "gss_seal" {
+		if err := client.RequireConfidentiality(); err != nil {
+			return nil, errors.Join(err, client.DeleteSecContext())
+		}
+	}
+	return client, nil
 }
 
 type ownedConnection struct {

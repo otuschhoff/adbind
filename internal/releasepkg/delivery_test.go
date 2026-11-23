@@ -26,7 +26,7 @@ func TestDeliveryFileContract(t *testing.T) {
 		t.Fatal("incorrect complete publication/attestation set", got, err)
 	}
 	union := make(map[string]bool)
-	for _, target := range deliveryTargets {
+	for _, target := range deliveryTargets() {
 		got, err := DeliveryFiles("v1.2.3", target)
 		expected := []string{"adbind-v1.2.3-" + target + ".zip", "SHA256SUMS"}
 		if target == "linux-amd64" {
@@ -131,7 +131,7 @@ func archiveFixture(t *testing.T, target string) (map[string][]byte, map[string]
 }
 
 func TestDeliveryArchiveContracts(t *testing.T) {
-	for _, target := range deliveryTargets {
+	for _, target := range deliveryTargets() {
 		t.Run(target, func(t *testing.T) {
 			files, operator := archiveFixture(t, target)
 			build := func() []byte {

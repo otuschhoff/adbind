@@ -209,15 +209,18 @@ func encodeValue(expiry time.Time, payload []byte) []byte {
 }
 
 func decodeValue(v []byte) (time.Time, []byte) {
-	if len(v) < 8 {
+	// The bytes store signed Unix nanoseconds in big-endian order; zero
+	// is the existing no-expiry marker.
+	var expNanos int64
+	n, err := binary.Decode(v, binary.BigEndian, &expNanos)
+	if err != nil {
 		// Defensive fallback: treat as legacy/no-expiry payload.
 		return time.Time{}, v
 	}
-	expNanos := binary.BigEndian.Uint64(v[:8])
 	if expNanos == 0 {
-		return time.Time{}, v[8:]
+		return time.Time{}, v[n:]
 	}
-	return time.Unix(0, int64(expNanos)).UTC(), v[8:]
+	return time.Unix(0, expNanos).UTC(), v[n:]
 }
 
 func isExpired(expiry time.Time) bool {
@@ -513,6 +516,12 @@ func (tx *Transaction) Delete(key string) error {
 	return nil
 }
 
+type cacheEntry struct {
+	key    []byte
+	size   int
+	expiry time.Time
+}
+
 // EnforceLimits removes expired records under prefix, then evicts records in
 // ascending expiry order until both positive limits are met. The byte limit
 // includes keys and encoded values; an individually oversized live record is an error.
@@ -520,12 +529,7 @@ func (tx *Transaction) EnforceLimits(prefix string, maxEntries, maxBytes int) er
 	if maxEntries <= 0 || maxBytes <= 0 {
 		return fmt.Errorf("invalid cache limits")
 	}
-	type item struct {
-		key    []byte
-		size   int
-		expiry time.Time
-	}
-	var entries []item
+	var entries []cacheEntry
 	total := 0
 	cursor := tx.tx.Bucket(bucketKV).Cursor()
 	for key, value := cursor.Seek([]byte(prefix)); key != nil && bytes.HasPrefix(key, []byte(prefix)); key, value = cursor.Next() {
@@ -540,16 +544,22 @@ func (tx *Transaction) EnforceLimits(prefix string, maxEntries, maxBytes int) er
 		if size > maxBytes {
 			return fmt.Errorf("cache record exceeds byte limit")
 		}
-		entries = append(entries, item{append([]byte(nil), key...), size, expiry})
+		entries = append(entries, cacheEntry{key: bytes.Clone(key), size: size, expiry: expiry})
 		total += size
 	}
+	return tx.evictOldest(entries, total, maxEntries, maxBytes)
+}
+
+func (tx *Transaction) evictOldest(entries []cacheEntry, total, maxEntries, maxBytes int) error {
 	sort.Slice(entries, func(left, right int) bool { return entries[left].expiry.Before(entries[right].expiry) })
-	for len(entries) > maxEntries || total > maxBytes {
-		if err := tx.Delete(string(entries[0].key)); err != nil {
+	for i, entry := range entries {
+		if len(entries)-i <= maxEntries && total <= maxBytes {
+			break
+		}
+		if err := tx.Delete(string(entry.key)); err != nil {
 			return err
 		}
-		total -= entries[0].size
-		entries = entries[1:]
+		total -= entry.size
 	}
 	return nil
 }

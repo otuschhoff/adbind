@@ -30,20 +30,7 @@ func (r *Responder) metadata(ctx context.Context, service *identityquery.Service
 		if err != nil {
 			return nil, nil, fmt.Errorf("read winbind domain properties: %w", err)
 		}
-		data := make([]byte, 3*fstringSize+3)
-		fields := [3][]byte{data[:fstringSize], data[fstringSize : 2*fstringSize], data[2*fstringSize : 3*fstringSize]}
-		for index, value := range [3]string{info.NetbiosName, info.DNSName, info.SID} {
-			if err := putString(fields[index], value); err != nil {
-				return nil, nil, err
-			}
-		}
-		flags := data[3*fstringSize:]
-		for index, value := range [3]bool{info.NativeMode, info.ActiveDirectory, info.Primary} {
-			if value {
-				flags[index] = 1
-			}
-		}
-		return data, nil, nil
+		return nativeDomainInfoReply(info)
 	case "GETDCNAME":
 		info, err := service.Controller(ctx, request.Domain)
 		if err != nil {
@@ -55,6 +42,22 @@ func (r *Responder) metadata(ctx context.Context, service *identityquery.Service
 		return nativeController(ctx, service, request)
 	}
 	return nil, nil, queryError(identityquery.Unsupported, "unsupported native metadata query")
+}
+
+func nativeDomainInfoReply(info identityquery.DomainDetails) ([]byte, []byte, error) {
+	data := make([]byte, 3*fstringSize+3)
+	for i, value := range [...]string{info.NetbiosName, info.DNSName, info.SID} {
+		if err := putString(data[i*fstringSize:(i+1)*fstringSize], value); err != nil {
+			return nil, nil, err
+		}
+	}
+	flags := data[3*fstringSize:]
+	for i, value := range [...]bool{info.NativeMode, info.ActiveDirectory, info.Primary} {
+		if value {
+			flags[i] = 1
+		}
+	}
+	return data, nil, nil
 }
 
 const (
@@ -111,6 +114,10 @@ func nativeController(ctx context.Context, service *identityquery.Service, reque
 		fields[2] != "" && !strings.EqualFold(fields[2], info.ServerSite) {
 		return nil, nil, queryError(identityquery.Unsupported, "requested DC domain/GUID/site is not available")
 	}
+	return nativeControllerReply(info)
+}
+
+func nativeControllerReply(info identityquery.ControllerInfo) ([]byte, []byte, error) {
 	data := make([]byte, 7*fstringSize+8)
 	for _, field := range []struct {
 		offset int

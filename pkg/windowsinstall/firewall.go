@@ -24,24 +24,31 @@ func canonicalFirewallAddresses(value string) (string, error) {
 			networks = append(networks, netip.PrefixFrom(address, address.BitLen()).String())
 			continue
 		}
-		prefix, err := netip.ParsePrefix(part)
+		prefix, err := nativeFirewallPrefix(part)
 		if err != nil {
-			addressText, maskText, found := strings.Cut(part, "/")
-			address, addressErr := netip.ParseAddr(addressText)
-			mask := net.ParseIP(maskText).To4()
-			if !found || addressErr != nil || !address.Is4() || mask == nil {
-				return "", errors.New("invalid native firewall address restriction")
-			}
-			ones, bits := net.IPMask(mask).Size()
-			if bits != 32 {
-				return "", errors.New("noncontiguous native firewall address mask")
-			}
-			prefix = netip.PrefixFrom(address, ones)
+			return "", err
 		}
 		networks = append(networks, prefix.Masked().String())
 	}
 	sort.Strings(networks)
 	return strings.Join(networks, ","), nil
+}
+
+func nativeFirewallPrefix(part string) (netip.Prefix, error) {
+	if prefix, err := netip.ParsePrefix(part); err == nil {
+		return prefix, nil
+	}
+	addressText, maskText, found := strings.Cut(part, "/")
+	address, err := netip.ParseAddr(addressText)
+	mask := net.ParseIP(maskText).To4()
+	if !found || err != nil || !address.Is4() || mask == nil {
+		return netip.Prefix{}, errors.New("invalid native firewall address restriction")
+	}
+	ones, bits := net.IPMask(mask).Size()
+	if bits != 32 {
+		return netip.Prefix{}, errors.New("noncontiguous native firewall address mask")
+	}
+	return netip.PrefixFrom(address, ones), nil
 }
 
 type firewallRule struct {

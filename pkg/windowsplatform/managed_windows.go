@@ -111,6 +111,10 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 	if err != nil {
 		return fmt.Errorf("read expected managed object DACL: %w", err)
 	}
+	return compareManagedGrants(acl, expected)
+}
+
+func compareManagedGrants(acl, expected *windows.ACL) error {
 	if acl == nil || expected == nil || acl.AceCount != expected.AceCount {
 		return errors.New("managed DACL must contain exactly the expected explicit grants")
 	}
@@ -128,28 +132,35 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 			return errors.New("managed DACL contains an invalid or duplicate identity")
 		}
 		seen[identity.String()] = true
-		matched := false
-		for j := uint32(0); j < uint32(expected.AceCount); j++ {
-			var other *windows.ACCESS_ALLOWED_ACE
-			if err := windows.GetAce(expected, j, &other); err != nil {
-				return fmt.Errorf("read expected managed object ACE: %w", err)
-			}
-			if other == nil {
-				return errors.New("expected managed object ACE is unavailable")
-			}
-			otherSID := (*windows.SID)(unsafe.Pointer(&other.SidStart))
-			matched = matched || identity.Equals(otherSID) && ace.Mask == other.Mask && ace.Header.AceFlags == other.Header.AceFlags
+		if err := matchManagedGrant(expected, ace, identity); err != nil {
+			return err
 		}
-		if !matched {
-			return errors.New("managed access differs from the least-privilege policy")
+	}
+	return nil
+}
+
+func matchManagedGrant(expected *windows.ACL, ace *windows.ACCESS_ALLOWED_ACE, identity *windows.SID) error {
+	matched := false
+	for j := uint32(0); j < uint32(expected.AceCount); j++ {
+		var other *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(expected, j, &other); err != nil {
+			return fmt.Errorf("read expected managed object ACE: %w", err)
 		}
+		if other == nil {
+			return errors.New("expected managed object ACE is unavailable")
+		}
+		otherSID := (*windows.SID)(unsafe.Pointer(&other.SidStart))
+		matched = matched || identity.Equals(otherSID) && ace.Mask == other.Mask && ace.Header.AceFlags == other.Header.AceFlags
+	}
+	if !matched {
+		return errors.New("managed access differs from the least-privilege policy")
 	}
 	return nil
 }
 
 // OpenManagedDirectory never repairs existing ACLs. created contains only
 // directories exclusively created by this call, including on partial failure.
-func OpenManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDirectory, created []string, err error) {
+func OpenManagedDirectory(path, sid string, writable, create bool) (*ManagedDirectory, []string, error) {
 	if sid == "" {
 		return nil, nil, errors.New("managed service access requires an explicit service SID")
 	}

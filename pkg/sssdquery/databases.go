@@ -196,42 +196,52 @@ func (r *Responder) database(ctx context.Context, query lookup, session *identit
 	if !r.databaseEnabled(kind) {
 		return nil, queryError(identityquery.Unsupported, "database provider disabled")
 	}
-	recordEncoder := identityquery.DatabaseEncoder{Service: appendService, Host: appendHost, Network: appendNetwork}
 	enumerating := isDatabaseEnumeration(query.command)
-	if enumerating && session == nil {
+	if !enumerating {
+		var body []byte
+		err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+			if service == nil {
+				return queryError(identityquery.Unavailable, "database service unavailable")
+			}
+			data, lookupErr := databaseLookupReply(ctx, service, query)
+			if data != nil {
+				body = data
+			}
+			return lookupErr
+		})
+		return body, err
+	}
+	if session == nil {
 		return nil, queryError(identityquery.Unsupported, "database enumeration requires connection state")
 	}
-	if session != nil && enumerating && strings.HasPrefix(query.command, "END") {
+	if strings.HasPrefix(query.command, "END") {
 		if err := session.EndDatabase(kind); err != nil {
 			return nil, fmt.Errorf("end SSSD database enumeration: %w", err)
 		}
 		return nil, nil
 	}
+	return r.databasePage(ctx, query, session, kind)
+}
+
+func (r *Responder) databasePage(ctx context.Context, query lookup, session *identityquery.EnumerationSession, kind identityquery.DatabaseKind) ([]byte, error) {
+	recordEncoder := identityquery.DatabaseEncoder{Service: appendService, Host: appendHost, Network: appendNetwork}
 	var body []byte
 	borrowErr := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
 		if service == nil {
 			return queryError(identityquery.Unavailable, "database service unavailable")
 		}
-		switch {
-		case enumerating && strings.HasPrefix(query.command, "SET"):
+		if strings.HasPrefix(query.command, "SET") {
 			return session.ResetDatabase(ctx, service, kind, recordEncoder)
-		case enumerating:
-			records, err := session.NextDatabase(ctx, service, kind, recordEncoder, query.id, maxBodySize-8)
-			if err != nil {
-				return fmt.Errorf("read NSS database enumeration page: %w", err)
-			}
-			var encodeErr error
-			body, encodeErr = encodeDatabasePage(records)
-			return encodeErr
-		default:
-			data, err := databaseLookupReply(ctx, service, query)
-			if data != nil {
-				body = data
-			}
-			return err
 		}
+		records, err := session.NextDatabase(ctx, service, kind, recordEncoder, query.id, maxBodySize-8)
+		if err != nil {
+			return fmt.Errorf("read NSS database enumeration page: %w", err)
+		}
+		var encodeErr error
+		body, encodeErr = encodeDatabasePage(records)
+		return encodeErr
 	})
-	if borrowErr != nil && session != nil && enumerating && identityquery.CodeOf(borrowErr) != identityquery.EnumerationEnd {
+	if borrowErr != nil && identityquery.CodeOf(borrowErr) != identityquery.EnumerationEnd {
 		borrowErr = errors.Join(borrowErr, session.FailDatabase(kind))
 	}
 	return body, borrowErr

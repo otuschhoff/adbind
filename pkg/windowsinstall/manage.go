@@ -135,32 +135,41 @@ type serviceControl interface {
 func inspectService(ctx context.Context, opts ManageOptions, control serviceControl) (ServiceView, error) {
 	var last ServiceView
 	for {
+		hasReadinessSnapshot := opts.RequireReady && last.SchemaVersion == 1
 		if err := ctx.Err(); err != nil {
-			if opts.RequireReady && last.SchemaVersion == 1 && errors.Is(err, context.DeadlineExceeded) {
-				return last, nil
-			}
-			return last, fmt.Errorf("inspect Windows service readiness: %w", err)
+			return finishInspection(last, hasReadinessSnapshot, err)
 		}
 		view, err := control.snapshot(ctx)
 		if err != nil {
-			if opts.RequireReady && last.SchemaVersion == 1 && ctx.Err() == context.DeadlineExceeded && errors.Is(err, context.DeadlineExceeded) {
-				return last, nil
-			}
-			return ServiceView{}, err
+			return finishSnapshot(ctx, last, hasReadinessSnapshot, err)
 		}
 		last = view
 		if !opts.RequireReady || view.Readiness == "ready" || !view.Installed || view.SCMState == "stopped" {
 			return view, nil
 		}
-		if err := waitInspection(ctx); err != nil {
-			// A non-ready status is still an inspected result, not an inspection
-			// failure. The status CLI assigns exit 2 to this result.
-			if errors.Is(err, context.DeadlineExceeded) {
-				return last, nil
-			}
-			return ServiceView{}, err
+		waitErr := waitInspection(ctx)
+		// A non-ready status is still an inspected result on deadline.
+		if errors.Is(waitErr, context.DeadlineExceeded) {
+			return last, nil
+		}
+		if waitErr != nil {
+			return ServiceView{}, waitErr
 		}
 	}
+}
+
+func finishSnapshot(ctx context.Context, last ServiceView, hasReadinessSnapshot bool, err error) (ServiceView, error) {
+	if hasReadinessSnapshot && ctx.Err() == context.DeadlineExceeded && errors.Is(err, context.DeadlineExceeded) {
+		return last, nil
+	}
+	return ServiceView{}, err
+}
+
+func finishInspection(last ServiceView, hasReadinessSnapshot bool, err error) (ServiceView, error) {
+	if hasReadinessSnapshot && errors.Is(err, context.DeadlineExceeded) {
+		return last, nil
+	}
+	return last, fmt.Errorf("inspect Windows service readiness: %w", err)
 }
 
 func mutateService(ctx context.Context, opts ManageOptions, operation string, control serviceControl) (ServiceView, error) {
@@ -175,17 +184,7 @@ func mutateService(ctx context.Context, opts ManageOptions, operation string, co
 	}
 	switch operation {
 	case "disable":
-		if err := control.disable(ctx); err != nil {
-			return ServiceView{}, fmt.Errorf("service stopped but disabling startup failed: %w", err)
-		}
-		view, err := control.snapshot(ctx)
-		if err != nil {
-			return ServiceView{}, err
-		}
-		if view.SCMState != "stopped" || view.Startup != "disabled" {
-			return ServiceView{}, errors.New("disable did not leave the owned service stopped and disabled")
-		}
-		return view, nil
+		return disableStoppedService(ctx, control)
 	case "restart":
 		if err := control.start(ctx); err != nil {
 			return ServiceView{}, fmt.Errorf("service stopped but restart failed: %w", err)
@@ -193,6 +192,24 @@ func mutateService(ctx context.Context, opts ManageOptions, operation string, co
 	default:
 		return ServiceView{}, errors.New("unsupported service mutation")
 	}
+	return verifyRestart(ctx, opts, control)
+}
+
+func disableStoppedService(ctx context.Context, control serviceControl) (ServiceView, error) {
+	if err := control.disable(ctx); err != nil {
+		return ServiceView{}, fmt.Errorf("service stopped but disabling startup failed: %w", err)
+	}
+	view, err := control.snapshot(ctx)
+	if err != nil {
+		return ServiceView{}, err
+	}
+	if view.SCMState != "stopped" || view.Startup != "disabled" {
+		return ServiceView{}, errors.New("disable did not leave the owned service stopped and disabled")
+	}
+	return view, nil
+}
+
+func verifyRestart(ctx context.Context, opts ManageOptions, control serviceControl) (ServiceView, error) {
 	var last ServiceView
 	for {
 		if err := ctx.Err(); err != nil {

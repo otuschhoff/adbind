@@ -111,39 +111,61 @@ func validatePrivateHandleAccess(handle windows.Handle, sid string, directory, a
 	if err != nil || acl == nil || acl.AceCount == 0 || acl.AceCount > 16 {
 		return errors.Join(errors.New("private state requires a bounded non-null DACL"), err)
 	}
+	currentUser, err := validatePrivateGrants(acl, sid, directory, allowReadOnly, trusted)
+	if err != nil {
+		return err
+	}
+	return requirePrivateUserGrant(handle, directory, currentUser)
+}
+
+func requirePrivateUserGrant(handle windows.Handle, directory, currentUser bool) error {
+	if currentUser {
+		return nil
+	}
+	if !directory && windows.GetCurrentProcessToken().IsElevated() {
+		return validateManagedHandle(handle, "", false, false, false)
+	}
+	return errors.New("private state DACL must grant the current user access")
+}
+
+func validatePrivateGrants(acl *windows.ACL, sid string, directory, allowReadOnly bool, trusted func(string) bool) (bool, error) {
 	currentUser := false
 	for index := uint32(0); index < uint32(acl.AceCount); index++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(acl, index, &ace); err != nil {
-			return fmt.Errorf("read state object ACE: %w", err)
+			return false, fmt.Errorf("read state object ACE: %w", err)
 		}
-		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
-			return errors.New("private state permits only explicit allow grants to trusted identities")
+		grant, err := validatePrivateGrant(ace, sid, directory, allowReadOnly, trusted)
+		if err != nil {
+			return false, err
 		}
-		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
-			return errors.New("private state cannot use inherit-only access grants")
-		}
-		// ACCESS_ALLOWED_ACE stores its variable-length SID starting at SidStart.
-		identity := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if !identity.IsValid() || !trusted(identity.String()) {
-			return errors.New("private state DACL grants access to an untrusted identity")
-		}
-		readOnly := allowReadOnly && !directory && identity.String() == sid && (ace.Mask == windows.FILE_GENERIC_READ || ace.Mask == windows.GENERIC_READ)
-		if ace.Mask != fileAllAccess && !readOnly {
-			return errors.New("private state permits only full control, or explicit read-only private-input access")
-		}
-		if directory && ace.Header.AceFlags&(windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE) != windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE {
-			return errors.New("private state permissions must inherit to files and directories")
-		}
-		currentUser = currentUser || identity.String() == sid
+		currentUser = currentUser || grant
 	}
-	if !currentUser {
-		if !directory && windows.GetCurrentProcessToken().IsElevated() {
-			return validateManagedHandle(handle, "", false, false, false)
-		}
-		return errors.New("private state DACL must grant the current user access")
+	return currentUser, nil
+}
+
+func validatePrivateGrant(ace *windows.ACCESS_ALLOWED_ACE, sid string, directory, allowReadOnly bool, trusted func(string) bool) (bool, error) {
+	if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+		return false, errors.New("private state permits only explicit allow grants to trusted identities")
 	}
-	return nil
+	if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
+		return false, errors.New("private state cannot use inherit-only access grants")
+	}
+	// ACCESS_ALLOWED_ACE stores its variable-length SID starting at SidStart.
+	identity := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+	if !identity.IsValid() || !trusted(identity.String()) {
+		return false, errors.New("private state DACL grants access to an untrusted identity")
+	}
+	currentUser := identity.String() == sid
+	readOnly := allowReadOnly && !directory && currentUser && (ace.Mask == windows.FILE_GENERIC_READ || ace.Mask == windows.GENERIC_READ)
+	if ace.Mask != fileAllAccess && !readOnly {
+		return false, errors.New("private state permits only full control, or explicit read-only private-input access")
+	}
+	const inherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	if directory && ace.Header.AceFlags&inherit != inherit {
+		return false, errors.New("private state permissions must inherit to files and directories")
+	}
+	return currentUser, nil
 }
 
 // PreparePrivateDirectory creates or validates a private state directory.

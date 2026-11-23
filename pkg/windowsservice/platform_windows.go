@@ -44,7 +44,7 @@ func (h *scmHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, upda
 			}
 		})
 	}()
-	current := svc.Status{State: svc.StartPending, CheckPoint: 1, WaitHint: uint32(h.opts.StartTimeout.Milliseconds())}
+	current := pendingSCMStatus(svc.StartPending, h.opts.StartTimeout)
 	updates <- current
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -55,7 +55,7 @@ func (h *scmHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, upda
 			case "running":
 				current = svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 			case "stopping":
-				current = svc.Status{State: svc.StopPending, CheckPoint: 1, WaitHint: uint32(h.opts.ShutdownTimeout.Milliseconds())}
+				current = pendingSCMStatus(svc.StopPending, h.opts.ShutdownTimeout)
 			default:
 				continue
 			}
@@ -69,10 +69,14 @@ func (h *scmHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, upda
 			switch request.Cmd {
 			case svc.Stop, svc.Shutdown:
 				cancel()
-				current = svc.Status{State: svc.StopPending, CheckPoint: 1, WaitHint: uint32(h.opts.ShutdownTimeout.Milliseconds())}
+				current = pendingSCMStatus(svc.StopPending, h.opts.ShutdownTimeout)
 				updates <- current
 			case svc.Interrogate:
 				updates <- current
+			case svc.Pause, svc.Continue, svc.ParamChange, svc.NetBindAdd, svc.NetBindRemove,
+				svc.NetBindEnable, svc.NetBindDisable, svc.DeviceEvent, svc.HardwareProfileChange,
+				svc.PowerEvent, svc.SessionChange, svc.PreShutdown:
+				// This service does not advertise or handle these controls.
 			}
 		case err := <-done:
 			h.mu.Lock()
@@ -85,6 +89,12 @@ func (h *scmHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, upda
 			return false, 0
 		}
 	}
+}
+
+func pendingSCMStatus(state svc.State, timeout time.Duration) svc.Status {
+	// normalize bounds service timeouts; keep the narrowing explicit at the SCM boundary.
+	millis := min(max(timeout.Milliseconds(), 0), 30_000)
+	return svc.Status{State: state, CheckPoint: 1, WaitHint: uint32(millis)}
 }
 
 // RunSCM registers and runs the process with the Windows Service Control Manager.

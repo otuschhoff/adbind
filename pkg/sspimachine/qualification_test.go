@@ -393,7 +393,7 @@ func TestQualificationWithholdsNegativeRequestsWithoutPositiveControls(t *testin
 
 func TestQualificationWarmupCannotHideContinuingHandleGrowth(t *testing.T) {
 	for _, leak := range []bool{false, true} {
-		index := 0
+		var index uint32
 		records, baseline, err := qualificationWarmup(t.Context(), "example.test", []string{"dc.example.test", "dc2.example.test"},
 			func(_ context.Context, test qualificationCase) qualificationRecord {
 				record := syntheticQualificationRecord(test)
@@ -401,7 +401,7 @@ func TestQualificationWarmupCannotHideContinuingHandleGrowth(t *testing.T) {
 				record.HandlesBefore = 100
 				record.HandlesAfter = 278
 				if leak {
-					record.HandlesAfter += uint32(index * 4)
+					record.HandlesAfter += index * 4
 				}
 				return record
 			})

@@ -52,12 +52,13 @@ func TestSDKRacingNewADReusesOwnedCredentialsDiscoveryAndSessions(t *testing.T) 
 					if err != nil || len(rows) != 1 || receipt.ConnectionID == 0 {
 						t.Fatal(rows, receipt, err)
 					}
-					if round == 0 {
+					switch {
+					case round == 0:
 						first = receipt.ConnectionID
 						receipt.Endpoint.Addresses[0] = receipt.Endpoint.Addresses[0].Next()
-					} else if mode == adclient.RacePooled && receipt.ConnectionID != first {
+					case mode == adclient.RacePooled && receipt.ConnectionID != first:
 						t.Fatal("healthy idle lane was not reused")
-					} else if mode == adclient.RaceSingleUse && receipt.ConnectionID == first {
+					case mode == adclient.RaceSingleUse && receipt.ConnectionID == first:
 						t.Fatal("single-use lane retained a socket")
 					}
 				}

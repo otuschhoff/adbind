@@ -776,28 +776,7 @@ func ifpStockCommand(t *testing.T, client ifpClientReceipt, uid uint32, args ...
 func ifpStockCalls(t *testing.T, client ifpClientReceipt, single bool) {
 	t.Helper()
 	if client.Module != "" {
-		args := []string{"user-name", "alice"}
-		if single {
-			args = []string{"get", ifpAlice, ifpUser, "uidNumber"}
-		}
-		output, err := ifpStockCommand(t, client, 0, args...)
-		if err != nil || !bytes.Contains(output, []byte("uidNumber:u=20001")) {
-			t.Fatal("original libsss_simpleifp public Get/GetAll parser", string(output), err)
-		}
-		if !single {
-			for _, args := range [][]string{
-				{"domain", "example.test"},
-				{"domains"},
-				{"all", ifpPrimary, ifpGroup},
-				{"get", ifpPrimary, ifpGroup, "users"},
-				{"get", ifpBob, ifpUser, "groups"},
-				{"get", ifpExtra, ifpGroup, "users"},
-			} {
-				if output, err := ifpStockCommand(t, client, 0, args...); err != nil {
-					t.Fatal("original public SIFP API", string(output), err)
-				}
-			}
-		}
+		ifpStockSimpleIFPCalls(t, client, single)
 		return
 	}
 	method, tail := "org.freedesktop.DBus.Properties.GetAll", []string{ifpUser}
@@ -811,6 +790,33 @@ func ifpStockCalls(t *testing.T, client ifpClientReceipt, single bool) {
 	output, err := ifpStockCommand(t, client, 0, args...)
 	if err != nil || !bytes.Contains(output, []byte("uint32 20001")) {
 		t.Fatal("stock GDBus Get/GetAll typed property", string(output), err)
+	}
+}
+
+func ifpStockSimpleIFPCalls(t *testing.T, client ifpClientReceipt, single bool) {
+	t.Helper()
+	args := []string{"user-name", "alice"}
+	if single {
+		args = []string{"get", ifpAlice, ifpUser, "uidNumber"}
+	}
+	output, err := ifpStockCommand(t, client, 0, args...)
+	if err != nil || !bytes.Contains(output, []byte("uidNumber:u=20001")) {
+		t.Fatal("original libsss_simpleifp public Get/GetAll parser", string(output), err)
+	}
+	if single {
+		return
+	}
+	for _, args := range [][]string{
+		{"domain", "example.test"},
+		{"domains"},
+		{"all", ifpPrimary, ifpGroup},
+		{"get", ifpPrimary, ifpGroup, "users"},
+		{"get", ifpBob, ifpUser, "groups"},
+		{"get", ifpExtra, ifpGroup, "users"},
+	} {
+		if output, err := ifpStockCommand(t, client, 0, args...); err != nil {
+			t.Fatal("original public SIFP API", string(output), err)
+		}
 	}
 }
 

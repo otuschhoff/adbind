@@ -204,6 +204,10 @@ func validateJournalRecord(r Record) error {
 	if p, err := BuildPlan(o, "confirmed-separate-host"); err != nil || p != r.Plan {
 		return errors.New("ownership/recovery plan is invalid")
 	}
+	return validateJournalStage(r)
+}
+
+func validateJournalStage(r Record) error {
 	switch r.Stage {
 	case Planned, Creating, Created, PasswordChanging, PasswordChanged, CandidateValidated, Publishing, Published, Compensating, Compensated, RecoveryRequired:
 	default:
@@ -219,14 +223,15 @@ func validateJournalRecord(r Record) error {
 		(r.Object.KVNO == 0 || r.KeytabSHA256 == "") {
 		return errors.New("validated/publication evidence requires a candidate and KVNO")
 	}
-	if r.KeytabSHA256 != "" {
-		if r.Object.KVNO == 0 {
-			return errors.New("candidate hash requires a confirmed key version")
-		}
-		bytes, err := hex.DecodeString(r.KeytabSHA256)
-		if err != nil || len(bytes) != sha256.Size {
-			return errors.New("invalid candidate generation hash")
-		}
+	if r.KeytabSHA256 == "" {
+		return nil
+	}
+	if r.Object.KVNO == 0 {
+		return errors.New("candidate hash requires a confirmed key version")
+	}
+	bytes, err := hex.DecodeString(r.KeytabSHA256)
+	if err != nil || len(bytes) != sha256.Size {
+		return errors.New("invalid candidate generation hash")
 	}
 	return nil
 }

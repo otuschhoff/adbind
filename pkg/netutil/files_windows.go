@@ -10,7 +10,11 @@ import (
 )
 
 func openRegularInput(path string) (*os.File, error) {
-	return windowsplatform.OpenRegularFile(path)
+	file, err := windowsplatform.OpenRegularFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("open regular input: %w", err)
+	}
+	return file, nil
 }
 
 // OpenPrivateInput opens a local file for reading after checking for reparse

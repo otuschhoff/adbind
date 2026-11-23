@@ -214,8 +214,12 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			if backend.Calls.Load() != work*int64(b.N) {
 				b.Fatal("source work changed", backend.Calls.Load(), work, b.N)
 			}
-			if scenario == "denied_users2_groups2" && service.Snapshot().AccessDenials-beforeDenials != uint64(b.N) {
-				b.Fatal("denial accounting mismatch")
+			if scenario == "denied_users2_groups2" {
+				iterations := b.N
+				denials := service.Snapshot().AccessDenials - beforeDenials
+				if iterations < 0 || denials != uint64(iterations) {
+					b.Fatalf("denial accounting: got %d denials for %d benchmark iterations", denials, iterations)
+				}
 			}
 			b.ReportMetric(float64(work), "backend_calls/op")
 			properties, records := len(fieldsFor(object{kind: "user"})), 1

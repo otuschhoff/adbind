@@ -356,7 +356,7 @@ func checkReleaseWorkflow(body []byte) error {
 			return fmt.Errorf("required delivery group %s is not uploaded from the exact plan", target)
 		}
 	}
-	if len(uploads) != len(deliveryTargets) {
+	if len(uploads) != len(deliveryTargets()) {
 		return fmt.Errorf("unexpected publication groups")
 	}
 	return nil

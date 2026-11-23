@@ -62,16 +62,8 @@ func inspectArtifacts(ctx context.Context, r Record, ownership bool, published *
 	if ownership && (r.Stage != Published || validateRecord(r) != nil) {
 		return LocalStatus{}, errors.New("ownership metadata must describe a proven published generation")
 	}
-	if published != nil {
-		if validateRecord(*published) != nil || published.Stage != Published ||
-			!sameObject(published.Object, r.Object) || published.Plan.Domain != r.Plan.Domain ||
-			!strings.EqualFold(published.Plan.Keytab, r.Plan.Keytab) ||
-			!strings.EqualFold(published.Plan.OwnershipRecord, r.Plan.OwnershipRecord) ||
-			published.Generation == r.Generation &&
-				(published.OperationID != r.OperationID || published.KeytabSHA256 != r.KeytabSHA256) ||
-			published.Generation > r.Generation && published.Object.KVNO <= r.Object.KVNO {
-			return LocalStatus{}, errors.New("published ownership conflicts with the inspected operation")
-		}
+	if published != nil && !matchesInspectedRecord(*published, r) {
+		return LocalStatus{}, errors.New("published ownership conflicts with the inspected operation")
 	}
 	v := LocalStatus{
 		SchemaVersion: SchemaVersion, Scope: "operation", Status: "local_evidence",
@@ -88,56 +80,12 @@ func inspectArtifacts(ctx context.Context, r Record, ownership bool, published *
 	if ownership {
 		v.Scope = "published_ownership"
 		v.CandidateState = "not_checked"
-	} else {
-		switch r.Stage {
-		case Planned, Published:
-		case Created, PasswordChanging, PasswordChanged, CandidateValidated, Publishing, RecoveryRequired, Creating, Compensating:
-			v.Status = "recovery_required"
-			v.Guidance = "Retain protected evidence; do not blindly recreate, reset or delete the account. Production resume remains gated."
-		case Compensated:
-			v.Status = "recorded_compensated"
-			v.Guidance = "Recorded compensation only; current AD state was not checked."
-		}
-		candidate, err := read("w20-"+r.OperationID+".candidate", 65536)
-		if r.KeytabSHA256 == "" && errors.Is(err, os.ErrNotExist) {
-			v.CandidateState = "not_staged"
-		} else {
-			v.CandidateState, err = artifactState(r, candidate, err)
-			clear(candidate)
-			if err != nil {
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					return LocalStatus{}, err
-				}
-				v.Status = "invalid_local_evidence"
-				return v, err
-			}
-		}
-		clear(candidate)
+	} else if err := inspectCandidate(&v, r, read); err != nil {
+		return invalidArtifactStatus(v, err)
 	}
 	if ownership || r.Stage == Published {
-		expected := r
-		if published != nil {
-			if published.Generation < r.Generation {
-				v.Status = "invalid_local_evidence"
-				return v, errors.New("recorded publication is newer than protected published ownership")
-			}
-			expected = *published
-		}
-		keytab, err := read(r.Plan.Keytab, 65536)
-		v.KeytabState, err = artifactState(expected, keytab, err)
-		clear(keytab)
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return LocalStatus{}, err
-			}
-			v.Status = "invalid_local_evidence"
-			return v, err
-		}
-		v.Status = "published_local"
-		if expected.Generation > r.Generation {
-			v.Status = "superseded_local"
-			v.KeytabState = "newer_published_generation"
-			v.Guidance = "Historical operation superseded by a locally validated published generation; current AD state was not checked."
+		if err := inspectPublishedKeytab(&v, r, published, read); err != nil {
+			return invalidArtifactStatus(v, err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -147,6 +95,67 @@ func inspectArtifacts(ctx context.Context, r Record, ownership bool, published *
 		return v, ErrRecoveryRequired
 	}
 	return v, nil
+}
+
+func matchesInspectedRecord(published, r Record) bool {
+	return validateRecord(published) == nil && published.Stage == Published &&
+		sameObject(published.Object, r.Object) && published.Plan.Domain == r.Plan.Domain &&
+		strings.EqualFold(published.Plan.Keytab, r.Plan.Keytab) &&
+		strings.EqualFold(published.Plan.OwnershipRecord, r.Plan.OwnershipRecord) &&
+		(published.Generation != r.Generation ||
+			published.OperationID == r.OperationID && published.KeytabSHA256 == r.KeytabSHA256) &&
+		(published.Generation <= r.Generation || published.Object.KVNO > r.Object.KVNO)
+}
+
+func inspectCandidate(v *LocalStatus, r Record, read func(string, int64) ([]byte, error)) error {
+	switch r.Stage {
+	case Planned, Published:
+	case Created, PasswordChanging, PasswordChanged, CandidateValidated, Publishing, RecoveryRequired, Creating, Compensating:
+		v.Status = "recovery_required"
+		v.Guidance = "Retain protected evidence; do not blindly recreate, reset or delete the account. Production resume remains gated."
+	case Compensated:
+		v.Status = "recorded_compensated"
+		v.Guidance = "Recorded compensation only; current AD state was not checked."
+	}
+	candidate, err := read("w20-"+r.OperationID+".candidate", 65536)
+	defer clear(candidate)
+	if r.KeytabSHA256 == "" && errors.Is(err, os.ErrNotExist) {
+		v.CandidateState = "not_staged"
+		return nil
+	}
+	v.CandidateState, err = artifactState(r, candidate, err)
+	return err
+}
+
+func inspectPublishedKeytab(v *LocalStatus, r Record, published *Record, read func(string, int64) ([]byte, error)) error {
+	expected := r
+	if published != nil {
+		if published.Generation < r.Generation {
+			return errors.New("recorded publication is newer than protected published ownership")
+		}
+		expected = *published
+	}
+	keytab, err := read(r.Plan.Keytab, 65536)
+	v.KeytabState, err = artifactState(expected, keytab, err)
+	clear(keytab)
+	if err != nil {
+		return err
+	}
+	v.Status = "published_local"
+	if expected.Generation > r.Generation {
+		v.Status = "superseded_local"
+		v.KeytabState = "newer_published_generation"
+		v.Guidance = "Historical operation superseded by a locally validated published generation; current AD state was not checked."
+	}
+	return nil
+}
+
+func invalidArtifactStatus(v LocalStatus, err error) (LocalStatus, error) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return LocalStatus{}, err
+	}
+	v.Status = "invalid_local_evidence"
+	return v, err
 }
 
 func artifactState(r Record, data []byte, err error) (string, error) {
