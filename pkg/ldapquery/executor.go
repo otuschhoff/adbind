@@ -142,7 +142,7 @@ func (qe *QueryExecutor) observe(queryType, method string, start time.Time, err 
 
 // SearchWithPaging executes an LDAP search with pagination support.
 // If pageSize <= 0, returns all results without paging.
-func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) (entries []*ldap.Entry, err error) {
+func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
 	ctx := qe.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -153,12 +153,14 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) (en
 	start := time.Now()
 	method := "QueryExecutor.SearchWithPaging"
 	queryType := "search.paged"
+	var err error
 	defer func() { qe.observe(queryType, method, start, err) }()
-	entries, err = ldapread.Paging(ctx, func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	entries, err := ldapread.Paging(ctx, func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		return qe.searcher.Search(request)
 	}, searchRequest, ldapread.PagingOptions{PageSize: qe.pageSize, MaxEntries: qe.maxEntries, MaxBytes: qe.maxBytes, Strict: qe.strictPaging})
 	if errors.Is(err, ldapread.ErrMalformed) {
-		return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
+		err = &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
+		return nil, err
 	}
 	return entries, err
 }
@@ -354,11 +356,12 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 		if isNonPersonEntry(entry) {
 			continue
 		}
-		if _, gidErr := ldapattr.POSIXID(entry, "gidNumber"); gidErr != nil {
-			if errors.Is(gidErr, ldapattr.ErrMissingMapping) {
-				logging.Debugf("[LDAP] Excluding non-POSIX enumeration entry: %v", gidErr)
-				continue
-			}
+		_, gidErr := ldapattr.POSIXID(entry, "gidNumber")
+		switch {
+		case errors.Is(gidErr, ldapattr.ErrMissingMapping):
+			logging.Debugf("[LDAP] Excluding non-POSIX enumeration entry: %v", gidErr)
+			continue
+		case gidErr != nil:
 			return nil, fmt.Errorf("read enumerated user GID: %w", gidErr)
 		}
 		user, err := qe.converter.UserFromEntry(entry)

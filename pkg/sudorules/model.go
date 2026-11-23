@@ -72,10 +72,14 @@ func ValidText(text string, limit int) bool {
 	return text != "" && len(text) <= limit && utf8.ValidString(text) && strings.TrimSpace(text) == text && !strings.ContainsFunc(text, unicode.IsControl)
 }
 
-var attributeNames = [...]string{"cn", "sudoUser", "sudoHost", "sudoCommand", "sudoRunAs", "sudoOption", "sudoRunAsUser", "sudoRunAsGroup", "sudoNotBefore", "sudoNotAfter", "sudoOrder"}
+const attributeCount = 11
+
+func attributeNames() [attributeCount]string {
+	return [...]string{"cn", "sudoUser", "sudoHost", "sudoCommand", "sudoRunAs", "sudoOption", "sudoRunAsUser", "sudoRunAsGroup", "sudoNotBefore", "sudoNotAfter", "sudoOrder"}
+}
 
 func canonicalAttribute(name string) string {
-	for _, candidate := range attributeNames {
+	for _, candidate := range attributeNames() {
 		if strings.EqualFold(name, candidate) {
 			return candidate
 		}
@@ -131,7 +135,7 @@ func Validate(records []Rule) ([]Rule, error) {
 			return nil, ErrInvalid
 		}
 		names[ldapcache.EqualFoldKey(record.Name)] = true
-		if len(record.Attributes) > len(attributeNames) {
+		if len(record.Attributes) > attributeCount {
 			return nil, ErrTooLarge
 		}
 		item := Rule{Name: strings.Clone(record.Name)}

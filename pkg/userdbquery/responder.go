@@ -205,12 +205,16 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.UserDBRequest
 	if err != nil {
 		return errorReply(err)
 	}
+	return r.respondToSelection(ctx, request.More, method, selected)
+}
+
+func (r *Responder) respondToSelection(ctx context.Context, more bool, method string, selected selectors) ([]byte, error) {
 	all := selected.name == "" && selected.id == nil && selected.group == ""
 	if all && !r.options.Enumeration {
 		return errorReply(applicationError("EnumerationNotSupported"))
 	}
 	partialMembership := method == "GetMemberships" && (selected.name == "" || selected.group == "")
-	if !request.More && (all || partialMembership) {
+	if !more && (all || partialMembership) {
 		return errorReply(&wireError{name: "org.varlink.service.ExpectedMore"})
 	}
 	return r.respondWithRecords(ctx, method, selected)

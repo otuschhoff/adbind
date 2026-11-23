@@ -11,7 +11,7 @@ import (
 const (
 	// DefaultMaxWatchedDNs bounds watch registration when no limit is configured.
 	DefaultMaxWatchedDNs = 4096
-	maxWatchedDNs        = 100000
+	maxWatchedDNCount    = 100000
 	maxLDAPCacheEntries  = 1000000
 	maxLDAPCacheBytes    = 1 << 30
 	maxLDAPTTLSeconds    = 86400
@@ -45,7 +45,7 @@ func (limits CacheLimitsConfig) validate() error {
 		}
 	}
 	if limits.DNSMaxEntries > dns.MaxCacheEntries || limits.LDAPMaxEntries > maxLDAPCacheEntries ||
-		limits.MaxWatchedDNs > maxWatchedDNs || limits.DNSMaxBytes > dns.MaxCacheBytes ||
+		limits.MaxWatchedDNs > maxWatchedDNCount || limits.DNSMaxBytes > dns.MaxCacheBytes ||
 		limits.LDAPMaxBytes > maxLDAPCacheBytes || limits.LDAPTTLSeconds > maxLDAPTTLSeconds {
 		return fmt.Errorf("cache_limits exceeds supported maximum")
 	}

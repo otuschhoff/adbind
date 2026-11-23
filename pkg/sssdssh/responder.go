@@ -169,10 +169,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) (
 		return nil, problem(identityquery.TooLarge, "SSH request exceeds packet budget")
 	}
 	if request.Command == 1 {
-		if len(request.Body) != 4 {
-			return nil, problem(identityquery.InvalidRequest, "SSH version must be one uint32")
-		}
-		return word(0), nil
+		return versionReply(request.Body)
 	}
 	if request.Command != userKeys && request.Command != hostKeys {
 		return nil, problem(identityquery.Unsupported, "command is not available on the SSH endpoint")
@@ -200,6 +197,13 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) (
 		return queryErr
 	})
 	return body, err
+}
+
+func versionReply(body []byte) ([]byte, error) {
+	if len(body) != 4 {
+		return nil, problem(identityquery.InvalidRequest, "SSH version must be one uint32")
+	}
+	return word(0), nil
 }
 
 func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest) ([]byte, error) {

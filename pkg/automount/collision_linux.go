@@ -351,19 +351,26 @@ func inspectDropIns(ctx context.Context, dir *os.File, count *int) error {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return &operationError{"list systemd drop-ins", err}
 		}
-		for _, entry := range entries {
-			*count++
-			if *count > MaxInspectionEntries {
-				return ErrLimit
-			}
-			if strings.HasSuffix(entry.Name(), ".conf") {
-				return collision("unowned exact, prefix or type-wide drop-in")
-			}
+		if checkErr := checkDropInEntries(entries, count); checkErr != nil {
+			return checkErr
 		}
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
 	}
+}
+
+func checkDropInEntries(entries []os.DirEntry, count *int) error {
+	for _, entry := range entries {
+		*count++
+		if *count > MaxInspectionEntries {
+			return ErrLimit
+		}
+		if strings.HasSuffix(entry.Name(), ".conf") {
+			return collision("unowned exact, prefix or type-wide drop-in")
+		}
+	}
+	return nil
 }
 
 func inspectOwnedFile(ctx context.Context, dir *os.File, name string, expected [32]byte, budget *int) (result error) {

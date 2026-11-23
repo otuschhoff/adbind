@@ -539,10 +539,6 @@ func (c *Config) validateProxyPaths(settings *ProxySettings) error {
 	return nil
 }
 
-func effectiveListener(name string, port int, raw *ListenerConfig) (EffectiveListener, error) {
-	return effectiveListenerWithDefault(name, port, raw, true)
-}
-
 func effectiveListenerWithDefault(name string, port int, raw *ListenerConfig, enabled bool) (EffectiveListener, error) {
 	cfg := ListenerConfig{}
 	if raw != nil {
@@ -1155,10 +1151,9 @@ func (c *Config) ResolveProxyPrincipal(shortName string, entries []keytabutil.En
 	if err != nil {
 		return nil, keytabutil.Selection{}, fmt.Errorf("select proxy keytab principal: %w", err)
 	}
-	if c.principalSelection.Source == "hostname" {
-		selection.Source = "hostname"
-	} else if c.principalSelection.Source == "join_metadata" {
-		selection.Source = "join_metadata"
+	switch source := c.principalSelection.Source; source {
+	case "hostname", "join_metadata":
+		selection.Source = source
 	}
 	resolved := c.snapshotRequired()
 	resolved.Kerberos.Principal = selection.Principal

@@ -75,12 +75,7 @@ func BuildPlan(o Options, hostShort string) (Plan, error) {
 		return Plan{}, errors.New("explicit AD DNS domain and an exact DC DNS name in that domain are required")
 	}
 	p.Realm = strings.ToUpper(p.Domain)
-	for label := range strings.SplitSeq(p.Domain, ".") {
-		if p.BaseDN != "" {
-			p.BaseDN += ","
-		}
-		p.BaseDN += "DC=" + label
-	}
+	p.BaseDN = "DC=" + strings.ReplaceAll(p.Domain, ".", ",DC=")
 	if p.Timeout == 0 {
 		p.Timeout = time.Minute
 	}
@@ -113,34 +108,45 @@ func BuildPlan(o Options, hostShort string) (Plan, error) {
 		}
 		return p, nil
 	}
+	return buildAccountPlan(p, o, hostShort)
+}
+
+func buildAccountPlan(p Plan, o Options, hostShort string) (Plan, error) {
 	if !accountName.MatchString(p.Account) || hostShort == "" ||
 		strings.EqualFold(strings.TrimSuffix(p.Account, "$"), strings.SplitN(hostShort, ".", 2)[0]) {
 		return Plan{}, errors.New("an explicit separate computer-style account (at most 15 characters before $) is required")
 	}
-	ou, err := ldap.ParseDN(o.OU)
-	base, baseErr := ldap.ParseDN(p.BaseDN)
-	if err != nil || baseErr != nil || ou.EqualFold(base) || !base.AncestorOfFold(ou) {
-		return Plan{}, errors.New("explicit target OU/container must be beneath the selected domain naming context")
-	}
-	for _, rdn := range ou.RDNs[:len(ou.RDNs)-len(base.RDNs)] {
-		if len(rdn.Attributes) != 1 || (!strings.EqualFold(rdn.Attributes[0].Type, "OU") &&
-			!strings.EqualFold(rdn.Attributes[0].Type, "CN")) {
-			return Plan{}, errors.New("target must use single-valued OU/CN container components")
-		}
+	ou, err := targetContainer(o.OU, p.BaseDN)
+	if err != nil {
+		return Plan{}, err
 	}
 	p.OU = ou.String()
 	if o.Keytab == "" || o.OwnershipRecord == "" || strings.EqualFold(o.Keytab, o.OwnershipRecord) {
 		return Plan{}, errors.New("distinct explicit keytab and ownership-record paths are required")
 	}
 	p.Principal = p.Account + "@" + p.Realm
-	if p.Mode == "create" {
-		if o.AccountGUID != "" || o.AccountSID != "" || o.AcknowledgeAccountChange {
-			return Plan{}, errors.New("new-account creation does not accept existing-account identity/change options")
-		}
-	} else if !guidText.MatchString(o.AccountGUID) || !validSID(o.AccountSID) || !o.AcknowledgeAccountChange {
+	if p.Mode == "create" && (o.AccountGUID != "" || o.AccountSID != "" || o.AcknowledgeAccountChange) {
+		return Plan{}, errors.New("new-account creation does not accept existing-account identity/change options")
+	}
+	if p.Mode != "create" && (!guidText.MatchString(o.AccountGUID) || !validSID(o.AccountSID) || !o.AcknowledgeAccountChange) {
 		return Plan{}, errors.New("adoption/rotation requires exact account GUID, SID, durable ownership and acknowledgement")
 	}
 	return p, nil
+}
+
+func targetContainer(container, baseDN string) (*ldap.DN, error) {
+	ou, err := ldap.ParseDN(container)
+	base, baseErr := ldap.ParseDN(baseDN)
+	if err != nil || baseErr != nil || ou.EqualFold(base) || !base.AncestorOfFold(ou) {
+		return nil, errors.New("explicit target OU/container must be beneath the selected domain naming context")
+	}
+	for _, rdn := range ou.RDNs[:len(ou.RDNs)-len(base.RDNs)] {
+		if len(rdn.Attributes) != 1 || (!strings.EqualFold(rdn.Attributes[0].Type, "OU") &&
+			!strings.EqualFold(rdn.Attributes[0].Type, "CN")) {
+			return nil, errors.New("target must use single-valued OU/CN container components")
+		}
+	}
+	return ou, nil
 }
 
 func validSID(value string) bool {

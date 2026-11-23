@@ -121,14 +121,8 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 	if err := markLDAPCandidates(ctx, router, addrs); err != nil {
 		return "", err
 	}
-	if site := GetDomainSite(dnsDomain); site != "" {
-		answer, siteErr := lookupSite(ctx, dnsDomain, site, resolver)
-		if err := ctx.Err(); err != nil {
-			return "", fmt.Errorf("discover ldap site: %w", err)
-		}
-		if siteErr == nil && len(answer.records) > 0 {
-			router.UpdateResolvedSiteSRV(site, answer.records, answer.addresses)
-		}
+	if err := updateLDAPDiscoverySite(ctx, dnsDomain, resolver, router); err != nil {
+		return "", err
 	}
 
 	selected, ok := router.GetLocalSiteDc()
@@ -139,6 +133,21 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 		dnsDomain = selected.FQDN
 	}
 	return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
+}
+
+func updateLDAPDiscoverySite(ctx context.Context, domain string, resolver dns.Resolver, router *Router) error {
+	site := GetDomainSite(domain)
+	if site == "" {
+		return nil
+	}
+	answer, siteErr := lookupSite(ctx, domain, site, resolver)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("discover ldap site: %w", err)
+	}
+	if siteErr == nil && len(answer.records) > 0 {
+		router.UpdateResolvedSiteSRV(site, answer.records, answer.addresses)
+	}
+	return nil
 }
 
 func setPrimaryLookupDomain(resolver dns.Resolver, domain string) {

@@ -367,6 +367,33 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 	}
 
 	key := keyForDN(dn)
+	record, foundExisting, loadErr := loadProjectedRecord(tx, key, dn)
+	if loadErr != nil {
+		return loadErr
+	}
+	prepareProjection(&record, dn, dc)
+	if err := mergeProjectedAttributes(&record, dc, entry, projection); err != nil {
+		return err
+	}
+	pruneSeenDCs(&record, dc)
+	if err := writeProjectedIndexes(tx, record); err != nil {
+		return err
+	}
+	body, err := json.Marshal(record)
+	if err != nil {
+		return fmt.Errorf("measure encoded LDAP object: %w", err)
+	}
+	if len(body) > CurrentPolicy().MaxRecordBytes {
+		return fmt.Errorf("LDAP record exceeds byte limit")
+	}
+	if err := tx.SetJSONWithExpiry(key, &record, record.ExpiresAt); err != nil {
+		return fmt.Errorf("store merged LDAP object: %w", err)
+	}
+	debugf("write dn=%q dc=%q attrs=%d variantAttrs=%d existing=%t", dn, dc, len(record.Attributes), len(record.PerDCVariant[dc]), foundExisting)
+	return nil
+}
+
+func loadProjectedRecord(tx *persist.Transaction, key, dn string) (ObjectRecord, bool, error) {
 	record := ObjectRecord{
 		DN:           dn,
 		UpdatedAt:    time.Now().UTC(),
@@ -376,18 +403,21 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 	}
 	foundExisting, err := tx.GetJSON(key, &record)
 	if err != nil {
-		return fmt.Errorf("load existing LDAP object for merge: %w", err)
+		return ObjectRecord{}, false, fmt.Errorf("load existing LDAP object for merge: %w", err)
 	}
 	if foundExisting && strings.EqualFold(record.DN, dn) {
 		if deleteErr := deleteRecordIndexes(tx, record); deleteErr != nil {
-			return deleteErr
+			return ObjectRecord{}, false, deleteErr
 		}
 	}
 	if foundExisting && (!freshRecord(record) || !strings.EqualFold(record.DN, dn)) {
 		record = ObjectRecord{DN: dn}
 	}
 	pruneStaleAttributes(&record)
+	return record, foundExisting, nil
+}
 
+func prepareProjection(record *ObjectRecord, dn, dc string) {
 	if record.Attributes == nil {
 		record.Attributes = map[string][]string{}
 	}
@@ -406,12 +436,13 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 	record.UpdatedAt = time.Now().UTC()
 	record.ExpiresAt = record.UpdatedAt.Add(CurrentPolicy().TTL)
 	record.SeenByDC[dc] = record.UpdatedAt
+}
 
+func mergeProjectedAttributes(record *ObjectRecord, dc string, entry *ldap.Entry, projection []string) error {
 	if _, ok := record.PerDCVariant[dc]; !ok {
 		record.PerDCVariant[dc] = map[string][]string{}
 	}
-	clearProjectedAttributes(&record, dc, projection)
-
+	clearProjectedAttributes(record, dc, projection)
 	scalarSeen := make(map[string]bool)
 	membershipSeen := make(map[string]bool)
 	for _, attr := range entry.Attributes {
@@ -423,50 +454,72 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 		if name == "" {
 			continue
 		}
-		switch name {
-		case "member", "memberuid", "mssfu30memberuid", "memberof":
-			if membershipSeen[name] {
-				return &ldapattr.MappingError{Attribute: name, Kind: ldapattr.ErrInvalidMapping}
-			}
-			membershipSeen[name] = true
+		if err := recordProjectedMembership(membershipSeen, name); err != nil {
+			return err
 		}
-		values := append([]string(nil), attr.Values...)
-		identityAttribute := name == "uidnumber" || name == "gidnumber" || name == "objectsid" || name == "samaccountname"
-		scalarAttribute := identityAttribute || name == "grouptype"
-		if scalarAttribute && len(values) == 0 {
-			for _, raw := range attr.ByteValues {
-				values = append(values, string(raw))
-			}
-		}
-		if name == "objectguid" {
-			raw := entry.GetRawAttributeValues(attr.Name)
-			if len(raw) > 0 {
-				values = nil
-				for _, value := range raw {
-					values = append(values, hex.EncodeToString(value))
-				}
-			}
-		}
-		if name == "objectsid" {
-			if canonical := canonicalSIDs(entry.GetRawAttributeValues(attr.Name)); len(canonical) > 0 {
-				values = canonical
-			}
-		}
+		scalarAttribute := isProjectionScalar(name)
+		values := projectedAttributeValues(entry, attr, name, scalarAttribute)
 		if _, variant := variantAttrs[name]; variant {
 			record.PerDCVariant[dc][name] = values
 			continue
 		}
+		// Preserve the current reply's value count for scalar validation.
+		if scalarAttribute && scalarSeen[name] {
+			values = append(record.Attributes[name], values...)
+		}
 		if scalarAttribute {
-			// Preserve the current reply's value count for scalar validation.
-			if scalarSeen[name] {
-				values = append(record.Attributes[name], values...)
-			}
 			scalarSeen[name] = true
 		}
 		record.Attributes[name] = values
 		record.AttributeExpiry[name] = record.ExpiresAt
 	}
+	return nil
+}
 
+func recordProjectedMembership(seen map[string]bool, name string) error {
+	switch name {
+	case "member", "memberuid", "mssfu30memberuid", "memberof":
+		if seen[name] {
+			return &ldapattr.MappingError{Attribute: name, Kind: ldapattr.ErrInvalidMapping}
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
+func isProjectionScalar(name string) bool {
+	switch name {
+	case "uidnumber", "gidnumber", "objectsid", "samaccountname", "grouptype":
+		return true
+	default:
+		return false
+	}
+}
+
+func projectedAttributeValues(entry *ldap.Entry, attr *ldap.EntryAttribute, name string, scalar bool) []string {
+	values := append([]string(nil), attr.Values...)
+	if scalar && len(values) == 0 {
+		for _, raw := range attr.ByteValues {
+			values = append(values, string(raw))
+		}
+	}
+	switch name {
+	case "objectguid":
+		if raw := entry.GetRawAttributeValues(attr.Name); len(raw) > 0 {
+			values = nil
+			for _, value := range raw {
+				values = append(values, hex.EncodeToString(value))
+			}
+		}
+	case "objectsid":
+		if canonical := canonicalSIDs(entry.GetRawAttributeValues(attr.Name)); len(canonical) > 0 {
+			values = canonical
+		}
+	}
+	return values
+}
+
+func pruneSeenDCs(record *ObjectRecord, dc string) {
 	for len(record.SeenByDC) > 32 {
 		oldest := ""
 		for candidate, seen := range record.SeenByDC {
@@ -477,27 +530,19 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 		delete(record.SeenByDC, oldest)
 		delete(record.PerDCVariant, oldest)
 	}
+}
+
+func writeProjectedIndexes(tx *persist.Transaction, record ObjectRecord) error {
 	for _, index := range recordIndexes(record) {
 		if strings.Contains(index, ":objectguid:") {
-			if removeErr := removeDisplacedObject(tx, index, dn); removeErr != nil {
+			if removeErr := removeDisplacedObject(tx, index, record.DN); removeErr != nil {
 				return removeErr
 			}
 		}
-		if setIndexErr := tx.SetJSONWithExpiry(index, dn, record.ExpiresAt); setIndexErr != nil {
+		if setIndexErr := tx.SetJSONWithExpiry(index, record.DN, record.ExpiresAt); setIndexErr != nil {
 			return fmt.Errorf("write LDAP object index: %w", setIndexErr)
 		}
 	}
-	body, err := json.Marshal(record)
-	if err != nil {
-		return fmt.Errorf("measure encoded LDAP object: %w", err)
-	}
-	if len(body) > CurrentPolicy().MaxRecordBytes {
-		return fmt.Errorf("LDAP record exceeds byte limit")
-	}
-	if err := tx.SetJSONWithExpiry(key, &record, record.ExpiresAt); err != nil {
-		return fmt.Errorf("store merged LDAP object: %w", err)
-	}
-	debugf("write dn=%q dc=%q attrs=%d variantAttrs=%d existing=%t", dn, dc, len(record.Attributes), len(record.PerDCVariant[dc]), foundExisting)
 	return nil
 }
 

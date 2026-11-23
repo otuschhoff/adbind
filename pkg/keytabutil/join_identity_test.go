@@ -65,7 +65,7 @@ func TestJoinIdentityRootOwnershipAndBoundedDecoding(t *testing.T) {
 		}
 		return
 	}
-	if identity, err := ReadJoinIdentity(path); err != nil || *identity != testJoinIdentity() {
+	if identity, err := ReadJoinIdentity(path); err != nil || identity == nil || *identity != testJoinIdentity() {
 		t.Fatal("root-controlled binding was not retained", err)
 	}
 	for _, body := range [][]byte{append(body, []byte("{}")...), []byte(`{"unexpected":true}`), make([]byte, (16<<10)+1)} {
