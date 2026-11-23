@@ -443,20 +443,7 @@ func (w *sinkWorker) write(ctx context.Context, record Record) error {
 
 func (w *sinkWorker) run(ctx context.Context) {
 	defer close(w.done)
-	defer func() {
-		err := w.spec.Sink.Close()
-		w.mu.Lock()
-		w.err = err
-		w.health.State = "closed"
-		if err != nil {
-			w.health.LastErrorCode = "close_failed"
-			w.health.Failures++
-		}
-		w.mu.Unlock()
-		if err != nil {
-			w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", Endpoint: w.spec.Name, ErrorCode: "close_failed"})
-		}
-	}()
+	defer w.closeSink()
 	backoff := w.dispatcher.opts.RetryMin
 	for {
 		w.mu.Lock()
@@ -468,6 +455,8 @@ func (w *sinkWorker) run(ctx context.Context) {
 			return
 		}
 		if len(w.queue) == 0 {
+			// Check stop while holding the lock, so the empty queue and
+			// the decision to exit are observed together.
 			select {
 			case <-w.dispatcher.stop:
 				w.mu.Unlock()
@@ -475,14 +464,8 @@ func (w *sinkWorker) run(ctx context.Context) {
 			default:
 			}
 			w.mu.Unlock()
-			select {
-			case <-w.dispatcher.stop:
-				continue
-			case <-w.wake:
-				continue
-			case <-ctx.Done():
-				continue
-			}
+			w.waitForWork(ctx)
+			continue
 		}
 		record := w.queue[0]
 		w.queue[0] = Record{}
@@ -493,19 +476,46 @@ func (w *sinkWorker) run(ctx context.Context) {
 		w.mu.Unlock()
 		err := w.deliver(ctx, record, lost)
 		w.recordDelivery(err)
-		if err != nil {
-			w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", Endpoint: w.spec.Name, ErrorCode: sinkErrorCode(err)})
-			timer := time.NewTimer(backoff)
-			select {
-			case <-timer.C:
-			case <-w.dispatcher.stop:
-			case <-ctx.Done():
-			}
-			timer.Stop()
-			backoff = min(backoff*2, w.dispatcher.opts.RetryMax)
-		} else {
+		if err == nil {
 			backoff = w.dispatcher.opts.RetryMin
+			continue
 		}
+		w.retryDelay(ctx, backoff, err)
+		backoff = min(backoff*2, w.dispatcher.opts.RetryMax)
+	}
+}
+
+func (w *sinkWorker) waitForWork(ctx context.Context) {
+	select {
+	case <-w.dispatcher.stop:
+	case <-w.wake:
+	case <-ctx.Done():
+	}
+}
+
+func (w *sinkWorker) retryDelay(ctx context.Context, backoff time.Duration, err error) {
+	w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", Endpoint: w.spec.Name, ErrorCode: sinkErrorCode(err)})
+	timer := time.NewTimer(backoff)
+	select {
+	case <-timer.C:
+	case <-w.dispatcher.stop:
+	case <-ctx.Done():
+	}
+	timer.Stop()
+}
+
+func (w *sinkWorker) closeSink() {
+	err := w.spec.Sink.Close()
+	w.mu.Lock()
+	w.err = err
+	w.health.State = "closed"
+	if err != nil {
+		w.health.LastErrorCode = "close_failed"
+		w.health.Failures++
+	}
+	w.mu.Unlock()
+	if err != nil {
+		w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", Endpoint: w.spec.Name, ErrorCode: "close_failed"})
 	}
 }
 

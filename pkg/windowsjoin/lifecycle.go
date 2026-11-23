@@ -467,18 +467,14 @@ func (l Lifecycle) Resume(parent context.Context, p Plan, id string) (Result, er
 	var previous *Record
 	if r.Generation > 1 || r.Stage == Published || r.Stage == Publishing || r.Stage == RecoveryRequired {
 		prior, err := l.Store.Ownership(ctx)
-		if err != nil {
-			if !errors.Is(err, os.ErrNotExist) || r.Generation > 1 || r.Stage == Published {
-				return fail(err)
-			}
-		} else {
-			if validateRecord(prior) != nil || !sameObject(prior.Object, r.Object) ||
-				prior.Plan.Domain != r.Plan.Domain || prior.Plan.Keytab != r.Plan.Keytab ||
-				prior.Plan.OwnershipRecord != r.Plan.OwnershipRecord ||
-				(prior.Generation != r.Generation-1 && prior.Generation != r.Generation) ||
-				prior.Generation == r.Generation && prior.KeytabSHA256 != r.KeytabSHA256 {
-				return fail(errors.New("local generation changed; refuse recovery replacement"))
-			}
+		switch {
+		case errors.Is(err, os.ErrNotExist) && r.Generation <= 1 && r.Stage != Published:
+			// A first-generation recovery need not have published ownership yet.
+		case err != nil:
+			return fail(err)
+		case !matchesRecoveryOwnership(prior, r):
+			return fail(errors.New("local generation changed; refuse recovery replacement"))
+		default:
 			previous = &prior
 		}
 	}
@@ -494,4 +490,12 @@ func (l Lifecycle) Resume(parent context.Context, p Plan, id string) (Result, er
 		return fail(err)
 	}
 	return result(r, "published"), nil
+}
+
+func matchesRecoveryOwnership(prior, r Record) bool {
+	return validateRecord(prior) == nil && sameObject(prior.Object, r.Object) &&
+		prior.Plan.Domain == r.Plan.Domain && prior.Plan.Keytab == r.Plan.Keytab &&
+		prior.Plan.OwnershipRecord == r.Plan.OwnershipRecord &&
+		(prior.Generation == r.Generation-1 || prior.Generation == r.Generation) &&
+		(prior.Generation != r.Generation || prior.KeytabSHA256 == r.KeytabSHA256)
 }

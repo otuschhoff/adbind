@@ -70,16 +70,7 @@ func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...
 		}
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
 		if isCompatCmd13PamAuthRequest(meta, req) {
-			if user := extractCompatCmd13AuthUsername(req); user != "" {
-				attrs["auth_username"] = formatString(user)
-			}
-			if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
-				if showSensitiveOutput {
-					attrs["auth_password"] = formatString(pass)
-				} else {
-					attrs["auth_password"] = formatString(maskAuthPassword(pass))
-				}
-			}
+			addAuthRequestAttributes(attrs, req, data, showSensitiveOutput)
 			break
 		}
 		domain, name := extractLookupNameComponents(meta, req)
@@ -96,16 +87,7 @@ func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...
 			attrs["lookup_name"] = formatString(name)
 		}
 	case protocol.WINBINDD_PAM_AUTH:
-		if user := extractCompatCmd13AuthUsername(req); user != "" {
-			attrs["auth_username"] = formatString(user)
-		}
-		if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
-			if showSensitiveOutput {
-				attrs["auth_password"] = formatString(pass)
-			} else {
-				attrs["auth_password"] = formatString(maskAuthPassword(pass))
-			}
-		}
+		addAuthRequestAttributes(attrs, req, data, showSensitiveOutput)
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
 		sid := extractGetPwSidTargetSID(req)
 		if sid != "" {
@@ -165,8 +147,46 @@ func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...
 	return attrs
 }
 
+func addAuthRequestAttributes(attrs map[string]string, req *protocol.WinbinddRequest, data []byte, showSensitive bool) {
+	if user := extractCompatCmd13AuthUsername(req); user != "" {
+		attrs["auth_username"] = formatString(user)
+	}
+	pass := extractCompatCmd13AuthPassword(req, data)
+	if pass == "" {
+		return
+	}
+	if !showSensitive {
+		pass = maskAuthPassword(pass)
+	}
+	attrs["auth_password"] = formatString(pass)
+}
+
 func extractResponseAttributes(meta traceMetadata, data []byte, cmd uint32) map[string]string {
 	return extractResponseAttributesForCmd(meta, data, cmd, "")
+}
+
+func addTrustDomainAttributes(attrs map[string]string, extra []byte) {
+	if len(extra) == 0 {
+		return
+	}
+	entries := parseTrustDomEntries(extra)
+	attrs["trustdom_entries"] = strconv.Itoa(len(entries))
+	names := make([]string, 0, len(entries))
+	summaries := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Domain != "" {
+			names = append(names, entry.Domain)
+		}
+		if entry.Domain != "" || entry.DNSDomain != "" {
+			summaries = append(summaries, fmt.Sprintf("%s (%s)", entry.Domain, entry.Status))
+		}
+	}
+	if len(names) > 0 {
+		attrs["trustdom_names"] = formatListSample(names, 5)
+	}
+	if len(summaries) > 0 {
+		attrs["trustdom_sample"] = formatListSample(summaries, 5)
+	}
 }
 
 func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32, cmdName string) map[string]string {
@@ -330,26 +350,7 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 			trustdomCnt := binary.LittleEndian.Uint32(payload[:4])
 			attrs["TrustdomCnt"] = strconv.FormatUint(uint64(trustdomCnt), 10)
 		}
-		if len(extra) > 0 {
-			entries := parseTrustDomEntries(extra)
-			attrs["trustdom_entries"] = strconv.Itoa(len(entries))
-			names := make([]string, 0, len(entries))
-			summaries := make([]string, 0, len(entries))
-			for _, entry := range entries {
-				if entry.Domain != "" {
-					names = append(names, entry.Domain)
-				}
-				if entry.Domain != "" || entry.DNSDomain != "" {
-					summaries = append(summaries, fmt.Sprintf("%s (%s)", entry.Domain, entry.Status))
-				}
-			}
-			if len(names) > 0 {
-				attrs["trustdom_names"] = formatListSample(names, 5)
-			}
-			if len(summaries) > 0 {
-				attrs["trustdom_sample"] = formatListSample(summaries, 5)
-			}
-		}
+		addTrustDomainAttributes(attrs, extra)
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
 		if sid := protocol.ExtractString(payload); sid != "" {
 			attrs["sid"] = formatString(sid)

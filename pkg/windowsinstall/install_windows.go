@@ -1049,28 +1049,13 @@ func stopService(ctx context.Context, service *mgr.Service) (err error) {
 		if err != nil {
 			return err
 		}
-		if process == 0 && status.ProcessId != 0 {
-			process, err = windows.OpenProcess(windows.SYNCHRONIZE, false, status.ProcessId)
-			if err != nil && !errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-				return fmt.Errorf("open service process for shutdown wait: %w", err)
-			}
+		process, err = shutdownProcessHandle(process, status.ProcessId)
+		if err != nil {
+			return err
 		}
-		if status.CurrentState == uint32(svc.Stopped) {
-			if process == 0 {
-				return nil
-			}
-			result, err := windows.WaitForSingleObject(process, 0)
-			if err != nil {
-				return fmt.Errorf("check service process exit: %w", err)
-			}
-			if result == windows.WAIT_OBJECT_0 {
-				return nil
-			}
-		}
-		if status.CurrentState == uint32(svc.Running) {
-			if _, err := service.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
-				return fmt.Errorf("send stop control to service: %w", err)
-			}
+		stopped, err := advanceServiceStop(service, status.CurrentState, process)
+		if err != nil || stopped {
+			return err
 		}
 		select {
 		case <-ctx.Done():
@@ -1078,4 +1063,38 @@ func stopService(ctx context.Context, service *mgr.Service) (err error) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func shutdownProcessHandle(process windows.Handle, pid uint32) (windows.Handle, error) {
+	if process != 0 || pid == 0 {
+		return process, nil
+	}
+	process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+	if err != nil && !errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return process, fmt.Errorf("open service process for shutdown wait: %w", err)
+	}
+	return process, nil
+}
+
+func advanceServiceStop(service *mgr.Service, state uint32, process windows.Handle) (bool, error) {
+	if state == uint32(svc.Stopped) {
+		return serviceProcessExited(process)
+	}
+	if state == uint32(svc.Running) {
+		if _, err := service.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+			return false, fmt.Errorf("send stop control to service: %w", err)
+		}
+	}
+	return false, nil
+}
+
+func serviceProcessExited(process windows.Handle) (bool, error) {
+	if process == 0 {
+		return true, nil
+	}
+	result, err := windows.WaitForSingleObject(process, 0)
+	if err != nil {
+		return false, fmt.Errorf("check service process exit: %w", err)
+	}
+	return result == windows.WAIT_OBJECT_0, nil
 }

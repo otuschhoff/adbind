@@ -62,23 +62,14 @@ func TestMachineKDCServesBothTransports(t *testing.T) {
 			}
 			var response []byte
 			if transport == "tcp" {
-				if _, err := io.ReadFull(conn, header[:]); err != nil {
-					t.Fatal(err)
-				}
-				size := binary.BigEndian.Uint32(header[:])
-				if size == 0 || size > 1<<20 {
-					t.Fatal("invalid KDC response length", size)
-				}
-				response = make([]byte, size)
-				if _, err := io.ReadFull(conn, response); err != nil {
-					t.Fatal(err)
-				}
+				response = readTCPKDCResponse(t, conn)
 			} else {
 				response = make([]byte, 65535)
 				n, err := conn.Read(response)
 				if err != nil {
 					t.Fatal("synthetic KDC must answer UDP without relying on ICMP or TCP fallback", err)
 				}
+
 				response = response[:n]
 			}
 			var reply messages.ASRep
@@ -93,4 +84,21 @@ func TestMachineKDCServesBothTransports(t *testing.T) {
 			}
 		})
 	}
+}
+
+func readTCPKDCResponse(t *testing.T, conn net.Conn) []byte {
+	t.Helper()
+	var header [4]byte
+	if _, err := io.ReadFull(conn, header[:]); err != nil {
+		t.Fatal(err)
+	}
+	size := binary.BigEndian.Uint32(header[:])
+	if size == 0 || size > 1<<20 {
+		t.Fatal("invalid KDC response length", size)
+	}
+	response := make([]byte, size)
+	if _, err := io.ReadFull(conn, response); err != nil {
+		t.Fatal(err)
+	}
+	return response
 }

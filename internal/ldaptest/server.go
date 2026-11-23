@@ -56,18 +56,24 @@ func Start(t testing.TB, host string, handler func(*ber.Packet) []byte) *Server 
 		if err := secure.Handshake(); err != nil {
 			return
 		}
-		for {
-			packet, err := ber.ReadPacket(secure)
-			if err != nil {
-				return
-			}
-			if response := handler(packet); response != nil {
-				if _, err := secure.Write(response); err != nil {
-					return
-				}
-			}
-		}
+		serveLDAPRequests(secure, handler)
 	})
+}
+
+func serveLDAPRequests(secure *tls.Conn, handler func(*ber.Packet) []byte) {
+	for {
+		packet, err := ber.ReadPacket(secure)
+		if err != nil {
+			return
+		}
+		response := handler(packet)
+		if response == nil {
+			continue
+		}
+		if _, err := secure.Write(response); err != nil {
+			return
+		}
+	}
 }
 
 func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn, tls.Certificate)) *Server {

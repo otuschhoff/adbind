@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"golang.org/x/sys/windows"
@@ -225,17 +224,10 @@ func (s *diskStore) loadRecord(ctx context.Context, id string) (Record, error) {
 		return Record{}, errors.New("publication directory exceeds its operation bound")
 	}
 	prefix := "w20-" + id + "-"
-	var names []string
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), prefix) && strings.HasSuffix(entry.Name(), ".json") {
-			names = append(names, entry.Name())
-		}
-	}
-	if len(names) == 0 {
+	latest := latestJournalName(entries, prefix)
+	if latest == "" {
 		return Record{}, os.ErrNotExist
 	}
-	sort.Strings(names)
-	latest := names[len(names)-1]
 	number, err := strconvSequence(strings.TrimSuffix(strings.TrimPrefix(latest, prefix), ".json"))
 	if err != nil {
 		return Record{}, err
@@ -256,6 +248,17 @@ func (s *diskStore) loadRecord(ctx context.Context, id string) (Record, error) {
 	}
 	s.keytab = filepath.Base(record.Plan.Keytab)
 	return record, nil
+}
+
+func latestJournalName(entries []os.DirEntry, prefix string) string {
+	var latest string
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".json") {
+			latest = max(latest, name)
+		}
+	}
+	return latest
 }
 
 func strconvSequence(value string) (uint32, error) {
