@@ -69,8 +69,3 @@ type ReconcileResult struct {
 	Publications, Reloads                                              uint64
 	PublicationDuration, ReloadDuration                                time.Duration
 }
-
-type pendingActiveError struct{ targets []string }
-
-func (e *pendingActiveError) Error() string { return ErrPendingActive.Error() }
-func (e *pendingActiveError) Unwrap() error { return ErrPendingActive }

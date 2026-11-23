@@ -111,7 +111,7 @@ func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) 
 	for _, path := range immutable {
 		pointer, err := windows.UTF16PtrFromString(path)
 		if err != nil {
-			return nil, "", err
+			return nil, "", fmt.Errorf("encode protected installation path: %w", err)
 		}
 		for _, right := range []uint32{windows.FILE_WRITE_DATA, windows.FILE_APPEND_DATA, windows.DELETE, windows.WRITE_DAC, windows.WRITE_OWNER} {
 			handle, err := windows.CreateFile(pointer, right,

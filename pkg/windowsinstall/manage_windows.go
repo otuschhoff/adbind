@@ -53,7 +53,7 @@ func manageNative(ctx context.Context, opts ManageOptions, operation string) (_ 
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
 	if contextErr := ctx.Err(); contextErr != nil {
-		return ServiceView{}, contextErr
+		return ServiceView{}, fmt.Errorf("start Windows service management: %w", contextErr)
 	}
 	mutating := operation != ""
 	if mutating {
@@ -174,7 +174,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	defer func() { clear(configBody); clear(keytabBody) }()
 	for path, expected := range manifest.Files {
 		if contextErr := ctx.Err(); contextErr != nil {
-			return nil, contextErr
+			return nil, fmt.Errorf("verify installed service file digests: %w", contextErr)
 		}
 		if !reader.allowedFile(path) || len(expected) != 64 {
 			return nil, errors.New("ownership manifest contains an unmanaged input")
@@ -201,7 +201,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	}
 	cfg, err := config.ParseConfigPlan(configBody)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse installed service configuration: %w", err)
 	}
 	if credentialManifestErr := validateCredentialManifest(manifest.Credentials, cfg); credentialManifestErr != nil {
 		return nil, credentialManifestErr
@@ -325,7 +325,7 @@ func openServiceAccess(name string, access uint32) (*mgr.Service, error) {
 
 func (s *ownedService) snapshot(ctx context.Context) (ServiceView, error) {
 	if err := ctx.Err(); err != nil {
-		return ServiceView{}, err
+		return ServiceView{}, fmt.Errorf("read owned Windows service status: %w", err)
 	}
 	view := s.base
 	native, err := nativeStatus(s.service)
@@ -368,7 +368,7 @@ func (s *ownedService) snapshot(ctx context.Context) (ServiceView, error) {
 func (s *ownedService) stop(ctx context.Context) error { return stopService(ctx, s.service) }
 func (s *ownedService) start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("start owned Windows service: %w", err)
 	}
 	if err := s.service.Start(); err != nil {
 		return fmt.Errorf("start owned Windows service: %w", err)
@@ -378,7 +378,7 @@ func (s *ownedService) start(ctx context.Context) error {
 
 func (s *ownedService) disable(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("disable owned Windows service: %w", err)
 	}
 	if err := windows.ChangeServiceConfig(s.service.Handle, windows.SERVICE_NO_CHANGE, mgr.StartDisabled,
 		windows.SERVICE_NO_CHANGE, nil, nil, nil, nil, nil, nil, nil); err != nil {

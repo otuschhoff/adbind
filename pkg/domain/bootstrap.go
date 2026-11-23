@@ -110,31 +110,10 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 		}
 	}
 	if opts.ExternalInfrastructure {
-		domainCfg, enabled := BuildConfigFromApp(cfg, opts)
-		if !enabled {
-			return nil, nil
-		}
-		domain, err := New(domainCfg)
-		if err != nil {
-			return nil, err
-		}
-		if err := domain.Start(ctx, domainCfg); err != nil {
-			return nil, errors.Join(err, domain.Close())
-		}
-		return domain, nil
+		return startWithExternalInfrastructure(ctx, cfg, opts)
 	}
-	if cfg != nil {
-		limits := cfg.CacheLimits
-		policy, err := limits.LDAPPolicy()
-		if err != nil {
-			return nil, fmt.Errorf("read ldap cache limits: %w", err)
-		}
-		if err := ldapcache.ConfigurePolicy(policy); err != nil {
-			return nil, fmt.Errorf("configure ldap cache: %w", err)
-		}
-		if err := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); err != nil {
-			return nil, fmt.Errorf("configure dns cache: %w", err)
-		}
+	if err := configureDomainCaches(cfg); err != nil {
+		return nil, err
 	}
 	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
 	if !enabled {
@@ -295,17 +274,9 @@ func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts Boot
 		return nil, nil
 	}
 	if opts.ProxyMachine {
-		settings, err := cfg.EffectiveProxySettings()
-		if err != nil {
-			return nil, fmt.Errorf("resolve machine proxy settings: %w", err)
+		if err := configureMachineProxyLDAP(cfg, &domainCfg); err != nil {
+			return nil, err
 		}
-		domainCfg.Protection = settings.LDAPProxy.Protection
-		domainCfg.UseTLS = domainCfg.Protection != "gss_seal"
-		domainCfg.LDAPTrust, err = cfg.LDAPTrust().WithProtection(domainCfg.Protection)
-		if err != nil {
-			return nil, fmt.Errorf("apply machine proxy ldap protection: %w", err)
-		}
-		domainCfg.LDAPProxyReads = true
 	}
 	current, err := New(domainCfg)
 	if err != nil {
@@ -329,4 +300,52 @@ func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts Boot
 	current.setState(StateLDAPOnline)
 	current.applyRuntimeHealth(current.stateGeneration, dcrouter.HealthSnapshot{Host: host, Role: dcrouter.DCRoleLDAP, Status: dcrouter.HealthHealthy})
 	return current, nil
+}
+
+func startWithExternalInfrastructure(ctx context.Context, cfg *config.Config, opts BootstrapOptions) (*Domain, error) {
+	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
+	if !enabled {
+		return nil, nil
+	}
+	domain, err := New(domainCfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := domain.Start(ctx, domainCfg); err != nil {
+		return nil, errors.Join(err, domain.Close())
+	}
+	return domain, nil
+}
+
+func configureDomainCaches(cfg *config.Config) error {
+	if cfg == nil {
+		return nil
+	}
+	limits := cfg.CacheLimits
+	policy, err := limits.LDAPPolicy()
+	if err != nil {
+		return fmt.Errorf("read ldap cache limits: %w", err)
+	}
+	if err := ldapcache.ConfigurePolicy(policy); err != nil {
+		return fmt.Errorf("configure ldap cache: %w", err)
+	}
+	if err := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); err != nil {
+		return fmt.Errorf("configure dns cache: %w", err)
+	}
+	return nil
+}
+
+func configureMachineProxyLDAP(cfg *config.Config, domainCfg *Config) error {
+	settings, err := cfg.EffectiveProxySettings()
+	if err != nil {
+		return fmt.Errorf("resolve machine proxy settings: %w", err)
+	}
+	domainCfg.Protection = settings.LDAPProxy.Protection
+	domainCfg.UseTLS = domainCfg.Protection != "gss_seal"
+	domainCfg.LDAPTrust, err = cfg.LDAPTrust().WithProtection(domainCfg.Protection)
+	if err != nil {
+		return fmt.Errorf("apply machine proxy ldap protection: %w", err)
+	}
+	domainCfg.LDAPProxyReads = true
+	return nil
 }

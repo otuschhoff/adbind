@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"io/fs"
 	"slices"
 	"strconv"
@@ -78,12 +79,10 @@ func compilationSeal(ctx context.Context, c *Compilation) ([32]byte, error) {
 		}
 		writeHash(h, m.Where, m.What, m.Type, strconv.FormatInt(int64(m.IdleTimeout), 10), strconv.FormatInt(int64(m.MountTimeout), 10), strconv.Itoa(len(m.Options)),
 			m.Source.MapDN, m.Source.EntryDN, m.Source.Key, m.MasterSource.MapDN, m.MasterSource.EntryDN, m.MasterSource.Key)
-		for _, o := range m.Options {
-			bytes += len(o.Name) + len(o.Value) + 64
-			if bytes > MaxSnapshotBytes {
-				return [32]byte{}, ErrLimit
-			}
-			writeHash(h, o.Name, o.Value, strconv.FormatBool(o.HasValue))
+		var err error
+		bytes, err = hashMountOptions(h, m.Options, bytes)
+		if err != nil {
+			return [32]byte{}, err
 		}
 	}
 	writeHash(h, strconv.Itoa(len(c.Unreferenced)))
@@ -95,6 +94,17 @@ func compilationSeal(ctx context.Context, c *Compilation) ([32]byte, error) {
 		writeHash(h, name)
 	}
 	return [32]byte(h.Sum(nil)), ctx.Err()
+}
+
+func hashMountOptions(h hash.Hash, options []Option, size int) (int, error) {
+	for _, option := range options {
+		size += len(option.Name) + len(option.Value) + 64
+		if size > MaxSnapshotBytes {
+			return size, ErrLimit
+		}
+		writeHash(h, option.Name, option.Value, strconv.FormatBool(option.HasValue))
+	}
+	return size, nil
 }
 
 // scalar encodes specifiers, not shell or C quoting. These directives accept
@@ -162,18 +172,8 @@ func mountOptions(m Mount) (string, error) {
 // Render accepts only an unchanged compilation from this frozen compiler.
 // It neither traverses targets nor reopens credential files nor contacts systemd.
 func (c *Compiler) Render(ctx context.Context, compiled *Compilation) (*Generation, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("begin rendering automount units: %w", err)
-	}
-	if c == nil || compiled == nil || compiled.compiler != c {
-		return nil, errors.New("rendering requires this compiler's validated compilation")
-	}
-	seal, err := compilationSeal(ctx, compiled)
-	if err != nil {
+	if err := c.validateCompilationForRender(ctx, compiled); err != nil {
 		return nil, err
-	}
-	if seal != compiled.seal {
-		return nil, errors.New("validated automount compilation was modified")
 	}
 	result := &Generation{CompilationHash: compiled.Hash, SnapshotHash: compiled.SnapshotHash, SourceHash: compiled.SourceHash, PolicyHash: c.policyHash}
 	credentials := make(map[string]bool)
@@ -193,55 +193,11 @@ func (c *Compiler) Render(ctx context.Context, compiled *Compilation) (*Generati
 			return nil, sourceFailure(m.Source.EntryDN, ErrConflict)
 		}
 		names[mountName], names[autoName] = true, true
-		if len(m.What) >= 4096 {
-			return nil, sourceFailure(m.Source.EntryDN, ErrRepresentation)
-		}
-		what, err := scalar(m.What)
+		bytes, err = result.appendMountUnits(m, mountName, autoName, bytes)
 		if err != nil {
-			return nil, sourceFailure(m.Source.EntryDN, err)
+			return nil, err
 		}
-		where, err := scalar(m.Where)
-		if err != nil {
-			return nil, sourceFailure(m.Source.EntryDN, err)
-		}
-		options, err := mountOptions(m)
-		if err != nil {
-			return nil, sourceFailure(m.Source.EntryDN, err)
-		}
-		mountTimeout, err := unitDuration(m.MountTimeout)
-		if err != nil {
-			return nil, sourceFailure(m.Source.EntryDN, err)
-		}
-		idleTimeout, err := unitDuration(m.IdleTimeout)
-		if err != nil {
-			return nil, sourceFailure(m.Source.EntryDN, err)
-		}
-		mountData := "# Managed by adbind automount sync. Do not edit.\n[Unit]\nDescription=AD-managed filesystem\n\n[Mount]\nWhat=" + what +
-			"\nWhere=" + where + "\nType=" + m.Type + "\nOptions=" + options + "\nTimeoutSec=" + mountTimeout + "\nDirectoryMode=0755\n"
-		autoData := "# Managed by adbind automount sync. Do not edit.\n[Unit]\nDescription=AD-managed automount\n\n[Automount]\nWhere=" + where +
-			"\nTimeoutIdleSec=" + idleTimeout + "\nDirectoryMode=0755\n\n[Install]\nWantedBy=multi-user.target\n"
-		for i, data := range []string{mountData, autoData} {
-			name := mountName
-			if i == 1 {
-				name = autoName
-			}
-			if len(data) > MaxUnitBytes {
-				return nil, ErrLimit
-			}
-			bytes += len(data) + 4*len(name) + 4*len(UnitDirectory) + 256
-			if bytes > MaxSnapshotBytes {
-				return nil, ErrLimit
-			}
-			result.Files = append(result.Files, UnitFile{Name: name, Path: UnitDirectory + "/" + name, Data: []byte(data), Mode: 0o644, Hash: sha256.Sum256([]byte(data))})
-		}
-		result.Links = append(result.Links, BootLink{UnitDirectory + "/" + WantsDirectory + "/" + autoName, "../" + autoName})
-		result.Metadata = append(result.Metadata, UnitMetadata{m.Where, mountName, autoName, m.Source, m.MasterSource})
-		for _, o := range m.Options {
-			if (o.Name == "credentials" || o.Name == "cred") && !credentials[o.Value] {
-				credentials[o.Value] = true
-				result.credentials = append(result.credentials, o.Value)
-			}
-		}
+		result.collectCredentials(m.Options, credentials)
 	}
 	slices.SortFunc(result.Files, func(a, b UnitFile) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(result.Links, func(a, b BootLink) int { return strings.Compare(a.Path, b.Path) })
@@ -254,46 +210,82 @@ func (c *Compiler) Render(ctx context.Context, compiled *Compilation) (*Generati
 	return result, nil
 }
 
-func validateGeneration(ctx context.Context, g *Generation) error {
-	if g == nil || len(g.Files) > 2*MaxMountPairs || len(g.Metadata) > MaxMountPairs || len(g.Links) > MaxMountPairs || len(g.credentials) > MaxMountPairs {
-		return ErrLimit
-	}
-	bytes := 0
-	for _, f := range g.Files {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("validate rendered automount files: %w", err)
-		}
-		bytes += len(f.Name) + len(f.Path) + len(f.Data) + 128
-		if len(f.Data) > MaxUnitBytes || bytes > MaxSnapshotBytes {
-			return ErrLimit
-		}
-	}
-	for _, l := range g.Links {
-		bytes += len(l.Path) + len(l.Target) + 64
-		if bytes > MaxSnapshotBytes {
-			return ErrLimit
-		}
-	}
-	for _, m := range g.Metadata {
-		bytes += len(m.Where) + len(m.MountUnit) + len(m.AutomountUnit) + len(m.Source.MapDN) + len(m.Source.EntryDN) + len(m.Source.Key) +
-			len(m.MasterSource.MapDN) + len(m.MasterSource.EntryDN) + len(m.MasterSource.Key) + 256
-		if bytes > MaxSnapshotBytes {
-			return ErrLimit
-		}
-	}
-	for _, c := range g.credentials {
-		bytes += len(c) + 32
-		if bytes > MaxSnapshotBytes {
-			return ErrLimit
-		}
-	}
-	if g.seal == ([32]byte{}) || generationHash(g, true) != g.seal {
-		return errors.New("rendered automount generation was modified")
-	}
+func (c *Compiler) validateCompilationForRender(ctx context.Context, compiled *Compilation) error {
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("finish validating rendered generation: %w", err)
+		return fmt.Errorf("begin rendering automount units: %w", err)
+	}
+	if c == nil || compiled == nil || compiled.compiler != c {
+		return errors.New("rendering requires this compiler's validated compilation")
+	}
+	seal, err := compilationSeal(ctx, compiled)
+	if err != nil {
+		return err
+	}
+	if seal != compiled.seal {
+		return errors.New("validated automount compilation was modified")
 	}
 	return nil
+}
+
+func renderMountData(m Mount) (string, string, error) {
+	if len(m.What) >= 4096 {
+		return "", "", ErrRepresentation
+	}
+	what, err := scalar(m.What)
+	if err != nil {
+		return "", "", err
+	}
+	where, err := scalar(m.Where)
+	if err != nil {
+		return "", "", err
+	}
+	options, err := mountOptions(m)
+	if err != nil {
+		return "", "", err
+	}
+	mountTimeout, err := unitDuration(m.MountTimeout)
+	if err != nil {
+		return "", "", err
+	}
+	idleTimeout, err := unitDuration(m.IdleTimeout)
+	if err != nil {
+		return "", "", err
+	}
+	mountData := "# Managed by adbind automount sync. Do not edit.\n[Unit]\nDescription=AD-managed filesystem\n\n[Mount]\nWhat=" + what +
+		"\nWhere=" + where + "\nType=" + m.Type + "\nOptions=" + options + "\nTimeoutSec=" + mountTimeout + "\nDirectoryMode=0755\n"
+	autoData := "# Managed by adbind automount sync. Do not edit.\n[Unit]\nDescription=AD-managed automount\n\n[Automount]\nWhere=" + where +
+		"\nTimeoutIdleSec=" + idleTimeout + "\nDirectoryMode=0755\n\n[Install]\nWantedBy=multi-user.target\n"
+	return mountData, autoData, nil
+}
+
+func (g *Generation) appendMountUnits(m Mount, mountName, autoName string, size int) (int, error) {
+	mountData, autoData, err := renderMountData(m)
+	if err != nil {
+		return size, sourceFailure(m.Source.EntryDN, err)
+	}
+	for _, unit := range [2]struct{ name, data string }{{mountName, mountData}, {autoName, autoData}} {
+		if len(unit.data) > MaxUnitBytes {
+			return size, ErrLimit
+		}
+		size += len(unit.data) + 4*len(unit.name) + 4*len(UnitDirectory) + 256
+		if size > MaxSnapshotBytes {
+			return size, ErrLimit
+		}
+		data := []byte(unit.data)
+		g.Files = append(g.Files, UnitFile{Name: unit.name, Path: UnitDirectory + "/" + unit.name, Data: data, Mode: 0o644, Hash: sha256.Sum256(data)})
+	}
+	g.Links = append(g.Links, BootLink{UnitDirectory + "/" + WantsDirectory + "/" + autoName, "../" + autoName})
+	g.Metadata = append(g.Metadata, UnitMetadata{m.Where, mountName, autoName, m.Source, m.MasterSource})
+	return size, nil
+}
+
+func (g *Generation) collectCredentials(options []Option, seen map[string]bool) {
+	for _, option := range options {
+		if (option.Name == "credentials" || option.Name == "cred") && !seen[option.Value] {
+			seen[option.Value] = true
+			g.credentials = append(g.credentials, option.Value)
+		}
+	}
 }
 
 func generationHash(g *Generation, private bool) [32]byte {

@@ -199,13 +199,12 @@ func parseOptions(dn string, token Token, dash bool) ([]Option, error) {
 	var options []Option
 	optionEqual := -1
 	for end := start; end <= len(token.Text); end++ {
-		if end < len(token.Text) {
-			if token.Text[end] == '=' && !token.Escaped[end] && optionEqual < 0 {
-				optionEqual = end
-			}
-			if !optionSeparator(token, end, optionEqual) {
-				continue
-			}
+		atEnd := end == len(token.Text)
+		if !atEnd && optionEqual < 0 && token.Text[end] == '=' && !token.Escaped[end] {
+			optionEqual = end
+		}
+		if !atEnd && !optionSeparator(token, end, optionEqual) {
+			continue
 		}
 		option, err := parseOption(dn, token, start, end, optionEqual)
 		if err != nil {
@@ -294,21 +293,19 @@ func ParseMaster(dn, value string) (*MasterRecord, error) {
 	}
 	record := &MasterRecord{DN: dn, Reference: tokens[0]}
 	for _, token := range tokens[1:] {
-		if token.Text == "--timeout" {
+		switch {
+		case token.Text == "--timeout":
 			return nil, parseError(dn, ErrSyntax, "timeout requires =SECONDS", token.Start)
-		}
-		if token.Text == "-r" || token.Text == "-w" || token.Text == "-t" || strings.HasPrefix(token.Text, "-t=") {
+		case token.Text == "-r" || token.Text == "-w" || token.Text == "-t" || strings.HasPrefix(token.Text, "-t="):
 			return nil, parseError(dn, ErrUnsupported, "untranslated short master-map option", token.Start)
-		}
-		if strings.HasPrefix(token.Text, "--timeout=") {
+		case strings.HasPrefix(token.Text, "--timeout="):
 			timeout, err := parseMasterTimeout(dn, token)
 			if err != nil {
 				return nil, err
 			}
 			record.IdleTimeout = &timeout
 			continue
-		}
-		if strings.HasPrefix(token.Text, "--") || strings.HasPrefix(token.Text, "-D") {
+		case strings.HasPrefix(token.Text, "--") || strings.HasPrefix(token.Text, "-D"):
 			return nil, parseError(dn, ErrUnsupported, "untranslated master-map option", token.Start)
 		}
 		options, err := parseOptions(dn, token, true)

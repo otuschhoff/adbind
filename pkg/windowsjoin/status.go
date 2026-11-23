@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -53,7 +54,7 @@ type LocalStatus struct {
 
 func inspectArtifacts(ctx context.Context, r Record, ownership bool, published *Record, read func(string, int64) ([]byte, error)) (LocalStatus, error) {
 	if err := ctx.Err(); err != nil {
-		return LocalStatus{}, err
+		return LocalStatus{}, fmt.Errorf("start local join artifact inspection: %w", err)
 	}
 	if err := validateJournalRecord(r); err != nil {
 		return LocalStatus{}, err
@@ -140,7 +141,7 @@ func inspectArtifacts(ctx context.Context, r Record, ownership bool, published *
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return LocalStatus{}, err
+		return LocalStatus{}, fmt.Errorf("finish local join artifact inspection: %w", err)
 	}
 	if v.Status == "recovery_required" {
 		return v, ErrRecoveryRequired

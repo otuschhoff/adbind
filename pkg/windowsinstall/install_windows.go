@@ -274,7 +274,7 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 
 func (n *nativeInstall) verifyCommitted(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("verify committed Windows installation: %w", err)
 	}
 	config, err := n.service.Config()
 	if err != nil {
@@ -307,7 +307,7 @@ func (n *nativeInstall) verifyCommitted(ctx context.Context) error {
 
 func (n *nativeInstall) inspect(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("inspect existing Windows installation: %w", err)
 	}
 	marker := filepath.Join(n.plan.Paths.DataDir, "installation.json")
 	_, err := os.Lstat(marker)
@@ -798,10 +798,10 @@ func (n *nativeInstall) manifestAction() Action {
 				return n.publish(inputFile{path: path, body: previous})
 			}
 			err := os.Remove(path)
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove installation manifest during rollback: %w", err)
 			}
-			return err
+			return nil
 		}
 		return undo, n.publish(inputFile{path: path, body: data})
 	}}
@@ -926,7 +926,7 @@ func removeManagedFile(ctx context.Context, path string) error {
 		// Windows can retain an executable image mapping briefly after SCM
 		// deletion or process exit, reporting access denied rather than sharing.
 		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
-			return err
+			return fmt.Errorf("remove managed installation file: %w", err)
 		}
 		lastErr = err
 		select {
@@ -942,7 +942,7 @@ func removeCreatedDirectory(ctx context.Context, path string) error {
 	var bytes int64
 	err := filepath.WalkDir(path, func(current string, entry os.DirEntry, err error) error {
 		if contextErr := ctx.Err(); contextErr != nil {
-			return contextErr
+			return fmt.Errorf("enumerate created installation directory for cleanup: %w", contextErr)
 		}
 		if err != nil {
 			return err
@@ -976,7 +976,7 @@ func removeCreatedDirectory(ctx context.Context, path string) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("walk created installation directory for cleanup: %w", err)
 	}
 	for i := len(paths) - 1; i >= 0; i-- {
 		if err := removeManagedFile(ctx, paths[i]); err != nil {
@@ -1013,7 +1013,7 @@ func waitService(ctx context.Context, service *mgr.Service, want svc.State) erro
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("wait for Windows service state %d: %w", want, ctx.Err())
 		case <-ticker.C:
 		}
 	}
@@ -1030,7 +1030,7 @@ func stopService(ctx context.Context, service *mgr.Service) (err error) {
 	}()
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("stop Windows service: %w", err)
 		}
 		status, err := nativeStatus(service)
 		if err != nil {
@@ -1061,7 +1061,7 @@ func stopService(ctx context.Context, service *mgr.Service) (err error) {
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("wait for Windows service to stop: %w", ctx.Err())
 		case <-ticker.C:
 		}
 	}

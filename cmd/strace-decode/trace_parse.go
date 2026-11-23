@@ -265,43 +265,36 @@ func decodeStraceString(line string, start int) ([]byte, int, error) {
 			if i+1 >= len(line) {
 				return nil, -1, errors.New("dangling escape")
 			}
-			next := line[i+1]
-			switch {
-			case next >= '0' && next <= '7':
-				val := 0
-				digits := 0
-				for j := i + 1; j < len(line) && digits < 3; j++ {
-					c := line[j]
-					if c < '0' || c > '7' {
-						break
-					}
-					val = (val << 3) + int(c-'0')
-					digits++
-				}
-				out = append(out, byte(val))
-				i += digits
-			case next == 'n':
-				out = append(out, '\n')
-				i++
-			case next == 'r':
-				out = append(out, '\r')
-				i++
-			case next == 't':
-				out = append(out, '\t')
-				i++
-			case next == '\\':
-				out = append(out, '\\')
-				i++
-			case next == '"':
-				out = append(out, '"')
-				i++
-			default:
-				out = append(out, next)
-				i++
-			}
+			value, consumed := decodeStraceEscape(line[i+1:])
+			out = append(out, value)
+			i += consumed
 		default:
 			out = append(out, line[i])
 		}
 	}
 	return nil, -1, errors.New("unterminated string")
+}
+
+func decodeStraceEscape(text string) (byte, int) {
+	switch text[0] {
+	case 'n':
+		return '\n', 1
+	case 'r':
+		return '\r', 1
+	case 't':
+		return '\t', 1
+	case '0', '1', '2', '3', '4', '5', '6', '7':
+		var value byte
+		for i := range min(len(text), 3) {
+			digit := text[i]
+			if digit < '0' || digit > '7' {
+				return value, i
+			}
+			// Preserve the low byte even for three-digit escapes above 0377.
+			value = value<<3 | (digit - '0')
+		}
+		return value, min(len(text), 3)
+	default:
+		return text[0], 1
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -158,7 +159,7 @@ func (w *Worker) Close(ctx context.Context) error {
 	case <-w.done:
 		return w.closeErr
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("wait for automount worker shutdown: %w", ctx.Err())
 	}
 }
 

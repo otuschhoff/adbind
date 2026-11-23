@@ -144,6 +144,10 @@ func (m *nativeLifecycleManager) job(ctx context.Context, name string, start boo
 	if err != nil {
 		return &operationError{"submit systemd automount job", errors.Join(ctx.Err(), err)}
 	}
+	return m.waitForJob(ctx, done)
+}
+
+func (m *nativeLifecycleManager) waitForJob(ctx context.Context, done <-chan string) error {
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {

@@ -334,25 +334,25 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	}
 	inputs, err := opts.Source(engine.ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load initial linux generation inputs: %w", err)
 	}
 	if cfgValidateReloadErr := cfg.ValidateReload(inputs.Config); cfgValidateReloadErr != nil {
-		return nil, cfgValidateReloadErr
+		return nil, fmt.Errorf("validate initial linux generation inputs: %w", cfgValidateReloadErr)
 	}
 	pending := reconfigure.Snapshot{Config: cfg.Snapshot(), RestartFingerprint: inputs.RestartFingerprint}
 	if managerReloadErr := engine.manager.Reload(engine.ctx, func(context.Context) (reconfigure.Snapshot, error) { return pending, nil }, false); managerReloadErr != nil {
-		return nil, managerReloadErr
+		return nil, fmt.Errorf("publish pending linux generation: %w", managerReloadErr)
 	}
 	initial = false
 	if settings.WinbindEnabled {
 		engine.winbind, err = server.NewServerWithLimits(settings.SocketPath, engine.manager, cfg.ServiceLimits)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("initialize legacy winbind server: %w", err)
 		}
 		engine.winbind.SetDebugSocketSetup(opts.DebugSocket)
 		engine.winbind.SetDebugSocketRequests(opts.DebugRequests)
 		if winbindSetRecordSocketDirErr := engine.winbind.SetRecordSocketDir(opts.RecordSocketDirectory); winbindSetRecordSocketDirErr != nil {
-			return nil, winbindSetRecordSocketDirErr
+			return nil, fmt.Errorf("configure legacy winbind socket recording: %w", winbindSetRecordSocketDirErr)
 		}
 	}
 	var endpoints []server.QueryEndpoint
@@ -374,11 +374,11 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
 			capabilities, sssdsudoNewErr = sssdsudo.Capabilities(endpoint.Profile)
 			if sssdsudoNewErr != nil {
-				return nil, sssdsudoNewErr
+				return nil, fmt.Errorf("resolve sssd sudo capabilities for endpoint %s: %w", endpoint.Name, sssdsudoNewErr)
 			}
 			access, sssdsudoNewErr = settings.QueryAccess.Policy(queryaccess.Sudo)
 			if sssdsudoNewErr != nil {
-				return nil, sssdsudoNewErr
+				return nil, fmt.Errorf("resolve sssd sudo access policy for endpoint %s: %w", endpoint.Name, sssdsudoNewErr)
 			}
 		} else if endpoint.Kind == "sssd-ssh" {
 			responder, sssdsshNewErr := sssdssh.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
@@ -388,11 +388,11 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
 			capabilities, sssdsshNewErr = sssdssh.Capabilities(endpoint.Profile, endpoint.SSHUsers, endpoint.SSHHosts)
 			if sssdsshNewErr != nil {
-				return nil, sssdsshNewErr
+				return nil, fmt.Errorf("resolve sssd ssh capabilities for endpoint %s: %w", endpoint.Name, sssdsshNewErr)
 			}
 			access, sssdsshNewErr = settings.QueryAccess.Policy(queryaccess.SSH)
 			if sssdsshNewErr != nil {
-				return nil, sssdsshNewErr
+				return nil, fmt.Errorf("resolve sssd ssh access policy for endpoint %s: %w", endpoint.Name, sssdsshNewErr)
 			}
 		} else if endpoint.Kind == "sssd-autofs" {
 			responder, sssdautofsNewErr := sssdautofs.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
@@ -402,7 +402,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
 			capabilities, sssdautofsNewErr = sssdautofs.Capabilities(endpoint.Profile)
 			if sssdautofsNewErr != nil {
-				return nil, sssdautofsNewErr
+				return nil, fmt.Errorf("resolve sssd autofs capabilities for endpoint %s: %w", endpoint.Name, sssdautofsNewErr)
 			}
 		} else if endpoint.Kind == "userdb" {
 			options := userdbquery.Options{Service: endpoint.Service, Enumeration: enumeration}
@@ -413,7 +413,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
 			capabilities, userdbqueryNewWithOptionsErr = userdbquery.OptionsCapabilities(endpoint.Profile, options)
 			if userdbqueryNewWithOptionsErr != nil {
-				return nil, userdbqueryNewWithOptionsErr
+				return nil, fmt.Errorf("resolve userdb capabilities for endpoint %s: %w", endpoint.Name, userdbqueryNewWithOptionsErr)
 			}
 		} else if endpoint.Kind == "nslcd" {
 			options := nslcdquery.Options{
@@ -427,7 +427,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
 			capabilities, nslcdqueryNewWithOptionsErr = nslcdquery.OptionsCapabilities(endpoint.Profile, options)
 			if nslcdqueryNewWithOptionsErr != nil {
-				return nil, nslcdqueryNewWithOptionsErr
+				return nil, fmt.Errorf("resolve nslcd capabilities for endpoint %s: %w", endpoint.Name, nslcdqueryNewWithOptionsErr)
 			}
 		} else if endpoint.Kind == "sssd-nss" {
 			options := sssdquery.Options{
@@ -441,22 +441,22 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
 			capabilities, sssdqueryNewWithOptionsErr = sssdquery.OptionsCapabilities(endpoint.Profile, options)
 			if sssdqueryNewWithOptionsErr != nil {
-				return nil, sssdqueryNewWithOptionsErr
+				return nil, fmt.Errorf("resolve sssd nss capabilities for endpoint %s: %w", endpoint.Name, sssdqueryNewWithOptionsErr)
 			}
 		} else {
 			options := winbindquery.Options{Enumeration: enumeration}
 			if endpoint.WINS {
 				policy, winsParseConfigErr := cfg.EffectiveQueryWINS()
 				if winsParseConfigErr != nil {
-					return nil, winsParseConfigErr
+					return nil, fmt.Errorf("resolve wins settings for endpoint %s: %w", endpoint.Name, winsParseConfigErr)
 				}
 				provider, winsParseConfigErr := wins.ParseConfig(policy.Server, policy.AllowedReverseNetworks)
 				if winsParseConfigErr != nil {
-					return nil, winsParseConfigErr
+					return nil, fmt.Errorf("parse wins settings for endpoint %s: %w", endpoint.Name, winsParseConfigErr)
 				}
 				options.WINS, winsParseConfigErr = wins.New(provider)
 				if winsParseConfigErr != nil {
-					return nil, winsParseConfigErr
+					return nil, fmt.Errorf("initialize wins provider for endpoint %s: %w", endpoint.Name, winsParseConfigErr)
 				}
 			}
 			responder, winbindqueryNewWithOptionsErr := winbindquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
@@ -466,12 +466,12 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
 			capabilities, winbindqueryNewWithOptionsErr = winbindquery.OptionsCapabilities(endpoint.Profile, options)
 			if winbindqueryNewWithOptionsErr != nil {
-				return nil, winbindqueryNewWithOptionsErr
+				return nil, fmt.Errorf("resolve winbind capabilities for endpoint %s: %w", endpoint.Name, winbindqueryNewWithOptionsErr)
 			}
 		}
 		mode, parseUintErr := strconv.ParseUint(endpoint.Mode, 8, 12)
 		if parseUintErr != nil {
-			return nil, parseUintErr
+			return nil, fmt.Errorf("parse socket mode for endpoint %s: %w", endpoint.Name, parseUintErr)
 		}
 		activationName := endpoint.ActivationName
 		if endpoint.Legacy && engine.activations[endpoint.Name] != nil {
@@ -496,7 +496,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		engine.activations = nil
 		engine.queries, err = server.PrepareQueryEndpointsWithAdmission(endpoints, cfg.ServiceLimits, activated, engine.queryWork)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("prepare linux identity query listeners: %w", err)
 		}
 		engine.bound.Store(true)
 		done := make(chan struct{})
@@ -509,63 +509,19 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			engine.cancel()
 		}()
 	}
-	if settings.InfoPipe != nil {
-		socket := opts.InfoPipeBusSocket
-		if socket == "" {
-			socket = "/run/dbus/system_bus_socket"
-		}
-		policy, policyErr := settings.QueryAccess.Policy(queryaccess.InfoPipe)
-		if policyErr != nil {
-			return nil, policyErr
-		}
-		engine.infopipe, err = sssdifp.Start(engine.ctx, sssdifp.Options{
-			Socket: socket, Profile: settings.InfoPipe.Profile,
-			Borrow: engine.manager.WithIdentityQueries, Policy: policy, Limits: settings.InfoPipe.Limits, Work: engine.queryWork,
-		})
-		if err != nil {
-			return nil, err
-		}
-		done := make(chan struct{})
-		engine.background = append(engine.background, done)
-		go func() {
-			defer close(done)
-			<-engine.infopipe.Done()
-			if engine.ctx.Err() == nil {
-				engine.logger.Error("Linux InfoPipe bus connection terminated unexpectedly")
-			}
-			engine.cancel()
-		}()
+	if infoPipeErr := engine.startInfoPipe(opts.InfoPipeBusSocket); infoPipeErr != nil {
+		return nil, infoPipeErr
 	}
 	if opts.ObserveAddress != "" {
 		engine.observer, err = stats.StartObserver(engine.ctx, opts.ObserveAddress, engine.observation)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("start linux runtime observer: %w", err)
 		}
 	}
 	if opts.Profiler {
-		listener, err := stats.ListenLoopback(opts.ProfilerAddress)
-		if err != nil {
-			return nil, err
+		if profilerErr := engine.startProfiler(opts); profilerErr != nil {
+			return nil, profilerErr
 		}
-		engine.profiler = &http.Server{
-			Handler: http.DefaultServeMux, ReadHeaderTimeout: profilerHeaderTimeout,
-			ReadTimeout: profilerReadTimeout, WriteTimeout: profilerWriteTimeout, IdleTimeout: profilerIdleTimeout, MaxHeaderBytes: profilerMaxHeaderBytes,
-		}
-		if opts.ProfilerBlockRate > 0 {
-			runtime.SetBlockProfileRate(opts.ProfilerBlockRate)
-		}
-		if opts.ProfilerMutexFraction > 0 {
-			runtime.SetMutexProfileFraction(opts.ProfilerMutexFraction)
-		}
-		done := make(chan struct{})
-		engine.background = append(engine.background, done)
-		go func() {
-			defer close(done)
-			if err := engine.profiler.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				engine.logger.Error("Linux profiling listener terminated unexpectedly")
-				engine.cancel()
-			}
-		}()
 	}
 	if opts.LogDCStats {
 		done := make(chan struct{})
@@ -607,6 +563,65 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	return engine, nil
 }
 
+func (engine *linuxEngine) startInfoPipe(socket string) error {
+	settings := engine.settings.InfoPipe
+	if settings == nil {
+		return nil
+	}
+	if socket == "" {
+		socket = "/run/dbus/system_bus_socket"
+	}
+	policy, err := engine.settings.QueryAccess.Policy(queryaccess.InfoPipe)
+	if err != nil {
+		return fmt.Errorf("resolve infopipe access policy: %w", err)
+	}
+	engine.infopipe, err = sssdifp.Start(engine.ctx, sssdifp.Options{
+		Socket: socket, Profile: settings.Profile,
+		Borrow: engine.manager.WithIdentityQueries, Policy: policy, Limits: settings.Limits, Work: engine.queryWork,
+	})
+	if err != nil {
+		return fmt.Errorf("start linux infopipe responder: %w", err)
+	}
+	done := make(chan struct{})
+	engine.background = append(engine.background, done)
+	go func() {
+		defer close(done)
+		<-engine.infopipe.Done()
+		if engine.ctx.Err() == nil {
+			engine.logger.Error("Linux InfoPipe bus connection terminated unexpectedly")
+		}
+		engine.cancel()
+	}()
+	return nil
+}
+
+func (engine *linuxEngine) startProfiler(opts linuxRuntimeOptions) error {
+	listener, err := stats.ListenLoopback(opts.ProfilerAddress)
+	if err != nil {
+		return fmt.Errorf("listen for linux runtime profiling: %w", err)
+	}
+	engine.profiler = &http.Server{
+		Handler: http.DefaultServeMux, ReadHeaderTimeout: profilerHeaderTimeout,
+		ReadTimeout: profilerReadTimeout, WriteTimeout: profilerWriteTimeout, IdleTimeout: profilerIdleTimeout, MaxHeaderBytes: profilerMaxHeaderBytes,
+	}
+	if opts.ProfilerBlockRate > 0 {
+		runtime.SetBlockProfileRate(opts.ProfilerBlockRate)
+	}
+	if opts.ProfilerMutexFraction > 0 {
+		runtime.SetMutexProfileFraction(opts.ProfilerMutexFraction)
+	}
+	done := make(chan struct{})
+	engine.background = append(engine.background, done)
+	go func() {
+		defer close(done)
+		if err := engine.profiler.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			engine.logger.Error("Linux profiling listener terminated unexpectedly")
+			engine.cancel()
+		}
+	}()
+	return nil
+}
+
 func (engine *linuxEngine) pendingGeneration(cfg *config.Config) (reconfigure.Candidate, error) {
 	candidate := reconfigure.Candidate{
 		ForwardDNS: func(context.Context, []byte) ([]byte, error) {
@@ -626,7 +641,7 @@ func (engine *linuxEngine) pendingGeneration(cfg *config.Config) (reconfigure.Ca
 		candidate.LDAP, err = ldapproxy.Prepare(engine.settings.Proxy.LDAP, engine.settings.Proxy.LDAPProxy,
 			filepath.Join(engine.state, "ldap"), cfg.ServiceLimits)
 		if err != nil {
-			return reconfigure.Candidate{}, err
+			return reconfigure.Candidate{}, fmt.Errorf("prepare pending linux ldap proxy: %w", err)
 		}
 	}
 	candidate.Retire = func() {

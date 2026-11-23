@@ -26,11 +26,11 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 	defer stop()
 	search := func(request *ldap.SearchRequest) (*ldap.Entry, error) {
 		if err := bounded.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("start SSPI directory search: %w", err)
 		}
 		result, err := conn.Search(request)
 		if contextErr := bounded.Err(); contextErr != nil {
-			return nil, contextErr
+			return nil, fmt.Errorf("finish SSPI directory search: %w", contextErr)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("search SSPI directory: %w", err)
@@ -77,8 +77,9 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 	if err := owner.confirmDirectory(result); err != nil {
 		return err
 	}
-	if !stop() || bounded.Err() != nil {
-		return bounded.Err()
+	stop()
+	if err := bounded.Err(); err != nil {
+		return fmt.Errorf("finish verifying SSPI directory identity: %w", err)
 	}
 	return nil
 }

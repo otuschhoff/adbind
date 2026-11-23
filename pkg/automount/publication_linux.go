@@ -884,10 +884,7 @@ func (tx *PublicationTransaction) Apply(ctx context.Context) error {
 	if err := p.transaction(ctx, tx); err != nil {
 		return err
 	}
-	if tx.rolledBack {
-		return ErrRecoveryRequired
-	}
-	if !tx.journal.Verified {
+	if tx.rolledBack || !tx.journal.Verified {
 		return ErrRecoveryRequired
 	}
 	if tx.applied {
@@ -909,11 +906,8 @@ func (tx *PublicationTransaction) Apply(ctx context.Context) error {
 		tx.applied = true
 		return nil
 	}
-	if !tx.journal.Exposed {
-		tx.journal.Exposed = true
-		if err := p.saveJournal(ctx, tx.journal); err != nil {
-			return errors.Join(ErrRecoveryRequired, err)
-		}
+	if err := tx.markExposed(ctx); err != nil {
+		return err
 	}
 	err := p.reconcile(ctx, tx, tx.journal.Old, tx.journal.New)
 	if err != nil {
@@ -923,6 +917,17 @@ func (tx *PublicationTransaction) Apply(ctx context.Context) error {
 		return errors.Join(&operationError{"publish automount generation", err}, ErrRecoveryRequired, rollbackErr)
 	}
 	tx.applied = true
+	return nil
+}
+
+func (tx *PublicationTransaction) markExposed(ctx context.Context) error {
+	if tx.journal.Exposed {
+		return nil
+	}
+	tx.journal.Exposed = true
+	if err := tx.publisher.saveJournal(ctx, tx.journal); err != nil {
+		return errors.Join(ErrRecoveryRequired, err)
+	}
 	return nil
 }
 

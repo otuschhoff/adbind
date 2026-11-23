@@ -19,16 +19,13 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 	seen := make(map[uint32]struct{})
 	seenSIDs := make(map[string]struct{})
 	found := false
+	attribute := posixEnumerationAttribute(class)
 	err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], class) {
 			return nil
 		}
 		found = true
 		entry := recordToEntry(rec)
-		attribute := "uidNumber"
-		if class == "group" {
-			attribute = "gidNumber"
-		}
 		id, err := ldapattr.POSIXID(entry, attribute)
 		if errors.Is(err, ldapattr.ErrMissingMapping) {
 			logging.Debugf("[DOMAIN] Excluding non-POSIX enumeration entry: %v", err)
@@ -41,21 +38,12 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 			return &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrAmbiguousMapping}
 		}
 		seen[id] = struct{}{}
-		sid, err := ldapattr.EntrySID(entry)
-		if err != nil && !errors.Is(err, ldapattr.ErrMissingMapping) {
-			return fmt.Errorf("read SID during cache enumeration: %w", err)
+		if sidErr := rememberPOSIXEntrySID(entry, seenSIDs); sidErr != nil {
+			return sidErr
 		}
-		if err == nil {
-			if _, duplicate := seenSIDs[sid]; duplicate {
-				return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
-			}
-			seenSIDs[sid] = struct{}{}
-		}
-		if class == "user" {
-			eligible, err := eligibleCachedPOSIXUser(rec, entry)
-			if err != nil || !eligible {
-				return err
-			}
+		eligible, err := eligibleCachedPOSIXEntry(class, rec, entry)
+		if err != nil || !eligible {
+			return err
 		}
 		entries = append(entries, entry)
 		return nil
@@ -69,7 +57,32 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 	return entries, found, nil
 }
 
-func eligibleCachedPOSIXUser(rec ldapcache.ObjectRecord, entry *ldap.Entry) (bool, error) {
+func posixEnumerationAttribute(class string) string {
+	if class == "group" {
+		return "gidNumber"
+	}
+	return "uidNumber"
+}
+
+func rememberPOSIXEntrySID(entry *ldap.Entry, seen map[string]struct{}) error {
+	sid, err := ldapattr.EntrySID(entry)
+	if errors.Is(err, ldapattr.ErrMissingMapping) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read SID during cache enumeration: %w", err)
+	}
+	if _, duplicate := seen[sid]; duplicate {
+		return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
+	}
+	seen[sid] = struct{}{}
+	return nil
+}
+
+func eligibleCachedPOSIXEntry(class string, rec ldapcache.ObjectRecord, entry *ldap.Entry) (bool, error) {
+	if class != "user" {
+		return true, nil
+	}
 	if !isEligibleListUserRecord(rec) {
 		return false, nil
 	}

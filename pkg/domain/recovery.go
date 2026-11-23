@@ -45,29 +45,32 @@ func (d *Domain) recoverLDAPContext(ctx context.Context) {
 		if ctx.Err() != nil || count >= ldapRecoveryLimit {
 			return
 		}
-		d.mu.RLock()
-		client := d.dcClients[strings.ToLower(dc.FQDN)]
-		endpoint := d.ldapEndpoints[strings.ToLower(dc.FQDN)]
-		d.mu.RUnlock()
-		status := d.router.Health(dc.FQDN, dcrouter.DCRoleLDAP)
-		if client != nil && endpoint != endpointSignature(toAdDC(dc, "")) {
-			d.connectLDAPDCContext(ctx, d.cfg, toAdDC(dc, ""))
+		if d.recoverLDAPController(ctx, dc) {
 			count++
-			continue
 		}
-		if client != nil {
-			unhealthy := status.Status == dcrouter.HealthUnavailable || status.Status == dcrouter.HealthDegraded
-			if unhealthy && d.probeLDAPRecovery(ctx, dc.FQDN, client) {
-				count++
-			}
-			continue
-		}
-		if status.Reason == dcrouter.FailureCredentials || status.Reason == dcrouter.FailureAuthorization {
-			continue
-		}
-		d.connectLDAPDCContext(ctx, d.cfg, toAdDC(dc, ""))
-		count++
 	}
+}
+
+// recoverLDAPController reports whether this controller used the recovery budget.
+func (d *Domain) recoverLDAPController(ctx context.Context, dc dcrouter.DC) bool {
+	host := strings.ToLower(dc.FQDN)
+	d.mu.RLock()
+	client, endpoint := d.dcClients[host], d.ldapEndpoints[host]
+	d.mu.RUnlock()
+	status := d.router.Health(dc.FQDN, dcrouter.DCRoleLDAP)
+	if client != nil {
+		if endpoint != endpointSignature(toAdDC(dc, "")) {
+			d.connectLDAPDCContext(ctx, d.cfg, toAdDC(dc, ""))
+			return true
+		}
+		unhealthy := status.Status == dcrouter.HealthUnavailable || status.Status == dcrouter.HealthDegraded
+		return unhealthy && d.probeLDAPRecovery(ctx, dc.FQDN, client)
+	}
+	if status.Reason == dcrouter.FailureCredentials || status.Reason == dcrouter.FailureAuthorization {
+		return false
+	}
+	d.connectLDAPDCContext(ctx, d.cfg, toAdDC(dc, ""))
+	return true
 }
 
 // probeLDAPRecovery reports whether a probe was admitted and used the recovery budget.
@@ -236,22 +239,7 @@ func (d *Domain) reconcileLDAPSnapshot(snapshot dcrouter.TopologySnapshot) {
 	if d.ldapGeneration == nil {
 		d.ldapGeneration = make(map[string]uint64)
 	}
-	retired := make([]*ldapclient.ADClient, 0)
-	for host, client := range d.dcClients {
-		signature, present := desired[host]
-		if present && d.ldapEndpoints[host] != signature {
-			d.ldapGeneration[host]++
-		}
-		if !present {
-			delete(d.dcClients, host)
-			delete(d.lastUSN, host)
-			delete(d.ldapEndpoints, host)
-			d.ldapGeneration[host]++
-			if d.retireLDAPClientLocked(client) {
-				retired = append(retired, client)
-			}
-		}
-	}
+	retired := d.retireRemovedLDAPClientsLocked(desired)
 	for host := range d.ldapConnecting {
 		if signature, present := desired[host]; !present || d.ldapPendingEndpoints[host] != signature {
 			d.ldapGeneration[host]++
@@ -261,6 +249,27 @@ func (d *Domain) reconcileLDAPSnapshot(snapshot dcrouter.TopologySnapshot) {
 	for _, client := range retired {
 		d.closeRetiredLDAPClient(client)
 	}
+}
+
+func (d *Domain) retireRemovedLDAPClientsLocked(desired map[string]string) []*ldapclient.ADClient {
+	retired := make([]*ldapclient.ADClient, 0)
+	for host, client := range d.dcClients {
+		signature, present := desired[host]
+		if present {
+			if d.ldapEndpoints[host] != signature {
+				d.ldapGeneration[host]++
+			}
+			continue
+		}
+		delete(d.dcClients, host)
+		delete(d.lastUSN, host)
+		delete(d.ldapEndpoints, host)
+		d.ldapGeneration[host]++
+		if d.retireLDAPClientLocked(client) {
+			retired = append(retired, client)
+		}
+	}
+	return retired
 }
 
 type directoryDialer struct{ dc AdDC }

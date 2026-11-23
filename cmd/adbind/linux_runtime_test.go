@@ -260,6 +260,20 @@ func TestLinuxRuntimeCombinations(t *testing.T) {
 	}
 }
 
+func TestLinuxProfilerInvalidAddressPreservesCause(t *testing.T) {
+	t.Parallel()
+
+	var engine linuxEngine
+	err := engine.startProfiler(linuxRuntimeOptions{ProfilerAddress: "not-an-address"})
+	var addrErr *net.AddrError
+	if !errors.As(err, &addrErr) {
+		t.Fatalf("expected a wrapped address error, got %v", err)
+	}
+	if engine.profiler != nil || len(engine.background) != 0 {
+		t.Fatal("invalid profiler address registered runtime resources")
+	}
+}
+
 func TestLinuxRuntimeOutageReloadAndSessionRetirement(t *testing.T) {
 	cfg, _ := runtimeFixture(t, true, true)
 	source := &linuxFixtureSource{cfg: cfg, version: 1}

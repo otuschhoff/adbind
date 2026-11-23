@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -58,13 +59,13 @@ func (r *ldapRemote) bounded(ctx context.Context, operation func() error) error 
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("start delegated LDAP operation: %w", err)
 	}
 	stop := netutil.CloseOnCancel(ctx, r.raw)
 	defer stop()
 	err := operation()
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if contextErr := ctx.Err(); contextErr != nil {
+		return fmt.Errorf("finish delegated LDAP operation: %w", contextErr)
 	}
 	return err
 }

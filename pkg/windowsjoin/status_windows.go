@@ -24,7 +24,7 @@ func InspectWindows(parent context.Context, opts StatusOptions) (_ LocalStatus, 
 	ctx, cancel := context.WithTimeout(parent, opts.Timeout)
 	defer cancel()
 	if contextErr := ctx.Err(); contextErr != nil {
-		return LocalStatus{}, contextErr
+		return LocalStatus{}, fmt.Errorf("start Windows join status inspection: %w", contextErr)
 	}
 	store, err := openDiskStoreMode(Options{OwnershipRecord: opts.OwnershipRecord}, false, true)
 	if err != nil {
@@ -63,7 +63,7 @@ func InspectWindows(parent context.Context, opts StatusOptions) (_ LocalStatus, 
 	}
 	return inspectArtifacts(ctx, record, opts.OperationID == "", published, func(name string, limit int64) ([]byte, error) {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read join status artifact: %w", err)
 		}
 		return store.read(filepath.Base(name), limit)
 	})

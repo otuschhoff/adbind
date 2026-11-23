@@ -39,7 +39,7 @@ func (s *Server) prepareListener() (listener net.Listener, err error) {
 	s.setupMu.Lock()
 	defer s.setupMu.Unlock()
 	if cancelErr := s.work.Context.Err(); cancelErr != nil {
-		return nil, cancelErr
+		return nil, fmt.Errorf("prepare socket listener: %w", cancelErr)
 	}
 	if s.listener != nil {
 		if s.debugSetup {
@@ -74,7 +74,7 @@ func (s *Server) prepareListener() (listener net.Listener, err error) {
 		return nil, handleExistingSocketErr
 	}
 	if cancelErr := ctx.Err(); cancelErr != nil {
-		return nil, cancelErr
+		return nil, fmt.Errorf("check socket setup before granting directory access: %w", cancelErr)
 	}
 
 	// Create Unix socket listener
@@ -96,7 +96,7 @@ func (s *Server) prepareListener() (listener net.Listener, err error) {
 	}
 
 	if cancelErr := ctx.Err(); cancelErr != nil {
-		return nil, cancelErr
+		return nil, fmt.Errorf("check socket setup before listening: %w", cancelErr)
 	}
 	listener, err = s.ops.listen("unix", s.socketPath)
 	if listener != nil {
@@ -115,15 +115,26 @@ func (s *Server) prepareListener() (listener net.Listener, err error) {
 		return nil, fmt.Errorf("failed to create listener: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("check socket setup before changing permissions: %w", err)
+	}
+	if err := s.setSocketPermissions(ctx); err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("finish socket setup: %w", err)
+	}
+	logging.Infof("Unix socket server listening on: %s", s.socketPath)
 
+	return listener, nil
+}
+
+func (s *Server) setSocketPermissions(ctx context.Context) error {
 	// Set socket permissions to 0777
 	if s.debugSetup {
 		logging.Infof("[SOCK-SETUP] chmod %s (0777)", s.socketPath)
 	}
 	if err := s.ops.chmod(s.socketPath, 0o777); err != nil {
-		return nil, fmt.Errorf("failed to set socket permissions: %w", err)
+		return fmt.Errorf("failed to set socket permissions: %w", err)
 	}
 
 	// Change socket ownership to root:root
@@ -132,16 +143,10 @@ func (s *Server) prepareListener() (listener net.Listener, err error) {
 			logging.Infof("[SOCK-SETUP] sudo chown 0:0 %s", s.socketPath)
 		}
 		if err := s.socketCommand(ctx, "chown", "0:0", s.socketPath); err != nil {
-			return nil, fmt.Errorf("failed to set socket ownership: %w", err)
+			return fmt.Errorf("failed to set socket ownership: %w", err)
 		}
 	}
-
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	logging.Infof("Unix socket server listening on: %s", s.socketPath)
-
-	return listener, nil
+	return nil
 }
 
 // Stop stops the server by closing the Unix socket listener.
@@ -193,7 +198,7 @@ func (s *Server) stopListenerLocked(ctx context.Context) error {
 
 func (s *Server) handleExistingSocket(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("check existing socket: %w", err)
 	}
 	info, err := s.ops.stat(s.socketPath)
 	if err != nil {
@@ -244,17 +249,17 @@ func socketInode(info os.FileInfo) (uint64, error) {
 
 func findSocketHolders(ctx context.Context, inode uint64) ([]socketHolder, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("find socket holders: %w", err)
 	}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list processes for socket holder lookup: %w", err)
 	}
 
 	var holders []socketHolder
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan processes for socket holders: %w", err)
 		}
 		if !entry.IsDir() {
 			continue
@@ -268,8 +273,8 @@ func findSocketHolders(ctx context.Context, inode uint64) ([]socketHolder, error
 			continue
 		}
 		owns, err := processHasSocket(ctx, pid, inode)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if cancelErr := ctx.Err(); cancelErr != nil {
+			return nil, fmt.Errorf("check process socket ownership: %w", cancelErr)
 		}
 		if err != nil || !owns {
 			continue
@@ -277,7 +282,10 @@ func findSocketHolders(ctx context.Context, inode uint64) ([]socketHolder, error
 		holders = append(holders, socketHolder{pid: pid, name: name, cmdline: cmdline})
 	}
 
-	return holders, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return holders, fmt.Errorf("finish socket holder lookup: %w", err)
+	}
+	return holders, nil
 }
 
 func readProcName(pid int) (string, string) {
@@ -319,16 +327,16 @@ func isWinbindProcess(name, cmdline string) bool {
 
 func processHasSocket(ctx context.Context, pid int, inode uint64) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return false, fmt.Errorf("check process socket ownership: %w", err)
 	}
 	fdDir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
 	entries, err := os.ReadDir(fdDir)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("list process file descriptors: %w", err)
 	}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return false, fmt.Errorf("scan process file descriptors: %w", err)
 		}
 		fdPath := filepath.Join(fdDir, entry.Name())
 		info, err := os.Stat(fdPath)
@@ -358,18 +366,22 @@ func formatSocketHolders(holders []socketHolder) string {
 	return strings.Join(parts, ", ")
 }
 
-func probeWinbinddNull(ctx context.Context, socketPath string) (err error) {
-	defer func() { err = errors.Join(err, ctx.Err()) }()
+func probeWinbinddNull(ctx context.Context, socketPath string) error {
+	err := exchangeWinbinddNull(ctx, socketPath)
+	return errors.Join(err, ctx.Err())
+}
+
+func exchangeWinbinddNull(ctx context.Context, socketPath string) error {
 	dialer := net.Dialer{Timeout: socketProbeDialTimeout}
 	conn, err := dialer.DialContext(ctx, "unix", socketPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("dial winbind probe socket: %w", err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	if setDeadlineErr := conn.SetDeadline(time.Now().Add(socketProbeIOTimeout)); setDeadlineErr != nil {
-		return setDeadlineErr
+		return fmt.Errorf("set winbind probe deadline: %w", setDeadlineErr)
 	}
 
 	req, err := buildNullRequest(uint32(os.Getpid()))
@@ -377,12 +389,12 @@ func probeWinbinddNull(ctx context.Context, socketPath string) (err error) {
 		return err
 	}
 	if _, err := conn.Write(req); err != nil {
-		return err
+		return fmt.Errorf("write winbind probe request: %w", err)
 	}
 
 	header := make([]byte, 8)
 	if _, err := io.ReadFull(conn, header); err != nil {
-		return err
+		return fmt.Errorf("read winbind probe response header: %w", err)
 	}
 	length := binary.LittleEndian.Uint32(header[:4])
 	if length < 8 {
@@ -390,7 +402,7 @@ func probeWinbinddNull(ctx context.Context, socketPath string) (err error) {
 	}
 	if remaining := int64(length - 8); remaining > 0 {
 		if _, err := io.CopyN(io.Discard, conn, remaining); err != nil {
-			return err
+			return fmt.Errorf("drain winbind probe response body: %w", err)
 		}
 	}
 	return nil
@@ -400,31 +412,31 @@ func buildNullRequest(pid uint32) ([]byte, error) {
 	const requestLen = 24 + (256 * 3) + 8 + 1024
 	buf := bytes.NewBuffer(make([]byte, 0, requestLen))
 	if err := binary.Write(buf, binary.LittleEndian, uint32(requestLen)); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode winbind probe request length: %w", err)
 	}
 	if err := binary.Write(buf, binary.LittleEndian, uint32(protocol.WINBINDD_NULL)); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode winbind probe request command: %w", err)
 	}
 	if err := binary.Write(buf, binary.LittleEndian, uint32(protocol.WINBINDD_NULL)); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode winbind probe original command: %w", err)
 	}
 	if err := binary.Write(buf, binary.LittleEndian, pid); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode winbind probe process id: %w", err)
 	}
 	if err := binary.Write(buf, binary.LittleEndian, uint32(0)); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode winbind probe request flags: %w", err)
 	}
 	if err := binary.Write(buf, binary.LittleEndian, uint32(0)); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode winbind probe winbind flags: %w", err)
 	}
 	buf.Write(make([]byte, 256))
 	buf.Write(make([]byte, 256))
 	buf.Write(make([]byte, 256))
 	if err := binary.Write(buf, binary.LittleEndian, uint32(0)); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode winbind probe extra data field: %w", err)
 	}
 	if err := binary.Write(buf, binary.LittleEndian, uint32(0)); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode winbind probe extra data length: %w", err)
 	}
 	buf.Write(make([]byte, 1024))
 	return buf.Bytes(), nil
@@ -432,39 +444,44 @@ func buildNullRequest(pid uint32) ([]byte, error) {
 
 func (s *Server) removeSocketPath(ctx context.Context, path string, directory bool) error {
 	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("check context before removing socket path: %w", err)
+	}
+	err := s.ops.remove(path)
+	if err == nil {
+		if _, statErr := s.ops.stat(path); statErr == nil {
+			return fmt.Errorf("socket still exists after removal")
+		} else if !os.IsNotExist(statErr) {
+			return fmt.Errorf("socket stat after removal failed: %w", statErr)
+		}
+		return nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := s.ops.remove(path); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if os.IsPermission(err) || strings.Contains(err.Error(), "permission denied") {
-			args := []string{"rm", "-f", path}
-			if directory {
-				args = []string{"rmdir", path}
-			}
-			if s.debugSetup {
-				logging.Infof("[SOCK-CLEANUP] sudo %v", args)
-			}
-			if sudoErr := s.socketCommand(ctx, args...); sudoErr != nil {
-				return errors.Join(err, fmt.Errorf("failed to remove socket via sudo: %w", sudoErr))
-			}
-			if _, statErr := s.ops.stat(path); statErr == nil {
-				return fmt.Errorf("socket still exists after sudo removal")
-			} else if !os.IsNotExist(statErr) {
-				return fmt.Errorf("socket stat after sudo removal failed: %w", statErr)
-			}
-			if s.debugSetup {
-				logging.Infof("[SOCK-CLEANUP] sudo removal confirmed for %s", path)
-			}
-			return nil
-		}
+	if !os.IsPermission(err) && !strings.Contains(err.Error(), "permission denied") {
 		return err
+	}
+	return s.removeSocketPathWithSudo(ctx, path, directory, err)
+}
+
+func (s *Server) removeSocketPathWithSudo(ctx context.Context, path string, directory bool, removeErr error) error {
+	args := []string{"rm", "-f", path}
+	if directory {
+		args = []string{"rmdir", path}
+	}
+	if s.debugSetup {
+		logging.Infof("[SOCK-CLEANUP] sudo %v", args)
+	}
+	if err := s.socketCommand(ctx, args...); err != nil {
+		return errors.Join(removeErr, fmt.Errorf("failed to remove socket via sudo: %w", err))
 	}
 	if _, statErr := s.ops.stat(path); statErr == nil {
-		return fmt.Errorf("socket still exists after removal")
+		return fmt.Errorf("socket still exists after sudo removal")
 	} else if !os.IsNotExist(statErr) {
-		return fmt.Errorf("socket stat after removal failed: %w", statErr)
+		return fmt.Errorf("socket stat after sudo removal failed: %w", statErr)
+	}
+	if s.debugSetup {
+		logging.Infof("[SOCK-CLEANUP] sudo removal confirmed for %s", path)
 	}
 	return nil
 }
@@ -492,34 +509,30 @@ func acceptWithRetry(ctx context.Context, listener net.Listener) (net.Conn, erro
 	var retryDelay time.Duration
 	for {
 		conn, err := listener.Accept()
-		if err != nil {
-			if isListenerClosedErr(err) {
-				return nil, err
-			}
-			var temporary net.Error
-			//lint:ignore SA1019 Preserve legacy temporary Accept errors and bounded retry compatibility.
-			if !errors.As(err, &temporary) || !temporary.Temporary() { //nolint:staticcheck // SA1019: retain bounded legacy temporary-Accept retry compatibility.
-				return nil, err
-			}
-			if retryDelay == 0 {
-				retryDelay = initialRetryDelay
-			} else {
-				retryDelay *= 2
-				if retryDelay > maximumRetryDelay {
-					retryDelay = maximumRetryDelay
-				}
-			}
-			logging.Infof("Temporary accept error; retrying in %s: %v", retryDelay, err)
-			timer := time.NewTimer(retryDelay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return nil, ctx.Err()
-			case <-timer.C:
-			}
-			continue
+		if err == nil {
+			return conn, nil
 		}
-		return conn, nil
+		if isListenerClosedErr(err) {
+			return nil, fmt.Errorf("accept from closed listener: %w", err)
+		}
+		var temporary net.Error
+		//lint:ignore SA1019 Preserve legacy temporary Accept errors and bounded retry compatibility.
+		if !errors.As(err, &temporary) || !temporary.Temporary() { //nolint:staticcheck // SA1019: retain bounded legacy temporary-Accept retry compatibility.
+			return nil, fmt.Errorf("accept connection without retry: %w", err)
+		}
+		if retryDelay == 0 {
+			retryDelay = initialRetryDelay
+		} else {
+			retryDelay = min(2*retryDelay, maximumRetryDelay)
+		}
+		logging.Infof("Temporary accept error; retrying in %s: %v", retryDelay, err)
+		timer := time.NewTimer(retryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, fmt.Errorf("wait to retry listener accept: %w", ctx.Err())
+		case <-timer.C:
+		}
 	}
 }
 
@@ -538,49 +551,12 @@ func isListenerClosedErr(err error) bool {
 // When running as non-root, it attempts to change ownership via passwordless sudo.
 func (s *Server) ensureSocketDir(ctx context.Context, dir string) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("prepare socket directory: %w", err)
 	}
 	// Check if directory exists
 	stat, err := s.ops.stat(dir)
 	if os.IsNotExist(err) {
-		// Directory doesn't exist, try to create it
-		s.createdDir = true
-		if s.ops.euid() == 0 {
-			// Running as root, create directly
-			if s.debugSetup {
-				logging.Infof("[SOCK-SETUP] mkdir %s (0755, root:root)", dir)
-			}
-			if mkdirAllErr := s.ops.mkdirAll(dir, 0o755); mkdirAllErr != nil {
-				return fmt.Errorf("failed to create directory: %w", mkdirAllErr)
-			}
-			s.createdDir = true
-			return nil
-		}
-
-		// Not running as root, use sudo to create and set ownership
-		if s.debugSetup {
-			logging.Infof("[SOCK-SETUP] sudo mkdir -p %s", dir)
-		}
-		if mkdirSudoErr := s.socketCommand(ctx, "mkdir", "-p", dir); mkdirSudoErr != nil {
-			return fmt.Errorf("failed to create directory via sudo (passwordless sudo required): %w", mkdirSudoErr)
-		}
-
-		if s.debugSetup {
-			logging.Infof("[SOCK-SETUP] sudo chmod 0755 %s", dir)
-		}
-		if chmodSudoErr := s.socketCommand(ctx, "chmod", "0755", dir); chmodSudoErr != nil {
-			return fmt.Errorf("failed to set directory permissions via sudo: %w", chmodSudoErr)
-		}
-
-		if s.debugSetup {
-			logging.Infof("[SOCK-SETUP] sudo chown 0:0 %s", dir)
-		}
-		if chownSudoErr := s.socketCommand(ctx, "chown", "0:0", dir); chownSudoErr != nil {
-			return fmt.Errorf("failed to set directory ownership via sudo: %w", chownSudoErr)
-		}
-
-		s.createdDir = true
-		return nil
+		return s.createSocketDir(ctx, dir)
 	}
 
 	if err != nil {
@@ -600,40 +576,78 @@ func (s *Server) ensureSocketDir(ctx context.Context, dir string) error {
 	// Check if directory is owned by root:root with 0755 permissions
 	expectedPerm := os.FileMode(0o755)
 	if sysStat.Uid != 0 || sysStat.Gid != 0 || stat.Mode().Perm() != expectedPerm {
-		// Need to fix ownership/permissions
-		if s.ops.euid() == 0 {
-			// Running as root, fix directly
-			if s.debugSetup {
-				logging.Infof("[SOCK-SETUP] Fixing %s ownership/permissions", dir)
-			}
-			if err := s.ops.chown(dir, 0, 0); err != nil {
-				return fmt.Errorf("failed to chown directory: %w", err)
-			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if err := s.ops.chmod(dir, 0o755); err != nil {
-				return fmt.Errorf("failed to chmod directory: %w", err)
-			}
-		} else {
-			// Use sudo to fix
-			if s.debugSetup {
-				logging.Infof("[SOCK-SETUP] sudo chown 0:0 %s", dir)
-			}
-			if err := s.socketCommand(ctx, "chown", "0:0", dir); err != nil {
-				return fmt.Errorf("failed to fix directory ownership via sudo (passwordless sudo required): %w", err)
-			}
-
-			if s.debugSetup {
-				logging.Infof("[SOCK-SETUP] sudo chmod 0755 %s", dir)
-			}
-			if err := s.socketCommand(ctx, "chmod", "0755", dir); err != nil {
-				return fmt.Errorf("failed to fix directory permissions via sudo: %w", err)
-			}
-		}
-	} else if s.debugSetup {
+		return s.fixSocketDir(ctx, dir)
+	}
+	if s.debugSetup {
 		logging.Infof("[SOCK-SETUP] Parent dir %s already has correct ownership/permissions", dir)
 	}
+	return nil
+}
 
+func (s *Server) createSocketDir(ctx context.Context, dir string) error {
+	// Track partial creation even if an operation reports failure.
+	s.createdDir = true
+	if s.ops.euid() == 0 {
+		if s.debugSetup {
+			logging.Infof("[SOCK-SETUP] mkdir %s (0755, root:root)", dir)
+		}
+		if err := s.ops.mkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("failed to create directory: %w", err)
+		}
+		return nil
+	}
+	if s.debugSetup {
+		logging.Infof("[SOCK-SETUP] sudo mkdir -p %s", dir)
+	}
+	if err := s.socketCommand(ctx, "mkdir", "-p", dir); err != nil {
+		return fmt.Errorf("failed to create directory via sudo (passwordless sudo required): %w", err)
+	}
+	if s.debugSetup {
+		logging.Infof("[SOCK-SETUP] sudo chmod 0755 %s", dir)
+	}
+	if err := s.socketCommand(ctx, "chmod", "0755", dir); err != nil {
+		return fmt.Errorf("failed to set directory permissions via sudo: %w", err)
+	}
+	if s.debugSetup {
+		logging.Infof("[SOCK-SETUP] sudo chown 0:0 %s", dir)
+	}
+	if err := s.socketCommand(ctx, "chown", "0:0", dir); err != nil {
+		return fmt.Errorf("failed to set directory ownership via sudo: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) fixSocketDir(ctx context.Context, dir string) error {
+	if s.ops.euid() == 0 {
+		return s.fixSocketDirAsRoot(ctx, dir)
+	}
+	if s.debugSetup {
+		logging.Infof("[SOCK-SETUP] sudo chown 0:0 %s", dir)
+	}
+	if err := s.socketCommand(ctx, "chown", "0:0", dir); err != nil {
+		return fmt.Errorf("failed to fix directory ownership via sudo (passwordless sudo required): %w", err)
+	}
+	if s.debugSetup {
+		logging.Infof("[SOCK-SETUP] sudo chmod 0755 %s", dir)
+	}
+	if err := s.socketCommand(ctx, "chmod", "0755", dir); err != nil {
+		return fmt.Errorf("failed to fix directory permissions via sudo: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) fixSocketDirAsRoot(ctx context.Context, dir string) error {
+	if s.debugSetup {
+		logging.Infof("[SOCK-SETUP] Fixing %s ownership/permissions", dir)
+	}
+	if err := s.ops.chown(dir, 0, 0); err != nil {
+		return fmt.Errorf("failed to chown directory: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("check socket directory setup before chmod: %w", err)
+	}
+	if err := s.ops.chmod(dir, 0o755); err != nil {
+		return fmt.Errorf("failed to chmod directory: %w", err)
+	}
 	return nil
 }

@@ -305,15 +305,7 @@ func lookupDomainDCs(domain string) []CachedDC {
 			continue
 		}
 
-		ip := ipAddrs[0].IP
-		for _, addr := range ipAddrs {
-			if addr.IP.To4() != nil {
-				ip = addr.IP
-				break
-			}
-		}
-
-		dcMap[strings.ToLower(name)] = CachedDC{Name: name, IP: ip.String()}
+		dcMap[strings.ToLower(name)] = CachedDC{Name: name, IP: preferredDCAddress(ipAddrs).String()}
 	}
 
 	if len(dcMap) == 0 {
@@ -328,4 +320,13 @@ func lookupDomainDCs(domain string) []CachedDC {
 		return strings.ToLower(result[i].Name) < strings.ToLower(result[j].Name)
 	})
 	return result
+}
+
+func preferredDCAddress(addrs []net.IPAddr) net.IP {
+	for _, addr := range addrs {
+		if addr.IP.To4() != nil {
+			return addr.IP
+		}
+	}
+	return addrs[0].IP
 }

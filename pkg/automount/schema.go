@@ -101,13 +101,16 @@ type decodedRecord struct {
 }
 
 // record validates every returned attribute before retaining any model data.
-func record(entry *ldap.Entry, budget *int) (_ decodedRecord, err error) {
-	defer func() {
-		if entry != nil {
-			err = sourceFailure(entry.DN, err)
-		}
-	}()
-	if entry == nil || !text(entry.DN, 4096, false) || len(entry.Attributes) > 128 {
+func record(entry *ldap.Entry, budget *int) (decodedRecord, error) {
+	if entry == nil {
+		return decodedRecord{}, fmt.Errorf("%w: invalid record envelope", ErrSchema)
+	}
+	result, err := decodeRecord(entry, budget)
+	return result, sourceFailure(entry.DN, err)
+}
+
+func decodeRecord(entry *ldap.Entry, budget *int) (decodedRecord, error) {
+	if !text(entry.DN, 4096, false) || len(entry.Attributes) > 128 {
 		return decodedRecord{}, fmt.Errorf("%w: invalid record envelope", ErrSchema)
 	}
 	*budget += len(entry.DN) + 128
@@ -118,12 +121,8 @@ func record(entry *ldap.Entry, budget *int) (_ decodedRecord, err error) {
 	if err != nil || len(dn.RDNs) == 0 {
 		return decodedRecord{}, fmt.Errorf("%w: malformed object DN", ErrSchema)
 	}
-	for _, rdn := range dn.RDNs {
-		for _, attribute := range rdn.Attributes {
-			if !ldappolicy.DNAttributeType(attribute.Type) || !text(attribute.Value, 4096, false) {
-				return decodedRecord{}, fmt.Errorf("%w: malformed DN attribute", ErrSchema)
-			}
-		}
+	if !validRecordDNAttributes(dn) {
+		return decodedRecord{}, fmt.Errorf("%w: malformed DN attribute", ErrSchema)
 	}
 	result := decodedRecord{rawDN: entry.DN, dn: dn, key: ldapcache.CanonicalDNKey(dn), attributes: make(map[string][]string)}
 	for _, attribute := range entry.Attributes {
@@ -134,56 +133,87 @@ func record(entry *ldap.Entry, budget *int) (_ decodedRecord, err error) {
 		if _, exists := result.attributes[name]; exists {
 			return decodedRecord{}, fmt.Errorf("%w: duplicate attribute description", ErrSchema)
 		}
-		values := attribute.Values
-		*budget += len(attribute.Name) + 96
-		if *budget > MaxSnapshotBytes {
-			return decodedRecord{}, ErrLimit
-		}
-		if len(attribute.ByteValues) != 0 {
-			if len(values) != 0 && len(values) != len(attribute.ByteValues) {
-				return decodedRecord{}, fmt.Errorf("%w: inconsistent attribute representations", ErrSchema)
-			}
-			if len(attribute.ByteValues) > 128 {
-				return decodedRecord{}, ErrLimit
-			}
-			for index, value := range attribute.ByteValues {
-				*budget += len(value) + 32
-				if len(value) > MaxValueBytes || *budget > MaxSnapshotBytes {
-					return decodedRecord{}, ErrLimit
-				}
-				if len(attribute.Values) != 0 && attribute.Values[index] != string(value) {
-					return decodedRecord{}, fmt.Errorf("%w: inconsistent attribute representations", ErrSchema)
-				}
-			}
-			if len(values) == 0 {
-				values = make([]string, len(attribute.ByteValues))
-				for index, value := range attribute.ByteValues {
-					values[index] = string(value)
-				}
-			}
-		}
-		if len(values) > 128 {
-			return decodedRecord{}, ErrLimit
-		}
-		for _, value := range values {
-			if len(attribute.ByteValues) == 0 {
-				*budget += len(value) + 32
-			}
-			if len(value) > MaxValueBytes || *budget > MaxSnapshotBytes {
-				return decodedRecord{}, ErrLimit
-			}
+		values, valueErr := decodeAttributeValues(attribute, budget)
+		if valueErr != nil {
+			return decodedRecord{}, valueErr
 		}
 		result.attributes[name] = values
 	}
-	if len(result.attributes["objectclass"]) == 0 {
-		return decodedRecord{}, fmt.Errorf("%w: missing objectClass", ErrSchema)
-	}
-	for _, class := range result.attributes["objectclass"] {
-		if !ldappolicy.AttributeName(strings.ToLower(class)) {
-			return decodedRecord{}, fmt.Errorf("%w: invalid objectClass", ErrSchema)
-		}
+	if classErr := validateRecordClasses(result.attributes["objectclass"]); classErr != nil {
+		return decodedRecord{}, classErr
 	}
 	return result, nil
+}
+
+func validRecordDNAttributes(dn *ldap.DN) bool {
+	for _, rdn := range dn.RDNs {
+		for _, attribute := range rdn.Attributes {
+			if !ldappolicy.DNAttributeType(attribute.Type) || !text(attribute.Value, 4096, false) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func decodeAttributeValues(attribute *ldap.EntryAttribute, budget *int) ([]string, error) {
+	*budget += len(attribute.Name) + 96
+	if *budget > MaxSnapshotBytes {
+		return nil, ErrLimit
+	}
+	if len(attribute.ByteValues) != 0 {
+		return checkedByteValues(attribute, budget)
+	}
+	if len(attribute.Values) > 128 {
+		return nil, ErrLimit
+	}
+	for _, value := range attribute.Values {
+		*budget += len(value) + 32
+		if len(value) > MaxValueBytes || *budget > MaxSnapshotBytes {
+			return nil, ErrLimit
+		}
+	}
+	return attribute.Values, nil
+}
+
+func checkedByteValues(attribute *ldap.EntryAttribute, budget *int) ([]string, error) {
+	raw, values := attribute.ByteValues, attribute.Values
+	hasText := len(values) != 0
+	if hasText && len(values) != len(raw) {
+		return nil, fmt.Errorf("%w: inconsistent attribute representations", ErrSchema)
+	}
+	if len(raw) > 128 {
+		return nil, ErrLimit
+	}
+	for index, value := range raw {
+		*budget += len(value) + 32
+		if len(value) > MaxValueBytes || *budget > MaxSnapshotBytes {
+			return nil, ErrLimit
+		}
+		if hasText && values[index] != string(value) {
+			return nil, fmt.Errorf("%w: inconsistent attribute representations", ErrSchema)
+		}
+	}
+	if hasText {
+		return values, nil
+	}
+	values = make([]string, len(raw))
+	for index, value := range raw {
+		values[index] = string(value)
+	}
+	return values, nil
+}
+
+func validateRecordClasses(classes []string) error {
+	if len(classes) == 0 {
+		return fmt.Errorf("%w: missing objectClass", ErrSchema)
+	}
+	for _, class := range classes {
+		if !ldappolicy.AttributeName(strings.ToLower(class)) {
+			return fmt.Errorf("%w: invalid objectClass", ErrSchema)
+		}
+	}
+	return nil
 }
 
 func (r *decodedRecord) identity() (err error) {

@@ -491,31 +491,38 @@ func (p *Publisher) loadJournal(ctx context.Context) (*publicationJournal, error
 	if err != nil || sum != doc.Checksum || doc.Journal.Version != 1 || !validTransactionID(doc.Journal.ID) {
 		return nil, ErrRecoveryRequired
 	}
-	if err := validateManifest(ctx, doc.Journal.Old); err != nil {
-		return nil, err
-	}
-	if err := validatePendingManifest(ctx, doc.Journal.New, true); err != nil {
-		return nil, err
-	}
-	if doc.Journal.Exposed && !doc.Journal.Verified {
-		return nil, ErrRecoveryRequired
-	}
-	stage := doc.Journal.Stage
-	if stage != (ArtifactIdentity{}) && (stage.Path != UnitDirectory+"/"+stageName(doc.Journal.ID) || stage.Inode == 0 || stage.Device == 0) {
-		return nil, ErrRecoveryRequired
-	}
-	if doc.Journal.Verified && changes(doc.Journal.Old, doc.Journal.New).Changed && stage == (ArtifactIdentity{}) {
-		return nil, ErrRecoveryRequired
-	}
-	if doc.Journal.Verified {
-		if err := validateManifest(ctx, doc.Journal.New); err != nil {
-			return nil, err
-		}
-	}
-	if doc.Journal.New.Serial != doc.Journal.Old.Serial+1 || doc.Journal.Old.Serial == ^uint64(0) {
-		return nil, ErrRecoveryRequired
+	if validationErr := validateJournal(ctx, &doc.Journal); validationErr != nil {
+		return nil, validationErr
 	}
 	return &doc.Journal, nil
+}
+
+func validateJournal(ctx context.Context, journal *publicationJournal) error {
+	if err := validateManifest(ctx, journal.Old); err != nil {
+		return err
+	}
+	if err := validatePendingManifest(ctx, journal.New, true); err != nil {
+		return err
+	}
+	if journal.Exposed && !journal.Verified {
+		return ErrRecoveryRequired
+	}
+	stage := journal.Stage
+	if stage != (ArtifactIdentity{}) && (stage.Path != UnitDirectory+"/"+stageName(journal.ID) || stage.Inode == 0 || stage.Device == 0) {
+		return ErrRecoveryRequired
+	}
+	if journal.Verified {
+		if changes(journal.Old, journal.New).Changed && stage == (ArtifactIdentity{}) {
+			return ErrRecoveryRequired
+		}
+		if err := validateManifest(ctx, journal.New); err != nil {
+			return err
+		}
+	}
+	if journal.New.Serial != journal.Old.Serial+1 || journal.Old.Serial == ^uint64(0) {
+		return ErrRecoveryRequired
+	}
+	return nil
 }
 
 func validTransactionID(id string) bool {

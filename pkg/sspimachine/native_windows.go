@@ -95,7 +95,7 @@ func (nativeProvider) acquire(ctx context.Context, opts Options) (_ session, _ I
 		return nil, Identity{}, validateErr
 	}
 	if contextErr := ctx.Err(); contextErr != nil {
-		return nil, Identity{}, contextErr
+		return nil, Identity{}, fmt.Errorf("start native SSPI machine credential acquisition: %w", contextErr)
 	}
 
 	runtime.LockOSThread()
@@ -105,7 +105,7 @@ func (nativeProvider) acquire(ctx context.Context, opts Options) (_ session, _ I
 		return nil, Identity{}, err
 	}
 	if contextErr := ctx.Err(); contextErr != nil {
-		return nil, Identity{}, contextErr
+		return nil, Identity{}, fmt.Errorf("acquire native SSPI session after identity check: %w", contextErr)
 	}
 	owner, err := acquireNativeSession(ctx)
 	if err != nil {

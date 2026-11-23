@@ -41,14 +41,17 @@ type dnIndexHints struct {
 // The LDAP fallback accepts only one matching entry and no referrals.
 // This best-effort API returns no name on cancellation. Cancellation does not undo
 // a hint update or verification already admitted before it was observed.
-func (d *Domain) GetSAMAccountNameByDN(dn string) (name string) {
+func (d *Domain) GetSAMAccountNameByDN(dn string) string {
 	ctx := d.queryContext()
-	defer func() {
-		if err := ctx.Err(); err != nil {
-			logging.Debugf("[DOMAIN] DN name resolution cancelled: %v", err)
-			name = ""
-		}
-	}()
+	name := d.samAccountNameByDN(ctx, dn)
+	if err := ctx.Err(); err != nil {
+		logging.Debugf("[DOMAIN] DN name resolution cancelled: %v", err)
+		return ""
+	}
+	return name
+}
+
+func (d *Domain) samAccountNameByDN(ctx context.Context, dn string) string {
 	if ctx.Err() != nil {
 		return ""
 	}
@@ -63,17 +66,8 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) (name string) {
 		return indexedSAM
 	}
 
-	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
-	if err == nil && found {
-		sam := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
-		if sam != "" {
-			if ctx.Err() != nil {
-				return ""
-			}
-			lowerSAM := strings.ToLower(sam)
-			d.idx.setDNSAM(rec.DN, lowerSAM)
-			return lowerSAM
-		}
+	if sam := d.cachedSAMAccountNameByDN(ctx, dn); sam != "" {
+		return sam
 	}
 
 	if ctx.Err() != nil {
@@ -118,6 +112,20 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) (name string) {
 	return strings.ToLower(sam)
 }
 
+func (d *Domain) cachedSAMAccountNameByDN(ctx context.Context, dn string) string {
+	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
+	if err != nil || !found {
+		return ""
+	}
+	sam := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
+	if sam == "" || ctx.Err() != nil {
+		return ""
+	}
+	sam = strings.ToLower(sam)
+	d.idx.setDNSAM(rec.DN, sam)
+	return sam
+}
+
 // GetUIDByDN resolves an explicit UID; invalid mappings are never zero-success.
 func (d *Domain) GetUIDByDN(dn string) (uint32, error) {
 	return d.posixIDByDN(dn, "uidNumber")
@@ -147,41 +155,7 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 		return 0, contextErr
 	}
 	if found {
-		entry := recordToEntry(rec)
-		id, mappingErr := ldapattr.POSIXID(entry, attribute)
-		if mappingErr != nil {
-			return 0, fmt.Errorf("decode POSIX ID from cached member: %w", mappingErr)
-		}
-		class := "user"
-		if attribute == "gidNumber" {
-			switch {
-			case containsFold(rec.Attributes["objectclass"], "group"):
-				class = "group"
-			case containsFold(rec.Attributes["objectclass"], "user"):
-				if contextErr := ldapContextError(ctx); contextErr != nil {
-					return 0, contextErr
-				}
-				return id, nil
-			default:
-				return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
-			}
-		} else if !containsFold(rec.Attributes["objectclass"], "user") {
-			return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
-		}
-		mapped, matched, mappingErr := d.cachedMappedEntry(class, attribute, fmt.Sprint(id))
-		if mappingErr != nil {
-			return 0, mappingErr
-		}
-		if !matched {
-			return 0, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrIdentityNotFound}
-		}
-		if identityErr := ldapattr.SameIdentity(entry, mapped, attribute); identityErr != nil {
-			return 0, fmt.Errorf("verify cached member's numeric mapping: %w", identityErr)
-		}
-		if contextErr := ldapContextError(ctx); contextErr != nil {
-			return 0, contextErr
-		}
-		return id, nil
+		return d.cachedPOSIXIDByDN(ctx, rec, attribute)
 	}
 	client, release := d.pickClient()
 	defer release()
@@ -199,28 +173,70 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	if searchErr != nil {
 		return 0, searchErr
 	}
+	return d.validateLiveMemberID(ctx, client, entry, attribute)
+}
+
+// memberIDClass treats a user's primary gidNumber as a user attribute,
+// not as an assertion that the user is the group owning that GID.
+func memberIDClass(classes []string, attribute string) string {
+	if attribute == "gidNumber" && containsFold(classes, "group") {
+		return "group"
+	}
+	if containsFold(classes, "user") {
+		return "user"
+	}
+	return ""
+}
+
+func (d *Domain) cachedPOSIXIDByDN(ctx context.Context, rec ldapcache.ObjectRecord, attribute string) (uint32, error) {
+	entry := recordToEntry(rec)
+	id, err := ldapattr.POSIXID(entry, attribute)
+	if err != nil {
+		return 0, fmt.Errorf("decode POSIX ID from cached member: %w", err)
+	}
+	class := memberIDClass(rec.Attributes["objectclass"], attribute)
+	if class == "" {
+		return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
+	}
+	if attribute == "gidNumber" && class == "user" {
+		if contextErr := ldapContextError(ctx); contextErr != nil {
+			return 0, contextErr
+		}
+		return id, nil
+	}
+	mapped, matched, err := d.cachedMappedEntry(class, attribute, fmt.Sprint(id))
+	if err != nil {
+		return 0, err
+	}
+	if !matched {
+		return 0, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrIdentityNotFound}
+	}
+	if identityErr := ldapattr.SameIdentity(entry, mapped, attribute); identityErr != nil {
+		return 0, fmt.Errorf("verify cached member's numeric mapping: %w", identityErr)
+	}
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return 0, contextErr
+	}
+	return id, nil
+}
+
+func (d *Domain) validateLiveMemberID(ctx context.Context, client *ldapclient.ADClient, entry *gldap.Entry, attribute string) (uint32, error) {
 	if err := ldapContextError(ctx); err != nil {
 		return 0, err
 	}
-	class := "user"
-	classes := entry.GetEqualFoldAttributeValues("objectClass")
-	if attribute == "gidNumber" {
-		if containsFold(classes, "user") && !containsFold(classes, "group") {
-			if err := ldapContextError(ctx); err != nil {
-				return 0, err
-			}
-			gid, err := ldapattr.POSIXID(entry, attribute)
-			if err != nil {
-				return gid, fmt.Errorf("decode member user's primary GID: %w", err)
-			}
-			return gid, nil
-		}
-		if !containsFold(classes, "group") {
-			return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
-		}
-		class = "group"
-	} else if !containsFold(classes, "user") {
+	class := memberIDClass(entry.GetEqualFoldAttributeValues("objectClass"), attribute)
+	if class == "" {
 		return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
+	}
+	if attribute == "gidNumber" && class == "user" {
+		if err := ldapContextError(ctx); err != nil {
+			return 0, err
+		}
+		gid, err := ldapattr.POSIXID(entry, attribute)
+		if err != nil {
+			return gid, fmt.Errorf("decode member user's primary GID: %w", err)
+		}
+		return gid, nil
 	}
 	if err := sidmapper.NewMapper(client, d.baseDN).ValidateID(entry, class, attribute); err != nil {
 		return 0, withIdentityStoreContextCause(ctx, err)

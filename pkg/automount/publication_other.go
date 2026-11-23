@@ -7,6 +7,16 @@ import "context"
 // Publisher is an inert compatibility type outside Linux.
 type Publisher struct{}
 
+// PublicationPlan contains the affected set; publication is unsupported outside Linux.
+type PublicationPlan struct {
+	Changes PublicationChanges
+}
+
+// PublicationTransaction is an inert compatibility type outside Linux.
+type PublicationTransaction struct {
+	_ [0]func() // Keep transactions non-comparable on every platform.
+}
+
 // OpenPublisher returns ErrUnsupported without acquiring a host lock.
 func OpenPublisher(context.Context, PublisherDependencies) (*Publisher, error) {
 	return nil, ErrUnsupported

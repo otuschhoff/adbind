@@ -55,7 +55,7 @@ func runSocketCommand(ctx context.Context, args ...string) ([]byte, error) {
 
 func (s *Server) socketCommand(ctx context.Context, args ...string) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("check context before socket setup command: %w", err)
 	}
 	output, err := s.ops.command(ctx, args...)
 	err = errors.Join(err, ctx.Err())

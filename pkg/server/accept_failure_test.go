@@ -55,8 +55,9 @@ func (l *failingListener) Addr() net.Addr { return &net.UnixAddr{Name: "syntheti
 
 func TestAcceptLoopSurfacesPermanentFailureAfterBoundedRetries(t *testing.T) {
 	permanent := errors.New("synthetic permanent accept failure")
+	acceptErr := &net.OpError{Op: "accept", Net: "unix", Err: permanent}
 	listener := &failingListener{
-		failures:  []error{transientAcceptError{}, transientAcceptError{}, permanent},
+		failures:  []error{transientAcceptError{}, transientAcceptError{}, acceptErr},
 		exhausted: make(chan struct{}), closed: make(chan struct{}),
 	}
 	server, err := NewServerWithListener("unused", &mockHandler{}, listener)
@@ -74,6 +75,10 @@ func TestAcceptLoopSurfacesPermanentFailureAfterBoundedRetries(t *testing.T) {
 	case err := <-done:
 		if !errors.Is(err, permanent) {
 			t.Fatalf("lost accept cause: %v", err)
+		}
+		var got *net.OpError
+		if !errors.As(err, &got) || got != acceptErr {
+			t.Fatalf("lost typed accept error: %v", err)
 		}
 	case <-listener.exhausted:
 		t.Fatal("permanent accept error was retried")
