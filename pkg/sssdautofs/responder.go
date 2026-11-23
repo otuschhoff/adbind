@@ -190,13 +190,11 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 	case getMap, getKey:
 		var rest []byte
 		mapname, rest, err = sizedName(request.Body, automountmap.MaxName)
-		if err == nil && request.Command == getMap {
-			if len(rest) != 8 || binary.LittleEndian.Uint32(rest[4:]) == 0 {
-				err = problem(identityquery.InvalidRequest, "autofs GET requires index and positive count")
-			} else {
-				index, count = binary.LittleEndian.Uint32(rest), binary.LittleEndian.Uint32(rest[4:])
-			}
-		} else if err == nil {
+		switch {
+		case err != nil:
+		case request.Command == getMap:
+			index, count, err = pageRange(rest)
+		default:
 			key, rest, err = sizedName(rest, automountmap.MaxKey)
 			if err == nil && len(rest) != 0 {
 				err = problem(identityquery.InvalidRequest, "unexpected autofs lookup tail")
@@ -257,6 +255,13 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 		return nil
 	})
 	return body, err
+}
+
+func pageRange(rest []byte) (uint32, uint32, error) {
+	if len(rest) != 8 || binary.LittleEndian.Uint32(rest[4:]) == 0 {
+		return 0, 0, problem(identityquery.InvalidRequest, "autofs GET requires index and positive count")
+	}
+	return binary.LittleEndian.Uint32(rest), binary.LittleEndian.Uint32(rest[4:]), nil
 }
 
 func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, state *session) ([]byte, error) {

@@ -22,6 +22,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -221,11 +222,7 @@ func parse(public, key []byte, now time.Time, generated bool, path string) (Mate
 	if err != nil || leaf.IsCA || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) || len(leaf.DNSNames)+len(leaf.IPAddresses) == 0 {
 		return Material{}, errors.New("inbound LDAP server certificate is invalid, expired, not yet valid or has no SAN")
 	}
-	serverAuth := false
-	for _, usage := range leaf.ExtKeyUsage {
-		serverAuth = serverAuth || usage == x509.ExtKeyUsageServerAuth
-	}
-	if !serverAuth {
+	if !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) {
 		return Material{}, errors.New("inbound LDAP certificate requires serverAuth EKU")
 	}
 	if generated {
@@ -235,23 +232,10 @@ func parse(public, key []byte, now time.Time, generated bool, path string) (Mate
 			return Material{}, errors.New("retained generated LDAP identity must be an intact self-signed P-256/SHA-256 certificate")
 		}
 	}
-	switch public := leaf.PublicKey.(type) {
-	case *rsa.PublicKey:
-		if public.N.BitLen() < 2048 {
-			return Material{}, errors.New("inbound LDAP RSA key must be at least 2048 bits")
-		}
-	case *ecdsa.PublicKey:
-		if public.Curve.Params().BitSize < 256 {
-			return Material{}, errors.New("inbound LDAP ECDSA key must be at least 256 bits")
-		}
-	case ed25519.PublicKey:
-	default:
-		return Material{}, errors.New("unsupported inbound LDAP certificate public key")
+	if err := validatePublicKey(leaf); err != nil {
+		return Material{}, err
 	}
-	switch leaf.SignatureAlgorithm {
-	case x509.SHA256WithRSA, x509.SHA384WithRSA, x509.SHA512WithRSA, x509.SHA256WithRSAPSS, x509.SHA384WithRSAPSS, x509.SHA512WithRSAPSS,
-		x509.ECDSAWithSHA256, x509.ECDSAWithSHA384, x509.ECDSAWithSHA512, x509.PureEd25519:
-	default:
+	if !modernSignature(leaf.SignatureAlgorithm) {
 		return Material{}, errors.New("inbound LDAP certificate requires a modern signature algorithm")
 	}
 	for _, der := range certificate.Certificate[1:] {
@@ -267,6 +251,31 @@ func parse(public, key []byte, now time.Time, generated bool, path string) (Mate
 	}, nil
 }
 
+func validatePublicKey(leaf *x509.Certificate) error {
+	switch public := leaf.PublicKey.(type) {
+	case *rsa.PublicKey:
+		if public.N.BitLen() < 2048 {
+			return errors.New("inbound LDAP RSA key must be at least 2048 bits")
+		}
+	case *ecdsa.PublicKey:
+		if public.Curve.Params().BitSize < 256 {
+			return errors.New("inbound LDAP ECDSA key must be at least 256 bits")
+		}
+	case ed25519.PublicKey:
+	default:
+		return errors.New("unsupported inbound LDAP certificate public key")
+	}
+	return nil
+}
+
+func modernSignature(algorithm x509.SignatureAlgorithm) bool {
+	return slices.Contains([]x509.SignatureAlgorithm{
+		x509.SHA256WithRSA, x509.SHA384WithRSA, x509.SHA512WithRSA,
+		x509.SHA256WithRSAPSS, x509.SHA384WithRSAPSS, x509.SHA512WithRSAPSS,
+		x509.ECDSAWithSHA256, x509.ECDSAWithSHA384, x509.ECDSAWithSHA512, x509.PureEd25519,
+	}, algorithm)
+}
+
 func localNames(opts Options) (string, []net.IP, error) {
 	host := opts.Hostname
 	if host == "" {
@@ -280,16 +289,9 @@ func localNames(opts Options) (string, []net.IP, error) {
 	if len(host) == 0 || len(host) > 253 {
 		return "", nil, errors.New("invalid local TLS hostname")
 	}
-	for _, label := range strings.Split(host, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+	for label := range strings.SplitSeq(host, ".") {
+		if !validHostnameLabel(label) {
 			return "", nil, errors.New("invalid local TLS hostname")
-		}
-		for _, char := range label {
-			letter := char >= 'a' && char <= 'z'
-			digit := char >= '0' && char <= '9'
-			if !letter && !digit && char != '-' {
-				return "", nil, errors.New("invalid local TLS hostname")
-			}
 		}
 	}
 	addresses := []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
@@ -300,6 +302,20 @@ func localNames(opts Options) (string, []net.IP, error) {
 		addresses = append(addresses, net.IP(address.AsSlice()))
 	}
 	return host, addresses, nil
+}
+
+func validHostnameLabel(label string) bool {
+	if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		return false
+	}
+	for _, char := range label {
+		letter := char >= 'a' && char <= 'z'
+		digit := char >= '0' && char <= '9'
+		if !letter && !digit && char != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func generate(opts Options, now time.Time) ([]byte, []byte, error) {

@@ -902,19 +902,19 @@ func ifpStockFindPaths(t *testing.T, client ifpClientReceipt) {
 			if err != nil || !bytes.Contains(output, []byte(`object path "`+check.Expected+`"`)) {
 				t.Fatal("stock dbus-send method ABI/path", string(output), err)
 			}
-		} else {
-			arg := check.Argument
-			if check.Signature == "u" {
-				arg = "uint32 " + arg
-			}
-			args := []string{
-				"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
-				"--object-path", check.Path, "--method", check.Method, arg,
-			}
-			output, err := ifpStockCommand(t, client, 0, args...)
-			if err != nil || !bytes.Contains(output, []byte("objectpath '"+check.Expected+"'")) {
-				t.Fatal("stock GDBus method ABI/path", string(output), err)
-			}
+			continue
+		}
+		arg := check.Argument
+		if check.Signature == "u" {
+			arg = "uint32 " + arg
+		}
+		args := []string{
+			"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
+			"--object-path", check.Path, "--method", check.Method, arg,
+		}
+		output, err := ifpStockCommand(t, client, 0, args...)
+		if err != nil || !bytes.Contains(output, []byte("objectpath '"+check.Expected+"'")) {
+			t.Fatal("stock GDBus method ABI/path", string(output), err)
 		}
 	}
 }

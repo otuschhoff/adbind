@@ -126,23 +126,32 @@ func encode(records []sudorules.Rule) ([]byte, error) {
 	body = append(body, 0)
 	body = append(body, word(ruleCount)...)
 	for _, record := range records {
-		attributeCount := len(record.Attributes)
-		if attributeCount > maxBody/5 {
-			return nil, problem(identityquery.TooLarge, "sudo attribute exceeds packet budget")
+		var err error
+		body, err = appendRule(body, record)
+		if err != nil {
+			return nil, err
 		}
-		body = append(body, word(uint32(attributeCount))...)
-		for _, attr := range record.Attributes {
-			valueCount := len(attr.Values)
-			if valueCount > maxBody {
-				return nil, problem(identityquery.TooLarge, "sudo values exceed packet budget")
-			}
-			body = append(body, attr.Name...)
+	}
+	return body, nil
+}
+
+func appendRule(body []byte, record sudorules.Rule) ([]byte, error) {
+	attributeCount := len(record.Attributes)
+	if attributeCount > maxBody/5 {
+		return nil, problem(identityquery.TooLarge, "sudo attribute exceeds packet budget")
+	}
+	body = append(body, word(uint32(attributeCount))...)
+	for _, attr := range record.Attributes {
+		valueCount := len(attr.Values)
+		if valueCount > maxBody {
+			return nil, problem(identityquery.TooLarge, "sudo values exceed packet budget")
+		}
+		body = append(body, attr.Name...)
+		body = append(body, 0)
+		body = append(body, word(uint32(valueCount))...)
+		for _, value := range attr.Values {
+			body = append(body, value...)
 			body = append(body, 0)
-			body = append(body, word(uint32(valueCount))...)
-			for _, value := range attr.Values {
-				body = append(body, value...)
-				body = append(body, 0)
-			}
 		}
 	}
 	return body, nil

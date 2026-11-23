@@ -104,6 +104,36 @@ func Resolve(definitions []Definition, name string) ([]Triple, error) {
 	if len(definitions) > MaxDefinitions {
 		return nil, ErrTooLarge
 	}
+	index, err := indexDefinitions(definitions)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateGraph(index); err != nil {
+		return nil, err
+	}
+	key := strings.ToLower(name)
+	if _, exists := index[key]; !exists {
+		return nil, ErrNotFound
+	}
+	closure := groupClosure{
+		index: index, seenGroups: make(map[string]bool), seenTriples: make(map[Triple]bool),
+	}
+	if err := closure.flatten(key); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(closure.triples, func(a, b Triple) int {
+		if n := strings.Compare(a.Host, b.Host); n != 0 {
+			return n
+		}
+		if n := strings.Compare(a.User, b.User); n != 0 {
+			return n
+		}
+		return strings.Compare(a.Domain, b.Domain)
+	})
+	return closure.triples, nil
+}
+
+func indexDefinitions(definitions []Definition) (map[string]Definition, error) {
 	index := make(map[string]Definition, len(definitions))
 	bytes := 0
 	for _, definition := range definitions {
@@ -114,112 +144,117 @@ func Resolve(definitions []Definition, name string) ([]Triple, error) {
 		if _, duplicate := index[key]; duplicate {
 			return nil, invalid("duplicate netgroup cn")
 		}
-		bytes += len(definition.Name) + 128
-		for _, triple := range definition.Triples {
-			for _, field := range []string{triple.Host, triple.User, triple.Domain} {
-				if !validField(field) {
-					return nil, invalid("nisNetgroupTriple")
-				}
-				bytes += len(field)
-			}
-			bytes += 64
-			if bytes > MaxBytes {
-				return nil, ErrTooLarge
-			}
-		}
-		for _, member := range definition.Members {
-			if !ValidName(member) {
-				return nil, invalid("memberNisNetgroup")
-			}
-			bytes += len(member) + 32
-			if bytes > MaxBytes {
-				return nil, ErrTooLarge
-			}
-		}
-		if bytes > MaxBytes {
-			return nil, ErrTooLarge
+		if err := accountDefinition(definition, &bytes); err != nil {
+			return nil, err
 		}
 		index[key] = definition
 	}
-	states := make(map[string]uint8, len(index))
-	depths := make(map[string]int, len(index))
-	var validate func(string, int) (int, error)
-	validate = func(key string, level int) (int, error) {
-		if level >= MaxDepth {
-			return 0, ErrTooLarge
+	return index, nil
+}
+
+func accountDefinition(definition Definition, bytes *int) error {
+	*bytes += len(definition.Name) + 128
+	for _, triple := range definition.Triples {
+		if !validField(triple.Host) || !validField(triple.User) || !validField(triple.Domain) {
+			return invalid("nisNetgroupTriple")
 		}
-		definition, ok := index[key]
-		if !ok {
-			return 0, invalid("missing memberNisNetgroup")
+		*bytes += len(triple.Host) + len(triple.User) + len(triple.Domain) + 64
+		if *bytes > MaxBytes {
+			return ErrTooLarge
 		}
-		if states[key] == 1 {
-			return 0, invalid("cyclic memberNisNetgroup")
+	}
+	for _, member := range definition.Members {
+		if !ValidName(member) {
+			return invalid("memberNisNetgroup")
 		}
-		if states[key] == 2 {
-			return depths[key], nil
+		*bytes += len(member) + 32
+		if *bytes > MaxBytes {
+			return ErrTooLarge
 		}
-		states[key] = 1
-		depth := 1
-		for _, member := range definition.Members {
-			nested, err := validate(strings.ToLower(member), level+1)
-			if err != nil {
-				return 0, err
-			}
-			if nested >= MaxDepth {
-				return 0, ErrTooLarge
-			}
-			depth = max(depth, nested+1)
-		}
-		states[key], depths[key] = 2, depth
-		return depth, nil
+	}
+	if *bytes > MaxBytes {
+		return ErrTooLarge
+	}
+	return nil
+}
+
+type graphValidation struct {
+	index  map[string]Definition
+	states map[string]uint8
+	depths map[string]int
+}
+
+func validateGraph(index map[string]Definition) error {
+	graph := graphValidation{
+		index: index, states: make(map[string]uint8, len(index)), depths: make(map[string]int, len(index)),
 	}
 	for key := range index {
-		if _, err := validate(key, 0); err != nil {
-			return nil, err
+		if _, err := graph.validate(key, 0); err != nil {
+			return err
 		}
 	}
-	key := strings.ToLower(name)
-	if _, exists := index[key]; !exists {
-		return nil, ErrNotFound
+	return nil
+}
+
+func (g *graphValidation) validate(key string, level int) (int, error) {
+	if level >= MaxDepth {
+		return 0, ErrTooLarge
 	}
-	seenGroups, seenTriples := map[string]bool{}, map[Triple]bool{}
-	var result []Triple
-	var flatten func(string) error
-	flatten = func(key string) error {
-		if seenGroups[key] {
-			return nil
+	definition, ok := g.index[key]
+	if !ok {
+		return 0, invalid("missing memberNisNetgroup")
+	}
+	switch g.states[key] {
+	case 1:
+		return 0, invalid("cyclic memberNisNetgroup")
+	case 2:
+		return g.depths[key], nil
+	}
+	g.states[key] = 1
+	depth := 1
+	for _, member := range definition.Members {
+		nested, err := g.validate(strings.ToLower(member), level+1)
+		if err != nil {
+			return 0, err
 		}
-		seenGroups[key] = true
-		definition := index[key]
-		for _, triple := range definition.Triples {
-			if !seenTriples[triple] {
-				if len(result) >= MaxTriples {
-					return ErrTooLarge
-				}
-				seenTriples[triple] = true
-				result = append(result, triple)
-			}
+		if nested >= MaxDepth {
+			return 0, ErrTooLarge
 		}
-		for _, member := range definition.Members {
-			if err := flatten(strings.ToLower(member)); err != nil {
-				return err
-			}
-		}
+		depth = max(depth, nested+1)
+	}
+	g.states[key], g.depths[key] = 2, depth
+	return depth, nil
+}
+
+type groupClosure struct {
+	index       map[string]Definition
+	seenGroups  map[string]bool
+	seenTriples map[Triple]bool
+	triples     []Triple
+}
+
+func (c *groupClosure) flatten(key string) error {
+	if c.seenGroups[key] {
 		return nil
 	}
-	if err := flatten(key); err != nil {
-		return nil, err
+	c.seenGroups[key] = true
+	definition := c.index[key]
+	for _, triple := range definition.Triples {
+		if c.seenTriples[triple] {
+			continue
+		}
+		if len(c.triples) >= MaxTriples {
+			return ErrTooLarge
+		}
+		c.seenTriples[triple] = true
+		c.triples = append(c.triples, triple)
 	}
-	slices.SortFunc(result, func(a, b Triple) int {
-		if n := strings.Compare(a.Host, b.Host); n != 0 {
-			return n
+	for _, member := range definition.Members {
+		if err := c.flatten(strings.ToLower(member)); err != nil {
+			return err
 		}
-		if n := strings.Compare(a.User, b.User); n != 0 {
-			return n
-		}
-		return strings.Compare(a.Domain, b.Domain)
-	})
-	return result, nil
+	}
+	return nil
 }
 
 func sourceError(err error) error {

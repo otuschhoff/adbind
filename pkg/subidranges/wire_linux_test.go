@@ -61,7 +61,11 @@ func TestSubIDRealProtectedPagedSourceWithoutIdentityCacheWrites(t *testing.T) {
 					t.Error("subordinate IDs used nonmachine/plain source")
 				}
 				query := packet.Children[1]
-				base := query.Children[0].Value.(string)
+				base, baseOK := query.Children[0].Value.(string)
+				if !baseOK {
+					t.Errorf("subordinate ID query base has type %T", query.Children[0].Value)
+					return nil
+				}
 				switch {
 				case base == "":
 					return ldaptest.Search(packet, ldap.NewEntry("", map[string][]string{"schemaNamingContext": {"CN=Schema,CN=Configuration,DC=example,DC=test"}}))
@@ -74,7 +78,11 @@ func TestSubIDRealProtectedPagedSourceWithoutIdentityCacheWrites(t *testing.T) {
 					return ldaptest.Search(packet, ldap.NewEntry(sourceBase, map[string][]string{"objectClass": {"organizationalUnit"}}))
 				}
 				for _, field := range query.Children[7].Children {
-					name := field.Value.(string)
+					name, ok := field.Value.(string)
+					if !ok {
+						t.Errorf("subordinate ID query field has type %T", field.Value)
+						return nil
+					}
 					if name != "objectClass" && name != "objectGUID" && name != "uSNChanged" && name != "cn" && profile.Attributes[name] == "" {
 						t.Error("private or arbitrary allocation field", name)
 					}

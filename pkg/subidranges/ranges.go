@@ -74,22 +74,11 @@ func Validate(records []Record) ([]Record, error) {
 	owners := make(map[string]bool, len(records))
 	size = 0
 	for _, record := range records {
-		if len(record.OwnerDN) > directoryquery.MaxDNBytes || !utf8.ValidString(record.OwnerDN) || strings.ContainsAny(record.OwnerDN, "\x00\r\n") || !record.UID.Valid() || !record.GID.Valid() {
-			return nil, ErrInvalid
+		owner, err := canonicalOwner(record, owners)
+		if err != nil {
+			return nil, err
 		}
-		dn, err := ldap.ParseDN(record.OwnerDN)
-		if err != nil || len(dn.RDNs) == 0 {
-			return nil, ErrInvalid
-		}
-		key := ldapcache.CanonicalDNKey(dn)
-		if owners[key] {
-			return nil, ErrInvalid
-		}
-		owners[key] = true
-		record.OwnerDN = strings.Clone(dn.String())
-		if len(record.OwnerDN) > directoryquery.MaxDNBytes {
-			return nil, ErrInvalid
-		}
+		record.OwnerDN = owner
 		if record.AccountedBytes() > MaxBytes-size {
 			return nil, ErrTooLarge
 		}
@@ -97,20 +86,47 @@ func Validate(records []Record) ([]Record, error) {
 		result = append(result, record)
 	}
 	for _, uid := range []bool{true, false} {
-		ranges := make([]Range, len(result))
-		for i, record := range result {
-			ranges[i] = record.GID
-			if uid {
-				ranges[i] = record.UID
-			}
-		}
-		slices.SortFunc(ranges, func(a, b Range) int { return cmp.Compare(a.Start, b.Start) })
-		for i := 1; i < len(ranges); i++ {
-			if uint64(ranges[i-1].Start)+uint64(ranges[i-1].Count) > uint64(ranges[i].Start) {
-				return nil, ErrInvalid
-			}
+		if rangesOverlap(result, uid) {
+			return nil, ErrInvalid
 		}
 	}
 	slices.SortFunc(result, func(a, b Record) int { return strings.Compare(a.OwnerDN, b.OwnerDN) })
 	return result, nil
+}
+
+func canonicalOwner(record Record, owners map[string]bool) (string, error) {
+	if len(record.OwnerDN) > directoryquery.MaxDNBytes || !utf8.ValidString(record.OwnerDN) || strings.ContainsAny(record.OwnerDN, "\x00\r\n") || !record.UID.Valid() || !record.GID.Valid() {
+		return "", ErrInvalid
+	}
+	dn, err := ldap.ParseDN(record.OwnerDN)
+	if err != nil || len(dn.RDNs) == 0 {
+		return "", ErrInvalid
+	}
+	key := ldapcache.CanonicalDNKey(dn)
+	if owners[key] {
+		return "", ErrInvalid
+	}
+	owners[key] = true
+	owner := strings.Clone(dn.String())
+	if len(owner) > directoryquery.MaxDNBytes {
+		return "", ErrInvalid
+	}
+	return owner, nil
+}
+
+func rangesOverlap(records []Record, uid bool) bool {
+	ranges := make([]Range, len(records))
+	for i, record := range records {
+		ranges[i] = record.GID
+		if uid {
+			ranges[i] = record.UID
+		}
+	}
+	slices.SortFunc(ranges, func(a, b Range) int { return cmp.Compare(a.Start, b.Start) })
+	for i := 1; i < len(ranges); i++ {
+		if uint64(ranges[i-1].Start)+uint64(ranges[i-1].Count) > uint64(ranges[i].Start) {
+			return true
+		}
+	}
+	return false
 }

@@ -83,41 +83,49 @@ func Validate(records []Record) ([]Record, error) {
 	owners, names := map[string]bool{}, map[string]bool{}
 	size = 0
 	for _, record := range records {
-		if record.Name == "" || len(record.Name) > MaxName || !utf8.ValidString(record.Name) ||
-			strings.TrimSpace(record.Name) != record.Name || strings.ContainsAny(record.Name, "\\/@,") || strings.ContainsFunc(record.Name, unicode.IsControl) ||
-			len(record.OwnerDN) > directoryquery.MaxDNBytes || !utf8.ValidString(record.OwnerDN) || strings.ContainsAny(record.OwnerDN, "\x00\r\n") || len(record.Certificates) == 0 {
-			return nil, ErrInvalid
+		projected, err := projectRecord(record, owners, names)
+		if err != nil {
+			return nil, err
 		}
-		dn, err := ldap.ParseDN(record.OwnerDN)
-		if err != nil || len(dn.RDNs) == 0 {
-			return nil, ErrInvalid
-		}
-		key := ldapcache.CanonicalDNKey(dn)
-		name := ldapcache.EqualFoldKey(ldapcache.DomainForDN(record.OwnerDN)) + "\x00" + ldapcache.EqualFoldKey(record.Name)
-		if owners[key] || names[name] {
-			return nil, ErrInvalid
-		}
-		owners[key], names[name] = true, true
-		copy := Record{Name: strings.Clone(record.Name), OwnerDN: strings.Clone(dn.String())}
-		if len(copy.OwnerDN) > directoryquery.MaxDNBytes {
-			return nil, ErrInvalid
-		}
-		for _, der := range record.Certificates {
-			if err := ValidateDER(der); err != nil {
-				return nil, err
-			}
-			if slices.ContainsFunc(copy.Certificates, func(existing []byte) bool { return bytes.Equal(existing, der) }) {
-				return nil, ErrInvalid
-			}
-			copy.Certificates = append(copy.Certificates, bytes.Clone(der))
-		}
-		if copy.AccountedBytes() > MaxBytes-size {
+		if projected.AccountedBytes() > MaxBytes-size {
 			return nil, ErrTooLarge
 		}
-		size += copy.AccountedBytes()
-		slices.SortFunc(copy.Certificates, bytes.Compare)
-		result = append(result, copy)
+		size += projected.AccountedBytes()
+		slices.SortFunc(projected.Certificates, bytes.Compare)
+		result = append(result, projected)
 	}
 	slices.SortFunc(result, func(a, b Record) int { return strings.Compare(a.OwnerDN, b.OwnerDN) })
 	return result, nil
+}
+
+func projectRecord(record Record, owners, names map[string]bool) (Record, error) {
+	if record.Name == "" || len(record.Name) > MaxName || !utf8.ValidString(record.Name) ||
+		strings.TrimSpace(record.Name) != record.Name || strings.ContainsAny(record.Name, "\\/@,") || strings.ContainsFunc(record.Name, unicode.IsControl) ||
+		len(record.OwnerDN) > directoryquery.MaxDNBytes || !utf8.ValidString(record.OwnerDN) || strings.ContainsAny(record.OwnerDN, "\x00\r\n") || len(record.Certificates) == 0 {
+		return Record{}, ErrInvalid
+	}
+	dn, err := ldap.ParseDN(record.OwnerDN)
+	if err != nil || len(dn.RDNs) == 0 {
+		return Record{}, ErrInvalid
+	}
+	key := ldapcache.CanonicalDNKey(dn)
+	name := ldapcache.EqualFoldKey(ldapcache.DomainForDN(record.OwnerDN)) + "\x00" + ldapcache.EqualFoldKey(record.Name)
+	if owners[key] || names[name] {
+		return Record{}, ErrInvalid
+	}
+	owners[key], names[name] = true, true
+	projected := Record{Name: strings.Clone(record.Name), OwnerDN: strings.Clone(dn.String())}
+	if len(projected.OwnerDN) > directoryquery.MaxDNBytes {
+		return Record{}, ErrInvalid
+	}
+	for _, der := range record.Certificates {
+		if err := ValidateDER(der); err != nil {
+			return Record{}, err
+		}
+		if slices.ContainsFunc(projected.Certificates, func(existing []byte) bool { return bytes.Equal(existing, der) }) {
+			return Record{}, ErrInvalid
+		}
+		projected.Certificates = append(projected.Certificates, bytes.Clone(der))
+	}
+	return projected, nil
 }

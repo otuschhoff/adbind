@@ -25,21 +25,18 @@ func IsSecurityEnabledGroupType(raw string) bool {
 // decimal AD groupType. Invalid or out-of-range values return ErrInvalidMapping.
 func GroupTypeSecurityEnabled(raw string) (bool, error) {
 	raw = strings.TrimSpace(raw)
-	var bits uint32
 	if strings.HasPrefix(raw, "-") {
 		value, err := strconv.ParseInt(raw, 10, 32)
 		if err != nil {
 			return false, &MappingError{Attribute: "groupType", Kind: ErrInvalidMapping}
 		}
-		bits = uint32(int32(value))
-	} else {
-		value, err := strconv.ParseUint(raw, 10, 32)
-		if err != nil {
-			return false, &MappingError{Attribute: "groupType", Kind: ErrInvalidMapping}
-		}
-		bits = uint32(value)
+		return value < 0, nil
 	}
-	return bits&0x80000000 != 0, nil
+	value, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil {
+		return false, &MappingError{Attribute: "groupType", Kind: ErrInvalidMapping}
+	}
+	return value&0x80000000 != 0, nil
 }
 
 // These errors classify mapping and identity lookup failures without including LDAP values.
@@ -148,14 +145,15 @@ func SingleAttribute(entry *ldap.Entry, attribute string) (string, error) {
 	}
 	var values []string
 	for _, attr := range entry.Attributes {
-		if attr != nil && strings.EqualFold(attr.Name, attribute) {
-			if len(attr.Values) != 0 {
-				values = append(values, attr.Values...)
-			} else {
-				for _, raw := range attr.ByteValues {
-					values = append(values, string(raw))
-				}
-			}
+		if attr == nil || !strings.EqualFold(attr.Name, attribute) {
+			continue
+		}
+		if len(attr.Values) != 0 {
+			values = append(values, attr.Values...)
+			continue
+		}
+		for _, raw := range attr.ByteValues {
+			values = append(values, string(raw))
 		}
 	}
 	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
@@ -237,25 +235,20 @@ func CanonicalSID(raw string) (string, error) {
 	if len(parts) < 3 || len(parts) > 18 || parts[0] != "S" || parts[1] != "1" {
 		return "", &MappingError{"objectSid", ErrInvalidMapping}
 	}
-	for index, part := range parts[2:] {
-		if part == "" {
-			return "", &MappingError{"objectSid", ErrInvalidMapping}
-		}
-		for _, c := range part {
-			if c < '0' || c > '9' {
-				return "", &MappingError{"objectSid", ErrInvalidMapping}
-			}
-		}
-		bits := 32
-		if index == 0 {
-			bits = 48
-		}
-		value, err := strconv.ParseUint(part, 10, bits)
-		if err != nil || strconv.FormatUint(value, 10) != part {
+	if !canonicalSIDComponent(parts[2], 48) {
+		return "", &MappingError{"objectSid", ErrInvalidMapping}
+	}
+	for _, part := range parts[3:] {
+		if !canonicalSIDComponent(part, 32) {
 			return "", &MappingError{"objectSid", ErrInvalidMapping}
 		}
 	}
 	return raw, nil
+}
+
+func canonicalSIDComponent(part string, bits int) bool {
+	value, err := strconv.ParseUint(part, 10, bits)
+	return err == nil && strconv.FormatUint(value, 10) == part
 }
 
 // EntrySID reads exactly one objectSid and returns its canonical text form.

@@ -27,9 +27,10 @@ func TestSiteAndSubnetQueryFailures(t *testing.T) {
 				}
 				if calls == 1 {
 					values := []string{"CN=Configuration,DC=test"}
-					if stage == "context-missing" {
+					switch stage {
+					case "context-missing":
 						values = nil
-					} else if stage == "context-ambiguous" {
+					case "context-ambiguous":
 						values = append(values, "CN=Other,DC=test")
 					}
 					return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"configurationNamingContext": values})}}, nil

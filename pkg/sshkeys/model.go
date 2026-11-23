@@ -149,35 +149,16 @@ func Validate(records []Record) ([]Record, error) {
 			return nil, ErrTooLarge
 		}
 		item := Record{Name: strings.Clone(record.Name)}
-		for _, name := range append([]string{record.Name}, record.Aliases...) {
-			key := ldapcache.EqualFoldKey(name)
-			if !ValidName(name) || names[key] {
-				return nil, ErrInvalid
-			}
-			names[key] = true
-			size += len(name) + valueOverhead
-			if size > MaxBytes {
-				return nil, ErrTooLarge
-			}
+		if err := accountNames(record, names, &size); err != nil {
+			return nil, err
 		}
 		item.Aliases = slices.Clone(record.Aliases)
 		slices.SortFunc(item.Aliases, func(a, b string) int { return strings.Compare(ldapcache.EqualFoldKey(a), ldapcache.EqualFoldKey(b)) })
-		seen := make(map[string]bool)
-		for _, data := range record.Keys {
-			if len(data) > MaxKeyBytes {
-				return nil, ErrTooLarge
-			}
-			key, err := ssh.ParsePublicKey(data)
-			if err != nil || !bytes.Equal(key.Marshal(), data) || seen[string(data)] {
-				return nil, ErrInvalid
-			}
-			seen[string(data)] = true
-			size += len(data) + valueOverhead
-			if size > MaxBytes {
-				return nil, ErrTooLarge
-			}
-			item.Keys = append(item.Keys, bytes.Clone(data))
+		keys, err := validatedKeys(record.Keys, &size)
+		if err != nil {
+			return nil, err
 		}
+		item.Keys = keys
 		size += recordOverhead
 		if size > MaxBytes {
 			return nil, ErrTooLarge
@@ -189,4 +170,40 @@ func Validate(records []Record) ([]Record, error) {
 		return strings.Compare(ldapcache.EqualFoldKey(a.Name), ldapcache.EqualFoldKey(b.Name))
 	})
 	return result, nil
+}
+
+func accountNames(record Record, names map[string]bool, size *int) error {
+	for _, name := range append([]string{record.Name}, record.Aliases...) {
+		key := ldapcache.EqualFoldKey(name)
+		if !ValidName(name) || names[key] {
+			return ErrInvalid
+		}
+		names[key] = true
+		*size += len(name) + valueOverhead
+		if *size > MaxBytes {
+			return ErrTooLarge
+		}
+	}
+	return nil
+}
+
+func validatedKeys(input [][]byte, size *int) ([][]byte, error) {
+	var keys [][]byte
+	seen := make(map[string]bool)
+	for _, data := range input {
+		if len(data) > MaxKeyBytes {
+			return nil, ErrTooLarge
+		}
+		key, err := ssh.ParsePublicKey(data)
+		if err != nil || !bytes.Equal(key.Marshal(), data) || seen[string(data)] {
+			return nil, ErrInvalid
+		}
+		seen[string(data)] = true
+		*size += len(data) + valueOverhead
+		if *size > MaxBytes {
+			return nil, ErrTooLarge
+		}
+		keys = append(keys, bytes.Clone(data))
+	}
+	return keys, nil
 }

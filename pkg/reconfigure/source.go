@@ -90,31 +90,9 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 		}
 		privateInputs := make(map[string]bool)
 		if linux || cfg.Profile() == config.WindowsProxyProfile {
-			settings, settingsErr := cfg.EffectiveProxySettings()
-			if settingsErr != nil {
-				return Snapshot{}, fmt.Errorf("resolve reload proxy settings: %w", settingsErr)
-			}
-			if settings.KeytabPath == "" && !linux {
-				return Snapshot{}, errors.New("reload on Windows requires a provisioned keytab path")
-			}
-			if settings.KeytabPath != "" {
-				privateInputs[settings.KeytabPath] = true
-			}
-			if settings.LDAP.Enabled && settings.LDAP.TLSCertificate != "" {
-				paths = append(paths, settings.LDAP.TLSCertificate, settings.LDAP.TLSPrivateKey)
-				restartInputs[settings.LDAP.TLSCertificate], restartInputs[settings.LDAP.TLSPrivateKey] = true, true
-				privateInputs[settings.LDAP.TLSPrivateKey] = true
-			}
-			if settings.Logging.SyslogKeyFile != "" {
-				privateInputs[settings.Logging.SyslogKeyFile] = true
-			}
-			if settings.Logging.SyslogEnabled && settings.Logging.SyslogTransport == "tls" {
-				for _, path := range []string{settings.Logging.SyslogCAFile, settings.Logging.SyslogCertFile, settings.Logging.SyslogKeyFile} {
-					if path != "" {
-						paths = append(paths, path)
-						restartInputs[path] = true
-					}
-				}
+			paths, err = appendProxyReloadInputs(cfg, linux, paths, restartInputs, privateInputs)
+			if err != nil {
+				return Snapshot{}, err
 			}
 		}
 		seenPaths := make(map[string]bool)
@@ -205,4 +183,34 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 		}
 		return Snapshot{Config: cfg.Snapshot(), Fingerprint: identity, RestartFingerprint: restartIdentity}, ctx.Err()
 	}
+}
+
+func appendProxyReloadInputs(cfg *config.Config, linux bool, paths []string, restartInputs, privateInputs map[string]bool) ([]string, error) {
+	settings, err := cfg.EffectiveProxySettings()
+	if err != nil {
+		return nil, fmt.Errorf("resolve reload proxy settings: %w", err)
+	}
+	if settings.KeytabPath == "" && !linux {
+		return nil, errors.New("reload on Windows requires a provisioned keytab path")
+	}
+	if settings.KeytabPath != "" {
+		privateInputs[settings.KeytabPath] = true
+	}
+	if settings.LDAP.Enabled && settings.LDAP.TLSCertificate != "" {
+		paths = append(paths, settings.LDAP.TLSCertificate, settings.LDAP.TLSPrivateKey)
+		restartInputs[settings.LDAP.TLSCertificate], restartInputs[settings.LDAP.TLSPrivateKey] = true, true
+		privateInputs[settings.LDAP.TLSPrivateKey] = true
+	}
+	if settings.Logging.SyslogKeyFile != "" {
+		privateInputs[settings.Logging.SyslogKeyFile] = true
+	}
+	if settings.Logging.SyslogEnabled && settings.Logging.SyslogTransport == "tls" {
+		for _, path := range []string{settings.Logging.SyslogCAFile, settings.Logging.SyslogCertFile, settings.Logging.SyslogKeyFile} {
+			if path != "" {
+				paths = append(paths, path)
+				restartInputs[path] = true
+			}
+		}
+	}
+	return paths, nil
 }

@@ -64,7 +64,11 @@ func TestCertificateRealProtectedBinaryPagedSourceWithoutIdentityCacheWrites(t *
 					t.Error("certificate mapping used nonmachine/plain source")
 				}
 				query := packet.Children[1]
-				base := query.Children[0].Value.(string)
+				base, baseIsString := query.Children[0].Value.(string)
+				if !baseIsString {
+					t.Error("certificate search base is not a string")
+					return nil
+				}
 				switch {
 				case base == "":
 					return ldaptest.Search(packet, ldap.NewEntry("", map[string][]string{"schemaNamingContext": {"CN=Schema,CN=Configuration,DC=example,DC=test"}}))
@@ -78,7 +82,11 @@ func TestCertificateRealProtectedBinaryPagedSourceWithoutIdentityCacheWrites(t *
 				}
 				binary := false
 				for _, field := range query.Children[7].Children {
-					name := field.Value.(string)
+					name, fieldIsString := field.Value.(string)
+					if !fieldIsString {
+						t.Error("certificate search attribute is not a string")
+						return nil
+					}
 					if name == "userCertificate;binary" {
 						binary = true
 					} else if name != "objectClass" && name != "objectGUID" && name != "uSNChanged" && name != "cn" && name != "sAMAccountName" {

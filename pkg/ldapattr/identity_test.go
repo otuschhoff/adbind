@@ -55,7 +55,7 @@ func TestEntryFromResultDoesNotTreatReferenceAsAbsence(t *testing.T) {
 }
 
 func TestSecurityGroupTypeRepresentations(t *testing.T) {
-	for _, raw := range []string{"-2147483646", "2147483650", " 2147483652 "} {
+	for _, raw := range []string{"-2147483648", "-2147483646", "-1", "2147483648", "2147483650", " 2147483652 ", "4294967295"} {
 		if !IsSecurityEnabledGroupType(raw) {
 			t.Fatalf("valid security bitfield rejected: %q", raw)
 		}
@@ -63,6 +63,11 @@ func TestSecurityGroupTypeRepresentations(t *testing.T) {
 	for _, raw := range []string{"", "2", "bad", "-2147483649", "4294967296"} {
 		if IsSecurityEnabledGroupType(raw) {
 			t.Fatalf("invalid or nonsecurity bitfield accepted: %q", raw)
+		}
+		for _, raw := range []string{"-0", "0", "2147483647"} {
+			if enabled, err := GroupTypeSecurityEnabled(raw); enabled || err != nil {
+				t.Fatalf("valid nonsecurity bitfield %q: enabled=%v err=%v", raw, enabled, err)
+			}
 		}
 	}
 }

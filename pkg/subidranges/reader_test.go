@@ -76,16 +76,17 @@ func (s *sourceSession) SearchBounded(ctx context.Context, request *ldap.SearchR
 		case "int32-schema", "multivalue-schema", "wrong-om", "case-schema", "wrong-dn-class":
 			for _, entry := range entries[1:] {
 				name := entry.GetAttributeValue("lDAPDisplayName")
-				if s.mode == "case-schema" {
+				switch {
+				case s.mode == "case-schema":
 					entry.GetAttributeValues("lDAPDisplayName")[0] = strings.ToUpper(name)
 					entry.GetAttributeValues("attributeSyntax")[0] = "0.0"
-				} else if s.mode == "int32-schema" && name != "ipaOwner" {
+				case s.mode == "int32-schema" && name != "ipaOwner":
 					entry.GetAttributeValues("attributeSyntax")[0] = "2.5.5.9"
-				} else if s.mode == "multivalue-schema" {
+				case s.mode == "multivalue-schema":
 					entry.GetAttributeValues("isSingleValued")[0] = "FALSE"
-				} else if s.mode == "wrong-om" {
+				case s.mode == "wrong-om":
 					entry.GetAttributeValues("oMSyntax")[0] = "2"
-				} else if s.mode == "wrong-dn-class" && name == "ipaOwner" {
+				case s.mode == "wrong-dn-class" && name == "ipaOwner":
 					for _, attr := range entry.Attributes {
 						if attr.Name == "oMObjectClass" {
 							attr.ByteValues = [][]byte{[]byte("bad")}

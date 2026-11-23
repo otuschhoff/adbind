@@ -154,16 +154,9 @@ func validatedComputerDN(name, container, baseDN string) (string, error) {
 	if err != nil || len(target.RDNs) == 0 {
 		return "", errors.New("computer OU/container is not a valid nonempty DN")
 	}
-	full := false
-	for _, rdn := range target.RDNs {
-		if len(rdn.Attributes) != 1 {
-			return "", errors.New("computer container must use single-valued OU/CN/DC RDNs")
-		}
-		attribute := rdn.Attributes[0]
-		if !strings.EqualFold(attribute.Type, "CN") && !strings.EqualFold(attribute.Type, "OU") && !strings.EqualFold(attribute.Type, "DC") || attribute.Value == "" {
-			return "", errors.New("computer container must use nonempty OU/CN/DC RDNs")
-		}
-		full = full || strings.EqualFold(attribute.Type, "DC")
+	full, err := validateContainerRDNs(target)
+	if err != nil {
+		return "", err
 	}
 	if !full {
 		container += "," + baseDN
@@ -180,6 +173,21 @@ func validatedComputerDN(name, container, baseDN string) (string, error) {
 		return "", err
 	}
 	return "CN=" + ldap.EscapeDN(strings.ToUpper(valid)) + "," + container, nil
+}
+
+func validateContainerRDNs(target *ldap.DN) (bool, error) {
+	full := false
+	for _, rdn := range target.RDNs {
+		if len(rdn.Attributes) != 1 {
+			return false, errors.New("computer container must use single-valued OU/CN/DC RDNs")
+		}
+		attribute := rdn.Attributes[0]
+		if !strings.EqualFold(attribute.Type, "CN") && !strings.EqualFold(attribute.Type, "OU") && !strings.EqualFold(attribute.Type, "DC") || attribute.Value == "" {
+			return false, errors.New("computer container must use nonempty OU/CN/DC RDNs")
+		}
+		full = full || strings.EqualFold(attribute.Type, "DC")
+	}
+	return full, nil
 }
 
 func refuseForeignSPNs(conn computerDirectory, baseDN string, own *ldap.Entry, spns []string) error {

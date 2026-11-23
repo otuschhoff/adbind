@@ -2,6 +2,7 @@
 package sshconfig
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -15,38 +16,8 @@ func renderSSHDConfig(input string) (string, bool) {
 	}
 
 	lines := splitLinesPreserve(input)
-	changed := false
 	seen := make(map[string]bool, len(desired))
-
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-
-		// If line is commented, allow rewriting to active directive.
-		active := trimmed
-		if strings.HasPrefix(active, "#") {
-			active = strings.TrimSpace(strings.TrimPrefix(active, "#"))
-		}
-
-		key, _, ok := splitKeyValue(active)
-		if !ok {
-			continue
-		}
-		for wantKey, wantVal := range desired {
-			if !strings.EqualFold(key, wantKey) {
-				continue
-			}
-			seen[wantKey] = true
-			newLine := wantKey + " " + wantVal
-			if line != newLine {
-				lines[i] = newLine
-				changed = true
-			}
-			break
-		}
-	}
+	changed := rewriteDirectives(lines, desired, seen, "")
 
 	// Append missing directives.
 	missing := make([]string, 0, len(desired))
@@ -74,8 +45,6 @@ func renderSSHConfig(input string) (string, bool) {
 	}
 
 	lines := splitLinesPreserve(input)
-	changed := false
-
 	hostLineIdx := -1
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -94,51 +63,15 @@ func renderSSHConfig(input string) (string, bool) {
 		for k, v := range want {
 			lines = append(lines, "    "+k+" "+v)
 		}
-		changed = true
-		return joinLinesEnsureTrailingNewline(lines), changed
+		return joinLinesEnsureTrailingNewline(lines), true
 	}
 
 	// Find end of Host * block.
 	blockStart := hostLineIdx + 1
-	blockEnd := len(lines)
-	for i := blockStart; i < len(lines); i++ {
-		trimmed := strings.TrimSpace(lines[i])
-		if strings.HasPrefix(strings.ToLower(trimmed), "host ") {
-			blockEnd = i
-			break
-		}
-	}
+	blockEnd := blockStart + hostBlockLength(lines[blockStart:])
 
 	seen := make(map[string]bool, len(want))
-	for i := blockStart; i < blockEnd; i++ {
-		line := lines[i]
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-
-		active := trimmed
-		if strings.HasPrefix(active, "#") {
-			active = strings.TrimSpace(strings.TrimPrefix(active, "#"))
-		}
-		key, _, ok := splitKeyValue(active)
-		if !ok {
-			continue
-		}
-
-		for wantKey, wantVal := range want {
-			if !strings.EqualFold(key, wantKey) {
-				continue
-			}
-			seen[wantKey] = true
-			newLine := "    " + wantKey + " " + wantVal
-			if line != newLine {
-				lines[i] = newLine
-				changed = true
-			}
-			break
-		}
-	}
+	changed := rewriteDirectives(lines[blockStart:blockEnd], want, seen, "    ")
 
 	missing := make([]string, 0, len(want))
 	for wantKey, wantVal := range want {
@@ -148,22 +81,53 @@ func renderSSHConfig(input string) (string, bool) {
 	}
 	if len(missing) > 0 {
 		// Insert missing directives at end of Host * block.
-		before := append([]string(nil), lines[:blockEnd]...)
-		after := append([]string(nil), lines[blockEnd:]...)
-		lines = append(before, missing...)
-		lines = append(lines, after...)
+		lines = slices.Insert(lines, blockEnd, missing...)
 		changed = true
 	}
 
 	return joinLinesEnsureTrailingNewline(lines), changed
 }
 
-func splitKeyValue(line string) (key string, value string, ok bool) {
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		return "", "", false
+func hostBlockLength(lines []string) int {
+	for i, line := range lines {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "host ") {
+			return i
+		}
 	}
-	return fields[0], strings.Join(fields[1:], " "), true
+	return len(lines)
+}
+
+func rewriteDirectives(lines []string, desired map[string]string, seen map[string]bool, indent string) bool {
+	changed := false
+	for i, line := range lines {
+		key := directiveKey(line)
+		if key == "" {
+			continue
+		}
+		for wantKey, wantVal := range desired {
+			if !strings.EqualFold(key, wantKey) {
+				continue
+			}
+			seen[wantKey] = true
+			newLine := indent + wantKey + " " + wantVal
+			if line != newLine {
+				lines[i] = newLine
+				changed = true
+			}
+			break
+		}
+	}
+	return changed
+}
+
+func directiveKey(line string) string {
+	// A commented directive is eligible for rewriting too.
+	active := strings.TrimPrefix(strings.TrimSpace(line), "#")
+	fields := strings.Fields(active)
+	if len(fields) < 2 {
+		return ""
+	}
+	return fields[0]
 }
 
 func splitLinesPreserve(input string) []string {

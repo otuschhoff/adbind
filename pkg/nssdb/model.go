@@ -108,18 +108,9 @@ func ValidateServices(records []Service) ([]Service, error) {
 		if size > MaxBytes {
 			return nil, ErrTooLarge
 		}
-		for _, name := range append([]string{record.Name}, aliases...) {
-			key := "name:" + strings.ToLower(name) + "/" + record.Protocol
-			if keys[key] {
-				return nil, fmt.Errorf("%w: service name/protocol collision", ErrInvalid)
-			}
-			keys[key] = true
+		if err := reserveServiceKeys(keys, record); err != nil {
+			return nil, err
 		}
-		key := fmt.Sprintf("port:%d/%s", record.Port, record.Protocol)
-		if keys[key] {
-			return nil, fmt.Errorf("%w: service port/protocol collision", ErrInvalid)
-		}
-		keys[key] = true
 		result[i] = record
 	}
 	slices.SortFunc(result, func(a, b Service) int {
@@ -129,6 +120,22 @@ func ValidateServices(records []Service) ([]Service, error) {
 		return strings.Compare(a.Protocol, b.Protocol)
 	})
 	return result, nil
+}
+
+func reserveServiceKeys(keys map[string]bool, record Service) error {
+	for _, name := range append([]string{record.Name}, record.Aliases...) {
+		key := "name:" + strings.ToLower(name) + "/" + record.Protocol
+		if keys[key] {
+			return fmt.Errorf("%w: service name/protocol collision", ErrInvalid)
+		}
+		keys[key] = true
+	}
+	key := fmt.Sprintf("port:%d/%s", record.Port, record.Protocol)
+	if keys[key] {
+		return fmt.Errorf("%w: service port/protocol collision", ErrInvalid)
+	}
+	keys[key] = true
+	return nil
 }
 
 // ValidateHosts validates, clones, and sorts a complete host projection.
@@ -153,21 +160,10 @@ func ValidateHosts(records []Host) ([]Host, error) {
 		}
 		record.Aliases = aliases
 		record.Addresses = slices.Clone(record.Addresses)
-		for _, name := range append([]string{record.Name}, aliases...) {
-			key := strings.ToLower(name)
-			if keys[key] {
-				return nil, fmt.Errorf("%w: host name collision", ErrInvalid)
-			}
-			keys[key] = true
+		if err := reserveHostKeys(keys, addresses, record); err != nil {
+			return nil, err
 		}
-		for _, address := range record.Addresses {
-			if !address.IsValid() || address.Zone() != "" || addresses[address] {
-				return nil, fmt.Errorf("%w: host address collision or invalid address", ErrInvalid)
-			}
-			addresses[address] = true
-			n += 64
-		}
-		size += n
+		size += n + len(record.Addresses)*64
 		if size > MaxBytes {
 			return nil, ErrTooLarge
 		}
@@ -176,6 +172,23 @@ func ValidateHosts(records []Host) ([]Host, error) {
 	}
 	slices.SortFunc(result, func(a, b Host) int { return strings.Compare(a.Name, b.Name) })
 	return result, nil
+}
+
+func reserveHostKeys(keys map[string]bool, addresses map[netip.Addr]bool, record Host) error {
+	for _, name := range append([]string{record.Name}, record.Aliases...) {
+		key := strings.ToLower(name)
+		if keys[key] {
+			return fmt.Errorf("%w: host name collision", ErrInvalid)
+		}
+		keys[key] = true
+	}
+	for _, address := range record.Addresses {
+		if !address.IsValid() || address.Zone() != "" || addresses[address] {
+			return fmt.Errorf("%w: host address collision or invalid address", ErrInvalid)
+		}
+		addresses[address] = true
+	}
+	return nil
 }
 
 // ValidateNetworks validates, clones, and sorts a complete IPv4 network projection.
@@ -226,16 +239,8 @@ func ParseNetwork(value string) (netip.Addr, error) {
 	}
 	var result [4]byte
 	for i, part := range parts {
-		if part == "" || len(part) > 1 && part[0] == '0' {
-			return netip.Addr{}, ErrInvalid
-		}
-		for _, c := range part {
-			if c < '0' || c > '9' {
-				return netip.Addr{}, ErrInvalid
-			}
-		}
 		n, err := strconv.ParseUint(part, 10, 8)
-		if err != nil {
+		if err != nil || strconv.FormatUint(n, 10) != part {
 			return netip.Addr{}, ErrInvalid
 		}
 		result[4-len(parts)+i] = byte(n)

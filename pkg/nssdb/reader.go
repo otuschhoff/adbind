@@ -45,32 +45,7 @@ func entryNames(entry *ldap.Entry) (string, []string, error) {
 
 // ReadServices reads and validates all services beneath base from one protected census.
 func ReadServices(ctx context.Context, session directoryquery.Session, base string) ([]Service, error) {
-	groups, err := directoryquery.Read(ctx, session, base, serviceProfile, func(entry *ldap.Entry) ([]Service, error) {
-		name, aliases, err := entryNames(entry)
-		if err != nil {
-			return nil, err
-		}
-		text, err := ldapattr.SingleAttribute(entry, "ipServicePort")
-		if err != nil {
-			return nil, fmt.Errorf("read directory service port: %w", err)
-		}
-		port, err := strconv.ParseUint(text, 10, 16)
-		if err != nil || text != strconv.FormatUint(port, 10) {
-			return nil, ErrInvalid
-		}
-		protocols := entry.GetEqualFoldAttributeValues("ipServiceProtocol")
-		if len(protocols) == 0 {
-			return nil, ErrInvalid
-		}
-		if len(protocols) > MaxRecords {
-			return nil, ErrTooLarge
-		}
-		result := make([]Service, 0, len(protocols))
-		for _, protocol := range protocols {
-			result = append(result, Service{Name: name, Aliases: aliases, Port: uint16(port), Protocol: protocol})
-		}
-		return ValidateServices(result)
-	})
+	groups, err := directoryquery.Read(ctx, session, base, serviceProfile, projectServiceEntry)
 	if err != nil {
 		return nil, fmt.Errorf("read directory service census: %w", err)
 	}
@@ -80,6 +55,33 @@ func ReadServices(ctx context.Context, session directoryquery.Session, base stri
 			return nil, ErrTooLarge
 		}
 		result = append(result, group...)
+	}
+	return ValidateServices(result)
+}
+
+func projectServiceEntry(entry *ldap.Entry) ([]Service, error) {
+	name, aliases, err := entryNames(entry)
+	if err != nil {
+		return nil, err
+	}
+	text, err := ldapattr.SingleAttribute(entry, "ipServicePort")
+	if err != nil {
+		return nil, fmt.Errorf("read directory service port: %w", err)
+	}
+	port, err := strconv.ParseUint(text, 10, 16)
+	if err != nil || text != strconv.FormatUint(port, 10) {
+		return nil, ErrInvalid
+	}
+	protocols := entry.GetEqualFoldAttributeValues("ipServiceProtocol")
+	if len(protocols) == 0 {
+		return nil, ErrInvalid
+	}
+	if len(protocols) > MaxRecords {
+		return nil, ErrTooLarge
+	}
+	result := make([]Service, 0, len(protocols))
+	for _, protocol := range protocols {
+		result = append(result, Service{Name: name, Aliases: aliases, Port: uint16(port), Protocol: protocol})
 	}
 	return ValidateServices(result)
 }

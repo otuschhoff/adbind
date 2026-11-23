@@ -103,22 +103,26 @@ func database(ctx context.Context, service *identityquery.Service, command strin
 		}
 		return appendService(record)
 	case "NETGROUP_BYNAME":
-		triples, err := service.Netgroup(ctx, request.Name)
-		if err != nil {
-			return nil, fmt.Errorf("look up netgroup triples: %w", err)
-		}
-		var e encoder
-		e.word(protocol.NSLCDResultBegin)
-		e.text(request.Name)
-		for _, triple := range triples {
-			e.word(protocol.NSLCDNetgroupTriple)
-			e.text(triple.Host)
-			e.text(triple.User)
-			e.text(triple.Domain)
-		}
-		e.word(protocol.NSLCDNetgroupEnd)
-		return e.body, e.err
+		return netgroupByName(ctx, service, request.Name)
 	default:
 		return nil, queryError(identityquery.Unsupported, "unsupported nslcd database query")
 	}
+}
+
+func netgroupByName(ctx context.Context, service *identityquery.Service, name string) ([]byte, error) {
+	triples, err := service.Netgroup(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("look up netgroup triples: %w", err)
+	}
+	var e encoder
+	e.word(protocol.NSLCDResultBegin)
+	e.text(name)
+	for _, triple := range triples {
+		e.word(protocol.NSLCDNetgroupTriple)
+		e.text(triple.Host)
+		e.text(triple.User)
+		e.text(triple.Domain)
+	}
+	e.word(protocol.NSLCDNetgroupEnd)
+	return e.body, e.err
 }

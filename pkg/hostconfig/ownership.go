@@ -120,58 +120,15 @@ func (manager *Manager) ApplyValidated(changes []Change, validate func() error) 
 	}
 	previous := append([]record(nil), manager.state.Records...)
 	changed := false
-	seen := make(map[string]bool)
-	for _, change := range changes {
-		if !filepath.IsAbs(change.Path) || filepath.Clean(change.Path) != change.Path || seen[change.Path] || len(change.Content) > maxFileBytes || change.Mode.Perm() != change.Mode || change.Mode&0o022 != 0 {
-			return errors.New("invalid host configuration plan")
-		}
-		seen[change.Path] = true
+	if err := validateChanges(changes); err != nil {
+		return err
 	}
 	for _, change := range changes {
-		index := manager.index(change.Path)
-		content, mode, uid, gid, err := readFile(change.Path)
-		exists := err == nil
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		applied, err := manager.applyChange(change, len(previous))
+		if err != nil {
 			return manager.rollback(previous, err)
 		}
-		if index < 0 {
-			if len(content) > maxFileBytes {
-				return manager.rollback(previous, errors.New("host baseline exceeds supported file size"))
-			}
-			if exists && change.Exclusive {
-				return manager.rollback(previous, fmt.Errorf("%w: owned include already exists: %s", ErrConflict, change.Path))
-			}
-			if !exists {
-				mode, uid, gid = change.Mode, os.Geteuid(), os.Getegid()
-			}
-			if mode&0o022 != 0 {
-				return manager.rollback(previous, errors.New("host file is writable by group or others"))
-			}
-			manager.state.Records = append(manager.state.Records, record{Path: change.Path, Original: content, Exists: exists, Mode: mode, UID: uid, GID: gid})
-			index = len(manager.state.Records) - 1
-		} else if !exists || !bytes.Equal(content, manager.state.Records[index].Applied) || mode != manager.state.Records[index].Mode || uid != manager.state.Records[index].UID || gid != manager.state.Records[index].GID {
-			return manager.rollback(previous, fmt.Errorf("%w: %s", ErrConflict, change.Path))
-		}
-		entry := &manager.state.Records[index]
-		if exists && bytes.Equal(content, change.Content) && len(previous) > index {
-			continue
-		}
-		changed = true
-		entry.Pending, entry.PendingExists = append([]byte(nil), change.Content...), true
-		if err := manager.save(); err != nil {
-			return manager.rollback(previous, err)
-		}
-		current, currentMode, currentUID, currentGID, readErr := readFile(change.Path)
-		if (exists && (readErr != nil || !bytes.Equal(current, content) || currentMode != mode || currentUID != uid || currentGID != gid)) || (!exists && !errors.Is(readErr, os.ErrNotExist)) {
-			return manager.rollback(previous, fmt.Errorf("%w: %s", ErrConflict, change.Path))
-		}
-		if err := manager.publish(entry.Path, entry.Pending, entry.Mode, entry.UID, entry.GID); err != nil {
-			return manager.rollback(previous, err)
-		}
-		entry.Applied, entry.Pending, entry.PendingExists = entry.Pending, nil, false
-		if err := manager.save(); err != nil {
-			return manager.rollback(previous, err)
-		}
+		changed = changed || applied
 	}
 	if changed && validate != nil {
 		if err := validate(); err != nil {
@@ -179,6 +136,70 @@ func (manager *Manager) ApplyValidated(changes []Change, validate func() error) 
 		}
 	}
 	return nil
+}
+
+func validateChanges(changes []Change) error {
+	seen := make(map[string]bool)
+	for _, change := range changes {
+		if !filepath.IsAbs(change.Path) || filepath.Clean(change.Path) != change.Path || seen[change.Path] || len(change.Content) > maxFileBytes || change.Mode.Perm() != change.Mode || change.Mode&0o022 != 0 {
+			return errors.New("invalid host configuration plan")
+		}
+		seen[change.Path] = true
+	}
+	return nil
+}
+
+func (manager *Manager) applyChange(change Change, previousCount int) (bool, error) {
+	index := manager.index(change.Path)
+	content, mode, uid, gid, err := readFile(change.Path)
+	exists := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if index < 0 {
+		baseline, err := newBaseline(change, record{Path: change.Path, Original: content, Exists: exists, Mode: mode, UID: uid, GID: gid})
+		if err != nil {
+			return false, err
+		}
+		manager.state.Records = append(manager.state.Records, baseline)
+		index = len(manager.state.Records) - 1
+		mode, uid, gid = baseline.Mode, baseline.UID, baseline.GID
+	} else if !exists || !bytes.Equal(content, manager.state.Records[index].Applied) || mode != manager.state.Records[index].Mode || uid != manager.state.Records[index].UID || gid != manager.state.Records[index].GID {
+		return false, fmt.Errorf("%w: %s", ErrConflict, change.Path)
+	}
+	entry := &manager.state.Records[index]
+	if exists && bytes.Equal(content, change.Content) && previousCount > index {
+		return false, nil
+	}
+	entry.Pending, entry.PendingExists = append([]byte(nil), change.Content...), true
+	if err := manager.save(); err != nil {
+		return false, err
+	}
+	current, currentMode, currentUID, currentGID, readErr := readFile(change.Path)
+	if (exists && (readErr != nil || !bytes.Equal(current, content) || currentMode != mode || currentUID != uid || currentGID != gid)) || (!exists && !errors.Is(readErr, os.ErrNotExist)) {
+		return false, fmt.Errorf("%w: %s", ErrConflict, change.Path)
+	}
+	if err := manager.publish(entry.Path, entry.Pending, entry.Mode, entry.UID, entry.GID); err != nil {
+		return false, err
+	}
+	entry.Applied, entry.Pending, entry.PendingExists = entry.Pending, nil, false
+	return true, manager.save()
+}
+
+func newBaseline(change Change, baseline record) (record, error) {
+	if len(baseline.Original) > maxFileBytes {
+		return record{}, errors.New("host baseline exceeds supported file size")
+	}
+	if baseline.Exists && change.Exclusive {
+		return record{}, fmt.Errorf("%w: owned include already exists: %s", ErrConflict, change.Path)
+	}
+	if !baseline.Exists {
+		baseline.Mode, baseline.UID, baseline.GID = change.Mode, os.Geteuid(), os.Getegid()
+	}
+	if baseline.Mode&0o022 != 0 {
+		return record{}, errors.New("host file is writable by group or others")
+	}
+	return baseline, nil
 }
 
 // Baseline returns the original content for a managed path, or its current content if unmanaged.
@@ -234,7 +255,7 @@ func (manager *Manager) restoreRecord(entry record, target []byte, exists bool) 
 		return err
 	}
 	baselineAllowed := entry.Exists && (manager.recovery || entry.PendingExists || (exists && bytes.Equal(target, current))) && bytes.Equal(current, entry.Original)
-	if mode != entry.Mode || uid != entry.UID || gid != entry.GID || (!bytes.Equal(current, entry.Applied) && !(entry.PendingExists && bytes.Equal(current, entry.Pending)) && !baselineAllowed) {
+	if mode != entry.Mode || uid != entry.UID || gid != entry.GID || !(bytes.Equal(current, entry.Applied) || (entry.PendingExists && bytes.Equal(current, entry.Pending)) || baselineAllowed) {
 		return fmt.Errorf("%w: %s", ErrConflict, entry.Path)
 	}
 	if exists {
