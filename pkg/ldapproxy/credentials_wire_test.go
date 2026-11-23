@@ -3,6 +3,7 @@ package ldapproxy
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -25,7 +26,7 @@ import (
 func TestCredentialsWireHundredChecksNoNewSubmissionsPersistenceOrMachineRights(t *testing.T) {
 	b, a, clock, _ := credentialFixture(t)
 	var submissions, searches atomic.Int32
-	const secret = "unique-credential-memory-only-fixture"
+	secret := rand.Text()
 	dc := ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
 		switch packet.Children[1].Tag {
 		case ldap.ApplicationBindRequest:

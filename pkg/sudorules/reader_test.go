@@ -96,11 +96,14 @@ func sourceEntry(name string) *ldap.Entry {
 func TestSudoCompleteProtectedSourceAndEmptyCoverage(t *testing.T) {
 	session := &sourceSession{entries: []*ldap.Entry{sourceEntry("a")}}
 	records, err := Read(t.Context(), session, sourceBase)
-	if err != nil || len(records) != 1 || session.scans != 2 || records[0].Values("sudoCommand")[1] != "!/bin/sh" {
+	if err != nil || len(records) != 1 || session.scans != 2 {
 		t.Fatal(records, err)
 	}
+	if commands := records[0].Values("sudoCommand"); len(commands) != 2 || commands[1] != "!/bin/sh" {
+		t.Fatal("unexpected sudo commands", commands)
+	}
 	session.entries[0].GetEqualFoldAttributeValues("sudoUser")[0] = "changed"
-	if records[0].Values("sudoUser")[0] != "alice" {
+	if users := records[0].Values("sudoUser"); len(users) == 0 || users[0] != "alice" {
 		t.Fatal("source not detached")
 	}
 	empty := &sourceSession{}

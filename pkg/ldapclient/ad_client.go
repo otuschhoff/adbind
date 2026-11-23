@@ -524,25 +524,7 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 		return fmt.Errorf("no DNS hostnames found")
 	}
 
-	// Resolve hostnames to IPs
-	resolvedIPs := make([]string, 0)
-	seen := make(map[string]bool)
-	for hostname := range availableServers {
-		// Try to resolve the hostname
-		addrs, err := net.LookupHost(hostname)
-		if err != nil {
-			logging.Debugf("Failed to resolve %s: %v", hostname, err)
-			continue
-		}
-
-		for _, addr := range addrs {
-			if !seen[addr] {
-				resolvedIPs = append(resolvedIPs, addr)
-				seen[addr] = true
-			}
-		}
-	}
-
+	resolvedIPs := resolveDNSHostnames(availableServers)
 	if len(resolvedIPs) == 0 {
 		logging.Warnf("Could not resolve any domain controller hostnames")
 		return fmt.Errorf("could not resolve domain controller hostnames")
@@ -558,6 +540,25 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 		len(sr.Entries), c.dnsDomain, len(resolvedIPs))
 
 	return nil
+}
+
+func resolveDNSHostnames(hostnames map[string]bool) []string {
+	resolvedIPs := make([]string, 0)
+	seen := make(map[string]bool)
+	for hostname := range hostnames {
+		addrs, err := net.LookupHost(hostname)
+		if err != nil {
+			logging.Debugf("Failed to resolve %s: %v", hostname, err)
+			continue
+		}
+		for _, addr := range addrs {
+			if !seen[addr] {
+				resolvedIPs = append(resolvedIPs, addr)
+				seen[addr] = true
+			}
+		}
+	}
+	return resolvedIPs
 }
 
 // OptimizeDNSServersForSite discovers site-local domain DCs and sets them as preferred DNS servers.

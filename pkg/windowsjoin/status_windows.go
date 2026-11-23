@@ -44,22 +44,12 @@ func InspectWindows(parent context.Context, opts StatusOptions) (_ LocalStatus, 
 		!strings.EqualFold(filepath.Dir(record.Plan.Keytab), store.root) {
 		return LocalStatus{}, errors.New("ownership paths do not belong to the protected inspection directory")
 	}
-	if err := windowsplatform.ValidateLocalPath(record.Plan.Keytab); err != nil {
+	if err = windowsplatform.ValidateLocalPath(record.Plan.Keytab); err != nil {
 		return LocalStatus{}, fmt.Errorf("validate recorded keytab path: %w", err)
 	}
-	var published *Record
-	if opts.OperationID == "" {
-		published = &record
-	} else {
-		current, err := store.Ownership(ctx)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return LocalStatus{}, err
-		}
-		if err == nil {
-			published = &current
-		} else if record.Stage == Published {
-			return LocalStatus{}, errors.New("recorded publication has no protected ownership metadata")
-		}
+	published, err := inspectedOwnership(ctx, store, record, opts.OperationID == "")
+	if err != nil {
+		return LocalStatus{}, err
 	}
 	return inspectArtifacts(ctx, record, opts.OperationID == "", published, func(name string, limit int64) ([]byte, error) {
 		if err := ctx.Err(); err != nil {
@@ -67,4 +57,21 @@ func InspectWindows(parent context.Context, opts StatusOptions) (_ LocalStatus, 
 		}
 		return store.read(filepath.Base(name), limit)
 	})
+}
+
+func inspectedOwnership(ctx context.Context, store *diskStore, record Record, inspectingOwnership bool) (*Record, error) {
+	if inspectingOwnership {
+		return &record, nil
+	}
+	current, err := store.Ownership(ctx)
+	if err == nil {
+		return &current, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if record.Stage == Published {
+		return nil, errors.New("recorded publication has no protected ownership metadata")
+	}
+	return nil, nil
 }

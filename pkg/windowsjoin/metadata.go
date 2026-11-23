@@ -52,60 +52,18 @@ func authenticationMetadataOnly(old, current uint64, values []string) bool {
 func parseReplicationMetadata(value string) (string, uint64, error) {
 	fail := errors.New("replication metadata XML is malformed or ambiguous")
 	decoder := xml.NewDecoder(strings.NewReader(strings.TrimRight(value, "\x00")))
-	var root bool
-	var closed bool
-	var field string
-	var text strings.Builder
-	fields := make(map[string]string)
+	metadata := replicationMetadata{fields: make(map[string]string)}
 	for {
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
 			break
 		}
-		if err != nil {
-			return "", 0, fail
-		}
-		switch item := token.(type) {
-		case xml.StartElement:
-			if closed || item.Name.Space != "" || len(item.Attr) != 0 {
-				return "", 0, fail
-			}
-			if !root {
-				if item.Name.Local != "DS_REPL_ATTR_META_DATA" {
-					return "", 0, fail
-				}
-				root = true
-			} else {
-				if field != "" {
-					return "", 0, fail
-				}
-				if _, duplicate := fields[item.Name.Local]; duplicate {
-					return "", 0, fail
-				}
-				field = item.Name.Local
-				text.Reset()
-			}
-		case xml.EndElement:
-			if field != "" {
-				fields[field] = text.String()
-				field = ""
-			} else {
-				closed = true
-			}
-		case xml.CharData:
-			if field == "" {
-				if strings.TrimSpace(string(item)) != "" {
-					return "", 0, fail
-				}
-			} else {
-				text.Write(item)
-			}
-		default:
+		if err != nil || !metadata.consume(token) {
 			return "", 0, fail
 		}
 	}
-	name, version := fields["pszAttributeName"], fields["usnLocalChange"]
-	if !root || !closed || len(name) == 0 || len(name) > 128 || !decimalVersion(version) {
+	name, version := metadata.fields["pszAttributeName"], metadata.fields["usnLocalChange"]
+	if !metadata.root || !metadata.closed || len(name) == 0 || len(name) > 128 || !decimalVersion(version) {
 		return "", 0, fail
 	}
 	if !validReplicationAttribute(name) {
@@ -116,6 +74,54 @@ func parseReplicationMetadata(value string) (string, uint64, error) {
 		return "", 0, fail
 	}
 	return name, local, nil
+}
+
+type replicationMetadata struct {
+	root, closed bool
+	field        string
+	text         strings.Builder
+	fields       map[string]string
+}
+
+func (m *replicationMetadata) consume(token xml.Token) bool {
+	switch item := token.(type) {
+	case xml.StartElement:
+		return m.start(item)
+	case xml.EndElement:
+		if m.field == "" {
+			m.closed = true
+		} else {
+			m.fields[m.field] = m.text.String()
+			m.field = ""
+		}
+	case xml.CharData:
+		if m.field == "" {
+			return strings.TrimSpace(string(item)) == ""
+		}
+		m.text.Write(item)
+	default:
+		return false
+	}
+	return true
+}
+
+func (m *replicationMetadata) start(item xml.StartElement) bool {
+	if m.closed || item.Name.Space != "" || len(item.Attr) != 0 {
+		return false
+	}
+	if !m.root {
+		m.root = item.Name.Local == "DS_REPL_ATTR_META_DATA"
+		return m.root
+	}
+	if m.field != "" {
+		return false
+	}
+	if _, duplicate := m.fields[item.Name.Local]; duplicate {
+		return false
+	}
+	m.field = item.Name.Local
+	m.text.Reset()
+	return true
 }
 
 func validReplicationAttribute(name string) bool {

@@ -1207,33 +1207,21 @@ func diffListEntries(refEntries []string, liveEntries []string) ([]string, []str
 		liveCount[entry]++
 	}
 
-	onlyRef := make([]string, 0)
-	onlyLive := make([]string, 0)
+	return surplusListEntries(refCount, liveCount), surplusListEntries(liveCount, refCount)
+}
 
-	for entry, count := range refCount {
-		delta := count - liveCount[entry]
-		if delta > 0 {
-			if delta == 1 {
-				onlyRef = append(onlyRef, entry)
-			} else {
-				onlyRef = append(onlyRef, fmt.Sprintf("%s (x%d)", entry, delta))
-			}
+func surplusListEntries(counts, otherCounts map[string]int) []string {
+	entries := make([]string, 0)
+	for entry, count := range counts {
+		switch delta := count - otherCounts[entry]; {
+		case delta == 1:
+			entries = append(entries, entry)
+		case delta > 1:
+			entries = append(entries, fmt.Sprintf("%s (x%d)", entry, delta))
 		}
 	}
-	for entry, count := range liveCount {
-		delta := count - refCount[entry]
-		if delta > 0 {
-			if delta == 1 {
-				onlyLive = append(onlyLive, entry)
-			} else {
-				onlyLive = append(onlyLive, fmt.Sprintf("%s (x%d)", entry, delta))
-			}
-		}
-	}
-
-	sort.Strings(onlyRef)
-	sort.Strings(onlyLive)
-	return onlyRef, onlyLive
+	sort.Strings(entries)
+	return entries
 }
 
 func formatDataValue(data []byte) string {

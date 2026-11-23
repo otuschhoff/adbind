@@ -14,7 +14,12 @@ func TestReadinessWithdrawnBeforeDrainCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { close(bound.closeRelease); s.Close() }()
+	defer func() {
+		close(bound.closeRelease)
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	await(t, func() bool { return s.Snapshot().Readiness == "ready" })
 	cancel()
 	select {

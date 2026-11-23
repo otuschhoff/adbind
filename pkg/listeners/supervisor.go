@@ -62,26 +62,8 @@ func Validate(endpoints []Endpoint) error {
 		return errors.New("listener supervision requires 1-32 endpoints")
 	}
 	for i, e := range endpoints {
-		if e.Service == "" || len(e.Service) > 32 || !e.Address.IsValid() || e.Address.Port() == 0 ||
-			e.Address.Addr().Is4In6() || e.Address.Addr().Zone() != "" || e.Address.Addr().IsMulticast() ||
-			(e.Transport != "tcp" && e.Transport != "udp") {
-			return fmt.Errorf("invalid listener endpoint %d", i)
-		}
-		for _, char := range e.Service {
-			if !(char >= 'a' && char <= 'z') && !(char >= '0' && char <= '9') && char != '-' && char != '_' {
-				return fmt.Errorf("invalid listener service name %d", i)
-			}
-		}
-		if e.Address.Addr() == netip.MustParseAddr("255.255.255.255") {
-			return fmt.Errorf("broadcast listener endpoint %d is invalid", i)
-		}
-		if len(e.AllowedClients) > 128 {
-			return fmt.Errorf("too many allowed networks for %s", e.Service)
-		}
-		for _, prefix := range e.AllowedClients {
-			if !prefix.IsValid() || prefix.Addr().Is4In6() {
-				return fmt.Errorf("invalid allowed network for %s", e.Service)
-			}
+		if err := validateEndpoint(i, e); err != nil {
+			return err
 		}
 		if !e.Enabled {
 			continue
@@ -90,14 +72,46 @@ func Validate(endpoints []Endpoint) error {
 			return fmt.Errorf("non-loopback listener %s requires allowed clients", e.Service)
 		}
 		for _, prior := range endpoints[:i] {
-			if prior.Enabled && prior.Transport == e.Transport && prior.Address.Port() == e.Address.Port() &&
-				prior.Address.Addr().Is4() == e.Address.Addr().Is4() &&
-				(prior.Address.Addr() == e.Address.Addr() || prior.Address.Addr().IsUnspecified() || e.Address.Addr().IsUnspecified()) {
+			if endpointsConflict(prior, e) {
 				return fmt.Errorf("conflicting listener endpoints: %s and %s", prior.Service, e.Service)
 			}
 		}
 	}
 	return nil
+}
+
+func validateEndpoint(index int, e Endpoint) error {
+	address := e.Address.Addr()
+	if e.Service == "" || len(e.Service) > 32 || !e.Address.IsValid() || e.Address.Port() == 0 ||
+		address.Is4In6() || address.Zone() != "" || address.IsMulticast() ||
+		(e.Transport != "tcp" && e.Transport != "udp") {
+		return fmt.Errorf("invalid listener endpoint %d", index)
+	}
+	for _, char := range e.Service {
+		switch {
+		case char >= 'a' && char <= 'z', char >= '0' && char <= '9', char == '-', char == '_':
+		default:
+			return fmt.Errorf("invalid listener service name %d", index)
+		}
+	}
+	if address == netip.MustParseAddr("255.255.255.255") {
+		return fmt.Errorf("broadcast listener endpoint %d is invalid", index)
+	}
+	if len(e.AllowedClients) > 128 {
+		return fmt.Errorf("too many allowed networks for %s", e.Service)
+	}
+	for _, prefix := range e.AllowedClients {
+		if !prefix.IsValid() || prefix.Addr().Is4In6() {
+			return fmt.Errorf("invalid allowed network for %s", e.Service)
+		}
+	}
+	return nil
+}
+
+func endpointsConflict(prior, next Endpoint) bool {
+	a, b := prior.Address.Addr(), next.Address.Addr()
+	return prior.Enabled && prior.Transport == next.Transport && prior.Address.Port() == next.Address.Port() &&
+		a.Is4() == b.Is4() && (a == b || a.IsUnspecified() || b.IsUnspecified())
 }
 
 // Bound owns one transport. Done reports terminal listener failures (not request errors).

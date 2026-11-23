@@ -174,13 +174,13 @@ func validateCandidate(p Plan, object Identity, data []byte) error {
 	}
 	seen := make(map[int32]bool)
 	for _, entry := range k.Entries {
+		keyType, keySize := entry.Key.KeyType, len(entry.Key.KeyValue)
+		validAES := keyType == 17 && keySize == 16 || keyType == 18 && keySize == 32
 		if entry.Principal.String() != p.Principal || entry.KVNO != object.KVNO ||
-			(entry.Key.KeyType != 17 && entry.Key.KeyType != 18) || seen[entry.Key.KeyType] ||
-			entry.Key.KeyType == 17 && len(entry.Key.KeyValue) != 16 ||
-			entry.Key.KeyType == 18 && len(entry.Key.KeyValue) != 32 {
+			!validAES || seen[keyType] {
 			return errors.New("candidate principal, KVNO or encryption type does not match the confirmed account")
 		}
-		seen[entry.Key.KeyType] = true
+		seen[keyType] = true
 	}
 	return nil
 }
@@ -203,13 +203,8 @@ func validateJournalRecord(r Record) error {
 		!guidText.MatchString(r.Host.GUID) || !validSID(r.Host.SID) {
 		return errors.New("ownership/recovery evidence is invalid")
 	}
-	if r.Object == (Identity{}) {
-		if !r.NewObject || r.KeytabSHA256 != "" ||
-			r.Stage != Planned && r.Stage != Creating && r.Stage != RecoveryRequired {
-			return errors.New("unconfirmed object has inconsistent operation evidence")
-		}
-	} else if r.Object.Validate(r.Plan, r.Host) != nil {
-		return errors.New("ownership/recovery object authority is invalid")
+	if err := validateJournalObject(r); err != nil {
+		return err
 	}
 	o := Options{
 		Domain: r.Plan.Domain, Account: r.Plan.Account, OU: r.Plan.OU,
@@ -225,6 +220,20 @@ func validateJournalRecord(r Record) error {
 		return errors.New("ownership/recovery plan is invalid")
 	}
 	return validateJournalStage(r)
+}
+
+func validateJournalObject(r Record) error {
+	if r.Object != (Identity{}) {
+		if r.Object.Validate(r.Plan, r.Host) != nil {
+			return errors.New("ownership/recovery object authority is invalid")
+		}
+		return nil
+	}
+	if !r.NewObject || r.KeytabSHA256 != "" ||
+		r.Stage != Planned && r.Stage != Creating && r.Stage != RecoveryRequired {
+		return errors.New("unconfirmed object has inconsistent operation evidence")
+	}
+	return nil
 }
 
 func validateJournalStage(r Record) error {

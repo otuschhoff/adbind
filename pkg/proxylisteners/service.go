@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"strconv"
@@ -46,13 +47,17 @@ func (s *Service) Snapshot() listeners.Health { return s.supervisor.Snapshot() }
 // Wait blocks until the listener supervisor stops and then releases owned resources.
 func (s *Service) Wait() error {
 	err := s.supervisor.Wait()
+	s.releaseAfterWait(err)
+	return err
+}
+
+func (s *Service) releaseAfterWait(drainErr error) {
 	if s.backend != nil {
 		s.backend.Close()
 	}
-	if err == nil {
+	if drainErr == nil {
 		s.once.Do(s.unregister)
 	}
-	return err
 }
 
 // Close stops the listener supervisor and releases owned resources.
@@ -84,39 +89,94 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 	if (settings.DNS.Enabled && forwarders.DNS == nil) || (settings.Kerberos.Enabled && forwarders.Kerberos == nil) {
 		return nil, errors.New("enabled proxy listeners require explicit generation-aware forwarders")
 	}
-	var ldapServer *ldapproxy.Server
-	var backend *ldapproxy.Backend
+	ldapServer, backend, err := prepareLDAP(cfg, settings.LDAP, settings.LDAPProxy, forwarders)
 	owned := false
 	defer func() {
 		if backend != nil && !owned {
 			backend.Close()
 		}
 	}()
-	if settings.LDAP.Enabled {
-		if forwarders.LDAPDomain != nil {
-			policy, policyErr := cfg.CacheLimits.LDAPPolicy()
-			if policyErr != nil {
-				return nil, fmt.Errorf("resolve LDAP listener cache policy: %w", policyErr)
-			}
-			backend, err = ldapproxy.NewBackendWithCachePolicy(forwarders.LDAPDomain, policy)
-			if err != nil {
-				return nil, fmt.Errorf("initialize LDAP listener backend: %w", err)
-			}
-		}
-		ldapServer, err = ldapproxy.PrepareWithBackend(settings.LDAP, settings.LDAPProxy, forwarders.LDAPStateDirectory, cfg.ServiceLimits, backend)
-		if err != nil {
-			return nil, fmt.Errorf("prepare LDAP boundary: %w", err)
-		}
+	if err != nil {
+		return nil, err
 	}
+	endpoints, excluded, err := proxyEndpoints(settings.DNS, settings.Kerberos, settings.LDAP)
+	if err != nil {
+		return nil, err
+	}
+	if validationErr := listeners.Validate(endpoints); validationErr != nil {
+		return nil, fmt.Errorf("validate proxy listener endpoints: %w", validationErr)
+	}
+	unregister := netutil.RegisterLocalEndpoints(excluded)
+	if opts.Event == nil {
+		opts.Event = logListenerEvent
+	}
+	supervisor, err := listeners.Start(ctx, endpoints, proxyBinder(cfg.ServiceLimits, forwarders, ldapServer), opts)
+	if err != nil {
+		unregister()
+		return nil, err
+	}
+	service := &Service{supervisor: supervisor, unregister: unregister, backend: backend, metrics: forwarders.LDAPMetrics}
+	owned = true
+	// Failed drain is terminal and retains exclusion for any surviving work.
+	go func() { service.releaseAfterWait(supervisor.Wait()) }()
+	return service, nil
+}
+
+func logListenerEvent(event listeners.Event) {
+	severity := logging.SevWarn
+	if event.Kind == "recovered" {
+		severity = logging.SevInfo
+	}
+	_ = logging.Emit(logging.Event{
+		ID: logging.EventListener, Severity: severity, Component: "listener." + event.Service,
+		Endpoint: event.Address.String(), Outcome: event.Kind, ErrorCode: strconv.FormatUint(event.ErrorCode, 10),
+		Message: fmt.Sprintf("transport=%s retries=%d next_retry=%s", event.Transport, event.RetryCount, event.NextRetry.UTC().Format(time.RFC3339Nano)),
+	})
+}
+
+func prepareLDAP(cfg *config.Config, listener config.EffectiveListener, settings config.EffectiveLDAPProxy, forwarders Forwarders) (*ldapproxy.Server, *ldapproxy.Backend, error) {
+	if !listener.Enabled {
+		return nil, nil, nil
+	}
+	backend, err := prepareLDAPBackend(cfg, forwarders.LDAPDomain)
+	if err != nil {
+		return nil, backend, err
+	}
+	server, err := ldapproxy.PrepareWithBackend(listener, settings, forwarders.LDAPStateDirectory, cfg.ServiceLimits, backend)
+	if err != nil {
+		return nil, backend, fmt.Errorf("prepare LDAP boundary: %w", err)
+	}
+	return server, backend, nil
+}
+
+func prepareLDAPBackend(cfg *config.Config, account *domain.Domain) (*ldapproxy.Backend, error) {
+	if account == nil {
+		return nil, nil
+	}
+	policy, err := cfg.CacheLimits.LDAPPolicy()
+	if err != nil {
+		return nil, fmt.Errorf("resolve LDAP listener cache policy: %w", err)
+	}
+	backend, err := ldapproxy.NewBackendWithCachePolicy(account, policy)
+	if err != nil {
+		return backend, fmt.Errorf("initialize LDAP listener backend: %w", err)
+	}
+	return backend, nil
+}
+
+func proxyEndpoints(dnsListener, kerberos, ldap config.EffectiveListener) ([]listeners.Endpoint, []netip.AddrPort, error) {
 	var endpoints []listeners.Endpoint
 	var excluded []netip.AddrPort
 	for _, item := range []struct {
 		name string
 		config.EffectiveListener
-	}{{"dns", settings.DNS}, {"kerberos", settings.Kerberos}, {"ldap", settings.LDAP}} {
-		address, addressErr := netip.ParseAddr(item.Address)
-		if addressErr != nil {
-			return nil, fmt.Errorf("parse %s listener address: %w", item.name, addressErr)
+	}{{"dns", dnsListener}, {"kerberos", kerberos}, {"ldap", ldap}} {
+		address, err := netip.ParseAddr(item.Address)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse %s listener address: %w", item.name, err)
+		}
+		if item.Port < 0 || item.Port > math.MaxUint16 {
+			return nil, nil, fmt.Errorf("%s listener port outside uint16 range: %d", item.name, item.Port)
 		}
 		addr := netip.AddrPortFrom(address, uint16(item.Port))
 		if item.Enabled {
@@ -124,9 +184,9 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 		}
 		var allowed []netip.Prefix
 		for _, client := range item.AllowedClients {
-			prefix, prefixErr := netip.ParsePrefix(client)
-			if prefixErr != nil {
-				return nil, fmt.Errorf("parse %s listener client prefix: %w", item.name, prefixErr)
+			prefix, err := netip.ParsePrefix(client)
+			if err != nil {
+				return nil, nil, fmt.Errorf("parse %s listener client prefix: %w", item.name, err)
 			}
 			allowed = append(allowed, prefix)
 		}
@@ -134,25 +194,11 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 			endpoints = append(endpoints, listeners.Endpoint{Service: item.name, Address: addr, Transport: transport, Enabled: item.Enabled, AllowedClients: allowed})
 		}
 	}
-	if validationErr := listeners.Validate(endpoints); validationErr != nil {
-		return nil, fmt.Errorf("validate proxy listener endpoints: %w", validationErr)
-	}
-	unregister := netutil.RegisterLocalEndpoints(excluded)
-	limits := cfg.ServiceLimits
-	if opts.Event == nil {
-		opts.Event = func(event listeners.Event) {
-			severity := logging.SevWarn
-			if event.Kind == "recovered" {
-				severity = logging.SevInfo
-			}
-			_ = logging.Emit(logging.Event{
-				ID: logging.EventListener, Severity: severity, Component: "listener." + event.Service,
-				Endpoint: event.Address.String(), Outcome: event.Kind, ErrorCode: strconv.FormatUint(event.ErrorCode, 10),
-				Message: fmt.Sprintf("transport=%s retries=%d next_retry=%s", event.Transport, event.RetryCount, event.NextRetry.UTC().Format(time.RFC3339Nano)),
-			})
-		}
-	}
-	bind := func(ctx context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {
+	return endpoints, excluded, nil
+}
+
+func proxyBinder(limits netutil.Limits, forwarders Forwarders, ldapServer *ldapproxy.Server) listeners.Binder {
+	return func(ctx context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {
 		switch endpoint.Service {
 		case "dns":
 			bound, startErr := dns.StartResolverEndpoint(ctx, endpoint, limits, forwarders.DNS)
@@ -180,14 +226,4 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 			return nil, errors.New("unsupported proxy listener service")
 		}
 	}
-	supervisor, err := listeners.Start(ctx, endpoints, bind, opts)
-	if err != nil {
-		unregister()
-		return nil, err
-	}
-	service := &Service{supervisor: supervisor, unregister: unregister, backend: backend, metrics: forwarders.LDAPMetrics}
-	owned = true
-	// Failed drain is terminal and retains exclusion for any surviving work.
-	go service.Wait()
-	return service, nil
 }

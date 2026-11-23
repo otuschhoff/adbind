@@ -360,6 +360,20 @@ tests, race tests, and vet passed for all 10 changed Go packages. Windows
 amd64 build, test cross-compilation, and vet passed; no Windows tests ran
 natively. No live AD operations were performed.
 
+The fourteenth batch reduces the root Linux amd64 inventory from 1,001 to
+941 (-60) and the Windows amd64 inventory from 789 to 725 (-64), short of
+the 100-finding target. The inventories overlap and exclude variable
+`gomoddirectives` reports. Neither had type-check errors or an increased
+per-file analyzer count. The Windows named-pipe implementation has no
+remaining findings. Lint configuration and suppressions are unchanged.
+
+The changes cover the Windows named pipe and lifecycle helpers, directory
+queries, LDAP bind completion, listener validation, reload checks, and
+offline trace comparison and decoding. Offline Linux normal tests, race
+tests, and vet passed for all 16 changed Go packages. Windows amd64 builds,
+test cross-compilation, and vet passed; no Windows tests ran natively.
+No live AD or trace operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

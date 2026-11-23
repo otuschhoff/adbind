@@ -294,24 +294,7 @@ func (i *index) listGroupSummariesContext(ctx context.Context) ([]groupGIDSummar
 	}
 	i.expireHints()
 	if i.store != nil {
-		var summaries []groupGIDSummary
-		err := ldapcache.IterateObjectRecordsFromStoreContext(ctx, i.store, func(record ldapcache.ObjectRecord) error {
-			if ldapcache.DomainForDN(record.DN) != i.dnsDomain || !isEligibleListGroupRecord(record) {
-				return nil
-			}
-			group := recordToGroup(record)
-			if group == nil {
-				return nil
-			}
-			members := i.normalizeMembersForSummary(group.Members)
-			summaries = append(summaries, groupGIDSummary{SAM: group.Name, GID: group.GID, Members: members, MemberCount: len(members), DN: record.DN})
-			return nil
-		})
-		if err != nil {
-			return nil, fmt.Errorf("scan stored group summaries: %w", err)
-		}
-		sort.Slice(summaries, func(left, right int) bool { return summaries[left].SAM < summaries[right].SAM })
-		return summaries, nil
+		return i.listStoredGroupSummaries(ctx)
 	}
 	i.mu.RLock()
 	if len(i.groupGIDHot) == 0 {
@@ -333,6 +316,27 @@ func (i *index) listGroupSummariesContext(ctx context.Context) ([]groupGIDSummar
 	sort.Slice(summaries, func(a, b int) bool {
 		return summaries[a].SAM < summaries[b].SAM
 	})
+	return summaries, nil
+}
+
+func (i *index) listStoredGroupSummaries(ctx context.Context) ([]groupGIDSummary, error) {
+	var summaries []groupGIDSummary
+	err := ldapcache.IterateObjectRecordsFromStoreContext(ctx, i.store, func(record ldapcache.ObjectRecord) error {
+		if ldapcache.DomainForDN(record.DN) != i.dnsDomain || !isEligibleListGroupRecord(record) {
+			return nil
+		}
+		group := recordToGroup(record)
+		if group == nil {
+			return nil
+		}
+		members := i.normalizeMembersForSummary(group.Members)
+		summaries = append(summaries, groupGIDSummary{SAM: group.Name, GID: group.GID, Members: members, MemberCount: len(members), DN: record.DN})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scan stored group summaries: %w", err)
+	}
+	sort.Slice(summaries, func(left, right int) bool { return summaries[left].SAM < summaries[right].SAM })
 	return summaries, nil
 }
 

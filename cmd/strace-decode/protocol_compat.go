@@ -38,21 +38,14 @@ func inferProtocolVersionFromPackets(packets []stracePacket) (uint32, bool) {
 		data := pkt.data
 
 		declaredLen, ok := packetDeclaredLength(data)
-		consumedUntil := i
 		if ok && int(declaredLen) > len(data) {
-			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
-		}
-		if consumedUntil > i {
-			i = consumedUntil
+			data, i = appendFollowingPackets(packets, i, int(declaredLen))
 		}
 
 		if pkt.op == "write" {
 			lastWriteWasELF = isELFMagic(data)
-			if lastWriteWasELF {
-				continue
-			}
-			if req, err := protocol.ParseRequest(data); err == nil {
-				lastCmd = req.Cmd
+			if !lastWriteWasELF {
+				lastCmd = requestCommandOr(data, lastCmd)
 			}
 			continue
 		}
@@ -72,6 +65,14 @@ func inferProtocolVersionFromPackets(packets []stracePacket) (uint32, bool) {
 	}
 
 	return 0, false
+}
+
+func requestCommandOr(data []byte, fallback uint32) uint32 {
+	req, err := protocol.ParseRequest(data)
+	if err != nil {
+		return fallback
+	}
+	return req.Cmd
 }
 
 func hasCompatCmd13PamAuthAgent(req *protocol.WinbinddRequest) bool {
@@ -265,36 +266,28 @@ func extractGetUserSIDsSID(req *protocol.WinbinddRequest, raw []byte) string {
 	if req == nil {
 		return ""
 	}
-	candidates := make([]string, 0, 6)
+	var sideband string
 	if int(req.Length) > 0 && len(raw) > int(req.Length) {
-		if sid := strings.TrimSpace(strings.TrimRight(string(raw[int(req.Length):]), "\x00")); sid != "" && sid != "wbinfo" {
-			candidates = append(candidates, sid)
-		}
-	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[32:])); sid != "" && sid != "wbinfo" {
-		candidates = append(candidates, sid)
-	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[40:])); sid != "" && sid != "wbinfo" {
-		candidates = append(candidates, sid)
-	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[:])); sid != "" && sid != "wbinfo" {
-		candidates = append(candidates, sid)
-	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.Data[:])); sid != "" && sid != "wbinfo" {
-		candidates = append(candidates, sid)
+		sideband = strings.TrimRight(string(raw[int(req.Length):]), "\x00")
 	}
 
-	for _, sid := range candidates {
+	var fallback string
+	for _, candidate := range [...]string{
+		sideband,
+		protocol.ExtractString(req.Agent[32:]),
+		protocol.ExtractString(req.Agent[40:]),
+		protocol.ExtractString(req.Agent[:]),
+		protocol.ExtractString(req.Data[:]),
+	} {
+		sid := strings.TrimSpace(candidate)
 		if strings.HasPrefix(sid, "S-") {
 			return sid
 		}
-	}
-	for _, sid := range candidates {
-		if sid != "" {
-			return sid
+		if fallback == "" && sid != "wbinfo" {
+			fallback = sid
 		}
 	}
-	return ""
+	return fallback
 }
 
 func extractGetPwSidTargetSID(req *protocol.WinbinddRequest) string {

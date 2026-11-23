@@ -495,33 +495,12 @@ func (n *nativeInstall) certificate(hostname string) error {
 		filepath.Join(filepath.Dir(n.plan.Paths.Keytab), "ldap-server.key")
 	var public, private []byte
 	if n.prior != nil && n.prior.Files[certPath] != "" && n.prior.Files[keyPath] != "" {
-		public, err = n.readManaged(certPath, false)
-		if err != nil {
-			return err
-		}
-		private, err = n.readManaged(keyPath, false)
-		if err != nil {
-			clear(public)
-			return err
-		}
-		if err := ldapcert.ValidatePEM(public, private, ldapcert.Options{Hostname: hostname}); err != nil {
-			clear(public)
-			clear(private)
-			return errors.New("retained LDAP certificate is invalid; supply explicit replacement material")
-		}
+		public, private, err = n.retainedCertificate(certPath, keyPath, hostname)
 	} else {
-		address, err := netip.ParseAddr(settings.LDAP.Address)
-		if err != nil {
-			return fmt.Errorf("parse LDAP listener address for certificate: %w", err)
-		}
-		var loopback []netip.Addr
-		if address.IsLoopback() {
-			loopback = []netip.Addr{address}
-		}
-		public, private, err = ldapcert.GeneratePEM(ldapcert.Options{Hostname: hostname, LoopbackAddresses: loopback})
-		if err != nil {
-			return fmt.Errorf("generate LDAP listener certificate: %w", err)
-		}
+		public, private, err = generateListenerCertificate(settings.LDAP.Address, hostname)
+	}
+	if err != nil {
+		return err
 	}
 	n.plan.files = append(n.plan.files, inputFile{path: certPath, body: public}, inputFile{path: keyPath, body: private})
 	if cfg.Listeners == nil {
@@ -532,6 +511,40 @@ func (n *nativeInstall) certificate(hostname string) error {
 	}
 	cfg.Listeners.LDAP.TLSCertificate, cfg.Listeners.LDAP.TLSPrivateKey = certPath, keyPath
 	return nil
+}
+
+func (n *nativeInstall) retainedCertificate(certPath, keyPath, hostname string) ([]byte, []byte, error) {
+	public, err := n.readManaged(certPath, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	private, err := n.readManaged(keyPath, false)
+	if err != nil {
+		clear(public)
+		return nil, nil, err
+	}
+	if err := ldapcert.ValidatePEM(public, private, ldapcert.Options{Hostname: hostname}); err != nil {
+		clear(public)
+		clear(private)
+		return nil, nil, errors.New("retained LDAP certificate is invalid; supply explicit replacement material")
+	}
+	return public, private, nil
+}
+
+func generateListenerCertificate(listenerAddress, hostname string) ([]byte, []byte, error) {
+	address, err := netip.ParseAddr(listenerAddress)
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse LDAP listener address for certificate: %w", err)
+	}
+	var loopback []netip.Addr
+	if address.IsLoopback() {
+		loopback = []netip.Addr{address}
+	}
+	public, private, err := ldapcert.GeneratePEM(ldapcert.Options{Hostname: hostname, LoopbackAddresses: loopback})
+	if err != nil {
+		return nil, nil, fmt.Errorf("generate LDAP listener certificate: %w", err)
+	}
+	return public, private, nil
 }
 
 func (n *nativeInstall) directoryAction(path string, writable bool) Action {

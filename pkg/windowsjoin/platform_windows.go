@@ -104,30 +104,39 @@ func ValidateWindowsOptions(o Options) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	if err := validateJoinPaths(o); err != nil {
+		return Plan{}, err
+	}
+	if o.DryRun {
+		return p, nil
+	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return Plan{}, errors.New("dedicated keytab publication requires local elevation before authority input")
+	}
+	if _, _, err := hostNames(p.Domain); err != nil {
+		return Plan{}, err
+	}
+	return p, nil
+}
+
+func validateJoinPaths(o Options) error {
 	for _, path := range []string{o.Keytab, o.OwnershipRecord, o.CAFile} {
-		if path != "" {
-			if err := windowsplatform.ValidateLocalPath(path); err != nil {
-				return Plan{}, fmt.Errorf("validate join output path: %w", err)
-			}
+		if path == "" {
+			continue
+		}
+		if err := windowsplatform.ValidateLocalPath(path); err != nil {
+			return fmt.Errorf("validate join output path: %w", err)
 		}
 	}
 	if o.Resume == "" && !strings.EqualFold(filepath.Dir(o.Keytab), filepath.Dir(o.OwnershipRecord)) {
-		return Plan{}, errors.New("keytab and ownership record must share one private publication directory")
+		return errors.New("keytab and ownership record must share one private publication directory")
 	}
 	for _, path := range []string{o.Keytab, o.OwnershipRecord} {
 		if path != "" && strings.HasPrefix(strings.ToLower(filepath.Base(path)), "w20-") {
-			return Plan{}, errors.New("output names cannot use the reserved w20- operation namespace")
+			return errors.New("output names cannot use the reserved w20- operation namespace")
 		}
 	}
-	if !o.DryRun {
-		if !windows.GetCurrentProcessToken().IsElevated() {
-			return Plan{}, errors.New("dedicated keytab publication requires local elevation before authority input")
-		}
-		if _, _, err := hostNames(p.Domain); err != nil {
-			return Plan{}, err
-		}
-	}
-	return p, nil
+	return nil
 }
 
 // RunWindows remains gated before secret input or AD mutation until the native

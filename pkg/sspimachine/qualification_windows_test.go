@@ -31,6 +31,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
+const qualificationConsent = "temporary-service-and-read-only-ad"
+
 var (
 	qualificationLive    = flag.String("w19-consent", "", "Explicit temporary-service-and-read-only-ad qualification consent")
 	qualificationDomain  = flag.String("w19-domain", "", "Approved canonical AD DNS domain")

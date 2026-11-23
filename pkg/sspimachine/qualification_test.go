@@ -12,8 +12,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 )
 
-const qualificationConsent = "temporary-service-and-read-only-ad"
-
 type qualificationCase struct {
 	DC, Transport, Binding, Probe string
 	Repeat                        int

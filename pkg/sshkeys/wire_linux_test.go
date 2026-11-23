@@ -64,7 +64,11 @@ func TestSSHRealProtectedPagedSourcesWithoutIdentityCacheWrites(t *testing.T) {
 					t.Error("SSH source attempted nonmachine/plain read")
 				}
 				query := packet.Children[1]
-				base := query.Children[0].Value.(string)
+				base, baseOK := query.Children[0].Value.(string)
+				if !baseOK {
+					t.Errorf("expected string search base, got %T", query.Children[0].Value)
+					return nil
+				}
 				switch {
 				case base == "":
 					return ldaptest.Search(packet, ldap.NewEntry("", map[string][]string{"schemaNamingContext": {"CN=Schema,CN=Configuration,DC=example,DC=test"}}))
@@ -90,7 +94,11 @@ func TestSSHRealProtectedPagedSourcesWithoutIdentityCacheWrites(t *testing.T) {
 					return ldaptest.Search(packet, ldap.NewEntry(sourceBase, map[string][]string{"objectClass": {"organizationalUnit"}}))
 				}
 				for _, field := range query.Children[7].Children {
-					name := field.Value.(string)
+					name, nameOK := field.Value.(string)
+					if !nameOK {
+						t.Errorf("expected string attribute name, got %T", field.Value)
+						return nil
+					}
 					if !strings.EqualFold(name, "objectClass") && !strings.EqualFold(name, "objectGUID") && !strings.EqualFold(name, "uSNChanged") && !strings.EqualFold(name, "cn") {
 						p := userProfile
 						if hostRead.Load() {

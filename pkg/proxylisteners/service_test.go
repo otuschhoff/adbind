@@ -80,7 +80,7 @@ func forwarders() Forwarders {
 			if len(request.Questions) != 1 {
 				return nil, fmt.Errorf("expected one question")
 			}
-			request.Header.Response = true
+			request.Response = true
 			request.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: request.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 30}, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 10}}}}
 			return request.Pack()
 		},
@@ -331,8 +331,8 @@ func TestIPv6ExplicitTransportWire(t *testing.T) {
 	}
 	dnsTCP, dnsUDP := nettest.ListenPairIPv6(t)
 	krbTCP, krbUDP := nettest.ListenPairIPv6(t)
-	dnsPort := dnsUDP.LocalAddr().(*net.UDPAddr).Port
-	krbPort := krbUDP.LocalAddr().(*net.UDPAddr).Port
+	dnsPort := socketPort(t, dnsUDP.LocalAddr())
+	krbPort := socketPort(t, krbUDP.LocalAddr())
 	for _, socket := range []io.Closer{dnsTCP, dnsUDP, krbTCP, krbUDP} {
 		if closeErr := socket.Close(); closeErr != nil {
 			t.Fatal(closeErr)
@@ -401,7 +401,7 @@ func TestRealClockBindRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeSocket(t, occupied) })
-	port := occupied.Addr().(*net.TCPAddr).Port
+	port := socketPort(t, occupied.Addr())
 	cfg := plan(t, "127.0.0.1", port, 1088, "")
 	cfg.Listeners.DNS.Transports = []string{"tcp"}
 	disabled := false
@@ -411,6 +411,7 @@ func TestRealClockBindRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	t.Cleanup(func() {
 		if closeErr := s.Close(); closeErr != nil {
 			t.Error(closeErr)
@@ -437,4 +438,17 @@ func TestRealClockBindRecovery(t *testing.T) {
 	waitHealth(t, s, "ready")
 	request(t, "dns", "tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(port)))
 	t.Logf("Real clock recovery at maximum initial jitter: %s (6s retry + 2s allowance)", time.Since(started))
+}
+
+func socketPort(t *testing.T, addr net.Addr) int {
+	t.Helper()
+	switch addr := addr.(type) {
+	case *net.TCPAddr:
+		return addr.Port
+	case *net.UDPAddr:
+		return addr.Port
+	default:
+		t.Fatalf("expected a TCP or UDP address, got %T", addr)
+		return 0
+	}
 }

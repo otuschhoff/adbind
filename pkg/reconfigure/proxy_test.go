@@ -88,6 +88,9 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 	if _, requestErr := manager.HandleRequest(nil); requestErr == nil {
 		t.Fatal("proxy generation advertised winbind")
 	}
+	if first == nil {
+		t.Fatal("reload did not prepare the first LDAP server")
+	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
