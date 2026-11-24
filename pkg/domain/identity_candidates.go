@@ -114,25 +114,7 @@ func (d *Domain) buildIdentitySnapshot(ctx context.Context, store *persist.Store
 		return nil, identityChanged()
 	}
 	err := d.WithContext(ctx).iterateCachedObjects(func(record ldapcache.ObjectRecord) error {
-		s.records++
-		if record.ExpiresAt.Before(s.expires) {
-			s.expires = record.ExpiresAt
-		}
-		for _, expiry := range record.AttributeExpiry {
-			if expiry.Before(s.expires) {
-				s.expires = expiry
-			}
-		}
-		if s.overBudget || s.records > policy.MaxEntries {
-			s.keys, s.bytes, s.overBudget = nil, 0, true
-			return nil
-		}
-		seen := make(map[identityKey]bool)
-		for _, class := range []string{"user", "group"} {
-			if containsFold(record.Attributes["objectclass"], class) && !s.indexIdentityClass(record, class, policy, seen) {
-				break
-			}
-		}
+		s.indexRecord(record, policy)
 		return nil
 	})
 	if err != nil {
@@ -145,6 +127,28 @@ func (d *Domain) buildIdentitySnapshot(ctx context.Context, store *persist.Store
 		return nil, identityChanged()
 	}
 	return s, nil
+}
+
+func (s *identitySnapshot) indexRecord(record ldapcache.ObjectRecord, policy ldapcache.Policy) {
+	s.records++
+	if record.ExpiresAt.Before(s.expires) {
+		s.expires = record.ExpiresAt
+	}
+	for _, expiry := range record.AttributeExpiry {
+		if expiry.Before(s.expires) {
+			s.expires = expiry
+		}
+	}
+	if s.overBudget || s.records > policy.MaxEntries {
+		s.keys, s.bytes, s.overBudget = nil, 0, true
+		return
+	}
+	seen := make(map[identityKey]bool)
+	for _, class := range []string{"user", "group"} {
+		if containsFold(record.Attributes["objectclass"], class) && !s.indexIdentityClass(record, class, policy, seen) {
+			return
+		}
+	}
 }
 
 func (s *identitySnapshot) indexIdentityClass(record ldapcache.ObjectRecord, class string, policy ldapcache.Policy, seen map[identityKey]bool) bool {

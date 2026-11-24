@@ -46,41 +46,18 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 <SHORTNAME>$@<REALM>.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			opts.Verbose = verbose
-			if verbose {
-				dcrouter.SetDCRouterDebug(true)
-				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Verbose mode enabled."); err != nil {
-					return fmt.Errorf("write verbose notice: %w", err)
-				}
+			if err := reportJoinVerbosity(cmd.ErrOrStderr(), verbose); err != nil {
+				return err
 			}
 
 			if err := cmd.Context().Err(); err != nil {
 				return fmt.Errorf("prepare join: %w", err)
 			}
-			if cmd.Flags().Changed("computer-name") {
-				name, err := join.ValidateComputerName(opts.ComputerName)
-				if err != nil {
-					return fmt.Errorf("validate computer-name override: %w", err)
-				}
-				opts.ComputerName = name
-			}
-
-			if err := maybePromptShortComputerName(cmd, &opts, computerNameShortRulesPath, input); err != nil {
+			if err := resolveJoinComputerName(cmd, &opts, computerNameShortRulesPath, input); err != nil {
 				return err
 			}
-
-			if strings.TrimSpace(opts.AdminUser) == "" {
-				user, err := promptJoinValue(cmd, input, "Admin user: ")
-				if err != nil {
-					return err
-				}
-				opts.AdminUser = user
-			}
-			if opts.AdminPassword == "" {
-				password, err := promptJoinAdminPassword(cmd, input)
-				if err != nil {
-					return err
-				}
-				opts.AdminPassword = password
+			if err := promptJoinCredentials(cmd, &opts, input); err != nil {
+				return err
 			}
 
 			result, err := input.run(cmd.Context(), opts)
@@ -152,6 +129,46 @@ func promptJoinAdminPassword(cmd *cobra.Command, input joinCommandDependencies) 
 	return password, nil
 }
 
+func reportJoinVerbosity(output io.Writer, verbose bool) error {
+	if !verbose {
+		return nil
+	}
+	dcrouter.SetDCRouterDebug(true)
+	if _, err := fmt.Fprintln(output, "Verbose mode enabled."); err != nil {
+		return fmt.Errorf("write verbose notice: %w", err)
+	}
+	return nil
+}
+
+func resolveJoinComputerName(cmd *cobra.Command, opts *join.Options, shortRulesPath string, input joinCommandDependencies) error {
+	if cmd.Flags().Changed("computer-name") {
+		name, err := join.ValidateComputerName(opts.ComputerName)
+		if err != nil {
+			return fmt.Errorf("validate computer-name override: %w", err)
+		}
+		opts.ComputerName = name
+	}
+	return maybePromptShortComputerName(cmd, opts, shortRulesPath, input)
+}
+
+func promptJoinCredentials(cmd *cobra.Command, opts *join.Options, input joinCommandDependencies) error {
+	if strings.TrimSpace(opts.AdminUser) == "" {
+		user, err := promptJoinValue(cmd, input, "Admin user: ")
+		if err != nil {
+			return err
+		}
+		opts.AdminUser = user
+	}
+	if opts.AdminPassword == "" {
+		password, err := promptJoinAdminPassword(cmd, input)
+		if err != nil {
+			return err
+		}
+		opts.AdminPassword = password
+	}
+	return nil
+}
+
 func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options, shortRulesPath string, input joinCommandDependencies) error {
 	var rules []computerNameShortRule
 	if shortRulesPath != "" {
@@ -185,37 +202,41 @@ func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options, shortR
 			return announceShortComputerName(cmd.ErrOrStderr(), candidate, shortRulesPath)
 		}
 
-		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "No shortening rule in %q produced a valid computer name (<= %d chars).\n", shortRulesPath, join.MaxComputerNameLength); err != nil {
-			return fmt.Errorf("write shortening rule warning: %w", err)
+		if _, writeErr := fmt.Fprintf(cmd.ErrOrStderr(), "No shortening rule in %q produced a valid computer name (<= %d chars).\n", shortRulesPath, join.MaxComputerNameLength); writeErr != nil {
+			return fmt.Errorf("write shortening rule warning: %w", writeErr)
 		}
 	}
 
-	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Hostname-derived computer name %q exceeds AD NetBIOS limit (%d).\n", autoName, join.MaxComputerNameLength); err != nil {
-		return fmt.Errorf("write computer name length warning: %w", err)
+	if _, writeErr := fmt.Fprintf(cmd.ErrOrStderr(), "Hostname-derived computer name %q exceeds AD NetBIOS limit (%d).\n", autoName, join.MaxComputerNameLength); writeErr != nil {
+		return fmt.Errorf("write computer name length warning: %w", writeErr)
 	}
 	if !input.terminal(cmd.InOrStdin()) {
 		return errors.New("overlong host account requires an interactive terminal or --computer-name/valid --computer-name-short-rules; no credentials requested")
 	}
+	opts.ComputerName, err = promptShortComputerName(cmd, input)
+	return err
+}
+
+func promptShortComputerName(cmd *cobra.Command, input joinCommandDependencies) (string, error) {
 	for {
 		if err := cmd.Context().Err(); err != nil {
-			return fmt.Errorf("prompt for computer name: %w", err)
+			return "", fmt.Errorf("prompt for computer name: %w", err)
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Computer name (max %d chars, without $): ", join.MaxComputerNameLength); err != nil {
-			return fmt.Errorf("write computer name prompt: %w", err)
+			return "", fmt.Errorf("write computer name prompt: %w", err)
 		}
 		value, err := input.line(cmd.Context(), cmd.InOrStdin())
 		if err != nil {
-			return fmt.Errorf("computer name input: %w", err)
+			return "", fmt.Errorf("computer name input: %w", err)
 		}
 		name, err := join.ValidateComputerName(value)
 		if err != nil {
 			if _, writeErr := fmt.Fprintln(cmd.ErrOrStderr(), err); writeErr != nil {
-				return fmt.Errorf("write computer name validation error: %w", writeErr)
+				return "", fmt.Errorf("write computer name validation error: %w", writeErr)
 			}
 			continue
 		}
-		opts.ComputerName = name
-		return nil
+		return name, nil
 	}
 }
 

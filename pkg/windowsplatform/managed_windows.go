@@ -176,7 +176,7 @@ func OpenAdminDirectory(path string, create bool) (*ManagedDirectory, []string, 
 	return openManagedDirectory(path, "", false, create)
 }
 
-func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDirectory, created []string, err error) {
+func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDirectory, _ []string, err error) {
 	if validatePathErr := ValidateLocalPath(path); validatePathErr != nil {
 		return nil, nil, validatePathErr
 	}
@@ -201,17 +201,29 @@ func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDi
 			err = errors.Join(err, dir.Close())
 		}
 	}()
+	created, err := dir.walk(clean, descriptor, create)
+	if err != nil {
+		return nil, created, err
+	}
+	if err := ValidateManagedHandle(dir.Handle(), sid, true, writable); err != nil {
+		return nil, created, fmt.Errorf("managed directory policy: %w", err)
+	}
+	return dir, created, nil
+}
+
+func (d *ManagedDirectory) walk(clean string, descriptor *windows.SECURITY_DESCRIPTOR, create bool) ([]string, error) {
+	var created []string
 	current := clean[:3]
 	parts := strings.Split(clean[3:], string(filepath.Separator))
 	for index, part := range parts {
 		current = filepath.Join(current, part)
 		name, nameErr := windows.NewNTUnicodeString(part)
 		if nameErr != nil {
-			return nil, created, fmt.Errorf("encode managed directory component: %w", nameErr)
+			return created, fmt.Errorf("encode managed directory component: %w", nameErr)
 		}
 		attributes := windows.OBJECT_ATTRIBUTES{
 			Length:        uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
-			RootDirectory: dir.Handle(), ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE,
+			RootDirectory: d.Handle(), ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE,
 		}
 		disposition := uint32(windows.FILE_OPEN)
 		if create && index == len(parts)-1 {
@@ -224,24 +236,21 @@ func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDi
 			&attributes, &status, nil, windows.FILE_ATTRIBUTE_DIRECTORY, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
 			disposition, windows.FILE_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
 		if openErr != nil {
-			return nil, created, fmt.Errorf("open managed directory component: %w", openErr)
+			return created, fmt.Errorf("open managed directory component: %w", openErr)
 		}
-		dir.handles = append(dir.handles, next)
+		d.handles = append(d.handles, next)
 		if status.Information == 2 { // FILE_CREATED
 			created = append(created, current)
 		}
 		var info windows.ByHandleFileInformation
 		if err := windows.GetFileInformationByHandle(next, &info); err != nil {
-			return nil, created, fmt.Errorf("query managed directory component attributes: %w", err)
+			return created, fmt.Errorf("query managed directory component attributes: %w", err)
 		}
 		if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return nil, created, errors.New("managed directory traversal encountered a reparse point")
+			return created, errors.New("managed directory traversal encountered a reparse point")
 		}
 	}
-	if err := ValidateManagedHandle(dir.Handle(), sid, true, writable); err != nil {
-		return nil, created, fmt.Errorf("managed directory policy: %w", err)
-	}
-	return dir, created, nil
+	return created, nil
 }
 
 // Handle returns the final directory handle owned by the anchored chain.

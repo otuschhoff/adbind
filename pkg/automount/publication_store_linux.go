@@ -211,19 +211,8 @@ func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode ui
 	}
 	result.exists = true
 	if mode == 0 {
-		if result.stat.Mode&unix.S_IFMT != unix.S_IFLNK {
-			return result, ErrOwnership
-		}
-		buf := make([]byte, 4096)
-		n, readlinkatErr := unix.Readlinkat(fd, "", buf)
-		if readlinkatErr != nil {
-			return result, fmt.Errorf("read publication symlink target: %w", readlinkatErr)
-		}
-		if n == len(buf) {
-			return result, ErrLimit
-		}
-		result.link = string(buf[:n])
-		return result, nil
+		result.link, err = readPublicationLink(fd, result.stat.Mode)
+		return result, err
 	}
 	if result.stat.Mode != unix.S_IFREG|mode || result.stat.Size < 0 || result.stat.Size > int64(maximum) {
 		return result, ErrOwnership
@@ -252,6 +241,21 @@ func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode ui
 		return result, ErrOwnership
 	}
 	return result, nil
+}
+
+func readPublicationLink(fd int, mode uint32) (string, error) {
+	if mode&unix.S_IFMT != unix.S_IFLNK {
+		return "", ErrOwnership
+	}
+	buf := make([]byte, 4096)
+	n, err := unix.Readlinkat(fd, "", buf)
+	if err != nil {
+		return "", fmt.Errorf("read publication symlink target: %w", err)
+	}
+	if n == len(buf) {
+		return "", ErrLimit
+	}
+	return string(buf[:n]), nil
 }
 
 func (p *Publisher) exists(dir *os.File, name string) (bool, error) {

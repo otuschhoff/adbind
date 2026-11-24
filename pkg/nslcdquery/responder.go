@@ -162,6 +162,10 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	if reply == nil {
 		return queryErr
 	}
+	return r.writeReply(requestCtx, conn, reply)
+}
+
+func (r *Responder) writeReply(requestCtx context.Context, conn net.Conn, reply []byte) error {
 	deadline := time.Now().Add(r.limits.IOTimeout)
 	if requestDeadline, ok := requestCtx.Deadline(); ok && requestDeadline.Before(deadline) {
 		deadline = requestDeadline
@@ -203,6 +207,21 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.NSLCDRequest)
 	if !known || !r.enabled(command) {
 		return nil, queryError(identityquery.Unsupported, "nslcd action is not enabled for public queries")
 	}
+	body, absence, err := r.borrowProjection(ctx, command, request)
+	if err != nil {
+		return nil, err
+	}
+	if absence != nil {
+		body = nil
+	}
+	reply, encodeErr := encodeReply(request.Action, body)
+	if encodeErr != nil {
+		return nil, encodeErr
+	}
+	return reply, absence
+}
+
+func (r *Responder) borrowProjection(ctx context.Context, command string, request *protocol.NSLCDRequest) ([]byte, error, error) {
 	var body []byte
 	var absence error
 	called := false
@@ -212,20 +231,15 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.NSLCDRequest)
 			return queryError(identityquery.Unavailable, "nslcd generation unavailable")
 		}
 		var err error
-		switch {
-		case strings.HasSuffix(command, "_ALL"):
-			body, err = r.enumerate(ctx, service, command)
-			if identityquery.CodeOf(err) == identityquery.NotFound {
-				err = &identityquery.Error{Code: identityquery.Unavailable, Cause: err}
-			}
-		case strings.HasPrefix(command, "PASSWD_") || strings.HasPrefix(command, "GROUP_"):
+		posixLookup := strings.HasPrefix(command, "PASSWD_") || strings.HasPrefix(command, "GROUP_")
+		if posixLookup && !strings.HasSuffix(command, "_ALL") {
 			err = service.Atomic(ctx, func(ctx context.Context) error {
 				var projectionErr error
 				body, projectionErr = posix(ctx, service, command, request)
 				return projectionErr
 			})
-		default:
-			body, err = database(ctx, service, command, request)
+		} else {
+			body, err = r.projectDatabase(ctx, service, command, request)
 		}
 		if fenceErr := service.CheckCurrent(ctx); fenceErr != nil {
 			return fmt.Errorf("check nslcd query generation: %w", fenceErr)
@@ -238,30 +252,46 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.NSLCDRequest)
 		}
 		return err
 	})
-	if !called && err == nil {
-		err = queryError(identityquery.Unavailable, "nslcd generation provider did not invoke query")
+	if borrowErr := checkBorrowResult(ctx, called, err); borrowErr != nil {
+		return nil, nil, borrowErr
 	}
+	return body, absence, nil
+}
+
+func checkBorrowResult(ctx context.Context, called bool, err error) error {
 	if canceled := ctx.Err(); canceled != nil {
-		return nil, fmt.Errorf("nslcd generation borrow canceled: %w", canceled)
+		return fmt.Errorf("nslcd generation borrow canceled: %w", canceled)
 	}
-	if err != nil {
-		if identityquery.CodeOf(err) == identityquery.NotFound {
-			err = &identityquery.Error{Code: identityquery.Unavailable, Cause: err}
-		}
-		return nil, err
+	if !called && err == nil {
+		return queryError(identityquery.Unavailable, "nslcd generation provider did not invoke query")
 	}
-	if absence != nil {
-		body = nil
+	if err != nil && identityquery.CodeOf(err) == identityquery.NotFound {
+		return &identityquery.Error{Code: identityquery.Unavailable, Cause: err}
 	}
+	return err
+}
+
+func encodeReply(action uint32, body []byte) ([]byte, error) {
 	var e encoder
 	e.word(protocol.NSLCDVersion)
-	e.word(request.Action)
+	e.word(action)
 	e.append(body)
 	e.word(protocol.NSLCDResultEnd)
 	if e.err != nil {
 		return nil, e.err
 	}
-	return e.body, absence
+	return e.body, nil
+}
+
+func (r *Responder) projectDatabase(ctx context.Context, service *identityquery.Service, command string, request *protocol.NSLCDRequest) ([]byte, error) {
+	if !strings.HasSuffix(command, "_ALL") {
+		return database(ctx, service, command, request)
+	}
+	body, err := r.enumerate(ctx, service, command)
+	if identityquery.CodeOf(err) == identityquery.NotFound {
+		err = &identityquery.Error{Code: identityquery.Unavailable, Cause: err}
+	}
+	return body, err
 }
 
 type encoder struct {

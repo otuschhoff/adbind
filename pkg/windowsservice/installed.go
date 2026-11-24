@@ -41,29 +41,17 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 	if cfg == nil || cfg.Profile() != config.WindowsProxyProfile || opts.Generation == 0 || opts.ServiceSID == "" {
 		return nil, errors.New("installed proxy requires a managed Windows identity and generation")
 	}
-	return prepareProxy(ctx, cfg, opts, nil)
+	engine, err := prepareProxy(ctx, cfg, opts, nil)
+	if err != nil {
+		return nil, err
+	}
+	return engine, nil
 }
 
-func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions, reload reconfigure.Source) (_ Engine, err error) {
-	if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
-		return nil, fmt.Errorf("check installed credential backend: %w", credentialBackendErr)
-	}
-	if validatePlanErr := cfg.ValidatePlan(); validatePlanErr != nil {
-		return nil, fmt.Errorf("validate installed proxy plan: %w", validatePlanErr)
-	}
-	settings, err := cfg.EffectiveWindowsSettings()
+func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions, reload reconfigure.Source) (_ *generationEngine, err error) {
+	cfg, settings, err := installedProxyConfig(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("resolve installed proxy settings: %w", err)
-	}
-	if cfg.LDAPTrust() == nil {
-		trust, createTrustErr := ldaptransport.NewTrust(ldaptransport.Policy{
-			Protection: settings.LDAPProxy.Protection,
-			CAFile:     cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation,
-		})
-		if createTrustErr != nil {
-			return nil, fmt.Errorf("initialize installed LDAP trust: %w", createTrustErr)
-		}
-		cfg = cfg.WithLDAPTrust(trust)
+		return nil, err
 	}
 	loggerOptions := installedLoggingOptions(ctx, opts.Generation)
 	loggerOptions.DisableConsole = opts.ServiceSID != ""
@@ -111,30 +99,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if source == nil {
 		source = func(context.Context) (reconfigure.Snapshot, error) { return initial, nil }
 	}
-	first := true
-	var manager *reconfigure.Manager
-	manager = reconfigure.NewProxy(func(ctx context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
-		if first {
-			if validateReloadErr := cfg.ValidateReload(candidate); validateReloadErr != nil {
-				return reconfigure.Candidate{}, fmt.Errorf("validate installed proxy reload: %w", validateReloadErr)
-			}
-		}
-		verify := opts.VerifyCredentials || !first
-		prepared, prepareGenerationErr := prepareProxyGeneration(ctx, candidate, opts.StateDirectory, verify)
-		if prepareGenerationErr == nil {
-			first = false
-			if opts.ServiceSID == "" {
-				revision := manager.Status().Generation + 1
-				prepared.Commit = func(ctx context.Context) error {
-					if contextErr := ctx.Err(); contextErr != nil {
-						return fmt.Errorf("before publishing logging generation: %w", contextErr)
-					}
-					return logger.SetGeneration(revision)
-				}
-			}
-		}
-		return prepared, prepareGenerationErr
-	})
+	manager := newInstalledProxyManager(cfg, opts, logger)
 	defer func() {
 		if err != nil {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -145,8 +110,71 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if reloadErr := manager.Reload(ctx, source, false); reloadErr != nil {
 		return nil, fmt.Errorf("load initial installed proxy generation: %w", reloadErr)
 	}
+	proxy, err := startInstalledListeners(ctx, cfg, opts.StateDirectory, manager, logger)
+	if err != nil {
+		return nil, err
+	}
+	engine := newGenerationEngine(proxy, logger, manager, opts, restore)
+	engine.watch(reload)
+	return engine, nil
+}
+
+func installedProxyConfig(cfg *config.Config) (*config.Config, config.WindowsSettings, error) {
+	if err := cfg.RequireCredentialBackend(); err != nil {
+		return nil, config.WindowsSettings{}, fmt.Errorf("check installed credential backend: %w", err)
+	}
+	if err := cfg.ValidatePlan(); err != nil {
+		return nil, config.WindowsSettings{}, fmt.Errorf("validate installed proxy plan: %w", err)
+	}
+	settings, err := cfg.EffectiveWindowsSettings()
+	if err != nil {
+		return nil, config.WindowsSettings{}, fmt.Errorf("resolve installed proxy settings: %w", err)
+	}
+	if cfg.LDAPTrust() != nil {
+		return cfg, settings, nil
+	}
+	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{
+		Protection: settings.LDAPProxy.Protection,
+		CAFile:     cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation,
+	})
+	if err != nil {
+		return nil, config.WindowsSettings{}, fmt.Errorf("initialize installed LDAP trust: %w", err)
+	}
+	return cfg.WithLDAPTrust(trust), settings, nil
+}
+
+func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger *logging.Logger) *reconfigure.Manager {
+	first := true
+	var manager *reconfigure.Manager
+	manager = reconfigure.NewProxy(func(ctx context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
+		if first {
+			if validateReloadErr := cfg.ValidateReload(candidate); validateReloadErr != nil {
+				return reconfigure.Candidate{}, fmt.Errorf("validate installed proxy reload: %w", validateReloadErr)
+			}
+		}
+		verify := opts.VerifyCredentials || !first
+		prepared, prepareGenerationErr := prepareProxyGeneration(ctx, candidate, opts.StateDirectory, verify)
+		if prepareGenerationErr != nil {
+			return prepared, prepareGenerationErr
+		}
+		first = false
+		if opts.ServiceSID == "" {
+			revision := manager.Status().Generation + 1
+			prepared.Commit = func(ctx context.Context) error {
+				if contextErr := ctx.Err(); contextErr != nil {
+					return fmt.Errorf("before publishing logging generation: %w", contextErr)
+				}
+				return logger.SetGeneration(revision)
+			}
+		}
+		return prepared, nil
+	})
+	return manager
+}
+
+func startInstalledListeners(ctx context.Context, cfg *config.Config, stateDir string, manager *reconfigure.Manager, logger *logging.Logger) (*proxylisteners.Service, error) {
 	forwarders := proxylisteners.Forwarders{
-		LDAPStateDirectory: filepath.Join(opts.StateDirectory, "ldap"),
+		LDAPStateDirectory: filepath.Join(stateDir, "ldap"),
 		DNS:                manager.ForwardDNS, Kerberos: manager.ForwardKRB, ServeLDAP: manager.ServeLDAP,
 		LDAPMetrics: func() *proxylisteners.LDAPMetrics {
 			var metrics *proxylisteners.LDAPMetrics
@@ -175,9 +203,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if err != nil {
 		return nil, fmt.Errorf("start installed proxy listeners: %w", err)
 	}
-	engine := newGenerationEngine(proxy, logger, manager, opts, restore)
-	engine.watch(reload)
-	return engine, nil
+	return proxy, nil
 }
 
 func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirectory string, verify bool) (_ reconfigure.Candidate, err error) {

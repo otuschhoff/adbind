@@ -331,6 +331,10 @@ func (h *qualificationHandler) Execute(_ []string, requests <-chan svc.ChangeReq
 				updates <- current
 			case svc.Interrogate:
 				updates <- current
+			case svc.Pause, svc.Continue, svc.ParamChange, svc.NetBindAdd, svc.NetBindRemove,
+				svc.NetBindEnable, svc.NetBindDisable, svc.DeviceEvent, svc.HardwareProfileChange,
+				svc.PowerEvent, svc.SessionChange, svc.PreShutdown:
+				// The qualification service only handles stop, shutdown, and interrogation.
 			}
 		case <-tick.C:
 			if ctx.Err() != nil {
@@ -372,6 +376,27 @@ func TestW19SCMProcess(t *testing.T) {
 	handler := &qualificationHandler{domain: opts.Domain, name: opts.ServiceName, data: *qualificationData, dcs: dcs}
 	if err := svc.Run(opts.ServiceName, handler); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func waitForQualificationServiceDeletion(t *testing.T, manager *mgr.Mgr, name string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		check, err := manager.OpenService(name)
+		if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+			return
+		}
+		if check != nil {
+			if closeErr := check.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		}
+		if (err != nil && !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE)) || time.Now().After(deadline) {
+			t.Error("SCM deletion not confirmed", name, err)
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 
@@ -622,23 +647,7 @@ func TestW19NativeMachineQualification(t *testing.T) {
 			t.Error(closeServiceErr)
 		}
 		if safeImageCleanup {
-			deadline := time.Now().Add(5 * time.Second)
-			for {
-				check, openServiceErr := manager.OpenService(name)
-				if errors.Is(openServiceErr, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-					break
-				}
-				if check != nil {
-					if closeCheckErr := check.Close(); closeCheckErr != nil {
-						t.Error(closeCheckErr)
-					}
-				}
-				if (openServiceErr != nil && !errors.Is(openServiceErr, windows.ERROR_SERVICE_MARKED_FOR_DELETE)) || time.Now().After(deadline) {
-					t.Error("SCM deletion not confirmed", name, openServiceErr)
-					break
-				}
-				time.Sleep(25 * time.Millisecond)
-			}
+			waitForQualificationServiceDeletion(t, manager, name)
 		}
 		t.Log("qualification evidence retained", filepath.Join(root, "data", "report.json"))
 	})

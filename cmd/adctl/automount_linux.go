@@ -39,63 +39,77 @@ type automountCommandDependencies struct {
 
 func newAutomountCommand(deps automountCommandDependencies) *cobra.Command {
 	parent := &cobra.Command{Use: "automount", Short: "Plan or remove adbind-owned systemd automount units"}
-	for _, operation := range []string{"plan", "cleanup"} {
-		var path string
-		cmd := &cobra.Command{
-			Use: operation, Args: cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				if !deps.root() {
-					return errors.New("automount administration requires root")
-				}
-				absolute, err := filepath.Abs(path)
-				if err != nil {
-					return fmt.Errorf("resolve automount configuration path: %w", err)
-				}
-				body, err := netutil.ReadRegularFile(absolute, 1<<20)
-				if err != nil {
-					return fmt.Errorf("read automount configuration: %w", err)
-				}
-				defer clear(body)
-				if operation == "cleanup" {
-					cfg, parseErr := config.ParseOfflineConfigPlan(body)
-					if parseErr != nil {
-						return fmt.Errorf("parse offline automount configuration: %w", parseErr)
-					}
-					if cfg.Profile() != config.LinuxWinbindProfile {
-						return config.ErrRuntimeUnsupported
-					}
-					result, depsCleanupErr := deps.cleanup(cmd.Context())
-					if depsCleanupErr != nil {
-						return depsCleanupErr
-					}
-					// Do not export private manifest data or raw effective properties.
-					return json.NewEncoder(cmd.OutOrStdout()).Encode(struct {
-						State   string `json:"state"`
-						Removed int    `json:"removed_units"`
-						Reloads uint64 `json:"reloads"`
-					}{result.State, result.ChangedUnits, result.Reloads})
-				}
-				cfg, err := config.ParseRuntimeConfigPlan(body)
-				if err != nil {
-					return fmt.Errorf("parse automount runtime configuration: %w", err)
-				}
-				if !cfg.AutomountSyncEnabled() {
-					return errors.New("automount plan requires automount_sync.enabled: true")
-				}
-				result, err := deps.plan(cmd.Context(), cfg, absolute)
-				if err != nil {
-					return err
+	parent.AddCommand(
+		newAutomountSubcommand(deps, "plan", "Read live AD and inspect local state without modifying units or the manager"),
+		newAutomountSubcommand(deps, "cleanup", "Remove only manifest-owned inactive units; stop the daemon first"),
+	)
+	return parent
+}
+
+func newAutomountSubcommand(deps automountCommandDependencies, operation, description string) *cobra.Command {
+	var path string
+	cmd := &cobra.Command{
+		Use: operation, Short: description, Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !deps.root() {
+				return errors.New("automount administration requires root")
+			}
+			absolute, err := filepath.Abs(path)
+			if err != nil {
+				return fmt.Errorf("resolve automount configuration path: %w", err)
+			}
+			body, err := netutil.ReadRegularFile(absolute, 1<<20)
+			if err != nil {
+				return fmt.Errorf("read automount configuration: %w", err)
+			}
+			defer clear(body)
+			if operation == "cleanup" {
+				result, cleanupErr := runAutomountCleanup(cmd.Context(), deps, body)
+				if cleanupErr != nil {
+					return cleanupErr
 				}
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
-			},
-		}
-		if operation == "plan" {
-			cmd.Short = "Read live AD and inspect local state without modifying units or the manager"
-		} else {
-			cmd.Short = "Remove only manifest-owned inactive units; stop the daemon first"
-		}
-		cmd.Flags().StringVar(&path, "config", "config.yaml", "Path to adbind configuration")
-		parent.AddCommand(cmd)
+			}
+			result, planErr := runAutomountPlan(cmd.Context(), deps, absolute, body)
+			if planErr != nil {
+				return planErr
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
+		},
 	}
-	return parent
+	cmd.Flags().StringVar(&path, "config", "config.yaml", "Path to adbind configuration")
+	return cmd
+}
+
+// Keep private manifest data and raw effective properties out of CLI output.
+type automountCleanupOutput struct {
+	State   string `json:"state"`
+	Removed int    `json:"removed_units"`
+	Reloads uint64 `json:"reloads"`
+}
+
+func runAutomountCleanup(ctx context.Context, deps automountCommandDependencies, body []byte) (automountCleanupOutput, error) {
+	cfg, err := config.ParseOfflineConfigPlan(body)
+	if err != nil {
+		return automountCleanupOutput{}, fmt.Errorf("parse offline automount configuration: %w", err)
+	}
+	if cfg.Profile() != config.LinuxWinbindProfile {
+		return automountCleanupOutput{}, config.ErrRuntimeUnsupported
+	}
+	result, err := deps.cleanup(ctx)
+	if err != nil {
+		return automountCleanupOutput{}, err
+	}
+	return automountCleanupOutput{State: result.State, Removed: result.ChangedUnits, Reloads: result.Reloads}, nil
+}
+
+func runAutomountPlan(ctx context.Context, deps automountCommandDependencies, path string, body []byte) (automount.LivePlanResult, error) {
+	cfg, err := config.ParseRuntimeConfigPlan(body)
+	if err != nil {
+		return automount.LivePlanResult{}, fmt.Errorf("parse automount runtime configuration: %w", err)
+	}
+	if !cfg.AutomountSyncEnabled() {
+		return automount.LivePlanResult{}, errors.New("automount plan requires automount_sync.enabled: true")
+	}
+	return deps.plan(ctx, cfg, path)
 }

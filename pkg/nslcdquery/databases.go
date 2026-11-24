@@ -3,6 +3,7 @@ package nslcdquery
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/netip"
 	"strings"
 
@@ -97,7 +98,11 @@ func database(ctx context.Context, service *identityquery.Service, command strin
 		}
 		return appendService(record)
 	case "SERVICE_BYNUMBER":
-		record, err := service.ServiceByPort(ctx, uint16(request.ID), request.Protocol)
+		port := request.ID
+		if port > math.MaxUint16 {
+			return nil, queryError(identityquery.InvalidRequest, "nslcd service port exceeds uint16")
+		}
+		record, err := service.ServiceByPort(ctx, uint16(port), request.Protocol)
 		if err != nil {
 			return nil, fmt.Errorf("look up service by port: %w", err)
 		}

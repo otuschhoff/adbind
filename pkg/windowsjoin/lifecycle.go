@@ -437,11 +437,9 @@ func (l Lifecycle) Resume(parent context.Context, p Plan, id string) (Result, er
 	r, candidate, err := l.Store.Load(ctx, id)
 	defer clear(candidate)
 	fail := func(cause error) (Result, error) {
-		return result(r, "recovery_required"), &Failure{Stage: r.Stage, RecoveryRequired: true, cause: cause}
+		return recoveryFailure(r, cause)
 	}
-	if err != nil || validateRecord(r) != nil || r.OperationID != id || r.Plan.Domain != p.Domain ||
-		r.Plan.Server != p.Server || (r.Stage != CandidateValidated && r.Stage != Publishing &&
-		r.Stage != Published && r.Stage != RecoveryRequired) {
+	if err != nil || !validRecoveryRecord(r, p, id) {
 		return fail(errors.Join(err, errors.New("recovery evidence/stage cannot be proven")))
 	}
 	digest := sha256.Sum256(candidate)
@@ -458,7 +456,7 @@ func (l Lifecycle) Resume(parent context.Context, p Plan, id string) (Result, er
 		return fail(errors.Join(err, errors.New("remote version changed during recovery validation")))
 	}
 	var previous *Record
-	if r.Generation > 1 || r.Stage == Published || r.Stage == Publishing || r.Stage == RecoveryRequired {
+	if requiresRecoveryOwnership(r) {
 		prior, err := l.Store.Ownership(ctx)
 		switch {
 		case errors.Is(err, os.ErrNotExist) && r.Generation <= 1 && r.Stage != Published:
@@ -471,18 +469,36 @@ func (l Lifecycle) Resume(parent context.Context, p Plan, id string) (Result, er
 			previous = &prior
 		}
 	}
+	return l.publishRecoveredCandidate(ctx, r, candidate, previous)
+}
+
+func (l Lifecycle) publishRecoveredCandidate(ctx context.Context, r Record, candidate []byte, previous *Record) (Result, error) {
 	r.Stage = Publishing
 	if err := l.Store.Save(ctx, r); err != nil {
-		return fail(err)
+		return recoveryFailure(r, err)
 	}
 	if err := l.Store.Publish(ctx, r, candidate, previous); err != nil {
-		return fail(err)
+		return recoveryFailure(r, err)
 	}
 	r.Stage = Published
 	if err := l.Store.Save(ctx, r); err != nil {
-		return fail(err)
+		return recoveryFailure(r, err)
 	}
 	return result(r, "published"), nil
+}
+
+func recoveryFailure(r Record, cause error) (Result, error) {
+	return result(r, "recovery_required"), &Failure{Stage: r.Stage, RecoveryRequired: true, cause: cause}
+}
+
+func validRecoveryRecord(r Record, p Plan, id string) bool {
+	return validateRecord(r) == nil && r.OperationID == id && r.Plan.Domain == p.Domain &&
+		r.Plan.Server == p.Server && (r.Stage == CandidateValidated || r.Stage == Publishing ||
+		r.Stage == Published || r.Stage == RecoveryRequired)
+}
+
+func requiresRecoveryOwnership(r Record) bool {
+	return r.Generation > 1 || r.Stage == Published || r.Stage == Publishing || r.Stage == RecoveryRequired
 }
 
 func (l Lifecycle) proveRecoveryIdentity(ctx context.Context, r Record, candidate []byte) (Identity, error) {

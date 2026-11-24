@@ -3,7 +3,6 @@
 package main
 
 import (
-	"reflect"
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/config"
@@ -35,7 +34,7 @@ ldap_proxy: {machine_protection: gss_seal}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(base, before) || proxy.Server != path || proxy.KerberosPrincipal != base.KerberosPrincipal ||
+	if base != before || proxy.Server != path || proxy.KerberosPrincipal != base.KerberosPrincipal ||
 		proxy.KerberosKeytab != base.KerberosKeytab || proxy.UseTLS || !proxy.Isolated || !proxy.ProxySearch ||
 		proxy.Protection != "gss_seal" || proxy.Trust.Policy().Protection != "gss_seal" ||
 		proxy.Trust.Fingerprint() != cfg.LDAPTrust().Fingerprint() || cfg.LDAP.Protection != "tls" || !cfg.LDAP.UseTLS {

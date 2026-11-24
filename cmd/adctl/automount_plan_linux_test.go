@@ -16,9 +16,6 @@ import (
 
 func TestAutomountPlanUsesLiveBoundaryAndStructuredOutput(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Chmod(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(root, "config.yaml")
 	body := "domain: {dns_domain: example.test}\n" +
 		"kerberos: {keytab: '" + filepath.Join(root, "absent.keytab") + "', principal: MACHINE$@EXAMPLE.TEST}\n" +

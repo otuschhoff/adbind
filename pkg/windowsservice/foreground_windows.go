@@ -72,8 +72,37 @@ func RunProxyForeground(ctx context.Context, source reconfigure.Source, opts Ins
 	if source == nil || opts.ServiceSID != "" || opts.Generation != 0 {
 		return errors.New("foreground proxy requires its own source, without a managed SID/generation")
 	}
-	input := source
-	source = func(ctx context.Context) (reconfigure.Snapshot, error) {
+	source = checkForegroundSource(source, opts)
+	snapshot, err := source(ctx)
+	if err != nil {
+		return err
+	}
+
+	if snapshot.Config == nil {
+		return errors.New("foreground source returned no configuration")
+	}
+	if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
+		return fmt.Errorf("check foreground proxy runtime support: %w", err)
+	}
+	if err := snapshot.Config.Validate(); err != nil {
+		return fmt.Errorf("validate foreground proxy configuration: %w", err)
+	}
+	opts.Generation = 1
+	return RunForeground(ctx, Options{
+		Name: opts.Name, StateDirectory: opts.StateDirectory,
+		StartTimeout: 30 * time.Second, ShutdownTimeout: snapshot.Config.ServiceLimits.WithDefaults().ShutdownTimeout,
+	},
+		func(ctx context.Context) (Engine, error) {
+			engine, err := prepareProxy(ctx, snapshot.Config, opts, source)
+			if err != nil {
+				return nil, err
+			}
+			return engine, nil
+		})
+}
+
+func checkForegroundSource(input reconfigure.Source, opts InstalledOptions) reconfigure.Source {
+	return func(ctx context.Context) (reconfigure.Snapshot, error) {
 		snapshot, err := input(ctx)
 		if err != nil {
 			return reconfigure.Snapshot{}, err
@@ -90,25 +119,4 @@ func RunProxyForeground(ctx context.Context, source reconfigure.Source, opts Ins
 		}
 		return snapshot, nil
 	}
-	snapshot, err := source(ctx)
-	if err != nil {
-		return err
-	}
-	if snapshot.Config == nil {
-		return errors.New("foreground source returned no configuration")
-	}
-	if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
-		return fmt.Errorf("check foreground proxy runtime support: %w", err)
-	}
-	if err := snapshot.Config.Validate(); err != nil {
-		return fmt.Errorf("validate foreground proxy configuration: %w", err)
-	}
-	opts.Generation = 1
-	return RunForeground(ctx, Options{
-		Name: opts.Name, StateDirectory: opts.StateDirectory,
-		StartTimeout: 30 * time.Second, ShutdownTimeout: snapshot.Config.ServiceLimits.WithDefaults().ShutdownTimeout,
-	},
-		func(ctx context.Context) (Engine, error) {
-			return prepareProxy(ctx, snapshot.Config, opts, source)
-		})
 }

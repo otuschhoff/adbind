@@ -202,20 +202,9 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 			return
 		}
 
-		// Parse request
-		req, err := protocol.ParseRequest(requestData)
-		if err != nil {
-			logging.Infof("Error parsing request: %v", err)
+		req, requestOnWire := parseSocketRequest(conn, reader, requestData)
+		if req == nil {
 			return
-		}
-
-		requestOnWire := append([]byte(nil), requestData...)
-		if req.ExtraLen == 0 {
-			if sideband := readRequestSideband(conn, reader, req.Cmd); len(sideband) > 0 && len(sideband) <= maxSidebandBytes {
-				req.ExtraData = sideband
-				req.ExtraLen = uint32(len(sideband))
-				requestOnWire = append(requestOnWire, sideband...)
-			}
 		}
 		if err := recorder.RecordRequest(responseCounter, req, requestOnWire); err != nil {
 			logging.Infof("Socket recorder write request failed, disabling recorder: %v", err)
@@ -227,6 +216,30 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 			return
 		}
 	}
+}
+
+func appendRequestSideband(conn net.Conn, reader *bufio.Reader, req *protocol.WinbinddRequest, requestOnWire []byte) []byte {
+	sideband := readRequestSideband(conn, reader, req.Cmd)
+	size := len(sideband)
+	if size == 0 || size > maxSidebandBytes {
+		return requestOnWire
+	}
+	req.ExtraData = sideband
+	req.ExtraLen = uint32(size)
+	return append(requestOnWire, sideband...)
+}
+
+func parseSocketRequest(conn net.Conn, reader *bufio.Reader, data []byte) (*protocol.WinbinddRequest, []byte) {
+	req, err := protocol.ParseRequest(data)
+	if err != nil {
+		logging.Infof("Error parsing request: %v", err)
+		return nil, nil
+	}
+	wire := append([]byte(nil), data...)
+	if req.ExtraLen == 0 {
+		wire = appendRequestSideband(conn, reader, req, wire)
+	}
+	return req, wire
 }
 
 func (s *Server) startSocketRecording(conn net.Conn) *socketConversationRecorder {

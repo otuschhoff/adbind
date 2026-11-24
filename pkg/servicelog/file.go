@@ -184,6 +184,10 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 	if exact >= 0 && old.bytes == 0 {
 		matched = exact
 	}
+	return scanMember(ctx, file, c, previous, f, initial, history, exact, matched, compressed)
+}
+
+func scanMember(ctx context.Context, file *os.File, c cursor, previous []cursor, f filter, initial bool, history *tail, exact, matched int, compressed bool) (_ cursor, _ int, _ []selected, err error) {
 	var r io.Reader = file
 	if compressed {
 		gz, gzipErr := gzip.NewReader(file)
@@ -194,62 +198,9 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 		r = gz
 	}
 	reader := bufio.NewReaderSize(contextReader{ctx, io.LimitReader(r, MaxFileBytes+1)}, logging.MaxEventBytes)
-	hash := sha256.New()
-	var pending []selected
-	pendingBytes := 0
-	for {
-		line, readErr := reader.ReadSlice('\n')
-		if errors.Is(readErr, io.EOF) {
-			if len(line) > 0 && (m.isArchive() || !f.opts.Follow) {
-				return c, matched, nil, fmt.Errorf("%w: incomplete final record", ErrCorrupt)
-			}
-			break
-		}
-		if readErr != nil {
-			return c, matched, nil, logRecordReadError(readErr)
-		}
-		c.bytes += int64(len(line))
-		if c.bytes > MaxFileBytes {
-			return c, matched, nil, ErrLimit
-		}
-		_, _ = hash.Write(line)
-		copy(c.digest[:], hash.Sum(nil))
-		e, decodeErr := decode(line)
-		if decodeErr != nil {
-			return c, matched, nil, decodeErr
-		}
-		size := eventBytes(e)
-		if initial {
-			if f.match(e) {
-				if historyErr := history.add(e, size); historyErr != nil {
-					return c, matched, nil, historyErr
-				}
-			}
-			continue
-		}
-		if matched < 0 {
-			matched, err = matchPriorPrefix(c, previous, exact)
-			if err != nil {
-				return c, matched, nil, err
-			}
-			if matched >= 0 {
-				pending, pendingBytes = nil, 0
-				continue
-			}
-		}
-		if len(previous) > 0 && matched < 0 {
-			continue
-		}
-		if f.match(e) {
-			if pendingBytes+size > MaxTailBytes {
-				return c, matched, nil, fmt.Errorf("%w: follow backlog exceeds 8MiB", ErrLimit)
-			}
-			pending = append(pending, selected{e, size})
-			pendingBytes += size
-		}
-	}
-	if c.bytes == 0 {
-		copy(c.digest[:], hash.Sum(nil))
+	c, matched, pending, err := scanRecords(reader, c, previous, f, initial, history, exact, matched)
+	if err != nil {
+		return c, matched, nil, err
 	}
 	if exact >= 0 && matched < 0 {
 		return c, matched, nil, fmt.Errorf("%w: file truncated or rewritten", ErrGap)
@@ -257,12 +208,86 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 	if !initial && matched < 0 && len(previous) > 0 {
 		// Determine transfer provenance before buffering. A compressed prior
 		// active file can exceed the tail cap without adding any new records.
-		_, _, pending, err = scan(ctx, m, nil, f, false, history)
+		_, _, pending, err = scan(ctx, c.member, nil, f, false, history)
 		if err != nil {
 			return c, matched, nil, err
 		}
 	}
 	return c, matched, pending, nil
+}
+
+func scanRecords(reader *bufio.Reader, c cursor, previous []cursor, f filter, initial bool, history *tail, exact, matched int) (cursor, int, []selected, error) {
+	hash := sha256.New()
+	state := recordScan{matched: matched}
+	for {
+		line, readErr := reader.ReadSlice('\n')
+		if errors.Is(readErr, io.EOF) && (len(line) == 0 || !c.isArchive() && f.opts.Follow) {
+			break
+		}
+		if readErr != nil {
+			return c, state.matched, nil, scanReadError(readErr)
+		}
+		c.bytes += int64(len(line))
+		if c.bytes > MaxFileBytes {
+			return c, state.matched, nil, ErrLimit
+		}
+		_, _ = hash.Write(line)
+		copy(c.digest[:], hash.Sum(nil))
+		e, decodeErr := decode(line)
+		if decodeErr != nil {
+			return c, state.matched, nil, decodeErr
+		}
+		size := eventBytes(e)
+		if err := state.accept(c, previous, exact, f, initial, history, selected{e, size}); err != nil {
+			return c, state.matched, nil, err
+		}
+	}
+	if c.bytes == 0 {
+		copy(c.digest[:], hash.Sum(nil))
+	}
+	return c, state.matched, state.pending, nil
+}
+
+func scanReadError(err error) error {
+	if errors.Is(err, io.EOF) {
+		return fmt.Errorf("%w: incomplete final record", ErrCorrupt)
+	}
+	return logRecordReadError(err)
+}
+
+type recordScan struct {
+	matched      int
+	pending      []selected
+	pendingBytes int
+}
+
+func (s *recordScan) accept(c cursor, previous []cursor, exact int, f filter, initial bool, history *tail, record selected) error {
+	if initial {
+		if f.match(record.event) {
+			return history.add(record.event, record.bytes)
+		}
+		return nil
+	}
+	if s.matched < 0 {
+		var err error
+		s.matched, err = matchPriorPrefix(c, previous, exact)
+		if err != nil {
+			return err
+		}
+		if s.matched >= 0 {
+			s.pending, s.pendingBytes = nil, 0
+			return nil
+		}
+	}
+	if len(previous) > 0 && s.matched < 0 || !f.match(record.event) {
+		return nil
+	}
+	if s.pendingBytes+record.bytes > MaxTailBytes {
+		return fmt.Errorf("%w: follow backlog exceeds 8MiB", ErrLimit)
+	}
+	s.pending = append(s.pending, record)
+	s.pendingBytes += record.bytes
+	return nil
 }
 
 func priorMember(m member, info os.FileInfo, previous []cursor, compressed bool) (int, cursor, bool) {

@@ -51,8 +51,8 @@ func TestLinuxLiveDirectoryReadOnly(t *testing.T) {
 			root := privateFixtureDirectory(t)
 			f := &linuxDirectoryFixture{
 				path: filepath.Join(root, "config.yaml"), state: filepath.Join(root, "state"),
-				url:     fmt.Sprintf("ldap://127.0.0.1:%d", availableFixturePort(t, "127.0.0.1")),
-				observe: fmt.Sprintf("127.0.0.1:%d", availableFixturePort(t, "127.0.0.1")),
+				url:     fmt.Sprintf("ldap://127.0.0.1:%d", availableLoopbackFixturePort(t)),
+				observe: fmt.Sprintf("127.0.0.1:%d", availableLoopbackFixturePort(t)),
 				http:    &http.Client{Timeout: time.Second},
 			}
 			_, port, err := net.SplitHostPort(strings.TrimPrefix(f.url, "ldap://"))

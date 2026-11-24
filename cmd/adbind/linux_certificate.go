@@ -31,33 +31,13 @@ func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bo
 	if incompatible != "" {
 		return fmt.Errorf("--%s cannot be combined with offline LDAP certificate management", incompatible)
 	}
-	path, err = filepath.Abs(path)
+	settings, err := loadCertificateListenerSettings(path)
 	if err != nil {
-		return fmt.Errorf("resolve certificate configuration path: %w", err)
-	}
-	body, err := netutil.ReadControlledFile(path, 1<<20)
-	if err != nil {
-		return fmt.Errorf("read certificate configuration: %w", err)
-	}
-	cfg, err := config.ParseOfflineConfigPlan(body)
-	clear(body)
-	if err != nil {
-		return fmt.Errorf("parse certificate configuration: %w", err)
-	}
-	settings, err := cfg.EffectiveLinuxSettings()
-	if err != nil {
-		return fmt.Errorf("resolve certificate listener settings: %w", err)
-	}
-	if !settings.Proxy.LDAP.Enabled {
-		return errors.New("LDAP certificate management requires an enabled Linux LDAP listener")
+		return err
 	}
 	if !renew {
-		target := settings.Proxy.LDAP.TLSCertificate
-		if target == "" {
-			target = filepath.Join(state, "ldap", "ldap-server.pem")
-		}
-		if _, lstatErr := os.Lstat(target); lstatErr != nil {
-			return fmt.Errorf("LDAP certificate does not exist; start the instance or explicitly renew its generated identity: %w", lstatErr)
+		if checkErr := checkExistingLDAPCertificate(state, settings.Proxy.LDAP.TLSCertificate); checkErr != nil {
+			return checkErr
 		}
 	}
 	lock, err := lockLinuxInstance(state)
@@ -65,6 +45,44 @@ func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bo
 		return err
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
+	return publishLDAPCertificate(cmd, state, settings, renew)
+}
+
+func loadCertificateListenerSettings(path string) (*config.LinuxSettings, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve certificate configuration path: %w", err)
+	}
+	body, err := netutil.ReadControlledFile(path, 1<<20)
+	if err != nil {
+		return nil, fmt.Errorf("read certificate configuration: %w", err)
+	}
+	cfg, err := config.ParseOfflineConfigPlan(body)
+	clear(body)
+	if err != nil {
+		return nil, fmt.Errorf("parse certificate configuration: %w", err)
+	}
+	settings, err := cfg.EffectiveLinuxSettings()
+	if err != nil {
+		return nil, fmt.Errorf("resolve certificate listener settings: %w", err)
+	}
+	if !settings.Proxy.LDAP.Enabled {
+		return nil, errors.New("LDAP certificate management requires an enabled Linux LDAP listener")
+	}
+	return &settings, nil
+}
+
+func checkExistingLDAPCertificate(state, target string) error {
+	if target == "" {
+		target = filepath.Join(state, "ldap", "ldap-server.pem")
+	}
+	if _, err := os.Lstat(target); err != nil {
+		return fmt.Errorf("LDAP certificate does not exist; start the instance or explicitly renew its generated identity: %w", err)
+	}
+	return nil
+}
+
+func publishLDAPCertificate(cmd *cobra.Command, state string, settings *config.LinuxSettings, renew bool) error {
 	opts := ldapcert.Options{
 		Directory:       filepath.Join(state, "ldap"),
 		CertificateFile: settings.Proxy.LDAP.TLSCertificate, KeyFile: settings.Proxy.LDAP.TLSPrivateKey, Renew: renew,

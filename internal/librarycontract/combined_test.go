@@ -162,6 +162,10 @@ func combinedDNSRepliesWithPolicy(t *testing.T, current func() combinedResolver,
 					}
 				case dnsmessage.TypeSOA:
 					response.Answers = append(response.Answers, dnsmessage.Resource{Header: header, Body: &dnsmessage.SOAResource{NS: dnsmessage.MustNewName("dc.example.test."), MBox: dnsmessage.MustNewName("hostmaster.example.test."), MinTTL: 30}})
+				case dnsmessage.TypeCNAME, dnsmessage.TypePTR, dnsmessage.TypeMX, dnsmessage.TypeTXT,
+					dnsmessage.TypeOPT, dnsmessage.TypeSVCB, dnsmessage.TypeHTTPS, dnsmessage.TypeWKS,
+					dnsmessage.TypeHINFO, dnsmessage.TypeMINFO, dnsmessage.TypeAXFR, dnsmessage.TypeALL:
+					fallthrough
 				default:
 					t.Error("unexpected DNS type", question.Type)
 					return

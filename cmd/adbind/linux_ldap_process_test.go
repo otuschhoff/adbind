@@ -247,76 +247,88 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 }
 
 func protectedFixtureResponse(request *ber.Packet, identity string) []byte {
-	switch request.Children[1].Tag {
-	case ldap.ApplicationBindRequest:
+	operation := request.Children[1].Tag
+	if operation == ldap.ApplicationBindRequest {
 		_, password, err := ldaptest.BindPassword(request)
 		if err != nil || string(password) != "fixture-valid" {
 			return ldaptest.Result(request, ldap.ApplicationBindResponse, ldap.LDAPResultInvalidCredentials)
 		}
 		return ldaptest.Result(request, ldap.ApplicationBindResponse, 0)
-	case ldap.ApplicationSearchRequest:
-		base, ok := request.Children[1].Children[0].Value.(string)
-		if !ok {
-			return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
-		}
-		filter, _ := ldap.DecompileFilter(request.Children[1].Children[6])
-		if filter == "(cn=delayed)" {
-			time.Sleep(200 * time.Millisecond)
-		}
-		if filter == "(cn=page-entry)" {
-			if len(request.Children) == 3 {
-				for _, packet := range request.Children[2].Children {
-					control, err := ldap.DecodeControl(packet)
-					page, ok := control.(*ldap.ControlPaging)
-					if err == nil && ok {
-						name, cookie := "One", []byte("fixture-page-two")
-						if len(page.Cookie) > 0 {
-							name, cookie = "Two", nil
-						}
-						response := ldap.NewControlPaging(1)
-						response.SetCookie(cookie)
-						return ldaptest.SearchWithControls(request, []ldap.Control{response},
-							ldap.NewEntry("cn="+name+",dc=example,dc=test", map[string][]string{"cn": {"page-entry"}}))
-					}
-				}
-			}
-			return ldaptest.Search(request,
-				ldap.NewEntry("cn=One,dc=example,dc=test", map[string][]string{"cn": {"page-entry"}}),
-				ldap.NewEntry("cn=Two,dc=example,dc=test", map[string][]string{"cn": {"page-entry"}}))
-		}
-		if filter == "(cn=range-entry)" || strings.EqualFold(base, "cn=Range,dc=example,dc=test") {
-			attribute, values := "member;range=0-0", []string{"cn=One,dc=example,dc=test"}
-			for _, field := range request.Children[1].Children[7].Children {
-				if field.Value == "member;range=1-*" {
-					attribute, values = "member;range=1-*", []string{"cn=Two,dc=example,dc=test"}
-				}
-			}
-			return ldaptest.Search(request, ldap.NewEntry("cn=Range,dc=example,dc=test", map[string][]string{attribute: values}))
-		}
-		switch {
-		case base == "":
-			return ldaptest.Search(request, ldap.NewEntry("", map[string][]string{
-				"highestCommittedUSN": {"1"}, "defaultNamingContext": {"dc=example,dc=test"},
-				"configurationNamingContext": {"cn=Configuration,dc=example,dc=test"},
-				"dsServiceName":              {"cn=NTDS Settings,cn=DC,cn=Configuration,dc=example,dc=test"},
-			}))
-		case strings.HasPrefix(strings.ToLower(base), "cn=ntds settings"):
-			return ldaptest.Search(request, ldap.NewEntry(base, map[string][]string{
-				"msDS-isRODC": {"FALSE"}, "objectGUID": {strings.Repeat("g", 16)},
-			}))
-		case strings.EqualFold(base, "cn=Alice,dc=example,dc=test") ||
-			strings.Contains(string(request.Bytes()), "objectSid"):
-			return ldaptest.Search(request, ldap.NewEntry("cn=Alice,dc=example,dc=test",
-				map[string][]string{"objectSid": {string([]byte{1, 1, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0})}}))
-		default:
-			value := "machine-only"
-			if identity != "machine" {
-				value = "user-only"
-			}
-			return ldaptest.Search(request, ldap.NewEntry("cn=Alice,dc=example,dc=test", map[string][]string{"cn": {value}}))
-		}
 	}
-	return nil
+	if operation != ldap.ApplicationSearchRequest {
+		return nil
+	}
+	return protectedFixtureSearch(request, identity)
+}
+
+func protectedFixtureSearch(request *ber.Packet, identity string) []byte {
+	base, ok := request.Children[1].Children[0].Value.(string)
+	if !ok {
+		return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+	}
+	filter, _ := ldap.DecompileFilter(request.Children[1].Children[6])
+	if filter == "(cn=delayed)" {
+		time.Sleep(200 * time.Millisecond)
+	}
+	if filter == "(cn=page-entry)" {
+		return protectedFixturePage(request)
+	}
+
+	if filter == "(cn=range-entry)" || strings.EqualFold(base, "cn=Range,dc=example,dc=test") {
+		attribute, values := "member;range=0-0", []string{"cn=One,dc=example,dc=test"}
+		for _, field := range request.Children[1].Children[7].Children {
+			if field.Value == "member;range=1-*" {
+				attribute, values = "member;range=1-*", []string{"cn=Two,dc=example,dc=test"}
+			}
+		}
+		return ldaptest.Search(request, ldap.NewEntry("cn=Range,dc=example,dc=test", map[string][]string{attribute: values}))
+	}
+	switch {
+	case base == "":
+		return ldaptest.Search(request, ldap.NewEntry("", map[string][]string{
+			"highestCommittedUSN": {"1"}, "defaultNamingContext": {"dc=example,dc=test"},
+			"configurationNamingContext": {"cn=Configuration,dc=example,dc=test"},
+			"dsServiceName":              {"cn=NTDS Settings,cn=DC,cn=Configuration,dc=example,dc=test"},
+		}))
+	case strings.HasPrefix(strings.ToLower(base), "cn=ntds settings"):
+		return ldaptest.Search(request, ldap.NewEntry(base, map[string][]string{
+			"msDS-isRODC": {"FALSE"}, "objectGUID": {strings.Repeat("g", 16)},
+		}))
+	case strings.EqualFold(base, "cn=Alice,dc=example,dc=test") ||
+		strings.Contains(string(request.Bytes()), "objectSid"):
+		return ldaptest.Search(request, ldap.NewEntry("cn=Alice,dc=example,dc=test",
+			map[string][]string{"objectSid": {string([]byte{1, 1, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0})}}))
+	default:
+		value := "machine-only"
+		if identity != "machine" {
+			value = "user-only"
+		}
+		return ldaptest.Search(request, ldap.NewEntry("cn=Alice,dc=example,dc=test", map[string][]string{"cn": {value}}))
+	}
+}
+
+func protectedFixturePage(request *ber.Packet) []byte {
+	entry := func(name string) *ldap.Entry {
+		return ldap.NewEntry("cn="+name+",dc=example,dc=test", map[string][]string{"cn": {"page-entry"}})
+	}
+	if len(request.Children) != 3 {
+		return ldaptest.Search(request, entry("One"), entry("Two"))
+	}
+	for _, packet := range request.Children[2].Children {
+		control, err := ldap.DecodeControl(packet)
+		page, ok := control.(*ldap.ControlPaging)
+		if err != nil || !ok {
+			continue
+		}
+		name, cookie := "One", []byte("fixture-page-two")
+		if len(page.Cookie) > 0 {
+			name, cookie = "Two", nil
+		}
+		response := ldap.NewControlPaging(1)
+		response.SetCookie(cookie)
+		return ldaptest.SearchWithControls(request, []ldap.Control{response}, entry(name))
+	}
+	return ldaptest.Search(request, entry("One"), entry("Two"))
 }
 
 func linuxExecutableMachineBoundary(t *testing.T, conn *ldap.Conn) {

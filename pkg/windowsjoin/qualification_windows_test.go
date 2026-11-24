@@ -105,15 +105,7 @@ func TestW20ManualLifecycle(t *testing.T) {
 		if openReportErr != nil {
 			t.Error("native report creation failed", openReportErr)
 		} else {
-			if n, writeReportErr := file.Write(encoded); writeReportErr != nil || n != len(encoded) {
-				t.Error("native report write failed", writeReportErr)
-			}
-			if syncReportErr := file.Sync(); syncReportErr != nil {
-				t.Error("native report flush failed", syncReportErr)
-			}
-			if closeReportErr := file.Close(); closeReportErr != nil {
-				t.Error("native report close failed", closeReportErr)
-			}
+			writeQualificationReport(t, file, encoded)
 		}
 		if closeDirectoryErr := dir.Close(); closeDirectoryErr != nil {
 			t.Error("native report anchor cleanup failed", closeDirectoryErr)
@@ -141,37 +133,8 @@ func TestW20ManualLifecycle(t *testing.T) {
 	a := options("ADBW20T01$")
 	var created Result
 	if *w20ContinueRetained {
-		store, openStoreErr := openDiskStore(a, false)
-		if openStoreErr != nil {
-			t.Fatal("retained publication directory unavailable", openStoreErr)
-		}
-		prior, readErr := store.Ownership(ctx)
-		closeErr := store.Close()
-		if readErr != nil || closeErr != nil || validateRecord(prior) != nil || prior.Stage != Published ||
-			prior.OperationID != "7f4db0e21351bde02b06b0bda444011c" ||
-			prior.Object.GUID != "aaaaaaaa-0000-4000-8000-000000000002" ||
-			prior.Object.SID != "S-1-5-21-647557796-3002075530-702996772-33603" ||
-			prior.Object.KVNO != 2 || prior.Plan.Keytab != a.Keytab || prior.Plan.OwnershipRecord != a.OwnershipRecord {
-			t.Fatal("exact retained published operation cannot be proven", readErr, closeErr)
-		}
-		b := options("ADBW20T02$")
-		p, validateOptionsErr := ValidateWindowsOptions(b)
-		if validateOptionsErr != nil {
-			t.Fatal(validateOptionsErr)
-		}
-		short, dns, hostNamesErr := hostNames(p.Domain)
-		if hostNamesErr != nil {
-			t.Fatal(hostNamesErr)
-		}
-		remote, connectErr := connectAuthority(ctx, p, "", short, dns, password)
-		if connectErr != nil {
-			t.Fatal(connectErr)
-		}
-		_, existing, preflightErr := remote.Preflight(ctx, p)
-		closeRemoteErr := remote.conn.Close()
-		if preflightErr != nil || closeRemoteErr != nil || existing != nil {
-			t.Fatal("account B must be absent before continuing; no mutation permitted", preflightErr, closeRemoteErr)
-		}
+		prior := requireRetainedPublication(ctx, t, a)
+		requireUnusedQualificationAccount(ctx, t, options("ADBW20T02$"), password)
 		created = result(prior, "published")
 		report.Cases = append(report.Cases, nativeCase{Name: "retained-published-account-a", Result: created})
 	} else {
@@ -229,6 +192,58 @@ func TestW20ManualLifecycle(t *testing.T) {
 		t.Fatal("resume changed remote identity/key version")
 	}
 	report.Complete = true
+}
+
+func writeQualificationReport(t *testing.T, file *os.File, encoded []byte) {
+	t.Helper()
+	if n, err := file.Write(encoded); err != nil || n != len(encoded) {
+		t.Error("native report write failed", err)
+	}
+	if err := file.Sync(); err != nil {
+		t.Error("native report flush failed", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Error("native report close failed", err)
+	}
+}
+
+func requireRetainedPublication(ctx context.Context, t *testing.T, a Options) Record {
+	t.Helper()
+	store, openStoreErr := openDiskStore(a, false)
+	if openStoreErr != nil {
+		t.Fatal("retained publication directory unavailable", openStoreErr)
+	}
+	prior, readErr := store.Ownership(ctx)
+	closeErr := store.Close()
+	if readErr != nil || closeErr != nil || validateRecord(prior) != nil || prior.Stage != Published ||
+		prior.OperationID != "7f4db0e21351bde02b06b0bda444011c" ||
+		prior.Object.GUID != "aaaaaaaa-0000-4000-8000-000000000002" ||
+		prior.Object.SID != "S-1-5-21-647557796-3002075530-702996772-33603" ||
+		prior.Object.KVNO != 2 || prior.Plan.Keytab != a.Keytab || prior.Plan.OwnershipRecord != a.OwnershipRecord {
+		t.Fatal("exact retained published operation cannot be proven", readErr, closeErr)
+	}
+	return prior
+}
+
+func requireUnusedQualificationAccount(ctx context.Context, t *testing.T, opts Options, password []byte) {
+	t.Helper()
+	p, err := ValidateWindowsOptions(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, dns, err := hostNames(p.Domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err := connectAuthority(ctx, p, "", short, dns, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, existing, preflightErr := remote.Preflight(ctx, p)
+	closeRemoteErr := remote.conn.Close()
+	if preflightErr != nil || closeRemoteErr != nil || existing != nil {
+		t.Fatal("account B must be absent before continuing; no mutation permitted", preflightErr, closeRemoteErr)
+	}
 }
 
 func TestW20MutationGateDoesNotConsumeCredentials(t *testing.T) {

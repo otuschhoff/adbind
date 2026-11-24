@@ -174,14 +174,15 @@ func (c *capacityClient) connect() error {
 		return err
 	}
 	c.conn, c.reader = conn, bufio.NewReader(conn)
-	if c.kind == "winbind" {
-		if err := c.send("version", 0); err != nil {
-			return err
-		}
-		reply, err := c.receive()
-		if err != nil || !c.success(reply) || binary.LittleEndian.Uint32(reply[8:]) != 32 {
-			return errors.Join(err, errors.New("native capacity interface negotiation failed"))
-		}
+	if c.kind != "winbind" {
+		return nil
+	}
+	if sendErr := c.send("version", 0); sendErr != nil {
+		return sendErr
+	}
+	reply, err := c.receive()
+	if err != nil || len(reply) < 12 || !c.success(reply) || binary.LittleEndian.Uint32(reply[8:]) != 32 {
+		return errors.Join(err, errors.New("native capacity interface negotiation failed"))
 	}
 	return nil
 }
@@ -322,6 +323,9 @@ func (c *capacityClient) receive() ([]byte, error) {
 					return nil, err
 				}
 			}
+			if len(frame) == 0 {
+				return nil, io.ErrUnexpectedEOF
+			}
 			var envelope struct {
 				Continues bool `json:"continues"`
 			}
@@ -379,32 +383,7 @@ func capacityNames(kind string, reply []byte, group bool) ([]string, error) {
 		return names, nil
 	case "sssd-nss":
 		if !group {
-			if len(reply) < 24 {
-				return nil, errors.New("truncated SSSD enumeration page")
-			}
-			count := int(binary.LittleEndian.Uint32(reply[16:]))
-			body := reply[24:]
-			var names []string
-			for range count {
-				if len(body) < 8 {
-					return nil, errors.New("truncated SSSD enumeration IDs")
-				}
-				body = body[8:]
-				for field := range 5 {
-					end := bytes.IndexByte(body, 0)
-					if end < 0 {
-						return nil, errors.New("unterminated SSSD enumeration text")
-					}
-					if field == 0 {
-						names = append(names, string(body[:end]))
-					}
-					body = body[end+1:]
-				}
-			}
-			if len(body) != 0 {
-				return nil, errors.New("SSSD enumeration row count disagrees with payload")
-			}
-			return names, nil
+			return capacitySSSDUserNames(reply)
 		}
 		if len(reply) < 32 || reply[len(reply)-1] != 0 {
 			return nil, errors.New("invalid SSSD group payload")
@@ -584,69 +563,105 @@ func (c *capacityClient) lookup(group bool, records int, generation uint64) (int
 	return len(reply), nil
 }
 
-func (c *capacityClient) enumerate(records int) (int, error) {
-	var reply []byte
+func capacitySSSDUserNames(reply []byte) ([]string, error) {
+	if len(reply) < 24 {
+		return nil, errors.New("truncated SSSD enumeration page")
+	}
+	count := int(binary.LittleEndian.Uint32(reply[16:]))
+	body := reply[24:]
 	var names []string
-	responseBytes := 0
+	for range count {
+		if len(body) < 8 {
+			return nil, errors.New("truncated SSSD enumeration IDs")
+		}
+		body = body[8:]
+		for field := range 5 {
+			end := bytes.IndexByte(body, 0)
+			if end < 0 {
+				return nil, errors.New("unterminated SSSD enumeration text")
+			}
+			if field == 0 {
+				names = append(names, string(body[:end]))
+			}
+			body = body[end+1:]
+		}
+	}
+	if len(body) != 0 {
+		return nil, errors.New("SSSD enumeration row count disagrees with payload")
+	}
+	return names, nil
+}
+
+func (c *capacityClient) enumerate(records int) (int, error) {
 	if c.kind == "nslcd" || c.kind == "userdb" {
-		var err error
-		reply, err = c.exchange("all", 0)
-		if err != nil || !c.success(reply) {
-			return 0, errors.Join(err, errors.New("complete enumeration did not succeed"))
+		return c.enumerateComplete(records)
+	}
+	return c.enumeratePaged(records)
+}
+
+func (c *capacityClient) enumerateComplete(records int) (int, error) {
+	reply, err := c.exchange("all", 0)
+	if err != nil || !c.success(reply) {
+		return 0, errors.Join(err, errors.New("complete enumeration did not succeed"))
+	}
+	names, err := capacityNames(c.kind, reply, false)
+	if err != nil {
+		return 0, err
+	}
+	if checkErr := capacityCheckNames(c.kind, names, records); checkErr != nil {
+		return 0, checkErr
+	}
+	return len(reply), nil
+}
+
+func (c *capacityClient) enumeratePaged(records int) (int, error) {
+	start, err := c.exchange("start", 0)
+	if err != nil || !c.success(start) {
+		return 0, errors.Join(err, errors.New("enumeration start failed"))
+	}
+	responseBytes := len(start)
+	var names []string
+	count := 0
+	for {
+		page, pageErr := c.exchange("page", 32)
+		if pageErr != nil {
+			return 0, pageErr
 		}
-		names, err = capacityNames(c.kind, reply, false)
-		if err != nil {
-			return 0, err
-		}
-		responseBytes = len(reply)
-	} else {
-		start, err := c.exchange("start", 0)
-		if err != nil || !c.success(start) {
-			return 0, errors.Join(err, errors.New("enumeration start failed"))
-		}
-		responseBytes = len(start)
-		count := 0
-		for {
-			page, capacityNamesErr := c.exchange("page", 32)
-			if capacityNamesErr != nil {
-				return 0, capacityNamesErr
-			}
-			responseBytes += len(page)
-			offset := 16
-			if c.kind == "winbind" {
-				offset = 8
-				if !c.success(page) {
-					break
-				}
-			}
-			if len(page) < offset+4 || c.kind == "sssd-nss" && !c.success(page) {
-				return 0, errors.New("enumeration failed before EOF")
-			}
-			n := int(binary.LittleEndian.Uint32(page[offset:]))
-			if n == 0 {
+		responseBytes += len(page)
+		offset := 16
+		if c.kind == "winbind" {
+			offset = 8
+			if !c.success(page) {
 				break
 			}
-			count += n
-			if count > records {
-				return 0, errors.New("enumeration exceeded dataset")
-			}
-			pageNames, capacityNamesErr := capacityNames(c.kind, page, false)
-			if capacityNamesErr != nil {
-				return 0, capacityNamesErr
-			}
-			names = append(names, pageNames...)
 		}
-		if count != records {
-			return 0, fmt.Errorf("partial enumeration: %d/%d", count, records)
+		if len(page) < offset+4 || c.kind == "sssd-nss" && !c.success(page) {
+			return 0, errors.New("enumeration failed before EOF")
 		}
-		end, err := c.exchange("end", 0)
-		if err != nil || !c.success(end) {
-			return 0, errors.Join(err, errors.New("enumeration end failed"))
+		n := int(binary.LittleEndian.Uint32(page[offset:]))
+		if n == 0 {
+			break
 		}
-		responseBytes += len(end)
+		count += n
+		if count > records {
+			return 0, errors.New("enumeration exceeded dataset")
+		}
+		pageNames, namesErr := capacityNames(c.kind, page, false)
+		if namesErr != nil {
+			return 0, namesErr
+		}
+		names = append(names, pageNames...)
 	}
-	if err := capacityCheckNames(c.kind, names, records); err != nil {
-		return 0, err
+	if count != records {
+		return 0, fmt.Errorf("partial enumeration: %d/%d", count, records)
+	}
+	end, err := c.exchange("end", 0)
+	if err != nil || !c.success(end) {
+		return 0, errors.Join(err, errors.New("enumeration end failed"))
+	}
+	responseBytes += len(end)
+	if checkErr := capacityCheckNames(c.kind, names, records); checkErr != nil {
+		return 0, checkErr
 	}
 	return responseBytes, nil
 }

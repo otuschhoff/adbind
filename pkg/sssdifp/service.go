@@ -296,7 +296,7 @@ func (s *Service) DecodeArguments(_ *dbus.Conn, _ string, msg *dbus.Message, _ [
 // Call accepts one admitted D-Bus message, resolves and authorizes its sender's
 // Unix UID, and dispatches the request. For admitted messages it writes any
 // requested reply before releasing admission and returns no values to godbus.
-func (s *Service) Call(args ...any) (result []any, err error) {
+func (s *Service) Call(args ...any) ([]any, error) {
 	if len(args) != 1 {
 		return nil, dbusError("InvalidArgs", "InfoPipe requires one authenticated message")
 	}
@@ -310,17 +310,9 @@ func (s *Service) Call(args ...any) (result []any, err error) {
 	defer s.local.Release(netutil.InfoPipeRequestBytes)
 	defer s.work.Release(netutil.InfoPipeRequestBytes)
 	start := time.Now()
-	var sourceErr error
-	defer func() {
-		observed := err
-		if sourceErr != nil {
-			observed = sourceErr
-		}
-		if identityquery.CodeOf(observed) == identityquery.NotFound {
-			observed = nil
-		}
-		stats.ObserveRequest("infopipe", time.Since(start), observed, observed != nil)
-	}()
+	var sourceErr, err error
+	var result []any
+	defer func() { observeCall(start, sourceErr) }()
 	ctx, cancel := context.WithTimeout(s.ctx, s.limits.RequestTimeout)
 	defer cancel()
 	replyExpected := msg.Flags&dbus.FlagNoReplyExpected == 0
@@ -328,23 +320,39 @@ func (s *Service) Call(args ...any) (result []any, err error) {
 	// Keep admission through encoding and the synchronous bus write instead of
 	// releasing it before godbus's normal post-Call reply path.
 	defer func() {
-		if sourceErr == nil {
-			sourceErr = err
-		}
-		if replyExpected {
-			if sendErr := s.writeReply(msg, result, publicError(err)); sendErr != nil {
-				sourceErr = sendErr
-			}
-		}
-		result, err = nil, nil
+		sourceErr = s.completeCall(msg, replyExpected, result, err, sourceErr)
 	}()
+	result, err = s.callAdmitted(ctx, msg, &sourceErr)
+	return nil, nil
+}
+
+func observeCall(start time.Time, observed error) {
+	if identityquery.CodeOf(observed) == identityquery.NotFound {
+		observed = nil
+	}
+	stats.ObserveRequest("infopipe", time.Since(start), observed, observed != nil)
+}
+
+func (s *Service) completeCall(msg *dbus.Message, replyExpected bool, result []any, err, sourceErr error) error {
+	if sourceErr == nil {
+		sourceErr = err
+	}
+	if replyExpected {
+		if sendErr := s.writeReply(msg, result, publicError(err)); sendErr != nil {
+			return sendErr
+		}
+	}
+	return sourceErr
+}
+
+func (s *Service) callAdmitted(ctx context.Context, msg *dbus.Message, sourceErr *error) ([]any, error) {
 	sender, _ := msg.Headers[dbus.FieldSender].Value().(string)
 	if !strings.HasPrefix(sender, ":") || len(sender) > 255 {
 		return nil, dbusError("AccessDenied", "InfoPipe requires an authenticated unique bus sender")
 	}
 	var uid uint32
 	if e := s.conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionUnixUser", 0, sender).Store(&uid); e != nil {
-		sourceErr = e
+		*sourceErr = e
 		s.denials.Add(1)
 		return nil, dbusError("AccessDenied", "unable to resolve InfoPipe bus sender")
 	}
@@ -355,14 +363,14 @@ func (s *Service) Call(args ...any) (result []any, err error) {
 	if !s.owned.Load() {
 		return nil, dbusError("Disconnected", "InfoPipe bus name is not owned")
 	}
-	result, sourceErr = s.dispatch(ctx, msg)
-	if sourceErr == nil {
-		sourceErr = boundedReply(result)
+	result, err := s.dispatch(ctx, msg)
+	if err == nil {
+		err = boundedReply(result)
 	}
-	if sourceErr != nil {
-		result = nil
+	if err != nil {
+		return nil, err
 	}
-	return result, sourceErr
+	return result, nil
 }
 
 type responseError struct {

@@ -21,17 +21,19 @@ func main() {
 	}
 	for _, arch := range []string{"amd64", "arm64", "386"} {
 		body, err := eventresource.Object(arch, logging.EventLegacy, logging.EventSink)
-		if err == nil {
-			path := filepath.Join(*directory, "provider_windows_"+arch+".syso")
-			if *check {
-				var actual []byte
-				actual, err = os.ReadFile(path)
-				if err == nil && string(actual) != string(body) {
-					err = fmt.Errorf("resource %s is out of date", path)
-				}
-			} else {
-				err = os.WriteFile(path, body, 0o644)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		path := filepath.Join(*directory, "provider_windows_"+arch+".syso")
+		if *check {
+			var actual []byte
+			actual, err = os.ReadFile(path)
+			if err == nil && string(actual) != string(body) {
+				err = fmt.Errorf("resource %s is out of date", path)
 			}
+		} else {
+			err = os.WriteFile(path, body, 0o644)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
