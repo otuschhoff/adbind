@@ -80,7 +80,7 @@ func instancePaths(name string) (windowsplatform.Paths, error) {
 
 // Enable only uses trusted known-folder roots. A nondefault name selects a
 // distinct sibling installation, never an arbitrary directory to ACL-repair.
-func Enable(ctx context.Context, opts Options) (_ Result, err error) {
+func Enable(ctx context.Context, opts Options) (Result, error) {
 	if opts.Name == "" {
 		opts.Name = "adbind"
 	}

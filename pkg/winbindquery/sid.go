@@ -101,51 +101,59 @@ func (r *Responder) sid(ctx context.Context, service *identityquery.Service, com
 		}
 		return nativeLookupSID(info.NetbiosName, name, kind)
 	case "GETSIDALIASES":
-		domainSID, err := requestSID(request)
-		if err != nil {
-			return nil, nil, err
-		}
-		var members []string
-		if len(request.Extra) != 0 {
-			members, err = nativeLines(request.Extra)
-			if err != nil {
-				return nil, nil, err
-			}
-		}
-		info, err := service.DomainBySID(ctx, domainSID)
-		if err != nil {
-			return nil, nil, fmt.Errorf("resolve alias domain: %w", err)
-		}
-		if domainErr := checkDomain(ctx, service, request.Domain, info.DNSName); domainErr != nil {
-			return nil, nil, domainErr
-		}
-		sids, err := service.NativeAliasSIDs(ctx, domainSID, members)
-		if err != nil {
-			return nil, nil, fmt.Errorf("look up alias SIDs: %w", err)
-		}
-		return nativeSIDSetResponse(sids)
+		return lookupAliasSIDs(ctx, service, request)
 	case "GETUSERSIDS", "GETUSERDOMGROUPS":
-		sid, err := requestSID(request)
-		if err != nil {
-			return nil, nil, err
-		}
-		if request.Domain != "" {
-			account, accountErr := service.LookupSID(ctx, sid)
-			if accountErr != nil {
-				return nil, nil, fmt.Errorf("resolve user SID for domain check: %w", accountErr)
-			}
-			if domainErr := checkDomain(ctx, service, request.Domain, account.Domain); domainErr != nil {
-				return nil, nil, domainErr
-			}
-		}
-		sids, err := service.NativeUserSIDs(ctx, sid, command == "GETUSERDOMGROUPS")
-		if err != nil {
-			return nil, nil, fmt.Errorf("look up user group SIDs: %w", err)
-		}
-		return nativeSIDSetResponse(sids)
+		return lookupUserSIDs(ctx, service, request, command == "GETUSERDOMGROUPS")
 	default:
 		return nativeSIDBatch(ctx, service, command, request)
 	}
+}
+
+func lookupAliasSIDs(ctx context.Context, service *identityquery.Service, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
+	domainSID, err := requestSID(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	var members []string
+	if len(request.Extra) != 0 {
+		members, err = nativeLines(request.Extra)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	info, err := service.DomainBySID(ctx, domainSID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve alias domain: %w", err)
+	}
+	if domainErr := checkDomain(ctx, service, request.Domain, info.DNSName); domainErr != nil {
+		return nil, nil, domainErr
+	}
+	sids, err := service.NativeAliasSIDs(ctx, domainSID, members)
+	if err != nil {
+		return nil, nil, fmt.Errorf("look up alias SIDs: %w", err)
+	}
+	return nativeSIDSetResponse(sids)
+}
+
+func lookupUserSIDs(ctx context.Context, service *identityquery.Service, request *protocol.NativeWinbindRequest, domainGroupsOnly bool) ([]byte, []byte, error) {
+	sid, err := requestSID(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	if request.Domain != "" {
+		account, accountErr := service.LookupSID(ctx, sid)
+		if accountErr != nil {
+			return nil, nil, fmt.Errorf("resolve user SID for domain check: %w", accountErr)
+		}
+		if domainErr := checkDomain(ctx, service, request.Domain, account.Domain); domainErr != nil {
+			return nil, nil, domainErr
+		}
+	}
+	sids, err := service.NativeUserSIDs(ctx, sid, domainGroupsOnly)
+	if err != nil {
+		return nil, nil, fmt.Errorf("look up user group SIDs: %w", err)
+	}
+	return nativeSIDSetResponse(sids)
 }
 
 func nativeSIDSetResponse(sids []string) ([]byte, []byte, error) {

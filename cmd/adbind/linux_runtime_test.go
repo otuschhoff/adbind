@@ -95,9 +95,9 @@ func nativeFixtureRequestSize(size int) (uint32, error) {
 
 // This is a TCP-only startup candidate, not an owned listener. Paired
 // transports require nettest.ListenPair and explicit startup verification.
-func availableFixturePort(t testing.TB, host string) int {
+func availableLoopbackFixturePort(t testing.TB) int {
 	t.Helper()
-	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func runtimeFixture(t testing.TB, winbind, ldapEnabled bool) (*config.Config, st
 		"listeners:\n  dns: {enabled: false}\n  kerberos: {enabled: false}\n"+
 		"  ldap: {enabled: %t, port: %d}\n"+
 		"service_limits: {shutdown_timeout: 1s, request_timeout: 100ms, io_timeout: 500ms}\n",
-		winbind, socket, key, ldapEnabled, availableFixturePort(t, "127.0.0.1"))
+		winbind, socket, key, ldapEnabled, availableLoopbackFixturePort(t))
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

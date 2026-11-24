@@ -86,10 +86,10 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 	for _, protection := range []string{"tls", "gss_seal"} {
 		t.Run(protection, func(t *testing.T) {
 			root := privateFixtureDirectory(t)
-			port := availableFixturePort(t, "127.0.0.1")
+			port := availableLoopbackFixturePort(t)
 			f := &linuxDirectoryFixture{
 				path: filepath.Join(root, "config.yaml"), state: filepath.Join(root, "state"),
-				url: fmt.Sprintf("ldap://127.0.0.1:%d", port), observe: fmt.Sprintf("127.0.0.1:%d", availableFixturePort(t, "127.0.0.1")),
+				url: fmt.Sprintf("ldap://127.0.0.1:%d", port), observe: fmt.Sprintf("127.0.0.1:%d", availableLoopbackFixturePort(t)),
 				http: &http.Client{Timeout: time.Second},
 			}
 			// Deliberately omit principal: normal bootstrap must consume the join binding.

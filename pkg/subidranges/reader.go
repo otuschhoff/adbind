@@ -31,34 +31,42 @@ var profile = directoryquery.Profile{
 // Read loads and validates the complete subordinate ID inventory beneath base.
 func Read(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
 	records, err := directoryquery.Read(ctx, session, base, profile, func(entry *ldap.Entry) (Record, error) {
-		owner, err := ldapattr.SingleAttribute(entry, "ipaOwner")
-		if err != nil {
-			return Record{}, fmt.Errorf("read subordinate id owner: %w", err)
-		}
-		if validationErr := directoryquery.ValidateBase(owner, ldapcache.DomainForDN(base)); validationErr != nil {
-			return Record{}, ErrInvalid
-		}
-		values := make([]uint32, 0, 4)
-		for _, attribute := range []string{"ipaSubUidNumber", "ipaSubUidCount", "ipaSubGidNumber", "ipaSubGidCount"} {
-			text, attributeErr := ldapattr.SingleAttribute(entry, attribute)
-			if attributeErr != nil {
-				return Record{}, fmt.Errorf("read subordinate id attribute %s: %w", attribute, attributeErr)
-			}
-			value, parseErr := strconv.ParseUint(text, 10, 32)
-			if parseErr != nil || strconv.FormatUint(value, 10) != text {
-				return Record{}, ErrInvalid
-			}
-			values = append(values, uint32(value))
-		}
-		record := Record{OwnerDN: owner, UID: Range{values[0], values[1]}, GID: Range{values[2], values[3]}}
-		valid, err := Validate([]Record{record})
-		if err != nil {
-			return Record{}, err
-		}
-		return valid[0], nil
+		return parseRecord(entry, base)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read subordinate id census: %w", err)
 	}
 	return Validate(records)
+}
+
+func parseRecord(entry *ldap.Entry, base string) (Record, error) {
+	owner, err := ldapattr.SingleAttribute(entry, "ipaOwner")
+	if err != nil {
+		return Record{}, fmt.Errorf("read subordinate id owner: %w", err)
+	}
+	if validationErr := directoryquery.ValidateBase(owner, ldapcache.DomainForDN(base)); validationErr != nil {
+		return Record{}, ErrInvalid
+	}
+	var values [4]uint32
+	for i, attribute := range [...]string{"ipaSubUidNumber", "ipaSubUidCount", "ipaSubGidNumber", "ipaSubGidCount"} {
+		text, attributeErr := ldapattr.SingleAttribute(entry, attribute)
+		if attributeErr != nil {
+			return Record{}, fmt.Errorf("read subordinate id attribute %s: %w", attribute, attributeErr)
+		}
+		value, parseErr := strconv.ParseUint(text, 10, 32)
+		if parseErr != nil || strconv.FormatUint(value, 10) != text {
+			return Record{}, ErrInvalid
+		}
+		values[i] = uint32(value)
+	}
+	record := Record{
+		OwnerDN: owner,
+		UID:     Range{Start: values[0], Count: values[1]},
+		GID:     Range{Start: values[2], Count: values[3]},
+	}
+	valid, err := Validate([]Record{record})
+	if err != nil {
+		return Record{}, err
+	}
+	return valid[0], nil
 }

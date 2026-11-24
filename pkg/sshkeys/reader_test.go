@@ -24,8 +24,33 @@ type sourceSession struct {
 
 func (s *sourceSession) DC() string       { return "dc.example.test" }
 func (s *sourceSession) Identity() string { return "MACHINE$@EXAMPLE.TEST" }
-func (s *sourceSession) IsMachine() bool  { return s.mode != "user-session" }
-func (s *sourceSession) Current() bool    { return !s.retired }
+func (s *sourceSession) schemaResult(request *ldap.SearchRequest) *ldap.SearchResult {
+	p := userProfile
+	if s.host {
+		p = hostProfile
+	}
+	if strings.Contains(request.Filter, "lDAPDisplayName=ldapPublicKey") {
+		p = auxiliary
+	}
+	entries := []*ldap.Entry{ldap.NewEntry("CN="+p.Class+","+request.BaseDN, map[string][]string{
+		"objectClass": {"classSchema"}, "lDAPDisplayName": {p.Class}, "governsID": {p.ClassOID},
+	})}
+	for name, oid := range p.Attributes {
+		if s.mode == "wrong-schema" {
+			oid = "0.0"
+		}
+		entries = append(entries, ldap.NewEntry("CN="+name+","+request.BaseDN, map[string][]string{
+			"objectClass": {"attributeSchema"}, "lDAPDisplayName": {name}, "attributeID": {oid},
+		}))
+	}
+	if s.mode == "missing-schema" {
+		entries = entries[:1]
+	}
+	return &ldap.SearchResult{Entries: entries}
+}
+
+func (s *sourceSession) IsMachine() bool { return s.mode != "user-session" }
+func (s *sourceSession) Current() bool   { return !s.retired }
 func (s *sourceSession) SearchBounded(ctx context.Context, request *ldap.SearchRequest, maxBytes int) (*ldap.SearchResult, error) {
 	s.searches++
 	if err := ctx.Err(); err != nil {
@@ -41,24 +66,7 @@ func (s *sourceSession) SearchBounded(ctx context.Context, request *ldap.SearchR
 		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"schemaNamingContext": {"CN=Schema,CN=Configuration,DC=example,DC=test"}})}}, nil
 	}
 	if strings.HasPrefix(request.BaseDN, "CN=Schema,") {
-		p := userProfile
-		if s.host {
-			p = hostProfile
-		}
-		if strings.Contains(request.Filter, "lDAPDisplayName=ldapPublicKey") {
-			p = auxiliary
-		}
-		entries := []*ldap.Entry{ldap.NewEntry("CN="+p.Class+","+request.BaseDN, map[string][]string{"objectClass": {"classSchema"}, "lDAPDisplayName": {p.Class}, "governsID": {p.ClassOID}})}
-		for name, oid := range p.Attributes {
-			if s.mode == "wrong-schema" {
-				oid = "0.0"
-			}
-			entries = append(entries, ldap.NewEntry("CN="+name+","+request.BaseDN, map[string][]string{"objectClass": {"attributeSchema"}, "lDAPDisplayName": {name}, "attributeID": {oid}}))
-		}
-		if s.mode == "missing-schema" {
-			entries = entries[:1]
-		}
-		return &ldap.SearchResult{Entries: entries}, nil
+		return s.schemaResult(request), nil
 	}
 	if request.Scope == ldap.ScopeBaseObject {
 		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry(sourceBase, map[string][]string{"objectClass": {"organizationalUnit"}})}}, nil

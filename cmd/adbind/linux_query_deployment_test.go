@@ -370,31 +370,36 @@ func TestLinuxQueryDeploymentMatrix(t *testing.T) {
 		})
 	}
 	if path := os.Getenv("ADBIND_QUERY_REHEARSAL_OUTPUT"); path != "" {
-		summary := struct {
-			Schema   int
-			Complete bool
-			Scope    string
-			Receipts []deploymentReceipt
-		}{1, len(receipts) == len(contract.Images) && !t.Failed(), contract.Scope, receipts}
-		body, err := json.MarshalIndent(summary, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			t.Fatal("create new deployment receipt without replacing earlier evidence", err)
-		}
-		_, writeErr := file.Write(append(body, '\n'))
-		closeErr := file.Close()
-		if writeErr != nil || closeErr != nil {
-			t.Fatal("persist deployment receipt", writeErr, closeErr)
-		}
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-			t.Fatal("deployment receipt permissions", err)
-		}
-		if t.Failed() {
-			t.Log("incomplete deployment receipt retained for diagnosis")
-		}
+		writeDeploymentReceipt(t, path, contract.Scope, len(contract.Images), receipts)
+	}
+}
+
+func writeDeploymentReceipt(t *testing.T, path, scope string, expected int, receipts []deploymentReceipt) {
+	t.Helper()
+	summary := struct {
+		Schema   int
+		Complete bool
+		Scope    string
+		Receipts []deploymentReceipt
+	}{Schema: 1, Complete: len(receipts) == expected && !t.Failed(), Scope: scope, Receipts: receipts}
+	body, err := json.MarshalIndent(summary, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal("create new deployment receipt without replacing earlier evidence", err)
+	}
+	_, writeErr := file.Write(append(body, '\n'))
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		t.Fatal("persist deployment receipt", writeErr, closeErr)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatal("deployment receipt permissions", err)
+	}
+	if t.Failed() {
+		t.Log("incomplete deployment receipt retained for diagnosis")
 	}
 }
 

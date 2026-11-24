@@ -21,7 +21,7 @@ const maxQueryActivationDescriptors = 256
 
 // SystemdQueryListeners consumes this process's named activation set. The
 // single unnamed descriptor exception is only for the historical listener.
-func SystemdQueryListeners(expected map[string]QueryActivation, allowLegacyUnnamed bool) (listeners map[string]net.Listener, err error) {
+func SystemdQueryListeners(expected map[string]QueryActivation, allowLegacyUnnamed bool) (map[string]net.Listener, error) {
 	return SystemdQueryListenersWithGuard(expected, allowLegacyUnnamed, nil)
 }
 
@@ -63,14 +63,7 @@ func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLe
 		files[index] = os.NewFile(uintptr(3+index), "query-activation")
 	}
 	defer func() {
-		for _, file := range files {
-			if file != nil {
-				err = errors.Join(err, file.Close())
-			}
-		}
-		for _, name := range []string{"LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"} {
-			err = errors.Join(err, os.Unsetenv(name))
-		}
+		err = closeActivationFiles(files, err)
 		if err != nil {
 			for _, listener := range listeners {
 				err = errors.Join(err, listener.Close())
@@ -98,42 +91,66 @@ func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLe
 	if len(names) != count {
 		return nil, errors.New("systemd query descriptor/name count mismatch")
 	}
+	if err := adoptActivatedListeners(files, names, expected, listeners); err != nil {
+		return listeners, err
+	}
+	return listeners, checkRequired()
+}
+
+func closeActivationFiles(files []*os.File, err error) error {
+	for _, file := range files {
+		if file != nil {
+			err = errors.Join(err, file.Close())
+		}
+	}
+	for _, name := range []string{"LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"} {
+		err = errors.Join(err, os.Unsetenv(name))
+	}
+	return err
+}
+
+func adoptActivatedListeners(files []*os.File, names []string, expected map[string]QueryActivation, listeners map[string]net.Listener) error {
 	seen := map[string]bool{}
 	var descriptorInfo []os.FileInfo
 	for index, name := range names {
 		activation, ok := expected[name]
 		if name == "" || !ok || seen[name] {
-			return listeners, fmt.Errorf("unmatched or duplicate systemd query descriptor %q", name)
+			return fmt.Errorf("unmatched or duplicate systemd query descriptor %q", name)
 		}
 		seen[name] = true
 		if files[index] == nil {
-			return listeners, errors.New("invalid systemd query descriptor")
+			return errors.New("invalid systemd query descriptor")
 		}
 		info, err := files[index].Stat()
 		if err != nil {
-			return listeners, fmt.Errorf("stat systemd query descriptor %q: %w", name, err)
+			return fmt.Errorf("stat systemd query descriptor %q: %w", name, err)
 		}
-		for _, previous := range descriptorInfo {
-			if os.SameFile(previous, info) {
-				return listeners, errors.New("duplicate systemd query socket descriptor")
-			}
+		if sameActivationSocket(descriptorInfo, info) {
+			return errors.New("duplicate systemd query socket descriptor")
 		}
 		descriptorInfo = append(descriptorInfo, info)
-		if validateActivatedStreamErr := validateActivatedStream(int(files[index].Fd())); validateActivatedStreamErr != nil {
-			return listeners, validateActivatedStreamErr
+		if err := adoptActivatedListener(files[index], name, activation.Path, listeners); err != nil {
+			return err
 		}
-		listener, err := net.FileListener(files[index])
-		if err != nil {
-			return listeners, fmt.Errorf("open systemd query listener %q: %w", name, err)
-		}
-		listeners[name] = listener
-		unix, ok := listener.(*net.UnixListener)
-		if !ok || listener.Addr().Network() != "unix" || listener.Addr().String() != activation.Path {
-			return listeners, fmt.Errorf("systemd query descriptor %q type/address mismatch", name)
-		}
-		unix.SetUnlinkOnClose(false)
 	}
-	return listeners, checkRequired()
+	return nil
+}
+
+func adoptActivatedListener(file *os.File, name, path string, listeners map[string]net.Listener) error {
+	if err := validateActivatedStream(int(file.Fd())); err != nil {
+		return err
+	}
+	listener, err := net.FileListener(file)
+	if err != nil {
+		return fmt.Errorf("open systemd query listener %q: %w", name, err)
+	}
+	listeners[name] = listener
+	unix, ok := listener.(*net.UnixListener)
+	if !ok || listener.Addr().Network() != "unix" || listener.Addr().String() != path {
+		return fmt.Errorf("systemd query descriptor %q type/address mismatch", name)
+	}
+	unix.SetUnlinkOnClose(false)
+	return nil
 }
 
 func acquireActivationGuard(guard func() error) error {
@@ -141,4 +158,13 @@ func acquireActivationGuard(guard func() error) error {
 		return nil
 	}
 	return guard()
+}
+
+func sameActivationSocket(previous []os.FileInfo, info os.FileInfo) bool {
+	for _, socket := range previous {
+		if os.SameFile(socket, info) {
+			return true
+		}
+	}
+	return false
 }

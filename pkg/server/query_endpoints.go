@@ -118,14 +118,7 @@ func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netuti
 		}
 	}
 	defer func() {
-		for _, listener := range activated {
-			if listener != nil {
-				if unix, ok := listener.(*net.UnixListener); ok && unix == nil {
-					continue
-				}
-				err = errors.Join(err, listener.Close())
-			}
-		}
+		err = closeUnusedActivation(activated, err)
 		if err != nil {
 			err = errors.Join(err, set.Stop())
 		}
@@ -143,6 +136,19 @@ func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netuti
 		item.bound.Store(true)
 	}
 	return set, nil
+}
+
+func closeUnusedActivation(activated map[string]net.Listener, err error) error {
+	for _, listener := range activated {
+		if listener == nil {
+			continue
+		}
+		if unix, ok := listener.(*net.UnixListener); ok && unix == nil {
+			continue
+		}
+		err = errors.Join(err, listener.Close())
+	}
+	return err
 }
 
 func (set *QueryEndpoints) planListeners(endpoints []QueryEndpoint, limits netutil.Limits, activated map[string]net.Listener) error {
@@ -365,28 +371,32 @@ func (set *QueryEndpoints) accept(item *queryListener) error {
 			}
 			return fmt.Errorf("accept query endpoint %s: %w", item.endpoint.Name, err)
 		}
-		if !set.work.Add(conn) {
-			closeSocketConnection(conn)
-			continue
-		}
-		if !item.work.Add(conn) {
-			set.work.Remove(conn)
-			continue
-		}
-		bytes := item.endpoint.Adapter.ConnectionBytes
-		if !set.work.Acquire(bytes) {
-			item.work.Remove(conn)
-			set.work.Remove(conn)
-			continue
-		}
-		if !item.work.Acquire(bytes) {
-			set.work.Release(bytes)
-			item.work.Remove(conn)
-			set.work.Remove(conn)
-			continue
-		}
-		go set.serve(item, conn, bytes)
+		set.admitConnection(item, conn)
 	}
+}
+
+func (set *QueryEndpoints) admitConnection(item *queryListener, conn net.Conn) {
+	if !set.work.Add(conn) {
+		closeSocketConnection(conn)
+		return
+	}
+	if !item.work.Add(conn) {
+		set.work.Remove(conn)
+		return
+	}
+	bytes := item.endpoint.Adapter.ConnectionBytes
+	if !set.work.Acquire(bytes) {
+		item.work.Remove(conn)
+		set.work.Remove(conn)
+		return
+	}
+	if !item.work.Acquire(bytes) {
+		set.work.Release(bytes)
+		item.work.Remove(conn)
+		set.work.Remove(conn)
+		return
+	}
+	go set.serve(item, conn, bytes)
 }
 
 func (set *QueryEndpoints) serve(item *queryListener, conn net.Conn, bytes int64) {

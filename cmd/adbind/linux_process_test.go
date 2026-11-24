@@ -217,7 +217,7 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 					rawListeners[name] = listener
 				}
 				settings["listeners"] = rawListeners
-				settings["ldap"] = map[string]any{"server": fmt.Sprintf("ldaps://127.0.0.1:%d", availableFixturePort(t, "127.0.0.1"))}
+				settings["ldap"] = map[string]any{"server": fmt.Sprintf("ldaps://127.0.0.1:%d", availableLoopbackFixturePort(t))}
 				body, err = yaml.Marshal(settings)
 				if err != nil {
 					t.Fatal(err)
@@ -323,12 +323,12 @@ func TestLinuxShippedDaemonLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			body = append(body, []byte(fmt.Sprintf("ldap: {server: 'ldaps://127.0.0.1:%d'}\n", availableFixturePort(t, "127.0.0.1")))...)
+			body = append(body, []byte(fmt.Sprintf("ldap: {server: 'ldaps://127.0.0.1:%d'}\n", availableLoopbackFixturePort(t)))...)
 			if err := root.WriteFile(name, body, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			state := filepath.Join(filepath.Dir(path), "state")
-			observe := fmt.Sprintf("127.0.0.1:%d", availableFixturePort(t, "127.0.0.1"))
+			observe := fmt.Sprintf("127.0.0.1:%d", availableLoopbackFixturePort(t))
 			args := []string{"--config", path, "--state-directory", state, "--observe-addr", observe}
 			process := launchLinuxProcess(t, binary, args, nil, "")
 			client := &http.Client{Timeout: 200 * time.Millisecond}

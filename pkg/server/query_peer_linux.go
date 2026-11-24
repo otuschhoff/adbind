@@ -62,7 +62,7 @@ func validateActivatedStream(fd int) error {
 }
 
 // Bind before listen so permissions are final before any client can connect.
-func bindQuerySocket(endpoint QueryEndpoint) (listener net.Listener, owned os.FileInfo, err error) {
+func bindQuerySocket(endpoint QueryEndpoint) (_ net.Listener, _ os.FileInfo, err error) {
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC|syscall.SOCK_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create query socket: %w", err)
@@ -74,7 +74,7 @@ func bindQuerySocket(endpoint QueryEndpoint) (listener net.Listener, owned os.Fi
 	if bindErr := syscall.Bind(fd, &syscall.SockaddrUnix{Name: endpoint.Path}); bindErr != nil {
 		return nil, nil, fmt.Errorf("bind query socket: %w", bindErr)
 	}
-	owned, err = os.Lstat(endpoint.Path)
+	owned, err := os.Lstat(endpoint.Path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("stat bound query socket: %w", err)
 	}
@@ -99,7 +99,7 @@ func bindQuerySocket(endpoint QueryEndpoint) (listener net.Listener, owned os.Fi
 	if listenErr := syscall.Listen(fd, endpoint.Limits.MaxConnections); listenErr != nil {
 		return nil, owned, fmt.Errorf("listen on bound query socket: %w", listenErr)
 	}
-	listener, err = net.FileListener(file)
+	listener, err := net.FileListener(file)
 	if err != nil {
 		return nil, owned, fmt.Errorf("adopt bound query socket descriptor: %w", err)
 	}

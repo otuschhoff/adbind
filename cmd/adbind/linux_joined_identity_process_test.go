@@ -32,32 +32,33 @@ func startNativeJoinedIdentityFixture(t *testing.T, binary string) (*linuxDirect
 	f := startLinuxDirectoryFixture(t, binary,
 		"{allowed_attributes: [objectClass, sAMAccountName, objectSid, objectGUID]}", "",
 		func(packet *ber.Packet, authority string) []byte {
-			if packet.Children[1].Tag == ldap.ApplicationSearchRequest {
-				fields := packet.Children[1].Children
-				base, ok := fields[0].Value.(string)
+			if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
+				return protectedFixtureResponse(packet, authority)
+			}
+			fields := packet.Children[1].Children
+			base, ok := fields[0].Value.(string)
+			if !ok {
+				return ldaptest.Result(packet, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+			}
+			if base != "<GUID="+identity.ObjectGUID+">" && !strings.EqualFold(base, identity.ObjectDN) {
+				return protectedFixtureResponse(packet, authority)
+			}
+			if authority != "machine" {
+				t.Error("selected identity used non-machine authority")
+			}
+			selected := make(map[string][]string)
+			for _, requested := range fields[7].Children {
+				name, ok := requested.Value.(string)
 				if !ok {
 					return ldaptest.Result(packet, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
 				}
-				if base == "<GUID="+identity.ObjectGUID+">" || strings.EqualFold(base, identity.ObjectDN) {
-					if authority != "machine" {
-						t.Error("selected identity used non-machine authority")
+				for attribute, value := range values {
+					if strings.EqualFold(attribute, name) {
+						selected[name] = value
 					}
-					selected := make(map[string][]string)
-					for _, requested := range fields[7].Children {
-						name, ok := requested.Value.(string)
-						if !ok {
-							return ldaptest.Result(packet, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
-						}
-						for attribute, value := range values {
-							if strings.EqualFold(attribute, name) {
-								selected[name] = value
-							}
-						}
-					}
-					return ldaptest.Search(packet, ldap.NewEntry(identity.ObjectDN, selected))
 				}
 			}
-			return protectedFixtureResponse(packet, authority)
+			return ldaptest.Search(packet, ldap.NewEntry(identity.ObjectDN, selected))
 		})
 	return f, identity
 }

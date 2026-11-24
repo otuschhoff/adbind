@@ -386,11 +386,12 @@ func (conn *sudoObservedConn) Read(buffer []byte) (int, error) {
 		packet := conn.pending[:size]
 		command := binary.LittleEndian.Uint32(packet[4:])
 		body := packet[16:]
-		if command == 1 {
+		switch command {
+		case 1:
 			if len(body) != 4 || binary.LittleEndian.Uint32(body) != 1 {
 				conn.t.Error("original sudo version request differs from v1")
 			}
-		} else {
+		default:
 			if (command != 193 && command != 194) || len(body) < 6 ||
 				body[len(body)-1] != 0 || bytes.IndexByte(body[4:len(body)-1], 0) >= 0 {
 				conn.t.Error("original sudo request is not u32 UID + NUL user")
@@ -646,6 +647,67 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 	var reads atomic.Int64
 	var gate atomic.Pointer[sudoConcurrentGate]
 	source := sudoFixtureRules()
+	loadRules := func(ctx context.Context) ([]sudorules.Rule, error) {
+		reads.Add(1)
+		if barrier := gate.Load(); barrier != nil {
+			select {
+			case barrier.entered <- struct{}{}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			select {
+			case <-barrier.release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		switch mode.Load() {
+		case 1:
+			return nil, nil
+		case 2:
+			return nil, errors.New("directory source unavailable")
+		case 3:
+			return append(slices.Clone(source), sudorules.Rule{
+				Name:       "unselected-invalid",
+				Attributes: []sudorules.Attribute{{Name: "userPassword", Values: []string{"must-not-leak"}}},
+			}), nil
+		case 4:
+			size := sudorules.MaxRecords + 1
+			rules := make([]sudorules.Rule, size)
+			for index := range rules {
+				rules[index] = sudorules.Rule{Name: fmt.Sprintf("rule-%04d", index), Attributes: []sudorules.Attribute{
+					{Name: "sudoUser", Values: []string{"ALL"}},
+					{Name: "sudoHost", Values: []string{"ALL"}},
+					{Name: "sudoCommand", Values: []string{"/usr/bin/id"}},
+				}}
+			}
+			return rules, nil
+		case 5, 6, 7:
+			boundary := sudoBoundaryRule()
+			if mode.Load() == 6 {
+				boundary.Attributes[2].Values = append(boundary.Attributes[2].Values, "/usr/bin/extra")
+			}
+			if mode.Load() == 7 {
+				boundary.Attributes[2].Values[0] += "x"
+			}
+			return []sudorules.Rule{boundary}, nil
+		case 8, 9:
+			rules := slices.Clone(source)
+			for index := range rules {
+				if rules[index].Name == "defaults" {
+					rules[index].Attributes = slices.Clone(rules[index].Attributes)
+					attr := sudorules.Attribute{Name: "sudoNotBefore", Values: []string{"20990101000000Z"}}
+					if mode.Load() == 9 {
+						attr = sudorules.Attribute{Name: "sudoUser", Values: []string{"bob"}}
+					}
+					rules[index].Attributes = append(rules[index].Attributes, attr)
+				}
+			}
+			return rules, nil
+		default:
+			return source, nil
+		}
+	}
 	makeService := func(enabled bool) *identityquery.Service {
 		scope := identityquery.Scope{
 			DNSName: "example.test", Aliases: []string{"EXAMPLE"}, Primary: true,
@@ -659,67 +721,7 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 			},
 		}
 		if enabled {
-			scope.Sudo = func(ctx context.Context) ([]sudorules.Rule, error) {
-				reads.Add(1)
-				if barrier := gate.Load(); barrier != nil {
-					select {
-					case barrier.entered <- struct{}{}:
-					case <-ctx.Done():
-						return nil, ctx.Err()
-					}
-					select {
-					case <-barrier.release:
-					case <-ctx.Done():
-						return nil, ctx.Err()
-					}
-				}
-				switch mode.Load() {
-				case 1:
-					return nil, nil
-				case 2:
-					return nil, errors.New("directory source unavailable")
-				case 3:
-					return append(slices.Clone(source), sudorules.Rule{
-						Name:       "unselected-invalid",
-						Attributes: []sudorules.Attribute{{Name: "userPassword", Values: []string{"must-not-leak"}}},
-					}), nil
-				case 4:
-					size := sudorules.MaxRecords + 1
-					rules := make([]sudorules.Rule, size)
-					for index := range rules {
-						rules[index] = sudorules.Rule{Name: fmt.Sprintf("rule-%04d", index), Attributes: []sudorules.Attribute{
-							{Name: "sudoUser", Values: []string{"ALL"}},
-							{Name: "sudoHost", Values: []string{"ALL"}},
-							{Name: "sudoCommand", Values: []string{"/usr/bin/id"}},
-						}}
-					}
-					return rules, nil
-				case 5, 6, 7:
-					boundary := sudoBoundaryRule()
-					if mode.Load() == 6 {
-						boundary.Attributes[2].Values = append(boundary.Attributes[2].Values, "/usr/bin/extra")
-					}
-					if mode.Load() == 7 {
-						boundary.Attributes[2].Values[0] += "x"
-					}
-					return []sudorules.Rule{boundary}, nil
-				case 8, 9:
-					rules := slices.Clone(source)
-					for index := range rules {
-						if rules[index].Name == "defaults" {
-							rules[index].Attributes = slices.Clone(rules[index].Attributes)
-							attr := sudorules.Attribute{Name: "sudoNotBefore", Values: []string{"20990101000000Z"}}
-							if mode.Load() == 9 {
-								attr = sudorules.Attribute{Name: "sudoUser", Values: []string{"bob"}}
-							}
-							rules[index].Attributes = append(rules[index].Attributes, attr)
-						}
-					}
-					return rules, nil
-				default:
-					return source, nil
-				}
-			}
+			scope.Sudo = loadRules
 		}
 		service, serviceErr := identityquery.New([]identityquery.Scope{scope})
 		if serviceErr != nil {

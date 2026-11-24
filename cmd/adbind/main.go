@@ -45,6 +45,21 @@ func main() {
 	}
 }
 
+func configureLegacyProfiling(logger *logging.Logger, addr string, blockRate, mutexFraction int) string {
+	if addr == "" {
+		addr = "127.0.0.1:6060"
+	}
+	if blockRate > 0 {
+		runtime.SetBlockProfileRate(blockRate)
+		logger.Infof("pprof block profiling enabled (rate=%d)", blockRate)
+	}
+	if mutexFraction > 0 {
+		runtime.SetMutexProfileFraction(mutexFraction)
+		logger.Infof("pprof mutex profiling enabled (fraction=%d)", mutexFraction)
+	}
+	return addr
+}
+
 func newLinuxCommand() *cobra.Command {
 	var (
 		configPath           string
@@ -188,18 +203,7 @@ func newLinuxCommand() *cobra.Command {
 			ldapcache.SetDebug(debugLDAPCache)
 
 			if pprofEnabled {
-				addr := pprofAddr
-				if addr == "" {
-					addr = "127.0.0.1:6060"
-				}
-				if pprofBlockRate > 0 {
-					runtime.SetBlockProfileRate(pprofBlockRate)
-					logger.Infof("pprof block profiling enabled (rate=%d)", pprofBlockRate)
-				}
-				if pprofMutexFrac > 0 {
-					runtime.SetMutexProfileFraction(pprofMutexFrac)
-					logger.Infof("pprof mutex profiling enabled (fraction=%d)", pprofMutexFrac)
-				}
+				addr := configureLegacyProfiling(logger, pprofAddr, pprofBlockRate, pprofMutexFrac)
 				listener, statsListenLoopbackErr := stats.ListenLoopback(addr)
 				if statsListenLoopbackErr != nil {
 					return fmt.Errorf("pprof listener: %w", statsListenLoopbackErr)

@@ -33,10 +33,10 @@ type Logger struct {
 	shutdownTimeout  time.Duration
 }
 
-var (
-	defaultLogger *Logger
-	defaultMu     sync.Mutex
-)
+var defaultState struct {
+	mu     sync.Mutex
+	logger *Logger
+}
 
 // Severity levels understood by systemd journal
 type Severity int
@@ -74,16 +74,16 @@ func Init(debugFlag bool) error {
 
 // InitWithOptions initializes the global logger with advanced options.
 func InitWithOptions(opts Options) error {
-	defaultMu.Lock()
-	defer defaultMu.Unlock()
-	if defaultLogger != nil {
+	defaultState.mu.Lock()
+	defer defaultState.mu.Unlock()
+	if defaultState.logger != nil {
 		return errors.New("logger already initialized; configure logging before first use")
 	}
 	logger, err := NewLoggerWithOptions(opts)
 	if err != nil {
 		return err
 	}
-	defaultLogger = logger
+	defaultState.logger = logger
 	return nil
 }
 
@@ -331,21 +331,21 @@ func BindDefault(logger *Logger) (func() error, error) {
 	if logger == nil {
 		return nil, errors.New("default logger binding requires a logger")
 	}
-	defaultMu.Lock()
-	previous := defaultLogger
-	defaultLogger = logger
-	defaultMu.Unlock()
+	defaultState.mu.Lock()
+	previous := defaultState.logger
+	defaultState.logger = logger
+	defaultState.mu.Unlock()
 	var once sync.Once
 	var restoreErr error
 	return func() error {
 		once.Do(func() {
-			defaultMu.Lock()
-			defer defaultMu.Unlock()
-			if defaultLogger != logger {
+			defaultState.mu.Lock()
+			defer defaultState.mu.Unlock()
+			if defaultState.logger != logger {
 				restoreErr = errors.New("default logger changed while an explicit owner was active")
 				return
 			}
-			defaultLogger = previous
+			defaultState.logger = previous
 		})
 		return restoreErr
 	}, nil
@@ -353,10 +353,10 @@ func BindDefault(logger *Logger) (func() error, error) {
 
 // Default returns the global logger instance
 func Default() *Logger {
-	defaultMu.Lock()
-	defer defaultMu.Unlock()
-	if defaultLogger != nil {
-		return defaultLogger
+	defaultState.mu.Lock()
+	defer defaultState.mu.Unlock()
+	if defaultState.logger != nil {
+		return defaultState.logger
 	}
 	logger, err := NewLogger(false)
 	if err != nil {
@@ -366,7 +366,7 @@ func Default() *Logger {
 		fallback.initLogWriters()
 		return fallback
 	}
-	defaultLogger = logger
+	defaultState.logger = logger
 	return logger
 }
 

@@ -156,17 +156,7 @@ func response(packet []byte, id uint16, query dnsmessage.Question) ([]byte, erro
 		if answers != 0 {
 			return nil, ErrMalformed
 		}
-		switch header.RCode {
-		case dnsmessage.RCodeNameError:
-			if !header.Authoritative {
-				return nil, ErrMalformed
-			}
-			return nil, ErrNotFound
-		case dnsmessage.RCodeRefused:
-			return nil, ErrDenied
-		default:
-			return nil, fmt.Errorf("%w: NBNS result code %d", ErrUnavailable, header.RCode)
-		}
+		return nil, negativeResponseError(header)
 	}
 	if answers != 1 {
 		return nil, ErrMalformed
@@ -180,6 +170,19 @@ func response(packet []byte, id uint16, query dnsmessage.Question) ([]byte, erro
 		return nil, ErrMalformed
 	}
 	return payload.Data, nil
+}
+
+func negativeResponseError(header dnsmessage.Header) error {
+	if header.RCode == dnsmessage.RCodeNameError {
+		if !header.Authoritative {
+			return ErrMalformed
+		}
+		return ErrNotFound
+	}
+	if header.RCode == dnsmessage.RCodeRefused {
+		return ErrDenied
+	}
+	return fmt.Errorf("%w: NBNS result code %d", ErrUnavailable, header.RCode)
 }
 
 func addresses(data []byte) ([]netip.Addr, error) {

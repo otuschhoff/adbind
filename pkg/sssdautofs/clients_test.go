@@ -340,6 +340,34 @@ func TestStockSSSDAutofsContainer(t *testing.T) {
 			Key: fmt.Sprintf("k%04d", index), Information: fmt.Sprintf("-fstype=nfs server:/export/%04d", index),
 		})
 	}
+	loadMaps := func(ctx context.Context) ([]automountmap.Map, error) {
+		reads.Add(1)
+		if failed := failure.Load(); failed != nil {
+			return nil, failed
+		}
+		if invalid.Load() {
+			return []automountmap.Map{{Name: "auto.bulk", Entries: []automountmap.Entry{
+				{Key: "bad\x00key", Information: "server:/bad"},
+			}}}, nil
+		}
+		if oversized.Load() == 1 {
+			entries := make([]automountmap.Entry, 12)
+			for index := range entries {
+				entries[index] = automountmap.Entry{
+					Key: fmt.Sprintf("large%02d", index), Information: "server:/" + strings.Repeat("x", 48<<10),
+				}
+			}
+			return []automountmap.Map{{Name: "auto.bulk", Entries: entries}}, nil
+		}
+		if oversized.Load() == 2 {
+			entries := make([]automountmap.Entry, 4097)
+			for index := range entries {
+				entries[index] = automountmap.Entry{Key: fmt.Sprintf("k%04d", index), Information: "server:/large"}
+			}
+			return []automountmap.Map{{Name: "auto.bulk", Entries: entries}}, nil
+		}
+		return maps, ctx.Err()
+	}
 	makeService := func(enabled bool) *identityquery.Service {
 		t.Helper()
 		scope := identityquery.Scope{
@@ -363,34 +391,7 @@ func TestStockSSSDAutofsContainer(t *testing.T) {
 			},
 		}
 		if enabled {
-			scope.Automount = func(ctx context.Context) ([]automountmap.Map, error) {
-				reads.Add(1)
-				if failed := failure.Load(); failed != nil {
-					return nil, failed
-				}
-				if invalid.Load() {
-					return []automountmap.Map{{Name: "auto.bulk", Entries: []automountmap.Entry{
-						{Key: "bad\x00key", Information: "server:/bad"},
-					}}}, nil
-				}
-				if oversized.Load() == 1 {
-					entries := make([]automountmap.Entry, 12)
-					for index := range entries {
-						entries[index] = automountmap.Entry{
-							Key: fmt.Sprintf("large%02d", index), Information: "server:/" + strings.Repeat("x", 48<<10),
-						}
-					}
-					return []automountmap.Map{{Name: "auto.bulk", Entries: entries}}, nil
-				}
-				if oversized.Load() == 2 {
-					entries := make([]automountmap.Entry, 4097)
-					for index := range entries {
-						entries[index] = automountmap.Entry{Key: fmt.Sprintf("k%04d", index), Information: "server:/large"}
-					}
-					return []automountmap.Map{{Name: "auto.bulk", Entries: entries}}, nil
-				}
-				return maps, ctx.Err()
-			}
+			scope.Automount = loadMaps
 		}
 		service, serviceErr := identityquery.New([]identityquery.Scope{scope})
 		if serviceErr != nil {
@@ -457,12 +458,13 @@ func TestStockSSSDAutofsContainer(t *testing.T) {
 	}
 	t.Run("independent-stock-errno-controls", func(t *testing.T) {
 		defer wireStatus.Store(0)
-		for _, errno := range []syscall.Errno{
-			syscall.EIO, syscall.EACCES, syscall.EAGAIN, syscall.EOVERFLOW, syscall.EMSGSIZE,
-			syscall.ENOSYS, syscall.ENOTSUP, syscall.ETIMEDOUT, syscall.EHOSTDOWN,
+		for _, errno := range []uint32{
+			uint32(syscall.EIO), uint32(syscall.EACCES), uint32(syscall.EAGAIN), uint32(syscall.EOVERFLOW),
+			uint32(syscall.EMSGSIZE), uint32(syscall.ENOSYS), uint32(syscall.ENOTSUP),
+			uint32(syscall.ETIMEDOUT), uint32(syscall.EHOSTDOWN),
 		} {
-			wireStatus.Store(uint32(errno))
-			run(t, 65534, "failure", errno)
+			wireStatus.Store(errno)
+			run(t, 65534, "failure", syscall.Errno(errno))
 		}
 		wireStatus.Store(uint32(syscall.EHOSTDOWN))
 		run(t, 65534, "legacy-failure", syscall.ENOENT)

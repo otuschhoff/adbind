@@ -35,17 +35,14 @@ type socketHolder struct {
 	cmdline string
 }
 
-func (s *Server) prepareListener() (listener net.Listener, err error) {
+func (s *Server) prepareListener() (_ net.Listener, err error) {
 	s.setupMu.Lock()
 	defer s.setupMu.Unlock()
 	if cancelErr := s.work.Context.Err(); cancelErr != nil {
 		return nil, fmt.Errorf("prepare socket listener: %w", cancelErr)
 	}
 	if s.listener != nil {
-		if s.debugSetup {
-			logging.Infof("[SOCK-SETUP] Using systemd listener for %s", s.socketPath)
-		}
-		logging.Infof("Unix socket server listening (systemd): %s", s.socketPath)
+		s.logSystemdListener()
 		return s.listener, nil
 	}
 
@@ -53,28 +50,14 @@ func (s *Server) prepareListener() (listener net.Listener, err error) {
 	defer cancel()
 	restoreAttempted := false
 	defer func() {
-		if err == nil {
-			return
+		if err != nil {
+			err = s.rollbackListener(err, restoreAttempted)
 		}
-		s.work.Stop()
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), s.work.Limits.ShutdownTimeout)
-		defer cancel()
-		if !restoreAttempted {
-			err = errors.Join(err, s.restoreSocketDirectory(cleanupCtx))
-		}
-		err = errors.Join(err, s.stopListenerLocked(cleanupCtx))
-		listener = nil
 	}()
 
 	dir := filepath.Dir(s.socketPath)
-	if ensureSocketDirErr := s.ensureSocketDir(ctx, dir); ensureSocketDirErr != nil {
-		return nil, fmt.Errorf("failed to setup socket directory: %w", ensureSocketDirErr)
-	}
-	if handleExistingSocketErr := s.handleExistingSocket(ctx); handleExistingSocketErr != nil {
-		return nil, handleExistingSocketErr
-	}
-	if cancelErr := ctx.Err(); cancelErr != nil {
-		return nil, fmt.Errorf("check socket setup before granting directory access: %w", cancelErr)
+	if pathErr := s.prepareSocketPath(ctx, dir); pathErr != nil {
+		return nil, pathErr
 	}
 
 	// Create Unix socket listener
@@ -82,23 +65,14 @@ func (s *Server) prepareListener() (listener net.Listener, err error) {
 		logging.Infof("[SOCK-SETUP] Listen unix %s", s.socketPath)
 	}
 
-	// If not root, temporarily grant write access to directory
-	if s.ops.euid() != 0 {
-		currentUID := s.ops.uid()
-		if s.debugSetup {
-			logging.Infof("[SOCK-SETUP] sudo chown %d:0 %s (temporary)", currentUID, dir)
-		}
-		// A failed command may have changed ownership before reporting failure.
-		s.restoreDir = dir
-		if socketCommandErr := s.socketCommand(ctx, "chown", fmt.Sprintf("%d:0", currentUID), dir); socketCommandErr != nil {
-			return nil, fmt.Errorf("failed to grant temporary directory access: %w", socketCommandErr)
-		}
+	if accessErr := s.grantSocketDirectoryAccess(ctx, dir); accessErr != nil {
+		return nil, accessErr
 	}
 
 	if cancelErr := ctx.Err(); cancelErr != nil {
 		return nil, fmt.Errorf("check socket setup before listening: %w", cancelErr)
 	}
-	listener, err = s.ops.listen("unix", s.socketPath)
+	listener, err := s.ops.listen("unix", s.socketPath)
 	if listener != nil {
 		s.listener = listener
 		s.createdSock = true
@@ -126,6 +100,52 @@ func (s *Server) prepareListener() (listener net.Listener, err error) {
 	logging.Infof("Unix socket server listening on: %s", s.socketPath)
 
 	return listener, nil
+}
+
+func (s *Server) prepareSocketPath(ctx context.Context, dir string) error {
+	if err := s.ensureSocketDir(ctx, dir); err != nil {
+		return fmt.Errorf("failed to setup socket directory: %w", err)
+	}
+	if err := s.handleExistingSocket(ctx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("check socket setup before granting directory access: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) logSystemdListener() {
+	if s.debugSetup {
+		logging.Infof("[SOCK-SETUP] Using systemd listener for %s", s.socketPath)
+	}
+	logging.Infof("Unix socket server listening (systemd): %s", s.socketPath)
+}
+
+func (s *Server) rollbackListener(err error, restoreAttempted bool) error {
+	s.work.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), s.work.Limits.ShutdownTimeout)
+	defer cancel()
+	if !restoreAttempted {
+		err = errors.Join(err, s.restoreSocketDirectory(ctx))
+	}
+	return errors.Join(err, s.stopListenerLocked(ctx))
+}
+
+func (s *Server) grantSocketDirectoryAccess(ctx context.Context, dir string) error {
+	if s.ops.euid() == 0 {
+		return nil
+	}
+	currentUID := s.ops.uid()
+	if s.debugSetup {
+		logging.Infof("[SOCK-SETUP] sudo chown %d:0 %s (temporary)", currentUID, dir)
+	}
+	// A failed command may have changed ownership before reporting failure.
+	s.restoreDir = dir
+	if err := s.socketCommand(ctx, "chown", fmt.Sprintf("%d:0", currentUID), dir); err != nil {
+		return fmt.Errorf("failed to grant temporary directory access: %w", err)
+	}
+	return nil
 }
 
 func (s *Server) setSocketPermissions(ctx context.Context) error {
@@ -182,18 +202,25 @@ func (s *Server) stopListenerLocked(ctx context.Context) error {
 			logging.Infof("[SOCK-CLEANUP] Finished for %s", s.socketPath)
 		}
 	}
-	if s.createdDir {
-		dir := filepath.Dir(s.socketPath)
-		if err := s.removeSocketPath(ctx, dir, true); err != nil && !errors.Is(err, os.ErrNotExist) {
-			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("remove socket directory: %w", err))
-		} else {
-			s.createdDir = false
-			if s.restoreDir == dir {
-				s.restoreDir = ""
-			}
-		}
+	if err := s.removeCreatedSocketDirectory(ctx); err != nil {
+		cleanupErr = errors.Join(cleanupErr, err)
 	}
 	return cleanupErr
+}
+
+func (s *Server) removeCreatedSocketDirectory(ctx context.Context) error {
+	if !s.createdDir {
+		return nil
+	}
+	dir := filepath.Dir(s.socketPath)
+	if err := s.removeSocketPath(ctx, dir, true); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove socket directory: %w", err)
+	}
+	s.createdDir = false
+	if s.restoreDir == dir {
+		s.restoreDir = ""
+	}
+	return nil
 }
 
 func (s *Server) handleExistingSocket(ctx context.Context) error {
@@ -261,31 +288,43 @@ func findSocketHolders(ctx context.Context, inode uint64) ([]socketHolder, error
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("scan processes for socket holders: %w", err)
 		}
-		if !entry.IsDir() {
-			continue
-		}
-		pid, err := strconv.Atoi(entry.Name())
+		holder, owns, err := matchSocketHolder(ctx, entry, inode)
 		if err != nil {
-			continue
+			return nil, err
 		}
-		name, cmdline := readProcName(pid)
-		if !isWinbindProcess(name, cmdline) {
-			continue
+		if owns {
+			holders = append(holders, holder)
 		}
-		owns, err := processHasSocket(ctx, pid, inode)
-		if cancelErr := ctx.Err(); cancelErr != nil {
-			return nil, fmt.Errorf("check process socket ownership: %w", cancelErr)
-		}
-		if err != nil || !owns {
-			continue
-		}
-		holders = append(holders, socketHolder{pid: pid, name: name, cmdline: cmdline})
 	}
 
 	if err := ctx.Err(); err != nil {
 		return holders, fmt.Errorf("finish socket holder lookup: %w", err)
 	}
 	return holders, nil
+}
+
+func matchSocketHolder(ctx context.Context, entry os.DirEntry, inode uint64) (socketHolder, bool, error) {
+	if !entry.IsDir() {
+		return socketHolder{}, false, nil
+	}
+	pid, numeric := processDirectoryPID(entry.Name())
+	if !numeric {
+		return socketHolder{}, false, nil
+	}
+	name, cmdline := readProcName(pid)
+	if !isWinbindProcess(name, cmdline) {
+		return socketHolder{}, false, nil
+	}
+	owns, err := processHasSocket(ctx, pid, inode)
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return socketHolder{}, false, fmt.Errorf("check process socket ownership: %w", cancelErr)
+	}
+	return socketHolder{pid: pid, name: name, cmdline: cmdline}, err == nil && owns, nil
+}
+
+func processDirectoryPID(name string) (int, bool) {
+	pid, err := strconv.Atoi(name)
+	return pid, err == nil
 }
 
 func readProcName(pid int) (string, string) {

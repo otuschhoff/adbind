@@ -179,36 +179,8 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			err = errors.Join(err, engine.Close(drain))
 		}
 	}()
-	acquireGuard := func() error {
-		var lockErr error
-		engine.lock, lockErr = lockLinuxInstance(engine.state)
-		return lockErr
-	}
-	engine.activations = make(map[string]net.Listener)
-	if cfg.IdentityQueries == nil {
-		listener, activated, activationErr := server.SystemdListenerWithGuard(acquireGuard)
-		if activationErr != nil {
-			return nil, fmt.Errorf("acquire activated winbind listener: %w", activationErr)
-		}
-		if activated {
-			engine.activations[config.LegacyQueryEndpoint] = listener
-			if !settings.WinbindEnabled || listener == nil || listener.Addr().String() != settings.SocketPath {
-				return nil, errors.New("activated winbind socket is disabled or does not match socket_path")
-			}
-		}
-	} else {
-		expected := make(map[string]server.QueryActivation)
-		for _, endpoint := range settings.IdentityQueries {
-			if endpoint.Enabled && endpoint.Legacy {
-				expected[endpoint.Name] = server.QueryActivation{Path: endpoint.Path}
-			} else if endpoint.Enabled && endpoint.ActivationName != "" {
-				expected[endpoint.ActivationName] = server.QueryActivation{Path: endpoint.Path, Required: true}
-			}
-		}
-		engine.activations, err = server.SystemdQueryListenersWithGuard(expected, false, acquireGuard)
-		if err != nil {
-			return nil, fmt.Errorf("acquire activated query listeners: %w", err)
-		}
+	if err = engine.acquireActivations(cfg.IdentityQueries == nil); err != nil {
+		return nil, err
 	}
 	engine.activated = len(engine.activations) != 0
 	engine.logger, err = settings.Proxy.Logging.NewLogger(opts.Logger)
@@ -364,9 +336,10 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		var capabilities []string
 		var access queryaccess.Policy
 		enumeration := endpoint.Enumeration
-		if endpoint.Legacy {
+		switch {
+		case endpoint.Legacy:
 			adapter = engine.winbind.QueryAdapter()
-		} else if endpoint.Kind == "sssd-sudo" {
+		case endpoint.Kind == "sssd-sudo":
 			responder, sssdsudoNewErr := sssdsudo.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
 			if sssdsudoNewErr != nil {
 				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, sssdsudoNewErr)
@@ -380,7 +353,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			if sssdsudoNewErr != nil {
 				return nil, fmt.Errorf("resolve sssd sudo access policy for endpoint %s: %w", endpoint.Name, sssdsudoNewErr)
 			}
-		} else if endpoint.Kind == "sssd-ssh" {
+		case endpoint.Kind == "sssd-ssh":
 			responder, sssdsshNewErr := sssdssh.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
 			if sssdsshNewErr != nil {
 				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, sssdsshNewErr)
@@ -394,7 +367,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			if sssdsshNewErr != nil {
 				return nil, fmt.Errorf("resolve sssd ssh access policy for endpoint %s: %w", endpoint.Name, sssdsshNewErr)
 			}
-		} else if endpoint.Kind == "sssd-autofs" {
+		case endpoint.Kind == "sssd-autofs":
 			responder, sssdautofsNewErr := sssdautofs.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
 			if sssdautofsNewErr != nil {
 				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, sssdautofsNewErr)
@@ -404,7 +377,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			if sssdautofsNewErr != nil {
 				return nil, fmt.Errorf("resolve sssd autofs capabilities for endpoint %s: %w", endpoint.Name, sssdautofsNewErr)
 			}
-		} else if endpoint.Kind == "userdb" {
+		case endpoint.Kind == "userdb":
 			options := userdbquery.Options{Service: endpoint.Service, Enumeration: enumeration}
 			responder, userdbqueryNewWithOptionsErr := userdbquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
 			if userdbqueryNewWithOptionsErr != nil {
@@ -415,7 +388,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			if userdbqueryNewWithOptionsErr != nil {
 				return nil, fmt.Errorf("resolve userdb capabilities for endpoint %s: %w", endpoint.Name, userdbqueryNewWithOptionsErr)
 			}
-		} else if endpoint.Kind == "nslcd" {
+		case endpoint.Kind == "nslcd":
 			options := nslcdquery.Options{
 				Enumeration: enumeration, Netgroups: endpoint.Netgroups,
 				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks,
@@ -429,7 +402,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			if nslcdqueryNewWithOptionsErr != nil {
 				return nil, fmt.Errorf("resolve nslcd capabilities for endpoint %s: %w", endpoint.Name, nslcdqueryNewWithOptionsErr)
 			}
-		} else if endpoint.Kind == "sssd-nss" {
+		case endpoint.Kind == "sssd-nss":
 			options := sssdquery.Options{
 				Enumeration: enumeration, Netgroups: endpoint.Netgroups,
 				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks, SubIDs: endpoint.SubIDs, Certificates: endpoint.Certificates,
@@ -443,7 +416,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			if sssdqueryNewWithOptionsErr != nil {
 				return nil, fmt.Errorf("resolve sssd nss capabilities for endpoint %s: %w", endpoint.Name, sssdqueryNewWithOptionsErr)
 			}
-		} else {
+		default:
 			options := winbindquery.Options{Enumeration: enumeration}
 			if endpoint.WINS {
 				policy, winsParseConfigErr := cfg.EffectiveQueryWINS()
@@ -699,17 +672,7 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 		automountStatus := engine.automount.Snapshot()
 		result.Automount = &automountStatus
 	}
-	if status.LastError != "" {
-		record, err := logging.EncodeEvent(logging.Event{ID: logging.EventLegacy, Severity: logging.SevWarn, Message: status.LastError})
-		if err != nil {
-			result.ReloadError = "reload_diagnostic_unavailable"
-		} else {
-			result.ReloadError = record.Event.Message
-			if len(result.ReloadError) > maxLinuxReloadDiagnosticBytes {
-				result.ReloadError = result.ReloadError[:maxLinuxReloadDiagnosticBytes] + " [truncated]"
-			}
-		}
-	}
+	result.ReloadError = linuxReloadDiagnostic(status.LastError)
 	inspection, cancel := context.WithTimeout(context.Background(), linuxInspectionTimeout)
 	defer cancel()
 	if err := engine.manager.InspectProxy(inspection, func(cfg *config.Config, candidate reconfigure.Candidate, _ uint64) {
@@ -721,6 +684,85 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 	}); err != nil && !errors.Is(err, reconfigure.ErrClosed) {
 		result.ReloadError = "runtime_inspection_unavailable"
 	}
+	engine.updateReadiness(&result)
+	return result
+}
+
+func (engine *linuxEngine) updateReadiness(result *linuxRuntimeSnapshot) {
+	enabled, bound, roles := engine.listenerReadiness(result)
+	if engine.ctx.Err() != nil || bound == 0 {
+		return
+	}
+	result.Readiness = "degraded"
+	healthy, local := bound == enabled, false
+	if len(result.IdentityQueries) > 0 || engine.settings.InfoPipe != nil || engine.settings.Proxy.LDAP.Enabled {
+		healthy = healthy && result.DirectoryReady
+	}
+	healthy = healthy && linuxDirectoryRolesReady(result, roles)
+	for _, sink := range result.Logging.Sinks {
+		healthy = healthy && sink.State == "healthy"
+		local = local || sink.Local && sink.State == "healthy"
+	}
+	if healthy && local {
+		result.Readiness = "ready"
+	}
+}
+
+func linuxDirectoryRolesReady(result *linuxRuntimeSnapshot, roles map[dcrouter.DCRole]bool) bool {
+	for _, dc := range result.DCs {
+		if dc.Status != dcrouter.HealthHealthy {
+			continue
+		}
+		for role := range roles {
+			roles[role] = roles[role] || dc.Role&role != 0
+		}
+	}
+	for _, ready := range roles {
+		if !ready {
+			return false
+		}
+	}
+	return true
+}
+
+func (engine *linuxEngine) acquireActivations(legacyOnly bool) error {
+	acquireGuard := func() error {
+		var lockErr error
+		engine.lock, lockErr = lockLinuxInstance(engine.state)
+		return lockErr
+	}
+	engine.activations = make(map[string]net.Listener)
+	if legacyOnly {
+		listener, activated, err := server.SystemdListenerWithGuard(acquireGuard)
+		if err != nil {
+			return fmt.Errorf("acquire activated winbind listener: %w", err)
+		}
+		if !activated {
+			return nil
+		}
+		engine.activations[config.LegacyQueryEndpoint] = listener
+		if !engine.settings.WinbindEnabled || listener == nil || listener.Addr().String() != engine.settings.SocketPath {
+			return errors.New("activated winbind socket is disabled or does not match socket_path")
+		}
+		return nil
+	}
+	expected := make(map[string]server.QueryActivation)
+	for _, endpoint := range engine.settings.IdentityQueries {
+		if endpoint.Enabled && endpoint.Legacy {
+			expected[endpoint.Name] = server.QueryActivation{Path: endpoint.Path}
+		} else if endpoint.Enabled && endpoint.ActivationName != "" {
+			expected[endpoint.ActivationName] = server.QueryActivation{Path: endpoint.Path, Required: true}
+		}
+	}
+	listeners, err := server.SystemdQueryListenersWithGuard(expected, false, acquireGuard)
+	engine.activations = listeners
+	if err != nil {
+		return fmt.Errorf("acquire activated query listeners: %w", err)
+	}
+	return nil
+}
+
+func (engine *linuxEngine) listenerReadiness(result *linuxRuntimeSnapshot) (int, int, map[dcrouter.DCRole]bool) {
 	enabled, bound := 0, 0
 	roles := make(map[dcrouter.DCRole]bool)
 	if engine.settings.InfoPipe != nil {
@@ -754,32 +796,7 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 			roles[dcrouter.DCRoleLDAP] = false
 		}
 	}
-	if engine.ctx.Err() != nil || bound == 0 {
-		return result
-	}
-	result.Readiness = "degraded"
-	for _, dc := range result.DCs {
-		if dc.Status == dcrouter.HealthHealthy {
-			for role := range roles {
-				roles[role] = roles[role] || dc.Role&role != 0
-			}
-		}
-	}
-	healthy, local := bound == enabled, false
-	if len(result.IdentityQueries) > 0 || engine.settings.InfoPipe != nil || engine.settings.Proxy.LDAP.Enabled {
-		healthy = healthy && result.DirectoryReady
-	}
-	for _, ready := range roles {
-		healthy = healthy && ready
-	}
-	for _, sink := range result.Logging.Sinks {
-		healthy = healthy && sink.State == "healthy"
-		local = local || sink.Local && sink.State == "healthy"
-	}
-	if healthy && local {
-		result.Readiness = "ready"
-	}
-	return result
+	return enabled, bound, roles
 }
 
 func (engine *linuxEngine) observation() stats.Observation {
@@ -826,6 +843,20 @@ func (engine *linuxEngine) drainAndRelease(ctx context.Context) {
 	})
 	wait.Wait()
 	engine.releaseOwnership(ctx)
+}
+
+func linuxReloadDiagnostic(message string) string {
+	if message == "" {
+		return ""
+	}
+	record, err := logging.EncodeEvent(logging.Event{ID: logging.EventLegacy, Severity: logging.SevWarn, Message: message})
+	if err != nil {
+		return "reload_diagnostic_unavailable"
+	}
+	if len(record.Event.Message) > maxLinuxReloadDiagnosticBytes {
+		return record.Event.Message[:maxLinuxReloadDiagnosticBytes] + " [truncated]"
+	}
+	return record.Event.Message
 }
 
 func (engine *linuxEngine) startDrain(closeResource func(func() error)) {

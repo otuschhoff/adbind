@@ -28,7 +28,7 @@ func NewUserBuilder(username string) *UserBuilder {
 		Username: username,
 		UID:      1000 + uint32(len(username)),
 		GID:      1000,
-		SID:      fmt.Sprintf("S-1-5-21-921433537-112512025-969971156-1001"),
+		SID:      "S-1-5-21-921433537-112512025-969971156-1001",
 		Gecos:    fmt.Sprintf("Test User %s", username),
 		Home:     fmt.Sprintf("/home/%s", username),
 		Shell:    "/bin/bash",
@@ -112,7 +112,7 @@ func NewGroupBuilder(name string) *GroupBuilder {
 	return &GroupBuilder{
 		Name:    name,
 		GID:     2000 + uint32(len(name)),
-		SID:     fmt.Sprintf("S-1-5-21-921433537-112512025-969971156-2001"),
+		SID:     "S-1-5-21-921433537-112512025-969971156-2001",
 		Members: []string{},
 		DN:      fmt.Sprintf("cn=%s,ou=groups,dc=example,dc=com", name),
 	}

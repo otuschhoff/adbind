@@ -370,6 +370,26 @@ func TestQualificationCampaignRequiresEveryCaseAndSameAuthority(t *testing.T) {
 	}
 }
 
+func TestQualificationRejectsInvalidCampaignBeforeRunningCases(t *testing.T) {
+	for _, tt := range []struct {
+		label, domain, service string
+	}{
+		{label: "invalid domain", domain: "bad domain", service: "adbind-w19-test"},
+		{label: "non-isolated service", domain: "example.test", service: "adbind-production"},
+	} {
+		t.Run(tt.label, func(t *testing.T) {
+			report := runQualification(t.Context(), tt.domain, tt.service, []string{"dc.example.test"},
+				func(context.Context, qualificationCase) qualificationRecord {
+					t.Fatal("invalid campaign ran a qualification case")
+					return qualificationRecord{}
+				})
+			if report.Passed || report.Error == "" || len(report.Records) != 0 {
+				t.Fatal("invalid campaign was not rejected at admission", report)
+			}
+		})
+	}
+}
+
 func TestQualificationWithholdsNegativeRequestsWithoutPositiveControls(t *testing.T) {
 	count := 0
 	report := runQualification(t.Context(), "example.test", "adbind-w19-test", []string{"dc.example.test"},

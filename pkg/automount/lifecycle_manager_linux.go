@@ -54,15 +54,8 @@ func openLifecycleBus(ctx context.Context, socket string) (_ *nativeLifecycleMan
 	if err := m.buses[0].BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, systemdBusName).Store(&m.owner); err != nil {
 		return nil, &operationError{"identify systemd manager owner", err}
 	}
-	if len(m.owner) > 255 || !strings.HasPrefix(m.owner, ":") || !strings.Contains(m.owner, ".") {
+	if !validLifecycleOwner(m.owner) {
 		return nil, ErrConflict
-	}
-	for _, b := range m.owner[1:] {
-		letter := b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
-		digit := b >= '0' && b <= '9'
-		if !letter && !digit && b != '.' && b != '_' && b != '-' {
-			return nil, ErrConflict
-		}
 	}
 	if err := signals.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.AddMatch", 0,
 		"type='signal',sender='"+m.owner+"',interface='org.freedesktop.systemd1.Manager',member='JobRemoved'").Err; err != nil {
@@ -76,6 +69,20 @@ func openLifecycleBus(ctx context.Context, socket string) (_ *nativeLifecycleMan
 		return nil, &operationError{"subscribe lifecycle job completion", err}
 	}
 	return m, nil
+}
+
+func validLifecycleOwner(owner string) bool {
+	if len(owner) > 255 || !strings.HasPrefix(owner, ":") || !strings.Contains(owner, ".") {
+		return false
+	}
+	for _, b := range owner[1:] {
+		letter := b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+		digit := b >= '0' && b <= '9'
+		if !letter && !digit && b != '.' && b != '_' && b != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *nativeLifecycleManager) Close() error {

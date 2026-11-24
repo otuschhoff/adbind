@@ -228,7 +228,8 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 			return fmt.Errorf("validate initial automount runtime: %w", runtimeErr)
 		}
 	}
-	if current != nil {
+	switch {
+	case current != nil:
 		if manager.linux && current.snapshot.Config.MachineIdentity() != snapshot.Config.MachineIdentity() {
 			return errors.New("restart required for machine credential identity changes")
 		}
@@ -238,8 +239,10 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		if validationErr := validateReplacement(current.snapshot, snapshot); validationErr != nil {
 			return validationErr
 		}
-	} else if validationErr := snapshot.Config.Validate(); validationErr != nil {
-		return fmt.Errorf("validate initial configuration: %w", validationErr)
+	default:
+		if validationErr := snapshot.Config.Validate(); validationErr != nil {
+			return fmt.Errorf("validate initial configuration: %w", validationErr)
+		}
 	}
 	if !capacity {
 		return ErrCapacity

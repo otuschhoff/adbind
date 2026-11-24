@@ -255,7 +255,8 @@ func (manager *Manager) restoreRecord(entry record, target []byte, exists bool) 
 		return err
 	}
 	baselineAllowed := entry.Exists && (manager.recovery || entry.PendingExists || (exists && bytes.Equal(target, current))) && bytes.Equal(current, entry.Original)
-	if mode != entry.Mode || uid != entry.UID || gid != entry.GID || !(bytes.Equal(current, entry.Applied) || (entry.PendingExists && bytes.Equal(current, entry.Pending)) || baselineAllowed) {
+	if mode != entry.Mode || uid != entry.UID || gid != entry.GID ||
+		!bytes.Equal(current, entry.Applied) && (!entry.PendingExists || !bytes.Equal(current, entry.Pending)) && !baselineAllowed {
 		return fmt.Errorf("%w: %s", ErrConflict, entry.Path)
 	}
 	if exists {

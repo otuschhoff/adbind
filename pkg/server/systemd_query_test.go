@@ -15,65 +15,75 @@ import (
 	"testing"
 )
 
+func runActivationChild(t *testing.T) {
+	t.Helper()
+	if err := os.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid())); err != nil {
+		t.Fatal(err)
+	}
+	var expected map[string]QueryActivation
+	if err := json.Unmarshal([]byte(os.Getenv("ADBIND_QUERY_EXPECTED")), &expected); err != nil {
+		t.Fatal(err)
+	}
+	var guard *os.File
+	guardCalls := 0
+	missingFD := os.Getenv("ADBIND_QUERY_MISSING_FD") == "1"
+	if missingFD {
+		if err := syscall.Close(4); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listeners, err := SystemdQueryListenersWithGuard(expected, os.Getenv("ADBIND_QUERY_UNNAMED") == "1", func() error {
+		guardCalls++
+		var err error
+		guard, err = os.Open(os.DevNull)
+		if err == nil && os.Getenv("ADBIND_QUERY_GUARD_FAILURE") == "1" {
+			return fmt.Errorf("ownership guard unavailable")
+		}
+		return err
+	})
+	if !missingFD && (guardCalls != 1 || guard == nil) || missingFD && (guardCalls != 0 || guard != nil) {
+		t.Fatal("ownership guard was not acquired")
+	}
+	if guard != nil {
+		defer closeSocketFixture(t, guard)
+		if _, statErr := guard.Stat(); statErr != nil {
+			t.Fatal("activation consumed the guard's descriptor", statErr)
+		}
+	}
+	wantError := os.Getenv("ADBIND_QUERY_ERROR") == "1"
+	if (err != nil) != wantError {
+		t.Fatalf("activation error = %v, expected failure = %v", err, wantError)
+	}
+	checkActivationCleanup(t, listeners)
+}
+
+func checkActivationCleanup(t *testing.T, listeners map[string]net.Listener) {
+	t.Helper()
+	for _, name := range []string{"LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"} {
+		if _, present := os.LookupEnv(name); present {
+			t.Fatal("activation environment was not consumed", name)
+		}
+	}
+	count, err := strconv.Atoi(os.Getenv("ADBIND_QUERY_CLAIMED"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for fd := 3; fd < 3+count; fd++ {
+		var stat syscall.Stat_t
+		if err := syscall.Fstat(fd, &stat); err != syscall.EBADF {
+			t.Fatal("inherited descriptor leaked", fd, err)
+		}
+	}
+	for _, listener := range listeners {
+		if err := listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestSystemdQueryActivationDescriptors(t *testing.T) {
 	if os.Getenv("ADBIND_QUERY_ACTIVATION_CHILD") == "1" {
-		if err := os.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid())); err != nil {
-			t.Fatal(err)
-		}
-		var expected map[string]QueryActivation
-		if err := json.Unmarshal([]byte(os.Getenv("ADBIND_QUERY_EXPECTED")), &expected); err != nil {
-			t.Fatal(err)
-		}
-		var guard *os.File
-		guardCalls := 0
-		missingFD := os.Getenv("ADBIND_QUERY_MISSING_FD") == "1"
-		if missingFD {
-			if err := syscall.Close(4); err != nil {
-				t.Fatal(err)
-			}
-		}
-		listeners, err := SystemdQueryListenersWithGuard(expected, os.Getenv("ADBIND_QUERY_UNNAMED") == "1", func() error {
-			guardCalls++
-			var err error
-			guard, err = os.Open(os.DevNull)
-			if err == nil && os.Getenv("ADBIND_QUERY_GUARD_FAILURE") == "1" {
-				return fmt.Errorf("ownership guard unavailable")
-			}
-			return err
-		})
-		if !missingFD && (guardCalls != 1 || guard == nil) || missingFD && (guardCalls != 0 || guard != nil) {
-			t.Fatal("ownership guard was not acquired")
-		}
-		if guard != nil {
-			defer closeSocketFixture(t, guard)
-			if _, statErr := guard.Stat(); statErr != nil {
-				t.Fatal("activation consumed the guard's descriptor", statErr)
-			}
-		}
-		wantError := os.Getenv("ADBIND_QUERY_ERROR") == "1"
-		if (err != nil) != wantError {
-			t.Fatalf("activation error = %v, expected failure = %v", err, wantError)
-		}
-		for _, name := range []string{"LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"} {
-			if _, present := os.LookupEnv(name); present {
-				t.Fatal("activation environment was not consumed", name)
-			}
-		}
-		count, err := strconv.Atoi(os.Getenv("ADBIND_QUERY_CLAIMED"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for fd := 3; fd < 3+count; fd++ {
-			var stat syscall.Stat_t
-			if err := syscall.Fstat(fd, &stat); err != syscall.EBADF {
-				t.Fatal("inherited descriptor leaked", fd, err)
-			}
-		}
-		for _, listener := range listeners {
-			if err := listener.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
+		runActivationChild(t)
 		return
 	}
 	for _, variant := range []string{"valid", "legacy-unnamed", "unnamed-new", "missing", "duplicate", "unknown", "name-count", "address", "type", "not-listening", "duplicate-fd", "missing-fd", "guard-failure"} {

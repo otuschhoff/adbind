@@ -144,31 +144,11 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 		return nil
 	}
 	for query := range 3 {
-		var request *ber.Packet
-		if protection == "tls" {
-			request, err = ber.ReadPacket(conn)
-		} else {
-			var size [4]byte
-			if _, err = io.ReadFull(conn, size[:]); err != nil {
-				return err
-			}
-			length := binary.BigEndian.Uint32(size[:])
-			if length == 0 || length > maxToken {
-				return errors.New("sealed LDAP query exceeds its frame bound")
-			}
-			token := make([]byte, length)
-			if _, err = io.ReadFull(conn, token); err != nil {
-				return err
-			}
-			body, confidential, decodeErr := source.session.peer.Unwrap(token)
-			if decodeErr != nil || !confidential {
-				return errors.Join(decodeErr, errors.New("LDAP query did not use confidentiality"))
-			}
-			request, err = ber.ReadPacket(bytes.NewReader(body))
+		request, readErr := readFixtureQuery(conn, protection, source)
+		if readErr != nil {
+			return readErr
 		}
-		if err != nil {
-			return err
-		}
+
 		if request == nil {
 			return errors.New("LDAP decoder returned no request")
 		}
@@ -235,6 +215,29 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 		return nil
 	}
 	return err
+}
+
+func readFixtureQuery(conn io.Reader, protection string, source *fakeProvider) (*ber.Packet, error) {
+	if protection == "tls" {
+		return ber.ReadPacket(conn)
+	}
+	var size [4]byte
+	if _, err := io.ReadFull(conn, size[:]); err != nil {
+		return nil, err
+	}
+	length := binary.BigEndian.Uint32(size[:])
+	if length == 0 || length > maxToken {
+		return nil, errors.New("sealed LDAP query exceeds its frame bound")
+	}
+	token := make([]byte, length)
+	if _, err := io.ReadFull(conn, token); err != nil {
+		return nil, err
+	}
+	body, confidential, err := source.session.peer.Unwrap(token)
+	if err != nil || !confidential {
+		return nil, errors.Join(err, errors.New("LDAP query did not use confidentiality"))
+	}
+	return ber.ReadPacket(bytes.NewReader(body))
 }
 
 func TestSSPIMachineLDAPTLSAndSealedTransport(t *testing.T) {

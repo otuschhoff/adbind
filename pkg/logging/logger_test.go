@@ -7,15 +7,15 @@ import (
 )
 
 func TestDefaultConcurrentFirstUse(t *testing.T) {
-	defaultMu.Lock()
-	previous := defaultLogger
-	defaultLogger = nil
-	defaultMu.Unlock()
+	defaultState.mu.Lock()
+	previous := defaultState.logger
+	defaultState.logger = nil
+	defaultState.mu.Unlock()
 	t.Cleanup(func() {
-		defaultMu.Lock()
-		created := defaultLogger
-		defaultLogger = previous
-		defaultMu.Unlock()
+		defaultState.mu.Lock()
+		created := defaultState.logger
+		defaultState.logger = previous
+		defaultState.mu.Unlock()
 		if created != nil && created != previous {
 			if err := created.Close(); err != nil {
 				t.Error(err)
@@ -47,15 +47,15 @@ func TestDefaultConcurrentFirstUse(t *testing.T) {
 
 func TestInitializationFailureCanRetryAndMirrorsAreBounded(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "private", "adbind.jsonl")
-	defaultMu.Lock()
-	previous := defaultLogger
-	defaultLogger = nil
-	defaultMu.Unlock()
+	defaultState.mu.Lock()
+	previous := defaultState.logger
+	defaultState.logger = nil
+	defaultState.mu.Unlock()
 	t.Cleanup(func() {
-		defaultMu.Lock()
-		created := defaultLogger
-		defaultLogger = previous
-		defaultMu.Unlock()
+		defaultState.mu.Lock()
+		created := defaultState.logger
+		defaultState.logger = previous
+		defaultState.mu.Unlock()
 		if created != nil {
 			if err := created.Close(); err != nil {
 				t.Error(err)

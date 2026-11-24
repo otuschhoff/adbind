@@ -27,6 +27,8 @@ func TestReproducibleMessageObjects(t *testing.T) {
 			binary.LittleEndian.Uint32(data[96:]) != 1003 {
 			t.Fatal("invalid message resource tree/relocation", err)
 		}
-		file.Close()
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

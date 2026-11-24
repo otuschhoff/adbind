@@ -44,8 +44,16 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 		return users, cacheBase, ldapBase, err
 	}
 
-	users = make([]*ldapattr.UserInfo, 0)
-	if iterationErr := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
+	users, err = d.listUsersFromCachedObjects(ctx)
+	if err != nil || len(users) != 0 {
+		return users, cacheBase, ldapBase, err
+	}
+	return d.listUsersFromLDAPWithDurations(ctx, cacheBase, ldapBase)
+}
+
+func (d *Domain) listUsersFromCachedObjects(ctx context.Context) ([]*ldapattr.UserInfo, error) {
+	users := make([]*ldapattr.UserInfo, 0)
+	err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], "user") {
 			return nil
 		}
@@ -64,21 +72,21 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 		d.idx.setListUserSAM(user.Username, rec.DN)
 		d.watchDN(rec.DN)
 		return nil
-	}); iterationErr != nil {
-		return nil, cacheBase, ldapBase, withIdentityStoreContextCause(ctx, iterationErr)
+	})
+	if err != nil {
+		return nil, withIdentityStoreContextCause(ctx, err)
 	}
-	if len(users) > 0 {
-		sort.Slice(users, func(i, j int) bool {
-			return users[i].Username < users[j].Username
-		})
-		if contextErr := ldapContextError(ctx); contextErr != nil {
-			return nil, cacheBase, ldapBase, contextErr
-		}
-		return users, cacheBase, ldapBase, nil
+	if len(users) == 0 {
+		return users, nil
 	}
+	sort.Slice(users, func(i, j int) bool { return users[i].Username < users[j].Username })
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return nil, contextErr
+	}
+	return users, nil
+}
 
-	cacheDur := cacheBase
-
+func (d *Domain) listUsersFromLDAPWithDurations(ctx context.Context, cacheDur, ldapBase time.Duration) ([]*ldapattr.UserInfo, time.Duration, time.Duration, error) {
 	if contextErr := ldapContextError(ctx); contextErr != nil {
 		return nil, cacheDur, ldapBase, contextErr
 	}
@@ -91,7 +99,7 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 		return nil, cacheDur, ldapBase, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
 	ldapStart := time.Now()
-	users, err = d.listEligibleUsersFromLDAP(client)
+	users, err := d.listEligibleUsersFromLDAP(client)
 	ldapDur := ldapBase + time.Since(ldapStart)
 	if err != nil {
 		return nil, cacheDur, ldapDur, withIdentityStoreContextCause(ctx, err)
@@ -288,8 +296,16 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 		return groups, cacheBase, ldapBase, err
 	}
 
-	groups = make([]*ldapattr.GroupInfo, 0)
-	if iterationErr := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
+	groups, err = d.listGroupsFromCachedObjects(ctx)
+	if err != nil || len(groups) != 0 {
+		return groups, cacheBase, ldapBase, err
+	}
+	return d.listGroupsFromLDAPWithDurations(ctx, cacheBase, ldapBase)
+}
+
+func (d *Domain) listGroupsFromCachedObjects(ctx context.Context) ([]*ldapattr.GroupInfo, error) {
+	groups := make([]*ldapattr.GroupInfo, 0)
+	err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], "group") {
 			return nil
 		}
@@ -308,21 +324,21 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 		d.idx.setListGroupSAM(group.Name, rec.DN)
 		d.watchDN(rec.DN)
 		return nil
-	}); iterationErr != nil {
-		return nil, cacheBase, ldapBase, withIdentityStoreContextCause(ctx, iterationErr)
+	})
+	if err != nil {
+		return nil, withIdentityStoreContextCause(ctx, err)
 	}
-	if len(groups) > 0 {
-		sort.Slice(groups, func(i, j int) bool {
-			return groups[i].Name < groups[j].Name
-		})
-		if contextErr := ldapContextError(ctx); contextErr != nil {
-			return nil, cacheBase, ldapBase, contextErr
-		}
-		return groups, cacheBase, ldapBase, nil
+	if len(groups) == 0 {
+		return groups, nil
 	}
+	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
+	if contextErr := ldapContextError(ctx); contextErr != nil {
+		return nil, contextErr
+	}
+	return groups, nil
+}
 
-	cacheDur := cacheBase
-
+func (d *Domain) listGroupsFromLDAPWithDurations(ctx context.Context, cacheDur, ldapBase time.Duration) ([]*ldapattr.GroupInfo, time.Duration, time.Duration, error) {
 	if contextErr := ldapContextError(ctx); contextErr != nil {
 		return nil, cacheDur, ldapBase, contextErr
 	}
@@ -335,7 +351,7 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 		return nil, cacheDur, ldapBase, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
 	ldapStart := time.Now()
-	groups, err = d.listEligibleGroupsFromLDAP(client)
+	groups, err := d.listEligibleGroupsFromLDAP(client)
 	ldapDur := ldapBase + time.Since(ldapStart)
 	if err != nil {
 		return nil, cacheDur, ldapDur, withIdentityStoreContextCause(ctx, err)

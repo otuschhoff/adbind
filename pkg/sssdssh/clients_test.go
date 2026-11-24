@@ -119,11 +119,12 @@ func (conn *sshObservedConn) Read(buffer []byte) (int, error) {
 			}
 			return string(data[:len(data)-1])
 		}
-		if command == 1 {
+		switch command {
+		case 1:
 			if word() != 0 || body.Len() != 0 {
 				conn.t.Error("stock SSH version request differs from zero")
 			}
-		} else {
+		default:
 			request := sshStockRequest{command: command, flags: word()}
 			request.name = text(false)
 			if request.flags&1 != 0 {
@@ -542,13 +543,12 @@ func TestStockSSSDSSHContainer(t *testing.T) {
 				}
 				if bad := invalid.Load(); bad != 0 {
 					raw := [][]byte{[]byte("not a public key")}
-					if bad == 2 {
+					switch bad {
+					case 2:
 						raw = [][]byte{[]byte("-----BEGIN OPENSSH PRIVATE KEY-----")}
-					}
-					if bad == 3 {
+					case 3:
 						raw = [][]byte{[]byte("restrict ssh-ed25519 AAAA")}
-					}
-					if bad == 4 {
+					case 4:
 						public, err := ssh.ParsePublicKey(keys[0])
 						if err != nil {
 							return nil, err

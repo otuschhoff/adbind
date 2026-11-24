@@ -210,33 +210,63 @@ func (p *diagnosticProgress) runLegacyLDAPBind(
 	if err != nil {
 		return err
 	}
-	return runDiagnosticLDAPSession(ctx, conn, socket, func() error {
-		if debug {
-			if err := p.printf("LDAP packet dumps disabled to protect authentication tokens"); err != nil {
-				return err
-			}
+	bindCandidate := func(spn string) error {
+		if err := p.printf("Attempting GSSAPI bind for %s", spn); err != nil {
+			return err
 		}
-
-		_, bindErr := trySPNCandidates(ctx, spnCandidates, "GSSAPI bind failed for all SPN candidates", func(spn string) error {
-			if err := p.printf("Attempting GSSAPI bind for %s", spn); err != nil {
-				return err
-			}
-			ticket, sessionKey, ticketErr := krbClient.serviceTicket(ctx, stripSPNRealm(spn))
-			if ticketErr != nil {
-				return errors.Join(fmt.Errorf("GetServiceTicket for bind: %w", ticketErr),
-					p.printf("GetServiceTicket failed for %s: %v", spn, ticketErr))
-			}
-			if err := diagnosticContextError(ctx); err != nil {
-				return err
-			}
-			gssClient := krb5.NewGSSAPIClient(krbClient.Client, ticket, sessionKey, debug)
-			if attemptErr := bindDiagnosticGSS(ctx, conn, gssClient, spn); attemptErr != nil {
-				return fmt.Errorf("GSSAPI bind: %w", attemptErr)
-			}
-			return p.printf("GSSAPI bind succeeded for %s", spn)
-		})
+		ticket, sessionKey, ticketErr := krbClient.serviceTicket(ctx, stripSPNRealm(spn))
+		if ticketErr != nil {
+			return errors.Join(fmt.Errorf("GetServiceTicket for bind: %w", ticketErr),
+				p.printf("GetServiceTicket failed for %s: %v", spn, ticketErr))
+		}
+		if err := diagnosticContextError(ctx); err != nil {
+			return err
+		}
+		gssClient := krb5.NewGSSAPIClient(krbClient.Client, ticket, sessionKey, debug)
+		if attemptErr := bindDiagnosticGSS(ctx, conn, gssClient, spn); attemptErr != nil {
+			return fmt.Errorf("GSSAPI bind: %w", attemptErr)
+		}
+		return p.printf("GSSAPI bind succeeded for %s", spn)
+	}
+	return runDiagnosticLDAPSession(ctx, conn, socket, func() error {
+		if err := p.reportLDAPTracePolicy(debug); err != nil {
+			return err
+		}
+		_, bindErr := trySPNCandidates(ctx, spnCandidates, "GSSAPI bind failed for all SPN candidates", bindCandidate)
 		return bindErr
 	})
+}
+
+func (p *diagnosticProgress) getCrossRealmTGT(ctx context.Context, client *diagnosticKerberos, ticketCache krb5.TicketCache, targetRealm, principalRealm, kdc string) error {
+	if err := p.printf("[STEP 2] Getting cross-realm TGT"); err != nil {
+		return err
+	}
+	target := fmt.Sprintf("krbtgt/%s@%s", targetRealm, principalRealm)
+	spn := stripSPNRealm(target)
+	if err := p.printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, kdc); err != nil {
+		return err
+	}
+	if _, _, err := client.serviceTicket(ctx, spn); err != nil {
+		return fmt.Errorf("failed to get cross-realm TGT %s: %w", target, err)
+	}
+	expiry, err := diagnosticLocal(ctx, func() (string, error) {
+		expires, _ := ticketCache.GetTicketExpiry(client.Client, spn)
+		return ticketCache.FormatExpiry(expires), nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := p.printf("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", spn, principalRealm, expiry); err != nil {
+		return err
+	}
+	return p.printf("[STEP 3] Getting TGS ticket from target realm")
+}
+
+func (p *diagnosticProgress) reportLDAPTracePolicy(debug bool) error {
+	if !debug {
+		return nil
+	}
+	return p.printf("LDAP packet dumps disabled to protect authentication tokens")
 }
 
 func runDiagnosticLDAPSession(ctx context.Context, conn, socket io.Closer, attempt func() error) (resultErr error) {
@@ -477,36 +507,8 @@ func (discover kdcDiscovery) tgs(
 
 	// Step 2: If cross-realm, get cross-realm TGT
 	if isCrossRealm {
-		if crossRealmProgressErr := progress.printf("[STEP 2] Getting cross-realm TGT"); crossRealmProgressErr != nil {
-			return "", crossRealmProgressErr
-		}
-		crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", spnRealm, principalRealm)
-		crossRealmSPN := stripSPNRealm(crossRealmTGT)
-		if tgsProgressErr := progress.printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined); tgsProgressErr != nil {
-			return "", tgsProgressErr
-		}
-		if _, _, ticketErr := krbClient.serviceTicket(ctx, crossRealmSPN); ticketErr != nil {
-			return "", fmt.Errorf("failed to get cross-realm TGT %s: %w", crossRealmTGT, ticketErr)
-		}
-		crossRealmExpiry, expiryErr := diagnosticLocal(ctx, func() (string, error) {
-			expiry, _ := ticketCache.GetTicketExpiry(krbClient.Client, crossRealmSPN)
-			return ticketCache.FormatExpiry(expiry), nil
-		})
-		if expiryErr != nil {
-			return "", expiryErr
-		}
-		if tgsReplyProgressErr := progress.printf(
-			"[KRB5] TGS-REP spn=%s realm=%s (expires: %s)",
-			crossRealmSPN,
-			principalRealm,
-			crossRealmExpiry,
-		); tgsReplyProgressErr != nil {
-			return "", tgsReplyProgressErr
-		}
-
-		// Step 3: Get TGS ticket from target realm KDC
-		if targetTicketProgressErr := progress.printf("[STEP 3] Getting TGS ticket from target realm"); targetTicketProgressErr != nil {
-			return "", targetTicketProgressErr
+		if crossRealmErr := progress.getCrossRealmTGT(ctx, krbClient, ticketCache, spnRealm, principalRealm, kdcJoined); crossRealmErr != nil {
+			return "", crossRealmErr
 		}
 	} else {
 		// Step 2: Get TGS ticket (same realm)

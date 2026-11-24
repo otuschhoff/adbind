@@ -170,6 +170,7 @@ func TestControlAuthorizationFramingAndVersions(t *testing.T) {
 		size := len(body)
 		if size > MaxControlBytes {
 			t.Fatalf("control fixture body exceeds frame limit: %d", size)
+			return
 		}
 		binary.BigEndian.PutUint32(prefix[:], uint32(size))
 		data.Write(prefix[:])

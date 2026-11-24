@@ -17,10 +17,10 @@ const (
 	RecordMaxFiles = 32
 )
 
-var (
-	recordMu      sync.Mutex
-	activeRecords = make(map[string]bool)
-)
+var recordRegistry = struct {
+	mu     sync.Mutex
+	active map[string]bool
+}{active: make(map[string]bool)}
 
 // PrivateRecord is a size-limited recording file. Writes exceeding the
 // remaining capacity are rejected rather than truncated.
@@ -53,8 +53,8 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 	if err != nil {
 		return nil, fmt.Errorf("absolutize private recording directory: %w", err)
 	}
-	recordMu.Lock()
-	defer recordMu.Unlock()
+	recordRegistry.mu.Lock()
+	defer recordRegistry.mu.Unlock()
 	if pruneErr := pruneRecords(dir, prefix); pruneErr != nil {
 		return nil, pruneErr
 	}
@@ -62,14 +62,14 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create private recording: %w", err)
 	}
-	activeRecords[file.Name()] = true
+	recordRegistry.active[file.Name()] = true
 	return &PrivateRecord{file: file}, nil
 }
 
-// pruneRecords must run with recordMu held.
+// pruneRecords must run with recordRegistry.mu held.
 func pruneRecords(dir, prefix string) error {
 	active := 0
-	for path := range activeRecords {
+	for path := range recordRegistry.active {
 		if filepath.Dir(path) == dir && strings.HasPrefix(filepath.Base(path), prefix+"-") {
 			active++
 		}
@@ -87,7 +87,7 @@ func pruneRecords(dir, prefix string) error {
 			break
 		}
 		path := filepath.Join(dir, name)
-		if activeRecords[path] {
+		if recordRegistry.active[path] {
 			continue
 		}
 		if err := os.Remove(path); err != nil {
@@ -142,10 +142,10 @@ func (record *PrivateRecord) Close() error {
 	if record.file == nil {
 		return nil
 	}
-	recordMu.Lock()
-	defer recordMu.Unlock()
+	recordRegistry.mu.Lock()
+	defer recordRegistry.mu.Unlock()
 	err := record.file.Close()
-	delete(activeRecords, record.file.Name())
+	delete(recordRegistry.active, record.file.Name())
 	record.file = nil
 	if err != nil {
 		return fmt.Errorf("close private recording: %w", err)

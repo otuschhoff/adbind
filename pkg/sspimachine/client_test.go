@@ -247,14 +247,15 @@ func TestSSPIMachineContextNegotiatesAndOwnsConfidentiality(t *testing.T) {
 			if err != nil || identity.Backend != credentialbackend.SSPI || identity.Principal != "HOST$@EXAMPLE.TEST" {
 				t.Fatal("confirmed machine identity", identity, err)
 			}
-			if protection == "tls" {
+			switch protection {
+			case "tls":
 				if len(source.session.binding) <= 32 {
 					t.Fatal("TLS did not pass endpoint channel binding to native context")
 				}
 				if _, _, err := client.SealLimits(); err == nil {
 					t.Fatal("TLS/no-layer session reported SASL confidentiality")
 				}
-			} else {
+			case "gss_seal":
 				send, receive, err := client.SealLimits()
 				if err != nil || send != maxToken-60 || receive != maxToken {
 					t.Fatal("incorrect actual security trailer limits", send, receive, err)

@@ -93,11 +93,12 @@ func qualifyNativeNegativeInputs(t *testing.T, original Options, fixtureRoot, bo
 			}
 			start := time.Now()
 			result, err := enableNative(t.Context(), opts, paths, nil)
-			if kind == "dry-run" {
+			switch kind {
+			case "dry-run":
 				if err != nil || !result.DryRun || result.Plan == nil {
 					t.Fatal("dry-run failed", err)
 				}
-			} else {
+			default:
 				if err == nil {
 					t.Fatal("unsafe or unverifiable input was accepted")
 				}

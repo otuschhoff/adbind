@@ -13,11 +13,20 @@ import (
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
-var (
-	netapi32              = windows.NewLazySystemDLL("netapi32.dll")
-	domainInformation     = netapi32.NewProc("DsRoleGetPrimaryDomainInformation")
-	freeDomainInformation = netapi32.NewProc("DsRoleFreeMemory")
-)
+var domainRoleAPI = newDomainRoleAPI()
+
+type domainRoleProcedures struct {
+	query *windows.LazyProc
+	free  *windows.LazyProc
+}
+
+func newDomainRoleAPI() domainRoleProcedures {
+	dll := windows.NewLazySystemDLL("netapi32.dll")
+	return domainRoleProcedures{
+		query: dll.NewProc("DsRoleGetPrimaryDomainInformation"),
+		free:  dll.NewProc("DsRoleFreeMemory"),
+	}
+}
 
 type primaryDomain struct {
 	role, flags       uint32
@@ -28,24 +37,9 @@ type primaryDomain struct {
 type nativeProvider struct{}
 
 func inspectNativeIdentity(opts Options) (_ Identity, err error) {
-	expectedSID, err := windowsplatform.ServiceSID(opts.ServiceName)
+	expectedSID, err := verifyNativeServiceToken(opts.ServiceName)
 	if err != nil {
-		return Identity{}, fmt.Errorf("resolve SSPI service SID: %w", err)
-	}
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return Identity{}, fmt.Errorf("read SSPI process token user: %w", err)
-	}
-	if user.User.Sid.String() != expectedSID {
-		return Identity{}, errors.New("SSPI requires the actual virtual service account; interactive or LocalSystem credentials are not machine proof")
-	}
-	var impersonation windows.Token
-	err = windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &impersonation)
-	if err == nil {
-		return Identity{}, errors.Join(errors.New("SSPI acquisition refuses thread impersonation"), impersonation.Close())
-	}
-	if !errors.Is(err, windows.ERROR_NO_TOKEN) {
-		return Identity{}, fmt.Errorf("check SSPI thread impersonation token: %w", err)
+		return Identity{}, err
 	}
 	var joinedName *uint16
 	var joinStatus uint32
@@ -57,7 +51,7 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 		return Identity{}, errors.New("SSPI machine transport requires an AD domain-joined host")
 	}
 	var domain *primaryDomain
-	result, _, _ := domainInformation.Call(0, 1, uintptr(unsafe.Pointer(&domain)))
+	result, _, _ := domainRoleAPI.query.Call(0, 1, uintptr(unsafe.Pointer(&domain)))
 	if domainIdentityErr := nativeStatus("domain_identity", result); domainIdentityErr != nil {
 		return Identity{}, domainIdentityErr
 	}
@@ -66,7 +60,7 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 	}
 	defer func() {
 		// DsRoleFreeMemory has no return value.
-		_, _, _ = freeDomainInformation.Call(uintptr(unsafe.Pointer(domain)))
+		_, _, _ = domainRoleAPI.free.Call(uintptr(unsafe.Pointer(domain)))
 	}()
 	if domain.role != 1 && domain.role != 3 && domain.role != 4 && domain.role != 5 {
 		return Identity{}, errors.New("SSPI machine role is not domain joined")
@@ -93,7 +87,30 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 	return Identity{Domain: opts.Domain, FlatDomain: flat, Computer: windows.UTF16ToString(name[:length]), ServiceSID: expectedSID}, nil
 }
 
-func (nativeProvider) acquire(ctx context.Context, opts Options) (_ session, _ Identity, err error) {
+func verifyNativeServiceToken(name string) (string, error) {
+	expectedSID, err := windowsplatform.ServiceSID(name)
+	if err != nil {
+		return "", fmt.Errorf("resolve SSPI service SID: %w", err)
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return "", fmt.Errorf("read SSPI process token user: %w", err)
+	}
+	if user.User.Sid.String() != expectedSID {
+		return "", errors.New("SSPI requires the actual virtual service account; interactive or LocalSystem credentials are not machine proof")
+	}
+	var impersonation windows.Token
+	err = windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &impersonation)
+	if err == nil {
+		return "", errors.Join(errors.New("SSPI acquisition refuses thread impersonation"), impersonation.Close())
+	}
+	if !errors.Is(err, windows.ERROR_NO_TOKEN) {
+		return "", fmt.Errorf("check SSPI thread impersonation token: %w", err)
+	}
+	return expectedSID, nil
+}
+
+func (nativeProvider) acquire(ctx context.Context, opts Options) (session, Identity, error) {
 	if validateErr := validateOptions(opts); validateErr != nil {
 		return nil, Identity{}, validateErr
 	}

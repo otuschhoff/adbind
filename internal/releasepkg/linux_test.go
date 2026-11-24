@@ -150,31 +150,37 @@ func TestLinuxProductionArtifacts(t *testing.T) {
 	if err := verifyLinuxExecutable(files["adbind"], "adctl", version, target); err == nil {
 		t.Fatal("swapped commands accepted")
 	}
-	if target == "linux-"+runtime.GOARCH && runtime.GOOS == "linux" {
-		for _, name := range []string{"adbind", "adctl"} {
-			path, err := filepath.Abs(filepath.Join(dir, name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			output, err := exec.CommandContext(t.Context(), path, "--version").CombinedOutput()
-			if err != nil || !strings.Contains(string(output), version) {
-				t.Fatalf("%s version failed: %v %s", name, err, output)
-			}
-		}
-		path, err := filepath.Abs(filepath.Join(dir, "adbind"))
+	if target != "linux-"+runtime.GOARCH || runtime.GOOS != "linux" {
+		return
+	}
+	checkNativeLinuxArtifacts(t, dir, source, version)
+}
+
+func checkNativeLinuxArtifacts(t *testing.T, dir, source, version string) {
+	t.Helper()
+	for _, name := range []string{"adbind", "adctl"} {
+		path, err := filepath.Abs(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		example, err := filepath.Abs(filepath.Join(source, "linux-proxy.yaml.example"))
-		if err != nil {
-			t.Fatal(err)
+		output, err := exec.CommandContext(t.Context(), path, "--version").CombinedOutput()
+		if err != nil || !strings.Contains(string(output), version) {
+			t.Fatalf("%s version failed: %v %s", name, err, output)
 		}
-		output, err := exec.CommandContext(t.Context(), path, "--config", example, "--check-config").CombinedOutput()
-		var plan struct {
-			Status string `json:"status"`
-		}
-		if err != nil || json.Unmarshal(output, &plan) != nil || plan.Status != "policy-validated" {
-			t.Fatal("actual packaged daemon example did not produce exact valid plan", err, string(output))
-		}
+	}
+	path, err := filepath.Abs(filepath.Join(dir, "adbind"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	example, err := filepath.Abs(filepath.Join(source, "linux-proxy.yaml.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.CommandContext(t.Context(), path, "--config", example, "--check-config").CombinedOutput()
+	var plan struct {
+		Status string `json:"status"`
+	}
+	if err != nil || json.Unmarshal(output, &plan) != nil || plan.Status != "policy-validated" {
+		t.Fatal("actual packaged daemon example did not produce exact valid plan", err, string(output))
 	}
 }

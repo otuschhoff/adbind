@@ -259,41 +259,59 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	defer func() { serveErr = errors.Join(serveErr, monitor()) }()
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer stop()
+	return r.serveRequests(ctx, conn)
+}
+
+func (r *Responder) serveRequests(ctx context.Context, conn net.Conn) error {
 	for {
-		if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
-				return nil
-			}
-			return fmt.Errorf("set SSH request read deadline: %w", err)
-		}
-		request, err := r.profile.ReadRequest(conn)
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
-				return nil
-			}
-			return fmt.Errorf("SSSD SSH framing: %w", err)
+		request, err := r.readRequest(ctx, conn)
+		if err != nil || request == nil {
+			return err
 		}
 		start := time.Now()
 		requestCtx, cancel := context.WithTimeout(ctx, r.limits.RequestTimeout)
 		reply, queryErr := r.respond(requestCtx, request)
 		cancel()
 		request.Clear()
-		observed := queryErr
-		if identityquery.CodeOf(queryErr) == identityquery.NotFound {
-			observed = nil
-		}
+		observed := observedRequestError(queryErr)
 		stats.ObserveRequest("ssh", time.Since(start), observed, observed != nil)
 		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
 			return fmt.Errorf("set SSH reply write deadline: %w", err)
 		}
 		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
-			if ctx.Err() != nil {
-				return nil
+			if ctx.Err() == nil {
+				return fmt.Errorf("SSSD SSH response: %w", err)
 			}
-			return fmt.Errorf("SSSD SSH response: %w", err)
+			break
 		}
 		if observed != nil {
 			return queryErr
 		}
 	}
+	return nil
+}
+
+func (r *Responder) readRequest(ctx context.Context, conn net.Conn) (*protocol.SSSDRequest, error) {
+	if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+		return nil, requestReadError(ctx.Err() != nil, err, false, "set SSH request read deadline")
+	}
+	request, err := r.profile.ReadRequest(conn)
+	if err == nil {
+		return request, nil
+	}
+	return nil, requestReadError(ctx.Err() != nil, err, true, "SSSD SSH framing")
+}
+
+func observedRequestError(err error) error {
+	if identityquery.CodeOf(err) == identityquery.NotFound {
+		return nil
+	}
+	return err
+}
+
+func requestReadError(canceled bool, err error, allowEOF bool, phase string) error {
+	if canceled || allowEOF && errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", phase, err)
 }
