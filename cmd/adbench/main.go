@@ -52,9 +52,21 @@ func (hist *histogram) percentile(percent uint64) uint64 {
 	return 0
 }
 
+func benchmarkWorkerCount(config settings) (uint64, error) {
+	workerCount := config.Workers
+	if workerCount < 1 || workerCount > 64 {
+		return 0, fmt.Errorf("invalid bounded duration/workers/entries/warmup")
+	}
+	if config.Duration <= 0 || config.Duration > 48*time.Hour || config.Entries < 1 || config.Entries > 100000 || config.Warmup < 0 || config.Warmup >= config.Duration {
+		return 0, fmt.Errorf("invalid bounded duration/workers/entries/warmup")
+	}
+	return uint64(workerCount), nil
+}
+
 func run(ctx context.Context, config settings, encoder *json.Encoder) (err error) {
-	if config.Duration <= 0 || config.Duration > 48*time.Hour || config.Workers < 1 || config.Workers > 64 || config.Entries < 1 || config.Entries > 100000 || config.Warmup < 0 || config.Warmup >= config.Duration {
-		return fmt.Errorf("invalid bounded duration/workers/entries/warmup")
+	workerCount, err := benchmarkWorkerCount(config)
+	if err != nil {
+		return err
 	}
 	directory, err := os.MkdirTemp("", "adbind-capacity-")
 	if err != nil {
@@ -119,7 +131,8 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) (err error
 	var requests, failures, measured atomic.Uint64
 	var latencies histogram
 	var workers sync.WaitGroup
-	for worker := 0; worker < config.Workers; worker++ {
+	keyCount := uint64(len(keys))
+	for worker := range workerCount {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
@@ -127,7 +140,7 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) (err error
 				index := requests.Add(1)
 				began := time.Now()
 				var err error
-				key := keys[(int(index%uint64(len(keys)))+worker)%len(keys)]
+				key := keys[(index%keyCount+worker)%keyCount]
 				if index%20 == 0 {
 					err = store.SetJSON(key, index)
 				} else {

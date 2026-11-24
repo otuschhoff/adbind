@@ -45,12 +45,7 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 				return
 			}
 
-			selected, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP)
-			if ok {
-				logging.Infof("[TRUST-WARMUP] Selected LDAP DC for %s: %s", targetDomain, selected.FQDN)
-			} else {
-				logging.Infof("[TRUST-WARMUP] No LDAP-enabled DC selectable for %s", targetDomain)
-			}
+			logTrustedLDAPSelection(targetDomain, router)
 		})
 	}
 
@@ -84,6 +79,14 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 	}()
 
 	wg.Wait()
+}
+
+func logTrustedLDAPSelection(domain string, router *dcrouter.Router) {
+	if selected, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
+		logging.Infof("[TRUST-WARMUP] Selected LDAP DC for %s: %s", domain, selected.FQDN)
+		return
+	}
+	logging.Infof("[TRUST-WARMUP] No LDAP-enabled DC selectable for %s", domain)
 }
 
 func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (string, error) {

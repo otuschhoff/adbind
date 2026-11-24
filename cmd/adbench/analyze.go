@@ -157,9 +157,7 @@ func analyzeEvidence(ctx context.Context, input io.Reader, limits evidenceLimits
 	hash := sha256.New()
 	scanner := bufio.NewScanner(io.TeeReader(input, hash))
 	scanner.Buffer(make([]byte, 64<<10), maxEvidenceLineBytes+2) // Allow a CRLF delimiter at the line limit.
-	var first, last evidenceSample
-	var outageStart int64
-	outage := false
+	var samples evidenceSeries
 	findings := make(map[string]bool)
 	if err := ctx.Err(); err != nil {
 		return report, fmt.Errorf("start reading daemon evidence: %w", err)
@@ -175,51 +173,9 @@ func analyzeEvidence(ctx context.Context, input io.Reader, limits evidenceLimits
 		if err != nil {
 			return report, fmt.Errorf("invalid daemon evidence at sample %d: %w", report.Samples+1, err)
 		}
-		if report.Samples == 0 {
-			first = current
-			if !current.Observation.Ready {
-				findings["initial_readiness_unbounded"] = true
-				outage, outageStart = true, current.ElapsedNS
-			}
+		if err := samples.record(&report, current, findings); err != nil {
+			return report, fmt.Errorf("invalid daemon evidence at sample %d: %w", report.Samples+1, err)
 		}
-		if report.Samples != 0 {
-			if err := validateSequence(last, current); err != nil {
-				return report, fmt.Errorf("invalid daemon evidence at sample %d: %w", report.Samples+1, err)
-			}
-			gap := current.ElapsedNS - last.ElapsedNS
-			report.MaxGapNS = max(report.MaxGapNS, gap)
-			if gap > limits.MaxSampleGapNS {
-				findings["sample_gap_limit"] = true
-			}
-			if !current.Observation.Ready && !outage {
-				outage, outageStart = true, last.ElapsedNS
-			}
-		}
-		if outage {
-			report.RecoveryUpperNS = max(report.RecoveryUpperNS, current.ElapsedNS-outageStart)
-			if current.Observation.Ready {
-				report.RecoveryEpisodes++
-				outage = false
-			}
-		}
-		status := current.Observation
-		process, admission := status.Process, status.Admission
-		peak := &report.Peaks
-		peak.RSSBytes = max(peak.RSSBytes, process.RSSBytes)
-		peak.HeapBytes = max(peak.HeapBytes, process.HeapBytes)
-		peak.Goroutines = max(peak.Goroutines, process.Goroutines)
-		peak.FDs = max(peak.FDs, process.FDs)
-		peak.Handles = max(peak.Handles, process.Handles)
-		peak.Connections = max(peak.Connections, admission.Connections)
-		peak.Workers = max(peak.Workers, admission.Workers)
-		peak.ReservedBytes = max(peak.ReservedBytes, admission.ReservedBytes)
-		peak.QueueDepth = max(peak.QueueDepth, admission.QueueDepth)
-		peak.Retired = max(peak.Retired, status.Retired)
-		if !status.Live || admission.Stopped {
-			findings["sample_not_live"] = true
-		}
-		last = current
-		report.Samples++
 	}
 	if err := scanner.Err(); err != nil {
 		return report, fmt.Errorf("cannot read bounded daemon evidence stream: %w", err)
@@ -231,8 +187,76 @@ func analyzeEvidence(ctx context.Context, input io.Reader, limits evidenceLimits
 		return report, errors.New("at least two daemon samples are required")
 	}
 	report.EvidenceSHA256 = hex.EncodeToString(hash.Sum(nil))
-	report.Unrecovered = outage
-	return finishEvidence(report, first, last, findings)
+	report.Unrecovered = samples.outage
+	return finishEvidence(report, samples.first, samples.last, findings)
+}
+
+type evidenceSeries struct {
+	first, last evidenceSample
+	outageStart int64
+	outage      bool
+}
+
+func (s *evidenceSeries) record(report *evidenceReport, current evidenceSample, findings map[string]bool) error {
+	first := report.Samples == 0
+	if !first {
+		if err := s.recordGap(report, current, findings); err != nil {
+			return err
+		}
+	}
+	if first {
+		s.first = current
+	}
+	if first && !current.Observation.Ready {
+		findings["initial_readiness_unbounded"] = true
+		s.outage, s.outageStart = true, current.ElapsedNS
+	}
+	if s.outage {
+		report.RecoveryUpperNS = max(report.RecoveryUpperNS, current.ElapsedNS-s.outageStart)
+		if current.Observation.Ready {
+			report.RecoveryEpisodes++
+			s.outage = false
+		}
+	}
+	status := current.Observation
+	if !status.Live || status.Admission.Stopped {
+		findings["sample_not_live"] = true
+	}
+	updateEvidencePeaks(report, current)
+	s.last = current
+	report.Samples++
+	return nil
+}
+
+func (s *evidenceSeries) recordGap(report *evidenceReport, current evidenceSample, findings map[string]bool) error {
+	if err := validateSequence(s.last, current); err != nil {
+		return err
+	}
+	gap := current.ElapsedNS - s.last.ElapsedNS
+	report.MaxGapNS = max(report.MaxGapNS, gap)
+	if gap > report.Limits.MaxSampleGapNS {
+		findings["sample_gap_limit"] = true
+	}
+	if !current.Observation.Ready && !s.outage {
+		s.outage, s.outageStart = true, s.last.ElapsedNS
+	}
+	return nil
+}
+
+func updateEvidencePeaks(report *evidenceReport, current evidenceSample) {
+	status := current.Observation
+	process, admission := status.Process, status.Admission
+	peak := &report.Peaks
+	peak.RSSBytes = max(peak.RSSBytes, process.RSSBytes)
+	peak.HeapBytes = max(peak.HeapBytes, process.HeapBytes)
+	peak.Goroutines = max(peak.Goroutines, process.Goroutines)
+	peak.FDs = max(peak.FDs, process.FDs)
+	peak.Handles = max(peak.Handles, process.Handles)
+	peak.Connections = max(peak.Connections, admission.Connections)
+	peak.Workers = max(peak.Workers, admission.Workers)
+	peak.ReservedBytes = max(peak.ReservedBytes, admission.ReservedBytes)
+	peak.QueueDepth = max(peak.QueueDepth, admission.QueueDepth)
+	peak.Retired = max(peak.Retired, status.Retired)
 }
 
 func finishEvidence(report evidenceReport, first, last evidenceSample, findings map[string]bool) (evidenceReport, error) {
@@ -277,8 +301,21 @@ func finishEvidence(report evidenceReport, first, last evidenceSample, findings 
 			findings[code] = true
 		}
 	}
+	recordServiceEvidence(&report, first, last, findings)
+	for code := range findings {
+		report.Findings = append(report.Findings, code)
+	}
+	sort.Strings(report.Findings)
+	report.ChecksPass = len(report.Findings) == 0
+	if !report.ChecksPass {
+		return report, errEvidenceChecks
+	}
+	return report, nil
+}
+
+func recordServiceEvidence(report *evidenceReport, first, last evidenceSample, findings map[string]bool) {
 	before, after := requestSeries(first.Observation), requestSeries(last.Observation)
-	for service, policy := range limits.Services {
+	for service, policy := range report.Limits.Services {
 		start, end := before[service], after[service]
 		count := end.Count - start.Count
 		var buckets [6]uint64
@@ -303,15 +340,6 @@ func finishEvidence(report evidenceReport, first, last evidenceSample, findings 
 			findings[service+"_p99_limit"] = true
 		}
 	}
-	for code := range findings {
-		report.Findings = append(report.Findings, code)
-	}
-	sort.Strings(report.Findings)
-	report.ChecksPass = len(report.Findings) == 0
-	if !report.ChecksPass {
-		return report, errEvidenceChecks
-	}
-	return report, nil
 }
 
 func runAnalyzeCLI(ctx context.Context, args []string, stdout, stderr io.Writer) error {

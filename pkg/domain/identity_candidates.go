@@ -129,28 +129,8 @@ func (d *Domain) buildIdentitySnapshot(ctx context.Context, store *persist.Store
 		}
 		seen := make(map[identityKey]bool)
 		for _, class := range []string{"user", "group"} {
-			if !containsFold(record.Attributes["objectclass"], class) {
-				continue
-			}
-			for _, attribute := range []string{"samaccountname", "uidnumber", "gidnumber", "objectsid"} {
-				for _, raw := range record.Attributes[attribute] {
-					value := identityValue(attribute, raw)
-					if value == "" {
-						continue
-					}
-					key := identityKey{class, attribute, value}
-					if seen[key] {
-						continue
-					}
-					seen[key] = true
-					// Conservative accounting includes map/slice/string ownership.
-					s.bytes += identityCandidateOverhead + len(value) + len(record.DN)
-					if s.bytes > policy.MaxBytes/identityCandidateBudgetShare {
-						s.keys, s.bytes, s.overBudget = nil, 0, true
-						return nil
-					}
-					s.keys[key] = append(s.keys[key], record.DN)
-				}
+			if containsFold(record.Attributes["objectclass"], class) && !s.indexIdentityClass(record, class, policy, seen) {
+				break
 			}
 		}
 		return nil
@@ -165,6 +145,27 @@ func (d *Domain) buildIdentitySnapshot(ctx context.Context, store *persist.Store
 		return nil, identityChanged()
 	}
 	return s, nil
+}
+
+func (s *identitySnapshot) indexIdentityClass(record ldapcache.ObjectRecord, class string, policy ldapcache.Policy, seen map[identityKey]bool) bool {
+	for _, attribute := range []string{"samaccountname", "uidnumber", "gidnumber", "objectsid"} {
+		for _, raw := range record.Attributes[attribute] {
+			value := identityValue(attribute, raw)
+			key := identityKey{class, attribute, value}
+			if value == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			// Conservative accounting includes map/slice/string ownership.
+			s.bytes += identityCandidateOverhead + len(value) + len(record.DN)
+			if s.bytes > policy.MaxBytes/identityCandidateBudgetShare {
+				s.keys, s.bytes, s.overBudget = nil, 0, true
+				return false
+			}
+			s.keys[key] = append(s.keys[key], record.DN)
+		}
+	}
+	return true
 }
 
 func (d *Domain) identitySnapshot(ctx context.Context) (*identitySnapshot, error) {
@@ -197,27 +198,32 @@ func (d *Domain) identitySnapshot(ctx context.Context) (*identitySnapshot, error
 		}
 		c.building = make(chan struct{})
 		c.mu.Unlock()
-		s, err := d.buildIdentitySnapshot(ctx, store)
-		c.mu.Lock()
-		c.builds++
-		if err == nil {
-			err = ldapContextError(ctx)
-		}
-		if err == nil && s == nil {
-			err = identityChanged()
-		}
-		if err == nil {
-			c.snapshot = s
-			c.recordFallback(s)
-		}
-		close(c.building)
-		c.building = nil
-		c.mu.Unlock()
-		if err != nil {
-			return nil, err
-		}
-		return s, nil
+		return d.buildAndPublishIdentitySnapshot(ctx, store)
 	}
+}
+
+func (d *Domain) buildAndPublishIdentitySnapshot(ctx context.Context, store *persist.Store) (*identitySnapshot, error) {
+	s, err := d.buildIdentitySnapshot(ctx, store)
+	c := &d.identities
+	c.mu.Lock()
+	c.builds++
+	if err == nil {
+		err = ldapContextError(ctx)
+	}
+	if err == nil && s == nil {
+		err = identityChanged()
+	}
+	if err == nil {
+		c.snapshot = s
+		c.recordFallback(s)
+	}
+	close(c.building)
+	c.building = nil
+	c.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 // Persistence reports the standard context status. Add the custom cause only
@@ -253,19 +259,16 @@ func (d *Domain) indexedIdentityEntries(class, attribute, value string) ([]*ldap
 		return nil, false, nil
 	}
 	var entries []*ldap.Entry
-	for _, dn := range s.keys[identityKey{class, attribute, identityValue(attribute, value)}] {
+	key := identityKey{class, attribute, identityValue(attribute, value)}
+	for _, dn := range s.keys[key] {
 		record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, s.store, dn)
 		if err != nil {
 			return nil, true, withIdentityStoreContextCause(ctx, err)
 		}
-		if found && containsFold(record.Attributes["objectclass"], class) {
-			for _, raw := range record.Attributes[attribute] {
-				if identityValue(attribute, raw) == identityValue(attribute, value) {
-					entries = append(entries, recordToEntry(record))
-					break
-				}
-			}
+		if found && matchesIdentityKey(record, key) {
+			entries = append(entries, recordToEntry(record))
 		}
+
 	}
 	if !s.valid(d.identityStore(), time.Now()) {
 		return nil, true, identityChanged()
@@ -274,4 +277,16 @@ func (d *Domain) indexedIdentityEntries(class, attribute, value string) ([]*ldap
 		return nil, true, err
 	}
 	return entries, true, nil
+}
+
+func matchesIdentityKey(record ldapcache.ObjectRecord, key identityKey) bool {
+	if !containsFold(record.Attributes["objectclass"], key.class) {
+		return false
+	}
+	for _, raw := range record.Attributes[key.attribute] {
+		if identityValue(key.attribute, raw) == key.value {
+			return true
+		}
+	}
+	return false
 }

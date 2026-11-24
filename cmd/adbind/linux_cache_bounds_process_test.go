@@ -17,6 +17,23 @@ import (
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 )
 
+func checkLastCacheWaiterCancellation(t *testing.T, f *linuxDirectoryFixture, closeWaiter func() error, result <-chan error) {
+	t.Helper()
+	if err := closeWaiter(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err == nil {
+		t.Fatal("last canceled waiter reported successful lookup")
+	}
+	waitLinux(t, func() bool {
+		s := f.snapshot(t).LDAP.Cache
+		return s.Waiters == 0 && s.Flights == 0
+	}, "last waiter producer cancellation and join")
+	if f.snapshot(t).LDAP.Cache.Fills != 0 {
+		t.Fatal("canceled producer filled cache")
+	}
+}
+
 func TestLinuxShippedCacheBoundsAndCoalescing(t *testing.T) {
 	t.Parallel()
 	binary := buildLinuxDaemon(t)
@@ -106,25 +123,14 @@ func TestLinuxShippedCacheBoundsAndCoalescing(t *testing.T) {
 			}
 			waitLinux(t, func() bool { return f.snapshot(t).LDAP.Cache.Waiters == 1 }, "surviving waiter ownership")
 			if last {
-				if err := second.Close(); err != nil {
-					t.Fatal(err)
-				}
-				if err := <-secondResult; err == nil {
-					t.Fatal("last canceled waiter reported successful lookup")
-				}
-				waitLinux(t, func() bool {
-					s := f.snapshot(t).LDAP.Cache
-					return s.Waiters == 0 && s.Flights == 0
-				}, "last waiter producer cancellation and join")
-				if f.snapshot(t).LDAP.Cache.Fills != 0 {
-					t.Fatal("canceled producer filled cache")
-				}
+				checkLastCacheWaiterCancellation(t, f, second.Close, secondResult)
 				unblock()
 			} else {
 				unblock()
 				if err := <-secondResult; err != nil {
 					t.Fatal("one waiter canceled a surviving lookup", err)
 				}
+
 				if s := f.snapshot(t).LDAP.Cache; s.Fills != 1 || s.Flights != 0 || s.Waiters != 0 {
 					t.Fatal("surviving producer did not complete and join", s)
 				}

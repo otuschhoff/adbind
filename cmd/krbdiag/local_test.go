@@ -235,7 +235,8 @@ func startLocalBindPeer() (*ldap.Conn, <-chan localBindPeerResult) {
 	return conn, done
 }
 
-func serveLocalBindPeer(peer net.Conn) (result localBindPeerResult) {
+func serveLocalBindPeer(peer net.Conn) localBindPeerResult {
+	var result localBindPeerResult
 	for {
 		packet, err := ber.ReadPacket(peer)
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) {

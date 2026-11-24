@@ -22,9 +22,9 @@ func TestSnapshotOptionalPolicyShape(t *testing.T) {
 			LDAPProxy: &LDAPProxyConfig{}, Logging: &LoggingConfig{}, AutomountSync: &AutomountSyncConfig{},
 		}},
 		{name: "explicit-zero", cfg: Config{
-			Winbind: &WinbindConfig{Enabled: pointer(false)},
+			Winbind: &WinbindConfig{Enabled: new(false)},
 			AutomountSync: &AutomountSyncConfig{
-				IdleTimeout: pointer(AutomountDuration(0)), AllowedMountRoots: []string{}, AllowedFSTypes: []string{},
+				IdleTimeout: new(AutomountDuration(0)), AllowedMountRoots: []string{}, AllowedFSTypes: []string{},
 			},
 		}},
 	} {
@@ -60,9 +60,9 @@ func TestWithLDAPTrustSnapshotOwnership(t *testing.T) {
 			cfg := &Config{
 				ldapTrust: test.current, ldapPageSizeDefaulted: true,
 				Kerberos: &KerberosConfig{Principal: "original", JoinIdentity: &keytabutil.JoinIdentity{}},
-				Winbind:  &WinbindConfig{Enabled: pointer(true)},
+				Winbind:  &WinbindConfig{Enabled: new(true)},
 				AutomountSync: &AutomountSyncConfig{
-					AllowedMountRoots: []string{"/home"}, IdleTimeout: pointer(AutomountDuration(0)),
+					AllowedMountRoots: []string{"/home"}, IdleTimeout: new(AutomountDuration(0)),
 				},
 			}
 			got := cfg.WithLDAPTrust(test.next)
@@ -191,7 +191,7 @@ func TestPrincipalSnapshotRejections(t *testing.T) {
 	}{
 		{name: "backend", mutate: func(c *Config) { c.Kerberos.CredentialBackend = "unknown" }},
 		{name: "listener", mutate: func(c *Config) {
-			c.Listeners = &ListenersConfig{DNS: &ListenerConfig{Port: pointer(-1)}}
+			c.Listeners = &ListenersConfig{DNS: &ListenerConfig{Port: new(-1)}}
 		}},
 		{name: "kerberos", mutate: func(c *Config) { c.Kerberos = nil }},
 		{name: "metadata", mutate: func(*Config) {}, missingMetadata: true},

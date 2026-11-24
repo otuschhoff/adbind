@@ -69,7 +69,7 @@ func TestDefaultQueueExactEventBoundAndSeverityPreference(t *testing.T) {
 	}
 	<-sink.started
 	start := time.Now()
-	for i := 0; i < 1024; i++ {
+	for i := range 1024 {
 		if err := d.Emit(fixtureEvent(SevInfo, "queued")); err != nil {
 			t.Fatal("default count cap smaller than 1024", i, err)
 		}
@@ -117,7 +117,7 @@ func TestDefaultQueueExactByteBound(t *testing.T) {
 	}
 	<-sink.started
 	event := fixtureEvent(SevInfo, strings.Repeat("a", MaxEventBytes))
-	for i := 0; i < 64; i++ {
+	for i := range 64 {
 		if err := d.Emit(event); err != nil {
 			t.Fatal("4-MiB byte cap smaller than specified", i, err)
 		}
@@ -192,7 +192,7 @@ func TestWriteFailureRecoverySummaryAndSafeEmergency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		if err := d.Emit(fixtureEvent(SevError, "safe diagnostic")); err != nil {
 			t.Fatal(err)
 		}
@@ -256,7 +256,7 @@ func TestBlockedEmergencyIsBoundedAndNeverBlocksEmit(t *testing.T) {
 	}
 	<-started
 	start := time.Now()
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		if err := d.Emit(Event{}); err == nil {
 			t.Fatal("invalid event accepted")
 		}
@@ -270,7 +270,7 @@ func TestBlockedEmergencyIsBoundedAndNeverBlocksEmit(t *testing.T) {
 }
 
 func TestCloseDrainsAcceptedEventsFromIdleWorker(t *testing.T) {
-	for i := 0; i < 256; i++ {
+	for i := range 256 {
 		sink := &fixtureSink{}
 		d, err := NewDispatcher(DispatcherOptions{}, SinkSpec{Name: "file", Local: true, Sink: sink})
 		if err != nil {

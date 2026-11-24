@@ -367,52 +367,69 @@ func (api eventAPI) followEvents(ctx context.Context, source string, f filter, e
 	draining := false
 	announcedReady := false
 	for {
-		if !draining {
-			ready, err := subscriptionReady(ctx, signal)
-			if err != nil {
-				return err
-			}
-			if !ready {
-				if err := pause(ctx, pollInterval); err != nil {
-					return err
-				}
-				continue
-			}
-			draining = true
+		ready, err := pollSubscription(ctx, signal, draining)
+		if err != nil {
+			return err
+		}
+		if !ready {
+			continue
 		}
 		handle, err := api.nextEvent(ctx, subscription, false)
 		if err != nil {
 			return err
 		}
 		if handle == 0 {
-			if err := resetSubscriptionSignal(ctx, signal); err != nil {
+			if err := finishSubscriptionDrain(ctx, signal, subscription, source, announcedReady); err != nil {
 				return err
 			}
 			draining = false
-			if !announcedReady {
-				traceNative(ctx, nativeCallTrace{
-					Operation: "SubscriptionReady", Mode: "pull", Source: source,
-					Channel: logging.EventLogChannel, Signal: uintptr(signal), Subscription: subscription,
-				})
-				announcedReady = true
-			}
+			announcedReady = true
 			continue
 		}
-		e, renderErr := api.renderEvent(handle, source)
-		if renderErr == nil {
-			renderErr = api.updateEventBookmark(bookmark, handle)
-		}
-		if err := errors.Join(renderErr, api.closeEvent(handle)); err != nil {
-			return err
-		}
-		if !f.match(e) {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("before emitting Event Log record: %w", err)
-		}
-		if err := emit(e); err != nil {
+		draining = true
+		if err := api.consumeEvent(ctx, source, f, emit, handle, bookmark); err != nil {
 			return err
 		}
 	}
+}
+
+func finishSubscriptionDrain(ctx context.Context, signal windows.Handle, subscription uintptr, source string, announcedReady bool) error {
+	if err := resetSubscriptionSignal(ctx, signal); err != nil {
+		return err
+	}
+	if !announcedReady {
+		traceNative(ctx, nativeCallTrace{
+			Operation: "SubscriptionReady", Mode: "pull", Source: source,
+			Channel: logging.EventLogChannel, Signal: uintptr(signal), Subscription: subscription,
+		})
+	}
+	return nil
+}
+
+func pollSubscription(ctx context.Context, signal windows.Handle, draining bool) (bool, error) {
+	if draining {
+		return true, nil
+	}
+	ready, err := subscriptionReady(ctx, signal)
+	if err != nil || ready {
+		return ready, err
+	}
+	return false, pause(ctx, pollInterval)
+}
+
+func (api eventAPI) consumeEvent(ctx context.Context, source string, f filter, emit func(logging.Event) error, handle, bookmark uintptr) error {
+	e, renderErr := api.renderEvent(handle, source)
+	if renderErr == nil {
+		renderErr = api.updateEventBookmark(bookmark, handle)
+	}
+	if err := errors.Join(renderErr, api.closeEvent(handle)); err != nil {
+		return err
+	}
+	if !f.match(e) {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("before emitting Event Log record: %w", err)
+	}
+	return emit(e)
 }

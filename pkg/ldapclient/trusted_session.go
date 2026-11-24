@@ -53,25 +53,14 @@ func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
 	}
 
 	ready := make(chan dcrouter.DC, 1)
-	unsubscribe := router.AddOnDcRoleAddLDAP(func(_ string, dc *dcrouter.DC) {
-		if dc == nil || strings.TrimSpace(dc.FQDN) == "" {
-			return
-		}
-		select {
-		case ready <- *dc:
-		default:
-		}
-	})
+	unsubscribe := router.AddOnDcRoleAddLDAP(func(_ string, dc *dcrouter.DC) { offerTrustedLDAPDC(ready, dc) })
 	defer unsubscribe()
 	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok && strings.TrimSpace(dc.FQDN) != "" {
 		return dc, nil
 	}
 	logging.Infof("[TRUSTED-LDAP] Waiting for LDAP-enabled DCs in trusted domain %s", domain)
-	if dns.IsResolverInitialized() {
-		_, records, err := dns.GetResolver().LookupSRV(ctx, "_ldap._tcp.dc._msdcs."+domain+".")
-		if err == nil && len(records) > 0 {
-			return dcrouter.DC{FQDN: strings.TrimSuffix(records[0].Target, ".")}, nil
-		}
+	if dc, ok := lookupTrustedLDAPDC(ctx, domain); ok {
+		return dc, nil
 	}
 	select {
 	case dc := <-ready:
@@ -82,6 +71,27 @@ func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
 	case <-ctx.Done():
 		return dcrouter.DC{}, fmt.Errorf("wait for trusted LDAP controller: %w", ctx.Err())
 	}
+}
+
+func offerTrustedLDAPDC(ready chan<- dcrouter.DC, dc *dcrouter.DC) {
+	if dc == nil || strings.TrimSpace(dc.FQDN) == "" {
+		return
+	}
+	select {
+	case ready <- *dc:
+	default:
+	}
+}
+
+func lookupTrustedLDAPDC(ctx context.Context, domain string) (dcrouter.DC, bool) {
+	if !dns.IsResolverInitialized() {
+		return dcrouter.DC{}, false
+	}
+	_, records, err := dns.GetResolver().LookupSRV(ctx, "_ldap._tcp.dc._msdcs."+domain+".")
+	if err != nil || len(records) == 0 {
+		return dcrouter.DC{}, false
+	}
+	return dcrouter.DC{FQDN: strings.TrimSuffix(records[0].Target, ".")}, true
 }
 
 func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*trustedDomainSession, error) {

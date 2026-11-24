@@ -50,9 +50,10 @@ func BenchmarkProtectedCacheCapacity(b *testing.B) {
 			b.ResetTimer()
 			for index := 0; index < b.N; index++ {
 				base, expected := bases[0], initial
-				if scenario == "cold-miss" {
+				switch scenario {
+				case "cold-miss":
 					base = bases[(index+1)%len(bases)]
-				} else if scenario == "refresh" {
+				case "refresh":
 					version := peer.version.Add(1)
 					from, to := 250+index%2, 250+(index+1)%2
 					f.replace(b, fmt.Sprintf("negative_ttl: %dms", from), fmt.Sprintf("negative_ttl: %dms", to))

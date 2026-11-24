@@ -69,12 +69,13 @@ func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte
 			return nil
 		}
 		sideband = append(sideband, b)
-		if b == 0 {
-			if valid(sideband) {
-				return sideband
-			}
-			return nil
+		if b != 0 {
+			continue
 		}
+		if valid(sideband) {
+			return sideband
+		}
+		return nil
 	}
 	return nil
 }

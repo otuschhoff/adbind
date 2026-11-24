@@ -137,17 +137,7 @@ func waitLinuxRuntime(runCtx context.Context, engine *linuxEngine, hup <-chan os
 		case <-runCtx.Done():
 			return nil
 		case <-engine.ctx.Done():
-			select {
-			case socketErr := <-engine.socketDone:
-				if socketErr != nil {
-					return fmt.Errorf("identity query listener terminated: %w", socketErr)
-				}
-			default:
-			}
-			if runCtx.Err() == nil {
-				return errors.New("linux runtime terminated unexpectedly")
-			}
-			return nil
+			return linuxRuntimeExitError(runCtx, engine.socketDone)
 		case <-hup:
 			select {
 			case reload <- struct{}{}:
@@ -155,4 +145,18 @@ func waitLinuxRuntime(runCtx context.Context, engine *linuxEngine, hup <-chan os
 			}
 		}
 	}
+}
+
+func linuxRuntimeExitError(runCtx context.Context, socketDone <-chan error) error {
+	select {
+	case socketErr := <-socketDone:
+		if socketErr != nil {
+			return fmt.Errorf("identity query listener terminated: %w", socketErr)
+		}
+	default:
+	}
+	if runCtx.Err() == nil {
+		return errors.New("linux runtime terminated unexpectedly")
+	}
+	return nil
 }

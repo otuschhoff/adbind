@@ -192,6 +192,26 @@ func capacityWord(order binary.ByteOrder, value uint32) []byte {
 	return body
 }
 
+func reportCapacityPercentiles(b *testing.B, buckets [64]uint64) {
+	b.Helper()
+	iterations := b.N
+	if iterations < 0 {
+		b.Fatalf("negative benchmark iteration count: %d", iterations)
+		return
+	}
+	for _, percent := range []uint64{50, 95, 99} {
+		threshold := (uint64(iterations)*percent + 99) / 100
+		var seen uint64
+		for bucket, count := range buckets {
+			seen += count
+			if seen >= threshold {
+				b.ReportMetric(float64(uint64(1)<<bucket), fmt.Sprintf("p%d-upper-ns", percent))
+				break
+			}
+		}
+	}
+}
+
 func (c *capacityClient) packet(operation string, value uint32) ([]byte, error) {
 	switch c.kind {
 	case "winbind":
@@ -206,8 +226,12 @@ func (c *capacityClient) packet(operation string, value uint32) ([]byte, error) 
 		}
 		for _, command := range commands {
 			if command.Name == names[operation] {
-				packet := make([]byte, profile.RequestSize())
-				binary.LittleEndian.PutUint32(packet, uint32(len(packet)))
+				size, err := nativeFixtureRequestSize(profile.RequestSize())
+				if err != nil {
+					return nil, err
+				}
+				packet := make([]byte, size)
+				binary.LittleEndian.PutUint32(packet, size)
 				binary.LittleEndian.PutUint32(packet[4:], command.Wire)
 				binary.LittleEndian.PutUint32(packet[profile.DataOffset():], value)
 				return packet, nil
@@ -216,12 +240,15 @@ func (c *capacityClient) packet(operation string, value uint32) ([]byte, error) 
 	case "sssd-nss":
 		command, ok := map[string]uint32{"point": 0x12, "group": 0x22, "start": 0x13, "page": 0x14, "end": 0x15}[operation]
 		if ok {
-			body := []byte(nil)
+			const headerSize, wordSize = 16, 4
+			size := uint32(headerSize)
+			var body []byte
 			if operation == "point" || operation == "group" || operation == "page" {
 				body = capacityWord(binary.LittleEndian, value)
+				size += wordSize
 			}
-			packet := make([]byte, 16)
-			binary.LittleEndian.PutUint32(packet, uint32(16+len(body)))
+			packet := make([]byte, headerSize)
+			binary.LittleEndian.PutUint32(packet, size)
 			binary.LittleEndian.PutUint32(packet[4:], command)
 			return append(packet, body...), nil
 		}
@@ -236,12 +263,14 @@ func (c *capacityClient) packet(operation string, value uint32) ([]byte, error) 
 		}
 	case "userdb":
 		method, selector := "GetUserRecord", fmt.Sprintf(`,"uid":%d`, value)
-		if operation == "group" {
+		switch operation {
+		case "group":
 			method, selector = "GetGroupRecord", fmt.Sprintf(`,"gid":%d`, value)
-		} else if operation == "all" {
+		case "all":
 			selector = ""
-		} else if operation != "point" {
-			break
+		case "point":
+		default:
+			return nil, fmt.Errorf("unknown capacity operation %s/%s", c.kind, operation)
 		}
 		more := ""
 		if operation == "all" {
@@ -418,7 +447,7 @@ func capacityNames(kind string, reply []byte, group bool) ([]string, error) {
 		}
 		text := func() (string, error) {
 			length, err := word()
-			if err != nil || uint64(length) > uint64(reader.Len()) {
+			if err != nil || int64(length) > int64(reader.Len()) {
 				return "", errors.New("invalid nslcd text length")
 			}
 			value := make([]byte, int(length))
@@ -451,24 +480,24 @@ func capacityNames(kind string, reply []byte, group bool) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			if group {
-				if uint64(count) > uint64(reader.Len()/4) {
-					return nil, errors.New("invalid nslcd member count")
-				}
-				for range count {
-					member, err := text()
-					if err != nil {
-						return nil, err
-					}
-					names = append(names, member)
-				}
-			} else {
+			if !group {
 				names = append(names, name)
 				for range 3 {
 					if _, err := text(); err != nil {
 						return nil, err
 					}
 				}
+				continue
+			}
+			if int64(count) > int64(reader.Len()/4) {
+				return nil, errors.New("invalid nslcd member count")
+			}
+			for range count {
+				member, err := text()
+				if err != nil {
+					return nil, err
+				}
+				names = append(names, member)
 			}
 		}
 	}
@@ -750,8 +779,8 @@ func TestLinuxQueryCapacityAggregateLimits(t *testing.T) {
 				if connSetReadDeadlineErr := conn.SetReadDeadline(time.Now().Add(time.Second)); connSetReadDeadlineErr != nil {
 					t.Fatal(connSetReadDeadlineErr)
 				}
-				var byte [1]byte
-				n, err := conn.Read(byte[:])
+				var probe [1]byte
+				n, err := conn.Read(probe[:])
 				if closeErr := conn.Close(); closeErr != nil {
 					t.Fatal(closeErr)
 				}
@@ -826,27 +855,7 @@ func TestLinuxQueryCapacityRefreshAndShutdownDuringWork(t *testing.T) {
 			}
 			if action != "disconnect" {
 				for _, client := range clients {
-					reply, err := client.receive()
-					if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-						t.Fatal("cancellation did not finish with a bounded protocol outcome", action, client.kind, err)
-					}
-					if client.success(reply) || bytes.Contains(reply, []byte("alice")) {
-						t.Fatal("canceled/retired source published a positive identity", action, client.kind)
-					}
-					if len(reply) > 0 {
-						switch client.kind {
-						case "sssd-nss":
-							if len(reply) != 16 || binary.LittleEndian.Uint32(reply[8:]) == 0 {
-								t.Fatal("canceled source became SSSD absence", action, reply)
-							}
-						case "userdb":
-							if !bytes.Contains(reply, []byte(`"error":"io.systemd.UserDatabase.ServiceNotAvailable"`)) {
-								t.Fatal("canceled source became userdb absence", action, reply)
-							}
-						case "nslcd":
-							t.Fatal("canceled nslcd source published partial output", action, reply)
-						}
-					}
+					checkCanceledCapacityReply(t, action, client)
 					closeCapacityClient(t, client)
 				}
 			}
@@ -865,6 +874,32 @@ func TestLinuxQueryCapacityRefreshAndShutdownDuringWork(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func checkCanceledCapacityReply(t *testing.T, action string, client *capacityClient) {
+	t.Helper()
+	reply, err := client.receive()
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+		t.Fatal("cancellation did not finish with a bounded protocol outcome", action, client.kind, err)
+	}
+	if client.success(reply) || bytes.Contains(reply, []byte("alice")) {
+		t.Fatal("canceled/retired source published a positive identity", action, client.kind)
+	}
+	if len(reply) == 0 {
+		return
+	}
+	switch client.kind {
+	case "sssd-nss":
+		if len(reply) != 16 || binary.LittleEndian.Uint32(reply[8:]) == 0 {
+			t.Fatal("canceled source became SSSD absence", action, reply)
+		}
+	case "userdb":
+		if !bytes.Contains(reply, []byte(`"error":"io.systemd.UserDatabase.ServiceNotAvailable"`)) {
+			t.Fatal("canceled source became userdb absence", action, reply)
+		}
+	case "nslcd":
+		t.Fatal("canceled nslcd source published partial output", action, reply)
 	}
 }
 
@@ -1044,16 +1079,7 @@ func BenchmarkQueryCapacityParallel(b *testing.B) {
 		usage := f.engine.observation().Admission
 		return usage.Workers == 0 && usage.Connections == 0 && usage.ReservedBytes == 0 && usage.QueueDepth == 0
 	}, "four-worker mixed benchmark drain")
-	for _, percent := range []uint64{50, 95, 99} {
-		var seen uint64
-		for bucket, count := range buckets {
-			seen += count
-			if seen >= (uint64(b.N)*percent+99)/100 {
-				b.ReportMetric(float64(uint64(1)<<bucket), fmt.Sprintf("p%d-upper-ns", percent))
-				break
-			}
-		}
-	}
+	reportCapacityPercentiles(b, buckets)
 	b.ReportMetric(float64(totalBytes)/float64(b.N), "reply-B/op")
 	b.ReportMetric(float64(f.calls.Load()-calls)/float64(b.N), "source-calls/op")
 	b.ReportMetric(float64(len(capacityKinds)), "clients")
@@ -1092,11 +1118,12 @@ func BenchmarkQueryCapacity(b *testing.B) {
 				b.ResetTimer()
 				for index := 0; index < b.N; index++ {
 					start := time.Now()
-					if scenario.name == "refresh" {
+					switch scenario.name {
+					case "refresh":
 						if fRefreshErr := f.refresh(b.Context()); fRefreshErr != nil {
 							b.Fatal(fRefreshErr)
 						}
-					} else if scenario.name == "reconnect" {
+					case "reconnect":
 						if clientCloseErr := client.close(); clientCloseErr != nil {
 							b.Fatal(clientCloseErr)
 						}
@@ -1136,16 +1163,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
-				for _, percent := range []uint64{50, 95, 99} {
-					var seen uint64
-					for bucket, count := range buckets {
-						seen += count
-						if seen >= (uint64(b.N)*percent+99)/100 {
-							b.ReportMetric(float64(uint64(1)<<bucket), fmt.Sprintf("p%d-upper-ns", percent))
-							break
-						}
-					}
-				}
+				reportCapacityPercentiles(b, buckets)
 				b.ReportMetric(float64(f.calls.Load()-calls)/float64(b.N), "source-calls/op")
 				b.ReportMetric(float64(responseBytes), "reply-B")
 				b.ReportMetric(float64(peak.RSSBytes), "sampled-RSS-B")

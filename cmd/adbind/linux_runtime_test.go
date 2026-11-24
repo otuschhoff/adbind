@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -59,6 +60,37 @@ func fixtureKeytab(t testing.TB, path string) {
 	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func fixtureEffectiveUID(t testing.TB) uint32 {
+	t.Helper()
+	uid := int64(os.Geteuid())
+	if uid < 0 {
+		t.Fatalf("effective UID %d is not representable in kernel peer credentials", uid)
+		return 0
+	}
+	if uid > math.MaxUint32 {
+		t.Fatalf("effective UID %d is not representable in kernel peer credentials", uid)
+		return 0
+	}
+	return uint32(uid)
+}
+
+func fixtureNativeRequestSize(t testing.TB, size int) uint32 {
+	t.Helper()
+	wireSize, err := nativeFixtureRequestSize(size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wireSize
+}
+
+func nativeFixtureRequestSize(size int) (uint32, error) {
+	n := int64(size)
+	if n < 0 || n > math.MaxUint32 {
+		return 0, fmt.Errorf("native Winbind request size out of range: %d", size)
+	}
+	return uint32(n), nil
 }
 
 // This is a TCP-only startup candidate, not an owned listener. Paired

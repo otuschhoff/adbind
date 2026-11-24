@@ -117,6 +117,10 @@ func TestWireResolutionSemantics(t *testing.T) {
 			body = &dnsmessage.SRVResource{Target: target, Port: 389, Priority: 5, Weight: 7}
 		case dnsmessage.TypePTR:
 			body = &dnsmessage.PTRResource{PTR: target}
+		case dnsmessage.TypeNS, dnsmessage.TypeCNAME, dnsmessage.TypeSOA, dnsmessage.TypeMX,
+			dnsmessage.TypeTXT, dnsmessage.TypeOPT, dnsmessage.TypeSVCB, dnsmessage.TypeHTTPS,
+			dnsmessage.TypeWKS, dnsmessage.TypeHINFO, dnsmessage.TypeMINFO, dnsmessage.TypeAXFR, dnsmessage.TypeALL:
+			return nil
 		default:
 			return nil
 		}

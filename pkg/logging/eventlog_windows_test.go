@@ -57,7 +57,7 @@ func nativeSourceEvents(source string) (_ map[Severity]Event, err error) {
 				return nil, errors.New("truncated native Event Log record")
 			}
 			length := binary.LittleEndian.Uint32(record)
-			if length < 60 || length > uint32(len(record)) {
+			if length < 60 || uint64(length) > uint64(len(record)) {
 				return nil, errors.New("invalid native Event Log record length")
 			}
 			record = record[:length]
@@ -79,26 +79,27 @@ func nativeSourceEvents(source string) (_ map[Severity]Event, err error) {
 			if err != nil {
 				return nil, err
 			}
-			if actualSource == source {
-				if binary.LittleEndian.Uint16(record[26:]) != 1 {
-					return nil, errors.New("unexpected adbind insertion-string count")
-				}
-				message, err := text(binary.LittleEndian.Uint32(record[36:]))
-				if err != nil {
-					return nil, err
-				}
-				var event Event
-				if unmarshalErr := json.Unmarshal([]byte(message), &event); unmarshalErr != nil {
-					return nil, unmarshalErr
-				}
-				kind, err := eventLogType(event.Severity)
-				if err != nil || event.ID != binary.LittleEndian.Uint32(record[20:]) ||
-					kind != binary.LittleEndian.Uint16(record[24:]) {
-					return nil, errors.New("native ID/severity round-trip mismatch")
-				}
-				events[event.Severity] = event
-			}
 			offset += length
+			if actualSource != source {
+				continue
+			}
+			if binary.LittleEndian.Uint16(record[26:]) != 1 {
+				return nil, errors.New("unexpected adbind insertion-string count")
+			}
+			message, err := text(binary.LittleEndian.Uint32(record[36:]))
+			if err != nil {
+				return nil, err
+			}
+			var event Event
+			if unmarshalErr := json.Unmarshal([]byte(message), &event); unmarshalErr != nil {
+				return nil, unmarshalErr
+			}
+			kind, err := eventLogType(event.Severity)
+			if err != nil || event.ID != binary.LittleEndian.Uint32(record[20:]) ||
+				kind != binary.LittleEndian.Uint16(record[24:]) {
+				return nil, errors.New("native ID/severity round-trip mismatch")
+			}
+			events[event.Severity] = event
 		}
 		if len(events) == 8 {
 			return events, nil

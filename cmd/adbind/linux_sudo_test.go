@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -31,9 +30,10 @@ func TestLinuxSudoKernelPeerDefaultDenyAndExplicitAdmission(t *testing.T) {
 				Sudo:      config.QueryDatabaseConfig{Enabled: true, Schema: "sudo-ldap-ad", BaseDN: "OU=Sudo,DC=example,DC=test"},
 				Endpoints: []config.QueryEndpointConfig{{Name: "sudo", Kind: "sssd-sudo", Enabled: true, Profile: "debian12-amd64", Path: socket}},
 			}
-			cfg.IdentityQueries.Access.SSH.AllowedUIDs = []uint32{uint32(os.Geteuid())}
+			uid := fixtureEffectiveUID(t)
+			cfg.IdentityQueries.Access.SSH.AllowedUIDs = []uint32{uid}
 			if allowed {
-				cfg.IdentityQueries.Access.Sudo.AllowedUIDs = []uint32{uint32(os.Geteuid())}
+				cfg.IdentityQueries.Access.Sudo.AllowedUIDs = []uint32{uid}
 			}
 			base, backend := querytest.New(t)
 			defer base.Retire()

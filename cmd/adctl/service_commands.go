@@ -124,16 +124,14 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 		Use: "log", Short: "Read local Event Log or retained file history (not remote syslog)", Args: cobra.NoArgs,
 		SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if jsonOutput {
-				if cmd.Flags().Changed("output") && output != "json" {
-					return errors.New("--json conflicts with --output short")
-				}
-				output = "json"
+			resolvedOutput, outputErr := resolveLogOutput(output, jsonOutput, cmd.Flags().Changed("output"))
+			if outputErr != nil {
+				return outputErr
 			}
-			if output != "short" && output != "json" {
-				return errors.New("--output must be short or json")
-			}
-			if sourceKind != "auto" && sourceKind != "eventlog" && sourceKind != "file" {
+			output = resolvedOutput
+			switch sourceKind {
+			case "auto", "eventlog", "file":
+			default:
 				return errors.New("--source must be auto, eventlog or file")
 			}
 			if err := servicelog.ValidateOptions(opts, time.Now()); err != nil {
@@ -171,6 +169,19 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 	flags.StringVar(&sourceKind, "source", "auto", "Local source: auto, eventlog or file")
 	flags.BoolVar(&noPager, "no-pager", false, "Explicitly disable paging (output is never paged)")
 	return cmd
+}
+
+func resolveLogOutput(output string, jsonOutput, outputChanged bool) (string, error) {
+	if jsonOutput {
+		if outputChanged && output != "json" {
+			return "", errors.New("--json conflicts with --output short")
+		}
+		return "json", nil
+	}
+	if output != "short" && output != "json" {
+		return "", errors.New("--output must be short or json")
+	}
+	return output, nil
 }
 
 func writeLogEvent(w io.Writer, output string, event logging.Event) error {

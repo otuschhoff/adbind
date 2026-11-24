@@ -248,104 +248,135 @@ func retryDelay(failures uint64, jitter float64) time.Duration {
 }
 
 func (s *Supervisor) run(ctx context.Context, index int, e Endpoint, bind Binder, opts Options) {
-	current := Snapshot{Service: e.Service, Address: e.Address, Transport: e.Transport}
-	var lastError string
-	var lastLog time.Time
-	publish := func() {
-		s.mu.Lock()
-		s.snapshots[index] = current
-		s.mu.Unlock()
+	run := endpointRun{
+		supervisor: s, index: index, opts: opts,
+		current: Snapshot{Service: e.Service, Address: e.Address, Transport: e.Transport},
 	}
-	emit := func(kind string) {
-		if opts.Event != nil {
-			opts.Event(Event{Kind: kind, Snapshot: current})
-		}
-	}
-	recordClose := func(bound Bound) bool {
-		current.State = "draining"
-		publish()
-		if err := bound.Close(); err != nil {
-			s.mu.Lock()
-			s.err = errors.Join(s.err, fmt.Errorf("%s %s drain: %w", e.Service, e.Address, err))
-			s.mu.Unlock()
-			current.Error = err.Error()
-			current.State = "failed"
-			publish()
-			emit("drain_failed")
-			return false
-		}
-		return true
-	}
-	defer func() {
-		if current.State != "failed" {
-			current.State = "stopped"
-		}
-		current.NextRetry = time.Time{}
-		publish()
-	}()
+	defer run.finish()
 	for ctx.Err() == nil {
-		current.State = "binding"
-		current.NextRetry = time.Time{}
-		publish()
+		run.current.State = "binding"
+		run.current.NextRetry = time.Time{}
+		run.publish()
 		bound, err := bind(ctx, e)
 		if err == nil && bound == nil {
 			err = errors.New("binder returned no listener")
 		}
 		if err == nil {
-			if ctx.Err() != nil {
-				recordClose(bound)
+			result := run.serveBound(ctx, bound)
+			if !result.retry {
 				return
 			}
-			recovered := current.RetryCount > 0
-			current.State, current.Error, current.ErrorCode, current.RetryCount = "bound", "", 0, 0
-			publish()
-			if recovered {
-				emit("recovered")
-			}
-			lastError, lastLog = "", time.Time{}
-			select {
-			case <-ctx.Done():
-				recordClose(bound)
-				return
-			case failure, open := <-bound.Done():
-				err = failure
-				if !open || err == nil {
-					err = errors.New("listener stopped unexpectedly")
-				}
-				if !recordClose(bound) {
-					return // Never create a replacement alongside undrained workers.
-				}
-			}
-		} else if bound != nil {
-			if !recordClose(bound) {
-				return
-			}
-		}
-		if ctx.Err() != nil {
+			err = result.failure
+		} else if bound != nil && !run.recordClose(bound) {
 			return
 		}
-		current.RetryCount++
-		current.State, current.Error, current.ErrorCode = "retrying", err.Error(), 0
-		var code syscall.Errno
-		if errors.As(err, &code) {
-			current.ErrorCode = uint64(code)
-		}
-		now := opts.Clock.Now()
-		delay := retryDelay(current.RetryCount, opts.Jitter())
-		current.NextRetry = now.Add(delay)
-		publish()
-		if lastError != current.Error || lastLog.IsZero() || now.Sub(lastLog) >= time.Minute {
-			emit("bind_failed")
-			lastError, lastLog = current.Error, now
-		}
-		timer := opts.Clock.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if ctx.Err() != nil || !run.waitRetry(ctx, err) {
 			return
-		case <-timer.C():
-			timer.Stop()
 		}
+	}
+}
+
+type endpointRun struct {
+	supervisor *Supervisor
+	index      int
+	opts       Options
+	current    Snapshot
+	lastError  string
+	lastLog    time.Time
+}
+
+func (r *endpointRun) publish() {
+	r.supervisor.mu.Lock()
+	r.supervisor.snapshots[r.index] = r.current
+	r.supervisor.mu.Unlock()
+}
+
+func (r *endpointRun) emit(kind string) {
+	if r.opts.Event != nil {
+		r.opts.Event(Event{Kind: kind, Snapshot: r.current})
+	}
+}
+
+func (r *endpointRun) finish() {
+	if r.current.State != "failed" {
+		r.current.State = "stopped"
+	}
+	r.current.NextRetry = time.Time{}
+	r.publish()
+}
+
+func (r *endpointRun) recordClose(bound Bound) bool {
+	r.current.State = "draining"
+	r.publish()
+	err := bound.Close()
+	if err == nil {
+		return true
+	}
+	r.supervisor.mu.Lock()
+	r.supervisor.err = errors.Join(r.supervisor.err, fmt.Errorf("%s %s drain: %w", r.current.Service, r.current.Address, err))
+	r.supervisor.mu.Unlock()
+	r.current.Error = err.Error()
+	r.current.State = "failed"
+	r.publish()
+	r.emit("drain_failed")
+	return false
+}
+
+type boundResult struct {
+	retry   bool
+	failure error
+}
+
+func (r *endpointRun) serveBound(ctx context.Context, bound Bound) boundResult {
+	if ctx.Err() != nil {
+		r.recordClose(bound)
+		return boundResult{}
+	}
+	recovered := r.current.RetryCount > 0
+	r.current.State, r.current.Error, r.current.ErrorCode, r.current.RetryCount = "bound", "", 0, 0
+	r.publish()
+	if recovered {
+		r.emit("recovered")
+	}
+	r.lastError, r.lastLog = "", time.Time{}
+	select {
+	case <-ctx.Done():
+		r.recordClose(bound)
+		return boundResult{}
+	case failure, open := <-bound.Done():
+		if !open || failure == nil {
+			failure = errors.New("listener stopped unexpectedly")
+		}
+		if !r.recordClose(bound) {
+			return boundResult{} // Never create a replacement alongside undrained workers.
+		}
+		return boundResult{retry: true, failure: failure}
+	}
+}
+
+func (r *endpointRun) waitRetry(ctx context.Context, err error) bool {
+	r.current.RetryCount++
+	r.current.State, r.current.Error, r.current.ErrorCode = "retrying", err.Error(), 0
+	var code syscall.Errno
+	if errors.As(err, &code) {
+		r.current.ErrorCode = uint64(code)
+	}
+	now := r.opts.Clock.Now()
+	delay := retryDelay(r.current.RetryCount, r.opts.Jitter())
+	r.current.NextRetry = now.Add(delay)
+	r.publish()
+	if r.lastError != r.current.Error || r.lastLog.IsZero() || now.Sub(r.lastLog) >= time.Minute {
+		r.emit("bind_failed")
+		r.lastError, r.lastLog = r.current.Error, now
+	}
+	timer := r.opts.Clock.NewTimer(delay)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return false
+	case <-timer.C():
+		timer.Stop()
+		return true
 	}
 }
 

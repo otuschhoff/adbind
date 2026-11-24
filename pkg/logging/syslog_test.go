@@ -189,13 +189,13 @@ func TestSyslogVerifiedTLSAndNoDowngrade(t *testing.T) {
 				if resultErr := <-result; resultErr != nil {
 					t.Fatal(resultErr)
 				}
-			} else {
-				if !errors.Is(err, ErrSyslogTLS) || sink.Connected() || sink.conn != nil {
-					t.Fatal("TLS failure downgraded or retained", err)
-				}
-				if peerErr := <-result; peerErr == nil {
-					t.Fatal("collector did not observe failed TLS handshake")
-				}
+				return
+			}
+			if !errors.Is(err, ErrSyslogTLS) || sink.Connected() || sink.conn != nil {
+				t.Fatal("TLS failure downgraded or retained", err)
+			}
+			if peerErr := <-result; peerErr == nil {
+				t.Fatal("collector did not observe failed TLS handshake")
 			}
 		})
 	}

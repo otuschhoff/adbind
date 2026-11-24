@@ -908,7 +908,7 @@ func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
 		t.Fatal("debug path was not exercised")
 	}
 	for _, representation := range []string{string(secret), hex.EncodeToString(secret), fmt.Sprint(secret[:8]), fmt.Sprint(secret[8:16])} {
-		if bytes.Contains(data, []byte(representation)) {
+		if strings.Contains(string(data), representation) {
 			t.Fatal("debug log leaked response bytes")
 		}
 	}

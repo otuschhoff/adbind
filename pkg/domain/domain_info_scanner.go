@@ -235,32 +235,37 @@ func (d *Domain) refreshDomainInfoForDomain(ctx context.Context, client *ldapcli
 	snapshot, _ := d.DomainInfoSnapshot(key)
 
 	if !snapshot.GUIDFetched {
-		var guid string
-		var err error
-		if target.joined {
-			guid, err = client.GetDomainGUID(target.domain)
-		} else {
-			guid, err = client.GetTrustedDomainGUID(target.domain)
-		}
-		if err == nil {
-			d.updateDomainInfo(ctx, key, func(info *DomainInfo) {
-				info.GUID = guid
-				info.GUIDFetched = true
-			})
-		}
+		d.refreshDomainInfoGUID(ctx, client, key, target)
 	}
 
 	if !snapshot.ForestFetched {
 		d.refreshDomainInfoForest(ctx, client, key, target)
 	}
 
-	if !target.online {
+	if !target.online || !snapshot.SitesLastScan.IsZero() && time.Since(snapshot.SitesLastScan) < siteInterval {
 		return
 	}
-	if !snapshot.SitesLastScan.IsZero() && time.Since(snapshot.SitesLastScan) < siteInterval {
-		return
-	}
+	d.refreshDomainInfoSites(ctx, client, key, target, enableCLDAP)
+}
 
+func (d *Domain) refreshDomainInfoGUID(ctx context.Context, client *ldapclient.ADClient, key string, target domainInfoTarget) {
+	var guid string
+	var err error
+	if target.joined {
+		guid, err = client.GetDomainGUID(target.domain)
+	} else {
+		guid, err = client.GetTrustedDomainGUID(target.domain)
+	}
+	if err != nil {
+		return
+	}
+	d.updateDomainInfo(ctx, key, func(info *DomainInfo) {
+		info.GUID = guid
+		info.GUIDFetched = true
+	})
+}
+
+func (d *Domain) refreshDomainInfoSites(ctx context.Context, client *ldapclient.ADClient, key string, target domainInfoTarget, enableCLDAP bool) {
 	var sites []string
 	var err error
 	if target.joined {

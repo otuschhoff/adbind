@@ -64,9 +64,9 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 					return func(context.Context) error { return nil }, nil
 				},
 				Open: func(ctx context.Context) (identityquery.Backend, func() error) {
-					copy := *backend
-					copy.Context = ctx
-					return &copy, func() error { return nil }
+					bound := *backend
+					bound.Context = ctx
+					return &bound, func() error { return nil }
 				},
 			}})
 			if err != nil {

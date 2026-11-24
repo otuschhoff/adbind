@@ -404,6 +404,22 @@ digest is unchanged. Windows amd64 builds passed for all nine buildable
 packages; test cross-compilation and vet passed for all 10. No Windows
 tests ran natively, and no live AD operations were performed.
 
+The seventeenth batch reduces the root Linux amd64 inventory from 865 to
+781 (-84) and the Windows amd64 inventory from 654 to 588 (-66).
+Taking the larger reduction for each file/analyzer pair gives a
+conservative cross-platform total of 100 without double-counting shared
+findings. Counts exclude variable `gomoddirectives` reports. Neither
+platform had type-check findings or increased per-file analyzer counts.
+Lint configuration and suppressions are unchanged.
+
+The changes simplify daemon and CLI helpers, directory and transport
+setup, Windows lifecycle and logging, and bounded offline fixtures.
+Linux vet passed for all 28 changed Go packages. Normal and race tests
+passed for 26; the failures in `pkg/config` and `cmd/krbdiag` matched the
+unchanged baseline. Windows amd64 builds, test cross-compilation, and vet
+passed; `pkg/server` has no Windows tests. No Windows tests ran natively,
+and no live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

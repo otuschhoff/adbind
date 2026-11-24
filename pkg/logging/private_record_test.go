@@ -11,7 +11,7 @@ import (
 
 func TestPrivateRecordLimits(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private")
-	for index := 0; index < RecordMaxFiles+3; index++ {
+	for range RecordMaxFiles + 3 {
 		record, err := NewPrivateRecord(dir, "test")
 		if err != nil {
 			t.Fatal(err)
@@ -61,7 +61,7 @@ func TestPrivateRecordRejectsUnsafeDirectory(t *testing.T) {
 
 func TestPrivateRecordBoundsActiveFiles(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private")
-	for index := 0; index < RecordMaxFiles; index++ {
+	for range RecordMaxFiles {
 		record, err := NewPrivateRecord(dir, "test")
 		if err != nil {
 			t.Fatal(err)

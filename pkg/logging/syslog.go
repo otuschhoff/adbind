@@ -69,7 +69,7 @@ func ValidateSyslogAddress(address string) (string, error) {
 	if !syslogHostname(name) || len(name) > 253 {
 		return "", errors.New("invalid syslog destination hostname")
 	}
-	for _, label := range strings.Split(name, ".") {
+	for label := range strings.SplitSeq(name, ".") {
 		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return "", errors.New("invalid syslog destination DNS label")
 		}

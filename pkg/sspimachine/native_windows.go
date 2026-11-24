@@ -64,7 +64,10 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 	if domain == nil {
 		return Identity{}, errors.New("SSPI domain API returned no machine membership")
 	}
-	defer freeDomainInformation.Call(uintptr(unsafe.Pointer(domain)))
+	defer func() {
+		// DsRoleFreeMemory has no return value.
+		_, _, _ = freeDomainInformation.Call(uintptr(unsafe.Pointer(domain)))
+	}()
 	if domain.role != 1 && domain.role != 3 && domain.role != 4 && domain.role != 5 {
 		return Identity{}, errors.New("SSPI machine role is not domain joined")
 	}

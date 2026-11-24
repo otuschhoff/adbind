@@ -164,23 +164,30 @@ func (b *Backend) authenticateWithMode(ctx context.Context, a *authenticator, na
 	if decision.code == 0 {
 		return decision
 	}
-	if mayFallback && decision.outageOnly && ctx.Err() == nil && match.absolute.After(a.now()) {
-		// The live account reservation belongs to cleanup; do not bypass it.
-		select {
-		case <-decision.cleanup:
-			<-released
-			if a.credentials.valid(match.token, b.credentialGeneration()) {
-				if !decision.accountAdmitted {
-					return cachedDecision(ctx, a, b, match, true, func() {})
-				}
-				if ctx.Err() == nil {
-					decision.user = &authorization{identity: match.identity, cached: true, credential: &credentialAuthority{match, a.credentials, b}}
-					decision.code, decision.source = 0, "cache_outage"
-					a.credentials.hit(true)
-				}
-			}
-		case <-ctx.Done():
-		}
+	if !mayFallback || !decision.outageOnly || ctx.Err() != nil || !match.absolute.After(a.now()) {
+		return decision
+	}
+	return b.completeOutageFallback(ctx, a, match, decision, released)
+}
+
+func (b *Backend) completeOutageFallback(ctx context.Context, a *authenticator, match credentialMatch, decision bindDecision, released <-chan struct{}) bindDecision {
+	// The live account reservation belongs to cleanup; do not bypass it.
+	select {
+	case <-decision.cleanup:
+		<-released
+	case <-ctx.Done():
+		return decision
+	}
+	if !a.credentials.valid(match.token, b.credentialGeneration()) {
+		return decision
+	}
+	if !decision.accountAdmitted {
+		return cachedDecision(ctx, a, b, match, true, func() {})
+	}
+	if ctx.Err() == nil {
+		decision.user = &authorization{identity: match.identity, cached: true, credential: &credentialAuthority{match, a.credentials, b}}
+		decision.code, decision.source = 0, "cache_outage"
+		a.credentials.hit(true)
 	}
 	return decision
 }

@@ -340,10 +340,6 @@ func credentialReason(err error) int {
 	return 0
 }
 
-func (a *authenticator) race(ctx context.Context, identity, dn string, password []byte, candidates []bindCandidate, release func()) bindDecision {
-	return a.raceWithHooks(ctx, identity, dn, password, candidates, release, nil)
-}
-
 func (a *authenticator) raceWithHooks(ctx context.Context, identity, dn string, password []byte, candidates []bindCandidate, release func(), hooks *credentialHooks) bindDecision {
 	limit := a.policy.MaxDCs
 	if a.policy.Mode == "single_dc" {

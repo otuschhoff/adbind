@@ -3,6 +3,7 @@ package dcrouter
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
 	"strconv"
 	"testing"
@@ -91,10 +92,14 @@ func TestSuccessfulDiscoveryMarksOnlyReachableService(t *testing.T) {
 				}
 			}()
 			addr, ok := listener.Addr().(*net.TCPAddr)
-			if !ok || addr.Port < 1 || addr.Port > 65535 {
+			if !ok {
 				t.Fatalf("expected a valid TCP listener address, got %v", listener.Addr())
 			}
 			port := addr.Port
+			if port < 1 || port > math.MaxUint16 {
+				t.Fatalf("expected a valid TCP listener address, got %v", addr)
+				return
+			}
 			domain := "phase4-" + roleName(role) + "-" + strconv.Itoa(port) + ".invalid"
 			record := &net.SRV{Target: "127.0.0.1.", Port: uint16(port)}
 			resolver := &failedDiscoveryResolver{records: []*net.SRV{nil, record, record, nil}}

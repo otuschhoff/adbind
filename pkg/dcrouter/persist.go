@@ -53,72 +53,7 @@ func RestoreStateFromPersist() error {
 		return fmt.Errorf("read persisted domain site state: %w", err)
 	}
 	if found {
-		restored := make(map[string]*Router, len(routersSnapshot))
-		for _, snap := range routersSnapshot {
-			domain := normalizeDomain(snap.Domain)
-			if domain == "" {
-				continue
-			}
-			r := newRouter(domain, false)
-			state := routeadapter.State{Domain: domain, Site: strings.ToLower(strings.TrimSpace(snap.LocalSiteName))}
-			entries := make(map[string]routeadapter.SavedDC, len(snap.DCs))
-			for _, pdc := range snap.DCs {
-				host := strings.ToLower(strings.TrimSpace(pdc.FQDN))
-				if host == "" {
-					continue
-				}
-				ips := make([]netip.Addr, 0, len(pdc.IPs))
-				for _, ipStr := range pdc.IPs {
-					ipStr = strings.TrimSpace(ipStr)
-					ip, parseErr := netip.ParseAddr(ipStr)
-					if parseErr != nil {
-						continue
-					}
-					ips = append(ips, ip)
-				}
-				entries[host] = routeadapter.SavedDC{DC: DC{FQDN: pdc.FQDN, IPs: ips, Roles: DCRole(pdc.Roles)}, LocalSite: pdc.LocalSite}
-			}
-
-			// Restore order if it matches known hosts; otherwise rebuild from entries.
-			order := make([]string, 0, len(snap.Order))
-			seen := make(map[string]struct{}, len(snap.Order))
-			for _, host := range snap.Order {
-				hostKey := strings.ToLower(strings.TrimSpace(host))
-				if hostKey == "" {
-					continue
-				}
-				if _, ok := entries[hostKey]; !ok {
-					continue
-				}
-				if _, ok := seen[hostKey]; ok {
-					continue
-				}
-				seen[hostKey] = struct{}{}
-				order = append(order, hostKey)
-			}
-			if len(order) == 0 {
-				for host := range entries {
-					order = append(order, host)
-				}
-				sort.Strings(order)
-			}
-			state.Order = order
-			for _, entry := range entries {
-				state.DCs = append(state.DCs, entry)
-			}
-			r.Restore(state)
-
-			restored[domain] = r
-		}
-
-		routerMu.Lock()
-		for domain, r := range restored {
-			r.InitializeDebug(debugEnabled)
-			routers[domain] = r
-		}
-		routerMu.Unlock()
-
-		logging.Infof("[DCROUTER] Restored %d domain router(s) from persistent cache", len(restored))
+		restorePersistedRouters(routersSnapshot)
 	}
 
 	var siteSnap persistedSiteState
@@ -127,42 +62,120 @@ func RestoreStateFromPersist() error {
 		return fmt.Errorf("read persisted controller router state: %w", err)
 	}
 	if siteFound {
-		siteMu.Lock()
-		domainSiteName = make(map[string]string, len(siteSnap.DomainSiteName))
-		for k, v := range siteSnap.DomainSiteName {
-			kk := strings.ToLower(strings.TrimSpace(k))
-			if kk == "" {
-				continue
-			}
-			domainSiteName[kk] = v
-		}
-		domainSiteIP = make(map[string]string, len(siteSnap.DomainSiteIP))
-		for k, v := range siteSnap.DomainSiteIP {
-			kk := strings.ToLower(strings.TrimSpace(k))
-			if kk == "" {
-				continue
-			}
-			domainSiteIP[kk] = strings.TrimSpace(v)
-		}
-		siteDNSServers = make(map[string][]string, len(siteSnap.SiteDNSServers))
-		for k, v := range siteSnap.SiteDNSServers {
-			kk := strings.ToLower(strings.TrimSpace(k))
-			if kk == "" {
-				continue
-			}
-			cp := append([]string(nil), v...)
-			siteDNSServers[kk] = cp
-		}
-		siteMu.Unlock()
-
-		for domain := range domainSiteName {
-			UpdateRouterSite(domain, GetDomainRouter(domain))
-		}
-
-		logging.Infof("[DCROUTER] Restored site state from persistent cache")
+		restorePersistedSite(siteSnap)
 	}
 
 	return nil
+}
+
+func restorePersistedSite(siteSnap persistedSiteState) {
+	siteMu.Lock()
+	domainSiteName = make(map[string]string, len(siteSnap.DomainSiteName))
+	for k, v := range siteSnap.DomainSiteName {
+		kk := strings.ToLower(strings.TrimSpace(k))
+		if kk == "" {
+			continue
+		}
+		domainSiteName[kk] = v
+	}
+	domainSiteIP = make(map[string]string, len(siteSnap.DomainSiteIP))
+	for k, v := range siteSnap.DomainSiteIP {
+		kk := strings.ToLower(strings.TrimSpace(k))
+		if kk == "" {
+			continue
+		}
+		domainSiteIP[kk] = strings.TrimSpace(v)
+	}
+	siteDNSServers = make(map[string][]string, len(siteSnap.SiteDNSServers))
+	for k, v := range siteSnap.SiteDNSServers {
+		kk := strings.ToLower(strings.TrimSpace(k))
+		if kk == "" {
+			continue
+		}
+		cp := append([]string(nil), v...)
+		siteDNSServers[kk] = cp
+	}
+	siteMu.Unlock()
+
+	for domain := range domainSiteName {
+		UpdateRouterSite(domain, GetDomainRouter(domain))
+	}
+
+	logging.Infof("[DCROUTER] Restored site state from persistent cache")
+}
+
+func restorePersistedRouters(snapshots []persistedRouter) {
+	restored := make(map[string]*Router, len(snapshots))
+	for _, snap := range snapshots {
+		domain := normalizeDomain(snap.Domain)
+		if domain == "" {
+			continue
+		}
+		r := newRouter(domain, false)
+		r.Restore(persistedRouteState(domain, snap))
+		restored[domain] = r
+	}
+
+	routerMu.Lock()
+	for domain, r := range restored {
+		r.InitializeDebug(debugEnabled)
+		routers[domain] = r
+	}
+	routerMu.Unlock()
+
+	logging.Infof("[DCROUTER] Restored %d domain router(s) from persistent cache", len(restored))
+}
+
+func persistedRouteState(domain string, snap persistedRouter) routeadapter.State {
+	state := routeadapter.State{Domain: domain, Site: strings.ToLower(strings.TrimSpace(snap.LocalSiteName))}
+	entries := make(map[string]routeadapter.SavedDC, len(snap.DCs))
+	for _, pdc := range snap.DCs {
+		host := strings.ToLower(strings.TrimSpace(pdc.FQDN))
+		if host == "" {
+			continue
+		}
+		ips := make([]netip.Addr, 0, len(pdc.IPs))
+		for _, ipStr := range pdc.IPs {
+			ip, parseErr := netip.ParseAddr(strings.TrimSpace(ipStr))
+			if parseErr != nil {
+				continue
+			}
+			ips = append(ips, ip)
+		}
+		entries[host] = routeadapter.SavedDC{DC: DC{FQDN: pdc.FQDN, IPs: ips, Roles: DCRole(pdc.Roles)}, LocalSite: pdc.LocalSite}
+	}
+	state.Order = persistedHostOrder(snap.Order, entries)
+	for _, entry := range entries {
+		state.DCs = append(state.DCs, entry)
+	}
+	return state
+}
+
+// Restore order if it matches known hosts; otherwise rebuild from entries.
+func persistedHostOrder(savedOrder []string, entries map[string]routeadapter.SavedDC) []string {
+	order := make([]string, 0, len(savedOrder))
+	seen := make(map[string]struct{}, len(savedOrder))
+	for _, host := range savedOrder {
+		hostKey := strings.ToLower(strings.TrimSpace(host))
+		if hostKey == "" {
+			continue
+		}
+		if _, ok := entries[hostKey]; !ok {
+			continue
+		}
+		if _, ok := seen[hostKey]; ok {
+			continue
+		}
+		seen[hostKey] = struct{}{}
+		order = append(order, hostKey)
+	}
+	if len(order) == 0 {
+		for host := range entries {
+			order = append(order, host)
+		}
+		sort.Strings(order)
+	}
+	return order
 }
 
 // PersistStateToPersistStore stores the current dcrouter state into the persistent store.

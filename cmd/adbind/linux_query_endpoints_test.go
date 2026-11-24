@@ -104,7 +104,7 @@ func TestLinuxNativeOnlyMixedAndPendingEndpoints(t *testing.T) {
 						continue
 					}
 					request := make([]byte, profile.RequestSize())
-					binary.LittleEndian.PutUint32(request, uint32(len(request)))
+					binary.LittleEndian.PutUint32(request, fixtureNativeRequestSize(t, len(request)))
 					binary.LittleEndian.PutUint32(request[4:], command.Wire)
 					if written, err := conn.Write(request); err != nil || written != len(request) {
 						t.Fatal("native request write failed", written, err)

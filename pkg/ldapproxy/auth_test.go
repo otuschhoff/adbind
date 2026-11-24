@@ -14,6 +14,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 )
 
+func (a *authenticator) race(ctx context.Context, password []byte, candidates []bindCandidate, release func()) bindDecision {
+	return a.raceWithHooks(ctx, "identity", "CN=user", password, candidates, release, nil)
+}
+
 func authFixture(t *testing.T, mode string) *authenticator {
 	t.Helper()
 	a, err := newAuthenticator(config.EffectiveAuth{Mode: mode})
@@ -97,7 +101,7 @@ func TestAuthFirstSuccessWithin250msAndNoPasswordRetry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	start := time.Now()
-	decision := a.race(ctx, "identity", "CN=user", secret, candidates, func() { released.Store(true) })
+	decision := a.race(ctx, secret, candidates, func() { released.Store(true) })
 	elapsed := time.Since(start)
 	if decision.code != 0 || decision.user == nil || elapsed > 250*time.Millisecond {
 		t.Fatal("fast positive was delayed", elapsed, decision.code)
@@ -140,7 +144,7 @@ func TestAuthCompleteMixedFailuresAndSingleDC(t *testing.T) {
 			}
 
 			start := time.Now()
-			decision := a.race(context.Background(), "identity", "CN=user", []byte("test"), candidates, func() {})
+			decision := a.race(context.Background(), []byte("test"), candidates, func() {})
 			if decision.code != test.want || time.Since(start) > 250*time.Millisecond {
 				t.Fatal(decision.code, test.want)
 			}
@@ -173,7 +177,7 @@ func TestBindWallClockNegativeDeadline(t *testing.T) {
 			start := time.Now()
 			ctx, cancel := context.WithTimeout(context.Background(), a.policy.Deadline)
 			defer cancel()
-			decision := a.race(ctx, "identity", "CN=user", []byte("test"), candidates, func() {})
+			decision := a.race(ctx, []byte("test"), candidates, func() {})
 			elapsed := time.Since(start)
 			want := uint16(52)
 			if negatives == 2 {
@@ -206,7 +210,7 @@ func TestAuthCancellationLateSuccessAndCleanupReservation(t *testing.T) {
 	}
 	result := make(chan bindDecision, 1)
 	go func() {
-		result <- a.race(ctx, "identity", "CN=user", []byte("test"), []bindCandidate{candidate}, release)
+		result <- a.race(ctx, []byte("test"), []bindCandidate{candidate}, release)
 	}()
 	<-started
 	cancel()

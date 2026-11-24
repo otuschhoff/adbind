@@ -27,7 +27,8 @@ func boundedNativeName(pointer *uint16) (string, error) {
 		return "", errors.New("no domain name returned by Windows")
 	}
 	var units []uint16
-	for index := uintptr(0); index < 256; index++ {
+	const maxNameUnits uintptr = 256
+	for index := range maxNameUnits {
 		value := *(*uint16)(unsafe.Add(unsafe.Pointer(pointer), index*2))
 		if value == 0 {
 			if len(units) == 0 {
@@ -75,7 +76,11 @@ func hostNames(domain string) (_ string, _ string, err error) {
 	if info == nil {
 		return "", "", errors.New("primary-domain information is unavailable from Windows")
 	}
-	defer api.NewProc("DsRoleFreeMemory").Call(uintptr(unsafe.Pointer(info)))
+	freeMemory := api.NewProc("DsRoleFreeMemory")
+	defer func() {
+		// DsRoleFreeMemory has no return value.
+		_, _, _ = freeMemory.Call(uintptr(unsafe.Pointer(info)))
+	}()
 	flat, flatErr := boundedNativeName(info.flat)
 	dnsDomain, dnsErr := boundedNativeName(info.dns)
 	if flatErr != nil || dnsErr != nil || info.role != 1 && info.role != 3 && info.role != 4 && info.role != 5 ||

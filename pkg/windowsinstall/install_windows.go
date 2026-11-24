@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -559,8 +560,8 @@ func (n *nativeInstall) directoryAction(path string, writable bool) Action {
 				delete(n.directories, path)
 				cleanup = current.Close()
 			}
-			for i := len(created) - 1; i >= 0; i-- {
-				cleanup = errors.Join(cleanup, removeCreatedDirectory(ctx, created[i]))
+			for _, path := range slices.Backward(created) {
+				cleanup = errors.Join(cleanup, removeCreatedDirectory(ctx, path))
 			}
 			return cleanup
 		}
@@ -834,25 +835,19 @@ func (n *nativeInstall) verify(ctx context.Context) error {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		status, err := nativeStatus(n.service)
+		pid, err := runningProcessID(n.service)
 		if err != nil {
 			return err
 		}
-		if status.CurrentState != uint32(svc.Running) {
-			return errors.New("service stopped before protected credential verification completed")
-		}
-		response, err := windowsservice.Call(ctx, n.plan.Name, status.ProcessId, windowsservice.Request{SchemaVersion: 1, Operation: "status"})
-		if err == nil && response.OK && response.Status != nil && response.Status.ProcessState == "running" {
-			report := response.Status
-			if report.Generation != n.next.Generation || !report.CredentialsVerified || report.ServiceSID != n.next.SID {
-				return errors.New("service did not attest the expected actual identity and credential generation")
-			}
-			n.finalStatus = *report
-			if !n.requireReady || report.Readiness == "ready" {
-				return nil
-			}
-		} else if err != nil && ctx.Err() != nil {
+		response, err := windowsservice.Call(ctx, n.plan.Name, pid, windowsservice.Request{SchemaVersion: 1, Operation: "status"})
+		if err != nil && ctx.Err() != nil {
 			return n.verificationTimeout(ctx)
+		}
+		if err == nil {
+			verified, verifyErr := n.acceptStatus(response)
+			if verifyErr != nil || verified {
+				return verifyErr
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -861,6 +856,31 @@ func (n *nativeInstall) verify(ctx context.Context) error {
 		}
 	}
 }
+
+func runningProcessID(service *mgr.Service) (uint32, error) {
+	status, err := nativeStatus(service)
+	if err != nil {
+		return 0, err
+	}
+	if status.CurrentState != uint32(svc.Running) {
+		return 0, errors.New("service stopped before protected credential verification completed")
+	}
+	return status.ProcessId, nil
+}
+
+func (n *nativeInstall) acceptStatus(response windowsservice.Response) (bool, error) {
+	report := response.Status
+	if !response.OK || report == nil || report.ProcessState != "running" {
+		return false, nil
+	}
+	if report.Generation != n.next.Generation || !report.CredentialsVerified || report.ServiceSID != n.next.SID {
+		return false, errors.New("service did not attest the expected actual identity and credential generation")
+	}
+	n.finalStatus = *report
+	return !n.requireReady || report.Readiness == "ready", nil
+}
+
+const installationMutexACECount = 2
 
 func installationLock(ctx context.Context, name string) (func() error, error) {
 	descriptor, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)")
@@ -885,25 +905,36 @@ func installationLock(ctx context.Context, name string) (func() error, error) {
 		return nil, errors.Join(errors.New("installer mutex is not administratively owned"), err, windows.CloseHandle(handle))
 	}
 	acl, _, err := actual.DACL()
-	if err != nil || acl == nil || acl.AceCount != 2 {
+	if err != nil || acl == nil || acl.AceCount != installationMutexACECount {
 		return nil, errors.Join(errors.New("installer mutex has an unexpected DACL"), err, windows.CloseHandle(handle))
 	}
+	if err := validateInstallationMutexACEs(acl, handle); err != nil {
+		return nil, err
+	}
+	return waitInstallationMutex(ctx, handle)
+}
+
+func validateInstallationMutexACEs(acl *windows.ACL, handle windows.Handle) error {
 	seen := make(map[string]bool)
-	for i := uint32(0); i < 2; i++ {
+	for i := range uint32(installationMutexACECount) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(acl, i, &ace); err != nil {
-			return nil, errors.Join(err, windows.CloseHandle(handle))
+			return errors.Join(err, windows.CloseHandle(handle))
 		}
 		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
-			return nil, errors.Join(errors.New("installer mutex grants unexpected access"), windows.CloseHandle(handle))
+			return errors.Join(errors.New("installer mutex grants unexpected access"), windows.CloseHandle(handle))
 		}
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 		if !sid.IsValid() || ace.Header.AceFlags != 0 || ace.Mask != windows.GENERIC_ALL && ace.Mask != 0x1f0001 ||
 			sid.String() != "S-1-5-18" && sid.String() != "S-1-5-32-544" || seen[sid.String()] {
-			return nil, errors.Join(errors.New("installer mutex grants unexpected access"), windows.CloseHandle(handle))
+			return errors.Join(errors.New("installer mutex grants unexpected access"), windows.CloseHandle(handle))
 		}
 		seen[sid.String()] = true
 	}
+	return nil
+}
+
+func waitInstallationMutex(ctx context.Context, handle windows.Handle) (func() error, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, errors.Join(err, windows.CloseHandle(handle))
@@ -912,10 +943,10 @@ func installationLock(ctx context.Context, name string) (func() error, error) {
 		if err != nil {
 			return nil, errors.Join(err, windows.CloseHandle(handle))
 		}
-		if result == windows.WAIT_OBJECT_0 {
+		switch result {
+		case windows.WAIT_OBJECT_0:
 			return func() error { return errors.Join(windows.ReleaseMutex(handle), windows.CloseHandle(handle)) }, nil
-		}
-		if result == windows.WAIT_ABANDONED {
+		case windows.WAIT_ABANDONED:
 			return nil, errors.Join(errors.New("previous installer abandoned its transaction; inspect ownership before retrying"),
 				windows.ReleaseMutex(handle), windows.CloseHandle(handle))
 		}
@@ -951,6 +982,19 @@ func removeManagedFile(ctx context.Context, path string) error {
 }
 
 func removeCreatedDirectory(ctx context.Context, path string) error {
+	paths, err := createdDirectoryPaths(ctx, path)
+	if err != nil {
+		return err
+	}
+	for _, path := range slices.Backward(paths) {
+		if err := removeManagedFile(ctx, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func createdDirectoryPaths(ctx context.Context, path string) ([]string, error) {
 	paths := []string{}
 	var bytes int64
 	err := filepath.WalkDir(path, func(current string, entry os.DirEntry, err error) error {
@@ -963,25 +1007,11 @@ func removeCreatedDirectory(ctx context.Context, path string) error {
 		if current != path && !strings.HasPrefix(current, path+string(filepath.Separator)) {
 			return errors.New("created-directory cleanup escaped its owned root")
 		}
-		name, err := windows.UTF16PtrFromString(current)
+		size, err := createdDirectoryEntrySize(current, entry)
 		if err != nil {
-			return fmt.Errorf("encode managed tree entry path: %w", err)
+			return err
 		}
-		attributes, err := windows.GetFileAttributes(name)
-		if err != nil {
-			return fmt.Errorf("read managed tree entry attributes: %w", err)
-		}
-		if attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return errors.New("created-directory cleanup refuses reparse objects")
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return fmt.Errorf("stat managed tree entry: %w", err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("created-directory cleanup refuses reparse objects")
-		}
-		bytes += info.Size()
+		bytes += size
 		paths = append(paths, current)
 		if len(paths) > 1000 || bytes > 128<<20 {
 			return errors.New("created-directory cleanup exceeds its bounded object/size budget")
@@ -989,14 +1019,31 @@ func removeCreatedDirectory(ctx context.Context, path string) error {
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("walk created installation directory for cleanup: %w", err)
+		return nil, fmt.Errorf("walk created installation directory for cleanup: %w", err)
 	}
-	for i := len(paths) - 1; i >= 0; i-- {
-		if err := removeManagedFile(ctx, paths[i]); err != nil {
-			return err
-		}
+	return paths, nil
+}
+
+func createdDirectoryEntrySize(path string, entry os.DirEntry) (int64, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, fmt.Errorf("encode managed tree entry path: %w", err)
 	}
-	return nil
+	attributes, err := windows.GetFileAttributes(name)
+	if err != nil {
+		return 0, fmt.Errorf("read managed tree entry attributes: %w", err)
+	}
+	if attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return 0, errors.New("created-directory cleanup refuses reparse objects")
+	}
+	info, err := entry.Info()
+	if err != nil {
+		return 0, fmt.Errorf("stat managed tree entry: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return 0, errors.New("created-directory cleanup refuses reparse objects")
+	}
+	return info.Size(), nil
 }
 
 func nativeStatus(service *mgr.Service) (windows.SERVICE_STATUS_PROCESS, error) {

@@ -67,6 +67,17 @@ func wireResult(id int64, code byte, token []byte, tag ber.Tag, cookie []byte) [
 	return append(header, encoded[width:]...)
 }
 
+func sealedFixtureFrame(encoded []byte) ([]byte, error) {
+	n := len(encoded)
+	if n > 1<<20 {
+		return nil, fmt.Errorf("sealed test frame exceeds 1 MiB: %d bytes", n)
+	}
+	frame := make([]byte, 4+n)
+	binary.BigEndian.PutUint32(frame, uint32(n))
+	copy(frame[4:], encoded)
+	return frame, nil
+}
+
 type serverSealedReader struct {
 	raw     net.Conn
 	context *krb5gssapi.SecurityContext
@@ -179,6 +190,9 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 			if unmarshalSelectionErr := selected.Unmarshal(selection.Children[1].Children[2].Children[1].Data.Bytes(), false); unmarshalSelectionErr != nil || !bytes.Equal(selected.Payload, []byte{4, 16, 0, 0}) {
 				return fmt.Errorf("invalid confidentiality selection: %w", unmarshalSelectionErr)
 			}
+			if auth.SeqNumber < 0 {
+				return fmt.Errorf("invalid initiator sequence number: %d", auth.SeqNumber)
+			}
 			context, readPacketErr := krb5gssapi.NewSecurityContext(subkey, false, 24, uint64(auth.SeqNumber)+1, true)
 			if readPacketErr != nil {
 				return readPacketErr
@@ -210,9 +224,10 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 					if wrapErr != nil {
 						return wrapErr
 					}
-					frame := make([]byte, 4+len(encoded))
-					binary.BigEndian.PutUint32(frame, uint32(len(encoded)))
-					copy(frame[4:], encoded)
+					frame, frameErr := sealedFixtureFrame(encoded)
+					if frameErr != nil {
+						return frameErr
+					}
 					captureMu.Lock()
 					captured.Write(frame)
 					captureMu.Unlock()

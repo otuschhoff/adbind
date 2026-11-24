@@ -140,7 +140,7 @@ func TestLinuxWINSUnicastSourceWithoutADAndSharedAdmission(t *testing.T) {
 			t.Fatal("missing frozen native command", command)
 		}
 		request := make([]byte, profile.RequestSize())
-		binary.LittleEndian.PutUint32(request, uint32(len(request)))
+		binary.LittleEndian.PutUint32(request, fixtureNativeRequestSize(t, len(request)))
 		binary.LittleEndian.PutUint32(request[4:], number)
 		copy(request[profile.DataOffset():], text)
 		if _, connWriteErr := conn.Write(request); connWriteErr != nil {

@@ -43,23 +43,23 @@ func TestNativeGroupPrimaryMembersIncludeNestedPrimaryOnlyUsersAndDeduplicatePag
 	rootPages, nestedPages := 0, 0
 	got, err := readNativeGroupMembers(t.Context(), nativeMemberBase, root.GetAttributeValue("objectSid"),
 		func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-			if strings.Contains(request.Filter, "(primaryGroupID=") {
+			switch {
+			case strings.Contains(request.Filter, "(primaryGroupID=2001)"):
+				rootPages++
 				control := ldap.NewControlPaging(256)
-				if strings.Contains(request.Filter, "(primaryGroupID=2001)") {
-					rootPages++
-					incoming, ok := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
-					if !ok {
-						return nil, errors.New("primary group fixture expected a paging control")
-					}
-					if rootPages == 1 {
-						control.SetCookie([]byte("next-primary-page"))
-					} else if string(incoming.Cookie) != "next-primary-page" {
-						t.Fatalf("primary group paging cookie was lost: %q", incoming.Cookie)
-					}
-					return &ldap.SearchResult{Entries: []*ldap.Entry{alice}, Controls: []ldap.Control{control}}, nil
+				incoming, ok := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+				if !ok {
+					return nil, errors.New("primary group fixture expected a paging control")
 				}
+				if rootPages == 1 {
+					control.SetCookie([]byte("next-primary-page"))
+				} else if string(incoming.Cookie) != "next-primary-page" {
+					t.Fatalf("primary group paging cookie was lost: %q", incoming.Cookie)
+				}
+				return &ldap.SearchResult{Entries: []*ldap.Entry{alice}, Controls: []ldap.Control{control}}, nil
+			case strings.Contains(request.Filter, "(primaryGroupID="):
 				nestedPages++
-				return &ldap.SearchResult{Entries: []*ldap.Entry{bob}, Controls: []ldap.Control{control}}, nil
+				return &ldap.SearchResult{Entries: []*ldap.Entry{bob}, Controls: []ldap.Control{ldap.NewControlPaging(256)}}, nil
 			}
 			if result := nativeGraphMetadataPage(request); result != nil {
 				return result, nil
