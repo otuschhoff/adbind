@@ -443,24 +443,37 @@ func resolveJoinedHostConfig(configPathInput string, keytabPathOverride string) 
 func addSPNToComputer(conn computerDirectory, computerDN string, spn string) error {
 	modReq := ldap.NewModifyRequest(computerDN, nil)
 	modReq.Add("servicePrincipalName", []string{spn})
-	if err := conn.Modify(modReq); err != nil {
-		if ldap.IsErrorWithCode(err, ldap.LDAPResultAttributeOrValueExists) {
-			result, readErr := conn.Search(ldap.NewSearchRequest(computerDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-				2, 5, false, "(objectClass=computer)", []string{"servicePrincipalName"}, nil))
-			if readErr != nil {
-				return errors.Join(err, readErr)
-			}
-			if len(result.Entries) == 1 && len(result.Referrals) == 0 {
-				for _, value := range result.Entries[0].GetAttributeValues("servicePrincipalName") {
-					if strings.EqualFold(value, spn) {
-						return nil
-					}
-				}
-			}
-		}
-		return fmt.Errorf("add SPN %s to %s: %w", spn, computerDN, err)
+	err := conn.Modify(modReq)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if ldap.IsErrorWithCode(err, ldap.LDAPResultAttributeOrValueExists) {
+		present, readErr := confirmDuplicateSPN(conn, computerDN, spn, err)
+		if readErr != nil {
+			return readErr
+		}
+		if present {
+			return nil
+		}
+	}
+	return fmt.Errorf("add SPN %s to %s: %w", spn, computerDN, err)
+}
+
+func confirmDuplicateSPN(conn computerDirectory, computerDN, spn string, modifyErr error) (bool, error) {
+	result, err := conn.Search(ldap.NewSearchRequest(computerDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		2, 5, false, "(objectClass=computer)", []string{"servicePrincipalName"}, nil))
+	if err != nil {
+		return false, errors.Join(modifyErr, err)
+	}
+	if len(result.Entries) != 1 || len(result.Referrals) != 0 {
+		return false, nil
+	}
+	for _, value := range result.Entries[0].GetAttributeValues("servicePrincipalName") {
+		if strings.EqualFold(value, spn) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func deleteSPNFromComputer(conn computerDirectory, computerDN string, spn string) (bool, error) {

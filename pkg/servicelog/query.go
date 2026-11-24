@@ -135,8 +135,8 @@ func parseTime(value string, now time.Time) (time.Time, error) {
 	if value == "" {
 		return time.Time{}, nil
 	}
-	if strings.HasSuffix(value, " ago") {
-		d, err := time.ParseDuration(strings.TrimSuffix(value, " ago"))
+	if duration, ok := strings.CutSuffix(value, " ago"); ok {
+		d, err := time.ParseDuration(duration)
 		if err != nil || d <= 0 {
 			return time.Time{}, errors.New("relative time requires a positive duration, for example 10m ago")
 		}

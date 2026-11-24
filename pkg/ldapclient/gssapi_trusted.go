@@ -8,7 +8,6 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
-	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/gokrb5/v8/iana/flags"
@@ -93,93 +92,4 @@ func runGSSAPICandidates(candidates []string, successPrefix string, attempt func
 	}
 
 	return fmt.Errorf("GSSAPI bind failed: unknown error")
-}
-
-func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain string) error {
-	krb5Service := c.credentialService()
-
-	targetRealm, err := c.ensureTrustedCrossRealmTGT(targetDomain)
-	if err != nil {
-		return err
-	}
-	_ = krb5Service.EnsureRealmKDCsFromDomain(targetRealm, false)
-
-	spnCandidates := []string{}
-	if c.kerberosServiceSPN != "" {
-		spn := c.kerberosServiceSPN
-		if !strings.Contains(spn, "@") {
-			spn = fmt.Sprintf("%s@%s", spn, targetRealm)
-		}
-		spnCandidates = append(spnCandidates, spn)
-	} else {
-		hostCandidates := make([]string, 0)
-		seenHosts := make(map[string]struct{})
-		addHost := func(host string) {
-			host = strings.TrimSuffix(strings.TrimSpace(host), ".")
-			if host == "" {
-				return
-			}
-			key := strings.ToLower(host)
-			if _, exists := seenHosts[key]; exists {
-				return
-			}
-			seenHosts[key] = struct{}{}
-			hostCandidates = append(hostCandidates, host)
-		}
-
-		router := dcrouter.GetDomainRouter(targetDomain)
-		if selected, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
-			addHost(selected.FQDN)
-		}
-		for _, dc := range router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
-			addHost(dc.FQDN)
-		}
-
-		addHost(serverHost)
-		if short := strings.Split(serverHost, ".")[0]; short != "" {
-			addHost(short)
-		}
-
-		addSPN := func(service, host string) {
-			if service == "" || host == "" {
-				return
-			}
-			spnCandidates = append(spnCandidates, fmt.Sprintf("%s/%s@%s", service, host, targetRealm))
-		}
-
-		for _, host := range hostCandidates {
-			shortHost := strings.Split(host, ".")[0]
-			addSPN("ldap", host)
-			if shortHost != host {
-				addSPN("ldap", shortHost)
-			}
-			addSPN("host", host)
-			if shortHost != host {
-				addSPN("host", shortHost)
-			}
-			if c.domain != "" {
-				spnCandidates = append(spnCandidates,
-					fmt.Sprintf("ldap/%s/%s@%s", host, c.domain, targetRealm),
-					fmt.Sprintf("host/%s/%s@%s", host, c.domain, targetRealm),
-				)
-				if shortHost != host {
-					spnCandidates = append(spnCandidates,
-						fmt.Sprintf("ldap/%s/%s@%s", shortHost, c.domain, targetRealm),
-						fmt.Sprintf("host/%s/%s@%s", shortHost, c.domain, targetRealm),
-					)
-				}
-			}
-		}
-	}
-
-	logging.Infof("[GSSAPI] Target LDAP server: %s", serverHost)
-	if c.debugGSSAPISPNCandidates {
-		logging.Infof("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
-	}
-
-	if c.debugLDAP {
-		logging.Info("[LDAP] Metadata-only diagnostics enabled; payloads omitted")
-	}
-
-	return bindGSSAPIWithSPNCandidatesContext(context.Background(), conn, krb5Service, spnCandidates, c.debugKrb5, c.debugKrb5Cache, c.debugGSSAPI, "Successfully authenticated to trusted LDAP with GSSAPI")
 }

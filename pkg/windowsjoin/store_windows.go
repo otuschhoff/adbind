@@ -28,7 +28,7 @@ type diskStore struct {
 	readOnly  bool
 }
 
-func openDiskStore(o Options, create bool) (_ *diskStore, err error) {
+func openDiskStore(o Options, create bool) (*diskStore, error) {
 	return openDiskStoreMode(o, create, false)
 }
 
@@ -42,19 +42,9 @@ func openDiskStoreMode(o Options, create, readOnly bool) (_ *diskStore, err erro
 	if ownershipPathErr := windowsplatform.ValidateLocalPath(o.OwnershipRecord); ownershipPathErr != nil {
 		return nil, fmt.Errorf("check Windows ownership record path: %w", ownershipPathErr)
 	}
-	root := filepath.Dir(o.OwnershipRecord)
-	if o.Resume == "" && !readOnly {
-		if keytabPathErr := windowsplatform.ValidateLocalPath(o.Keytab); keytabPathErr != nil {
-			return nil, fmt.Errorf("check Windows keytab path: %w", keytabPathErr)
-		}
-		if !strings.EqualFold(filepath.Dir(o.Keytab), root) {
-			return nil, errors.New("keytab and ownership record must share one private publication directory")
-		}
-	}
-	for _, path := range []string{o.Keytab, o.OwnershipRecord} {
-		if path != "" && strings.HasPrefix(strings.ToLower(filepath.Base(path)), "w20-") {
-			return nil, errors.New("output names cannot use the reserved w20- operation namespace")
-		}
+	root, err := publicationRoot(o, readOnly)
+	if err != nil {
+		return nil, err
 	}
 	dir, _, err := windowsplatform.OpenAdminDirectory(root, create)
 	if err != nil {
@@ -79,6 +69,24 @@ func openDiskStoreMode(o Options, create, readOnly bool) (_ *diskStore, err erro
 		return nil, errors.Join(errors.New("another provisioning operation owns this directory"), err)
 	}
 	return s, nil
+}
+
+func publicationRoot(o Options, readOnly bool) (string, error) {
+	root := filepath.Dir(o.OwnershipRecord)
+	if o.Resume == "" && !readOnly {
+		if keytabPathErr := windowsplatform.ValidateLocalPath(o.Keytab); keytabPathErr != nil {
+			return "", fmt.Errorf("check Windows keytab path: %w", keytabPathErr)
+		}
+		if !strings.EqualFold(filepath.Dir(o.Keytab), root) {
+			return "", errors.New("keytab and ownership record must share one private publication directory")
+		}
+	}
+	for _, path := range []string{o.Keytab, o.OwnershipRecord} {
+		if path != "" && strings.HasPrefix(strings.ToLower(filepath.Base(path)), "w20-") {
+			return "", errors.New("output names cannot use the reserved w20- operation namespace")
+		}
+	}
+	return root, nil
 }
 
 func (s *diskStore) Close() error {
@@ -332,23 +340,8 @@ func (s *diskStore) Publish(ctx context.Context, r Record, candidate []byte, pre
 	actual, err := s.read(s.keytab, 65536)
 	defer clear(actual)
 	if err == nil {
-		digest := sha256.Sum256(actual)
-		hash := hex.EncodeToString(digest[:])
-		if hash != r.KeytabSHA256 {
-			if previous == nil || hash != previous.KeytabSHA256 || previous.Generation+1 != r.Generation {
-				return errors.New("destination keytab generation changed")
-			}
-			backup := "w20-" + r.OperationID + ".previous-keytab"
-			saved, backupErr := s.read(backup, 65536)
-			if errors.Is(backupErr, os.ErrNotExist) {
-				backupErr = s.write(backup, actual)
-			} else if backupErr == nil && !bytes.Equal(saved, actual) {
-				backupErr = errors.New("existing private backup differs from prior keytab")
-			}
-			clear(saved)
-			if backupErr != nil {
-				return backupErr
-			}
+		if backupErr := s.protectPreviousKeytab(r, previous, actual); backupErr != nil {
+			return backupErr
 		}
 	} else if !errors.Is(err, os.ErrNotExist) || previous != nil {
 		return errors.Join(errors.New("destination generation cannot be proven"), err)
@@ -374,4 +367,24 @@ func (s *diskStore) Publish(ctx context.Context, r Record, candidate []byte, pre
 		return err
 	}
 	return s.replace(nextMetadata, s.ownership)
+}
+
+func (s *diskStore) protectPreviousKeytab(r Record, previous *Record, actual []byte) error {
+	digest := sha256.Sum256(actual)
+	hash := hex.EncodeToString(digest[:])
+	if hash == r.KeytabSHA256 {
+		return nil
+	}
+	if previous == nil || hash != previous.KeytabSHA256 || previous.Generation+1 != r.Generation {
+		return errors.New("destination keytab generation changed")
+	}
+	backup := "w20-" + r.OperationID + ".previous-keytab"
+	saved, err := s.read(backup, 65536)
+	if errors.Is(err, os.ErrNotExist) {
+		err = s.write(backup, actual)
+	} else if err == nil && !bytes.Equal(saved, actual) {
+		err = errors.New("existing private backup differs from prior keytab")
+	}
+	clear(saved)
+	return err
 }

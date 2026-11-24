@@ -52,61 +52,62 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 	var candidates []bindCandidate
 	for index, host := range []string{"positive.example.test", "negative.example.test", "faulty.example.test"} {
 		controller := ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
-			switch packet.Children[1].Tag {
-			case ldap.ApplicationBindRequest:
-				if replicated.Load() && !converging.Load() {
-					if warmArrivals.Add(1) == 3 {
-						close(warmReady)
-					}
-					select {
-					case <-warmReady:
-					case <-time.After(time.Second):
-						t.Error("warm protected race did not reach all three DCs")
-						return nil
-					}
-				}
-				if converging.Load() {
-					if index == 2 {
-						close(convergencePending)
-						<-releaseConvergence
-					} else {
-						select {
-						case <-convergencePending:
-						case <-time.After(time.Second):
-							t.Error("converging faulty DC did not receive its protected Bind")
-							return nil
-						}
-					}
-				}
-				submissions.Add(1)
-				_, password, passwordErr := ldaptest.BindPassword(packet)
-				if passwordErr != nil || string(password) != "fixture-only-password" {
-					t.Error("incorrect password submission", passwordErr)
-				}
-				if index == 2 {
-					return nil
-				}
-				if index == 0 {
-					if !replicated.Load() {
-						select {
-						case <-negativeConfirmed:
-						case <-time.After(time.Second):
-							t.Error("negative DC did not confirm its protected verdict")
-							return nil
-						}
-					}
-					time.Sleep(30 * time.Millisecond)
-					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
-				}
-				if replicated.Load() {
-					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
-				}
-				return ldaptest.Result(packet, ldap.ApplicationBindResponse, 49)
-			case ldap.ApplicationSearchRequest:
+			tag := packet.Children[1].Tag
+			if tag == ldap.ApplicationSearchRequest {
 				searches.Add(1)
 				return ldaptest.Search(packet, ldap.NewEntry("CN=user,DC=example,DC=test", map[string][]string{"cn": {"group-visible"}}))
 			}
-			return nil
+			if tag != ldap.ApplicationBindRequest {
+				return nil
+			}
+			if replicated.Load() && !converging.Load() {
+				if warmArrivals.Add(1) == 3 {
+					close(warmReady)
+				}
+				select {
+				case <-warmReady:
+				case <-time.After(time.Second):
+					t.Error("warm protected race did not reach all three DCs")
+					return nil
+				}
+			}
+			if converging.Load() {
+				if index == 2 {
+					close(convergencePending)
+					<-releaseConvergence
+				} else {
+					select {
+					case <-convergencePending:
+					case <-time.After(time.Second):
+						t.Error("converging faulty DC did not receive its protected Bind")
+						return nil
+					}
+				}
+			}
+			submissions.Add(1)
+			_, password, passwordErr := ldaptest.BindPassword(packet)
+			if passwordErr != nil || string(password) != "fixture-only-password" {
+				t.Error("incorrect password submission", passwordErr)
+			}
+			if index == 2 {
+				return nil
+			}
+			if index == 0 {
+				if !replicated.Load() {
+					select {
+					case <-negativeConfirmed:
+					case <-time.After(time.Second):
+						t.Error("negative DC did not confirm its protected verdict")
+						return nil
+					}
+				}
+				time.Sleep(30 * time.Millisecond)
+				return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
+			}
+			if replicated.Load() {
+				return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
+			}
+			return ldaptest.Result(packet, ldap.ApplicationBindResponse, 49)
 		})
 		controllers = append(controllers, controller)
 		candidates = append(candidates, bindCandidate{dc: host, bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {

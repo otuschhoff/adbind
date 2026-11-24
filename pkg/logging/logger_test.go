@@ -26,7 +26,7 @@ func TestDefaultConcurrentFirstUse(t *testing.T) {
 	start := make(chan struct{})
 	results := make(chan *Logger, workers)
 	var group sync.WaitGroup
-	for index := 0; index < workers; index++ {
+	for range workers {
 		group.Add(1)
 		go func() {
 			defer group.Done()

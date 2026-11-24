@@ -648,7 +648,7 @@ func dnsDomain(raw string) (string, error) {
 	if domain == "" || len(domain) > 253 || net.ParseIP(domain) != nil {
 		return "", fmt.Errorf("domain.dns_domain must be an AD DNS domain")
 	}
-	for _, label := range strings.Split(domain, ".") {
+	for label := range strings.SplitSeq(domain, ".") {
 		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return "", fmt.Errorf("domain.dns_domain has an invalid DNS label")
 		}

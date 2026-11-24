@@ -102,9 +102,10 @@ func TestLinuxJoinNativePasswordBytesNoEchoAndRestore(t *testing.T) {
 		t.Fatal("secure prompt failed to restore terminal state", err)
 	}
 	pollDeadline := time.Now().Add(50 * time.Millisecond)
-	masterFD := int(master.Fd())
+	masterFD := master.Fd()
 	if masterFD > math.MaxInt32 {
 		t.Fatalf("master fd exceeds poll range: %d", masterFD)
+		return
 	}
 	for {
 		timeout := max(0, int(time.Until(pollDeadline).Milliseconds()))

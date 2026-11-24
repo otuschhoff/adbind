@@ -50,7 +50,7 @@ func TestDefaultTenMiBFilesSevenCompressedArchives(t *testing.T) {
 		t.Fatal("fixture does not exercise exact cap")
 	}
 	// Exact 160 events fill 10 MiB. Eight rotations evict archive one.
-	for i := 0; i < 160*8+1; i++ {
+	for i := range 160*8 + 1 {
 		if writeErr := sink.Write(context.Background(), record); writeErr != nil {
 			t.Fatal("rotation/compression failed", i, writeErr)
 		}
@@ -150,7 +150,7 @@ func TestUncompressedRetentionOwnerAndFileCap(t *testing.T) {
 		t.Fatal("second writer acquired owned path")
 	}
 	record := fileRecord(t, MaxEventBytes)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		if writeErr := sink.Write(context.Background(), record); writeErr != nil {
 			t.Fatal(writeErr)
 		}
@@ -290,7 +290,7 @@ func TestTimestampedRunsShareRetentionAndOwnership(t *testing.T) {
 	}
 	start := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
 	record := fileRecord(t, 50)
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		path := withTimestampSuffix(base, start.Add(time.Duration(i)*time.Second))
 		sink, err := OpenFileSink(FileOptions{Path: path, FamilyPath: base})
 		if err != nil {

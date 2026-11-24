@@ -248,8 +248,8 @@ func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse,
 	binary.LittleEndian.PutUint32(resp.Data[info3GroupRID:info3GroupRID+4], userInfo.GID)
 
 	numGroups, numOther := countPamAuthEntryClasses(entries)
-	binary.LittleEndian.PutUint32(resp.Data[info3NumGroups:info3NumGroups+4], uint32(numGroups))
-	binary.LittleEndian.PutUint32(resp.Data[info3NumOtherSIDs:info3NumOtherSIDs+4], uint32(numOther))
+	binary.LittleEndian.PutUint32(resp.Data[info3NumGroups:info3NumGroups+4], numGroups)
+	binary.LittleEndian.PutUint32(resp.Data[info3NumOtherSIDs:info3NumOtherSIDs+4], numOther)
 
 	userFlags := uint32(0x00000120)
 	if derivePamAuthKrb5CCName(req) != "" {
@@ -359,9 +359,8 @@ func splitNonEmptyString(value string, sep string) []string {
 	return out
 }
 
-func countPamAuthEntryClasses(entries []string) (int, int) {
-	numGroups := 0
-	numOther := 0
+func countPamAuthEntryClasses(entries []string) (uint32, uint32) {
+	var numGroups, numOther uint32
 	for _, entry := range entries {
 		principal, _, _ := parsePamAuthTokenEntry(entry)
 		principal = strings.TrimSpace(principal)

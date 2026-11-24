@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -249,8 +250,8 @@ func (d *ManagedDirectory) Handle() windows.Handle { return d.handles[len(d.hand
 // Close releases every anchored handle in reverse traversal order.
 func (d *ManagedDirectory) Close() error {
 	var err error
-	for i := len(d.handles) - 1; i >= 0; i-- {
-		err = errors.Join(err, windows.CloseHandle(d.handles[i]))
+	for _, handle := range slices.Backward(d.handles) {
+		err = errors.Join(err, windows.CloseHandle(handle))
 	}
 	d.handles = nil
 	return err

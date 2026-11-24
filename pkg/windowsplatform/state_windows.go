@@ -44,7 +44,7 @@ func privateDirectory(path string) (windows.Handle, error) {
 	security := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: descriptor}
 	clean := filepath.Clean(path)
 	current := clean[:3]
-	for _, part := range strings.Split(clean[3:], string(filepath.Separator)) {
+	for part := range strings.SplitSeq(clean[3:], string(filepath.Separator)) {
 		if part == "" {
 			continue
 		}

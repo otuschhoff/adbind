@@ -9,7 +9,6 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -35,7 +34,7 @@ func TestLinuxSSHKernelPeerDefaultDenyAndExplicitAdmission(t *testing.T) {
 				Endpoints: []config.QueryEndpointConfig{{Name: "ssh", Kind: "sssd-ssh", Enabled: true, Profile: "debian12-amd64", Path: socket}},
 			}
 			if allowed {
-				cfg.IdentityQueries.Access.SSH.AllowedUIDs = []uint32{uint32(os.Geteuid())}
+				cfg.IdentityQueries.Access.SSH.AllowedUIDs = []uint32{fixtureEffectiveUID(t)}
 			}
 			public, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, 32)).Public())
 			if err != nil {

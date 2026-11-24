@@ -38,8 +38,13 @@ func TestAuthorizeQueryPeerRequiresVerifiedIdentity(t *testing.T) {
 
 func TestQueryEndpointCallerAuthorizationBeforeAdapter(t *testing.T) {
 	uid := int64(os.Geteuid())
-	if uid < 0 || uid > math.MaxUint32 {
+	if uid < 0 {
 		t.Fatalf("effective UID %d is not representable in kernel peer credentials", uid)
+		return
+	}
+	if uid > math.MaxUint32 {
+		t.Fatalf("effective UID %d is not representable in kernel peer credentials", uid)
+		return
 	}
 	callerUID := uint32(uid)
 	for _, kind := range []string{"sssd-ssh", "sssd-sudo"} {

@@ -28,8 +28,8 @@ func TestCredentialsWireHundredChecksNoNewSubmissionsPersistenceOrMachineRights(
 	var submissions, searches atomic.Int32
 	secret := rand.Text()
 	dc := ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
-		switch packet.Children[1].Tag {
-		case ldap.ApplicationBindRequest:
+		tag := packet.Children[1].Tag
+		if tag == ldap.ApplicationBindRequest {
 			submissions.Add(1)
 			_, password, err := ldaptest.BindPassword(packet)
 			if err != nil {
@@ -40,7 +40,8 @@ func TestCredentialsWireHundredChecksNoNewSubmissionsPersistenceOrMachineRights(
 				code = 49
 			}
 			return ldaptest.Result(packet, ldap.ApplicationBindResponse, code)
-		case ldap.ApplicationSearchRequest:
+		}
+		if tag == ldap.ApplicationSearchRequest {
 			searches.Add(1)
 			return ldaptest.Search(packet, ldap.NewEntry("CN=user,DC=example,DC=test", map[string][]string{"cn": {"user"}}))
 		}

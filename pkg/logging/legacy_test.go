@@ -108,16 +108,7 @@ func TestLegacyDestinationSelectionAndPresentation(t *testing.T) {
 				t.Fatal("journal-only mode also wrote console")
 			}
 			if scenario.journal {
-				if len(journal) != 5 || severities[0] != SevInfo || severities[1] != SevWarn ||
-					severities[2] != SevError || severities[3] != SevDebug {
-					t.Fatalf("journal severity/count changed: %v", severities)
-				}
-				if scenario.console && strings.Join(journal, "\n")+"\n" != console.String() {
-					t.Fatal("dual outputs have different records")
-				}
-				if sink := legacySink(t, logger, "journal"); sink.Written != 5 || !sink.Local {
-					t.Fatalf("incorrect journal success health: %+v", sink)
-				}
+				checkLegacyJournal(t, logger, journal, severities, scenario.console, &console)
 			} else if len(journal) != 0 {
 				t.Fatal("console-only mode also wrote journal")
 			}
@@ -125,6 +116,20 @@ func TestLegacyDestinationSelectionAndPresentation(t *testing.T) {
 				t.Fatal("healthy output emitted emergency")
 			}
 		})
+	}
+}
+
+func checkLegacyJournal(t *testing.T, logger *Logger, journal []string, severities []Severity, consoleEnabled bool, console *bytes.Buffer) {
+	t.Helper()
+	if len(journal) != 5 || severities[0] != SevInfo || severities[1] != SevWarn ||
+		severities[2] != SevError || severities[3] != SevDebug {
+		t.Fatalf("journal severity/count changed: %v", severities)
+	}
+	if consoleEnabled && strings.Join(journal, "\n")+"\n" != console.String() {
+		t.Fatal("dual outputs have different records")
+	}
+	if sink := legacySink(t, logger, "journal"); sink.Written != 5 || !sink.Local {
+		t.Fatalf("incorrect journal success health: %+v", sink)
 	}
 }
 

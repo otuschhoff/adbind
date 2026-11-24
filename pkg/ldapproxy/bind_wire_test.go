@@ -52,32 +52,33 @@ func TestLiveWireBindProtectedRaceUserSearchAndFailedRebind(t *testing.T) {
 	for index, delay := range []time.Duration{50 * time.Millisecond, 10 * time.Millisecond, -1} {
 		host := []string{"dc1.example.test", "dc2.example.test", "dc3.example.test"}[index]
 		dc := ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
-			switch packet.Children[1].Tag {
-			case ldap.ApplicationBindRequest:
-				name, password, err := ldaptest.BindPassword(packet)
-				if err != nil || name != "CN=user,DC=example,DC=test" || string(password) != "fixture-only-password" {
-					t.Error("unexpected credential submission")
-				}
-				submissions.Add(1)
-				bindReady <- struct{}{}
-				<-releaseBinds
-				if delay < 0 {
-					return nil
-				}
-				if index == 0 {
-					positiveStarted.Store(time.Now().UnixNano())
-				}
-				time.Sleep(delay)
-				code := uint16(49)
-				if index == 0 {
-					code = 0
-				}
-				return ldaptest.Result(packet, ldap.ApplicationBindResponse, code)
-			case ldap.ApplicationSearchRequest:
+			tag := packet.Children[1].Tag
+			if tag == ldap.ApplicationSearchRequest {
 				searches.Add(1)
 				return ldaptest.Search(packet, ldap.NewEntry("CN=user,DC=example,DC=test", map[string][]string{"cn": {"user-visible"}}))
 			}
-			return nil
+			if tag != ldap.ApplicationBindRequest {
+				return nil
+			}
+			name, password, err := ldaptest.BindPassword(packet)
+			if err != nil || name != "CN=user,DC=example,DC=test" || string(password) != "fixture-only-password" {
+				t.Error("unexpected credential submission")
+			}
+			submissions.Add(1)
+			bindReady <- struct{}{}
+			<-releaseBinds
+			if delay < 0 {
+				return nil
+			}
+			if index == 0 {
+				positiveStarted.Store(time.Now().UnixNano())
+			}
+			time.Sleep(delay)
+			code := uint16(49)
+			if index == 0 {
+				code = 0
+			}
+			return ldaptest.Result(packet, ldap.ApplicationBindResponse, code)
 		})
 		fixtures = append(fixtures, dc)
 		candidates = append(candidates, bindCandidate{dc: host, bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {

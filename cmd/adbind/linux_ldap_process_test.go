@@ -44,8 +44,8 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 			strings.Contains(string(public), "PRIVATE") || !strings.Contains(diagnostic.String(), "SHA256=") {
 			t.Fatal("shipped offline certificate renewal", err, diagnostic.String())
 		}
-		print := exec.CommandContext(t.Context(), binary, append(args, "--print-ldap-certificate")...)
-		exported, err := print.Output()
+		printCert := exec.CommandContext(t.Context(), binary, append(args, "--print-ldap-certificate")...)
+		exported, err := printCert.Output()
 		if err != nil || string(exported) != string(public) {
 			t.Fatal("shipped public export changed identity", err)
 		}

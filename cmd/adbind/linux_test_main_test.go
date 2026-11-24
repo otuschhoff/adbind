@@ -33,7 +33,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func runLinuxTests(run func() int) (code int, err error) {
+func runLinuxTests(run func() int) (_ int, err error) {
 	if liveHostTrustRequested() || os.Getenv("ADBIND_L02_EXEC") == "1" {
 		return run(), nil
 	}

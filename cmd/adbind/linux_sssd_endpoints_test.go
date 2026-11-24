@@ -115,20 +115,7 @@ func TestLinuxSSSDOnlyMixedAndPendingEndpoints(t *testing.T) {
 			}
 			set := exchange(0x13, nil)
 			if enumeration {
-				if binary.LittleEndian.Uint32(set[8:]) != 0 {
-					t.Fatal("enabled enumeration failed", set)
-				}
-				usage := engine.Snapshot().Enumeration
-				if usage.Leases != 1 || usage.Bytes <= 0 {
-					t.Fatal("enumeration was not accounted", usage)
-				}
-				page := exchange(0x14, []byte{1, 0, 0, 0})
-				if binary.LittleEndian.Uint32(page[8:]) != 0 || binary.LittleEndian.Uint32(page[16:]) != 1 {
-					t.Fatal("enumeration page", page)
-				}
-				if used := engine.observation().Admission; used.ReservedBytes < 4<<20 {
-					t.Fatal("enumeration scratch was not reserved", used)
-				}
+				checkSSSDEnumeration(t, engine, set, exchange)
 			} else if binary.LittleEndian.Uint32(set[8:]) != 11 {
 				t.Fatal("disabled enumeration became success/EOF", set)
 			}
@@ -144,5 +131,23 @@ func TestLinuxSSSDOnlyMixedAndPendingEndpoints(t *testing.T) {
 				t.Fatal("shutdown leaked enumeration", usage)
 			}
 		})
+	}
+}
+
+func checkSSSDEnumeration(t *testing.T, engine *linuxEngine, set []byte, exchange func(uint32, []byte) []byte) {
+	t.Helper()
+	if binary.LittleEndian.Uint32(set[8:]) != 0 {
+		t.Fatal("enabled enumeration failed", set)
+	}
+	usage := engine.Snapshot().Enumeration
+	if usage.Leases != 1 || usage.Bytes <= 0 {
+		t.Fatal("enumeration was not accounted", usage)
+	}
+	page := exchange(0x14, []byte{1, 0, 0, 0})
+	if binary.LittleEndian.Uint32(page[8:]) != 0 || binary.LittleEndian.Uint32(page[16:]) != 1 {
+		t.Fatal("enumeration page", page)
+	}
+	if used := engine.observation().Admission; used.ReservedBytes < 4<<20 {
+		t.Fatal("enumeration scratch was not reserved", used)
 	}
 }

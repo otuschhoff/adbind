@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -56,10 +57,10 @@ func (c *controlledClock) next(t *testing.T) *controlledTimer {
 	}
 }
 
-func plan(t *testing.T, host string, dnsPort, krbPort int, extra string) *config.Config {
+func plan(t *testing.T, host string, dnsPort, krbPort int) *config.Config {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	body := fmt.Sprintf("runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: example.test\nlisteners:\n  dns:\n    address: '%s'\n    port: %d\n  kerberos:\n    address: '%s'\n    port: %d\n  ldap:\n    enabled: false\n%s", host, dnsPort, host, krbPort, extra)
+	body := fmt.Sprintf("runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: example.test\nlisteners:\n  dns:\n    address: '%s'\n    port: %d\n  kerberos:\n    address: '%s'\n    port: %d\n  ldap:\n    enabled: false\n", host, dnsPort, host, krbPort)
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -139,31 +140,7 @@ func request(t *testing.T, service, transport, address string) {
 	}
 	var response []byte
 	if transport == "tcp" {
-		size := 2
-		if service == "kerberos" {
-			size = 4
-		}
-		header := make([]byte, size)
-		if size == 2 {
-			binary.BigEndian.PutUint16(header, uint16(len(payload)))
-		} else {
-			binary.BigEndian.PutUint32(header, uint32(len(payload)))
-		}
-		if _, err = io.Copy(conn, bytes.NewReader(append(header, payload...))); err != nil {
-			t.Fatal(err)
-		}
-		if _, err = io.ReadFull(conn, header); err != nil {
-			t.Fatal(err)
-		}
-		length := int(binary.BigEndian.Uint16(header))
-		if size == 4 {
-			length = int(binary.BigEndian.Uint32(header))
-		}
-		if length < 1 || length > 1<<20 {
-			t.Fatalf("invalid frame length %d", length)
-		}
-		response = make([]byte, length)
-		_, err = io.ReadFull(conn, response)
+		response, err = requestTCPFrame(t, conn, payload, service == "kerberos")
 	} else {
 		_, err = conn.Write(payload)
 		if err == nil {
@@ -172,6 +149,7 @@ func request(t *testing.T, service, transport, address string) {
 			n, err = conn.Read(response)
 			response = response[:n]
 		}
+
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -187,6 +165,44 @@ func request(t *testing.T, service, transport, address string) {
 			t.Fatalf("invalid KRB response %v %+v", err, message)
 		}
 	}
+}
+
+func requestTCPFrame(t *testing.T, conn net.Conn, payload []byte, kerberos bool) ([]byte, error) {
+	t.Helper()
+	length := len(payload)
+	var header []byte
+	if kerberos {
+		wireLength := uint64(length)
+		if wireLength > math.MaxUint32 {
+			t.Fatalf("Kerberos fixture payload exceeds frame limit: %d", length)
+			return nil, nil
+		}
+		header = make([]byte, 4)
+		binary.BigEndian.PutUint32(header, uint32(wireLength))
+	} else {
+		if length < 0 || length > math.MaxUint16 {
+			t.Fatalf("DNS fixture payload exceeds frame limit: %d", length)
+			return nil, nil
+		}
+		header = make([]byte, 2)
+		binary.BigEndian.PutUint16(header, uint16(length))
+	}
+	if _, err := io.Copy(conn, bytes.NewReader(append(header, payload...))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(conn, header); err != nil {
+		t.Fatal(err)
+	}
+	length = int(binary.BigEndian.Uint16(header))
+	if kerberos {
+		length = int(binary.BigEndian.Uint32(header))
+	}
+	if length < 1 || length > 1<<20 {
+		t.Fatalf("invalid frame length %d", length)
+	}
+	response := make([]byte, length)
+	_, err := io.ReadFull(conn, response)
+	return response, err
 }
 
 func reserve(t *testing.T, transport, address string) io.Closer {
@@ -220,7 +236,7 @@ func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
 			dnsAddr, krbAddr := "127.0.0.1:1053", "127.0.0.1:1088"
 			first, second := reserve(t, conflict, dnsAddr), reserve(t, conflict, krbAddr)
 			c := clock()
-			s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088, ""), forwarders(), listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
+			s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088), forwarders(), listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -295,7 +311,7 @@ func TestAllPortsOccupiedCancellationIsResponsive(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := clock()
-	s, err := Start(ctx, plan(t, "127.0.0.1", 1053, 1088, ""), forwarders(), listeners.Options{Clock: c, Event: func(listeners.Event) {}})
+	s, err := Start(ctx, plan(t, "127.0.0.1", 1053, 1088), forwarders(), listeners.Options{Clock: c, Event: func(listeners.Event) {}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +354,7 @@ func TestIPv6ExplicitTransportWire(t *testing.T) {
 			t.Fatal(closeErr)
 		}
 	}
-	s, err := Start(context.Background(), plan(t, "::1", dnsPort, krbPort, ""), forwarders(), listeners.Options{})
+	s, err := Start(context.Background(), plan(t, "::1", dnsPort, krbPort), forwarders(), listeners.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +371,7 @@ func TestIPv6ExplicitTransportWire(t *testing.T) {
 }
 
 func TestRejectInvalidConfigurationBeforeBinding(t *testing.T) {
-	cfg := plan(t, "127.0.0.1", 1053, 1088, "")
+	cfg := plan(t, "127.0.0.1", 1053, 1088)
 	if _, err := Start(context.Background(), cfg, Forwarders{}, listeners.Options{}); err == nil {
 		t.Fatal("missing forwarders accepted")
 	}
@@ -364,7 +380,7 @@ func TestRejectInvalidConfigurationBeforeBinding(t *testing.T) {
 	if _, err := Start(context.Background(), cfg, forwarders(), listeners.Options{}); err == nil {
 		t.Fatal("port zero accepted")
 	}
-	cfg = plan(t, "127.0.0.1", 1053, 1088, "")
+	cfg = plan(t, "127.0.0.1", 1053, 1088)
 	cfg.ServiceLimits.MaxWorkers = -1
 	if _, err := Start(context.Background(), cfg, forwarders(), listeners.Options{}); err == nil {
 		t.Fatal("invalid work policy accepted")
@@ -372,7 +388,7 @@ func TestRejectInvalidConfigurationBeforeBinding(t *testing.T) {
 }
 
 func TestConfiguredCustomPortRecursionIsRejected(t *testing.T) {
-	s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088, ""), forwarders(), listeners.Options{})
+	s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088), forwarders(), listeners.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +418,7 @@ func TestRealClockBindRecovery(t *testing.T) {
 	}
 	t.Cleanup(func() { closeSocket(t, occupied) })
 	port := socketPort(t, occupied.Addr())
-	cfg := plan(t, "127.0.0.1", port, 1088, "")
+	cfg := plan(t, "127.0.0.1", port, 1088)
 	cfg.Listeners.DNS.Transports = []string{"tcp"}
 	disabled := false
 	cfg.Listeners.Kerberos.Enabled = &disabled

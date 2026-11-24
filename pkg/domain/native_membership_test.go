@@ -148,19 +148,22 @@ func TestNativeTokenCancellationEmptyComputedAttributeAndBounds(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	calls := 0
-	search := func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+	tokenPage := func() *ldap.SearchResult {
 		calls++
-		return &ldap.SearchResult{Entries: []*ldap.Entry{nativeTokenEntry()}}, nil
+		return &ldap.SearchResult{Entries: []*ldap.Entry{nativeTokenEntry()}}
+	}
+	search := func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+		return tokenPage(), nil
 	}
 	if got, err := readNativeUserToken(ctx, nativeMemberBase, nativeMemberSID, search); got != nil || !errors.Is(err, context.Canceled) || calls != 0 {
 		t.Fatalf("cancelled token read reached provider: %v %v calls=%d", got, err, calls)
 	}
 	ctx, cancel = context.WithCancel(t.Context())
 	midReadCalls := 0
-	if got, err := readNativeUserToken(ctx, nativeMemberBase, nativeMemberSID, func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if got, err := readNativeUserToken(ctx, nativeMemberBase, nativeMemberSID, func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 		midReadCalls++
 		cancel()
-		return search(request)
+		return tokenPage(), nil
 	}); got != nil || !errors.Is(err, context.Canceled) || midReadCalls != 1 {
 		t.Fatalf("cancelled user lookup continued token expansion: %v %v calls=%d", got, err, midReadCalls)
 	}

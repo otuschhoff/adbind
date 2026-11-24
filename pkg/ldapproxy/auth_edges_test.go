@@ -16,7 +16,7 @@ func TestAuthDistinctAddressesAndAliasesHaveOneDCVote(t *testing.T) {
 	first.id = "directory-server-guid"
 	alias := candidateFixture("alias-dc1", 0, 0, &submissions)
 	alias.id = first.id
-	decision := a.race(context.Background(), "identity", "CN=user", []byte("test"), []bindCandidate{first, alias}, func() {})
+	decision := a.race(context.Background(), []byte("test"), []bindCandidate{first, alias}, func() {})
 	finishBind(t, decision)
 	if decision.code != 49 || submissions.Load() != 1 || a.snapshot().Selected != 1 {
 		t.Fatal("an alias/IP added a password or vote", decision.code, submissions.Load(), a.snapshot())

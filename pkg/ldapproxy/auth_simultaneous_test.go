@@ -29,7 +29,7 @@ func TestSimultaneousSuccessAndFinalNegativeKeepOneWinner(t *testing.T) {
 		result := make(chan bindDecision, 1)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		go func() {
-			result <- a.race(ctx, "identity", "CN=user", []byte("fixture"),
+			result <- a.race(ctx, []byte("fixture"),
 				[]bindCandidate{makeCandidate("dc1", true), makeCandidate("dc2", false), makeCandidate("dc3", false)}, func() {})
 		}()
 		waitCache(t, func() bool { return started.Load() == 3 })

@@ -14,6 +14,7 @@ func TestReadinessWithdrawnBeforeDrainCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	defer func() {
 		close(bound.closeRelease)
 		if err := s.Close(); err != nil {
@@ -30,5 +31,28 @@ func TestReadinessWithdrawnBeforeDrainCompletes(t *testing.T) {
 	health := s.Snapshot()
 	if health.Readiness != "unavailable" || health.Endpoints[0].State != "draining" {
 		t.Fatalf("readiness stayed positive while draining: %+v", health)
+	}
+}
+
+func TestCanceledBindDrainsWithoutPublishingReady(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	bound := &testBound{fail: make(chan error)}
+	var events []string
+	s, err := Start(ctx, []Endpoint{endpoint("tcp")}, func(context.Context, Endpoint) (Bound, error) {
+		cancel()
+		return bound, nil
+	}, Options{Event: func(event Event) { events = append(events, event.Kind) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if health := s.Snapshot(); health.Readiness != "unavailable" || health.Endpoints[0].State != "stopped" {
+		t.Fatalf("unexpected canceled bind state: %+v", health)
+	}
+	if bound.closes.Load() != 1 || len(events) != 0 {
+		t.Fatalf("canceled bind: close count=%d, events=%v", bound.closes.Load(), events)
 	}
 }

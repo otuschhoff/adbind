@@ -2,6 +2,7 @@ package krb5
 
 import (
 	"encoding/binary"
+	"math"
 	"testing"
 
 	"github.com/otuschhoff/gokrb5/v8/crypto"
@@ -17,8 +18,9 @@ func testSASLOffer(t *testing.T, key types.EncryptionKey, flags byte, sequence u
 		t.Fatal(err)
 	}
 	ec := etype.GetHMACBitLength() / 8
-	if ec < 0 || uint64(ec) > uint64(^uint16(0)) {
+	if ec < 0 || ec > math.MaxUint16 {
 		t.Fatalf("checksum length %d does not fit in token field", ec)
+		return nil
 	}
 	token := krb5gssapi.WrapToken{Flags: flags, EC: uint16(ec), SndSeqNum: sequence, Payload: payload}
 	if setCheckSumErr := token.SetCheckSum(key, keyusage.GSSAPI_ACCEPTOR_SEAL); setCheckSumErr != nil {
@@ -29,10 +31,11 @@ func testSASLOffer(t *testing.T, key types.EncryptionKey, flags byte, sequence u
 		t.Fatal(err)
 	}
 	if rotation > 0 {
-		if uint64(rotation) > uint64(^uint16(0)) {
-			t.Fatalf("rotation %d does not fit in token field", rotation)
-		}
 		body := encoded[16:]
+		if rotation > math.MaxUint16 || rotation > len(body) {
+			t.Fatalf("rotation %d is out of range for token body of %d bytes", rotation, len(body))
+			return nil
+		}
 		rotated := append(append([]byte(nil), body[len(body)-rotation:]...), body[:len(body)-rotation]...)
 		copy(body, rotated)
 		binary.BigEndian.PutUint16(encoded[6:8], uint16(rotation))

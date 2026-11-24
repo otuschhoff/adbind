@@ -448,16 +448,9 @@ func (l Lifecycle) Resume(parent context.Context, p Plan, id string) (Result, er
 	if hex.EncodeToString(digest[:]) != r.KeytabSHA256 || validateCandidate(r.Plan, r.Object, candidate) != nil {
 		return fail(errors.New("candidate generation is missing or unproven; no password retry permitted"))
 	}
-	host, existing, err := l.Remote.Preflight(ctx, r.Plan)
-	if err != nil || existing == nil || host.GUID != r.Host.GUID || host.SID != r.Host.SID ||
-		existing.Validate(r.Plan, host) != nil || !sameObject(*existing, r.Object) ||
-		existing.KVNO != r.Object.KVNO {
-		return fail(errors.Join(err, errors.New("remote ownership/version no longer matches recovery evidence")))
-	}
-	proven, err := l.Remote.Validate(ctx, r.Plan, r.Object, candidate)
-	if err != nil || proven.Validate(r.Plan, host) != nil || !sameObject(proven, r.Object) ||
-		proven.KVNO != r.Object.KVNO {
-		return fail(errors.Join(err, errors.New("authenticated recovery identity unconfirmed")))
+	proven, err := l.proveRecoveryIdentity(ctx, r, candidate)
+	if err != nil {
+		return fail(err)
 	}
 	r.Object = proven
 	current, err := l.Remote.ReadIdentity(ctx, r.Plan, r.Object)
@@ -490,6 +483,21 @@ func (l Lifecycle) Resume(parent context.Context, p Plan, id string) (Result, er
 		return fail(err)
 	}
 	return result(r, "published"), nil
+}
+
+func (l Lifecycle) proveRecoveryIdentity(ctx context.Context, r Record, candidate []byte) (Identity, error) {
+	host, existing, err := l.Remote.Preflight(ctx, r.Plan)
+	if err != nil || existing == nil || host.GUID != r.Host.GUID || host.SID != r.Host.SID ||
+		existing.Validate(r.Plan, host) != nil || !sameObject(*existing, r.Object) ||
+		existing.KVNO != r.Object.KVNO {
+		return Identity{}, errors.Join(err, errors.New("remote ownership/version no longer matches recovery evidence"))
+	}
+	proven, err := l.Remote.Validate(ctx, r.Plan, r.Object, candidate)
+	if err != nil || proven.Validate(r.Plan, host) != nil || !sameObject(proven, r.Object) ||
+		proven.KVNO != r.Object.KVNO {
+		return Identity{}, errors.Join(err, errors.New("authenticated recovery identity unconfirmed"))
+	}
+	return proven, nil
 }
 
 func matchesRecoveryOwnership(prior, r Record) bool {

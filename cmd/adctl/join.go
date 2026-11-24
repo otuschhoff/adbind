@@ -76,21 +76,9 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 				opts.AdminUser = user
 			}
 			if opts.AdminPassword == "" {
-				if !input.terminal(cmd.InOrStdin()) {
-					return errors.New("admin password input requires an interactive terminal; run join in an approved interactive session")
-				}
-				if _, err := fmt.Fprint(cmd.OutOrStdout(), "Admin password: "); err != nil {
-					return fmt.Errorf("write admin password prompt: %w", err)
-				}
-				password, err := input.password(cmd.Context(), cmd.InOrStdin())
-				if _, newlineErr := fmt.Fprintln(cmd.OutOrStdout()); newlineErr != nil {
-					return errors.Join(err, newlineErr)
-				}
+				password, err := promptJoinAdminPassword(cmd, input)
 				if err != nil {
 					return err
-				}
-				if password == "" {
-					return errors.New("admin password cannot be empty")
 				}
 				opts.AdminPassword = password
 			}
@@ -142,6 +130,26 @@ func promptJoinValue(cmd *cobra.Command, input joinCommandDependencies, label st
 		return "", fmt.Errorf("input cannot be empty")
 	}
 	return value, nil
+}
+
+func promptJoinAdminPassword(cmd *cobra.Command, input joinCommandDependencies) (string, error) {
+	if !input.terminal(cmd.InOrStdin()) {
+		return "", errors.New("admin password input requires an interactive terminal; run join in an approved interactive session")
+	}
+	if _, err := fmt.Fprint(cmd.OutOrStdout(), "Admin password: "); err != nil {
+		return "", fmt.Errorf("write admin password prompt: %w", err)
+	}
+	password, err := input.password(cmd.Context(), cmd.InOrStdin())
+	if _, newlineErr := fmt.Fprintln(cmd.OutOrStdout()); newlineErr != nil {
+		return "", errors.Join(err, newlineErr)
+	}
+	if err != nil {
+		return "", err
+	}
+	if password == "" {
+		return "", errors.New("admin password cannot be empty")
+	}
+	return password, nil
 }
 
 func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options, shortRulesPath string, input joinCommandDependencies) error {

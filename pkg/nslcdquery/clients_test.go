@@ -430,7 +430,7 @@ func nslcdCheckMembership(data []byte) error {
 	}
 	str := func() error {
 		n, err := word()
-		if err != nil || uint64(offset)+uint64(n) > uint64(len(data)) {
+		if err != nil || int64(n) > int64(len(data)-offset) {
 			return errors.New("truncated membership string")
 		}
 		offset += int(n)

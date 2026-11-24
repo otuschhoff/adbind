@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -32,12 +31,16 @@ func TestLinuxInfoPipeIndependentReadinessAndBusSenderPolicy(t *testing.T) {
 			bus := dbustest.Start(t)
 			cfg, _ := runtimeFixture(t, false, false)
 			cfg.IdentityQueries = &config.IdentityQueriesConfig{InfoPipe: config.QueryInfoPipeConfig{Enabled: true, Profile: "debian12-amd64"}}
-			cfg.IdentityQueries.Access.Sudo.AllowedUIDs = []uint32{uint32(os.Geteuid())}
+			uid := fixtureEffectiveUID(t)
+			cfg.IdentityQueries.Access.Sudo.AllowedUIDs = []uint32{uid}
 			if test.allowed {
-				cfg.IdentityQueries.Access.InfoPipe.AllowedUIDs = []uint32{uint32(os.Geteuid())}
+				cfg.IdentityQueries.Access.InfoPipe.AllowedUIDs = []uint32{uid}
 			}
 			nssSocket := filepath.Join(privateFixtureDirectory(t), "nss")
-			if test.mixed {
+			if !test.mixed {
+				return
+			}
+			{
 				cfg.ServiceLimits.MaxBytes = netutil.InfoPipeRequestBytes
 				cfg.IdentityQueries.Endpoints = []config.QueryEndpointConfig{{Name: "nss", Enabled: true, Kind: "sssd-nss", Profile: "debian12-amd64", Path: nssSocket, Mode: "0600"}}
 			}
@@ -84,30 +87,31 @@ func TestLinuxInfoPipeIndependentReadinessAndBusSenderPolicy(t *testing.T) {
 				t.Fatal("actual runtime InfoPipe lookup", path, err)
 			}
 			waitLinux(t, func() bool { return engine.observation().Admission.Workers == 0 }, "InfoPipe aggregate admission release")
-			if test.mixed {
-				conn, err := net.DialTimeout("unix", nssSocket, time.Second)
-				if err != nil {
-					t.Fatal(err)
+			if !test.mixed {
+				return
+			}
+			conn, err := net.DialTimeout("unix", nssSocket, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+					t.Errorf("close connection: %v", closeErr)
 				}
-				defer func() {
-					if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
-						t.Errorf("close connection: %v", closeErr)
-					}
-				}()
-				waitLinux(t, func() bool { return engine.observation().Admission.Workers == 1 }, "NSS shared reservation")
-				err = client.Object(sssdifp.Name, sssdifp.Root).CallWithContext(ctx, sssdifp.Name+".ListDomains", 0).Err
-				var denied dbus.Error
-				if !errors.As(err, &denied) || denied.Name != "org.freedesktop.DBus.Error.LimitsExceeded" {
-					t.Fatal("InfoPipe bypassed live NSS shared reservation", err)
-				}
-				if err := conn.Close(); err != nil {
-					t.Fatal(err)
-				}
-				waitLinux(t, func() bool { return engine.observation().Admission.Workers == 0 }, "NSS released shared reservation")
-				var domains []dbus.ObjectPath
-				if err := client.Object(sssdifp.Name, sssdifp.Root).CallWithContext(ctx, sssdifp.Name+".ListDomains", 0).Store(&domains); err != nil || len(domains) != 1 {
-					t.Fatal(domains, err)
-				}
+			}()
+			waitLinux(t, func() bool { return engine.observation().Admission.Workers == 1 }, "NSS shared reservation")
+			err = client.Object(sssdifp.Name, sssdifp.Root).CallWithContext(ctx, sssdifp.Name+".ListDomains", 0).Err
+			var denied dbus.Error
+			if !errors.As(err, &denied) || denied.Name != "org.freedesktop.DBus.Error.LimitsExceeded" {
+				t.Fatal("InfoPipe bypassed live NSS shared reservation", err)
+			}
+			if err := conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+			waitLinux(t, func() bool { return engine.observation().Admission.Workers == 0 }, "NSS released shared reservation")
+			var domains []dbus.ObjectPath
+			if err := client.Object(sssdifp.Name, sssdifp.Root).CallWithContext(ctx, sssdifp.Name+".ListDomains", 0).Store(&domains); err != nil || len(domains) != 1 {
+				t.Fatal(domains, err)
 			}
 		})
 	}

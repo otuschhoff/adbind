@@ -30,7 +30,7 @@ func TestSuccessDoesNotWaitForLoserCleanupAndCreditRemainsHeld(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	start := time.Now()
-	decision := a.race(ctx, "identity", "CN=user", []byte("fixture"),
+	decision := a.race(ctx, []byte("fixture"),
 		[]bindCandidate{candidateFixture("dc1", 50*time.Millisecond, 0, &calls), loser}, release)
 	if decision.code != 0 || time.Since(start) > 250*time.Millisecond {
 		t.Fatal("success waited for a losing worker")

@@ -259,7 +259,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	if err != nil {
 		return nil, err
 	}
-	keytabBytes, err := buildMergedKeytab(resolved, kvno)
+	keytabBytes, err := buildMergedKeytab(resolved, int(kvno))
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +267,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	if stageKeytabErr := tx.stage("candidate.keytab", keytabBytes); stageKeytabErr != nil {
 		return nil, stageKeytabErr
 	}
-	tx.record.KVNO, tx.record.KVNOConfirmed = uint32(kvno), true
+	tx.record.KVNO, tx.record.KVNOConfirmed = kvno, true
 	if saveKVNOErr := tx.save("kvno_confirmed"); saveKVNOErr != nil {
 		return nil, saveKVNOErr
 	}
@@ -305,7 +305,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	}
 	joinedBinding := keytabutil.JoinIdentity{
 		Version: 1, Domain: resolved.Domain, Principal: resolved.ComputerPrincipal,
-		ObjectDN: identity.DN, ObjectSID: sid, ObjectGUID: guid, FQDN: resolved.FQDN, KVNO: uint32(kvno),
+		ObjectDN: identity.DN, ObjectSID: sid, ObjectGUID: guid, FQDN: resolved.FQDN, KVNO: kvno,
 	}
 	if validateErr := joinedBinding.Validate(); validateErr != nil {
 		return nil, fmt.Errorf("validate joined identity: %w", validateErr)
@@ -349,7 +349,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 		FQDN:              resolved.FQDN,
 		KeytabPath:        resolved.KeytabPath,
 		Krb5ConfPath:      resolved.Krb5ConfPath,
-		KVNO:              kvno,
+		KVNO:              int(kvno),
 		ObjectSID:         sid,
 		ObjectGUID:        guid,
 		IdentityPath:      identityPath,
@@ -661,7 +661,7 @@ func ensureComputerAccount(conn computerDirectory, baseDN string, opts *resolved
 		addReq.Attribute("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
 		addReq.Attribute("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
 		if netbiosName != "" {
-			addReq.Attribute("displayName", []string{fmt.Sprintf("%s computer account", strings.ToUpper(opts.ComputerShort))})
+			addReq.Attribute("displayName", []string{strings.ToUpper(opts.ComputerShort) + " computer account"})
 		}
 		verbosef(opts.Verbose, "creating computer account (phase 1) without SPNs")
 		if addErr := conn.Add(addReq); addErr != nil {
@@ -861,7 +861,7 @@ func updatePostPasswordAttributes(conn computerDirectory, computerDN string) err
 	return nil
 }
 
-func readComputerKVNO(conn computerDirectory, computerDN string) (int, error) {
+func readComputerKVNO(conn computerDirectory, computerDN string) (uint32, error) {
 	searchReq := ldap.NewSearchRequest(
 		computerDN,
 		ldap.ScopeBaseObject,
@@ -894,7 +894,7 @@ func readComputerKVNO(conn computerDirectory, computerDN string) (int, error) {
 	if kvno <= 0 || uint64(kvno) > uint64(^uint32(0)) {
 		return 0, errors.New("msDS-KeyVersionNumber must be a positive 32-bit value")
 	}
-	return kvno, nil
+	return uint32(kvno), nil
 }
 
 func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {

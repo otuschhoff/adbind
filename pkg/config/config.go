@@ -628,7 +628,7 @@ func defaultMachinePrincipal(dnsDomain string, domainName string) string {
 		return ""
 	}
 
-	short := strings.Split(hostname, ".")[0]
+	short, _, _ := strings.Cut(hostname, ".")
 	short = strings.ToUpper(strings.TrimSpace(short))
 	if short == "" {
 		return ""

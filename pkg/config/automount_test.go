@@ -40,10 +40,10 @@ func TestAutomountDisabledPolicyDefaultsAndValidation(t *testing.T) {
 		"dn-oid-empty":      {BaseDN: "OU=Linux,2..5=Parent,DC=example,DC=test"},
 		"dn-oid-letter":     {BaseDN: "OU=Linux,2.x=Parent,DC=example,DC=test"},
 		"dn-oid-trailing":   {BaseDN: "OU=Linux,2.=Parent,DC=example,DC=test"},
-		"refresh-zero":      {RefreshInterval: pointer(AutomountDuration(0))},
-		"idle-small":        {IdleTimeout: pointer(AutomountDuration(time.Millisecond))},
-		"idle-negative":     {IdleTimeout: pointer(AutomountDuration(-time.Second))},
-		"mount-zero":        {MountTimeout: pointer(AutomountDuration(0))},
+		"refresh-zero":      {RefreshInterval: new(AutomountDuration(0))},
+		"idle-small":        {IdleTimeout: new(AutomountDuration(time.Millisecond))},
+		"idle-negative":     {IdleTimeout: new(AutomountDuration(-time.Second))},
+		"mount-zero":        {MountTimeout: new(AutomountDuration(0))},
 		"roots-empty":       {AllowedMountRoots: []string{}},
 		"roots-relative":    {AllowedMountRoots: []string{"home"}},
 		"roots-root":        {AllowedMountRoots: []string{"/"}},
@@ -111,26 +111,26 @@ func TestEffectiveAutomountSyncErrorOrder(t *testing.T) {
 		},
 		{
 			name:        "ancestor ou does not satisfy leaf requirement",
-			policy:      AutomountSyncConfig{BaseDN: "CN=leaf,OU=Parent", RefreshInterval: pointer(AutomountDuration(0))},
+			policy:      AutomountSyncConfig{BaseDN: "CN=leaf,OU=Parent", RefreshInterval: new(AutomountDuration(0))},
 			expectedErr: "automount_sync.base_dn must identify an OU",
 		},
 		{
 			name: "refresh precedes idle",
 			policy: AutomountSyncConfig{
-				RefreshInterval: pointer(AutomountDuration(0)), IdleTimeout: pointer(AutomountDuration(-time.Second)),
+				RefreshInterval: new(AutomountDuration(0)), IdleTimeout: new(AutomountDuration(-time.Second)),
 			},
 			expectedErr: "automount_sync.refresh_interval must be between 30s and 24h",
 		},
 		{
 			name: "idle precedes mount timeout",
 			policy: AutomountSyncConfig{
-				IdleTimeout: pointer(AutomountDuration(-time.Second)), MountTimeout: pointer(AutomountDuration(0)),
+				IdleTimeout: new(AutomountDuration(-time.Second)), MountTimeout: new(AutomountDuration(0)),
 			},
 			expectedErr: "automount_sync.idle_timeout must be zero or between 1s and 24h",
 		},
 		{
 			name:        "mount timeout precedes roots",
-			policy:      AutomountSyncConfig{MountTimeout: pointer(AutomountDuration(0)), AllowedMountRoots: []string{}},
+			policy:      AutomountSyncConfig{MountTimeout: new(AutomountDuration(0)), AllowedMountRoots: []string{}},
 			expectedErr: "automount_sync.mount_timeout must be between 1s and 1h",
 		},
 		{
@@ -164,7 +164,7 @@ func TestEffectiveAutomountSyncLeafOUAndSliceOwnership(t *testing.T) {
 	for _, base := range []string{"CN=leaf+oU=Maps,DC=example", "CN=leaf+2.5.4.11=Maps,DC=example"} {
 		t.Run(base, func(t *testing.T) {
 			cfg := &Config{AutomountSync: &AutomountSyncConfig{
-				BaseDN: base, IdleTimeout: pointer(AutomountDuration(0)),
+				BaseDN: base, IdleTimeout: new(AutomountDuration(0)),
 				AllowedMountRoots: []string{"/zzz", "/aaa"},
 				AllowedFSTypes:    []string{"xfs", "nfs"},
 			}}

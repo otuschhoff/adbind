@@ -45,11 +45,12 @@ func schemaEntries(base string) []*ldap.Entry {
 }
 
 func sourceEntry(index int) *ldap.Entry {
+	offset := int64(index)
 	return ldap.NewEntry(fmt.Sprintf("CN=range-%d,%s", index, sourceBase), map[string][]string{
 		"objectClass": {"top", "container", "ipaSubordinateId"}, "objectGUID": {fmt.Sprintf("%016d", index+1)}, "uSNChanged": {"1"},
 		"cn": {fmt.Sprintf("range-%d", index)}, "ipaOwner": {fmt.Sprintf("CN=user-%d,DC=example,DC=test", index)},
-		"ipaSubUidNumber": {fmt.Sprint(2147483648 + uint64(index)*65536)}, "ipaSubUidCount": {"65536"},
-		"ipaSubGidNumber": {fmt.Sprint(3000000000 + uint64(index)*32768)}, "ipaSubGidCount": {"32768"},
+		"ipaSubUidNumber": {fmt.Sprint(2147483648 + offset*65536)}, "ipaSubUidCount": {"65536"},
+		"ipaSubGidNumber": {fmt.Sprint(3000000000 + offset*32768)}, "ipaSubGidCount": {"32768"},
 	})
 }
 

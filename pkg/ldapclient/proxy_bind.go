@@ -105,12 +105,9 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 	if err != nil {
 		return nil, fmt.Errorf("resolve LDAP proxy bind endpoint: %w", err)
 	}
-	trust := cfg.Trust
-	if trust == nil {
-		trust, err = ldaptransport.NewTrust(ldaptransport.Policy{Protection: "tls", CAFile: cfg.TLSCAFile, Revocation: cfg.TLSRevocation})
-		if err != nil {
-			return nil, fmt.Errorf("prepare LDAP proxy bind trust: %w", err)
-		}
+	trust, err := proxyBindTrust(cfg)
+	if err != nil {
+		return nil, err
 	}
 	tlsConfig, err := trust.TLSConfig(endpoint.Hostname())
 	if err != nil {
@@ -145,6 +142,17 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 		return nil, closeFailedLDAPSetup(conn, err)
 	}
 	return session, nil
+}
+
+func proxyBindTrust(cfg Config) (*ldaptransport.Trust, error) {
+	if cfg.Trust != nil {
+		return cfg.Trust, nil
+	}
+	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{Protection: "tls", CAFile: cfg.TLSCAFile, Revocation: cfg.TLSRevocation})
+	if err != nil {
+		return nil, fmt.Errorf("prepare LDAP proxy bind trust: %w", err)
+	}
+	return trust, nil
 }
 
 func installProxyBindDeadline(ctx context.Context, socket interface{ SetDeadline(time.Time) error }) error {

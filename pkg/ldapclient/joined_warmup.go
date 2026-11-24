@@ -7,6 +7,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
+	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
@@ -50,41 +51,35 @@ func (c *ADClient) WarmupJoinedDomainLDAPTickets() {
 			logging.Infof("[JOIN-WARMUP] Prefetching LDAP TGS for %d LDAP-enabled DCs in %s", len(ldapDCs), joinedDomain)
 		}
 
-		concurrency := 8
-		if len(ldapDCs) < concurrency {
-			concurrency = len(ldapDCs)
-		}
-		if concurrency < 1 {
-			concurrency = 1
-		}
-		sem := make(chan struct{}, concurrency)
-		var wg sync.WaitGroup
-
-		for _, dc := range ldapDCs {
-			host := strings.TrimSpace(dc.FQDN)
-			if host == "" {
-				continue
-			}
-			ticketSPN := fmt.Sprintf("ldap/%s@%s", host, joinedRealm)
-			wg.Add(1)
-			go func(ticketSPN string) {
-				defer wg.Done()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-
-				_, _, fromTicketCache, err := krb5Service.GetServiceTicket(ticketSPN)
-				if err != nil {
-					logging.Infof("[JOIN-WARMUP] Failed TGS prefetch for %s: %v", ticketSPN, err)
-					return
-				}
-
-				if c.debugKrb5 {
-					expiry, _ := krb5Service.GetExpiry(ticketSPN)
-					logging.Infof("[JOIN-WARMUP] Prefetched TGS for %s (cached=%v expires: %s)", ticketSPN, fromTicketCache, FormatKrbExpiry(expiry))
-				}
-			}(ticketSPN)
-		}
-
-		wg.Wait()
+		prefetchJoinedLDAPTickets(krb5Service, joinedRealm, ldapDCs, c)
 	}()
+}
+
+func prefetchJoinedLDAPTickets(service *krb5.Service, realm string, controllers []dcrouter.DC, c *ADClient) {
+	sem := make(chan struct{}, max(1, min(8, len(controllers))))
+	var wg sync.WaitGroup
+	for _, dc := range controllers {
+		host := strings.TrimSpace(dc.FQDN)
+		if host == "" {
+			continue
+		}
+		ticketSPN := fmt.Sprintf("ldap/%s@%s", host, realm)
+		wg.Add(1)
+		go func(ticketSPN string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			_, _, fromTicketCache, err := service.GetServiceTicket(ticketSPN)
+			if err != nil {
+				logging.Infof("[JOIN-WARMUP] Failed TGS prefetch for %s: %v", ticketSPN, err)
+				return
+			}
+			if c.debugKrb5 {
+				expiry, _ := service.GetExpiry(ticketSPN)
+				logging.Infof("[JOIN-WARMUP] Prefetched TGS for %s (cached=%v expires: %s)", ticketSPN, fromTicketCache, FormatKrbExpiry(expiry))
+			}
+		}(ticketSPN)
+	}
+	wg.Wait()
 }

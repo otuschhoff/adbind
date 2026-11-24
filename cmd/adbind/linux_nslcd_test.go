@@ -65,9 +65,9 @@ func TestLinuxNSLCDPublicQueriesStatusAndCrossFamilyAdmission(t *testing.T) {
 			return []netgroup.Triple{{User: "alice"}}, nil
 		},
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
-			copy := *backend
-			copy.Context = ctx
-			return &copy, func() error { return nil }
+			bound := *backend
+			bound.Context = ctx
+			return &bound, func() error { return nil }
 		},
 	}})
 	if err != nil {
@@ -131,12 +131,12 @@ func TestLinuxNSLCDPublicQueriesStatusAndCrossFamilyAdmission(t *testing.T) {
 		binary.BigEndian.PutUint32(request[4:], action)
 		if action == 0x80001 || action == 0x40006 || action == 0x50001 || action == 0x60001 {
 			name := "alice"
+			length := uint32(len("alice"))
 			if action == 0x50001 {
 				name = "host"
+				length = uint32(len("host"))
 			}
-			var length [4]byte
-			binary.BigEndian.PutUint32(length[:], uint32(len(name)))
-			request = append(request, length[:]...)
+			request = binary.BigEndian.AppendUint32(request, length)
 			request = append(request, name...)
 		}
 		if _, err := conn.Write(request); err != nil {

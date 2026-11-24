@@ -197,24 +197,25 @@ func ensureAdminCredsContext(cmd *cobra.Command, user *string, password *string)
 		}
 		*user = value
 	}
-	if *password == "" {
-		if !input.terminal(cmd.InOrStdin()) {
-			return errors.New("SPN admin password input requires an interactive terminal")
-		}
-		if _, err := fmt.Fprint(cmd.OutOrStdout(), "Admin password: "); err != nil {
-			return fmt.Errorf("write SPN password prompt: %w", err)
-		}
-		value, err := input.password(cmd.Context(), cmd.InOrStdin())
-		if _, newlineErr := fmt.Fprintln(cmd.OutOrStdout()); newlineErr != nil {
-			return errors.Join(err, newlineErr)
-		}
-		if err != nil {
-			return err
-		}
-		if value == "" {
-			return errors.New("admin password cannot be empty")
-		}
-		*password = value
+	if *password != "" {
+		return nil
 	}
+	if !input.terminal(cmd.InOrStdin()) {
+		return errors.New("SPN admin password input requires an interactive terminal")
+	}
+	if _, err := fmt.Fprint(cmd.OutOrStdout(), "Admin password: "); err != nil {
+		return fmt.Errorf("write SPN password prompt: %w", err)
+	}
+	value, err := input.password(cmd.Context(), cmd.InOrStdin())
+	if _, newlineErr := fmt.Fprintln(cmd.OutOrStdout()); newlineErr != nil {
+		return errors.Join(err, newlineErr)
+	}
+	if err != nil {
+		return err
+	}
+	if value == "" {
+		return errors.New("admin password cannot be empty")
+	}
+	*password = value
 	return nil
 }

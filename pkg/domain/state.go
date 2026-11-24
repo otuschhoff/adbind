@@ -251,10 +251,8 @@ func (d *Domain) updateState(state State, apply func() bool) {
 	snap := StateSnapshot{Domain: d.dnsDomain, State: nextState, At: now, Generation: d.stateGeneration}
 
 	stateHooks := make([]func(StateSnapshot), 0)
-	if hooks := d.stateHooks[nextState]; hooks != nil {
-		for _, hook := range hooks {
-			stateHooks = append(stateHooks, hook)
-		}
+	for _, hook := range d.stateHooks[nextState] {
+		stateHooks = append(stateHooks, hook)
 	}
 
 	targetCalls := make([]TargetSnapshot, 0)
@@ -271,21 +269,14 @@ func (d *Domain) updateState(state State, apply func() bool) {
 		if prevTarget[target] || !d.targetSatisfiedLocked(target) {
 			continue
 		}
-		if hooks := d.targetHooks[target]; hooks != nil {
-			for _, hook := range hooks {
-				targetFns = append(targetFns, hook)
-				targetCalls = append(targetCalls, TargetSnapshot{Domain: d.dnsDomain, Target: target, State: nextState, At: now, Generation: d.stateGeneration})
-			}
+		for _, hook := range d.targetHooks[target] {
+			targetFns = append(targetFns, hook)
+			targetCalls = append(targetCalls, TargetSnapshot{Domain: d.dnsDomain, Target: target, State: nextState, At: now, Generation: d.stateGeneration})
 		}
 		waiters = append(waiters, d.targetWaiters[target]...)
 		delete(d.targetWaiters, target)
 	}
-	if d.stateStopped {
-		for target, pending := range d.targetWaiters {
-			waiters = append(waiters, pending...)
-			delete(d.targetWaiters, target)
-		}
-	}
+	waiters = d.collectStoppedWaitersLocked(waiters)
 	d.stateMu.Unlock()
 
 	for _, hook := range stateHooks {
@@ -300,6 +291,17 @@ func (d *Domain) updateState(state State, apply func() bool) {
 	for _, ch := range waiters {
 		close(ch)
 	}
+}
+
+func (d *Domain) collectStoppedWaitersLocked(waiters []chan struct{}) []chan struct{} {
+	if !d.stateStopped {
+		return waiters
+	}
+	for target, pending := range d.targetWaiters {
+		waiters = append(waiters, pending...)
+		delete(d.targetWaiters, target)
+	}
+	return waiters
 }
 
 func (d *Domain) applyStateSignalLocked(state State) {

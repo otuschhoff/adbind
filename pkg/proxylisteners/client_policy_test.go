@@ -26,7 +26,7 @@ func TestConfiguredClientPolicyReachesBothBinders(t *testing.T) {
 			krbTCP, krbUDP := nettest.ListenPair(t)
 			dnsAddress := netip.MustParseAddrPort(dnsTCP.Addr().String())
 			krbAddress := netip.MustParseAddrPort(krbTCP.Addr().String())
-			cfg := plan(t, "127.0.0.1", int(dnsAddress.Port()), int(krbAddress.Port()), "")
+			cfg := plan(t, "127.0.0.1", int(dnsAddress.Port()), int(krbAddress.Port()))
 			cfg.Listeners.DNS.AllowedClients = []string{prefix}
 			cfg.Listeners.Kerberos.AllowedClients = []string{prefix}
 			for _, reservation := range []io.Closer{dnsTCP, dnsUDP, krbTCP, krbUDP} {

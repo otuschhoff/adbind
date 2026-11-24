@@ -242,14 +242,11 @@ func credentialFailureCode(err error) string {
 	if errors.Is(err, context.Canceled) {
 		return "canceled"
 	}
-	var protocol messages.KRBError
-	if errors.As(err, &protocol) {
+	if protocol, ok := errors.AsType[messages.KRBError](err); ok {
 		return fmt.Sprintf("kdc_error_%d", protocol.ErrorCode)
 	}
-	var transport *net.OpError
-	if errors.As(err, &transport) {
-		var errno syscall.Errno
-		if errors.As(transport, &errno) {
+	if transport, ok := errors.AsType[*net.OpError](err); ok {
+		if errno, ok := errors.AsType[syscall.Errno](transport); ok {
 			return fmt.Sprintf("network_os_error_%d", errno)
 		}
 		return "network_transport_failed"
@@ -278,8 +275,7 @@ func credentialFailureCode(err error) string {
 			return pair.code
 		}
 	}
-	var kerberos krberror.Krberror
-	if errors.As(err, &kerberos) {
+	if kerberos, ok := errors.AsType[krberror.Krberror](err); ok {
 		switch kerberos.RootCause {
 		case krberror.NetworkingError:
 			return "kerberos_networking_failed"

@@ -132,13 +132,9 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 				parseErr := kt.Unmarshal(body)
 				metadata := keytabutil.Metadata(kt)
 				for _, entry := range kt.Entries {
-					for index := range entry.Key.KeyValue {
-						entry.Key.KeyValue[index] = 0
-					}
+					clear(entry.Key.KeyValue)
 				}
-				for index := range body {
-					body[index] = 0
-				}
+				clear(body)
 				if parseErr != nil {
 					return Snapshot{}, errors.New("proxy reload keytab has invalid format")
 				}
@@ -157,9 +153,7 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 				}
 				hash.Write(identity)
 			}
-			for index := range body {
-				body[index] = 0
-			}
+			clear(body)
 		}
 		trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{Protection: cfg.LDAP.Protection, CAFile: cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation}, caBody)
 		if err != nil {

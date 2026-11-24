@@ -31,7 +31,7 @@ func TestLDAPConflictRecoveryKeepsDNSAndKerberosReady(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	cfg := plan(t, "127.0.0.1", 1053, 1088, "")
+	cfg := plan(t, "127.0.0.1", 1053, 1088)
 	enableLDAP(cfg, socketPort(t, occupied.Addr()))
 	fwd := forwarders()
 	fwd.LDAPStateDirectory = filepath.Join(t.TempDir(), "private")
@@ -108,7 +108,7 @@ func TestLDAPConflictRecoveryKeepsDNSAndKerberosReady(t *testing.T) {
 }
 
 func TestLDAPCertificatePreflightAndDisabledIsolation(t *testing.T) {
-	cfg := plan(t, "127.0.0.1", 1053, 1088, "")
+	cfg := plan(t, "127.0.0.1", 1053, 1088)
 	missing := filepath.Join(t.TempDir(), "must-not-be-created")
 	fwd := forwarders()
 	fwd.LDAPStateDirectory = missing

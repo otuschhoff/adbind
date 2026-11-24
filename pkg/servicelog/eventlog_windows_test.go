@@ -352,7 +352,7 @@ func TestNativeEventLogOwnedFixture(t *testing.T) {
 		case <-readyTimer.C:
 			t.Fatal("subscription did not complete its initial drain/reset within 3s; no follow writes attempted")
 		}
-		anchorID := waitFixtureRecordID(t, ctx, source, records[len(records)-1])
+		anchorID := waitFixtureRecordID(ctx, t, source, records[len(records)-1])
 		t.Logf("starting source record visible: source=%q native_record_id=%d", source, anchorID)
 		for i := range 3 {
 			e := testEvent(fmt.Sprintf("w15 match follow %d", i))
@@ -369,7 +369,7 @@ func TestNativeEventLogOwnedFixture(t *testing.T) {
 			}
 			t.Logf("ReportEvent success: source=%q event_id=%d timestamp=%s message=%q",
 				source, record.Event.ID, record.Event.Timestamp.Format(time.RFC3339Nano), record.Event.Message)
-			recordID := waitFixtureRecordID(t, ctx, source, record.Event)
+			recordID := waitFixtureRecordID(ctx, t, source, record.Event)
 			t.Logf("independent EvtQuery confirms write: source=%q native_record_id=%d event_id=%d message=%q",
 				source, recordID, record.Event.ID, record.Event.Message)
 			if recordID <= anchorID {
@@ -393,16 +393,16 @@ func TestNativeEventLogOwnedFixture(t *testing.T) {
 		}
 	})
 	t.Run("ExistingRetentionGap", func(t *testing.T) {
-		testExistingNativeRetentionGap(t, ctx, source)
+		testExistingNativeRetentionGap(ctx, t, source)
 	})
 	t.Run("MissingBookmarkGap", func(t *testing.T) {
 		// A syntactically valid but nonexistent record ID must fail a strict
 		// subscription even when Application has never overwritten a record.
-		testMissingNativeBookmark(t, ctx, source, 1<<62)
+		testMissingNativeBookmark(ctx, t, source, 1<<62)
 	})
 }
 
-func waitFixtureRecordID(t *testing.T, ctx context.Context, source string, want logging.Event) uint64 {
+func waitFixtureRecordID(ctx context.Context, t *testing.T, source string, want logging.Event) uint64 {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -470,7 +470,7 @@ func fixtureRecordID(ctx context.Context, source string, want logging.Event) (_ 
 	return 0, nil
 }
 
-func testExistingNativeRetentionGap(t *testing.T, ctx context.Context, source string) {
+func testExistingNativeRetentionGap(ctx context.Context, t *testing.T, source string) {
 	t.Helper()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -506,10 +506,10 @@ func testExistingNativeRetentionGap(t *testing.T, ctx context.Context, source st
 	if variant.Value <= 1 {
 		t.Skip("Application has no existing retention gap; fixture will not clear the shared channel or change retention")
 	}
-	testMissingNativeBookmark(t, ctx, source, variant.Value-1)
+	testMissingNativeBookmark(ctx, t, source, variant.Value-1)
 }
 
-func testMissingNativeBookmark(t *testing.T, ctx context.Context, source string, recordID uint64) {
+func testMissingNativeBookmark(ctx context.Context, t *testing.T, source string, recordID uint64) {
 	t.Helper()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()

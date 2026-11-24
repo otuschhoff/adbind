@@ -222,38 +222,52 @@ func execute[T any](ctx context.Context, s *Service, query func(session) (T, err
 	// A read-through may populate its own cache. Retry once under the new fence,
 	// but never return a cross-domain result assembled across changing revisions.
 	for attempt := 0; attempt < 2; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return zero, classified(err)
-		}
-		view, err := s.openSession(ctx)
-		if err != nil {
-			return zero, err
-		}
-		value, err := query(view)
-		if ctx.Err() != nil {
-			return zero, classified(ctx.Err())
-		}
-		if err != nil && CodeOf(err) != NotFound {
-			if errors.Is(err, ldapattr.ErrIdentityChanged) && attempt == 0 {
-				continue
-			}
-			return zero, classified(err)
-		}
-		fenceErr := view.checkFences()
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return zero, classified(ctxErr)
-		}
-		if fenceErr == nil && err == nil {
-			return value, nil
-		}
-		if fenceErr == nil {
-			return zero, classified(err)
-		}
-		if !errors.Is(fenceErr, ldapattr.ErrIdentityChanged) || attempt == 1 {
-			return zero, classified(fenceErr)
+		result := executeFencedQuery(ctx, s, query, attempt == 0)
+		if !result.retry {
+			return result.value, result.err
 		}
 	}
 	panic("unreachable query retry")
+}
+
+type fencedQueryResult[T any] struct {
+	value T
+	retry bool
+	err   error
+}
+
+func executeFencedQuery[T any](ctx context.Context, s *Service, query func(session) (T, error), allowRetry bool) fencedQueryResult[T] {
+	if err := ctx.Err(); err != nil {
+		return fencedQueryResult[T]{err: classified(err)}
+	}
+	view, err := s.openSession(ctx)
+	if err != nil {
+		return fencedQueryResult[T]{err: err}
+	}
+	value, err := query(view)
+	if ctx.Err() != nil {
+		return fencedQueryResult[T]{err: classified(ctx.Err())}
+	}
+	if err != nil && CodeOf(err) != NotFound {
+		if errors.Is(err, ldapattr.ErrIdentityChanged) && allowRetry {
+			return fencedQueryResult[T]{retry: true}
+		}
+		return fencedQueryResult[T]{err: classified(err)}
+	}
+	fenceErr := view.checkFences()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fencedQueryResult[T]{err: classified(ctxErr)}
+	}
+	if fenceErr != nil {
+		if !errors.Is(fenceErr, ldapattr.ErrIdentityChanged) || !allowRetry {
+			return fencedQueryResult[T]{err: classified(fenceErr)}
+		}
+		return fencedQueryResult[T]{retry: true}
+	}
+	if err != nil {
+		return fencedQueryResult[T]{err: classified(err)}
+	}
+	return fencedQueryResult[T]{value: value}
 }
 
 func (s *Service) openSession(ctx context.Context) (session, error) {
