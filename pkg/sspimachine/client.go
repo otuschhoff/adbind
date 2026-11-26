@@ -57,8 +57,13 @@ type session interface {
 	close() error
 }
 
-type provider interface {
-	acquire(context.Context, Options) (session, Identity, error)
+type sessionPointer[T any] interface {
+	*T
+	session
+}
+
+type provider[S session] interface {
+	acquire(context.Context, Options) (S, Identity, error)
 }
 
 type state uint8
@@ -146,7 +151,7 @@ func dnsName(name string) bool {
 	return true
 }
 
-func acquire(ctx context.Context, opts Options, tlsState *tls.ConnectionState, source provider) (*Client, error) {
+func acquire[T any, S sessionPointer[T]](ctx context.Context, opts Options, tlsState *tls.ConnectionState, source provider[S]) (*Client, error) {
 	if validateErr := validateOptions(opts); validateErr != nil {
 		return nil, validateErr
 	}
@@ -177,7 +182,9 @@ func machineBindings(opts Options, tlsState *tls.ConnectionState) ([]byte, error
 	return nil, nil
 }
 
-func acquireBounded(bounded context.Context, cancel context.CancelFunc, opts Options, binding []byte, source provider) (*Client, error) {
+func acquireBounded[T any, S sessionPointer[T]](
+	bounded context.Context, cancel context.CancelFunc, opts Options, binding []byte, source provider[S],
+) (*Client, error) {
 	if boundedErr := bounded.Err(); boundedErr != nil {
 		return nil, fmt.Errorf("start SSPI machine credential acquisition: %w", boundedErr)
 	}

@@ -92,19 +92,16 @@ func deploymentRuntime(t *testing.T, profile, kind, path string, conflict bool) 
 	return fixture
 }
 
-func deploymentWrite(t *testing.T, path, body string) {
+func deploymentWrite(t *testing.T, root *os.Root, name, body string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+	if err := root.WriteFile(name, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func deploymentNSSConfig(t *testing.T, provider string) {
 	t.Helper()
-	deploymentWrite(t, "/etc/nsswitch.conf",
+	deploymentWrite(t, openLinuxFixtureRoot(t, "/etc"), "nsswitch.conf",
 		"passwd: "+provider+"\ngroup: "+provider+"\nshadow: files\nhosts: files\nservices: files\n")
 }
 
@@ -412,8 +409,9 @@ func TestLinuxQueryDeploymentProcess(t *testing.T) {
 	if fixture == nil {
 		t.Fatal("deployment fixture was not created")
 	}
-	ready := filepath.Join("/work", fmt.Sprintf("candidate-ready-%d", os.Getpid()))
-	file, err := os.OpenFile(ready, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	work := openLinuxFixtureRoot(t, "/work")
+	ready := fmt.Sprintf("candidate-ready-%d", os.Getpid())
+	file, err := work.OpenFile(ready, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +421,7 @@ func TestLinuxQueryDeploymentProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.Remove(ready); err != nil {
+		if err := work.Remove(ready); err != nil {
 			t.Error("remove owned child readiness marker", err)
 		}
 	})
@@ -445,14 +443,15 @@ func deploymentProcessRestart(t *testing.T) {
 		process := launchLinuxProcess(t, "/candidate",
 			[]string{"-test.run=^TestLinuxQueryDeploymentProcess$", "-test.v", "-test.timeout=20s"},
 			nil, "")
-		ready := filepath.Join("/work", fmt.Sprintf("candidate-ready-%d", process.cmd.Process.Pid))
+		work := openLinuxFixtureRoot(t, "/work")
+		ready := fmt.Sprintf("candidate-ready-%d", process.cmd.Process.Pid)
 		waitLinux(t, func() bool {
 			select {
 			case <-process.done:
 				t.Fatal("candidate process exited before readiness", process.err)
 			default:
 			}
-			data, err := os.ReadFile(ready)
+			data, err := work.ReadFile(ready)
 			if os.IsNotExist(err) {
 				return false
 			}
@@ -674,8 +673,10 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 
 	originals := make(map[string][]byte)
 	modes := make(map[string]os.FileMode)
+	etc := openLinuxFixtureRoot(t, "/etc")
 	for _, path := range []string{"/etc/passwd", "/etc/group", "/etc/nsswitch.conf"} {
-		body, err := os.ReadFile(path)
+		name := filepath.Base(path)
+		body, err := etc.ReadFile(name)
 		if os.IsNotExist(err) && path == "/etc/nsswitch.conf" {
 			originals[path] = nil
 			continue
@@ -684,7 +685,7 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 			t.Fatal(err)
 		}
 		originals[path] = body
-		info, err := os.Stat(path)
+		info, err := etc.Stat(name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -692,16 +693,17 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 	}
 	restore := func() {
 		for path, body := range originals {
+			name := filepath.Base(path)
 			if modes[path] == 0 {
-				if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				if err := etc.Remove(name); err != nil && !os.IsNotExist(err) {
 					t.Error("restore original configuration absence", err)
 				}
 				continue
 			}
-			if err := os.WriteFile(path, body, modes[path]); err != nil {
+			if err := etc.WriteFile(name, body, modes[path]); err != nil {
 				t.Error("restore disposable original", path, err)
 			}
-			if err := os.Chmod(path, modes[path]); err != nil {
+			if err := etc.Chmod(name, modes[path]); err != nil {
 				t.Error(err)
 			}
 		}
@@ -712,7 +714,7 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 			t.Fatal("disposable seed conflicts with an image account", name)
 		}
 	}
-	deploymentWrite(t, "/etc/passwd", string(originals["/etc/passwd"])+
+	deploymentWrite(t, etc, "passwd", string(originals["/etc/passwd"])+
 		"alice:x:20001:21001:original-provider:/home/alice:/bin/bash\n"+
 		"bob:x:20002:21001:original-provider:/home/bob:/bin/sh\n"+
 		"lq-local:x:30001:30001:local-files:/nonexistent:/bin/false\n"+
@@ -720,7 +722,7 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		"EXAMPLE\\alice:x:40001:40002:local-collision:/nonexistent:/bin/false\n"+
 		"lq-fallback@example.test:x:40003:40002:local-fallback:/nonexistent:/bin/false\n"+
 		"EXAMPLE\\lq-fallback:x:40003:40002:local-fallback:/nonexistent:/bin/false\n")
-	deploymentWrite(t, "/etc/group", string(originals["/etc/group"])+
+	deploymentWrite(t, etc, "group", string(originals["/etc/group"])+
 		"primary:x:21001:alice,bob\nextra:x:21002:alice,bob\nlq-local:x:30001:\n"+
 		"extra@example.test:x:40002:lq-local\nEXAMPLE\\extra:x:40002:lq-local\n")
 	// Extracted vendor client images may lack the service account normally
@@ -729,7 +731,8 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		{"/etc/passwd", "sssd:x:49000:49000:SSSD daemon:/var/lib/sss:/usr/sbin/nologin\n"},
 		{"/etc/group", "sssd:x:49000:\n"},
 	} {
-		current, err := os.ReadFile(entry.path)
+		name := filepath.Base(entry.path)
+		current, err := etc.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -737,12 +740,18 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 			if bytes.Contains(current, []byte(":49000:")) {
 				t.Fatal("synthetic SSSD service ID conflicts with an image account")
 			}
-			deploymentWrite(t, entry.path, string(current)+entry.line)
+			deploymentWrite(t, etc, name, string(current)+entry.line)
 		}
 	}
 	deploymentNSSConfig(t, "files")
-	configPath := "/run/lq082-original/sssd.conf"
-	deploymentWrite(t, configPath, "[sssd]\nconfig_file_version = 2\nuser = root\nservices = nss\ndomains = example.test\n"+
+	const configDir = "/run/lq082-original"
+	const configName = "sssd.conf"
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	originalConfig := openLinuxFixtureRoot(t, configDir)
+	configPath := filepath.Join(configDir, configName)
+	deploymentWrite(t, originalConfig, configName, "[sssd]\nconfig_file_version = 2\nuser = root\nservices = nss\ndomains = example.test\n"+
 		"[nss]\nmemcache_timeout = 600\n[domain/example.test]\nid_provider = proxy\nproxy_lib_name = files\n"+
 		"auth_provider = none\naccess_provider = permit\nresolver_provider = none\nuse_fully_qualified_names = true\n")
 	deploymentOriginalDirectories(t, id)
@@ -755,11 +764,11 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 	if !strings.HasPrefix(receipt.OriginalVersion, "2.6.") &&
 		!strings.HasPrefix(receipt.OriginalVersion, "2.8.") &&
 		!strings.HasPrefix(receipt.OriginalVersion, "2.9.") {
-		body, readFileErr := os.ReadFile(configPath)
+		body, readFileErr := originalConfig.ReadFile(configName)
 		if readFileErr != nil {
 			t.Fatal(readFileErr)
 		}
-		deploymentWrite(t, configPath, strings.ReplaceAll(string(body), "config_file_version = 2\n", ""))
+		deploymentWrite(t, originalConfig, configName, strings.ReplaceAll(string(body), "config_file_version = 2\n", ""))
 	}
 	original := launchLinuxProcess(t, frozen.Binaries["sssd"].Path,
 		[]string{"-i", "-c", configPath, "--logger=stderr"}, nil, "")
@@ -884,8 +893,9 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 			deploymentSocketAbsent(t, path)
 			continue
 		}
-		actual, readFileErr := os.ReadFile(path)
-		info, statErr := os.Stat(path)
+		name := filepath.Base(path)
+		actual, readFileErr := etc.ReadFile(name)
+		info, statErr := etc.Stat(name)
 		if readFileErr != nil || statErr != nil || !bytes.Equal(actual, expected) || info.Mode().Perm() != modes[path] {
 			t.Fatal("disposable configuration rollback was not exact", path, readFileErr, statErr)
 		}

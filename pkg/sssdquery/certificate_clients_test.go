@@ -447,7 +447,8 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	verifyDigest(t, tuple.Library.Path, tuple.Library.SHA256, tuple.Library.ELFClass)
 	verifyDigest(t, tuple.Header.Path, tuple.Header.SHA256, 0)
 	prepareStockClientDirectories(t, false)
-	if err := os.WriteFile("/work/certificate-client.c", []byte(stockCertificateClient), 0o600); err != nil {
+	workRoot := openQualificationRoot(t, "/work")
+	if err := workRoot.WriteFile("certificate-client.c", []byte(stockCertificateClient), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{
@@ -462,7 +463,7 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	if out, err := compile.CombinedOutput(); err != nil {
 		t.Fatalf("compile original certificate header caller: %v: %s", err, out)
 	}
-	program, err := os.ReadFile("/work/certificate-client")
+	program, err := workRoot.ReadFile("certificate-client")
 	if err != nil || len(program) < 5 || int(program[4]) != tuple.Library.ELFClass {
 		t.Fatal("certificate caller ELF mismatch", err)
 	}
@@ -779,7 +780,7 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("/work/frames.json", append(capture, '\n'), 0o644); err != nil {
+	if err := workRoot.WriteFile("frames.json", append(capture, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("captured %d original certificate frames; root=%d user=%d providers=%d canceled=%d",

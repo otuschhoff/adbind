@@ -46,9 +46,17 @@ type routerRegistry struct {
 	routers       map[string]*Router
 	debugEnabled  bool
 	primaryDomain string
+	sites         siteState
 }
 
-var registry = routerRegistry{routers: make(map[string]*Router)}
+var registry = routerRegistry{
+	routers: make(map[string]*Router),
+	sites: siteState{
+		servers: make(map[string][]string),
+		names:   make(map[string]string),
+		ips:     make(map[string]string),
+	},
+}
 
 func normalizeDomain(d string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")

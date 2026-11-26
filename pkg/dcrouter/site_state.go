@@ -13,12 +13,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-var (
-	siteMu         = sync.RWMutex{}
-	siteDNSServers = make(map[string][]string)
-	domainSiteName = make(map[string]string)
-	domainSiteIP   = make(map[string]string)
-)
+type siteState struct {
+	mu      sync.RWMutex
+	servers map[string][]string
+	names   map[string]string
+	ips     map[string]string
+}
 
 // GetDomainSite returns the site name for a domain.
 func GetDomainSite(dnsDomain string) string {
@@ -26,9 +26,10 @@ func GetDomainSite(dnsDomain string) string {
 		return ""
 	}
 	key := strings.ToLower(dnsDomain)
-	siteMu.RLock()
-	defer siteMu.RUnlock()
-	return domainSiteName[key]
+	sites := &registry.sites
+	sites.mu.RLock()
+	defer sites.mu.RUnlock()
+	return sites.names[key]
 }
 
 // GetDomainSiteMatchedIP returns the local IP that was matched when the site was detected.
@@ -37,9 +38,10 @@ func GetDomainSiteMatchedIP(dnsDomain string) string {
 		return ""
 	}
 	key := strings.ToLower(dnsDomain)
-	siteMu.RLock()
-	defer siteMu.RUnlock()
-	return domainSiteIP[key]
+	sites := &registry.sites
+	sites.mu.RLock()
+	defer sites.mu.RUnlock()
+	return sites.ips[key]
 }
 
 // SetDomainSitePreference records the client site name and discovers site-scoped DNS servers.
@@ -59,9 +61,10 @@ func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP 
 	if err := RefreshSitePreference(ctx, domain, site, matchedIP); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil {
 			// The compatibility setter records local detection even if DNS times out.
-			siteMu.Lock()
-			storeDomainSitePreference(strings.ToLower(domain), site, matchedIP)
-			siteMu.Unlock()
+			sites := &registry.sites
+			sites.mu.Lock()
+			sites.storePreference(strings.ToLower(domain), site, matchedIP)
+			sites.mu.Unlock()
 			PersistStateToPersistStore()
 		}
 		logging.Debugf("Site preference DNS refresh for %s: %v", domain, err)
@@ -80,15 +83,16 @@ func RefreshSitePreference(ctx context.Context, domain, site, matchedIP string) 
 func refreshSitePreference(ctx context.Context, domain, site, matchedIP string, lookup func(context.Context, string, string) (siteAnswer, error)) error {
 	key := strings.ToLower(domain)
 	answer, lookupErr := lookup(ctx, key, site)
-	siteMu.Lock()
+	sites := &registry.sites
+	sites.mu.Lock()
 	if err := ctx.Err(); err != nil {
-		siteMu.Unlock()
+		sites.mu.Unlock()
 		return fmt.Errorf("publish site preference: %w", err)
 	}
 	// A non-cancellation lookup error does not invalidate the locally detected site.
-	storeDomainSitePreference(key, site, matchedIP)
-	storeSiteAddresses(key, answer)
-	siteMu.Unlock()
+	sites.storePreference(key, site, matchedIP)
+	sites.storeAddresses(key, answer)
+	sites.mu.Unlock()
 	if len(answer.records) > 0 {
 		GetDomainRouter(key).UpdateResolvedSiteSRV(site, answer.records, answer.addresses)
 	}
@@ -96,13 +100,13 @@ func refreshSitePreference(ctx context.Context, domain, site, matchedIP string, 
 	return lookupErr
 }
 
-// Caller holds siteMu.
-func storeDomainSitePreference(key, site, matchedIP string) {
-	domainSiteName[key] = site
+// Caller holds sites.mu.
+func (sites *siteState) storePreference(key, site, matchedIP string) {
+	sites.names[key] = site
 	if matchedIP = strings.TrimSpace(matchedIP); matchedIP != "" {
-		domainSiteIP[key] = matchedIP
+		sites.ips[key] = matchedIP
 	} else {
-		delete(domainSiteIP, key)
+		delete(sites.ips, key)
 	}
 }
 
@@ -119,13 +123,14 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 		logging.Debugf("Site DNS refresh for %s: %v", dnsDomain, err)
 		return
 	}
-	siteMu.Lock()
+	sites := &registry.sites
+	sites.mu.Lock()
 	if ctx.Err() != nil {
-		siteMu.Unlock()
+		sites.mu.Unlock()
 		return
 	}
-	storeSiteAddresses(strings.ToLower(dnsDomain), answer)
-	siteMu.Unlock()
+	sites.storeAddresses(strings.ToLower(dnsDomain), answer)
+	sites.mu.Unlock()
 	PersistStateToPersistStore()
 }
 
@@ -188,10 +193,10 @@ func lookupSite(ctx context.Context, domain, site string, resolver siteLookup) (
 	return answer, nil
 }
 
-// Caller holds siteMu.
-func storeSiteAddresses(key string, answer siteAnswer) {
+// Caller holds sites.mu.
+func (sites *siteState) storeAddresses(key string, answer siteAnswer) {
 	if len(answer.ordered) > 0 {
-		siteDNSServers[key] = answer.ordered
+		sites.servers[key] = answer.ordered
 	}
 }
 
@@ -202,9 +207,10 @@ func GetSiteDNSServers(dnsDomain string) []string {
 		return nil
 	}
 	key := strings.ToLower(dnsDomain)
-	siteMu.RLock()
-	defer siteMu.RUnlock()
-	if servers, ok := siteDNSServers[key]; ok {
+	sites := &registry.sites
+	sites.mu.RLock()
+	defer sites.mu.RUnlock()
+	if servers, ok := sites.servers[key]; ok {
 		return servers
 	}
 	return nil

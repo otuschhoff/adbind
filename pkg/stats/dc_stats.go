@@ -35,12 +35,18 @@ type dcRating struct {
 	UpdatedAt       time.Time
 }
 
-var (
-	dcStatsMu   sync.Mutex
-	dcStats     = make(map[dcOpKey]dcOpAggregate)
-	dcStatsLast = make(map[dcOpKey]dcOpAggregate)
-	dcRatings   = make(map[string]dcRating)
-)
+type dcObservations struct {
+	mu      sync.Mutex
+	totals  map[dcOpKey]dcOpAggregate
+	last    map[dcOpKey]dcOpAggregate
+	ratings map[string]dcRating
+}
+
+var observedDCs = dcObservations{
+	totals:  make(map[dcOpKey]dcOpAggregate),
+	last:    make(map[dcOpKey]dcOpAggregate),
+	ratings: make(map[string]dcRating),
+}
 
 const (
 	// MaxObservedDCs bounds retained controllers; a new controller displaces the least recently observed one.
@@ -100,9 +106,9 @@ func recordDCOperation(dc, category, op, _ string, dur time.Duration, err error)
 		Method:   normalizeLabel(method, "n/a"),
 	}
 
-	dcStatsMu.Lock()
-	evictOldestDCLocked(normalizedDC)
-	agg := dcStats[key]
+	observedDCs.mu.Lock()
+	observedDCs.evictOldestLocked(normalizedDC)
+	agg := observedDCs.totals[key]
 	agg.Count++
 	if err != nil {
 		agg.Errors++
@@ -118,27 +124,27 @@ func recordDCOperation(dc, category, op, _ string, dur time.Duration, err error)
 		}
 	}
 	agg.Latency[bucket]++
-	dcStats[key] = agg
-	updateDCRatingLocked(normalizedDC, key.Category, dur, err)
-	dcStatsMu.Unlock()
+	observedDCs.totals[key] = agg
+	observedDCs.updateRatingLocked(normalizedDC, key.Category, dur, err)
+	observedDCs.mu.Unlock()
 }
 
-func evictOldestDCLocked(dc string) {
-	if _, exists := dcRatings[dc]; exists || len(dcRatings) < MaxObservedDCs {
+func (observations *dcObservations) evictOldestLocked(dc string) {
+	if _, exists := observations.ratings[dc]; exists || len(observations.ratings) < MaxObservedDCs {
 		return
 	}
 	oldest := ""
 	var updated time.Time
-	for name, rating := range dcRatings {
+	for name, rating := range observations.ratings {
 		if oldest == "" || rating.UpdatedAt.Before(updated) {
 			oldest, updated = name, rating.UpdatedAt
 		}
 	}
-	delete(dcRatings, oldest)
-	for key := range dcStats {
+	delete(observations.ratings, oldest)
+	for key := range observations.totals {
 		if key.DC == oldest {
-			delete(dcStats, key)
-			delete(dcStatsLast, key)
+			delete(observations.totals, key)
+			delete(observations.last, key)
 		}
 	}
 }
@@ -151,8 +157,8 @@ func updateEMA(current *float64, sample, alpha float64) {
 	*current = alpha*sample + (1-alpha)*(*current)
 }
 
-func updateDCRatingLocked(dc, category string, dur time.Duration, err error) {
-	rating := dcRatings[dc]
+func (observations *dcObservations) updateRatingLocked(dc, category string, dur time.Duration, err error) {
+	rating := observations.ratings[dc]
 	if dur > 0 {
 		latencyMS := float64(dur) / float64(time.Millisecond)
 		switch category {
@@ -178,7 +184,7 @@ func updateDCRatingLocked(dc, category string, dur time.Duration, err error) {
 	updateEMA(&rating.GeneralErrorEMA, generalErrorSample, dcRatingPenaltyAlpha)
 	rating.Samples++
 	rating.UpdatedAt = time.Now().UTC()
-	dcRatings[dc] = rating
+	observations.ratings[dc] = rating
 }
 
 func ratedLatency(avg float64) float64 {
@@ -197,9 +203,9 @@ func scoreDCRating(rating dcRating) float64 {
 // DCRatingScore returns a latency-based score with failure penalties; lower
 // scores are better. The boolean is false if no observations are retained for dc.
 func DCRatingScore(dc string) (float64, bool) {
-	dcStatsMu.Lock()
-	defer dcStatsMu.Unlock()
-	rating, ok := dcRatings[normalizeDC(dc)]
+	observedDCs.mu.Lock()
+	defer observedDCs.mu.Unlock()
+	rating, ok := observedDCs.ratings[normalizeDC(dc)]
 	if !ok || rating.Samples == 0 {
 		return 0, false
 	}
@@ -240,10 +246,10 @@ type DCOperationSnapshot struct {
 // DCOperations copies the retained operation totals, sorted by controller,
 // service, then operation.
 func DCOperations() []DCOperationSnapshot {
-	dcStatsMu.Lock()
-	defer dcStatsMu.Unlock()
-	result := make([]DCOperationSnapshot, 0, len(dcStats))
-	for key, value := range dcStats {
+	observedDCs.mu.Lock()
+	defer observedDCs.mu.Unlock()
+	result := make([]DCOperationSnapshot, 0, len(observedDCs.totals))
+	for key, value := range observedDCs.totals {
 		result = append(result, DCOperationSnapshot{DC: key.DC, Service: key.Category, Operation: key.Op, Count: value.Count, Errors: value.Errors, TotalNS: value.TotalNS, Latency: value.Latency})
 	}
 	sort.Slice(result, func(left, right int) bool {
@@ -291,14 +297,14 @@ func StartPeriodicDCStatsLoggerWithInterval(interval time.Duration, stop <-chan 
 }
 
 func logDCStatsSnapshot() {
-	dcStatsMu.Lock()
-	if len(dcStats) == 0 {
-		dcStatsMu.Unlock()
+	observedDCs.mu.Lock()
+	if len(observedDCs.totals) == 0 {
+		observedDCs.mu.Unlock()
 		return
 	}
 
-	keys := make([]dcOpKey, 0, len(dcStats))
-	for k := range dcStats {
+	keys := make([]dcOpKey, 0, len(observedDCs.totals))
+	for k := range observedDCs.totals {
 		keys = append(keys, k)
 	}
 	sort.Slice(keys, func(i, j int) bool {
@@ -318,7 +324,7 @@ func logDCStatsSnapshot() {
 	logger.Infof("[DC-STATS] cumulative averages")
 	logger.Infof("%s", dcStatsHeaderLine("all"))
 	for _, key := range keys {
-		agg := dcStats[key]
+		agg := observedDCs.totals[key]
 		logger.Infof("%s", dcStatsDataLine(
 			"all",
 			key.DC,
@@ -334,8 +340,8 @@ func logDCStatsSnapshot() {
 	logger.Infof("[DC-STATS] interval averages (since last print)")
 	logger.Infof("%s", dcStatsHeaderLine("delta"))
 	for _, key := range keys {
-		cur := dcStats[key]
-		prev := dcStatsLast[key]
+		cur := observedDCs.totals[key]
+		prev := observedDCs.last[key]
 		deltaCount := cur.Count - prev.Count
 		if deltaCount == 0 {
 			continue
@@ -352,15 +358,15 @@ func logDCStatsSnapshot() {
 			deltaErrors,
 			formatDCAvgDurationMs(deltaNS, deltaCount),
 		))
-		dcStatsLast[key] = cur
+		observedDCs.last[key] = cur
 	}
 
-	for key, cur := range dcStats {
-		if _, ok := dcStatsLast[key]; !ok {
-			dcStatsLast[key] = cur
+	for key, cur := range observedDCs.totals {
+		if _, ok := observedDCs.last[key]; !ok {
+			observedDCs.last[key] = cur
 		}
 	}
-	dcStatsMu.Unlock()
+	observedDCs.mu.Unlock()
 }
 
 func dcStatsHeaderLine(kind string) string {

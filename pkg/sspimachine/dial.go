@@ -26,7 +26,7 @@ func Dial(ctx context.Context, opts Options, server string, trust *tls.Config, d
 		return nil, nil, fmt.Errorf("start SSPI LDAP dial: %w", err)
 	}
 	if err := credentialbackend.RequireAvailable(credentialbackend.SSPI); err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("start SSPI LDAP dial: %w", err)
 	}
 	return dialWithFactory(ctx, opts, server, trust, dialer, proxy, New)
 }

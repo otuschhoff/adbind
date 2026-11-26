@@ -149,16 +149,12 @@ func TestLoadCustomRootCAs_ValidPEM(t *testing.T) {
 }
 
 func TestResolveOptions_ComputerNameTooLong(t *testing.T) {
-	origHostname := hostnameFunc
-	hostnameFunc = func() (string, error) { return "host.example.com", nil }
-	defer func() { hostnameFunc = origHostname }()
-
-	_, err := resolveOptions(Options{
+	_, err := resolveOptionsContext(t.Context(), Options{
 		Domain:        "example.com",
 		AdminUser:     "administrator",
 		AdminPassword: "secret",
 		ComputerName:  "this-computer-name-is-too-long",
-	})
+	}, func() (string, error) { return "host.example.com", nil })
 	if err == nil {
 		t.Fatalf("resolveOptions should fail for too-long computer name")
 	}
@@ -168,16 +164,12 @@ func TestResolveOptions_ComputerNameTooLong(t *testing.T) {
 }
 
 func TestResolveOptions_ComputerNameMaxLengthAllowed(t *testing.T) {
-	origHostname := hostnameFunc
-	hostnameFunc = func() (string, error) { return "host.example.com", nil }
-	defer func() { hostnameFunc = origHostname }()
-
-	resolved, err := resolveOptions(Options{
+	resolved, err := resolveOptionsContext(t.Context(), Options{
 		Domain:        "example.com",
 		AdminUser:     "administrator",
 		AdminPassword: "secret",
 		ComputerName:  "fifteencharname",
-	})
+	}, func() (string, error) { return "host.example.com", nil })
 	if err != nil {
 		t.Fatalf("resolveOptions max length should pass: %v", err)
 	}

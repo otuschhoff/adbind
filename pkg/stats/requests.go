@@ -20,10 +20,20 @@ type RequestSnapshot struct {
 	Latency  [6]uint64 `json:"latency_buckets"`
 }
 
-var (
-	requestMu    sync.Mutex
-	requestStats = [...]RequestSnapshot{{Service: "nss"}, {Service: "dns"}, {Service: "kerberos"}, {Service: "autofs"}, {Service: "ssh"}, {Service: "sudo"}, {Service: "infopipe"}}
-)
+var requestCounters = struct {
+	mu       sync.Mutex
+	services [7]RequestSnapshot
+}{
+	services: [...]RequestSnapshot{
+		{Service: "nss"},
+		{Service: "dns"},
+		{Service: "kerberos"},
+		{Service: "autofs"},
+		{Service: "ssh"},
+		{Service: "sudo"},
+		{Service: "infopipe"},
+	},
+}
 
 // ObserveRequest adds one observation for a recognized service. Either a
 // non-nil err or failed counts as an error; context cancellation and deadline
@@ -49,9 +59,9 @@ func ObserveRequest(service string, duration time.Duration, err error, failed bo
 	if index < 0 {
 		return
 	}
-	requestMu.Lock()
-	defer requestMu.Unlock()
-	stats := &requestStats[index]
+	requestCounters.mu.Lock()
+	defer requestCounters.mu.Unlock()
+	stats := &requestCounters.services[index]
 	stats.Count++
 	if err != nil || failed {
 		stats.Errors++
@@ -78,7 +88,7 @@ func ObserveRequest(service string, duration time.Duration, err error, failed bo
 // Requests copies the cumulative counters for each supported service,
 // including services that have not recorded any requests.
 func Requests() []RequestSnapshot {
-	requestMu.Lock()
-	defer requestMu.Unlock()
-	return append([]RequestSnapshot(nil), requestStats[:]...)
+	requestCounters.mu.Lock()
+	defer requestCounters.mu.Unlock()
+	return append([]RequestSnapshot(nil), requestCounters.services[:]...)
 }

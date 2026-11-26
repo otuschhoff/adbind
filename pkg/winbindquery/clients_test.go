@@ -192,6 +192,24 @@ func verifyClient(t *testing.T, id string) clientBinary {
 	return clientBinary{}
 }
 
+func prepareNativeWinbindSocket(t *testing.T) string {
+	t.Helper()
+	const directory = "samba/winbindd"
+	runtimeRoot, err := os.OpenRoot("/run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := runtimeRoot.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := runtimeRoot.MkdirAll(directory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join("/run", directory, "pipe")
+}
+
 func TestStockNativeQueryContainer(t *testing.T) {
 	id := os.Getenv("ADBIND_NATIVE_QUERY_CONTAINER")
 	if id == "" {
@@ -216,10 +234,7 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	}
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
-	path := "/run/samba/winbindd/pipe"
-	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
-		t.Fatal(mkdirErr)
-	}
+	path := prepareNativeWinbindSocket(t)
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
 		Name: "native", Kind: "winbind", Profile: id, Path: path, Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {

@@ -53,13 +53,25 @@ type Record struct {
 // CompareDelete must enforce the supplied identity/version at the mutation
 // boundary, or refuse: a read-then-delete implementation is not sufficient.
 type Remote interface {
+	accountProvisioner
+	accountVerifier
+	accountCompensator
+}
+
+type accountProvisioner interface {
 	Preflight(context.Context, Plan) (host Identity, existing *Identity, err error)
 	Create(context.Context, Plan, string) (Identity, error)
 	SetPassword(context.Context, Plan, Identity, []byte) (Identity, error)
+}
+
+type accountVerifier interface {
 	DeriveKeytab(context.Context, Plan, Identity, []byte) ([]byte, error)
 	// Validate returns the authenticated identity, allowing only independently
 	// proven server-maintained logon metadata to advance its recorded USN.
 	Validate(context.Context, Plan, Identity, []byte) (Identity, error)
+}
+
+type accountCompensator interface {
 	ReadIdentity(context.Context, Plan, Identity) (Identity, error)
 	CompareDelete(context.Context, Plan, Identity, string) error
 }
@@ -69,10 +81,18 @@ type Remote interface {
 // Publish must enforce the expected prior generation/hash, preserve old inputs
 // until validation and make publication recoverable across partial failures.
 type Store interface {
+	intentJournal
+	candidateStore
+}
+
+type intentJournal interface {
 	Begin(context.Context, Record) error
 	Save(context.Context, Record) error
 	Ownership(context.Context) (Record, error)
 	Load(context.Context, string) (Record, []byte, error)
+}
+
+type candidateStore interface {
 	StageCandidate(context.Context, Record, []byte) error
 	Publish(context.Context, Record, []byte, *Record) error
 }

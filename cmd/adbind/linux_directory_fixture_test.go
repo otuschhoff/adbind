@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"debug/buildinfo"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -75,7 +76,12 @@ func publishLinuxDaemon(binary string, body []byte) error {
 	// executable's writable descriptor has closed, so no child inherits it.
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
-	return os.WriteFile(binary, body, 0o700)
+	root, err := os.OpenRoot(filepath.Dir(binary))
+	if err != nil {
+		return fmt.Errorf("open executable publication directory: %w", err)
+	}
+	writeErr := root.WriteFile(filepath.Base(binary), body, 0o700)
+	return errors.Join(writeErr, root.Close())
 }
 
 type linuxDirectoryFixture struct {

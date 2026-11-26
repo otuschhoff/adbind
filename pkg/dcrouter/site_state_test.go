@@ -67,10 +67,11 @@ func TestSiteRefreshJoinsAndDoesNotPublishCanceledAnswers(t *testing.T) {
 						return []string{"192.0.2.19"}, nil // Late success must be discarded.
 					},
 				}
-				siteMu.Lock()
-				storeDomainSitePreference(domain, "Old", "192.0.2.5")
-				siteDNSServers[domain] = []string{"192.0.2.6"}
-				siteMu.Unlock()
+				sites := &registry.sites
+				sites.mu.Lock()
+				sites.storePreference(domain, "Old", "192.0.2.5")
+				sites.servers[domain] = []string{"192.0.2.6"}
+				sites.mu.Unlock()
 				done := make(chan error, 1)
 				go func() {
 					done <- refreshSitePreference(ctx, domain, "New", "192.0.2.9",
@@ -161,11 +162,12 @@ func resetDCRouterTestState() {
 	registry.primaryDomain = ""
 	registry.mu.Unlock()
 
-	siteMu.Lock()
-	domainSiteName = make(map[string]string)
-	domainSiteIP = make(map[string]string)
-	siteDNSServers = make(map[string][]string)
-	siteMu.Unlock()
+	sites := &registry.sites
+	sites.mu.Lock()
+	clear(sites.names)
+	clear(sites.ips)
+	clear(sites.servers)
+	sites.mu.Unlock()
 }
 
 func TestSitePreferencePersistenceAndRestore(t *testing.T) {

@@ -64,9 +64,9 @@ func validatedSPN(spn, realm string) (string, error) {
 }
 
 func verifySPNAccountOwnership(ctx context.Context, resolved *joinedHostConfig, ldapURL, ldapHost, baseDN string, expected *ldap.Entry) (resultErr error) {
-	hostname, err := hostnameFunc()
+	hostname, err := os.Hostname()
 	if err != nil {
-		return err
+		return fmt.Errorf("read hostname for SPN ownership proof: %w", err)
 	}
 	opts := &resolvedOptions{
 		Domain: resolved.Domain, Realm: resolved.Realm, ComputerAccount: resolved.ComputerAccount,

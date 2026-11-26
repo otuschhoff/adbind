@@ -34,14 +34,11 @@ func TestLinuxJoinNameBoundariesAndSyntax(t *testing.T) {
 }
 
 func TestLinuxJoinAlternativePreservesActualHostnameAndPasswordBytes(t *testing.T) {
-	prior := hostnameFunc
-	t.Cleanup(func() { hostnameFunc = prior })
 	for _, hostname := range []string{"LONGER-PHYSICAL-HOST", "LONGER-PHYSICAL-HOST.example.com", "LONGER-PHYSICAL-HOST.other.example"} {
-		hostnameFunc = func() (string, error) { return hostname, nil }
-		opts, err := resolveOptions(Options{
+		opts, err := resolveOptionsContext(t.Context(), Options{
 			Domain: "example.com", ComputerName: "alt",
 			AdminUser: "admin", AdminPassword: " \tadmin password \t ", ComputerPassword: " \tmachine password \t ",
-		})
+		}, func() (string, error) { return hostname, nil })
 		want := strings.ToLower(hostname)
 		if !strings.Contains(want, ".") {
 			want += ".example.com"
@@ -62,14 +59,12 @@ func TestLinuxJoinAlternativePreservesActualHostnameAndPasswordBytes(t *testing.
 }
 
 func TestLinuxJoinInvalidNamePrecedesSecretsAndDiscovery(t *testing.T) {
-	prior := hostnameFunc
-	t.Cleanup(func() { hostnameFunc = prior })
-	hostnameFunc = func() (string, error) { return "ABCDEFGHIJKLMNOP.example.com", nil }
-	if _, err := resolveOptions(Options{}); !errors.Is(err, ErrComputerNameTooLong) {
+	overlong := func() (string, error) { return "ABCDEFGHIJKLMNOP.example.com", nil }
+	if _, err := resolveOptionsContext(t.Context(), Options{}, overlong); !errors.Is(err, ErrComputerNameTooLong) {
 		t.Fatal("overlong name reached missing-secret/discovery work", err)
 	}
-	hostnameFunc = func() (string, error) { return "", errors.New("hostname fixture failure") }
-	if _, err := resolveOptions(Options{}); err == nil || !strings.Contains(err.Error(), "read hostname") {
+	unavailable := func() (string, error) { return "", errors.New("hostname fixture failure") }
+	if _, err := resolveOptionsContext(t.Context(), Options{}, unavailable); err == nil || !strings.Contains(err.Error(), "read hostname") {
 		t.Fatal("hostname failure was silent", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

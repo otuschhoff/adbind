@@ -67,9 +67,6 @@ func (a *authenticator) AuthenticateToServer(_ any, cfg Config, serverHost, kdcA
 
 	if a.debugKrb5 && !fromCache {
 		logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Principal, principalRealm, kdcAddr)
-	}
-
-	if a.debugKrb5 && !fromCache {
 		expiry, _ := a.ticketCache.GetTGTExpiry(krbClient, principalRealm)
 		logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
 			cfg.Principal, principalRealm, kdcAddr, a.ticketCache.FormatExpiry(expiry))
@@ -85,8 +82,13 @@ func (a *authenticator) AuthenticateToServer(_ any, cfg Config, serverHost, kdcA
 		logging.Infof("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
 	}
 
-	// Pre-acquire service tickets for all SPN candidates to populate the cache
-	// This ensures that subsequent bind operations don't need to re-request tickets
+	// Try the SPN candidates in order to cache a ticket for the caller's bind.
+	a.prefetchServiceTicket(svc, lease, spnCandidates, serverHost, kdcAddr)
+	// The actual LDAP GSSAPI bind is performed by the caller.
+	return nil
+}
+
+func (a *authenticator) prefetchServiceTicket(svc *Service, lease *ClientLease, spnCandidates []string, serverHost, kdcAddr string) {
 	for _, spn := range spnCandidates {
 		ticketSPN := a.StripSPNRealm(spn)
 		if a.debugKrb5 {
@@ -95,9 +97,7 @@ func (a *authenticator) AuthenticateToServer(_ any, cfg Config, serverHost, kdcA
 
 		tgsStart := time.Now()
 		_, key, _, err := svc.serviceTicket(svc.requestContext(), lease, spn)
-		for index := range key.KeyValue {
-			key.KeyValue[index] = 0
-		}
+		clear(key.KeyValue)
 		stats.ObserveDCKRBTGS(serverHost, ticketSPN, time.Since(tgsStart), err)
 		if err != nil {
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
@@ -109,7 +109,7 @@ func (a *authenticator) AuthenticateToServer(_ any, cfg Config, serverHost, kdcA
 		}
 
 		if a.debugKrb5 {
-			expiry, _ := a.ticketCache.GetTicketExpiry(krbClient, ticketSPN)
+			expiry, _ := a.ticketCache.GetTicketExpiry(lease.Client, ticketSPN)
 			logging.Infof("[KRB5] TGS-REP spn=%s (expires: %s)",
 				ticketSPN, a.ticketCache.FormatExpiry(expiry))
 		}
@@ -118,12 +118,6 @@ func (a *authenticator) AuthenticateToServer(_ any, cfg Config, serverHost, kdcA
 		// Successfully acquired one ticket, can proceed with bind
 		break
 	}
-
-	// Note: The actual LDAP GSSAPI bind will be performed by the caller using bindGSSAPI.
-	// This function ensures the Kerberos TGT is acquired and cached, and service tickets
-	// are pre-requested. The bind operation is delegated to the caller to maintain
-	// separation of concerns.
-	return nil
 }
 
 // GetServiceTicket retrieves a Kerberos service ticket for an SPN.
