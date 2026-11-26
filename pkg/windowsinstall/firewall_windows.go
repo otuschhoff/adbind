@@ -223,76 +223,100 @@ func (n *nativeInstall) firewallActions() ([]Action, error) {
 	for _, name := range ordered {
 		before, existed := previous[name]
 		after, needed := desired[name]
-		actions = append(actions, Action{Name: "firewall:" + name, Apply: func(ctx context.Context) (Undo, error) {
-			changed := false
-			undo := func(ctx context.Context) error {
-				if !changed {
-					return nil
-				}
-				if err := ctx.Err(); err != nil {
-					return fmt.Errorf("roll back Windows firewall rule: %w", err)
-				}
-				return withFirewall(func(rules *ole.IDispatch) error {
-					item, found, err := firewallItem(rules, name)
-					if err != nil {
-						return err
-					}
-					if found {
-						check := checkFirewallRule(item, after)
-						if check != nil && existed && checkFirewallRule(item, before) == nil {
-							item.Release()
-							return nil
-						}
-						item.Release()
-						if check != nil {
-							return check
-						}
-						if err := removeFirewallRule(rules, name); err != nil {
-							return err
-						}
-					}
-					if existed {
-						return addFirewallRule(rules, before)
-					}
-					return nil
-				})
-			}
-			if err := ctx.Err(); err != nil {
-				return undo, fmt.Errorf("apply Windows firewall rule: %w", err)
-			}
-			err := withFirewall(func(rules *ole.IDispatch) error {
-				item, found, err := firewallItem(rules, name)
-				if err != nil {
-					return err
-				}
-				if found {
-					defer item.Release()
-					if !existed {
-						return errors.New("refusing an unrelated firewall rule collision")
-					}
-					if err := checkFirewallRule(item, before); err != nil {
-						return err
-					}
-				} else if existed {
-					return errors.New("owned firewall rule is missing; refusing implicit repair")
-				}
-				if found && needed && before == after {
-					return nil
-				}
-				changed = true
-				if found {
-					if err := removeFirewallRule(rules, name); err != nil {
-						return err
-					}
-				}
-				if needed {
-					return addFirewallRule(rules, after)
-				}
-				return nil
-			})
-			return undo, err
-		}})
+		change := firewallChange{name: name, before: before, after: after, existed: existed, needed: needed}
+		actions = append(actions, Action{Name: "firewall:" + name, Apply: change.apply})
 	}
 	n.next.Firewall = desired
 	return actions, nil
+}
+
+type firewallChange struct {
+	name          string
+	before, after firewallRule
+	existed       bool
+	needed        bool
+}
+
+func (c firewallChange) apply(ctx context.Context) (Undo, error) {
+	changed := false
+	undo := func(ctx context.Context) error {
+		if !changed {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("roll back Windows firewall rule: %w", err)
+		}
+		return withFirewall(c.restore)
+	}
+	if err := ctx.Err(); err != nil {
+		return undo, fmt.Errorf("apply Windows firewall rule: %w", err)
+	}
+	err := withFirewall(func(rules *ole.IDispatch) error {
+		return c.replace(rules, &changed)
+	})
+	return undo, err
+}
+
+func (c firewallChange) replace(rules *ole.IDispatch, changed *bool) error {
+	item, found, err := firewallItem(rules, c.name)
+	if err != nil {
+		return err
+	}
+	if found {
+		defer item.Release()
+	}
+	if err := c.verifyCurrent(item, found); err != nil {
+		return err
+	}
+	if found && c.needed && c.before == c.after {
+		return nil
+	}
+	*changed = true
+	if found {
+		if err := removeFirewallRule(rules, c.name); err != nil {
+			return err
+		}
+	}
+	if c.needed {
+		return addFirewallRule(rules, c.after)
+	}
+	return nil
+}
+
+func (c firewallChange) verifyCurrent(item *ole.IDispatch, found bool) error {
+	switch {
+	case found && !c.existed:
+		return errors.New("refusing an unrelated firewall rule collision")
+	case !found && c.existed:
+		return errors.New("owned firewall rule is missing; refusing implicit repair")
+	case found:
+		return checkFirewallRule(item, c.before)
+	default:
+		return nil
+	}
+}
+
+func (c firewallChange) restore(rules *ole.IDispatch) error {
+	item, found, err := firewallItem(rules, c.name)
+	if err != nil {
+		return err
+	}
+	if found {
+		check := checkFirewallRule(item, c.after)
+		alreadyRestored := check != nil && c.existed && checkFirewallRule(item, c.before) == nil
+		item.Release()
+		if alreadyRestored {
+			return nil
+		}
+		if check != nil {
+			return check
+		}
+		if err := removeFirewallRule(rules, c.name); err != nil {
+			return err
+		}
+	}
+	if c.existed {
+		return addFirewallRule(rules, c.before)
+	}
+	return nil
 }

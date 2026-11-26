@@ -114,25 +114,44 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 	if !expected.EqualFold(actual) {
 		return nil, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
 	}
+	sids, err := decodeNativeUserToken(token, sid)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("resolve native membership SID: %w", err)
+	}
+	return sids, nil
+}
+
+func nativeTokenPrimarySID(token *ldap.Entry, sid string) (string, error) {
 	if rangeErr := ldapattr.RejectRangedAttributes(token, "tokenGroups", "primaryGroupID"); rangeErr != nil {
-		return nil, fmt.Errorf("check membership token completeness: %w", rangeErr)
+		return "", fmt.Errorf("check membership token completeness: %w", rangeErr)
 	}
 	primary, err := ldapattr.SingleAttribute(token, "primaryGroupID")
 	if err != nil {
-		return nil, fmt.Errorf("read primary group from user token: %w", err)
+		return "", fmt.Errorf("read primary group from user token: %w", err)
 	}
 	for _, ch := range primary {
 		if ch < '0' || ch > '9' {
-			return nil, &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
+			return "", &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
 		}
 	}
 	rid, err := strconv.ParseUint(primary, 10, 32)
 	if err != nil || rid == 0 {
-		return nil, &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
+		return "", &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
 	}
 	primarySID, err := ldapattr.CanonicalSID(sid[:strings.LastIndexByte(sid, '-')+1] + strconv.FormatUint(rid, 10))
 	if err != nil || primarySID == sid {
-		return nil, &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
+		return "", &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
+	}
+	return primarySID, nil
+}
+
+func decodeNativeUserToken(token *ldap.Entry, sid string) ([]string, error) {
+	primarySID, err := nativeTokenPrimarySID(token, sid)
+	if err != nil {
+		return nil, err
 	}
 	// A missing computed attribute can indicate unavailable GC expansion. It is
 	// not proof that the user has no supplementary memberships.
@@ -164,9 +183,6 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 			seen[canonical] = true
 			sids = append(sids, canonical)
 		}
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("resolve native membership SID: %w", err)
 	}
 	return sids, nil
 }

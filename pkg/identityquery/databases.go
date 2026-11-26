@@ -262,28 +262,12 @@ func (s *Service) EnumerateDatabase(ctx context.Context, kind DatabaseKind, enco
 	if err != nil {
 		return nil, err
 	}
-	if kind > NetworksDatabase || kind == ServicesDatabase && encoder.Service == nil ||
-		kind == HostsDatabase && encoder.Host == nil || kind == NetworksDatabase && encoder.Network == nil {
+	if !validDatabaseEncoder(kind, encoder) {
 		return nil, failure(InvalidRequest, nssdb.ErrInvalid)
 	}
-	var checks []func(context.Context) error
-	for _, index := range indexes {
-		scope := s.scopes[index]
-		if kind == ServicesDatabase && scope.Services == nil || kind == HostsDatabase && scope.Hosts == nil || kind == NetworksDatabase && scope.Networks == nil {
-			return nil, failure(Unsupported, errors.New("database provider not configured for every requested domain"))
-		}
-		checkpoint := s.scopes[index].DatabaseCheckpoint
-		if checkpoint == nil {
-			return nil, failure(Unsupported, errors.New("directory database checkpoint unavailable"))
-		}
-		check, err := checkpoint(ctx)
-		if err != nil {
-			return nil, databaseFailure(err)
-		}
-		if check == nil {
-			return nil, failure(Unavailable, errors.New("directory database checkpoint missing"))
-		}
-		checks = append(checks, check)
+	checks, err := s.databaseCheckpoints(ctx, indexes, kind)
+	if err != nil {
+		return nil, err
 	}
 	var records []EnumerationRecord
 	size := 0
@@ -299,48 +283,8 @@ func (s *Service) EnumerateDatabase(ctx context.Context, kind DatabaseKind, enco
 		records = append(records, EnumerationRecord{Data: bytes.Clone(data)})
 		return nil
 	}
-	switch kind {
-	case ServicesDatabase:
-		if encoder.Service == nil {
-			return nil, failure(InvalidRequest, nssdb.ErrInvalid)
-		}
-		entries, err := databaseRecords(ctx, s, indexes, serviceProvider, nssdb.ValidateServices)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if err := add(encoder.Service(entry)); err != nil {
-				return nil, err
-			}
-		}
-	case HostsDatabase:
-		if encoder.Host == nil {
-			return nil, failure(InvalidRequest, nssdb.ErrInvalid)
-		}
-		entries, err := databaseRecords(ctx, s, indexes, hostProvider, nssdb.ValidateHosts)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if err := add(encoder.Host(entry)); err != nil {
-				return nil, err
-			}
-		}
-	case NetworksDatabase:
-		if encoder.Network == nil {
-			return nil, failure(InvalidRequest, nssdb.ErrInvalid)
-		}
-		entries, err := databaseRecords(ctx, s, indexes, networkProvider, nssdb.ValidateNetworks)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if err := add(encoder.Network(entry)); err != nil {
-				return nil, err
-			}
-		}
-	default:
-		return nil, failure(InvalidRequest, nssdb.ErrInvalid)
+	if err := s.encodeDatabaseRecords(ctx, indexes, kind, encoder, add); err != nil {
+		return nil, err
 	}
 	for _, check := range checks {
 		if err := check(ctx); err != nil {
@@ -361,4 +305,80 @@ func (s *Service) EnumerateDatabase(ctx context.Context, kind DatabaseKind, enco
 	e.stop = context.AfterFunc(s.lifetime, e.Close)
 	e.mu.Unlock()
 	return e, nil
+}
+
+func validDatabaseEncoder(kind DatabaseKind, encoder DatabaseEncoder) bool {
+	switch kind {
+	case ServicesDatabase:
+		return encoder.Service != nil
+	case HostsDatabase:
+		return encoder.Host != nil
+	case NetworksDatabase:
+		return encoder.Network != nil
+	default:
+		return false
+	}
+}
+
+func (s *Service) databaseCheckpoints(ctx context.Context, indexes []int, kind DatabaseKind) ([]func(context.Context) error, error) {
+	var checks []func(context.Context) error
+	for _, index := range indexes {
+		scope := s.scopes[index]
+		if kind == ServicesDatabase && scope.Services == nil || kind == HostsDatabase && scope.Hosts == nil || kind == NetworksDatabase && scope.Networks == nil {
+			return nil, failure(Unsupported, errors.New("database provider not configured for every requested domain"))
+		}
+		checkpoint := s.scopes[index].DatabaseCheckpoint
+		if checkpoint == nil {
+			return nil, failure(Unsupported, errors.New("directory database checkpoint unavailable"))
+		}
+		check, err := checkpoint(ctx)
+		if err != nil {
+			return nil, databaseFailure(err)
+		}
+		if check == nil {
+			return nil, failure(Unavailable, errors.New("directory database checkpoint missing"))
+		}
+		checks = append(checks, check)
+	}
+	return checks, nil
+}
+
+func (s *Service) encodeDatabaseRecords(
+	ctx context.Context,
+	indexes []int,
+	kind DatabaseKind,
+	encoder DatabaseEncoder,
+	add func([]byte, error) error,
+) error {
+	switch kind {
+	case ServicesDatabase:
+		entries, err := databaseRecords(ctx, s, indexes, serviceProvider, nssdb.ValidateServices)
+		if err != nil {
+			return err
+		}
+		return encodeDatabaseEntries(entries, encoder.Service, add)
+	case HostsDatabase:
+		entries, err := databaseRecords(ctx, s, indexes, hostProvider, nssdb.ValidateHosts)
+		if err != nil {
+			return err
+		}
+		return encodeDatabaseEntries(entries, encoder.Host, add)
+	case NetworksDatabase:
+		entries, err := databaseRecords(ctx, s, indexes, networkProvider, nssdb.ValidateNetworks)
+		if err != nil {
+			return err
+		}
+		return encodeDatabaseEntries(entries, encoder.Network, add)
+	default:
+		return failure(InvalidRequest, nssdb.ErrInvalid)
+	}
+}
+
+func encodeDatabaseEntries[T any](entries []T, encode func(T) ([]byte, error), add func([]byte, error) error) error {
+	for _, entry := range entries {
+		if err := add(encode(entry)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -399,19 +399,79 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 	if compileErr != nil {
 		return nil, compileErr
 	}
+	names, dns, master, err := indexCompilerMaps(snapshot, c.policy.MasterMap)
+	if err != nil {
+		return nil, err
+	}
+	mountRecords, err := parseCompilerMaps(ctx, snapshot, master)
+	if err != nil {
+		return nil, err
+	}
+	result := &Compilation{SnapshotHash: snapshot.Hash, SourceHash: snapshot.SourceHash}
+	referenced := map[int]bool{master: true}
+	if err := c.expandMasterMap(ctx, snapshot, names, dns, master, mountRecords, referenced, result); err != nil {
+		return nil, err
+	}
+	if err := c.checkUnreferencedMaps(ctx, snapshot, referenced, mountRecords, result); err != nil {
+		return nil, err
+	}
+	if err := hashCompiledMounts(ctx, result); err != nil {
+		return nil, err
+	}
+	result.compiler = c
+	result.seal, compileErr = compilationSeal(ctx, result)
+	if compileErr != nil {
+		return nil, compileErr
+	}
+	return result, nil
+}
+
+func (c *Compiler) expandMasterMap(ctx context.Context, snapshot *Snapshot, names, dns map[string]int, master int, mountRecords map[string]*MountRecord, referenced map[int]bool, result *Compilation) error {
+	bytes := 0
+	for _, entry := range snapshot.Maps[master].Entries {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("compile master map entries: %w", err)
+		}
+		record, index, err := c.compileMasterEntry(ctx, entry, snapshot, names, dns, master)
+		if err != nil {
+			return err
+		}
+		referenced[index] = true
+		for _, child := range snapshot.Maps[index].Entries {
+			mount, err := c.compileReferencedMount(ctx, entry, child, mountRecords[child.DN], record)
+			if err != nil {
+				return err
+			}
+			mount.Source = Provenance{snapshot.Maps[index].DN, child.DN, child.Key}
+			mount.MasterSource = Provenance{snapshot.Maps[master].DN, entry.DN, entry.Key}
+			bytes += compiledMountBytes(mount)
+			if len(result.Mounts) == MaxMountPairs || bytes > MaxSnapshotBytes {
+				return sourceFailure(child.DN, ErrLimit)
+			}
+			result.Mounts = append(result.Mounts, mount)
+		}
+	}
+	return nil
+}
+
+func indexCompilerMaps(snapshot *Snapshot, masterName string) (map[string]int, map[string]int, int, error) {
 	names, dns := make(map[string]int), make(map[string]int)
 	master := -1
 	for i, m := range snapshot.Maps {
 		names[m.Name] = i
 		dn, err := ldap.ParseDN(m.DN)
 		if err != nil || dn == nil {
-			return nil, sourceFailure(m.DN, ErrSchema)
+			return nil, nil, 0, sourceFailure(m.DN, ErrSchema)
 		}
 		dns[ldapcache.CanonicalDNKey(dn)] = i
-		if m.Name == c.policy.MasterMap {
+		if m.Name == masterName {
 			master = i
 		}
 	}
+	return names, dns, master, nil
+}
+
+func parseCompilerMaps(ctx context.Context, snapshot *Snapshot, master int) (map[string]*MountRecord, error) {
 	mountRecords := make(map[string]*MountRecord)
 	parserBytes := 0
 	for i, m := range snapshot.Maps {
@@ -419,131 +479,137 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 			continue
 		}
 		for _, entry := range m.Entries {
-			if err := ctx.Err(); err != nil {
-				return nil, fmt.Errorf("validate automount map entries: %w", err)
-			}
-			if err := validateKey(entry.DN, entry.Key, strings.HasPrefix(entry.Key, "/")); err != nil {
-				return nil, err
-			}
-			record, err := ParseMount(entry.DN, entry.Information)
+			record, err := parseCompilerEntry(ctx, entry)
 			if err != nil {
 				return nil, err
 			}
 			parserBytes += len(entry.DN) + len(record.Location.Text) + len(record.Location.Raw) + len(record.Location.Escaped) + len(record.Location.Quotes) + 128
-			for _, option := range record.Options {
-				parserBytes += len(option.Name) + len(option.Value) + 64
-			}
+			parserBytes += optionBytes(record.Options)
 			if parserBytes > MaxSnapshotBytes {
 				return nil, sourceFailure(entry.DN, ErrLimit)
 			}
 			mountRecords[entry.DN] = record
 		}
 	}
-	result := &Compilation{SnapshotHash: snapshot.Hash, SourceHash: snapshot.SourceHash}
-	referenced := map[int]bool{master: true}
-	bytes := 0
-	for _, entry := range snapshot.Maps[master].Entries {
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("compile master map entries: %w", err)
+	return mountRecords, nil
+}
+
+func parseCompilerEntry(ctx context.Context, entry Entry) (*MountRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("validate automount map entries: %w", err)
+	}
+	if err := validateKey(entry.DN, entry.Key, strings.HasPrefix(entry.Key, "/")); err != nil {
+		return nil, err
+	}
+	return ParseMount(entry.DN, entry.Information)
+}
+
+func (c *Compiler) compileMasterEntry(ctx context.Context, entry Entry, snapshot *Snapshot, names, dns map[string]int, master int) (*MasterRecord, int, error) {
+	if entry.Key != "/-" {
+		if err := validateKey(entry.DN, entry.Key, true); err != nil {
+			return nil, 0, err
 		}
-		if entry.Key != "/-" {
-			if err := validateKey(entry.DN, entry.Key, true); err != nil {
-				return nil, err
-			}
-			if err := c.masterBase(entry.DN, entry.Key); err != nil {
-				return nil, err
-			}
-		}
-		record, err := ParseMaster(entry.DN, entry.Information)
-		if err != nil {
-			return nil, err
-		}
-		index, err := resolveReference(entry.DN, record.Reference, names, dns, master)
-		if err != nil {
-			return nil, err
-		}
-		if len(snapshot.Maps[index].Entries) == 0 {
-			if _, _, err := c.effectiveOptions(ctx, entry.DN, record.Options); err != nil {
-				return nil, err
-			}
-		}
-		referenced[index] = true
-		for _, child := range snapshot.Maps[index].Entries {
-			if err := ctx.Err(); err != nil {
-				return nil, fmt.Errorf("compile referenced map entries: %w", err)
-			}
-			direct := entry.Key == "/-"
-			if err := validateKey(child.DN, child.Key, direct); err != nil {
-				return nil, err
-			}
-			mount, err := c.mount(ctx, child, mountRecords[child.DN], record.Options)
-			if err != nil {
-				return nil, err
-			}
-			mount.Where = child.Key
-			if !direct {
-				mount.Where = entry.Key + "/" + child.Key
-			}
-			if err := c.target(child.DN, mount.Where); err != nil {
-				return nil, err
-			}
-			if record.IdleTimeout != nil {
-				mount.IdleTimeout = *record.IdleTimeout
-			}
-			mount.Source = Provenance{snapshot.Maps[index].DN, child.DN, child.Key}
-			mount.MasterSource = Provenance{snapshot.Maps[master].DN, entry.DN, entry.Key}
-			bytes += len(mount.Where) + len(mount.What) + len(child.DN) + len(entry.DN) + len(mount.Source.MapDN) + len(mount.MasterSource.MapDN) + len(child.Key) + len(entry.Key) + 256
-			for _, option := range mount.Options {
-				bytes += len(option.Name) + len(option.Value) + 64
-			}
-			if len(result.Mounts) == MaxMountPairs || bytes > MaxSnapshotBytes {
-				return nil, sourceFailure(child.DN, ErrLimit)
-			}
-			result.Mounts = append(result.Mounts, mount)
+		if err := c.masterBase(entry.DN, entry.Key); err != nil {
+			return nil, 0, err
 		}
 	}
+	record, err := ParseMaster(entry.DN, entry.Information)
+	if err != nil {
+		return nil, 0, err
+	}
+	index, err := resolveReference(entry.DN, record.Reference, names, dns, master)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(snapshot.Maps[index].Entries) == 0 {
+		if _, _, err := c.effectiveOptions(ctx, entry.DN, record.Options); err != nil {
+			return nil, 0, err
+		}
+	}
+	return record, index, nil
+}
+
+func (c *Compiler) compileReferencedMount(ctx context.Context, entry, child Entry, childRecord *MountRecord, record *MasterRecord) (Mount, error) {
+	if err := ctx.Err(); err != nil {
+		return Mount{}, fmt.Errorf("compile referenced map entries: %w", err)
+	}
+	direct := entry.Key == "/-"
+	if err := validateKey(child.DN, child.Key, direct); err != nil {
+		return Mount{}, err
+	}
+	mount, err := c.mount(ctx, child, childRecord, record.Options)
+	if err != nil {
+		return Mount{}, err
+	}
+	mount.Where = child.Key
+	if !direct {
+		mount.Where = entry.Key + "/" + child.Key
+	}
+	if err := c.target(child.DN, mount.Where); err != nil {
+		return Mount{}, err
+	}
+	if record.IdleTimeout != nil {
+		mount.IdleTimeout = *record.IdleTimeout
+	}
+	return mount, nil
+}
+
+func compiledMountBytes(mount Mount) int {
+	return len(mount.Where) + len(mount.What) + len(mount.Source.EntryDN) + len(mount.MasterSource.EntryDN) +
+		len(mount.Source.MapDN) + len(mount.MasterSource.MapDN) + len(mount.Source.Key) + len(mount.MasterSource.Key) +
+		256 + optionBytes(mount.Options)
+}
+
+func optionBytes(options []Option) int {
+	var total int
+	for _, option := range options {
+		total += len(option.Name) + len(option.Value) + 64
+	}
+	return total
+}
+
+func (c *Compiler) checkUnreferencedMaps(ctx context.Context, snapshot *Snapshot, referenced map[int]bool, mountRecords map[string]*MountRecord, result *Compilation) error {
 	for i, m := range snapshot.Maps {
 		if referenced[i] {
 			continue
 		}
 		result.Unreferenced = append(result.Unreferenced, m.Name)
 		for _, entry := range m.Entries {
-			if err := ctx.Err(); err != nil {
-				return nil, fmt.Errorf("check automount map entry coverage: %w", err)
-			}
-			if _, err := c.mount(ctx, entry, mountRecords[entry.DN], nil); err != nil {
-				return nil, err
-			}
-			if strings.HasPrefix(entry.Key, "/") {
-				if err := c.target(entry.DN, entry.Key); err != nil {
-					return nil, err
-				}
+			if err := c.checkUnreferencedEntry(ctx, entry, mountRecords[entry.DN]); err != nil {
+				return err
 			}
 		}
 	}
+	return nil
+}
+
+func (c *Compiler) checkUnreferencedEntry(ctx context.Context, entry Entry, record *MountRecord) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("check automount map entry coverage: %w", err)
+	}
+	if _, err := c.mount(ctx, entry, record, nil); err != nil {
+		return err
+	}
+	if strings.HasPrefix(entry.Key, "/") {
+		return c.target(entry.DN, entry.Key)
+	}
+	return nil
+}
+
+func hashCompiledMounts(ctx context.Context, result *Compilation) error {
 	slices.SortFunc(result.Mounts, func(a, b Mount) int { return strings.Compare(a.Where, b.Where) })
 	ancestors := make(map[string]bool)
 	h := sha256.New()
 	writeHash(h, "automount-compiler-v1")
 	for _, mount := range result.Mounts {
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("check compiled mount targets: %w", err)
+			return fmt.Errorf("check compiled mount targets: %w", err)
 		}
 		if ancestors[mount.Where] {
-			return nil, parseError(mount.Source.EntryDN, ErrConflict, "duplicate target", 0)
+			return parseError(mount.Source.EntryDN, ErrConflict, "duplicate target", 0)
 		}
-		for parent := mount.Where; ; {
-			end := strings.LastIndexByte(parent, '/')
-			if end <= 0 {
-				break
-			}
-			parent = parent[:end]
-			if err := ctx.Err(); err != nil {
-				return nil, fmt.Errorf("check compiled mount ancestors: %w", err)
-			}
-			if ancestors[parent] {
-				return nil, parseError(mount.Source.EntryDN, ErrConflict, "nested automount target", 0)
-			}
+		if err := checkCompiledAncestors(ctx, mount, ancestors); err != nil {
+			return err
 		}
 		ancestors[mount.Where] = true
 		writeHash(h, mount.Where, mount.What, mount.Type, strconv.FormatInt(int64(mount.IdleTimeout), 10), strconv.FormatInt(int64(mount.MountTimeout), 10), strconv.Itoa(len(mount.Options)))
@@ -552,15 +618,26 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("finish automount compilation: %w", err)
+		return fmt.Errorf("finish automount compilation: %w", err)
 	}
 	copy(result.Hash[:], h.Sum(nil))
-	result.compiler = c
-	result.seal, compileErr = compilationSeal(ctx, result)
-	if compileErr != nil {
-		return nil, compileErr
+	return nil
+}
+
+func checkCompiledAncestors(ctx context.Context, mount Mount, ancestors map[string]bool) error {
+	for parent := mount.Where; ; {
+		end := strings.LastIndexByte(parent, '/')
+		if end <= 0 {
+			return nil
+		}
+		parent = parent[:end]
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("check compiled mount ancestors: %w", err)
+		}
+		if ancestors[parent] {
+			return parseError(mount.Source.EntryDN, ErrConflict, "nested automount target", 0)
+		}
 	}
-	return result, nil
 }
 
 func (c *Compiler) validatedSnapshot(ctx context.Context, snapshot *Snapshot) (*Snapshot, error) {

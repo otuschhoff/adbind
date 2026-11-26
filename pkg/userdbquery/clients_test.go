@@ -116,7 +116,7 @@ func userdbClientReadJSON(t *testing.T, path string, value any) {
 	}
 }
 
-func userdbClientHash(t *testing.T, path, expected string, elf int) {
+func userdbClientHash(t *testing.T, path, expected string, elf int) []byte {
 	t.Helper()
 	data, err := readFixtureFile(t, path)
 	if err != nil {
@@ -129,6 +129,7 @@ func userdbClientHash(t *testing.T, path, expected string, elf int) {
 	if elf != 0 && (len(data) < 5 || string(data[:4]) != "\x7fELF" || int(data[4]) != elf) {
 		t.Fatalf("incorrect original userdb client ABI: %s", path)
 	}
+	return data
 }
 
 func TestUserDBOriginalClientReceipts(t *testing.T) {
@@ -243,10 +244,9 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 			userdbClientHash(t, filepath.Join(root, pkg.File), pkg.SHA256, 0)
 		}
 		proof := filepath.Join(root, unavailable.BuildProof.Path)
-		userdbClientHash(t, proof, unavailable.BuildProof.SHA256, 0)
-		data, readErr := os.ReadFile(proof)
-		if readErr != nil || !bytes.Contains(data, []byte("-Duserdb=false")) {
-			t.Fatal("missing actual vendor userdb-disable proof", unavailable.ID, readErr)
+		data := userdbClientHash(t, proof, unavailable.BuildProof.SHA256, 0)
+		if !bytes.Contains(data, []byte("-Duserdb=false")) {
+			t.Fatal("missing actual vendor userdb-disable proof", unavailable.ID)
 		}
 	}
 	var sources userdbSourceReceipt
@@ -254,11 +254,7 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 	for _, source := range sources.Sources {
 		for _, file := range source.Files {
 			sourcePath := filepath.Join(inventory.EvidenceDirectory, "source-"+source.Version, file.Path)
-			userdbClientHash(t, sourcePath, file.SHA256, 0)
-			data, readErr := os.ReadFile(sourcePath)
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
+			data := userdbClientHash(t, sourcePath, file.SHA256, 0)
 			blob := sha1.Sum(append(fmt.Appendf(nil, "blob %d\x00", len(data)), data...))
 			if hex.EncodeToString(blob[:]) != file.GitBlobSHA1 {
 				t.Fatal("upstream git-tree/blob receipt mismatch", file.Path)
@@ -271,7 +267,7 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 		results = filepath.Join(results, "race")
 	}
 	build := filepath.Join(results, "build")
-	if mkdirErr := os.MkdirAll(build, 0o755); mkdirErr != nil {
+	if mkdirErr := os.MkdirAll(build, 0o700); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
 	outputRoot, openErr := os.OpenRoot(results)

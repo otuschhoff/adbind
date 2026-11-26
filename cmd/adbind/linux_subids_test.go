@@ -93,18 +93,12 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 					t.Fatal("inaccurate subID capabilities", endpoint)
 				}
 			}
-			conn, err := net.DialTimeout("unix", socket, time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
+			conn := dialSubIDNSS(t, socket)
 			defer func() {
 				if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
 					t.Errorf("close connection: %v", closeErr)
 				}
 			}()
-			if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); connSetDeadlineErr != nil {
-				t.Fatal(connSetDeadlineErr)
-			}
 			frame, err := protocol.MarshalSSSDResponse(0x130, 0, []byte("alice\x00"))
 			if err != nil {
 				t.Fatal(err)
@@ -120,21 +114,7 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 				if binary.LittleEndian.Uint32(header[8:]) != 95 || binary.LittleEndian.Uint32(header[:]) != 16 || calls.Load() != 0 || backend.Calls.Load() != 0 {
 					t.Fatal("disabled subID performed work or became absence", header, calls.Load())
 				}
-				if connCloseErr := conn.Close(); connCloseErr != nil {
-					t.Fatal(connCloseErr)
-				}
-				conn, err = net.DialTimeout("unix", socket, time.Second)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() {
-					if closeErr := conn.Close(); closeErr != nil {
-						t.Errorf("close connection: %v", closeErr)
-					}
-				}()
-				if connSetDeadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); connSetDeadlineErr != nil {
-					t.Fatal(connSetDeadlineErr)
-				}
+				conn = reconnectSubIDNSS(t, conn, socket)
 			} else {
 				var body [24]byte
 				if _, readFullErr := io.ReadFull(conn, body[:]); readFullErr != nil || binary.LittleEndian.Uint32(header[8:]) != 0 ||
@@ -142,6 +122,7 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 					t.Fatal("public NSS subordinate IDs failed", header, body, readFullErr, calls.Load())
 				}
 			}
+
 			frame, err = protocol.MarshalSSSDResponse(0x116, 0, append([]byte(base64.StdEncoding.EncodeToString(der)), 0))
 			if err != nil {
 				t.Fatal(err)
@@ -191,4 +172,27 @@ func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testi
 			}
 		})
 	}
+}
+
+func dialSubIDNSS(t *testing.T, socket string) net.Conn {
+	t.Helper()
+	conn, err := net.DialTimeout("unix", socket, time.Second)
+	if err != nil {
+		t.Fatalf("dial NSS fixture: %v", err)
+	}
+	if deadlineErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); deadlineErr != nil {
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Errorf("close NSS fixture after deadline setup failed: %v", closeErr)
+		}
+		t.Fatalf("set NSS fixture deadline: %v", deadlineErr)
+	}
+	return conn
+}
+
+func reconnectSubIDNSS(t *testing.T, conn net.Conn, socket string) net.Conn {
+	t.Helper()
+	if err := conn.Close(); err != nil {
+		t.Fatalf("close NSS fixture before reconnecting: %v", err)
+	}
+	return dialSubIDNSS(t, socket)
 }

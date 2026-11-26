@@ -79,43 +79,47 @@ func newTestHandlerWithLDAP(t *testing.T, netbiosDomain, dnsDomain string, ldapC
 	}
 
 	if ldapClient != nil {
-		if users, err := ldapClient.ListUsers(); err == nil {
-			for _, user := range users {
-				if user == nil {
-					continue
-				}
-				domainObj.UpsertObjectRecord(user.DN, map[string][]string{
-					"objectClass":       {"top", "person", "user"},
-					"sAMAccountName":    {user.Username},
-					"objectSid":         {user.SID},
-					"uidNumber":         {fmt.Sprintf("%d", user.UID)},
-					"gidNumber":         {fmt.Sprintf("%d", user.GID)},
-					"displayName":       {user.Gecos},
-					"cn":                {user.Gecos},
-					"unixHomeDirectory": {user.HomeDirectory},
-					"loginShell":        {user.Shell},
-				})
-			}
-		}
-		if groups, err := ldapClient.ListGroups(); err == nil {
-			for _, group := range groups {
-				if group == nil {
-					continue
-				}
-				domainObj.UpsertObjectRecord(group.DN, map[string][]string{
-					"objectClass":    {"top", "group"},
-					"sAMAccountName": {group.Name},
-					"objectSid":      {group.SID},
-					"gidNumber":      {fmt.Sprintf("%d", group.GID)},
-					"member":         group.Members,
-				})
-			}
-		}
+		populateTestHandlerDirectory(domainObj, ldapClient)
 	}
 
 	handler := NewHandlerWithLDAP(nil, ldapClient, netbiosDomain, dnsDomain, testProtocolVersion, cfg)
 	handler.SetDomainObject(domainObj)
 	return handler
+}
+
+func populateTestHandlerDirectory(domainObj *dom.Domain, ldapClient ldap.Client) {
+	if users, err := ldapClient.ListUsers(); err == nil {
+		for _, user := range users {
+			if user == nil {
+				continue
+			}
+			domainObj.UpsertObjectRecord(user.DN, map[string][]string{
+				"objectClass":       {"top", "person", "user"},
+				"sAMAccountName":    {user.Username},
+				"objectSid":         {user.SID},
+				"uidNumber":         {fmt.Sprintf("%d", user.UID)},
+				"gidNumber":         {fmt.Sprintf("%d", user.GID)},
+				"displayName":       {user.Gecos},
+				"cn":                {user.Gecos},
+				"unixHomeDirectory": {user.HomeDirectory},
+				"loginShell":        {user.Shell},
+			})
+		}
+	}
+	if groups, err := ldapClient.ListGroups(); err == nil {
+		for _, group := range groups {
+			if group == nil {
+				continue
+			}
+			domainObj.UpsertObjectRecord(group.DN, map[string][]string{
+				"objectClass":    {"top", "group"},
+				"sAMAccountName": {group.Name},
+				"objectSid":      {group.SID},
+				"gidNumber":      {fmt.Sprintf("%d", group.GID)},
+				"member":         group.Members,
+			})
+		}
+	}
 }
 
 func newMockLDAPClient(user *ldap.UserInfo, group *ldap.GroupInfo) *testutil.MockLDAPClient {

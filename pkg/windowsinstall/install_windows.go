@@ -104,12 +104,8 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	for _, path := range []string{opts.Config, opts.Binary, opts.Keytab} {
-		if path != "" {
-			if pathErr := windowsplatform.ValidateLocalPath(path); pathErr != nil {
-				return Result{}, fmt.Errorf("validate installation path: %w", pathErr)
-			}
-		}
+	if pathErr := validateInstallInputs(opts); pathErr != nil {
+		return Result{}, pathErr
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -127,26 +123,8 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 		return Result{}, fmt.Errorf("read installation host name: %w", err)
 	}
 	read := func(path string, limit int64) ([]byte, error) {
-		clean := filepath.Clean(path)
-		managedPrivate := strings.EqualFold(clean, paths.Keytab) ||
-			strings.EqualFold(clean, filepath.Join(filepath.Dir(paths.Keytab), "ldap-server.key")) ||
-			strings.EqualFold(clean, filepath.Join(filepath.Dir(paths.Keytab), "syslog-client.key"))
-		if managedPrivate {
-			dir, _, openDirectoryErr := windowsplatform.OpenManagedDirectory(filepath.Dir(path), sid, false, false)
-			if openDirectoryErr != nil {
-				return nil, fmt.Errorf("open managed input directory: %w", openDirectoryErr)
-			}
-			file, openErr := dir.OpenFile(filepath.Base(path), false, false)
-			if openErr != nil {
-				return nil, errors.Join(openErr, dir.Close())
-			}
-			body, readErr := io.ReadAll(io.LimitReader(file, limit+1))
-			readCloseErr := errors.Join(readErr, file.Close(), dir.Close())
-			if readCloseErr != nil || int64(len(body)) > limit {
-				clear(body)
-				return nil, errors.Join(errors.New("managed keytab exceeds its read bound or cannot be read"), readCloseErr)
-			}
-			return body, nil
+		if isManagedPrivateInput(path, paths.Keytab) {
+			return readManagedInstallInput(path, sid, limit)
 		}
 		return netutil.ReadPrivateFile(path, limit)
 	}
@@ -169,54 +147,111 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 		},
 	}
 	defer func() {
-		for _, body := range n.backups {
-			clear(body)
-		}
-		for _, directory := range n.directories {
-			err = errors.Join(err, directory.Close())
-		}
-		if n.service != nil {
-			err = errors.Join(err, n.service.Close())
-		}
+		err = n.close(err)
 	}()
-	if inspectErr := n.inspect(ctx); inspectErr != nil {
-		return Result{}, inspectErr
-	}
-	if n.prior != nil && len(n.prior.Firewall) != 0 {
-		plan.Firewall = true
-	}
-	if eventLogErr := logging.ValidateEventLogMessageFile(opts.Binary); eventLogErr != nil {
-		return Result{}, fmt.Errorf("validate installer binary as event log message file: %w", eventLogErr)
-	}
-	if certificateErr := n.certificate(shortName); certificateErr != nil {
-		return Result{}, certificateErr
-	}
-	input, err := plan.configInput()
+	firewallActions, err := n.prepareActions(ctx, opts.Binary, shortName)
 	if err != nil {
 		return Result{}, err
-	}
-	plan.files = append(plan.files, input)
-	plan.Settings, err = plan.config.EffectiveWindowsSettings()
-	if err != nil {
-		return Result{}, fmt.Errorf("resolve effective Windows installation settings: %w", err)
-	}
-	for _, file := range plan.files {
-		n.next.Files[file.path] = digest(file.body)
-	}
-	var firewallActions []Action
-	if plan.Firewall {
-		firewallActions, err = n.firewallActions()
-		if err == nil {
-			err = n.inspectFirewall()
-		}
-		if err != nil {
-			return Result{}, err
-		}
 	}
 	if opts.DryRun {
 		return Result{SchemaVersion: 1, DryRun: true, Plan: plan}, nil
 	}
-	tx := Transaction{Verify: n.verifyCommitted, AfterMutation: after}
+	tx := n.transaction(paths, firewallActions)
+	if err := tx.Run(ctx); err != nil {
+		return Result{}, err
+	}
+	return Result{SchemaVersion: 1, Status: &n.finalStatus}, nil
+}
+
+func validateInstallInputs(opts Options) error {
+	for _, path := range []string{opts.Config, opts.Binary, opts.Keytab} {
+		if path == "" {
+			continue
+		}
+		if err := windowsplatform.ValidateLocalPath(path); err != nil {
+			return fmt.Errorf("validate installation path: %w", err)
+		}
+	}
+	return nil
+}
+
+func isManagedPrivateInput(path, keytab string) bool {
+	clean := filepath.Clean(path)
+	return strings.EqualFold(clean, keytab) ||
+		strings.EqualFold(clean, filepath.Join(filepath.Dir(keytab), "ldap-server.key")) ||
+		strings.EqualFold(clean, filepath.Join(filepath.Dir(keytab), "syslog-client.key"))
+}
+
+func readManagedInstallInput(path, sid string, limit int64) ([]byte, error) {
+	dir, _, err := windowsplatform.OpenManagedDirectory(filepath.Dir(path), sid, false, false)
+	if err != nil {
+		return nil, fmt.Errorf("open managed input directory: %w", err)
+	}
+	file, err := dir.OpenFile(filepath.Base(path), false, false)
+	if err != nil {
+		return nil, errors.Join(err, dir.Close())
+	}
+	body, readErr := io.ReadAll(io.LimitReader(file, limit+1))
+	readCloseErr := errors.Join(readErr, file.Close(), dir.Close())
+	if readCloseErr != nil || int64(len(body)) > limit {
+		clear(body)
+		return nil, errors.Join(errors.New("managed keytab exceeds its read bound or cannot be read"), readCloseErr)
+	}
+	return body, nil
+}
+
+func (n *nativeInstall) close(err error) error {
+	for _, body := range n.backups {
+		clear(body)
+	}
+	for _, directory := range n.directories {
+		err = errors.Join(err, directory.Close())
+	}
+	if n.service != nil {
+		err = errors.Join(err, n.service.Close())
+	}
+	return err
+}
+
+func (n *nativeInstall) prepareActions(ctx context.Context, binary, shortName string) ([]Action, error) {
+	if err := n.inspect(ctx); err != nil {
+		return nil, err
+	}
+	plan := n.plan
+	if n.prior != nil && len(n.prior.Firewall) != 0 {
+		plan.Firewall = true
+	}
+	if eventLogErr := logging.ValidateEventLogMessageFile(binary); eventLogErr != nil {
+		return nil, fmt.Errorf("validate installer binary as event log message file: %w", eventLogErr)
+	}
+	if certificateErr := n.certificate(shortName); certificateErr != nil {
+		return nil, certificateErr
+	}
+	input, err := plan.configInput()
+	if err != nil {
+		return nil, err
+	}
+	plan.files = append(plan.files, input)
+	plan.Settings, err = plan.config.EffectiveWindowsSettings()
+	if err != nil {
+		return nil, fmt.Errorf("resolve effective Windows installation settings: %w", err)
+	}
+	for _, file := range plan.files {
+		n.next.Files[file.path] = digest(file.body)
+	}
+	if !plan.Firewall {
+		return nil, nil
+	}
+	firewallActions, err := n.firewallActions()
+	if err != nil {
+		return nil, err
+	}
+	return firewallActions, n.inspectFirewall()
+}
+
+func (n *nativeInstall) transaction(paths windowsplatform.Paths, firewallActions []Action) Transaction {
+	plan := n.plan
+	tx := Transaction{Verify: n.verifyCommitted, AfterMutation: n.afterMutation}
 	tx.Actions = append(tx.Actions, n.stopAction())
 	for _, item := range []struct {
 		path     string
@@ -233,17 +268,8 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 	for _, file := range plan.files {
 		tx.Actions = append(tx.Actions, n.fileAction(file))
 	}
-	if n.prior != nil {
-		var obsolete []string
-		for path := range n.prior.Files {
-			if n.next.Files[path] == "" {
-				obsolete = append(obsolete, path)
-			}
-		}
-		sort.Strings(obsolete)
-		for _, path := range obsolete {
-			tx.Actions = append(tx.Actions, n.removeFileAction(path))
-		}
+	for _, path := range n.obsoleteFiles() {
+		tx.Actions = append(tx.Actions, n.removeFileAction(path))
 	}
 	if plan.Settings.Logging.EventLogEnabled {
 		tx.Actions = append(tx.Actions, n.providerAction())
@@ -267,10 +293,21 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 			config.BinaryPathName = n.command(false)
 			return func(context.Context) error { return n.service.UpdateConfig(previous) }, n.service.UpdateConfig(config)
 		}})
-	if err := tx.Run(ctx); err != nil {
-		return Result{}, err
+	return tx
+}
+
+func (n *nativeInstall) obsoleteFiles() []string {
+	if n.prior == nil {
+		return nil
 	}
-	return Result{SchemaVersion: 1, Status: &n.finalStatus}, nil
+	var obsolete []string
+	for path := range n.prior.Files {
+		if n.next.Files[path] == "" {
+			obsolete = append(obsolete, path)
+		}
+	}
+	sort.Strings(obsolete)
+	return obsolete
 }
 
 func (n *nativeInstall) verifyCommitted(ctx context.Context) error {

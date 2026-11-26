@@ -86,7 +86,66 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) (err error
 			err = errors.Join(err, fmt.Errorf("close benchmark store: %w", closeErr))
 		}
 	}()
-	keys := make([]string, config.Entries)
+	keys, err := seedBenchmarkStore(store, config.Entries)
+	if err != nil {
+		return err
+	}
+	if manifestErr := writeBenchmarkManifest(encoder, config); manifestErr != nil {
+		return manifestErr
+	}
+	before, err := stats.Process()
+	if err != nil {
+		return fmt.Errorf("capture initial benchmark process metrics: %w", err)
+	}
+	var initial runtime.MemStats
+	runtime.ReadMemStats(&initial)
+	return measureBenchmark(ctx, encoder, config, workerCount, keys, benchmarkSummary{
+		store: store, entries: config.Entries, before: before, initial: &initial,
+	})
+}
+
+func measureBenchmark(
+	ctx context.Context, encoder *json.Encoder, config settings,
+	workerCount uint64, keys []string, summary benchmarkSummary,
+) error {
+	started := time.Now()
+	summary.started = started
+	budget, cancel := context.WithTimeout(ctx, config.Duration)
+	defer cancel()
+	var counters benchmarkCounters
+	var workers sync.WaitGroup
+	store := summary.store
+	for worker := range workerCount {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			counters.runWorker(budget, store, keys, worker, started, config.Warmup)
+		}()
+	}
+	done := make(chan struct{})
+	go func() { workers.Wait(); close(done) }()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	samples := make([]stats.ProcessSnapshot, 0, 128)
+	for {
+		select {
+		case <-done:
+			summary.samples = len(samples)
+			return counters.writeSummary(ctx, encoder, summary)
+		case <-ticker.C:
+			var err error
+			samples, err = counters.sample(encoder, started, samples)
+			if err != nil {
+				cancel()
+				<-done
+				return err
+			}
+		}
+	}
+}
+
+func seedBenchmarkStore(store *persist.Store, entries int) ([]string, error) {
+	keys := make([]string, entries)
 	for index := range keys {
 		keys[index] = fmt.Sprintf("fixture:%06d", index)
 	}
@@ -100,9 +159,13 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) (err error
 			}
 			return nil
 		}); storeUpdateErr != nil {
-			return fmt.Errorf("seed benchmark store: %w", storeUpdateErr)
+			return nil, fmt.Errorf("seed benchmark store: %w", storeUpdateErr)
 		}
 	}
+	return keys, nil
+}
+
+func writeBenchmarkManifest(encoder *json.Encoder, config settings) error {
 	information, _ := debug.ReadBuildInfo()
 	var build any
 	if information != nil {
@@ -119,104 +182,99 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) (err error
 	if encoderEncodeErr := encoder.Encode(map[string]any{"kind": "manifest", "schema": "r8-storage-v1", "toolchain": runtime.Version(), "build": build, "cpu_info": string(cpu), "ram_info": string(memory), "gomaxprocs": runtime.GOMAXPROCS(0), "config": config, "dataset": "synthetic bounded integer records", "mix": "95% reads (including misses), 5% fixed-key writes; DC telemetry churn per 1000 requests", "cache_state": "seeded bbolt; Go JSON decode each hit; OS page cache not flushed", "queue_depth": 0}); encoderEncodeErr != nil {
 		return fmt.Errorf("write benchmark manifest: %w", encoderEncodeErr)
 	}
-	before, err := stats.Process()
-	if err != nil {
-		return fmt.Errorf("capture initial benchmark process metrics: %w", err)
-	}
-	var initial runtime.MemStats
-	runtime.ReadMemStats(&initial)
-	started := time.Now()
-	budget, cancel := context.WithTimeout(ctx, config.Duration)
-	defer cancel()
-	var requests, failures, measured atomic.Uint64
-	var latencies histogram
-	var workers sync.WaitGroup
+	return nil
+}
+
+type benchmarkCounters struct {
+	requests, failures, measured atomic.Uint64
+	latencies                    histogram
+}
+
+func (c *benchmarkCounters) runWorker(
+	budget context.Context, store *persist.Store, keys []string,
+	worker uint64, started time.Time, warmup time.Duration,
+) {
 	keyCount := uint64(len(keys))
-	for worker := range workerCount {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			for budget.Err() == nil {
-				index := requests.Add(1)
-				began := time.Now()
-				var err error
-				key := keys[(index%keyCount+worker)%keyCount]
-				if index%20 == 0 {
-					err = store.SetJSON(key, index)
-				} else {
-					var record uint64
-					if index%10 == 1 {
-						key = "absent"
-					}
-					found, readErr := store.GetJSON(key, &record)
-					err = readErr
-					if err == nil && found != (key != "absent") {
-						err = fmt.Errorf("unexpected lookup outcome")
-					}
-				}
-				if err != nil {
-					failures.Add(1)
-				}
-				if time.Since(started) >= config.Warmup {
-					measured.Add(1)
-					latencies.observe(time.Since(began))
-				}
-				if index%1000 == 0 {
-					stats.ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index/1000%128), "connect", time.Millisecond, nil)
-				}
-			}
-		}()
-	}
-	done := make(chan struct{})
-	go func() { workers.Wait(); close(done) }()
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	samples := make([]stats.ProcessSnapshot, 0, 128)
-	for {
-		select {
-		case <-done:
-			final, err := stats.Process()
-			if err != nil {
-				return fmt.Errorf("capture final benchmark process metrics: %w", err)
-			}
-			var current runtime.MemStats
-			runtime.ReadMemStats(&current)
-			count, err := store.CountPrefix("fixture:")
-			if err != nil {
-				return fmt.Errorf("count benchmark fixture records: %w", err)
-			}
-			p50, p95, p99 := latencies.percentile(50), latencies.percentile(95), latencies.percentile(99)
-			successful := failures.Load() == 0 && count == config.Entries && p99 > 0 && p99 <= uint64(10*time.Millisecond) && final.FDs <= before.FDs+4 && final.Goroutines <= before.Goroutines+4
-			summary := map[string]any{"kind": "summary", "elapsed_ns": time.Since(started).Nanoseconds(), "requests": requests.Load(), "measured_requests": measured.Load(), "errors": failures.Load(), "p50_upper_ns": p50, "p95_upper_ns": p95, "p99_upper_ns": p99, "process_before": before, "process_after": final, "alloc_bytes": current.TotalAlloc - initial.TotalAlloc, "alloc_objects": current.Mallocs - initial.Mallocs, "cache_entries": count, "queue_depth": 0, "samples_retained": len(samples), "component_checks_pass": successful, "full_daemon_soak": false}
-			if err := encoder.Encode(summary); err != nil {
-				return fmt.Errorf("write benchmark summary: %w", err)
-			}
-			if err := ctx.Err(); err != nil {
-				return fmt.Errorf("run benchmark: %w", err)
-			}
-			if !successful {
-				return fmt.Errorf("component latency/resource/cardinality checks failed")
-			}
-			return nil
-		case <-ticker.C:
-			process, err := stats.Process()
-			if err != nil {
-				cancel()
-				<-done
-				return fmt.Errorf("sample benchmark process metrics: %w", err)
-			}
-			if len(samples) == 128 {
-				copy(samples, samples[1:])
-				samples = samples[:127]
-			}
-			samples = append(samples, process)
-			if err := encoder.Encode(map[string]any{"kind": "sample", "elapsed_ns": time.Since(started).Nanoseconds(), "requests": requests.Load(), "errors": failures.Load(), "process": process, "dc_series": len(stats.DCOperations())}); err != nil {
-				cancel()
-				<-done
-				return fmt.Errorf("write benchmark sample: %w", err)
-			}
+	for budget.Err() == nil {
+		index := c.requests.Add(1)
+		began := time.Now()
+		key := keys[(index%keyCount+worker)%keyCount]
+		if !benchmarkRequestOK(store, key, index) {
+			c.failures.Add(1)
+		}
+		if time.Since(started) >= warmup {
+			c.measured.Add(1)
+			c.latencies.observe(time.Since(began))
+		}
+		if index%1000 == 0 {
+			stats.ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index/1000%128), "connect", time.Millisecond, nil)
 		}
 	}
+}
+
+func benchmarkRequestOK(store *persist.Store, key string, index uint64) bool {
+	if index%20 == 0 {
+		return store.SetJSON(key, index) == nil
+	}
+	if index%10 == 1 {
+		key = "absent"
+	}
+	var record uint64
+	found, err := store.GetJSON(key, &record)
+	return err == nil && found == (key != "absent")
+}
+
+func (c *benchmarkCounters) sample(
+	encoder *json.Encoder, started time.Time, samples []stats.ProcessSnapshot,
+) ([]stats.ProcessSnapshot, error) {
+	process, err := stats.Process()
+	if err != nil {
+		return samples, fmt.Errorf("sample benchmark process metrics: %w", err)
+	}
+	if len(samples) == cap(samples) {
+		copy(samples, samples[1:])
+		samples = samples[:len(samples)-1]
+	}
+	samples = append(samples, process)
+	if err := encoder.Encode(map[string]any{"kind": "sample", "elapsed_ns": time.Since(started).Nanoseconds(), "requests": c.requests.Load(), "errors": c.failures.Load(), "process": process, "dc_series": len(stats.DCOperations())}); err != nil {
+		return samples, fmt.Errorf("write benchmark sample: %w", err)
+	}
+	return samples, nil
+}
+
+type benchmarkSummary struct {
+	store   *persist.Store
+	entries int
+	started time.Time
+	before  stats.ProcessSnapshot
+	initial *runtime.MemStats
+	samples int
+}
+
+func (c *benchmarkCounters) writeSummary(ctx context.Context, encoder *json.Encoder, state benchmarkSummary) error {
+	final, err := stats.Process()
+	if err != nil {
+		return fmt.Errorf("capture final benchmark process metrics: %w", err)
+	}
+	var current runtime.MemStats
+	runtime.ReadMemStats(&current)
+	count, err := state.store.CountPrefix("fixture:")
+	if err != nil {
+		return fmt.Errorf("count benchmark fixture records: %w", err)
+	}
+	p50, p95, p99 := c.latencies.percentile(50), c.latencies.percentile(95), c.latencies.percentile(99)
+	successful := c.failures.Load() == 0 && count == state.entries && p99 > 0 && p99 <= uint64(10*time.Millisecond) && final.FDs <= state.before.FDs+4 && final.Goroutines <= state.before.Goroutines+4
+	summary := map[string]any{"kind": "summary", "elapsed_ns": time.Since(state.started).Nanoseconds(), "requests": c.requests.Load(), "measured_requests": c.measured.Load(), "errors": c.failures.Load(), "p50_upper_ns": p50, "p95_upper_ns": p95, "p99_upper_ns": p99, "process_before": state.before, "process_after": final, "alloc_bytes": current.TotalAlloc - state.initial.TotalAlloc, "alloc_objects": current.Mallocs - state.initial.Mallocs, "cache_entries": count, "queue_depth": 0, "samples_retained": state.samples, "component_checks_pass": successful, "full_daemon_soak": false}
+	if err := encoder.Encode(summary); err != nil {
+		return fmt.Errorf("write benchmark summary: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("run benchmark: %w", err)
+	}
+	if !successful {
+		return fmt.Errorf("component latency/resource/cardinality checks failed")
+	}
+	return nil
 }
 
 func main() {

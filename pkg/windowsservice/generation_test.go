@@ -42,7 +42,8 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 	for _, scenario := range []string{"manager-first", "watcher-first", "cleanup-errors", "precanceled"} {
 		t.Run(scenario, func(t *testing.T) {
 			cfg := generationPlan(t)
-			path := filepath.Join(t.TempDir(), "private", "events.jsonl")
+			root := t.TempDir()
+			path := filepath.Join(root, fixtureLogPath)
 			synctest.Test(t, func(t *testing.T) {
 				logger, err := logging.NewLoggerWithOptions(logging.Options{
 					DisableConsole: true,
@@ -193,7 +194,7 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 				if again := engine.Close(t.Context()); !errors.Is(again, closeCause) || !errors.Is(again, restoreCause) {
 					t.Fatal("repeated close lost final cleanup result", again)
 				}
-				body, err := os.ReadFile(path)
+				body, err := readFixtureLog(root)
 				if err != nil || !bytes.Contains(body, []byte("late watcher diagnostic")) ||
 					!bytes.Contains(body, []byte("late owner diagnostic")) {
 					t.Fatal("late diagnostics were not drained to the owned destination", err, string(body))
@@ -208,7 +209,8 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 
 func TestGenerationEngineLateReloadRetainsDiagnosticsAndInstanceGuard(t *testing.T) {
 	cfg := generationPlan(t)
-	path := filepath.Join(t.TempDir(), "private", "events.jsonl")
+	root := t.TempDir()
+	path := filepath.Join(root, fixtureLogPath)
 	synctest.Test(t, func(t *testing.T) {
 		logger, err := logging.NewLoggerWithOptions(logging.Options{
 			DisableConsole: true,
@@ -280,7 +282,7 @@ func TestGenerationEngineLateReloadRetainsDiagnosticsAndInstanceGuard(t *testing
 		if closeEngineErr := engine.Close(t.Context()); closeEngineErr != nil {
 			t.Fatal("completed watcher could not rejoin final cleanup", closeEngineErr)
 		}
-		body, err := os.ReadFile(path)
+		body, err := readFixtureLog(root)
 		if err != nil || !bytes.Contains(body, []byte("reload_rejected")) ||
 			!bytes.Contains(body, []byte("engine_drain_failed")) {
 			t.Fatal("late real watcher/runtime diagnostics escaped their owned destination", err, string(body))

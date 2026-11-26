@@ -48,61 +48,100 @@ func (s *Service) UserNames(ctx context.Context) ([]string, error) {
 
 func (s *Service) users(ctx context.Context, posix, complete bool) ([]*ldapattr.UserInfo, error) {
 	return execute(ctx, s, func(view session) ([]*ldapattr.UserInfo, error) {
-		var result []*ldapattr.UserInfo
-		seen := make(map[uint32]bool)
-		for i, backend := range view.backends {
-			var users []*ldapattr.UserInfo
-			var err error
-			switch {
-			case complete:
-				inventory, ok := backend.(CompleteInventory)
-				if !ok {
-					return nil, failure(Unsupported, errors.New("complete user inventory is unavailable"))
-				}
-				users, err = inventory.CompletePOSIXUsers()
-			case posix:
-				users, err = backend.ListPOSIXUsers()
-			default:
-				users, err = backend.ListUsers()
-			}
-			if err != nil {
-				return nil, fmt.Errorf("read user inventory: %w", err)
-			}
-			if complete && len(users) > EnumerationMaxRecords-len(result) {
-				return nil, failure(TooLarge, errors.New("user inventory exceeds record budget"))
-			}
-			names := make(map[string]bool)
-			for _, user := range users {
-				if user == nil || !validName(user.Username) {
-					return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
-				}
-				if strings.EqualFold(user.Username, "root") {
-					continue
-				}
-				key := strings.ToLower(user.Username)
-				if names[key] {
-					return nil, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
-				}
-				names[key] = true
-				userCopy := &ldapattr.UserInfo{Username: user.Username}
-				if posix {
-					if err := s.validateInventoryUser(ctx, view, user, i, seen, complete); err != nil {
-						return nil, err
-					}
-					*userCopy = *user
-				}
-				userCopy.Domain = s.scopes[i].DNSName
-				if len(s.scopes) > 1 && !complete {
-					userCopy.Username += "@" + s.scopes[i].DNSName
-				}
-				result = append(result, userCopy)
-				if complete && len(result) > EnumerationMaxRecords {
-					return nil, failure(TooLarge, errors.New("user inventory exceeds record budget"))
-				}
-			}
-		}
-		return result, nil
+		return s.collectUsers(ctx, view, posix, complete)
 	})
+}
+
+func (s *Service) collectUsers(ctx context.Context, view session, posix, complete bool) ([]*ldapattr.UserInfo, error) {
+	var result []*ldapattr.UserInfo
+	seen := make(map[uint32]bool)
+	for i, backend := range view.backends {
+		users, err := readInventoryUsers(backend, posix, complete)
+		if err != nil {
+			return nil, err
+		}
+		if complete && len(users) > EnumerationMaxRecords-len(result) {
+			return nil, failure(TooLarge, errors.New("user inventory exceeds record budget"))
+		}
+		result, err = s.appendInventoryUsers(ctx, view, i, users, result, seen, posix, complete)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+func (s *Service) appendInventoryUsers(ctx context.Context, view session, scope int, users, result []*ldapattr.UserInfo, seen map[uint32]bool, posix, complete bool) ([]*ldapattr.UserInfo, error) {
+	names := make(map[string]bool)
+	for _, user := range users {
+		if user == nil {
+			return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+		}
+		include, err := acceptInventoryName(user.Username, names)
+		if err != nil {
+			return nil, err
+		}
+		if !include {
+			continue
+		}
+		row, err := s.inventoryUserRow(ctx, view, user, scope, seen, posix, complete)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, nil
+}
+
+func readInventoryUsers(backend Backend, posix, complete bool) ([]*ldapattr.UserInfo, error) {
+	var users []*ldapattr.UserInfo
+	var err error
+	switch {
+	case complete:
+		inventory, ok := backend.(CompleteInventory)
+		if !ok {
+			return nil, failure(Unsupported, errors.New("complete user inventory is unavailable"))
+		}
+		users, err = inventory.CompletePOSIXUsers()
+	case posix:
+		users, err = backend.ListPOSIXUsers()
+	default:
+		users, err = backend.ListUsers()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read user inventory: %w", err)
+	}
+	return users, nil
+}
+
+func acceptInventoryName(name string, names map[string]bool) (bool, error) {
+	if !validName(name) {
+		return false, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+	}
+	if strings.EqualFold(name, "root") {
+		return false, nil
+	}
+	key := strings.ToLower(name)
+	if names[key] {
+		return false, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
+	}
+	names[key] = true
+	return true, nil
+}
+
+func (s *Service) inventoryUserRow(ctx context.Context, view session, user *ldapattr.UserInfo, scope int, seen map[uint32]bool, posix, complete bool) (*ldapattr.UserInfo, error) {
+	row := &ldapattr.UserInfo{Username: user.Username}
+	if posix {
+		if err := s.validateInventoryUser(ctx, view, user, scope, seen, complete); err != nil {
+			return nil, err
+		}
+		*row = *user
+	}
+	row.Domain = s.scopes[scope].DNSName
+	if len(s.scopes) > 1 && !complete {
+		row.Username += "@" + row.Domain
+	}
+	return row, nil
 }
 
 func (s *Service) validateInventoryUser(ctx context.Context, view session, user *ldapattr.UserInfo, scope int, seen map[uint32]bool, complete bool) error {
@@ -155,77 +194,108 @@ func (s *Service) GroupNames(ctx context.Context) ([]string, error) {
 
 func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr.GroupInfo, error) {
 	return execute(ctx, s, func(view session) ([]*ldapattr.GroupInfo, error) {
-		var result []*ldapattr.GroupInfo
-		seen := make(map[uint32]bool)
-		size := 0
-		for i, backend := range view.backends {
-			var groups []*ldapattr.GroupInfo
-			var err error
-			switch {
-			case complete:
-				inventory, ok := backend.(CompleteInventory)
-				if !ok {
-					return nil, failure(Unsupported, errors.New("complete group inventory is unavailable"))
-				}
-				groups, err = inventory.CompletePOSIXGroups()
-			case posix:
-				groups, err = backend.ListPOSIXGroups()
-			default:
-				groups, err = backend.ListGroups()
-			}
-			if err != nil {
-				return nil, fmt.Errorf("read group inventory: %w", err)
-			}
-			if complete && len(groups) > EnumerationMaxRecords-len(result) {
-				return nil, failure(TooLarge, errors.New("group inventory exceeds record budget"))
-			}
-			names := make(map[string]bool)
-			for _, group := range groups {
-				if group == nil || !validName(group.Name) {
-					return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
-				}
-				if strings.EqualFold(group.Name, "root") {
-					continue
-				}
-				key := strings.ToLower(group.Name)
-				if names[key] {
-					return nil, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
-				}
-
-				names[key] = true
-				groupCopy := &ldapattr.GroupInfo{Name: group.Name}
-				if posix {
-					groupCopy, err = s.inventoryGroup(ctx, view, group, i, seen, complete)
-					if err != nil {
-						return nil, err
-					}
-
-					groupCopy.Domain = s.scopes[i].DNSName
-				}
-				if len(s.scopes) > 1 && !complete {
-					groupCopy.Name += "@" + s.scopes[i].DNSName
-				}
-				if complete {
-					n := enumerationRecordOverhead + len(groupCopy.Name) + len(groupCopy.Domain) + len(groupCopy.SID) + len(groupCopy.DN)
-					for _, member := range groupCopy.Members {
-						n += 16 + len(member)
-						if n > EnumerationMaxBytes-size {
-							return nil, failure(TooLarge, errors.New("group inventory exceeds snapshot budget"))
-						}
-					}
-					if n > EnumerationMaxBytes-size {
-						return nil, failure(TooLarge, errors.New("group inventory exceeds snapshot budget"))
-					}
-					size += n
-				}
-				result = append(result, groupCopy)
-				if complete && len(result) > EnumerationMaxRecords {
-					return nil, failure(TooLarge, errors.New("group inventory exceeds record budget"))
-				}
-			}
-		}
-		return result, nil
+		return s.collectGroups(ctx, view, posix, complete)
 	})
+}
+
+func (s *Service) collectGroups(ctx context.Context, view session, posix, complete bool) ([]*ldapattr.GroupInfo, error) {
+	var result []*ldapattr.GroupInfo
+	seen := make(map[uint32]bool)
+	remainingBytes := EnumerationMaxBytes
+	for i, backend := range view.backends {
+		groups, err := readInventoryGroups(backend, posix, complete)
+		if err != nil {
+			return nil, err
+		}
+		if complete && len(groups) > EnumerationMaxRecords-len(result) {
+			return nil, failure(TooLarge, errors.New("group inventory exceeds record budget"))
+		}
+		result, err = s.appendInventoryGroups(ctx, view, i, groups, result, seen, posix, complete, &remainingBytes)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+func readInventoryGroups(backend Backend, posix, complete bool) ([]*ldapattr.GroupInfo, error) {
+	var groups []*ldapattr.GroupInfo
+	var err error
+	switch {
+	case complete:
+		inventory, ok := backend.(CompleteInventory)
+		if !ok {
+			return nil, failure(Unsupported, errors.New("complete group inventory is unavailable"))
+		}
+		groups, err = inventory.CompletePOSIXGroups()
+	case posix:
+		groups, err = backend.ListPOSIXGroups()
+	default:
+		groups, err = backend.ListGroups()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read group inventory: %w", err)
+	}
+	return groups, nil
+}
+
+func (s *Service) appendInventoryGroups(ctx context.Context, view session, scope int, groups, result []*ldapattr.GroupInfo, seen map[uint32]bool, posix, complete bool, remainingBytes *int) ([]*ldapattr.GroupInfo, error) {
+	names := make(map[string]bool)
+	for _, group := range groups {
+		if group == nil {
+			return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+		}
+		include, err := acceptInventoryName(group.Name, names)
+		if err != nil {
+			return nil, err
+		}
+		if !include {
+			continue
+		}
+		row, err := s.inventoryGroupRow(ctx, view, group, scope, seen, posix, complete)
+		if err != nil {
+			return nil, err
+		}
+		if complete {
+			n, err := inventoryGroupSize(row, *remainingBytes)
+			if err != nil {
+				return nil, err
+			}
+			*remainingBytes -= n
+		}
+		result = append(result, row)
+	}
+	return result, nil
+}
+
+func (s *Service) inventoryGroupRow(ctx context.Context, view session, group *ldapattr.GroupInfo, scope int, seen map[uint32]bool, posix, complete bool) (*ldapattr.GroupInfo, error) {
+	row := &ldapattr.GroupInfo{Name: group.Name}
+	if posix {
+		var err error
+		row, err = s.inventoryGroup(ctx, view, group, scope, seen, complete)
+		if err != nil {
+			return nil, err
+		}
+		row.Domain = s.scopes[scope].DNSName
+	}
+	if len(s.scopes) > 1 && !complete {
+		row.Name += "@" + s.scopes[scope].DNSName
+	}
+	return row, nil
+}
+
+func inventoryGroupSize(group *ldapattr.GroupInfo, budget int) (int, error) {
+	n := enumerationRecordOverhead + len(group.Name) + len(group.Domain) + len(group.SID) + len(group.DN)
+	for _, member := range group.Members {
+		n += 16 + len(member)
+		if n > budget {
+			return 0, failure(TooLarge, errors.New("group inventory exceeds snapshot budget"))
+		}
+	}
+	if n > budget {
+		return 0, failure(TooLarge, errors.New("group inventory exceeds snapshot budget"))
+	}
+	return n, nil
 }
 
 func (s *Service) inventoryGroup(ctx context.Context, view session, group *ldapattr.GroupInfo, scope int, seen map[uint32]bool, complete bool) (*ldapattr.GroupInfo, error) {

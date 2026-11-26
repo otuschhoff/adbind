@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"sync"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -53,42 +54,10 @@ func QueryConnectionContext(parent context.Context, conn net.Conn) (context.Cont
 	var monitorErr error
 	go func() {
 		defer close(done)
-		for ctx.Err() == nil {
-			var pollErr error
-			var disconnected bool
-			err := raw.Control(func(fd uintptr) {
-				if fd > math.MaxInt32 {
-					pollErr = errors.New("query socket descriptor is out of poll range")
-					return
-				}
-				poll := []unix.PollFd{
-					{Fd: int32(fd), Events: unix.POLLHUP | unix.POLLERR},
-					{Fd: wakeupFD, Events: unix.POLLIN},
-				}
-				_, pollErr = unix.Poll(poll, disconnectPollMilliseconds)
-				disconnected = poll[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0
-			})
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				monitorErr = fmt.Errorf("query disconnect monitor: %w", err)
-				cancel(monitorErr)
-				return
-			}
-			if errors.Is(pollErr, unix.EINTR) {
-				continue
-			}
-			if pollErr != nil {
-				monitorErr = fmt.Errorf("query disconnect poll: %w", pollErr)
-				cancel(monitorErr)
-				return
-			}
-			if disconnected {
-				cancel(net.ErrClosed)
-				return
-			}
-		}
+		monitorQueryDisconnect(ctx, raw, wakeupFD, func(cause, stopErr error) {
+			monitorErr = stopErr
+			cancel(cause)
+		})
 	}()
 	var stopOnce sync.Once
 	var stopErr error
@@ -101,4 +70,50 @@ func QueryConnectionContext(parent context.Context, conn net.Conn) (context.Cont
 		})
 		return stopErr
 	}, nil
+}
+
+func monitorQueryDisconnect(ctx context.Context, raw syscall.RawConn, wakeupFD int32, stop func(cause, stopErr error)) {
+	for ctx.Err() == nil {
+		poll := pollQueryDisconnect(raw, wakeupFD)
+		switch {
+		case poll.controlErr != nil && ctx.Err() != nil:
+			return
+		case poll.controlErr != nil:
+			err := fmt.Errorf("query disconnect monitor: %w", poll.controlErr)
+			stop(err, err)
+			return
+		case errors.Is(poll.pollErr, unix.EINTR):
+			continue
+		case poll.pollErr != nil:
+			err := fmt.Errorf("query disconnect poll: %w", poll.pollErr)
+			stop(err, err)
+			return
+		case poll.disconnected:
+			stop(net.ErrClosed, nil)
+			return
+		}
+	}
+}
+
+type queryDisconnectPoll struct {
+	disconnected bool
+	pollErr      error
+	controlErr   error
+}
+
+func pollQueryDisconnect(raw syscall.RawConn, wakeupFD int32) queryDisconnectPoll {
+	var result queryDisconnectPoll
+	result.controlErr = raw.Control(func(fd uintptr) {
+		if fd > math.MaxInt32 {
+			result.pollErr = errors.New("query socket descriptor is out of poll range")
+			return
+		}
+		poll := []unix.PollFd{
+			{Fd: int32(fd), Events: unix.POLLHUP | unix.POLLERR},
+			{Fd: wakeupFD, Events: unix.POLLIN},
+		}
+		_, result.pollErr = unix.Poll(poll, disconnectPollMilliseconds)
+		result.disconnected = poll[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0
+	})
+	return result
 }

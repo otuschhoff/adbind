@@ -864,7 +864,9 @@ func (engine *linuxEngine) startDrain(closeResource func(func() error)) {
 		closeResource(engine.proxy.Close)
 	}
 	for _, listener := range engine.activations {
-		closeResource(listener.Close)
+		if listener != nil {
+			closeResource(listener.Close)
+		}
 	}
 	if engine.queries != nil {
 		closeResource(engine.queries.Stop)

@@ -112,6 +112,32 @@ func getSidAliasesEmptyResponse(cmd uint32) *protocol.WinbinddResponse {
 }
 
 func (h *Handler) resolveUserSIDExpansionTarget(req *protocol.WinbinddRequest) (string, string, *ldapclient.UserInfo, error) {
+	targetSID, usernameFromRequest := sidExpansionRequestIdentity(req)
+	username, userInfo, err := h.lookupSIDExpansionUser(req, targetSID, usernameFromRequest)
+	if err != nil {
+		return "", "", nil, err
+	}
+
+	if username == "" {
+		username = userInfo.Username
+	}
+	userSID := strings.TrimSpace(userInfo.SID)
+	if userSID == "" && targetSID != "" {
+		userSID = targetSID
+	}
+	if userSID == "" && username != "" {
+		if lookedUpSID, _, lookupErr := h.lookupName(username); lookupErr == nil {
+			userSID = strings.TrimSpace(lookedUpSID)
+		}
+	}
+	if userSID == "" {
+		return "", "", nil, fmt.Errorf("no SID found for user %s", username)
+	}
+
+	return username, userSID, userInfo, nil
+}
+
+func sidExpansionRequestIdentity(req *protocol.WinbinddRequest) (string, string) {
 	targetValue := strings.TrimSpace(protocol.ExtractString(req.Agent[40:]))
 	if len(req.CommandData) >= 256 {
 		targetValue = strings.TrimSpace(protocol.ExtractString(req.CommandData[:256]))
@@ -134,66 +160,44 @@ func (h *Handler) resolveUserSIDExpansionTarget(req *protocol.WinbinddRequest) (
 	if isKnownWinbindClientTag(targetSID) {
 		targetSID = ""
 	}
+	return targetSID, usernameFromRequest
+}
 
-	var (
-		username string
-		userInfo *ldapclient.UserInfo
-		err      error
-	)
-
+func (h *Handler) lookupSIDExpansionUser(req *protocol.WinbinddRequest, targetSID, usernameFromRequest string) (string, *ldapclient.UserInfo, error) {
 	if targetSID != "" {
 		logging.Infof("Getting SIDs for user SID: %s", targetSID)
-		userInfo, err = h.getUserBySID(targetSID)
+		userInfo, err := h.getUserBySID(targetSID)
 		if err != nil {
 			logging.Infof("Failed to get user info for SID %s: %v", targetSID, err)
-			return "", "", nil, err
+			return "", nil, err
 		}
-		username = userInfo.Username
-	} else {
-		username = usernameFromRequest
-		if username == "" || isKnownWinbindClientTag(username) {
-			username = protocol.ExtractString(req.Data[:])
-		}
-		if isKnownWinbindClientTag(username) {
-			username = ""
-		}
-
-		if strings.TrimSpace(username) == "" {
-			return "", "", nil, fmt.Errorf("no user identity in SID expansion request")
-		}
-
-		if idx := strings.Index(username, "\\"); h.queries == nil && idx != -1 {
-			username = username[idx+1:]
-		} else if idx := strings.Index(username, "@"); h.queries == nil && idx != -1 {
-			username = username[:idx]
-		}
-
-		logging.Infof("Getting SIDs for user: %s", username)
-
-		userInfo, err = h.getUserByName(username)
-		if err != nil {
-			logging.Infof("Failed to get user info for %s: %v", username, err)
-			return "", "", nil, err
-		}
+		return userInfo.Username, userInfo, nil
+	}
+	username := usernameFromRequest
+	if username == "" || isKnownWinbindClientTag(username) {
+		username = protocol.ExtractString(req.Data[:])
+	}
+	if isKnownWinbindClientTag(username) {
+		username = ""
 	}
 
-	if username == "" {
-		username = userInfo.Username
-	}
-	userSID := strings.TrimSpace(userInfo.SID)
-	if userSID == "" && targetSID != "" {
-		userSID = targetSID
-	}
-	if userSID == "" && username != "" {
-		if lookedUpSID, _, lookupErr := h.lookupName(username); lookupErr == nil {
-			userSID = strings.TrimSpace(lookedUpSID)
-		}
-	}
-	if userSID == "" {
-		return "", "", nil, fmt.Errorf("no SID found for user %s", username)
+	if strings.TrimSpace(username) == "" {
+		return "", nil, fmt.Errorf("no user identity in SID expansion request")
 	}
 
-	return username, userSID, userInfo, nil
+	if idx := strings.Index(username, "\\"); h.queries == nil && idx != -1 {
+		username = username[idx+1:]
+	} else if idx := strings.Index(username, "@"); h.queries == nil && idx != -1 {
+		username = username[:idx]
+	}
+
+	logging.Infof("Getting SIDs for user: %s", username)
+	userInfo, err := h.getUserByName(username)
+	if err != nil {
+		logging.Infof("Failed to get user info for %s: %v", username, err)
+		return "", nil, err
+	}
+	return username, userInfo, nil
 }
 
 func (h *Handler) collectUserSIDList(username, userSID string, includeUser bool) ([]string, error) {
@@ -214,34 +218,33 @@ func (h *Handler) collectUserSIDList(username, userSID string, includeUser bool)
 	}
 
 	if sids, sidErr := h.getUserSIDsBySID(userSID); sidErr == nil && len(sids) > 0 {
-		if includeUser {
-			return sids, nil
-		}
-		filtered := make([]string, 0, len(sids))
-		for _, sid := range sids {
-			sid = strings.TrimSpace(sid)
-			if sid == "" || strings.EqualFold(sid, userSID) {
-				continue
-			}
-			filtered = append(filtered, sid)
-		}
-		if len(filtered) > 0 {
-			return filtered, nil
-		}
+		return sids, nil
 	}
-
-	gids, err := h.getUserGroups(username)
+	gids, err := h.groupsForSIDLookup(username)
 	if err != nil {
-		if h.ldapClient != nil {
-			logging.Infof("Group lookup via primary backend failed for %s, falling back to injected LDAP client: %v", username, err)
-			gids, err = h.ldapClient.GetUserGroups(username)
-		}
-		if err != nil {
-			logging.Infof("Failed to get groups for %s: %v", username, err)
-			return nil, fmt.Errorf("resolve user groups for SID lookup: %w", err)
-		}
+		return nil, err
 	}
+	sids := h.userAndGroupSIDs(userSID, gids)
+	if len(sids) == 0 {
+		return nil, fmt.Errorf("no SID aliases found for user %s", username)
+	}
+	return sids, nil
+}
 
+func (h *Handler) groupsForSIDLookup(username string) ([]uint32, error) {
+	gids, err := h.getUserGroups(username)
+	if err != nil && h.ldapClient != nil {
+		logging.Infof("Group lookup via primary backend failed for %s, falling back to injected LDAP client: %v", username, err)
+		gids, err = h.ldapClient.GetUserGroups(username)
+	}
+	if err != nil {
+		logging.Infof("Failed to get groups for %s: %v", username, err)
+		return nil, fmt.Errorf("resolve user groups for SID lookup: %w", err)
+	}
+	return gids, nil
+}
+
+func (h *Handler) userAndGroupSIDs(userSID string, gids []uint32) []string {
 	sids := make([]string, 0, len(gids)+1)
 	seenSIDs := make(map[string]struct{}, len(gids)+1)
 	appendSID := func(s string) {
@@ -255,19 +258,14 @@ func (h *Handler) collectUserSIDList(username, userSID string, includeUser bool)
 		seenSIDs[s] = struct{}{}
 		sids = append(sids, s)
 	}
-	if includeUser {
-		appendSID(userSID)
-	}
+	appendSID(userSID)
 	for _, gid := range gids {
 		groupSid, err := h.gidToSID(gid)
 		if err == nil {
 			appendSID(groupSid)
 		}
 	}
-	if len(sids) == 0 {
-		return nil, fmt.Errorf("no SID aliases found for user %s", username)
-	}
-	return sids, nil
+	return sids
 }
 
 func (h *Handler) collectAliasSIDsFromLDAPClient(username, userSID string) []string {
@@ -698,21 +696,9 @@ func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleXIDsToSIDs converts newline-delimited XID tokens (U<uid>/G<gid>/B<id>) to SID strings.
 // Request payload is expected in ExtraData when present.
 func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	xids := parseXIDTokens(req.ExtraData)
-	if len(xids) == 0 {
-		// Some callers may pass token strings in the fixed data area.
-		xids = parseXIDTokens(req.Data[:])
-	}
-	if h.queries != nil {
-		payload := req.ExtraData
-		if len(payload) == 0 {
-			payload = req.Data[:]
-		}
-		var err error
-		xids, err = parseQueryXIDTokens(payload)
-		if err != nil {
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
-		}
+	xids, err := h.xidRequestTokens(req)
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
 	}
 	if len(xids) == 0 {
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("xids_to_sids request contained no valid XID tokens")
@@ -721,53 +707,18 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 	sids := make([]string, 0, len(xids))
 	for _, xid := range xids {
 		switch xid.kind {
-		case 'U':
-			sid, err := h.uidToSID(xid.id)
+		case 'U', 'G':
+			sid, err := h.singleXIDToSID(xid)
 			if err != nil {
-				if h.queries != nil && !isNotFoundLookupError(err) {
-					return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
-				}
-				logging.Infof("XIDS_TO_SIDS uid conversion failed for %d: %v", xid.id, err)
-				sids = append(sids, "-")
-				continue
-			}
-			sids = append(sids, sid)
-		case 'G':
-			sid, err := h.gidToSID(xid.id)
-			if err != nil {
-				if h.queries != nil && !isNotFoundLookupError(err) {
-					return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
-				}
-				logging.Infof("XIDS_TO_SIDS gid conversion failed for %d: %v", xid.id, err)
-				sids = append(sids, "-")
-				continue
+				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
 			}
 			sids = append(sids, sid)
 		case 'B':
-			uidSID, uidErr := h.uidToSID(xid.id)
-			gidSID, gidErr := h.gidToSID(xid.id)
-			if h.queries != nil {
-				for _, err := range []error{uidErr, gidErr} {
-					if err != nil && !isNotFoundLookupError(err) {
-						return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
-					}
-				}
-				if uidErr == nil && gidErr == nil && uidSID != gidSID {
-					return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2},
-						&identityquery.Error{Code: identityquery.Ambiguous, Cause: ldapattr.ErrAmbiguousMapping}
-				}
+			withBoth, lookupErr := h.appendBothXIDSIDs(sids, xid.id)
+			if lookupErr != nil {
+				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, lookupErr
 			}
-			if uidErr != nil && gidErr != nil {
-				logging.Infof("XIDS_TO_SIDS both conversion failed for %d: uidErr=%v gidErr=%v", xid.id, uidErr, gidErr)
-				sids = append(sids, "-")
-				continue
-			}
-			if uidErr == nil {
-				sids = append(sids, uidSID)
-			}
-			if gidErr == nil && gidSID != uidSID {
-				sids = append(sids, gidSID)
-			}
+			sids = withBoth
 		}
 	}
 
@@ -776,6 +727,65 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 		StructVersion: 2,
 		ExtraData:     formatXIDsToSIDsExtraData(sids),
 	}, nil
+}
+
+func (h *Handler) xidRequestTokens(req *protocol.WinbinddRequest) ([]xidToken, error) {
+	if h.queries != nil {
+		payload := req.ExtraData
+		if len(payload) == 0 {
+			payload = req.Data[:]
+		}
+		return parseQueryXIDTokens(payload)
+	}
+	xids := parseXIDTokens(req.ExtraData)
+	if len(xids) == 0 {
+		// Some callers may pass token strings in the fixed data area.
+		xids = parseXIDTokens(req.Data[:])
+	}
+	return xids, nil
+}
+
+func (h *Handler) singleXIDToSID(xid xidToken) (string, error) {
+	lookup, label := h.uidToSID, "uid"
+	if xid.kind == 'G' {
+		lookup, label = h.gidToSID, "gid"
+	}
+	sid, err := lookup(xid.id)
+	if err == nil {
+		return sid, nil
+	}
+	if h.queries != nil && !isNotFoundLookupError(err) {
+		return "", err
+	}
+	logging.Infof("XIDS_TO_SIDS %s conversion failed for %d: %v", label, xid.id, err)
+	return "-", nil
+}
+
+func (h *Handler) appendBothXIDSIDs(sids []string, id uint32) ([]string, error) {
+	uidSID, uidErr := h.uidToSID(id)
+	gidSID, gidErr := h.gidToSID(id)
+	if h.queries != nil {
+		if uidErr != nil && !isNotFoundLookupError(uidErr) {
+			return nil, uidErr
+		}
+		if gidErr != nil && !isNotFoundLookupError(gidErr) {
+			return nil, gidErr
+		}
+		if uidErr == nil && gidErr == nil && uidSID != gidSID {
+			return nil, &identityquery.Error{Code: identityquery.Ambiguous, Cause: ldapattr.ErrAmbiguousMapping}
+		}
+	}
+	if uidErr != nil && gidErr != nil {
+		logging.Infof("XIDS_TO_SIDS both conversion failed for %d: uidErr=%v gidErr=%v", id, uidErr, gidErr)
+		return append(sids, "-"), nil
+	}
+	if uidErr == nil {
+		sids = append(sids, uidSID)
+	}
+	if gidErr == nil && gidSID != uidSID {
+		sids = append(sids, gidSID)
+	}
+	return sids, nil
 }
 
 func formatXIDsToSIDsExtraData(sids []string) []byte {
@@ -892,6 +902,37 @@ func (h *Handler) lookupRIDsDomainName() string {
 }
 
 func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList []uint32) (*protocol.WinbinddResponse, error) {
+	domainSID, err := h.lookupRIDsDomainSID(req)
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+	}
+	extra, resolved, err := h.lookupRIDEntries(domainSID, ridList)
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+	}
+	if resolved == 0 {
+		if h.queries != nil {
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2},
+				&identityquery.Error{Code: identityquery.NotFound, Cause: ldapattr.ErrIdentityNotFound}
+		}
+		logging.Infof("LOOKUPRIDS cmd23 found no accounts for domain SID %s", domainSID)
+		return getLookupRIDsNotFoundResponse(), nil
+	}
+
+	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	if domainName := h.lookupRIDsDomainName(); domainName != "" {
+		protocol.SetString(resp.Data[:], domainName)
+	}
+	if h.queries == nil {
+		copy(resp.Data[3992:4000], lookupRIDsCompatDataTail)
+	}
+	resp.ExtraData = extra
+
+	logging.Infof("LOOKUPRIDS cmd23 resolved %d entries for domain SID %s", resolved, domainSID)
+	return resp, nil
+}
+
+func (h *Handler) lookupRIDsDomainSID(req *protocol.WinbinddRequest) (string, error) {
 	domainSID := strings.TrimSpace(protocol.ExtractString(req.Agent[40:]))
 	if len(req.CommandData) >= 256 {
 		domainSID = strings.TrimSpace(protocol.ExtractString(req.CommandData[:256]))
@@ -900,20 +941,23 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 		if sid, err := h.getDomainSID(); err == nil {
 			domainSID = strings.TrimSpace(sid)
 		} else if h.queries != nil {
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+			return "", err
 		}
 	}
 	if domainSID == "" {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("lookuprids missing domain SID")
+		return "", fmt.Errorf("lookuprids missing domain SID")
 	}
+	return domainSID, nil
+}
 
+func (h *Handler) lookupRIDEntries(domainSID string, ridList []uint32) ([]byte, int, error) {
 	var extra bytes.Buffer
 	resolved := 0
 	for _, rid := range ridList {
 		targetSID := fmt.Sprintf("%s-%d", domainSID, rid)
 		name, accountType, err := h.lookupSID(targetSID)
 		if h.queries != nil && err != nil && !isNotFoundLookupError(err) {
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+			return nil, 0, err
 		}
 		if err != nil || strings.TrimSpace(name) == "" {
 			continue
@@ -924,27 +968,8 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 		fmt.Fprintf(&extra, "%d %s\n", accountType, strings.TrimSpace(name))
 		resolved++
 	}
-	if resolved == 0 {
-		if h.queries != nil {
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2},
-				&identityquery.Error{Code: identityquery.NotFound, Cause: ldapattr.ErrIdentityNotFound}
-		}
-		logging.Infof("LOOKUPRIDS cmd23 found no accounts for domain SID %s", domainSID)
-		return getLookupRIDsNotFoundResponse(), nil
-	}
 	extra.WriteByte(0)
-
-	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
-	if domainName := h.lookupRIDsDomainName(); domainName != "" {
-		protocol.SetString(resp.Data[:], domainName)
-	}
-	if h.queries == nil {
-		copy(resp.Data[3992:4000], lookupRIDsCompatDataTail)
-	}
-	resp.ExtraData = extra.Bytes()
-
-	logging.Infof("LOOKUPRIDS cmd23 resolved %d entries for domain SID %s", resolved, domainSID)
-	return resp, nil
+	return extra.Bytes(), resolved, nil
 }
 
 func getLookupRIDsNotFoundResponse() *protocol.WinbinddResponse {

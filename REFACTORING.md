@@ -438,6 +438,18 @@ across the changed scope. The Windows Event Log resource check confirmed
 the checked-in objects are unchanged. No Windows tests ran natively,
 and no live AD operations were performed.
 
+The nineteenth batch is in progress: the root Linux amd64 inventory
+decreased from 694 to 628 and Windows amd64 from 536 to 492. The larger
+reduction per file/analyzer pair gives 71 distinct closures, excluding
+variable `gomoddirectives` reports, with no type-check findings or
+per-file analyzer increases. The 100-finding target is not yet met.
+The changes simplify CLI and lifecycle setup, directory and responder
+queries, endpoint planning, and Unix disconnect monitoring, and improve
+offline fixtures. Changed packages passed offline Linux normal and race
+tests and vet. Windows amd64 builds, test cross-compilation, and vet
+passed for applicable packages. No Windows tests ran natively, and no
+live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,80 +45,39 @@ func newWindowsCommand() *cobra.Command {
 					return errors.Join(errors.New("--service requires an SCM-launched process"), err)
 				}
 			}
-			if !platformCheck {
-				if service {
-					cfg, sid, err := windowsinstall.ManagedServiceConfig(name, configPath, stateDir, generation)
-					if err != nil {
-						return err
-					}
-					return windowsservice.RunSCM(windowsservice.Options{
-						Name: name, StateDirectory: stateDir,
-						StartTimeout: 30 * time.Second, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout,
-					},
-						func(ctx context.Context) (windowsservice.Engine, error) {
-							return windowsservice.PrepareInstalled(ctx, cfg, windowsservice.InstalledOptions{
-								Name:           name,
-								StateDirectory: stateDir, ServiceSID: sid, Generation: generation, VerifyCredentials: verifyCredentials,
-							})
-						})
+			installed := windowsservice.InstalledOptions{
+				Name: name, StateDirectory: stateDir, Generation: generation, VerifyCredentials: verifyCredentials,
+				AcknowledgeAuthRaceRisk: acknowledgeRace, AcknowledgePasswordCacheRisk: acknowledgeCache,
+			}
+			if service && !platformCheck {
+				opts, factory, err := managedWindowsServicePlan(configPath, installed)
+				if err != nil {
+					return err
 				}
+				return windowsservice.RunSCM(opts, factory)
 			}
 			paths, err := windowsplatform.DefaultPaths()
 			if err != nil {
 				return err
 			}
-			if configPath == "" {
-				configPath = paths.Config
-			}
-			if stateDir == "" {
-				stateDir = paths.StateDir
-			}
-			cfg, err := config.LoadConfigPlan(configPath)
+			configPath = cmp.Or(configPath, paths.Config)
+			stateDir = cmp.Or(stateDir, paths.StateDir)
+			cfg, err := loadWindowsCommandPlan(configPath, paths)
 			if err != nil {
 				return err
-			}
-			if cfg.Profile() != config.WindowsProxyProfile {
-				return errors.New("Windows foreground qualification requires windows_proxy")
-			}
-			if cfg.Kerberos.Keytab == "" {
-				cfg.Kerberos.Keytab = paths.Keytab
-			}
-			if cfg.Logging == nil {
-				cfg.Logging = &config.LoggingConfig{}
-			}
-			if cfg.Logging.File.Path == "" {
-				cfg.Logging.File.Path = paths.LogFile
 			}
 			if service {
 				return runQualification(cmd.Context(), stateDir, cfg, cmd.OutOrStdout(), name, true)
 			}
-			if generation != 0 {
-				return errors.New("--generation is reserved for managed SCM execution")
-			}
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
-			defer stop()
-			// SSH/launcher processes can pass an inherited Ctrl+C ignore flag.
-			control := windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler")
-			if ok, _, err := control.Call(0, 0); ok == 0 {
-				return fmt.Errorf("enable foreground console interrupts: %w", err)
-			}
-			if platformCheck {
-				return runQualification(ctx, stateDir, cfg, cmd.OutOrStdout(), name, false)
-			}
-			source := windowsservice.ForegroundSource(configPath, func(candidate *config.Config) {
-				if candidate.Kerberos.Keytab == "" {
-					candidate.Kerberos.Keytab = paths.Keytab
+			installed.StateDirectory = stateDir
+			return withWindowsForeground(cmd.Context(), generation, func(ctx context.Context) error {
+				if platformCheck {
+					return runQualification(ctx, stateDir, cfg, cmd.OutOrStdout(), name, false)
 				}
-				if candidate.Logging == nil {
-					candidate.Logging = &config.LoggingConfig{}
-				}
-				if candidate.Logging.File.Path == "" {
-					candidate.Logging.File.Path = paths.LogFile
-				}
-			})
-			return windowsservice.RunProxyForeground(ctx, source, windowsservice.InstalledOptions{
-				Name: name, StateDirectory: stateDir, VerifyCredentials: verifyCredentials,
-				AcknowledgeAuthRaceRisk: acknowledgeRace, AcknowledgePasswordCacheRisk: acknowledgeCache,
+				source := windowsservice.ForegroundSource(configPath, func(candidate *config.Config) {
+					applyWindowsCommandDefaults(candidate, paths)
+				})
+				return windowsservice.RunProxyForeground(ctx, source, installed)
 			})
 		},
 	}
@@ -131,6 +91,67 @@ func newWindowsCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&acknowledgeRace, "acknowledge-auth-race-risk", false, "Acknowledge multi-DC password submissions when foreground auth racing is configured")
 	cmd.Flags().BoolVar(&acknowledgeCache, "acknowledge-password-cache-risk", false, "Acknowledge in-memory credential retention and bounded stale offline acceptance when configured")
 	return cmd
+}
+
+func managedWindowsServicePlan(configPath string, installed windowsservice.InstalledOptions) (windowsservice.Options, windowsservice.Factory, error) {
+	cfg, sid, err := windowsinstall.ManagedServiceConfig(
+		installed.Name,
+		configPath,
+		installed.StateDirectory,
+		installed.Generation,
+	)
+	if err != nil {
+		return windowsservice.Options{}, nil, err
+	}
+	opts := windowsservice.Options{
+		Name: installed.Name, StateDirectory: installed.StateDirectory,
+		StartTimeout: 30 * time.Second, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout,
+	}
+	factory := func(ctx context.Context) (windowsservice.Engine, error) {
+		return windowsservice.PrepareInstalled(ctx, cfg, windowsservice.InstalledOptions{
+			Name: installed.Name, StateDirectory: installed.StateDirectory, ServiceSID: sid,
+			Generation: installed.Generation, VerifyCredentials: installed.VerifyCredentials,
+		})
+	}
+	return opts, factory, nil
+}
+
+func loadWindowsCommandPlan(configPath string, paths windowsplatform.Paths) (*config.Config, error) {
+	cfg, err := config.LoadConfigPlan(configPath)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Profile() != config.WindowsProxyProfile {
+		return nil, errors.New("Windows foreground qualification requires windows_proxy")
+	}
+	applyWindowsCommandDefaults(cfg, paths)
+	return cfg, nil
+}
+
+func applyWindowsCommandDefaults(cfg *config.Config, paths windowsplatform.Paths) {
+	if cfg.Kerberos.Keytab == "" {
+		cfg.Kerberos.Keytab = paths.Keytab
+	}
+	if cfg.Logging == nil {
+		cfg.Logging = &config.LoggingConfig{}
+	}
+	if cfg.Logging.File.Path == "" {
+		cfg.Logging.File.Path = paths.LogFile
+	}
+}
+
+func withWindowsForeground(parent context.Context, generation uint64, run func(context.Context) error) error {
+	if generation != 0 {
+		return errors.New("--generation is reserved for managed SCM execution")
+	}
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt)
+	defer stop()
+	// SSH/launcher processes can pass an inherited Ctrl+C ignore flag.
+	control := windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler")
+	if ok, _, err := control.Call(0, 0); ok == 0 {
+		return fmt.Errorf("enable foreground console interrupts: %w", err)
+	}
+	return run(ctx)
 }
 
 func runPlatformCheck(ctx context.Context, stateDir string, cfg *config.Config, output io.Writer) error {

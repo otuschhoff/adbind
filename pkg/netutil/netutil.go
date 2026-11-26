@@ -16,7 +16,7 @@ func GetLocalIPv4() (net.IP, error) {
 	if err != nil {
 		return nil, fmt.Errorf("determine outbound IPv4 address: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	localAddr, ok := conn.LocalAddr().(*net.UDPAddr)
 	if !ok {

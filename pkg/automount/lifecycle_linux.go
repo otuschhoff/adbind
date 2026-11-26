@@ -553,35 +553,51 @@ func (r *Reconciler) quiesce(ctx context.Context, old, next Manifest, diff Publi
 	oldArtifacts, newArtifacts := expectedArtifacts(old, false), expectedArtifacts(next, false)
 	for _, target := range diff.Targets {
 		mount, auto, _ := unitNames(target)
-		if _, exists := files[auto]; !exists {
+		f, exists := files[auto]
+		if !exists {
 			continue
 		}
 		view, err := r.observe(ctx, []string{mount, auto}, false)
 		if err != nil {
 			return err
 		}
-		if mountBusy(view[mount]) || view[auto].JobID != 0 {
+		a := view[auto]
+		if mountBusy(view[mount]) || a.JobID != 0 {
 			return &pendingActiveError{[]string{target}}
 		}
-		a := view[auto]
-		if a.LoadState == "not-found" && a.ActiveState == "inactive" {
-			continue
-		}
-		if checkOriginErr := checkOrigin(a, files[auto], physical); checkOriginErr != nil {
-			return checkOriginErr
-		}
-		actual, err := r.publisher.read(ctx, r.publisher.units, auto, 0o644, MaxUnitBytes)
-		if err != nil {
+		if err := r.quiesceObserved(
+			ctx, diff, target, a, f, physical, oldArtifacts[auto], newArtifacts[auto], recovery,
+		); err != nil {
 			return err
-		}
-		if !matchesArtifact(actual, oldArtifacts[auto]) && (!recovery || !matchesArtifact(actual, newArtifacts[auto])) {
-			return ErrOwnership
-		}
-		if stopErr := r.quiesceTrigger(ctx, diff, target, a); stopErr != nil {
-			return stopErr
 		}
 	}
 	return nil
+}
+
+func (r *Reconciler) quiesceObserved(
+	ctx context.Context,
+	diff PublicationChanges,
+	target string,
+	a UnitObservation,
+	f UnitFile,
+	physical string,
+	old, next expectedArtifact,
+	recovery bool,
+) error {
+	if a.LoadState == "not-found" && a.ActiveState == "inactive" {
+		return nil
+	}
+	if err := checkOrigin(a, f, physical); err != nil {
+		return err
+	}
+	actual, err := r.publisher.read(ctx, r.publisher.units, f.Name, 0o644, MaxUnitBytes)
+	if err != nil {
+		return err
+	}
+	if !matchesArtifact(actual, old) && (!recovery || !matchesArtifact(actual, next)) {
+		return ErrOwnership
+	}
+	return r.quiesceTrigger(ctx, diff, target, a)
 }
 
 func (r *Reconciler) quiesceTrigger(ctx context.Context, diff PublicationChanges, target string, a UnitObservation) error {
@@ -614,9 +630,10 @@ func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]Uni
 		return nil, err
 	}
 	if !load {
-		if loadErr := r.loadMissingUnits(ctx, names, view); loadErr != nil {
-			return nil, loadErr
-		}
+		err = r.loadMissingUnits(ctx, names, view)
+	}
+	if err != nil {
+		return nil, err
 	}
 	physical := r.publisher.physical(r.publisher.paths.units)
 	files := make(map[string]UnitFile, len(m.Files))
@@ -627,44 +644,8 @@ func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]Uni
 		}
 	}
 	for _, meta := range m.Metadata {
-		pair, observePairErr := r.observe(ctx, []string{meta.MountUnit, meta.AutomountUnit}, false)
-		if observePairErr != nil {
-			return nil, observePairErr
-		}
-		mount, auto := pair[meta.MountUnit], pair[meta.AutomountUnit]
-		if mountMatchErr := effectiveMatches(mount, files[meta.MountUnit], physical); mountMatchErr != nil {
-			return nil, mountMatchErr
-		}
-		if automountMatchErr := effectiveMatches(auto, files[meta.AutomountUnit], physical); automountMatchErr != nil {
-			return nil, automountMatchErr
-		}
-		if auto.ActiveState == "active" && auto.JobID == 0 {
-			continue
-		}
-		if auto.JobID != 0 || auto.ActiveState == "activating" || auto.ActiveState == "deactivating" {
-			return nil, &pendingActiveError{[]string{meta.Where}}
-		}
-		// Mount failures are observed health, not a reason to repeatedly repair
-		// triggers. Never start a trigger over an active/queued mount partner.
-		if mountBusy(mount) || mount.ActiveState == "failed" {
-			continue
-		}
-		if leaseErr := r.publisher.lease(ctx); leaseErr != nil {
-			return nil, leaseErr
-		}
-		if verifyOwnedErr := r.publisher.verifyOwned(ctx, m); verifyOwnedErr != nil {
-			return nil, verifyOwnedErr
-		}
-		if startAutomountErr := r.manager.StartAutomount(ctx, meta.AutomountUnit); startAutomountErr != nil {
-			return nil, &operationError{"start published automount unit", startAutomountErr}
-		}
-		pair, observePairErr = r.observe(ctx, []string{meta.MountUnit, meta.AutomountUnit}, false)
-		if observePairErr != nil {
-			return nil, observePairErr
-		}
-		view[meta.MountUnit], view[meta.AutomountUnit] = pair[meta.MountUnit], pair[meta.AutomountUnit]
-		if view[meta.AutomountUnit].ActiveState != "active" || view[meta.AutomountUnit].JobID != 0 {
-			return nil, ErrJobFailed
+		if pairErr := r.activatePair(ctx, m, meta, files, physical); pairErr != nil {
+			return nil, pairErr
 		}
 	}
 	// Verify all origins/properties again, including unrelated unchanged pairs,
@@ -673,6 +654,10 @@ func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]Uni
 	if err != nil {
 		return nil, err
 	}
+	return collectUnitHealth(m, view, physical, load)
+}
+
+func collectUnitHealth(m Manifest, view map[string]UnitObservation, physical string, load bool) ([]UnitHealth, error) {
 	var health []UnitHealth
 	for _, f := range m.Files {
 		u := view[f.Name]
@@ -685,6 +670,50 @@ func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]Uni
 		health = append(health, UnitHealth{u.Name, u.LoadState, u.ActiveState, u.SubState, u.JobID})
 	}
 	return health, nil
+}
+
+func (r *Reconciler) activatePair(ctx context.Context, m Manifest, meta UnitMetadata, files map[string]UnitFile, physical string) error {
+	names := []string{meta.MountUnit, meta.AutomountUnit}
+	pair, err := r.observe(ctx, names, false)
+	if err != nil {
+		return err
+	}
+	mount, auto := pair[meta.MountUnit], pair[meta.AutomountUnit]
+	if matchErr := effectiveMatches(mount, files[meta.MountUnit], physical); matchErr != nil {
+		return matchErr
+	}
+	if matchErr := effectiveMatches(auto, files[meta.AutomountUnit], physical); matchErr != nil {
+		return matchErr
+	}
+	if auto.ActiveState == "active" && auto.JobID == 0 {
+		return nil
+	}
+	if auto.JobID != 0 || auto.ActiveState == "activating" || auto.ActiveState == "deactivating" {
+		return &pendingActiveError{[]string{meta.Where}}
+	}
+	// Mount failures are observed health, not a reason to repeatedly repair
+	// triggers. Never start a trigger over an active/queued mount partner.
+	if mountBusy(mount) || mount.ActiveState == "failed" {
+		return nil
+	}
+	if leaseErr := r.publisher.lease(ctx); leaseErr != nil {
+		return leaseErr
+	}
+	if verifyErr := r.publisher.verifyOwned(ctx, m); verifyErr != nil {
+		return verifyErr
+	}
+	if startErr := r.manager.StartAutomount(ctx, meta.AutomountUnit); startErr != nil {
+		return &operationError{"start published automount unit", startErr}
+	}
+	pair, err = r.observe(ctx, []string{meta.MountUnit, meta.AutomountUnit}, false)
+	if err != nil {
+		return err
+	}
+	auto = pair[meta.AutomountUnit]
+	if auto.ActiveState != "active" || auto.JobID != 0 {
+		return ErrJobFailed
+	}
+	return nil
 }
 
 func (r *Reconciler) loadMissingUnits(ctx context.Context, names []string, view map[string]UnitObservation) error {

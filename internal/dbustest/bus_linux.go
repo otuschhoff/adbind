@@ -32,11 +32,8 @@ func Start(t testing.TB) string {
 		if signalErr := cmd.Process.Signal(os.Interrupt); signalErr != nil && !errors.Is(signalErr, os.ErrProcessDone) {
 			t.Error(signalErr)
 		}
-		if waitErr := cmd.Wait(); waitErr != nil {
-			var exit *exec.ExitError
-			if !errors.As(waitErr, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT {
-				t.Error(waitErr)
-			}
+		if waitErr := cmd.Wait(); waitErr != nil && !isInterruptExit(waitErr) {
+			t.Error(waitErr)
 		}
 	})
 	reader, ok := stdout.(interface{ SetReadDeadline(time.Time) error })
@@ -51,6 +48,15 @@ func Start(t testing.TB) string {
 		t.Fatalf("private bus startup: %q %v", address, err)
 	}
 	return socket
+}
+
+func isInterruptExit(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return false
+	}
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	return ok && status.Signal() == syscall.SIGINT
 }
 
 // SocketDirectory creates a short temporary directory for an isolated Unix socket.
