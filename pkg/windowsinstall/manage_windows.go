@@ -333,7 +333,7 @@ func (s *ownedService) snapshot(ctx context.Context) (ServiceView, error) {
 		return ServiceView{}, err
 	}
 	view.ProcessID, view.Win32ExitCode, view.ServiceExitCode = native.ProcessId, native.Win32ExitCode, native.ServiceSpecificExitCode
-	switch svc.State(native.CurrentState) {
+	switch native.State {
 	case svc.Stopped:
 		view.SCMState = "stopped"
 	case svc.StartPending:
@@ -358,9 +358,9 @@ func (s *ownedService) snapshot(ctx context.Context) (ServiceView, error) {
 		}
 		view.Daemon, view.Readiness = status, status.Readiness
 	case svc.ContinuePending, svc.PausePending, svc.Paused:
-		return ServiceView{}, fmt.Errorf("unexpected owned SCM state %d", native.CurrentState)
+		return ServiceView{}, fmt.Errorf("unexpected owned SCM state %d", native.State)
 	default:
-		return ServiceView{}, fmt.Errorf("unexpected owned SCM state %d", native.CurrentState)
+		return ServiceView{}, fmt.Errorf("unexpected owned SCM state %d", native.State)
 	}
 	return view, nil
 }

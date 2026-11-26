@@ -66,27 +66,28 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 			t.Error(removeErr)
 		}
 	})
-	if chmodErr := os.Chmod(directory, 0o755); chmodErr != nil {
+	handoff := openFixtureRoot(t, directory)
+	if chmodErr := handoff.Chmod(".", 0o755); chmodErr != nil {
 		t.Fatal(chmodErr)
 	}
 	copyFile := func(source, name string, mode os.FileMode) string {
 		t.Helper()
-		body, readErr := os.ReadFile(source)
+		input := openFixtureRoot(t, filepath.Dir(source))
+		body, readErr := input.ReadFile(filepath.Base(source))
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
 		defer clear(body)
-		destination := filepath.Join(directory, name)
-		if writeErr := os.WriteFile(destination, body, mode); writeErr != nil {
+		if writeErr := handoff.WriteFile(name, body, mode); writeErr != nil {
 			t.Fatal(writeErr)
 		}
-		return destination
+		return filepath.Join(directory, name)
 	}
 	executable := copyFile(binary, "consumer", 0o555)
 	key := copyFile(options.Keytab, "machine.keytab", 0o400)
 	certificate := copyFile(ca, "ca.pem", 0o444)
 	readonly := filepath.Join(directory, "readonly")
-	if mkdirErr := os.Mkdir(readonly, 0o555); mkdirErr != nil {
+	if mkdirErr := handoff.Mkdir("readonly", 0o555); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -152,7 +153,7 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 	}
 	next := filepath.Join(directory, "next.keytab")
 	replacementDigest := sha256.Sum256(replacement)
-	writeErr := os.WriteFile(next, replacement, 0o400)
+	writeErr := handoff.WriteFile("next.keytab", replacement, 0o400)
 	clear(replacement)
 	if writeErr != nil {
 		t.Fatal(writeErr)
@@ -160,7 +161,7 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 	if configureErr := configureCombinedNonRoot(nil, next); configureErr != nil {
 		t.Fatal(configureErr)
 	}
-	if renameErr := os.Rename(next, key); renameErr != nil {
+	if renameErr := handoff.Rename("next.keytab", "machine.keytab"); renameErr != nil {
 		t.Fatal(renameErr)
 	}
 	switched()
@@ -179,7 +180,7 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 	if waitErr != nil || string(result) != "independent combined AD consumer passed\n" || diagnostic.Len() != 0 {
 		t.Fatalf("non-root/change qualification: %v %s %s", waitErr, result, diagnostic.String())
 	}
-	current, keyReadErr := os.ReadFile(key)
+	current, keyReadErr := handoff.ReadFile("machine.keytab")
 	if keyReadErr != nil || sha256.Sum256(current) != replacementDigest {
 		t.Fatal("consumer altered externally provisioned replacement keytab", keyReadErr)
 	}

@@ -15,23 +15,27 @@ func TestPrivateLogRejectsSymlinkHardlinkAndBroadMode(t *testing.T) {
 			if err := PrepareRecordDir(dir); err != nil {
 				t.Fatal(err)
 			}
-			target, path := filepath.Join(dir, "target"), filepath.Join(dir, "adbind.jsonl")
-			if err := os.WriteFile(target, []byte{}, 0o600); err != nil {
+			root, err := os.OpenRoot(dir)
+			if err != nil {
 				t.Fatal(err)
 			}
-			var err error
+			t.Cleanup(func() { closeLoggingFixture(t, root) })
+			const name = "adbind.jsonl"
+			if writeErr := root.WriteFile("target", nil, 0o600); writeErr != nil {
+				t.Fatal(writeErr)
+			}
 			switch kind {
 			case "symlink":
-				err = os.Symlink(target, path)
+				err = root.Symlink("target", name)
 			case "hardlink":
-				err = os.Link(target, path)
+				err = root.Link("target", name)
 			case "mode":
-				err = os.WriteFile(path, []byte{}, 0o644)
+				err = root.WriteFile(name, nil, 0o644)
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if sink, err := OpenFileSink(FileOptions{Path: path}); err == nil {
+			if sink, err := OpenFileSink(FileOptions{Path: filepath.Join(dir, name)}); err == nil {
 				closeLoggingFixture(t, sink)
 				t.Fatal("unsafe private file accepted")
 			}

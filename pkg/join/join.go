@@ -2,6 +2,7 @@
 package join
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -175,33 +176,21 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	if err != nil {
 		return nil, err
 	}
+	if existing != nil && binding != nil && strings.EqualFold(binding.Principal, resolved.ComputerPrincipal) {
+		sid, guid, identityErr := computerIdentityValues(existing)
+		if identityErr != nil || sid != binding.ObjectSID || !strings.EqualFold(guid, binding.ObjectGUID) {
+			return nil, errors.New("existing account differs from durable join ownership; refuse reset")
+		}
+	}
 	if existing != nil {
-		if binding != nil && strings.EqualFold(binding.Principal, resolved.ComputerPrincipal) {
-			sid, guid, identityErr := computerIdentityValues(existing)
-			if identityErr != nil || sid != binding.ObjectSID || !strings.EqualFold(guid, binding.ObjectGUID) {
-				return nil, errors.New("existing account differs from durable join ownership; refuse reset")
-			}
-		}
-		currentKeytab, loadExistingKeytabErr := loadExistingKeytab(resolved.KeytabPath)
-		if loadExistingKeytabErr != nil {
-			return nil, loadExistingKeytabErr
-		}
-		currentBody, marshalErr := currentKeytab.Marshal()
-		if marshalErr != nil {
-			return nil, fmt.Errorf("encode current machine keytab: %w", marshalErr)
-		}
-		currentCandidate, stageErr := stageCandidateKeytab(resolved.KeytabPath, currentBody)
-		clear(currentBody)
+		currentCandidate, stageErr := stageCurrentMachineKeytab(resolved.KeytabPath)
 		if stageErr != nil {
 			return nil, stageErr
 		}
 		defer removeCandidate(currentCandidate, &resultErr)
 		identity, proofErr := dependencies.identity(ctx, resolved, ldapURL, ldapHost, currentCandidate, baseDN)
-		if proofErr != nil {
-			return nil, fmt.Errorf("refuse reset of existing %s without current machine-key ownership proof: %w", existing.DN, proofErr)
-		}
-		if identityErr := sameComputerIdentity(existing, identity); identityErr != nil {
-			return nil, identityErr
+		if proofErr = checkExistingComputerProof(existing, identity, proofErr); proofErr != nil {
+			return nil, proofErr
 		}
 		resolved.ownedObject = identity
 		tx.record.ObjectDN = identity.DN
@@ -383,6 +372,40 @@ func resolveOptions(opts Options) (*resolvedOptions, error) {
 	return resolveOptionsContext(ctx, opts)
 }
 
+func stageCurrentMachineKeytab(path string) (string, error) {
+	keytab, err := loadExistingKeytab(path)
+	if err != nil {
+		return "", err
+	}
+	body, err := keytab.Marshal()
+	if err != nil {
+		return "", fmt.Errorf("encode current machine keytab: %w", err)
+	}
+	defer clear(body)
+	return stageCandidateKeytab(path, body)
+}
+
+func checkExistingComputerProof(existing, identity *ldap.Entry, proofErr error) error {
+	if proofErr != nil {
+		return fmt.Errorf("refuse reset of existing %s without current machine-key ownership proof: %w", existing.DN, proofErr)
+	}
+	return sameComputerIdentity(existing, identity)
+}
+
+func resolveComputerName(hostname, requested string) (string, error) {
+	if requested == "" {
+		return HostComputerName(hostname)
+	}
+	return ValidateComputerName(requested)
+}
+
+func resolveComputerPassword(password string) (string, error) {
+	if password != "" {
+		return password, nil
+	}
+	return generateMachinePassword(generatedMachinePasswordLength)
+}
+
 func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("resolve join options: %w", ctxErr)
@@ -399,12 +422,7 @@ func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions,
 	if hostnameErr := validateHostname(hostname); hostnameErr != nil {
 		return nil, hostnameErr
 	}
-	var computerShort string
-	if opts.ComputerName == "" {
-		computerShort, err = HostComputerName(hostname)
-	} else {
-		computerShort, err = ValidateComputerName(opts.ComputerName)
-	}
+	computerShort, err := resolveComputerName(hostname, opts.ComputerName)
 	if err != nil {
 		return nil, err
 	}
@@ -426,12 +444,9 @@ func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions,
 	realm := strings.ToUpper(domain)
 	computerAccount := strings.ToUpper(computerShort) + "$"
 	computerPrincipal := computerAccount + "@" + realm
-	password := opts.ComputerPassword
-	if password == "" {
-		password, err = generateMachinePassword(generatedMachinePasswordLength)
-		if err != nil {
-			return nil, err
-		}
+	password, err := resolveComputerPassword(opts.ComputerPassword)
+	if err != nil {
+		return nil, err
 	}
 
 	adminUser := strings.TrimSpace(opts.AdminUser)
@@ -443,22 +458,13 @@ func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions,
 		return nil, fmt.Errorf("admin password is required")
 	}
 
-	computerOU := strings.TrimSpace(opts.ComputerOU)
-	if computerOU == "" {
-		computerOU = defaultComputerContainer
-	}
+	computerOU := cmp.Or(strings.TrimSpace(opts.ComputerOU), defaultComputerContainer)
 	if _, err := validatedComputerDN(computerShort, computerOU, domaininfo.DomainToBaseDN(domain)); err != nil {
 		return nil, err
 	}
 
-	keytabPath := strings.TrimSpace(opts.KeytabPath)
-	if keytabPath == "" {
-		keytabPath = defaultKeytabPath
-	}
-	krb5ConfPath := strings.TrimSpace(opts.Krb5ConfPath)
-	if krb5ConfPath == "" {
-		krb5ConfPath = defaultKrb5ConfPath
-	}
+	keytabPath := cmp.Or(strings.TrimSpace(opts.KeytabPath), defaultKeytabPath)
+	krb5ConfPath := cmp.Or(strings.TrimSpace(opts.Krb5ConfPath), defaultKrb5ConfPath)
 
 	return &resolvedOptions{
 		Domain:            domain,
@@ -644,51 +650,26 @@ func ensureComputerAccount(conn computerDirectory, baseDN string, opts *resolved
 		return "", spnErr
 	}
 	if entry == nil {
-		var token [16]byte
-		if _, markerErr := io.ReadFull(randomReader, token[:]); markerErr != nil {
-			return "", fmt.Errorf("generate new-object ownership marker: %w", markerErr)
-		}
-		marker := fmt.Sprintf("adbind-join:%x", token)
-		// Phase 1: Create computer account WITHOUT SPNs (to avoid conflicts during creation)
-		addReq := ldap.NewAddRequest(computerDN, nil)
-		addReq.Attribute("objectClass", []string{"top", "person", "organizationalPerson", "user", "computer"})
-		addReq.Attribute("cn", []string{strings.ToUpper(opts.ComputerShort)})
-		addReq.Attribute("sAMAccountName", []string{opts.ComputerAccount})
-		addReq.Attribute("userPrincipalName", []string{opts.ComputerPrincipal})
-		addReq.Attribute("dNSHostName", []string{opts.FQDN})
-		addReq.Attribute("description", []string{marker})
-		// NOTE: Intentionally NOT setting servicePrincipalName here; will be added in Phase 2 (Modify)
-		addReq.Attribute("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
-		addReq.Attribute("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
-		if netbiosName != "" {
-			addReq.Attribute("displayName", []string{strings.ToUpper(opts.ComputerShort) + " computer account"})
-		}
-		verbosef(opts.Verbose, "creating computer account (phase 1) without SPNs")
-		if addErr := conn.Add(addReq); addErr != nil {
-			return "", fmt.Errorf("create computer account %s: %w", computerDN, addErr)
-		}
-		verbosef(opts.Verbose, "phase 1 complete: computer account created")
-		entry, err = findExistingComputer(conn, baseDN, opts.ComputerAccount)
+		entry, err = createComputerAccount(conn, opts, baseDN, netbiosName, computerDN)
 		if err != nil {
 			return "", err
-		}
-		if entry == nil || !sameDistinguishedName(entry.DN, computerDN) {
-			return "", errors.New("new computer readback did not uniquely identify the created object")
-		}
-		if len(entry.GetAttributeValues("description")) != 1 || entry.GetAttributeValue("description") != marker {
-			return "", errors.New("new computer readback did not confirm this join's ownership marker")
-		}
-		if _, _, identityErr := computerIdentityValues(entry); identityErr != nil {
-			return "", identityErr
 		}
 	} else {
 		verbosef(opts.Verbose, "using existing computer account: %s", entry.DN)
 	}
+	if err := finalizeComputerAccount(conn, opts, baseDN, entry); err != nil {
+		return "", err
+	}
+	opts.ownedObject = entry
+	verbosef(opts.Verbose, "phase 2 complete: SPNs added and attributes finalized")
+	return entry.DN, nil
+}
 
-	// Phase 2: Add SPNs and finalize attributes (separate operation to avoid creation conflicts)
+// Phase 2 adds SPNs and finalizes attributes in a separate operation to avoid creation conflicts.
+func finalizeComputerAccount(conn computerDirectory, opts *resolvedOptions, baseDN string, entry *ldap.Entry) error {
 	_, guid, err := computerIdentityValues(entry)
 	if err != nil {
-		return "", err
+		return err
 	}
 	modReq := ldap.NewModifyRequest("<GUID="+guid+">", nil)
 	modReq.Replace("userPrincipalName", []string{opts.ComputerPrincipal})
@@ -711,7 +692,7 @@ func ensureComputerAccount(conn computerDirectory, baseDN string, opts *resolved
 	if value := entry.GetAttributeValue("userAccountControl"); value != "" {
 		current, err := strconv.Atoi(value)
 		if err != nil || current&workstationTrustAccountUAC == 0 {
-			return "", errors.New("existing object is not a valid workstation trust account")
+			return errors.New("existing object is not a valid workstation trust account")
 		}
 		uac |= current
 	}
@@ -719,11 +700,49 @@ func ensureComputerAccount(conn computerDirectory, baseDN string, opts *resolved
 	modReq.Replace("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
 	verbosef(opts.Verbose, "setting SPNs and finalizing attributes (phase 2)")
 	if err := conn.Modify(modReq); err != nil {
-		return "", annotateLDAPObjectWriteError(err, "add SPNs to computer account", entry.DN, opts.HostSPNs, conn, baseDN, opts.Verbose)
+		return annotateLDAPObjectWriteError(err, "add SPNs to computer account", entry.DN, opts.HostSPNs, conn, baseDN, opts.Verbose)
 	}
-	opts.ownedObject = entry
-	verbosef(opts.Verbose, "phase 2 complete: SPNs added and attributes finalized")
-	return entry.DN, nil
+	return nil
+}
+
+func createComputerAccount(conn computerDirectory, opts *resolvedOptions, baseDN, netbiosName, computerDN string) (*ldap.Entry, error) {
+	var token [16]byte
+	if _, err := io.ReadFull(randomReader, token[:]); err != nil {
+		return nil, fmt.Errorf("generate new-object ownership marker: %w", err)
+	}
+	marker := fmt.Sprintf("adbind-join:%x", token)
+	// Phase 1 creates the account without SPNs; phase 2 adds them.
+	addReq := ldap.NewAddRequest(computerDN, nil)
+	addReq.Attribute("objectClass", []string{"top", "person", "organizationalPerson", "user", "computer"})
+	addReq.Attribute("cn", []string{strings.ToUpper(opts.ComputerShort)})
+	addReq.Attribute("sAMAccountName", []string{opts.ComputerAccount})
+	addReq.Attribute("userPrincipalName", []string{opts.ComputerPrincipal})
+	addReq.Attribute("dNSHostName", []string{opts.FQDN})
+	addReq.Attribute("description", []string{marker})
+	addReq.Attribute("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
+	addReq.Attribute("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
+	if netbiosName != "" {
+		addReq.Attribute("displayName", []string{strings.ToUpper(opts.ComputerShort) + " computer account"})
+	}
+	verbosef(opts.Verbose, "creating computer account (phase 1) without SPNs")
+	if err := conn.Add(addReq); err != nil {
+		return nil, fmt.Errorf("create computer account %s: %w", computerDN, err)
+	}
+	verbosef(opts.Verbose, "phase 1 complete: computer account created")
+	entry, err := findExistingComputer(conn, baseDN, opts.ComputerAccount)
+	if err != nil {
+		return nil, err
+	}
+	if entry == nil || !sameDistinguishedName(entry.DN, computerDN) {
+		return nil, errors.New("new computer readback did not uniquely identify the created object")
+	}
+	if len(entry.GetAttributeValues("description")) != 1 || entry.GetAttributeValue("description") != marker {
+		return nil, errors.New("new computer readback did not confirm this join's ownership marker")
+	}
+	if _, _, err := computerIdentityValues(entry); err != nil {
+		return nil, err
+	}
+	return entry, nil
 }
 
 func annotateLDAPObjectWriteError(err error, action string, objectDN string, attemptedSPNs []string, conn computerDirectory, baseDN string, verbose bool) error {

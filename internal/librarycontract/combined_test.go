@@ -258,7 +258,9 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 	if err := os.WriteFile(ca, machine.CAPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	original, readErr := os.ReadFile(options.Keytab)
+	keyRoot := openFixtureRoot(t, filepath.Dir(options.Keytab))
+	keyName := filepath.Base(options.Keytab)
+	original, readErr := keyRoot.ReadFile(keyName)
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
@@ -329,10 +331,17 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 	if err != nil || len(entries) != 0 {
 		t.Fatal("combined consumer changed read-only workdir", entries, err)
 	}
-	for path, digest := range map[string][32]byte{options.Keytab: keyDigest, ca: caDigest} {
-		body, err := os.ReadFile(path)
-		if err != nil || sha256.Sum256(body) != digest {
-			t.Fatal("consumer changed provisioned credentials/trust", path, err)
+	for _, file := range []struct {
+		root   *os.Root
+		name   string
+		digest [32]byte
+	}{
+		{root: keyRoot, name: keyName, digest: keyDigest},
+		{root: openFixtureRoot(t, directory), name: "ca.pem", digest: caDigest},
+	} {
+		body, err := file.root.ReadFile(file.name)
+		if err != nil || sha256.Sum256(body) != file.digest {
+			t.Fatal("consumer changed provisioned credentials/trust", filepath.Join(file.root.Name(), file.name), err)
 		}
 		clear(body)
 	}

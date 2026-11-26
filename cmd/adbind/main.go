@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	_ "net/http/pprof"
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -58,6 +58,16 @@ func configureLegacyProfiling(logger *logging.Logger, addr string, blockRate, mu
 		logger.Infof("pprof mutex profiling enabled (fraction=%d)", mutexFraction)
 	}
 	return addr
+}
+
+func profilerHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /debug/pprof/", pprof.Index)
+	mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
+	return mux
 }
 
 func initializeLegacyCache(logger *logging.Logger, flushLDAP, flushDNS bool) bool {
@@ -197,7 +207,7 @@ func newLinuxCommand() *cobra.Command {
 					return fmt.Errorf("--%s cannot be combined with --check-config; configure the policy in YAML", incompatible)
 				}
 				if err := cmd.Context().Err(); err != nil {
-					return err
+					return fmt.Errorf("%w", err)
 				}
 				return checkLinuxProxyConfig(configPath, cmd.OutOrStdout())
 			}
@@ -209,7 +219,7 @@ func newLinuxCommand() *cobra.Command {
 			}
 			if hostConfigDryRun {
 				if err := cmd.Context().Err(); err != nil {
-					return err
+					return fmt.Errorf("%w", err)
 				}
 				return previewHostConfig(configPath, cmd.OutOrStdout())
 			}
@@ -282,7 +292,7 @@ func newLinuxCommand() *cobra.Command {
 				if statsListenLoopbackErr != nil {
 					return fmt.Errorf("pprof listener: %w", statsListenLoopbackErr)
 				}
-				profiler := &http.Server{Handler: http.DefaultServeMux, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
+				profiler := &http.Server{Handler: profilerHandler(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
 				defer func() {
 					if closeErr := profiler.Close(); closeErr != nil {
 						logger.Warnf("Profiler close failed: %v", closeErr)

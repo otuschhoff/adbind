@@ -116,12 +116,12 @@ func restorePersistedRouters(snapshots []persistedRouter) {
 		restored[domain] = r
 	}
 
-	routerMu.Lock()
+	registry.mu.Lock()
 	for domain, r := range restored {
-		r.InitializeDebug(debugEnabled)
-		routers[domain] = r
+		r.InitializeDebug(registry.debugEnabled)
+		registry.routers[domain] = r
 	}
-	routerMu.Unlock()
+	registry.mu.Unlock()
 
 	logging.Infof("[DCROUTER] Restored %d domain router(s) from persistent cache", len(restored))
 }
@@ -186,12 +186,12 @@ func PersistStateToPersistStore() {
 		return
 	}
 
-	routerMu.RLock()
-	routes := make(map[string]*Router, len(routers))
-	for k, v := range routers {
+	registry.mu.RLock()
+	routes := make(map[string]*Router, len(registry.routers))
+	for k, v := range registry.routers {
 		routes[k] = v
 	}
-	routerMu.RUnlock()
+	registry.mu.RUnlock()
 
 	snaps := make([]persistedRouter, 0, len(routes))
 	for domain, r := range routes {

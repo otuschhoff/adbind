@@ -105,9 +105,7 @@ func TestSiteRefreshJoinsAndDoesNotPublishCanceledAnswers(t *testing.T) {
 					!slices.Equal(GetSiteDNSServers(domain), []string{"192.0.2.6"}) {
 					t.Fatal("canceled refresh overwrote prior preference or addresses")
 				}
-				routerMu.RLock()
-				defer routerMu.RUnlock()
-				if routers[domain] != nil {
+				if router, _ := registry.lookup(domain); router != nil {
 					t.Fatal("canceled refresh published router state")
 				}
 			})
@@ -120,9 +118,9 @@ func TestSiteRefreshDeduplicatesAndPreservesAnswerOrder(t *testing.T) {
 	t.Cleanup(resetDCRouterTestState)
 	const domain = "example.invalid"
 	router := routeadapter.NewRouter(routeadapter.Options{Domain: domain})
-	routerMu.Lock()
-	routers[domain] = router
-	routerMu.Unlock()
+	registry.mu.Lock()
+	registry.routers[domain] = router
+	registry.mu.Unlock()
 	var calls atomic.Int32
 	resolver := siteLookupStub{
 		srv: func(context.Context, string) (string, []*net.SRV, error) {
@@ -158,10 +156,10 @@ func TestSiteRefreshDeduplicatesAndPreservesAnswerOrder(t *testing.T) {
 }
 
 func resetDCRouterTestState() {
-	routerMu.Lock()
-	routers = make(map[string]*Router)
-	primaryDomain = ""
-	routerMu.Unlock()
+	registry.mu.Lock()
+	registry.routers = make(map[string]*Router)
+	registry.primaryDomain = ""
+	registry.mu.Unlock()
 
 	siteMu.Lock()
 	domainSiteName = make(map[string]string)

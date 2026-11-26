@@ -153,14 +153,7 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 		t.Fatal("unfrozen database NSS client")
 	}
 	verifyDigest(t, client.Path, client.SHA256, client.ELFClass)
-	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes", "/work"} {
-		if mkdirErr := os.MkdirAll(dir, 0o755); mkdirErr != nil {
-			t.Fatal(mkdirErr)
-		}
-		if chmodErr := os.Chmod(dir, 0o755); chmodErr != nil {
-			t.Fatal(chmodErr)
-		}
-	}
+	prepareStockClientDirectories(t, true)
 	args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd", "/database-client.c", "-ldl", "-o", "/work/database-client"}
 	if client.ELFClass == 1 {
 		args = append([]string{"-m32"}, args...)

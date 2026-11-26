@@ -509,6 +509,22 @@ normal and race tests and vet passed for the changed Go packages, as
 did Windows amd64 build, test cross-compilation, and vet. No Windows
 tests ran natively, and no live AD operations were performed.
 
+The twenty-fourth batch closed 50 distinct findings from `b65e97cd`.
+Root amd64 lint findings fell from 507 to 460 on Linux and from 385 to
+363 on Windows. The count takes the larger reduction per file and
+analyzer across the two platforms and excludes variable `gomoddirectives`
+reports. Neither platform reported type-check findings or per-file
+analyzer increases.
+
+The batch confines qualification artifact I/O, simplifies join setup
+and router registry handling, and improves service diagnostics. The
+pending-join marker code and DNS package are unchanged.
+Offline Linux normal and race tests and vet passed for changed packages,
+apart from the DNS exported-surface check, which produced the same
+digest mismatch on the baseline and final tree. Windows amd64 builds,
+test cross-compilation, and vet passed for packages with Windows sources.
+No native Windows tests or live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

@@ -327,7 +327,7 @@ func (n *nativeInstall) verifyCommitted(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if status.CurrentState != uint32(svc.Running) {
+	if status.State != svc.Running {
 		return errors.New("committed service is no longer running")
 	}
 	response, err := windowsservice.Call(ctx, n.plan.Name, status.ProcessId,
@@ -450,10 +450,10 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if status.CurrentState != uint32(svc.Running) && status.CurrentState != uint32(svc.Stopped) {
+	if status.State != svc.Running && status.State != svc.Stopped {
 		return errors.New("service is transitioning; retry enable after it settles")
 	}
-	n.oldRunning = status.CurrentState == uint32(svc.Running)
+	n.oldRunning = status.State == svc.Running
 	n.oldRecovery, err = service.RecoveryActions()
 	if err != nil {
 		return fmt.Errorf("read previous service recovery actions: %w", err)
@@ -899,7 +899,7 @@ func runningProcessID(service *mgr.Service) (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
-	if status.CurrentState != uint32(svc.Running) {
+	if status.State != svc.Running {
 		return 0, errors.New("service stopped before protected credential verification completed")
 	}
 	return status.ProcessId, nil
@@ -1083,11 +1083,8 @@ func createdDirectoryEntrySize(path string, entry os.DirEntry) (int64, error) {
 	return info.Size(), nil
 }
 
-func nativeStatus(service *mgr.Service) (windows.SERVICE_STATUS_PROCESS, error) {
-	var status windows.SERVICE_STATUS_PROCESS
-	var needed uint32
-	err := windows.QueryServiceStatusEx(service.Handle, windows.SC_STATUS_PROCESS_INFO,
-		(*byte)(unsafe.Pointer(&status)), uint32(unsafe.Sizeof(status)), &needed)
+func nativeStatus(service *mgr.Service) (svc.Status, error) {
+	status, err := service.Query()
 	if err != nil {
 		return status, fmt.Errorf("query service process status: %w", err)
 	}
@@ -1102,10 +1099,10 @@ func waitService(ctx context.Context, service *mgr.Service, want svc.State) erro
 		if err != nil {
 			return err
 		}
-		if status.CurrentState == uint32(want) {
+		if status.State == want {
 			return nil
 		}
-		if want == svc.Running && status.CurrentState == uint32(svc.Stopped) {
+		if want == svc.Running && status.State == svc.Stopped {
 			return fmt.Errorf("service startup failed (win32=%d service_specific=%d)", status.Win32ExitCode, status.ServiceSpecificExitCode)
 		}
 		select {
@@ -1137,7 +1134,7 @@ func stopService(ctx context.Context, service *mgr.Service) (err error) {
 		if err != nil {
 			return err
 		}
-		stopped, err := advanceServiceStop(service, status.CurrentState, process)
+		stopped, err := advanceServiceStop(service, status.State, process)
 		if err != nil || stopped {
 			return err
 		}
@@ -1160,11 +1157,11 @@ func shutdownProcessHandle(process windows.Handle, pid uint32) (windows.Handle, 
 	return process, nil
 }
 
-func advanceServiceStop(service *mgr.Service, state uint32, process windows.Handle) (bool, error) {
-	if state == uint32(svc.Stopped) {
+func advanceServiceStop(service *mgr.Service, state svc.State, process windows.Handle) (bool, error) {
+	if state == svc.Stopped {
 		return serviceProcessExited(process)
 	}
-	if state == uint32(svc.Running) {
+	if state == svc.Running {
 		if _, err := service.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
 			return false, fmt.Errorf("send stop control to service: %w", err)
 		}

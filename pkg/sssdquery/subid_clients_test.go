@@ -341,11 +341,11 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 			}
 			nsswitch := filepath.Join(result, "nsswitch.conf")
 			// A second files token must not become per-query error fallback.
-			if writeErr := os.WriteFile(nsswitch, []byte("passwd: files\ngroup: files\nsubid: sss files\n"), 0o644); writeErr != nil {
+			if writeErr := outputRoot.WriteFile(filepath.Join(resultDir, "nsswitch.conf"), []byte("passwd: files\ngroup: files\nsubid: sss files\n"), 0o644); writeErr != nil {
 				t.Fatal(writeErr)
 			}
 			for _, name := range []string{"subuid", "subgid"} {
-				if writeErr := os.WriteFile(filepath.Join(result, name), nil, 0o644); writeErr != nil {
+				if writeErr := outputRoot.WriteFile(filepath.Join(resultDir, name), nil, 0o644); writeErr != nil {
 					t.Fatal(writeErr)
 				}
 			}
@@ -431,11 +431,7 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 		actual := tuple.Binaries[name]
 		verifyDigest(t, actual.Path, actual.SHA256, actual.ELFClass)
 	}
-	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes"} {
-		if mkdirErr := os.MkdirAll(dir, 0o755); mkdirErr != nil {
-			t.Fatal(mkdirErr)
-		}
-	}
+	prepareStockClientDirectories(t, false)
 	if writeErr := os.WriteFile("/work/subid-client.c", []byte(stockSubIDClient), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}

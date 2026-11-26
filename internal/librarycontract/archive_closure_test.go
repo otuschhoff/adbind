@@ -118,7 +118,7 @@ func TestArchiveGraphPrerequisitesAlternativeVersions(t *testing.T) {
 	consumer := newConsumer()
 	qualified := proxy
 	qualified.proxy = t.TempDir()
-	seedArchiveProxy(t, qualified.proxy, [][]byte{rootOutput, consumerOutput})
+	seedArchiveProxy(t, qualified.proxy, proxy.cache, [][]byte{rootOutput, consumerOutput})
 	fresh := qualified
 	fresh.cache = filepath.Join(t.TempDir(), "empty-consumer-cache")
 	archiveCommand(t, consumer, fresh.environment(runtime.GOOS), "mod", "tidy")
@@ -139,7 +139,7 @@ func TestArchiveGraphPrerequisitesAlternativeVersions(t *testing.T) {
 		})
 		archiveCommand(t, root, environment, "mod", "download", dependency+"@v1.2.0")
 		bootstrap := t.TempDir()
-		seedArchiveProxy(t, bootstrap, [][]byte{rootOutput})
+		seedArchiveProxy(t, bootstrap, proxy.cache, [][]byte{rootOutput})
 		lookupEnvironment := proxy.environment(runtime.GOOS)
 		lookupEnvironment["GOPROXY"] = archiveProxyURL(bootstrap)
 		directory := t.TempDir()

@@ -420,15 +420,16 @@ func TestProductionArtifacts(t *testing.T) {
 	if _, err := Collect(source, dir, "v0.0.0-mismatch"); err == nil {
 		t.Fatal("mismatched embedded versions accepted")
 	}
-	for _, name := range []string{"adbind.exe", "adctl.exe"} {
-		if runtime.GOOS == "windows" {
-			path, err := filepath.Abs(filepath.Join(dir, name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			output, err := exec.Command(path, "--version").CombinedOutput()
+	if runtime.GOOS == "windows" {
+		versionChecks := []*exec.Cmd{
+			exec.CommandContext(t.Context(), `.\adbind.exe`, "--version"),
+			exec.CommandContext(t.Context(), `.\adctl.exe`, "--version"),
+		}
+		for _, command := range versionChecks {
+			command.Dir = dir
+			output, err := command.CombinedOutput()
 			if err != nil || !strings.Contains(string(output), version) {
-				t.Fatalf("%s --version: %s (%v)", name, output, err)
+				t.Fatalf("%s --version: %s (%v)", filepath.Base(command.Path), output, err)
 			}
 		}
 	}
