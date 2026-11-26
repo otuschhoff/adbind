@@ -345,69 +345,69 @@ func (p *Publisher) privateWrite(ctx context.Context, name string, value any, ma
 				return err
 			}
 		}
-		flag := uint(0)
-		switch name {
-		case "pending.json":
-			onDisk, err := p.loadJournal(ctx)
-			if err != nil {
-				return err
-			}
-			if p.pending == nil {
-				if onDisk != nil {
-					return ErrOwnership
-				}
-				flag = unix.RENAME_NOREPLACE
-			} else {
-				if onDisk == nil {
-					return ErrOwnership
-				}
-				a, err := digest(*onDisk)
-				if err != nil {
-					return err
-				}
-				b, err := digest(*p.pending)
-				if err != nil {
-					return err
-				}
-				if a != b {
-					return ErrOwnership
-				}
-			}
-		case "manifest.json":
-			exists, err := p.exists(p.state, name)
-			if err != nil {
-				return err
-			}
-			if !exists {
-				if p.current.Version != 0 {
-					return ErrOwnership
-				}
-				flag = unix.RENAME_NOREPLACE
-			} else {
-				current, err := p.loadManifest(ctx)
-				if err != nil {
-					return err
-				}
-				a, err := digest(current)
-				if err != nil {
-					return err
-				}
-				b, err := digest(p.current)
-				if err != nil {
-					return err
-				}
-				if a != b {
-					return ErrOwnership
-				}
-			}
-		default:
-			return ErrPolicy
+		flag, err := p.privateRenameFlag(ctx, name)
+		if err != nil {
+			return err
 		}
 		return unix.Renameat2(int(p.state.Fd()), temp, int(p.state.Fd()), name, flag)
 	}); err != nil {
 		return err
 	}
 	return p.sync(ctx, p.state, name+":directory")
+}
+
+func (p *Publisher) privateRenameFlag(ctx context.Context, name string) (uint, error) {
+	switch name {
+	case "pending.json":
+		onDisk, err := p.loadJournal(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if (p.pending == nil) != (onDisk == nil) {
+			return 0, ErrOwnership
+		}
+		if onDisk == nil {
+			return unix.RENAME_NOREPLACE, nil
+		}
+		return 0, comparePrivateState(*onDisk, *p.pending)
+	case "manifest.json":
+		return p.manifestRenameFlag(ctx)
+	default:
+		return 0, ErrPolicy
+	}
+}
+
+func (p *Publisher) manifestRenameFlag(ctx context.Context) (uint, error) {
+	exists, err := p.exists(p.state, "manifest.json")
+	if err != nil {
+		return 0, err
+	}
+	if !exists && p.current.Version != 0 {
+		return 0, ErrOwnership
+	}
+	if !exists {
+		return unix.RENAME_NOREPLACE, nil
+	}
+	current, err := p.loadManifest(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return 0, comparePrivateState(current, p.current)
+}
+
+func comparePrivateState(actual, expected any) error {
+	a, err := digest(actual)
+	if err != nil {
+		return err
+	}
+	b, err := digest(expected)
+	if err != nil {
+		return err
+	}
+	if a != b {
+		return ErrOwnership
+	}
+	return nil
 }
 
 func strictJSON(body []byte, out any) error {

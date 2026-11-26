@@ -1,12 +1,84 @@
 package handlers
 
 import (
+	"math"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
+
+func TestFinishCallStatsDurationBounds(t *testing.T) {
+	tests := []struct {
+		name      string
+		total     time.Duration
+		breakdown callDurBreakdown
+		want      callAggregate
+	}{
+		{name: "negative total", total: -1},
+		{name: "negative cache", total: 10, breakdown: callDurBreakdown{cache: -1}},
+		{name: "negative LDAP", total: 10, breakdown: callDurBreakdown{ldap: -1}},
+		{
+			name:      "ordinary sample",
+			total:     10,
+			breakdown: callDurBreakdown{cache: 2, ldap: 3},
+			want:      callAggregate{count: 1, totalNs: 10, cacheNs: 2, ldapNs: 3, appNs: 5},
+		},
+		{
+			name:      "components exceed total without signed overflow",
+			total:     1,
+			breakdown: callDurBreakdown{cache: math.MaxInt64, ldap: math.MaxInt64},
+			want:      callAggregate{count: 1, totalNs: 1, cacheNs: math.MaxInt64, ldapNs: math.MaxInt64},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := new(protocol.WinbinddRequest)
+			h := Handler{handlerState: &handlerState{
+				logCallStats: true,
+				callInFlight: map[*protocol.WinbinddRequest]callDurBreakdown{req: tt.breakdown},
+			}}
+			const cmd = protocol.WINBINDD_LOOKUPNAME
+			h.finishCallStats(req, cmd, tt.total)
+			if len(h.callInFlight) != 0 {
+				t.Fatal("completed sample was not removed")
+			}
+			got := h.callStats[cmd]
+			if tt.want.count == 0 {
+				if got != nil {
+					t.Fatalf("invalid sample was recorded: %+v", got)
+				}
+				return
+			}
+			if got == nil || *got != tt.want {
+				t.Fatalf("aggregate = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAvgDurationBounds(t *testing.T) {
+	tests := []struct {
+		name  string
+		total uint64
+		count uint64
+		want  time.Duration
+	}{
+		{name: "no samples", total: 10, want: 0},
+		{name: "ordinary average", total: 10, count: 3, want: 3},
+		{name: "exact maximum after division", total: math.MaxUint64, count: 2, want: math.MaxInt64},
+		{name: "above maximum", total: math.MaxUint64, count: 1, want: math.MaxInt64},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := avgDuration(tt.total, tt.count); got != tt.want {
+				t.Fatalf("average = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestCallsPerHour(t *testing.T) {
 	tests := []struct {

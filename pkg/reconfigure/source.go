@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"os"
 
 	"github.com/otuschhoff/adbind/pkg/config"
@@ -31,20 +32,9 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, fmt.Errorf("begin reload snapshot: %w", err)
 		}
-		var cfg *config.Config
-		var err error
-		if linux {
-			body, readErr := netutil.ReadControlledFile(path, 1<<20)
-			if readErr != nil {
-				return Snapshot{}, fmt.Errorf("read controlled reload configuration: %w", readErr)
-			}
-			cfg, err = config.ParseRuntimeConfigPlan(body)
-			clear(body)
-		} else {
-			cfg, err = config.LoadConfigPlan(path)
-		}
+		cfg, err := loadReloadConfig(path, linux)
 		if err != nil {
-			return Snapshot{}, fmt.Errorf("load reload configuration: %w", err)
+			return Snapshot{}, err
 		}
 		if override != nil {
 			override(cfg)
@@ -52,113 +42,179 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 		if credentialErr := cfg.RequireCredentialBackend(); credentialErr != nil {
 			return Snapshot{}, fmt.Errorf("validate reload credential backend: %w", credentialErr)
 		}
-		hash := sha256.New()
-		restartHash := sha256.New()
-		restartInputs := make(map[string]bool)
-		body, err := json.Marshal(cfg)
+		snapshot, err := fingerprintReload(ctx, cfg, linux, topology)
 		if err != nil {
-			return Snapshot{}, fmt.Errorf("encode reload configuration fingerprint input: %w", err)
+			return Snapshot{}, err
+		}
+		return snapshot, ctx.Err()
+	}
+}
+
+func loadReloadConfig(path string, linux bool) (*config.Config, error) {
+	var cfg *config.Config
+	var err error
+	if linux {
+		body, readErr := netutil.ReadControlledFile(path, 1<<20)
+		if readErr != nil {
+			return nil, fmt.Errorf("read controlled reload configuration: %w", readErr)
+		}
+		cfg, err = config.ParseRuntimeConfigPlan(body)
+		clear(body)
+	} else {
+		cfg, err = config.LoadConfigPlan(path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load reload configuration: %w", err)
+	}
+	return cfg, nil
+}
+
+func hashReloadConfig(digest hash.Hash, cfg *config.Config) error {
+	body, err := json.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("encode reload configuration fingerprint input: %w", err)
+	}
+	digest.Write(body)
+	if cfg.AutomountSyncEnabled() {
+		policy, policyErr := cfg.EffectiveAutomountSync()
+		if policyErr != nil {
+			return fmt.Errorf("resolve reload automount policy: %w", policyErr)
+		}
+		policyBody, policyMarshalErr := json.Marshal(policy)
+		if policyMarshalErr != nil {
+			return fmt.Errorf("encode reload automount policy: %w", policyMarshalErr)
+		}
+		digest.Write(policyBody)
+	}
+	if cfg.Kerberos != nil && cfg.Kerberos.JoinIdentity != nil {
+		binding, bindingErr := json.Marshal(cfg.Kerberos.JoinIdentity)
+		if bindingErr != nil {
+			return fmt.Errorf("encode reload join identity: %w", bindingErr)
+		}
+		digest.Write(binding)
+	}
+	clear(body)
+	return nil
+}
+
+type reloadInputs struct {
+	paths            []string
+	restart, private map[string]bool
+}
+
+func collectReloadInputs(cfg *config.Config, linux bool) (reloadInputs, error) {
+	var err error
+	inputs := reloadInputs{restart: make(map[string]bool), private: make(map[string]bool)}
+	paths := []string{}
+	if cfg.Kerberos != nil {
+		paths = append(paths, cfg.Kerberos.Keytab)
+	}
+	if cfg.LDAP.TLSCAFile != "" {
+		paths = append(paths, cfg.LDAP.TLSCAFile)
+	}
+	if linux || cfg.Profile() == config.WindowsProxyProfile {
+		paths, err = appendProxyReloadInputs(cfg, linux, paths, inputs.restart, inputs.private)
+		if err != nil {
+			return reloadInputs{}, err
+		}
+	}
+	inputs.paths = paths
+	return inputs, nil
+}
+
+func readReloadInput(ctx context.Context, filePath string, linux, private bool) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("read reload inputs: %w", err)
+	}
+	read := netutil.ReadRegularFile
+	if linux {
+		read = netutil.ReadTrustedFile
+		if private {
+			read = netutil.ReadPrivateFile
+		}
+		if err := netutil.ValidateOwnedParents(filePath); err != nil {
+			return nil, fmt.Errorf("validate reload input parent ownership: %w", err)
+		}
+	}
+	body, err := read(filePath, 1<<20)
+	if err != nil {
+		return nil, fmt.Errorf("reload input unavailable: %w", err)
+	}
+	return body, nil
+}
+
+func (inputs reloadInputs) hashFiles(ctx context.Context, cfg *config.Config, linux bool, digest, restartDigest hash.Hash) (*config.Config, []byte, error) {
+	seenPaths := make(map[string]bool, len(inputs.paths))
+	var caBody []byte
+	for _, filePath := range inputs.paths {
+		if seenPaths[filePath] {
+			continue
+		}
+		seenPaths[filePath] = true
+		body, err := readReloadInput(ctx, filePath, linux, inputs.private[filePath])
+		if err != nil {
+			return nil, nil, err
+		}
+		fileHash := sha256.Sum256(body)
+		digest.Write(fileHash[:])
+		if inputs.restart[filePath] {
+			restartDigest.Write(fileHash[:])
+		}
+		if filePath == cfg.LDAP.TLSCAFile {
+			caBody = append([]byte(nil), body...)
+		}
+		if isReloadKeytab(cfg, linux, filePath) {
+			resolved, identity, proxyErr := resolveReloadKeytab(cfg, body)
+			if proxyErr != nil {
+				return nil, nil, proxyErr
+			}
+			cfg = resolved
+			digest.Write(identity)
+		}
+		clear(body)
+	}
+	return cfg, caBody, nil
+}
+
+func isReloadKeytab(cfg *config.Config, linux bool, filePath string) bool {
+	return (linux || cfg.Profile() == config.WindowsProxyProfile) && cfg.Kerberos != nil && filePath == cfg.Kerberos.Keytab
+}
+
+func fingerprintReload(ctx context.Context, cfg *config.Config, linux bool, topology func() any) (Snapshot, error) {
+	hash := sha256.New()
+	restartHash := sha256.New()
+	if err := hashReloadConfig(hash, cfg); err != nil {
+		return Snapshot{}, err
+	}
+	inputs, err := collectReloadInputs(cfg, linux)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	cfg, caBody, err := inputs.hashFiles(ctx, cfg, linux, hash, restartHash)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{Protection: cfg.LDAP.Protection, CAFile: cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation}, caBody)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("prepare reload LDAP trust: %w", err)
+	}
+	cfg = cfg.WithLDAPTrust(trust)
+	trustHash := trust.Fingerprint()
+	hash.Write(trustHash[:])
+	if topology != nil {
+		body, err := json.Marshal(topology())
+		if err != nil || len(body) > 1<<20 {
+			return Snapshot{}, errors.New("invalid bounded topology snapshot")
 		}
 		hash.Write(body)
-		if cfg.AutomountSyncEnabled() {
-			policy, policyErr := cfg.EffectiveAutomountSync()
-			if policyErr != nil {
-				return Snapshot{}, fmt.Errorf("resolve reload automount policy: %w", policyErr)
-			}
-			policyBody, policyMarshalErr := json.Marshal(policy)
-			if policyMarshalErr != nil {
-				return Snapshot{}, fmt.Errorf("encode reload automount policy: %w", policyMarshalErr)
-			}
-			hash.Write(policyBody)
-		}
-		if cfg.Kerberos != nil && cfg.Kerberos.JoinIdentity != nil {
-			binding, bindingErr := json.Marshal(cfg.Kerberos.JoinIdentity)
-			if bindingErr != nil {
-				return Snapshot{}, fmt.Errorf("encode reload join identity: %w", bindingErr)
-			}
-			hash.Write(binding)
-		}
-		for index := range body {
-			body[index] = 0
-		}
-		paths := []string{}
-		if cfg.Kerberos != nil {
-			paths = append(paths, cfg.Kerberos.Keytab)
-		}
-		if cfg.LDAP.TLSCAFile != "" {
-			paths = append(paths, cfg.LDAP.TLSCAFile)
-		}
-		privateInputs := make(map[string]bool)
-		if linux || cfg.Profile() == config.WindowsProxyProfile {
-			paths, err = appendProxyReloadInputs(cfg, linux, paths, restartInputs, privateInputs)
-			if err != nil {
-				return Snapshot{}, err
-			}
-		}
-		seenPaths := make(map[string]bool)
-		var caBody []byte
-		for _, filePath := range paths {
-			if seenPaths[filePath] {
-				continue
-			}
-			seenPaths[filePath] = true
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return Snapshot{}, fmt.Errorf("read reload inputs: %w", ctxErr)
-			}
-			read := netutil.ReadRegularFile
-			if linux {
-				read = netutil.ReadTrustedFile
-				if privateInputs[filePath] {
-					read = netutil.ReadPrivateFile
-				}
-				if validateOwnedParentsErr := netutil.ValidateOwnedParents(filePath); validateOwnedParentsErr != nil {
-					return Snapshot{}, fmt.Errorf("validate reload input parent ownership: %w", validateOwnedParentsErr)
-				}
-			}
-			body, readInputErr := read(filePath, 1<<20)
-			if readInputErr != nil {
-				return Snapshot{}, fmt.Errorf("reload input unavailable: %w", readInputErr)
-			}
-			fileHash := sha256.Sum256(body)
-			hash.Write(fileHash[:])
-			if restartInputs[filePath] {
-				restartHash.Write(fileHash[:])
-			}
-			if filePath == cfg.LDAP.TLSCAFile {
-				caBody = append([]byte(nil), body...)
-			}
-			if (linux || cfg.Profile() == config.WindowsProxyProfile) && cfg.Kerberos != nil && filePath == cfg.Kerberos.Keytab {
-				resolved, identity, proxyErr := resolveReloadKeytab(cfg, body)
-				if proxyErr != nil {
-					return Snapshot{}, proxyErr
-				}
-				cfg = resolved
-				hash.Write(identity)
-			}
-			clear(body)
-		}
-		trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{Protection: cfg.LDAP.Protection, CAFile: cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation}, caBody)
-		if err != nil {
-			return Snapshot{}, fmt.Errorf("prepare reload LDAP trust: %w", err)
-		}
-		cfg = cfg.WithLDAPTrust(trust)
-		trustHash := trust.Fingerprint()
-		hash.Write(trustHash[:])
-		if topology != nil {
-			body, err := json.Marshal(topology())
-			if err != nil || len(body) > 1<<20 {
-				return Snapshot{}, errors.New("invalid bounded topology snapshot")
-			}
-			hash.Write(body)
-		}
-		var identity [32]byte
-		var restartIdentity [32]byte
-		copy(identity[:], hash.Sum(nil))
-		if len(restartInputs) != 0 {
-			copy(restartIdentity[:], restartHash.Sum(nil))
-		}
-		return Snapshot{Config: cfg.Snapshot(), Fingerprint: identity, RestartFingerprint: restartIdentity}, ctx.Err()
 	}
+	var identity [32]byte
+	var restartIdentity [32]byte
+	copy(identity[:], hash.Sum(nil))
+	if len(inputs.restart) != 0 {
+		copy(restartIdentity[:], restartHash.Sum(nil))
+	}
+	return Snapshot{Config: cfg.Snapshot(), Fingerprint: identity, RestartFingerprint: restartIdentity}, nil
 }
 
 func resolveReloadKeytab(cfg *config.Config, body []byte) (*config.Config, []byte, error) {

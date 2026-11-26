@@ -52,11 +52,51 @@ const (
 	operationCount
 )
 
-var (
-	areaNames      = [...]string{"unknown", "dns_srv", "dns_host", "dns_wire", "ldap_object", "ldap_index", "domain_index", "store"}
-	operationNames = [...]string{"unknown", "read", "write", "delete", "clear", "hydrate", "iterate", "prune", "count"}
-	errorNames     = [...]string{"closed", "corrupt", "unavailable", "other"}
+type failureCategory uint8
+
+const (
+	failureClosed failureCategory = iota
+	failureCorrupt
+	failureUnavailable
+	failureOther
+	failureCategoryCount
 )
+
+func (area Area) diagnosticName() string {
+	return [areaCount]string{
+		UnknownArea:      "unknown",
+		DNSSRV:           "dns_srv",
+		DNSHost:          "dns_host",
+		DNSWire:          "dns_wire",
+		LDAPObject:       "ldap_object",
+		LDAPIndex:        "ldap_index",
+		DomainIndex:      "domain_index",
+		StoreMaintenance: "store",
+	}[area]
+}
+
+func (operation Operation) diagnosticName() string {
+	return [operationCount]string{
+		UnknownOperation: "unknown",
+		Read:             "read",
+		Write:            "write",
+		Delete:           "delete",
+		Clear:            "clear",
+		Hydrate:          "hydrate",
+		Iterate:          "iterate",
+		Prune:            "prune",
+		Count:            "count",
+	}[operation]
+}
+
+func (category failureCategory) diagnosticName() string {
+	return [failureCategoryCount]string{
+		failureClosed:      "closed",
+		failureCorrupt:     "corrupt",
+		failureUnavailable: "unavailable",
+		failureOther:       "other",
+	}[category]
+}
 
 const warningInterval = time.Minute
 
@@ -75,7 +115,7 @@ type HealthSnapshot struct {
 }
 
 type healthTracker struct {
-	failures [areaCount][operationCount][len(errorNames)]atomic.Uint64
+	failures [areaCount][operationCount][failureCategoryCount]atomic.Uint64
 	mu       sync.Mutex
 	warnings [areaCount][operationCount]time.Time
 }
@@ -104,14 +144,14 @@ func (tracker *healthTracker) record(area Area, operation Operation, err error, 
 	if operation >= operationCount {
 		operation = UnknownOperation
 	}
-	category := 3
+	category := failureOther
 	switch {
 	case errors.Is(err, bolterrors.ErrDatabaseNotOpen):
-		category = 0
+		category = failureClosed
 	case errors.Is(err, ErrCorrupt):
-		category = 1
+		category = failureCorrupt
 	case errors.Is(err, ErrUnavailable):
-		category = 2
+		category = failureUnavailable
 	}
 	tracker.failures[area][operation][category].Add(1)
 	tracker.mu.Lock()
@@ -123,8 +163,8 @@ func (tracker *healthTracker) record(area Area, operation Operation, err error, 
 	tracker.mu.Unlock()
 	return logging.Event{
 		ID: logging.EventLegacy, Severity: logging.SevWarn,
-		Component: "persistence." + areaNames[area], Outcome: operationNames[operation],
-		ErrorCode: errorNames[category],
+		Component: "persistence." + area.diagnosticName(), Outcome: operation.diagnosticName(),
+		ErrorCode: category.diagnosticName(),
 		Message:   "Persistent cache operation failed; consult persistence failure counters. Cache-backed completeness or durability is not assured.",
 	}, emit
 }
@@ -144,9 +184,14 @@ func (tracker *healthTracker) snapshot() []FailureSnapshot {
 	result := make([]FailureSnapshot, 0)
 	for area := Area(0); area < areaCount; area++ {
 		for operation := Operation(0); operation < operationCount; operation++ {
-			for category, name := range errorNames {
+			for category := range failureCategoryCount {
 				if count := tracker.failures[area][operation][category].Load(); count != 0 {
-					result = append(result, FailureSnapshot{areaNames[area], operationNames[operation], name, count})
+					result = append(result, FailureSnapshot{
+						Area:      area.diagnosticName(),
+						Operation: operation.diagnosticName(),
+						ErrorCode: category.diagnosticName(),
+						Failures:  count,
+					})
 				}
 			}
 		}

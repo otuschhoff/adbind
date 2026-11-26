@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
 )
 
 func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
@@ -101,7 +103,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 		t.Fatal(chownErr)
 	}
 	args := []string{"--config", f.path, "--state-directory", f.state, "--observe-addr", f.observe, "--no-ldap-auto-refresh"}
-	for restart := 0; restart < 2; restart++ {
+	for restart := range 2 {
 		f.process = launchLinuxProcessAs(t, executable, args, nil, "", &syscall.Credential{Uid: 65534, Gid: 65534, NoSetGroups: false})
 		waitLinux(t, func() bool { return f.snapshot(t).DirectoryReady }, "unprivileged private-keytab selected identity readiness")
 		conn := f.dial(t)
@@ -114,30 +116,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 			t.Fatal(connCloseErr)
 		}
 		if restart == 0 {
-			generation := f.snapshot(t).Generation
-			changed := identity
-			changed.ObjectSID = "S-1-5-21-5-7-6-1001"
-			changedBody, marshalErr := json.Marshal(changed)
-			if marshalErr != nil {
-				t.Fatal(marshalErr)
-			}
-			if writeFileErr := os.WriteFile(metadata, changedBody, 0o600); writeFileErr != nil {
-				t.Fatal(writeFileErr)
-			}
-			if processSignalErr := f.process.cmd.Process.Signal(syscall.SIGHUP); processSignalErr != nil {
-				t.Fatal(processSignalErr)
-			}
-			waitLinux(t, func() bool { return strings.Contains(f.snapshot(t).ReloadError, "restart required") }, "metadata-only ownership reload refusal")
-			if f.snapshot(t).Generation != generation || !f.snapshot(t).DirectoryReady {
-				t.Fatal("rejected ownership replacement changed the active generation")
-			}
-			original, marshalErr := json.Marshal(identity)
-			if marshalErr != nil {
-				t.Fatal(marshalErr)
-			}
-			if writeFileErr := os.WriteFile(metadata, original, 0o600); writeFileErr != nil {
-				t.Fatal(writeFileErr)
-			}
+			f.checkMetadataReloadRefusal(t, identity, metadata)
 		}
 		f.process.stop(t, syscall.SIGTERM)
 	}
@@ -161,4 +140,36 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 		t.Fatal("keytab lost its private permissions", err)
 	}
 	t.Log("native UID/GID 65534 high-port foreground, runtime-owned 0700/0600 credentials, root-controlled external metadata, protected readiness/read/two starts/missing-anchor refusal; synthetic AD, not systemd/reboot certification")
+}
+
+func (f *linuxDirectoryFixture) checkMetadataReloadRefusal(
+	t *testing.T, identity keytabutil.JoinIdentity, metadata string,
+) {
+	t.Helper()
+	generation := f.snapshot(t).Generation
+	changed := identity
+	changed.ObjectSID = "S-1-5-21-5-7-6-1001"
+	changedBody, marshalErr := json.Marshal(changed)
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	if writeFileErr := os.WriteFile(metadata, changedBody, 0o600); writeFileErr != nil {
+		t.Fatal(writeFileErr)
+	}
+	if processSignalErr := f.process.cmd.Process.Signal(syscall.SIGHUP); processSignalErr != nil {
+		t.Fatal(processSignalErr)
+	}
+	waitLinux(t, func() bool {
+		return strings.Contains(f.snapshot(t).ReloadError, "restart required")
+	}, "metadata-only ownership reload refusal")
+	if f.snapshot(t).Generation != generation || !f.snapshot(t).DirectoryReady {
+		t.Fatal("rejected ownership replacement changed the active generation")
+	}
+	original, marshalErr := json.Marshal(identity)
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	if writeFileErr := os.WriteFile(metadata, original, 0o600); writeFileErr != nil {
+		t.Fatal(writeFileErr)
+	}
 }

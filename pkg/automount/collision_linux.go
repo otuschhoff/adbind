@@ -111,6 +111,10 @@ func collision(what string) error {
 // Check rejects conflicting host units, paths, and mount state. It permits
 // existing publication artifacts only when they match verified ownership.
 func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned Ownership) error {
+	return c.check(ctx, desired, owned, nil)
+}
+
+func (c *CollisionChecker) check(ctx context.Context, desired *Generation, owned Ownership, retiring map[string]bool) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("begin automount collision check: %w", err)
 	}
@@ -127,6 +131,27 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 	if !canonicalAbsolute(directory) {
 		return errors.New("unit inspection directory must be canonical and absolute")
 	}
+	if err := validateCollisionOwnership(directory, owned); err != nil {
+		return err
+	}
+	scope, err := newCollisionScope(ctx, directory, desired, owned, retiring)
+	if err != nil {
+		return err
+	}
+	view, err := c.Systemd.Inspect(ctx)
+	if err != nil {
+		return &operationError{"inspect systemd manager", err}
+	}
+	if err := scope.inspectInventory(ctx, view); err != nil {
+		return err
+	}
+	if err := scope.inspectLoadPaths(ctx, view); err != nil {
+		return err
+	}
+	return inspectCollisionBootLinks(ctx, directory, desired.Links, owned)
+}
+
+func validateCollisionOwnership(directory string, owned Ownership) error {
 	if len(owned.Files) > 2*MaxMountPairs || len(owned.Links) > MaxMountPairs {
 		return ErrLimit
 	}
@@ -142,56 +167,70 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 			return errors.New("invalid private boot-link ownership claim")
 		}
 	}
-	targets := make([]string, 0, len(desired.Metadata))
-	names := make(map[string]bool, len(desired.Files))
-	dropins := make(map[string]bool)
-	budget := 0
+	return nil
+}
+
+type collisionScope struct {
+	directory      string
+	owned          Ownership
+	targets        []string
+	names, dropins map[string]bool
+	budget         int
+}
+
+func newCollisionScope(ctx context.Context, directory string, desired *Generation, owned Ownership, retiring map[string]bool) (*collisionScope, error) {
+	scope := &collisionScope{
+		directory: directory,
+		owned:     owned,
+		targets:   make([]string, 0, len(desired.Metadata)),
+		names:     make(map[string]bool, len(desired.Files)),
+		dropins:   make(map[string]bool),
+	}
 	for _, m := range desired.Metadata {
-		targets = append(targets, m.Where)
+		scope.targets = append(scope.targets, m.Where)
 	}
-	slices.Sort(targets)
-	if len(c.retiring) > 2*MaxMountPairs {
-		return ErrLimit
+	slices.Sort(scope.targets)
+	if len(retiring) > 2*MaxMountPairs {
+		return nil, ErrLimit
 	}
-	for name := range c.retiring {
+	for name := range retiring {
 		if _, _, valid := unitTarget(name); !valid {
-			return ErrOwnership
+			return nil, ErrOwnership
 		}
 		if _, ownedClaim := owned.Files[directory+"/"+name]; !ownedClaim {
-			return ErrOwnership
+			return nil, ErrOwnership
 		}
-		names[name] = true
-		budget += len(name) + 64
-		for _, d := range dropInDirectories(name) {
-			if !dropins[d] {
-				budget += len(d) + 64
-				dropins[d] = true
-			}
-		}
-		if budget > MaxSnapshotBytes {
-			return ErrLimit
+		if err := scope.addUnit(name); err != nil {
+			return nil, err
 		}
 	}
 	for _, file := range desired.Files {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("check generated unit collisions: %w", err)
+			return nil, fmt.Errorf("check generated unit collisions: %w", err)
 		}
-		names[file.Name] = true
-		budget += len(file.Name) + 64
-		for _, d := range dropInDirectories(file.Name) {
-			if !dropins[d] {
-				budget += len(d) + 64
-				dropins[d] = true
-			}
-		}
-		if budget > MaxSnapshotBytes {
-			return ErrLimit
+		if err := scope.addUnit(file.Name); err != nil {
+			return nil, err
 		}
 	}
-	view, err := c.Systemd.Inspect(ctx)
-	if err != nil {
-		return &operationError{"inspect systemd manager", err}
+	return scope, nil
+}
+
+func (s *collisionScope) addUnit(name string) error {
+	s.names[name] = true
+	s.budget += len(name) + 64
+	for _, d := range dropInDirectories(name) {
+		if !s.dropins[d] {
+			s.budget += len(d) + 64
+			s.dropins[d] = true
+		}
 	}
+	if s.budget > MaxSnapshotBytes {
+		return ErrLimit
+	}
+	return nil
+}
+
+func (s *collisionScope) inspectInventory(ctx context.Context, view *SystemdView) error {
 	if view == nil || len(view.UnitPaths) == 0 {
 		return errors.New("systemd inspection returned no load-path inventory")
 	}
@@ -202,57 +241,72 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 		if !canonicalAbsolute(p) {
 			return errors.New("systemd returned a noncanonical unit load path")
 		}
-		budget += len(p) + 16
-		if budget > MaxSnapshotBytes {
+		s.budget += len(p) + 16
+		if s.budget > MaxSnapshotBytes {
 			return ErrLimit
 		}
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(view.Units))
 	for _, u := range view.Units {
 		if contextErr := ctx.Err(); contextErr != nil {
 			return fmt.Errorf("check loaded unit collisions: %w", contextErr)
 		}
-		budget += len(u.Name) + len(u.Where) + len(u.LoadState) + len(u.FragmentPath) + 128
-		if len(u.DropInPaths) > MaxInspectionEntries {
-			return ErrLimit
-		}
-		for _, d := range u.DropInPaths {
-			budget += len(d) + 16
-		}
-		if budget > MaxSnapshotBytes {
-			return ErrLimit
-		}
-		target, kind, valid := unitTarget(u.Name)
-		if !valid || seen[u.Name] || u.Where != "" && u.Where != target || u.LoadState == "loaded" && u.Where == "" ||
-			!containsOption(u.LoadState, "loaded", "not-found", "masked", "error", "bad-setting", "stub", "merged") {
-			return errors.New("inconsistent systemd unit inventory")
-		}
-		seen[u.Name] = true
-		if u.LoadState == "not-found" && u.Where == "" && u.FragmentPath == "" && len(u.DropInPaths) == 0 {
-			continue
-		}
-		related := names[u.Name] || kind == ".automount" && overlapsTargets(target, targets) ||
-			kind == ".mount" && hasTargetAncestor(target, targets)
-		if related {
-			expected := directory + "/" + u.Name
-			if !names[u.Name] || u.LoadState != "loaded" || u.FragmentPath != expected || len(u.DropInPaths) != 0 {
-				return collision("effective unit, mask, drop-in or nested automount")
-			}
-			if _, ok := owned.Files[expected]; !ok {
-				return collision("effective unit has no private ownership evidence")
-			}
-		}
-		// Do not traverse load paths covered by a systemd automount.
-		if kind == ".automount" {
-			for _, p := range view.UnitPaths {
-				if target == "/" || within(p, target) {
-					return collision("unit load path traverses an existing automount")
-				}
-			}
+		if err := s.inspectLoadedUnit(u, seen, view.UnitPaths); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func (s *collisionScope) inspectLoadedUnit(u SystemdUnit, seen map[string]bool, paths []string) error {
+	s.budget += len(u.Name) + len(u.Where) + len(u.LoadState) + len(u.FragmentPath) + 128
+	if len(u.DropInPaths) > MaxInspectionEntries {
+		return ErrLimit
+	}
+	for _, d := range u.DropInPaths {
+		s.budget += len(d) + 16
+	}
+	if s.budget > MaxSnapshotBytes {
+		return ErrLimit
+	}
+	target, kind, valid := unitTarget(u.Name)
+	if !valid || seen[u.Name] || u.Where != "" && u.Where != target || u.LoadState == "loaded" && u.Where == "" ||
+		!containsOption(u.LoadState, "loaded", "not-found", "masked", "error", "bad-setting", "stub", "merged") {
+		return errors.New("inconsistent systemd unit inventory")
+	}
+	seen[u.Name] = true
+	if u.LoadState == "not-found" && u.Where == "" && u.FragmentPath == "" && len(u.DropInPaths) == 0 {
+		return nil
+	}
+	if err := s.checkEffectiveUnit(u, target, kind); err != nil {
+		return err
+	}
+	// Do not traverse load paths covered by a systemd automount.
+	if kind == ".automount" && slices.ContainsFunc(paths, func(p string) bool { return target == "/" || within(p, target) }) {
+		return collision("unit load path traverses an existing automount")
+	}
+	return nil
+}
+
+func (s *collisionScope) checkEffectiveUnit(u SystemdUnit, target, kind string) error {
+	related := s.names[u.Name] || kind == ".automount" && overlapsTargets(target, s.targets) ||
+		kind == ".mount" && hasTargetAncestor(target, s.targets)
+	if !related {
+		return nil
+	}
+	expected := s.directory + "/" + u.Name
+	if !s.names[u.Name] || u.LoadState != "loaded" || u.FragmentPath != expected || len(u.DropInPaths) != 0 {
+		return collision("effective unit, mask, drop-in or nested automount")
+	}
+	if _, ok := s.owned.Files[expected]; !ok {
+		return collision("effective unit has no private ownership evidence")
+	}
+	return nil
+}
+
+func (s *collisionScope) inspectLoadPaths(ctx context.Context, view *SystemdView) error {
 	paths := slices.Clone(view.UnitPaths)
-	paths = append(paths, directory)
+	paths = append(paths, s.directory)
 	slices.Sort(paths)
 	paths = slices.Compact(paths)
 	verified := make(map[string]bool)
@@ -271,17 +325,21 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 		if inspectionDirectoryErr != nil {
 			return &operationError{"open systemd unit load path", inspectionDirectoryErr}
 		}
-		inspectionDirectoryErr = inspectDirectory(ctx, dir, p, names, targets, dropins, owned, verified, &entries, &budget)
+		inspectionDirectoryErr = inspectDirectory(ctx, dir, p, s.names, s.targets, s.dropins, s.owned, verified, &entries, &s.budget)
 		inspectionDirectoryErr = errors.Join(inspectionDirectoryErr, dir.Close())
 		if inspectionDirectoryErr != nil {
 			return &operationError{"inspect systemd unit load path", inspectionDirectoryErr}
 		}
 	}
 	for _, u := range view.Units {
-		if names[u.Name] && u.FragmentPath != "" && !verified[u.FragmentPath] {
+		if s.names[u.Name] && u.FragmentPath != "" && !verified[u.FragmentPath] {
 			return collision("effective owned fragment is absent from the inspected filesystem")
 		}
 	}
+	return nil
+}
+
+func inspectCollisionBootLinks(ctx context.Context, directory string, links []BootLink, owned Ownership) error {
 	wants, err := inspectionDirectory(directory + "/" + WantsDirectory)
 	if errors.Is(err, errMissingInspectionDirectory) {
 		if contextErr := ctx.Err(); contextErr != nil {
@@ -292,7 +350,7 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 	if err != nil {
 		return &operationError{"open systemd boot-link directory", err}
 	}
-	err = inspectLinks(ctx, wants, directory, desired.Links, owned)
+	err = inspectLinks(ctx, wants, directory, links, owned)
 	return errors.Join(err, wants.Close(), ctx.Err())
 }
 

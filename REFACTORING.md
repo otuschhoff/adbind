@@ -464,6 +464,22 @@ Offline Linux normal and race tests and vet passed for the changed
 packages. Windows amd64 builds, test cross-compilation, and vet passed
 without native Windows execution or live AD operations.
 
+The twenty-first batch starts from `50d88981`. Root amd64 lint findings
+fell from 607 to 587 on Linux and from 472 to 458 on Windows. The larger
+reduction per file and analyzer gives 21 distinct closures, excluding
+variable `gomoddirectives` reports. Neither platform reported type-check
+errors or per-file analyzer count increases. The 100-finding target is
+not yet met.
+
+The changes simplify automount publication, reload validation, sudo
+rule validation, persistence diagnostics, and Linux service fixtures.
+NSS directory reads use fresh schema profiles instead of shared maps.
+Call timing diagnostics reject negative samples and report an explicit
+warning when an average exceeds the representable range.
+Linux normal and race tests and vet passed for the changed packages.
+Windows amd64 builds, test cross-compilation, and vet passed. No Windows
+tests ran natively, and no live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

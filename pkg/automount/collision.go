@@ -49,5 +49,4 @@ type CollisionChecker struct {
 	// Empty means UnitDirectory. An override is for isolated filesystem tests,
 	// not a configurable production publication directory.
 	UnitDirectory string
-	retiring      map[string]bool
 }

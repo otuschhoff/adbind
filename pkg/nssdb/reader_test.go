@@ -88,21 +88,21 @@ func databaseEntry(class, name string, attributes map[string][]string) *ldap.Ent
 }
 
 func TestDatabaseProtectedSourcesAndAliases(t *testing.T) {
-	service := &databaseSession{profile: serviceProfile, entries: []*ldap.Entry{databaseEntry("ipService", "svc", map[string][]string{
+	service := &databaseSession{profile: serviceProfile(), entries: []*ldap.Entry{databaseEntry("ipService", "svc", map[string][]string{
 		"ipServicePort": {"443"}, "ipServiceProtocol": {"udp", "TCP"}, aliasAttribute: {"alias"},
 	})}}
 	services, err := ReadServices(t.Context(), service, databaseBase)
 	if err != nil || len(services) != 2 || services[0].Protocol != "tcp" || services[1].Protocol != "udp" || services[0].Aliases[0] != "alias" || service.scans != 2 {
 		t.Fatal(services, err)
 	}
-	host := &databaseSession{profile: hostProfile, entries: []*ldap.Entry{databaseEntry("computer", "host", map[string][]string{
+	host := &databaseSession{profile: hostProfile(), entries: []*ldap.Entry{databaseEntry("computer", "host", map[string][]string{
 		"ipHostNumber": {"2001:db8::1", "192.0.2.1"}, aliasAttribute: {"host-alias"},
 	})}}
 	hosts, err := ReadHosts(t.Context(), host, databaseBase)
 	if err != nil || len(hosts) != 1 || len(hosts[0].Addresses) != 2 || !hosts[0].Addresses[0].Is4() {
 		t.Fatal(hosts, err)
 	}
-	network := &databaseSession{profile: networkProfile, entries: []*ldap.Entry{databaseEntry("ipNetwork", "net", map[string][]string{
+	network := &databaseSession{profile: networkProfile(), entries: []*ldap.Entry{databaseEntry("ipNetwork", "net", map[string][]string{
 		"ipNetworkNumber": {"192.168"}, aliasAttribute: {"net-alias"},
 	})}}
 	networks, err := ReadNetworks(t.Context(), network, databaseBase)
@@ -131,7 +131,7 @@ func TestDatabaseSourcesCannotTurnFailuresIntoAbsence(t *testing.T) {
 			case "oversize":
 				entry.Attributes = append(entry.Attributes, &ldap.EntryAttribute{Name: aliasAttribute, Values: []string{strings.Repeat("x", MaxBytes)}})
 			}
-			session := &databaseSession{profile: serviceProfile, entries: []*ldap.Entry{entry}, mode: mode}
+			session := &databaseSession{profile: serviceProfile(), entries: []*ldap.Entry{entry}, mode: mode}
 			if records, err := ReadServices(t.Context(), session, databaseBase); records != nil || err == nil {
 				t.Fatal("source failure became data/absence", records, err)
 			}
@@ -140,7 +140,7 @@ func TestDatabaseSourcesCannotTurnFailuresIntoAbsence(t *testing.T) {
 			}
 		})
 	}
-	for _, profile := range []directoryquery.Profile{serviceProfile, hostProfile, networkProfile} {
+	for _, profile := range []directoryquery.Profile{serviceProfile(), hostProfile(), networkProfile()} {
 		session := &databaseSession{profile: profile}
 		switch profile.Class {
 		case "ipService":
@@ -167,13 +167,13 @@ func TestDatabaseSourcesCannotTurnFailuresIntoAbsence(t *testing.T) {
 
 func TestDatabaseSourcesRejectInvalidHostAndNetworkData(t *testing.T) {
 	for _, text := range []string{"", "bad", "fe80::1%eth0", "192.0.2.1/24"} {
-		session := &databaseSession{profile: hostProfile, entries: []*ldap.Entry{databaseEntry("ipHost", "host", map[string][]string{"ipHostNumber": {text}})}}
+		session := &databaseSession{profile: hostProfile(), entries: []*ldap.Entry{databaseEntry("ipHost", "host", map[string][]string{"ipHostNumber": {text}})}}
 		if got, err := ReadHosts(t.Context(), session, databaseBase); got != nil || err == nil {
 			t.Fatal(got, err)
 		}
 	}
 	for _, text := range []string{"", "2001:db8::", "192.0.2.0/24", " 127", "1..2"} {
-		session := &databaseSession{profile: networkProfile, entries: []*ldap.Entry{databaseEntry("ipNetwork", "net", map[string][]string{"ipNetworkNumber": {text}})}}
+		session := &databaseSession{profile: networkProfile(), entries: []*ldap.Entry{databaseEntry("ipNetwork", "net", map[string][]string{"ipNetworkNumber": {text}})}}
 		if got, err := ReadNetworks(t.Context(), session, databaseBase); got != nil || err == nil {
 			t.Fatal(got, err)
 		}
@@ -185,7 +185,7 @@ func TestServiceProtocolExpansionIsBoundedBeforeAllocation(t *testing.T) {
 	for i := range protocols {
 		protocols[i] = "tcp"
 	}
-	session := &databaseSession{profile: serviceProfile, entries: []*ldap.Entry{databaseEntry("ipService", "svc", map[string][]string{
+	session := &databaseSession{profile: serviceProfile(), entries: []*ldap.Entry{databaseEntry("ipService", "svc", map[string][]string{
 		"ipServicePort": {"443"}, "ipServiceProtocol": protocols,
 	})}}
 	if records, err := ReadServices(t.Context(), session, databaseBase); records != nil || !errors.Is(err, ErrTooLarge) {

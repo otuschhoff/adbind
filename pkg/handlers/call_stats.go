@@ -136,6 +136,11 @@ func (h *Handler) finishCallStats(req *protocol.WinbinddRequest, cmd uint32, tot
 		}
 	}
 
+	if total < 0 || breakdown.cache < 0 || breakdown.ldap < 0 {
+		logging.Warn("[CALL-STATS] Ignoring sample with negative duration")
+		return
+	}
+
 	if h.callStats == nil {
 		h.callStats = make(map[uint32]*callAggregate)
 	}
@@ -150,10 +155,7 @@ func (h *Handler) finishCallStats(req *protocol.WinbinddRequest, cmd uint32, tot
 	agg.cacheNs += uint64(breakdown.cache)
 	agg.ldapNs += uint64(breakdown.ldap)
 
-	app := total - breakdown.cache - breakdown.ldap
-	if app < 0 {
-		app = 0
-	}
+	app := max(max(total-breakdown.cache, 0)-breakdown.ldap, 0)
 	agg.appNs += uint64(app)
 }
 
@@ -300,7 +302,12 @@ func avgDuration(totalNs uint64, count uint64) time.Duration {
 	if count == 0 {
 		return 0
 	}
-	return time.Duration(totalNs / count)
+	avg := totalNs / count
+	if avg > math.MaxInt64 {
+		logging.Warn("[CALL-STATS] Average duration exceeds representable range; reporting maximum")
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(avg)
 }
 
 func formatAvgDurationMs(totalNs uint64, count uint64) string {
