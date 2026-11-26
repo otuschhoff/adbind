@@ -444,10 +444,9 @@ func fixtureRecordID(ctx context.Context, source string, want logging.Event) (_ 
 		return 0, err
 	}
 	api := systemEventAPI()
-	query, _, callErr := api.query.Call(0, uintptr(unsafe.Pointer(channel)), uintptr(unsafe.Pointer(xpath)),
-		evtQueryChannelPath|evtQueryReverseDirection)
-	if query == 0 {
-		return 0, nativeError("fixture EvtQuery", callErr)
+	query, err := api.queryChannel("fixture EvtQuery", channel, xpath)
+	if err != nil {
+		return 0, err
 	}
 	defer func() { err = errors.Join(err, api.closeEvent(query)) }()
 	for range 16 {

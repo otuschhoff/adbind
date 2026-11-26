@@ -304,8 +304,18 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 		}
 	})
 	seen := map[string]bool{}
-	busRoot := filepath.Join(repo, fmt.Sprintf(".lq066-bus-%d", os.Getpid()))
+	busFolder := fmt.Sprintf(".lq066-bus-%d", os.Getpid())
+	busRoot := filepath.Join(repo, busFolder)
 	t.Cleanup(func() { _ = os.RemoveAll(busRoot) })
+	repoRoot, rootErr := os.OpenRoot(repo)
+	if rootErr != nil {
+		t.Fatal(rootErr)
+	}
+	t.Cleanup(func() {
+		if err := repoRoot.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	for _, client := range inventory.Clients {
 		t.Run(client.Profile, func(t *testing.T) {
 			if seen[client.Profile] || !strings.HasPrefix(client.ImageID, "sha256:") {
@@ -321,11 +331,12 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 			}) {
 				t.Fatal("client not in original owned image inventory")
 			}
-			busDir := filepath.Join(busRoot, client.Profile)
-			if err := os.MkdirAll(busDir, 0o777); err != nil {
+			busRelative := filepath.Join(busFolder, client.Profile)
+			busDir := filepath.Join(repo, busRelative)
+			if err := repoRoot.MkdirAll(busRelative, 0o777); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Chmod(busDir, 0o777); err != nil {
+			if err := repoRoot.Chmod(busRelative, 0o777); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(busDir) })
@@ -377,11 +388,20 @@ func ifpArchitecture(profile string) string {
 
 func ifpStartBus(t *testing.T, dir string) {
 	t.Helper()
+	busRoot, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := busRoot.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	path := filepath.Join(dir, "b")
 	config := `<busconfig><type>system</type><listen>unix:path=` + path + `</listen><auth>EXTERNAL</auth>` +
 		`<policy context="default"><allow user="*"/><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>`
 	configPath := filepath.Join(dir, "bus.conf")
-	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+	if err := busRoot.WriteFile("bus.conf", []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("dbus-daemon", "--nofork", "--nopidfile", "--config-file="+configPath)
@@ -406,7 +426,7 @@ func ifpStartBus(t *testing.T, dir string) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := os.Chmod(path, 0o666); err != nil {
+	if err := busRoot.Chmod("b", 0o666); err != nil {
 		t.Fatal(err)
 	}
 }

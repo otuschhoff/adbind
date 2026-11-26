@@ -10,14 +10,14 @@ import (
 
 func isolateRouterRegistry(t *testing.T) {
 	t.Helper()
-	routerMu.Lock()
-	savedRouters, savedDebug := routers, debugEnabled
-	routers, debugEnabled = make(map[string]*Router), false
-	routerMu.Unlock()
+	registry.mu.Lock()
+	savedRouters, savedDebug := registry.routers, registry.debugEnabled
+	registry.routers, registry.debugEnabled = make(map[string]*Router), false
+	registry.mu.Unlock()
 	t.Cleanup(func() {
-		routerMu.Lock()
-		routers, debugEnabled = savedRouters, savedDebug
-		routerMu.Unlock()
+		registry.mu.Lock()
+		registry.routers, registry.debugEnabled = savedRouters, savedDebug
+		registry.mu.Unlock()
 	})
 }
 

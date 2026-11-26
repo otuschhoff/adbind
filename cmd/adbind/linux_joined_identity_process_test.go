@@ -79,15 +79,17 @@ func TestNativeRootLinuxJoinedIdentityRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if writeFileErr := os.WriteFile(keytabutil.JoinIdentityPath(filepath.Join(filepath.Dir(f.path), "machine.keytab")), encoded, 0o600); writeFileErr != nil {
+	root := openLinuxFixtureRoot(t, filepath.Dir(f.path))
+	if writeFileErr := root.WriteFile(keytabutil.JoinIdentityPath("machine.keytab"), encoded, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
-	body, err := os.ReadFile(f.path)
+	name := filepath.Base(f.path)
+	body, err := root.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	body = []byte(strings.Replace(string(body), ", principal: 'MACHINE$@EXAMPLE.TEST'", "", 1))
-	if writeFileErr := os.WriteFile(f.path, body, 0o600); writeFileErr != nil {
+	if writeFileErr := root.WriteFile(name, body, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	args := []string{"--config", f.path, "--state-directory", f.state, "--observe-addr", f.observe, "--no-ldap-auto-refresh"}

@@ -574,7 +574,7 @@ func (engine *linuxEngine) startProfiler(opts linuxRuntimeOptions) error {
 		return fmt.Errorf("listen for linux runtime profiling: %w", err)
 	}
 	engine.profiler = &http.Server{
-		Handler: http.DefaultServeMux, ReadHeaderTimeout: profilerHeaderTimeout,
+		Handler: profilerHandler(), ReadHeaderTimeout: profilerHeaderTimeout,
 		ReadTimeout: profilerReadTimeout, WriteTimeout: profilerWriteTimeout, IdleTimeout: profilerIdleTimeout, MaxHeaderBytes: profilerMaxHeaderBytes,
 	}
 	if opts.ProfilerBlockRate > 0 {

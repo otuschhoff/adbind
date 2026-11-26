@@ -34,28 +34,29 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 			t.Error(removeAllErr)
 		}
 	})
-	if chmodErr := os.Chmod(root, 0o700); chmodErr != nil {
+	fixtureRoot := openLinuxFixtureRoot(t, root)
+	if chmodErr := fixtureRoot.Chmod(".", 0o700); chmodErr != nil {
 		t.Fatal(chmodErr)
 	}
 	for _, dir := range []string{"credentials", "state"} {
-		path := filepath.Join(root, dir)
-		if mkdirErr := os.Mkdir(path, 0o700); mkdirErr != nil {
+		if mkdirErr := fixtureRoot.Mkdir(dir, 0o700); mkdirErr != nil {
 			t.Fatal(mkdirErr)
 		}
-		if chownErr := os.Chown(path, 65534, 65534); chownErr != nil {
+		if chownErr := fixtureRoot.Chown(dir, 65534, 65534); chownErr != nil {
 			t.Fatal(chownErr)
 		}
 	}
 	keyPath := filepath.Join(root, "credentials", "machine.keytab")
-	keys, err := os.ReadFile(filepath.Join(filepath.Dir(f.path), "machine.keytab"))
+	joinedRoot := openLinuxFixtureRoot(t, filepath.Dir(f.path))
+	keys, err := joinedRoot.ReadFile("machine.keytab")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer clear(keys)
-	if writeFileErr := os.WriteFile(keyPath, keys, 0o600); writeFileErr != nil {
+	if writeFileErr := fixtureRoot.WriteFile("credentials/machine.keytab", keys, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
-	if chownErr := os.Chown(keyPath, 65534, 65534); chownErr != nil {
+	if chownErr := fixtureRoot.Chown("credentials/machine.keytab", 65534, 65534); chownErr != nil {
 		t.Fatal(chownErr)
 	}
 	metadata := filepath.Join(root, "machine.identity.json")
@@ -63,7 +64,7 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if writeFileErr := os.WriteFile(metadata, body, 0o600); writeFileErr != nil {
+	if writeFileErr := fixtureRoot.WriteFile("machine.identity.json", body, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	executable := filepath.Join(root, "adbind")
@@ -71,14 +72,14 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if writeFileErr := os.WriteFile(executable, image, 0o700); writeFileErr != nil {
+	if writeFileErr := fixtureRoot.WriteFile("adbind", image, 0o700); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	ca := filepath.Join(root, "ca.pem")
-	if writeFileErr := os.WriteFile(ca, f.upstream.CAPEM, 0o600); writeFileErr != nil {
+	if writeFileErr := fixtureRoot.WriteFile("ca.pem", f.upstream.CAPEM, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
-	body, err = os.ReadFile(f.path)
+	body, err = joinedRoot.ReadFile(filepath.Base(f.path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,10 +97,10 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.path, f.state = filepath.Join(root, "config.yaml"), filepath.Join(root, "state")
-	if writeFileErr := os.WriteFile(f.path, body, 0o640); writeFileErr != nil {
+	if writeFileErr := fixtureRoot.WriteFile("config.yaml", body, 0o640); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
-	if chownErr := os.Chown(f.path, 0, 65534); chownErr != nil {
+	if chownErr := fixtureRoot.Chown("config.yaml", 0, 65534); chownErr != nil {
 		t.Fatal(chownErr)
 	}
 	args := []string{"--config", f.path, "--state-directory", f.state, "--observe-addr", f.observe, "--no-ldap-auto-refresh"}
@@ -146,6 +147,8 @@ func (f *linuxDirectoryFixture) checkMetadataReloadRefusal(
 	t *testing.T, identity keytabutil.JoinIdentity, metadata string,
 ) {
 	t.Helper()
+	root := openLinuxFixtureRoot(t, filepath.Dir(metadata))
+	name := filepath.Base(metadata)
 	generation := f.snapshot(t).Generation
 	changed := identity
 	changed.ObjectSID = "S-1-5-21-5-7-6-1001"
@@ -153,7 +156,7 @@ func (f *linuxDirectoryFixture) checkMetadataReloadRefusal(
 	if marshalErr != nil {
 		t.Fatal(marshalErr)
 	}
-	if writeFileErr := os.WriteFile(metadata, changedBody, 0o600); writeFileErr != nil {
+	if writeFileErr := root.WriteFile(name, changedBody, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 	if processSignalErr := f.process.cmd.Process.Signal(syscall.SIGHUP); processSignalErr != nil {
@@ -169,7 +172,7 @@ func (f *linuxDirectoryFixture) checkMetadataReloadRefusal(
 	if marshalErr != nil {
 		t.Fatal(marshalErr)
 	}
-	if writeFileErr := os.WriteFile(metadata, original, 0o600); writeFileErr != nil {
+	if writeFileErr := root.WriteFile(name, original, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
 }

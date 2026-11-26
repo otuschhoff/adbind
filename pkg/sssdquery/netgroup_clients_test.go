@@ -149,14 +149,7 @@ func TestStockSSSDNetgroupContainer(t *testing.T) {
 		t.Fatal("unfrozen netgroup NSS client")
 	}
 	verifyDigest(t, client.Path, client.SHA256, client.ELFClass)
-	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes", "/work"} {
-		if mkdirErr := os.MkdirAll(dir, 0o755); mkdirErr != nil {
-			t.Fatal(mkdirErr)
-		}
-		if chmodErr := os.Chmod(dir, 0o755); chmodErr != nil {
-			t.Fatal(chmodErr)
-		}
-	}
+	prepareStockClientDirectories(t, true)
 	args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd", "/netgroup-client.c", "-ldl", "-o", "/work/netgroup-client"}
 	if client.ELFClass == 1 {
 		args = append([]string{"-m32"}, args...)

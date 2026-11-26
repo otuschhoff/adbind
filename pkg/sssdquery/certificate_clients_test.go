@@ -446,11 +446,7 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	tuple := inventory.Tuples[index]
 	verifyDigest(t, tuple.Library.Path, tuple.Library.SHA256, tuple.Library.ELFClass)
 	verifyDigest(t, tuple.Header.Path, tuple.Header.SHA256, 0)
-	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes"} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+	prepareStockClientDirectories(t, false)
 	if err := os.WriteFile("/work/certificate-client.c", []byte(stockCertificateClient), 0o600); err != nil {
 		t.Fatal(err)
 	}

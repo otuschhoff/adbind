@@ -158,14 +158,15 @@ func TestLinuxProductionArtifacts(t *testing.T) {
 
 func checkNativeLinuxArtifacts(t *testing.T, dir, source, version string) {
 	t.Helper()
-	for _, name := range []string{"adbind", "adctl"} {
-		path, err := filepath.Abs(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		output, err := exec.CommandContext(t.Context(), path, "--version").CombinedOutput()
+	versionChecks := []*exec.Cmd{
+		exec.CommandContext(t.Context(), "./adbind", "--version"),
+		exec.CommandContext(t.Context(), "./adctl", "--version"),
+	}
+	for _, command := range versionChecks {
+		command.Dir = dir
+		output, err := command.CombinedOutput()
 		if err != nil || !strings.Contains(string(output), version) {
-			t.Fatalf("%s version failed: %v %s", name, err, output)
+			t.Fatalf("%s version failed: %v %s", filepath.Base(command.Path), err, output)
 		}
 	}
 	path, err := filepath.Abs(filepath.Join(dir, "adbind"))

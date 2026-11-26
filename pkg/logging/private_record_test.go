@@ -44,7 +44,12 @@ func TestPrivateRecordLimits(t *testing.T) {
 
 func TestPrivateRecordRejectsUnsafeDirectory(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o755); err != nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeLoggingFixture(t, root) })
+	if err := root.Chmod(".", 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := NewPrivateRecord(dir, "test"); err == nil {

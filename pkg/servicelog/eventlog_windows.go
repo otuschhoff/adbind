@@ -115,6 +115,15 @@ func (api eventAPI) closeEvent(handle uintptr) error {
 	return nil
 }
 
+func (api eventAPI) queryChannel(operation string, channel, xpath *uint16) (uintptr, error) {
+	query, _, err := api.query.Call(0, uintptr(unsafe.Pointer(channel)), uintptr(unsafe.Pointer(xpath)),
+		evtQueryChannelPath|evtQueryReverseDirection)
+	if query == 0 {
+		return 0, nativeError(operation, err)
+	}
+	return query, nil
+}
+
 func (api eventAPI) nextEvent(ctx context.Context, handle uintptr, wait bool) (uintptr, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("before EvtNext: %w", err)
@@ -256,10 +265,9 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 		return fmt.Errorf("encode Event Log provider query: %w", err)
 	}
 	api := systemEventAPI()
-	query, _, callErr := api.query.Call(0, uintptr(unsafe.Pointer(channel)), uintptr(unsafe.Pointer(xpath)),
-		evtQueryChannelPath|evtQueryReverseDirection)
-	if query == 0 {
-		return nativeError("EvtQuery", callErr)
+	query, err := api.queryChannel("EvtQuery", channel, xpath)
+	if err != nil {
+		return err
 	}
 	defer func() { err = errors.Join(err, api.closeEvent(query)) }()
 	bookmark, _, callErr := api.createBookmark.Call(0)

@@ -168,7 +168,8 @@ func prepareArchiveProxy(t *testing.T) archiveProxy {
 	if err := os.MkdirAll(proxy.proxy, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	seedArchiveProxy(t, proxy.proxy, archivePrerequisites(t, root, true))
+	outputs, cache := archivePrerequisites(t, root, true)
+	seedArchiveProxy(t, proxy.proxy, cache, outputs)
 	createCandidateArchive(t, proxy.proxy, sdkModule, candidateSDKVersion, candidateSources(t, root, true))
 	app := candidateSources(t, root, false)
 	manifest := filepath.Join(directory, "app-manifest")
@@ -197,9 +198,10 @@ func prepareArchiveProxy(t *testing.T) archiveProxy {
 	return proxy
 }
 
-func seedArchiveProxy(t *testing.T, directory string, outputs [][]byte) {
+func seedArchiveProxy(t *testing.T, directory, cache string, outputs [][]byte) {
 	t.Helper()
 	proxy := openFixtureRoot(t, directory)
+	downloads := openFixtureRoot(t, filepath.Join(cache, "cache", "download"))
 	// Only upstream dependency archives are seeded. Neither candidate is copied
 	// into the consumer cache; Go must fetch and validate both from the proxy.
 	lists := make(map[string][]string)
@@ -229,12 +231,11 @@ func seedArchiveProxy(t *testing.T, directory string, outputs [][]byte) {
 				if source == "" {
 					t.Fatal("prepare exact upstream archives before offline qualification", module.Path, suffix)
 				}
-				download := strings.LastIndex(filepath.ToSlash(source), "/cache/download/")
-				if download < 0 {
+				destination, err := filepath.Rel(downloads.Name(), source)
+				if err != nil || !filepath.IsLocal(destination) {
 					t.Fatal("unexpected module cache archive path", source)
 				}
-				destination := filepath.FromSlash(filepath.ToSlash(source)[download+len("/cache/download/"):])
-				body, err := os.ReadFile(source)
+				body, err := downloads.ReadFile(destination)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -259,7 +260,7 @@ func seedArchiveProxy(t *testing.T, directory string, outputs [][]byte) {
 	}
 }
 
-func archivePrerequisites(t *testing.T, root string, offline bool) [][]byte {
+func archivePrerequisites(t *testing.T, root string, offline bool) ([][]byte, string) {
 	t.Helper()
 	environment := map[string]string{
 		"GOWORK": "off", "GOTOOLCHAIN": "local", "GOENV": "off", "GOFLAGS": "",
@@ -271,6 +272,7 @@ func archivePrerequisites(t *testing.T, root string, offline bool) [][]byte {
 		environment["GONOPROXY"] = "none"
 		environment["GOPRIVATE"] = ""
 	}
+	cache := strings.TrimSpace(string(archiveCommand(t, root, environment, "env", "GOMODCACHE")))
 	var outputs [][]byte
 	for _, cwd := range []string{root, filepath.Join(root, "ad")} {
 		manifest := t.TempDir()
@@ -290,7 +292,7 @@ func archivePrerequisites(t *testing.T, root string, offline bool) [][]byte {
 		outputs = append(outputs, archiveGraphPrerequisites(t, manifest, environment))
 	}
 	bootstrap := t.TempDir()
-	seedArchiveProxy(t, bootstrap, outputs)
+	seedArchiveProxy(t, bootstrap, cache, outputs)
 	// A missing test import can require a version-list query even with warm
 	// archives. Bound that discovery to the manifests, not unrelated cache files.
 	lookupProxy := archiveProxyURL(bootstrap)
@@ -311,7 +313,7 @@ func archivePrerequisites(t *testing.T, root string, offline bool) [][]byte {
 		archiveCommand(t, manifest, environment, "mod", "tidy")
 		outputs = append(outputs, archiveGraphPrerequisites(t, manifest, environment))
 	}
-	return outputs
+	return outputs, cache
 }
 
 func archiveGraphPrerequisites(t *testing.T, directory string, environment map[string]string) []byte {

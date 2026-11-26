@@ -85,7 +85,7 @@ func captureNativeInstallation(t *testing.T, name string, paths windowsplatform.
 		t.Fatal(err)
 	}
 	status, err := nativeStatus(service)
-	if err != nil || status.CurrentState != uint32(svc.Running) {
+	if err != nil || status.State != svc.Running {
 		t.Fatal("prior running service was not restored", err)
 	}
 	state.Provider, err = logging.InspectEventLogSource(name)

@@ -40,13 +40,15 @@ func (dnsProvider) BeginDNSAttempt(query, server string) (func(error), bool) {
 	return func(err error) { router.FinishAttempt(attempt, err) }, ok
 }
 
-var (
-	routerMu      sync.RWMutex
-	debugUpdateMu sync.Mutex // Serialize propagation after releasing routerMu.
-	routers       = make(map[string]*Router)
+type routerRegistry struct {
+	mu            sync.RWMutex
+	debugUpdateMu sync.Mutex // Serialize propagation after releasing mu.
+	routers       map[string]*Router
 	debugEnabled  bool
 	primaryDomain string
-)
+}
+
+var registry = routerRegistry{routers: make(map[string]*Router)}
 
 func normalizeDomain(d string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")
@@ -58,9 +60,9 @@ func domainLogPrefix(domain string) string {
 		return "[DCROUTER]"
 	}
 
-	routerMu.RLock()
-	primary := primaryDomain
-	routerMu.RUnlock()
+	registry.mu.RLock()
+	primary := registry.primaryDomain
+	registry.mu.RUnlock()
 
 	if primary == "" || normalized == primary {
 		return "[DCROUTER]"
@@ -75,10 +77,10 @@ func SetPrimaryDomain(dnsDomain string) {
 	if normalized == "" {
 		return
 	}
-	routerMu.Lock()
-	defer routerMu.Unlock()
-	if primaryDomain == "" {
-		primaryDomain = normalized
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	if registry.primaryDomain == "" {
+		registry.primaryDomain = normalized
 	}
 }
 
@@ -89,14 +91,7 @@ func DNSProvider() dns.TopologyDNSProvider {
 
 // Domains returns the normalized domains with registered routers.
 func (dnsProvider) Domains() []string {
-	routerMu.RLock()
-	defer routerMu.RUnlock()
-	domains := make([]string, 0, len(routers))
-	for domain := range routers {
-		domains = append(domains, domain)
-	}
-	sort.Strings(domains)
-	return domains
+	return GetKnownDomains()
 }
 
 // DNSServers returns the DNS-capable controller addresses for domain.
@@ -106,10 +101,8 @@ func (dnsProvider) DNSServers(domain string) []string {
 		return nil
 	}
 
-	routerMu.RLock()
-	router, ok := routers[normalizedDomain]
-	routerMu.RUnlock()
-	if !ok {
+	router, ok := registry.lookup(normalizedDomain)
+	if !ok || router == nil {
 		return nil
 	}
 
@@ -133,9 +126,9 @@ func (dnsProvider) DNSServers(domain string) []string {
 // Router manages domain controller selection and preference ordering per domain.
 func GetDomainRouter(dnsDomain string) *Router {
 	if dnsDomain == "" {
-		routerMu.RLock()
-		enableDebug := debugEnabled
-		routerMu.RUnlock()
+		registry.mu.RLock()
+		enableDebug := registry.debugEnabled
+		registry.mu.RUnlock()
 
 		router := NewRouter()
 		if enableDebug {
@@ -144,15 +137,15 @@ func GetDomainRouter(dnsDomain string) *Router {
 		return router
 	}
 	key := normalizeDomain(dnsDomain)
-	routerMu.Lock()
-	if router, ok := routers[key]; ok {
-		routerMu.Unlock()
+	registry.mu.Lock()
+	if router, ok := registry.routers[key]; ok {
+		registry.mu.Unlock()
 		return router
 	}
-	router := newRouter(key, debugEnabled)
-	enableDebug := debugEnabled
-	routers[key] = router
-	routerMu.Unlock()
+	enableDebug := registry.debugEnabled
+	router := newRouter(key, enableDebug)
+	registry.routers[key] = router
+	registry.mu.Unlock()
 
 	if enableDebug {
 		logging.Infof("%s Debug logging enabled for router", router.LogPrefix())
@@ -162,15 +155,15 @@ func GetDomainRouter(dnsDomain string) *Router {
 
 // SetDCRouterDebug enables or disables debug logging for all DC routers.
 func SetDCRouterDebug(enabled bool) {
-	debugUpdateMu.Lock()
-	defer debugUpdateMu.Unlock()
-	routerMu.Lock()
-	debugEnabled = enabled
-	routes := make([]*Router, 0, len(routers))
-	for _, router := range routers {
+	registry.debugUpdateMu.Lock()
+	defer registry.debugUpdateMu.Unlock()
+	registry.mu.Lock()
+	registry.debugEnabled = enabled
+	routes := make([]*Router, 0, len(registry.routers))
+	for _, router := range registry.routers {
 		routes = append(routes, router)
 	}
-	routerMu.Unlock()
+	registry.mu.Unlock()
 
 	// Enable debug on any existing routers
 	for _, router := range routes {
@@ -194,10 +187,8 @@ func GetKRBServersForDomain(dnsDomain string) []string {
 		return nil
 	}
 
-	routerMu.RLock()
-	router, ok := routers[normalizedDomain]
-	routerMu.RUnlock()
-	if !ok {
+	router, ok := registry.lookup(normalizedDomain)
+	if !ok || router == nil {
 		return nil
 	}
 
@@ -225,13 +216,20 @@ func GetKRBServersForDomain(dnsDomain string) []string {
 
 // GetKnownDomains returns discovered domains currently tracked by dcrouter.
 func GetKnownDomains() []string {
-	routerMu.RLock()
-	defer routerMu.RUnlock()
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
 
-	domains := make([]string, 0, len(routers))
-	for domain := range routers {
+	domains := make([]string, 0, len(registry.routers))
+	for domain := range registry.routers {
 		domains = append(domains, domain)
 	}
 	sort.Strings(domains)
 	return domains
+}
+
+func (r *routerRegistry) lookup(domain string) (*Router, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	router, ok := r.routers[domain]
+	return router, ok
 }

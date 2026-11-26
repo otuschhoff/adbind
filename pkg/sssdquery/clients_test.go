@@ -247,14 +247,7 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
 	path := "/var/lib/sss/pipes/nss"
-	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes", "/work"} {
-		if mkdirErr := os.MkdirAll(dir, 0o755); mkdirErr != nil {
-			t.Fatal(mkdirErr)
-		}
-		if chmodErr := os.Chmod(dir, 0o755); chmodErr != nil {
-			t.Fatal(chmodErr)
-		}
-	}
+	prepareStockClientDirectories(t, true)
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
 		Name: "sss", Kind: "sssd-nss", Profile: id, Path: path, Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error { return current.Load().Serve(ctx, conn) }},
@@ -469,6 +462,26 @@ func openQualificationRoot(t *testing.T, path string) *os.Root {
 	}
 	closeQualificationRoot(t, root)
 	return root
+}
+
+// These mount points must remain accessible to the unprivileged stock clients.
+func prepareStockClientDirectories(t *testing.T, includeWork bool) {
+	t.Helper()
+	container := openQualificationRoot(t, "/")
+	dirs := []string{"var/lib/sss", "var/lib/sss/pipes"}
+	if includeWork {
+		dirs = append(dirs, "work")
+	}
+	for _, dir := range dirs {
+		if err := container.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if includeWork {
+			if err := container.Chmod(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 }
 
 func closeQualificationRoot(t *testing.T, root *os.Root) {
