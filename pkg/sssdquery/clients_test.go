@@ -336,7 +336,13 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		}
 	}
 	client := tuple.Binaries["idmap_helper"]
-	args := []string{"-fuse-ld=bfd", "-std=c11", "-D_GNU_SOURCE", "-DIPA_389DS_PLUGIN_HELPER_CALLS", "-Wall", "-Wextra", "-Werror", "-I/headers", "/sss-client.c", client.Path, "-o", "/work/sss-client"}
+	// GCC expands the response file in place, preserving the verified library's
+	// exact path as one linker operand rather than looking it up by name.
+	libraryArg := "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(client.Path) + "'\n"
+	if writeErr := os.WriteFile("/work/idmap-library.rsp", []byte(libraryArg), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	args := []string{"-fuse-ld=bfd", "-std=c11", "-D_GNU_SOURCE", "-DIPA_389DS_PLUGIN_HELPER_CALLS", "-Wall", "-Wextra", "-Werror", "-I/headers", "/sss-client.c", "@/work/idmap-library.rsp", "-o", "/work/sss-client"}
 	if normalizesUnavailable {
 		args = append(args, "-DSSSD_NORMALIZES_UNAVAIL")
 	}

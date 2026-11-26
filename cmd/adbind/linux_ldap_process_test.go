@@ -35,8 +35,11 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 			t.Fatal(err)
 		}
 		state := filepath.Join(filepath.Dir(path), "state")
-		args := []string{"--config", path, "--state-directory", state}
-		renew := exec.CommandContext(t.Context(), binary, append(args, "--renew-ldap-certificate")...)
+		certificateCommand := func(flags ...string) *exec.Cmd {
+			args := []string{"--config", path, "--state-directory", state}
+			return exec.CommandContext(t.Context(), binary, append(args, flags...)...)
+		}
+		renew := certificateCommand("--renew-ldap-certificate")
 		var diagnostic strings.Builder
 		renew.Stderr = &diagnostic
 		public, err := renew.Output()
@@ -44,13 +47,12 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 			strings.Contains(string(public), "PRIVATE") || !strings.Contains(diagnostic.String(), "SHA256=") {
 			t.Fatal("shipped offline certificate renewal", err, diagnostic.String())
 		}
-		printCert := exec.CommandContext(t.Context(), binary, append(args, "--print-ldap-certificate")...)
+		printCert := certificateCommand("--print-ldap-certificate")
 		exported, err := printCert.Output()
 		if err != nil || string(exported) != string(public) {
 			t.Fatal("shipped public export changed identity", err)
 		}
-		if body, err := exec.CommandContext(t.Context(), binary,
-			append(args, "--check-config", "--print-ldap-certificate")...).CombinedOutput(); err == nil ||
+		if body, err := certificateCommand("--check-config", "--print-ldap-certificate").CombinedOutput(); err == nil ||
 			!strings.Contains(string(body), "cannot be combined") {
 			t.Fatal("shipped CLI allowed incompatible offline modes", err)
 		}

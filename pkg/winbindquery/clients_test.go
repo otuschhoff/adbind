@@ -347,9 +347,17 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	}
 	// LOOKUPSIDS uses the official C API: frozen wbinfo reads an unassigned
 	// domain-count output, and 4.23+ additionally writes through a freed SID buffer.
+	// Both calls link the same verified file, without searching by soname.
+	if !filepath.IsAbs(client.Path) {
+		t.Fatalf("stock libwbclient path is not absolute: %q", client.Path)
+	}
+	libraryArg := "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(client.Path) + "'\n"
+	if writeErr := os.WriteFile("/work/wbclient-library.rsp", []byte(libraryArg), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	compileArgs := []string{
 		"-Wall", "-Wextra", "-Werror", "-std=c11", "-fuse-ld=bfd",
-		"-I/lq03/include", "/wbc-client.c", client.Path, "-o", "/work/wbc-client",
+		"-I/lq03/include", "/wbc-client.c", "@/work/wbclient-library.rsp", "-o", "/work/wbc-client",
 	}
 	if client.ELFClass == 1 {
 		compileArgs = append([]string{"-m32"}, compileArgs...)
@@ -370,7 +378,7 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	}
 	sidArgs := []string{
 		"-Wall", "-Wextra", "-Werror", "-std=c11", "-fuse-ld=bfd",
-		"-I/lq03/include", "/wbc-sid-batch-membership.c", client.Path, "-o", "/work/wbc-sid-batch-membership",
+		"-I/lq03/include", "/wbc-sid-batch-membership.c", "@/work/wbclient-library.rsp", "-o", "/work/wbc-sid-batch-membership",
 	}
 	if client.ELFClass == 1 {
 		sidArgs = append([]string{"-m32"}, sidArgs...)

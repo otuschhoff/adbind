@@ -491,20 +491,36 @@ func TestStockWINSClientContainer(t *testing.T) {
 		}
 	}
 	defer stop()
-	run := func(name, ip, nameStatus, ipStatus, nameText, ipText string, recovery bool) error {
-		recoverArg := "0"
-		if recovery {
-			recoverArg = "1"
-		}
-		output, commandErr := exec.CommandContext(t.Context(), "/work/wins-client", tuple.Library.Path,
-			name, ip, nameStatus, ipStatus, nameText, ipText, recoverArg).CombinedOutput()
-		t.Logf("original WINS API name=%q ip=%q: %s", name, ip, output)
+	library := "/usr/lib64/libwbclient.so.0"
+	switch tuple.Library.Path {
+	case "/usr/lib64/libwbclient.so.0":
+	case "/usr/lib/i386-linux-gnu/libwbclient.so.0":
+		library = "/usr/lib/i386-linux-gnu/libwbclient.so.0"
+	case "/usr/lib/x86_64-linux-gnu/libwbclient.so.0":
+		library = "/usr/lib/x86_64-linux-gnu/libwbclient.so.0"
+	default:
+		t.Fatalf("unsupported verified stock WINS library %q", tuple.Library.Path)
+	}
+	run := func(command *exec.Cmd) error {
+		output, commandErr := command.CombinedOutput()
+		t.Logf("original WINS API name=%q ip=%q: %s", command.Args[2], command.Args[3], output)
 		if commandErr != nil {
 			return fmt.Errorf("original WINS API: %w: %s", commandErr, output)
 		}
 		return nil
 	}
-	successName, successIP := "192.0.2.7 192.0.2.8\tMiXeD\n", "192.0.2.1\tServer Alias Server\n"
+	const (
+		successName      = "192.0.2.7 192.0.2.8\tMiXeD\n"
+		successIP        = "192.0.2.1\tServer Alias Server\n"
+		boundaryNameText = "203.123.123.100 203.123.123.101 203.123.123.102 203.123.123.103 203.123.123.104 " +
+			"203.123.123.105 203.123.123.106 203.123.123.107 203.123.123.108 203.123.123.109 " +
+			"203.123.123.110 203.123.123.111 203.123.123.112 203.123.123.113 203.123.123.114\tBoundaryName14\n"
+		boundaryIPText = "192.0.2.30\t" +
+			"AAAAAAAAAAAAAAA AAAAAAAAAAAAAAA AAAAAAAAAAAAAAA AAAAAAAAAAAAAAA " +
+			"bbbbbbbbbbbbbb bbbbbbbbbbbbbb bbbbbbbbbbbbbb bbbbbbbbbbbbbb " +
+			"bbbbbbbbbbbbbb bbbbbbbbbbbbbb bbbbbbbbbbbbbb bbbbbbbbbbbbbb " +
+			"bbbbbbbbbbbbbb bbbbbbbbbbbbbb bbbbbbbbbbbbbb bbbbbbbbbbbbbb\n"
+	)
 	boundaryAddresses, err := provider.LookupName(t.Context(), "BoundaryName14")
 	if err != nil {
 		t.Fatal(err)
@@ -522,22 +538,29 @@ func TestStockWINSClientContainer(t *testing.T) {
 	if len(boundaryName) != 255 || len(boundaryIP) != 255 {
 		t.Fatal("original text boundary fixture must be exactly 255 bytes")
 	}
-	for _, test := range []struct{ name, ip, ns, is, nt, it string }{
-		{"MiXeD", "192.0.2.1", "0", "0", successName, successIP},
-		{"MiXeD", "192.0.2.2", "0", "0", successName, "192.0.2.2\n"},
-		{"BoundaryName14", "192.0.2.30", "0", "0", boundaryName, boundaryIP},
-		{"empty", "192.0.2.1", "7", "0", "", successIP},
-		{"unknown", "192.0.2.16", "7", "7", "", ""},
-		{"overflow", "192.0.2.20", "7", "7", "", ""},
-		{strings.Repeat("X", 16), "::1", "7", "7", "", ""},
-		{"bad\tname", "not-an-address", "7", "7", "", ""},
-	} {
-		if err := run(test.name, test.ip, test.ns, test.is, test.nt, test.it, true); err != nil {
-			t.Fatal(err)
-		}
+	if boundaryName != boundaryNameText || boundaryIP != boundaryIPText {
+		t.Fatal("provider no longer supplies the exact stock WINS boundary fixtures")
 	}
-	for index, name := range []string{"invalid", "malformed", "missing", "denied", "toolarge", "unavailable"} {
-		if err := run(name, fmt.Sprintf("192.0.2.%d", 10+index), "7", "7", "", "", true); err != nil {
+	success := func() *exec.Cmd {
+		return exec.CommandContext(ctx, "/work/wins-client", library, "MiXeD", "192.0.2.1", "0", "0", successName, successIP, "1")
+	}
+	for _, command := range []*exec.Cmd{
+		success(),
+		exec.CommandContext(ctx, "/work/wins-client", library, "MiXeD", "192.0.2.2", "0", "0", successName, "192.0.2.2\n", "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "BoundaryName14", "192.0.2.30", "0", "0", boundaryNameText, boundaryIPText, "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "empty", "192.0.2.1", "7", "0", "", successIP, "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "unknown", "192.0.2.16", "7", "7", "", "", "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "overflow", "192.0.2.20", "7", "7", "", "", "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "XXXXXXXXXXXXXXXX", "::1", "7", "7", "", "", "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "bad\tname", "not-an-address", "7", "7", "", "", "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "invalid", "192.0.2.10", "7", "7", "", "", "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "malformed", "192.0.2.11", "7", "7", "", "", "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "missing", "192.0.2.12", "7", "7", "", "", "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "denied", "192.0.2.13", "7", "7", "", "", "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "toolarge", "192.0.2.14", "7", "7", "", "", "1"),
+		exec.CommandContext(ctx, "/work/wins-client", library, "unavailable", "192.0.2.15", "7", "7", "", "", "1"),
+	} {
+		if err := run(command); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -560,14 +583,14 @@ func TestStockWINSClientContainer(t *testing.T) {
 	var workers sync.WaitGroup
 	for range 4 {
 		workers.Go(func() {
-			if err := run("MiXeD", "192.0.2.1", "0", "0", successName, successIP, true); err != nil {
+			if err := run(success()); err != nil {
 				t.Error(err)
 			}
 		})
 	}
 	workers.Wait()
 	beforeInvalid := provider.calls.Load()
-	if err := run("bad\tname", "::1", "7", "7", "", "", false); err != nil {
+	if err := run(exec.CommandContext(ctx, "/work/wins-client", library, "bad\tname", "::1", "7", "7", "", "", "0")); err != nil {
 		t.Fatal(err)
 	}
 	if provider.calls.Load() != beforeInvalid {
@@ -575,21 +598,21 @@ func TestStockWINSClientContainer(t *testing.T) {
 	}
 	before := provider.calls.Load()
 	current.Store(disabled)
-	if err := run("MiXeD", "192.0.2.1", "7", "7", "", "", false); err != nil {
+	if err := run(exec.CommandContext(ctx, "/work/wins-client", library, "MiXeD", "192.0.2.1", "7", "7", "", "", "0")); err != nil {
 		t.Fatal(err)
 	}
 	if provider.calls.Load() != before {
 		t.Fatal("default-disabled WINS called the previously configured provider")
 	}
 	current.Store(enabled)
-	if err := run("MiXeD", "192.0.2.1", "0", "0", successName, successIP, true); err != nil {
+	if err := run(success()); err != nil {
 		t.Fatal(err)
 	}
 	if borrowed.Load() != 0 {
 		t.Fatal("original WINS queries depended on unavailable AD identity backend")
 	}
 	stop()
-	if err := run("MiXeD", "192.0.2.1", "6", "6", "", "", false); err != nil {
+	if err := run(exec.CommandContext(ctx, "/work/wins-client", library, "MiXeD", "192.0.2.1", "6", "6", "", "", "0")); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("ORIGINAL_WINS_CLIENT_PASSED profile=%s ELF=%d provider-calls=%d AD-borrows=%d",

@@ -138,7 +138,6 @@ func TestSDKIndependentKerberosConsumer(t *testing.T) {
 			t.Fatal("consumer did not import Kerberos")
 		}
 	}
-	native := filepath.Join(directory, "consumer-native.exe")
 	run(runtime.GOOS, exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../consumer-native.exe", "."))
 	run("windows", exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../consumer-windows.exe", "."))
 	first, second := filepath.Join(directory, "first.keytab"), filepath.Join(directory, "second.keytab")
@@ -147,7 +146,8 @@ func TestSDKIndependentKerberosConsumer(t *testing.T) {
 	if err := os.Mkdir(readonly, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(ctx, native, first, second, firstKDC, secondKDC)
+	command := exec.CommandContext(ctx, "../consumer-native.exe")
+	command.Args = append(command.Args, first, second, firstKDC, secondKDC)
 	command.Dir = readonly
 	command.Env = libraryEnvironment(map[string]string{"HOME": readonly, "TMPDIR": readonly, "GOWORK": "off"})
 	output, err := command.CombinedOutput()

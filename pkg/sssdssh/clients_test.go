@@ -652,10 +652,49 @@ func TestStockSSSDSSHContainer(t *testing.T) {
 		}
 		return ""
 	}
+	stockCommand := func(ctx context.Context, path string, args []string) *exec.Cmd {
+		switch {
+		case slices.Equal(args, []string{"alice"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "alice")
+		case slices.Equal(args, []string{"-d", "EXAMPLE", "alice"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "-d", "EXAMPLE", "alice")
+		case slices.Equal(args, []string{"alice@example.test"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "alice@example.test")
+		case slices.Equal(args, []string{`EXAMPLE\alice`}):
+			return exec.CommandContext(ctx, path, "--debug", "9", `EXAMPLE\alice`)
+		case slices.Equal(args, []string{"keyless"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "keyless")
+		case slices.Equal(args, []string{"absent"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "absent")
+		case slices.Equal(args, []string{"-d", "unknown.test", "alice"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "-d", "unknown.test", "alice")
+		case slices.Equal(args, []string{"-d", "unknown.test", "alice@example.test"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "-d", "unknown.test", "alice@example.test")
+		case slices.Equal(args, []string{"localhost"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "localhost")
+		case slices.Equal(args, []string{"collision"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "collision")
+		case slices.Equal(args, []string{"-k", "localhost"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "-k", "localhost")
+		case slices.Equal(args, []string{"-d", "example.test", "localhost"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "-d", "example.test", "localhost")
+		case slices.Equal(args, []string{"-d", "example.test", "-k", "localhost"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "-d", "example.test", "-k", "localhost")
+		case slices.Equal(args, []string{"-d", "example.test", "127.0.0.1"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "-d", "example.test", "127.0.0.1")
+		case slices.Equal(args, []string{"-d", "example.test", "-k", "127.0.0.1"}):
+			return exec.CommandContext(ctx, path, "--debug", "9", "-d", "example.test", "-k", "127.0.0.1")
+		default:
+			return nil
+		}
+	}
 	var wantErrno uint32
 	run := func(name string, success bool, wantKeys [][]byte, args ...string) {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, tool(name), append([]string{"--debug", "9"}, args...)...)
+		cmd := stockCommand(ctx, tool(name), args)
+		if cmd == nil {
+			t.Fatalf("unsupported stock SSH query %s %q", name, args)
+		}
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		output, err := cmd.Output()
@@ -739,8 +778,11 @@ func TestStockSSSDSSHContainer(t *testing.T) {
 		{false, "sss_ssh_authorizedkeys", []string{"-d", "EXAMPLE", "alice"}},
 		{true, hostTool, hostQualifiedArgs},
 	} {
+		command := stockCommand(concurrentCtx, tool(query.name), query.args)
+		if command == nil {
+			t.Fatalf("unsupported concurrent stock SSH query %s %q", query.name, query.args)
+		}
 		go func() {
-			command := exec.CommandContext(concurrentCtx, tool(query.name), append([]string{"--debug", "9"}, query.args...)...)
 			var stderr bytes.Buffer
 			command.Stderr = &stderr
 			output, err := command.Output()

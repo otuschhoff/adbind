@@ -130,7 +130,7 @@ func compareManagedGrants(acl, expected *windows.ACL) error {
 		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
 			return errors.New("managed DACL contains an unexpected ACE")
 		}
-		identity := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		identity := allowedACESID(ace)
 		if !identity.IsValid() || seen[identity.String()] {
 			return errors.New("managed DACL contains an invalid or duplicate identity")
 		}
@@ -152,13 +152,18 @@ func matchManagedGrant(expected *windows.ACL, ace *windows.ACCESS_ALLOWED_ACE, i
 		if other == nil {
 			return errors.New("expected managed object ACE is unavailable")
 		}
-		otherSID := (*windows.SID)(unsafe.Pointer(&other.SidStart))
+		otherSID := allowedACESID(other)
 		matched = matched || identity.Equals(otherSID) && ace.Mask == other.Mask && ace.Header.AceFlags == other.Header.AceFlags
 	}
 	if !matched {
 		return errors.New("managed access differs from the least-privilege policy")
 	}
 	return nil
+}
+
+// An ACCESS_ALLOWED_ACE stores its variable-length SID inline at SidStart.
+func allowedACESID(ace *windows.ACCESS_ALLOWED_ACE) *windows.SID {
+	return (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 }
 
 // OpenManagedDirectory never repairs existing ACLs. created contains only

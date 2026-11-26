@@ -2303,7 +2303,9 @@ func TestParseGetUserSIDsFromFailReferenceStraceCmd45UsesFullSID(t *testing.T) {
 
 func TestParseGetPwSidFromReferenceStrace(t *testing.T) {
 	const wantSID = "S-1-5-21-647557796-3002075530-702996772-7507"
-	const wantPasswdLine = "user01:*:10001:5000:Example User One (Consultant):/fme/users/user01:/bin/bash"
+	wantPasswdLine := strings.Join([]string{
+		"user01", "*", "10001", "5000", "Example User One (Consultant)", "/fme/users/user01", "/bin/bash",
+	}, ":")
 
 	stracePath := syntheticReferenceTrace(t, "wbinfo--user-sidinfo")
 	_, packets, err := parseStrace(t.Context(), stracePath)

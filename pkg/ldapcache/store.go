@@ -239,6 +239,7 @@ func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefi
 		return nil
 	}
 	debugf("iterate start prefix=%q", prefix)
+	var callbackErr error
 	err := store.IterateJSONPrefixContext(ctx, prefix, func() any { return &ObjectRecord{} }, func(key string, value any) error {
 		rec, ok := value.(*ObjectRecord)
 		if !ok || rec == nil {
@@ -252,10 +253,17 @@ func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefi
 		}
 		pruneStaleAttributes(rec)
 		debugf("iterate read dn=%q attrs=%d seenByDC=%d", rec.DN, len(rec.Attributes), len(rec.SeenByDC))
-		return onRecord(*rec)
+		callbackErr = onRecord(*rec)
+		return callbackErr
 	})
 	persist.ReportFailure(persist.LDAPObject, persist.Iterate, err)
-	return err
+	if callbackErr != nil {
+		return callbackErr
+	}
+	if err != nil {
+		return fmt.Errorf("iterate LDAP object cache: %w", err)
+	}
+	return nil
 }
 
 // SaveEntries attempts to cache each entry independently and does not report

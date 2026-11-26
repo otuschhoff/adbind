@@ -30,18 +30,23 @@ func loadResolverConfig(open func() (io.ReadCloser, error), report func(error)) 
 	return servers
 }
 
-func readResolverConfig(open func() (io.ReadCloser, error)) (servers []string, err error) {
+func readResolverConfig(open func() (io.ReadCloser, error)) ([]string, error) {
 	file, err := open()
 	if err != nil {
 		return nil, &resolverConfigError{"open", err}
 	}
-	defer func() {
-		if closeErr := file.Close(); closeErr != nil {
-			err = errors.Join(err, &resolverConfigError{"close", closeErr})
-			servers = nil
-		}
+	var servers []string
+	err = func() (err error) {
+		defer func() {
+			if closeErr := file.Close(); closeErr != nil {
+				err = errors.Join(err, &resolverConfigError{"close", closeErr})
+				servers = nil
+			}
+		}()
+		servers, err = parseResolverConfig(file)
+		return err
 	}()
-	return parseResolverConfig(file)
+	return servers, err
 }
 
 func parseResolverConfig(reader io.Reader) ([]string, error) {

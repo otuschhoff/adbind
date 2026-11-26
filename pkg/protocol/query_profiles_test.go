@@ -384,23 +384,17 @@ func TestFrozenQueryClientOutcomesAndSSSDWire(t *testing.T) {
 				if len(call.Exchanges) == 0 {
 					t.Fatalf("client did not reach socket: %s", call.Name)
 				}
-				switch call.Name {
-				case "wbinfo-ping", "wbinfo-name-sid", "wbinfo-sid-name", "getent-passwd", "getent-group":
+				want, isTextCall := frozenTextCallOutput(call.Name)
+				switch {
+				case isTextCall:
 					var text string
 					if err := json.Unmarshal(call.Result, &text); err != nil {
 						t.Fatal(err)
 					}
-					want := map[string]string{
-						"wbinfo-ping":     "Ping to winbindd succeeded",
-						"wbinfo-name-sid": "S-1-5-21-749-139-949-1000 SID_USER (1)",
-						"wbinfo-sid-name": "LQHOST\\lqfixture 1",
-						"getent-passwd":   "lqfixture:*:20001:20001:Fixture:/home/lqfixture:/bin/sh",
-						"getent-group":    "lqextra:*:20002:lqfixture",
-					}[call.Name]
 					if text != want {
 						t.Fatalf("%s: %q, want %q", call.Name, text, want)
 					}
-				case "idmap-name-sid":
+				case call.Name == "idmap-name-sid":
 					var result struct {
 						Errno int `json:"errno"`
 					}
@@ -484,6 +478,23 @@ func TestFrozenQueryClientOutcomesAndSSSDWire(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func frozenTextCallOutput(name string) (string, bool) {
+	switch name {
+	case "wbinfo-ping":
+		return "Ping to winbindd succeeded", true
+	case "wbinfo-name-sid":
+		return "S-1-5-21-749-139-949-1000 SID_USER (1)", true
+	case "wbinfo-sid-name":
+		return "LQHOST\\lqfixture 1", true
+	case "getent-passwd":
+		return "lqfixture:*:20001:20001:Fixture:/home/lqfixture:/bin/sh", true
+	case "getent-group":
+		return "lqextra:*:20002:lqfixture", true
+	default:
+		return "", false
 	}
 }
 

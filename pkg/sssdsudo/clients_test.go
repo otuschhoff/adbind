@@ -599,11 +599,71 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 	if err != nil || len(binaryData) < 5 || int(binaryData[4]) != client.ELFClass {
 		t.Fatal("caller is not same genuine ELF ABI as original module", err)
 	}
+	module := "/usr/lib64/libsss_sudo.so"
+	switch client.Module {
+	case "/usr/lib64/libsss_sudo.so":
+	case "/restored/usr/lib64/libsss_sudo.so":
+		module = "/restored/usr/lib64/libsss_sudo.so"
+	case "/restored/usr/lib/i386-linux-gnu/libsss_sudo.so":
+		module = "/restored/usr/lib/i386-linux-gnu/libsss_sudo.so"
+	case "/restored/usr/lib/x86_64-linux-gnu/libsss_sudo.so":
+		module = "/restored/usr/lib/x86_64-linux-gnu/libsss_sudo.so"
+	default:
+		t.Fatalf("unsupported verified stock sudo module %q", client.Module)
+	}
 	invoke := func(kind, name string, uid uint32, domain string) (sudoOracleResult, error) {
+		nameArg := ""
+		switch name {
+		case "":
+		case "<NULL>":
+			nameArg = "<NULL>"
+		case "alice":
+			nameArg = "alice"
+		case "ALICE":
+			nameArg = "ALICE"
+		case "alice@example.test":
+			nameArg = "alice@example.test"
+		case `EXAMPLE\alice`:
+			nameArg = `EXAMPLE\alice`
+		case `EXAMPLE\ALICE`:
+			nameArg = `EXAMPLE\ALICE`
+		case "missing":
+			nameArg = "missing"
+		case "bob":
+			nameArg = "bob"
+		default:
+			return sudoOracleResult{}, fmt.Errorf("unsupported stock sudo fixture user %q", name)
+		}
+		uidArg := "20001"
+		switch uid {
+		case 20001:
+		case 20002:
+			uidArg = "20002"
+		case ^uint32(0):
+			uidArg = "4294967295"
+		default:
+			return sudoOracleResult{}, fmt.Errorf("unsupported stock sudo fixture UID %d", uid)
+		}
+		domainArg := ""
+		switch domain {
+		case "":
+		case "ignored.invalid":
+			domainArg = "ignored.invalid"
+		default:
+			return sudoOracleResult{}, fmt.Errorf("unsupported stock sudo fixture domain %q", domain)
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
-		output, commandErr := exec.CommandContext(ctx, "/work/sudo-oracle", client.Module, kind,
-			nameUID(uid), name, domain).CombinedOutput()
+		var command *exec.Cmd
+		switch kind {
+		case "rules":
+			command = exec.CommandContext(ctx, "/work/sudo-oracle", module, "rules", uidArg, nameArg, domainArg)
+		case "defaults":
+			command = exec.CommandContext(ctx, "/work/sudo-oracle", module, "defaults", uidArg, nameArg, domainArg)
+		default:
+			return sudoOracleResult{}, fmt.Errorf("unsupported stock sudo fixture mode %q", kind)
+		}
+		output, commandErr := command.CombinedOutput()
 		if commandErr != nil {
 			return sudoOracleResult{}, fmt.Errorf("genuine %s ABI call failed: %w: %s", id, commandErr, output)
 		}
@@ -953,8 +1013,6 @@ func TestStockSSSDSudoContainer(t *testing.T) {
 	t.Logf("qualified original module APIs, native uid_t=4 pointer=%d, source reads=%d, successful frame bytes=%d values=%d, barrier=2",
 		noSocket.PointerSize, reads.Load(), 128<<10, sudorules.MaxValues)
 }
-
-func nameUID(value uint32) string { return fmt.Sprintf("%d", value) }
 
 // readFixtureFile lets the test select its fixture directory explicitly without
 // letting the filename resolve outside that directory through a symlink.

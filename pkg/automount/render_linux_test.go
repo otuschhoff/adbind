@@ -210,12 +210,14 @@ func TestRendererNativeSystemdTools(t *testing.T) {
 		}
 	}
 	var files []string
+	escapeUnit := func(suffix, where string) ([]byte, error) {
+		return exec.CommandContext(t.Context(), escape, "--path", "--suffix="+suffix, "--", where).CombinedOutput()
+	}
 	for _, key := range []string{"ordinary", ".hidden", "dash-key", "space key", `back\slash`, "100%literal", "café", "数据", "quoted'\"key", strings.Repeat("a", 241)} {
 		_, _, g := renderedFixture(t, "sun", key, `"host:/export/&"`)
 		for _, file := range g.Files {
 			suffix := strings.TrimPrefix(filepath.Ext(file.Name), ".")
-			cmd := exec.CommandContext(t.Context(), escape, "--path", "--suffix="+suffix, "--", g.Metadata[0].Where)
-			out, combinedOutputErr := cmd.CombinedOutput()
+			out, combinedOutputErr := escapeUnit(suffix, g.Metadata[0].Where)
 			if combinedOutputErr != nil || strings.TrimSpace(string(out)) != file.Name {
 				t.Fatalf("systemd-escape disagreement for %q: %s %v", key, out, combinedOutputErr)
 			}
@@ -245,7 +247,7 @@ func TestRendererNativeSystemdTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.CommandContext(t.Context(), escape, "--path", "--suffix=mount", "--", hidden.Metadata[0].Where).CombinedOutput()
+	out, err := escapeUnit("mount", hidden.Metadata[0].Where)
 	if err != nil || strings.TrimSpace(string(out)) != hidden.Metadata[0].MountUnit || !strings.HasPrefix(hidden.Metadata[0].MountUnit, `\x2e`) {
 		t.Fatal("leading root dot escaping disagrees with systemd", string(out), err)
 	}

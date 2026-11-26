@@ -178,14 +178,18 @@ func TestQueryEndpointPreflightRefusesUnsafePaths(t *testing.T) {
 			case "missing-parent":
 				endpoints[1].Path = filepath.Join(filepath.Dir(endpoints[1].Path), "absent", "query")
 			case "writable-parent":
-				parent := filepath.Join(filepath.Dir(endpoints[1].Path), "writable")
-				if err := os.Mkdir(parent, 0o700); err != nil {
+				root, err := os.OpenRoot(filepath.Dir(endpoints[1].Path))
+				if err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Chmod(parent, 0o777); err != nil {
+				defer closeSocketFixture(t, root)
+				if err := root.Mkdir("writable", 0o700); err != nil {
 					t.Fatal(err)
 				}
-				endpoints[1].Path = filepath.Join(parent, "query")
+				if err := root.Chmod("writable", 0o777); err != nil {
+					t.Fatal(err)
+				}
+				endpoints[1].Path = filepath.Join(root.Name(), "writable", "query")
 			case "no-adapter":
 				endpoints[1].Adapter = QueryAdapter{}
 			case "small-budget":
@@ -225,15 +229,21 @@ func TestQueryEndpointPermissionFailureRollsBackOwnedSocket(t *testing.T) {
 		t.Skip("root bypasses directory write permission; run unprivileged")
 	}
 	endpoints := queryFixture(t, 2, func(context.Context, net.Conn) error { return nil })
-	parent := filepath.Join(filepath.Dir(endpoints[1].Path), "readonly")
-	if err := os.Mkdir(parent, 0o500); err != nil {
+	root, err := os.OpenRoot(filepath.Dir(endpoints[1].Path))
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeSocketFixture(t, root) })
+	const directory = "readonly"
+	if mkdirErr := root.Mkdir(directory, 0o500); mkdirErr != nil {
+		t.Fatal(mkdirErr)
+	}
 	t.Cleanup(func() {
-		if chmodErr := os.Chmod(parent, 0o700); chmodErr != nil {
+		if chmodErr := root.Chmod(directory, 0o700); chmodErr != nil {
 			t.Error(chmodErr)
 		}
 	})
+	parent := filepath.Join(root.Name(), directory)
 	endpoints[1].Path = filepath.Join(parent, "query")
 	before, err := os.Stat(parent)
 	if err != nil {

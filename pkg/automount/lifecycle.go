@@ -34,9 +34,13 @@ type LifecycleManager interface {
 	ReadOnlySystemd
 	Observe(context.Context, []string, bool) ([]UnitObservation, error)
 	Reload(context.Context) error
+	automountJobs
+	Close() error
+}
+
+type automountJobs interface {
 	StartAutomount(context.Context, string) error
 	StopAutomount(context.Context, string) error
-	Close() error
 }
 
 // LifecycleDependencies configures manager access, removal evidence, and

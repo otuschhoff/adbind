@@ -39,9 +39,17 @@ func privateFile(path string, create bool) (*os.File, error) {
 		return file, nil
 	}
 	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL | syscall.O_NOFOLLOW
-	file, err := os.OpenFile(path, flags, 0o600)
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return nil, fmt.Errorf("create certificate private file: %w", err)
+		return nil, fmt.Errorf("open certificate private file directory: %w", err)
+	}
+	file, err := root.OpenFile(filepath.Base(path), flags, 0o600)
+	closeErr := root.Close()
+	if err != nil {
+		return nil, fmt.Errorf("create certificate private file: %w", errors.Join(err, closeErr))
+	}
+	if closeErr != nil {
+		return nil, errors.Join(closeErr, file.Close())
 	}
 	info, err := file.Stat()
 	if err != nil {

@@ -266,16 +266,32 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 		}
 	})
 	if output := os.Getenv("ADBIND_LIBRARY_ARCHIVE_OUTPUT"); output != "" && !t.Failed() {
-		if _, err := os.Lstat(output); !os.IsNotExist(err) {
-			t.Fatal("candidate output must be a new directory", output, err)
-		}
-		if err := os.CopyFS(output, os.DirFS(proxy.proxy)); err != nil {
-			t.Fatal(err)
-		}
+		saveArchiveProxy(t, output, proxy.proxy)
 		t.Logf("qualified private file proxy saved to %s; candidates are not published tags", output)
 	}
 	if !t.Failed() {
 		exportDNSQualification(t, proxy, dnsReports)
+	}
+}
+
+func saveArchiveProxy(t *testing.T, output, source string) {
+	t.Helper()
+	parent, err := os.OpenRoot(filepath.Dir(output))
+	if err == nil {
+		defer func() {
+			if closeErr := parent.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		}()
+		name := filepath.Base(output)
+		if mkdirErr := parent.Mkdir(name, 0o777); mkdirErr != nil {
+			t.Fatal("candidate output must be a new directory", output, mkdirErr)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("open candidate output parent", output, err)
+	}
+	if err := os.CopyFS(output, os.DirFS(source)); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -364,12 +380,11 @@ func archiveCombinedRuntime(t *testing.T, proxy archiveProxy, directory string) 
 	}
 	digest := sha256.Sum256(key)
 	clear(key)
-	readonly := t.TempDir()
-	if chmodErr := openFixtureRoot(t, readonly).Chmod(".", 0o500); chmodErr != nil {
-		t.Fatal(chmodErr)
+	readonly := filepath.Join(directory, "readonly")
+	if mkdirErr := os.Mkdir(readonly, 0o500); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
-	run := func(binary string, args ...string) ([]byte, []byte, error) {
-		command := exec.CommandContext(t.Context(), binary, args...)
+	run := func(command *exec.Cmd) ([]byte, []byte, error) {
 		command.Dir = readonly
 		command.Env = libraryEnvironment(map[string]string{
 			"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly,
@@ -381,7 +396,10 @@ func archiveCombinedRuntime(t *testing.T, proxy archiveProxy, directory string) 
 		commandErr := command.Run()
 		return stdout.Bytes(), stderr.Bytes(), commandErr
 	}
-	output, diagnostic, err := run(filepath.Join(directory, "consumer-"+runtime.GOOS+".exe"), options.Keytab, ca, dns)
+	const consumerName = "consumer-" + runtime.GOOS + ".exe"
+	consumer := exec.CommandContext(t.Context(), "../"+consumerName)
+	consumer.Args = append(consumer.Args, options.Keytab, ca, dns)
+	output, diagnostic, err := run(consumer)
 	if err != nil || strings.TrimSpace(string(output)) != "independent combined AD consumer passed" || len(diagnostic) != 0 {
 		t.Fatal("archived combined private DNS/KDC/TLS runtime", err, string(output), string(diagnostic))
 	}
@@ -392,8 +410,10 @@ func archiveCombinedRuntime(t *testing.T, proxy archiveProxy, directory string) 
 		account string
 		code    int
 	}{{"alice", 0}, {"missing", 3}, {"duplicate", 4}, {"missingmail", 5}, {"multimail", 6}, {"injection", 7}, {"outage", 75}} {
-		output, diagnostic, runErr := run(example, "-domain", "example.test", "-dns", dns,
-			"-realm", options.Realm, "-principal", options.Principal, "-keytab", options.Keytab, "-ca", ca, scenario.account)
+		command := exec.CommandContext(t.Context(), "../admail.exe", "-domain", "example.test")
+		command.Args = append(command.Args, "-dns", dns, "-realm", options.Realm, "-principal", options.Principal,
+			"-keytab", options.Keytab, "-ca", ca, scenario.account)
+		output, diagnostic, runErr := run(command)
 		code := 0
 		if runErr != nil {
 			var failure *exec.ExitError

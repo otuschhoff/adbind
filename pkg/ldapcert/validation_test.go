@@ -23,9 +23,22 @@ func TestSuppliedCertificateCryptographicAndUsageChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	weak, err := rsa.GenerateKey(rand.Reader, 1024)
+	// This deliberately weak, public test fixture must never be used outside this rejection case.
+	weakPEM, err := os.ReadFile("testdata/rsa1024-test-key.pem")
 	if err != nil {
 		t.Fatal(err)
+	}
+	block, _ := pem.Decode(weakPEM)
+	if block == nil {
+		t.Fatal("invalid weak RSA fixture PEM")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	weak, ok := parsed.(*rsa.PrivateKey)
+	if !ok || weak.N.BitLen() != 1024 {
+		t.Fatal("weak RSA fixture must be exactly 1024 bits")
 	}
 	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
