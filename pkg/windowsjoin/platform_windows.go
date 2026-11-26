@@ -14,7 +14,7 @@ import (
 )
 
 // ErrUnqualified indicates that native mutation is blocked pending qualification.
-var ErrUnqualified = errors.New("Windows dedicated-account mutation is unavailable pending W20 native lifecycle qualification")
+var ErrUnqualified = errors.New("dedicated-account mutation on Windows is unavailable pending W20 native lifecycle qualification")
 
 type primaryDomainInfo struct {
 	role, flags       uint32
@@ -179,7 +179,11 @@ func runNative(ctx context.Context, o Options, password []byte) (_ Result, err e
 	if err != nil {
 		return Result{}, err
 	}
-	defer remote.conn.Close()
+	defer func() {
+		if closeErr := remote.conn.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close LDAP authority connection: %w", closeErr))
+		}
+	}()
 	if p.Mode == "resume" {
 		_, candidate, err := store.Load(ctx, o.Resume)
 		clear(candidate)

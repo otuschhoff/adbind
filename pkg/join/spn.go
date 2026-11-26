@@ -398,13 +398,7 @@ func resolveJoinedHostConfig(configPathInput string, keytabPathOverride string) 
 	}
 	computerAccount := strings.ToUpper(principalUser)
 
-	keytabPath := strings.TrimSpace(keytabPathOverride)
-	if keytabPath == "" {
-		keytabPath = strings.TrimSpace(cfg.Kerberos.Keytab)
-	}
-	if keytabPath == "" {
-		keytabPath = defaultKeytabPath
-	}
+	keytabPath := joinedHostKeytabPath(keytabPathOverride, cfg.Kerberos.Keytab)
 	identity, err := keytabutil.ReadJoinIdentityFile(keytabPath, cfg.Kerberos.JoinIdentityFile)
 	if err != nil {
 		return nil, fmt.Errorf("read joined host identity: %w", err)
@@ -438,6 +432,16 @@ func resolveJoinedHostConfig(configPathInput string, keytabPathOverride string) 
 		TLSCAPath:        cfg.LDAP.TLSCAFile,
 		JoinIdentity:     identity,
 	}, nil
+}
+
+func joinedHostKeytabPath(override, configured string) string {
+	if path := strings.TrimSpace(override); path != "" {
+		return path
+	}
+	if path := strings.TrimSpace(configured); path != "" {
+		return path
+	}
+	return defaultKeytabPath
 }
 
 func addSPNToComputer(conn computerDirectory, computerDN string, spn string) error {

@@ -23,12 +23,12 @@ func JoinPendingPath(keytabPath string) string { return keytabPath + ".join-pend
 func CheckJoinPending(keytabPath string) error {
 	path, err := filepath.Abs(JoinPendingPath(keytabPath))
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve pending join marker path: %w", err)
 	}
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
-		return err
+		return fmt.Errorf("inspect pending join marker: %w", err)
 	}
 	body, readErr := netutil.ReadRootControlledFile(path, 16<<10)
 	if readErr != nil {

@@ -38,7 +38,8 @@ func TestNativeRootJoinOperationFaultsThroughAdministrativeWire(t *testing.T) {
 				mu.Lock()
 				defer mu.Unlock()
 				op := packet.Children[1]
-				switch op.Tag {
+				// These are LDAP application opcodes, not universal BER tags.
+				switch uint64(op.Tag) {
 				case ldap.ApplicationBindRequest:
 					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 				case ldap.ApplicationSearchRequest:

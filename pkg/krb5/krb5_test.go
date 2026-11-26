@@ -153,9 +153,10 @@ func TestClientCacheCoalescesWithoutBlockingOtherKeys(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
 	creator := func() (*client.Client, error) {
-		if calls.Add(1) == 1 {
-			close(entered)
+		if calls.Add(1) != 1 {
+			return nil, errors.New("duplicate creation for the same cache key")
 		}
+		close(entered)
 		<-release
 		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New()), nil
 	}

@@ -727,29 +727,29 @@ func ensureComputerAccount(conn computerDirectory, baseDN string, opts *resolved
 }
 
 func annotateLDAPObjectWriteError(err error, action string, objectDN string, attemptedSPNs []string, conn computerDirectory, baseDN string, verbose bool) error {
-	if ldapErr, ok := errors.AsType[*ldap.Error](err); ok {
-		switch ldapErr.ResultCode {
-		case ldap.LDAPResultAttributeOrValueExists:
-			detail := strings.ToLower(err.Error())
-			if strings.Contains(detail, "serviceprincipalname") {
-				// Try to find which objects have these SPNs
-				spnDetails := findObjectsWithSPNs(conn, baseDN, attemptedSPNs, verbose)
-				var msg string
-				if spnDetails != "" {
-					msg = fmt.Sprintf("%s %s failed: one or more servicePrincipalName values are already assigned elsewhere in AD (LDAP code %d Attribute Or Value Exists).\nAttempted SPNs:\n  %s\nConflicting assignments:\n%s\nRemove/reassign the conflicting SPN(s) and retry. server detail: %v", action, objectDN, ldapErr.ResultCode, strings.Join(attemptedSPNs, "\n  "), spnDetails, err)
-				} else {
-					msg = fmt.Sprintf("%s %s failed: one or more servicePrincipalName values are already assigned elsewhere in AD (LDAP code %d Attribute Or Value Exists). attempted SPNs: %s. remove/reassign the conflicting SPN(s) and retry. server detail: %v", action, objectDN, ldapErr.ResultCode, strings.Join(attemptedSPNs, ", "), err)
-				}
-				return errors.New(msg)
-			}
-			return fmt.Errorf("%s %s failed: AD reported duplicate attribute values (LDAP code %d Attribute Or Value Exists). server detail: %w", action, objectDN, ldapErr.ResultCode, err)
-		case ldap.LDAPResultEntryAlreadyExists:
-			return fmt.Errorf("%s %s failed: object already exists in AD (LDAP code %d Entry Already Exists). verify whether a stale or differently-cased computer object already exists. server detail: %w", action, objectDN, ldapErr.ResultCode, err)
-		case ldap.LDAPResultInsufficientAccessRights:
-			return fmt.Errorf("%s %s failed: insufficient AD permissions (LDAP code %d). ensure the admin account can create/update computer objects and servicePrincipalName attributes. server detail: %w", action, objectDN, ldapErr.ResultCode, err)
-		}
+	ldapErr, ok := errors.AsType[*ldap.Error](err)
+	if !ok {
+		return fmt.Errorf("%s %s: %w", action, objectDN, err)
 	}
-	return fmt.Errorf("%s %s: %w", action, objectDN, err)
+	switch ldapErr.ResultCode {
+	case ldap.LDAPResultAttributeOrValueExists:
+		if !strings.Contains(strings.ToLower(err.Error()), "serviceprincipalname") {
+			return fmt.Errorf("%s %s failed: AD reported duplicate attribute values (LDAP code %d Attribute Or Value Exists). server detail: %w", action, objectDN, ldapErr.ResultCode, err)
+		}
+		spnDetails := findObjectsWithSPNs(conn, baseDN, attemptedSPNs, verbose)
+		if spnDetails != "" {
+			msg := fmt.Sprintf("%s %s failed: one or more servicePrincipalName values are already assigned elsewhere in AD (LDAP code %d Attribute Or Value Exists).\nAttempted SPNs:\n  %s\nConflicting assignments:\n%s\nRemove/reassign the conflicting SPN(s) and retry. server detail: %v", action, objectDN, ldapErr.ResultCode, strings.Join(attemptedSPNs, "\n  "), spnDetails, err)
+			return errors.New(msg)
+		}
+		msg := fmt.Sprintf("%s %s failed: one or more servicePrincipalName values are already assigned elsewhere in AD (LDAP code %d Attribute Or Value Exists). attempted SPNs: %s. remove/reassign the conflicting SPN(s) and retry. server detail: %v", action, objectDN, ldapErr.ResultCode, strings.Join(attemptedSPNs, ", "), err)
+		return errors.New(msg)
+	case ldap.LDAPResultEntryAlreadyExists:
+		return fmt.Errorf("%s %s failed: object already exists in AD (LDAP code %d Entry Already Exists). verify whether a stale or differently-cased computer object already exists. server detail: %w", action, objectDN, ldapErr.ResultCode, err)
+	case ldap.LDAPResultInsufficientAccessRights:
+		return fmt.Errorf("%s %s failed: insufficient AD permissions (LDAP code %d). ensure the admin account can create/update computer objects and servicePrincipalName attributes. server detail: %w", action, objectDN, ldapErr.ResultCode, err)
+	default:
+		return fmt.Errorf("%s %s: %w", action, objectDN, err)
+	}
 }
 
 func findObjectsWithSPNs(conn computerDirectory, baseDN string, spns []string, verbose bool) string {
@@ -903,14 +903,7 @@ func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
 	}
 	merged := keytab.New()
 	if existing, err := loadExistingKeytab(opts.KeytabPath); err == nil {
-		filtered := existing.Entries[:0]
-		for _, entry := range existing.Entries {
-			if shouldReplaceKeytabPrincipal(entry.Principal.Realm, entry.Principal.Components, opts.Realm, opts.KeytabPrincipals) {
-				continue
-			}
-			filtered = append(filtered, entry)
-		}
-		merged.Entries = append(merged.Entries, filtered...)
+		copyUnreplacedKeytabEntries(merged, existing, opts.Realm, opts.KeytabPrincipals)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("load existing keytab %s: %w", opts.KeytabPath, err)
 	}
@@ -929,6 +922,14 @@ func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
 		return nil, fmt.Errorf("marshal keytab: %w", err)
 	}
 	return data, nil
+}
+
+func copyUnreplacedKeytabEntries(merged, existing *keytab.Keytab, realm string, principals []string) {
+	for _, entry := range existing.Entries {
+		if !shouldReplaceKeytabPrincipal(entry.Principal.Realm, entry.Principal.Components, realm, principals) {
+			merged.Entries = append(merged.Entries, entry)
+		}
+	}
 }
 
 func loadExistingKeytab(path string) (*keytab.Keytab, error) {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -85,7 +86,7 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 			t.Errorf("close held connection: %v", closeErr)
 		}
 	}()
-	output, err := os.Create(filepath.Join(root, "console.log"))
+	output, err := os.CreateTemp(root, "console-*.log")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +115,13 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 			}
 		}
 	}()
+	pid := int64(child.Process.Pid)
+	var expectedPID uint32
+	if pid > 0 && pid <= math.MaxUint32 {
+		expectedPID = uint32(pid)
+	} else {
+		t.Fatalf("foreground child PID out of range: %d", pid)
+	}
 	waitStatus := func(timeout time.Duration, predicate func(windowsservice.Status) bool) windowsservice.Status {
 		t.Helper()
 		deadline := time.Now().Add(timeout)
@@ -121,7 +129,7 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 		var lastError error
 		for time.Now().Before(deadline) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			response, windowsserviceCallErr := windowsservice.Call(ctx, name, uint32(child.Process.Pid), windowsservice.Request{SchemaVersion: 1, Operation: "status"})
+			response, windowsserviceCallErr := windowsservice.Call(ctx, name, expectedPID, windowsservice.Request{SchemaVersion: 1, Operation: "status"})
 			cancel()
 			lastError = windowsserviceCallErr
 			if windowsserviceCallErr == nil && response.OK && response.Status != nil {

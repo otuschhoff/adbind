@@ -495,6 +495,20 @@ and race tests and vet, and Windows amd64 build, test cross-compilation,
 and vet. No Windows tests ran natively, and no live AD operations were
 performed.
 
+The twenty-third batch closed 50 distinct findings from `56ab98e4`.
+Root amd64 lint findings fell from 549 to 507 on Linux and from 415 to
+385 on Windows. The count takes the larger reduction per file and
+analyzer across the two platforms and excludes variable `gomoddirectives`
+reports. Neither platform reported type-check findings or per-file
+analyzer increases.
+
+The batch confines qualification artifact I/O, simplifies join setup
+and query adapter error handling, and checks Windows cleanup errors.
+The tagged test mock retains its exported method name. Offline Linux
+normal and race tests and vet passed for the changed Go packages, as
+did Windows amd64 build, test cross-compilation, and vet. No Windows
+tests ran natively, and no live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

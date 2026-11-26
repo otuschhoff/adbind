@@ -160,7 +160,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 		return nil, problem(identityquery.InvalidRequest, "autofs request requires context and session")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("handle autofs request: %w", err)
 	}
 	if len(request.Body) > maxBody {
 		return nil, problem(identityquery.TooLarge, "autofs request exceeds packet budget")

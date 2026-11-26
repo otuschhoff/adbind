@@ -18,7 +18,9 @@ func TestAdminVerifiedTLSWritableMetadataAndNoSecretDowngrade(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			var submissions atomic.Int32
 			server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
-				switch packet.Children[1].Tag {
+				op := packet.Children[1]
+				// These are LDAP application opcodes, not universal BER tags.
+				switch uint64(op.Tag) {
 				case ldap.ApplicationBindRequest:
 					_, password, err := ldaptest.BindPassword(packet)
 					if err != nil || string(password) != " \tfixture admin password \t " {
@@ -27,7 +29,7 @@ func TestAdminVerifiedTLSWritableMetadataAndNoSecretDowngrade(t *testing.T) {
 					submissions.Add(1)
 					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 				case ldap.ApplicationSearchRequest:
-					base, ok := packet.Children[1].Children[0].Value.(string)
+					base, ok := op.Children[0].Value.(string)
 					if !ok {
 						t.Error("LDAP search base is not a string")
 						return ldaptest.Result(packet, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)

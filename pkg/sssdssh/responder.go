@@ -163,7 +163,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) (
 		return nil, problem(identityquery.InvalidRequest, "SSH request requires context and frame")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("handle SSH request: %w", err)
 	}
 	if len(request.Body) > maxBody {
 		return nil, problem(identityquery.TooLarge, "SSH request exceeds packet budget")

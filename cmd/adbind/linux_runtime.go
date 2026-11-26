@@ -133,7 +133,7 @@ type linuxEngine struct {
 
 func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntimeOptions) (_ *linuxEngine, err error) {
 	if ctx == nil || cfg == nil || opts.Source == nil || opts.Factory == nil {
-		return nil, errors.New("Linux runtime requires configuration, lifecycle, source and generation factory")
+		return nil, errors.New("the Linux runtime requires configuration, lifecycle, source and generation factory")
 	}
 	if cfg.Profile() != config.LinuxWinbindProfile {
 		return nil, config.ErrRuntimeUnsupported
@@ -302,7 +302,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	}
 	prepare = opts.Factory(engine)
 	if prepare == nil {
-		return nil, errors.New("Linux generation factory returned no preparer")
+		return nil, errors.New("the Linux generation factory returned no preparer")
 	}
 	inputs, err := opts.Source(engine.ctx)
 	if err != nil {

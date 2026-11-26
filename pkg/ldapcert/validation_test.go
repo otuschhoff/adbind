@@ -95,14 +95,24 @@ func TestUnixPrivateInputsRejectSymlinksAndPermissions(t *testing.T) {
 	if _, err := readPrivate(link); err == nil {
 		t.Fatal("symlink private input accepted")
 	}
-	if err := os.Chmod(material.Path, 0o644); err != nil {
-		t.Fatal(err)
+	root, openErr := os.OpenRoot(opts.Directory)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	t.Cleanup(func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	keyFile := filepath.Base(material.Path)
+	if chmodErr := root.Chmod(keyFile, 0o644); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	if _, err := readPrivate(material.Path); err == nil {
 		t.Fatal("publicly readable key accepted")
 	}
-	if err := os.Chmod(material.Path, 0o400); err != nil {
-		t.Fatal(err)
+	if chmodErr := root.Chmod(keyFile, 0o400); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	opts.CertificateFile, opts.KeyFile, opts.Directory = material.Path, material.Path, ""
 	if _, err := Provision(opts); err != nil {
