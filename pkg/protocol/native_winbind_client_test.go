@@ -43,7 +43,16 @@ func TestNativeWinbindStockFramingMatrix(t *testing.T) {
 	if path == "" {
 		t.Skip("requires restored hash-pinned, isolated stock-client inventory")
 	}
-	content, err := os.ReadFile(path)
+	inventoryRoot, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := inventoryRoot.Close(); closeErr != nil {
+			t.Errorf("close inventory root: %v", closeErr)
+		}
+	})
+	content, err := inventoryRoot.ReadFile(filepath.Base(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +136,7 @@ func TestNativeWinbindStockFramingContainer(t *testing.T) {
 	verifyNativeClientBinaries(t, id)
 	interfaceVersion := fixtureUint32(t, profile.InterfaceVersion())
 	path := "/run/samba/winbindd/pipe"
-	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
+	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o750); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
 	listener, err := net.Listen("unix", path)

@@ -328,12 +328,17 @@ func processDirectoryPID(name string) (int, bool) {
 }
 
 func readProcName(pid int) (string, string) {
-	commPath := filepath.Join("/proc", strconv.Itoa(pid), "comm")
-	commData, _ := os.ReadFile(commPath)
+	proc, err := os.OpenRoot("/proc")
+	if err != nil {
+		return "", ""
+	}
+	defer func() { _ = proc.Close() }()
+
+	dir := strconv.Itoa(pid)
+	commData, _ := proc.ReadFile(filepath.Join(dir, "comm"))
 	name := strings.TrimSpace(string(commData))
 
-	cmdlinePath := filepath.Join("/proc", strconv.Itoa(pid), "cmdline")
-	cmdlineData, _ := os.ReadFile(cmdlinePath)
+	cmdlineData, _ := proc.ReadFile(filepath.Join(dir, "cmdline"))
 	cmdline := strings.ReplaceAll(string(cmdlineData), "\x00", " ")
 	cmdline = strings.TrimSpace(cmdline)
 

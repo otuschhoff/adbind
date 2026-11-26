@@ -82,18 +82,18 @@ func matchesInclude(fields []string, include string, ssh bool) bool {
 func ValidateAndReloadSSH(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	sshd, err := exec.LookPath("sshd")
-	if err != nil {
+	validate := exec.CommandContext(ctx, "sshd", "-t")
+	if validate.Err != nil {
 		return errors.New("SSH integration requires sshd")
 	}
-	if validationErr := exec.CommandContext(ctx, sshd, "-t").Run(); validationErr != nil {
+	if validationErr := validate.Run(); validationErr != nil {
 		return fmt.Errorf("SSH configuration validation failed: %w", validationErr)
 	}
-	control, err := exec.LookPath("systemctl")
-	if err != nil {
+	reload := exec.CommandContext(ctx, "systemctl", "reload", "ssh.service")
+	if reload.Err != nil {
 		return errors.New("SSH integration requires systemctl")
 	}
-	if err := exec.CommandContext(ctx, control, "reload", "ssh.service").Run(); err != nil {
+	if err := reload.Run(); err != nil {
 		return fmt.Errorf("SSH reload failed: %w", err)
 	}
 	return nil

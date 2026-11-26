@@ -92,7 +92,10 @@ func ParseTriple(value string) (Triple, error) {
 
 // ValidateBase verifies that baseDN belongs to the explicit domain search authority.
 func ValidateBase(baseDN, domain string) error {
-	return directoryquery.ValidateBase(baseDN, domain)
+	if err := directoryquery.ValidateBase(baseDN, domain); err != nil {
+		return fmt.Errorf("validate netgroup search base: %w", err)
+	}
+	return nil
 }
 
 // Resolve validates the complete graph, then flattens the requested closure.

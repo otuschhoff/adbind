@@ -37,21 +37,21 @@ func openTrustedInput(path string) (*os.File, error) {
 }
 
 func openRootControlledInput(string) (*os.File, error) {
-	return nil, errors.New("Unix root-controlled join metadata is unavailable on Windows")
+	return nil, errors.New("root-controlled Unix join metadata is unavailable on Windows")
 }
 
 func openRootPrivateInput(string) (*os.File, error) {
-	return nil, errors.New("Unix root-owned private-file access is unavailable on Windows")
+	return nil, errors.New("root-owned Unix private-file access is unavailable on Windows")
 }
 
 // ValidateRootControlledParents always returns an error on Windows because
 // Unix root-controlled directory validation is unavailable.
 func ValidateRootControlledParents(string) error {
-	return errors.New("Unix root-controlled join metadata is unavailable on Windows")
+	return errors.New("root-controlled Unix join metadata is unavailable on Windows")
 }
 
 // ValidateOwnedParents always returns an error on Windows because Unix
 // directory ownership validation is unavailable.
 func ValidateOwnedParents(string) error {
-	return errors.New("Unix directory ownership validation is unavailable on Windows")
+	return errors.New("directory ownership validation for Unix is unavailable on Windows")
 }

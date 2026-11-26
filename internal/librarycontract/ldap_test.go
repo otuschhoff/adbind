@@ -28,21 +28,21 @@ func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	run := func(platform string, arguments ...string) []byte {
+	run := func(platform string, command *exec.Cmd) []byte {
 		t.Helper()
-		command := exec.CommandContext(ctx, "go", arguments...)
 		command.Dir = consumer
 		command.Env = libraryEnvironment(map[string]string{"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOOS": platform, "GOARCH": runtime.GOARCH, "CGO_ENABLED": "0"})
 		output, err := command.CombinedOutput()
 		if err != nil {
-			t.Fatalf("independent LDAP %s %v: %v\n%s", platform, arguments, err, output)
+			t.Fatalf("independent LDAP %s %v: %v\n%s", platform, command.Args, err, output)
 		}
 		return output
 	}
-	run("linux", "mod", "edit", "-replace="+sdkModule+"="+filepath.ToSlash(sdk))
-	run("linux", "mod", "tidy")
+	run("linux", exec.CommandContext(ctx, "go", "mod", "edit", "-replace="+sdkModule+"=../sdk"))
+	run("linux", exec.CommandContext(ctx, "go", "mod", "tidy"))
 	for _, platform := range []string{"linux", "windows"} {
-		packages, err := readPackageStream(run(platform, "list", "-mod=readonly", "-deps", "-test", "-json", "./..."))
+		list := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-deps", "-test", "-json", "./...")
+		packages, err := readPackageStream(run(platform, list))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,8 +68,8 @@ func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
 		}
 	}
 	native := filepath.Join(directory, "consumer-native.exe")
-	run(runtime.GOOS, "build", "-trimpath", "-mod=readonly", "-o", native, ".")
-	run("windows", "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, "consumer-windows.exe"), ".")
+	run(runtime.GOOS, exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../consumer-native.exe", "."))
+	run("windows", exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../consumer-windows.exe", "."))
 	fixture := testldap.New(t, func(request *ber.Packet) ([][]byte, error) {
 		id, err := testldap.RequestID(request)
 		if err != nil {

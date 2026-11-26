@@ -53,7 +53,7 @@ func testInheritedProgress(t *testing.T, mode string) {
 	t.Cleanup(func() {
 		cancel()
 		if child.ProcessState == nil {
-			_ = child.Wait() //nolint:errcheck // The primary fixture failure is already reported.
+			_ = child.Wait() // The primary fixture failure is already reported.
 		}
 	})
 	expectProgressPrefix(t, r, mode)

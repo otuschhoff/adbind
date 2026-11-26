@@ -6,18 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
-	"unsafe"
 
 	goLDAP "github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	dom "github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldap"
-	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/ldapquery"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/testutil"
@@ -133,18 +129,10 @@ func newMockLDAPClient(user *ldap.UserInfo, group *ldap.GroupInfo) *testutil.Moc
 	return client
 }
 
-type emptyLDAPSearcher struct{}
+type missingUIDClient struct{ ldap.Client }
 
-func (emptyLDAPSearcher) Search(*goLDAP.SearchRequest) (*goLDAP.SearchResult, error) {
-	return &goLDAP.SearchResult{}, nil
-}
-
-func newEmptyADClientForTests() *ldapclient.ADClient {
-	client := &ldapclient.ADClient{}
-	executor := ldapquery.NewQueryExecutor(emptyLDAPSearcher{}, "DC=example,DC=com", 0)
-	field := reflect.ValueOf(client).Elem().FieldByName("queryExecutor")
-	reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Set(reflect.ValueOf(executor))
-	return client
+func (missingUIDClient) GetUserByUID(uint32) (*ldap.UserInfo, error) {
+	return nil, goLDAP.NewError(goLDAP.LDAPResultNoSuchObject, fmt.Errorf("user not found"))
 }
 
 // TestHandlerRequestTable tests multiple request types with table-driven tests
@@ -638,7 +626,7 @@ func TestHandlerGetPwUidNotFoundUsesEmptyPasswdShape(t *testing.T) {
 			SiteRescanMins:        720,
 		},
 	}
-	handler := NewHandlerWithLDAP(newEmptyADClientForTests(), newMockLDAPClient(nil, nil), "EXAMPLE", "example.com", testProtocolVersion, cfg)
+	handler := NewHandlerWithLDAP(nil, missingUIDClient{}, "EXAMPLE", "example.com", testProtocolVersion, cfg)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
 	req.UID = 12345

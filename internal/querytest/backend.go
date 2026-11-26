@@ -56,7 +56,7 @@ func New(t testing.TB) (*identityquery.Service, *Backend) {
 			revision := backend.Revision.Load()
 			return func(ctx context.Context) error {
 				if err := ctx.Err(); err != nil {
-					return err
+					return fmt.Errorf("check fixture identity revision: %w", err)
 				}
 				if revision != backend.Revision.Load() {
 					return ldapattr.ErrIdentityChanged

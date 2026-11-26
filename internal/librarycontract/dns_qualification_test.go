@@ -191,13 +191,12 @@ func validateDNSQualification(report dnsQualificationReport) error {
 
 func archiveDNSRuntime(t *testing.T, directory, leaf string) []dnsQualificationReport {
 	t.Helper()
-	readonly := filepath.Join(t.TempDir(), "readonly")
+	readonly := filepath.Join(directory, "readonly")
 	if err := os.Mkdir(readonly, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	run := func(arguments ...string) []byte {
+	run := func(command *exec.Cmd) []byte {
 		t.Helper()
-		command := exec.CommandContext(t.Context(), filepath.Join(directory, "consumer-"+runtime.GOOS+".exe"), arguments...)
 		command.Dir = readonly
 		command.Env = libraryEnvironment(map[string]string{
 			"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly,
@@ -205,7 +204,7 @@ func archiveDNSRuntime(t *testing.T, directory, leaf string) []dnsQualificationR
 		})
 		output, err := command.CombinedOutput()
 		if err != nil {
-			t.Fatal("archived private DNS runtime failed", leaf, arguments, err, string(output))
+			t.Fatal("archived private DNS runtime failed", leaf, command.Args, err, string(output))
 		}
 		return output
 	}
@@ -213,13 +212,14 @@ func archiveDNSRuntime(t *testing.T, directory, leaf string) []dnsQualificationR
 	if leaf == "ad-dns" {
 		expected = "independent AD-aware cache-free DNS consumer passed"
 	}
-	if output := run(); strings.TrimSpace(string(output)) != expected {
+	const consumer = "../consumer-" + runtime.GOOS + ".exe"
+	if output := run(exec.CommandContext(t.Context(), consumer)); strings.TrimSpace(string(output)) != expected {
 		t.Fatal("unexpected archived DNS runtime output", leaf, string(output))
 	}
 	var reports []dnsQualificationReport
 	if leaf == "ad-dns" {
 		for repeat := range 3 {
-			report, err := decodeDNSQualification(run("--qualify"))
+			report, err := decodeDNSQualification(run(exec.CommandContext(t.Context(), consumer, "--qualify")))
 			if err != nil {
 				t.Fatal("invalid archived DNS measurement receipt", err)
 			}

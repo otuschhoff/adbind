@@ -130,11 +130,8 @@ func TestLinuxDaemonPublicationInheritedWriterBlocksExec(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	holder := exec.CommandContext(ctx, executable, "-test.run=^TestLinuxDaemonPublicationInheritedWriterHelper$")
+	// Execute the running test image even if the original path was replaced.
+	holder := exec.CommandContext(ctx, "/proc/self/exe", "-test.run=^TestLinuxDaemonPublicationInheritedWriterHelper$")
 	holder.Env = append(os.Environ(), "ADBIND_PUBLICATION_WRITER=1")
 	holder.ExtraFiles = []*os.File{writer}
 	input, err := holder.StdinPipe()
