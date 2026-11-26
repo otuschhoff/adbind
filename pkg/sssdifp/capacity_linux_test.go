@@ -43,8 +43,9 @@ func socketDirectory(t testing.TB) string {
 
 func privateBus(b testing.TB) string {
 	b.Helper()
-	socket := filepath.Join(socketDirectory(b), "bus")
-	cmd := exec.Command("dbus-daemon", "--session", "--nofork", "--address=unix:path="+socket, "--print-address=1")
+	dir := socketDirectory(b)
+	cmd := exec.Command("dbus-daemon", "--session", "--nofork", "--address=unix:path=bus", "--print-address=1")
+	cmd.Dir = dir
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		b.Fatal(err)
@@ -86,10 +87,11 @@ func privateBus(b testing.TB) string {
 		b.Fatal(setReadDeadlineErr)
 	}
 	address, err := bufio.NewReader(stdout).ReadString('\n')
-	if err != nil || !strings.HasPrefix(address, "unix:path="+socket) {
+	const prefix = "unix:path=bus,"
+	if err != nil || !strings.HasPrefix(address, prefix) {
 		b.Fatalf("private capacity bus startup: %q %v", address, err)
 	}
-	return socket
+	return filepath.Join(dir, "bus")
 }
 
 // Synthetic fixture-backed public InfoPipe requests over an isolated local bus.

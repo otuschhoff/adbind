@@ -113,8 +113,13 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 			t.Errorf("close file: %v", closeErr)
 		}
 	}()
-	child := exec.Command(executable, arguments...)
-	child.Env = append(os.Environ(), "ADBIND_W02_HELPER=1", "ADBIND_W02_CONFIG="+path, "ADBIND_W02_STATE="+state)
+	env := append(os.Environ(), "ADBIND_W02_HELPER=1", "ADBIND_W02_CONFIG="+path, "ADBIND_W02_STATE="+state)
+	foregroundCommand := func(ctx context.Context) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, executable, arguments...)
+		cmd.Env = env
+		return cmd
+	}
+	child := foregroundCommand(context.Background())
 	child.Stdout, child.Stderr = file, file
 	child.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
 	if childStartErr := child.Start(); childStartErr != nil {
@@ -157,8 +162,7 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	}
 	duplicateCtx, cancelDuplicate := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelDuplicate()
-	duplicate := exec.CommandContext(duplicateCtx, executable, arguments...)
-	duplicate.Env = child.Env
+	duplicate := foregroundCommand(duplicateCtx)
 	body, err := duplicate.CombinedOutput()
 	if err == nil || !bytes.Contains(body, []byte("another adbind process owns")) {
 		t.Fatalf("cross-process duplicate accepted: %v: %s", err, body)

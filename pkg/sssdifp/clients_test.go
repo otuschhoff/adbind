@@ -934,16 +934,15 @@ func ifpStockFindPaths(t *testing.T, client ifpClientReceipt) {
 		{ifpRoot, ifpDestination + ".FindDomainByName", "example.test", "s", ifpDomainPath},
 	} {
 		if client.Module != "" {
-			tool := "/usr/bin/dbus-send"
 			kind := "string:"
 			if check.Signature == "u" {
 				kind = "uint32:"
 			}
-			args := []string{
-				"--bus=unix:path=/work/b", "--dest=" + ifpDestination, "--type=method_call",
-				"--print-reply", "--reply-timeout=5000", check.Path, check.Method, kind + check.Argument,
-			}
-			output, err := exec.CommandContext(t.Context(), tool, args...).CombinedOutput()
+			command := exec.CommandContext(t.Context(), "/usr/bin/dbus-send",
+				"--bus=unix:path=/work/b", "--dest="+ifpDestination, "--type=method_call",
+				"--print-reply", "--reply-timeout=5000")
+			command.Args = append(command.Args, check.Path, check.Method, kind+check.Argument)
+			output, err := command.CombinedOutput()
 			t.Logf("stock dbus-send %s: %q", check.Method, output)
 			if err != nil || !bytes.Contains(output, []byte(`object path "`+check.Expected+`"`)) {
 				t.Fatal("stock dbus-send method ABI/path", string(output), err)

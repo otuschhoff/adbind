@@ -653,7 +653,7 @@ func TestReplayCLIPropagatesCanceledContext(t *testing.T) {
 }
 
 func TestReplayCompareRetainsEachInvocationPrivacy(t *testing.T) {
-	const secret = "P12Z7x9Q4v2M8c6B0n3J5k1R"
+	const secret = "SyntheticComparisonSecret"
 	response := replayFrame(4008)
 	copy(response[8:], secret)
 	reference, _ := replayTrace(t, 32, secret, response)
@@ -687,7 +687,7 @@ func TestReplayMalformedReferenceResponsesNeverDial(t *testing.T) {
 }
 
 func TestReplayRedactionPreservesAllowedVariations(t *testing.T) {
-	const secret = "P12V9a7B5c3D1e8F6g4H2j0K"
+	const secret = "SyntheticRedactionSecret"
 	for _, command := range []uint32{13, 43} {
 		reference := replayFrame(4008)
 		live := bytes.Clone(reference)

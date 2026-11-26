@@ -587,6 +587,22 @@ the recorded digest mismatch. Linux vet and Windows amd64 build, test
 cross-compilation, and vet passed for supported packages. No native
 Windows tests or live AD operations were performed.
 
+The twenty-ninth batch closed 50 distinct findings from `cd501a60`.
+Root amd64 lint findings fell from 280 to 237 on Linux and from 246 to
+217 on Windows. The count takes the larger reduction per file and
+analyzer across the two platforms and excludes variable `gomoddirectives`
+reports. Neither platform reported type-check findings or per-file
+analyzer increases.
+
+The batch confines file access, narrows stock-client fixture invocations,
+and preserves LDAP cache callback errors unchanged while adding context
+to storage errors. Offline Linux normal and race tests passed for
+affected packages with the inherited DNS digest check and three
+baseline-reproduced configuration tests excluded, and with `krbdiag`
+scoped to progress and KDC tests. Linux vet and Windows amd64 build,
+test cross-compilation, and vet passed for supported packages. No native
+Windows tests or live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

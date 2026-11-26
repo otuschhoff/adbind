@@ -2,6 +2,7 @@ package windowsservice
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -81,10 +81,15 @@ func TestSCMProcess(t *testing.T) {
 }
 
 func querySCM(service *mgr.Service) (svc.Status, error) {
+	// SERVICE_STATUS_PROCESS consists of nine consecutive DWORDs.
+	var buffer [9 * 4]byte
 	var raw windows.SERVICE_STATUS_PROCESS
 	var needed uint32
 	if err := windows.QueryServiceStatusEx(service.Handle, windows.SC_STATUS_PROCESS_INFO,
-		(*byte)(unsafe.Pointer(&raw)), uint32(unsafe.Sizeof(raw)), &needed); err != nil {
+		&buffer[0], uint32(len(buffer)), &needed); err != nil {
+		return svc.Status{}, err
+	}
+	if _, err := binary.Decode(buffer[:], binary.LittleEndian, &raw); err != nil {
 		return svc.Status{}, err
 	}
 	return svc.Status{

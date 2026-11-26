@@ -446,7 +446,18 @@ func TestStockSSSDAutofsContainer(t *testing.T) {
 		}
 	}()
 	command := func(uid uint32, mode string, errno syscall.Errno) *exec.Cmd {
-		proc := exec.CommandContext(ctx, "/work/autofs-client", "/autofs-module.so", mode, strconv.Itoa(int(errno)))
+		var proc *exec.Cmd
+		switch mode {
+		case "full":
+			proc = exec.CommandContext(ctx, "/work/autofs-client", "/autofs-module.so", "full", "0")
+		case "failure":
+			proc = exec.CommandContext(ctx, "/work/autofs-client", "/autofs-module.so", "failure")
+			proc.Args = append(proc.Args, strconv.Itoa(int(errno)))
+		case "legacy-failure":
+			proc = exec.CommandContext(ctx, "/work/autofs-client", "/autofs-module.so", "legacy-failure", "2")
+		default:
+			panic("unknown autofs oracle mode: " + mode)
+		}
 		if uid != 0 {
 			proc.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}
 		}

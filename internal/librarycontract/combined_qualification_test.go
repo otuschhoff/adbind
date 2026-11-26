@@ -83,7 +83,7 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 		}
 		return filepath.Join(directory, name)
 	}
-	executable := copyFile(binary, "consumer", 0o555)
+	copyFile(binary, "consumer", 0o555)
 	key := copyFile(options.Keytab, "machine.keytab", 0o400)
 	certificate := copyFile(ca, "ca.pem", 0o444)
 	readonly := filepath.Join(directory, "readonly")
@@ -92,7 +92,8 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, executable, key, certificate, dns, "--qualify")
+	command := exec.CommandContext(ctx, "../consumer")
+	command.Args = append(command.Args, key, certificate, dns, "--qualify")
 	command.Dir = readonly
 	command.Env = libraryEnvironment(map[string]string{
 		"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly,

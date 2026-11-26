@@ -536,10 +536,39 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 			t.Error(serveErr)
 		}
 	}()
+	plugin, library := "/usr/lib64/libsubid_sss.so", "/usr/lib64/libsubid.so.3"
+	switch [2]string{tuple.Binaries["plugin"].Path, tuple.Binaries["library"].Path} {
+	case [2]string{"/usr/lib64/libsubid_sss.so", "/usr/lib64/libsubid.so.3"}:
+	case [2]string{"/usr/lib64/libsubid_sss.so", "/usr/lib64/libsubid.so.5"}:
+		library = "/usr/lib64/libsubid.so.5"
+	case [2]string{"/usr/lib/i386-linux-gnu/libsubid_sss.so", "/usr/lib/i386-linux-gnu/libsubid.so.4"}:
+		plugin, library = "/usr/lib/i386-linux-gnu/libsubid_sss.so", "/usr/lib/i386-linux-gnu/libsubid.so.4"
+	case [2]string{"/usr/lib/x86_64-linux-gnu/libsubid_sss.so", "/usr/lib/x86_64-linux-gnu/libsubid.so.4"}:
+		plugin, library = "/usr/lib/x86_64-linux-gnu/libsubid_sss.so", "/usr/lib/x86_64-linux-gnu/libsubid.so.4"
+	case [2]string{"/usr/lib/x86_64-linux-gnu/libsubid_sss.so", "/usr/lib/x86_64-linux-gnu/libsubid.so.5"}:
+		plugin, library = "/usr/lib/x86_64-linux-gnu/libsubid_sss.so", "/usr/lib/x86_64-linux-gnu/libsubid.so.5"
+	default:
+		t.Fatal("unsupported verified stock subid plugin/library pair")
+	}
 	run := func(t *testing.T, uid uint32, mode string, status int) {
 		t.Helper()
-		proc := exec.CommandContext(ctx, "/work/subid-client", tuple.Binaries["plugin"].Path,
-			tuple.Binaries["library"].Path, mode, fmt.Sprint(status))
+		var proc *exec.Cmd
+		switch {
+		case mode == "positive" && status == 0:
+			proc = exec.CommandContext(ctx, "/work/subid-client", plugin, library, "positive", "0")
+		case mode == "absence" && status == 1:
+			proc = exec.CommandContext(ctx, "/work/subid-client", plugin, library, "absence", "1")
+		case mode == "failure" && status == 2:
+			proc = exec.CommandContext(ctx, "/work/subid-client", plugin, library, "failure", "2")
+		case mode == "failure" && status == 3:
+			proc = exec.CommandContext(ctx, "/work/subid-client", plugin, library, "failure", "3")
+		case mode == "invalid-pair" && status == 2:
+			proc = exec.CommandContext(ctx, "/work/subid-client", plugin, library, "invalid-pair", "2")
+		case mode == "disabled" && status == 2:
+			proc = exec.CommandContext(ctx, "/work/subid-client", plugin, library, "disabled", "2")
+		default:
+			t.Fatalf("unsupported stock subid mode %s with status %d", mode, status)
+		}
 		proc.Env = append(os.Environ(), "SSS_NSS_USE_MEMCACHE=NO",
 			"LD_LIBRARY_PATH="+filepath.Dir(tuple.Binaries["plugin"].Path))
 		if uid != 0 {

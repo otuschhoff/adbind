@@ -96,7 +96,10 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 		}
 	}()
 	arguments := []string{"--config", configPath, "--state-dir", state, "--name", name, "--verify-credentials"}
-	child := exec.Command(*foregroundBinary, arguments...)
+	foregroundCommand := func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, *foregroundBinary, arguments...)
+	}
+	child := foregroundCommand(context.Background())
 	child.Stdout, child.Stderr = output, output
 	child.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
 	if childStartErr := child.Start(); childStartErr != nil {
@@ -177,7 +180,7 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	}
 	waitStatus(9*time.Second, func(status windowsservice.Status) bool { return status.Readiness == "ready" })
 	duplicateCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	duplicate := exec.CommandContext(duplicateCtx, *foregroundBinary, arguments...)
+	duplicate := foregroundCommand(duplicateCtx)
 	message, duplicateErr := duplicate.CombinedOutput()
 	cancel()
 	if duplicateErr == nil || !strings.Contains(string(message), "another adbind process owns") {

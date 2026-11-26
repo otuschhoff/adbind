@@ -203,21 +203,21 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	run := func(platform string, arguments ...string) []byte {
+	run := func(platform string, command *exec.Cmd) []byte {
 		t.Helper()
-		command := exec.CommandContext(ctx, "go", arguments...)
 		command.Dir = consumer
 		command.Env = libraryEnvironment(map[string]string{"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOOS": platform, "GOARCH": runtime.GOARCH, "CGO_ENABLED": "0"})
 		output, err := command.CombinedOutput()
 		if err != nil {
-			t.Fatalf("combined %s %v: %v\n%s", platform, arguments, err, output)
+			t.Fatalf("combined %s %v: %v\n%s", platform, command.Args, err, output)
 		}
 		return output
 	}
-	run("linux", "mod", "edit", "-replace="+sdkModule+"="+filepath.ToSlash(sdk))
-	run("linux", "mod", "tidy")
+	run("linux", exec.CommandContext(ctx, "go", "mod", "edit", "-replace="+sdkModule+"=../sdk"))
+	run("linux", exec.CommandContext(ctx, "go", "mod", "tidy"))
 	for _, platform := range []string{"linux", "windows"} {
-		packages, err := readPackageStream(run(platform, "list", "-mod=readonly", "-deps", "-test", "-json", "./..."))
+		list := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-deps", "-test", "-json", "./...")
+		packages, err := readPackageStream(run(platform, list))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,13 +241,13 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 			t.Fatal("consumer did not import combined facade")
 		}
 	}
-	native, example := filepath.Join(directory, "combined.exe"), filepath.Join(directory, "admail.exe")
-	covered := filepath.Join(directory, "admail-covered.exe")
-	run(runtime.GOOS, "build", "-trimpath", "-mod=readonly", "-o", native, ".")
-	run(runtime.GOOS, "build", "-trimpath", "-mod=readonly", "-o", example, sdkModule+"/examples/admail")
-	run(runtime.GOOS, "build", "-trimpath", "-mod=readonly", "-cover", "-coverpkg="+sdkModule+"/examples/admail", "-o", covered, sdkModule+"/examples/admail")
-	run("windows", "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, "combined-windows.exe"), ".")
-	run("windows", "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, "admail-windows.exe"), sdkModule+"/examples/admail")
+	native := filepath.Join(directory, "combined.exe")
+	const admail = sdkModule + "/examples/admail"
+	run(runtime.GOOS, exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../combined.exe", "."))
+	run(runtime.GOOS, exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../admail.exe", admail))
+	run(runtime.GOOS, exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-cover", "-coverpkg="+admail, "-o", "../admail-covered.exe", admail))
+	run("windows", exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../combined-windows.exe", "."))
+	run("windows", exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../admail-windows.exe", admail))
 	options, machine := combinedFixture(t)
 	resolver, ok := options.Discovery.Resolver.(combinedResolver)
 	if !ok {
@@ -270,9 +270,7 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 	if mkdirErr := os.Mkdir(readonly, 0o500); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
-	coverDir := ""
-	execute := func(binary string, arguments ...string) ([]byte, []byte, error) {
-		command := exec.CommandContext(ctx, binary, arguments...)
+	execute := func(command *exec.Cmd, coverDir string) ([]byte, []byte, error) {
 		command.Dir = readonly
 		command.Env = libraryEnvironment(map[string]string{"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly, "KRB5_CONFIG": filepath.Join(readonly, "must-not-read"), "KRB5_KTNAME": filepath.Join(readonly, "wrong-keytab"), "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1", "GOWORK": "off", "GOCOVERDIR": coverDir})
 		var output, diagnostic bytes.Buffer
@@ -280,7 +278,9 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 		commandErr := command.Run()
 		return output.Bytes(), diagnostic.Bytes(), commandErr
 	}
-	output, diagnostic, runErr := execute(native, options.Keytab, ca, dns)
+	consumerCommand := exec.CommandContext(ctx, "../combined.exe")
+	consumerCommand.Args = append(consumerCommand.Args, options.Keytab, ca, dns)
+	output, diagnostic, runErr := execute(consumerCommand, "")
 	if runErr != nil || strings.TrimSpace(string(output)) != "independent combined AD consumer passed" || len(diagnostic) != 0 {
 		t.Fatalf("combined read-only runtime: %v\n%s\n%s", runErr, output, diagnostic)
 	}
@@ -293,12 +293,20 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 	}{
 		{"alice", 0, "alice@example.test"}, {"primary", 0, "Primary@example.test"}, {"missing", 3, "recipient not found"}, {"duplicate", 4, "recipient ambiguous"}, {"missingmail", 5, "mail attribute missing"}, {"multimail", 6, "mail attribute ambiguous"}, {"multiprimary", 6, "mail attribute ambiguous"}, {"badproxy", 7, "mailbox rejected"}, {"injection", 7, "mailbox rejected"}, {"display", 7, "mailbox rejected"}, {"outage", 75, "directory or mailbox failure"},
 	}
-	for _, binary := range []string{example, covered} {
-		if binary == covered {
-			coverDir = t.TempDir()
+	coverageDirectory := t.TempDir()
+	for _, withCoverage := range []bool{false, true} {
+		coverDir := ""
+		if withCoverage {
+			coverDir = coverageDirectory
 		}
 		for _, scenario := range scenarios {
-			output, diagnostic, scenarioErr := execute(binary, append(append([]string(nil), arguments...), scenario.name)...)
+			command := exec.CommandContext(ctx, "../admail.exe")
+			if withCoverage {
+				command = exec.CommandContext(ctx, "../admail-covered.exe")
+			}
+			command.Args = append(command.Args, arguments...)
+			command.Args = append(command.Args, scenario.name)
+			output, diagnostic, scenarioErr := execute(command, coverDir)
 			code := 0
 			if scenarioErr != nil {
 				var exit *exec.ExitError
@@ -326,7 +334,9 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 			t.Fatal(closeErr)
 		}
 	}
-	run(runtime.GOOS, "tool", "covdata", "textfmt", "-i="+coverDir, "-o="+profile)
+	coverage := exec.CommandContext(ctx, "go", "tool", "covdata", "textfmt")
+	coverage.Args = append(coverage.Args, "-i="+coverageDirectory, "-o="+profile)
+	run(runtime.GOOS, coverage)
 	entries, err := os.ReadDir(readonly)
 	if err != nil || len(entries) != 0 {
 		t.Fatal("combined consumer changed read-only workdir", entries, err)

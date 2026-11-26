@@ -46,11 +46,20 @@ func TestSSHRealProtectedPagedSourcesWithoutIdentityCacheWrites(t *testing.T) {
 			}
 			defer clear(body)
 			dir := t.TempDir()
-			if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if closeErr := root.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			})
+			if chmodErr := root.Chmod(".", 0o700); chmodErr != nil {
 				t.Fatal(chmodErr)
 			}
 			path := filepath.Join(dir, "machine.keytab")
-			if writeFileErr := os.WriteFile(path, body, 0o600); writeFileErr != nil {
+			if writeFileErr := root.WriteFile("machine.keytab", body, 0o600); writeFileErr != nil {
 				t.Fatal(writeFileErr)
 			}
 			_, text := testKey(t, 4)

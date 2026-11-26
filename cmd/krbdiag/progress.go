@@ -62,7 +62,10 @@ func (p *diagnosticProgress) Write(line []byte) (int, error) {
 
 func (p *diagnosticProgress) printf(format string, args ...any) error {
 	const callDepth = 2
-	return p.direct.Output(callDepth, fmt.Sprintf(format, args...))
+	if err := p.direct.Output(callDepth, fmt.Sprintf(format, args...)); err != nil {
+		return fmt.Errorf("report Kerberos diagnostic progress: %w", err)
+	}
+	return nil
 }
 
 // finish runs after client destruction and other operation cleanup. It joins any

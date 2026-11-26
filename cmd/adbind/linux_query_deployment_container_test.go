@@ -790,11 +790,12 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		"alice@example.test", "original-provider", 20001, 21001)
 	receipt.Checks = append(receipt.Checks, "original-sssd-public-libc")
 	stockPath := "/var/lib/sss/pipes/nss"
-	for _, path := range []string{"/var/lib/sss", filepath.Dir(stockPath)} {
-		if chownErr := os.Chown(path, 0, 0); chownErr != nil {
+	sssdRoot := openLinuxFixtureRoot(t, "/var/lib")
+	for _, directory := range []string{"sss", "sss/pipes"} {
+		if chownErr := sssdRoot.Chown(directory, 0, 0); chownErr != nil {
 			t.Fatal(chownErr)
 		}
-		if chmodErr := os.Chmod(path, 0o700); chmodErr != nil {
+		if chmodErr := sssdRoot.Chmod(directory, 0o700); chmodErr != nil {
 			t.Fatal(chmodErr)
 		}
 	}

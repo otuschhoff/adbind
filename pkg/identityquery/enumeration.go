@@ -12,7 +12,15 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
-var enumerationLeases, enumerationBytes atomic.Int64
+var enumerationAccounting struct {
+	leases atomic.Int64
+	bytes  atomic.Int64
+}
+
+func accountEnumeration(leases, bytes int64) {
+	enumerationAccounting.leases.Add(leases)
+	enumerationAccounting.bytes.Add(bytes)
+}
 
 // EnumerationStats reports the number of live enumeration leases and their
 // total accounted bytes, including per-record overhead.
@@ -23,7 +31,7 @@ type EnumerationStats struct {
 
 // EnumerationUsage reads the process-wide lease and byte counters independently.
 func EnumerationUsage() EnumerationStats {
-	return EnumerationStats{enumerationLeases.Load(), enumerationBytes.Load()}
+	return EnumerationStats{enumerationAccounting.leases.Load(), enumerationAccounting.bytes.Load()}
 }
 
 // Enumeration limits bound snapshot records, accounted bytes, and lease lifetime.
@@ -113,8 +121,7 @@ func (s *Service) Enumerate(ctx context.Context, encoder EnumerationEncoder) (*E
 		return nil, failure(Busy, errors.New("enumeration generation retired during snapshot"))
 	}
 	e := &Enumeration{owner: s.lifetime, records: records, bytes: size, checks: checks, expires: time.Now().Add(EnumerationTTL)}
-	enumerationLeases.Add(1)
-	enumerationBytes.Add(int64(size))
+	accountEnumeration(1, int64(size))
 	e.mu.Lock()
 	e.timer = time.AfterFunc(EnumerationTTL, e.Close)
 	e.stop = context.AfterFunc(s.lifetime, e.Close)
@@ -201,8 +208,7 @@ func (e *Enumeration) close() {
 	if e.closed {
 		return
 	}
-	enumerationLeases.Add(-1)
-	enumerationBytes.Add(-int64(e.bytes))
+	accountEnumeration(-1, -int64(e.bytes))
 	e.closed = true
 	e.records, e.checks, e.owner = nil, nil, nil
 	e.bytes, e.offset = 0, 0

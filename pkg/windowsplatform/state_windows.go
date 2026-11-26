@@ -158,8 +158,7 @@ func validatePrivateGrant(ace *windows.ACCESS_ALLOWED_ACE, sid string, directory
 	if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
 		return false, errors.New("private state cannot use inherit-only access grants")
 	}
-	// ACCESS_ALLOWED_ACE stores its variable-length SID starting at SidStart.
-	identity := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+	identity := allowedACESID(ace)
 	if !identity.IsValid() || !trusted(identity.String()) {
 		return false, errors.New("private state DACL grants access to an untrusted identity")
 	}

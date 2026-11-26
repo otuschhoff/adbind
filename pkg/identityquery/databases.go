@@ -298,8 +298,7 @@ func (s *Service) EnumerateDatabase(ctx context.Context, kind DatabaseKind, enco
 		return nil, failure(Busy, errors.New("database generation retired before snapshot publication"))
 	}
 	e := &Enumeration{owner: s.lifetime, records: records, bytes: size, checks: checks, expires: time.Now().Add(EnumerationTTL)}
-	enumerationLeases.Add(1)
-	enumerationBytes.Add(int64(size))
+	accountEnumeration(1, int64(size))
 	e.mu.Lock()
 	e.timer = time.AfterFunc(EnumerationTTL, e.Close)
 	e.stop = context.AfterFunc(s.lifetime, e.Close)

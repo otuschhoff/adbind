@@ -32,12 +32,16 @@ var (
 // Session is one leased, positively authenticated protected machine connection.
 // Current must become false on connection or credential-generation retirement.
 type Session interface {
+	machineLease
+	Search(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)
+	Close()
+}
+
+type machineLease interface {
 	DC() string
 	Identity() string
 	IsMachine() bool
 	Current() bool
-	Search(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)
-	Close()
 }
 
 // BorrowSession obtains a protected machine lease for one read cycle. The

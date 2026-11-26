@@ -298,6 +298,9 @@ func TestDiagnosticLoginPreservesKDCRejection(t *testing.T) {
 	result := make(chan error, 1)
 	go func() { result <- cl.login(t.Context()) }()
 	conn, _ := readDiagnosticLoginRequest(t, tcp, udp, 2)
+	if conn == nil {
+		t.Fatal("expected a TCP connection for the KDC rejection")
+	}
 	if err := kdc.WriteFrame(conn, rejection); err != nil {
 		t.Fatal(err)
 	}
