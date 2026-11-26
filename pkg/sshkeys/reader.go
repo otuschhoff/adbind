@@ -14,22 +14,28 @@ import (
 
 const publicKeyOID = "1.3.6.1.4.1.24552.500.1.1.1.13"
 
-var auxiliary = directoryquery.Profile{
-	Class: "ldapPublicKey", ClassOID: "1.3.6.1.4.1.24552.500.1.1.2.0",
-	Attributes: map[string]string{"sshPublicKey": publicKeyOID},
+func auxiliaryProfile() directoryquery.Profile {
+	return directoryquery.Profile{
+		Class: "ldapPublicKey", ClassOID: "1.3.6.1.4.1.24552.500.1.1.2.0",
+		Attributes: map[string]string{"sshPublicKey": publicKeyOID},
+	}
 }
 
-var userProfile = directoryquery.Profile{
-	Class: "user", ClassOID: "1.2.840.113556.1.5.9",
-	Attributes: map[string]string{"sAMAccountName": "1.2.840.113556.1.4.221", "sshPublicKey": publicKeyOID},
+func userProfile() directoryquery.Profile {
+	return directoryquery.Profile{
+		Class: "user", ClassOID: "1.2.840.113556.1.5.9",
+		Attributes: map[string]string{"sAMAccountName": "1.2.840.113556.1.4.221", "sshPublicKey": publicKeyOID},
+	}
 }
 
-var hostProfile = directoryquery.Profile{
-	Class: "computer", ClassOID: "1.2.840.113556.1.3.30",
-	Attributes: map[string]string{
-		"dNSHostName": "1.2.840.113556.1.4.619", "sshPublicKey": publicKeyOID,
-		"msSFU30Aliases": "1.2.840.113556.1.6.18.1.323",
-	},
+func hostProfile() directoryquery.Profile {
+	return directoryquery.Profile{
+		Class: "computer", ClassOID: "1.2.840.113556.1.3.30",
+		Attributes: map[string]string{
+			"dNSHostName": "1.2.840.113556.1.4.619", "sshPublicKey": publicKeyOID,
+			"msSFU30Aliases": "1.2.840.113556.1.6.18.1.323",
+		},
+	}
 }
 
 // ReadUsers reads explicit keys under base through a current protected
@@ -55,51 +61,18 @@ func read(ctx context.Context, session directoryquery.Session, base string, host
 	if !session.IsMachine() || !session.Current() || dc == "" || identity == "" {
 		return nil, errors.New("SSH source requires a current protected machine session")
 	}
-	if err := directoryquery.VerifySchema(ctx, session, auxiliary); err != nil {
+	if err := directoryquery.VerifySchema(ctx, session, auxiliaryProfile()); err != nil {
 		return nil, err
 	}
 	if !session.Current() || session.DC() != dc || session.Identity() != identity {
 		return nil, errors.New("SSH schema source changed")
 	}
-	validate := Validate
+	profile, nameAttribute, validate := userProfile(), "sAMAccountName", Validate
 	if host {
-		validate = ValidateHosts
-	}
-	profile, nameAttribute := userProfile, "sAMAccountName"
-	if host {
-		profile, nameAttribute = hostProfile, "dNSHostName"
+		profile, nameAttribute, validate = hostProfile(), "dNSHostName", ValidateHosts
 	}
 	records, err := directoryquery.Read(ctx, session, base, profile, func(entry *ldap.Entry) (*Record, error) {
-		// AD computer derives from user; never expose its keys as user keys.
-		if !host && slices.ContainsFunc(entry.GetEqualFoldAttributeValues("objectClass"), func(class string) bool {
-			return strings.EqualFold(class, "computer")
-		}) {
-			return nil, nil
-		}
-		name, err := ldapattr.SingleAttribute(entry, nameAttribute)
-		if err != nil {
-			return nil, err
-		}
-		item := &Record{Name: name}
-		if host {
-			item.Aliases = entry.GetEqualFoldAttributeValues("msSFU30Aliases")
-		}
-		values := entry.GetEqualFoldAttributeValues("sshPublicKey")
-		if len(values) > MaxKeys {
-			return nil, ErrTooLarge
-		}
-		for _, value := range values {
-			key, parseErr := Parse(value)
-			if parseErr != nil {
-				return nil, parseErr
-			}
-			item.Keys = append(item.Keys, key)
-		}
-		valid, err := validate([]Record{*item})
-		if err != nil {
-			return nil, err
-		}
-		return &valid[0], nil
+		return projectRecord(entry, nameAttribute, host, validate)
 	})
 	if err != nil {
 		return nil, err
@@ -111,4 +84,37 @@ func read(ctx context.Context, session directoryquery.Session, base string, host
 		}
 	}
 	return validate(result)
+}
+
+func projectRecord(entry *ldap.Entry, nameAttribute string, host bool, validate func([]Record) ([]Record, error)) (*Record, error) {
+	// AD computer derives from user; never expose its keys as user keys.
+	if !host && slices.ContainsFunc(entry.GetEqualFoldAttributeValues("objectClass"), func(class string) bool {
+		return strings.EqualFold(class, "computer")
+	}) {
+		return nil, nil
+	}
+	name, err := ldapattr.SingleAttribute(entry, nameAttribute)
+	if err != nil {
+		return nil, err
+	}
+	item := Record{Name: name}
+	if host {
+		item.Aliases = entry.GetEqualFoldAttributeValues("msSFU30Aliases")
+	}
+	values := entry.GetEqualFoldAttributeValues("sshPublicKey")
+	if len(values) > MaxKeys {
+		return nil, ErrTooLarge
+	}
+	for _, value := range values {
+		key, parseErr := Parse(value)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		item.Keys = append(item.Keys, key)
+	}
+	valid, err := validate([]Record{item})
+	if err != nil {
+		return nil, err
+	}
+	return &valid[0], nil
 }

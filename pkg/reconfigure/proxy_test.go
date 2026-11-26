@@ -280,11 +280,11 @@ func TestProxyRetirementIsTrackedWithoutBlockingReloadOrRelease(t *testing.T) {
 						t.Error("unexpected final cleanup error", err)
 					}
 				}()
-				source := func(context.Context) (Snapshot, error) {
+				source := snapshotTestSource(func() Snapshot {
 					var fingerprint [32]byte
 					binary.LittleEndian.PutUint32(fingerprint[:], version.Load())
-					return Snapshot{Config: cfg, Fingerprint: fingerprint}, nil
-				}
+					return Snapshot{Config: cfg, Fingerprint: fingerprint}
+				})
 				reload := func(next uint32) error {
 					t.Helper()
 					version.Store(next)
@@ -374,5 +374,11 @@ func TestProxyRetirementIsTrackedWithoutBlockingReloadOrRelease(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func snapshotTestSource(snapshot func() Snapshot) Source {
+	return func(context.Context) (Snapshot, error) {
+		return snapshot(), nil
 	}
 }

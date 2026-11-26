@@ -20,24 +20,44 @@ import (
 
 // Backend is a request-scoped read owner. Authentication is deliberately absent.
 type Backend interface {
+	accountReaders
+	sidReaders
+	idMappings
+	domainReaders
+	inventoryReaders
+}
+
+type accountReaders interface {
 	GetUserByName(string) (*ldapattr.UserInfo, error)
 	GetUserByUID(uint32) (*ldapattr.UserInfo, error)
 	GetGroupByName(string) (*ldapattr.GroupInfo, error)
 	GetGroupByGID(uint32) (*ldapattr.GroupInfo, error)
 	GetUserGroups(string) ([]uint32, error)
+}
+
+type sidReaders interface {
 	GetUserBySID(string) (*ldapattr.UserInfo, error)
 	LookupName(string) (string, int, error)
 	LookupSID(string) (string, int, error)
 	GetUserSIDsBySID(string) ([]string, error)
 	GetUserAliasSIDsBySID(string) ([]string, error)
+}
+
+type idMappings interface {
 	SIDToUID(string) (uint32, error)
 	SIDToGID(string) (uint32, error)
 	UIDToSID(uint32) (string, error)
 	GIDToSID(uint32) (string, error)
 	ResolveMemberName(string) (string, error)
+}
+
+type domainReaders interface {
 	GetNetbiosName() (string, error)
 	GetDomainSID() (string, error)
 	GetComputerSID(string) (string, error)
+}
+
+type inventoryReaders interface {
 	ListUsers() ([]*ldapattr.UserInfo, error)
 	ListGroups() ([]*ldapattr.GroupInfo, error)
 	ListPOSIXUsers() ([]*ldapattr.UserInfo, error)

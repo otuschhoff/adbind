@@ -128,29 +128,11 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 				caBody = append([]byte(nil), body...)
 			}
 			if (linux || cfg.Profile() == config.WindowsProxyProfile) && cfg.Kerberos != nil && filePath == cfg.Kerberos.Keytab {
-				kt := keytab.New()
-				parseErr := kt.Unmarshal(body)
-				metadata := keytabutil.Metadata(kt)
-				for _, entry := range kt.Entries {
-					clear(entry.Key.KeyValue)
-				}
-				clear(body)
-				if parseErr != nil {
-					return Snapshot{}, errors.New("proxy reload keytab has invalid format")
-				}
-				hostname, proxyErr := os.Hostname()
+				resolved, identity, proxyErr := resolveReloadKeytab(cfg, body)
 				if proxyErr != nil {
-					return Snapshot{}, fmt.Errorf("cannot determine machine principal hostname: %w", proxyErr)
-				}
-				resolved, selection, proxyErr := cfg.ResolveProxyPrincipal(hostname, metadata)
-				if proxyErr != nil {
-					return Snapshot{}, fmt.Errorf("resolve reload machine principal: %w", proxyErr)
+					return Snapshot{}, proxyErr
 				}
 				cfg = resolved
-				identity, proxyErr := json.Marshal(selection)
-				if proxyErr != nil {
-					return Snapshot{}, fmt.Errorf("encode selected reload machine identity: %w", proxyErr)
-				}
 				hash.Write(identity)
 			}
 			clear(body)
@@ -177,6 +159,32 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 		}
 		return Snapshot{Config: cfg.Snapshot(), Fingerprint: identity, RestartFingerprint: restartIdentity}, ctx.Err()
 	}
+}
+
+func resolveReloadKeytab(cfg *config.Config, body []byte) (*config.Config, []byte, error) {
+	kt := keytab.New()
+	parseErr := kt.Unmarshal(body)
+	metadata := keytabutil.Metadata(kt)
+	for _, entry := range kt.Entries {
+		clear(entry.Key.KeyValue)
+	}
+	clear(body)
+	if parseErr != nil {
+		return nil, nil, errors.New("proxy reload keytab has invalid format")
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot determine machine principal hostname: %w", err)
+	}
+	resolved, selection, err := cfg.ResolveProxyPrincipal(hostname, metadata)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve reload machine principal: %w", err)
+	}
+	identity, err := json.Marshal(selection)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode selected reload machine identity: %w", err)
+	}
+	return resolved, identity, nil
 }
 
 func appendProxyReloadInputs(cfg *config.Config, linux bool, paths []string, restartInputs, privateInputs map[string]bool) ([]string, error) {

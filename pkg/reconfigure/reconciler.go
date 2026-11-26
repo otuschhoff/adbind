@@ -150,6 +150,24 @@ func (manager *Manager) notifyLocked() {
 	manager.changed = make(chan struct{})
 }
 
+func (manager *Manager) recordReloadFailureLocked(fingerprint [32]byte, commitFailed bool, err error) {
+	if manager.failedFingerprint != fingerprint {
+		manager.failedAttempts = 0
+	}
+	manager.failedFingerprint = fingerprint
+	manager.failedAttempts++
+	delay := 30 * time.Second
+	for index := 1; index < manager.failedAttempts && delay < 5*time.Minute; index++ {
+		delay *= 2
+	}
+	if delay > 5*time.Minute {
+		delay = 5 * time.Minute
+	}
+	semanticFailure := dcrouter.ClassifyError(err) == dcrouter.FailureCredentials ||
+		dcrouter.ClassifyError(err) == dcrouter.FailureAuthorization
+	manager.retryAt, manager.commitBlocked, manager.lastFailure = time.Now().Add(delay), commitFailed || semanticFailure, err
+}
+
 // Reload validates, prepares, and atomically publishes changed configuration.
 func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (err error) {
 	if ctx == nil || source == nil || manager.prepare == nil {
@@ -180,20 +198,7 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		if err != nil {
 			manager.status.LastError = err.Error()
 			if attempted != nil {
-				if manager.failedFingerprint != attempted.Fingerprint {
-					manager.failedAttempts = 0
-				}
-				manager.failedFingerprint = attempted.Fingerprint
-				manager.failedAttempts++
-				delay := 30 * time.Second
-				for index := 1; index < manager.failedAttempts && delay < 5*time.Minute; index++ {
-					delay *= 2
-				}
-				if delay > 5*time.Minute {
-					delay = 5 * time.Minute
-				}
-				semanticFailure := dcrouter.ClassifyError(err) == dcrouter.FailureCredentials || dcrouter.ClassifyError(err) == dcrouter.FailureAuthorization
-				manager.retryAt, manager.commitBlocked, manager.lastFailure = time.Now().Add(delay), commitFailed || semanticFailure, err
+				manager.recordReloadFailureLocked(attempted.Fingerprint, commitFailed, err)
 			}
 		} else {
 			manager.status.LastError = ""

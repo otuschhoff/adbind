@@ -30,11 +30,11 @@ func (handler *testHandler) HandleRequest(*protocol.WinbinddRequest) (*protocol.
 }
 
 func testSource(version *atomic.Uint32) Source {
-	return func(context.Context) (Snapshot, error) {
+	return snapshotTestSource(func() Snapshot {
 		var fingerprint [32]byte
 		binary.LittleEndian.PutUint32(fingerprint[:], version.Load())
-		return Snapshot{Config: &config.Config{ProtocolVersion: 33, Domain: config.DomainConfig{DNSDomain: "example.test"}, LDAP: config.LDAPConfig{UseTLS: true, BindDN: "synthetic", BindPassword: "synthetic"}}, Fingerprint: fingerprint}, nil
-	}
+		return Snapshot{Config: &config.Config{ProtocolVersion: 33, Domain: config.DomainConfig{DNSDomain: "example.test"}, LDAP: config.LDAPConfig{UseTLS: true, BindDN: "synthetic", BindPassword: "synthetic"}}, Fingerprint: fingerprint}
+	})
 }
 
 func TestBoundedCloseRetainsBlockedOwnerAndReportsCleanupError(t *testing.T) {

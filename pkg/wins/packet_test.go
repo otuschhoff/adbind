@@ -200,9 +200,9 @@ func TestNetBIOSAddressesAndNodeStatusSemantics(t *testing.T) {
 			t.Fatal("malformed NB result", malformedAddressErr)
 		}
 	}
-	var maximum []string
-	for index := range MaxAddresses + 1 {
-		maximum = append(maximum, netip.AddrFrom4([4]byte{192, 0, 2, byte(index + 1)}).String())
+	maximum := make([]string, MaxAddresses+1)
+	for index := range maximum {
+		maximum[index] = netip.AddrFrom4([4]byte{192, 0, 2, byte(index + 1)}).String()
 	}
 	if result, boundedAddressErr := addresses(addressData(maximum[:MaxAddresses]...)); boundedAddressErr != nil || len(result) != MaxAddresses {
 		t.Fatal("exact address bound", result, boundedAddressErr)

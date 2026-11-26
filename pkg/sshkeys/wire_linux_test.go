@@ -73,12 +73,12 @@ func TestSSHRealProtectedPagedSourcesWithoutIdentityCacheWrites(t *testing.T) {
 				case base == "":
 					return ldaptest.Search(packet, ldap.NewEntry("", map[string][]string{"schemaNamingContext": {"CN=Schema,CN=Configuration,DC=example,DC=test"}}))
 				case strings.HasPrefix(base, "CN=Schema,"):
-					p := userProfile
+					p := userProfile()
 					if hostRead.Load() {
-						p = hostProfile
+						p = hostProfile()
 					}
 					if strings.Contains(string(query.Children[6].Bytes()), "ldapPublicKey") {
-						p = auxiliary
+						p = auxiliaryProfile()
 					}
 					entries := []*ldap.Entry{ldap.NewEntry("CN="+p.Class+","+base, map[string][]string{
 						"objectClass": {"classSchema"}, "lDAPDisplayName": {p.Class}, "governsID": {p.ClassOID},
@@ -100,9 +100,9 @@ func TestSSHRealProtectedPagedSourcesWithoutIdentityCacheWrites(t *testing.T) {
 						return nil
 					}
 					if !strings.EqualFold(name, "objectClass") && !strings.EqualFold(name, "objectGUID") && !strings.EqualFold(name, "uSNChanged") && !strings.EqualFold(name, "cn") {
-						p := userProfile
+						p := userProfile()
 						if hostRead.Load() {
-							p = hostProfile
+							p = hostProfile()
 						}
 						if _, ok := p.Attributes[name]; !ok {
 							t.Errorf("nonpublic attribute requested: %s", name)

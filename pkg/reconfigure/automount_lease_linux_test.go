@@ -38,7 +38,7 @@ func TestAutomountLeaseFencesPublicationWithoutBlockingIdentity(t *testing.T) {
 			t.Errorf("close: %v", closeErr)
 		}
 	}()
-	source := func(context.Context) (Snapshot, error) { return snapshot, nil }
+	source := snapshotTestSource(func() Snapshot { return snapshot })
 	if reloadErr := manager.Reload(t.Context(), source, false); reloadErr != nil {
 		t.Fatal(reloadErr)
 	}

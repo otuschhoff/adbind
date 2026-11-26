@@ -39,11 +39,8 @@ func newWindowsCommand() *cobra.Command {
 		Use: "adbind", Short: "Windows Active Directory proxy service",
 		Version: version, SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if service {
-				native, err := windowsservice.IsService()
-				if err != nil || !native {
-					return errors.Join(errors.New("--service requires an SCM-launched process"), err)
-				}
+			if err := requireWindowsSCM(service); err != nil {
+				return err
 			}
 			installed := windowsservice.InstalledOptions{
 				Name: name, StateDirectory: stateDir, Generation: generation, VerifyCredentials: verifyCredentials,
@@ -70,15 +67,7 @@ func newWindowsCommand() *cobra.Command {
 				return runQualification(cmd.Context(), stateDir, cfg, cmd.OutOrStdout(), name, true)
 			}
 			installed.StateDirectory = stateDir
-			return withWindowsForeground(cmd.Context(), generation, func(ctx context.Context) error {
-				if platformCheck {
-					return runQualification(ctx, stateDir, cfg, cmd.OutOrStdout(), name, false)
-				}
-				source := windowsservice.ForegroundSource(configPath, func(candidate *config.Config) {
-					applyWindowsCommandDefaults(candidate, paths)
-				})
-				return windowsservice.RunProxyForeground(ctx, source, installed)
-			})
+			return runWindowsForegroundCommand(cmd, configPath, paths, cfg, installed, platformCheck)
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Absolute config path (default: ProgramData known folder/adbind/config.yaml)")
@@ -91,6 +80,36 @@ func newWindowsCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&acknowledgeRace, "acknowledge-auth-race-risk", false, "Acknowledge multi-DC password submissions when foreground auth racing is configured")
 	cmd.Flags().BoolVar(&acknowledgeCache, "acknowledge-password-cache-risk", false, "Acknowledge in-memory credential retention and bounded stale offline acceptance when configured")
 	return cmd
+}
+
+func requireWindowsSCM(service bool) error {
+	if !service {
+		return nil
+	}
+	native, err := windowsservice.IsService()
+	if err != nil || !native {
+		return errors.Join(errors.New("--service requires an SCM-launched process"), err)
+	}
+	return nil
+}
+
+func runWindowsForegroundCommand(
+	cmd *cobra.Command,
+	configPath string,
+	paths windowsplatform.Paths,
+	cfg *config.Config,
+	installed windowsservice.InstalledOptions,
+	platformCheck bool,
+) error {
+	return withWindowsForeground(cmd.Context(), installed.Generation, func(ctx context.Context) error {
+		if platformCheck {
+			return runQualification(ctx, installed.StateDirectory, cfg, cmd.OutOrStdout(), installed.Name, false)
+		}
+		source := windowsservice.ForegroundSource(configPath, func(candidate *config.Config) {
+			applyWindowsCommandDefaults(candidate, paths)
+		})
+		return windowsservice.RunProxyForeground(ctx, source, installed)
+	})
 }
 
 func managedWindowsServicePlan(configPath string, installed windowsservice.InstalledOptions) (windowsservice.Options, windowsservice.Factory, error) {

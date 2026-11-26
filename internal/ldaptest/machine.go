@@ -205,35 +205,8 @@ func (s *machineNegotiation) reply(m *Machine, request *ber.Packet) ([]byte, boo
 	}
 	switch s.step {
 	case 0:
-		var ap spnego.KRB5Token
-		if err := ap.Unmarshal(token); err != nil {
-			return nil, false, fmt.Errorf("decode synthetic AP request: %w", err)
-		}
-		if err := ap.APReq.Ticket.Decrypt(m.serviceKey); err != nil {
-			return nil, false, fmt.Errorf("decrypt synthetic service ticket: %w", err)
-		}
-		s.key = ap.APReq.Ticket.DecryptedEncPart.Key
-		if err := ap.APReq.DecryptAuthenticator(s.key); err != nil {
-			return nil, false, fmt.Errorf("decrypt synthetic authenticator: %w", err)
-		}
-		s.auth = ap.APReq.Authenticator
-		confidential := len(s.auth.Cksum.Checksum) >= 24 &&
-			binary.LittleEndian.Uint32(s.auth.Cksum.Checksum[20:24])&uint32(krbgss.ContextFlagConf) != 0
-		if confidential {
-			m.SealMachines.Add(1)
-		} else {
-			m.TLSMachines.Add(1)
-		}
-		subkey := types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{37}, 32)}
-		aprep, err := messages.NewAPRepFromAuthenticator(s.auth, s.key, subkey, 23)
-		if err != nil {
-			return nil, false, fmt.Errorf("build synthetic AP reply: %w", err)
-		}
-		s.key = subkey
-		encoded := spnego.NewKRB5TokenAPREP(aprep, false)
-		reply, err := encoded.Marshal()
-		s.step++
-		return saslMachineResult(request, 14, reply), false, err
+		reply, err := s.replyToAPRequest(m, request, token)
+		return reply, false, err
 	case 1:
 		offer := krbgss.WrapToken{Flags: 5, EC: 12, SndSeqNum: 23, Payload: []byte{7, 16, 0, 0}}
 		if err := offer.SetCheckSum(s.key, keyusage.GSSAPI_ACCEPTOR_SEAL); err != nil {
@@ -256,6 +229,38 @@ func (s *machineNegotiation) reply(m *Machine, request *ber.Packet) ([]byte, boo
 		return Result(request, ldap.ApplicationBindResponse, 0), sealed, nil
 	}
 	return nil, false, errors.New("unexpected synthetic machine bind continuation")
+}
+
+func (s *machineNegotiation) replyToAPRequest(m *Machine, request *ber.Packet, token []byte) ([]byte, error) {
+	var ap spnego.KRB5Token
+	if err := ap.Unmarshal(token); err != nil {
+		return nil, fmt.Errorf("decode synthetic AP request: %w", err)
+	}
+	if err := ap.APReq.Ticket.Decrypt(m.serviceKey); err != nil {
+		return nil, fmt.Errorf("decrypt synthetic service ticket: %w", err)
+	}
+	s.key = ap.APReq.Ticket.DecryptedEncPart.Key
+	if err := ap.APReq.DecryptAuthenticator(s.key); err != nil {
+		return nil, fmt.Errorf("decrypt synthetic authenticator: %w", err)
+	}
+	s.auth = ap.APReq.Authenticator
+	confidential := len(s.auth.Cksum.Checksum) >= 24 &&
+		binary.LittleEndian.Uint32(s.auth.Cksum.Checksum[20:24])&uint32(krbgss.ContextFlagConf) != 0
+	if confidential {
+		m.SealMachines.Add(1)
+	} else {
+		m.TLSMachines.Add(1)
+	}
+	subkey := types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{37}, 32)}
+	aprep, err := messages.NewAPRepFromAuthenticator(s.auth, s.key, subkey, 23)
+	if err != nil {
+		return nil, fmt.Errorf("build synthetic AP reply: %w", err)
+	}
+	s.key = subkey
+	encoded := spnego.NewKRB5TokenAPREP(aprep, false)
+	reply, err := encoded.Marshal()
+	s.step++
+	return saslMachineResult(request, 14, reply), err
 }
 
 func saslMachineResult(request *ber.Packet, code uint16, token []byte) []byte {

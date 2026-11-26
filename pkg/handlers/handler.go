@@ -391,22 +391,22 @@ func (b domainBackend) GetGroupByName(groupname string) (*ldapclient.GroupInfo, 
 }
 
 // Expose only reads, not the underlying client's authentication methods.
-type adBackend struct{ handlerBackend }
+type readBackend struct{ handlerBackend }
 
-func (h *Handler) backend() (handlerBackend, error) {
+func (h *Handler) backend() (readBackend, error) {
 	if h.queryErr != nil {
-		return nil, h.queryErr
+		return readBackend{}, h.queryErr
 	}
 	if h.domainObj != nil {
-		return newDomainBackend(h.domainObj), nil
+		return readBackend{newDomainBackend(h.domainObj)}, nil
 	}
 	if h.adClient != nil {
-		return adBackend{h.adClient}, nil
+		return readBackend{h.adClient}, nil
 	}
 	if h.ldapClient != nil {
-		return legacyBackend{Client: h.ldapClient}, nil
+		return readBackend{legacyBackend{Client: h.ldapClient}}, nil
 	}
-	return nil, fmt.Errorf("no backend initialized")
+	return readBackend{}, fmt.Errorf("no backend initialized")
 }
 
 type legacyBackend struct{ adldap.Client }

@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/ldap"
@@ -264,7 +265,7 @@ func TestMockADClient(t *testing.T) {
 
 	// Test not found
 	user, err = client.GetPwNam("nonexistent")
-	if err != ErrNotFound {
+	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("expected not-found error, got %v", err)
 	}
 	if user != nil {
