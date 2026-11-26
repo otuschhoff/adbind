@@ -209,9 +209,7 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 	if !filepath.IsAbs(inventory.ResultsDirectory) {
 		t.Fatal("external evidence/results directory must be absolute")
 	}
-	if mkdirErr := os.MkdirAll(inventory.ResultsDirectory, 0o755); mkdirErr != nil {
-		t.Fatal(mkdirErr)
-	}
+	createQualificationResults(t, inventory.ResultsDirectory)
 	outputRoot := openQualificationRoot(t, inventory.ResultsDirectory)
 	race := os.Getenv("ADBIND_SSSD_SUBID_RACE") == "1"
 	name, cgo, raceEnv := "sssd-subid.test", "0", "0"

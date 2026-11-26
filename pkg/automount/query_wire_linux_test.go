@@ -42,9 +42,9 @@ func TestAutofsProtectedWireCensusWithoutPublicationOrIdentityCache(t *testing.T
 				t.Fatal(err)
 			}
 			defer clear(body)
-			dir := t.TempDir()
-			if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-				t.Fatal(chmodErr)
+			dir := filepath.Join(t.TempDir(), "credentials")
+			if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+				t.Fatal(mkdirErr)
 			}
 			path := filepath.Join(dir, "machine.keytab")
 			if writeFileErr := os.WriteFile(path, body, 0o600); writeFileErr != nil {

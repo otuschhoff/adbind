@@ -180,7 +180,9 @@ func TestLinuxDaemonPublicationInheritedWriterBlocksExec(t *testing.T) {
 	if _, readFullErr := io.ReadFull(output, make([]byte, 1)); readFullErr != nil {
 		t.Fatalf("inherited writer readiness: %v", readFullErr)
 	}
-	if commandContextRunErr := exec.CommandContext(ctx, binary, "--version").Run(); !errors.Is(commandContextRunErr, syscall.ETXTBSY) {
+	blocked := exec.CommandContext(ctx, "./adbind", "--version")
+	blocked.Dir = root.Name()
+	if commandContextRunErr := blocked.Run(); !errors.Is(commandContextRunErr, syscall.ETXTBSY) {
 		t.Fatalf("exec with only a child's writable owner = %v, want ETXTBSY", commandContextRunErr)
 	}
 	err = input.Close()
@@ -194,7 +196,9 @@ func TestLinuxDaemonPublicationInheritedWriterBlocksExec(t *testing.T) {
 		t.Fatalf("release inherited writer: %v\n%s", err, diagnostics.Bytes())
 	}
 	// A read-only descriptor remains open; only writable ownership blocks exec.
-	if output, err := exec.CommandContext(ctx, binary, "--version").CombinedOutput(); err != nil {
+	released := exec.CommandContext(ctx, "./adbind", "--version")
+	released.Dir = root.Name()
+	if output, err := released.CombinedOutput(); err != nil {
 		t.Fatalf("exec after writable owner closed: %v\n%s", err, output)
 	}
 }

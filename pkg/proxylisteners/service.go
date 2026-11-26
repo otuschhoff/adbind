@@ -48,7 +48,10 @@ func (s *Service) Snapshot() listeners.Health { return s.supervisor.Snapshot() }
 func (s *Service) Wait() error {
 	err := s.supervisor.Wait()
 	s.releaseAfterWait(err)
-	return err
+	if err != nil {
+		return fmt.Errorf("wait for proxy listeners: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) releaseAfterWait(drainErr error) {
@@ -65,11 +68,11 @@ func (s *Service) Close() error {
 	if s.backend != nil {
 		s.backend.Close()
 	}
-	err := s.supervisor.Close()
-	if err == nil {
-		s.once.Do(s.unregister)
+	if err := s.supervisor.Close(); err != nil {
+		return fmt.Errorf("close proxy listeners: %w", err)
 	}
-	return err
+	s.once.Do(s.unregister)
+	return nil
 }
 
 // Start explicitly opts into independent DNS/Kerberos/LDAP ownership. Callers must
@@ -113,7 +116,7 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 	supervisor, err := listeners.Start(ctx, endpoints, proxyBinder(cfg.ServiceLimits, forwarders, ldapServer), opts)
 	if err != nil {
 		unregister()
-		return nil, err
+		return nil, fmt.Errorf("start proxy listener supervisor: %w", err)
 	}
 	service := &Service{supervisor: supervisor, unregister: unregister, backend: backend, metrics: forwarders.LDAPMetrics}
 	owned = true

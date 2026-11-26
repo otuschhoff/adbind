@@ -34,5 +34,8 @@ func AuthorizeQueryPeer(ctx context.Context, policy queryaccess.Policy) error {
 	if !ok || peer.PID <= 0 {
 		return fmt.Errorf("query caller has no verified kernel identity: %w", fs.ErrPermission)
 	}
-	return policy.AuthorizeUID(peer.UID)
+	if err := policy.AuthorizeUID(peer.UID); err != nil {
+		return fmt.Errorf("authorize verified query peer: %w", err)
+	}
+	return nil
 }

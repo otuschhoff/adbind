@@ -143,7 +143,8 @@ func TestProductionQueryWorkflowCommands(t *testing.T) {
 		if step.ID != "fixtures" && step.ID != "qualify" {
 			continue
 		}
-		command := exec.Command("bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.Run)
+		command := exec.Command("bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-s")
+		command.Stdin = strings.NewReader(step.Run)
 		command.Dir = filepath.Join("..", "..")
 		command.Stdout, command.Stderr = os.Stdout, os.Stderr
 		if err := command.Run(); err != nil {
@@ -165,7 +166,8 @@ func TestQueryWorkflowRefusesMissingInventories(t *testing.T) {
 			continue
 		}
 		for _, name := range []string{"ADBIND_NSLCD_CLIENT_INVENTORY", "ADBIND_USERDB_CLIENT_INVENTORY"} {
-			command := exec.Command("bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.Run)
+			command := exec.Command("bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-s")
+			command.Stdin = strings.NewReader(step.Run)
 			command.Dir = filepath.Join("..", "..")
 			command.Env = append(os.Environ(),
 				"ADBIND_NSLCD_CLIENT_INVENTORY="+t.TempDir(),

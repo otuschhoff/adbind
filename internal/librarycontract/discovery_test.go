@@ -75,7 +75,7 @@ func TestSDKIndependentDiscoveryConsumer(t *testing.T) {
 	if err := os.Mkdir(readonly, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, native)
+	cmd := exec.CommandContext(ctx, "../consumer-native.exe")
 	cmd.Dir = readonly
 	cmd.Env = libraryEnvironment(map[string]string{"HOME": readonly, "TMPDIR": readonly, "GOWORK": "off"})
 	output, err := cmd.CombinedOutput()

@@ -220,15 +220,15 @@ func TestLinuxShippedCacheCorrectness(t *testing.T) {
 			t.Fatal("failed/partial result was cached")
 		}
 	}
-	bypass := "cn=CacheBypass,dc=example,dc=test"
+	const uncachedDN = "cn=CacheBypass,dc=example,dc=test"
 	for range 2 {
-		search(cacheExecutableQuery(bypass, "(objectClass=*)", "whenChanged"))
-		page := cacheExecutableQuery(bypass, "(objectClass=*)", "cn")
+		search(cacheExecutableQuery(uncachedDN, "(objectClass=*)", "whenChanged"))
+		page := cacheExecutableQuery(uncachedDN, "(objectClass=*)", "cn")
 		page.Controls = []ldap.Control{ldap.NewControlPaging(1)}
 		search(page)
 	}
-	if peer.calls(bypass) != 4 {
-		t.Fatal("volatile/paged result was replayed", peer.calls(bypass))
+	if peer.calls(uncachedDN) != 4 {
+		t.Fatal("volatile/paged result was replayed", peer.calls(uncachedDN))
 	}
 	userDN := "cn=CacheUser,dc=example,dc=test"
 	query = cacheExecutableQuery(userDN, "(objectClass=*)", "cn")

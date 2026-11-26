@@ -49,6 +49,7 @@ func TestLinuxLiveDirectoryReadOnly(t *testing.T) {
 	for _, protection := range []string{"tls", "gss_seal"} {
 		t.Run(protection, func(t *testing.T) {
 			root := privateFixtureDirectory(t)
+			configRoot := openLinuxFixtureRoot(t, root)
 			f := &linuxDirectoryFixture{
 				path: filepath.Join(root, "config.yaml"), state: filepath.Join(root, "state"),
 				url:     fmt.Sprintf("ldap://127.0.0.1:%d", availableLoopbackFixturePort(t)),
@@ -71,7 +72,7 @@ func TestLinuxLiveDirectoryReadOnly(t *testing.T) {
 				"ldap_proxy: {machine_protection: %s, allowed_attributes: [objectClass, distinguishedName, objectSid, objectGUID, sAMAccountName]}\n"+
 				"service_limits: {shutdown_timeout: 2s, request_timeout: 5s, io_timeout: 5s}\n",
 				domain, keyPath, principal, dc, dc, caOption, port, protection)
-			if writeFileErr := os.WriteFile(f.path, []byte(body), 0o600); writeFileErr != nil {
+			if writeFileErr := configRoot.WriteFile("config.yaml", []byte(body), 0o600); writeFileErr != nil {
 				t.Fatal(writeFileErr)
 			}
 			f.process = launchLinuxProcess(t, binary, []string{

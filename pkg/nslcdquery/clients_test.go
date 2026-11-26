@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
+	_ "embed"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -37,12 +38,14 @@ const nslcdClientReceipt = "../protocol/testdata/query_profiles/nslcd_clients.js
 
 var nslcdClientFiles = map[string]string{
 	"nsswitch.conf": "passwd: ldap [UNAVAIL=return] files\ngroup: ldap [UNAVAIL=return] files\nservices: ldap [UNAVAIL=return] files\nhosts: ldap [UNAVAIL=return] files\nnetworks: ldap [UNAVAIL=return] files\nnetgroup: ldap [UNAVAIL=return]\nshadow: files\n",
-	"passwd":        "lq-files:x:900001:900001:Local files fallback:/nonexistent:/bin/false\nalice:x:900002:900002:Wrong fallback trap:/nonexistent:/bin/false\n",
 	"group":         "lq-files:x:900001:\nextra:x:900002:wrong-fallback-trap\n",
 	"services":      "lq-files-service 49001/tcp\nlq-service 49002/tcp lq-service-alias\n",
 	"hosts":         "203.0.113.201 lq-files-host\n203.0.113.202 lq-host lq-host-alias\n",
 	"networks":      "lq-files-network 203.0.113.0\nlq-network 203.0.114.0 lq-net-alias\n",
 }
+
+//go:embed testdata/client-passwd
+var nslcdPasswdFixture []byte
 
 type nslcdClientTuple struct {
 	ID            string `json:"id"`
@@ -248,6 +251,9 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
+	if writeErr := outputRoot.WriteFile("fixture-passwd", nslcdPasswdFixture, 0o644); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	for name, contents := range nslcdClientFiles {
 		if writeErr := outputRoot.WriteFile("fixture-"+name, []byte(contents), 0o644); writeErr != nil {
 			t.Fatal(writeErr)
@@ -711,7 +717,25 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 	defer func() { cancel(); _ = listener.Close(); <-done; wg.Wait() }()
 	run := func(t *testing.T, uid uint32, mode string) {
 		t.Helper()
-		command := exec.CommandContext(ctx, "/work/client", mode)
+		var command *exec.Cmd
+		switch mode {
+		case "alternate-primary":
+			command = exec.CommandContext(ctx, "/work/client", "alternate-primary")
+		case "full":
+			command = exec.CommandContext(ctx, "/work/client", "full")
+		case "failure":
+			command = exec.CommandContext(ctx, "/work/client", "failure")
+		case "missing-final-failure":
+			command = exec.CommandContext(ctx, "/work/client", "missing-final-failure")
+		case "enum-checkpoint-failure":
+			command = exec.CommandContext(ctx, "/work/client", "enum-checkpoint-failure")
+		case "empty-enum":
+			command = exec.CommandContext(ctx, "/work/client", "empty-enum")
+		case "optional-failure":
+			command = exec.CommandContext(ctx, "/work/client", "optional-failure")
+		default:
+			t.Fatalf("unknown nslcd oracle mode %q", mode)
+		}
 		command.Env = append(os.Environ(), "ADBIND_NSLCD_EXPECT_LIBC="+tuple.Libc)
 		if uid != 0 {
 			command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}

@@ -252,12 +252,20 @@ func TestStockWINSClientMatrix(t *testing.T) {
 		results, cgo = filepath.Join(results, "race"), "1"
 		args = append(args, "-race")
 	}
-	if mkdirErr := os.MkdirAll(results, 0o755); mkdirErr != nil {
-		t.Fatal(mkdirErr)
-	}
-	outputRoot, err := os.OpenRoot(results)
+	container, err := os.OpenRoot("/")
 	if err != nil {
 		t.Fatal(err)
+	}
+	resultPath := strings.TrimPrefix(filepath.Clean(results), "/")
+	if mkdirErr := container.MkdirAll(resultPath, 0o755); mkdirErr != nil {
+		t.Fatal(errors.Join(mkdirErr, container.Close()))
+	}
+	outputRoot, openErr := container.OpenRoot(resultPath)
+	if rootErr := errors.Join(openErr, container.Close()); rootErr != nil {
+		if outputRoot != nil {
+			rootErr = errors.Join(rootErr, outputRoot.Close())
+		}
+		t.Fatal(rootErr)
 	}
 	t.Cleanup(func() {
 		if closeErr := outputRoot.Close(); closeErr != nil {
@@ -533,12 +541,18 @@ func TestStockWINSClientContainer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, cli := range []struct{ arg, input, text string }{
-		{"--WINS-by-name", "MiXeD", successName + "\n"},
-		{"--WINS-by-ip", "192.0.2.1", successIP + "\n"},
-		{"--WINS-by-ip", "192.0.2.2", "192.0.2.2\n\n"},
+	if tuple.WBInfo.Path != "/usr/bin/wbinfo" {
+		t.Fatal("WINS oracle requires the pinned /usr/bin/wbinfo")
+	}
+	for _, cli := range []struct {
+		command *exec.Cmd
+		text    string
+	}{
+		{exec.CommandContext(t.Context(), "/usr/bin/wbinfo", "--WINS-by-name", "MiXeD"), successName + "\n"},
+		{exec.CommandContext(t.Context(), "/usr/bin/wbinfo", "--WINS-by-ip", "192.0.2.1"), successIP + "\n"},
+		{exec.CommandContext(t.Context(), "/usr/bin/wbinfo", "--WINS-by-ip", "192.0.2.2"), "192.0.2.2\n\n"},
 	} {
-		output, err := exec.CommandContext(t.Context(), tuple.WBInfo.Path, cli.arg, cli.input).CombinedOutput()
+		output, err := cli.command.CombinedOutput()
 		if err != nil || string(output) != cli.text {
 			t.Fatalf("original wbinfo exact double-LF output: %v got=%q want=%q", err, output, cli.text)
 		}

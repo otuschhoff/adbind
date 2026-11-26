@@ -5,7 +5,6 @@ package sssdifp
 import (
 	"bytes"
 	"context"
-	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -140,6 +139,11 @@ func TestInfoPipeSourceReceipt(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
+	// Git object IDs are provenance metadata; SHA-256 independently checks the bytes.
+	gitWork, absErr := filepath.Abs(t.TempDir())
+	if absErr != nil {
+		t.Fatal(absErr)
+	}
 	for _, source := range receipt.Sources {
 		files := map[string]bool{}
 		for _, file := range source.Files {
@@ -149,8 +153,20 @@ func TestInfoPipeSourceReceipt(t *testing.T) {
 				t.Fatal(readErr)
 			}
 			sha := sha256.Sum256(data)
-			blob := sha1.Sum(append(fmt.Appendf(nil, "blob %d\x00", len(data)), data...))
-			if file.SHA256 != hex.EncodeToString(sha[:]) || file.GitBlobSHA1 != hex.EncodeToString(blob[:]) ||
+			git := exec.CommandContext(t.Context(), "git", "hash-object", "--no-filters", "--stdin")
+			git.Dir = gitWork
+			git.Env = []string{
+				"GIT_CEILING_DIRECTORIES=" + filepath.Dir(gitWork),
+				"GIT_DEFAULT_HASH=sha1",
+				"GIT_CONFIG_NOSYSTEM=1",
+				"GIT_CONFIG_GLOBAL=/dev/null",
+			}
+			git.Stdin = bytes.NewReader(data)
+			blob, hashErr := git.Output()
+			if hashErr != nil {
+				t.Fatalf("read Git blob ID for %s: %v", path, hashErr)
+			}
+			if file.SHA256 != hex.EncodeToString(sha[:]) || file.GitBlobSHA1+"\n" != string(blob) ||
 				file.URL != "https://raw.githubusercontent.com/SSSD/sssd/"+source.Commit+"/"+file.Path || files[file.Path] {
 				t.Fatal("original source bytes/provenance mismatch", path)
 			}
@@ -400,11 +416,11 @@ func ifpStartBus(t *testing.T, dir string) {
 	path := filepath.Join(dir, "b")
 	config := `<busconfig><type>system</type><listen>unix:path=` + path + `</listen><auth>EXTERNAL</auth>` +
 		`<policy context="default"><allow user="*"/><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>`
-	configPath := filepath.Join(dir, "bus.conf")
 	if err := busRoot.WriteFile("bus.conf", []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("dbus-daemon", "--nofork", "--nopidfile", "--config-file="+configPath)
+	cmd := exec.Command("dbus-daemon", "--nofork", "--nopidfile", "--config-file=bus.conf")
+	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {

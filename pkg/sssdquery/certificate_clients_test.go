@@ -253,9 +253,7 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 		results, cgo = filepath.Join(results, "race"), "1"
 		args = append(args, "-race")
 	}
-	if mkdirErr := os.MkdirAll(results, 0o755); mkdirErr != nil {
-		t.Fatal(mkdirErr)
-	}
+	createQualificationResults(t, results)
 	outputRoot := openQualificationRoot(t, results)
 	binaryPath := filepath.Join(results, "sssd-certificate.test")
 	args = append(args, "-o", binaryPath, ".")

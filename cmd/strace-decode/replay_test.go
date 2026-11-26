@@ -706,7 +706,10 @@ func TestReplayRedactionPreservesAllowedVariations(t *testing.T) {
 		}
 		path := writeReplayTrace(t, argument, raw, reference)
 		peerDone := make(chan error, 1)
-		dial := func(context.Context, string, string) (net.Conn, error) {
+		dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			client, server := net.Pipe()
 			go func() {
 				defer func() {

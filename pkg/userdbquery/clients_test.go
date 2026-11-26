@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha1"
 	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/hex"
@@ -251,12 +250,29 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 	}
 	var sources userdbSourceReceipt
 	userdbClientReadJSON(t, "../protocol/testdata/query_profiles/userdb_sources.json", &sources)
+	gitWork, err := filepath.Abs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, source := range sources.Sources {
 		for _, file := range source.Files {
 			sourcePath := filepath.Join(inventory.EvidenceDirectory, "source-"+source.Version, file.Path)
 			data := userdbClientHash(t, sourcePath, file.SHA256, 0)
-			blob := sha1.Sum(append(fmt.Appendf(nil, "blob %d\x00", len(data)), data...))
-			if hex.EncodeToString(blob[:]) != file.GitBlobSHA1 {
+			// Compare Git's object ID only after the independent SHA-256 check.
+			git := exec.CommandContext(t.Context(), "git", "hash-object", "--no-filters", "--stdin")
+			git.Dir = gitWork
+			git.Env = []string{
+				"GIT_CEILING_DIRECTORIES=" + filepath.Dir(gitWork),
+				"GIT_DEFAULT_HASH=sha1",
+				"GIT_CONFIG_NOSYSTEM=1",
+				"GIT_CONFIG_GLOBAL=/dev/null",
+			}
+			git.Stdin = bytes.NewReader(data)
+			blob, hashErr := git.Output()
+			if hashErr != nil {
+				t.Fatalf("read Git blob ID for %s: %v", file.Path, hashErr)
+			}
+			if string(blob) != file.GitBlobSHA1+"\n" {
 				t.Fatal("upstream git-tree/blob receipt mismatch", file.Path)
 			}
 		}
