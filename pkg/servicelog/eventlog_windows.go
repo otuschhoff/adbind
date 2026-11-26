@@ -209,22 +209,28 @@ func nextError(ctx context.Context, err error, wait bool) error {
 }
 
 func (api eventAPI) renderXML(handle uintptr, flags uintptr, limit uint32) ([]byte, error) {
-	var used, count uint32
-	ok, _, err := api.render.Call(0, handle, flags, 0, 0,
-		uintptr(unsafe.Pointer(&used)), uintptr(unsafe.Pointer(&count)))
-	if ok == 0 && !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
-		return nil, nativeError("EvtRender size", err)
+	used, err := api.renderXMLBuffer("EvtRender size", handle, flags, nil, 0)
+	if err != nil && !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+		return nil, err
 	}
 	if used == 0 || used > limit || used%2 != 0 {
 		return nil, fmt.Errorf("%w: Event Log XML exceeds render cap", ErrLimit)
 	}
 	buffer := make([]uint16, used/2)
-	ok, _, err = api.render.Call(0, handle, flags, uintptr(used),
-		uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&used)), uintptr(unsafe.Pointer(&count)))
-	if ok == 0 {
-		return nil, nativeError("EvtRender", err)
+	if _, err := api.renderXMLBuffer("EvtRender", handle, flags, &buffer[0], used); err != nil {
+		return nil, err
 	}
 	return []byte(windows.UTF16ToString(buffer)), nil
+}
+
+func (api eventAPI) renderXMLBuffer(operation string, handle, flags uintptr, buffer *uint16, size uint32) (uint32, error) {
+	var used, count uint32
+	ok, _, err := api.render.Call(0, handle, flags, uintptr(size),
+		uintptr(unsafe.Pointer(buffer)), uintptr(unsafe.Pointer(&used)), uintptr(unsafe.Pointer(&count)))
+	if ok == 0 {
+		return used, nativeError(operation, err)
+	}
+	return used, nil
 }
 
 func (api eventAPI) renderEvent(handle uintptr, expectedSource string) (logging.Event, error) {

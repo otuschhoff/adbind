@@ -182,11 +182,7 @@ func TestPublisherIndependentProcessLock(t *testing.T) {
 		return
 	}
 	p, paths, _ := publisherFixture(t, false)
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(t.Context(), binary, "-test.run=^TestPublisherIndependentProcessLock$", "-test.count=1")
+	cmd := exec.CommandContext(t.Context(), "/proc/self/exe", "-test.run=^TestPublisherIndependentProcessLock$", "-test.count=1")
 	cmd.Env = append(os.Environ(), "ADBIND_TEST_AUTOMOUNT_LOCK_ROOT="+paths.root)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("cross-process contention failed: %s %v", output, err)

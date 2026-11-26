@@ -33,9 +33,8 @@ func testSDKDNSConsumer(t *testing.T, name, owner, success string) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	run := func(platform string, arguments ...string) []byte {
+	run := func(platform string, command *exec.Cmd) []byte {
 		t.Helper()
-		command := exec.CommandContext(ctx, "go", arguments...)
 		command.Dir = consumer
 		command.Env = libraryEnvironment(map[string]string{
 			"GOWORK": "off", "GOTOOLCHAIN": "local",
@@ -43,14 +42,15 @@ func testSDKDNSConsumer(t *testing.T, name, owner, success string) {
 		})
 		output, err := command.CombinedOutput()
 		if err != nil {
-			t.Fatalf("independent DNS %s %v: %v\n%s", platform, arguments, err, output)
+			t.Fatalf("independent DNS %s %v: %v\n%s", platform, command.Args, err, output)
 		}
 		return output
 	}
-	run(runtime.GOOS, "mod", "edit", "-replace="+sdkModule+"="+filepath.ToSlash(sdk))
-	run(runtime.GOOS, "mod", "tidy")
+	run(runtime.GOOS, exec.CommandContext(ctx, "go", "mod", "edit", "-replace="+sdkModule+"=../sdk"))
+	run(runtime.GOOS, exec.CommandContext(ctx, "go", "mod", "tidy"))
 	for _, platform := range []string{"linux", "windows"} {
-		packages, err := readPackageStream(run(platform, "list", "-mod=readonly", "-deps", "-test", "-json", "./..."))
+		list := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-deps", "-test", "-json", "./...")
+		packages, err := readPackageStream(run(platform, list))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +67,12 @@ func testSDKDNSConsumer(t *testing.T, name, owner, success string) {
 		if !found {
 			t.Fatal("consumer did not import the DNS core")
 		}
-		run(platform, "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, platform+".exe"), ".")
+		switch platform {
+		case "linux":
+			run(platform, exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../linux.exe", "."))
+		case "windows":
+			run(platform, exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../windows.exe", "."))
+		}
 		t.Logf("%s %s DNS compiled closure: %d package nodes", platform, name, len(packages))
 	}
 	readonly := filepath.Join(directory, "readonly")

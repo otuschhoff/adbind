@@ -144,9 +144,8 @@ func TestSDKIndependentModuleAndPlatformGraphs(t *testing.T) {
 	directory := filepath.Join(libraryRoot(t), "ad")
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	run := func(platform string, args ...string) []byte {
+	run := func(platform string, cmd *exec.Cmd) []byte {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, "go", args...)
 		cmd.Dir = directory
 		cmd.Env = libraryEnvironment(map[string]string{
 			"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off",
@@ -154,7 +153,7 @@ func TestSDKIndependentModuleAndPlatformGraphs(t *testing.T) {
 		})
 		output, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("independent SDK %s %v failed: %v\n%s", platform, args, err, output)
+			t.Fatalf("independent SDK %s %v failed: %v\n%s", platform, cmd.Args, err, output)
 		}
 		return output
 	}
@@ -165,7 +164,7 @@ func TestSDKIndependentModuleAndPlatformGraphs(t *testing.T) {
 		Require   []struct{ Path, Version string }
 		Replace   []json.RawMessage
 	}
-	if err := json.Unmarshal(run("linux", "mod", "edit", "-json"), &manifest); err != nil {
+	if err := json.Unmarshal(run("linux", exec.CommandContext(ctx, "go", "mod", "edit", "-json")), &manifest); err != nil {
 		t.Fatal(err)
 	}
 	if manifest.Module.Path != sdkModule || manifest.Go != "1.26.0" || manifest.Toolchain != "go1.26.11" || len(manifest.Replace) != 0 {
@@ -180,7 +179,8 @@ func TestSDKIndependentModuleAndPlatformGraphs(t *testing.T) {
 		}
 	}
 	for _, platform := range []string{"linux", "windows"} {
-		packages, err := readPackageStream(run(platform, "list", "-mod=readonly", "-deps", "-test", "-json", "./..."))
+		list := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-deps", "-test", "-json", "./...")
+		packages, err := readPackageStream(run(platform, list))
 		if err != nil {
 			t.Fatal(err)
 		}

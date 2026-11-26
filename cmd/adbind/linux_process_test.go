@@ -87,11 +87,7 @@ func launchLinuxProcessAs(t testing.TB, binary string, args []string, activation
 		}
 	}
 	if activation != nil {
-		executable, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd = exec.Command(executable, "-test.run=^TestLinuxActivationExecHelper$")
+		cmd = exec.Command("/proc/self/exe", "-test.run=^TestLinuxActivationExecHelper$")
 		body, err := json.Marshal(append([]string{binary}, args...))
 		if err != nil {
 			t.Fatal(err)

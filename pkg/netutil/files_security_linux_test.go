@@ -8,17 +8,33 @@ import (
 	"testing"
 )
 
-func TestControlledInputsRequireOwnedRealPaths(t *testing.T) {
-	root := t.TempDir()
-	if err := os.Chmod(root, 0o700); err != nil {
+func privateInputTestDir(t *testing.T) *os.Root {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "private")
+	if err := os.Mkdir(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(root, "configuration")
-	if err := os.WriteFile(path, []byte("bounded fixture"), 0o600); err != nil {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := dir.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
+func TestControlledInputsRequireOwnedRealPaths(t *testing.T) {
+	dir := privateInputTestDir(t)
+	const name = "configuration"
+	path := filepath.Join(dir.Name(), name)
+	if err := dir.WriteFile(name, []byte("bounded fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, mode := range []os.FileMode{0o600, 0o600} {
-		if err := os.Chmod(path, mode); err != nil {
+		if err := dir.Chmod(name, mode); err != nil {
 			t.Fatal(err)
 		}
 		body, err := ReadControlledFile(path, 1024)
@@ -26,7 +42,7 @@ func TestControlledInputsRequireOwnedRealPaths(t *testing.T) {
 			t.Fatal("owned config input rejected", mode, err)
 		}
 	}
-	if err := os.Chmod(path, 0o644); err != nil {
+	if err := dir.Chmod(name, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadControlledFile(path, 1024); err == nil {
@@ -35,21 +51,21 @@ func TestControlledInputsRequireOwnedRealPaths(t *testing.T) {
 	if _, err := ReadTrustedFile(path, 1024); err != nil {
 		t.Fatal("public trust input rejected", err)
 	}
-	link := filepath.Join(root, "redirect")
+	link := filepath.Join(dir.Name(), "redirect")
 	if err := os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadTrustedFile(link, 1024); err == nil {
 		t.Fatal("symlink input accepted")
 	}
-	directoryLink := filepath.Join(root, "directory-link")
-	if err := os.Symlink(root, directoryLink); err != nil {
+	directoryLink := filepath.Join(dir.Name(), "directory-link")
+	if err := os.Symlink(dir.Name(), directoryLink); err != nil {
 		t.Fatal(err)
 	}
 	if err := ValidateOwnedParents(filepath.Join(directoryLink, "configuration")); err == nil {
 		t.Fatal("redirected directory accepted")
 	}
-	hardLink := filepath.Join(root, "hard-link")
+	hardLink := filepath.Join(dir.Name(), "hard-link")
 	if err := os.Link(path, hardLink); err != nil {
 		t.Fatal(err)
 	}
@@ -59,18 +75,15 @@ func TestControlledInputsRequireOwnedRealPaths(t *testing.T) {
 }
 
 func TestOwnedParentsRejectWritableDirectories(t *testing.T) {
-	root := t.TempDir()
-	if err := os.Chmod(root, 0o700); err != nil {
+	dir := privateInputTestDir(t)
+	const name = "unsafe"
+	if err := dir.Mkdir(name, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	directory := filepath.Join(root, "unsafe")
-	if err := os.Mkdir(directory, 0o777); err != nil {
+	if err := dir.Chmod(name, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(directory, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidateOwnedParents(filepath.Join(directory, "input")); err == nil {
+	if err := ValidateOwnedParents(filepath.Join(dir.Name(), name, "input")); err == nil {
 		t.Fatal("writable ancestor accepted")
 	}
 }

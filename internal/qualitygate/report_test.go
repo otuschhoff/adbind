@@ -293,11 +293,12 @@ if [ "$REPORT_CASE" = findings ]; then echo '489 issues (nilaway)'; fi
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "make", "--no-print-directory", "lint-report",
-				"TOOLS_DIR="+filepath.Join(root, "tools"),
-				"GO=env -u GOROOT GOTOOLCHAIN=local "+goBinary,
+				"TOOLS_DIR=$(REPORT_FIXTURE_DIR)/tools",
+				`GO=env -u GOROOT GOTOOLCHAIN=local "$$REPORT_FIXTURE_GO"`,
 				"GOLANGCI_REPORT_VERSION=pinned-fixture", "LINT_REPORT_GOOS=windows")
 			cmd.Dir = root
-			cmd.Env = append(os.Environ(), "GOPROXY=off", "REPORT_CASE="+test.name, "REPORT_FIXTURE_DIR="+root)
+			cmd.Env = append(os.Environ(), "GOPROXY=off", "REPORT_CASE="+test.name,
+				"REPORT_FIXTURE_DIR="+root, "REPORT_FIXTURE_GO="+goBinary)
 			output, err := cmd.CombinedOutput()
 			if test.diagnostic != "" {
 				if err == nil || !strings.Contains(string(output), test.diagnostic) {

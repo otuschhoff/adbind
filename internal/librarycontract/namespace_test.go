@@ -58,16 +58,22 @@ func TestSDKPublicNamespaceLayoutAndRetiredImports(t *testing.T) {
 			t.Fatalf("%s: incomplete public package layout: %v", platform, found)
 		}
 	}
-	for _, retired := range []string{"client", "dns/ad", "ldapclient", "discovery/dnsad"} {
-		if _, err := os.Stat(filepath.Join(directory, filepath.FromSlash(retired))); !os.IsNotExist(err) {
-			t.Fatal("retired package directory retained", retired, err)
+	for _, command := range []*exec.Cmd{
+		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/client"),
+		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/dns/ad"),
+		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/ldapclient"),
+		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/discovery/dnsad"),
+	} {
+		importPath := command.Args[len(command.Args)-1]
+		leaf := strings.TrimPrefix(importPath, sdkModule+"/")
+		if _, err := os.Stat(filepath.Join(directory, filepath.FromSlash(leaf))); !os.IsNotExist(err) {
+			t.Fatal("retired package directory retained", leaf, err)
 		}
-		command := exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/"+retired)
 		command.Dir = directory
 		command.Env = libraryEnvironment(map[string]string{"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off"})
 		body, err := command.CombinedOutput()
-		if err == nil || !strings.Contains(string(body), sdkModule+"/"+retired) {
-			t.Fatalf("retired import %s did not fail explicitly: %v\n%s", retired, err, body)
+		if err == nil || !strings.Contains(string(body), importPath) {
+			t.Fatalf("retired import %s did not fail explicitly: %v\n%s", importPath, err, body)
 		}
 	}
 }

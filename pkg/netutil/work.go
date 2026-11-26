@@ -184,7 +184,7 @@ func (work *Work) Wait() error {
 }
 
 // WaitContext calls [Work.Stop], then waits for the tracker to drain or ctx
-// to end, returning ctx.Err if the wait is interrupted. A nil ctx returns an
+// to end, wrapping ctx.Err if the wait is interrupted. A nil ctx returns an
 // error without stopping work.
 func (work *Work) WaitContext(ctx context.Context) error {
 	if ctx == nil {
@@ -195,7 +195,7 @@ func (work *Work) WaitContext(ctx context.Context) error {
 	case <-work.done:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("wait for work shutdown: %w", ctx.Err())
 	}
 }
 

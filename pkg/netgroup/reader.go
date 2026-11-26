@@ -3,6 +3,7 @@ package netgroup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -47,8 +48,8 @@ func Read(ctx context.Context, session Session, baseDN, name string) ([]Triple, 
 		definitions[i] = records[i].Definition
 	}
 	result, err := Resolve(definitions, name)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("complete netgroup projection: %w", ctxErr)
 	}
 	if !session.Current() || !session.IsMachine() || session.DC() != dc || session.Identity() != identity {
 		return nil, sourceError(errors.New("netgroup source retired during projection"))
@@ -62,7 +63,7 @@ func parseEntries(entries []*ldap.Entry, base *ldap.DN, profile directoryquery.P
 	for _, entry := range entries {
 		id, err := directoryquery.ValidateEntry(entry, base, profile)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("validate netgroup source identity: %w", err)
 		}
 		if dns[id.DN] || guids[id.GUID] {
 			return nil, invalid("duplicate netgroup source identity")
@@ -70,7 +71,7 @@ func parseEntries(entries []*ldap.Entry, base *ldap.DN, profile directoryquery.P
 		dns[id.DN], guids[id.GUID] = true, true
 		name, err := ldapattr.SingleAttribute(entry, "cn")
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read netgroup name: %w", err)
 		}
 		record := sourceEntry{Definition: Definition{Name: name}, DN: id.DN, GUID: id.GUID, USN: id.USN}
 		for _, value := range entry.GetEqualFoldAttributeValues("nisNetgroupTriple") {

@@ -40,10 +40,10 @@ type Store struct {
 	revision   atomic.Uint64
 }
 
-var (
-	globalMu    sync.RWMutex
-	globalStore *Store
-)
+var processCache struct {
+	mu    sync.RWMutex
+	store *Store
+}
 
 // InitializeGlobal opens and publishes the process-wide store, using DefaultBadgerDir
 // if dir is empty. If already initialized, it returns the existing store regardless of dir.
@@ -52,37 +52,37 @@ func InitializeGlobal(dir string) (*Store, error) {
 		dir = DefaultBadgerDir
 	}
 
-	globalMu.Lock()
-	defer globalMu.Unlock()
+	processCache.mu.Lock()
+	defer processCache.mu.Unlock()
 
-	if globalStore != nil {
-		return globalStore, nil
+	if processCache.store != nil {
+		return processCache.store, nil
 	}
 
 	store, err := Open(dir)
 	if err != nil {
 		return nil, err
 	}
-	globalStore = store
+	processCache.store = store
 	return store, nil
 }
 
 // Global returns the process-wide store, or nil if none is configured.
 func Global() *Store {
-	globalMu.RLock()
-	defer globalMu.RUnlock()
-	return globalStore
+	processCache.mu.RLock()
+	defer processCache.mu.RUnlock()
+	return processCache.store
 }
 
 // CloseGlobal closes and clears the process-wide store. It returns nil if none is configured.
 func CloseGlobal() error {
-	globalMu.Lock()
-	defer globalMu.Unlock()
-	if globalStore == nil {
+	processCache.mu.Lock()
+	defer processCache.mu.Unlock()
+	if processCache.store == nil {
 		return nil
 	}
-	err := globalStore.Close()
-	globalStore = nil
+	err := processCache.store.Close()
+	processCache.store = nil
 	return err
 }
 

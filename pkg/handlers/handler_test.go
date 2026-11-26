@@ -1301,7 +1301,7 @@ func TestHandleSidToUidCmd25CompatIncludesSambaTail(t *testing.T) {
 	req.ExtraData = []byte("S-1-5-21-749-139-949-7507\n\x00")
 	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
-	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	var resp protocol.WinbinddResponse
 	copy(resp.Data[3992:4000], sidToUIDCompatDataTail)
 
 	if got := string(resp.Data[3992:4000]); got != sidToUIDCompatDataTail {

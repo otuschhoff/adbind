@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -393,7 +394,8 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 	}
 	protocol.SetString(resp.Data[0:protocol.FSTRING_LEN], domainName)
 	protocol.SetString(resp.Data[protocol.FSTRING_LEN:protocol.FSTRING_LEN*2], strings.TrimSpace(name))
-	binary.LittleEndian.PutUint32(resp.Data[protocol.FSTRING_LEN*2:protocol.FSTRING_LEN*2+4], uint32(accountType))
+	// Keep the low 32 bits of the backend's account kind on the wire.
+	binary.LittleEndian.PutUint32(resp.Data[protocol.FSTRING_LEN*2:], uint32(int64(accountType)&math.MaxUint32))
 
 	logging.Infof("SID %s resolved to %s\\%s (type %d)", sid, domainName, name, accountType)
 
@@ -447,7 +449,8 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 	}
 
 	protocol.SetString(resp.Data[:], sid)
-	resp.Data[256] = byte(accountType)
+	// LOOKUPNAME uses a single byte for the same backend value.
+	resp.Data[256] = byte(accountType & math.MaxUint8)
 
 	logging.Infof("Name %s resolved to SID %s (type %d)", name, sid, accountType)
 

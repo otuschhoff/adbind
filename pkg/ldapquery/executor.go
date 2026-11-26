@@ -104,12 +104,20 @@ type DefaultEntryConverter struct {
 
 // UserFromEntry applies the configured fallback home-directory base when converting a user.
 func (d *DefaultEntryConverter) UserFromEntry(entry *ldap.Entry) (*ldapattr.UserInfo, error) {
-	return ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.homeDirBasePath)
+	user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.homeDirBasePath)
+	if err != nil {
+		return user, fmt.Errorf("map LDAP user attributes: %w", err)
+	}
+	return user, nil
 }
 
 // GroupFromEntry applies the standard LDAP group mapping without user-specific defaults.
 func (d *DefaultEntryConverter) GroupFromEntry(entry *ldap.Entry) (*ldapattr.GroupInfo, error) {
-	return ldapattr.EntryToGroupInfo(entry)
+	group, err := ldapattr.EntryToGroupInfo(entry)
+	if err != nil {
+		return group, fmt.Errorf("map LDAP group attributes: %w", err)
+	}
+	return group, nil
 }
 
 // NewQueryExecutor creates a QueryExecutor with default settings.

@@ -150,7 +150,7 @@ func TestSystemdQueryActivationDescriptors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSystemdQueryActivationDescriptors$")
+			command := exec.CommandContext(t.Context(), "/proc/self/exe", "-test.run=^TestSystemdQueryActivationDescriptors$")
 			command.ExtraFiles = files
 			failure := variant != "valid" && variant != "legacy-unnamed"
 			command.Env = append(os.Environ(), "ADBIND_QUERY_ACTIVATION_CHILD=1",

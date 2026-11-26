@@ -7,7 +7,7 @@ import (
 	"errors"
 )
 
-var errUnsupported = errors.New("Windows service/control operations are unavailable on this platform")
+var errUnsupported = errors.New("service/control operations require Windows")
 
 // RunForeground reports that foreground service operation requires Windows.
 func RunForeground(context.Context, Options, Factory) error { return errUnsupported }

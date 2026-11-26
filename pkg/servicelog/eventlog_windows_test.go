@@ -543,7 +543,8 @@ func testMissingNativeBookmark(ctx context.Context, t *testing.T, source string,
 			t.Error(closeErr)
 		}
 	}()
-	xpath, err := windows.UTF16PtrFromString("*[System[Provider[@Name='" + source + "']]]")
+	queryXPath := "*[System[Provider[@Name='" + source + "']]]"
+	xpath, err := windows.UTF16PtrFromString(queryXPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,14 +553,13 @@ func testMissingNativeBookmark(ctx context.Context, t *testing.T, source string,
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := windows.CloseHandle(signal); err != nil {
-			t.Error(err)
+		if closeErr := windows.CloseHandle(signal); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
-	subscription, _, callErr := api.subscribe.Call(0, uintptr(signal), uintptr(unsafe.Pointer(channel)),
-		uintptr(unsafe.Pointer(xpath)), bookmark, 0, 0, evtSubscribeAfterBookmark|evtSubscribeStrict)
-	if subscription == 0 {
-		if err := subscriptionError(callErr, true); !errors.Is(err, ErrGap) {
+	subscription, err := api.startSubscription(ctx, source, queryXPath, channel, xpath, signal, bookmark, true)
+	if err != nil {
+		if !errors.Is(err, ErrGap) {
 			t.Fatal(err)
 		}
 		return

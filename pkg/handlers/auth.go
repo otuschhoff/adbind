@@ -232,13 +232,16 @@ func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse,
 	resp.Data[authAuthoritative] = 1
 	binary.LittleEndian.PutUint16(resp.Data[authValidationLevel:authValidationLevel+2], 6)
 
-	now := uint64(time.Now().Unix())
+	var now [8]byte
+	if _, err := binary.Encode(now[:], binary.LittleEndian, time.Now().Unix()); err != nil {
+		return
+	}
 	const never uint64 = 0x000000D4098444E5
-	binary.LittleEndian.PutUint64(resp.Data[info3LogonTime:info3LogonTime+8], now)
+	copy(resp.Data[info3LogonTime:], now[:])
 	binary.LittleEndian.PutUint64(resp.Data[info3LogoffTime:info3LogoffTime+8], never)
 	binary.LittleEndian.PutUint64(resp.Data[info3KickoffTime:info3KickoffTime+8], never)
-	binary.LittleEndian.PutUint64(resp.Data[info3PassLastSetTime:info3PassLastSetTime+8], now)
-	binary.LittleEndian.PutUint64(resp.Data[info3PassCanChangeTime:info3PassCanChangeTime+8], now)
+	copy(resp.Data[info3PassLastSetTime:], now[:])
+	copy(resp.Data[info3PassCanChangeTime:], now[:])
 	binary.LittleEndian.PutUint64(resp.Data[info3PassMustChange:info3PassMustChange+8], never)
 	binary.LittleEndian.PutUint32(resp.Data[info3LogonCount:info3LogonCount+4], 1)
 

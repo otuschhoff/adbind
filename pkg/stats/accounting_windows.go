@@ -7,11 +7,20 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var (
-	accountingKernel = windows.NewLazySystemDLL("kernel32.dll")
-	memoryInfo       = accountingKernel.NewProc("K32GetProcessMemoryInfo")
-	handleCount      = accountingKernel.NewProc("GetProcessHandleCount")
-)
+var accountingAPI = newAccountingAPI()
+
+type processAccountingAPI struct {
+	memoryInfo  *windows.LazyProc
+	handleCount *windows.LazyProc
+}
+
+func newAccountingAPI() processAccountingAPI {
+	kernel := windows.NewLazySystemDLL("kernel32.dll")
+	return processAccountingAPI{
+		memoryInfo:  kernel.NewProc("K32GetProcessMemoryInfo"),
+		handleCount: kernel.NewProc("GetProcessHandleCount"),
+	}
+}
 
 // processMemoryCounters matches the Windows PROCESS_MEMORY_COUNTERS layout.
 type processMemoryCounters struct {
@@ -23,11 +32,11 @@ func processAccounting(result *ProcessSnapshot) error {
 	process := windows.CurrentProcess()
 	counters := processMemoryCounters{}
 	counters.Size = uint32(unsafe.Sizeof(counters))
-	if ok, _, err := memoryInfo.Call(uintptr(process), uintptr(unsafe.Pointer(&counters)), uintptr(counters.Size)); ok == 0 {
+	if ok, _, err := accountingAPI.memoryInfo.Call(uintptr(process), uintptr(unsafe.Pointer(&counters)), uintptr(counters.Size)); ok == 0 {
 		return fmt.Errorf("read process memory accounting: %w", err)
 	}
 	result.RSSBytes = uint64(counters.WorkingSet)
-	if ok, _, err := handleCount.Call(uintptr(process), uintptr(unsafe.Pointer(&result.Handles))); ok == 0 {
+	if ok, _, err := accountingAPI.handleCount.Call(uintptr(process), uintptr(unsafe.Pointer(&result.Handles))); ok == 0 {
 		return fmt.Errorf("read process handle accounting: %w", err)
 	}
 	var creation, exit, kernel, user windows.Filetime
