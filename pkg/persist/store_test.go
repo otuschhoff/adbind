@@ -221,7 +221,7 @@ func TestPagedIterationRestartAndCorruption(t *testing.T) {
 		t.Fatalf("count=%d", count)
 	}
 	if err := store.Update(func(tx *Transaction) error {
-		return tx.tx.Bucket(bucketKV).Put([]byte("bad"), encodeValue(time.Time{}, []byte("{broken")))
+		return tx.tx.Bucket([]byte(bucketKV)).Put([]byte("bad"), encodeValue(time.Time{}, []byte("{broken")))
 	}); err != nil {
 		t.Fatal(err)
 	}

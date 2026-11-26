@@ -27,6 +27,7 @@ func (s *sourceSession) IsMachine() bool  { return s.mode != "user-session" }
 func (s *sourceSession) Current() bool    { return !s.retired }
 
 func schemaEntries(base string) []*ldap.Entry {
+	profile := subIDProfile()
 	entries := []*ldap.Entry{ldap.NewEntry("CN=ipaSubordinateId,"+base, map[string][]string{
 		"objectClass": {"classSchema"}, "lDAPDisplayName": {profile.Class}, "governsID": {profile.ClassOID},
 	})}
@@ -110,6 +111,7 @@ func (s *sourceSession) SearchBounded(ctx context.Context, request *ldap.SearchR
 	if request.Filter != "(objectClass=ipaSubordinateId)" {
 		return nil, errors.New("wrong allocation census filter")
 	}
+	profile := subIDProfile()
 	for _, name := range request.Attributes {
 		if name != "objectClass" && name != "objectGUID" && name != "uSNChanged" && name != "cn" && profile.Attributes[name] == "" {
 			return nil, errors.New("arbitrary/private attribute requested")

@@ -45,9 +45,9 @@ func TestSudoRealProtectedPagedSourceWithoutIdentityCacheWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer clear(body)
-			dir := t.TempDir()
-			if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-				t.Fatal(chmodErr)
+			dir := filepath.Join(t.TempDir(), "credentials")
+			if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+				t.Fatal(mkdirErr)
 			}
 			path := filepath.Join(dir, "machine.keytab")
 			if writeFileErr := os.WriteFile(path, body, 0o600); writeFileErr != nil {
@@ -71,6 +71,7 @@ func TestSudoRealProtectedPagedSourceWithoutIdentityCacheWrites(t *testing.T) {
 				case base == "":
 					return ldaptest.Search(packet, ldap.NewEntry("", map[string][]string{"schemaNamingContext": {"CN=Schema,CN=Configuration,DC=example,DC=test"}}))
 				case strings.HasPrefix(base, "CN=Schema,"):
+					profile := sudoProfile()
 					entries := []*ldap.Entry{ldap.NewEntry("CN=sudoRole,"+base, map[string][]string{"objectClass": {"classSchema"}, "lDAPDisplayName": {profile.Class}, "governsID": {profile.ClassOID}})}
 					for name, oid := range profile.Attributes {
 						entries = append(entries, ldap.NewEntry("CN="+name+","+base, map[string][]string{"objectClass": {"attributeSchema"}, "lDAPDisplayName": {name}, "attributeID": {oid}}))

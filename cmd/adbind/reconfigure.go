@@ -302,74 +302,42 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			if handler != nil {
 				handler.SetLogCallStats(false, statsInterval)
 			}
-			var currentDomainCloseErr error
+			defer client.Close()
 			if currentDomain != nil {
-				currentDomainCloseErr = currentDomain.Close()
+				if closeErr := currentDomain.Close(); closeErr != nil {
+					return fmt.Errorf("close reload domain generation: %w", closeErr)
+				}
 			}
-			client.Close()
-			return currentDomainCloseErr
+			return nil
 		}}
-		if proxyState != "" {
-			if currentDomain != nil {
-				proxyDomain := currentDomain
-				if separateProxy {
-					proxyConfig, ldapclientNewADClientContextErr := linuxProxyMachineConfig(cfg, ldapConfig)
-					if ldapclientNewADClientContextErr != nil {
-						return closeClient, errors.Join(ldapclientNewADClientContextErr, currentDomain.Close())
-					}
-					proxyClient, ldapclientNewADClientContextErr := ldapclient.NewADClientContext(ctx, proxyConfig)
-					if ldapclientNewADClientContextErr != nil {
-						return closeClient, errors.Join(ldapclientNewADClientContextErr, currentDomain.Close())
-					}
-					if _, proxyClientProxyReadContextErr := proxyClient.ProxyReadContext(ctx, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
-						"(objectClass=*)", []string{"defaultNamingContext"}, nil)); proxyClientProxyReadContextErr != nil {
-						proxyClient.Close()
-						return closeClient, errors.Join(proxyClientProxyReadContextErr, currentDomain.Close())
-					}
-					proxyOptions := generationOptions
-					proxyOptions.ProxyMachine = true
-					proxyDomain, ldapclientNewADClientContextErr = domain.StartProtectedGeneration(ctx, cfg, proxyOptions, proxyClient, selected)
-					if ldapclientNewADClientContextErr != nil {
-						proxyClient.Close()
-						return closeClient, errors.Join(ldapclientNewADClientContextErr, currentDomain.Close())
-					}
-				}
-				candidate, err = proxygeneration.Wire(cfg, proxyDomain, proxyState)
-				if err != nil {
-					return closeClient, errors.Join(err, proxyDomain.Close(), currentDomain.Close())
-				}
-				candidate.Handler = handler
-				candidate.Queries = queries
-				if cfg.AutomountSyncEnabled() {
-					candidate.MachineRead = automount.DomainSessions(proxyDomain)
-				}
-				if separateProxy {
-					closeProxy, proxyHealth := candidate.Close, candidate.ProxyHealth
-					candidate.Close = func() error { return errors.Join(closeProxy(), currentDomain.Close()) }
-					candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
-						health, metrics := proxyHealth()
-						health = append(health, currentDomain.ProxyRuntimeHealth(dcrouter.DCRoleLDAP))
-						return health, metrics
-					}
-				}
-				if cfg.LinuxLDAPProxyEnabled() {
-					candidate.Ready = func() bool {
-						return linuxProxyMachineReady(proxyDomain) && (!separateProxy || linuxProxyMachineReady(currentDomain))
-					}
-				}
-			} else {
-				candidate.Retire = func() {}
-				candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
-					status := dcrouter.HealthHealthy
-					if client.LDAPConn() == nil || client.LDAPConn().IsClosing() {
-						status = dcrouter.HealthUnavailable
-					}
-					return []dcrouter.HealthSnapshot{
-						router.RouteHealth(dcrouter.DCRoleDNS), router.RouteHealth(dcrouter.DCRoleKRB),
-						{Role: dcrouter.DCRoleLDAP, Status: status},
-					}, nil
-				}
+		switch {
+		case proxyState == "":
+			candidate.Ready = func() bool { return reloadDomainReady(currentDomain) }
+		case currentDomain != nil:
+			setup := reloadProxySetup{
+				config: cfg, ldap: ldapConfig, options: generationOptions,
+				controller: selected, state: proxyState, separate: separateProxy,
 			}
+			candidate, err = setup.wire(ctx, currentDomain)
+			if err != nil {
+				return closeClient, err
+			}
+			candidate.Handler = handler
+			candidate.Queries = queries
+		default:
+			candidate.Retire = func() {}
+			candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
+				status := dcrouter.HealthHealthy
+				if client.LDAPConn() == nil || client.LDAPConn().IsClosing() {
+					status = dcrouter.HealthUnavailable
+				}
+				return []dcrouter.HealthSnapshot{
+					router.RouteHealth(dcrouter.DCRoleDNS), router.RouteHealth(dcrouter.DCRoleKRB),
+					{Role: dcrouter.DCRoleLDAP, Status: status},
+				}, nil
+			}
+		}
+		if proxyState != "" {
 			closeGeneration := candidate.Close
 			candidate.Close = func() error {
 				if handler != nil {
@@ -386,17 +354,6 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 				candidate.Ready = func() bool {
 					return client.LDAPConn() != nil && !client.LDAPConn().IsClosing()
 				}
-			}
-		}
-		if proxyState == "" {
-			candidate.Ready = func() bool {
-				for _, role := range []dcrouter.DCRole{dcrouter.DCRoleLDAP, dcrouter.DCRoleKRB} {
-					health := currentDomain.RuntimeHealth(role).Status
-					if health == dcrouter.HealthUnavailable || health == dcrouter.HealthStopped {
-						return false
-					}
-				}
-				return true
 			}
 		}
 		candidate.Commit = func(ctx context.Context) error {
@@ -426,4 +383,85 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		candidate.Close = func() error { return errors.Join(closeGeneration(), closeMachine()) }
 		return candidate, nil
 	}
+}
+
+func reloadDomainReady(current *domain.Domain) bool {
+	for _, role := range []dcrouter.DCRole{dcrouter.DCRoleLDAP, dcrouter.DCRoleKRB} {
+		health := current.RuntimeHealth(role).Status
+		if health == dcrouter.HealthUnavailable || health == dcrouter.HealthStopped {
+			return false
+		}
+	}
+	return true
+}
+
+type reloadProxySetup struct {
+	config     *config.Config
+	ldap       ldapclient.Config
+	options    domain.BootstrapOptions
+	controller dcrouter.DC
+	state      string
+	separate   bool
+}
+
+func (s *reloadProxySetup) wire(ctx context.Context, current *domain.Domain) (reconfigure.Candidate, error) {
+	proxy := current
+	if s.separate {
+		var err error
+		proxy, err = s.startMachineDomain(ctx)
+		if err != nil {
+			return reconfigure.Candidate{}, errors.Join(err, current.Close())
+		}
+	}
+	candidate, err := proxygeneration.Wire(s.config, proxy, s.state)
+	if err != nil {
+		return reconfigure.Candidate{}, errors.Join(err, proxy.Close(), current.Close())
+	}
+	if s.config.AutomountSyncEnabled() {
+		candidate.MachineRead = automount.DomainSessions(proxy)
+	}
+	if s.separate {
+		closeProxy, proxyHealth := candidate.Close, candidate.ProxyHealth
+		candidate.Close = func() error { return errors.Join(closeProxy(), current.Close()) }
+		candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
+			health, metrics := proxyHealth()
+			health = append(health, current.ProxyRuntimeHealth(dcrouter.DCRoleLDAP))
+			return health, metrics
+		}
+	}
+	if s.config.LinuxLDAPProxyEnabled() {
+		candidate.Ready = func() bool {
+			return linuxProxyMachineReady(proxy) && (!s.separate || linuxProxyMachineReady(current))
+		}
+	}
+	return candidate, nil
+}
+
+func (s *reloadProxySetup) startMachineDomain(ctx context.Context) (*domain.Domain, error) {
+	cfg, err := linuxProxyMachineConfig(s.config, s.ldap)
+	if err != nil {
+		return nil, err
+	}
+	client, err := ldapclient.NewADClientContext(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("open reload proxy client: %w", err)
+	}
+	probe := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
+		"(objectClass=*)", []string{"defaultNamingContext"}, nil)
+	if _, probeErr := client.ProxyReadContext(ctx, probe); probeErr != nil {
+		client.Close()
+		return nil, fmt.Errorf("probe reload proxy LDAP root DSE: %w", probeErr)
+	}
+	options := s.options
+	options.ProxyMachine = true
+	proxy, err := domain.StartProtectedGeneration(ctx, s.config, options, client, s.controller)
+	if err != nil {
+		client.Close()
+		return nil, fmt.Errorf("start reload proxy domain generation: %w", err)
+	}
+	if proxy == nil {
+		client.Close()
+		return nil, errors.New("reload proxy generation returned no domain")
+	}
+	return proxy, nil
 }

@@ -49,13 +49,14 @@ func (d *Domain) GetGroupTimed(name string) (*ldapattr.GroupInfo, CallDurations,
 	if found || err != nil {
 		return group, dur, err
 	}
-	group, dur.LDAP, err = withLDAPFailoverTimed(d, "group lookup for "+name, name, func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
+	read, err := withLDAPFailoverTimed(d, "group lookup for "+name, name, func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
 		return client.GetGroupByName(name)
 	})
+	dur.LDAP = read.elapsed
 	if err != nil {
 		return nil, dur, err
 	}
-	group = normalizeGroupInfoCase(group)
+	group = normalizeGroupInfoCase(read.value)
 	if group != nil && group.DN != "" {
 		d.idx.set(idxGroupSAMPrefix, group.Name, group.DN)
 		d.idx.setGroupSAMGID(group.Name, group.GID)
@@ -78,13 +79,14 @@ func (d *Domain) GetUserTimed(name string) (*ldapattr.UserInfo, CallDurations, e
 	if found || err != nil {
 		return user, dur, err
 	}
-	user, dur.LDAP, err = withLDAPFailoverTimed(d, "user lookup for "+name, name, func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+	read, err := withLDAPFailoverTimed(d, "user lookup for "+name, name, func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
 		return client.GetUserByName(name)
 	})
+	dur.LDAP = read.elapsed
 	if err != nil {
 		return nil, dur, err
 	}
-	user = normalizeUserInfoCase(user)
+	user = normalizeUserInfoCase(read.value)
 	if user != nil && user.DN != "" {
 		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
 		d.watchDN(user.DN)
@@ -104,13 +106,14 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 	if found || err != nil {
 		return user, dur, err
 	}
-	user, dur.LDAP, err = withLDAPFailoverTimed(d, fmt.Sprintf("user lookup for uid %d", uid), fmt.Sprint(uid), func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+	read, err := withLDAPFailoverTimed(d, fmt.Sprintf("user lookup for uid %d", uid), fmt.Sprint(uid), func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
 		return client.GetUserByUID(uid)
 	})
+	dur.LDAP = read.elapsed
 	if err != nil {
 		return nil, dur, err
 	}
-	user = normalizeUserInfoCase(user)
+	user = normalizeUserInfoCase(read.value)
 	if user != nil && user.DN != "" {
 		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
 		d.idx.setUserUID(user.UID, user.DN)
@@ -131,13 +134,14 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 	if found || err != nil {
 		return group, dur, err
 	}
-	group, dur.LDAP, err = withLDAPFailoverTimed(d, fmt.Sprintf("group lookup for gid %d", gid), fmt.Sprint(gid), func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
+	read, err := withLDAPFailoverTimed(d, fmt.Sprintf("group lookup for gid %d", gid), fmt.Sprint(gid), func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
 		return client.GetGroupByGID(gid)
 	})
+	dur.LDAP = read.elapsed
 	if err != nil {
 		return nil, dur, err
 	}
-	group = normalizeGroupInfoCase(group)
+	group = normalizeGroupInfoCase(read.value)
 	if group != nil && group.DN != "" {
 		d.idx.set(idxGroupSAMPrefix, group.Name, group.DN)
 		d.idx.setGroupSAMGID(group.Name, group.GID)
@@ -161,9 +165,10 @@ func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, e
 	if contextErr := ldapContextError(ctx); contextErr != nil {
 		return nil, dur, contextErr
 	}
-	gids, dur.LDAP, err = withLDAPFailoverTimed(d, "user group lookup for "+username, username, func(client *ldapclient.ADClient) ([]uint32, error) {
+	read, err := withLDAPFailoverTimed(d, "user group lookup for "+username, username, func(client *ldapclient.ADClient) ([]uint32, error) {
 		return client.GetUserGroups(username)
 	})
+	gids, dur.LDAP = read.value, read.elapsed
 	if err != nil {
 		return gids, dur, err
 	}

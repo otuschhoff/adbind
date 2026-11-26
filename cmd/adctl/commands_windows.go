@@ -71,7 +71,7 @@ func newWindowsJoinResolvedCommand(
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := cmd.Context().Err(); err != nil {
-				return err
+				return fmt.Errorf("start join: %w", err)
 			}
 			if err := qualifyWindowsJoin(opts.DryRun, qualified); err != nil {
 				return err
@@ -81,14 +81,14 @@ func newWindowsJoinResolvedCommand(
 				return err
 			}
 			if contextErr := cmd.Context().Err(); contextErr != nil {
-				return contextErr
+				return fmt.Errorf("resolve join options: %w", contextErr)
 			}
 			plan, err := validate(resolved)
 			if err != nil {
 				return err
 			}
 			if contextErr := cmd.Context().Err(); contextErr != nil {
-				return contextErr
+				return fmt.Errorf("validate join options: %w", contextErr)
 			}
 			if opts.DryRun {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(plan)
@@ -131,7 +131,7 @@ func executeWindowsJoin(
 	password func(io.Writer) ([]byte, error),
 ) error {
 	if contextErr := cmd.Context().Err(); contextErr != nil {
-		return contextErr
+		return fmt.Errorf("before reading join password: %w", contextErr)
 	}
 	secret, err := password(cmd.ErrOrStderr())
 	defer clear(secret)
@@ -139,7 +139,7 @@ func executeWindowsJoin(
 		return err
 	}
 	if err := cmd.Context().Err(); err != nil {
-		return err
+		return fmt.Errorf("after reading join password: %w", err)
 	}
 	result, runErr := run(cmd.Context(), resolved, secret)
 	if runErr == nil && result.Status != "published" {
@@ -163,12 +163,12 @@ func newWindowsJoinStatusCommand(inspect func(context.Context, windowsjoin.Statu
 			"prompts for no password and performs no AD lookups. Local evidence does not prove current AD health or replication.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := cmd.Context().Err(); err != nil {
-				return err
+				return fmt.Errorf("inspect join status: %w", err)
 			}
 			if opts.OwnershipRecord == "" {
 				_, ownership, err := windowsjoin.DefaultWindowsJoinPaths(windowsjoin.Options{})
 				if err != nil {
-					return err
+					return fmt.Errorf("resolve default join ownership path: %w", err)
 				}
 				opts.OwnershipRecord = ownership
 			}

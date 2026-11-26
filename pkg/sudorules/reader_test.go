@@ -39,6 +39,7 @@ func (s *sourceSession) SearchBounded(ctx context.Context, request *ldap.SearchR
 		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"schemaNamingContext": {"CN=Schema,CN=Configuration,DC=example,DC=test"}})}}, nil
 	}
 	if strings.HasPrefix(request.BaseDN, "CN=Schema,") {
+		profile := sudoProfile()
 		entries := []*ldap.Entry{ldap.NewEntry("CN=sudoRole,"+request.BaseDN, map[string][]string{"objectClass": {"classSchema"}, "lDAPDisplayName": {profile.Class}, "governsID": {profile.ClassOID}})}
 		for name, oid := range profile.Attributes {
 			if s.mode == "wrong-schema" {

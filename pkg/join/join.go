@@ -820,7 +820,7 @@ func findExistingComputer(conn computerDirectory, baseDN string, computerAccount
 		5,
 		false,
 		fmt.Sprintf("(sAMAccountName=%s)", ldap.EscapeFilter(computerAccount)),
-		computerIdentityAttributes,
+		computerIdentityAttributes(),
 		domainOnlyControls(),
 	)
 	result, err := conn.Search(searchReq)

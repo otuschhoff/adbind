@@ -17,10 +17,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
-var computerIdentityAttributes = []string{
-	"objectClass", "sAMAccountName", "objectSid", "objectGUID",
-	"dNSHostName", "servicePrincipalName", "userAccountControl", "msDS-KeyVersionNumber",
-	"description",
+func computerIdentityAttributes() []string {
+	return []string{
+		"objectClass", "sAMAccountName", "objectSid", "objectGUID",
+		"dNSHostName", "servicePrincipalName", "userAccountControl", "msDS-KeyVersionNumber",
+		"description",
+	}
 }
 
 type computerDirectory interface {
@@ -242,7 +244,7 @@ func verifyProtectedComputerIdentity(ctx context.Context, opts *resolvedOptions,
 	defer client.Close()
 	result, err := client.ProxyReadContext(ctx, ldap.NewSearchRequest(baseDN, ldap.ScopeWholeSubtree,
 		ldap.NeverDerefAliases, 2, 5, false, "(sAMAccountName="+ldap.EscapeFilter(opts.ComputerAccount)+")",
-		computerIdentityAttributes, domainOnlyControls()))
+		computerIdentityAttributes(), domainOnlyControls()))
 	if err != nil {
 		return nil, fmt.Errorf("protected machine identity read: %w", err)
 	}

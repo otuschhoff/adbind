@@ -97,6 +97,17 @@ func TestNativeEventLogPreciseCancellationErrors(t *testing.T) {
 	}
 }
 
+func TestNextEventDiagnosticPreservesNativeCause(t *testing.T) {
+	t.Parallel()
+	trace := nativeCallTrace{Mode: "query", Timeout: 10, Thread: 42, Code: 5, ContextError: context.Canceled}
+	cause := errors.New("native failure")
+	err := nextEventDiagnostic(trace, cause)
+	const want = "EvtNext(mode=query timeout_ms=10 thread=42 native_code=5 context=context canceled): native failure"
+	if err.Error() != want || !errors.Is(err, cause) || errors.Is(err, context.Canceled) {
+		t.Fatalf("unexpected native error: %v", err)
+	}
+}
+
 func TestNativePullSignalStateMachine(t *testing.T) {
 	signal, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {

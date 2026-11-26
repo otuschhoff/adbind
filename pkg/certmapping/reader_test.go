@@ -28,6 +28,7 @@ func (s *sourceSession) IsMachine() bool  { return s.mode != "user-session" }
 func (s *sourceSession) Current() bool    { return !s.retired }
 
 func schemaEntries(base string) []*ldap.Entry {
+	profile := certificateProfile()
 	entries := []*ldap.Entry{ldap.NewEntry("CN=User,"+base, map[string][]string{"objectClass": {"classSchema"}, "lDAPDisplayName": {profile.Class}, "governsID": {profile.ClassOID}})}
 	for name, oid := range profile.Attributes {
 		fields := map[string][]string{"objectClass": {"attributeSchema"}, "lDAPDisplayName": {name}, "attributeID": {oid}}

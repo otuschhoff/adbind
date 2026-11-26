@@ -16,44 +16,55 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
-func dialSealedAD(ctx context.Context, server string, trust *tls.Config, config Config, host string, wrap func(net.Conn) net.Conn) (connection *ldap.Conn, rawConnection net.Conn, resultErr error) {
+type sealedDialResult struct {
+	conn *ldap.Conn
+	raw  net.Conn
+}
+
+func dialSealedAD(ctx context.Context, server string, trust *tls.Config, config Config, host string, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
+	var result sealedDialResult
+	err := result.dial(ctx, server, trust, config, host, wrap)
+	return result.conn, result.raw, err
+}
+
+func (result *sealedDialResult) dial(ctx context.Context, server string, trust *tls.Config, config Config, host string, wrap func(net.Conn) net.Conn) (resultErr error) {
 	if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
-		return nil, nil, fmt.Errorf("gss_seal requires a machine keytab and principal")
+		return fmt.Errorf("gss_seal requires a machine keytab and principal")
 	}
 	spn, err := validatedLDAPSPN(config, host)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	authStart := time.Now()
 	service, cleanup, err := machineServiceForBind(ctx, config)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	defer func() {
 		if cleanupErr := cleanup(); cleanupErr != nil {
 			resultErr = errors.Join(resultErr, cleanupErr)
-			if connection != nil {
-				resultErr = errors.Join(resultErr, connection.Close())
-				connection, rawConnection = nil, nil
+			if result.conn != nil {
+				resultErr = errors.Join(resultErr, result.conn.Close())
+				*result = sealedDialResult{}
 			}
 		}
 	}()
 	adapter, err := service.MachineSecurityContextContext(ctx, spn)
 	if err != nil {
 		stats.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
-		return nil, nil, fmt.Errorf("prepare sealed LDAP security context: %w", err)
+		return fmt.Errorf("prepare sealed LDAP security context: %w", err)
 	}
 	if confidentialityErr := adapter.RequireConfidentiality(); confidentialityErr != nil {
-		return nil, nil, errors.Join(confidentialityErr, adapter.DeleteSecContext())
+		return errors.Join(confidentialityErr, adapter.DeleteSecContext())
 	}
 	tcpStart := time.Now()
-	conn, raw, err := ldaptransport.DialSealed(ctx, server, trust, config.Dialer, wrap, ldaptransport.SealedBind{Client: adapter, SPN: spn, Proxy: config.ProxySearch})
+	result.conn, result.raw, err = ldaptransport.DialSealed(ctx, server, trust, config.Dialer, wrap, ldaptransport.SealedBind{Client: adapter, SPN: spn, Proxy: config.ProxySearch})
 	stats.ObserveDCTCPHandshake(host, "ldap_dial", time.Since(tcpStart), err)
 	stats.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
 	if err != nil {
-		return conn, raw, fmt.Errorf("open sealed LDAP connection: %w", err)
+		return fmt.Errorf("open sealed LDAP connection: %w", err)
 	}
-	return conn, raw, nil
+	return nil
 }
 
 func machineServiceForBind(ctx context.Context, config Config) (*krb5.Service, func() error, error) {

@@ -158,7 +158,7 @@ func TestWindowsJoinResolvedOptionsAndGate(t *testing.T) {
 				}
 			case "cancelled resolution":
 				want = "gate,resolve"
-				if !errors.Is(err, context.Canceled) {
+				if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "resolve join options:") || output.Len() != 0 {
 					t.Fatal("cancelled resolution continued", err)
 				}
 			}
@@ -166,6 +166,33 @@ func TestWindowsJoinResolvedOptionsAndGate(t *testing.T) {
 				t.Fatal("incorrect resolution/input/output order", events, output.String())
 			}
 		})
+	}
+}
+
+func TestWindowsJoinCancellationAfterPassword(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cmd := newControlCommand()
+	cmd.SetContext(ctx)
+	cmd.SetErr(io.Discard)
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	secret := []byte{1, 2, 3}
+	err := executeWindowsJoin(cmd, windowsjoin.Options{},
+		func(context.Context, windowsjoin.Options, []byte) (windowsjoin.Result, error) {
+			t.Fatal("join ran after cancellation")
+			return windowsjoin.Result{}, nil
+		},
+		func(io.Writer) ([]byte, error) {
+			cancel()
+			return secret, nil
+		})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "after reading join password:") {
+		t.Fatalf("got %v, want cancellation after reading the password", err)
+	}
+	if !bytes.Equal(secret, make([]byte, len(secret))) || output.Len() != 0 {
+		t.Fatal("cancelled join retained input or emitted output")
 	}
 }
 

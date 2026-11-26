@@ -1030,12 +1030,21 @@ func logLDAPQueryFailure(d *Domain, opName string, target string, fqdn string, e
 }
 
 func withLDAPFailover[T any](d *Domain, opName string, target string, fn func(*ldapclient.ADClient) (T, error)) (T, error) {
-	result, _, err := withLDAPFailoverTimed(d, opName, target, fn)
-	return result, err
+	result, err := withLDAPFailoverTimed(d, opName, target, fn)
+	return result.value, err
 }
 
-func withLDAPFailoverTimed[T any](d *Domain, opName string, target string, fn func(*ldapclient.ADClient) (T, error)) (T, time.Duration, error) {
-	return withLDAPFailoverTimedContext(d.queryContext(), d, opName, target, func(ctx context.Context, client *ldapclient.ADClient) (T, error) { return fn(client.WithContext(ctx)) })
+type timedLDAPRead[T any] struct {
+	value   T
+	elapsed time.Duration
+}
+
+func withLDAPFailoverTimed[T any](d *Domain, opName string, target string, fn func(*ldapclient.ADClient) (T, error)) (timedLDAPRead[T], error) {
+	value, elapsed, err := withLDAPFailoverTimedContext(
+		d.queryContext(), d, opName, target,
+		func(ctx context.Context, client *ldapclient.ADClient) (T, error) { return fn(client.WithContext(ctx)) },
+	)
+	return timedLDAPRead[T]{value: value, elapsed: elapsed}, err
 }
 
 func ldapContextError(ctx context.Context) error {

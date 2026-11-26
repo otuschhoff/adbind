@@ -315,28 +315,30 @@ func (view session) checkFences() error {
 	return nil
 }
 
-func one[T any](indexes []int, query func(int) (T, error)) (T, int, error) {
-	var result T
-	found := -1
+type scopeMatch[T any] struct {
+	value T
+	owner int
+}
+
+func one[T any](indexes []int, query func(int) (T, error)) (scopeMatch[T], error) {
+	result := scopeMatch[T]{owner: -1}
 	for _, i := range indexes {
 		value, err := query(i)
 		if CodeOf(err) == NotFound {
 			continue
 		}
 		if err != nil {
-			var zero T
-			return zero, -1, err
+			return scopeMatch[T]{owner: -1}, err
 		}
-		if found != -1 {
-			var zero T
-			return zero, -1, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
+		if result.owner != -1 {
+			return scopeMatch[T]{owner: -1}, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
 		}
-		result, found = value, i
+		result = scopeMatch[T]{value: value, owner: i}
 	}
-	if found == -1 {
-		return result, -1, failure(NotFound, ldapattr.ErrIdentityNotFound)
+	if result.owner == -1 {
+		return result, failure(NotFound, ldapattr.ErrIdentityNotFound)
 	}
-	return result, found, nil
+	return result, nil
 }
 
 func (s *Service) all() []int {
@@ -382,7 +384,7 @@ func validGroup(group *ldapattr.GroupInfo) error {
 }
 
 func (s *Service) userID(view session, uid uint32) (*ldapattr.UserInfo, int, error) {
-	return one(s.all(), func(i int) (*ldapattr.UserInfo, error) {
+	match, err := one(s.all(), func(i int) (*ldapattr.UserInfo, error) {
 		user, err := view.backends[i].GetUserByUID(uid)
 		if err == nil {
 			err = validUser(user)
@@ -392,10 +394,11 @@ func (s *Service) userID(view session, uid uint32) (*ldapattr.UserInfo, int, err
 		}
 		return user, err
 	})
+	return match.value, match.owner, err
 }
 
 func (s *Service) groupID(view session, gid uint32) (*ldapattr.GroupInfo, int, error) {
-	return one(s.all(), func(i int) (*ldapattr.GroupInfo, error) {
+	match, err := one(s.all(), func(i int) (*ldapattr.GroupInfo, error) {
 		group, err := view.backends[i].GetGroupByGID(gid)
 		if err == nil {
 			err = validGroup(group)
@@ -405,6 +408,7 @@ func (s *Service) groupID(view session, gid uint32) (*ldapattr.GroupInfo, int, e
 		}
 		return group, err
 	})
+	return match.value, match.owner, err
 }
 
 func sameUser(a, b *ldapattr.UserInfo, owner, reverse int) error {
@@ -431,7 +435,7 @@ func (s *Service) userName(view session, name string) (*ldapattr.UserInfo, int, 
 	if strings.EqualFold(account, "root") {
 		return nil, -1, failure(NotFound, ldapattr.ErrIdentityNotFound)
 	}
-	user, owner, err := one(indexes, func(i int) (*ldapattr.UserInfo, error) {
+	match, err := one(indexes, func(i int) (*ldapattr.UserInfo, error) {
 		user, lookupErr := view.backends[i].GetUserByName(account)
 		if lookupErr == nil {
 			lookupErr = validUser(user)
@@ -444,6 +448,7 @@ func (s *Service) userName(view session, name string) (*ldapattr.UserInfo, int, 
 	if err != nil {
 		return nil, -1, err
 	}
+	user, owner := match.value, match.owner
 	reverse, other, err := s.userID(view, user.UID)
 	err = required(err)
 	if err == nil {
@@ -556,7 +561,7 @@ func (s *Service) groupName(view session, name string) (*ldapattr.GroupInfo, int
 	if strings.EqualFold(account, "root") {
 		return nil, -1, failure(NotFound, ldapattr.ErrIdentityNotFound)
 	}
-	group, owner, err := one(indexes, func(i int) (*ldapattr.GroupInfo, error) {
+	match, err := one(indexes, func(i int) (*ldapattr.GroupInfo, error) {
 		group, lookupErr := view.backends[i].GetGroupByName(account)
 		if lookupErr == nil {
 			lookupErr = validGroup(group)
@@ -569,6 +574,7 @@ func (s *Service) groupName(view session, name string) (*ldapattr.GroupInfo, int
 	if err != nil {
 		return nil, -1, err
 	}
+	group, owner := match.value, match.owner
 	reverse, other, err := s.groupID(view, group.GID)
 	if err != nil {
 		return nil, -1, required(err)

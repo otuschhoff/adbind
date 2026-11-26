@@ -78,7 +78,7 @@ func TestWriteEncodingErrorsOmitCacheKey(t *testing.T) {
 func TestCorruptJSONPreservesCauseAndExpiredDataRemainsAMiss(t *testing.T) {
 	store := openFailureTestStore(t)
 	if err := store.db.Update(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket(bucketKV)
+		bucket := tx.Bucket([]byte(bucketKV))
 		if err := bucket.Put([]byte("expired"), encodeValue(time.Now().Add(-time.Minute), []byte("{"))); err != nil {
 			return err
 		}
@@ -141,7 +141,7 @@ func TestClosedStoreOperationsReturnErrors(t *testing.T) {
 
 func TestMissingBucketNeverAppearsSuccessful(t *testing.T) {
 	store := openFailureTestStore(t)
-	if err := store.db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket(bucketKV) }); err != nil {
+	if err := store.db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket([]byte(bucketKV)) }); err != nil {
 		t.Fatal(err)
 	}
 	for name, action := range map[string]func() error{

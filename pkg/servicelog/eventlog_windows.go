@@ -134,11 +134,12 @@ func (api eventAPI) nextEvent(ctx context.Context, handle uintptr, wait bool) (u
 	if ok == 0 {
 		code = nativeCode(err)
 	}
-	traceNative(ctx, nativeCallTrace{Operation: "EvtNext", Mode: mode, Timeout: timeout, Code: code, Returned: returned})
+	trace := nativeCallTrace{Operation: "EvtNext", Mode: mode, Timeout: timeout, Code: code, Returned: returned}
+	traceNative(ctx, trace)
 	if ok == 0 {
 		if nextErr := nextError(ctx, err, wait); nextErr != nil {
-			return 0, fmt.Errorf("EvtNext(mode=%s timeout_ms=%d thread=%d native_code=%d context=%v): %w",
-				mode, timeout, windows.GetCurrentThreadId(), code, ctx.Err(), nextErr)
+			trace.Thread, trace.ContextError = windows.GetCurrentThreadId(), ctx.Err()
+			return 0, nextEventDiagnostic(trace, nextErr)
 		}
 		return 0, nil
 	}
@@ -146,6 +147,13 @@ func (api eventAPI) nextEvent(ctx context.Context, handle uintptr, wait bool) (u
 		return 0, errors.New("EvtNext returned an invalid event count")
 	}
 	return event, nil
+}
+
+func nextEventDiagnostic(trace nativeCallTrace, cause error) error {
+	// Cancellation is diagnostic context here. nextError decides the cause.
+	detail := fmt.Sprintf("EvtNext(mode=%s timeout_ms=%d thread=%d native_code=%d context=%v)",
+		trace.Mode, trace.Timeout, trace.Thread, trace.Code, trace.ContextError)
+	return fmt.Errorf("%s: %w", detail, cause)
 }
 
 func subscriptionReady(ctx context.Context, signal windows.Handle) (bool, error) {

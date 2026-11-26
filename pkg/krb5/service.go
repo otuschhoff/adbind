@@ -48,17 +48,20 @@ type Service struct {
 	closed                                       bool
 }
 
-var (
-	defaultService = new(Service)
-	serviceOnce    sync.Once
-)
+var defaultService struct {
+	once  sync.Once
+	value Service
+}
 
 // DefaultService returns the process-wide Kerberos service.
 func DefaultService() *Service {
-	serviceOnce.Do(func() {
-		defaultService = &Service{cache: NewMemoryClientCache(), config: NewConfigBuilder(), ticketCache: NewTicketCache(), cacheKeys: map[string]string{}}
+	defaultService.once.Do(func() {
+		defaultService.value.cache = NewMemoryClientCache()
+		defaultService.value.config = NewConfigBuilder()
+		defaultService.value.ticketCache = NewTicketCache()
+		defaultService.value.cacheKeys = make(map[string]string)
 	})
-	return defaultService
+	return &defaultService.value
 }
 
 // PrepareDefaultService configures and returns the process-wide service.
@@ -219,7 +222,7 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 	s.mu.Lock()
 	readGeneration := s.credentialGeneration
 	s.mu.Unlock()
-	kt, err := keytabLoad(cfg.Keytab)
+	kt, err := keytabcompat.Load(cfg.Keytab)
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to load keytab: %w", err)
 	}
@@ -271,7 +274,7 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 		return nil, false, err
 	}
 	lease, cached, err := cache.acquireEpoch(ctx, cacheKey, epoch, func(work context.Context) (*client.Client, *clientControl, error) {
-		ownedKeytab, keytabLoadErr := keytabLoad(cfg.Keytab)
+		ownedKeytab, keytabLoadErr := keytabcompat.Load(cfg.Keytab)
 		if keytabLoadErr != nil {
 			return nil, nil, fmt.Errorf("failed to load owned keytab: %w", keytabLoadErr)
 		}
@@ -546,8 +549,6 @@ func (s *Service) EnsureRealmKDCsFromDomain(realm string, _ bool) int {
 func ensureRealmKDCs(cfg *krbconfig.Config, realm string, kdcs []string) {
 	credential.EnsureRealmKDCs(cfg, realm, kdcs, true)
 }
-
-var keytabLoad = keytabcompat.Load
 
 type clientIdentityPolicy struct {
 	Principal, Realm, Domain, SPN, KDC string

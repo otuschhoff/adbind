@@ -30,7 +30,7 @@ func privateLinuxDirectory(path string) error {
 		return fmt.Errorf("stat instance directory: %w", err)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !info.IsDir() || info.Mode().Perm() != 0o700 || !ok || stat.Uid != uint32(os.Geteuid()) {
+	if !info.IsDir() || info.Mode().Perm() != 0o700 || !ok || !sameLinuxUID(stat.Uid, os.Geteuid()) {
 		return errors.New("instance directory must be an owned real private directory (0700)")
 	}
 	return nil
@@ -49,11 +49,15 @@ func lockLinuxInstance(path string) (*os.File, error) {
 		return nil, errors.Join(err, file.Close())
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || !ok || stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || !ok || !sameLinuxUID(stat.Uid, os.Geteuid()) || stat.Nlink != 1 {
 		return nil, errors.Join(errors.New("instance lock must be an owned private regular file (0600)"), file.Close())
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return nil, errors.Join(fmt.Errorf("instance is already owned or cannot be locked: %w", err), file.Close())
 	}
 	return file, nil
+}
+
+func sameLinuxUID(owner uint32, effective int) bool {
+	return int64(owner) == int64(effective)
 }

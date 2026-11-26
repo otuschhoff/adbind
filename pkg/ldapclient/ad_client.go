@@ -222,28 +222,8 @@ func NewADClient(config Config) (*ADClient, error) {
 // from the configured domain when omitted, and initializes directory queries.
 // The context bounds setup; use WithContext to scope subsequent queries.
 func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
-	if config.JoinIdentity != nil {
-		if config.AllowAnonymousRootBind || config.KerberosKeytab == "" {
-			return nil, fmt.Errorf("joined identity verification requires machine-key authentication, not an anonymous root session")
-		}
-		if err := config.JoinIdentity.Validate(); err != nil {
-			return nil, fmt.Errorf("validate joined LDAP identity: %w", err)
-		}
-		if !strings.EqualFold(config.KerberosPrincipal, config.JoinIdentity.Principal) ||
-			!strings.EqualFold(config.DNSDomain, config.JoinIdentity.Domain) {
-			return nil, fmt.Errorf("LDAP machine configuration conflicts with joined identity")
-		}
-	}
-	if err := credentialbackend.RequireAvailable(config.CredentialBackend); err != nil {
-		return nil, fmt.Errorf("select LDAP credential backend: %w", err)
-	}
-	if config.MachineService != nil {
-		if config.AllowAnonymousRootBind {
-			return nil, fmt.Errorf("anonymous LDAP cannot borrow a machine credential owner")
-		}
-		if err := config.MachineService.ValidateMachineConfig(toKrb5Config(config), config.KerberosKDCOverride); err != nil {
-			return nil, fmt.Errorf("validate LDAP machine credential configuration: %w", err)
-		}
+	if err := validateADClientConfig(config); err != nil {
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
@@ -254,99 +234,149 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		dcrouter.SetPrimaryDomain(config.DNSDomain)
 	}
 
-	server := config.Server
-	pageSize := config.PageSize
-	if pageSize <= 0 {
-		pageSize = defaultLDAPPageSize
+	target, err := resolveADTarget(config)
+	if err != nil {
+		return nil, err
 	}
+	conn, raw, err := target.dial(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+	return target.finishSetup(ctx, config, conn, raw)
+}
 
-	// Auto-discover DC via DNS SRV if server not specified
-	if server == "" {
-		if config.DNSDomain == "" {
-			return nil, fmt.Errorf("either server or dns_domain must be specified")
+func validateADClientConfig(config Config) error {
+	if config.JoinIdentity != nil {
+		if config.AllowAnonymousRootBind || config.KerberosKeytab == "" {
+			return fmt.Errorf("joined identity verification requires machine-key authentication, not an anonymous root session")
 		}
-		// Get router for the domain and retrieve a DC with LDAP capability
-		router := dcrouter.GetDomainRouter(config.DNSDomain)
-		dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP)
-		if !ok {
-			// No LDAP DC available in router, fall back to domain name
-			server = fmt.Sprintf("ldap://%s:389", config.DNSDomain)
-			logging.Debugf("No LDAP DC in router for %s, using domain fallback: %s", config.DNSDomain, server)
-		} else {
-			server = fmt.Sprintf("ldap://%s:389", dc.FQDN)
-			logging.Infof("Auto-discovered domain controller: %s", server)
+		if err := config.JoinIdentity.Validate(); err != nil {
+			return fmt.Errorf("validate joined LDAP identity: %w", err)
+		}
+		if !strings.EqualFold(config.KerberosPrincipal, config.JoinIdentity.Principal) ||
+			!strings.EqualFold(config.DNSDomain, config.JoinIdentity.Domain) {
+			return fmt.Errorf("LDAP machine configuration conflicts with joined identity")
 		}
 	}
+	if err := credentialbackend.RequireAvailable(config.CredentialBackend); err != nil {
+		return fmt.Errorf("select LDAP credential backend: %w", err)
+	}
+	if config.MachineService != nil {
+		if config.AllowAnonymousRootBind {
+			return fmt.Errorf("anonymous LDAP cannot borrow a machine credential owner")
+		}
+		if err := config.MachineService.ValidateMachineConfig(toKrb5Config(config), config.KerberosKDCOverride); err != nil {
+			return fmt.Errorf("validate LDAP machine credential configuration: %w", err)
+		}
+	}
+	return nil
+}
 
+func selectADServer(config Config) (string, error) {
+	if config.Server != "" {
+		return config.Server, nil
+	}
+	if config.DNSDomain == "" {
+		return "", fmt.Errorf("either server or dns_domain must be specified")
+	}
+	router := dcrouter.GetDomainRouter(config.DNSDomain)
+	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
+		server := fmt.Sprintf("ldap://%s:389", dc.FQDN)
+		logging.Infof("Auto-discovered domain controller: %s", server)
+		return server, nil
+	}
+	server := fmt.Sprintf("ldap://%s:389", config.DNSDomain)
+	logging.Debugf("No LDAP DC in router for %s, using domain fallback: %s", config.DNSDomain, server)
+	return server, nil
+}
+
+type adTarget struct {
+	server, host string
+	sealed       bool
+	tls          *tls.Config
+	trust        *ldaptransport.Trust
+}
+
+func resolveADTarget(config Config) (adTarget, error) {
+	server, err := selectADServer(config)
+	if err != nil {
+		return adTarget{}, err
+	}
 	server = ldaputil.NormalizeLDAPURL(server, false, true)
 	endpoint, err := ldaptransport.Endpoint(server)
 	if err != nil {
-		return nil, fmt.Errorf("resolve LDAP endpoint: %w", err)
+		return adTarget{}, fmt.Errorf("resolve LDAP endpoint: %w", err)
 	}
 	serverHost := strings.TrimSuffix(endpoint.Hostname(), ".")
 	sealed := config.Protection == "gss_seal"
 	if sealed && config.AllowAnonymousRootBind {
-		return nil, fmt.Errorf("gss_seal requires machine GSSAPI authentication; anonymous root bind is incompatible")
+		return adTarget{}, fmt.Errorf("gss_seal requires machine GSSAPI authentication; anonymous root bind is incompatible")
 	}
 	policy := ldaptransport.Policy{Protection: config.Protection, CAFile: config.TLSCAFile, Revocation: config.TLSRevocation}
 	if policyErr := ldaptransport.ValidatePolicy(policy); policyErr != nil {
-		return nil, fmt.Errorf("validate LDAP transport policy: %w", policyErr)
+		return adTarget{}, fmt.Errorf("validate LDAP transport policy: %w", policyErr)
 	}
 	security := config.Trust
 	if security != nil && !security.Matches(policy) {
-		return nil, fmt.Errorf("LDAP trust snapshot does not match connection security policy")
+		return adTarget{}, fmt.Errorf("LDAP trust snapshot does not match connection security policy")
 	}
 	if security == nil {
 		security, err = ldaptransport.NewTrust(policy)
 		if err != nil {
-			return nil, fmt.Errorf("prepare LDAP transport trust: %w", err)
+			return adTarget{}, fmt.Errorf("prepare LDAP transport trust: %w", err)
 		}
 	}
 	trust, err := security.TLSConfig(serverHost)
 	if err != nil {
-		return nil, fmt.Errorf("configure LDAP TLS: %w", err)
+		return adTarget{}, fmt.Errorf("configure LDAP TLS: %w", err)
 	}
 	if !config.AllowAnonymousRootBind {
 		if _, spnErr := validatedLDAPSPN(config, serverHost); spnErr != nil {
-			return nil, spnErr
+			return adTarget{}, spnErr
 		}
 	}
+	return adTarget{server: server, host: serverHost, sealed: sealed, tls: trust, trust: security}, nil
+}
 
+func (target adTarget) dial(ctx context.Context, config Config) (*ldap.Conn, net.Conn, error) {
 	var conn *ldap.Conn
+	var err error
 	tcpStart := time.Now()
 	var wrap func(net.Conn) net.Conn
 	if config.DebugLDAP {
 		wrap = func(conn net.Conn) net.Conn { return newLoggingConn(conn, captureDir()) }
 	}
 	var raw net.Conn
-	if sealed {
-		conn, raw, err = dialSealedAD(ctx, server, trust, config, serverHost, wrap)
+	if target.sealed {
+		conn, raw, err = dialSealedAD(ctx, target.server, target.tls, config, target.host, wrap)
 	} else {
 		dial := ldaptransport.Dial
 		if config.ProxySearch {
 			dial = ldaptransport.DialProxy
 		}
-		conn, raw, err = dial(ctx, server, trust, config.Dialer, wrap)
-	}
-	if !sealed {
-		stats.ObserveDCTCPHandshake(serverHost, "ldap_dial", time.Since(tcpStart), err)
+		conn, raw, err = dial(ctx, target.server, target.tls, config.Dialer, wrap)
+		stats.ObserveDCTCPHandshake(target.host, "ldap_dial", time.Since(tcpStart), err)
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to protected LDAP: %w", err)
+		return nil, nil, fmt.Errorf("failed to connect to protected LDAP: %w", err)
 	}
 	if raw == nil {
 		missingSocket := errors.New("protected LDAP transport returned no socket")
 		if conn != nil {
-			return nil, closeFailedLDAPSetup(conn, missingSocket)
+			return nil, nil, closeFailedLDAPSetup(conn, missingSocket)
 		}
-		return nil, missingSocket
+		return nil, nil, missingSocket
 	}
+	return conn, raw, nil
+}
+
+func (target adTarget) finishSetup(ctx context.Context, config Config, conn *ldap.Conn, raw net.Conn) (*ADClient, error) {
 	stop := netutil.CloseOnCancel(ctx, raw)
 	defer stop()
 	conn.SetTimeout(ldapIOTimeout)
 	if config.DebugLDAP {
-		logging.Infof("[LDAP] Metadata-only capture enabled for %s; payloads omitted", server)
+		logging.Infof("[LDAP] Metadata-only capture enabled for %s; payloads omitted", target.server)
 	}
 
 	if deadline, ok := ctx.Deadline(); ok {
@@ -359,28 +389,8 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		krb5.PrepareDefaultService(toKrb5Config(config))
 	}
 
-	// Authenticate: always use GSSAPI unless explicit anonymous root-context override is enabled.
-	switch {
-	case config.AllowAnonymousRootBind:
-		if bindErr := conn.UnauthenticatedBind(""); bindErr != nil {
-			return nil, closeFailedLDAPSetup(conn, fmt.Errorf("failed anonymous LDAP bind: %w", bindErr))
-		}
-		logging.Infof("Authenticated to AD LDAP with anonymous bind override")
-	case !sealed:
-		if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
-			credentialErr := errors.New("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
-			return nil, closeFailedLDAPSetup(conn, credentialErr)
-		}
-
-		krbAuthStart := time.Now()
-		err = bindGSSAPIContext(ctx, conn, config, serverHost)
-		stats.ObserveDCKRBAS(serverHost, config.KerberosKDCOverride, time.Since(krbAuthStart), err)
-		if err != nil {
-			return nil, closeFailedLDAPSetup(conn, fmt.Errorf("failed to bind with GSSAPI: %w", err))
-		}
-		logging.Infof("Authenticated to AD LDAP with GSSAPI (principal: %s)", config.KerberosPrincipal)
-	default:
-		logging.Infof("Authenticated to AD LDAP with mutual GSSAPI confidentiality (principal: %s)", config.KerberosPrincipal)
+	if err := target.bind(ctx, conn, config); err != nil {
+		return nil, closeFailedLDAPSetup(conn, err)
 	}
 	if !stop() || ctx.Err() != nil {
 		return nil, closeFailedLDAPSetup(conn, ctx.Err())
@@ -389,20 +399,39 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		return nil, closeFailedLDAPSetup(conn, err)
 	}
 
-	logging.Infof("Connected to AD LDAP server: %s", server)
+	logging.Infof("Connected to AD LDAP server: %s", target.server)
 
-	client := &ADClient{
+	client := target.newClient(conn, config)
+	if config.JoinIdentity != nil {
+		if err := verifyJoinedIdentity(ctx, conn, *config.JoinIdentity); err != nil {
+			return nil, closeFailedLDAPSetup(conn, err)
+		}
+	}
+
+	// Initialize the DC router for this domain (ensures immediate setup for DC tracking)
+	if config.DNSDomain != "" {
+		_ = dcrouter.GetDomainRouter(config.DNSDomain)
+	}
+	return client, nil
+}
+
+func (target adTarget) newClient(conn *ldap.Conn, config Config) *ADClient {
+	pageSize := config.PageSize
+	if pageSize <= 0 {
+		pageSize = defaultLDAPPageSize
+	}
+	return &ADClient{
 		conn:                      conn,
 		baseDN:                    config.BaseDN,
 		domain:                    config.Domain,
 		dnsDomain:                 config.DNSDomain,
-		serverHost:                serverHost,
-		serverURL:                 server,
+		serverHost:                target.host,
+		serverURL:                 target.server,
 		dialer:                    config.Dialer,
 		pageSize:                  pageSize,
 		useTLS:                    true,
-		tlsConfig:                 trust,
-		trust:                     security,
+		tlsConfig:                 target.tls,
+		trust:                     target.trust,
 		homeDirBasePath:           config.HomeDirBasePath,
 		kerberosKeytab:            config.KerberosKeytab,
 		kerberosPrincipal:         config.KerberosPrincipal,
@@ -417,7 +446,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		debugLDAP:                 config.DebugLDAP,
 		proxySearch:               config.ProxySearch && !config.AllowAnonymousRootBind,
 		machineService:            config.MachineService,
-		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, serverHost, config.DebugLDAP), config.BaseDN, pageSize, config.HomeDirBasePath),
+		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, target.host, config.DebugLDAP), config.BaseDN, pageSize, config.HomeDirBasePath),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN, config.HomeDirBasePath),
 		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
@@ -425,20 +454,31 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		domainSID:                 domainsid.NewDomainSID(conn, config.BaseDN),
 		trustDomain:               trustdomain.NewTrustDomain(conn, nil, config.BaseDN, config.DNSDomain, config.KerberosKeytab, config.KerberosPrincipal, true),
 	}
+}
 
-	if config.JoinIdentity != nil {
-		if err := verifyJoinedIdentity(ctx, conn, *config.JoinIdentity); err != nil {
-			return nil, closeFailedLDAPSetup(conn, err)
+// Ordinary TLS sessions still need an LDAP bind; sealed sessions bound during dial.
+func (target adTarget) bind(ctx context.Context, conn *ldap.Conn, config Config) error {
+	switch {
+	case config.AllowAnonymousRootBind:
+		if err := conn.UnauthenticatedBind(""); err != nil {
+			return fmt.Errorf("failed anonymous LDAP bind: %w", err)
 		}
+		logging.Infof("Authenticated to AD LDAP with anonymous bind override")
+	case !target.sealed:
+		if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
+			return errors.New("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
+		}
+		start := time.Now()
+		err := bindGSSAPIContext(ctx, conn, config, target.host)
+		stats.ObserveDCKRBAS(target.host, config.KerberosKDCOverride, time.Since(start), err)
+		if err != nil {
+			return fmt.Errorf("failed to bind with GSSAPI: %w", err)
+		}
+		logging.Infof("Authenticated to AD LDAP with GSSAPI (principal: %s)", config.KerberosPrincipal)
+	default:
+		logging.Infof("Authenticated to AD LDAP with mutual GSSAPI confidentiality (principal: %s)", config.KerberosPrincipal)
 	}
-
-	// Initialize the DC router for this domain (ensures immediate setup for DC tracking)
-	if config.DNSDomain != "" {
-		// GetDomainRouter creates a new router if needed, ensuring DC tracking is ready
-		_ = dcrouter.GetDomainRouter(config.DNSDomain)
-	}
-
-	return client, nil
+	return nil
 }
 
 func closeFailedLDAPSetup(conn *ldap.Conn, setupErr error) error {

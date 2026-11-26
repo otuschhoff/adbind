@@ -75,7 +75,9 @@ func TestContextIterationStopsWithinExpiredPage(t *testing.T) {
 	}()
 	if updateErr := store.Update(func(tx *Transaction) error {
 		for index := range 257 {
-			if putErr := tx.tx.Bucket(bucketKV).Put([]byte(fmt.Sprintf("expired:%03d", index)), encodeValue(time.Unix(1, 0), []byte("1"))); putErr != nil {
+			key := []byte(fmt.Sprintf("expired:%03d", index))
+			value := encodeValue(time.Unix(1, 0), []byte("1"))
+			if putErr := tx.tx.Bucket([]byte(bucketKV)).Put(key, value); putErr != nil {
 				return putErr
 			}
 		}

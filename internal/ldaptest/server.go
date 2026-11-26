@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -30,9 +31,13 @@ type Server struct {
 }
 
 // DialContext ignores the supplied address and dials the fixture's address.
-// It returns dial errors unchanged; the caller must close a successful connection.
+// The caller must close a successful connection.
 func (s *Server) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
-	return (&net.Dialer{}).DialContext(ctx, network, s.Address)
+	conn, err := (&net.Dialer{}).DialContext(ctx, network, s.Address)
+	if err != nil {
+		return nil, fmt.Errorf("dial loopback LDAP fixture: %w", err)
+	}
+	return conn, nil
 }
 
 // Start sets up a loopback LDAP fixture that expects a StartTLS exchange before

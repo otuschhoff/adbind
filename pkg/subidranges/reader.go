@@ -12,25 +12,27 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
-var profile = directoryquery.Profile{
-	Class: "ipaSubordinateId", ClassOID: "2.16.840.1.113730.3.8.24.4",
-	Attributes: map[string]string{
-		"ipaOwner":        "2.16.840.1.113730.3.8.23.13",
-		"ipaSubUidNumber": "2.16.840.1.113730.3.8.23.7", "ipaSubUidCount": "2.16.840.1.113730.3.8.23.8",
-		"ipaSubGidNumber": "2.16.840.1.113730.3.8.23.10", "ipaSubGidCount": "2.16.840.1.113730.3.8.23.11",
-	},
-	Types: map[string]directoryquery.AttributeType{
-		"ipaOwner":        {Syntax: "2.5.5.1", OMSyntax: "127", Single: true, ObjectClass: []byte{0x2b, 0x0c, 0x02, 0x87, 0x73, 0x1c, 0x00, 0x85, 0x4a}},
-		"ipaSubUidNumber": {Syntax: "2.5.5.16", OMSyntax: "65", Single: true},
-		"ipaSubUidCount":  {Syntax: "2.5.5.16", OMSyntax: "65", Single: true},
-		"ipaSubGidNumber": {Syntax: "2.5.5.16", OMSyntax: "65", Single: true},
-		"ipaSubGidCount":  {Syntax: "2.5.5.16", OMSyntax: "65", Single: true},
-	},
+func subIDProfile() directoryquery.Profile {
+	return directoryquery.Profile{
+		Class: "ipaSubordinateId", ClassOID: "2.16.840.1.113730.3.8.24.4",
+		Attributes: map[string]string{
+			"ipaOwner":        "2.16.840.1.113730.3.8.23.13",
+			"ipaSubUidNumber": "2.16.840.1.113730.3.8.23.7", "ipaSubUidCount": "2.16.840.1.113730.3.8.23.8",
+			"ipaSubGidNumber": "2.16.840.1.113730.3.8.23.10", "ipaSubGidCount": "2.16.840.1.113730.3.8.23.11",
+		},
+		Types: map[string]directoryquery.AttributeType{
+			"ipaOwner":        {Syntax: "2.5.5.1", OMSyntax: "127", Single: true, ObjectClass: []byte{0x2b, 0x0c, 0x02, 0x87, 0x73, 0x1c, 0x00, 0x85, 0x4a}},
+			"ipaSubUidNumber": {Syntax: "2.5.5.16", OMSyntax: "65", Single: true},
+			"ipaSubUidCount":  {Syntax: "2.5.5.16", OMSyntax: "65", Single: true},
+			"ipaSubGidNumber": {Syntax: "2.5.5.16", OMSyntax: "65", Single: true},
+			"ipaSubGidCount":  {Syntax: "2.5.5.16", OMSyntax: "65", Single: true},
+		},
+	}
 }
 
 // Read loads and validates the complete subordinate ID inventory beneath base.
 func Read(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
-	records, err := directoryquery.Read(ctx, session, base, profile, func(entry *ldap.Entry) (Record, error) {
+	records, err := directoryquery.Read(ctx, session, base, subIDProfile(), func(entry *ldap.Entry) (Record, error) {
 		return parseRecord(entry, base)
 	})
 	if err != nil {

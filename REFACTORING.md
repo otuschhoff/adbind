@@ -480,6 +480,21 @@ Linux normal and race tests and vet passed for the changed packages.
 Windows amd64 builds, test cross-compilation, and vet passed. No Windows
 tests ran natively, and no live AD operations were performed.
 
+The twenty-second batch closed 50 distinct findings from `78f3d68f`.
+Root amd64 lint findings fell from 587 to 549 on Linux and from 458 to
+415 on Windows. The count takes the larger reduction per file and
+analyzer across the two platforms and excludes variable `gomoddirectives`
+reports. Neither platform reported type-check findings or per-file
+analyzer increases.
+
+The changes simplify reload wiring, directory readers, LDAP test
+fixtures, and Kerberos and LDAP client setup. They also bound Linux
+service UID conversions and replace mutable lookup data with constants
+or fresh values. All 17 changed Go packages passed offline Linux normal
+and race tests and vet, and Windows amd64 build, test cross-compilation,
+and vet. No Windows tests ran natively, and no live AD operations were
+performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

@@ -55,7 +55,7 @@ func newWindowsCommand() *cobra.Command {
 			}
 			paths, err := windowsplatform.DefaultPaths()
 			if err != nil {
-				return err
+				return fmt.Errorf("resolve default adbind paths: %w", err)
 			}
 			configPath = cmp.Or(configPath, paths.Config)
 			stateDir = cmp.Or(stateDir, paths.StateDir)
@@ -120,7 +120,7 @@ func managedWindowsServicePlan(configPath string, installed windowsservice.Insta
 		installed.Generation,
 	)
 	if err != nil {
-		return windowsservice.Options{}, nil, err
+		return windowsservice.Options{}, nil, fmt.Errorf("load managed service config: %w", err)
 	}
 	opts := windowsservice.Options{
 		Name: installed.Name, StateDirectory: installed.StateDirectory,
@@ -138,10 +138,10 @@ func managedWindowsServicePlan(configPath string, installed windowsservice.Insta
 func loadWindowsCommandPlan(configPath string, paths windowsplatform.Paths) (*config.Config, error) {
 	cfg, err := config.LoadConfigPlan(configPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load Windows command config: %w", err)
 	}
 	if cfg.Profile() != config.WindowsProxyProfile {
-		return nil, errors.New("Windows foreground qualification requires windows_proxy")
+		return nil, errors.New("foreground qualification on Windows requires windows_proxy")
 	}
 	applyWindowsCommandDefaults(cfg, paths)
 	return cfg, nil
