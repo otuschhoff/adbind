@@ -554,59 +554,71 @@ func deploymentExtensions(t *testing.T, id string, receipt *deploymentReceipt) {
 	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat("/userdb-profile.json"); err == nil {
-		var inventory deploymentOriginalInventory
-		deploymentReadJSON(t, "/userdb-profile.json", &inventory)
-		tuple, ok := deploymentTuple(inventory, id)
-		if !ok {
-			t.Fatal("missing original userdb deployment tuple")
+	if _, err := os.Stat("/userdb-profile.json"); err != nil {
+		if !os.IsNotExist(err) {
+			t.Fatal(err)
 		}
-		deploymentHash(t, "/original"+tuple.UserDBCTL.Path, tuple.UserDBCTL.SHA256, tuple.ELFClass)
-		for _, library := range tuple.Libraries {
-			deploymentHash(t, "/original"+library.Path, library.SHA256, 0)
-		}
-		receipt.ExtensionHashes["userdbctl"] = tuple.UserDBCTL.SHA256
-		path := "/run/systemd/userdb/io.adbind.UserDatabase"
-		if mkdirAllErr := os.MkdirAll(filepath.Dir(path), 0o700); mkdirAllErr != nil {
-			t.Fatal(mkdirAllErr)
-		}
-		deploymentSocketAbsent(t, path)
-		deploymentUserDB(t, tuple, "user", "alice@example.test", false)
-		candidate := deploymentRuntime(t, id, "userdb", path, false)
-		if candidate == nil {
-			t.Fatal("userdb candidate fixture was not created")
-		}
-		before := candidate.calls.Load()
-		deploymentUserDB(t, tuple, "user", "alice@example.test", true)
-		deploymentUserDB(t, tuple, "group", "extra@example.test", true)
-		if candidate.calls.Load() <= before {
-			t.Fatal("default provider discovery did not reach the candidate")
-		}
-		candidate.unavailable.Store(true)
-		before = candidate.calls.Load()
-		deploymentUserDB(t, tuple, "user", "alice@example.test", false)
-		if candidate.calls.Load() <= before {
-			t.Fatal("default discovery unavailable control skipped the provider")
-		}
-		candidate.unavailable.Store(false)
-		deploymentUserDB(t, tuple, "user", "alice@example.test", true)
-		deploymentClose(t, candidate)
-		deploymentSocketAbsent(t, path)
-		deploymentUserDB(t, tuple, "user", "alice@example.test", false)
-		restarted := deploymentRuntime(t, id, "userdb", path, false)
-		if restarted == nil {
-			t.Fatal("restarted userdb fixture was not created")
-		}
-		deploymentUserDB(t, tuple, "user", "alice@example.test", true)
-		if restarted.calls.Load() == 0 {
-			t.Fatal("default discovery failed to rediscover the restarted candidate")
-		}
-		deploymentClose(t, restarted)
-		deploymentSocketAbsent(t, path)
-		receipt.Checks = append(receipt.Checks, "userdb-default-discovery-failure-restart")
-	} else if !os.IsNotExist(err) {
-		t.Fatal(err)
+		return
 	}
+	deploymentUserDBExtension(t, id, receipt)
+}
+
+func deploymentUserDBExtension(t *testing.T, id string, receipt *deploymentReceipt) {
+	t.Helper()
+	var inventory deploymentOriginalInventory
+	deploymentReadJSON(t, "/userdb-profile.json", &inventory)
+	tuple, ok := deploymentTuple(inventory, id)
+	if !ok {
+		t.Fatal("missing original userdb deployment tuple")
+	}
+	deploymentHash(t, "/original"+tuple.UserDBCTL.Path, tuple.UserDBCTL.SHA256, tuple.ELFClass)
+	for _, library := range tuple.Libraries {
+		deploymentHash(t, "/original"+library.Path, library.SHA256, 0)
+	}
+	receipt.ExtensionHashes["userdbctl"] = tuple.UserDBCTL.SHA256
+	path := "/run/systemd/userdb/io.adbind.UserDatabase"
+	if mkdirAllErr := os.MkdirAll(filepath.Dir(path), 0o700); mkdirAllErr != nil {
+		t.Fatal(mkdirAllErr)
+	}
+	deploymentSocketAbsent(t, path)
+	deploymentUserDB(t, tuple, "user", "alice@example.test", false)
+	candidate := deploymentRuntime(t, id, "userdb", path, false)
+	if candidate == nil {
+		t.Fatal("userdb candidate fixture was not created")
+	}
+	before := candidate.calls.Load()
+	deploymentUserDB(t, tuple, "user", "alice@example.test", true)
+	deploymentUserDB(t, tuple, "group", "extra@example.test", true)
+	if candidate.calls.Load() <= before {
+		t.Fatal("default provider discovery did not reach the candidate")
+	}
+	candidate.unavailable.Store(true)
+	before = candidate.calls.Load()
+	deploymentUserDB(t, tuple, "user", "alice@example.test", false)
+	if candidate.calls.Load() <= before {
+		t.Fatal("default discovery unavailable control skipped the provider")
+	}
+	candidate.unavailable.Store(false)
+	deploymentUserDB(t, tuple, "user", "alice@example.test", true)
+	deploymentClose(t, candidate)
+	deploymentCheckUserDBRestart(t, id, path, tuple)
+	receipt.Checks = append(receipt.Checks, "userdb-default-discovery-failure-restart")
+}
+
+func deploymentCheckUserDBRestart(t *testing.T, id, path string, tuple deploymentOriginalTuple) {
+	t.Helper()
+	deploymentSocketAbsent(t, path)
+	deploymentUserDB(t, tuple, "user", "alice@example.test", false)
+	restarted := deploymentRuntime(t, id, "userdb", path, false)
+	if restarted == nil {
+		t.Fatal("restarted userdb fixture was not created")
+	}
+	deploymentUserDB(t, tuple, "user", "alice@example.test", true)
+	if restarted.calls.Load() == 0 {
+		t.Fatal("default discovery failed to rediscover the restarted candidate")
+	}
+	deploymentClose(t, restarted)
+	deploymentSocketAbsent(t, path)
 }
 
 func TestLinuxQueryDeploymentContainer(t *testing.T) {

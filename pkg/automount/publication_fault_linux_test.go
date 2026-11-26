@@ -302,7 +302,7 @@ func TestPublisherVerificationFailureAndCrashBeforeVerification(t *testing.T) {
 	bad := errors.New("private verifier diagnostic")
 	p.deps.Verify = func(context.Context, string, []string) error { return bad }
 	tx, err := p.Stage(t.Context(), plan)
-	if tx == nil || !errors.Is(err, bad) || strings.Contains(err.Error(), bad.Error()) {
+	if tx == nil || err == nil || !errors.Is(err, bad) || strings.Contains(err.Error(), bad.Error()) {
 		t.Fatal("verification failure was lost/disclosed", err)
 	}
 	if publisherCloseErr := p.Close(); publisherCloseErr != nil {

@@ -192,62 +192,19 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	manager.mu.Unlock()
 	var attempted *Snapshot
 	commitFailed := false
-	defer func() {
-		manager.mu.Lock()
-		manager.status.Preparing = false
-		if err != nil {
-			manager.status.LastError = err.Error()
-			if attempted != nil {
-				manager.recordReloadFailureLocked(attempted.Fingerprint, commitFailed, err)
-			}
-		} else {
-			manager.status.LastError = ""
-			manager.failedAttempts, manager.commitBlocked, manager.lastFailure = 0, false, nil
-		}
-		manager.notifyLocked()
-		manager.mu.Unlock()
-	}()
-	snapshot, err := source(ctx)
+	defer func() { manager.finishReload(attempted, commitFailed, err) }()
+	snapshot, err := manager.readReloadSnapshot(ctx, source)
 	if err != nil {
 		return err
 	}
-	snapshot.Config = snapshot.Config.Snapshot()
-	if snapshot.Config == nil {
-		return errors.New("source returned no configuration")
-	}
-	if profileErr := manager.validateReloadProfile(snapshot.Config); profileErr != nil {
-		return profileErr
-	}
-	manager.mu.Lock()
-	current := manager.current
-	capacity := len(manager.retired) < 2
-	blocked := !force && snapshot.Fingerprint == manager.failedFingerprint && manager.lastFailure != nil && (manager.commitBlocked || time.Now().Before(manager.retryAt))
-	previousFailure := manager.lastFailure
-	manager.mu.Unlock()
-	if blocked {
+	current, capacity, previousFailure := manager.reloadState(snapshot.Fingerprint, force)
+	if previousFailure != nil {
 		return previousFailure
 	}
 	attempted = &snapshot
-	if current == nil && manager.linux && snapshot.Config.AutomountSyncEnabled() {
-		if runtimeErr := snapshot.Config.RequireSupportedRuntime(); runtimeErr != nil {
-			return fmt.Errorf("validate initial automount runtime: %w", runtimeErr)
-		}
-	}
-	switch {
-	case current != nil:
-		if manager.linux && current.snapshot.Config.MachineIdentity() != snapshot.Config.MachineIdentity() {
-			return errors.New("restart required for machine credential identity changes")
-		}
-		if !force && current.snapshot.Fingerprint == snapshot.Fingerprint {
-			return nil
-		}
-		if validationErr := validateReplacement(current.snapshot, snapshot); validationErr != nil {
-			return validationErr
-		}
-	default:
-		if validationErr := snapshot.Config.Validate(); validationErr != nil {
-			return fmt.Errorf("validate initial configuration: %w", validationErr)
-		}
+	unchanged, err := manager.checkReplacement(current, snapshot, force)
+	if unchanged || err != nil {
+		return err
 	}
 	if !capacity {
 		return ErrCapacity
@@ -255,32 +212,24 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	candidate, err := manager.prepare(ctx, snapshot.Config.Snapshot())
 	owned := true
 	defer func() {
-		if owned && candidate.Close != nil {
-			entry := &generation{candidate: candidate, retired: true, disposing: true, disposed: make(chan struct{})}
-			manager.mu.Lock()
-			manager.retired[entry] = true
-			manager.mu.Unlock()
-			go manager.dispose(entry)
-			select {
-			case <-entry.disposed:
-				err = errors.Join(err, entry.closeErr)
-			case <-ctx.Done():
-				err = errors.Join(err, ctx.Err())
-			}
+		if owned {
+			err = manager.discardCandidate(ctx, candidate, err)
 		}
 	}()
 	if err != nil {
 		return err
 	}
-	if manager.linux && snapshot.Config.AutomountSyncEnabled() && candidate.Ready != nil && candidate.Ready() && candidate.MachineRead == nil {
-		return errors.New("factory returned no protected automount machine session provider")
-	}
-	if manager.linux && snapshot.Config.ReadOnlyQueriesEnabled() && candidate.Ready != nil && candidate.Ready() && candidate.Queries == nil {
-		return errors.New("factory returned no read-only identity query provider")
-	}
-	if validationErr := manager.validatePreparedCandidate(snapshot.Config, candidate); validationErr != nil {
+	if validationErr := manager.checkPreparedCandidate(snapshot.Config, candidate); validationErr != nil {
 		return validationErr
 	}
+	if verifyErr := verifyReloadSnapshot(ctx, source, snapshot); verifyErr != nil {
+		return verifyErr
+	}
+	commitFailed, err = manager.publishReload(ctx, snapshot, candidate, &owned)
+	return err
+}
+
+func verifyReloadSnapshot(ctx context.Context, source Source, snapshot Snapshot) error {
 	latest, err := source(ctx)
 	if err != nil {
 		return err
@@ -288,19 +237,112 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	if latest.Fingerprint != snapshot.Fingerprint || latest.RestartFingerprint != snapshot.RestartFingerprint {
 		return ErrChanged
 	}
+	return nil
+}
+
+func (manager *Manager) readReloadSnapshot(ctx context.Context, source Source) (Snapshot, error) {
+	snapshot, err := source(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot.Config = snapshot.Config.Snapshot()
+	if snapshot.Config == nil {
+		return Snapshot{}, errors.New("source returned no configuration")
+	}
+	if err := manager.validateReloadProfile(snapshot.Config); err != nil {
+		return Snapshot{}, err
+	}
+	return snapshot, nil
+}
+
+func (manager *Manager) reloadState(fingerprint [32]byte, force bool) (*generation, bool, error) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	current := manager.current
+	capacity := len(manager.retired) < 2
+	if !force && fingerprint == manager.failedFingerprint && manager.lastFailure != nil && (manager.commitBlocked || time.Now().Before(manager.retryAt)) {
+		return current, capacity, manager.lastFailure
+	}
+	return current, capacity, nil
+}
+
+func (manager *Manager) finishReload(attempted *Snapshot, commitFailed bool, err error) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	manager.status.Preparing = false
+	if err != nil {
+		manager.status.LastError = err.Error()
+		if attempted != nil {
+			manager.recordReloadFailureLocked(attempted.Fingerprint, commitFailed, err)
+		}
+	} else {
+		manager.status.LastError = ""
+		manager.failedAttempts, manager.commitBlocked, manager.lastFailure = 0, false, nil
+	}
+	manager.notifyLocked()
+}
+
+func (manager *Manager) checkReplacement(current *generation, snapshot Snapshot, force bool) (bool, error) {
+	if current != nil {
+		if manager.linux && current.snapshot.Config.MachineIdentity() != snapshot.Config.MachineIdentity() {
+			return false, errors.New("restart required for machine credential identity changes")
+		}
+		if !force && current.snapshot.Fingerprint == snapshot.Fingerprint {
+			return true, nil
+		}
+		return false, validateReplacement(current.snapshot, snapshot)
+	}
+	if manager.linux && snapshot.Config.AutomountSyncEnabled() {
+		if runtimeErr := snapshot.Config.RequireSupportedRuntime(); runtimeErr != nil {
+			return false, fmt.Errorf("validate initial automount runtime: %w", runtimeErr)
+		}
+	}
+	if validationErr := snapshot.Config.Validate(); validationErr != nil {
+		return false, fmt.Errorf("validate initial configuration: %w", validationErr)
+	}
+	return false, nil
+}
+
+func (manager *Manager) discardCandidate(ctx context.Context, candidate Candidate, cause error) error {
+	if candidate.Close == nil {
+		return cause
+	}
+	entry := &generation{candidate: candidate, retired: true, disposing: true, disposed: make(chan struct{})}
+	manager.mu.Lock()
+	manager.retired[entry] = true
+	manager.mu.Unlock()
+	go manager.dispose(entry)
+	select {
+	case <-entry.disposed:
+		return errors.Join(cause, entry.closeErr)
+	case <-ctx.Done():
+		return errors.Join(cause, ctx.Err())
+	}
+}
+
+func (manager *Manager) checkPreparedCandidate(cfg *config.Config, candidate Candidate) error {
+	if manager.linux && cfg.AutomountSyncEnabled() && candidate.Ready != nil && candidate.Ready() && candidate.MachineRead == nil {
+		return errors.New("factory returned no protected automount machine session provider")
+	}
+	if manager.linux && cfg.ReadOnlyQueriesEnabled() && candidate.Ready != nil && candidate.Ready() && candidate.Queries == nil {
+		return errors.New("factory returned no read-only identity query provider")
+	}
+	return manager.validatePreparedCandidate(cfg, candidate)
+}
+
+func (manager *Manager) publishReload(ctx context.Context, snapshot Snapshot, candidate Candidate, owned *bool) (bool, error) {
 	manager.mu.Lock()
 	if manager.closed || ctx.Err() != nil {
 		manager.mu.Unlock()
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("publish reload generation: %w", err)
+			return false, fmt.Errorf("publish reload generation: %w", err)
 		}
-		return ErrClosed
+		return false, ErrClosed
 	}
 	if candidate.Commit != nil {
 		if err := candidate.Commit(ctx); err != nil {
-			commitFailed = true
 			manager.mu.Unlock()
-			return err
+			return true, err
 		}
 	}
 	previous := manager.current
@@ -309,34 +351,39 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	manager.current = &generation{candidate: candidate, snapshot: snapshot, revision: manager.status.Generation, disposed: make(chan struct{}), context: generationContext, cancel: generationCancel}
 	close(manager.generationChanged)
 	manager.generationChanged = make(chan struct{})
-	owned = false
+	*owned = false
 	select {
 	case <-manager.ready:
 	default:
 		close(manager.ready)
 	}
-	var closePrevious *generation
-	if previous != nil {
-		previous.cancel()
-		if previous.candidate.Retire != nil {
-			previous.candidate.Retire()
-		}
-		if previous.candidate.Queries != nil {
-			previous.candidate.Queries.Retire()
-		}
-		previous.retired = true
-		manager.retired[previous] = true
-		if previous.refs == 0 {
-			previous.disposing = true
-			closePrevious = previous
-		}
-	}
+	closePrevious := manager.markReloadRetiredLocked(previous)
 	manager.notifyLocked()
 	manager.mu.Unlock()
 	if closePrevious != nil {
 		manager.retire(closePrevious)
 	}
-	return nil
+	return false, nil
+}
+
+func (manager *Manager) markReloadRetiredLocked(previous *generation) *generation {
+	if previous == nil {
+		return nil
+	}
+	previous.cancel()
+	if previous.candidate.Retire != nil {
+		previous.candidate.Retire()
+	}
+	if previous.candidate.Queries != nil {
+		previous.candidate.Queries.Retire()
+	}
+	previous.retired = true
+	manager.retired[previous] = true
+	if previous.refs != 0 {
+		return nil
+	}
+	previous.disposing = true
+	return previous
 }
 
 func (manager *Manager) validateReloadProfile(cfg *config.Config) error {

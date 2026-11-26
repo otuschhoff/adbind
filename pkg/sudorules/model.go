@@ -69,13 +69,22 @@ func (r Rule) AccountedBytes() int {
 
 // ValidText reports whether text is nonblank, bounded, trimmed UTF-8 without controls.
 func ValidText(text string, limit int) bool {
-	return text != "" && len(text) <= limit && utf8.ValidString(text) && strings.TrimSpace(text) == text && !strings.ContainsFunc(text, unicode.IsControl)
+	return text != "" && len(text) <= limit && utf8.ValidString(text) &&
+		strings.TrimSpace(text) == text && !strings.ContainsFunc(text, unicode.IsControl)
 }
 
-const attributeCount = 11
+const (
+	attributeCount = 11
+	attrOrder      = "sudoOrder"
+	attrNotBefore  = "sudoNotBefore"
+	attrNotAfter   = "sudoNotAfter"
+)
 
 func attributeNames() [attributeCount]string {
-	return [...]string{"cn", "sudoUser", "sudoHost", "sudoCommand", "sudoRunAs", "sudoOption", "sudoRunAsUser", "sudoRunAsGroup", "sudoNotBefore", "sudoNotAfter", "sudoOrder"}
+	return [...]string{
+		"cn", "sudoUser", "sudoHost", "sudoCommand", "sudoRunAs", "sudoOption", "sudoRunAsUser", "sudoRunAsGroup",
+		attrNotBefore, attrNotAfter, attrOrder,
+	}
 }
 
 func canonicalAttribute(name string) string {
@@ -135,72 +144,9 @@ func Validate(records []Rule) ([]Rule, error) {
 			return nil, ErrInvalid
 		}
 		names[ldapcache.EqualFoldKey(record.Name)] = true
-		if len(record.Attributes) > attributeCount {
-			return nil, ErrTooLarge
-		}
-		item := Rule{Name: strings.Clone(record.Name)}
-		seen := make(map[string]bool)
-		size := recordOverhead + len(record.Name)
-		for _, attr := range record.Attributes {
-			name := canonicalAttribute(attr.Name)
-			if name == "" || seen[name] || len(attr.Values) == 0 {
-				return nil, ErrInvalid
-			}
-			if len(attr.Values) > MaxValues {
-				return nil, ErrTooLarge
-			}
-			seen[name] = true
-			values := make([]string, 0, len(attr.Values))
-			distinct := make(map[string]bool)
-			size += len(name) + valueOverhead
-			for _, value := range attr.Values {
-				if len(value) > MaxValue {
-					return nil, ErrTooLarge
-				}
-				if !ValidText(value, MaxValue) || distinct[value] {
-					return nil, ErrInvalid
-				}
-				distinct[value] = true
-				size += len(value) + valueOverhead
-				if size > MaxBytes-total {
-					return nil, ErrTooLarge
-				}
-				values = append(values, strings.Clone(value))
-			}
-			switch name {
-			case "cn":
-				if len(values) != 1 || values[0] != record.Name {
-					return nil, ErrInvalid
-				}
-			case "sudoOrder":
-				if len(values) != 1 {
-					return nil, ErrInvalid
-				}
-				if _, err := strconv.ParseUint(values[0], 10, 32); err != nil || strings.HasPrefix(values[0], "+") {
-					return nil, ErrInvalid
-				}
-			case "sudoNotBefore", "sudoNotAfter":
-				value, err := bound(values, name == "sudoNotBefore")
-				if err != nil {
-					return nil, err
-				}
-				values = []string{value}
-			}
-			item.Attributes = append(item.Attributes, Attribute{Name: name, Values: values})
-		}
-		if !seen["cn"] {
-			item.Attributes = append(item.Attributes, Attribute{Name: "cn", Values: []string{item.Name}})
-		}
-		if strings.EqualFold(item.Name, "defaults") {
-			if len(item.Values("sudoOption")) == 0 || seen["sudoUser"] || seen["sudoHost"] || seen["sudoCommand"] || seen["sudoRunAs"] || seen["sudoRunAsUser"] || seen["sudoRunAsGroup"] {
-				return nil, ErrInvalid
-			}
-		} else if len(item.Values("sudoUser")) == 0 || len(item.Values("sudoHost")) == 0 || len(item.Values("sudoCommand")) == 0 {
-			return nil, ErrInvalid
-		}
-		before, after := item.Values("sudoNotBefore"), item.Values("sudoNotAfter")
-		if len(before) > 0 && len(after) > 0 && before[0] > after[0] {
-			return nil, ErrInvalid
+		item, err := canonicalRule(record, MaxBytes-total)
+		if err != nil {
+			return nil, err
 		}
 		total += item.AccountedBytes()
 		if total > MaxBytes {
@@ -209,25 +155,131 @@ func Validate(records []Rule) ([]Rule, error) {
 		slices.SortFunc(item.Attributes, func(a, b Attribute) int { return strings.Compare(a.Name, b.Name) })
 		result = append(result, item)
 	}
-	slices.SortFunc(result, func(a, b Rule) int {
-		order := func(r Rule) uint64 {
-			v := r.Values("sudoOrder")
-			if len(v) == 0 {
-				return 0
-			}
-			n, _ := strconv.ParseUint(v[0], 10, 32)
-			return n
-		}
-		x, y := order(a), order(b)
-		if x > y {
-			return -1
-		}
-		if x < y {
-			return 1
-		}
-		return strings.Compare(ldapcache.EqualFoldKey(a.Name), ldapcache.EqualFoldKey(b.Name))
-	})
+	slices.SortFunc(result, compareRules)
 	return result, nil
+}
+
+func canonicalRule(record Rule, budget int) (Rule, error) {
+	if len(record.Attributes) > attributeCount {
+		return Rule{}, ErrTooLarge
+	}
+	item := Rule{Name: strings.Clone(record.Name), Attributes: nil}
+	seen := make(map[string]bool)
+	size := recordOverhead + len(record.Name)
+	for _, attr := range record.Attributes {
+		name := canonicalAttribute(attr.Name)
+		if err := checkAttribute(name, attr.Values, seen); err != nil {
+			return Rule{}, err
+		}
+		seen[name] = true
+		size += len(name) + valueOverhead
+		values, nextSize, err := copyAttributeValues(attr.Values, size, budget)
+		if err != nil {
+			return Rule{}, err
+		}
+		size = nextSize
+		values, err = normalizeAttributeValues(name, record.Name, values)
+		if err != nil {
+			return Rule{}, err
+		}
+		item.Attributes = append(item.Attributes, Attribute{Name: name, Values: values})
+	}
+	if !seen["cn"] {
+		item.Attributes = append(item.Attributes, Attribute{Name: "cn", Values: []string{item.Name}})
+	}
+	if !validRuleShape(item, seen) || !validRuleTimeRange(item) {
+		return Rule{}, ErrInvalid
+	}
+	return item, nil
+}
+
+func checkAttribute(name string, values []string, seen map[string]bool) error {
+	if name == "" || seen[name] || len(values) == 0 {
+		return ErrInvalid
+	}
+	if len(values) > MaxValues {
+		return ErrTooLarge
+	}
+	return nil
+}
+
+func copyAttributeValues(raw []string, size, budget int) ([]string, int, error) {
+	values := make([]string, 0, len(raw))
+	distinct := make(map[string]bool)
+	for _, value := range raw {
+		if len(value) > MaxValue {
+			return nil, 0, ErrTooLarge
+		}
+		if !ValidText(value, MaxValue) || distinct[value] {
+			return nil, 0, ErrInvalid
+		}
+		distinct[value] = true
+		size += len(value) + valueOverhead
+		if size > budget {
+			return nil, 0, ErrTooLarge
+		}
+		values = append(values, strings.Clone(value))
+	}
+	return values, size, nil
+}
+
+func normalizeAttributeValues(name, ruleName string, values []string) ([]string, error) {
+	switch name {
+	case "cn":
+		if len(values) != 1 || values[0] != ruleName {
+			return nil, ErrInvalid
+		}
+	case attrOrder:
+		if len(values) != 1 {
+			return nil, ErrInvalid
+		}
+		if _, err := strconv.ParseUint(values[0], 10, 32); err != nil || strings.HasPrefix(values[0], "+") {
+			return nil, ErrInvalid
+		}
+	case attrNotBefore, attrNotAfter:
+		value, err := bound(values, name == attrNotBefore)
+		if err != nil {
+			return nil, err
+		}
+		return []string{value}, nil
+	}
+	return values, nil
+}
+
+func validRuleShape(item Rule, seen map[string]bool) bool {
+	if strings.EqualFold(item.Name, "defaults") {
+		return len(item.Values("sudoOption")) > 0 &&
+			!seen["sudoUser"] && !seen["sudoHost"] && !seen["sudoCommand"] &&
+			!seen["sudoRunAs"] && !seen["sudoRunAsUser"] && !seen["sudoRunAsGroup"]
+	}
+	return len(item.Values("sudoUser")) > 0 &&
+		len(item.Values("sudoHost")) > 0 &&
+		len(item.Values("sudoCommand")) > 0
+}
+
+func validRuleTimeRange(item Rule) bool {
+	before, after := item.Values(attrNotBefore), item.Values(attrNotAfter)
+	return len(before) == 0 || len(after) == 0 || before[0] <= after[0]
+}
+
+func compareRules(a, b Rule) int {
+	x, y := ruleOrder(a), ruleOrder(b)
+	if x > y {
+		return -1
+	}
+	if x < y {
+		return 1
+	}
+	return strings.Compare(ldapcache.EqualFoldKey(a.Name), ldapcache.EqualFoldKey(b.Name))
+}
+
+func ruleOrder(rule Rule) uint64 {
+	values := rule.Values(attrOrder)
+	if len(values) == 0 {
+		return 0
+	}
+	order, _ := strconv.ParseUint(values[0], 10, 32)
+	return order
 }
 
 // Candidates deliberately leaves group, netgroup, wildcard and negation
@@ -240,7 +292,7 @@ func Candidates(records []Rule, names []string, uid uint32, defaults bool, now t
 		if strings.EqualFold(record.Name, "defaults") != defaults {
 			continue
 		}
-		before, after := record.Values("sudoNotBefore"), record.Values("sudoNotAfter")
+		before, after := record.Values(attrNotBefore), record.Values(attrNotAfter)
 		if len(before) > 0 && stamp < before[0] || len(after) > 0 && stamp > after[0] {
 			continue
 		}

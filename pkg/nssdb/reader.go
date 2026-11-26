@@ -24,15 +24,23 @@ func profile(class, oid string, attributes map[string]string) directoryquery.Pro
 	return directoryquery.Profile{Class: class, ClassOID: oid, Attributes: attributes}
 }
 
-var serviceProfile = profile("ipService", "1.3.6.1.1.1.2.3", map[string]string{
-	"ipServicePort": "1.3.6.1.1.1.1.15", "ipServiceProtocol": "1.3.6.1.1.1.1.16",
-})
-
-var hostProfile = directoryquery.Profile{
-	Class: "ipHost", ClassOID: "1.3.6.1.1.1.2.6", PublishedAttribute: "ipHostNumber",
-	Attributes: map[string]string{"ipHostNumber": "1.3.6.1.1.1.1.19", aliasAttribute: aliasOID},
+func serviceProfile() directoryquery.Profile {
+	return profile("ipService", "1.3.6.1.1.1.2.3", map[string]string{
+		"ipServicePort":     "1.3.6.1.1.1.1.15",
+		"ipServiceProtocol": "1.3.6.1.1.1.1.16",
+	})
 }
-var networkProfile = profile("ipNetwork", "1.3.6.1.1.1.2.7", map[string]string{"ipNetworkNumber": "1.3.6.1.1.1.1.20"})
+
+func hostProfile() directoryquery.Profile {
+	return directoryquery.Profile{
+		Class: "ipHost", ClassOID: "1.3.6.1.1.1.2.6", PublishedAttribute: "ipHostNumber",
+		Attributes: map[string]string{"ipHostNumber": "1.3.6.1.1.1.1.19", aliasAttribute: aliasOID},
+	}
+}
+
+func networkProfile() directoryquery.Profile {
+	return profile("ipNetwork", "1.3.6.1.1.1.2.7", map[string]string{"ipNetworkNumber": "1.3.6.1.1.1.1.20"})
+}
 
 func entryNames(entry *ldap.Entry) (string, []string, error) {
 	name, err := ldapattr.SingleAttribute(entry, "cn")
@@ -45,7 +53,7 @@ func entryNames(entry *ldap.Entry) (string, []string, error) {
 
 // ReadServices reads and validates all services beneath base from one protected census.
 func ReadServices(ctx context.Context, session directoryquery.Session, base string) ([]Service, error) {
-	groups, err := directoryquery.Read(ctx, session, base, serviceProfile, projectServiceEntry)
+	groups, err := directoryquery.Read(ctx, session, base, serviceProfile(), projectServiceEntry)
 	if err != nil {
 		return nil, fmt.Errorf("read directory service census: %w", err)
 	}
@@ -88,7 +96,7 @@ func projectServiceEntry(entry *ldap.Entry) ([]Service, error) {
 
 // ReadHosts reads and validates all hosts beneath base from one protected census.
 func ReadHosts(ctx context.Context, session directoryquery.Session, base string) ([]Host, error) {
-	records, err := directoryquery.Read(ctx, session, base, hostProfile, func(entry *ldap.Entry) (Host, error) {
+	records, err := directoryquery.Read(ctx, session, base, hostProfile(), func(entry *ldap.Entry) (Host, error) {
 		name, aliases, err := entryNames(entry)
 		if err != nil {
 			return Host{}, err
@@ -112,7 +120,7 @@ func ReadHosts(ctx context.Context, session directoryquery.Session, base string)
 
 // ReadNetworks reads and validates all networks beneath base from one protected census.
 func ReadNetworks(ctx context.Context, session directoryquery.Session, base string) ([]Network, error) {
-	records, err := directoryquery.Read(ctx, session, base, networkProfile, func(entry *ldap.Entry) (Network, error) {
+	records, err := directoryquery.Read(ctx, session, base, networkProfile(), func(entry *ldap.Entry) (Network, error) {
 		name, aliases, err := entryNames(entry)
 		if err != nil {
 			return Network{}, err

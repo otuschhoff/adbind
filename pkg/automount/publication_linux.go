@@ -630,7 +630,7 @@ func (p *Publisher) saveJournal(ctx context.Context, j publicationJournal) error
 // Stage rechecks an unmodified plan from this publisher and prepares verified
 // artifacts without exposing the final unit paths. It may return a transaction
 // alongside an error if a journal already needs recovery.
-func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (_ *PublicationTransaction, err error) {
+func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (*PublicationTransaction, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if leaseErr := p.lease(ctx); leaseErr != nil {
@@ -658,8 +658,7 @@ func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (_ *Public
 	if verifyOwnedErr := p.verifyOwned(ctx, current); verifyOwnedErr != nil {
 		return nil, verifyOwnedErr
 	}
-	if !plan.Changes.Changed && plan.old.PolicyHash == plan.next.PolicyHash && plan.old.SourceHash == plan.next.SourceHash &&
-		slices.Equal(plan.old.Metadata, plan.next.Metadata) && slices.Equal(plan.old.Credentials, plan.next.Credentials) {
+	if plan.unchanged() {
 		return &PublicationTransaction{publisher: p, journal: publicationJournal{Old: plan.old, New: plan.old}, noop: true}, nil
 	}
 	if guardErr := p.guard(ctx, changes(plan.old, plan.next)); guardErr != nil {
@@ -681,68 +680,97 @@ func (p *Publisher) Stage(ctx context.Context, plan *PublicationPlan) (_ *Public
 		}
 		return tx, nil
 	}
-	stage, _, err := p.directory(ctx, p.paths.units+"/"+stageName(j.ID), true, true)
+	return tx, p.stageArtifacts(ctx, tx)
+}
+
+func (plan *PublicationPlan) unchanged() bool {
+	return !plan.Changes.Changed && plan.old.PolicyHash == plan.next.PolicyHash && plan.old.SourceHash == plan.next.SourceHash &&
+		slices.Equal(plan.old.Metadata, plan.next.Metadata) && slices.Equal(plan.old.Credentials, plan.next.Credentials)
+}
+
+func (p *Publisher) stageArtifacts(ctx context.Context, tx *PublicationTransaction) (err error) {
+	j := tx.journal
+	stagePath := stageName(j.ID)
+	stage, _, err := p.directory(ctx, p.paths.units+"/"+stagePath, true, true)
 	if err != nil {
-		return tx, errors.Join(ErrRecoveryRequired, err)
+		return errors.Join(ErrRecoveryRequired, err)
 	}
 	defer func() { err = errors.Join(err, stage.Close()) }()
 	var stageStat unix.Stat_t
-	if err := unix.Fstat(int(stage.Fd()), &stageStat); err != nil {
-		return tx, fmt.Errorf("record publication staging directory identity: %w", err)
+	if statErr := unix.Fstat(int(stage.Fd()), &stageStat); statErr != nil {
+		return fmt.Errorf("record publication staging directory identity: %w", statErr)
 	}
-	tx.journal.Stage = ArtifactIdentity{Path: UnitDirectory + "/" + stageName(j.ID), Device: stageStat.Dev, Inode: stageStat.Ino}
-	if err := p.saveJournal(ctx, tx.journal); err != nil {
-		return tx, errors.Join(ErrRecoveryRequired, err)
+	tx.journal.Stage = ArtifactIdentity{Path: UnitDirectory + "/" + stagePath, Device: stageStat.Dev, Inode: stageStat.Ino}
+	if saveErr := p.saveJournal(ctx, tx.journal); saveErr != nil {
+		return errors.Join(ErrRecoveryRequired, saveErr)
 	}
-	var names []string
-	preparedIndexes := make(map[string]int)
+	preparedIndexes := make(map[string]int, len(tx.journal.New.Identities))
 	for i, id := range tx.journal.New.Identities {
 		preparedIndexes[id.Path] = i
 	}
-	for _, file := range j.New.Files {
-		if err := p.write(ctx, stage, file.Name, file.Data, 0o644); err != nil {
-			return tx, err
-		}
-		entry, err := p.read(ctx, stage, file.Name, 0o644, MaxUnitBytes)
-		if err != nil || !bytes.Equal(entry.data, file.Data) {
-			return tx, errors.Join(ErrOwnership, err)
-		}
-		setPreparedIdentity(&tx.journal.New, preparedIndexes[file.Path], entry.stat)
-		names = append(names, file.Name)
+	names, err := p.stageUnitFiles(ctx, stage, tx, preparedIndexes)
+	if err != nil {
+		return err
 	}
-	newLinks := make(map[string]BootLink)
-	for _, link := range j.New.Links {
-		newLinks[path.Base(link.Path)] = link
-	}
-	for i, name := range linkNames(j.Old, j.New) {
-		if link, ok := newLinks[name]; ok {
-			temp := fmt.Sprintf("link-%d", i)
-			if err := p.boundary(ctx, "symlink:"+temp, func() error { return unix.Symlinkat(link.Target, int(stage.Fd()), temp) }); err != nil {
-				return tx, err
-			}
-			entry, err := p.read(ctx, stage, temp, 0, 0)
-			if err != nil {
-				return tx, err
-			}
-			setPreparedIdentity(&tx.journal.New, preparedIndexes[link.Path], entry.stat)
-		}
+	if err := p.stageBootLinks(ctx, stage, tx, preparedIndexes); err != nil {
+		return err
 	}
 	if err := p.sync(ctx, stage, "staged-units"); err != nil {
-		return tx, err
+		return err
 	}
 	if len(names) != 0 {
-		if err := p.deps.Verify(ctx, p.physical(p.paths.units)+"/"+stageName(j.ID), slices.Clone(names)); err != nil {
-			return tx, &operationError{"verify staged systemd units", err}
+		if err := p.deps.Verify(ctx, p.physical(p.paths.units)+"/"+stagePath, slices.Clone(names)); err != nil {
+			return &operationError{"verify staged systemd units", err}
 		}
 	}
 	tx.journal.Verified = true
 	if err := validateManifest(ctx, tx.journal.New); err != nil {
-		return tx, err
+		return err
 	}
 	if err := p.saveJournal(ctx, tx.journal); err != nil {
-		return tx, errors.Join(ErrRecoveryRequired, err)
+		return errors.Join(ErrRecoveryRequired, err)
 	}
-	return tx, nil
+	return nil
+}
+
+func (p *Publisher) stageUnitFiles(ctx context.Context, stage *os.File, tx *PublicationTransaction, preparedIndexes map[string]int) ([]string, error) {
+	names := make([]string, 0, len(tx.journal.New.Files))
+	for _, file := range tx.journal.New.Files {
+		if err := p.write(ctx, stage, file.Name, file.Data, 0o644); err != nil {
+			return nil, err
+		}
+		entry, err := p.read(ctx, stage, file.Name, 0o644, MaxUnitBytes)
+		if err != nil || !bytes.Equal(entry.data, file.Data) {
+			return nil, errors.Join(ErrOwnership, err)
+		}
+		setPreparedIdentity(&tx.journal.New, preparedIndexes[file.Path], entry.stat)
+		names = append(names, file.Name)
+	}
+	return names, nil
+}
+
+func (p *Publisher) stageBootLinks(ctx context.Context, stage *os.File, tx *PublicationTransaction, preparedIndexes map[string]int) error {
+	j := tx.journal
+	newLinks := make(map[string]BootLink, len(j.New.Links))
+	for _, link := range j.New.Links {
+		newLinks[path.Base(link.Path)] = link
+	}
+	for i, name := range linkNames(j.Old, j.New) {
+		link, ok := newLinks[name]
+		if !ok {
+			continue
+		}
+		temp := fmt.Sprintf("link-%d", i)
+		if err := p.boundary(ctx, "symlink:"+temp, func() error { return unix.Symlinkat(link.Target, int(stage.Fd()), temp) }); err != nil {
+			return err
+		}
+		entry, err := p.read(ctx, stage, temp, 0, 0)
+		if err != nil {
+			return err
+		}
+		setPreparedIdentity(&tx.journal.New, preparedIndexes[link.Path], entry.stat)
+	}
+	return nil
 }
 
 func setPreparedIdentity(m *Manifest, index int, stat unix.Stat_t) {

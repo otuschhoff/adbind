@@ -194,23 +194,83 @@ func (m *nativeLifecycleManager) Observe(ctx context.Context, names []string, lo
 	}
 	wanted := slices.Clone(names)
 	slices.Sort(wanted)
-	if len(slices.Compact(slices.Clone(wanted))) != len(wanted) {
+	if hasRepeatedUnitName(wanted) {
 		return nil, ErrPolicy
 	}
-	for _, name := range wanted {
-		if _, _, ok := unitTarget(name); !ok {
-			return nil, ErrPolicy
-		}
-		if load {
-			var p dbus.ObjectPath
-			if err := m.buses[0].Object(systemdBusName, systemdManagerPath).CallWithContext(ctx, systemdManagerInterface+".LoadUnit", 0, name).Store(&p); err != nil {
-				return nil, &operationError{"load published unit definition", err}
-			}
-			if !p.IsValid() {
-				return nil, ErrConflict
-			}
+	if err := m.prepareObservation(ctx, wanted, load); err != nil {
+		return nil, err
+	}
+	present, err := m.observationInventory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result, err := m.observeWantedUnits(ctx, wanted, present, load)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.checkOwner(ctx); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return result, &operationError{"finish observing systemd units", err}
+	}
+	return result, nil
+}
+
+func hasRepeatedUnitName(sortedNames []string) bool {
+	for i := 1; i < len(sortedNames); i++ {
+		if sortedNames[i-1] == sortedNames[i] {
+			return true
 		}
 	}
+	return false
+}
+
+func (m *nativeLifecycleManager) observeWantedUnits(ctx context.Context, wanted []string, present map[string]dbus.ObjectPath, load bool) ([]UnitObservation, error) {
+	result := make([]UnitObservation, 0, len(wanted))
+	budget := 0
+	for _, name := range wanted {
+		unitPath, exists := present[name]
+		if !exists {
+			if load {
+				return nil, ErrConflict
+			}
+			result = append(result, UnitObservation{Name: name, LoadState: "not-found", ActiveState: "inactive"})
+			continue
+		}
+		u, err := m.observeUnit(ctx, name, unitPath)
+		if err != nil {
+			return nil, err
+		}
+		budget += observationBytes(u)
+		if budget > MaxSnapshotBytes {
+			return nil, ErrLimit
+		}
+		result = append(result, u)
+	}
+	return result, nil
+}
+
+func (m *nativeLifecycleManager) prepareObservation(ctx context.Context, wanted []string, load bool) error {
+	for _, name := range wanted {
+		if _, _, ok := unitTarget(name); !ok {
+			return ErrPolicy
+		}
+		if !load {
+			continue
+		}
+		var p dbus.ObjectPath
+		if err := m.buses[0].Object(systemdBusName, systemdManagerPath).CallWithContext(ctx, systemdManagerInterface+".LoadUnit", 0, name).Store(&p); err != nil {
+			return &operationError{"load published unit definition", err}
+		}
+		if !p.IsValid() {
+			return ErrConflict
+		}
+	}
+	return nil
+}
+
+func (m *nativeLifecycleManager) observationInventory(ctx context.Context) (map[string]dbus.ObjectPath, error) {
 	list, err := m.conn.ListUnitsContext(ctx)
 	if err != nil {
 		return nil, &operationError{"observe systemd inventory", err}
@@ -220,116 +280,108 @@ func (m *nativeLifecycleManager) Observe(ctx context.Context, names []string, lo
 	}
 	present := make(map[string]dbus.ObjectPath, len(list))
 	for _, u := range list {
-		if _, duplicate := present[u.Name]; duplicate {
-			return nil, ErrConflict
-		}
-		if !u.Path.IsValid() {
+		if _, duplicate := present[u.Name]; duplicate || !u.Path.IsValid() {
 			return nil, ErrConflict
 		}
 		present[u.Name] = u.Path
 	}
-	result := make([]UnitObservation, 0, len(wanted))
-	budget := 0
-	for _, name := range wanted {
-		u := UnitObservation{Name: name, LoadState: "not-found", ActiveState: "inactive"}
-		if _, exists := present[name]; !exists {
-			if load {
-				return nil, ErrConflict
-			}
-			result = append(result, u)
-			continue
-		}
-		p, err := m.conn.GetUnitPropertiesContext(ctx, name)
-		if err != nil {
-			return nil, &operationError{"observe effective unit properties", err}
-		}
-		var ok bool
-		u.LoadState, ok = p["LoadState"].(string)
-		if !ok {
-			return nil, ErrConflict
-		}
-		u.ActiveState, ok = p["ActiveState"].(string)
-		if !ok {
-			return nil, ErrConflict
-		}
-		u.SubState, ok = p["SubState"].(string)
-		if !ok {
-			return nil, ErrConflict
-		}
-		u.FragmentPath, ok = p["FragmentPath"].(string)
-		if !ok {
-			return nil, ErrConflict
-		}
-		u.DropInPaths, ok = p["DropInPaths"].([]string)
-		if !ok || len(u.DropInPaths) > MaxInspectionEntries {
-			return nil, ErrLimit
-		}
-		job, ok := p["Job"].([]interface{})
-		if !ok || len(job) != 2 {
-			return nil, ErrConflict
-		}
-		id, idOK := job[0].(uint32)
-		jobPath, pathOK := job[1].(dbus.ObjectPath)
-		if !idOK || !pathOK || !jobPath.IsValid() {
-			return nil, ErrConflict
-		}
-		u.JobID = id
-		if u.LoadState == "loaded" {
-			kind := "Mount"
-			if strings.HasSuffix(name, ".automount") {
-				kind = "Automount"
-			}
-			var properties map[string]dbus.Variant
-			path := present[name]
-			if err := m.buses[0].Object(systemdBusName, path).CallWithContext(ctx, propertiesInterface+".GetAll", 0, "org.freedesktop.systemd1."+kind).Store(&properties); err != nil {
-				return nil, &operationError{"observe effective mount properties", err}
-			}
-			u.Where, ok = properties["Where"].Value().(string)
-			if !ok {
-				return nil, ErrConflict
-			}
-			u.DirectoryMode, ok = properties["DirectoryMode"].Value().(uint32)
-			if !ok {
-				return nil, ErrConflict
-			}
-			if kind == "Mount" {
-				u.What, ok = properties["What"].Value().(string)
-				if !ok {
-					return nil, ErrConflict
-				}
-				u.Type, ok = properties["Type"].Value().(string)
-				if !ok {
-					return nil, ErrConflict
-				}
-				u.Options, ok = properties["Options"].Value().(string)
-				if !ok {
-					return nil, ErrConflict
-				}
-				u.TimeoutUSec, ok = properties["TimeoutUSec"].Value().(uint64)
-				if !ok {
-					return nil, ErrConflict
-				}
-			} else {
-				u.IdleUSec, ok = properties["TimeoutIdleUSec"].Value().(uint64)
-				if !ok {
-					return nil, ErrConflict
-				}
-			}
-		}
-		budget += len(u.Name) + len(u.Where) + len(u.FragmentPath) + len(u.What) + len(u.Type) + len(u.Options) + len(u.LoadState) + len(u.ActiveState) + len(u.SubState) + 128
-		for _, d := range u.DropInPaths {
-			budget += len(d) + 16
-		}
-		if budget > MaxSnapshotBytes {
-			return nil, ErrLimit
-		}
-		result = append(result, u)
+	return present, nil
+}
+
+func (m *nativeLifecycleManager) observeUnit(ctx context.Context, name string, unitPath dbus.ObjectPath) (UnitObservation, error) {
+	u := UnitObservation{Name: name}
+	p, err := m.conn.GetUnitPropertiesContext(ctx, name)
+	if err != nil {
+		return UnitObservation{}, &operationError{"observe effective unit properties", err}
 	}
-	if err := m.checkOwner(ctx); err != nil {
-		return nil, err
+	var ok bool
+	u.LoadState, ok = p["LoadState"].(string)
+	if !ok {
+		return UnitObservation{}, ErrConflict
 	}
-	if err := ctx.Err(); err != nil {
-		return result, &operationError{"finish observing systemd units", err}
+	u.ActiveState, ok = p["ActiveState"].(string)
+	if !ok {
+		return UnitObservation{}, ErrConflict
 	}
-	return result, nil
+	u.SubState, ok = p["SubState"].(string)
+	if !ok {
+		return UnitObservation{}, ErrConflict
+	}
+	u.FragmentPath, ok = p["FragmentPath"].(string)
+	if !ok {
+		return UnitObservation{}, ErrConflict
+	}
+	u.DropInPaths, ok = p["DropInPaths"].([]string)
+	if !ok || len(u.DropInPaths) > MaxInspectionEntries {
+		return UnitObservation{}, ErrLimit
+	}
+	job, ok := p["Job"].([]any)
+	if !ok || len(job) != 2 {
+		return UnitObservation{}, ErrConflict
+	}
+	id, idOK := job[0].(uint32)
+	jobPath, pathOK := job[1].(dbus.ObjectPath)
+	if !idOK || !pathOK || !jobPath.IsValid() {
+		return UnitObservation{}, ErrConflict
+	}
+	u.JobID = id
+	if u.LoadState != "loaded" {
+		return u, nil
+	}
+	if err := m.observeMountProperties(ctx, unitPath, &u); err != nil {
+		return UnitObservation{}, err
+	}
+	return u, nil
+}
+
+func (m *nativeLifecycleManager) observeMountProperties(ctx context.Context, unitPath dbus.ObjectPath, u *UnitObservation) error {
+	kind := "Mount"
+	if strings.HasSuffix(u.Name, ".automount") {
+		kind = "Automount"
+	}
+	var properties map[string]dbus.Variant
+	if err := m.buses[0].Object(systemdBusName, unitPath).CallWithContext(ctx, propertiesInterface+".GetAll", 0, "org.freedesktop.systemd1."+kind).Store(&properties); err != nil {
+		return &operationError{"observe effective mount properties", err}
+	}
+	var ok bool
+	u.Where, ok = properties["Where"].Value().(string)
+	if !ok {
+		return ErrConflict
+	}
+	u.DirectoryMode, ok = properties["DirectoryMode"].Value().(uint32)
+	if !ok {
+		return ErrConflict
+	}
+	if kind == "Automount" {
+		u.IdleUSec, ok = properties["TimeoutIdleUSec"].Value().(uint64)
+		if !ok {
+			return ErrConflict
+		}
+		return nil
+	}
+	u.What, ok = properties["What"].Value().(string)
+	if !ok {
+		return ErrConflict
+	}
+	u.Type, ok = properties["Type"].Value().(string)
+	if !ok {
+		return ErrConflict
+	}
+	u.Options, ok = properties["Options"].Value().(string)
+	if !ok {
+		return ErrConflict
+	}
+	u.TimeoutUSec, ok = properties["TimeoutUSec"].Value().(uint64)
+	if !ok {
+		return ErrConflict
+	}
+	return nil
+}
+
+func observationBytes(u UnitObservation) int {
+	budget := len(u.Name) + len(u.Where) + len(u.FragmentPath) + len(u.What) + len(u.Type) + len(u.Options) + len(u.LoadState) + len(u.ActiveState) + len(u.SubState) + 128
+	for _, d := range u.DropInPaths {
+		budget += len(d) + 16
+	}
+	return budget
 }

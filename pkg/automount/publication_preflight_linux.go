@@ -28,12 +28,7 @@ func (p *Publisher) preflight(ctx context.Context, g *Generation, old, next Mani
 	if err := p.guard(ctx, changes(old, next)); err != nil {
 		return err
 	}
-	retiring := make(map[string]bool)
-	for _, name := range changes(old, next).RemovedUnits {
-		retiring[name] = true
-	}
-	checker := CollisionChecker{Systemd: p.deps.Systemd, UnitDirectory: p.physical(p.paths.units), retiring: retiring}
-	if err := checker.Check(ctx, g, p.ownership(old)); err != nil {
+	if err := p.checkPublicationCollisions(ctx, g, old, next); err != nil {
 		return err
 	}
 	return p.revalidateCandidate(ctx, next)
@@ -45,12 +40,17 @@ func (p *Publisher) checkCandidateCollisions(ctx context.Context, old, next Mani
 		SnapshotHash: next.SnapshotHash, SourceHash: next.SourceHash, PolicyHash: next.PolicyHash, credentials: next.Credentials,
 	}
 	g.seal = generationHash(g, true)
-	retiring := make(map[string]bool)
-	for _, name := range changes(old, next).RemovedUnits {
+	return p.checkPublicationCollisions(ctx, g, old, next)
+}
+
+func (p *Publisher) checkPublicationCollisions(ctx context.Context, g *Generation, old, next Manifest) error {
+	removed := changes(old, next).RemovedUnits
+	retiring := make(map[string]bool, len(removed))
+	for _, name := range removed {
 		retiring[name] = true
 	}
-	checker := CollisionChecker{Systemd: p.deps.Systemd, UnitDirectory: p.physical(p.paths.units), retiring: retiring}
-	return checker.Check(ctx, g, p.ownership(old))
+	checker := CollisionChecker{Systemd: p.deps.Systemd, UnitDirectory: p.physical(p.paths.units)}
+	return checker.check(ctx, g, p.ownership(old), retiring)
 }
 
 func (p *Publisher) revalidateCandidate(ctx context.Context, next Manifest) error {
