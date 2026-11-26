@@ -6,22 +6,19 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode"
 
 	"github.com/go-ldap/ldap/v3"
 )
 
-var queryRevision atomic.Uint64
-
 // QueryRevision fences proxy snapshots when existing directory storage observes
 // updates/deletes. Authorization-scoped snapshots never enter that persistence.
-func QueryRevision() uint64 { return queryRevision.Load() }
+func QueryRevision() uint64 { return cacheConfiguration.revision.Load() }
 
 // InvalidateQueries advances the process-wide revision used to fence query
 // snapshots after directory storage changes.
-func InvalidateQueries() { queryRevision.Add(1) }
+func InvalidateQueries() { cacheConfiguration.revision.Add(1) }
 
 // QuerySnapshot holds an LDAP search result and the metadata used to decide
 // whether it can answer another query within the same authorization scope.

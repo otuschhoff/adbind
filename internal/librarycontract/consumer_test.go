@@ -103,7 +103,7 @@ func TestExternalConsumerLDAPSelection(t *testing.T) {
 		t.Fatalf("consumer inherited an unexpected replacement/version: %s", selection)
 	}
 	t.Logf("consumer selected %s", strings.TrimSpace(string(selection)))
-	build := exec.CommandContext(ctx, "go", "build", "-mod=mod", "-o", filepath.Join(directory, "consumer"), ".")
+	build := exec.CommandContext(ctx, "go", "build", "-mod=mod", "-o", "consumer", ".")
 	build.Dir, build.Env = directory, environment
 	output, err := build.CombinedOutput()
 	if expect == "build" {

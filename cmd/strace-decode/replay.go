@@ -42,31 +42,38 @@ func (options replayOptions) target() (string, error) {
 	}
 	socket := options.socket
 	if options.config != "" {
-		snapshot, err := netutil.ReadRegularFile(options.config, protocol.WINBINDD_MAX_EXTRA_DATA)
+		var err error
+		socket, err = replayConfigSocket(options.config)
 		if err != nil {
-			return "", fmt.Errorf("read replay configuration: %w", err)
-		}
-		defer clear(snapshot)
-		_, err = config.ParseOfflineConfigPlan(snapshot)
-		if err != nil {
-			// Configuration errors may contain supplied values; do not echo them.
-			return "", errors.New("cannot load replay configuration; validate the explicit --config file")
-		}
-		var explicit struct {
-			Socket string `yaml:"socket_path"`
-		}
-		if err := yaml.Unmarshal(snapshot, &explicit); err != nil {
-			return "", errors.New("cannot decode explicit replay socket_path")
-		}
-		socket = explicit.Socket
-		if socket == "" {
-			return "", errors.New("replay configuration must explicitly set socket_path; defaults are not replay targets")
+			return "", err
 		}
 	}
 	if !filepath.IsAbs(socket) || filepath.Clean(socket) != socket || strings.IndexByte(socket, 0) >= 0 {
 		return "", errors.New("replay socket must be an explicit canonical absolute filesystem path")
 	}
 	return socket, nil
+}
+
+func replayConfigSocket(path string) (string, error) {
+	snapshot, err := netutil.ReadRegularFile(path, protocol.WINBINDD_MAX_EXTRA_DATA)
+	if err != nil {
+		return "", fmt.Errorf("read replay configuration: %w", err)
+	}
+	defer clear(snapshot)
+	if _, err := config.ParseOfflineConfigPlan(snapshot); err != nil {
+		// Configuration errors may contain supplied values; do not echo them.
+		return "", errors.New("cannot load replay configuration; validate the explicit --config file")
+	}
+	var explicit struct {
+		Socket string `yaml:"socket_path"`
+	}
+	if err := yaml.Unmarshal(snapshot, &explicit); err != nil {
+		return "", errors.New("cannot decode explicit replay socket_path")
+	}
+	if explicit.Socket == "" {
+		return "", errors.New("replay configuration must explicitly set socket_path; defaults are not replay targets")
+	}
+	return explicit.Socket, nil
 }
 
 func readWinbindResponse(conn net.Conn) ([]byte, error) {

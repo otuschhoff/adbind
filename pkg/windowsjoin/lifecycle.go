@@ -301,27 +301,9 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 		r.Stage = stage
 		return result(r, "failed"), &Failure{Stage: stage, cause: cause}
 	}
-	host, existing, err := l.Remote.Preflight(ctx, p)
-	if err != nil || !guidText.MatchString(host.GUID) || !validSID(host.SID) {
-		return failBeforeWrite(Planned, errors.Join(err, errors.New("host authority not proven")))
-	}
-	r.Host = host
-	var previous *Record
-	if r.NewObject {
-		if existing != nil {
-			return failBeforeWrite(Planned, errors.New("account already exists; creation never adopts or resets it"))
-		}
-	} else {
-		prior, readErr := l.Store.Ownership(ctx)
-		if readErr != nil || existing == nil || validateRecord(prior) != nil || prior.Stage != Published ||
-			prior.Plan.Domain != p.Domain || prior.Plan.Account != p.Account || prior.Plan.Keytab != p.Keytab ||
-			prior.Plan.OwnershipRecord != p.OwnershipRecord ||
-			prior.Plan.OU != p.OU || existing.GUID != o.AccountGUID || existing.SID != o.AccountSID ||
-			!sameVersion(prior.Object, *existing) || existing.Validate(p, host) != nil || prior.Generation == ^uint64(0) {
-			return failBeforeWrite(Planned, errors.Join(readErr, errors.New("existing account ownership/generation cannot be proven")))
-		}
-		previous = &prior
-		r.Object, r.Generation = *existing, prior.Generation+1
+	previous, err := l.prepareRun(ctx, &r, o)
+	if err != nil {
+		return failBeforeWrite(Planned, err)
 	}
 	id := make([]byte, 16)
 	if _, readOperationIDErr := io.ReadFull(rand.Reader, id); readOperationIDErr != nil {
@@ -332,111 +314,171 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 	if beginErr := l.Store.Begin(ctx, r); beginErr != nil {
 		return failBeforeWrite(Planned, beginErr)
 	}
-	save := func(stage Stage) error {
-		r.Stage = stage
-		return l.Store.Save(ctx, r)
+	return l.runPrepared(parent, ctx, &r, previous)
+}
+
+func (l Lifecycle) prepareRun(ctx context.Context, r *Record, o Options) (*Record, error) {
+	p := r.Plan
+	host, existing, err := l.Remote.Preflight(ctx, p)
+	if err != nil || !guidText.MatchString(host.GUID) || !validSID(host.SID) {
+		return nil, errors.Join(err, errors.New("host authority not proven"))
 	}
-	mutationAttempted := false
-	recoverOperation := func(cause error) (Result, error) {
-		failedStage := r.Stage
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
-		defer stop()
-		if r.NewObject && r.Object.Validate(p, host) == nil {
-			compensationErr := l.compensateCreation(cleanup, p, &r, cause)
-			if compensationErr == nil {
-				return result(r, "failed"), &Failure{Stage: failedStage, cause: cause}
-			}
-			cause = compensationErr
+	r.Host = host
+	if r.NewObject {
+		if existing != nil {
+			return nil, errors.New("account already exists; creation never adopts or resets it")
 		}
-		r.Stage = RecoveryRequired
-		cause = errors.Join(cause, l.Store.Save(cleanup, r))
-		return result(r, "recovery_required"), &Failure{Stage: failedStage, RecoveryRequired: true, cause: cause}
+		return nil, nil
+	}
+	prior, readErr := l.Store.Ownership(ctx)
+	if readErr != nil || existing == nil || validateRecord(prior) != nil || prior.Stage != Published ||
+		prior.Plan.Domain != p.Domain || prior.Plan.Account != p.Account || prior.Plan.Keytab != p.Keytab ||
+		prior.Plan.OwnershipRecord != p.OwnershipRecord ||
+		prior.Plan.OU != p.OU || existing.GUID != o.AccountGUID || existing.SID != o.AccountSID ||
+		!sameVersion(prior.Object, *existing) || existing.Validate(p, host) != nil || prior.Generation == ^uint64(0) {
+		return nil, errors.Join(readErr, errors.New("existing account ownership/generation cannot be proven"))
+	}
+	r.Object, r.Generation = *existing, prior.Generation+1
+	return &prior, nil
+}
+
+func (l Lifecycle) saveRunStage(ctx context.Context, r *Record, stage Stage) error {
+	r.Stage = stage
+	if err := l.Store.Save(ctx, *r); err != nil {
+		return fmt.Errorf("save join stage %s: %w", stage, err)
+	}
+	return nil
+}
+
+func (l Lifecycle) runPrepared(parent, ctx context.Context, r *Record, previous *Record) (Result, error) {
+	creationAttempted := false
+	recoverOperation := func(cause error) (Result, error) {
+		return l.recoverRun(parent, r, cause)
 	}
 	fail := func(cause error) (Result, error) {
-		if mutationAttempted {
+		if creationAttempted {
 			return recoverOperation(cause)
 		}
-		return failBeforeWrite(r.Stage, cause)
+		return result(*r, "failed"), &Failure{Stage: r.Stage, cause: cause}
 	}
 	if r.NewObject {
-		if saveCreatingErr := save(Creating); saveCreatingErr != nil {
+		if saveCreatingErr := l.saveRunStage(ctx, r, Creating); saveCreatingErr != nil {
 			return fail(saveCreatingErr)
 		}
-		mutationAttempted = true
-		created, createErr := l.Remote.Create(ctx, p, r.OperationID)
-		if createErr != nil || created.Validate(p, host) != nil {
-			// Failed writes never transfer an unconfirmed object to rollback.
-			return recoverOperation(errors.Join(createErr, errors.New("creation identity unconfirmed")))
-		}
-		r.Object = created
-		if saveCreatedErr := save(Created); saveCreatedErr != nil {
-			return recoverOperation(saveCreatedErr)
+		creationAttempted = true
+		if createErr := l.createRunAccount(ctx, r); createErr != nil {
+			return recoverOperation(createErr)
 		}
 	}
-	secretBytes := make([]byte, 48)
-	if _, readSecretErr := io.ReadFull(rand.Reader, secretBytes); readSecretErr != nil {
-		clear(secretBytes)
-		return fail(readSecretErr)
+	secret, err := newRunSecret()
+	if err != nil {
+		return fail(err)
 	}
-	secret := make([]byte, 4+base64.RawStdEncoding.EncodedLen(len(secretBytes)))
-	copy(secret, "Aa1!")
-	base64.RawStdEncoding.Encode(secret[4:], secretBytes)
-	clear(secretBytes)
 	defer clear(secret)
-	if savePasswordChangingErr := save(PasswordChanging); savePasswordChangingErr != nil {
+	if savePasswordChangingErr := l.saveRunStage(ctx, r, PasswordChanging); savePasswordChangingErr != nil {
 		return fail(savePasswordChangingErr)
 	}
-	mutationAttempted = true
-	changed, err := l.Remote.SetPassword(ctx, p, r.Object, secret)
-	if err != nil || changed.Validate(p, host) != nil || !sameObject(r.Object, changed) ||
-		changed.KVNO == 0 || changed.KVNO <= r.Object.KVNO {
-		return recoverOperation(errors.Join(err, errors.New("password write/version unconfirmed")))
+	if changeErr := l.changeRunPassword(ctx, r, secret); changeErr != nil {
+		return recoverOperation(changeErr)
 	}
-	r.Object = changed
-	if savePasswordChangedErr := save(PasswordChanged); savePasswordChangedErr != nil {
-		return recoverOperation(savePasswordChangedErr)
-	}
-	candidate, err := l.Remote.DeriveKeytab(ctx, p, r.Object, secret)
+	candidate, err := l.Remote.DeriveKeytab(ctx, r.Plan, r.Object, secret)
 	clear(secret)
 	defer clear(candidate)
-	if err != nil || validateCandidate(p, r.Object, candidate) != nil {
+	if err != nil || validateCandidate(r.Plan, r.Object, candidate) != nil {
 		return recoverOperation(errors.Join(err, errors.New("AES candidate derivation failed")))
 	}
+	if proofErr := l.proveRunCandidate(ctx, r, candidate); proofErr != nil {
+		return recoverOperation(proofErr)
+	}
+	if saveErr := l.saveRunStage(ctx, r, Publishing); saveErr != nil {
+		return recoverOperation(saveErr)
+	}
+	return l.publishRun(parent, ctx, r, candidate, previous)
+}
+
+func (l Lifecycle) createRunAccount(ctx context.Context, r *Record) error {
+	created, err := l.Remote.Create(ctx, r.Plan, r.OperationID)
+	if err != nil || created.Validate(r.Plan, r.Host) != nil {
+		// Failed writes never transfer an unconfirmed object to rollback.
+		return errors.Join(err, errors.New("creation identity unconfirmed"))
+	}
+	r.Object = created
+	return l.saveRunStage(ctx, r, Created)
+}
+
+func newRunSecret() ([]byte, error) {
+	var random [48]byte
+	defer clear(random[:])
+	if _, err := io.ReadFull(rand.Reader, random[:]); err != nil {
+		return nil, fmt.Errorf("generate join password bytes: %w", err)
+	}
+	secret := make([]byte, 4+base64.RawStdEncoding.EncodedLen(len(random)))
+	copy(secret, "Aa1!")
+	base64.RawStdEncoding.Encode(secret[4:], random[:])
+	return secret, nil
+}
+
+func (l Lifecycle) changeRunPassword(ctx context.Context, r *Record, secret []byte) error {
+	changed, err := l.Remote.SetPassword(ctx, r.Plan, r.Object, secret)
+	if err != nil || changed.Validate(r.Plan, r.Host) != nil || !sameObject(r.Object, changed) ||
+		changed.KVNO == 0 || changed.KVNO <= r.Object.KVNO {
+		return errors.Join(err, errors.New("password write/version unconfirmed"))
+	}
+	r.Object = changed
+	return l.saveRunStage(ctx, r, PasswordChanged)
+}
+
+func (l Lifecycle) recoverRun(parent context.Context, r *Record, cause error) (Result, error) {
+	failedStage := r.Stage
+	cleanup, stop := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
+	defer stop()
+	if r.NewObject && r.Object.Validate(r.Plan, r.Host) == nil {
+		compensationErr := l.compensateCreation(cleanup, r.Plan, r, cause)
+		if compensationErr == nil {
+			return result(*r, "failed"), &Failure{Stage: failedStage, cause: cause}
+		}
+		cause = compensationErr
+	}
+	r.Stage = RecoveryRequired
+	cause = errors.Join(cause, l.Store.Save(cleanup, *r))
+	return result(*r, "recovery_required"), &Failure{Stage: failedStage, RecoveryRequired: true, cause: cause}
+}
+
+func (l Lifecycle) proveRunCandidate(ctx context.Context, r *Record, candidate []byte) error {
+	p, host := r.Plan, r.Host
 	digest := sha256.Sum256(candidate)
 	r.KeytabSHA256 = hex.EncodeToString(digest[:])
-	if stageCandidateErr := l.Store.StageCandidate(ctx, r, candidate); stageCandidateErr != nil {
-		return recoverOperation(stageCandidateErr)
+	if stageErr := l.Store.StageCandidate(ctx, *r, candidate); stageErr != nil {
+		return fmt.Errorf("stage join candidate: %w", stageErr)
 	}
 	proven, err := l.Remote.Validate(ctx, p, r.Object, candidate)
 	if err != nil || proven.Validate(p, host) != nil || !sameObject(proven, r.Object) ||
 		proven.KVNO != r.Object.KVNO {
-		return recoverOperation(errors.Join(err, errors.New("authenticated candidate identity unconfirmed")))
+		return errors.Join(err, errors.New("authenticated candidate identity unconfirmed"))
 	}
 	r.Object = proven
 	current, err := l.Remote.ReadIdentity(ctx, p, r.Object)
 	if err != nil || !sameVersion(current, r.Object) {
-		return recoverOperation(errors.Join(err, errors.New("account changed during positive validation")))
+		return errors.Join(err, errors.New("account changed during positive validation"))
 	}
-	if err := save(CandidateValidated); err != nil {
-		return recoverOperation(err)
-	}
-	if err := save(Publishing); err != nil {
-		return recoverOperation(err)
-	}
+	return l.saveRunStage(ctx, r, CandidateValidated)
+}
+
+func (l Lifecycle) publishRun(parent, ctx context.Context, r *Record, candidate []byte, previous *Record) (Result, error) {
 	// Once publication is attempted, deleting even a new remote account could
 	// strand usable local artifacts. Reconciliation, never deletion, is required.
-	if err := l.Store.Publish(ctx, r, candidate, previous); err != nil {
+	if err := l.Store.Publish(ctx, *r, candidate, previous); err != nil {
 		r.Stage = RecoveryRequired
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 		defer stop()
-		cause := errors.Join(err, l.Store.Save(cleanup, r))
-		return result(r, "recovery_required"), &Failure{Stage: Publishing, RecoveryRequired: true, cause: cause}
+		cause := errors.Join(err, l.Store.Save(cleanup, *r))
+		return result(*r, "recovery_required"), &Failure{Stage: Publishing, RecoveryRequired: true, cause: cause}
 	}
-	if err := save(Published); err != nil {
+	if err := l.saveRunStage(ctx, r, Published); err != nil {
 		r.Stage = RecoveryRequired
-		return result(r, "recovery_required"), &Failure{Stage: Published, RecoveryRequired: true, cause: err}
+		return result(*r, "recovery_required"), &Failure{Stage: Published, RecoveryRequired: true, cause: err}
 	}
-	return result(r, "published"), nil
+	return result(*r, "published"), nil
 }
 
 // Resume never creates an object or changes its password. Lost/unproven

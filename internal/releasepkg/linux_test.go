@@ -169,15 +169,13 @@ func checkNativeLinuxArtifacts(t *testing.T, dir, source, version string) {
 			t.Fatalf("%s version failed: %v %s", filepath.Base(command.Path), err, output)
 		}
 	}
-	path, err := filepath.Abs(filepath.Join(dir, "adbind"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	example, err := filepath.Abs(filepath.Join(source, "linux-proxy.yaml.example"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := exec.CommandContext(t.Context(), path, "--config", example, "--check-config").CombinedOutput()
+	checkConfig := exec.CommandContext(t.Context(), "./adbind", "--config", example, "--check-config")
+	checkConfig.Dir = dir
+	output, err := checkConfig.CombinedOutput()
 	var plan struct {
 		Status string `json:"status"`
 	}

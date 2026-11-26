@@ -351,66 +351,14 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 	_, err := os.Lstat(marker)
 	switch {
 	case err == nil:
-		data, readMarkerErr := n.readManaged(marker, false)
-		if readMarkerErr != nil {
-			return readMarkerErr
-		}
-		defer clear(data)
-		if len(data) > 64<<10 {
-			return errors.New("installation manifest exceeds its size bound")
-		}
-		decoder := json.NewDecoder(bytes.NewReader(data))
-		decoder.DisallowUnknownFields()
-		var previous installation
-		if decodeManifestErr := decoder.Decode(&previous); decodeManifestErr != nil {
-			return errors.New("invalid installation ownership manifest")
-		}
-		if decoder.Decode(new(any)) != io.EOF || previous.Owner != owner || previous.Name != n.plan.Name ||
-			previous.SID != n.next.SID || previous.Generation == 0 || len(previous.Files) < 3 || len(previous.Files) > 12 {
-			return errors.New("refusing an unrelated or invalid installation manifest")
-		}
-		if storedCredentialsErr := validateStoredCredentials(previous.Credentials); storedCredentialsErr != nil {
-			return storedCredentialsErr
-		}
-		for _, required := range []string{n.plan.Paths.Config, n.plan.Paths.Keytab, filepath.Join(n.plan.Paths.InstallDir, "adbind.exe")} {
-			if previous.Files[required] == "" {
-				return errors.New("installation ownership omits required credential, configuration or executable input")
-			}
-		}
-		n.prior, n.next.Generation = &previous, previous.Generation+1
-		if n.next.Generation == 0 {
-			return errors.New("installation generation exhausted")
-		}
-		for path, expected := range previous.Files {
-			if !n.allowedFile(path) || len(expected) != 64 {
-				return errors.New("installation manifest contains an unmanaged file")
-			}
-			body, readManagedErr := n.readManaged(path, strings.EqualFold(path, filepath.Join(n.plan.Paths.InstallDir, "adbind.exe")))
-			if readManagedErr != nil {
-				return readManagedErr
-			}
-			actual := digest(body)
-			if path == n.plan.Paths.Config {
-				cfg, parseConfigErr := config.ParseConfigPlan(body)
-				if parseConfigErr != nil {
-					clear(body)
-					return fmt.Errorf("parse previously installed configuration: %w", parseConfigErr)
-				}
-				if credentialManifestErr := validateCredentialManifest(previous.Credentials, cfg); credentialManifestErr != nil {
-					clear(body)
-					return credentialManifestErr
-				}
-			}
-			clear(body)
-			if actual != expected {
-				return errors.New("managed file differs from the owned installation generation")
-			}
+		if inspectErr := n.inspectPreviousInstallation(marker); inspectErr != nil {
+			return inspectErr
 		}
 	case !errors.Is(err, os.ErrNotExist):
 		return fmt.Errorf("inspect installation ownership: %w", err)
 	default:
 		for _, path := range []string{n.plan.Paths.DataDir, n.plan.Paths.InstallDir} {
-			if _, statErr := os.Lstat(path); statErr == nil || !errors.Is(statErr, os.ErrNotExist) {
+			if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
 				return errors.Join(errors.New("refusing an existing root without installation ownership"), statErr)
 			}
 		}
@@ -423,6 +371,75 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 	} else if !errors.Is(providerErr, windows.ERROR_FILE_NOT_FOUND) {
 		return fmt.Errorf("inspect installed event log source: %w", providerErr)
 	}
+	return n.inspectPreviousService()
+}
+
+func (n *nativeInstall) inspectPreviousInstallation(marker string) error {
+	data, err := n.readManaged(marker, false)
+	if err != nil {
+		return err
+	}
+	defer clear(data)
+	if len(data) > 64<<10 {
+		return errors.New("installation manifest exceeds its size bound")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var previous installation
+	if err := decoder.Decode(&previous); err != nil {
+		return errors.New("invalid installation ownership manifest")
+	}
+	if decoder.Decode(new(any)) != io.EOF || previous.Owner != owner || previous.Name != n.plan.Name ||
+		previous.SID != n.next.SID || previous.Generation == 0 || len(previous.Files) < 3 || len(previous.Files) > 12 {
+		return errors.New("refusing an unrelated or invalid installation manifest")
+	}
+	if err := validateStoredCredentials(previous.Credentials); err != nil {
+		return err
+	}
+	executable := filepath.Join(n.plan.Paths.InstallDir, "adbind.exe")
+	for _, required := range []string{n.plan.Paths.Config, n.plan.Paths.Keytab, executable} {
+		if previous.Files[required] == "" {
+			return errors.New("installation ownership omits required credential, configuration or executable input")
+		}
+	}
+	n.prior, n.next.Generation = &previous, previous.Generation+1
+	if n.next.Generation == 0 {
+		return errors.New("installation generation exhausted")
+	}
+	for path, expected := range previous.Files {
+		if err := n.inspectPreviousFile(path, expected, executable, previous.Credentials); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (n *nativeInstall) inspectPreviousFile(path, expected, executable string, credentials *credentialbackend.Identity) error {
+	if !n.allowedFile(path) || len(expected) != 64 {
+		return errors.New("installation manifest contains an unmanaged file")
+	}
+	body, err := n.readManaged(path, strings.EqualFold(path, executable))
+	if err != nil {
+		return err
+	}
+	defer clear(body)
+	actual := digest(body)
+	if path == n.plan.Paths.Config {
+		cfg, err := config.ParseConfigPlan(body)
+		if err != nil {
+			return fmt.Errorf("parse previously installed configuration: %w", err)
+		}
+		if err := validateCredentialManifest(credentials, cfg); err != nil {
+			return err
+		}
+	}
+	if actual != expected {
+		return errors.New("managed file differs from the owned installation generation")
+	}
+	return nil
+}
+
+func (n *nativeInstall) inspectPreviousService() error {
 	service, err := n.manager.OpenService(n.plan.Name)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 		if n.prior != nil {
@@ -454,6 +471,11 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 		return errors.New("service is transitioning; retry enable after it settles")
 	}
 	n.oldRunning = status.State == svc.Running
+	return n.inspectPreviousRecovery(service)
+}
+
+func (n *nativeInstall) inspectPreviousRecovery(service *mgr.Service) error {
+	var err error
 	n.oldRecovery, err = service.RecoveryActions()
 	if err != nil {
 		return fmt.Errorf("read previous service recovery actions: %w", err)
