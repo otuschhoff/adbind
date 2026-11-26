@@ -25,12 +25,12 @@ type sourceSession struct {
 func (s *sourceSession) DC() string       { return "dc.example.test" }
 func (s *sourceSession) Identity() string { return "MACHINE$@EXAMPLE.TEST" }
 func (s *sourceSession) schemaResult(request *ldap.SearchRequest) *ldap.SearchResult {
-	p := userProfile
+	p := userProfile()
 	if s.host {
-		p = hostProfile
+		p = hostProfile()
 	}
 	if strings.Contains(request.Filter, "lDAPDisplayName=ldapPublicKey") {
-		p = auxiliary
+		p = auxiliaryProfile()
 	}
 	entries := []*ldap.Entry{ldap.NewEntry("CN="+p.Class+","+request.BaseDN, map[string][]string{
 		"objectClass": {"classSchema"}, "lDAPDisplayName": {p.Class}, "governsID": {p.ClassOID},

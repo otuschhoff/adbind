@@ -141,10 +141,10 @@ func TestProductionHandlerRequiresOwners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := backend.(domainBackend); !ok {
+	if _, ok := backend.handlerBackend.(domainBackend); !ok {
 		t.Fatal("production reads do not use Domain")
 	}
-	if _, ok := backend.(AuthBackend); ok {
+	if _, ok := any(backend).(AuthBackend); ok {
 		t.Fatal("production read backend exposes authentication")
 	}
 	if err := handler.authenticateUser("alice", "synthetic"); !errors.Is(err, rejection) || auth.calls != 1 {
@@ -195,8 +195,8 @@ func TestStandaloneLegacyReadBackendSelected(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, ok := backend.(legacyBackend); !ok {
-		t.Fatalf("backend=%T", backend)
+	if _, ok := backend.handlerBackend.(legacyBackend); !ok {
+		t.Fatalf("backend=%T", backend.handlerBackend)
 	}
 	if _, domainErr := backend.GetDomainSID(); domainErr == nil {
 		t.Fatal("legacy metadata fabricated success")
@@ -216,11 +216,10 @@ func TestStandaloneADReadBackendSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter, ok := backend.(adBackend)
-	if !ok || adapter.handlerBackend != client {
+	if backend.handlerBackend != client {
 		t.Fatal("standalone AD reads did not retain the selected client")
 	}
-	if _, ok := backend.(AuthBackend); ok {
+	if _, ok := any(backend).(AuthBackend); ok {
 		t.Fatal("standalone AD read backend exposes authentication")
 	}
 }

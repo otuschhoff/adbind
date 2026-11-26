@@ -125,38 +125,16 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 	parts := strings.Split(logical[1:], "/")
 	var created bool
 	for i, part := range parts {
-		if contextErr := ctx.Err(); contextErr != nil {
-			return nil, false, fmt.Errorf("walk publication directory: %w", contextErr)
+		mode := uint32(0o755)
+		last := i == len(parts)-1
+		if private && last {
+			mode = 0o700
 		}
-		if checkPublisherDirectoryErr := checkPublisherDirectory(fd, p.paths.uid, false); checkPublisherDirectoryErr != nil {
-			return nil, false, checkPublisherDirectoryErr
-		}
-		next, openErr := unix.Openat(fd, part, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-		if errors.Is(openErr, unix.ENOENT) && create {
-			mode := uint32(0o755)
-			if private && i == len(parts)-1 {
-				mode = 0o700
-			}
-			if boundaryErr := p.boundary(ctx, "mkdir:"+logical, func() error { return unix.Mkdirat(fd, part, mode) }); boundaryErr != nil {
-				return nil, false, boundaryErr
-			}
-			if i == len(parts)-1 {
-				created = true
-			}
-			readParent, openatErr := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-			if openatErr != nil {
-				return nil, false, fmt.Errorf("open publication parent directory for sync: %w", openatErr)
-			}
-			parent := os.NewFile(uintptr(readParent), part)
-			openatErr = errors.Join(p.sync(ctx, parent, logical+":parent"), parent.Close())
-			if openatErr != nil {
-				return nil, false, openatErr
-			}
-			next, openErr = unix.Openat(fd, part, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-		}
+		next, made, openErr := p.openDirectoryComponent(ctx, fd, part, logical, create, mode)
 		if openErr != nil {
-			return nil, false, fmt.Errorf("open publication directory component: %w", openErr)
+			return nil, false, openErr
 		}
+		created = last && made
 		closeErr := unix.Close(fd)
 		fd = next
 		if closeErr != nil {
@@ -171,6 +149,39 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 		return nil, false, fmt.Errorf("reopen pinned publication directory: %w", err)
 	}
 	return os.NewFile(uintptr(readFD), logical), created, nil
+}
+
+func (p *Publisher) openDirectoryComponent(ctx context.Context, fd int, part, logical string, create bool, mode uint32) (int, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return -1, false, fmt.Errorf("walk publication directory: %w", err)
+	}
+	if err := checkPublisherDirectory(fd, p.paths.uid, false); err != nil {
+		return -1, false, err
+	}
+	const flags = unix.O_PATH | unix.O_NOFOLLOW | unix.O_DIRECTORY | unix.O_CLOEXEC
+	next, err := unix.Openat(fd, part, flags, 0)
+	if err == nil {
+		return next, false, nil
+	}
+	if !create || !errors.Is(err, unix.ENOENT) {
+		return -1, false, fmt.Errorf("open publication directory component: %w", err)
+	}
+	if boundaryErr := p.boundary(ctx, "mkdir:"+logical, func() error { return unix.Mkdirat(fd, part, mode) }); boundaryErr != nil {
+		return -1, false, boundaryErr
+	}
+	readParent, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, false, fmt.Errorf("open publication parent directory for sync: %w", err)
+	}
+	parent := os.NewFile(uintptr(readParent), part)
+	if syncErr := errors.Join(p.sync(ctx, parent, logical+":parent"), parent.Close()); syncErr != nil {
+		return -1, false, syncErr
+	}
+	next, err = unix.Openat(fd, part, flags, 0)
+	if err != nil {
+		return -1, false, fmt.Errorf("open publication directory component: %w", err)
+	}
+	return next, true, nil
 }
 
 type contextReader struct {

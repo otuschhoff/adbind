@@ -515,7 +515,7 @@ func (s *Server) removeSocketPathWithSudo(ctx context.Context, path string, dire
 	if s.debugSetup {
 		logging.Infof("[SOCK-CLEANUP] sudo %v", args)
 	}
-	if err := s.socketCommand(ctx, args...); err != nil {
+	if err := s.socketCommand(ctx, args[0], args[1:]...); err != nil {
 		return errors.Join(removeErr, fmt.Errorf("failed to remove socket via sudo: %w", err))
 	}
 	if _, statErr := s.ops.stat(path); statErr == nil {

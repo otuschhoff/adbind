@@ -61,11 +61,21 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 	if err != nil {
 		return nil, err
 	}
+	if err := p.acquireHostLock(ctx); err != nil {
+		return nil, err
+	}
+	if err := p.openPublicationState(ctx, created); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *Publisher) acquireHostLock(ctx context.Context) error {
 	fd := -1
-	err = p.boundary(ctx, "create:host.lock", func() error {
+	err := p.boundary(ctx, "create:host.lock", func() error {
 		var operationErr error
 		flags := unix.O_RDWR | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
-		if !paths.existing {
+		if !p.paths.existing {
 			flags |= unix.O_CREAT
 		}
 		fd, operationErr = unix.Openat(int(p.state.Fd()), "host.lock", flags, 0o600)
@@ -78,59 +88,60 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 		p.lock = os.NewFile(uintptr(fd), "automount host lock")
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var stat unix.Stat_t
 	if fstatErr := unix.Fstat(fd, &stat); fstatErr != nil {
-		return nil, fmt.Errorf("inspect publication host lock metadata: %w", fstatErr)
+		return fmt.Errorf("inspect publication host lock metadata: %w", fstatErr)
 	}
-	if stat.Uid != paths.uid || stat.Mode != unix.S_IFREG|0o600 || stat.Nlink != 1 {
-		return nil, ErrOwnership
+	if stat.Uid != p.paths.uid || stat.Mode != unix.S_IFREG|0o600 || stat.Nlink != 1 {
+		return ErrOwnership
 	}
 	if flockErr := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); flockErr != nil {
 		if errors.Is(flockErr, unix.EWOULDBLOCK) {
-			return nil, ErrPublisherBusy
+			return ErrPublisherBusy
 		}
-		return nil, fmt.Errorf("acquire publication host lock: %w", flockErr)
+		return fmt.Errorf("acquire publication host lock: %w", flockErr)
 	}
 	if syncErr := p.sync(ctx, p.lock, "host-lock"); syncErr != nil {
-		return nil, syncErr
+		return syncErr
 	}
-	if lockDirectorySyncErr := p.sync(ctx, p.state, "lock-directory"); lockDirectorySyncErr != nil {
-		return nil, lockDirectorySyncErr
-	}
+	return p.sync(ctx, p.state, "lock-directory")
+}
+
+func (p *Publisher) openPublicationState(ctx context.Context, created bool) error {
+	paths := p.paths
+	var err error
 	p.units, _, err = p.directory(ctx, paths.units, false, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	p.wants, _, err = p.directory(ctx, paths.units+"/"+WantsDirectory, !paths.existing, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if created {
 		initial := Manifest{Version: 1}
 		sum, digestErr := digest(initial)
 		if digestErr != nil {
-			return nil, digestErr
+			return digestErr
 		}
 		if privateWriteErr := p.privateWrite(ctx, "manifest.json", manifestDocument{initial, sum}, MaxManifestBytes); privateWriteErr != nil {
-			return nil, privateWriteErr
+			return privateWriteErr
 		}
 	}
 	p.current, err = p.loadManifest(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	p.pending, err = p.loadJournal(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !paths.existing {
-		if err := p.cleanStateTemps(ctx); err != nil {
-			return nil, err
-		}
+		return p.cleanStateTemps(ctx)
 	}
-	return p, nil
+	return nil
 }
 
 func (p *Publisher) cleanStateTemps(ctx context.Context) error {

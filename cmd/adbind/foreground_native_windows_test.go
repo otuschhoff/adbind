@@ -109,7 +109,9 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 			if processKillErr := child.Process.Kill(); processKillErr != nil {
 				t.Error(processKillErr)
 			}
-			<-done
+			if waitErr := <-done; waitErr != nil {
+				t.Logf("foreground process exited during forced cleanup: %v", waitErr)
+			}
 		}
 	}()
 	waitStatus := func(timeout time.Duration, predicate func(windowsservice.Status) bool) windowsservice.Status {
@@ -177,7 +179,11 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() {
+		if closeErr := client.Close(); closeErr != nil {
+			t.Logf("close initial LDAP connection: %v", closeErr)
+		}
+	}()
 	client.SetTimeout(5 * time.Second)
 	base := "DC=" + strings.Join(strings.Split(strings.TrimSuffix(*foregroundDomain, "."), "."), ",DC=")
 	request := ldap.NewSearchRequest(base, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 3, false, "(objectClass=*)", []string{"objectClass"}, nil)
@@ -210,7 +216,11 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reconnected.Close()
+	defer func() {
+		if closeErr := reconnected.Close(); closeErr != nil {
+			t.Logf("close replacement LDAP connection: %v", closeErr)
+		}
+	}()
 	reconnected.SetTimeout(5 * time.Second)
 	if _, reconnectedSearchErr := reconnected.Search(request); reconnectedSearchErr != nil {
 		t.Fatal("replacement LDAP generation did not serve traffic", reconnectedSearchErr)

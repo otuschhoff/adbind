@@ -80,30 +80,23 @@ func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn
 	t.Helper()
 	authority := testcert.NewAuthority(t, nil)
 	certificate := authority.Server(t, host, func(cert *x509.Certificate) {
-		if address := net.ParseIP(host); address != nil {
-			cert.IPAddresses, cert.DNSNames = []net.IP{address}, nil
-		}
+		setFixtureCertificateIP(cert, host)
 	})
 	trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{}, authority.PEM())
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, port, err := net.SplitHostPort(listener.Addr().String())
-	if err != nil {
-		if closeErr := listener.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-		t.Fatal(err)
-	}
+	listener, port := listenProtocolServer(t)
 	s := &Server{URL: "ldap://" + net.JoinHostPort(host, port), Trust: trust, CAPEM: authority.PEM(), Address: listener.Addr().String()}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	connections := make(map[net.Conn]bool)
 	stopped := false
+	isStopped := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return stopped
+	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -132,16 +125,9 @@ func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn
 					s.Active.Add(-1)
 					s.Closed.Add(1)
 				}()
-				if deadlineErr := raw.SetDeadline(time.Now().Add(35 * time.Second)); deadlineErr != nil {
-					mu.Lock()
-					closing := stopped
-					mu.Unlock()
-					if !closing || !errors.Is(deadlineErr, net.ErrClosed) {
-						t.Errorf("set LDAP fixture deadline: %v", deadlineErr)
-					}
-					return
+				if setFixtureDeadline(t, raw, isStopped) {
+					serve(s, raw, certificate)
 				}
-				serve(s, raw, certificate)
 			}()
 		}
 	}()
@@ -151,19 +137,62 @@ func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn
 		mu.Unlock()
 		closeFixtureSocket(t, listener)
 		mu.Lock()
-		for raw := range connections {
-			closeFixtureSocket(t, raw)
-		}
+		closeFixtureConnections(t, connections)
 		mu.Unlock()
-		done := make(chan struct{})
-		go func() { wg.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Error("TLS fixture failed to drain")
-		}
+		awaitFixtureDrain(t, &wg)
 	})
 	return s
+}
+
+func setFixtureCertificateIP(cert *x509.Certificate, host string) {
+	if address := net.ParseIP(host); address != nil {
+		cert.IPAddresses, cert.DNSNames = []net.IP{address}, nil
+	}
+}
+
+func closeFixtureConnections(t testing.TB, connections map[net.Conn]bool) {
+	t.Helper()
+	for raw := range connections {
+		closeFixtureSocket(t, raw)
+	}
+}
+
+func awaitFixtureDrain(t testing.TB, wg *sync.WaitGroup) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Error("TLS fixture failed to drain")
+	}
+}
+
+func listenProtocolServer(t testing.TB) (net.Listener, string) {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		if closeErr := listener.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+		t.Fatal(err)
+	}
+	return listener, port
+}
+
+func setFixtureDeadline(t testing.TB, raw net.Conn, isStopped func() bool) bool {
+	t.Helper()
+	if err := raw.SetDeadline(time.Now().Add(35 * time.Second)); err != nil {
+		if !isStopped() || !errors.Is(err, net.ErrClosed) {
+			t.Errorf("set LDAP fixture deadline: %v", err)
+		}
+		return false
+	}
+	return true
 }
 
 func closeFixtureSocket(t testing.TB, socket interface{ Close() error }) {

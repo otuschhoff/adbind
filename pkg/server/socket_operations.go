@@ -53,14 +53,14 @@ func runSocketCommand(ctx context.Context, args ...string) ([]byte, error) {
 	return output.body, errors.Join(err, ctx.Err())
 }
 
-func (s *Server) socketCommand(ctx context.Context, args ...string) error {
+func (s *Server) socketCommand(ctx context.Context, operation string, args ...string) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("check context before socket setup command: %w", err)
 	}
-	output, err := s.ops.command(ctx, args...)
+	output, err := s.ops.command(ctx, append([]string{operation}, args...)...)
 	err = errors.Join(err, ctx.Err())
 	if err != nil {
-		return fmt.Errorf("socket setup sudo %s: %w: %s", args[0], err, output)
+		return fmt.Errorf("socket setup sudo %s: %w: %s", operation, err, output)
 	}
 	return nil
 }

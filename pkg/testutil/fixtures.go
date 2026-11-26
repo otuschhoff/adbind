@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"fmt"
+	"math"
 
 	goaldap "github.com/go-ldap/ldap/v3"
 
@@ -26,7 +27,7 @@ type UserBuilder struct {
 func NewUserBuilder(username string) *UserBuilder {
 	return &UserBuilder{
 		Username: username,
-		UID:      1000 + uint32(len(username)),
+		UID:      1000 + fixtureNameLength(username),
 		GID:      1000,
 		SID:      "S-1-5-21-921433537-112512025-969971156-1001",
 		Gecos:    fmt.Sprintf("Test User %s", username),
@@ -111,11 +112,16 @@ type GroupBuilder struct {
 func NewGroupBuilder(name string) *GroupBuilder {
 	return &GroupBuilder{
 		Name:    name,
-		GID:     2000 + uint32(len(name)),
+		GID:     2000 + fixtureNameLength(name),
 		SID:     "S-1-5-21-921433537-112512025-969971156-2001",
 		Members: []string{},
 		DN:      fmt.Sprintf("cn=%s,ou=groups,dc=example,dc=com", name),
 	}
+}
+
+// fixtureNameLength keeps the low 32 bits for the length-derived fixture IDs.
+func fixtureNameLength(name string) uint32 {
+	return uint32(uint64(len(name)) & math.MaxUint32)
 }
 
 // WithGID overrides the length-derived group ID without changing the SID and returns g.

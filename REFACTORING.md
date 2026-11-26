@@ -450,6 +450,20 @@ tests and vet. Windows amd64 builds, test cross-compilation, and vet
 passed for applicable packages. No Windows tests ran natively, and no
 live AD operations were performed.
 
+The twentieth batch tracks 100 additional closures from `9cef0a04`.
+The root Linux amd64 inventory fell from 628 to 607 and Windows amd64
+from 492 to 472. Taking the larger reduction per file and analyzer
+gives 25 distinct closures, excluding variable `gomoddirectives`
+reports. Neither platform reported type-check findings or per-file
+analyzer increases. The batch is still in progress.
+
+The changes simplify Windows CLI dispatch, automount state and path
+handling, reload bookkeeping, query adapters, and offline fixtures.
+The Winbind SID file had no baseline findings and was left unchanged.
+Offline Linux normal and race tests and vet passed for the changed
+packages. Windows amd64 builds, test cross-compilation, and vet passed
+without native Windows execution or live AD operations.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

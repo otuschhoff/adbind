@@ -138,6 +138,10 @@ func response(packet []byte, id uint16, query dnsmessage.Question) ([]byte, erro
 	if !exactLength(packet, questions, answers) {
 		return nil, ErrMalformed
 	}
+	return readResponseRecord(packet, query, answers)
+}
+
+func readResponseRecord(packet []byte, query dnsmessage.Question, answers int) ([]byte, error) {
 	var parser dnsmessage.Parser
 	header, err := parser.Start(packet)
 	if err != nil {
