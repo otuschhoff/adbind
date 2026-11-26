@@ -256,6 +256,7 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 	if mkdirErr := os.MkdirAll(results, 0o755); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
+	outputRoot := openQualificationRoot(t, results)
 	binaryPath := filepath.Join(results, "sssd-certificate.test")
 	args = append(args, "-o", binaryPath, ".")
 	build := exec.CommandContext(t.Context(), "go", args...)
@@ -293,7 +294,7 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 		}
 		data, err := json.MarshalIndent(receipt, "", "  ")
 		if err == nil {
-			err = os.WriteFile(filepath.Join(results, "qualification-receipt.json"), append(data, '\n'), 0o644)
+			err = outputRoot.WriteFile("qualification-receipt.json", append(data, '\n'), 0o644)
 		}
 		if err != nil {
 			t.Error(err)
@@ -321,9 +322,14 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 				t.Fatal("compiler does not use verified original header")
 			}
 			outputDir := filepath.Join(results, tuple.ID)
-			if err := os.MkdirAll(outputDir, 0o755); err != nil {
+			if err := outputRoot.MkdirAll(tuple.ID, 0o755); err != nil {
 				t.Fatal(err)
 			}
+			tupleRoot, err := outputRoot.OpenRoot(tuple.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			closeQualificationRoot(t, tupleRoot)
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 			defer cancel()
 			args := []string{
@@ -343,7 +349,7 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 			out, err := exec.CommandContext(ctx, "sudo", args...).CombinedOutput()
 			t.Logf("original certificate client=%s profile=%s ELF=%d responder-race=%t\n%s",
 				tuple.ID, tuple.Profile, tuple.Library.ELFClass, race, out)
-			if writeErr := os.WriteFile(filepath.Join(outputDir, "qualification.log"), out, 0o644); writeErr != nil {
+			if writeErr := tupleRoot.WriteFile("qualification.log", out, 0o644); writeErr != nil {
 				t.Error(writeErr)
 			}
 			sum := sha256.Sum256(out)
@@ -352,7 +358,7 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 				LogSHA256: hex.EncodeToString(sum[:]), ELFClass: tuple.Library.ELFClass, Passed: err == nil,
 			}
 			if err == nil {
-				capture, readErr := os.ReadFile(filepath.Join(outputDir, "frames.json"))
+				capture, readErr := tupleRoot.ReadFile("frames.json")
 				var frames []certificateCapturedFrame
 				if readErr != nil || json.Unmarshal(capture, &frames) != nil || len(frames) != 108 {
 					t.Fatal("missing complete original-client byte captures", readErr)

@@ -1,7 +1,6 @@
 package keytabutil
 
 import (
-	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -49,8 +48,9 @@ func TestPrivateFileCompatibility(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix permission fixture")
 	}
-	path := filepath.Join(t.TempDir(), "private")
-	if err := os.WriteFile(path, []byte("private fixture"), 0o600); err != nil {
+	dir := openKeytabFixtureRoot(t)
+	path := filepath.Join(dir.Name(), "private")
+	if err := dir.WriteFile("private", []byte("private fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, limit := range []int64{0, 1, 15, 100} {
@@ -67,7 +67,7 @@ func TestPrivateFileCompatibility(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(path, 0o644); err != nil {
+	if err := dir.Chmod("private", 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if file, err := netutil.OpenPrivateInput(path); err == nil {

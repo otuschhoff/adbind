@@ -158,14 +158,24 @@ func TestCertificateStateRejectsBadFilesAndHostnames(t *testing.T) {
 	if _, err := privateFile(path, true); !errors.Is(err, os.ErrExist) {
 		t.Fatal("private creation was not exclusive", err)
 	}
-	if runtime.GOOS != "windows" {
-		opts := options(t)
-		if mkdirErr := os.Mkdir(opts.Directory, 0o755); mkdirErr != nil {
-			t.Fatal(mkdirErr)
+	if runtime.GOOS == "windows" {
+		return
+	}
+	opts = options(t)
+	root, openErr := os.OpenRoot(filepath.Dir(opts.Directory))
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	t.Cleanup(func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
-		if _, err := Provision(opts); err == nil {
-			t.Fatal("permissive directory accepted")
-		}
+	})
+	if mkdirErr := root.Mkdir(filepath.Base(opts.Directory), 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
+	}
+	if _, provisionErr := Provision(opts); provisionErr == nil {
+		t.Fatal("permissive directory accepted")
 	}
 }
 

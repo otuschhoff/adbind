@@ -241,6 +241,15 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 	}
 	ifpReadJSON(t, original, &owned)
 	root := filepath.Dir(inventoryPath)
+	outputRoot, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := outputRoot.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	repo, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +299,7 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 		if results.Race {
 			name = "qualification-receipt-race.json"
 		}
-		if err := os.WriteFile(filepath.Join(root, name), append(data, '\n'), 0o644); err != nil {
+		if err := outputRoot.WriteFile(name, append(data, '\n'), 0o644); err != nil {
 			t.Error(err)
 		}
 	})
@@ -342,13 +351,14 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 			if results.Race {
 				logName = "qualification-race.log"
 			}
-			if writeErr := os.WriteFile(filepath.Join(root, client.Profile, logName), output, 0o644); writeErr != nil {
+			logPath := filepath.Join(client.Profile, logName)
+			if writeErr := outputRoot.WriteFile(logPath, output, 0o644); writeErr != nil {
 				t.Fatal(writeErr)
 			}
 			hash := sha256.Sum256(output)
 			results.Clients = append(results.Clients, measuredClient{
 				Profile: client.Profile, ImageID: client.ImageID,
-				LogFile: filepath.Join(client.Profile, logName), LogSHA256: hex.EncodeToString(hash[:]),
+				LogFile: logPath, LogSHA256: hex.EncodeToString(hash[:]),
 				ELFClass: client.ELFClass, Passed: err == nil,
 			})
 			if err != nil {

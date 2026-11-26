@@ -461,6 +461,25 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	}
 }
 
+func openQualificationRoot(t *testing.T, path string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeQualificationRoot(t, root)
+	return root
+}
+
+func closeQualificationRoot(t *testing.T, root *os.Root) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 // readFixtureFile lets the test select its fixture directory explicitly without
 // letting the filename resolve outside that directory through a symlink.
 func readFixtureFile(t testing.TB, path string) ([]byte, error) {

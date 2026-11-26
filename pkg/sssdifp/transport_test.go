@@ -48,6 +48,35 @@ func (c testConn) SetDeadline(time.Time) error      { return nil }
 func (c testConn) SetReadDeadline(time.Time) error  { return nil }
 func (c testConn) SetWriteDeadline(time.Time) error { return nil }
 
+func TestInfoPipeFrameReadPreservesEOFSentinels(t *testing.T) {
+	t.Parallel()
+
+	t.Run("between frames", func(t *testing.T) {
+		conn := &boundedConn{Conn: testConn{bytes.NewReader(nil)}}
+		conn.binary.Store(true)
+		if _, err := conn.Read(make([]byte, 16)); !errors.Is(err, io.EOF) || errors.Unwrap(err) != nil {
+			t.Fatalf("read at frame boundary: got %v, want exact io.EOF", err)
+		}
+	})
+	t.Run("partial header", func(t *testing.T) {
+		conn := &boundedConn{Conn: testConn{bytes.NewReader([]byte{'l'})}}
+		conn.binary.Store(true)
+		if _, err := conn.Read(make([]byte, 16)); !errors.Is(err, io.ErrUnexpectedEOF) || errors.Unwrap(err) != nil {
+			t.Fatalf("read partial frame header: got %v, want exact io.ErrUnexpectedEOF", err)
+		}
+	})
+	t.Run("partial body", func(t *testing.T) {
+		frame := make([]byte, 17)
+		frame[0], frame[3] = 'l', 1
+		binary.LittleEndian.PutUint32(frame[4:], 2)
+		conn := &boundedConn{Conn: testConn{bytes.NewReader(frame)}}
+		conn.binary.Store(true)
+		if _, err := io.ReadFull(conn, make([]byte, 18)); err != io.ErrUnexpectedEOF {
+			t.Fatalf("read partial frame body: got %v, want exact io.ErrUnexpectedEOF", err)
+		}
+	})
+}
+
 func TestInfoPipeFrameBoundsBeforeDecoderAllocation(t *testing.T) {
 	for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
 		for _, size := range []int{16, MaxPacket, MaxPacket + 1} {

@@ -94,8 +94,17 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 		executable = binary
 		arguments = []string{"--platform-check", "--config", path, "--state-dir", state}
 	}
-	output := filepath.Join(t.TempDir(), "foreground.log")
-	file, err := os.Create(output)
+	logRoot, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := logRoot.Close(); closeErr != nil {
+			t.Errorf("close log directory: %v", closeErr)
+		}
+	}()
+	const output = "foreground.log"
+	file, err := logRoot.OpenFile(output, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +137,7 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		body, readFileErr := os.ReadFile(output)
+		body, readFileErr := logRoot.ReadFile(output)
 		if readFileErr != nil {
 			t.Fatal(readFileErr)
 		}
@@ -173,7 +182,7 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	if ownerCloseErr := owner.Close(); ownerCloseErr != nil {
 		t.Fatal(ownerCloseErr)
 	}
-	body, err = os.ReadFile(output)
+	body, err = logRoot.ReadFile(output)
 	if err != nil || !bytes.Contains(body, []byte("state handles released")) {
 		t.Fatal("shutdown did not report released resources", err)
 	}

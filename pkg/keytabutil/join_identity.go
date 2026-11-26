@@ -77,7 +77,7 @@ func ReadJoinIdentityFile(keytabPath, identityPath string) (*JoinIdentity, error
 	}
 	path, err := filepath.Abs(identityPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve join identity path: %w", err)
 	}
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		if explicit {
@@ -85,7 +85,7 @@ func ReadJoinIdentityFile(keytabPath, identityPath string) (*JoinIdentity, error
 		}
 		return nil, nil
 	} else if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("inspect join identity: %w", err)
 	}
 	body, readErr := netutil.ReadRootControlledFile(path, 16<<10)
 	if readErr != nil {

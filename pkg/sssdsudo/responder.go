@@ -162,7 +162,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 		return nil, problem(identityquery.InvalidRequest, "sudo request requires context, frame and session")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("handle sudo request: %w", err)
 	}
 	if len(request.Body) > maxBody {
 		return nil, problem(identityquery.TooLarge, "sudo request exceeds packet budget")

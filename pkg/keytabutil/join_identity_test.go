@@ -2,6 +2,7 @@ package keytabutil
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -50,13 +51,18 @@ func TestJoinIdentityValidationAndAbsentLegacy(t *testing.T) {
 }
 
 func TestJoinIdentityRootOwnershipAndBoundedDecoding(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
+	dir := openKeytabFixtureRoot(t)
+	if err := dir.Chmod(".", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "machine.keytab")
+	const keytab = "machine.keytab"
+	path := filepath.Join(dir.Name(), keytab)
+	identityFile := JoinIdentityPath(keytab)
 	body, err := json.Marshal(testJoinIdentity())
-	if err != nil || os.WriteFile(JoinIdentityPath(path), body, 0o644) != nil {
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.WriteFile(identityFile, body, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if os.Geteuid() != 0 {
@@ -69,17 +75,55 @@ func TestJoinIdentityRootOwnershipAndBoundedDecoding(t *testing.T) {
 		t.Fatal("root-controlled binding was not retained", err)
 	}
 	for _, body := range [][]byte{append(body, []byte("{}")...), []byte(`{"unexpected":true}`), make([]byte, (16<<10)+1)} {
-		if err := os.WriteFile(JoinIdentityPath(path), body, 0o644); err != nil {
+		if err := dir.WriteFile(identityFile, body, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := ReadJoinIdentity(path); err == nil {
 			t.Fatal("malformed/trailing/oversized identity accepted")
 		}
 	}
-	if err := os.Chmod(JoinIdentityPath(path), 0o666); err != nil {
+	if err := dir.Chmod(identityFile, 0o666); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadJoinIdentity(path); err == nil {
 		t.Fatal("writable ownership binding accepted")
 	}
+}
+
+func TestJoinMetadataInspectionErrors(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "machine.keytab")
+	for _, tt := range []struct {
+		name string
+		read func() error
+	}{
+		{name: "identity", read: func() error {
+			_, err := ReadJoinIdentityFile(path, filepath.Join(dir, "invalid\x00identity"))
+			return err
+		}},
+		{name: "pending", read: func() error {
+			return CheckJoinPending(filepath.Join(dir, "invalid\x00keytab"))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.read()
+			if cause, ok := errors.AsType[*os.PathError](errors.Unwrap(err)); !ok || cause.Op != "lstat" {
+				t.Fatalf("expected a wrapped lstat error, got %v", err)
+			}
+		})
+	}
+}
+
+func openKeytabFixtureRoot(t *testing.T) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return root
 }

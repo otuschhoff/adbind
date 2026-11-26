@@ -179,7 +179,10 @@ func TestNativeForegroundPipeIdentityAuthorizationAndDuplicateOwners(t *testing.
 	entered := make(chan struct{})
 	done := make(chan error, 1)
 	opts := Options{Name: name, StateDirectory: filepath.Join(root, "state")}
-	factory := func(context.Context) (Engine, error) {
+	factory := func(ctx context.Context) (Engine, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("start foreground test engine: %w", err)
+		}
 		close(entered)
 		return &testEngine{report: Report{Generation: 13}, done: make(chan error)}, nil
 	}

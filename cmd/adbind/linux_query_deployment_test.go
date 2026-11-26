@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -386,20 +387,78 @@ func writeDeploymentReceipt(t *testing.T, path, scope string, expected int, rece
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		t.Fatal("create new deployment receipt without replacing earlier evidence", err)
-	}
-	_, writeErr := file.Write(append(body, '\n'))
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		t.Fatal("persist deployment receipt", writeErr, closeErr)
-	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatal("deployment receipt permissions", err)
+	if err := persistDeploymentReceipt(path, append(body, '\n')); err != nil {
+		t.Fatal(err)
 	}
 	if t.Failed() {
 		t.Log("incomplete deployment receipt retained for diagnosis")
+	}
+}
+
+func persistDeploymentReceipt(path string, body []byte) (err error) {
+	dir, name := filepath.Split(path)
+	if dir == "" {
+		dir = "."
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open deployment receipt directory %q: %w", dir, err)
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close deployment receipt directory %q: %w", dir, closeErr))
+		}
+	}()
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create new deployment receipt %q without replacing earlier evidence: %w", path, err)
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close deployment receipt %q: %w", path, closeErr))
+		}
+	}()
+	if _, writeErr := file.Write(body); writeErr != nil {
+		return fmt.Errorf("persist deployment receipt %q: %w", path, writeErr)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("stat deployment receipt %q: %w", path, err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		return fmt.Errorf("deployment receipt %q has permissions %04o; want 0600", path, mode)
+	}
+	return nil
+}
+
+func TestPersistDeploymentReceiptKeepsEarlierEvidence(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "receipt.json")
+	const evidence = "{\"Complete\":true}\n"
+	if err := persistDeploymentReceipt(path, []byte(evidence)); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "other.json")
+	if err := os.Symlink("receipt.json", link); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{path, link} {
+		if err := persistDeploymentReceipt(target, []byte("replacement")); !errors.Is(err, os.ErrExist) {
+			t.Errorf("replacing %q: got %v, want file-exists error", target, err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	body, err := root.ReadFile("receipt.json")
+	if err != nil || string(body) != evidence {
+		t.Fatalf("earlier evidence changed: %q, %v", body, err)
 	}
 }
 

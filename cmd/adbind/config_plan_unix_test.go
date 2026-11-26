@@ -162,15 +162,20 @@ func TestLinuxCommandPolicyCheckRejectsShortOutput(t *testing.T) {
 	}
 }
 
-func TestLinuxCommandPolicyCheckRejectsCancelledContextBeforeInput(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	cmd := newLinuxCommand()
-	var output bytes.Buffer
-	cmd.SetOut(&output)
-	cmd.SetArgs([]string{"--config", filepath.Join(t.TempDir(), "absent.yaml"), "--check-config"})
-	if err := cmd.ExecuteContext(ctx); !errors.Is(err, context.Canceled) || output.Len() != 0 {
-		t.Fatalf("cancelled planning accessed input or emitted output: %v %q", err, output.String())
+func TestLinuxCommandRejectsCancelledPlanningBeforeInput(t *testing.T) {
+	for _, flag := range []string{"--check-config", "--host-config-dry-run"} {
+		t.Run(flag, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			cmd := newLinuxCommand()
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			cmd.SetArgs([]string{"--config", filepath.Join(t.TempDir(), "absent.yaml"), flag})
+			err := cmd.ExecuteContext(ctx)
+			if !errors.Is(err, context.Canceled) || output.Len() != 0 {
+				t.Fatalf("cancelled planning accessed input, emitted output, or lost context: %v %q", err, output.String())
+			}
+		})
 	}
 }
 

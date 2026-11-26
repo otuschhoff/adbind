@@ -212,6 +212,7 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 	if mkdirErr := os.MkdirAll(inventory.ResultsDirectory, 0o755); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
+	outputRoot := openQualificationRoot(t, inventory.ResultsDirectory)
 	race := os.Getenv("ADBIND_SSSD_SUBID_RACE") == "1"
 	name, cgo, raceEnv := "sssd-subid.test", "0", "0"
 	buildArgs := []string{"test", "-c"}
@@ -269,7 +270,7 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 		if race {
 			name = "qualification-receipt-race.json"
 		}
-		if err := os.WriteFile(filepath.Join(inventory.ResultsDirectory, name), append(data, '\n'), 0o644); err != nil {
+		if err := outputRoot.WriteFile(name, append(data, '\n'), 0o644); err != nil {
 			t.Error(err)
 		}
 	})
@@ -327,11 +328,15 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 			if receiptPathErr != nil {
 				t.Fatal(receiptPathErr)
 			}
+			resultDir := tuple.ID
+			if race {
+				resultDir = filepath.Join("race", resultDir)
+			}
 			result := filepath.Join(resultsDirectory, tuple.ID)
-			if mkdirErr := os.MkdirAll(result, 0o755); mkdirErr != nil {
+			if mkdirErr := outputRoot.MkdirAll(resultDir, 0o755); mkdirErr != nil {
 				t.Fatal(mkdirErr)
 			}
-			if chmodErr := os.Chmod(result, 0o755); chmodErr != nil {
+			if chmodErr := outputRoot.Chmod(resultDir, 0o755); chmodErr != nil {
 				t.Fatal(chmodErr)
 			}
 			nsswitch := filepath.Join(result, "nsswitch.conf")
@@ -371,7 +376,7 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 			output, err := proc.CombinedOutput()
 			t.Logf("signed native subid profile=%s image=%s responder-race=%t\n%s", tuple.ID, tuple.ImageID, race, output)
 			logFile := filepath.Join(result, "qualification.log")
-			if writeErr := os.WriteFile(logFile, output, 0o644); writeErr != nil {
+			if writeErr := outputRoot.WriteFile(filepath.Join(resultDir, "qualification.log"), output, 0o644); writeErr != nil {
 				t.Error(writeErr)
 			}
 			logDigest := sha256.Sum256(output)

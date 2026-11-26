@@ -38,7 +38,7 @@ func (c *boundedConn) Read(p []byte) (int, error) {
 		}
 		n, err := c.Conn.Read(p[:min(len(p), 4096-c.authBytes)])
 		c.authBytes += n
-		return n, err
+		return n, busReadError("read InfoPipe bus authentication", err)
 	}
 	if c.offset == 0 && c.left == 0 {
 		if err := c.readHeader(); err != nil {
@@ -61,13 +61,12 @@ func (c *boundedConn) Read(p []byte) (int, error) {
 	if c.left == 0 {
 		c.offset = 0
 	}
-	// Preserve the exact EOF sentinels used by io.ReadFull and godbus.
-	return n, err
+	return n, busReadError("read InfoPipe bus frame body", err)
 }
 
 func (c *boundedConn) readHeader() error {
 	if _, err := io.ReadFull(c.Conn, c.header[:]); err != nil {
-		return err
+		return busReadError("read InfoPipe bus frame header", err)
 	}
 	var order binary.ByteOrder
 	switch c.header[0] {
@@ -88,6 +87,17 @@ func (c *boundedConn) readHeader() error {
 	}
 	c.left = total - 16
 	return nil
+}
+
+func busReadError(operation string, err error) error {
+	if err == nil {
+		return nil
+	}
+	// Pass EOF through unchanged: io.ReadFull and godbus compare sentinels directly.
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", operation, err)
 }
 
 func (c *boundedConn) Write(p []byte) (int, error) {
