@@ -525,6 +525,21 @@ digest mismatch on the baseline and final tree. Windows amd64 builds,
 test cross-compilation, and vet passed for packages with Windows sources.
 No native Windows tests or live AD operations were performed.
 
+The twenty-fifth batch closed 50 distinct findings from `55ef5119`.
+Root amd64 lint findings fell from 460 to 415 on Linux and from 363 to
+331 on Windows. The count takes the larger reduction per file and
+analyzer across the two platforms and excludes variable `gomoddirectives`
+reports. Neither platform reported type-check findings or per-file
+analyzer increases.
+
+The batch confines fixture and qualification file access, simplifies
+join and credential handling, and groups routing and metrics state with
+its locks. Offline Linux normal and race tests passed for affected
+packages except for the inherited DNS exported-surface digest mismatch,
+which was reproduced at `55ef5119`. Linux vet and Windows amd64 builds,
+test cross-compilation, and vet passed for supported packages. No native
+Windows tests or live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

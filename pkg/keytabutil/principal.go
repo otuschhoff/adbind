@@ -26,12 +26,20 @@ func Matches(realm string, components []string, otherRealm string, otherComponen
 
 // SelectPrincipal resolves an explicit or short machine name to one principal selection.
 func SelectPrincipal(entries []EntryMetadata, explicit, shortName, realm string) (Selection, error) {
-	return compat.SelectPrincipal(entries, explicit, shortName, realm)
+	selection, err := compat.SelectPrincipal(entries, explicit, shortName, realm)
+	if err != nil {
+		return selection, fmt.Errorf("select keytab principal: %w", err)
+	}
+	return selection, nil
 }
 
 // ParsePrincipal validates a principal string or short machine name and returns its components.
 func ParsePrincipal(explicit, realm string) ([]string, error) {
-	return compat.ParsePrincipal(explicit, realm)
+	components, err := compat.ParsePrincipal(explicit, realm)
+	if err != nil {
+		return components, fmt.Errorf("parse keytab principal: %w", err)
+	}
+	return components, nil
 }
 
 func usableKey(entry EntryMetadata) bool { return compat.UsableKey(entry) }

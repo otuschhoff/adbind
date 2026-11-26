@@ -29,7 +29,7 @@ type fakeProvider struct {
 	afterAcquire func()
 }
 
-func (p *fakeProvider) acquire(context.Context, Options) (session, Identity, error) {
+func (p *fakeProvider) acquire(context.Context, Options) (*fakeSession, Identity, error) {
 	p.calls++
 	if p.afterAcquire != nil {
 		p.afterAcquire()
@@ -483,6 +483,15 @@ func TestSSPIProviderFailureAndCleanupErrorsRemainVisible(t *testing.T) {
 				t.Fatal("cleanup retry hid a failure or double-freed the owner", err)
 			}
 		})
+	}
+}
+
+func TestSSPIAcquisitionRejectsMissingOwner(t *testing.T) {
+	opts, source := fakeMachine(t)
+	source.session = nil
+	client, err := acquire(t.Context(), opts, nil, source)
+	if client != nil || err == nil || !strings.Contains(err.Error(), "no credential owner") {
+		t.Fatalf("acquire without a session: client=%v, error=%v", client, err)
 	}
 }
 

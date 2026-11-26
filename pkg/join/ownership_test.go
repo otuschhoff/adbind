@@ -256,15 +256,12 @@ func TestMachineKeysUseOneADHostSaltForEveryAlias(t *testing.T) {
 }
 
 func TestMachinePasswordRejectsBiasedTailAndRandomFailure(t *testing.T) {
-	previous := randomReader
-	t.Cleanup(func() { randomReader = previous })
-	randomReader = bytes.NewReader([]byte{255, 254, 253, 0, 65, 130})
-	password, err := generateMachinePassword(3)
+	random := bytes.NewReader([]byte{255, 254, 253, 0, 65, 130})
+	password, err := generateMachinePassword(random, 3)
 	if err != nil || password != "aaa" {
 		t.Fatal("biased tail was not rejected", password, err)
 	}
-	randomReader = bytes.NewReader(nil)
-	if _, err := generateMachinePassword(3); err == nil {
+	if _, err := generateMachinePassword(bytes.NewReader(nil), 3); err == nil {
 		t.Fatal("random failure became a password")
 	}
 }

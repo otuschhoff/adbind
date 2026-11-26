@@ -24,24 +24,25 @@ func TestDCStatsHeaderAndDataLineFormat(t *testing.T) {
 }
 
 func TestDCStatsBoundedLabelsAndChurn(t *testing.T) {
-	dcStatsMu.Lock()
-	oldStats, oldLast, oldRatings := dcStats, dcStatsLast, dcRatings
-	dcStats = make(map[dcOpKey]dcOpAggregate)
-	dcStatsLast = make(map[dcOpKey]dcOpAggregate)
-	dcRatings = make(map[string]dcRating)
-	dcStatsMu.Unlock()
+	observedDCs.mu.Lock()
+	oldTotals, oldLast, oldRatings := observedDCs.totals, observedDCs.last, observedDCs.ratings
+	observedDCs.totals = make(map[dcOpKey]dcOpAggregate)
+	observedDCs.last = make(map[dcOpKey]dcOpAggregate)
+	observedDCs.ratings = make(map[string]dcRating)
+	observedDCs.mu.Unlock()
 	t.Cleanup(func() {
-		dcStatsMu.Lock()
-		defer dcStatsMu.Unlock()
-		dcStats, dcStatsLast, dcRatings = oldStats, oldLast, oldRatings
+		observedDCs.mu.Lock()
+		defer observedDCs.mu.Unlock()
+		observedDCs.totals, observedDCs.last, observedDCs.ratings = oldTotals, oldLast, oldRatings
 	})
 	for index := 0; index < 2000; index++ {
 		dc := fmt.Sprintf("dc-%d.invalid", index)
 		ObserveDCKRBTGS(dc, fmt.Sprintf("user-secret-%d/spn", index), time.Millisecond, nil)
 		ObserveDCLDAPQuery(dc, fmt.Sprintf("user-secret-%d", index), "arbitrary", 2*time.Millisecond, fmt.Errorf("failure"))
 	}
-	if len(dcRatings) != MaxObservedDCs || len(dcStats) > MaxObservedDCs*6 || len(dcStatsLast) > MaxObservedDCs*6 {
-		t.Fatalf("unbounded stats: %d %d %d", len(dcRatings), len(dcStats), len(dcStatsLast))
+	ratings, totals, last := len(observedDCs.ratings), len(observedDCs.totals), len(observedDCs.last)
+	if ratings != MaxObservedDCs || totals > MaxObservedDCs*6 || last > MaxObservedDCs*6 {
+		t.Fatalf("unbounded stats: %d %d %d", ratings, totals, last)
 	}
 	for _, snapshot := range DCOperations() {
 		if strings.Contains(snapshot.Operation, "secret") {

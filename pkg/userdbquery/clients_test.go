@@ -500,6 +500,15 @@ func TestStockUserDBClientContainer(t *testing.T) {
 	if _, err := os.Stat("/.dockerenv"); err != nil {
 		t.Fatal("refusing native socket fixture outside a disposable Docker container")
 	}
+	workRoot, workErr := os.OpenRoot("/work")
+	if workErr != nil {
+		t.Fatal(workErr)
+	}
+	t.Cleanup(func() {
+		if closeErr := workRoot.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	var inventory userdbClientInventory
 	userdbClientReadJSON(t, "/userdb-inventory.json", &inventory)
 	var tuple userdbClientTuple
@@ -622,14 +631,23 @@ func TestStockUserDBClientContainer(t *testing.T) {
 	if responder.ConnectionReservation() <= 0 {
 		t.Fatal("missing owned-provider connection reservation")
 	}
-	if mkdirErr := os.MkdirAll(filepath.Dir(userdbNativeSocket), 0o755); mkdirErr != nil {
+	runtimeRoot, openErr := os.OpenRoot("/run")
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	t.Cleanup(func() {
+		if closeErr := runtimeRoot.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	if mkdirErr := runtimeRoot.MkdirAll("systemd/userdb", 0o755); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
 	listener, err := net.Listen("unix", userdbNativeSocket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chmodErr := os.Chmod(userdbNativeSocket, 0o666); chmodErr != nil {
+	if chmodErr := runtimeRoot.Chmod(filepath.Join("systemd/userdb", userdbNativeService), 0o666); chmodErr != nil {
 		t.Fatal(chmodErr)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -683,7 +701,7 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		data, marshalErr := json.MarshalIndent(artifact, "", "  ")
 		if marshalErr != nil {
 			t.Error(marshalErr)
-		} else if writeErr := os.WriteFile("/work/wire.json", append(data, '\n'), 0o644); writeErr != nil {
+		} else if writeErr := workRoot.WriteFile("wire.json", append(data, '\n'), 0o644); writeErr != nil {
 			t.Error(writeErr)
 		}
 	}()
@@ -954,10 +972,11 @@ func TestStockUserDBClientContainer(t *testing.T) {
 						t.Fatal("maintained public method missing from native IDL", name, method)
 					}
 				}
-				file := "/work/" + name + ".varlink"
-				if writeErr := os.WriteFile(file, out, 0o644); writeErr != nil {
+				filename := name + ".varlink"
+				if writeErr := workRoot.WriteFile(filename, out, 0o644); writeErr != nil {
 					t.Fatal(writeErr)
 				}
+				file := filepath.Join("/work", filename)
 				if output, stderr, validateErr := run(t, ordinary, tuple.VarlinkCTL.Path, "--no-pager", "validate-idl", file); validateErr != nil {
 					t.Fatalf("original IDL parser rejected public contract: %s %s %v", output, stderr, validateErr)
 				}
@@ -1254,7 +1273,7 @@ func TestStockUserDBClientContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("/work/summary.json", append(data, '\n'), 0o644); err != nil {
+	if err := workRoot.WriteFile("summary.json", append(data, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("qualified=%t owned-provider native profile=%s ELF=%d userdbctl=%s varlinkctl=%t root-calls=%d ordinary-calls=%d borrows=%d requests=%d responses=%d; unavailable tuples not qualified",

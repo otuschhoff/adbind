@@ -47,8 +47,7 @@ func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, da
 			clear(entry.Key.KeyValue)
 		}
 	}()
-	if len(k.Entries) != 1 || k.Entries[0].Principal.String() != account+"@"+realm ||
-		k.Entries[0].Key.KeyType != 18 || k.Entries[0].KVNO == 0 || len(k.Entries[0].Key.KeyValue) != 32 {
+	if !isConfirmedProvisioningKey(k, account+"@"+realm) {
 		return errors.New("candidate must contain exactly the confirmed AES256 machine key")
 	}
 	config := krbconfig.New()
@@ -68,8 +67,7 @@ func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, da
 	}
 	spn := "ldap/" + dc
 	ticket, key, err := c.GetServiceTicket(spn)
-	if err != nil || ticket.Realm != realm || ticket.EncPart.EType != 17 && ticket.EncPart.EType != 18 ||
-		key.KeyType != 17 && key.KeyType != 18 {
+	if err != nil || ticket.Realm != realm || !isProvisioningAES(ticket.EncPart.EType) || !isProvisioningAES(key.KeyType) {
 		clear(key.KeyValue)
 		return errors.New("selected DC did not issue a protected machine LDAP ticket")
 	}
@@ -94,6 +92,19 @@ func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, da
 		return fmt.Errorf("finish provisioning LDAP verification: %w", err)
 	}
 	return nil
+}
+
+func isConfirmedProvisioningKey(k *keytab.Keytab, principal string) bool {
+	if len(k.Entries) != 1 {
+		return false
+	}
+	entry := k.Entries[0]
+	return entry.Principal.String() == principal && entry.Key.KeyType == 18 &&
+		entry.KVNO != 0 && len(entry.Key.KeyValue) == 32
+}
+
+func isProvisioningAES(enctype int32) bool {
+	return enctype == 17 || enctype == 18
 }
 
 // RoundTrip limits provisioning exchanges to the selected bounded KDC path.

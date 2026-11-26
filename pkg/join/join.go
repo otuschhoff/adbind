@@ -75,16 +75,6 @@ type Result struct {
 	IdentityPath      string
 }
 
-var (
-	hostnameFunc             = os.Hostname
-	interfaceAddrsFunc       = net.InterfaceAddrs
-	reverseLookupContextFunc = func(ctx context.Context, address string) ([]string, error) {
-		ensureGlobalDNSResolver("")
-		return dns.GetResolver().LookupAddr(ctx, address)
-	}
-	randomReader = rand.Reader
-)
-
 type joinOperationDependencies struct {
 	discover    func(context.Context, string) error
 	conf        func(string) (string, error)
@@ -109,7 +99,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	}
 	verbosef(opts.Verbose, "starting join")
 
-	resolved, err := resolveOptionsContext(ctx, opts)
+	resolved, err := resolveOptionsContext(ctx, opts, os.Hostname)
 	if err != nil {
 		return nil, err
 	}
@@ -366,12 +356,6 @@ type resolvedOptions struct {
 	ownedObject       *ldap.Entry
 }
 
-func resolveOptions(opts Options) (*resolvedOptions, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), joinOperationBudget)
-	defer cancel()
-	return resolveOptionsContext(ctx, opts)
-}
-
 func stageCurrentMachineKeytab(path string) (string, error) {
 	keytab, err := loadExistingKeytab(path)
 	if err != nil {
@@ -403,15 +387,15 @@ func resolveComputerPassword(password string) (string, error) {
 	if password != "" {
 		return password, nil
 	}
-	return generateMachinePassword(generatedMachinePasswordLength)
+	return generateMachinePassword(rand.Reader, generatedMachinePasswordLength)
 }
 
-func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions, error) {
+func resolveOptionsContext(ctx context.Context, opts Options, readHostname func() (string, error)) (*resolvedOptions, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("resolve join options: %w", ctxErr)
 	}
 	domain := normalizeDomain(opts.Domain)
-	hostname, err := hostnameFunc()
+	hostname, err := readHostname()
 	if err != nil {
 		return nil, fmt.Errorf("read hostname: %w", err)
 	}
@@ -707,7 +691,7 @@ func finalizeComputerAccount(conn computerDirectory, opts *resolvedOptions, base
 
 func createComputerAccount(conn computerDirectory, opts *resolvedOptions, baseDN, netbiosName, computerDN string) (*ldap.Entry, error) {
 	var token [16]byte
-	if _, err := io.ReadFull(randomReader, token[:]); err != nil {
+	if _, err := io.ReadFull(rand.Reader, token[:]); err != nil {
 		return nil, fmt.Errorf("generate new-object ownership marker: %w", err)
 	}
 	marker := fmt.Sprintf("adbind-join:%x", token)
@@ -998,7 +982,7 @@ func detectDomainFromHostname(hostname string) string {
 }
 
 func detectDomainFromReverseDNSContext(ctx context.Context) string {
-	addrs, err := interfaceAddrsFunc()
+	addrs, err := net.InterfaceAddrs()
 	if err != nil {
 		return ""
 	}
@@ -1007,7 +991,8 @@ func detectDomainFromReverseDNSContext(ctx context.Context) string {
 		if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() || ipNet.IP.To4() == nil {
 			continue
 		}
-		names, err := reverseLookupContextFunc(ctx, ipNet.IP.String())
+		ensureGlobalDNSResolver("")
+		names, err := dns.GetResolver().LookupAddr(ctx, ipNet.IP.String())
 		if err != nil || len(names) == 0 {
 			continue
 		}
@@ -1099,7 +1084,7 @@ func encodeUnicodePassword(password string) string {
 	return string(buf)
 }
 
-func generateMachinePassword(length int) (string, error) {
+func generateMachinePassword(random io.Reader, length int) (string, error) {
 	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
 	if length <= 0 {
 		return "", fmt.Errorf("password length must be positive")
@@ -1109,7 +1094,7 @@ func generateMachinePassword(length int) (string, error) {
 	for index := range raw {
 		for {
 			var sample [1]byte
-			if _, err := io.ReadFull(randomReader, sample[:]); err != nil {
+			if _, err := io.ReadFull(random, sample[:]); err != nil {
 				return "", fmt.Errorf("generate machine password: %w", err)
 			}
 			if int(sample[0]) < 256-256%len(alphabet) {

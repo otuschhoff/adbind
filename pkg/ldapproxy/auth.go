@@ -236,17 +236,7 @@ func (b *Backend) authenticateLive(ctx context.Context, a *authenticator, name s
 	}
 	identity, dn, err := b.resolveIdentity(ctx, name)
 	if err != nil {
-		if hooks != nil && hooks.previous != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
-			hooks.store.observe(hooks.previous.identity, password, !credentialRejection(err) || credentialReason(err) >= 3)
-		}
-		if credentialRejection(err) {
-			a.stats.negatives.Add(1)
-			return failure(49)
-		}
-		a.stats.unavailable.Add(1)
-		decision := failure(52)
-		decision.outageOnly = credentialOutage(err)
-		return decision
+		return a.identityResolutionFailure(err, password, hooks, failure)
 	}
 	if identity == "" || dn == "" || ctx.Err() != nil {
 		a.stats.unavailable.Add(1)
@@ -264,10 +254,7 @@ func (b *Backend) authenticateLive(ctx context.Context, a *authenticator, name s
 	if excluded > 0 {
 		a.stats.excluded.Add(uint64(excluded))
 	}
-	usable := false
-	if warning, ok := err.(interface{ EligibleBindCandidates() bool }); ok {
-		usable = warning.EligibleBindCandidates() && len(candidates) != 0
-	}
+	usable := eligibleBindWarning(err, len(candidates))
 	if hooks != nil && err != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
 		hooks.store.observe(identity, password, true)
 		hooks.insert = false
@@ -280,18 +267,42 @@ func (b *Backend) authenticateLive(ctx context.Context, a *authenticator, name s
 		decision.accountAdmitted = true
 		return decision
 	}
-	if hooks != nil {
-		if generation := hooks.backend.credentialGeneration(); generation != hooks.generation {
-			hooks.generation = generation
-			hooks.revision = hooks.store.revisionFor(generation)
-		}
-	}
+	refreshCredentialHooks(hooks)
 	decision := a.raceWithHooks(ctx, identity, dn, password, candidates, func() { accountRelease(); release() }, hooks)
 	if err != nil && !credentialOutage(err) {
 		decision.outageOnly = false
 	}
 	decision.accountAdmitted = true
 	return decision
+}
+
+func (a *authenticator) identityResolutionFailure(err error, password []byte, hooks *credentialHooks, failure func(uint16) bindDecision) bindDecision {
+	if hooks != nil && hooks.previous != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
+		hooks.store.observe(hooks.previous.identity, password, !credentialRejection(err) || credentialReason(err) >= 3)
+	}
+	if credentialRejection(err) {
+		a.stats.negatives.Add(1)
+		return failure(49)
+	}
+	a.stats.unavailable.Add(1)
+	decision := failure(52)
+	decision.outageOnly = credentialOutage(err)
+	return decision
+}
+
+func eligibleBindWarning(err error, candidateCount int) bool {
+	warning, ok := err.(interface{ EligibleBindCandidates() bool })
+	return ok && warning.EligibleBindCandidates() && candidateCount != 0
+}
+
+func refreshCredentialHooks(hooks *credentialHooks) {
+	if hooks == nil {
+		return
+	}
+	if generation := hooks.backend.credentialGeneration(); generation != hooks.generation {
+		hooks.generation = generation
+		hooks.revision = hooks.store.revisionFor(generation)
+	}
 }
 
 func credentialRejection(err error) bool {

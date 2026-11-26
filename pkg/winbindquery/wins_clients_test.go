@@ -458,10 +458,7 @@ func TestStockWINSClientContainer(t *testing.T) {
 	}
 	var current atomic.Pointer[Responder]
 	current.Store(enabled)
-	path := "/run/samba/winbindd/pipe"
-	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
-		t.Fatal(mkdirErr)
-	}
+	path := prepareNativeWinbindSocket(t)
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
 		Name: "original-wins", Kind: "winbind", Profile: id, Path: path, Mode: 0o666,
 		Adapter: server.QueryAdapter{

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -239,12 +240,19 @@ func dnsQualificationOutputError(output string) error {
 	if !filepath.IsAbs(output) {
 		return fmt.Errorf("DNS qualification output must be a new absolute file")
 	}
-	_, err := os.Lstat(output)
-	if os.IsNotExist(err) {
-		return nil
-	}
+	parent, err := os.OpenRoot(filepath.Dir(output))
 	if err != nil {
 		return fmt.Errorf("DNS qualification output inspection: %w", err)
+	}
+	_, inspectErr := parent.Lstat(filepath.Base(output))
+	if closeErr := parent.Close(); closeErr != nil {
+		return fmt.Errorf("DNS qualification output inspection: %w", errors.Join(inspectErr, closeErr))
+	}
+	if os.IsNotExist(inspectErr) {
+		return nil
+	}
+	if inspectErr != nil {
+		return fmt.Errorf("DNS qualification output inspection: %w", inspectErr)
 	}
 	return fmt.Errorf("DNS qualification output already exists")
 }
@@ -273,7 +281,8 @@ func exportDNSQualification(t *testing.T, proxy archiveProxy, reports []dnsQuali
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(filepath.Join(proxy.proxy, filepath.FromSlash(sdkModule), "@v", candidateSDKVersion+".zip"))
+	archiveRoot := openFixtureRoot(t, proxy.proxy)
+	body, err := archiveRoot.ReadFile(filepath.Join(filepath.FromSlash(sdkModule), "@v", candidateSDKVersion+".zip"))
 	if err != nil {
 		t.Fatal(err)
 	}

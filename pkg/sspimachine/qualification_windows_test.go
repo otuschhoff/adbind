@@ -67,16 +67,12 @@ func (o *qualificationObserver) timed(stage string, started time.Time) {
 	o.record.Calls = append(o.record.Calls, qualificationTiming{Stage: stage, Nanoseconds: int64(time.Since(started))})
 }
 
-func (o *qualificationObserver) acquire(ctx context.Context, opts Options) (session, Identity, error) {
+func (o *qualificationObserver) acquire(ctx context.Context, opts Options) (*qualificationSession, Identity, error) {
 	started := time.Now()
 	defer func() { o.timed("acquire", started) }()
 	owned, identity, err := (nativeProvider{}).acquire(ctx, opts)
 	if owned != nil {
-		var ok bool
-		o.native, ok = owned.(*nativeSession)
-		if !ok {
-			return nil, identity, errors.Join(errors.New("qualification provider is not native SSPI"), owned.close())
-		}
+		o.native = owned
 		o.record.Acquired = true
 		o.record.Machine = identity
 		return &qualificationSession{observer: o}, identity, err
@@ -207,42 +203,7 @@ func runNativeQualificationCase(ctx context.Context, domain, name string, baseli
 				failure = errors.New("DC accepted absent or incorrect TLS channel binding")
 			}
 		case failure == nil && owner != nil && connection != nil:
-			observer.record.Identity, failure = owner.Identity()
-			if failure == nil {
-				stop := context.AfterFunc(bounded, func() { connection.Close() })
-				result, err := connection.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-					1, 2, false, "(objectClass=*)", []string{"dnsHostName"}, nil))
-				stop()
-				failure = err
-				if bounded.Err() != nil {
-					failure = errors.Join(failure, bounded.Err())
-				}
-				if failure == nil && (result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || len(result.Referrals) != 0 ||
-					!strings.EqualFold(result.Entries[0].GetEqualFoldAttributeValue("dnsHostName"), test.DC)) {
-					failure = errors.New("protected native read did not return the pinned DC")
-				}
-			}
-			if failure == nil && test.Probe != "" {
-				observer.mu.Lock()
-				token := bytes.Clone(observer.last)
-				observer.mu.Unlock()
-				if len(token) < 16 {
-					failure = errors.New("native confidentiality probe has no verified encrypted response")
-				} else {
-					if test.Probe == "tamper" {
-						token[len(token)-1] ^= 1
-					}
-					body, err := owner.Unwrap(token)
-					clear(body)
-					stage, status, native := nativeFailure(err)
-					observer.record.ProbeRejected = native && stage == "decrypt" &&
-						(status == 0x8009030f || status == 0x80090310)
-					if !observer.record.ProbeRejected {
-						failure = errors.Join(err, errors.New("native context did not prove cryptographic replay/tamper refusal"))
-					}
-				}
-				clear(token)
-			}
+			failure = observer.checkProtectedRead(bounded, owner, connection, test)
 		case failure == nil:
 			failure = errors.New("native dial did not return its context owner and LDAP connection")
 		}
@@ -267,6 +228,35 @@ func runNativeQualificationCase(ctx context.Context, domain, name string, baseli
 		observer.record.Error = failure.Error()
 	}
 	return observer.record
+}
+
+func (o *qualificationObserver) checkProtectedRead(ctx context.Context, owner *Client, connection *ldap.Conn, test qualificationCase) error {
+	identity, err := owner.Identity()
+	o.record.Identity = identity
+	if err != nil {
+		return err
+	}
+	if readErr := qualificationReadDC(ctx, connection, test.DC); readErr != nil || test.Probe == "" {
+		return readErr
+	}
+	o.mu.Lock()
+	token := bytes.Clone(o.last)
+	o.mu.Unlock()
+	defer clear(token)
+	if len(token) < 16 {
+		return errors.New("native confidentiality probe has no verified encrypted response")
+	}
+	if test.Probe == "tamper" {
+		token[len(token)-1] ^= 1
+	}
+	body, err := owner.Unwrap(token)
+	clear(body)
+	stage, status, native := nativeFailure(err)
+	o.record.ProbeRejected = native && stage == "decrypt" && (status == 0x8009030f || status == 0x80090310)
+	if !o.record.ProbeRejected {
+		return errors.Join(err, errors.New("native context did not prove cryptographic replay/tamper refusal"))
+	}
+	return nil
 }
 
 type qualificationHandler struct {

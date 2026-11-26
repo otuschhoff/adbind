@@ -15,7 +15,7 @@ const (
 )
 
 // ErrEventLogUnsupported is returned by Event Log operations on non-Windows platforms.
-var ErrEventLogUnsupported = errors.New("Windows Event Log is unsupported on this platform")
+var ErrEventLogUnsupported = errors.New("this platform does not support Windows Event Log")
 
 // EventLogOptions selects a pre-provisioned source in the Application channel.
 // An empty source uses DefaultEventSource.

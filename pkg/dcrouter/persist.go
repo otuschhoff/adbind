@@ -69,35 +69,40 @@ func RestoreStateFromPersist() error {
 }
 
 func restorePersistedSite(siteSnap persistedSiteState) {
-	siteMu.Lock()
-	domainSiteName = make(map[string]string, len(siteSnap.DomainSiteName))
+	sites := &registry.sites
+	sites.mu.Lock()
+	sites.names = make(map[string]string, len(siteSnap.DomainSiteName))
 	for k, v := range siteSnap.DomainSiteName {
 		kk := strings.ToLower(strings.TrimSpace(k))
 		if kk == "" {
 			continue
 		}
-		domainSiteName[kk] = v
+		sites.names[kk] = v
 	}
-	domainSiteIP = make(map[string]string, len(siteSnap.DomainSiteIP))
+	sites.ips = make(map[string]string, len(siteSnap.DomainSiteIP))
 	for k, v := range siteSnap.DomainSiteIP {
 		kk := strings.ToLower(strings.TrimSpace(k))
 		if kk == "" {
 			continue
 		}
-		domainSiteIP[kk] = strings.TrimSpace(v)
+		sites.ips[kk] = strings.TrimSpace(v)
 	}
-	siteDNSServers = make(map[string][]string, len(siteSnap.SiteDNSServers))
+	sites.servers = make(map[string][]string, len(siteSnap.SiteDNSServers))
 	for k, v := range siteSnap.SiteDNSServers {
 		kk := strings.ToLower(strings.TrimSpace(k))
 		if kk == "" {
 			continue
 		}
 		cp := append([]string(nil), v...)
-		siteDNSServers[kk] = cp
+		sites.servers[kk] = cp
 	}
-	siteMu.Unlock()
+	domains := make([]string, 0, len(sites.names))
+	for domain := range sites.names {
+		domains = append(domains, domain)
+	}
+	sites.mu.Unlock()
 
-	for domain := range domainSiteName {
+	for _, domain := range domains {
 		UpdateRouterSite(domain, GetDomainRouter(domain))
 	}
 
@@ -213,17 +218,23 @@ func PersistStateToPersistStore() {
 	sort.Slice(snaps, func(i, j int) bool { return snaps[i].Domain < snaps[j].Domain })
 	_ = store.SetJSON(dcrouterRoutersKey, snaps)
 
-	siteMu.RLock()
-	siteSnap := persistedSiteState{DomainSiteName: make(map[string]string, len(domainSiteName)), DomainSiteIP: make(map[string]string, len(domainSiteIP)), SiteDNSServers: make(map[string][]string, len(siteDNSServers)), UpdatedAt: time.Now().UTC()}
-	for k, v := range domainSiteName {
+	sites := &registry.sites
+	sites.mu.RLock()
+	siteSnap := persistedSiteState{
+		DomainSiteName: make(map[string]string, len(sites.names)),
+		DomainSiteIP:   make(map[string]string, len(sites.ips)),
+		SiteDNSServers: make(map[string][]string, len(sites.servers)),
+		UpdatedAt:      time.Now().UTC(),
+	}
+	for k, v := range sites.names {
 		siteSnap.DomainSiteName[k] = v
 	}
-	for k, v := range domainSiteIP {
+	for k, v := range sites.ips {
 		siteSnap.DomainSiteIP[k] = v
 	}
-	for k, v := range siteDNSServers {
+	for k, v := range sites.servers {
 		siteSnap.SiteDNSServers[k] = append([]string(nil), v...)
 	}
-	siteMu.RUnlock()
+	sites.mu.RUnlock()
 	_ = store.SetJSON(dcrouterSiteKey, siteSnap)
 }

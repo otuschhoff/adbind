@@ -125,65 +125,19 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 	}
 	defer func() { resultErr = tx.failure(errors.Join(resultErr, tx.finish())) }()
 
-	adminUser := strings.TrimSpace(opts.AdminUser)
-	if adminUser == "" {
-		return nil, fmt.Errorf("admin user is required")
-	}
-	adminPassword := opts.AdminPassword
-	if adminPassword == "" {
-		return nil, fmt.Errorf("admin password is required")
-	}
-	bindUser := normalizeAdminBindUser(adminUser, resolved.Domain)
-
-	dcrouter.SetPrimaryDomain(resolved.Domain)
-	ensureGlobalDNSResolver(resolved.Domain)
-	if discoverErr := dcrouter.DiscoverDomainContext(ctx, resolved.Domain); discoverErr != nil {
-		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, discoverErr)
-	}
-
-	ldapCandidate := strings.TrimSpace(opts.LDAPServer)
-	if ldapCandidate == "" {
-		ldapCandidate = strings.TrimSpace(resolved.ConfigLDAPServer)
-	}
-	ldapURL, ldapHost, err := chooseLDAPServer(resolved.Domain, ldapCandidate)
-	if err != nil {
-		return nil, err
-	}
-	tx.record.LDAPServer = ldapURL
-
-	conn, err := connectAdminLDAPContext(ctx, ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath)
+	conn, ldapHost, err := connectSPNDirectory(ctx, tx, resolved, opts.AdminUser, opts.AdminPassword, opts.LDAPServer)
 	if err != nil {
 		return nil, err
 	}
 	defer closeDirectoryOnExit(ctx, conn, &resultErr)()
 	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 
-	baseDN, _, err := discoverDomainMetadata(directory, resolved.Domain)
+	target, err := resolveSPNTarget(directory, resolved, ldapHost, spnValue)
 	if err != nil {
 		return nil, err
 	}
-
-	computerEntry, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
-	if err != nil {
-		return nil, err
-	}
-	if computerEntry == nil {
-		return nil, fmt.Errorf("host is not joined: computer account %s not found in AD", resolved.ComputerAccount)
-	}
-	if ownershipErr := verifySPNAccountOwnership(ctx, resolved, ldapURL, ldapHost, baseDN, computerEntry); ownershipErr != nil {
-		return nil, ownershipErr
-	}
-	spnValue, err = validatedSPN(spnValue, resolved.Realm)
-	if err != nil {
-		return nil, err
-	}
-	if spnErr := refuseForeignSPNs(directory, baseDN, computerEntry, []string{spnValue}); spnErr != nil {
-		return nil, spnErr
-	}
-	sid, guid, err := computerIdentityValues(computerEntry)
-	if err != nil {
-		return nil, err
-	}
+	spnValue = target.spn
+	computerEntry, baseDN, sid, guid := target.entry, target.baseDN, target.sid, target.guid
 
 	candidate, removedFromKeytab, err := prepareSPNKeytab(resolved, spnValue, false)
 	if candidate != "" {
@@ -255,65 +209,19 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr
 	}
 	defer func() { resultErr = tx.failure(errors.Join(resultErr, tx.finish())) }()
 
-	adminUser := strings.TrimSpace(opts.AdminUser)
-	if adminUser == "" {
-		return nil, fmt.Errorf("admin user is required")
-	}
-	adminPassword := opts.AdminPassword
-	if adminPassword == "" {
-		return nil, fmt.Errorf("admin password is required")
-	}
-	bindUser := normalizeAdminBindUser(adminUser, resolved.Domain)
-
-	dcrouter.SetPrimaryDomain(resolved.Domain)
-	ensureGlobalDNSResolver(resolved.Domain)
-	if discoverErr := dcrouter.DiscoverDomainContext(ctx, resolved.Domain); discoverErr != nil {
-		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, discoverErr)
-	}
-
-	ldapCandidate := strings.TrimSpace(opts.LDAPServer)
-	if ldapCandidate == "" {
-		ldapCandidate = strings.TrimSpace(resolved.ConfigLDAPServer)
-	}
-	ldapURL, ldapHost, err := chooseLDAPServer(resolved.Domain, ldapCandidate)
-	if err != nil {
-		return nil, err
-	}
-	tx.record.LDAPServer = ldapURL
-
-	conn, err := connectAdminLDAPContext(ctx, ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath)
+	conn, ldapHost, err := connectSPNDirectory(ctx, tx, resolved, opts.AdminUser, opts.AdminPassword, opts.LDAPServer)
 	if err != nil {
 		return nil, err
 	}
 	defer closeDirectoryOnExit(ctx, conn, &resultErr)()
 	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 
-	baseDN, _, err := discoverDomainMetadata(directory, resolved.Domain)
+	target, err := resolveSPNTarget(directory, resolved, ldapHost, spnValue)
 	if err != nil {
 		return nil, err
 	}
-
-	computerEntry, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
-	if err != nil {
-		return nil, err
-	}
-	if computerEntry == nil {
-		return nil, fmt.Errorf("host is not joined: computer account %s not found in AD", resolved.ComputerAccount)
-	}
-	if ownershipErr := verifySPNAccountOwnership(ctx, resolved, ldapURL, ldapHost, baseDN, computerEntry); ownershipErr != nil {
-		return nil, ownershipErr
-	}
-	spnValue, err = validatedSPN(spnValue, resolved.Realm)
-	if err != nil {
-		return nil, err
-	}
-	if spnErr := refuseForeignSPNs(directory, baseDN, computerEntry, []string{spnValue}); spnErr != nil {
-		return nil, spnErr
-	}
-	sid, guid, err := computerIdentityValues(computerEntry)
-	if err != nil {
-		return nil, err
-	}
+	spnValue = target.spn
+	computerEntry, baseDN, sid, guid := target.entry, target.baseDN, target.sid, target.guid
 
 	candidate, addedToKeytab, err := prepareSPNKeytab(resolved, spnValue, true)
 	if candidate != "" {
@@ -359,6 +267,69 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr
 		AddedToAD:         true,
 		AddedToKeytab:     addedToKeytab,
 	}, nil
+}
+
+func connectSPNDirectory(ctx context.Context, tx *joinTransaction, resolved *joinedHostConfig, adminUser, adminPassword, server string) (*ldap.Conn, string, error) {
+	adminUser = strings.TrimSpace(adminUser)
+	if adminUser == "" {
+		return nil, "", fmt.Errorf("admin user is required")
+	}
+	if adminPassword == "" {
+		return nil, "", fmt.Errorf("admin password is required")
+	}
+	bindUser := normalizeAdminBindUser(adminUser, resolved.Domain)
+
+	dcrouter.SetPrimaryDomain(resolved.Domain)
+	ensureGlobalDNSResolver(resolved.Domain)
+	if err := dcrouter.DiscoverDomainContext(ctx, resolved.Domain); err != nil {
+		return nil, "", fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
+	}
+
+	ldapCandidate := strings.TrimSpace(server)
+	if ldapCandidate == "" {
+		ldapCandidate = strings.TrimSpace(resolved.ConfigLDAPServer)
+	}
+	ldapURL, ldapHost, err := chooseLDAPServer(resolved.Domain, ldapCandidate)
+	if err != nil {
+		return nil, "", err
+	}
+	tx.record.LDAPServer = ldapURL
+	conn, err := connectAdminLDAPContext(ctx, ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath)
+	return conn, ldapHost, err
+}
+
+type spnTarget struct {
+	entry                  *ldap.Entry
+	baseDN, spn, sid, guid string
+}
+
+func resolveSPNTarget(directory operationDirectory, resolved *joinedHostConfig, ldapHost, spn string) (spnTarget, error) {
+	baseDN, _, err := discoverDomainMetadata(directory, resolved.Domain)
+	if err != nil {
+		return spnTarget{}, err
+	}
+	entry, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
+	if err != nil {
+		return spnTarget{}, err
+	}
+	if entry == nil {
+		return spnTarget{}, fmt.Errorf("host is not joined: computer account %s not found in AD", resolved.ComputerAccount)
+	}
+	if proofErr := verifySPNAccountOwnership(directory.ctx, resolved, directory.tx.record.LDAPServer, ldapHost, baseDN, entry); proofErr != nil {
+		return spnTarget{}, proofErr
+	}
+	spn, err = validatedSPN(spn, resolved.Realm)
+	if err != nil {
+		return spnTarget{}, err
+	}
+	if ownershipErr := refuseForeignSPNs(directory, baseDN, entry, []string{spn}); ownershipErr != nil {
+		return spnTarget{}, ownershipErr
+	}
+	sid, guid, err := computerIdentityValues(entry)
+	if err != nil {
+		return spnTarget{}, err
+	}
+	return spnTarget{entry: entry, baseDN: baseDN, spn: spn, sid: sid, guid: guid}, nil
 }
 
 type joinedHostConfig struct {
@@ -508,21 +479,8 @@ func addSPNToKeytab(path string, realm string, computerAccount string, spn strin
 	if len(sourceIndexes) == 0 {
 		return false, fmt.Errorf("could not find machine account entries for %s@%s in keytab", computerAccount, realm)
 	}
-	if keytabContainsPrincipal(kt, targetRealm, targetComponents) {
-		for _, entry := range kt.Entries {
-			if !keytabutil.Matches(entry.Principal.Realm, entry.Principal.Components, targetRealm, targetComponents) {
-				continue
-			}
-			matching := false
-			for _, index := range sourceIndexes {
-				source := kt.Entries[index]
-				matching = matching || entry.KVNO == source.KVNO && entry.Key.KeyType == source.Key.KeyType &&
-					bytes.Equal(entry.Key.KeyValue, source.Key.KeyValue)
-			}
-			if !matching {
-				return false, errors.New("existing service keytab principal belongs to unrelated keys; refuse replacement")
-			}
-		}
+	if ownershipErr := verifySPNKeytabEntries(kt, targetRealm, targetComponents, sourceIndexes); ownershipErr != nil {
+		return false, ownershipErr
 	}
 
 	added := false
@@ -554,6 +512,27 @@ func addSPNToKeytab(path string, realm string, computerAccount string, spn strin
 		return false, err
 	}
 	return true, nil
+}
+
+func verifySPNKeytabEntries(kt *keytab.Keytab, realm string, components []string, sourceIndexes []int) error {
+	if !keytabContainsPrincipal(kt, realm, components) {
+		return nil
+	}
+	for _, entry := range kt.Entries {
+		if !keytabutil.Matches(entry.Principal.Realm, entry.Principal.Components, realm, components) {
+			continue
+		}
+		matching := false
+		for _, index := range sourceIndexes {
+			source := kt.Entries[index]
+			matching = matching || entry.KVNO == source.KVNO && entry.Key.KeyType == source.Key.KeyType &&
+				bytes.Equal(entry.Key.KeyValue, source.Key.KeyValue)
+		}
+		if !matching {
+			return errors.New("existing service keytab principal belongs to unrelated keys; refuse replacement")
+		}
+	}
+	return nil
 }
 
 func removeSPNFromKeytab(path string, fallbackRealm string, spn string) (bool, error) {

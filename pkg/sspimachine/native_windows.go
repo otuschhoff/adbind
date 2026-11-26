@@ -110,7 +110,7 @@ func verifyNativeServiceToken(name string) (string, error) {
 	return expectedSID, nil
 }
 
-func (nativeProvider) acquire(ctx context.Context, opts Options) (session, Identity, error) {
+func (nativeProvider) acquire(ctx context.Context, opts Options) (*nativeSession, Identity, error) {
 	if validateErr := validateOptions(opts); validateErr != nil {
 		return nil, Identity{}, validateErr
 	}

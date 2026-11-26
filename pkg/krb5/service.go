@@ -1,6 +1,7 @@
 package krb5
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -222,21 +223,9 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 	s.mu.Lock()
 	readGeneration := s.credentialGeneration
 	s.mu.Unlock()
-	kt, err := keytabcompat.Load(cfg.Keytab)
+	digest, err := clientKeytabDigest(cfg.Keytab)
 	if err != nil {
-		return nil, false, fmt.Errorf("failed to load keytab: %w", err)
-	}
-	if kt == nil {
-		return nil, false, fmt.Errorf("missing loaded keytab")
-	}
-	defer keytabcompat.Erase(kt)
-	encoded, err := kt.Marshal()
-	if err != nil {
-		return nil, false, fmt.Errorf("failed to fingerprint keytab")
-	}
-	digest := sha256.Sum256(encoded)
-	for index := range encoded {
-		encoded[index] = 0
+		return nil, false, err
 	}
 	username, realm := cfg.Principal, strings.ToUpper(cfg.DNSDomain)
 	if separator := strings.LastIndex(username, "@"); separator >= 0 {
@@ -265,56 +254,82 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 	krbconf.LibDefaults.DefaultRealm = realm
 	ensureRealmKDCs(krbconf, realm, []string{contextKDCURL})
 	restrictContextKDCs(krbconf)
-	override := s.kdcOverride
-	if override == "" {
-		override = kdcAddr
-	}
+	override := cmp.Or(s.kdcOverride, kdcAddr)
 	cacheKey, err := fingerprintClient(clientIdentityPolicy{username, realm, strings.ToLower(cfg.DNSDomain), cfg.ServiceSPN, override, replaceKDC, digest, generation, krbconf})
 	if err != nil {
 		return nil, false, err
 	}
 	lease, cached, err := cache.acquireEpoch(ctx, cacheKey, epoch, func(work context.Context) (*client.Client, *clientControl, error) {
-		ownedKeytab, keytabLoadErr := keytabcompat.Load(cfg.Keytab)
-		if keytabLoadErr != nil {
-			return nil, nil, fmt.Errorf("failed to load owned keytab: %w", keytabLoadErr)
-		}
-		defer keytabcompat.Erase(ownedKeytab)
-		body, marshalErr := ownedKeytab.Marshal()
-		if marshalErr != nil {
-			return nil, nil, fmt.Errorf("failed to fingerprint owned keytab: %w", marshalErr)
-		}
-		actual := sha256.Sum256(body)
-		clear(body)
-		if actual != digest {
-			return nil, nil, fmt.Errorf("keytab replaced during client creation: %w", context.Canceled)
-		}
-		transport := &leasedKDCTransport{ctx: work, override: override, homeRealm: realm}
-		value, control, authErr := credential.Authenticate(username, realm, ownedKeytab, krbconf, transport)
-		if authErr != nil {
-			authErr = fmt.Errorf("authenticate managed Kerberos client: %w", authErr)
-		}
-		if control == nil {
-			return value, nil, authErr
-		}
-		return value, &clientControl{transport: control.Transport, snapshot: control.Snapshot, expires: control.Expires}, authErr
+		return authenticateCachedClient(work, cfg.Keytab, username, realm, override, digest, krbconf)
 	})
-	if err == nil {
-		s.mu.Lock()
-		if s.closed || s.credentialGeneration != generation {
-			s.mu.Unlock()
-			lease.Release()
-			return nil, false, context.Canceled
-		}
-		if s.cacheKeys == nil {
-			s.cacheKeys = map[string]string{}
-		}
-		if len(s.cacheKeys) >= 16 {
-			clear(s.cacheKeys)
-		}
-		s.cacheKeys[strings.ToLower(strings.TrimSpace(cfg.Principal))] = cacheKey
-		s.mu.Unlock()
+	if err != nil {
+		return lease, cached, err
 	}
-	return lease, cached, err
+	if !s.publishClientCacheKey(cfg.Principal, cacheKey, generation) {
+		lease.Release()
+		return nil, false, context.Canceled
+	}
+	return lease, cached, nil
+}
+
+func clientKeytabDigest(path string) ([32]byte, error) {
+	kt, err := keytabcompat.Load(path)
+	if err != nil {
+		return [32]byte{}, fmt.Errorf("failed to load keytab: %w", err)
+	}
+	if kt == nil {
+		return [32]byte{}, fmt.Errorf("missing loaded keytab")
+	}
+	defer keytabcompat.Erase(kt)
+	encoded, err := kt.Marshal()
+	if err != nil {
+		return [32]byte{}, fmt.Errorf("failed to fingerprint keytab")
+	}
+	digest := sha256.Sum256(encoded)
+	clear(encoded)
+	return digest, nil
+}
+
+func authenticateCachedClient(ctx context.Context, path, username, realm, override string, digest [32]byte, krbconf *krbconfig.Config) (*client.Client, *clientControl, error) {
+	ownedKeytab, err := keytabcompat.Load(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to load owned keytab: %w", err)
+	}
+	defer keytabcompat.Erase(ownedKeytab)
+	body, err := ownedKeytab.Marshal()
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to fingerprint owned keytab: %w", err)
+	}
+	actual := sha256.Sum256(body)
+	clear(body)
+	if actual != digest {
+		return nil, nil, fmt.Errorf("keytab replaced during client creation: %w", context.Canceled)
+	}
+	transport := &leasedKDCTransport{ctx: ctx, override: override, homeRealm: realm}
+	value, control, authErr := credential.Authenticate(username, realm, ownedKeytab, krbconf, transport)
+	if authErr != nil {
+		authErr = fmt.Errorf("authenticate managed Kerberos client: %w", authErr)
+	}
+	if control == nil {
+		return value, nil, authErr
+	}
+	return value, &clientControl{transport: control.Transport, snapshot: control.Snapshot, expires: control.Expires}, authErr
+}
+
+func (s *Service) publishClientCacheKey(principal, cacheKey string, generation uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.credentialGeneration != generation {
+		return false
+	}
+	if s.cacheKeys == nil {
+		s.cacheKeys = map[string]string{}
+	}
+	if len(s.cacheKeys) >= 16 {
+		clear(s.cacheKeys)
+	}
+	s.cacheKeys[strings.ToLower(strings.TrimSpace(principal))] = cacheKey
+	return true
 }
 
 func (s *Service) recordKeytab(path string, digest [32]byte, readGeneration uint64) (uint64, uint64, error) {

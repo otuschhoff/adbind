@@ -604,7 +604,16 @@ func TestStockSSSDSSHContainer(t *testing.T) {
 	if responder.ConnectionReservation() != 8<<20 {
 		t.Fatal("unexpected SSH reservation")
 	}
-	if mkdirErr := os.MkdirAll("/var/lib/sss/pipes", 0o755); mkdirErr != nil {
+	stateRoot, openErr := os.OpenRoot("/var")
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	t.Cleanup(func() {
+		if closeErr := stateRoot.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	if mkdirErr := stateRoot.MkdirAll("lib/sss/pipes", 0o755); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
 	listener, err := net.Listen("unix", "/var/lib/sss/pipes/ssh")

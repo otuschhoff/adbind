@@ -656,14 +656,23 @@ func TestStockNSLCDClientContainer(t *testing.T) {
 	}
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
-	if mkdirErr := os.MkdirAll("/run/nslcd", 0o755); mkdirErr != nil {
+	runtimeRoot, openErr := os.OpenRoot("/run")
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	t.Cleanup(func() {
+		if closeErr := runtimeRoot.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	if mkdirErr := runtimeRoot.MkdirAll("nslcd", 0o755); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
 	listener, err := net.Listen("unix", "/run/nslcd/socket")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chmodErr := os.Chmod("/run/nslcd/socket", 0o666); chmodErr != nil {
+	if chmodErr := runtimeRoot.Chmod("nslcd/socket", 0o666); chmodErr != nil {
 		t.Fatal(chmodErr)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
