@@ -5,7 +5,7 @@ import "errors"
 
 var (
 	// ErrUnsupported reports that a Windows-specific operation is unavailable on the current platform.
-	ErrUnsupported = errors.New("Windows platform operations are unavailable on this operating system")
+	ErrUnsupported = errors.New("platform operations for Windows are unavailable on this operating system")
 	// ErrAlreadyRunning reports that another process owns the private state lock.
 	ErrAlreadyRunning = errors.New("another adbind process owns this state directory")
 )

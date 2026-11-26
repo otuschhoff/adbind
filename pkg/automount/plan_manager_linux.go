@@ -16,7 +16,7 @@ type planManager struct {
 	owner string
 }
 
-func openPlanManager(ctx context.Context) (LifecycleManager, error) {
+func openPlanManager(ctx context.Context) (*planManager, error) {
 	return openPlanManagerSocket(ctx, "/run/dbus/system_bus_socket")
 }
 

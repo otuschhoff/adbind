@@ -85,7 +85,13 @@ func LivePlan(ctx context.Context, g *Generation) (LivePlanResult, error) {
 	if os.Geteuid() != 0 {
 		return LivePlanResult{}, errors.New("live automount planning requires root")
 	}
-	return livePlanPaths(ctx, g, openPlanManager, hostPublisherPaths())
+	return livePlanPaths(ctx, g, func(ctx context.Context) (LifecycleManager, error) {
+		manager, err := openPlanManager(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return manager, nil
+	}, hostPublisherPaths())
 }
 
 func (p *Publisher) inspectDirectories(ctx context.Context) error {

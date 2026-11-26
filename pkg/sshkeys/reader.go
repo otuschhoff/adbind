@@ -3,6 +3,7 @@ package sshkeys
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -55,14 +56,14 @@ func read(ctx context.Context, session directoryquery.Session, base string, host
 		return nil, errors.New("SSH source requires context and protected machine session")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start SSH key read: %w", err)
 	}
 	dc, identity := session.DC(), session.Identity()
 	if !session.IsMachine() || !session.Current() || dc == "" || identity == "" {
 		return nil, errors.New("SSH source requires a current protected machine session")
 	}
 	if err := directoryquery.VerifySchema(ctx, session, auxiliaryProfile()); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("verify SSH public key schema: %w", err)
 	}
 	if !session.Current() || session.DC() != dc || session.Identity() != identity {
 		return nil, errors.New("SSH schema source changed")
@@ -75,7 +76,7 @@ func read(ctx context.Context, session directoryquery.Session, base string, host
 		return projectRecord(entry, nameAttribute, host, validate)
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read SSH key entries: %w", err)
 	}
 	result := make([]Record, 0, len(records))
 	for _, record := range records {
@@ -95,7 +96,7 @@ func projectRecord(entry *ldap.Entry, nameAttribute string, host bool, validate 
 	}
 	name, err := ldapattr.SingleAttribute(entry, nameAttribute)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read SSH key entry name: %w", err)
 	}
 	item := Record{Name: name}
 	if host {

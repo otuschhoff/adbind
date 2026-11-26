@@ -6,7 +6,7 @@ import (
 )
 
 // ErrUnsupported reports that host-file integration is unavailable on Windows.
-var ErrUnsupported = errors.New("Linux host-file integration is unsupported on Windows")
+var ErrUnsupported = errors.New("host-file integration for Linux is unsupported on Windows")
 
 func hostPlatformError() error { return ErrUnsupported }
 

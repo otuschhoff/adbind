@@ -73,13 +73,12 @@ func (f *inspectionBusFixture) GetAll(iface string) (map[string]dbus.Variant, *d
 
 func privateInspectionBus(t *testing.T) (*dbus.Conn, *inspectionBusFixture) {
 	t.Helper()
-	daemon, err := exec.LookPath("dbus-daemon")
-	if err != nil {
-		t.Skip("dbus-daemon unavailable for isolated D-Bus wire qualification")
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, daemon, "--session", "--nofork", "--print-address=1")
+	cmd := exec.CommandContext(ctx, "dbus-daemon", "--session", "--nofork", "--print-address=1")
+	if cmd.Err != nil {
+		t.Skip("dbus-daemon unavailable for isolated D-Bus wire qualification")
+	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

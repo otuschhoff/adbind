@@ -172,12 +172,17 @@ func (tracker *healthTracker) record(area Area, operation Operation, err error, 
 func cancellationOnly(err error) bool {
 	// Follow single-cause wrappers, not joins: a cancellation joined with a
 	// storage failure must not hide the failure.
-	for ; err != nil; err = errors.Unwrap(err) {
-		if err == context.Canceled || err == context.DeadlineExceeded {
-			return true
-		}
+	for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(err) {
+		err = cause
 	}
-	return false
+	if _, joined := err.(interface{ Unwrap() []error }); joined {
+		return false
+	}
+	// Only the context sentinels count, not unrelated errors that claim a match.
+	if _, customMatch := err.(interface{ Is(error) bool }); customMatch {
+		return false
+	}
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func (tracker *healthTracker) snapshot() []FailureSnapshot {

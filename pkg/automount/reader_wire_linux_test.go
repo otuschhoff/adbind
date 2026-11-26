@@ -47,9 +47,9 @@ func TestProtectedWireSnapshotPagingAndLargePageWithoutProxyListener(t *testing.
 				t.Fatal(err)
 			}
 			defer clear(body)
-			dir := t.TempDir()
-			if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-				t.Fatal(chmodErr)
+			dir := filepath.Join(t.TempDir(), "credentials")
+			if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+				t.Fatal(mkdirErr)
 			}
 			keyPath := filepath.Join(dir, "machine.keytab")
 			if writeFileErr := os.WriteFile(keyPath, body, 0o600); writeFileErr != nil {

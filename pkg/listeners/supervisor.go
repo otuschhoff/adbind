@@ -196,7 +196,7 @@ func Start(ctx context.Context, endpoints []Endpoint, bind Binder, opts Options)
 		return nil, errors.New("listener binder is required")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start listener supervisor: %w", err)
 	}
 	if opts.Clock == nil {
 		opts.Clock = realClock{}

@@ -37,10 +37,10 @@ func queryPeer(conn net.Conn) (QueryPeer, error) {
 
 func validateQuerySocketOwner(info os.FileInfo, uid, gid *int) error {
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != 0 && stat.Uid != uint32(os.Geteuid()) && (uid == nil || stat.Uid != uint32(*uid)) {
+	if !ok || stat.Uid != 0 && int64(stat.Uid) != int64(os.Geteuid()) && (uid == nil || int64(stat.Uid) != int64(*uid)) {
 		return errors.New("query socket is not owned by root, this process or the explicit socket owner")
 	}
-	if uid != nil && stat.Uid != uint32(*uid) || gid != nil && stat.Gid != uint32(*gid) {
+	if uid != nil && int64(stat.Uid) != int64(*uid) || gid != nil && int64(stat.Gid) != int64(*gid) {
 		return errors.New("query socket ownership does not match endpoint policy")
 	}
 	return nil

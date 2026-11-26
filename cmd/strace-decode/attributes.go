@@ -47,52 +47,32 @@ func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...
 	if req.ExtraLen > 0 {
 		attrs["extra_preview"] = formatBytesPreview(req.ExtraData, 64)
 	}
-	var sideband []byte
-	if int(req.Length) > 0 && len(data) > int(req.Length) {
-		sideband = data[int(req.Length):]
-	}
+	addRequestCommandAttributes(attrs, meta, req, data, showSensitiveOutput)
+	return attrs
+}
 
+func addRequestCommandAttributes(
+	attrs map[string]string,
+	meta traceMetadata,
+	req *protocol.WinbinddRequest,
+	data []byte,
+	showSensitive bool,
+) {
 	switch req.Cmd {
 	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
-		name := extractRequestTargetName(meta, req)
-		if name != "" {
-			attrs["target_name"] = formatString(name)
-		}
-	case protocol.WINBINDD_GETPWSID, compatWinbinddGetPwSid:
-		sid := extractGetPwSidTargetSID(req)
-		if sid != "" {
-			attrs["target_sid"] = formatString(sid)
-		}
+		setRequestString(attrs, "target_name", extractRequestTargetName(meta, req))
+	case protocol.WINBINDD_GETPWSID, compatWinbinddGetPwSid, protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
+		setRequestString(attrs, "target_sid", extractGetPwSidTargetSID(req))
 	case protocol.WINBINDD_GETUSERSIDS, compatWinbinddGetUserSIDs, compatWinbinddGetUserDomGroups, compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
-		sid := extractGetUserSIDsSID(req, data)
-		if sid != "" {
-			attrs["target_sid"] = formatString(sid)
-		}
+		setRequestString(attrs, "target_sid", extractGetUserSIDsSID(req, data))
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
 		if isCompatCmd13PamAuthRequest(meta, req) {
-			addAuthRequestAttributes(attrs, req, data, showSensitiveOutput)
+			addAuthRequestAttributes(attrs, req, data, showSensitive)
 			break
 		}
-		domain, name := extractLookupNameComponents(meta, req)
-		if domain != "" {
-			attrs["lookup_domain"] = formatString(domain)
-		}
-		if name == "" {
-			name = extractRequestTargetName(meta, req)
-		}
-		if name == "" {
-			name = protocol.ExtractString(req.Data[:])
-		}
-		if name != "" {
-			attrs["lookup_name"] = formatString(name)
-		}
+		addLookupNameRequestAttributes(attrs, meta, req)
 	case protocol.WINBINDD_PAM_AUTH:
-		addAuthRequestAttributes(attrs, req, data, showSensitiveOutput)
-	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
-		sid := extractGetPwSidTargetSID(req)
-		if sid != "" {
-			attrs["target_sid"] = formatString(sid)
-		}
+		addAuthRequestAttributes(attrs, req, data, showSensitive)
 	case protocol.WINBINDD_PING:
 		if sid, ok := extractSIDToUIDSideband(req, data); ok {
 			attrs["agent_lookup"] = formatString(sid)
@@ -100,16 +80,10 @@ func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...
 		}
 	case protocol.WINBINDD_GETPWENT:
 		if isCompatGetDCNameRequest(meta, req) {
-			domain := extractGetDCNameTargetDomain(req)
-			if domain != "" {
-				attrs["target_domain"] = formatString(domain)
-			}
+			setRequestString(attrs, "target_domain", extractGetDCNameTargetDomain(req))
 		}
 	case protocol.WINBINDD_GETDCNAME:
-		domain := extractGetDCNameTargetDomain(req)
-		if domain != "" {
-			attrs["target_domain"] = formatString(domain)
-		}
+		setRequestString(attrs, "target_domain", extractGetDCNameTargetDomain(req))
 	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
 		uid := binary.LittleEndian.Uint32(req.Agent[40:44])
 		if uid == 0 {
@@ -117,34 +91,59 @@ func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...
 		}
 		attrs["target_id"] = strconv.FormatUint(uint64(uid), 10)
 	case protocol.WINBINDD_CHECK_MACHACC:
-		domainSID := extractCheckMachAccDomainSID(req)
-		if domainSID != "" {
-			attrs["request_domain_sid"] = formatString(domainSID)
-		}
+		setRequestString(attrs, "request_domain_sid", extractCheckMachAccDomainSID(req))
 		if rid, ok := extractCheckMachAccRID(req, data); ok {
 			attrs["target_rid"] = strconv.FormatUint(uint64(rid), 10)
 		}
 	case compatWinbinddXIDsToSIDs:
-		xids := parseXIDList(sideband)
-		if len(xids) > 0 {
-			attrs["xid_count"] = strconv.Itoa(len(xids))
-			attrs["xid_sample"] = formatListSample(xids, 5)
-			if len(xids) == 1 {
-				if kind, id, ok := parseXIDToken(xids[0]); ok {
-					switch kind {
-					case 'G':
-						attrs["target_gid"] = strconv.FormatUint(uint64(id), 10)
-					case 'U':
-						attrs["target_uid"] = strconv.FormatUint(uint64(id), 10)
-					case 'B':
-						attrs["target_uid_gid"] = strconv.FormatUint(uint64(id), 10)
-					}
-				}
-			}
+		var sideband []byte
+		if int(req.Length) > 0 && len(data) > int(req.Length) {
+			sideband = data[int(req.Length):]
 		}
+		addXIDRequestAttributes(attrs, sideband)
 	}
+}
 
-	return attrs
+func setRequestString(attrs map[string]string, key, value string) {
+	if value != "" {
+		attrs[key] = formatString(value)
+	}
+}
+
+func addLookupNameRequestAttributes(attrs map[string]string, meta traceMetadata, req *protocol.WinbinddRequest) {
+	domain, name := extractLookupNameComponents(meta, req)
+	setRequestString(attrs, "lookup_domain", domain)
+	if name == "" {
+		name = extractRequestTargetName(meta, req)
+	}
+	if name == "" {
+		name = protocol.ExtractString(req.Data[:])
+	}
+	setRequestString(attrs, "lookup_name", name)
+}
+
+func addXIDRequestAttributes(attrs map[string]string, sideband []byte) {
+	xids := parseXIDList(sideband)
+	if len(xids) == 0 {
+		return
+	}
+	attrs["xid_count"] = strconv.Itoa(len(xids))
+	attrs["xid_sample"] = formatListSample(xids, 5)
+	if len(xids) != 1 {
+		return
+	}
+	kind, id, ok := parseXIDToken(xids[0])
+	if !ok {
+		return
+	}
+	switch kind {
+	case 'G':
+		attrs["target_gid"] = strconv.FormatUint(uint64(id), 10)
+	case 'U':
+		attrs["target_uid"] = strconv.FormatUint(uint64(id), 10)
+	case 'B':
+		attrs["target_uid_gid"] = strconv.FormatUint(uint64(id), 10)
+	}
 }
 
 func addAuthRequestAttributes(attrs map[string]string, req *protocol.WinbinddRequest, data []byte, showSensitive bool) {

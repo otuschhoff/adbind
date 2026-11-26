@@ -265,20 +265,19 @@ func TestStockNativeQueryContainer(t *testing.T) {
 		Groups                                 []uint32
 		Members                                []string
 	}
-	for _, test := range []struct {
-		op, key, size string
-	}{
-		{"pwnam", "EXAMPLE\\alice", "65536"},
-		{"pwnam", "EXAMPLE\\alice", "1"},
-		{"pwuid", "20001", "65536"},
-		{"pwnam", "absent", "65536"},
-		{"grnam", "EXAMPLE\\extra", "65536"},
-		{"grnam", "EXAMPLE\\extra", "1"},
-		{"grgid", "21002", "65536"},
-		{"grnam", "absent", "65536"},
-		{"initgroups", "EXAMPLE\\alice", "65536"},
+	for _, command := range []*exec.Cmd{
+		exec.CommandContext(ctx, "/lq03/nss-client", "winbind", "pwnam", `EXAMPLE\alice`, "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "winbind", "pwnam", `EXAMPLE\alice`, "1"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "winbind", "pwuid", "20001", "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "winbind", "pwnam", "absent", "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "winbind", "grnam", `EXAMPLE\extra`, "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "winbind", "grnam", `EXAMPLE\extra`, "1"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "winbind", "grgid", "21002", "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "winbind", "grnam", "absent", "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "winbind", "initgroups", `EXAMPLE\alice`, "65536"),
 	} {
-		output, commandErr := exec.CommandContext(ctx, "/lq03/nss-client", "winbind", test.op, test.key, test.size).CombinedOutput()
+		test := struct{ op, key, size string }{command.Args[2], command.Args[3], command.Args[4]}
+		output, commandErr := command.CombinedOutput()
 		var value struct {
 			result
 			FirstStatus int `json:"first_status"`
@@ -317,25 +316,26 @@ func TestStockNativeQueryContainer(t *testing.T) {
 			}
 		}
 	}
-	for _, args := range [][]string{
-		{"--ping"},
-		{"--user-info", "EXAMPLE\\alice"},
-		{"--group-info", "EXAMPLE\\extra"},
-		{"--getdcname", "EXAMPLE"},
-		{"--user-groups", "EXAMPLE\\alice"},
-		{"--name-to-sid", "EXAMPLE\\alice"},
-		{"--sid-to-name", fixtureSID + "-1000"},
-		{"--uid-to-sid", "20001"},
-		{"--gid-to-sid", "21002"},
-		{"--sid-to-uid", fixtureSID + "-1000"},
-		{"--sid-to-gid", fixtureSID + "-2001"},
-		{"--sids-to-unix-ids", fixtureSID + "-1000," + fixtureSID + "-9999," + fixtureSID + "-2001"},
-		{"--unix-ids-to-sids", "u20001,g21002,u29999,u20001"},
-		{"--lookup-rids", "1000,9999,2001"},
-		{"--user-sids", fixtureSID + "-1000"},
-		{"--user-domgroups", fixtureSID + "-1000"},
+	for _, command := range []*exec.Cmd{
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--ping"),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--user-info", `EXAMPLE\alice`),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--group-info", `EXAMPLE\extra`),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--getdcname", "EXAMPLE"),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--user-groups", `EXAMPLE\alice`),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--name-to-sid", `EXAMPLE\alice`),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--sid-to-name", fixtureSID+"-1000"),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--uid-to-sid", "20001"),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--gid-to-sid", "21002"),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--sid-to-uid", fixtureSID+"-1000"),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--sid-to-gid", fixtureSID+"-2001"),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--sids-to-unix-ids", fixtureSID+"-1000,"+fixtureSID+"-9999,"+fixtureSID+"-2001"),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--unix-ids-to-sids", "u20001,g21002,u29999,u20001"),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--lookup-rids", "1000,9999,2001"),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--user-sids", fixtureSID+"-1000"),
+		exec.CommandContext(ctx, "/usr/bin/wbinfo", "--user-domgroups", fixtureSID+"-1000"),
 	} {
-		output, wbinfoErr := exec.CommandContext(ctx, "/usr/bin/wbinfo", args...).CombinedOutput()
+		args := command.Args[1:]
+		output, wbinfoErr := command.CombinedOutput()
 		t.Logf("official wbinfo/libwbclient %v: %s", args, output)
 		if wbinfoErr != nil {
 			t.Fatalf("official libwbclient rejected query: %v", wbinfoErr)

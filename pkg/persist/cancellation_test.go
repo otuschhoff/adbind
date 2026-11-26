@@ -132,3 +132,17 @@ func TestCancellationDoesNotConcealPersistenceFailures(t *testing.T) {
 		t.Fatal("a real corruption joined with cancellation was hidden")
 	}
 }
+
+type cancellationMatchingFailure struct{}
+
+func (cancellationMatchingFailure) Error() string { return "persistence failure" }
+func (cancellationMatchingFailure) Is(target error) bool {
+	return errors.Is(target, context.Canceled)
+}
+
+func TestCancellationMatchAloneDoesNotConcealPersistenceFailure(t *testing.T) {
+	var tracker healthTracker
+	if _, emit := tracker.record(LDAPObject, Iterate, cancellationMatchingFailure{}, time.Now()); !emit {
+		t.Fatal("a storage failure with a custom cancellation match was hidden")
+	}
+}

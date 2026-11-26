@@ -185,7 +185,10 @@ func (s *Store) update(fn func(*bolt.Tx) error) error {
 func (s *Store) updateLocked(fn func(*bolt.Tx) error) error {
 	s.revision.Add(1)
 	defer s.revision.Add(1)
-	return s.db.Update(fn)
+	if err := s.db.Update(fn); err != nil {
+		return fmt.Errorf("update cache database: %w", err)
+	}
+	return nil
 }
 
 // Dir returns the absolute database file path, not its containing directory.

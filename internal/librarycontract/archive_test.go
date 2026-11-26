@@ -136,8 +136,13 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 			case "combined":
 				archiveCombinedRuntime(t, consumerProxy, directory)
 			case "discovery":
-				command := exec.CommandContext(t.Context(), filepath.Join(directory, "consumer-"+runtime.GOOS+".exe"))
-				command.Dir = t.TempDir()
+				work := filepath.Join(directory, "runtime")
+				if err := openFixtureRoot(t, directory).Mkdir("runtime", 0o777); err != nil {
+					t.Fatal(err)
+				}
+				const nativePath = "../consumer-" + runtime.GOOS + ".exe"
+				command := exec.CommandContext(t.Context(), nativePath)
+				command.Dir = work
 				output, err := command.CombinedOutput()
 				if err != nil || strings.TrimSpace(string(output)) != "independent discovery consumer passed" {
 					t.Fatal("archived discovery runtime", err, string(output))

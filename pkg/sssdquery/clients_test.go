@@ -265,16 +265,15 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 			t.Error(runErr)
 		}
 	}()
-	run := func(uid uint32, command string, args ...string) []byte {
+	run := func(uid uint32, proc *exec.Cmd) []byte {
 		t.Helper()
-		proc := exec.CommandContext(ctx, command, args...)
 		proc.Env = append(os.Environ(), "SSS_NSS_USE_MEMCACHE=NO")
 		if uid != 0 {
 			proc.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}
 		}
 		output, commandErr := proc.CombinedOutput()
 		if commandErr != nil {
-			t.Fatalf("official uid=%d %s %v: %v: %s", uid, command, args, commandErr, output)
+			t.Fatalf("official uid=%d %s %v: %v: %s", uid, proc.Path, proc.Args[1:], commandErr, output)
 		}
 		return output
 	}
@@ -287,19 +286,20 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		Groups                   []uint32
 		Members                  []string
 	}
-	for _, test := range []struct{ op, key, size string }{
-		{"pwnam", "EXAMPLE\\alice", "65536"},
-		{"pwnam", "alice", "1"},
-		{"pwuid", "20001", "65536"},
-		{"pwnam", "absent", "65536"},
-		{"grnam", "extra", "65536"},
-		{"grnam", "extra", "1"},
-		{"grgid", "21002", "65536"},
-		{"grnam", "absent", "65536"},
-		{"initgroups", "alice", "65536"},
+	for _, command := range []*exec.Cmd{
+		exec.CommandContext(ctx, "/lq03/nss-client", "sss", "pwnam", `EXAMPLE\alice`, "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "sss", "pwnam", "alice", "1"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "sss", "pwuid", "20001", "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "sss", "pwnam", "absent", "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "sss", "grnam", "extra", "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "sss", "grnam", "extra", "1"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "sss", "grgid", "21002", "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "sss", "grnam", "absent", "65536"),
+		exec.CommandContext(ctx, "/lq03/nss-client", "sss", "initgroups", "alice", "65536"),
 	} {
+		test := struct{ op, key, size string }{command.Args[2], command.Args[3], command.Args[4]}
 		before := backend.Calls.Load()
-		output := run(0, "/lq03/nss-client", "sss", test.op, test.key, test.size)
+		output := run(0, command)
 		var value result
 		if decodeErr := json.Unmarshal(output, &value); decodeErr != nil {
 			t.Fatal(decodeErr)
@@ -363,9 +363,9 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		t.Fatal("idmap caller has wrong ABI", err)
 	}
 	for _, uid := range []uint32{0, 65534} {
-		t.Logf("official public API uid=%d: %s", uid, run(uid, "/work/sss-client", "full"))
+		t.Logf("official public API uid=%d: %s", uid, run(uid, exec.CommandContext(ctx, "/work/sss-client", "full")))
 		before := borrows.Load()
-		t.Logf("official cache-control refusal uid=%d: %s", uid, run(uid, "/work/sss-client", "flags"))
+		t.Logf("official cache-control refusal uid=%d: %s", uid, run(uid, exec.CommandContext(ctx, "/work/sss-client", "flags")))
 		if borrows.Load() != before {
 			t.Fatal("cache-control flags borrowed a generation")
 		}
@@ -405,8 +405,8 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		{"timeout", fixtureFailure{timeout: true}, 110, 2},
 	} {
 		failure.Store(&test.fail)
-		run(0, "/work/enum-client", "sss", "failure")
-		output := run(0, "/work/sss-client", "errors")
+		run(0, exec.CommandContext(ctx, "/work/enum-client", "sss", "failure"))
+		output := run(0, exec.CommandContext(ctx, "/work/sss-client", "errors"))
 		var value struct{ Posix, IDMap int }
 		if decodeErr := json.Unmarshal(output, &value); decodeErr != nil {
 			t.Fatal(decodeErr)
@@ -419,7 +419,7 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		if value.Posix != wantPosix || value.IDMap != test.idmap {
 			t.Fatalf("wrong stock error mapping: %+v", value)
 		}
-		output = run(0, "/lq03/nss-client", "sss", "pwnam", "alice", "65536")
+		output = run(0, exec.CommandContext(ctx, "/lq03/nss-client", "sss", "pwnam", "alice", "65536"))
 		var nss result
 		if decodeErr := json.Unmarshal(output, &nss); decodeErr != nil {
 			t.Fatal(decodeErr)
@@ -440,7 +440,7 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		}
 	}
 	failure.Store(&fixtureFailure{err: queryError(identityquery.TooLarge, "enumeration source exceeds budget")})
-	run(0, "/work/enum-client", "sss", "failure")
+	run(0, exec.CommandContext(ctx, "/work/enum-client", "sss", "failure"))
 	failure.Store(nil)
 	disabled, err := New(id, responder.borrow, responder.limits)
 	if err != nil {
@@ -448,7 +448,7 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	}
 	current.Store(disabled)
 	before := borrows.Load()
-	run(0, "/work/enum-client", "sss", "failure")
+	run(0, exec.CommandContext(ctx, "/work/enum-client", "sss", "failure"))
 	if borrows.Load() != before {
 		t.Fatal("disabled enumeration borrowed a provider")
 	}
@@ -462,6 +462,16 @@ func openQualificationRoot(t *testing.T, path string) *os.Root {
 	}
 	closeQualificationRoot(t, root)
 	return root
+}
+
+// Qualification results must be writable by the harness and traversable by
+// the unprivileged clients. Resolve the inventory path relative to the root.
+func createQualificationResults(t *testing.T, path string) {
+	t.Helper()
+	container := openQualificationRoot(t, "/")
+	if err := container.MkdirAll(strings.TrimPrefix(filepath.Clean(path), "/"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // These mount points must remain accessible to the unprivileged stock clients.

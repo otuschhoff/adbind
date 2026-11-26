@@ -454,7 +454,8 @@ func TestProductionWorkflowPublication(t *testing.T) {
 		dir := t.TempDir()
 		outputRoot := openReleaseFixtureRoot(t, dir)
 		outputPath := filepath.Join(dir, "github-output")
-		command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail", "-c", script)
+		command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail", "-s")
+		command.Stdin = strings.NewReader(script)
 		command.Dir = source
 		command.Env = append(os.Environ(), "RELEASE_VERSION="+version, "GITHUB_OUTPUT="+outputPath)
 		diagnostic, runErr := command.CombinedOutput()
@@ -562,7 +563,8 @@ esac
 		t.Fatal(err)
 	}
 	for _, target := range []string{"all", "linux-amd64", "linux-arm64", "windows-amd64"} {
-		command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail", "-c", script)
+		command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail", "-s")
+		command.Stdin = strings.NewReader(script)
 		command.Dir = dir
 		command.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"RELEASE_VERSION=dev", "GITHUB_OUTPUT="+filepath.Join(dir, "output-"+target), "FAIL_TARGET="+target)

@@ -13,8 +13,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
-var domainRoleAPI = newDomainRoleAPI()
-
 type domainRoleProcedures struct {
 	query *windows.LazyProc
 	free  *windows.LazyProc
@@ -50,6 +48,7 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 	if joinStatus != 3 {
 		return Identity{}, errors.New("SSPI machine transport requires an AD domain-joined host")
 	}
+	domainRoleAPI := newDomainRoleAPI()
 	var domain *primaryDomain
 	result, _, _ := domainRoleAPI.query.Call(0, 1, uintptr(unsafe.Pointer(&domain)))
 	if domainIdentityErr := nativeStatus("domain_identity", result); domainIdentityErr != nil {

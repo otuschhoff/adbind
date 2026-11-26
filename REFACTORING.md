@@ -556,6 +556,21 @@ mismatch. Linux vet and Windows amd64 builds, test cross-compilation, and
 vet passed for supported packages. No native Windows tests or live AD
 operations were performed.
 
+The twenty-seventh batch closed 50 distinct findings from `537600ce`.
+Root amd64 lint findings fell from 368 to 320 on Linux and from 299 to
+276 on Windows. The count takes the larger reduction per file and
+analyzer across the two platforms and excludes variable `gomoddirectives`
+reports. Neither platform reported type-check findings or per-file
+analyzer increases.
+
+The batch confines fixture I/O, simplifies trace attribute comparison,
+and preserves typed causes in runtime error reports. Offline Linux
+normal and race tests passed for affected packages with the inherited
+DNS exported-surface check excluded; a separate run reproduced the same
+digest mismatch. Linux vet and Windows amd64 builds, test
+cross-compilation, and vet passed for supported packages. No native
+Windows tests or live AD operations were performed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

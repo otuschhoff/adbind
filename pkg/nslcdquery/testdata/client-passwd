@@ -1,0 +1,2 @@
+lq-files:x:900001:900001:Local files fallback:/nonexistent:/bin/false
+alice:x:900002:900002:Wrong fallback trap:/nonexistent:/bin/false

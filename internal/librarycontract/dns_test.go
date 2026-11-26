@@ -70,12 +70,12 @@ func testSDKDNSConsumer(t *testing.T, name, owner, success string) {
 		run(platform, "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, platform+".exe"), ".")
 		t.Logf("%s %s DNS compiled closure: %d package nodes", platform, name, len(packages))
 	}
-	native := filepath.Join(directory, runtime.GOOS+".exe")
 	readonly := filepath.Join(directory, "readonly")
 	if err := os.Mkdir(readonly, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(ctx, native)
+	const nativePath = "../" + runtime.GOOS + ".exe"
+	command := exec.CommandContext(ctx, nativePath)
 	command.Dir = readonly
 	command.Env = libraryEnvironment(map[string]string{
 		"HOME": readonly, "TMPDIR": readonly,
