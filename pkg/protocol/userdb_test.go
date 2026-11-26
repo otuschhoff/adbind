@@ -3,6 +3,7 @@ package protocol
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -28,7 +29,7 @@ func TestUserDBFramingFlagsAndPersistentMessages(t *testing.T) {
 	if err != nil || !request.More || request.Oneway {
 		t.Fatal(request, err)
 	}
-	if _, err := profile.ReadRequest(reader); err != io.EOF {
+	if _, err := profile.ReadRequest(reader); !errors.Is(err, io.EOF) {
 		t.Fatal("clean EOF was not preserved", err)
 	}
 	for _, body := range []string{
@@ -52,7 +53,7 @@ func TestUserDBFramingFlagsAndPersistentMessages(t *testing.T) {
 			}
 		}
 	}
-	if _, err := profile.ReadRequest(bufio.NewReader(strings.NewReader(first))); err != io.ErrUnexpectedEOF {
+	if _, err := profile.ReadRequest(bufio.NewReader(strings.NewReader(first))); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatal("truncated frame became clean EOF", err)
 	}
 	if _, err := profile.ReadRequest(bufio.NewReader(strings.NewReader(strings.Repeat("x", UserDBMaxRequest+1)))); err == nil {

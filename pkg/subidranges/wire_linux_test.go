@@ -44,15 +44,16 @@ func TestSubIDRealProtectedPagedSourceWithoutIdentityCacheWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer clear(body)
-			dir := t.TempDir()
-			if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-				t.Fatal(chmodErr)
+			dir := filepath.Join(t.TempDir(), "credentials")
+			if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+				t.Fatal(mkdirErr)
 			}
 			path := filepath.Join(dir, "machine.keytab")
 			if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
 				t.Fatal(writeErr)
 			}
 			var pages atomic.Int32
+			profile := subIDProfile()
 			server := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
 				if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
 					return nil

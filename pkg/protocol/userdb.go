@@ -156,7 +156,7 @@ func (p UserDBProfile) ReadRequest(reader *bufio.Reader) (*UserDBRequest, error)
 			return nil, errors.New("userdb request exceeds framing budget")
 		}
 		body = append(body, part...)
-		if err == bufio.ErrBufferFull {
+		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
 		if err != nil {

@@ -93,74 +93,11 @@ func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey, observe
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		body := make([]byte, 65535)
-		for {
-			n, remote, err := packet.ReadFromUDP(body)
-			if err != nil {
-				if !errors.Is(err, net.ErrClosed) {
-					t.Error("synthetic KDC UDP read", err)
-				}
-				return
-			}
-			response, err := reply(body[:n])
-			if err != nil {
-				t.Error("synthetic KDC UDP request", err)
-				continue
-			}
-			if n, err := packet.WriteToUDP(response, remote); err != nil || n != len(response) {
-				t.Error("synthetic KDC UDP response", n, err)
-			}
-		}
+		serveMachineKDCUDP(t, packet, reply)
 	}()
 	go func() {
 		defer wg.Done()
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				defer func() {
-					if err := conn.Close(); err != nil {
-						t.Error(err)
-					}
-				}()
-				if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-					t.Error(err)
-					return
-				}
-				var header [4]byte
-				if _, err := io.ReadFull(conn, header[:]); err != nil {
-					return
-				}
-				length := binary.BigEndian.Uint32(header[:])
-				if length == 0 || length > 1<<20 {
-					t.Error("invalid synthetic KDC request size")
-					return
-				}
-				body := make([]byte, length)
-				if _, err := io.ReadFull(conn, body); err != nil {
-					return
-				}
-				response, err := reply(body)
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				responseLength, err := syntheticRecordLength(len(response))
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				binary.BigEndian.PutUint32(header[:], responseLength)
-				payload := append(header[:], response...)
-				if n, err := conn.Write(payload); err != nil || n != len(payload) {
-					t.Error("synthetic KDC TCP response", n, err)
-				}
-			}()
-		}
+		acceptMachineKDCTCP(t, listener, &wg, reply)
 	}()
 	t.Cleanup(func() {
 		for _, socket := range []io.Closer{listener, packet} {
@@ -171,6 +108,81 @@ func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey, observe
 		wg.Wait()
 	})
 	return listener.Addr().String()
+}
+
+func acceptMachineKDCTCP(t testing.TB, listener net.Listener, wg *sync.WaitGroup, reply func([]byte) ([]byte, error)) {
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			serveMachineKDCTCP(t, conn, reply)
+		}()
+	}
+}
+
+func serveMachineKDCUDP(t testing.TB, packet *net.UDPConn, reply func([]byte) ([]byte, error)) {
+	body := make([]byte, 65535)
+	for {
+		n, remote, err := packet.ReadFromUDP(body)
+		if err != nil {
+			if !errors.Is(err, net.ErrClosed) {
+				t.Error("synthetic KDC UDP read", err)
+			}
+			return
+		}
+		response, err := reply(body[:n])
+		if err != nil {
+			t.Error("synthetic KDC UDP request", err)
+			continue
+		}
+		if n, err := packet.WriteToUDP(response, remote); err != nil || n != len(response) {
+			t.Error("synthetic KDC UDP response", n, err)
+		}
+	}
+}
+
+func serveMachineKDCTCP(t testing.TB, conn net.Conn, reply func([]byte) ([]byte, error)) {
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Error(err)
+		return
+	}
+	var header [4]byte
+	if _, err := io.ReadFull(conn, header[:]); err != nil {
+		return
+	}
+	length := binary.BigEndian.Uint32(header[:])
+	if length == 0 || length > 1<<20 {
+		t.Error("invalid synthetic KDC request size")
+		return
+	}
+	body := make([]byte, length)
+	if _, err := io.ReadFull(conn, body); err != nil {
+		return
+	}
+	response, err := reply(body)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	responseLength, err := syntheticRecordLength(len(response))
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	binary.BigEndian.PutUint32(header[:], responseLength)
+	payload := append(header[:], response...)
+	if n, err := conn.Write(payload); err != nil || n != len(payload) {
+		t.Error("synthetic KDC TCP response", n, err)
+	}
 }
 
 func machineKDCReply(body []byte, clientKey, serviceKey types.EncryptionKey) ([]byte, error) {

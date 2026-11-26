@@ -151,21 +151,29 @@ func confirmedAESHint(hint *messages.KRBError) error {
 		if err != nil {
 			return errors.New("invalid AES salt hints")
 		}
-		for _, entry := range info {
-			if entry.EType != 18 {
-				continue
-			}
-			if found || entry.Salt == "" || len(entry.Salt) > 1024 ||
-				strings.ContainsRune(entry.Salt, 0) || len(entry.S2KParams) != 0 && string(entry.S2KParams) != "\x00\x00\x10\x00" {
-				return errors.New("ambiguous or unsupported AES salt/derivation parameters")
-			}
-			found = true
+		found, err = scanAES256Hints(info, found)
+		if err != nil {
+			return err
 		}
 	}
 	if !found {
 		return errors.New("no explicit AES256 salt supplied by the KDC")
 	}
 	return nil
+}
+
+func scanAES256Hints(info types.ETypeInfo2, found bool) (bool, error) {
+	for _, entry := range info {
+		if entry.EType != 18 {
+			continue
+		}
+		if found || entry.Salt == "" || len(entry.Salt) > 1024 ||
+			strings.ContainsRune(entry.Salt, 0) || len(entry.S2KParams) != 0 && string(entry.S2KParams) != "\x00\x00\x10\x00" {
+			return false, errors.New("ambiguous or unsupported AES salt/derivation parameters")
+		}
+		found = true
+	}
+	return found, nil
 }
 
 // DeriveProvisioningKeytab uses the selected DC's explicit salt, verifies the

@@ -4,18 +4,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
+	"sync/atomic"
 )
 
-var (
-	proxyConfigMu       sync.Mutex
-	proxyServiceRunning bool
-)
+var proxyServiceRunning atomic.Bool
 
 func setProxyServiceRunning(running bool) {
-	proxyConfigMu.Lock()
-	proxyServiceRunning = running
-	proxyConfigMu.Unlock()
+	proxyServiceRunning.Store(running)
 }
 
 // SyncLocalKrb5ConfForProxy rejects unowned proxy Kerberos configuration writes.
@@ -27,10 +22,7 @@ func SyncLocalKrb5ConfForProxy(primaryDomain string) error {
 		return fmt.Errorf("primary domain is required")
 	}
 
-	proxyConfigMu.Lock()
-	defer proxyConfigMu.Unlock()
-
-	if !proxyServiceRunning {
+	if !proxyServiceRunning.Load() {
 		return fmt.Errorf("krb5 proxy service is not running")
 	}
 

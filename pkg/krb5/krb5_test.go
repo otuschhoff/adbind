@@ -100,9 +100,10 @@ func TestClientCreationFailureCancellationAndClear(t *testing.T) {
 	if _, _, err := cache.Acquire(context.Background(), "recover", func(context.Context) (*client.Client, error) { return nil, failure }); !errors.Is(err, failure) {
 		t.Fatal("lost failure cause", err)
 	}
-	creator := func(context.Context) (*client.Client, error) {
-		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New()), nil
+	newClient := func() *client.Client {
+		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
 	}
+	creator := func(context.Context) (*client.Client, error) { return newClient(), nil }
 	lease, _, err := cache.Acquire(context.Background(), "recover", creator)
 	if err != nil {
 		t.Fatal("failure poisoned recovery", err)
@@ -115,10 +116,10 @@ func TestClientCreationFailureCancellationAndClear(t *testing.T) {
 	result := make(chan error, 1)
 	var stale *client.Client
 	go func() {
-		lease, _, err := cache.Acquire(context.Background(), "late", func(ctx context.Context) (*client.Client, error) {
+		lease, _, err := cache.Acquire(context.Background(), "late", func(context.Context) (*client.Client, error) {
 			close(entered)
 			<-released
-			stale, _ = creator(ctx)
+			stale = newClient()
 			return stale, nil
 		})
 		if lease != nil {

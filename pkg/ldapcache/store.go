@@ -110,10 +110,13 @@ func DomainForDN(dn string) string {
 	return strings.Join(labels, ".")
 }
 
-var variantAttrs = map[string]struct{}{
-	"whenchanged": {},
-	"usnchanged":  {},
-	"usncreated":  {},
+func isVariantAttribute(name string) bool {
+	switch name {
+	case "whenchanged", "usnchanged", "usncreated":
+		return true
+	default:
+		return false
+	}
 }
 
 var debugEnabled atomic.Bool
@@ -305,7 +308,7 @@ func clearProjectedAttributes(record *ObjectRecord, dc string, projection []stri
 			return
 		}
 		projected[name] = true
-		if _, variant := variantAttrs[name]; variant {
+		if isVariantAttribute(name) {
 			delete(record.PerDCVariant[dc], name)
 		} else {
 			delete(record.Attributes, name)
@@ -459,7 +462,7 @@ func mergeProjectedAttributes(record *ObjectRecord, dc string, entry *ldap.Entry
 		}
 		scalarAttribute := isProjectionScalar(name)
 		values := projectedAttributeValues(entry, attr, name, scalarAttribute)
-		if _, variant := variantAttrs[name]; variant {
+		if isVariantAttribute(name) {
 			record.PerDCVariant[dc][name] = values
 			continue
 		}

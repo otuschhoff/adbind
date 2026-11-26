@@ -115,42 +115,58 @@ func Provision(opts Options) (Material, error) {
 		return Material{}, errors.New("inbound LDAP TLS requires both certificate and key files")
 	}
 	if opts.CertificateFile != "" {
-		if opts.Renew {
-			return Material{}, errors.New("configured inbound certificates must be renewed by their operator")
-		}
-		public, err := netutil.ReadRegularFile(opts.CertificateFile, maxPEM)
-		if err != nil {
-			return Material{}, fmt.Errorf("read configured LDAP certificate: %w", err)
-		}
-		defer clear(public)
-		key, err := readPrivate(opts.KeyFile)
-		if err != nil {
-			return Material{}, fmt.Errorf("read configured LDAP private key: %w", err)
-		}
-		defer clear(key)
-		return parse(public, key, now, false, opts.CertificateFile)
+		return loadConfiguredMaterial(opts, now)
 	}
 	if err := privateDirectory(opts.Directory); err != nil {
 		return Material{}, fmt.Errorf("LDAP certificate state directory: %w", err)
 	}
 	path := filepath.Join(opts.Directory, "ldap-server.pem")
 	if !opts.Renew {
-		body, err := readPrivate(path)
-		if err == nil {
-			defer clear(body)
-			material, parseErr := parse(body, body, now, true, path)
-			if parseErr != nil {
-				return Material{}, parseErr
-			}
-			if validationErr := validateLocalNames(material, opts); validationErr != nil {
-				return Material{}, validationErr
-			}
-			return material, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return Material{}, fmt.Errorf("load retained LDAP certificate: %w", err)
+		material, found, err := loadRetainedMaterial(path, opts, now)
+		if found || err != nil {
+			return material, err
 		}
 	}
+	return generateMaterial(path, opts, now)
+}
+
+func loadConfiguredMaterial(opts Options, now time.Time) (Material, error) {
+	if opts.Renew {
+		return Material{}, errors.New("configured inbound certificates must be renewed by their operator")
+	}
+	public, err := netutil.ReadRegularFile(opts.CertificateFile, maxPEM)
+	if err != nil {
+		return Material{}, fmt.Errorf("read configured LDAP certificate: %w", err)
+	}
+	defer clear(public)
+	key, err := readPrivate(opts.KeyFile)
+	if err != nil {
+		return Material{}, fmt.Errorf("read configured LDAP private key: %w", err)
+	}
+	defer clear(key)
+	return parse(public, key, now, false, opts.CertificateFile)
+}
+
+func loadRetainedMaterial(path string, opts Options, now time.Time) (Material, bool, error) {
+	body, err := readPrivate(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Material{}, false, nil
+	}
+	if err != nil {
+		return Material{}, false, fmt.Errorf("load retained LDAP certificate: %w", err)
+	}
+	defer clear(body)
+	material, err := parse(body, body, now, true, path)
+	if err != nil {
+		return Material{}, false, err
+	}
+	if err := validateLocalNames(material, opts); err != nil {
+		return Material{}, false, err
+	}
+	return material, true, nil
+}
+
+func generateMaterial(path string, opts Options, now time.Time) (Material, error) {
 	public, key, err := generate(opts, now)
 	if err != nil {
 		return Material{}, err

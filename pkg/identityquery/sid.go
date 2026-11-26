@@ -59,7 +59,7 @@ func (s *Service) accountSID(view session, sid string) (Account, int, error) {
 	if err != nil {
 		return Account{}, -1, failure(InvalidRequest, err)
 	}
-	return one(s.all(), func(i int) (Account, error) {
+	match, lookupErr := one(s.all(), func(i int) (Account, error) {
 		backend := view.backends[i]
 		name, kind, err := backend.LookupSID(canonical)
 		var accountKind Kind
@@ -76,6 +76,7 @@ func (s *Service) accountSID(view session, sid string) (Account, int, error) {
 		}
 		return Account{Name: name, SID: canonical, Kind: accountKind, Domain: s.scopes[i].DNSName}, err
 	})
+	return match.value, match.owner, lookupErr
 }
 
 // LookupSID canonicalizes sid and resolves it across configured scopes.
@@ -135,12 +136,13 @@ func (s *Service) lookupNameKind(ctx context.Context, name string, expected Kind
 		if err != nil {
 			return Account{}, err
 		}
-		result, owner, err := one(indexes, func(i int) (Account, error) {
+		match, err := one(indexes, func(i int) (Account, error) {
 			return s.accountByName(view, i, account, expected)
 		})
 		if err != nil {
 			return Account{}, err
 		}
+		result, owner := match.value, match.owner
 		reverse, other, err := s.accountSID(view, result.SID)
 		if err != nil {
 			return Account{}, required(err)
@@ -223,7 +225,7 @@ func (s *Service) unixSID(view session, id UnixID) (string, int, error) {
 	if err := validID(id); err != nil {
 		return "", -1, err
 	}
-	return one(s.all(), func(i int) (string, error) {
+	match, err := one(s.all(), func(i int) (string, error) {
 		var sid string
 		var err error
 		if id.Kind == User {
@@ -239,6 +241,7 @@ func (s *Service) unixSID(view session, id UnixID) (string, int, error) {
 		}
 		return sid, nil
 	})
+	return match.value, match.owner, err
 }
 
 // UnixIDToSID resolves a typed POSIX ID to a canonical SID, verifies the

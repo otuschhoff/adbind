@@ -29,12 +29,13 @@ func TestBuildLocalKrb5Conf(t *testing.T) {
 
 func TestSyncLocalKrb5ConfForProxy_RequiresRunningProxy(t *testing.T) {
 	setProxyServiceRunning(false)
-	err := SyncLocalKrb5ConfForProxy("example.com")
-	if err == nil {
-		t.Fatalf("expected error when proxy service is not running")
-	}
-	if !strings.Contains(err.Error(), "not running") {
+	if err := SyncLocalKrb5ConfForProxy("example.com"); err == nil || err.Error() != "krb5 proxy service is not running" {
 		t.Fatalf("expected not running error, got: %v", err)
+	}
+	setProxyServiceRunning(true)
+	t.Cleanup(func() { setProxyServiceRunning(false) })
+	if err := SyncLocalKrb5ConfForProxy("example.com"); err == nil || err.Error() != "unowned Kerberos writes disabled; configure host_integration.kerberos" {
+		t.Fatalf("running proxy must still refuse unowned writes, got: %v", err)
 	}
 }
 

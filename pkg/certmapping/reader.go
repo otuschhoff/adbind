@@ -2,6 +2,7 @@ package certmapping
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -11,17 +12,19 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
-var profile = directoryquery.Profile{
-	Class: "user", ClassOID: "1.2.840.113556.1.5.9",
-	Attributes:         map[string]string{"sAMAccountName": "1.2.840.113556.1.4.221", "userCertificate": "2.5.4.36"},
-	Types:              map[string]directoryquery.AttributeType{"userCertificate": {Syntax: "2.5.5.10", OMSyntax: "4", Single: false}},
-	PublishedAttribute: "userCertificate", BinaryAttributes: map[string]bool{"usercertificate": true},
+func certificateProfile() directoryquery.Profile {
+	return directoryquery.Profile{
+		Class: "user", ClassOID: "1.2.840.113556.1.5.9",
+		Attributes:         map[string]string{"sAMAccountName": "1.2.840.113556.1.4.221", "userCertificate": "2.5.4.36"},
+		Types:              map[string]directoryquery.AttributeType{"userCertificate": {Syntax: "2.5.5.10", OMSyntax: "4", Single: false}},
+		PublishedAttribute: "userCertificate", BinaryAttributes: map[string]bool{"usercertificate": true},
+	}
 }
 
 // Read projects explicit user certificate mappings under base, rejecting
 // computer entries and returning no inventory if validation fails.
 func Read(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
-	records, err := directoryquery.Read(ctx, session, base, profile, func(entry *ldap.Entry) (Record, error) {
+	records, err := directoryquery.Read(ctx, session, base, certificateProfile(), func(entry *ldap.Entry) (Record, error) {
 		classes := entry.GetEqualFoldAttributeValues("objectClass")
 		hasClass := func(name string) bool {
 			return slices.ContainsFunc(classes, func(value string) bool { return strings.EqualFold(value, name) })
@@ -31,7 +34,7 @@ func Read(ctx context.Context, session directoryquery.Session, base string) ([]R
 		}
 		name, err := ldapattr.SingleAttribute(entry, "sAMAccountName")
 		if err != nil {
-			return Record{}, err
+			return Record{}, fmt.Errorf("read certificate mapping account name: %w", err)
 		}
 		certificates := entry.GetEqualFoldRawAttributeValues("userCertificate;binary")
 		if len(certificates) == 0 {
@@ -44,7 +47,7 @@ func Read(ctx context.Context, session directoryquery.Session, base string) ([]R
 		return valid[0], nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read certificate mappings: %w", err)
 	}
 	return Validate(records)
 }

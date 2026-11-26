@@ -506,7 +506,6 @@ type MockLDAPClient struct {
 	UserSearcher  *MockLDAPUserSearcher
 	GroupSearcher *MockLDAPGroupSearcher
 	SIDResolver   *MockLDAPSIDResolver
-	mu            sync.RWMutex
 }
 
 // NewMockLDAPClient wires together empty user and group searchers and an empty

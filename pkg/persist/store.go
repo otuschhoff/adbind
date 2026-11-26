@@ -25,7 +25,7 @@ const DefaultBadgerDir = "/var/lib/adbind/db"
 
 const defaultBoltFilename = "adbind.db"
 
-var bucketKV = []byte("kv")
+const bucketKV = "kv"
 
 // Store is a bbolt-backed cache with expiry-aware reads and background pruning.
 type Store struct {
@@ -143,7 +143,7 @@ func Open(dir string) (*Store, error) {
 }
 
 func initRecordBucket(tx *bolt.Tx) error {
-	if _, err := tx.CreateBucketIfNotExists(bucketKV); err != nil {
+	if _, err := tx.CreateBucketIfNotExists([]byte(bucketKV)); err != nil {
 		return fmt.Errorf("create cache record bucket: %w", err)
 	}
 	return nil
@@ -238,7 +238,7 @@ func (s *Store) SetJSON(key string, value any) error {
 		return fmt.Errorf("encode cache record: %w", err)
 	}
 	return s.update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketKV)
+		b := tx.Bucket([]byte(bucketKV))
 		if b == nil {
 			return ErrUnavailable
 		}
@@ -261,7 +261,7 @@ func (s *Store) SetJSONWithExpiry(key string, value any, expiry time.Time) error
 		return s.Delete(key)
 	}
 	return s.update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketKV)
+		b := tx.Bucket([]byte(bucketKV))
 		if b == nil {
 			return ErrUnavailable
 		}
@@ -278,7 +278,7 @@ func (s *Store) GetJSON(key string, out any) (bool, error) {
 	var payload []byte
 	found := false
 	err := s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketKV)
+		b := tx.Bucket([]byte(bucketKV))
 		if b == nil {
 			return ErrUnavailable
 		}
@@ -312,7 +312,7 @@ func (s *Store) Delete(key string) error {
 		return nil
 	}
 	return s.update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketKV)
+		b := tx.Bucket([]byte(bucketKV))
 		if b == nil {
 			return ErrUnavailable
 		}
@@ -328,7 +328,7 @@ func (s *Store) DeletePrefix(prefix string) error {
 	}
 	prefixBytes := []byte(prefix)
 	return s.update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketKV)
+		b := tx.Bucket([]byte(bucketKV))
 		if b == nil {
 			return ErrUnavailable
 		}
@@ -369,7 +369,7 @@ type cacheScan struct {
 }
 
 func (scan *cacheScan) readPage(ctx context.Context, tx *bolt.Tx) ([]cacheScanItem, bool, error) {
-	bucket := tx.Bucket(bucketKV)
+	bucket := tx.Bucket([]byte(bucketKV))
 	if bucket == nil {
 		return nil, false, ErrUnavailable
 	}
@@ -458,7 +458,7 @@ func (s *Store) CountPrefix(prefix string) (int, error) {
 	prefixBytes := []byte(prefix)
 	count := 0
 	err := s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketKV)
+		b := tx.Bucket([]byte(bucketKV))
 		if b == nil {
 			return ErrUnavailable
 		}
@@ -489,7 +489,7 @@ func (s *Store) Update(update func(*Transaction) error) error {
 		return ErrUnavailable
 	}
 	return s.update(func(tx *bolt.Tx) error {
-		if tx.Bucket(bucketKV) == nil {
+		if tx.Bucket([]byte(bucketKV)) == nil {
 			return ErrUnavailable
 		}
 		return update(&Transaction{tx})
@@ -499,7 +499,7 @@ func (s *Store) Update(update func(*Transaction) error) error {
 // GetJSON decodes a live record from the transaction's view, including changes
 // made in the same transaction. Missing and expired records are cache misses.
 func (tx *Transaction) GetJSON(key string, out any) (bool, error) {
-	value := tx.tx.Bucket(bucketKV).Get([]byte(key))
+	value := tx.tx.Bucket([]byte(bucketKV)).Get([]byte(key))
 	if value == nil {
 		return false, nil
 	}
@@ -520,7 +520,7 @@ func (tx *Transaction) SetJSONWithExpiry(key string, value any, expiry time.Time
 	if err != nil {
 		return fmt.Errorf("encode transactional cache record: %w", err)
 	}
-	if err := tx.tx.Bucket(bucketKV).Put([]byte(key), encodeValue(expiry, body)); err != nil {
+	if err := tx.tx.Bucket([]byte(bucketKV)).Put([]byte(key), encodeValue(expiry, body)); err != nil {
 		return fmt.Errorf("write transactional cache record: %w", err)
 	}
 	return nil
@@ -528,7 +528,7 @@ func (tx *Transaction) SetJSONWithExpiry(key string, value any, expiry time.Time
 
 // Delete removes key, if present, from the transaction's view.
 func (tx *Transaction) Delete(key string) error {
-	if err := tx.tx.Bucket(bucketKV).Delete([]byte(key)); err != nil {
+	if err := tx.tx.Bucket([]byte(bucketKV)).Delete([]byte(key)); err != nil {
 		return fmt.Errorf("delete transactional cache record: %w", err)
 	}
 	return nil
@@ -549,7 +549,7 @@ func (tx *Transaction) EnforceLimits(prefix string, maxEntries, maxBytes int) er
 	}
 	var entries []cacheEntry
 	total := 0
-	cursor := tx.tx.Bucket(bucketKV).Cursor()
+	cursor := tx.tx.Bucket([]byte(bucketKV)).Cursor()
 	for key, value := cursor.Seek([]byte(prefix)); key != nil && bytes.HasPrefix(key, []byte(prefix)); key, value = cursor.Next() {
 		expiry, _ := decodeValue(value)
 		if isExpired(expiry) {
@@ -607,7 +607,7 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 	defer s.writeMu.Unlock()
 	var expired [][]byte
 	err := s.db.View(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket(bucketKV)
+		bucket := tx.Bucket([]byte(bucketKV))
 		if bucket == nil {
 			return ErrUnavailable
 		}
@@ -621,7 +621,7 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 		return 0, nil
 	}
 	err = s.updateLocked(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket(bucketKV)
+		bucket := tx.Bucket([]byte(bucketKV))
 		if bucket == nil {
 			return ErrUnavailable
 		}

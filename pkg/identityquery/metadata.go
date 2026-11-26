@@ -89,14 +89,14 @@ func (s *Service) DomainBySID(ctx context.Context, sid string) (DomainInfo, erro
 		return DomainInfo{}, failure(InvalidRequest, err)
 	}
 	return execute(ctx, s, func(view session) (DomainInfo, error) {
-		info, _, err := one(s.all(), func(index int) (DomainInfo, error) {
+		match, err := one(s.all(), func(index int) (DomainInfo, error) {
 			info, err := s.domainInfo(view, index)
 			if err == nil && info.SID != canonical {
 				err = failure(NotFound, ldapattr.ErrIdentityNotFound)
 			}
 			return info, err
 		})
-		return info, err
+		return match.value, err
 	})
 }
 
