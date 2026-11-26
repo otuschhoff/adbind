@@ -44,10 +44,8 @@ func (s *Service) sshKeys(ctx context.Context, name, alias, domain string, host 
 	if err := ctx.Err(); err != nil {
 		return empty, classified(err)
 	}
-	for _, text := range []string{name, alias, domain} {
-		if len(text) > sshkeys.MaxName || !utf8.ValidString(text) || strings.ContainsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-			return empty, failure(InvalidRequest, sshkeys.ErrInvalid)
-		}
+	if !validSSHSelectors(name, alias, domain) {
+		return empty, failure(InvalidRequest, sshkeys.ErrInvalid)
 	}
 	if domain != "" {
 		var err error
@@ -63,79 +61,75 @@ func (s *Service) sshKeys(ctx context.Context, name, alias, domain string, host 
 	if !sshkeys.ValidName(local) || name == "" || host && !sshkeys.ValidHost(local) {
 		return empty, failure(InvalidRequest, sshkeys.ErrInvalid)
 	}
-	var localAlias string
-	if alias != "" {
-		var selected []int
-		localAlias, selected, err = s.parseName(alias)
-		if err != nil || !sshkeys.ValidHost(localAlias) {
-			return empty, failure(InvalidRequest, sshkeys.ErrInvalid)
-		}
-		if strings.ContainsAny(alias, "\\@") && (len(selected) != 1 || len(indexes) != 1 || !slices.Contains(indexes, selected[0])) {
-			return empty, failure(InvalidRequest, errors.New("conflicting SSH host alias domain"))
-		}
+	localAlias, err := s.sshAlias(alias, indexes)
+	if err != nil {
+		return empty, err
 	}
-	provider := func(scope Scope) func(context.Context) ([]sshkeys.Record, error) {
-		if host {
-			return scope.SSHHosts
-		}
-		return scope.SSHUsers
+	if err := s.requireSSHProviders(indexes, host); err != nil {
+		return empty, err
 	}
+	query := sshKeyQuery{name: local, alias: localAlias, host: host}
+	return s.findSSHKeys(ctx, indexes, &query)
+}
+
+func (s *Service) requireSSHProviders(indexes []int, host bool) error {
 	for _, index := range indexes {
-		if provider(s.scopes[index]) == nil || s.scopes[index].DatabaseCheckpoint == nil {
-			return empty, failure(Unsupported, errors.New("SSH provider/checkpoint not configured for every selected domain"))
+		scope := s.scopes[index]
+		if sshProvider(scope, host) == nil || scope.DatabaseCheckpoint == nil {
+			return failure(Unsupported, errors.New("SSH provider/checkpoint not configured for every selected domain"))
 		}
 	}
-	var result sshkeys.Record
-	found, total, size := false, 0, 0
+	return nil
+}
+
+func validSSHSelectors(selectors ...string) bool {
+	for _, text := range selectors {
+		if len(text) > sshkeys.MaxName || !utf8.ValidString(text) ||
+			strings.ContainsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) sshAlias(alias string, indexes []int) (string, error) {
+	if alias == "" {
+		return "", nil
+	}
+	name, selected, err := s.parseName(alias)
+	if err != nil || !sshkeys.ValidHost(name) {
+		return "", failure(InvalidRequest, sshkeys.ErrInvalid)
+	}
+	if strings.ContainsAny(alias, "\\@") && (len(selected) != 1 || len(indexes) != 1 || !slices.Contains(indexes, selected[0])) {
+		return "", failure(InvalidRequest, errors.New("conflicting SSH host alias domain"))
+	}
+	return name, nil
+}
+
+func sshProvider(scope Scope, host bool) func(context.Context) ([]sshkeys.Record, error) {
+	if host {
+		return scope.SSHHosts
+	}
+	return scope.SSHUsers
+}
+
+type sshKeyQuery struct {
+	name, alias string
+	host        bool
+	result      sshkeys.Record
+	found       bool
+	total, size int
+}
+
+func (s *Service) findSSHKeys(ctx context.Context, indexes []int, query *sshKeyQuery) (sshkeys.Record, error) {
+	var empty sshkeys.Record
 	var checks []func(context.Context) error
 	for _, index := range indexes {
-		if err := ctx.Err(); err != nil {
-			return empty, classified(err)
-		}
-		if s.lifetime.Err() != nil {
-			return empty, failure(Busy, errors.New("SSH query generation retired"))
-		}
-		scope := s.scopes[index]
-		check, err := scope.DatabaseCheckpoint(ctx)
+		check, err := s.collectSSHKeys(ctx, s.scopes[index], query)
 		if err != nil {
-			return empty, sshFailure(err)
-		}
-		if check == nil {
-			return empty, failure(Unavailable, errors.New("SSH source checkpoint unavailable"))
+			return empty, err
 		}
 		checks = append(checks, check)
-		records, err := provider(scope)(ctx)
-		if err != nil {
-			return empty, sshFailure(err)
-		}
-		if host {
-			records, err = sshkeys.ValidateHosts(records)
-		} else {
-			records, err = sshkeys.Validate(records)
-		}
-		if err != nil {
-			return empty, sshFailure(err)
-		}
-		total += len(records)
-		for _, record := range records {
-			size += record.AccountedBytes()
-			if total > sshkeys.MaxRecords || size > sshkeys.MaxBytes {
-				return empty, failure(TooLarge, sshkeys.ErrTooLarge)
-			}
-			if !matchesName(local, record.Name, record.Aliases) {
-				continue
-			}
-			if localAlias != "" && !matchesName(localAlias, record.Name, record.Aliases) {
-				return empty, failure(InvalidRequest, errors.New("SSH host alias is not published for the requested host"))
-			}
-			if found {
-				return empty, failure(Ambiguous, errors.New("SSH name exists in multiple selected domains"))
-			}
-			result, found = record, true
-			if !host {
-				result.Name += "@" + scope.DNSName
-			}
-		}
 	}
 	for _, check := range checks {
 		if err := check(ctx); err != nil {
@@ -148,8 +142,64 @@ func (s *Service) sshKeys(ctx context.Context, name, alias, domain string, host 
 	if s.lifetime.Err() != nil {
 		return empty, failure(Busy, errors.New("SSH query generation retired before publication"))
 	}
-	if !found {
+	if !query.found {
 		return empty, failure(NotFound, errors.New("SSH name absent from complete public-key inventory"))
 	}
-	return result, nil
+	return query.result, nil
+}
+
+func (s *Service) collectSSHKeys(ctx context.Context, scope Scope, query *sshKeyQuery) (func(context.Context) error, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, classified(err)
+	}
+	if s.lifetime.Err() != nil {
+		return nil, failure(Busy, errors.New("SSH query generation retired"))
+	}
+	check, err := scope.DatabaseCheckpoint(ctx)
+	if err != nil {
+		return nil, sshFailure(err)
+	}
+	if check == nil {
+		return nil, failure(Unavailable, errors.New("SSH source checkpoint unavailable"))
+	}
+	records, err := sshProvider(scope, query.host)(ctx)
+	if err != nil {
+		return nil, sshFailure(err)
+	}
+	if query.host {
+		records, err = sshkeys.ValidateHosts(records)
+	} else {
+		records, err = sshkeys.Validate(records)
+	}
+	if err != nil {
+		return nil, sshFailure(err)
+	}
+	if err := query.addRecords(scope.DNSName, records); err != nil {
+		return nil, err
+	}
+	return check, nil
+}
+
+func (query *sshKeyQuery) addRecords(domain string, records []sshkeys.Record) error {
+	query.total += len(records)
+	for _, record := range records {
+		query.size += record.AccountedBytes()
+		if query.total > sshkeys.MaxRecords || query.size > sshkeys.MaxBytes {
+			return failure(TooLarge, sshkeys.ErrTooLarge)
+		}
+		if !matchesName(query.name, record.Name, record.Aliases) {
+			continue
+		}
+		if query.alias != "" && !matchesName(query.alias, record.Name, record.Aliases) {
+			return failure(InvalidRequest, errors.New("SSH host alias is not published for the requested host"))
+		}
+		if query.found {
+			return failure(Ambiguous, errors.New("SSH name exists in multiple selected domains"))
+		}
+		query.result, query.found = record, true
+		if !query.host {
+			query.result.Name += "@" + domain
+		}
+	}
+	return nil
 }

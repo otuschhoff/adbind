@@ -27,37 +27,53 @@ func SystemdQueryListeners(expected map[string]QueryActivation, allowLegacyUnnam
 
 // SystemdQueryListenersWithGuard validates inherited FD presence before the
 // ownership guard opens files. Listener conversion occurs only after the guard.
-func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLegacyUnnamed bool, guard func() error) (listeners map[string]net.Listener, err error) {
-	listeners = make(map[string]net.Listener)
-	checkRequired := func() error {
-		for name, activation := range expected {
-			if activation.Required && listeners[name] == nil {
-				return fmt.Errorf("missing required query activation descriptor %q", name)
-			}
-		}
-		return nil
-	}
+func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLegacyUnnamed bool, guard func() error) (map[string]net.Listener, error) {
 	pidText, countText := os.Getenv("LISTEN_PID"), os.Getenv("LISTEN_FDS")
 	if pidText == "" && countText == "" {
-		if acquireActivationGuardErr := acquireActivationGuard(guard); acquireActivationGuardErr != nil {
-			return nil, acquireActivationGuardErr
-		}
-		return listeners, checkRequired()
+		return queryListenersWithoutActivation(expected, guard)
 	}
 	pid, parseErr := strconv.Atoi(pidText)
 	if parseErr != nil || pid < 1 {
 		return nil, errors.New("invalid systemd LISTEN_PID")
 	}
 	if pid != os.Getpid() {
-		if reacquireGuardErr := acquireActivationGuard(guard); reacquireGuardErr != nil {
-			return nil, reacquireGuardErr
-		}
-		return listeners, checkRequired()
+		return queryListenersWithoutActivation(expected, guard)
 	}
 	count, parseErr := strconv.Atoi(countText)
 	if parseErr != nil || count < 1 || count > maxQueryActivationDescriptors {
 		return nil, errors.New("invalid systemd LISTEN_FDS (requires 1 through 256)")
 	}
+	listeners := make(map[string]net.Listener)
+	if err := consumeQueryActivation(count, expected, allowLegacyUnnamed, guard, listeners); err != nil {
+		return nil, err
+	}
+	return listeners, nil
+}
+
+func queryListenersWithoutActivation(expected map[string]QueryActivation, guard func() error) (map[string]net.Listener, error) {
+	if err := acquireActivationGuard(guard); err != nil {
+		return nil, err
+	}
+	listeners := make(map[string]net.Listener)
+	return listeners, checkRequiredActivation(expected, listeners)
+}
+
+func checkRequiredActivation(expected map[string]QueryActivation, listeners map[string]net.Listener) error {
+	for name, activation := range expected {
+		if activation.Required && listeners[name] == nil {
+			return fmt.Errorf("missing required query activation descriptor %q", name)
+		}
+	}
+	return nil
+}
+
+func consumeQueryActivation(
+	count int,
+	expected map[string]QueryActivation,
+	allowLegacyUnnamed bool,
+	guard func() error,
+	listeners map[string]net.Listener,
+) (err error) {
 	files := make([]*os.File, count)
 	for index := range files {
 		files[index] = os.NewFile(uintptr(3+index), "query-activation")
@@ -68,20 +84,37 @@ func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLe
 			for _, listener := range listeners {
 				err = errors.Join(err, listener.Close())
 			}
-			listeners = nil
 		}
 	}()
+	if validateErr := validateActivationFiles(files); validateErr != nil {
+		return validateErr
+	}
+	if guardErr := acquireActivationGuard(guard); guardErr != nil {
+		return guardErr
+	}
+	names, namesErr := queryActivationNames(count, expected, allowLegacyUnnamed)
+	if namesErr != nil {
+		return namesErr
+	}
+	if adoptErr := adoptActivatedListeners(files, names, expected, listeners); adoptErr != nil {
+		return adoptErr
+	}
+	return checkRequiredActivation(expected, listeners)
+}
+
+func validateActivationFiles(files []*os.File) error {
 	for _, file := range files {
 		if file == nil {
-			return listeners, errors.New("invalid systemd query descriptor")
+			return errors.New("invalid systemd query descriptor")
 		}
 		if _, err := file.Stat(); err != nil {
-			return listeners, fmt.Errorf("stat systemd query descriptor: %w", err)
+			return fmt.Errorf("stat systemd query descriptor: %w", err)
 		}
 	}
-	if err := acquireActivationGuard(guard); err != nil {
-		return listeners, err
-	}
+	return nil
+}
+
+func queryActivationNames(count int, expected map[string]QueryActivation, allowLegacyUnnamed bool) ([]string, error) {
 	names := strings.Split(os.Getenv("LISTEN_FDNAMES"), ":")
 	if len(names) == 1 && names[0] == "" && allowLegacyUnnamed && count == 1 && len(expected) == 1 {
 		for name := range expected {
@@ -91,10 +124,7 @@ func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLe
 	if len(names) != count {
 		return nil, errors.New("systemd query descriptor/name count mismatch")
 	}
-	if err := adoptActivatedListeners(files, names, expected, listeners); err != nil {
-		return listeners, err
-	}
-	return listeners, checkRequired()
+	return names, nil
 }
 
 func closeActivationFiles(files []*os.File, err error) error {

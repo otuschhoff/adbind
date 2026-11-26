@@ -334,7 +334,7 @@ func readNativePrimaryGroupMembers(ctx context.Context, base, domainSID, groupSI
 	filter := "(&(objectClass=user)(!(objectClass=computer))(primaryGroupID=" + rid + ")(uidNumber=*)(!(uidNumber=0)))"
 	seenCookies := make(map[string]bool)
 	var cookie []byte
-	for page := 0; page < 64; page++ {
+	for range 64 {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("read next native group membership page: %w", err)
 		}
@@ -345,60 +345,83 @@ func readNativePrimaryGroupMembers(ctx context.Context, base, domainSID, groupSI
 		if err != nil {
 			return err
 		}
-		if result == nil || len(result.Referrals) != 0 {
-			return membershipFailure("primary member page")
+		next, err := primaryMemberPageCookie(result, base, domainSID, rid, add, seenCookies)
+		if err != nil {
+			return err
 		}
-		for _, entry := range result.Entries {
-			_, sid, err := membershipEntry(&ldap.SearchResult{Entries: []*ldap.Entry{entry}}, "", base)
-			if err != nil {
-				return err
-			}
-			classes := entry.GetEqualFoldAttributeValues("objectClass")
-			if !containsFold(classes, "user") || containsFold(classes, "group") || containsFold(classes, "computer") ||
-				sid[:strings.LastIndexByte(sid, '-')] != domainSID {
-				return membershipFailure("primary member identity")
-			}
-			primary, err := ldapattr.SingleAttribute(entry, "primaryGroupID")
-			if err != nil {
-				return fmt.Errorf("read primary group of candidate member: %w", err)
-			}
-			value, err := strconv.ParseUint(primary, 10, 32)
-			if err != nil || strconv.FormatUint(value, 10) != rid {
-				return membershipFailure("primaryGroupID")
-			}
-			if _, err := ldapattr.POSIXID(entry, "uidNumber"); err != nil {
-				return fmt.Errorf("validate primary group member's UID: %w", err)
-			}
-			if err := add(entry); err != nil {
-				return err
-			}
-		}
-		controls := 0
-		for _, control := range result.Controls {
-			if control == nil {
-				return membershipFailure("primary member paging control")
-			}
-			if control.GetControlType() == ldap.ControlTypePaging {
-				controls++
-			}
-		}
-		control, ok := ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
-		if !ok || control == nil || controls != 1 {
-			return membershipFailure("primary member paging control")
-		}
-		if len(control.Cookie) == 0 {
+		if len(next) == 0 {
 			if err := ctx.Err(); err != nil {
 				return fmt.Errorf("finish native group membership paging: %w", err)
 			}
 			return nil
 		}
-		if len(control.Cookie) > 4096 || seenCookies[string(control.Cookie)] {
-			return membershipFailure("primary member paging cookie")
-		}
-		seenCookies[string(control.Cookie)] = true
-		cookie = append(cookie[:0], control.Cookie...)
+		cookie = append(cookie[:0], next...)
 	}
 	return membershipTooLarge()
+}
+
+func primaryMemberPageCookie(result *ldap.SearchResult, base, domainSID, rid string, add func(*ldap.Entry) error, seenCookies map[string]bool) ([]byte, error) {
+	if result == nil || len(result.Referrals) != 0 {
+		return nil, membershipFailure("primary member page")
+	}
+	for _, entry := range result.Entries {
+		if err := validatePrimaryMember(entry, base, domainSID, rid); err != nil {
+			return nil, err
+		}
+		if err := add(entry); err != nil {
+			return nil, err
+		}
+	}
+	return nextPrimaryMemberCookie(result.Controls, seenCookies)
+}
+
+func validatePrimaryMember(entry *ldap.Entry, base, domainSID, rid string) error {
+	_, sid, err := membershipEntry(&ldap.SearchResult{Entries: []*ldap.Entry{entry}}, "", base)
+	if err != nil {
+		return err
+	}
+	classes := entry.GetEqualFoldAttributeValues("objectClass")
+	if !containsFold(classes, "user") || containsFold(classes, "group") || containsFold(classes, "computer") ||
+		sid[:strings.LastIndexByte(sid, '-')] != domainSID {
+		return membershipFailure("primary member identity")
+	}
+	primary, err := ldapattr.SingleAttribute(entry, "primaryGroupID")
+	if err != nil {
+		return fmt.Errorf("read primary group of candidate member: %w", err)
+	}
+	value, err := strconv.ParseUint(primary, 10, 32)
+	if err != nil || strconv.FormatUint(value, 10) != rid {
+		return membershipFailure("primaryGroupID")
+	}
+	if _, err := ldapattr.POSIXID(entry, "uidNumber"); err != nil {
+		return fmt.Errorf("validate primary group member's UID: %w", err)
+	}
+	return nil
+}
+
+func nextPrimaryMemberCookie(controls []ldap.Control, seenCookies map[string]bool) ([]byte, error) {
+	count := 0
+	for _, control := range controls {
+		if control == nil {
+			return nil, membershipFailure("primary member paging control")
+		}
+		if control.GetControlType() == ldap.ControlTypePaging {
+			count++
+		}
+	}
+	control, ok := ldap.FindControl(controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+	if !ok || control == nil || count != 1 {
+		return nil, membershipFailure("primary member paging control")
+	}
+	cookie := control.Cookie
+	if len(cookie) == 0 {
+		return nil, nil
+	}
+	if len(cookie) > 4096 || seenCookies[string(cookie)] {
+		return nil, membershipFailure("primary member paging cookie")
+	}
+	seenCookies[string(cookie)] = true
+	return cookie, nil
 }
 
 // NativeAliasSIDs implements direct SAMR alias-set membership for this AD

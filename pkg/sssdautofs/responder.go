@@ -166,13 +166,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 		return nil, problem(identityquery.TooLarge, "autofs request exceeds packet budget")
 	}
 	if request.Command == 1 {
-		if len(request.Body) != 4 {
-			return nil, problem(identityquery.InvalidRequest, "autofs version must be one uint32")
-		}
-		if binary.LittleEndian.Uint32(request.Body) != 1 {
-			return word(0), nil
-		}
-		return word(1), nil
+		return autofsVersion(request.Body)
 	}
 	if request.Command == endMap {
 		if len(request.Body) != 0 {
@@ -181,80 +175,115 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 		state.close()
 		return nil, nil
 	}
-	var mapname, key string
-	var index, count uint32
-	var err error
-	switch request.Command {
-	case setMap:
-		mapname, err = name(request.Body, automountmap.MaxName)
-	case getMap, getKey:
-		var rest []byte
-		mapname, rest, err = sizedName(request.Body, automountmap.MaxName)
-		switch {
-		case err != nil:
-		case request.Command == getMap:
-			index, count, err = pageRange(rest)
-		default:
-			key, rest, err = sizedName(rest, automountmap.MaxKey)
-			if err == nil && len(rest) != 0 {
-				err = problem(identityquery.InvalidRequest, "unexpected autofs lookup tail")
-			}
-		}
-	default:
-		return nil, problem(identityquery.Unsupported, "command is not available on the autofs endpoint")
-	}
+	args, err := parseAutofsMapRequest(request)
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(mapname) != mapname {
+	if strings.TrimSpace(args.mapname) != args.mapname {
 		return nil, problem(identityquery.InvalidRequest, "autofs map name has surrounding whitespace")
 	}
 	var body []byte
 	err = r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
-		if service == nil {
-			return problem(identityquery.Unavailable, "autofs query generation is unavailable")
-		}
-		if request.Command == getKey {
-			value, lookupErr := service.AutomountByName(ctx, mapname, key)
-			if lookupErr != nil {
-				return fmt.Errorf("look up automount map entry: %w", lookupErr)
-			}
-			size := len(value)
-			if size > maxBody-9 {
-				return problem(identityquery.TooLarge, "autofs record exceeds packet budget")
-			}
-			wireSize := uint32(size) + 1
-			body = append(word(8+wireSize), word(wireSize)...)
-			body = append(body, value...)
-			body = append(body, 0)
-			return nil
-		}
-		if request.Command == getMap && index != 0 && state.maps[mapname] == nil {
-			return problem(identityquery.Busy, "autofs indexed continuation lost its snapshot; SET/reset required")
-		}
-		lease, leaseErr := state.lease(ctx, service, mapname, request.Command == setMap)
-		if leaseErr != nil {
-			return leaseErr
-		}
-		if request.Command == setMap {
-			body = append(word(1), word(0)...)
-			return nil
-		}
-		records, pageErr := lease.PageAt(ctx, service, index, count, maxBody-4)
-		if pageErr != nil {
-			return fmt.Errorf("read automount map page: %w", pageErr)
-		}
-		count := len(records)
-		if count > identityquery.EnumerationMaxRecords {
-			return problem(identityquery.TooLarge, "autofs page exceeds record budget")
-		}
-		body = word(uint32(count))
-		for _, record := range records {
-			body = append(body, record.Data...)
-		}
-		return nil
+		var dispatchErr error
+		body, dispatchErr = serveAutofsMapRequest(ctx, service, state, args)
+		return dispatchErr
 	})
 	return body, err
+}
+
+func autofsVersion(body []byte) ([]byte, error) {
+	if len(body) != 4 {
+		return nil, problem(identityquery.InvalidRequest, "autofs version must be one uint32")
+	}
+	if binary.LittleEndian.Uint32(body) != 1 {
+		return word(0), nil
+	}
+	return word(1), nil
+}
+
+type autofsMapRequest struct {
+	command      uint32
+	mapname, key string
+	index, count uint32
+}
+
+func parseAutofsMapRequest(request *protocol.SSSDRequest) (autofsMapRequest, error) {
+	args := autofsMapRequest{command: request.Command}
+	switch request.Command {
+	case setMap:
+		mapname, err := name(request.Body, automountmap.MaxName)
+		args.mapname = mapname
+		return args, err
+	case getMap, getKey:
+		mapname, rest, err := sizedName(request.Body, automountmap.MaxName)
+		if err != nil {
+			return args, err
+		}
+		args.mapname = mapname
+		if request.Command == getMap {
+			args.index, args.count, err = pageRange(rest)
+			return args, err
+		}
+		args.key, rest, err = sizedName(rest, automountmap.MaxKey)
+		if err == nil && len(rest) != 0 {
+			err = problem(identityquery.InvalidRequest, "unexpected autofs lookup tail")
+		}
+		return args, err
+	default:
+		return args, problem(identityquery.Unsupported, "command is not available on the autofs endpoint")
+	}
+}
+
+func serveAutofsMapRequest(
+	ctx context.Context,
+	service *identityquery.Service,
+	state *session,
+	args autofsMapRequest,
+) ([]byte, error) {
+	if service == nil {
+		return nil, problem(identityquery.Unavailable, "autofs query generation is unavailable")
+	}
+	if args.command == getKey {
+		return autofsKeyBody(ctx, service, args.mapname, args.key)
+	}
+	if args.command == getMap && args.index != 0 && state.maps[args.mapname] == nil {
+		return nil, problem(identityquery.Busy, "autofs indexed continuation lost its snapshot; SET/reset required")
+	}
+	lease, err := state.lease(ctx, service, args.mapname, args.command == setMap)
+	if err != nil {
+		return nil, err
+	}
+	if args.command == setMap {
+		return append(word(1), word(0)...), nil
+	}
+	records, err := lease.PageAt(ctx, service, args.index, args.count, maxBody-4)
+	if err != nil {
+		return nil, fmt.Errorf("read automount map page: %w", err)
+	}
+	count := len(records)
+	if count > identityquery.EnumerationMaxRecords {
+		return nil, problem(identityquery.TooLarge, "autofs page exceeds record budget")
+	}
+	body := word(uint32(count))
+	for _, record := range records {
+		body = append(body, record.Data...)
+	}
+	return body, nil
+}
+
+func autofsKeyBody(ctx context.Context, service *identityquery.Service, mapname, key string) ([]byte, error) {
+	value, err := service.AutomountByName(ctx, mapname, key)
+	if err != nil {
+		return nil, fmt.Errorf("look up automount map entry: %w", err)
+	}
+	size := len(value)
+	if size > maxBody-9 {
+		return nil, problem(identityquery.TooLarge, "autofs record exceeds packet budget")
+	}
+	wireSize := uint32(size) + 1
+	body := append(word(8+wireSize), word(wireSize)...)
+	body = append(body, value...)
+	return append(body, 0), nil
 }
 
 func pageRange(rest []byte) (uint32, uint32, error) {

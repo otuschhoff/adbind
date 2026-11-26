@@ -344,6 +344,21 @@ func verifyStagedUnitsWithFault(ctx context.Context, directory string, names []s
 		return err
 	}
 	writer := &Publisher{paths: publisherPaths{uid: uid}, fault: fault}
+	if err := ensureVerificationTargets(ctx, writer, dir); err != nil {
+		return err
+	}
+	for start := 0; start < len(names); start += 128 {
+		if err := verifyStagedUnitBatch(ctx, directory, names[start:min(start+128, len(names))]); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("finish automount publication preflight: %w", err)
+	}
+	return nil
+}
+
+func ensureVerificationTargets(ctx context.Context, writer *Publisher, dir *os.File) error {
 	verificationTargetData := []byte("[Unit]\nDescription=Isolated automount publication verification target\n")
 	for _, name := range verificationTargets() {
 		entry, err := writer.read(ctx, dir, name, 0o644, MaxValueBytes)
@@ -358,32 +373,31 @@ func verifyStagedUnitsWithFault(ctx context.Context, directory string, names []s
 			return err
 		}
 	}
-	for start := 0; start < len(names); start += 128 {
-		args := []string{"verify", "--generators=no", "--man=no", "--"}
-		for _, name := range names[start:min(start+128, len(names))] {
-			if _, _, valid := unitTarget(name); !valid {
-				return ErrRepresentation
-			}
-			args = append(args, directory+"/"+name)
+	return nil
+}
+
+func verifyStagedUnitBatch(ctx context.Context, directory string, names []string) error {
+	args := []string{"verify", "--generators=no", "--man=no", "--"}
+	for _, name := range names {
+		if _, _, valid := unitTarget(name); !valid {
+			return ErrRepresentation
 		}
-		cmd := exec.CommandContext(ctx, "/usr/bin/systemd-analyze", args...)
-		for _, env := range os.Environ() {
-			if !strings.HasPrefix(env, "SYSTEMD_") {
-				cmd.Env = append(cmd.Env, env)
-			}
-		}
-		cmd.Env = append(cmd.Env, "SYSTEMD_UNIT_PATH="+directory, "SYSTEMD_COLORS=0", "SYSTEMD_LOG_LEVEL=warning", "SYSTEMD_LOG_TARGET=console")
-		output := &boundedDiagnostic{}
-		cmd.Stdout, cmd.Stderr = output, output
-		if err := cmd.Run(); err != nil {
-			return &operationError{"native systemd verifier", errors.Join(ctx.Err(), err)}
-		}
-		if output.bytes != 0 {
-			return errors.New("native systemd verification emitted diagnostics")
+		args = append(args, directory+"/"+name)
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-analyze", args...)
+	for _, env := range os.Environ() {
+		if !strings.HasPrefix(env, "SYSTEMD_") {
+			cmd.Env = append(cmd.Env, env)
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("finish automount publication preflight: %w", err)
+	cmd.Env = append(cmd.Env, "SYSTEMD_UNIT_PATH="+directory, "SYSTEMD_COLORS=0", "SYSTEMD_LOG_LEVEL=warning", "SYSTEMD_LOG_TARGET=console")
+	output := &boundedDiagnostic{}
+	cmd.Stdout, cmd.Stderr = output, output
+	if err := cmd.Run(); err != nil {
+		return &operationError{"native systemd verifier", errors.Join(ctx.Err(), err)}
+	}
+	if output.bytes != 0 {
+		return errors.New("native systemd verification emitted diagnostics")
 	}
 	return nil
 }

@@ -99,8 +99,8 @@ func (b *Backend) user(match func(*ldapattr.UserInfo) bool) (*ldapattr.UserInfo,
 	}
 	for _, user := range b.Users {
 		if match(user) {
-			copy := *user
-			return &copy, nil
+			result := *user
+			return &result, nil
 		}
 	}
 	return nil, ldapattr.ErrIdentityNotFound
@@ -112,9 +112,9 @@ func (b *Backend) group(match func(*ldapattr.GroupInfo) bool) (*ldapattr.GroupIn
 	}
 	for _, group := range b.Groups {
 		if match(group) {
-			copy := *group
-			copy.Members = slices.Clone(group.Members)
-			return &copy, nil
+			result := *group
+			result.Members = slices.Clone(group.Members)
+			return &result, nil
 		}
 	}
 	return nil, ldapattr.ErrIdentityNotFound

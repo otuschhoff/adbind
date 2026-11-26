@@ -84,6 +84,9 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 	if yamlUnmarshalErr := yaml.Unmarshal(body, &settings); yamlUnmarshalErr != nil {
 		t.Fatal(yamlUnmarshalErr)
 	}
+	if settings == nil {
+		t.Fatal("service identity fixture configuration must be a YAML mapping")
+	}
 	settings["kerberos"] = map[string]any{"keytab": keyPath, "join_identity_file": metadata, "kdc_override": f.upstream.KDC}
 	settings["ldap"] = map[string]any{"server": f.upstream.URL, "tls_ca_file": ca}
 	body, err = yaml.Marshal(settings)

@@ -108,7 +108,7 @@ func (work *Work) Add(conn net.Conn) bool {
 
 // Remove closes conn, ignoring close errors, and releases its slot if tracked.
 func (work *Work) Remove(conn net.Conn) {
-	conn.Close()
+	_ = conn.Close()
 	work.mu.Lock()
 	_, exists := work.connections[conn]
 	delete(work.connections, conn)
@@ -158,7 +158,7 @@ func (work *Work) Stop() {
 		}
 		work.mu.Unlock()
 		for _, conn := range connections {
-			conn.Close()
+			_ = conn.Close()
 		}
 		go func() { work.wg.Wait(); close(work.done) }()
 	})

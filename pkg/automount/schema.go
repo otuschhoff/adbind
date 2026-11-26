@@ -292,116 +292,173 @@ func decodeSnapshotContext(ctx context.Context, policy config.EffectiveAutomount
 	if err != nil || semantic != "" || !ou.hasClass("organizationalunit") || !ou.dn.EqualFold(base) {
 		return nil, fmt.Errorf("%w: selected base is not the requested OU", ErrScope)
 	}
-	if err := ou.identity(); err != nil {
-		return nil, err
+	if identityErr := ou.identity(); identityErr != nil {
+		return nil, identityErr
 	}
 	if len(entries) > MaxObjects {
 		return nil, ErrLimit
 	}
 	snapshot := &Snapshot{BaseDN: policy.BaseDN, Schema: policy.Schema, MasterMap: policy.MasterMap, RootGUID: ou.guid}
-	maps := make(map[string]int)
-	names := make(map[string]bool)
-	seen := make(map[string]bool)
-	guids := map[[16]byte]bool{ou.guid: true}
+	maps, records, err := decodeSnapshotRecords(ctx, snapshot, p, base, entries, budget)
+	if err != nil {
+		return nil, err
+	}
+	if mapErr := verifySnapshotMaps(snapshot, maps); mapErr != nil {
+		return nil, mapErr
+	}
+	if assignErr := assignSnapshotEntries(ctx, snapshot, p, maps, records); assignErr != nil {
+		return nil, assignErr
+	}
+	if hashErr := hashSnapshot(ctx, snapshot); hashErr != nil {
+		return nil, hashErr
+	}
+	return snapshot, nil
+}
+
+type snapshotIndex struct {
+	maps  map[string]int
+	names map[string]bool
+	seen  map[string]bool
+	guids map[[16]byte]bool
+}
+
+func decodeSnapshotRecords(ctx context.Context, snapshot *Snapshot, p schemaProfile, base *ldap.DN, entries []*ldap.Entry, budget int) (map[string]int, []decodedRecord, error) {
+	index := snapshotIndex{
+		maps: make(map[string]int), names: make(map[string]bool), seen: make(map[string]bool),
+		guids: map[[16]byte]bool{snapshot.RootGUID: true},
+	}
 	records := make([]decodedRecord, 0, len(entries))
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("decode automount directory entries: %w", err)
+			return nil, nil, fmt.Errorf("decode automount directory entries: %w", err)
 		}
-		r, err := record(entry, &budget)
+		r, class, err := index.decodeRecord(entry, &budget, base, p)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if !base.AncestorOfFold(r.dn) || seen[r.key] {
-			return nil, sourceFailure(r.rawDN, fmt.Errorf("%w: duplicate or out-of-scope object", ErrScope))
-		}
-		seen[r.key] = true
-		class, err := r.semanticClass()
-		if err != nil {
-			return nil, err
-		}
-		if class == "" {
-			continue
-		}
-		if class != p.mapClass && class != p.entryClass {
-			return nil, sourceFailure(r.rawDN, fmt.Errorf("%w: incompatible schema profile", ErrSchema))
-		}
-		if err := r.identity(); err != nil {
-			return nil, err
-		}
-		if guids[r.guid] {
-			return nil, sourceFailure(r.rawDN, fmt.Errorf("%w: duplicate objectGUID", ErrSchema))
-		}
-		guids[r.guid] = true
-		if class == p.mapClass {
-			name, err := r.single(p.mapName)
-			if err != nil || !text(name, 255, false) || policy.Schema == "rfc2307bis" && !ascii(name) {
-				return nil, sourceFailure(r.rawDN, fmt.Errorf("%w: invalid map name for selected profile", ErrSchema))
+		switch class {
+		case p.mapClass:
+			if err := index.addMap(snapshot, r, entry.DN, p); err != nil {
+				return nil, nil, err
 			}
-			if names[name] {
-				return nil, sourceFailure(r.rawDN, fmt.Errorf("%w: duplicate map name", ErrSchema))
-			}
-			names[name] = true
-			maps[r.key] = len(snapshot.Maps)
-			snapshot.Maps = append(snapshot.Maps, Map{DN: entry.DN, GUID: r.guid, USN: r.usn, Name: name})
-		} else {
+		case p.entryClass:
 			records = append(records, r)
 		}
 	}
+	return index.maps, records, nil
+}
+
+func (i snapshotIndex) decodeRecord(entry *ldap.Entry, budget *int, base *ldap.DN, p schemaProfile) (decodedRecord, string, error) {
+	r, err := record(entry, budget)
+	if err != nil {
+		return decodedRecord{}, "", err
+	}
+	if !base.AncestorOfFold(r.dn) || i.seen[r.key] {
+		return decodedRecord{}, "", sourceFailure(r.rawDN, fmt.Errorf("%w: duplicate or out-of-scope object", ErrScope))
+	}
+	i.seen[r.key] = true
+	class, err := r.semanticClass()
+	if err != nil || class == "" {
+		return r, class, err
+	}
+	if class != p.mapClass && class != p.entryClass {
+		return decodedRecord{}, "", sourceFailure(r.rawDN, fmt.Errorf("%w: incompatible schema profile", ErrSchema))
+	}
+	if identityErr := r.identity(); identityErr != nil {
+		return decodedRecord{}, "", identityErr
+	}
+	if i.guids[r.guid] {
+		return decodedRecord{}, "", sourceFailure(r.rawDN, fmt.Errorf("%w: duplicate objectGUID", ErrSchema))
+	}
+	i.guids[r.guid] = true
+	return r, class, nil
+}
+
+func (i snapshotIndex) addMap(snapshot *Snapshot, r decodedRecord, dn string, p schemaProfile) error {
+	name, err := r.single(p.mapName)
+	if err != nil || !text(name, 255, false) || snapshot.Schema == "rfc2307bis" && !ascii(name) {
+		return sourceFailure(r.rawDN, fmt.Errorf("%w: invalid map name for selected profile", ErrSchema))
+	}
+	if i.names[name] {
+		return sourceFailure(r.rawDN, fmt.Errorf("%w: duplicate map name", ErrSchema))
+	}
+	i.names[name] = true
+	i.maps[r.key] = len(snapshot.Maps)
+	snapshot.Maps = append(snapshot.Maps, Map{DN: dn, GUID: r.guid, USN: r.usn, Name: name})
+	return nil
+}
+
+func verifySnapshotMaps(snapshot *Snapshot, maps map[string]int) error {
 	masterFound := false
 	for _, m := range snapshot.Maps {
-		masterFound = masterFound || m.Name == policy.MasterMap
+		masterFound = masterFound || m.Name == snapshot.MasterMap
 		dn, err := ldap.ParseDN(m.DN)
 		if err != nil || dn == nil {
-			return nil, sourceFailure(m.DN, fmt.Errorf("%w: invalid map DN", ErrSchema))
+			return sourceFailure(m.DN, fmt.Errorf("%w: invalid map DN", ErrSchema))
 		}
 		for ancestor := 1; ancestor < len(dn.RDNs); ancestor++ {
 			if _, exists := maps[ldapcache.CanonicalDNKey(&ldap.DN{RDNs: dn.RDNs[ancestor:]})]; exists {
-				return nil, sourceFailure(m.DN, fmt.Errorf("%w: nested map membership", ErrSchema))
+				return sourceFailure(m.DN, fmt.Errorf("%w: nested map membership", ErrSchema))
 			}
 		}
 	}
 	if !masterFound {
-		return nil, fmt.Errorf("%w: selected master map is missing", ErrSchema)
+		return fmt.Errorf("%w: selected master map is missing", ErrSchema)
 	}
+	return nil
+}
+
+func assignSnapshotEntries(ctx context.Context, snapshot *Snapshot, p schemaProfile, maps map[string]int, records []decodedRecord) error {
 	keys := make(map[string]map[string]bool)
 	for _, r := range records {
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("assign decoded entries to automount maps: %w", err)
+			return fmt.Errorf("assign decoded entries to automount maps: %w", err)
 		}
 		parent := ldapcache.CanonicalDNKey(&ldap.DN{RDNs: r.dn.RDNs[1:]})
 		index, found := maps[parent]
 		if !found {
-			return nil, sourceFailure(r.rawDN, fmt.Errorf("%w: orphan or non-child entry", ErrSchema))
+			return sourceFailure(r.rawDN, fmt.Errorf("%w: orphan or non-child entry", ErrSchema))
 		}
 		m := &snapshot.Maps[index]
-		key, keyErr := r.single(p.key)
-		information, valueErr := r.single(p.information)
-		if keyErr != nil || valueErr != nil || !text(key, 4096, false) || !text(information, MaxValueBytes, true) ||
-			!ascii(information) || policy.Schema == "rfc2307bis" && !ascii(key) {
-			return nil, sourceFailure(r.rawDN, fmt.Errorf("%w: invalid key or map value for selected profile", ErrSchema))
-		}
-		if policy.Schema == "nis" {
-			name, err := r.single("nismapname")
-			if err != nil || name != m.Name {
-				return nil, sourceFailure(r.rawDN, fmt.Errorf("%w: NIS entry membership does not match parent map", ErrSchema))
-			}
+		entry, err := decodeMapEntry(r, p, snapshot.Schema, m.Name)
+		if err != nil {
+			return err
 		}
 		if keys[parent] == nil {
 			keys[parent] = make(map[string]bool)
 		}
-		if keys[parent][key] && (m.Name != policy.MasterMap || key != "/-") {
-			return nil, sourceFailure(r.rawDN, fmt.Errorf("%w: duplicate map key", ErrSchema))
+		if keys[parent][entry.Key] && (m.Name != snapshot.MasterMap || entry.Key != "/-") {
+			return sourceFailure(r.rawDN, fmt.Errorf("%w: duplicate map key", ErrSchema))
 		}
-		keys[parent][key] = true
-		m.Entries = append(m.Entries, Entry{DN: r.rawDN, GUID: r.guid, USN: r.usn, Key: key, Information: information})
+		keys[parent][entry.Key] = true
+		m.Entries = append(m.Entries, entry)
 	}
+	return nil
+}
+
+func decodeMapEntry(r decodedRecord, p schemaProfile, schema, mapName string) (Entry, error) {
+	key, keyErr := r.single(p.key)
+	information, valueErr := r.single(p.information)
+	if keyErr != nil || valueErr != nil || !text(key, 4096, false) || !text(information, MaxValueBytes, true) ||
+		!ascii(information) || schema == "rfc2307bis" && !ascii(key) {
+		return Entry{}, sourceFailure(r.rawDN, fmt.Errorf("%w: invalid key or map value for selected profile", ErrSchema))
+	}
+	if schema == "nis" {
+		name, err := r.single("nismapname")
+		if err != nil || name != mapName {
+			return Entry{}, sourceFailure(r.rawDN, fmt.Errorf("%w: NIS entry membership does not match parent map", ErrSchema))
+		}
+	}
+	return Entry{DN: r.rawDN, GUID: r.guid, USN: r.usn, Key: key, Information: information}, nil
+}
+
+func hashSnapshot(ctx context.Context, snapshot *Snapshot) error {
 	slices.SortFunc(snapshot.Maps, func(a, b Map) int { return strings.Compare(a.Name, b.Name) })
 	h := sha256.New()
-	writeHash(h, policy.BaseDN, policy.Schema, policy.MasterMap, string(ou.guid[:]))
+	writeHash(h, snapshot.BaseDN, snapshot.Schema, snapshot.MasterMap, string(snapshot.RootGUID[:]))
 	for index := range snapshot.Maps {
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("sort decoded automount maps: %w", err)
+			return fmt.Errorf("sort decoded automount maps: %w", err)
 		}
 		m := &snapshot.Maps[index]
 		slices.SortFunc(m.Entries, func(a, b Entry) int {
@@ -414,19 +471,19 @@ func decodeSnapshotContext(ctx context.Context, policy config.EffectiveAutomount
 		})
 		dn, err := ldap.ParseDN(m.DN)
 		if err != nil || dn == nil {
-			return nil, sourceFailure(m.DN, ErrSchema)
+			return sourceFailure(m.DN, ErrSchema)
 		}
 		writeHash(h, "map", ldapcache.CanonicalDNKey(dn), m.Name, string(m.GUID[:]), strconv.Itoa(len(m.Entries)))
 		for _, entry := range m.Entries {
 			dn, err := ldap.ParseDN(entry.DN)
 			if err != nil || dn == nil {
-				return nil, sourceFailure(entry.DN, ErrSchema)
+				return sourceFailure(entry.DN, ErrSchema)
 			}
 			writeHash(h, "entry", ldapcache.CanonicalDNKey(dn), string(entry.GUID[:]), entry.Key, entry.Information)
 		}
 	}
 	copy(snapshot.Hash[:], h.Sum(nil))
-	return snapshot, nil
+	return nil
 }
 
 func writeHash(h hash.Hash, fields ...string) {

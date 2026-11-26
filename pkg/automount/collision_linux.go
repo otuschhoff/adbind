@@ -305,41 +305,60 @@ func inspectDirectory(ctx context.Context, dir *os.File, directory string, names
 		if err != nil && !errors.Is(err, io.EOF) {
 			return &operationError{"list systemd unit directory", err}
 		}
-		for _, entry := range entries {
-			*count++
-			if *count > MaxInspectionEntries {
-				return ErrLimit
-			}
-			name := entry.Name()
-			target, kind, valid := unitTarget(name)
-			if names[name] || valid && (kind == ".automount" && overlapsTargets(target, targets) ||
-				kind == ".mount" && hasTargetAncestor(target, targets)) {
-				file := directory + "/" + name
-				hash, ok := owned.Files[file]
-				if !ok || !names[name] {
-					return collision("unowned unit or ancestor/descendant automount in the load path")
-				}
-				if inspectOwnedFileErr := inspectOwnedFile(ctx, dir, name, hash, budget); inspectOwnedFileErr != nil {
-					return inspectOwnedFileErr
-				}
-				verified[file] = true
-			}
-			if dropins[name] {
-				subdir, inspectionChildDirectoryErr := inspectionChildDirectory(dir, name)
-				if inspectionChildDirectoryErr != nil {
-					return inspectionChildDirectoryErr
-				}
-				inspectionChildDirectoryErr = inspectDropIns(ctx, subdir, count)
-				inspectionChildDirectoryErr = errors.Join(inspectionChildDirectoryErr, subdir.Close())
-				if inspectionChildDirectoryErr != nil {
-					return inspectionChildDirectoryErr
-				}
-			}
+		if entriesErr := inspectUnitEntries(ctx, dir, directory, entries, names, targets, dropins, owned, verified, count, budget); entriesErr != nil {
+			return entriesErr
 		}
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
 	}
+}
+
+func inspectUnitEntries(ctx context.Context, dir *os.File, directory string, entries []os.DirEntry, names map[string]bool, targets []string, dropins map[string]bool, owned Ownership, verified map[string]bool, count, budget *int) error {
+	for _, entry := range entries {
+		*count++
+		if *count > MaxInspectionEntries {
+			return ErrLimit
+		}
+		name := entry.Name()
+		if err := inspectConflictingUnit(ctx, dir, directory, name, names[name], targets, owned, verified, budget); err != nil {
+			return err
+		}
+		if dropins[name] {
+			if err := inspectDropInDirectory(ctx, dir, name, count); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func inspectConflictingUnit(ctx context.Context, dir *os.File, directory, name string, desired bool, targets []string, owned Ownership, verified map[string]bool, budget *int) error {
+	target, kind, valid := unitTarget(name)
+	related := desired || valid && (kind == ".automount" && overlapsTargets(target, targets) ||
+		kind == ".mount" && hasTargetAncestor(target, targets))
+	if !related {
+		return nil
+	}
+	file := directory + "/" + name
+	hash, ok := owned.Files[file]
+	if !ok || !desired {
+		return collision("unowned unit or ancestor/descendant automount in the load path")
+	}
+	if err := inspectOwnedFile(ctx, dir, name, hash, budget); err != nil {
+		return err
+	}
+	verified[file] = true
+	return nil
+}
+
+func inspectDropInDirectory(ctx context.Context, parent *os.File, name string, count *int) error {
+	dir, err := inspectionChildDirectory(parent, name)
+	if err != nil {
+		return err
+	}
+	err = inspectDropIns(ctx, dir, count)
+	return errors.Join(err, dir.Close())
 }
 
 func inspectDropIns(ctx context.Context, dir *os.File, count *int) error {

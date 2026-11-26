@@ -371,7 +371,7 @@ func ifpStartBus(t *testing.T, dir string) {
 	config := `<busconfig><type>system</type><listen>unix:path=` + path + `</listen><auth>EXTERNAL</auth>` +
 		`<policy context="default"><allow user="*"/><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>`
 	configPath := filepath.Join(dir, "bus.conf")
-	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("dbus-daemon", "--nofork", "--nopidfile", "--config-file="+configPath)

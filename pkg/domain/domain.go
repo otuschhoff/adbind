@@ -753,21 +753,75 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		return
 	}
 
+	previous, pending, generation := d.reserveLDAPConnection(ctx, fqdn, dc)
+	if pending == nil {
+		return
+	}
+	defer d.wg.Done()
+	defer func() {
+		d.mu.Lock()
+		delete(d.ldapConnecting, fqdn)
+		delete(d.ldapPendingEndpoints, fqdn)
+		close(pending)
+		d.mu.Unlock()
+	}()
+	attempt, admitted := d.router.BeginAttempt(fqdn, dcrouter.DCRoleLDAP)
+	if !admitted {
+		return
+	}
+
+	client, err := d.openLDAPConnection(ctx, cfg, dc, fqdn)
+	if err == nil && client.LDAPConn() != nil {
+		_, err = client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))
+	}
+	feedback := d.ldapConnectionFeedback(ctx, fqdn, generation, previous, err)
+	if err != nil {
+		d.router.FinishAttempt(attempt, feedback)
+		if client != nil {
+			client.Close()
+		}
+		logging.Debugf("[DOMAIN] LDAP connect failed domain=%s dc=%s: %v", d.dnsDomain, fqdn, err)
+		return
+	}
+	if !d.installLDAPConnection(ctx, fqdn, dc, generation, previous, client) {
+		client.Close()
+		d.router.FinishAttempt(attempt, context.Canceled)
+		return
+	}
+	d.router.FinishAttempt(attempt, nil)
+	d.ldapConnectionReady(client, fqdn)
+}
+
+func (d *Domain) ldapConnectionFeedback(ctx context.Context, fqdn string, generation uint64, previous *ldapclient.ADClient, err error) error {
+	feedback := err
+	if previous != nil && err != nil {
+		feedback = context.Canceled
+	}
+	d.mu.RLock()
+	current := generation == d.ldapGeneration[fqdn]
+	d.mu.RUnlock()
+	if ctx.Err() != nil || !current {
+		feedback = context.Canceled
+	}
+	return feedback
+}
+
+func (d *Domain) reserveLDAPConnection(ctx context.Context, fqdn string, dc AdDC) (*ldapclient.ADClient, chan struct{}, uint64) {
 	d.mu.Lock()
 	select {
 	case <-d.stopCh:
 		d.mu.Unlock()
-		return
+		return nil, nil, 0
 	default:
 	}
 	previous := d.dcClients[fqdn]
 	if len(d.ldapRetired) >= 16 {
 		d.mu.Unlock()
-		return
+		return nil, nil, 0
 	}
 	if previous != nil && d.ldapEndpoints[fqdn] == endpointSignature(dc) {
 		d.mu.Unlock()
-		return
+		return nil, nil, 0
 	}
 	if pending := d.ldapConnecting[fqdn]; pending != nil {
 		d.mu.Unlock()
@@ -775,7 +829,7 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		case <-pending:
 		case <-ctx.Done():
 		}
-		return
+		return nil, nil, 0
 	}
 	if d.ldapConnecting == nil {
 		d.ldapConnecting = make(map[string]chan struct{})
@@ -792,19 +846,10 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	d.ldapPendingEndpoints[fqdn] = endpointSignature(dc)
 	generation := d.ldapGeneration[fqdn]
 	d.mu.Unlock()
-	defer d.wg.Done()
-	defer func() {
-		d.mu.Lock()
-		delete(d.ldapConnecting, fqdn)
-		delete(d.ldapPendingEndpoints, fqdn)
-		close(pending)
-		d.mu.Unlock()
-	}()
-	attempt, admitted := d.router.BeginAttempt(fqdn, dcrouter.DCRoleLDAP)
-	if !admitted {
-		return
-	}
+	return previous, pending, generation
+}
 
+func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fqdn string) (*ldapclient.ADClient, error) {
 	server := fmt.Sprintf("ldap://%s:389", fqdn)
 	if endpoint, err := ldaptransport.Endpoint(cfg.LDAPServer); cfg.LDAPServer != "" && err == nil &&
 		strings.EqualFold(strings.TrimSuffix(endpoint.Hostname(), "."), fqdn) {
@@ -846,28 +891,10 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	if client == nil && err == nil {
 		err = errors.New("LDAP factory returned no client")
 	}
-	if err == nil && client.LDAPConn() != nil {
-		_, err = client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))
-	}
-	feedback := err
-	if previous != nil && err != nil {
-		feedback = context.Canceled
-	}
-	d.mu.RLock()
-	current := generation == d.ldapGeneration[fqdn]
-	d.mu.RUnlock()
-	if ctx.Err() != nil || !current {
-		feedback = context.Canceled
-	}
-	if err != nil {
-		d.router.FinishAttempt(attempt, feedback)
-		if client != nil {
-			client.Close()
-		}
-		logging.Debugf("[DOMAIN] LDAP connect failed domain=%s dc=%s: %v", d.dnsDomain, fqdn, err)
-		return
-	}
+	return client, err
+}
 
+func (d *Domain) installLDAPConnection(ctx context.Context, fqdn string, dc AdDC, generation uint64, previous, client *ldapclient.ADClient) bool {
 	d.mu.Lock()
 	stopped := false
 	select {
@@ -877,9 +904,7 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	}
 	if existing := d.dcClients[fqdn]; existing != previous || stopped || ctx.Err() != nil || generation != d.ldapGeneration[fqdn] {
 		d.mu.Unlock()
-		client.Close()
-		d.router.FinishAttempt(attempt, context.Canceled)
-		return
+		return false
 	}
 	d.dcClients[fqdn] = client
 	if d.ldapEndpoints == nil {
@@ -891,8 +916,10 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	if closePrevious {
 		d.closeRetiredLDAPClient(previous)
 	}
-	d.router.FinishAttempt(attempt, nil)
+	return true
+}
 
+func (d *Domain) ldapConnectionReady(client *ldapclient.ADClient, fqdn string) {
 	logging.Infof("[DOMAIN] Connected LDAP DC domain=%s dc=%s", d.dnsDomain, fqdn)
 	if client.LDAPConn() == nil {
 		return
@@ -1099,47 +1126,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 	}
 
 	start := time.Now()
-	next := 0
-	admit := func() (func(context.Context) (ldapQueryResult[T], error), func()) {
-		for next < len(clients) {
-			candidate := clients[next]
-			next++
-			attempt, release := d.reserveLDAPAttempt(candidate)
-			if release == nil {
-				continue
-			}
-			return func(ctx context.Context) (ldapQueryResult[T], error) {
-					defer release()
-					attemptCtx, cancelAttempt := context.WithTimeout(ctx, ldapAttemptTimeout)
-					defer cancelAttempt()
-					result, err := fn(attemptCtx, candidate.client)
-					d.mu.RLock()
-					current := d.dcClients[candidate.fqdn] == candidate.client
-					d.mu.RUnlock()
-					feedback := err
-					if ctx.Err() != nil || !current {
-						feedback = context.Canceled
-					}
-					d.router.FinishAttempt(attempt, feedback)
-					if err != nil && ctx.Err() == nil {
-						logLDAPQueryFailure(d, opName, target, candidate.fqdn, err)
-						if dcrouter.ClassifyError(err) == dcrouter.FailureTransport {
-							d.retireLDAPCandidate(candidate)
-						}
-					}
-					reply := ldapQueryResult[T]{fqdn: candidate.fqdn, client: candidate.client, result: result, err: err}
-					if err != nil {
-						return reply, fmt.Errorf("%s: %w", candidate.fqdn, err)
-					}
-					return reply, nil
-				}, func() {
-					d.router.FinishAttempt(attempt, context.Canceled)
-					release()
-				}
-		}
-		return nil, nil
-	}
-
+	admit := ldapReadAdmission(d, clients, opName, target, fn)
 	delay := ldapReadHedgeDelay
 	if d.cfg.DisableLDAPReadHedge {
 		delay = -1
@@ -1155,6 +1142,64 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		err = ldap.NewError(ldap.LDAPResultUnavailable, errors.New("all LDAP candidates are in backoff"))
 	}
 	return zero, time.Since(start), fmt.Errorf("%s failed across %d LDAP DCs for %s: %w", opName, result.Attempts, target, err)
+}
+
+func ldapReadAdmission[T any](
+	d *Domain,
+	clients []ldapClientCandidate,
+	opName, target string,
+	fn func(context.Context, *ldapclient.ADClient) (T, error),
+) func() (func(context.Context) (ldapQueryResult[T], error), func()) {
+	next := 0
+	return func() (func(context.Context) (ldapQueryResult[T], error), func()) {
+		for next < len(clients) {
+			candidate := clients[next]
+			next++
+			attempt, release := d.reserveLDAPAttempt(candidate)
+			if release == nil {
+				continue
+			}
+			return func(ctx context.Context) (ldapQueryResult[T], error) {
+					defer release()
+					attemptCtx, cancel := context.WithTimeout(ctx, ldapAttemptTimeout)
+					defer cancel()
+					result, err := fn(attemptCtx, candidate.client)
+					d.finishLDAPReadAttempt(ctx, candidate, attempt, opName, target, err)
+					reply := ldapQueryResult[T]{fqdn: candidate.fqdn, client: candidate.client, result: result, err: err}
+					if err != nil {
+						return reply, fmt.Errorf("%s: %w", candidate.fqdn, err)
+					}
+					return reply, nil
+				}, func() {
+					d.router.FinishAttempt(attempt, context.Canceled)
+					release()
+				}
+		}
+		return nil, nil
+	}
+}
+
+func (d *Domain) finishLDAPReadAttempt(
+	ctx context.Context,
+	candidate ldapClientCandidate,
+	attempt dcrouter.Attempt,
+	opName, target string,
+	err error,
+) {
+	d.mu.RLock()
+	current := d.dcClients[candidate.fqdn] == candidate.client
+	d.mu.RUnlock()
+	feedback := err
+	if ctx.Err() != nil || !current {
+		feedback = context.Canceled
+	}
+	d.router.FinishAttempt(attempt, feedback)
+	if err != nil && ctx.Err() == nil {
+		logLDAPQueryFailure(d, opName, target, candidate.fqdn, err)
+		if dcrouter.ClassifyError(err) == dcrouter.FailureTransport {
+			d.retireLDAPCandidate(candidate)
+		}
+	}
 }
 
 func (d *Domain) watchDN(dn string) {

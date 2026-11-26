@@ -22,7 +22,13 @@ func TestWindowsLoggerIgnoresSystemdEnvironmentAndUsesBoundedMirror(t *testing.T
 	if logger.useJournal || logger.journalEnabled || logger.journalConnected || !logger.useStdout {
 		t.Fatal("Windows logger attempted systemd journal")
 	}
-	file := filepath.Join(t.TempDir(), "private", "bounded.jsonl")
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeLoggingFixture(t, root)
+	const mirrorPath = "private/bounded.jsonl"
+	file := filepath.Join(root.Name(), mirrorPath)
 	mirror, err := NewLoggerWithOptions(Options{MirrorFilePath: file})
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +37,7 @@ func TestWindowsLoggerIgnoresSystemdEnvironmentAndUsesBoundedMirror(t *testing.T
 	if err := mirror.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(file); err != nil || len(data) == 0 {
+	if data, err := root.ReadFile(mirrorPath); err != nil || len(data) == 0 {
 		t.Fatal("bounded mirror did not write", err)
 	}
 }

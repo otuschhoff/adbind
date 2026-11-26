@@ -60,6 +60,80 @@ func configureLegacyProfiling(logger *logging.Logger, addr string, blockRate, mu
 	return addr
 }
 
+func initializeLegacyCache(logger *logging.Logger, flushLDAP, flushDNS bool) bool {
+	store, err := persist.InitializeGlobal("")
+	if err != nil {
+		logger.Warnf("Persistent cache disabled: %v", err)
+		return false
+	}
+	logger.Infof("Persistent cache enabled at %s", store.Dir())
+	if flushLDAP {
+		flushLegacyLDAPCache(logger, store)
+	}
+	if flushDNS {
+		if err := dns.FlushPersistentCaches(store); err != nil {
+			logger.Warnf("Failed to flush DNS cache at startup: %v", err)
+		} else {
+			logger.Infof("Flushed DNS cache at startup")
+		}
+	}
+	return true
+}
+
+func flushLegacyLDAPCache(logger *logging.Logger, store *persist.Store) {
+	if err := ldapcache.FlushAll(); err != nil {
+		logger.Warnf("Failed to flush LDAP cache at startup: %v", err)
+	} else {
+		logger.Infof("Flushed LDAP object cache at startup")
+	}
+	if err := store.DeletePrefix("domain:idx:"); err != nil {
+		logger.Warnf("Failed to flush domain index cache at startup: %v", err)
+	} else {
+		logger.Infof("Flushed domain index cache at startup")
+	}
+}
+
+func configureLegacyLDAPKerberos(logger *logging.Logger, ldapConfig *ldapclient.Config, cfg *config.Config, spn string) {
+	kerberos := cfg.Kerberos
+	if kerberos == nil {
+		return
+	}
+	if spn != "" {
+		kerberos.ServiceSPN = spn
+	}
+	ldapConfig.KerberosKeytab = kerberos.Keytab
+	ldapConfig.KerberosPrincipal = kerberos.Principal
+	ldapConfig.JoinIdentity = kerberos.JoinIdentity
+	ldapConfig.KerberosServiceSPN = kerberos.ServiceSPN
+	ldapConfig.KerberosKDCOverride = kerberos.KDCOverride
+	ldapConfig.KerberosKrbtgtKDCOverride = kerberos.KrbtgtKDCOverride
+	logger.Infof("Using Kerberos authentication with principal: %s", kerberos.Principal)
+	if kerberos.ServiceSPN != "" {
+		logger.Infof("Using GSSAPI service SPN override: %s", kerberos.ServiceSPN)
+	}
+	if kerberos.KDCOverride != "" {
+		logger.Infof("Using Kerberos KDC override: %s", kerberos.KDCOverride)
+	}
+	if kerberos.KrbtgtKDCOverride != "" {
+		logger.Infof("Using Kerberos krbtgt KDC override: %s", kerberos.KrbtgtKDCOverride)
+	}
+}
+
+func restoreLegacyHostConfiguration(ctx context.Context, owner *hostconfig.Manager, logger *logging.Logger, reloadSSH bool) {
+	if owner == nil {
+		return
+	}
+	if err := owner.Close(); err != nil {
+		logger.Warnf("Host restore conflict; journal retained and external edits preserved: %v", err)
+		return
+	}
+	if reloadSSH {
+		if err := hostconfig.ValidateAndReloadSSH(ctx); err != nil {
+			logger.Warnf("Restored SSH configuration reload failed: %v", err)
+		}
+	}
+}
+
 func newLinuxCommand() *cobra.Command {
 	var (
 		configPath           string
@@ -238,29 +312,7 @@ func newLinuxCommand() *cobra.Command {
 				effectiveDNSFallback = strings.TrimSpace(cfg.DNSCache.DNSFallback)
 			}
 
-			if store, persistInitializeGlobalErr := persist.InitializeGlobal(""); persistInitializeGlobalErr != nil {
-				logger.Warnf("Persistent cache disabled: %v", persistInitializeGlobalErr)
-			} else {
-				logger.Infof("Persistent cache enabled at %s", store.Dir())
-				if flushLDAPCache {
-					if ldapcacheFlushAllErr := ldapcache.FlushAll(); ldapcacheFlushAllErr != nil {
-						logger.Warnf("Failed to flush LDAP cache at startup: %v", ldapcacheFlushAllErr)
-					} else {
-						logger.Infof("Flushed LDAP object cache at startup")
-					}
-					if storeDeletePrefixErr := store.DeletePrefix("domain:idx:"); storeDeletePrefixErr != nil {
-						logger.Warnf("Failed to flush domain index cache at startup: %v", storeDeletePrefixErr)
-					} else {
-						logger.Infof("Flushed domain index cache at startup")
-					}
-				}
-				if flushDNSCache {
-					if dnsFlushPersistentCachesErr := dns.FlushPersistentCaches(store); dnsFlushPersistentCachesErr != nil {
-						logger.Warnf("Failed to flush DNS cache at startup: %v", dnsFlushPersistentCachesErr)
-					} else {
-						logger.Infof("Flushed DNS cache at startup")
-					}
-				}
+			if initializeLegacyCache(logger, flushLDAPCache, flushDNSCache) {
 				defer func() {
 					if persistCloseGlobalErr := persist.CloseGlobal(); persistCloseGlobalErr != nil {
 						logger.Warnf("Persistent cache close failed: %v", persistCloseGlobalErr)
@@ -402,27 +454,7 @@ func newLinuxCommand() *cobra.Command {
 				logger.Info("LDAP cache debugging enabled")
 			}
 
-			if cfg.Kerberos != nil {
-				if gssapiSPN != "" {
-					cfg.Kerberos.ServiceSPN = gssapiSPN
-				}
-				ldapConfig.KerberosKeytab = cfg.Kerberos.Keytab
-				ldapConfig.KerberosPrincipal = cfg.Kerberos.Principal
-				ldapConfig.JoinIdentity = cfg.Kerberos.JoinIdentity
-				ldapConfig.KerberosServiceSPN = cfg.Kerberos.ServiceSPN
-				ldapConfig.KerberosKDCOverride = cfg.Kerberos.KDCOverride
-				ldapConfig.KerberosKrbtgtKDCOverride = cfg.Kerberos.KrbtgtKDCOverride
-				logger.Infof("Using Kerberos authentication with principal: %s", cfg.Kerberos.Principal)
-				if cfg.Kerberos.ServiceSPN != "" {
-					logger.Infof("Using GSSAPI service SPN override: %s", cfg.Kerberos.ServiceSPN)
-				}
-				if cfg.Kerberos.KDCOverride != "" {
-					logger.Infof("Using Kerberos KDC override: %s", cfg.Kerberos.KDCOverride)
-				}
-				if cfg.Kerberos.KrbtgtKDCOverride != "" {
-					logger.Infof("Using Kerberos krbtgt KDC override: %s", cfg.Kerberos.KrbtgtKDCOverride)
-				}
-			}
+			configureLegacyLDAPKerberos(logger, &ldapConfig, cfg, gssapiSPN)
 
 			errCh := make(chan error, 1)
 			go func() {
@@ -470,15 +502,7 @@ func newLinuxCommand() *cobra.Command {
 				if managerCloseErr := manager.Close(ctx); managerCloseErr != nil {
 					logger.Warnf("Generation drain failed: %v", managerCloseErr)
 				}
-				if hostOwner != nil {
-					if hostOwnerCloseErr := hostOwner.Close(); hostOwnerCloseErr != nil {
-						logger.Warnf("Host restore conflict; journal retained and external edits preserved: %v", hostOwnerCloseErr)
-					} else if cfg.HostIntegration.SSH {
-						if hostconfigValidateAndReloadSSHErr := hostconfig.ValidateAndReloadSSH(ctx); hostconfigValidateAndReloadSSHErr != nil {
-							logger.Warnf("Restored SSH configuration reload failed: %v", hostconfigValidateAndReloadSSHErr)
-						}
-					}
-				}
+				restoreLegacyHostConfiguration(ctx, hostOwner, logger, cfg.HostIntegration.SSH)
 			}()
 			discoveryCtx, cancelDiscovery := context.WithTimeout(runCtx, 5*time.Second)
 			if dcrouterDiscoverDomainContextErr := dcrouter.DiscoverDomainContext(discoveryCtx, cfg.Domain.DNSDomain); dcrouterDiscoverDomainContextErr != nil {

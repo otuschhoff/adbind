@@ -16,7 +16,7 @@ func CloseOnCancel(ctx context.Context, closer io.Closer) func() bool {
 	done := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(done)
-		closer.Close()
+		_ = closer.Close()
 	})
 	var once sync.Once
 	var stopped bool

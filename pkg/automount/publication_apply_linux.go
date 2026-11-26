@@ -121,43 +121,49 @@ func (p *Publisher) reconcile(ctx context.Context, tx *PublicationTransaction, f
 	links := linkNames(tx.journal.Old, tx.journal.New)
 	// Boot links are removed first; all mount definitions precede automount
 	// definitions and only then their boot links. AM05 handles actual jobs.
-	for i, name := range links {
-		if newLinks[name].exists {
-			continue
-		}
-		if err := p.moveArtifact(ctx, stage, p.wants, name, fmt.Sprintf("link-%d", i), fmt.Sprintf("link-trash-%d", i), oldLinks[name], newLinks[name], true); err != nil {
-			return err
-		}
+	if err := p.moveLinks(ctx, stage, links, oldLinks, newLinks, false); err != nil {
+		return err
 	}
 	for _, kind := range []string{".mount", ".automount"} {
-		for i, name := range names {
-			if !strings.HasSuffix(name, kind) || !newFiles[name].exists {
-				continue
-			}
-			if err := p.moveArtifact(ctx, stage, p.units, name, name, fmt.Sprintf("trash-%d", i), oldFiles[name], newFiles[name], false); err != nil {
-				return err
-			}
-		}
-	}
-	for i, name := range links {
-		if !newLinks[name].exists {
-			continue
-		}
-		if err := p.moveArtifact(ctx, stage, p.wants, name, fmt.Sprintf("link-%d", i), fmt.Sprintf("link-trash-%d", i), oldLinks[name], newLinks[name], true); err != nil {
+		if err := p.moveDefinitions(ctx, stage, names, oldFiles, newFiles, kind, true); err != nil {
 			return err
 		}
 	}
+	if err := p.moveLinks(ctx, stage, links, oldLinks, newLinks, true); err != nil {
+		return err
+	}
 	for _, kind := range []string{".automount", ".mount"} {
-		for i, name := range names {
-			if !strings.HasSuffix(name, kind) || newFiles[name].exists {
-				continue
-			}
-			if err := p.moveArtifact(ctx, stage, p.units, name, name, fmt.Sprintf("trash-%d", i), oldFiles[name], newFiles[name], false); err != nil {
-				return err
-			}
+		if err := p.moveDefinitions(ctx, stage, names, oldFiles, newFiles, kind, false); err != nil {
+			return err
 		}
 	}
 	return p.verifyOwned(ctx, to)
+}
+
+func (p *Publisher) moveLinks(ctx context.Context, stage *os.File, names []string, old, next map[string]expectedArtifact, install bool) error {
+	for i, name := range names {
+		if next[name].exists != install {
+			continue
+		}
+		if err := p.moveArtifact(ctx, stage, p.wants, name,
+			fmt.Sprintf("link-%d", i), fmt.Sprintf("link-trash-%d", i), old[name], next[name], true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Publisher) moveDefinitions(ctx context.Context, stage *os.File, names []string, old, next map[string]expectedArtifact, kind string, install bool) error {
+	for i, name := range names {
+		if !strings.HasSuffix(name, kind) || next[name].exists != install {
+			continue
+		}
+		if err := p.moveArtifact(ctx, stage, p.units, name,
+			name, fmt.Sprintf("trash-%d", i), old[name], next[name], false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *Publisher) moveArtifact(ctx context.Context, stage, destination *os.File, name, temp, trash string, old, next expectedArtifact, link bool) error {
@@ -173,16 +179,8 @@ func (p *Publisher) moveArtifact(ctx context.Context, stage, destination *os.Fil
 	// Absence after a removal is accepted only with the exact previous inode
 	// retained in this transaction's private stage directory.
 	if !current.exists && !next.exists && old.exists {
-		for _, saved := range []string{temp, trash} {
-			backup, err := p.read(ctx, stage, saved, mode, maximum)
-			if err != nil {
-				return err
-			}
-			if matchesArtifact(backup, old) {
-				return nil
-			}
-		}
-		return ErrOwnership
+		_, err = p.findStagedArtifact(ctx, stage, temp, trash, mode, maximum, old)
+		return err
 	}
 	if matchesArtifact(current, next) {
 		return nil
@@ -191,48 +189,11 @@ func (p *Publisher) moveArtifact(ctx context.Context, stage, destination *os.Fil
 		return ErrOwnership
 	}
 	if !next.exists {
-		if err := p.boundary(ctx, "rename-remove:"+name, func() error {
-			if err := p.lease(ctx); err != nil {
-				return err
-			}
-			if err := p.checkStage(ctx, stage); err != nil {
-				return err
-			}
-			return unix.Renameat2(int(destination.Fd()), name, int(stage.Fd()), trash, unix.RENAME_NOREPLACE)
-		}); err != nil {
-			return err
-		}
-		saved, err := p.read(ctx, stage, trash, mode, maximum)
-		if err != nil {
-			return err
-		}
-		if !matchesArtifact(saved, old) {
-			restoreErr := p.boundary(ctx, "rename-restore:"+name, func() error {
-				if err := p.lease(ctx); err != nil {
-					return err
-				}
-				if err := p.checkStage(ctx, stage); err != nil {
-					return err
-				}
-				return unix.Renameat2(int(stage.Fd()), trash, int(destination.Fd()), name, unix.RENAME_NOREPLACE)
-			})
-			if restoreErr == nil {
-				restoreErr = errors.Join(p.sync(ctx, stage, "restored-artifact"), p.sync(ctx, destination, "restored-definition"))
-			}
-			return errors.Join(ErrOwnership, restoreErr)
-		}
-		return errors.Join(p.sync(ctx, stage, "removed-artifact"), p.sync(ctx, destination, "removed-definition"))
+		return p.removeArtifact(ctx, stage, destination, name, trash, mode, maximum, old)
 	}
-	source := ""
-	for _, candidate := range []string{temp, trash} {
-		saved, err := p.read(ctx, stage, candidate, mode, maximum)
-		if err != nil {
-			return err
-		}
-		if matchesArtifact(saved, next) {
-			source = candidate
-			break
-		}
+	source, err := p.findStagedArtifact(ctx, stage, temp, trash, mode, maximum, next)
+	if err != nil {
+		return err
 	}
 	if source == "" {
 		return ErrOwnership
@@ -241,38 +202,71 @@ func (p *Publisher) moveArtifact(ctx context.Context, stage, destination *os.Fil
 	if current.exists {
 		flag = unix.RENAME_EXCHANGE
 	}
-	if err := p.boundary(ctx, "rename-install:"+name, func() error {
+	if renameErr := p.renameArtifact(ctx, "rename-install:"+name, stage, stage, source, destination, name, flag); renameErr != nil {
+		return renameErr
+	}
+	if current.exists {
+		if exchangeErr := p.verifyExchange(ctx, stage, destination, name, source, mode, maximum, old, next); exchangeErr != nil {
+			return exchangeErr
+		}
+	}
+	return errors.Join(p.sync(ctx, stage, "installed-artifact"), p.sync(ctx, destination, "installed-definition"))
+}
+
+func (p *Publisher) findStagedArtifact(ctx context.Context, stage *os.File, temp, trash string, mode uint32, maximum int, want expectedArtifact) (string, error) {
+	for _, name := range []string{temp, trash} {
+		saved, err := p.read(ctx, stage, name, mode, maximum)
+		if err != nil {
+			return "", err
+		}
+		if matchesArtifact(saved, want) {
+			return name, nil
+		}
+	}
+	return "", ErrOwnership
+}
+
+func (p *Publisher) removeArtifact(ctx context.Context, stage, destination *os.File, name, trash string, mode uint32, maximum int, old expectedArtifact) error {
+	if err := p.renameArtifact(ctx, "rename-remove:"+name, stage, destination, name, stage, trash, unix.RENAME_NOREPLACE); err != nil {
+		return err
+	}
+	saved, err := p.read(ctx, stage, trash, mode, maximum)
+	if err != nil {
+		return err
+	}
+	if matchesArtifact(saved, old) {
+		return errors.Join(p.sync(ctx, stage, "removed-artifact"), p.sync(ctx, destination, "removed-definition"))
+	}
+	restoreErr := p.renameArtifact(ctx, "rename-restore:"+name, stage, stage, trash, destination, name, unix.RENAME_NOREPLACE)
+	if restoreErr == nil {
+		restoreErr = errors.Join(p.sync(ctx, stage, "restored-artifact"), p.sync(ctx, destination, "restored-definition"))
+	}
+	return errors.Join(ErrOwnership, restoreErr)
+}
+
+func (p *Publisher) verifyExchange(ctx context.Context, stage, destination *os.File, name, source string, mode uint32, maximum int, old, next expectedArtifact) error {
+	swapped, err := p.read(ctx, stage, source, mode, maximum)
+	if err == nil && matchesArtifact(swapped, old) {
+		return nil
+	}
+	visible, checkErr := p.read(ctx, destination, name, mode, maximum)
+	if checkErr == nil && matchesArtifact(visible, next) {
+		checkErr = p.renameArtifact(ctx, "rename-restore:"+name, stage, stage, source, destination, name, unix.RENAME_EXCHANGE)
+		if checkErr == nil {
+			checkErr = errors.Join(p.sync(ctx, stage, "restored-artifact"), p.sync(ctx, destination, "restored-definition"))
+		}
+	}
+	return errors.Join(ErrOwnership, err, checkErr)
+}
+
+func (p *Publisher) renameArtifact(ctx context.Context, boundary string, stage, from *os.File, source string, to *os.File, target string, flag uint) error {
+	return p.boundary(ctx, boundary, func() error {
 		if err := p.lease(ctx); err != nil {
 			return err
 		}
 		if err := p.checkStage(ctx, stage); err != nil {
 			return err
 		}
-		return unix.Renameat2(int(stage.Fd()), source, int(destination.Fd()), name, flag)
-	}); err != nil {
-		return err
-	}
-	if current.exists {
-		swapped, err := p.read(ctx, stage, source, mode, maximum)
-		if err != nil || !matchesArtifact(swapped, old) {
-			visible, checkErr := p.read(ctx, destination, name, mode, maximum)
-			if checkErr == nil && matchesArtifact(visible, next) {
-				checkErr = p.boundary(ctx, "rename-restore:"+name, func() error {
-					if leaseErr := p.lease(ctx); leaseErr != nil {
-						return leaseErr
-					}
-					if checkStageErr := p.checkStage(ctx, stage); checkStageErr != nil {
-						return checkStageErr
-					}
-					return unix.Renameat2(int(stage.Fd()), source, int(destination.Fd()), name, unix.RENAME_EXCHANGE)
-				})
-				if checkErr == nil {
-					checkErr = errors.Join(p.sync(ctx, stage, "restored-artifact"), p.sync(ctx, destination, "restored-definition"))
-				}
-			}
-
-			return errors.Join(ErrOwnership, err, checkErr)
-		}
-	}
-	return errors.Join(p.sync(ctx, stage, "installed-artifact"), p.sync(ctx, destination, "installed-definition"))
+		return unix.Renameat2(int(from.Fd()), source, int(to.Fd()), target, flag)
+	})
 }

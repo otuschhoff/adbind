@@ -73,10 +73,8 @@ func newWindowsJoinResolvedCommand(
 			if err := cmd.Context().Err(); err != nil {
 				return err
 			}
-			if !opts.DryRun {
-				if err := qualified(); err != nil {
-					return err
-				}
+			if err := qualifyWindowsJoin(opts.DryRun, qualified); err != nil {
+				return err
 			}
 			resolved, err := resolve(cmd.Context(), opts, cmd.ErrOrStderr())
 			if err != nil {
@@ -95,28 +93,7 @@ func newWindowsJoinResolvedCommand(
 			if opts.DryRun {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(plan)
 			}
-			if contextErr := cmd.Context().Err(); contextErr != nil {
-				return contextErr
-			}
-			secret, err := password(cmd.ErrOrStderr())
-			defer clear(secret)
-			if err != nil {
-				return err
-			}
-			if err := cmd.Context().Err(); err != nil {
-				return err
-			}
-			result, runErr := run(cmd.Context(), resolved, secret)
-			if runErr == nil && result.Status != "published" {
-				runErr = errors.New("dedicated-account operation did not confirm publication")
-			}
-			if result.SchemaVersion != 0 {
-				return errors.Join(runErr, json.NewEncoder(cmd.OutOrStdout()).Encode(result))
-			}
-			if runErr == nil {
-				return errors.New("dedicated-account operation returned no verified result")
-			}
-			return runErr
+			return executeWindowsJoin(cmd, resolved, run, password)
 		},
 	}
 	flags := cmd.Flags()
@@ -138,6 +115,43 @@ func newWindowsJoinResolvedCommand(
 	flags.DurationVar(&opts.Timeout, "timeout", time.Minute, "Total operation deadline (one second to five minutes)")
 	flags.Bool("json", false, "Emit schema-versioned JSON (dry-run always emits JSON)")
 	return cmd
+}
+
+func qualifyWindowsJoin(dryRun bool, qualified func() error) error {
+	if dryRun {
+		return nil
+	}
+	return qualified()
+}
+
+func executeWindowsJoin(
+	cmd *cobra.Command,
+	resolved windowsjoin.Options,
+	run func(context.Context, windowsjoin.Options, []byte) (windowsjoin.Result, error),
+	password func(io.Writer) ([]byte, error),
+) error {
+	if contextErr := cmd.Context().Err(); contextErr != nil {
+		return contextErr
+	}
+	secret, err := password(cmd.ErrOrStderr())
+	defer clear(secret)
+	if err != nil {
+		return err
+	}
+	if err := cmd.Context().Err(); err != nil {
+		return err
+	}
+	result, runErr := run(cmd.Context(), resolved, secret)
+	if runErr == nil && result.Status != "published" {
+		runErr = errors.New("dedicated-account operation did not confirm publication")
+	}
+	if result.SchemaVersion != 0 {
+		return errors.Join(runErr, json.NewEncoder(cmd.OutOrStdout()).Encode(result))
+	}
+	if runErr == nil {
+		return errors.New("dedicated-account operation returned no verified result")
+	}
+	return runErr
 }
 
 func newWindowsJoinStatusCommand(inspect func(context.Context, windowsjoin.StatusOptions) (windowsjoin.LocalStatus, error)) *cobra.Command {

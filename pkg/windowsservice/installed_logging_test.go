@@ -3,6 +3,7 @@ package windowsservice
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,10 +12,22 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
+const fixtureLogPath = "private/events.jsonl"
+
+func readFixtureLog(dir string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	body, err := root.ReadFile(fixtureLogPath)
+	return body, errors.Join(err, root.Close())
+}
+
 func TestInstalledLoggingUsesLifecycleInstanceAndGeneration(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	path := filepath.Join(t.TempDir(), "private", "events.jsonl")
+	root := t.TempDir()
+	path := filepath.Join(root, fixtureLogPath)
 	var instance string
 	err := run(ctx, Options{}, func(ctx context.Context) (Engine, error) {
 		opts := installedLoggingOptions(ctx, 41)
@@ -41,7 +54,7 @@ func TestInstalledLoggingUsesLifecycleInstanceAndGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(path)
+	body, err := readFixtureLog(root)
 	if err != nil {
 		t.Fatal(err)
 	}

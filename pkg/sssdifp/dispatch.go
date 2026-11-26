@@ -99,22 +99,7 @@ func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error
 	method, _ := msg.Headers[dbus.FieldMember].Value().(string)
 	switch iface {
 	case introspectable:
-		if method != "Introspect" {
-			return nil, dbusError("UnknownMethod", "unknown InfoPipe introspection method")
-		}
-		if err := signature(msg.Body, ""); err != nil {
-			return nil, err
-		}
-		if obj.kind == "user" || obj.kind == "group" || obj.kind == "domain" {
-			if _, err := s.readProperties(ctx, obj, nil); err != nil {
-				return nil, err
-			}
-		}
-		xml, err := introspection(obj)
-		if err != nil {
-			return nil, err
-		}
-		return []any{xml}, nil
+		return s.introspect(ctx, obj, method, msg.Body)
 	case properties:
 		return s.propertyCall(ctx, obj, method, msg.Body)
 	}
@@ -123,94 +108,132 @@ func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error
 	}
 	switch {
 	case obj.kind == "root" && method == "ListDomains":
-		if err := signature(msg.Body, ""); err != nil {
-			return nil, err
-		}
-		return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
-			names, err := service.DomainNames(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("list InfoPipe domains: %w", err)
-			}
-			if len(names) > maxDomains {
-				return nil, projectionError(identityquery.TooLarge)
-			}
-			paths := make([]dbus.ObjectPath, 0, len(names))
-			for _, name := range names {
-				paths = append(paths, domainPath(name))
-			}
-			if err := boundedProperties(map[string]dbus.Variant{"domains": dbus.MakeVariant(paths)}); err != nil {
-				return nil, err
-			}
-			return []any{paths}, nil
-		})
+		return s.listDomains(ctx, msg.Body)
 	case obj.kind == "root" && method == "FindDomainByName":
-		if err := signature(msg.Body, "s"); err != nil {
-			return nil, err
-		}
-		name, ok := msg.Body[0].(string)
-		if !ok || !validName(name) {
-			return nil, dbusError("InvalidArgs", "invalid InfoPipe domain selector")
-		}
-		return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
-			domain, err := service.DomainName(ctx, name)
-			if identityquery.CodeOf(err) == identityquery.InvalidRequest {
-				return nil, &responseError{name: "sbus.Error.Errno", message: "domain is not configured"}
-			}
-			if err != nil {
-				return nil, fmt.Errorf("resolve InfoPipe domain by name: %w", err)
-			}
-			return []any{domainPath(domain)}, nil
-		})
+		return s.findDomain(ctx, msg.Body)
 	case (obj.kind == "Users" || obj.kind == "Groups") && (method == "FindByName" || method == "FindByID"):
-		want := "s"
-		if method == "FindByID" {
-			want = "u"
-		}
-		if err := signature(msg.Body, want); err != nil {
-			return nil, err
-		}
-		var name string
-		var id uint32
-		var ok bool
-		if method == "FindByName" {
-			name, ok = msg.Body[0].(string)
-			if !ok || !validName(name) {
-				return nil, dbusError("InvalidArgs", "invalid InfoPipe account name")
-			}
-		} else if id, ok = msg.Body[0].(uint32); !ok {
-			return nil, dbusError("InvalidArgs", "invalid InfoPipe account ID")
-		}
-		return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
-			switch {
-			case obj.kind == "Users" && method == "FindByName":
-				u, err := service.UserByName(ctx, name)
-				if err != nil {
-					return nil, fmt.Errorf("find InfoPipe user by name: %w", err)
-				}
-				return []any{userPath(u.Domain, u.UID)}, nil
-			case obj.kind == "Users":
-				u, err := service.UserByUID(ctx, id)
-				if err != nil {
-					return nil, fmt.Errorf("find InfoPipe user by UID: %w", err)
-				}
-				return []any{userPath(u.Domain, u.UID)}, nil
-			case method == "FindByName":
-				g, err := service.GroupIdentityByName(ctx, name)
-				if err != nil {
-					return nil, fmt.Errorf("find InfoPipe group by name: %w", err)
-				}
-				return []any{groupPath(g.Domain, g.GID)}, nil
-			default:
-				g, err := service.GroupIdentityByGID(ctx, id)
-				if err != nil {
-					return nil, fmt.Errorf("find InfoPipe group by GID: %w", err)
-				}
-				return []any{groupPath(g.Domain, g.GID)}, nil
-			}
-		})
+		return s.findAccount(ctx, obj.kind, method, msg.Body)
 	default:
 		return nil, dbusError("UnknownMethod", "method is outside the public InfoPipe allowlist")
 	}
+}
+
+func (s *Service) introspect(ctx context.Context, obj object, method string, body []any) ([]any, error) {
+	if method != "Introspect" {
+		return nil, dbusError("UnknownMethod", "unknown InfoPipe introspection method")
+	}
+	if err := signature(body, ""); err != nil {
+		return nil, err
+	}
+	switch obj.kind {
+	case "user", "group", "domain":
+		if _, err := s.readProperties(ctx, obj, nil); err != nil {
+			return nil, err
+		}
+	}
+	xml, err := introspection(obj)
+	if err != nil {
+		return nil, err
+	}
+	return []any{xml}, nil
+}
+
+func (s *Service) listDomains(ctx context.Context, body []any) ([]any, error) {
+	if err := signature(body, ""); err != nil {
+		return nil, err
+	}
+	return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
+		names, err := service.DomainNames(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list InfoPipe domains: %w", err)
+		}
+		if len(names) > maxDomains {
+			return nil, projectionError(identityquery.TooLarge)
+		}
+		paths := make([]dbus.ObjectPath, 0, len(names))
+		for _, name := range names {
+			paths = append(paths, domainPath(name))
+		}
+		if err := boundedProperties(map[string]dbus.Variant{"domains": dbus.MakeVariant(paths)}); err != nil {
+			return nil, err
+		}
+		return []any{paths}, nil
+	})
+}
+
+func (s *Service) findDomain(ctx context.Context, body []any) ([]any, error) {
+	if err := signature(body, "s"); err != nil {
+		return nil, err
+	}
+	name, ok := body[0].(string)
+	if !ok || !validName(name) {
+		return nil, dbusError("InvalidArgs", "invalid InfoPipe domain selector")
+	}
+	return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
+		domain, err := service.DomainName(ctx, name)
+		if identityquery.CodeOf(err) == identityquery.InvalidRequest {
+			return nil, &responseError{name: "sbus.Error.Errno", message: "domain is not configured"}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("resolve InfoPipe domain by name: %w", err)
+		}
+		return []any{domainPath(domain)}, nil
+	})
+}
+
+func (s *Service) findAccount(ctx context.Context, kind, method string, body []any) ([]any, error) {
+	if method == "FindByName" {
+		if err := signature(body, "s"); err != nil {
+			return nil, err
+		}
+		name, ok := body[0].(string)
+		if !ok || !validName(name) {
+			return nil, dbusError("InvalidArgs", "invalid InfoPipe account name")
+		}
+		return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
+			return findAccountByName(ctx, service, kind, name)
+		})
+	}
+	if err := signature(body, "u"); err != nil {
+		return nil, err
+	}
+	id, ok := body[0].(uint32)
+	if !ok {
+		return nil, dbusError("InvalidArgs", "invalid InfoPipe account ID")
+	}
+	return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
+		return findAccountByID(ctx, service, kind, id)
+	})
+}
+
+func findAccountByName(ctx context.Context, service *identityquery.Service, kind, name string) ([]any, error) {
+	if kind == "Users" {
+		u, err := service.UserByName(ctx, name)
+		if err != nil {
+			return nil, fmt.Errorf("find InfoPipe user by name: %w", err)
+		}
+		return []any{userPath(u.Domain, u.UID)}, nil
+	}
+	g, err := service.GroupIdentityByName(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("find InfoPipe group by name: %w", err)
+	}
+	return []any{groupPath(g.Domain, g.GID)}, nil
+}
+
+func findAccountByID(ctx context.Context, service *identityquery.Service, kind string, id uint32) ([]any, error) {
+	if kind == "Users" {
+		u, err := service.UserByUID(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("find InfoPipe user by UID: %w", err)
+		}
+		return []any{userPath(u.Domain, u.UID)}, nil
+	}
+	g, err := service.GroupIdentityByGID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("find InfoPipe group by GID: %w", err)
+	}
+	return []any{groupPath(g.Domain, g.GID)}, nil
 }
 
 func (s *Service) propertyCall(ctx context.Context, obj object, method string, body []any) ([]any, error) {

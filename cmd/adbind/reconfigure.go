@@ -103,6 +103,53 @@ func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions,
 	return generationFactory(template, options, infrastructure, owner, logDuration, logStats, statsInterval, "", nil)
 }
 
+func resolveReloadLDAPController(ctx context.Context, host string) (dcrouter.DC, error) {
+	var addresses []string
+	if address, err := netip.ParseAddr(host); err == nil {
+		addresses = []string{address.String()}
+	} else {
+		addresses, err = dns.GetResolver().LookupHost(ctx, host)
+		if err != nil {
+			return dcrouter.DC{}, fmt.Errorf("resolve reload LDAP host: %w", err)
+		}
+	}
+	controller := dcrouter.DC{FQDN: host}
+	for _, raw := range addresses {
+		if address, err := netip.ParseAddr(raw); err == nil && len(controller.IPs) < 2 {
+			controller.IPs = append(controller.IPs, address)
+		}
+	}
+	if len(controller.IPs) == 0 {
+		return dcrouter.DC{}, errors.New("no bootstrap-resolved LDAP addresses")
+	}
+	return controller, nil
+}
+
+func applyReloadHostPlan(ctx context.Context, owner *hostconfig.Manager, plan []hostconfig.Change, reloadSSH bool) error {
+	if len(plan) == 0 {
+		return nil
+	}
+	validate := func() error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("validate reload host configuration: %w", err)
+		}
+		if reloadSSH {
+			return hostconfig.ValidateAndReloadSSH(ctx)
+		}
+		return nil
+	}
+	if err := owner.ApplyValidated(plan, validate); err != nil {
+		applyErr := fmt.Errorf("apply reload host configuration: %w", err)
+		if reloadSSH {
+			recoveryCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return errors.Join(applyErr, hostconfig.ValidateAndReloadSSH(recoveryCtx))
+		}
+		return applyErr
+	}
+	return nil
+}
+
 func generationFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool)) reconfigure.Prepare {
 	return func(ctx context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
 		generationOptions := options
@@ -156,25 +203,9 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			if ldapConfig.Server == "" {
 				ldapConfig.Server = "ldap://" + net.JoinHostPort(cfg.Domain.DNSDomain, "389")
 			}
-			host := ldaputil.ExtractHostFromURL(ldapConfig.Server)
-			var addresses []string
-			if address, err := netip.ParseAddr(host); err == nil {
-				addresses = []string{address.String()}
-			} else {
-				var err error
-				addresses, err = dns.GetResolver().LookupHost(ctx, host)
-				if err != nil {
-					return reconfigure.Candidate{}, fmt.Errorf("resolve reload LDAP host: %w", err)
-				}
-			}
-			controller := dcrouter.DC{FQDN: host}
-			for _, raw := range addresses {
-				if address, err := netip.ParseAddr(raw); err == nil && len(controller.IPs) < 2 {
-					controller.IPs = append(controller.IPs, address)
-				}
-			}
-			if len(controller.IPs) == 0 {
-				return reconfigure.Candidate{}, errors.New("no bootstrap-resolved LDAP addresses")
+			controller, err := resolveReloadLDAPController(ctx, ldaputil.ExtractHostFromURL(ldapConfig.Server))
+			if err != nil {
+				return reconfigure.Candidate{}, err
 			}
 			ldapConfig.Dialer = domain.LDAPDialer(controller)
 			selected = controller
@@ -383,25 +414,8 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			if err != nil {
 				return err
 			}
-			if len(plan) > 0 {
-				validate := func() error {
-					if err := ctx.Err(); err != nil {
-						return fmt.Errorf("validate reload host configuration: %w", err)
-					}
-					if cfg.HostIntegration.SSH {
-						return hostconfig.ValidateAndReloadSSH(ctx)
-					}
-					return nil
-				}
-				if err := owner.ApplyValidated(plan, validate); err != nil {
-					applyErr := fmt.Errorf("apply reload host configuration: %w", err)
-					if cfg.HostIntegration.SSH {
-						recoveryCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						defer cancel()
-						return errors.Join(applyErr, hostconfig.ValidateAndReloadSSH(recoveryCtx))
-					}
-					return applyErr
-				}
+			if err := applyReloadHostPlan(ctx, owner, plan, cfg.HostIntegration.SSH); err != nil {
+				return err
 			}
 			if handler != nil {
 				handler.SetLogCallStats(logStats, statsInterval)

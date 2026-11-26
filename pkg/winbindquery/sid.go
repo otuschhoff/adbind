@@ -276,73 +276,109 @@ func nativeSIDBatch(ctx context.Context, service *identityquery.Service, command
 	if command == "LOOKUPSIDS" || command == "LOOKUPRIDS" {
 		return lookupBatch(ctx, service, command, request, lines)
 	}
-	var results []string
-	switch command {
-	case "XIDS_TO_SIDS":
-		ids := make([]identityquery.UnixID, len(lines))
-		for i, token := range lines {
-			if len(token) < 2 || token[0] != 'U' && token[0] != 'G' {
-				return nil, nil, queryError(identityquery.InvalidRequest, "invalid typed native Unix ID")
-			}
-			value, numberErr := nativeNumber(token[1:])
-			if numberErr != nil {
-				return nil, nil, numberErr
-			}
-			kind := identityquery.User
-			if token[0] == 'G' {
-				kind = identityquery.Group
-			}
-			ids[i] = identityquery.UnixID{Value: value, Kind: kind}
-		}
-		results, err = service.UnixIDsToSIDs(ctx, ids)
-		if err != nil {
-			return nil, nil, fmt.Errorf("map Unix IDs to SIDs: %w", err)
-		}
-	case "SIDS_TO_XIDS":
-		ids, err := service.SIDsToUnixIDs(ctx, lines)
-		if err != nil {
-			return nil, nil, fmt.Errorf("map SIDs to Unix IDs: %w", err)
-		}
-		results = make([]string, len(ids))
-		for i, id := range ids {
-			if id.Kind == 0 {
-				continue
-			}
-			prefix := "U"
-			if id.Kind == identityquery.Group {
-				prefix = "G"
-			}
-			results[i] = prefix + strconv.FormatUint(uint64(id.Value), 10)
-		}
-	default:
-		return nil, nil, queryError(identityquery.Unsupported, "unsupported native SID batch")
+	results, err := mapNativeSIDBatch(ctx, service, command, lines)
+	if err != nil {
+		return nil, nil, err
 	}
 	if len(results) != len(lines) {
 		return nil, nil, queryError(identityquery.Unavailable, "inconsistent native SID batch result count")
 	}
+	extra, err := encodeNativeSIDBatch(ctx, service, command, request.Domain, lines, results)
+	return nil, extra, err
+}
+
+func encodeNativeSIDBatch(
+	ctx context.Context,
+	service *identityquery.Service,
+	command string,
+	domain string,
+	lines []string,
+	results []string,
+) ([]byte, error) {
 	var builder strings.Builder
 	for i, result := range results {
-		if result != "" && request.Domain != "" {
+		if result != "" && domain != "" {
 			sid := result
 			if command == "SIDS_TO_XIDS" {
 				sid = lines[i]
 			}
-			account, err := service.LookupSID(ctx, sid)
-			if err != nil {
-				return nil, nil, fmt.Errorf("resolve batch account domain: %w", err)
-			}
-			if err := checkDomain(ctx, service, request.Domain, account.Domain); err != nil {
-				return nil, nil, err
+			if err := checkNativeSIDBatchDomain(ctx, service, domain, sid); err != nil {
+				return nil, err
 			}
 		}
 		if command == "XIDS_TO_SIDS" && result == "" {
 			result = "-"
 		}
 		if err := appendNativeLine(&builder, result); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
-	return nil, append([]byte(builder.String()), 0), nil
+	return append([]byte(builder.String()), 0), nil
+}
+
+func mapNativeSIDBatch(ctx context.Context, service *identityquery.Service, command string, lines []string) ([]string, error) {
+	switch command {
+	case "XIDS_TO_SIDS":
+		ids, err := parseNativeUnixIDs(lines)
+		if err != nil {
+			return nil, err
+		}
+		results, err := service.UnixIDsToSIDs(ctx, ids)
+		if err != nil {
+			return nil, fmt.Errorf("map Unix IDs to SIDs: %w", err)
+		}
+		return results, nil
+	case "SIDS_TO_XIDS":
+		ids, err := service.SIDsToUnixIDs(ctx, lines)
+		if err != nil {
+			return nil, fmt.Errorf("map SIDs to Unix IDs: %w", err)
+		}
+		return formatNativeUnixIDs(ids), nil
+	default:
+		return nil, queryError(identityquery.Unsupported, "unsupported native SID batch")
+	}
+}
+
+func parseNativeUnixIDs(lines []string) ([]identityquery.UnixID, error) {
+	ids := make([]identityquery.UnixID, len(lines))
+	for i, token := range lines {
+		if len(token) < 2 || token[0] != 'U' && token[0] != 'G' {
+			return nil, queryError(identityquery.InvalidRequest, "invalid typed native Unix ID")
+		}
+		value, err := nativeNumber(token[1:])
+		if err != nil {
+			return nil, err
+		}
+		kind := identityquery.User
+		if token[0] == 'G' {
+			kind = identityquery.Group
+		}
+		ids[i] = identityquery.UnixID{Value: value, Kind: kind}
+	}
+	return ids, nil
+}
+
+func formatNativeUnixIDs(ids []identityquery.UnixID) []string {
+	results := make([]string, len(ids))
+	for i, id := range ids {
+		if id.Kind == 0 {
+			continue
+		}
+		prefix := "U"
+		if id.Kind == identityquery.Group {
+			prefix = "G"
+		}
+		results[i] = prefix + strconv.FormatUint(uint64(id.Value), 10)
+	}
+	return results
+}
+
+func checkNativeSIDBatchDomain(ctx context.Context, service *identityquery.Service, domain, sid string) error {
+	account, err := service.LookupSID(ctx, sid)
+	if err != nil {
+		return fmt.Errorf("resolve batch account domain: %w", err)
+	}
+	return checkDomain(ctx, service, domain, account.Domain)
 }
 
 func lookupBatch(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest, lines []string) ([]byte, []byte, error) {
@@ -351,40 +387,15 @@ func lookupBatch(ctx context.Context, service *identityquery.Service, command st
 	var rows strings.Builder
 	var ridDomain identityquery.DomainInfo
 	if command == "LOOKUPRIDS" {
-		sid, err := requestSID(request)
+		var err error
+		ridDomain, err = nativeRIDLookupDomain(ctx, service, request)
 		if err != nil {
-			return nil, nil, err
-		}
-		ridDomain, err = service.DomainBySID(ctx, sid)
-		if err != nil {
-			return nil, nil, fmt.Errorf("resolve RID lookup domain: %w", err)
-		}
-		if err := checkDomain(ctx, service, request.Domain, ridDomain.DNSName); err != nil {
 			return nil, nil, err
 		}
 	}
 	for _, token := range lines {
-		sid := token
-		if command == "LOOKUPRIDS" {
-			rid, err := nativeNumber(token)
-			if err != nil {
-				return nil, nil, err
-			}
-			sid = ridDomain.SID + "-" + strconv.FormatUint(uint64(rid), 10)
-		}
-		canonical, err := ldapattr.CanonicalSID(sid)
+		row, info, err := nativeSIDLookupRow(ctx, service, request.Domain, command, token, ridDomain.SID)
 		if err != nil {
-			return nil, nil, &identityquery.Error{Code: identityquery.InvalidRequest, Cause: err}
-		}
-		name, kind, info, err := resolveNativeSID(ctx, service, canonical)
-		if identityquery.CodeOf(err) == identityquery.NotFound {
-			name, kind = "", sidTypeUnknown
-			info, err = service.DomainBySID(ctx, canonical[:strings.LastIndexByte(canonical, '-')])
-		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("resolve SID batch entry: %w", err)
-		}
-		if err := checkDomain(ctx, service, request.Domain, info.DNSName); err != nil {
 			return nil, nil, err
 		}
 		index, exists := domainIndexes[info.SID]
@@ -393,7 +404,6 @@ func lookupBatch(ctx context.Context, service *identityquery.Service, command st
 			domainIndexes[info.SID] = index
 			domains = append(domains, info)
 		}
-		row := strconv.FormatUint(uint64(kind), 10) + " " + name
 		if command == "LOOKUPSIDS" {
 			row = strconv.Itoa(index) + " " + row
 		}
@@ -408,21 +418,72 @@ func lookupBatch(ctx context.Context, service *identityquery.Service, command st
 		}
 		return data, append([]byte(rows.String()), 0), nil
 	}
+	extra, err := encodeNativeSIDLookup(domains, len(lines), &rows)
+	return nil, extra, err
+}
+
+func nativeRIDLookupDomain(ctx context.Context, service *identityquery.Service, request *protocol.NativeWinbindRequest) (identityquery.DomainInfo, error) {
+	sid, err := requestSID(request)
+	if err != nil {
+		return identityquery.DomainInfo{}, err
+	}
+	info, err := service.DomainBySID(ctx, sid)
+	if err != nil {
+		return identityquery.DomainInfo{}, fmt.Errorf("resolve RID lookup domain: %w", err)
+	}
+	if err := checkDomain(ctx, service, request.Domain, info.DNSName); err != nil {
+		return identityquery.DomainInfo{}, err
+	}
+	return info, nil
+}
+
+func nativeSIDLookupRow(
+	ctx context.Context,
+	service *identityquery.Service,
+	domain, command, token, ridDomainSID string,
+) (string, identityquery.DomainInfo, error) {
+	sid := token
+	if command == "LOOKUPRIDS" {
+		rid, err := nativeNumber(token)
+		if err != nil {
+			return "", identityquery.DomainInfo{}, err
+		}
+		sid = ridDomainSID + "-" + strconv.FormatUint(uint64(rid), 10)
+	}
+	canonical, err := ldapattr.CanonicalSID(sid)
+	if err != nil {
+		return "", identityquery.DomainInfo{}, &identityquery.Error{Code: identityquery.InvalidRequest, Cause: err}
+	}
+	name, kind, info, err := resolveNativeSID(ctx, service, canonical)
+	if identityquery.CodeOf(err) == identityquery.NotFound {
+		name, kind = "", sidTypeUnknown
+		info, err = service.DomainBySID(ctx, canonical[:strings.LastIndexByte(canonical, '-')])
+	}
+	if err != nil {
+		return "", identityquery.DomainInfo{}, fmt.Errorf("resolve SID batch entry: %w", err)
+	}
+	if err := checkDomain(ctx, service, domain, info.DNSName); err != nil {
+		return "", identityquery.DomainInfo{}, err
+	}
+	return strconv.FormatUint(uint64(kind), 10) + " " + name, info, nil
+}
+
+func encodeNativeSIDLookup(domains []identityquery.DomainInfo, count int, rows *strings.Builder) ([]byte, error) {
 	var builder strings.Builder
 	if err := appendNativeLine(&builder, strconv.Itoa(len(domains))); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, info := range domains {
 		if err := appendNativeLine(&builder, info.SID+" "+info.NetbiosName); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
-	if err := appendNativeLine(&builder, strconv.Itoa(len(lines))); err != nil {
-		return nil, nil, err
+	if err := appendNativeLine(&builder, strconv.Itoa(count)); err != nil {
+		return nil, err
 	}
 	if builder.Len()+rows.Len()+1 > protocol.NativeWinbindMaxExtra {
-		return nil, nil, queryError(identityquery.TooLarge, "native SID lookup batch exceeds profile limit")
+		return nil, queryError(identityquery.TooLarge, "native SID lookup batch exceeds profile limit")
 	}
 	builder.WriteString(rows.String())
-	return nil, append([]byte(builder.String()), 0), nil
+	return append([]byte(builder.String()), 0), nil
 }

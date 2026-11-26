@@ -779,7 +779,17 @@ func TestIdentityAvailabilityEnvelope(t *testing.T) {
 	if err != nil || len(commit) != 20 || !filepath.IsAbs(path) {
 		t.Fatal("qualification requires exact source commit and absolute receipt path")
 	}
-	if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+	receiptDir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := receiptDir.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	receiptName := filepath.Base(path)
+	if _, statErr := receiptDir.Lstat(receiptName); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatal("receipt path must not already exist", statErr)
 	}
 	dirty := os.Getenv("ADBIND_IDENTITY_AVAILABILITY_DIRTY")
@@ -822,7 +832,7 @@ func TestIdentityAvailabilityEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	file, err := receiptDir.OpenFile(receiptName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}

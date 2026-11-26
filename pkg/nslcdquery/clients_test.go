@@ -236,7 +236,7 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 		args = append(args, "-race")
 	}
 	work := filepath.Join(results, "build")
-	if mkdirErr := os.MkdirAll(work, 0o755); mkdirErr != nil {
+	if mkdirErr := os.MkdirAll(work, 0o700); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
 	outputRoot, err := os.OpenRoot(results)

@@ -115,11 +115,15 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	go func() { done <- child.Wait() }()
 	finished := false
 	defer func() {
-		if !finished {
-			if processKillErr := child.Process.Kill(); processKillErr != nil {
-				t.Error(processKillErr)
-			}
-			<-done
+		if finished {
+			return
+		}
+		if processKillErr := child.Process.Kill(); processKillErr != nil {
+			t.Error(processKillErr)
+		}
+		var exitErr *exec.ExitError // A killed helper is expected to exit unsuccessfully.
+		if waitErr := <-done; waitErr != nil && !errors.As(waitErr, &exitErr) {
+			t.Errorf("wait for foreground helper during cleanup: %v", waitErr)
 		}
 	}()
 	deadline := time.Now().Add(10 * time.Second)

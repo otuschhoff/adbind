@@ -160,44 +160,56 @@ func (set *QueryEndpoints) planListeners(endpoints []QueryEndpoint, limits netut
 	}
 	names, paths, activationNames := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, endpoint := range endpoints {
-		access, err := endpoint.Access.ForEndpoint(endpoint.Kind)
-		if err != nil {
-			return fmt.Errorf("query endpoint %s access: %w", endpoint.Name, err)
+		if err := set.planListener(endpoint, limits, activated, names, paths, activationNames); err != nil {
+			return err
 		}
-		endpoint.Access = access
-		if endpoint.Name == "" || names[endpoint.Name] || paths[endpoint.Path] {
-			return errors.New("query endpoint name/path collision")
-		}
-		names[endpoint.Name], paths[endpoint.Path] = true, true
-		if validateUnixSocketPathErr := netutil.ValidateUnixSocketPath(endpoint.Path); validateUnixSocketPathErr != nil {
-			return fmt.Errorf("query endpoint %s: %w", endpoint.Name, validateUnixSocketPathErr)
-		}
-		if endpoint.Mode&^0o666 != 0 || endpoint.Mode&0o600 != 0o600 {
-			return fmt.Errorf("query endpoint %s requires a read/write socket mode", endpoint.Name)
-		}
-		effective, err := netutil.ChildLimits(limits, endpoint.Limits)
-		if err != nil {
-			return fmt.Errorf("resolve query endpoint %s limits: %w", endpoint.Name, err)
-		}
-		if endpoint.Adapter.Serve == nil || endpoint.Adapter.ConnectionBytes <= 0 ||
-			endpoint.Adapter.ConnectionBytes > effective.MaxBytes {
-			return fmt.Errorf("query endpoint %s has no adapter or insufficient working-set budget", endpoint.Name)
-		}
-		endpoint.Limits = effective
-		endpoint.Capabilities = append([]string(nil), endpoint.Capabilities...)
-		if endpoint.ActivationName != "" {
-			if activationNames[endpoint.ActivationName] || activated[endpoint.ActivationName] == nil {
-				return fmt.Errorf("query endpoint %s has duplicate or missing activation descriptor", endpoint.Name)
-			}
-			activationNames[endpoint.ActivationName] = true
-		}
-		set.listeners = append(set.listeners, &queryListener{endpoint: endpoint, work: netutil.NewWork(effective)})
 	}
 	for name := range activated {
 		if !activationNames[name] {
 			return fmt.Errorf("unmatched activation descriptor %q", name)
 		}
 	}
+	return nil
+}
+
+func (set *QueryEndpoints) planListener(
+	endpoint QueryEndpoint,
+	limits netutil.Limits,
+	activated map[string]net.Listener,
+	names, paths, activationNames map[string]bool,
+) error {
+	access, err := endpoint.Access.ForEndpoint(endpoint.Kind)
+	if err != nil {
+		return fmt.Errorf("query endpoint %s access: %w", endpoint.Name, err)
+	}
+	endpoint.Access = access
+	if endpoint.Name == "" || names[endpoint.Name] || paths[endpoint.Path] {
+		return errors.New("query endpoint name/path collision")
+	}
+	names[endpoint.Name], paths[endpoint.Path] = true, true
+	if validateUnixSocketPathErr := netutil.ValidateUnixSocketPath(endpoint.Path); validateUnixSocketPathErr != nil {
+		return fmt.Errorf("query endpoint %s: %w", endpoint.Name, validateUnixSocketPathErr)
+	}
+	if endpoint.Mode&^0o666 != 0 || endpoint.Mode&0o600 != 0o600 {
+		return fmt.Errorf("query endpoint %s requires a read/write socket mode", endpoint.Name)
+	}
+	effective, err := netutil.ChildLimits(limits, endpoint.Limits)
+	if err != nil {
+		return fmt.Errorf("resolve query endpoint %s limits: %w", endpoint.Name, err)
+	}
+	if endpoint.Adapter.Serve == nil || endpoint.Adapter.ConnectionBytes <= 0 ||
+		endpoint.Adapter.ConnectionBytes > effective.MaxBytes {
+		return fmt.Errorf("query endpoint %s has no adapter or insufficient working-set budget", endpoint.Name)
+	}
+	endpoint.Limits = effective
+	endpoint.Capabilities = append([]string(nil), endpoint.Capabilities...)
+	if endpoint.ActivationName != "" {
+		if activationNames[endpoint.ActivationName] || activated[endpoint.ActivationName] == nil {
+			return fmt.Errorf("query endpoint %s has duplicate or missing activation descriptor", endpoint.Name)
+		}
+		activationNames[endpoint.ActivationName] = true
+	}
+	set.listeners = append(set.listeners, &queryListener{endpoint: endpoint, work: netutil.NewWork(effective)})
 	return nil
 }
 
