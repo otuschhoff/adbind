@@ -37,9 +37,10 @@ func (defaultTopologyProvider) BeginKRBAttempt(domain, endpoint string) (func(er
 }
 
 func beginKRBAttempt(domain, endpoint string) (func(error), bool) {
-	providerMu.RLock()
-	provider := topologyProvider
-	providerMu.RUnlock()
+	registry := &processDefaults.providers
+	registry.mu.RLock()
+	provider := registry.topology
+	registry.mu.RUnlock()
 	if health, ok := provider.(interface {
 		BeginKRBAttempt(string, string) (func(error), bool)
 	}); ok {
@@ -68,40 +69,41 @@ func (defaultDiscoveryProvider) EnsureDomainDiscovered(domain string) error {
 	return nil
 }
 
-var (
-	providerMu           sync.RWMutex
-	topologyProvider     TopologyProvider  = defaultTopologyProvider{}
-	discoveryProviderRef DiscoveryProvider = defaultDiscoveryProvider{}
-)
+type providerRegistry struct {
+	mu        sync.RWMutex
+	topology  TopologyProvider
+	discovery DiscoveryProvider
+}
 
 // SetTopologyProvider overrides the topology provider used by krb5 package.
 // Passing nil resets to the default dcrouter-backed provider.
 func SetTopologyProvider(p TopologyProvider) {
-	providerMu.Lock()
-	defer providerMu.Unlock()
+	registry := &processDefaults.providers
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
 	if p == nil {
-		topologyProvider = defaultTopologyProvider{}
-		return
+		p = defaultTopologyProvider{}
 	}
-	topologyProvider = p
+	registry.topology = p
 }
 
 // SetDiscoveryProvider overrides the discovery provider used by krb5 package.
 // Passing nil resets to the default domain/discovery-backed provider.
 func SetDiscoveryProvider(p DiscoveryProvider) {
-	providerMu.Lock()
-	defer providerMu.Unlock()
+	registry := &processDefaults.providers
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
 	if p == nil {
-		discoveryProviderRef = defaultDiscoveryProvider{}
-		return
+		p = defaultDiscoveryProvider{}
 	}
-	discoveryProviderRef = p
+	registry.discovery = p
 }
 
 func krbServersForDomain(domain string) []string {
-	providerMu.RLock()
-	p := topologyProvider
-	providerMu.RUnlock()
+	registry := &processDefaults.providers
+	registry.mu.RLock()
+	p := registry.topology
+	registry.mu.RUnlock()
 	if p == nil {
 		return nil
 	}
@@ -109,24 +111,12 @@ func krbServersForDomain(domain string) []string {
 }
 
 func knownDomains() []string {
-	providerMu.RLock()
-	p := topologyProvider
-	providerMu.RUnlock()
+	registry := &processDefaults.providers
+	registry.mu.RLock()
+	p := registry.topology
+	registry.mu.RUnlock()
 	if p == nil {
 		return nil
 	}
 	return p.KnownDomains()
-}
-
-func ensureDiscovered(domain string) error {
-	providerMu.RLock()
-	p := discoveryProviderRef
-	providerMu.RUnlock()
-	if p == nil {
-		return nil
-	}
-	if err := p.EnsureDomainDiscovered(domain); err != nil {
-		return fmt.Errorf("ensure Kerberos domain discovery: %w", err)
-	}
-	return nil
 }

@@ -142,7 +142,8 @@ func deploymentRequiredChecks(id string) []string {
 
 func deploymentReadJSON(t testing.TB, path string, value any) {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	root := openLinuxFixtureRoot(t, filepath.Dir(path))
+	data, err := root.ReadFile(filepath.Base(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,8 @@ func deploymentReadJSON(t testing.TB, path string, value any) {
 
 func deploymentHash(t testing.TB, path string, expected string, class int) string {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	root := openLinuxFixtureRoot(t, filepath.Dir(path))
+	data, err := root.ReadFile(filepath.Base(path))
 	if err != nil {
 		t.Fatal(err)
 	}

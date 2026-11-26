@@ -18,10 +18,24 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func openAutomountFixture(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return root
+}
+
 func publisherFixture(t *testing.T, native bool) (*Publisher, publisherPaths, PublisherDependencies) {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.Chmod(root, 0o700); err != nil {
+	if err := openAutomountFixture(t, root).Chmod(".", 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{"/etc/systemd/system", "/proc/self", "/srv"} {
@@ -314,7 +328,8 @@ func TestPublisherUnownedIdenticalFileAndGuardRechecks(t *testing.T) {
 	if applyErr := tx.Apply(t.Context()); applyErr == nil {
 		t.Fatal("identical unowned file adopted after staging")
 	}
-	body, err := os.ReadFile(file)
+	units := openAutomountFixture(t, p.physical(p.paths.units))
+	body, err := units.ReadFile(g.Files[0].Name)
 	if err != nil || !bytes.Equal(body, g.Files[0].Data) {
 		t.Fatal("external file was overwritten or deleted", err)
 	}
@@ -346,20 +361,21 @@ func TestPublisherPrivateManifestValidation(t *testing.T) {
 	for _, kind := range []string{"missing", "corrupt", "unknown", "duplicate", "checksum", "permissions", "symlink", "journal-corrupt"} {
 		t.Run(kind, func(t *testing.T) {
 			p, paths, deps := publisherFixture(t, false)
-			file := p.physical(paths.state) + "/manifest.json"
-			body, err := os.ReadFile(file)
+			state := openAutomountFixture(t, p.physical(paths.state))
+			const manifest = "manifest.json"
+			body, err := state.ReadFile(manifest)
 			if err != nil {
 				t.Fatal(err)
 			}
 			switch kind {
 			case "missing":
-				err = os.Remove(file)
+				err = state.Remove(manifest)
 			case "corrupt":
-				err = os.WriteFile(file, []byte("{"), 0o600)
+				err = state.WriteFile(manifest, []byte("{"), 0o600)
 			case "unknown":
-				err = os.WriteFile(file, append([]byte(`{"Unknown":1,`), body[1:]...), 0o600)
+				err = state.WriteFile(manifest, append([]byte(`{"Unknown":1,`), body[1:]...), 0o600)
 			case "duplicate":
-				err = os.WriteFile(file, []byte(`{"Manifest":{},"Manifest":{},"Checksum":[]}`), 0o600)
+				err = state.WriteFile(manifest, []byte(`{"Manifest":{},"Manifest":{},"Checksum":[]}`), 0o600)
 			case "checksum":
 				var doc manifestDocument
 				if unmarshalErr := json.Unmarshal(body, &doc); unmarshalErr != nil {
@@ -367,15 +383,15 @@ func TestPublisherPrivateManifestValidation(t *testing.T) {
 				}
 				doc.Checksum = sha256.Sum256([]byte("wrong"))
 				body, _ = json.Marshal(doc)
-				err = os.WriteFile(file, body, 0o600)
+				err = state.WriteFile(manifest, body, 0o600)
 			case "permissions":
-				err = os.Chmod(file, 0o644)
+				err = state.Chmod(manifest, 0o644)
 			case "symlink":
-				if err = os.Remove(file); err == nil {
-					err = os.Symlink("/dev/null", file)
+				if err = state.Remove(manifest); err == nil {
+					err = state.Symlink("/dev/null", manifest)
 				}
 			case "journal-corrupt":
-				err = os.WriteFile(p.physical(paths.state)+"/pending.json", []byte("invalid"), 0o600)
+				err = state.WriteFile("pending.json", []byte("invalid"), 0o600)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -433,10 +449,11 @@ func TestPublisherPreflightMountsFstabAndTargets(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "target-writable":
-				if err := os.Mkdir(p.paths.root+"/srv/team", 0o777); err != nil {
+				fixture := openAutomountFixture(t, p.paths.root)
+				if err := fixture.Mkdir("srv/team", 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Chmod(p.paths.root+"/srv/team", 0o777); err != nil {
+				if err := fixture.Chmod("srv/team", 0o777); err != nil {
 					t.Fatal(err)
 				}
 			case "empty-inventory":

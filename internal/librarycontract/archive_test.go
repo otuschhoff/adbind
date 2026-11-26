@@ -360,7 +360,7 @@ func archiveCombinedRuntime(t *testing.T, proxy archiveProxy, directory string) 
 	digest := sha256.Sum256(key)
 	clear(key)
 	readonly := t.TempDir()
-	if chmodErr := os.Chmod(readonly, 0o500); chmodErr != nil {
+	if chmodErr := openFixtureRoot(t, readonly).Chmod(".", 0o500); chmodErr != nil {
 		t.Fatal(chmodErr)
 	}
 	run := func(binary string, args ...string) ([]byte, []byte, error) {

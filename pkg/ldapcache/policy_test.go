@@ -63,8 +63,8 @@ func TestPolicyDefaultsAndBoundaries(t *testing.T) {
 }
 
 func TestPolicyPublicationAndQueryCacheShareNormalization(t *testing.T) {
-	prior := cachePolicy.Swap(nil)
-	t.Cleanup(func() { cachePolicy.Store(prior) })
+	prior := cacheConfiguration.policy.Swap(nil)
+	t.Cleanup(func() { cacheConfiguration.policy.Store(prior) })
 	if CurrentPolicy() != DefaultPolicy() {
 		t.Fatal("unconfigured current policy differs from defaults")
 	}

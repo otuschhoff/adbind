@@ -297,10 +297,14 @@ func TestStockSSSDAutofsContainer(t *testing.T) {
 	}
 	verifyAutofsDigest(t, "/autofs-module.so", client)
 	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes", "/work"} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(dir, 0o755); err != nil {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(root.Chmod(".", 0o755), root.Close()); err != nil {
 			t.Fatal(err)
 		}
 	}

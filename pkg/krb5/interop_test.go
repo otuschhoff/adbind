@@ -319,25 +319,44 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	}
 	t.Log("native client/renewal-worker teardown: PASS")
 	t.Log("cache expiry/reacquisition: PASS; actual AD ticket-lifetime expiry remains a separate lab gate")
-	if executable, err := exec.LookPath("kinit"); err == nil {
-		private := filepath.Join(t.TempDir(), "private")
-		if err := os.Mkdir(private, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		configPath := filepath.Join(private, "krb5.conf")
-		configText := fmt.Sprintf("[libdefaults]\n default_realm = %s\n dns_lookup_kdc = false\n[realms]\n %s = {\n kdc = %s\n }\n", strings.ToUpper(domain), strings.ToUpper(domain), hosts[0])
-		if err := os.WriteFile(configPath, []byte(configText), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		command := exec.CommandContext(ctx, executable, "-k", "-t", path, principal)
-		command.Env = append(os.Environ(), "KRB5_CONFIG="+configPath, "KRB5CCNAME=FILE:"+filepath.Join(private, "ccache"), "KRB5_TRACE=/dev/null")
-		if err := command.Run(); err != nil {
-			t.Error("MIT keytab AS baseline failed; output suppressed")
-		} else {
-			t.Log("MIT keytab AS baseline: PASS; isolated private credential cache")
-		}
-	} else {
-		t.Log("MIT baseline: kinit unavailable; qualification pending")
-	}
+	checkMITKeytabBaseline(ctx, t, domain, hosts[0], path, principal)
 	t.Log("SPN mutations, live password/keytab rotation, wrong-password parity and Samba parity: NOT RUN (read-only authorization)")
+}
+
+func checkMITKeytabBaseline(ctx context.Context, t *testing.T, domain, host, path, principal string) {
+	t.Helper()
+	executable, lookupErr := exec.LookPath("kinit")
+	if lookupErr != nil {
+		t.Log("MIT baseline: kinit unavailable; qualification pending")
+		return
+	}
+	private := filepath.Join(t.TempDir(), "private")
+	if err := os.Mkdir(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	realm := strings.ToUpper(domain)
+	configText := fmt.Sprintf("[libdefaults]\n default_realm = %s\n dns_lookup_kdc = false\n[realms]\n %s = {\n kdc = %s\n }\n", realm, realm, host)
+	if err := root.WriteFile("krb5.conf", []byte(configText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.CommandContext(ctx, executable, "-k", "-t", path, principal)
+	command.Env = append(os.Environ(),
+		"KRB5_CONFIG="+filepath.Join(private, "krb5.conf"),
+		"KRB5CCNAME=FILE:"+filepath.Join(private, "ccache"),
+		"KRB5_TRACE=/dev/null",
+	)
+	if err := command.Run(); err != nil {
+		t.Error("MIT keytab AS baseline failed; output suppressed")
+		return
+	}
+	t.Log("MIT keytab AS baseline: PASS; isolated private credential cache")
 }

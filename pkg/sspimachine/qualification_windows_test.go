@@ -390,14 +390,6 @@ func waitForQualificationServiceDeletion(t *testing.T, manager *mgr.Mgr, name st
 	}
 }
 
-func qualificationStatus(service *mgr.Service) (windows.SERVICE_STATUS_PROCESS, error) {
-	var status windows.SERVICE_STATUS_PROCESS
-	var needed uint32
-	err := windows.QueryServiceStatusEx(service.Handle, windows.SC_STATUS_PROCESS_INFO,
-		(*byte)(unsafe.Pointer(&status)), uint32(unsafe.Sizeof(status)), &needed)
-	return status, err
-}
-
 func qualificationProcess(pid uint32, image, sid string) (_ windows.Handle, err error) {
 	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
 	if err != nil {
@@ -519,8 +511,16 @@ func TestW19NativeMachineQualification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.Open(executable)
+	sourceDir, err := os.OpenRoot(filepath.Dir(executable))
 	if err != nil {
+		t.Fatal(err)
+	}
+	source, openErr := sourceDir.Open(filepath.Base(executable))
+	err = errors.Join(openErr, sourceDir.Close())
+	if err != nil {
+		if source != nil {
+			err = errors.Join(err, source.Close())
+		}
 		t.Fatal(err)
 	}
 	target, err := dir.OpenExecutable("qualification.test.exe", true)
@@ -578,12 +578,12 @@ func TestW19NativeMachineQualification(t *testing.T) {
 		deadline := time.Now().Add(10 * time.Second)
 		stopped := false
 		for time.Now().Before(deadline) {
-			status, statusErr := qualificationStatus(service)
+			status, statusErr := service.Query()
 			if statusErr != nil {
 				t.Error("cleanup SCM query", name, statusErr)
 				break
 			}
-			if process == 0 && status.ProcessId != 0 && status.CurrentState != uint32(svc.Stopped) {
+			if process == 0 && status.ProcessId != 0 && status.State != svc.Stopped {
 				var processErr error
 				process, processErr = qualificationProcess(status.ProcessId, image, sid)
 				if processErr != nil {
@@ -591,11 +591,11 @@ func TestW19NativeMachineQualification(t *testing.T) {
 					break
 				}
 			}
-			if status.CurrentState == uint32(svc.Stopped) {
+			if status.State == svc.Stopped {
 				stopped = true
 				break
 			}
-			if status.CurrentState == uint32(svc.Running) {
+			if status.State == svc.Running {
 				if _, stopErr := service.Control(svc.Stop); stopErr != nil {
 					t.Error("cleanup SCM stop", name, stopErr)
 					break
@@ -613,8 +613,8 @@ func TestW19NativeMachineQualification(t *testing.T) {
 			}
 		}
 		if !stopped {
-			status, statusAfterStopErr := qualificationStatus(service)
-			stopped = statusAfterStopErr == nil && status.CurrentState == uint32(svc.Stopped)
+			status, statusAfterStopErr := service.Query()
+			stopped = statusAfterStopErr == nil && status.State == svc.Stopped
 		}
 		if stopped {
 			if deleteServiceErr := service.Delete(); deleteServiceErr != nil {
@@ -654,20 +654,20 @@ func TestW19NativeMachineQualification(t *testing.T) {
 		t.Fatal(startServiceErr)
 	}
 	deadline := time.Now().Add(150 * time.Second)
-	var finalStatus windows.SERVICE_STATUS_PROCESS
+	var finalStatus svc.Status
 	for {
-		status, startStatusErr := qualificationStatus(service)
+		status, startStatusErr := service.Query()
 		if startStatusErr != nil {
 			t.Fatal(startStatusErr)
 		}
-		if status.ProcessId != 0 && process == 0 && status.CurrentState != uint32(svc.Stopped) {
+		if status.ProcessId != 0 && process == 0 && status.State != svc.Stopped {
 			var processErr error
 			process, processErr = qualificationProcess(status.ProcessId, image, sid)
 			if processErr != nil {
 				t.Fatal(processErr)
 			}
 		}
-		if status.CurrentState == uint32(svc.Stopped) {
+		if status.State == svc.Stopped {
 			finalStatus = status
 			if status.Win32ExitCode != 0 || status.ServiceSpecificExitCode != 0 {
 				t.Log("native service returned failure", status.Win32ExitCode, status.ServiceSpecificExitCode)

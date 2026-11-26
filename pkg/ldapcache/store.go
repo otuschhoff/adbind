@@ -40,7 +40,10 @@ type Policy struct {
 	MaxEntries, MaxBytes, MaxRecordBytes int
 }
 
-var cachePolicy atomic.Pointer[Policy]
+var cacheConfiguration struct {
+	policy   atomic.Pointer[Policy]
+	revision atomic.Uint64
+}
 
 // DefaultPolicy returns the built-in limits, independent of process configuration.
 func DefaultPolicy() Policy {
@@ -52,7 +55,7 @@ func DefaultPolicy() Policy {
 // CurrentPolicy returns the active persistent-cache policy, or DefaultPolicy
 // if no policy has been configured.
 func CurrentPolicy() Policy {
-	if policy := cachePolicy.Load(); policy != nil {
+	if policy := cacheConfiguration.policy.Load(); policy != nil {
 		return *policy
 	}
 	return DefaultPolicy()
@@ -65,7 +68,7 @@ func ConfigurePolicy(policy Policy) error {
 	if err != nil {
 		return err
 	}
-	cachePolicy.Store(&policy)
+	cacheConfiguration.policy.Store(&policy)
 	InvalidateQueries()
 	return nil
 }

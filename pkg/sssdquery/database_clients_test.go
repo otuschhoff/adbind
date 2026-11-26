@@ -308,7 +308,17 @@ func TestStockSSSDDatabaseContainer(t *testing.T) {
 	}()
 	run := func(t *testing.T, uid uint32, mode string) {
 		t.Helper()
-		proc := exec.CommandContext(ctx, "/work/database-client", mode)
+		var proc *exec.Cmd
+		switch mode {
+		case "full":
+			proc = exec.CommandContext(ctx, "/work/database-client", "full")
+		case "empty":
+			proc = exec.CommandContext(ctx, "/work/database-client", "empty")
+		case "failure":
+			proc = exec.CommandContext(ctx, "/work/database-client", "failure")
+		default:
+			t.Fatalf("unknown database oracle mode %q", mode)
+		}
 		proc.Env = append(os.Environ(), "SSS_NSS_USE_MEMCACHE=NO")
 		if uid != 0 {
 			proc.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}

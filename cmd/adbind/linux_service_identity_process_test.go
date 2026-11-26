@@ -68,7 +68,8 @@ func TestNativeRootLinuxPrivateServiceIdentity(t *testing.T) {
 		t.Fatal(writeFileErr)
 	}
 	executable := filepath.Join(root, "adbind")
-	image, err := os.ReadFile(binary)
+	buildRoot := openLinuxFixtureRoot(t, filepath.Dir(binary))
+	image, err := buildRoot.ReadFile(filepath.Base(binary))
 	if err != nil {
 		t.Fatal(err)
 	}

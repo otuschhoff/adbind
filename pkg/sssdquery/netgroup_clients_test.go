@@ -258,7 +258,15 @@ func TestStockSSSDNetgroupContainer(t *testing.T) {
 	}()
 	run := func(t *testing.T, uid uint32, mode string) {
 		t.Helper()
-		proc := exec.CommandContext(ctx, "/work/netgroup-client", mode)
+		var proc *exec.Cmd
+		switch mode {
+		case "full":
+			proc = exec.CommandContext(ctx, "/work/netgroup-client", "full")
+		case "failure":
+			proc = exec.CommandContext(ctx, "/work/netgroup-client", "failure")
+		default:
+			t.Fatalf("unknown netgroup oracle mode %q", mode)
+		}
 		proc.Env = append(os.Environ(), "SSS_NSS_USE_MEMCACHE=NO")
 		if uid != 0 {
 			proc.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}

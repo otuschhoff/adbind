@@ -43,15 +43,15 @@ func TestReplayRejectsInvalidResponseLength(t *testing.T) {
 	}
 }
 
-func replayFrame(size int) []byte {
+func replayFrame(size uint32) []byte {
 	body := make([]byte, size)
-	binary.LittleEndian.PutUint32(body, uint32(size))
+	binary.LittleEndian.PutUint32(body, size)
 	binary.LittleEndian.PutUint32(body[4:], 2)
 	return body
 }
 
 func TestReplayResponseBoundsAndTruncation(t *testing.T) {
-	for _, size := range []int{replayHeaderBytes, maxReplayResponse} {
+	for _, size := range []uint32{replayHeaderBytes, maxReplayResponse} {
 		client, server := net.Pipe()
 		replayDeadline(t, client)
 		want := replayFrame(size)
@@ -213,16 +213,25 @@ func captureReplayOutput(t *testing.T, action func() error) (string, error) {
 
 func replayTrace(t *testing.T, command uint32, secret string, response []byte) (string, []byte) {
 	t.Helper()
+	request := replayRequest(command, secret)
+	return writeReplayTrace(t, "--authenticate=alice%"+secret, request, response), request
+}
+
+func replayRequest(command uint32, secret string) []byte {
 	request := makeRequestWithCmdAndUser(command, "pam_winbind")
 	copy(request[824:], secret)
-	request = append(request, []byte(secret)...)
+	return append(request, []byte(secret)...)
+}
+
+func writeReplayTrace(t *testing.T, argument string, request, response []byte) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "synthetic.strace")
-	trace := fmt.Sprintf("execve(\"/usr/bin/wbinfo\", [\"wbinfo\", \"--authenticate=alice%%%s\"], 0x0) = 0\nwrite(3, \"%s\", %d) = %d\nread(3, \"%s\", %d) = %d\n",
-		secret, replayEscaped(request), len(request), len(request), replayEscaped(response), len(response), len(response))
+	trace := fmt.Sprintf("execve(\"/usr/bin/wbinfo\", [\"wbinfo\", \"%s\"], 0x0) = 0\nwrite(3, \"%s\", %d) = %d\nread(3, \"%s\", %d) = %d\n",
+		argument, replayEscaped(request), len(request), len(request), replayEscaped(response), len(response), len(response))
 	if err := os.WriteFile(path, []byte(trace), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return path, request
+	return path
 }
 
 func replayEscaped(body []byte) string {
@@ -253,7 +262,7 @@ func assertReplayPrivate(t *testing.T, output, secret string) {
 
 func TestReplayPrivacyShowCompareAndLive(t *testing.T) {
 	const secret = "Phase12SyntheticPassword"
-	response := replayFrame(4008 + len(secret))
+	response := replayFrame(4008 + uint32(len(secret)))
 	copy(response[8:], secret)
 	copy(response[4008:], secret)
 	path, raw := replayTrace(t, 13, secret, response)
@@ -530,10 +539,10 @@ func TestReplayNativeCredentialCommandsAreRedacted(t *testing.T) {
 			if !sensitiveCommand(traceMetadata{}, command.Wire, commandName(command.Wire)) {
 				t.Fatalf("native%d %s misclassified as safe", version, command.Name)
 			}
-			for _, size := range []int{minReplayRequest, 2128, 2136} {
+			for _, size := range []uint32{minReplayRequest, 2128, 2136} {
 				const secret = "NativeSyntheticSecret"
 				request := make([]byte, size)
-				binary.LittleEndian.PutUint32(request, uint32(size))
+				binary.LittleEndian.PutUint32(request, size)
 				binary.LittleEndian.PutUint32(request[4:], command.Wire)
 				copy(request[24:], secret)
 				copy(request[824:], secret)
@@ -648,15 +657,7 @@ func TestReplayCompareRetainsEachInvocationPrivacy(t *testing.T) {
 	response := replayFrame(4008)
 	copy(response[8:], secret)
 	reference, _ := replayTrace(t, 32, secret, response)
-	target, _ := replayTrace(t, 32, "ordinary", replayFrame(4008))
-	body, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body = bytes.ReplaceAll(body, []byte("--authenticate=alice%ordinary"), []byte("--ping"))
-	if err := os.WriteFile(target, body, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	target := writeReplayTrace(t, "--ping", replayRequest(32, "ordinary"), replayFrame(4008))
 	for _, paths := range [][2]string{{reference, target}, {target, reference}} {
 		output, err := captureReplayOutput(t, func() error {
 			return (&reportOutput{out: os.Stdout}).compareStrace(t.Context(), paths[0], paths[1], nil, nil, true, true)
@@ -696,21 +697,14 @@ func TestReplayRedactionPreservesAllowedVariations(t *testing.T) {
 			copy(reference[8:], secret)
 			copy(live[8:], "other-netbios-name")
 		}
-		path, raw := replayTrace(t, command, secret, reference)
+		raw := replayRequest(command, secret)
+		argument := "--authenticate=alice%" + secret
 		if command == 13 {
-			body, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			encodedRequest := []byte(replayEscaped(raw))
 			clear(raw[24+protocol.FSTRING_LEN : 24+2*protocol.FSTRING_LEN])
 			copy(raw[24+protocol.FSTRING_LEN:], "wbinfo")
-			body = bytes.ReplaceAll(body, encodedRequest, []byte(replayEscaped(raw)))
-			body = bytes.ReplaceAll(body, []byte("--authenticate=alice%"+secret), []byte("-n"))
-			if err := os.WriteFile(path, body, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			argument = "-n"
 		}
+		path := writeReplayTrace(t, argument, raw, reference)
 		peerDone := make(chan error, 1)
 		dial := func(context.Context, string, string) (net.Conn, error) {
 			client, server := net.Pipe()

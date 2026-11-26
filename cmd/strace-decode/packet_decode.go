@@ -29,7 +29,18 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, commonIDs 
 		return nil
 	}
 
-	if int(req.Length) == len(data) {
+	r.printRequestHeader(req, len(data), cmdNameStyled)
+	r.printRequestAgents(meta, req, data)
+	r.printRequestBody(req, commonIDs)
+	if r.dumpPacketHex {
+		r.printPacketHexDump("request", data)
+	}
+	r.printRequestDerived(meta, req, data)
+	return nil
+}
+
+func (r *reportOutput) printRequestHeader(req *protocol.WinbinddRequest, dataLen int, cmdNameStyled string) {
+	if int(req.Length) == dataLen {
 		r.printFieldGrey(0, "Length", "uint32", 4, strconv.FormatUint(uint64(req.Length), 10))
 	} else {
 		r.printField(0, "Length", "uint32", 4, strconv.FormatUint(uint64(req.Length), 10))
@@ -49,7 +60,9 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, commonIDs 
 		r.printField(16, "Flags", "uint32", 4, value)
 	}
 	r.printFieldConditional(20, "ExtraLen", "uint32", 4, strconv.FormatUint(uint64(req.ExtraLen), 10), req.ExtraLen == 0)
+}
 
+func (r *reportOutput) printRequestAgents(meta traceMetadata, req *protocol.WinbinddRequest, data []byte) {
 	domain := protocol.ExtractString(req.Domain[:])
 	agent := protocol.ExtractString(req.Agent[:])
 	agentExtra := protocol.ExtractString(req.AgentExtra[:])
@@ -66,68 +79,96 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, commonIDs 
 		yellowValue := color.New(color.FgYellow, color.Bold, color.Underline).Sprintf("%s", formatString(agent))
 		r.printFieldStyled(24+protocol.FSTRING_LEN, "Agent", "fstring[256]", 256, yellowValue, yellow)
 	}
-	if req.Cmd == protocol.WINBINDD_LOOKUPNAME || req.Cmd == compatWinbinddLookupName || req.Cmd == protocol.WINBINDD_PAM_AUTH {
-		domain, name := extractLookupNameComponents(meta, req)
-		if isCompatCmd13PamAuthRequest(meta, req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
-			if user := extractCompatCmd13AuthUsername(req); user != "" {
-				r.printSubField(24+protocol.FSTRING_LEN+40, "Username", "string", len(user)+1, formatString(user))
-			}
-			if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
-				value := maskAuthPassword(pass)
-				r.printSubField(24+protocol.FSTRING_LEN*3+8, "Password", "string", len(value)+1, formatString(value))
-			}
-		} else {
-			baseOffset := 24 + protocol.FSTRING_LEN + 40
-			if domain != "" {
-				r.printSubField(baseOffset, "Agent[40:] domain", "string", len(domain)+1, formatString(domain))
-			}
-			if groupName := extractLookupNameFromAgentExtraField(req); groupName != "" {
-				r.printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] name", "string", len(groupName)+1, formatString(groupName))
-			} else if name != "" {
-				nameOffset := baseOffset
-				if domain != "" {
-					nameOffset += len(domain) + 1
-				}
-				r.printSubField(nameOffset, "Agent[...] name", "string", len(name)+1, formatString(name))
-			}
-		}
-	} else if req.Cmd == protocol.WINBINDD_CHECK_MACHACC {
-		if domainSID := extractCheckMachAccDomainSID(req); domainSID != "" {
-			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
-		}
-	} else if req.Cmd == protocol.WINBINDD_GETGROUPS {
-		if target := extractFieldValue(req.Agent[:], 40); target != "" && target != "wbinfo" {
-			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] target", "string", len(target)+1, formatString(target))
-		} else if target := extractFieldValue(req.Agent[:], 32); target != "" && target != "wbinfo" {
-			r.printSubField(24+protocol.FSTRING_LEN+32, "Agent[32:] target", "string", len(target)+1, formatString(target))
-		} else if target := extractFieldValue(req.AgentExtra[:], 40); target != "" && target != "wbinfo" {
-			r.printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] target", "string", len(target)+1, formatString(target))
-		}
-	} else if req.Cmd == protocol.WINBINDD_PING {
-		if sid, ok := extractSIDToUIDSideband(req, data); ok {
-			r.printSubField(int(req.Length), "sideband SID", "string", len(sid)+1, formatString(sid))
-		}
-	} else if req.Cmd == protocol.WINBINDD_GETPWSID || req.Cmd == compatWinbinddGetPwSid {
-		if sid := extractGetPwSidTargetSID(req); sid != "" {
-			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
-		}
-	} else if req.Cmd == protocol.WINBINDD_GETUSERSIDS || req.Cmd == compatWinbinddGetUserSIDs || req.Cmd == compatWinbinddGetUserDomGroups || isCompatGetSidAliasesCmd(req.Cmd) {
-		if sid := extractGetUserSIDsSID(req, data); sid != "" {
-			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
-		}
-	} else if req.Cmd == protocol.WINBINDD_LOOKUPSID || req.Cmd == compatWinbinddLookupSid {
-		if sid := extractGetPwSidTargetSID(req); sid != "" {
-			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
-		}
-	} else if lookup := extractLookupNameFromAgentField(meta, req); lookup != "" {
-		r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:]", "string", len(lookup)+1, formatString(lookup))
-	}
+	r.printRequestAgentDetails(meta, req, data)
 	if agentExtra == "" {
 		r.printFieldGrey(24+protocol.FSTRING_LEN*2, "AgentExtra", "fstring[256]", 256, formatString(agentExtra))
 	} else {
 		groupValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(agentExtra))
 		r.printField(24+protocol.FSTRING_LEN*2, "AgentExtra", "fstring[256]", 256, groupValue)
 	}
+}
+
+func (r *reportOutput) printRequestAgentDetails(meta traceMetadata, req *protocol.WinbinddRequest, data []byte) {
+	switch {
+	case req.Cmd == protocol.WINBINDD_LOOKUPNAME, req.Cmd == compatWinbinddLookupName, req.Cmd == protocol.WINBINDD_PAM_AUTH:
+		r.printLookupRequestAgentDetails(meta, req, data)
+	case req.Cmd == protocol.WINBINDD_CHECK_MACHACC:
+		if domainSID := extractCheckMachAccDomainSID(req); domainSID != "" {
+			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
+		}
+	case req.Cmd == protocol.WINBINDD_GETGROUPS:
+		r.printGetGroupsRequestAgentDetails(req)
+	case req.Cmd == protocol.WINBINDD_PING:
+		if sid, ok := extractSIDToUIDSideband(req, data); ok {
+			r.printSubField(int(req.Length), "sideband SID", "string", len(sid)+1, formatString(sid))
+		}
+	case req.Cmd == protocol.WINBINDD_GETPWSID, req.Cmd == compatWinbinddGetPwSid:
+		r.printRequestAgentSID(req)
+	case req.Cmd == protocol.WINBINDD_GETUSERSIDS, req.Cmd == compatWinbinddGetUserSIDs,
+		req.Cmd == compatWinbinddGetUserDomGroups, isCompatGetSidAliasesCmd(req.Cmd):
+		if sid := extractGetUserSIDsSID(req, data); sid != "" {
+			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
+		}
+	case req.Cmd == protocol.WINBINDD_LOOKUPSID, req.Cmd == compatWinbinddLookupSid:
+		r.printRequestAgentSID(req)
+	default:
+		if lookup := extractLookupNameFromAgentField(meta, req); lookup != "" {
+			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:]", "string", len(lookup)+1, formatString(lookup))
+		}
+	}
+}
+
+func (r *reportOutput) printRequestAgentSID(req *protocol.WinbinddRequest) {
+	if sid := extractGetPwSidTargetSID(req); sid != "" {
+		r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
+	}
+}
+
+func (r *reportOutput) printLookupRequestAgentDetails(meta traceMetadata, req *protocol.WinbinddRequest, data []byte) {
+	domain, name := extractLookupNameComponents(meta, req)
+	if isCompatCmd13PamAuthRequest(meta, req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
+		if user := extractCompatCmd13AuthUsername(req); user != "" {
+			r.printSubField(24+protocol.FSTRING_LEN+40, "Username", "string", len(user)+1, formatString(user))
+		}
+		if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
+			value := maskAuthPassword(pass)
+			r.printSubField(24+protocol.FSTRING_LEN*3+8, "Password", "string", len(value)+1, formatString(value))
+		}
+		return
+	}
+	baseOffset := 24 + protocol.FSTRING_LEN + 40
+	if domain != "" {
+		r.printSubField(baseOffset, "Agent[40:] domain", "string", len(domain)+1, formatString(domain))
+	}
+	if groupName := extractLookupNameFromAgentExtraField(req); groupName != "" {
+		r.printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] name", "string", len(groupName)+1, formatString(groupName))
+		return
+	}
+	if name == "" {
+		return
+	}
+	nameOffset := baseOffset
+	if domain != "" {
+		nameOffset += len(domain) + 1
+	}
+	r.printSubField(nameOffset, "Agent[...] name", "string", len(name)+1, formatString(name))
+}
+
+func (r *reportOutput) printGetGroupsRequestAgentDetails(req *protocol.WinbinddRequest) {
+	if target := extractFieldValue(req.Agent[:], 40); target != "" && target != "wbinfo" {
+		r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] target", "string", len(target)+1, formatString(target))
+		return
+	}
+	if target := extractFieldValue(req.Agent[:], 32); target != "" && target != "wbinfo" {
+		r.printSubField(24+protocol.FSTRING_LEN+32, "Agent[32:] target", "string", len(target)+1, formatString(target))
+		return
+	}
+	if target := extractFieldValue(req.AgentExtra[:], 40); target != "" && target != "wbinfo" {
+		r.printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] target", "string", len(target)+1, formatString(target))
+	}
+}
+
+func (r *reportOutput) printRequestBody(req *protocol.WinbinddRequest, commonIDs *uidGidInfo) {
 	if commonIDs != nil {
 		r.printFieldGrey(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, strconv.FormatUint(uint64(req.UID), 10))
 		r.printFieldGrey(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, strconv.FormatUint(uint64(req.GID), 10))
@@ -152,14 +193,6 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, commonIDs 
 	if req.ExtraLen > 0 {
 		r.printField(extraOffset, "ExtraData", fmt.Sprintf("byte[%d]", req.ExtraLen), int(req.ExtraLen), formatBytesPreview(req.ExtraData, 64))
 	}
-
-	if r.dumpPacketHex {
-		r.printPacketHexDump("request", data)
-	}
-
-	r.printRequestDerived(meta, req, data)
-
-	return nil
 }
 
 func (r *reportOutput) printRequestDerived(meta traceMetadata, req *protocol.WinbinddRequest, raw []byte) {

@@ -71,23 +71,13 @@ func newCommand() *decoderCommand {
 			if strings.TrimSpace(filePath) == "" {
 				return errors.New("--file is required")
 			}
-			filter, err := parsePacketFilter(packetFilter)
+			filter, cmdNums, _, err := parseDecoderFilters(packetFilter, cmdFilter, ignoreCmdMismatchFilter)
 			if err != nil {
-				return fmt.Errorf("invalid --packet filter: %w", err)
-			}
-			cmdNums, err := parseCommandFilter(cmdFilter)
-			if err != nil {
-				return fmt.Errorf("invalid --cmd filter: %w", err)
-			}
-			if _, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter); err != nil {
-				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
+				return err
 			}
 			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: dumpPacketHex}
 			reportErr := report.run(cmd.Context(), filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
-			if report.err != nil || traceLoadCanceled(reportErr) {
-				cmd.SilenceUsage = true
-			}
-			return reportErr
+			return finishDecoderReport(cmd, report, reportErr)
 		},
 	}
 
@@ -101,23 +91,13 @@ func newCommand() *decoderCommand {
 			if strings.TrimSpace(refFilePath) == "" {
 				return errors.New("--ref-file is required")
 			}
-			filter, err := parsePacketFilter(packetFilter)
+			filter, cmdNums, _, err := parseDecoderFilters(packetFilter, cmdFilter, ignoreCmdMismatchFilter)
 			if err != nil {
-				return fmt.Errorf("invalid --packet filter: %w", err)
-			}
-			cmdNums, err := parseCommandFilter(cmdFilter)
-			if err != nil {
-				return fmt.Errorf("invalid --cmd filter: %w", err)
-			}
-			if _, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter); err != nil {
-				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
+				return err
 			}
 			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: dumpPacketHex}
 			reportErr := report.compareStrace(cmd.Context(), refFilePath, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
-			if report.err != nil || traceLoadCanceled(reportErr) {
-				cmd.SilenceUsage = true
-			}
-			return reportErr
+			return finishDecoderReport(cmd, report, reportErr)
 		},
 	}
 
@@ -130,17 +110,9 @@ func newCommand() *decoderCommand {
 			if strings.TrimSpace(filePath) == "" {
 				return errors.New("--file is required")
 			}
-			filter, err := parsePacketFilter(packetFilter)
+			filter, cmdNums, ignoreCmdMismatches, err := parseDecoderFilters(packetFilter, cmdFilter, ignoreCmdMismatchFilter)
 			if err != nil {
-				return fmt.Errorf("invalid --packet filter: %w", err)
-			}
-			cmdNums, err := parseCommandFilter(cmdFilter)
-			if err != nil {
-				return fmt.Errorf("invalid --cmd filter: %w", err)
-			}
-			ignoreCmdMismatches, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter)
-			if err != nil {
-				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
+				return err
 			}
 			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: dumpPacketHex}
 			return report.liveTest(
@@ -165,6 +137,29 @@ func newCommand() *decoderCommand {
 	rootCmd.AddCommand(showCmd, compareCmd, liveTestCmd)
 
 	return command
+}
+
+func parseDecoderFilters(packet, command, ignore string) (rangeFilter[int], map[uint32]bool, rangeFilter[uint32], error) {
+	filter, err := parsePacketFilter(packet)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("invalid --packet filter: %w", err)
+	}
+	cmdNums, err := parseCommandFilter(command)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("invalid --cmd filter: %w", err)
+	}
+	ignored, err := parseIgnoreCmdMismatchFilter(ignore)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
+	}
+	return filter, cmdNums, ignored, nil
+}
+
+func finishDecoderReport(cmd *cobra.Command, report *reportOutput, err error) error {
+	if report.err != nil || traceLoadCanceled(err) {
+		cmd.SilenceUsage = true
+	}
+	return err
 }
 
 func traceLoadCanceled(err error) bool {

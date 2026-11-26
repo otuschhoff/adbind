@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	credential "github.com/otuschhoff/adbind/ad/compat/credential"
@@ -49,20 +50,27 @@ type Service struct {
 	closed                                       bool
 }
 
-var defaultService struct {
-	once  sync.Once
-	value Service
+var processDefaults = struct {
+	serviceOnce  sync.Once
+	service      Service
+	providers    providerRegistry
+	proxyRunning atomic.Bool
+}{
+	providers: providerRegistry{
+		topology:  defaultTopologyProvider{},
+		discovery: defaultDiscoveryProvider{},
+	},
 }
 
 // DefaultService returns the process-wide Kerberos service.
 func DefaultService() *Service {
-	defaultService.once.Do(func() {
-		defaultService.value.cache = NewMemoryClientCache()
-		defaultService.value.config = NewConfigBuilder()
-		defaultService.value.ticketCache = NewTicketCache()
-		defaultService.value.cacheKeys = make(map[string]string)
+	processDefaults.serviceOnce.Do(func() {
+		processDefaults.service.cache = NewMemoryClientCache()
+		processDefaults.service.config = NewConfigBuilder()
+		processDefaults.service.ticketCache = NewTicketCache()
+		processDefaults.service.cacheKeys = make(map[string]string)
 	})
-	return &defaultService.value
+	return &processDefaults.service
 }
 
 // PrepareDefaultService configures and returns the process-wide service.

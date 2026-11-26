@@ -26,9 +26,10 @@ func collisionFixture(t *testing.T) (*CollisionChecker, *Generation, *SystemdVie
 
 func installOwned(t *testing.T, c *CollisionChecker, g *Generation, view *SystemdView, owned Ownership) {
 	t.Helper()
+	root := openAutomountFixture(t, c.UnitDirectory)
 	for _, file := range g.Files {
 		path := filepath.Join(c.UnitDirectory, file.Name)
-		if err := os.WriteFile(path, file.Data, 0o644); err != nil {
+		if err := root.WriteFile(file.Name, file.Data, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		owned.Files[path] = file.Hash
@@ -159,7 +160,8 @@ func TestCollisionEffectivePropertiesAndExternalChanges(t *testing.T) {
 			}
 		}},
 		{"permissions", func(c *CollisionChecker, g *Generation, _ *SystemdView, _ Ownership) {
-			if err := os.Chmod(filepath.Join(c.UnitDirectory, g.Files[0].Name), 0o664); err != nil {
+			root := openAutomountFixture(t, c.UnitDirectory)
+			if err := root.Chmod(g.Files[0].Name, 0o664); err != nil {
 				t.Fatal(err)
 			}
 		}},
