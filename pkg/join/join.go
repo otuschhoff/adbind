@@ -94,33 +94,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperationDependencies) (_ *Result, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, fmt.Errorf("start domain join: %w", ctxErr)
-	}
-	verbosef(opts.Verbose, "starting join")
-
-	resolved, err := resolveOptionsContext(ctx, opts, os.Hostname)
+	resolved, identityPath, err := prepareJoinOptions(ctx, opts)
 	if err != nil {
 		return nil, err
-	}
-	if os.Geteuid() != 0 {
-		return nil, errors.New("host join requires root to publish controlled selected-account ownership metadata")
-	}
-	identityPath, err := filepath.Abs(keytabutil.JoinIdentityPath(resolved.KeytabPath))
-	if err != nil {
-		return nil, fmt.Errorf("resolve join identity path: %w", err)
-	}
-	if parentErr := netutil.ValidateRootControlledParents(identityPath); parentErr != nil {
-		return nil, fmt.Errorf("join ownership path: %w", parentErr)
-	}
-	for _, path := range []string{resolved.KeytabPath, resolved.Krb5ConfPath} {
-		absolute, absErr := filepath.Abs(path)
-		if absErr != nil {
-			return nil, fmt.Errorf("resolve join artifact path: %w", absErr)
-		}
-		if parentErr := netutil.ValidateRootControlledParents(absolute); parentErr != nil {
-			return nil, fmt.Errorf("check join artifact parents: %w", parentErr)
-		}
 	}
 	tx, err := dependencies.transaction(ctx, "join", resolved.ComputerPrincipal, resolved.KeytabPath, resolved.Krb5ConfPath)
 	if err != nil {
@@ -135,13 +111,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	}
 	verbosef(opts.Verbose, "resolved domain=%s computer=%s ldap_override=%q", resolved.Domain, resolved.ComputerShort, resolved.LDAPServer)
 
-	dcrouter.SetPrimaryDomain(resolved.Domain)
-	ensureGlobalDNSResolver(resolved.Domain)
-	if discoverErr := dependencies.discover(ctx, resolved.Domain); discoverErr != nil {
-		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, discoverErr)
-	}
-
-	ldapURL, ldapHost, err := chooseLDAPServer(resolved.Domain, resolved.LDAPServer)
+	ldapURL, ldapHost, err := discoverJoinServer(ctx, resolved, dependencies)
 	if err != nil {
 		return nil, err
 	}
@@ -156,21 +126,9 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 	verbosef(opts.Verbose, "LDAP bind successful as %s", resolved.BindUser)
 
-	baseDN, netbiosName, err := discoverDomainMetadata(directory, resolved.Domain)
+	baseDN, netbiosName, existing, err := lookupJoinAccount(directory, resolved, binding, opts.Verbose)
 	if err != nil {
 		return nil, err
-	}
-	verbosef(opts.Verbose, "domain metadata baseDN=%s netbios=%s", baseDN, netbiosName)
-
-	existing, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
-	if err != nil {
-		return nil, err
-	}
-	if existing != nil && binding != nil && strings.EqualFold(binding.Principal, resolved.ComputerPrincipal) {
-		sid, guid, identityErr := computerIdentityValues(existing)
-		if identityErr != nil || sid != binding.ObjectSID || !strings.EqualFold(guid, binding.ObjectGUID) {
-			return nil, errors.New("existing account differs from durable join ownership; refuse reset")
-		}
 	}
 	if existing != nil {
 		currentCandidate, stageErr := stageCurrentMachineKeytab(resolved.KeytabPath)
@@ -179,126 +137,264 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 		}
 		defer removeCandidate(currentCandidate, &resultErr)
 		identity, proofErr := dependencies.identity(ctx, resolved, ldapURL, ldapHost, currentCandidate, baseDN)
-		if proofErr = checkExistingComputerProof(existing, identity, proofErr); proofErr != nil {
-			return nil, proofErr
+		if recordErr := recordJoinAccountProof(tx, resolved, existing, identity, proofErr); recordErr != nil {
+			return nil, recordErr
 		}
-		resolved.ownedObject = identity
-		tx.record.ObjectDN = identity.DN
-		tx.record.ObjectSID, tx.record.ObjectGUID, err = computerIdentityValues(identity)
-		if err != nil {
-			return nil, err
-		}
-		resolved.HostSPNs = mergeOwnedSPNs(existing.GetAttributeValues("servicePrincipalName"), resolved.HostSPNs)
-		resolved.KeytabPrincipals = uniqueKeytabPrincipals(append(resolved.KeytabPrincipals, existing.GetAttributeValues("servicePrincipalName")...))
 	}
-	// The keys are recoverable before reset; KVNO 1 is an explicitly provisional
-	// staging value, never authoritative readback or an active publication.
-	provisional, err := buildMergedKeytab(resolved, 1)
-	if err != nil {
-		return nil, err
-	}
-	err = tx.stage("candidate.keytab", provisional)
-	clear(provisional)
-	if err != nil {
-		return nil, err
-	}
-	krb5Conf, err := dependencies.conf(resolved.Domain)
-	if err != nil {
-		return nil, err
-	}
-	if stageErr := tx.stage("candidate.krb5.conf", []byte(krb5Conf)); stageErr != nil {
+	if stageErr := stageProvisionalJoinArtifacts(tx, resolved, dependencies); stageErr != nil {
 		return nil, stageErr
 	}
-	computerDN, err := ensureComputerAccount(directory, baseDN, resolved, netbiosName)
+	computerDN, kvno, err := provisionJoinAccount(directory, resolved, baseDN, netbiosName, opts.Verbose)
 	if err != nil {
 		return nil, err
 	}
-	verbosef(opts.Verbose, "computer object ready dn=%s", computerDN)
+	target := joinTarget{ldapURL: ldapURL, ldapHost: ldapHost, baseDN: baseDN, netbiosName: netbiosName, computerDN: computerDN}
+	return verifyAndPublishJoin(directory, resolved, dependencies, target, kvno, identityPath, opts.Verbose)
+}
 
-	objectSID, objectGUID, err := computerIdentityValues(resolved.ownedObject)
-	if err != nil {
-		return nil, err
-	}
-	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID = computerDN, objectSID, objectGUID
-	if saveErr := tx.save("account_confirmed"); saveErr != nil {
-		return nil, saveErr
-	}
-	target := "<GUID=" + objectGUID + ">"
-	if setComputerPasswordErr := setComputerPassword(directory, target, resolved.ComputerPassword); setComputerPasswordErr != nil {
-		return nil, setComputerPasswordErr
-	}
-	verbosef(opts.Verbose, "computer password updated")
+type joinTarget struct {
+	ldapURL, ldapHost, baseDN, netbiosName, computerDN string
+}
 
-	if updatePostPasswordAttributesErr := updatePostPasswordAttributes(directory, target); updatePostPasswordAttributesErr != nil {
-		return nil, updatePostPasswordAttributesErr
-	}
-	verbosef(opts.Verbose, "post-password attributes updated")
-
-	kvno, err := readComputerKVNO(directory, target)
-	if err != nil {
-		return nil, err
-	}
+func verifyAndPublishJoin(
+	directory operationDirectory,
+	resolved *resolvedOptions,
+	dependencies joinOperationDependencies,
+	target joinTarget,
+	kvno uint32,
+	identityPath string,
+	verbose bool,
+) (*Result, error) {
 	keytabBytes, err := buildMergedKeytab(resolved, int(kvno))
 	if err != nil {
 		return nil, err
 	}
 	defer clear(keytabBytes)
+	if stageErr := stageConfirmedJoinKeytab(directory.tx, keytabBytes, kvno, verbose); stageErr != nil {
+		return nil, stageErr
+	}
+	joinedBinding, err := verifyJoinCandidate(directory, resolved, dependencies, target, kvno, verbose)
+	if err != nil {
+		return nil, err
+	}
+	if err := publishJoinArtifacts(directory.ctx, directory.tx, resolved, identityPath); err != nil {
+		return nil, err
+	}
+	return &Result{
+		Domain:            resolved.Domain,
+		Realm:             resolved.Realm,
+		NetBIOSName:       target.netbiosName,
+		BaseDN:            target.baseDN,
+		LDAPServer:        target.ldapHost,
+		ComputerName:      resolved.ComputerShort,
+		ComputerAccount:   resolved.ComputerAccount,
+		ComputerPrincipal: resolved.ComputerPrincipal,
+		ComputerDN:        target.computerDN,
+		FQDN:              resolved.FQDN,
+		KeytabPath:        resolved.KeytabPath,
+		Krb5ConfPath:      resolved.Krb5ConfPath,
+		KVNO:              int(kvno),
+		ObjectSID:         joinedBinding.ObjectSID,
+		ObjectGUID:        joinedBinding.ObjectGUID,
+		IdentityPath:      identityPath,
+	}, nil
+}
+
+func prepareJoinOptions(ctx context.Context, opts Options) (*resolvedOptions, string, error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, "", fmt.Errorf("start domain join: %w", ctxErr)
+	}
+	verbosef(opts.Verbose, "starting join")
+
+	resolved, err := resolveOptionsContext(ctx, opts, os.Hostname)
+	if err != nil {
+		return nil, "", err
+	}
+	if os.Geteuid() != 0 {
+		return nil, "", errors.New("host join requires root to publish controlled selected-account ownership metadata")
+	}
+	identityPath, err := filepath.Abs(keytabutil.JoinIdentityPath(resolved.KeytabPath))
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve join identity path: %w", err)
+	}
+	if parentErr := netutil.ValidateRootControlledParents(identityPath); parentErr != nil {
+		return nil, "", fmt.Errorf("join ownership path: %w", parentErr)
+	}
+	for _, path := range []string{resolved.KeytabPath, resolved.Krb5ConfPath} {
+		absolute, absErr := filepath.Abs(path)
+		if absErr != nil {
+			return nil, "", fmt.Errorf("resolve join artifact path: %w", absErr)
+		}
+		if parentErr := netutil.ValidateRootControlledParents(absolute); parentErr != nil {
+			return nil, "", fmt.Errorf("check join artifact parents: %w", parentErr)
+		}
+	}
+	return resolved, identityPath, nil
+}
+
+func discoverJoinServer(ctx context.Context, resolved *resolvedOptions, dependencies joinOperationDependencies) (string, string, error) {
+	dcrouter.SetPrimaryDomain(resolved.Domain)
+	ensureGlobalDNSResolver(resolved.Domain)
+	if discoverErr := dependencies.discover(ctx, resolved.Domain); discoverErr != nil {
+		return "", "", fmt.Errorf("discover domain %s: %w", resolved.Domain, discoverErr)
+	}
+	return chooseLDAPServer(resolved.Domain, resolved.LDAPServer)
+}
+
+func lookupJoinAccount(directory operationDirectory, resolved *resolvedOptions, binding *keytabutil.JoinIdentity, verbose bool) (string, string, *ldap.Entry, error) {
+	baseDN, netbiosName, err := discoverDomainMetadata(directory, resolved.Domain)
+	if err != nil {
+		return "", "", nil, err
+	}
+	verbosef(verbose, "domain metadata baseDN=%s netbios=%s", baseDN, netbiosName)
+
+	existing, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if existing != nil && binding != nil && strings.EqualFold(binding.Principal, resolved.ComputerPrincipal) {
+		sid, guid, identityErr := computerIdentityValues(existing)
+		if identityErr != nil || sid != binding.ObjectSID || !strings.EqualFold(guid, binding.ObjectGUID) {
+			return "", "", nil, errors.New("existing account differs from durable join ownership; refuse reset")
+		}
+	}
+	return baseDN, netbiosName, existing, nil
+}
+
+func recordJoinAccountProof(tx *joinTransaction, resolved *resolvedOptions, existing, identity *ldap.Entry, proofErr error) error {
+	if err := checkExistingComputerProof(existing, identity, proofErr); err != nil {
+		return err
+	}
+	resolved.ownedObject = identity
+	tx.record.ObjectDN = identity.DN
+	var err error
+	tx.record.ObjectSID, tx.record.ObjectGUID, err = computerIdentityValues(identity)
+	if err != nil {
+		return err
+	}
+	resolved.HostSPNs = mergeOwnedSPNs(existing.GetAttributeValues("servicePrincipalName"), resolved.HostSPNs)
+	resolved.KeytabPrincipals = uniqueKeytabPrincipals(append(resolved.KeytabPrincipals, existing.GetAttributeValues("servicePrincipalName")...))
+	return nil
+}
+
+func stageProvisionalJoinArtifacts(tx *joinTransaction, resolved *resolvedOptions, dependencies joinOperationDependencies) error {
+	// The keys are recoverable before reset; KVNO 1 is an explicitly provisional
+	// staging value, never authoritative readback or an active publication.
+	provisional, err := buildMergedKeytab(resolved, 1)
+	if err != nil {
+		return err
+	}
+	err = tx.stage("candidate.keytab", provisional)
+	clear(provisional)
+	if err != nil {
+		return err
+	}
+	krb5Conf, err := dependencies.conf(resolved.Domain)
+	if err != nil {
+		return err
+	}
+	return tx.stage("candidate.krb5.conf", []byte(krb5Conf))
+}
+
+func provisionJoinAccount(directory operationDirectory, resolved *resolvedOptions, baseDN, netbiosName string, verbose bool) (string, uint32, error) {
+	tx := directory.tx
+	computerDN, err := ensureComputerAccount(directory, baseDN, resolved, netbiosName)
+	if err != nil {
+		return "", 0, err
+	}
+	verbosef(verbose, "computer object ready dn=%s", computerDN)
+
+	objectSID, objectGUID, err := computerIdentityValues(resolved.ownedObject)
+	if err != nil {
+		return "", 0, err
+	}
+	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID = computerDN, objectSID, objectGUID
+	if saveErr := tx.save("account_confirmed"); saveErr != nil {
+		return "", 0, saveErr
+	}
+	target := "<GUID=" + objectGUID + ">"
+	if setComputerPasswordErr := setComputerPassword(directory, target, resolved.ComputerPassword); setComputerPasswordErr != nil {
+		return "", 0, setComputerPasswordErr
+	}
+	verbosef(verbose, "computer password updated")
+
+	if updatePostPasswordAttributesErr := updatePostPasswordAttributes(directory, target); updatePostPasswordAttributesErr != nil {
+		return "", 0, updatePostPasswordAttributesErr
+	}
+	verbosef(verbose, "post-password attributes updated")
+
+	kvno, err := readComputerKVNO(directory, target)
+	if err != nil {
+		return "", 0, err
+	}
+	return computerDN, kvno, nil
+}
+
+func stageConfirmedJoinKeytab(tx *joinTransaction, keytabBytes []byte, kvno uint32, verbose bool) error {
 	if stageKeytabErr := tx.stage("candidate.keytab", keytabBytes); stageKeytabErr != nil {
-		return nil, stageKeytabErr
+		return stageKeytabErr
 	}
 	tx.record.KVNO, tx.record.KVNOConfirmed = kvno, true
 	if saveKVNOErr := tx.save("kvno_confirmed"); saveKVNOErr != nil {
-		return nil, saveKVNOErr
+		return saveKVNOErr
 	}
-	verbosef(opts.Verbose, "keytab built with kvno=%d", kvno)
+	verbosef(verbose, "keytab built with kvno=%d", kvno)
+	return nil
+}
 
+func verifyJoinCandidate(directory operationDirectory, resolved *resolvedOptions, dependencies joinOperationDependencies, target joinTarget, kvno uint32, verbose bool) (keytabutil.JoinIdentity, error) {
+	ctx, tx := directory.ctx, directory.tx
 	if saveTGTVerificationErr := tx.save("verifying_tgt"); saveTGTVerificationErr != nil {
-		return nil, saveTGTVerificationErr
+		return keytabutil.JoinIdentity{}, saveTGTVerificationErr
 	}
 	candidate := filepath.Join(tx.dir, "candidate.keytab")
-	if tgtErr := dependencies.tgt(ctx, resolved, candidate, ldapHost); tgtErr != nil {
-		return nil, tgtErr
+	if tgtErr := dependencies.tgt(ctx, resolved, candidate, target.ldapHost); tgtErr != nil {
+		return keytabutil.JoinIdentity{}, tgtErr
 	}
-	verbosef(opts.Verbose, "machine TGT verification successful")
+	verbosef(verbose, "machine TGT verification successful")
 
 	if saveIdentityVerificationErr := tx.save("verifying_identity"); saveIdentityVerificationErr != nil {
-		return nil, saveIdentityVerificationErr
+		return keytabutil.JoinIdentity{}, saveIdentityVerificationErr
 	}
-	identity, err := dependencies.identity(ctx, resolved, ldapURL, ldapHost, candidate, baseDN)
+	identity, err := dependencies.identity(ctx, resolved, target.ldapURL, target.ldapHost, candidate, target.baseDN)
 	if err != nil {
-		return nil, fmt.Errorf("AD password updated, active artifacts not published; protected candidate identity verification failed: %w", err)
+		return keytabutil.JoinIdentity{}, fmt.Errorf("AD password updated, active artifacts not published; protected candidate identity verification failed: %w", err)
 	}
-	adminIdentity, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
+	adminIdentity, err := findExistingComputer(directory, target.baseDN, resolved.ComputerAccount)
 	if err != nil {
-		return nil, err
+		return keytabutil.JoinIdentity{}, err
 	}
-	if adminIdentity == nil || !sameDistinguishedName(adminIdentity.DN, computerDN) {
-		return nil, errors.New("computer object changed during join; refuse publication")
+	if adminIdentity == nil || !sameDistinguishedName(adminIdentity.DN, target.computerDN) {
+		return keytabutil.JoinIdentity{}, errors.New("computer object changed during join; refuse publication")
 	}
 	if sameComputerIdentityErr := sameComputerIdentity(adminIdentity, identity); sameComputerIdentityErr != nil {
-		return nil, sameComputerIdentityErr
+		return keytabutil.JoinIdentity{}, sameComputerIdentityErr
 	}
 	sid, guid, err := computerIdentityValues(identity)
 	if err != nil {
-		return nil, err
+		return keytabutil.JoinIdentity{}, err
 	}
 	joinedBinding := keytabutil.JoinIdentity{
 		Version: 1, Domain: resolved.Domain, Principal: resolved.ComputerPrincipal,
 		ObjectDN: identity.DN, ObjectSID: sid, ObjectGUID: guid, FQDN: resolved.FQDN, KVNO: kvno,
 	}
 	if validateErr := joinedBinding.Validate(); validateErr != nil {
-		return nil, fmt.Errorf("validate joined identity: %w", validateErr)
+		return keytabutil.JoinIdentity{}, fmt.Errorf("validate joined identity: %w", validateErr)
 	}
 	identityBody, err := json.MarshalIndent(joinedBinding, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("encode joined identity: %w", err)
+		return keytabutil.JoinIdentity{}, fmt.Errorf("encode joined identity: %w", err)
 	}
 	if err := tx.stage("candidate.identity.json", identityBody); err != nil {
-		return nil, err
+		return keytabutil.JoinIdentity{}, err
 	}
 	if err := tx.save("candidate_verified"); err != nil {
-		return nil, err
+		return keytabutil.JoinIdentity{}, err
 	}
+	return joinedBinding, nil
+}
+
+func publishJoinArtifacts(ctx context.Context, tx *joinTransaction, resolved *resolvedOptions, identityPath string) error {
 	for _, artifact := range []struct {
 		path, candidate, stage string
 		mode                   os.FileMode
@@ -308,31 +404,10 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 		{identityPath, "candidate.identity.json", "identity", 0o644},
 	} {
 		if err := tx.publish(ctx, artifact.path, artifact.candidate, artifact.stage, artifact.mode); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if err := tx.commit(ctx); err != nil {
-		return nil, err
-	}
-
-	return &Result{
-		Domain:            resolved.Domain,
-		Realm:             resolved.Realm,
-		NetBIOSName:       netbiosName,
-		BaseDN:            baseDN,
-		LDAPServer:        ldapHost,
-		ComputerName:      resolved.ComputerShort,
-		ComputerAccount:   resolved.ComputerAccount,
-		ComputerPrincipal: resolved.ComputerPrincipal,
-		ComputerDN:        computerDN,
-		FQDN:              resolved.FQDN,
-		KeytabPath:        resolved.KeytabPath,
-		Krb5ConfPath:      resolved.Krb5ConfPath,
-		KVNO:              int(kvno),
-		ObjectSID:         sid,
-		ObjectGUID:        guid,
-		IdentityPath:      identityPath,
-	}, nil
+	return tx.commit(ctx)
 }
 
 type resolvedOptions struct {
