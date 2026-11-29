@@ -3,12 +3,14 @@ package logging
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -235,6 +237,7 @@ func TestSyslogStalledHandshakeHonorsContext(t *testing.T) {
 }
 
 func TestSyslogInvalidOptionsFailClosed(t *testing.T) {
+	userinfo := url.URL{Scheme: "ldap", User: url.UserPassword("fixture", rand.Text()), Host: "example.test:514"}
 	for _, options := range []SyslogOptions{
 		{Address: ".:514"},
 		{Address: "bad..example:514"},
@@ -246,15 +249,51 @@ func TestSyslogInvalidOptionsFailClosed(t *testing.T) {
 		{Address: "224.0.0.1:514"},
 		{Address: "255.255.255.255:514"},
 		{Address: "example.test:0"},
-		{Address: "ldap://user:secret@example.test"},
+		{Address: userinfo.String()},
 		{Address: "example.test:514", TLS: &tls.Config{}},
 		{Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{InsecureSkipVerify: true}},
-		{Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{MinVersion: tls.VersionTLS10}},
 		{Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{ServerName: "other.test"}},
 	} {
 		if _, err := NewSyslogSink(options); err == nil {
-			t.Fatal("unsafe syslog options accepted", options)
+			t.Fatal("unsafe syslog options accepted")
 		}
+	}
+}
+
+func TestSyslogTLSVersionPolicy(t *testing.T) {
+	for _, version := range []struct {
+		name    string
+		version uint16
+		allowed bool
+	}{
+		{name: "default", allowed: true},
+		{name: "TLS10", version: tls.VersionTLS10},
+		{name: "TLS11", version: tls.VersionTLS11},
+		{name: "TLS12", version: tls.VersionTLS12, allowed: true},
+		{name: "TLS13", version: tls.VersionTLS13, allowed: true},
+	} {
+		t.Run(version.name, func(t *testing.T) {
+			for _, bound := range []string{"min", "max"} {
+				t.Run(bound, func(t *testing.T) {
+					cfg := &tls.Config{}
+					if bound == "min" {
+						cfg.MinVersion = version.version
+					} else {
+						cfg.MaxVersion = version.version
+					}
+					sink, err := NewSyslogSink(SyslogOptions{
+						Address: "example.test:6514", Hostname: "sender.example.test",
+						Transport: "tls", TLS: cfg,
+					})
+					if (err == nil) != version.allowed {
+						t.Fatalf("acceptance = %v, want %v (err: %v)", err == nil, version.allowed, err)
+					}
+					if version.allowed && sink.opts.TLS.MinVersion != max(cfg.MinVersion, tls.VersionTLS12) {
+						t.Fatalf("unexpected TLS minimum: %x", sink.opts.TLS.MinVersion)
+					}
+				})
+			}
+		})
 	}
 }
 

@@ -24,7 +24,7 @@ type DNSHealthProvider interface {
 }
 
 func beginDNSAttempt(query, server string) (func(error), bool) {
-	if provider, ok := getTopologyDNSProvider().(DNSHealthProvider); ok {
+	if provider, ok := snapshotTopology().provider.(DNSHealthProvider); ok {
 		return provider.BeginDNSAttempt(query, server)
 	}
 	return func(error) {}, true
@@ -61,11 +61,20 @@ func SetTopologyDNSProvider(provider TopologyDNSProvider) {
 	dnsServers.mu.Unlock()
 }
 
-func getTopologyDNSProvider() TopologyDNSProvider {
+type topologySnapshot struct {
+	provider      TopologyDNSProvider
+	primaryDomain string
+	lookupDomain  string
+}
+
+func snapshotTopology() topologySnapshot {
 	dnsServers.mu.RLock()
-	provider := dnsServers.topologyProvider
-	dnsServers.mu.RUnlock()
-	return provider
+	defer dnsServers.mu.RUnlock()
+	return topologySnapshot{
+		provider:      dnsServers.topologyProvider,
+		primaryDomain: dnsServers.primaryDNSDomain,
+		lookupDomain:  dnsServers.defaultLookupDomain,
+	}
 }
 
 // SetDCRouterDNSProvider is a compatibility alias for SetTopologyDNSProvider.
@@ -110,14 +119,14 @@ func SetDomainDNSServers(domain string, servers []string) {
 
 // GetDomainDNSServers returns the DNS servers configured for a specific domain.
 func GetDomainDNSServers(domain string) []string {
-	if domain == "" {
+	return snapshotTopology().domainServers(domain)
+}
+
+func (s topologySnapshot) domainServers(domain string) []string {
+	if domain == "" || s.provider == nil {
 		return nil
 	}
-	provider := getTopologyDNSProvider()
-	if provider == nil {
-		return nil
-	}
-	servers := provider.DNSServers(strings.TrimSuffix(strings.ToLower(domain), "."))
+	servers := s.provider.DNSServers(strings.TrimSuffix(strings.ToLower(domain), "."))
 	result := make([]string, len(servers))
 	copy(result, servers)
 	return result
@@ -125,7 +134,11 @@ func GetDomainDNSServers(domain string) []string {
 
 // GetAllDomainDNSServers returns all configured domain-to-servers mappings.
 func GetAllDomainDNSServers() map[string][]string {
-	provider := getTopologyDNSProvider()
+	return snapshotTopology().allDomainServers()
+}
+
+func (s topologySnapshot) allDomainServers() map[string][]string {
+	provider := s.provider
 	if provider == nil {
 		return map[string][]string{}
 	}

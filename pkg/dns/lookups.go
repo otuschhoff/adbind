@@ -57,12 +57,13 @@ func compatibilityResolver() *resolver {
 // This selects servers based on configured domain-specific servers, falling back to system DNS.
 // Note: Site-specific routing is handled at the dcrouter level.
 func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string) {
+	topology := snapshotTopology()
 	nameLower := normalizeDomainKey(name)
-	matchDomain := bestMatchDomain(nameLower, GetAllDomainDNSServers())
+	matchDomain := bestMatchDomain(nameLower, topology.allDomainServers())
 	if matchDomain == "" {
-		matchDomain = GetDefaultLookupDomain()
+		matchDomain = topology.lookupDomain
 	}
-	if servers := getDNSServersForLookupDomain(matchDomain); len(servers) > 0 {
+	if servers := topology.lookupDomainServers(matchDomain); len(servers) > 0 {
 		return servers, nil
 	}
 	return DefaultDNSServers(), nil
@@ -72,12 +73,12 @@ func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string
 // This selects servers based on the primary DNS domain configured for reverse lookups.
 // Note: Site-specific routing is handled at the dcrouter level.
 func GetDNSLookupPlanForAddr() (preferred []string, fallback []string) {
-	domain := GetPrimaryDNSDomain()
-	if servers := getDNSServersForLookupDomain(domain); len(servers) > 0 {
+	topology := snapshotTopology()
+	if servers := topology.lookupDomainServers(topology.primaryDomain); len(servers) > 0 {
 		return servers, nil
 	}
-	if fallbackDomain := GetDefaultLookupDomain(); fallbackDomain != "" {
-		if servers := getDNSServersForLookupDomain(fallbackDomain); len(servers) > 0 {
+	if fallbackDomain := topology.lookupDomain; fallbackDomain != "" {
+		if servers := topology.lookupDomainServers(fallbackDomain); len(servers) > 0 {
 			return servers, nil
 		}
 	}
@@ -112,19 +113,19 @@ func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 	_, _ = dnsDomain, addrs
 }
 
-func getDNSServersForLookupDomain(domain string) []string {
+func (s topologySnapshot) lookupDomainServers(domain string) []string {
 	normalizedDomain := normalizeDomainKey(domain)
 	if normalizedDomain == "" {
 		return nil
 	}
 
-	primaryDomain := normalizeDomainKey(GetPrimaryDNSDomain())
+	primaryDomain := normalizeDomainKey(s.primaryDomain)
 	if primaryDomain == "" || normalizedDomain == primaryDomain {
-		return uniqueServers(GetDomainDNSServers(normalizedDomain))
+		return uniqueServers(s.domainServers(normalizedDomain))
 	}
 
-	primaryServers := GetDomainDNSServers(primaryDomain)
-	trustedServers := GetDomainDNSServers(normalizedDomain)
+	primaryServers := s.domainServers(primaryDomain)
+	trustedServers := s.domainServers(normalizedDomain)
 	combined := append([]string{}, primaryServers...)
 	combined = append(combined, trustedServers...)
 	return uniqueServers(combined)

@@ -68,6 +68,11 @@ type GroupSearcher interface {
 
 // SIDResolver handles SID/UID/GID conversions and lookups.
 type SIDResolver interface {
+	accountSIDLookup
+	unixSIDMapping
+}
+
+type accountSIDLookup interface {
 	// LookupSID finds the name and type of a SID.
 	// Returns (name, accountType, error). Search errors retain their causes.
 	LookupSID(sid string) (string, int, error)
@@ -75,7 +80,9 @@ type SIDResolver interface {
 	// LookupName finds the SID and type of an object by name.
 	// Returns (sid, accountType, error). Search errors retain their causes.
 	LookupName(name string) (string, int, error)
+}
 
+type unixSIDMapping interface {
 	// SIDToUID converts a SID to a Unix UID.
 	SIDToUID(sid string) (uint32, error)
 
@@ -91,6 +98,11 @@ type SIDResolver interface {
 
 // ForestQuerier handles forest and domain topology queries.
 type ForestQuerier interface {
+	forestIdentity
+	trustedDomainTopology
+}
+
+type forestIdentity interface {
 	// GetForestName returns the forest root domain name.
 	GetForestName() (string, error)
 
@@ -102,7 +114,9 @@ type ForestQuerier interface {
 
 	// GetNetbiosName returns the NetBIOS name of the domain.
 	GetNetbiosName() (string, error)
+}
 
+type trustedDomainTopology interface {
 	// ListTrustedDomains returns information about trusted domains.
 	ListTrustedDomains() ([]TrustedDomainInfo, error)
 
@@ -155,14 +169,24 @@ type SIDExtractor interface {
 
 // Client is the main LDAP client interface combining all subsystem interfaces.
 type Client interface {
-	Searcher
-	UserSearcher
-	GroupSearcher
-	SIDResolver
+	directoryQueries
+	connectionNames
 
 	// Close closes the underlying LDAP connection.
 	Close() error
 
+	// SetDebug enables/disables debug logging for all components.
+	SetDebug(enabled bool)
+}
+
+type directoryQueries interface {
+	Searcher
+	UserSearcher
+	GroupSearcher
+	SIDResolver
+}
+
+type connectionNames interface {
 	// GetBaseDN returns the configured base DN for searches.
 	GetBaseDN() string
 
@@ -171,9 +195,6 @@ type Client interface {
 
 	// GetDNSDomain returns the configured DNS domain.
 	GetDNSDomain() string
-
-	// SetDebug enables/disables debug logging for all components.
-	SetDebug(enabled bool)
 }
 
 // UserInfo contains Active Directory user information including POSIX attributes.
@@ -202,17 +223,10 @@ type SiteSubnet struct {
 
 // ConnProvider provides an LDAP connection. Used for dependency injection.
 type ConnProvider interface {
+	connectionNames
+
 	// GetConn returns the underlying LDAP connection.
 	GetConn() *ldap.Conn
-
-	// GetBaseDN returns the base DN for searches.
-	GetBaseDN() string
-
-	// GetDomain returns the domain name.
-	GetDomain() string
-
-	// GetDNSDomain returns the DNS domain.
-	GetDNSDomain() string
 
 	// GetPageSize returns the page size for paging searches.
 	GetPageSize() int

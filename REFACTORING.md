@@ -616,6 +616,21 @@ vet passed for the affected packages. Windows amd64 build, test
 cross-compilation, and vet passed for supported packages. No native
 Windows, container qualification, or live AD operations ran.
 
+The thirty-first batch is in progress. It closes 16 distinct configured
+findings from `f87d8a56`, leaving 34 of the requested 50 outstanding.
+The uncapped amd64 inventories went from 205 to 192 on Linux and from
+209 to 195 on Windows, excluding variable `gomoddirectives` reports.
+Neither platform reported type-check findings or per-file analyzer
+increases.
+
+The changes simplify trace formatting and LDAP interface composition,
+consolidate DNS topology reads, and update selected file and test fixture
+boundaries. Offline Linux normal and race tests and vet passed for the
+affected packages. Windows amd64 build, test cross-compilation, and vet
+passed. The separate DNS exported-surface test still reports the inherited
+digest mismatch on both platforms; the observed digest is unchanged. No
+native Windows tests, container qualification, or live AD operations ran.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

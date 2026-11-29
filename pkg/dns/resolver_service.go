@@ -30,7 +30,7 @@ const (
 
 // ResolverService exposes adbind's internal DNS resolver as a local UDP/TCP DNS service.
 type ResolverService struct {
-	resolver   Resolver
+	resolver   resolverLookups
 	query      func(context.Context, []byte) ([]byte, error)
 	udpConn    *net.UDPConn
 	tcpLn      net.Listener
@@ -41,6 +41,12 @@ type ResolverService struct {
 	failed     chan error
 	drain      netutil.ListenerDrain
 	unregister func()
+}
+
+type resolverLookups interface {
+	LookupSRV(context.Context, string) (string, []*net.SRV, error)
+	LookupHost(context.Context, string) ([]string, error)
+	LookupAddr(context.Context, string) ([]string, error)
 }
 
 type wireQuestionResolver interface {
@@ -130,7 +136,7 @@ func StartLocalResolverServiceWithLimits(addr string, limits netutil.Limits) (*R
 	return startResolverService(addr, limits, GetResolver())
 }
 
-func startResolverService(addr string, limits netutil.Limits, resolver Resolver) (*ResolverService, error) {
+func startResolverService(addr string, limits netutil.Limits, resolver resolverLookups) (*ResolverService, error) {
 	return startResolverServiceWithHandler(addr, limits, resolver, nil)
 }
 
@@ -142,7 +148,7 @@ func StartResolverServiceWithHandler(addr string, limits netutil.Limits, query f
 	return startResolverServiceWithHandler(addr, limits, nil, query)
 }
 
-func startResolverServiceWithHandler(addr string, limits netutil.Limits, resolver Resolver, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
+func startResolverServiceWithHandler(addr string, limits netutil.Limits, resolver resolverLookups, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
 	service := &ResolverService{resolver: resolver, query: query, work: netutil.NewWork(limits)}
 	if service.query == nil {
 		service.query = service.handleDNSQueryContext

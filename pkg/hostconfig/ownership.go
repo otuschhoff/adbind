@@ -367,10 +367,12 @@ func atomicWrite(path string, body []byte, mode os.FileMode, uid, gid int) (retE
 }
 
 func syncDir(path string) error {
-	dir, err := os.Open(path)
+	// Match the directory resolution used by rename, but never open a non-directory.
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return fmt.Errorf("open host file directory for sync: %w", err)
 	}
+	dir := os.NewFile(uintptr(fd), path)
 	if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
 		return fmt.Errorf("sync and close host file directory: %w", err)
 	}

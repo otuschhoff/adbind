@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"encoding/binary"
 	"reflect"
 	"syscall"
 	"testing"
@@ -9,12 +10,15 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func adapterDNSFixture(ip [4]byte) *windows.IpAdapterDnsServerAdapter {
-	address := new(syscall.RawSockaddrAny)
-	ipv4 := (*syscall.RawSockaddrInet4)(unsafe.Pointer(address))
-	*ipv4 = syscall.RawSockaddrInet4{Family: windows.AF_INET, Addr: ip}
+func adapterDNSFixture(t *testing.T, ip [4]byte) *windows.IpAdapterDnsServerAdapter {
+	t.Helper()
+	address := &syscall.RawSockaddrAny{Addr: syscall.RawSockaddr{Family: windows.AF_INET}}
+	// sockaddr_in starts its payload with the two port bytes, then the IPv4 address.
+	if _, err := binary.Decode(ip[:], binary.BigEndian, address.Addr.Data[2:6]); err != nil {
+		t.Fatal(err)
+	}
 	return &windows.IpAdapterDnsServerAdapter{Address: windows.SocketAddress{
-		Sockaddr: address, SockaddrLength: int32(unsafe.Sizeof(*ipv4)),
+		Sockaddr: address, SockaddrLength: int32(unsafe.Sizeof(syscall.RawSockaddrInet4{})),
 	}}
 }
 
@@ -24,10 +28,10 @@ func TestNativeAdapterDNSFiltersAndDeduplicates(t *testing.T) {
 	tail := &windows.IpAdapterDnsServerAdapter{}
 	adapter.FirstDnsServerAddress = tail
 	for _, ip := range ips {
-		tail.Next = adapterDNSFixture(ip)
+		tail.Next = adapterDNSFixture(t, ip)
 		tail = tail.Next
 	}
-	adapter.Next = &windows.IpAdapterAddresses{FirstDnsServerAddress: adapterDNSFixture([4]byte{192, 0, 2, 2})}
+	adapter.Next = &windows.IpAdapterAddresses{FirstDnsServerAddress: adapterDNSFixture(t, [4]byte{192, 0, 2, 2})}
 	actual, err := collectAdapterDNS(adapter)
 	if err != nil || !reflect.DeepEqual(actual, []string{"192.0.2.1"}) {
 		t.Fatal("native DNS filtering changed", actual, err)
@@ -39,7 +43,7 @@ func TestNativeAdapterDNSRejectsCyclicAndOversizedChains(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			first := &windows.IpAdapterAddresses{
 				OperStatus:            windows.IfOperStatusUp,
-				FirstDnsServerAddress: adapterDNSFixture([4]byte{192, 0, 2, 1}),
+				FirstDnsServerAddress: adapterDNSFixture(t, [4]byte{192, 0, 2, 1}),
 			}
 			switch kind {
 			case "adapter-cycle":
@@ -55,7 +59,7 @@ func TestNativeAdapterDNSRejectsCyclicAndOversizedChains(t *testing.T) {
 			case "addresses-bound":
 				tail := first.FirstDnsServerAddress
 				for range 64 {
-					tail.Next = adapterDNSFixture([4]byte{192, 0, 2, 1})
+					tail.Next = adapterDNSFixture(t, [4]byte{192, 0, 2, 1})
 					tail = tail.Next
 				}
 			case "empty":

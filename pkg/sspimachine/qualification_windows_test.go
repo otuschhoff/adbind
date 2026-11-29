@@ -18,7 +18,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/go-ldap/ldap/v3"
 	"golang.org/x/sys/windows"
@@ -28,6 +27,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
@@ -42,15 +42,9 @@ var (
 	qualificationData    = flag.String("w19-data", "", "Internal SCM helper evidence directory")
 )
 
-var processHandleCount = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessHandleCount")
-
 func qualificationHandles() (uint32, error) {
-	var count uint32
-	result, _, err := processHandleCount.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&count)))
-	if result == 0 {
-		return 0, err
-	}
-	return count, nil
+	snapshot, err := stats.Process()
+	return snapshot.Handles, err
 }
 
 type qualificationObserver struct {

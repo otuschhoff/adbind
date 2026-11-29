@@ -59,7 +59,7 @@ func TestResolverRequiresBothTransports(t *testing.T) {
 
 func TestPrivateDNSResolverRetainsTopologySnapshot(t *testing.T) {
 	provider := &staticDNSProvider{domains: map[string][]string{"example.test": {"192.0.2.1"}}}
-	previous := getTopologyDNSProvider()
+	previous := snapshotTopology().provider
 	SetTopologyDNSProvider(provider)
 	defer SetTopologyDNSProvider(previous)
 	resolver := NewResolverWithOptions(ResolverOptions{PrimaryDomain: "example.test"})
