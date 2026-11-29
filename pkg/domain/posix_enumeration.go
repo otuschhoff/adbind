@@ -108,9 +108,10 @@ func (d *Domain) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
 		return nil, err
 	}
 	if !found {
-		return withLDAPFailover(d, "POSIX user enumeration", "", func(client *ldapclient.ADClient) ([]*ldapattr.UserInfo, error) {
+		read, err := withLDAPFailoverTimed(d, "POSIX user enumeration", "", func(client *ldapclient.ADClient) ([]*ldapattr.UserInfo, error) {
 			return client.ListUsers()
 		})
+		return read.value, err
 	}
 	users := make([]*ldapattr.UserInfo, 0, len(entries))
 	for _, entry := range entries {
@@ -142,9 +143,10 @@ func (d *Domain) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 		return nil, err
 	}
 	if !found {
-		return withLDAPFailover(d, "POSIX group enumeration", "", func(client *ldapclient.ADClient) ([]*ldapattr.GroupInfo, error) {
+		read, err := withLDAPFailoverTimed(d, "POSIX group enumeration", "", func(client *ldapclient.ADClient) ([]*ldapattr.GroupInfo, error) {
 			return client.ListGroups()
 		})
+		return read.value, err
 	}
 	groups := make([]*ldapattr.GroupInfo, 0, len(entries))
 	for _, entry := range entries {

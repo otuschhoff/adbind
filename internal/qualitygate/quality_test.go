@@ -428,9 +428,37 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 			defer cancel()
 			// Make turns these overrides into recipe text. Expand paths only
 			// in the shell, inside the recipes' quoted arguments.
-			cmd := exec.CommandContext(ctx, "make", "--no-print-directory", test.target,
-				"TOOLS_DIR=$$ADBIND_QUALITY_TOOLS",
-				`GO=env -u GOROOT GOTOOLCHAIN=local "$$ADBIND_QUALITY_GO"`)
+			const (
+				tools = "TOOLS_DIR=$$ADBIND_QUALITY_TOOLS"
+				goCmd = `GO=env -u GOROOT GOTOOLCHAIN=local "$$ADBIND_QUALITY_GO"`
+			)
+			var cmd *exec.Cmd
+			switch test.target {
+			case "quality":
+				cmd = exec.CommandContext(ctx, "make", "--no-print-directory", "quality", tools, goCmd)
+			case "format":
+				cmd = exec.CommandContext(ctx, "make", "--no-print-directory", "format", tools, goCmd)
+			case "tidy":
+				cmd = exec.CommandContext(ctx, "make", "--no-print-directory", "tidy", tools, goCmd)
+			case "lint":
+				cmd = exec.CommandContext(ctx, "make", "--no-print-directory", "lint", tools, goCmd)
+			case "golangci":
+				cmd = exec.CommandContext(ctx, "make", "--no-print-directory", "golangci", tools, goCmd)
+			case "sdk-format":
+				cmd = exec.CommandContext(ctx, "make", "--no-print-directory", "sdk-format", tools, goCmd)
+			case "sdk-tidy":
+				cmd = exec.CommandContext(ctx, "make", "--no-print-directory", "sdk-tidy", tools, goCmd)
+			case "sdk-lint":
+				cmd = exec.CommandContext(ctx, "make", "--no-print-directory", "sdk-lint", tools, goCmd)
+			case "sdk-golangci":
+				cmd = exec.CommandContext(ctx, "make", "--no-print-directory", "sdk-golangci", tools, goCmd)
+			case "sdk-dns-consumer-check":
+				cmd = exec.CommandContext(ctx, "make", "--no-print-directory", "sdk-dns-consumer-check", tools, goCmd)
+			case "sdk-combined-consumer-check":
+				cmd = exec.CommandContext(ctx, "make", "--no-print-directory", "sdk-combined-consumer-check", tools, goCmd)
+			default:
+				t.Fatalf("unsupported quality fixture target %q", test.target)
+			}
 			cmd.Dir = root
 			cmd.Env = append(os.Environ(), "GOPROXY=off",
 				"ADBIND_QUALITY_TOOLS="+filepath.Join(root, "tools"), "ADBIND_QUALITY_GO="+goBinary)

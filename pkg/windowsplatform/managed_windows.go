@@ -29,20 +29,29 @@ func ServiceSID(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("encode service name: %w", err)
 	}
-	var buffer [68]byte
-	size := uint32(len(buffer))
+	// A SID starts with revision, count and a six-byte identifier authority,
+	// followed here by six DWORD subauthorities. Use a typed, aligned output
+	// buffer and validate the service SID shape before reading its words.
+	var buffer struct {
+		revision, count uint8
+		authority       [6]byte
+		subAuthority    [6]uint32
+	}
+	const serviceSIDSize = 8 + 4*6
+	size := uint32(serviceSIDSize)
 	status, _, _ := windows.NewLazySystemDLL("ntdll.dll").NewProc("RtlCreateServiceSid").Call(
-		uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&size)))
+		uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(&buffer)), uintptr(unsafe.Pointer(&size)))
 	if status != 0 {
 		// NTSTATUS occupies only the low 32 bits of the syscall result.
 		code := windows.NTStatus(status & 0xffffffff)
 		return "", fmt.Errorf("derive service SID: %w", code)
 	}
-	sid := (*windows.SID)(unsafe.Pointer(&buffer[0]))
-	if !sid.IsValid() {
+	if size != serviceSIDSize || buffer.revision != 1 || buffer.count != uint8(len(buffer.subAuthority)) ||
+		buffer.authority != windows.SECURITY_NT_AUTHORITY.Value || buffer.subAuthority[0] != 80 {
 		return "", errors.New("invalid service SID returned by Windows")
 	}
-	return sid.String(), nil
+	sub := buffer.subAuthority
+	return fmt.Sprintf("S-1-5-80-%d-%d-%d-%d-%d", sub[1], sub[2], sub[3], sub[4], sub[5]), nil
 }
 
 func managedDescriptor(sid string, directory, writable, executable bool) (*windows.SECURITY_DESCRIPTOR, error) {

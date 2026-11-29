@@ -857,6 +857,28 @@ checkout permissions and socket path limits blocked some setup, and
 other runs hit DNS inventory mismatches and an automount test timeout.
 Native Windows tests, stock-client matrices, and live AD were not run.
 
+**Configured lint cleanup, batch 41:** Closed eight distinct findings
+relative to `7091dc21`: five `gosec`, two `ireturn`, and one `wrapcheck`.
+Uncapped counts fell from 39 to 34 on Linux amd64 and from 60 to 54
+on Windows amd64, excluding variable `gomoddirectives` reports. No
+new findings or suppressions. The batch fell short of the roughly
+30-finding target.
+
+The Linux NSS deployment and quality-gate fixtures now allow only
+explicit lookup pairs and Make targets. Windows Event Log uses a
+structured provider query, and the service SID type uses a typed
+buffer. LDAP packet-capture writes now preserve typed causes with
+operation context; reads still pass through the original error.
+Kerberos diagnostics and domain reads no longer use redundant generic
+result adapters.
+
+Affected vet checks, Linux domain and LDAP client race suites,
+focused offline fixture tests, and Windows test cross-compilation
+passed. Broader daemon tests were blocked by checkout permissions
+and Unix socket path length; four baseline Kerberos CLI test failures
+were excluded from the focused run. Native Windows and live AD were
+not exercised.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

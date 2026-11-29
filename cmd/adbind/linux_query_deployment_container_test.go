@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -105,11 +106,79 @@ func deploymentNSSConfig(t *testing.T, provider string) {
 		"passwd: "+provider+"\ngroup: "+provider+"\nshadow: files\nhosts: files\nservices: files\n")
 }
 
+func deploymentNSSCommand(ctx context.Context, kind, name string) (*exec.Cmd, error) {
+	if kind == "passwd" {
+		return deploymentPasswdCommand(ctx, name)
+	}
+	if kind == "group" {
+		switch name {
+		case "extra@example.test":
+			return exec.CommandContext(ctx, "/work/nss-client", "group", "extra@example.test"), nil
+		case `EXAMPLE\extra`:
+			return exec.CommandContext(ctx, "/work/nss-client", "group", `EXAMPLE\extra`), nil
+		}
+	}
+	return nil, fmt.Errorf("unsupported deployment NSS lookup %q %q", kind, name)
+}
+
+func deploymentPasswdCommand(ctx context.Context, name string) (*exec.Cmd, error) {
+	switch name {
+	case "alice@example.test":
+		return exec.CommandContext(ctx, "/work/nss-client", "passwd", "alice@example.test"), nil
+	case "bob@example.test":
+		return exec.CommandContext(ctx, "/work/nss-client", "passwd", "bob@example.test"), nil
+	case "lq-fallback@example.test":
+		return exec.CommandContext(ctx, "/work/nss-client", "passwd", "lq-fallback@example.test"), nil
+	case "absent@example.test":
+		return exec.CommandContext(ctx, "/work/nss-client", "passwd", "absent@example.test"), nil
+	case `EXAMPLE\alice`:
+		return exec.CommandContext(ctx, "/work/nss-client", "passwd", `EXAMPLE\alice`), nil
+	case `EXAMPLE\bob`:
+		return exec.CommandContext(ctx, "/work/nss-client", "passwd", `EXAMPLE\bob`), nil
+	case `EXAMPLE\lq-fallback`:
+		return exec.CommandContext(ctx, "/work/nss-client", "passwd", `EXAMPLE\lq-fallback`), nil
+	default:
+		return nil, fmt.Errorf("unsupported deployment passwd lookup %q", name)
+	}
+}
+
+func TestDeploymentNSSCommandAllowsOnlyFixtureLookups(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"passwd", "alice@example.test"},
+		{"passwd", "bob@example.test"},
+		{"passwd", "lq-fallback@example.test"},
+		{"passwd", "absent@example.test"},
+		{"passwd", `EXAMPLE\alice`},
+		{"passwd", `EXAMPLE\bob`},
+		{"passwd", `EXAMPLE\lq-fallback`},
+		{"group", "extra@example.test"},
+		{"group", `EXAMPLE\extra`},
+	} {
+		cmd, err := deploymentNSSCommand(t.Context(), pair[0], pair[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(cmd.Args, []string{"/work/nss-client", pair[0], pair[1]}) {
+			t.Fatalf("incorrect command for %q: %q", pair, cmd.Args)
+		}
+	}
+	for _, pair := range [][2]string{
+		{"passwd", "unknown@example.test"}, {"group", "alice@example.test"}, {"unknown", "alice@example.test"},
+	} {
+		if cmd, err := deploymentNSSCommand(t.Context(), pair[0], pair[1]); cmd != nil || err == nil {
+			t.Fatalf("unexpected command for %q: %v, %v", pair, cmd, err)
+		}
+	}
+}
+
 func deploymentNSS(t *testing.T, kind, name string, uid uint32, bypass bool) deploymentNSSResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, "/work/nss-client", kind, name)
+	command, err := deploymentNSSCommand(ctx, kind, name)
+	if err != nil {
+		t.Fatal(err)
+	}
 	command.Env = append(os.Environ(), "SSS_NSS_USE_MEMCACHE=YES")
 	if bypass {
 		command.Env = append(command.Env, "SSS_NSS_USE_MEMCACHE=NO")

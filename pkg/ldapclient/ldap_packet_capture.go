@@ -42,7 +42,20 @@ func (c *loggingConn) Write(b []byte) (int, error) {
 	if len(b) > 0 {
 		c.tx.Log(b)
 	}
-	return c.Conn.Write(b)
+	n, err := c.Conn.Write(b)
+	if err != nil {
+		return n, c.writeError(err)
+	}
+	return n, nil
+}
+
+func (c *loggingConn) writeError(err error) *net.OpError {
+	local, remote := c.LocalAddr(), c.RemoteAddr()
+	network := ""
+	if remote != nil {
+		network = remote.Network()
+	}
+	return &net.OpError{Op: "write", Net: network, Source: local, Addr: remote, Err: err}
 }
 
 type packetCapture struct {
