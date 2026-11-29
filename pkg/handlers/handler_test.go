@@ -26,7 +26,7 @@ const testProtocolVersion = 32
 func fixtureExtraLength(t *testing.T, data []byte) uint32 {
 	t.Helper()
 	size := len(data)
-	if size > protocol.WINBINDD_MAX_EXTRA_DATA {
+	if size > protocol.WinbindMaxExtraData {
 		t.Fatal("fixture extra data exceeds protocol limit")
 		return 0
 	}
@@ -94,7 +94,7 @@ func TestNativeSIDAndNameFields(t *testing.T) {
 				t.Fatal(err)
 			}
 			response, err := handler.HandleRequest(request)
-			if err != nil || response.Result != protocol.WINBINDD_OK {
+			if err != nil || response.Result != protocol.WinbindResultOK {
 				t.Fatalf("v%d %s: %+v %v", version, name, response, err)
 			}
 		}
@@ -172,14 +172,14 @@ func TestAllUnsupportedNativeCommandsFailOnWire(t *testing.T) {
 			}
 			for _, extra := range [][]byte{nil, []byte("S-1-5-21-5-7-6-500\x00")} {
 				response, err := handler.HandleRequest(&protocol.WinbinddRequest{Length: size, Cmd: command.Wire, ExtraData: extra})
-				if err == nil || response == nil || response.Result != protocol.WINBINDD_ERROR {
+				if err == nil || response == nil || response.Result != protocol.WinbindResultError {
 					t.Fatalf("v%d %s reported success: %+v %v", version, command.Name, response, err)
 				}
 				wire, err := response.Serialize()
 				if err != nil {
 					t.Fatal(err)
 				}
-				if binary.LittleEndian.Uint32(wire[4:8]) != protocol.WINBINDD_ERROR {
+				if binary.LittleEndian.Uint32(wire[4:8]) != protocol.WinbindResultError {
 					t.Fatalf("v%d %s wire success", version, command.Name)
 				}
 			}
@@ -278,7 +278,7 @@ func TestHandleRequestPing(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_PING,
+		Cmd: protocol.WinbindCmdPing,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -290,8 +290,8 @@ func TestHandleRequestPing(t *testing.T) {
 		t.Fatal("HandleRequest(PING) returned nil response")
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("PING response result = %d, want %d (WINBINDD_OK)", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("PING response result = %d, want %d (WINBINDD_OK)", resp.Result, protocol.WinbindResultOK)
 	}
 }
 
@@ -301,12 +301,12 @@ func TestNativeUnsupportedCommandsNeverSucceed(t *testing.T) {
 		handler.protocolVersion = version
 		for _, raw := range []uint32{14, 15, 17, 27, 28, 29, 30, 48} {
 			response, err := handler.HandleRequest(&protocol.WinbinddRequest{Length: 2136, Cmd: raw})
-			if err == nil || response == nil || response.Result != protocol.WINBINDD_ERROR {
+			if err == nil || response == nil || response.Result != protocol.WinbindResultError {
 				t.Fatalf("v%d unsupported raw%d succeeded: %+v %v", version, raw, response, err)
 			}
 		}
 	}
-	if response, err := newTestHandler("EXAMPLE", "example.com").HandleRequest(nil); err == nil || response == nil || response.Result != protocol.WINBINDD_ERROR {
+	if response, err := newTestHandler("EXAMPLE", "example.com").HandleRequest(nil); err == nil || response == nil || response.Result != protocol.WinbindResultError {
 		t.Fatal("nil request did not fail safely")
 	}
 }
@@ -316,7 +316,7 @@ func TestHandleRequestInterfaceVersion(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_INTERFACE_VERSION_OP,
+		Cmd: protocol.WinbindCmdInterfaceVersion,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -328,8 +328,8 @@ func TestHandleRequestInterfaceVersion(t *testing.T) {
 		t.Fatal("HandleRequest(INTERFACE_VERSION) returned nil response")
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("INTERFACE_VERSION response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("INTERFACE_VERSION response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	version := binary.LittleEndian.Uint32(resp.Data[0:4])
@@ -344,7 +344,7 @@ func TestHandleRequestDomainName(t *testing.T) {
 	handler := newTestHandler(expectedDomain, "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_DOMAIN_NAME,
+		Cmd: protocol.WinbindCmdDomainName,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -356,8 +356,8 @@ func TestHandleRequestDomainName(t *testing.T) {
 		t.Fatal("HandleRequest(DOMAIN_NAME) returned nil response")
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("DOMAIN_NAME response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("DOMAIN_NAME response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	// Extract domain name from response
@@ -373,7 +373,7 @@ func TestHandleRequestDomainInfo(t *testing.T) {
 	handler := newTestHandler(expectedDomain, "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_DOMAIN_INFO,
+		Cmd: protocol.WinbindCmdDomainInfo,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -385,28 +385,28 @@ func TestHandleRequestDomainInfo(t *testing.T) {
 		t.Fatal("HandleRequest(DOMAIN_INFO) returned nil response")
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("DOMAIN_INFO response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("DOMAIN_INFO response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	// Extract domain name from response
-	domainStr := protocol.ExtractString(resp.Data[:protocol.FSTRING_LEN])
+	domainStr := protocol.ExtractString(resp.Data[:protocol.WinbindFixedStringLen])
 	if domainStr != expectedDomain {
 		t.Errorf("DOMAIN_INFO name returned %q, want %q", domainStr, expectedDomain)
 	}
 
-	dnsDomain := protocol.ExtractString(resp.Data[protocol.FSTRING_LEN : 2*protocol.FSTRING_LEN])
+	dnsDomain := protocol.ExtractString(resp.Data[protocol.WinbindFixedStringLen : 2*protocol.WinbindFixedStringLen])
 	expectedDNS := strings.ToUpper("testdomain.local")
 	if dnsDomain != expectedDNS {
 		t.Errorf("DOMAIN_INFO dns domain returned %q, want %q", dnsDomain, expectedDNS)
 	}
 
-	sid := protocol.ExtractString(resp.Data[2*protocol.FSTRING_LEN : 3*protocol.FSTRING_LEN])
+	sid := protocol.ExtractString(resp.Data[2*protocol.WinbindFixedStringLen : 3*protocol.WinbindFixedStringLen])
 	if sid != "" {
 		t.Errorf("DOMAIN_INFO sid returned %q, want empty", sid)
 	}
 
-	flagOffset := 3 * protocol.FSTRING_LEN
+	flagOffset := 3 * protocol.WinbindFixedStringLen
 	if resp.Data[flagOffset] != 1 || resp.Data[flagOffset+1] != 1 || resp.Data[flagOffset+2] != 1 {
 		t.Errorf("DOMAIN_INFO flags returned %v, want [1 1 1]", resp.Data[flagOffset:flagOffset+3])
 	}
@@ -417,7 +417,7 @@ func TestHandleRequestNetbiosName(t *testing.T) {
 	expectedDomain := "TESTDOMAIN"
 	handler := newTestHandler(expectedDomain, "testdomain.local")
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_NETBIOS_NAME,
+		Cmd: protocol.WinbindCmdNetBIOSName,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -429,8 +429,8 @@ func TestHandleRequestNetbiosName(t *testing.T) {
 		t.Fatal("HandleRequest(NETBIOS_NAME) returned nil response")
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("NETBIOS_NAME response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("NETBIOS_NAME response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	// Extract NetBIOS name from response
@@ -445,16 +445,16 @@ func TestHandleRequestAllocateUIDCompat_UsesNetbiosStatsKey(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 	handler.logCallStats = true
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdAllocateUID}
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 
 	_, _ = handler.HandleRequest(req)
 
-	if _, ok := handler.callStats[protocol.WINBINDD_NETBIOS_NAME]; !ok {
-		t.Fatalf("callStats missing key %d (WINBINDD_NETBIOS_NAME)", protocol.WINBINDD_NETBIOS_NAME)
+	if _, ok := handler.callStats[protocol.WinbindCmdNetBIOSName]; !ok {
+		t.Fatalf("callStats missing key %d (WINBINDD_NETBIOS_NAME)", protocol.WinbindCmdNetBIOSName)
 	}
-	if _, ok := handler.callStats[protocol.WINBINDD_ALLOCATE_UID]; ok {
-		t.Fatalf("callStats unexpectedly used key %d (WINBINDD_ALLOCATE_UID)", protocol.WINBINDD_ALLOCATE_UID)
+	if _, ok := handler.callStats[protocol.WinbindCmdAllocateUID]; ok {
+		t.Fatalf("callStats unexpectedly used key %d (WINBINDD_ALLOCATE_UID)", protocol.WinbindCmdAllocateUID)
 	}
 }
 
@@ -462,7 +462,7 @@ func TestHandleRequestAllocateUIDCompat_ReturnsNetbiosName(t *testing.T) {
 	expectedDomain := "TESTDOMAIN"
 	handler := newTestHandler(expectedDomain, "testdomain.local")
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdAllocateUID}
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 
 	resp, err := handler.HandleRequest(req)
@@ -472,8 +472,8 @@ func TestHandleRequestAllocateUIDCompat_ReturnsNetbiosName(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd43 NETBIOS_NAME compat) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd43 NETBIOS_NAME compat result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd43 NETBIOS_NAME compat result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd43 NETBIOS_NAME compat structVersion = %d, want 2", resp.StructVersion)
@@ -490,13 +490,13 @@ func TestHandleRequestAllocateUIDNonCompat_KeepsAllocateUIDStatsKey(t *testing.T
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 	handler.logCallStats = true
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdAllocateUID}
 	copy(req.Agent[:], []byte("service-account\x00"))
 
 	_, _ = handler.HandleRequest(req)
 
-	if _, ok := handler.callStats[protocol.WINBINDD_ALLOCATE_UID]; !ok {
-		t.Fatalf("callStats missing key %d (WINBINDD_ALLOCATE_UID)", protocol.WINBINDD_ALLOCATE_UID)
+	if _, ok := handler.callStats[protocol.WinbindCmdAllocateUID]; !ok {
+		t.Fatalf("callStats missing key %d (WINBINDD_ALLOCATE_UID)", protocol.WinbindCmdAllocateUID)
 	}
 }
 
@@ -505,7 +505,7 @@ func TestHandleRequestInfo(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_INFO,
+		Cmd: protocol.WinbindCmdInfo,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -517,14 +517,14 @@ func TestHandleRequestInfo(t *testing.T) {
 		t.Fatal("HandleRequest(INFO) returned nil response")
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("INFO response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("INFO response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	if resp.Data[0] != byte('\\') {
 		t.Errorf("INFO separator = %q, want %q", resp.Data[0], byte('\\'))
 	}
-	infoStr := protocol.ExtractString(resp.Data[1 : 1+protocol.FSTRING_LEN])
+	infoStr := protocol.ExtractString(resp.Data[1 : 1+protocol.WinbindFixedStringLen])
 	if infoStr == "" {
 		t.Error("INFO returned empty version string")
 	}
@@ -615,8 +615,8 @@ func TestHandleRequestPingDCCompat31(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd=31) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd=31 response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd=31 response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if got := protocol.ExtractString(resp.ExtraData); got != "dc1.testdomain.local" {
 		t.Fatalf("cmd=31 extra_data dc = %q, want %q", got, "dc1.testdomain.local")
@@ -634,8 +634,8 @@ func TestHandleRequestPingCompat32(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd=32) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd=32 response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd=32 response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != uint32(testProtocolVersion) {
 		t.Fatalf("cmd=32 version = %d, want %d", got, testProtocolVersion)
@@ -653,8 +653,8 @@ func TestHandleRequestInfoCompat33(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd=33) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd=33 response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd=33 response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.Data[0] != byte('\\') {
 		t.Fatalf("cmd=33 separator = %q, want %q", resp.Data[0], byte('\\'))
@@ -678,15 +678,15 @@ func TestHandleRequestUnhandledCommand(t *testing.T) {
 		t.Fatal("HandleRequest() returned nil response")
 	}
 
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Errorf("Unhandled command response result = %d, want %d (WINBINDD_ERROR)", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Errorf("Unhandled command response result = %d, want %d (WINBINDD_ERROR)", resp.Result, protocol.WinbindResultError)
 	}
 }
 
 func TestHandleRequestSetGrEnt(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_SETGRENT}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdSetGroupEntries}
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
 		t.Fatalf("HandleRequest(SETGRENT) returned error: %v", err)
@@ -694,15 +694,15 @@ func TestHandleRequestSetGrEnt(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(SETGRENT) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("SETGRENT response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("SETGRENT response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 }
 
 func TestHandleRequestCheckMachineAccount(t *testing.T) {
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdCheckMachineAccount}
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
 		t.Fatalf("HandleRequest(CHECK_MACHACC) returned error: %v", err)
@@ -710,15 +710,15 @@ func TestHandleRequestCheckMachineAccount(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(CHECK_MACHACC) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("CHECK_MACHACC response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("CHECK_MACHACC response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 }
 
 func TestHandleRequestCheckMachineAccountFailsWithoutBackends(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdCheckMachineAccount}
 	resp, err := handler.HandleRequest(req)
 	if err == nil {
 		t.Fatal("HandleRequest(CHECK_MACHACC) expected error without backend")
@@ -726,8 +726,8 @@ func TestHandleRequestCheckMachineAccountFailsWithoutBackends(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(CHECK_MACHACC) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("CHECK_MACHACC response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("CHECK_MACHACC response result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 }
 
@@ -745,7 +745,7 @@ func TestHandleRequestCmd23LookupRIDsFromData(t *testing.T) {
 	client := newMockLDAPClient(user, nil)
 	handler := newTestHandlerWithLDAP(t, "LABD", "eu.example.com", client)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdCheckMachineAccount}
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	binary.LittleEndian.PutUint32(req.Data[:4], 7507)
 
@@ -756,8 +756,8 @@ func TestHandleRequestCmd23LookupRIDsFromData(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd23 LOOKUPRIDS data) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd23 LOOKUPRIDS response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd23 LOOKUPRIDS response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if got := protocol.ExtractString(resp.Data[:]); got != "LABD" {
 		t.Fatalf("cmd23 LOOKUPRIDS domain = %q, want %q", got, "LABD")
@@ -785,7 +785,7 @@ func TestHandleRequestCmd23LookupRIDsFromExtraData(t *testing.T) {
 	client := newMockLDAPClient(user, nil)
 	handler := newTestHandlerWithLDAP(t, "LABD", "eu.example.com", client)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdCheckMachineAccount}
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	req.ExtraData = []byte("7507\n\x00")
 	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
@@ -797,8 +797,8 @@ func TestHandleRequestCmd23LookupRIDsFromExtraData(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd23 LOOKUPRIDS extra_data) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd23 LOOKUPRIDS response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd23 LOOKUPRIDS response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if got := protocol.ExtractString(resp.Data[:]); got != "LABD" {
 		t.Fatalf("cmd23 LOOKUPRIDS domain = %q, want %q", got, "LABD")
@@ -830,7 +830,7 @@ func TestHandleRequestCmd23LookupRIDsUserAndGroup(t *testing.T) {
 	client := newMockLDAPClient(user, group)
 	handler := newTestHandlerWithLDAP(t, "LABD", "eu.example.com", client)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdCheckMachineAccount}
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	req.ExtraData = []byte("7507\n8888\n\x00")
 	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
@@ -842,8 +842,8 @@ func TestHandleRequestCmd23LookupRIDsUserAndGroup(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd23 LOOKUPRIDS user/group) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd23 LOOKUPRIDS user/group response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd23 LOOKUPRIDS user/group response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if got := protocol.ExtractString(resp.Data[:]); got != "LABD" {
 		t.Fatalf("cmd23 LOOKUPRIDS user/group domain = %q, want %q", got, "LABD")
@@ -867,7 +867,7 @@ func TestHandleRequestCmd23LookupRIDsNotFoundMatchesCompatShape(t *testing.T) {
 	client := newMockLDAPClient(user, nil)
 	handler := newTestHandlerWithLDAP(t, "LABD", "eu.example.com", client)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdCheckMachineAccount}
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	binary.LittleEndian.PutUint32(req.Data[:4], 12749) // unresolved RID
 
@@ -928,8 +928,8 @@ func TestHandleRequestLookupNameCompatParsesUser40(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(LOOKUPNAME compat) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("LOOKUPNAME compat response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("LOOKUPNAME compat response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("LOOKUPNAME compat structVersion = %d, want 2", resp.StructVersion)
@@ -958,7 +958,7 @@ func TestHandleRequestCmd13Proto31AuthShapeRoutesToPamAuth(t *testing.T) {
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 	handler.protocolVersion = 31
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdLookupName}
 	protocol.SetString(req.Agent[:], "wbinfo")
 	protocol.SetString(req.Agent[40:], "alice")
 	protocol.SetString(req.Data[:], "secret")
@@ -970,10 +970,10 @@ func TestHandleRequestCmd13Proto31AuthShapeRoutesToPamAuth(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd13 proto31 auth-shape) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd13 proto31 auth-shape result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd13 proto31 auth-shape result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
-	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN]); got != "NT_STATUS_OK" {
+	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.WinbindFixedStringLen]); got != "NT_STATUS_OK" {
 		t.Fatalf("cmd13 proto31 auth-shape nt_status = %q, want %q", got, "NT_STATUS_OK")
 	}
 	if got := protocol.ExtractString(resp.Data[0:256]); got == user.SID {
@@ -994,7 +994,7 @@ func TestHandleRequestCmd13Proto32AuthShapeStaysLookupName(t *testing.T) {
 	}
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdLookupName}
 	protocol.SetString(req.Agent[:], "wbinfo")
 	protocol.SetString(req.Agent[40:], "alice")
 	protocol.SetString(req.Data[:], "secret")
@@ -1009,7 +1009,7 @@ func TestHandleRequestCmd13Proto32AuthShapeStaysLookupName(t *testing.T) {
 	if got := protocol.ExtractString(resp.Data[0:256]); got != user.SID {
 		t.Fatalf("cmd13 proto32 auth-shape SID = %q, want %q", got, user.SID)
 	}
-	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN]); got == "NT_STATUS_OK" {
+	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.WinbindFixedStringLen]); got == "NT_STATUS_OK" {
 		t.Fatalf("cmd13 proto32 auth-shape unexpectedly routed to PAM_AUTH")
 	}
 }
@@ -1036,8 +1036,8 @@ func TestHandleRequestCmd9Proto31MapsToGetPwEnt(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd9 proto31) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd9 proto31 result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd9 proto31 result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 1 {
 		t.Fatalf("cmd9 proto31 user count = %d, want 1", got)
@@ -1058,7 +1058,7 @@ func TestHandleRequestCmd13Proto31LookupNameShapeRoutesToPamAuth(t *testing.T) {
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 	handler.protocolVersion = 31
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdLookupName}
 	protocol.SetString(req.Agent[:], "wbinfo")
 	protocol.SetString(req.Agent[40:], "alice")
 	protocol.SetString(req.Data[:], "secret")
@@ -1070,10 +1070,10 @@ func TestHandleRequestCmd13Proto31LookupNameShapeRoutesToPamAuth(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd13 proto31 lookup-shape) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd13 proto31 lookup-shape result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd13 proto31 lookup-shape result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
-	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN]); got != "NT_STATUS_OK" {
+	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.WinbindFixedStringLen]); got != "NT_STATUS_OK" {
 		t.Fatalf("cmd13 proto31 lookup-shape nt_status = %q, want %q", got, "NT_STATUS_OK")
 	}
 	if got := protocol.ExtractString(resp.Data[0:256]); got == user.SID {
@@ -1106,8 +1106,8 @@ func TestHandleRequestLookupNameCompatParsesGroup40(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(LOOKUPNAME compat group40) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("LOOKUPNAME compat group40 response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("LOOKUPNAME compat group40 response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("LOOKUPNAME compat group40 structVersion = %d, want 2", resp.StructVersion)
@@ -1146,8 +1146,8 @@ func TestHandleRequestLookupNameIgnoresNSSWinbindCallerTag(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(LOOKUPNAME caller-tag user field) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("LOOKUPNAME caller-tag user field result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("LOOKUPNAME caller-tag user field result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if gotSID := protocol.ExtractString(resp.Data[0:256]); gotSID != user.SID {
 		t.Fatalf("LOOKUPNAME caller-tag user field SID = %q, want %q", gotSID, user.SID)
@@ -1159,8 +1159,8 @@ func TestGetLookupNameNotFoundResponseUsesSambaShape(t *testing.T) {
 	if resp == nil {
 		t.Fatal("getLookupNameNotFoundResponse() returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("LOOKUPNAME not-found response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("LOOKUPNAME not-found response result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 	if resp.StructVersion != 0 {
 		t.Fatalf("LOOKUPNAME not-found structVersion = %d, want 0", resp.StructVersion)
@@ -1196,8 +1196,8 @@ func TestHandleRequestLookupSidCompat(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(LOOKUPSID compat) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("LOOKUPSID compat response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("LOOKUPSID compat response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("LOOKUPSID compat structVersion = %d, want 2", resp.StructVersion)
@@ -1222,8 +1222,8 @@ func TestGetLookupSidNotFoundResponseUsesSambaShape(t *testing.T) {
 	if resp == nil {
 		t.Fatal("getLookupSidNotFoundResponse() returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("LOOKUPSID not-found response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("LOOKUPSID not-found response result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 	if resp.StructVersion != 0 {
 		t.Fatalf("LOOKUPSID not-found structVersion = %d, want 0", resp.StructVersion)
@@ -1252,8 +1252,8 @@ func TestHandleRequestLookupSidCompatNotFoundUsesSambaShape(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(LOOKUPSID compat not found) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("LOOKUPSID compat not-found response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("LOOKUPSID compat not-found response result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 	if resp.StructVersion != 0 {
 		t.Fatalf("LOOKUPSID compat not-found structVersion = %d, want 0", resp.StructVersion)
@@ -1270,7 +1270,7 @@ func TestHandleRequestLookupSidCompatNotFoundUsesSambaShape(t *testing.T) {
 }
 
 func TestSidToUIDSIDFromRequestCmd25CompatSideband(t *testing.T) {
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdPing}
 	req.ExtraData = []byte("S-1-5-21-749-139-949-7507\n\x00")
 	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
@@ -1284,7 +1284,7 @@ func TestSidToUIDSIDFromRequestCmd25CompatSideband(t *testing.T) {
 }
 
 func TestSidToUIDSIDFromRequestCmd14UsesDataField(t *testing.T) {
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_SID_TO_UID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdSIDToUID}
 	protocol.SetString(req.Data[:], "S-1-5-21-749-139-949-7507")
 
 	sid, compat := sidToUIDSIDFromRequest(req)
@@ -1297,7 +1297,7 @@ func TestSidToUIDSIDFromRequestCmd14UsesDataField(t *testing.T) {
 }
 
 func TestHandleSidToUidCmd25CompatIncludesSambaTail(t *testing.T) {
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdPing}
 	req.ExtraData = []byte("S-1-5-21-749-139-949-7507\n\x00")
 	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
@@ -1325,7 +1325,7 @@ func TestHandleRequestCmd25CompatSID2XIDUserResponse(t *testing.T) {
 	}
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdPing}
 	req.ExtraData = []byte(user.SID + "\n\x00")
 	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
@@ -1333,8 +1333,8 @@ func TestHandleRequestCmd25CompatSID2XIDUserResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleRequest(cmd25 SID2XID user) returned error: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd25 SID2XID user result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd25 SID2XID user result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if got := string(resp.ExtraData); got != "U1001\n\x00" {
 		t.Fatalf("cmd25 SID2XID user extra_data = %q, want %q", got, "U1001\\n\\x00")
@@ -1354,7 +1354,7 @@ func TestHandleRequestCmd25CompatSID2XIDGroupResponse(t *testing.T) {
 	}
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdPing}
 	req.ExtraData = []byte(group.SID + "\n\x00")
 	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
@@ -1362,8 +1362,8 @@ func TestHandleRequestCmd25CompatSID2XIDGroupResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleRequest(cmd25 SID2XID group) returned error: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd25 SID2XID group result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd25 SID2XID group result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if got := string(resp.ExtraData); got != "G7001\n\x00" {
 		t.Fatalf("cmd25 SID2XID group extra_data = %q, want %q", got, "G7001\\n\\x00")
@@ -1378,8 +1378,8 @@ func TestGetSidToUIDCompatNotFoundResponseUsesSambaShape(t *testing.T) {
 	if resp == nil {
 		t.Fatal("getSidToUIDCompatNotFoundResponse() returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd25 not-found response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd25 not-found response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd25 not-found structVersion = %d, want 2", resp.StructVersion)
@@ -1395,7 +1395,7 @@ func TestGetSidToUIDCompatNotFoundResponseUsesSambaShape(t *testing.T) {
 func TestHandleRequestCmd25CompatSID2XIDNotFoundMatchesSambaShape(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdPing}
 	req.ExtraData = []byte("S-1-5-21-647557796-3002075530-702996772-12749\n\x00")
 	req.ExtraLen = fixtureExtraLength(t, req.ExtraData)
 
@@ -1406,8 +1406,8 @@ func TestHandleRequestCmd25CompatSID2XIDNotFoundMatchesSambaShape(t *testing.T) 
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd25 SID2XID not found) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd25 SID2XID not-found result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd25 SID2XID not-found result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd25 SID2XID not-found structVersion = %d, want 2", resp.StructVersion)
@@ -1433,7 +1433,7 @@ func TestHandleRequestGetUserSIDsIncludesCountHeader(t *testing.T) {
 	}
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETUSERSIDS}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserSIDs}
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 	copy(req.Agent[40:], []byte("user01\x00"))
 
@@ -1441,8 +1441,8 @@ func TestHandleRequestGetUserSIDsIncludesCountHeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleRequest(GETUSERSIDS) returned error: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETUSERSIDS result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETUSERSIDS result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("GETUSERSIDS structVersion = %d, want 2", resp.StructVersion)
@@ -1476,8 +1476,8 @@ func TestHandleRequestCmd44CompatGetUserSIDsBySID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleRequest(cmd44 GETUSERSIDS compat) returned error: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd44 GETUSERSIDS compat result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd44 GETUSERSIDS compat result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd44 GETUSERSIDS compat structVersion = %d, want 2", resp.StructVersion)
@@ -1514,8 +1514,8 @@ func TestHandleRequestCmd45CompatGetUserDomGroupsBySID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleRequest(cmd45 GETUSERDOMGROUPS compat) returned error: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd45 GETUSERDOMGROUPS compat result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd45 GETUSERDOMGROUPS compat result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd45 GETUSERDOMGROUPS compat structVersion = %d, want 2", resp.StructVersion)
@@ -1612,8 +1612,8 @@ func TestHandleRequestCmd46CompatGetSidAliasesBySID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleRequest(cmd46 GETSIDALIASES compat) returned error: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd46 GETSIDALIASES compat result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd46 GETSIDALIASES compat result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd46 GETSIDALIASES compat structVersion = %d, want 2", resp.StructVersion)
@@ -1729,8 +1729,8 @@ func TestHandleRequestCmd47CompatGetSidAliasesBySID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleRequest(cmd47 GETSIDALIASES compat) returned error: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd47 GETSIDALIASES compat result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd47 GETSIDALIASES compat result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd47 GETSIDALIASES compat structVersion = %d, want 2", resp.StructVersion)
@@ -1775,8 +1775,8 @@ func TestHandleRequestCmd47CompatGetSidAliasesNotFoundUsesSambaShape(t *testing.
 	if err != nil {
 		t.Fatalf("HandleRequest(cmd47 GETSIDALIASES not-found) returned error: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd47 GETSIDALIASES not-found result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd47 GETSIDALIASES not-found result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd47 GETSIDALIASES not-found structVersion = %d, want 2", resp.StructVersion)
@@ -1802,8 +1802,8 @@ func TestHandleRequestCmd46CompatGetSidAliasesNotFoundUsesSambaShape(t *testing.
 	if err != nil {
 		t.Fatalf("HandleRequest(cmd46 GETSIDALIASES not-found) returned error: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("cmd46 GETSIDALIASES not-found result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("cmd46 GETSIDALIASES not-found result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 	if resp.StructVersion != 0 {
 		t.Fatalf("cmd46 GETSIDALIASES not-found structVersion = %d, want 0", resp.StructVersion)
@@ -1836,15 +1836,15 @@ func TestHandleRequestGetPwSidUsesWinpasswdLayout(t *testing.T) {
 		t.Fatalf("getUserBySID() returned error: %v", err)
 	}
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWSID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserBySID}
 	copy(req.Data[:], []byte(user.SID+"\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
 		t.Fatalf("HandleRequest(GETPWSID) returned error: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETPWSID response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETPWSID response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("GETPWSID structVersion = %d, want 2", resp.StructVersion)
@@ -1880,7 +1880,7 @@ func TestHandleRequestGetPwSidUsesWinpasswdLayout(t *testing.T) {
 func TestHandleRequestGetPwSidIgnoresNSSWinbindCallerTag(t *testing.T) {
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWSID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserBySID}
 	copy(req.Agent[:], []byte("nss_winbind\x00"))
 
 	resp, err := handler.HandleRequest(req)
@@ -1920,8 +1920,8 @@ func TestHandleRequestCmd3CompatGetPwSidReadsSIDFromUser40(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleRequest(cmd3 GETPWSID compat) returned error: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd3 GETPWSID compat response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd3 GETPWSID compat response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd3 GETPWSID compat structVersion = %d, want 2", resp.StructVersion)
@@ -1976,7 +1976,7 @@ func TestParseXIDTokenRejectsInvalid(t *testing.T) {
 func TestHandleRequestXIDsToSIDsInvalidPayload(t *testing.T) {
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_XIDS_TO_SIDS}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdUnixIDsToSIDs}
 	req.ExtraData = []byte("not-a-token\n")
 
 	resp, err := handler.HandleRequest(req)
@@ -1986,8 +1986,8 @@ func TestHandleRequestXIDsToSIDsInvalidPayload(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(XIDS_TO_SIDS invalid) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("XIDS_TO_SIDS invalid response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("XIDS_TO_SIDS invalid response result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 }
 
@@ -2004,7 +2004,7 @@ func TestHandleXIDsToSIDsFormatsExtraDataTerminator(t *testing.T) {
 func TestHandleRequestXIDsToSIDsNotFoundReturnsDashPlaceholder(t *testing.T) {
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_XIDS_TO_SIDS}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdUnixIDsToSIDs}
 	req.ExtraData = []byte("G12345\n")
 
 	resp, err := handler.HandleRequest(req)
@@ -2014,8 +2014,8 @@ func TestHandleRequestXIDsToSIDsNotFoundReturnsDashPlaceholder(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(XIDS_TO_SIDS missing gid) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("XIDS_TO_SIDS missing gid response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("XIDS_TO_SIDS missing gid response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if got := string(resp.ExtraData); got != "-\n\x00" {
 		t.Fatalf("XIDS_TO_SIDS missing gid extra_data = %q, want %q", got, "-\\n\\x00")
@@ -2047,7 +2047,7 @@ func (e protocolError) Error() string { return string(e) }
 func TestHandleRequestGetGrGidZeroInputUsesNotFoundShape(t *testing.T) {
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetGroupByGID}
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -2071,7 +2071,7 @@ func TestHandleRequestGetGrGidNSSWinbindOffset32Layout(t *testing.T) {
 	}
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetGroupByGID}
 	protocol.SetString(req.Agent[:], "nss_winbind")
 	req.Flags = 0x00020000
 	binary.LittleEndian.PutUint32(req.Agent[32:36], group.GID)
@@ -2084,8 +2084,8 @@ func TestHandleRequestGetGrGidNSSWinbindOffset32Layout(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(GETGRGID nss_winbind offset32) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETGRGID nss_winbind offset32 result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETGRGID nss_winbind offset32 result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	var wingroup protocol.Wingroup
@@ -2118,7 +2118,7 @@ func TestHandleRequestGetPwUidNSSWinbindOffset32Layout(t *testing.T) {
 
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserByUID}
 	protocol.SetString(req.Agent[:], "nss_winbind")
 	req.Flags = 0x00020000
 	binary.LittleEndian.PutUint32(req.Agent[32:36], user.UID)
@@ -2131,8 +2131,8 @@ func TestHandleRequestGetPwUidNSSWinbindOffset32Layout(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(GETPWUID nss_winbind offset32) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETPWUID nss_winbind offset32 result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETPWUID nss_winbind offset32 result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	var passwd protocol.Winpasswd
@@ -2151,7 +2151,7 @@ func TestHandleRequestGetPwUidNSSWinbindOffset32Layout(t *testing.T) {
 func TestHandleRequestGetGroupsIgnoresNSSWinbindCallerTag(t *testing.T) {
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGROUPS}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetGroups}
 	protocol.SetString(req.Agent[:], "nss_winbind")
 
 	resp, err := handler.HandleRequest(req)
@@ -2161,8 +2161,8 @@ func TestHandleRequestGetGroupsIgnoresNSSWinbindCallerTag(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(GETGROUPS caller-tag only) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETGROUPS caller-tag only result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETGROUPS caller-tag only result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 0 {
 		t.Fatalf("GETGROUPS caller-tag only structVersion = %d, want 0", resp.StructVersion)
@@ -2187,7 +2187,7 @@ func TestHandleRequestGetGroupsEmptyResultUsesStructVersionZero(t *testing.T) {
 	}
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGROUPS}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetGroups}
 	protocol.SetString(req.Agent[:], "nss_winbind")
 	protocol.SetString(req.Agent[32:], "root")
 
@@ -2198,8 +2198,8 @@ func TestHandleRequestGetGroupsEmptyResultUsesStructVersionZero(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(GETGROUPS empty result) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETGROUPS empty result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETGROUPS empty result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if resp.StructVersion != 0 {
 		t.Fatalf("GETGROUPS empty result structVersion = %d, want 0", resp.StructVersion)
@@ -2351,7 +2351,7 @@ func TestExtractGetGroupsUsernameDoesNotFallbackToFullUserField(t *testing.T) {
 func TestHandleRequestGetGrNamEmptyInputUsesNotFoundShape(t *testing.T) {
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetGroupByName}
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -2363,15 +2363,15 @@ func TestHandleRequestGetGrNamEmptyInputUsesNotFoundShape(t *testing.T) {
 	if resp.StructVersion != 0 {
 		t.Fatalf("GETGRNAM empty structVersion = %d, want 0", resp.StructVersion)
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("GETGRNAM empty result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("GETGRNAM empty result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 }
 
 func TestHandleRequestGetPwNamEmptyInputUsesNotFoundShape(t *testing.T) {
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserByName}
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -2383,8 +2383,8 @@ func TestHandleRequestGetPwNamEmptyInputUsesNotFoundShape(t *testing.T) {
 	if resp.StructVersion != 0 {
 		t.Fatalf("GETPWNAM empty structVersion = %d, want 0", resp.StructVersion)
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("GETPWNAM empty result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("GETPWNAM empty result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 }
 
@@ -2399,7 +2399,7 @@ func TestHandleRequestGetPwNamRootExcluded(t *testing.T) {
 	}
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(rootUser, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserByName}
 	copy(req.Agent[40:], []byte("root\x00"))
 
 	resp, err := handler.HandleRequest(req)
@@ -2412,8 +2412,8 @@ func TestHandleRequestGetPwNamRootExcluded(t *testing.T) {
 	if resp.StructVersion != 0 {
 		t.Fatalf("GETPWNAM root structVersion = %d, want 0", resp.StructVersion)
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("GETPWNAM root result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("GETPWNAM root result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 }
 
@@ -2428,7 +2428,7 @@ func TestHandleRequestGetPwNamUsesOffset32TargetName(t *testing.T) {
 	}
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserByName}
 	copy(req.Agent[32:], []byte("user03\x00"))
 	copy(req.Agent[:], []byte("nss_winbind\x00"))
 
@@ -2442,8 +2442,8 @@ func TestHandleRequestGetPwNamUsesOffset32TargetName(t *testing.T) {
 	if resp.StructVersion != 2 {
 		t.Fatalf("GETPWNAM offset32 structVersion = %d, want 2", resp.StructVersion)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETPWNAM offset32 result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETPWNAM offset32 result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	var passwd protocol.Winpasswd
 	if err := binary.Read(bytes.NewReader(resp.Data[:binary.Size(passwd)]), binary.LittleEndian, &passwd); err != nil {
@@ -2487,8 +2487,8 @@ func TestHandleRequestProto31GetGrNamOffset32UsesFullGroupName(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(proto31 GETGRNAM offset32) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("proto31 GETGRNAM offset32 result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("proto31 GETGRNAM offset32 result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 	if got := protocol.ExtractString(resp.Data[0:256]); got != "group1266" {
 		t.Fatalf("proto31 GETGRNAM offset32 name = %q, want %q", got, "group1266")
@@ -2498,7 +2498,7 @@ func TestHandleRequestProto31GetGrNamOffset32UsesFullGroupName(t *testing.T) {
 func TestHandleRequestGetPwUidZeroExcluded(t *testing.T) {
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserByUID}
 	binary.LittleEndian.PutUint32(req.Agent[40:44], 0)
 	req.UID = 0
 
@@ -2512,8 +2512,8 @@ func TestHandleRequestGetPwUidZeroExcluded(t *testing.T) {
 	if resp.StructVersion != 0 {
 		t.Fatalf("GETPWUID uid=0 structVersion = %d, want 0", resp.StructVersion)
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("GETPWUID uid=0 result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("GETPWUID uid=0 result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 }
 
@@ -2526,7 +2526,7 @@ func TestHandleRequestGetGrNamRootExcluded(t *testing.T) {
 	}
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, rootGroup))
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetGroupByName}
 	copy(req.Agent[40:], []byte("root\x00"))
 
 	resp, err := handler.HandleRequest(req)
@@ -2539,8 +2539,8 @@ func TestHandleRequestGetGrNamRootExcluded(t *testing.T) {
 	if resp.StructVersion != 0 {
 		t.Fatalf("GETGRNAM root structVersion = %d, want 0", resp.StructVersion)
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("GETGRNAM root result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("GETGRNAM root result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 }
 
@@ -2658,12 +2658,12 @@ func TestHandleRequestGetGrEnt(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 	handler.SetDomainObject(domainObj)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRENT}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetGroupEntry}
 	resp, err := handler.handleGetGrEnt(req)
 	if err != nil {
 		t.Fatalf("handleGetGrEnt() returned error: %v", err)
 	}
-	if resp == nil || resp.Result != protocol.WINBINDD_OK {
+	if resp == nil || resp.Result != protocol.WinbindResultOK {
 		t.Fatalf("handleGetGrEnt response result = %v", resp)
 	}
 	count := binary.LittleEndian.Uint32(resp.Data[0:4])
@@ -2721,12 +2721,12 @@ func TestHandleRequestGetPwEnt(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 	handler.SetDomainObject(domainObj)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWENT}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserEntry}
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
 		t.Fatalf("HandleRequest(GETPWENT) returned error: %v", err)
 	}
-	if resp == nil || resp.Result != protocol.WINBINDD_OK {
+	if resp == nil || resp.Result != protocol.WinbindResultOK {
 		t.Fatalf("GETPWENT response result = %v", resp)
 	}
 	count := binary.LittleEndian.Uint32(resp.Data[0:4])
@@ -2748,7 +2748,7 @@ func TestHandleRequestCmd36CompatGetDCNameReturnsFQDNInData(t *testing.T) {
 	domainObj.UpsertDomainDCs("eu.example.com", []domain.CachedDC{{Name: "LABD1-SDC19.eu.example.com", IP: "10.0.0.19"}})
 	handler.SetDomainObject(domainObj)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWENT}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserEntry}
 	copy(req.Domain[:], "eu.example.com")
 	copy(req.Agent[:], "wbinfo")
 
@@ -2759,10 +2759,10 @@ func TestHandleRequestCmd36CompatGetDCNameReturnsFQDNInData(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd36 compat GETDCNAME) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("cmd36 compat GETDCNAME result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("cmd36 compat GETDCNAME result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
-	if got := protocol.ExtractString(resp.Data[:protocol.FSTRING_LEN]); got != "LABD1-SDC19.eu.example.com" {
+	if got := protocol.ExtractString(resp.Data[:protocol.WinbindFixedStringLen]); got != "LABD1-SDC19.eu.example.com" {
 		t.Fatalf("cmd36 compat GETDCNAME dc fqdn = %q, want %q", got, "LABD1-SDC19.eu.example.com")
 	}
 	if len(resp.ExtraData) != 0 {
@@ -2781,8 +2781,8 @@ func TestHandleInterfaceVersion(t *testing.T) {
 		t.Errorf("handleInterfaceVersion() returned error: %v", err)
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("handleInterfaceVersion() result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("handleInterfaceVersion() result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	version := binary.LittleEndian.Uint32(resp.Data[0:4])
@@ -2802,8 +2802,8 @@ func TestHandlePing(t *testing.T) {
 		t.Errorf("handlePing() returned error: %v", err)
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("handlePing() result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("handlePing() result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 }
 
@@ -2819,8 +2819,8 @@ func TestHandleDomainName(t *testing.T) {
 		t.Errorf("handleDomainName() returned error: %v", err)
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("handleDomainName() result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("handleDomainName() result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	domainStr := protocol.ExtractString(resp.Data[:])
@@ -2841,8 +2841,8 @@ func TestHandleNetbiosName(t *testing.T) {
 		t.Errorf("handleNetbiosName() returned error: %v", err)
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("handleNetbiosName() result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("handleNetbiosName() result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	netbiosStr := protocol.ExtractString(resp.Data[:])
@@ -2859,7 +2859,7 @@ func TestHandleDomainNameWithADClient(t *testing.T) {
 	handler := newTestHandler(expectedNetbios, "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_DOMAIN_NAME,
+		Cmd: protocol.WinbindCmdDomainName,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -2886,7 +2886,7 @@ func TestHandleDomainNameFallback(t *testing.T) {
 	handler := newTestHandler(expectedFallback, "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_DOMAIN_NAME,
+		Cmd: protocol.WinbindCmdDomainName,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -2910,7 +2910,7 @@ func TestHandleDomainNameFallbackPrefersConfiguredNetbiosName(t *testing.T) {
 	handler := newTestHandler("EU", "eu.example.com")
 	handler.config.Domain.NetbiosName = "LABD"
 
-	resp, err := handler.HandleRequest(&protocol.WinbinddRequest{Cmd: protocol.WINBINDD_DOMAIN_NAME})
+	resp, err := handler.HandleRequest(&protocol.WinbinddRequest{Cmd: protocol.WinbindCmdDomainName})
 	if err != nil {
 		t.Fatalf("HandleRequest(DOMAIN_NAME) returned error: %v", err)
 	}
@@ -2930,15 +2930,15 @@ func TestHandleDomainNameDoesNotUseAutoDerivedDomainName(t *testing.T) {
 	handler.config.Domain.NameAuto = true
 	handler.config.Domain.NetbiosName = ""
 
-	resp, err := handler.HandleRequest(&protocol.WinbinddRequest{Cmd: protocol.WINBINDD_DOMAIN_NAME})
+	resp, err := handler.HandleRequest(&protocol.WinbinddRequest{Cmd: protocol.WinbindCmdDomainName})
 	if err == nil {
 		t.Fatal("HandleRequest(DOMAIN_NAME) expected error when only auto-derived Domain.Name is available")
 	}
 	if resp == nil {
 		t.Fatal("HandleRequest(DOMAIN_NAME) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("DOMAIN_NAME result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("DOMAIN_NAME result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 }
 
@@ -2967,7 +2967,7 @@ func TestHandleRequestDsGetDCName(t *testing.T) {
 	domainObj.UpsertDomainDCs("testdomain.local", []domain.CachedDC{{Name: "DC01.testdomain.local", IP: "192.168.1.100"}})
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_DSGETDCNAME,
+		Cmd: protocol.WinbindCmdDSGetDCName,
 	}
 	copy(req.Domain[:], "testdomain.local")
 
@@ -2980,8 +2980,8 @@ func TestHandleRequestDsGetDCName(t *testing.T) {
 		t.Fatal("HandleRequest(DSGETDCNAME) returned nil response")
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("DSGETDCNAME response result = %d, want %d (WINBINDD_OK)", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("DSGETDCNAME response result = %d, want %d (WINBINDD_OK)", resp.Result, protocol.WinbindResultOK)
 	}
 
 	// Verify the response contains expected fields
@@ -3079,7 +3079,7 @@ func TestHandleRequestDsGetDCNameTrustedDomainFromCache(t *testing.T) {
 	})
 	domainObj.UpsertDomainDCs("child.testdomain.local", []domain.CachedDC{{Name: "CHILDDC.child.testdomain.local", IP: "192.168.2.50"}})
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_DSGETDCNAME}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdDSGetDCName}
 	copy(req.Domain[:], "CHILD")
 
 	resp, err := handler.HandleRequest(req)
@@ -3089,8 +3089,8 @@ func TestHandleRequestDsGetDCNameTrustedDomainFromCache(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(DSGETDCNAME trusted) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("DSGETDCNAME trusted response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("DSGETDCNAME trusted response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	dcUNC := protocol.ExtractString(resp.Data[0:256])
@@ -3134,7 +3134,7 @@ func TestHandleRequestDsGetDCNameTrustedDomainFallsBackPrimaryDC(t *testing.T) {
 	// No trusted-domain DC entries on purpose; provide primary-domain DC fallback.
 	domainObj.UpsertDomainDCs("testdomain.local", []domain.CachedDC{{Name: "PDC.testdomain.local", IP: "192.168.1.10"}})
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_DSGETDCNAME}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdDSGetDCName}
 	copy(req.Domain[:], "CHILD")
 
 	resp, err := handler.HandleRequest(req)
@@ -3144,8 +3144,8 @@ func TestHandleRequestDsGetDCNameTrustedDomainFallsBackPrimaryDC(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(DSGETDCNAME trusted fallback) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("DSGETDCNAME trusted fallback response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("DSGETDCNAME trusted fallback response result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	dcUNC := protocol.ExtractString(resp.Data[0:256])

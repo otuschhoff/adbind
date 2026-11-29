@@ -186,7 +186,7 @@ func TestInvalidIdentityCannotBecomeWireSuccess(t *testing.T) {
 					t.Fatal(parseErr)
 				}
 				resp, requestErr := h.HandleRequest(request)
-				if requestErr == nil || resp == nil || resp.Result != protocol.WINBINDD_ERROR {
+				if requestErr == nil || resp == nil || resp.Result != protocol.WinbindResultError {
 					t.Fatalf("v%d invalid identity serialized as success: %+v %v", version, resp, requestErr)
 				}
 			}
@@ -195,7 +195,7 @@ func TestInvalidIdentityCannotBecomeWireSuccess(t *testing.T) {
 			request := &protocol.WinbinddRequest{}
 			protocol.SetString(request.Data[:], "S-1-5-21-5-7-6-1001")
 			resp, err := h.handleSidToUID(request)
-			if err == nil || resp.Result != protocol.WINBINDD_ERROR {
+			if err == nil || resp.Result != protocol.WinbindResultError {
 				t.Fatalf("invalid SID->UID serialized as success: %+v %v", resp, err)
 			}
 			compat, err := h.handleSidToXIDCompat("S-1-5-21-5-7-6-1001")
@@ -234,7 +234,7 @@ func TestWireConversionRetainsFull32BitID(t *testing.T) {
 	req := &protocol.WinbinddRequest{}
 	protocol.SetString(req.Data[:], "S-1-5-21-5-7-6-1001")
 	resp, err := h.handleSidToUID(req)
-	if err != nil || resp.Result != protocol.WINBINDD_OK || binary.LittleEndian.Uint32(resp.Data[:4]) != ldapattr.MaxPOSIXID {
+	if err != nil || resp.Result != protocol.WinbindResultOK || binary.LittleEndian.Uint32(resp.Data[:4]) != ldapattr.MaxPOSIXID {
 		t.Fatalf("32-bit UID truncated or rejected: %+v %v", resp, err)
 	}
 	req.UID = ldapattr.MaxPOSIXID

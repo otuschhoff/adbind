@@ -9,12 +9,12 @@ import (
 
 func (h *Handler) handleResolvedRequest(request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	failed := func(err error) (*protocol.WinbinddResponse, error) {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
 	}
 	if request == nil {
 		return failed(fmt.Errorf("nil request"))
 	}
-	if len(request.ExtraData) > protocol.WINBINDD_MAX_EXTRA_DATA {
+	if len(request.ExtraData) > protocol.WinbindMaxExtraData {
 		return failed(fmt.Errorf("request sideband exceeds limit"))
 	}
 	info, err := protocol.ResolveCommand(h.EffectiveProtocolVersion(), request)
@@ -108,15 +108,15 @@ func (h *Handler) resolveLegacyCommand(request *protocol.WinbinddRequest, info *
 	if h.EffectiveProtocolVersion() == 31 || request.Length == 2096 || native {
 		return
 	}
-	if request.Cmd == protocol.WINBINDD_PING {
+	if request.Cmd == protocol.WinbindCmdPing {
 		if sid, compat := sidToUIDSIDFromRequest(request); sid != "" && compat {
 			info.Name, info.Stats, info.Supported = "SID_TO_UID", compatWinbinddSID2XID, true
 		}
 	}
 	if isCompatCmd43NetbiosNameReq(request) {
-		info.Name, info.Stats, info.Supported = "NETBIOS_NAME", protocol.WINBINDD_NETBIOS_NAME, true
+		info.Name, info.Stats, info.Supported = "NETBIOS_NAME", protocol.WinbindCmdNetBIOSName, true
 	}
 	if isCompatGetDCNameCmd36(request) {
-		info.Name, info.Stats = "GETDCNAME_COMPAT", protocol.WINBINDD_GETDCNAME
+		info.Name, info.Stats = "GETDCNAME_COMPAT", protocol.WinbindCmdGetDCName
 	}
 }

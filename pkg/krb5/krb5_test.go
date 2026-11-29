@@ -23,13 +23,9 @@ import (
 func TestClientLeaseExpiryCapacityAndDrain(t *testing.T) {
 	var clock atomic.Int64
 	clock.Store(time.Now().UnixNano())
-	cacheAPI, err := NewMemoryClientCacheWithOptions(ClientCacheOptions{MaxClients: 1, TTL: time.Minute, Now: func() time.Time { return time.Unix(0, clock.Load()) }})
+	cache, err := NewMemoryClientCacheWithOptions(ClientCacheOptions{MaxClients: 1, TTL: time.Minute, Now: func() time.Time { return time.Unix(0, clock.Load()) }})
 	if err != nil {
 		t.Fatal(err)
-	}
-	cache, ok := cacheAPI.(*memoryClientCache)
-	if !ok {
-		t.Fatal("expected memory client cache")
 	}
 	t.Cleanup(func() {
 		if closeErr := cache.Close(context.Background()); closeErr != nil {
@@ -80,10 +76,10 @@ func TestClientLeaseExpiryCapacityAndDrain(t *testing.T) {
 	}
 }
 
-func requireMemoryClientCache(t *testing.T) *memoryClientCache {
+func requireMemoryClientCache(t *testing.T) *MemoryClientCache {
 	t.Helper()
-	cache, ok := NewMemoryClientCache().(*memoryClientCache)
-	if !ok || cache == nil {
+	cache := NewMemoryClientCache()
+	if cache == nil {
 		t.Fatal("default client cache constructor returned an invalid cache")
 	}
 	return cache

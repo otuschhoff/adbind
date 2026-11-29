@@ -120,7 +120,7 @@ func (c *reportReplayConn) Close() error {
 func TestReplayRecordingMetadataSurvivesInterleavedShow(t *testing.T) {
 	t.Parallel()
 
-	request := makeRequestWithCmdAndUser(protocol.WINBINDD_LOOKUPNAME, "wbinfo")
+	request := makeRequestWithCmdAndUser(protocol.WinbindCmdLookupName, "wbinfo")
 	response := replayFrame(4008)
 	write := testutil.TraceIO{Operation: "write", Data: request}
 	path := recordingTrace(t, "", 31, write, testutil.TraceIO{Operation: "read", Data: response})
@@ -131,7 +131,7 @@ func TestReplayRecordingMetadataSurvivesInterleavedShow(t *testing.T) {
 	conn := &recordingConn{Conn: peer}
 	dials := 0
 	options := replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: time.Second, allowSensitive: true}
-	err := report.liveTestWithDial(t.Context(), options, path, nil, map[uint32]bool{protocol.WINBINDD_LOOKUPNAME: true}, true, false, nil,
+	err := report.liveTestWithDial(t.Context(), options, path, nil, map[uint32]bool{protocol.WinbindCmdLookupName: true}, true, false, nil,
 		func(context.Context, string, string) (net.Conn, error) {
 			dials++
 			nested := reportOutput{out: io.Discard}
@@ -145,14 +145,14 @@ func TestReplayRecordingMetadataSurvivesInterleavedShow(t *testing.T) {
 		t.Fatalf("dials=%d writes=%d closes=%d; want 1/1/1", dials, len(conn.writes), peer.closes)
 	}
 	want := bytes.Clone(request)
-	binary.LittleEndian.PutUint32(want[4:8], protocol.WINBINDD_PAM_AUTH)
+	binary.LittleEndian.PutUint32(want[4:8], protocol.WinbindCmdPAMAuth)
 	if !bytes.Equal(conn.writes[0], want) {
 		t.Error("nested show changed the request sent from the version 31 reference")
 	}
 }
 
 func TestReplayReportOutputFailureStopsBeforeNextExchange(t *testing.T) {
-	request := makeRequestWithCmdAndUser(protocol.WINBINDD_GETPWNAM, "synthetic")
+	request := makeRequestWithCmdAndUser(protocol.WinbindCmdGetUserByName, "synthetic")
 	response := replayFrame(4008)
 	path := testutil.WriteSyntheticStrace(t,
 		testutil.TraceIO{Operation: "write", Data: request},

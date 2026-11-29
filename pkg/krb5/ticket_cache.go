@@ -23,16 +23,17 @@ type persistedKrbExpiry struct {
 	Ticket       TicketInfo `json:"ticket"`
 }
 
-type ticketCacheImpl struct{}
+// TicketMetadataCache reads ticket expiration metadata from Kerberos clients.
+type TicketMetadataCache struct{}
 
 // NewTicketCache creates the Kerberos ticket metadata cache.
-func NewTicketCache() TicketCache { return &ticketCacheImpl{} }
+func NewTicketCache() *TicketMetadataCache { return &TicketMetadataCache{} }
 
 // SetDebug is retained for the ticket-cache interface; diagnostics are external.
-func (tc *ticketCacheImpl) SetDebug(_ bool) {}
+func (tc *TicketMetadataCache) SetDebug(_ bool) {}
 
 // GetTicketExpiry returns the unexpired service-ticket expiry for spn.
-func (tc *ticketCacheImpl) GetTicketExpiry(value *client.Client, spn string) (time.Time, bool) {
+func (tc *TicketMetadataCache) GetTicketExpiry(value *client.Client, spn string) (time.Time, bool) {
 	if value == nil {
 		return time.Time{}, false
 	}
@@ -51,7 +52,7 @@ func (tc *ticketCacheImpl) GetTicketExpiry(value *client.Client, spn string) (ti
 }
 
 // GetTGTExpiry returns the unexpired ticket-granting-ticket expiry for realm.
-func (tc *ticketCacheImpl) GetTGTExpiry(value *client.Client, realm string) (time.Time, bool) {
+func (tc *TicketMetadataCache) GetTGTExpiry(value *client.Client, realm string) (time.Time, bool) {
 	if value == nil {
 		return time.Time{}, false
 	}
@@ -99,7 +100,7 @@ func getDisplayExpiry(store *persist.Store, identity, spn, realm string) bool {
 }
 
 // GetCacheJSON serializes the client's cached ticket metadata.
-func (tc *ticketCacheImpl) GetCacheJSON(value *client.Client) (string, error) {
+func (tc *TicketMetadataCache) GetCacheJSON(value *client.Client) (string, error) {
 	if value == nil {
 		return "", nil
 	}
@@ -107,7 +108,7 @@ func (tc *ticketCacheImpl) GetCacheJSON(value *client.Client) (string, error) {
 }
 
 // FormatExpiry formats a ticket expiry for diagnostics.
-func (tc *ticketCacheImpl) FormatExpiry(expiry time.Time) string {
+func (tc *TicketMetadataCache) FormatExpiry(expiry time.Time) string {
 	if expiry.IsZero() {
 		return "unknown"
 	}

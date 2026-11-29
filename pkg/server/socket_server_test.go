@@ -42,9 +42,9 @@ func TestLegacySocketFrameIOBoundaries(t *testing.T) {
 	const frameSize = 1824
 	frame := make([]byte, frameSize)
 	binary.LittleEndian.PutUint32(frame, frameSize)
-	binary.LittleEndian.PutUint32(frame[4:], protocol.WINBINDD_INTERFACE_VERSION_OP)
-	first := protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
-	second := protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}
+	binary.LittleEndian.PutUint32(frame[4:], protocol.WinbindCmdInterfaceVersion)
+	first := protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2}
+	second := protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}
 	firstBytes, err := first.Serialize()
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestLegacySocketFrameIOBoundaries(t *testing.T) {
 			calls := 0
 			handler := &mockHandler{handleFunc: func(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 				calls++
-				if req.Cmd != protocol.WINBINDD_INTERFACE_VERSION_OP {
+				if req.Cmd != protocol.WinbindCmdInterfaceVersion {
 					t.Errorf("unexpected command: %d", req.Cmd)
 				}
 				if calls == 1 {
@@ -179,7 +179,7 @@ func FuzzSocketSidebands(f *testing.F) {
 	f.Add([]byte("U1000\nG1000\n"))
 	f.Add([]byte("500,501\x00"))
 	f.Fuzz(func(t *testing.T, raw []byte) {
-		if len(raw) > protocol.WINBINDD_MAX_EXTRA_DATA {
+		if len(raw) > protocol.WinbindMaxExtraData {
 			return
 		}
 		before := append([]byte(nil), raw...)
@@ -203,7 +203,7 @@ func TestNativeDeclaredExtraDataAtSocket(t *testing.T) {
 			received := make(chan *protocol.WinbinddRequest, 1)
 			handler := &mockHandler{handleFunc: func(request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 				received <- request
-				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK}, nil
+				return &protocol.WinbinddResponse{Result: protocol.WinbindResultOK}, nil
 			}}
 			service, err := NewServerWithListenerAndLimits("", handler, listener, netutil.Limits{})
 			if err != nil {
@@ -288,7 +288,7 @@ func TestServerStopDrainsContextHandler(t *testing.T) {
 	const frameSize = 2128
 	data := make([]byte, frameSize)
 	binary.LittleEndian.PutUint32(data[:4], frameSize)
-	binary.LittleEndian.PutUint32(data[4:8], protocol.WINBINDD_PING)
+	binary.LittleEndian.PutUint32(data[4:8], protocol.WinbindCmdPing)
 	if _, writeErr := client.Write(data); writeErr != nil {
 		t.Fatal(writeErr)
 	}
@@ -356,7 +356,7 @@ func TestServerUnreadResponseExpires(t *testing.T) {
 	const frameSize = 2128
 	request := make([]byte, frameSize)
 	binary.LittleEndian.PutUint32(request[:4], frameSize)
-	binary.LittleEndian.PutUint32(request[4:8], protocol.WINBINDD_PING)
+	binary.LittleEndian.PutUint32(request[4:8], protocol.WinbindCmdPing)
 	if err := right.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +427,7 @@ func (m *mockHandler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Wi
 		return m.handleFunc(req)
 	}
 	return &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result: protocol.WinbindResultOK,
 	}, nil
 }
 
@@ -473,7 +473,7 @@ func TestMockHandler_ReturnsOK(t *testing.T) {
 	handler := &mockHandler{}
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_PING,
+		Cmd: protocol.WinbindCmdPing,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -481,8 +481,8 @@ func TestMockHandler_ReturnsOK(t *testing.T) {
 		t.Fatalf("HandleRequest() unexpected error: %v", err)
 	}
 
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Errorf("HandleRequest() Result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Errorf("HandleRequest() Result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 }
 
@@ -492,13 +492,13 @@ func TestMockHandler_CustomFunction(t *testing.T) {
 		handleFunc: func(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 			called = true
 			return &protocol.WinbinddResponse{
-				Result: protocol.WINBINDD_ERROR,
+				Result: protocol.WinbindResultError,
 			}, nil
 		},
 	}
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_PING,
+		Cmd: protocol.WinbindCmdPing,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -510,8 +510,8 @@ func TestMockHandler_CustomFunction(t *testing.T) {
 		t.Error("HandleRequest() custom function was not called")
 	}
 
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Errorf("HandleRequest() Result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Errorf("HandleRequest() Result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 }
 
@@ -520,11 +520,11 @@ func TestCmdName_KnownCommands(t *testing.T) {
 		cmd  uint32
 		want string
 	}{
-		{cmd: protocol.WINBINDD_DOMAIN_INFO, want: "WINBINDD_DOMAIN_INFO"},
-		{cmd: protocol.WINBINDD_DSGETDCNAME, want: "WINBINDD_DSGETDCNAME"},
-		{cmd: protocol.WINBINDD_GETDCNAME, want: "WINBINDD_GETDCNAME"},
-		{cmd: protocol.WINBINDD_XIDS_TO_SIDS, want: "WINBINDD_XIDS_TO_SIDS"},
-		{cmd: protocol.WINBINDD_CHECK_MACHACC, want: "WINBINDD_LOOKUPRIDS"},
+		{cmd: protocol.WinbindCmdDomainInfo, want: "WINBINDD_DOMAIN_INFO"},
+		{cmd: protocol.WinbindCmdDSGetDCName, want: "WINBINDD_DSGETDCNAME"},
+		{cmd: protocol.WinbindCmdGetDCName, want: "WINBINDD_GETDCNAME"},
+		{cmd: protocol.WinbindCmdUnixIDsToSIDs, want: "WINBINDD_XIDS_TO_SIDS"},
+		{cmd: protocol.WinbindCmdCheckMachineAccount, want: "WINBINDD_LOOKUPRIDS"},
 		{cmd: 21, want: "WINBINDD_LOOKUPSID"},
 		{cmd: 22, want: "WINBINDD_LOOKUPNAME"},
 	}
@@ -537,7 +537,7 @@ func TestCmdName_KnownCommands(t *testing.T) {
 }
 
 func TestCmdNameForRequest_Cmd43CompatUsesNetbiosName(t *testing.T) {
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdAllocateUID}
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 
 	if got := cmdNameForRequest(req); got != "WINBINDD_NETBIOS_NAME" {
@@ -546,7 +546,7 @@ func TestCmdNameForRequest_Cmd43CompatUsesNetbiosName(t *testing.T) {
 }
 
 func TestCmdNameForRequest_Cmd43NonCompatKeepsAllocateUID(t *testing.T) {
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdAllocateUID}
 	copy(req.Agent[:], []byte("service-account\x00"))
 
 	if got := cmdNameForRequest(req); got != "WINBINDD_ALLOCATE_UID" {
@@ -555,7 +555,7 @@ func TestCmdNameForRequest_Cmd43NonCompatKeepsAllocateUID(t *testing.T) {
 }
 
 func TestCmdNameForRequestWithProtocol_Cmd13Proto31UsesPamAuth(t *testing.T) {
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdLookupName}
 
 	if got := cmdNameForRequestWithProtocol(req, 31); got != "WINBINDD_PAM_AUTH" {
 		t.Fatalf("cmdNameForRequestWithProtocol(cmd13, proto31) = %q, want %q", got, "WINBINDD_PAM_AUTH")
@@ -563,7 +563,7 @@ func TestCmdNameForRequestWithProtocol_Cmd13Proto31UsesPamAuth(t *testing.T) {
 }
 
 func TestRequestSummaryWithProtocol_Cmd13Proto31UsesPamAuth(t *testing.T) {
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdLookupName}
 
 	summary := requestSummaryWithProtocol(req, 31)
 	if !strings.Contains(summary, "Cmd:        13 (WINBINDD_PAM_AUTH)") {
@@ -637,7 +637,7 @@ func TestReadRequestSidebandSIDToUID_Valid(t *testing.T) {
 
 	want := []byte("S-1-5-21-5-7-6-7507\n\x00")
 	reader := preloadSideband(t, serverConn, clientConn, want)
-	got := readRequestSideband(serverConn, reader, protocol.WINBINDD_PING)
+	got := readRequestSideband(serverConn, reader, protocol.WinbindCmdPing)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("readRequestSideband(cmd25) = %q, want %q", got, want)
 	}
@@ -649,7 +649,7 @@ func TestReadRequestSidebandSIDToUID_InvalidPrefix(t *testing.T) {
 	defer closeSocketFixture(t, clientConn)
 
 	reader := preloadSideband(t, serverConn, clientConn, []byte("U10001\n\x00"))
-	got := readRequestSideband(serverConn, reader, protocol.WINBINDD_PING)
+	got := readRequestSideband(serverConn, reader, protocol.WinbindCmdPing)
 	if len(got) != 0 {
 		t.Fatalf("readRequestSideband(cmd25 invalid) = %q, want nil", got)
 	}
@@ -681,7 +681,7 @@ func TestReadRequestSidebandCmd46SidAliases_InvalidPrefix(t *testing.T) {
 }
 
 func TestRequestSummaryCmd25SIDToUIDName(t *testing.T) {
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdPing}
 	req.ExtraData = []byte("S-1-5-21-5-7-6-7507\n\x00")
 
 	summary := requestSummary(req)
@@ -748,8 +748,8 @@ func TestSocketConversationRecorderWritesConversationFile(t *testing.T) {
 		t.Fatal("newSocketConversationRecorder() returned nil recorder")
 	}
 
-	req := &protocol.WinbinddRequest{Length: 2128, Cmd: protocol.WINBINDD_PING}
-	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	req := &protocol.WinbinddRequest{Length: 2128, Cmd: protocol.WinbindCmdPing}
+	resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2}
 	respRaw, err := resp.Serialize()
 	if err != nil {
 		t.Fatalf("Serialize() error: %v", err)
@@ -885,7 +885,7 @@ func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
 	const frameSize = 2128
 	request := make([]byte, frameSize)
 	binary.LittleEndian.PutUint32(request[:4], frameSize)
-	binary.LittleEndian.PutUint32(request[4:8], protocol.WINBINDD_PAM_AUTH)
+	binary.LittleEndian.PutUint32(request[4:8], protocol.WinbindCmdPAMAuth)
 	copy(request[800:], secret)
 	if _, writeErr := client.Write(request); writeErr != nil {
 		t.Fatal(writeErr)

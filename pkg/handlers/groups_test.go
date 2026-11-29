@@ -84,7 +84,7 @@ func TestGroupPointLookupWireLayout(t *testing.T) {
 			} {
 				t.Run(route.name, func(t *testing.T) {
 					want := &protocol.WinbinddResponse{
-						Result:        protocol.WINBINDD_OK,
+						Result:        protocol.WinbindResultOK,
 						StructVersion: 2,
 						ExtraData:     []byte(trial.members),
 					}
@@ -108,7 +108,7 @@ func TestGroupEnumerationWireLayout(t *testing.T) {
 	t.Parallel()
 
 	t.Run("empty snapshot has no extra data", func(t *testing.T) {
-		want := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+		want := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2}
 		got, err := packGroupEnumeration(nil)
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("empty group enumeration reply differs from wire contract: %v", err)
@@ -124,7 +124,7 @@ func TestGroupEnumerationWireLayout(t *testing.T) {
 		first := groupWireRecord("primary", 2001, 0)
 		second := groupWireRecord(fullName, 0x81234567, 257)
 		want := &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_OK,
+			Result:        protocol.WinbindResultOK,
 			StructVersion: 2,
 			ExtraData:     append(first[:], second[:]...),
 		}

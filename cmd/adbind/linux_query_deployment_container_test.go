@@ -646,6 +646,10 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		Binaries map[string]deploymentBinary `json:"binaries"`
 	}
 	deploymentReadJSON(t, "/deployment-profile.json", &frozen)
+	const originalSSSD = "/usr/sbin/sssd"
+	if got := frozen.Binaries["sssd"].Path; got != originalSSSD {
+		t.Fatalf("frozen SSSD path = %q, want %q", got, originalSSSD)
+	}
 	for _, name := range []string{"sssd", "nss_sss", "nss_winbind", "libc"} {
 		binary := frozen.Binaries[name]
 		if binary.Path == "" || len(binary.SHA256) != 64 {
@@ -755,7 +759,7 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		"[nss]\nmemcache_timeout = 600\n[domain/example.test]\nid_provider = proxy\nproxy_lib_name = files\n"+
 		"auth_provider = none\naccess_provider = permit\nresolver_provider = none\nuse_fully_qualified_names = true\n")
 	deploymentOriginalDirectories(t, id)
-	version := exec.CommandContext(t.Context(), frozen.Binaries["sssd"].Path, "--version")
+	version := exec.CommandContext(t.Context(), originalSSSD, "--version")
 	output, err := version.CombinedOutput()
 	if err != nil {
 		t.Fatal("original provider version", err, string(output))
@@ -770,7 +774,7 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 		}
 		deploymentWrite(t, originalConfig, configName, strings.ReplaceAll(string(body), "config_file_version = 2\n", ""))
 	}
-	original := launchLinuxProcess(t, frozen.Binaries["sssd"].Path,
+	original := launchLinuxProcess(t, originalSSSD,
 		[]string{"-i", "-c", configPath, "--logger=stderr"}, nil, "")
 	waitLinux(t, func() bool {
 		if _, statErr := os.Stat("/var/lib/sss/pipes/nss"); statErr == nil {
@@ -880,7 +884,7 @@ func TestLinuxQueryDeploymentContainer(t *testing.T) {
 	}
 	deploymentNSSConfig(t, "files sss")
 	deploymentOriginalDirectories(t, id)
-	rollback := launchLinuxProcess(t, frozen.Binaries["sssd"].Path,
+	rollback := launchLinuxProcess(t, originalSSSD,
 		[]string{"-i", "-c", configPath, "--logger=stderr"}, nil, "")
 	deploymentWaitOriginal(t, stockPath)
 	deploymentNSSConfig(t, "sss [!SUCCESS=return] files")

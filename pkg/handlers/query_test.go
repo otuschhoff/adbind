@@ -78,7 +78,7 @@ func TestProductionQueryRoutingPreservesQualifiersAndMemberships(t *testing.T) {
 	request := &protocol.WinbinddRequest{Length: 2136, CommandData: make([]byte, 512)}
 	copy(request.CommandData, "FOREIGN")
 	copy(request.CommandData[256:], "alice")
-	if resp, err := h.handleLookupName(request); resp == nil || resp.Result != protocol.WINBINDD_ERROR || identityquery.CodeOf(err) != identityquery.InvalidRequest {
+	if resp, err := h.handleLookupName(request); resp == nil || resp.Result != protocol.WinbindResultError || identityquery.CodeOf(err) != identityquery.InvalidRequest {
 		t.Fatalf("LOOKUPNAME separate domain ignored: %+v %v", resp, err)
 	}
 	request = &protocol.WinbinddRequest{GID: 2002}
@@ -110,12 +110,12 @@ func TestCompatibilityPointLookupWireParity(t *testing.T) {
 		req  protocol.WinbinddRequest
 		want uint32
 	}{
-		{name: "user name", call: (*Handler).handleGetPwNam, req: nameRequest("alice"), want: protocol.WINBINDD_OK},
-		{name: "user id", call: (*Handler).handleGetPwUID, req: protocol.WinbinddRequest{UID: 1001}, want: protocol.WINBINDD_OK},
-		{name: "group name", call: (*Handler).handleGetGrNam, req: nameRequest("primary"), want: protocol.WINBINDD_OK},
-		{name: "group id", call: (*Handler).handleGetGrGid, req: protocol.WinbinddRequest{GID: 2001}, want: protocol.WINBINDD_OK},
-		{name: "zero user id", call: (*Handler).handleGetPwUID, want: protocol.WINBINDD_ERROR},
-		{name: "zero group id", call: (*Handler).handleGetGrGid, want: protocol.WINBINDD_ERROR},
+		{name: "user name", call: (*Handler).handleGetPwNam, req: nameRequest("alice"), want: protocol.WinbindResultOK},
+		{name: "user id", call: (*Handler).handleGetPwUID, req: protocol.WinbinddRequest{UID: 1001}, want: protocol.WinbindResultOK},
+		{name: "group name", call: (*Handler).handleGetGrNam, req: nameRequest("primary"), want: protocol.WinbindResultOK},
+		{name: "group id", call: (*Handler).handleGetGrGid, req: protocol.WinbinddRequest{GID: 2001}, want: protocol.WinbindResultOK},
+		{name: "zero user id", call: (*Handler).handleGetPwUID, want: protocol.WinbindResultError},
+		{name: "zero group id", call: (*Handler).handleGetGrGid, want: protocol.WinbindResultError},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			got, err := trial.call(production, &trial.req)
@@ -138,10 +138,10 @@ func TestCompatibilityPointLookupWireParity(t *testing.T) {
 		})
 	}
 	foreign := nameRequest(`FOREIGN\alice`)
-	if got, err := production.handleGetPwNam(&foreign); got == nil || got.Result != protocol.WINBINDD_ERROR || identityquery.CodeOf(err) != identityquery.InvalidRequest {
+	if got, err := production.handleGetPwNam(&foreign); got == nil || got.Result != protocol.WinbindResultError || identityquery.CodeOf(err) != identityquery.InvalidRequest {
 		t.Fatalf("typed route accepted foreign qualifier: %v", err)
 	}
-	if got, err := legacy.handleGetPwNam(&foreign); err != nil || got == nil || got.Result != protocol.WINBINDD_OK {
+	if got, err := legacy.handleGetPwNam(&foreign); err != nil || got == nil || got.Result != protocol.WinbindResultOK {
 		t.Fatalf("legacy qualifier handling changed: %v", err)
 	}
 }

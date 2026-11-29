@@ -11,25 +11,25 @@ import (
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 )
 
-// configBuilder implements ConfigBuilder for Kerberos configuration management.
-type configBuilder struct {
+// MemoryConfigBuilder implements ConfigBuilder for Kerberos configuration management.
+type MemoryConfigBuilder struct {
 	debug atomic.Bool
 }
 
 // NewConfigBuilder creates a new Kerberos configuration builder.
-func NewConfigBuilder() ConfigBuilder {
-	return &configBuilder{}
+func NewConfigBuilder() *MemoryConfigBuilder {
+	return &MemoryConfigBuilder{}
 }
 
 // NewConfig creates a fresh in-memory Kerberos configuration.
-func (cb *configBuilder) NewConfig() *krbconfig.Config {
+func (cb *MemoryConfigBuilder) NewConfig() *krbconfig.Config {
 	cfg := krbconfig.New()
 	return cfg
 }
 
 // EnsureRealm adds a KDC for a realm if not already present.
 // If the realm doesn't exist, it creates it.
-func (cb *configBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc string) {
+func (cb *MemoryConfigBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc string) {
 	if cfg == nil || realm == "" || kdc == "" {
 		return
 	}
@@ -67,7 +67,7 @@ func (cb *configBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc string) {
 
 // EnsureTGSOptions configures TGS ticket options.
 // Sets canonicalization, renewal lifetime, and other TGS parameters.
-func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
+func (cb *MemoryConfigBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 	if cfg == nil {
 		return
 	}
@@ -79,11 +79,11 @@ func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 }
 
 // MakeCacheKey creates a stable cache key for a principal.
-func (cb *configBuilder) MakeCacheKey(principal string) string {
+func (cb *MemoryConfigBuilder) MakeCacheKey(principal string) string {
 	return fmt.Sprintf("principal=%s", principal)
 }
 
 // SetDebug enables/disables debug logging for config operations.
-func (cb *configBuilder) SetDebug(enabled bool) {
+func (cb *MemoryConfigBuilder) SetDebug(enabled bool) {
 	cb.debug.Store(enabled)
 }

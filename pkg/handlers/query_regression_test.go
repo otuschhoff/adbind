@@ -40,7 +40,7 @@ func TestProductionNativeCoreQueriesAcrossExistingVersions(t *testing.T) {
 					t.Fatalf("native v%d returned no response: %v", version, err)
 				}
 				if target == "FOREIGN\\alice" {
-					if response.Result != protocol.WINBINDD_ERROR || identityquery.CodeOf(err) != identityquery.InvalidRequest {
+					if response.Result != protocol.WinbindResultError || identityquery.CodeOf(err) != identityquery.InvalidRequest {
 						t.Fatalf("native v%d lost domain: %+v %v", version, response, err)
 					}
 					continue
@@ -52,7 +52,7 @@ func TestProductionNativeCoreQueriesAcrossExistingVersions(t *testing.T) {
 				if err := binary.Read(bytes.NewReader(response.Data[:]), binary.LittleEndian, &user); err != nil {
 					t.Fatal(err)
 				}
-				if response.Result != protocol.WINBINDD_OK || user.PWUID != 1001 || user.PWGID != 2001 || protocol.ExtractString(user.PWName[:]) != "alice" {
+				if response.Result != protocol.WinbindResultOK || user.PWUID != 1001 || user.PWGID != 2001 || protocol.ExtractString(user.PWName[:]) != "alice" {
 					t.Fatalf("native v%d passwd projection: %+v", version, user)
 				}
 			}
@@ -71,10 +71,10 @@ func TestProductionLookupNameSeparateDomainCannotBecomeClientTagFallback(t *test
 			t.Fatalf("selector %q returned no response: %v", selector, err)
 		}
 		if selector == "EXAMPLE" {
-			if err != nil || response.Result != protocol.WINBINDD_OK || protocol.ExtractString(response.Data[:256]) != "S-1-5-21-5-7-6-1001" {
+			if err != nil || response.Result != protocol.WinbindResultOK || protocol.ExtractString(response.Data[:256]) != "S-1-5-21-5-7-6-1001" {
 				t.Fatalf("valid separate domain rejected: %+v %v", response, err)
 			}
-		} else if response.Result != protocol.WINBINDD_ERROR || identityquery.CodeOf(err) != identityquery.InvalidRequest {
+		} else if response.Result != protocol.WinbindResultError || identityquery.CodeOf(err) != identityquery.InvalidRequest {
 			t.Fatalf("separate selector ignored: %q %+v %v", selector, response, err)
 		}
 	}
@@ -90,7 +90,7 @@ func TestProductionGroupCannotDropAnUnresolvedMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	response, err := h.handleGetGrGid(&protocol.WinbinddRequest{GID: 2002})
-	if response == nil || response.Result != protocol.WINBINDD_ERROR || len(response.ExtraData) != 0 || identityquery.CodeOf(err) != identityquery.Unavailable {
+	if response == nil || response.Result != protocol.WinbindResultError || len(response.ExtraData) != 0 || identityquery.CodeOf(err) != identityquery.Unavailable {
 		t.Fatalf("unresolved member became partial success: %+v %v", response, err)
 	}
 }
@@ -120,7 +120,7 @@ func TestProductionSIDAdaptersPreserveCorruptionAndDoNotCopyReplayTails(t *testi
 		},
 	} {
 		response, err := call()
-		if response.Result != protocol.WINBINDD_ERROR || len(response.ExtraData) != 0 || !errors.Is(err, persist.ErrCorrupt) {
+		if response.Result != protocol.WinbindResultError || len(response.ExtraData) != 0 || !errors.Is(err, persist.ErrCorrupt) {
 			t.Fatalf("SID adapter hid corruption/returned partial success: %+v %v", response, err)
 		}
 	}

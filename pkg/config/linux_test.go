@@ -17,7 +17,7 @@ func TestEffectiveLinuxSettingsValidationOrder(t *testing.T) {
 		{"profile before proxy", func(c *Config) {
 			c.Runtime.Profile = WindowsProxyProfile
 			c.Domain.DNSDomain = "bad..domain"
-		}, "Linux settings require runtime.profile: linux_winbind (the Linux default)"},
+		}, "runtime.profile must be linux_winbind for Linux settings (the Linux default)"},
 		{"proxy before query policy", func(c *Config) {
 			c.Domain.DNSDomain = "bad..domain"
 			c.IdentityQueries = &IdentityQueriesConfig{InfoPipe: QueryInfoPipeConfig{Enabled: true}}

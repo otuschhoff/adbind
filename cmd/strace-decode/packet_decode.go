@@ -73,75 +73,75 @@ func (r *reportOutput) printRequestAgents(meta traceMetadata, req *protocol.Winb
 		r.printField(24, "Domain", "fstring[256]", 256, domainValue)
 	}
 	if agent == "wbinfo" {
-		r.printFieldGrey(24+protocol.FSTRING_LEN, "Agent", "fstring[256]", 256, formatString(agent))
+		r.printFieldGrey(24+protocol.WinbindFixedStringLen, "Agent", "fstring[256]", 256, formatString(agent))
 	} else {
 		yellow := color.New(color.FgYellow)
 		yellowValue := color.New(color.FgYellow, color.Bold, color.Underline).Sprintf("%s", formatString(agent))
-		r.printFieldStyled(24+protocol.FSTRING_LEN, "Agent", "fstring[256]", 256, yellowValue, yellow)
+		r.printFieldStyled(24+protocol.WinbindFixedStringLen, "Agent", "fstring[256]", 256, yellowValue, yellow)
 	}
 	r.printRequestAgentDetails(meta, req, data)
 	if agentExtra == "" {
-		r.printFieldGrey(24+protocol.FSTRING_LEN*2, "AgentExtra", "fstring[256]", 256, formatString(agentExtra))
+		r.printFieldGrey(24+protocol.WinbindFixedStringLen*2, "AgentExtra", "fstring[256]", 256, formatString(agentExtra))
 	} else {
 		groupValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(agentExtra))
-		r.printField(24+protocol.FSTRING_LEN*2, "AgentExtra", "fstring[256]", 256, groupValue)
+		r.printField(24+protocol.WinbindFixedStringLen*2, "AgentExtra", "fstring[256]", 256, groupValue)
 	}
 }
 
 func (r *reportOutput) printRequestAgentDetails(meta traceMetadata, req *protocol.WinbinddRequest, data []byte) {
 	switch {
-	case req.Cmd == protocol.WINBINDD_LOOKUPNAME, req.Cmd == compatWinbinddLookupName, req.Cmd == protocol.WINBINDD_PAM_AUTH:
+	case req.Cmd == protocol.WinbindCmdLookupName, req.Cmd == compatWinbinddLookupName, req.Cmd == protocol.WinbindCmdPAMAuth:
 		r.printLookupRequestAgentDetails(meta, req, data)
-	case req.Cmd == protocol.WINBINDD_CHECK_MACHACC:
+	case req.Cmd == protocol.WinbindCmdCheckMachineAccount:
 		if domainSID := extractCheckMachAccDomainSID(req); domainSID != "" {
-			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
+			r.printSubField(24+protocol.WinbindFixedStringLen+40, "Agent[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
 		}
-	case req.Cmd == protocol.WINBINDD_GETGROUPS:
+	case req.Cmd == protocol.WinbindCmdGetGroups:
 		r.printGetGroupsRequestAgentDetails(req)
-	case req.Cmd == protocol.WINBINDD_PING:
+	case req.Cmd == protocol.WinbindCmdPing:
 		if sid, ok := extractSIDToUIDSideband(req, data); ok {
 			r.printSubField(int(req.Length), "sideband SID", "string", len(sid)+1, formatString(sid))
 		}
-	case req.Cmd == protocol.WINBINDD_GETPWSID, req.Cmd == compatWinbinddGetPwSid:
+	case req.Cmd == protocol.WinbindCmdGetUserBySID, req.Cmd == compatWinbinddGetPwSid:
 		r.printRequestAgentSID(req)
-	case req.Cmd == protocol.WINBINDD_GETUSERSIDS, req.Cmd == compatWinbinddGetUserSIDs,
+	case req.Cmd == protocol.WinbindCmdGetUserSIDs, req.Cmd == compatWinbinddGetUserSIDs,
 		req.Cmd == compatWinbinddGetUserDomGroups, isCompatGetSidAliasesCmd(req.Cmd):
 		if sid := extractGetUserSIDsSID(req, data); sid != "" {
-			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
+			r.printSubField(24+protocol.WinbindFixedStringLen+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
-	case req.Cmd == protocol.WINBINDD_LOOKUPSID, req.Cmd == compatWinbinddLookupSid:
+	case req.Cmd == protocol.WinbindCmdLookupSID, req.Cmd == compatWinbinddLookupSid:
 		r.printRequestAgentSID(req)
 	default:
 		if lookup := extractLookupNameFromAgentField(meta, req); lookup != "" {
-			r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:]", "string", len(lookup)+1, formatString(lookup))
+			r.printSubField(24+protocol.WinbindFixedStringLen+40, "Agent[40:]", "string", len(lookup)+1, formatString(lookup))
 		}
 	}
 }
 
 func (r *reportOutput) printRequestAgentSID(req *protocol.WinbinddRequest) {
 	if sid := extractGetPwSidTargetSID(req); sid != "" {
-		r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
+		r.printSubField(24+protocol.WinbindFixedStringLen+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
 	}
 }
 
 func (r *reportOutput) printLookupRequestAgentDetails(meta traceMetadata, req *protocol.WinbinddRequest, data []byte) {
 	domain, name := extractLookupNameComponents(meta, req)
-	if isCompatCmd13PamAuthRequest(meta, req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
+	if isCompatCmd13PamAuthRequest(meta, req) || req.Cmd == protocol.WinbindCmdPAMAuth {
 		if user := extractCompatCmd13AuthUsername(req); user != "" {
-			r.printSubField(24+protocol.FSTRING_LEN+40, "Username", "string", len(user)+1, formatString(user))
+			r.printSubField(24+protocol.WinbindFixedStringLen+40, "Username", "string", len(user)+1, formatString(user))
 		}
 		if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
 			value := maskAuthPassword(pass)
-			r.printSubField(24+protocol.FSTRING_LEN*3+8, "Password", "string", len(value)+1, formatString(value))
+			r.printSubField(24+protocol.WinbindFixedStringLen*3+8, "Password", "string", len(value)+1, formatString(value))
 		}
 		return
 	}
-	baseOffset := 24 + protocol.FSTRING_LEN + 40
+	baseOffset := 24 + protocol.WinbindFixedStringLen + 40
 	if domain != "" {
 		r.printSubField(baseOffset, "Agent[40:] domain", "string", len(domain)+1, formatString(domain))
 	}
 	if groupName := extractLookupNameFromAgentExtraField(req); groupName != "" {
-		r.printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] name", "string", len(groupName)+1, formatString(groupName))
+		r.printSubField(24+protocol.WinbindFixedStringLen*2+40, "AgentExtra[40:] name", "string", len(groupName)+1, formatString(groupName))
 		return
 	}
 	if name == "" {
@@ -156,28 +156,28 @@ func (r *reportOutput) printLookupRequestAgentDetails(meta traceMetadata, req *p
 
 func (r *reportOutput) printGetGroupsRequestAgentDetails(req *protocol.WinbinddRequest) {
 	if target := extractFieldValue(req.Agent[:], 40); target != "" && target != "wbinfo" {
-		r.printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] target", "string", len(target)+1, formatString(target))
+		r.printSubField(24+protocol.WinbindFixedStringLen+40, "Agent[40:] target", "string", len(target)+1, formatString(target))
 		return
 	}
 	if target := extractFieldValue(req.Agent[:], 32); target != "" && target != "wbinfo" {
-		r.printSubField(24+protocol.FSTRING_LEN+32, "Agent[32:] target", "string", len(target)+1, formatString(target))
+		r.printSubField(24+protocol.WinbindFixedStringLen+32, "Agent[32:] target", "string", len(target)+1, formatString(target))
 		return
 	}
 	if target := extractFieldValue(req.AgentExtra[:], 40); target != "" && target != "wbinfo" {
-		r.printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] target", "string", len(target)+1, formatString(target))
+		r.printSubField(24+protocol.WinbindFixedStringLen*2+40, "AgentExtra[40:] target", "string", len(target)+1, formatString(target))
 	}
 }
 
 func (r *reportOutput) printRequestBody(req *protocol.WinbinddRequest, commonIDs *uidGidInfo) {
 	if commonIDs != nil {
-		r.printFieldGrey(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, strconv.FormatUint(uint64(req.UID), 10))
-		r.printFieldGrey(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, strconv.FormatUint(uint64(req.GID), 10))
+		r.printFieldGrey(24+protocol.WinbindFixedStringLen*3, "UID", "uint32", 4, strconv.FormatUint(uint64(req.UID), 10))
+		r.printFieldGrey(24+protocol.WinbindFixedStringLen*3+4, "GID", "uint32", 4, strconv.FormatUint(uint64(req.GID), 10))
 	} else {
-		r.printField(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, strconv.FormatUint(uint64(req.UID), 10))
-		r.printField(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, strconv.FormatUint(uint64(req.GID), 10))
+		r.printField(24+protocol.WinbindFixedStringLen*3, "UID", "uint32", 4, strconv.FormatUint(uint64(req.UID), 10))
+		r.printField(24+protocol.WinbindFixedStringLen*3+4, "GID", "uint32", 4, strconv.FormatUint(uint64(req.GID), 10))
 	}
 
-	dataOffset := 24 + protocol.FSTRING_LEN*3 + 8
+	dataOffset := 24 + protocol.WinbindFixedStringLen*3 + 8
 	dataValue := formatDataValue(req.Data[:])
 	if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
 		if allZeros {
@@ -197,35 +197,35 @@ func (r *reportOutput) printRequestBody(req *protocol.WinbinddRequest, commonIDs
 
 func (r *reportOutput) printRequestDerived(meta traceMetadata, req *protocol.WinbinddRequest, raw []byte) {
 	switch req.Cmd {
-	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
+	case protocol.WinbindCmdGetUserByName, protocol.WinbindCmdGetGroupByName, protocol.WinbindCmdGetGroups:
 		r.printDerivedString("target_name", extractRequestTargetName(meta, req))
-	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
+	case protocol.WinbindCmdGetUserByUID, protocol.WinbindCmdGetGroupByGID:
 		uid := binary.LittleEndian.Uint32(req.Agent[40:44])
 		if uid == 0 {
 			uid = req.UID
 		}
 		r.printf("  derived: target_id=%d\n", uid)
-	case protocol.WINBINDD_DSGETDCNAME, protocol.WINBINDD_GETDCNAME, protocol.WINBINDD_GETPWENT:
-		if req.Cmd == protocol.WINBINDD_GETPWENT && !isCompatGetDCNameRequest(meta, req) {
+	case protocol.WinbindCmdDSGetDCName, protocol.WinbindCmdGetDCName, protocol.WinbindCmdGetUserEntry:
+		if req.Cmd == protocol.WinbindCmdGetUserEntry && !isCompatGetDCNameRequest(meta, req) {
 			break
 		}
 		r.printDerivedString("target_domain", extractGetDCNameTargetDomain(req))
-	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName, protocol.WINBINDD_PAM_AUTH:
+	case protocol.WinbindCmdLookupName, compatWinbinddLookupName, protocol.WinbindCmdPAMAuth:
 		r.printLookupOrAuthRequest(meta, req, raw)
-	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
+	case protocol.WinbindCmdLookupSID, compatWinbinddLookupSid:
 		r.printDerivedString("lookup_sid", protocol.ExtractString(req.Data[:]))
-	case protocol.WINBINDD_GETPWSID, compatWinbinddGetPwSid:
+	case protocol.WinbindCmdGetUserBySID, compatWinbinddGetPwSid:
 		r.printDerivedString("target_sid", extractGetPwSidTargetSID(req))
-	case protocol.WINBINDD_CHECK_MACHACC:
+	case protocol.WinbindCmdCheckMachineAccount:
 		r.printDerivedString("request_domain_sid", extractCheckMachAccDomainSID(req))
 		if rid, ok := extractCheckMachAccRID(req, raw); ok {
 			r.printf("  derived: target_rid=%d\n", rid)
 		}
-	case protocol.WINBINDD_PING:
+	case protocol.WinbindCmdPing:
 		if sid, ok := extractSIDToUIDSideband(req, raw); ok {
 			r.printf("  derived: lookup_sid=%s\n", formatString(sid))
 		}
-	case protocol.WINBINDD_GETUSERSIDS, compatWinbinddGetUserSIDs, compatWinbinddGetUserDomGroups, compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
+	case protocol.WinbindCmdGetUserSIDs, compatWinbinddGetUserSIDs, compatWinbinddGetUserDomGroups, compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		r.printDerivedString("target_sid", extractGetUserSIDsSID(req, raw))
 	case compatWinbinddXIDsToSIDs:
 		r.printRequestXIDs(req, raw)
@@ -239,7 +239,7 @@ func (r *reportOutput) printDerivedString(field, value string) {
 }
 
 func (r *reportOutput) printLookupOrAuthRequest(meta traceMetadata, req *protocol.WinbinddRequest, raw []byte) {
-	if isCompatCmd13PamAuthRequest(meta, req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
+	if isCompatCmd13PamAuthRequest(meta, req) || req.Cmd == protocol.WinbindCmdPAMAuth {
 		r.printDerivedString("auth_username", extractCompatCmd13AuthUsername(req))
 		if pass := extractCompatCmd13AuthPassword(req, raw); pass != "" {
 			r.printf("  derived: auth_password=%s\n", formatString(maskAuthPassword(pass)))
@@ -390,7 +390,7 @@ func appendRequestSideband(meta traceMetadata, packets []stracePacket, start int
 	if req == nil {
 		return data, start
 	}
-	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WINBINDD_CHECK_MACHACC && req.Cmd != protocol.WINBINDD_PING && !isCompatGetSidAliasesCmd(req.Cmd) && !isCompatCmd13PamAuthRequest(meta, req) {
+	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WinbindCmdCheckMachineAccount && req.Cmd != protocol.WinbindCmdPing && !isCompatGetSidAliasesCmd(req.Cmd) && !isCompatCmd13PamAuthRequest(meta, req) {
 		return data, start
 	}
 	if start+1 >= len(packets) || packets[start+1].op != "write" {
@@ -409,9 +409,9 @@ func appendRequestSideband(meta traceMetadata, packets []stracePacket, start int
 	switch req.Cmd {
 	case compatWinbinddXIDsToSIDs:
 		validSideband = len(parseXIDList(next)) > 0
-	case protocol.WINBINDD_CHECK_MACHACC:
+	case protocol.WinbindCmdCheckMachineAccount:
 		validSideband = len(parseRIDList(next)) > 0
-	case protocol.WINBINDD_PING:
+	case protocol.WinbindCmdPing:
 		// Some traces (e.g. wbinfo -S) carry SID lookup payload as newline sideband
 		// immediately after cmd 25 requests.
 		validSideband = isSIDSideband(next)
@@ -552,7 +552,7 @@ func (r *reportOutput) decodeResponse(meta traceMetadata, data []byte, lastCmd u
 
 func (r *reportOutput) printResponseData(cmd uint32, payload []byte) {
 	offset, fieldType := 8, "byte[4000]"
-	if cmd == protocol.WINBINDD_LIST_TRUSTDOM && len(payload) >= 4 {
+	if cmd == protocol.WinbindCmdListTrustedDomains && len(payload) >= 4 {
 		count := binary.LittleEndian.Uint32(payload[:4])
 		r.printField(8, "TrustdomCnt", "uint32", 4, strconv.FormatUint(uint64(count), 10))
 		payload = payload[4:]
@@ -578,42 +578,42 @@ func (r *reportOutput) printResponseSubstructure(meta traceMetadata, cmd uint32,
 
 func (r *reportOutput) printResponseRecord(meta traceMetadata, cmd uint32, payload, extra []byte) {
 	switch cmd {
-	case protocol.WINBINDD_INFO:
-		if len(payload) >= 1+protocol.FSTRING_LEN {
+	case protocol.WinbindCmdInfo:
+		if len(payload) >= 1+protocol.WinbindFixedStringLen {
 			sep := payload[0]
-			version := protocol.ExtractString(payload[1 : 1+protocol.FSTRING_LEN])
+			version := protocol.ExtractString(payload[1 : 1+protocol.WinbindFixedStringLen])
 			r.printf("  info: separator=%q version=%s\n", sep, formatString(version))
 		}
-	case protocol.WINBINDD_DOMAIN_NAME, protocol.WINBINDD_NETBIOS_NAME:
-		if len(payload) >= protocol.FSTRING_LEN {
-			name := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
+	case protocol.WinbindCmdDomainName, protocol.WinbindCmdNetBIOSName:
+		if len(payload) >= protocol.WinbindFixedStringLen {
+			name := protocol.ExtractString(payload[:protocol.WinbindFixedStringLen])
 			r.printf("  info: name=%s\n", formatString(name))
 		}
-	case protocol.WINBINDD_DOMAIN_INFO:
+	case protocol.WinbindCmdDomainInfo:
 		if err := r.decodeDomainInfo(payload); err != nil {
 			r.printf("  info: domain info decode failed: %v\n", err)
 		}
-	case protocol.WINBINDD_GETDCNAME:
+	case protocol.WinbindCmdGetDCName:
 		r.printDecodeFailure("dc_info", r.decodeGetDCName(payload, extra))
-	case protocol.WINBINDD_GETPWENT:
+	case protocol.WinbindCmdGetUserEntry:
 		if isGetDCNameCommand(meta, cmd) {
 			r.printDecodeFailure("dc_info", r.decodeGetDCName(payload, extra))
 			return
 		}
 		r.printDecodeFailure("passwd", r.decodeWinpasswd(payload))
-	case protocol.WINBINDD_DSGETDCNAME:
+	case protocol.WinbindCmdDSGetDCName:
 		if err := r.decodeDsGetDCName(payload); err != nil {
 			r.printf("  info: dsgetdcname decode failed: %v\n", err)
 		}
-	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
+	case protocol.WinbindCmdInterfaceVersion, protocol.WinbindCmdInterfaceVersionQuery, protocol.WinbindCmdPing, protocol.WinbindCmdNull:
 		r.printResponseVersion(cmd, payload, extra)
-	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETPWSID:
+	case protocol.WinbindCmdGetUserByName, protocol.WinbindCmdGetUserByUID, protocol.WinbindCmdGetUserBySID:
 		r.printDecodeFailure("passwd", r.decodeWinpasswd(payload))
-	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID:
+	case protocol.WinbindCmdGetGroupByName, protocol.WinbindCmdGetGroupByGID:
 		if err := r.decodeWingroup(payload, extra); err != nil {
 			r.printf("  info: group decode failed: %v\n", err)
 		}
-	case protocol.WINBINDD_PAM_AUTH:
+	case protocol.WinbindCmdPAMAuth:
 		r.printPamAuthResponse(payload, extra)
 	case compatWinbinddPingDC:
 		r.decodePingDC(extra)
@@ -627,7 +627,7 @@ func (r *reportOutput) printDecodeFailure(record string, err error) {
 }
 
 func (r *reportOutput) printResponseVersion(cmd uint32, payload, extra []byte) {
-	if cmd == protocol.WINBINDD_PING {
+	if cmd == protocol.WinbindCmdPing {
 		if kind, xid, ok := parseSID2XIDExtra(extra); ok {
 			switch kind {
 			case 'U':
@@ -674,22 +674,22 @@ func (r *reportOutput) printResponseAttribute(attrs map[string]string, key, labe
 
 func (r *reportOutput) printResponseLists(cmd uint32, payload, extra []byte) {
 	switch cmd {
-	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS:
+	case protocol.WinbindCmdListUsers, protocol.WinbindCmdListGroups:
 		if len(extra) > 0 {
 			list := parseStringList(extra)
 			r.printf("  info: list_count=%d sample=%s\n", len(list), formatListSample(list, 5))
 		}
-	case protocol.WINBINDD_CHECK_MACHACC:
+	case protocol.WinbindCmdCheckMachineAccount:
 		r.printMachineAccountResponse(payload, extra)
 	case compatWinbinddXIDsToSIDs:
 		r.printSIDListResponse(nil, extra, "")
-	case protocol.WINBINDD_GETUSERSIDS:
+	case protocol.WinbindCmdGetUserSIDs:
 		r.printSIDListResponse(payload, extra, "user_sid")
 	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		r.printSIDListResponse(payload, extra, "alias_sid")
-	case protocol.WINBINDD_GETGROUPS:
+	case protocol.WinbindCmdGetGroups:
 		r.printGroupResponse(payload, extra)
-	case protocol.WINBINDD_LIST_TRUSTDOM:
+	case protocol.WinbindCmdListTrustedDomains:
 		if len(payload) >= 4 {
 			count := binary.LittleEndian.Uint32(payload[:4])
 			r.printf("  info: TrustdomCnt=%d\n", count)
@@ -714,8 +714,8 @@ func (r *reportOutput) printResponseLists(cmd uint32, payload, extra []byte) {
 }
 
 func (r *reportOutput) printMachineAccountResponse(payload, extra []byte) {
-	if len(payload) >= protocol.FSTRING_LEN {
-		if domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN]); domain != "" {
+	if len(payload) >= protocol.WinbindFixedStringLen {
+		if domain := protocol.ExtractString(payload[:protocol.WinbindFixedStringLen]); domain != "" {
 			r.printf("  info: domain=%s\n", formatString(domain))
 		}
 	}
@@ -746,20 +746,20 @@ func (r *reportOutput) printSIDListResponse(payload, extra []byte, firstLabel st
 
 func (r *reportOutput) printResponseLookup(cmd uint32, payload []byte) {
 	switch cmd {
-	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
+	case protocol.WinbindCmdLookupName, compatWinbinddLookupName:
 		if sid := protocol.ExtractString(payload); sid != "" {
 			r.printf("  info: sid=%s\n", formatString(sid))
 		}
 		if len(payload) > 256 {
 			r.printf("  info: account_type=%d\n", payload[256])
 		}
-	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
+	case protocol.WinbindCmdLookupSID, compatWinbinddLookupSid:
 		r.printLookupSIDResponse(payload)
 	}
 }
 
 func (r *reportOutput) printLookupSIDResponse(payload []byte) {
-	const width = protocol.FSTRING_LEN
+	const width = protocol.WinbindFixedStringLen
 	if len(payload) >= width {
 		if domain := protocol.ExtractString(payload[:width]); domain != "" {
 			r.printf("  info: domain=%s\n", formatString(domain))
@@ -847,9 +847,9 @@ func (r *reportOutput) decodeGetDCName(payload []byte, extra []byte) error {
 	}
 
 	r.printf("  dc_info:\n")
-	r.printSubField(0, "DCName", fmt.Sprintf("fstring[%d]", protocol.FSTRING_LEN), protocol.FSTRING_LEN, formatString(dcName))
+	r.printSubField(0, "DCName", fmt.Sprintf("fstring[%d]", protocol.WinbindFixedStringLen), protocol.WinbindFixedStringLen, formatString(dcName))
 	if dcIP != "" {
-		r.printSubField(protocol.FSTRING_LEN, "DCIP", fmt.Sprintf("fstring[%d]", protocol.FSTRING_LEN), protocol.FSTRING_LEN, formatString(dcIP))
+		r.printSubField(protocol.WinbindFixedStringLen, "DCIP", fmt.Sprintf("fstring[%d]", protocol.WinbindFixedStringLen), protocol.WinbindFixedStringLen, formatString(dcIP))
 	}
 
 	return nil
@@ -1358,16 +1358,16 @@ func formatWinbindFlags(flags uint32) string {
 		return ""
 	}
 	flagMap := map[uint32]string{
-		protocol.WBFLAG_PAM_INFO3_NDR:        "PAM_INFO3_NDR",
-		protocol.WBFLAG_PAM_INFO3_TEXT:       "PAM_INFO3_TEXT",
-		protocol.WBFLAG_PAM_USER_SESSION_KEY: "PAM_USER_SESSION_KEY",
-		protocol.WBFLAG_PAM_LMKEY:            "PAM_LMKEY",
-		protocol.WBFLAG_PAM_CONTACT_TRUSTDOM: "PAM_CONTACT_TRUSTDOM",
-		protocol.WBFLAG_QUERY_ONLY:           "QUERY_ONLY",
-		protocol.WBFLAG_PAM_UNIX_NAME:        "PAM_UNIX_NAME",
-		protocol.WBFLAG_BIG_NTLMSSP_CHALL:    "BIG_NTLMSSP_CHALL",
-		protocol.WBFLAG_PAM_AUTH_PAC:         "PAM_AUTH_PAC",
-		protocol.WBFLAG_FROM_NSS:             "FROM_NSS",
+		protocol.WinbindFlagPAMInfo3NDR:             "PAM_INFO3_NDR",
+		protocol.WinbindFlagPAMInfo3Text:            "PAM_INFO3_TEXT",
+		protocol.WinbindFlagPAMUserSessionKey:       "PAM_USER_SESSION_KEY",
+		protocol.WinbindFlagPAMLMKey:                "PAM_LMKEY",
+		protocol.WinbindFlagPAMContactTrustedDomain: "PAM_CONTACT_TRUSTDOM",
+		protocol.WinbindFlagQueryOnly:               "QUERY_ONLY",
+		protocol.WinbindFlagPAMUnixName:             "PAM_UNIX_NAME",
+		protocol.WinbindFlagBigNTLMSSPChallenge:     "BIG_NTLMSSP_CHALL",
+		protocol.WinbindFlagPAMAuthPAC:              "PAM_AUTH_PAC",
+		protocol.WinbindFlagFromNSS:                 "FROM_NSS",
 	}
 
 	bold := color.New(color.Bold, color.Underline)
@@ -1427,71 +1427,71 @@ func commandName(cmd uint32) string {
 		return "WINBINDD_XIDS_TO_SIDS"
 	case compatWinbinddPingDC:
 		return "WINBINDD_PING_DC"
-	case protocol.WINBINDD_NULL:
+	case protocol.WinbindCmdNull:
 		return "WINBINDD_NULL"
-	case protocol.WINBINDD_GETPWNAM:
+	case protocol.WinbindCmdGetUserByName:
 		return "WINBINDD_GETPWNAM"
-	case protocol.WINBINDD_GETPWUID:
+	case protocol.WinbindCmdGetUserByUID:
 		return "WINBINDD_GETPWUID"
-	case protocol.WINBINDD_GETGRNAM:
+	case protocol.WinbindCmdGetGroupByName:
 		return "WINBINDD_GETGRNAM"
-	case protocol.WINBINDD_GETGRGID:
+	case protocol.WinbindCmdGetGroupByGID:
 		return "WINBINDD_GETGRGID"
-	case protocol.WINBINDD_GETGROUPS:
+	case protocol.WinbindCmdGetGroups:
 		return "WINBINDD_GETGROUPS"
-	case protocol.WINBINDD_SETGRENT:
+	case protocol.WinbindCmdSetGroupEntries:
 		return "WINBINDD_SETGRENT"
-	case protocol.WINBINDD_PAM_AUTH:
+	case protocol.WinbindCmdPAMAuth:
 		return "WINBINDD_PAM_AUTH"
-	case protocol.WINBINDD_GETUSERSIDS:
+	case protocol.WinbindCmdGetUserSIDs:
 		return "WINBINDD_GETUSERSIDS"
-	case protocol.WINBINDD_LOOKUPSID:
+	case protocol.WinbindCmdLookupSID:
 		return "WINBINDD_LOOKUPSID"
-	case protocol.WINBINDD_LOOKUPNAME:
+	case protocol.WinbindCmdLookupName:
 		return "WINBINDD_LOOKUPNAME"
 	case compatWinbinddLookupSid:
 		return "WINBINDD_LOOKUPSID"
 	case compatWinbinddLookupName:
 		return "WINBINDD_LOOKUPNAME"
-	case protocol.WINBINDD_SID_TO_UID:
+	case protocol.WinbindCmdSIDToUID:
 		return "WINBINDD_SID_TO_UID"
-	case protocol.WINBINDD_SID_TO_GID:
+	case protocol.WinbindCmdSIDToGID:
 		return "WINBINDD_SID_TO_GID"
-	case protocol.WINBINDD_UID_TO_SID:
+	case protocol.WinbindCmdUIDToSID:
 		return "WINBINDD_UID_TO_SID"
-	case protocol.WINBINDD_GID_TO_SID:
+	case protocol.WinbindCmdGIDToSID:
 		return "WINBINDD_GID_TO_SID"
-	case protocol.WINBINDD_LIST_USERS:
+	case protocol.WinbindCmdListUsers:
 		return "WINBINDD_LIST_USERS"
-	case protocol.WINBINDD_LIST_GROUPS:
+	case protocol.WinbindCmdListGroups:
 		return "WINBINDD_LIST_GROUPS"
-	case protocol.WINBINDD_LIST_TRUSTDOM:
+	case protocol.WinbindCmdListTrustedDomains:
 		return "WINBINDD_LIST_TRUSTDOM"
-	case protocol.WINBINDD_ALLOCATE_UID:
+	case protocol.WinbindCmdAllocateUID:
 		return "WINBINDD_ALLOCATE_UID"
-	case protocol.WINBINDD_CHECK_MACHACC:
+	case protocol.WinbindCmdCheckMachineAccount:
 		return "WINBINDD_LOOKUPRIDS"
-	case protocol.WINBINDD_PING:
+	case protocol.WinbindCmdPing:
 		return "WINBINDD_PING"
-	case protocol.WINBINDD_INFO:
+	case protocol.WinbindCmdInfo:
 		return "WINBINDD_INFO"
-	case protocol.WINBINDD_INTERFACE_VERSION_OP:
+	case protocol.WinbindCmdInterfaceVersion:
 		return "WINBINDD_INTERFACE_VERSION_OP"
-	case protocol.WINBINDD_DOMAIN_NAME:
+	case protocol.WinbindCmdDomainName:
 		return "WINBINDD_DOMAIN_NAME"
-	case protocol.WINBINDD_DOMAIN_INFO:
+	case protocol.WinbindCmdDomainInfo:
 		return "WINBINDD_DOMAIN_INFO"
-	case protocol.WINBINDD_GETDCNAME:
+	case protocol.WinbindCmdGetDCName:
 		return "WINBINDD_GETDCNAME"
-	case protocol.WINBINDD_DSGETDCNAME:
+	case protocol.WinbindCmdDSGetDCName:
 		return "WINBINDD_DSGETDCNAME"
-	case protocol.WINBINDD_NETBIOS_NAME:
+	case protocol.WinbindCmdNetBIOSName:
 		return "WINBINDD_NETBIOS_NAME"
-	case protocol.WINBINDD_INTERFACE_VERSION_QUERY:
+	case protocol.WinbindCmdInterfaceVersionQuery:
 		return "WINBINDD_INTERFACE_VERSION_QUERY"
-	case protocol.WINBINDD_GETPWENT:
+	case protocol.WinbindCmdGetUserEntry:
 		return "WINBINDD_GETPWENT"
-	case protocol.WINBINDD_GETPWSID:
+	case protocol.WinbindCmdGetUserBySID:
 		return "WINBINDD_GETPWSID"
 	default:
 		return "UNKNOWN"

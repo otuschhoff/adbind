@@ -28,7 +28,7 @@ func TestCaptureFIFO(t *testing.T) {
 	}
 	t.Parallel()
 
-	request := makeRequestWithCmdAndUser(protocol.WINBINDD_INTERFACE_VERSION_OP, "wbinfo")
+	request := makeRequestWithCmdAndUser(protocol.WinbindCmdInterfaceVersion, "wbinfo")
 	good := writeTraceText(t, fmt.Sprintf("write(3, \"%s\", %d) = %d\nread(3, \"%s\", 8) = 8\n",
 		replayEscaped(request), len(request), len(request), replayEscaped(replayFrame(8))))
 	// A regression traps the child in open or read, not the test runner.

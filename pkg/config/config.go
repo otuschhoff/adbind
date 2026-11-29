@@ -403,7 +403,7 @@ func (c *Config) validateKDCOverrides() error {
 		host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
 		ip := net.ParseIP(host)
 		if (host == "localhost" || (ip != nil && ip.IsLoopback())) && (endpoint.Port() == "" || endpoint.Port() == "88") {
-			return fmt.Errorf("Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle")
+			return fmt.Errorf("the Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle")
 		}
 	}
 	return nil
@@ -417,7 +417,7 @@ func (c *Config) validateCommonPolicy() error {
 		return err
 	}
 	if err := c.HostIntegration.Validate(); err != nil {
-		return err
+		return fmt.Errorf("host_integration: %w", err)
 	}
 	if err := c.CacheLimits.validate(); err != nil {
 		return err

@@ -224,7 +224,7 @@ func TestParseRequestCopiesFixedFieldsAndExtraData(t *testing.T) {
 			}
 			packet := make([]byte, fixedLength+3)
 			binary.LittleEndian.PutUint32(packet[0:4], test.length)
-			binary.LittleEndian.PutUint32(packet[4:8], WINBINDD_PING)
+			binary.LittleEndian.PutUint32(packet[4:8], WinbindCmdPing)
 			binary.LittleEndian.PutUint32(packet[8:12], 17)
 			binary.LittleEndian.PutUint32(packet[12:16], 42)
 			binary.LittleEndian.PutUint32(packet[16:20], 23)
@@ -244,7 +244,7 @@ func TestParseRequestCopiesFixedFieldsAndExtraData(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if request.Length != test.length || request.Cmd != WINBINDD_PING || request.OrigCmd != 17 ||
+			if request.Length != test.length || request.Cmd != WinbindCmdPing || request.OrigCmd != 17 ||
 				request.Pid != 42 || request.Flags != expectedFlags ||
 				request.Domain[0] != 1 || request.Agent[0] != 2 || request.AgentExtra[0] != 3 ||
 				request.UID != 123 || request.GID != 456 || request.Data[0] != 4 ||
@@ -283,16 +283,16 @@ func FuzzParseRequest(f *testing.F) {
 		if !bytes.Equal(before, data) {
 			t.Fatal("parser mutated input")
 		}
-		if err == nil && (len(request.ExtraData) > WINBINDD_MAX_EXTRA_DATA || len(request.ExtraData) != int(request.ExtraLen)) {
+		if err == nil && (len(request.ExtraData) > WinbindMaxExtraData || len(request.ExtraData) != int(request.ExtraLen)) {
 			t.Fatal("unbounded or inconsistent extra data")
 		}
 	})
 }
 
 func FuzzResponseSerialization(f *testing.F) {
-	f.Add([]byte("sample\x00"), uint32(WINBINDD_OK))
+	f.Add([]byte("sample\x00"), uint32(WinbindResultOK))
 	f.Fuzz(func(t *testing.T, extra []byte, result uint32) {
-		if len(extra) > WINBINDD_MAX_EXTRA_DATA {
+		if len(extra) > WinbindMaxExtraData {
 			return
 		}
 		response := &WinbinddResponse{Result: result % 3, StructVersion: 2, ExtraData: extra}
@@ -310,7 +310,7 @@ func FuzzResponseSerialization(f *testing.F) {
 func TestResponseSerializationWireLengthOverride(t *testing.T) {
 	for _, override := range []uint32{0, 123} {
 		response := &WinbinddResponse{
-			Result:             WINBINDD_ERROR,
+			Result:             WinbindResultError,
 			WireLengthOverride: override,
 			ExtraData:          []byte{0, 0x80, 0xff},
 		}
@@ -325,7 +325,7 @@ func TestResponseSerializationWireLengthOverride(t *testing.T) {
 			wantLength = override
 		}
 		if len(wire) != actualLength || response.Length != actualLength || binary.LittleEndian.Uint32(wire[:4]) != wantLength ||
-			binary.LittleEndian.Uint32(wire[4:8]) != WINBINDD_ERROR ||
+			binary.LittleEndian.Uint32(wire[4:8]) != WinbindResultError ||
 			!bytes.Equal(wire[8:4008], response.Data[:]) ||
 			!bytes.Equal(wire[4008:], response.ExtraData) {
 			t.Fatal("response wire layout does not match the requested override")
@@ -343,7 +343,7 @@ func TestParseRequestRejectsTruncationAndForgedExtraLength(t *testing.T) {
 			t.Fatalf("accepted truncated fixed frame of %d bytes", size)
 		}
 	}
-	for _, extra := range []uint32{1, WINBINDD_MAX_EXTRA_DATA + 1, ^uint32(0)} {
+	for _, extra := range []uint32{1, WinbindMaxExtraData + 1, ^uint32(0)} {
 		packet := make([]byte, 1824)
 		binary.LittleEndian.PutUint32(packet[20:], extra)
 		if _, err := ParseRequest(packet); err == nil {
@@ -362,8 +362,8 @@ func writeRequestUint32(t *testing.T, buf *bytes.Buffer, value uint32) {
 func TestParseRequestDecodesGetPwUidFromNSSWinbindOverlay(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
 	writeRequestUint32(t, buf, uint32(0))
-	writeRequestUint32(t, buf, uint32(WINBINDD_GETPWUID))
-	writeRequestUint32(t, buf, uint32(WINBINDD_GETPWUID))
+	writeRequestUint32(t, buf, uint32(WinbindCmdGetUserByUID))
+	writeRequestUint32(t, buf, uint32(WinbindCmdGetUserByUID))
 	writeRequestUint32(t, buf, uint32(1))
 	writeRequestUint32(t, buf, uint32(0x00020000))
 	writeRequestUint32(t, buf, uint32(0))
@@ -389,8 +389,8 @@ func TestParseRequestDecodesGetPwUidFromNSSWinbindOverlay(t *testing.T) {
 func TestParseRequestDecodesGetGrGidFromNSSWinbindOverlay(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
 	writeRequestUint32(t, buf, uint32(0))
-	writeRequestUint32(t, buf, uint32(WINBINDD_GETGRGID))
-	writeRequestUint32(t, buf, uint32(WINBINDD_GETGRGID))
+	writeRequestUint32(t, buf, uint32(WinbindCmdGetGroupByGID))
+	writeRequestUint32(t, buf, uint32(WinbindCmdGetGroupByGID))
 	writeRequestUint32(t, buf, uint32(1))
 	writeRequestUint32(t, buf, uint32(0x00020000))
 	writeRequestUint32(t, buf, uint32(0))
@@ -416,8 +416,8 @@ func TestParseRequestDecodesGetGrGidFromNSSWinbindOverlay(t *testing.T) {
 func TestParseRequestKeepsCanonicalGetGrGidWhenOverlayEmpty(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
 	writeRequestUint32(t, buf, uint32(0))
-	writeRequestUint32(t, buf, uint32(WINBINDD_GETGRGID))
-	writeRequestUint32(t, buf, uint32(WINBINDD_GETGRGID))
+	writeRequestUint32(t, buf, uint32(WinbindCmdGetGroupByGID))
+	writeRequestUint32(t, buf, uint32(WinbindCmdGetGroupByGID))
 	writeRequestUint32(t, buf, uint32(1))
 	writeRequestUint32(t, buf, uint32(0))
 	writeRequestUint32(t, buf, uint32(0))
@@ -440,8 +440,8 @@ func TestParseRequestKeepsCanonicalGetGrGidWhenOverlayEmpty(t *testing.T) {
 func TestParseRequestKeepsCanonicalGetPwUidWhenOverlayEmpty(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
 	writeRequestUint32(t, buf, uint32(0))
-	writeRequestUint32(t, buf, uint32(WINBINDD_GETPWUID))
-	writeRequestUint32(t, buf, uint32(WINBINDD_GETPWUID))
+	writeRequestUint32(t, buf, uint32(WinbindCmdGetUserByUID))
+	writeRequestUint32(t, buf, uint32(WinbindCmdGetUserByUID))
 	writeRequestUint32(t, buf, uint32(1))
 	writeRequestUint32(t, buf, uint32(0))
 	writeRequestUint32(t, buf, uint32(0))
@@ -464,7 +464,7 @@ func TestParseRequestKeepsCanonicalGetPwUidWhenOverlayEmpty(t *testing.T) {
 func TestParseRequestDecodesGetGrGidFrom2136NSSLayoutCommandData(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
 	writeRequestUint32(t, buf, uint32(2136))
-	writeRequestUint32(t, buf, uint32(WINBINDD_GETGRGID))
+	writeRequestUint32(t, buf, uint32(WinbindCmdGetGroupByGID))
 	writeRequestUint32(t, buf, uint32(0))
 	writeRequestUint32(t, buf, uint32(492099))
 	writeRequestUint32(t, buf, uint32(0x00020000))
@@ -492,7 +492,7 @@ func TestParseRequestDecodesGetGrGidFrom2136NSSLayoutCommandData(t *testing.T) {
 func TestParseRequestDecodesGetPwUidFrom2136NSSLayoutCommandData(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
 	writeRequestUint32(t, buf, uint32(2136))
-	writeRequestUint32(t, buf, uint32(WINBINDD_GETPWUID))
+	writeRequestUint32(t, buf, uint32(WinbindCmdGetUserByUID))
 	writeRequestUint32(t, buf, uint32(0))
 	writeRequestUint32(t, buf, uint32(492099))
 	writeRequestUint32(t, buf, uint32(0x00020000))
@@ -527,21 +527,21 @@ func TestSerialize(t *testing.T) {
 		{
 			name: "Simple OK response",
 			response: &WinbinddResponse{
-				Result: WINBINDD_OK,
+				Result: WinbindResultOK,
 			},
 			wantErr: false,
 		},
 		{
 			name: "Error response",
 			response: &WinbinddResponse{
-				Result: WINBINDD_ERROR,
+				Result: WinbindResultError,
 			},
 			wantErr: false,
 		},
 		{
 			name: "Response with extra data",
 			response: &WinbinddResponse{
-				Result:    WINBINDD_OK,
+				Result:    WinbindResultOK,
 				ExtraData: []byte("test data"),
 			},
 			wantErr: false,
@@ -570,7 +570,7 @@ func TestSerialize(t *testing.T) {
 }
 
 func TestSerializeCarriesActualResultCode(t *testing.T) {
-	for _, result := range []uint32{WINBINDD_ERROR, WINBINDD_PENDING, WINBINDD_OK} {
+	for _, result := range []uint32{WinbindResultError, WinbindResultPending, WinbindResultOK} {
 		response := &WinbinddResponse{Result: result, StructVersion: 2}
 		wire, err := response.Serialize()
 		if err != nil {
@@ -586,7 +586,7 @@ func BenchmarkLargeGroupSerialization(b *testing.B) {
 	for _, members := range []int{100, 10000} {
 		b.Run(fmt.Sprint(members), func(b *testing.B) {
 			extra := bytes.Repeat([]byte("fixture-member,"), members)
-			response := &WinbinddResponse{Result: WINBINDD_OK, ExtraData: extra}
+			response := &WinbinddResponse{Result: WinbindResultOK, ExtraData: extra}
 			b.ReportAllocs()
 			b.SetBytes(int64(len(extra)))
 			b.ResetTimer()
@@ -628,15 +628,15 @@ func TestConstants(t *testing.T) {
 		constant uint32
 		expected uint32
 	}{
-		{"WINBINDD_INFO", WINBINDD_INFO, 33},
-		{"WINBINDD_PING", WINBINDD_PING, 25},
-		{"WINBINDD_INTERFACE_VERSION_OP", WINBINDD_INTERFACE_VERSION_OP, 27},
-		{"WINBINDD_DOMAIN_NAME", WINBINDD_DOMAIN_NAME, 34},
-		{"WINBINDD_NETBIOS_NAME", WINBINDD_NETBIOS_NAME, 42},
-		{"WINBINDD_OK", WINBINDD_OK, 2},
-		{"WINBINDD_ERROR", WINBINDD_ERROR, 0},
-		{"WINBINDD_PENDING", WINBINDD_PENDING, 1},
-		{"FSTRING_LEN", FSTRING_LEN, 256},
+		{"WINBINDD_INFO", WinbindCmdInfo, 33},
+		{"WINBINDD_PING", WinbindCmdPing, 25},
+		{"WINBINDD_INTERFACE_VERSION_OP", WinbindCmdInterfaceVersion, 27},
+		{"WINBINDD_DOMAIN_NAME", WinbindCmdDomainName, 34},
+		{"WINBINDD_NETBIOS_NAME", WinbindCmdNetBIOSName, 42},
+		{"WINBINDD_OK", WinbindResultOK, 2},
+		{"WINBINDD_ERROR", WinbindResultError, 0},
+		{"WINBINDD_PENDING", WinbindResultPending, 1},
+		{"FSTRING_LEN", WinbindFixedStringLen, 256},
 	}
 
 	for _, tt := range tests {

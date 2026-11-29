@@ -8,9 +8,9 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
-// resolver keeps application cache, topology and persistence policy above the
+// CachingResolver keeps application cache, topology and persistence policy above the
 // shared DNS mechanics. Every constructor initializes its wire-cache owner.
-type resolver struct {
+type CachingResolver struct {
 	wire      *wireCache
 	cache     Cache
 	hostCache HostCache
@@ -20,12 +20,12 @@ type resolver struct {
 }
 
 // NewResolver creates a new DNS resolver with caching and fallback timing.
-func NewResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg *Config) Resolver {
+func NewResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg *Config) *CachingResolver {
 	return newResolver(cache, hostCache, tiers, cfg)
 }
 
-func newResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg *Config) *resolver {
-	return &resolver{
+func newResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg *Config) *CachingResolver {
+	return &CachingResolver{
 		wire:      newWireCache(persist.Global()),
 		cache:     cache,
 		hostCache: hostCache,
@@ -37,17 +37,17 @@ func newResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg 
 
 // LookupSRV queries SRV records with fallback timing.
 // Preferred servers are queried immediately, fallback servers after the delay.
-func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*net.SRV, error) {
+func (r *CachingResolver) LookupSRV(ctx context.Context, service string) (string, []*net.SRV, error) {
 	return r.lookupWireSRV(ctx, service)
 }
 
 // LookupHost queries A/AAAA records with the compatibility cache/family policy.
-func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, error) {
+func (r *CachingResolver) LookupHost(ctx context.Context, hostname string) ([]string, error) {
 	return r.lookupWireHost(ctx, hostname)
 }
 
 // LookupAddr queries PTR records with fallback timing.
-func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, error) {
+func (r *CachingResolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, error) {
 	return r.lookupWireAddr(ctx, ipAddr)
 }
 

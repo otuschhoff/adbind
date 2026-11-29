@@ -11,34 +11,69 @@ import (
 )
 
 func TestLinuxShippedJoinPreSecretRefusals(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "adctl")
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "adctl")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
 	if body, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build shipped controller: %v\n%s", err, body)
 	}
-	rules := filepath.Join(t.TempDir(), "malformed-rules")
+	rules := filepath.Join(dir, "malformed-rules")
 	if err := os.WriteFile(rules, []byte("not a match:replacement rule\nbad\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{
-		{"join", "--computer-name", "ABCDEFGHIJKLMNOP"},
-		{"join", "--computer-name", "HOST$"},
-		{"join", "--computer-name", "host.example.com"},
-		{"join", "--computer-name-short-rules", rules},
-		{"join"},
-		{"join", "--user", "admin"},
+	for _, tc := range []struct {
+		name string
+		cmd  *exec.Cmd
+		want string
+	}{
+		{
+			name: "long name",
+			cmd:  exec.CommandContext(t.Context(), "./adctl", "join", "--computer-name", "ABCDEFGHIJKLMNOP"),
+			want: "NetBIOS limit",
+		},
+		{
+			name: "dollar suffix",
+			cmd:  exec.CommandContext(t.Context(), "./adctl", "join", "--computer-name", "HOST$"),
+			want: "without $",
+		},
+		{
+			name: "long DNS name",
+			cmd:  exec.CommandContext(t.Context(), "./adctl", "join", "--computer-name", "host.example.com"),
+			want: "NetBIOS limit",
+		},
+		{
+			name: "short DNS name",
+			cmd:  exec.CommandContext(t.Context(), "./adctl", "join", "--computer-name", "host.example"),
+			want: "without DNS labels",
+		},
+		{
+			name: "malformed rules",
+			cmd:  exec.CommandContext(t.Context(), "./adctl", "join", "--computer-name-short-rules", "malformed-rules"),
+			want: "invalid rule",
+		},
+		{
+			name: "no terminal",
+			cmd:  exec.CommandContext(t.Context(), "./adctl", "join"),
+			want: "interactive terminal",
+		},
+		{
+			name: "explicit user without terminal",
+			cmd:  exec.CommandContext(t.Context(), "./adctl", "join", "--user", "admin"),
+			want: "interactive terminal",
+		},
 	} {
-		cmd := exec.CommandContext(t.Context(), binary, args...)
-		cmd.Stdin = strings.NewReader("")
-		body, err := cmd.CombinedOutput()
-		if err == nil || strings.Contains(string(body), "Joined ") || strings.Contains(string(body), "Admin password:") ||
-			strings.Contains(string(body), "Admin user:") {
-			t.Fatal("shipped controller prompted automation for secrets or reported success", args, err, string(body))
-		}
-		if !strings.Contains(string(body), "NetBIOS limit") && !strings.Contains(string(body), "without $") &&
-			!strings.Contains(string(body), "without DNS labels") && !strings.Contains(string(body), "invalid rule") &&
-			!strings.Contains(string(body), "interactive terminal") {
-			t.Fatal("shipped controller returned no actionable pre-secret refusal", args, string(body))
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			tc.cmd.Dir = dir
+			tc.cmd.Stdin = strings.NewReader("")
+			body, err := tc.cmd.CombinedOutput()
+			output := string(body)
+			if err == nil || strings.Contains(output, "Joined ") || strings.Contains(output, "Admin password:") ||
+				strings.Contains(output, "Admin user:") {
+				t.Fatal("shipped controller prompted automation for secrets or reported success", err, output)
+			}
+			if !strings.Contains(output, tc.want) {
+				t.Fatalf("shipped controller did not report %q: %v\n%s", tc.want, err, output)
+			}
+		})
 	}
 }

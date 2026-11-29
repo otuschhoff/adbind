@@ -14,7 +14,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/testutil"
 )
 
-const fixedRequestLen = 24 + (FSTRING_LEN * 3) + 8 + 1024
+const fixedRequestLen = 24 + (WinbindFixedStringLen * 3) + 8 + 1024
 
 func TestParseAllStraceWrites(t *testing.T) {
 	for command := uint32(0); command <= 100; command++ {

@@ -276,7 +276,7 @@ func TestDiscoveryInvalidationDoesNotClearUnrelatedRecords(t *testing.T) {
 	cache.Set("_ldap._tcp.example.test.", []*net.SRV{{Target: "dc.example.test."}}, time.Hour)
 	hostCache.Set("dc.example.test.", []string{"127.0.0.1"}, time.Hour)
 	hostCache.Set("unrelated.example.test.", []string{"127.0.0.2"}, time.Hour)
-	resolver := &resolver{cache: cache, hostCache: hostCache}
+	resolver := &CachingResolver{cache: cache, hostCache: hostCache}
 	resolver.invalidateDiscoveryRecords([]string{"_ldap._tcp.example.test"}, []string{"dc.example.test"})
 	if records, negative, _ := cache.Get("_ldap._tcp.example.test."); records != nil || negative {
 		t.Fatal("SRV cache survived fresh discovery")

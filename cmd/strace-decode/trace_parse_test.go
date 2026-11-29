@@ -113,7 +113,7 @@ func TestParseStraceExpiredDeadlineSkipsOpen(t *testing.T) {
 func TestParseStraceFullEscapedResponse(t *testing.T) {
 	t.Parallel()
 
-	const frameSize = protocol.NativeWinbindResponseSize + protocol.WINBINDD_MAX_EXTRA_DATA
+	const frameSize = protocol.NativeWinbindResponseSize + protocol.WinbindMaxExtraData
 	frame := replayFrame(frameSize)
 	extra := frame[protocol.NativeWinbindResponseSize:]
 	for i := range extra {
@@ -204,7 +204,7 @@ func TestScanStraceReadAndParseFailures(t *testing.T) {
 func TestOversizedTraceStopsBeforeReportOrDial(t *testing.T) {
 	t.Parallel()
 
-	request := makeRequestWithCmdAndUser(protocol.WINBINDD_INTERFACE_VERSION_OP, "wbinfo")
+	request := makeRequestWithCmdAndUser(protocol.WinbindCmdInterfaceVersion, "wbinfo")
 	recording := fmt.Sprintf("write(3, \"%s\", %d) = %d\nread(3, \"%s\", 8) = 8\n",
 		replayEscaped(request), len(request), len(request), replayEscaped(replayFrame(8)))
 	good := writeTraceText(t, recording)

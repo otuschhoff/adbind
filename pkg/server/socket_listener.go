@@ -462,10 +462,10 @@ func buildNullRequest(pid uint32) ([]byte, error) {
 	if err := binary.Write(buf, binary.LittleEndian, uint32(requestLen)); err != nil {
 		return nil, fmt.Errorf("encode winbind probe request length: %w", err)
 	}
-	if err := binary.Write(buf, binary.LittleEndian, uint32(protocol.WINBINDD_NULL)); err != nil {
+	if err := binary.Write(buf, binary.LittleEndian, uint32(protocol.WinbindCmdNull)); err != nil {
 		return nil, fmt.Errorf("encode winbind probe request command: %w", err)
 	}
-	if err := binary.Write(buf, binary.LittleEndian, uint32(protocol.WINBINDD_NULL)); err != nil {
+	if err := binary.Write(buf, binary.LittleEndian, uint32(protocol.WinbindCmdNull)); err != nil {
 		return nil, fmt.Errorf("encode winbind probe original command: %w", err)
 	}
 	if err := binary.Write(buf, binary.LittleEndian, pid); err != nil {

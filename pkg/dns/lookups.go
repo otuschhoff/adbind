@@ -39,7 +39,7 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 	return names, nil
 }
 
-func compatibilityResolver() *resolver {
+func compatibilityResolver() *CachingResolver {
 	if current := initializedResolver(); current != nil {
 		return current
 	}
@@ -56,7 +56,7 @@ func compatibilityResolver() *resolver {
 // GetDNSLookupPlanForName returns preferred/fallback DNS servers for a name lookup.
 // This selects servers based on configured domain-specific servers, falling back to system DNS.
 // Note: Site-specific routing is handled at the dcrouter level.
-func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string) {
+func GetDNSLookupPlanForName(name string) ([]string, []string) {
 	topology := snapshotTopology()
 	nameLower := normalizeDomainKey(name)
 	matchDomain := bestMatchDomain(nameLower, topology.allDomainServers())
@@ -72,7 +72,7 @@ func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string
 // GetDNSLookupPlanForAddr returns preferred/fallback DNS servers for a reverse lookup.
 // This selects servers based on the primary DNS domain configured for reverse lookups.
 // Note: Site-specific routing is handled at the dcrouter level.
-func GetDNSLookupPlanForAddr() (preferred []string, fallback []string) {
+func GetDNSLookupPlanForAddr() ([]string, []string) {
 	topology := snapshotTopology()
 	if servers := topology.lookupDomainServers(topology.primaryDomain); len(servers) > 0 {
 		return servers, nil

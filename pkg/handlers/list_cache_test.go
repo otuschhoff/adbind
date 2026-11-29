@@ -45,7 +45,7 @@ func assertListCacheReply(
 	count byte,
 ) {
 	t.Helper()
-	want := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: []byte(payload)}
+	want := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2, ExtraData: []byte(payload)}
 	want.Data[0] = count
 	got, ok := get()
 	if !ok || got == nil || !reflect.DeepEqual(got, want) {

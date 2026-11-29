@@ -129,10 +129,10 @@ func TestWireResolutionSemantics(t *testing.T) {
 	})
 	tiers := NewServerTierManager(0)
 	tiers.SetOSServers([]string{server})
-	resolver, ok := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute}).(*resolver)
-	if !ok {
-		t.Fatal("expected resolver implementation")
-	}
+	resolver := NewResolver(
+		NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute),
+		tiers, &Config{NegativeTTL: time.Minute},
+	)
 	now := time.Now()
 	resolver.wire.now = func() time.Time { return now }
 	for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA, dnsmessage.TypeSRV, dnsmessage.TypePTR} {
@@ -212,10 +212,10 @@ func TestWireInvalidationRejectsLatePublication(t *testing.T) {
 	})
 	tiers := NewServerTierManager(0)
 	tiers.SetOSServers([]string{server})
-	resolver, ok := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute}).(*resolver)
-	if !ok {
-		t.Fatal("expected resolver implementation")
-	}
+	resolver := NewResolver(
+		NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute),
+		tiers, &Config{NegativeTTL: time.Minute},
+	)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	done := make(chan error, 1)

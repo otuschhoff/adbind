@@ -21,7 +21,7 @@ func recordingTrace(t *testing.T, option string, version uint32, records ...test
 		binary.LittleEndian.PutUint32(response, versionReplySize)
 		binary.LittleEndian.PutUint32(response[8:], version)
 		records = append([]testutil.TraceIO{
-			{Operation: "write", Data: makeRequestWithCmdAndUser(protocol.WINBINDD_INTERFACE_VERSION_OP, "wbinfo")},
+			{Operation: "write", Data: makeRequestWithCmdAndUser(protocol.WinbindCmdInterfaceVersion, "wbinfo")},
 			{Operation: "read", Data: response},
 		}, records...)
 	}
@@ -76,8 +76,8 @@ func TestShowRecordingMetadataInterleaving(t *testing.T) {
 		version               uint32
 		cmd                   uint32
 	}{
-		{name: "invocation", option: "--sid-to-uid=S-1-5-21", command: "WINBINDD_SID2XID", cmd: protocol.WINBINDD_PING},
-		{name: "version", version: 31, command: "WINBINDD_PAM_AUTH", cmd: protocol.WINBINDD_LOOKUPNAME},
+		{name: "invocation", option: "--sid-to-uid=S-1-5-21", command: "WINBINDD_SID2XID", cmd: protocol.WinbindCmdPing},
+		{name: "version", version: 31, command: "WINBINDD_PAM_AUTH", cmd: protocol.WinbindCmdLookupName},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request := testutil.TraceIO{Operation: "write", Data: makeRequestWithCmdAndUser(tc.cmd, "wbinfo")}
@@ -109,7 +109,7 @@ func TestCompareRecordingMetadataAttributes(t *testing.T) {
 	t.Parallel()
 
 	record := func(domain string) testutil.TraceIO {
-		raw := makeRequestWithCmdAndUser(protocol.WINBINDD_GETPWENT, "wbinfo")
+		raw := makeRequestWithCmdAndUser(protocol.WinbindCmdGetUserEntry, "wbinfo")
 		copy(raw[800:], domain)
 		return testutil.TraceIO{Operation: "write", Data: raw}
 	}

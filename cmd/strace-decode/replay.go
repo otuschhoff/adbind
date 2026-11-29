@@ -23,7 +23,7 @@ const (
 	maxReplayTimeout     = time.Minute
 	replayHeaderBytes    = 8
 	minReplayRequest     = 1824 // Smallest legacy request layout accepted by protocol.ParseRequest.
-	maxReplayResponse    = replayHeaderBytes + protocol.NativeWinbindResponseData + protocol.WINBINDD_MAX_EXTRA_DATA
+	maxReplayResponse    = replayHeaderBytes + protocol.NativeWinbindResponseData + protocol.WinbindMaxExtraData
 )
 
 type replayOptions struct {
@@ -55,7 +55,7 @@ func (options replayOptions) target() (string, error) {
 }
 
 func replayConfigSocket(path string) (string, error) {
-	snapshot, err := netutil.ReadRegularFile(path, protocol.WINBINDD_MAX_EXTRA_DATA)
+	snapshot, err := netutil.ReadRegularFile(path, protocol.WinbindMaxExtraData)
 	if err != nil {
 		return "", fmt.Errorf("read replay configuration: %w", err)
 	}

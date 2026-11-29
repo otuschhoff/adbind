@@ -146,18 +146,18 @@ func TestHandlerRequestTable(t *testing.T) {
 	}{
 		{
 			name:       "PING request",
-			cmd:        protocol.WINBINDD_PING,
-			wantResult: protocol.WINBINDD_OK,
+			cmd:        protocol.WinbindCmdPing,
+			wantResult: protocol.WinbindResultOK,
 		},
 		{
 			name:       "INTERFACE_VERSION_OP request",
-			cmd:        protocol.WINBINDD_INTERFACE_VERSION_OP,
-			wantResult: protocol.WINBINDD_OK,
+			cmd:        protocol.WinbindCmdInterfaceVersion,
+			wantResult: protocol.WinbindResultOK,
 		},
 		{
 			name:       "INFO request",
-			cmd:        protocol.WINBINDD_INFO,
-			wantResult: protocol.WINBINDD_OK,
+			cmd:        protocol.WinbindCmdInfo,
+			wantResult: protocol.WinbindResultOK,
 		},
 	}
 
@@ -186,7 +186,7 @@ func TestHandlerInterfaceVersion(t *testing.T) {
 	handler := newTestHandler("EXAMPLE", "example.com")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_INTERFACE_VERSION_OP,
+		Cmd: protocol.WinbindCmdInterfaceVersion,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -213,7 +213,7 @@ func TestHandlerInfoResponse(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_INFO,
+		Cmd: protocol.WinbindCmdInfo,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -223,7 +223,7 @@ func TestHandlerInfoResponse(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
+	if resp.Result != protocol.WinbindResultOK {
 		t.Errorf("result = %d, want WINBINDD_OK", resp.Result)
 	}
 
@@ -238,7 +238,7 @@ func TestHandlerPingResponse(t *testing.T) {
 	handler := newTestHandler("EXAMPLE", "example.com")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_PING,
+		Cmd: protocol.WinbindCmdPing,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -248,7 +248,7 @@ func TestHandlerPingResponse(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_OK {
+	if resp.Result != protocol.WinbindResultOK {
 		t.Errorf("result = %d, want WINBINDD_OK", resp.Result)
 	}
 }
@@ -261,11 +261,11 @@ func TestHandlerSequentialRequests(t *testing.T) {
 		name string
 		cmd  uint32
 	}{
-		{"Ping 1", protocol.WINBINDD_PING},
-		{"Version", protocol.WINBINDD_INTERFACE_VERSION_OP},
-		{"Ping 2", protocol.WINBINDD_PING},
-		{"Info", protocol.WINBINDD_INFO},
-		{"Ping 3", protocol.WINBINDD_PING},
+		{"Ping 1", protocol.WinbindCmdPing},
+		{"Version", protocol.WinbindCmdInterfaceVersion},
+		{"Ping 2", protocol.WinbindCmdPing},
+		{"Info", protocol.WinbindCmdInfo},
+		{"Ping 3", protocol.WinbindCmdPing},
 	}
 
 	for _, req := range requests {
@@ -281,7 +281,7 @@ func TestHandlerSequentialRequests(t *testing.T) {
 			if resp == nil {
 				t.Fatal("HandleRequest returned nil response")
 			}
-			if resp.Result != protocol.WINBINDD_OK {
+			if resp.Result != protocol.WinbindResultOK {
 				t.Errorf("result = %d, want WINBINDD_OK", resp.Result)
 			}
 		})
@@ -293,7 +293,7 @@ func TestHandlerResponseComplete(t *testing.T) {
 	handler := newTestHandler("EXAMPLE", "example.com")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_INFO,
+		Cmd: protocol.WinbindCmdInfo,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -305,7 +305,7 @@ func TestHandlerResponseComplete(t *testing.T) {
 	}
 
 	// Check response structure
-	if resp.Result != protocol.WINBINDD_OK && resp.Result != protocol.WINBINDD_ERROR {
+	if resp.Result != protocol.WinbindResultOK && resp.Result != protocol.WinbindResultError {
 		t.Errorf("response result = %d, not a valid winbindd result", resp.Result)
 	}
 
@@ -339,14 +339,14 @@ func TestHandlerWithDifferentDomains(t *testing.T) {
 
 			// Test basic request
 			req := &protocol.WinbinddRequest{
-				Cmd: protocol.WINBINDD_PING,
+				Cmd: protocol.WinbindCmdPing,
 			}
 
 			resp, err := handler.HandleRequest(req)
 			if err != nil {
 				t.Errorf("HandleRequest failed: %v", err)
 			}
-			if resp == nil || resp.Result != protocol.WINBINDD_OK {
+			if resp == nil || resp.Result != protocol.WinbindResultOK {
 				t.Errorf("PING failed for domain %s", d.domain)
 			}
 		})
@@ -372,14 +372,14 @@ func TestHandlerWithCustomConfig(t *testing.T) {
 
 	// Test that handler works with custom config
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_PING,
+		Cmd: protocol.WinbindCmdPing,
 	}
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
 		t.Errorf("HandleRequest failed: %v", err)
 	}
-	if resp == nil || resp.Result != protocol.WINBINDD_OK {
+	if resp == nil || resp.Result != protocol.WinbindResultOK {
 		t.Error("PING failed with custom config")
 	}
 }
@@ -407,14 +407,14 @@ func TestHandlerProtocolVersions(t *testing.T) {
 
 			// Test that handler works with different versions
 			req := &protocol.WinbinddRequest{
-				Cmd: protocol.WINBINDD_INTERFACE_VERSION_OP,
+				Cmd: protocol.WinbindCmdInterfaceVersion,
 			}
 
 			resp, err := handler.HandleRequest(req)
 			if err != nil {
 				t.Errorf("HandleRequest failed: %v", err)
 			}
-			if resp == nil || resp.Result != protocol.WINBINDD_OK {
+			if resp == nil || resp.Result != protocol.WinbindResultOK {
 				t.Errorf("INTERFACE_VERSION failed with protocol %d", ver)
 			}
 
@@ -446,7 +446,7 @@ func TestHandlerErrorResponse(t *testing.T) {
 
 	// If no error, response should indicate failure
 	if resp != nil {
-		if resp.Result == protocol.WINBINDD_OK {
+		if resp.Result == protocol.WinbindResultOK {
 			t.Error("should not return OK for invalid command")
 		}
 	}
@@ -457,7 +457,7 @@ func TestHandlerResponseBuffer(t *testing.T) {
 	handler := newTestHandler("EXAMPLE", "example.com")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_INTERFACE_VERSION_OP,
+		Cmd: protocol.WinbindCmdInterfaceVersion,
 	}
 
 	resp, err := handler.HandleRequest(req)
@@ -469,7 +469,7 @@ func TestHandlerResponseBuffer(t *testing.T) {
 	}
 
 	// Verify response has data
-	if resp.Result != protocol.WINBINDD_OK {
+	if resp.Result != protocol.WinbindResultOK {
 		t.Errorf("response result = %d, want WINBINDD_OK", resp.Result)
 	}
 
@@ -484,7 +484,7 @@ func TestHandlerConsistency(t *testing.T) {
 	handler := newTestHandler("EXAMPLE", "example.com")
 
 	req := &protocol.WinbinddRequest{
-		Cmd: protocol.WINBINDD_INTERFACE_VERSION_OP,
+		Cmd: protocol.WinbindCmdInterfaceVersion,
 	}
 
 	// Call multiple times and ensure consistent results
@@ -528,15 +528,15 @@ func TestHandlerGetPwNam(t *testing.T) {
 	client := newMockLDAPClient(user, nil)
 	handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", client)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserByName}
 	protocol.SetString(req.Agent[40:], "EXAMPLE\\alice")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
 		t.Fatalf("HandleRequest(GETPWNAM) failed: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETPWNAM result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETPWNAM result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	var passwd protocol.Winpasswd
@@ -577,15 +577,15 @@ func TestHandlerGetPwUid(t *testing.T) {
 	client := newMockLDAPClient(user, nil)
 	handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", client)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserByUID}
 	req.UID = user.UID
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
 		t.Fatalf("HandleRequest(GETPWUID) failed: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETPWUID result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETPWUID result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	var passwd protocol.Winpasswd
@@ -628,7 +628,7 @@ func TestHandlerGetPwUidNotFoundUsesEmptyPasswdShape(t *testing.T) {
 	}
 	handler := NewHandlerWithLDAP(nil, missingUIDClient{}, "EXAMPLE", "example.com", testProtocolVersion, cfg)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserByUID}
 	req.UID = 12345
 
 	resp, err := handler.HandleRequest(req)
@@ -638,8 +638,8 @@ func TestHandlerGetPwUidNotFoundUsesEmptyPasswdShape(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(GETPWUID not-found) returned nil response")
 	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("GETPWUID not-found result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	if resp.Result != protocol.WinbindResultError {
+		t.Fatalf("GETPWUID not-found result = %d, want %d", resp.Result, protocol.WinbindResultError)
 	}
 	if resp.StructVersion != 0 {
 		t.Fatalf("GETPWUID not-found structVersion = %d, want 0", resp.StructVersion)
@@ -661,15 +661,15 @@ func TestHandlerGetGrNam(t *testing.T) {
 	client := newMockLDAPClient(nil, group)
 	handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", client)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetGroupByName}
 	protocol.SetString(req.Agent[40:], "EXAMPLE\\devs")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
 		t.Fatalf("HandleRequest(GETGRNAM) failed: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETGRNAM result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETGRNAM result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	if got := protocol.ExtractString(resp.Data[0:256]); got != group.Name {
@@ -704,15 +704,15 @@ func TestHandlerGetGrNamMemberDNRequiresSAMResolution(t *testing.T) {
 	client := newMockLDAPClient(nil, group)
 	handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", client)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetGroupByName}
 	protocol.SetString(req.Agent[40:], "EXAMPLE\\unix-team")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
 		t.Fatalf("HandleRequest(GETGRNAM) failed: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETGRNAM result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETGRNAM result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	if got := string(resp.ExtraData); got != "\x00" {
@@ -732,15 +732,15 @@ func TestHandlerGetGrGid(t *testing.T) {
 	client := newMockLDAPClient(nil, group)
 	handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", client)
 
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetGroupByGID}
 	req.GID = group.GID
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
 		t.Fatalf("HandleRequest(GETGRGID) failed: %v", err)
 	}
-	if resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETGRGID result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	if resp.Result != protocol.WinbindResultOK {
+		t.Fatalf("GETGRGID result = %d, want %d", resp.Result, protocol.WinbindResultOK)
 	}
 
 	var wingroup protocol.Wingroup
@@ -796,7 +796,7 @@ func TestHandlerPamAuth(t *testing.T) {
 			username:     "EXAMPLE\\dana",
 			password:     "secret",
 			wantError:    false,
-			wantCode:     protocol.WINBINDD_OK,
+			wantCode:     protocol.WinbindResultOK,
 			wantStruct:   2,
 			wantNT:       0,
 			wantPAM:      0,
@@ -810,7 +810,7 @@ func TestHandlerPamAuth(t *testing.T) {
 			username:     "EXAMPLE\\missing",
 			password:     "secret",
 			wantError:    true,
-			wantCode:     protocol.WINBINDD_ERROR,
+			wantCode:     protocol.WinbindResultError,
 			wantStruct:   0,
 			wantNT:       0xC0000064,
 			wantPAM:      10,
@@ -824,7 +824,7 @@ func TestHandlerPamAuth(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", tt.client)
 
-			req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PAM_AUTH}
+			req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdPAMAuth}
 			protocol.SetString(req.Agent[:], "pam_winbind")
 			protocol.SetString(req.Agent[40:], tt.username)
 			protocol.SetString(req.Data[:], tt.password)
@@ -848,8 +848,8 @@ func TestHandlerPamAuth(t *testing.T) {
 
 			gotNTStatusCode := binary.LittleEndian.Uint32(resp.Data[0:4])
 			gotPamErr := binary.LittleEndian.Uint32(resp.Data[516:520])
-			gotStatus := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN])
-			gotMessage := protocol.ExtractString(resp.Data[4+protocol.FSTRING_LEN : 4+2*protocol.FSTRING_LEN])
+			gotStatus := protocol.ExtractString(resp.Data[4 : 4+protocol.WinbindFixedStringLen])
+			gotMessage := protocol.ExtractString(resp.Data[4+protocol.WinbindFixedStringLen : 4+2*protocol.WinbindFixedStringLen])
 			gotAuthByte := resp.Data[804]
 			if gotNTStatusCode != tt.wantNT {
 				t.Fatalf("nt_status_code = 0x%08x, want 0x%08x", gotNTStatusCode, tt.wantNT)
@@ -878,7 +878,7 @@ func TestPamAuthWrongPasswordHelpers(t *testing.T) {
 	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 0xC000006A {
 		t.Fatalf("nt_status_code = 0x%08x, want 0xC000006A", got)
 	}
-	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN]); got != "NT_STATUS_WRONG_PASSWORD" {
+	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.WinbindFixedStringLen]); got != "NT_STATUS_WRONG_PASSWORD" {
 		t.Fatalf("nt_status = %q, want %q", got, "NT_STATUS_WRONG_PASSWORD")
 	}
 	if got := binary.LittleEndian.Uint32(resp.Data[516:520]); got != 7 {
@@ -948,14 +948,14 @@ func TestPamAuthFailureStatusAndSingleAttempt(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			client := &rejectingAuthClient{Client: newMockLDAPClient(nil, nil), err: scenario.err}
 			handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.test", client)
-			request := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PAM_AUTH}
+			request := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdPAMAuth}
 			protocol.SetString(request.Agent[40:], "alice")
 			protocol.SetString(request.Data[:], "synthetic-secret")
 			response, err := handler.HandleRequest(request)
 			if err == nil || response == nil || client.calls != 1 {
 				t.Fatalf("authentication failure must use one attempt: response=%v err=%v calls=%d", response, err, client.calls)
 			}
-			if response.Result != protocol.WINBINDD_ERROR || response.StructVersion != scenario.version || binary.LittleEndian.Uint32(response.Data[:4]) != scenario.code || binary.LittleEndian.Uint32(response.Data[516:520]) != scenario.pam || protocol.ExtractString(response.Data[4:260]) != scenario.status {
+			if response.Result != protocol.WinbindResultError || response.StructVersion != scenario.version || binary.LittleEndian.Uint32(response.Data[:4]) != scenario.code || binary.LittleEndian.Uint32(response.Data[516:520]) != scenario.pam || protocol.ExtractString(response.Data[4:260]) != scenario.status {
 				t.Fatalf("authentication failure wire status changed for %s", scenario.name)
 			}
 		})
@@ -975,7 +975,7 @@ func TestHandlePamAuthPopulatesKrb5AndInfoFields(t *testing.T) {
 	}
 
 	handler := newTestHandlerWithLDAP(t, "LABD", "eu.example.com", newMockLDAPClient(user, nil))
-	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PAM_AUTH, UID: 0}
+	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdPAMAuth, UID: 0}
 	protocol.SetString(req.Agent[:], "wbinfo")
 	protocol.SetString(req.Agent[40:], "user01")
 	protocol.SetString(req.Data[:], "secret")
@@ -990,7 +990,7 @@ func TestHandlePamAuthPopulatesKrb5AndInfoFields(t *testing.T) {
 		t.Fatal("HandleRequest(PAM_AUTH krb5) returned nil response")
 	}
 
-	if got := protocol.ExtractString(resp.Data[544 : 544+protocol.FSTRING_LEN]); got != "FILE:/tmp/krb5cc_0" {
+	if got := protocol.ExtractString(resp.Data[544 : 544+protocol.WinbindFixedStringLen]); got != "FILE:/tmp/krb5cc_0" {
 		t.Fatalf("krb5ccname = %q, want %q", got, "FILE:/tmp/krb5cc_0")
 	}
 	if got := resp.Data[804]; got != 1 {
@@ -999,25 +999,25 @@ func TestHandlePamAuthPopulatesKrb5AndInfoFields(t *testing.T) {
 	if got := binary.LittleEndian.Uint16(resp.Data[806:808]); got != 6 {
 		t.Fatalf("validation_level = %d, want 6", got)
 	}
-	if got := protocol.ExtractString(resp.Data[920 : 920+protocol.FSTRING_LEN]); got == "" {
+	if got := protocol.ExtractString(resp.Data[920 : 920+protocol.WinbindFixedStringLen]); got == "" {
 		t.Fatal("info3.dom_sid is empty, want non-empty")
 	}
-	if got := protocol.ExtractString(resp.Data[1176 : 1176+protocol.FSTRING_LEN]); got != "user01" {
+	if got := protocol.ExtractString(resp.Data[1176 : 1176+protocol.WinbindFixedStringLen]); got != "user01" {
 		t.Fatalf("info3.user_name = %q, want %q", got, "user01")
 	}
-	if got := protocol.ExtractString(resp.Data[1432 : 1432+protocol.FSTRING_LEN]); got != "User One, Example" {
+	if got := protocol.ExtractString(resp.Data[1432 : 1432+protocol.WinbindFixedStringLen]); got != "User One, Example" {
 		t.Fatalf("info3.full_name = %q, want %q", got, "User One, Example")
 	}
-	if got := protocol.ExtractString(resp.Data[2200 : 2200+protocol.FSTRING_LEN]); got != "/fme/users/user01" {
+	if got := protocol.ExtractString(resp.Data[2200 : 2200+protocol.WinbindFixedStringLen]); got != "/fme/users/user01" {
 		t.Fatalf("info3.home_dir = %q, want %q", got, "/fme/users/user01")
 	}
-	if got := protocol.ExtractString(resp.Data[2968 : 2968+protocol.FSTRING_LEN]); got == "" {
+	if got := protocol.ExtractString(resp.Data[2968 : 2968+protocol.WinbindFixedStringLen]); got == "" {
 		t.Fatal("info3.logon_dom is empty, want non-empty")
 	}
-	if got := protocol.ExtractString(resp.Data[3224 : 3224+protocol.FSTRING_LEN]); got != "EU.EXAMPLE.COM" {
+	if got := protocol.ExtractString(resp.Data[3224 : 3224+protocol.WinbindFixedStringLen]); got != "EU.EXAMPLE.COM" {
 		t.Fatalf("info6.dns_domainname = %q, want %q", got, "EU.EXAMPLE.COM")
 	}
-	if got := protocol.ExtractString(resp.Data[3480 : 3480+protocol.FSTRING_LEN]); got != "user01@eu.example.com" {
+	if got := protocol.ExtractString(resp.Data[3480 : 3480+protocol.WinbindFixedStringLen]); got != "user01@eu.example.com" {
 		t.Fatalf("info6.principal_name = %q, want %q", got, "user01@eu.example.com")
 	}
 }

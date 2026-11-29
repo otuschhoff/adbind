@@ -156,7 +156,7 @@ func maskAuthPassword(value string) string {
 }
 
 func isCompatCmd13PamAuthRequest(meta traceMetadata, req *protocol.WinbinddRequest) bool {
-	if req == nil || req.Cmd != protocol.WINBINDD_LOOKUPNAME {
+	if req == nil || req.Cmd != protocol.WinbindCmdLookupName {
 		return false
 	}
 	if meta.version == 31 {
@@ -169,7 +169,7 @@ func isCompatCmd13PamAuthRequest(meta traceMetadata, req *protocol.WinbinddReque
 }
 
 func isCompatCmd43NetbiosNameRequest(meta traceMetadata, req *protocol.WinbinddRequest) bool {
-	if req == nil || req.Cmd != protocol.WINBINDD_ALLOCATE_UID {
+	if req == nil || req.Cmd != protocol.WinbindCmdAllocateUID {
 		return false
 	}
 	if !meta.nameToSID {
@@ -193,7 +193,7 @@ func remapRequestForLiveCompat(meta traceMetadata, raw []byte) []byte {
 
 	if isCompatCmd43NetbiosNameRequest(meta, req) {
 		remapped := append([]byte(nil), raw...)
-		binary.LittleEndian.PutUint32(remapped[4:8], protocol.WINBINDD_NETBIOS_NAME)
+		binary.LittleEndian.PutUint32(remapped[4:8], protocol.WinbindCmdNetBIOSName)
 		return remapped
 	}
 
@@ -202,11 +202,11 @@ func remapRequestForLiveCompat(meta traceMetadata, raw []byte) []byte {
 	}
 
 	remapped := append([]byte(nil), raw...)
-	binary.LittleEndian.PutUint32(remapped[4:8], protocol.WINBINDD_PAM_AUTH)
+	binary.LittleEndian.PutUint32(remapped[4:8], protocol.WinbindCmdPAMAuth)
 
 	password := extractCompatCmd13AuthPassword(req, raw)
 	if password != "" {
-		dataOffset := 24 + protocol.FSTRING_LEN*3 + 8
+		dataOffset := 24 + protocol.WinbindFixedStringLen*3 + 8
 		if len(remapped) >= dataOffset+1024 {
 			for i := 0; i < 1024; i++ {
 				remapped[dataOffset+i] = 0
@@ -241,7 +241,7 @@ func extractGetDCNameTargetDomain(req *protocol.WinbinddRequest) string {
 }
 
 func isCompatGetDCNameRequest(meta traceMetadata, req *protocol.WinbinddRequest) bool {
-	if req == nil || req.Cmd != protocol.WINBINDD_GETPWENT {
+	if req == nil || req.Cmd != protocol.WinbindCmdGetUserEntry {
 		return false
 	}
 	if meta.getDCName {
@@ -259,10 +259,10 @@ func isCompatGetDCNameRequest(meta traceMetadata, req *protocol.WinbinddRequest)
 }
 
 func isGetDCNameCommand(meta traceMetadata, cmd uint32) bool {
-	if cmd == protocol.WINBINDD_GETDCNAME {
+	if cmd == protocol.WinbindCmdGetDCName {
 		return true
 	}
-	return cmd == protocol.WINBINDD_GETPWENT && meta.getDCName
+	return cmd == protocol.WinbindCmdGetUserEntry && meta.getDCName
 }
 
 func extractGetUserSIDsSID(req *protocol.WinbinddRequest, raw []byte) string {
@@ -313,7 +313,7 @@ func extractGetPwSidTargetSID(req *protocol.WinbinddRequest) string {
 }
 
 func extractSIDToUIDSideband(req *protocol.WinbinddRequest, raw []byte) (string, bool) {
-	if req == nil || req.Cmd != protocol.WINBINDD_PING {
+	if req == nil || req.Cmd != protocol.WinbindCmdPing {
 		return "", false
 	}
 	if int(req.Length) <= 0 || len(raw) <= int(req.Length) {
@@ -362,7 +362,7 @@ func commandNameForRequest(meta traceMetadata, req *protocol.WinbinddRequest, ra
 	if isCompatGetDCNameRequest(meta, req) {
 		return "WINBINDD_GETDCNAME"
 	}
-	if req.Cmd == protocol.WINBINDD_PING {
+	if req.Cmd == protocol.WinbindCmdPing {
 		if _, ok := extractSIDToUIDSideband(req, raw); ok || meta.sidToUID {
 			return "WINBINDD_SID2XID"
 		}
@@ -371,13 +371,13 @@ func commandNameForRequest(meta traceMetadata, req *protocol.WinbinddRequest, ra
 }
 
 func commandNameForResponse(meta traceMetadata, cmd uint32, extra []byte) string {
-	if cmd == protocol.WINBINDD_LOOKUPNAME && (meta.version == 31 || meta.pamAuth) {
+	if cmd == protocol.WinbindCmdLookupName && (meta.version == 31 || meta.pamAuth) {
 		return "WINBINDD_PAM_AUTH"
 	}
 	if isGetDCNameCommand(meta, cmd) {
 		return "WINBINDD_GETDCNAME"
 	}
-	if cmd == protocol.WINBINDD_ALLOCATE_UID && meta.nameToSID {
+	if cmd == protocol.WinbindCmdAllocateUID && meta.nameToSID {
 		return "WINBINDD_NETBIOS_NAME"
 	}
 	if cmd == compatWinbinddGetPwSid {
@@ -392,7 +392,7 @@ func commandNameForResponse(meta traceMetadata, cmd uint32, extra []byte) string
 	if isCompatGetSidAliasesCmd(cmd) {
 		return "WINBINDD_GETSIDALIASES"
 	}
-	if cmd == protocol.WINBINDD_PING {
+	if cmd == protocol.WinbindCmdPing {
 		if _, _, ok := parseSID2XIDExtra(extra); ok || meta.sidToUID {
 			return "WINBINDD_SID2XID"
 		}
@@ -405,25 +405,25 @@ func commandNameForResponse(meta traceMetadata, cmd uint32, extra []byte) string
 
 func resolveEffectiveResponseCmd(meta traceMetadata, cmd uint32, cmdName string) uint32 {
 	if cmdName == "WINBINDD_PAM_AUTH" {
-		return protocol.WINBINDD_PAM_AUTH
+		return protocol.WinbindCmdPAMAuth
 	}
 	if cmdName == "WINBINDD_GETDCNAME" {
-		return protocol.WINBINDD_GETDCNAME
+		return protocol.WinbindCmdGetDCName
 	}
 	if cmdName == "WINBINDD_NETBIOS_NAME" {
-		return protocol.WINBINDD_NETBIOS_NAME
+		return protocol.WinbindCmdNetBIOSName
 	}
 	if cmdName == "WINBINDD_GETPWSID" || cmd == compatWinbinddGetPwSid {
-		return protocol.WINBINDD_GETPWSID
+		return protocol.WinbindCmdGetUserBySID
 	}
 	if cmdName == "WINBINDD_GETUSERSIDS" || cmd == compatWinbinddGetUserSIDs {
-		return protocol.WINBINDD_GETUSERSIDS
+		return protocol.WinbindCmdGetUserSIDs
 	}
 	if cmdName == "WINBINDD_GETUSERDOMGROUPS" || cmd == compatWinbinddGetUserDomGroups {
-		return protocol.WINBINDD_GETUSERSIDS
+		return protocol.WinbindCmdGetUserSIDs
 	}
 	if isGetDCNameCommand(meta, cmd) {
-		return protocol.WINBINDD_GETDCNAME
+		return protocol.WinbindCmdGetDCName
 	}
 	return cmd
 }

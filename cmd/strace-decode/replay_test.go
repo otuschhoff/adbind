@@ -111,7 +111,7 @@ func TestReplayRejectsInvalidRequestsBeforeWriting(t *testing.T) {
 	clear(zeroLength[:4])
 	shortLength := bytes.Clone(valid)
 	binary.LittleEndian.PutUint32(shortLength, minReplayRequest-1)
-	for _, raw := range [][]byte{nil, valid[:23], valid[:len(valid)-1], zeroLength, shortLength, make([]byte, protocol.WINBINDD_MAX_EXTRA_DATA+1)} {
+	for _, raw := range [][]byte{nil, valid[:23], valid[:len(valid)-1], zeroLength, shortLength, make([]byte, protocol.WinbindMaxExtraData+1)} {
 		conn := &shortReplayConn{limit: 7}
 		if err := writeWinbindRequest(conn, raw); err == nil || conn.buffer.Len() != 0 {
 			t.Fatalf("invalid request bytes=%d: err=%v sent=%d", len(raw), err, conn.buffer.Len())
@@ -664,7 +664,7 @@ func TestReplayPreservesTransportErrors(t *testing.T) {
 }
 
 func TestReplayOrdinaryDecodeStillShowsFields(t *testing.T) {
-	raw := makeRequestWithCmdAndUser(protocol.WINBINDD_GETPWNAM, "ordinary-query")
+	raw := makeRequestWithCmdAndUser(protocol.WinbindCmdGetUserByName, "ordinary-query")
 	output, err := captureReplayOutput(t, func() error {
 		return (&reportOutput{out: os.Stdout, dumpPacketHex: true}).decodeRequest(traceMetadata{}, raw, nil)
 	})
@@ -733,8 +733,8 @@ func TestReplayRedactionPreservesAllowedVariations(t *testing.T) {
 		raw := replayRequest(command, secret)
 		argument := "--authenticate=alice%" + secret
 		if command == 13 {
-			clear(raw[24+protocol.FSTRING_LEN : 24+2*protocol.FSTRING_LEN])
-			copy(raw[24+protocol.FSTRING_LEN:], "wbinfo")
+			clear(raw[24+protocol.WinbindFixedStringLen : 24+2*protocol.WinbindFixedStringLen])
+			copy(raw[24+protocol.WinbindFixedStringLen:], "wbinfo")
 			argument = "-n"
 		}
 		path := writeReplayTrace(t, argument, raw, reference)

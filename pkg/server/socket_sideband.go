@@ -20,11 +20,11 @@ const (
 )
 
 func readXIDsToSIDsSideband(conn net.Conn, reader *bufio.Reader) []byte {
-	return readRequestSideband(conn, reader, protocol.WINBINDD_XIDS_TO_SIDS)
+	return readRequestSideband(conn, reader, protocol.WinbindCmdUnixIDsToSIDs)
 }
 
 func readLookupRIDSSideband(conn net.Conn, reader *bufio.Reader) []byte {
-	return readRequestSideband(conn, reader, protocol.WINBINDD_CHECK_MACHACC)
+	return readRequestSideband(conn, reader, protocol.WinbindCmdCheckMachineAccount)
 }
 
 const compatWinbinddGetSidAliasesCmd uint32 = 46
@@ -38,11 +38,11 @@ func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte
 	var hasPrefix func(byte) bool
 	var valid func([]byte) bool
 	switch cmd {
-	case protocol.WINBINDD_XIDS_TO_SIDS:
+	case protocol.WinbindCmdUnixIDsToSIDs:
 		hasPrefix, valid = isXIDPrefix, isValidXIDsToSIDsSideband
-	case protocol.WINBINDD_CHECK_MACHACC:
+	case protocol.WinbindCmdCheckMachineAccount:
 		hasPrefix, valid = isRIDPrefix, isValidLookupRIDSSideband
-	case protocol.WINBINDD_PING, compatWinbinddGetSidAliasesCmd, compatWinbinddGetSidAliasesCmdV2:
+	case protocol.WinbindCmdPing, compatWinbinddGetSidAliasesCmd, compatWinbinddGetSidAliasesCmdV2:
 		hasPrefix, valid = isSIDPrefix, isValidSIDToUIDSideband
 	default:
 		return nil

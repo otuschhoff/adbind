@@ -49,9 +49,10 @@ func windowsPlan(t *testing.T, fields string) *Config {
 
 func TestValidateProfileOrder(t *testing.T) {
 	tests := []struct {
-		name string
-		cfg  *Config
-		want string
+		name  string
+		cfg   *Config
+		want  string
+		cause string
 	}{
 		{name: "nil configuration", want: "configuration is required"},
 		{
@@ -82,7 +83,8 @@ func TestValidateProfileOrder(t *testing.T) {
 				Runtime:  RuntimeConfig{Profile: "unknown"},
 				Kerberos: &KerberosConfig{CredentialBackend: "invalid"},
 			},
-			want: "kerberos.credential_backend must be keytab or sspi",
+			want:  "validate profile credential policy: kerberos.credential_backend must be keytab or sspi",
+			cause: "kerberos.credential_backend must be keytab or sspi",
 		},
 		{
 			name: "sspi profile precedes keytab principal and bind",
@@ -207,6 +209,12 @@ func TestValidateProfileOrder(t *testing.T) {
 			}
 			if got == nil || got.Error() != tt.want {
 				t.Fatalf("validateProfile() = %v, want %q", got, tt.want)
+			}
+			if tt.cause != "" {
+				cause := errors.Unwrap(got)
+				if cause == nil || cause.Error() != tt.cause {
+					t.Fatalf("validateProfile() cause = %v, want %q", cause, tt.cause)
+				}
 			}
 		})
 	}
@@ -549,11 +557,17 @@ func TestEffectiveProxySettingsErrorOrder(t *testing.T) {
 				if principalErr == nil {
 					t.Fatal("invalid principal fixture unexpectedly parsed")
 				}
-				want = principalErr.Error()
+				want = "kerberos.principal: " + principalErr.Error()
 			}
 			got, err := cfg.EffectiveProxySettings()
 			if err == nil || err.Error() != want {
 				t.Fatalf("EffectiveProxySettings error = %v, want %q", err, want)
+			}
+			if tt.want == "" {
+				cause := errors.Unwrap(err)
+				if cause == nil || "kerberos.principal: "+cause.Error() != want {
+					t.Fatalf("principal validation lost its cause: %v", err)
+				}
 			}
 			if !reflect.DeepEqual(got, ProxySettings{}) {
 				t.Fatalf("EffectiveProxySettings returned partial settings on error: %+v", got)

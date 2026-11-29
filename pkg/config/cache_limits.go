@@ -9,12 +9,12 @@ import (
 )
 
 const (
-	// DefaultMaxWatchedDNs bounds watch registration when no limit is configured.
-	DefaultMaxWatchedDNs = 4096
-	maxWatchedDNCount    = 100000
-	maxLDAPCacheEntries  = 1000000
-	maxLDAPCacheBytes    = 1 << 30
-	maxLDAPTTLSeconds    = 86400
+	// DefaultWatchedDNLimit bounds watch registration when no limit is configured.
+	DefaultWatchedDNLimit = 4096
+	maxWatchedDNCount     = 100000
+	maxLDAPCacheEntries   = 1000000
+	maxLDAPCacheBytes     = 1 << 30
+	maxLDAPTTLSeconds     = 86400
 )
 
 func (limits CacheLimitsConfig) withDefaults() CacheLimitsConfig {
@@ -29,7 +29,7 @@ func (limits CacheLimitsConfig) withDefaults() CacheLimitsConfig {
 		{&limits.LDAPMaxBytes, ldap.MaxBytes},
 		{&limits.LDAPMaxRecordBytes, ldap.MaxRecordBytes},
 		{&limits.LDAPTTLSeconds, int(ldap.TTL / time.Second)},
-		{&limits.MaxWatchedDNs, DefaultMaxWatchedDNs},
+		{&limits.MaxWatchedDNs, DefaultWatchedDNLimit},
 	} {
 		if *setting.value == 0 {
 			*setting.value = setting.fallback

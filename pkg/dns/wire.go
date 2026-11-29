@@ -142,7 +142,7 @@ func exchangeWire(ctx context.Context, server string, question dnsmessage.Questi
 	return reply, nil
 }
 
-func (r *resolver) dnsCore() *core.Resolver {
+func (r *CachingResolver) dnsCore() *core.Resolver {
 	return &core.Resolver{
 		Cache: r.wire.core, Fallback: r.fallback, NegativeTTL: r.negTTL, Dial: guardedDNSDial,
 		Plan: func(name string) ([]string, []string) {
@@ -163,7 +163,8 @@ func (r *resolver) dnsCore() *core.Resolver {
 	}
 }
 
-func (r *resolver) ResolveDNS(ctx context.Context, question dnsmessage.Question) (*dnsmessage.Message, error) {
+// ResolveDNS resolves a wire-format question using the configured server plan and cache.
+func (r *CachingResolver) ResolveDNS(ctx context.Context, question dnsmessage.Question) (*dnsmessage.Message, error) {
 	reply, err := r.dnsCore().ResolveDNS(ctx, question)
 	if err != nil {
 		return reply, fmt.Errorf("resolve DNS question: %w", err)
@@ -171,7 +172,7 @@ func (r *resolver) ResolveDNS(ctx context.Context, question dnsmessage.Question)
 	return reply, nil
 }
 
-func (r *resolver) resolveName(ctx context.Context, name string, kind dnsmessage.Type) (*dnsmessage.Message, error) {
+func (r *CachingResolver) resolveName(ctx context.Context, name string, kind dnsmessage.Type) (*dnsmessage.Message, error) {
 	reply, err := r.dnsCore().ResolveName(ctx, name, kind)
 	if err != nil {
 		return reply, fmt.Errorf("resolve DNS name: %w", err)
@@ -179,7 +180,7 @@ func (r *resolver) resolveName(ctx context.Context, name string, kind dnsmessage
 	return reply, nil
 }
 
-func (r *resolver) lookupWireSRV(ctx context.Context, name string) (string, []*net.SRV, error) {
+func (r *CachingResolver) lookupWireSRV(ctx context.Context, name string) (string, []*net.SRV, error) {
 	cname, records, err := r.dnsCore().LookupSRV(ctx, name)
 	if err != nil {
 		return cname, records, fmt.Errorf("look up DNS service records: %w", err)
@@ -187,7 +188,7 @@ func (r *resolver) lookupWireSRV(ctx context.Context, name string) (string, []*n
 	return cname, records, nil
 }
 
-func (r *resolver) lookupWireHost(ctx context.Context, name string) ([]string, error) {
+func (r *CachingResolver) lookupWireHost(ctx context.Context, name string) ([]string, error) {
 	addrs, err := r.dnsCore().LookupHost(ctx, name)
 	if err != nil {
 		return addrs, fmt.Errorf("look up DNS address records: %w", err)
@@ -195,7 +196,7 @@ func (r *resolver) lookupWireHost(ctx context.Context, name string) ([]string, e
 	return addrs, nil
 }
 
-func (r *resolver) lookupWireAddr(ctx context.Context, address string) ([]string, error) {
+func (r *CachingResolver) lookupWireAddr(ctx context.Context, address string) ([]string, error) {
 	names, err := r.dnsCore().LookupAddr(ctx, address)
 	if err != nil {
 		return names, fmt.Errorf("look up DNS pointer records: %w", err)
