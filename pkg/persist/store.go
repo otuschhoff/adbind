@@ -110,7 +110,7 @@ func Open(dir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve database path %s: %w", dbPath, err)
 	}
-	if mkdirErr := os.MkdirAll(filepath.Dir(absPath), 0o755); mkdirErr != nil {
+	if mkdirErr := os.MkdirAll(filepath.Dir(absPath), 0o750); mkdirErr != nil {
 		return nil, fmt.Errorf("failed to create database directory %s: %w", filepath.Dir(absPath), mkdirErr)
 	}
 

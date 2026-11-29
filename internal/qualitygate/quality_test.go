@@ -316,7 +316,12 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 		{"dns-consumer-format-syntax", "sdk-dns-consumer-check", "expected"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			fixture := qualityFixtureRoot(t, t.TempDir())
+			// Exercise paths containing whitespace and shell metacharacters.
+			directory := filepath.Join(t.TempDir(), "quality $ fixture")
+			if err := os.Mkdir(directory, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			fixture := qualityFixtureRoot(t, directory)
 			root := fixture.Name()
 			write := func(path, body string, mode os.FileMode) {
 				t.Helper()
@@ -421,11 +426,14 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
+			// Make turns these overrides into recipe text. Expand paths only
+			// in the shell, inside the recipes' quoted arguments.
 			cmd := exec.CommandContext(ctx, "make", "--no-print-directory", test.target,
-				"TOOLS_DIR="+filepath.Join(root, "tools"),
-				"GO=env -u GOROOT GOTOOLCHAIN=local "+goBinary)
+				"TOOLS_DIR=$$ADBIND_QUALITY_TOOLS",
+				`GO=env -u GOROOT GOTOOLCHAIN=local "$$ADBIND_QUALITY_GO"`)
 			cmd.Dir = root
-			cmd.Env = append(os.Environ(), "GOPROXY=off")
+			cmd.Env = append(os.Environ(), "GOPROXY=off",
+				"ADBIND_QUALITY_TOOLS="+filepath.Join(root, "tools"), "ADBIND_QUALITY_GO="+goBinary)
 			output, err := cmd.CombinedOutput()
 			if test.diagnostic == "" {
 				if err != nil {

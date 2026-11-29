@@ -30,14 +30,16 @@ func ReadPrivateFile(path string, maxBytes int64) ([]byte, error) {
 // ReadRootPrivateFile reads at most maxBytes from a private, single-link
 // regular file under root-controlled directories. It requires an effective
 // UID of root, not root ownership of the file, and is unsupported on Windows.
+// On Linux it rejects parent traversal ("..") in the input path.
 func ReadRootPrivateFile(path string, maxBytes int64) ([]byte, error) {
 	return readOwnedFile(path, maxBytes, openRootPrivateInput)
 }
 
 // ReadControlledFile reads at most maxBytes. On Unix, it requires trusted
 // parent directories and a single-link regular file owned by root or the
-// effective user, with permissions no broader than 0640. On Windows it uses
-// the private input policy.
+// effective user, with permissions no broader than 0640. On Linux it rejects
+// parent traversal ("..") in the input path. On Windows it uses the private
+// input policy.
 func ReadControlledFile(path string, maxBytes int64) ([]byte, error) {
 	return readOwnedFile(path, maxBytes, openControlledInput)
 }

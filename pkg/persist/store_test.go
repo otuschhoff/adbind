@@ -5,10 +5,33 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestOpenRestrictsNewCacheDirectories(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits are not meaningful on Windows")
+	}
+	parent := filepath.Join(t.TempDir(), "cache")
+	store, err := Open(filepath.Join(parent, "records.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeTestStore(t, store) })
+	info, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode&^0o750 != 0 {
+		t.Fatalf("new cache directory permissions are too broad: %o", mode)
+	}
+}
 
 func TestExpiryEncoding(t *testing.T) {
 	t.Parallel()

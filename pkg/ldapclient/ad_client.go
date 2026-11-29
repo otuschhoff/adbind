@@ -616,7 +616,7 @@ func (c *ADClient) OptimizeDNSServersForSite(siteName string) error {
 // OptimizeDNSServersForSiteContext uses the caller's budget for the LDAP
 // search, address lookups, and admission to DNS tier publication.
 func (c *ADClient) OptimizeDNSServersForSiteContext(ctx context.Context, siteName string) error {
-	var tiers dns.ServerTierManager
+	var tiers *dns.ServerTierManager
 	if dns.IsResolverInitialized() {
 		tiers = dns.GetResolver().GetServerTierManager()
 	}
@@ -627,7 +627,7 @@ func (c *ADClient) optimizeSiteDNS(
 	ctx context.Context,
 	siteName string,
 	lookup func(context.Context, string) ([]string, error),
-	tiers dns.ServerTierManager,
+	tiers *dns.ServerTierManager,
 ) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("start site dns optimization: %w", err)

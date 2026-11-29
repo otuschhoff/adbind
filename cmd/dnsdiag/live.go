@@ -67,7 +67,7 @@ func newLiveTestCmd(loadOS func() []string) *cobra.Command {
 	return cmd
 }
 
-func (p lifecycle) stages(tiers dns.ServerTierManager) []liveStage {
+func (p lifecycle) stages(tiers *dns.ServerTierManager) []liveStage {
 	stages := []liveStage{
 		{name: "Stage 1: Bootstrap", domain: p.joined, service: "_ldap", want: p.bootstrap},
 		{
@@ -110,7 +110,7 @@ func (p lifecycle) stages(tiers dns.ServerTierManager) []liveStage {
 	return stages
 }
 
-func (p lifecycle) run(ctx context.Context, out io.Writer, newLookup func(dns.ServerTierManager) lookupSRV) error {
+func (p lifecycle) run(ctx context.Context, out io.Writer, newLookup func(*dns.ServerTierManager) lookupSRV) error {
 	if err := cancellation(ctx); err != nil {
 		return err
 	}
@@ -136,8 +136,8 @@ func (s liveStage) run(
 	ctx context.Context,
 	out io.Writer,
 	due time.Time,
-	tiers dns.ServerTierManager,
-	newLookup func(dns.ServerTierManager) lookupSRV,
+	tiers *dns.ServerTierManager,
+	newLookup func(*dns.ServerTierManager) lookupSRV,
 ) error {
 	if err := waitUntil(ctx, due); err != nil {
 		return err
@@ -160,7 +160,7 @@ func (s liveStage) run(
 
 func srvName(service, domain string) string { return service + "._tcp.dc._msdcs." + domain + "." }
 
-func verifyPlan(tiers dns.ServerTierManager, name string, servers []string) error {
+func verifyPlan(tiers *dns.ServerTierManager, name string, servers []string) error {
 	preferred, fallback, _ := tiers.LookupPlanWithReason(name)
 	if !slices.Equal(preferred, servers) || len(fallback) != 0 {
 		return fmt.Errorf("lookup plan for %s: got %v (fallback %v), want %v", name, preferred, fallback, servers)
@@ -168,7 +168,7 @@ func verifyPlan(tiers dns.ServerTierManager, name string, servers []string) erro
 	return nil
 }
 
-func freshLookup(tiers dns.ServerTierManager) lookupSRV {
+func freshLookup(tiers *dns.ServerTierManager) lookupSRV {
 	// Each stage must test its own route, not a cached answer from an earlier stage.
 	resolver := dns.NewResolver(dns.NewMemoryCache(0), dns.NewMemoryHostCache(0), tiers, &dns.Config{})
 	return resolver.LookupSRV

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"time"
 )
 
 // LookupHostCached performs a host lookup with DNS caching.
@@ -49,7 +50,7 @@ func compatibilityResolver() *CachingResolver {
 		tiers.SetDomainServers(domain, servers)
 	}
 	tiers.SetDefaultLookupDomain(GetDefaultLookupDomain())
-	ttl := legacyCache.negativeTTL
+	const ttl = time.Hour
 	return NewResolver(NewMemoryCache(ttl), NewMemoryHostCache(ttl), tiers, &Config{NegativeTTL: ttl})
 }
 

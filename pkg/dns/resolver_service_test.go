@@ -191,7 +191,7 @@ func (resolver *recoveringResolver) LookupHost(context.Context, string) ([]strin
 type outcomeDNSProvider struct{ outcomes chan error }
 
 type fallbackTestTiers struct {
-	ServerTierManager
+	lookupPlans
 	preferred, fallback []string
 }
 
@@ -205,7 +205,12 @@ func TestZeroDelayFallbackStillResolves(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeDNSFixture(t, service)
-	tiers := fallbackTestTiers{NewServerTierManager(0), []string{"127.0.0.1:1"}, []string{service.udpConn.LocalAddr().String()}}
+	tiers := NewServerTierManager(0)
+	tiers.lookupPlans = fallbackTestTiers{
+		lookupPlans: tiers.lookupPlans,
+		preferred:   []string{"127.0.0.1:1"},
+		fallback:    []string{service.udpConn.LocalAddr().String()},
+	}
 	resolver := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

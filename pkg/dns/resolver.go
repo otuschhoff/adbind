@@ -15,14 +15,14 @@ type CachingResolver struct {
 	wire      *wireCache
 	cache     Cache
 	hostCache HostCache
-	tiers     ServerTierManager
+	tiers     *ServerTierManager
 	fallback  time.Duration
 	negTTL    time.Duration
 	hasIPv6   func() bool
 }
 
 // NewResolver creates a new DNS resolver with caching and fallback timing.
-func NewResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg *Config) *CachingResolver {
+func NewResolver(cache Cache, hostCache HostCache, tiers *ServerTierManager, cfg *Config) *CachingResolver {
 	return &CachingResolver{
 		wire:      newWireCache(persist.Global(), cfg.CacheLimits),
 		cache:     cache,

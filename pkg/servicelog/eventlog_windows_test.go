@@ -443,7 +443,11 @@ func fixtureRecordID(ctx context.Context, source string, want logging.Event) (_ 
 	if err != nil {
 		return 0, err
 	}
-	api := systemEventAPI()
+	api, err := openEventAPI()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, api.release()) }()
 	query, err := api.queryChannel("fixture EvtQuery", channel, xpath)
 	if err != nil {
 		return 0, err
@@ -480,6 +484,20 @@ func fixtureRecordID(ctx context.Context, source string, want logging.Event) (_ 
 	return 0, nil
 }
 
+func openFixtureEventAPI(t *testing.T) *eventAPI {
+	t.Helper()
+	api, err := openEventAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := api.release(); err != nil {
+			t.Error(err)
+		}
+	})
+	return api
+}
+
 func testExistingNativeRetentionGap(ctx context.Context, t *testing.T, source string) {
 	t.Helper()
 	runtime.LockOSThread()
@@ -488,9 +506,15 @@ func testExistingNativeRetentionGap(ctx context.Context, t *testing.T, source st
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := systemEventAPI()
-	open := api.dll.NewProc("EvtOpenLog")
-	getInfo := api.dll.NewProc("EvtGetLogInfo")
+	api := openFixtureEventAPI(t)
+	open, err := api.dll.FindProc("EvtOpenLog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	getInfo, err := api.dll.FindProc("EvtGetLogInfo")
+	if err != nil {
+		t.Fatal(err)
+	}
 	log, _, callErr := open.Call(0, uintptr(unsafe.Pointer(channel)), 1)
 	if log == 0 {
 		t.Fatal(nativeError("EvtOpenLog", callErr))
@@ -533,7 +557,7 @@ func testMissingNativeBookmark(ctx context.Context, t *testing.T, source string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := systemEventAPI()
+	api := openFixtureEventAPI(t)
 	bookmark, _, callErr := api.createBookmark.Call(uintptr(unsafe.Pointer(text)))
 	if bookmark == 0 {
 		t.Fatal(nativeError("EvtCreateBookmark stale fixture", callErr))
