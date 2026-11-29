@@ -1,5 +1,5 @@
 // Package persist stores cached JSON values in bbolt, with optional expiry,
-// transactional updates, and process-lifetime failure counters.
+// transactional updates, and runtime-owned failure counters.
 package persist
 
 import (
@@ -30,6 +30,7 @@ const bucketKV = "kv"
 // Store is a bbolt-backed cache with expiry-aware reads and background pruning.
 type Store struct {
 	db         *bolt.DB
+	health     *HealthTracker
 	path       string
 	stop       chan struct{}
 	wg         sync.WaitGroup
@@ -47,7 +48,7 @@ var processCache struct {
 
 // InitializeGlobal opens and publishes the process-wide store, using DefaultBadgerDir
 // if dir is empty. If already initialized, it returns the existing store regardless of dir.
-func InitializeGlobal(dir string) (*Store, error) {
+func InitializeGlobal(dir string, opts ...OpenOption) (*Store, error) {
 	if dir == "" {
 		dir = DefaultBadgerDir
 	}
@@ -59,7 +60,7 @@ func InitializeGlobal(dir string) (*Store, error) {
 		return processCache.store, nil
 	}
 
-	store, err := Open(dir)
+	store, err := Open(dir, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -86,9 +87,25 @@ func CloseGlobal() error {
 	return err
 }
 
+// OpenOption configures a store before it starts maintenance.
+type OpenOption func(*Store)
+
+// WithHealth shares the runtime's diagnostics with a store.
+func WithHealth(health *HealthTracker) OpenOption {
+	return func(store *Store) { store.health = health }
+}
+
+// ReportFailure reports a failure associated with this store. An absent store
+// has no associated tracker; callers reporting unavailability use their owner.
+func (s *Store) ReportFailure(area Area, operation Operation, err error) {
+	if s != nil {
+		s.health.ReportFailure(area, operation, err)
+	}
+}
+
 // Open opens or creates a cache and starts its expiry pruner. Paths ending in
 // .db or .bolt name the database file; other paths name its directory.
-func Open(dir string) (*Store, error) {
+func Open(dir string, opts ...OpenOption) (*Store, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, fmt.Errorf("database path is required")
 	}
@@ -124,22 +141,30 @@ func Open(dir string) (*Store, error) {
 	}
 
 	store := &Store{db: db, path: absPath, stop: make(chan struct{})}
+	for _, opt := range opts {
+		opt(store)
+	}
+	if store.health == nil {
+		store.health = new(HealthTracker)
+	}
 	store.wg.Add(1)
-	go func() {
-		defer store.wg.Done()
-		ticker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-store.stop:
-				return
-			case <-ticker.C:
-				_, err := store.PruneExpired(128)
-				ReportFailure(StoreMaintenance, Prune, err)
-			}
-		}
-	}()
+	go store.pruneLoop()
 	return store, nil
+}
+
+func (s *Store) pruneLoop() {
+	defer s.wg.Done()
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-ticker.C:
+			_, err := s.PruneExpired(128)
+			s.ReportFailure(StoreMaintenance, Prune, err)
+		}
+	}
 }
 
 func initRecordBucket(tx *bolt.Tx) error {

@@ -363,6 +363,8 @@ local history can be selected. SCM still requires a working local diagnostic sin
 
 Socket debug summaries and `--record-socket DIR` omit all request/response payloads, including unknown commands. `--debug-ldap` records only timestamp, direction, and byte count; it does not decode BER or dump plaintext, SASL tokens, or encrypted packet bytes. LDAP library packet debug is disabled on authentication paths.
 
+The daemon keeps one recording registry across reloads. The 32-file limit applies per directory and recorder prefix; an open file still occupies a slot if it is deleted externally. Standalone application callers must supply a shared registry to opt into file recording.
+
 Socket recordings use the explicit dedicated directory. LDAP metadata goes to `$TMPDIR/adbind-ldap-<effective-uid>` (normally `/tmp/adbind-ldap-<effective-uid>`). Directories must be owned by the daemon user, non-symlinks, and private (`0700`); created files are `0600` with exclusive random names. Each recorder prefix retains at most 32 files of at most 1 MiB. New recordings evict the oldest closed file, never an active file in this process; admission fails if all slots are active. A full or unwritable recording is disabled, not redirected to stdout, and capture descriptors close with the LDAP connection. Use a dedicated directory per daemon process.
 
 These recording limits are separate from the bounded ordinary file policy above.

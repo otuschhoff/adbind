@@ -17,13 +17,14 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc/mgr"
 
+	"github.com/otuschhoff/adbind/internal/winfixture"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 var (
-	w15Binary  = flag.String("w15-binary", "", "Explicit approved W15 adbind executable")
-	w15Control = flag.String("w15-adctl", "", "Explicit W15 adctl executable")
+	w15Binary  = flag.String("w15-binary", "", "Absolute local path to the approved W15 adbind.exe build")
+	w15Control = flag.String("w15-adctl", "", "Absolute local path to the approved W15 adctl.exe build")
 	w15Keytab  = flag.String("w15-keytab", "", "Protected task-owned temporary lab.keytab copy")
 	w15Domain  = flag.String("w15-domain", "", "Approved read-only AD domain")
 	w15Stage   = flag.String("w15-stage", "", "Task-owned temporary stage to secure before copying fixtures")
@@ -50,6 +51,9 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	}
 	if filepath.Base(*w15Keytab) != "lab.keytab" || !strings.Contains(filepath.Dir(*w15Keytab), "adbind-w15-") {
 		t.Fatal("qualification requires a task-owned temporary lab.keytab copy")
+	}
+	if err := winfixture.LocalPath(*w15Keytab); err != nil {
+		t.Fatal(err)
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -93,11 +97,14 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	if writeConfigErr := os.WriteFile(cfg, []byte(body), 0o600); writeConfigErr != nil {
 		t.Fatal(writeConfigErr)
 	}
+	fixture := serviceCommandFixture{
+		control: *w15Control, name: name, config: cfg, binary: *w15Binary, keytab: *w15Keytab,
+	}
 	run := func(wantExit int, args ...string) []byte {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, *w15Control, append([]string{"service"}, args...)...)
+		cmd := fixture.command(ctx, t, args)
 		var out, diagnostics bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &diagnostics
 		runCommandErr := cmd.Run()
@@ -127,8 +134,8 @@ func TestW15NativeCommandSequence(t *testing.T) {
 		t.Fatal("not-installed state", missing)
 	}
 	var enabled Result
-	if decodeEnabledErr := json.Unmarshal(run(0, "enable", "--name", name, "--config", cfg, "--binary", *w15Binary,
-		"--keytab", *w15Keytab, "--require-ready", "--json"), &enabled); decodeEnabledErr != nil ||
+	if decodeEnabledErr := json.Unmarshal(run(0, "enable", "--name", name, "--config", cfg, "--binary", fixture.binary,
+		"--keytab", fixture.keytab, "--require-ready", "--json"), &enabled); decodeEnabledErr != nil ||
 		enabled.Status == nil || enabled.Status.Readiness != "ready" {
 		t.Fatal("initial enable", decodeEnabledErr)
 	}
@@ -172,7 +179,7 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	}
 	defer checkFixtureClose(t, "disconnect fixture SCM manager", manager.Disconnect)
 	unrelatedName := strings.Replace(nativeName(t), "adbind-w14-", "adbind-w15-", 1)
-	unrelated, err := manager.CreateService(unrelatedName, *w15Binary, mgr.Config{
+	unrelated, err := manager.CreateService(unrelatedName, fixture.binary, mgr.Config{
 		StartType: mgr.StartManual, Description: "W15 unrelated ownership fixture",
 	})
 	if err != nil {
@@ -187,6 +194,7 @@ func TestW15NativeCommandSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fixture.unrelated = unrelatedName
 	for _, command := range []string{"show", "status", "disable", "restart"} {
 		run(1, command, "--name", unrelatedName, "--json")
 	}

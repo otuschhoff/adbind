@@ -157,7 +157,7 @@ func TestInvalidIdentityCannotBecomeWireSuccess(t *testing.T) {
 				"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {raw},
 				"gidNumber": {"1002"}, "objectSid": {"S-1-5-21-5-7-6-1001"},
 			})
-			if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+			if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 				t.Fatal(err)
 			}
 			d, err := domain.New(domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
@@ -222,7 +222,7 @@ func TestWireConversionRetainsFull32BitID(t *testing.T) {
 		"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {"4294967294"},
 		"gidNumber": {"65536"}, "objectSid": {"S-1-5-21-5-7-6-1001"},
 	})
-	if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	d, err := domain.New(domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})

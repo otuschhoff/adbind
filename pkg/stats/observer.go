@@ -101,8 +101,15 @@ func (c *Collector) writeMetrics(writer http.ResponseWriter, status Observation,
 	}
 	status.Process, status.DCs = process, c.DCOperations()
 	status.Requests = counters.Snapshot()
-	status.Persistence = persist.Health()
+	status.Persistence = c.persistenceHealth()
 	writeObservation(writer, status)
+}
+
+func (c *Collector) persistenceHealth() persist.HealthSnapshot {
+	if c == nil {
+		return (*persist.HealthTracker)(nil).Snapshot(false)
+	}
+	return c.health.Snapshot(c.store() != nil)
 }
 
 func writeObservation(writer http.ResponseWriter, payload any) {

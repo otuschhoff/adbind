@@ -55,7 +55,7 @@ func TestQueryFenceAndMetadataDoNotPromoteStaleMemory(t *testing.T) {
 	entry = ldap.NewEntry(entry.DN, map[string][]string{
 		"objectClass": {"domainDNS"}, "objectSid": {"S-1-5-21-3-6-5"}, "netBIOSName": {"SECOND"},
 	})
-	if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := fence(); !errors.Is(err, ldapattr.ErrIdentityChanged) {

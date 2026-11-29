@@ -195,7 +195,7 @@ func (d *Domain) admitEnumeratedUser(entry *ldap.Entry, rec ldapcache.ObjectReco
 		}
 		return false
 	}
-	ldapcache.SaveEntry(d.dnsDomain, entry)
+	d.cfg.CacheWriter.SaveEntry(d.dnsDomain, entry)
 	d.idx.MaybeIndexRecord(rec)
 	return true
 }
@@ -523,7 +523,7 @@ func (d *Domain) enumeratedGroup(entry *ldap.Entry) (*ldapattr.GroupInfo, error)
 		}
 		return nil, nil
 	}
-	ldapcache.SaveEntry(d.dnsDomain, entry)
+	d.cfg.CacheWriter.SaveEntry(d.dnsDomain, entry)
 	d.idx.MaybeIndexRecord(rec)
 
 	group, err := ldapattr.EntryToGroupInfo(entry)

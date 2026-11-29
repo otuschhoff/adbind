@@ -859,7 +859,7 @@ Sealed tokens and handshake frames are capped at 1 MiB; outgoing records also re
 
 Only whitelisted ticket metadata is extracted through the fork's supported `Client.CCache()` API. Exported key/ticket/auth-data copies and owned snapshots are erased after use; no credential snapshot is logged or persisted. Display records use `krb5:display:v2:`, are scoped to the authenticated TGT identity, and are limited to 512 records of at most 2 KiB with at most 24 hours' validity. Historical `krb5:ticket:v1:`/`krb5:tgt:v1:` records are ignored, not upgraded. Persisted expiry is never proof of usable credentials: live expiry queries require a live client. Cache rebuild/rollback follows the R4 policy above.
 
-The explicit read-only lab test discovers the keytab principal without printing keys, uses verified StartTLS, and creates any MIT baseline cache in a private temporary directory:
+The explicit read-only lab test discovers the keytab principal without printing keys and uses verified StartTLS. The MIT baseline uses `/usr/bin/kinit` with a private temporary cache and a temporary client keytab containing only the selected principal's keys. Both files are removed by test cleanup:
 
 ```bash
 env -u GOROOT GOTOOLCHAIN=go1.26.11 GOPROXY=off \
@@ -869,6 +869,8 @@ env -u GOROOT GOTOOLCHAIN=go1.26.11 GOPROXY=off \
 ```
 
 Keep these variables unset for the offline gate. Set optional `ADBIND_LIVE_LDAP_CA_FILE` to an additional PEM CA bundle when host trust is insufficient; this fixture now uses the shared W04 transport policy. Keytabs are Git-ignored and must be protected by local file permissions. On 2026-10-06, home-realm TGT/burst, verified-TLS mutual SASL, AES256 TGS reuse, TTL retirement/reacquisition, native worker teardown and the isolated MIT AS baseline passed. Referrals and mutual SASL to `us.example.com` passed in earlier read-only runs, but the final certificate-verified cross-realm run failed closed: both sampled foreign candidates presented certificates expired on 2022-05-25. Renew the foreign certificates and rerun; do not disable verification. Live SPN/password/keytab mutations and wrong-password/Samba parity were not authorized, and actual AD ticket-lifetime expiry was not observed. Full R0.3/R5 promotion remains pending.
+
+With MIT `kinit` installed at `/usr/bin/kinit`, run `ADBIND_TEST_MIT_KINIT=1 go test ./pkg/krb5 -run '^TestMITKeytabBaselineLoopback$'` to verify the MIT baseline against a loopback KDC using synthetic keys, without contacting AD.
 
 W05's narrower consenting-lab fixtures exercise only read-only bind/search/paging,
 sealed connection reuse, and the independent verified-TLS password transport

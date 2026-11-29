@@ -56,9 +56,11 @@ func TestLegacyDirectoryObserversFenceQueryScopes(t *testing.T) {
 		name string
 		run  func() error
 	}{
-		{"save", func() error { return SaveProjectedEntries("dc1", snapshot.Result.Entries, snapshot.Projection) }},
-		{"delete", func() error { return DeleteRecord(snapshot.Result.Entries[0].DN) }},
-		{"flush", FlushAll},
+		{"save", func() error {
+			return (Writer{}).SaveProjectedEntries("dc1", snapshot.Result.Entries, snapshot.Projection)
+		}},
+		{"delete", func() error { return (Writer{}).DeleteRecord(snapshot.Result.Entries[0].DN) }},
+		{"flush", (Writer{}).FlushAll},
 		{"policy", func() error { return ConfigurePolicy(prior) }},
 	} {
 		t.Run(observe.name, func(t *testing.T) {
@@ -75,7 +77,7 @@ func TestLegacyDirectoryObserversFenceQueryScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := QueryRevision()
-	if err := FlushAll(); err != nil || QueryRevision() <= before {
+	if err := (Writer{}).FlushAll(); err != nil || QueryRevision() <= before {
 		t.Fatal("memory-only flush did not fence queries", err)
 	}
 }

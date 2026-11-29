@@ -28,7 +28,7 @@ func (d *Domain) lastFullRefreshAt(host string) (time.Time, error) {
 	var checkpoint refreshCheckpoint
 	found, err := store.GetJSON(checkpointPrefix+d.dnsDomain+":"+strings.ToLower(host)+":"+strings.ToLower(d.baseDN), &checkpoint)
 	if err != nil {
-		persist.ReportFailure(persist.DomainIndex, persist.Read, err)
+		store.ReportFailure(persist.DomainIndex, persist.Read, err)
 		return time.Time{}, fmt.Errorf("read last full refresh checkpoint: %w", err)
 	}
 	if !found || checkpoint.Version != 2 || checkpoint.LastFullAt.IsZero() || checkpoint.LastFullAt.After(time.Now()) {
@@ -283,7 +283,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	var previous refreshCheckpoint
 	found, err := store.GetJSON(key, &previous)
 	if err != nil {
-		persist.ReportFailure(persist.DomainIndex, persist.Read, err)
+		store.ReportFailure(persist.DomainIndex, persist.Read, err)
 		return fmt.Errorf("read previous ldap refresh checkpoint: %w", err)
 	}
 	invocation, highest, err := readRefreshIdentity(ctx, search, d.baseDN)
@@ -437,7 +437,7 @@ func (d *Domain) applyRefreshPage(scan refreshScan, entries []*ldap.Entry) error
 			return err
 		}
 	}
-	if err := ldapcache.SaveProjectedEntries(scan.host, live, refreshProjection()); err != nil {
+	if err := d.cfg.CacheWriter.SaveProjectedEntries(scan.host, live, refreshProjection()); err != nil {
 		return fmt.Errorf("store projected ldap refresh page: %w", err)
 	}
 	return nil
@@ -450,11 +450,11 @@ func (d *Domain) deleteRefreshTombstone(entry *ldap.Entry) error {
 		return fmt.Errorf("resolve cached dn for refresh tombstone: %w", err)
 	}
 	if dn != "" {
-		if err := ldapcache.DeleteRecord(dn); err != nil {
+		if err := d.cfg.CacheWriter.DeleteRecord(dn); err != nil {
 			return fmt.Errorf("delete previous cached dn for refresh tombstone: %w", err)
 		}
 	}
-	if err := ldapcache.DeleteRecord(entry.DN); err != nil {
+	if err := d.cfg.CacheWriter.DeleteRecord(entry.DN); err != nil {
 		return fmt.Errorf("delete cached refresh tombstone: %w", err)
 	}
 	return nil
@@ -473,7 +473,7 @@ func (d *Domain) pruneRefreshCache(ctx context.Context, store *persist.Store, se
 		if len(removed) < cap(removed) {
 			return nil
 		}
-		if err := ldapcache.DeleteRecords(removed); err != nil {
+		if err := d.cfg.CacheWriter.DeleteRecords(removed); err != nil {
 			return withIdentityStoreContextCause(ctx, err)
 		}
 		if err := ldapContextError(ctx); err != nil {
@@ -486,7 +486,7 @@ func (d *Domain) pruneRefreshCache(ctx context.Context, store *persist.Store, se
 		return fmt.Errorf("scan cache for objects missing from full refresh: %w", err)
 	}
 	if len(removed) > 0 {
-		if err := ldapcache.DeleteRecords(removed); err != nil {
+		if err := d.cfg.CacheWriter.DeleteRecords(removed); err != nil {
 			return fmt.Errorf("delete remaining cache objects missing from full refresh: %w", err)
 		}
 	}
@@ -505,7 +505,7 @@ func (d *Domain) saveRefreshCheckpoint(ctx context.Context, store *persist.Store
 		checkpoint.LastFullAt = time.Now().UTC()
 	}
 	if err := store.SetJSONBounded(key, checkpointPrefix, checkpoint, time.Now().Add(24*time.Hour), 256, 1<<20); err != nil {
-		persist.ReportFailure(persist.DomainIndex, persist.Write, err)
+		store.ReportFailure(persist.DomainIndex, persist.Write, err)
 		return fmt.Errorf("store completed ldap refresh checkpoint: %w", err)
 	}
 	d.lastUSN[checkpoint.DC] = checkpoint.USN

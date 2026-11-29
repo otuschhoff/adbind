@@ -20,12 +20,14 @@ import (
 
 // BootstrapOptions carries runtime debug/tuning knobs from process startup.
 type BootstrapOptions struct {
-	Metrics *stats.Collector
+	Metrics     *stats.Collector
+	CacheWriter ldapcache.Writer
 
 	// MachineService is borrowed from the composition root across all domains
 	// and protected LDAP variants within the same application generation.
 	MachineService         *krb5.Service
 	DebugLDAP              bool
+	Records                *logging.RecordRegistry
 	DebugKrb5              bool
 	DebugKrb5Cache         bool
 	DebugGSSAPI            bool
@@ -58,6 +60,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 
 	return Config{
 		Metrics:                   opts.Metrics,
+		CacheWriter:               opts.CacheWriter,
 		MachineService:            opts.MachineService,
 		CredentialBackend:         cfg.CredentialBackend(),
 		ServiceLimits:             cfg.ServiceLimits,
@@ -83,6 +86,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 		IsolatedKerberos:          opts.ExternalInfrastructure,
 		DisableLDAPReadHedge:      cfg.LDAP.DisableReadHedge,
 		DebugLDAP:                 opts.DebugLDAP,
+		Records:                   opts.Records,
 		NegativeDNSCacheTTL:       time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		DNSFallbackWait:           time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 		DNSBootstrapFallback:      strings.TrimSpace(opts.DNSBootstrapFallback),

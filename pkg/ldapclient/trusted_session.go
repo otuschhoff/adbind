@@ -125,11 +125,12 @@ func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*trustedDomainSes
 		Protection: policy.Protection, TLSCAFile: policy.CAFile, TLSRevocation: policy.Revocation,
 		KerberosKeytab: c.kerberosKeytab, KerberosPrincipal: c.kerberosPrincipal,
 		KerberosServiceSPN: "ldap/" + dc.FQDN + "@" + strings.ToUpper(domain), DebugLDAP: c.debugLDAP,
+		Records: c.records,
 	})
 	if err != nil {
 		return nil, err
 	}
-	searcher := newPersistentSearcher(client.conn, client.serverHost, c.debugLDAP, c.metrics)
+	searcher := newPersistentSearcher(client.conn, client.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
 	searcher.ctx = ctx
 	return &trustedDomainSession{searcher: searcher, baseDN: baseDN}, nil
 }

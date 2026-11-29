@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,8 +27,10 @@ import (
 	"github.com/otuschhoff/adbind/internal/nettest"
 )
 
-// Exec preserves the helper PID so activation metadata describes the daemon,
-// rather than a parent pretending to be systemd.
+const linuxVerboseTestFlag = "-test.v"
+
+// Exec preserves the helper PID so signals and activation metadata refer to
+// the daemon. The executable is already open in the parent.
 func TestLinuxActivationExecHelper(t *testing.T) {
 	if os.Getenv("ADBIND_L02_EXEC") != "1" {
 		return
@@ -39,11 +42,17 @@ func TestLinuxActivationExecHelper(t *testing.T) {
 	if len(args) == 0 {
 		t.Fatal("activation helper requires a daemon argument vector")
 	}
-	// fd 3 is the activation socket; fd 4 pins the executable selected by
-	// the parent and must not remain open in the activated daemon.
-	syscall.CloseOnExec(4)
-	env := append(os.Environ(), "LISTEN_PID="+strconv.Itoa(os.Getpid()))
-	if err := syscall.Exec("/proc/self/fd/4", args, env); err != nil {
+	fd := 3
+	env := os.Environ()
+	// With activation, fd 3 belongs to the socket, not the executable.
+	if os.Getenv("LISTEN_FDS") != "" {
+		fd = 4
+		env = append(env, "LISTEN_PID="+strconv.Itoa(os.Getpid()))
+	} else {
+		env = slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, "ADBIND_L02_") })
+	}
+	syscall.CloseOnExec(fd)
+	if err := syscall.Exec("/proc/self/fd/"+strconv.Itoa(fd), args, env); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -75,7 +84,7 @@ func TestLinuxActivationExecHandoff(t *testing.T) {
 	}
 	defer closeLinuxFixture(t, socket)
 	process := launchLinuxProcess(t, "/proc/self/exe",
-		[]string{"-test.run=^TestLinuxActivationExecHandoff$", "-test.v", "--", payload}, socket, "1")
+		[]string{"-test.run=^TestLinuxActivationExecHandoff$", linuxVerboseTestFlag, "--", payload}, socket, "1")
 	select {
 	case <-process.done:
 		if process.err != nil {
@@ -87,6 +96,31 @@ func TestLinuxActivationExecHandoff(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("activation helper did not exit")
+	}
+}
+
+func TestLinuxOrdinaryExecHandoff(t *testing.T) {
+	const payload = "ordinary argument with spaces"
+	if flag.Arg(0) == payload {
+		if os.Getenv("LISTEN_FDS") != "" || os.Getenv("LISTEN_PID") != "" || os.Getenv("ADBIND_L02_EXEC") != "" {
+			t.Fatal("ordinary child inherited activation or bootstrap metadata")
+		}
+		t.Log("verified ordinary handoff")
+		return
+	}
+	process := launchLinuxProcess(t, "/proc/self/exe",
+		[]string{"-test.run=^TestLinuxOrdinaryExecHandoff$", linuxVerboseTestFlag, "--", payload}, nil, "")
+	select {
+	case <-process.done:
+		if process.err != nil {
+			t.Fatal(process.err)
+		}
+		log, err := os.ReadFile(process.output)
+		if err != nil || !strings.Contains(string(log), "verified ordinary handoff") {
+			t.Fatalf("ordinary child did not verify handoff: %v\n%s", err, log)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ordinary child did not exit")
 	}
 }
 
@@ -128,7 +162,6 @@ func launchLinuxProcess(t testing.TB, binary string, args []string, activation *
 
 func launchLinuxProcessAs(t testing.TB, binary string, args []string, activation *os.File, count string, identity *syscall.Credential) *linuxProcess {
 	t.Helper()
-	var cmd *exec.Cmd
 	env := []string{}
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "LISTEN_") && !strings.HasPrefix(entry, "ADBIND_L02_") &&
@@ -136,23 +169,27 @@ func launchLinuxProcessAs(t testing.TB, binary string, args []string, activation
 			env = append(env, entry)
 		}
 	}
+	// Pin the private fixture inode for both normal and socket-activated
+	// launches, without requiring read access or another PATH lookup.
+	if !filepath.IsAbs(binary) {
+		t.Fatalf("fixture executable must be an absolute path: %q", binary)
+	}
+	fd, err := unix.Open(binary, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable := os.NewFile(uintptr(fd), binary)
+	defer closeLinuxFixture(t, executable)
+	body, err := json.Marshal(append([]string{binary}, args...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/proc/self/exe", "-test.run=^TestLinuxActivationExecHelper$")
+	env = append(env, "ADBIND_L02_EXEC=1", "ADBIND_L02_ARGS="+string(body))
+	cmd.ExtraFiles = []*os.File{executable}
 	if activation != nil {
-		// O_PATH pins the executable without requiring read permission.
-		fd, err := unix.Open(binary, unix.O_PATH|unix.O_CLOEXEC, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		executable := os.NewFile(uintptr(fd), binary)
-		defer closeLinuxFixture(t, executable)
-		body, err := json.Marshal(append([]string{binary}, args...))
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd = exec.Command("/proc/self/exe", "-test.run=^TestLinuxActivationExecHelper$")
-		env = append(env, "ADBIND_L02_EXEC=1", "ADBIND_L02_ARGS="+string(body), "LISTEN_FDS="+count)
+		env = append(env, "LISTEN_FDS="+count)
 		cmd.ExtraFiles = []*os.File{activation, executable}
-	} else {
-		cmd = exec.Command(binary, args...)
 	}
 	cmd.Env = env
 	if identity != nil {

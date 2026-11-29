@@ -457,7 +457,7 @@ func (i *index) clearListUserSAM(sam string) {
 	delete(i.listUserSAM, sam)
 	i.mu.Unlock()
 	if i.store != nil {
-		persist.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListUserSAMPrefix, sam)))
+		i.store.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListUserSAMPrefix, sam)))
 	}
 }
 
@@ -485,7 +485,7 @@ func (i *index) clearListGroupSAM(sam string) {
 	delete(i.listGroupSAM, sam)
 	i.mu.Unlock()
 	if i.store != nil {
-		persist.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListGroupSAMPrefix, sam)))
+		i.store.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListGroupSAMPrefix, sam)))
 	}
 }
 
@@ -516,12 +516,12 @@ func (i *index) getMetaTimestamp(prefix string) time.Time {
 
 	var v indexTimestampValue
 	found, err := i.store.GetJSON(key, &v)
-	persist.ReportFailure(persist.DomainIndex, persist.Read, err)
+	i.store.ReportFailure(persist.DomainIndex, persist.Read, err)
 	if !found || err != nil {
 		return time.Time{}
 	}
 	if v.Unix <= 0 || time.Unix(v.Unix, 0).After(time.Now()) {
-		persist.ReportFailure(persist.DomainIndex, persist.Read, persist.ErrCorrupt)
+		i.store.ReportFailure(persist.DomainIndex, persist.Read, persist.ErrCorrupt)
 		return time.Time{}
 	}
 
@@ -538,7 +538,7 @@ func (i *index) setMetaTimestamp(prefix string, ts time.Time) error {
 	}
 	if ts.IsZero() {
 		err := i.store.Delete(key)
-		persist.ReportFailure(persist.DomainIndex, persist.Delete, err)
+		i.store.ReportFailure(persist.DomainIndex, persist.Delete, err)
 		if err != nil {
 			return fmt.Errorf("delete index freshness timestamp: %w", err)
 		}

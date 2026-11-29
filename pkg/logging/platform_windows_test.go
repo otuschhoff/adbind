@@ -44,10 +44,11 @@ func TestWindowsLoggerIgnoresSystemdEnvironmentAndUsesBoundedMirror(t *testing.T
 
 func TestWindowsPrivateRecordsUseProtectedACLsAndRetainBounds(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "records")
+	var registry RecordRegistry
 	if err := windowsplatform.PreparePrivateDirectory(dir); err != nil {
 		t.Fatal(err)
 	}
-	record, createErr := NewPrivateRecord(dir, "fixture")
+	record, createErr := registry.NewPrivateRecord(dir, "fixture")
 	if createErr != nil {
 		t.Fatal(createErr)
 	}
@@ -61,7 +62,7 @@ func TestWindowsPrivateRecordsUseProtectedACLsAndRetainBounds(t *testing.T) {
 		t.Fatal(closeErr)
 	}
 	for index := 0; index < RecordMaxFiles+3; index++ {
-		record, createErr := NewPrivateRecord(dir, "fixture")
+		record, createErr := registry.NewPrivateRecord(dir, "fixture")
 		if createErr != nil {
 			t.Fatal(createErr)
 		}

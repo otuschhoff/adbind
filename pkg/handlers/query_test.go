@@ -47,7 +47,7 @@ func productionQueryHandler(t *testing.T) *Handler {
 		}),
 	}
 	for _, entry := range entries {
-		if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+		if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 			t.Fatal(err)
 		}
 	}

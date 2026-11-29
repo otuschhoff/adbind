@@ -386,7 +386,7 @@ func (i *index) persistHint(key string, value any) error {
 		return nil
 	}
 	err := i.store.SetJSONBounded(key, "domain:idx:", value, time.Now().Add(ldapcache.CurrentPolicy().TTL), maxIndexMetaEntries, maxIndexMetaBytes)
-	persist.ReportFailure(persist.DomainIndex, persist.Write, err)
+	i.store.ReportFailure(persist.DomainIndex, persist.Write, err)
 	if err != nil {
 		return fmt.Errorf("persist index freshness hint: %w", err)
 	}

@@ -34,6 +34,20 @@ type protocolTotals struct {
 type Collector struct {
 	dns, kerberos, ldap protocolTotals
 	dcs                 dcObservations
+	health              *persist.HealthTracker
+	activeStore         func() *persist.Store
+}
+
+// NewCollector binds persistence diagnostics to this runtime.
+func NewCollector(health *persist.HealthTracker, activeStore func() *persist.Store) *Collector {
+	return &Collector{health: health, activeStore: activeStore}
+}
+
+func (c *Collector) store() *persist.Store {
+	if c == nil || c.activeStore == nil {
+		return nil
+	}
+	return c.activeStore()
 }
 
 // IncDNS counts one DNS request for periodic rate reporting.
@@ -127,7 +141,7 @@ func (c *Collector) StartPeriodicStatsLoggerWithInterval(interval time.Duration,
 		case <-stop:
 			return
 		case now := <-ticker.C:
-			store := persist.Global()
+			store := c.store()
 
 			dnsTotal := c.dns.requests.Load()
 			krbTotal := c.kerberos.requests.Load()
@@ -189,7 +203,7 @@ func persistedEntryCount(store *persist.Store, prefixes ...string) string {
 	for _, prefix := range prefixes {
 		count, err := store.CountPrefix(prefix)
 		if err != nil {
-			persist.ReportFailure(persist.StoreMaintenance, persist.Count, err)
+			store.ReportFailure(persist.StoreMaintenance, persist.Count, err)
 			return "unknown"
 		}
 		total += count

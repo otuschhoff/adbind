@@ -1134,8 +1134,11 @@ On a Linux development host, restore the eight immutable images in
 `internal/querytest/testdata/query_deployment_images.json` and the original
 nslcd/userdb package-extraction trees described by their frozen receipts in
 `pkg/protocol/testdata/query_profiles/`. No download or package installation
-is performed by this target. It requires noninteractive `sudo -n docker`,
-original image compilers and the existing isolated runtime-fixture tools.
+is performed by this target. It requires noninteractive `/usr/bin/sudo`
+access to `/usr/bin/docker` and the local Docker socket at
+`/var/run/docker.sock`, original image compilers, and the existing isolated
+runtime-fixture tools. Mount sources must be clean absolute paths without
+commas, double quotes, or line breaks.
 
 ```sh
 export ADBIND_NSLCD_CLIENT_INVENTORY=/absolute/path/nslcd/inventory.json

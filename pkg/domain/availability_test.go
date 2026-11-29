@@ -652,7 +652,7 @@ func BenchmarkIdentityAvailabilityMaintenance(b *testing.B) {
 						if operation == "persist_500" {
 							size = 500
 						}
-						if err := ldapcache.SaveProjectedEntries("dc.example.test", f.entries[0][:size], refreshProjection()); err != nil {
+						if err := (ldapcache.Writer{}).SaveProjectedEntries("dc.example.test", f.entries[0][:size], refreshProjection()); err != nil {
 							b.Fatal(err)
 						}
 					case "legacy_rebuild":
@@ -762,7 +762,7 @@ func TestIdentityAvailabilityMalformedIdentityIsNotFenced(t *testing.T) {
 			attribute.Values = []string{"malformed"}
 		}
 	}
-	if err := ldapcache.SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	if outcome, err := f.read(t.Context(), 0, 0); outcome != "" || !errors.Is(err, ldapattr.ErrInvalidMapping) {

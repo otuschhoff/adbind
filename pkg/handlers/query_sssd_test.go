@@ -23,7 +23,7 @@ func TestProductionSSSDQueriesUseClosedOriginalProjection(t *testing.T) {
 		"objectSid": {"S-1-5-21-5-7-6-1001"}, "displayName": {"private-display-value"},
 		"unicodePwd": {"private-password-value"}, "nTSecurityDescriptor": {"private-security-value"},
 	})
-	if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{}

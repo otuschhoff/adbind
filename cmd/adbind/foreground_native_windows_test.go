@@ -20,12 +20,13 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"golang.org/x/sys/windows"
 
+	"github.com/otuschhoff/adbind/internal/winfixture"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
 )
 
 var (
-	foregroundBinary = flag.String("w16-binary", "", "Explicit approved clean-package adbind executable")
+	foregroundBinary = flag.String("w16-binary", "", "Absolute local path to the approved clean-package adbind.exe build")
 	foregroundKeytab = flag.String("w16-keytab", "", "Protected task-owned temporary lab.keytab")
 	foregroundDomain = flag.String("w16-domain", "", "Explicit approved read-only AD domain")
 	foregroundPrefix = flag.String("qualification-prefix", "adbind-w16-", "Isolated instance prefix: adbind-w16- or adbind-w17-")
@@ -37,6 +38,10 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	}
 	if *foregroundPrefix != "adbind-w16-" && *foregroundPrefix != "adbind-w17-" {
 		t.Fatal("unsupported isolated qualification prefix")
+	}
+	binary := *foregroundBinary
+	if err := winfixture.Executable(binary, "adbind"); err != nil {
+		t.Fatal(err)
 	}
 	if filepath.Base(*foregroundKeytab) != "lab.keytab" || !strings.HasPrefix(filepath.Base(filepath.Dir(*foregroundKeytab)), *foregroundPrefix) {
 		t.Fatal("qualification requires a protected task-owned credential copy")
@@ -51,6 +56,11 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 		t.Fatal(err)
 	}
 	configPath, state := filepath.Join(root, "config.yaml"), filepath.Join(root, "state")
+	for _, operand := range []string{configPath, state} {
+		if err := winfixture.LocalPath(operand); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ports := make([]int, 3)
 	for index := range ports {
 		reserve, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -95,9 +105,9 @@ func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 			t.Errorf("close output: %v", closeErr)
 		}
 	}()
-	arguments := []string{"--config", configPath, "--state-dir", state, "--name", name, "--verify-credentials"}
 	foregroundCommand := func(ctx context.Context) *exec.Cmd {
-		return exec.CommandContext(ctx, *foregroundBinary, arguments...)
+		// #nosec G204 -- Approved local adbind build, validated fixture paths and a generated qualification name.
+		return exec.CommandContext(ctx, binary, "--config", configPath, "--state-dir", state, "--name", name, "--verify-credentials")
 	}
 	child := foregroundCommand(context.Background())
 	child.Stdout, child.Stderr = output, output

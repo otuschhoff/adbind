@@ -544,6 +544,136 @@ func userdbClientNullCases(profile string) []userdbClientNullCase {
 	}
 }
 
+func userdbStockInvocation(ctx context.Context, binary string, args []string) (*exec.Cmd, error) {
+	var cmd *exec.Cmd
+	switch binary {
+	case "/usr/bin/userdbctl":
+		if len(args) < 8 || len(args) > 9 {
+			return nil, errors.New("invalid userdbctl fixture argument count")
+		}
+		switch args[2] {
+		case "--output=json", "--output=classic":
+		default:
+			return nil, fmt.Errorf("unexpected userdbctl output mode %q", args[2])
+		}
+		prefix := []string{
+			"--no-pager", "--no-legend", args[2], "-N", "--with-dropin=no",
+			"--multiplexer=no", "--service=" + userdbNativeService,
+		}
+		if !slices.Equal(args[:len(prefix)], prefix) {
+			return nil, errors.New("invalid userdbctl fixture options")
+		}
+		switch args[len(prefix)] {
+		case "user", "group", "groups-of-user", "users-in-group":
+		default:
+			return nil, fmt.Errorf("unexpected userdbctl fixture verb %q", args[len(prefix)])
+		}
+		cmd = exec.CommandContext(ctx, "/original/usr/bin/userdbctl")
+		cmd.Args = append(cmd.Args, prefix...)
+		cmd.Args = append(cmd.Args, "--")
+		cmd.Args = append(cmd.Args, args[len(prefix):]...)
+	case "/usr/bin/varlinkctl":
+		if len(args) == 0 || args[0] != "--no-pager" {
+			return nil, errors.New("invalid varlinkctl fixture options")
+		}
+		cmd = exec.CommandContext(ctx, "/original/usr/bin/varlinkctl", "--no-pager")
+		operands := args[1:]
+		if len(operands) > 0 && operands[0] == "--json=short" {
+			cmd.Args = append(cmd.Args, "--json=short")
+			operands = operands[1:]
+		}
+		if len(operands) > 0 && (operands[0] == "--more" || operands[0] == "--oneway") {
+			cmd.Args = append(cmd.Args, operands[0])
+			operands = operands[1:]
+			if len(operands) == 0 || operands[0] != "call" {
+				return nil, errors.New("Varlink message mode requires call")
+			}
+		}
+		if !userdbStockVarlinkOperands(operands) {
+			return nil, errors.New("invalid varlinkctl fixture operands")
+		}
+		cmd.Args = append(cmd.Args, "--")
+		cmd.Args = append(cmd.Args, operands...)
+	default:
+		return nil, fmt.Errorf("unexpected stock client executable %q", binary)
+	}
+	return cmd, nil
+}
+
+func userdbStockVarlinkOperands(args []string) bool {
+	if len(args) < 2 {
+		return false
+	}
+	switch args[0] {
+	case "info", "list-interfaces":
+		return len(args) == 2 && args[1] == userdbNativeSocket
+	case "introspect":
+		return len(args) == 3 && args[1] == userdbNativeSocket &&
+			(args[2] == "org.varlink.service" || args[2] == "io.systemd.UserDatabase")
+	case "validate-idl":
+		return len(args) == 2 &&
+			(args[1] == "/work/org.varlink.service.varlink" || args[1] == "/work/io.systemd.UserDatabase.varlink")
+	case "call":
+		if len(args) != 4 || args[1] != userdbNativeSocket || !json.Valid([]byte(args[3])) {
+			return false
+		}
+		switch args[2] {
+		case "org.varlink.service.GetInterfaceDescription",
+			"io.systemd.UserDatabase.GetUserRecord", "io.systemd.UserDatabase.GetGroupRecord",
+			"io.systemd.UserDatabase.GetMemberships", "io.systemd.UserDatabase.UnknownMethod":
+			return true
+		}
+	}
+	return false
+}
+
+func TestStockUserDBInvocation(t *testing.T) {
+	t.Parallel()
+	const userdb = "/usr/bin/userdbctl"
+	const varlink = "/usr/bin/varlinkctl"
+	for _, test := range []struct {
+		name, tool string
+		args, tail []string
+	}{
+		{
+			name: "user lookup", tool: userdb,
+			args: []string{
+				"--no-pager", "--no-legend", "--output=json", "-N", "--with-dropin=no",
+				"--multiplexer=no", "--service=" + userdbNativeService, "user", "alice@example.test",
+			},
+			tail: []string{"--", "user", "alice@example.test"},
+		},
+		{
+			name: "stream", tool: varlink,
+			args: []string{
+				"--no-pager", "--json=short", "--more", "call", userdbNativeSocket,
+				"io.systemd.UserDatabase.GetUserRecord", "{}",
+			},
+			tail: []string{"--more", "--", "call", userdbNativeSocket, "io.systemd.UserDatabase.GetUserRecord", "{}"},
+		},
+		{name: "unknown tool", tool: "/usr/bin/other"},
+		{name: "host socket", tool: varlink, args: []string{"--no-pager", "info", "/run/host.sock"}},
+		{name: "unexpected option", tool: varlink, args: []string{"--no-pager", "--help"}},
+		{name: "arbitrary IDL file", tool: varlink, args: []string{"--no-pager", "validate-idl", "/etc/passwd"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cmd, err := userdbStockInvocation(t.Context(), test.tool, test.args)
+			if test.tail == nil {
+				if err == nil {
+					t.Fatal("accepted out-of-scope fixture invocation")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cmd.Path != "/original"+test.tool || !slices.Equal(cmd.Args[len(cmd.Args)-len(test.tail):], test.tail) {
+				t.Fatal(cmd.Args)
+			}
+		})
+	}
+}
+
 func TestStockUserDBClientContainer(t *testing.T) {
 	id := os.Getenv("ADBIND_USERDB_CLIENT_CONTAINER")
 	if id == "" {
@@ -765,20 +895,18 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		} else {
 			rootCalls.Add(1)
 		}
-		var executable string
+		child, stop := context.WithTimeout(t.Context(), 8*time.Second)
+		defer stop()
+		cmd, invocationErr := userdbStockInvocation(child, binary, args)
+		if invocationErr != nil {
+			t.Fatal(invocationErr)
+		}
 		switch binary {
 		case "/usr/bin/userdbctl":
 			userdbCalls.Add(1)
-			executable = "/original/usr/bin/userdbctl"
 		case "/usr/bin/varlinkctl":
 			varlinkCalls.Add(1)
-			executable = "/original/usr/bin/varlinkctl"
-		default:
-			t.Fatalf("unexpected stock client executable %q", binary)
 		}
-		child, stop := context.WithTimeout(t.Context(), 8*time.Second)
-		defer stop()
-		cmd := exec.CommandContext(child, executable, args...)
 		cmd.Env = append(os.Environ(), "SYSTEMD_ONLY_USERDB="+userdbNativeService, "SYSTEMD_BYPASS_USERDB=io.systemd.Multiplexer:io.systemd.NameServiceSwitch:io.systemd.DropIn",
 			"SYSTEMD_COLORS=0", "SYSTEMD_LOG_LEVEL=debug", "SYSTEMD_PAGER=cat", "LC_ALL=C")
 		if ordinary {

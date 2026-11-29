@@ -17,17 +17,21 @@ const (
 	RecordMaxFiles = 32
 )
 
-var recordRegistry = struct {
+// RecordRegistry coordinates retention and protects active recordings from
+// pruning. Its zero value is ready to use. Share one registry across all
+// recorders in the runtime and keep it across configuration reloads.
+type RecordRegistry struct {
 	mu     sync.Mutex
-	active map[string]bool
-}{active: make(map[string]bool)}
+	active map[string]int
+}
 
 // PrivateRecord is a size-limited recording file. Writes exceeding the
 // remaining capacity are rejected rather than truncated.
 type PrivateRecord struct {
-	file *os.File
-	size int
-	mu   sync.Mutex
+	file     *os.File
+	registry *RecordRegistry
+	size     int
+	mu       sync.Mutex
 }
 
 // PrepareRecordDir ensures dir meets the platform's private-directory requirements.
@@ -38,7 +42,10 @@ func PrepareRecordDir(dir string) error {
 // NewPrivateRecord creates a timestamped recording in a private directory.
 // It removes older inactive files with the same prefix to enforce RecordMaxFiles
 // and fails if no space can be made without removing an active file.
-func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
+func (r *RecordRegistry) NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
+	if r == nil {
+		return nil, fmt.Errorf("private recording requires a registry")
+	}
 	if prefix == "" || strings.ContainsAny(prefix, `/\`) {
 		return nil, fmt.Errorf("invalid record prefix")
 	}
@@ -53,25 +60,28 @@ func NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 	if err != nil {
 		return nil, fmt.Errorf("absolutize private recording directory: %w", err)
 	}
-	recordRegistry.mu.Lock()
-	defer recordRegistry.mu.Unlock()
-	if pruneErr := pruneRecords(dir, prefix); pruneErr != nil {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if pruneErr := r.pruneRecords(dir, prefix); pruneErr != nil {
 		return nil, pruneErr
 	}
 	file, err := os.CreateTemp(dir, prefix+"-"+time.Now().UTC().Format("20060102-150405.000000000")+"-*.log")
 	if err != nil {
 		return nil, fmt.Errorf("create private recording: %w", err)
 	}
-	recordRegistry.active[file.Name()] = true
-	return &PrivateRecord{file: file}, nil
+	if r.active == nil {
+		r.active = make(map[string]int)
+	}
+	r.active[file.Name()]++
+	return &PrivateRecord{file: file, registry: r}, nil
 }
 
-// pruneRecords must run with recordRegistry.mu held.
-func pruneRecords(dir, prefix string) error {
+// pruneRecords must run with r.mu held.
+func (r *RecordRegistry) pruneRecords(dir, prefix string) error {
 	active := 0
-	for path := range recordRegistry.active {
+	for path, count := range r.active {
 		if filepath.Dir(path) == dir && strings.HasPrefix(filepath.Base(path), prefix+"-") {
-			active++
+			active += count
 		}
 	}
 	if active >= RecordMaxFiles {
@@ -81,22 +91,24 @@ func pruneRecords(dir, prefix string) error {
 	if err != nil {
 		return err
 	}
-	remove := len(names) - RecordMaxFiles + 1
+	// Count every active handle, including files unlinked outside the registry.
+	// Only the remaining directory entries are eligible for pruning.
+	inactive := names[:0]
 	for _, name := range names {
+		if r.active[filepath.Join(dir, name)] == 0 {
+			inactive = append(inactive, name)
+		}
+	}
+	remove := active + len(inactive) - RecordMaxFiles + 1
+	for _, name := range inactive {
 		if remove <= 0 {
 			break
 		}
 		path := filepath.Join(dir, name)
-		if recordRegistry.active[path] {
-			continue
-		}
 		if err := os.Remove(path); err != nil {
 			return fmt.Errorf("prune inactive private recording: %w", err)
 		}
 		remove--
-	}
-	if remove > 0 {
-		return fmt.Errorf("recording limit reached: %d active files", RecordMaxFiles)
 	}
 	return nil
 }
@@ -142,10 +154,15 @@ func (record *PrivateRecord) Close() error {
 	if record.file == nil {
 		return nil
 	}
-	recordRegistry.mu.Lock()
-	defer recordRegistry.mu.Unlock()
+	r := record.registry
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	err := record.file.Close()
-	delete(recordRegistry.active, record.file.Name())
+	path := record.file.Name()
+	r.active[path]--
+	if r.active[path] == 0 {
+		delete(r.active, path)
+	}
 	record.file = nil
 	if err != nil {
 		return fmt.Errorf("close private recording: %w", err)

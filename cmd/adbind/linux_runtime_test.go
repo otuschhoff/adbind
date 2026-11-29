@@ -21,6 +21,8 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/domain"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -466,6 +468,32 @@ func TestLinuxRuntimeObservationIsNonSecret(t *testing.T) {
 	}
 	if bytes.Contains(body, []byte(cfg.LDAP.BindPassword)) || bytes.Contains(body, []byte(cfg.LDAP.BindDN)) {
 		t.Fatal("observability included bind credentials")
+	}
+}
+
+func TestLinuxReloadPreservesLDAPRecordingPolicy(t *testing.T) {
+	cfg, _ := runtimeFixture(t, true, false)
+	engine := &linuxEngine{}
+	for _, debug := range []bool{false, true} {
+		generation := reloadGeneration{
+			template: ldapclient.Config{DebugLDAP: debug, Records: &engine.records},
+			options:  domain.BootstrapOptions{DebugLDAP: debug, Records: &engine.records},
+		}
+		for range 2 {
+			snapshot := cfg.Snapshot()
+			if snapshot == nil {
+				t.Fatal("missing reload snapshot")
+			}
+			client, options, _, err := generation.prepareLDAP(snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			domainConfig, ok := domain.BuildConfigFromApp(snapshot, options)
+			if !ok || client.Records != &engine.records || domainConfig.Records != &engine.records ||
+				client.DebugLDAP != debug || domainConfig.DebugLDAP != debug {
+				t.Fatalf("reload changed LDAP recording policy (debug=%t)", debug)
+			}
+		}
 	}
 }
 

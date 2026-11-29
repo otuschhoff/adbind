@@ -5,11 +5,13 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,8 +21,10 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/gokrb5/v8/client"
+	"github.com/otuschhoff/gokrb5/v8/credentials"
 	"github.com/otuschhoff/gokrb5/v8/iana/flags"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -319,21 +323,29 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	}
 	t.Log("native client/renewal-worker teardown: PASS")
 	t.Log("cache expiry/reacquisition: PASS; actual AD ticket-lifetime expiry remains a separate lab gate")
-	checkMITKeytabBaseline(ctx, t, domain, hosts[0], path, principal)
+	checkMITKeytabBaseline(ctx, t, hosts[0], kt, principal)
 	t.Log("SPN mutations, live password/keytab rotation, wrong-password parity and Samba parity: NOT RUN (read-only authorization)")
 }
 
-func checkMITKeytabBaseline(ctx context.Context, t *testing.T, domain, host, path, principal string) {
+const mitKinit = "/usr/bin/kinit"
+
+func checkMITKeytabBaseline(ctx context.Context, t *testing.T, host string, source *keytab.Keytab, principal string) string {
 	t.Helper()
-	const executable = "/usr/bin/kinit"
-	_, lookupErr := os.Stat(executable)
-	if lookupErr != nil {
+	if !mitKinitAvailable() {
 		t.Log("MIT baseline: kinit unavailable; qualification pending")
-		return
+		return ""
+	}
+	selected, err := keytab.ParsePrincipal(principal)
+	if err != nil {
+		t.Fatal("MIT baseline: invalid principal")
+	}
+	configText, err := mitBaselineConfig(selected.Realm, host)
+	if err != nil {
+		t.Fatal(err)
 	}
 	private := filepath.Join(t.TempDir(), "private")
-	if err := os.Mkdir(private, 0o700); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.Mkdir(private, 0o700); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
 	root, err := os.OpenRoot(private)
 	if err != nil {
@@ -344,22 +356,125 @@ func checkMITKeytabBaseline(ctx context.Context, t *testing.T, domain, host, pat
 			t.Error(err)
 		}
 	}()
-	realm := strings.ToUpper(domain)
-	configText := fmt.Sprintf("[libdefaults]\n default_realm = %s\n dns_lookup_kdc = false\n[realms]\n %s = {\n kdc = %s\n }\n", realm, realm, host)
 	if err := root.WriteFile("krb5.conf", []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Force file-backed keytab lookup, and keep the principal out of option parsing.
-	command := exec.CommandContext(ctx, executable, "-k", "--", principal)
-	command.Env = append(os.Environ(),
-		"KRB5_CONFIG="+filepath.Join(private, "krb5.conf"),
-		"KRB5CCNAME=FILE:"+filepath.Join(private, "ccache"),
-		"KRB5_KTNAME=FILE:"+path,
-		"KRB5_TRACE=/dev/null",
-	)
+	if err := writeMITClientKeytab(root, source, selected); err != nil {
+		t.Fatal(err)
+	}
+	// With -k -i and no principal argument, MIT selects the default client
+	// keytab's first principal. The private keytab contains only that identity.
+	command := exec.CommandContext(ctx, mitKinit, "-k", "-i")
+	command.Dir = private
+	command.Env = []string{
+		"KRB5_CONFIG=krb5.conf",
+		"KRB5CCNAME=FILE:ccache",
+		"KRB5_CLIENT_KTNAME=FILE:client.keytab",
+	}
 	if err := command.Run(); err != nil {
-		t.Error("MIT keytab AS baseline failed; output suppressed")
-		return
+		t.Fatal("MIT keytab AS baseline failed; output suppressed")
 	}
 	t.Log("MIT keytab AS baseline: PASS; isolated private credential cache")
+	return filepath.Join(private, "ccache")
+}
+
+func mitKinitAvailable() bool {
+	if runtime.GOOS == "windows" {
+		return false
+	}
+	info, err := os.Stat(mitKinit)
+	return err == nil && info != nil && info.Mode().IsRegular()
+}
+
+func writeMITClientKeytab(root *os.Root, source *keytab.Keytab, selected keytab.Principal) error {
+	clientKeys := keytab.New()
+	for _, entry := range source.Entries {
+		if entry.Principal.Realm == selected.Realm && slices.Equal(entry.Principal.Components, selected.Components) {
+			clientKeys.Entries = append(clientKeys.Entries, entry)
+		}
+	}
+	if len(clientKeys.Entries) == 0 {
+		return fmt.Errorf("MIT baseline: selected principal has no matching keys")
+	}
+	data, err := clientKeys.Marshal()
+	defer clear(data)
+	if err != nil {
+		return fmt.Errorf("marshal MIT baseline client keytab: %w", err)
+	}
+	if err := root.WriteFile("client.keytab", data, 0o600); err != nil {
+		return fmt.Errorf("write MIT baseline client keytab: %w", err)
+	}
+	return nil
+}
+
+func mitBaselineConfig(realm, host string) (string, error) {
+	endpoint, portErr := netip.ParseAddrPort(host)
+	isAddressAndPort := portErr == nil && endpoint.Addr().Zone() == ""
+	if !mitConfigName(realm) || (!mitConfigName(host) && !isAddressAndPort) {
+		return "", fmt.Errorf("MIT baseline: invalid realm or KDC configuration token")
+	}
+	return fmt.Sprintf(`[libdefaults]
+ default_realm = %[1]s
+ dns_lookup_kdc = false
+[realms]
+ %[1]s = {
+ kdc = %[2]s
+ }
+`, realm, host), nil
+}
+
+// Only literal ASCII DNS/realm tokens may be interpolated into krb5.conf.
+func mitConfigName(name string) bool {
+	return name != "" && strings.IndexFunc(name, func(r rune) bool {
+		isAllowed := 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || r == '-' || r == '.'
+		return !isAllowed
+	}) == -1
+}
+
+func TestMITKeytabBaselineLoopback(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("ADBIND_TEST_MIT_KINIT") != "1" {
+		t.Skip("set ADBIND_TEST_MIT_KINIT=1 to test an installed MIT kinit against the loopback KDC")
+	}
+	if !mitKinitAvailable() {
+		t.Fatal("requires MIT kinit at /usr/bin/kinit")
+	}
+	source := keytab.New()
+	for _, name := range []string{"other", "MACHINE$"} {
+		if err := source.AddEntry(name, "EXAMPLE.TEST", "loopback-only", time.Unix(1, 0), 1, 18); err != nil {
+			t.Fatal("create synthetic client key", err)
+		}
+	}
+	peer := ldaptest.StartMachine(t, source, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cachePath := checkMITKeytabBaseline(ctx, t, peer.KDC, source, "MACHINE$@EXAMPLE.TEST")
+	cache, err := credentials.LoadCCache(cachePath)
+	if err != nil {
+		t.Fatal("read synthetic credential cache", err)
+	}
+	t.Cleanup(func() { eraseCredentialExport(cache) })
+	if cache.GetClientRealm() != "EXAMPLE.TEST" || !slices.Equal(cache.GetClientPrincipalName().NameString, []string{"MACHINE$"}) {
+		t.Fatal("MIT kinit did not authenticate the selected client principal")
+	}
+	if peer.ASRequests.Load() == 0 {
+		t.Fatal("MIT kinit did not perform an AS exchange with the loopback KDC")
+	}
+}
+
+func TestMITBaselineConfigRejectsStructuralTokens(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, realm, host string }{
+		{name: "realm line break", realm: "EXAMPLE.TEST\n[plugins]", host: "dc.example.test"},
+		{name: "kdc line break", realm: "EXAMPLE.TEST", host: "dc.example.test\ninclude /etc/krb5.conf"},
+		{name: "ipv6 zone", realm: "EXAMPLE.TEST", host: "[fe80::1%zone\ninclude /etc/krb5.conf]:88"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := mitBaselineConfig(tc.realm, tc.host); err == nil {
+				t.Fatal("configuration syntax accepted as a literal token")
+			}
+		})
+	}
 }

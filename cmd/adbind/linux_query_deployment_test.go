@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -243,18 +244,7 @@ func TestLinuxQueryDeploymentMatrix(t *testing.T) {
 	}
 	nslcd, userdb := deploymentOriginals(t, "nslcd", nslcdPath), deploymentOriginals(t, "userdb", userdbPath)
 	race := os.Getenv("ADBIND_QUERY_REHEARSAL_RACE") == "1"
-	binary := filepath.Join(t.TempDir(), "deployment.test")
-	args := []string{"test", "-c", "-o", binary}
-	cgo := "0"
-	if race {
-		args = append(args, "-race")
-		cgo = "1"
-	}
-	build := exec.CommandContext(t.Context(), "go", append(args, ".")...)
-	build.Env = append(os.Environ(), "CGO_ENABLED="+cgo)
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build deployment candidate: %v\n%s", err, output)
-	}
+	binary := deploymentBuildCandidate(t, race)
 	candidateSHA := deploymentHash(t, binary, "", 2)
 	var receipts []deploymentReceipt
 	for _, profile := range protocol.NativeWinbindProfiles() {
@@ -276,7 +266,12 @@ func TestLinuxQueryDeploymentMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 			name := "adbind-lq082-" + strings.ToLower(rand.Text())
-			var mounts []string
+			mounts := []deploymentMount{
+				{source: binary, target: "/candidate"},
+				{source: contract, target: "/deployment-contract.json"},
+				{source: frozen, target: "/deployment-profile.json"},
+				{source: source, target: "/deployment-client.c"},
+			}
 			for _, extension := range []struct {
 				kind, destination string
 				inventory         deploymentOriginalInventory
@@ -293,37 +288,28 @@ func TestLinuxQueryDeploymentMatrix(t *testing.T) {
 				if absErr != nil {
 					t.Fatal(absErr)
 				}
-				mounts = append(mounts, "--mount", "type=bind,src="+root+",dst="+extension.destination+",readonly",
-					"--mount", "type=bind,src="+pin+",dst=/"+extension.kind+"-profile.json,readonly")
+				mounts = append(mounts, deploymentMount{source: root, target: extension.destination},
+					deploymentMount{source: pin, target: "/" + extension.kind + "-profile.json"})
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+			defer cancel()
+			command, err := deploymentRunCommand(ctx, name, image, profile.ID(), race, mounts)
+			if err != nil {
+				t.Fatal(err)
 			}
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
-				command := exec.CommandContext(ctx, "sudo", "-n", "docker", "rm", "--force", name)
-				output, commandCombinedOutputErr := command.CombinedOutput()
+				remove, removeErr := deploymentRemoveCommand(ctx, name)
+				if removeErr != nil {
+					t.Error(removeErr)
+					return
+				}
+				output, commandCombinedOutputErr := remove.CombinedOutput()
 				if commandCombinedOutputErr != nil && strings.TrimSpace(string(output)) != "Error response from daemon: No such container: "+name {
 					t.Errorf("remove owned deployment container %s: %v\n%s", name, commandCombinedOutputErr, output)
 				}
 			})
-			ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
-			defer cancel()
-			dockerArgs := []string{
-				"-n", "docker", "run", "--rm", "--pull=never",
-				"--name", name, "--network=none", "--cap-drop=ALL", "--cap-add=SETUID", "--cap-add=SETGID", "--cap-add=CHOWN", "--cap-add=KILL",
-				"--cap-add=DAC_OVERRIDE", "--cap-add=FOWNER",
-				"--security-opt=no-new-privileges", "--pids-limit=128", "--memory=512m", "--cpus=2",
-				"--tmpfs", "/run:mode=755", "--tmpfs", "/tmp:mode=1777", "--tmpfs", "/work:exec,mode=755",
-				"--env", "GOMAXPROCS=2",
-				"--env", "ADBIND_QUERY_DEPLOYMENT_PROFILE=" + profile.ID(), "--env", fmt.Sprintf("ADBIND_QUERY_DEPLOYMENT_RACE=%t", race),
-				"--mount", "type=bind,src=" + binary + ",dst=/candidate,readonly",
-				"--mount", "type=bind,src=" + contract + ",dst=/deployment-contract.json,readonly",
-				"--mount", "type=bind,src=" + frozen + ",dst=/deployment-profile.json,readonly",
-				"--mount", "type=bind,src=" + source + ",dst=/deployment-client.c,readonly",
-				"--entrypoint=/candidate",
-			}
-			dockerArgs = append(dockerArgs, mounts...)
-			dockerArgs = append(dockerArgs, image, "-test.run=^TestLinuxQueryDeploymentContainer$", "-test.v", "-test.timeout=110s")
-			command := exec.CommandContext(ctx, "sudo", dockerArgs...)
 			output, err := command.CombinedOutput()
 			t.Logf("isolated profile=%s image=%s nested-race=%t\n%s", profile.ID(), image, race, output)
 			if err != nil {
@@ -377,6 +363,174 @@ func TestLinuxQueryDeploymentMatrix(t *testing.T) {
 	}
 	if path := os.Getenv("ADBIND_QUERY_REHEARSAL_OUTPUT"); path != "" {
 		writeDeploymentReceipt(t, path, contract.Scope, len(contract.Images), receipts)
+	}
+}
+
+func deploymentBuildCandidate(t *testing.T, race bool) string {
+	t.Helper()
+	root := openLinuxFixtureRoot(t, privateFixtureDirectory(t))
+	dir, err := root.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeLinuxFixture(t, dir)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	const candidate = "deployment.test"
+	// Scope the compiler's output to the open private directory (child fd 3),
+	// rather than passing a host path that the child must resolve again.
+	const output = "/proc/self/fd/3/" + candidate
+	var build *exec.Cmd
+	cgo := "0"
+	if race {
+		build = exec.CommandContext(ctx, "go", "test", "-c", "-race", "-o", output, ".")
+		cgo = "1"
+	} else {
+		build = exec.CommandContext(ctx, "go", "test", "-c", "-o", output, ".")
+	}
+	build.ExtraFiles = []*os.File{dir}
+	build.Env = append(build.Environ(), "CGO_ENABLED="+cgo)
+	if body, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build deployment candidate: %v\n%s", err, body)
+	}
+	return filepath.Join(root.Name(), candidate)
+}
+
+func TestDeploymentBuildCandidate(t *testing.T) {
+	if testing.Short() || runtime.GOARCH != "amd64" {
+		t.Skip("compiles the AMD64 deployment candidate")
+	}
+	// Only require a C toolchain if this test suite was already built with -race.
+	wantRace := deploymentRaceEnabled(t)
+	binary := deploymentBuildCandidate(t, wantRace)
+	deploymentHash(t, binary, "", 2)
+	info, err := buildinfo.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raceEnabled, cgoEnabled bool
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "-race":
+			raceEnabled = setting.Value == "true"
+		case "CGO_ENABLED":
+			cgoEnabled = setting.Value == "1"
+		}
+	}
+	if raceEnabled != wantRace || cgoEnabled != wantRace {
+		t.Fatalf("unexpected candidate build settings: race=%t cgo=%t", raceEnabled, cgoEnabled)
+	}
+}
+
+type deploymentMount struct {
+	source, target string
+}
+
+func deploymentContainerName(name string) bool {
+	suffix, ok := strings.CutPrefix(name, "adbind-lq082-")
+	return ok && len(suffix) == 26 && strings.IndexFunc(suffix, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '2' || r > '7')
+	}) < 0
+}
+
+func deploymentRemoveCommand(ctx context.Context, name string) (*exec.Cmd, error) {
+	if !deploymentContainerName(name) {
+		return nil, fmt.Errorf("invalid deployment container name %q", name)
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "--", "/usr/bin/docker",
+		"--host=unix:///var/run/docker.sock", "rm", "--force", "--")
+	cmd.Args = append(cmd.Args, name)
+	return cmd, nil
+}
+
+func deploymentRunCommand(
+	ctx context.Context,
+	name, image, profile string,
+	race bool,
+	mounts []deploymentMount,
+) (*exec.Cmd, error) {
+	digest, hasDigest := strings.CutPrefix(image, "sha256:")
+	if _, err := hex.DecodeString(digest); err != nil || len(digest) != 64 || !hasDigest {
+		return nil, fmt.Errorf("invalid deployment image %q", image)
+	}
+	if !deploymentContainerName(name) || !slices.ContainsFunc(protocol.NativeWinbindProfiles(), func(p protocol.NativeWinbindProfile) bool {
+		return p.ID() == profile
+	}) {
+		return nil, fmt.Errorf("invalid deployment container or profile")
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "--", "/usr/bin/docker",
+		"--host=unix:///var/run/docker.sock", "run", "--rm", "--pull=never", "--network=none",
+		"--cap-drop=ALL", "--cap-add=SETUID", "--cap-add=SETGID", "--cap-add=CHOWN", "--cap-add=KILL",
+		"--cap-add=DAC_OVERRIDE", "--cap-add=FOWNER", "--security-opt=no-new-privileges",
+		"--pids-limit=128", "--memory=512m", "--cpus=2", "--tmpfs", "/run:mode=755", "--tmpfs", "/tmp:mode=1777",
+		"--tmpfs", "/work:exec,mode=755", "--env", "GOMAXPROCS=2", "--entrypoint=/candidate")
+	cmd.Args = append(cmd.Args, "--name="+name, "--env=ADBIND_QUERY_DEPLOYMENT_PROFILE="+profile,
+		fmt.Sprintf("--env=ADBIND_QUERY_DEPLOYMENT_RACE=%t", race))
+	seen := make(map[string]bool, len(mounts))
+	for _, mount := range mounts {
+		switch mount.target {
+		case "/candidate", "/deployment-contract.json", "/deployment-profile.json", "/deployment-client.c",
+			"/nslcd-original", "/original", "/nslcd-profile.json", "/userdb-profile.json":
+		default:
+			return nil, fmt.Errorf("unexpected deployment mount target %q", mount.target)
+		}
+		// Docker parses --mount as CSV; a comma in a path would add fields.
+		if !filepath.IsAbs(mount.source) || filepath.Clean(mount.source) != mount.source ||
+			strings.ContainsAny(mount.source, ",\"\r\n\x00") || seen[mount.target] {
+			return nil, fmt.Errorf("invalid deployment mount %q at %q", mount.source, mount.target)
+		}
+		seen[mount.target] = true
+		cmd.Args = append(cmd.Args, "--mount=type=bind,src="+mount.source+",dst="+mount.target+",readonly")
+	}
+	cmd.Args = append(cmd.Args, "--", image, "-test.run=^TestLinuxQueryDeploymentContainer$", "-test.v", "-test.timeout=110s")
+	return cmd, nil
+}
+
+func TestDeploymentDockerCommandsRejectUnsafeInputs(t *testing.T) {
+	t.Parallel()
+	name := "adbind-lq082-" + strings.ToLower(rand.Text())
+	image := "sha256:" + strings.Repeat("a", 64)
+	profile := protocol.NativeWinbindProfiles()[0].ID()
+	mounts := []deploymentMount{{source: "/fixtures/with spaces", target: "/candidate"}}
+
+	run, err := deploymentRunCommand(t.Context(), name, image, profile, true, mounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Path != "/usr/bin/sudo" ||
+		!slices.Equal(run.Args[:6], []string{"/usr/bin/sudo", "-n", "--", "/usr/bin/docker", "--host=unix:///var/run/docker.sock", "run"}) ||
+		!slices.Contains(run.Args, "--mount=type=bind,src=/fixtures/with spaces,dst=/candidate,readonly") ||
+		!slices.Equal(run.Args[len(run.Args)-5:], []string{"--", image, "-test.run=^TestLinuxQueryDeploymentContainer$", "-test.v", "-test.timeout=110s"}) {
+		t.Fatal(run.Args)
+	}
+	remove, err := deploymentRemoveCommand(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(remove.Args[5:], []string{"rm", "--force", "--", name}) {
+		t.Fatal(remove.Args)
+	}
+	if _, err := deploymentRemoveCommand(t.Context(), "--force"); err == nil {
+		t.Fatal("accepted a non-fixture container name")
+	}
+	for _, invalid := range []struct {
+		label, name, image, profile string
+		mounts                      []deploymentMount
+	}{
+		{label: "mutable image", name: name, image: "latest", profile: profile, mounts: mounts},
+		{label: "unknown profile", name: name, image: image, profile: "other", mounts: mounts},
+		{label: "unexpected name", name: "unrelated", image: image, profile: profile, mounts: mounts},
+		{label: "CSV injection", name: name, image: image, profile: profile, mounts: []deploymentMount{{source: "/fixtures,src=/etc", target: "/candidate"}}},
+		{label: "relative path", name: name, image: image, profile: profile, mounts: []deploymentMount{{source: "fixtures", target: "/candidate"}}},
+		{label: "unexpected target", name: name, image: image, profile: profile, mounts: []deploymentMount{{source: "/fixtures", target: "/etc"}}},
+		{label: "duplicate target", name: name, image: image, profile: profile, mounts: append(slices.Clone(mounts), mounts...)},
+	} {
+		t.Run(invalid.label, func(t *testing.T) {
+			if _, err := deploymentRunCommand(t.Context(), invalid.name, invalid.image, invalid.profile, true, invalid.mounts); err == nil {
+				t.Fatal("accepted an invalid deployment command")
+			}
+		})
 	}
 }
 
@@ -469,20 +623,25 @@ func TestPersistDeploymentReceiptKeepsEarlierEvidence(t *testing.T) {
 
 func deploymentRace(t *testing.T) bool {
 	t.Helper()
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		t.Fatal("deployment candidate has no build information")
-	}
-	race := false
-	for _, setting := range info.Settings {
-		if setting.Key == "-race" {
-			race = setting.Value == "true"
-		}
-	}
+	race := deploymentRaceEnabled(t)
 	if fmt.Sprint(race) != os.Getenv("ADBIND_QUERY_DEPLOYMENT_RACE") {
 		t.Fatal("deployment candidate is not the promised race mode")
 	}
 	return race
+}
+
+func deploymentRaceEnabled(t *testing.T) bool {
+	t.Helper()
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		t.Fatal("deployment candidate has no build information")
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "-race" {
+			return setting.Value == "true"
+		}
+	}
+	return false
 }
 
 func deploymentExpectUser(t *testing.T, result deploymentNSSResult, name, gecos string, uid, gid uint32) {

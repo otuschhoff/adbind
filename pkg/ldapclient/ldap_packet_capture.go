@@ -3,6 +3,7 @@ package ldapclient
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,11 +19,11 @@ type loggingConn struct {
 	tx *packetCapture
 }
 
-func newLoggingConn(conn net.Conn, dir string) net.Conn {
+func newLoggingConn(conn net.Conn, dir string, records *logging.RecordRegistry) net.Conn {
 	return &loggingConn{
 		Conn: conn,
-		rx:   newPacketCapture("RX", dir),
-		tx:   newPacketCapture("TX", dir),
+		rx:   newPacketCapture("RX", dir, records),
+		tx:   newPacketCapture("TX", dir, records),
 	}
 }
 
@@ -31,11 +32,24 @@ func (c *loggingConn) Close() error {
 }
 
 func (c *loggingConn) Read(b []byte) (int, error) {
-	n, err := c.Conn.Read(b)
+	var reader io.Reader = c.Conn
+	n, err := reader.Read(b)
 	if n > 0 {
 		c.rx.Log(b[:n])
 	}
-	return n, err
+	// io.Reader consumers such as io.ReadAll require a bare EOF.
+	if err == io.EOF {
+		return n, io.EOF
+	}
+	if err != nil {
+		// Adding a net.OpError here would make otherwise unclassified failures
+		// look retryable to the controller router.
+		if networkErr, ok := errors.AsType[net.Error](err); ok {
+			return n, captureReadError{cause: err, transportError: networkErr}
+		}
+		return n, fmt.Errorf("read LDAP transport: %w", err)
+	}
+	return n, nil
 }
 
 func (c *loggingConn) Write(b []byte) (int, error) {
@@ -48,6 +62,16 @@ func (c *loggingConn) Write(b []byte) (int, error) {
 	}
 	return n, nil
 }
+
+type transportError = net.Error
+
+type captureReadError struct {
+	cause error
+	transportError
+}
+
+func (e captureReadError) Error() string { return "read LDAP transport: " + e.cause.Error() }
+func (e captureReadError) Unwrap() error { return e.cause }
 
 func (c *loggingConn) writeError(err error) *net.OpError {
 	local, remote := c.LocalAddr(), c.RemoteAddr()
@@ -64,8 +88,10 @@ type packetCapture struct {
 	mu        sync.Mutex
 }
 
-func newPacketCapture(direction, dir string) *packetCapture {
-	file, _ := logging.NewPrivateRecord(dir, "ldap")
+func newPacketCapture(direction, dir string, records *logging.RecordRegistry) *packetCapture {
+	// Recording is best-effort: a full or unavailable directory must not
+	// interfere with LDAP traffic.
+	file, _ := records.NewPrivateRecord(dir, "ldap")
 	return &packetCapture{direction: direction, file: file}
 }
 

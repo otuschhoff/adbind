@@ -33,6 +33,7 @@ type Server struct {
 	debugSetup      bool
 	debugReq        bool
 	recordDir       string
+	records         *logging.RecordRegistry
 	work            *netutil.Work
 	requestCounters *stats.RequestCounters
 	stopOnce        sync.Once
@@ -90,13 +91,17 @@ func (s *Server) SetDebugSocketRequests(enabled bool) {
 	s.debugReq = enabled
 }
 
-// SetRecordSocketDir enables per-connection socket conversation recording.
-// Each accepted socket connection is written to one file in this directory.
-func (s *Server) SetRecordSocketDir(dir string) error {
+// SetRecordSocketDir configures metadata-only recording before the server starts.
+// A nonempty directory requires the shared runtime registry.
+func (s *Server) SetRecordSocketDir(dir string, records *logging.RecordRegistry) error {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		s.recordDir = ""
+		s.records = nil
 		return nil
+	}
+	if records == nil {
+		return fmt.Errorf("socket recording requires a registry")
 	}
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
@@ -106,6 +111,7 @@ func (s *Server) SetRecordSocketDir(dir string) error {
 		return fmt.Errorf("failed to create record-socket dir %s: %w", absDir, err)
 	}
 	s.recordDir = absDir
+	s.records = records
 	return nil
 }
 
@@ -250,7 +256,7 @@ func (s *Server) startSocketRecording(conn net.Conn) *socketConversationRecorder
 	if s.recordDir == "" {
 		return nil
 	}
-	recorder, err := newSocketConversationRecorder(s.recordDir, conn)
+	recorder, err := newSocketConversationRecorder(s.recordDir, conn, s.records)
 	if err != nil {
 		logging.Infof("Socket conversation recording disabled for this connection: %v", err)
 		return nil

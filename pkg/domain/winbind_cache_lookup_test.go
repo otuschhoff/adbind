@@ -36,7 +36,7 @@ func TestScopedCacheRejectsForeignIdentitiesAndBoundsHints(t *testing.T) {
 		goLDAP.NewEntry("CN=alice,DC=foreign,DC=test", map[string][]string{"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {"1001"}, "gidNumber": {"2001"}}),
 		goLDAP.NewEntry("CN=devs,DC=foreign,DC=test", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"2001"}, "memberUid": {"alice"}}),
 	} {
-		if err := ldapcache.SaveProjectedEntry("dc.foreign.test", entry, []string{"*"}); err != nil {
+		if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.foreign.test", entry, []string{"*"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -83,7 +83,7 @@ func TestLookupSIDCacheFirstNoClient(t *testing.T) {
 		{Name: "sAMAccountName", Values: []string{"alice"}},
 		{Name: "objectSid", Values: []string{"S-1-5-21-5-7-6-1001"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", userEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
@@ -116,7 +116,7 @@ func TestLookupNameCacheFirstNoClient(t *testing.T) {
 		{Name: "sAMAccountName", Values: []string{"devs"}},
 		{Name: "objectSid", Values: []string{"S-1-5-21-5-7-6-2001"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", groupEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", groupEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
@@ -150,7 +150,7 @@ func TestGetUserByUIDCacheFirstNoClient(t *testing.T) {
 		{Name: "uidNumber", Values: []string{"1001"}},
 		{Name: "gidNumber", Values: []string{"1002"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", userEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
@@ -180,7 +180,7 @@ func TestGetGroupByGIDCacheFirstNoClient(t *testing.T) {
 		{Name: "sAMAccountName", Values: []string{"devs"}},
 		{Name: "gidNumber", Values: []string{"3001"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", groupEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", groupEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
@@ -211,7 +211,7 @@ func TestGetUserByUIDCacheFirstNormalizesUsernameLowercase(t *testing.T) {
 		{Name: "uidNumber", Values: []string{"10001"}},
 		{Name: "gidNumber", Values: []string{"5000"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", userEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
@@ -242,7 +242,7 @@ func TestGetGroupByGIDCacheFirstNormalizesGroupNameLowercase(t *testing.T) {
 		{Name: "gidNumber", Values: []string{"5000"}},
 		{Name: "groupType", Values: []string{"-2147483646"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", groupEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", groupEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
@@ -272,7 +272,7 @@ func TestGetGroupByGIDHotIndexNoClient(t *testing.T) {
 	}
 
 	d.idx.setGroupSummaryByGID(3001, "devs", []string{"a", "b", "c", "d", "e", "f"}, "CN=devs,DC=testdomain,DC=local")
-	ldapcache.SaveEntry("dc1", goLDAP.NewEntry("CN=devs,DC=testdomain,DC=local", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"3001"}, "memberUid": {"a", "b", "c", "d", "e", "f"}}))
+	(ldapcache.Writer{}).SaveEntry("dc1", goLDAP.NewEntry("CN=devs,DC=testdomain,DC=local", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"3001"}, "memberUid": {"a", "b", "c", "d", "e", "f"}}))
 
 	group, err := d.GetGroupByGID(3001)
 	if err != nil {
@@ -300,7 +300,7 @@ func TestGetGroupByGIDTimedHotIndexNoClient(t *testing.T) {
 	}
 
 	d.idx.setGroupSummaryByGID(3001, "devs", []string{"a", "b", "c", "d", "e", "f"}, "CN=devs,DC=testdomain,DC=local")
-	ldapcache.SaveEntry("dc1", goLDAP.NewEntry("CN=devs,DC=testdomain,DC=local", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"3001"}, "memberUid": {"a", "b", "c", "d", "e", "f"}}))
+	(ldapcache.Writer{}).SaveEntry("dc1", goLDAP.NewEntry("CN=devs,DC=testdomain,DC=local", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"3001"}, "memberUid": {"a", "b", "c", "d", "e", "f"}}))
 
 	group, dur, err := d.GetGroupByGIDTimed(3001)
 	if err != nil {
@@ -331,7 +331,7 @@ func TestListGroupsFromPersistedSummaryIndexNoClient(t *testing.T) {
 	}
 	seed.idx.setGroupSAMGID("devs", 3001)
 	seed.idx.setGroupSummaryByGID(3001, "devs", []string{"alice", "bob"}, "CN=devs,DC=testdomain,DC=local")
-	ldapcache.SaveEntry("dc1", goLDAP.NewEntry("CN=devs,DC=testdomain,DC=local", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"3001"}, "memberUid": {"alice", "bob"}}))
+	(ldapcache.Writer{}).SaveEntry("dc1", goLDAP.NewEntry("CN=devs,DC=testdomain,DC=local", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"3001"}, "memberUid": {"alice", "bob"}}))
 
 	// Recreate the domain so enumeration comes from persisted summary indexes, not in-memory state.
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
@@ -376,7 +376,7 @@ func TestGetUserBySIDCacheFirstNoClient(t *testing.T) {
 		{Name: "uidNumber", Values: []string{"1001"}},
 		{Name: "gidNumber", Values: []string{"1002"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", userEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
@@ -499,7 +499,7 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 		{Name: "sAMAccountName", Values: []string{"alice"}},
 		{Name: "memberOf", Values: []string{"CN=devs,OU=Groups,DC=testdomain,DC=local", "CN=ops,OU=Groups,DC=testdomain,DC=local"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", userEntry)
 
 	devsEntry := &goLDAP.Entry{DN: "CN=devs,OU=Groups,DC=testdomain,DC=local"}
 	devsEntry.Attributes = []*goLDAP.EntryAttribute{
@@ -508,7 +508,7 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 		{Name: "gidNumber", Values: []string{"3001"}},
 		{Name: "groupType", Values: []string{"-2147483646"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", devsEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", devsEntry)
 
 	opsEntry := &goLDAP.Entry{DN: "CN=ops,OU=Groups,DC=testdomain,DC=local"}
 	opsEntry.Attributes = []*goLDAP.EntryAttribute{
@@ -517,7 +517,7 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 		{Name: "gidNumber", Values: []string{"3002"}},
 		{Name: "groupType", Values: []string{"-2147483646"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", opsEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", opsEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
@@ -623,7 +623,7 @@ func TestGetUserGroupsCacheSkipsNonPosixAndDeduplicates(t *testing.T) {
 			"CN=devs,OU=Groups,DC=testdomain,DC=local",
 		}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", userEntry)
 
 	devsEntry := &goLDAP.Entry{DN: "CN=devs,OU=Groups,DC=testdomain,DC=local"}
 	devsEntry.Attributes = []*goLDAP.EntryAttribute{
@@ -632,7 +632,7 @@ func TestGetUserGroupsCacheSkipsNonPosixAndDeduplicates(t *testing.T) {
 		{Name: "gidNumber", Values: []string{"3001"}},
 		{Name: "groupType", Values: []string{"-2147483646"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", devsEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", devsEntry)
 
 	distList := &goLDAP.Entry{DN: "CN=dist-list,OU=Groups,DC=testdomain,DC=local"}
 	distList.Attributes = []*goLDAP.EntryAttribute{
@@ -641,7 +641,7 @@ func TestGetUserGroupsCacheSkipsNonPosixAndDeduplicates(t *testing.T) {
 		{Name: "gidNumber", Values: []string{"50001"}},
 		{Name: "groupType", Values: []string{"2"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", distList)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", distList)
 
 	legacyA := &goLDAP.Entry{DN: "CN=legacy-a,OU=Groups,DC=testdomain,DC=local"}
 	legacyA.Attributes = []*goLDAP.EntryAttribute{
@@ -649,7 +649,7 @@ func TestGetUserGroupsCacheSkipsNonPosixAndDeduplicates(t *testing.T) {
 		{Name: "sAMAccountName", Values: []string{"legacy-a"}},
 		{Name: "objectSid", Values: []string{"S-1-5-21-5-7-6-2001"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", legacyA)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", legacyA)
 
 	legacyB := &goLDAP.Entry{DN: "CN=legacy-b,OU=Groups,DC=testdomain,DC=local"}
 	legacyB.Attributes = []*goLDAP.EntryAttribute{
@@ -657,7 +657,7 @@ func TestGetUserGroupsCacheSkipsNonPosixAndDeduplicates(t *testing.T) {
 		{Name: "sAMAccountName", Values: []string{"legacy-b"}},
 		{Name: "objectSid", Values: []string{"S-1-5-21-5-7-6-2002"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", legacyB)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", legacyB)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
@@ -689,7 +689,7 @@ func TestGetDomainSIDCacheFirstNoClient(t *testing.T) {
 		{Name: "objectClass", Values: []string{"top", "domainDNS"}},
 		{Name: "objectSid", Values: []string{"S-1-5-21-5-7-6"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", domainEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", domainEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
@@ -720,7 +720,7 @@ func TestGetComputerSIDCacheFirstNoClient(t *testing.T) {
 		{Name: "dNSHostName", Values: []string{"host1.testdomain.local"}},
 		{Name: "objectSid", Values: []string{"S-1-5-21-5-7-6-1101"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", computerEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", computerEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
@@ -749,7 +749,7 @@ func TestGetNetbiosNameCacheFirstNoClient(t *testing.T) {
 		{Name: "objectClass", Values: []string{"top", "crossRef"}},
 		{Name: "nETBIOSName", Values: []string{"TESTDOMAIN"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", crossRefEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", crossRefEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {

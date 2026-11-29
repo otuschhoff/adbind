@@ -117,13 +117,13 @@ func TestIdentityCandidatesPreserveWarmDuplicateChecks(t *testing.T) {
 					attr.Values = []string{alice.GetAttributeValue(attribute)}
 				}
 			}
-			if err := ldapcache.SaveProjectedEntry("fixture.invalid", bob, []string{"*"}); err != nil {
+			if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", bob, []string{"*"}); err != nil {
 				t.Fatal(err)
 			}
 			if user, err := d.GetUser("alice"); user != nil || !errors.Is(err, ldapattr.ErrAmbiguousMapping) {
 				t.Fatalf("warm %s duplicate hidden: %v %v", attribute, user, err)
 			}
-			if err := ldapcache.DeleteRecord(bob.DN); err != nil {
+			if err := (ldapcache.Writer{}).DeleteRecord(bob.DN); err != nil {
 				t.Fatal(err)
 			}
 			if user, err := d.GetUser("alice"); user == nil || err != nil {
@@ -236,7 +236,7 @@ func TestIdentityCandidatesFenceMutationDuringBuild(t *testing.T) {
 		done <- err
 	}()
 	<-ctx.entered
-	err := ldapcache.SaveProjectedEntry("fixture.invalid", posixEntry("bob", "user", "1001", "2001", "S-1-5-21-5-7-6-1002"), []string{"*"})
+	err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", posixEntry("bob", "user", "1001", "2001", "S-1-5-21-5-7-6-1002"), []string{"*"})
 	close(ctx.release)
 	if err != nil {
 		t.Fatal(err)
@@ -321,10 +321,10 @@ func TestIdentityCandidatesExpiryAndBoundedFallback(t *testing.T) {
 	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "alice"); entry != nil || found || err != nil {
 		t.Fatalf("expired class retained by candidates: %v %t %v", entry, found, err)
 	}
-	if err := ldapcache.SaveProjectedEntry("fixture.invalid", posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"), []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"), []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ldapcache.SaveProjectedEntry("fixture.invalid", posixEntry("bob", "user", "1002", "2001", "S-1-5-21-5-7-6-1002"), []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", posixEntry("bob", "user", "1002", "2001", "S-1-5-21-5-7-6-1002"), []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	policy := ldapcache.CurrentPolicy()
@@ -390,14 +390,14 @@ func TestIdentityCandidatesConcurrentRefresh(t *testing.T) {
 	}
 	for i := 0; i < 8; i++ {
 		duplicate := posixEntry("duplicate", "user", "100000", "200000", "S-1-5-21-5-7-6-9000000")
-		if err := ldapcache.SaveProjectedEntry("fixture.invalid", duplicate, []string{"*"}); err != nil {
+		if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", duplicate, []string{"*"}); err != nil {
 			t.Error(err)
 			break
 		}
 		if entry, _, err := d.cachedMappedEntry("user", "sAMAccountName", "user000000"); entry != nil || !errors.Is(err, ldapattr.ErrAmbiguousMapping) {
 			t.Errorf("committed duplicate served under refresh: %v %v", entry, err)
 		}
-		if err := ldapcache.DeleteRecord(duplicate.DN); err != nil {
+		if err := (ldapcache.Writer{}).DeleteRecord(duplicate.DN); err != nil {
 			t.Error(err)
 			break
 		}

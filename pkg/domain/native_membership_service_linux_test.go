@@ -110,7 +110,7 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 	}
 	t.Cleanup(func() { closeFixtureGlobalStore(t) })
 	for _, entry := range entries {
-		if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+		if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -278,7 +278,7 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 	if checkpointErr := check(t.Context()); !errors.Is(checkpointErr, ldapattr.ErrIdentityChanged) {
 		t.Fatalf("ordinary persistent search stopped invalidating source checkpoint: %v", checkpointErr)
 	}
-	if deleteErr := ldapcache.DeleteRecord(alice.DN); deleteErr != nil {
+	if deleteErr := (ldapcache.Writer{}).DeleteRecord(alice.DN); deleteErr != nil {
 		t.Fatal(deleteErr)
 	}
 	attempts := 0

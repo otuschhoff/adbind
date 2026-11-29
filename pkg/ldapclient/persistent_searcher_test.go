@@ -26,18 +26,19 @@ const (
 
 func TestSuccessfulLiveSearchSurvivesCacheWriteFailure(t *testing.T) {
 	const closedCode = "closed"
-	store := openPersistentTestStore(t)
+	health := new(persist.HealthTracker)
+	store := openPersistentTestStore(t, persist.WithHealth(health))
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	var before uint64
-	for _, row := range persist.Health().Failures {
+	for _, row := range health.Snapshot(true).Failures {
 		if row.Area == "ldap_object" && row.Operation == "write" && row.ErrorCode == closedCode {
 			before = row.Failures
 		}
 	}
 	runPersistentTestSearch(t, nil, nil)
-	for _, row := range persist.Health().Failures {
+	for _, row := range health.Snapshot(true).Failures {
 		if row.Area == "ldap_object" && row.Operation == "write" && row.ErrorCode == closedCode && row.Failures == before+1 {
 			return
 		}
@@ -71,12 +72,12 @@ func TestPersistentSearcherCacheAdmission(t *testing.T) {
 	}
 }
 
-func openPersistentTestStore(t *testing.T) *persist.Store {
+func openPersistentTestStore(t *testing.T, opts ...persist.OpenOption) *persist.Store {
 	t.Helper()
 	if err := persist.CloseGlobal(); err != nil {
 		t.Fatal(err)
 	}
-	store, err := persist.InitializeGlobal(t.TempDir())
+	store, err := persist.InitializeGlobal(t.TempDir(), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func runPersistentTestSearch(t *testing.T, referrals, memberNames []string) {
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	searcher := newPersistentSearcher(connection, "dc.example.test", false, nil)
+	searcher := newPersistentSearcher(connection, "dc.example.test", false, nil, ldapcache.Writer{})
 	request := ldap.NewSearchRequest(
 		"DC=example,DC=test",
 		ldap.ScopeWholeSubtree,

@@ -879,6 +879,115 @@ and Unix socket path length; four baseline Kerberos CLI test failures
 were excluded from the focused run. Native Windows and live AD were
 not exercised.
 
+**Configured lint cleanup, batch 42:** Closed five distinct `gosec`
+findings relative to `7237884c`. Uncapped counts fell from 34 to 32 on
+Linux amd64 and from 54 to 51 on Windows amd64, excluding variable
+`gomoddirectives` reports. No new findings or suppressions. The batch
+fell short of the roughly 30-finding target.
+
+The Linux process fixture now pins its executable for ordinary and
+socket-activated launches. The Windows Event Log retention-gap fixture
+uses the existing query and bookmark APIs instead of raw native calls
+and a hand-laid-out native value. Cache ownership findings remain open:
+the proposed owner wiring did not preserve active-store rotation and
+retirement semantics.
+
+Focused Linux handoff race tests, Linux service-log tests, Linux and
+Windows vet, and Windows test cross-compilation passed. Native Windows
+tests and live AD were not run.
+
+**Configured lint cleanup, batch 43:** Closed one `wrapcheck` finding
+on both platforms. Compared with batch 42, uncapped counts fell from
+32 to 31 on Linux amd64 and from 51 to 50 on Windows amd64, excluding
+variable `gomoddirectives` reports. No new findings or suppressions.
+
+LDAP packet-capture reads now add operation context without wrapping
+bare EOF or treating an otherwise unclassified error as retryable.
+Tests cover deadlines, partial reads, and joined EOF failures. Linux
+LDAP client race tests, Linux and Windows vet, and Windows test
+cross-compilation passed.
+
+**Configured lint cleanup, batch 44:** Removed six Windows `G103`
+findings relative to batch 43 after accounting for relocated native
+conversions. One new `G204` finding remains visible on the fixture's
+system PowerShell launch. Uncapped counts, excluding variable
+`gomoddirectives` reports, stayed at 31 on Linux amd64 and fell from
+50 to 45 on Windows amd64. No suppressions were added.
+
+The join and SSPI packages now share ownership of the native
+primary-domain query buffer. They retain their separate membership and
+domain-name checks. The independent Event Log writer fixture now reads
+full record IDs, native entry types, and raw insertion strings through
+Windows PowerShell's managed Event Log API. The service-log reader's
+required native pointer conversions remain visible.
+
+Windows vet and test cross-compilation passed for the affected
+packages. Native Windows tests and live AD operations were not run.
+
+**Configured lint cleanup, batch 45:** Closed ten distinct `gosec`
+findings relative to batch 44. Uncapped counts, excluding variable
+`gomoddirectives` reports, fell from 31 to 22 on Linux amd64 and from
+45 to 42 on Windows amd64. No new findings or suppressions; the one
+remaining Windows join-buffer conversion moved into the shared owner.
+
+The Linux deployment, InfoPipe and userdb fixtures pin executables or
+validate their command operands before launch. The MIT baseline uses
+fixed arguments and a private keytab restricted to the selected
+principal. Join and SSPI share one owner for the Windows join name
+buffer without changing their membership checks. Packet capture keeps
+its shared retention registry so separate callers cannot bypass the
+cap or prune each other's active recordings.
+
+Focused Linux normal and race checks, a real MIT client against a
+loopback KDC, Windows vet and Windows test cross-compilation passed.
+Docker matrices, native Windows tests and live AD were not run.
+
+**Configured lint cleanup, batch 46:** Closed ten distinct `gosec`
+findings relative to batch 45. Uncapped counts, excluding variable
+`gomoddirectives` reports, fell from 22 to 19 on Linux amd64 and from
+42 to 34 on Windows amd64. No new findings or suppressions.
+
+The Linux joined-identity fixture pins its SPN-list executable and
+keeps configuration paths as single arguments. The archive fixture
+allowlists its Go commands and flags. Windows fixtures validate
+operator-approved builds and service operands, use fixed self-reexec
+selectors, and require the exact system PowerShell executable for the
+independent Event Log check. DNS ownership and LDAP capture were unchanged.
+
+Focused Linux normal and race tests, affected-package vet, and Windows
+amd64 test cross-compilation passed. Native Windows tests and live AD
+operations were not run.
+
+**Configured lint cleanup, batch 47:** Closed one `gosec` finding
+relative to batch 46. Uncapped counts, excluding variable
+`gomoddirectives` reports, fell from 19 to 18 on Linux amd64 and
+remained 34 on Windows amd64. No new findings or suppressions.
+
+The privileged socket runner accepts only the command forms used for
+socket setup and cleanup. It rejects option-like path operands without
+changing the arguments of supported sudo commands. Focused socket tests
+passed normally and under the race detector; server vet passed. No live
+sudo or AD operations ran. The tagged LDAP packet capture code was unchanged.
+
+**Configured lint cleanup, batch 48:** Removed two shared mutable globals.
+Uncapped counts, excluding variable `gomoddirectives` reports, fell from
+18 to 16 on Linux amd64 and from 34 to 32 on Windows amd64. No new
+findings or suppressions.
+
+Persistence diagnostics now belong to the runtime. Metrics follow the
+active store across rotation and retain failure counts when no store
+is open. The Linux runtime shares one recording registry across reloads
+for LDAP and socket recording. The per-directory, per-prefix limit
+still counts open files deleted externally and protects active files
+from pruning. Captures still omit payloads. Standalone app-package
+callers must pass a recording owner to opt in.
+
+Focused Linux normal and race tests, Windows vet and Windows test
+cross-compilation passed. Two broader Linux runtime tests could not run
+under the checkout's permissions. The DNS and controller-routing
+prototype was reverted; the store and LDAP cache configuration globals
+remain. The nested SDK was unchanged. No live AD operations ran.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

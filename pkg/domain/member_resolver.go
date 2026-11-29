@@ -457,7 +457,7 @@ func (d *Domain) searchMatchingDN(
 	}
 	if persist.Global() != nil {
 		// The cache owner reports write failures; hints remain best-effort.
-		_ = ldapcache.SaveProjectedEntry(client.ServerHost(), entry, req.Attributes)
+		_ = d.cfg.CacheWriter.SaveProjectedEntry(client.ServerHost(), entry, req.Attributes)
 	}
 
 	return entry, nil

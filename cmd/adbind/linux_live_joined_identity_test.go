@@ -3,6 +3,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 
 	"github.com/otuschhoff/adbind/pkg/config"
@@ -169,8 +172,7 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 				if !member || !membership || user.GetEqualFoldAttributeValue("sAMAccountName") == "" || group.GetEqualFoldAttributeValue("sAMAccountName") == "" {
 					t.Fatal("authorized fixtures must have actual direct member/memberOf links")
 				}
-				list := exec.CommandContext(t.Context(), controller, "spn", "list", "--config", f.path)
-				output, err := list.CombinedOutput()
+				output, err := liveJoinedSPNList(t.Context(), controller, f.path)
 				if err != nil {
 					t.Fatalf("shipped SPN selected-account command failed: %v\n%s", err, output)
 				}
@@ -191,6 +193,54 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 					mode, restart, protection, dc, identity.Principal, identity.ObjectSID, identity.ObjectGUID)
 			}
 		})
+	}
+}
+
+func liveJoinedSPNList(ctx context.Context, controller, configPath string) (_ []byte, err error) {
+	if !filepath.IsAbs(controller) || !filepath.IsAbs(configPath) {
+		return nil, errors.New("SPN list fixture requires absolute executable and configuration paths")
+	}
+	fd, err := unix.Open(controller, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("pin SPN list executable: %w", err)
+	}
+	executable := os.NewFile(uintptr(fd), controller)
+	defer func() {
+		if closeErr := executable.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close pinned SPN list executable: %w", closeErr))
+		}
+	}()
+	// Execute the opened inode rather than resolving the operator-supplied path again.
+	cmd := exec.CommandContext(ctx, "/proc/self/fd/3", "spn", "list", "--config")
+	cmd.ExtraFiles = []*os.File{executable}
+	cmd.Args[0] = controller
+	cmd.Args = append(cmd.Args, configPath)
+	cmd.WaitDelay = time.Second
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return output, fmt.Errorf("run SPN list: %w", err)
+	}
+	return output, nil
+}
+
+func TestLiveJoinedSPNListPinnedArguments(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "config with spaces.yaml")
+	out, err := liveJoinedSPNList(t.Context(), "/bin/echo", path)
+	if err != nil || string(out) != "spn list --config "+path+"\n" {
+		t.Fatalf("pinned fixture returned %q, %v", out, err)
+	}
+	if _, err := liveJoinedSPNList(t.Context(), "/bin/echo", "relative.yaml"); err == nil {
+		t.Fatal("accepted a relative config path")
+	}
+	if _, err := liveJoinedSPNList(t.Context(), "echo", path); err == nil {
+		t.Fatal("accepted a PATH-resolved executable")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if out, err := liveJoinedSPNList(ctx, "/bin/echo", path); len(out) != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled SPN list returned %q, %v", out, err)
 	}
 }
 
