@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/otuschhoff/adbind/ad/compat/keytab"
 )
 
@@ -130,11 +132,13 @@ func openOwnedInput(path string, permissions os.FileMode) (*os.File, error) {
 }
 
 func openRegularInput(path string) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	// Unlike controlled reads this API permits symlinks. Do not acquire a
+	// controlling terminal or block if an untrusted path resolves to a device.
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 	if err != nil {
-		return file, fmt.Errorf("open regular input: %w", err)
+		return nil, fmt.Errorf("open regular input: %w", &os.PathError{Op: "open", Path: path, Err: err})
 	}
-	return file, nil
+	return os.NewFile(uintptr(fd), path), nil
 }
 
 // OpenPrivateInput opens a single-link regular file owned by the effective

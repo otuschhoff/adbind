@@ -228,7 +228,7 @@ func TestSERVFAILFeedbackAndRecoveryAreNotNegativeCached(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeDNSFixture(t, service)
-	prior := getTopologyDNSProvider()
+	prior := snapshotTopology().provider
 	outcomes := make(chan error, 4)
 	SetTopologyDNSProvider(outcomeDNSProvider{outcomes})
 	defer SetTopologyDNSProvider(prior)
@@ -433,7 +433,7 @@ func TestResolverServiceCloseDrainsUDPAndTCP(t *testing.T) {
 	}
 }
 
-func startResolverTestService(t *testing.T, limits netutil.Limits, resolver Resolver) (*ResolverService, error) {
+func startResolverTestService(t *testing.T, limits netutil.Limits, resolver resolverLookups) (*ResolverService, error) {
 	t.Helper()
 	tcp, udp := nettest.ListenPair(t)
 	if tcp == nil || udp == nil {
@@ -587,10 +587,6 @@ func (s *stubResolver) LookupAddr(ctx context.Context, ipAddr string) ([]string,
 		return []string{"host.example.com."}, nil
 	}
 	return nil, &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
-}
-
-func (s *stubResolver) GetServerTierManager() ServerTierManager {
-	return NewServerTierManager(0)
 }
 
 func frameDNSFixture(t *testing.T, message []byte) []byte {

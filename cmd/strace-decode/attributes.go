@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -200,15 +201,12 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 	attrs["length"] = strconv.FormatUint(uint64(length), 10)
 	attrs["struct_version"] = strconv.FormatUint(uint64(structVersion), 10)
 
-	dataStart := 8
-	dataEnd := dataStart + 4000
-	if dataEnd > len(data) {
-		dataEnd = len(data)
-	}
+	const dataStart = 8
+	dataEnd := min(dataStart+4000, len(data))
 	payload := data[dataStart:dataEnd]
 	var extra []byte
-	if len(data) > dataStart+4000 {
-		extra = data[dataStart+4000:]
+	if dataEnd < len(data) {
+		extra = data[dataEnd:]
 	}
 	attrs["data_preview"] = formatBytesPreview(payload, 64)
 	if len(extra) > 0 {
@@ -216,6 +214,13 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 		attrs["extra_preview"] = formatBytesPreview(extra, 64)
 	}
 
+	addResponseRecordAttributes(attrs, effectiveCmd, payload, extra)
+	addResponseListAttributes(attrs, effectiveCmd, payload, extra)
+	addResponseLookupAttributes(attrs, cmd, effectiveCmd, payload, extra)
+	return attrs
+}
+
+func addResponseRecordAttributes(attrs map[string]string, effectiveCmd uint32, payload, extra []byte) {
 	switch effectiveCmd {
 	case protocol.WINBINDD_INFO:
 		if len(payload) >= 1+protocol.FSTRING_LEN {
@@ -229,112 +234,55 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 			attrs["name"] = formatString(name)
 		}
 	case protocol.WINBINDD_DOMAIN_INFO:
-		for key, value := range decodeDomainInfoAttributes(payload) {
-			attrs[key] = value
-		}
+		maps.Copy(attrs, decodeDomainInfoAttributes(payload))
 	case protocol.WINBINDD_GETDCNAME:
-		for key, value := range decodeGetDCNameAttributes(payload, extra) {
-			attrs[key] = value
-		}
-	case protocol.WINBINDD_GETPWENT:
-		for key, value := range decodeWinpasswdAttributes(payload) {
-			attrs[key] = value
-		}
-	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETPWSID:
-		for key, value := range decodeWinpasswdAttributes(payload) {
-			attrs[key] = value
-		}
+		maps.Copy(attrs, decodeGetDCNameAttributes(payload, extra))
+	case protocol.WINBINDD_GETPWENT, protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETPWSID:
+		maps.Copy(attrs, decodeWinpasswdAttributes(payload))
 	case protocol.WINBINDD_DSGETDCNAME:
-		for key, value := range decodeDsGetDCNameAttributes(payload) {
-			attrs[key] = value
-		}
-	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
-		if cmd == protocol.WINBINDD_PING {
-			if kind, xid, ok := parseSID2XIDExtra(extra); ok {
-				attrs["xid_type_abbrev"] = string(kind)
-				id := strconv.FormatUint(uint64(xid), 10)
-				attrs["xid"] = id
-				switch kind {
-				case 'U':
-					attrs["xid_type"] = "user"
-					attrs["uid"] = id
-				case 'G':
-					attrs["xid_type"] = "group"
-					attrs["gid"] = id
-				default:
-					attrs["xid_type"] = "unknown"
-				}
-				break
-			}
-		}
-		if len(payload) >= 4 {
-			ver := binary.LittleEndian.Uint32(payload[:4])
-			attrs["interface_version"] = strconv.FormatUint(uint64(ver), 10)
-		}
+		maps.Copy(attrs, decodeDsGetDCNameAttributes(payload))
 	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID:
-		for key, value := range decodeWingroupAttributes(payload, extra) {
-			attrs[key] = value
-		}
+		maps.Copy(attrs, decodeWingroupAttributes(payload, extra))
 	case protocol.WINBINDD_PAM_AUTH:
-		for key, value := range decodePamAuthResponseAttributes(payload, extra) {
-			attrs[key] = value
-		}
+		maps.Copy(attrs, decodePamAuthResponseAttributes(payload, extra))
 	case compatWinbinddPingDC:
-		for key, value := range decodePingDCAttributes(payload, extra) {
-			attrs[key] = value
+		maps.Copy(attrs, decodePingDCAttributes(payload, extra))
+	case protocol.WINBINDD_CHECK_MACHACC:
+		addMachineAccountAttributes(attrs, payload, extra)
+	}
+}
+
+func addMachineAccountAttributes(attrs map[string]string, payload, extra []byte) {
+	if len(payload) >= protocol.FSTRING_LEN {
+		if domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN]); domain != "" {
+			attrs["domain"] = formatString(domain)
 		}
+	}
+	entries := parseCheckMachAccExtra(extra)
+	if len(entries) > 0 {
+		attrs["machine_account_entries"] = strconv.Itoa(len(entries))
+		sample := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			sample = append(sample, entry.summary())
+		}
+		attrs["machine_account_sample"] = formatListSample(sample, 5)
+	}
+}
+
+func addResponseListAttributes(attrs map[string]string, effectiveCmd uint32, payload, extra []byte) {
+	switch effectiveCmd {
 	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS:
 		if len(extra) > 0 {
 			list := parseStringList(extra)
 			attrs["list_count"] = strconv.Itoa(len(list))
 			attrs["list_sample"] = formatListSample(list, 5)
 		}
-	case protocol.WINBINDD_CHECK_MACHACC:
-		if len(payload) >= protocol.FSTRING_LEN {
-			domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
-			if domain != "" {
-				attrs["domain"] = formatString(domain)
-			}
-		}
-		entries := parseCheckMachAccExtra(extra)
-		if len(entries) > 0 {
-			attrs["machine_account_entries"] = strconv.Itoa(len(entries))
-			sample := make([]string, 0, len(entries))
-			for _, entry := range entries {
-				sample = append(sample, entry.summary())
-			}
-			attrs["machine_account_sample"] = formatListSample(sample, 5)
-		}
 	case compatWinbinddXIDsToSIDs:
-		if len(extra) > 0 {
-			sids := parseStringList(extra)
-			attrs["sid_count"] = strconv.Itoa(len(sids))
-			attrs["sid_sample"] = formatListSample(sids, 5)
-		}
+		addSIDListAttributes(attrs, nil, extra, "")
 	case protocol.WINBINDD_GETUSERSIDS:
-		if len(payload) >= 4 {
-			attrs["sid_count_header"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
-		}
-		if len(extra) > 0 {
-			sids := parseStringList(extra)
-			attrs["sid_count"] = strconv.Itoa(len(sids))
-			attrs["sid_sample"] = formatListSample(sids, 5)
-			if len(sids) > 0 {
-				attrs["user_sid"] = formatString(sids[0])
-			}
-		}
+		addSIDListAttributes(attrs, payload, extra, "user_sid")
 	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
-		if len(payload) >= 4 {
-			attrs["sid_count_header"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
-		}
-		if len(extra) > 0 {
-			sids := parseStringList(extra)
-			attrs["sid_count"] = strconv.Itoa(len(sids))
-			attrs["sid_sample"] = formatListSample(sids, 5)
-			if len(sids) > 0 {
-				attrs["alias_sid"] = formatString(sids[0])
-			}
-		}
+		addSIDListAttributes(attrs, payload, extra, "alias_sid")
 	case protocol.WINBINDD_GETGROUPS:
 		addGIDPayloadAttributes(attrs, payload)
 		gids, err := parseGIDsFromExtra(extra)
@@ -350,6 +298,28 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 			attrs["TrustdomCnt"] = strconv.FormatUint(uint64(trustdomCnt), 10)
 		}
 		addTrustDomainAttributes(attrs, extra)
+	}
+}
+
+func addSIDListAttributes(attrs map[string]string, payload, extra []byte, firstKey string) {
+	if len(payload) >= 4 {
+		attrs["sid_count_header"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
+	}
+	if len(extra) == 0 {
+		return
+	}
+	sids := parseStringList(extra)
+	attrs["sid_count"] = strconv.Itoa(len(sids))
+	attrs["sid_sample"] = formatListSample(sids, 5)
+	if firstKey != "" && len(sids) > 0 {
+		attrs[firstKey] = formatString(sids[0])
+	}
+}
+
+func addResponseLookupAttributes(attrs map[string]string, cmd, effectiveCmd uint32, payload, extra []byte) {
+	switch effectiveCmd {
+	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
+		addInterfaceVersionAttributes(attrs, cmd, payload, extra)
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
 		if sid := protocol.ExtractString(payload); sid != "" {
 			attrs["sid"] = formatString(sid)
@@ -358,25 +328,50 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 			attrs["account_type"] = strconv.FormatUint(uint64(payload[256]), 10)
 		}
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
-		if len(payload) >= protocol.FSTRING_LEN {
-			domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
-			if domain != "" {
-				attrs["domain"] = formatString(domain)
-			}
-		}
-		if len(payload) >= protocol.FSTRING_LEN*2 {
-			name := protocol.ExtractString(payload[protocol.FSTRING_LEN : protocol.FSTRING_LEN*2])
-			if name != "" {
-				attrs["name"] = formatString(name)
-			}
-		}
-		if len(payload) >= protocol.FSTRING_LEN*2+4 {
-			accountType := binary.LittleEndian.Uint32(payload[protocol.FSTRING_LEN*2 : protocol.FSTRING_LEN*2+4])
-			attrs["account_type"] = strconv.FormatUint(uint64(accountType), 10)
+		addLookupSIDAttributes(attrs, payload)
+	}
+}
+
+func addLookupSIDAttributes(attrs map[string]string, payload []byte) {
+	const width = protocol.FSTRING_LEN
+	if len(payload) >= width {
+		if domain := protocol.ExtractString(payload[:width]); domain != "" {
+			attrs["domain"] = formatString(domain)
 		}
 	}
+	if len(payload) >= width*2 {
+		if name := protocol.ExtractString(payload[width : width*2]); name != "" {
+			attrs["name"] = formatString(name)
+		}
+	}
+	if len(payload) >= width*2+4 {
+		accountType := binary.LittleEndian.Uint32(payload[width*2 : width*2+4])
+		attrs["account_type"] = strconv.FormatUint(uint64(accountType), 10)
+	}
+}
 
-	return attrs
+func addInterfaceVersionAttributes(attrs map[string]string, cmd uint32, payload, extra []byte) {
+	if cmd == protocol.WINBINDD_PING {
+		if kind, xid, ok := parseSID2XIDExtra(extra); ok {
+			id := strconv.FormatUint(uint64(xid), 10)
+			attrs["xid_type_abbrev"] = string(kind)
+			attrs["xid"] = id
+			switch kind {
+			case 'U':
+				attrs["xid_type"] = "user"
+				attrs["uid"] = id
+			case 'G':
+				attrs["xid_type"] = "group"
+				attrs["gid"] = id
+			default:
+				attrs["xid_type"] = "unknown"
+			}
+			return
+		}
+	}
+	if len(payload) >= 4 {
+		attrs["interface_version"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
+	}
 }
 
 func decodeDomainInfoAttributes(payload []byte) map[string]string {

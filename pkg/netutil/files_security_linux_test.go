@@ -58,6 +58,9 @@ func TestControlledInputsRequireOwnedRealPaths(t *testing.T) {
 	if _, err := ReadTrustedFile(link, 1024); err == nil {
 		t.Fatal("symlink input accepted")
 	}
+	if body, err := ReadRegularFile(link, 1024); err != nil || string(body) != "bounded fixture" {
+		t.Fatal("regular input no longer follows a file symlink", err)
+	}
 	directoryLink := filepath.Join(dir.Name(), "directory-link")
 	if err := os.Symlink(dir.Name(), directoryLink); err != nil {
 		t.Fatal(err)

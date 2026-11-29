@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -343,49 +342,22 @@ func TestLegacySilentLoggerHasNoInventedHealthySink(t *testing.T) {
 }
 
 func TestLegacyStandardDescriptors(t *testing.T) {
-	if os.Getenv("ADBIND_P14_STDIO_TEST") != "1" {
-		executable, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		command := exec.CommandContext(ctx, executable, "-test.run=^TestLegacyStandardDescriptors$", "-test.count=1")
-		command.Env = append(os.Environ(), "ADBIND_P14_STDIO_TEST=1")
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("private descriptor subprocess failed: %v\n%s", err, output)
-		}
-		return
-	}
-	console, err := os.CreateTemp(t.TempDir(), "console")
+	dir := t.TempDir()
+	console, err := os.CreateTemp(dir, "console")
 	if err != nil {
 		t.Fatal(err)
 	}
-	emergency, err := os.CreateTemp(t.TempDir(), "emergency")
+	emergency, err := os.CreateTemp(dir, "emergency")
 	if err != nil {
 		t.Fatal(errors.Join(err, console.Close()))
 	}
-	stdout, stderr := os.Stdout, os.Stderr
-	defer func() { os.Stdout, os.Stderr = stdout, stderr }()
-	os.Stdout, os.Stderr = console, emergency
-	logger := &Logger{useStdout: true}
-	successErr := logger.writeLegacy("actual stdout", SevInfo)
-	closeConsoleErr := console.Close()
-	first := logger.writeLegacy("not delivered", SevError)
-	closeEmergencyErr := emergency.Close()
-	// Recovery re-arms emergency reporting, then both descriptors fail.
-	recovered, err := os.CreateTemp(t.TempDir(), "recovered")
+	recovered, err := os.CreateTemp(dir, "recovered")
 	if err != nil {
-		os.Stdout, os.Stderr = stdout, stderr
-		t.Fatal(err)
+		t.Fatal(errors.Join(err, console.Close(), emergency.Close()))
 	}
-	os.Stdout = recovered
-	recoveryErr := logger.writeLegacy("actual recovery", SevInfo)
-	closeRecoveredErr := recovered.Close()
-	both := logger.writeLegacy("not delivered either", SevError)
-	os.Stdout, os.Stderr = stdout, stderr
-	if successErr != nil || closeConsoleErr != nil || closeEmergencyErr != nil || recoveryErr != nil || closeRecoveredErr != nil {
-		t.Fatalf("private descriptor setup/recovery failed: %v", errors.Join(successErr, closeConsoleErr, closeEmergencyErr, recoveryErr, closeRecoveredErr))
+	logger, first, both, fixtureErr := exerciseLegacyStandardDescriptors(console, emergency, recovered)
+	if fixtureErr != nil {
+		t.Fatalf("private descriptor setup/recovery failed: %v", fixtureErr)
 	}
 	if !errors.Is(first, os.ErrClosed) || !errors.Is(both, os.ErrClosed) {
 		t.Fatalf("default descriptors bypassed observation: first=%v both=%v", first, both)
@@ -402,6 +374,25 @@ func TestLegacyStandardDescriptors(t *testing.T) {
 	if sink := legacySink(t, logger, "stderr"); sink.Failures != 1 || sink.Written != 1 || sink.State != "degraded" {
 		t.Fatalf("default stderr failure hidden: %+v", sink)
 	}
+}
+
+func exerciseLegacyStandardDescriptors(console, emergency, recovered *os.File) (*Logger, error, error, error) {
+	// Only the synchronous writes run with redirected globals. Keep the
+	// calling test serial and do not call the test runner until after restore.
+	stdout, stderr := os.Stdout, os.Stderr
+	defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+	os.Stdout, os.Stderr = console, emergency
+	logger := &Logger{useStdout: true}
+	successErr := logger.writeLegacy("actual stdout", SevInfo)
+	closeConsoleErr := console.Close()
+	first := logger.writeLegacy("not delivered", SevError)
+	closeEmergencyErr := emergency.Close()
+	// Recovery re-arms emergency reporting, then both descriptors fail.
+	os.Stdout = recovered
+	recoveryErr := logger.writeLegacy("actual recovery", SevInfo)
+	closeRecoveredErr := recovered.Close()
+	both := logger.writeLegacy("not delivered either", SevError)
+	return logger, first, both, errors.Join(successErr, closeConsoleErr, closeEmergencyErr, recoveryErr, closeRecoveredErr)
 }
 
 func TestLegacyEmergencyDoesNotPreemptPrimaryDestinations(t *testing.T) {

@@ -152,7 +152,7 @@ func seedTierManagerFromTopology(tm ServerTierManager) int {
 	if tm == nil {
 		return 0
 	}
-	provider := getTopologyDNSProvider()
+	provider := snapshotTopology().provider
 	if provider == nil {
 		return 0
 	}

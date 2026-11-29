@@ -198,10 +198,7 @@ func (r *reportOutput) printRequestBody(req *protocol.WinbinddRequest, commonIDs
 func (r *reportOutput) printRequestDerived(meta traceMetadata, req *protocol.WinbinddRequest, raw []byte) {
 	switch req.Cmd {
 	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
-		name := extractRequestTargetName(meta, req)
-		if name != "" {
-			r.printf("  derived: target_name=%s\n", formatString(name))
-		}
+		r.printDerivedString("target_name", extractRequestTargetName(meta, req))
 	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
 		uid := binary.LittleEndian.Uint32(req.Agent[40:44])
 		if uid == 0 {
@@ -212,44 +209,15 @@ func (r *reportOutput) printRequestDerived(meta traceMetadata, req *protocol.Win
 		if req.Cmd == protocol.WINBINDD_GETPWENT && !isCompatGetDCNameRequest(meta, req) {
 			break
 		}
-		domain := extractGetDCNameTargetDomain(req)
-		if domain != "" {
-			r.printf("  derived: target_domain=%s\n", formatString(domain))
-		}
+		r.printDerivedString("target_domain", extractGetDCNameTargetDomain(req))
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName, protocol.WINBINDD_PAM_AUTH:
-		if isCompatCmd13PamAuthRequest(meta, req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
-			if user := extractCompatCmd13AuthUsername(req); user != "" {
-				r.printf("  derived: auth_username=%s\n", formatString(user))
-			}
-			if pass := extractCompatCmd13AuthPassword(req, raw); pass != "" {
-				r.printf("  derived: auth_password=%s\n", formatString(maskAuthPassword(pass)))
-			}
-			break
-		}
-		_, name := extractLookupNameComponents(meta, req)
-		if name == "" {
-			name = extractRequestTargetName(meta, req)
-		}
-		if name == "" {
-			name = protocol.ExtractString(req.Data[:])
-		}
-		if name != "" {
-			r.printf("  derived: lookup_name=%s\n", formatString(name))
-		}
+		r.printLookupOrAuthRequest(meta, req, raw)
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
-		sid := protocol.ExtractString(req.Data[:])
-		if sid != "" {
-			r.printf("  derived: lookup_sid=%s\n", formatString(sid))
-		}
+		r.printDerivedString("lookup_sid", protocol.ExtractString(req.Data[:]))
 	case protocol.WINBINDD_GETPWSID, compatWinbinddGetPwSid:
-		if sid := extractGetPwSidTargetSID(req); sid != "" {
-			r.printf("  derived: target_sid=%s\n", formatString(sid))
-		}
+		r.printDerivedString("target_sid", extractGetPwSidTargetSID(req))
 	case protocol.WINBINDD_CHECK_MACHACC:
-		domainSID := extractCheckMachAccDomainSID(req)
-		if domainSID != "" {
-			r.printf("  derived: request_domain_sid=%s\n", formatString(domainSID))
-		}
+		r.printDerivedString("request_domain_sid", extractCheckMachAccDomainSID(req))
 		if rid, ok := extractCheckMachAccRID(req, raw); ok {
 			r.printf("  derived: target_rid=%d\n", rid)
 		}
@@ -258,30 +226,60 @@ func (r *reportOutput) printRequestDerived(meta traceMetadata, req *protocol.Win
 			r.printf("  derived: lookup_sid=%s\n", formatString(sid))
 		}
 	case protocol.WINBINDD_GETUSERSIDS, compatWinbinddGetUserSIDs, compatWinbinddGetUserDomGroups, compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
-		if sid := extractGetUserSIDsSID(req, raw); sid != "" {
-			r.printf("  derived: target_sid=%s\n", formatString(sid))
-		}
+		r.printDerivedString("target_sid", extractGetUserSIDsSID(req, raw))
 	case compatWinbinddXIDsToSIDs:
-		if int(req.Length) <= 0 || len(raw) <= int(req.Length) {
-			return
+		r.printRequestXIDs(req, raw)
+	}
+}
+
+func (r *reportOutput) printDerivedString(field, value string) {
+	if value != "" {
+		r.printf("  derived: %s=%s\n", field, formatString(value))
+	}
+}
+
+func (r *reportOutput) printLookupOrAuthRequest(meta traceMetadata, req *protocol.WinbinddRequest, raw []byte) {
+	if isCompatCmd13PamAuthRequest(meta, req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
+		r.printDerivedString("auth_username", extractCompatCmd13AuthUsername(req))
+		if pass := extractCompatCmd13AuthPassword(req, raw); pass != "" {
+			r.printf("  derived: auth_password=%s\n", formatString(maskAuthPassword(pass)))
 		}
-		xids := parseXIDList(raw[int(req.Length):])
-		if len(xids) == 0 {
-			return
-		}
-		r.printf("  derived: xids_count=%d sample=%s\n", len(xids), formatListSample(xids, 5))
-		if len(xids) == 1 {
-			if kind, id, ok := parseXIDToken(xids[0]); ok {
-				switch kind {
-				case 'G':
-					r.printf("  derived: target_gid=%d\n", id)
-				case 'U':
-					r.printf("  derived: target_uid=%d\n", id)
-				case 'B':
-					r.printf("  derived: target_uid_gid=%d\n", id)
-				}
-			}
-		}
+		return
+	}
+	_, name := extractLookupNameComponents(meta, req)
+	if name == "" {
+		name = extractRequestTargetName(meta, req)
+	}
+	if name == "" {
+		name = protocol.ExtractString(req.Data[:])
+	}
+	r.printDerivedString("lookup_name", name)
+}
+
+func (r *reportOutput) printRequestXIDs(req *protocol.WinbinddRequest, raw []byte) {
+	length := int(req.Length)
+	if length <= 0 || len(raw) <= length {
+		return
+	}
+	xids := parseXIDList(raw[length:])
+	if len(xids) == 0 {
+		return
+	}
+	r.printf("  derived: xids_count=%d sample=%s\n", len(xids), formatListSample(xids, 5))
+	if len(xids) != 1 {
+		return
+	}
+	kind, id, ok := parseXIDToken(xids[0])
+	if !ok {
+		return
+	}
+	switch kind {
+	case 'G':
+		r.printf("  derived: target_gid=%d\n", id)
+	case 'U':
+		r.printf("  derived: target_uid=%d\n", id)
+	case 'B':
+		r.printf("  derived: target_uid_gid=%d\n", id)
 	}
 }
 

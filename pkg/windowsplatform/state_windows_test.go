@@ -2,6 +2,7 @@ package windowsplatform_test
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
@@ -139,8 +140,20 @@ func TestLocalPathsRejectDevicesStreamsReparseAndNonregularInputs(t *testing.T) 
 	if err := os.Mkdir(target, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
-		t.Fatalf("create native junction: %v: %s", err, output)
+	if err := createFixtureJunction(link, target); err != nil {
+		t.Fatalf("create native junction: %v", err)
+	}
+	const marker = "junction target"
+	if err := os.WriteFile(filepath.Join(target, "marker"), []byte(marker), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	junction, err := os.OpenRoot(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, readErr := junction.ReadFile("marker")
+	if err := errors.Join(readErr, junction.Close()); err != nil || string(data) != marker {
+		t.Fatalf("fixture junction does not resolve to its target: %v", err)
 	}
 	if err := windowsplatform.ValidateLocalPath(filepath.Join(link, "state")); err == nil {
 		t.Fatal("ancestor junction accepted")
@@ -151,4 +164,70 @@ func TestLocalPathsRejectDevicesStreamsReparseAndNonregularInputs(t *testing.T) 
 	if file, err := windowsplatform.OpenRegularFile(link); file != nil || err == nil {
 		t.Fatal("junction accepted as regular input")
 	}
+}
+
+func createFixtureJunction(link, target string) (err error) {
+	substitute, err := windows.UTF16FromString(`\??\` + target)
+	if err != nil {
+		return err
+	}
+	printName, err := windows.UTF16FromString(target)
+	if err != nil {
+		return err
+	}
+	// The mount-point payload starts with four uint16 fields: byte offset and
+	// length for each path. The path lengths exclude their trailing NULs.
+	const headerSize, mountPointHeaderSize = 8, 8
+	substituteUnits, printUnits := len(substitute), len(printName)
+	const maxPathUnits = (windows.MAXIMUM_REPARSE_DATA_BUFFER_SIZE - headerSize - mountPointHeaderSize) / 2
+	if substituteUnits < 1 || substituteUnits > maxPathUnits || printUnits < 1 || printUnits > maxPathUnits {
+		return errors.New("fixture junction path exceeds Windows reparse buffer limit")
+	}
+	if substituteUnits+printUnits > maxPathUnits {
+		return errors.New("fixture junction paths exceed Windows reparse buffer limit")
+	}
+	substituteSize, printSize := 2*uint16(substituteUnits), 2*uint16(printUnits)
+	payloadSize := mountPointHeaderSize + substituteSize + printSize
+	wire := make([]byte, headerSize+mountPointHeaderSize, headerSize+payloadSize)
+	binary.LittleEndian.PutUint32(wire[0:4], windows.IO_REPARSE_TAG_MOUNT_POINT)
+	binary.LittleEndian.PutUint16(wire[4:6], payloadSize)
+	binary.LittleEndian.PutUint16(wire[10:12], substituteSize-2)
+	binary.LittleEndian.PutUint16(wire[12:14], substituteSize)
+	binary.LittleEndian.PutUint16(wire[14:16], printSize-2)
+	for _, units := range [][]uint16{substitute, printName} {
+		for _, unit := range units {
+			wire = binary.LittleEndian.AppendUint16(wire, unit)
+		}
+	}
+	if mkdirErr := os.Mkdir(link, 0o700); mkdirErr != nil {
+		return mkdirErr
+	}
+	path, err := windows.UTF16PtrFromString(link)
+	if err != nil {
+		return err
+	}
+	directory, err := windows.CreateFile(
+		path,
+		windows.GENERIC_WRITE,
+		0,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT,
+		0,
+	)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, windows.CloseHandle(directory)) }()
+	var used uint32
+	return windows.DeviceIoControl(
+		directory,
+		windows.FSCTL_SET_REPARSE_POINT,
+		&wire[0],
+		uint32(headerSize+payloadSize),
+		nil,
+		0,
+		&used,
+		nil,
+	)
 }

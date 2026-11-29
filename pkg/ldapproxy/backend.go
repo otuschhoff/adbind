@@ -124,7 +124,10 @@ func NewBackendWithCachePolicy(d *domain.Domain, policy ldapcache.Policy) (*Back
 				return session, nil
 			}})
 		}
-		return result, excluded, err
+		if err != nil {
+			return result, excluded, fmt.Errorf("select protected LDAP bind candidates: %w", err)
+		}
+		return result, excluded, nil
 	}
 	if err := backend.configureCache(policy, nil); err != nil {
 		return nil, err

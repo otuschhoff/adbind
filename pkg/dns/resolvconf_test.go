@@ -83,7 +83,7 @@ func (resolverConfigTopology) Domains() []string          { return []string{"exa
 func (resolverConfigTopology) DNSServers(string) []string { return []string{"192.0.2.53"} }
 
 func TestResolverConfigFallbackSelection(t *testing.T) {
-	saved := getTopologyDNSProvider()
+	saved := snapshotTopology().provider
 	t.Cleanup(func() { SetTopologyDNSProvider(saved) })
 	for _, test := range []struct {
 		name, body, fallback string
