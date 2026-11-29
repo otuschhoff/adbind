@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -268,7 +269,7 @@ func (c *Config) validateProfileCredentialPolicy(profile string) error {
 	}
 	backend, err := credentialbackend.Parse(kerberos.CredentialBackend)
 	if err != nil {
-		return err
+		return fmt.Errorf("validate profile credential policy: %w", err)
 	}
 	if backend != credentialbackend.SSPI {
 		return nil
@@ -353,13 +354,6 @@ func (s ProxySettings) CheckRiskAcknowledgments(authRace, passwordCache bool) er
 	return nil
 }
 
-func valueOr[T any](value *T, fallback T) T {
-	if value != nil {
-		return *value
-	}
-	return fallback
-}
-
 func defaultString(value, fallback string) string {
 	if value == "" {
 		return fallback
@@ -371,7 +365,7 @@ func defaultString(value, fallback string) string {
 // runtime availability is checked separately by RequireSupportedRuntime.
 func (c *Config) EffectiveWindowsSettings() (WindowsSettings, error) {
 	if c == nil || c.Profile() != WindowsProxyProfile {
-		return WindowsSettings{}, fmt.Errorf("Windows settings require runtime.profile: windows_proxy")
+		return WindowsSettings{}, fmt.Errorf("runtime.profile must be windows_proxy for Windows settings")
 	}
 	return c.EffectiveProxySettings()
 }
@@ -446,17 +440,24 @@ func (c *Config) resolveLDAPProxy(domain string) (EffectiveLDAPProxy, error) {
 	}
 	auth, cache := proxy.Auth, proxy.Auth.PasswordCache
 	settings := EffectiveLDAPProxy{
-		CacheEnabled: valueOr(proxy.CacheEnabled, true), NegativeTTL: valueOr(proxy.NegativeTTL, 5*time.Second),
-		SearchBases: slices.Clone(proxy.SearchBases), AllowedAttributes: slices.Clone(proxy.AllowedAttributes),
+		CacheEnabled: *cmp.Or(proxy.CacheEnabled, new(true)),
+		NegativeTTL:  *cmp.Or(proxy.NegativeTTL, new(5*time.Second)),
+		SearchBases:  slices.Clone(proxy.SearchBases), AllowedAttributes: slices.Clone(proxy.AllowedAttributes),
 		Protection: protection,
 		Auth: EffectiveAuth{
-			Mode: defaultString(auth.Mode, "single_dc"), Deadline: valueOr(auth.Deadline, 10*time.Second),
-			MaxDCs: valueOr(auth.MaxDCs, 3), MaxConcurrent: valueOr(auth.MaxConcurrent, 64),
-			CallerRatePerSecond: valueOr(auth.CallerRatePerSecond, 10), AccountRatePerSecond: valueOr(auth.AccountRatePerSecond, 1),
+			Mode:                 defaultString(auth.Mode, "single_dc"),
+			Deadline:             *cmp.Or(auth.Deadline, new(10*time.Second)),
+			MaxDCs:               *cmp.Or(auth.MaxDCs, new(3)),
+			MaxConcurrent:        *cmp.Or(auth.MaxConcurrent, new(64)),
+			CallerRatePerSecond:  *cmp.Or(auth.CallerRatePerSecond, new(10)),
+			AccountRatePerSecond: *cmp.Or(auth.AccountRatePerSecond, new(1)),
 			PasswordCache: EffectivePasswordCache{
-				Enabled: valueOr(cache.Enabled, false), FreshTTL: valueOr(cache.FreshTTL, 60*time.Second),
-				AbsoluteTTL: valueOr(cache.AbsoluteTTL, time.Hour), VerifierTTL: valueOr(cache.VerifierTTL, 8*time.Hour),
-				MaxEntries: valueOr(cache.MaxEntries, 1000), MaxBytes: valueOr(cache.MaxBytes, int64(4<<20)),
+				Enabled:     *cmp.Or(cache.Enabled, new(false)),
+				FreshTTL:    *cmp.Or(cache.FreshTTL, new(60*time.Second)),
+				AbsoluteTTL: *cmp.Or(cache.AbsoluteTTL, new(time.Hour)),
+				VerifierTTL: *cmp.Or(cache.VerifierTTL, new(8*time.Hour)),
+				MaxEntries:  *cmp.Or(cache.MaxEntries, new(1000)),
+				MaxBytes:    *cmp.Or(cache.MaxBytes, new(int64(4<<20))),
 			},
 		},
 	}
@@ -502,7 +503,7 @@ func (c *Config) resolveProxyIdentity(settings *ProxySettings) error {
 	principal := c.Kerberos.Principal
 	if principal != "" {
 		if _, principalErr := keytabutil.ParsePrincipal(principal, strings.ToUpper(settings.Domain)); principalErr != nil {
-			return principalErr
+			return fmt.Errorf("kerberos.principal: %w", principalErr)
 		}
 	}
 	settings.KeytabPath = c.Kerberos.Keytab
@@ -552,7 +553,9 @@ func effectiveListenerWithDefault(name string, port int, raw *ListenerConfig, en
 		}
 	}
 	result := EffectiveListener{
-		Enabled: valueOr(cfg.Enabled, enabled), Address: defaultString(cfg.Address, "127.0.0.1"), Port: valueOr(cfg.Port, port),
+		Enabled:    *cmp.Or(cfg.Enabled, &enabled),
+		Address:    defaultString(cfg.Address, "127.0.0.1"),
+		Port:       *cmp.Or(cfg.Port, &port),
 		Transports: transports, AllowedClients: slices.Clone(cfg.AllowedClients),
 		TLSCertificate: cfg.TLSCertificate, TLSPrivateKey: cfg.TLSPrivateKey,
 	}
@@ -575,7 +578,7 @@ func effectiveListenerWithDefault(name string, port int, raw *ListenerConfig, en
 		return result, fmt.Errorf("non-loopback listeners.%s requires allowed_clients", name)
 	}
 	if name == "ldap" {
-		result.TrustedLocal = valueOr(cfg.TrustedLocal, ip.IsLoopback())
+		result.TrustedLocal = *cmp.Or(cfg.TrustedLocal, new(ip.IsLoopback()))
 		return result, validateLDAPListenerTrust(&result, ip.IsLoopback())
 	}
 	if cfg.TrustedLocal != nil || cfg.TLSCertificate != "" || cfg.TLSPrivateKey != "" {
@@ -733,12 +736,17 @@ func effectiveProxyLogging(raw *LoggingConfig, domain, profile string) (Effectiv
 	syslog, file := cfg.Syslog, cfg.File
 	result := EffectiveLogging{
 		NativeLocalEnabled: profile == LinuxWinbindProfile,
-		EventLogEnabled:    valueOr(cfg.EventLog.Enabled, profile == WindowsProxyProfile), SyslogEnabled: valueOr(syslog.Enabled, false),
-		SyslogTransport: defaultString(syslog.Transport, "tcp"), SyslogAddress: syslog.Address,
+		EventLogEnabled:    *cmp.Or(cfg.EventLog.Enabled, new(profile == WindowsProxyProfile)),
+		SyslogEnabled:      *cmp.Or(syslog.Enabled, new(false)),
+		SyslogTransport:    defaultString(syslog.Transport, "tcp"), SyslogAddress: syslog.Address,
 		SyslogCAFile: syslog.TLSCAFile, SyslogCertFile: syslog.TLSCertificate, SyslogKeyFile: syslog.TLSPrivateKey,
-		FileEnabled: valueOr(file.Enabled, false), FilePath: file.Path,
-		MaxSizeMiB: valueOr(file.MaxSizeMiB, 10), MaxRetainedFiles: valueOr(file.MaxRetainedFiles, 7), Compress: valueOr(file.Compress, true),
-		MaxQueueEvents: valueOr(cfg.MaxQueueEvents, 1024), MaxQueueBytes: valueOr(cfg.MaxQueueBytes, int64(4<<20)),
+		FileEnabled:      *cmp.Or(file.Enabled, new(false)),
+		FilePath:         file.Path,
+		MaxSizeMiB:       *cmp.Or(file.MaxSizeMiB, new(10)),
+		MaxRetainedFiles: *cmp.Or(file.MaxRetainedFiles, new(7)),
+		Compress:         *cmp.Or(file.Compress, new(true)),
+		MaxQueueEvents:   *cmp.Or(cfg.MaxQueueEvents, new(1024)),
+		MaxQueueBytes:    *cmp.Or(cfg.MaxQueueBytes, new(int64(4<<20))),
 	}
 	if result.SyslogTransport != "tcp" && result.SyslogTransport != "tls" {
 		return result, fmt.Errorf("logging.syslog.transport must be tcp or tls")

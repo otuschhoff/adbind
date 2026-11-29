@@ -12,67 +12,67 @@ import (
 // Winbindd command codes define the operations supported by the protocol.
 // These constants match the Samba winbindd protocol specification.
 const (
-	// WINBINDD_NULL is a no-op request used to verify connectivity
-	WINBINDD_NULL = 0
+	// WinbindCmdNull is a no-op request used to verify connectivity
+	WinbindCmdNull = 0
 
 	// Supported protocol versions (constants, not command codes):
 	// Version 31: legacy compatibility mode
 	// Version 32: compatibility mode
 	// Version 33: current default mode
 
-	// WINBINDD_GETPWNAM retrieves user information by username
-	WINBINDD_GETPWNAM = 1
-	// WINBINDD_GETPWUID retrieves user information by UID
-	WINBINDD_GETPWUID = 2
-	// WINBINDD_GETGRNAM retrieves group information by group name
-	WINBINDD_GETGRNAM = 4
-	// WINBINDD_GETGRGID retrieves group information by GID
-	WINBINDD_GETGRGID = 5
-	// WINBINDD_GETGROUPS retrieves list of group IDs for a user
-	WINBINDD_GETGROUPS = 6
-	WINBINDD_SETGRENT  = 7
-	// WINBINDD_PAM_AUTH performs PAM authentication
-	WINBINDD_PAM_AUTH    = 8
-	WINBINDD_GETUSERSIDS = 10
-	WINBINDD_LOOKUPSID   = 12
-	WINBINDD_LOOKUPNAME  = 13
-	WINBINDD_SID_TO_UID  = 14
-	WINBINDD_SID_TO_GID  = 15
-	WINBINDD_UID_TO_SID  = 16
-	WINBINDD_GID_TO_SID  = 17
-	// WINBINDD_LIST_USERS returns a list of all users
-	WINBINDD_LIST_USERS = 18
-	// WINBINDD_LIST_GROUPS returns a list of all groups
-	WINBINDD_LIST_GROUPS   = 19
-	WINBINDD_LIST_TRUSTDOM = 20
-	WINBINDD_ALLOCATE_UID  = 43
-	WINBINDD_ALLOCATE_GID  = 43
-	WINBINDD_CHECK_MACHACC = 23
-	// WINBINDD_PING is a health check command
-	WINBINDD_PING = 25
-	// WINBINDD_XIDS_TO_SIDS converts Unix UID/GID tokens to SID strings.
-	WINBINDD_XIDS_TO_SIDS = 26
-	// WINBINDD_INFO returns server information
-	WINBINDD_INFO = 33
-	// WINBINDD_INTERFACE_VERSION_OP returns the protocol version
-	WINBINDD_INTERFACE_VERSION_OP = 27
-	// WINBINDD_DOMAIN_NAME returns the domain name
-	WINBINDD_DOMAIN_NAME = 34
-	// WINBINDD_DOMAIN_INFO returns comprehensive domain information
-	WINBINDD_DOMAIN_INFO = 35
-	// WINBINDD_GETDCNAME returns a domain controller's name and address for a domain
-	WINBINDD_GETDCNAME = 38
-	// WINBINDD_DSGETDCNAME performs full DC lookup with site awareness and extended info
-	WINBINDD_DSGETDCNAME = 37
-	// WINBINDD_NETBIOS_NAME returns the NetBIOS name
-	WINBINDD_NETBIOS_NAME = 42
-	WINBINDD_GETGRENT     = 31
-	// WINBINDD_INTERFACE_VERSION_QUERY = 32 is another way to query interface version (used by wbinfo -p)
-	WINBINDD_INTERFACE_VERSION_QUERY = 32
-	WINBINDD_GETPWENT                = 36
-	WINBINDD_GETPWSID                = 49
-	// NUM_CMDS is the total number of supported commands
-	NUM_CMDS = 50
+	// WinbindCmdGetUserByName retrieves user information by username
+	WinbindCmdGetUserByName = 1
+	// WinbindCmdGetUserByUID retrieves user information by UID
+	WinbindCmdGetUserByUID = 2
+	// WinbindCmdGetGroupByName retrieves group information by group name
+	WinbindCmdGetGroupByName = 4
+	// WinbindCmdGetGroupByGID retrieves group information by GID
+	WinbindCmdGetGroupByGID = 5
+	// WinbindCmdGetGroups retrieves list of group IDs for a user
+	WinbindCmdGetGroups       = 6
+	WinbindCmdSetGroupEntries = 7
+	// WinbindCmdPAMAuth performs PAM authentication
+	WinbindCmdPAMAuth     = 8
+	WinbindCmdGetUserSIDs = 10
+	WinbindCmdLookupSID   = 12
+	WinbindCmdLookupName  = 13
+	WinbindCmdSIDToUID    = 14
+	WinbindCmdSIDToGID    = 15
+	WinbindCmdUIDToSID    = 16
+	WinbindCmdGIDToSID    = 17
+	// WinbindCmdListUsers returns a list of all users
+	WinbindCmdListUsers = 18
+	// WinbindCmdListGroups returns a list of all groups
+	WinbindCmdListGroups          = 19
+	WinbindCmdListTrustedDomains  = 20
+	WinbindCmdAllocateUID         = 43
+	WinbindCmdAllocateGID         = 43
+	WinbindCmdCheckMachineAccount = 23
+	// WinbindCmdPing is a health check command
+	WinbindCmdPing = 25
+	// WinbindCmdUnixIDsToSIDs converts Unix UID/GID tokens to SID strings.
+	WinbindCmdUnixIDsToSIDs = 26
+	// WinbindCmdInfo returns server information
+	WinbindCmdInfo = 33
+	// WinbindCmdInterfaceVersion returns the protocol version
+	WinbindCmdInterfaceVersion = 27
+	// WinbindCmdDomainName returns the domain name
+	WinbindCmdDomainName = 34
+	// WinbindCmdDomainInfo returns comprehensive domain information
+	WinbindCmdDomainInfo = 35
+	// WinbindCmdGetDCName returns a domain controller's name and address for a domain
+	WinbindCmdGetDCName = 38
+	// WinbindCmdDSGetDCName performs full DC lookup with site awareness and extended info
+	WinbindCmdDSGetDCName = 37
+	// WinbindCmdNetBIOSName returns the NetBIOS name
+	WinbindCmdNetBIOSName   = 42
+	WinbindCmdGetGroupEntry = 31
+	// WinbindCmdInterfaceVersionQuery = 32 is another way to query interface version (used by wbinfo -p)
+	WinbindCmdInterfaceVersionQuery = 32
+	WinbindCmdGetUserEntry          = 36
+	WinbindCmdGetUserBySID          = 49
+	// WinbindCmdCount is the total number of supported commands
+	WinbindCmdCount = 50
 )
 
 // Proto31CommandName returns the Samba 4.16.10 (interface version 31)
@@ -86,35 +86,35 @@ func Proto31CommandName(cmd uint32) string {
 
 // Response flags control various aspects of the response behavior
 const (
-	WBFLAG_PAM_INFO3_NDR        = 0x0001
-	WBFLAG_PAM_INFO3_TEXT       = 0x0002
-	WBFLAG_PAM_USER_SESSION_KEY = 0x0004
-	WBFLAG_PAM_LMKEY            = 0x0008
-	WBFLAG_PAM_CONTACT_TRUSTDOM = 0x0010
-	WBFLAG_QUERY_ONLY           = 0x0020
-	WBFLAG_PAM_UNIX_NAME        = 0x0080
-	WBFLAG_BIG_NTLMSSP_CHALL    = 0x0100
-	WBFLAG_PAM_AUTH_PAC         = 0x2000
-	WBFLAG_FROM_NSS             = 0x0800
+	WinbindFlagPAMInfo3NDR             = 0x0001
+	WinbindFlagPAMInfo3Text            = 0x0002
+	WinbindFlagPAMUserSessionKey       = 0x0004
+	WinbindFlagPAMLMKey                = 0x0008
+	WinbindFlagPAMContactTrustedDomain = 0x0010
+	WinbindFlagQueryOnly               = 0x0020
+	WinbindFlagPAMUnixName             = 0x0080
+	WinbindFlagBigNTLMSSPChallenge     = 0x0100
+	WinbindFlagPAMAuthPAC              = 0x2000
+	WinbindFlagFromNSS                 = 0x0800
 )
 
 // Result codes indicate the success or failure of a winbindd request.
 // These values match enum winbindd_result in winbind_struct_protocol.h.
 const (
-	// WINBINDD_ERROR indicates failed operation
-	WINBINDD_ERROR = 0
-	// WINBINDD_PENDING indicates a pending operation
-	WINBINDD_PENDING = 1
-	// WINBINDD_OK indicates successful operation
-	WINBINDD_OK = 2
+	// WinbindResultError indicates failed operation
+	WinbindResultError = 0
+	// WinbindResultPending indicates a pending operation
+	WinbindResultPending = 1
+	// WinbindResultOK indicates successful operation
+	WinbindResultOK = 2
 )
 
 // Protocol constants define fixed sizes and limits
 const (
-	// FSTRING_LEN is the fixed length for strings in the protocol
-	FSTRING_LEN = 256
-	// WINBINDD_MAX_EXTRA_DATA is the maximum size of extra data (1MB)
-	WINBINDD_MAX_EXTRA_DATA = 1048576
+	// WinbindFixedStringLen is the fixed length for strings in the protocol
+	WinbindFixedStringLen = 256
+	// WinbindMaxExtraData is the maximum size of extra data (1MB)
+	WinbindMaxExtraData = 1048576
 )
 
 // Protocol version constants (not command codes)
@@ -214,9 +214,9 @@ type Wingroup struct {
 // WinbinddDomainInfo represents winbindd domain information returned for WINBINDD_DOMAIN_INFO.
 // The flags are encoded as three bytes following the string fields.
 type WinbinddDomainInfo struct {
-	Name            [FSTRING_LEN]byte
-	AltName         [FSTRING_LEN]byte
-	SID             [FSTRING_LEN]byte
+	Name            [WinbindFixedStringLen]byte
+	AltName         [WinbindFixedStringLen]byte
+	SID             [WinbindFixedStringLen]byte
 	NativeMode      uint8
 	ActiveDirectory uint8
 	Primary         uint8
@@ -233,7 +233,7 @@ type WinbinddDCInfo struct {
 // ParseRequest reads and parses a winbindd request from raw bytes.
 // It returns an error if the data is too short or malformed.
 func ParseRequest(data []byte) (*WinbinddRequest, error) {
-	if len(data) < 1824 || len(data) > WINBINDD_MAX_EXTRA_DATA {
+	if len(data) < 1824 || len(data) > WinbindMaxExtraData {
 		return nil, fmt.Errorf("invalid fixed request frame size")
 	}
 
@@ -267,7 +267,7 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 	}
 
 	// Read extra data if present
-	if req.ExtraLen > WINBINDD_MAX_EXTRA_DATA || int64(req.ExtraLen) > int64(len(data)-extraStart) {
+	if req.ExtraLen > WinbindMaxExtraData || int64(req.ExtraLen) > int64(len(data)-extraStart) {
 		return nil, fmt.Errorf("declared request extra data is unavailable")
 	}
 	if req.ExtraLen > 0 {
@@ -285,9 +285,9 @@ func decodeCommandOverlayFields(req *WinbinddRequest) {
 	}
 
 	switch req.Cmd {
-	case WINBINDD_GETPWUID:
+	case WinbindCmdGetUserByUID:
 		req.UID = decodeRequestedID(req, req.UID)
-	case WINBINDD_GETGRGID:
+	case WinbindCmdGetGroupByGID:
 		req.GID = decodeRequestedID(req, req.GID)
 	}
 }
@@ -337,7 +337,7 @@ func (r *WinbinddResponse) Serialize() ([]byte, error) {
 	// Native Samba responses use an 8-byte length/result header in versions 31-33.
 	dataSize := len(r.Data)
 	extraLen := len(r.ExtraData)
-	if extraLen > WINBINDD_MAX_EXTRA_DATA {
+	if extraLen > WinbindMaxExtraData {
 		return nil, fmt.Errorf("response extra data exceeds limit")
 	}
 

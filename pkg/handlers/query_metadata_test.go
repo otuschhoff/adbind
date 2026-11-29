@@ -21,7 +21,7 @@ func TestProductionMetadataCannotPublishStaleSummaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, call := range []func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error){h.handleDomainName, h.handleDomainInfo} {
-		if response, err := call(&protocol.WinbinddRequest{}); err != nil || response.Result != protocol.WINBINDD_OK {
+		if response, err := call(&protocol.WinbinddRequest{}); err != nil || response.Result != protocol.WinbindResultOK {
 			t.Fatalf("warm metadata: result=%d err=%v", response.Result, err)
 		}
 	}
@@ -29,7 +29,7 @@ func TestProductionMetadataCannotPublishStaleSummaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, call := range []func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error){h.handleDomainName, h.handleDomainInfo} {
-		if response, err := call(&protocol.WinbinddRequest{}); response.Result != protocol.WINBINDD_ERROR || !errors.Is(err, persist.ErrCorrupt) {
+		if response, err := call(&protocol.WinbinddRequest{}); response.Result != protocol.WinbindResultError || !errors.Is(err, persist.ErrCorrupt) {
 			t.Fatalf("metadata fallback hid corruption: result=%d err=%v", response.Result, err)
 		}
 	}
@@ -71,7 +71,7 @@ func TestProductionInventoriesKeepNamesAndPOSIXRecordsSeparate(t *testing.T) {
 func TestProductionXIDBatchesRejectMalformedAndAmbiguousInputs(t *testing.T) {
 	h := productionQueryHandler(t)
 	for _, payload := range []string{"U1001\nbad\n\x00", "U0\n\x00", "U4294967295\n\x00"} {
-		if response, err := h.handleXIDsToSIDs(&protocol.WinbinddRequest{ExtraData: []byte(payload)}); response.Result != protocol.WINBINDD_ERROR || len(response.ExtraData) != 0 || identityquery.CodeOf(err) != identityquery.InvalidRequest {
+		if response, err := h.handleXIDsToSIDs(&protocol.WinbinddRequest{ExtraData: []byte(payload)}); response.Result != protocol.WinbindResultError || len(response.ExtraData) != 0 || identityquery.CodeOf(err) != identityquery.InvalidRequest {
 			t.Fatalf("invalid XID batch accepted: result=%d bytes=%d err=%v", response.Result, len(response.ExtraData), err)
 		}
 	}
@@ -81,7 +81,7 @@ func TestProductionXIDBatchesRejectMalformedAndAmbiguousInputs(t *testing.T) {
 	if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
-	if response, err := h.handleXIDsToSIDs(&protocol.WinbinddRequest{ExtraData: []byte("B1001\n\x00")}); response.Result != protocol.WINBINDD_ERROR || len(response.ExtraData) != 0 || identityquery.CodeOf(err) != identityquery.Ambiguous {
+	if response, err := h.handleXIDsToSIDs(&protocol.WinbinddRequest{ExtraData: []byte("B1001\n\x00")}); response.Result != protocol.WinbindResultError || len(response.ExtraData) != 0 || identityquery.CodeOf(err) != identityquery.Ambiguous {
 		t.Fatalf("unknown-kind ID chose a namespace or changed batch cardinality: result=%d err=%v", response.Result, err)
 	}
 }

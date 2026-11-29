@@ -10,16 +10,16 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-// memoryCache implements Cache interface with in-memory storage.
-type memoryCache struct {
+// MemoryCache stores SRV records in memory. Construct it with NewMemoryCache.
+type MemoryCache struct {
 	mu    sync.RWMutex
 	data  map[string]*cacheEntry
 	ttl   time.Duration
 	debug bool
 }
 
-// memoryHostCache implements HostCache interface with in-memory storage.
-type memoryHostCache struct {
+// MemoryHostCache stores address records in memory. Construct it with NewMemoryHostCache.
+type MemoryHostCache struct {
 	mu    sync.RWMutex
 	data  map[string]*hostCacheEntry
 	ttl   time.Duration
@@ -27,30 +27,30 @@ type memoryHostCache struct {
 }
 
 // NewMemoryCache creates a new in-memory SRV record cache.
-func NewMemoryCache(negativeTTL time.Duration) Cache {
-	return &memoryCache{
+func NewMemoryCache(negativeTTL time.Duration) *MemoryCache {
+	return &MemoryCache{
 		data: make(map[string]*cacheEntry),
 		ttl:  negativeTTL,
 	}
 }
 
 // NewMemoryHostCache creates a new in-memory A/AAAA record cache.
-func NewMemoryHostCache(negativeTTL time.Duration) HostCache {
-	return &memoryHostCache{
+func NewMemoryHostCache(negativeTTL time.Duration) *MemoryHostCache {
+	return &MemoryHostCache{
 		data: make(map[string]*hostCacheEntry),
 		ttl:  negativeTTL,
 	}
 }
 
 // SetDebug enables debug logging for cache operations.
-func (c *memoryCache) SetDebug(enabled bool) {
+func (c *MemoryCache) SetDebug(enabled bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.debug = enabled
 }
 
 // SetDebug enables debug logging for host cache operations.
-func (c *memoryHostCache) SetDebug(enabled bool) {
+func (c *MemoryHostCache) SetDebug(enabled bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.debug = enabled
@@ -61,7 +61,7 @@ func (c *memoryHostCache) SetDebug(enabled bool) {
 // - records: non-nil if positive cache hit
 // - isNegativeHit: true if negative cache hit (lookup failed)
 // - isExpired: true if entry exists but is expired
-func (c *memoryCache) Get(key string) ([]*net.SRV, bool, bool) {
+func (c *MemoryCache) Get(key string) ([]*net.SRV, bool, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -91,7 +91,7 @@ func (c *memoryCache) Get(key string) ([]*net.SRV, bool, bool) {
 }
 
 // Set stores SRV records in cache with TTL.
-func (c *memoryCache) Set(key string, records []*net.SRV, ttl time.Duration) {
+func (c *MemoryCache) Set(key string, records []*net.SRV, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -106,7 +106,7 @@ func (c *memoryCache) Set(key string, records []*net.SRV, ttl time.Duration) {
 }
 
 // SetNegative stores a negative lookup result in cache.
-func (c *memoryCache) SetNegative(key string, ttl time.Duration) {
+func (c *MemoryCache) SetNegative(key string, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -121,14 +121,14 @@ func (c *memoryCache) SetNegative(key string, ttl time.Duration) {
 }
 
 // Remove deletes an entry from cache.
-func (c *memoryCache) Remove(key string) {
+func (c *MemoryCache) Remove(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.data, key)
 }
 
 // Clear removes all entries from cache.
-func (c *memoryCache) Clear() {
+func (c *MemoryCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.data = make(map[string]*cacheEntry)
@@ -138,7 +138,7 @@ func (c *memoryCache) Clear() {
 }
 
 // Get retrieves cached A/AAAA records.
-func (c *memoryHostCache) Get(hostname string) ([]string, bool, bool) {
+func (c *MemoryHostCache) Get(hostname string) ([]string, bool, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -168,7 +168,7 @@ func (c *memoryHostCache) Get(hostname string) ([]string, bool, bool) {
 }
 
 // Set stores A/AAAA records in cache with TTL.
-func (c *memoryHostCache) Set(hostname string, addresses []string, ttl time.Duration) {
+func (c *MemoryHostCache) Set(hostname string, addresses []string, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -183,7 +183,7 @@ func (c *memoryHostCache) Set(hostname string, addresses []string, ttl time.Dura
 }
 
 // SetNegative stores a negative host lookup result.
-func (c *memoryHostCache) SetNegative(hostname string, ttl time.Duration) {
+func (c *MemoryHostCache) SetNegative(hostname string, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -198,14 +198,14 @@ func (c *memoryHostCache) SetNegative(hostname string, ttl time.Duration) {
 }
 
 // Remove deletes an entry from host cache.
-func (c *memoryHostCache) Remove(hostname string) {
+func (c *MemoryHostCache) Remove(hostname string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.data, hostname)
 }
 
 // Clear removes all entries from host cache.
-func (c *memoryHostCache) Clear() {
+func (c *MemoryHostCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.data = make(map[string]*hostCacheEntry)

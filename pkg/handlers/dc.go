@@ -19,22 +19,22 @@ import (
 // and a NUL-terminated DC name in extra_data.
 func (h *Handler) handlePingDC(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	if h.domainObj == nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("domain object is required")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("domain object is required")
 	}
 
 	domainRequested := protocol.ExtractString(req.Domain[:])
 	dcs := h.domainObj.GetDCs(domainRequested, h.config.Domain.NetbiosName)
 	if len(dcs) == 0 {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("no DC information available for domain: %s", domainRequested)
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("no DC information available for domain: %s", domainRequested)
 	}
 
 	dcName := strings.TrimSpace(dcs[0].Name)
 	if dcName == "" {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("empty DC name for domain: %s", domainRequested)
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("empty DC name for domain: %s", domainRequested)
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 		ExtraData:     append([]byte(dcName), 0),
 	}
@@ -46,7 +46,7 @@ func (h *Handler) handlePingDC(req *protocol.WinbinddRequest) (*protocol.Winbind
 // handleInterfaceVersion returns the winbind interface version
 func (h *Handler) handleInterfaceVersion(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -70,7 +70,7 @@ func (h *Handler) handlePing(_ *protocol.WinbinddRequest) (*protocol.WinbinddRes
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -83,13 +83,13 @@ func (h *Handler) handlePing(_ *protocol.WinbinddRequest) (*protocol.WinbinddRes
 // handleInfo returns server information
 func (h *Handler) handleInfo(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
 	// winbindd_info: separator byte + version fstring (256 bytes).
 	resp.Data[0] = byte('\\')
-	protocol.SetString(resp.Data[1:1+protocol.FSTRING_LEN], adbindInfoVersionString())
+	protocol.SetString(resp.Data[1:1+protocol.WinbindFixedStringLen], adbindInfoVersionString())
 
 	return resp, nil
 }
@@ -108,7 +108,7 @@ func adbindInfoVersionString() string {
 // handleDomainName returns the NetBIOS domain name fetched from AD
 func (h *Handler) handleDomainName(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -119,7 +119,7 @@ func (h *Handler) handleDomainName(_ *protocol.WinbinddRequest) (*protocol.Winbi
 	if name, err := h.getNetbiosName(); err == nil && name != "" {
 		netbiosName = name
 	} else if h.queries != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
 	}
 	if netbiosName == "" {
 		nameAuto := false
@@ -133,7 +133,7 @@ func (h *Handler) handleDomainName(_ *protocol.WinbinddRequest) (*protocol.Winbi
 		}
 	}
 	if netbiosName == "" {
-		resp.Result = protocol.WINBINDD_ERROR
+		resp.Result = protocol.WinbindResultError
 		return resp, fmt.Errorf("netbios domain name unavailable")
 	}
 
@@ -146,7 +146,7 @@ func (h *Handler) handleDomainName(_ *protocol.WinbinddRequest) (*protocol.Winbi
 // handleNetbiosName returns the NetBIOS name (machine/computer name)
 func (h *Handler) handleNetbiosName(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -169,7 +169,7 @@ func (h *Handler) handleNetbiosName(_ *protocol.WinbinddRequest) (*protocol.Winb
 // This command returns domain metadata including NetBIOS name and DNS name
 func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -184,7 +184,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 		}
 		metadata, err := h.queries.DomainInfo(h.readContext(), selector)
 		if err != nil {
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("read domain info for winbind response: %w", err)
+			return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("read domain info for winbind response: %w", err)
 		}
 		netbiosName, dnsDomainUpper, domainSID = metadata.NetbiosName, strings.ToUpper(metadata.DNSName), metadata.SID
 	case h.domainObj != nil:
@@ -212,7 +212,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 
 	buf := new(bytes.Buffer)
 	if err := binary.Write(buf, binary.LittleEndian, info); err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("encode winbind domain info: %w", err)
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("encode winbind domain info: %w", err)
 	}
 	copy(resp.Data[:], buf.Bytes())
 	logging.Infof("Domain info requested: %s (%s)", netbiosName, h.dnsDomain)
@@ -224,7 +224,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 // This command returns the name and address of one accessible DC for the given domain.
 func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -232,12 +232,12 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 	domainRequested := protocol.ExtractString(req.Domain[:])
 	if h.domainObj == nil {
 		logging.Infof("No domain object available for domain lookup: %s", domainRequested)
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, nil
 	}
 	dcs := h.domainObj.GetDCs(domainRequested, h.config.Domain.NetbiosName)
 	if len(dcs) == 0 {
 		logging.Infof("No cached DC information available for domain: %s", domainRequested)
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, nil
 	}
 
 	// Use the first cached DC
@@ -251,7 +251,7 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 
 	buf := new(bytes.Buffer)
 	if err := binary.Write(buf, binary.LittleEndian, dcInfo); err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("encode winbind controller info: %w", err)
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("encode winbind controller info: %w", err)
 	}
 	copy(resp.Data[:], buf.Bytes())
 
@@ -273,26 +273,26 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 func (h *Handler) handleGetDCNameCmd36Compat(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	domainRequested := extractGetDCNameTargetDomain(req)
 	if domainRequested == "" {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, nil
 	}
 	if h.domainObj == nil {
 		logging.Infof("No domain object available for cmd36 getdcname compatibility lookup: %s", domainRequested)
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, nil
 	}
 
 	dcs := h.domainObj.GetDCs(domainRequested, h.config.Domain.NetbiosName)
 	if len(dcs) == 0 {
 		logging.Infof("No cached DC information available for cmd36 getdcname compatibility lookup: %s", domainRequested)
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, nil
 	}
 
 	dcName := strings.TrimSpace(dcs[0].Name)
 	if dcName == "" {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, nil
 	}
 
-	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
-	protocol.SetString(resp.Data[:protocol.FSTRING_LEN], dcName)
+	resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2}
+	protocol.SetString(resp.Data[:protocol.WinbindFixedStringLen], dcName)
 
 	logging.Infof("GetDCName(cmd36 compat) requested for domain: %s, returning DC: %s", domainRequested, dcName)
 	return resp, nil
@@ -302,7 +302,7 @@ func (h *Handler) handleGetDCNameCmd36Compat(req *protocol.WinbinddRequest) (*pr
 // including GUID, forest name, sites, and client site using cached metadata
 func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -315,13 +315,13 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 	}
 	if h.domainObj == nil {
 		logging.Infof("DsGetDCName: no domain object available for domain lookup")
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, nil
 	}
 
 	resolved, err := h.domainObj.ResolveDsGetDCName(domainRequested, h.config.Domain.NetbiosName)
 	if err != nil {
 		logging.Infof("DsGetDCName: %v", err)
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, nil
 	}
 
 	domainRequested = resolved.RequestedDomain
@@ -416,7 +416,7 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 func (h *Handler) handleListTrustDom(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("Listing trusted domains")
 	if h.domainObj == nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("domain object is required")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("domain object is required")
 	}
 
 	entries := h.domainObj.ListTrustedDomainsForWinbind(h.config.Domain.NetbiosName, h.config.Domain.LocalSID)
@@ -437,7 +437,7 @@ func (h *Handler) handleListTrustDom(_ *protocol.WinbinddRequest) (*protocol.Win
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 		ExtraData:     []byte(domainList.String()),
 	}

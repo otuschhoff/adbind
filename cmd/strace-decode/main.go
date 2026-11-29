@@ -394,7 +394,7 @@ func packetDeclaredLength(data []byte) (uint32, bool) {
 		return 0, false
 	}
 	declared := binary.LittleEndian.Uint32(data[0:4])
-	if declared < 24 || declared > protocol.WINBINDD_MAX_EXTRA_DATA+traceFrameAllowanceBytes {
+	if declared < 24 || declared > protocol.WinbindMaxExtraData+traceFrameAllowanceBytes {
 		return 0, false
 	}
 	return declared, true

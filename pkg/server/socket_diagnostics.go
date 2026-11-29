@@ -46,75 +46,75 @@ func responseSummary(resp *protocol.WinbinddResponse, respData []byte) string {
 
 func cmdName(cmd uint32) string {
 	switch cmd {
-	case protocol.WINBINDD_NULL:
+	case protocol.WinbindCmdNull:
 		return "WINBINDD_NULL"
-	case protocol.WINBINDD_GETPWNAM:
+	case protocol.WinbindCmdGetUserByName:
 		return "WINBINDD_GETPWNAM"
-	case protocol.WINBINDD_GETPWUID:
+	case protocol.WinbindCmdGetUserByUID:
 		return "WINBINDD_GETPWUID"
-	case protocol.WINBINDD_GETGRNAM:
+	case protocol.WinbindCmdGetGroupByName:
 		return "WINBINDD_GETGRNAM"
-	case protocol.WINBINDD_GETGRGID:
+	case protocol.WinbindCmdGetGroupByGID:
 		return "WINBINDD_GETGRGID"
-	case protocol.WINBINDD_PAM_AUTH:
+	case protocol.WinbindCmdPAMAuth:
 		return "WINBINDD_PAM_AUTH"
-	case protocol.WINBINDD_GETGROUPS:
+	case protocol.WinbindCmdGetGroups:
 		return "WINBINDD_GETGROUPS"
-	case protocol.WINBINDD_SETGRENT:
+	case protocol.WinbindCmdSetGroupEntries:
 		return "WINBINDD_SETGRENT"
-	case protocol.WINBINDD_GETUSERSIDS:
+	case protocol.WinbindCmdGetUserSIDs:
 		return "WINBINDD_GETUSERSIDS"
-	case protocol.WINBINDD_LOOKUPSID:
+	case protocol.WinbindCmdLookupSID:
 		return "WINBINDD_LOOKUPSID"
 	case 21:
 		return "WINBINDD_LOOKUPSID"
-	case protocol.WINBINDD_LOOKUPNAME:
+	case protocol.WinbindCmdLookupName:
 		return "WINBINDD_LOOKUPNAME"
 	case 22:
 		return "WINBINDD_LOOKUPNAME"
-	case protocol.WINBINDD_SID_TO_UID:
+	case protocol.WinbindCmdSIDToUID:
 		return "WINBINDD_SID_TO_UID"
-	case protocol.WINBINDD_SID_TO_GID:
+	case protocol.WinbindCmdSIDToGID:
 		return "WINBINDD_SID_TO_GID"
-	case protocol.WINBINDD_UID_TO_SID:
+	case protocol.WinbindCmdUIDToSID:
 		return "WINBINDD_UID_TO_SID"
-	case protocol.WINBINDD_GID_TO_SID:
+	case protocol.WinbindCmdGIDToSID:
 		return "WINBINDD_GID_TO_SID"
-	case protocol.WINBINDD_ALLOCATE_UID:
+	case protocol.WinbindCmdAllocateUID:
 		return "WINBINDD_ALLOCATE_UID"
-	case protocol.WINBINDD_LIST_USERS:
+	case protocol.WinbindCmdListUsers:
 		return "WINBINDD_LIST_USERS"
-	case protocol.WINBINDD_LIST_GROUPS:
+	case protocol.WinbindCmdListGroups:
 		return "WINBINDD_LIST_GROUPS"
-	case protocol.WINBINDD_CHECK_MACHACC:
+	case protocol.WinbindCmdCheckMachineAccount:
 		return "WINBINDD_LOOKUPRIDS"
-	case protocol.WINBINDD_PING:
+	case protocol.WinbindCmdPing:
 		return "WINBINDD_PING"
-	case protocol.WINBINDD_XIDS_TO_SIDS:
+	case protocol.WinbindCmdUnixIDsToSIDs:
 		return "WINBINDD_XIDS_TO_SIDS"
-	case protocol.WINBINDD_INFO:
+	case protocol.WinbindCmdInfo:
 		return "WINBINDD_INFO"
-	case protocol.WINBINDD_INTERFACE_VERSION_OP:
+	case protocol.WinbindCmdInterfaceVersion:
 		return "WINBINDD_INTERFACE_VERSION_OP"
-	case protocol.WINBINDD_DOMAIN_NAME:
+	case protocol.WinbindCmdDomainName:
 		return "WINBINDD_DOMAIN_NAME"
-	case protocol.WINBINDD_DOMAIN_INFO:
+	case protocol.WinbindCmdDomainInfo:
 		return "WINBINDD_DOMAIN_INFO"
-	case protocol.WINBINDD_DSGETDCNAME:
+	case protocol.WinbindCmdDSGetDCName:
 		return "WINBINDD_DSGETDCNAME"
-	case protocol.WINBINDD_GETDCNAME:
+	case protocol.WinbindCmdGetDCName:
 		return "WINBINDD_GETDCNAME"
-	case protocol.WINBINDD_NETBIOS_NAME:
+	case protocol.WinbindCmdNetBIOSName:
 		return "WINBINDD_NETBIOS_NAME"
-	case protocol.WINBINDD_GETGRENT:
+	case protocol.WinbindCmdGetGroupEntry:
 		return "WINBINDD_GETGRENT"
-	case protocol.WINBINDD_INTERFACE_VERSION_QUERY:
+	case protocol.WinbindCmdInterfaceVersionQuery:
 		return "WINBINDD_INTERFACE_VERSION_QUERY"
-	case protocol.WINBINDD_GETPWENT:
+	case protocol.WinbindCmdGetUserEntry:
 		return "WINBINDD_GETPWENT"
-	case protocol.WINBINDD_LIST_TRUSTDOM:
+	case protocol.WinbindCmdListTrustedDomains:
 		return "WINBINDD_LIST_TRUSTDOM"
-	case protocol.WINBINDD_GETPWSID:
+	case protocol.WinbindCmdGetUserBySID:
 		return "WINBINDD_GETPWSID"
 	default:
 		return fmt.Sprintf("UNKNOWN_%d", cmd)
@@ -129,14 +129,14 @@ func cmdNameForRequestWithProtocol(req *protocol.WinbinddRequest, protocolVersio
 	if req == nil {
 		return "UNKNOWN"
 	}
-	if req.Cmd == protocol.WINBINDD_PING && sidToUIDSideband(req.ExtraData) != "" {
+	if req.Cmd == protocol.WinbindCmdPing && sidToUIDSideband(req.ExtraData) != "" {
 		return "WINBINDD_SID_TO_UID"
 	}
 	if protocolVersion == 31 {
 		return protocol.Proto31CommandName(req.Cmd)
 	}
 
-	if req.Cmd == protocol.WINBINDD_ALLOCATE_UID {
+	if req.Cmd == protocol.WinbindCmdAllocateUID {
 		user := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
 		if user == "" || user == "wbinfo" {
 			return "WINBINDD_NETBIOS_NAME"
@@ -157,11 +157,11 @@ func (s *Server) effectiveProtocolVersion() int {
 
 func resultName(result uint32) string {
 	switch result {
-	case protocol.WINBINDD_ERROR:
+	case protocol.WinbindResultError:
 		return "WINBINDD_ERROR"
-	case protocol.WINBINDD_PENDING:
+	case protocol.WinbindResultPending:
 		return "WINBINDD_PENDING"
-	case protocol.WINBINDD_OK:
+	case protocol.WinbindResultOK:
 		return "WINBINDD_OK"
 	case 32:
 		return "PROTOCOL_VERSION_32"
@@ -179,16 +179,16 @@ func formatFlags(flags uint32) string {
 
 	var parts []string
 	flagMap := map[uint32]string{
-		protocol.WBFLAG_PAM_INFO3_NDR:        "PAM_INFO3_NDR",
-		protocol.WBFLAG_PAM_INFO3_TEXT:       "PAM_INFO3_TEXT",
-		protocol.WBFLAG_PAM_USER_SESSION_KEY: "PAM_USER_SESSION_KEY",
-		protocol.WBFLAG_PAM_LMKEY:            "PAM_LMKEY",
-		protocol.WBFLAG_PAM_CONTACT_TRUSTDOM: "PAM_CONTACT_TRUSTDOM",
-		protocol.WBFLAG_QUERY_ONLY:           "QUERY_ONLY",
-		protocol.WBFLAG_PAM_UNIX_NAME:        "PAM_UNIX_NAME",
-		protocol.WBFLAG_BIG_NTLMSSP_CHALL:    "BIG_NTLMSSP_CHALL",
-		protocol.WBFLAG_PAM_AUTH_PAC:         "PAM_AUTH_PAC",
-		protocol.WBFLAG_FROM_NSS:             "FROM_NSS",
+		protocol.WinbindFlagPAMInfo3NDR:             "PAM_INFO3_NDR",
+		protocol.WinbindFlagPAMInfo3Text:            "PAM_INFO3_TEXT",
+		protocol.WinbindFlagPAMUserSessionKey:       "PAM_USER_SESSION_KEY",
+		protocol.WinbindFlagPAMLMKey:                "PAM_LMKEY",
+		protocol.WinbindFlagPAMContactTrustedDomain: "PAM_CONTACT_TRUSTDOM",
+		protocol.WinbindFlagQueryOnly:               "QUERY_ONLY",
+		protocol.WinbindFlagPAMUnixName:             "PAM_UNIX_NAME",
+		protocol.WinbindFlagBigNTLMSSPChallenge:     "BIG_NTLMSSP_CHALL",
+		protocol.WinbindFlagPAMAuthPAC:              "PAM_AUTH_PAC",
+		protocol.WinbindFlagFromNSS:                 "FROM_NSS",
 	}
 
 	for flag, name := range flagMap {

@@ -44,7 +44,7 @@ func TestPasswdReplyWireLayout(t *testing.T) {
 			copy(record[520:776], user.Gecos)
 			copy(record[776:1032], user.HomeDirectory)
 			copy(record[1032:], user.Shell)
-			want := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+			want := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2}
 			if trial.enumeration {
 				want.Data[0] = 1
 				want.ExtraData = record[:]
@@ -71,7 +71,7 @@ func TestPasswdEnumerationWireLayout(t *testing.T) {
 
 	t.Run("empty snapshot", func(t *testing.T) {
 		t.Parallel()
-		want := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+		want := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2}
 		got, err := packUserEnumeration(nil)
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("empty passwd enumeration differs from wire contract: %v", err)
@@ -91,7 +91,7 @@ func TestPasswdEnumerationWireLayout(t *testing.T) {
 			},
 			{Username: "bob", UID: 42, GID: 0x89abcdef, Shell: "/bin/sh"},
 		}
-		want := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+		want := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2}
 		want.Data[0] = 2
 		want.ExtraData = make([]byte, 2*1288)
 		first, second := want.ExtraData[:1288], want.ExtraData[1288:]

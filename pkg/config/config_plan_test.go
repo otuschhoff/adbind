@@ -137,7 +137,7 @@ func TestConfigValidationStageOrderAndTrustEffects(t *testing.T) {
 				c.Kerberos = &KerberosConfig{CredentialBackend: "invalid"}
 				c.LDAP.TLSRevocation = "invalid"
 			},
-			want: "kerberos.credential_backend must be keytab or sspi",
+			want: "validate profile credential policy: kerberos.credential_backend must be keytab or sspi",
 		},
 		{
 			name:   "revocation-before-trust",
@@ -174,7 +174,7 @@ func TestConfigValidationStageOrderAndTrustEffects(t *testing.T) {
 				c.Kerberos = &KerberosConfig{KrbtgtKDCOverride: "tcp://[::1]:88"}
 				c.CacheLimits.MaxWatchedDNs = -1
 			},
-			want: "Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle",
+			want: "the Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle",
 		},
 		{
 			name: "cache-before-service", trust: true,
@@ -284,7 +284,10 @@ func TestConfigValidationFileAndBackendCauses(t *testing.T) {
 		if want == nil {
 			t.Fatal("invalid host fixture accepted")
 		}
-		if err := cfg.Validate(); err == nil || err.Error() != want.Error() || cfg.LDAPTrust() == nil {
+		err := cfg.Validate()
+		cause := errors.Unwrap(err)
+		if cause == nil || cause.Error() != want.Error() || err.Error() != "host_integration: "+want.Error() ||
+			cfg.LDAPTrust() == nil {
 			t.Fatal("host policy lost precedence over cache limits or trust timing", err)
 		}
 	})
@@ -414,7 +417,7 @@ func TestConfigValidationBootstrapBoundaries(t *testing.T) {
 					}
 					want := ""
 					if test.blocked {
-						want = "Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle"
+						want = "the Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle"
 					}
 					if test.name == "malformed-before-cache" {
 						cfg.CacheLimits.MaxWatchedDNs = -1

@@ -672,6 +672,73 @@ vet passed for the affected packages. Windows amd64 build, test
 cross-compilation, and vet passed. No native Windows tests, container
 qualification, or live AD operations ran.
 
+The thirty-fifth batch closes 75 distinct configured findings from
+`d6e22f99`. The uncapped amd64 inventories went from 173 to 98 on Linux
+and from 185 to 112 on Windows, excluding variable `gomoddirectives`
+reports. Neither platform
+reported type-check findings or per-file analyzer increases.
+
+The changes replace the private generic configuration-default helper.
+Defaults still apply only to omitted fields; explicit zero and false
+values retain their existing handling. The Linux controller fixture runs
+fixed pre-secret refusal cases in a private directory and checks the
+specific diagnostic for each case. The tagged credential cache is
+unchanged. The deployment fixture pins the frozen SSSD executable path
+and still verifies its digest. The release fixture stages the collected
+binaries and example in a private directory before running its checks.
+An earlier pass rewords three profile and Kerberos diagnostics and adds
+field context to host-integration and principal errors without changing
+validation order or discarding their causes. A subsequent pass removes four
+unused result names from the two DNS lookup plan functions without changing
+the returned values or selection logic. It also wraps the credential backend
+parse error with profile validation context, preserving the cause and
+validation order. Focused configuration and DNS tests passed on Linux with
+and without the race detector. Windows amd64 test cross-compilation and
+vet on both platforms passed for those packages.
+
+A subsequent pass changes six `pkg/dns` and four `pkg/krb5` constructors to
+return named concrete pointers instead of interfaces. The existing
+interfaces and implementation behavior are unchanged. Direct results
+remain assignable to those interfaces; callers using an interface-returning
+function type need a wrapper, and callers type-asserting a direct result
+can now use it directly. The nested AD SDK module is unchanged. Linux short
+tests and race tests passed for both packages and their diagnostic commands
+with four baseline-reproduced `krbdiag` failures excluded. Vet passed on
+both platforms and Windows amd64 tests cross-compiled but were not run.
+
+An earlier pass renames 30 exported Go command constants in
+`pkg/protocol/winbind.go` to `WinbindCmd...` and updates
+their in-tree callers. The old Go identifiers are not retained; wire
+values and Samba command spellings in output and fixtures are unchanged.
+Linux short and race tests passed for the protocol, handlers, server, and
+trace decoder. Vet passed on both platforms and Windows tests cross-compiled.
+The tagged Linux integration suite still has baseline compile errors.
+
+A subsequent pass renames the remaining 20 exported Winbind constants:
+five command and count constants, ten flags, three result codes, and two
+size limits. The in-tree uses were updated without changing numeric values
+or protocol strings. The tagged sideband source had no configured finding
+and was unchanged in this pass. Linux short and race tests passed for the
+protocol, handlers, server, and trace decoder. The daemon tests compiled on
+Linux, and applicable tests cross-compiled for Windows amd64. Vet passed
+on both platforms for these packages.
+
+The latest pass closes the last constant naming finding by renaming
+`DefaultMaxWatchedDNs` to `DefaultWatchedDNLimit`. Its value remains 4096;
+the configuration key and watch behavior are unchanged. Focused Linux
+tests passed with and without the race detector. Vet passed on both
+platforms and the affected Windows amd64 tests cross-compiled.
+
+Linux controller normal and race tests passed. Linux
+configuration normal and race tests passed after excluding three
+diagnostic-text failures reproduced on the baseline:
+`TestQueryEndpointErrorOrder`, `TestEffectiveLinuxSettingsValidationOrder`,
+and `TestLoadConfigReadErrorCauses`. Linux vet and Windows amd64 build,
+test cross-compilation, and vet passed. Short Linux daemon and release
+normal and race tests and the release fixture with fresh local binaries
+and SBOMs passed. No native Windows tests, container qualification, or
+live AD operations ran.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

@@ -159,7 +159,7 @@ func (source *linuxFixtureSource) change(change func(*config.Config)) {
 type linuxFixtureHandler struct{}
 
 func (linuxFixtureHandler) HandleRequest(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	return &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}, nil
+	return &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2}, nil
 }
 
 func fixtureGeneration(engine *linuxEngine, cfg *config.Config, ready bool) (reconfigure.Candidate, error) {

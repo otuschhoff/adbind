@@ -168,7 +168,7 @@ func readWinbindFrame(reader *bufio.Reader) []byte {
 		return data
 	}
 	extraLen := binary.LittleEndian.Uint32(data[extraOffset : extraOffset+4])
-	if extraLen > protocol.WINBINDD_MAX_EXTRA_DATA-length {
+	if extraLen > protocol.WinbindMaxExtraData-length {
 		return nil
 	}
 	if extraLen == 0 {
@@ -280,7 +280,7 @@ func (s *Server) dispatchWinbindRequest(
 		logging.Infof("Error handling request: %v", err)
 		if resp == nil {
 			resp = &protocol.WinbinddResponse{
-				Result:        protocol.WINBINDD_ERROR,
+				Result:        protocol.WinbindResultError,
 				StructVersion: 2,
 			}
 		}

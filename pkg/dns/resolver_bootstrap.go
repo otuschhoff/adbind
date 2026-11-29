@@ -9,13 +9,12 @@ import (
 )
 
 // NewResolverWithOptions creates a fully initialized DNS resolver with default components.
-// This is a convenience factory that creates all necessary components (cache, caches, tier manager)
-// and returns a ready-to-use Resolver interface.
-func NewResolverWithOptions(opts ResolverOptions) Resolver {
+// It creates the caches and server-tier manager needed by the resolver.
+func NewResolverWithOptions(opts ResolverOptions) *CachingResolver {
 	return newResolverWithOSLoader(opts, loadOSDNSServers)
 }
 
-func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *resolver {
+func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *CachingResolver {
 	// Create caches
 	srvCache := NewMemoryCache(opts.NegativeTTL)
 	hostCache := NewMemoryHostCache(opts.NegativeTTL)
@@ -78,7 +77,7 @@ func InvalidateDiscoveryRecords(queries, hosts []string) {
 	}
 }
 
-func (r *resolver) invalidateDiscoveryRecords(queries, hosts []string) {
+func (r *CachingResolver) invalidateDiscoveryRecords(queries, hosts []string) {
 	if r.wire != nil {
 		for _, name := range append(append([]string(nil), queries...), hosts...) {
 			r.wire.removeName(name)
@@ -96,7 +95,7 @@ func (r *resolver) invalidateDiscoveryRecords(queries, hosts []string) {
 
 var sharedResolver struct {
 	mu      sync.RWMutex
-	current *resolver
+	current *CachingResolver
 	init    sync.Once
 }
 
@@ -136,7 +135,7 @@ func IsResolverInitialized() bool {
 	return initializedResolver() != nil
 }
 
-func initializedResolver() *resolver {
+func initializedResolver() *CachingResolver {
 	sharedResolver.mu.RLock()
 	defer sharedResolver.mu.RUnlock()
 	return sharedResolver.current
@@ -144,7 +143,7 @@ func initializedResolver() *resolver {
 
 // GetServerTierManager returns the ServerTierManager from the resolver.
 // This allows external code to configure DNS servers after initialization.
-func (r *resolver) GetServerTierManager() ServerTierManager {
+func (r *CachingResolver) GetServerTierManager() ServerTierManager {
 	return r.tiers
 }
 

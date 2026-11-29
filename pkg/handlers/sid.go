@@ -28,7 +28,7 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 	}
 	username, userSID, userInfo, err := h.resolveUserSIDExpansionTarget(req)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError}, err
 	}
 	if username == "" {
 		username = userInfo.Username
@@ -36,7 +36,7 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 
 	sids, err := h.collectUserSIDList(username, userSID, true)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError}, err
 	}
 	_, _, native := protocol.NativeRequestLayout(req.Length)
 	info, _ := protocol.ResolveCommand(h.EffectiveProtocolVersion(), req)
@@ -102,11 +102,11 @@ func getSidAliasesEmptyResponse(cmd uint32) *protocol.WinbinddResponse {
 	if cmd == compatWinbinddGetSidAliases {
 		// Samba cmd46 not-found traces use struct_version=0 and no extra_data.
 		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 0,
 		}
 	}
-	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2}
 	setSIDListCompatTrailer(resp, cmd)
 	resp.ExtraData = []byte{0}
 	return resp
@@ -329,7 +329,7 @@ func buildSIDListResponse(cmd uint32, sids []string) (*protocol.WinbinddResponse
 		return nil, err
 	}
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 		ExtraData:     []byte(strings.Join(sids, "\n")),
 	}
@@ -374,13 +374,13 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 			return getLookupSidNotFoundResponse(), nil
 		}
 		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
 		}, err
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -392,10 +392,10 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 	if domainName == "" {
 		domainName = strings.TrimSpace(h.domain)
 	}
-	protocol.SetString(resp.Data[0:protocol.FSTRING_LEN], domainName)
-	protocol.SetString(resp.Data[protocol.FSTRING_LEN:protocol.FSTRING_LEN*2], strings.TrimSpace(name))
+	protocol.SetString(resp.Data[0:protocol.WinbindFixedStringLen], domainName)
+	protocol.SetString(resp.Data[protocol.WinbindFixedStringLen:protocol.WinbindFixedStringLen*2], strings.TrimSpace(name))
 	// Keep the low 32 bits of the backend's account kind on the wire.
-	binary.LittleEndian.PutUint32(resp.Data[protocol.FSTRING_LEN*2:], uint32(int64(accountType)&math.MaxUint32))
+	binary.LittleEndian.PutUint32(resp.Data[protocol.WinbindFixedStringLen*2:], uint32(int64(accountType)&math.MaxUint32))
 
 	logging.Infof("SID %s resolved to %s\\%s (type %d)", sid, domainName, name, accountType)
 
@@ -419,7 +419,7 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 		if selector := lookupNameDomainSelector(req); selector != "" {
 			qualified, err := h.queries.QualifiedName(selector, name)
 			if err != nil {
-				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve qualified account name: %w", err)
+				return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("resolve qualified account name: %w", err)
 			}
 			name = qualified
 		}
@@ -438,13 +438,13 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 			return getLookupNameNotFoundResponse(), nil
 		}
 		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
 		}, err
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -480,7 +480,7 @@ func unqualifiedLegacyName(name string) string {
 func getLookupNameNotFoundResponse() *protocol.WinbinddResponse {
 	// Samba traces for LOOKUPNAME not-found use struct_version=0 with empty payload.
 	return &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_ERROR,
+		Result:        protocol.WinbindResultError,
 		StructVersion: 0,
 	}
 }
@@ -488,7 +488,7 @@ func getLookupNameNotFoundResponse() *protocol.WinbinddResponse {
 func getLookupSidNotFoundResponse() *protocol.WinbinddResponse {
 	// Samba traces for LOOKUPSID not-found use struct_version=0 with empty payload.
 	return &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_ERROR,
+		Result:        protocol.WinbindResultError,
 		StructVersion: 0,
 	}
 }
@@ -506,13 +506,13 @@ func (h *Handler) handleSidToUID(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		logging.Infof("SID to UID conversion failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
 		}, err
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -531,7 +531,7 @@ func (h *Handler) handleSidToXIDCompat(sid string) (*protocol.WinbinddResponse, 
 		return h.querySidToXIDCompat(sid)
 	}
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 	copy(resp.Data[3992:4000], sidToUIDCompatDataTail)
@@ -585,28 +585,28 @@ func (h *Handler) legacySIDXIDByName(sid string) []byte {
 func (h *Handler) querySidToXIDCompat(sid string) (*protocol.WinbinddResponse, error) {
 	account, err := h.queries.LookupSID(h.readContext(), sid)
 	if identityquery.CodeOf(err) == identityquery.NotFound {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: []byte("\n\x00")}, nil
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2, ExtraData: []byte("\n\x00")}, nil
 	}
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve account for SID-to-ID mapping: %w", err)
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("resolve account for SID-to-ID mapping: %w", err)
 	}
 	id, err := h.queries.SIDToUnixID(h.readContext(), account.SID, account.Kind)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve POSIX ID from SID: %w", err)
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("resolve POSIX ID from SID: %w", err)
 	}
 	prefix := "U"
 	if id.Kind == identityquery.Group {
 		prefix = "G"
 	}
 	return &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK, StructVersion: 2,
+		Result: protocol.WinbindResultOK, StructVersion: 2,
 		ExtraData: fmt.Appendf(nil, "%s%d\n\x00", prefix, id.Value),
 	}, nil
 }
 
 func getSidToUIDCompatNotFoundResponse() *protocol.WinbinddResponse {
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 		ExtraData:     []byte("\n\x00"),
 	}
@@ -624,13 +624,13 @@ func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		logging.Infof("SID to GID conversion failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
 		}, err
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -652,13 +652,13 @@ func (h *Handler) handleUIDToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		logging.Infof("UID to SID conversion failed for %d: %v", uid, err)
 		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
 		}, err
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -679,13 +679,13 @@ func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		logging.Infof("GID to SID conversion failed for %d: %v", gid, err)
 		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
 		}, err
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 
@@ -701,10 +701,10 @@ func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	xids, err := h.xidRequestTokens(req)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
 	}
 	if len(xids) == 0 {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("xids_to_sids request contained no valid XID tokens")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("xids_to_sids request contained no valid XID tokens")
 	}
 
 	sids := make([]string, 0, len(xids))
@@ -713,20 +713,20 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 		case 'U', 'G':
 			sid, err := h.singleXIDToSID(xid)
 			if err != nil {
-				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+				return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
 			}
 			sids = append(sids, sid)
 		case 'B':
 			withBoth, lookupErr := h.appendBothXIDSIDs(sids, xid.id)
 			if lookupErr != nil {
-				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, lookupErr
+				return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, lookupErr
 			}
 			sids = withBoth
 		}
 	}
 
 	return &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 		ExtraData:     formatXIDsToSIDsExtraData(sids),
 	}, nil
@@ -907,22 +907,22 @@ func (h *Handler) lookupRIDsDomainName() string {
 func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList []uint32) (*protocol.WinbinddResponse, error) {
 	domainSID, err := h.lookupRIDsDomainSID(req)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
 	}
 	extra, resolved, err := h.lookupRIDEntries(domainSID, ridList)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
 	}
 	if resolved == 0 {
 		if h.queries != nil {
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2},
+			return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2},
 				&identityquery.Error{Code: identityquery.NotFound, Cause: ldapattr.ErrIdentityNotFound}
 		}
 		logging.Infof("LOOKUPRIDS cmd23 found no accounts for domain SID %s", domainSID)
 		return getLookupRIDsNotFoundResponse(), nil
 	}
 
-	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2}
 	if domainName := h.lookupRIDsDomainName(); domainName != "" {
 		protocol.SetString(resp.Data[:], domainName)
 	}
@@ -979,7 +979,7 @@ func getLookupRIDsNotFoundResponse() *protocol.WinbinddResponse {
 	// Samba cmd23 not-found traces carry a synthetic machine-account row in
 	// extra_data: "8 (null)\n\x00".
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_ERROR,
+		Result:        protocol.WinbindResultError,
 		StructVersion: 2,
 		ExtraData:     []byte("8 (null)\n\x00"),
 	}

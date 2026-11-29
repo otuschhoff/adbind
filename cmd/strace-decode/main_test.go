@@ -595,7 +595,7 @@ func TestParseGIDsFromGetGroupsResponseMatchesWbinfoOut(t *testing.T) {
 
 func findGetGroupsResponse(packets []comparePacket) ([]byte, bool) {
 	for i := 0; i+1 < len(packets); i++ {
-		if packets[i].op == "write" && packets[i].cmd == protocol.WINBINDD_GETGROUPS && packets[i+1].op == "read" {
+		if packets[i].op == "write" && packets[i].cmd == protocol.WinbindCmdGetGroups && packets[i+1].op == "read" {
 			return packets[i+1].data, true
 		}
 	}
@@ -711,7 +711,7 @@ func TestExtractResponseAttributesCheckMachAcc(t *testing.T) {
 	copy(resp[8:], []byte("LABD\x00"))
 	copy(resp[4008:], []byte("1 user01\n\x00"))
 
-	attrs := extractResponseAttributes(traceMetadata{}, resp, protocol.WINBINDD_CHECK_MACHACC)
+	attrs := extractResponseAttributes(traceMetadata{}, resp, protocol.WinbindCmdCheckMachineAccount)
 	if got := attrs["domain"]; got != "\"LABD\"" {
 		t.Fatalf("domain = %q, want %q", got, "\"LABD\"")
 	}
@@ -737,7 +737,7 @@ func TestExtractRequestAttributesCheckMachAccRIDFromData(t *testing.T) {
 	reqLen := 2136
 	buf := make([]byte, reqLen)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_CHECK_MACHACC)
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdCheckMachineAccount)
 	copy(buf[280:], []byte("wbinfo\x00"))
 	copy(buf[320:], []byte("S-1-5-21-5-7-6\x00"))
 	binary.LittleEndian.PutUint32(buf[800:804], 7507)
@@ -755,7 +755,7 @@ func TestExtractRequestAttributesCheckMachAccRIDFromSideband(t *testing.T) {
 	reqLen := 2136
 	buf := make([]byte, reqLen+6)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_CHECK_MACHACC)
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdCheckMachineAccount)
 	copy(buf[280:], []byte("wbinfo\x00"))
 	copy(buf[320:], []byte("S-1-5-21-5-7-6\x00"))
 	copy(buf[reqLen:], []byte("7507\n\x00"))
@@ -770,7 +770,7 @@ func TestExtractRequestAttributesCheckMachAccDomainSIDFromGroupField(t *testing.
 	reqLen := 2136
 	buf := make([]byte, reqLen)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_CHECK_MACHACC)
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdCheckMachineAccount)
 	copy(buf[280:], []byte("wbinfo\x00"))
 	copy(buf[320:], []byte("-647557796-3002075530-702996772\x00"))
 	copy(buf[576:], []byte("S-1-5-21-647557796-3002075530-702996772\x00"))
@@ -816,7 +816,7 @@ func TestExtractRequestAttributesCheckMachAccRIDDoesNotUseWbinfoArgs(t *testing.
 	reqLen := 2136
 	buf := make([]byte, reqLen)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_CHECK_MACHACC)
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdCheckMachineAccount)
 	copy(buf[280:], []byte("wbinfo\x00"))
 	copy(buf[320:], []byte("S-1-5-21-5-7-6\x00"))
 
@@ -853,7 +853,7 @@ func TestExtractRequestAttributesPingWithSIDToUIDSideband(t *testing.T) {
 	reqLen := 2136
 	buf := make([]byte, reqLen+50)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_PING)
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdPing)
 	copy(buf[280:], []byte("wbinfo\x00"))
 	copy(buf[reqLen:], []byte("S-1-5-21-5-7-6-7507\n\x00"))
 
@@ -870,7 +870,7 @@ func TestCollectComparablePacketsPingSIDToUIDCommandName(t *testing.T) {
 	reqLen := 2136
 	base := make([]byte, reqLen)
 	binary.LittleEndian.PutUint32(base[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(base[4:8], protocol.WINBINDD_PING)
+	binary.LittleEndian.PutUint32(base[4:8], protocol.WinbindCmdPing)
 
 	resp := make([]byte, 4008)
 	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
@@ -898,7 +898,7 @@ func TestCollectComparablePacketsRetainsTruncatedReadAfterCheckMachAccSideband(t
 	reqLen := 2128
 	base := make([]byte, reqLen)
 	binary.LittleEndian.PutUint32(base[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(base[4:8], protocol.WINBINDD_CHECK_MACHACC)
+	binary.LittleEndian.PutUint32(base[4:8], protocol.WinbindCmdCheckMachineAccount)
 
 	resp := make([]byte, 4008)
 	binary.LittleEndian.PutUint32(resp[0:4], 4018) // Declared length larger than captured read
@@ -914,8 +914,8 @@ func TestCollectComparablePacketsRetainsTruncatedReadAfterCheckMachAccSideband(t
 	if len(comparablePackets) != 2 {
 		t.Fatalf("len(comparable) = %d, want 2", len(comparablePackets))
 	}
-	if comparablePackets[0].op != "write" || comparablePackets[0].cmd != protocol.WINBINDD_CHECK_MACHACC {
-		t.Fatalf("first packet = op=%s cmd=%d, want write cmd=%d", comparablePackets[0].op, comparablePackets[0].cmd, protocol.WINBINDD_CHECK_MACHACC)
+	if comparablePackets[0].op != "write" || comparablePackets[0].cmd != protocol.WinbindCmdCheckMachineAccount {
+		t.Fatalf("first packet = op=%s cmd=%d, want write cmd=%d", comparablePackets[0].op, comparablePackets[0].cmd, protocol.WinbindCmdCheckMachineAccount)
 	}
 	if comparablePackets[1].op != "read" {
 		t.Fatalf("second packet op = %s, want read", comparablePackets[1].op)
@@ -930,7 +930,7 @@ func TestExtractRequestAttributesCmd36GetDCNameCompat(t *testing.T) {
 	reqLen := 2136
 	buf := make([]byte, reqLen)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_GETPWENT)
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdGetUserEntry)
 	copy(buf[280:], []byte("wbinfo\x00"))
 	copy(buf[800:], []byte("eu.example.com\x00"))
 
@@ -950,7 +950,7 @@ func TestExtractResponseAttributesCmd36GetDCNamePayloadFQDN(t *testing.T) {
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	copy(resp[8:], []byte("LABD1-SDC19.eu.example.com\x00"))
 
-	attrs := extractResponseAttributes(meta, resp, protocol.WINBINDD_GETPWENT)
+	attrs := extractResponseAttributes(meta, resp, protocol.WinbindCmdGetUserEntry)
 	if got := attrs["dc_name"]; got != "\"LABD1-SDC19.eu.example.com\"" {
 		t.Fatalf("dc_name = %q, want %q", got, "\"LABD1-SDC19.eu.example.com\"")
 	}
@@ -961,7 +961,7 @@ func TestCollectComparablePacketsCmd36GetDCNameCommandName(t *testing.T) {
 	reqLen := 2136
 	req := make([]byte, reqLen)
 	binary.LittleEndian.PutUint32(req[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(req[4:8], protocol.WINBINDD_GETPWENT)
+	binary.LittleEndian.PutUint32(req[4:8], protocol.WinbindCmdGetUserEntry)
 	copy(req[280:], []byte("wbinfo\x00"))
 	copy(req[800:], []byte("eu.example.com\x00"))
 
@@ -991,7 +991,7 @@ func TestAppendRequestSidebandCheckMachAcc(t *testing.T) {
 	reqLen := 2136
 	base := make([]byte, reqLen)
 	binary.LittleEndian.PutUint32(base[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(base[4:8], protocol.WINBINDD_CHECK_MACHACC)
+	binary.LittleEndian.PutUint32(base[4:8], protocol.WinbindCmdCheckMachineAccount)
 
 	packets := []stracePacket{
 		{op: "write", data: base, line: 1},
@@ -1018,7 +1018,7 @@ func TestAppendRequestSidebandPingWithSIDPayload(t *testing.T) {
 	reqLen := 2136
 	base := make([]byte, reqLen)
 	binary.LittleEndian.PutUint32(base[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(base[4:8], protocol.WINBINDD_PING)
+	binary.LittleEndian.PutUint32(base[4:8], protocol.WinbindCmdPing)
 
 	payload := []byte("S-1-5-21-647557796-3002075530-702996772-7507\n\x00")
 	packets := []stracePacket{
@@ -1048,10 +1048,10 @@ func TestAppendRequestSidebandCmd13AuthenticateWithPasswordPrefix(t *testing.T) 
 	reqLen := 2136
 	base := make([]byte, reqLen)
 	binary.LittleEndian.PutUint32(base[0:4], uint32(reqLen))
-	binary.LittleEndian.PutUint32(base[4:8], protocol.WINBINDD_LOOKUPNAME)
-	copy(base[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], []byte("wbinfo\x00"))
-	copy(base[24+protocol.FSTRING_LEN+40:24+protocol.FSTRING_LEN*2], []byte("user01\x00"))
-	copy(base[24+protocol.FSTRING_LEN*2+40:24+protocol.FSTRING_LEN*3], []byte("TAIL9\x00"))
+	binary.LittleEndian.PutUint32(base[4:8], protocol.WinbindCmdLookupName)
+	copy(base[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], []byte("wbinfo\x00"))
+	copy(base[24+protocol.WinbindFixedStringLen+40:24+protocol.WinbindFixedStringLen*2], []byte("user01\x00"))
+	copy(base[24+protocol.WinbindFixedStringLen*2+40:24+protocol.WinbindFixedStringLen*3], []byte("TAIL9\x00"))
 
 	prefix := []byte("AUTHMASK0\x00")
 	packets := []stracePacket{
@@ -1112,8 +1112,8 @@ func TestExtractResponseAttributesLookupSIDCompat(t *testing.T) {
 	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	copy(resp[8:], []byte("LABD\x00"))
-	copy(resp[8+protocol.FSTRING_LEN:], []byte("user01\x00"))
-	binary.LittleEndian.PutUint32(resp[8+protocol.FSTRING_LEN*2:8+protocol.FSTRING_LEN*2+4], 1)
+	copy(resp[8+protocol.WinbindFixedStringLen:], []byte("user01\x00"))
+	binary.LittleEndian.PutUint32(resp[8+protocol.WinbindFixedStringLen*2:8+protocol.WinbindFixedStringLen*2+4], 1)
 
 	attrs := extractResponseAttributes(traceMetadata{}, resp, 21)
 	if got := attrs["domain"]; got != "\"LABD\"" {
@@ -1134,7 +1134,7 @@ func TestExtractResponseAttributesPingSIDToUIDExtra(t *testing.T) {
 	binary.LittleEndian.PutUint32(resp[8:12], 33)
 	copy(resp[4008:], []byte("U10001\n\x00"))
 
-	attrs := extractResponseAttributes(traceMetadata{}, resp, protocol.WINBINDD_PING)
+	attrs := extractResponseAttributes(traceMetadata{}, resp, protocol.WinbindCmdPing)
 	if got := attrs["uid"]; got != "10001" {
 		t.Fatalf("uid attribute = %q, want %q", got, "10001")
 	}
@@ -1159,7 +1159,7 @@ func TestExtractResponseAttributesPingSID2XIDGroupExtra(t *testing.T) {
 	binary.LittleEndian.PutUint32(resp[8:12], 33)
 	copy(resp[4008:], []byte("G7001\n\x00"))
 
-	attrs := extractResponseAttributes(traceMetadata{}, resp, protocol.WINBINDD_PING)
+	attrs := extractResponseAttributes(traceMetadata{}, resp, protocol.WinbindCmdPing)
 	if got := attrs["gid"]; got != "7001" {
 		t.Fatalf("gid attribute = %q, want %q", got, "7001")
 	}
@@ -1179,12 +1179,12 @@ func TestExtractResponseAttributesPamAuth(t *testing.T) {
 	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))
 	binary.LittleEndian.PutUint32(resp[4:8], 2)
 	binary.LittleEndian.PutUint32(resp[8:12], 0)
-	copy(resp[12:12+protocol.FSTRING_LEN], []byte("NT_STATUS_OK\x00"))
-	copy(resp[12+protocol.FSTRING_LEN:12+protocol.FSTRING_LEN*2], []byte("The operation completed successfully.\x00"))
+	copy(resp[12:12+protocol.WinbindFixedStringLen], []byte("NT_STATUS_OK\x00"))
+	copy(resp[12+protocol.WinbindFixedStringLen:12+protocol.WinbindFixedStringLen*2], []byte("The operation completed successfully.\x00"))
 	copy(resp[700:700+18], []byte("FILE:/tmp/krb5cc_0\x00"))
 	copy(resp[4008:], []byte("0x00001AB1:0x00000007\nS-1-5-21-5-7-6-7507:0x20000007\n\x00"))
 
-	attrs := extractResponseAttributes(traceMetadata{}, resp, protocol.WINBINDD_PAM_AUTH)
+	attrs := extractResponseAttributes(traceMetadata{}, resp, protocol.WinbindCmdPAMAuth)
 	if got := attrs["pam_error"]; got != "0" {
 		t.Fatalf("pam_error = %q, want %q", got, "0")
 	}
@@ -1261,7 +1261,7 @@ func TestPamAuthFieldForOffset(t *testing.T) {
 
 func TestDescribePamAuthFieldValue(t *testing.T) {
 	payload := make([]byte, 4000)
-	copy(payload[920:920+protocol.FSTRING_LEN], []byte("S-1-5-21-5-7-6\x00"))
+	copy(payload[920:920+protocol.WinbindFixedStringLen], []byte("S-1-5-21-5-7-6\x00"))
 	binary.LittleEndian.PutUint32(payload[900:904], 513)
 
 	field, ok := pamAuthFieldForOffset(920)
@@ -1291,7 +1291,7 @@ func TestAllowInterfaceVersionOnlyVariation_AllowsVersionDiff(t *testing.T) {
 	copy(live, ref)
 	binary.LittleEndian.PutUint32(live[8:12], 33)
 
-	ok, note := allowInterfaceVersionOnlyVariation(traceMetadata{}, protocol.WINBINDD_INTERFACE_VERSION_OP, ref, live)
+	ok, note := allowInterfaceVersionOnlyVariation(traceMetadata{}, protocol.WinbindCmdInterfaceVersion, ref, live)
 	if !ok {
 		t.Fatalf("allowInterfaceVersionOnlyVariation(traceMetadata{}, ) = false, want true")
 	}
@@ -1310,7 +1310,7 @@ func TestAllowInterfaceVersionOnlyVariation_AllowsVersionDiffForNullCmd(t *testi
 	copy(live, ref)
 	binary.LittleEndian.PutUint32(live[8:12], 33)
 
-	ok, note := allowInterfaceVersionOnlyVariation(traceMetadata{}, protocol.WINBINDD_NULL, ref, live)
+	ok, note := allowInterfaceVersionOnlyVariation(traceMetadata{}, protocol.WinbindCmdNull, ref, live)
 	if !ok {
 		t.Fatalf("allowInterfaceVersionOnlyVariation(traceMetadata{}, WINBINDD_NULL) = false, want true")
 	}
@@ -1330,7 +1330,7 @@ func TestAllowInterfaceVersionOnlyVariation_RejectsOtherFieldDiff(t *testing.T) 
 	binary.LittleEndian.PutUint32(live[8:12], 33)
 	binary.LittleEndian.PutUint32(live[4:8], 3)
 
-	ok, _ := allowInterfaceVersionOnlyVariation(traceMetadata{}, protocol.WINBINDD_INTERFACE_VERSION_QUERY, ref, live)
+	ok, _ := allowInterfaceVersionOnlyVariation(traceMetadata{}, protocol.WinbindCmdInterfaceVersionQuery, ref, live)
 	if ok {
 		t.Fatalf("allowInterfaceVersionOnlyVariation(traceMetadata{}, ) = true, want false when struct_version differs")
 	}
@@ -1346,7 +1346,7 @@ func TestAllowInterfaceVersionOnlyVariation_RejectsNonInterfaceCmd(t *testing.T)
 	copy(live, ref)
 	binary.LittleEndian.PutUint32(live[8:12], 33)
 
-	ok, _ := allowInterfaceVersionOnlyVariation(traceMetadata{}, protocol.WINBINDD_GETPWUID, ref, live)
+	ok, _ := allowInterfaceVersionOnlyVariation(traceMetadata{}, protocol.WinbindCmdGetUserByUID, ref, live)
 	if ok {
 		t.Fatalf("allowInterfaceVersionOnlyVariation(traceMetadata{}, ) = true, want false for non-interface-version cmd")
 	}
@@ -1363,7 +1363,7 @@ func TestAllowInfoVersionOnlyVariation_AllowsVersionDiff(t *testing.T) {
 	copy(live, ref)
 	copy(live[9:], []byte("adbind-dev\x00"))
 
-	ok, note := allowInfoVersionOnlyVariation(traceMetadata{}, protocol.WINBINDD_INFO, ref, live)
+	ok, note := allowInfoVersionOnlyVariation(traceMetadata{}, protocol.WinbindCmdInfo, ref, live)
 	if !ok {
 		t.Fatalf("allowInfoVersionOnlyVariation(traceMetadata{}, ) = false, want true")
 	}
@@ -1384,7 +1384,7 @@ func TestAllowInfoVersionOnlyVariation_RejectsOtherFieldDiff(t *testing.T) {
 	copy(live[9:], []byte("adbind-dev\x00"))
 	live[8] = '/'
 
-	ok, _ := allowInfoVersionOnlyVariation(traceMetadata{}, protocol.WINBINDD_INFO, ref, live)
+	ok, _ := allowInfoVersionOnlyVariation(traceMetadata{}, protocol.WinbindCmdInfo, ref, live)
 	if ok {
 		t.Fatalf("allowInfoVersionOnlyVariation(traceMetadata{}, ) = true, want false when non-version fields differ")
 	}
@@ -1401,7 +1401,7 @@ func TestAllowInfoVersionOnlyVariation_RejectsNonInfoCmd(t *testing.T) {
 	copy(live, ref)
 	copy(live[9:], []byte("adbind-dev\x00"))
 
-	ok, _ := allowInfoVersionOnlyVariation(traceMetadata{}, protocol.WINBINDD_GETPWNAM, ref, live)
+	ok, _ := allowInfoVersionOnlyVariation(traceMetadata{}, protocol.WinbindCmdGetUserByName, ref, live)
 	if ok {
 		t.Fatalf("allowInfoVersionOnlyVariation(traceMetadata{}, ) = true, want false for non-cmd33")
 	}
@@ -1417,7 +1417,7 @@ func TestAllowLookupNameNotFoundStructVersionVariation_AllowsStructVersionOnlyDi
 	copy(live, ref)
 	binary.LittleEndian.PutUint32(live[4:8], 2)
 
-	ok, note := allowLookupNameNotFoundStructVersionVariation(traceMetadata{}, protocol.WINBINDD_LOOKUPNAME, ref, live)
+	ok, note := allowLookupNameNotFoundStructVersionVariation(traceMetadata{}, protocol.WinbindCmdLookupName, ref, live)
 	if !ok {
 		t.Fatalf("allowLookupNameNotFoundStructVersionVariation(traceMetadata{}, ) = false, want true")
 	}
@@ -1436,7 +1436,7 @@ func TestAllowLookupNameNotFoundStructVersionVariation_RejectsFoundResponse(t *t
 	copy(live, ref)
 	binary.LittleEndian.PutUint32(live[4:8], 2)
 
-	ok, _ := allowLookupNameNotFoundStructVersionVariation(traceMetadata{}, protocol.WINBINDD_LOOKUPNAME, ref, live)
+	ok, _ := allowLookupNameNotFoundStructVersionVariation(traceMetadata{}, protocol.WinbindCmdLookupName, ref, live)
 	if ok {
 		t.Fatalf("allowLookupNameNotFoundStructVersionVariation(traceMetadata{}, ) = true, want false for found response")
 	}
@@ -1453,7 +1453,7 @@ func TestAllowLookupNameNotFoundStructVersionVariation_RejectsOtherPayloadDiff(t
 	binary.LittleEndian.PutUint32(live[4:8], 2)
 	live[8+128] = 1
 
-	ok, _ := allowLookupNameNotFoundStructVersionVariation(traceMetadata{}, protocol.WINBINDD_LOOKUPNAME, ref, live)
+	ok, _ := allowLookupNameNotFoundStructVersionVariation(traceMetadata{}, protocol.WinbindCmdLookupName, ref, live)
 	if ok {
 		t.Fatalf("allowLookupNameNotFoundStructVersionVariation(traceMetadata{}, ) = true, want false when non-struct bytes differ")
 	}
@@ -1471,7 +1471,7 @@ func TestAllowCmd43ResponseMismatch_AllowsAndSummarizes(t *testing.T) {
 		live[i] = 0
 	}
 
-	ok, note := allowCmd43ResponseMismatch(traceMetadata{}, protocol.WINBINDD_ALLOCATE_UID, ref, live)
+	ok, note := allowCmd43ResponseMismatch(traceMetadata{}, protocol.WinbindCmdAllocateUID, ref, live)
 	if !ok {
 		t.Fatalf("allowCmd43ResponseMismatch(traceMetadata{}, ) = false, want true")
 	}
@@ -1487,7 +1487,7 @@ func TestAllowCmd43ResponseMismatch_RejectsNonCmd43(t *testing.T) {
 	ref := []byte{1, 2, 3}
 	live := []byte{1, 9, 3}
 
-	ok, _ := allowCmd43ResponseMismatch(traceMetadata{}, protocol.WINBINDD_NETBIOS_NAME, ref, live)
+	ok, _ := allowCmd43ResponseMismatch(traceMetadata{}, protocol.WinbindCmdNetBIOSName, ref, live)
 	if ok {
 		t.Fatalf("allowCmd43ResponseMismatch(traceMetadata{}, ) = true, want false for non-cmd43")
 	}
@@ -1508,7 +1508,7 @@ func TestAllowDomainInfoDNSCaseOnlyVariation_AllowsCaseOnlyDiff(t *testing.T) {
 	copy(live, ref)
 	copy(live[8+256:], []byte("EU.EXAMPLE.COM\x00"))
 
-	ok, note := allowDomainInfoDNSCaseOnlyVariation(traceMetadata{}, protocol.WINBINDD_DOMAIN_INFO, ref, live)
+	ok, note := allowDomainInfoDNSCaseOnlyVariation(traceMetadata{}, protocol.WinbindCmdDomainInfo, ref, live)
 	if !ok {
 		t.Fatalf("allowDomainInfoDNSCaseOnlyVariation(traceMetadata{}, ) = false, want true")
 	}
@@ -1536,7 +1536,7 @@ func TestAllowDomainInfoDNSCaseOnlyVariation_RejectsOtherFieldDiff(t *testing.T)
 	copy(live[8+256:], []byte("EU.EXAMPLE.COM\x00"))
 	copy(live[8+512:], []byte("S-1-5-21-5-7-6\x00"))
 
-	ok, _ := allowDomainInfoDNSCaseOnlyVariation(traceMetadata{}, protocol.WINBINDD_DOMAIN_INFO, ref, live)
+	ok, _ := allowDomainInfoDNSCaseOnlyVariation(traceMetadata{}, protocol.WinbindCmdDomainInfo, ref, live)
 	if ok {
 		t.Fatalf("allowDomainInfoDNSCaseOnlyVariation(traceMetadata{}, ) = true, want false when SID differs")
 	}
@@ -1546,7 +1546,7 @@ func TestAllowDomainInfoDNSCaseOnlyVariation_RejectsNonCmd35(t *testing.T) {
 	ref := []byte{1, 2, 3}
 	live := []byte{1, 9, 3}
 
-	ok, _ := allowDomainInfoDNSCaseOnlyVariation(traceMetadata{}, protocol.WINBINDD_INFO, ref, live)
+	ok, _ := allowDomainInfoDNSCaseOnlyVariation(traceMetadata{}, protocol.WinbindCmdInfo, ref, live)
 	if ok {
 		t.Fatalf("allowDomainInfoDNSCaseOnlyVariation(traceMetadata{}, ) = true, want false for non-cmd35")
 	}
@@ -1578,7 +1578,7 @@ func TestParseSID2XIDFromWbinfoSAndYReferenceStraces(t *testing.T) {
 				t.Fatalf("SID2XID response packet not found in %s", stracePath)
 			}
 
-			attrs := extractResponseAttributes(traceMetadata{}, respData, protocol.WINBINDD_PING)
+			attrs := extractResponseAttributes(traceMetadata{}, respData, protocol.WinbindCmdPing)
 			if got := attrs["xid_type_abbrev"]; got != tt.wantAbbrev {
 				t.Fatalf("xid_type_abbrev = %q, want %q", got, tt.wantAbbrev)
 			}
@@ -1647,7 +1647,7 @@ func TestWriteWinbindRequestSplitsTrailingSideband(t *testing.T) {
 	recorder := &recordingConn{Conn: client}
 	raw := make([]byte, 2128+46)
 	binary.LittleEndian.PutUint32(raw[0:4], 2128)
-	binary.LittleEndian.PutUint32(raw[4:8], protocol.WINBINDD_PING)
+	binary.LittleEndian.PutUint32(raw[4:8], protocol.WinbindCmdPing)
 	copy(raw[2128:], []byte("S-1-5-21-647557796-3002075530-702996772-12749"))
 
 	done := make(chan error, 1)
@@ -1680,7 +1680,7 @@ func TestWriteWinbindRequestSplitsTrailingSideband(t *testing.T) {
 
 func findSID2XIDResponse(packets []comparePacket) ([]byte, bool) {
 	for i := 0; i+1 < len(packets); i++ {
-		if packets[i].op != "write" || packets[i].cmd != protocol.WINBINDD_PING {
+		if packets[i].op != "write" || packets[i].cmd != protocol.WinbindCmdPing {
 			continue
 		}
 		if packets[i+1].op != "read" {
@@ -1695,11 +1695,11 @@ func findSID2XIDResponse(packets []comparePacket) ([]byte, bool) {
 }
 
 func makeRequestWithCmdAndUser(cmd uint32, user string) []byte {
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(requestSize))
 	binary.LittleEndian.PutUint32(buf[4:8], cmd)
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], []byte(user+"\x00"))
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], []byte(user+"\x00"))
 	return buf
 }
 
@@ -1707,52 +1707,52 @@ func TestCmd43NameToSidCompatCommandNames(t *testing.T) {
 	meta := recordingMetadata([]string{"wbinfo", "-n", "DOMAIN\\user"}, nil)
 
 	var req protocol.WinbinddRequest
-	req.Cmd = protocol.WINBINDD_ALLOCATE_UID
+	req.Cmd = protocol.WinbindCmdAllocateUID
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 
 	if got := commandNameForRequest(meta, &req, nil); got != "WINBINDD_NETBIOS_NAME" {
 		t.Fatalf("commandNameForRequest(meta, ) = %q, want %q", got, "WINBINDD_NETBIOS_NAME")
 	}
-	if got := commandNameForResponse(meta, protocol.WINBINDD_ALLOCATE_UID, nil); got != "WINBINDD_NETBIOS_NAME" {
+	if got := commandNameForResponse(meta, protocol.WinbindCmdAllocateUID, nil); got != "WINBINDD_NETBIOS_NAME" {
 		t.Fatalf("commandNameForResponse(meta, ) = %q, want %q", got, "WINBINDD_NETBIOS_NAME")
 	}
-	if got := resolveEffectiveResponseCmd(meta, protocol.WINBINDD_ALLOCATE_UID, "WINBINDD_NETBIOS_NAME"); got != protocol.WINBINDD_NETBIOS_NAME {
-		t.Fatalf("resolveEffectiveResponseCmd(meta, ) = %d, want %d", got, protocol.WINBINDD_NETBIOS_NAME)
+	if got := resolveEffectiveResponseCmd(meta, protocol.WinbindCmdAllocateUID, "WINBINDD_NETBIOS_NAME"); got != protocol.WinbindCmdNetBIOSName {
+		t.Fatalf("resolveEffectiveResponseCmd(meta, ) = %d, want %d", got, protocol.WinbindCmdNetBIOSName)
 	}
 }
 
 func TestRemapRequestForLiveCompatCmd43NameToSid(t *testing.T) {
 	meta := recordingMetadata([]string{"wbinfo", "-n", "DOMAIN\\user"}, nil)
 
-	raw := makeRequestWithCmdAndUser(protocol.WINBINDD_ALLOCATE_UID, "wbinfo")
+	raw := makeRequestWithCmdAndUser(protocol.WinbindCmdAllocateUID, "wbinfo")
 	remapped := remapRequestForLiveCompat(meta, raw)
 
-	if got := binary.LittleEndian.Uint32(raw[4:8]); got != protocol.WINBINDD_ALLOCATE_UID {
-		t.Fatalf("original cmd modified to %d, want %d", got, protocol.WINBINDD_ALLOCATE_UID)
+	if got := binary.LittleEndian.Uint32(raw[4:8]); got != protocol.WinbindCmdAllocateUID {
+		t.Fatalf("original cmd modified to %d, want %d", got, protocol.WinbindCmdAllocateUID)
 	}
-	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_NETBIOS_NAME {
-		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_NETBIOS_NAME)
+	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WinbindCmdNetBIOSName {
+		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WinbindCmdNetBIOSName)
 	}
 }
 
 func TestRemapRequestForLiveCompatCmd43NonNameToSidUnchanged(t *testing.T) {
 	meta := recordingMetadata([]string{"wbinfo", "-S", "S-1-5-21-5-7-6-1000"}, nil)
 
-	raw := makeRequestWithCmdAndUser(protocol.WINBINDD_ALLOCATE_UID, "wbinfo")
+	raw := makeRequestWithCmdAndUser(protocol.WinbindCmdAllocateUID, "wbinfo")
 	remapped := remapRequestForLiveCompat(meta, raw)
 
-	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_ALLOCATE_UID {
-		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_ALLOCATE_UID)
+	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WinbindCmdAllocateUID {
+		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WinbindCmdAllocateUID)
 	}
 }
 
 func TestCmd13AuthenticateCompatCommandNames(t *testing.T) {
 	meta := recordingMetadata([]string{"wbinfo", "--authenticate=user01"}, nil)
 
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
-	req.Cmd = protocol.WINBINDD_LOOKUPNAME
+	req.Cmd = protocol.WinbindCmdLookupName
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 	copy(req.Agent[40:], []byte("user01\x00"))
 	copy(req.AgentExtra[40:], []byte("TAIL9\x00"))
@@ -1760,35 +1760,35 @@ func TestCmd13AuthenticateCompatCommandNames(t *testing.T) {
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
 	binary.LittleEndian.PutUint32(buf[4:8], req.Cmd)
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], req.Agent[:])
+	copy(buf[24+protocol.WinbindFixedStringLen*2:24+protocol.WinbindFixedStringLen*3], req.AgentExtra[:])
 
 	if got := commandNameForRequest(meta, &req, buf); got != "WINBINDD_PAM_AUTH" {
 		t.Fatalf("commandNameForRequest(meta, ) = %q, want %q", got, "WINBINDD_PAM_AUTH")
 	}
-	if got := commandNameForResponse(meta, protocol.WINBINDD_LOOKUPNAME, nil); got != "WINBINDD_PAM_AUTH" {
+	if got := commandNameForResponse(meta, protocol.WinbindCmdLookupName, nil); got != "WINBINDD_PAM_AUTH" {
 		t.Fatalf("commandNameForResponse(meta, ) = %q, want %q", got, "WINBINDD_PAM_AUTH")
 	}
-	if got := resolveEffectiveResponseCmd(meta, protocol.WINBINDD_LOOKUPNAME, "WINBINDD_PAM_AUTH"); got != protocol.WINBINDD_PAM_AUTH {
-		t.Fatalf("resolveEffectiveResponseCmd(meta, ) = %d, want %d", got, protocol.WINBINDD_PAM_AUTH)
+	if got := resolveEffectiveResponseCmd(meta, protocol.WinbindCmdLookupName, "WINBINDD_PAM_AUTH"); got != protocol.WinbindCmdPAMAuth {
+		t.Fatalf("resolveEffectiveResponseCmd(meta, ) = %d, want %d", got, protocol.WinbindCmdPAMAuth)
 	}
 }
 
 func TestRemapRequestForLiveCompatCmd13Authenticate(t *testing.T) {
 	meta := recordingMetadata([]string{"wbinfo", "--authenticate=user01"}, nil)
 
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(requestSize))
-	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_LOOKUPNAME)
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], []byte("wbinfo\x00"))
-	copy(buf[24+protocol.FSTRING_LEN+40:24+protocol.FSTRING_LEN*2], []byte("user01\x00"))
-	copy(buf[24+protocol.FSTRING_LEN*2+40:24+protocol.FSTRING_LEN*3], []byte("TAIL9\x00"))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdLookupName)
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], []byte("wbinfo\x00"))
+	copy(buf[24+protocol.WinbindFixedStringLen+40:24+protocol.WinbindFixedStringLen*2], []byte("user01\x00"))
+	copy(buf[24+protocol.WinbindFixedStringLen*2+40:24+protocol.WinbindFixedStringLen*3], []byte("TAIL9\x00"))
 
 	remapped := remapRequestForLiveCompat(meta, buf)
 
-	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_PAM_AUTH {
-		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_PAM_AUTH)
+	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WinbindCmdPAMAuth {
+		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WinbindCmdPAMAuth)
 	}
 
 	req, err := protocol.ParseRequest(remapped)
@@ -1806,10 +1806,10 @@ func TestRemapRequestForLiveCompatCmd13Authenticate(t *testing.T) {
 func TestCmd13Krb5AuthCompatCommandNames(t *testing.T) {
 	meta := recordingMetadata([]string{"wbinfo", "--krb5auth=user01"}, nil)
 
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
-	req.Cmd = protocol.WINBINDD_LOOKUPNAME
+	req.Cmd = protocol.WinbindCmdLookupName
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 	copy(req.Agent[40:], []byte("user01\x00"))
 	copy(req.AgentExtra[40:], []byte("00001\x00"))
@@ -1817,13 +1817,13 @@ func TestCmd13Krb5AuthCompatCommandNames(t *testing.T) {
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
 	binary.LittleEndian.PutUint32(buf[4:8], req.Cmd)
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], req.Agent[:])
+	copy(buf[24+protocol.WinbindFixedStringLen*2:24+protocol.WinbindFixedStringLen*3], req.AgentExtra[:])
 
 	if got := commandNameForRequest(meta, &req, buf); got != "WINBINDD_PAM_AUTH" {
 		t.Fatalf("commandNameForRequest(meta, ) = %q, want %q", got, "WINBINDD_PAM_AUTH")
 	}
-	if got := commandNameForResponse(meta, protocol.WINBINDD_LOOKUPNAME, nil); got != "WINBINDD_PAM_AUTH" {
+	if got := commandNameForResponse(meta, protocol.WinbindCmdLookupName, nil); got != "WINBINDD_PAM_AUTH" {
 		t.Fatalf("commandNameForResponse(meta, ) = %q, want %q", got, "WINBINDD_PAM_AUTH")
 	}
 }
@@ -1831,18 +1831,18 @@ func TestCmd13Krb5AuthCompatCommandNames(t *testing.T) {
 func TestRemapRequestForLiveCompatCmd13Krb5Auth(t *testing.T) {
 	meta := recordingMetadata([]string{"wbinfo", "--krb5auth=user01"}, nil)
 
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(requestSize))
-	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_LOOKUPNAME)
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], []byte("wbinfo\x00"))
-	copy(buf[24+protocol.FSTRING_LEN+40:24+protocol.FSTRING_LEN*2], []byte("user01\x00"))
-	copy(buf[24+protocol.FSTRING_LEN*2+40:24+protocol.FSTRING_LEN*3], []byte("00001\x00"))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdLookupName)
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], []byte("wbinfo\x00"))
+	copy(buf[24+protocol.WinbindFixedStringLen+40:24+protocol.WinbindFixedStringLen*2], []byte("user01\x00"))
+	copy(buf[24+protocol.WinbindFixedStringLen*2+40:24+protocol.WinbindFixedStringLen*3], []byte("00001\x00"))
 
 	remapped := remapRequestForLiveCompat(meta, buf)
 
-	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_PAM_AUTH {
-		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_PAM_AUTH)
+	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WinbindCmdPAMAuth {
+		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WinbindCmdPAMAuth)
 	}
 
 	req, err := protocol.ParseRequest(remapped)
@@ -1857,10 +1857,10 @@ func TestRemapRequestForLiveCompatCmd13Krb5Auth(t *testing.T) {
 func TestCmd13PamLogonCompatCommandNames(t *testing.T) {
 	meta := recordingMetadata([]string{"wbinfo", "--pam-logon=user01"}, nil)
 
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
-	req.Cmd = protocol.WINBINDD_LOOKUPNAME
+	req.Cmd = protocol.WinbindCmdLookupName
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 	copy(req.Agent[40:], []byte("user01\x00"))
 	copy(req.AgentExtra[40:], []byte("00001\x00"))
@@ -1868,13 +1868,13 @@ func TestCmd13PamLogonCompatCommandNames(t *testing.T) {
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
 	binary.LittleEndian.PutUint32(buf[4:8], req.Cmd)
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], req.Agent[:])
+	copy(buf[24+protocol.WinbindFixedStringLen*2:24+protocol.WinbindFixedStringLen*3], req.AgentExtra[:])
 
 	if got := commandNameForRequest(meta, &req, buf); got != "WINBINDD_PAM_AUTH" {
 		t.Fatalf("commandNameForRequest(meta, ) = %q, want %q", got, "WINBINDD_PAM_AUTH")
 	}
-	if got := commandNameForResponse(meta, protocol.WINBINDD_LOOKUPNAME, nil); got != "WINBINDD_PAM_AUTH" {
+	if got := commandNameForResponse(meta, protocol.WinbindCmdLookupName, nil); got != "WINBINDD_PAM_AUTH" {
 		t.Fatalf("commandNameForResponse(meta, ) = %q, want %q", got, "WINBINDD_PAM_AUTH")
 	}
 }
@@ -1882,18 +1882,18 @@ func TestCmd13PamLogonCompatCommandNames(t *testing.T) {
 func TestRemapRequestForLiveCompatCmd13PamLogon(t *testing.T) {
 	meta := recordingMetadata([]string{"wbinfo", "--pam-logon=user01"}, nil)
 
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(requestSize))
-	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_LOOKUPNAME)
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], []byte("wbinfo\x00"))
-	copy(buf[24+protocol.FSTRING_LEN+40:24+protocol.FSTRING_LEN*2], []byte("user01\x00"))
-	copy(buf[24+protocol.FSTRING_LEN*2+40:24+protocol.FSTRING_LEN*3], []byte("00001\x00"))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdLookupName)
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], []byte("wbinfo\x00"))
+	copy(buf[24+protocol.WinbindFixedStringLen+40:24+protocol.WinbindFixedStringLen*2], []byte("user01\x00"))
+	copy(buf[24+protocol.WinbindFixedStringLen*2+40:24+protocol.WinbindFixedStringLen*3], []byte("00001\x00"))
 
 	remapped := remapRequestForLiveCompat(meta, buf)
 
-	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_PAM_AUTH {
-		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_PAM_AUTH)
+	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WinbindCmdPAMAuth {
+		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WinbindCmdPAMAuth)
 	}
 
 	req, err := protocol.ParseRequest(remapped)
@@ -1906,10 +1906,10 @@ func TestRemapRequestForLiveCompatCmd13PamLogon(t *testing.T) {
 }
 
 func TestCmd13PamWinbindCompatCommandNames(t *testing.T) {
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
-	req.Cmd = protocol.WINBINDD_LOOKUPNAME
+	req.Cmd = protocol.WinbindCmdLookupName
 	copy(req.Agent[:], []byte("PAM_WINBIND[sudo]\x00"))
 	copy(req.Agent[40:], []byte("user01\x00"))
 	copy(req.AgentExtra[40:], []byte("3049\x00"))
@@ -1917,8 +1917,8 @@ func TestCmd13PamWinbindCompatCommandNames(t *testing.T) {
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
 	binary.LittleEndian.PutUint32(buf[4:8], req.Cmd)
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], req.Agent[:])
+	copy(buf[24+protocol.WinbindFixedStringLen*2:24+protocol.WinbindFixedStringLen*3], req.AgentExtra[:])
 
 	if got := commandNameForRequest(traceMetadata{}, &req, buf); got != "WINBINDD_PAM_AUTH" {
 		t.Fatalf("commandNameForRequest(traceMetadata{}, ) = %q, want %q", got, "WINBINDD_PAM_AUTH")
@@ -1929,18 +1929,18 @@ func TestCmd13PamWinbindCompatCommandNames(t *testing.T) {
 }
 
 func TestRemapRequestForLiveCompatCmd13PamWinbind(t *testing.T) {
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(requestSize))
-	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_LOOKUPNAME)
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], []byte("PAM_WINBIND[sudo]\x00"))
-	copy(buf[24+protocol.FSTRING_LEN+40:24+protocol.FSTRING_LEN*2], []byte("user01\x00"))
-	copy(buf[24+protocol.FSTRING_LEN*2+40:24+protocol.FSTRING_LEN*3], []byte("3049\x00"))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdLookupName)
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], []byte("PAM_WINBIND[sudo]\x00"))
+	copy(buf[24+protocol.WinbindFixedStringLen+40:24+protocol.WinbindFixedStringLen*2], []byte("user01\x00"))
+	copy(buf[24+protocol.WinbindFixedStringLen*2+40:24+protocol.WinbindFixedStringLen*3], []byte("3049\x00"))
 
 	remapped := remapRequestForLiveCompat(traceMetadata{}, buf)
 
-	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_PAM_AUTH {
-		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_PAM_AUTH)
+	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WinbindCmdPAMAuth {
+		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WinbindCmdPAMAuth)
 	}
 
 	req, err := protocol.ParseRequest(remapped)
@@ -1958,21 +1958,21 @@ func TestRemapRequestForLiveCompatCmd13PamWinbind(t *testing.T) {
 func TestCmd13Proto31AlwaysPamAuthCommandName(t *testing.T) {
 	meta := traceMetadata{version: 31}
 
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
-	req.Cmd = protocol.WINBINDD_LOOKUPNAME
+	req.Cmd = protocol.WinbindCmdLookupName
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
 	binary.LittleEndian.PutUint32(buf[4:8], req.Cmd)
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], req.Agent[:])
 
 	if got := commandNameForRequest(meta, &req, buf); got != "WINBINDD_PAM_AUTH" {
 		t.Fatalf("commandNameForRequest(meta, ) = %q, want %q", got, "WINBINDD_PAM_AUTH")
 	}
-	if got := commandNameForResponse(meta, protocol.WINBINDD_LOOKUPNAME, nil); got != "WINBINDD_PAM_AUTH" {
+	if got := commandNameForResponse(meta, protocol.WinbindCmdLookupName, nil); got != "WINBINDD_PAM_AUTH" {
 		t.Fatalf("commandNameForResponse(meta, ) = %q, want %q", got, "WINBINDD_PAM_AUTH")
 	}
 }
@@ -1980,22 +1980,22 @@ func TestCmd13Proto31AlwaysPamAuthCommandName(t *testing.T) {
 func TestRemapRequestForLiveCompatCmd13Proto31AlwaysPamAuth(t *testing.T) {
 	meta := traceMetadata{version: 31}
 
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(requestSize))
-	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_LOOKUPNAME)
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], []byte("wbinfo\x00"))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdLookupName)
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], []byte("wbinfo\x00"))
 
 	remapped := remapRequestForLiveCompat(meta, buf)
 
-	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_PAM_AUTH {
-		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_PAM_AUTH)
+	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WinbindCmdPAMAuth {
+		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WinbindCmdPAMAuth)
 	}
 }
 
 func TestExtractCompatCmd13AuthPasswordPrefixPlusTail(t *testing.T) {
 	var req protocol.WinbinddRequest
-	req.Cmd = protocol.WINBINDD_LOOKUPNAME
+	req.Cmd = protocol.WinbindCmdLookupName
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 	copy(req.Agent[40:], []byte("user01\x00"))
 	protocol.SetString(req.Data[:], "AUTHMASK0")
@@ -2008,7 +2008,7 @@ func TestExtractCompatCmd13AuthPasswordPrefixPlusTail(t *testing.T) {
 
 func TestExtractCompatCmd13AuthPasswordFromAgentExtraOffset32(t *testing.T) {
 	var req protocol.WinbinddRequest
-	req.Cmd = protocol.WINBINDD_LOOKUPNAME
+	req.Cmd = protocol.WinbindCmdLookupName
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 	copy(req.Agent[40:], []byte("user01\x00"))
 	copy(req.AgentExtra[32:], []byte("AUTHMASK00001\x00"))
@@ -2019,7 +2019,7 @@ func TestExtractCompatCmd13AuthPasswordFromAgentExtraOffset32(t *testing.T) {
 }
 
 func TestExtractRequestAttributesGetPwSidCompat(t *testing.T) {
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddGetPwSid
@@ -2033,12 +2033,12 @@ func TestExtractRequestAttributesGetPwSidCompat(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[12:16], req.Pid)
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
-	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
-	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
+	copy(buf[24:24+protocol.WinbindFixedStringLen], req.Domain[:])
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], req.Agent[:])
+	copy(buf[24+protocol.WinbindFixedStringLen*2:24+protocol.WinbindFixedStringLen*3], req.AgentExtra[:])
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3:24+protocol.WinbindFixedStringLen*3+4], req.UID)
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3+4:24+protocol.WinbindFixedStringLen*3+8], req.GID)
+	copy(buf[24+protocol.WinbindFixedStringLen*3+8:], req.Data[:])
 
 	attrs := extractRequestAttributes(traceMetadata{}, buf)
 	if got := attrs["cmd"]; got != "3 (WINBINDD_GETPWSID)" {
@@ -2053,7 +2053,7 @@ func TestExtractRequestAttributesGetPwSidCompat(t *testing.T) {
 }
 
 func TestExtractRequestAttributesLookupSIDCompat(t *testing.T) {
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddLookupSid
@@ -2067,12 +2067,12 @@ func TestExtractRequestAttributesLookupSIDCompat(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[12:16], req.Pid)
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
-	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
-	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
+	copy(buf[24:24+protocol.WinbindFixedStringLen], req.Domain[:])
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], req.Agent[:])
+	copy(buf[24+protocol.WinbindFixedStringLen*2:24+protocol.WinbindFixedStringLen*3], req.AgentExtra[:])
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3:24+protocol.WinbindFixedStringLen*3+4], req.UID)
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3+4:24+protocol.WinbindFixedStringLen*3+8], req.GID)
+	copy(buf[24+protocol.WinbindFixedStringLen*3+8:], req.Data[:])
 
 	attrs := extractRequestAttributes(traceMetadata{}, buf)
 	if got := attrs["cmd"]; got != "21 (WINBINDD_LOOKUPSID)" {
@@ -2087,7 +2087,7 @@ func TestExtractRequestAttributesLookupSIDCompat(t *testing.T) {
 }
 
 func TestExtractRequestAttributesGetUserSIDsCompat(t *testing.T) {
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddGetUserSIDs
@@ -2101,12 +2101,12 @@ func TestExtractRequestAttributesGetUserSIDsCompat(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[12:16], req.Pid)
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
-	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
-	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
+	copy(buf[24:24+protocol.WinbindFixedStringLen], req.Domain[:])
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], req.Agent[:])
+	copy(buf[24+protocol.WinbindFixedStringLen*2:24+protocol.WinbindFixedStringLen*3], req.AgentExtra[:])
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3:24+protocol.WinbindFixedStringLen*3+4], req.UID)
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3+4:24+protocol.WinbindFixedStringLen*3+8], req.GID)
+	copy(buf[24+protocol.WinbindFixedStringLen*3+8:], req.Data[:])
 
 	attrs := extractRequestAttributes(traceMetadata{}, buf)
 	if got := attrs["cmd"]; got != "44 (WINBINDD_GETUSERSIDS)" {
@@ -2121,7 +2121,7 @@ func TestExtractRequestAttributesGetUserSIDsCompat(t *testing.T) {
 }
 
 func TestExtractRequestAttributesGetUserDomGroupsCompat(t *testing.T) {
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddGetUserDomGroups
@@ -2135,12 +2135,12 @@ func TestExtractRequestAttributesGetUserDomGroupsCompat(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[12:16], req.Pid)
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
-	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
-	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
+	copy(buf[24:24+protocol.WinbindFixedStringLen], req.Domain[:])
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], req.Agent[:])
+	copy(buf[24+protocol.WinbindFixedStringLen*2:24+protocol.WinbindFixedStringLen*3], req.AgentExtra[:])
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3:24+protocol.WinbindFixedStringLen*3+4], req.UID)
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3+4:24+protocol.WinbindFixedStringLen*3+8], req.GID)
+	copy(buf[24+protocol.WinbindFixedStringLen*3+8:], req.Data[:])
 
 	attrs := extractRequestAttributes(traceMetadata{}, buf)
 	if got := attrs["cmd"]; got != "45 (WINBINDD_GETUSERDOMGROUPS)" {
@@ -2155,7 +2155,7 @@ func TestExtractRequestAttributesGetUserDomGroupsCompat(t *testing.T) {
 }
 
 func TestExtractRequestAttributesGetSidAliasesCompat(t *testing.T) {
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddGetSidAliases
@@ -2169,12 +2169,12 @@ func TestExtractRequestAttributesGetSidAliasesCompat(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[12:16], req.Pid)
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
-	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
-	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
+	copy(buf[24:24+protocol.WinbindFixedStringLen], req.Domain[:])
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], req.Agent[:])
+	copy(buf[24+protocol.WinbindFixedStringLen*2:24+protocol.WinbindFixedStringLen*3], req.AgentExtra[:])
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3:24+protocol.WinbindFixedStringLen*3+4], req.UID)
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3+4:24+protocol.WinbindFixedStringLen*3+8], req.GID)
+	copy(buf[24+protocol.WinbindFixedStringLen*3+8:], req.Data[:])
 
 	attrs := extractRequestAttributes(traceMetadata{}, buf)
 	if got := attrs["cmd"]; got != "46 (WINBINDD_GETSIDALIASES)" {
@@ -2189,7 +2189,7 @@ func TestExtractRequestAttributesGetSidAliasesCompat(t *testing.T) {
 }
 
 func TestExtractRequestAttributesGetSidAliasesCompatRaw47(t *testing.T) {
-	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	const requestSize = 24 + protocol.WinbindFixedStringLen*3 + 8 + 1024
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddGetSidAliasesV2
@@ -2203,12 +2203,12 @@ func TestExtractRequestAttributesGetSidAliasesCompatRaw47(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[12:16], req.Pid)
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
-	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
-	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
-	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
+	copy(buf[24:24+protocol.WinbindFixedStringLen], req.Domain[:])
+	copy(buf[24+protocol.WinbindFixedStringLen:24+protocol.WinbindFixedStringLen*2], req.Agent[:])
+	copy(buf[24+protocol.WinbindFixedStringLen*2:24+protocol.WinbindFixedStringLen*3], req.AgentExtra[:])
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3:24+protocol.WinbindFixedStringLen*3+4], req.UID)
+	binary.LittleEndian.PutUint32(buf[24+protocol.WinbindFixedStringLen*3+4:24+protocol.WinbindFixedStringLen*3+8], req.GID)
+	copy(buf[24+protocol.WinbindFixedStringLen*3+8:], req.Data[:])
 
 	attrs := extractRequestAttributes(traceMetadata{}, buf)
 	if got := attrs["cmd"]; got != "47 (WINBINDD_GETSIDALIASES)" {

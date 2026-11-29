@@ -1219,7 +1219,7 @@ func (d *Domain) watchDN(dn string) {
 	d.mu.Lock()
 	limit := d.cfg.MaxWatchedDNs
 	if limit <= 0 {
-		limit = config.DefaultMaxWatchedDNs
+		limit = config.DefaultWatchedDNLimit
 	}
 	if len(d.watchedDN) >= limit {
 		for old := range d.watchedDN {

@@ -64,14 +64,14 @@ type LinuxKerberosSettings struct {
 // it does not check host runtime support.
 func (c *Config) WinbindEnabled() bool {
 	return c != nil && c.Profile() == LinuxWinbindProfile &&
-		(c.Winbind == nil || valueOr(c.Winbind.Enabled, true))
+		(c.Winbind == nil || c.Winbind.Enabled == nil || *c.Winbind.Enabled)
 }
 
 // LinuxLDAPProxyEnabled requires explicit LDAP listener enablement in Linux
 // policy; omitted listener settings do not opt into the proxy.
 func (c *Config) LinuxLDAPProxyEnabled() bool {
 	return c != nil && c.Profile() == LinuxWinbindProfile && c.Listeners != nil &&
-		c.Listeners.LDAP != nil && valueOr(c.Listeners.LDAP.Enabled, false)
+		c.Listeners.LDAP != nil && c.Listeners.LDAP.Enabled != nil && *c.Listeners.LDAP.Enabled
 }
 
 // HasLinuxRuntimeOptions detects policy requiring the shared Linux owner.
@@ -86,7 +86,7 @@ func (c *Config) HasLinuxRuntimeOptions() bool {
 // It returns zero settings on the first validation error.
 func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if c == nil || c.Profile() != LinuxWinbindProfile {
-		return LinuxSettings{}, fmt.Errorf("Linux settings require runtime.profile: linux_winbind (the Linux default)")
+		return LinuxSettings{}, fmt.Errorf("runtime.profile must be linux_winbind for Linux settings (the Linux default)")
 	}
 	proxy, err := c.EffectiveProxySettings()
 	if err != nil {

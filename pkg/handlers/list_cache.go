@@ -36,7 +36,7 @@ func (c *listReplyCache) get() (*protocol.WinbinddResponse, bool) {
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 		ExtraData:     append([]byte(nil), c.payload...),
 	}

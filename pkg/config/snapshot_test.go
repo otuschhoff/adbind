@@ -152,7 +152,7 @@ func TestSnapshotConsumerNilAdmission(t *testing.T) {
 		wantErr string
 	}{
 		{name: "proxy", resolve: cfg.ResolveProxyPrincipal, wantErr: "configuration is required"},
-		{name: "windows", resolve: cfg.ResolveWindowsPrincipal, wantErr: "Windows settings require runtime.profile: windows_proxy"},
+		{name: "windows", resolve: cfg.ResolveWindowsPrincipal, wantErr: "runtime.profile must be windows_proxy for Windows settings"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got, selection, err := test.resolve("host", nil)

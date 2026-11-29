@@ -209,7 +209,7 @@ func (r *reportOutput) replayPairs(ctx context.Context, conn net.Conn, options r
 }
 
 func allowWinbindGarbageDiff(cmd uint32, ref []byte, live []byte) (bool, string) {
-	if cmd != protocol.WINBINDD_LIST_TRUSTDOM && cmd != compatWinbinddXIDsToSIDs {
+	if cmd != protocol.WinbindCmdListTrustedDomains && cmd != compatWinbinddXIDsToSIDs {
 		return false, ""
 	}
 	if len(ref) != len(live) {
@@ -316,7 +316,7 @@ func (r *reportOutput) printReplayMismatchDetails(pkt, response comparePacket, l
 	if err := r.decodeResponse(pkt.meta, live, pkt.cmd, response.cmdName); err != nil {
 		r.printf("    error decoding: %v\n", err)
 	}
-	if resolveEffectiveResponseCmd(pkt.meta, pkt.cmd, response.cmdName) == protocol.WINBINDD_PAM_AUTH {
+	if resolveEffectiveResponseCmd(pkt.meta, pkt.cmd, response.cmdName) == protocol.WinbindCmdPAMAuth {
 		r.printPamAuthExtraEntryDiff(response.data, live)
 	}
 	r.printReplayFirstDifference(response.data, live)
@@ -445,7 +445,7 @@ func allowInterfaceVersionOnlyVariation(meta traceMetadata, cmd uint32, ref []by
 }
 
 func allowInfoVersionOnlyVariation(meta traceMetadata, cmd uint32, ref []byte, live []byte) (bool, string) {
-	if cmd != protocol.WINBINDD_INFO {
+	if cmd != protocol.WinbindCmdInfo {
 		return false, ""
 	}
 
@@ -474,7 +474,7 @@ func allowInfoVersionOnlyVariation(meta traceMetadata, cmd uint32, ref []byte, l
 }
 
 func allowLookupNameNotFoundStructVersionVariation(meta traceMetadata, cmd uint32, ref []byte, live []byte) (bool, string) {
-	if cmd != protocol.WINBINDD_LOOKUPNAME && cmd != compatWinbinddLookupName {
+	if cmd != protocol.WinbindCmdLookupName && cmd != compatWinbinddLookupName {
 		return false, ""
 	}
 	if len(ref) != len(live) || len(ref) < 8 {
@@ -509,7 +509,7 @@ func allowLookupNameNotFoundStructVersionVariation(meta traceMetadata, cmd uint3
 }
 
 func allowCmd43ResponseMismatch(meta traceMetadata, cmd uint32, ref []byte, live []byte) (bool, string) {
-	if cmd != protocol.WINBINDD_ALLOCATE_UID {
+	if cmd != protocol.WinbindCmdAllocateUID {
 		return false, ""
 	}
 
@@ -519,12 +519,12 @@ func allowCmd43ResponseMismatch(meta traceMetadata, cmd uint32, ref []byte, live
 
 	refName := "<missing>"
 	liveName := "<missing>"
-	if attrs := extractResponseAttributesForCmd(meta, ref, protocol.WINBINDD_NETBIOS_NAME, "WINBINDD_NETBIOS_NAME"); attrs != nil {
+	if attrs := extractResponseAttributesForCmd(meta, ref, protocol.WinbindCmdNetBIOSName, "WINBINDD_NETBIOS_NAME"); attrs != nil {
 		if name, ok := attrs["name"]; ok {
 			refName = name
 		}
 	}
-	if attrs := extractResponseAttributesForCmd(meta, live, protocol.WINBINDD_NETBIOS_NAME, "WINBINDD_NETBIOS_NAME"); attrs != nil {
+	if attrs := extractResponseAttributesForCmd(meta, live, protocol.WinbindCmdNetBIOSName, "WINBINDD_NETBIOS_NAME"); attrs != nil {
 		if name, ok := attrs["name"]; ok {
 			liveName = name
 		}
@@ -534,7 +534,7 @@ func allowCmd43ResponseMismatch(meta traceMetadata, cmd uint32, ref []byte, live
 }
 
 func allowDomainInfoDNSCaseOnlyVariation(meta traceMetadata, cmd uint32, ref []byte, live []byte) (bool, string) {
-	if cmd != protocol.WINBINDD_DOMAIN_INFO {
+	if cmd != protocol.WinbindCmdDomainInfo {
 		return false, ""
 	}
 
@@ -567,10 +567,10 @@ func allowDomainInfoDNSCaseOnlyVariation(meta traceMetadata, cmd uint32, ref []b
 }
 
 func isInterfaceVersionResponseCommand(cmd uint32) bool {
-	return cmd == protocol.WINBINDD_NULL ||
-		cmd == protocol.WINBINDD_INTERFACE_VERSION_OP ||
-		cmd == protocol.WINBINDD_INTERFACE_VERSION_QUERY ||
-		cmd == protocol.WINBINDD_PING
+	return cmd == protocol.WinbindCmdNull ||
+		cmd == protocol.WinbindCmdInterfaceVersion ||
+		cmd == protocol.WinbindCmdInterfaceVersionQuery ||
+		cmd == protocol.WinbindCmdPing
 }
 
 func parseGetDCNameResult(payload []byte, extra []byte) (string, string) {
@@ -578,11 +578,11 @@ func parseGetDCNameResult(payload []byte, extra []byte) (string, string) {
 	var dcIP string
 
 	if len(payload) > 0 {
-		dcName = strings.TrimSpace(protocol.ExtractString(payload[:min(len(payload), protocol.FSTRING_LEN)]))
+		dcName = strings.TrimSpace(protocol.ExtractString(payload[:min(len(payload), protocol.WinbindFixedStringLen)]))
 	}
 
-	if len(payload) >= 2*protocol.FSTRING_LEN {
-		dcIP = strings.TrimSpace(protocol.ExtractString(payload[protocol.FSTRING_LEN : 2*protocol.FSTRING_LEN]))
+	if len(payload) >= 2*protocol.WinbindFixedStringLen {
+		dcIP = strings.TrimSpace(protocol.ExtractString(payload[protocol.WinbindFixedStringLen : 2*protocol.WinbindFixedStringLen]))
 	}
 
 	extraName, extraIP := parseGetDCNameExtra(extra)

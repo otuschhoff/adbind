@@ -36,7 +36,7 @@ func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...
 	attrs["extra_len"] = strconv.FormatUint(uint64(req.ExtraLen), 10)
 	attrs["domain"] = formatString(protocol.ExtractString(req.Domain[:]))
 	attrs["agent"] = formatString(protocol.ExtractString(req.Agent[:]))
-	if req.Cmd != protocol.WINBINDD_LOOKUPSID && req.Cmd != compatWinbinddLookupSid {
+	if req.Cmd != protocol.WinbindCmdLookupSID && req.Cmd != compatWinbinddLookupSid {
 		if lookup := extractLookupNameFromAgentField(meta, req); lookup != "" {
 			attrs["agent_lookup"] = formatString(lookup)
 		}
@@ -60,38 +60,38 @@ func addRequestCommandAttributes(
 	showSensitive bool,
 ) {
 	switch req.Cmd {
-	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
+	case protocol.WinbindCmdGetUserByName, protocol.WinbindCmdGetGroupByName, protocol.WinbindCmdGetGroups:
 		setRequestString(attrs, "target_name", extractRequestTargetName(meta, req))
-	case protocol.WINBINDD_GETPWSID, compatWinbinddGetPwSid, protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
+	case protocol.WinbindCmdGetUserBySID, compatWinbinddGetPwSid, protocol.WinbindCmdLookupSID, compatWinbinddLookupSid:
 		setRequestString(attrs, "target_sid", extractGetPwSidTargetSID(req))
-	case protocol.WINBINDD_GETUSERSIDS, compatWinbinddGetUserSIDs, compatWinbinddGetUserDomGroups, compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
+	case protocol.WinbindCmdGetUserSIDs, compatWinbinddGetUserSIDs, compatWinbinddGetUserDomGroups, compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		setRequestString(attrs, "target_sid", extractGetUserSIDsSID(req, data))
-	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
+	case protocol.WinbindCmdLookupName, compatWinbinddLookupName:
 		if isCompatCmd13PamAuthRequest(meta, req) {
 			addAuthRequestAttributes(attrs, req, data, showSensitive)
 			break
 		}
 		addLookupNameRequestAttributes(attrs, meta, req)
-	case protocol.WINBINDD_PAM_AUTH:
+	case protocol.WinbindCmdPAMAuth:
 		addAuthRequestAttributes(attrs, req, data, showSensitive)
-	case protocol.WINBINDD_PING:
+	case protocol.WinbindCmdPing:
 		if sid, ok := extractSIDToUIDSideband(req, data); ok {
 			attrs["agent_lookup"] = formatString(sid)
 			attrs["lookup_sid"] = formatString(sid)
 		}
-	case protocol.WINBINDD_GETPWENT:
+	case protocol.WinbindCmdGetUserEntry:
 		if isCompatGetDCNameRequest(meta, req) {
 			setRequestString(attrs, "target_domain", extractGetDCNameTargetDomain(req))
 		}
-	case protocol.WINBINDD_GETDCNAME:
+	case protocol.WinbindCmdGetDCName:
 		setRequestString(attrs, "target_domain", extractGetDCNameTargetDomain(req))
-	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
+	case protocol.WinbindCmdGetUserByUID, protocol.WinbindCmdGetGroupByGID:
 		uid := binary.LittleEndian.Uint32(req.Agent[40:44])
 		if uid == 0 {
 			uid = req.UID
 		}
 		attrs["target_id"] = strconv.FormatUint(uint64(uid), 10)
-	case protocol.WINBINDD_CHECK_MACHACC:
+	case protocol.WinbindCmdCheckMachineAccount:
 		setRequestString(attrs, "request_domain_sid", extractCheckMachAccDomainSID(req))
 		if rid, ok := extractCheckMachAccRID(req, data); ok {
 			attrs["target_rid"] = strconv.FormatUint(uint64(rid), 10)
@@ -222,39 +222,39 @@ func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32
 
 func addResponseRecordAttributes(attrs map[string]string, effectiveCmd uint32, payload, extra []byte) {
 	switch effectiveCmd {
-	case protocol.WINBINDD_INFO:
-		if len(payload) >= 1+protocol.FSTRING_LEN {
+	case protocol.WinbindCmdInfo:
+		if len(payload) >= 1+protocol.WinbindFixedStringLen {
 			attrs["separator"] = fmt.Sprintf("%q", payload[0])
-			version := protocol.ExtractString(payload[1 : 1+protocol.FSTRING_LEN])
+			version := protocol.ExtractString(payload[1 : 1+protocol.WinbindFixedStringLen])
 			attrs["version"] = formatString(version)
 		}
-	case protocol.WINBINDD_DOMAIN_NAME, protocol.WINBINDD_NETBIOS_NAME:
-		if len(payload) >= protocol.FSTRING_LEN {
-			name := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
+	case protocol.WinbindCmdDomainName, protocol.WinbindCmdNetBIOSName:
+		if len(payload) >= protocol.WinbindFixedStringLen {
+			name := protocol.ExtractString(payload[:protocol.WinbindFixedStringLen])
 			attrs["name"] = formatString(name)
 		}
-	case protocol.WINBINDD_DOMAIN_INFO:
+	case protocol.WinbindCmdDomainInfo:
 		maps.Copy(attrs, decodeDomainInfoAttributes(payload))
-	case protocol.WINBINDD_GETDCNAME:
+	case protocol.WinbindCmdGetDCName:
 		maps.Copy(attrs, decodeGetDCNameAttributes(payload, extra))
-	case protocol.WINBINDD_GETPWENT, protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETPWSID:
+	case protocol.WinbindCmdGetUserEntry, protocol.WinbindCmdGetUserByUID, protocol.WinbindCmdGetUserBySID:
 		maps.Copy(attrs, decodeWinpasswdAttributes(payload))
-	case protocol.WINBINDD_DSGETDCNAME:
+	case protocol.WinbindCmdDSGetDCName:
 		maps.Copy(attrs, decodeDsGetDCNameAttributes(payload))
-	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID:
+	case protocol.WinbindCmdGetGroupByName, protocol.WinbindCmdGetGroupByGID:
 		maps.Copy(attrs, decodeWingroupAttributes(payload, extra))
-	case protocol.WINBINDD_PAM_AUTH:
+	case protocol.WinbindCmdPAMAuth:
 		maps.Copy(attrs, decodePamAuthResponseAttributes(payload, extra))
 	case compatWinbinddPingDC:
 		maps.Copy(attrs, decodePingDCAttributes(payload, extra))
-	case protocol.WINBINDD_CHECK_MACHACC:
+	case protocol.WinbindCmdCheckMachineAccount:
 		addMachineAccountAttributes(attrs, payload, extra)
 	}
 }
 
 func addMachineAccountAttributes(attrs map[string]string, payload, extra []byte) {
-	if len(payload) >= protocol.FSTRING_LEN {
-		if domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN]); domain != "" {
+	if len(payload) >= protocol.WinbindFixedStringLen {
+		if domain := protocol.ExtractString(payload[:protocol.WinbindFixedStringLen]); domain != "" {
 			attrs["domain"] = formatString(domain)
 		}
 	}
@@ -271,7 +271,7 @@ func addMachineAccountAttributes(attrs map[string]string, payload, extra []byte)
 
 func addResponseListAttributes(attrs map[string]string, effectiveCmd uint32, payload, extra []byte) {
 	switch effectiveCmd {
-	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS:
+	case protocol.WinbindCmdListUsers, protocol.WinbindCmdListGroups:
 		if len(extra) > 0 {
 			list := parseStringList(extra)
 			attrs["list_count"] = strconv.Itoa(len(list))
@@ -279,11 +279,11 @@ func addResponseListAttributes(attrs map[string]string, effectiveCmd uint32, pay
 		}
 	case compatWinbinddXIDsToSIDs:
 		addSIDListAttributes(attrs, nil, extra, "")
-	case protocol.WINBINDD_GETUSERSIDS:
+	case protocol.WinbindCmdGetUserSIDs:
 		addSIDListAttributes(attrs, payload, extra, "user_sid")
 	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		addSIDListAttributes(attrs, payload, extra, "alias_sid")
-	case protocol.WINBINDD_GETGROUPS:
+	case protocol.WinbindCmdGetGroups:
 		addGIDPayloadAttributes(attrs, payload)
 		gids, err := parseGIDsFromExtra(extra)
 		if err != nil {
@@ -292,7 +292,7 @@ func addResponseListAttributes(attrs map[string]string, effectiveCmd uint32, pay
 			attrs["gid_count_extra"] = strconv.Itoa(len(gids))
 			attrs["gids"] = formatUint32List(gids)
 		}
-	case protocol.WINBINDD_LIST_TRUSTDOM:
+	case protocol.WinbindCmdListTrustedDomains:
 		if len(payload) >= 4 {
 			trustdomCnt := binary.LittleEndian.Uint32(payload[:4])
 			attrs["TrustdomCnt"] = strconv.FormatUint(uint64(trustdomCnt), 10)
@@ -318,22 +318,22 @@ func addSIDListAttributes(attrs map[string]string, payload, extra []byte, firstK
 
 func addResponseLookupAttributes(attrs map[string]string, cmd, effectiveCmd uint32, payload, extra []byte) {
 	switch effectiveCmd {
-	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
+	case protocol.WinbindCmdInterfaceVersion, protocol.WinbindCmdInterfaceVersionQuery, protocol.WinbindCmdPing, protocol.WinbindCmdNull:
 		addInterfaceVersionAttributes(attrs, cmd, payload, extra)
-	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
+	case protocol.WinbindCmdLookupName, compatWinbinddLookupName:
 		if sid := protocol.ExtractString(payload); sid != "" {
 			attrs["sid"] = formatString(sid)
 		}
 		if len(payload) > 256 {
 			attrs["account_type"] = strconv.FormatUint(uint64(payload[256]), 10)
 		}
-	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
+	case protocol.WinbindCmdLookupSID, compatWinbinddLookupSid:
 		addLookupSIDAttributes(attrs, payload)
 	}
 }
 
 func addLookupSIDAttributes(attrs map[string]string, payload []byte) {
-	const width = protocol.FSTRING_LEN
+	const width = protocol.WinbindFixedStringLen
 	if len(payload) >= width {
 		if domain := protocol.ExtractString(payload[:width]); domain != "" {
 			attrs["domain"] = formatString(domain)
@@ -351,7 +351,7 @@ func addLookupSIDAttributes(attrs map[string]string, payload []byte) {
 }
 
 func addInterfaceVersionAttributes(attrs map[string]string, cmd uint32, payload, extra []byte) {
-	if cmd == protocol.WINBINDD_PING {
+	if cmd == protocol.WinbindCmdPing {
 		if kind, xid, ok := parseSID2XIDExtra(extra); ok {
 			id := strconv.FormatUint(uint64(xid), 10)
 			attrs["xid_type_abbrev"] = string(kind)
@@ -418,18 +418,18 @@ func decodePamAuthResponseAttributes(payload []byte, extra []byte) map[string]st
 		attrs["nt_status_code"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
 	}
 	statusOffset := 4
-	if len(payload) >= statusOffset+protocol.FSTRING_LEN {
-		if status := protocol.ExtractString(payload[statusOffset : statusOffset+protocol.FSTRING_LEN]); status != "" {
+	if len(payload) >= statusOffset+protocol.WinbindFixedStringLen {
+		if status := protocol.ExtractString(payload[statusOffset : statusOffset+protocol.WinbindFixedStringLen]); status != "" {
 			attrs["nt_status"] = formatString(status)
 		}
 	}
-	messageOffset := statusOffset + protocol.FSTRING_LEN
-	if len(payload) >= messageOffset+protocol.FSTRING_LEN {
-		if message := protocol.ExtractString(payload[messageOffset : messageOffset+protocol.FSTRING_LEN]); message != "" {
+	messageOffset := statusOffset + protocol.WinbindFixedStringLen
+	if len(payload) >= messageOffset+protocol.WinbindFixedStringLen {
+		if message := protocol.ExtractString(payload[messageOffset : messageOffset+protocol.WinbindFixedStringLen]); message != "" {
 			attrs["pam_message"] = formatString(message)
 		}
 	}
-	pamErrorOffset := messageOffset + protocol.FSTRING_LEN
+	pamErrorOffset := messageOffset + protocol.WinbindFixedStringLen
 	if len(payload) >= pamErrorOffset+4 {
 		pamError := binary.LittleEndian.Uint32(payload[pamErrorOffset : pamErrorOffset+4])
 		attrs["pam_error"] = strconv.FormatUint(uint64(pamError), 10)
@@ -505,7 +505,7 @@ type pamAuthFieldDef struct {
 }
 
 func pamAuthResponseFieldDefs() []pamAuthFieldDef {
-	f := protocol.FSTRING_LEN
+	f := protocol.WinbindFixedStringLen
 	defs := []pamAuthFieldDef{
 		{name: "auth.nt_status", offset: 0, size: 4, kind: "u32"},
 		{name: "auth.nt_status_string", offset: 4, size: f, kind: "fstring"},

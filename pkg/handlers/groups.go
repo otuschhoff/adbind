@@ -44,7 +44,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 			return getGroupNotFoundResponse(), nil
 		}
 		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
 		}, err
 	}
@@ -94,7 +94,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 			return getGroupNotFoundResponse(), nil
 		}
 		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
 		}, err
 	}
@@ -122,7 +122,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 func groupPointReply(info *ldapclient.GroupInfo, members []string) *protocol.WinbinddResponse {
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 		ExtraData:     append([]byte(strings.Join(members, ",")), 0),
 	}
@@ -134,7 +134,7 @@ func groupPointReply(info *ldapclient.GroupInfo, members []string) *protocol.Win
 func getGroupNotFoundResponse() *protocol.WinbinddResponse {
 	// Samba traces for GETGRNAM/GETGRGID not-found use struct_version=0 with empty payload.
 	return &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_ERROR,
+		Result:        protocol.WinbindResultError,
 		StructVersion: 0,
 	}
 }
@@ -182,7 +182,7 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 	if err != nil {
 		logging.Infof("Failed to list groups: %v", err)
 		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
 		}, err
 	}
@@ -201,7 +201,7 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 		ExtraData:     []byte(groupList.String()),
 	}
@@ -230,7 +230,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 		username = h.targetNameFromRequest(req)
 	}
 	if h.queries == nil && username == "" {
-		resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 0}
+		resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 0}
 		binary.LittleEndian.PutUint32(resp.Data[0:4], 0)
 		if callerTag != "" {
 			logging.Infof("GETGROUPS request contains caller tag %q without username; returning empty group list", callerTag)
@@ -254,7 +254,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	if err != nil {
 		logging.Infof("Failed to get groups for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
 		}, err
 	}
@@ -287,7 +287,7 @@ func packUserGroupIDs(gids []uint32) (*protocol.WinbinddResponse, error) {
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: structVersion,
 		ExtraData:     extraData,
 		ExtraLen:      count * 4,
@@ -306,12 +306,12 @@ func (h *Handler) handleGetGrEnt(_ *protocol.WinbinddRequest) (*protocol.Winbind
 
 	groups, err := h.enumerateGroups()
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
 	}
 
 	resp, packErr := packGroupEnumeration(groups)
 	if packErr != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, packErr
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, packErr
 	}
 	return resp, nil
 }
@@ -355,7 +355,7 @@ func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddRes
 		records = append(records, record[:]...)
 	}
 
-	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: records}
+	resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2, ExtraData: records}
 	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
 	return resp, nil
 }

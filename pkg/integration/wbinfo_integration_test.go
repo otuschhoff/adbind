@@ -44,7 +44,7 @@ func TestMockWbinfoPingSequence(t *testing.T) {
 
 	pid := uint32(os.Getpid())
 
-	if err := writeWbinfoRequest(conn, protocol.WINBINDD_NULL, pid, wbinfoFlagsNSS); err != nil {
+	if err := writeWbinfoRequest(conn, protocol.WinbindCmdNull, pid, wbinfoFlagsNSS); err != nil {
 		t.Fatalf("failed to send ping request: %v", err)
 	}
 	resp := readResponse(t, conn)
@@ -55,12 +55,12 @@ func TestMockWbinfoPingSequence(t *testing.T) {
 		t.Fatalf("unexpected response length: got %d want 4008", resp.length)
 	}
 
-	if err := writeWbinfoRequest(conn, protocol.WINBINDD_INTERFACE_VERSION_QUERY, pid, 0); err != nil {
+	if err := writeWbinfoRequest(conn, protocol.WinbindCmdInterfaceVersionQuery, pid, 0); err != nil {
 		t.Fatalf("failed to send interface version request: %v", err)
 	}
 	resp = readResponse(t, conn)
-	if resp.result != protocol.WINBINDD_OK {
-		t.Fatalf("unexpected interface version result: got %d want %d", resp.result, protocol.WINBINDD_OK)
+	if resp.result != protocol.WinbindResultOK {
+		t.Fatalf("unexpected interface version result: got %d want %d", resp.result, protocol.WinbindResultOK)
 	}
 	if len(resp.data) < 4 {
 		t.Fatalf("unexpected interface version data length: %d", len(resp.data))
@@ -184,7 +184,7 @@ func writeWbinfoRequest(conn net.Conn, cmd uint32, pid uint32, flags uint32) err
 	binary.LittleEndian.PutUint32(buf[16:20], flags)
 	binary.LittleEndian.PutUint32(buf[20:24], 0)
 
-	userOffset := 24 + protocol.FSTRING_LEN
+	userOffset := 24 + protocol.WinbindFixedStringLen
 	copy(buf[userOffset:], []byte(wbinfoUser))
 
 	if err := conn.SetWriteDeadline(time.Now().Add(2 * time.Second)); err != nil {

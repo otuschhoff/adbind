@@ -16,7 +16,7 @@ import (
 // legacy fixed-frame allowance, plus room for strace's syscall metadata.
 const (
 	traceLineMetadataBytes = 256
-	maxTraceLineBytes      = 4*(protocol.WINBINDD_MAX_EXTRA_DATA+traceFrameAllowanceBytes) + traceLineMetadataBytes
+	maxTraceLineBytes      = 4*(protocol.WinbindMaxExtraData+traceFrameAllowanceBytes) + traceLineMetadataBytes
 )
 
 var errNonRegularCapture = errors.New("capture must be a regular file")

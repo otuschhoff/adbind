@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -153,11 +154,35 @@ func TestLinuxProductionArtifacts(t *testing.T) {
 	if target != "linux-"+runtime.GOARCH || runtime.GOOS != "linux" {
 		return
 	}
-	checkNativeLinuxArtifacts(t, dir, source, version)
+	checkNativeLinuxArtifacts(t, files, version)
 }
 
-func checkNativeLinuxArtifacts(t *testing.T, dir, source, version string) {
+func checkNativeLinuxArtifacts(t *testing.T, files map[string][]byte, version string) {
 	t.Helper()
+	dir := t.TempDir()
+	stage, rootErr := os.OpenRoot(dir)
+	if rootErr != nil {
+		t.Fatal(rootErr)
+	}
+	t.Cleanup(func() {
+		if err := stage.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, name := range []string{"adbind", "adctl"} {
+		file, err := stage.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, writeErr := file.Write(files[name])
+		if err := errors.Join(writeErr, file.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const example = "linux-proxy.yaml.example"
+	if err := stage.WriteFile(example, files[example], 0o600); err != nil {
+		t.Fatal(err)
+	}
 	versionChecks := []*exec.Cmd{
 		exec.CommandContext(t.Context(), "./adbind", "--version"),
 		exec.CommandContext(t.Context(), "./adctl", "--version"),
@@ -168,10 +193,6 @@ func checkNativeLinuxArtifacts(t *testing.T, dir, source, version string) {
 		if err != nil || !strings.Contains(string(output), version) {
 			t.Fatalf("%s version failed: %v %s", filepath.Base(command.Path), err, output)
 		}
-	}
-	example, err := filepath.Abs(filepath.Join(source, "linux-proxy.yaml.example"))
-	if err != nil {
-		t.Fatal(err)
 	}
 	checkConfig := exec.CommandContext(t.Context(), "./adbind", "--config", example, "--check-config")
 	checkConfig.Dir = dir

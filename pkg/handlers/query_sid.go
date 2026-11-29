@@ -46,17 +46,17 @@ func (h *Handler) handleQuerySIDSet(req *protocol.WinbinddRequest, kind identity
 		account, err = h.queries.LookupName(h.readContext(), target)
 	}
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("resolve account name for SID list: %w", err)
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("resolve account name for SID list: %w", err)
 	}
 	sids, err := h.queries.SIDs(h.readContext(), account.SID, kind)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("read account SID list: %w", err)
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("read account SID list: %w", err)
 	}
 	count, err := wireCount(len(sids))
 	if err != nil {
 		return nil, err
 	}
-	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2}
 	binary.LittleEndian.PutUint32(resp.Data[:4], count)
 	resp.ExtraData = []byte(strings.Join(sids, "\n") + "\x00")
 	return resp, nil

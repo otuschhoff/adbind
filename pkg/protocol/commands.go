@@ -35,71 +35,71 @@ const (
 func commandStat(name string) (uint32, bool) {
 	switch name {
 	case "INTERFACE_VERSION":
-		return WINBINDD_INTERFACE_VERSION_OP, true
+		return WinbindCmdInterfaceVersion, true
 	case "GETPWNAM":
-		return WINBINDD_GETPWNAM, true
+		return WinbindCmdGetUserByName, true
 	case "GETPWUID":
-		return WINBINDD_GETPWUID, true
+		return WinbindCmdGetUserByUID, true
 	case "GETPWSID":
-		return WINBINDD_GETPWSID, true
+		return WinbindCmdGetUserBySID, true
 	case "GETGRNAM":
-		return WINBINDD_GETGRNAM, true
+		return WinbindCmdGetGroupByName, true
 	case "GETGRGID":
-		return WINBINDD_GETGRGID, true
+		return WinbindCmdGetGroupByGID, true
 	case "GETGROUPS":
-		return WINBINDD_GETGROUPS, true
+		return WinbindCmdGetGroups, true
 	case "SETPWENT", "ENDPWENT", "SETGRENT", "ENDGRENT":
-		return WINBINDD_SETGRENT, true
+		return WinbindCmdSetGroupEntries, true
 	case "GETPWENT":
-		return WINBINDD_GETPWENT, true
+		return WinbindCmdGetUserEntry, true
 	case "GETGRENT":
-		return WINBINDD_GETGRENT, true
+		return WinbindCmdGetGroupEntry, true
 	case "PAM_AUTH":
-		return WINBINDD_PAM_AUTH, true
+		return WinbindCmdPAMAuth, true
 	case "LIST_USERS":
-		return WINBINDD_LIST_USERS, true
+		return WinbindCmdListUsers, true
 	case "LIST_GROUPS":
-		return WINBINDD_LIST_GROUPS, true
+		return WinbindCmdListGroups, true
 	case "LIST_TRUSTDOM":
-		return WINBINDD_LIST_TRUSTDOM, true
+		return WinbindCmdListTrustedDomains, true
 	case "LOOKUPSID":
-		return WINBINDD_LOOKUPSID, true
+		return WinbindCmdLookupSID, true
 	case "LOOKUPNAME":
-		return WINBINDD_LOOKUPNAME, true
+		return WinbindCmdLookupName, true
 	case "LOOKUPRIDS":
 		return 23, true
 	case "XIDS_TO_SIDS":
-		return WINBINDD_XIDS_TO_SIDS, true
+		return WinbindCmdUnixIDsToSIDs, true
 	case "PING_DC":
 		return 31, true
 	case "PING":
 		return 32, true
 	case "INFO":
-		return WINBINDD_INFO, true
+		return WinbindCmdInfo, true
 	case "DOMAIN_NAME":
-		return WINBINDD_DOMAIN_NAME, true
+		return WinbindCmdDomainName, true
 	case "DOMAIN_INFO":
-		return WINBINDD_DOMAIN_INFO, true
+		return WinbindCmdDomainInfo, true
 	case "GETDCNAME":
-		return WINBINDD_GETDCNAME, true
+		return WinbindCmdGetDCName, true
 	case "DSGETDCNAME":
-		return WINBINDD_DSGETDCNAME, true
+		return WinbindCmdDSGetDCName, true
 	case "NETBIOS_NAME":
-		return WINBINDD_NETBIOS_NAME, true
+		return WinbindCmdNetBIOSName, true
 	case "GETUSERSIDS", "GETUSERDOMGROUPS":
-		return WINBINDD_GETUSERSIDS, true
+		return WinbindCmdGetUserSIDs, true
 	case "GETSIDALIASES":
 		return 46, true
 	case "SID_TO_UID":
-		return WINBINDD_SID_TO_UID, true
+		return WinbindCmdSIDToUID, true
 	case "SID_TO_GID":
-		return WINBINDD_SID_TO_GID, true
+		return WinbindCmdSIDToGID, true
 	case "UID_TO_SID":
-		return WINBINDD_UID_TO_SID, true
+		return WinbindCmdUIDToSID, true
 	case "GID_TO_SID":
-		return WINBINDD_GID_TO_SID, true
+		return WinbindCmdGIDToSID, true
 	case "MACHINE_METADATA":
-		return WINBINDD_CHECK_MACHACC, true
+		return WinbindCmdCheckMachineAccount, true
 	default:
 		return 0, false
 	}
@@ -325,10 +325,10 @@ func ResolveCommand(version int, request *WinbinddRequest) (CommandInfo, error) 
 	info := commandInfo(request.Cmd, name)
 	info.Stats = request.Cmd
 	if request.Cmd == 3 {
-		info.Stats = WINBINDD_GETPWSID
+		info.Stats = WinbindCmdGetUserBySID
 	}
 	if request.Cmd == 44 || request.Cmd == 45 {
-		info.Stats = WINBINDD_GETUSERSIDS
+		info.Stats = WinbindCmdGetUserSIDs
 	}
 	if request.Cmd == 47 {
 		info.Stats = 46

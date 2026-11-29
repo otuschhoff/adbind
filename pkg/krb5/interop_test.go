@@ -297,7 +297,7 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	}
 	lease.Release()
 	clock.Add(int64(time.Minute))
-	cache, ok := service.cache.(*memoryClientCache)
+	cache, ok := service.cache.(*MemoryClientCache)
 	if !ok || cache == nil {
 		t.Fatalf("expected managed client cache, got %T", service.cache)
 	}

@@ -224,7 +224,7 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 	if cfg.Keytab == "" || cfg.Principal == "" || len(cfg.Principal) > 1024 || len(cfg.DNSDomain) > 254 {
 		return nil, false, fmt.Errorf("invalid keytab or principal configuration")
 	}
-	cache, ok := s.cache.(*memoryClientCache)
+	cache, ok := s.cache.(*MemoryClientCache)
 	if !ok {
 		return nil, false, fmt.Errorf("kerberos service requires a managed client cache")
 	}
@@ -346,7 +346,7 @@ func (s *Service) recordKeytab(path string, digest [32]byte, readGeneration uint
 	if s.closed || readGeneration != s.credentialGeneration {
 		return 0, 0, context.Canceled
 	}
-	cache, ok := s.cache.(*memoryClientCache)
+	cache, ok := s.cache.(*MemoryClientCache)
 	if !ok || cache == nil {
 		return 0, 0, fmt.Errorf("kerberos service requires a managed client cache")
 	}
@@ -414,7 +414,7 @@ func (s *Service) operationContext(ctx context.Context) (context.Context, func()
 }
 
 func (s *Service) borrowClient(value *client.Client) (*ClientLease, error) {
-	cache, ok := s.cache.(*memoryClientCache)
+	cache, ok := s.cache.(*MemoryClientCache)
 	if !ok || value == nil {
 		return nil, fmt.Errorf("kerberos client unavailable")
 	}

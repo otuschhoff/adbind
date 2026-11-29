@@ -26,7 +26,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 	}
 
 	if username == "" {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("empty username in PAM auth request")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("empty username in PAM auth request")
 	}
 
 	logging.Infof("PAM authentication request for user: %s", username)
@@ -35,7 +35,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 	if err != nil {
 		logging.Infof("Authentication failed for %s: %v", username, err)
 		resp := &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
+			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
 		}
 		switch {
@@ -56,7 +56,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 	logging.Infof("Authentication successful for user: %s", username)
 
 	resp := &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}
 	setPamAuthResponseData(resp, 0, 0, "NT_STATUS_OK", "The operation completed successfully.")
@@ -145,17 +145,17 @@ func setPamAuthResponseData(resp *protocol.WinbinddResponse, ntStatusCode uint32
 		return
 	}
 	binary.LittleEndian.PutUint32(resp.Data[0:4], ntStatusCode)
-	protocol.SetString(resp.Data[4:4+protocol.FSTRING_LEN], ntStatus)
-	protocol.SetString(resp.Data[4+protocol.FSTRING_LEN:4+2*protocol.FSTRING_LEN], message)
+	protocol.SetString(resp.Data[4:4+protocol.WinbindFixedStringLen], ntStatus)
+	protocol.SetString(resp.Data[4+protocol.WinbindFixedStringLen:4+2*protocol.WinbindFixedStringLen], message)
 	// Canonical pam_error field location in Samba auth_reply.
-	binary.LittleEndian.PutUint32(resp.Data[4+2*protocol.FSTRING_LEN:4+2*protocol.FSTRING_LEN+4], pamError)
+	binary.LittleEndian.PutUint32(resp.Data[4+2*protocol.WinbindFixedStringLen:4+2*protocol.WinbindFixedStringLen+4], pamError)
 }
 
 func setPamAuthAuthoritative(resp *protocol.WinbinddResponse, authoritative uint8) {
 	if resp == nil {
 		return
 	}
-	const authAuthoritativeOffset = 4 + protocol.FSTRING_LEN + protocol.FSTRING_LEN + 4 + 16 + 8 + protocol.FSTRING_LEN + 4
+	const authAuthoritativeOffset = 4 + protocol.WinbindFixedStringLen + protocol.WinbindFixedStringLen + 4 + 16 + 8 + protocol.WinbindFixedStringLen + 4
 	resp.Data[authAuthoritativeOffset] = authoritative
 }
 
@@ -196,8 +196,8 @@ func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse,
 
 	const (
 		authOffset             = 0
-		authKrb5CCNameOffset   = authOffset + 4 + protocol.FSTRING_LEN + protocol.FSTRING_LEN + 4 + 16 + 8
-		authAuthoritative      = authOffset + 4 + protocol.FSTRING_LEN + protocol.FSTRING_LEN + 4 + 16 + 8 + protocol.FSTRING_LEN + 4
+		authKrb5CCNameOffset   = authOffset + 4 + protocol.WinbindFixedStringLen + protocol.WinbindFixedStringLen + 4 + 16 + 8
+		authAuthoritative      = authOffset + 4 + protocol.WinbindFixedStringLen + protocol.WinbindFixedStringLen + 4 + 16 + 8 + protocol.WinbindFixedStringLen + 4
 		authValidationLevel    = authAuthoritative + 2
 		info3Offset            = 840
 		info3LogonTime         = info3Offset + 0
@@ -214,19 +214,19 @@ func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse,
 		info3AcctFlags         = info3Offset + 72
 		info3NumOtherSIDs      = info3Offset + 76
 		info3DomSID            = info3Offset + 80
-		info3UserName          = info3Offset + 80 + protocol.FSTRING_LEN
-		info3FullName          = info3Offset + 80 + protocol.FSTRING_LEN*2
-		info3LogonScript       = info3Offset + 80 + protocol.FSTRING_LEN*3
-		info3HomeDir           = info3Offset + 80 + protocol.FSTRING_LEN*5
-		info3LogonSrv          = info3Offset + 80 + protocol.FSTRING_LEN*7
-		info3LogonDom          = info3Offset + 80 + protocol.FSTRING_LEN*8
+		info3UserName          = info3Offset + 80 + protocol.WinbindFixedStringLen
+		info3FullName          = info3Offset + 80 + protocol.WinbindFixedStringLen*2
+		info3LogonScript       = info3Offset + 80 + protocol.WinbindFixedStringLen*3
+		info3HomeDir           = info3Offset + 80 + protocol.WinbindFixedStringLen*5
+		info3LogonSrv          = info3Offset + 80 + protocol.WinbindFixedStringLen*7
+		info3LogonDom          = info3Offset + 80 + protocol.WinbindFixedStringLen*8
 		info6DNSDomain         = 3224
-		info6PrincipalName     = 3224 + protocol.FSTRING_LEN
-		unixUsername           = 3224 + protocol.FSTRING_LEN*2
+		info6PrincipalName     = 3224 + protocol.WinbindFixedStringLen
+		unixUsername           = 3224 + protocol.WinbindFixedStringLen*2
 	)
 
 	if cc := derivePamAuthKrb5CCName(req); cc != "" {
-		protocol.SetString(resp.Data[authKrb5CCNameOffset:authKrb5CCNameOffset+protocol.FSTRING_LEN], cc)
+		protocol.SetString(resp.Data[authKrb5CCNameOffset:authKrb5CCNameOffset+protocol.WinbindFixedStringLen], cc)
 	}
 
 	resp.Data[authAuthoritative] = 1
@@ -262,26 +262,26 @@ func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse,
 	binary.LittleEndian.PutUint32(resp.Data[info3AcctFlags:info3AcctFlags+4], 0x00000210)
 
 	if domainSID, err := h.getDomainSID(); err == nil {
-		protocol.SetString(resp.Data[info3DomSID:info3DomSID+protocol.FSTRING_LEN], strings.TrimSpace(domainSID))
+		protocol.SetString(resp.Data[info3DomSID:info3DomSID+protocol.WinbindFixedStringLen], strings.TrimSpace(domainSID))
 	}
-	protocol.SetString(resp.Data[info3UserName:info3UserName+protocol.FSTRING_LEN], strings.TrimSpace(userInfo.Username))
-	protocol.SetString(resp.Data[info3FullName:info3FullName+protocol.FSTRING_LEN], strings.TrimSpace(userInfo.Gecos))
-	protocol.SetString(resp.Data[info3LogonScript:info3LogonScript+protocol.FSTRING_LEN], "logon_kix.bat")
-	protocol.SetString(resp.Data[info3HomeDir:info3HomeDir+protocol.FSTRING_LEN], strings.TrimSpace(userInfo.HomeDirectory))
+	protocol.SetString(resp.Data[info3UserName:info3UserName+protocol.WinbindFixedStringLen], strings.TrimSpace(userInfo.Username))
+	protocol.SetString(resp.Data[info3FullName:info3FullName+protocol.WinbindFixedStringLen], strings.TrimSpace(userInfo.Gecos))
+	protocol.SetString(resp.Data[info3LogonScript:info3LogonScript+protocol.WinbindFixedStringLen], "logon_kix.bat")
+	protocol.SetString(resp.Data[info3HomeDir:info3HomeDir+protocol.WinbindFixedStringLen], strings.TrimSpace(userInfo.HomeDirectory))
 
 	if netbios, err := h.getNetbiosName(); err == nil {
 		netbios = strings.TrimSpace(netbios)
-		protocol.SetString(resp.Data[info3LogonDom:info3LogonDom+protocol.FSTRING_LEN], strings.ToUpper(netbios))
+		protocol.SetString(resp.Data[info3LogonDom:info3LogonDom+protocol.WinbindFixedStringLen], strings.ToUpper(netbios))
 		if netbios != "" {
-			protocol.SetString(resp.Data[info3LogonSrv:info3LogonSrv+protocol.FSTRING_LEN], strings.ToUpper(netbios)+"-PDC")
+			protocol.SetString(resp.Data[info3LogonSrv:info3LogonSrv+protocol.WinbindFixedStringLen], strings.ToUpper(netbios)+"-PDC")
 		}
 	}
 
 	if h.dnsDomain != "" {
-		protocol.SetString(resp.Data[info6DNSDomain:info6DNSDomain+protocol.FSTRING_LEN], strings.ToUpper(strings.TrimSpace(h.dnsDomain)))
-		protocol.SetString(resp.Data[info6PrincipalName:info6PrincipalName+protocol.FSTRING_LEN], strings.ToLower(strings.TrimSpace(userInfo.Username))+"@"+strings.ToLower(strings.TrimSpace(h.dnsDomain)))
+		protocol.SetString(resp.Data[info6DNSDomain:info6DNSDomain+protocol.WinbindFixedStringLen], strings.ToUpper(strings.TrimSpace(h.dnsDomain)))
+		protocol.SetString(resp.Data[info6PrincipalName:info6PrincipalName+protocol.WinbindFixedStringLen], strings.ToLower(strings.TrimSpace(userInfo.Username))+"@"+strings.ToLower(strings.TrimSpace(h.dnsDomain)))
 	}
-	protocol.SetString(resp.Data[unixUsername:unixUsername+protocol.FSTRING_LEN], strings.TrimSpace(userInfo.Username))
+	protocol.SetString(resp.Data[unixUsername:unixUsername+protocol.WinbindFixedStringLen], strings.TrimSpace(userInfo.Username))
 }
 
 func derivePamAuthKrb5CCName(req *protocol.WinbinddRequest) string {
@@ -560,17 +560,17 @@ func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*pro
 
 	logging.Infof("Machine account check requested")
 	if h.domainObj == nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("domain object is required")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("domain object is required")
 	}
 
 	domainSID, computerSID, err := h.domainObj.CheckMachineAccount(h.domain)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("machine account check failed: %w", err)
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("machine account check failed: %w", err)
 	}
 
 	logging.Infof("Machine account check ok: domainSID=%s computerSID=%s", domainSID, computerSID)
 	return &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}, nil
 }

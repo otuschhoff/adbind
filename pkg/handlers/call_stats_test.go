@@ -40,7 +40,7 @@ func TestFinishCallStatsDurationBounds(t *testing.T) {
 				logCallStats: true,
 				callInFlight: map[*protocol.WinbinddRequest]callDurBreakdown{req: tt.breakdown},
 			}}
-			const cmd = protocol.WINBINDD_LOOKUPNAME
+			const cmd = protocol.WinbindCmdLookupName
 			h.finishCallStats(req, cmd, tt.total)
 			if len(h.callInFlight) != 0 {
 				t.Fatal("completed sample was not removed")
@@ -147,7 +147,7 @@ func TestFormatAvgDurationMs_AtThresholdFormatsMilliseconds(t *testing.T) {
 }
 
 func TestCallCommandName_Cmd23UsesLookupRIDsLabel(t *testing.T) {
-	if got := callCommandName(protocol.WINBINDD_CHECK_MACHACC); got != "WINBINDD_LOOKUPRIDS" {
+	if got := callCommandName(protocol.WinbindCmdCheckMachineAccount); got != "WINBINDD_LOOKUPRIDS" {
 		t.Fatalf("callCommandName(cmd23) = %q, want %q", got, "WINBINDD_LOOKUPRIDS")
 	}
 }

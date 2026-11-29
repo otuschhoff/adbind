@@ -33,7 +33,7 @@ func handleRequestContext(ctx context.Context, handler RequestHandler, req *prot
 	var response *protocol.WinbinddResponse
 	var err error
 	defer func() {
-		stats.ObserveRequest("nss", time.Since(started), err, response == nil || response.Result != protocol.WINBINDD_OK)
+		stats.ObserveRequest("nss", time.Since(started), err, response == nil || response.Result != protocol.WinbindResultOK)
 	}()
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		err = fmt.Errorf("before handling winbind request: %w", ctxErr)
@@ -91,7 +91,7 @@ func (d *DeferredHandler) HandleRequestContext(ctx context.Context, req *protoco
 			return handleRequestContext(ctx, h, req)
 		}
 	case <-ctx.Done():
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("wait for winbind handler: %w", ctx.Err())
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("wait for winbind handler: %w", ctx.Err())
 	}
-	return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("handler not ready")
+	return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("handler not ready")
 }

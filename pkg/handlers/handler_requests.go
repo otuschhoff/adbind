@@ -44,7 +44,7 @@ const (
 // HandleRequest dispatches one legacy winbindd request without creating a request scope.
 func (h *Handler) HandleRequest(request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	if h.queryErr != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, h.queryErr
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, h.queryErr
 	}
 	return h.handleResolvedRequest(request)
 }
@@ -58,7 +58,7 @@ func sidToUIDSIDFromRequest(req *protocol.WinbinddRequest) (string, bool) {
 	}
 	sideband := strings.TrimSpace(strings.TrimRight(string(req.ExtraData), "\x00"))
 	if strings.HasPrefix(sideband, "S-") {
-		return sideband, req.Cmd == protocol.WINBINDD_PING
+		return sideband, req.Cmd == protocol.WinbindCmdPing
 	}
 	return "", false
 }
@@ -79,7 +79,7 @@ func extractGetDCNameTargetDomain(req *protocol.WinbinddRequest) string {
 }
 
 func isCompatGetDCNameCmd36(req *protocol.WinbinddRequest) bool {
-	if req == nil || req.Cmd != protocol.WINBINDD_GETPWENT {
+	if req == nil || req.Cmd != protocol.WinbindCmdGetUserEntry {
 		return false
 	}
 	user := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
@@ -94,7 +94,7 @@ func isCompatGetDCNameCmd36(req *protocol.WinbinddRequest) bool {
 }
 
 func isCompatCmd43NetbiosNameReq(req *protocol.WinbinddRequest) bool {
-	if req == nil || req.Cmd != protocol.WINBINDD_ALLOCATE_UID {
+	if req == nil || req.Cmd != protocol.WinbindCmdAllocateUID {
 		return false
 	}
 	user := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
@@ -213,7 +213,7 @@ func isKnownWinbindClientTag(tag string) bool {
 // handleNoop returns success for commands that expect an empty response.
 func (h *Handler) handleNoop(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	return &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_OK,
+		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,
 	}, nil
 }

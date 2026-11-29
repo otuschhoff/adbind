@@ -26,7 +26,7 @@ func (handler *queryPeerHandler) HandleRequestContext(ctx context.Context, reque
 		return nil, errors.New("codec lost kernel peer, request deadline or fixture packet PID")
 	}
 	handler.observed <- peer
-	return &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK}, nil
+	return &protocol.WinbinddResponse{Result: protocol.WinbindResultOK}, nil
 }
 
 func TestQueryPeerSurvivesLegacyCodecRequestContext(t *testing.T) {
