@@ -122,7 +122,7 @@ func TestContextIterationPreservesCallbackDeadline(t *testing.T) {
 }
 
 func TestCancellationDoesNotConcealPersistenceFailures(t *testing.T) {
-	var tracker healthTracker
+	var tracker HealthTracker
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, fmt.Errorf("read page: %w", context.Canceled), fmt.Errorf("read object: %w", context.DeadlineExceeded)} {
 		if _, emit := tracker.record(LDAPObject, Iterate, cause, time.Now()); emit || len(tracker.snapshot()) != 0 {
 			t.Fatal("request cancellation reported as durability failure")
@@ -141,7 +141,7 @@ func (cancellationMatchingFailure) Is(target error) bool {
 }
 
 func TestCancellationMatchAloneDoesNotConcealPersistenceFailure(t *testing.T) {
-	var tracker healthTracker
+	var tracker HealthTracker
 	if _, emit := tracker.record(LDAPObject, Iterate, cancellationMatchingFailure{}, time.Now()); !emit {
 		t.Fatal("a storage failure with a custom cancellation match was hidden")
 	}

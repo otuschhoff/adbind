@@ -105,7 +105,7 @@ func newWireCache(store *persist.Store, limits CacheLimits) *wireCache {
 			case "delete":
 				action = persist.Delete
 			}
-			persist.ReportFailure(persist.DNSWire, action, err)
+			store.ReportFailure(persist.DNSWire, action, err)
 		},
 	})
 	return cache

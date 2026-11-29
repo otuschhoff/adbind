@@ -25,7 +25,7 @@ func TestDomainRecordReadsAreScopedAndCancellable(t *testing.T) {
 		}
 	})
 	entry := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"objectClass": {"user"}})
-	if saveErr := SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); saveErr != nil {
+	if saveErr := (Writer{}).SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); saveErr != nil {
 		t.Fatal(saveErr)
 	}
 	if corruptErr := store.SetJSON(ldapObjectPrefix+"other.test:broken", "malformed foreign payload"); corruptErr != nil {

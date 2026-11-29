@@ -14,7 +14,7 @@ import (
 )
 
 func TestFailureDiagnosticsBoundedPrivateAndRateLimited(t *testing.T) {
-	var tracker healthTracker
+	var tracker HealthTracker
 	now := time.Now()
 	privateError := fmt.Errorf("CN=private,DC=private secret-value: %w", ErrCorrupt)
 	for index := 0; index < 1000; index++ {
@@ -52,7 +52,7 @@ func TestFailureDiagnosticsBoundedPrivateAndRateLimited(t *testing.T) {
 }
 
 func TestFailureDiagnosticsConcurrentCounts(t *testing.T) {
-	var tracker healthTracker
+	var tracker HealthTracker
 	var workers sync.WaitGroup
 	for index := 0; index < 32; index++ {
 		workers.Go(func() {

@@ -62,6 +62,10 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	opts.Factory = func(engine *linuxEngine) reconfigure.Prepare {
 		template.Metrics = engine.metrics
 		bootstrap.Metrics = engine.metrics
+		template.CacheWriter.Health = engine.persistenceHealth
+		bootstrap.CacheWriter = template.CacheWriter
+		template.Records = &engine.records
+		bootstrap.Records = template.Records
 		return generationFactory(template, bootstrap, nil, engine.host, logDuration, logStats, statsInterval,
 			engine.state, engine.infrastructureReadiness, &engine.enumeration)
 	}

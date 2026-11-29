@@ -29,7 +29,7 @@ func TestGroupPointLookupWireLayout(t *testing.T) {
 			"member": {"CN=alice,DC=example,DC=test", "CN=bob,DC=example,DC=test"},
 		}),
 	} {
-		if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+		if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 			t.Fatal(err)
 		}
 	}

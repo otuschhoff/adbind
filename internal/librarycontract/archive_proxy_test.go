@@ -29,7 +29,11 @@ type archiveProxy struct {
 
 func archiveCommand(t *testing.T, directory string, environment map[string]string, args ...string) []byte {
 	t.Helper()
-	command := exec.CommandContext(t.Context(), "go", args...)
+	if err := validateArchiveCommand(args); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.CommandContext(t.Context(), "go")
+	command.Args = append(command.Args, args...)
 	command.Dir = directory
 	command.Env = libraryEnvironment(environment)
 	output, err := command.CombinedOutput()
@@ -37,6 +41,89 @@ func archiveCommand(t *testing.T, directory string, environment map[string]strin
 		t.Fatalf("archive command %s %v: %v\n%s", directory, args, err, output)
 	}
 	return output
+}
+
+func validateArchiveCommand(args []string) error {
+	if len(args) == 0 {
+		return errors.New("missing archive Go command")
+	}
+	switch args[0] {
+	case "env":
+		if len(args) == 2 && (args[1] == "GOMODCACHE" || args[1] == "GOPROXY") {
+			return nil
+		}
+		return fmt.Errorf("unsupported archive Go environment query: %q", args[1:])
+	case "build", "list", "test":
+	case "mod":
+		if len(args) < 2 || !slices.Contains([]string{"download", "edit", "graph", "tidy", "verify"}, args[1]) {
+			return fmt.Errorf("unsupported archive Go module command: %q", args[1:])
+		}
+		args = args[1:]
+	default:
+		return fmt.Errorf("unsupported archive Go command: %q", args[0])
+	}
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "-diff", "-deps", "-test", "-json", "-m", "-mod=readonly", "-mod=mod", "-short", "-count=1", "-timeout=120s":
+		case "-o":
+			i++
+			if i >= len(args) || args[0] != "build" || !filepath.IsAbs(args[i]) {
+				return errors.New("archive Go build output must be an absolute path")
+			}
+		default:
+			if args[0] == "edit" && validArchiveModuleEdit(arg) {
+				continue
+			}
+			if arg == "" || strings.HasPrefix(arg, "-") || strings.ContainsAny(arg, " \t\r\n\x00") {
+				return fmt.Errorf("unsupported argument for archive Go %s: %q", args[0], arg)
+			}
+		}
+	}
+	return nil
+}
+
+func validArchiveModuleEdit(arg string) bool {
+	if arg == "-dropreplace="+sdkModule || arg == "-require="+sdkModule+"@"+candidateSDKVersion {
+		return true
+	}
+	for _, module := range []string{sdkModule, appModule} {
+		if path, ok := strings.CutPrefix(arg, "-replace="+module+"="); ok {
+			return filepath.IsAbs(filepath.FromSlash(path))
+		}
+	}
+	return false
+}
+
+func TestArchiveCommandValidation(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "with spaces", "fixture.exe")
+	for _, args := range [][]string{
+		{"build", "-mod=readonly", "-o", path, "."},
+		{"list", "-deps", "-test", "-json", "./..."},
+		{"mod", "edit", "-replace=" + sdkModule + "=" + filepath.ToSlash(filepath.Dir(path))},
+		{"mod", "download", "-json", "example.test/module@v1.0.0"},
+	} {
+		if err := validateArchiveCommand(args); err != nil {
+			t.Errorf("rejected %q: %v", args, err)
+		}
+	}
+	for _, args := range [][]string{
+		nil,
+		{"run", "."},
+		{"env", "-w", "GOFLAGS=bad"},
+		{"mod", "init"},
+		{"build", "-toolexec=other"},
+		{"test", "-exec", "other", "./..."},
+		{"build", "-o", "relative.exe", "."},
+		{"mod", "download", "-modfile=other"},
+		{"mod", "edit", "-replace=example.test/module=../../other"},
+	} {
+		if err := validateArchiveCommand(args); err == nil {
+			t.Errorf("accepted unsupported invocation %q", args)
+		}
+	}
 }
 
 func (proxy archiveProxy) environment(platform string) map[string]string {

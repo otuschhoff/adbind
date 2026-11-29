@@ -152,7 +152,7 @@ func TestGetSAMAccountNameByDNSelfHealsStaleIndex(t *testing.T) {
 		{Name: "objectClass", Values: []string{"top", "person", "user"}},
 		{Name: "sAMAccountName", Values: []string{"alice_new"}},
 	}
-	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
+	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", userEntry)
 
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {

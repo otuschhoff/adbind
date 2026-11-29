@@ -20,23 +20,26 @@ type eventAPI struct {
 	query, next, render, close, createBookmark, updateBookmark, subscribe *windows.Proc
 }
 
-type providerQuery struct {
+type channelQuery struct {
 	xpath string
 	text  *uint16
 }
 
 // newProviderQuery takes a validated adbind Event Log source name.
-func newProviderQuery(source string) (providerQuery, error) {
-	xpath := "*[System[Provider[@Name='" + source + "']]]"
+func newProviderQuery(source string) (channelQuery, error) {
+	return newApplicationQuery("*[System[Provider[@Name='" + source + "']]]")
+}
+
+func newApplicationQuery(xpath string) (channelQuery, error) {
 	// Both EvtQuery and EvtSubscribe accept a structured query with no
 	// separate channel pointer when Select specifies the channel.
 	const channel = logging.EventLogChannel
 	text, err := windows.UTF16PtrFromString(`<QueryList><Query Id="0" Path="` + channel +
 		`"><Select Path="` + channel + `">` + xpath + `</Select></Query></QueryList>`)
 	if err != nil {
-		return providerQuery{}, fmt.Errorf("encode Event Log provider query: %w", err)
+		return channelQuery{}, fmt.Errorf("encode Event Log query: %w", err)
 	}
-	return providerQuery{xpath: xpath, text: text}, nil
+	return channelQuery{xpath: xpath, text: text}, nil
 }
 
 func openEventAPI() (*eventAPI, error) {
@@ -118,6 +121,7 @@ func hasNativeTrace(ctx context.Context) bool {
 
 const (
 	evtQueryChannelPath       = 0x1
+	evtQueryForwardDirection  = 0x100
 	evtQueryReverseDirection  = 0x200
 	evtRenderEventXML         = 1
 	evtRenderBookmark         = 2
@@ -154,9 +158,9 @@ func (api *eventAPI) closeEvent(handle uintptr) error {
 	return nil
 }
 
-func (api *eventAPI) queryChannel(operation string, filter providerQuery) (uintptr, error) {
+func (api *eventAPI) queryChannel(operation string, filter channelQuery, direction uintptr) (uintptr, error) {
 	query, _, err := api.query.Call(0, 0, uintptr(unsafe.Pointer(filter.text)),
-		evtQueryChannelPath|evtQueryReverseDirection)
+		evtQueryChannelPath|direction)
 	if query == 0 {
 		return 0, nativeError(operation, err)
 	}
@@ -288,6 +292,14 @@ func (api *eventAPI) updateEventBookmark(bookmark, event uintptr) error {
 	return nil
 }
 
+func (api *eventAPI) newEventBookmark() (uintptr, error) {
+	bookmark, _, err := api.createBookmark.Call(0)
+	if bookmark == 0 {
+		return 0, nativeError("EvtCreateBookmark", err)
+	}
+	return bookmark, nil
+}
+
 func queryEventLog(ctx context.Context, source string, f filter, emit func(logging.Event) error) (err error) {
 	// EvtQuery result handles are thread-affine. Go goroutines can migrate at
 	// polls/callbacks; pin creation, use and final cleanup to one OS thread.
@@ -310,14 +322,14 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 	}
 	// Release the DLL after every query, bookmark and subscription handle closes.
 	defer func() { err = errors.Join(err, api.release()) }()
-	query, err := api.queryChannel("EvtQuery", provider)
+	query, err := api.queryChannel("EvtQuery", provider, evtQueryReverseDirection)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, api.closeEvent(query)) }()
-	bookmark, _, callErr := api.createBookmark.Call(0)
-	if bookmark == 0 {
-		return nativeError("EvtCreateBookmark", callErr)
+	bookmark, err := api.newEventBookmark()
+	if err != nil {
+		return err
 	}
 	defer func() { err = errors.Join(err, api.closeEvent(bookmark)) }()
 	history, haveBookmark, err := api.readHistory(ctx, source, f, query, bookmark)
@@ -389,7 +401,7 @@ func (api *eventAPI) renderHistoryEvent(handle uintptr, source string, bookmark 
 	return event, errors.Join(err, api.closeEvent(handle))
 }
 
-func (api *eventAPI) startSubscription(ctx context.Context, source string, filter providerQuery, signal windows.Handle, bookmark uintptr, haveBookmark bool) (uintptr, error) {
+func (api *eventAPI) startSubscription(ctx context.Context, source string, filter channelQuery, signal windows.Handle, bookmark uintptr, haveBookmark bool) (uintptr, error) {
 	flags := uint32(evtSubscribeStartAtOldest | evtSubscribeStrict)
 	start := uintptr(0)
 	if haveBookmark {

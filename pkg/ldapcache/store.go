@@ -184,7 +184,7 @@ func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.St
 	var record ObjectRecord
 	found, err := store.GetJSON(key, &record)
 	if err != nil {
-		persist.ReportFailure(persist.LDAPObject, persist.Read, err)
+		store.ReportFailure(persist.LDAPObject, persist.Read, err)
 		return ObjectRecord{}, false, fmt.Errorf("load LDAP object: %w", err)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -196,7 +196,7 @@ func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.St
 		return record, false, nil
 	}
 	if validationErr := validatePersistedRecord(record, key); validationErr != nil {
-		persist.ReportFailure(persist.LDAPObject, persist.Read, persist.ErrCorrupt)
+		store.ReportFailure(persist.LDAPObject, persist.Read, persist.ErrCorrupt)
 		return ObjectRecord{}, false, validationErr
 	}
 	if !freshRecord(record) {
@@ -259,7 +259,7 @@ func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefi
 		callbackErr = onRecord(*rec)
 		return callbackErr
 	})
-	persist.ReportFailure(persist.LDAPObject, persist.Iterate, err)
+	store.ReportFailure(persist.LDAPObject, persist.Iterate, err)
 	if callbackErr != nil {
 		return callbackErr
 	}
@@ -269,19 +269,32 @@ func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefi
 	return nil
 }
 
-// SaveEntries attempts to cache each entry independently and does not report
+// Writer carries the runtime diagnostics even when no store is active.
+type Writer struct {
+	Health *persist.HealthTracker
+}
+
+func (w Writer) report(store *persist.Store, op persist.Operation, err error) {
+	if w.Health != nil {
+		w.Health.ReportFailure(persist.LDAPObject, op, err)
+		return
+	}
+	store.ReportFailure(persist.LDAPObject, op, err)
+}
+
+// SaveEntries attempts to cache each entry independently and does not return
 // persistence failures. Use SaveProjectedEntries when the batch must be atomic.
-func SaveEntries(dc string, entries []*ldap.Entry) {
+func (w Writer) SaveEntries(dc string, entries []*ldap.Entry) {
 	for _, entry := range entries {
-		SaveEntry(dc, entry)
+		w.SaveEntry(dc, entry)
 	}
 }
 
 // FlushAll removes all persisted LDAP object cache entries.
-func FlushAll() (err error) {
-	defer func() { persist.ReportFailure(persist.LDAPObject, persist.Clear, err) }()
+func (w Writer) FlushAll() (err error) {
 	InvalidateQueries()
 	store := persist.Global()
+	defer func() { w.report(store, persist.Clear, err) }()
 	if store == nil {
 		return nil
 	}
@@ -294,18 +307,18 @@ func FlushAll() (err error) {
 }
 
 // SaveEntry is best-effort; durable workflows must use SaveProjectedEntry.
-func SaveEntry(dc string, entry *ldap.Entry) {
+func (w Writer) SaveEntry(dc string, entry *ldap.Entry) {
 	if persist.Global() == nil {
 		return
 	}
-	_ = SaveProjectedEntry(dc, entry, nil)
+	_ = w.SaveProjectedEntry(dc, entry, nil)
 }
 
 // SaveProjectedEntry persists an observation of one object and returns any
 // write error. The projection lets the cache discard stale values for requested
 // attributes missing from the observation.
-func SaveProjectedEntry(dc string, entry *ldap.Entry, projection []string) error {
-	return SaveProjectedEntries(dc, []*ldap.Entry{entry}, projection)
+func (w Writer) SaveProjectedEntry(dc string, entry *ldap.Entry, projection []string) error {
+	return w.SaveProjectedEntries(dc, []*ldap.Entry{entry}, projection)
 }
 
 func clearProjectedAttributes(record *ObjectRecord, dc string, projection []string) {
@@ -340,10 +353,10 @@ func clearProjectedAttributes(record *ObjectRecord, dc string, projection []stri
 // SaveProjectedEntries persists observations and enforces cache limits in one
 // transaction. An empty projection merges observations without clearing
 // unreturned attributes. It returns persist.ErrUnavailable if there is no store.
-func SaveProjectedEntries(dc string, entries []*ldap.Entry, projection []string) (err error) {
-	defer func() { persist.ReportFailure(persist.LDAPObject, persist.Write, err) }()
-	defer InvalidateQueries()
+func (w Writer) SaveProjectedEntries(dc string, entries []*ldap.Entry, projection []string) (err error) {
 	store := persist.Global()
+	defer func() { w.report(store, persist.Write, err) }()
+	defer InvalidateQueries()
 	if store == nil {
 		return persist.ErrUnavailable
 	}
@@ -625,18 +638,18 @@ func deleteRecordIndexes(tx *persist.Transaction, record ObjectRecord) error {
 
 // DeleteRecord removes the persisted object and its index entries in one
 // transaction, returning any persistence failure.
-func DeleteRecord(dn string) error {
-	return DeleteRecords([]string{dn})
+func (w Writer) DeleteRecord(dn string) error {
+	return w.DeleteRecords([]string{dn})
 }
 
 // DeleteRecords removes a bounded batch and its indexes in one durable transaction.
-func DeleteRecords(dns []string) (err error) {
-	defer func() { persist.ReportFailure(persist.LDAPObject, persist.Delete, err) }()
+func (w Writer) DeleteRecords(dns []string) (err error) {
+	store := persist.Global()
+	defer func() { w.report(store, persist.Delete, err) }()
 	if len(dns) == 0 || len(dns) > 128 {
 		return fmt.Errorf("LDAP cache deletion requires between 1 and 128 records")
 	}
 	defer InvalidateQueries()
-	store := persist.Global()
 	if store == nil {
 		return persist.ErrUnavailable
 	}
@@ -670,13 +683,13 @@ func FindDN(domain, attribute, value string, metrics ...*stats.Collector) string
 
 // FindDNWithError distinguishes an ordinary hint miss from failed persistence.
 func FindDNWithError(domain, attribute, value string, metrics ...*stats.Collector) (string, error) {
-	result, err := findDN(domain, attribute, value, metrics...)
-	persist.ReportFailure(persist.LDAPIndex, persist.Read, err)
+	store := persist.Global()
+	result, err := findDN(store, domain, attribute, value, metrics...)
+	store.ReportFailure(persist.LDAPIndex, persist.Read, err)
 	return result, err
 }
 
-func findDN(domain, attribute, value string, metrics ...*stats.Collector) (string, error) {
-	store := persist.Global()
+func findDN(store *persist.Store, domain, attribute, value string, metrics ...*stats.Collector) (string, error) {
 	if store == nil {
 		return "", nil
 	}

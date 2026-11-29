@@ -10,17 +10,12 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/otuschhoff/adbind/internal/windomain"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 // ErrUnqualified indicates that native mutation is blocked pending qualification.
 var ErrUnqualified = errors.New("dedicated-account mutation on Windows is unavailable pending W20 native lifecycle qualification")
-
-type primaryDomainInfo struct {
-	role, flags       uint32
-	flat, dns, forest *uint16
-	guid              [16]byte
-}
 
 func boundedNativeName(pointer *uint16) (string, error) {
 	if pointer == nil {
@@ -54,38 +49,25 @@ func localHostName(format uint32) (string, error) {
 }
 
 func hostNames(domain string) (_ string, _ string, err error) {
-	var joinedName *uint16
-	var status uint32
-	if joinInfoErr := windows.NetGetJoinInformation(nil, &joinedName, &status); joinInfoErr != nil {
-		return "", "", fmt.Errorf("query computer domain membership: %w", joinInfoErr)
+	membership, err := windomain.OpenJoinInformation()
+	if err != nil {
+		return "", "", fmt.Errorf("query computer domain membership: %w", err)
 	}
-	defer func() { err = errors.Join(err, windows.NetApiBufferFree((*byte)(unsafe.Pointer(joinedName)))) }()
-	if status != 3 {
+	defer func() { err = errors.Join(err, membership.Close()) }()
+	if !membership.Joined() {
 		return "", "", errors.New("host must be joined to the explicitly selected AD DNS domain")
 	}
-	joined, err := boundedNativeName(joinedName)
+	joined, err := membership.DecodeName(boundedNativeName)
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("read joined computer domain name: %w", err)
 	}
-	api := windows.NewLazySystemDLL("netapi32.dll")
-	var info *primaryDomainInfo
-	code, _, _ := api.NewProc("DsRoleGetPrimaryDomainInformation").Call(0, 1, uintptr(unsafe.Pointer(&info)))
-	if code != 0 {
-		return "", "", fmt.Errorf("query computer primary domain role: %w", windows.Errno(code))
+	info, err := windomain.ReadPrimaryDomain(boundedNativeName)
+	if err != nil {
+		return "", "", fmt.Errorf("query computer primary domain role: %w", err)
 	}
-	if info == nil {
-		return "", "", errors.New("primary-domain information is unavailable from Windows")
-	}
-	freeMemory := api.NewProc("DsRoleFreeMemory")
-	defer func() {
-		// DsRoleFreeMemory has no return value.
-		_, _, _ = freeMemory.Call(uintptr(unsafe.Pointer(info)))
-	}()
-	flat, flatErr := boundedNativeName(info.flat)
-	dnsDomain, dnsErr := boundedNativeName(info.dns)
-	if flatErr != nil || dnsErr != nil || info.role != 1 && info.role != 3 && info.role != 4 && info.role != 5 ||
-		!strings.EqualFold(dnsDomain, domain) ||
-		!strings.EqualFold(joined, flat) && !strings.EqualFold(joined, dnsDomain) {
+	if !info.Joined() || info.FlatErr != nil || info.DNSErr != nil ||
+		!strings.EqualFold(info.DNS, domain) ||
+		!strings.EqualFold(joined, info.Flat) && !strings.EqualFold(joined, info.DNS) {
 		return "", "", errors.New("joined NetBIOS/DNS domain proof differs from the selected AD authority")
 	}
 	short, err := localHostName(windows.ComputerNamePhysicalNetBIOS)

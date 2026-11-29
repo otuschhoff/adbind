@@ -78,6 +78,7 @@ func toKrb5Config(config Config) krb5.Config {
 // ADClient represents a connected LDAP client for Active Directory operations.
 type ADClient struct {
 	metrics         *stats.Collector
+	cacheWriter     ldapcache.Writer
 	conn            *ldap.Conn
 	baseDN          string
 	domain          string
@@ -103,6 +104,7 @@ type ADClient struct {
 	debugGSSAPI               bool
 	debugGSSAPISPNCandidates  bool
 	debugLDAP                 bool
+	records                   *logging.RecordRegistry
 	proxySearch               bool
 	machineService            *krb5.Service
 
@@ -148,7 +150,8 @@ func (c *ADClient) ServerHost() string {
 
 // Config holds LDAP connection configuration including server details and credentials.
 type Config struct {
-	Metrics *stats.Collector
+	Metrics     *stats.Collector
+	CacheWriter ldapcache.Writer
 
 	// MachineService is borrowed from the application generation. Standalone
 	// legacy callers may omit it and retain operation-owned authentication.
@@ -182,13 +185,16 @@ type Config struct {
 	DebugKrb5Cache           bool // Enable Kerberos cache hit/miss logging
 	DebugGSSAPI              bool // Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)
 	DebugGSSAPISPNCandidates bool // Log GSSAPI SPN candidates
-	DebugLDAP                bool // Enable LDAP request/response packet logging
-	DebugDNSCache            bool // Enable DNS cache operations logging
-	DebugDNSLookups          bool // Enable DNS lookup debug logging
-	AllowAnonymousRootBind   bool // Allow anonymous bind override (root context only)
-	NegativeDNSCacheTTL      time.Duration
-	DNSFallbackWait          time.Duration
-	HomeDirBasePath          string
+	DebugLDAP                bool // Enable LDAP diagnostics.
+	// Records enables metadata-only recording when DebugLDAP is true.
+	// Share it across clients in the same runtime; nil disables file recording.
+	Records                *logging.RecordRegistry
+	DebugDNSCache          bool // Enable DNS cache operations logging
+	DebugDNSLookups        bool // Enable DNS lookup debug logging
+	AllowAnonymousRootBind bool // Allow anonymous bind override (root context only)
+	NegativeDNSCacheTTL    time.Duration
+	DNSFallbackWait        time.Duration
+	HomeDirBasePath        string
 }
 
 // UserInfo contains Active Directory user information including POSIX attributes.
@@ -347,8 +353,8 @@ func (target adTarget) dial(ctx context.Context, config Config) (*ldap.Conn, net
 	var err error
 	tcpStart := time.Now()
 	var wrap func(net.Conn) net.Conn
-	if config.DebugLDAP {
-		wrap = func(conn net.Conn) net.Conn { return newLoggingConn(conn, captureDir()) }
+	if config.DebugLDAP && config.Records != nil {
+		wrap = func(conn net.Conn) net.Conn { return newLoggingConn(conn, captureDir(), config.Records) }
 	}
 	var raw net.Conn
 	if target.sealed {
@@ -426,6 +432,7 @@ func (target adTarget) newClient(conn *ldap.Conn, config Config) *ADClient {
 	}
 	return &ADClient{
 		metrics:                   config.Metrics,
+		cacheWriter:               config.CacheWriter,
 		conn:                      conn,
 		baseDN:                    config.BaseDN,
 		domain:                    config.Domain,
@@ -449,9 +456,10 @@ func (target adTarget) newClient(conn *ldap.Conn, config Config) *ADClient {
 		debugGSSAPI:               config.DebugGSSAPI,
 		debugGSSAPISPNCandidates:  config.DebugGSSAPISPNCandidates,
 		debugLDAP:                 config.DebugLDAP,
+		records:                   config.Records,
 		proxySearch:               config.ProxySearch && !config.AllowAnonymousRootBind,
 		machineService:            config.MachineService,
-		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, target.host, config.DebugLDAP, config.Metrics), config.BaseDN, pageSize, config.HomeDirBasePath),
+		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, target.host, config.DebugLDAP, config.Metrics, config.CacheWriter), config.BaseDN, pageSize, config.HomeDirBasePath),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN, config.HomeDirBasePath),
 		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
@@ -548,7 +556,7 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 		logging.Warnf("Failed to discover domain controllers for DNS optimization: %v", err)
 		return err
 	}
-	ldapcache.SaveEntries(c.serverHost, sr.Entries)
+	c.cacheWriter.SaveEntries(c.serverHost, sr.Entries)
 
 	if len(sr.Entries) == 0 {
 		logging.Warnf("No domain controllers found for DNS optimization")
@@ -660,7 +668,7 @@ func (c *ADClient) optimizeSiteDNS(
 		Attributes:   []string{"serverReferenceBL"},
 	}
 
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics)
+	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
 	searcher.noCacheWrites = true
 	sr, err := searcher.SearchContext(ctx, searchRequest)
 	if err != nil {
@@ -692,7 +700,7 @@ func (c *ADClient) optimizeSiteDNS(
 	if err := tiers.SetSitePreference(c.dnsDomain, siteName); err != nil {
 		return fmt.Errorf("set site dns preference: %w", err)
 	}
-	ldapcache.SaveEntries(c.serverHost, sr.Entries)
+	c.cacheWriter.SaveEntries(c.serverHost, sr.Entries)
 	logging.Infof("DNS optimization: Discovered %d site-local domain controllers for %s in site %s",
 		len(resolvedIPs), c.dnsDomain, siteName)
 	return nil
@@ -770,7 +778,7 @@ func (c *ADClient) WithContext(ctx context.Context) *ADClient {
 	if c.queryExecutor != nil {
 		scoped.queryExecutor = c.queryExecutor.WithContext(ctx)
 	}
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics)
+	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
 	searcher.ctx = ctx
 	scoped.sidMapper = sidmapper.NewMapper(searcher, c.baseDN)
 	scoped.sidLookup = sidlookup.NewLookup(searcher, c.baseDN, c.homeDirBasePath)
@@ -785,7 +793,7 @@ func (c *ADClient) WithContext(ctx context.Context) *ADClient {
 // no-attribute requests, it requests objectClass and objectGUID and can update
 // persistent object hints from successful results without referrals.
 func (c *ADClient) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics)
+	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
 	searcher.ctx = c.ctx
 	return searcher.Search(request)
 }
@@ -1008,7 +1016,7 @@ func (c *ADClient) CompletePOSIXGroups(maxRecords, maxBytes int) ([]*GroupInfo, 
 }
 
 func (c *ADClient) completeInventoryExecutor(maxRecords, maxBytes int) *ldapquery.QueryExecutor {
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics)
+	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
 	// A census must not invalidate its own source checkpoint on every page.
 	// Point reads still populate and validate the existing identity cache.
 	searcher.noCacheWrites = true

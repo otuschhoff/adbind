@@ -35,7 +35,7 @@ func (d *Domain) UpsertObjectRecord(dn string, attrs map[string][]string) {
 		})
 	}
 
-	ldapcache.SaveEntry(d.dnsDomain, entry)
+	d.cfg.CacheWriter.SaveEntry(d.dnsDomain, entry)
 	if d.idx != nil {
 		d.idx.MaybeIndexRecord(ldapcache.ObjectRecord{DN: dn, Attributes: normalizedAttrs})
 	}

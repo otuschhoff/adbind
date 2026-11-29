@@ -16,9 +16,11 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/proxygeneration"
 	"github.com/otuschhoff/adbind/pkg/proxylisteners"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
@@ -148,6 +150,7 @@ func installedProxyConfig(cfg *config.Config) (*config.Config, config.WindowsSet
 
 func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger *logging.Logger) *reconfigure.Manager {
 	first := true
+	writer := ldapcache.Writer{Health: new(persist.HealthTracker)}
 	var manager *reconfigure.Manager
 	manager = reconfigure.NewProxy(func(ctx context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
 		if first {
@@ -156,7 +159,7 @@ func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger 
 			}
 		}
 		verify := opts.VerifyCredentials || !first
-		prepared, prepareGenerationErr := prepareProxyGeneration(ctx, candidate, opts.StateDirectory, verify)
+		prepared, prepareGenerationErr := prepareProxyGeneration(ctx, candidate, opts.StateDirectory, verify, writer)
 		if prepareGenerationErr != nil {
 			return prepared, prepareGenerationErr
 		}
@@ -209,7 +212,7 @@ func startInstalledListeners(ctx context.Context, cfg *config.Config, stateDir s
 	return proxy, nil
 }
 
-func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirectory string, verify bool) (_ reconfigure.Candidate, err error) {
+func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirectory string, verify bool, writer ldapcache.Writer) (_ reconfigure.Candidate, err error) {
 	if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
 		return reconfigure.Candidate{}, fmt.Errorf("check generation credential backend: %w", credentialBackendErr)
 	}
@@ -218,7 +221,7 @@ func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirect
 		return reconfigure.Candidate{}, fmt.Errorf("resolve proxy generation settings: %w", err)
 	}
 	domainConfig, enabled := domain.BuildConfigFromApp(cfg, domain.BootstrapOptions{
-		ExternalInfrastructure: true, DNSBootstrapFallback: cfg.DNSCache.DNSFallback,
+		ExternalInfrastructure: true, DNSBootstrapFallback: cfg.DNSCache.DNSFallback, CacheWriter: writer,
 	})
 	if !enabled {
 		return reconfigure.Candidate{}, errors.New("proxy requires a resolved machine principal and keytab")

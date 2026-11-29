@@ -16,6 +16,7 @@ import (
 
 type persistentSearcher struct {
 	metrics       *stats.Collector
+	cacheWriter   ldapcache.Writer
 	conn          *ldap.Conn
 	dc            string
 	debugLDAP     bool
@@ -32,12 +33,13 @@ func (s *persistentSearcher) DCName() string {
 
 func (s *persistentSearcher) Metrics() *stats.Collector { return s.metrics }
 
-func newPersistentSearcher(conn *ldap.Conn, serverHost string, debugLDAP bool, metrics *stats.Collector) *persistentSearcher {
+func newPersistentSearcher(conn *ldap.Conn, serverHost string, debugLDAP bool, metrics *stats.Collector, writer ldapcache.Writer) *persistentSearcher {
 	return &persistentSearcher{
-		metrics:   metrics,
-		conn:      conn,
-		dc:        strings.ToLower(strings.TrimSpace(serverHost)),
-		debugLDAP: debugLDAP,
+		metrics:     metrics,
+		cacheWriter: writer,
+		conn:        conn,
+		dc:          strings.ToLower(strings.TrimSpace(serverHost)),
+		debugLDAP:   debugLDAP,
 	}
 }
 
@@ -83,7 +85,7 @@ func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *l
 		}
 		// The live result is complete even if optional cache admission fails.
 		// The cache owner reports the failure; refresh workflows remain strict.
-		_ = ldapcache.SaveProjectedEntries(s.dc, entries, searchRequest.Attributes)
+		_ = s.cacheWriter.SaveProjectedEntries(s.dc, entries, searchRequest.Attributes)
 	}
 	return sr, nil
 }

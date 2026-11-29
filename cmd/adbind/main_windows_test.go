@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/otuschhoff/adbind/internal/winfixture"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
@@ -89,10 +90,17 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	arguments := []string{"-test.run=^TestWindowsForegroundHelper$"}
-	if binary := os.Getenv("ADBIND_W02_BINARY"); binary != "" {
-		executable = binary
-		arguments = []string{"--platform-check", "--config", path, "--state-dir", state}
+	// The optional external mode takes an absolute local path to an approved adbind.exe build.
+	binary := os.Getenv("ADBIND_W02_BINARY")
+	if binary != "" {
+		if executableErr := winfixture.Executable(binary, "adbind"); executableErr != nil {
+			t.Fatal(executableErr)
+		}
+		for _, operand := range []string{path, state} {
+			if pathErr := winfixture.LocalPath(operand); pathErr != nil {
+				t.Fatal(pathErr)
+			}
+		}
 	}
 	logRoot, err := os.OpenRoot(t.TempDir())
 	if err != nil {
@@ -115,7 +123,14 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	}()
 	env := append(os.Environ(), "ADBIND_W02_HELPER=1", "ADBIND_W02_CONFIG="+path, "ADBIND_W02_STATE="+state)
 	foregroundCommand := func(ctx context.Context) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, executable, arguments...)
+		var cmd *exec.Cmd
+		if binary != "" {
+			// #nosec G204 G702 -- Approved local adbind build and validated fixture paths; fixed options.
+			cmd = exec.CommandContext(ctx, binary, "--platform-check", "--config", path, "--state-dir", state)
+		} else {
+			// #nosec G204 -- Re-execute only the current test binary with a fixed selector.
+			cmd = exec.CommandContext(ctx, executable, "-test.run=^TestWindowsForegroundHelper$")
+		}
 		cmd.Env = env
 		return cmd
 	}

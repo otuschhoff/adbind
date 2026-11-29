@@ -190,7 +190,7 @@ func BenchmarkIdentityRefresh(b *testing.B) {
 						return
 					case <-ticker.C:
 						entry := posixEntry("user000000", "user", "100000", "200000", "S-1-5-21-5-7-6-100000")
-						if err := ldapcache.SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); err != nil {
+						if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); err != nil {
 							b.Error(err)
 							return
 						}

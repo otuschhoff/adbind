@@ -8,6 +8,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
 func TestSSPIProxyFactoryRejectsBeforeCreatingOwners(t *testing.T) {
@@ -19,7 +20,7 @@ func TestSSPIProxyFactoryRejectsBeforeCreatingOwners(t *testing.T) {
 	if engine != nil || !errors.Is(err, credentialbackend.ErrUnavailable) {
 		t.Fatal("unsupported backend constructed runtime owners", err)
 	}
-	candidate, err := prepareProxyGeneration(t.Context(), cfg, t.TempDir(), true)
+	candidate, err := prepareProxyGeneration(t.Context(), cfg, t.TempDir(), true, ldapcache.Writer{})
 	if candidate.Close != nil || !errors.Is(err, credentialbackend.ErrUnavailable) {
 		t.Fatal("unsupported backend acquired a generation", err)
 	}

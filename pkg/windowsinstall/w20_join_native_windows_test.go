@@ -12,7 +12,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +20,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"golang.org/x/sys/windows"
 
+	"github.com/otuschhoff/adbind/internal/winfixture"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/windowsjoin"
@@ -29,8 +29,8 @@ import (
 
 var (
 	w20ServiceConsent = flag.String("w20-service-consent", "", "Manual isolated adbind-w20-t01 service qualification with retained dedicated credentials and read-only discovered DCs")
-	w20ServiceBinary  = flag.String("w20-service-binary", "", "Explicit protected qualification adbind executable")
-	w20ServiceControl = flag.String("w20-service-adctl", "", "Explicit protected qualification adctl executable")
+	w20ServiceBinary  = flag.String("w20-service-binary", "", "Absolute local path to the protected qualification adbind.exe build")
+	w20ServiceControl = flag.String("w20-service-adctl", "", "Absolute local path to the protected qualification adctl.exe build")
 )
 
 func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
@@ -44,7 +44,7 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 		t.Fatal("exact host, elevation and isolated service consent required", err)
 	}
 	for _, path := range []string{*w20ServiceBinary, *w20ServiceControl} {
-		if validatePathErr := windowsplatform.ValidateLocalPath(path); validatePathErr != nil {
+		if validatePathErr := winfixture.LocalPath(path); validatePathErr != nil {
 			t.Fatal("explicit local qualification executables required", validatePathErr)
 		}
 	}
@@ -134,28 +134,31 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 	if writeConfigErr := os.WriteFile(cfg, body, 0o600); writeConfigErr != nil {
 		t.Fatal(writeConfigErr)
 	}
-	run := func(arguments ...string) []byte {
+	fixture := serviceCommandFixture{
+		control: *w20ServiceControl, name: name, config: cfg, binary: *w20ServiceBinary, keytab: source, principal: principal,
+	}
+	run := func(operation string, options ...string) []byte {
 		t.Helper()
 		step, stop := context.WithTimeout(ctx, 40*time.Second)
 		defer stop()
-		cmd := exec.CommandContext(step, *w20ServiceControl, arguments...)
+		cmd := fixture.command(step, t, append([]string{operation, "--name", name}, options...))
 		var output, diagnostics bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &output, &diagnostics
 		if runCommandErr := cmd.Run(); runCommandErr != nil {
-			t.Fatalf("isolated command %s failed: %v; diagnostics=%s", arguments[0], runCommandErr, diagnostics.String())
+			t.Fatalf("isolated command %s failed: %v; diagnostics=%s", operation, runCommandErr, diagnostics.String())
 		}
 		return output.Bytes()
 	}
 	var installed Result
-	if decodeInstalledErr := json.Unmarshal(run("service", "enable", "--name", name, "--config", cfg,
-		"--binary", *w20ServiceBinary, "--keytab", source, "--principal", principal,
+	if decodeInstalledErr := json.Unmarshal(run("enable", "--config", cfg,
+		"--binary", fixture.binary, "--keytab", source, "--principal", principal,
 		"--require-ready", "--json"), &installed); decodeInstalledErr != nil || installed.Status == nil ||
 		installed.Status.Readiness != "ready" || !installed.Status.CredentialsVerified ||
 		installed.Status.Policy == nil || installed.Status.Policy.Protection != "gss_seal" {
 		t.Fatal("actual isolated service did not verify dedicated machine credentials", decodeInstalledErr)
 	}
 	var shown ServiceView
-	if decodeShownErr := json.Unmarshal(run("service", "show", "--name", name, "--json"), &shown); decodeShownErr != nil ||
+	if decodeShownErr := json.Unmarshal(run("show", "--json"), &shown); decodeShownErr != nil ||
 		!strings.EqualFold(shown.Account, `NT SERVICE\`+name) || shown.Keytab == nil ||
 		shown.Keytab.State != "valid-aes" || shown.Keytab.Identity.Principal != principal ||
 		shown.Daemon == nil || !shown.Daemon.CredentialsVerified || shown.ServiceSID == "" ||
@@ -192,8 +195,8 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 		ldapattr.ExtractSID(string(sid[0])) != owned.Object.SID || !strings.EqualFold(account[0], "ADBW20T01$") {
 		t.Fatal("actual-service directory identity did not match the owned disposable object")
 	}
-	run("service", "restart", "--name", name, "--require-ready", "--json")
-	run("service", "log", "--name", name, "--source", "file", "--lines", "3", "--json")
+	run("restart", "--require-ready", "--json")
+	run("log", "--source", "file", "--lines", "3", "--json")
 	t.Logf("verified actual virtual service account=%s SID=%s dedicated principal=%s GUID=%s KVNO=%d protected LDAP=gss_seal; explicit isolated cleanup follows",
 		shown.Account, shown.ServiceSID, principal, owned.Object.GUID, owned.Object.KVNO)
 }

@@ -12,6 +12,27 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
+func TestWriterReportsUnavailableWithoutAStore(t *testing.T) {
+	if persist.Global() != nil {
+		t.Fatal("expected no active store")
+	}
+	var health, other persist.HealthTracker
+	writer := Writer{Health: &health}
+	err := writer.SaveProjectedEntry("dc.example.test", ldap.NewEntry("CN=user,DC=example,DC=test", nil), nil)
+	if !errors.Is(err, persist.ErrUnavailable) {
+		t.Fatalf("got %v, want unavailable persistence", err)
+	}
+	want := []persist.FailureSnapshot{
+		{Area: "ldap_object", Operation: "write", ErrorCode: "unavailable", Failures: 1},
+	}
+	if got := health.Snapshot(false); got.Enabled || !reflect.DeepEqual(got.Failures, want) {
+		t.Fatalf("unexpected owner health: %+v", got)
+	}
+	if got := other.Snapshot(false); len(got.Failures) != 0 {
+		t.Fatalf("another owner received the failure: %+v", got)
+	}
+}
+
 func TestClosedLDAPPersistenceCannotLookComplete(t *testing.T) {
 	if err := persist.CloseGlobal(); err != nil {
 		t.Fatal(err)
@@ -44,9 +65,9 @@ func TestClosedLDAPPersistenceCannotLookComplete(t *testing.T) {
 			}
 			return err
 		},
-		"write":  func() error { return SaveProjectedEntry("private-dc", ldap.NewEntry(dn, nil), nil) },
-		"delete": func() error { return DeleteRecord(dn) },
-		"clear":  FlushAll,
+		"write":  func() error { return (Writer{}).SaveProjectedEntry("private-dc", ldap.NewEntry(dn, nil), nil) },
+		"delete": func() error { return (Writer{}).DeleteRecord(dn) },
+		"clear":  (Writer{}).FlushAll,
 		"iterate": func() error {
 			return IterateObjectRecords(func(ObjectRecord) error { t.Fatal("closed store invoked callback"); return nil })
 		},
@@ -96,7 +117,7 @@ func TestLDAPCorruptionAndCallbackErrorsAreExplicit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := SaveProjectedEntry("dc.example.test", ldap.NewEntry(dn, map[string][]string{"objectClass": {"user"}, "sAMAccountName": {"private"}}), nil); err != nil {
+	if err := (Writer{}).SaveProjectedEntry("dc.example.test", ldap.NewEntry(dn, map[string][]string{"objectClass": {"user"}, "sAMAccountName": {"private"}}), nil); err != nil {
 		t.Fatal(err)
 	}
 	failure := errors.New("incomplete callback")

@@ -727,7 +727,10 @@ func TestSetRecordSocketDirCreatesDirectory(t *testing.T) {
 	}
 
 	recordDir := filepath.Join(tmp, "sock-records", "nested")
-	if err := server.SetRecordSocketDir(recordDir); err != nil {
+	if err := server.SetRecordSocketDir(recordDir, nil); err == nil {
+		t.Fatal("SetRecordSocketDir accepted a directory without a registry")
+	}
+	if err := server.SetRecordSocketDir(recordDir, new(logging.RecordRegistry)); err != nil {
 		t.Fatalf("SetRecordSocketDir() error: %v", err)
 	}
 	if server.recordDir == "" {
@@ -738,9 +741,43 @@ func TestSetRecordSocketDirCreatesDirectory(t *testing.T) {
 	}
 }
 
+func TestSocketRecordingSharesRetentionAcrossServers(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	var registry logging.RecordRegistry
+	listener := &Server{}
+	replacement := &Server{}
+	for _, srv := range []*Server{listener, replacement} {
+		if err := srv.SetRecordSocketDir(dir, &registry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var first *socketConversationRecorder
+	for range logging.RecordMaxFiles {
+		record := listener.startSocketRecording(nil)
+		if record == nil {
+			t.Fatal("recording stopped before the cap was reached")
+		}
+		t.Cleanup(func() { closeSocketRecorder(record) })
+		if first == nil {
+			first = record
+		}
+	}
+	if record := replacement.startSocketRecording(nil); record != nil {
+		closeSocketRecorder(record)
+		t.Fatal("second server bypassed the shared active cap")
+	}
+	closeSocketRecorder(first)
+	record := replacement.startSocketRecording(nil)
+	if record == nil {
+		t.Fatal("closing a recording did not free a shared slot")
+	}
+	closeSocketRecorder(record)
+}
+
 func TestSocketConversationRecorderWritesConversationFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private")
-	recorder, err := newSocketConversationRecorder(dir, nil)
+	recorder, err := newSocketConversationRecorder(dir, nil, new(logging.RecordRegistry))
 	if err != nil {
 		t.Fatalf("newSocketConversationRecorder() error: %v", err)
 	}
@@ -792,7 +829,7 @@ func TestSocketConversationRecorderWritesConversationFile(t *testing.T) {
 func TestSocketDiagnosticsNeverRecordPayloads(t *testing.T) {
 	secret := []byte("synthetic-password-ticket-and-session-key")
 	dir := filepath.Join(t.TempDir(), "private")
-	recorder, err := newSocketConversationRecorder(dir, nil)
+	recorder, err := newSocketConversationRecorder(dir, nil, new(logging.RecordRegistry))
 	if err != nil {
 		t.Fatal(err)
 	}

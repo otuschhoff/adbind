@@ -28,6 +28,7 @@ import (
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func TestOptimizeSiteDNSPublishesOnlyLiveLookups(t *testing.T) {
@@ -552,6 +553,7 @@ func TestOwnedAuthCloseInterruptsBlockedBindWrite(t *testing.T) {
 
 func TestLDAPPacketCaptureOmitsPayloadAndCloses(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private")
+	var records logging.RecordRegistry
 	secret := []byte("synthetic-password-and-SASL-token")
 	left, right := net.Pipe()
 	defer func() {
@@ -559,7 +561,7 @@ func TestLDAPPacketCaptureOmitsPayloadAndCloses(t *testing.T) {
 			t.Errorf("close fixture pipe: %v", err)
 		}
 	}()
-	conn, ok := newLoggingConn(left, dir).(*loggingConn)
+	conn, ok := newLoggingConn(left, dir, &records).(*loggingConn)
 	if !ok {
 		t.Fatal("logging connection has unexpected type")
 	}
@@ -604,7 +606,7 @@ func TestLDAPPacketCaptureOmitsPayloadAndCloses(t *testing.T) {
 		}
 		assertPrivateCaptureFile(t, file)
 	}
-	failed := newPacketCapture("TX", t.TempDir())
+	failed := newPacketCapture("TX", t.TempDir(), &records)
 	if failed.file != nil {
 		t.Fatal("unsafe directory must disable capture, not fall back to stdout")
 	}

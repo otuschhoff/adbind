@@ -3,19 +3,11 @@ package sspimachine
 import (
 	"strings"
 	"testing"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
-
-func TestSSPIMachineDomainABILayout(t *testing.T) {
-	pointer := unsafe.Sizeof(uintptr(0))
-	if actual, expected := unsafe.Sizeof(primaryDomain{}), 24+3*pointer; actual != expected {
-		t.Fatalf("primary domain ABI mismatch: got %d expected %d", actual, expected)
-	}
-}
 
 func TestSSPINativeProviderRejectsOrdinaryProcessBeforeCredentials(t *testing.T) {
 	opts := Options{

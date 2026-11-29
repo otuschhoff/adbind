@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -477,7 +478,7 @@ func fixtureRecordID(ctx context.Context, source string, want logging.Event) (_ 
 		return 0, err
 	}
 	defer func() { err = errors.Join(err, api.release()) }()
-	query, err := api.queryChannel("fixture EvtQuery", filter)
+	query, err := api.queryChannel("fixture EvtQuery", filter, evtQueryReverseDirection)
 	if err != nil {
 		return 0, err
 	}
@@ -529,47 +530,79 @@ func openFixtureEventAPI(t *testing.T) *eventAPI {
 
 func testExistingNativeRetentionGap(ctx context.Context, t *testing.T, source string) {
 	t.Helper()
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	channel, err := windows.UTF16PtrFromString(logging.EventLogChannel)
+	oldest, err := oldestApplicationRecord(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := openFixtureEventAPI(t)
-	open, err := api.dll.FindProc("EvtOpenLog")
-	if err != nil {
-		t.Fatal(err)
-	}
-	getInfo, err := api.dll.FindProc("EvtGetLogInfo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	log, _, callErr := open.Call(0, uintptr(unsafe.Pointer(channel)), 1)
-	if log == 0 {
-		t.Fatal(nativeError("EvtOpenLog", callErr))
-	}
-	defer func() {
-		if err := api.closeEvent(log); err != nil {
-			t.Error(err)
-		}
-	}()
-	var variant struct {
-		Value uint64
-		Count uint32
-		Type  uint32
-	}
-	var used uint32
-	ok, _, callErr := getInfo.Call(log, 6, unsafe.Sizeof(variant), uintptr(unsafe.Pointer(&variant)), uintptr(unsafe.Pointer(&used)))
-	if ok == 0 {
-		t.Fatal(nativeError("EvtGetLogInfo oldest record", callErr))
-	}
-	if variant.Type != 10 || used != uint32(unsafe.Sizeof(variant)) {
-		t.Fatal("EvtGetLogInfo did not return a UInt64 oldest-record variant")
-	}
-	if variant.Value <= 1 {
+	if oldest <= 1 {
 		t.Skip("Application has no existing retention gap; fixture will not clear the shared channel or change retention")
 	}
-	testMissingNativeBookmark(ctx, t, source, variant.Value-1)
+	testMissingNativeBookmark(ctx, t, source, oldest-1)
+}
+
+func oldestApplicationRecord(ctx context.Context) (_ uint64, err error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	// Search the whole channel, not only the test provider. Otherwise a
+	// missing provider record would not prove a channel-wide retention gap.
+	filter, err := newApplicationQuery("*")
+	if err != nil {
+		return 0, err
+	}
+	api, err := openEventAPI()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, api.release()) }()
+	query, err := api.queryChannel("oldest Application record EvtQuery", filter, evtQueryForwardDirection)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, api.closeEvent(query)) }()
+	event, nextErr := api.nextEvent(ctx, query, true)
+	for errors.Is(nextErr, errNativePending) {
+		event, nextErr = api.nextEvent(ctx, query, true)
+	}
+	if nextErr != nil || event == 0 {
+		return 0, nextErr
+	}
+	defer func() { err = errors.Join(err, api.closeEvent(event)) }()
+	return fixtureBookmarkRecordID(api, event)
+}
+
+func fixtureBookmarkRecordID(api *eventAPI, event uintptr) (_ uint64, err error) {
+	bookmark, err := api.newEventBookmark()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, api.closeEvent(bookmark)) }()
+	if updateErr := api.updateEventBookmark(bookmark, event); updateErr != nil {
+		return 0, updateErr
+	}
+	// Bookmark XML exposes the record ID without rendering an unrelated
+	// provider's full event payload or decoding a native EVT_VARIANT.
+	data, err := api.renderXML(bookmark, evtRenderBookmark, maxRenderBytes)
+	if err != nil {
+		return 0, err
+	}
+	var list struct {
+		XMLName   xml.Name `xml:"BookmarkList"`
+		Bookmarks []struct {
+			Channel  string `xml:"Channel,attr"`
+			RecordID uint64 `xml:"RecordId,attr"`
+		} `xml:"Bookmark"`
+	}
+	if err := xml.Unmarshal(data, &list); err != nil {
+		return 0, fmt.Errorf("decode oldest Application record bookmark: %w", err)
+	}
+	if len(list.Bookmarks) != 1 {
+		return 0, errors.New("expected exactly one bookmark for the oldest Application record")
+	}
+	entry := list.Bookmarks[0]
+	if !strings.EqualFold(entry.Channel, logging.EventLogChannel) || entry.RecordID == 0 {
+		return 0, errors.New("invalid bookmark for oldest Application record")
+	}
+	return entry.RecordID, nil
 }
 
 func testMissingNativeBookmark(ctx context.Context, t *testing.T, source string, recordID uint64) {

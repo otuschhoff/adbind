@@ -69,7 +69,7 @@ func (s *DirectorySearcher) SearchWithContext(req *ldap.SearchRequest, timeout t
 	if entries == nil {
 		entries = []*ldap.Entry{}
 	}
-	ldapcache.SaveEntries(s.conn.GetDNSDomain(), entries)
+	(ldapcache.Writer{}).SaveEntries(s.conn.GetDNSDomain(), entries)
 
 	return entries, nil
 }

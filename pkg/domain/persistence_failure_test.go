@@ -32,7 +32,7 @@ func TestDomainListsRejectPartialCorruptCache(t *testing.T) {
 					"objectClass": {"group"}, "sAMAccountName": {"aaa"}, "gidNumber": {"1002"},
 				})
 			}
-			if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, nil); err != nil {
+			if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, nil); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.SetJSON("ldap:obj:v2:example.test:cn=zzz,"+domain.baseDN, "corrupt shape"); err != nil {
@@ -125,7 +125,7 @@ func TestGroupInventoryDoesNotDependOnOptionalDiskHints(t *testing.T) {
 	entry := ldap.NewEntry("CN=group,"+domain.baseDN, map[string][]string{
 		"objectClass": {"group"}, "sAMAccountName": {"group"}, "gidNumber": {"1002"},
 	})
-	if saveErr := ldapcache.SaveProjectedEntry("dc.example.test", entry, nil); saveErr != nil {
+	if saveErr := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, nil); saveErr != nil {
 		t.Fatal(saveErr)
 	}
 	if deleteErr := store.DeletePrefix("ldap:idx:v2:"); deleteErr != nil {

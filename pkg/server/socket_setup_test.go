@@ -395,6 +395,35 @@ func (*setupTestListener) Accept() (net.Conn, error) { return nil, net.ErrClosed
 func (*setupTestListener) Addr() net.Addr            { return &net.UnixAddr{Name: "fixture", Net: "unix"} }
 func (l *setupTestListener) Close() error            { l.closed++; return l.closeErr }
 
+func TestSocketCommandValidatesSudoOperands(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "ownership restore", args: []string{"chown", "0:0", "/run/example"}, want: true},
+		{name: "temporary ownership", args: []string{"chown", "1000:0", "/run/with space"}, want: true},
+		{name: "parent creation", args: []string{"mkdir", "-p", "/run/example"}, want: true},
+		{name: "parent mode", args: []string{"chmod", "0755", "/run/example"}, want: true},
+		{name: "socket removal", args: []string{"rm", "-f", "relative.sock"}, want: true},
+		{name: "directory removal", args: []string{"rmdir", "/run/example"}, want: true},
+		{name: "sudo option", args: []string{"-u", "root", "/bin/sh"}},
+		{name: "recursive removal", args: []string{"rm", "-rf", "/run/example"}},
+		{name: "option as path", args: []string{"rmdir", "--ignore-fail-on-non-empty"}},
+		{name: "additional operand", args: []string{"mkdir", "-p", "/run/example", "/run/extra"}},
+		{name: "unexpected group", args: []string{"chown", "1000:1000", "/run/example"}},
+		{name: "embedded nul", args: []string{"rm", "-f", "/run/example\x00extra"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := validSocketCommand(tt.args); got != tt.want {
+				t.Fatalf("validSocketCommand(%q) = %t, want %t", tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSocketCleanupPreservesIndependentErrors(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "owned-fixture"), nil, 0o600); err != nil {

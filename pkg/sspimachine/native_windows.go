@@ -6,31 +6,12 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 
+	"github.com/otuschhoff/adbind/internal/windomain"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
-
-type domainRoleProcedures struct {
-	query *windows.LazyProc
-	free  *windows.LazyProc
-}
-
-func newDomainRoleAPI() domainRoleProcedures {
-	dll := windows.NewLazySystemDLL("netapi32.dll")
-	return domainRoleProcedures{
-		query: dll.NewProc("DsRoleGetPrimaryDomainInformation"),
-		free:  dll.NewProc("DsRoleFreeMemory"),
-	}
-}
-
-type primaryDomain struct {
-	role, flags       uint32
-	flat, dns, forest *uint16
-	guid              windows.GUID
-}
 
 type nativeProvider struct{}
 
@@ -39,41 +20,17 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	var joinedName *uint16
-	var joinStatus uint32
-	if joinInfoErr := windows.NetGetJoinInformation(nil, &joinedName, &joinStatus); joinInfoErr != nil {
-		return Identity{}, fmt.Errorf("query SSPI host domain membership: %w", joinInfoErr)
+	membership, err := windomain.OpenJoinInformation()
+	if err != nil {
+		return Identity{}, fmt.Errorf("query SSPI host domain membership: %w", err)
 	}
-	defer func() { err = errors.Join(err, windows.NetApiBufferFree((*byte)(unsafe.Pointer(joinedName)))) }()
-	if joinStatus != 3 {
+	defer func() { err = errors.Join(err, membership.Close()) }()
+	if !membership.Joined() {
 		return Identity{}, errors.New("SSPI machine transport requires an AD domain-joined host")
 	}
-	domainRoleAPI := newDomainRoleAPI()
-	var domain *primaryDomain
-	result, _, _ := domainRoleAPI.query.Call(0, 1, uintptr(unsafe.Pointer(&domain)))
-	if domainIdentityErr := nativeStatus("domain_identity", result); domainIdentityErr != nil {
-		return Identity{}, domainIdentityErr
-	}
-	if domain == nil {
-		return Identity{}, errors.New("SSPI domain API returned no machine membership")
-	}
-	defer func() {
-		// DsRoleFreeMemory has no return value.
-		_, _, _ = domainRoleAPI.free.Call(uintptr(unsafe.Pointer(domain)))
-	}()
-	if domain.role != 1 && domain.role != 3 && domain.role != 4 && domain.role != 5 {
-		return Identity{}, errors.New("SSPI machine role is not domain joined")
-	}
-	dns, err := nativeString(domain.dns)
+	domain, err := inspectMachineDomain(opts.Domain)
 	if err != nil {
 		return Identity{}, err
-	}
-	flat, err := nativeString(domain.flat)
-	if err != nil {
-		return Identity{}, err
-	}
-	if !strings.EqualFold(dns, opts.Domain) || flat == "" {
-		return Identity{}, errors.New("SSPI machine domain differs from the configured authority")
 	}
 	var name [256]uint16
 	length := uint32(len(name))
@@ -83,7 +40,33 @@ func inspectNativeIdentity(opts Options) (_ Identity, err error) {
 	if length == 0 || length >= uint32(len(name)) {
 		return Identity{}, errors.New("SSPI machine account name is invalid")
 	}
-	return Identity{Domain: opts.Domain, FlatDomain: flat, Computer: windows.UTF16ToString(name[:length]), ServiceSID: expectedSID}, nil
+	return Identity{Domain: opts.Domain, FlatDomain: domain, Computer: windows.UTF16ToString(name[:length]), ServiceSID: expectedSID}, nil
+}
+
+func inspectMachineDomain(expected string) (string, error) {
+	domain, err := windomain.ReadPrimaryDomain(nativeString)
+	if err != nil {
+		if errors.Is(err, windomain.ErrNoDomainInfo) {
+			return "", errors.New("SSPI domain API returned no machine membership")
+		}
+		if status, ok := errors.AsType[windows.Errno](err); ok {
+			return "", nativeStatus("domain_identity", uintptr(status))
+		}
+		return "", fmt.Errorf("query SSPI machine role: %w", err)
+	}
+	if !domain.Joined() {
+		return "", errors.New("SSPI machine role is not domain joined")
+	}
+	if domain.DNSErr != nil {
+		return "", domain.DNSErr
+	}
+	if domain.FlatErr != nil {
+		return "", domain.FlatErr
+	}
+	if !strings.EqualFold(domain.DNS, expected) || domain.Flat == "" {
+		return "", errors.New("SSPI machine domain differs from the configured authority")
+	}
+	return domain.Flat, nil
 }
 
 func verifyNativeServiceToken(name string) (string, error) {

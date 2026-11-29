@@ -91,9 +91,9 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 			defer lease.Close()
 			switch scenario {
 			case "delete":
-				err = ldapcache.DeleteRecord(entry.DN)
+				err = (ldapcache.Writer{}).DeleteRecord(entry.DN)
 			case "eviction":
-				err = ldapcache.SaveProjectedEntry("dc.example.test", posixEntry("bob", "user", "20002", "21001", querytest.SID+"-1001"), []string{"*"})
+				err = (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", posixEntry("bob", "user", "20002", "21001", querytest.SID+"-1001"), []string{"*"})
 				if _, found, lookupErr := ldapcache.LoadObjectRecordByDN(entry.DN); lookupErr != nil || found {
 					t.Fatal("control did not evict source", found, lookupErr)
 				}

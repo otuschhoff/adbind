@@ -99,39 +99,41 @@ type linuxRuntimeSnapshot struct {
 }
 
 type linuxEngine struct {
-	cfg             *config.Config
-	settings        config.LinuxSettings
-	state           string
-	ctx             context.Context
-	cancel          context.CancelFunc
-	lock            *os.File
-	logger          *logging.Logger
-	restore         func() error
-	store           *persist.Store
-	host            *hostconfig.Manager
-	manager         *reconfigure.Manager
-	requestCounters stats.RequestCounters
-	metrics         *stats.Collector
-	enumeration     identityquery.EnumerationAccounting
-	proxy           *proxylisteners.Service
-	winbind         *server.Server
-	queries         *server.QueryEndpoints
-	queryWork       *netutil.Work
-	infopipe        *sssdifp.Service
-	activated       bool
-	activations     map[string]net.Listener
-	bound           atomic.Bool
-	overrun         atomic.Bool
-	watchDone       chan struct{}
-	watching        bool
-	observer        func() error
-	profiler        *http.Server
-	socketDone      chan error
-	closeOnce       sync.Once
-	closed          chan struct{}
-	closeErr        error
-	background      []<-chan struct{}
-	automount       *automount.Worker
+	cfg               *config.Config
+	settings          config.LinuxSettings
+	state             string
+	ctx               context.Context
+	cancel            context.CancelFunc
+	lock              *os.File
+	logger            *logging.Logger
+	restore           func() error
+	store             *persist.Store
+	persistenceHealth *persist.HealthTracker
+	records           logging.RecordRegistry
+	host              *hostconfig.Manager
+	manager           *reconfigure.Manager
+	requestCounters   stats.RequestCounters
+	metrics           *stats.Collector
+	enumeration       identityquery.EnumerationAccounting
+	proxy             *proxylisteners.Service
+	winbind           *server.Server
+	queries           *server.QueryEndpoints
+	queryWork         *netutil.Work
+	infopipe          *sssdifp.Service
+	activated         bool
+	activations       map[string]net.Listener
+	bound             atomic.Bool
+	overrun           atomic.Bool
+	watchDone         chan struct{}
+	watching          bool
+	observer          func() error
+	profiler          *http.Server
+	socketDone        chan error
+	closeOnce         sync.Once
+	closed            chan struct{}
+	closeErr          error
+	background        []<-chan struct{}
+	automount         *automount.Worker
 }
 
 func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntimeOptions) (_ *linuxEngine, err error) {
@@ -139,10 +141,12 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	if err != nil {
 		return nil, err
 	}
+	health := new(persist.HealthTracker)
 	engine := &linuxEngine{
 		cfg: cfg.Snapshot(), settings: settings, state: opts.StateDirectory,
-		metrics:   new(stats.Collector),
-		watchDone: make(chan struct{}), closed: make(chan struct{}), socketDone: make(chan error, 1),
+		persistenceHealth: health,
+		metrics:           stats.NewCollector(health, persist.Global),
+		watchDone:         make(chan struct{}), closed: make(chan struct{}), socketDone: make(chan error, 1),
 	}
 	engine.ctx, engine.cancel = context.WithCancel(ctx)
 	defer func() {
@@ -261,7 +265,7 @@ func (engine *linuxEngine) openPersistentCache() error {
 		return fmt.Errorf("stat persistent cache file: %w", lstatErr)
 	}
 	var err error
-	engine.store, err = persist.InitializeGlobal(cacheDirectory)
+	engine.store, err = persist.InitializeGlobal(cacheDirectory, persist.WithHealth(engine.persistenceHealth))
 	if err != nil {
 		return fmt.Errorf("initialize Linux persistent cache: %w", err)
 	}
@@ -293,7 +297,7 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 		return fmt.Errorf("restore instance topology: %w", dcrouterRestoreStateFromPersistErr)
 	}
 	if opts.FlushLDAP {
-		if flushErr := ldapcache.FlushAll(); flushErr != nil {
+		if flushErr := (ldapcache.Writer{Health: engine.persistenceHealth}).FlushAll(); flushErr != nil {
 			return fmt.Errorf("flush Linux LDAP cache: %w", flushErr)
 		}
 		if indexesErr := engine.store.DeletePrefix("domain:idx:"); indexesErr != nil {
@@ -409,7 +413,7 @@ func (engine *linuxEngine) startQueryListeners(cfg *config.Config, settings conf
 		}
 		engine.winbind.SetDebugSocketSetup(opts.DebugSocket)
 		engine.winbind.SetDebugSocketRequests(opts.DebugRequests)
-		if winbindSetRecordSocketDirErr := engine.winbind.SetRecordSocketDir(opts.RecordSocketDirectory); winbindSetRecordSocketDirErr != nil {
+		if winbindSetRecordSocketDirErr := engine.winbind.SetRecordSocketDir(opts.RecordSocketDirectory, &engine.records); winbindSetRecordSocketDirErr != nil {
 			return fmt.Errorf("configure legacy winbind socket recording: %w", winbindSetRecordSocketDirErr)
 		}
 	}

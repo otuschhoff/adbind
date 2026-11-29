@@ -72,7 +72,7 @@ func TestCacheRangedReadRejectsConcurrentLegacyMetadataObservation(t *testing.T)
 	case <-time.After(time.Second):
 		t.Fatal("second range did not reach the mutation boundary")
 	}
-	if saveErr := ldapcache.SaveProjectedEntries("dc1", []*ldap.Entry{
+	if saveErr := (ldapcache.Writer{}).SaveProjectedEntries("dc1", []*ldap.Entry{
 		ldap.NewEntry("CN=metadata,DC=example,DC=test", map[string][]string{"cn": {"metadata"}}),
 	}, []string{"cn"}); saveErr != nil {
 		t.Fatal(saveErr)

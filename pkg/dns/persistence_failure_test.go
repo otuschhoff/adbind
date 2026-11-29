@@ -11,9 +11,9 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
-func persistenceFailures(area, operation string) uint64 {
+func persistenceFailures(health *persist.HealthTracker, area, operation string) uint64 {
 	var count uint64
-	for _, failure := range persist.Health().Failures {
+	for _, failure := range health.Snapshot(true).Failures {
 		if failure.Area == area && failure.Operation == operation {
 			count += failure.Failures
 		}
@@ -21,59 +21,62 @@ func persistenceFailures(area, operation string) uint64 {
 	return count
 }
 
-func assertPersistenceFailure(t *testing.T, area, operation string, action func()) {
+func assertPersistenceFailure(t *testing.T, health *persist.HealthTracker, area, operation string, action func()) {
 	t.Helper()
-	before := persistenceFailures(area, operation)
+	before := persistenceFailures(health, area, operation)
 	action()
-	if after := persistenceFailures(area, operation); after != before+1 {
+	if after := persistenceFailures(health, area, operation); after != before+1 {
 		t.Fatalf("%s/%s failures=%d, want %d", area, operation, after, before+1)
 	}
 }
 
 func TestClosedPersistenceKeepsDNSMemoryUsable(t *testing.T) {
-	store, err := persist.Open(t.TempDir())
+	health := new(persist.HealthTracker)
+	store, err := persist.Open(t.TempDir(), persist.WithHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if closeErr := store.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	assertPersistenceFailure(t, "dns_srv", "hydrate", func() {
+	assertPersistenceFailure(t, health, "dns_srv", "hydrate", func() {
 		cache := NewPersistentCache(store, time.Minute, false)
-		assertPersistenceFailure(t, "dns_srv", "write", func() {
+		assertPersistenceFailure(t, health, "dns_srv", "write", func() {
 			cache.Set("private-key", []*net.SRV{{Target: "dc.example.test.", Port: 389}}, time.Minute)
 		})
+
 		if records, negative, expired := cache.Get("private-key"); len(records) != 1 || negative || expired {
 			t.Fatal("failed write damaged valid SRV memory")
 		}
-		assertPersistenceFailure(t, "dns_srv", "delete", func() { cache.Remove("private-key") })
+		assertPersistenceFailure(t, health, "dns_srv", "delete", func() { cache.Remove("private-key") })
 		if records, negative, _ := cache.Get("private-key"); len(records) != 0 || negative {
 			t.Fatal("failed delete retained SRV memory")
 		}
-		assertPersistenceFailure(t, "dns_srv", "write", func() { cache.SetNegative("negative", time.Minute) })
+		assertPersistenceFailure(t, health, "dns_srv", "write", func() { cache.SetNegative("negative", time.Minute) })
 		if _, negative, expired := cache.Get("negative"); !negative || expired {
 			t.Fatal("failed write damaged negative SRV memory")
 		}
-		assertPersistenceFailure(t, "dns_srv", "clear", cache.Clear)
+		assertPersistenceFailure(t, health, "dns_srv", "clear", cache.Clear)
 		if records, negative, _ := cache.Get("negative"); len(records) != 0 || negative {
 			t.Fatal("failed clear retained SRV memory")
 		}
 	})
-	assertPersistenceFailure(t, "dns_host", "hydrate", func() {
+
+	assertPersistenceFailure(t, health, "dns_host", "hydrate", func() {
 		cache := NewPersistentHostCache(store, time.Minute, false)
-		assertPersistenceFailure(t, "dns_host", "write", func() { cache.Set("private-key", []string{"192.0.2.1"}, time.Minute) })
+		assertPersistenceFailure(t, health, "dns_host", "write", func() { cache.Set("private-key", []string{"192.0.2.1"}, time.Minute) })
 		if addresses, negative, expired := cache.Get("private-key"); len(addresses) != 1 || negative || expired {
 			t.Fatal("failed write damaged valid host memory")
 		}
-		assertPersistenceFailure(t, "dns_host", "delete", func() { cache.Remove("private-key") })
+		assertPersistenceFailure(t, health, "dns_host", "delete", func() { cache.Remove("private-key") })
 		if addresses, negative, _ := cache.Get("private-key"); len(addresses) != 0 || negative {
 			t.Fatal("failed delete retained host memory")
 		}
-		assertPersistenceFailure(t, "dns_host", "write", func() { cache.SetNegative("negative", time.Minute) })
+		assertPersistenceFailure(t, health, "dns_host", "write", func() { cache.SetNegative("negative", time.Minute) })
 		if _, negative, expired := cache.Get("negative"); !negative || expired {
 			t.Fatal("failed write damaged negative host memory")
 		}
-		assertPersistenceFailure(t, "dns_host", "clear", cache.Clear)
+		assertPersistenceFailure(t, health, "dns_host", "clear", cache.Clear)
 		if addresses, negative, _ := cache.Get("negative"); len(addresses) != 0 || negative {
 			t.Fatal("failed clear retained host memory")
 		}
@@ -82,7 +85,8 @@ func TestClosedPersistenceKeepsDNSMemoryUsable(t *testing.T) {
 
 func TestFailedWireInvalidationCannotResurrectAfterDiskRecovery(t *testing.T) {
 	dir := t.TempDir()
-	store, err := persist.Open(dir)
+	health := new(persist.HealthTracker)
+	store, err := persist.Open(dir, persist.WithHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +105,7 @@ func TestFailedWireInvalidationCannotResurrectAfterDiskRecovery(t *testing.T) {
 	if closeErr := store.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	assertPersistenceFailure(t, "dns_wire", "delete", func() { cache.removeName(name.String()) })
+	assertPersistenceFailure(t, health, "dns_wire", "delete", func() { cache.removeName(name.String()) })
 	recovered, err := persist.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +130,8 @@ func TestFailedWireInvalidationCannotResurrectAfterDiskRecovery(t *testing.T) {
 }
 
 func TestWireCorruptDiskReadIsObservable(t *testing.T) {
-	store, err := persist.Open(t.TempDir())
+	health := new(persist.HealthTracker)
+	store, err := persist.Open(t.TempDir(), persist.WithHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,16 +145,18 @@ func TestWireCorruptDiskReadIsObservable(t *testing.T) {
 		if err := store.SetJSON(wirePrefix+key, value); err != nil {
 			t.Fatal(err)
 		}
-		assertPersistenceFailure(t, "dns_wire", "read", func() {
+		assertPersistenceFailure(t, health, "dns_wire", "read", func() {
 			if _, found := newWireCache(store, CacheLimits{}).get(key); found {
 				t.Fatal("invalid persisted packet became an answer")
 			}
 		})
+
 	}
 }
 
 func TestCorruptDNSHydrationIsObservable(t *testing.T) {
-	store, err := persist.Open(t.TempDir())
+	health := new(persist.HealthTracker)
+	store, err := persist.Open(t.TempDir(), persist.WithHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,12 +170,13 @@ func TestCorruptDNSHydrationIsObservable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assertPersistenceFailure(t, "dns_srv", "hydrate", func() { NewPersistentCache(store, time.Minute, false) })
-	assertPersistenceFailure(t, "dns_host", "hydrate", func() { NewPersistentHostCache(store, time.Minute, false) })
+	assertPersistenceFailure(t, health, "dns_srv", "hydrate", func() { NewPersistentCache(store, time.Minute, false) })
+	assertPersistenceFailure(t, health, "dns_host", "hydrate", func() { NewPersistentHostCache(store, time.Minute, false) })
 }
 
 func TestWirePersistenceFailureKeepsMemoryAndReportsMiss(t *testing.T) {
-	store, err := persist.Open(t.TempDir())
+	health := new(persist.HealthTracker)
+	store, err := persist.Open(t.TempDir(), persist.WithHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,24 +194,23 @@ func TestWirePersistenceFailureKeepsMemoryAndReportsMiss(t *testing.T) {
 			Body:   &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}},
 		}},
 	}
-	assertPersistenceFailure(t, "dns_wire", "write", func() { cache.put(key, message, time.Minute) })
+	assertPersistenceFailure(t, health, "dns_wire", "write", func() { cache.put(key, message, time.Minute) })
 	if got, found := cache.get(key); !found || got == nil {
 		t.Fatal("failed durability write discarded valid wire memory")
 	}
-	assertPersistenceFailure(t, "dns_wire", "delete", func() { cache.removeName(name.String()) })
+	assertPersistenceFailure(t, health, "dns_wire", "delete", func() { cache.removeName(name.String()) })
 	if _, found := cache.get(key); found {
 		t.Fatal("failed invalidation resurrected a removed answer")
 	}
 	cold := newWireCache(store, CacheLimits{})
-	assertPersistenceFailure(t, "dns_wire", "read", func() {
+	assertPersistenceFailure(t, health, "dns_wire", "read", func() {
 		if _, found := cold.get(key); found {
 			t.Fatal("closed-store read accepted")
 		}
 	})
 }
 
-func TestDisabledDNSPersistenceIsNotFailure(t *testing.T) {
-	before := persist.Health()
+func TestDisabledDNSPersistenceKeepsMemoryUsable(t *testing.T) {
 	srv := NewPersistentCache(nil, time.Minute, false)
 	host := NewPersistentHostCache(nil, time.Minute, false)
 	srv.Set("key", []*net.SRV{{Target: "dc.example.test.", Port: 389}}, time.Minute)
@@ -220,13 +227,10 @@ func TestDisabledDNSPersistenceIsNotFailure(t *testing.T) {
 	host.Remove("key")
 	srv.Clear()
 	host.Clear()
-	after := persist.Health()
-	if len(after.Failures) != len(before.Failures) {
-		t.Fatal("disabled storage entered a failure bucket")
+	if records, negative, _ := srv.Get("negative"); len(records) != 0 || negative {
+		t.Fatal("disabled persistence prevented clearing negative SRV memory")
 	}
-	for index, row := range after.Failures {
-		if row != before.Failures[index] {
-			t.Fatal("disabled optional durability was reported as failed", row)
-		}
+	if addresses, negative, _ := host.Get("negative"); len(addresses) != 0 || negative {
+		t.Fatal("disabled persistence prevented clearing negative host memory")
 	}
 }

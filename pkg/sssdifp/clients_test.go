@@ -822,28 +822,11 @@ func TestStockInfoPipeContainer(t *testing.T) {
 
 func ifpStockCommand(t *testing.T, client ifpClientReceipt, uid uint32, args ...string) ([]byte, error) {
 	t.Helper()
-	var cmd *exec.Cmd
-	if client.Module != "" {
-		const amd64 = "/restored/usr/lib/x86_64-linux-gnu/libsss_simpleifp.so.0.1.1"
-		const i386 = "/restored/usr/lib/i386-linux-gnu/libsss_simpleifp.so.0.1.1"
-		if (client.ELFClass != 2 || client.Module != amd64) && (client.ELFClass != 1 || client.Module != i386) {
-			t.Fatalf("unexpected stock SIFP module for %s", client.Profile)
-		}
-		cmd = exec.CommandContext(t.Context(), "/clients/sifp-client", append([]string{client.Module}, args...)...)
-	} else {
-		var tool string
-		switch client.Profile {
-		case "ubuntu2404-amd64", "debian13-amd64", "leap16-amd64":
-			tool = "/restored/usr/bin/gdbus"
-		case "rocky9-amd64":
-			tool = "/usr/bin/gdbus"
-		case "fedora44-amd64":
-			tool = "/usr/sbin/gdbus"
-		}
-		if tool == "" || !slices.Contains(client.NativeTools, tool) {
-			t.Fatal("missing original public library or stock GDBus")
-		}
-		cmd = exec.CommandContext(t.Context(), tool, args...)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	cmd, err := ifpStockInvocation(ctx, client, args)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if uid != 0 {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}
@@ -851,6 +834,130 @@ func ifpStockCommand(t *testing.T, client ifpClientReceipt, uid uint32, args ...
 	output, err := cmd.CombinedOutput()
 	t.Logf("stock=%s ELF=%d UID=%d args=%v result=%q error=%v", client.Profile, client.ELFClass, uid, args, output, err)
 	return output, err
+}
+
+func ifpStockInvocation(ctx context.Context, client ifpClientReceipt, args []string) (*exec.Cmd, error) {
+	if client.Module != "" {
+		return ifpSimpleInvocation(ctx, client, args)
+	}
+
+	var cmd *exec.Cmd
+	switch client.Profile {
+	case "ubuntu2404-amd64", "debian13-amd64", "leap16-amd64":
+		cmd = exec.CommandContext(ctx, "/restored/usr/bin/gdbus", "call")
+	case "rocky9-amd64":
+		cmd = exec.CommandContext(ctx, "/usr/bin/gdbus", "call")
+	case "fedora44-amd64":
+		cmd = exec.CommandContext(ctx, "/usr/sbin/gdbus", "call")
+	default:
+		return nil, errors.New("no pinned GDBus executable for profile")
+	}
+	if !slices.Contains(client.NativeTools, cmd.Path) {
+		return nil, errors.New("missing original stock GDBus")
+	}
+	prefix := []string{"call", "--address", "unix:path=/work/b", "--dest", ifpDestination, "--object-path"}
+	if len(args) < 10 || !slices.Equal(args[:len(prefix)], prefix) ||
+		!dbus.ObjectPath(args[6]).IsValid() || args[7] != "--method" {
+		return nil, errors.New("invalid GDBus fixture call")
+	}
+	switch args[8] {
+	case "org.freedesktop.DBus.Properties.Get", "org.freedesktop.DBus.Properties.GetAll",
+		ifpDestination + ".Users.FindByName", ifpDestination + ".Users.FindByID",
+		ifpDestination + ".Groups.FindByName", ifpDestination + ".Groups.FindByID",
+		ifpDestination + ".FindDomainByName":
+	default:
+		return nil, fmt.Errorf("unexpected GDBus fixture method %q", args[8])
+	}
+	cmd.Args = append(cmd.Args, prefix[1:]...)
+	for _, operand := range args[9:] {
+		if strings.HasPrefix(operand, "-") {
+			return nil, fmt.Errorf("unexpected GDBus option %q in method operands", operand)
+		}
+	}
+	cmd.Args = append(cmd.Args, args[6], "--method", args[8])
+	cmd.Args = append(cmd.Args, args[9:]...)
+	return cmd, nil
+}
+
+func ifpSimpleInvocation(ctx context.Context, client ifpClientReceipt, args []string) (*exec.Cmd, error) {
+	const amd64 = "/restored/usr/lib/x86_64-linux-gnu/libsss_simpleifp.so.0.1.1"
+	const i386 = "/restored/usr/lib/i386-linux-gnu/libsss_simpleifp.so.0.1.1"
+	var cmd *exec.Cmd
+	switch {
+	case client.ELFClass == 2 && client.Module == amd64:
+		cmd = exec.CommandContext(ctx, "/clients/sifp-client", amd64)
+	case client.ELFClass == 1 && client.Module == i386:
+		cmd = exec.CommandContext(ctx, "/clients/sifp-client", i386)
+	default:
+		return nil, fmt.Errorf("unexpected stock SIFP module for %s", client.Profile)
+	}
+	// Match the adapter's positional operations and argument counts.
+	if len(args) == 0 {
+		return nil, errors.New("missing SIFP fixture operation")
+	}
+	var argc int
+	switch args[0] {
+	case "domains":
+		argc = 1
+	case "user-name", "user-id", "domain":
+		argc = 2
+	case "all":
+		argc = 3
+	case "get":
+		argc = 4
+	default:
+		return nil, fmt.Errorf("unexpected SIFP fixture operation %q", args[0])
+	}
+	if len(args) != argc {
+		return nil, fmt.Errorf("expected %d arguments for SIFP fixture operation %q", argc, args[0])
+	}
+	cmd.Args = append(cmd.Args, args...)
+	return cmd, nil
+}
+
+func TestStockInfoPipeInvocation(t *testing.T) {
+	t.Parallel()
+	const module = "/restored/usr/lib/i386-linux-gnu/libsss_simpleifp.so.0.1.1"
+	sifp := ifpClientReceipt{ELFClass: 1, Module: module}
+	gdbus := ifpClientReceipt{Profile: "fedora44-amd64", NativeTools: []string{"/usr/sbin/gdbus"}}
+	dbusArgs := []string{
+		"call", "--address", "unix:path=/work/b", "--dest", ifpDestination,
+		"--object-path", ifpAlice, "--method", "org.freedesktop.DBus.Properties.Get", ifpUser, "uidNumber",
+	}
+	for _, test := range []struct {
+		name, path string
+		client     ifpClientReceipt
+		args, want []string
+	}{
+		{
+			name: "pinned module", path: "/clients/sifp-client", client: sifp, args: []string{"user-id", "20001"},
+			want: []string{"/clients/sifp-client", module, "user-id", "20001"},
+		},
+		{
+			name: "pinned GDBus", path: "/usr/sbin/gdbus", client: gdbus, args: dbusArgs,
+			want: append([]string{"/usr/sbin/gdbus"}, dbusArgs...),
+		},
+		{name: "module mismatch", client: ifpClientReceipt{ELFClass: 2, Module: module}, args: []string{"domains"}},
+		{name: "unrecognized adapter operation", client: sifp, args: []string{"--help"}},
+		{name: "missing stock executable", client: ifpClientReceipt{Profile: gdbus.Profile}, args: dbusArgs},
+		{name: "option injection", client: gdbus, args: append(slices.Clone(dbusArgs), "--system")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cmd, err := ifpStockInvocation(t.Context(), test.client, test.args)
+			if test.want == nil {
+				if err == nil {
+					t.Fatal("accepted out-of-scope fixture invocation")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cmd.Path != test.path || !slices.Equal(cmd.Args, test.want) {
+				t.Fatal(cmd.Args)
+			}
+		})
+	}
 }
 
 func ifpStockCalls(t *testing.T, client ifpClientReceipt, single bool) {

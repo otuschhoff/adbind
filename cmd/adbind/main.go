@@ -71,15 +71,15 @@ func profilerHandler() http.Handler {
 	return mux
 }
 
-func initializeLegacyCache(logger *logging.Logger, flushLDAP, flushDNS bool) bool {
-	store, err := persist.InitializeGlobal("")
+func initializeLegacyCache(logger *logging.Logger, flushLDAP, flushDNS bool, health *persist.HealthTracker) bool {
+	store, err := persist.InitializeGlobal("", persist.WithHealth(health))
 	if err != nil {
 		logger.Warnf("Persistent cache disabled: %v", err)
 		return false
 	}
 	logger.Infof("Persistent cache enabled at %s", store.Dir())
 	if flushLDAP {
-		flushLegacyLDAPCache(logger, store)
+		flushLegacyLDAPCache(logger, store, ldapcache.Writer{Health: health})
 	}
 	if flushDNS {
 		if err := dns.FlushPersistentCaches(store); err != nil {
@@ -91,8 +91,8 @@ func initializeLegacyCache(logger *logging.Logger, flushLDAP, flushDNS bool) boo
 	return true
 }
 
-func flushLegacyLDAPCache(logger *logging.Logger, store *persist.Store) {
-	if err := ldapcache.FlushAll(); err != nil {
+func flushLegacyLDAPCache(logger *logging.Logger, store *persist.Store, writer ldapcache.Writer) {
+	if err := writer.FlushAll(); err != nil {
 		logger.Warnf("Failed to flush LDAP cache at startup: %v", err)
 	} else {
 		logger.Infof("Flushed LDAP object cache at startup")
@@ -369,20 +369,21 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 		effectiveDNSFallback = strings.TrimSpace(cfg.DNSCache.DNSFallback)
 	}
 
-	if initializeLegacyCache(logger, opts.flushLDAPCache, opts.flushDNSCache) {
+	health := new(persist.HealthTracker)
+	if initializeLegacyCache(logger, opts.flushLDAPCache, opts.flushDNSCache, health) {
 		defer closeLegacyCache(logger)
 	}
 
 	statsStop := make(chan struct{})
 	defer close(statsStop)
-	metrics := new(stats.Collector)
+	metrics := stats.NewCollector(health, persist.Global)
 	go metrics.StartPeriodicStatsLogger(statsStop)
 	if opts.logDCStats {
 		go metrics.StartPeriodicDCStatsLoggerWithInterval(time.Duration(opts.logDCStatsIntvl)*time.Second, statsStop)
 	}
 
 	logLegacyStartup(cfg, logger)
-	return opts.runLegacyDomain(runCtx, cfg, logger, effectiveDNSFallback, metrics)
+	return opts.runLegacyDomain(runCtx, cfg, logger, effectiveDNSFallback, metrics, ldapcache.Writer{Health: health})
 }
 
 func shutdownLegacyKerberos() {
@@ -444,13 +445,15 @@ func legacySystemdListener(socketPath string) (net.Listener, bool, error) {
 	return listener, usingSystemd, nil
 }
 
-func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *config.Config, logger *logging.Logger, effectiveDNSFallback string, metrics *stats.Collector) error {
+func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *config.Config, logger *logging.Logger, effectiveDNSFallback string, metrics *stats.Collector, writer ldapcache.Writer) error {
 	listener, usingSystemd, err := legacySystemdListener(cfg.SocketPath)
 	if err != nil {
 		return err
 	}
+	records := new(logging.RecordRegistry)
 	ldapConfig := ldapclient.Config{
 		Metrics:                  metrics,
+		CacheWriter:              writer,
 		Server:                   cfg.LDAP.Server,
 		BindDN:                   cfg.LDAP.BindDN,
 		BindPassword:             cfg.LDAP.BindPassword,
@@ -471,13 +474,16 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		DebugGSSAPI:              opts.debugGSSAPI,
 		DebugGSSAPISPNCandidates: opts.debugGSSAPISPN,
 		DebugLDAP:                opts.debugLDAP,
+		Records:                  records,
 		DebugDNSCache:            opts.debugDNSCache,
 		DebugDNSLookups:          opts.debugDNSLookups,
 		AllowAnonymousRootBind:   opts.anonymousRootBind,
 	}
 	bootstrapOptions := domain.BootstrapOptions{
 		Metrics:                metrics,
+		CacheWriter:            writer,
 		DebugLDAP:              opts.debugLDAP,
+		Records:                records,
 		DebugKrb5:              opts.debugKrb5,
 		DebugKrb5Cache:         opts.debugKrb5Cache,
 		DebugGSSAPI:            opts.debugGSSAPI,
@@ -548,7 +554,7 @@ func (opts *linuxCommandOptions) runLegacyWinbind(runCtx context.Context, cfg *c
 	defer stopSocket()
 	srv.SetDebugSocketSetup(opts.debugSocket)
 	srv.SetDebugSocketRequests(opts.debugSockRq)
-	if srvSetRecordSocketDirErr := srv.SetRecordSocketDir(opts.recordSocketDir); srvSetRecordSocketDirErr != nil {
+	if srvSetRecordSocketDirErr := srv.SetRecordSocketDir(opts.recordSocketDir, ldapConfig.Records); srvSetRecordSocketDirErr != nil {
 		return fmt.Errorf("failed to initialize socket recording: %w", srvSetRecordSocketDirErr)
 	}
 	if strings.TrimSpace(opts.recordSocketDir) != "" {

@@ -18,11 +18,11 @@ type socketConversationRecorder struct {
 	started time.Time
 }
 
-func newSocketConversationRecorder(dir string, conn net.Conn) (*socketConversationRecorder, error) {
+func newSocketConversationRecorder(dir string, conn net.Conn, records *logging.RecordRegistry) (*socketConversationRecorder, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, nil
 	}
-	f, err := logging.NewPrivateRecord(dir, "conversation")
+	f, err := records.NewPrivateRecord(dir, "conversation")
 	if err != nil {
 		return nil, fmt.Errorf("open socket conversation recording: %w", err)
 	}

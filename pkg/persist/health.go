@@ -108,33 +108,36 @@ type FailureSnapshot struct {
 	Failures  uint64 `json:"failures"`
 }
 
-// HealthSnapshot reports whether the global store is configured and lists nonzero historical failure counts.
+// HealthSnapshot reports store availability and nonzero historical failure counts.
 type HealthSnapshot struct {
 	Enabled  bool              `json:"enabled"`
 	Failures []FailureSnapshot `json:"failures"`
 }
 
-type healthTracker struct {
+// HealthTracker owns cumulative persistence diagnostics independently of the
+// lifetime of a store. Its zero value is ready to use.
+type HealthTracker struct {
 	failures [areaCount][operationCount][failureCategoryCount]atomic.Uint64
 	mu       sync.Mutex
 	warnings [areaCount][operationCount]time.Time
 }
 
-var cacheHealth healthTracker
-
 // ReportFailure never attaches keys, payloads, or raw errors to diagnostics.
 // Request cancellation is not a persistence failure. Other failures are counted;
 // at most one warning per area/operation per minute
 // is emitted, irrespective of cache key or error category.
-func ReportFailure(area Area, operation Operation, err error) {
-	if event, emit := cacheHealth.record(area, operation, err, time.Now()); emit {
+func (tracker *HealthTracker) ReportFailure(area Area, operation Operation, err error) {
+	if tracker == nil {
+		return
+	}
+	if event, emit := tracker.record(area, operation, err, time.Now()); emit {
 		if err := logging.Emit(event); err != nil {
 			logging.Error("[PERSIST] Failed to emit bounded persistence diagnostic")
 		}
 	}
 }
 
-func (tracker *healthTracker) record(area Area, operation Operation, err error, now time.Time) (logging.Event, bool) {
+func (tracker *HealthTracker) record(area Area, operation Operation, err error, now time.Time) (logging.Event, bool) {
 	if err == nil || cancellationOnly(err) {
 		return logging.Event{}, false
 	}
@@ -185,7 +188,7 @@ func cancellationOnly(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
-func (tracker *healthTracker) snapshot() []FailureSnapshot {
+func (tracker *HealthTracker) snapshot() []FailureSnapshot {
 	result := make([]FailureSnapshot, 0)
 	for area := Area(0); area < areaCount; area++ {
 		for operation := Operation(0); operation < operationCount; operation++ {
@@ -204,7 +207,11 @@ func (tracker *healthTracker) snapshot() []FailureSnapshot {
 	return result
 }
 
-// Health reports historical process-lifetime failures, not a readiness probe.
-func Health() HealthSnapshot {
-	return HealthSnapshot{Enabled: Global() != nil, Failures: cacheHealth.snapshot()}
+// Snapshot reports historical failures, not a readiness probe. Enabled
+// describes whether the runtime currently has an active store.
+func (tracker *HealthTracker) Snapshot(enabled bool) HealthSnapshot {
+	if tracker == nil {
+		return HealthSnapshot{Enabled: enabled, Failures: []FailureSnapshot{}}
+	}
+	return HealthSnapshot{Enabled: enabled, Failures: tracker.snapshot()}
 }

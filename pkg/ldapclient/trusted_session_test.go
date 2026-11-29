@@ -56,7 +56,7 @@ func TestTrustedSessionMetadataOwnership(t *testing.T) {
 				if scenario == "closed" {
 					owned.Close()
 				}
-				searcher := newPersistentSearcher(owned.conn, owned.serverHost, false, nil)
+				searcher := newPersistentSearcher(owned.conn, owned.serverHost, false, nil, owned.cacheWriter)
 				searcher.ctx = ctx
 				session := &trustedDomainSession{searcher: searcher, baseDN: contractBaseDN}
 				done := make(chan error, 1)

@@ -37,6 +37,7 @@ const defaultDiscoveryInterval = time.Minute
 // and discovery and refresh options.
 type Config struct {
 	Metrics           *stats.Collector
+	CacheWriter       ldapcache.Writer
 	MachineService    *krb5.Service
 	CredentialBackend credentialbackend.Kind
 	ServiceLimits     netutil.Limits
@@ -57,6 +58,7 @@ type Config struct {
 	LDAPProxyReads            bool
 
 	DebugLDAP              bool
+	Records                *logging.RecordRegistry
 	TLSCAFile              string
 	TLSRevocation          string
 	Protection             string
@@ -866,6 +868,7 @@ func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fq
 	}
 	client, err := factory(ctx, ldapclient.Config{
 		Metrics:                   cfg.Metrics,
+		CacheWriter:               cfg.CacheWriter,
 		Dialer:                    DirectoryDialer{dc: dc},
 		MachineService:            d.machineService,
 		Server:                    server,
@@ -889,6 +892,7 @@ func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fq
 		KerberosKDCOverride:       cfg.KerberosKDCOverride,
 		KerberosKrbtgtKDCOverride: cfg.KerberosKrbtgtKDCOverride,
 		DebugLDAP:                 cfg.DebugLDAP,
+		Records:                   cfg.Records,
 		DebugKrb5:                 cfg.DebugKrb5,
 		DebugKrb5Cache:            cfg.DebugKrb5Cache,
 		DebugGSSAPI:               cfg.DebugGSSAPI,

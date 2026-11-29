@@ -39,6 +39,7 @@ func TestPrivateStateExcludesDuplicateOwnersAndLeaksNoHandles(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
+		// #nosec G204 -- Re-execute only the current test binary with a fixed selector.
 		cmd := exec.CommandContext(ctx, executable, "-test.run=^TestPrivateStateExcludesDuplicateOwnersAndLeaksNoHandles$", "-test.count=1", "-test.v")
 		cmd.Env = append(os.Environ(), helper+"=1")
 		output, err := cmd.CombinedOutput()

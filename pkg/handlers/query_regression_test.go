@@ -86,7 +86,7 @@ func TestProductionGroupCannotDropAnUnresolvedMember(t *testing.T) {
 		"objectClass": {"group"}, "sAMAccountName": {"extra"}, "gidNumber": {"2002"}, "objectSid": {"S-1-5-21-5-7-6-2002"},
 		"member": {"CN=alice,DC=example,DC=test", "CN=missing,DC=example,DC=test"},
 	})
-	if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	response, err := h.handleGetGrGid(&protocol.WinbinddRequest{GID: 2002})
