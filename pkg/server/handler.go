@@ -23,17 +23,18 @@ type ContextRequestHandler interface {
 
 // DeferredHandler waits for a request handler to become available after server startup.
 type DeferredHandler struct {
-	mu      sync.RWMutex
-	handler RequestHandler
-	ready   chan struct{}
+	mu              sync.RWMutex
+	handler         RequestHandler
+	ready           chan struct{}
+	requestCounters *stats.RequestCounters
 }
 
-func handleRequestContext(ctx context.Context, handler RequestHandler, req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func handleRequestContext(ctx context.Context, handler RequestHandler, req *protocol.WinbinddRequest, counters *stats.RequestCounters) (*protocol.WinbinddResponse, error) {
 	started := time.Now()
 	var response *protocol.WinbinddResponse
 	var err error
 	defer func() {
-		stats.ObserveRequest("nss", time.Since(started), err, response == nil || response.Result != protocol.WinbindResultOK)
+		counters.ObserveRequest("nss", time.Since(started), err, response == nil || response.Result != protocol.WinbindResultOK)
 	}()
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		err = fmt.Errorf("before handling winbind request: %w", ctxErr)
@@ -51,8 +52,8 @@ func handleRequestContext(ctx context.Context, handler RequestHandler, req *prot
 }
 
 // NewDeferredHandler creates an unconfigured handler whose requests wait until SetHandler succeeds.
-func NewDeferredHandler() *DeferredHandler {
-	return &DeferredHandler{ready: make(chan struct{})}
+func NewDeferredHandler(counters *stats.RequestCounters) *DeferredHandler {
+	return &DeferredHandler{ready: make(chan struct{}), requestCounters: counters}
 }
 
 // SetHandler publishes the delegate and releases requests waiting for readiness.
@@ -80,7 +81,7 @@ func (d *DeferredHandler) HandleRequestContext(ctx context.Context, req *protoco
 	h := d.handler
 	d.mu.RUnlock()
 	if h != nil {
-		return handleRequestContext(ctx, h, req)
+		return handleRequestContext(ctx, h, req, d.requestCounters)
 	}
 	select {
 	case <-d.ready:
@@ -88,7 +89,7 @@ func (d *DeferredHandler) HandleRequestContext(ctx context.Context, req *protoco
 		h = d.handler
 		d.mu.RUnlock()
 		if h != nil {
-			return handleRequestContext(ctx, h, req)
+			return handleRequestContext(ctx, h, req, d.requestCounters)
 		}
 	case <-ctx.Done():
 		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("wait for winbind handler: %w", ctx.Err())

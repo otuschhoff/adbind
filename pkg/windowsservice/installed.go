@@ -22,6 +22,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/proxygeneration"
 	"github.com/otuschhoff/adbind/pkg/proxylisteners"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
+	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/gokrb5/v8/krberror"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
@@ -80,10 +81,12 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 			err = errors.Join(err, noticeErr, restore(), logger.CloseContext(cleanup))
 		}
 	}()
-	if configureCacheErr := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); configureCacheErr != nil {
+	dnsLimits, configureCacheErr := dns.NewCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes)
+	if configureCacheErr != nil {
 		return nil, fmt.Errorf("configure installed DNS cache limits: %w", configureCacheErr)
 	}
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		CacheLimits:          dnsLimits,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback,
 		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
@@ -168,7 +171,7 @@ func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger 
 			}
 		}
 		return prepared, nil
-	})
+	}, reconfigure.WithRequestCounters(&stats.RequestCounters{}))
 	return manager
 }
 

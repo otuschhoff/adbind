@@ -37,6 +37,7 @@ func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *Cachin
 
 	// Create config for resolver
 	cfg := &Config{
+		CacheLimits:    opts.CacheLimits,
 		NegativeTTL:    opts.NegativeTTL,
 		FallbackWaitMs: int(opts.FallbackWait.Milliseconds()),
 		DebugCache:     opts.DebugCache,
@@ -44,7 +45,7 @@ func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *Cachin
 		PrimaryDomain:  opts.PrimaryDomain,
 	}
 
-	return newResolver(srvCache, hostCache, tierManager, cfg)
+	return NewResolver(srvCache, hostCache, tierManager, cfg)
 }
 
 func bootstrapFallbackDNSServers(configured string) []string {
@@ -97,11 +98,6 @@ var sharedResolver struct {
 	mu      sync.RWMutex
 	current *CachingResolver
 	init    sync.Once
-}
-
-var ipv6Interfaces struct {
-	once sync.Once
-	has  bool
 }
 
 // InitializeGlobalResolver sets up the singleton DNS resolver for the entire application.

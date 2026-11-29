@@ -112,7 +112,8 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	if opts.ExternalInfrastructure {
 		return startWithExternalInfrastructure(ctx, cfg, opts)
 	}
-	if err := configureDomainCaches(cfg); err != nil {
+	dnsLimits, err := configureDomainCaches(cfg)
+	if err != nil {
 		return nil, err
 	}
 	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
@@ -128,6 +129,7 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	// RestoreStateFromPersist may trigger site-based SRV refreshes that use the
 	// singleton DNS resolver. Initialize it before restore to avoid startup panics.
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		CacheLimits:          dnsLimits,
 		NegativeTTL:          domainCfg.NegativeDNSCacheTTL,
 		FallbackWait:         domainCfg.DNSFallbackWait,
 		DebugCache:           domainCfg.DebugDNSCache,
@@ -138,8 +140,8 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	})
 
 	if persist.Global() != nil {
-		if err := dcrouter.RestoreStateFromPersist(); err != nil {
-			logging.Warnf("[DOMAIN] Persistent DC state restore skipped: %v", err)
+		if restoreErr := dcrouter.RestoreStateFromPersist(); restoreErr != nil {
+			logging.Warnf("[DOMAIN] Persistent DC state restore skipped: %v", restoreErr)
 		}
 		dns.RefreshGlobalResolverDomainServersFromTopology()
 	}
@@ -194,11 +196,21 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	if policyErr := ldapcache.ConfigurePolicy(policy); policyErr != nil {
 		return nil, fmt.Errorf("configure infrastructure ldap cache: %w", policyErr)
 	}
-	if dnsLimitsErr := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); dnsLimitsErr != nil {
+	dnsLimits, dnsLimitsErr := dns.NewCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes)
+	if dnsLimitsErr != nil {
 		return nil, fmt.Errorf("configure infrastructure dns cache: %w", dnsLimitsErr)
 	}
 	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
-	dns.InitializeGlobalResolver(dns.ResolverOptions{NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, DebugCache: opts.DebugDNSCache, DebugLookups: opts.DebugDNSLookups, DebugManager: opts.DebugDNSMgr, PrimaryDomain: cfg.Domain.DNSDomain, BootstrapFallbackDNS: opts.DNSBootstrapFallback})
+	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		CacheLimits:          dnsLimits,
+		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
+		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+		DebugCache:           opts.DebugDNSCache,
+		DebugLookups:         opts.DebugDNSLookups,
+		DebugManager:         opts.DebugDNSMgr,
+		PrimaryDomain:        cfg.Domain.DNSDomain,
+		BootstrapFallbackDNS: opts.DNSBootstrapFallback,
+	})
 	if persist.Global() != nil {
 		if restoreErr := dcrouter.RestoreStateFromPersist(); restoreErr != nil {
 			logging.Warnf("[DOMAIN] DC restore skipped: %v", restoreErr)
@@ -317,22 +329,23 @@ func startWithExternalInfrastructure(ctx context.Context, cfg *config.Config, op
 	return domain, nil
 }
 
-func configureDomainCaches(cfg *config.Config) error {
+func configureDomainCaches(cfg *config.Config) (dns.CacheLimits, error) {
 	if cfg == nil {
-		return nil
+		return dns.CacheLimits{}, nil
 	}
 	limits := cfg.CacheLimits
 	policy, err := limits.LDAPPolicy()
 	if err != nil {
-		return fmt.Errorf("read ldap cache limits: %w", err)
+		return dns.CacheLimits{}, fmt.Errorf("read ldap cache limits: %w", err)
 	}
-	if err := ldapcache.ConfigurePolicy(policy); err != nil {
-		return fmt.Errorf("configure ldap cache: %w", err)
+	if policyErr := ldapcache.ConfigurePolicy(policy); policyErr != nil {
+		return dns.CacheLimits{}, fmt.Errorf("configure ldap cache: %w", policyErr)
 	}
-	if err := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); err != nil {
-		return fmt.Errorf("configure dns cache: %w", err)
+	dnsLimits, err := dns.NewCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes)
+	if err != nil {
+		return dns.CacheLimits{}, fmt.Errorf("configure dns cache: %w", err)
 	}
-	return nil
+	return dnsLimits, nil
 }
 
 func configureMachineProxyLDAP(cfg *config.Config, domainCfg *Config) error {

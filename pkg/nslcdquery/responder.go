@@ -29,6 +29,7 @@ const (
 // Options enables optional nslcd enumeration and directory-backed query families.
 type Options struct {
 	Enumeration, Netgroups, Services, Hosts, Networks bool
+	RequestCounters                                   *stats.RequestCounters
 }
 
 // Responder serves one bounded nslcd request and response stream.
@@ -156,7 +157,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 		if identityquery.CodeOf(observed) == identityquery.NotFound {
 			observed = nil
 		}
-		stats.ObserveRequest("nss", time.Since(start), observed, observed != nil)
+		r.options.RequestCounters.ObserveRequest("nss", time.Since(start), observed, observed != nil)
 	}()
 	reply, queryErr := r.Respond(requestCtx, request)
 	if reply == nil {

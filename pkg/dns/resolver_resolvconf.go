@@ -4,25 +4,18 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync/atomic"
 )
-
-var resolverServiceRunning atomic.Bool
-
-func setResolverServiceRunning(running bool) {
-	resolverServiceRunning.Store(running)
-}
 
 // SyncLocalResolvConfForResolver is retained for callers migrating to host_integration ownership.
 //
 // Deprecated: configure explicit host_integration ownership instead.
-func SyncLocalResolvConfForResolver(primaryDomain string) error {
+func (s *ResolverService) SyncLocalResolvConfForResolver(primaryDomain string) error {
 	primary := normalizeResolvDomain(primaryDomain)
 	if primary == "" {
 		return fmt.Errorf("primary domain is required")
 	}
 
-	if !resolverServiceRunning.Load() {
+	if s == nil || !s.running.Load() {
 		return fmt.Errorf("dns resolver service is not running")
 	}
 

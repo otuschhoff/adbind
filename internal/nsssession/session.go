@@ -29,9 +29,10 @@ const (
 
 // Protocol supplies framing and dispatch. A nil reply always ends the session.
 type Protocol[T interface{ Clear() }] struct {
-	Name    string
-	Read    func(io.Reader) (T, error)
-	Respond func(context.Context, T, *identityquery.EnumerationSession) ([]byte, Exit, error)
+	Name            string
+	Read            func(io.Reader) (T, error)
+	Respond         func(context.Context, T, *identityquery.EnumerationSession) ([]byte, Exit, error)
+	RequestCounters *stats.RequestCounters
 }
 
 // Serve runs sequential exchanges on a borrowed connection. The caller still
@@ -86,7 +87,7 @@ func (p Protocol[T]) respond(
 	reply, exit, err := p.Respond(ctx, request, enumeration)
 	request.Clear()
 	cancel()
-	observe(start, err)
+	p.observe(start, err)
 	return reply, exit, err
 }
 
@@ -110,9 +111,9 @@ func liveError(ctx context.Context, err error) error {
 	return nil
 }
 
-func observe(start time.Time, err error) {
+func (p Protocol[T]) observe(start time.Time, err error) {
 	if identityquery.CodeOf(err) == identityquery.EnumerationEnd {
 		err = nil
 	}
-	stats.ObserveRequest("nss", time.Since(start), err, err != nil)
+	p.RequestCounters.ObserveRequest("nss", time.Since(start), err, err != nil)
 }

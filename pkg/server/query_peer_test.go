@@ -31,7 +31,7 @@ func (handler *queryPeerHandler) HandleRequestContext(ctx context.Context, reque
 
 func TestQueryPeerSurvivesLegacyCodecRequestContext(t *testing.T) {
 	handler := &queryPeerHandler{observed: make(chan QueryPeer, 1)}
-	codec, err := NewServerWithLimits("", handler, netutil.Limits{})
+	codec, err := NewServerWithLimits("", handler, netutil.Limits{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

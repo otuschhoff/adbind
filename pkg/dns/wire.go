@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -33,12 +32,11 @@ const (
 	MaxCacheBytes = core.MaxCacheBytes
 )
 
-type wireLimits struct{ entries, bytes int }
+// CacheLimits bounds a resolver's wire cache. The zero value uses the default bounds.
+type CacheLimits struct{ entries, bytes int }
 
-var configuredWireLimits atomic.Pointer[wireLimits]
-
-// ConfigureCacheLimits sets bounded wire-cache entry and byte capacities for subsequently created caches.
-func ConfigureCacheLimits(entries, bytes int) error {
+// NewCacheLimits validates wire-cache bounds. Zero selects the default for that bound.
+func NewCacheLimits(entries, bytes int) (CacheLimits, error) {
 	if entries == 0 {
 		entries = DefaultCacheMaxEntries
 	}
@@ -46,10 +44,9 @@ func ConfigureCacheLimits(entries, bytes int) error {
 		bytes = DefaultCacheMaxBytes
 	}
 	if entries < MinCacheEntries || entries > MaxCacheEntries || bytes < MinCacheBytes || bytes > MaxCacheBytes {
-		return fmt.Errorf("invalid DNS cache limits")
+		return CacheLimits{}, fmt.Errorf("invalid DNS cache limits")
 	}
-	configuredWireLimits.Store(&wireLimits{entries, bytes})
-	return nil
+	return CacheLimits{entries: entries, bytes: bytes}, nil
 }
 
 type wireEntry = core.Entry
@@ -85,9 +82,9 @@ func (store wireStore) SetJSONBounded(key, prefix string, value any, expiry time
 	return nil
 }
 
-func newWireCache(store *persist.Store) *wireCache {
+func newWireCache(store *persist.Store, limits CacheLimits) *wireCache {
 	cache := &wireCache{now: time.Now, store: store, maxEntries: DefaultCacheMaxEntries, maxBytes: DefaultCacheMaxBytes}
-	if limits := configuredWireLimits.Load(); limits != nil {
+	if limits != (CacheLimits{}) {
 		cache.maxEntries, cache.maxBytes = limits.entries, limits.bytes
 	}
 	var adapter core.Store
@@ -147,7 +144,7 @@ func (r *CachingResolver) dnsCore() *core.Resolver {
 		Cache: r.wire.core, Fallback: r.fallback, NegativeTTL: r.negTTL, Dial: guardedDNSDial,
 		Plan: func(name string) ([]string, []string) {
 			preferred, fallback, _ := r.tiers.LookupPlanWithReason(normalizeDomainKey(name))
-			return filterDialableDNSServers(preferred), filterDialableDNSServers(fallback)
+			return filterDialableDNSServersWithProbe(preferred, r.hasIPv6), filterDialableDNSServersWithProbe(fallback, r.hasIPv6)
 		},
 		Begin: beginDNSAttempt,
 		Metric: func(event string) {

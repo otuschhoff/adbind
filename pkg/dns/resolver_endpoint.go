@@ -5,10 +5,6 @@ import (
 	"strings"
 )
 
-func filterDialableDNSServers(servers []string) []string {
-	return filterDialableDNSServersWithProbe(servers, hasIPv6Interfaces)
-}
-
 func filterDialableDNSServersWithProbe(servers []string, probe func() bool) []string {
 	if len(servers) == 0 {
 		return nil
@@ -40,13 +36,6 @@ func extractDNSHost(server string) string {
 	}
 
 	return strings.Trim(trimmed, "[]")
-}
-
-func hasIPv6Interfaces() bool {
-	ipv6Interfaces.once.Do(func() {
-		ipv6Interfaces.has = detectHasIPv6Interfaces()
-	})
-	return ipv6Interfaces.has
 }
 
 func detectHasIPv6Interfaces() bool {

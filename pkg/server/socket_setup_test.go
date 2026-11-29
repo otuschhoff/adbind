@@ -35,7 +35,7 @@ func (info setupFileInfo) Sys() any      { return &syscall.Stat_t{Uid: info.uid}
 
 func fakeSocketSetup(t *testing.T, limits netutil.Limits) (*Server, *setupTestListener, map[string]bool) {
 	t.Helper()
-	s, err := NewServerWithLimits("/fixture/winbind", &mockHandler{}, limits)
+	s, err := NewServerWithLimits("/fixture/winbind", &mockHandler{}, limits, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -99,36 +99,37 @@ type linuxRuntimeSnapshot struct {
 }
 
 type linuxEngine struct {
-	cfg         *config.Config
-	settings    config.LinuxSettings
-	state       string
-	ctx         context.Context
-	cancel      context.CancelFunc
-	lock        *os.File
-	logger      *logging.Logger
-	restore     func() error
-	store       *persist.Store
-	host        *hostconfig.Manager
-	manager     *reconfigure.Manager
-	proxy       *proxylisteners.Service
-	winbind     *server.Server
-	queries     *server.QueryEndpoints
-	queryWork   *netutil.Work
-	infopipe    *sssdifp.Service
-	activated   bool
-	activations map[string]net.Listener
-	bound       atomic.Bool
-	overrun     atomic.Bool
-	watchDone   chan struct{}
-	watching    bool
-	observer    func() error
-	profiler    *http.Server
-	socketDone  chan error
-	closeOnce   sync.Once
-	closed      chan struct{}
-	closeErr    error
-	background  []<-chan struct{}
-	automount   *automount.Worker
+	cfg             *config.Config
+	settings        config.LinuxSettings
+	state           string
+	ctx             context.Context
+	cancel          context.CancelFunc
+	lock            *os.File
+	logger          *logging.Logger
+	restore         func() error
+	store           *persist.Store
+	host            *hostconfig.Manager
+	manager         *reconfigure.Manager
+	requestCounters stats.RequestCounters
+	proxy           *proxylisteners.Service
+	winbind         *server.Server
+	queries         *server.QueryEndpoints
+	queryWork       *netutil.Work
+	infopipe        *sssdifp.Service
+	activated       bool
+	activations     map[string]net.Listener
+	bound           atomic.Bool
+	overrun         atomic.Bool
+	watchDone       chan struct{}
+	watching        bool
+	observer        func() error
+	profiler        *http.Server
+	socketDone      chan error
+	closeOnce       sync.Once
+	closed          chan struct{}
+	closeErr        error
+	background      []<-chan struct{}
+	automount       *automount.Worker
 }
 
 func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntimeOptions) (_ *linuxEngine, err error) {
@@ -273,10 +274,12 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 	if policyErr := ldapcache.ConfigurePolicy(cachePolicy); policyErr != nil {
 		return fmt.Errorf("configure Linux LDAP cache policy: %w", policyErr)
 	}
-	if limitsErr := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); limitsErr != nil {
+	dnsLimits, limitsErr := dns.NewCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes)
+	if limitsErr != nil {
 		return fmt.Errorf("configure Linux DNS cache limits: %w", limitsErr)
 	}
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		CacheLimits:          dnsLimits,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback, NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
@@ -325,7 +328,7 @@ func (engine *linuxEngine) publishPendingGeneration(cfg *config.Config, opts lin
 		}
 		engine.addGenerationLogging(&candidate)
 		return candidate, nil
-	})
+	}, reconfigure.WithRequestCounters(&engine.requestCounters))
 	if err := engine.startAutomount(cfg, opts); err != nil {
 		return err
 	}
@@ -396,7 +399,7 @@ func (engine *linuxEngine) startAutomount(cfg *config.Config, opts linuxRuntimeO
 func (engine *linuxEngine) startQueryListeners(cfg *config.Config, settings config.LinuxSettings, opts linuxRuntimeOptions) error {
 	if settings.WinbindEnabled {
 		var err error
-		engine.winbind, err = server.NewServerWithLimits(settings.SocketPath, engine.manager, cfg.ServiceLimits)
+		engine.winbind, err = server.NewServerWithLimits(settings.SocketPath, engine.manager, cfg.ServiceLimits, &engine.requestCounters)
 		if err != nil {
 			return fmt.Errorf("initialize legacy winbind server: %w", err)
 		}
@@ -494,7 +497,7 @@ func (engine *linuxEngine) queryResponder(cfg *config.Config, settings config.Li
 }
 
 func (engine *linuxEngine) buildSSSDSudoResponder(settings config.LinuxSettings, endpoint config.EffectiveQueryEndpoint) (server.QueryAdapter, []string, queryaccess.Policy, error) {
-	responder, sssdsudoNewErr := sssdsudo.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+	responder, sssdsudoNewErr := sssdsudo.NewWithRequestCounters(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, &engine.requestCounters)
 	if sssdsudoNewErr != nil {
 		return server.QueryAdapter{}, nil, queryaccess.Policy{}, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, sssdsudoNewErr)
 	}
@@ -511,7 +514,7 @@ func (engine *linuxEngine) buildSSSDSudoResponder(settings config.LinuxSettings,
 }
 
 func (engine *linuxEngine) buildSSSDSSHResponder(settings config.LinuxSettings, endpoint config.EffectiveQueryEndpoint) (server.QueryAdapter, []string, queryaccess.Policy, error) {
-	responder, sssdsshNewErr := sssdssh.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+	responder, sssdsshNewErr := sssdssh.NewWithRequestCounters(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, &engine.requestCounters)
 	if sssdsshNewErr != nil {
 		return server.QueryAdapter{}, nil, queryaccess.Policy{}, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, sssdsshNewErr)
 	}
@@ -528,7 +531,7 @@ func (engine *linuxEngine) buildSSSDSSHResponder(settings config.LinuxSettings, 
 }
 
 func (engine *linuxEngine) buildSSSDAutofsResponder(endpoint config.EffectiveQueryEndpoint) (server.QueryAdapter, []string, error) {
-	responder, sssdautofsNewErr := sssdautofs.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+	responder, sssdautofsNewErr := sssdautofs.NewWithRequestCounters(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, &engine.requestCounters)
 	if sssdautofsNewErr != nil {
 		return server.QueryAdapter{}, nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, sssdautofsNewErr)
 	}
@@ -541,7 +544,7 @@ func (engine *linuxEngine) buildSSSDAutofsResponder(endpoint config.EffectiveQue
 }
 
 func (engine *linuxEngine) buildUserDBResponder(endpoint config.EffectiveQueryEndpoint) (server.QueryAdapter, []string, error) {
-	options := userdbquery.Options{Service: endpoint.Service, Enumeration: endpoint.Enumeration}
+	options := userdbquery.Options{Service: endpoint.Service, Enumeration: endpoint.Enumeration, RequestCounters: &engine.requestCounters}
 	responder, userdbqueryNewWithOptionsErr := userdbquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
 	if userdbqueryNewWithOptionsErr != nil {
 		return server.QueryAdapter{}, nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, userdbqueryNewWithOptionsErr)
@@ -556,7 +559,8 @@ func (engine *linuxEngine) buildUserDBResponder(endpoint config.EffectiveQueryEn
 
 func (engine *linuxEngine) buildNSLCDResponder(endpoint config.EffectiveQueryEndpoint) (server.QueryAdapter, []string, error) {
 	options := nslcdquery.Options{
-		Enumeration: endpoint.Enumeration, Netgroups: endpoint.Netgroups,
+		RequestCounters: &engine.requestCounters,
+		Enumeration:     endpoint.Enumeration, Netgroups: endpoint.Netgroups,
 		Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks,
 	}
 	responder, nslcdqueryNewWithOptionsErr := nslcdquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
@@ -573,7 +577,8 @@ func (engine *linuxEngine) buildNSLCDResponder(endpoint config.EffectiveQueryEnd
 
 func (engine *linuxEngine) buildSSSDNSSResponder(endpoint config.EffectiveQueryEndpoint) (server.QueryAdapter, []string, error) {
 	options := sssdquery.Options{
-		Enumeration: endpoint.Enumeration, Netgroups: endpoint.Netgroups,
+		RequestCounters: &engine.requestCounters,
+		Enumeration:     endpoint.Enumeration, Netgroups: endpoint.Netgroups,
 		Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks, SubIDs: endpoint.SubIDs, Certificates: endpoint.Certificates,
 	}
 	responder, sssdqueryNewWithOptionsErr := sssdquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
@@ -589,7 +594,7 @@ func (engine *linuxEngine) buildSSSDNSSResponder(endpoint config.EffectiveQueryE
 }
 
 func (engine *linuxEngine) buildWinbindResponder(cfg *config.Config, endpoint config.EffectiveQueryEndpoint) (server.QueryAdapter, []string, error) {
-	options := winbindquery.Options{Enumeration: endpoint.Enumeration}
+	options := winbindquery.Options{Enumeration: endpoint.Enumeration, RequestCounters: &engine.requestCounters}
 	if endpoint.WINS {
 		policy, winsParseConfigErr := cfg.EffectiveQueryWINS()
 		if winsParseConfigErr != nil {
@@ -622,7 +627,7 @@ func (engine *linuxEngine) startRuntimeServices(opts linuxRuntimeOptions) error 
 	}
 	if opts.ObserveAddress != "" {
 		var err error
-		engine.observer, err = stats.StartObserver(engine.ctx, opts.ObserveAddress, engine.observation)
+		engine.observer, err = stats.StartObserver(engine.ctx, opts.ObserveAddress, &engine.requestCounters, engine.observation)
 		if err != nil {
 			return fmt.Errorf("start linux runtime observer: %w", err)
 		}
@@ -687,7 +692,8 @@ func (engine *linuxEngine) startInfoPipe(socket string) error {
 		return fmt.Errorf("resolve infopipe access policy: %w", err)
 	}
 	engine.infopipe, err = sssdifp.Start(engine.ctx, sssdifp.Options{
-		Socket: socket, Profile: settings.Profile,
+		RequestCounters: &engine.requestCounters,
+		Socket:          socket, Profile: settings.Profile,
 		Borrow: engine.manager.WithIdentityQueries, Policy: policy, Limits: settings.Limits, Work: engine.queryWork,
 	})
 	if err != nil {
@@ -745,7 +751,7 @@ func (engine *linuxEngine) pendingGeneration(cfg *config.Config) (reconfigure.Ca
 		ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
 	}
 	if cfg.WinbindEnabled() {
-		candidate.Handler = server.NewDeferredHandler()
+		candidate.Handler = server.NewDeferredHandler(&engine.requestCounters)
 	}
 	if engine.settings.Proxy.LDAP.Enabled {
 		var err error

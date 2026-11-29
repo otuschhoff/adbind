@@ -3,6 +3,7 @@ package dns
 import (
 	"context"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/persist"
@@ -17,21 +18,19 @@ type CachingResolver struct {
 	tiers     ServerTierManager
 	fallback  time.Duration
 	negTTL    time.Duration
+	hasIPv6   func() bool
 }
 
 // NewResolver creates a new DNS resolver with caching and fallback timing.
 func NewResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg *Config) *CachingResolver {
-	return newResolver(cache, hostCache, tiers, cfg)
-}
-
-func newResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg *Config) *CachingResolver {
 	return &CachingResolver{
-		wire:      newWireCache(persist.Global()),
+		wire:      newWireCache(persist.Global(), cfg.CacheLimits),
 		cache:     cache,
 		hostCache: hostCache,
 		tiers:     tiers,
 		fallback:  time.Duration(cfg.FallbackWaitMs) * time.Millisecond,
 		negTTL:    cfg.NegativeTTL,
+		hasIPv6:   sync.OnceValue(detectHasIPv6Interfaces),
 	}
 }
 
@@ -51,30 +50,13 @@ func (r *CachingResolver) LookupAddr(ctx context.Context, ipAddr string) ([]stri
 	return r.lookupWireAddr(ctx, ipAddr)
 }
 
-var (
-	// LookupTimeout limits each DNS lookup operation.
-	LookupTimeout = defaultLookupTimeout
-	// FallbackWait delays fallback DNS attempts after the primary request begins.
-	FallbackWait = defaultFallbackWait
-)
-
-const (
-	defaultLookupTimeout = 2 * time.Second
-	defaultFallbackWait  = 20 * time.Millisecond
-)
-
-// SetLookupTimeout sets the DNS lookup timeout for all queries.
-func SetLookupTimeout(timeout time.Duration) {
-	if timeout <= 0 {
-		timeout = defaultLookupTimeout
+// SetDefaultLookupDomain selects the server tier for queries without a domain match.
+func (r *CachingResolver) SetDefaultLookupDomain(domain string) {
+	if r.tiers != nil {
+		r.tiers.SetDefaultLookupDomain(domain)
 	}
-	LookupTimeout = timeout
 }
 
-// SetFallbackWait sets how long to wait before racing to fallback DNS servers.
-func SetFallbackWait(wait time.Duration) {
-	if wait <= 0 {
-		wait = defaultFallbackWait
-	}
-	FallbackWait = wait
-}
+// LookupTimeout is the default lookup budget used by the application's DNS callers.
+// Callers can impose a shorter deadline on their context.
+const LookupTimeout = 2 * time.Second

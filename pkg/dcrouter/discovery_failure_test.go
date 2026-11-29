@@ -36,11 +36,46 @@ func (r *failedDiscoveryResolver) LookupHost(context.Context, string) ([]string,
 	return nil, errors.New("unexpected host lookup")
 }
 
-func (*failedDiscoveryResolver) LookupAddr(context.Context, string) ([]string, error) {
-	return nil, errors.New("unexpected reverse lookup")
+type defaultDomainResolver struct {
+	failedDiscoveryResolver
+	domain string
 }
 
-func (*failedDiscoveryResolver) GetServerTierManager() dns.ServerTierManager { return nil }
+func (r *defaultDomainResolver) SetDefaultLookupDomain(domain string) {
+	r.domain = domain
+}
+
+// Embedding the old contract exposes its tier getter but not the new setter.
+type legacyDiscoveryResolver struct {
+	dns.Resolver
+}
+
+func TestSetPrimaryLookupDomainUsesOptionalSetter(t *testing.T) {
+	previous := dns.GetPrimaryDNSDomain()
+	t.Cleanup(func() { dns.SetPrimaryDNSDomain(previous) })
+	dns.SetPrimaryDNSDomain("primary.invalid")
+
+	resolver := &defaultDomainResolver{}
+	setPrimaryLookupDomain(resolver, "trusted.invalid")
+	if resolver.domain != "" {
+		t.Fatalf("trusted domain spoiled default lookup domain: %q", resolver.domain)
+	}
+	setPrimaryLookupDomain(resolver, "Primary.invalid")
+	if resolver.domain != "Primary.invalid" {
+		t.Fatalf("primary domain not propagated: %q", resolver.domain)
+	}
+	setPrimaryLookupDomain(&failedDiscoveryResolver{}, "primary.invalid")
+
+	tiers := dns.NewServerTierManager(0)
+	legacy := legacyDiscoveryResolver{
+		Resolver: dns.NewResolver(nil, nil, tiers, &dns.Config{}),
+	}
+	setPrimaryLookupDomain(legacy, "Primary.invalid")
+	_, _, reason := tiers.LookupPlanWithReason("unmatched.invalid")
+	if reason.MatchedDomain != "primary.invalid" {
+		t.Fatalf("legacy primary domain not propagated: %q", reason.MatchedDomain)
+	}
+}
 
 func TestDiscoveryFailuresAndCancellation(t *testing.T) {
 	cause := errors.New("synthetic SRV failure")

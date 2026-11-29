@@ -86,7 +86,7 @@ func TestFailedWireInvalidationCannotResurrectAfterDiskRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache := newWireCache(store)
+	cache := newWireCache(store, CacheLimits{})
 	name := dnsmessage.MustNewName("example.test.")
 	key := core.Key(name.String(), dnsmessage.TypeA)
 	message := &dnsmessage.Message{
@@ -141,7 +141,7 @@ func TestWireCorruptDiskReadIsObservable(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertPersistenceFailure(t, "dns_wire", "read", func() {
-			if _, found := newWireCache(store).get(key); found {
+			if _, found := newWireCache(store, CacheLimits{}).get(key); found {
 				t.Fatal("invalid persisted packet became an answer")
 			}
 		})
@@ -175,7 +175,7 @@ func TestWirePersistenceFailureKeepsMemoryAndReportsMiss(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	cache := newWireCache(store)
+	cache := newWireCache(store, CacheLimits{})
 	name := dnsmessage.MustNewName("example.test.")
 	key := core.Key(name.String(), dnsmessage.TypeA)
 	message := &dnsmessage.Message{
@@ -194,7 +194,7 @@ func TestWirePersistenceFailureKeepsMemoryAndReportsMiss(t *testing.T) {
 	if _, found := cache.get(key); found {
 		t.Fatal("failed invalidation resurrected a removed answer")
 	}
-	cold := newWireCache(store)
+	cold := newWireCache(store, CacheLimits{})
 	assertPersistenceFailure(t, "dns_wire", "read", func() {
 		if _, found := cold.get(key); found {
 			t.Fatal("closed-store read accepted")

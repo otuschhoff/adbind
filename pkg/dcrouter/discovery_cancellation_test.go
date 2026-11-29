@@ -6,15 +6,13 @@ import (
 	"net"
 	"reflect"
 	"testing"
-
-	"github.com/otuschhoff/adbind/pkg/dns"
 )
 
 func TestDiscoveryCompatibilityFallbackRetainsExistingPolicy(t *testing.T) {
 	cause := errors.New("fixture SRV lookup failure")
 	for _, test := range []struct {
 		name   string
-		lookup func(string, dns.Resolver) (string, error)
+		lookup func(string, DiscoveryResolver) (string, error)
 		want   string
 	}{
 		{"ldap", DiscoverDCWithResolver, "ldap://compatibility.invalid:389"},

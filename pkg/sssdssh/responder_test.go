@@ -54,9 +54,9 @@ func sshResponder(t testing.TB, change func(*identityquery.Scope)) (*Responder, 
 		t.Fatal(err)
 	}
 	t.Cleanup(service.Retire)
-	r, err := New("debian12-amd64", func(ctx context.Context, fn func(context.Context, *identityquery.Service) error) error {
+	r, err := NewWithRequestCounters("debian12-amd64", func(ctx context.Context, fn func(context.Context, *identityquery.Service) error) error {
 		return fn(ctx, service)
-	}, netutil.Limits{})
+	}, netutil.Limits{}, &stats.RequestCounters{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestSSHConstructionBudgetsServeMetricsAndCancellation(t *testing.T) {
 		}
 	}
 	r, _ := sshResponder(t, nil)
-	before := stats.Requests()[4]
+	before := r.requestCounters.Snapshot()[4]
 	server, client := net.Pipe()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -220,7 +220,7 @@ func TestSSHConstructionBudgetsServeMetricsAndCancellation(t *testing.T) {
 	if _, err := io.ReadFull(client, body); err != nil {
 		t.Fatal(err)
 	}
-	if after := stats.Requests()[4]; after.Service != "ssh" || after.Count != before.Count+1 || after.Errors != before.Errors {
+	if after := r.requestCounters.Snapshot()[4]; after.Service != "ssh" || after.Count != before.Count+1 || after.Errors != before.Errors {
 		t.Fatal("SSH metrics absent", before, after)
 	}
 	cancel()
@@ -281,7 +281,7 @@ func TestSSHFailedSocketReturnsExactErrorThenClosesAndCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := stats.Requests()[4]
+	before := r.requestCounters.Snapshot()[4]
 	if _, err := client.Write(frame); err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestSSHFailedSocketReturnsExactErrorThenClosesAndCounts(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("failed serve stuck")
 	}
-	after := stats.Requests()[4]
+	after := r.requestCounters.Snapshot()[4]
 	if after.Count != before.Count+1 || after.Errors != before.Errors+1 {
 		t.Fatal("source denial not observable", before, after)
 	}

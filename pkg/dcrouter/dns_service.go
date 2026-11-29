@@ -69,8 +69,10 @@ func GetDC(dnsDomain string) (string, error) {
 
 // DiscoverDCWithResolver attempts to discover a domain controller using the provided resolver.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
-// KEPT IN DCROUTER: Requires domain routing logic (GetDomainRouter, UpdateRouterSite, site selection).
-func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, error) {
+// A resolver that implements SetDefaultLookupDomain(string) also receives the
+// primary domain after successful SRV discovery for that domain.
+// Resolvers implementing the legacy dns.Resolver contract retain that behavior.
+func DiscoverDCWithResolver(dnsDomain string, resolver DiscoveryResolver) (string, error) {
 	server, err := discoverDCWithResolverContext(context.Background(), dnsDomain, resolver)
 	if server != "" && err != nil {
 		return server, nil //nolint:nilerr // Preserve the legacy best-effort fallback; context-aware discovery retains the cause.
@@ -78,7 +80,7 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 	return server, err
 }
 
-func discoverDCWithResolverContext(parent context.Context, dnsDomain string, resolver dns.Resolver) (string, error) {
+func discoverDCWithResolverContext(parent context.Context, dnsDomain string, resolver DiscoveryResolver) (string, error) {
 	dnsDomain = strings.TrimSuffix(strings.TrimSpace(dnsDomain), ".")
 	if dnsDomain == "" {
 		return "", fmt.Errorf("domain name required for LDAP discovery")
@@ -135,7 +137,7 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 	return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
 }
 
-func updateLDAPDiscoverySite(ctx context.Context, domain string, resolver dns.Resolver, router *Router) error {
+func updateLDAPDiscoverySite(ctx context.Context, domain string, resolver DiscoveryResolver, router *Router) error {
 	site := GetDomainSite(domain)
 	if site == "" {
 		return nil
@@ -150,12 +152,18 @@ func updateLDAPDiscoverySite(ctx context.Context, domain string, resolver dns.Re
 	return nil
 }
 
-func setPrimaryLookupDomain(resolver dns.Resolver, domain string) {
+func setPrimaryLookupDomain(resolver DiscoveryResolver, domain string) {
 	if !strings.EqualFold(domain, dns.GetPrimaryDNSDomain()) {
 		return
 	}
-	if tiers := resolver.GetServerTierManager(); tiers != nil {
-		tiers.SetDefaultLookupDomain(domain)
+	if setter, ok := resolver.(interface{ SetDefaultLookupDomain(string) }); ok {
+		setter.SetDefaultLookupDomain(domain)
+		return
+	}
+	if legacy, ok := resolver.(dns.Resolver); ok {
+		if tiers := legacy.GetServerTierManager(); tiers != nil {
+			tiers.SetDefaultLookupDomain(domain)
+		}
 	}
 }
 
@@ -189,7 +197,7 @@ func DiscoverKDC(dnsDomain string) (string, error) {
 
 // DiscoverKDCWithResolver performs KDC discovery using the provided DNS resolver.
 // KEPT IN DCROUTER: Domain-context specific KDC discovery for the target domain.
-func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, error) {
+func DiscoverKDCWithResolver(dnsDomain string, resolver DiscoveryResolver) (string, error) {
 	server, err := discoverKDCWithResolverContext(context.Background(), dnsDomain, resolver)
 	if server != "" && err != nil {
 		return server, nil //nolint:nilerr // Preserve the legacy best-effort fallback; context-aware discovery retains the cause.
@@ -197,7 +205,7 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 	return server, err
 }
 
-func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, resolver dns.Resolver) (string, error) {
+func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, resolver DiscoveryResolver) (string, error) {
 	dnsDomain = strings.TrimSuffix(strings.TrimSpace(dnsDomain), ".")
 	if dnsDomain == "" {
 		return "", fmt.Errorf("domain name required for KDC discovery")

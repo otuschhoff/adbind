@@ -49,9 +49,9 @@ func sudoResponder(t testing.TB, change func(*identityquery.Scope)) *Responder {
 		t.Fatal(err)
 	}
 	t.Cleanup(service.Retire)
-	r, err := New("debian12-amd64", func(ctx context.Context, fn func(context.Context, *identityquery.Service) error) error {
+	r, err := NewWithRequestCounters("debian12-amd64", func(ctx context.Context, fn func(context.Context, *identityquery.Service) error) error {
 		return fn(ctx, service)
-	}, netutil.Limits{})
+	}, netutil.Limits{}, &stats.RequestCounters{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestSudoConstructionPacketBoundsAndFailedSocketMetrics(t *testing.T) {
 	if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	before := stats.Requests()[5]
+	before := r.requestCounters.Snapshot()[5]
 	for _, req := range []struct {
 		cmd    uint32
 		body   []byte
@@ -250,7 +250,7 @@ func TestSudoConstructionPacketBoundsAndFailedSocketMetrics(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("serve stuck")
 	}
-	after := stats.Requests()[5]
+	after := r.requestCounters.Snapshot()[5]
 	if after.Service != "sudo" || after.Count != before.Count+2 || after.Errors != before.Errors+1 {
 		t.Fatal("sudo metrics missing", before, after)
 	}

@@ -114,7 +114,11 @@ func availableLoopbackFixturePort(t testing.TB) int {
 
 func runtimeFixture(t testing.TB, winbind, ldapEnabled bool) (*config.Config, string) {
 	t.Helper()
-	root := privateFixtureDirectory(t)
+	return runtimeFixtureIn(t, privateFixtureDirectory(t), winbind, ldapEnabled)
+}
+
+func runtimeFixtureIn(t testing.TB, root string, winbind, ldapEnabled bool) (*config.Config, string) {
+	t.Helper()
 	path, key := filepath.Join(root, "config.yaml"), filepath.Join(root, "machine.keytab")
 	fixtureKeytab(t, key)
 	socket := ""

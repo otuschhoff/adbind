@@ -18,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // ConnectionBytes reserves the bounded resources for a public SSSD connection.
@@ -42,6 +43,7 @@ const (
 
 // Responder serves bounded SSSD NSS and idmap queries against shared identity data.
 type Responder struct {
+	requestCounters           *stats.RequestCounters
 	profile                   protocol.SSSDProfile
 	borrow                    identityquery.Borrow
 	limits                    netutil.Limits
@@ -54,6 +56,7 @@ type Responder struct {
 
 // Options enables optional SSSD query families on a responder.
 type Options struct {
+	RequestCounters           *stats.RequestCounters
 	Enumeration               bool
 	Netgroups                 bool
 	Services, Hosts, Networks bool
@@ -77,6 +80,7 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 		r.services, r.hosts, r.networks = options.Services, options.Hosts, options.Networks
 		r.subIDs = options.SubIDs
 		r.certificates = options.Certificates
+		r.requestCounters = options.RequestCounters
 		if r.limits.MaxBytes < r.ConnectionReservation() {
 			return nil, errors.New("SSSD snapshot byte budget is smaller than its connection reservation")
 		}
@@ -132,8 +136,9 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
 		return errors.New("SSSD NSS requires a lifecycle and connection")
 	}
 	return nsssession.Serve(ctx, conn, r.limits, nsssession.Protocol[*protocol.SSSDRequest]{ //nolint:wrapcheck // Keep the existing transport error surface.
-		Name: "SSSD NSS",
-		Read: r.profile.ReadRequest,
+		Name:            "SSSD NSS",
+		Read:            r.profile.ReadRequest,
+		RequestCounters: r.requestCounters,
 		Respond: func(ctx context.Context, request *protocol.SSSDRequest, enumeration *identityquery.EnumerationSession) ([]byte, nsssession.Exit, error) {
 			reply, err := r.respond(ctx, request, enumeration)
 			command, _ := r.profile.Command(request.Command)

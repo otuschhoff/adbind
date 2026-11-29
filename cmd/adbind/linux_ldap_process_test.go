@@ -30,16 +30,15 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 	t.Setenv("JOURNAL_STREAM", "synthetic-parent-journal")
 	binary := buildLinuxDaemon(t)
 	t.Run("certificate-cli", func(t *testing.T) {
-		cfg, path := runtimeFixture(t, false, true)
+		root := filepath.Dir(binary)
+		cfg, _ := runtimeFixtureIn(t, root, false, true)
 		if err := os.Remove(cfg.Kerberos.Keytab); err != nil {
 			t.Fatal(err)
 		}
-		state := filepath.Join(filepath.Dir(path), "state")
-		certificateCommand := func(flags ...string) *exec.Cmd {
-			args := []string{"--config", path, "--state-directory", state}
-			return exec.CommandContext(t.Context(), binary, append(args, flags...)...)
-		}
-		renew := certificateCommand("--renew-ldap-certificate")
+		// The executable, config, and state are owned by the same private
+		// fixture. No PATH search or arbitrary command flags are needed.
+		renew := exec.CommandContext(t.Context(), "./adbind", "--config", "config.yaml", "--state-directory", "state", "--renew-ldap-certificate")
+		renew.Dir = root
 		var diagnostic strings.Builder
 		renew.Stderr = &diagnostic
 		public, err := renew.Output()
@@ -47,12 +46,15 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 			strings.Contains(string(public), "PRIVATE") || !strings.Contains(diagnostic.String(), "SHA256=") {
 			t.Fatal("shipped offline certificate renewal", err, diagnostic.String())
 		}
-		printCert := certificateCommand("--print-ldap-certificate")
+		printCert := exec.CommandContext(t.Context(), "./adbind", "--config", "config.yaml", "--state-directory", "state", "--print-ldap-certificate")
+		printCert.Dir = root
 		exported, err := printCert.Output()
 		if err != nil || string(exported) != string(public) {
 			t.Fatal("shipped public export changed identity", err)
 		}
-		if body, err := certificateCommand("--check-config", "--print-ldap-certificate").CombinedOutput(); err == nil ||
+		incompatible := exec.CommandContext(t.Context(), "./adbind", "--config", "config.yaml", "--state-directory", "state", "--check-config", "--print-ldap-certificate")
+		incompatible.Dir = root
+		if body, err := incompatible.CombinedOutput(); err == nil ||
 			!strings.Contains(string(body), "cannot be combined") {
 			t.Fatal("shipped CLI allowed incompatible offline modes", err)
 		}

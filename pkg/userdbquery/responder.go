@@ -22,8 +22,9 @@ import (
 
 // Options configures the owned provider service and optional enumeration.
 type Options struct {
-	Service     string
-	Enumeration bool
+	RequestCounters *stats.RequestCounters
+	Service         string
+	Enumeration     bool
 }
 
 // Responder implements the owned systemd userdb Varlink provider.
@@ -394,7 +395,7 @@ func (r *Responder) serveRequest(ctx context.Context, conn net.Conn, request *pr
 		if identityquery.CodeOf(observed) == identityquery.NotFound {
 			observed = nil
 		}
-		stats.ObserveRequest("nss", time.Since(start), observed, observed != nil)
+		r.options.RequestCounters.ObserveRequest("nss", time.Since(start), observed, observed != nil)
 	}()
 	if request.Oneway {
 		if err := ctx.Err(); err != nil {

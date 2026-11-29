@@ -17,6 +17,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/wins"
 )
 
@@ -34,17 +35,19 @@ const (
 
 // Responder serves public native-winbind queries from a source-profiled identity service.
 type Responder struct {
-	profile     protocol.NativeWinbindProfile
-	borrow      identityquery.Borrow
-	limits      netutil.Limits
-	enumeration bool
-	wins        wins.Resolver
+	requestCounters *stats.RequestCounters
+	profile         protocol.NativeWinbindProfile
+	borrow          identityquery.Borrow
+	limits          netutil.Limits
+	enumeration     bool
+	wins            wins.Resolver
 }
 
 // Options enables native enumeration and a WINS resolver.
 type Options struct {
-	Enumeration bool
-	WINS        wins.Resolver
+	RequestCounters *stats.RequestCounters
+	Enumeration     bool
+	WINS            wins.Resolver
 }
 
 // NewWithOptions constructs a native-winbind responder with optional enumeration and WINS.
@@ -52,6 +55,7 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 	r, err := NewWithEnumeration(profileID, borrow, limits, options.Enumeration)
 	if err == nil {
 		r.wins = options.WINS
+		r.requestCounters = options.RequestCounters
 	}
 	return r, err
 }
@@ -103,8 +107,9 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
 	}
 	negotiated := false
 	return nsssession.Serve(ctx, conn, r.limits, nsssession.Protocol[*protocol.NativeWinbindRequest]{ //nolint:wrapcheck // Keep the existing transport error surface.
-		Name: "native winbind",
-		Read: r.profile.ReadRequest,
+		Name:            "native winbind",
+		Read:            r.profile.ReadRequest,
+		RequestCounters: r.requestCounters,
 		Respond: func(ctx context.Context, request *protocol.NativeWinbindRequest, enumeration *identityquery.EnumerationSession) ([]byte, nsssession.Exit, error) {
 			var reply []byte
 			var err error

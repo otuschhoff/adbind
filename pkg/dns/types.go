@@ -107,6 +107,9 @@ type Resolver interface {
 
 // Config holds DNS resolver configuration.
 type Config struct {
+	// CacheLimits bounds this resolver's wire cache.
+	CacheLimits CacheLimits
+
 	// NegativeTTL is the time to cache failed lookups
 	NegativeTTL time.Duration
 
@@ -125,6 +128,9 @@ type Config struct {
 
 // ResolverOptions configures a new DNS resolver instance.
 type ResolverOptions struct {
+	// CacheLimits bounds this resolver's wire cache.
+	CacheLimits CacheLimits
+
 	// NegativeTTL is the time to cache failed lookups (default: 1 hour)
 	NegativeTTL time.Duration
 

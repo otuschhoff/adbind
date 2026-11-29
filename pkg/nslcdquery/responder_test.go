@@ -141,7 +141,9 @@ func TestNSLCDGatesBeforeBorrowAndTruthfulCapabilities(t *testing.T) {
 		t.Fatal(caps, err)
 	}
 	for _, profile := range protocol.NSLCDProfiles() {
-		caps, err := OptionsCapabilities(profile.ID(), Options{true, true, true, true, true})
+		caps, err := OptionsCapabilities(profile.ID(), Options{
+			Enumeration: true, Netgroups: true, Services: true, Hosts: true, Networks: true,
+		})
 		if err != nil || len(caps) != 17 {
 			t.Fatal(caps, err)
 		}

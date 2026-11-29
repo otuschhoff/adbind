@@ -50,7 +50,7 @@ func compatibilityResolver() *CachingResolver {
 	}
 	tiers.SetDefaultLookupDomain(GetDefaultLookupDomain())
 	ttl := legacyCache.negativeTTL
-	return newResolver(NewMemoryCache(ttl), NewMemoryHostCache(ttl), tiers, &Config{NegativeTTL: ttl})
+	return NewResolver(NewMemoryCache(ttl), NewMemoryHostCache(ttl), tiers, &Config{NegativeTTL: ttl})
 }
 
 // GetDNSLookupPlanForName returns preferred/fallback DNS servers for a name lookup.

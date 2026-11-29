@@ -112,7 +112,7 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache := newWireCache(store)
+	cache := newWireCache(store, CacheLimits{})
 	now := time.Now().UTC()
 	cache.now = func() time.Time { return now }
 	message := &dnsmessage.Message{Header: dnsmessage.Header{Response: true}, Questions: []dnsmessage.Question{question}, Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 30}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 9}}}}}
@@ -127,7 +127,7 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeDNSFixture(t, store)
-	cache = newWireCache(store)
+	cache = newWireCache(store, CacheLimits{})
 	cache.now = func() time.Time { return now.Add(3 * time.Second) }
 	if reply, found := cache.get(key); !found || reply == nil || len(reply.Answers) == 0 || reply.Answers[0].Header.TTL != 27 {
 		t.Fatal("restart lost TTL")
@@ -291,7 +291,7 @@ func TestDiscoveryInvalidationDoesNotClearUnrelatedRecords(t *testing.T) {
 
 func TestWireCacheTTLAuthorityAndBounds(t *testing.T) {
 	now := time.Date(2026, 10, 6, 12, 0, 0, 0, time.UTC)
-	cache := newWireCache(nil)
+	cache := newWireCache(nil, CacheLimits{})
 	cache.now = func() time.Time { return now }
 	name, _ := dnsmessage.NewName("dc.example.test.")
 	message := &dnsmessage.Message{

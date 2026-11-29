@@ -789,6 +789,28 @@ cross-compilation passed. The broader Linux daemon tests encountered
 fixture setup failures, including scratch-directory mode validation.
 No native Windows tests or live AD operations ran.
 
+**Configured lint cleanup, batch 38:** Closed nine distinct findings
+relative to `ba52cad4`: six `gochecknoglobals`, one `ireturn`, and two
+Linux-only `gosec`. Uncapped inventories fell from 66 to 57 on Linux
+amd64 and from 82 to 75 on Windows amd64, excluding variable
+`gomoddirectives` reports. No new findings, suppressions, lint-policy
+changes, or nested SDK changes. The batch did not reach the 30-finding
+target.
+
+DNS resolvers own their wire-cache limits and lazy IPv6 detection;
+legacy listeners own their running state. The lookup default is constant,
+fallback timing is configured at construction, and controller discovery
+uses a narrower lookup interface. Request counters belong to the runtime
+and are shared across reloads with the diagnostics endpoint. The Linux
+fixtures use a verified daemon in its private build directory and pin
+the frozen `userdbctl` executable.
+
+Affected library packages passed Linux short normal and race tests.
+Affected packages passed Linux and Windows vet and Windows test
+cross-compilation. Focused offline daemon fixture checks passed;
+additional process checks were blocked by workspace permissions.
+Docker, native Windows, and live AD were not exercised.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -36,7 +37,7 @@ type ResolverService struct {
 	tcpLn      net.Listener
 	wg         sync.WaitGroup
 	work       *netutil.Work
-	closeOnce  sync.Once
+	running    atomic.Bool // Legacy dual-transport service lifecycle.
 	endpoint   *listeners.Endpoint
 	failed     chan error
 	drain      netutil.ListenerDrain
@@ -171,7 +172,7 @@ func startResolverServiceWithHandler(addr string, limits netutil.Limits, resolve
 		return nil, fmt.Errorf("failed to bind DNS UDP on %s: %w", addr, udpErr)
 	}
 
-	setResolverServiceRunning(true)
+	service.running.Store(true)
 
 	if service.udpConn != nil {
 		service.wg.Add(1)
@@ -194,11 +195,7 @@ func startResolverServiceWithHandler(addr string, limits netutil.Limits, resolve
 
 // Close stops all resolver service listeners.
 func (s *ResolverService) Close() error {
-	s.closeOnce.Do(func() {
-		if s.endpoint == nil {
-			setResolverServiceRunning(false)
-		}
-	})
+	s.running.Store(false)
 	if err := s.drain.Close(s.work, &s.wg, s.udpConn, s.tcpLn, s.unregister); err != nil {
 		return fmt.Errorf("drain DNS listeners: %w", err)
 	}
