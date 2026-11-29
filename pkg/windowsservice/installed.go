@@ -37,7 +37,7 @@ type InstalledOptions struct {
 
 // PrepareInstalled accepts immutable, ownership-validated installation inputs.
 // Managed changes remain transactions through service enable, not file polling.
-func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOptions) (Engine, error) {
+func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOptions) (*GenerationEngine, error) {
 	if cfg == nil || cfg.Profile() != config.WindowsProxyProfile || opts.Generation == 0 || opts.ServiceSID == "" {
 		return nil, errors.New("installed proxy requires a managed Windows identity and generation")
 	}
@@ -48,7 +48,7 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 	return engine, nil
 }
 
-func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions, reload reconfigure.Source) (_ *generationEngine, err error) {
+func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions, reload reconfigure.Source) (_ *GenerationEngine, err error) {
 	cfg, settings, err := installedProxyConfig(cfg)
 	if err != nil {
 		return nil, err

@@ -103,11 +103,9 @@ func (s *Service) Configure(opts ServiceOptions) {
 }
 
 // NewAuthenticator creates an authenticator bound to this service.
-func (s *Service) NewAuthenticator() Authenticator {
+func (s *Service) NewAuthenticator() *GSSAPIAuthenticator {
 	auth := NewAuthenticator(s.cache, s.config, s.ticketCache)
-	if impl, ok := auth.(*authenticator); ok {
-		impl.setService(s)
-	}
+	auth.setService(s)
 	s.mu.Lock()
 	auth.SetDebug(s.debugKrb5, s.debugGSSAPI, s.debugSPN)
 	s.mu.Unlock()

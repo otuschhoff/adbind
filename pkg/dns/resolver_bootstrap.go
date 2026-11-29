@@ -122,7 +122,7 @@ func InitializeGlobalResolver(opts ResolverOptions) {
 
 // GetResolver returns the singleton DNS resolver instance.
 // InitializeGlobalResolver must be called before first use.
-func GetResolver() Resolver {
+func GetResolver() *CachingResolver {
 	current := initializedResolver()
 	if current == nil {
 		panic("DNS resolver not initialized: call InitializeGlobalResolver() during startup")

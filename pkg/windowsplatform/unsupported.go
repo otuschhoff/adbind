@@ -7,8 +7,14 @@ import "os"
 // DefaultPaths reports that Windows managed paths are unavailable on this platform.
 func DefaultPaths() (Paths, error) { return Paths{}, ErrUnsupported }
 
+// StateLock is unavailable on this platform; OpenState never returns one.
+type StateLock struct{}
+
+// Close reports that private state ownership is unavailable on this platform.
+func (*StateLock) Close() error { return ErrUnsupported }
+
 // OpenState reports that private state ownership is unavailable on this platform.
-func OpenState(string) (State, error) { return nil, ErrUnsupported }
+func OpenState(string) (*StateLock, error) { return nil, ErrUnsupported }
 
 // PreparePrivateDirectory reports that private directory management requires Windows.
 func PreparePrivateDirectory(string) error { return ErrUnsupported }

@@ -291,7 +291,7 @@ func TestLegacyHealthConcurrentAndNonblockingSnapshot(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	snapshot := make(chan LoggingHealth, 1)
+	snapshot := make(chan Health, 1)
 	go func() { snapshot <- logger.Health() }()
 	select {
 	case health := <-snapshot:

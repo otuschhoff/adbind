@@ -423,9 +423,9 @@ func (m *MockADClient) GetPwNam(username string) (*ldapclient.UserInfo, error) {
 	return nil, ErrNotFound
 }
 
-// GetPwUid scans user records for uid, independently of GetPwNameShouldFail,
+// GetPwUID scans user records for uid, independently of GetPwNameShouldFail,
 // and returns ErrNotFound if none match.
-func (m *MockADClient) GetPwUid(uid uint32) (*ldapclient.UserInfo, error) {
+func (m *MockADClient) GetPwUID(uid uint32) (*ldapclient.UserInfo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for _, user := range m.Users {

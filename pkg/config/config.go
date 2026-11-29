@@ -74,7 +74,7 @@ type CacheLimitsConfig struct {
 	LDAPMaxBytes       int `yaml:"ldap_max_bytes"`
 	LDAPMaxRecordBytes int `yaml:"ldap_max_record_bytes"`
 	LDAPTTLSeconds     int `yaml:"ldap_ttl_seconds"`
-	MaxWatchedDNs      int `yaml:"max_watched_dns"`
+	WatchedDNLimit     int `yaml:"max_watched_dns" json:"MaxWatchedDNs"`
 }
 
 // KerberosConfig holds Kerberos/GSSAPI authentication settings.

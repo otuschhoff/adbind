@@ -18,7 +18,7 @@ type Report struct {
 	Generation          uint64
 	Listeners           listeners.Health
 	DCs                 []dcrouter.HealthSnapshot
-	Logging             logging.LoggingHealth
+	Logging             logging.Health
 	CredentialsVerified bool
 	ServiceSID          string
 	LDAPMetrics         *proxylisteners.LDAPMetrics
@@ -64,7 +64,7 @@ type Status struct {
 	Listeners           []EndpointStatus            `json:"listeners"`
 	DCs                 []DCStatus                  `json:"dc_health"`
 	DCsOmitted          int                         `json:"dc_health_omitted,omitempty"`
-	Logging             logging.LoggingHealth       `json:"logging"`
+	Logging             logging.Health              `json:"logging"`
 	CredentialsVerified bool                        `json:"credentials_verified"`
 	ServiceSID          string                      `json:"service_sid,omitempty"`
 	LDAPMetrics         *proxylisteners.LDAPMetrics `json:"ldap_metrics,omitempty"`
@@ -163,7 +163,7 @@ func rolesHealthy(roles map[dcrouter.DCRole]bool, dcs []dcrouter.HealthSnapshot)
 	return healthy
 }
 
-func localLoggingHealthy(health logging.LoggingHealth) bool {
+func localLoggingHealthy(health logging.Health) bool {
 	local := false
 	for _, sink := range health.Sinks {
 		if sink.State != "healthy" {

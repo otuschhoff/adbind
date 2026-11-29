@@ -6,8 +6,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-// client is the main LDAP client implementing the Client interface.
-type client struct {
+// ManagedClient is the main LDAP client implementing the Client interface.
+type ManagedClient struct {
 	conn ConnProvider
 
 	// Embed the narrow interfaces rather than their implementations: only
@@ -21,13 +21,13 @@ type client struct {
 }
 
 // NewClient creates a new LDAP client with all components initialized.
-func NewClient(conn ConnProvider) Client {
+func NewClient(conn ConnProvider) *ManagedClient {
 	searcher := NewSearcher(conn)
 	userSearcher := NewUserSearcher(conn, searcher)
 	groupSearcher := NewGroupSearcher(conn, searcher)
 	sidResolver := NewSIDResolver(conn, searcher)
 
-	return &client{
+	return &ManagedClient{
 		conn:          conn,
 		Searcher:      searcher,
 		UserSearcher:  userSearcher,
@@ -36,7 +36,8 @@ func NewClient(conn ConnProvider) Client {
 	}
 }
 
-func (c *client) Close() error {
+// Close closes the provider's current connection, if any.
+func (c *ManagedClient) Close() error {
 	conn := c.conn.GetConn()
 	if conn == nil {
 		return nil
@@ -47,31 +48,34 @@ func (c *client) Close() error {
 	return nil
 }
 
-func (c *client) GetBaseDN() string {
+// GetBaseDN returns the provider's search base.
+func (c *ManagedClient) GetBaseDN() string {
 	return c.conn.GetBaseDN()
 }
 
-func (c *client) GetDomain() string {
+// GetDomain returns the provider's domain name.
+func (c *ManagedClient) GetDomain() string {
 	return c.conn.GetDomain()
 }
 
-func (c *client) GetDNSDomain() string {
+// GetDNSDomain returns the provider's DNS domain name.
+func (c *ManagedClient) GetDNSDomain() string {
 	return c.conn.GetDNSDomain()
 }
 
 // SetDebug enables/disables debug logging for all components.
-func (c *client) SetDebug(enabled bool) {
+func (c *ManagedClient) SetDebug(enabled bool) {
 	c.debug = enabled
-	if searcher, ok := c.Searcher.(*searcher); ok {
+	if searcher, ok := c.Searcher.(*DirectorySearcher); ok {
 		searcher.SetDebug(enabled)
 	}
-	if userSearcher, ok := c.UserSearcher.(*userSearcher); ok {
+	if userSearcher, ok := c.UserSearcher.(*DirectoryUserSearcher); ok {
 		userSearcher.SetDebug(enabled)
 	}
-	if groupSearcher, ok := c.GroupSearcher.(*groupSearcher); ok {
+	if groupSearcher, ok := c.GroupSearcher.(*DirectoryGroupSearcher); ok {
 		groupSearcher.SetDebug(enabled)
 	}
-	if sidResolver, ok := c.SIDResolver.(*sidResolver); ok {
+	if sidResolver, ok := c.SIDResolver.(*DirectorySIDResolver); ok {
 		sidResolver.SetDebug(enabled)
 	}
 	if enabled {

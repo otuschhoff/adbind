@@ -305,7 +305,7 @@ func readSyslogTestFrame(reader *bufio.Reader) ([]byte, error) {
 	return body, nil
 }
 
-func waitLogging(t *testing.T, logger *logging.Logger, condition func(logging.LoggingHealth) bool) {
+func waitLogging(t *testing.T, logger *logging.Logger, condition func(logging.Health) bool) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for !condition(logger.Health()) {
@@ -369,7 +369,7 @@ func TestConfiguredCollectorFailurePreservesLocalDiagnosticsAndRecovery(t *testi
 			t.Error(closeErr)
 		}
 	})
-	waitLogging(t, logger, func(health logging.LoggingHealth) bool {
+	waitLogging(t, logger, func(health logging.Health) bool {
 		for _, sink := range health.Sinks {
 			if sink.Name == "syslog" {
 				return sink.Failures > 0 && sink.State == "degraded" && sink.Destination == address && sink.Transport == "tcp" &&
@@ -378,7 +378,7 @@ func TestConfiguredCollectorFailurePreservesLocalDiagnosticsAndRecovery(t *testi
 		}
 		return false
 	})
-	waitLogging(t, logger, func(health logging.LoggingHealth) bool {
+	waitLogging(t, logger, func(health logging.Health) bool {
 		for _, sink := range health.Sinks {
 			if sink.Name == "file" {
 				return sink.Written >= 2

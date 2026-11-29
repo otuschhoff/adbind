@@ -19,7 +19,7 @@ type WinbindDomainSummary struct {
 // DsGetDCNameResult contains the values required to encode a DSGETDCNAME response.
 type DsGetDCNameResult struct {
 	RequestedDomain string
-	Info            DomainInfo
+	Info            Info
 	DC              CachedDC
 }
 
@@ -221,10 +221,10 @@ func (d *Domain) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 
 // GetDomainInfo reads a metadata snapshot and tries to fill missing GUID,
 // forest, and site data. Lookup failures can leave the result incomplete.
-func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
+func (d *Domain) GetDomainInfo(dnsDomain string) Info {
 	key := normalizeDomainKey(dnsDomain)
 	if key == "" {
-		return DomainInfo{}
+		return Info{}
 	}
 
 	info, _ := d.DomainInfoSnapshot(key)

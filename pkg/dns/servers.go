@@ -18,13 +18,13 @@ type TopologyDNSProvider interface {
 	DNSServers(domain string) []string
 }
 
-// DNSHealthProvider can record the outcome and admission of DNS lookup attempts.
-type DNSHealthProvider interface {
+// HealthProvider can record the outcome and admission of DNS lookup attempts.
+type HealthProvider interface {
 	BeginDNSAttempt(query, server string) (func(error), bool)
 }
 
 func beginDNSAttempt(query, server string) (func(error), bool) {
-	if provider, ok := snapshotTopology().provider.(DNSHealthProvider); ok {
+	if provider, ok := snapshotTopology().provider.(HealthProvider); ok {
 		return provider.BeginDNSAttempt(query, server)
 	}
 	return func(error) {}, true

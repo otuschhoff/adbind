@@ -8,22 +8,24 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sidlookup"
 )
 
-type userSearcher struct {
+// DirectoryUserSearcher looks up users through an LDAP connection provider.
+type DirectoryUserSearcher struct {
 	conn     ConnProvider
 	searcher Searcher
 	debug    bool
 }
 
 // NewUserSearcher creates a user query facade over the supplied connection and searcher.
-func NewUserSearcher(conn ConnProvider, searcher Searcher) UserSearcher {
-	return &userSearcher{conn: conn, searcher: searcher}
+func NewUserSearcher(conn ConnProvider, searcher Searcher) *DirectoryUserSearcher {
+	return &DirectoryUserSearcher{conn: conn, searcher: searcher}
 }
 
-func (u *userSearcher) queries() *ldapquery.QueryExecutor {
+func (u *DirectoryUserSearcher) queries() *ldapquery.QueryExecutor {
 	return ldapquery.NewQueryExecutor(mappingSearcher{u.searcher}, u.conn.GetBaseDN(), 0)
 }
 
-func (u *userSearcher) GetUserByName(username string) (*UserInfo, error) {
+// GetUserByName finds a unique account name with a verified POSIX UID mapping.
+func (u *DirectoryUserSearcher) GetUserByName(username string) (*UserInfo, error) {
 	if u.debug {
 		logging.Infof("[LDAP-USER] Getting user by name: %s", username)
 	}
@@ -34,7 +36,8 @@ func (u *userSearcher) GetUserByName(username string) (*UserInfo, error) {
 	return user, nil
 }
 
-func (u *userSearcher) GetUserByUID(uid uint32) (*UserInfo, error) {
+// GetUserByUID finds a unique uidNumber and verifies its SID mapping when present.
+func (u *DirectoryUserSearcher) GetUserByUID(uid uint32) (*UserInfo, error) {
 	if u.debug {
 		logging.Infof("[LDAP-USER] Getting user by UID: %d", uid)
 	}
@@ -45,7 +48,8 @@ func (u *userSearcher) GetUserByUID(uid uint32) (*UserInfo, error) {
 	return user, nil
 }
 
-func (u *userSearcher) GetUserBySID(sid string) (*UserInfo, error) {
+// GetUserBySID accepts a binary or canonical textual SID and verifies the UID mapping.
+func (u *DirectoryUserSearcher) GetUserBySID(sid string) (*UserInfo, error) {
 	if u.debug {
 		logging.Infof("[LDAP-USER] Getting user by SID: %s", sid)
 	}
@@ -56,7 +60,8 @@ func (u *userSearcher) GetUserBySID(sid string) (*UserInfo, error) {
 	return user, nil
 }
 
-func (u *userSearcher) ListUsers() ([]*UserInfo, error) {
+// ListUsers returns POSIX users from a single unpaged search without partial results.
+func (u *DirectoryUserSearcher) ListUsers() ([]*UserInfo, error) {
 	if u.debug {
 		logging.Infof("[LDAP-USER] Listing POSIX users")
 	}
@@ -67,8 +72,10 @@ func (u *userSearcher) ListUsers() ([]*UserInfo, error) {
 	return users, nil
 }
 
-func (u *userSearcher) Authenticate(_, _ string) error {
+// Authenticate rejects password authentication; use the verified TLS backend.
+func (u *DirectoryUserSearcher) Authenticate(_, _ string) error {
 	return fmt.Errorf("password authentication requires the ADClient verified TLS backend; LDAP query facade does not own an authentication endpoint")
 }
 
-func (u *userSearcher) SetDebug(enabled bool) { u.debug = enabled }
+// SetDebug controls diagnostic logging for user queries.
+func (u *DirectoryUserSearcher) SetDebug(enabled bool) { u.debug = enabled }

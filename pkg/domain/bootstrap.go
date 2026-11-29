@@ -57,7 +57,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 		MachineService:            opts.MachineService,
 		CredentialBackend:         cfg.CredentialBackend(),
 		ServiceLimits:             cfg.ServiceLimits,
-		MaxWatchedDNs:             cfg.CacheLimits.MaxWatchedDNs,
+		WatchedDNLimit:            cfg.CacheLimits.WatchedDNLimit,
 		DNSDomain:                 cfg.Domain.DNSDomain,
 		HomeDirBasePath:           cfg.LDAP.HomeDirBase,
 		KerberosKeytab:            cfg.Kerberos.Keytab,

@@ -13,10 +13,10 @@ import (
 )
 
 func TestUpsertDomainInfoCopiesSites(t *testing.T) {
-	d := &Domain{domainState: &domainState{domainInfoCache: make(map[string]*DomainInfo)}}
+	d := &Domain{domainState: &domainState{domainInfoCache: make(map[string]*Info)}}
 
 	sites := []string{"SiteA", "SiteB"}
-	d.UpsertDomainInfo("example.com", DomainInfo{
+	d.UpsertDomainInfo("example.com", Info{
 		GUID:          "11111111-2222-3333-4444-555555555555",
 		GUIDFetched:   true,
 		Forest:        "example.com",
@@ -247,7 +247,7 @@ func TestResolveDsGetDCNameUsesNormalizedTrustedDomain(t *testing.T) {
 		domainState: &domainState{
 			dnsDomain:       "testdomain.local",
 			dcCache:         make(map[string][]CachedDC),
-			domainInfoCache: make(map[string]*DomainInfo),
+			domainInfoCache: make(map[string]*Info),
 		},
 	}
 
@@ -256,7 +256,7 @@ func TestResolveDsGetDCNameUsesNormalizedTrustedDomain(t *testing.T) {
 		DNSDomain: "child.testdomain.local",
 		Online:    true,
 	}})
-	d.UpsertDomainInfo("child.testdomain.local", DomainInfo{
+	d.UpsertDomainInfo("child.testdomain.local", Info{
 		GUID:          "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 		GUIDFetched:   true,
 		Forest:        "testdomain.local",

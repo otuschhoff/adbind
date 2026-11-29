@@ -13,8 +13,8 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
-// authenticator implements Authenticator for GSSAPI-based authentication.
-type authenticator struct {
+// GSSAPIAuthenticator implements Authenticator for GSSAPI-based authentication.
+type GSSAPIAuthenticator struct {
 	cache       ClientCache
 	config      ConfigBuilder
 	ticketCache TicketCache
@@ -26,8 +26,8 @@ type authenticator struct {
 }
 
 // NewAuthenticator creates a new GSSAPI authenticator.
-func NewAuthenticator(cache ClientCache, config ConfigBuilder, ticketCache TicketCache) Authenticator {
-	return &authenticator{
+func NewAuthenticator(cache ClientCache, config ConfigBuilder, ticketCache TicketCache) *GSSAPIAuthenticator {
+	return &GSSAPIAuthenticator{
 		cache:       cache,
 		config:      config,
 		ticketCache: ticketCache,
@@ -38,7 +38,7 @@ func NewAuthenticator(cache ClientCache, config ConfigBuilder, ticketCache Ticke
 // AuthenticateToServer performs GSSAPI authentication to an LDAP server.
 // It handles KDC discovery, SPN generation, service ticket acquisition,
 // and SASL GSSAPI bind attempts.
-func (a *authenticator) AuthenticateToServer(_ any, cfg Config, serverHost, kdcAddr string) error {
+func (a *GSSAPIAuthenticator) AuthenticateToServer(_ any, cfg Config, serverHost, kdcAddr string) error {
 	if a.debugGSSAPI {
 		logging.Infof("[GSSAPI] Starting authentication for %s (KDC: %s)", serverHost, kdcAddr)
 	}
@@ -88,7 +88,7 @@ func (a *authenticator) AuthenticateToServer(_ any, cfg Config, serverHost, kdcA
 	return nil
 }
 
-func (a *authenticator) prefetchServiceTicket(svc *Service, lease *ClientLease, spnCandidates []string, serverHost, kdcAddr string) {
+func (a *GSSAPIAuthenticator) prefetchServiceTicket(svc *Service, lease *ClientLease, spnCandidates []string, serverHost, kdcAddr string) {
 	for _, spn := range spnCandidates {
 		ticketSPN := a.StripSPNRealm(spn)
 		if a.debugKrb5 {
@@ -122,7 +122,7 @@ func (a *authenticator) prefetchServiceTicket(svc *Service, lease *ClientLease, 
 
 // GetServiceTicket retrieves a Kerberos service ticket for an SPN.
 // Returns the ticket and any errors encountered.
-func (a *authenticator) GetServiceTicket(krbClient *client.Client, spn string, debugMode bool) ([]string, error) {
+func (a *GSSAPIAuthenticator) GetServiceTicket(krbClient *client.Client, spn string, debugMode bool) ([]string, error) {
 	if a.debugKrb5 || debugMode {
 		logging.Infof("[KRB5] Requesting service ticket for %s", spn)
 	}
@@ -154,7 +154,7 @@ func (a *authenticator) GetServiceTicket(krbClient *client.Client, spn string, d
 
 // StripSPNRealm removes the realm component from a service principal name.
 // For example, "ldap/server.com@REALM.COM" becomes "ldap/server.com".
-func (a *authenticator) StripSPNRealm(spn string) string {
+func (a *GSSAPIAuthenticator) StripSPNRealm(spn string) string {
 	if idx := strings.LastIndex(spn, "@"); idx != -1 {
 		return spn[:idx]
 	}
@@ -162,7 +162,7 @@ func (a *authenticator) StripSPNRealm(spn string) string {
 }
 
 // SetDebug enables/disables debug logging for authenticator operations.
-func (a *authenticator) SetDebug(debugKrb5, debugGSSAPI, debugSPN bool) {
+func (a *GSSAPIAuthenticator) SetDebug(debugKrb5, debugGSSAPI, debugSPN bool) {
 	a.debugKrb5 = debugKrb5
 	a.debugGSSAPI = debugGSSAPI
 	a.debugSPN = debugSPN
@@ -175,11 +175,11 @@ func (a *authenticator) SetDebug(debugKrb5, debugGSSAPI, debugSPN bool) {
 	}
 }
 
-func (a *authenticator) setService(service *Service) {
+func (a *GSSAPIAuthenticator) setService(service *Service) {
 	a.service = service
 }
 
-func (a *authenticator) serviceForAuth() *Service {
+func (a *GSSAPIAuthenticator) serviceForAuth() *Service {
 	if a.service != nil {
 		return a.service
 	}
@@ -195,7 +195,7 @@ func (a *authenticator) serviceForAuth() *Service {
 
 // generateSPNCandidates generates a list of service principal names to try.
 // It covers common LDAP SPN patterns across both DNS and NetBIOS names.
-func (a *authenticator) generateSPNCandidates(cfg Config, serverHost, realm string) []string {
+func (a *GSSAPIAuthenticator) generateSPNCandidates(cfg Config, serverHost, realm string) []string {
 	spnCandidates := []string{}
 
 	// If custom SPN provided, use only that

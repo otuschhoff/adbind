@@ -1,14 +1,46 @@
 package config
 
 import (
+	"encoding/json"
 	"math"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
+
+func TestCacheLimitsWatchedDNSerialization(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		key       string
+		marshal   func(any) ([]byte, error)
+		unmarshal func([]byte, any) error
+	}{
+		{"yaml", "max_watched_dns: 23\n", "max_watched_dns", yaml.Marshal, yaml.Unmarshal},
+		{"json", `{"MaxWatchedDNs":23}`, "MaxWatchedDNs", json.Marshal, json.Unmarshal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var limits CacheLimitsConfig
+			if err := tt.unmarshal([]byte(tt.input), &limits); err != nil || limits.WatchedDNLimit != 23 {
+				t.Fatalf("decode legacy key: limit %d, error %v", limits.WatchedDNLimit, err)
+			}
+			encoded, err := tt.marshal(limits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]int
+			if err := tt.unmarshal(encoded, &fields); err != nil || fields[tt.key] != 23 {
+				t.Fatalf("encode legacy key %q: fields %v, error %v", tt.key, fields, err)
+			}
+		})
+	}
+}
 
 func TestCacheLimitsCrossOwnerDefaultsAndBoundaries(t *testing.T) {
 	profile := LinuxWinbindProfile
@@ -22,7 +54,7 @@ func TestCacheLimitsCrossOwnerDefaultsAndBoundaries(t *testing.T) {
 	want := CacheLimitsConfig{
 		DNSMaxEntries: 4096, DNSMaxBytes: 16 << 20,
 		LDAPMaxEntries: 10000, LDAPMaxBytes: 64 << 20, LDAPMaxRecordBytes: 1 << 20,
-		LDAPTTLSeconds: 300, MaxWatchedDNs: 4096,
+		LDAPTTLSeconds: 300, WatchedDNLimit: 4096,
 	}
 	if cfg.CacheLimits != want {
 		t.Fatalf("effective configuration defaults changed: %+v", cfg.CacheLimits)
@@ -49,8 +81,8 @@ func TestCacheLimitsCrossOwnerDefaultsAndBoundaries(t *testing.T) {
 	}
 	for _, limits := range []CacheLimitsConfig{
 		{},
-		{DNSMaxEntries: 1, DNSMaxBytes: 4096, LDAPMaxEntries: 1, LDAPMaxBytes: 4096, LDAPMaxRecordBytes: 1024, LDAPTTLSeconds: 1, MaxWatchedDNs: 1},
-		{DNSMaxEntries: 1000000, DNSMaxBytes: 1 << 30, LDAPMaxEntries: 1000000, LDAPMaxBytes: 1 << 30, LDAPMaxRecordBytes: 1 << 30, LDAPTTLSeconds: 86400, MaxWatchedDNs: 100000},
+		{DNSMaxEntries: 1, DNSMaxBytes: 4096, LDAPMaxEntries: 1, LDAPMaxBytes: 4096, LDAPMaxRecordBytes: 1024, LDAPTTLSeconds: 1, WatchedDNLimit: 1},
+		{DNSMaxEntries: 1000000, DNSMaxBytes: 1 << 30, LDAPMaxEntries: 1000000, LDAPMaxBytes: 1 << 30, LDAPMaxRecordBytes: 1 << 30, LDAPTTLSeconds: 86400, WatchedDNLimit: 100000},
 	} {
 		cfg.CacheLimits = limits
 		if err := cfg.ValidatePlan(); err != nil {
@@ -74,13 +106,13 @@ func TestCacheLimitsCrossOwnerDefaultsAndBoundaries(t *testing.T) {
 		{LDAPMaxBytes: -1},
 		{LDAPMaxRecordBytes: -1},
 		{LDAPTTLSeconds: -1},
-		{MaxWatchedDNs: -1},
+		{WatchedDNLimit: -1},
 		{DNSMaxEntries: 1000001},
 		{DNSMaxBytes: 1<<30 + 1},
 		{LDAPMaxEntries: 1000001},
 		{LDAPMaxBytes: 1<<30 + 1},
 		{LDAPTTLSeconds: 86401},
-		{MaxWatchedDNs: 100001},
+		{WatchedDNLimit: 100001},
 		{DNSMaxBytes: 4095},
 		{LDAPMaxBytes: 4095, LDAPMaxRecordBytes: 1024},
 		{LDAPMaxRecordBytes: 1023},
@@ -109,7 +141,7 @@ func TestCacheLimitsPartialDefaultsPreserveExplicitValues(t *testing.T) {
 		{LDAPMaxBytes: 2 << 20},
 		{LDAPMaxRecordBytes: 2048},
 		{LDAPTTLSeconds: 19},
-		{MaxWatchedDNs: 23},
+		{WatchedDNLimit: 23},
 	} {
 		defaulted := limits.withDefaults()
 		if defaulted != defaulted.withDefaults() {
@@ -122,7 +154,7 @@ func TestCacheLimitsPartialDefaultsPreserveExplicitValues(t *testing.T) {
 			{limits.LDAPMaxBytes, defaulted.LDAPMaxBytes},
 			{limits.LDAPMaxRecordBytes, defaulted.LDAPMaxRecordBytes},
 			{limits.LDAPTTLSeconds, defaulted.LDAPTTLSeconds},
-			{limits.MaxWatchedDNs, defaulted.MaxWatchedDNs},
+			{limits.WatchedDNLimit, defaulted.WatchedDNLimit},
 		} {
 			if field.before != 0 && field.before != field.after {
 				t.Fatalf("explicit cache limit overwritten: %+v -> %+v", limits, defaulted)

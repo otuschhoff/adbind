@@ -10,23 +10,23 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 )
 
-// sidResolver implements SIDResolver interface.
-type sidResolver struct {
+// DirectorySIDResolver implements SIDResolver interface.
+type DirectorySIDResolver struct {
 	conn     ConnProvider
 	searcher Searcher
 	debug    bool
 }
 
 // NewSIDResolver creates a new SID resolver.
-func NewSIDResolver(conn ConnProvider, searcher Searcher) SIDResolver {
-	return &sidResolver{
+func NewSIDResolver(conn ConnProvider, searcher Searcher) *DirectorySIDResolver {
+	return &DirectorySIDResolver{
 		conn:     conn,
 		searcher: searcher,
 	}
 }
 
 // LookupSID finds the name and type of a SID.
-func (s *sidResolver) LookupSID(sid string) (string, int, error) {
+func (s *DirectorySIDResolver) LookupSID(sid string) (string, int, error) {
 	if s.debug {
 		logging.Infof("[LDAP-SID] Looking up SID: %s", sid)
 	}
@@ -72,7 +72,7 @@ func (s *sidResolver) LookupSID(sid string) (string, int, error) {
 }
 
 // LookupName finds the SID and type of an object by name.
-func (s *sidResolver) LookupName(name string) (string, int, error) {
+func (s *DirectorySIDResolver) LookupName(name string) (string, int, error) {
 	if s.debug {
 		logging.Infof("[LDAP-SID] Looking up name: %s", name)
 	}
@@ -118,7 +118,7 @@ func (s *sidResolver) LookupName(name string) (string, int, error) {
 }
 
 // SIDToUID converts a SID to a Unix UID.
-func (s *sidResolver) SIDToUID(sid string) (uint32, error) {
+func (s *DirectorySIDResolver) SIDToUID(sid string) (uint32, error) {
 	if s.debug {
 		logging.Infof("[LDAP-SID] Converting SID to UID: %s", sid)
 	}
@@ -130,7 +130,7 @@ func (s *sidResolver) SIDToUID(sid string) (uint32, error) {
 }
 
 // SIDToGID converts a SID to a Unix GID.
-func (s *sidResolver) SIDToGID(sid string) (uint32, error) {
+func (s *DirectorySIDResolver) SIDToGID(sid string) (uint32, error) {
 	if s.debug {
 		logging.Infof("[LDAP-SID] Converting SID to GID: %s", sid)
 	}
@@ -142,7 +142,7 @@ func (s *sidResolver) SIDToGID(sid string) (uint32, error) {
 }
 
 // UIDToSID converts a Unix UID to a SID.
-func (s *sidResolver) UIDToSID(uid uint32) (string, error) {
+func (s *DirectorySIDResolver) UIDToSID(uid uint32) (string, error) {
 	if s.debug {
 		logging.Infof("[LDAP-SID] Converting UID to SID: %d", uid)
 	}
@@ -154,7 +154,7 @@ func (s *sidResolver) UIDToSID(uid uint32) (string, error) {
 }
 
 // GIDToSID converts a Unix GID to a SID.
-func (s *sidResolver) GIDToSID(gid uint32) (string, error) {
+func (s *DirectorySIDResolver) GIDToSID(gid uint32) (string, error) {
 	if s.debug {
 		logging.Infof("[LDAP-SID] Converting GID to SID: %d", gid)
 	}
@@ -166,7 +166,7 @@ func (s *sidResolver) GIDToSID(gid uint32) (string, error) {
 }
 
 // SetDebug enables or disables debug logging.
-func (s *sidResolver) SetDebug(enabled bool) {
+func (s *DirectorySIDResolver) SetDebug(enabled bool) {
 	s.debug = enabled
 }
 

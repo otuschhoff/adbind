@@ -2956,7 +2956,7 @@ func TestHandleRequestDsGetDCName(t *testing.T) {
 	}
 	handler.SetDomainObject(domainObj)
 
-	domainObj.UpsertDomainInfo("testdomain.local", domain.DomainInfo{
+	domainObj.UpsertDomainInfo("testdomain.local", domain.Info{
 		GUID:          "12345678-1234-5678-1234-567812345678",
 		GUIDFetched:   true,
 		Forest:        "forest.local",
@@ -3069,7 +3069,7 @@ func TestHandleRequestDsGetDCNameTrustedDomainFromCache(t *testing.T) {
 		DNSDomain: "child.testdomain.local",
 		Online:    true,
 	}})
-	domainObj.UpsertDomainInfo("child.testdomain.local", domain.DomainInfo{
+	domainObj.UpsertDomainInfo("child.testdomain.local", domain.Info{
 		GUID:          "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 		GUIDFetched:   true,
 		Forest:        "testdomain.local",
@@ -3124,7 +3124,7 @@ func TestHandleRequestDsGetDCNameTrustedDomainFallsBackPrimaryDC(t *testing.T) {
 		DNSDomain: "child.testdomain.local",
 		Online:    true,
 	}})
-	domainObj.UpsertDomainInfo("child.testdomain.local", domain.DomainInfo{
+	domainObj.UpsertDomainInfo("child.testdomain.local", domain.Info{
 		GUID:          "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
 		GUIDFetched:   true,
 		Forest:        "testdomain.local",

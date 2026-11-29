@@ -12,7 +12,7 @@ import (
 func TestDomainInfoCanceledRefreshDoesNotQueryOrPublish(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	domain := &Domain{domainState: &domainState{domainInfoCache: make(map[string]*DomainInfo)}}
+	domain := &Domain{domainState: &domainState{domainInfoCache: make(map[string]*Info)}}
 	domain.refreshDomainInfoForDomain(ctx, &ldapclient.ADClient{}, domainInfoTarget{domain: "example.invalid", online: true, joined: true}, time.Hour, true)
 	if _, present := domain.DomainInfoSnapshot("example.invalid"); present {
 		t.Fatal("canceled refresh published a successful site scan")
@@ -27,7 +27,7 @@ func TestDomainCloseCancelsAndJoinsSiteScanner(t *testing.T) {
 			stopCh: make(chan struct{}), lifecycleCtx: lifecycle, lifecycleCancel: cancel,
 		}}
 		started, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
-		d.startDomainInfoScanner(DomainInfoScannerOptions{}, func(ctx context.Context, _ time.Duration, _ bool) {
+		d.startDomainInfoScanner(InfoScannerOptions{}, func(ctx context.Context, _ time.Duration, _ bool) {
 			close(started)
 			<-ctx.Done()
 			close(canceled)
@@ -48,7 +48,7 @@ func TestDomainCloseCancelsAndJoinsSiteScanner(t *testing.T) {
 		if err := <-closed; err != nil {
 			t.Fatal(err)
 		}
-		d.startDomainInfoScanner(DomainInfoScannerOptions{}, func(context.Context, time.Duration, bool) {
+		d.startDomainInfoScanner(InfoScannerOptions{}, func(context.Context, time.Duration, bool) {
 			t.Error("closed domain started a site scan")
 		})
 	})

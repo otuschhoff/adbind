@@ -18,8 +18,8 @@ func (d *Domain) GetKrbDCs() ([]AdDC, error) {
 	return d.getDCsForRole(dcrouter.DCRoleKRB), nil
 }
 
-// GetDnsDCs returns the router's DNS controllers, with the local-site choice first if present.
-func (d *Domain) GetDnsDCs() ([]AdDC, error) {
+// GetDNSDCs returns the router's DNS controllers, with the local-site choice first if present.
+func (d *Domain) GetDNSDCs() ([]AdDC, error) {
 	return d.getDCsForRole(dcrouter.DCRoleDNS), nil
 }
 

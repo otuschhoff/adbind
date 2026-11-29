@@ -9,7 +9,7 @@ func TestGetForestNameCacheFirstNoClient(t *testing.T) {
 	d := &Domain{
 		domainState: &domainState{
 			dnsDomain: "example.com",
-			domainInfoCache: map[string]*DomainInfo{
+			domainInfoCache: map[string]*Info{
 				"example.com": {
 					Forest:        "example.com",
 					ForestFetched: true,
@@ -31,7 +31,7 @@ func TestGetDomainGUIDCacheFirstNoClient(t *testing.T) {
 	d := &Domain{
 		domainState: &domainState{
 			dnsDomain: "example.com",
-			domainInfoCache: map[string]*DomainInfo{
+			domainInfoCache: map[string]*Info{
 				"example.com": {
 					GUID:        "12345678-1234-1234-1234-1234567890ab",
 					GUIDFetched: true,
@@ -53,7 +53,7 @@ func TestListSitesCacheFirstNoClient(t *testing.T) {
 	d := &Domain{
 		domainState: &domainState{
 			dnsDomain: "example.com",
-			domainInfoCache: map[string]*DomainInfo{
+			domainInfoCache: map[string]*Info{
 				"example.com": {
 					Sites:         []string{"Default-First-Site-Name", "Branch-Site"},
 					SitesLastScan: time.Now().UTC(),
@@ -72,7 +72,7 @@ func TestListSitesCacheFirstNoClient(t *testing.T) {
 }
 
 func TestGetForestNameNoCacheNoClientErrors(t *testing.T) {
-	d := &Domain{domainState: &domainState{dnsDomain: "example.com", domainInfoCache: map[string]*DomainInfo{}}}
+	d := &Domain{domainState: &domainState{dnsDomain: "example.com", domainInfoCache: map[string]*Info{}}}
 	if _, err := d.GetForestName(); err == nil {
 		t.Fatalf("GetForestName expected error without cache or client")
 	}
@@ -82,7 +82,7 @@ func TestGetTrustedDomainGUIDCacheFirstNoClient(t *testing.T) {
 	d := &Domain{
 		domainState: &domainState{
 			dnsDomain: "example.com",
-			domainInfoCache: map[string]*DomainInfo{
+			domainInfoCache: map[string]*Info{
 				"child.example.com": {
 					GUID:        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 					GUIDFetched: true,
@@ -104,7 +104,7 @@ func TestGetTrustedDomainSitesCacheFirstNoClient(t *testing.T) {
 	d := &Domain{
 		domainState: &domainState{
 			dnsDomain: "example.com",
-			domainInfoCache: map[string]*DomainInfo{
+			domainInfoCache: map[string]*Info{
 				"child.example.com": {
 					Sites:         []string{"Child-Site-A", "Child-Site-B"},
 					SitesLastScan: time.Now().UTC(),
@@ -123,7 +123,7 @@ func TestGetTrustedDomainSitesCacheFirstNoClient(t *testing.T) {
 }
 
 func TestGetTrustedDomainGUIDInvalidDomain(t *testing.T) {
-	d := &Domain{domainState: &domainState{dnsDomain: "example.com", domainInfoCache: map[string]*DomainInfo{}}}
+	d := &Domain{domainState: &domainState{dnsDomain: "example.com", domainInfoCache: map[string]*Info{}}}
 	if _, err := d.GetTrustedDomainGUID("   "); err == nil {
 		t.Fatalf("GetTrustedDomainGUID expected validation error for blank domain")
 	}
@@ -134,7 +134,7 @@ func TestGetDomainInfoReturnsSnapshot(t *testing.T) {
 	d := &Domain{
 		domainState: &domainState{
 			dnsDomain: "example.com",
-			domainInfoCache: map[string]*DomainInfo{
+			domainInfoCache: map[string]*Info{
 				"example.com": {
 					GUID:          "11111111-2222-3333-4444-555555555555",
 					GUIDFetched:   true,
@@ -167,7 +167,7 @@ func TestGetDomainInfoReturnsSnapshot(t *testing.T) {
 }
 
 func TestGetDomainInfoBlankDomain(t *testing.T) {
-	d := &Domain{domainState: &domainState{dnsDomain: "example.com", domainInfoCache: map[string]*DomainInfo{}}}
+	d := &Domain{domainState: &domainState{dnsDomain: "example.com", domainInfoCache: map[string]*Info{}}}
 	info := d.GetDomainInfo("   ")
 	if info.GUID != "" || info.Forest != "" || len(info.Sites) != 0 || info.ClientSite != "" || info.GUIDFetched || info.ForestFetched || !info.SitesLastScan.IsZero() {
 		t.Fatalf("GetDomainInfo(blank) = %#v, want empty values", info)
