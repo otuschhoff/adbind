@@ -631,6 +631,19 @@ passed. The separate DNS exported-surface test still reports the inherited
 digest mismatch on both platforms; the observed digest is unchanged. No
 native Windows tests, container qualification, or live AD operations ran.
 
+The thirty-second batch closes 6 distinct configured findings from
+`d1bea7cf`, leaving 44 of the requested 50 outstanding. The uncapped
+amd64 inventories went from 192 to 186 on Linux and from 195 to 190 on
+Windows, excluding variable `gomoddirectives` reports. Neither platform
+reported type-check findings or per-file analyzer increases.
+
+The changes split reload preparation and trace response formatting into
+smaller stages and replace mutable protocol lookup tables with fixed
+lookups that retain the legacy constants and mappings. Offline Linux
+normal and race tests and vet passed for the affected packages. Windows
+amd64 build, test cross-compilation, and vet passed. No native Windows
+tests, container qualification, or live AD operations ran.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

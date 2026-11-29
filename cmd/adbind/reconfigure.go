@@ -151,237 +151,332 @@ func applyReloadHostPlan(ctx context.Context, owner *hostconfig.Manager, plan []
 }
 
 func generationFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool)) reconfigure.Prepare {
-	return func(ctx context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
-		generationOptions := options
-		ldapConfig := template
-		ldapConfig.Dialer = nil
-		ldapConfig.ProxySearch = cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled() || cfg.QueryDirectoryReadsEnabled()
-		ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN, ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = "", "", "", "", ""
-		ldapConfig.JoinIdentity = nil
-		ldapConfig.Server, ldapConfig.BindDN, ldapConfig.BindPassword = cfg.LDAP.Server, cfg.LDAP.BindDN, cfg.LDAP.BindPassword
-		ldapConfig.BaseDN, ldapConfig.HomeDirBasePath, ldapConfig.PageSize = cfg.LDAP.BaseDN, cfg.LDAP.HomeDirBase, cfg.LDAP.PageSize
-		ldapConfig.UseTLS, ldapConfig.TLSCAFile, ldapConfig.Isolated = cfg.LDAP.UseTLS, cfg.LDAP.TLSCAFile, true
-		ldapConfig.Trust, ldapConfig.Protection, ldapConfig.TLSRevocation = cfg.LDAPTrust(), cfg.LDAP.Protection, cfg.LDAP.TLSRevocation
-		ldapConfig.Domain, ldapConfig.DNSDomain = cfg.Domain.Name, cfg.Domain.DNSDomain
-		if cfg.Kerberos != nil {
-			ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN = cfg.Kerberos.Keytab, cfg.Kerberos.Principal, cfg.Kerberos.ServiceSPN
-			ldapConfig.JoinIdentity = cfg.Kerberos.JoinIdentity
-			ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = cfg.Kerberos.KDCOverride, cfg.Kerberos.KrbtgtKDCOverride
+	setup := reloadGeneration{
+		template: template, options: options, infrastructure: infrastructure, owner: owner,
+		logDuration: logDuration, logStats: logStats, statsInterval: statsInterval,
+		proxyState: proxyState, hostReady: hostReady,
+	}
+	return setup.prepare
+}
+
+type reloadGeneration struct {
+	template              ldapclient.Config
+	options               domain.BootstrapOptions
+	infrastructure        *domain.Infrastructure
+	owner                 *hostconfig.Manager
+	logDuration, logStats bool
+	statsInterval         time.Duration
+	proxyState            string
+	hostReady             func() (bool, bool)
+}
+
+func (g reloadGeneration) ldapConfig(cfg *config.Config) ldapclient.Config {
+	ldapConfig := g.template
+	ldapConfig.Dialer = nil
+	ldapConfig.ProxySearch = cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled() || cfg.QueryDirectoryReadsEnabled()
+	ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN, ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = "", "", "", "", ""
+	ldapConfig.JoinIdentity = nil
+	ldapConfig.Server, ldapConfig.BindDN, ldapConfig.BindPassword = cfg.LDAP.Server, cfg.LDAP.BindDN, cfg.LDAP.BindPassword
+	ldapConfig.BaseDN, ldapConfig.HomeDirBasePath, ldapConfig.PageSize = cfg.LDAP.BaseDN, cfg.LDAP.HomeDirBase, cfg.LDAP.PageSize
+	ldapConfig.UseTLS, ldapConfig.TLSCAFile, ldapConfig.Isolated = cfg.LDAP.UseTLS, cfg.LDAP.TLSCAFile, true
+	ldapConfig.Trust, ldapConfig.Protection, ldapConfig.TLSRevocation = cfg.LDAPTrust(), cfg.LDAP.Protection, cfg.LDAP.TLSRevocation
+	ldapConfig.Domain, ldapConfig.DNSDomain = cfg.Domain.Name, cfg.Domain.DNSDomain
+	if cfg.Kerberos != nil {
+		ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN = cfg.Kerberos.Keytab, cfg.Kerberos.Principal, cfg.Kerberos.ServiceSPN
+		ldapConfig.JoinIdentity = cfg.Kerberos.JoinIdentity
+		ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = cfg.Kerberos.KDCOverride, cfg.Kerberos.KrbtgtKDCOverride
+	}
+	return ldapConfig
+}
+
+func (g reloadGeneration) prepareLDAP(cfg *config.Config) (ldapclient.Config, domain.BootstrapOptions, bool, error) {
+	generationOptions := g.options
+	ldapConfig := g.ldapConfig(cfg)
+	separateProxy := false
+	if g.proxyState != "" && (cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled()) {
+		proxyConfig, err := linuxProxyMachineConfig(cfg, ldapConfig)
+		if err != nil {
+			return ldapclient.Config{}, domain.BootstrapOptions{}, false, err
 		}
-		separateProxy := false
-		if proxyState != "" && (cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled()) {
-			proxyConfig, err := linuxProxyMachineConfig(cfg, ldapConfig)
-			if err != nil {
-				return reconfigure.Candidate{}, err
-			}
-			identityReads := cfg.WinbindEnabled() || cfg.ReadOnlyQueriesEnabled()
-			separateProxy = identityReads && proxyConfig.Protection == "gss_seal"
-			if !identityReads {
-				ldapConfig = proxyConfig
-				generationOptions.ProxyMachine = true
-			}
+		identityReads := cfg.WinbindEnabled() || cfg.ReadOnlyQueriesEnabled()
+		separateProxy = identityReads && proxyConfig.Protection == "gss_seal"
+		if !identityReads {
+			ldapConfig = proxyConfig
+			generationOptions.ProxyMachine = true
 		}
-		router := dcrouter.GetDomainRouter(cfg.Domain.DNSDomain)
-		var selected dcrouter.DC
-		if ldapConfig.Server == "" {
-			if dc, found := router.GetDCWithRole(dcrouter.DCRoleLDAP); found && len(dc.IPs) > 0 {
-				ldapConfig.Server = "ldap://" + net.JoinHostPort(strings.TrimSuffix(dc.FQDN, "."), "389")
-				ldapConfig.Dialer = domain.LDAPDialer(dc)
-				selected = dc
-			}
-		} else {
-			host := ldaputil.ExtractHostFromURL(ldapConfig.Server)
-			for _, dc := range router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
-				if len(dc.IPs) > 0 && strings.EqualFold(strings.TrimSuffix(dc.FQDN, "."), strings.TrimSuffix(host, ".")) {
-					ldapConfig.Dialer = domain.LDAPDialer(dc)
-					selected = dc
-					break
+	}
+	return ldapConfig, generationOptions, separateProxy, nil
+}
+
+func routeReloadLDAP(ctx context.Context, ldapConfig *ldapclient.Config, router *dcrouter.Router, dnsDomain string) (dcrouter.DC, error) {
+	if ldapConfig.Server == "" {
+		if dc, found := router.GetDCWithRole(dcrouter.DCRoleLDAP); found && len(dc.IPs) > 0 {
+			ldapConfig.Server = "ldap://" + net.JoinHostPort(strings.TrimSuffix(dc.FQDN, "."), "389")
+			ldapConfig.Dialer = domain.LDAPDialer(dc)
+			return dc, nil
+		}
+		ldapConfig.Server = "ldap://" + net.JoinHostPort(dnsDomain, "389")
+	} else {
+		if dc, found := findReloadLDAPController(router, ldaputil.ExtractHostFromURL(ldapConfig.Server)); found {
+			ldapConfig.Dialer = domain.LDAPDialer(dc)
+			return dc, nil
+		}
+	}
+	controller, err := resolveReloadLDAPController(ctx, ldaputil.ExtractHostFromURL(ldapConfig.Server))
+	if err != nil {
+		return dcrouter.DC{}, err
+	}
+	ldapConfig.Dialer = domain.LDAPDialer(controller)
+	return controller, nil
+}
+
+func findReloadLDAPController(router *dcrouter.Router, host string) (dcrouter.DC, bool) {
+	host = strings.TrimSuffix(host, ".")
+	for _, dc := range router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
+		if len(dc.IPs) > 0 && strings.EqualFold(strings.TrimSuffix(dc.FQDN, "."), host) {
+			return dc, true
+		}
+	}
+	return dcrouter.DC{}, false
+}
+
+func prepareReloadMachine(cfg *config.Config, ldapConfig *ldapclient.Config, generationOptions *domain.BootstrapOptions) (func() error, error) {
+	closeMachine := func() error { return nil }
+	if !ldapConfig.AllowAnonymousRootBind {
+		service, err := krb5.NewMachineService(ldapConfig.CredentialBackend, krb5.Config{
+			Keytab: ldapConfig.KerberosKeytab, Principal: ldapConfig.KerberosPrincipal,
+			ServiceSPN: ldapConfig.KerberosServiceSPN, DNSDomain: ldapConfig.DNSDomain, Domain: ldapConfig.Domain,
+			DebugKrb5: ldapConfig.DebugKrb5, DebugKrb5Cache: ldapConfig.DebugKrb5Cache,
+			DebugGSSAPI: ldapConfig.DebugGSSAPI, DebugGSSAPISPNCandidates: ldapConfig.DebugGSSAPISPNCandidates,
+		}, ldapConfig.KerberosKDCOverride)
+		if err != nil {
+			return nil, fmt.Errorf("prepare reload machine credentials: %w", err)
+		}
+		ldapConfig.MachineService, generationOptions.MachineService = service, service
+		closeMachine = func() error {
+			cleanup, cancel := context.WithTimeout(context.Background(), cfg.ServiceLimits.WithDefaults().ShutdownTimeout)
+			defer cancel()
+			return service.Shutdown(cleanup)
+		}
+	}
+	return closeMachine, nil
+}
+
+func (g reloadGeneration) prepare(ctx context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
+	ldapConfig, generationOptions, separateProxy, err := g.prepareLDAP(cfg)
+	if err != nil {
+		return reconfigure.Candidate{}, err
+	}
+	router := dcrouter.GetDomainRouter(cfg.Domain.DNSDomain)
+	selected, err := routeReloadLDAP(ctx, &ldapConfig, router, cfg.Domain.DNSDomain)
+	if err != nil {
+		return reconfigure.Candidate{}, err
+	}
+	closeMachine, err := prepareReloadMachine(cfg, &ldapConfig, &generationOptions)
+	if err != nil {
+		return reconfigure.Candidate{}, err
+	}
+	client, err := ldapclient.NewADClientContext(ctx, ldapConfig)
+	if err != nil {
+		return reconfigure.Candidate{}, errors.Join(err, closeMachine())
+	}
+	closeClient := reconfigure.Candidate{Close: func() error { client.Close(); return closeMachine() }}
+	if _, withContextSearchErr := client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext"}, nil)); withContextSearchErr != nil {
+		return closeClient, fmt.Errorf("probe reload LDAP root DSE: %w", withContextSearchErr)
+	}
+	generationOptions.ExternalInfrastructure = true
+	forwardDNS, forwardKRB, err := g.prepareForwarders(cfg)
+	if err != nil {
+		return closeClient, err
+	}
+	var currentDomain *domain.Domain
+	if g.proxyState != "" {
+		currentDomain, err = domain.StartProtectedGeneration(ctx, cfg, generationOptions, client, selected)
+	} else {
+		currentDomain, err = domain.StartGenerationFromApp(ctx, cfg, generationOptions, client)
+	}
+	if err != nil {
+		return closeClient, fmt.Errorf("start reload domain generation: %w", err)
+	}
+	handler, queries, err := g.prepareHandlers(cfg, currentDomain)
+	if err != nil {
+		return closeClient, err
+	}
+	candidate := reconfigure.Candidate{
+		Handler: handler, Queries: queries,
+		ForwardDNS: forwardDNS,
+		ForwardKRB: forwardKRB,
+		Close:      g.closeDomain(client, currentDomain, handler),
+	}
+	setup := reloadProxySetup{
+		config: cfg, ldap: ldapConfig, options: generationOptions,
+		controller: selected, state: g.proxyState, separate: separateProxy,
+	}
+	if err := g.wireCandidate(ctx, &candidate, setup, currentDomain, client, router, handler); err != nil {
+		return closeClient, err
+	}
+	candidate.Commit = g.commit(cfg, handler)
+	closeGeneration := candidate.Close
+	candidate.Close = func() error { return errors.Join(closeGeneration(), closeMachine()) }
+	return candidate, nil
+}
+
+func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Context, []byte) ([]byte, error), func(context.Context, []byte, string) ([]byte, string, string, error), error) {
+	privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, BootstrapFallbackDNS: g.options.DNSBootstrapFallback, PrimaryDomain: cfg.Domain.DNSDomain, DebugCache: g.template.DebugDNSCache, DebugLookups: g.template.DebugDNSLookups, DebugManager: g.options.DebugDNSMgr})
+	routes := make(map[string][]string)
+	for _, name := range dcrouter.GetKnownDomains() {
+		if err := configureReloadDNSSite(privateDNS, name); err != nil {
+			return nil, nil, err
+		}
+		var candidates []string
+		for _, dc := range dcrouter.GetDomainRouter(name).GetAllDCsWithRole(dcrouter.DCRoleKRB) {
+			for _, address := range dc.IPs {
+				if len(candidates) < 64 {
+					candidates = append(candidates, net.JoinHostPort(address.String(), "88"))
 				}
 			}
 		}
-		if ldapConfig.Dialer == nil {
-			if ldapConfig.Server == "" {
-				ldapConfig.Server = "ldap://" + net.JoinHostPort(cfg.Domain.DNSDomain, "389")
-			}
-			controller, err := resolveReloadLDAPController(ctx, ldaputil.ExtractHostFromURL(ldapConfig.Server))
-			if err != nil {
-				return reconfigure.Candidate{}, err
-			}
-			ldapConfig.Dialer = domain.LDAPDialer(controller)
-			selected = controller
+		if len(candidates) > 0 {
+			routes[strings.ToUpper(name)] = candidates
 		}
-		closeMachine := func() error { return nil }
-		if !ldapConfig.AllowAnonymousRootBind {
-			service, err := krb5.NewMachineService(ldapConfig.CredentialBackend, krb5.Config{
-				Keytab: ldapConfig.KerberosKeytab, Principal: ldapConfig.KerberosPrincipal,
-				ServiceSPN: ldapConfig.KerberosServiceSPN, DNSDomain: ldapConfig.DNSDomain, Domain: ldapConfig.Domain,
-				DebugKrb5: ldapConfig.DebugKrb5, DebugKrb5Cache: ldapConfig.DebugKrb5Cache,
-				DebugGSSAPI: ldapConfig.DebugGSSAPI, DebugGSSAPISPNCandidates: ldapConfig.DebugGSSAPISPNCandidates,
-			}, ldapConfig.KerberosKDCOverride)
-			if err != nil {
-				return reconfigure.Candidate{}, fmt.Errorf("prepare reload machine credentials: %w", err)
-			}
-			ldapConfig.MachineService, generationOptions.MachineService = service, service
-			closeMachine = func() error {
-				cleanup, cancel := context.WithTimeout(context.Background(), cfg.ServiceLimits.WithDefaults().ShutdownTimeout)
-				defer cancel()
-				return service.Shutdown(cleanup)
-			}
+	}
+	forwardKRB, err := krb5.SnapshotForwarder(routes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("prepare reload Kerberos forwarder: %w", err)
+	}
+	forwardDNS := func(ctx context.Context, packet []byte) ([]byte, error) {
+		return dns.QueryWithResolver(ctx, privateDNS, packet)
+	}
+	return forwardDNS, forwardKRB, nil
+}
+
+func configureReloadDNSSite(resolver dns.Resolver, name string) error {
+	site := dcrouter.GetDomainSite(name)
+	if site == "" {
+		return nil
+	}
+	servers := dcrouter.GetSiteDNSServers(name)
+	if len(servers) == 0 {
+		return nil
+	}
+	resolver.GetServerTierManager().SetSiteServers(name, site, servers)
+	if err := resolver.GetServerTierManager().SetSitePreference(name, site); err != nil {
+		return fmt.Errorf("set reload DNS site preference: %w", err)
+	}
+	return nil
+}
+
+func (g reloadGeneration) prepareHandlers(cfg *config.Config, currentDomain *domain.Domain) (*handlers.Handler, *identityquery.Service, error) {
+	var handler *handlers.Handler
+	var err error
+	if g.proxyState == "" || cfg.WinbindEnabled() {
+		handler, err = handlers.NewDomainHandler(currentDomain, currentDomain, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
+	}
+	if err != nil {
+		if currentDomain != nil {
+			err = errors.Join(err, currentDomain.Close())
 		}
-		client, err := ldapclient.NewADClientContext(ctx, ldapConfig)
-		if err != nil {
-			return reconfigure.Candidate{}, errors.Join(err, closeMachine())
-		}
-		closeClient := reconfigure.Candidate{Close: func() error { client.Close(); return closeMachine() }}
-		if _, withContextSearchErr := client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext"}, nil)); withContextSearchErr != nil {
-			return closeClient, fmt.Errorf("probe reload LDAP root DSE: %w", withContextSearchErr)
-		}
-		generationOptions.ExternalInfrastructure = true
-		privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, BootstrapFallbackDNS: options.DNSBootstrapFallback, PrimaryDomain: cfg.Domain.DNSDomain, DebugCache: template.DebugDNSCache, DebugLookups: template.DebugDNSLookups, DebugManager: options.DebugDNSMgr})
-		routes := make(map[string][]string)
-		for _, name := range dcrouter.GetKnownDomains() {
-			if site := dcrouter.GetDomainSite(name); site != "" {
-				if servers := dcrouter.GetSiteDNSServers(name); len(servers) > 0 {
-					privateDNS.GetServerTierManager().SetSiteServers(name, site, servers)
-					if getServerTierManagerSetSitePreferenceErr := privateDNS.GetServerTierManager().SetSitePreference(name, site); getServerTierManagerSetSitePreferenceErr != nil {
-						return closeClient, fmt.Errorf("set reload DNS site preference: %w", getServerTierManagerSetSitePreferenceErr)
-					}
-				}
-			}
-			var candidates []string
-			for _, dc := range dcrouter.GetDomainRouter(name).GetAllDCsWithRole(dcrouter.DCRoleKRB) {
-				for _, address := range dc.IPs {
-					if len(candidates) < 64 {
-						candidates = append(candidates, net.JoinHostPort(address.String(), "88"))
-					}
-				}
-			}
-			if len(candidates) > 0 {
-				routes[strings.ToUpper(name)] = candidates
-			}
-		}
-		forwardKRB, err := krb5.SnapshotForwarder(routes)
-		if err != nil {
-			return closeClient, fmt.Errorf("prepare reload Kerberos forwarder: %w", err)
-		}
-		var currentDomain *domain.Domain
-		if proxyState != "" {
-			currentDomain, err = domain.StartProtectedGeneration(ctx, cfg, generationOptions, client, selected)
-		} else {
-			currentDomain, err = domain.StartGenerationFromApp(ctx, cfg, generationOptions, client)
-		}
-		if err != nil {
-			return closeClient, fmt.Errorf("start reload domain generation: %w", err)
-		}
-		var handler *handlers.Handler
-		if proxyState == "" || cfg.WinbindEnabled() {
-			handler, err = handlers.NewDomainHandler(currentDomain, currentDomain, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
-		}
+		return nil, nil, fmt.Errorf("prepare reload domain handler: %w", err)
+	}
+	if handler != nil {
+		handler.SetLogCallDuration(g.logDuration)
+	}
+	var queries *identityquery.Service
+	if cfg.ReadOnlyQueriesEnabled() {
+		queries, err = handlers.NewDomainIdentityQueries(currentDomain, cfg)
 		if err != nil {
 			if currentDomain != nil {
 				err = errors.Join(err, currentDomain.Close())
 			}
-			return closeClient, fmt.Errorf("prepare reload domain handler: %w", err)
+			return nil, nil, err
+		}
+	}
+	return handler, queries, nil
+}
+
+func (g reloadGeneration) closeDomain(client *ldapclient.ADClient, currentDomain *domain.Domain, handler *handlers.Handler) func() error {
+	return func() error {
+		if handler != nil {
+			handler.SetLogCallStats(false, g.statsInterval)
+		}
+		defer client.Close()
+		if currentDomain != nil {
+			if closeErr := currentDomain.Close(); closeErr != nil {
+				return fmt.Errorf("close reload domain generation: %w", closeErr)
+			}
+		}
+		return nil
+	}
+}
+
+func (g reloadGeneration) wireCandidate(ctx context.Context, candidate *reconfigure.Candidate, setup reloadProxySetup, currentDomain *domain.Domain, client *ldapclient.ADClient, router *dcrouter.Router, handler *handlers.Handler) error {
+	switch {
+	case setup.state == "":
+		candidate.Ready = func() bool { return reloadDomainReady(currentDomain) }
+		return nil
+	case currentDomain != nil:
+		wired, err := setup.wire(ctx, currentDomain)
+		if err != nil {
+			return err
+		}
+		wired.Handler, wired.Queries = candidate.Handler, candidate.Queries
+		*candidate = wired
+	default:
+		candidate.Retire = func() {}
+		candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
+			status := dcrouter.HealthHealthy
+			if client.LDAPConn() == nil || client.LDAPConn().IsClosing() {
+				status = dcrouter.HealthUnavailable
+			}
+			return []dcrouter.HealthSnapshot{
+				router.RouteHealth(dcrouter.DCRoleDNS), router.RouteHealth(dcrouter.DCRoleKRB),
+				{Role: dcrouter.DCRoleLDAP, Status: status},
+			}, nil
+		}
+	}
+	closeGeneration := candidate.Close
+	candidate.Close = func() error {
+		if handler != nil {
+			handler.SetLogCallStats(false, g.statsInterval)
+		}
+		err := closeGeneration()
+		client.Close()
+		return err
+	}
+	if !setup.config.WinbindEnabled() {
+		candidate.Handler = nil
+	}
+	if candidate.Ready == nil {
+		candidate.Ready = func() bool {
+			return client.LDAPConn() != nil && !client.LDAPConn().IsClosing()
+		}
+	}
+	return nil
+}
+
+func (g reloadGeneration) commit(cfg *config.Config, handler *handlers.Handler) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("commit reload generation: %w", err)
+		}
+		var plan []hostconfig.Change
+		var err error
+		if g.hostReady != nil {
+			dnsReady, kerberosReady := g.hostReady()
+			plan, err = renderHostPlanWithReadiness(g.owner, cfg, dnsReady, kerberosReady)
+		} else {
+			plan, err = renderHostPlan(g.owner, cfg, g.infrastructure)
+		}
+		if err != nil {
+			return err
+		}
+		if err := applyReloadHostPlan(ctx, g.owner, plan, cfg.HostIntegration.SSH); err != nil {
+			return err
 		}
 		if handler != nil {
-			handler.SetLogCallDuration(logDuration)
+			handler.SetLogCallStats(g.logStats, g.statsInterval)
 		}
-		var queries *identityquery.Service
-		if cfg.ReadOnlyQueriesEnabled() {
-			queries, err = handlers.NewDomainIdentityQueries(currentDomain, cfg)
-			if err != nil {
-				if currentDomain != nil {
-					err = errors.Join(err, currentDomain.Close())
-				}
-				return closeClient, err
-			}
-		}
-		candidate := reconfigure.Candidate{Handler: handler, Queries: queries, ForwardDNS: func(ctx context.Context, packet []byte) ([]byte, error) {
-			return dns.QueryWithResolver(ctx, privateDNS, packet)
-		}, ForwardKRB: forwardKRB, Close: func() error {
-			if handler != nil {
-				handler.SetLogCallStats(false, statsInterval)
-			}
-			defer client.Close()
-			if currentDomain != nil {
-				if closeErr := currentDomain.Close(); closeErr != nil {
-					return fmt.Errorf("close reload domain generation: %w", closeErr)
-				}
-			}
-			return nil
-		}}
-		switch {
-		case proxyState == "":
-			candidate.Ready = func() bool { return reloadDomainReady(currentDomain) }
-		case currentDomain != nil:
-			setup := reloadProxySetup{
-				config: cfg, ldap: ldapConfig, options: generationOptions,
-				controller: selected, state: proxyState, separate: separateProxy,
-			}
-			candidate, err = setup.wire(ctx, currentDomain)
-			if err != nil {
-				return closeClient, err
-			}
-			candidate.Handler = handler
-			candidate.Queries = queries
-		default:
-			candidate.Retire = func() {}
-			candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
-				status := dcrouter.HealthHealthy
-				if client.LDAPConn() == nil || client.LDAPConn().IsClosing() {
-					status = dcrouter.HealthUnavailable
-				}
-				return []dcrouter.HealthSnapshot{
-					router.RouteHealth(dcrouter.DCRoleDNS), router.RouteHealth(dcrouter.DCRoleKRB),
-					{Role: dcrouter.DCRoleLDAP, Status: status},
-				}, nil
-			}
-		}
-		if proxyState != "" {
-			closeGeneration := candidate.Close
-			candidate.Close = func() error {
-				if handler != nil {
-					handler.SetLogCallStats(false, statsInterval)
-				}
-				err := closeGeneration()
-				client.Close()
-				return err
-			}
-			if !cfg.WinbindEnabled() {
-				candidate.Handler = nil
-			}
-			if candidate.Ready == nil {
-				candidate.Ready = func() bool {
-					return client.LDAPConn() != nil && !client.LDAPConn().IsClosing()
-				}
-			}
-		}
-		candidate.Commit = func(ctx context.Context) error {
-			if err := ctx.Err(); err != nil {
-				return fmt.Errorf("commit reload generation: %w", err)
-			}
-			var plan []hostconfig.Change
-			var err error
-			if hostReady != nil {
-				dnsReady, kerberosReady := hostReady()
-				plan, err = renderHostPlanWithReadiness(owner, cfg, dnsReady, kerberosReady)
-			} else {
-				plan, err = renderHostPlan(owner, cfg, infrastructure)
-			}
-			if err != nil {
-				return err
-			}
-			if err := applyReloadHostPlan(ctx, owner, plan, cfg.HostIntegration.SSH); err != nil {
-				return err
-			}
-			if handler != nil {
-				handler.SetLogCallStats(logStats, statsInterval)
-			}
-			return nil
-		}
-		closeGeneration := candidate.Close
-		candidate.Close = func() error { return errors.Join(closeGeneration(), closeMachine()) }
-		return candidate, nil
+		return nil
 	}
 }
 
