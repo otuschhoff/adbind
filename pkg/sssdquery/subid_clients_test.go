@@ -349,28 +349,33 @@ func TestStockSSSDSubIDMatrix(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
-			args := []string{
-				"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
+			proc := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none", "--read-only")
+			proc.Args = append(proc.Args,
 				"--tmpfs", "/var/lib/sss:exec,mode=0755",
-				"--env", "TMPDIR=/work", "--env", "ADBIND_SSSD_SUBID_CONTAINER=" + tuple.ID,
-				"--env", "ADBIND_SSSD_SUBID_RACE=" + raceEnv,
+				"--env", "TMPDIR=/work", "--env", "ADBIND_SSSD_SUBID_CONTAINER="+tuple.ID,
+				"--env", "ADBIND_SSSD_SUBID_RACE="+raceEnv,
 				"--env", "GORACE=halt_on_error=1",
-				"--env", "SSS_NSS_USE_MEMCACHE=NO",
-				"--mount", "type=bind,src=" + binary + ",dst=/candidate,readonly",
-				"--mount", "type=bind,src=" + path + ",dst=/inventory.json,readonly",
-				"--mount", "type=bind,src=" + frozen + ",dst=/frozen.json,readonly",
-				"--mount", "type=bind,src=" + result + ",dst=/work",
-				"--mount", "type=bind,src=" + nsswitch + ",dst=/etc/nsswitch.conf,readonly",
-				"--mount", "type=bind,src=" + filepath.Join(result, "subuid") + ",dst=/etc/subuid,readonly",
-				"--mount", "type=bind,src=" + filepath.Join(result, "subgid") + ",dst=/etc/subgid,readonly",
-				"--mount", "type=bind,src=" + tuple.HeadersDirectory + ",dst=/headers,readonly",
+				"--env", "SSS_NSS_USE_MEMCACHE=NO")
+			for _, bind := range []struct {
+				source, target string
+				writable       bool
+			}{
+				{source: binary, target: "/candidate"},
+				{source: path, target: "/inventory.json"},
+				{source: frozen, target: "/frozen.json"},
+				{source: result, target: "/work", writable: true},
+				{source: nsswitch, target: "/etc/nsswitch.conf"},
+				{source: filepath.Join(result, "subuid"), target: "/etc/subuid"},
+				{source: filepath.Join(result, "subgid"), target: "/etc/subgid"},
+				{source: tuple.HeadersDirectory, target: "/headers"},
+			} {
+				proc.Args = append(proc.Args, "--mount", qualificationBindArgument(t, bind.source, bind.target, bind.writable))
 			}
 			for _, name := range []string{"plugin", "library"} {
 				actual := tuple.Binaries[name]
-				args = append(args, "--mount", "type=bind,src="+actual.HostPath+",dst="+actual.Path+",readonly")
+				proc.Args = append(proc.Args, "--mount", qualificationBindArgument(t, actual.HostPath, actual.Path, false))
 			}
-			args = append(args, tuple.ImageID, "/candidate", "-test.run", "^TestStockSSSDSubIDContainer$", "-test.v", "-test.timeout=80s")
-			proc := exec.CommandContext(ctx, "sudo", args...)
+			proc.Args = append(proc.Args, "--", tuple.ImageID, "/candidate", "-test.run", "^TestStockSSSDSubIDContainer$", "-test.v", "-test.timeout=80s")
 			output, err := proc.CombinedOutput()
 			t.Logf("signed native subid profile=%s image=%s responder-race=%t\n%s", tuple.ID, tuple.ImageID, race, output)
 			logFile := filepath.Join(result, "qualification.log")

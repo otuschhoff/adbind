@@ -108,18 +108,27 @@ func TestStockSSSDQueryMatrix(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
-			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none",
+			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none")
+			command.Args = append(command.Args,
 				"--env", "ADBIND_SSSD_QUERY_CONTAINER="+profile.ID(),
-				"--env", "SSS_NSS_USE_MEMCACHE=NO",
-				"--mount", "type=bind,src="+binary+",dst=/candidate,readonly",
-				"--mount", "type=bind,src="+filepath.Dir(probe.HostPath)+",dst=/lq03,readonly",
-				"--mount", "type=bind,src="+tuple.HeadersDirectory+",dst=/headers,readonly",
-				"--mount", "type=bind,src="+path+",dst=/inventory.json,readonly",
-				"--mount", "type=bind,src="+frozen+",dst=/frozen.json,readonly",
-				"--mount", "type=bind,src="+source+",dst=/sss-client.c,readonly",
-				"--mount", "type=bind,src="+enumSource+",dst=/enum-client.c,readonly",
-				"--mount", "type=bind,src="+netgroupSource+",dst=/netgroup-client.c,readonly",
-				"--mount", "type=bind,src="+databaseSource+",dst=/database-client.c,readonly",
+				"--env", "SSS_NSS_USE_MEMCACHE=NO")
+			for _, bind := range []struct{ source, target string }{
+				{source: binary, target: "/candidate"},
+				{source: filepath.Dir(probe.HostPath), target: "/lq03"},
+				{source: tuple.HeadersDirectory, target: "/headers"},
+				{source: path, target: "/inventory.json"},
+				{source: frozen, target: "/frozen.json"},
+				{source: source, target: "/sss-client.c"},
+				{source: enumSource, target: "/enum-client.c"},
+				{source: netgroupSource, target: "/netgroup-client.c"},
+				{source: databaseSource, target: "/database-client.c"},
+			} {
+				if !filepath.IsAbs(bind.source) || strings.ContainsAny(bind.source, ",\"\r\n\x00") {
+					t.Fatalf("invalid Docker bind source: %q", bind.source)
+				}
+				command.Args = append(command.Args, "--mount", "type=bind,src="+bind.source+",dst="+bind.target+",readonly")
+			}
+			command.Args = append(command.Args, "--",
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockSSSD(Query|Netgroup|Database)Container$", "-test.v", "-test.timeout=80s")
 			output, err := command.CombinedOutput()
 			t.Logf("immutable profile=%s image=%s\n%s", profile.ID(), tuple.ImageID, output)

@@ -286,20 +286,26 @@ func TestStockSSSDSudoMatrix(t *testing.T) {
 			if matches != 1 {
 				t.Fatal("original stock image missing, duplicated or mutable")
 			}
-			args := []string{
-				"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
-				"--tmpfs", "/work:exec,mode=1777", "--tmpfs", "/var/lib/sss:mode=0755",
-				"--env", "TMPDIR=/work", "--env", "ADBIND_SSSD_SUDO_CONTAINER=" + client.Profile,
-				"--mount", "type=bind,src=" + binaryPath + ",dst=/candidate,readonly",
-				"--mount", "type=bind,src=" + oracle + ",dst=/oracle.c,readonly",
-				"--mount", "type=bind,src=" + receiptPath + ",dst=/sudo-receipt.json,readonly",
-				"--mount", "type=bind,src=" + filepath.Join(root, client.Profile, "sss_sudo.h") + ",dst=/sss_sudo.h,readonly",
-				"--mount", "type=bind,src=" + filepath.Join(root, client.Profile, "root") + ",dst=/restored,readonly",
-				client.ImageID, "/candidate", "-test.run", "^TestStockSSSDSudoContainer$", "-test.v", "-test.timeout=120s",
-			}
 			ctx, cancel := context.WithTimeout(t.Context(), 130*time.Second)
 			defer cancel()
-			output, err := exec.CommandContext(ctx, "sudo", args...).CombinedOutput()
+			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none", "--read-only")
+			command.Args = append(command.Args,
+				"--tmpfs", "/work:exec,mode=1777", "--tmpfs", "/var/lib/sss:mode=0755",
+				"--env", "TMPDIR=/work", "--env", "ADBIND_SSSD_SUDO_CONTAINER="+client.Profile)
+			for _, bind := range []struct{ source, target string }{
+				{source: binaryPath, target: "/candidate"},
+				{source: oracle, target: "/oracle.c"},
+				{source: receiptPath, target: "/sudo-receipt.json"},
+				{source: filepath.Join(root, client.Profile, "sss_sudo.h"), target: "/sss_sudo.h"},
+				{source: filepath.Join(root, client.Profile, "root"), target: "/restored"},
+			} {
+				if !filepath.IsAbs(bind.source) || strings.ContainsAny(bind.source, ",\"\r\n\x00") {
+					t.Fatalf("invalid Docker bind source: %q", bind.source)
+				}
+				command.Args = append(command.Args, "--mount", "type=bind,src="+bind.source+",dst="+bind.target+",readonly")
+			}
+			command.Args = append(command.Args, "--", client.ImageID, "/candidate", "-test.run", "^TestStockSSSDSudoContainer$", "-test.v", "-test.timeout=120s")
+			output, err := command.CombinedOutput()
 			t.Logf("profile=%s image=%s original-ELF=%d\n%s", client.Profile, client.ImageID, client.ELFClass, output)
 			if err != nil {
 				t.Fatalf("genuine sudo client qualification failed: %v", err)

@@ -357,22 +357,35 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(busDir) })
 			ifpStartBus(t, busDir)
-			args := []string{
-				"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
-				"--env", "ADBIND_SSSD_IFP_CONTAINER=" + client.Profile,
-				"--env", "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/work/b",
-				"--env", "TMPDIR=/work",
-				"--env", "LD_LIBRARY_PATH=/restored/usr/lib/" + ifpArchitecture(client.Profile) + "-linux-gnu:/restored/usr/lib64:/restored/usr/lib",
-				"--mount", "type=bind,src=" + binary + ",dst=/candidate,readonly",
-				"--mount", "type=bind,src=" + inventoryPath + ",dst=/ifp-inventory.json,readonly",
-				"--mount", "type=bind,src=" + filepath.Join(root, client.Profile, "root") + ",dst=/restored,readonly",
-				"--mount", "type=bind,src=" + filepath.Join(root, client.Profile, "work") + ",dst=/clients,readonly",
-				"--mount", "type=bind,src=" + busDir + ",dst=/work",
-				client.ImageID, "/candidate", "-test.run", "^TestStockInfoPipeContainer$", "-test.v", "-test.timeout=150s",
-			}
 			ctx, cancel := context.WithTimeout(t.Context(), 160*time.Second)
 			defer cancel()
-			output, err := exec.CommandContext(ctx, "sudo", args...).CombinedOutput()
+			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none", "--read-only")
+			command.Args = append(command.Args,
+				"--env", "ADBIND_SSSD_IFP_CONTAINER="+client.Profile,
+				"--env", "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/work/b",
+				"--env", "TMPDIR=/work",
+				"--env", "LD_LIBRARY_PATH=/restored/usr/lib/"+ifpArchitecture(client.Profile)+"-linux-gnu:/restored/usr/lib64:/restored/usr/lib")
+			for _, bind := range []struct {
+				source, target string
+				writable       bool
+			}{
+				{source: binary, target: "/candidate"},
+				{source: inventoryPath, target: "/ifp-inventory.json"},
+				{source: filepath.Join(root, client.Profile, "root"), target: "/restored"},
+				{source: filepath.Join(root, client.Profile, "work"), target: "/clients"},
+				{source: busDir, target: "/work", writable: true},
+			} {
+				if !filepath.IsAbs(bind.source) || strings.ContainsAny(bind.source, ",\"\r\n\x00") {
+					t.Fatalf("invalid Docker bind source: %q", bind.source)
+				}
+				mount := "type=bind,src=" + bind.source + ",dst=" + bind.target
+				if !bind.writable {
+					mount += ",readonly"
+				}
+				command.Args = append(command.Args, "--mount", mount)
+			}
+			command.Args = append(command.Args, "--", client.ImageID, "/candidate", "-test.run", "^TestStockInfoPipeContainer$", "-test.v", "-test.timeout=150s")
+			output, err := command.CombinedOutput()
 			t.Logf("profile=%s image=%s original-ELF=%d\n%s", client.Profile, client.ImageID, client.ELFClass, output)
 			logName := "qualification.log"
 			if results.Race {

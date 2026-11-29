@@ -60,85 +60,18 @@ func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorizati
 	if auth == nil || auth.credentials != user.credential.store {
 		return nil, denied(52, "cached authentication policy changed")
 	}
-	if !auth.credentials.passwordAvailable(user.credential.match.token, b.credentialGeneration()) {
-		return nil, errCredentialRebind
-	}
-	release, admitted := auth.admit(user.caller)
-	if !admitted {
-		return nil, denied(51, "authentication upgrade admission limit exceeded")
-	}
-	accountRelease, admitted := auth.account(user.identity)
-	if !admitted {
-		release()
-		return nil, denied(51, "authentication upgrade account limit exceeded")
-	}
-	finish := func() { accountRelease(); release() }
-	limit := auth.policy.MaxDCs
-	if auth.policy.Mode == "single_dc" {
-		limit = 1
-	}
-	credit := int64(limit*(MaxFrame+65536) + 65536)
-	if work != nil {
-		if !work.Acquire(userSessionCredit) {
-			finish()
-			return nil, denied(51, "authentication upgrade session limit exceeded")
-		}
-		if !work.Acquire(credit) {
-			work.Release(userSessionCredit)
-			finish()
-			return nil, denied(51, "authentication upgrade worker or byte limit exceeded")
-		}
+	reservation, err := b.reserveCredentialRead(user, auth, work)
+	if err != nil {
+		return nil, err
 	}
 	ctx, cancel := context.WithDeadline(ctx, user.credential.match.absolute)
 	defer cancel()
-	candidates, excluded, err := b.bindCandidates(ctx, limit)
-	if excluded > 0 {
-		auth.stats.excluded.Add(uint64(excluded))
-	}
-	usable := false
-	if warning, ok := err.(interface{ EligibleBindCandidates() bool }); ok {
-		usable = warning.EligibleBindCandidates() && len(candidates) != 0
-	}
-	if err != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
-		auth.credentials.observe(user.identity, nil, true)
-	}
-	if err != nil && !usable || ctx.Err() != nil {
-		if work != nil {
-			work.Release(credit)
-			work.Release(userSessionCredit)
-		}
-		finish()
-		return nil, denied(52, "protected authentication upgrade unavailable")
-	}
-	secret, ok := auth.credentials.copyPassword(user.credential.match.token, b.credentialGeneration())
-	if !ok {
-		if work != nil {
-			work.Release(credit)
-			work.Release(userSessionCredit)
-		}
-		finish()
-		return nil, errCredentialRebind
-	}
-	hooks := &credentialHooks{backend: b, store: auth.credentials, generation: b.credentialGeneration()}
-	decision := auth.raceWithHooks(ctx, user.identity, user.credential.match.dn, secret, candidates, finish, hooks)
-	if decision.user != nil {
-		decision.user.release = func() {
-			if work != nil {
-				work.Release(userSessionCredit)
-			}
-		}
+	decision, err := b.raceCredentialRead(ctx, user, auth, work, reservation)
+	if err != nil {
+		return nil, err
 	}
 	transferred = true
-	go func() {
-		defer b.credentialReads.Done()
-		<-decision.cleanup
-		if work != nil {
-			work.Release(credit)
-			if decision.user == nil {
-				work.Release(userSessionCredit)
-			}
-		}
-	}()
+	go b.finishCredentialReadUpgrade(decision, work, reservation.credit)
 	if decision.code != 0 {
 		return nil, denied(decision.code, "protected authentication upgrade not confirmed")
 	}
@@ -156,4 +89,102 @@ func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorizati
 	}
 	read.lease.release = temporary.close
 	return read, nil
+}
+
+type credentialReadReservation struct {
+	limit  int
+	credit int64
+	finish func()
+}
+
+func (b *Backend) reserveCredentialRead(user *authorization, auth *authenticator, work *netutil.Work) (credentialReadReservation, error) {
+	if !auth.credentials.passwordAvailable(user.credential.match.token, b.credentialGeneration()) {
+		return credentialReadReservation{}, errCredentialRebind
+	}
+	release, admitted := auth.admit(user.caller)
+	if !admitted {
+		return credentialReadReservation{}, denied(51, "authentication upgrade admission limit exceeded")
+	}
+	accountRelease, admitted := auth.account(user.identity)
+	if !admitted {
+		release()
+		return credentialReadReservation{}, denied(51, "authentication upgrade account limit exceeded")
+	}
+	finish := func() { accountRelease(); release() }
+	limit := auth.policy.MaxDCs
+	if auth.policy.Mode == "single_dc" {
+		limit = 1
+	}
+	credit := int64(limit*(MaxFrame+65536) + 65536)
+	if err := acquireCredentialReadCredit(work, credit); err != nil {
+		finish()
+		return credentialReadReservation{}, err
+	}
+	return credentialReadReservation{limit: limit, credit: credit, finish: finish}, nil
+}
+
+func acquireCredentialReadCredit(work *netutil.Work, credit int64) error {
+	if work == nil {
+		return nil
+	}
+	if !work.Acquire(userSessionCredit) {
+		return denied(51, "authentication upgrade session limit exceeded")
+	}
+	if !work.Acquire(credit) {
+		work.Release(userSessionCredit)
+		return denied(51, "authentication upgrade worker or byte limit exceeded")
+	}
+	return nil
+}
+
+func (b *Backend) raceCredentialRead(ctx context.Context, user *authorization, auth *authenticator, work *netutil.Work, reservation credentialReadReservation) (bindDecision, error) {
+	candidates, excluded, err := b.bindCandidates(ctx, reservation.limit)
+	if excluded > 0 {
+		auth.stats.excluded.Add(uint64(excluded))
+	}
+	usable := false
+	if warning, ok := err.(interface{ EligibleBindCandidates() bool }); ok {
+		usable = warning.EligibleBindCandidates() && len(candidates) != 0
+	}
+	if err != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
+		auth.credentials.observe(user.identity, nil, true)
+	}
+	if err != nil && !usable || ctx.Err() != nil {
+		reservation.release(work)
+		return bindDecision{}, denied(52, "protected authentication upgrade unavailable")
+	}
+	secret, ok := auth.credentials.copyPassword(user.credential.match.token, b.credentialGeneration())
+	if !ok {
+		reservation.release(work)
+		return bindDecision{}, errCredentialRebind
+	}
+	hooks := &credentialHooks{backend: b, store: auth.credentials, generation: b.credentialGeneration()}
+	decision := auth.raceWithHooks(ctx, user.identity, user.credential.match.dn, secret, candidates, reservation.finish, hooks)
+	if decision.user != nil {
+		decision.user.release = func() {
+			if work != nil {
+				work.Release(userSessionCredit)
+			}
+		}
+	}
+	return decision, nil
+}
+
+func (r credentialReadReservation) release(work *netutil.Work) {
+	if work != nil {
+		work.Release(r.credit)
+		work.Release(userSessionCredit)
+	}
+	r.finish()
+}
+
+func (b *Backend) finishCredentialReadUpgrade(decision bindDecision, work *netutil.Work, credit int64) {
+	defer b.credentialReads.Done()
+	<-decision.cleanup
+	if work != nil {
+		work.Release(credit)
+		if decision.user == nil {
+			work.Release(userSessionCredit)
+		}
+	}
 }

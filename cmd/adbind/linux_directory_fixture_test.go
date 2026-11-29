@@ -208,11 +208,13 @@ func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string
 	if err := root.WriteFile(name, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	observeAddress := observeReservation.Addr().String()
 	f := &linuxDirectoryFixture{
 		upstream: upstream, path: path, state: filepath.Join(root.Name(), "state"),
 		url:     "ldap://" + ldapReservation.Addr().String(),
-		observe: observeReservation.Addr().String(), http: &http.Client{Timeout: time.Second},
+		observe: observeAddress,
 	}
+	f.http = newLinuxMetricsClient(t, f.observe, time.Second)
 	args := []string{"--config", path, "--state-directory", f.state, "--observe-addr", f.observe, "--no-ldap-auto-refresh"}
 	t.Logf("shipped fixture LDAP=%s upstream=%s KDC=%s observe=%s", f.url, upstream.URL, upstream.KDC, f.observe)
 	releaseReservations()
@@ -232,9 +234,27 @@ func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string
 	return f
 }
 
+func newLinuxMetricsClient(t testing.TB, address string, timeout time.Duration) *http.Client {
+	t.Helper()
+	dialer := &net.Dialer{}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, address)
+		},
+	}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{
+		Transport: transport,
+		Timeout:   timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 func (f *linuxDirectoryFixture) snapshot(t testing.TB) linuxRuntimeSnapshot {
 	t.Helper()
-	response, err := f.http.Get("http://" + f.observe + "/metrics")
+	response, err := f.http.Get("http://localhost/metrics")
 	if err != nil {
 		return linuxRuntimeSnapshot{}
 	}

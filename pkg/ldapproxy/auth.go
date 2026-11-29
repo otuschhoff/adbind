@@ -352,6 +352,44 @@ func credentialReason(err error) int {
 }
 
 func (a *authenticator) raceWithHooks(ctx context.Context, identity, dn string, password []byte, candidates []bindCandidate, release func(), hooks *credentialHooks) bindDecision {
+	selected := a.selectBindCandidates(candidates)
+	worker, cancel := context.WithCancel(ctx)
+	replies := make(chan bindReply, len(selected))
+	for _, candidate := range selected {
+		go func() {
+			replies <- a.attemptBind(worker, identity, dn, password, candidate, hooks)
+		}()
+	}
+	race := bindRace{votes: authVotes{selected: len(selected)}, outageOnly: len(selected) != 0}
+	code := a.collectBindReplies(ctx, replies, &race)
+	cancel()
+	winner := race.winner
+	var user *authorization
+	if code == 0 && winner != nil {
+		user = &authorization{identity: identity, sessions: []readSession{winner}}
+		user.credential = hooks.cacheWinningBind(ctx, identity, dn, password)
+	}
+	done := make(chan struct{})
+	go a.finishBindRace(replies, race, password, release, done)
+	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if winner != nil {
+			winner.Close()
+		}
+		code = 52
+	}
+	switch code {
+	case 0:
+		a.stats.successes.Add(1)
+		return bindDecision{user: user, code: 0, cleanup: done, source: "live"}
+	case 49:
+		a.stats.negatives.Add(1)
+	default:
+		a.stats.unavailable.Add(1)
+	}
+	return bindDecision{code: code, cleanup: done, outageOnly: race.outageOnly}
+}
+
+func (a *authenticator) selectBindCandidates(candidates []bindCandidate) []bindCandidate {
 	limit := a.policy.MaxDCs
 	if a.policy.Mode == "single_dc" {
 		limit = 1
@@ -373,122 +411,101 @@ func (a *authenticator) raceWithHooks(ctx context.Context, identity, dn string, 
 		selected = append(selected, candidate)
 	}
 	a.stats.selected.Add(uint64(len(selected)))
-	worker, cancel := context.WithCancel(ctx)
-	replies := make(chan bindReply, len(selected))
-	for _, candidate := range selected {
-		go func() {
-			a.stats.attempts.Add(1)
-			session, err := candidate.bind(worker, identity, dn, password)
-			if err == nil && (session == nil || session.IsMachine() || !session.Current() || session.Identity() != identity ||
-				!strings.EqualFold(strings.TrimSuffix(session.DC(), "."), candidate.dc)) {
-				err = errors.New("invalid authenticated winning session")
-			}
-			if hooks != nil && err != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
-				hooks.store.observe(identity, password, !credentialRejection(err) || credentialReason(err) >= 3)
-			}
-			replies <- bindReply{session, err, time.Now()}
-		}()
+	return selected
+}
+
+func (a *authenticator) attemptBind(ctx context.Context, identity, dn string, password []byte, candidate bindCandidate, hooks *credentialHooks) bindReply {
+	a.stats.attempts.Add(1)
+	session, err := candidate.bind(ctx, identity, dn, password)
+	if err == nil && (session == nil || session.IsMachine() || !session.Current() || session.Identity() != identity ||
+		!strings.EqualFold(strings.TrimSuffix(session.DC(), "."), candidate.dc)) {
+		err = errors.New("invalid authenticated winning session")
 	}
-	votes := authVotes{selected: len(selected)}
-	received := 0
-	var winner readSession
-	var discarded []readSession
-	outageOnly := len(selected) != 0
+	if hooks != nil && err != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
+		hooks.store.observe(identity, password, !credentialRejection(err) || credentialReason(err) >= 3)
+	}
+	return bindReply{session, err, time.Now()}
+}
+
+type bindRace struct {
+	votes      authVotes
+	winner     readSession
+	discarded  []readSession
+	outageOnly bool
+}
+
+func (a *authenticator) collectBindReplies(ctx context.Context, replies <-chan bindReply, race *bindRace) uint16 {
 	deadline, hasDeadline := ctx.Deadline()
-	accept := func(reply bindReply) {
-		received++
-		votes.completed++
-		if reply.err == nil || !credentialOutage(reply.err) && !errors.Is(reply.err, context.Canceled) {
-			outageOnly = false
-		}
-		if (ctx.Err() == nil || errors.Is(ctx.Err(), context.DeadlineExceeded)) && (!hasDeadline || reply.at.Before(deadline)) && reply.err == nil && winner == nil {
-			winner = reply.session
-			return
-		}
-		if reply.session != nil {
-			discarded = append(discarded, reply.session)
-		}
-		if (!hasDeadline || reply.at.Before(deadline)) && credentialRejection(reply.err) {
-			votes.negatives++
-			a.stats.reasons[credentialReason(reply.err)].Add(1)
-		}
-	}
-	code := uint16(52)
+	accept := func(reply bindReply) { a.acceptBindReply(ctx, race, reply, !hasDeadline || reply.at.Before(deadline)) }
 	for {
-		if verdict, done := votes.decision(false); done {
-			code = verdict
-			break
+		if verdict, done := race.votes.decision(false); done {
+			return verdict
 		}
 		select {
 		case reply := <-replies:
 			accept(reply)
 		case <-ctx.Done():
-			// Consume already completed observations before the deadline verdict.
-			for received < len(selected) {
-				select {
-				case reply := <-replies:
-					accept(reply)
-				default:
-					goto expired
-				}
+			drainBindReplies(replies, race, accept)
+			if race.winner != nil {
+				return 0
 			}
-		expired:
-			code, _ = votes.decision(true)
-			if winner != nil {
-				code = 0
-			}
-			goto decided
+			code, _ := race.votes.decision(true)
+			return code
 		}
-		if winner != nil {
-			code = 0
-			break
+		if race.winner != nil {
+			return 0
 		}
 	}
-decided:
-	cancel()
-	var user *authorization
-	if code == 0 && winner != nil {
-		user = &authorization{identity: identity, sessions: []readSession{winner}}
-		user.credential = hooks.cacheWinningBind(ctx, identity, dn, password)
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer release()
-		timer := time.AfterFunc(time.Second, func() {
-			a.stats.cleanupFailures.Add(1)
-			logging.Warnf("[LDAP-AUTH] loser cleanup exceeded one second; admission remains reserved")
-		})
-		defer timer.Stop()
-		for _, session := range discarded {
-			session.Close()
+}
+
+func drainBindReplies(replies <-chan bindReply, race *bindRace, accept func(bindReply)) {
+	// Consume already completed observations before the deadline verdict.
+	for race.votes.completed < race.votes.selected {
+		select {
+		case reply := <-replies:
+			accept(reply)
+		default:
+			return
 		}
-		for received < len(selected) {
-			reply := <-replies
-			received++
-			if reply.session != nil {
-				reply.session.Close()
-			}
-		}
-		clear(password)
-	}()
-	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		if winner != nil {
-			winner.Close()
-			winner = nil
-		}
-		code = 52
 	}
-	switch code {
-	case 0:
-		a.stats.successes.Add(1)
-		return bindDecision{user: user, code: 0, cleanup: done, source: "live"}
-	case 49:
-		a.stats.negatives.Add(1)
-	default:
-		a.stats.unavailable.Add(1)
+}
+
+func (a *authenticator) acceptBindReply(ctx context.Context, race *bindRace, reply bindReply, timely bool) {
+	race.votes.completed++
+	if reply.err == nil || !credentialOutage(reply.err) && !errors.Is(reply.err, context.Canceled) {
+		race.outageOnly = false
 	}
-	return bindDecision{code: code, cleanup: done, outageOnly: outageOnly}
+	if (ctx.Err() == nil || errors.Is(ctx.Err(), context.DeadlineExceeded)) && timely && reply.err == nil && race.winner == nil {
+		race.winner = reply.session
+		return
+	}
+	if reply.session != nil {
+		race.discarded = append(race.discarded, reply.session)
+	}
+	if timely && credentialRejection(reply.err) {
+		race.votes.negatives++
+		a.stats.reasons[credentialReason(reply.err)].Add(1)
+	}
+}
+
+func (a *authenticator) finishBindRace(replies <-chan bindReply, race bindRace, password []byte, release func(), done chan<- struct{}) {
+	defer close(done)
+	defer release()
+	timer := time.AfterFunc(time.Second, func() {
+		a.stats.cleanupFailures.Add(1)
+		logging.Warnf("[LDAP-AUTH] loser cleanup exceeded one second; admission remains reserved")
+	})
+	defer timer.Stop()
+	for _, session := range race.discarded {
+		session.Close()
+	}
+	for range race.votes.selected - race.votes.completed {
+		reply := <-replies
+		if reply.session != nil {
+			reply.session.Close()
+		}
+	}
+	clear(password)
 }
 
 func (hooks *credentialHooks) cacheWinningBind(ctx context.Context, identity, dn string, password []byte) *credentialAuthority {
