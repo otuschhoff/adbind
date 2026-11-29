@@ -657,6 +657,21 @@ for the affected packages. Windows amd64 build, test cross-compilation,
 and vet passed. No native Windows tests, container qualification, or
 live AD operations ran.
 
+The thirty-fourth batch closes 4 distinct configured findings from
+`159b5669`, leaving 46 of the requested 50 outstanding. The uncapped
+amd64 inventories went from 177 to 173 on Linux and from 189 to 185 on
+Windows, excluding variable `gomoddirectives` reports. Neither platform
+reported type-check findings or per-file analyzer increases.
+
+The changes split the join operation into stages, simplify SPN cleanup
+error handling, place the SDK credential cache's nil-context check at
+the acquisition boundary, and test that replay cancellation at the dial
+handoff closes the connection without sending a request. The tagged
+InfoPipe fixture is unchanged. Offline Linux normal and race tests and
+vet passed for the affected packages. Windows amd64 build, test
+cross-compilation, and vet passed. No native Windows tests, container
+qualification, or live AD operations ran.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
