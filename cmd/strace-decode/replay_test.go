@@ -306,34 +306,67 @@ func TestReplayPreflightAndDialCancellation(t *testing.T) {
 			t.Fatalf("unsafe or incomplete selection dialed: filter=%v calls=%d err=%v", filter, calls, err)
 		}
 	}
-	for _, cancelParent := range []bool{false, true} {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		calls := 0
-		done := make(chan struct{})
-		dial := func(dialCtx context.Context, _, _ string) (net.Conn, error) {
-			calls++
-			if _, ok := dialCtx.Deadline(); !ok {
-				return nil, errors.New("missing owned dial deadline")
+	for _, tc := range []struct {
+		name         string
+		cancelParent bool
+		returnConn   bool
+		want         error
+	}{
+		{name: "dial deadline", want: context.DeadlineExceeded},
+		{name: "parent cancellation during dial", cancelParent: true, want: context.Canceled},
+		{name: "parent cancellation at connection handoff", cancelParent: true, returnConn: true, want: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls := 0
+			done := make(chan struct{})
+			var conn, peer net.Conn
+			if tc.returnConn {
+				conn, peer = net.Pipe()
+				t.Cleanup(func() { _ = conn.Close(); _ = peer.Close() })
+				if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if cancelParent {
-				cancel()
+			dial := func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+				defer close(done)
+				calls++
+				if _, ok := dialCtx.Deadline(); !ok {
+					return nil, errors.New("missing owned dial deadline")
+				}
+				if tc.cancelParent {
+					cancel()
+				}
+				if tc.returnConn {
+					return conn, nil
+				}
+				<-dialCtx.Done()
+				return nil, dialCtx.Err()
 			}
-			<-dialCtx.Done()
-			close(done)
-			return nil, dialCtx.Err()
-		}
-		_, err := captureReplayOutput(t, func() error {
-			return (&reportOutput{out: os.Stdout}).liveTestWithDial(ctx, replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: 40 * time.Millisecond, allowSensitive: true}, path, nil, nil, true, true, nil, dial)
+			_, err := captureReplayOutput(t, func() error {
+				options := replayOptions{
+					socket: filepath.Join(t.TempDir(), "target"), timeout: 40 * time.Millisecond, allowSensitive: true,
+				}
+				return (&reportOutput{out: os.Stdout}).liveTestWithDial(
+					ctx, options, path, nil, nil, true, true, nil, dial,
+				)
+			})
+			if !errors.Is(err, tc.want) || calls != 1 {
+				t.Fatalf("dial ownership lost: calls=%d err=%v", calls, err)
+			}
+			select {
+			case <-done:
+			default:
+				t.Fatal("returned before dial completed")
+			}
+			if peer != nil {
+				var buf [1]byte
+				if n, err := peer.Read(buf[:]); n != 0 || !errors.Is(err, io.EOF) {
+					t.Fatalf("canceled handoff must close without writing: n=%d err=%v", n, err)
+				}
+			}
 		})
-		want := context.DeadlineExceeded
-		if cancelParent {
-			want = context.Canceled
-		}
-		if !errors.Is(err, want) || calls != 1 {
-			t.Fatalf("dial ownership lost: calls=%d err=%v", calls, err)
-		}
-		<-done
 	}
 }
 

@@ -265,6 +265,9 @@ func (c *Cache) acquireForEpoch(ctx context.Context, key string, epoch *uint64, 
 }
 
 func (c *Cache) acquireOnce(ctx context.Context, key string, epoch *uint64, creator func(context.Context) (*client.Client, *Control, error)) (*Lease, bool, error) {
+	if ctx == nil {
+		return nil, false, fmt.Errorf("kerberos context is nil")
+	}
 	if err := validateAcquireRequest(ctx, key, creator); err != nil {
 		return nil, false, err
 	}
@@ -319,9 +322,6 @@ func (c *Cache) acquireOnce(ctx context.Context, key string, epoch *uint64, crea
 }
 
 func validateAcquireRequest(ctx context.Context, key string, creator func(context.Context) (*client.Client, *Control, error)) error {
-	if ctx == nil {
-		return fmt.Errorf("kerberos context is nil")
-	}
 	if err := ctx.Err(); err != nil {
 		return err //nolint:wrapcheck // Preserve the exact context error for callers.
 	}
