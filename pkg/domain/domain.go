@@ -76,8 +76,8 @@ type Config struct {
 	DebugDNSLookups      bool
 	DebugDNSMgr          bool
 
-	PollInterval  time.Duration
-	MaxWatchedDNs int
+	PollInterval   time.Duration
+	WatchedDNLimit int `yaml:"maxwatcheddns" json:"MaxWatchedDNs"`
 
 	TrustDomainRescanInterval time.Duration
 	DCRescanInterval          time.Duration
@@ -177,7 +177,7 @@ type domainState struct {
 	dnSAMVerifyLast    map[string]time.Time
 	domainInfoScanOnce sync.Once
 	domainInfoCacheMu  sync.RWMutex
-	domainInfoCache    map[string]*DomainInfo
+	domainInfoCache    map[string]*Info
 	listGroupsWarmGate chan struct{}
 	listGroupsWarmed   bool
 	domainMetaMu       sync.RWMutex
@@ -243,7 +243,7 @@ func New(cfg Config) (*Domain, error) {
 		dcCache:            make(map[string][]CachedDC),
 		dnSAMVerifyPending: make(map[string]struct{}),
 		dnSAMVerifyLast:    make(map[string]time.Time),
-		domainInfoCache:    make(map[string]*DomainInfo),
+		domainInfoCache:    make(map[string]*Info),
 		idx:                newIndex(dnsDomain, persist.Global()),
 	}}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
@@ -367,7 +367,7 @@ func (d *Domain) Start(_ context.Context, cfg Config) error {
 func (d *Domain) startManagedScanners(cfg Config) {
 	d.StartTrustDomainScanner(cfg.TrustDomainRescanInterval)
 	d.StartDomainDCScanner(cfg.DCRescanInterval)
-	d.StartDomainInfoScanner(DomainInfoScannerOptions{
+	d.StartDomainInfoScanner(InfoScannerOptions{
 		SiteRefreshInterval: cfg.SiteRescanInterval,
 		EnableCLDAP:         cfg.EnableCLDAP,
 	})
@@ -1217,7 +1217,7 @@ func (d *Domain) watchDN(dn string) {
 		return
 	}
 	d.mu.Lock()
-	limit := d.cfg.MaxWatchedDNs
+	limit := d.cfg.WatchedDNLimit
 	if limit <= 0 {
 		limit = config.DefaultWatchedDNLimit
 	}

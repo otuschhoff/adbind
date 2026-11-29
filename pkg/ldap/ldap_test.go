@@ -9,7 +9,7 @@ import (
 )
 
 func TestUserSearcherAuthenticationFailsClosed(t *testing.T) {
-	err := (&userSearcher{}).Authenticate("alice", "synthetic-secret")
+	err := (&DirectoryUserSearcher{}).Authenticate("alice", "synthetic-secret")
 	if err == nil || !strings.Contains(err.Error(), "verified TLS backend") {
 		t.Fatalf("unconfigured facade must refuse password authentication before any lookup or connection: %v", err)
 	}

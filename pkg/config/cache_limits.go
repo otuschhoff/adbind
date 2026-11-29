@@ -29,7 +29,7 @@ func (limits CacheLimitsConfig) withDefaults() CacheLimitsConfig {
 		{&limits.LDAPMaxBytes, ldap.MaxBytes},
 		{&limits.LDAPMaxRecordBytes, ldap.MaxRecordBytes},
 		{&limits.LDAPTTLSeconds, int(ldap.TTL / time.Second)},
-		{&limits.MaxWatchedDNs, DefaultWatchedDNLimit},
+		{&limits.WatchedDNLimit, DefaultWatchedDNLimit},
 	} {
 		if *setting.value == 0 {
 			*setting.value = setting.fallback
@@ -39,13 +39,13 @@ func (limits CacheLimitsConfig) withDefaults() CacheLimitsConfig {
 }
 
 func (limits CacheLimitsConfig) validate() error {
-	for _, value := range []int{limits.DNSMaxEntries, limits.DNSMaxBytes, limits.LDAPMaxEntries, limits.LDAPMaxBytes, limits.LDAPMaxRecordBytes, limits.LDAPTTLSeconds, limits.MaxWatchedDNs} {
+	for _, value := range []int{limits.DNSMaxEntries, limits.DNSMaxBytes, limits.LDAPMaxEntries, limits.LDAPMaxBytes, limits.LDAPMaxRecordBytes, limits.LDAPTTLSeconds, limits.WatchedDNLimit} {
 		if value < 0 {
 			return fmt.Errorf("cache_limits values must be non-negative; zero selects defaults")
 		}
 	}
 	if limits.DNSMaxEntries > dns.MaxCacheEntries || limits.LDAPMaxEntries > maxLDAPCacheEntries ||
-		limits.MaxWatchedDNs > maxWatchedDNCount || limits.DNSMaxBytes > dns.MaxCacheBytes ||
+		limits.WatchedDNLimit > maxWatchedDNCount || limits.DNSMaxBytes > dns.MaxCacheBytes ||
 		limits.LDAPMaxBytes > maxLDAPCacheBytes || limits.LDAPTTLSeconds > maxLDAPTTLSeconds {
 		return fmt.Errorf("cache_limits exceeds supported maximum")
 	}

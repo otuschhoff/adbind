@@ -86,7 +86,7 @@ type linuxRuntimeSnapshot struct {
 	Policy          config.LinuxSettings           `json:"policy"`
 	Listeners       listeners.Health               `json:"listeners"`
 	DCs             []dcrouter.HealthSnapshot      `json:"dcs"`
-	Logging         logging.LoggingHealth          `json:"logging"`
+	Logging         logging.Health                 `json:"logging"`
 	LDAP            *ldapproxy.Metrics             `json:"ldap,omitempty"`
 	Generation      uint64                         `json:"generation"`
 	Retired         int                            `json:"retired_generations"`

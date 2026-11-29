@@ -76,7 +76,7 @@ func dnsForwarder(
 	cfg *config.Config, current *domain.Domain, resolver dns.Resolver,
 ) func(context.Context, []byte) ([]byte, error) {
 	return func(ctx context.Context, body []byte) ([]byte, error) {
-		controllers, err := current.GetDnsDCs()
+		controllers, err := current.GetDNSDCs()
 		if err != nil {
 			return nil, fmt.Errorf("get DNS controllers: %w", err)
 		}

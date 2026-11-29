@@ -13,8 +13,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
-// DomainInfo contains cached domain metadata used by request handlers.
-type DomainInfo struct {
+// Info contains cached domain metadata used by request handlers.
+type Info struct {
 	GUID          string
 	GUIDFetched   bool
 	Forest        string
@@ -24,8 +24,8 @@ type DomainInfo struct {
 	SitesLastScan time.Time
 }
 
-// DomainInfoScannerOptions configures domain info refresh behavior.
-type DomainInfoScannerOptions struct {
+// InfoScannerOptions configures domain info refresh behavior.
+type InfoScannerOptions struct {
 	SiteRefreshInterval time.Duration
 	EnableCLDAP         bool
 }
@@ -37,14 +37,14 @@ type domainInfoTarget struct {
 }
 
 // StartDomainInfoScanner starts periodic domain-info refresh owned by Domain.
-func (d *Domain) StartDomainInfoScanner(opts DomainInfoScannerOptions) {
+func (d *Domain) StartDomainInfoScanner(opts InfoScannerOptions) {
 	if d == nil {
 		return
 	}
 	d.startDomainInfoScanner(opts, d.refreshDomainInfo)
 }
 
-func (d *Domain) startDomainInfoScanner(opts DomainInfoScannerOptions, refresh func(context.Context, time.Duration, bool)) {
+func (d *Domain) startDomainInfoScanner(opts InfoScannerOptions, refresh func(context.Context, time.Duration, bool)) {
 	if opts.SiteRefreshInterval <= 0 {
 		opts.SiteRefreshInterval = 24 * time.Hour
 	}
@@ -61,7 +61,7 @@ func (d *Domain) startDomainInfoScanner(opts DomainInfoScannerOptions, refresh f
 	})
 }
 
-func (d *Domain) runDomainInfoScanner(opts DomainInfoScannerOptions, refresh func(context.Context, time.Duration, bool)) {
+func (d *Domain) runDomainInfoScanner(opts InfoScannerOptions, refresh func(context.Context, time.Duration, bool)) {
 	parent := d.lifecycleCtx
 	if d.requestCtx != nil || parent == nil {
 		parent = d.queryContext()
@@ -105,20 +105,20 @@ func (d *Domain) waitForDomainInfoScan(ctx context.Context, ticks <-chan time.Ti
 }
 
 // DomainInfoSnapshot returns cached metadata for a domain key.
-func (d *Domain) DomainInfoSnapshot(domain string) (DomainInfo, bool) {
+func (d *Domain) DomainInfoSnapshot(domain string) (Info, bool) {
 	if d == nil {
-		return DomainInfo{}, false
+		return Info{}, false
 	}
 	key := normalizeDomainKey(domain)
 	if key == "" {
-		return DomainInfo{}, false
+		return Info{}, false
 	}
 
 	d.domainInfoCacheMu.RLock()
 	defer d.domainInfoCacheMu.RUnlock()
 	info, ok := d.domainInfoCache[key]
 	if !ok || info == nil {
-		return DomainInfo{}, false
+		return Info{}, false
 	}
 
 	snapshot := *info
@@ -127,7 +127,7 @@ func (d *Domain) DomainInfoSnapshot(domain string) (DomainInfo, bool) {
 }
 
 // UpsertDomainInfo stores domain metadata in the domain cache.
-func (d *Domain) UpsertDomainInfo(domain string, info DomainInfo) {
+func (d *Domain) UpsertDomainInfo(domain string, info Info) {
 	if d == nil {
 		return
 	}
@@ -182,7 +182,7 @@ func (d *Domain) refreshDomainInfoForest(ctx context.Context, client *ldapclient
 	if forest == "" {
 		return
 	}
-	d.updateDomainInfo(ctx, key, func(info *DomainInfo) {
+	d.updateDomainInfo(ctx, key, func(info *Info) {
 		info.Forest = forest
 		info.ForestFetched = true
 	})
@@ -259,7 +259,7 @@ func (d *Domain) refreshDomainInfoGUID(ctx context.Context, client *ldapclient.A
 	if err != nil {
 		return
 	}
-	d.updateDomainInfo(ctx, key, func(info *DomainInfo) {
+	d.updateDomainInfo(ctx, key, func(info *Info) {
 		info.GUID = guid
 		info.GUIDFetched = true
 	})
@@ -302,7 +302,7 @@ func (d *Domain) refreshDomainInfoSites(ctx context.Context, client *ldapclient.
 		return
 	}
 	updatedAt := time.Now().UTC()
-	d.updateDomainInfo(ctx, key, func(info *DomainInfo) {
+	d.updateDomainInfo(ctx, key, func(info *Info) {
 		info.Sites = sites
 		info.ClientSite = clientSite
 		info.SitesLastScan = updatedAt
@@ -336,7 +336,7 @@ func (d *Domain) getDomainsForInfoLookup() []domainInfoTarget {
 	return result
 }
 
-func (d *Domain) updateDomainInfo(ctx context.Context, domainKey string, update func(*DomainInfo)) {
+func (d *Domain) updateDomainInfo(ctx context.Context, domainKey string, update func(*Info)) {
 	d.domainInfoCacheMu.Lock()
 	defer d.domainInfoCacheMu.Unlock()
 
@@ -345,7 +345,7 @@ func (d *Domain) updateDomainInfo(ctx context.Context, domainKey string, update 
 	}
 	info, ok := d.domainInfoCache[domainKey]
 	if !ok || info == nil {
-		info = &DomainInfo{}
+		info = &Info{}
 		d.domainInfoCache[domainKey] = info
 	}
 	update(info)

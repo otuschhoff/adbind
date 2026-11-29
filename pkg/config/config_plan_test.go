@@ -41,7 +41,7 @@ func TestConfigPlanDefaultsAndInputOwnership(t *testing.T) {
 				CacheLimits: CacheLimitsConfig{
 					DNSMaxEntries: 4096, DNSMaxBytes: 16 << 20,
 					LDAPMaxEntries: 10000, LDAPMaxBytes: 64 << 20, LDAPMaxRecordBytes: 1 << 20,
-					LDAPTTLSeconds: 300, MaxWatchedDNs: 4096,
+					LDAPTTLSeconds: 300, WatchedDNLimit: 4096,
 				},
 				Kerberos: &KerberosConfig{CredentialBackend: "keytab"}, ldapPageSizeDefaulted: true,
 			}
@@ -172,13 +172,13 @@ func TestConfigValidationStageOrderAndTrustEffects(t *testing.T) {
 			name: "bootstrap-before-cache", trust: true,
 			change: func(c *Config) {
 				c.Kerberos = &KerberosConfig{KrbtgtKDCOverride: "tcp://[::1]:88"}
-				c.CacheLimits.MaxWatchedDNs = -1
+				c.CacheLimits.WatchedDNLimit = -1
 			},
 			want: "the Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle",
 		},
 		{
 			name: "cache-before-service", trust: true,
-			change: func(c *Config) { c.CacheLimits.MaxWatchedDNs = -1; c.ServiceLimits.MaxWorkers = -1 },
+			change: func(c *Config) { c.CacheLimits.WatchedDNLimit = -1; c.ServiceLimits.MaxWorkers = -1 },
 			want:   "cache_limits values must be non-negative; zero selects defaults",
 		},
 		{
@@ -279,7 +279,7 @@ func TestConfigValidationFileAndBackendCauses(t *testing.T) {
 			LDAP: LDAPConfig{UseTLS: true, BindDN: "fixture", BindPassword: "fixture"},
 		}
 		cfg.HostIntegration.SSH, cfg.HostIntegration.StateDir = true, "relative"
-		cfg.CacheLimits.MaxWatchedDNs = -1
+		cfg.CacheLimits.WatchedDNLimit = -1
 		want := cfg.HostIntegration.Validate()
 		if want == nil {
 			t.Fatal("invalid host fixture accepted")
@@ -420,7 +420,7 @@ func TestConfigValidationBootstrapBoundaries(t *testing.T) {
 						want = "the Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle"
 					}
 					if test.name == "malformed-before-cache" {
-						cfg.CacheLimits.MaxWatchedDNs = -1
+						cfg.CacheLimits.WatchedDNLimit = -1
 						want = "cache_limits values must be non-negative; zero selects defaults"
 					}
 					err := cfg.ValidatePlan()

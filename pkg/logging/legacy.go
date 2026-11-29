@@ -15,7 +15,7 @@ type legacyOutput struct {
 	journal   func(string, Severity) error
 	emergency io.Writer
 	mu        sync.Mutex
-	health    LoggingHealth
+	health    Health
 }
 
 func (output *legacyOutput) sink(name string) *SinkHealth {
@@ -47,7 +47,7 @@ func (output *legacyOutput) observe(name string, err error) bool {
 	return report
 }
 
-func (output *legacyOutput) snapshot(console, journal bool) LoggingHealth {
+func (output *legacyOutput) snapshot(console, journal bool) Health {
 	output.mu.Lock()
 	defer output.mu.Unlock()
 	if console {

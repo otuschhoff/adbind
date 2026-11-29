@@ -415,7 +415,7 @@ func (l *Logger) CloseContext(ctx context.Context) error {
 }
 
 // Health reports the current state of configured outputs without writing a probe.
-func (l *Logger) Health() LoggingHealth {
+func (l *Logger) Health() Health {
 	if l.dispatcher != nil {
 		return l.dispatcher.Snapshot()
 	}

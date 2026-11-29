@@ -82,9 +82,9 @@ type SinkHealth struct {
 	Connected     *bool  `json:"connected,omitempty"`
 }
 
-// LoggingHealth combines per-sink status with dispatcher rejection and
+// Health combines per-sink status with dispatcher rejection and
 // emergency-drop counters.
-type LoggingHealth struct {
+type Health struct {
 	Sinks            []SinkHealth `json:"sinks"`
 	EmergencyDropped uint64       `json:"emergency_dropped"`
 	Rejected         uint64       `json:"rejected"`
@@ -365,10 +365,10 @@ func leastUrgent(queue []Record, incoming Severity) int {
 }
 
 // Snapshot copies the current dispatcher and worker health without flushing queues.
-func (d *Dispatcher) Snapshot() LoggingHealth {
+func (d *Dispatcher) Snapshot() Health {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	health := LoggingHealth{Closed: d.closed, EmergencyDropped: d.emDropped, Rejected: d.rejected}
+	health := Health{Closed: d.closed, EmergencyDropped: d.emDropped, Rejected: d.rejected}
 	for _, w := range d.workers {
 		w.mu.Lock()
 		state := w.health

@@ -17,17 +17,17 @@ func TestWatchedDNDefaultMatchesConfigurationAndRetainsCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.CacheLimits.MaxWatchedDNs != 4096 {
-		t.Fatalf("watched-DN default changed: %d", cfg.CacheLimits.MaxWatchedDNs)
+	if cfg.CacheLimits.WatchedDNLimit != 4096 {
+		t.Fatalf("watched-DN default changed: %d", cfg.CacheLimits.WatchedDNLimit)
 	}
-	for _, explicit := range []int{0, -1, 2, cfg.CacheLimits.MaxWatchedDNs} {
+	for _, explicit := range []int{0, -1, 2, cfg.CacheLimits.WatchedDNLimit} {
 		t.Run(fmt.Sprint(explicit), func(t *testing.T) {
 			domain := &Domain{domainState: &domainState{
-				cfg: Config{MaxWatchedDNs: explicit}, watchedDN: make(map[string]struct{}),
+				cfg: Config{WatchedDNLimit: explicit}, watchedDN: make(map[string]struct{}),
 			}}
 			limit := explicit
 			if limit <= 0 {
-				limit = cfg.CacheLimits.MaxWatchedDNs
+				limit = cfg.CacheLimits.WatchedDNLimit
 			}
 			domain.watchDN(" ")
 			for i := range limit + 2 {

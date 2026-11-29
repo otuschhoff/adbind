@@ -14,7 +14,8 @@ import (
 
 const fileAllAccess windows.ACCESS_MASK = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
 
-type state struct {
+// StateLock owns the private state directory and its exclusive instance lock.
+type StateLock struct {
 	directory windows.Handle
 	lock      windows.Handle
 	once      sync.Once
@@ -187,12 +188,12 @@ func PreparePrivateDirectory(path string) error {
 }
 
 // OpenState exclusively owns a validated private instance lock.
-func OpenState(path string) (State, error) {
+func OpenState(path string) (*StateLock, error) {
 	directory, err := privateDirectory(path)
 	if err != nil {
 		return nil, fmt.Errorf("private state directory: %w", err)
 	}
-	fail := func(err error) (State, error) { return nil, errors.Join(err, windows.CloseHandle(directory)) }
+	fail := func(err error) (*StateLock, error) { return nil, errors.Join(err, windows.CloseHandle(directory)) }
 	name, err := windows.NewNTUnicodeString("instance.lock")
 	if err != nil {
 		return fail(err)
@@ -219,10 +220,11 @@ func OpenState(path string) (State, error) {
 	if err != nil {
 		return fail(errors.Join(err, windows.CloseHandle(handle)))
 	}
-	return &state{directory: directory, lock: handle}, nil
+	return &StateLock{directory: directory, lock: handle}, nil
 }
 
-func (s *state) Close() error {
+// Close releases the lock and directory handles at most once.
+func (s *StateLock) Close() error {
 	s.once.Do(func() { s.err = errors.Join(windows.CloseHandle(s.lock), windows.CloseHandle(s.directory)) })
 	return s.err
 }

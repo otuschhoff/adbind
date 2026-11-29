@@ -127,10 +127,14 @@ func managedWindowsServicePlan(configPath string, installed windowsservice.Insta
 		StartTimeout: 30 * time.Second, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout,
 	}
 	factory := func(ctx context.Context) (windowsservice.Engine, error) {
-		return windowsservice.PrepareInstalled(ctx, cfg, windowsservice.InstalledOptions{
+		engine, err := windowsservice.PrepareInstalled(ctx, cfg, windowsservice.InstalledOptions{
 			Name: installed.Name, StateDirectory: installed.StateDirectory, ServiceSID: sid,
 			Generation: installed.Generation, VerifyCredentials: installed.VerifyCredentials,
 		})
+		if err != nil {
+			return nil, fmt.Errorf("prepare installed windows proxy: %w", err)
+		}
+		return engine, nil
 	}
 	return opts, factory, nil
 }

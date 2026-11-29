@@ -79,7 +79,7 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 						},
 					}, nil
 				})
-				var engine *generationEngine
+				var engine *GenerationEngine
 				defer func() {
 					releaseOwner()
 					releaseWatcher()

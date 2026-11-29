@@ -739,6 +739,34 @@ normal and race tests and the release fixture with fresh local binaries
 and SBOMs passed. No native Windows tests, container qualification, or
 live AD operations ran.
 
+**Configured lint cleanup, batch 36:** Closed eight `revive` naming
+findings and twelve `ireturn` findings relative to `80324a99`. The
+uncapped Linux amd64 inventory fell from 98 to 78, and Windows amd64
+from 112 to 92, excluding variable `gomoddirectives` reports. No
+lint rules, suppressions, nested AD SDK code, or sideband code changed.
+
+Approved Go source changes: `MaxWatchedDNs` became `WatchedDNLimit`
+in both configuration structs; `dns.DNSHealthProvider` became
+`dns.HealthProvider`; `domain.DomainInfo` and `DomainInfoScannerOptions`
+became `domain.Info` and `InfoScannerOptions`; `Domain.GetDnsDCs` became
+`GetDNSDCs`; `logging.LoggingHealth` became `logging.Health`; and the
+test mock's `GetPwUid` became `GetPwUID`. The watched-DN limit retains
+its serialized YAML and JSON keys, default, and bounds.
+
+Five LDAP constructors, two Kerberos authenticator factories, both
+Kerberos machine security-context methods, `dns.GetResolver`,
+`windowsplatform.OpenState`, and `windowsservice.PrepareInstalled`
+now return concrete pointers. Existing interfaces remain usable for
+consumers; callers that depend on the exact old function or method
+signatures must adapt them. The Windows service factory still returns
+a nil engine on failure and adds context while preserving the cause.
+
+Affected Linux short normal and race tests passed, including sideband
+tests, after excluding the three baseline configuration diagnostic
+failures listed above. Linux and Windows vet, Windows amd64 build and
+test cross-compilation, and the watched-DN serialization regression
+test passed. Windows tests were not run natively; no live AD work ran.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

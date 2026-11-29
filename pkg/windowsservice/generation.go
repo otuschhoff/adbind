@@ -28,7 +28,8 @@ type PolicyStatus struct {
 	Auth              config.EffectiveAuth   `json:"authentication"`
 }
 
-type generationEngine struct {
+// GenerationEngine owns the running managed proxy and its configuration generation.
+type GenerationEngine struct {
 	service  *proxylisteners.Service
 	logger   *logging.Logger
 	manager  *reconfigure.Manager
@@ -43,8 +44,8 @@ type generationEngine struct {
 	closeErr error
 }
 
-func newGenerationEngine(service *proxylisteners.Service, logger *logging.Logger, manager *reconfigure.Manager, opts InstalledOptions, restore func() error) *generationEngine {
-	engine := &generationEngine{
+func newGenerationEngine(service *proxylisteners.Service, logger *logging.Logger, manager *reconfigure.Manager, opts InstalledOptions, restore func() error) *GenerationEngine {
+	engine := &GenerationEngine{
 		service: service, logger: logger, manager: manager, opts: opts, restore: restore,
 		done: make(chan error, 1), watching: make(chan struct{}), closed: make(chan struct{}),
 	}
@@ -56,7 +57,7 @@ func newGenerationEngine(service *proxylisteners.Service, logger *logging.Logger
 	return engine
 }
 
-func (e *generationEngine) watch(source reconfigure.Source) {
+func (e *GenerationEngine) watch(source reconfigure.Source) {
 	if source == nil {
 		close(e.watching)
 		return
@@ -78,7 +79,8 @@ func (e *generationEngine) watch(source reconfigure.Source) {
 	}()
 }
 
-func (e *generationEngine) Snapshot() Report {
+// Snapshot reports listener and generation health with a bounded policy inspection.
+func (e *GenerationEngine) Snapshot() Report {
 	report := Report{
 		Generation: e.opts.Generation, Listeners: e.service.Snapshot(), Logging: e.logger.Health(),
 		CredentialsVerified: e.opts.VerifyCredentials, ServiceSID: e.opts.ServiceSID,
@@ -117,10 +119,14 @@ func (e *generationEngine) Snapshot() Report {
 	return report
 }
 
-func (e *generationEngine) Done() <-chan error                { return e.done }
-func (e *generationEngine) DiagnosticLogger() *logging.Logger { return e.logger }
+// Done returns the listener service's terminal notification channel.
+func (e *GenerationEngine) Done() <-chan error { return e.done }
 
-func (e *generationEngine) Close(ctx context.Context) error {
+// DiagnosticLogger returns the generation-owned logger.
+func (e *GenerationEngine) DiagnosticLogger() *logging.Logger { return e.logger }
+
+// Close starts shutdown once; ctx limits the caller's wait, not the drain.
+func (e *GenerationEngine) Close(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("shutdown context is required")
 	}

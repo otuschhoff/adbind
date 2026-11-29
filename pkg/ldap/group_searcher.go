@@ -8,22 +8,24 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sidlookup"
 )
 
-type groupSearcher struct {
+// DirectoryGroupSearcher looks up groups through an LDAP connection provider.
+type DirectoryGroupSearcher struct {
 	conn     ConnProvider
 	searcher Searcher
 	debug    bool
 }
 
 // NewGroupSearcher creates a group query facade over the supplied connection and searcher.
-func NewGroupSearcher(conn ConnProvider, searcher Searcher) GroupSearcher {
-	return &groupSearcher{conn: conn, searcher: searcher}
+func NewGroupSearcher(conn ConnProvider, searcher Searcher) *DirectoryGroupSearcher {
+	return &DirectoryGroupSearcher{conn: conn, searcher: searcher}
 }
 
-func (g *groupSearcher) queries() *ldapquery.QueryExecutor {
+func (g *DirectoryGroupSearcher) queries() *ldapquery.QueryExecutor {
 	return ldapquery.NewQueryExecutor(mappingSearcher{g.searcher}, g.conn.GetBaseDN(), 0)
 }
 
-func (g *groupSearcher) GetGroupByName(name string) (*GroupInfo, error) {
+// GetGroupByName finds a unique account name with a verified POSIX GID mapping.
+func (g *DirectoryGroupSearcher) GetGroupByName(name string) (*GroupInfo, error) {
 	if g.debug {
 		logging.Infof("[LDAP-GROUP] Getting group by name: %s", name)
 	}
@@ -34,7 +36,8 @@ func (g *groupSearcher) GetGroupByName(name string) (*GroupInfo, error) {
 	return group, nil
 }
 
-func (g *groupSearcher) GetGroupByGID(gid uint32) (*GroupInfo, error) {
+// GetGroupByGID finds a unique gidNumber and verifies its SID mapping when present.
+func (g *DirectoryGroupSearcher) GetGroupByGID(gid uint32) (*GroupInfo, error) {
 	if g.debug {
 		logging.Infof("[LDAP-GROUP] Getting group by GID: %d", gid)
 	}
@@ -45,7 +48,8 @@ func (g *groupSearcher) GetGroupByGID(gid uint32) (*GroupInfo, error) {
 	return group, nil
 }
 
-func (g *groupSearcher) ListGroups() ([]*GroupInfo, error) {
+// ListGroups returns POSIX groups from a single unpaged search without partial results.
+func (g *DirectoryGroupSearcher) ListGroups() ([]*GroupInfo, error) {
 	if g.debug {
 		logging.Infof("[LDAP-GROUP] Listing POSIX groups")
 	}
@@ -56,7 +60,8 @@ func (g *groupSearcher) ListGroups() ([]*GroupInfo, error) {
 	return groups, nil
 }
 
-func (g *groupSearcher) GetUserGroups(username string) ([]uint32, error) {
+// GetUserGroups returns validated GIDs for direct memberOf security groups only.
+func (g *DirectoryGroupSearcher) GetUserGroups(username string) ([]uint32, error) {
 	if g.debug {
 		logging.Infof("[LDAP-GROUP] Getting POSIX groups for user: %s", username)
 	}
@@ -67,4 +72,5 @@ func (g *groupSearcher) GetUserGroups(username string) ([]uint32, error) {
 	return gids, nil
 }
 
-func (g *groupSearcher) SetDebug(enabled bool) { g.debug = enabled }
+// SetDebug controls diagnostic logging for group queries.
+func (g *DirectoryGroupSearcher) SetDebug(enabled bool) { g.debug = enabled }
