@@ -603,6 +603,19 @@ scoped to progress and KDC tests. Linux vet and Windows amd64 build,
 test cross-compilation, and vet passed for supported packages. No native
 Windows tests or live AD operations were performed.
 
+The thirtieth batch is in progress. So far, it closes 33 distinct findings
+from `76ce2305` (17 short of the target). Root amd64 lint findings fell
+from 237 to 205 on Linux and from 217 to 209 on Windows, using the same
+per-file and analyzer count as the previous batch. Neither platform
+reported type-check findings or per-file analyzer increases.
+
+The changes simplify directory membership, refresh, credential read and
+Windows service ownership code, and constrain test fixture subprocess
+mounts and metrics connections. Offline Linux normal and race tests and
+vet passed for the affected packages. Windows amd64 build, test
+cross-compilation, and vet passed for supported packages. No native
+Windows, container qualification, or live AD operations ran.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

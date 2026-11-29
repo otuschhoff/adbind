@@ -99,12 +99,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	}
 	service, err := openServiceAccess(name, access)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-		for _, root := range []string{paths.DataDir, paths.InstallDir} {
-			if _, statErr := os.Lstat(root); !errors.Is(statErr, os.ErrNotExist) {
-				return nil, errors.Join(errors.New("service missing but installation roots remain; inspect the incomplete installation"), statErr)
-			}
-		}
-		return &ownedService{base: ServiceView{SchemaVersion: 1, Name: name, SCMState: "not-installed", Readiness: "unavailable"}}, nil
+		return absentOwnedService(name, paths)
 	}
 	if err != nil {
 		return nil, err
@@ -119,13 +114,46 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 		return nil, fmt.Errorf("resolve installed service SID: %w", err)
 	}
 	reader := nativeInstall{plan: &Plan{Name: name, Paths: paths}, next: installation{SID: sid}}
+	manifest, err := readOwnedManifest(&reader)
+	if err != nil {
+		return nil, err
+	}
+	view, err := inspectOwnedServiceConfig(service, name, sid, paths, manifest)
+	if err != nil {
+		return nil, err
+	}
+	if err = inspectOwnedServiceInputs(ctx, &reader, manifest, &view); err != nil {
+		return nil, err
+	}
+	if err = inspectOwnedServiceDirectories(paths, sid, &view); err != nil {
+		return nil, err
+	}
+	view.Recovery, err = inspectOwnedServiceRecovery(service)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(view.ACLs, func(i, j int) bool { return view.ACLs[i].Path < view.ACLs[j].Path })
+	return &ownedService{service: service, base: view}, nil
+}
+
+func absentOwnedService(name string, paths windowsplatform.Paths) (*ownedService, error) {
+	for _, root := range []string{paths.DataDir, paths.InstallDir} {
+		if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+			return nil, errors.Join(errors.New("service missing but installation roots remain; inspect the incomplete installation"), err)
+		}
+	}
+	return &ownedService{base: ServiceView{SchemaVersion: 1, Name: name, SCMState: "not-installed", Readiness: "unavailable"}}, nil
+}
+
+func readOwnedManifest(reader *nativeInstall) (installation, error) {
+	name, paths, sid := reader.plan.Name, reader.plan.Paths, reader.next.SID
 	body, err := reader.readManaged(filepath.Join(paths.DataDir, "installation.json"), false)
 	if err != nil {
-		return nil, fmt.Errorf("inspect managed ownership: %w", err)
+		return installation{}, fmt.Errorf("inspect managed ownership: %w", err)
 	}
 	defer clear(body)
 	if len(body) > 64<<10 {
-		return nil, errors.New("managed ownership manifest exceeds its size bound")
+		return installation{}, errors.New("managed ownership manifest exceeds its size bound")
 	}
 	var manifest installation
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -133,23 +161,27 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	if decodeManifestErr := decoder.Decode(&manifest); decodeManifestErr != nil || decoder.Decode(new(any)) != io.EOF ||
 		manifest.Owner != owner || manifest.Name != name || manifest.SID != sid || manifest.Generation == 0 ||
 		len(manifest.Files) < 3 || len(manifest.Files) > 12 {
-		return nil, errors.New("invalid or unrelated managed installation ownership")
+		return installation{}, errors.New("invalid or unrelated managed installation ownership")
 	}
 	reader.next.Generation = manifest.Generation
 	if storedCredentialsErr := validateStoredCredentials(manifest.Credentials); storedCredentialsErr != nil {
-		return nil, storedCredentialsErr
+		return installation{}, storedCredentialsErr
 	}
 	if manifest.Command != reader.command(false) {
-		return nil, errors.New("managed command does not match the owned paths and generation")
+		return installation{}, errors.New("managed command does not match the owned paths and generation")
 	}
+	return manifest, nil
+}
+
+func inspectOwnedServiceConfig(service *mgr.Service, name, sid string, paths windowsplatform.Paths, manifest installation) (ServiceView, error) {
 	sc, err := service.Config()
 	if err != nil {
-		return nil, fmt.Errorf("read owned service configuration: %w", err)
+		return ServiceView{}, fmt.Errorf("read owned service configuration: %w", err)
 	}
 	if sc.Description != owner || sc.BinaryPathName != manifest.Command ||
 		!strings.EqualFold(sc.ServiceStartName, `NT SERVICE\`+name) ||
 		sc.ServiceType != windows.SERVICE_WIN32_OWN_PROCESS || sc.SidType != windows.SERVICE_SID_TYPE_UNRESTRICTED {
-		return nil, errors.New("refusing an unrelated or modified service configuration")
+		return ServiceView{}, errors.New("refusing an unrelated or modified service configuration")
 	}
 	view := ServiceView{
 		SchemaVersion: 1, Name: name, Installed: true, Readiness: "unavailable",
@@ -168,47 +200,73 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	case mgr.StartDisabled:
 		view.Startup = "disabled"
 	default:
-		return nil, errors.New("owned service has an unexpected startup policy")
+		return ServiceView{}, errors.New("owned service has an unexpected startup policy")
 	}
-	var configBody, keytabBody []byte
-	defer func() { clear(configBody); clear(keytabBody) }()
+	return view, nil
+}
+
+type ownedServiceInputs struct {
+	config, keytab []byte
+}
+
+func (inputs *ownedServiceInputs) clear() {
+	clear(inputs.config)
+	clear(inputs.keytab)
+}
+
+func readOwnedServiceInputs(ctx context.Context, reader *nativeInstall, manifest installation, view *ServiceView, inputs *ownedServiceInputs) error {
+	paths := reader.plan.Paths
 	for path, expected := range manifest.Files {
 		if contextErr := ctx.Err(); contextErr != nil {
-			return nil, fmt.Errorf("verify installed service file digests: %w", contextErr)
+			return fmt.Errorf("verify installed service file digests: %w", contextErr)
 		}
 		if !reader.allowedFile(path) || len(expected) != 64 {
-			return nil, errors.New("ownership manifest contains an unmanaged input")
+			return errors.New("ownership manifest contains an unmanaged input")
 		}
 		data, readManagedErr := reader.readManaged(path, path == view.Executable)
 		if readManagedErr != nil {
-			return nil, fmt.Errorf("inspect managed input %s: %w", path, readManagedErr)
+			return fmt.Errorf("inspect managed input %s: %w", path, readManagedErr)
 		}
 		actual := digest(data)
 		switch path {
 		case paths.Config:
-			configBody = bytes.Clone(data)
+			inputs.config = bytes.Clone(data)
 		case paths.Keytab:
-			keytabBody = bytes.Clone(data)
+			inputs.keytab = bytes.Clone(data)
 		}
 		clear(data)
 		if actual != expected {
-			return nil, errors.New("managed input changed outside enable: " + path)
+			return errors.New("managed input changed outside enable: " + path)
 		}
 		view.ACLs = append(view.ACLs, ACLCheck{Path: path, Policy: "immutable-service-read", Verified: true})
 	}
-	if len(configBody) == 0 || len(keytabBody) == 0 || manifest.Files[view.Executable] == "" {
-		return nil, errors.New("managed manifest omits required configuration, executable or keytab")
+	if len(inputs.config) == 0 || len(inputs.keytab) == 0 || manifest.Files[view.Executable] == "" {
+		return errors.New("managed manifest omits required configuration, executable or keytab")
 	}
-	cfg, err := config.ParseConfigPlan(configBody)
+	return nil
+}
+
+func inspectOwnedServiceInputs(ctx context.Context, reader *nativeInstall, manifest installation, view *ServiceView) error {
+	var inputs ownedServiceInputs
+	defer inputs.clear()
+	if err := readOwnedServiceInputs(ctx, reader, manifest, view, &inputs); err != nil {
+		return err
+	}
+	paths := reader.plan.Paths
+	cfg, err := config.ParseConfigPlan(inputs.config)
 	if err != nil {
-		return nil, fmt.Errorf("parse installed service configuration: %w", err)
+		return fmt.Errorf("parse installed service configuration: %w", err)
 	}
 	if credentialManifestErr := validateCredentialManifest(manifest.Credentials, cfg); credentialManifestErr != nil {
-		return nil, credentialManifestErr
+		return credentialManifestErr
 	}
 	if cfg.Kerberos == nil || cfg.Kerberos.Keytab != paths.Keytab || cfg.Kerberos.Principal == "" {
-		return nil, errors.New("managed configuration does not identify the owned keytab and principal")
+		return errors.New("managed configuration does not identify the owned keytab and principal")
 	}
+	return inspectOwnedServiceKeytab(cfg, inputs.keytab, paths, view)
+}
+
+func inspectOwnedServiceKeytab(cfg *config.Config, keytabBody []byte, paths windowsplatform.Paths, view *ServiceView) error {
 	kt := keytab.New()
 	defer func() {
 		for i := range kt.Entries {
@@ -216,35 +274,39 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 		}
 	}()
 	if unmarshalKeytabErr := kt.Unmarshal(keytabBody); unmarshalKeytabErr != nil {
-		return nil, errors.New("managed keytab is corrupt or unsupported")
+		return errors.New("managed keytab is corrupt or unsupported")
 	}
 	shortName, err := os.Hostname()
 	if err != nil {
-		return nil, fmt.Errorf("read managed service host name: %w", err)
+		return fmt.Errorf("read managed service host name: %w", err)
 	}
 	cfg, selection, err := cfg.ResolveWindowsPrincipal(shortName, keytabutil.Metadata(kt))
 	if err != nil {
-		return nil, fmt.Errorf("resolve managed service principal: %w", err)
+		return fmt.Errorf("resolve managed service principal: %w", err)
 	}
 	settings, err := cfg.EffectiveWindowsSettings()
 	if err != nil {
-		return nil, fmt.Errorf("resolve managed service Windows settings: %w", err)
+		return fmt.Errorf("resolve managed service Windows settings: %w", err)
 	}
 	if settings.Logging.FilePath != paths.LogFile {
-		return nil, errors.New("managed log family differs from the owned log path")
+		return errors.New("managed log family differs from the owned log path")
 	}
 	view.Settings, view.Keytab = &settings, &KeytabSummary{State: "valid-aes", Identity: selection}
 	view.Configuration = nonSecretConfig(cfg)
 	if settings.Logging.EventLogEnabled {
-		info, inspectEventLogErr := logging.InspectEventLogSource(name)
+		info, inspectEventLogErr := logging.InspectEventLogSource(view.Name)
 		if inspectEventLogErr != nil {
-			return nil, fmt.Errorf("inspect configured Event Log source: %w", inspectEventLogErr)
+			return fmt.Errorf("inspect configured Event Log source: %w", inspectEventLogErr)
 		}
 		if !strings.EqualFold(info.MessageFile, view.Executable) {
-			return nil, errors.New("configured Event Log provider points outside the owned executable")
+			return errors.New("configured Event Log provider points outside the owned executable")
 		}
 		view.EventLog = &info
 	}
+	return nil
+}
+
+func inspectOwnedServiceDirectories(paths windowsplatform.Paths, sid string, view *ServiceView) error {
 	for _, item := range []struct {
 		path     string
 		writable bool
@@ -257,10 +319,10 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	} {
 		dir, _, openDirectoryErr := windowsplatform.OpenManagedDirectory(item.path, sid, item.writable, false)
 		if openDirectoryErr != nil {
-			return nil, fmt.Errorf("inspect managed directory %s: %w", item.path, openDirectoryErr)
+			return fmt.Errorf("inspect managed directory %s: %w", item.path, openDirectoryErr)
 		}
 		if closeDirectoryErr := dir.Close(); closeDirectoryErr != nil {
-			return nil, fmt.Errorf("close owned service directory after validation: %w", closeDirectoryErr)
+			return fmt.Errorf("close owned service directory after validation: %w", closeDirectoryErr)
 		}
 		policy := "immutable-service-read"
 		if item.writable {
@@ -268,6 +330,10 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 		}
 		view.ACLs = append(view.ACLs, ACLCheck{Path: item.path, Policy: policy, Verified: true})
 	}
+	return nil
+}
+
+func inspectOwnedServiceRecovery(service *mgr.Service) (*RecoveryPolicy, error) {
 	recovery := &RecoveryPolicy{}
 	actions, err := service.RecoveryActions()
 	if err != nil {
@@ -298,9 +364,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	if err != nil {
 		return nil, fmt.Errorf("read managed service reboot message: %w", err)
 	}
-	view.Recovery = recovery
-	sort.Slice(view.ACLs, func(i, j int) bool { return view.ACLs[i].Path < view.ACLs[j].Path })
-	return &ownedService{service: service, base: view}, nil
+	return recovery, nil
 }
 
 func openServiceAccess(name string, access uint32) (*mgr.Service, error) {

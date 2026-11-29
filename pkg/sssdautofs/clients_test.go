@@ -261,12 +261,20 @@ func TestStockSSSDAutofsMatrix(t *testing.T) {
 			verifyAutofsDigest(t, module, client)
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 			defer cancel()
-			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none",
-				"--env", "ADBIND_SSSD_AUTOFS_CONTAINER="+profile.ID(),
-				"--mount", "type=bind,src="+binary+",dst=/candidate,readonly",
-				"--mount", "type=bind,src="+source+",dst=/autofs-client.c,readonly",
-				"--mount", "type=bind,src="+module+",dst=/autofs-module.so,readonly",
-				"--mount", "type=bind,src="+receiptPath+",dst=/autofs-receipt.json,readonly",
+			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none")
+			command.Args = append(command.Args, "--env", "ADBIND_SSSD_AUTOFS_CONTAINER="+profile.ID())
+			for _, bind := range []struct{ source, target string }{
+				{source: binary, target: "/candidate"},
+				{source: source, target: "/autofs-client.c"},
+				{source: module, target: "/autofs-module.so"},
+				{source: receiptPath, target: "/autofs-receipt.json"},
+			} {
+				if !filepath.IsAbs(bind.source) || strings.ContainsAny(bind.source, ",\"\r\n\x00") {
+					t.Fatalf("invalid Docker bind source: %q", bind.source)
+				}
+				command.Args = append(command.Args, "--mount", "type=bind,src="+bind.source+",dst="+bind.target+",readonly")
+			}
+			command.Args = append(command.Args, "--",
 				client.ImageID, "/candidate", "-test.run", "^TestStockSSSDAutofsContainer$", "-test.v", "-test.timeout=90s")
 			output, err := command.CombinedOutput()
 			t.Logf("stock autofs profile=%s image=%s library=%s\n%s", profile.ID(), client.ImageID, client.SHA256, output)

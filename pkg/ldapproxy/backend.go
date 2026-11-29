@@ -22,12 +22,16 @@ import (
 const searchCredit = 16*MaxFrame + 65536
 
 type readSession interface {
+	readSessionAuthority
+	Search(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)
+	Close()
+}
+
+type readSessionAuthority interface {
 	DC() string
 	Identity() string
 	IsMachine() bool
 	Current() bool
-	Search(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)
-	Close()
 }
 
 // authorization owns user sessions or a bounded credential token. User reads

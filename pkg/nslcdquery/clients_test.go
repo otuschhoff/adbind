@@ -297,21 +297,36 @@ func TestStockNSLCDClientMatrix(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
 			defer cancel()
-			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none", "--read-only",
-				"--tmpfs", "/run",
+			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/run")
+			command.Args = append(command.Args,
 				"--env", "ADBIND_NSLCD_CLIENT_CONTAINER="+tuple.ID,
 				"--env", fmt.Sprintf("ADBIND_NSLCD_NESTED_RACE=%t", race),
-				"--env", "LD_LIBRARY_PATH=/original/"+filepath.Dir(tuple.ModulePath),
-				"--mount", "type=bind,src="+candidate+",dst=/candidate,readonly",
-				"--mount", "type=bind,src="+path+",dst=/nslcd-inventory.json,readonly",
-				"--mount", "type=bind,src="+filepath.Join(root, "root")+",dst=/original,readonly",
-				"--mount", "type=bind,src="+clientWork+",dst=/work",
-				"--mount", "type=bind,src="+filepath.Join(results, "fixture-nsswitch.conf")+",dst=/etc/nsswitch.conf,readonly",
-				"--mount", "type=bind,src="+filepath.Join(results, "fixture-passwd")+",dst=/etc/passwd,readonly",
-				"--mount", "type=bind,src="+filepath.Join(results, "fixture-group")+",dst=/etc/group,readonly",
-				"--mount", "type=bind,src="+filepath.Join(results, "fixture-services")+",dst=/etc/services,readonly",
-				"--mount", "type=bind,src="+filepath.Join(results, "fixture-hosts")+",dst=/etc/hosts,readonly",
-				"--mount", "type=bind,src="+filepath.Join(results, "fixture-networks")+",dst=/etc/networks,readonly",
+				"--env", "LD_LIBRARY_PATH=/original/"+filepath.Dir(tuple.ModulePath))
+			for _, bind := range []struct {
+				source, target string
+				writable       bool
+			}{
+				{source: candidate, target: "/candidate"},
+				{source: path, target: "/nslcd-inventory.json"},
+				{source: filepath.Join(root, "root"), target: "/original"},
+				{source: clientWork, target: "/work", writable: true},
+				{source: filepath.Join(results, "fixture-nsswitch.conf"), target: "/etc/nsswitch.conf"},
+				{source: filepath.Join(results, "fixture-passwd"), target: "/etc/passwd"},
+				{source: filepath.Join(results, "fixture-group"), target: "/etc/group"},
+				{source: filepath.Join(results, "fixture-services"), target: "/etc/services"},
+				{source: filepath.Join(results, "fixture-hosts"), target: "/etc/hosts"},
+				{source: filepath.Join(results, "fixture-networks"), target: "/etc/networks"},
+			} {
+				if !filepath.IsAbs(bind.source) || strings.ContainsAny(bind.source, ",\"\r\n\x00") {
+					t.Fatalf("invalid Docker bind source: %q", bind.source)
+				}
+				mount := "type=bind,src=" + bind.source + ",dst=" + bind.target
+				if !bind.writable {
+					mount += ",readonly"
+				}
+				command.Args = append(command.Args, "--mount", mount)
+			}
+			command.Args = append(command.Args, "--",
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockNSLCDClientContainer$", "-test.v", "-test.timeout=130s")
 			output, commandErr := command.CombinedOutput()
 			t.Logf("native nslcd profile=%s ELF=%d nested-race=%t\n%s", tuple.ID, tuple.ELFClass, race, output)

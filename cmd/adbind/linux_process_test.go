@@ -223,8 +223,8 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 				}
 				f := &linuxDirectoryFixture{
 					observe: pairs["observe"].tcp.Addr().String(),
-					http:    &http.Client{Timeout: 200 * time.Millisecond},
 				}
+				f.http = newLinuxMetricsClient(t, f.observe, 200*time.Millisecond)
 				// The executable cannot inherit proxy descriptors. Hold both namespaces
 				// until startup, then classify any handoff collision without retrying.
 				release()

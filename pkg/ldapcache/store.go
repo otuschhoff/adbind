@@ -43,6 +43,7 @@ type Policy struct {
 var cacheConfiguration struct {
 	policy   atomic.Pointer[Policy]
 	revision atomic.Uint64
+	debug    atomic.Bool
 }
 
 // DefaultPolicy returns the built-in limits, independent of process configuration.
@@ -122,15 +123,13 @@ func isVariantAttribute(name string) bool {
 	}
 }
 
-var debugEnabled atomic.Bool
-
 // SetDebug enables verbose LDAP cache logging for reads/writes/misses.
 func SetDebug(enabled bool) {
-	debugEnabled.Store(enabled)
+	cacheConfiguration.debug.Store(enabled)
 }
 
 func debugf(format string, args ...any) {
-	if debugEnabled.Load() {
+	if cacheConfiguration.debug.Load() {
 		logging.Debugf("[LDAPCACHE] "+format, args...)
 	}
 }

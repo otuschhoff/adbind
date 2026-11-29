@@ -334,21 +334,32 @@ func TestStockSSSDSSHMatrix(t *testing.T) {
 			if matches != 1 {
 				t.Fatal("stock image is missing, duplicated or mutable")
 			}
-			args := []string{
-				"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
-				"--tmpfs", "/work:exec,mode=1777", "--tmpfs", "/var/lib/sss:mode=0755",
-				"--env", "ADBIND_SSSD_SSH_CONTAINER=" + client.Profile,
-				"--mount", "type=bind,src=" + binaryPath + ",dst=/candidate,readonly",
-				"--mount", "type=bind,src=" + receiptPath + ",dst=/ssh-receipt.json,readonly",
-			}
-			if client.ELFClass == 1 {
-				args = append(args, "--mount", "type=bind,src="+filepath.Join(root, client.Profile)+",dst=/restored,readonly",
-					"--env", "LD_LIBRARY_PATH=/restored/usr/lib/i386-linux-gnu/sssd")
-			}
-			args = append(args, client.ImageID, "/candidate", "-test.run", "^TestStockSSSDSSHContainer$", "-test.v", "-test.timeout=90s")
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 			defer cancel()
-			output, err := exec.CommandContext(ctx, "sudo", args...).CombinedOutput()
+			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none", "--read-only",
+				"--tmpfs", "/work:exec,mode=1777", "--tmpfs", "/var/lib/sss:mode=0755",
+			)
+			command.Args = append(command.Args, "--env", "ADBIND_SSSD_SSH_CONTAINER="+client.Profile)
+			type mount struct{ source, target string }
+			mounts := []mount{
+				{source: binaryPath, target: "/candidate"},
+				{source: receiptPath, target: "/ssh-receipt.json"},
+			}
+			if client.ELFClass == 1 {
+				mounts = append(mounts, mount{source: filepath.Join(root, client.Profile), target: "/restored"})
+			}
+			for _, bind := range mounts {
+				if !filepath.IsAbs(bind.source) || strings.ContainsAny(bind.source, ",\"\r\n\x00") {
+					t.Fatalf("invalid Docker bind source: %q", bind.source)
+				}
+				command.Args = append(command.Args, "--mount", "type=bind,src="+bind.source+",dst="+bind.target+",readonly")
+			}
+			if client.ELFClass == 1 {
+				command.Args = append(command.Args, "--env", "LD_LIBRARY_PATH=/restored/usr/lib/i386-linux-gnu/sssd")
+			}
+			command.Args = append(command.Args, "--",
+				client.ImageID, "/candidate", "-test.run", "^TestStockSSSDSSHContainer$", "-test.v", "-test.timeout=90s")
+			output, err := command.CombinedOutput()
 			t.Logf("profile=%s image=%s ELF=%d\n%s", client.Profile, client.ImageID, client.ELFClass, output)
 			if err != nil {
 				t.Fatalf("stock SSH qualification failed: %v", err)

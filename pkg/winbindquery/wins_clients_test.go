@@ -309,12 +309,15 @@ func TestStockWINSClientMatrix(t *testing.T) {
 			winsDigest(t, tuple.Header.HostPath, tuple.Header.SHA256, 0)
 			ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none",
+			cmd := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none")
+			cmd.Args = append(cmd.Args,
 				"--env", "ADBIND_WINS_CLIENT_CONTAINER="+tuple.ID,
-				"--env", fmt.Sprintf("ADBIND_WINS_CLIENT_RACE=%t", race),
-				"--mount", "type=bind,src="+binary+",dst=/candidate,readonly",
-				"--mount", "type=bind,src="+path+",dst=/wins-inventory.json,readonly",
-				"--mount", "type=bind,src="+filepath.Dir(tuple.Header.HostPath)+",dst=/headers,readonly",
+				"--env", fmt.Sprintf("ADBIND_WINS_CLIENT_RACE=%t", race))
+			cmd.Args = appendStockBindMounts(t, cmd.Args,
+				stockBindMount{source: binary, target: "/candidate"},
+				stockBindMount{source: path, target: "/wins-inventory.json"},
+				stockBindMount{source: filepath.Dir(tuple.Header.HostPath), target: "/headers"})
+			cmd.Args = append(cmd.Args, "--",
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockWINSClientContainer$", "-test.v", "-test.timeout=100s")
 			output, commandErr := cmd.CombinedOutput()
 			t.Logf("original WINS profile=%s library-ELF=%d nested-race=%t\n%s",

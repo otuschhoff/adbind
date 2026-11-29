@@ -109,15 +109,17 @@ func TestStockNativeQueryMatrix(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none",
-				"--env", "ADBIND_NATIVE_QUERY_CONTAINER="+profile.ID(),
-				"--mount", "type=bind,src="+binary+",dst=/candidate,readonly",
-				"--mount", "type=bind,src="+filepath.Dir(probe.HostPath)+",dst=/lq03,readonly",
-				"--mount", "type=bind,src="+path+",dst=/inventory.json,readonly",
-				"--mount", "type=bind,src="+frozen+",dst=/frozen.json,readonly",
-				"--mount", "type=bind,src="+source+",dst=/wbc-client.c,readonly",
-				"--mount", "type=bind,src="+enumSource+",dst=/enum-client.c,readonly",
-				"--mount", "type=bind,src="+sidSource+",dst=/wbc-sid-batch-membership.c,readonly",
+			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none")
+			command.Args = append(command.Args, "--env", "ADBIND_NATIVE_QUERY_CONTAINER="+profile.ID())
+			command.Args = appendStockBindMounts(t, command.Args,
+				stockBindMount{source: binary, target: "/candidate"},
+				stockBindMount{source: filepath.Dir(probe.HostPath), target: "/lq03"},
+				stockBindMount{source: path, target: "/inventory.json"},
+				stockBindMount{source: frozen, target: "/frozen.json"},
+				stockBindMount{source: source, target: "/wbc-client.c"},
+				stockBindMount{source: enumSource, target: "/enum-client.c"},
+				stockBindMount{source: sidSource, target: "/wbc-sid-batch-membership.c"})
+			command.Args = append(command.Args, "--",
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockNativeQueryContainer$", "-test.v", "-test.timeout=25s")
 			output, err := command.CombinedOutput()
 			t.Logf("immutable profile=%s image=%s\n%s", profile.ID(), tuple.ImageID, output)
@@ -126,6 +128,19 @@ func TestStockNativeQueryMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+type stockBindMount struct{ source, target string }
+
+func appendStockBindMounts(t *testing.T, args []string, mounts ...stockBindMount) []string {
+	t.Helper()
+	for _, bind := range mounts {
+		if !filepath.IsAbs(bind.source) || strings.ContainsAny(bind.source, ",\"\r\n\x00") {
+			t.Fatalf("invalid Docker bind source: %q", bind.source)
+		}
+		args = append(args, "--mount", "type=bind,src="+bind.source+",dst="+bind.target+",readonly")
+	}
+	return args
 }
 
 func verifyClient(t *testing.T, id string) clientBinary {

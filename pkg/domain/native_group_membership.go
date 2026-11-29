@@ -193,117 +193,158 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 	if actualSID != sid || !containsFold(root.GetEqualFoldAttributeValues("objectClass"), "group") {
 		return nil, membershipFailure("group SID")
 	}
-	type node struct {
-		dn    string
-		depth int
-		entry *ldap.Entry
+	walk := nativeGroupWalk{
+		base: base, domainSID: domainSID, search: search, attributes: attributes,
+		queue: []nativeGroupNode{{dn: root.DN, entry: root}}, bytes: len(root.DN),
+		seen: make(map[string]*ldap.DN),
 	}
-	queue := []node{{dn: root.DN, entry: root}}
-	queueBytes := len(root.DN)
-	seen := make(map[string]*ldap.DN)
 	var users []string
-	for index := 0; index < len(queue); index++ {
+	for index := 0; index < len(walk.queue); index++ {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("resolve native group member SIDs: %w", err)
 		}
-		current := queue[index]
-		if current.depth > 32 || len(queue) > maxNativeMembershipSIDs {
-			return nil, membershipTooLarge()
-		}
-		entry := current.entry
-		if entry == nil {
-			result, err := search(ldap.NewSearchRequest(current.dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-				2, nativeMembershipSeconds, false, "(objectClass=*)", attributes, nil))
-			if err != nil {
-				return nil, err
-			}
-			entry, _, err = membershipEntry(result, current.dn, base)
-			if err != nil {
-				return nil, err
-			}
-		}
-		memberSID, err := ldapattr.EntrySID(entry)
-		if err != nil {
-			return nil, fmt.Errorf("decode group member SID: %w", err)
-		}
-		dn, err := ldap.ParseDN(entry.DN)
-		if err != nil {
-			return nil, fmt.Errorf("parse group member DN: %w", err)
-		}
-		if other, exists := seen[memberSID]; exists {
-			if !other.EqualFold(dn) {
-				return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
-			}
-			continue
-		}
-		seen[memberSID] = dn
-		classes := entry.GetEqualFoldAttributeValues("objectClass")
-		user, group := containsFold(classes, "user"), containsFold(classes, "group")
-		if user == group || containsFold(classes, "computer") {
-			return nil, membershipFailure("member objectClass")
-		}
-		if user {
-			users = append(users, memberSID)
-			continue
-		}
-		primaryGroup := memberSID[:strings.LastIndexByte(memberSID, '-')] == domainSID
-		if !primaryGroup {
-			if memberSID[:strings.LastIndexByte(memberSID, '-')] != "S-1-5-32" {
-				return nil, membershipFailure("group SID domain")
-			}
-			raw, groupTypeErr := ldapattr.SingleAttribute(entry, "groupType")
-			if groupTypeErr != nil {
-				return nil, fmt.Errorf("read nested group type: %w", groupTypeErr)
-			}
-			value, parseErr := strconv.ParseInt(raw, 10, 64)
-			if parseErr != nil || value < -1<<31 || value > 1<<32-1 ||
-				uint32(value)&0x8000000F != 0x80000005 {
-				return nil, membershipFailure("group SID domain")
-			}
-		}
-		if rangeErr := ldapattr.RejectRangedAttributes(entry, "member"); rangeErr != nil {
-			return nil, fmt.Errorf("check group member list completeness: %w", rangeErr)
-		}
-		members := entry.GetEqualFoldAttributeValues("member")
-		if _, attributeErr := membershipAttribute(entry, "member"); attributeErr != nil {
-			return nil, attributeErr
-		}
-		if len(members) > maxNativeMembershipSIDs-len(queue) {
-			return nil, membershipTooLarge()
-		}
-		for _, member := range members {
-			dn, parseErr := ldap.ParseDN(member)
-			owner, _ := ldap.ParseDN(base)
-			if parseErr != nil || !owner.AncestorOfFold(dn) {
-				return nil, membershipFailure("member DN")
-			}
-			queueBytes += len(member) + 64
-			if queueBytes > nativeMembershipByteLimit {
-				return nil, membershipTooLarge()
-			}
-			queue = append(queue, node{dn: member, depth: current.depth + 1})
-		}
-		// AD omits primary-only users from member. Samba's AD group-record
-		// provider adds those users for every traversed group, not just root.
-		if !primaryGroup {
-			continue
-		}
-		err = readNativePrimaryGroupMembers(ctx, base, domainSID, memberSID, search, func(entry *ldap.Entry) error {
-			queueBytes += len(entry.DN) + 64
-			if len(queue) == maxNativeMembershipSIDs || queueBytes > nativeMembershipByteLimit {
-				return membershipTooLarge()
-			}
-			queue = append(queue, node{dn: entry.DN, depth: current.depth + 1, entry: entry})
-			return nil
-		})
+		userSID, err := walk.visit(ctx, walk.queue[index])
 		if err != nil {
 			return nil, err
+		}
+		if userSID != "" {
+			users = append(users, userSID)
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return users, fmt.Errorf("finish native group member lookup: %w", err)
 	}
 	return users, nil
+}
+
+type nativeGroupNode struct {
+	dn    string
+	depth int
+	entry *ldap.Entry
+}
+
+type nativeGroupWalk struct {
+	base, domainSID string
+	search          nativeMembershipSearch
+	attributes      []string
+	queue           []nativeGroupNode
+	bytes           int
+	seen            map[string]*ldap.DN
+}
+
+func (w *nativeGroupWalk) loadNode(node nativeGroupNode) (*ldap.Entry, error) {
+	if node.depth > 32 || len(w.queue) > maxNativeMembershipSIDs {
+		return nil, membershipTooLarge()
+	}
+	if node.entry != nil {
+		return node.entry, nil
+	}
+	result, err := w.search(ldap.NewSearchRequest(node.dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		2, nativeMembershipSeconds, false, "(objectClass=*)", w.attributes, nil))
+	if err != nil {
+		return nil, err
+	}
+	entry, _, err := membershipEntry(result, node.dn, w.base)
+	return entry, err
+}
+
+func (w *nativeGroupWalk) visit(ctx context.Context, node nativeGroupNode) (string, error) {
+	entry, err := w.loadNode(node)
+	if err != nil {
+		return "", err
+	}
+	sid, err := ldapattr.EntrySID(entry)
+	if err != nil {
+		return "", fmt.Errorf("decode group member SID: %w", err)
+	}
+	dn, err := ldap.ParseDN(entry.DN)
+	if err != nil {
+		return "", fmt.Errorf("parse group member DN: %w", err)
+	}
+	if other, exists := w.seen[sid]; exists {
+		if !other.EqualFold(dn) {
+			return "", &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
+		}
+		return "", nil
+	}
+	w.seen[sid] = dn
+	classes := entry.GetEqualFoldAttributeValues("objectClass")
+	user, group := containsFold(classes, "user"), containsFold(classes, "group")
+	if user == group || containsFold(classes, "computer") {
+		return "", membershipFailure("member objectClass")
+	}
+	if user {
+		return sid, nil
+	}
+	return "", w.expand(ctx, entry, sid, node.depth+1)
+}
+
+func (w *nativeGroupWalk) expand(ctx context.Context, entry *ldap.Entry, sid string, depth int) error {
+	prefix := sid[:strings.LastIndexByte(sid, '-')]
+	if prefix != w.domainSID {
+		if err := validateBuiltinMemberGroup(entry, prefix); err != nil {
+			return err
+		}
+	}
+	if err := w.enqueueMembers(entry, depth); err != nil {
+		return err
+	}
+	// AD omits primary-only users from member. Samba's AD group-record
+	// provider adds those users for every traversed group, not just root.
+	if prefix != w.domainSID {
+		return nil
+	}
+	return readNativePrimaryGroupMembers(ctx, w.base, w.domainSID, sid, w.search, func(entry *ldap.Entry) error {
+		return w.enqueue(nativeGroupNode{dn: entry.DN, depth: depth, entry: entry})
+	})
+}
+
+func validateBuiltinMemberGroup(entry *ldap.Entry, sidPrefix string) error {
+	if sidPrefix != "S-1-5-32" {
+		return membershipFailure("group SID domain")
+	}
+	raw, err := ldapattr.SingleAttribute(entry, "groupType")
+	if err != nil {
+		return fmt.Errorf("read nested group type: %w", err)
+	}
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value < -1<<31 || value > 1<<32-1 || uint32(value)&0x8000000F != 0x80000005 {
+		return membershipFailure("group SID domain")
+	}
+	return nil
+}
+
+func (w *nativeGroupWalk) enqueueMembers(entry *ldap.Entry, depth int) error {
+	if err := ldapattr.RejectRangedAttributes(entry, "member"); err != nil {
+		return fmt.Errorf("check group member list completeness: %w", err)
+	}
+	members := entry.GetEqualFoldAttributeValues("member")
+	if _, err := membershipAttribute(entry, "member"); err != nil {
+		return err
+	}
+	if len(members) > maxNativeMembershipSIDs-len(w.queue) {
+		return membershipTooLarge()
+	}
+	for _, member := range members {
+		dn, err := ldap.ParseDN(member)
+		owner, _ := ldap.ParseDN(w.base)
+		if err != nil || !owner.AncestorOfFold(dn) {
+			return membershipFailure("member DN")
+		}
+		if err := w.enqueue(nativeGroupNode{dn: member, depth: depth}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *nativeGroupWalk) enqueue(node nativeGroupNode) error {
+	w.bytes += len(node.dn) + 64
+	if len(w.queue) == maxNativeMembershipSIDs || w.bytes > nativeMembershipByteLimit {
+		return membershipTooLarge()
+	}
+	w.queue = append(w.queue, node)
+	return nil
 }
 
 func readNativeMembershipDomainSID(base string, search nativeMembershipSearch) (string, error) {
@@ -467,42 +508,9 @@ func readNativeAliases(ctx context.Context, base, domainSID string, members []st
 	if actualSID != domainSID {
 		return nil, membershipFailure("domain SID")
 	}
-	seenSID := make(map[string]bool)
-	var dns []*ldap.DN
-	var filters strings.Builder
-	for _, member := range members {
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("build native alias member filter: %w", err)
-		}
-		sid, err := ldapattr.CanonicalSID(member)
-		if err != nil {
-			return nil, fmt.Errorf("validate member SID for alias lookup: %w", err)
-		}
-		if seenSID[sid] {
-			continue
-		}
-		seenSID[sid] = true
-		result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2,
-			nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")", []string{"objectSid", "objectClass"}, nil))
-		if err != nil {
-			return nil, err
-		}
-		if result != nil && len(result.Entries) == 0 && len(result.Referrals) == 0 {
-			continue
-		}
-		entry, actualSID, err := membershipEntry(result, "", base)
-		if err != nil {
-			return nil, err
-		}
-		if actualSID != sid {
-			return nil, membershipFailure("alias member SID")
-		}
-		dn, _ := ldap.ParseDN(entry.DN)
-		dns = append(dns, dn)
-		filters.WriteString("(member=" + ldap.EscapeFilter(entry.DN) + ")")
-		if filters.Len() > 64<<10 {
-			return nil, membershipTooLarge()
-		}
+	dns, filter, err := resolveAliasMemberFilter(ctx, base, members, search)
+	if err != nil {
+		return nil, err
 	}
 	if len(dns) == 0 {
 		if err := ctx.Err(); err != nil {
@@ -510,105 +518,201 @@ func readNativeAliases(ctx context.Context, base, domainSID string, members []st
 		}
 		return nil, nil
 	}
+	walk := nativeAliasWalk{
+		base: base, domainSID: domainSID, filter: filter, search: search, members: dns,
+		seen: make(map[string]string), cookies: make(map[string]bool),
+	}
+	return walk.read(ctx)
+}
+
+func resolveAliasMemberFilter(ctx context.Context, base string, members []string, search nativeMembershipSearch) ([]*ldap.DN, string, error) {
+	seenSID := make(map[string]bool)
+	var dns []*ldap.DN
+	var filters strings.Builder
+	for _, member := range members {
+		if err := ctx.Err(); err != nil {
+			return nil, "", fmt.Errorf("build native alias member filter: %w", err)
+		}
+		sid, err := ldapattr.CanonicalSID(member)
+		if err != nil {
+			return nil, "", fmt.Errorf("validate member SID for alias lookup: %w", err)
+		}
+		if seenSID[sid] {
+			continue
+		}
+		seenSID[sid] = true
+		entry, err := resolveAliasMember(base, sid, search)
+		if err != nil {
+			return nil, "", err
+		}
+		if entry == nil {
+			continue
+		}
+		dn, _ := ldap.ParseDN(entry.DN)
+		dns = append(dns, dn)
+		filters.WriteString("(member=" + ldap.EscapeFilter(entry.DN) + ")")
+		if filters.Len() > 64<<10 {
+			return nil, "", membershipTooLarge()
+		}
+	}
 	filter := "(&(objectClass=group)(groupType:1.2.840.113556.1.4.803:=2147483648)(groupType:1.2.840.113556.1.4.803:=4)(!(groupType:1.2.840.113556.1.4.803:=1))(|" + filters.String() + "))"
-	var aliases []string
-	seenAliases, seenCookies := make(map[string]string), make(map[string]bool)
+	return dns, filter, nil
+}
+
+func resolveAliasMember(base, sid string, search nativeMembershipSearch) (*ldap.Entry, error) {
+	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2,
+		nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")", []string{"objectSid", "objectClass"}, nil))
+	if err != nil {
+		return nil, err
+	}
+	if result != nil && len(result.Entries) == 0 && len(result.Referrals) == 0 {
+		return nil, nil
+	}
+	entry, actualSID, err := membershipEntry(result, "", base)
+	if err != nil {
+		return nil, err
+	}
+	if actualSID != sid {
+		return nil, membershipFailure("alias member SID")
+	}
+	return entry, nil
+}
+
+type nativeAliasWalk struct {
+	base, domainSID, filter string
+	search                  nativeMembershipSearch
+	members                 []*ldap.DN
+	seen                    map[string]string
+	cookies                 map[string]bool
+	aliases                 []string
+	records, bytes          int
+}
+
+func (w *nativeAliasWalk) read(ctx context.Context) ([]string, error) {
 	var cookie []byte
-	records := 0
-	bytes := 0
 	for page := 0; page < 64; page++ {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("read native alias membership page: %w", err)
 		}
 		paging := ldap.NewControlPaging(256)
 		paging.SetCookie(cookie)
-		result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0,
-			nativeMembershipSeconds, false, filter, []string{"objectSid", "objectClass", "groupType", "member"}, []ldap.Control{paging}))
+		result, err := w.search(ldap.NewSearchRequest(w.base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0,
+			nativeMembershipSeconds, false, w.filter, []string{"objectSid", "objectClass", "groupType", "member"}, []ldap.Control{paging}))
 		if err != nil {
 			return nil, err
 		}
-		if result == nil || len(result.Referrals) != 0 {
-			return nil, membershipFailure("alias page")
+		next, err := w.consumePage(result)
+		if err != nil {
+			return nil, err
 		}
-		records += len(result.Entries)
-		if records > maxNativeMembershipSIDs {
-			return nil, membershipTooLarge()
-		}
-		for _, entry := range result.Entries {
-			_, sid, err := membershipEntry(&ldap.SearchResult{Entries: []*ldap.Entry{entry}}, "", base)
-			if err != nil {
-				return nil, err
-			}
-			if sid[:strings.LastIndexByte(sid, '-')] != domainSID || !containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "group") {
-				return nil, membershipFailure("alias SID")
-			}
-			rawType, err := ldapattr.SingleAttribute(entry, "groupType")
-			if err != nil {
-				return nil, fmt.Errorf("read candidate alias group type: %w", err)
-			}
-			value, err := strconv.ParseInt(rawType, 10, 64)
-			if err != nil || value < -1<<31 || value > 1<<32-1 ||
-				uint32(value)&0x80000000 == 0 || uint32(value)&0xF != 4 {
-				return nil, membershipFailure("alias groupType")
-			}
-			if err := ldapattr.RejectRangedAttributes(entry, "member"); err != nil {
-				return nil, fmt.Errorf("check alias member list completeness: %w", err)
-			}
-			if _, err := membershipAttribute(entry, "member"); err != nil {
-				return nil, err
-			}
-			matched := false
-			for _, raw := range entry.GetEqualFoldAttributeValues("member") {
-				dn, err := ldap.ParseDN(raw)
-				if err != nil {
-					return nil, fmt.Errorf("parse alias member DN: %w", err)
-				}
-				for _, input := range dns {
-					matched = matched || input.EqualFold(dn)
-				}
-			}
-			if !matched {
-				return nil, membershipFailure("alias member")
-			}
-			if other, exists := seenAliases[sid]; exists {
-				first, _ := ldap.ParseDN(other)
-				current, _ := ldap.ParseDN(entry.DN)
-				if !first.EqualFold(current) {
-					return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
-				}
-				continue
-			}
-			seenAliases[sid] = entry.DN
-			bytes += len(sid) + len(entry.DN) + 64
-			if bytes > nativeMembershipByteLimit {
-				return nil, membershipTooLarge()
-			}
-			aliases = append(aliases, sid)
-		}
-		pagingControls := 0
-		for _, control := range result.Controls {
-			if control == nil {
-				return nil, membershipFailure("alias paging control")
-			}
-			if control.GetControlType() == ldap.ControlTypePaging {
-				pagingControls++
-			}
-		}
-		control, ok := ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
-		if !ok || control == nil || pagingControls != 1 {
-			return nil, membershipFailure("alias paging control")
-		}
-		if len(control.Cookie) == 0 {
+		if len(next) == 0 {
 			if err := ctx.Err(); err != nil {
-				return aliases, fmt.Errorf("finish native alias membership paging: %w", err)
+				return w.aliases, fmt.Errorf("finish native alias membership paging: %w", err)
 			}
-			return aliases, nil
+			return w.aliases, nil
 		}
-		if len(control.Cookie) > 4096 || seenCookies[string(control.Cookie)] {
-			return nil, membershipFailure("alias paging cookie")
-		}
-		seenCookies[string(control.Cookie)] = true
-		cookie = append(cookie[:0], control.Cookie...)
+		cookie = append(cookie[:0], next...)
 	}
 	return nil, membershipTooLarge()
+}
+
+func (w *nativeAliasWalk) consumePage(result *ldap.SearchResult) ([]byte, error) {
+	if result == nil || len(result.Referrals) != 0 {
+		return nil, membershipFailure("alias page")
+	}
+	w.records += len(result.Entries)
+	if w.records > maxNativeMembershipSIDs {
+		return nil, membershipTooLarge()
+	}
+	for _, entry := range result.Entries {
+		if err := w.recordAlias(entry); err != nil {
+			return nil, err
+		}
+	}
+	return w.nextCookie(result.Controls)
+}
+
+func (w *nativeAliasWalk) nextCookie(controls []ldap.Control) ([]byte, error) {
+	pagingControls := 0
+	for _, control := range controls {
+		if control == nil {
+			return nil, membershipFailure("alias paging control")
+		}
+		if control.GetControlType() == ldap.ControlTypePaging {
+			pagingControls++
+		}
+	}
+	control, ok := ldap.FindControl(controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+	if !ok || control == nil || pagingControls != 1 {
+		return nil, membershipFailure("alias paging control")
+	}
+	cookie := control.Cookie
+	if len(cookie) == 0 {
+		return nil, nil
+	}
+	if len(cookie) > 4096 || w.cookies[string(cookie)] {
+		return nil, membershipFailure("alias paging cookie")
+	}
+	w.cookies[string(cookie)] = true
+	return cookie, nil
+}
+
+func (w *nativeAliasWalk) recordAlias(entry *ldap.Entry) error {
+	_, sid, err := membershipEntry(&ldap.SearchResult{Entries: []*ldap.Entry{entry}}, "", w.base)
+	if err != nil {
+		return err
+	}
+	if sid[:strings.LastIndexByte(sid, '-')] != w.domainSID || !containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "group") {
+		return membershipFailure("alias SID")
+	}
+	if err := w.validateAliasMembership(entry); err != nil {
+		return err
+	}
+	if other, exists := w.seen[sid]; exists {
+		first, _ := ldap.ParseDN(other)
+		current, _ := ldap.ParseDN(entry.DN)
+		if !first.EqualFold(current) {
+			return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
+		}
+		return nil
+	}
+	w.seen[sid] = entry.DN
+	w.bytes += len(sid) + len(entry.DN) + 64
+	if w.bytes > nativeMembershipByteLimit {
+		return membershipTooLarge()
+	}
+	w.aliases = append(w.aliases, sid)
+	return nil
+}
+
+func (w *nativeAliasWalk) validateAliasMembership(entry *ldap.Entry) error {
+	rawType, err := ldapattr.SingleAttribute(entry, "groupType")
+	if err != nil {
+		return fmt.Errorf("read candidate alias group type: %w", err)
+	}
+	value, err := strconv.ParseInt(rawType, 10, 64)
+	if err != nil || value < -1<<31 || value > 1<<32-1 ||
+		uint32(value)&0x80000000 == 0 || uint32(value)&0xF != 4 {
+		return membershipFailure("alias groupType")
+	}
+	if err := ldapattr.RejectRangedAttributes(entry, "member"); err != nil {
+		return fmt.Errorf("check alias member list completeness: %w", err)
+	}
+	if _, err := membershipAttribute(entry, "member"); err != nil {
+		return err
+	}
+	matched := false
+	for _, raw := range entry.GetEqualFoldAttributeValues("member") {
+		dn, err := ldap.ParseDN(raw)
+		if err != nil {
+			return fmt.Errorf("parse alias member DN: %w", err)
+		}
+		for _, input := range w.members {
+			matched = matched || input.EqualFold(dn)
+		}
+	}
+	if !matched {
+		return membershipFailure("alias member")
+	}
+	return nil
 }

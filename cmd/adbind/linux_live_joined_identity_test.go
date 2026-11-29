@@ -5,7 +5,6 @@ package main
 import (
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,8 +89,8 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 			f := &linuxDirectoryFixture{
 				path: filepath.Join(root, "config.yaml"), state: filepath.Join(root, "state"),
 				url: fmt.Sprintf("ldap://127.0.0.1:%d", port), observe: fmt.Sprintf("127.0.0.1:%d", availableLoopbackFixturePort(t)),
-				http: &http.Client{Timeout: time.Second},
 			}
+			f.http = newLinuxMetricsClient(t, f.observe, time.Second)
 			// Deliberately omit principal: normal bootstrap must consume the join binding.
 			settings := map[string]any{
 				"domain": map[string]any{"dns_domain": domain}, "winbind": map[string]any{"enabled": false},

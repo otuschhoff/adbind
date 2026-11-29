@@ -365,14 +365,31 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 			defer cancel()
-			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none", "--read-only",
-				"--tmpfs", "/run:mode=755", "--env", "ADBIND_USERDB_CLIENT_CONTAINER="+tuple.ID,
+			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none",
+				"--read-only", "--tmpfs", "/run:mode=755")
+			command.Args = append(command.Args,
+				"--env", "ADBIND_USERDB_CLIENT_CONTAINER="+tuple.ID,
 				"--env", "LD_LIBRARY_PATH="+tuple.LibraryPath,
-				"--env", fmt.Sprintf("ADBIND_USERDB_NESTED_RACE=%t", race),
-				"--mount", "type=bind,src="+candidate+",dst=/candidate,readonly",
-				"--mount", "type=bind,src="+path+",dst=/userdb-inventory.json,readonly",
-				"--mount", "type=bind,src="+filepath.Join(root, "root")+",dst=/original,readonly",
-				"--mount", "type=bind,src="+work+",dst=/work",
+				"--env", fmt.Sprintf("ADBIND_USERDB_NESTED_RACE=%t", race))
+			for _, bind := range []struct {
+				source, target string
+				writable       bool
+			}{
+				{source: candidate, target: "/candidate"},
+				{source: path, target: "/userdb-inventory.json"},
+				{source: filepath.Join(root, "root"), target: "/original"},
+				{source: work, target: "/work", writable: true},
+			} {
+				if !filepath.IsAbs(bind.source) || strings.ContainsAny(bind.source, ",\"\r\n\x00") {
+					t.Fatalf("invalid Docker bind source: %q", bind.source)
+				}
+				mount := "type=bind,src=" + bind.source + ",dst=" + bind.target
+				if !bind.writable {
+					mount += ",readonly"
+				}
+				command.Args = append(command.Args, "--mount", mount)
+			}
+			command.Args = append(command.Args, "--",
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockUserDBClientContainer$", "-test.v", "-test.timeout=160s")
 			started := time.Now()
 			output, commandErr := command.CombinedOutput()

@@ -36,6 +36,20 @@ import (
 	"github.com/otuschhoff/adbind/pkg/server"
 )
 
+func qualificationBindArgument(t *testing.T, source, target string, writable bool) string {
+	t.Helper()
+	// Docker parses --mount as CSV, not as separate path arguments.
+	if !filepath.IsAbs(source) || !strings.HasPrefix(target, "/") ||
+		strings.ContainsAny(source, ",\"\r\n\x00") || strings.ContainsAny(target, ",\"\r\n\x00") {
+		t.Fatalf("invalid Docker bind from %q to %q", source, target)
+	}
+	mount := "type=bind,src=" + source + ",dst=" + target
+	if !writable {
+		mount += ",readonly"
+	}
+	return mount
+}
+
 const certificateClientReceipt = "../protocol/testdata/query_profiles/sssd_certificate_clients.json"
 
 type certificateClientTuple struct {
@@ -330,21 +344,28 @@ func TestStockSSSDCertificateMatrix(t *testing.T) {
 			closeQualificationRoot(t, tupleRoot)
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 			defer cancel()
-			args := []string{
-				"-n", "docker", "run", "--rm", "--network", "none", "--read-only",
+			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none", "--read-only")
+			command.Args = append(command.Args,
 				"--tmpfs", "/var/lib/sss:exec,mode=0755",
 				"--env", "TMPDIR=/work", "--env", "GORACE=halt_on_error=1",
-				"--env", "ADBIND_SSSD_CERTIFICATE_CONTAINER=" + tuple.ID,
+				"--env", "ADBIND_SSSD_CERTIFICATE_CONTAINER="+tuple.ID,
 				"--env", fmt.Sprintf("ADBIND_SSSD_CERTIFICATE_RACE=%t", race),
-				"--env", "SSS_NSS_USE_MEMCACHE=NO",
-				"--mount", "type=bind,src=" + binaryPath + ",dst=/candidate,readonly",
-				"--mount", "type=bind,src=" + path + ",dst=/inventory.json,readonly",
-				"--mount", "type=bind,src=" + outputDir + ",dst=/work",
-				"--mount", "type=bind,src=" + tuple.HeadersDirectory + ",dst=/headers,readonly",
-				"--mount", "type=bind,src=" + tuple.Library.HostPath + ",dst=" + tuple.Library.Path + ",readonly",
-				tuple.ImageID, "/candidate", "-test.run", "^TestStockSSSDCertificateContainer$", "-test.v", "-test.timeout=90s",
+				"--env", "SSS_NSS_USE_MEMCACHE=NO")
+			for _, bind := range []struct {
+				source, target string
+				writable       bool
+			}{
+				{source: binaryPath, target: "/candidate"},
+				{source: path, target: "/inventory.json"},
+				{source: outputDir, target: "/work", writable: true},
+				{source: tuple.HeadersDirectory, target: "/headers"},
+				{source: tuple.Library.HostPath, target: tuple.Library.Path},
+			} {
+				mount := qualificationBindArgument(t, bind.source, bind.target, bind.writable)
+				command.Args = append(command.Args, "--mount", mount)
 			}
-			out, err := exec.CommandContext(ctx, "sudo", args...).CombinedOutput()
+			command.Args = append(command.Args, "--", tuple.ImageID, "/candidate", "-test.run", "^TestStockSSSDCertificateContainer$", "-test.v", "-test.timeout=90s")
+			out, err := command.CombinedOutput()
 			t.Logf("original certificate client=%s profile=%s ELF=%d responder-race=%t\n%s",
 				tuple.ID, tuple.Profile, tuple.Library.ELFClass, race, out)
 			if writeErr := tupleRoot.WriteFile("qualification.log", out, 0o644); writeErr != nil {
