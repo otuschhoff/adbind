@@ -139,11 +139,11 @@ func initializedResolver() *CachingResolver {
 
 // GetServerTierManager returns the ServerTierManager from the resolver.
 // This allows external code to configure DNS servers after initialization.
-func (r *CachingResolver) GetServerTierManager() ServerTierManager {
+func (r *CachingResolver) GetServerTierManager() *ServerTierManager {
 	return r.tiers
 }
 
-func seedTierManagerFromTopology(tm ServerTierManager) int {
+func seedTierManagerFromTopology(tm *ServerTierManager) int {
 	if tm == nil {
 		return 0
 	}

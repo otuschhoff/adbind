@@ -49,10 +49,7 @@ func openTrustedInput(path string) (*os.File, error) {
 }
 
 func openRootControlledInput(path string) (*os.File, error) {
-	if err := ValidateRootControlledParents(path); err != nil {
-		return nil, err
-	}
-	file, err := openTrustedInput(path)
+	file, err := openCheckedInput(path, 0o644, true)
 	if err != nil {
 		return nil, err
 	}
@@ -71,10 +68,7 @@ func openRootPrivateInput(path string) (*os.File, error) {
 	if os.Geteuid() != 0 {
 		return nil, errors.New("administrative private-file reads require root")
 	}
-	if err := ValidateRootControlledParents(path); err != nil {
-		return nil, err
-	}
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file, err := openUnderCheckedParents(path, true)
 	if err != nil {
 		return nil, fmt.Errorf("open root private input: %w", err)
 	}
@@ -112,10 +106,11 @@ func ValidateRootControlledParents(path string) error {
 }
 
 func openOwnedInput(path string, permissions os.FileMode) (*os.File, error) {
-	if err := ValidateOwnedParents(path); err != nil {
-		return nil, err
-	}
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	return openCheckedInput(path, permissions, false)
+}
+
+func openCheckedInput(path string, permissions os.FileMode, rootOnly bool) (*os.File, error) {
+	file, err := openUnderCheckedParents(path, rootOnly)
 	if err != nil {
 		return nil, fmt.Errorf("open controlled input: %w", err)
 	}

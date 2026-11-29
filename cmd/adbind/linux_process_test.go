@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 
 	"github.com/otuschhoff/adbind/internal/nettest"
@@ -34,9 +36,57 @@ func TestLinuxActivationExecHelper(t *testing.T) {
 	if err := json.Unmarshal([]byte(os.Getenv("ADBIND_L02_ARGS")), &args); err != nil {
 		t.Fatal(err)
 	}
+	if len(args) == 0 {
+		t.Fatal("activation helper requires a daemon argument vector")
+	}
+	// fd 3 is the activation socket; fd 4 pins the executable selected by
+	// the parent and must not remain open in the activated daemon.
+	syscall.CloseOnExec(4)
 	env := append(os.Environ(), "LISTEN_PID="+strconv.Itoa(os.Getpid()))
-	if err := syscall.Exec(args[0], args, env); err != nil {
+	if err := syscall.Exec("/proc/self/fd/4", args, env); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLinuxActivationExecHandoff(t *testing.T) {
+	const payload = "argument with spaces"
+	if os.Getenv("ADBIND_L02_EXEC") == "1" {
+		if os.Getenv("LISTEN_PID") != strconv.Itoa(os.Getpid()) || os.Getenv("LISTEN_FDS") != "1" {
+			t.Fatal("activation metadata does not identify this process")
+		}
+		if flag.NArg() != 1 || flag.Arg(0) != payload {
+			t.Fatalf("unexpected forwarded arguments: %q", flag.Args())
+		}
+		var stat syscall.Stat_t
+		if err := syscall.Fstat(3, &stat); err != nil || stat.Mode&syscall.S_IFMT != syscall.S_IFSOCK {
+			t.Fatalf("activation socket not inherited on fd 3: %v", err)
+		}
+		t.Log("verified activation handoff")
+		return
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: "@", Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeLinuxFixture(t, listener)
+	socket, err := listener.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeLinuxFixture(t, socket)
+	process := launchLinuxProcess(t, "/proc/self/exe",
+		[]string{"-test.run=^TestLinuxActivationExecHandoff$", "-test.v", "--", payload}, socket, "1")
+	select {
+	case <-process.done:
+		if process.err != nil {
+			t.Fatal(process.err)
+		}
+		log, err := os.ReadFile(process.output)
+		if err != nil || !strings.Contains(string(log), "verified activation handoff") {
+			t.Fatalf("activation child did not verify handoff: %v\n%s", err, log)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("activation helper did not exit")
 	}
 }
 
@@ -78,7 +128,7 @@ func launchLinuxProcess(t testing.TB, binary string, args []string, activation *
 
 func launchLinuxProcessAs(t testing.TB, binary string, args []string, activation *os.File, count string, identity *syscall.Credential) *linuxProcess {
 	t.Helper()
-	cmd := exec.Command(binary, args...)
+	var cmd *exec.Cmd
 	env := []string{}
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "LISTEN_") && !strings.HasPrefix(entry, "ADBIND_L02_") &&
@@ -87,13 +137,22 @@ func launchLinuxProcessAs(t testing.TB, binary string, args []string, activation
 		}
 	}
 	if activation != nil {
-		cmd = exec.Command("/proc/self/exe", "-test.run=^TestLinuxActivationExecHelper$")
+		// O_PATH pins the executable without requiring read permission.
+		fd, err := unix.Open(binary, unix.O_PATH|unix.O_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		executable := os.NewFile(uintptr(fd), binary)
+		defer closeLinuxFixture(t, executable)
 		body, err := json.Marshal(append([]string{binary}, args...))
 		if err != nil {
 			t.Fatal(err)
 		}
+		cmd = exec.Command("/proc/self/exe", "-test.run=^TestLinuxActivationExecHelper$")
 		env = append(env, "ADBIND_L02_EXEC=1", "ADBIND_L02_ARGS="+string(body), "LISTEN_FDS="+count)
-		cmd.ExtraFiles = []*os.File{activation}
+		cmd.ExtraFiles = []*os.File{activation, executable}
+	} else {
+		cmd = exec.Command(binary, args...)
 	}
 	cmd.Env = env
 	if identity != nil {

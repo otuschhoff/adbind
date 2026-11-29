@@ -44,7 +44,7 @@ func testDNSOutputCancellation(t *testing.T, blockAt, stage string, wantLookups 
 		domainAt: 0, siteAt: 0, trustAt: 0,
 	}
 	var lookups int
-	lookup := func(dns.ServerTierManager) lookupSRV {
+	lookup := func(*dns.ServerTierManager) lookupSRV {
 		return func(context.Context, string) (string, []*net.SRV, error) {
 			lookups++
 			return "", []*net.SRV{{Target: "dc.example.test.", Port: 389, Priority: 0, Weight: 0}}, nil

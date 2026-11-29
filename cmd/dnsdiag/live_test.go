@@ -28,7 +28,7 @@ func TestLifecycleOrderingAndDelays(t *testing.T) {
 		names := []string{}
 		times := []time.Duration{}
 		out := new(bytes.Buffer)
-		lookup := func(tiers dns.ServerTierManager) lookupSRV {
+		lookup := func(tiers *dns.ServerTierManager) lookupSRV {
 			return func(_ context.Context, name string) (string, []*net.SRV, error) {
 				names = append(names, name)
 				times = append(times, time.Since(start))
@@ -74,7 +74,7 @@ func TestLifecycleCancellationDuringDelay(t *testing.T) {
 		calls := 0
 		result := make(chan error, 1)
 		go func() {
-			result <- p.run(ctx, &out, func(dns.ServerTierManager) lookupSRV {
+			result <- p.run(ctx, &out, func(*dns.ServerTierManager) lookupSRV {
 				return func(context.Context, string) (string, []*net.SRV, error) {
 					calls++
 					return "", fixtureSRV(), nil
@@ -108,7 +108,7 @@ func TestLifecycleLookupFailureStopsSubsequentStages(t *testing.T) {
 			p := testLifecycle()
 			calls := 0
 			var out bytes.Buffer
-			err := p.run(t.Context(), &out, func(dns.ServerTierManager) lookupSRV {
+			err := p.run(t.Context(), &out, func(*dns.ServerTierManager) lookupSRV {
 				return func(context.Context, string) (string, []*net.SRV, error) {
 					calls++
 					return "", tt.srv, tt.err
@@ -147,7 +147,7 @@ func TestLifecycleOutputFailure(t *testing.T) {
 				}
 				return len(b), nil
 			})
-			err := p.run(t.Context(), out, func(dns.ServerTierManager) lookupSRV {
+			err := p.run(t.Context(), out, func(*dns.ServerTierManager) lookupSRV {
 				return func(context.Context, string) (string, []*net.SRV, error) {
 					calls++
 					return "", fixtureSRV(), nil

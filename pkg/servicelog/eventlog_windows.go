@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
-	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -17,22 +16,43 @@ import (
 )
 
 type eventAPI struct {
-	dll                                                                   *windows.LazyDLL
-	query, next, render, close, createBookmark, updateBookmark, subscribe *windows.LazyProc
+	dll                                                                   windows.DLL
+	query, next, render, close, createBookmark, updateBookmark, subscribe *windows.Proc
 }
 
-// Reuse the system DLL and lazy procedure lookups for the lifetime of the process.
-var systemEventAPI = sync.OnceValue(newEventAPI)
-
-func newEventAPI() eventAPI {
-	dll := windows.NewLazySystemDLL("wevtapi.dll")
-	return eventAPI{
-		dll:   dll,
-		query: dll.NewProc("EvtQuery"), next: dll.NewProc("EvtNext"),
-		render: dll.NewProc("EvtRender"), close: dll.NewProc("EvtClose"),
-		createBookmark: dll.NewProc("EvtCreateBookmark"), updateBookmark: dll.NewProc("EvtUpdateBookmark"),
-		subscribe: dll.NewProc("EvtSubscribe"),
+func openEventAPI() (*eventAPI, error) {
+	const library = "wevtapi.dll"
+	handle, err := windows.LoadLibraryEx(library, 0, windows.LOAD_LIBRARY_SEARCH_SYSTEM32)
+	if err != nil {
+		return nil, fmt.Errorf("load Windows Event Log API: %w", err)
 	}
+	api := &eventAPI{dll: windows.DLL{Name: library, Handle: handle}}
+	for _, entry := range []struct {
+		name string
+		proc **windows.Proc
+	}{
+		{name: "EvtQuery", proc: &api.query},
+		{name: "EvtNext", proc: &api.next},
+		{name: "EvtRender", proc: &api.render},
+		{name: "EvtClose", proc: &api.close},
+		{name: "EvtCreateBookmark", proc: &api.createBookmark},
+		{name: "EvtUpdateBookmark", proc: &api.updateBookmark},
+		{name: "EvtSubscribe", proc: &api.subscribe},
+	} {
+		proc, findErr := api.dll.FindProc(entry.name)
+		if findErr != nil {
+			return nil, errors.Join(fmt.Errorf("resolve %s: %w", entry.name, findErr), api.release())
+		}
+		*entry.proc = proc
+	}
+	return api, nil
+}
+
+func (api *eventAPI) release() error {
+	if err := api.dll.Release(); err != nil {
+		return fmt.Errorf("release Windows Event Log API: %w", err)
+	}
+	return nil
 }
 
 var errNativePending = errors.New("native Event Log query is pending")
@@ -107,7 +127,7 @@ func subscriptionError(err error, hasBookmark bool) error {
 	return nativeError("EvtSubscribe", err)
 }
 
-func (api eventAPI) closeEvent(handle uintptr) error {
+func (api *eventAPI) closeEvent(handle uintptr) error {
 	ok, _, err := api.close.Call(handle)
 	if ok == 0 {
 		return nativeError("EvtClose", err)
@@ -115,7 +135,7 @@ func (api eventAPI) closeEvent(handle uintptr) error {
 	return nil
 }
 
-func (api eventAPI) queryChannel(operation string, channel, xpath *uint16) (uintptr, error) {
+func (api *eventAPI) queryChannel(operation string, channel, xpath *uint16) (uintptr, error) {
 	query, _, err := api.query.Call(0, uintptr(unsafe.Pointer(channel)), uintptr(unsafe.Pointer(xpath)),
 		evtQueryChannelPath|evtQueryReverseDirection)
 	if query == 0 {
@@ -124,7 +144,7 @@ func (api eventAPI) queryChannel(operation string, channel, xpath *uint16) (uint
 	return query, nil
 }
 
-func (api eventAPI) nextEvent(ctx context.Context, handle uintptr, wait bool) (uintptr, error) {
+func (api *eventAPI) nextEvent(ctx context.Context, handle uintptr, wait bool) (uintptr, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("before EvtNext: %w", err)
 	}
@@ -208,7 +228,7 @@ func nextError(ctx context.Context, err error, wait bool) error {
 	return nativeError("EvtNext", err)
 }
 
-func (api eventAPI) renderXML(handle uintptr, flags uintptr, limit uint32) ([]byte, error) {
+func (api *eventAPI) renderXML(handle uintptr, flags uintptr, limit uint32) ([]byte, error) {
 	used, err := api.renderXMLBuffer("EvtRender size", handle, flags, nil, 0)
 	if err != nil && !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
 		return nil, err
@@ -223,7 +243,7 @@ func (api eventAPI) renderXML(handle uintptr, flags uintptr, limit uint32) ([]by
 	return []byte(windows.UTF16ToString(buffer)), nil
 }
 
-func (api eventAPI) renderXMLBuffer(operation string, handle, flags uintptr, buffer *uint16, size uint32) (uint32, error) {
+func (api *eventAPI) renderXMLBuffer(operation string, handle, flags uintptr, buffer *uint16, size uint32) (uint32, error) {
 	var used, count uint32
 	ok, _, err := api.render.Call(0, handle, flags, uintptr(size),
 		uintptr(unsafe.Pointer(buffer)), uintptr(unsafe.Pointer(&used)), uintptr(unsafe.Pointer(&count)))
@@ -233,7 +253,7 @@ func (api eventAPI) renderXMLBuffer(operation string, handle, flags uintptr, buf
 	return used, nil
 }
 
-func (api eventAPI) renderEvent(handle uintptr, expectedSource string) (logging.Event, error) {
+func (api *eventAPI) renderEvent(handle uintptr, expectedSource string) (logging.Event, error) {
 	data, err := api.renderXML(handle, evtRenderEventXML, maxRenderBytes)
 	if err != nil {
 		return logging.Event{}, err
@@ -241,7 +261,7 @@ func (api eventAPI) renderEvent(handle uintptr, expectedSource string) (logging.
 	return decodeEventXML(data, expectedSource)
 }
 
-func (api eventAPI) updateEventBookmark(bookmark, event uintptr) error {
+func (api *eventAPI) updateEventBookmark(bookmark, event uintptr) error {
 	ok, _, err := api.updateBookmark.Call(bookmark, event)
 	if ok == 0 {
 		return nativeError("EvtUpdateBookmark", err)
@@ -270,7 +290,12 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 	if err != nil {
 		return fmt.Errorf("encode Event Log provider query: %w", err)
 	}
-	api := systemEventAPI()
+	api, err := openEventAPI()
+	if err != nil {
+		return err
+	}
+	// Release the DLL after every query, bookmark and subscription handle closes.
+	defer func() { err = errors.Join(err, api.release()) }()
 	query, err := api.queryChannel("EvtQuery", channel, xpath)
 	if err != nil {
 		return err
@@ -305,7 +330,7 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 	return api.followEvents(ctx, source, f, emit, signal, subscription, bookmark)
 }
 
-func (api eventAPI) readHistory(ctx context.Context, source string, f filter, query, bookmark uintptr) (*tail, bool, error) {
+func (api *eventAPI) readHistory(ctx context.Context, source string, f filter, query, bookmark uintptr) (*tail, bool, error) {
 	history := &tail{lines: f.opts.Lines}
 	haveBookmark := false
 scan:
@@ -342,7 +367,7 @@ scan:
 	return history, haveBookmark, nil
 }
 
-func (api eventAPI) renderHistoryEvent(handle uintptr, source string, bookmark uintptr, update bool) (logging.Event, error) {
+func (api *eventAPI) renderHistoryEvent(handle uintptr, source string, bookmark uintptr, update bool) (logging.Event, error) {
 	event, err := api.renderEvent(handle, source)
 	if err == nil && update {
 		err = api.updateEventBookmark(bookmark, handle)
@@ -350,7 +375,7 @@ func (api eventAPI) renderHistoryEvent(handle uintptr, source string, bookmark u
 	return event, errors.Join(err, api.closeEvent(handle))
 }
 
-func (api eventAPI) startSubscription(ctx context.Context, source, queryXPath string, channel, xpath *uint16, signal windows.Handle, bookmark uintptr, haveBookmark bool) (uintptr, error) {
+func (api *eventAPI) startSubscription(ctx context.Context, source, queryXPath string, channel, xpath *uint16, signal windows.Handle, bookmark uintptr, haveBookmark bool) (uintptr, error) {
 	flags := uint32(evtSubscribeStartAtOldest | evtSubscribeStrict)
 	start := uintptr(0)
 	if haveBookmark {
@@ -385,7 +410,7 @@ func (api eventAPI) startSubscription(ctx context.Context, source, queryXPath st
 	return subscription, nil
 }
 
-func (api eventAPI) followEvents(ctx context.Context, source string, f filter, emit func(logging.Event) error, signal windows.Handle, subscription, bookmark uintptr) error {
+func (api *eventAPI) followEvents(ctx context.Context, source string, f filter, emit func(logging.Event) error, signal windows.Handle, subscription, bookmark uintptr) error {
 	draining := false
 	announcedReady := false
 	for {
@@ -439,7 +464,7 @@ func pollSubscription(ctx context.Context, signal windows.Handle, draining bool)
 	return false, pause(ctx, pollInterval)
 }
 
-func (api eventAPI) consumeEvent(ctx context.Context, source string, f filter, emit func(logging.Event) error, handle, bookmark uintptr) error {
+func (api *eventAPI) consumeEvent(ctx context.Context, source string, f filter, emit func(logging.Event) error, handle, bookmark uintptr) error {
 	e, renderErr := api.renderEvent(handle, source)
 	if renderErr == nil {
 		renderErr = api.updateEventBookmark(bookmark, handle)

@@ -811,6 +811,30 @@ cross-compilation. Focused offline daemon fixture checks passed;
 additional process checks were blocked by workspace permissions.
 Docker, native Windows, and live AD were not exercised.
 
+**Configured lint cleanup, batch 39:** Closed 10 distinct findings
+relative to `c7ca8bce`: four `gosec`, three `gochecknoglobals`, two
+`ireturn`, and one `interfacebloat`. The uncapped inventories fell
+from 57 to 50 on Linux amd64 and from 75 to 67 on Windows amd64,
+excluding variable `gomoddirectives` reports. The Linux activation
+fixture still has a `G204` finding at the same operation with changed
+wording; that finding was not counted as closed. No suppressions,
+lint-policy changes, or nested SDK changes. The batch fell short of
+the roughly 30-finding target.
+
+DNS tiers now use a concrete `*ServerTierManager`. Callers with an
+exact signature or custom tier implementation must adapt; the fallback
+resolver retains its one-hour negative TTL. Linux controlled reads now
+open each ancestor by descriptor, reject symlinks and parent traversal,
+and still permit search-only directories. New persistent cache directories
+allow no more than `0750`; existing modes are unchanged. Windows Event
+Log queries release their DLL reference after closing native handles, and
+Windows process memory accounting uses a typed wrapper.
+
+Affected Linux short and race tests, focused activation and Make fixture
+tests, Linux and Windows vet, and Windows test cross-compilation passed.
+Broader daemon lifecycle fixture setup was blocked by checkout permissions
+and Unix socket path length. Native Windows and live AD were not exercised.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

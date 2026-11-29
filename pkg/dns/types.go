@@ -48,47 +48,6 @@ type HostCache interface {
 // LookupPlanReason describes why a particular set of servers was selected
 type LookupPlanReason = core.LookupPlanReason
 
-// ServerTierManager manages stratified DNS servers:
-// Tier 1: Site-specific DCs (for joined domain only)
-// Tier 2: All DCs in domain
-// Tier 3: OS-configured DNS servers
-type ServerTierManager interface {
-	// SetDebug enables debug logging
-	SetDebug(enabled bool)
-
-	// OSServers returns OS-configured DNS servers
-	OSServers() []string
-
-	// SetOSServers updates OS server list
-	SetOSServers(servers []string)
-
-	// DomainServers returns discovered DC servers for a domain
-	DomainServers(domain string) []string
-
-	// SetDomainServers updates domain server list
-	SetDomainServers(domain string, servers []string)
-
-	// SiteServers returns site-specific servers for a domain
-	SiteServers(domain, site string) []string
-
-	// SetSiteServers updates site server list
-	SetSiteServers(domain, site string, servers []string)
-
-	// LookupPlan returns (preferred, fallback) server lists for a domain
-	// Preferred = site servers (if configured), otherwise domain servers
-	// Fallback = domain servers (if preferred is site), otherwise OS servers
-	LookupPlan(domain string) (preferred, fallback []string)
-
-	// LookupPlanWithReason returns (preferred, fallback) server lists along with the reason they were selected
-	LookupPlanWithReason(domain string) (preferred, fallback []string, reason *LookupPlanReason)
-
-	// SetDefaultLookupDomain configures a default domain when no match exists
-	SetDefaultLookupDomain(domain string)
-
-	// SetSitePreference configures site-first lookup for a domain
-	SetSitePreference(domain, site string) error
-}
-
 // Resolver performs DNS lookups with caching, server tiers, and fallback timing.
 type Resolver interface {
 	// LookupSRV queries SRV records with fallback timing
@@ -102,7 +61,7 @@ type Resolver interface {
 	LookupAddr(ctx context.Context, ipAddr string) (names []string, err error)
 
 	// GetServerTierManager returns the underlying ServerTierManager for configuring DNS servers
-	GetServerTierManager() ServerTierManager
+	GetServerTierManager() *ServerTierManager
 }
 
 // Config holds DNS resolver configuration.

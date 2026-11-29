@@ -3,9 +3,13 @@
 package netutil
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func privateInputTestDir(t *testing.T) *os.Root {
@@ -68,12 +72,45 @@ func TestControlledInputsRequireOwnedRealPaths(t *testing.T) {
 	if err := ValidateOwnedParents(filepath.Join(directoryLink, "configuration")); err == nil {
 		t.Fatal("redirected directory accepted")
 	}
+	if _, err := ReadTrustedFile(filepath.Join(directoryLink, name), 1024); !errors.Is(err, unix.ENOTDIR) {
+		t.Fatal("redirected directory did not fail with a typed cause:", err)
+	}
 	hardLink := filepath.Join(dir.Name(), "hard-link")
 	if err := os.Link(path, hardLink); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadTrustedFile(hardLink, 1024); err == nil {
 		t.Fatal("multiply linked input accepted")
+	}
+}
+
+func TestControlledInputTraversesSearchOnlyParents(t *testing.T) {
+	dir := privateInputTestDir(t)
+	const parent = "search"
+	if err := dir.Mkdir(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const data = "local fixture"
+	if err := dir.WriteFile(parent+"/input", []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.Chmod(parent, 0o100); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := dir.Chmod(parent, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+	path := filepath.Join(dir.Name(), parent)
+	if body, err := ReadControlledFile(path+"/input", 1024); err != nil || string(body) != data {
+		t.Fatalf("read through search-only directory: %q, %v", body, err)
+	}
+	if _, err := ReadControlledFile(path+"/missing", 1024); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing file: %v", err)
+	}
+	if _, err := ReadControlledFile(path+"/../"+parent+"/input", 1024); !errors.Is(err, unix.EINVAL) {
+		t.Fatalf("parent traversal was not rejected: %v", err)
 	}
 }
 
