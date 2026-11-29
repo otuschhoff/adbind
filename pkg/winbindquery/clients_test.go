@@ -57,8 +57,21 @@ func TestStockNativeQueryMatrix(t *testing.T) {
 	if len(inventory.Tuples) != len(protocol.NativeWinbindProfiles()) {
 		t.Fatal("official-client inventory does not cover every frozen native profile")
 	}
-	binary := filepath.Join(t.TempDir(), "native-query.test")
-	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", binary, ".")
+	work, err := os.MkdirTemp(".", ".winbind-stock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if removeErr := os.RemoveAll(work); removeErr != nil {
+			t.Error(removeErr)
+		}
+	})
+	binary, err := filepath.Abs(filepath.Join(work, "native-query.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", "native-query.test", "..")
+	build.Dir = work
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build native query fixture: %v: %s", err, output)

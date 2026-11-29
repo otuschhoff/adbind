@@ -79,21 +79,56 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("start join recovery transaction: %w", ctxErr)
 	}
+	keytabPath, confPath, paths, err := joinArtifactPaths(keytabPath, confPath)
+	if err != nil {
+		return nil, err
+	}
+	tx := &joinTransaction{
+		marker: keytabutil.JoinPendingPath(keytabPath),
+		record: recoveryRecord{
+			Version: 1, Operation: operation, Principal: principal, Stage: "prepared",
+			Keytab: keytabPath, Krb5Conf: confPath, Identity: keytabutil.JoinIdentityPath(keytabPath),
+		},
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, tx.finish())
+		}
+	}()
+	if err := tx.preflightArtifacts(paths); err != nil {
+		return nil, err
+	}
+	if err := tx.createRecoveryDirectory(keytabPath); err != nil {
+		return nil, err
+	}
+	for index, path := range paths {
+		if err := tx.backupArtifact(index, path, path == keytabPath); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.save("prepared"); err != nil {
+		return nil, err
+	}
+	return tx, nil
+}
+
+func joinArtifactPaths(keytabPath, confPath string) (string, string, []string, error) {
+	var err error
 	keytabPath, err = filepath.Abs(keytabPath)
 	if err != nil {
-		return nil, fmt.Errorf("resolve recovery keytab path: %w", err)
+		return "", "", nil, fmt.Errorf("resolve recovery keytab path: %w", err)
 	}
 	if confPath != "" {
 		confPath, err = filepath.Abs(confPath)
 		if err != nil {
-			return nil, fmt.Errorf("resolve recovery configuration path: %w", err)
+			return "", "", nil, fmt.Errorf("resolve recovery configuration path: %w", err)
 		}
 	}
 	for _, path := range []string{keytabPath, confPath} {
 		if path != "" && (strings.HasSuffix(path, ".identity.json") ||
 			strings.HasSuffix(path, ".join-pending.json") || strings.HasSuffix(path, ".adbind-join.lock") ||
 			strings.HasPrefix(filepath.Base(path), ".adjoin-")) {
-			return nil, errors.New("artifact destination uses the reserved join recovery namespace")
+			return "", "", nil, errors.New("artifact destination uses the reserved join recovery namespace")
 		}
 	}
 	identity := keytabutil.JoinIdentityPath(keytabPath)
@@ -102,105 +137,100 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 		paths = append(paths, confPath)
 	}
 	sort.Strings(paths)
-	tx := &joinTransaction{
-		marker: keytabutil.JoinPendingPath(keytabPath),
-		record: recoveryRecord{
-			Version: 1, Operation: operation, Principal: principal, Stage: "prepared",
-			Keytab: keytabPath, Krb5Conf: confPath, Identity: identity,
-		},
-	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, tx.finish())
-		}
-	}()
+	return keytabPath, confPath, paths, nil
+}
+
+func (tx *joinTransaction) preflightArtifacts(paths []string) error {
 	for index, path := range paths {
 		if index > 0 && paths[index-1] == path {
-			return nil, errors.New("join artifact destinations must be distinct")
+			return errors.New("join artifact destinations must be distinct")
 		}
-		if parentErr := netutil.ValidateOwnedParents(path); parentErr != nil {
-			return nil, fmt.Errorf("check recovery artifact parents: %w", parentErr)
-		}
-		parent, parentErr := os.Lstat(filepath.Dir(path))
-		if parentErr != nil || !parent.IsDir() || parent.Mode().Perm()&0o022 != 0 {
-			return nil, errors.Join(errors.New("join artifact's direct parent must not be group/world writable, including sticky directories"), parentErr)
-		}
-		lock, lockErr := lockJoinArtifact(path + ".adbind-join.lock")
-		if lockErr != nil {
-			return nil, lockErr
-		}
-		tx.locks = append(tx.locks, lock)
-		probe, createTempErr := os.CreateTemp(filepath.Dir(path), ".adjoin-preflight-*")
-		if createTempErr != nil {
-			return nil, fmt.Errorf("create join preflight probe: %w", createTempErr)
-		}
-		createTempErr = preserveArtifactOwner(probe, path)
-		createTempErr = errors.Join(createTempErr, probe.Close(), os.Remove(probe.Name()))
-		if createTempErr != nil {
-			return nil, createTempErr
-		}
-		if syncErr := syncJoinDirectory(filepath.Dir(path)); syncErr != nil {
-			return nil, syncErr
+		if err := tx.preflightArtifact(path); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func (tx *joinTransaction) preflightArtifact(path string) error {
+	if err := netutil.ValidateOwnedParents(path); err != nil {
+		return fmt.Errorf("check recovery artifact parents: %w", err)
+	}
+	dir := filepath.Dir(path)
+	parent, err := os.Lstat(dir)
+	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0o022 != 0 {
+		return errors.Join(errors.New("join artifact's direct parent must not be group/world writable, including sticky directories"), err)
+	}
+	lock, err := lockJoinArtifact(path + ".adbind-join.lock")
+	if err != nil {
+		return err
+	}
+	tx.locks = append(tx.locks, lock)
+	probe, err := os.CreateTemp(dir, ".adjoin-preflight-*")
+	if err != nil {
+		return fmt.Errorf("create join preflight probe: %w", err)
+	}
+	if err := errors.Join(preserveArtifactOwner(probe, path), probe.Close(), os.Remove(probe.Name())); err != nil {
+		return err
+	}
+	return syncJoinDirectory(dir)
+}
+
+func (tx *joinTransaction) createRecoveryDirectory(keytabPath string) error {
 	if pendingErr := keytabutil.CheckJoinPending(keytabPath); pendingErr != nil {
-		return nil, fmt.Errorf("check for pending join publication: %w", pendingErr)
+		return fmt.Errorf("check for pending join publication: %w", pendingErr)
 	}
 	var token [16]byte
 	if _, readErr := rand.Read(token[:]); readErr != nil {
-		return nil, fmt.Errorf("generate recovery directory token: %w", readErr)
+		return fmt.Errorf("generate recovery directory token: %w", readErr)
 	}
 	dir := filepath.Join(filepath.Dir(keytabPath), ".adjoin-recovery-"+hex.EncodeToString(token[:]))
 	if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
-		return nil, fmt.Errorf("create join recovery directory: %w", mkdirErr)
+		return fmt.Errorf("create join recovery directory: %w", mkdirErr)
 	}
 	tx.dir = dir
-	if syncJoinDirectoryErr := syncJoinDirectory(filepath.Dir(dir)); syncJoinDirectoryErr != nil {
-		return nil, syncJoinDirectoryErr
-	}
+	return syncJoinDirectory(filepath.Dir(dir))
+}
+
+func (tx *joinTransaction) backupArtifact(index int, path string, isKeytab bool) error {
 	// Backups are private even when the active krb5.conf/identity is public.
-	for index, path := range paths {
-		original := recoveryOriginal{Path: path}
-		info, statErr := os.Lstat(path)
-		if errors.Is(statErr, os.ErrNotExist) {
-			tx.record.Originals = append(tx.record.Originals, original)
-			continue
-		}
-		if statErr != nil {
-			return nil, fmt.Errorf("inspect original join artifact: %w", statErr)
-		}
-		if !info.Mode().IsRegular() || info.Size() > 4<<20 {
-			return nil, errors.New("join artifact must be a bounded regular file")
-		}
-		original.Exists, original.Mode = true, info.Mode().Perm()
-		original.UID, original.GID, err = artifactOwner(info)
-		if err != nil {
-			return nil, err
-		}
-		read := netutil.ReadTrustedFile
-		if path == keytabPath {
-			read = netutil.ReadPrivateFile
-			if os.Geteuid() == 0 {
-				read = netutil.ReadRootPrivateFile
-			}
-		}
-		body, err := read(path, 4<<20)
-		if err != nil {
-			return nil, err
-		}
-		original.Backup = fmt.Sprintf("original-%d", index)
-		original.SHA256 = fmt.Sprintf("%x", sha256.Sum256(body))
-		err = tx.stage(original.Backup, body)
-		clear(body)
-		if err != nil {
-			return nil, err
-		}
+	original := recoveryOriginal{Path: path}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
 		tx.record.Originals = append(tx.record.Originals, original)
+		return nil
 	}
-	if err := tx.save("prepared"); err != nil {
-		return nil, err
+	if err != nil {
+		return fmt.Errorf("inspect original join artifact: %w", err)
 	}
-	return tx, nil
+	if !info.Mode().IsRegular() || info.Size() > 4<<20 {
+		return errors.New("join artifact must be a bounded regular file")
+	}
+	original.Exists, original.Mode = true, info.Mode().Perm()
+	original.UID, original.GID, err = artifactOwner(info)
+	if err != nil {
+		return err
+	}
+	read := netutil.ReadTrustedFile
+	if isKeytab {
+		read = netutil.ReadPrivateFile
+		if os.Geteuid() == 0 {
+			read = netutil.ReadRootPrivateFile
+		}
+	}
+	body, err := read(path, 4<<20)
+	if err != nil {
+		return err
+	}
+	original.Backup = fmt.Sprintf("original-%d", index)
+	original.SHA256 = fmt.Sprintf("%x", sha256.Sum256(body))
+	err = tx.stage(original.Backup, body)
+	clear(body)
+	if err != nil {
+		return err
+	}
+	tx.record.Originals = append(tx.record.Originals, original)
+	return nil
 }
 
 func (tx *joinTransaction) stage(name string, body []byte) error {

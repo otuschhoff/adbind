@@ -295,13 +295,28 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	candidate := filepath.Join(results, "userdb-client.test")
-	args := []string{"test", "-c", "-o", candidate}
-	cgo := "0"
-	if race {
-		args, cgo = append(args, "-race"), "1"
+	stage, err := os.MkdirTemp(".", ".userdb-candidate-")
+	if err != nil {
+		t.Fatal(err)
 	}
-	compile := exec.CommandContext(t.Context(), "go", append(args, ".")...)
+	t.Cleanup(func() {
+		if removeErr := os.RemoveAll(stage); removeErr != nil {
+			t.Error(removeErr)
+		}
+	})
+	candidate, err := filepath.Abs(filepath.Join(stage, "userdb-client.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cgo := "0"
+	var compile *exec.Cmd
+	if race {
+		compile = exec.CommandContext(t.Context(), "go", "test", "-c", "-race", "-o", "userdb-client.test", "..")
+		cgo = "1"
+	} else {
+		compile = exec.CommandContext(t.Context(), "go", "test", "-c", "-o", "userdb-client.test", "..")
+	}
+	compile.Dir = stage
 	compile.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED="+cgo, "GOTMPDIR="+build, "TMPDIR="+build)
 	if output, compileErr := compile.CombinedOutput(); compileErr != nil {
 		t.Fatalf("compile nested userdb responder: %v\n%s", compileErr, output)
@@ -319,7 +334,12 @@ func TestStockUserDBClientMatrix(t *testing.T) {
 	if builtRace != race {
 		t.Fatal("nested candidate race instrumentation mismatch")
 	}
-	binary, err := outputRoot.ReadFile("userdb-client.test")
+	stageRoot, err := os.OpenRoot(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := stageRoot.ReadFile("userdb-client.test")
+	err = errors.Join(err, stageRoot.Close())
 	if err != nil {
 		t.Fatal(err)
 	}

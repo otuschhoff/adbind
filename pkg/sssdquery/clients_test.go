@@ -60,8 +60,21 @@ func TestStockSSSDQueryMatrix(t *testing.T) {
 	if len(inventory.Tuples) != len(protocol.SSSDProfiles()) {
 		t.Fatal("incomplete official SSSD matrix")
 	}
-	binary := filepath.Join(t.TempDir(), "sssd-query.test")
-	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", binary, ".")
+	work, err := os.MkdirTemp(".", ".sssd-stock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if removeErr := os.RemoveAll(work); removeErr != nil {
+			t.Error(removeErr)
+		}
+	})
+	binary, err := filepath.Abs(filepath.Join(work, "sssd-query.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", "sssd-query.test", "..")
+	build.Dir = work
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build isolated fixture: %v: %s", err, output)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/http/pprof"
 	"os"
@@ -144,50 +145,51 @@ func restoreLegacyHostConfiguration(ctx context.Context, owner *hostconfig.Manag
 	}
 }
 
-func newLinuxCommand() *cobra.Command {
-	var (
-		configPath           string
-		debugKrb5            bool
-		debugGSSAPI          bool
-		debugGSSAPISPN       bool
-		debugLDAP            bool
-		debugSocket          bool
-		debugSockRq          bool
-		debugDNSCache        bool
-		debugDNSLookups      bool
-		debugDNSMgr          bool
-		debugDCRouter        bool
-		debugLDAPCache       bool
-		debugKrb5Cache       bool
-		anonymousRootBind    bool
-		gssapiSPN            string
-		pprofEnabled         bool
-		pprofAddr            string
-		pprofBlockRate       int
-		pprofMutexFrac       int
-		observeAddr          string
-		logFile              string
-		logFileAutoSuffix    bool
-		noLDAPAutoRefresh    bool
-		flushLDAPCache       bool
-		flushDNSCache        bool
-		flushCache           bool
-		logCallDuration      bool
-		logCallStats         bool
-		logCallStatsIntvl    int
-		logDCStats           bool
-		logDCStatsIntvl      int
-		dnsFallback          string
-		recordSocketDir      string
-		hostConfigDryRun     bool
-		checkConfig          bool
-		stateDirectory       string
-		ackAuthRace          bool
-		ackPasswordCache     bool
-		printLDAPCertificate bool
-		renewLDAPCertificate bool
-	)
+type linuxCommandOptions struct {
+	configPath           string
+	debugKrb5            bool
+	debugGSSAPI          bool
+	debugGSSAPISPN       bool
+	debugLDAP            bool
+	debugSocket          bool
+	debugSockRq          bool
+	debugDNSCache        bool
+	debugDNSLookups      bool
+	debugDNSMgr          bool
+	debugDCRouter        bool
+	debugLDAPCache       bool
+	debugKrb5Cache       bool
+	anonymousRootBind    bool
+	gssapiSPN            string
+	pprofEnabled         bool
+	pprofAddr            string
+	pprofBlockRate       int
+	pprofMutexFrac       int
+	observeAddr          string
+	logFile              string
+	logFileAutoSuffix    bool
+	noLDAPAutoRefresh    bool
+	flushLDAPCache       bool
+	flushDNSCache        bool
+	flushCache           bool
+	logCallDuration      bool
+	logCallStats         bool
+	logCallStatsIntvl    int
+	logDCStats           bool
+	logDCStatsIntvl      int
+	dnsFallback          string
+	recordSocketDir      string
+	hostConfigDryRun     bool
+	checkConfig          bool
+	stateDirectory       string
+	ackAuthRace          bool
+	ackPasswordCache     bool
+	printLDAPCertificate bool
+	renewLDAPCertificate bool
+}
 
+func newLinuxCommand() *cobra.Command {
+	opts := &linuxCommandOptions{}
 	rootCmd := &cobra.Command{
 		Use:           "adbind",
 		Short:         "Active Directory winbindd protocol handler",
@@ -195,431 +197,504 @@ func newLinuxCommand() *cobra.Command {
 		SilenceErrors: true,
 		Version:       version,
 		Args:          cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) (runErr error) {
-			if checkConfig {
-				var incompatible string
-				cmd.Flags().Visit(func(flag *pflag.Flag) {
-					if incompatible == "" && flag.Name != "config" && flag.Name != "check-config" {
-						incompatible = flag.Name
-					}
-				})
-				if incompatible != "" {
-					return fmt.Errorf("--%s cannot be combined with --check-config; configure the policy in YAML", incompatible)
-				}
-				if err := cmd.Context().Err(); err != nil {
-					return fmt.Errorf("%w", err)
-				}
-				return checkLinuxProxyConfig(configPath, cmd.OutOrStdout())
-			}
-			if hostConfigDryRun && (printLDAPCertificate || renewLDAPCertificate) {
-				return errors.New("--host-config-dry-run cannot be combined with certificate management")
-			}
-			if printLDAPCertificate || renewLDAPCertificate {
-				return manageLinuxLDAPCertificate(cmd, configPath, stateDirectory, renewLDAPCertificate)
-			}
-			if hostConfigDryRun {
-				if err := cmd.Context().Err(); err != nil {
-					return fmt.Errorf("%w", err)
-				}
-				return previewHostConfig(configPath, cmd.OutOrStdout())
-			}
-			cfg, err := config.LoadConfig(configPath)
-			if err != nil {
-				return fmt.Errorf("failed to load configuration: %w", err)
-			}
-			if cfg.HasLinuxRuntimeOptions() || cmd.Flags().Changed("state-directory") {
-				if logFile != "" {
-					logFile, err = filepath.Abs(logFile)
-					if err != nil {
-						return fmt.Errorf("resolve log file path: %w", err)
-					}
-				}
-				return runLinuxRuntime(cmd, configPath, cfg, linuxRuntimeOptions{
-					StateDirectory: stateDirectory, ObserveAddress: observeAddr, RecordSocketDirectory: recordSocketDir,
-					Logger: logging.Options{
-						Debug: debugKrb5 || debugKrb5Cache || debugGSSAPI || debugGSSAPISPN || debugLDAP ||
-							debugLDAPCache || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter,
-						MirrorFilePath: logFile, AutoSuffixFile: logFileAutoSuffix,
-					},
-					DebugSocket: debugSocket, DebugRequests: debugSockRq, DebugLDAPCache: debugLDAPCache,
-					FlushLDAP: flushCache || flushLDAPCache, FlushDNS: flushCache || flushDNSCache,
-					Profiler: pprofEnabled, ProfilerAddress: pprofAddr, ProfilerBlockRate: pprofBlockRate, ProfilerMutexFraction: pprofMutexFrac,
-					LogDCStats: logDCStats, DCStatsInterval: time.Duration(logDCStatsIntvl) * time.Second,
-				}, ldapclient.Config{
-					DebugKrb5: debugKrb5, DebugKrb5Cache: debugKrb5Cache, DebugGSSAPI: debugGSSAPI,
-					DebugGSSAPISPNCandidates: debugGSSAPISPN, DebugLDAP: debugLDAP, DebugDNSCache: debugDNSCache,
-					DebugDNSLookups: debugDNSLookups, AllowAnonymousRootBind: anonymousRootBind,
-				},
-					domain.BootstrapOptions{
-						DebugLDAP: debugLDAP, DebugKrb5: debugKrb5, DebugKrb5Cache: debugKrb5Cache,
-						DebugGSSAPI: debugGSSAPI, DebugGSSAPISPN: debugGSSAPISPN, DebugDNSCache: debugDNSCache,
-						DebugDNSLookups: debugDNSLookups, DebugDNSMgr: debugDNSMgr, DebugDCRouter: debugDCRouter,
-						PollInterval: time.Minute, NoLDAPAutoRefresh: noLDAPAutoRefresh,
-					},
-					gssapiSPN, dnsFallback, ackAuthRace, ackPasswordCache, logCallDuration, logCallStats, time.Duration(logCallStatsIntvl)*time.Second)
-			}
-			defer func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				if defaultServiceShutdownErr := krb5.DefaultService().Shutdown(ctx); defaultServiceShutdownErr != nil {
-					log.Printf("Kerberos resource drain failed: %v", defaultServiceShutdownErr)
-				}
-			}()
-			if flushCache {
-				flushLDAPCache = true
-				flushDNSCache = true
-			}
-
-			// Initialize logger with debug flag
-			debugEnabled := debugKrb5 || debugKrb5Cache || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugLDAPCache || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter
-			if loggingInitWithOptionsErr := logging.InitWithOptions(logging.Options{
-				Debug:          debugEnabled,
-				MirrorFilePath: logFile,
-				AutoSuffixFile: logFileAutoSuffix,
-			}); loggingInitWithOptionsErr != nil {
-				return fmt.Errorf("initialize logging: %w", loggingInitWithOptionsErr)
-			}
-			logger := logging.Default()
-			defer func() { runErr = errors.Join(runErr, logger.Close()) }()
-			if mirrorPath := logger.MirrorFilePath(); mirrorPath != "" {
-				logger.Infof("Log mirroring enabled: %s", mirrorPath)
-			}
-			ldapcache.SetDebug(debugLDAPCache)
-
-			if pprofEnabled {
-				addr := configureLegacyProfiling(logger, pprofAddr, pprofBlockRate, pprofMutexFrac)
-				listener, statsListenLoopbackErr := stats.ListenLoopback(addr)
-				if statsListenLoopbackErr != nil {
-					return fmt.Errorf("pprof listener: %w", statsListenLoopbackErr)
-				}
-				profiler := &http.Server{Handler: profilerHandler(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
-				defer func() {
-					if closeErr := profiler.Close(); closeErr != nil {
-						logger.Warnf("Profiler close failed: %v", closeErr)
-					}
-				}()
-				go func() {
-					if serveErr := profiler.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-						logger.Warnf("Profiler stopped unexpectedly: %v", serveErr)
-					}
-				}()
-				logger.Infof("pprof enabled on http://%s/debug/pprof/", addr)
-			}
-
-			logger.Infof("Loading configuration from: %s", configPath)
-			if cfg.Kerberos != nil && gssapiSPN != "" {
-				cfg.Kerberos.ServiceSPN = gssapiSPN
-			}
-
-			if cfgValidateErr := cfg.Validate(); cfgValidateErr != nil {
-				return fmt.Errorf("invalid configuration: %w", cfgValidateErr)
-			}
-			runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			defer stopSignals()
-
-			effectiveDNSFallback := strings.TrimSpace(dnsFallback)
-			if effectiveDNSFallback == "" {
-				effectiveDNSFallback = strings.TrimSpace(cfg.DNSCache.DNSFallback)
-			}
-
-			if initializeLegacyCache(logger, flushLDAPCache, flushDNSCache) {
-				defer func() {
-					if persistCloseGlobalErr := persist.CloseGlobal(); persistCloseGlobalErr != nil {
-						logger.Warnf("Persistent cache close failed: %v", persistCloseGlobalErr)
-					}
-				}()
-			}
-
-			statsStop := make(chan struct{})
-			defer close(statsStop)
-			go stats.StartPeriodicStatsLogger(statsStop)
-			if logDCStats {
-				go stats.StartPeriodicDCStatsLoggerWithInterval(time.Duration(logDCStatsIntvl)*time.Second, statsStop)
-			}
-
-			logger.Infof("Starting adbind version %s", version)
-			if cfg.Domain.NameAuto || cfg.Domain.Name == "" {
-				logger.Infof("Domain: %s", cfg.Domain.DNSDomain)
-			} else {
-				logger.Infof("Domain: %s (%s)", cfg.Domain.Name, cfg.Domain.DNSDomain)
-			}
-			logger.Infof("Socket path: %s", cfg.SocketPath)
-
-			listener, usingSystemd, err := server.SystemdListener()
-			if err != nil {
-				return fmt.Errorf("failed to get systemd listener: %w", err)
-			}
-
-			if !usingSystemd {
-				if _, statErr := os.Stat(cfg.SocketPath); statErr != nil && !os.IsNotExist(statErr) {
-					return fmt.Errorf("failed to check socket path: %w", statErr)
-				}
-			}
-
-			ldapConfig := ldapclient.Config{
-				Server:                   cfg.LDAP.Server,
-				BindDN:                   cfg.LDAP.BindDN,
-				BindPassword:             cfg.LDAP.BindPassword,
-				BaseDN:                   cfg.LDAP.BaseDN,
-				HomeDirBasePath:          cfg.LDAP.HomeDirBase,
-				UseTLS:                   cfg.LDAP.UseTLS,
-				TLSCAFile:                cfg.LDAP.TLSCAFile,
-				TLSRevocation:            cfg.LDAP.TLSRevocation,
-				Protection:               cfg.LDAP.Protection,
-				Trust:                    cfg.LDAPTrust(),
-				Domain:                   cfg.Domain.Name,
-				DNSDomain:                cfg.Domain.DNSDomain,
-				PageSize:                 cfg.LDAP.PageSize,
-				NegativeDNSCacheTTL:      time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
-				DNSFallbackWait:          time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
-				DebugKrb5:                debugKrb5,
-				DebugKrb5Cache:           debugKrb5Cache,
-				DebugGSSAPI:              debugGSSAPI,
-				DebugGSSAPISPNCandidates: debugGSSAPISPN,
-				DebugLDAP:                debugLDAP,
-				DebugDNSCache:            debugDNSCache,
-				DebugDNSLookups:          debugDNSLookups,
-				AllowAnonymousRootBind:   anonymousRootBind,
-			}
-			bootstrapOptions := domain.BootstrapOptions{
-				DebugLDAP:              debugLDAP,
-				DebugKrb5:              debugKrb5,
-				DebugKrb5Cache:         debugKrb5Cache,
-				DebugGSSAPI:            debugGSSAPI,
-				DebugGSSAPISPN:         debugGSSAPISPN,
-				DebugDNSCache:          debugDNSCache,
-				DebugDNSLookups:        debugDNSLookups,
-				DebugDNSMgr:            debugDNSMgr,
-				DebugDCRouter:          debugDCRouter,
-				PollInterval:           1 * time.Minute,
-				NoLDAPAutoRefresh:      noLDAPAutoRefresh,
-				DNSBootstrapFallback:   effectiveDNSFallback,
-				ExternalInfrastructure: true,
-			}
-			var hostOwner *hostconfig.Manager
-			if cfg.HostIntegration.Enabled() {
-				hostOwner, err = hostconfig.Open(cfg.HostIntegration.WithDefaults().StateDir)
-				if err != nil {
-					return fmt.Errorf("open host integration state: %w", err)
-				}
-				defer func() {
-					if hostOwnerCloseErr := hostOwner.Close(); hostOwnerCloseErr != nil {
-						logger.Warnf("Host ownership restore failed; administrator changes preserved: %v", hostOwnerCloseErr)
-					}
-				}()
-			}
-			var infrastructure *domain.Infrastructure
-			manager := reconfigure.New(func(ctx context.Context, next *config.Config) (reconfigure.Candidate, error) {
-				return runtimeFactory(ldapConfig, bootstrapOptions, infrastructure, hostOwner, logCallDuration, logCallStats, time.Duration(logCallStatsIntvl)*time.Second)(ctx, next)
-			})
-			defer func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				if managerCloseErr := manager.Close(ctx); managerCloseErr != nil {
-					logger.Warnf("Generation owner close failed: %v", managerCloseErr)
-				}
-			}()
-			infrastructure, err = domain.StartInfrastructureWithForwarders(cfg, bootstrapOptions, domain.InfrastructureForwarders{DNS: manager.ForwardDNS, Kerberos: manager.ForwardKRB})
-			if err != nil {
-				return fmt.Errorf("start domain infrastructure: %w", err)
-			}
-			defer func() {
-				if infrastructureCloseErr := infrastructure.Close(); infrastructureCloseErr != nil {
-					logger.Warnf("Infrastructure drain failed: %v", infrastructureCloseErr)
-				}
-			}()
-
-			deferredHandler := server.NewDeferredHandler()
-			var srv *server.Server
-			if usingSystemd {
-				srv, err = server.NewServerWithListenerAndLimits(cfg.SocketPath, deferredHandler, listener, cfg.ServiceLimits)
-			} else {
-				srv, err = server.NewServerWithLimits(cfg.SocketPath, deferredHandler, cfg.ServiceLimits)
-			}
-			if err != nil {
-				return fmt.Errorf("failed to create server: %w", err)
-			}
-			stopSocket := func() {
-				if stopErr := srv.Stop(); stopErr != nil {
-					logger.Warnf("Winbind socket stop failed: %v", stopErr)
-				}
-			}
-			defer stopSocket()
-			srv.SetDebugSocketSetup(debugSocket)
-			srv.SetDebugSocketRequests(debugSockRq)
-			if srvSetRecordSocketDirErr := srv.SetRecordSocketDir(recordSocketDir); srvSetRecordSocketDirErr != nil {
-				return fmt.Errorf("failed to initialize socket recording: %w", srvSetRecordSocketDirErr)
-			}
-			if strings.TrimSpace(recordSocketDir) != "" {
-				logger.Infof("Socket conversation recording enabled: %s", recordSocketDir)
-			}
-
-			if debugDNSCache {
-				logger.Info("DNS cache debugging enabled")
-			}
-			if debugKrb5Cache {
-				logger.Info("Kerberos cache debugging enabled")
-			}
-			if debugLDAPCache {
-				logger.Info("LDAP cache debugging enabled")
-			}
-
-			configureLegacyLDAPKerberos(logger, &ldapConfig, cfg, gssapiSPN)
-
-			errCh := make(chan error, 1)
-			go func() {
-				errCh <- srv.Start()
-			}()
-
-			select {
-			case serverErr := <-errCh:
-				return fmt.Errorf("server error: %w", serverErr)
-			default:
-			}
-
-			source := reconfigure.FileSource(configPath, func(next *config.Config) {
-				if next.Kerberos != nil && gssapiSPN != "" {
-					next.Kerberos.ServiceSPN = gssapiSPN
-				}
-			}, runtimeTopology)
-			deferredHandler.SetHandler(manager)
-			if observeAddr != "" {
-				stop, statsStartObserverErr := stats.StartObserver(runCtx, observeAddr, func() stats.Observation {
-					status := manager.Status()
-					admission := srv.Admission()
-					live := runCtx.Err() == nil && !status.Closed && !admission.Stopped
-					return stats.Observation{Live: live, Ready: live && manager.Ready(), Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing, ReloadFailed: status.LastError != "", Admission: admission}
-				})
-				if statsStartObserverErr != nil {
-					return fmt.Errorf("observability listener: %w", statsStartObserverErr)
-				}
-				defer func() {
-					if stopErr := stop(); stopErr != nil {
-						logger.Warnf("Observer stop failed: %v", stopErr)
-					}
-				}()
-			}
-			reloadCtx, cancelReload := context.WithCancel(runCtx)
-			var reloadDone chan struct{}
-			defer func() {
-				cancelReload()
-				if reloadDone != nil {
-					<-reloadDone
-				}
-				stopSocket()
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				if managerCloseErr := manager.Close(ctx); managerCloseErr != nil {
-					logger.Warnf("Generation drain failed: %v", managerCloseErr)
-				}
-				restoreLegacyHostConfiguration(ctx, hostOwner, logger, cfg.HostIntegration.SSH)
-			}()
-			discoveryCtx, cancelDiscovery := context.WithTimeout(runCtx, 5*time.Second)
-			if dcrouterDiscoverDomainContextErr := dcrouter.DiscoverDomainContext(discoveryCtx, cfg.Domain.DNSDomain); dcrouterDiscoverDomainContextErr != nil {
-				logger.Warnf("Bootstrap discovery failed; retaining restored topology: %v", dcrouterDiscoverDomainContextErr)
-			}
-			cancelDiscovery()
-			for attempt := 0; attempt < 3; attempt++ {
-				err = manager.Reload(runCtx, source, attempt > 0)
-				if !errors.Is(err, reconfigure.ErrChanged) {
-					break
-				}
-			}
-			if err != nil {
-				return fmt.Errorf("initial generation failed validation: %w", err)
-			}
-			hup := make(chan os.Signal, 1)
-			signal.Notify(hup, syscall.SIGHUP)
-			defer signal.Stop(hup)
-			reload := make(chan struct{}, 1)
-			signalDone := make(chan struct{})
-			go func() {
-				defer close(signalDone)
-				for {
-					select {
-					case <-reloadCtx.Done():
-						return
-					case <-hup:
-						select {
-						case reload <- struct{}{}:
-						default:
-						}
-					}
-				}
-			}()
-			reloadDone = make(chan struct{})
-			go func() {
-				defer close(reloadDone)
-				manager.Run(reloadCtx, source, reload, func(status reconfigure.Status, err error) {
-					if err != nil {
-						logger.Warnf("Reload rejected; validated generation %d retained: %v", status.Generation, err)
-					} else {
-						logger.Infof("Published validated generation %d", status.Generation)
-					}
-				})
-			}()
-			logger.Infof("Server started with validated generation %d; SIGHUP reload enabled", manager.Status().Generation)
-			select {
-			case <-runCtx.Done():
-				logger.Info("Shutting down...")
-				cancelReload()
-				<-signalDone
-				return nil
-			case err := <-errCh:
-				cancelReload()
-				<-signalDone
-				if err != nil {
-					return fmt.Errorf("server error: %w", err)
-				}
-				return nil
-			}
-		},
+		RunE:          opts.run,
 	}
 
-	rootCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
-	rootCmd.Flags().BoolVar(&checkConfig, "check-config", false, "Validate Linux policy and print non-secret JSON; no domain discovery, runtime or credential-file access")
-	rootCmd.Flags().StringVar(&stateDirectory, "state-directory", "/var/lib/adbind", "Private absolute Linux instance directory; explicitly setting this selects the shared runtime")
-	rootCmd.Flags().BoolVar(&ackAuthRace, "acknowledge-auth-race-risk", false, "Acknowledge opted-in LDAP Bind racing risks; does not change winbind/PAM authentication")
-	rootCmd.Flags().BoolVar(&ackPasswordCache, "acknowledge-password-cache-risk", false, "Acknowledge opted-in LDAP password caching risks at startup and reload")
-	rootCmd.Flags().BoolVar(&printLDAPCertificate, "print-ldap-certificate", false, "Print only the public LDAP certificate of a stopped Linux instance; no daemon startup")
-	rootCmd.Flags().BoolVar(&renewLDAPCertificate, "renew-ldap-certificate", false, "Explicitly renew a stopped instance's generated LDAP identity and print its public certificate; update client pins")
-	rootCmd.Flags().StringVar(&observeAddr, "observe-addr", "", "Loopback-only liveness, readiness and JSON metrics address (disabled by default)")
-	rootCmd.Flags().BoolVar(&hostConfigDryRun, "host-config-dry-run", false, "Render explicit host-integration plans without listeners, writes or service reloads")
-	rootCmd.Flags().BoolVar(&debugKrb5, "debug-krb5", false, "Log Kerberos exchange metadata (no keys or token payloads)")
-	rootCmd.Flags().BoolVar(&debugKrb5Cache, "debug-krb5-cache", false, "Enable Kerberos cache hit/miss logging (client/TGT/TGS)")
-	rootCmd.Flags().BoolVar(&debugGSSAPI, "debug-gssapi-auth", false, "Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)")
-	rootCmd.Flags().BoolVar(&debugGSSAPISPN, "debug-gssapi-spn-candidates", false, "Log GSSAPI SPN candidates")
-	rootCmd.Flags().BoolVar(&debugLDAP, "debug-ldap", false, "Record bounded LDAP timing/direction/length metadata (no payloads)")
-	rootCmd.Flags().BoolVar(&debugLDAPCache, "debug-ldap-cache", false, "Enable LDAP cache read/write/miss logging")
-	rootCmd.Flags().BoolVar(&noLDAPAutoRefresh, "no-ldap-auto-refresh", false, "Disable background LDAP object auto-refresh from DCs")
-	rootCmd.Flags().BoolVar(&flushLDAPCache, "flush-ldap-cache", false, "Flush LDAP cache at startup")
-	rootCmd.Flags().BoolVar(&flushDNSCache, "flush-dns-cache", false, "Flush DNS cache at startup")
-	rootCmd.Flags().BoolVar(&flushCache, "flush-cache", false, "Flush all caches at startup")
-	rootCmd.Flags().BoolVar(&logCallDuration, "log-call-duration", false, "Append call duration breakdown (total/cache/ldap) to response logs")
-	rootCmd.Flags().BoolVar(&logCallStats, "log-wb-stats", false, "Periodically print per-command call count and avg durations (total/cache/ldap)")
-	rootCmd.Flags().IntVar(&logCallStatsIntvl, "log-wb-stats-interval", 60, "Winbind stats print interval in seconds")
-	rootCmd.Flags().BoolVar(&logDCStats, "log-dc-stats", false, "Periodically print per-DC operation stats (TCP/KRB/DNS/LDAP)")
-	rootCmd.Flags().IntVar(&logDCStatsIntvl, "log-dc-stats-interval", 60, "DC stats print interval in seconds")
-	rootCmd.Flags().BoolVar(&logCallStats, "log-call-stats", false, "Deprecated: use --log-wb-stats")
+	rootCmd.Flags().StringVar(&opts.configPath, "config", "config.yaml", "Path to configuration file")
+	rootCmd.Flags().BoolVar(&opts.checkConfig, "check-config", false, "Validate Linux policy and print non-secret JSON; no domain discovery, runtime or credential-file access")
+	rootCmd.Flags().StringVar(&opts.stateDirectory, "state-directory", "/var/lib/adbind", "Private absolute Linux instance directory; explicitly setting this selects the shared runtime")
+	rootCmd.Flags().BoolVar(&opts.ackAuthRace, "acknowledge-auth-race-risk", false, "Acknowledge opted-in LDAP Bind racing risks; does not change winbind/PAM authentication")
+	rootCmd.Flags().BoolVar(&opts.ackPasswordCache, "acknowledge-password-cache-risk", false, "Acknowledge opted-in LDAP password caching risks at startup and reload")
+	rootCmd.Flags().BoolVar(&opts.printLDAPCertificate, "print-ldap-certificate", false, "Print only the public LDAP certificate of a stopped Linux instance; no daemon startup")
+	rootCmd.Flags().BoolVar(&opts.renewLDAPCertificate, "renew-ldap-certificate", false, "Explicitly renew a stopped instance's generated LDAP identity and print its public certificate; update client pins")
+	rootCmd.Flags().StringVar(&opts.observeAddr, "observe-addr", "", "Loopback-only liveness, readiness and JSON metrics address (disabled by default)")
+	rootCmd.Flags().BoolVar(&opts.hostConfigDryRun, "host-config-dry-run", false, "Render explicit host-integration plans without listeners, writes or service reloads")
+	rootCmd.Flags().BoolVar(&opts.debugKrb5, "debug-krb5", false, "Log Kerberos exchange metadata (no keys or token payloads)")
+	rootCmd.Flags().BoolVar(&opts.debugKrb5Cache, "debug-krb5-cache", false, "Enable Kerberos cache hit/miss logging (client/TGT/TGS)")
+	rootCmd.Flags().BoolVar(&opts.debugGSSAPI, "debug-gssapi-auth", false, "Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)")
+	rootCmd.Flags().BoolVar(&opts.debugGSSAPISPN, "debug-gssapi-spn-candidates", false, "Log GSSAPI SPN candidates")
+	rootCmd.Flags().BoolVar(&opts.debugLDAP, "debug-ldap", false, "Record bounded LDAP timing/direction/length metadata (no payloads)")
+	rootCmd.Flags().BoolVar(&opts.debugLDAPCache, "debug-ldap-cache", false, "Enable LDAP cache read/write/miss logging")
+	rootCmd.Flags().BoolVar(&opts.noLDAPAutoRefresh, "no-ldap-auto-refresh", false, "Disable background LDAP object auto-refresh from DCs")
+	rootCmd.Flags().BoolVar(&opts.flushLDAPCache, "flush-ldap-cache", false, "Flush LDAP cache at startup")
+	rootCmd.Flags().BoolVar(&opts.flushDNSCache, "flush-dns-cache", false, "Flush DNS cache at startup")
+	rootCmd.Flags().BoolVar(&opts.flushCache, "flush-cache", false, "Flush all caches at startup")
+	rootCmd.Flags().BoolVar(&opts.logCallDuration, "log-call-duration", false, "Append call duration breakdown (total/cache/ldap) to response logs")
+	rootCmd.Flags().BoolVar(&opts.logCallStats, "log-wb-stats", false, "Periodically print per-command call count and avg durations (total/cache/ldap)")
+	rootCmd.Flags().IntVar(&opts.logCallStatsIntvl, "log-wb-stats-interval", 60, "Winbind stats print interval in seconds")
+	rootCmd.Flags().BoolVar(&opts.logDCStats, "log-dc-stats", false, "Periodically print per-DC operation stats (TCP/KRB/DNS/LDAP)")
+	rootCmd.Flags().IntVar(&opts.logDCStatsIntvl, "log-dc-stats-interval", 60, "DC stats print interval in seconds")
+	rootCmd.Flags().BoolVar(&opts.logCallStats, "log-call-stats", false, "Deprecated: use --log-wb-stats")
 	_ = rootCmd.Flags().MarkDeprecated("log-call-stats", "use --log-wb-stats instead")
-	rootCmd.Flags().IntVar(&logCallStatsIntvl, "log-call-stats-interval", 60, "Deprecated: use --log-wb-stats-interval")
+	rootCmd.Flags().IntVar(&opts.logCallStatsIntvl, "log-call-stats-interval", 60, "Deprecated: use --log-wb-stats-interval")
 	_ = rootCmd.Flags().MarkDeprecated("log-call-stats-interval", "use --log-wb-stats-interval instead")
-	rootCmd.Flags().BoolVar(&debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
-	rootCmd.Flags().BoolVar(&debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
-	rootCmd.Flags().StringVar(&recordSocketDir, "record-socket", "", "Record bounded socket metadata in a private directory (no payloads)")
-	rootCmd.Flags().BoolVar(&debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
-	rootCmd.Flags().BoolVar(&debugDNSLookups, "debug-dns-lookups", false, "Enable DNS lookup debug logging")
-	rootCmd.Flags().BoolVar(&debugDNSMgr, "debug-dns-manager", false, "Enable DNS manager tier debugging")
-	rootCmd.Flags().BoolVar(&debugDCRouter, "debug-dcrouter", false, "Enable DC router state and action logging")
-	rootCmd.Flags().BoolVar(&anonymousRootBind, "ldap-anonymous-root-bind", false, "Allow anonymous LDAP bind override (root context only)")
-	rootCmd.Flags().StringVar(&gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
-	rootCmd.Flags().StringVar(&dnsFallback, "dns-fallback", "", "DNS bootstrap fallback server IP used when cache and /etc/resolv.conf are unusable")
-	rootCmd.Flags().BoolVar(&pprofEnabled, "pprof", false, "Enable pprof HTTP endpoint on localhost")
-	rootCmd.Flags().StringVar(&pprofAddr, "pprof-addr", "127.0.0.1:6060", "pprof listen address (localhost recommended)")
-	rootCmd.Flags().IntVar(&pprofBlockRate, "pprof-block-rate", 0, "Enable block profiling with runtime.SetBlockProfileRate (0=disabled; e.g. 10000=10us)")
-	rootCmd.Flags().IntVar(&pprofMutexFrac, "pprof-mutex-fraction", 0, "Enable mutex profiling with runtime.SetMutexProfileFraction (0=disabled; e.g. 5 profiles ~1/5 of contended mutex events)")
-	rootCmd.Flags().StringVar(&logFile, "log-file", "", "Bounded JSON-lines mirror in a dedicated private directory (10 MiB, seven gzip archives)")
-	rootCmd.Flags().BoolVar(&logFileAutoSuffix, "log-file-auto-suffix", false, "Auto-suffix --log-file with adbind start timestamp (YYYYMMDD-HHMMSS)")
+	rootCmd.Flags().BoolVar(&opts.debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
+	rootCmd.Flags().BoolVar(&opts.debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
+	rootCmd.Flags().StringVar(&opts.recordSocketDir, "record-socket", "", "Record bounded socket metadata in a private directory (no payloads)")
+	rootCmd.Flags().BoolVar(&opts.debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
+	rootCmd.Flags().BoolVar(&opts.debugDNSLookups, "debug-dns-lookups", false, "Enable DNS lookup debug logging")
+	rootCmd.Flags().BoolVar(&opts.debugDNSMgr, "debug-dns-manager", false, "Enable DNS manager tier debugging")
+	rootCmd.Flags().BoolVar(&opts.debugDCRouter, "debug-dcrouter", false, "Enable DC router state and action logging")
+	rootCmd.Flags().BoolVar(&opts.anonymousRootBind, "ldap-anonymous-root-bind", false, "Allow anonymous LDAP bind override (root context only)")
+	rootCmd.Flags().StringVar(&opts.gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
+	rootCmd.Flags().StringVar(&opts.dnsFallback, "dns-fallback", "", "DNS bootstrap fallback server IP used when cache and /etc/resolv.conf are unusable")
+	rootCmd.Flags().BoolVar(&opts.pprofEnabled, "pprof", false, "Enable pprof HTTP endpoint on localhost")
+	rootCmd.Flags().StringVar(&opts.pprofAddr, "pprof-addr", "127.0.0.1:6060", "pprof listen address (localhost recommended)")
+	rootCmd.Flags().IntVar(&opts.pprofBlockRate, "pprof-block-rate", 0, "Enable block profiling with runtime.SetBlockProfileRate (0=disabled; e.g. 10000=10us)")
+	rootCmd.Flags().IntVar(&opts.pprofMutexFrac, "pprof-mutex-fraction", 0, "Enable mutex profiling with runtime.SetMutexProfileFraction (0=disabled; e.g. 5 profiles ~1/5 of contended mutex events)")
+	rootCmd.Flags().StringVar(&opts.logFile, "log-file", "", "Bounded JSON-lines mirror in a dedicated private directory (10 MiB, seven gzip archives)")
+	rootCmd.Flags().BoolVar(&opts.logFileAutoSuffix, "log-file-auto-suffix", false, "Auto-suffix --log-file with adbind start timestamp (YYYYMMDD-HHMMSS)")
 
 	return rootCmd
+}
+
+func (opts *linuxCommandOptions) run(cmd *cobra.Command, _ []string) error {
+	if opts.checkConfig {
+		return checkLinuxCommandConfig(cmd, opts.configPath)
+	}
+	if opts.hostConfigDryRun && (opts.printLDAPCertificate || opts.renewLDAPCertificate) {
+		return errors.New("--host-config-dry-run cannot be combined with certificate management")
+	}
+	if opts.printLDAPCertificate || opts.renewLDAPCertificate {
+		return manageLinuxLDAPCertificate(cmd, opts.configPath, opts.stateDirectory, opts.renewLDAPCertificate)
+	}
+	if opts.hostConfigDryRun {
+		if err := cmd.Context().Err(); err != nil {
+			return fmt.Errorf("%w", err)
+		}
+		return previewHostConfig(opts.configPath, cmd.OutOrStdout())
+	}
+	cfg, err := config.LoadConfig(opts.configPath)
+	if err != nil {
+		return fmt.Errorf("failed to load configuration: %w", err)
+	}
+	if cfg.HasLinuxRuntimeOptions() || cmd.Flags().Changed("state-directory") {
+		return opts.runSharedRuntime(cmd, cfg)
+	}
+	return opts.runLegacy(cfg)
+}
+
+func checkLinuxCommandConfig(cmd *cobra.Command, configPath string) error {
+	var incompatible string
+	cmd.Flags().Visit(func(flag *pflag.Flag) {
+		if incompatible == "" && flag.Name != "config" && flag.Name != "check-config" {
+			incompatible = flag.Name
+		}
+	})
+	if incompatible != "" {
+		return fmt.Errorf("--%s cannot be combined with --check-config; configure the policy in YAML", incompatible)
+	}
+	if err := cmd.Context().Err(); err != nil {
+		return fmt.Errorf("%w", err)
+	}
+	return checkLinuxProxyConfig(configPath, cmd.OutOrStdout())
+}
+
+func (opts *linuxCommandOptions) runSharedRuntime(cmd *cobra.Command, cfg *config.Config) error {
+	if opts.logFile != "" {
+		var err error
+		opts.logFile, err = filepath.Abs(opts.logFile)
+		if err != nil {
+			return fmt.Errorf("resolve log file path: %w", err)
+		}
+	}
+	return runLinuxRuntime(cmd, opts.configPath, cfg, linuxRuntimeOptions{
+		StateDirectory: opts.stateDirectory, ObserveAddress: opts.observeAddr, RecordSocketDirectory: opts.recordSocketDir,
+		Logger: logging.Options{
+			Debug: opts.debugKrb5 || opts.debugKrb5Cache || opts.debugGSSAPI || opts.debugGSSAPISPN || opts.debugLDAP ||
+				opts.debugLDAPCache || opts.debugSocket || opts.debugSockRq || opts.debugDNSCache || opts.debugDNSLookups || opts.debugDNSMgr || opts.debugDCRouter,
+			MirrorFilePath: opts.logFile, AutoSuffixFile: opts.logFileAutoSuffix,
+		},
+		DebugSocket: opts.debugSocket, DebugRequests: opts.debugSockRq, DebugLDAPCache: opts.debugLDAPCache,
+		FlushLDAP: opts.flushCache || opts.flushLDAPCache, FlushDNS: opts.flushCache || opts.flushDNSCache,
+		Profiler: opts.pprofEnabled, ProfilerAddress: opts.pprofAddr, ProfilerBlockRate: opts.pprofBlockRate, ProfilerMutexFraction: opts.pprofMutexFrac,
+		LogDCStats: opts.logDCStats, DCStatsInterval: time.Duration(opts.logDCStatsIntvl) * time.Second,
+	}, ldapclient.Config{
+		DebugKrb5: opts.debugKrb5, DebugKrb5Cache: opts.debugKrb5Cache, DebugGSSAPI: opts.debugGSSAPI,
+		DebugGSSAPISPNCandidates: opts.debugGSSAPISPN, DebugLDAP: opts.debugLDAP, DebugDNSCache: opts.debugDNSCache,
+		DebugDNSLookups: opts.debugDNSLookups, AllowAnonymousRootBind: opts.anonymousRootBind,
+	},
+		domain.BootstrapOptions{
+			DebugLDAP: opts.debugLDAP, DebugKrb5: opts.debugKrb5, DebugKrb5Cache: opts.debugKrb5Cache,
+			DebugGSSAPI: opts.debugGSSAPI, DebugGSSAPISPN: opts.debugGSSAPISPN, DebugDNSCache: opts.debugDNSCache,
+			DebugDNSLookups: opts.debugDNSLookups, DebugDNSMgr: opts.debugDNSMgr, DebugDCRouter: opts.debugDCRouter,
+			PollInterval: time.Minute, NoLDAPAutoRefresh: opts.noLDAPAutoRefresh,
+		},
+		opts.gssapiSPN, opts.dnsFallback, opts.ackAuthRace, opts.ackPasswordCache, opts.logCallDuration, opts.logCallStats, time.Duration(opts.logCallStatsIntvl)*time.Second)
+}
+
+func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
+	defer shutdownLegacyKerberos()
+	if opts.flushCache {
+		opts.flushLDAPCache = true
+		opts.flushDNSCache = true
+	}
+
+	// Initialize logger with debug flag
+	debugEnabled := opts.debugKrb5 || opts.debugKrb5Cache || opts.debugGSSAPI || opts.debugGSSAPISPN || opts.debugLDAP || opts.debugLDAPCache || opts.debugSocket || opts.debugSockRq || opts.debugDNSCache || opts.debugDNSLookups || opts.debugDNSMgr || opts.debugDCRouter
+	if loggingInitWithOptionsErr := logging.InitWithOptions(logging.Options{
+		Debug:          debugEnabled,
+		MirrorFilePath: opts.logFile,
+		AutoSuffixFile: opts.logFileAutoSuffix,
+	}); loggingInitWithOptionsErr != nil {
+		return fmt.Errorf("initialize logging: %w", loggingInitWithOptionsErr)
+	}
+	logger := logging.Default()
+	defer func() { runErr = errors.Join(runErr, logger.Close()) }()
+	if mirrorPath := logger.MirrorFilePath(); mirrorPath != "" {
+		logger.Infof("Log mirroring enabled: %s", mirrorPath)
+	}
+	ldapcache.SetDebug(opts.debugLDAPCache)
+
+	if opts.pprofEnabled {
+		stop, err := opts.startLegacyProfiler(logger)
+		if err != nil {
+			return err
+		}
+		defer stop()
+	}
+	logger.Infof("Loading configuration from: %s", opts.configPath)
+	if cfg.Kerberos != nil && opts.gssapiSPN != "" {
+		cfg.Kerberos.ServiceSPN = opts.gssapiSPN
+	}
+
+	if cfgValidateErr := cfg.Validate(); cfgValidateErr != nil {
+		return fmt.Errorf("invalid configuration: %w", cfgValidateErr)
+	}
+	runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	effectiveDNSFallback := strings.TrimSpace(opts.dnsFallback)
+	if effectiveDNSFallback == "" {
+		effectiveDNSFallback = strings.TrimSpace(cfg.DNSCache.DNSFallback)
+	}
+
+	if initializeLegacyCache(logger, opts.flushLDAPCache, opts.flushDNSCache) {
+		defer closeLegacyCache(logger)
+	}
+
+	statsStop := make(chan struct{})
+	defer close(statsStop)
+	go stats.StartPeriodicStatsLogger(statsStop)
+	if opts.logDCStats {
+		go stats.StartPeriodicDCStatsLoggerWithInterval(time.Duration(opts.logDCStatsIntvl)*time.Second, statsStop)
+	}
+
+	logLegacyStartup(cfg, logger)
+	return opts.runLegacyDomain(runCtx, cfg, logger, effectiveDNSFallback)
+}
+
+func shutdownLegacyKerberos() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := krb5.DefaultService().Shutdown(ctx); err != nil {
+		log.Printf("Kerberos resource drain failed: %v", err)
+	}
+}
+
+func closeLegacyCache(logger *logging.Logger) {
+	if err := persist.CloseGlobal(); err != nil {
+		logger.Warnf("Persistent cache close failed: %v", err)
+	}
+}
+
+func logLegacyStartup(cfg *config.Config, logger *logging.Logger) {
+	logger.Infof("Starting adbind version %s", version)
+	if cfg.Domain.NameAuto || cfg.Domain.Name == "" {
+		logger.Infof("Domain: %s", cfg.Domain.DNSDomain)
+	} else {
+		logger.Infof("Domain: %s (%s)", cfg.Domain.Name, cfg.Domain.DNSDomain)
+	}
+	logger.Infof("Socket path: %s", cfg.SocketPath)
+}
+
+func (opts *linuxCommandOptions) startLegacyProfiler(logger *logging.Logger) (func(), error) {
+	addr := configureLegacyProfiling(logger, opts.pprofAddr, opts.pprofBlockRate, opts.pprofMutexFrac)
+	listener, statsListenLoopbackErr := stats.ListenLoopback(addr)
+	if statsListenLoopbackErr != nil {
+		return nil, fmt.Errorf("pprof listener: %w", statsListenLoopbackErr)
+	}
+	profiler := &http.Server{Handler: profilerHandler(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
+	stop := func() {
+		if closeErr := profiler.Close(); closeErr != nil {
+			logger.Warnf("Profiler close failed: %v", closeErr)
+		}
+	}
+	go func() {
+		if serveErr := profiler.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			logger.Warnf("Profiler stopped unexpectedly: %v", serveErr)
+		}
+	}()
+	logger.Infof("pprof enabled on http://%s/debug/pprof/", addr)
+	return stop, nil
+}
+
+func legacySystemdListener(socketPath string) (net.Listener, bool, error) {
+	listener, usingSystemd, err := server.SystemdListener()
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to get systemd listener: %w", err)
+	}
+
+	if !usingSystemd {
+		if _, statErr := os.Stat(socketPath); statErr != nil && !os.IsNotExist(statErr) {
+			return nil, false, fmt.Errorf("failed to check socket path: %w", statErr)
+		}
+	}
+	return listener, usingSystemd, nil
+}
+
+func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *config.Config, logger *logging.Logger, effectiveDNSFallback string) error {
+	listener, usingSystemd, err := legacySystemdListener(cfg.SocketPath)
+	if err != nil {
+		return err
+	}
+	ldapConfig := ldapclient.Config{
+		Server:                   cfg.LDAP.Server,
+		BindDN:                   cfg.LDAP.BindDN,
+		BindPassword:             cfg.LDAP.BindPassword,
+		BaseDN:                   cfg.LDAP.BaseDN,
+		HomeDirBasePath:          cfg.LDAP.HomeDirBase,
+		UseTLS:                   cfg.LDAP.UseTLS,
+		TLSCAFile:                cfg.LDAP.TLSCAFile,
+		TLSRevocation:            cfg.LDAP.TLSRevocation,
+		Protection:               cfg.LDAP.Protection,
+		Trust:                    cfg.LDAPTrust(),
+		Domain:                   cfg.Domain.Name,
+		DNSDomain:                cfg.Domain.DNSDomain,
+		PageSize:                 cfg.LDAP.PageSize,
+		NegativeDNSCacheTTL:      time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
+		DNSFallbackWait:          time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+		DebugKrb5:                opts.debugKrb5,
+		DebugKrb5Cache:           opts.debugKrb5Cache,
+		DebugGSSAPI:              opts.debugGSSAPI,
+		DebugGSSAPISPNCandidates: opts.debugGSSAPISPN,
+		DebugLDAP:                opts.debugLDAP,
+		DebugDNSCache:            opts.debugDNSCache,
+		DebugDNSLookups:          opts.debugDNSLookups,
+		AllowAnonymousRootBind:   opts.anonymousRootBind,
+	}
+	bootstrapOptions := domain.BootstrapOptions{
+		DebugLDAP:              opts.debugLDAP,
+		DebugKrb5:              opts.debugKrb5,
+		DebugKrb5Cache:         opts.debugKrb5Cache,
+		DebugGSSAPI:            opts.debugGSSAPI,
+		DebugGSSAPISPN:         opts.debugGSSAPISPN,
+		DebugDNSCache:          opts.debugDNSCache,
+		DebugDNSLookups:        opts.debugDNSLookups,
+		DebugDNSMgr:            opts.debugDNSMgr,
+		DebugDCRouter:          opts.debugDCRouter,
+		PollInterval:           1 * time.Minute,
+		NoLDAPAutoRefresh:      opts.noLDAPAutoRefresh,
+		DNSBootstrapFallback:   effectiveDNSFallback,
+		ExternalInfrastructure: true,
+	}
+	var hostOwner *hostconfig.Manager
+	if cfg.HostIntegration.Enabled() {
+		hostOwner, err = hostconfig.Open(cfg.HostIntegration.WithDefaults().StateDir)
+		if err != nil {
+			return fmt.Errorf("open host integration state: %w", err)
+		}
+		defer func() {
+			if hostOwnerCloseErr := hostOwner.Close(); hostOwnerCloseErr != nil {
+				logger.Warnf("Host ownership restore failed; administrator changes preserved: %v", hostOwnerCloseErr)
+			}
+		}()
+	}
+	var infrastructure *domain.Infrastructure
+	manager := reconfigure.New(func(ctx context.Context, next *config.Config) (reconfigure.Candidate, error) {
+		return runtimeFactory(ldapConfig, bootstrapOptions, infrastructure, hostOwner, opts.logCallDuration, opts.logCallStats, time.Duration(opts.logCallStatsIntvl)*time.Second)(ctx, next)
+	})
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if managerCloseErr := manager.Close(ctx); managerCloseErr != nil {
+			logger.Warnf("Generation owner close failed: %v", managerCloseErr)
+		}
+	}()
+	infrastructure, err = domain.StartInfrastructureWithForwarders(cfg, bootstrapOptions, domain.InfrastructureForwarders{DNS: manager.ForwardDNS, Kerberos: manager.ForwardKRB})
+	if err != nil {
+		return fmt.Errorf("start domain infrastructure: %w", err)
+	}
+	defer func() {
+		if infrastructureCloseErr := infrastructure.Close(); infrastructureCloseErr != nil {
+			logger.Warnf("Infrastructure drain failed: %v", infrastructureCloseErr)
+		}
+	}()
+
+	return opts.runLegacyWinbind(runCtx, cfg, logger, hostOwner, manager, listener, usingSystemd, &ldapConfig)
+}
+
+func (opts *linuxCommandOptions) runLegacyWinbind(runCtx context.Context, cfg *config.Config, logger *logging.Logger, hostOwner *hostconfig.Manager, manager *reconfigure.Manager, listener net.Listener, usingSystemd bool, ldapConfig *ldapclient.Config) error {
+	deferredHandler := server.NewDeferredHandler()
+	var srv *server.Server
+	var err error
+	if usingSystemd {
+		srv, err = server.NewServerWithListenerAndLimits(cfg.SocketPath, deferredHandler, listener, cfg.ServiceLimits)
+	} else {
+		srv, err = server.NewServerWithLimits(cfg.SocketPath, deferredHandler, cfg.ServiceLimits)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to create server: %w", err)
+	}
+	stopSocket := func() {
+		if stopErr := srv.Stop(); stopErr != nil {
+			logger.Warnf("Winbind socket stop failed: %v", stopErr)
+		}
+	}
+	defer stopSocket()
+	srv.SetDebugSocketSetup(opts.debugSocket)
+	srv.SetDebugSocketRequests(opts.debugSockRq)
+	if srvSetRecordSocketDirErr := srv.SetRecordSocketDir(opts.recordSocketDir); srvSetRecordSocketDirErr != nil {
+		return fmt.Errorf("failed to initialize socket recording: %w", srvSetRecordSocketDirErr)
+	}
+	if strings.TrimSpace(opts.recordSocketDir) != "" {
+		logger.Infof("Socket conversation recording enabled: %s", opts.recordSocketDir)
+	}
+
+	opts.logLegacyCacheDebugging(logger)
+
+	configureLegacyLDAPKerberos(logger, ldapConfig, cfg, opts.gssapiSPN)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.Start()
+	}()
+
+	select {
+	case serverErr := <-errCh:
+		return fmt.Errorf("server error: %w", serverErr)
+	default:
+	}
+	source := reconfigure.FileSource(opts.configPath, func(next *config.Config) {
+		if next.Kerberos != nil && opts.gssapiSPN != "" {
+			next.Kerberos.ServiceSPN = opts.gssapiSPN
+		}
+	}, runtimeTopology)
+	deferredHandler.SetHandler(manager)
+	if opts.observeAddr != "" {
+		stop, statsStartObserverErr := startLegacyObserver(runCtx, opts.observeAddr, manager, srv)
+		if statsStartObserverErr != nil {
+			return statsStartObserverErr
+		}
+		defer stopLegacyObserver(logger, stop)
+	}
+	return runLegacyReconciliation(runCtx, cfg, logger, hostOwner, manager, source, stopSocket, errCh)
+}
+
+func (opts *linuxCommandOptions) logLegacyCacheDebugging(logger *logging.Logger) {
+	if opts.debugDNSCache {
+		logger.Info("DNS cache debugging enabled")
+	}
+	if opts.debugKrb5Cache {
+		logger.Info("Kerberos cache debugging enabled")
+	}
+	if opts.debugLDAPCache {
+		logger.Info("LDAP cache debugging enabled")
+	}
+}
+
+func startLegacyObserver(runCtx context.Context, observeAddr string, manager *reconfigure.Manager, srv *server.Server) (func() error, error) {
+	stop, err := stats.StartObserver(runCtx, observeAddr, func() stats.Observation {
+		status := manager.Status()
+		admission := srv.Admission()
+		live := runCtx.Err() == nil && !status.Closed && !admission.Stopped
+		return stats.Observation{Live: live, Ready: live && manager.Ready(), Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing, ReloadFailed: status.LastError != "", Admission: admission}
+	})
+	if err != nil {
+		return nil, fmt.Errorf("observability listener: %w", err)
+	}
+	return stop, nil
+}
+
+func stopLegacyObserver(logger *logging.Logger, stop func() error) {
+	if err := stop(); err != nil {
+		logger.Warnf("Observer stop failed: %v", err)
+	}
+}
+
+func runLegacyReconciliation(runCtx context.Context, cfg *config.Config, logger *logging.Logger, hostOwner *hostconfig.Manager, manager *reconfigure.Manager, source reconfigure.Source, stopSocket func(), errCh <-chan error) error {
+	reloadCtx, cancelReload := context.WithCancel(runCtx)
+	var reloadDone chan struct{}
+	defer func() {
+		cancelReload()
+		if reloadDone != nil {
+			<-reloadDone
+		}
+		stopSocket()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if managerCloseErr := manager.Close(ctx); managerCloseErr != nil {
+			logger.Warnf("Generation drain failed: %v", managerCloseErr)
+		}
+		restoreLegacyHostConfiguration(ctx, hostOwner, logger, cfg.HostIntegration.SSH)
+	}()
+	if err := loadLegacyGeneration(runCtx, cfg, logger, manager, source); err != nil {
+		return err
+	}
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	reload := make(chan struct{}, 1)
+	signalDone := make(chan struct{})
+	go relayLegacyReloads(reloadCtx, hup, reload, signalDone)
+	reloadDone = make(chan struct{})
+	go func() {
+		defer close(reloadDone)
+		manager.Run(reloadCtx, source, reload, func(status reconfigure.Status, err error) {
+			if err != nil {
+				logger.Warnf("Reload rejected; validated generation %d retained: %v", status.Generation, err)
+			} else {
+				logger.Infof("Published validated generation %d", status.Generation)
+			}
+		})
+	}()
+	logger.Infof("Server started with validated generation %d; SIGHUP reload enabled", manager.Status().Generation)
+	select {
+	case <-runCtx.Done():
+		logger.Info("Shutting down...")
+		cancelReload()
+		<-signalDone
+		return nil
+	case err := <-errCh:
+		cancelReload()
+		<-signalDone
+		if err != nil {
+			return fmt.Errorf("server error: %w", err)
+		}
+		return nil
+	}
+}
+
+func relayLegacyReloads(ctx context.Context, hup <-chan os.Signal, reload chan<- struct{}, done chan<- struct{}) {
+	defer close(done)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-hup:
+			select {
+			case reload <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+func loadLegacyGeneration(runCtx context.Context, cfg *config.Config, logger *logging.Logger, manager *reconfigure.Manager, source reconfigure.Source) error {
+	discoveryCtx, cancelDiscovery := context.WithTimeout(runCtx, 5*time.Second)
+	if dcrouterDiscoverDomainContextErr := dcrouter.DiscoverDomainContext(discoveryCtx, cfg.Domain.DNSDomain); dcrouterDiscoverDomainContextErr != nil {
+		logger.Warnf("Bootstrap discovery failed; retaining restored topology: %v", dcrouterDiscoverDomainContextErr)
+	}
+	cancelDiscovery()
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		err = manager.Reload(runCtx, source, attempt > 0)
+		if !errors.Is(err, reconfigure.ErrChanged) {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("initial generation failed validation: %w", err)
+	}
+	return nil
 }

@@ -230,7 +230,8 @@ func TestStockSSSDAutofsMatrix(t *testing.T) {
 		}
 	}()
 	binary := filepath.Join(work, "sssd-autofs.test")
-	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", binary, ".")
+	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", "sssd-autofs.test", "..")
+	build.Dir = work
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOTMPDIR="+work)
 	if output, buildErr := build.CombinedOutput(); buildErr != nil {
 		t.Fatalf("build isolated autofs fixture: %v: %s", buildErr, output)
