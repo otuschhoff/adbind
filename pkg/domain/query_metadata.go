@@ -77,16 +77,17 @@ func readQueryDomain(client *ldapclient.ADClient, dnsName string) (*ldap.Entry, 
 
 // GetQueryDomainProperties reads the joined domain's properties directly from LDAP.
 func (d *Domain) GetQueryDomainProperties() (identityquery.DomainProperties, error) {
-	return withLDAPFailover(d, "native domain properties", "", func(client *ldapclient.ADClient) (identityquery.DomainProperties, error) {
+	read, err := withLDAPFailoverTimed(d, "native domain properties", "", func(client *ldapclient.ADClient) (identityquery.DomainProperties, error) {
 		_, _, properties, err := readQueryDomain(client, d.dnsDomain)
 		return properties, err
 	})
+	return read.value, err
 }
 
 // GetQueryController reads the responding controller's metadata from LDAP
 // RootDSE and the joined domain object.
 func (d *Domain) GetQueryController() (identityquery.ControllerInfo, error) {
-	return withLDAPFailover(d, "native controller metadata", "", func(client *ldapclient.ADClient) (identityquery.ControllerInfo, error) {
+	read, err := withLDAPFailoverTimed(d, "native controller metadata", "", func(client *ldapclient.ADClient) (identityquery.ControllerInfo, error) {
 		root, entry, _, err := readQueryDomain(client, d.dnsDomain)
 		if err != nil {
 			return identityquery.ControllerInfo{}, err
@@ -121,6 +122,7 @@ func (d *Domain) GetQueryController() (identityquery.ControllerInfo, error) {
 		}
 		return info, nil
 	})
+	return read.value, err
 }
 
 func queryRootDSESite(root *ldap.Entry) (string, error) {

@@ -73,7 +73,7 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 	if found {
 		return validatedMemberName(ctx, parsed, recordToEntry(record))
 	}
-	return withLDAPFailover(d, "member name lookup", "", func(client *ldapclient.ADClient) (string, error) {
+	read, readErr := withLDAPFailoverTimed(d, "member name lookup", "", func(client *ldapclient.ADClient) (string, error) {
 		result, err := client.Search(ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
 			0, 0, false, "(objectClass=*)", []string{"objectClass", "sAMAccountName"}, nil))
 		if err != nil {
@@ -85,6 +85,7 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 		}
 		return validatedMemberName(ctx, parsed, entry)
 	})
+	return read.value, readErr
 }
 
 func validatedMemberName(ctx context.Context, parsed *ldap.DN, entry *ldap.Entry) (string, error) {

@@ -51,14 +51,13 @@ func TestWithLDAPFailoverNoClients(t *testing.T) {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
 
-	_, gotErr := withLDAPFailover(d, "user lookup for tool", "tool", func(_ *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
-		return nil, nil
-	})
-	if gotErr == nil {
-		t.Fatal("withLDAPFailover() error = nil, want helpful no-client error")
+	users, gotErr := d.CompletePOSIXUsers()
+	if users != nil || gotErr == nil || !strings.Contains(gotErr.Error(), "no LDAP DC connection available") {
+		t.Fatalf("CompletePOSIXUsers() = %#v, %v; want nil and no-client error", users, gotErr)
 	}
-	if !strings.Contains(gotErr.Error(), "no LDAP DC connection available") {
-		t.Fatalf("withLDAPFailover() error = %q, want no-client explanation", gotErr)
+	groups, gotErr := d.CompletePOSIXGroups()
+	if groups != nil || gotErr == nil || !strings.Contains(gotErr.Error(), "no LDAP DC connection available") {
+		t.Fatalf("CompletePOSIXGroups() = %#v, %v; want nil and no-client error", groups, gotErr)
 	}
 }
 
@@ -74,17 +73,20 @@ func TestWithLDAPFailoverAggregatesNonRetryableErrorsAcrossServers(t *testing.T)
 	d.dcClients["dc2.testdomain.local"] = second
 
 	var calls atomic.Int32
-	_, gotErr := withLDAPFailoverTimedContext(context.Background(), d, "user lookup for tool", "tool", func(_ context.Context, client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
+	read, gotErr := withLDAPFailoverTimedContext(context.Background(), d, "user lookup for tool", "tool", func(_ context.Context, client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
 		calls.Add(1)
 		switch client {
 		case first:
-			return nil, ldap.NewError(ldap.LDAPResultBusy, errors.New("busy"))
+			return &ldapclient.UserInfo{Username: "unpublishable"}, ldap.NewError(ldap.LDAPResultBusy, errors.New("busy"))
 		case second:
 			return nil, ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("credentials"))
 		default:
 			return nil, fmt.Errorf("unexpected client %p", client)
 		}
 	})
+	if read.value != nil {
+		t.Fatalf("failed LDAP read published partial result: %#v", read.value)
+	}
 	if gotErr == nil {
 		t.Fatal("withLDAPFailover() error = nil, want aggregated failure")
 	}

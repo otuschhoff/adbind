@@ -20,6 +20,25 @@ type eventAPI struct {
 	query, next, render, close, createBookmark, updateBookmark, subscribe *windows.Proc
 }
 
+type providerQuery struct {
+	xpath string
+	text  *uint16
+}
+
+// newProviderQuery takes a validated adbind Event Log source name.
+func newProviderQuery(source string) (providerQuery, error) {
+	xpath := "*[System[Provider[@Name='" + source + "']]]"
+	// Both EvtQuery and EvtSubscribe accept a structured query with no
+	// separate channel pointer when Select specifies the channel.
+	const channel = logging.EventLogChannel
+	text, err := windows.UTF16PtrFromString(`<QueryList><Query Id="0" Path="` + channel +
+		`"><Select Path="` + channel + `">` + xpath + `</Select></Query></QueryList>`)
+	if err != nil {
+		return providerQuery{}, fmt.Errorf("encode Event Log provider query: %w", err)
+	}
+	return providerQuery{xpath: xpath, text: text}, nil
+}
+
 func openEventAPI() (*eventAPI, error) {
 	const library = "wevtapi.dll"
 	handle, err := windows.LoadLibraryEx(library, 0, windows.LOAD_LIBRARY_SEARCH_SYSTEM32)
@@ -135,8 +154,8 @@ func (api *eventAPI) closeEvent(handle uintptr) error {
 	return nil
 }
 
-func (api *eventAPI) queryChannel(operation string, channel, xpath *uint16) (uintptr, error) {
-	query, _, err := api.query.Call(0, uintptr(unsafe.Pointer(channel)), uintptr(unsafe.Pointer(xpath)),
+func (api *eventAPI) queryChannel(operation string, filter providerQuery) (uintptr, error) {
+	query, _, err := api.query.Call(0, 0, uintptr(unsafe.Pointer(filter.text)),
 		evtQueryChannelPath|evtQueryReverseDirection)
 	if query == 0 {
 		return 0, nativeError(operation, err)
@@ -281,14 +300,9 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 		return fmt.Errorf("inspect Event Log source: %w", err)
 	}
 	source = info.Source
-	channel, err := windows.UTF16PtrFromString(logging.EventLogChannel)
+	provider, err := newProviderQuery(source)
 	if err != nil {
-		return fmt.Errorf("encode Event Log channel: %w", err)
-	}
-	queryXPath := "*[System[Provider[@Name='" + source + "']]]"
-	xpath, err := windows.UTF16PtrFromString(queryXPath)
-	if err != nil {
-		return fmt.Errorf("encode Event Log provider query: %w", err)
+		return err
 	}
 	api, err := openEventAPI()
 	if err != nil {
@@ -296,7 +310,7 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 	}
 	// Release the DLL after every query, bookmark and subscription handle closes.
 	defer func() { err = errors.Join(err, api.release()) }()
-	query, err := api.queryChannel("EvtQuery", channel, xpath)
+	query, err := api.queryChannel("EvtQuery", provider)
 	if err != nil {
 		return err
 	}
@@ -319,7 +333,7 @@ func queryEventLog(ctx context.Context, source string, f filter, emit func(loggi
 		return nativeError("CreateEvent", err)
 	}
 	defer func() { err = errors.Join(err, windows.CloseHandle(signal)) }()
-	subscription, err := api.startSubscription(ctx, source, queryXPath, channel, xpath, signal, bookmark, haveBookmark)
+	subscription, err := api.startSubscription(ctx, source, provider, signal, bookmark, haveBookmark)
 	if err != nil {
 		return err
 	}
@@ -375,7 +389,7 @@ func (api *eventAPI) renderHistoryEvent(handle uintptr, source string, bookmark 
 	return event, errors.Join(err, api.closeEvent(handle))
 }
 
-func (api *eventAPI) startSubscription(ctx context.Context, source, queryXPath string, channel, xpath *uint16, signal windows.Handle, bookmark uintptr, haveBookmark bool) (uintptr, error) {
+func (api *eventAPI) startSubscription(ctx context.Context, source string, filter providerQuery, signal windows.Handle, bookmark uintptr, haveBookmark bool) (uintptr, error) {
 	flags := uint32(evtSubscribeStartAtOldest | evtSubscribeStrict)
 	start := uintptr(0)
 	if haveBookmark {
@@ -391,14 +405,14 @@ func (api *eventAPI) startSubscription(ctx context.Context, source, queryXPath s
 	}
 	args := nativeCallTrace{
 		Operation: "EvtSubscribeBegin", Mode: "pull", Channel: logging.EventLogChannel,
-		XPath: queryXPath, Source: source, Flags: flags,
+		XPath: filter.xpath, Source: source, Flags: flags,
 		Bookmark: bookmarkText, Signal: uintptr(signal),
 	}
 	traceNative(ctx, args)
 	// The documented pull protocol waits for this manual-reset signal,
 	// drains EvtNext until NO_MORE_ITEMS, resets, then waits again.
-	subscription, _, callErr := api.subscribe.Call(0, uintptr(signal), uintptr(unsafe.Pointer(channel)),
-		uintptr(unsafe.Pointer(xpath)), start, 0, 0, uintptr(flags))
+	subscription, _, callErr := api.subscribe.Call(0, uintptr(signal), 0,
+		uintptr(unsafe.Pointer(filter.text)), start, 0, 0, uintptr(flags))
 	args.Operation, args.Subscription = "EvtSubscribe", subscription
 	if subscription == 0 {
 		args.Code = nativeCode(callErr)

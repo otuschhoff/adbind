@@ -249,11 +249,12 @@ func (p *diagnosticProgress) getCrossRealmTGT(ctx context.Context, client *diagn
 	if _, _, err := client.serviceTicket(ctx, spn); err != nil {
 		return fmt.Errorf("failed to get cross-realm TGT %s: %w", target, err)
 	}
-	expiry, err := diagnosticLocal(ctx, func() (string, error) {
-		expires, _ := ticketCache.GetTicketExpiry(client.Client, spn)
-		return ticketCache.FormatExpiry(expires), nil
-	})
-	if err != nil {
+	if err := diagnosticContextError(ctx); err != nil {
+		return err
+	}
+	expires, _ := ticketCache.GetTicketExpiry(client.Client, spn)
+	expiry := ticketCache.FormatExpiry(expires)
+	if err := errors.Join(diagnosticContextError(ctx)); err != nil {
 		return err
 	}
 	if err := p.printf("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", spn, principalRealm, expiry); err != nil {
@@ -489,12 +490,13 @@ func (discover kdcDiscovery) tgs(
 	if loginErr := krbClient.login(ctx); loginErr != nil {
 		return "", fmt.Errorf("login failed: %w", loginErr)
 	}
-	tgtExpiry, err := diagnosticLocal(ctx, func() (string, error) {
-		expiry, _ := ticketCache.GetTGTExpiry(krbClient.Client, principalRealm)
-		return ticketCache.FormatExpiry(expiry), nil
-	})
-	if err != nil {
-		return "", err
+	if ctxErr := diagnosticContextError(ctx); ctxErr != nil {
+		return "", ctxErr
+	}
+	expiry, _ := ticketCache.GetTGTExpiry(krbClient.Client, principalRealm)
+	tgtExpiry := ticketCache.FormatExpiry(expiry)
+	if ctxErr := errors.Join(diagnosticContextError(ctx)); ctxErr != nil {
+		return "", ctxErr
 	}
 	if tgtProgressErr := progress.printf(
 		"[KRB5] AS-REP principal=%s realm=%s (expires: %s)",
@@ -530,10 +532,15 @@ func (discover kdcDiscovery) tgs(
 		return "", fmt.Errorf("failed to get service ticket for %s: %w", ticketSPN, err)
 	}
 
-	return diagnosticLocal(ctx, func() (string, error) {
-		expiry, _ := ticketCache.GetTicketExpiry(krbClient.Client, ticketSPN)
-		return formatTGSReport(spn, &ticket, etype.KeyType, ticketCache.FormatExpiry(expiry)), nil
-	})
+	if err := diagnosticContextError(ctx); err != nil {
+		return "", err
+	}
+	ticketExpiry, _ := ticketCache.GetTicketExpiry(krbClient.Client, ticketSPN)
+	report := formatTGSReport(spn, &ticket, etype.KeyType, ticketCache.FormatExpiry(ticketExpiry))
+	if err := errors.Join(diagnosticContextError(ctx)); err != nil {
+		return "", err
+	}
+	return report, nil
 }
 
 func loadDiagnosticConfiguration(

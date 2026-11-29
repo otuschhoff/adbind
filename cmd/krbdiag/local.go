@@ -12,47 +12,27 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
-// diagnosticLocal keeps synchronous work on the caller's stack. Use it for
-// values that do not need explicit disposal when a canceled result is dropped.
-func diagnosticLocal[T any](ctx context.Context, call func() (T, error)) (T, error) {
-	var zero T
-	if err := diagnosticContextError(ctx); err != nil {
-		return zero, err
-	}
-	value, err := call()
-	if joinedErr := errors.Join(err, diagnosticContextError(ctx)); joinedErr != nil {
-		return zero, joinedErr
-	}
-	return value, nil
-}
-
 func loadDiagnosticKerberos(
 	ctx context.Context,
 	user, realm, keytabPath, configPath string,
 	logger *log.Logger,
 ) (*diagnosticKerberos, error) {
-	kt, err := diagnosticLocal(ctx, func() (*keytab.Keytab, error) {
-		value, err := keytab.Load(keytabPath)
-		if err != nil {
-			return nil, fmt.Errorf("load keytab: %w", err)
-		}
-		return value, nil
-	})
-	if err != nil {
+	if err := diagnosticContextError(ctx); err != nil {
 		return nil, err
 	}
-	cfg, err := diagnosticLocal(ctx, func() (*krbconfig.Config, error) {
-		value, configErr := krbconfig.Load(configPath)
-		if configErr != nil {
-			return nil, fmt.Errorf("load krb5.conf: %w", configErr)
-		}
-		return value, nil
-	})
-	if err != nil {
-		return nil, err
+	kt, keytabErr := keytab.Load(keytabPath)
+	if keytabErr != nil {
+		return nil, errors.Join(fmt.Errorf("load keytab: %w", keytabErr), diagnosticContextError(ctx))
+	}
+	if err := diagnosticContextError(ctx); err != nil {
+		return nil, errors.Join(err)
+	}
+	cfg, configErr := krbconfig.Load(configPath)
+	if configErr != nil {
+		return nil, errors.Join(fmt.Errorf("load krb5.conf: %w", configErr), diagnosticContextError(ctx))
 	}
 	if contextErr := diagnosticContextError(ctx); contextErr != nil {
-		return nil, contextErr
+		return nil, errors.Join(contextErr)
 	}
 	cl, err := newDiagnosticKerberos(user, realm, kt, cfg, logger)
 	if cancelErr := diagnosticContextError(ctx); cancelErr != nil {
@@ -71,11 +51,6 @@ type diagnosticGSSBoundary struct {
 	deleteErr error
 }
 
-type diagnosticGSSToken struct {
-	token        []byte
-	needContinue bool
-}
-
 // InitSecContext implements the legacy go-ldap callback without releasing a canceled token.
 func (g *diagnosticGSSBoundary) InitSecContext(target string, input []byte) ([]byte, bool, error) {
 	return checkedGSSToken(g.ctx, func() ([]byte, bool, error) { return g.client.InitSecContext(target, input) })
@@ -91,18 +66,26 @@ func (g *diagnosticGSSBoundary) InitSecContextWithOptions(
 }
 
 func checkedGSSToken(ctx context.Context, call func() ([]byte, bool, error)) ([]byte, bool, error) {
-	result, err := diagnosticLocal(ctx, func() (diagnosticGSSToken, error) {
-		token, more, err := call()
-		return diagnosticGSSToken{token: token, needContinue: more}, err
-	})
-	return result.token, result.needContinue, err
+	if err := diagnosticContextError(ctx); err != nil {
+		return nil, false, err
+	}
+	token, more, err := call()
+	if joinedErr := errors.Join(err, diagnosticContextError(ctx)); joinedErr != nil {
+		return nil, false, joinedErr
+	}
+	return token, more, nil
 }
 
 // NegotiateSaslAuth guards the final SASL token before the LDAP exchange.
 func (g *diagnosticGSSBoundary) NegotiateSaslAuth(token []byte, authzid string) ([]byte, error) {
-	return diagnosticLocal(g.ctx, func() ([]byte, error) {
-		return g.client.NegotiateSaslAuth(token, authzid)
-	})
+	if err := diagnosticContextError(g.ctx); err != nil {
+		return nil, err
+	}
+	output, err := g.client.NegotiateSaslAuth(token, authzid)
+	if joinedErr := errors.Join(err, diagnosticContextError(g.ctx)); joinedErr != nil {
+		return nil, joinedErr
+	}
+	return output, nil
 }
 
 // DeleteSecContext records cleanup failure for the bind owner even after cancellation.

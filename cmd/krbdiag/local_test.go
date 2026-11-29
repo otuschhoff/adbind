@@ -7,7 +7,9 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,19 +18,22 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
-func TestDiagnosticLocal(t *testing.T) {
+func TestCheckedGSSTokenDiscardsFailedToken(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		cause := errors.New("stop local metadata")
+		cause := errors.New("stop gss token")
 		ctx, cancel := context.WithTimeoutCause(t.Context(), time.Second, cause)
 		defer cancel()
-		localErr := errors.New("local metadata failed")
-		value, err := diagnosticLocal(ctx, func() (string, error) {
+		localErr := errors.New("gss token failed")
+		token, more, err := checkedGSSToken(ctx, func() ([]byte, bool, error) {
 			<-ctx.Done()
-			return "unpublishable", localErr
+			return []byte("unpublishable"), true, localErr
 		})
-		if value != "" || !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, cause) || !errors.Is(err, localErr) {
-			t.Fatalf("local result = %q, %v", value, err)
+		if token != nil || more {
+			t.Fatalf("failed GSS call returned token=%q, more=%t", token, more)
+		}
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, cause) || !errors.Is(err, localErr) {
+			t.Fatalf("GSS token error lost its causes: %v", err)
 		}
 	})
 }
@@ -49,6 +54,37 @@ func TestLoadDiagnosticKerberosAdmission(t *testing.T) {
 	if cl != nil || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("admitted missing keytab = %v, %v", cl, err)
 	}
+}
+
+func TestLoadDiagnosticKerberosConfiguration(t *testing.T) {
+	t.Parallel()
+	_, kt, key := diagnosticKDCFixture(t, "127.0.0.1:88", 0)
+	defer clear(key.KeyValue)
+	body, err := kt.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(body)
+	dir := t.TempDir()
+	keytabPath := filepath.Join(dir, "test.keytab")
+	configPath := filepath.Join(dir, "krb5.conf")
+	if writeErr := os.WriteFile(keytabPath, body, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	logger := log.New(io.Discard, "", 0)
+	cl, err := loadDiagnosticKerberos(t.Context(), fixtureUser, fixtureRealm, keytabPath, configPath, logger)
+	if cl != nil || err == nil || !strings.HasPrefix(err.Error(), "load krb5.conf:") {
+		t.Fatalf("missing krb5.conf = %v, %v", cl, err)
+	}
+	cfg := "[libdefaults]\n default_realm = HOME.TEST\n[realms]\n HOME.TEST = {\n  kdc = 127.0.0.1:88\n }\n"
+	if writeErr := os.WriteFile(configPath, []byte(cfg), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	cl, err = loadDiagnosticKerberos(t.Context(), fixtureUser, fixtureRealm, keytabPath, configPath, logger)
+	if err != nil || cl == nil {
+		t.Fatalf("valid local setup = %v, %v", cl, err)
+	}
+	cl.Destroy()
 }
 
 type localBindClient struct {

@@ -71,12 +71,13 @@ func (d *Domain) GetNetbiosName() (string, error) {
 		return "", fmt.Errorf("cached NetBIOS name: %w", err)
 	}
 	if !found {
-		name, err = withLDAPFailover(d, "NetBIOS metadata", "", func(client *ldapclient.ADClient) (string, error) {
+		read, readErr := withLDAPFailoverTimed(d, "NetBIOS metadata", "", func(client *ldapclient.ADClient) (string, error) {
 			return client.GetNetbiosName()
 		})
-	}
-	if err != nil {
-		return "", err
+		if readErr != nil {
+			return "", readErr
+		}
+		name = read.value
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -102,12 +103,13 @@ func (d *Domain) GetDomainSID() (SID, error) {
 		return "", fmt.Errorf("cached domain SID: %w", err)
 	}
 	if !found {
-		sid, err = withLDAPFailover(d, "domain SID metadata", "", func(client *ldapclient.ADClient) (string, error) {
+		read, readErr := withLDAPFailoverTimed(d, "domain SID metadata", "", func(client *ldapclient.ADClient) (string, error) {
 			return client.GetDomainSID()
 		})
-	}
-	if err != nil {
-		return "", err
+		if readErr != nil {
+			return "", readErr
+		}
+		sid = read.value
 	}
 	sid, err = ldapattr.CanonicalSID(strings.TrimSpace(sid))
 	if err != nil {

@@ -103,9 +103,10 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	if user, found, err := d.cachedUser("objectSid", canonical); found || err != nil {
 		return user, err
 	}
-	return withLDAPFailover(d, "user SID lookup", canonical, func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+	read, readErr := withLDAPFailoverTimed(d, "user SID lookup", canonical, func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
 		return client.GetUserBySID(canonical)
 	})
+	return read.value, readErr
 }
 
 // GetUserSIDsBySID queries LDAP for the user SID and its token group SIDs.
@@ -114,9 +115,10 @@ func (d *Domain) GetUserSIDsBySID(sid string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("validate membership lookup SID: %w", err)
 	}
-	return withLDAPFailover(d, "user SID expansion", canonical, func(client *ldapclient.ADClient) ([]string, error) {
+	read, err := withLDAPFailoverTimed(d, "user SID expansion", canonical, func(client *ldapclient.ADClient) ([]string, error) {
 		return client.GetUserSIDsBySID(canonical)
 	})
+	return read.value, err
 }
 
 // GetUserAliasSIDsBySID queries LDAP for only the user's alias group memberships.
@@ -125,9 +127,10 @@ func (d *Domain) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("validate alias lookup SID: %w", err)
 	}
-	return withLDAPFailover(d, "user alias SID expansion", canonical, func(client *ldapclient.ADClient) ([]string, error) {
+	read, err := withLDAPFailoverTimed(d, "user alias SID expansion", canonical, func(client *ldapclient.ADClient) ([]string, error) {
 		return client.GetUserAliasSIDsBySID(canonical)
 	})
+	return read.value, err
 }
 
 // GetComputerSID resolves a computer's SID by account name or DNS hostname.
@@ -146,9 +149,10 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 		return "", fmt.Errorf("cached computer SID: %w", withIdentityStoreContextCause(d.queryContext(), err))
 	}
 	if len(entries) == 0 {
-		return withLDAPFailover(d, "computer SID lookup", host, func(client *ldapclient.ADClient) (string, error) {
+		read, readErr := withLDAPFailoverTimed(d, "computer SID lookup", host, func(client *ldapclient.ADClient) (string, error) {
 			return client.GetComputerSID(hostname)
 		})
+		return read.value, readErr
 	}
 	entry, err := ldapattr.SingleEntry(entries, "sAMAccountName")
 	if err != nil {
@@ -274,13 +278,14 @@ func (d *Domain) LookupSID(sid string) (string, int, error) {
 	} else if found {
 		return strings.TrimSpace(entry.GetEqualFoldAttributeValue("sAMAccountName")), accountKind(entry), nil
 	}
-	result, err := withLDAPFailover(d, "SID metadata lookup", canonical, func(client *ldapclient.ADClient) (accountResult, error) {
+	read, err := withLDAPFailoverTimed(d, "SID metadata lookup", canonical, func(client *ldapclient.ADClient) (accountResult, error) {
 		name, kind, lookupErr := client.LookupSID(canonical)
 		if lookupErr != nil {
 			return accountResult{name, kind}, fmt.Errorf("read account name and kind from LDAP: %w", lookupErr)
 		}
 		return accountResult{name, kind}, nil
 	})
+	result := read.value
 	return result.value, result.kind, err
 }
 
@@ -300,13 +305,14 @@ func (d *Domain) LookupName(name string) (string, int, error) {
 		sid, err := ldapattr.EntrySID(entry)
 		return sid, accountKind(entry), err
 	}
-	result, err := withLDAPFailover(d, "name metadata lookup", name, func(client *ldapclient.ADClient) (accountResult, error) {
+	read, err := withLDAPFailoverTimed(d, "name metadata lookup", name, func(client *ldapclient.ADClient) (accountResult, error) {
 		sid, kind, err := client.LookupName(name)
 		if err != nil {
 			return accountResult{sid, kind}, fmt.Errorf("read account SID and kind from LDAP: %w", err)
 		}
 		return accountResult{sid, kind}, nil
 	})
+	result := read.value
 	return result.value, result.kind, err
 }
 
@@ -335,9 +341,10 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 		}
 		return uid, nil
 	}
-	return withLDAPFailover(d, "SID UID lookup", canonical, func(client *ldapclient.ADClient) (uint32, error) {
+	read, readErr := withLDAPFailoverTimed(d, "SID UID lookup", canonical, func(client *ldapclient.ADClient) (uint32, error) {
 		return client.SIDToUID(canonical)
 	})
+	return read.value, readErr
 }
 
 // SIDToGID resolves a group SID to its explicit gidNumber; it does not derive a GID from the SID.
@@ -357,9 +364,10 @@ func (d *Domain) SIDToGID(sid string) (uint32, error) {
 		}
 		return gid, nil
 	}
-	return withLDAPFailover(d, "SID GID lookup", canonical, func(client *ldapclient.ADClient) (uint32, error) {
+	read, readErr := withLDAPFailoverTimed(d, "SID GID lookup", canonical, func(client *ldapclient.ADClient) (uint32, error) {
 		return client.SIDToGID(canonical)
 	})
+	return read.value, readErr
 }
 
 // UIDToSID resolves a valid POSIX UID to the SID of the user with that uidNumber.
@@ -378,9 +386,10 @@ func (d *Domain) UIDToSID(uid uint32) (string, error) {
 		}
 		return sid, nil
 	}
-	return withLDAPFailover(d, "UID SID lookup", fmt.Sprint(uid), func(client *ldapclient.ADClient) (string, error) {
+	read, readErr := withLDAPFailoverTimed(d, "UID SID lookup", fmt.Sprint(uid), func(client *ldapclient.ADClient) (string, error) {
 		return client.UIDToSID(uid)
 	})
+	return read.value, readErr
 }
 
 // GIDToSID resolves a valid POSIX GID to the SID of the group with that gidNumber.
@@ -399,7 +408,8 @@ func (d *Domain) GIDToSID(gid uint32) (string, error) {
 		}
 		return sid, nil
 	}
-	return withLDAPFailover(d, "GID SID lookup", fmt.Sprint(gid), func(client *ldapclient.ADClient) (string, error) {
+	read, readErr := withLDAPFailoverTimed(d, "GID SID lookup", fmt.Sprint(gid), func(client *ldapclient.ADClient) (string, error) {
 		return client.GIDToSID(gid)
 	})
+	return read.value, readErr
 }

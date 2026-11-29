@@ -1035,11 +1035,6 @@ func logLDAPQueryFailure(d *Domain, opName string, target string, fqdn string, e
 	logging.Warnf("[DOMAIN] %s failed domain=%s target=%s dc=%s kind=%s err=%v", opName, d.dnsDomain, target, fqdn, dcrouter.ClassifyError(err), err)
 }
 
-func withLDAPFailover[T any](d *Domain, opName string, target string, fn func(*ldapclient.ADClient) (T, error)) (T, error) {
-	result, err := withLDAPFailoverTimed(d, opName, target, fn)
-	return result.value, err
-}
-
 type timedLDAPRead[T any] struct {
 	value   T
 	elapsed time.Duration

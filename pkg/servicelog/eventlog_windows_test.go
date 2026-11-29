@@ -25,6 +25,39 @@ import (
 
 var w15EventLogBinary = flag.String("w15-eventlog-binary", "", "consent to an isolated adbind-w15-* Application provider fixture; absolute executable path containing logging message resources")
 
+func TestProviderQuery(t *testing.T) {
+	t.Parallel()
+
+	query, err := newProviderQuery("adbind-fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		XMLName xml.Name `xml:"QueryList"`
+		Queries []struct {
+			Path   string `xml:"Path,attr"`
+			Select struct {
+				Path  string `xml:"Path,attr"`
+				XPath string `xml:",chardata"`
+			} `xml:"Select"`
+		} `xml:"Query"`
+	}
+	if err := xml.Unmarshal([]byte(windows.UTF16PtrToString(query.text)), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Queries) != 1 {
+		t.Fatalf("expected one channel query, got %d", len(list.Queries))
+	}
+	entry := list.Queries[0]
+	if entry.Path != logging.EventLogChannel || entry.Select.Path != logging.EventLogChannel {
+		t.Fatalf("query path = %q, select path = %q; want %q", entry.Path, entry.Select.Path, logging.EventLogChannel)
+	}
+	const want = "*[System[Provider[@Name='adbind-fixture']]]"
+	if query.xpath != want || entry.Select.XPath != want {
+		t.Fatalf("trace XPath = %q, select XPath = %q; want %q", query.xpath, entry.Select.XPath, want)
+	}
+}
+
 // This fixture only reads an already provisioned source. It never registers a
 // provider, writes an event, clears a channel, or changes retention policy.
 func TestNativeEventLogReadOnlyFixture(t *testing.T) {
@@ -435,11 +468,7 @@ func waitFixtureRecordID(ctx context.Context, t *testing.T, source string, want 
 func fixtureRecordID(ctx context.Context, source string, want logging.Event) (_ uint64, err error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	channel, err := windows.UTF16PtrFromString(logging.EventLogChannel)
-	if err != nil {
-		return 0, err
-	}
-	xpath, err := windows.UTF16PtrFromString("*[System[Provider[@Name='" + source + "']]]")
+	filter, err := newProviderQuery(source)
 	if err != nil {
 		return 0, err
 	}
@@ -448,7 +477,7 @@ func fixtureRecordID(ctx context.Context, source string, want logging.Event) (_ 
 		return 0, err
 	}
 	defer func() { err = errors.Join(err, api.release()) }()
-	query, err := api.queryChannel("fixture EvtQuery", channel, xpath)
+	query, err := api.queryChannel("fixture EvtQuery", filter)
 	if err != nil {
 		return 0, err
 	}
@@ -549,10 +578,6 @@ func testMissingNativeBookmark(ctx context.Context, t *testing.T, source string,
 	defer runtime.UnlockOSThread()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	channel, err := windows.UTF16PtrFromString(logging.EventLogChannel)
-	if err != nil {
-		t.Fatal(err)
-	}
 	text, err := windows.UTF16PtrFromString(fmt.Sprintf(`<BookmarkList><Bookmark Channel="Application" RecordId="%d" IsCurrent="true"/></BookmarkList>`, recordID))
 	if err != nil {
 		t.Fatal(err)
@@ -567,8 +592,7 @@ func testMissingNativeBookmark(ctx context.Context, t *testing.T, source string,
 			t.Error(closeErr)
 		}
 	}()
-	queryXPath := "*[System[Provider[@Name='" + source + "']]]"
-	xpath, err := windows.UTF16PtrFromString(queryXPath)
+	filter, err := newProviderQuery(source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +605,7 @@ func testMissingNativeBookmark(ctx context.Context, t *testing.T, source string,
 			t.Error(closeErr)
 		}
 	}()
-	subscription, err := api.startSubscription(ctx, source, queryXPath, channel, xpath, signal, bookmark, true)
+	subscription, err := api.startSubscription(ctx, source, filter, signal, bookmark, true)
 	if err != nil {
 		if !errors.Is(err, ErrGap) {
 			t.Fatal(err)
