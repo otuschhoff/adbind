@@ -61,7 +61,7 @@ type Observation struct {
 // The probe endpoints return HTTP 503 when their corresponding flag is false;
 // /metrics returns HTTP 503 if process accounting fails.
 // Pass the runtime's request counters, or nil to report zero request counts.
-func ObserverHandler(counters *RequestCounters, snapshot func() Observation) http.Handler {
+func (c *Collector) ObserverHandler(counters *RequestCounters, snapshot func() Observation) http.Handler {
 	mux := http.NewServeMux()
 	for _, path := range []string{"/livez", "/readyz", "/metrics"} {
 		route := path
@@ -85,21 +85,21 @@ func ObserverHandler(counters *RequestCounters, snapshot func() Observation) htt
 				}
 				writeObservation(writer, map[string]bool{"ready": status.Ready})
 			case "/metrics":
-				writeMetrics(writer, status, counters)
+				c.writeMetrics(writer, status, counters)
 			}
 		})
 	}
 	return mux
 }
 
-func writeMetrics(writer http.ResponseWriter, status Observation, counters *RequestCounters) {
+func (c *Collector) writeMetrics(writer http.ResponseWriter, status Observation, counters *RequestCounters) {
 	process, err := Process()
 	if err != nil {
 		writer.WriteHeader(http.StatusServiceUnavailable)
 		writeObservation(writer, map[string]string{"error": "process accounting unavailable"})
 		return
 	}
-	status.Process, status.DCs = process, DCOperations()
+	status.Process, status.DCs = process, c.DCOperations()
 	status.Requests = counters.Snapshot()
 	status.Persistence = persist.Health()
 	writeObservation(writer, status)
@@ -176,7 +176,7 @@ func (listener *diagnosticListener) Close() error {
 // StartObserver serves diagnostics on a loopback listener in the background.
 // It requires a context and snapshot callback. Canceling ctx or calling the
 // returned stop function closes the server.
-func StartObserver(ctx context.Context, address string, counters *RequestCounters, snapshot func() Observation) (func() error, error) {
+func (c *Collector) StartObserver(ctx context.Context, address string, counters *RequestCounters, snapshot func() Observation) (func() error, error) {
 	if ctx == nil || snapshot == nil {
 		return nil, fmt.Errorf("observer requires lifecycle and snapshot")
 	}
@@ -184,7 +184,7 @@ func StartObserver(ctx context.Context, address string, counters *RequestCounter
 	if err != nil {
 		return nil, err
 	}
-	service := &http.Server{Handler: ObserverHandler(counters, snapshot), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
+	service := &http.Server{Handler: c.ObserverHandler(counters, snapshot), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
 	go func() {
 		if err := service.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Warn("serve loopback diagnostics failed", "error", err)

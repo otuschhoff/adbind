@@ -14,6 +14,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // ProxyReadSession leases a protected machine LDAP client on one controller.
@@ -141,6 +142,9 @@ func (d *Domain) BorrowProxyReadSessions() ([]*ProxyReadSession, error) {
 // MachineReadSession provides bounded machine LDAP reads on a pinned
 // controller. Close releases the underlying lease.
 type MachineReadSession struct{ *ProxyReadSession }
+
+// Metrics returns the collector used for the pinned directory session.
+func (s *MachineReadSession) Metrics() *stats.Collector { return s.domain.cfg.Metrics }
 
 // Search runs a bounded machine LDAP read with a 32 MiB response limit.
 func (s *MachineReadSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {

@@ -963,32 +963,26 @@ func installationLock(ctx context.Context, name string) (func() error, error) {
 	if err != nil || ownerSID == nil || ownerSID.String() != "S-1-5-32-544" && ownerSID.String() != "S-1-5-18" {
 		return nil, errors.Join(errors.New("installer mutex is not administratively owned"), err, windows.CloseHandle(handle))
 	}
-	acl, _, err := actual.DACL()
-	if err != nil || acl == nil || acl.AceCount != installationMutexACECount {
-		return nil, errors.Join(errors.New("installer mutex has an unexpected DACL"), err, windows.CloseHandle(handle))
-	}
-	if err := validateInstallationMutexACEs(acl, handle); err != nil {
-		return nil, err
+	if err := validateInstallationMutexDACL(actual); err != nil {
+		return nil, errors.Join(err, windows.CloseHandle(handle))
 	}
 	return waitInstallationMutex(ctx, handle)
 }
 
-func validateInstallationMutexACEs(acl *windows.ACL, handle windows.Handle) error {
-	seen := make(map[string]bool)
-	for i := range uint32(installationMutexACECount) {
-		var ace *windows.ACCESS_ALLOWED_ACE
-		if err := windows.GetAce(acl, i, &ace); err != nil {
-			return errors.Join(err, windows.CloseHandle(handle))
+func validateInstallationMutexDACL(actual *windows.SECURITY_DESCRIPTOR) error {
+	acl, _, err := actual.DACL()
+	if err != nil || acl == nil || acl.AceCount != installationMutexACECount {
+		return errors.Join(errors.New("installer mutex has an unexpected DACL"), err)
+	}
+	grants, err := windowsplatform.ExplicitAllowGrants(acl)
+	if err != nil {
+		return fmt.Errorf("read installation mutex grants: %w", err)
+	}
+	for _, sid := range [...]string{"S-1-5-18", "S-1-5-32-544"} {
+		grant, ok := grants[sid]
+		if !ok || grant.Flags != 0 || grant.Mask != windows.GENERIC_ALL && grant.Mask != 0x1f0001 {
+			return errors.New("installer mutex grants unexpected access")
 		}
-		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
-			return errors.Join(errors.New("installer mutex grants unexpected access"), windows.CloseHandle(handle))
-		}
-		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if !sid.IsValid() || ace.Header.AceFlags != 0 || ace.Mask != windows.GENERIC_ALL && ace.Mask != 0x1f0001 ||
-			sid.String() != "S-1-5-18" && sid.String() != "S-1-5-32-544" || seen[sid.String()] {
-			return errors.Join(errors.New("installer mutex grants unexpected access"), windows.CloseHandle(handle))
-		}
-		seen[sid.String()] = true
 	}
 	return nil
 }

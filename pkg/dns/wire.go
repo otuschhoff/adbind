@@ -12,7 +12,6 @@ import (
 	core "github.com/otuschhoff/adbind/ad/compat/dns"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
-	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 const wirePrefix = core.Prefix
@@ -150,11 +149,11 @@ func (r *CachingResolver) dnsCore() *core.Resolver {
 		Metric: func(event string) {
 			switch event {
 			case "request":
-				stats.IncDNS()
+				r.metrics.IncDNS()
 			case "hit":
-				stats.IncDNSCacheHit()
+				r.metrics.IncDNSCacheHit()
 			case "miss":
-				stats.IncDNSCacheMiss()
+				r.metrics.IncDNSCacheMiss()
 			}
 		},
 	}

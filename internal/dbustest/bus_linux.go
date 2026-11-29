@@ -18,8 +18,10 @@ import (
 // Start launches an isolated private D-Bus and returns its socket path.
 func Start(t testing.TB) string {
 	t.Helper()
-	socket := filepath.Join(SocketDirectory(t), "bus")
-	cmd := exec.Command("dbus-daemon", "--session", "--nofork", "--address=unix:path="+socket, "--print-address=1")
+	dir := SocketDirectory(t)
+	socket := filepath.Join(dir, "bus")
+	cmd := exec.Command("/usr/bin/dbus-daemon", "--session", "--nofork", "--address=unix:path=bus", "--print-address=1")
+	cmd.Dir = dir
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +46,7 @@ func Start(t testing.TB) string {
 		t.Fatal(deadlineErr)
 	}
 	address, err := bufio.NewReader(stdout).ReadString('\n')
-	if err != nil || !strings.HasPrefix(address, "unix:path="+socket) {
+	if err != nil || !strings.HasPrefix(address, "unix:path=bus,guid=") {
 		t.Fatalf("private bus startup: %q %v", address, err)
 	}
 	return socket
@@ -62,8 +64,8 @@ func isInterruptExit(err error) bool {
 // SocketDirectory creates a short temporary directory for an isolated Unix socket.
 func SocketDirectory(t testing.TB) string {
 	t.Helper()
-	// Unix socket paths must stay short even with a deeply nested TMPDIR.
-	path, err := os.MkdirTemp("/tmp", "adbind-dbus-")
+	// Avoid t.TempDir's additional test-name components in Unix socket paths.
+	path, err := os.MkdirTemp("", "adbind-dbus-")
 	if err != nil {
 		t.Fatal(err)
 	}

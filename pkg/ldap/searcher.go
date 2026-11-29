@@ -16,18 +16,27 @@ import (
 
 // DirectorySearcher implements Searcher interface for basic LDAP operations.
 type DirectorySearcher struct {
+	metrics  *stats.Collector
 	conn     ConnProvider
 	pageSize int
 	debug    bool
 }
 
 // NewSearcher creates a new searcher with the given connection provider.
-func NewSearcher(conn ConnProvider) *DirectorySearcher {
+func NewSearcher(conn ConnProvider, collectors ...*stats.Collector) *DirectorySearcher {
+	var metrics *stats.Collector
+	if len(collectors) != 0 {
+		metrics = collectors[0]
+	}
 	return &DirectorySearcher{
+		metrics:  metrics,
 		conn:     conn,
 		pageSize: conn.GetPageSize(),
 	}
 }
+
+// Metrics returns the collector shared with directory query executors.
+func (s *DirectorySearcher) Metrics() *stats.Collector { return s.metrics }
 
 // Search executes a single LDAP search with the default 30-second budget.
 func (s *DirectorySearcher) Search(req *ldap.SearchRequest) ([]*ldap.Entry, error) {
@@ -36,7 +45,7 @@ func (s *DirectorySearcher) Search(req *ldap.SearchRequest) ([]*ldap.Entry, erro
 
 // SearchWithContext applies a per-search timeout without modifying the connection.
 func (s *DirectorySearcher) SearchWithContext(req *ldap.SearchRequest, timeout time.Duration) ([]*ldap.Entry, error) {
-	stats.IncLDAP()
+	s.metrics.IncLDAP()
 	if timeout <= 0 {
 		return nil, fmt.Errorf("search failed: %w", context.DeadlineExceeded)
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // ManagedClient is the main LDAP client implementing the Client interface.
@@ -21,8 +22,8 @@ type ManagedClient struct {
 }
 
 // NewClient creates a new LDAP client with all components initialized.
-func NewClient(conn ConnProvider) *ManagedClient {
-	searcher := NewSearcher(conn)
+func NewClient(conn ConnProvider, metrics ...*stats.Collector) *ManagedClient {
+	searcher := NewSearcher(conn, metrics...)
 	userSearcher := NewUserSearcher(conn, searcher)
 	groupSearcher := NewGroupSearcher(conn, searcher)
 	sidResolver := NewSIDResolver(conn, searcher)

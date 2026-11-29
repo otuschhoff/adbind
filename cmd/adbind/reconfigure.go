@@ -100,7 +100,7 @@ func renderHostPlanWithReadiness(owner *hostconfig.Manager, cfg *config.Config, 
 }
 
 func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration) reconfigure.Prepare {
-	return generationFactory(template, options, infrastructure, owner, logDuration, logStats, statsInterval, "", nil)
+	return generationFactory(template, options, infrastructure, owner, logDuration, logStats, statsInterval, "", nil, nil)
 }
 
 func resolveReloadLDAPController(ctx context.Context, host string) (dcrouter.DC, error) {
@@ -150,11 +150,11 @@ func applyReloadHostPlan(ctx context.Context, owner *hostconfig.Manager, plan []
 	return nil
 }
 
-func generationFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool)) reconfigure.Prepare {
+func generationFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool), enumeration *identityquery.EnumerationAccounting) reconfigure.Prepare {
 	setup := reloadGeneration{
 		template: template, options: options, infrastructure: infrastructure, owner: owner,
 		logDuration: logDuration, logStats: logStats, statsInterval: statsInterval,
-		proxyState: proxyState, hostReady: hostReady,
+		proxyState: proxyState, hostReady: hostReady, enumeration: enumeration,
 	}
 	return setup.prepare
 }
@@ -168,6 +168,7 @@ type reloadGeneration struct {
 	statsInterval         time.Duration
 	proxyState            string
 	hostReady             func() (bool, bool)
+	enumeration           *identityquery.EnumerationAccounting
 }
 
 func (g reloadGeneration) ldapConfig(cfg *config.Config) ldapclient.Config {
@@ -244,7 +245,8 @@ func prepareReloadMachine(cfg *config.Config, ldapConfig *ldapclient.Config, gen
 	closeMachine := func() error { return nil }
 	if !ldapConfig.AllowAnonymousRootBind {
 		service, err := krb5.NewMachineService(ldapConfig.CredentialBackend, krb5.Config{
-			Keytab: ldapConfig.KerberosKeytab, Principal: ldapConfig.KerberosPrincipal,
+			Metrics: ldapConfig.Metrics,
+			Keytab:  ldapConfig.KerberosKeytab, Principal: ldapConfig.KerberosPrincipal,
 			ServiceSPN: ldapConfig.KerberosServiceSPN, DNSDomain: ldapConfig.DNSDomain, Domain: ldapConfig.Domain,
 			DebugKrb5: ldapConfig.DebugKrb5, DebugKrb5Cache: ldapConfig.DebugKrb5Cache,
 			DebugGSSAPI: ldapConfig.DebugGSSAPI, DebugGSSAPISPNCandidates: ldapConfig.DebugGSSAPISPNCandidates,
@@ -322,7 +324,7 @@ func (g reloadGeneration) prepare(ctx context.Context, cfg *config.Config) (reco
 }
 
 func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Context, []byte) ([]byte, error), func(context.Context, []byte, string) ([]byte, string, string, error), error) {
-	privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, BootstrapFallbackDNS: g.options.DNSBootstrapFallback, PrimaryDomain: cfg.Domain.DNSDomain, DebugCache: g.template.DebugDNSCache, DebugLookups: g.template.DebugDNSLookups, DebugManager: g.options.DebugDNSMgr})
+	privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{Metrics: g.options.Metrics, NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, BootstrapFallbackDNS: g.options.DNSBootstrapFallback, PrimaryDomain: cfg.Domain.DNSDomain, DebugCache: g.template.DebugDNSCache, DebugLookups: g.template.DebugDNSLookups, DebugManager: g.options.DebugDNSMgr})
 	routes := make(map[string][]string)
 	for _, name := range dcrouter.GetKnownDomains() {
 		if err := configureReloadDNSSite(privateDNS, name); err != nil {
@@ -383,7 +385,7 @@ func (g reloadGeneration) prepareHandlers(cfg *config.Config, currentDomain *dom
 	}
 	var queries *identityquery.Service
 	if cfg.ReadOnlyQueriesEnabled() {
-		queries, err = handlers.NewDomainIdentityQueries(currentDomain, cfg)
+		queries, err = handlers.NewDomainIdentityQueriesWithEnumeration(currentDomain, cfg, g.enumeration)
 		if err != nil {
 			if currentDomain != nil {
 				err = errors.Join(err, currentDomain.Close())

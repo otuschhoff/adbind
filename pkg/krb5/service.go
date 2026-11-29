@@ -440,18 +440,24 @@ func (s *Service) serviceTicket(ctx context.Context, lease *ClientLease, spn str
 	}
 	ctx, finish := s.operationContext(ctx)
 	defer finish()
-	stats.IncKRB()
+	metrics := s.metrics()
+	metrics.IncKRB()
 	ticket, key, cached, err := credential.ServiceTicketObserved(ctx, lease, spn, func(cached bool) {
 		if cached {
-			stats.IncKRBCacheHit()
+			metrics.IncKRBCacheHit()
 		} else {
-			stats.IncKRBCacheMiss()
+			metrics.IncKRBCacheMiss()
 		}
 	})
 	if err != nil {
 		return ticket, key, cached, fmt.Errorf("select Kerberos service ticket: %w", err)
 	}
 	return ticket, key, cached, nil
+}
+
+func (s *Service) metrics() *stats.Collector {
+	cfg, _ := s.getClientConfig()
+	return cfg.Metrics
 }
 
 func splitSPNRealm(spn string) (string, string) {

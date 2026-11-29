@@ -62,6 +62,7 @@ func FormatKrbExpiry(expiry time.Time) string {
 
 func toKrb5Config(config Config) krb5.Config {
 	return krb5.Config{
+		Metrics:                  config.Metrics,
 		Keytab:                   config.KerberosKeytab,
 		Principal:                config.KerberosPrincipal,
 		ServiceSPN:               config.KerberosServiceSPN,
@@ -76,6 +77,7 @@ func toKrb5Config(config Config) krb5.Config {
 
 // ADClient represents a connected LDAP client for Active Directory operations.
 type ADClient struct {
+	metrics         *stats.Collector
 	conn            *ldap.Conn
 	baseDN          string
 	domain          string
@@ -146,6 +148,8 @@ func (c *ADClient) ServerHost() string {
 
 // Config holds LDAP connection configuration including server details and credentials.
 type Config struct {
+	Metrics *stats.Collector
+
 	// MachineService is borrowed from the application generation. Standalone
 	// legacy callers may omit it and retain operation-owned authentication.
 	MachineService    *krb5.Service
@@ -355,7 +359,7 @@ func (target adTarget) dial(ctx context.Context, config Config) (*ldap.Conn, net
 			dial = ldaptransport.DialProxy
 		}
 		conn, raw, err = dial(ctx, target.server, target.tls, config.Dialer, wrap)
-		stats.ObserveDCTCPHandshake(target.host, "ldap_dial", time.Since(tcpStart), err)
+		config.Metrics.ObserveDCTCPHandshake(target.host, "ldap_dial", time.Since(tcpStart), err)
 	}
 
 	if err != nil {
@@ -421,6 +425,7 @@ func (target adTarget) newClient(conn *ldap.Conn, config Config) *ADClient {
 		pageSize = defaultLDAPPageSize
 	}
 	return &ADClient{
+		metrics:                   config.Metrics,
 		conn:                      conn,
 		baseDN:                    config.BaseDN,
 		domain:                    config.Domain,
@@ -446,7 +451,7 @@ func (target adTarget) newClient(conn *ldap.Conn, config Config) *ADClient {
 		debugLDAP:                 config.DebugLDAP,
 		proxySearch:               config.ProxySearch && !config.AllowAnonymousRootBind,
 		machineService:            config.MachineService,
-		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, target.host, config.DebugLDAP), config.BaseDN, pageSize, config.HomeDirBasePath),
+		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, target.host, config.DebugLDAP, config.Metrics), config.BaseDN, pageSize, config.HomeDirBasePath),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN, config.HomeDirBasePath),
 		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
@@ -470,7 +475,7 @@ func (target adTarget) bind(ctx context.Context, conn *ldap.Conn, config Config)
 		}
 		start := time.Now()
 		err := bindGSSAPIContext(ctx, conn, config, target.host)
-		stats.ObserveDCKRBAS(target.host, config.KerberosKDCOverride, time.Since(start), err)
+		config.Metrics.ObserveDCKRBAS(target.host, config.KerberosKDCOverride, time.Since(start), err)
 		if err != nil {
 			return fmt.Errorf("failed to bind with GSSAPI: %w", err)
 		}
@@ -655,7 +660,7 @@ func (c *ADClient) optimizeSiteDNS(
 		Attributes:   []string{"serverReferenceBL"},
 	}
 
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP)
+	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics)
 	searcher.noCacheWrites = true
 	sr, err := searcher.SearchContext(ctx, searchRequest)
 	if err != nil {
@@ -765,7 +770,7 @@ func (c *ADClient) WithContext(ctx context.Context) *ADClient {
 	if c.queryExecutor != nil {
 		scoped.queryExecutor = c.queryExecutor.WithContext(ctx)
 	}
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP)
+	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics)
 	searcher.ctx = ctx
 	scoped.sidMapper = sidmapper.NewMapper(searcher, c.baseDN)
 	scoped.sidLookup = sidlookup.NewLookup(searcher, c.baseDN, c.homeDirBasePath)
@@ -780,7 +785,7 @@ func (c *ADClient) WithContext(ctx context.Context) *ADClient {
 // no-attribute requests, it requests objectClass and objectGUID and can update
 // persistent object hints from successful results without referrals.
 func (c *ADClient) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP)
+	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics)
 	searcher.ctx = c.ctx
 	return searcher.Search(request)
 }
@@ -1003,7 +1008,7 @@ func (c *ADClient) CompletePOSIXGroups(maxRecords, maxBytes int) ([]*GroupInfo, 
 }
 
 func (c *ADClient) completeInventoryExecutor(maxRecords, maxBytes int) *ldapquery.QueryExecutor {
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP)
+	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics)
 	// A census must not invalidate its own source checkpoint on every page.
 	// Point reads still populate and validate the existing identity cache.
 	searcher.noCacheWrites = true

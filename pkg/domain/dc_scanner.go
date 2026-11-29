@@ -136,32 +136,32 @@ func (d *Domain) GetDCs(domainRequested, netbiosName string) []CachedDC {
 	}
 
 	if dcs := d.DCSnapshot(lookupDomain); len(dcs) > 0 {
-		sortCachedDCsByRating(dcs)
+		sortCachedDCsByRating(dcs, d.cfg.Metrics)
 		return dcs
 	}
 
 	primaryDomain := normalizeDomainKey(d.dnsDomain)
 	if primaryDomain != "" && primaryDomain != lookupDomain {
 		dcs := d.DCSnapshot(primaryDomain)
-		sortCachedDCsByRating(dcs)
+		sortCachedDCsByRating(dcs, d.cfg.Metrics)
 		return dcs
 	}
 
 	return nil
 }
 
-func sortCachedDCsByRating(dcs []CachedDC) {
+func sortCachedDCsByRating(dcs []CachedDC, metrics *stats.Collector) {
 	if len(dcs) < 2 {
 		return
 	}
 	sort.SliceStable(dcs, func(i, j int) bool {
-		leftScore, leftOK := stats.DCRatingScore(dcs[i].Name)
+		leftScore, leftOK := metrics.DCRatingScore(dcs[i].Name)
 		if !leftOK && dcs[i].IP != "" {
-			leftScore, leftOK = stats.DCRatingScore(dcs[i].IP)
+			leftScore, leftOK = metrics.DCRatingScore(dcs[i].IP)
 		}
-		rightScore, rightOK := stats.DCRatingScore(dcs[j].Name)
+		rightScore, rightOK := metrics.DCRatingScore(dcs[j].Name)
 		if !rightOK && dcs[j].IP != "" {
-			rightScore, rightOK = stats.DCRatingScore(dcs[j].IP)
+			rightScore, rightOK = metrics.DCRatingScore(dcs[j].IP)
 		}
 
 		if leftOK && rightOK {

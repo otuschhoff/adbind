@@ -21,6 +21,11 @@ import (
 
 func lq063Responder(t testing.TB, change func(*identityquery.Scope)) *Responder {
 	t.Helper()
+	return lq063ResponderWithAccounting(t, change, nil)
+}
+
+func lq063ResponderWithAccounting(t testing.TB, change func(*identityquery.Scope), accounting *identityquery.EnumerationAccounting) *Responder {
+	t.Helper()
 	scope := identityquery.Scope{
 		DNSName: "example.test", Aliases: []string{"EXAMPLE"},
 		Automount: func(context.Context) ([]automountmap.Map, error) {
@@ -37,7 +42,7 @@ func lq063Responder(t testing.TB, change func(*identityquery.Scope)) *Responder 
 	if change != nil {
 		change(&scope)
 	}
-	service, err := identityquery.New([]identityquery.Scope{scope})
+	service, err := identityquery.NewWithEnumeration([]identityquery.Scope{scope}, accounting)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,8 +239,9 @@ func TestAutofsMapCountAndAggregateByteCapacity(t *testing.T) {
 func TestAutofsServeReleasesLeasesOnDisconnectAndFailure(t *testing.T) {
 	for _, failure := range []bool{false, true} {
 		t.Run(fmt.Sprint(failure), func(t *testing.T) {
-			before := identityquery.EnumerationUsage()
-			r := lq063Responder(t, nil)
+			var accounting identityquery.EnumerationAccounting
+			before := accounting.Usage()
+			r := lq063ResponderWithAccounting(t, nil, &accounting)
 			server, client := net.Pipe()
 			done := make(chan error, 1)
 			go func() { done <- r.Serve(t.Context(), server) }()
@@ -281,7 +287,7 @@ func TestAutofsServeReleasesLeasesOnDisconnectAndFailure(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("connection did not terminate")
 			}
-			if got := identityquery.EnumerationUsage(); got != before {
+			if got := accounting.Usage(); got != before {
 				t.Fatal("connection leaked leases", before, got)
 			}
 		})

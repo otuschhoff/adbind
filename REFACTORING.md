@@ -835,6 +835,28 @@ tests, Linux and Windows vet, and Windows test cross-compilation passed.
 Broader daemon lifecycle fixture setup was blocked by checkout permissions
 and Unix socket path length. Native Windows and live AD were not exercised.
 
+**Configured lint cleanup, batch 40:** Closed 14 distinct findings
+relative to `bdc9a246`: 11 `gosec` and three `gochecknoglobals`.
+Uncapped counts fell from 50 to 39 on Linux amd64 and from 67 to 60
+on Windows amd64, excluding variable `gomoddirectives` reports.
+The userdb fixture's `G204` diagnostic changed wording at the same
+operation and was not counted as closed. No checks were suppressed
+or weakened. This was short of the roughly 30-finding target.
+
+The daemon now owns protocol counters, DC observations, and enumeration
+accounting across reloads. Go callers that used package-level counters
+now use a collector or the query service's enumeration accounting.
+Linux join recovery verifies directory ancestors by descriptor for
+lock creation and directory sync. Windows ACL and DNS adapter handling
+remove raw casts, and offline subprocess fixtures use more constrained
+execution paths.
+
+Focused Linux short and race tests, Linux and Windows vet, and Windows
+test cross-compilation passed. Broader fixture runs were not all green:
+checkout permissions and socket path limits blocked some setup, and
+other runs hit DNS inventory mismatches and an automount test timeout.
+Native Windows tests, stock-client matrices, and live AD were not run.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

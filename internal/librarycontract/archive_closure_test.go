@@ -28,6 +28,7 @@ func TestArchiveGraphModules(t *testing.T) {
 	for _, invalid := range []string{
 		"one", "one two three", "main unversioned", "main @v1.0.0",
 		"main example.test/dep@", "main example.test/dep@v1.0.0@extra",
+		"main -modfile=elsewhere@v1.0.0", "main example.test/dep@latest",
 	} {
 		t.Run(invalid, func(t *testing.T) {
 			if _, err := archiveGraphModules([]byte(invalid)); err == nil {

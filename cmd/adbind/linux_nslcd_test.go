@@ -164,7 +164,7 @@ func TestLinuxNSLCDPublicQueriesStatusAndCrossFamilyAdmission(t *testing.T) {
 	if admission := engine.observation().Admission; admission.Workers != 0 || admission.ReservedBytes != 0 {
 		t.Fatal("nslcd did not fully drain", admission)
 	}
-	if usage := identityquery.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+	if usage := service.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
 		t.Fatal("nslcd leaked preflight snapshot", usage)
 	}
 }

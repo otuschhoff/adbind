@@ -10,6 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
+	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
@@ -23,8 +24,9 @@ func TestLinuxGenerationCredentialOwnersAreSharedAndRetiredIndependently(t *test
 	cfg = cfg.WithLDAPTrust(peer.Trust)
 	cfg.LDAP.Server, cfg.LDAP.BaseDN = peer.URL, "dc=example,dc=test"
 	cfg.Kerberos.KDCOverride = peer.KDC
-	prepare := generationFactory(ldapclient.Config{}, domain.BootstrapOptions{NoLDAPAutoRefresh: true},
-		nil, nil, false, false, time.Second, t.TempDir(), nil)
+	var metrics stats.Collector
+	prepare := generationFactory(ldapclient.Config{Metrics: &metrics}, domain.BootstrapOptions{NoLDAPAutoRefresh: true, Metrics: &metrics},
+		nil, nil, false, false, time.Second, t.TempDir(), nil, nil)
 	first, err := prepare(t.Context(), cfg)
 	if err != nil {
 		if first.Close != nil {
@@ -45,6 +47,10 @@ func TestLinuxGenerationCredentialOwnersAreSharedAndRetiredIndependently(t *test
 	if first.Ready == nil || !first.Ready() || peer.ASRequests.Load() != 1 {
 		t.Fatal("bootstrap and domain did not share one credential cache", peer.ASRequests.Load())
 	}
+	firstAS := countASOperations(metrics.DCOperations())
+	if firstAS == 0 {
+		t.Fatal("first generation did not record Kerberos exchanges on the runtime collector")
+	}
 	second, err := prepare(t.Context(), cfg)
 	if err != nil {
 		if second.Close != nil {
@@ -64,4 +70,17 @@ func TestLinuxGenerationCredentialOwnersAreSharedAndRetiredIndependently(t *test
 	if second.Ready == nil || !second.Ready() || peer.ASRequests.Load() != 2 {
 		t.Fatal("retirement affected replacement readiness/cache")
 	}
+	if got := countASOperations(metrics.DCOperations()); got <= firstAS {
+		t.Fatalf("runtime collector lost Kerberos observations on replacement: %d -> %d", firstAS, got)
+	}
+}
+
+func countASOperations(operations []stats.DCOperationSnapshot) uint64 {
+	var count uint64
+	for _, operation := range operations {
+		if operation.Service == "krb" && operation.Operation == "as" {
+			count += operation.Count
+		}
+	}
+	return count
 }

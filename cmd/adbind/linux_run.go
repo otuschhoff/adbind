@@ -60,8 +60,10 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	bootstrap.DNSBootstrapFallback = cfg.DNSCache.DNSFallback
 	bootstrap.ExternalInfrastructure = true
 	opts.Factory = func(engine *linuxEngine) reconfigure.Prepare {
+		template.Metrics = engine.metrics
+		bootstrap.Metrics = engine.metrics
 		return generationFactory(template, bootstrap, nil, engine.host, logDuration, logStats, statsInterval,
-			engine.state, engine.infrastructureReadiness)
+			engine.state, engine.infrastructureReadiness, &engine.enumeration)
 	}
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)

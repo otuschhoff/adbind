@@ -148,13 +148,18 @@ func (h *Handler) initializeQueryBoundary() error {
 		return nil
 	}
 	var err error
-	h.queries, err = newDomainIdentityQueries(h.domainObj, h.domain, h.dnsDomain, "", h.config)
+	h.queries, err = newDomainIdentityQueries(h.domainObj, h.domain, h.dnsDomain, "", h.config, nil)
 	return err
 }
 
 // NewDomainIdentityQueries exposes the same read-only boundary without
 // constructing or exposing a credential-capable legacy request handler.
 func NewDomainIdentityQueries(owner *domain.Domain, cfg *config.Config) (*identityquery.Service, error) {
+	return NewDomainIdentityQueriesWithEnumeration(owner, cfg, nil)
+}
+
+// NewDomainIdentityQueriesWithEnumeration reports leases to the runtime's accounting owner.
+func NewDomainIdentityQueriesWithEnumeration(owner *domain.Domain, cfg *config.Config, accounting *identityquery.EnumerationAccounting) (*identityquery.Service, error) {
 	if owner == nil || cfg == nil {
 		return nil, fmt.Errorf("identity queries require a Domain owner and configuration")
 	}
@@ -177,10 +182,10 @@ func NewDomainIdentityQueries(owner *domain.Domain, cfg *config.Config) (*identi
 		}
 		computerName, _, _ = strings.Cut(host, ".")
 	}
-	return newDomainIdentityQueries(owner, cfg.Domain.Name, cfg.Domain.DNSDomain, strings.ToUpper(computerName), cfg)
+	return newDomainIdentityQueries(owner, cfg.Domain.Name, cfg.Domain.DNSDomain, strings.ToUpper(computerName), cfg, accounting)
 }
 
-func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName string, cfg *config.Config) (*identityquery.Service, error) {
+func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName string, cfg *config.Config, accounting *identityquery.EnumerationAccounting) (*identityquery.Service, error) {
 	if dnsName != "" && !strings.EqualFold(strings.TrimSuffix(dnsName, "."), owner.DNSDomain()) {
 		return nil, fmt.Errorf("handler query scope does not match its Domain owner")
 	}
@@ -211,7 +216,7 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 			return nil, err
 		}
 	}
-	service, err := identityquery.New([]identityquery.Scope{scope})
+	service, err := identityquery.NewWithEnumeration([]identityquery.Scope{scope}, accounting)
 	if err != nil {
 		return nil, fmt.Errorf("initialize domain identity queries: %w", err)
 	}

@@ -663,9 +663,18 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	}
 	run := func(t *testing.T, uid uint32, cert string, singleStatus, listStatus int, single string, names ...string) {
 		t.Helper()
-		args := []string{tuple.Library.Path, cert, fmt.Sprint(singleStatus), fmt.Sprint(listStatus), single, fmt.Sprint(len(names))}
-		args = append(args, names...)
-		proc := exec.CommandContext(ctx, "/work/certificate-client", args...)
+		fields := []string{cert, fmt.Sprint(singleStatus), fmt.Sprint(listStatus), single, fmt.Sprint(len(names))}
+		fields = append(fields, names...)
+		var input strings.Builder
+		for _, field := range fields {
+			if strings.ContainsRune(field, 0) {
+				t.Fatal("NUL in certificate-client fixture field")
+			}
+			input.WriteString(field)
+			input.WriteByte(0)
+		}
+		proc := exec.CommandContext(ctx, "/work/certificate-client")
+		proc.Stdin = strings.NewReader(input.String())
 		proc.Env = append(os.Environ(), "SSS_NSS_USE_MEMCACHE=NO")
 		if uid != 0 {
 			proc.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}

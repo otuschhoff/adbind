@@ -28,6 +28,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 const defaultDiscoveryInterval = time.Minute
@@ -35,6 +36,7 @@ const defaultDiscoveryInterval = time.Minute
 // Config supplies a domain generation's machine credentials, directory settings,
 // and discovery and refresh options.
 type Config struct {
+	Metrics           *stats.Collector
 	MachineService    *krb5.Service
 	CredentialBackend credentialbackend.Kind
 	ServiceLimits     netutil.Limits
@@ -248,6 +250,7 @@ func New(cfg Config) (*Domain, error) {
 	}}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
 	d.machineService = cfg.MachineService
+	d.idx.metrics = cfg.Metrics
 	if d.machineService == nil {
 		service, err := krb5.NewMachineService(cfg.CredentialBackend, d.machineConfig(), cfg.KerberosKDCOverride)
 		if err != nil {
@@ -269,7 +272,8 @@ func (d *Domain) DNSDomain() string { return d.dnsDomain }
 
 func (d *Domain) machineConfig() krb5.Config {
 	return krb5.Config{
-		Keytab: d.cfg.KerberosKeytab, Principal: d.cfg.KerberosPrincipal,
+		Metrics: d.cfg.Metrics,
+		Keytab:  d.cfg.KerberosKeytab, Principal: d.cfg.KerberosPrincipal,
 		DNSDomain:  d.dnsDomain,
 		ServiceSPN: d.cfg.KerberosServiceSPN,
 		DebugKrb5:  d.cfg.DebugKrb5, DebugKrb5Cache: d.cfg.DebugKrb5Cache,
@@ -490,6 +494,7 @@ func (d *Domain) startDNSInfrastructureLocked(cfg Config) error {
 		return nil
 	}
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		Metrics:              cfg.Metrics,
 		NegativeTTL:          cfg.NegativeDNSCacheTTL,
 		FallbackWait:         cfg.DNSFallbackWait,
 		DebugCache:           cfg.DebugDNSCache,
@@ -860,6 +865,7 @@ func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fq
 		factory = ldapclient.NewADClientContext
 	}
 	client, err := factory(ctx, ldapclient.Config{
+		Metrics:                   cfg.Metrics,
 		Dialer:                    DirectoryDialer{dc: dc},
 		MachineService:            d.machineService,
 		Server:                    server,

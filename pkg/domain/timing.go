@@ -260,7 +260,7 @@ func (d *Domain) verifyCachedMembershipGID(entry *ldap.Entry, gid uint32) (bool,
 }
 
 func (d *Domain) cachedMembershipEntry(ctx context.Context, dn string, memberName *ldap.DN) (*ldap.Entry, bool, error) {
-	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
+	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
 	if err != nil {
 		return nil, false, fmt.Errorf("cached group mapping: %w", withIdentityStoreContextCause(ctx, err))
 	}

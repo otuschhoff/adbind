@@ -445,7 +445,7 @@ func (d *Domain) applyRefreshPage(scan refreshScan, entries []*ldap.Entry) error
 
 func (d *Domain) deleteRefreshTombstone(entry *ldap.Entry) error {
 	guid := hex.EncodeToString(entry.GetRawAttributeValue("objectGUID"))
-	dn, err := ldapcache.FindDNWithError(d.dnsDomain, "objectguid", guid)
+	dn, err := ldapcache.FindDNWithError(d.dnsDomain, "objectguid", guid, d.cfg.Metrics)
 	if err != nil {
 		return fmt.Errorf("resolve cached dn for refresh tombstone: %w", err)
 	}

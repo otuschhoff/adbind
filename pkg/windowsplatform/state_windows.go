@@ -137,12 +137,12 @@ func requirePrivateUserGrant(handle windows.Handle, directory, currentUser bool)
 }
 
 func validatePrivateGrants(acl *windows.ACL, sid string, directory, allowReadOnly bool, trusted func(string) bool) (bool, error) {
+	entries, err := readAllowACEs(acl)
+	if err != nil {
+		return false, fmt.Errorf("read state object grants: %w", err)
+	}
 	currentUser := false
-	for index := uint32(0); index < uint32(acl.AceCount); index++ {
-		var ace *windows.ACCESS_ALLOWED_ACE
-		if err := windows.GetAce(acl, index, &ace); err != nil {
-			return false, fmt.Errorf("read state object ACE: %w", err)
-		}
+	for _, ace := range entries {
 		grant, err := validatePrivateGrant(ace, sid, directory, allowReadOnly, trusted)
 		if err != nil {
 			return false, err
@@ -152,24 +152,20 @@ func validatePrivateGrants(acl *windows.ACL, sid string, directory, allowReadOnl
 	return currentUser, nil
 }
 
-func validatePrivateGrant(ace *windows.ACCESS_ALLOWED_ACE, sid string, directory, allowReadOnly bool, trusted func(string) bool) (bool, error) {
-	if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
-		return false, errors.New("private state permits only explicit allow grants to trusted identities")
-	}
-	if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
+func validatePrivateGrant(ace allowACE, sid string, directory, allowReadOnly bool, trusted func(string) bool) (bool, error) {
+	if ace.Flags&windows.INHERIT_ONLY_ACE != 0 {
 		return false, errors.New("private state cannot use inherit-only access grants")
 	}
-	identity := allowedACESID(ace)
-	if !identity.IsValid() || !trusted(identity.String()) {
+	if !trusted(ace.sid) {
 		return false, errors.New("private state DACL grants access to an untrusted identity")
 	}
-	currentUser := identity.String() == sid
+	currentUser := ace.sid == sid
 	readOnly := allowReadOnly && !directory && currentUser && (ace.Mask == windows.FILE_GENERIC_READ || ace.Mask == windows.GENERIC_READ)
 	if ace.Mask != fileAllAccess && !readOnly {
 		return false, errors.New("private state permits only full control, or explicit read-only private-input access")
 	}
 	const inherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
-	if directory && ace.Header.AceFlags&inherit != inherit {
+	if directory && ace.Flags&inherit != inherit {
 		return false, errors.New("private state permissions must inherit to files and directories")
 	}
 	return currentUser, nil

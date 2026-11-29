@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/netip"
 	"strings"
-	"time"
 
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/nssdb"
@@ -297,13 +296,7 @@ func (s *Service) EnumerateDatabase(ctx context.Context, kind DatabaseKind, enco
 	if s.lifetime.Err() != nil {
 		return nil, failure(Busy, errors.New("database generation retired before snapshot publication"))
 	}
-	e := &Enumeration{owner: s.lifetime, records: records, bytes: size, checks: checks, expires: time.Now().Add(EnumerationTTL)}
-	accountEnumeration(1, int64(size))
-	e.mu.Lock()
-	e.timer = time.AfterFunc(EnumerationTTL, e.Close)
-	e.stop = context.AfterFunc(s.lifetime, e.Close)
-	e.mu.Unlock()
-	return e, nil
+	return s.newEnumeration(records, size, checks), nil
 }
 
 func validDatabaseEncoder(kind DatabaseKind, encoder DatabaseEncoder) bool {

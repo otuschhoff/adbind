@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -20,15 +19,34 @@ func loadOSDNSServers() []string {
 }
 
 func adapterDNSServers() ([]string, error) {
-	size := uint32(15 << 10)
-	var buffer []byte
-	var first *windows.IpAdapterAddresses
+	const initialSize = 15 << 10
+	const maxSize = 1 << 20
+	// GetAdaptersAddresses writes a linked result into a single buffer. Use
+	// a typed, aligned first record followed by storage for the rest. The
+	// passed size conservatively excludes the first record's own storage.
+	initial := new(struct {
+		first windows.IpAdapterAddresses
+		tail  [initialSize]byte
+	})
+	first, capacity := &initial.first, uint32(len(initial.tail))
+	// Native links point into the backing allocation, including into the
+	// opaque tail. Keep those addresses stable through traversal.
+	var pin runtime.Pinner
+	pin.Pin(first)
+	defer pin.Unpin()
+	size := capacity
 	for attempts := 0; attempts < 3; attempts++ {
-		if size == 0 || size > 1<<20 {
+		if size == 0 || size > maxSize {
 			return nil, errors.New("native adapter DNS buffer exceeds its bound")
 		}
-		buffer = make([]byte, size)
-		first = (*windows.IpAdapterAddresses)(unsafe.Pointer(&buffer[0]))
+		if size > capacity {
+			expanded := new(struct {
+				first windows.IpAdapterAddresses
+				tail  [maxSize]byte
+			})
+			first, capacity = &expanded.first, uint32(len(expanded.tail))
+			pin.Pin(first)
+		}
 		err := windows.GetAdaptersAddresses(windows.AF_UNSPEC,
 			windows.GAA_FLAG_SKIP_ANYCAST|windows.GAA_FLAG_SKIP_MULTICAST|windows.GAA_FLAG_SKIP_FRIENDLY_NAME,
 			0, first, &size)
@@ -38,9 +56,7 @@ func adapterDNSServers() ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("GetAdaptersAddresses: %w", err)
 		}
-		servers, err := collectAdapterDNS(first)
-		runtime.KeepAlive(buffer)
-		return servers, err
+		return collectAdapterDNS(first)
 	}
 	return nil, errors.New("native adapter DNS buffer did not settle within its retry bound")
 }
@@ -76,7 +92,7 @@ func appendAdapterDNS(result []string, seenServers map[string]bool, first *windo
 			return nil, errors.New("native adapter DNS chain is cyclic or exceeds its bound")
 		}
 		seenAddresses[server] = true
-		if server.Address.Sockaddr == nil {
+		if server.Address.Sockaddr == nil || server.Address.SockaddrLength <= 0 {
 			continue
 		}
 		address := server.Address.IP()

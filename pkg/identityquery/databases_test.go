@@ -151,8 +151,8 @@ func TestDatabaseFailuresNeverBecomeAbsentOrPartial(t *testing.T) {
 }
 
 func TestDatabaseEnumerationOwnsDetachedFencedLeases(t *testing.T) {
-	baseline := EnumerationUsage()
 	service := databaseService(t, databaseScope())
+	baseline := service.EnumerationUsage()
 	encoder := DatabaseEncoder{
 		Service: func(record nssdb.Service) ([]byte, error) { return []byte(record.Name + "/" + record.Protocol), nil },
 		Host:    func(record nssdb.Host) ([]byte, error) { return []byte(record.Name), nil },
@@ -165,8 +165,8 @@ func TestDatabaseEnumerationOwnsDetachedFencedLeases(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if EnumerationUsage().Leases != baseline.Leases+3 {
-		t.Fatal("database cursors not independently owned", EnumerationUsage())
+	if service.EnumerationUsage().Leases != baseline.Leases+3 {
+		t.Fatal("database cursors not independently owned", service.EnumerationUsage())
 	}
 	records, err := session.NextDatabase(t.Context(), service, ServicesDatabase, encoder, 1, 1024)
 	if err != nil || len(records) != 1 || string(records[0].Data) != "svc/tcp" {
@@ -201,7 +201,7 @@ func TestDatabaseEnumerationOwnsDetachedFencedLeases(t *testing.T) {
 		t.Fatal(err)
 	}
 	session.Close()
-	if got := EnumerationUsage(); got != baseline {
+	if got := service.EnumerationUsage(); got != baseline {
 		t.Fatal("database leases/bytes leaked", got, baseline)
 	}
 }

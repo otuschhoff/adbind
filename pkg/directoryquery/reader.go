@@ -18,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 const (
@@ -76,6 +77,13 @@ type searcher struct {
 }
 
 func (s searcher) DCName() string { return s.session.DC() }
+
+func (s searcher) Metrics() *stats.Collector {
+	if session, ok := s.session.(interface{ Metrics() *stats.Collector }); ok {
+		return session.Metrics()
+	}
+	return nil
+}
 
 func (s searcher) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	return s.SearchContext(s.ctx, request)

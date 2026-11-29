@@ -289,7 +289,7 @@ func (i *index) resolveMemberSAMLower(member string) string {
 		return strings.ToLower(sam)
 	}
 
-	if rec, found, err := ldapcache.LoadObjectRecordByDN(member); err == nil && found {
+	if rec, found, err := ldapcache.LoadObjectRecordByDN(member, i.metrics); err == nil && found {
 		if vals := rec.Attributes["samaccountname"]; len(vals) > 0 {
 			sam := strings.ToLower(strings.TrimSpace(vals[0]))
 			if isLikelySAMAccountName(sam) {

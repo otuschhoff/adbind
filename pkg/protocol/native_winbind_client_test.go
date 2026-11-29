@@ -57,15 +57,36 @@ func TestNativeWinbindStockFramingMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 	var inventory nativeClientInventory
-	if err := json.Unmarshal(content, &inventory); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(content, &inventory); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	profiles := queryProfiles(t)
 	if len(inventory.Tuples) != len(profiles) {
 		t.Fatal("stock-client inventory must cover every frozen tuple")
 	}
-	binaryPath := filepath.Join(t.TempDir(), "native-framing.test")
-	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", binaryPath, ".")
+	work := t.TempDir()
+	outputRoot, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := outputRoot.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	buildOutput, err := outputRoot.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := buildOutput.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	binaryPath := filepath.Join(work, "native-framing.test")
+	// Pin the private output directory in the compiler process.
+	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", "/proc/self/fd/3/native-framing.test", ".")
+	build.ExtraFiles = []*os.File{buildOutput}
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build isolated codec helper: %v: %s", err, output)

@@ -15,7 +15,11 @@ func TestObserverLifecycleAndIsolation(t *testing.T) {
 	status := Observation{Live: true}
 	var counters RequestCounters
 	counters.ObserveRequest("dns", time.Millisecond, context.Canceled, false)
-	handler := ObserverHandler(&counters, func() Observation { return status })
+	metrics := new(Collector)
+	metrics.ObserveDCTCPHandshake("dc.example.test", "ldap_dial", time.Millisecond, nil)
+	isolated := new(Collector)
+	isolated.ObserveDCTCPHandshake("other.example.test", "ldap_dial", time.Second, nil)
+	handler := metrics.ObserverHandler(&counters, func() Observation { return status })
 	for _, test := range []struct {
 		path string
 		code int
@@ -32,6 +36,9 @@ func TestObserverLifecycleAndIsolation(t *testing.T) {
 			}
 			if len(got.Requests) != 7 || got.Requests[1].Service != "dns" || got.Requests[1].Count != 1 || got.Requests[1].Canceled != 1 {
 				t.Fatalf("unexpected request metrics: %+v", got.Requests)
+			}
+			if len(got.DCs) != 1 || got.DCs[0].DC != "dc.example.test" || got.DCs[0].Count != 1 {
+				t.Fatalf("unexpected controller metrics: %+v", got.DCs)
 			}
 		}
 	}
@@ -173,7 +180,7 @@ func TestDiagnosticListenerAdmissionAndDrain(t *testing.T) {
 func TestObserverOwnsLifecycle(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	stop, err := StartObserver(ctx, "127.0.0.1:0", nil, func() Observation { return Observation{} })
+	stop, err := new(Collector).StartObserver(ctx, "127.0.0.1:0", nil, func() Observation { return Observation{} })
 	if err != nil {
 		t.Fatal(err)
 	}

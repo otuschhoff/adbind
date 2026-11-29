@@ -66,7 +66,7 @@ func databaseFixture(t *testing.T) (*Responder, *identityquery.Service, *error) 
 }
 
 func TestNSLCDExactOptionalProjectionAndEnumeration(t *testing.T) {
-	r, _, failure := databaseFixture(t)
+	r, queries, failure := databaseFixture(t)
 	address := func(ip string) []byte {
 		a := netip.MustParseAddr(ip)
 		family := uint32(10)
@@ -110,7 +110,7 @@ func TestNSLCDExactOptionalProjectionAndEnumeration(t *testing.T) {
 			t.Fatal("absence not END", reply, err)
 		}
 	}
-	if usage := identityquery.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+	if usage := queries.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
 		t.Fatal("database preflight leaked enumeration", usage)
 	}
 }

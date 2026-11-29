@@ -111,6 +111,8 @@ type linuxEngine struct {
 	host            *hostconfig.Manager
 	manager         *reconfigure.Manager
 	requestCounters stats.RequestCounters
+	metrics         *stats.Collector
+	enumeration     identityquery.EnumerationAccounting
 	proxy           *proxylisteners.Service
 	winbind         *server.Server
 	queries         *server.QueryEndpoints
@@ -139,6 +141,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	}
 	engine := &linuxEngine{
 		cfg: cfg.Snapshot(), settings: settings, state: opts.StateDirectory,
+		metrics:   new(stats.Collector),
 		watchDone: make(chan struct{}), closed: make(chan struct{}), socketDone: make(chan error, 1),
 	}
 	engine.ctx, engine.cancel = context.WithCancel(ctx)
@@ -279,6 +282,7 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 		return fmt.Errorf("configure Linux DNS cache limits: %w", limitsErr)
 	}
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		Metrics:              engine.metrics,
 		CacheLimits:          dnsLimits,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback, NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
@@ -627,7 +631,7 @@ func (engine *linuxEngine) startRuntimeServices(opts linuxRuntimeOptions) error 
 	}
 	if opts.ObserveAddress != "" {
 		var err error
-		engine.observer, err = stats.StartObserver(engine.ctx, opts.ObserveAddress, &engine.requestCounters, engine.observation)
+		engine.observer, err = engine.metrics.StartObserver(engine.ctx, opts.ObserveAddress, &engine.requestCounters, engine.observation)
 		if err != nil {
 			return fmt.Errorf("start linux runtime observer: %w", err)
 		}
@@ -642,14 +646,14 @@ func (engine *linuxEngine) startRuntimeServices(opts linuxRuntimeOptions) error 
 		engine.background = append(engine.background, done)
 		go func() {
 			defer close(done)
-			stats.StartPeriodicDCStatsLoggerWithInterval(opts.DCStatsInterval, engine.ctx.Done())
+			engine.metrics.StartPeriodicDCStatsLoggerWithInterval(opts.DCStatsInterval, engine.ctx.Done())
 		}()
 	}
 	statsDone := make(chan struct{})
 	engine.background = append(engine.background, statsDone)
 	go func() {
 		defer close(statsDone)
-		stats.StartPeriodicStatsLogger(engine.ctx.Done())
+		engine.metrics.StartPeriodicStatsLogger(engine.ctx.Done())
 	}()
 	return nil
 }
@@ -806,7 +810,7 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 	}
 	if engine.queries != nil {
 		result.IdentityQueries = engine.queries.Snapshot()
-		result.Enumeration = identityquery.EnumerationUsage()
+		result.Enumeration = engine.enumeration.Usage()
 	}
 	if engine.infopipe != nil {
 		info := engine.infopipe.Snapshot()

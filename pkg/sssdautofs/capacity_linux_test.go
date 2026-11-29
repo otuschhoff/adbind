@@ -55,7 +55,8 @@ func BenchmarkQueryCapacity(b *testing.B) {
 			}
 			maps := []automountmap.Map{{Name: "auto.home", Entries: entries}}
 			var calls atomic.Int64
-			r := lq063Responder(b, func(scope *identityquery.Scope) {
+			var accounting identityquery.EnumerationAccounting
+			r := lq063ResponderWithAccounting(b, func(scope *identityquery.Scope) {
 				scope.Automount = func(context.Context) ([]automountmap.Map, error) {
 					calls.Add(1)
 					if scenario.code != "" {
@@ -63,7 +64,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 					}
 					return maps, nil
 				}
-			})
+			}, &accounting)
 			command := uint32(getKey)
 			request := append(lq063Sized(b, "auto.home"), lq063Sized(b, "alice")...)
 			wantBody := append(word(querytest.WireSize32(b, len(entries[0].Information), 9)), word(querytest.WireSize32(b, len(entries[0].Information), 1))...)
@@ -108,7 +109,7 @@ func BenchmarkQueryCapacity(b *testing.B) {
 					b.Fatalf("complete content/count mismatch: got %d want %d bytes", conn.output.Len(), len(want))
 				}
 			}
-			leases := identityquery.EnumerationUsage()
+			leases := accounting.Usage()
 			run()
 			calls.Store(0)
 			b.ReportAllocs()
@@ -117,8 +118,8 @@ func BenchmarkQueryCapacity(b *testing.B) {
 				run()
 			}
 			b.StopTimer()
-			if calls.Load() != int64(b.N) || identityquery.EnumerationUsage() != leases {
-				b.Fatal("source work mismatch or leaked snapshot", calls.Load(), identityquery.EnumerationUsage(), leases)
+			if calls.Load() != int64(b.N) || accounting.Usage() != leases {
+				b.Fatal("source work mismatch or leaked snapshot", calls.Load(), accounting.Usage(), leases)
 			}
 			b.ReportMetric(float64(calls.Load())/float64(b.N), "source_calls/op")
 			b.ReportMetric(float64(len(want)), "response_bytes/op")

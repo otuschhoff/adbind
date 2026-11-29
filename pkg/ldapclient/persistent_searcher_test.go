@@ -112,7 +112,7 @@ func runPersistentTestSearch(t *testing.T, referrals, memberNames []string) {
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	searcher := newPersistentSearcher(connection, "dc.example.test", false)
+	searcher := newPersistentSearcher(connection, "dc.example.test", false, nil)
 	request := ldap.NewSearchRequest(
 		"DC=example,DC=test",
 		ldap.ScopeWholeSubtree,

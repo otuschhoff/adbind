@@ -22,7 +22,7 @@ func TestPersistenceMetricsArePrivateAndCumulative(t *testing.T) {
 	}
 	persist.ReportFailure(persist.LDAPIndex, persist.Read, fmt.Errorf("CN=private-identity: secret-value: %w", bolterrors.ErrDatabaseNotOpen))
 	recorder := httptest.NewRecorder()
-	ObserverHandler(nil, func() Observation { return Observation{Live: true, Ready: true} }).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	new(Collector).ObserverHandler(nil, func() Observation { return Observation{Live: true, Ready: true} }).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if recorder.Code != http.StatusOK || strings.Contains(recorder.Body.String(), "private-identity") || strings.Contains(recorder.Body.String(), "secret-value") {
 		t.Fatalf("invalid metrics response: %d %s", recorder.Code, recorder.Body.String())
 	}

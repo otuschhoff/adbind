@@ -12,7 +12,6 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 const (
@@ -99,7 +98,7 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 	// Query using the provided resolver (which handles caching internally)
 	dnsStart := time.Now()
 	_, addrs, err := resolver.LookupSRV(ctx, service)
-	stats.ObserveDCDNSQuery(dnsDomain, service, "dcrouter.DiscoverDCWithResolver", time.Since(dnsStart), err)
+	observeDiscovery(resolver, dnsDomain, time.Since(dnsStart), err)
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("look up LDAP controller service records: %w", ctx.Err())
 	}
@@ -228,14 +227,16 @@ func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, re
 	service := "_kerberos._tcp.dc._msdcs." + dnsDomain
 	dnsStart := time.Now()
 	_, addrs, err := resolver.LookupSRV(ctx, service)
-	stats.ObserveDCDNSQuery(dnsDomain, service, "dcrouter.DiscoverKDCWithResolver", time.Since(dnsStart), err)
+	observeDiscovery(resolver, dnsDomain, time.Since(dnsStart), err)
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("look up Kerberos service records: %w", ctx.Err())
 	}
+
 	if err != nil {
 		// Non-recursive fallback on lookup error
 		return fallbackKDC, fmt.Errorf("resolve Kerberos service record (using fallback): %w", err)
 	}
+
 	addrs = uniqueSRVRecords(addrs)
 
 	if len(addrs) == 0 {
@@ -352,4 +353,12 @@ func DiscoverDomainContext(ctx context.Context, domain string) error {
 		return fmt.Errorf("discover domain controllers and KDCs: %w", err)
 	}
 	return nil
+}
+
+func observeDiscovery(resolver DiscoveryResolver, domain string, elapsed time.Duration, err error) {
+	if observer, ok := resolver.(interface {
+		ObserveDiscovery(string, time.Duration, error)
+	}); ok {
+		observer.ObserveDiscovery(domain, elapsed, err)
+	}
 }

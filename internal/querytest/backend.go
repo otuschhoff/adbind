@@ -25,19 +25,26 @@ const (
 // Backend serves in-memory identity fixtures and exposes controls for testing
 // cancellation, read failures, and changes to the identity revision.
 type Backend struct {
-	Context  context.Context
-	Users    []*ldapattr.UserInfo
-	Groups   []*ldapattr.GroupInfo
-	Calls    *atomic.Int64
-	Revision *atomic.Uint64
-	Fail     error
-	Before   func(context.Context) error
+	Context          context.Context
+	Users            []*ldapattr.UserInfo
+	Groups           []*ldapattr.GroupInfo
+	Calls            *atomic.Int64
+	Revision         *atomic.Uint64
+	Fail             error
+	Before           func(context.Context) error
+	EnumerationUsage func() identityquery.EnumerationStats
 }
 
 // New creates a single-scope query service for example.test, seeded with two
 // users and two groups. The returned backend lets tests change the fixtures
 // and simulate a revision change during a read.
 func New(t testing.TB) (*identityquery.Service, *Backend) {
+	t.Helper()
+	return NewWithEnumeration(t, nil)
+}
+
+// NewWithEnumeration shares fixture lease accounting with other generations.
+func NewWithEnumeration(t testing.TB, accounting *identityquery.EnumerationAccounting) (*identityquery.Service, *Backend) {
 	t.Helper()
 	backend := &Backend{
 		Calls: new(atomic.Int64), Revision: new(atomic.Uint64),
@@ -50,7 +57,7 @@ func New(t testing.TB) (*identityquery.Service, *Backend) {
 			{Name: "extra", GID: 21002, SID: SID + "-2001", DN: "CN=extra,DC=example,DC=test", Members: []string{"alice", "bob"}},
 		},
 	}
-	service, err := identityquery.New([]identityquery.Scope{{
+	service, err := identityquery.NewWithEnumeration([]identityquery.Scope{{
 		DNSName: "example.test", Aliases: []string{"EXAMPLE"}, ComputerName: "LQHOST", Primary: true,
 		Checkpoint: func(ctx context.Context) (func(context.Context) error, error) {
 			revision := backend.Revision.Load()
@@ -75,10 +82,11 @@ func New(t testing.TB) (*identityquery.Service, *Backend) {
 				return nil
 			}
 		},
-	}})
+	}}, accounting)
 	if err != nil {
 		t.Fatal(err)
 	}
+	backend.EnumerationUsage = service.EnumerationUsage
 	return service, backend
 }
 

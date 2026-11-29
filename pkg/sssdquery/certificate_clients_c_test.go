@@ -18,9 +18,22 @@ static void require(int ok, const char *what) {
     if (!ok) { fprintf(stderr, "original certificate client: %s\n", what); exit(1); }
 }
 
-int main(int argc, char **argv) {
-    require(argc >= 7, "library certificate single-status list-status single-name names...");
-    void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+/* NUL framing preserves malformed inputs containing newlines. */
+static char *read_field(void) {
+    char *value = malloc(10242);
+    require(value != NULL, "allocate fixture field");
+    for (size_t i = 0; i < 10242; ++i) {
+        int c = getchar();
+        require(c != EOF, "truncated fixture field");
+        value[i] = (char)c;
+        if (c == 0) return value;
+    }
+    require(0, "oversized fixture field");
+    return NULL;
+}
+
+int main(void) {
+    void *lib = dlopen("/stock/libsss_nss_idmap.so.0", RTLD_NOW | RTLD_LOCAL);
     if (!lib) { fprintf(stderr, "%s\n", dlerror()); return 1; }
     int (*name)(const char *, char **, enum sss_id_type *) =
         dlvsym(lib, "sss_nss_getnamebycert", "SSS_NSS_IDMAP_0.2.0");
@@ -47,26 +60,32 @@ int main(int argc, char **argv) {
     require(name(too_long, &one, &type) == EINVAL && list(too_long, &many, &types) == EINVAL &&
             nt(too_long, 1000, &one, &type) == EINVAL && lt(too_long, 1000, &many, &types) == EINVAL,
             "inclusive base64 limit rejects 10241 locally");
-    int expected_single = atoi(argv[3]), expected_list = atoi(argv[4]);
-    int count = atoi(argv[6]);
-    require(argc == 7 + count, "exact expected list count");
+    char *cert = read_field(), *single_status = read_field(), *list_status = read_field();
+    char *single_name = read_field(), *list_count = read_field();
+    int expected_single = atoi(single_status), expected_list = atoi(list_status);
+    int count = atoi(list_count);
+    free(single_status); free(list_status); free(list_count);
+    char *names[16];
+    require(count >= 0 && count <= 16, "bounded expected list");
+    for (int i = 0; i < count; ++i) names[i] = read_field();
+    require(getchar() == EOF, "exact expected list count");
     for (int timed = 0; timed != 2; ++timed) {
         one = NULL; type = SSS_ID_TYPE_NOT_SPECIFIED;
-        int status = timed ? nt(argv[2], 1000, &one, &type) : name(argv[2], &one, &type);
+        int status = timed ? nt(cert, 1000, &one, &type) : name(cert, &one, &type);
         printf("single timed=%d status=%d expected=%d\n", timed,status,expected_single);
         require(status == expected_single, "single exact original public status");
         if (!status) {
-            require(one && !strcmp(one,argv[5]) && type == SSS_ID_TYPE_UID, "single exact selected user/type");
+            require(one && !strcmp(one,single_name) && type == SSS_ID_TYPE_UID, "single exact selected user/type");
             free(one);
         } else require(one == NULL && type == SSS_ID_TYPE_NOT_SPECIFIED, "failed single leaves initialized outputs unchanged");
         many = NULL; types = NULL;
-        status = timed ? lt(argv[2], 1000, &many, &types) : list(argv[2], &many, &types);
+        status = timed ? lt(cert, 1000, &many, &types) : list(cert, &many, &types);
         printf("list timed=%d status=%d expected=%d count=%d\n", timed,status,expected_list,count);
         require(status == expected_list, "list exact original public status");
         if (!status) {
             require(many && types, "successful list owns both arrays");
             for (int i=0; i<count; ++i) {
-                require(many[i] && !strcmp(many[i],argv[7+i]) && types[i] == SSS_ID_TYPE_UID,
+                require(many[i] && !strcmp(many[i],names[i]) && types[i] == SSS_ID_TYPE_UID,
                         "complete exact user-only list record");
                 free(many[i]);
             }
@@ -75,7 +94,9 @@ int main(int argc, char **argv) {
         } else require(many == NULL && types == NULL, "failed list leaves outputs unchanged");
     }
     printf("original certificate APIs passed pointer=%zu enum=%zu base64=%zu\n",
-           sizeof(void *),sizeof(type),strlen(argv[2]));
+           sizeof(void *),sizeof(type),strlen(cert));
+    for (int i = 0; i < count; ++i) free(names[i]);
+    free(cert); free(single_name);
     dlclose(lib);
     return 0;
 }
