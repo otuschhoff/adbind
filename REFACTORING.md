@@ -644,6 +644,19 @@ normal and race tests and vet passed for the affected packages. Windows
 amd64 build, test cross-compilation, and vet passed. No native Windows
 tests, container qualification, or live AD operations ran.
 
+The thirty-third batch closes 9 distinct configured findings from
+`8eefcb24`, leaving 41 of the requested 50 outstanding. The uncapped
+amd64 inventories went from 186 to 177 on Linux and from 190 to 189 on
+Windows, excluding variable `gomoddirectives` reports. Neither platform
+reported type-check findings or per-file analyzer increases.
+
+The changes simplify daemon startup and join recovery preparation and
+use fixed compiler arguments with private staging directories for five
+stock-client fixtures. Offline Linux normal and race tests and vet passed
+for the affected packages. Windows amd64 build, test cross-compilation,
+and vet passed. No native Windows tests, container qualification, or
+live AD operations ran.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

@@ -270,17 +270,30 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binary := filepath.Join(root, "ifp-candidate.test")
-	args := []string{"test", "-c", "-o", binary, "./pkg/sssdifp"}
-	if os.Getenv("ADBIND_SSSD_IFP_RACE") == "1" {
-		args = append(args[:2], append([]string{"-race"}, args[2:]...)...)
+	stage, err := os.MkdirTemp(".", ".ifp-candidate-")
+	if err != nil {
+		t.Fatal(err)
 	}
-	build := exec.CommandContext(t.Context(), "go", args...)
-	build.Dir = repo
-	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
-	if os.Getenv("ADBIND_SSSD_IFP_RACE") == "1" {
-		build.Env = append(build.Env, "CGO_ENABLED=1")
+	t.Cleanup(func() {
+		if removeErr := os.RemoveAll(stage); removeErr != nil {
+			t.Error(removeErr)
+		}
+	})
+	binary, err := filepath.Abs(filepath.Join(stage, "ifp-candidate.test"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	race := os.Getenv("ADBIND_SSSD_IFP_RACE") == "1"
+	cgo := "0"
+	var build *exec.Cmd
+	if race {
+		build = exec.CommandContext(t.Context(), "go", "test", "-c", "-race", "-o", "ifp-candidate.test", "..")
+		cgo = "1"
+	} else {
+		build = exec.CommandContext(t.Context(), "go", "test", "-c", "-o", "ifp-candidate.test", "..")
+	}
+	build.Dir = stage
+	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED="+cgo)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build private-bus candidate: %v\n%s", err, output)
 	}
@@ -297,7 +310,7 @@ func TestStockInfoPipeMatrix(t *testing.T) {
 		HostBus, LiveDirectory bool
 		Clients                []measuredClient
 	}{
-		Schema: 1, Race: os.Getenv("ADBIND_SSSD_IFP_RACE") == "1",
+		Schema: 1, Race: race,
 		Transport: "explicit isolated EXTERNAL dbus-daemon Unix sockets; original stock clients in read-only network-disabled owned images",
 		Backend:   "synthetic typed identityquery fixture only",
 	}
