@@ -34,13 +34,13 @@ func (d *Domain) GetUserContext(ctx context.Context, username string) (*ldapattr
 		return user, err
 	}
 
-	user, _, err := withLDAPFailoverTimedContext(ctx, d, "user lookup for "+username, username, func(ctx context.Context, client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+	read, err := withLDAPFailoverTimedContext(ctx, d, "user lookup for "+username, username, func(ctx context.Context, client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
 		return client.WithContext(ctx).GetUserByName(username)
 	})
 	if err != nil {
 		return nil, err
 	}
-	user = normalizeUserInfoCase(user)
+	user := normalizeUserInfoCase(read.value)
 	if user != nil && user.DN != "" {
 		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
 		d.watchDN(user.DN)
@@ -69,13 +69,13 @@ func (d *Domain) GetGroupContext(ctx context.Context, name string) (*ldapattr.Gr
 		return group, err
 	}
 
-	grp, _, err := withLDAPFailoverTimedContext(ctx, d, "group lookup for "+name, name, func(ctx context.Context, client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
+	read, err := withLDAPFailoverTimedContext(ctx, d, "group lookup for "+name, name, func(ctx context.Context, client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
 		return client.WithContext(ctx).GetGroupByName(name)
 	})
 	if err != nil {
 		return nil, err
 	}
-	grp = normalizeGroupInfoCase(grp)
+	grp := normalizeGroupInfoCase(read.value)
 	if grp != nil && grp.DN != "" {
 		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
 		d.idx.setGroupSAMGID(grp.Name, grp.GID)

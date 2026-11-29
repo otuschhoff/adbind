@@ -30,6 +30,38 @@ func prepare(t *testing.T, address string, trusted bool) *Server {
 	return s
 }
 
+func TestCacheScopesSeparateServerPoliciesOnSharedBackend(t *testing.T) {
+	t.Parallel()
+
+	backend := &Backend{}
+	listener := config.EffectiveListener{
+		Address: "127.0.0.1", Transports: []string{"tcp"}, TrustedLocal: true,
+	}
+	policy := config.EffectiveLDAPProxy{
+		SearchBases: []string{"DC=example,DC=test"}, AllowedAttributes: []string{"cn"}, CacheEnabled: true,
+	}
+	first, err := PrepareWithBackend(listener, policy, filepath.Join(t.TempDir(), "private"), netutil.Limits{}, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.AllowedAttributes = []string{"sn"}
+	second, err := PrepareWithBackend(listener, policy, filepath.Join(t.TempDir(), "private"), netutil.Limits{}, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _, _, err := backend.cacheScope(first.cacheOptions, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, _, err := backend.cacheScope(second.cacheOptions, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b {
+		t.Fatal("servers with different policies can share cached results")
+	}
+}
+
 func fixture(t *testing.T, server *Server) string {
 	return fixtureAuthorized(t, server, nil)
 }

@@ -567,11 +567,10 @@ func TestAnalyzeCLI(t *testing.T) {
 	write(limitsPath, limitBody)
 	write(inputPath, evidenceStream(t, testEvidenceSamples()))
 	if runtime.GOOS != "windows" {
-		if err := os.Chmod(inputPath, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := runAnalyzeCLI(context.Background(), args, &output, &diagnostics); err == nil {
-			t.Fatal("non-private input accepted")
+		publicArgs := []string{"--input", nonPrivateAnalyzeFixture(t, dir), "--limits", limitsPath}
+		if err := runAnalyzeCLI(context.Background(), publicArgs, &output, &diagnostics); err == nil ||
+			!strings.Contains(err.Error(), "open private input") {
+			t.Fatalf("expected a refusal to open non-private input, got %v", err)
 		}
 	}
 	if err := runAnalyzeCLI(context.Background(), []string{"--input", filepath.Join(dir, "missing"), "--limits", limitsPath}, &output, &diagnostics); err == nil {
@@ -584,6 +583,27 @@ func TestAnalyzeCLI(t *testing.T) {
 	if err := runAnalyzeCLI(context.Background(), args, &output, &diagnostics); err == nil {
 		t.Fatal("invalid limits accepted")
 	}
+}
+
+func nonPrivateAnalyzeFixture(t *testing.T, dir string) string {
+	t.Helper()
+	const name = "non-private.jsonl"
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := root.WriteFile(name, []byte("synthetic negative control\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Chmod(name, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, name)
 }
 
 func TestEvidenceSampleCountBound(t *testing.T) {

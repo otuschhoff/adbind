@@ -19,29 +19,26 @@ type testClock struct {
 	active atomic.Int32
 }
 type testTimer struct {
-	clock   *testClock
-	delay   time.Duration
-	ch      chan time.Time
-	stopped atomic.Bool
+	clock *testClock
+	delay time.Duration
+	ch    chan time.Time
 }
 
 func newClock() *testClock {
 	return &testClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), timers: make(chan *testTimer, 32)}
 }
 func (c *testClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
-func (c *testClock) NewTimer(d time.Duration) Timer {
+func (c *testClock) Wait(ctx context.Context, d time.Duration) bool {
 	timer := &testTimer{clock: c, delay: d, ch: make(chan time.Time, 1)}
 	c.active.Add(1)
+	defer c.active.Add(-1)
 	c.timers <- timer
-	return timer
-}
-func (t *testTimer) C() <-chan time.Time { return t.ch }
-func (t *testTimer) Stop() bool {
-	if t.stopped.Swap(true) {
+	select {
+	case <-ctx.Done():
 		return false
+	case <-timer.ch:
+		return true
 	}
-	t.clock.active.Add(-1)
-	return true
 }
 
 func (t *testTimer) fire() {

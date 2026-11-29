@@ -56,6 +56,24 @@ func TestDiagnosticsRejectNonLoopback(t *testing.T) {
 	}
 }
 
+type diagnosticAcceptError struct{ net.Listener }
+
+func (diagnosticAcceptError) Accept() (net.Conn, error) {
+	return nil, &net.DNSError{Err: "fixture timeout", IsTimeout: true, IsTemporary: true}
+}
+
+func (diagnosticAcceptError) Addr() net.Addr { return &net.TCPAddr{} }
+
+func TestDiagnosticAcceptPreservesTemporaryError(t *testing.T) {
+	listener := &diagnosticListener{Listener: diagnosticAcceptError{}}
+	_, err := listener.Accept()
+	retry, ok := err.(interface{ Temporary() bool })
+	var original *net.DNSError
+	if !ok || !retry.Temporary() || !errors.As(err, &original) || !original.Timeout() {
+		t.Fatalf("accept error lost retry semantics or cause: %v", err)
+	}
+}
+
 func TestDiagnosticListenerAdmissionAndDrain(t *testing.T) {
 	raw, err := ListenLoopback("127.0.0.1:0")
 	if err != nil {

@@ -767,6 +767,28 @@ failures listed above. Linux and Windows vet, Windows amd64 build and
 test cross-compilation, and the watched-DN serialization regression
 test passed. Windows tests were not run natively; no live AD work ran.
 
+**Configured lint cleanup, batch 37:** Closed 12 distinct findings
+relative to `76bb80ec`: seven `ireturn`, three `gosec`, one
+`gochecknoglobals`, and one `wrapcheck`. The uncapped inventories fell
+from 78 to 66 on Linux amd64 and from 92 to 82 on Windows amd64,
+excluding variable `gomoddirectives` reports. No new findings,
+suppressions, lint-policy changes, or nested SDK changes. The batch
+did not reach the 40-finding target.
+
+The automount lifecycle opener, router DNS provider, and domain LDAP
+dialer accessor now return concrete types. Listener clocks now own their
+cancellable retry waits, and timed LDAP lookups reuse the router's
+concrete result type. Each proxy backend owns its cache-policy sequence
+so servers sharing a backend still cannot reuse results across policies.
+Diagnostics listener errors retain their causes and temporary-error
+retry behavior. The process fixtures build into private output directories,
+and the non-private input test uses a rooted synthetic negative control.
+
+Focused Linux tests and race tests, Linux vet, and Windows test
+cross-compilation passed. The broader Linux daemon tests encountered
+fixture setup failures, including scratch-directory mode validation.
+No native Windows tests or live AD operations ran.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

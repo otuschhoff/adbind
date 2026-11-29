@@ -37,14 +37,18 @@ type (
 )
 
 func (c *controlledClock) Now() time.Time { return time.Now() }
-func (c *controlledClock) NewTimer(d time.Duration) listeners.Timer {
+func (c *controlledClock) Wait(ctx context.Context, d time.Duration) bool {
 	timer := &controlledTimer{ch: make(chan time.Time, 1), delay: d}
+	defer timer.stopped.Store(true)
 	c.timers <- timer
-	return timer
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.ch:
+		return true
+	}
 }
-func (t *controlledTimer) C() <-chan time.Time { return t.ch }
-func (t *controlledTimer) Stop() bool          { return !t.stopped.Swap(true) }
-func clock() *controlledClock                  { return &controlledClock{timers: make(chan *controlledTimer, 32)} }
+func clock() *controlledClock { return &controlledClock{timers: make(chan *controlledTimer, 32)} }
 
 func (c *controlledClock) next(t *testing.T) *controlledTimer {
 	t.Helper()

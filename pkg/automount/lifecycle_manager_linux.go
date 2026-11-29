@@ -13,7 +13,8 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-type nativeLifecycleManager struct {
+// SystemdLifecycleManager owns the bus connections for automount lifecycle jobs.
+type SystemdLifecycleManager struct {
 	conn   *systemdbus.Conn
 	buses  []*dbus.Conn
 	cancel context.CancelFunc
@@ -22,17 +23,13 @@ type nativeLifecycleManager struct {
 
 // OpenLifecycleManager connects to the host system bus and subscribes to
 // systemd job completion signals before returning. The caller must close it.
-func OpenLifecycleManager(ctx context.Context) (LifecycleManager, error) {
-	manager, err := openLifecycleBus(ctx, "/run/dbus/system_bus_socket")
-	if err != nil {
-		return nil, err
-	}
-	return manager, nil
+func OpenLifecycleManager(ctx context.Context) (*SystemdLifecycleManager, error) {
+	return openLifecycleBus(ctx, "/run/dbus/system_bus_socket")
 }
 
-func openLifecycleBus(ctx context.Context, socket string) (_ *nativeLifecycleManager, err error) {
+func openLifecycleBus(ctx context.Context, socket string) (_ *SystemdLifecycleManager, err error) {
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
-	m := &nativeLifecycleManager{cancel: cancel}
+	m := &SystemdLifecycleManager{cancel: cancel}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, m.Close())
@@ -85,7 +82,8 @@ func validLifecycleOwner(owner string) bool {
 	return true
 }
 
-func (m *nativeLifecycleManager) Close() error {
+// Close releases the bus connections and cancels the manager's context.
+func (m *SystemdLifecycleManager) Close() error {
 	var err error
 	for _, bus := range m.buses {
 		err = errors.Join(err, bus.Close())
@@ -94,7 +92,8 @@ func (m *nativeLifecycleManager) Close() error {
 	return err
 }
 
-func (m *nativeLifecycleManager) Inspect(ctx context.Context) (*SystemdView, error) {
+// Inspect reads the current state from the subscribed systemd owner.
+func (m *SystemdLifecycleManager) Inspect(ctx context.Context) (*SystemdView, error) {
 	if err := m.checkOwner(ctx); err != nil {
 		return nil, err
 	}
@@ -108,7 +107,7 @@ func (m *nativeLifecycleManager) Inspect(ctx context.Context) (*SystemdView, err
 	return view, nil
 }
 
-func (m *nativeLifecycleManager) checkOwner(ctx context.Context) error {
+func (m *SystemdLifecycleManager) checkOwner(ctx context.Context) error {
 	var owner string
 	if err := m.buses[0].BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, systemdBusName).Store(&owner); err != nil {
 		return &operationError{"check systemd manager owner", err}
@@ -119,7 +118,8 @@ func (m *nativeLifecycleManager) checkOwner(ctx context.Context) error {
 	return nil
 }
 
-func (m *nativeLifecycleManager) Reload(ctx context.Context) error {
+// Reload reloads systemd's unit definitions.
+func (m *SystemdLifecycleManager) Reload(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	defer cancel()
 	if err := m.checkOwner(ctx); err != nil {
@@ -131,7 +131,7 @@ func (m *nativeLifecycleManager) Reload(ctx context.Context) error {
 	return errors.Join(ctx.Err(), m.checkOwner(ctx))
 }
 
-func (m *nativeLifecycleManager) job(ctx context.Context, name string, start bool) error {
+func (m *SystemdLifecycleManager) job(ctx context.Context, name string, start bool) error {
 	_, kind, valid := unitTarget(name)
 	if !valid || kind != ".automount" {
 		return ErrPolicy
@@ -154,7 +154,7 @@ func (m *nativeLifecycleManager) job(ctx context.Context, name string, start boo
 	return m.waitForJob(ctx, done)
 }
 
-func (m *nativeLifecycleManager) waitForJob(ctx context.Context, done <-chan string) error {
+func (m *SystemdLifecycleManager) waitForJob(ctx context.Context, done <-chan string) error {
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -177,15 +177,18 @@ func (m *nativeLifecycleManager) waitForJob(ctx context.Context, done <-chan str
 	}
 }
 
-func (m *nativeLifecycleManager) StartAutomount(ctx context.Context, name string) error {
+// StartAutomount starts an automount unit and waits for the job result.
+func (m *SystemdLifecycleManager) StartAutomount(ctx context.Context, name string) error {
 	return m.job(ctx, name, true)
 }
 
-func (m *nativeLifecycleManager) StopAutomount(ctx context.Context, name string) error {
+// StopAutomount stops an automount unit and waits for the job result.
+func (m *SystemdLifecycleManager) StopAutomount(ctx context.Context, name string) error {
 	return m.job(ctx, name, false)
 }
 
-func (m *nativeLifecycleManager) Observe(ctx context.Context, names []string, load bool) ([]UnitObservation, error) {
+// Observe reports the requested units' state, optionally loading absent units.
+func (m *SystemdLifecycleManager) Observe(ctx context.Context, names []string, load bool) ([]UnitObservation, error) {
 	if err := m.checkOwner(ctx); err != nil {
 		return nil, err
 	}
@@ -226,7 +229,7 @@ func hasRepeatedUnitName(sortedNames []string) bool {
 	return false
 }
 
-func (m *nativeLifecycleManager) observeWantedUnits(ctx context.Context, wanted []string, present map[string]dbus.ObjectPath, load bool) ([]UnitObservation, error) {
+func (m *SystemdLifecycleManager) observeWantedUnits(ctx context.Context, wanted []string, present map[string]dbus.ObjectPath, load bool) ([]UnitObservation, error) {
 	result := make([]UnitObservation, 0, len(wanted))
 	budget := 0
 	for _, name := range wanted {
@@ -251,7 +254,7 @@ func (m *nativeLifecycleManager) observeWantedUnits(ctx context.Context, wanted 
 	return result, nil
 }
 
-func (m *nativeLifecycleManager) prepareObservation(ctx context.Context, wanted []string, load bool) error {
+func (m *SystemdLifecycleManager) prepareObservation(ctx context.Context, wanted []string, load bool) error {
 	for _, name := range wanted {
 		if _, _, ok := unitTarget(name); !ok {
 			return ErrPolicy
@@ -270,7 +273,7 @@ func (m *nativeLifecycleManager) prepareObservation(ctx context.Context, wanted 
 	return nil
 }
 
-func (m *nativeLifecycleManager) observationInventory(ctx context.Context) (map[string]dbus.ObjectPath, error) {
+func (m *SystemdLifecycleManager) observationInventory(ctx context.Context) (map[string]dbus.ObjectPath, error) {
 	list, err := m.conn.ListUnitsContext(ctx)
 	if err != nil {
 		return nil, &operationError{"observe systemd inventory", err}
@@ -288,7 +291,7 @@ func (m *nativeLifecycleManager) observationInventory(ctx context.Context) (map[
 	return present, nil
 }
 
-func (m *nativeLifecycleManager) observeUnit(ctx context.Context, name string, unitPath dbus.ObjectPath) (UnitObservation, error) {
+func (m *SystemdLifecycleManager) observeUnit(ctx context.Context, name string, unitPath dbus.ObjectPath) (UnitObservation, error) {
 	u := UnitObservation{Name: name}
 	p, err := m.conn.GetUnitPropertiesContext(ctx, name)
 	if err != nil {
@@ -334,7 +337,7 @@ func (m *nativeLifecycleManager) observeUnit(ctx context.Context, name string, u
 	return u, nil
 }
 
-func (m *nativeLifecycleManager) observeMountProperties(ctx context.Context, unitPath dbus.ObjectPath, u *UnitObservation) error {
+func (m *SystemdLifecycleManager) observeMountProperties(ctx context.Context, unitPath dbus.ObjectPath, u *UnitObservation) error {
 	kind := "Mount"
 	if strings.HasSuffix(u.Name, ".automount") {
 		kind = "Automount"

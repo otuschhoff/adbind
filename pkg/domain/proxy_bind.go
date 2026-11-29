@@ -113,14 +113,14 @@ func (d *Domain) ResolveProxyBindIdentity(ctx context.Context, name string) (str
 		return "", "", &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("protected identity lookup requires LDAPProxyReads")}
 	}
 	request := ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 2, 2, false, filter, []string{"objectSid"}, nil)
-	result, _, err := withLDAPFailoverTimedContext(ctx, d, "proxy Bind identity", "redacted",
+	read, err := withLDAPFailoverTimedContext(ctx, d, "proxy Bind identity", "redacted",
 		func(ctx context.Context, client *ldapclient.ADClient) (*ldap.SearchResult, error) {
 			return client.ProxyReadContext(ctx, request)
 		})
 	if err != nil {
 		return "", "", &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: fmt.Errorf("protected identity lookup failed: %w", err)}
 	}
-	return d.proxyBindIdentityResult(result)
+	return d.proxyBindIdentityResult(read.value)
 }
 
 func (d *Domain) proxyBindIdentityResult(result *ldap.SearchResult) (string, string, error) {

@@ -153,7 +153,7 @@ func (listener *diagnosticListener) Accept() (net.Conn, error) {
 		connection, err := listener.Listener.Accept()
 		if err != nil {
 			// http.Server retries temporary net.Errors via a direct type assertion.
-			return nil, err
+			return nil, &net.OpError{Op: "accept diagnostics connection", Addr: listener.Addr(), Err: err}
 		}
 		if listener.work.Add(connection) {
 			return &diagnosticConn{Conn: connection, work: listener.work}, nil

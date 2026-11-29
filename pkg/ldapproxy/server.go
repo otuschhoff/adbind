@@ -68,7 +68,7 @@ func PrepareWithBackend(listener config.EffectiveListener, policy config.Effecti
 		return nil, errors.New("LDAP negative cache TTL must be between zero and five seconds")
 	}
 	s := &Server{bound: address, trusted: listener.TrustedLocal, allowed: make(map[string]bool), limits: limits.WithDefaults(), backend: backend}
-	s.cacheOptions = cacheOptions{enabled: policy.CacheEnabled, negativeTTL: policy.NegativeTTL, generation: policyGeneration.Add(1)}
+	s.cacheOptions = cacheOptions{enabled: policy.CacheEnabled, negativeTTL: policy.NegativeTTL}
 	s.auth, err = newAuthenticator(policy.Auth)
 	if err != nil {
 		return nil, err
@@ -89,6 +89,8 @@ func PrepareWithBackend(listener config.EffectiveListener, policy config.Effecti
 		if err != nil {
 			return nil, err
 		}
+		// Servers that share a backend must not share query-cache entries across policies.
+		s.cacheOptions.generation = backend.cachePolicySequence.Add(1)
 	}
 	s.tls = material.TLSConfig()
 	s.expires = material.Expires

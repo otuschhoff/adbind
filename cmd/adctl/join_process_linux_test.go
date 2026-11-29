@@ -12,8 +12,8 @@ import (
 
 func TestLinuxShippedJoinPreSecretRefusals(t *testing.T) {
 	dir := t.TempDir()
-	binary := filepath.Join(dir, "adctl")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
+	build := exec.CommandContext(t.Context(), "go", "install", ".")
+	build.Env = append(os.Environ(), "GOBIN="+dir)
 	if body, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build shipped controller: %v\n%s", err, body)
 	}

@@ -860,7 +860,7 @@ func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fq
 		factory = ldapclient.NewADClientContext
 	}
 	client, err := factory(ctx, ldapclient.Config{
-		Dialer:                    directoryDialer{dc: dc},
+		Dialer:                    DirectoryDialer{dc: dc},
 		MachineService:            d.machineService,
 		Server:                    server,
 		ProxySearch:               cfg.LDAPProxyReads,
@@ -1040,11 +1040,10 @@ type timedLDAPRead[T any] struct {
 }
 
 func withLDAPFailoverTimed[T any](d *Domain, opName string, target string, fn func(*ldapclient.ADClient) (T, error)) (timedLDAPRead[T], error) {
-	value, elapsed, err := withLDAPFailoverTimedContext(
+	return withLDAPFailoverTimedContext(
 		d.queryContext(), d, opName, target,
 		func(ctx context.Context, client *ldapclient.ADClient) (T, error) { return fn(client.WithContext(ctx)) },
 	)
-	return timedLDAPRead[T]{value: value, elapsed: elapsed}, err
 }
 
 func ldapContextError(ctx context.Context) error {
@@ -1106,13 +1105,12 @@ func hedgeLDAPReads[T any](
 	return result, nil
 }
 
-func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName string, target string, fn func(context.Context, *ldapclient.ADClient) (T, error)) (T, time.Duration, error) {
+func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName string, target string, fn func(context.Context, *ldapclient.ADClient) (T, error)) (timedLDAPRead[T], error) {
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
-	var zero T
 	select {
 	case <-d.stopCh:
-		return zero, 0, ErrStopped
+		return timedLDAPRead[T]{}, ErrStopped
 	default:
 	}
 	if d.lifecycleCtx != nil {
@@ -1120,7 +1118,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		defer stop()
 	}
 	if err := ldapContextError(ctx); err != nil {
-		return zero, 0, err
+		return timedLDAPRead[T]{}, err
 	}
 	clients := d.orderedLDAPClients()
 	if len(clients) == 0 {
@@ -1128,10 +1126,10 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		clients = d.orderedLDAPClients()
 	}
 	if err := ldapContextError(ctx); err != nil {
-		return zero, 0, err
+		return timedLDAPRead[T]{}, err
 	}
 	if len(clients) == 0 {
-		return zero, 0, fmt.Errorf("%s failed: no LDAP DC connection available for domain %s", opName, d.dnsDomain)
+		return timedLDAPRead[T]{}, fmt.Errorf("%s failed: no LDAP DC connection available for domain %s", opName, d.dnsDomain)
 	}
 
 	start := time.Now()
@@ -1142,15 +1140,15 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 	}
 	result, err := hedgeLDAPReads(ctx, admit, delay)
 	if canceled := ldapContextError(ctx); canceled != nil {
-		return zero, time.Since(start), errors.Join(err, canceled)
+		return timedLDAPRead[T]{elapsed: time.Since(start)}, errors.Join(err, canceled)
 	}
 	if err == nil {
-		return result.Value.result, time.Since(start), nil
+		return timedLDAPRead[T]{value: result.Value.result, elapsed: time.Since(start)}, nil
 	}
 	if result.Attempts == 0 && ctx.Err() == nil {
 		err = ldap.NewError(ldap.LDAPResultUnavailable, errors.New("all LDAP candidates are in backoff"))
 	}
-	return zero, time.Since(start), fmt.Errorf("%s failed across %d LDAP DCs for %s: %w", opName, result.Attempts, target, err)
+	return timedLDAPRead[T]{elapsed: time.Since(start)}, fmt.Errorf("%s failed across %d LDAP DCs for %s: %w", opName, result.Attempts, target, err)
 }
 
 func ldapReadAdmission[T any](
