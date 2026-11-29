@@ -45,7 +45,8 @@ func buildLinuxDaemon(t testing.TB) string {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		const daemonPackage = "github.com/otuschhoff/adbind/cmd/adbind"
-		build := exec.CommandContext(ctx, "go", "build", "-o", binary, daemonPackage)
+		build := exec.CommandContext(ctx, "go", "install", daemonPackage)
+		build.Env = append(os.Environ(), "GOBIN="+root.Name())
 		if output, err := build.CombinedOutput(); err != nil {
 			linuxDaemonBuild.err = fmt.Errorf("build shipped Linux daemon: %w\n%s", err, output)
 			return

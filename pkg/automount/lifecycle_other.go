@@ -7,8 +7,35 @@ import "context"
 // Reconciler is an inert compatibility type outside Linux.
 type Reconciler struct{}
 
+// SystemdLifecycleManager is unavailable outside Linux.
+type SystemdLifecycleManager struct{}
+
 // OpenLifecycleManager returns ErrUnsupported outside Linux.
-func OpenLifecycleManager(context.Context) (LifecycleManager, error) { return nil, ErrUnsupported }
+func OpenLifecycleManager(context.Context) (*SystemdLifecycleManager, error) {
+	return nil, ErrUnsupported
+}
+
+// Inspect returns ErrUnsupported outside Linux.
+func (*SystemdLifecycleManager) Inspect(context.Context) (*SystemdView, error) {
+	return nil, ErrUnsupported
+}
+
+// Observe returns ErrUnsupported outside Linux.
+func (*SystemdLifecycleManager) Observe(context.Context, []string, bool) ([]UnitObservation, error) {
+	return nil, ErrUnsupported
+}
+
+// Reload returns ErrUnsupported outside Linux.
+func (*SystemdLifecycleManager) Reload(context.Context) error { return ErrUnsupported }
+
+// StartAutomount returns ErrUnsupported outside Linux.
+func (*SystemdLifecycleManager) StartAutomount(context.Context, string) error { return ErrUnsupported }
+
+// StopAutomount returns ErrUnsupported outside Linux.
+func (*SystemdLifecycleManager) StopAutomount(context.Context, string) error { return ErrUnsupported }
+
+// Close has no resources to release outside Linux.
+func (*SystemdLifecycleManager) Close() error { return nil }
 
 // OpenReconciler returns ErrUnsupported without opening host resources.
 func OpenReconciler(context.Context, LifecycleDependencies) (*Reconciler, error) {

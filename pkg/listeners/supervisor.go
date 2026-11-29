@@ -125,26 +125,27 @@ type Bound interface {
 // Configuration, credentials, and policy are validated before Start.
 type Binder func(context.Context, Endpoint) (Bound, error)
 
-// Timer exposes the retry timer operations required by Supervisor.
-type Timer interface {
-	C() <-chan time.Time
-	Stop() bool
-}
-
-// Clock provides current time and retry timers for deterministic supervision.
+// Clock provides current time and owns cancellable retry waits.
 type Clock interface {
 	Now() time.Time
-	NewTimer(time.Duration) Timer
+	// Wait returns true if the delay elapsed, or false if cancellation won.
+	Wait(context.Context, time.Duration) bool
 }
 
-type (
-	realClock struct{}
-	realTimer struct{ *time.Timer }
-)
+type realClock struct{}
 
-func (realClock) Now() time.Time                 { return time.Now() }
-func (realClock) NewTimer(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
-func (t realTimer) C() <-chan time.Time          { return t.Timer.C }
+func (realClock) Now() time.Time { return time.Now() }
+
+func (realClock) Wait(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
 
 // Snapshot records the current binding and retry state of one listener endpoint.
 type Snapshot struct {
@@ -369,15 +370,7 @@ func (r *endpointRun) waitRetry(ctx context.Context, err error) bool {
 		r.emit("bind_failed")
 		r.lastError, r.lastLog = r.current.Error, now
 	}
-	timer := r.opts.Clock.NewTimer(delay)
-	select {
-	case <-ctx.Done():
-		timer.Stop()
-		return false
-	case <-timer.C():
-		timer.Stop()
-		return true
-	}
+	return r.opts.Clock.Wait(ctx, delay)
 }
 
 // Snapshot returns a consistent copy of current endpoint and aggregate readiness state.

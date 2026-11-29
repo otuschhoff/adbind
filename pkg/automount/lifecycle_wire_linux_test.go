@@ -77,7 +77,7 @@ func (f *inspectionBusFixture) lifecycleJob(name, mode string, start bool) (dbus
 	return p, nil
 }
 
-func lifecycleWireFixture(t *testing.T) (*nativeLifecycleManager, *inspectionBusFixture) {
+func lifecycleWireFixture(t *testing.T) (*SystemdLifecycleManager, *inspectionBusFixture) {
 	t.Helper()
 	_, f := privateInspectionBus(t)
 	f.mu.Lock()

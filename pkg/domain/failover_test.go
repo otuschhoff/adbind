@@ -74,7 +74,7 @@ func TestWithLDAPFailoverAggregatesNonRetryableErrorsAcrossServers(t *testing.T)
 	d.dcClients["dc2.testdomain.local"] = second
 
 	var calls atomic.Int32
-	_, _, gotErr := withLDAPFailoverTimedContext(context.Background(), d, "user lookup for tool", "tool", func(_ context.Context, client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
+	_, gotErr := withLDAPFailoverTimedContext(context.Background(), d, "user lookup for tool", "tool", func(_ context.Context, client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
 		calls.Add(1)
 		switch client {
 		case first:
@@ -113,7 +113,7 @@ func TestWithLDAPFailoverReturnsParallelSuccess(t *testing.T) {
 	d.dcClients["dc1.testdomain.local"] = first
 	d.dcClients["dc2.testdomain.local"] = second
 
-	result, _, gotErr := withLDAPFailoverTimedContext(context.Background(), d, "user lookup for tool", "tool", func(ctx context.Context, client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
+	read, gotErr := withLDAPFailoverTimedContext(context.Background(), d, "user lookup for tool", "tool", func(ctx context.Context, client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
 		switch client {
 		case first:
 			<-ctx.Done()
@@ -127,8 +127,8 @@ func TestWithLDAPFailoverReturnsParallelSuccess(t *testing.T) {
 	if gotErr != nil {
 		t.Fatalf("withLDAPFailover() error = %v, want success", gotErr)
 	}
-	if result == nil || result.Username != "tool" {
-		t.Fatalf("withLDAPFailover() result = %#v, want username tool", result)
+	if read.value == nil || read.value.Username != "tool" {
+		t.Fatalf("withLDAPFailover() result = %#v, want username tool", read.value)
 	}
 }
 
@@ -277,7 +277,7 @@ func TestLDAPReadHedgeKeepsStartedAttemptOwnership(t *testing.T) {
 func checkLDAPFailoverCanceledBeforeDispatch(ctx context.Context, t *testing.T, d *Domain, cause error) {
 	t.Helper()
 	var calls atomic.Int32
-	value, elapsed, err := withLDAPFailoverTimedContext(
+	read, err := withLDAPFailoverTimedContext(
 		ctx,
 		d,
 		"fixture lookup",
@@ -287,8 +287,8 @@ func checkLDAPFailoverCanceledBeforeDispatch(ctx context.Context, t *testing.T, 
 			return true, nil
 		},
 	)
-	if value || elapsed != 0 || calls.Load() != 0 {
-		t.Fatalf("canceled query reached dispatch: result=%v elapsed=%s calls=%d", value, elapsed, calls.Load())
+	if read.value || read.elapsed != 0 || calls.Load() != 0 {
+		t.Fatalf("canceled query reached dispatch: result=%v elapsed=%s calls=%d", read.value, read.elapsed, calls.Load())
 	}
 	if !errors.Is(err, ctx.Err()) || !errors.Is(err, cause) {
 		t.Fatalf("query lost status %v or cause %v: %v", ctx.Err(), cause, err)
@@ -336,14 +336,14 @@ func TestDomainQueryBudgetCancelsAndJoinsWorkers(t *testing.T) {
 			<-ctx.Done()
 			return true, ctx.Err()
 		}
-		value, _, err := withLDAPFailoverTimedContext(
+		read, err := withLDAPFailoverTimedContext(
 			ctx,
 			d,
 			"hung lookup",
 			"tool",
 			attempt,
 		)
-		done <- queryReply{value: value, err: err}
+		done <- queryReply{value: read.value, err: err}
 	}()
 	select {
 	case <-entered:
@@ -390,7 +390,7 @@ func TestLateLDAPFailureCannotRetireReplacement(t *testing.T) {
 	previous := &ldapclient.ADClient{}
 	replacement := &ldapclient.ADClient{}
 	d.dcClients["127.0.0.1"] = previous
-	_, _, err = withLDAPFailoverTimedContext(context.Background(), d, "generation test", "tool", func(_ context.Context, client *ldapclient.ADClient) (bool, error) {
+	_, err = withLDAPFailoverTimedContext(context.Background(), d, "generation test", "tool", func(_ context.Context, client *ldapclient.ADClient) (bool, error) {
 		if client != previous {
 			t.Fatal("wrong generation dispatched")
 		}
@@ -417,9 +417,9 @@ func TestPreferredLDAPReadDoesNotFanOut(t *testing.T) {
 		d.dcClients[fmt.Sprintf("dc%d.test", index)] = &ldapclient.ADClient{}
 	}
 	var calls atomic.Int32
-	value, _, err := withLDAPFailoverTimedContext(context.Background(), d, "preferred", "tool", func(context.Context, *ldapclient.ADClient) (int, error) { calls.Add(1); return 7, nil })
-	if err != nil || value != 7 || calls.Load() != 1 {
-		t.Fatalf("value=%d calls=%d error=%v", value, calls.Load(), err)
+	read, err := withLDAPFailoverTimedContext(context.Background(), d, "preferred", "tool", func(context.Context, *ldapclient.ADClient) (int, error) { calls.Add(1); return 7, nil })
+	if err != nil || read.value != 7 || calls.Load() != 1 {
+		t.Fatalf("value=%d calls=%d error=%v", read.value, calls.Load(), err)
 	}
 }
 
@@ -430,7 +430,7 @@ func TestLDAPFailoverHasTwoAttemptLimitAndRetainsCauses(t *testing.T) {
 	}
 	var calls atomic.Int32
 	cause := ldap.NewError(ldap.LDAPResultBusy, errors.New("busy"))
-	_, _, err := withLDAPFailoverTimedContext(context.Background(), d, "bounded", "tool", func(context.Context, *ldapclient.ADClient) (bool, error) { calls.Add(1); return false, cause })
+	_, err := withLDAPFailoverTimedContext(context.Background(), d, "bounded", "tool", func(context.Context, *ldapclient.ADClient) (bool, error) { calls.Add(1); return false, cause })
 	var typed *ldap.Error
 	if calls.Load() != 2 || !errors.Is(err, cause) || !errors.As(err, &typed) {
 		t.Fatalf("calls=%d error=%v", calls.Load(), err)
@@ -444,7 +444,7 @@ func TestSemanticLDAPFailuresDoNotRetry(t *testing.T) {
 		d.dcClients["dc2.test"] = &ldapclient.ADClient{}
 		var calls atomic.Int32
 		cause := ldap.NewError(code, errors.New("semantic failure"))
-		_, _, err := withLDAPFailoverTimedContext(context.Background(), d, "semantic", "tool", func(context.Context, *ldapclient.ADClient) (bool, error) { calls.Add(1); return false, cause })
+		_, err := withLDAPFailoverTimedContext(context.Background(), d, "semantic", "tool", func(context.Context, *ldapclient.ADClient) (bool, error) { calls.Add(1); return false, cause })
 		if calls.Load() != 1 || !errors.Is(err, cause) || len(d.dcClients) != 2 {
 			t.Fatalf("code=%d calls=%d error=%v", code, calls.Load(), err)
 		}
@@ -617,7 +617,7 @@ func TestDirectoryDialerUsesSnapshotAddress(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	conn, err := (directoryDialer{dc: AdDC{IPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}}).DialContext(ctx, "tcp", net.JoinHostPort("unresolvable.invalid", port))
+	conn, err := (DirectoryDialer{dc: AdDC{IPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}}).DialContext(ctx, "tcp", net.JoinHostPort("unresolvable.invalid", port))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,13 +647,13 @@ func TestDisablingHedgeKeepsSequentialFailover(t *testing.T) {
 	d.cfg.DisableLDAPReadHedge = true
 	first, second := &ldapclient.ADClient{}, &ldapclient.ADClient{}
 	d.dcClients["dc1.test"], d.dcClients["dc2.test"] = first, second
-	value, _, err := withLDAPFailoverTimedContext(context.Background(), d, "no hedge", "tool", func(_ context.Context, client *ldapclient.ADClient) (bool, error) {
+	read, err := withLDAPFailoverTimedContext(context.Background(), d, "no hedge", "tool", func(_ context.Context, client *ldapclient.ADClient) (bool, error) {
 		if client == first {
 			return false, ldap.NewError(ldap.LDAPResultBusy, errors.New("busy"))
 		}
 		return true, nil
 	})
-	if err != nil || !value {
+	if err != nil || !read.value {
 		t.Fatalf("sequential failover: %v", err)
 	}
 }
@@ -674,7 +674,7 @@ func TestConfiguredHedgeRollbackDoesNotStartDelayedAttempt(t *testing.T) {
 	var calls atomic.Int32
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
-	_, _, err := withLDAPFailoverTimedContext(ctx, d, "rollback", "tool", func(ctx context.Context, _ *ldapclient.ADClient) (bool, error) {
+	_, err := withLDAPFailoverTimedContext(ctx, d, "rollback", "tool", func(ctx context.Context, _ *ldapclient.ADClient) (bool, error) {
 		calls.Add(1)
 		<-ctx.Done()
 		return false, ctx.Err()

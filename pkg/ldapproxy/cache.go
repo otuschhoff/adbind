@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
@@ -23,9 +22,6 @@ type cacheOptions struct {
 	generation  uint64
 	work        *netutil.Work
 }
-
-// Policy generations must be unique across servers that share a backend.
-var policyGeneration atomic.Uint64
 
 // CacheStats summarizes query-cache outcomes, storage, and in-flight work.
 type CacheStats struct {

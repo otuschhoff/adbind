@@ -238,8 +238,8 @@ func (infrastructure *Infrastructure) Close() error {
 }
 
 // LDAPDialer returns a context-aware dialer for the given controller's directory endpoints.
-func LDAPDialer(dc dcrouter.DC) ldapclient.ContextDialer {
-	return directoryDialer{dc: toAdDC(dc, "")}
+func LDAPDialer(dc dcrouter.DC) DirectoryDialer {
+	return DirectoryDialer{dc: toAdDC(dc, "")}
 }
 
 // StartGenerationFromApp adopts a probed LDAP client in an isolated generation

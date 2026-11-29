@@ -40,9 +40,6 @@ func OpenReconciler(ctx context.Context, deps LifecycleDependencies) (*Reconcile
 }
 
 func openReconcilerPaths(ctx context.Context, deps LifecycleDependencies, paths publisherPaths) (*Reconciler, error) {
-	if deps.Manager == nil {
-		deps.Manager = OpenLifecycleManager
-	}
 	r := &Reconciler{deps: deps}
 	p, err := openPublisherPaths(ctx, PublisherDependencies{
 		Guard: PublicationGuardFunc(r.checkPublication), Verify: deps.Verify,
@@ -95,14 +92,24 @@ func (r *Reconciler) begin(ctx context.Context) error {
 	if r.closed {
 		return ErrOwnership
 	}
-	m, err := r.deps.Manager(ctx)
+	var manager LifecycleManager
+	var err error
+	if r.deps.Manager != nil {
+		manager, err = r.deps.Manager(ctx)
+	} else {
+		var native *SystemdLifecycleManager
+		native, err = OpenLifecycleManager(ctx)
+		if native != nil {
+			manager = native
+		}
+	}
 	if err != nil {
 		return &operationError{"open reconciliation manager", err}
 	}
-	if m == nil {
+	if manager == nil {
 		return errors.New("lifecycle manager returned no connection")
 	}
-	r.manager = m
+	r.manager = manager
 	r.confirmed = false
 	r.quiescent = false
 	r.recovering = false

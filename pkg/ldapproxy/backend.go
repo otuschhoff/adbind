@@ -66,6 +66,7 @@ type Backend struct {
 	cacheNow                                                                   func() time.Time
 	cacheTTL                                                                   time.Duration
 	cacheGeneration                                                            func() string
+	cachePolicySequence                                                        atomic.Uint64
 	cacheFlights                                                               netutil.Flights
 	cacheHits, objectHits, cacheMisses, cacheShared, cacheBypasses, cacheFills atomic.Uint64
 	resolveIdentity                                                            func(context.Context, string) (string, string, error)
