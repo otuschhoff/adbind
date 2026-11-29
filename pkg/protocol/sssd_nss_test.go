@@ -31,7 +31,9 @@ func TestSSSDFrozenProfiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			actual := map[string]uint32{}
-			for raw := range sssdCommands {
+			// Sweep the low command space independently of the lookup so that
+			// both missing fixture commands and extra accepted commands fail.
+			for raw := range uint32(1 << 16) {
 				if name, ok := profile.Command(raw); ok {
 					actual[name] = raw
 				}

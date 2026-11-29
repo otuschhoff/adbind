@@ -58,29 +58,6 @@ func (p SSSDProfile) ClientABI() string { return p.clientABI }
 // Version returns the pinned SSSD release, not the NSS wire version.
 func (p SSSDProfile) Version() string { return p.version }
 
-var sssdCommands = map[uint32]string{
-	0x001: "GET_VERSION",
-	0x011: "GETPWNAM", 0x012: "GETPWUID", 0x013: "SETPWENT",
-	0x014: "GETPWENT", 0x015: "ENDPWENT", 0x019: "GETPWNAM_EX", 0x01a: "GETPWUID_EX",
-	0x021: "GETGRNAM", 0x022: "GETGRGID", 0x023: "SETGRENT",
-	0x024: "GETGRENT", 0x025: "ENDGRENT", 0x026: "INITGR",
-	0x029: "GETGRNAM_EX", 0x02a: "GETGRGID_EX", 0x02e: "INITGR_EX",
-	0x051: "GETHOSTBYNAME", 0x052: "GETHOSTBYNAME2", 0x053: "GETHOSTBYADDR",
-	0x054: "SETHOSTENT", 0x055: "GETHOSTENT", 0x056: "ENDHOSTENT",
-	0x061: "SETNETGRENT", 0x062: "GETNETGRENT", 0x063: "ENDNETGRENT",
-	0x071: "GETNETBYNAME", 0x072: "GETNETBYADDR", 0x073: "SETNETENT",
-	0x074: "GETNETENT", 0x075: "ENDNETENT",
-	0x0a1: "GETSERVBYNAME", 0x0a2: "GETSERVBYPORT", 0x0a3: "SETSERVENT",
-	0x0a4: "GETSERVENT", 0x0a5: "ENDSERVENT",
-	0x111: "GETSIDBYNAME", 0x112: "GETSIDBYID", 0x113: "GETNAMEBYSID",
-	0x114: "GETIDBYSID", 0x115: "GETORIGBYNAME",
-	0x116: "GETNAMEBYCERT", 0x117: "GETLISTBYCERT",
-	0x118: "GETSIDBYUID", 0x119: "GETSIDBYGID",
-	0x11a: "GETORIGBYUSERNAME", 0x11b: "GETORIGBYGROUPNAME",
-	0x11c: "GETSIDBYUSERNAME", 0x11d: "GETSIDBYGROUPNAME",
-	0x130: "GET_SUBID_RANGES",
-}
-
 // Command names a wire command if it is defined for the pinned client,
 // accounting for version-specific typed idmap commands.
 func (p SSSDProfile) Command(raw uint32) (string, bool) {
@@ -88,8 +65,110 @@ func (p SSSDProfile) Command(raw uint32) (string, bool) {
 		(raw == 0x11c || raw == 0x11d) && !p.typedSIDName {
 		return "", false
 	}
-	name, ok := sssdCommands[raw]
-	return name, ok
+	switch raw {
+	case 0x001:
+		return "GET_VERSION", true
+	case 0x011:
+		return "GETPWNAM", true
+	case 0x012:
+		return "GETPWUID", true
+	case 0x013:
+		return "SETPWENT", true
+	case 0x014:
+		return "GETPWENT", true
+	case 0x015:
+		return "ENDPWENT", true
+	case 0x019:
+		return "GETPWNAM_EX", true
+	case 0x01a:
+		return "GETPWUID_EX", true
+	case 0x021:
+		return "GETGRNAM", true
+	case 0x022:
+		return "GETGRGID", true
+	case 0x023:
+		return "SETGRENT", true
+	case 0x024:
+		return "GETGRENT", true
+	case 0x025:
+		return "ENDGRENT", true
+	case 0x026:
+		return "INITGR", true
+	case 0x029:
+		return "GETGRNAM_EX", true
+	case 0x02a:
+		return "GETGRGID_EX", true
+	case 0x02e:
+		return "INITGR_EX", true
+	case 0x051:
+		return "GETHOSTBYNAME", true
+	case 0x052:
+		return "GETHOSTBYNAME2", true
+	case 0x053:
+		return "GETHOSTBYADDR", true
+	case 0x054:
+		return "SETHOSTENT", true
+	case 0x055:
+		return "GETHOSTENT", true
+	case 0x056:
+		return "ENDHOSTENT", true
+	case 0x061:
+		return "SETNETGRENT", true
+	case 0x062:
+		return "GETNETGRENT", true
+	case 0x063:
+		return "ENDNETGRENT", true
+	case 0x071:
+		return "GETNETBYNAME", true
+	case 0x072:
+		return "GETNETBYADDR", true
+	case 0x073:
+		return "SETNETENT", true
+	case 0x074:
+		return "GETNETENT", true
+	case 0x075:
+		return "ENDNETENT", true
+	case 0x0a1:
+		return "GETSERVBYNAME", true
+	case 0x0a2:
+		return "GETSERVBYPORT", true
+	case 0x0a3:
+		return "SETSERVENT", true
+	case 0x0a4:
+		return "GETSERVENT", true
+	case 0x0a5:
+		return "ENDSERVENT", true
+	case 0x111:
+		return "GETSIDBYNAME", true
+	case 0x112:
+		return "GETSIDBYID", true
+	case 0x113:
+		return "GETNAMEBYSID", true
+	case 0x114:
+		return "GETIDBYSID", true
+	case 0x115:
+		return "GETORIGBYNAME", true
+	case 0x116:
+		return "GETNAMEBYCERT", true
+	case 0x117:
+		return "GETLISTBYCERT", true
+	case 0x118:
+		return "GETSIDBYUID", true
+	case 0x119:
+		return "GETSIDBYGID", true
+	case 0x11a:
+		return "GETORIGBYUSERNAME", true
+	case 0x11b:
+		return "GETORIGBYGROUPNAME", true
+	case 0x11c:
+		return "GETSIDBYUSERNAME", true
+	case 0x11d:
+		return "GETSIDBYGROUPNAME", true
+	case 0x130:
+		return "GET_SUBID_RANGES", true
+	default:
+		return "", false
+	}
 }
 
 // SSSDRequest holds the wire command and the uninterpreted packet body.

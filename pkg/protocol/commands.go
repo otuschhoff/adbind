@@ -1,9 +1,6 @@
 package protocol
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 // CommandInfo describes a wire command, its statistics ID, and whether the
 // adapter implements it. Limitation explains known restrictions.
@@ -29,25 +26,87 @@ func NativeRequestLayout(size uint32) (int, int, bool) {
 	}
 }
 
-const native31Names = `INTERFACE_VERSION GETPWNAM GETPWUID GETPWSID GETGRNAM GETGRGID GETGROUPS SETPWENT ENDPWENT GETPWENT SETGRENT ENDGRENT GETGRENT PAM_AUTH PAM_AUTH_CRAP PAM_CHAUTHTOK PAM_LOGOFF PAM_CHNG_PSWD_AUTH_CRAP LIST_USERS LIST_GROUPS LIST_TRUSTDOM LOOKUPSID LOOKUPNAME LOOKUPRIDS LOOKUPSIDS SIDS_TO_XIDS XIDS_TO_SIDS ALLOCATE_UID ALLOCATE_GID CHECK_MACHACC CHANGE_MACHACC PING_DC PING INFO DOMAIN_NAME DOMAIN_INFO GETDCNAME DSGETDCNAME DC_INFO SHOW_SEQUENCE WINS_BYIP WINS_BYNAME GETGRLST NETBIOS_NAME PRIV_PIPE_DIR GETUSERSIDS GETUSERDOMGROUPS GETSIDALIASES INIT_CONNECTION DUAL_SID2UID DUAL_SID2GID DUAL_SIDS2XIDS DUAL_UID2SID DUAL_GID2SID DUAL_USERINFO DUAL_GETSIDALIASES DUAL_NDRCMD CCACHE_NTLMAUTH CCACHE_SAVE`
+const (
+	native31ShowSequence   = 39
+	native31InitConnection = 48
+	native31CommandCount   = 59
+)
 
-var commandStats = map[string]uint32{
-	"INTERFACE_VERSION": WINBINDD_INTERFACE_VERSION_OP, "GETPWNAM": WINBINDD_GETPWNAM, "GETPWUID": WINBINDD_GETPWUID,
-	"GETPWSID": WINBINDD_GETPWSID, "GETGRNAM": WINBINDD_GETGRNAM, "GETGRGID": WINBINDD_GETGRGID, "GETGROUPS": WINBINDD_GETGROUPS,
-	"SETPWENT": WINBINDD_SETGRENT, "ENDPWENT": WINBINDD_SETGRENT, "GETPWENT": WINBINDD_GETPWENT,
-	"SETGRENT": WINBINDD_SETGRENT, "ENDGRENT": WINBINDD_SETGRENT, "GETGRENT": WINBINDD_GETGRENT,
-	"PAM_AUTH": WINBINDD_PAM_AUTH, "LIST_USERS": WINBINDD_LIST_USERS, "LIST_GROUPS": WINBINDD_LIST_GROUPS,
-	"LIST_TRUSTDOM": WINBINDD_LIST_TRUSTDOM, "LOOKUPSID": WINBINDD_LOOKUPSID, "LOOKUPNAME": WINBINDD_LOOKUPNAME,
-	"LOOKUPRIDS": 23, "XIDS_TO_SIDS": WINBINDD_XIDS_TO_SIDS, "PING_DC": 31, "PING": 32, "INFO": WINBINDD_INFO,
-	"DOMAIN_NAME": WINBINDD_DOMAIN_NAME, "DOMAIN_INFO": WINBINDD_DOMAIN_INFO, "GETDCNAME": WINBINDD_GETDCNAME,
-	"DSGETDCNAME": WINBINDD_DSGETDCNAME, "NETBIOS_NAME": WINBINDD_NETBIOS_NAME,
-	"GETUSERSIDS": WINBINDD_GETUSERSIDS, "GETUSERDOMGROUPS": WINBINDD_GETUSERSIDS, "GETSIDALIASES": 46,
-	"SID_TO_UID": WINBINDD_SID_TO_UID, "SID_TO_GID": WINBINDD_SID_TO_GID, "UID_TO_SID": WINBINDD_UID_TO_SID, "GID_TO_SID": WINBINDD_GID_TO_SID,
-	"MACHINE_METADATA": WINBINDD_CHECK_MACHACC,
+func commandStat(name string) (uint32, bool) {
+	switch name {
+	case "INTERFACE_VERSION":
+		return WINBINDD_INTERFACE_VERSION_OP, true
+	case "GETPWNAM":
+		return WINBINDD_GETPWNAM, true
+	case "GETPWUID":
+		return WINBINDD_GETPWUID, true
+	case "GETPWSID":
+		return WINBINDD_GETPWSID, true
+	case "GETGRNAM":
+		return WINBINDD_GETGRNAM, true
+	case "GETGRGID":
+		return WINBINDD_GETGRGID, true
+	case "GETGROUPS":
+		return WINBINDD_GETGROUPS, true
+	case "SETPWENT", "ENDPWENT", "SETGRENT", "ENDGRENT":
+		return WINBINDD_SETGRENT, true
+	case "GETPWENT":
+		return WINBINDD_GETPWENT, true
+	case "GETGRENT":
+		return WINBINDD_GETGRENT, true
+	case "PAM_AUTH":
+		return WINBINDD_PAM_AUTH, true
+	case "LIST_USERS":
+		return WINBINDD_LIST_USERS, true
+	case "LIST_GROUPS":
+		return WINBINDD_LIST_GROUPS, true
+	case "LIST_TRUSTDOM":
+		return WINBINDD_LIST_TRUSTDOM, true
+	case "LOOKUPSID":
+		return WINBINDD_LOOKUPSID, true
+	case "LOOKUPNAME":
+		return WINBINDD_LOOKUPNAME, true
+	case "LOOKUPRIDS":
+		return 23, true
+	case "XIDS_TO_SIDS":
+		return WINBINDD_XIDS_TO_SIDS, true
+	case "PING_DC":
+		return 31, true
+	case "PING":
+		return 32, true
+	case "INFO":
+		return WINBINDD_INFO, true
+	case "DOMAIN_NAME":
+		return WINBINDD_DOMAIN_NAME, true
+	case "DOMAIN_INFO":
+		return WINBINDD_DOMAIN_INFO, true
+	case "GETDCNAME":
+		return WINBINDD_GETDCNAME, true
+	case "DSGETDCNAME":
+		return WINBINDD_DSGETDCNAME, true
+	case "NETBIOS_NAME":
+		return WINBINDD_NETBIOS_NAME, true
+	case "GETUSERSIDS", "GETUSERDOMGROUPS":
+		return WINBINDD_GETUSERSIDS, true
+	case "GETSIDALIASES":
+		return 46, true
+	case "SID_TO_UID":
+		return WINBINDD_SID_TO_UID, true
+	case "SID_TO_GID":
+		return WINBINDD_SID_TO_GID, true
+	case "UID_TO_SID":
+		return WINBINDD_UID_TO_SID, true
+	case "GID_TO_SID":
+		return WINBINDD_GID_TO_SID, true
+	case "MACHINE_METADATA":
+		return WINBINDD_CHECK_MACHACC, true
+	default:
+		return 0, false
+	}
 }
 
 func commandInfo(raw uint32, name string) CommandInfo {
-	stats, supported := commandStats[name]
+	stats, supported := commandStat(name)
 	info := CommandInfo{Wire: raw, Name: name, Stats: stats, Supported: supported}
 	switch name {
 	case "GETPWENT", "GETGRENT", "SETPWENT", "ENDPWENT", "SETGRENT", "ENDGRENT":
@@ -64,37 +123,172 @@ func commandInfo(raw uint32, name string) CommandInfo {
 	return info
 }
 
-var nativeCommandTables = func() map[int][]CommandInfo {
-	tables := make(map[int][]CommandInfo, 3)
-	names := strings.Fields(native31Names)
-	for _, version := range []int{31, 32, 33} {
-		for _, name := range names {
-			if version >= 32 && name == "INIT_CONNECTION" || version >= 33 && name == "SHOW_SEQUENCE" {
-				continue
-			}
-			tables[version] = append(tables[version], commandInfo(uint32(len(tables[version])), name))
-		}
-	}
-	return tables
-}()
-
-// NativeCommands returns a copy of the native command table in wire enum order
+// NativeCommands returns a caller-owned command table in wire enum order
 // for interface version 31, 32, or 33.
 func NativeCommands(version int) ([]CommandInfo, error) {
-	if version != 31 && version != 32 && version != 33 {
+	count := nativeCommandCount(version)
+	if count == 0 {
 		return nil, fmt.Errorf("unsupported protocol version %d", version)
 	}
-	return append([]CommandInfo(nil), nativeCommandTables[version]...), nil
+	commands := make([]CommandInfo, count)
+	for raw := range count {
+		commands[raw] = commandInfo(raw, nativeCommandName(version, raw))
+	}
+	return commands, nil
 }
 
 // NativeCommand looks up a wire enum in the specified native interface version.
 // The boolean indicates recognition, not whether the adapter implements it.
 func NativeCommand(version int, raw uint32) (CommandInfo, bool) {
-	commands := nativeCommandTables[version]
-	if uint64(raw) >= uint64(len(commands)) {
+	if raw >= nativeCommandCount(version) {
 		return CommandInfo{}, false
 	}
-	return commands[raw], true
+	return commandInfo(raw, nativeCommandName(version, raw)), true
+}
+
+func nativeCommandCount(version int) uint32 {
+	switch version {
+	case 31:
+		return native31CommandCount
+	case 32:
+		return native31CommandCount - 1
+	case 33:
+		return native31CommandCount - 2
+	default:
+		return 0
+	}
+}
+
+func nativeCommandName(version int, raw uint32) string {
+	// Undo the deletions in version-31 order before looking up the name.
+	if version >= 33 && raw >= native31ShowSequence {
+		raw++
+	}
+	if version >= 32 && raw >= native31InitConnection {
+		raw++
+	}
+	switch raw {
+	case 0:
+		return "INTERFACE_VERSION"
+	case 1:
+		return "GETPWNAM"
+	case 2:
+		return "GETPWUID"
+	case 3:
+		return "GETPWSID"
+	case 4:
+		return "GETGRNAM"
+	case 5:
+		return "GETGRGID"
+	case 6:
+		return "GETGROUPS"
+	case 7:
+		return "SETPWENT"
+	case 8:
+		return "ENDPWENT"
+	case 9:
+		return "GETPWENT"
+	case 10:
+		return "SETGRENT"
+	case 11:
+		return "ENDGRENT"
+	case 12:
+		return "GETGRENT"
+	case 13:
+		return "PAM_AUTH"
+	case 14:
+		return "PAM_AUTH_CRAP"
+	case 15:
+		return "PAM_CHAUTHTOK"
+	case 16:
+		return "PAM_LOGOFF"
+	case 17:
+		return "PAM_CHNG_PSWD_AUTH_CRAP"
+	case 18:
+		return "LIST_USERS"
+	case 19:
+		return "LIST_GROUPS"
+	case 20:
+		return "LIST_TRUSTDOM"
+	case 21:
+		return "LOOKUPSID"
+	case 22:
+		return "LOOKUPNAME"
+	case 23:
+		return "LOOKUPRIDS"
+	case 24:
+		return "LOOKUPSIDS"
+	case 25:
+		return "SIDS_TO_XIDS"
+	case 26:
+		return "XIDS_TO_SIDS"
+	case 27:
+		return "ALLOCATE_UID"
+	case 28:
+		return "ALLOCATE_GID"
+	case 29:
+		return "CHECK_MACHACC"
+	case 30:
+		return "CHANGE_MACHACC"
+	case 31:
+		return "PING_DC"
+	case 32:
+		return "PING"
+	case 33:
+		return "INFO"
+	case 34:
+		return "DOMAIN_NAME"
+	case 35:
+		return "DOMAIN_INFO"
+	case 36:
+		return "GETDCNAME"
+	case 37:
+		return "DSGETDCNAME"
+	case 38:
+		return "DC_INFO"
+	case native31ShowSequence:
+		return "SHOW_SEQUENCE"
+	case 40:
+		return "WINS_BYIP"
+	case 41:
+		return "WINS_BYNAME"
+	case 42:
+		return "GETGRLST"
+	case 43:
+		return "NETBIOS_NAME"
+	case 44:
+		return "PRIV_PIPE_DIR"
+	case 45:
+		return "GETUSERSIDS"
+	case 46:
+		return "GETUSERDOMGROUPS"
+	case 47:
+		return "GETSIDALIASES"
+	case native31InitConnection:
+		return "INIT_CONNECTION"
+	case 49:
+		return "DUAL_SID2UID"
+	case 50:
+		return "DUAL_SID2GID"
+	case 51:
+		return "DUAL_SIDS2XIDS"
+	case 52:
+		return "DUAL_UID2SID"
+	case 53:
+		return "DUAL_GID2SID"
+	case 54:
+		return "DUAL_USERINFO"
+	case 55:
+		return "DUAL_GETSIDALIASES"
+	case 56:
+		return "DUAL_NDRCMD"
+	case 57:
+		return "CCACHE_NTLMAUTH"
+	case 58:
+		return "CCACHE_SAVE"
+	default:
+		return ""
+	}
 }
 
 // ResolveCommand interprets the command using the interface version and fixed

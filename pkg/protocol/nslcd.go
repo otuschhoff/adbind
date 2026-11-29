@@ -61,26 +61,53 @@ func (p NSLCDProfile) ClientABI() string { return p.clientABI }
 // Version returns the pinned nss-pam-ldapd package version, not the wire version.
 func (p NSLCDProfile) Version() string { return p.version }
 
-var nslcdCommands = map[uint32]string{
-	0x00080001: "PASSWD_BYNAME", 0x00080002: "PASSWD_BYUID", 0x00080008: "PASSWD_ALL",
-	0x00040001: "GROUP_BYNAME", 0x00040002: "GROUP_BYGID", 0x00040006: "GROUP_BYMEMBER", 0x00040008: "GROUP_ALL",
-	0x00050001: "HOST_BYNAME", 0x00050002: "HOST_BYADDR", 0x00050008: "HOST_ALL",
-	0x00070001: "NETWORK_BYNAME", 0x00070002: "NETWORK_BYADDR", 0x00070008: "NETWORK_ALL",
-	0x000b0001: "SERVICE_BYNAME", 0x000b0002: "SERVICE_BYNUMBER", 0x000b0008: "SERVICE_ALL",
-	0x00060001: "NETGROUP_BYNAME",
+type nslcdAction struct {
+	code uint32
+	name string
+}
+
+func nslcdActions() [17]nslcdAction {
+	return [...]nslcdAction{
+		{code: 0x00040001, name: "GROUP_BYNAME"},
+		{code: 0x00040002, name: "GROUP_BYGID"},
+		{code: 0x00040006, name: "GROUP_BYMEMBER"},
+		{code: 0x00040008, name: "GROUP_ALL"},
+		{code: 0x00050001, name: "HOST_BYNAME"},
+		{code: 0x00050002, name: "HOST_BYADDR"},
+		{code: 0x00050008, name: "HOST_ALL"},
+		{code: 0x00060001, name: "NETGROUP_BYNAME"},
+		{code: 0x00070001, name: "NETWORK_BYNAME"},
+		{code: 0x00070002, name: "NETWORK_BYADDR"},
+		{code: 0x00070008, name: "NETWORK_ALL"},
+		{code: 0x00080001, name: "PASSWD_BYNAME"},
+		{code: 0x00080002, name: "PASSWD_BYUID"},
+		{code: 0x00080008, name: "PASSWD_ALL"},
+		{code: 0x000b0001, name: "SERVICE_BYNAME"},
+		{code: 0x000b0002, name: "SERVICE_BYNUMBER"},
+		{code: 0x000b0008, name: "SERVICE_ALL"},
+	}
 }
 
 // Command maps an action code to a name in the implemented NSS query subset.
 func (p NSLCDProfile) Command(action uint32) (string, bool) {
-	name, ok := nslcdCommands[action]
-	return name, ok
+	return nslcdActionName(action)
+}
+
+func nslcdActionName(action uint32) (string, bool) {
+	for _, entry := range nslcdActions() {
+		if entry.code == action {
+			return entry.name, true
+		}
+	}
+	return "", false
 }
 
 // Commands returns the names of recognized query actions in alphabetical order.
 func (p NSLCDProfile) Commands() []string {
-	commands := make([]string, 0, len(nslcdCommands))
-	for _, command := range nslcdCommands {
-		commands = append(commands, command)
+	actions := nslcdActions()
+	commands := make([]string, 0, len(actions))
+	for _, action := range actions {
+		commands = append(commands, action.name)
 	}
 	sort.Strings(commands)
 	return commands
@@ -112,7 +139,7 @@ func (r *NSLCDRequest) Validate() error {
 	if r == nil {
 		return errors.New("missing nslcd request")
 	}
-	command, known := nslcdCommands[r.Action]
+	command, known := nslcdActionName(r.Action)
 	if !known {
 		return nil // The responder rejects these without consuming secret bodies.
 	}

@@ -571,6 +571,12 @@ func (r *reportOutput) printResponseData(cmd uint32, payload []byte) {
 }
 
 func (r *reportOutput) printResponseSubstructure(meta traceMetadata, cmd uint32, payload []byte, extra []byte) {
+	r.printResponseRecord(meta, cmd, payload, extra)
+	r.printResponseLists(cmd, payload, extra)
+	r.printResponseLookup(cmd, payload)
+}
+
+func (r *reportOutput) printResponseRecord(meta traceMetadata, cmd uint32, payload, extra []byte) {
 	switch cmd {
 	case protocol.WINBINDD_INFO:
 		if len(payload) >= 1+protocol.FSTRING_LEN {
@@ -588,139 +594,99 @@ func (r *reportOutput) printResponseSubstructure(meta traceMetadata, cmd uint32,
 			r.printf("  info: domain info decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_GETDCNAME:
-		if err := r.decodeGetDCName(payload, extra); err != nil {
-			r.printf("  info: dc_info decode failed: %v\n", err)
-		}
+		r.printDecodeFailure("dc_info", r.decodeGetDCName(payload, extra))
 	case protocol.WINBINDD_GETPWENT:
 		if isGetDCNameCommand(meta, cmd) {
-			if err := r.decodeGetDCName(payload, extra); err != nil {
-				r.printf("  info: dc_info decode failed: %v\n", err)
-			}
-			break
+			r.printDecodeFailure("dc_info", r.decodeGetDCName(payload, extra))
+			return
 		}
-		if err := r.decodeWinpasswd(payload); err != nil {
-			r.printf("  info: passwd decode failed: %v\n", err)
-		}
+		r.printDecodeFailure("passwd", r.decodeWinpasswd(payload))
 	case protocol.WINBINDD_DSGETDCNAME:
 		if err := r.decodeDsGetDCName(payload); err != nil {
 			r.printf("  info: dsgetdcname decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
-		if cmd == protocol.WINBINDD_PING {
-			if kind, xid, ok := parseSID2XIDExtra(extra); ok {
-				switch kind {
-				case 'U':
-					r.printf("  info: xid_type_abbrev=%c xid_type=user xid=%d uid=%d\n", kind, xid, xid)
-				case 'G':
-					r.printf("  info: xid_type_abbrev=%c xid_type=group xid=%d gid=%d\n", kind, xid, xid)
-				default:
-					r.printf("  info: xid_type_abbrev=%c xid_type=unknown xid=%d\n", kind, xid)
-				}
-				break
-			}
-		}
-		if len(payload) >= 4 {
-			ver := binary.LittleEndian.Uint32(payload[:4])
-			r.printf("  info: interface_version=%d\n", ver)
-		}
+		r.printResponseVersion(cmd, payload, extra)
 	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETPWSID:
-		if err := r.decodeWinpasswd(payload); err != nil {
-			r.printf("  info: passwd decode failed: %v\n", err)
-		}
+		r.printDecodeFailure("passwd", r.decodeWinpasswd(payload))
 	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID:
 		if err := r.decodeWingroup(payload, extra); err != nil {
 			r.printf("  info: group decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_PAM_AUTH:
-		attrs := decodePamAuthResponseAttributes(payload, extra)
-		if ntStatusCode, ok := attrs["nt_status_code"]; ok {
-			r.printf("  info: nt_status_code=%s\n", ntStatusCode)
-		}
-		if pamError, ok := attrs["pam_error"]; ok {
-			r.printf("  info: pam_error=%s\n", pamError)
-		}
-		if ntStatus, ok := attrs["nt_status"]; ok {
-			r.printf("  info: nt_status=%s\n", ntStatus)
-		}
-		if pamMessage, ok := attrs["pam_message"]; ok {
-			r.printf("  info: message=%s\n", pamMessage)
-		}
-		if extraEntries, ok := attrs["pam_extra_entries"]; ok {
-			if sample, hasSample := attrs["pam_extra_sample"]; hasSample {
-				r.printf("  info: extra_entries=%s sample=%s\n", extraEntries, sample)
-			} else {
-				r.printf("  info: extra_entries=%s\n", extraEntries)
-			}
-		}
-		if counts, ok := attrs["pam_extra_attr_counts"]; ok {
-			r.printf("  info: extra_attr_counts=%s\n", counts)
-		}
-		if decodedSample, ok := attrs["pam_extra_decoded_sample"]; ok {
-			r.printf("  info: extra_decoded_sample=%s\n", decodedSample)
-		}
-		if malformed, ok := attrs["pam_extra_malformed"]; ok {
-			r.printf("  info: extra_malformed=%s\n", malformed)
-		}
-		if regionCount, ok := attrs["pam_data_nonzero_regions"]; ok {
-			r.printf("  info: data_nonzero_regions=%s\n", regionCount)
-		}
-		if tailRegionCount, ok := attrs["pam_data_tail_nonzero_regions"]; ok {
-			r.printf("  info: data_tail_nonzero_regions=%s\n", tailRegionCount)
-		}
-		r.printPamAuthDataNonZeroRegions(payload)
+		r.printPamAuthResponse(payload, extra)
 	case compatWinbinddPingDC:
 		r.decodePingDC(extra)
+	}
+}
+
+func (r *reportOutput) printDecodeFailure(record string, err error) {
+	if err != nil {
+		r.printf("  info: %s decode failed: %v\n", record, err)
+	}
+}
+
+func (r *reportOutput) printResponseVersion(cmd uint32, payload, extra []byte) {
+	if cmd == protocol.WINBINDD_PING {
+		if kind, xid, ok := parseSID2XIDExtra(extra); ok {
+			switch kind {
+			case 'U':
+				r.printf("  info: xid_type_abbrev=%c xid_type=user xid=%d uid=%d\n", kind, xid, xid)
+			case 'G':
+				r.printf("  info: xid_type_abbrev=%c xid_type=group xid=%d gid=%d\n", kind, xid, xid)
+			default:
+				r.printf("  info: xid_type_abbrev=%c xid_type=unknown xid=%d\n", kind, xid)
+			}
+			return
+		}
+	}
+	if len(payload) >= 4 {
+		r.printf("  info: interface_version=%d\n", binary.LittleEndian.Uint32(payload[:4]))
+	}
+}
+
+func (r *reportOutput) printPamAuthResponse(payload, extra []byte) {
+	attrs := decodePamAuthResponseAttributes(payload, extra)
+	r.printResponseAttribute(attrs, "nt_status_code", "nt_status_code")
+	r.printResponseAttribute(attrs, "pam_error", "pam_error")
+	r.printResponseAttribute(attrs, "nt_status", "nt_status")
+	r.printResponseAttribute(attrs, "pam_message", "message")
+	if entries, ok := attrs["pam_extra_entries"]; ok {
+		if sample, hasSample := attrs["pam_extra_sample"]; hasSample {
+			r.printf("  info: extra_entries=%s sample=%s\n", entries, sample)
+		} else {
+			r.printf("  info: extra_entries=%s\n", entries)
+		}
+	}
+	r.printResponseAttribute(attrs, "pam_extra_attr_counts", "extra_attr_counts")
+	r.printResponseAttribute(attrs, "pam_extra_decoded_sample", "extra_decoded_sample")
+	r.printResponseAttribute(attrs, "pam_extra_malformed", "extra_malformed")
+	r.printResponseAttribute(attrs, "pam_data_nonzero_regions", "data_nonzero_regions")
+	r.printResponseAttribute(attrs, "pam_data_tail_nonzero_regions", "data_tail_nonzero_regions")
+	r.printPamAuthDataNonZeroRegions(payload)
+}
+
+func (r *reportOutput) printResponseAttribute(attrs map[string]string, key, label string) {
+	if value, ok := attrs[key]; ok {
+		r.printf("  info: %s=%s\n", label, value)
+	}
+}
+
+func (r *reportOutput) printResponseLists(cmd uint32, payload, extra []byte) {
+	switch cmd {
 	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS:
 		if len(extra) > 0 {
 			list := parseStringList(extra)
 			r.printf("  info: list_count=%d sample=%s\n", len(list), formatListSample(list, 5))
 		}
 	case protocol.WINBINDD_CHECK_MACHACC:
-		if len(payload) >= protocol.FSTRING_LEN {
-			domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
-			if domain != "" {
-				r.printf("  info: domain=%s\n", formatString(domain))
-			}
-		}
-		entries := parseCheckMachAccExtra(extra)
-		if len(entries) > 0 {
-			sample := make([]string, 0, len(entries))
-			for _, entry := range entries {
-				sample = append(sample, entry.summary())
-			}
-			r.printf("  info: machine_account_entries=%d sample=%s\n", len(entries), formatListSample(sample, 5))
-		}
+		r.printMachineAccountResponse(payload, extra)
 	case compatWinbinddXIDsToSIDs:
-		if len(extra) > 0 {
-			sids := parseStringList(extra)
-			r.printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
-		}
+		r.printSIDListResponse(nil, extra, "")
 	case protocol.WINBINDD_GETUSERSIDS:
-		headerCount := 0
-		if len(payload) >= 4 {
-			headerCount = int(binary.LittleEndian.Uint32(payload[:4]))
-			r.printf("  info: sid_count_header=%d\n", headerCount)
-		}
-		if len(extra) > 0 {
-			sids := parseStringList(extra)
-			r.printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
-			if len(sids) > 0 {
-				r.printf("  info: user_sid=%s\n", formatString(sids[0]))
-			}
-		}
+		r.printSIDListResponse(payload, extra, "user_sid")
 	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
-		headerCount := 0
-		if len(payload) >= 4 {
-			headerCount = int(binary.LittleEndian.Uint32(payload[:4]))
-			r.printf("  info: sid_count_header=%d\n", headerCount)
-		}
-		if len(extra) > 0 {
-			sids := parseStringList(extra)
-			r.printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
-			if len(sids) > 0 {
-				r.printf("  info: alias_sid=%s\n", formatString(sids[0]))
-			}
-		}
+		r.printSIDListResponse(payload, extra, "alias_sid")
 	case protocol.WINBINDD_GETGROUPS:
 		r.printGroupResponse(payload, extra)
 	case protocol.WINBINDD_LIST_TRUSTDOM:
@@ -744,6 +710,42 @@ func (r *reportOutput) printResponseSubstructure(meta traceMetadata, cmd uint32,
 				)
 			}
 		}
+	}
+}
+
+func (r *reportOutput) printMachineAccountResponse(payload, extra []byte) {
+	if len(payload) >= protocol.FSTRING_LEN {
+		if domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN]); domain != "" {
+			r.printf("  info: domain=%s\n", formatString(domain))
+		}
+	}
+	entries := parseCheckMachAccExtra(extra)
+	if len(entries) == 0 {
+		return
+	}
+	sample := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		sample = append(sample, entry.summary())
+	}
+	r.printf("  info: machine_account_entries=%d sample=%s\n", len(entries), formatListSample(sample, 5))
+}
+
+func (r *reportOutput) printSIDListResponse(payload, extra []byte, firstLabel string) {
+	if len(payload) >= 4 {
+		r.printf("  info: sid_count_header=%d\n", int(binary.LittleEndian.Uint32(payload[:4])))
+	}
+	if len(extra) == 0 {
+		return
+	}
+	sids := parseStringList(extra)
+	r.printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
+	if firstLabel != "" && len(sids) > 0 {
+		r.printf("  info: %s=%s\n", firstLabel, formatString(sids[0]))
+	}
+}
+
+func (r *reportOutput) printResponseLookup(cmd uint32, payload []byte) {
+	switch cmd {
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
 		if sid := protocol.ExtractString(payload); sid != "" {
 			r.printf("  info: sid=%s\n", formatString(sid))
@@ -752,21 +754,24 @@ func (r *reportOutput) printResponseSubstructure(meta traceMetadata, cmd uint32,
 			r.printf("  info: account_type=%d\n", payload[256])
 		}
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
-		if len(payload) >= protocol.FSTRING_LEN {
-			domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
-			if domain != "" {
-				r.printf("  info: domain=%s\n", formatString(domain))
-			}
+		r.printLookupSIDResponse(payload)
+	}
+}
+
+func (r *reportOutput) printLookupSIDResponse(payload []byte) {
+	const width = protocol.FSTRING_LEN
+	if len(payload) >= width {
+		if domain := protocol.ExtractString(payload[:width]); domain != "" {
+			r.printf("  info: domain=%s\n", formatString(domain))
 		}
-		if len(payload) >= protocol.FSTRING_LEN*2 {
-			name := protocol.ExtractString(payload[protocol.FSTRING_LEN : protocol.FSTRING_LEN*2])
-			if name != "" {
-				r.printf("  info: name=%s\n", formatString(name))
-			}
+	}
+	if len(payload) >= width*2 {
+		if name := protocol.ExtractString(payload[width : width*2]); name != "" {
+			r.printf("  info: name=%s\n", formatString(name))
 		}
-		if len(payload) >= protocol.FSTRING_LEN*2+4 {
-			r.printf("  info: account_type=%d\n", binary.LittleEndian.Uint32(payload[protocol.FSTRING_LEN*2:protocol.FSTRING_LEN*2+4]))
-		}
+	}
+	if len(payload) >= width*2+4 {
+		r.printf("  info: account_type=%d\n", binary.LittleEndian.Uint32(payload[width*2:width*2+4]))
 	}
 }
 

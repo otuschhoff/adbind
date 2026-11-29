@@ -38,6 +38,26 @@ func TestNativeCommandVersionShiftsAndSupport(t *testing.T) {
 	}
 }
 
+func TestNativeCommandsMatchesLookupAndReturnsIndependentTables(t *testing.T) {
+	for _, version := range []int{31, 32, 33} {
+		commands, err := NativeCommands(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, entry := range commands {
+			got, ok := NativeCommand(version, uint32(i))
+			if !ok || got != entry || entry.Name == "" {
+				t.Fatalf("v%d raw%d: lookup=%+v found=%v, table=%+v", version, i, got, ok, entry)
+			}
+		}
+		commands[0] = CommandInfo{}
+		next, err := NativeCommands(version)
+		if err != nil || len(next) == 0 || next[0].Name != "INTERFACE_VERSION" {
+			t.Fatalf("v%d: mutation affected next command table: %v", version, err)
+		}
+	}
+}
+
 func TestResolveNativeAndCompatibilityProfiles(t *testing.T) {
 	for _, test := range []struct {
 		length, raw uint32
