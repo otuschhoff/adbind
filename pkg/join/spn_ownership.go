@@ -63,7 +63,7 @@ func validatedSPN(spn, realm string) (string, error) {
 	return principal, nil
 }
 
-func verifySPNAccountOwnership(ctx context.Context, resolved *joinedHostConfig, ldapURL, ldapHost, baseDN string, expected *ldap.Entry) (resultErr error) {
+func verifySPNAccountOwnership(ctx context.Context, resolved *joinedHostConfig, ldapURL, ldapHost, baseDN string, expected *ldap.Entry) error {
 	hostname, err := os.Hostname()
 	if err != nil {
 		return fmt.Errorf("read hostname for SPN ownership proof: %w", err)
@@ -95,12 +95,18 @@ func verifySPNAccountOwnership(ctx context.Context, resolved *joinedHostConfig, 
 	if stageErr != nil {
 		return stageErr
 	}
-	defer removeCandidate(candidate, &resultErr)
-	actual, err := verifyProtectedComputerIdentity(ctx, opts, ldapURL, ldapHost, candidate, baseDN)
-	if err != nil {
-		return fmt.Errorf("refuse SPN modification without machine-key ownership: %w", err)
-	}
-	return sameComputerIdentity(expected, actual)
+	var proofErr error
+	// Run cleanup before returning the proof error, including on panic.
+	func() {
+		defer removeCandidate(candidate, &proofErr)
+		actual, err := verifyProtectedComputerIdentity(ctx, opts, ldapURL, ldapHost, candidate, baseDN)
+		if err != nil {
+			proofErr = fmt.Errorf("refuse SPN modification without machine-key ownership: %w", err)
+			return
+		}
+		proofErr = sameComputerIdentity(expected, actual)
+	}()
+	return proofErr
 }
 
 func collectMachineSPNPrincipals(kt *keytab.Keytab, realm, account string) []string {
