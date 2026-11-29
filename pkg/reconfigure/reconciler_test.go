@@ -13,6 +13,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 type testHandler struct {
@@ -208,6 +209,7 @@ func TestStalePreparationAndCommitFailureCannotPublish(t *testing.T) {
 
 func TestProxyRoutingRemainsOnValidatedGeneration(t *testing.T) {
 	var version atomic.Uint32
+	var counters stats.RequestCounters
 	version.Store(1)
 	manager := New(func(context.Context, *config.Config) (Candidate, error) {
 		value := version.Load()
@@ -219,7 +221,7 @@ func TestProxyRoutingRemainsOnValidatedGeneration(t *testing.T) {
 		}, ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) {
 			return binary.LittleEndian.AppendUint32(nil, value), "EXAMPLE.TEST", "AS-REQ", nil
 		}}, nil
-	})
+	}, WithRequestCounters(&counters))
 	defer func() {
 		if err := manager.Close(context.Background()); err != nil {
 			t.Errorf("close: %v", err)
@@ -243,6 +245,11 @@ func TestProxyRoutingRemainsOnValidatedGeneration(t *testing.T) {
 		krb, _, _, err := manager.ForwardKRB(context.Background(), nil, "udp")
 		if err != nil || len(krb) != 4 || binary.LittleEndian.Uint32(krb) != want {
 			t.Fatal("Kerberos adopted unvalidated topology", err)
+		}
+	}
+	for _, metric := range counters.Snapshot()[1:3] {
+		if metric.Count != 3 || metric.Errors != 0 {
+			t.Errorf("forwarding counters did not accumulate across generations: %+v", metric)
 		}
 	}
 }

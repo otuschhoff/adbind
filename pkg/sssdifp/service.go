@@ -41,28 +41,30 @@ type Options struct {
 	Policy          queryaccess.Policy
 	Limits          netutil.Limits
 	Work            *netutil.Work
+	RequestCounters *stats.RequestCounters
 }
 
 // Service owns the InfoPipe bus connection and dispatches admitted read-only
 // calls under the configured Unix UID policy.
 type Service struct {
-	ctx         context.Context
-	cancel      context.CancelFunc
-	conn        *dbus.Conn
-	wire        net.Conn
-	borrow      identityquery.Borrow
-	policy      queryaccess.Policy
-	work, local *netutil.Work
-	limits      netutil.Limits
-	rejected    chan rejectedCall
-	tickets     sync.Map
-	done        chan struct{}
-	denials     atomic.Uint64
-	owned       atomic.Bool
-	closeOnce   sync.Once
-	closeErr    error
-	wireOnce    sync.Once
-	wireErr     error
+	ctx             context.Context
+	cancel          context.CancelFunc
+	conn            *dbus.Conn
+	wire            net.Conn
+	borrow          identityquery.Borrow
+	requestCounters *stats.RequestCounters
+	policy          queryaccess.Policy
+	work, local     *netutil.Work
+	limits          netutil.Limits
+	rejected        chan rejectedCall
+	tickets         sync.Map
+	done            chan struct{}
+	denials         atomic.Uint64
+	owned           atomic.Bool
+	closeOnce       sync.Once
+	closeErr        error
+	wireOnce        sync.Once
+	wireErr         error
 }
 type rejectedCall struct {
 	sender string
@@ -103,7 +105,7 @@ func Start(ctx context.Context, opts Options) (*Service, error) {
 		return nil, errors.New("InfoPipe cannot reserve a complete query")
 	}
 	lifecycle, cancel := context.WithCancel(ctx)
-	s := &Service{ctx: lifecycle, cancel: cancel, borrow: opts.Borrow, policy: opts.Policy, work: opts.Work, local: netutil.NewWork(limits), limits: limits, rejected: make(chan rejectedCall, limits.MaxWorkers), done: make(chan struct{})}
+	s := &Service{ctx: lifecycle, cancel: cancel, borrow: opts.Borrow, requestCounters: opts.RequestCounters, policy: opts.Policy, work: opts.Work, local: netutil.NewWork(limits), limits: limits, rejected: make(chan rejectedCall, limits.MaxWorkers), done: make(chan struct{})}
 	if s.work == nil {
 		s.work = netutil.NewWork(limits)
 	}
@@ -312,7 +314,7 @@ func (s *Service) Call(args ...any) ([]any, error) {
 	start := time.Now()
 	var sourceErr, err error
 	var result []any
-	defer func() { observeCall(start, sourceErr) }()
+	defer func() { s.observeCall(start, sourceErr) }()
 	ctx, cancel := context.WithTimeout(s.ctx, s.limits.RequestTimeout)
 	defer cancel()
 	replyExpected := msg.Flags&dbus.FlagNoReplyExpected == 0
@@ -326,11 +328,11 @@ func (s *Service) Call(args ...any) ([]any, error) {
 	return nil, nil
 }
 
-func observeCall(start time.Time, observed error) {
+func (s *Service) observeCall(start time.Time, observed error) {
 	if identityquery.CodeOf(observed) == identityquery.NotFound {
 		observed = nil
 	}
-	stats.ObserveRequest("infopipe", time.Since(start), observed, observed != nil)
+	s.requestCounters.ObserveRequest("infopipe", time.Since(start), observed, observed != nil)
 }
 
 func (s *Service) completeCall(msg *dbus.Message, replyExpected bool, result []any, err, sourceErr error) error {

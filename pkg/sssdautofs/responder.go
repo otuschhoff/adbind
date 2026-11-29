@@ -30,13 +30,19 @@ const (
 
 // Responder serves bounded SSSD autofs requests from a read-only query generation.
 type Responder struct {
-	profile protocol.SSSDProfile
-	borrow  identityquery.Borrow
-	limits  netutil.Limits
+	requestCounters *stats.RequestCounters
+	profile         protocol.SSSDProfile
+	borrow          identityquery.Borrow
+	limits          netutil.Limits
 }
 
 // New constructs an autofs responder for profileID with the supplied resource limits.
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
+	return NewWithRequestCounters(profileID, borrow, limits, nil)
+}
+
+// NewWithRequestCounters records observations in the supplied runtime counter set.
+func NewWithRequestCounters(profileID string, borrow identityquery.Borrow, limits netutil.Limits, counters *stats.RequestCounters) (*Responder, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {
 		return nil, fmt.Errorf("select autofs responder profile: %w", err)
@@ -51,7 +57,7 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 	if limits.MaxBytes < netutil.FramedQueryAutofsConnectionBytes {
 		return nil, errors.New("SSSD autofs byte budget is smaller than its connection reservation")
 	}
-	return &Responder{profile: profile, borrow: borrow, limits: limits}, nil
+	return &Responder{profile: profile, borrow: borrow, limits: limits, requestCounters: counters}, nil
 }
 
 // ConnectionReservation returns the bytes reserved for one autofs connection.
@@ -362,7 +368,7 @@ func (r *Responder) serveRequests(ctx context.Context, conn net.Conn) error {
 		cancel()
 		request.Clear()
 		observed := observedRequestError(queryErr)
-		stats.ObserveRequest("autofs", time.Since(start), observed, observed != nil)
+		r.requestCounters.ObserveRequest("autofs", time.Since(start), observed, observed != nil)
 		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
 			return fmt.Errorf("set autofs reply write deadline: %w", err)
 		}

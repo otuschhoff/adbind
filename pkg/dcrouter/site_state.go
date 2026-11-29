@@ -134,7 +134,8 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 	PersistStateToPersistStore()
 }
 
-type siteLookup interface {
+// DiscoveryResolver supplies service records and controller addresses for discovery.
+type DiscoveryResolver interface {
 	LookupSRV(context.Context, string) (string, []*net.SRV, error)
 	LookupHost(context.Context, string) ([]string, error)
 }
@@ -146,14 +147,14 @@ type siteAnswer struct {
 }
 
 func lookupGlobalSite(ctx context.Context, domain, site string) (siteAnswer, error) {
-	var resolver siteLookup
+	var resolver DiscoveryResolver
 	if dns.IsResolverInitialized() {
 		resolver = dns.GetResolver()
 	}
 	return lookupSite(ctx, domain, site, resolver)
 }
 
-func lookupSite(ctx context.Context, domain, site string, resolver siteLookup) (siteAnswer, error) {
+func lookupSite(ctx context.Context, domain, site string, resolver DiscoveryResolver) (siteAnswer, error) {
 	if err := ctx.Err(); err != nil {
 		return siteAnswer{}, fmt.Errorf("start site lookup: %w", err)
 	}

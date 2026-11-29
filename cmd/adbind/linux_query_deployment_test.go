@@ -202,10 +202,13 @@ func TestLinuxQueryDeploymentContract(t *testing.T) {
 		var original deploymentOriginalInventory
 		deploymentReadJSON(t, "../../pkg/protocol/testdata/query_profiles/"+kind+"_clients.json", &original)
 		for _, profile := range protocol.NativeWinbindProfiles() {
-			_, available := deploymentTuple(original, profile.ID())
+			tuple, available := deploymentTuple(original, profile.ID())
 			check := "nslcd-nss-order-failure-restart"
 			if kind == "userdb" {
 				check = "userdb-default-discovery-failure-restart"
+				if available && "/original"+tuple.UserDBCTL.Path != deploymentUserDBCTL {
+					t.Fatal("frozen userdbctl path does not match the deployed executable", profile.ID(), tuple.UserDBCTL.Path)
+				}
 			}
 			if slices.Contains(deploymentRequiredChecks(profile.ID()), check) != available {
 				t.Fatal("required deployment checks disagree with frozen availability", kind, profile.ID())

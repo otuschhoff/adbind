@@ -185,17 +185,20 @@ func TestInfoPipeUnknownAndControlMethodsFailBeforeProvider(t *testing.T) {
 }
 
 func TestInfoPipeAbsenceErrorsAndFiniteMetrics(t *testing.T) {
-	_, client, _, _ := fixture(t, true, nil)
-	before := stats.Requests()[6]
+	var counters stats.RequestCounters
+	_, client, _, _ := fixture(t, true, func(opts *Options, _ *querytest.Backend) {
+		opts.RequestCounters = &counters
+	})
+	before := counters.Snapshot()[6]
 	err := rpc(t, client, dbus.ObjectPath(string(Root)+"/Users"), Name+".Users.FindByName", "missing").Err
 	if busName(t, err) != "sbus.Error.NotFound" {
 		t.Fatal(err)
 	}
 	until := time.Now().Add(time.Second)
-	for stats.Requests()[6].Count < before.Count+1 && time.Now().Before(until) {
+	for counters.Snapshot()[6].Count < before.Count+1 && time.Now().Before(until) {
 		time.Sleep(time.Millisecond)
 	}
-	after := stats.Requests()[6]
+	after := counters.Snapshot()[6]
 	if after.Service != "infopipe" || after.Count != before.Count+1 || after.Errors != before.Errors {
 		t.Fatal(before, after)
 	}

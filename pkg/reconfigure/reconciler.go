@@ -88,6 +88,7 @@ type Manager struct {
 	lifecycle         context.Context
 	cancel            context.CancelFunc
 	prepare           Prepare
+	requestCounters   *stats.RequestCounters
 	current           *generation
 	retired           map[*generation]bool
 	status            Status
@@ -102,23 +103,37 @@ type Manager struct {
 	linux             bool
 }
 
+// Option configures a reconfiguration manager before it starts.
+type Option func(*Manager)
+
+// WithRequestCounters records requests in the runtime's counter set across reloads.
+func WithRequestCounters(counters *stats.RequestCounters) Option {
+	return func(manager *Manager) {
+		manager.requestCounters = counters
+	}
+}
+
 // New creates a reconfiguration manager using prepare to build generations.
-func New(prepare Prepare) *Manager {
+func New(prepare Prepare, options ...Option) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{gate: make(chan struct{}, 1), ready: make(chan struct{}), changed: make(chan struct{}), generationChanged: make(chan struct{}), lifecycle: ctx, cancel: cancel, prepare: prepare, retired: make(map[*generation]bool)}
+	manager := &Manager{gate: make(chan struct{}, 1), ready: make(chan struct{}), changed: make(chan struct{}), generationChanged: make(chan struct{}), lifecycle: ctx, cancel: cancel, prepare: prepare, retired: make(map[*generation]bool)}
+	for _, option := range options {
+		option(manager)
+	}
+	return manager
 }
 
 // NewProxy opts into proxy-only generation ownership, without a winbind handler
 // or Linux host mutations. Process entry points still enforce the host profile.
-func NewProxy(prepare Prepare) *Manager {
-	manager := New(prepare)
+func NewProxy(prepare Prepare, options ...Option) *Manager {
+	manager := New(prepare, options...)
 	manager.proxy = true
 	return manager
 }
 
 // NewLinux owns the independently enabled winbind and proxy surfaces.
-func NewLinux(prepare Prepare) *Manager {
-	manager := NewProxy(prepare)
+func NewLinux(prepare Prepare, options ...Option) *Manager {
+	manager := NewProxy(prepare, options...)
 	manager.linux = true
 	return manager
 }
@@ -548,7 +563,7 @@ func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) ([]byte,
 	started := time.Now()
 	var response []byte
 	var err error
-	defer func() { stats.ObserveRequest("dns", time.Since(started), err, len(response) == 0) }()
+	defer func() { manager.requestCounters.ObserveRequest("dns", time.Since(started), err, len(response) == 0) }()
 	entry, release, err := manager.acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -567,7 +582,9 @@ func (manager *Manager) ForwardKRB(ctx context.Context, payload []byte, transpor
 	started := time.Now()
 	var response []byte
 	var err error
-	defer func() { stats.ObserveRequest("kerberos", time.Since(started), err, len(response) == 0) }()
+	defer func() {
+		manager.requestCounters.ObserveRequest("kerberos", time.Since(started), err, len(response) == 0)
+	}()
 	entry, release, err := manager.acquire(ctx)
 	if err != nil {
 		return nil, "", "", err
@@ -642,12 +659,10 @@ func (manager *Manager) Close(ctx context.Context) error {
 func (manager *Manager) ServeLDAP(conn net.Conn, work *netutil.Work) {
 	entry, release, err := manager.acquire(work.Context)
 	if err != nil {
-		stats.ObserveRequest("ldap", 0, err, true)
 		return
 	}
 	defer release()
 	if entry.candidate.LDAP == nil {
-		stats.ObserveRequest("ldap", 0, errors.New("validated LDAP generation unavailable"), true)
 		return
 	}
 	entry.candidate.LDAP.ServeConnection(conn, work)

@@ -52,7 +52,8 @@ func TestNativeCanceledEnumerationDoesNotFailAdapter(t *testing.T) {
 
 func TestNativeEnumerationEOFIsNotRequestFailure(t *testing.T) {
 	service, _ := newFixture(t)
-	r, err := NewWithEnumeration("debian12-amd64", fixtureBorrow(service), netutil.Limits{}, true)
+	var counters stats.RequestCounters
+	r, err := NewWithOptions("debian12-amd64", fixtureBorrow(service), netutil.Limits{}, Options{Enumeration: true, RequestCounters: &counters})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +64,7 @@ func TestNativeEnumerationEOFIsNotRequestFailure(t *testing.T) {
 		}
 	})
 	done := make(chan error, 1)
-	before := stats.Requests()[0]
+	before := counters.Snapshot()[0]
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() { done <- errors.Join(r.Serve(ctx, conn), conn.Close()) }()
@@ -82,7 +83,7 @@ func TestNativeEnumerationEOFIsNotRequestFailure(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	after := stats.Requests()[0]
+	after := counters.Snapshot()[0]
 	if after.Count-before.Count != 4 || after.Errors != before.Errors {
 		t.Fatal("normal enumeration EOF counted as failure", before, after)
 	}

@@ -46,7 +46,7 @@ func TestReconcilerRoutesAutomountOnlyToSharedRuntime(t *testing.T) {
 	}
 	cfg.Kerberos = &config.KerberosConfig{Keytab: keytab, Principal: "MACHINE$@EXAMPLE.TEST"}
 	failure := errors.New("synthetic protected preparation failure")
-	for index, factory := range []func(Prepare) *Manager{New, NewLinux} {
+	for index, factory := range []func(Prepare, ...Option) *Manager{New, NewLinux} {
 		calls := 0
 		manager := factory(func(context.Context, *config.Config) (Candidate, error) {
 			calls++

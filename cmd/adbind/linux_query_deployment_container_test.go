@@ -485,12 +485,28 @@ func deploymentClose(t *testing.T, fixture *deploymentFixture) {
 	}
 }
 
-func deploymentUserDB(t *testing.T, tuple deploymentOriginalTuple, kind, name string, success bool) {
+const deploymentUserDBCTL = "/original/usr/bin/userdbctl"
+
+type deploymentUserDBLookup bool
+
+const (
+	deploymentLookupUser  deploymentUserDBLookup = false
+	deploymentLookupGroup deploymentUserDBLookup = true
+)
+
+func deploymentUserDB(t *testing.T, tuple deploymentOriginalTuple, lookup deploymentUserDBLookup, success bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, "/original"+tuple.UserDBCTL.Path,
-		"--no-pager", "--no-legend", "--output=json", "-N", "--with-dropin=no", "--multiplexer=no", kind, name)
+	const userName, groupName = "alice@example.test", "extra@example.test"
+	var command *exec.Cmd
+	if lookup == deploymentLookupGroup {
+		command = exec.CommandContext(ctx, deploymentUserDBCTL,
+			"--no-pager", "--no-legend", "--output=json", "-N", "--with-dropin=no", "--multiplexer=no", "group", groupName)
+	} else {
+		command = exec.CommandContext(ctx, deploymentUserDBCTL,
+			"--no-pager", "--no-legend", "--output=json", "-N", "--with-dropin=no", "--multiplexer=no", "user", userName)
+	}
 	command.Env = append(os.Environ(), "LD_LIBRARY_PATH="+tuple.LibraryPath)
 	command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
 	var stdout, stderr bytes.Buffer
@@ -526,11 +542,11 @@ func deploymentUserDB(t *testing.T, tuple deploymentOriginalTuple, kind, name st
 	if record.Service != "io.adbind.UserDatabase" || record.Privileged != nil || record.Secret != nil {
 		t.Fatal("default discovery returned an unexpected or private provider record", stdout.String())
 	}
-	if kind == "user" {
-		if record.UserName != name || record.UID != 20001 || record.GID != 21001 || record.RealName != "adbind-candidate" {
+	if lookup == deploymentLookupUser {
+		if record.UserName != userName || record.UID != 20001 || record.GID != 21001 || record.RealName != "adbind-candidate" {
 			t.Fatal("default discovery returned the wrong user", stdout.String())
 		}
-	} else if record.GroupName != name || record.GID != 21002 ||
+	} else if record.GroupName != groupName || record.GID != 21002 ||
 		!reflect.DeepEqual(record.Members, []string{"alice@example.test", "bob@example.test"}) {
 		t.Fatal("default discovery returned the wrong group", stdout.String())
 	}
@@ -570,7 +586,10 @@ func deploymentUserDBExtension(t *testing.T, id string, receipt *deploymentRecei
 	if !ok {
 		t.Fatal("missing original userdb deployment tuple")
 	}
-	deploymentHash(t, "/original"+tuple.UserDBCTL.Path, tuple.UserDBCTL.SHA256, tuple.ELFClass)
+	if "/original"+tuple.UserDBCTL.Path != deploymentUserDBCTL {
+		t.Fatal("unexpected original userdbctl path", tuple.UserDBCTL.Path)
+	}
+	deploymentHash(t, deploymentUserDBCTL, tuple.UserDBCTL.SHA256, tuple.ELFClass)
 	for _, library := range tuple.Libraries {
 		deploymentHash(t, "/original"+library.Path, library.SHA256, 0)
 	}
@@ -580,25 +599,25 @@ func deploymentUserDBExtension(t *testing.T, id string, receipt *deploymentRecei
 		t.Fatal(mkdirAllErr)
 	}
 	deploymentSocketAbsent(t, path)
-	deploymentUserDB(t, tuple, "user", "alice@example.test", false)
+	deploymentUserDB(t, tuple, deploymentLookupUser, false)
 	candidate := deploymentRuntime(t, id, "userdb", path, false)
 	if candidate == nil {
 		t.Fatal("userdb candidate fixture was not created")
 	}
 	before := candidate.calls.Load()
-	deploymentUserDB(t, tuple, "user", "alice@example.test", true)
-	deploymentUserDB(t, tuple, "group", "extra@example.test", true)
+	deploymentUserDB(t, tuple, deploymentLookupUser, true)
+	deploymentUserDB(t, tuple, deploymentLookupGroup, true)
 	if candidate.calls.Load() <= before {
 		t.Fatal("default provider discovery did not reach the candidate")
 	}
 	candidate.unavailable.Store(true)
 	before = candidate.calls.Load()
-	deploymentUserDB(t, tuple, "user", "alice@example.test", false)
+	deploymentUserDB(t, tuple, deploymentLookupUser, false)
 	if candidate.calls.Load() <= before {
 		t.Fatal("default discovery unavailable control skipped the provider")
 	}
 	candidate.unavailable.Store(false)
-	deploymentUserDB(t, tuple, "user", "alice@example.test", true)
+	deploymentUserDB(t, tuple, deploymentLookupUser, true)
 	deploymentClose(t, candidate)
 	deploymentCheckUserDBRestart(t, id, path, tuple)
 	receipt.Checks = append(receipt.Checks, "userdb-default-discovery-failure-restart")
@@ -607,12 +626,12 @@ func deploymentUserDBExtension(t *testing.T, id string, receipt *deploymentRecei
 func deploymentCheckUserDBRestart(t *testing.T, id, path string, tuple deploymentOriginalTuple) {
 	t.Helper()
 	deploymentSocketAbsent(t, path)
-	deploymentUserDB(t, tuple, "user", "alice@example.test", false)
+	deploymentUserDB(t, tuple, deploymentLookupUser, false)
 	restarted := deploymentRuntime(t, id, "userdb", path, false)
 	if restarted == nil {
 		t.Fatal("restarted userdb fixture was not created")
 	}
-	deploymentUserDB(t, tuple, "user", "alice@example.test", true)
+	deploymentUserDB(t, tuple, deploymentLookupUser, true)
 	if restarted.calls.Load() == 0 {
 		t.Fatal("default discovery failed to rediscover the restarted candidate")
 	}

@@ -205,7 +205,7 @@ func TestNativeDeclaredExtraDataAtSocket(t *testing.T) {
 				received <- request
 				return &protocol.WinbinddResponse{Result: protocol.WinbindResultOK}, nil
 			}}
-			service, err := NewServerWithListenerAndLimits("", handler, listener, netutil.Limits{})
+			service, err := NewServerWithListenerAndLimits("", handler, listener, netutil.Limits{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -269,7 +269,7 @@ func TestServerStopDrainsContextHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := &blockingContextHandler{entered: make(chan struct{}), finished: make(chan struct{})}
-	service, err := NewServerWithListenerAndLimits("", handler, listener, netutil.Limits{ShutdownTimeout: time.Second})
+	service, err := NewServerWithListenerAndLimits("", handler, listener, netutil.Limits{ShutdownTimeout: time.Second}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestServerStopDrainsContextHandler(t *testing.T) {
 }
 
 func TestServerExpiresPartialClient(t *testing.T) {
-	service, err := NewServerWithLimits("", &mockHandler{}, netutil.Limits{IOTimeout: 20 * time.Millisecond})
+	service, err := NewServerWithLimits("", &mockHandler{}, netutil.Limits{IOTimeout: 20 * time.Millisecond}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestServerExpiresPartialClient(t *testing.T) {
 }
 
 func TestServerUnreadResponseExpires(t *testing.T) {
-	service, err := NewServerWithLimits("", &mockHandler{}, netutil.Limits{IOTimeout: 20 * time.Millisecond})
+	service, err := NewServerWithLimits("", &mockHandler{}, netutil.Limits{IOTimeout: 20 * time.Millisecond}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestServerConcurrentStopAndRejectedAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewServerWithListenerAndLimits("", &mockHandler{}, listener, netutil.Limits{MaxBytes: 1, ShutdownTimeout: time.Second})
+	service, err := NewServerWithListenerAndLimits("", &mockHandler{}, listener, netutil.Limits{MaxBytes: 1, ShutdownTimeout: time.Second}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

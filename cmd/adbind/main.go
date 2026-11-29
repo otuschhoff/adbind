@@ -501,9 +501,10 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		}()
 	}
 	var infrastructure *domain.Infrastructure
+	var requestCounters stats.RequestCounters
 	manager := reconfigure.New(func(ctx context.Context, next *config.Config) (reconfigure.Candidate, error) {
 		return runtimeFactory(ldapConfig, bootstrapOptions, infrastructure, hostOwner, opts.logCallDuration, opts.logCallStats, time.Duration(opts.logCallStatsIntvl)*time.Second)(ctx, next)
-	})
+	}, reconfigure.WithRequestCounters(&requestCounters))
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -521,17 +522,17 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		}
 	}()
 
-	return opts.runLegacyWinbind(runCtx, cfg, logger, hostOwner, manager, listener, usingSystemd, &ldapConfig)
+	return opts.runLegacyWinbind(runCtx, cfg, logger, hostOwner, manager, listener, usingSystemd, &ldapConfig, &requestCounters)
 }
 
-func (opts *linuxCommandOptions) runLegacyWinbind(runCtx context.Context, cfg *config.Config, logger *logging.Logger, hostOwner *hostconfig.Manager, manager *reconfigure.Manager, listener net.Listener, usingSystemd bool, ldapConfig *ldapclient.Config) error {
-	deferredHandler := server.NewDeferredHandler()
+func (opts *linuxCommandOptions) runLegacyWinbind(runCtx context.Context, cfg *config.Config, logger *logging.Logger, hostOwner *hostconfig.Manager, manager *reconfigure.Manager, listener net.Listener, usingSystemd bool, ldapConfig *ldapclient.Config, requests *stats.RequestCounters) error {
+	deferredHandler := server.NewDeferredHandler(requests)
 	var srv *server.Server
 	var err error
 	if usingSystemd {
-		srv, err = server.NewServerWithListenerAndLimits(cfg.SocketPath, deferredHandler, listener, cfg.ServiceLimits)
+		srv, err = server.NewServerWithListenerAndLimits(cfg.SocketPath, deferredHandler, listener, cfg.ServiceLimits, requests)
 	} else {
-		srv, err = server.NewServerWithLimits(cfg.SocketPath, deferredHandler, cfg.ServiceLimits)
+		srv, err = server.NewServerWithLimits(cfg.SocketPath, deferredHandler, cfg.ServiceLimits, requests)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to create server: %w", err)
@@ -572,7 +573,7 @@ func (opts *linuxCommandOptions) runLegacyWinbind(runCtx context.Context, cfg *c
 	}, runtimeTopology)
 	deferredHandler.SetHandler(manager)
 	if opts.observeAddr != "" {
-		stop, statsStartObserverErr := startLegacyObserver(runCtx, opts.observeAddr, manager, srv)
+		stop, statsStartObserverErr := startLegacyObserver(runCtx, opts.observeAddr, manager, srv, requests)
 		if statsStartObserverErr != nil {
 			return statsStartObserverErr
 		}
@@ -593,8 +594,8 @@ func (opts *linuxCommandOptions) logLegacyCacheDebugging(logger *logging.Logger)
 	}
 }
 
-func startLegacyObserver(runCtx context.Context, observeAddr string, manager *reconfigure.Manager, srv *server.Server) (func() error, error) {
-	stop, err := stats.StartObserver(runCtx, observeAddr, func() stats.Observation {
+func startLegacyObserver(runCtx context.Context, observeAddr string, manager *reconfigure.Manager, srv *server.Server, requests *stats.RequestCounters) (func() error, error) {
+	stop, err := stats.StartObserver(runCtx, observeAddr, requests, func() stats.Observation {
 		status := manager.Status()
 		admission := srv.Admission()
 		live := runCtx.Err() == nil && !status.Closed && !admission.Stopped

@@ -56,7 +56,9 @@ func databaseFixture(t *testing.T) (*Responder, *identityquery.Service, *error) 
 		t.Fatal(err)
 	}
 	t.Cleanup(service.Retire)
-	r, err := NewWithOptions("debian12-amd64", querytest.Borrow(service), netutil.Limits{}, Options{true, true, true, true, true})
+	r, err := NewWithOptions("debian12-amd64", querytest.Borrow(service), netutil.Limits{}, Options{
+		Enumeration: true, Netgroups: true, Services: true, Hosts: true, Networks: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

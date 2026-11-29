@@ -2,6 +2,7 @@ package stats
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -12,7 +13,9 @@ import (
 
 func TestObserverLifecycleAndIsolation(t *testing.T) {
 	status := Observation{Live: true}
-	handler := ObserverHandler(func() Observation { return status })
+	var counters RequestCounters
+	counters.ObserveRequest("dns", time.Millisecond, context.Canceled, false)
+	handler := ObserverHandler(&counters, func() Observation { return status })
 	for _, test := range []struct {
 		path string
 		code int
@@ -21,6 +24,15 @@ func TestObserverLifecycleAndIsolation(t *testing.T) {
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, test.path, nil))
 		if recorder.Code != test.code {
 			t.Fatalf("%s status %d", test.path, recorder.Code)
+		}
+		if test.path == "/metrics" {
+			var got Observation
+			if err := json.Unmarshal(recorder.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Requests) != 7 || got.Requests[1].Service != "dns" || got.Requests[1].Count != 1 || got.Requests[1].Canceled != 1 {
+				t.Fatalf("unexpected request metrics: %+v", got.Requests)
+			}
 		}
 	}
 	status.Ready = true
@@ -161,7 +173,7 @@ func TestDiagnosticListenerAdmissionAndDrain(t *testing.T) {
 func TestObserverOwnsLifecycle(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	stop, err := StartObserver(ctx, "127.0.0.1:0", func() Observation { return Observation{} })
+	stop, err := StartObserver(ctx, "127.0.0.1:0", nil, func() Observation { return Observation{} })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,9 +1,50 @@
 package dns
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
 )
+
+func TestSyncLocalResolvConfForResolverTracksItsOwnService(t *testing.T) {
+	t.Parallel()
+
+	start := func() *ResolverService {
+		t.Helper()
+		s, err := StartResolverServiceWithHandler(
+			"127.0.0.1:0",
+			netutil.Limits{},
+			func(context.Context, []byte) ([]byte, error) { return nil, nil },
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := s.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return s
+	}
+
+	first, second := start(), start()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	const domain = "example.invalid"
+	if err := first.SyncLocalResolvConfForResolver(domain); err == nil || err.Error() != "dns resolver service is not running" {
+		t.Fatalf("closed service: %v", err)
+	}
+	if err := second.SyncLocalResolvConfForResolver(domain); err == nil ||
+		err.Error() != "unowned resolver writes disabled; configure host_integration.resolver" {
+		t.Fatalf("running service still must reject writes: %v", err)
+	}
+	if err := second.SyncLocalResolvConfForResolver(""); err == nil || err.Error() != "primary domain is required" {
+		t.Fatalf("empty primary domain: %v", err)
+	}
+}
 
 func TestPrependProxyNameserver(t *testing.T) {
 	result := prependProxyNameserver([]string{"8.8.8.8", "127.0.0.1", "1.1.1.1"})

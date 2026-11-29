@@ -20,24 +20,26 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // Server represents a Unix domain socket server that accepts winbindd protocol connections.
 type Server struct {
-	socketPath  string
-	listener    net.Listener
-	handler     RequestHandler
-	createdSock bool
-	createdDir  bool
-	debugSetup  bool
-	debugReq    bool
-	recordDir   string
-	work        *netutil.Work
-	stopOnce    sync.Once
-	stopErr     error
-	setupMu     sync.Mutex
-	ops         *socketOperations
-	restoreDir  string
+	socketPath      string
+	listener        net.Listener
+	handler         RequestHandler
+	createdSock     bool
+	createdDir      bool
+	debugSetup      bool
+	debugReq        bool
+	recordDir       string
+	work            *netutil.Work
+	requestCounters *stats.RequestCounters
+	stopOnce        sync.Once
+	stopErr         error
+	setupMu         sync.Mutex
+	ops             *socketOperations
+	restoreDir      string
 }
 
 // Admission returns the server's current request admission counters.
@@ -47,32 +49,34 @@ func (s *Server) Admission() netutil.AdmissionSnapshot { return s.work.Admission
 // The socketPath specifies where the Unix socket will be created.
 // The handler processes all incoming winbindd requests.
 func NewServer(socketPath string, handler RequestHandler) (*Server, error) {
-	return NewServerWithLimits(socketPath, handler, netutil.Limits{})
+	return NewServerWithLimits(socketPath, handler, netutil.Limits{}, nil)
 }
 
 // NewServerWithLimits creates an unbound Unix server with explicit admission limits.
-func NewServerWithLimits(socketPath string, handler RequestHandler, limits netutil.Limits) (*Server, error) {
+func NewServerWithLimits(socketPath string, handler RequestHandler, limits netutil.Limits, counters *stats.RequestCounters) (*Server, error) {
 	return &Server{
-		socketPath: socketPath,
-		handler:    handler,
-		work:       netutil.NewWork(limits),
-		ops:        defaultSocketOperations(),
+		socketPath:      socketPath,
+		handler:         handler,
+		work:            netutil.NewWork(limits),
+		requestCounters: counters,
+		ops:             defaultSocketOperations(),
 	}, nil
 }
 
 // NewServerWithListener creates a server using a pre-bound listener (e.g., systemd socket activation).
 func NewServerWithListener(socketPath string, handler RequestHandler, listener net.Listener) (*Server, error) {
-	return NewServerWithListenerAndLimits(socketPath, handler, listener, netutil.Limits{})
+	return NewServerWithListenerAndLimits(socketPath, handler, listener, netutil.Limits{}, nil)
 }
 
 // NewServerWithListenerAndLimits creates a Unix server from a pre-bound listener with explicit limits.
-func NewServerWithListenerAndLimits(socketPath string, handler RequestHandler, listener net.Listener, limits netutil.Limits) (*Server, error) {
+func NewServerWithListenerAndLimits(socketPath string, handler RequestHandler, listener net.Listener, limits netutil.Limits, counters *stats.RequestCounters) (*Server, error) {
 	return &Server{
-		socketPath: socketPath,
-		listener:   listener,
-		handler:    handler,
-		work:       netutil.NewWork(limits),
-		ops:        defaultSocketOperations(),
+		socketPath:      socketPath,
+		listener:        listener,
+		handler:         handler,
+		work:            netutil.NewWork(limits),
+		requestCounters: counters,
+		ops:             defaultSocketOperations(),
 	}, nil
 }
 
@@ -274,7 +278,7 @@ func (s *Server) dispatchWinbindRequest(
 
 	// Handle request
 	ctx, cancel := context.WithTimeout(parent, s.work.Limits.RequestTimeout)
-	resp, err := handleRequestContext(ctx, s.handler, req)
+	resp, err := handleRequestContext(ctx, s.handler, req, s.requestCounters)
 	cancel()
 	if err != nil {
 		logging.Infof("Error handling request: %v", err)
