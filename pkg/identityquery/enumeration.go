@@ -12,14 +12,17 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
-var enumerationAccounting struct {
+// EnumerationAccounting tracks live leases across query generations in one runtime.
+type EnumerationAccounting struct {
 	leases atomic.Int64
 	bytes  atomic.Int64
 }
 
-func accountEnumeration(leases, bytes int64) {
-	enumerationAccounting.leases.Add(leases)
-	enumerationAccounting.bytes.Add(bytes)
+func (a *EnumerationAccounting) account(leases, bytes int64) {
+	if a != nil {
+		a.leases.Add(leases)
+		a.bytes.Add(bytes)
+	}
 }
 
 // EnumerationStats reports the number of live enumeration leases and their
@@ -29,9 +32,12 @@ type EnumerationStats struct {
 	Bytes  int64 `json:"bytes"`
 }
 
-// EnumerationUsage reads the process-wide lease and byte counters independently.
-func EnumerationUsage() EnumerationStats {
-	return EnumerationStats{enumerationAccounting.leases.Load(), enumerationAccounting.bytes.Load()}
+// Usage reads the lease and byte counters independently.
+func (a *EnumerationAccounting) Usage() EnumerationStats {
+	if a == nil {
+		return EnumerationStats{}
+	}
+	return EnumerationStats{Leases: a.leases.Load(), Bytes: a.bytes.Load()}
 }
 
 // Enumeration limits bound snapshot records, accounted bytes, and lease lifetime.
@@ -66,6 +72,7 @@ type EnumerationEncoder struct {
 // generation borrow. Every page revalidates its owner and source checkpoint.
 type Enumeration struct {
 	mu            sync.Mutex
+	accounting    *EnumerationAccounting
 	owner         context.Context
 	records       []EnumerationRecord
 	offset, bytes int
@@ -120,13 +127,20 @@ func (s *Service) Enumerate(ctx context.Context, encoder EnumerationEncoder) (*E
 	if s.lifetime.Err() != nil {
 		return nil, failure(Busy, errors.New("enumeration generation retired during snapshot"))
 	}
-	e := &Enumeration{owner: s.lifetime, records: records, bytes: size, checks: checks, expires: time.Now().Add(EnumerationTTL)}
-	accountEnumeration(1, int64(size))
+	return s.newEnumeration(records, size, checks), nil
+}
+
+func (s *Service) newEnumeration(records []EnumerationRecord, size int, checks []func(context.Context) error) *Enumeration {
+	e := &Enumeration{
+		owner: s.lifetime, accounting: s.enumeration, records: records,
+		bytes: size, checks: checks, expires: time.Now().Add(EnumerationTTL),
+	}
+	e.accounting.account(1, int64(size))
 	e.mu.Lock()
 	e.timer = time.AfterFunc(EnumerationTTL, e.Close)
 	e.stop = context.AfterFunc(s.lifetime, e.Close)
 	e.mu.Unlock()
-	return e, nil
+	return e
 }
 
 func appendEnumerationRecord(records *[]EnumerationRecord, size *int, record EnumerationRecord) error {
@@ -208,7 +222,8 @@ func (e *Enumeration) close() {
 	if e.closed {
 		return
 	}
-	accountEnumeration(-1, -int64(e.bytes))
+	e.accounting.account(-1, -int64(e.bytes))
+	e.accounting = nil
 	e.closed = true
 	e.records, e.checks, e.owner = nil, nil, nil
 	e.bytes, e.offset = 0, 0

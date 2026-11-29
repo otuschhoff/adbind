@@ -51,6 +51,7 @@ func (qe *QueryExecutor) WithContext(ctx context.Context) *QueryExecutor {
 
 // QueryExecutor handles LDAP searches with pagination and result processing.
 type QueryExecutor struct {
+	metrics              *stats.Collector
 	searcher             Searcher
 	pageSize             int
 	baseDN               string
@@ -131,7 +132,12 @@ func NewQueryExecutorWithHomeDirBase(searcher Searcher, baseDN string, pageSize 
 	if provider, ok := searcher.(dcNameProvider); ok {
 		dcName = provider.DCName()
 	}
+	var metrics *stats.Collector
+	if provider, ok := searcher.(interface{ Metrics() *stats.Collector }); ok {
+		metrics = provider.Metrics()
+	}
 	return &QueryExecutor{
+		metrics:   metrics,
 		searcher:  searcher,
 		baseDN:    baseDN,
 		pageSize:  pageSize,
@@ -145,7 +151,7 @@ func (qe *QueryExecutor) dc() string {
 }
 
 func (qe *QueryExecutor) observe(queryType, method string, start time.Time, err error) {
-	stats.ObserveDCLDAPQuery(qe.dc(), queryType, method, time.Since(start), err)
+	qe.metrics.ObserveDCLDAPQuery(qe.dc(), queryType, method, time.Since(start), err)
 }
 
 // SearchWithPaging executes an LDAP search with pagination support.

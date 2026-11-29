@@ -375,13 +375,14 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 
 	statsStop := make(chan struct{})
 	defer close(statsStop)
-	go stats.StartPeriodicStatsLogger(statsStop)
+	metrics := new(stats.Collector)
+	go metrics.StartPeriodicStatsLogger(statsStop)
 	if opts.logDCStats {
-		go stats.StartPeriodicDCStatsLoggerWithInterval(time.Duration(opts.logDCStatsIntvl)*time.Second, statsStop)
+		go metrics.StartPeriodicDCStatsLoggerWithInterval(time.Duration(opts.logDCStatsIntvl)*time.Second, statsStop)
 	}
 
 	logLegacyStartup(cfg, logger)
-	return opts.runLegacyDomain(runCtx, cfg, logger, effectiveDNSFallback)
+	return opts.runLegacyDomain(runCtx, cfg, logger, effectiveDNSFallback, metrics)
 }
 
 func shutdownLegacyKerberos() {
@@ -443,12 +444,13 @@ func legacySystemdListener(socketPath string) (net.Listener, bool, error) {
 	return listener, usingSystemd, nil
 }
 
-func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *config.Config, logger *logging.Logger, effectiveDNSFallback string) error {
+func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *config.Config, logger *logging.Logger, effectiveDNSFallback string, metrics *stats.Collector) error {
 	listener, usingSystemd, err := legacySystemdListener(cfg.SocketPath)
 	if err != nil {
 		return err
 	}
 	ldapConfig := ldapclient.Config{
+		Metrics:                  metrics,
 		Server:                   cfg.LDAP.Server,
 		BindDN:                   cfg.LDAP.BindDN,
 		BindPassword:             cfg.LDAP.BindPassword,
@@ -474,6 +476,7 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		AllowAnonymousRootBind:   opts.anonymousRootBind,
 	}
 	bootstrapOptions := domain.BootstrapOptions{
+		Metrics:                metrics,
 		DebugLDAP:              opts.debugLDAP,
 		DebugKrb5:              opts.debugKrb5,
 		DebugKrb5Cache:         opts.debugKrb5Cache,
@@ -573,7 +576,7 @@ func (opts *linuxCommandOptions) runLegacyWinbind(runCtx context.Context, cfg *c
 	}, runtimeTopology)
 	deferredHandler.SetHandler(manager)
 	if opts.observeAddr != "" {
-		stop, statsStartObserverErr := startLegacyObserver(runCtx, opts.observeAddr, manager, srv, requests)
+		stop, statsStartObserverErr := startLegacyObserver(runCtx, opts.observeAddr, manager, srv, requests, ldapConfig.Metrics)
 		if statsStartObserverErr != nil {
 			return statsStartObserverErr
 		}
@@ -594,8 +597,8 @@ func (opts *linuxCommandOptions) logLegacyCacheDebugging(logger *logging.Logger)
 	}
 }
 
-func startLegacyObserver(runCtx context.Context, observeAddr string, manager *reconfigure.Manager, srv *server.Server, requests *stats.RequestCounters) (func() error, error) {
-	stop, err := stats.StartObserver(runCtx, observeAddr, requests, func() stats.Observation {
+func startLegacyObserver(runCtx context.Context, observeAddr string, manager *reconfigure.Manager, srv *server.Server, requests *stats.RequestCounters, metrics *stats.Collector) (func() error, error) {
+	stop, err := metrics.StartObserver(runCtx, observeAddr, requests, func() stats.Observation {
 		status := manager.Status()
 		admission := srv.Admission()
 		live := runCtx.Err() == nil && !status.Closed && !admission.Stopped

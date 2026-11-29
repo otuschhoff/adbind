@@ -16,7 +16,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
-	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 const (
@@ -94,7 +93,7 @@ func (d *Domain) samAccountNameByDN(ctx context.Context, dn string) string {
 		nil,
 	)
 
-	entry, err := searchMatchingDN(ctx, client, req, "distinguishedName")
+	entry, err := d.searchMatchingDN(ctx, client, req, "distinguishedName")
 	if err != nil {
 		logging.Debugf("[DOMAIN] LDAP DN name lookup failed: %v", err)
 		return ""
@@ -113,7 +112,7 @@ func (d *Domain) samAccountNameByDN(ctx context.Context, dn string) string {
 }
 
 func (d *Domain) cachedSAMAccountNameByDN(ctx context.Context, dn string) string {
-	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
+	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
 	if err != nil || !found {
 		return ""
 	}
@@ -147,7 +146,7 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	if parseErr != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
 		return 0, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
 	}
-	rec, found, loadErr := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
+	rec, found, loadErr := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
 	if loadErr != nil {
 		return 0, fmt.Errorf("cached DN mapping: %w", withIdentityStoreContextCause(ctx, loadErr))
 	}
@@ -169,7 +168,7 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 		dn, gldap.ScopeBaseObject, gldap.NeverDerefAliases, 0, 5, false,
 		"(objectClass=*)", []string{attribute, dnClassAttribute, dnVerifyGUIDAttribute}, nil,
 	)
-	entry, searchErr := searchMatchingDN(ctx, client, req, attribute)
+	entry, searchErr := d.searchMatchingDN(ctx, client, req, attribute)
 	if searchErr != nil {
 		return 0, searchErr
 	}
@@ -370,7 +369,7 @@ func (d *Domain) verifyDNIndexMappings(ctx context.Context, dn string) {
 }
 
 func (d *Domain) verifyCachedDNIndexMappings(ctx context.Context, dn string, indexed dnIndexHints) bool {
-	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
+	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
 	if err != nil || !found {
 		return false
 	}
@@ -409,7 +408,7 @@ func (d *Domain) verifyLDAPDNIndexMappings(ctx context.Context, dn string) {
 		nil,
 	)
 
-	entry, err := searchMatchingDN(ctx, client, req, "distinguishedName")
+	entry, err := d.searchMatchingDN(ctx, client, req, "distinguishedName")
 	if err != nil {
 		logging.Debugf("[DOMAIN] LDAP DN verification failed: %v", err)
 		return
@@ -427,14 +426,14 @@ func (d *Domain) verifyLDAPDNIndexMappings(ctx context.Context, dn string) {
 	d.updateVerifiedDNIndexHints(ctx, dn, fresh, empty)
 }
 
-func searchMatchingDN(
+func (d *Domain) searchMatchingDN(
 	ctx context.Context,
 	client *ldapclient.ADClient,
 	req *gldap.SearchRequest,
 	attribute string,
 ) (*gldap.Entry, error) {
 	// The general searcher caches entries before the caller can validate them.
-	stats.IncLDAP()
+	d.cfg.Metrics.IncLDAP()
 	sr, err := ldaputil.SearchContext(ctx, client.LDAPConn(), req)
 	if err != nil {
 		return nil, fmt.Errorf("DN mapping search: %w", withIdentityStoreContextCause(ctx, err))

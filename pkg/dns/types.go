@@ -6,6 +6,7 @@ import (
 	"time"
 
 	core "github.com/otuschhoff/adbind/ad/compat/dns"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // Cache provides access to cached DNS records (SRV records and negative entries).
@@ -66,6 +67,8 @@ type Resolver interface {
 
 // Config holds DNS resolver configuration.
 type Config struct {
+	Metrics *stats.Collector
+
 	// CacheLimits bounds this resolver's wire cache.
 	CacheLimits CacheLimits
 
@@ -87,6 +90,8 @@ type Config struct {
 
 // ResolverOptions configures a new DNS resolver instance.
 type ResolverOptions struct {
+	Metrics *stats.Collector
+
 	// CacheLimits bounds this resolver's wire cache.
 	CacheLimits CacheLimits
 

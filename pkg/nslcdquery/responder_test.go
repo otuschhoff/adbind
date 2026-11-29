@@ -182,7 +182,7 @@ func TestNSLCDCompleteEnumerationAndBounds(t *testing.T) {
 			binary.BigEndian.Uint32(reply[len(reply)-4:]) != 2 {
 			t.Fatal("complete enumeration failed", reply, err)
 		}
-		if usage := identityquery.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+		if usage := backend.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
 			t.Fatal("preflight retained a detached lease", usage)
 		}
 	}

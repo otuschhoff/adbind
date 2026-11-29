@@ -177,7 +177,7 @@ func TestUserDBStreamingAndAllMembershipSelectors(t *testing.T) {
 		}
 	}
 	requireError(t, r, request(t, "GetMemberships", "{"+serviceParameter+`,"userName":"bob@example.test","groupName":"primary@example.test"}`, false), protocol.UserDBInterface+".NoRecordFound")
-	if usage := identityquery.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+	if usage := backend.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
 		t.Fatal("preflight retained a source lease", usage)
 	}
 	backend.Users, backend.Groups = nil, nil
@@ -247,7 +247,7 @@ func TestUserDBPreflightFailuresAndFinalNegativeBorrowFence(t *testing.T) {
 				!bytes.Contains(reply, []byte(`"error":"io.systemd.UserDatabase.ServiceNotAvailable"`)) || bytes.Contains(reply, []byte("private backend diagnostic")) {
 				t.Fatal("failure became partial stream/absence or leaked diagnostics", string(reply), err)
 			}
-			if usage := identityquery.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+			if usage := backend.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
 				t.Fatal("failed preflight leaked source lease", usage)
 			}
 		})

@@ -157,24 +157,28 @@ func keyForDN(dn string) string {
 
 // LoadObjectRecordByDN loads a cached/persisted record by DN.
 // Returns (record, found, error).
-func LoadObjectRecordByDN(dn string) (ObjectRecord, bool, error) {
-	return LoadObjectRecordByDNFromStoreContext(context.Background(), persist.Global(), dn)
+func LoadObjectRecordByDN(dn string, metrics ...*stats.Collector) (ObjectRecord, bool, error) {
+	return LoadObjectRecordByDNFromStoreContext(context.Background(), persist.Global(), dn, metrics...)
 }
 
 // LoadObjectRecordByDNFromStoreContext keeps point reads on the scan owner's store.
-func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.Store, dn string) (ObjectRecord, bool, error) {
+func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.Store, dn string, collectors ...*stats.Collector) (ObjectRecord, bool, error) {
+	var metrics *stats.Collector
+	if len(collectors) != 0 {
+		metrics = collectors[0]
+	}
 	if contextErr := ctx.Err(); contextErr != nil {
 		return ObjectRecord{}, false, fmt.Errorf("load LDAP object: %w", contextErr)
 	}
 	if store == nil {
 		debugf("read miss dn=%q reason=no-store", dn)
-		stats.IncLDAPCacheMiss()
+		metrics.IncLDAPCacheMiss()
 		return ObjectRecord{}, false, nil
 	}
 	key := keyForDN(dn)
 	if key == "" {
 		debugf("read miss dn=%q reason=empty-dn", dn)
-		stats.IncLDAPCacheMiss()
+		metrics.IncLDAPCacheMiss()
 		return ObjectRecord{}, false, nil
 	}
 	var record ObjectRecord
@@ -188,7 +192,7 @@ func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.St
 	}
 	if !found {
 		debugf("read miss dn=%q", dn)
-		stats.IncLDAPCacheMiss()
+		metrics.IncLDAPCacheMiss()
 		return record, false, nil
 	}
 	if validationErr := validatePersistedRecord(record, key); validationErr != nil {
@@ -200,7 +204,7 @@ func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.St
 	}
 	pruneStaleAttributes(&record)
 	debugf("read hit dn=%q attrs=%d seenByDC=%d", record.DN, len(record.Attributes), len(record.SeenByDC))
-	stats.IncLDAPCacheHit()
+	metrics.IncLDAPCacheHit()
 	return record, true, nil
 }
 
@@ -659,19 +663,19 @@ func DeleteRecords(dns []string) (err error) {
 
 // FindDN returns a case-insensitive index hint rechecked against the cached
 // object. It returns an empty string on a miss or persistence error.
-func FindDN(domain, attribute, value string) string {
-	dn, _ := FindDNWithError(domain, attribute, value)
+func FindDN(domain, attribute, value string, metrics ...*stats.Collector) string {
+	dn, _ := FindDNWithError(domain, attribute, value, metrics...)
 	return dn
 }
 
 // FindDNWithError distinguishes an ordinary hint miss from failed persistence.
-func FindDNWithError(domain, attribute, value string) (string, error) {
-	result, err := findDN(domain, attribute, value)
+func FindDNWithError(domain, attribute, value string, metrics ...*stats.Collector) (string, error) {
+	result, err := findDN(domain, attribute, value, metrics...)
 	persist.ReportFailure(persist.LDAPIndex, persist.Read, err)
 	return result, err
 }
 
-func findDN(domain, attribute, value string) (string, error) {
+func findDN(domain, attribute, value string, metrics ...*stats.Collector) (string, error) {
 	store := persist.Global()
 	if store == nil {
 		return "", nil
@@ -684,7 +688,7 @@ func findDN(domain, attribute, value string) (string, error) {
 	if !found {
 		return "", nil
 	}
-	record, found, err := LoadObjectRecordByDN(dn)
+	record, found, err := LoadObjectRecordByDN(dn, metrics...)
 	if err != nil {
 		return "", err
 	}

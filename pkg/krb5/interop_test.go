@@ -325,7 +325,8 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 
 func checkMITKeytabBaseline(ctx context.Context, t *testing.T, domain, host, path, principal string) {
 	t.Helper()
-	executable, lookupErr := exec.LookPath("kinit")
+	const executable = "/usr/bin/kinit"
+	_, lookupErr := os.Stat(executable)
 	if lookupErr != nil {
 		t.Log("MIT baseline: kinit unavailable; qualification pending")
 		return
@@ -348,10 +349,12 @@ func checkMITKeytabBaseline(ctx context.Context, t *testing.T, domain, host, pat
 	if err := root.WriteFile("krb5.conf", []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(ctx, executable, "-k", "-t", path, principal)
+	// Force file-backed keytab lookup, and keep the principal out of option parsing.
+	command := exec.CommandContext(ctx, executable, "-k", "--", principal)
 	command.Env = append(os.Environ(),
 		"KRB5_CONFIG="+filepath.Join(private, "krb5.conf"),
 		"KRB5CCNAME=FILE:"+filepath.Join(private, "ccache"),
+		"KRB5_KTNAME=FILE:"+path,
 		"KRB5_TRACE=/dev/null",
 	)
 	if err := command.Run(); err != nil {

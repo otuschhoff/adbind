@@ -22,7 +22,7 @@ func userEncoder() identityquery.EnumerationEncoder {
 
 func TestEnumerationIndependentResetPageEndAndEOF(t *testing.T) {
 	service, backend := querytest.New(t)
-	before := identityquery.EnumerationUsage()
+	before := service.EnumerationUsage()
 	first, second := new(identityquery.EnumerationSession), new(identityquery.EnumerationSession)
 	defer first.Close()
 	defer second.Close()
@@ -59,7 +59,7 @@ func TestEnumerationIndependentResetPageEndAndEOF(t *testing.T) {
 	}
 	first.Close()
 	second.Close()
-	if got := identityquery.EnumerationUsage(); got != before {
+	if got := service.EnumerationUsage(); got != before {
 		t.Fatal("leases leaked", got, before)
 	}
 	backend.Users = nil
@@ -164,6 +164,41 @@ func TestEnumerationExpiryAndRetirementReleaseWithoutClientIO(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestEnumerationAccountingSharesGenerationsAndIsolatesRuntimes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var runtime identityquery.EnumerationAccounting
+		first, _ := querytest.NewWithEnumeration(t, &runtime)
+		second, _ := querytest.NewWithEnumeration(t, &runtime)
+		independent, _ := querytest.New(t)
+		firstLease, err := first.Enumerate(t.Context(), userEncoder())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer firstLease.Close()
+		secondLease, err := second.Enumerate(t.Context(), userEncoder())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer secondLease.Close()
+		want := identityquery.EnumerationStats{Leases: 2, Bytes: int64(firstLease.AccountedBytes() + secondLease.AccountedBytes())}
+		if got := runtime.Usage(); got != want || independent.EnumerationUsage() != (identityquery.EnumerationStats{}) {
+			t.Fatalf("shared usage = %+v, independent = %+v, want %+v and zero", got, independent.EnumerationUsage(), want)
+		}
+		first.Retire()
+		synctest.Wait()
+		want = identityquery.EnumerationStats{Leases: 1, Bytes: int64(secondLease.AccountedBytes())}
+		if got := second.EnumerationUsage(); got != want {
+			t.Fatalf("usage after retirement = %+v, want %+v", got, want)
+		}
+		secondLease.Close()
+		secondLease.Close()
+		if got := runtime.Usage(); got != (identityquery.EnumerationStats{}) {
+			t.Fatalf("usage after close = %+v, want zero", got)
+		}
+	})
 }
 
 func TestEnumerationNeverResumesInvalidatedCursor(t *testing.T) {

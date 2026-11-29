@@ -350,6 +350,9 @@ func archiveGraphModules(graph []byte) ([]string, error) {
 				return nil, fmt.Errorf("invalid prerequisite graph module %q", node)
 			}
 			if name != appModule && name != sdkModule && name != "go" && name != "toolchain" {
+				if strings.HasPrefix(name, "-") || !strings.HasPrefix(version, "v") {
+					return nil, fmt.Errorf("invalid prerequisite graph module operand %q", node)
+				}
 				modules[node] = true
 			}
 		}

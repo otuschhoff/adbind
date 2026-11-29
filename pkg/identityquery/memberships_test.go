@@ -39,7 +39,7 @@ func TestMembershipPairsMatchNativeGroupRecordsNotPrimaryGIDs(t *testing.T) {
 	if pairs, err := service.Memberships(t.Context(), "", ""); pairs != nil || identityquery.CodeOf(err) != identityquery.Unavailable {
 		t.Fatal("provider failure became complete empty membership", pairs, err)
 	}
-	if usage := identityquery.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+	if usage := service.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
 		t.Fatal("membership snapshot leaked", usage)
 	}
 }

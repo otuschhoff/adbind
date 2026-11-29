@@ -824,15 +824,23 @@ func ifpStockCommand(t *testing.T, client ifpClientReceipt, uid uint32, args ...
 	t.Helper()
 	var cmd *exec.Cmd
 	if client.Module != "" {
+		const amd64 = "/restored/usr/lib/x86_64-linux-gnu/libsss_simpleifp.so.0.1.1"
+		const i386 = "/restored/usr/lib/i386-linux-gnu/libsss_simpleifp.so.0.1.1"
+		if (client.ELFClass != 2 || client.Module != amd64) && (client.ELFClass != 1 || client.Module != i386) {
+			t.Fatalf("unexpected stock SIFP module for %s", client.Profile)
+		}
 		cmd = exec.CommandContext(t.Context(), "/clients/sifp-client", append([]string{client.Module}, args...)...)
 	} else {
-		tool := ""
-		for _, path := range client.NativeTools {
-			if strings.HasSuffix(path, "/gdbus") {
-				tool = path
-			}
+		var tool string
+		switch client.Profile {
+		case "ubuntu2404-amd64", "debian13-amd64", "leap16-amd64":
+			tool = "/restored/usr/bin/gdbus"
+		case "rocky9-amd64":
+			tool = "/usr/bin/gdbus"
+		case "fedora44-amd64":
+			tool = "/usr/sbin/gdbus"
 		}
-		if tool == "" {
+		if tool == "" || !slices.Contains(client.NativeTools, tool) {
 			t.Fatal("missing original public library or stock GDBus")
 		}
 		cmd = exec.CommandContext(t.Context(), tool, args...)

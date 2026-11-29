@@ -97,7 +97,6 @@ func TestAutomountFailuresCannotBecomeAbsence(t *testing.T) {
 }
 
 func TestAutomountIndexedDetachedLeaseOwnership(t *testing.T) {
-	before := EnumerationUsage()
 	scope := automountScope()
 	checks := 0
 	stale := false
@@ -111,6 +110,7 @@ func TestAutomountIndexedDetachedLeaseOwnership(t *testing.T) {
 		}, nil
 	}
 	s := databaseService(t, scope)
+	before := s.EnumerationUsage()
 	encode := func(entry automountmap.Entry) ([]byte, error) { return []byte(entry.Key), nil }
 	e, err := s.EnumerateAutomount(t.Context(), "auto.Home", encode)
 	if err != nil {
@@ -137,7 +137,7 @@ func TestAutomountIndexedDetachedLeaseOwnership(t *testing.T) {
 		t.Fatal("stale inventory served", err)
 	}
 	e.Close()
-	if got := EnumerationUsage(); got != before {
+	if got := s.EnumerationUsage(); got != before {
 		t.Fatal("lease counters leaked", before, got)
 	}
 }

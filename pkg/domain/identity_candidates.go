@@ -265,7 +265,7 @@ func (d *Domain) indexedIdentityEntries(class, attribute, value string) ([]*ldap
 	var entries []*ldap.Entry
 	key := identityKey{class, attribute, identityValue(attribute, value)}
 	for _, dn := range s.keys[key] {
-		record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, s.store, dn)
+		record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, s.store, dn, d.cfg.Metrics)
 		if err != nil {
 			return nil, true, withIdentityStoreContextCause(ctx, err)
 		}

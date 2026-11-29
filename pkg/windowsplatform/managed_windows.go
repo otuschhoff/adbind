@@ -3,6 +3,7 @@ package windowsplatform
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -106,64 +107,33 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
 		return errors.Join(errors.New("managed objects require protected DACLs"), err)
 	}
+	return validateManagedDACL(actual, want)
+}
+
+func validateManagedDACL(actual, want *windows.SECURITY_DESCRIPTOR) error {
 	acl, _, err := actual.DACL()
 	if err != nil {
 		return fmt.Errorf("read managed object DACL: %w", err)
 	}
-	expected, _, err := want.DACL()
+	expectedACL, _, err := want.DACL()
 	if err != nil {
 		return fmt.Errorf("read expected managed object DACL: %w", err)
 	}
-	return compareManagedGrants(acl, expected)
-}
-
-func compareManagedGrants(acl, expected *windows.ACL) error {
-	if acl == nil || expected == nil || acl.AceCount != expected.AceCount {
+	if acl == nil || expectedACL == nil || acl.AceCount != expectedACL.AceCount {
 		return errors.New("managed DACL must contain exactly the expected explicit grants")
 	}
-	seen := make(map[string]bool, int(expected.AceCount))
-	for i := uint32(0); i < uint32(expected.AceCount); i++ {
-		var ace *windows.ACCESS_ALLOWED_ACE
-		if err := windows.GetAce(acl, i, &ace); err != nil {
-			return fmt.Errorf("read managed object ACE: %w", err)
-		}
-		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
-			return errors.New("managed DACL contains an unexpected ACE")
-		}
-		identity := allowedACESID(ace)
-		if !identity.IsValid() || seen[identity.String()] {
-			return errors.New("managed DACL contains an invalid or duplicate identity")
-		}
-		seen[identity.String()] = true
-		if err := matchManagedGrant(expected, ace, identity); err != nil {
-			return err
-		}
+	grants, err := ExplicitAllowGrants(acl)
+	if err != nil {
+		return fmt.Errorf("read managed object grants: %w", err)
 	}
-	return nil
-}
-
-func matchManagedGrant(expected *windows.ACL, ace *windows.ACCESS_ALLOWED_ACE, identity *windows.SID) error {
-	matched := false
-	for j := uint32(0); j < uint32(expected.AceCount); j++ {
-		var other *windows.ACCESS_ALLOWED_ACE
-		if err := windows.GetAce(expected, j, &other); err != nil {
-			return fmt.Errorf("read expected managed object ACE: %w", err)
-		}
-		if other == nil {
-			return errors.New("expected managed object ACE is unavailable")
-		}
-		otherSID := allowedACESID(other)
-		matched = matched || identity.Equals(otherSID) && ace.Mask == other.Mask && ace.Header.AceFlags == other.Header.AceFlags
+	expected, err := ExplicitAllowGrants(expectedACL)
+	if err != nil {
+		return fmt.Errorf("read expected managed object grants: %w", err)
 	}
-	if !matched {
+	if !maps.Equal(grants, expected) {
 		return errors.New("managed access differs from the least-privilege policy")
 	}
 	return nil
-}
-
-// An ACCESS_ALLOWED_ACE stores its variable-length SID inline at SidStart.
-func allowedACESID(ace *windows.ACCESS_ALLOWED_ACE) *windows.SID {
-	return (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 }
 
 // OpenManagedDirectory never repairs existing ACLs. created contains only

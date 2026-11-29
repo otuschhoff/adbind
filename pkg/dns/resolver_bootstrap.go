@@ -37,6 +37,7 @@ func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *Cachin
 
 	// Create config for resolver
 	cfg := &Config{
+		Metrics:        opts.Metrics,
 		CacheLimits:    opts.CacheLimits,
 		NegativeTTL:    opts.NegativeTTL,
 		FallbackWaitMs: int(opts.FallbackWait.Milliseconds()),

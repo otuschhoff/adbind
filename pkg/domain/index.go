@@ -11,6 +11,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 const (
@@ -33,6 +34,7 @@ const (
 )
 
 type index struct {
+	metrics   *stats.Collector
 	dnsDomain string
 	store     *persist.Store
 	cacheAt   time.Time
@@ -198,8 +200,8 @@ func (i *index) GetGroupDNBySID(sid string) string {
 func (i *index) GetGroupGIDBySAM(sam string) uint32 {
 	i.expireHints()
 	if i.store != nil {
-		dn := ldapcache.FindDN(i.dnsDomain, "samaccountname", sam)
-		record, found, _ := ldapcache.LoadObjectRecordByDN(dn)
+		dn := ldapcache.FindDN(i.dnsDomain, "samaccountname", sam, i.metrics)
+		record, found, _ := ldapcache.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
 			return recordPOSIXIDHint(record, "gidNumber")
 		}
@@ -258,8 +260,8 @@ func (i *index) GetGroupDNByGID(gid uint32) string {
 func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 	i.expireHints()
 	if i.store != nil {
-		dn := ldapcache.FindDN(i.dnsDomain, "gidnumber", strconv.FormatUint(uint64(gid), 10))
-		record, found, _ := ldapcache.LoadObjectRecordByDN(dn)
+		dn := ldapcache.FindDN(i.dnsDomain, "gidnumber", strconv.FormatUint(uint64(gid), 10), i.metrics)
+		record, found, _ := ldapcache.LoadObjectRecordByDN(dn, i.metrics)
 		if !found || !containsFold(record.Attributes["objectclass"], "group") {
 			return groupGIDSummary{}, false
 		}
@@ -552,7 +554,7 @@ func (i *index) GetSAMByDN(dn string) string {
 func (i *index) GetUIDByDN(dn string) uint32 {
 	i.expireHints()
 	if i.store != nil {
-		record, found, _ := ldapcache.LoadObjectRecordByDN(dn)
+		record, found, _ := ldapcache.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
 			return recordPOSIXIDHint(record, "uidNumber")
 		}
@@ -576,7 +578,7 @@ func (i *index) GetUIDByDN(dn string) uint32 {
 func (i *index) GetGIDByDN(dn string) uint32 {
 	i.expireHints()
 	if i.store != nil {
-		record, found, _ := ldapcache.LoadObjectRecordByDN(dn)
+		record, found, _ := ldapcache.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
 			return recordPOSIXIDHint(record, "gidNumber")
 		}
@@ -621,7 +623,7 @@ func (i *index) GetUserGroupsBySAM(sam string) []uint32 {
 func (i *index) samByDNContext(ctx context.Context, dn string) string {
 	i.expireHints()
 	if i.store != nil {
-		record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
+		record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, i.metrics)
 		if err == nil && found {
 			return strings.ToLower(firstNonEmpty(record.Attributes["samaccountname"]))
 		}
@@ -666,8 +668,8 @@ func (i *index) freshSAMs(ctx context.Context, groups, eligible bool) ([]string,
 }
 
 func (i *index) freshDN(attribute, value, class string) string {
-	dn := ldapcache.FindDN(i.dnsDomain, attribute, value)
-	record, found, _ := ldapcache.LoadObjectRecordByDN(dn)
+	dn := ldapcache.FindDN(i.dnsDomain, attribute, value, i.metrics)
+	record, found, _ := ldapcache.LoadObjectRecordByDN(dn, i.metrics)
 	if found && containsFold(record.Attributes["objectclass"], class) {
 		return dn
 	}

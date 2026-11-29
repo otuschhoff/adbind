@@ -24,7 +24,6 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/config"
-	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -90,7 +89,7 @@ func newCapacityRuntimeWithPayload(t testing.TB, kinds []string, records, paddin
 			if err != nil {
 				return result, err
 			}
-			service, backend := querytest.New(t)
+			service, backend := querytest.NewWithEnumeration(t, &engine.enumeration)
 			generation := f.generation.Add(1)
 			backend.Calls = &f.calls
 			backend.Users = nil
@@ -748,7 +747,7 @@ func TestLinuxQueryCapacityScenarios(t *testing.T) {
 				usage := f.engine.observation().Admission
 				return usage.Connections == 0 && usage.Workers == 0 && usage.ReservedBytes == 0
 			}, "recovered capacity source drain")
-			if usage := identityquery.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+			if usage := f.engine.Snapshot().Enumeration; usage.Leases != 0 || usage.Bytes != 0 {
 				t.Fatal("capacity scenarios leaked snapshots", usage)
 			}
 		})
@@ -982,7 +981,7 @@ func TestLinuxQueryCapacityRepeatedMixedWork(t *testing.T) {
 		return usage.Connections == 0 && usage.Workers == 0 && usage.ReservedBytes == 0 &&
 			after.FDs <= before.FDs && after.Goroutines <= before.Goroutines
 	}, "mixed workload admission, descriptors and goroutines returning to baseline")
-	if usage := identityquery.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+	if usage := f.engine.Snapshot().Enumeration; usage.Leases != 0 || usage.Bytes != 0 {
 		t.Fatal("mixed workload leaked enumeration snapshots", usage)
 	}
 }
@@ -1038,7 +1037,7 @@ func TestLinuxQueryCapacitySlowReaderIsolation(t *testing.T) {
 				return usage.Connections == 0 && usage.Workers == 0 && usage.ReservedBytes == 0 &&
 					f.engine.manager.Status().Retired == 0
 			}, "slow-reader output and retired-generation drain")
-			if usage := identityquery.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+			if usage := f.engine.Snapshot().Enumeration; usage.Leases != 0 || usage.Bytes != 0 {
 				t.Fatal("slow reader leaked enumeration ownership", usage)
 			}
 		})

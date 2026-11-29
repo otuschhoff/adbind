@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 	"github.com/otuschhoff/gokrb5/v8/messages"
@@ -57,7 +56,7 @@ func (a *GSSAPIAuthenticator) AuthenticateToServer(_ any, cfg Config, serverHost
 	svc := a.serviceForAuth()
 	asStart := time.Now()
 	lease, fromCache, err := svc.AcquireClient(svc.requestContext(), cfg, kdcAddr, true)
-	stats.ObserveDCKRBAS(serverHost, kdcAddr, time.Since(asStart), err)
+	cfg.Metrics.ObserveDCKRBAS(serverHost, kdcAddr, time.Since(asStart), err)
 	if err != nil {
 		return fmt.Errorf("failed to initialize kerberos client: %w", err)
 	}
@@ -98,7 +97,7 @@ func (a *GSSAPIAuthenticator) prefetchServiceTicket(svc *Service, lease *ClientL
 		tgsStart := time.Now()
 		_, key, _, err := svc.serviceTicket(svc.requestContext(), lease, spn)
 		clear(key.KeyValue)
-		stats.ObserveDCKRBTGS(serverHost, ticketSPN, time.Since(tgsStart), err)
+		svc.metrics().ObserveDCKRBTGS(serverHost, ticketSPN, time.Since(tgsStart), err)
 		if err != nil {
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
 				logging.Infof("[GSSAPI] GetServiceTicket error for %s: %v", ticketSPN, err)

@@ -66,7 +66,7 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 	if err != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
 		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
 	}
-	record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn)
+	record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
 	if err != nil {
 		return "", fmt.Errorf("member record: %w", withIdentityStoreContextCause(ctx, err))
 	}

@@ -27,6 +27,9 @@ func TestNativeAdapterDNSFiltersAndDeduplicates(t *testing.T) {
 	adapter := &windows.IpAdapterAddresses{OperStatus: windows.IfOperStatusUp}
 	tail := &windows.IpAdapterDnsServerAdapter{}
 	adapter.FirstDnsServerAddress = tail
+	tail.Next = adapterDNSFixture(t, [4]byte{192, 0, 2, 99})
+	tail = tail.Next
+	tail.Address.SockaddrLength = -1
 	for _, ip := range ips {
 		tail.Next = adapterDNSFixture(t, ip)
 		tail = tail.Next

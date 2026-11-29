@@ -5,6 +5,7 @@ import (
 	"time"
 
 	credential "github.com/otuschhoff/adbind/ad/compat/credential"
+	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -82,6 +83,8 @@ type TicketCache interface {
 
 // Config holds Kerberos authentication configuration.
 type Config struct {
+	Metrics *stats.Collector
+
 	// Keytab path for authentication
 	Keytab string
 

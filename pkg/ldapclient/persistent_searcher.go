@@ -15,6 +15,7 @@ import (
 )
 
 type persistentSearcher struct {
+	metrics       *stats.Collector
 	conn          *ldap.Conn
 	dc            string
 	debugLDAP     bool
@@ -29,8 +30,11 @@ func (s *persistentSearcher) DCName() string {
 	return s.dc
 }
 
-func newPersistentSearcher(conn *ldap.Conn, serverHost string, debugLDAP bool) *persistentSearcher {
+func (s *persistentSearcher) Metrics() *stats.Collector { return s.metrics }
+
+func newPersistentSearcher(conn *ldap.Conn, serverHost string, debugLDAP bool, metrics *stats.Collector) *persistentSearcher {
 	return &persistentSearcher{
+		metrics:   metrics,
 		conn:      conn,
 		dc:        strings.ToLower(strings.TrimSpace(serverHost)),
 		debugLDAP: debugLDAP,
@@ -59,7 +63,7 @@ func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *l
 		request.Attributes = append(request.Attributes, "objectClass", "objectGUID")
 	}
 	searchRequest = &request
-	stats.IncLDAP()
+	s.metrics.IncLDAP()
 	logLDAPSearchRequest(s.debugLDAP, s.dc, searchRequest)
 	sr, err := ldaputil.SearchContext(ctx, s.conn, searchRequest)
 	if err != nil {

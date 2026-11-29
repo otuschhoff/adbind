@@ -119,7 +119,8 @@ func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*trustedDomainSes
 	}
 	baseDN := domaininfo.DomainToBaseDN(domain)
 	client, err := NewADClientContext(ctx, Config{
-		Server: "ldap://" + net.JoinHostPort(dc.FQDN, "389"), BaseDN: baseDN,
+		Metrics: c.metrics,
+		Server:  "ldap://" + net.JoinHostPort(dc.FQDN, "389"), BaseDN: baseDN,
 		DNSDomain: domain, Domain: c.domain, UseTLS: true, Trust: c.trust, Dialer: c.dialer,
 		Protection: policy.Protection, TLSCAFile: policy.CAFile, TLSRevocation: policy.Revocation,
 		KerberosKeytab: c.kerberosKeytab, KerberosPrincipal: c.kerberosPrincipal,
@@ -128,7 +129,7 @@ func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*trustedDomainSes
 	if err != nil {
 		return nil, err
 	}
-	searcher := newPersistentSearcher(client.conn, client.serverHost, c.debugLDAP)
+	searcher := newPersistentSearcher(client.conn, client.serverHost, c.debugLDAP, c.metrics)
 	searcher.ctx = ctx
 	return &trustedDomainSession{searcher: searcher, baseDN: baseDN}, nil
 }

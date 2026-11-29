@@ -765,14 +765,20 @@ func TestStockUserDBClientContainer(t *testing.T) {
 		} else {
 			rootCalls.Add(1)
 		}
-		if binary == tuple.UserDBCTL.Path {
+		var executable string
+		switch binary {
+		case "/usr/bin/userdbctl":
 			userdbCalls.Add(1)
-		} else {
+			executable = "/original/usr/bin/userdbctl"
+		case "/usr/bin/varlinkctl":
 			varlinkCalls.Add(1)
+			executable = "/original/usr/bin/varlinkctl"
+		default:
+			t.Fatalf("unexpected stock client executable %q", binary)
 		}
 		child, stop := context.WithTimeout(t.Context(), 8*time.Second)
 		defer stop()
-		cmd := exec.CommandContext(child, "/original"+binary, args...)
+		cmd := exec.CommandContext(child, executable, args...)
 		cmd.Env = append(os.Environ(), "SYSTEMD_ONLY_USERDB="+userdbNativeService, "SYSTEMD_BYPASS_USERDB=io.systemd.Multiplexer:io.systemd.NameServiceSwitch:io.systemd.DropIn",
 			"SYSTEMD_COLORS=0", "SYSTEMD_LOG_LEVEL=debug", "SYSTEMD_PAGER=cat", "LC_ALL=C")
 		if ordinary {

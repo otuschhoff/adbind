@@ -186,6 +186,7 @@ func writeBenchmarkManifest(encoder *json.Encoder, config settings) error {
 }
 
 type benchmarkCounters struct {
+	metrics                      stats.Collector
 	requests, failures, measured atomic.Uint64
 	latencies                    histogram
 }
@@ -207,7 +208,7 @@ func (c *benchmarkCounters) runWorker(
 			c.latencies.observe(time.Since(began))
 		}
 		if index%1000 == 0 {
-			stats.ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index/1000%128), "connect", time.Millisecond, nil)
+			c.metrics.ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index/1000%128), "connect", time.Millisecond, nil)
 		}
 	}
 }
@@ -236,7 +237,7 @@ func (c *benchmarkCounters) sample(
 		samples = samples[:len(samples)-1]
 	}
 	samples = append(samples, process)
-	if err := encoder.Encode(map[string]any{"kind": "sample", "elapsed_ns": time.Since(started).Nanoseconds(), "requests": c.requests.Load(), "errors": c.failures.Load(), "process": process, "dc_series": len(stats.DCOperations())}); err != nil {
+	if err := encoder.Encode(map[string]any{"kind": "sample", "elapsed_ns": time.Since(started).Nanoseconds(), "requests": c.requests.Load(), "errors": c.failures.Load(), "process": process, "dc_series": len(c.metrics.DCOperations())}); err != nil {
 		return samples, fmt.Errorf("write benchmark sample: %w", err)
 	}
 	return samples, nil

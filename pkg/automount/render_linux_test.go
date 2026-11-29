@@ -195,13 +195,11 @@ func TestRendererRejectsUnrepresentableValuesAndTampering(t *testing.T) {
 }
 
 func TestRendererNativeSystemdTools(t *testing.T) {
-	escape, err := exec.LookPath("systemd-escape")
-	if err != nil {
-		t.Skip("systemd-escape is unavailable")
-	}
-	analyze, err := exec.LookPath("systemd-analyze")
-	if err != nil {
-		t.Skip("systemd-analyze is unavailable")
+	const escape, analyze = "/usr/bin/systemd-escape", "/usr/bin/systemd-analyze"
+	for _, tool := range []string{escape, analyze} {
+		if _, err := os.Stat(tool); err != nil {
+			t.Skipf("%s is unavailable: %v", tool, err)
+		}
 	}
 	dir := t.TempDir()
 	for _, name := range []string{"default.target", "basic.target", "sysinit.target", "local-fs.target", "remote-fs.target", "umount.target", "network.target", "network-online.target", "multi-user.target", "shutdown.target"} {
@@ -209,23 +207,47 @@ func TestRendererNativeSystemdTools(t *testing.T) {
 			t.Fatal(writeFileErr)
 		}
 	}
-	var files []string
-	escapeUnit := func(suffix, where string) ([]byte, error) {
-		return exec.CommandContext(t.Context(), escape, "--path", "--suffix="+suffix, "--", where).CombinedOutput()
+	// Give the native oracle independent, fixed inputs, never renderer output.
+	const a80 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const longKey = a80 + a80 + a80 + "a"
+	mounts, err := exec.CommandContext(t.Context(), escape, "--path", "--suffix=mount", "--",
+		"/srv/ordinary", "/srv/.hidden", "/srv/dash-key", "/srv/space key", `/srv/back\slash`,
+		"/srv/100%literal", "/srv/café", "/srv/数据", `/srv/quoted'"key`, "/srv/"+longKey, "/.hidden/Key-0000").Output()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, key := range []string{"ordinary", ".hidden", "dash-key", "space key", `back\slash`, "100%literal", "café", "数据", "quoted'\"key", strings.Repeat("a", 241)} {
+	automounts, err := exec.CommandContext(t.Context(), escape, "--path", "--suffix=automount", "--",
+		"/srv/ordinary", "/srv/.hidden", "/srv/dash-key", "/srv/space key", `/srv/back\slash`,
+		"/srv/100%literal", "/srv/café", "/srv/数据", `/srv/quoted'"key`, "/srv/"+longKey).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeMounts, nativeAutomounts := strings.Fields(string(mounts)), strings.Fields(string(automounts))
+	keys := []string{"ordinary", ".hidden", "dash-key", "space key", `back\slash`, "100%literal", "café", "数据", `quoted'"key`, longKey}
+	if len(nativeMounts) != len(keys)+1 || len(nativeAutomounts) != len(keys) {
+		t.Fatal("unexpected systemd-escape result count")
+	}
+	var files []string
+	stage := func(file UnitFile) {
+		t.Helper()
+		if !filepath.IsLocal(file.Name) || filepath.Base(file.Name) != file.Name {
+			t.Fatalf("not a unit basename: %q", file.Name)
+		}
+		if writeErr := os.WriteFile(filepath.Join(dir, file.Name), file.Data, 0o600); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		files = append(files, file.Name)
+	}
+	for i, key := range keys {
 		_, _, g := renderedFixture(t, "sun", key, `"host:/export/&"`)
+		if g.Metadata[0].Where != "/srv/"+key || g.Metadata[0].MountUnit != nativeMounts[i] || g.Metadata[0].AutomountUnit != nativeAutomounts[i] {
+			t.Fatalf("systemd-escape disagreement for %q: %+v", key, g.Metadata[0])
+		}
 		for _, file := range g.Files {
-			suffix := strings.TrimPrefix(filepath.Ext(file.Name), ".")
-			out, combinedOutputErr := escapeUnit(suffix, g.Metadata[0].Where)
-			if combinedOutputErr != nil || strings.TrimSpace(string(out)) != file.Name {
-				t.Fatalf("systemd-escape disagreement for %q: %s %v", key, out, combinedOutputErr)
+			if file.Name != nativeMounts[i] && file.Name != nativeAutomounts[i] {
+				t.Fatalf("unexpected generated unit name %q", file.Name)
 			}
-			name := filepath.Join(dir, file.Name)
-			if unitWriteErr := os.WriteFile(name, file.Data, 0o600); unitWriteErr != nil {
-				t.Fatal(unitWriteErr)
-			}
-			files = append(files, name)
+			stage(file)
 		}
 		target, kind, valid := unitTarget(g.Metadata[0].AutomountUnit)
 		if !valid || kind != ".automount" || target != g.Metadata[0].Where {
@@ -247,24 +269,41 @@ func TestRendererNativeSystemdTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := escapeUnit("mount", hidden.Metadata[0].Where)
-	if err != nil || strings.TrimSpace(string(out)) != hidden.Metadata[0].MountUnit || !strings.HasPrefix(hidden.Metadata[0].MountUnit, `\x2e`) {
-		t.Fatal("leading root dot escaping disagrees with systemd", string(out), err)
+	if hidden.Metadata[0].Where != "/.hidden/Key-0000" || nativeMounts[len(keys)] != hidden.Metadata[0].MountUnit || !strings.HasPrefix(hidden.Metadata[0].MountUnit, `\x2e`) {
+		t.Fatal("leading root dot escaping disagrees with systemd", hidden.Metadata[0].Where, nativeMounts[len(keys)])
 	}
 	for _, g := range []*Generation{direct, bind, cifs, hidden, maxSource} {
 		for _, file := range g.Files {
-			name := filepath.Join(dir, file.Name)
-			if unitWriteErr := os.WriteFile(name, file.Data, 0o600); unitWriteErr != nil {
-				t.Fatal(unitWriteErr)
-			}
-			files = append(files, name)
+			stage(file)
 		}
 	}
-	args := append([]string{"verify", "--generators=no", "--man=no"}, files...)
-	cmd := exec.CommandContext(t.Context(), analyze, args...)
-	cmd.Env = append(os.Environ(), "SYSTEMD_UNIT_PATH="+dir, "SYSTEMD_COLORS=0")
-	out, err = cmd.CombinedOutput()
+	const target = "fixture.target"
+	required := filepath.Join(dir, target+".requires")
+	if mkdirErr := os.Mkdir(required, 0o700); mkdirErr != nil {
+		t.Fatal(mkdirErr)
+	}
+	if writeErr := os.WriteFile(filepath.Join(dir, target), []byte("[Unit]\nDescription=Rendered fixture units\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	for _, name := range files {
+		if linkErr := os.Symlink("../"+name, filepath.Join(required, name)); linkErr != nil {
+			t.Fatal(linkErr)
+		}
+	}
+	verify := func() ([]byte, error) {
+		cmd := exec.CommandContext(t.Context(), analyze, "verify", "--generators=no", "--man=no", "--recursive-errors=yes", "./"+target)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "SYSTEMD_UNIT_PATH="+dir, "SYSTEMD_COLORS=0")
+		return cmd.CombinedOutput()
+	}
+	out, err := verify()
 	if err != nil || len(out) != 0 {
 		t.Fatalf("isolated native verification failed (no manager or mounts are invoked):\n%s\n%v", out, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, nativeMounts[0]), []byte("[Mount]\nWhere=/not-the-unit-name\nWhat=/dev/null\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := verify(); err == nil || !strings.Contains(string(out), nativeMounts[0]) {
+		t.Fatalf("native verifier failed to reject a broken dependency: %v\n%s", err, out)
 	}
 }

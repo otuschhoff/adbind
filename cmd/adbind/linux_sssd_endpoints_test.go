@@ -14,7 +14,6 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/config"
-	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
@@ -127,7 +126,7 @@ func TestLinuxSSSDOnlyMixedAndPendingEndpoints(t *testing.T) {
 			if admission := engine.observation().Admission; admission.Workers != 0 || admission.ReservedBytes != 0 {
 				t.Fatal("SSSD endpoint did not drain admission", admission)
 			}
-			if usage := identityquery.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+			if usage := service.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
 				t.Fatal("shutdown leaked enumeration", usage)
 			}
 		})

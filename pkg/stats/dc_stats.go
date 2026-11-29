@@ -42,12 +42,6 @@ type dcObservations struct {
 	ratings map[string]dcRating
 }
 
-var observedDCs = dcObservations{
-	totals:  make(map[dcOpKey]dcOpAggregate),
-	last:    make(map[dcOpKey]dcOpAggregate),
-	ratings: make(map[string]dcRating),
-}
-
 const (
 	// MaxObservedDCs bounds retained controllers; a new controller displaces the least recently observed one.
 	MaxObservedDCs       = 64
@@ -81,7 +75,10 @@ func normalizeLabel(v, fallback string) string {
 	return v
 }
 
-func recordDCOperation(dc, category, op, _ string, dur time.Duration, err error) {
+func (c *Collector) recordDCOperation(dc, category, op, _ string, dur time.Duration, err error) {
+	if c == nil {
+		return
+	}
 	var method string
 	normalizedDC := normalizeDC(dc)
 	switch category {
@@ -106,7 +103,13 @@ func recordDCOperation(dc, category, op, _ string, dur time.Duration, err error)
 		Method:   normalizeLabel(method, "n/a"),
 	}
 
+	observedDCs := &c.dcs
 	observedDCs.mu.Lock()
+	if observedDCs.totals == nil {
+		observedDCs.totals = make(map[dcOpKey]dcOpAggregate)
+		observedDCs.last = make(map[dcOpKey]dcOpAggregate)
+		observedDCs.ratings = make(map[string]dcRating)
+	}
 	observedDCs.evictOldestLocked(normalizedDC)
 	agg := observedDCs.totals[key]
 	agg.Count++
@@ -202,7 +205,11 @@ func scoreDCRating(rating dcRating) float64 {
 
 // DCRatingScore returns a latency-based score with failure penalties; lower
 // scores are better. The boolean is false if no observations are retained for dc.
-func DCRatingScore(dc string) (float64, bool) {
+func (c *Collector) DCRatingScore(dc string) (float64, bool) {
+	if c == nil {
+		return 0, false
+	}
+	observedDCs := &c.dcs
 	observedDCs.mu.Lock()
 	defer observedDCs.mu.Unlock()
 	rating, ok := observedDCs.ratings[normalizeDC(dc)]
@@ -214,20 +221,20 @@ func DCRatingScore(dc string) (float64, bool) {
 
 // ObserveDCTCPHandshake records a connection attempt and updates the
 // controller's rating. All attempts share the same connect bucket regardless of op.
-func ObserveDCTCPHandshake(dc, op string, dur time.Duration, err error) {
-	recordDCOperation(dc, "tcp", op, "network", dur, err)
+func (c *Collector) ObserveDCTCPHandshake(dc, op string, dur time.Duration, err error) {
+	c.recordDCOperation(dc, "tcp", op, "network", dur, err)
 }
 
 // ObserveDCKRBAS records an authentication-service exchange under dc;
 // kdcAddr is not retained or used as a metric label.
-func ObserveDCKRBAS(dc, _ string, dur time.Duration, err error) {
-	recordDCOperation(dc, "krb", "as", "kerberos", dur, err)
+func (c *Collector) ObserveDCKRBAS(dc, _ string, dur time.Duration, err error) {
+	c.recordDCOperation(dc, "krb", "as", "kerberos", dur, err)
 }
 
 // ObserveDCKRBTGS records a ticket-granting exchange under dc without labeling
 // the observation by service principal.
-func ObserveDCKRBTGS(dc, _ string, dur time.Duration, err error) {
-	recordDCOperation(dc, "krb", "tgs", "kerberos", dur, err)
+func (c *Collector) ObserveDCKRBTGS(dc, _ string, dur time.Duration, err error) {
+	c.recordDCOperation(dc, "krb", "tgs", "kerberos", dur, err)
 }
 
 // DCOperationSnapshot holds cumulative counts and timings for one controller,
@@ -245,7 +252,11 @@ type DCOperationSnapshot struct {
 
 // DCOperations copies the retained operation totals, sorted by controller,
 // service, then operation.
-func DCOperations() []DCOperationSnapshot {
+func (c *Collector) DCOperations() []DCOperationSnapshot {
+	if c == nil {
+		return []DCOperationSnapshot{}
+	}
+	observedDCs := &c.dcs
 	observedDCs.mu.Lock()
 	defer observedDCs.mu.Unlock()
 	result := make([]DCOperationSnapshot, 0, len(observedDCs.totals))
@@ -266,19 +277,19 @@ func DCOperations() []DCOperationSnapshot {
 
 // ObserveDCDNSQuery records discovery timing and failures under dc without
 // retaining the query or method as a metric label.
-func ObserveDCDNSQuery(dc, query, method string, dur time.Duration, err error) {
-	recordDCOperation(dc, "dns", query, method, dur, err)
+func (c *Collector) ObserveDCDNSQuery(dc, query, method string, dur time.Duration, err error) {
+	c.recordDCOperation(dc, "dns", query, method, dur, err)
 }
 
 // ObserveDCLDAPQuery records an LDAP search under dc, grouping all query types
 // and methods into one search bucket.
-func ObserveDCLDAPQuery(dc, queryType, method string, dur time.Duration, err error) {
-	recordDCOperation(dc, "ldap", queryType, method, dur, err)
+func (c *Collector) ObserveDCLDAPQuery(dc, queryType, method string, dur time.Duration, err error) {
+	c.recordDCOperation(dc, "ldap", queryType, method, dur, err)
 }
 
 // StartPeriodicDCStatsLoggerWithInterval logs cumulative and interval
 // controller statistics until stop signals. A nonpositive interval uses one minute.
-func StartPeriodicDCStatsLoggerWithInterval(interval time.Duration, stop <-chan struct{}) {
+func (c *Collector) StartPeriodicDCStatsLoggerWithInterval(interval time.Duration, stop <-chan struct{}) {
 	if interval <= 0 {
 		interval = time.Minute
 	}
@@ -291,12 +302,13 @@ func StartPeriodicDCStatsLoggerWithInterval(interval time.Duration, stop <-chan 
 		case <-stop:
 			return
 		case <-ticker.C:
-			logDCStatsSnapshot()
+			c.logDCStatsSnapshot()
 		}
 	}
 }
 
-func logDCStatsSnapshot() {
+func (c *Collector) logDCStatsSnapshot() {
+	observedDCs := &c.dcs
 	observedDCs.mu.Lock()
 	if len(observedDCs.totals) == 0 {
 		observedDCs.mu.Unlock()

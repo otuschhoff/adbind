@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // CachingResolver keeps application cache, topology and persistence policy above the
 // shared DNS mechanics. Every constructor initializes its wire-cache owner.
 type CachingResolver struct {
+	metrics   *stats.Collector
 	wire      *wireCache
 	cache     Cache
 	hostCache HostCache
@@ -24,6 +26,7 @@ type CachingResolver struct {
 // NewResolver creates a new DNS resolver with caching and fallback timing.
 func NewResolver(cache Cache, hostCache HostCache, tiers *ServerTierManager, cfg *Config) *CachingResolver {
 	return &CachingResolver{
+		metrics:   cfg.Metrics,
 		wire:      newWireCache(persist.Global(), cfg.CacheLimits),
 		cache:     cache,
 		hostCache: hostCache,
@@ -32,6 +35,11 @@ func NewResolver(cache Cache, hostCache HostCache, tiers *ServerTierManager, cfg
 		negTTL:    cfg.NegativeTTL,
 		hasIPv6:   sync.OnceValue(detectHasIPv6Interfaces),
 	}
+}
+
+// ObserveDiscovery records an SRV discovery outcome on the resolver's runtime.
+func (r *CachingResolver) ObserveDiscovery(domain string, elapsed time.Duration, err error) {
+	r.metrics.ObserveDCDNSQuery(domain, "", "", elapsed, err)
 }
 
 // LookupSRV queries SRV records with fallback timing.

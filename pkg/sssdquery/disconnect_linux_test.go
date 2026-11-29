@@ -61,13 +61,13 @@ func TestSSSDPeerDisconnectCancelsDirectoryWorkAndReleasesCursors(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	before := identityquery.EnumerationUsage()
+	before := service.EnumerationUsage()
 	send(0x13, nil)
 	var header [16]byte
 	if _, err := io.ReadFull(client, header[:]); err != nil || binary.LittleEndian.Uint32(header[8:]) != 0 {
 		t.Fatal(header, err)
 	}
-	if usage := identityquery.EnumerationUsage(); usage.Leases != before.Leases+1 {
+	if usage := service.EnumerationUsage(); usage.Leases != before.Leases+1 {
 		t.Fatal("cursor not established", usage)
 	}
 	block.Store(true)
@@ -88,7 +88,7 @@ func TestSSSDPeerDisconnectCancelsDirectoryWorkAndReleasesCursors(t *testing.T) 
 	case <-time.After(time.Second):
 		t.Fatal("peer closure waited for the five-second request timeout")
 	}
-	if usage := identityquery.EnumerationUsage(); usage != before {
+	if usage := service.EnumerationUsage(); usage != before {
 		t.Fatal("disconnect leaked snapshot", usage, before)
 	}
 }

@@ -24,27 +24,19 @@ func TestDCStatsHeaderAndDataLineFormat(t *testing.T) {
 }
 
 func TestDCStatsBoundedLabelsAndChurn(t *testing.T) {
-	observedDCs.mu.Lock()
-	oldTotals, oldLast, oldRatings := observedDCs.totals, observedDCs.last, observedDCs.ratings
-	observedDCs.totals = make(map[dcOpKey]dcOpAggregate)
-	observedDCs.last = make(map[dcOpKey]dcOpAggregate)
-	observedDCs.ratings = make(map[string]dcRating)
-	observedDCs.mu.Unlock()
-	t.Cleanup(func() {
-		observedDCs.mu.Lock()
-		defer observedDCs.mu.Unlock()
-		observedDCs.totals, observedDCs.last, observedDCs.ratings = oldTotals, oldLast, oldRatings
-	})
+	t.Parallel()
+	var collector Collector
+	observedDCs := &collector.dcs
 	for index := 0; index < 2000; index++ {
 		dc := fmt.Sprintf("dc-%d.invalid", index)
-		ObserveDCKRBTGS(dc, fmt.Sprintf("user-secret-%d/spn", index), time.Millisecond, nil)
-		ObserveDCLDAPQuery(dc, fmt.Sprintf("user-secret-%d", index), "arbitrary", 2*time.Millisecond, fmt.Errorf("failure"))
+		collector.ObserveDCKRBTGS(dc, fmt.Sprintf("user-secret-%d/spn", index), time.Millisecond, nil)
+		collector.ObserveDCLDAPQuery(dc, fmt.Sprintf("user-secret-%d", index), "arbitrary", 2*time.Millisecond, fmt.Errorf("failure"))
 	}
 	ratings, totals, last := len(observedDCs.ratings), len(observedDCs.totals), len(observedDCs.last)
 	if ratings != MaxObservedDCs || totals > MaxObservedDCs*6 || last > MaxObservedDCs*6 {
 		t.Fatalf("unbounded stats: %d %d %d", ratings, totals, last)
 	}
-	for _, snapshot := range DCOperations() {
+	for _, snapshot := range collector.DCOperations() {
 		if strings.Contains(snapshot.Operation, "secret") {
 			t.Fatal("identity retained in label")
 		}
@@ -56,15 +48,16 @@ func TestDCStatsBoundedLabelsAndChurn(t *testing.T) {
 			t.Fatal("histogram count mismatch")
 		}
 	}
-	if _, ok := DCRatingScore("dc-1999.invalid"); !ok {
+	if _, ok := collector.DCRatingScore("dc-1999.invalid"); !ok {
 		t.Fatal("new DC rating dropped at capacity")
 	}
 }
 
 func BenchmarkDCChurn(b *testing.B) {
+	var collector Collector
 	b.ReportAllocs()
 	for index := 0; index < b.N; index++ {
-		ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index%128), "ldap_dial", time.Millisecond, nil)
+		collector.ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index%128), "ldap_dial", time.Millisecond, nil)
 	}
 }
 
@@ -98,22 +91,24 @@ func TestFormatDCAvgDurationMsAboveDurationRange(t *testing.T) {
 }
 
 func TestDCRatingScorePrefersLowerLatency(t *testing.T) {
+	t.Parallel()
+	var collector Collector
 	fast := fmt.Sprintf("fast-%d.example.com", time.Now().UnixNano())
 	slow := fmt.Sprintf("slow-%d.example.com", time.Now().UnixNano())
 
-	ObserveDCTCPHandshake(fast, "ldap_dial", 5*time.Millisecond, nil)
-	ObserveDCKRBAS(fast, "dc-fast", 10*time.Millisecond, nil)
-	ObserveDCLDAPQuery(fast, "rootdse", "search", 15*time.Millisecond, nil)
+	collector.ObserveDCTCPHandshake(fast, "ldap_dial", 5*time.Millisecond, nil)
+	collector.ObserveDCKRBAS(fast, "dc-fast", 10*time.Millisecond, nil)
+	collector.ObserveDCLDAPQuery(fast, "rootdse", "search", 15*time.Millisecond, nil)
 
-	ObserveDCTCPHandshake(slow, "ldap_dial", 50*time.Millisecond, nil)
-	ObserveDCKRBAS(slow, "dc-slow", 60*time.Millisecond, nil)
-	ObserveDCLDAPQuery(slow, "rootdse", "search", 70*time.Millisecond, nil)
+	collector.ObserveDCTCPHandshake(slow, "ldap_dial", 50*time.Millisecond, nil)
+	collector.ObserveDCKRBAS(slow, "dc-slow", 60*time.Millisecond, nil)
+	collector.ObserveDCLDAPQuery(slow, "rootdse", "search", 70*time.Millisecond, nil)
 
-	fastScore, ok := DCRatingScore(fast)
+	fastScore, ok := collector.DCRatingScore(fast)
 	if !ok {
 		t.Fatalf("DCRatingScore(%q) returned ok=false", fast)
 	}
-	slowScore, ok := DCRatingScore(slow)
+	slowScore, ok := collector.DCRatingScore(slow)
 	if !ok {
 		t.Fatalf("DCRatingScore(%q) returned ok=false", slow)
 	}
@@ -123,23 +118,25 @@ func TestDCRatingScorePrefersLowerLatency(t *testing.T) {
 }
 
 func TestDCRatingScoreStronglyDeratesTCPFailures(t *testing.T) {
+	t.Parallel()
+	var collector Collector
 	good := fmt.Sprintf("good-%d.example.com", time.Now().UnixNano())
 	bad := fmt.Sprintf("bad-%d.example.com", time.Now().UnixNano())
 
-	ObserveDCTCPHandshake(good, "ldap_dial", 20*time.Millisecond, nil)
-	ObserveDCKRBAS(good, "dc-good", 20*time.Millisecond, nil)
-	ObserveDCLDAPQuery(good, "rootdse", "search", 20*time.Millisecond, nil)
+	collector.ObserveDCTCPHandshake(good, "ldap_dial", 20*time.Millisecond, nil)
+	collector.ObserveDCKRBAS(good, "dc-good", 20*time.Millisecond, nil)
+	collector.ObserveDCLDAPQuery(good, "rootdse", "search", 20*time.Millisecond, nil)
 
-	ObserveDCTCPHandshake(bad, "ldap_dial", 20*time.Millisecond, nil)
-	ObserveDCKRBAS(bad, "dc-bad", 20*time.Millisecond, nil)
-	ObserveDCLDAPQuery(bad, "rootdse", "search", 20*time.Millisecond, nil)
-	ObserveDCTCPHandshake(bad, "ldap_dial", 5*time.Second, fmt.Errorf("dial timeout"))
+	collector.ObserveDCTCPHandshake(bad, "ldap_dial", 20*time.Millisecond, nil)
+	collector.ObserveDCKRBAS(bad, "dc-bad", 20*time.Millisecond, nil)
+	collector.ObserveDCLDAPQuery(bad, "rootdse", "search", 20*time.Millisecond, nil)
+	collector.ObserveDCTCPHandshake(bad, "ldap_dial", 5*time.Second, fmt.Errorf("dial timeout"))
 
-	goodScore, ok := DCRatingScore(good)
+	goodScore, ok := collector.DCRatingScore(good)
 	if !ok {
 		t.Fatalf("DCRatingScore(%q) returned ok=false", good)
 	}
-	badScore, ok := DCRatingScore(bad)
+	badScore, ok := collector.DCRatingScore(bad)
 	if !ok {
 		t.Fatalf("DCRatingScore(%q) returned ok=false", bad)
 	}

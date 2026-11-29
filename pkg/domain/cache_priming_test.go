@@ -104,13 +104,15 @@ func TestGetDCsPrefersBestRatedDC(t *testing.T) {
 		{Name: "dc-fast.example.com", IP: "192.0.2.11"},
 	})
 
-	stats.ObserveDCTCPHandshake("dc-slow.example.com", "ldap_dial", 60*time.Millisecond, nil)
-	stats.ObserveDCKRBAS("dc-slow.example.com", "dc-slow", 70*time.Millisecond, nil)
-	stats.ObserveDCLDAPQuery("dc-slow.example.com", "rootdse", "search", 80*time.Millisecond, nil)
+	var metrics stats.Collector
+	d.cfg.Metrics = &metrics
+	metrics.ObserveDCTCPHandshake("dc-slow.example.com", "ldap_dial", 60*time.Millisecond, nil)
+	metrics.ObserveDCKRBAS("dc-slow.example.com", "dc-slow", 70*time.Millisecond, nil)
+	metrics.ObserveDCLDAPQuery("dc-slow.example.com", "rootdse", "search", 80*time.Millisecond, nil)
 
-	stats.ObserveDCTCPHandshake("dc-fast.example.com", "ldap_dial", 5*time.Millisecond, nil)
-	stats.ObserveDCKRBAS("dc-fast.example.com", "dc-fast", 7*time.Millisecond, nil)
-	stats.ObserveDCLDAPQuery("dc-fast.example.com", "rootdse", "search", 9*time.Millisecond, nil)
+	metrics.ObserveDCTCPHandshake("dc-fast.example.com", "ldap_dial", 5*time.Millisecond, nil)
+	metrics.ObserveDCKRBAS("dc-fast.example.com", "dc-fast", 7*time.Millisecond, nil)
+	metrics.ObserveDCLDAPQuery("dc-fast.example.com", "rootdse", "search", 9*time.Millisecond, nil)
 
 	dcs := d.GetDCs("example.com", "EXAMPLE")
 	if len(dcs) != 2 {

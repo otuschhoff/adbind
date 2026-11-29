@@ -15,10 +15,13 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // BootstrapOptions carries runtime debug/tuning knobs from process startup.
 type BootstrapOptions struct {
+	Metrics *stats.Collector
+
 	// MachineService is borrowed from the composition root across all domains
 	// and protected LDAP variants within the same application generation.
 	MachineService         *krb5.Service
@@ -54,6 +57,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 	}
 
 	return Config{
+		Metrics:                   opts.Metrics,
 		MachineService:            opts.MachineService,
 		CredentialBackend:         cfg.CredentialBackend(),
 		ServiceLimits:             cfg.ServiceLimits,
@@ -129,6 +133,7 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	// RestoreStateFromPersist may trigger site-based SRV refreshes that use the
 	// singleton DNS resolver. Initialize it before restore to avoid startup panics.
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		Metrics:              opts.Metrics,
 		CacheLimits:          dnsLimits,
 		NegativeTTL:          domainCfg.NegativeDNSCacheTTL,
 		FallbackWait:         domainCfg.DNSFallbackWait,
@@ -202,6 +207,7 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	}
 	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		Metrics:              opts.Metrics,
 		CacheLimits:          dnsLimits,
 		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,

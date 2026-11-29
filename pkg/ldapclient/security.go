@@ -13,7 +13,6 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
-	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 type sealedDialResult struct {
@@ -51,7 +50,7 @@ func (result *sealedDialResult) dial(ctx context.Context, server string, trust *
 	}()
 	adapter, err := service.MachineSecurityContextContext(ctx, spn)
 	if err != nil {
-		stats.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
+		config.Metrics.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
 		return fmt.Errorf("prepare sealed LDAP security context: %w", err)
 	}
 	if confidentialityErr := adapter.RequireConfidentiality(); confidentialityErr != nil {
@@ -59,8 +58,8 @@ func (result *sealedDialResult) dial(ctx context.Context, server string, trust *
 	}
 	tcpStart := time.Now()
 	result.conn, result.raw, err = ldaptransport.DialSealed(ctx, server, trust, config.Dialer, wrap, ldaptransport.SealedBind{Client: adapter, SPN: spn, Proxy: config.ProxySearch})
-	stats.ObserveDCTCPHandshake(host, "ldap_dial", time.Since(tcpStart), err)
-	stats.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
+	config.Metrics.ObserveDCTCPHandshake(host, "ldap_dial", time.Since(tcpStart), err)
+	config.Metrics.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
 	if err != nil {
 		return fmt.Errorf("open sealed LDAP connection: %w", err)
 	}

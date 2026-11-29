@@ -89,20 +89,30 @@ type Scope struct {
 // Service resolves identities and directory data across configured scopes.
 // Each service owns a query generation that can be retired.
 type Service struct {
-	scopes   []Scope
-	aliases  map[string]int
-	lifetime context.Context
-	retire   context.CancelFunc
+	enumeration *EnumerationAccounting
+	scopes      []Scope
+	aliases     map[string]int
+	lifetime    context.Context
+	retire      context.CancelFunc
 }
 
 // New creates a query generation without opening any backends. It requires at
 // least one valid scope and rejects cross-domain alias collisions and multiple
 // primary scopes.
 func New(scopes []Scope) (*Service, error) {
+	return NewWithEnumeration(scopes, nil)
+}
+
+// NewWithEnumeration shares lease accounting with the runtime's other generations.
+// If accounting is nil, the generation owns its own accounting.
+func NewWithEnumeration(scopes []Scope, accounting *EnumerationAccounting) (*Service, error) {
 	if len(scopes) == 0 {
 		return nil, failure(InvalidRequest, errors.New("at least one query domain is required"))
 	}
-	s := &Service{aliases: make(map[string]int), scopes: make([]Scope, len(scopes))}
+	if accounting == nil {
+		accounting = new(EnumerationAccounting)
+	}
+	s := &Service{enumeration: accounting, aliases: make(map[string]int), scopes: make([]Scope, len(scopes))}
 	primary := false
 	for i, scope := range scopes {
 		if scope.Primary && primary {
@@ -122,6 +132,9 @@ func New(scopes []Scope) (*Service, error) {
 	s.lifetime, s.retire = context.WithCancel(context.Background())
 	return s, nil
 }
+
+// EnumerationUsage reports live leases for the service's accounting owner.
+func (s *Service) EnumerationUsage() EnumerationStats { return s.enumeration.Usage() }
 
 func (s *Service) registerAliases(index int, scope Scope) error {
 	for _, alias := range append([]string{scope.DNSName}, scope.Aliases...) {

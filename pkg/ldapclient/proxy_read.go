@@ -10,7 +10,6 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
-	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // ProxyCredentialTrustGeneration returns the trust snapshot's hexadecimal
@@ -60,13 +59,13 @@ func (c *ADClient) machineReadContext(ctx context.Context, request *ldap.SearchR
 		return nil, fmt.Errorf("before bounded LDAP search: %w", withCancellationCause(ctx, err))
 	}
 	start := time.Now()
-	stats.IncLDAP()
+	c.metrics.IncLDAP()
 	result, err := ldaputil.SearchBounded(ctx, c.conn, request, maxBytes)
 	if err == nil && c.conn.IsClosing() {
 		err = ldap.NewError(ldap.ErrorNetwork, errors.New("LDAP session closed before complete search selection"))
 		result = nil
 	}
-	stats.ObserveDCLDAPQuery(c.serverHost, queryType, method, time.Since(start), err)
+	c.metrics.ObserveDCLDAPQuery(c.serverHost, queryType, method, time.Since(start), err)
 	if status := ctx.Err(); status != nil && errors.Is(err, status) {
 		err = withCancellationCause(ctx, err)
 	}
