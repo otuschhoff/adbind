@@ -186,6 +186,25 @@ go test ./pkg/ldap -run '^$' -bench '^BenchmarkLegacyClientEnumerationWire$' \
   -benchmem -cpu=1 -count=8 -benchtime=300ms
 ```
 
+The released `asn1-ber` v1.5.8 did not measurably change wire allocations
+or time compared with the pinned pseudo-version. An isolated prototype on
+v1.5.8 replaced the growable read buffer only for primitive values of
+1–128 bytes. It read into an exact-sized buffer, kept short-read and
+I/O-error handling, and left the incremental path for longer values alone.
+With the same 1,000-row fixture, eight runs at `-cpu=1 -benchtime=250ms`
+on Linux amd64 (Go 1.26.11, QEMU Virtual CPU 2.5+) measured:
+
+| Wire fixture | Allocated bytes | Allocations | Time |
+|---|---:|---:|---:|
+| Groups | 17.50 → 11.01 MiB/op (−37.07%) | −3.95% | 36.16 → 29.80 ms/op |
+| Users | 17.42 → 10.92 MiB/op (−37.34%) | −3.93% | 37.18 → 29.94 ms/op |
+
+The prototype passed the BER library and focused LDAP race suites, but
+is not part of the build. Take the optimization upstream rather than
+forking the decoder. Before adopting a released change, qualify the
+small-value boundary, fragmented reads, end-of-stream and I/O errors, and
+unchanged large-value handling across the daemon and SDK consumers.
+
 Linux amd64, Go 1.26.11, QEMU Virtual CPU 2.5+, `-cpu=1`, five runs,
 `-benchtime=250ms -benchmem`, no integration flags. Ranges below are observed
 runs; no before/after improvement is claimed. `allocs/op` counts heap
