@@ -136,8 +136,6 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	if opts.DebugDCRouter {
 		dcrouter.SetDCRouterDebug(true)
 	}
-	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
-
 	// RestoreStateFromPersist may trigger site-based SRV refreshes that use the
 	// singleton DNS resolver. Initialize it before restore to avoid startup panics.
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
@@ -150,6 +148,7 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 		DebugLookups:         domainCfg.DebugDNSLookups,
 		DebugManager:         domainCfg.DebugDNSMgr,
 		PrimaryDomain:        domainCfg.DNSDomain,
+		Topology:             dcrouter.DNSProvider(domainCfg.DNSDomain),
 		BootstrapFallbackDNS: domainCfg.DNSBootstrapFallback,
 	})
 
@@ -216,7 +215,6 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	if dnsLimitsErr != nil {
 		return nil, fmt.Errorf("configure infrastructure dns cache: %w", dnsLimitsErr)
 	}
-	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
 		Metrics:              opts.Metrics,
 		Persistence:          opts.CacheWriter.State.Persistence(),
@@ -227,6 +225,7 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 		DebugLookups:         opts.DebugDNSLookups,
 		DebugManager:         opts.DebugDNSMgr,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
+		Topology:             dcrouter.DNSProvider(cfg.Domain.DNSDomain),
 		BootstrapFallbackDNS: opts.DNSBootstrapFallback,
 	})
 	if stores := opts.CacheWriter.State.Persistence(); stores.Active() != nil {

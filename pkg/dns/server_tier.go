@@ -50,5 +50,4 @@ func NewServerTierManager(fallbackWait time.Duration) *ServerTierManager {
 }
 
 func normalizeDomainKey(domain string) string        { return core.NormalizeDomainKey(domain) }
-func isDomainMatch(name, domain string) bool         { return core.IsDomainMatch(name, domain) }
 func removeServers(source, remove []string) []string { return core.RemoveServers(source, remove) }

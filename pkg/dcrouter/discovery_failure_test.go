@@ -41,6 +41,8 @@ type defaultDomainResolver struct {
 	domain string
 }
 
+func (*defaultDomainResolver) PrimaryDomain() string { return "primary.invalid" }
+
 func (r *defaultDomainResolver) SetDefaultLookupDomain(domain string) {
 	r.domain = domain
 }
@@ -50,11 +52,9 @@ type legacyDiscoveryResolver struct {
 	dns.Resolver
 }
 
-func TestSetPrimaryLookupDomainUsesOptionalSetter(t *testing.T) {
-	previous := dns.GetPrimaryDNSDomain()
-	t.Cleanup(func() { dns.SetPrimaryDNSDomain(previous) })
-	dns.SetPrimaryDNSDomain("primary.invalid")
+func (legacyDiscoveryResolver) PrimaryDomain() string { return "primary.invalid" }
 
+func TestSetPrimaryLookupDomainUsesOptionalSetter(t *testing.T) {
 	resolver := &defaultDomainResolver{}
 	setPrimaryLookupDomain(resolver, "trusted.invalid")
 	if resolver.domain != "" {

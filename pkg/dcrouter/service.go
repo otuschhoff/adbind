@@ -7,16 +7,17 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // RouterDNSProvider exposes DNS topology and endpoint health from the router registry.
-type RouterDNSProvider struct{}
+type RouterDNSProvider struct {
+	primaryDomain string
+}
 
 // BeginDNSAttempt starts routing health accounting for a DNS query endpoint.
-func (RouterDNSProvider) BeginDNSAttempt(query, server string) (func(error), bool) {
-	domain := dns.GetPrimaryDNSDomain()
+func (p RouterDNSProvider) BeginDNSAttempt(query, server string) (func(error), bool) {
+	domain := p.primaryDomain
 	matchedLength := 0
 	query = normalizeDomain(query)
 	for _, candidate := range GetKnownDomains() {
@@ -95,8 +96,8 @@ func SetPrimaryDomain(dnsDomain string) {
 }
 
 // DNSProvider returns the router-backed DNS topology provider.
-func DNSProvider() RouterDNSProvider {
-	return RouterDNSProvider{}
+func DNSProvider(primaryDomain string) RouterDNSProvider {
+	return RouterDNSProvider{primaryDomain: normalizeDomain(primaryDomain)}
 }
 
 // Domains returns the normalized domains with registered routers.

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
@@ -90,6 +91,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
 		CacheLimits:          dnsLimits,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
+		Topology:             dcrouter.DNSProvider(cfg.Domain.DNSDomain),
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback,
 		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,

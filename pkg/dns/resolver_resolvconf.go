@@ -45,14 +45,14 @@ func prependProxyNameserver(existing []string) []string {
 	return result
 }
 
-func buildOrderedSearchDomains(primary string, existing []string) []string {
+func buildOrderedSearchDomains(primary string, existing []string, topology TopologyDNSProvider) []string {
 	result := []string{primary}
 	seen := map[string]struct{}{primary: {}}
 
 	trustedSet := make(map[string]struct{})
-	for domain, servers := range GetAllDomainDNSServers() {
+	for _, domain := range topology.Domains() {
 		normalized := normalizeResolvDomain(domain)
-		if normalized == "" || normalized == primary || len(servers) == 0 {
+		if normalized == "" || normalized == primary || len(topology.DNSServers(domain)) == 0 {
 			continue
 		}
 		trustedSet[normalized] = struct{}{}

@@ -58,13 +58,40 @@ func TestResolverRequiresBothTransports(t *testing.T) {
 }
 
 func TestPrivateDNSResolverRetainsTopologySnapshot(t *testing.T) {
+	t.Parallel()
+
 	provider := &staticDNSProvider{domains: map[string][]string{"example.test": {"192.0.2.1"}}}
-	previous := snapshotTopology().provider
-	SetTopologyDNSProvider(provider)
-	defer SetTopologyDNSProvider(previous)
-	resolver := NewResolverWithOptions(ResolverOptions{PrimaryDomain: "example.test"})
+	resolver := NewResolverWithOptions(ResolverOptions{PrimaryDomain: "example.test", Topology: provider})
 	provider.domains["example.test"] = []string{"192.0.2.2"}
 	if got := resolver.GetServerTierManager().DomainServers("example.test"); !reflect.DeepEqual(got, []string{"192.0.2.1"}) {
 		t.Fatalf("private resolver adopted unvalidated topology: %v", got)
+	}
+
+	other := NewResolverWithOptions(ResolverOptions{
+		PrimaryDomain: "other.test",
+		Topology:      &staticDNSProvider{domains: map[string][]string{"example.test": {"192.0.2.3"}}},
+	})
+	resolver.RefreshDomainServersFromTopology()
+	if got := resolver.GetServerTierManager().DomainServers("example.test"); !reflect.DeepEqual(got, []string{"192.0.2.2"}) {
+		t.Fatalf("explicit refresh did not adopt topology: %v", got)
+	}
+	if got := other.GetServerTierManager().DomainServers("example.test"); !reflect.DeepEqual(got, []string{"192.0.2.3"}) {
+		t.Fatalf("refresh altered the other resolver: %v", got)
+	}
+	for _, tt := range []struct {
+		name string
+		r    *CachingResolver
+		want string
+	}{
+		{name: "first", r: resolver, want: "dc.example.test"},
+		{name: "second", r: other, want: "dc.other.test"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			service := &ResolverService{resolver: tt.r}
+			if got := service.qualifyQueryName("dc."); got != tt.want {
+				t.Fatalf("qualified name = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

@@ -70,6 +70,7 @@ type Resolver interface {
 type Config struct {
 	Metrics     *stats.Collector
 	Persistence *persist.Owner
+	Topology    TopologyDNSProvider
 
 	// CacheLimits bounds this resolver's wire cache.
 	CacheLimits CacheLimits
@@ -94,6 +95,7 @@ type Config struct {
 type ResolverOptions struct {
 	Metrics     *stats.Collector
 	Persistence *persist.Owner
+	Topology    TopologyDNSProvider
 
 	// CacheLimits bounds this resolver's wire cache.
 	CacheLimits CacheLimits

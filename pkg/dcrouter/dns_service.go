@@ -44,12 +44,6 @@ func ResolveDCIPs(host string) ([]string, error) {
 	return addresses, nil
 }
 
-// UpdateDomainDNSServersFromSRV discovers DNS servers from domain SRV records.
-// KEPT IN DCROUTER: Called from DiscoverDCWithResolver() which is domain routing specific.
-func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
-	dns.UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
-}
-
 // DiscoverDC attempts to discover a domain controller via DNS SRV records.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
 // KEPT IN DCROUTER: Requires domain routing logic (GetDomainRouter, UpdateRouterSite, site selection).
@@ -68,9 +62,8 @@ func GetDC(dnsDomain string) (string, error) {
 
 // DiscoverDCWithResolver attempts to discover a domain controller using the provided resolver.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
-// A resolver that implements SetDefaultLookupDomain(string) also receives the
-// primary domain after successful SRV discovery for that domain.
-// Resolvers implementing the legacy dns.Resolver contract retain that behavior.
+// After successful SRV discovery for the resolver's PrimaryDomain, discovery
+// updates its default lookup domain if it exposes a setter or a tier manager.
 func DiscoverDCWithResolver(dnsDomain string, resolver DiscoveryResolver) (string, error) {
 	server, err := discoverDCWithResolverContext(context.Background(), dnsDomain, resolver)
 	if server != "" && err != nil {
@@ -111,9 +104,6 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 		return fmt.Sprintf("ldap://%s:389", dnsDomain), fmt.Errorf("no usable LDAP SRV records found for %s", service)
 	}
 
-	// Update domain servers and router from SRV records
-	UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
-
 	setPrimaryLookupDomain(resolver, dnsDomain)
 
 	router := GetDomainRouter(dnsDomain)
@@ -152,7 +142,8 @@ func updateLDAPDiscoverySite(ctx context.Context, domain string, resolver Discov
 }
 
 func setPrimaryLookupDomain(resolver DiscoveryResolver, domain string) {
-	if !strings.EqualFold(domain, dns.GetPrimaryDNSDomain()) {
+	configured, ok := resolver.(interface{ PrimaryDomain() string })
+	if !ok || normalizeDomain(domain) != normalizeDomain(configured.PrimaryDomain()) {
 		return
 	}
 	if setter, ok := resolver.(interface{ SetDefaultLookupDomain(string) }); ok {
@@ -335,8 +326,8 @@ func DiscoverDomainContext(ctx context.Context, domain string) error {
 		for _, dc := range GetDomainRouter(domain).GetAllDCs() {
 			hosts = append(hosts, dc.FQDN)
 		}
-		dns.InvalidateDiscoveryRecords(queries, hosts)
 		resolver := dns.GetResolver()
+		resolver.InvalidateDiscoveryRecords(queries, hosts)
 		var ldapErr, krbErr error
 		var workers sync.WaitGroup
 		workers.Add(2)

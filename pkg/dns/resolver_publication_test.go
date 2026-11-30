@@ -47,14 +47,12 @@ func TestGlobalResolverConcurrentPublication(t *testing.T) {
 		t.Fatal("fresh process already has a resolver")
 	}
 	RefreshGlobalResolverDomainServersFromTopology()
-	InvalidateDiscoveryRecords([]string{"_ldap._tcp.publication.invalid"}, []string{"dc.publication.invalid"})
 
 	provider := &initializingDNSProvider{entered: make(chan struct{}), proceed: make(chan struct{})}
-	SetTopologyDNSProvider(provider)
 	initialized := make(chan struct{})
 	go func() {
 		defer close(initialized)
-		InitializeGlobalResolver(ResolverOptions{PrimaryDomain: "publication.invalid"})
+		InitializeGlobalResolver(ResolverOptions{PrimaryDomain: "publication.invalid", Topology: provider})
 	}()
 	<-provider.entered
 	if IsResolverInitialized() {
@@ -73,7 +71,6 @@ func TestGlobalResolverConcurrentPublication(t *testing.T) {
 					t.Error("published resolver has no tier manager")
 				}
 				RefreshGlobalResolverDomainServersFromTopology()
-				InvalidateDiscoveryRecords(nil, nil)
 			}
 		}()
 	}
@@ -83,7 +80,7 @@ func TestGlobalResolverConcurrentPublication(t *testing.T) {
 	readers.Wait()
 	original := GetResolver()
 	InitializeGlobalResolver(ResolverOptions{PrimaryDomain: "ignored.invalid"})
-	if !IsResolverInitialized() || GetResolver() != original || GetPrimaryDNSDomain() != "publication.invalid" {
+	if !IsResolverInitialized() || GetResolver() != original || original.PrimaryDomain() != "publication.invalid" {
 		t.Fatal("subsequent initialization replaced singleton configuration")
 	}
 }

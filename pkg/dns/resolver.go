@@ -12,6 +12,8 @@ import (
 // CachingResolver keeps application cache, topology and persistence policy above the
 // shared DNS mechanics. Every constructor initializes its wire-cache owner.
 type CachingResolver struct {
+	topology  TopologyDNSProvider
+	primary   string
 	metrics   *stats.Collector
 	wire      *wireCache
 	cache     Cache
@@ -25,6 +27,8 @@ type CachingResolver struct {
 // NewResolver creates a new DNS resolver with caching and fallback timing.
 func NewResolver(cache Cache, hostCache HostCache, tiers *ServerTierManager, cfg *Config) *CachingResolver {
 	return &CachingResolver{
+		topology:  cfg.Topology,
+		primary:   normalizeDomainKey(cfg.PrimaryDomain),
 		metrics:   cfg.Metrics,
 		wire:      newOwnedWireCache(cfg.Persistence, cfg.CacheLimits),
 		cache:     cache,
@@ -34,6 +38,11 @@ func NewResolver(cache Cache, hostCache HostCache, tiers *ServerTierManager, cfg
 		negTTL:    cfg.NegativeTTL,
 		hasIPv6:   sync.OnceValue(detectHasIPv6Interfaces),
 	}
+}
+
+// PrimaryDomain returns the resolver's configured DNS suffix.
+func (r *CachingResolver) PrimaryDomain() string {
+	return r.primary
 }
 
 // ObserveDiscovery records an SRV discovery outcome on the resolver's runtime.

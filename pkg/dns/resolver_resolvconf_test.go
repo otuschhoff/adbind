@@ -60,15 +60,14 @@ func TestPrependProxyNameserver(t *testing.T) {
 }
 
 func TestBuildOrderedSearchDomains_PrimaryAlwaysFirst(t *testing.T) {
-	SetDCRouterDNSProvider(&staticDNSProvider{domains: map[string][]string{
+	topology := &staticDNSProvider{domains: map[string][]string{
 		"example.com":       {"192.168.1.10"},
 		"trusted.local":     {"10.0.0.10"},
 		"legacy.internal":   {},
 		"other-trusted.net": {"10.0.1.10"},
-	}})
-	defer SetDCRouterDNSProvider(nil)
+	}}
 
-	ordered := buildOrderedSearchDomains("example.com", []string{"legacy.internal", "trusted.local", "example.com"})
+	ordered := buildOrderedSearchDomains("example.com", []string{"legacy.internal", "trusted.local", "example.com"}, topology)
 	if len(ordered) < 3 {
 		t.Fatalf("expected at least 3 search domains, got %v", ordered)
 	}

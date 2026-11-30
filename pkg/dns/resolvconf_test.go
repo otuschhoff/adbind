@@ -83,8 +83,6 @@ func (resolverConfigTopology) Domains() []string          { return []string{"exa
 func (resolverConfigTopology) DNSServers(string) []string { return []string{"192.0.2.53"} }
 
 func TestResolverConfigFallbackSelection(t *testing.T) {
-	saved := snapshotTopology().provider
-	t.Cleanup(func() { SetTopologyDNSProvider(saved) })
 	for _, test := range []struct {
 		name, body, fallback string
 		topology             bool
@@ -99,15 +97,15 @@ func TestResolverConfigFallbackSelection(t *testing.T) {
 		{"no-fallback", "", "", false, nil, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			SetTopologyDNSProvider(nil)
+			opts := ResolverOptions{BootstrapFallbackDNS: test.fallback}
 			if test.topology {
-				SetTopologyDNSProvider(resolverConfigTopology{})
+				opts.Topology = resolverConfigTopology{}
 			}
 			reports := 0
 			load := func() []string {
 				return loadResolverConfig(func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(test.body)), nil }, func(error) { reports++ })
 			}
-			resolver := newResolverWithOSLoader(ResolverOptions{BootstrapFallbackDNS: test.fallback}, load)
+			resolver := newResolverWithOSLoader(opts, load)
 			got := resolver.GetServerTierManager().OSServers()
 			if !slices.Equal(got, test.wantOS) || reports != test.reports {
 				t.Fatalf("fallback selection: %v reports=%d", got, reports)
