@@ -332,7 +332,7 @@ baseline. See the RP6 receipt for the subsequent Winbind result.
 | Deferred finding | RP0 disposition |
 |---|---|
 | R4 | Configured scoped gate and expanded analyzer policy are different. No new expansion was attempted; establish an expanded exact-source inventory before proposing a policy change. |
-| R7/R11 | `go test -short -run '^TestLinuxProtectedLDAPExecutable/certificate-cli$' ./cmd/adbind`: the offline CLI fixture passes a relative state path and can exit with `instance directory must be a clean absolute path`. `go test -short -run '^TestLinuxSSSDOnlyMixedAndPendingEndpoints$' ./cmd/adbind`: both enumeration variants reported zero leases/bytes at the assertion. Both were seen before edits; address separately without weakening path or accounting checks. |
+| R7/R11 | The offline certificate CLI fixture passed a relative state path and failed with `instance directory must be a clean absolute path`; see the RP7 receipt for the fix. `go test -short -run '^TestLinuxSSSDOnlyMixedAndPendingEndpoints$' ./cmd/adbind`: both enumeration variants reported zero leases/bytes at the assertion. Keep this separate; do not weaken accounting checks. |
 | R8 | The bounded fixture checks fencing; `TestIdentityAvailabilityEnvelope` is opt-in. Repeat the controlled continuous-write/refresh campaign before setting availability or recovery targets. This phase did not run the large availability envelope. |
 | R12 | `TestSoftwareProfileBudgetThroughASAndTGS` and `TestReadProfileLongBudgetReallyExceedsLegacyFiveSeconds` cover selected long operations on current source. A matched independent short/long acquisition waiter case is still a follow-up; do not reassert a universal hard ceiling. |
 | R13 | Current `validateAddresses` unmaps before checking unspecified/multicast. `TestPinnedInvalidAddressesRejectedBeforeDial` covers both explicit input and resolver results with dial/admission counts. Do not reopen this pinned-path defect without a different reproduced path. |
@@ -661,6 +661,35 @@ do not turn inconsistent reads into successful results.
 (or a new coverage/measurement receipt for non-bugs). If stale, record the
 source and result instead of changing already-correct code. Split unrelated
 policy decisions or broad analyzer expansions into separate reviews.
+
+#### RP7 receipt: R7/R11 Linux certificate CLI fixture
+
+On baseline `cf37b4a11357b9219c647a4c3e8b28bdd8682f88`, the shipped
+binary exited 1 during the fixture's intended successful renewal because
+the fixture passed `state` as a relative path. The fixture now passes a
+clean absolute path under its private temporary directory for renewal and
+export. Production path validation did not change.
+
+The same executable fixture asserts that relative state is rejected with
+exit 1, the path-validation diagnostic on stderr, no stdout, and no
+instance directory created. Incompatible check/export flags also fail
+with exit 1 and no stdout. Without a keytab, renewal and export return the
+same single public certificate on stdout and its SHA-256 fingerprint on
+stderr. After both subprocesses exit, the fixture can acquire and close
+the instance lock. The subprocesses are bounded by a test deadline.
+
+```sh
+go test -short -count 1 -run '^TestLinuxProtectedLDAPExecutable$/^certificate-cli$' ./cmd/adbind
+go test -race -shuffle=on -count 5 -run '^TestLinuxProtectedLDAPExecutable$/^certificate-cli$' ./cmd/adbind
+```
+
+The exact subtest failed before and passed after the fixture change; all
+five race-runner repetitions passed (the child is the normally built
+daemon). The full protected LDAP executable group, vet, and Linux diff
+lint passed. The unfiltered daemon short suite still reproduced the
+separate SSSD enumeration fixture failure; excluding only that group
+passed. This closes the selected fixture, not the broader backlog or
+release qualification. Rollback is a test-only revert.
 
 ### RP8: Qualify the selected candidate
 

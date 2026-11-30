@@ -3,9 +3,13 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -31,33 +35,65 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 	binary := buildLinuxDaemon(t)
 	t.Run("certificate-cli", func(t *testing.T) {
 		root := filepath.Dir(binary)
-		cfg, _ := runtimeFixtureIn(t, root, false, true)
+		cfg, configPath := runtimeFixtureIn(t, root, false, true)
 		if err := os.Remove(cfg.Kerberos.Keytab); err != nil {
 			t.Fatal(err)
 		}
-		// The executable, config, and state are owned by the same private
-		// fixture. No PATH search or arbitrary command flags are needed.
-		renew := exec.CommandContext(t.Context(), "./adbind", "--config", "config.yaml", "--state-directory", "state", "--renew-ldap-certificate")
-		renew.Dir = root
-		var diagnostic strings.Builder
-		renew.Stderr = &diagnostic
-		public, err := renew.Output()
-		if err != nil || !strings.HasPrefix(string(public), "-----BEGIN CERTIFICATE-----") ||
-			strings.Contains(string(public), "PRIVATE") || !strings.Contains(diagnostic.String(), "SHA256=") {
-			t.Fatal("shipped offline certificate renewal", err, diagnostic.String())
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		run := func(args ...string) ([]byte, string, error) {
+			//nolint:gosec // G204: This runs the fixture-owned binary with fixed flags and fixture-owned paths, without a shell.
+			cmd := exec.CommandContext(ctx, "./adbind", append([]string{"--config", configPath}, args...)...)
+			cmd.Dir = root
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			stdout, err := cmd.Output()
+			return stdout, stderr.String(), err
 		}
-		printCert := exec.CommandContext(t.Context(), "./adbind", "--config", "config.yaml", "--state-directory", "state", "--print-ldap-certificate")
-		printCert.Dir = root
-		exported, err := printCert.Output()
-		if err != nil || string(exported) != string(public) {
-			t.Fatal("shipped public export changed identity", err)
+		assertRejected := func(want string, args ...string) {
+			t.Helper()
+			stdout, stderr, err := run(args...)
+			exit, ok := errors.AsType[*exec.ExitError](err)
+			if !ok || exit.ExitCode() != 1 || len(stdout) != 0 || !strings.Contains(stderr, want) {
+				t.Fatalf("want exit 1, empty stdout and %q; got err=%v, stdout bytes=%d, stderr=%q",
+					want, err, len(stdout), stderr)
+			}
 		}
-		incompatible := exec.CommandContext(t.Context(), "./adbind", "--config", "config.yaml", "--state-directory", "state", "--check-config", "--print-ldap-certificate")
-		incompatible.Dir = root
-		if body, err := incompatible.CombinedOutput(); err == nil ||
-			!strings.Contains(string(body), "cannot be combined") {
-			t.Fatal("shipped CLI allowed incompatible offline modes", err)
+		state := filepath.Join(root, "state")
+		assertRejected("instance directory must be a clean absolute path",
+			"--state-directory", "state", "--renew-ldap-certificate")
+		if _, statErr := os.Lstat(state); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("relative state path must not create instance state: %v", statErr)
 		}
+		assertRejected("--print-ldap-certificate cannot be combined with --check-config",
+			"--check-config", "--print-ldap-certificate")
+
+		public, stderr, err := run("--state-directory", state, "--renew-ldap-certificate")
+		if err != nil {
+			t.Fatalf("shipped offline certificate renewal: %v; stderr=%q", err, stderr)
+		}
+		block, rest := pem.Decode(public)
+		if block == nil || block.Type != "CERTIFICATE" || len(rest) != 0 ||
+			!strings.HasPrefix(string(public), "-----BEGIN CERTIFICATE-----\n") {
+			t.Fatalf("renewal stdout must contain only one certificate PEM block (%d bytes)", len(public))
+		}
+		if _, parseErr := x509.ParseCertificate(block.Bytes); parseErr != nil {
+			t.Fatalf("parse renewed public certificate: %v", parseErr)
+		}
+		fingerprint := fmt.Sprintf("SHA256=%x ", sha256.Sum256(block.Bytes))
+		if !strings.Contains(stderr, fingerprint) {
+			t.Fatalf("renewal stderr does not report the emitted certificate's fingerprint: %q", stderr)
+		}
+		exported, stderr, err := run("--state-directory", state, "--print-ldap-certificate")
+		if err != nil || string(exported) != string(public) || !strings.Contains(stderr, fingerprint) {
+			t.Fatalf("shipped public export must return the same certificate and a stderr fingerprint: %v; stderr=%q",
+				err, stderr)
+		}
+		lock, err := lockLinuxInstance(state)
+		if err != nil {
+			t.Fatalf("certificate commands did not release instance ownership: %v", err)
+		}
+		closeLinuxFixture(t, lock)
 	})
 	for _, protection := range []string{"tls", "gss_seal"} {
 		for _, winbind := range []bool{false, true} {
