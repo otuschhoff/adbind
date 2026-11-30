@@ -1110,6 +1110,20 @@ test cross-compilation passed. Broader Linux runtime fixtures hit
 Unix socket path and directory-permission limits. No native Windows
 tests or live AD operations ran. The nested SDK was unchanged.
 
+**Configured lint cleanup, batch 57:** Closed one shared finding.
+Uncapped counts, excluding variable `gomoddirectives` reports, fell from
+7 to 6 on Linux amd64 and from 23 to 22 on Windows amd64. No new
+findings or suppressions.
+
+Credential outage classification rejects typed-nil LDAP errors before
+unwrapping and inspects LDAP result codes at their own error-tree node.
+A joined failure still qualifies only if every cause qualifies. Tests
+cover mixed causes, nested rejections, cancellation, and typed nils.
+
+Focused credential tests, race tests, vet, and Windows amd64 test
+cross-compilation passed. The nested SDK was unchanged and no live AD
+operations ran.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
