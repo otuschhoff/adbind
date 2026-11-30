@@ -807,6 +807,34 @@ previous offline gate failures; do not carry the passing receipt over to
 that tree. Native Windows and R9/Phase 20 evidence still require separate
 qualification. No tag, publication, deployment, or live AD write occurred.
 
+#### RP8 native Windows follow-up
+
+**Disposition: RP8 offline and hosted native Windows gates passed.**
+[Offline Go Checks run 46480513450](https://github.com/otuschhoff/adbind/actions/runs/46480513450)
+qualified source `a10891fe261f0e5b76e0165f37f9ac10b37082a9` with Go 1.26.11.
+The earlier artifact hashes above apply only to their listed source revision.
+
+The [initial run](https://github.com/otuschhoff/adbind/actions/runs/46472610551)
+reached the shared test gate on both Windows runners and failed. Remediation
+preserved typed filesystem causes without changing file admission, corrected
+OS-specific diagnostic fixtures, closed fixture stores before directory
+cleanup, and checked Win32 console return values rather than last-error
+values. Protected LDAP fixtures accept Winsock teardown after writing the
+verified response. The final iteration verified both process-ownership
+rejection paths and measured native handle counts directly.
+
+| Gate | Exact-candidate result |
+|---|---|
+| Windows Server 2022 and 2025 amd64 | Both passed native certificate and named-pipe regressions, blocking lint, local release-package verification, root and SDK normal tests and vet, both fixed race seeds, and three randomized shuffle repetitions under race detection. |
+| Linux hosted check | Passed `make check`, including root and SDK quality and consumer gates, plus the reachable vulnerability gate. The Linux and Windows compile-context report-only analyzer jobs also completed. |
+| Local replacement-free `make sdk-archive-check` | Passed on the same source, including the RootDSE reader, archive consumer matrix, and rejection controls. |
+
+Rollback: revert `a10891fe`, then `11dd66bb`; this restores the native
+qualification blockers and invalidates the passing receipt for that tree.
+Qualification branches only were pushed. No release, SDK publication,
+deployment, or live AD write occurred. Elevated service-account/SSPI and
+other R9/Phase 20 external gates remain open.
+
 ### F6 / P1: Offline checks do not close release qualification
 
 External qualification (R9/Phase 20) remains independent. Track exact source,
