@@ -177,12 +177,12 @@ func keyForDN(dn string) string {
 	return key
 }
 
-func keyAndDomainForDN(dn string) (key, domain string) {
+func keyAndDomainForDN(dn string) (string, string) {
 	dn = strings.TrimSpace(dn)
 	if dn == "" {
 		return "", ""
 	}
-	domain = DomainForDN(dn)
+	domain := DomainForDN(dn)
 	return ldapObjectPrefix + domain + ":" + strings.ToLower(dn), domain
 }
 

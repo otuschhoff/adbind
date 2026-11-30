@@ -64,9 +64,9 @@ func TestDomainRecordReadsAreScopedAndCancellable(t *testing.T) {
 	if record, found, readErr := NewState(nil, stores).LoadObjectRecordByDNFromStoreContext(ctx, store, entry.DN); found || record.DN != "" || !errors.Is(readErr, context.Canceled) {
 		t.Fatalf("cancelled point read: %v %t %v", record, found, readErr)
 	}
-	other, err := persist.Open(nil, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	other, openErr := persist.Open(nil, t.TempDir())
+	if openErr != nil {
+		t.Fatal(openErr)
 	}
 	t.Cleanup(func() { _ = other.Close() })
 	if _, found, err := NewState(nil, stores).LoadObjectRecordByDNFromStoreContext(t.Context(), other, entry.DN); found || err != nil {
@@ -78,9 +78,8 @@ func TestDomainRecordReadsAreScopedAndCancellable(t *testing.T) {
 	if err := store.SetJSON(keyForDN(neighbor.DN), "corrupt prefix neighbor"); err != nil {
 		t.Fatal(err)
 	}
-	err = state.IterateDomainObjectRecordsContext(t.Context(), store, "example.test", read)
-	if !errors.Is(err, persist.ErrCorrupt) {
-		t.Fatalf("prefix neighbor corruption did not abort the scan: %v", err)
+	if scanErr := state.IterateDomainObjectRecordsContext(t.Context(), store, "example.test", read); !errors.Is(scanErr, persist.ErrCorrupt) {
+		t.Fatalf("prefix neighbor corruption did not abort the scan: %v", scanErr)
 	}
 }
 
